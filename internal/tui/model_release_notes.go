@@ -49,10 +49,10 @@ func (m *Model) handleReleaseNotesResultMsg(msg releaseNotesResultMsg) (tea.Mode
 	m.releaseNotesPromoteManual = false
 	if !msg.automatic || promoted {
 		if m.releaseNotesBusy() {
-			// Every transcript write finalizes a live stream, so a busy session
-			// drops the result with no output at all: neither the card nor an
-			// error notice may land here. The user must retry /release-notes
-			// once the run finishes.
+			// A busy session drops the result with no output at all: the card
+			// must not be spliced into a live stream, and a status or error
+			// notice would finalize that stream. The user must retry
+			// /release-notes once the work finishes.
 			return m, nil
 		}
 		if msg.err != nil {
@@ -89,11 +89,13 @@ func (m *Model) handleReleaseNotesResultMsg(msg releaseNotesResultMsg) (tea.Mode
 	return m, nil
 }
 
-// releaseNotesBusy reports whether a run, tool call, delegation, compaction or
-// oneshot is in flight. A release-notes card is display-only and must not be
-// inserted while any of those own the transcript.
+// releaseNotesBusy reports whether a release-notes card must not be shown now.
+// It is the /clear busy predicate, so a driver paused on finished sub-agent
+// results with nothing still running does not count as busy, plus the
+// active-conversation latch for a live stream the driver state has not caught
+// up with yet.
 func (m *Model) releaseNotesBusy() bool {
-	return m.sessionBusy() || m.hasActiveConversation()
+	return m.clearBusy() || m.hasActiveConversation()
 }
 
 // appendReleaseNotes renders the display-only card in the transcript. The card
@@ -131,9 +133,10 @@ func (m *Model) executeShowReleaseNotesAction() (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		// The startup fetch already asked GitHub. Show its result on demand
-		// instead of starting a second request.
+		// instead of starting a second request; if a run starts before it
+		// lands the result is dropped, so the user asks again afterwards.
 		m.releaseNotesPromoteManual = true
-		m.content.AppendLine("status: release notes will show when the startup fetch finishes")
+		m.content.AppendLine("status: release notes will show when the startup fetch finishes; run /release-notes again if a run starts first")
 		m.syncViewport()
 		return m, nil
 	}

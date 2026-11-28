@@ -377,8 +377,8 @@ func TestReleaseNotesManualDuringAutomaticFetchPromotesResult(t *testing.T) {
 	if !m.releaseNotesPromoteManual {
 		t.Fatal("manual request did not adopt the in-flight automatic fetch")
 	}
-	if got := lastSegmentText(m); !strings.Contains(got, "startup fetch finishes") {
-		t.Fatalf("last segment = %q, want a pending-manual status", got)
+	if got := lastSegmentText(m); !strings.Contains(got, "run /release-notes again") {
+		t.Fatalf("last segment = %q, want a status naming the retry", got)
 	}
 
 	updateModel(t, m, releaseNotesResultMsg{notes: notes, automatic: true})
@@ -572,6 +572,67 @@ func TestReleaseNotesBusyResultsLeaveStreamUntouched(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestReleaseNotesHeldWaitingExemption(t *testing.T) {
+	heldWaiting := func(m *Model) {
+		m.convStateSeen = true
+		m.convState = output.ConversationStateEvent{State: conversationStateWaiting, Held: true, Pending: 2}
+	}
+	notes := update.ReleaseNotes{Title: "v1.2.3", Body: "body", URL: "https://example.test/release"}
+
+	t.Run("finished results with nothing running are not busy", func(t *testing.T) {
+		seams := stubReleaseNotesSeams(t, nil, nil)
+		m := releaseNotesTestModel(t, Config{Version: "1.2.3", FetchReleaseNotesFunc: func() (update.ReleaseNotes, error) {
+			return notes, nil
+		}, AutoReleaseNotes: true})
+		calls := captureReleaseNotesAppends(m)
+		heldWaiting(m)
+
+		if m.releaseNotesBusy() {
+			t.Fatal("held waiting state without delegations counted as busy")
+		}
+
+		m = updateModel(t, m, releaseNotesResultMsg{notes: notes, automatic: true})
+		if len(*calls) != 1 || !(*calls)[0].automatic {
+			t.Fatalf("appends = %#v, want the automatic card", *calls)
+		}
+		if len(seams.shownVersions) != 1 || seams.shownVersions[0] != "1.2.3" {
+			t.Fatalf("shown versions = %#v, want [1.2.3]", seams.shownVersions)
+		}
+
+		updateModel(t, m, releaseNotesResultMsg{notes: notes})
+		if len(*calls) != 2 || (*calls)[1].automatic {
+			t.Fatalf("appends = %#v, want a second manual card", *calls)
+		}
+	})
+
+	t.Run("a live stream still blocks", func(t *testing.T) {
+		seams := stubReleaseNotesSeams(t, nil, nil)
+		m := releaseNotesTestModel(t, Config{Version: "1.2.3", FetchReleaseNotesFunc: func() (update.ReleaseNotes, error) {
+			return notes, nil
+		}, AutoReleaseNotes: true})
+		calls := captureReleaseNotesAppends(m)
+		heldWaiting(m)
+		m = updateModel(t, m, runtimeEventMsg{Event: output.NewAssistantChunkEventWithSource(1, "partial answer", output.ChunkSourceAssistant)})
+
+		if !m.releaseNotesBusy() {
+			t.Fatal("held waiting state with a live stream did not count as busy")
+		}
+		before := snapshotReleaseNotesStream(m)
+		m = updateModel(t, m, releaseNotesResultMsg{notes: notes})
+		after := snapshotReleaseNotesStream(m)
+
+		if after != before {
+			t.Fatalf("busy result changed the stream: before %+v, after %+v", before, after)
+		}
+		if len(*calls) != 0 {
+			t.Fatalf("appends = %#v, want none while a stream is live", *calls)
+		}
+		if len(seams.shownVersions) != 0 || len(seams.failures) != 0 {
+			t.Fatalf("state writes = shown %#v, failures %#v; want none", seams.shownVersions, seams.failures)
+		}
+	})
 }
 
 func TestReleaseNotesTogglePreference(t *testing.T) {
