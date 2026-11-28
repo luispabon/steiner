@@ -39,9 +39,9 @@ func (b *contentBuffer) renderReleaseNotesSegment(segment contentSegment, width 
 		if total < 1 {
 			return ""
 		}
-		if total < releaseNotesCompactMinRows || width < releaseNotesMinBoxWidth {
-			return b.renderReleaseNotesCompact(d, width, total)
-		}
+	}
+	if width < releaseNotesMinBoxWidth || (total > 0 && total < releaseNotesCompactMinRows) {
+		return b.renderReleaseNotesCompact(d, width, total)
 	}
 	rows, ok := b.releaseNotesCardRows(d, max(1, width-releaseNotesBoxChrome), total)
 	if !ok {
@@ -115,31 +115,69 @@ func (b *contentBuffer) releaseNotesCardRows(d *releaseNotesData, inner, total i
 }
 
 // renderReleaseNotesCompact renders the border-free fallback used when the cap
-// or the transcript width cannot hold the card. Rows are priority ordered:
-// label and title, link, then the hint. Text wraps rather than truncates where
-// the link and the "don't show again" command must survive; when the cap is
-// known the block is cut to limit rows.
+// or the transcript width cannot hold the card. The complete URL outranks the
+// label, title and hint: it is wrapped and kept whole whenever the cap leaves
+// room for it, and only when it cannot fit at all is it truncated (with an
+// ellipsis) to the cap, because the cap is never violated. Every row is clamped
+// to width.
 func (b *contentBuffer) renderReleaseNotesCompact(d *releaseNotesData, width, limit int) string {
-	label := b.styles.Accent.Bold(true).Render(releaseNotesLabel)
-	rows := make([]string, 0, 5)
-	if d.title != "" {
-		titleWidth := max(1, width-lipgloss.Width(releaseNotesLabel)-1)
-		rows = append(rows, label+" "+b.baseTextStyle().Bold(true).Render(truncateRunes(d.title, titleWidth)))
-	} else {
-		rows = append(rows, label)
+	width = max(1, width)
+	linkRows := releaseNotesWrap(d.link, width)
+	if limit > 0 && len(linkRows) > limit {
+		return strings.Join(releaseNotesStyledRows(linkRows, limit, width, b.styles.Accent), "\n") + "\n"
 	}
-	for _, row := range releaseNotesWrap(d.link, width) {
-		rows = append(rows, b.styles.Accent.Render(row))
+	remaining := -1 // unlimited
+	if limit > 0 {
+		remaining = limit - len(linkRows)
 	}
-	if d.automatic {
-		for _, row := range releaseNotesWrap(releaseNotesHintText, width) {
-			rows = append(rows, b.styles.FgFaint.Render(row))
+	rows := make([]string, 0, len(linkRows)+3)
+	if remaining != 0 {
+		rows = append(rows, b.renderReleaseNotesCompactTitle(d.title, width))
+		if remaining > 0 {
+			remaining--
 		}
 	}
-	if limit > 0 && len(rows) > limit {
-		rows = rows[:limit]
+	rows = append(rows, releaseNotesStyledRows(linkRows, -1, width, b.styles.Accent)...)
+	if d.automatic && remaining != 0 {
+		hintRows := releaseNotesWrap(releaseNotesHintText, width)
+		if remaining > 0 {
+			hintRows = releaseNotesRowLimit(hintRows, remaining, width)
+		}
+		rows = append(rows, releaseNotesStyledRows(hintRows, -1, width, b.styles.FgFaint)...)
+	}
+	if len(rows) == 0 {
+		return ""
 	}
 	return strings.Join(rows, "\n") + "\n"
+}
+
+// renderReleaseNotesCompactTitle renders the label and title on one row,
+// clamped to width; a line narrower than the label keeps the label's first
+// cells.
+func (b *contentBuffer) renderReleaseNotesCompactTitle(title string, width int) string {
+	labelStyle := b.styles.Accent.Bold(true)
+	labelWidth := lipgloss.Width(releaseNotesLabel)
+	if title == "" || width <= labelWidth {
+		return labelStyle.Render(releaseNotesClampRow(releaseNotesLabel, width))
+	}
+	titleWidth := width - labelWidth - 1
+	return labelStyle.Render(releaseNotesLabel) + " " + b.baseTextStyle().Bold(true).Render(releaseNotesClampRow(title, titleWidth))
+}
+
+// releaseNotesStyledRows clamps each plain row to width, applies style and
+// keeps at most limit rows (negative limit keeps every row).
+func releaseNotesStyledRows(rows []string, limit, width int, style lipgloss.Style) []string {
+	rows = releaseNotesRowLimit(rows, limit, width)
+	out := make([]string, 0, len(rows))
+	for _, row := range rows {
+		out = append(out, style.Render(releaseNotesClampRow(row, width)))
+	}
+	return out
+}
+
+// releaseNotesClampRow truncates plain text to width cells with an ellipsis.
+func releaseNotesClampRow(text string, width int) string {
+	return truncateRunes(text, max(1, width))
 }
 
 // releaseNotesWrap splits display text into rows of at most width cells. Stored

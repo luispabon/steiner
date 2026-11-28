@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 )
 
 // releaseNotesTranscript returns the rendered transcript as rows.
@@ -87,6 +88,7 @@ func TestRenderReleaseNotesRespectsHeightCap(t *testing.T) {
 		{name: "tight box truncates body", cap: 10, width: 100, wantRows: 9, boxed: true},
 		{name: "compact fallback for short viewport", cap: 4, width: 100, wantRows: 3},
 		{name: "compact fallback for narrow width", cap: 40, width: 20, wantRows: 5, trimmed: true},
+		{name: "minimum box width", cap: 40, width: 24, wantRows: 39, boxed: true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -116,7 +118,7 @@ func TestRenderReleaseNotesRespectsHeightCap(t *testing.T) {
 			if !strings.Contains(flat, "/release-notes off") {
 				t.Fatalf("automatic hint missing:\n%s", joined)
 			}
-			if !strings.Contains(flat, url) {
+			if !strings.Contains(strings.NewReplacer(" ", "", "│", "").Replace(flat), url) {
 				t.Fatalf("link missing:\n%s", joined)
 			}
 			if tt.cap == 10 {
@@ -127,7 +129,136 @@ func TestRenderReleaseNotesRespectsHeightCap(t *testing.T) {
 					t.Fatalf("body tail rendered past the cap:\n%s", joined)
 				}
 			}
+			assertReleaseNotesRowWidths(t, rows, tt.width)
 		})
+	}
+}
+
+// assertReleaseNotesRowWidths fails when any rendered row is wider than the
+// transcript width.
+func assertReleaseNotesRowWidths(t *testing.T, rows []string, width int) {
+	t.Helper()
+	for i, row := range rows {
+		if got := lipgloss.Width(stripANSI(row)); got > width {
+			t.Fatalf("row %d width = %d, want <= %d: %q", i, got, width, stripANSI(row))
+		}
+	}
+}
+
+// TestRenderReleaseNotesCompactPrioritizesLink pins the compact fallback's
+// ordering: the whole URL outranks the label, title and hint, and when the cap
+// cannot hold it at all the URL is cut to the cap with an ellipsis.
+func TestRenderReleaseNotesCompactPrioritizesLink(t *testing.T) {
+	t.Parallel()
+	const shortURL = "https://example.com/v1.2.3"
+	const longURL = "https://example.com/releases/v1.2.3/downloads?channel=beta"
+	tests := []struct {
+		name      string
+		url       string
+		cap       int
+		width     int
+		wantRows  int
+		complete  bool // the whole URL fits and is kept
+		truncated bool // the URL was cut to the cap
+		wantHint  bool
+		wantLabel bool
+	}{
+		{name: "complete url, title and hint dropped", url: shortURL, cap: 4, width: 20, wantRows: 3, complete: true, wantLabel: true},
+		{name: "complete url fits with hint", url: shortURL, cap: 8, width: 20, wantRows: 5, complete: true, wantHint: true, wantLabel: true},
+		{name: "url alone exceeds cap, cut with ellipsis", url: longURL, cap: 4, width: 10, wantRows: 3, truncated: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			b := newTestBuffer(t)
+			b.AppendReleaseNotes("v1.2.3", "body", tt.url, true)
+			b.setReleaseNotesMaxLines(tt.cap)
+			rows := releaseNotesTranscript(t, b, tt.width)
+			if len(rows) != tt.wantRows {
+				t.Fatalf("rows = %d, want %d:\n%s", len(rows), tt.wantRows, stripANSI(strings.Join(rows, "\n")))
+			}
+			if len(rows) > tt.cap-releaseNotesSeparatorRows {
+				t.Fatalf("rows = %d, want <= cap %d", len(rows), tt.cap-releaseNotesSeparatorRows)
+			}
+			assertReleaseNotesRowWidths(t, rows, tt.width)
+			joined := stripANSI(strings.Join(rows, "\n"))
+			flat := strings.ReplaceAll(joined, "\n", "")
+			if tt.complete != strings.Contains(flat, tt.url) {
+				t.Fatalf("complete url present = %v, want %v:\n%s", strings.Contains(flat, tt.url), tt.complete, joined)
+			}
+			if tt.truncated {
+				last := stripANSI(rows[len(rows)-1])
+				if !strings.HasSuffix(strings.TrimRight(last, " "), "…") {
+					t.Fatalf("truncated url row does not end in an ellipsis: %q", last)
+				}
+			}
+			if got := strings.Contains(flat, "/release-notes off"); got != tt.wantHint {
+				t.Fatalf("hint present = %v, want %v:\n%s", got, tt.wantHint, joined)
+			}
+			if got := strings.Contains(joined, "✦"); got != tt.wantLabel {
+				t.Fatalf("label present = %v, want %v:\n%s", got, tt.wantLabel, joined)
+			}
+		})
+	}
+}
+
+// TestRenderReleaseNotesNarrowUncapped pins the compact fallback for a narrow
+// transcript with no height cap: every row is clamped, and the whole URL and
+// hint survive across wrapped rows.
+func TestRenderReleaseNotesNarrowUncapped(t *testing.T) {
+	t.Parallel()
+	b := newTestBuffer(t)
+	const url = "https://example.com/releases/v1.2.3"
+	b.AppendReleaseNotes("v1.2.3", strings.Repeat("body ", 50), url, true)
+	rows := releaseNotesTranscript(t, b, 12)
+	if strings.Contains(stripANSI(strings.Join(rows, "\n")), "┌") {
+		t.Fatalf("narrow uncapped card must use the compact fallback:\n%s", strings.Join(rows, "\n"))
+	}
+	assertReleaseNotesRowWidths(t, rows, 12)
+	joined := stripANSI(strings.Join(rows, "\n"))
+	flat := strings.ReplaceAll(joined, "\n", "")
+	if !strings.Contains(flat, url) {
+		t.Fatalf("complete url missing:\n%s", joined)
+	}
+	if !strings.Contains(flat, "/release-notes off") {
+		t.Fatalf("hint missing:\n%s", joined)
+	}
+	if strings.Contains(flat, "body") {
+		t.Fatalf("compact fallback must drop the body:\n%s", joined)
+	}
+}
+
+// TestReleaseNotesClippingMarksTruncation pins that stored body and link text
+// clipped at their rune caps carry an ellipsis, so the truncation is visible
+// even with no height cap and no row limit.
+func TestReleaseNotesClippingMarksTruncation(t *testing.T) {
+	t.Parallel()
+	b := newTestBuffer(t)
+	longBody := strings.Repeat("b", releaseNotesMaxBodyRunes+100)
+	longLink := "https://example.com/" + strings.Repeat("x", releaseNotesMaxLinkRunes)
+	b.AppendReleaseNotes("v1.2.3", longBody, longLink, false)
+	d := b.segments[0].notesData
+	if d == nil {
+		t.Fatal("notesData is nil")
+	}
+	for name, tc := range map[string]struct {
+		got     string
+		wantLen int
+	}{
+		"body": {got: d.body, wantLen: releaseNotesMaxBodyRunes},
+		"link": {got: d.link, wantLen: releaseNotesMaxLinkRunes},
+	} {
+		runes := []rune(tc.got)
+		if len(runes) != tc.wantLen {
+			t.Fatalf("%s runes = %d, want %d", name, len(runes), tc.wantLen)
+		}
+		if !strings.HasSuffix(tc.got, "…") {
+			t.Fatalf("%s does not end with an ellipsis: %q", name, tc.got[len(tc.got)-8:])
+		}
+	}
+	b.setReleaseNotesMaxLines(10)
+	if joined := stripANSI(strings.Join(releaseNotesTranscript(t, b, 100), "\n")); !strings.Contains(joined, "…") {
+		t.Fatalf("clipped body has no visible ellipsis:\n%s", joined)
 	}
 }
 

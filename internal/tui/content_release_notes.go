@@ -15,7 +15,8 @@ const (
 	// card's whole footprint stays inside releaseNotesMaxLines.
 	releaseNotesSeparatorRows = 1
 	// The rune caps bound stored display text so a pathological title, link or
-	// body cannot wrap into an unbounded row slice.
+	// body cannot wrap into an unbounded row slice. A clipped body or link keeps
+	// a trailing ellipsis so the truncation is visible.
 	releaseNotesMaxTitleRunes = 512
 	releaseNotesMaxLinkRunes  = 2048
 	releaseNotesMaxBodyRunes  = 8192
@@ -45,10 +46,24 @@ func (b *contentBuffer) AppendReleaseNotes(title, body, link string, automatic b
 func newReleaseNotesData(title, body, link string, automatic bool) *releaseNotesData {
 	return &releaseNotesData{
 		title:     releaseNotesClip(strings.TrimSpace(singleLineDisplayText(title)), releaseNotesMaxTitleRunes),
-		body:      releaseNotesClip(strings.TrimSpace(output.SanitizeDisplayText(body)), releaseNotesMaxBodyRunes),
-		link:      releaseNotesClip(strings.TrimSpace(singleLineDisplayText(link)), releaseNotesMaxLinkRunes),
+		body:      releaseNotesClipEllipsis(strings.TrimSpace(output.SanitizeDisplayText(body)), releaseNotesMaxBodyRunes),
+		link:      releaseNotesClipEllipsis(strings.TrimSpace(singleLineDisplayText(link)), releaseNotesMaxLinkRunes),
 		automatic: automatic,
 	}
+}
+
+// releaseNotesClipEllipsis bounds text and marks a clipped tail with an
+// ellipsis, so a body or link signals truncation even when the height cap is
+// uncapped and no row limit applies.
+func releaseNotesClipEllipsis(text string, maxRunes int) string {
+	if len(text) <= maxRunes {
+		return text
+	}
+	runes := []rune(text)
+	if len(runes) <= maxRunes {
+		return text
+	}
+	return string(runes[:maxRunes-1]) + "…"
 }
 
 // setReleaseNotesMaxLines updates the release-notes height cap, which follows
