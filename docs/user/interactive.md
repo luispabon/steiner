@@ -98,6 +98,7 @@ Type `/` in an empty composer to open the overlay of commands and skills. While 
 | `/oneshot-resume` | Pick a oneshot run to resume | [Oneshot](oneshot.md) |
 | `/agents` | Find and jump to a sub-agent (same as `alt+a`) | [Sub-agent delegation](sub-agent-delegation.md) |
 | `/recall` | Show conversation history archived by compaction | [Context management](context-management.md) |
+| `/release-notes [on\|off]` | Show the running version's release notes, or enable (`on`) or disable (`off`) showing them automatically at startup | [Release notes](#release-notes) |
 | `/resume` | Open the session picker | [Sessions](#sessions) |
 | `/review` | Pick a plan from `.steiner/plans/` and run the `review` skill on it | [Skills](skills.md) |
 | `/skill [+\|-]name` | Enable (`+name` or `name`) or disable (`-name`) a skill | [Skills](skills.md) |
@@ -142,6 +143,17 @@ Steiner saves interactive sessions under `~/.config/steiner/sessions`.
 
 Loading, forking and clearing are refused while a run or sub-agent is still active.
 
+## Release notes
+
+Stable builds show the GitHub release notes for the exact version they are running in a visually distinct block in the transcript, once per version, unless `hide_release_notes` is set. The block is capped at half the terminal height, with longer notes truncated and a link to the release page on GitHub. It scrolls with the transcript, so the mouse wheel and `pgup`/`pgdn` move it.
+
+- Notes appear only on a fresh start, not when you resume a session with `steiner --resume`. If you submit a prompt before the background fetch finishes, that start skips them.
+- Dev builds never fetch release notes, and `/release-notes` reports that they are unavailable.
+- A failed automatic fetch is silent and not retried for six hours. Requests use the GitHub API with `STEINER_GITHUB_TOKEN` when set (see [Installation](installation.md#github-token)).
+- Release notes are independent of the [`update_check` block](configuration.md#update_check-block): either can be configured without the other. Notes are display-only; they are not added to the session or sent to the model.
+
+`/release-notes` shows the running version's notes on demand and reports fetch errors. `/release-notes off` stops showing them automatically at startup and `/release-notes on` turns that back on; both save `hide_release_notes` in [TUI preferences](#appearance).
+
 ## Images
 
 Press `ctrl+v` to paste an image. Steiner reads an image from the clipboard; if there is none, it uses clipboard text that is a path to an image file. On Wayland, clipboard images are read with `wl-paste`.
@@ -180,6 +192,7 @@ TUI preferences live in `~/.config/steiner/prefs.yaml`, separate from the main c
 ```yaml
 accent: violet
 show_thinking: true
+hide_release_notes: false
 sidebar_position: left
 sidebar_bg: "#050505"
 content_bg: "#000000"
@@ -189,6 +202,7 @@ content_bg: "#000000"
 |-------|---------|---------|
 | `accent` | `amber` | Accent colour preset, or `random` for a different preset on each start. Set with `/accent` or `alt+r`. |
 | `show_thinking` | `true` | Show thinking blocks in the transcript. Toggle with `/thinking`. |
+| `hide_release_notes` | `false` | Skip showing release notes automatically at startup. Set with `/release-notes on` or `/release-notes off`. |
 | `sidebar_position` | `left` | `right` places the sidebar on the right; any other value places it on the left. Edit the file to change it. |
 | `sidebar_bg` | `#050505` | Sidebar background colour. Edit the file to change it. |
 | `content_bg` | `#000000` | Main pane background colour. Edit the file to change it. |

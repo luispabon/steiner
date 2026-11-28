@@ -86,7 +86,7 @@ The updater always installs a release binary over whatever is running; it does n
 
 ### GitHub token
 
-Update checks use the GitHub API, which applies rate limits to anonymous requests. Set `STEINER_GITHUB_TOKEN` to use a token:
+Update checks and release-notes fetches use the GitHub API, which applies rate limits to anonymous requests. Set `STEINER_GITHUB_TOKEN` to use a token:
 
 ```bash
 export STEINER_GITHUB_TOKEN=ghp_...
@@ -99,3 +99,5 @@ Update requests fail instead of hanging: release lookups time out after 30 secon
 ### Update notices
 
 The interactive TUI checks for a newer release in the background at startup and shows a notice in the sidebar when one is available. `steiner --exec` and other commands do not check. Configure or disable the check with the [`update_check` block](configuration.md#update_check-block).
+
+Stable interactive builds also fetch the GitHub release notes for the exact version they are running and show them in the transcript once per version at startup. The two features are independent: disabling `update_check` leaves release notes on, and `/release-notes off` leaves the update check on. Dev builds do not fetch release notes. See [Release notes](interactive.md#release-notes) for the `/release-notes` command and the `hide_release_notes` preference.
