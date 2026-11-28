@@ -29,6 +29,13 @@ func TestReleaseNotesTUIConfigGateMatrix(t *testing.T) {
 			wantAuto:  true,
 		},
 		{
+			name:      "v-prefixed stable fresh start",
+			version:   "v1.2.3",
+			channel:   "stable",
+			wantFetch: true,
+			wantAuto:  true,
+		},
+		{
 			name:    "dev version",
 			version: "dev",
 			channel: "dev",
@@ -42,6 +49,36 @@ func TestReleaseNotesTUIConfigGateMatrix(t *testing.T) {
 			name:    "dev channel",
 			version: "1.2.3",
 			channel: "dev",
+		},
+		{
+			name:    "git-describe build off a tag",
+			version: "1.2.3-4-gabc1234",
+			channel: "stable",
+		},
+		{
+			name:    "dirty build",
+			version: "1.2.3-dirty",
+			channel: "stable",
+		},
+		{
+			name:    "untagged commit",
+			version: "abc1234",
+			channel: "stable",
+		},
+		{
+			name:    "prerelease",
+			version: "1.2.3-rc1",
+			channel: "stable",
+		},
+		{
+			name:    "build metadata",
+			version: "1.2.3+build5",
+			channel: "stable",
+		},
+		{
+			name:    "two components",
+			version: "1.2",
+			channel: "stable",
 		},
 		{
 			name:      "fresh start skipped while resuming",

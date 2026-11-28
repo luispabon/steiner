@@ -340,6 +340,98 @@ func TestReleaseNotesCommandDeduplicatesInflight(t *testing.T) {
 	}
 }
 
+func TestReleaseNotesManualDuringAutomaticFetchPromotesResult(t *testing.T) {
+	seams := stubReleaseNotesSeams(t, nil, nil)
+	notes := update.ReleaseNotes{Title: "v1.2.3", Body: "body", URL: "https://example.test/release"}
+	m := releaseNotesTestModel(t, Config{Version: "1.2.3", FetchReleaseNotesFunc: func() (update.ReleaseNotes, error) {
+		return notes, nil
+	}, AutoReleaseNotes: true})
+	calls := captureReleaseNotesAppends(m)
+	m.Init() // starts the automatic fetch
+	if !m.releaseNotesFetching || !m.releaseNotesInFlightAuto {
+		t.Fatalf("startup fetch not armed: fetching=%v automatic=%v", m.releaseNotesFetching, m.releaseNotesInFlightAuto)
+	}
+
+	m = submitInput(t, m, "/release-notes")
+
+	if !m.releaseNotesFetching || !m.releaseNotesInFlightAuto {
+		t.Fatalf("manual request restarted the fetch: fetching=%v automatic=%v", m.releaseNotesFetching, m.releaseNotesInFlightAuto)
+	}
+	if !m.releaseNotesPromoteManual {
+		t.Fatal("manual request did not adopt the in-flight automatic fetch")
+	}
+	if got := lastSegmentText(m); !strings.Contains(got, "startup fetch finishes") {
+		t.Fatalf("last segment = %q, want a pending-manual status", got)
+	}
+
+	updateModel(t, m, releaseNotesResultMsg{notes: notes, automatic: true})
+
+	if len(*calls) != 1 || (*calls)[0].automatic || (*calls)[0].notes != notes {
+		t.Fatalf("appends = %#v, want one manual append of the promoted result", *calls)
+	}
+	if len(seams.shownVersions) != 0 || len(seams.failures) != 0 {
+		t.Fatalf("promoted display wrote state: shown %#v, failures %#v", seams.shownVersions, seams.failures)
+	}
+}
+
+func TestReleaseNotesManualDuringAutomaticFetchReportsPromotedFailure(t *testing.T) {
+	seams := stubReleaseNotesSeams(t, nil, nil)
+	m := releaseNotesTestModel(t, Config{Version: "1.2.3", FetchReleaseNotesFunc: func() (update.ReleaseNotes, error) {
+		return update.ReleaseNotes{}, nil
+	}, AutoReleaseNotes: true})
+	calls := captureReleaseNotesAppends(m)
+	m.Init()
+	m = submitInput(t, m, "/release-notes")
+
+	m = updateModel(t, m, releaseNotesResultMsg{err: errors.New("rate limited; set STEINER_GITHUB_TOKEN"), automatic: true})
+
+	if len(*calls) != 0 {
+		t.Fatalf("appends = %#v, want none on failure", *calls)
+	}
+	if len(seams.failures) != 0 {
+		t.Fatalf("failures = %#v, want none: a promoted manual failure does not back off", seams.failures)
+	}
+	if got := lastSegmentText(m); !strings.Contains(got, "STEINER_GITHUB_TOKEN") {
+		t.Fatalf("last segment = %q, want the informative fetch error", got)
+	}
+}
+
+func TestReleaseNotesAutomaticResultDroppedWhileRunning(t *testing.T) {
+	tests := []struct {
+		name string
+		msg  releaseNotesResultMsg
+	}{
+		{name: "success", msg: releaseNotesResultMsg{notes: update.ReleaseNotes{Title: "v1.2.3"}, automatic: true}},
+		{name: "failure", msg: releaseNotesResultMsg{err: errors.New("no release"), automatic: true}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			seams := stubReleaseNotesSeams(t, nil, nil)
+			m := releaseNotesTestModel(t, Config{Version: "1.2.3", FetchReleaseNotesFunc: func() (update.ReleaseNotes, error) {
+				return update.ReleaseNotes{}, nil
+			}, AutoReleaseNotes: true})
+			calls := captureReleaseNotesAppends(m)
+			m.status.mode = "running"
+			before := len(m.content.segments)
+
+			m = updateModel(t, m, tt.msg)
+
+			if len(*calls) != 0 {
+				t.Fatalf("appends = %#v, want none while a run is active", *calls)
+			}
+			if len(seams.shownVersions) != 0 || len(seams.failures) != 0 {
+				t.Fatalf("state writes = shown %#v, failures %#v; want none", seams.shownVersions, seams.failures)
+			}
+			if len(m.content.segments) != before {
+				t.Fatalf("transcript grew by %d segments, want a silent drop", len(m.content.segments)-before)
+			}
+			if m.releaseNotesFetching || m.releaseNotesInFlightAuto {
+				t.Fatalf("in-flight state not cleared: fetching=%v automatic=%v", m.releaseNotesFetching, m.releaseNotesInFlightAuto)
+			}
+		})
+	}
+}
+
 func TestReleaseNotesTogglePreference(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	m := releaseNotesTestModel(t, Config{Version: "1.2.3", FetchReleaseNotesFunc: func() (update.ReleaseNotes, error) {

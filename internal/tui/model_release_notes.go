@@ -31,6 +31,7 @@ type releaseNotesResultMsg struct {
 func (m *Model) fetchReleaseNotesCmd(automatic bool) tea.Cmd {
 	fetch := m.fetchReleaseNotesFunc
 	m.releaseNotesFetching = true
+	m.releaseNotesInFlightAuto = automatic
 	return func() tea.Msg {
 		notes, err := fetch()
 		return releaseNotesResultMsg{notes: notes, err: err, automatic: automatic}
@@ -38,8 +39,15 @@ func (m *Model) fetchReleaseNotesCmd(automatic bool) tea.Cmd {
 }
 
 func (m *Model) handleReleaseNotesResultMsg(msg releaseNotesResultMsg) (tea.Model, tea.Cmd) {
+	inFlightAuto := m.releaseNotesInFlightAuto
+	// A manual /release-notes issued during an automatic fetch adopts that
+	// result, so the request is served without a second network call and the
+	// display behaves as manual: no seen mark and no backoff.
+	promoted := inFlightAuto && m.releaseNotesPromoteManual
 	m.releaseNotesFetching = false
-	if !msg.automatic {
+	m.releaseNotesInFlightAuto = false
+	m.releaseNotesPromoteManual = false
+	if !msg.automatic || promoted {
 		if msg.err != nil {
 			m.appendError(msg.err)
 			m.syncViewport()
@@ -49,10 +57,10 @@ func (m *Model) handleReleaseNotesResultMsg(msg releaseNotesResultMsg) (tea.Mode
 		m.syncViewport()
 		return m, nil
 	}
-	if m.releaseNotesSuppressed || m.hideReleaseNotes {
-		// The user already submitted input or turned automatic notes off, so
-		// drop the result without recording it: a later fresh start may still
-		// show this version's notes.
+	if m.releaseNotesSuppressed || m.hideReleaseNotes || m.hasActiveConversation() {
+		// The user already submitted input or turned automatic notes off, or a
+		// run started, so drop the result without recording it: a later fresh
+		// start may still show this version's notes.
 		return m, nil
 	}
 	if msg.err != nil {
@@ -86,13 +94,13 @@ func (m *Model) appendReleaseNotes(notes update.ReleaseNotes, automatic bool) {
 
 // executeShowReleaseNotesAction shows the running version's notes on demand.
 // Manual display bypasses the release-notes state and backoff and never
-// writes them. The card is refused while a run is streaming: appending it
-// mid-stream would end the streamed response.
+// writes them. The card is refused while a run is active so a display-only
+// block is never spliced into a streamed response.
 func (m *Model) executeShowReleaseNotesAction() (tea.Model, tea.Cmd) {
 	m.input.Reset()
 	m.relayoutInput()
 	if m.fetchReleaseNotesFunc == nil {
-		m.content.AppendLine("status: release notes are unavailable for dev builds")
+		m.content.AppendLine("status: release notes are unavailable for release builds only")
 		m.syncViewport()
 		return m, nil
 	}
@@ -102,7 +110,15 @@ func (m *Model) executeShowReleaseNotesAction() (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 	if m.releaseNotesFetching {
-		m.content.AppendLine("status: release notes are already being fetched")
+		if !m.releaseNotesInFlightAuto {
+			m.content.AppendLine("status: release notes are already being fetched")
+			m.syncViewport()
+			return m, nil
+		}
+		// The startup fetch already asked GitHub. Show its result on demand
+		// instead of starting a second request.
+		m.releaseNotesPromoteManual = true
+		m.content.AppendLine("status: release notes will show when the startup fetch finishes")
 		m.syncViewport()
 		return m, nil
 	}

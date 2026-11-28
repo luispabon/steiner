@@ -322,12 +322,14 @@ type Model struct {
 	lastCursorLine int
 	lastCursorCol  int
 
-	version                string
-	fetchReleaseNotesFunc  func() (update.ReleaseNotes, error)
-	autoReleaseNotes       bool
-	hideReleaseNotes       bool
-	releaseNotesFetching   bool
-	releaseNotesSuppressed bool
+	version                   string
+	fetchReleaseNotesFunc     func() (update.ReleaseNotes, error)
+	autoReleaseNotes          bool
+	hideReleaseNotes          bool
+	releaseNotesFetching      bool
+	releaseNotesInFlightAuto  bool
+	releaseNotesPromoteManual bool
+	releaseNotesSuppressed    bool
 	// appendReleaseNotesFn overrides the transcript append; nil renders the
 	// display-only card. Tests set it to observe the append without depending
 	// on the card renderer.
