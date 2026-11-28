@@ -198,7 +198,7 @@ func TestMarkReleaseNotesShown(t *testing.T) {
 func TestMarkReleaseNotesFailureBackoff(t *testing.T) {
 	setCacheHome(t)
 	now := time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)
-	if err := MarkReleaseNotesFailure(now); err != nil {
+	if err := MarkReleaseNotesFailure("1.0.0", now); err != nil {
 		t.Fatalf("MarkReleaseNotesFailure() = %v", err)
 	}
 
@@ -208,6 +208,9 @@ func TestMarkReleaseNotesFailureBackoff(t *testing.T) {
 	}
 	if want := now.Add(6 * time.Hour); !state.RetryAfter.Equal(want) {
 		t.Fatalf("RetryAfter = %v, want %v", state.RetryAfter, want)
+	}
+	if state.RetryVersion != "1.0.0" {
+		t.Fatalf("RetryVersion = %q, want 1.0.0", state.RetryVersion)
 	}
 
 	tests := []struct {
@@ -227,6 +230,79 @@ func TestMarkReleaseNotesFailureBackoff(t *testing.T) {
 			}
 		})
 	}
+
+	t.Run("other version is allowed during backoff", func(t *testing.T) {
+		if !state.ShouldAttempt("1.1.0", now) {
+			t.Fatal("a failure for 1.0.0 suppressed 1.1.0")
+		}
+	})
+}
+
+func TestMarkReleaseNotesFailureScopedToAttemptedVersion(t *testing.T) {
+	setCacheHome(t)
+	now := time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)
+	if err := MarkReleaseNotesFailure("1.0.0", now); err != nil {
+		t.Fatalf("MarkReleaseNotesFailure() = %v", err)
+	}
+	// A newly installed version must not inherit an older version's backoff.
+	if !stateOf(t).ShouldAttempt("2.0.0", now) {
+		t.Fatal("failure for 1.0.0 suppressed a newly installed 2.0.0")
+	}
+
+	if err := MarkReleaseNotesFailure("2.0.0", now); err != nil {
+		t.Fatalf("MarkReleaseNotesFailure() = %v", err)
+	}
+	state := stateOf(t)
+	if state.RetryVersion != "2.0.0" {
+		t.Fatalf("RetryVersion = %q, want 2.0.0", state.RetryVersion)
+	}
+	if state.ShouldAttempt("2.0.0", now) {
+		t.Fatal("failure for 2.0.0 did not suppress 2.0.0")
+	}
+	if !state.ShouldAttempt("2.0.0", now.Add(6*time.Hour)) {
+		t.Fatal("2.0.0 stayed suppressed after its backoff elapsed")
+	}
+}
+
+func TestLegacyReleaseNotesStateWithoutRetryVersion(t *testing.T) {
+	_, cacheDir := setCacheHome(t)
+	now := time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)
+	retry := now.Add(6 * time.Hour)
+	// State written before failures were scoped to a version.
+	legacy := struct {
+		Version    string    `json:"version"`
+		RetryAfter time.Time `json:"retry_after"`
+	}{Version: "1.0.0", RetryAfter: retry}
+	data, err := json.Marshal(legacy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(cacheDir, "steiner")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "release-notes.json"), data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	state, err := LoadReleaseNotesState()
+	if err != nil {
+		t.Fatalf("LoadReleaseNotesState() = _, %v", err)
+	}
+	if state.Version != "1.0.0" || !state.RetryAfter.Equal(retry) || state.RetryVersion != "" {
+		t.Fatalf("legacy state = %#v, want version 1.0.0 and retry %v", state, retry)
+	}
+	if state.ShouldAttempt("1.0.0", now) {
+		t.Fatal("legacy state offered the shown version again")
+	}
+	// The legacy deadline has no version, so it applies to every version, as
+	// the code that wrote it did.
+	if state.ShouldAttempt("1.1.0", now) {
+		t.Fatal("legacy deadline did not suppress an unshown version")
+	}
+	if !state.ShouldAttempt("1.1.0", retry) {
+		t.Fatal("legacy deadline still suppressed after it expired")
+	}
 }
 
 func TestMarkReleaseNotesFailurePreservesShownVersion(t *testing.T) {
@@ -235,37 +311,43 @@ func TestMarkReleaseNotesFailurePreservesShownVersion(t *testing.T) {
 		t.Fatalf("MarkReleaseNotesShown() = %v", err)
 	}
 	now := time.Now()
-	if err := MarkReleaseNotesFailure(now); err != nil {
+	if err := MarkReleaseNotesFailure("1.1.0", now); err != nil {
 		t.Fatalf("MarkReleaseNotesFailure() = %v", err)
 	}
 
-	state, err := LoadReleaseNotesState()
-	if err != nil {
-		t.Fatalf("LoadReleaseNotesState() = _, %v", err)
-	}
+	state := stateOf(t)
 	if state.Version != "1.0.0" {
 		t.Fatalf("Version = %q, want 1.0.0", state.Version)
 	}
 	if state.ShouldAttempt("1.1.0", now) {
-		t.Fatal("failure backoff did not suppress a different version")
+		t.Fatal("failure backoff did not suppress the attempted version")
+	}
+	if !state.ShouldAttempt("1.2.0", now) {
+		t.Fatal("failure backoff suppressed a different version")
+	}
+	if state.ShouldAttempt("1.0.0", now) {
+		t.Fatal("shown version was offered again")
 	}
 }
 
 func TestMarkReleaseNotesShownClearsBackoff(t *testing.T) {
 	setCacheHome(t)
-	if err := MarkReleaseNotesFailure(time.Now()); err != nil {
+	if err := MarkReleaseNotesFailure("1.0.0", time.Now()); err != nil {
 		t.Fatalf("MarkReleaseNotesFailure() = %v", err)
 	}
 	if err := MarkReleaseNotesShown("2.0.0"); err != nil {
 		t.Fatalf("MarkReleaseNotesShown() = %v", err)
 	}
 
-	state, err := LoadReleaseNotesState()
-	if err != nil {
-		t.Fatalf("LoadReleaseNotesState() = _, %v", err)
-	}
+	state := stateOf(t)
 	if !state.RetryAfter.IsZero() {
 		t.Fatalf("RetryAfter = %v after a successful display, want zero", state.RetryAfter)
+	}
+	if state.RetryVersion != "" {
+		t.Fatalf("RetryVersion = %q after a successful display, want empty", state.RetryVersion)
+	}
+	if !state.ShouldAttempt("1.0.0", time.Now()) {
+		t.Fatal("cleared backoff still suppressed the failed version")
 	}
 }
 
@@ -309,7 +391,17 @@ func TestReleaseNotesStateLockFailure(t *testing.T) {
 	if err := MarkReleaseNotesShown("1.0.0"); err == nil {
 		t.Fatal("MarkReleaseNotesShown() ignored a lock failure")
 	}
-	if err := MarkReleaseNotesFailure(time.Now()); err == nil {
+	if err := MarkReleaseNotesFailure("1.0.0", time.Now()); err == nil {
 		t.Fatal("MarkReleaseNotesFailure() ignored a lock failure")
 	}
+}
+
+// stateOf loads the release-notes state or fails the test.
+func stateOf(t *testing.T) ReleaseNotesState {
+	t.Helper()
+	state, err := LoadReleaseNotesState()
+	if err != nil {
+		t.Fatalf("LoadReleaseNotesState() = _, %v", err)
+	}
+	return state
 }

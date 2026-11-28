@@ -17,21 +17,29 @@ import (
 const ReleaseNotesRetryBackoff = 6 * time.Hour
 
 // ReleaseNotesState records which release's notes were displayed and, after a
-// failure, the earliest time to try again. It lives beside the update-check
-// cache so clearing the cache re-arms release notes.
+// failure, the earliest time to retry that version. It lives beside the
+// update-check cache so clearing the cache re-arms release notes.
 type ReleaseNotesState struct {
-	Version    string    `json:"version,omitempty"`
-	RetryAfter time.Time `json:"retry_after,omitzero"`
+	Version      string    `json:"version,omitempty"`
+	RetryAfter   time.Time `json:"retry_after,omitzero"`
+	RetryVersion string    `json:"retry_version,omitempty"`
 }
 
 // ShouldAttempt reports whether an automatic attempt may run for
 // currentVersion at now: the notes for that version were not displayed yet and
-// any failure backoff has elapsed.
+// any failure backoff for that same version has elapsed.
+//
+// A state file written before failures were scoped to a version has a
+// RetryAfter but no RetryVersion. That deadline suppresses every version until
+// it expires, matching the behaviour it was written with.
 func (s ReleaseNotesState) ShouldAttempt(currentVersion string, now time.Time) bool {
 	if s.Version == currentVersion {
 		return false
 	}
-	return !now.Before(s.RetryAfter)
+	if !now.Before(s.RetryAfter) {
+		return true
+	}
+	return s.RetryVersion != "" && s.RetryVersion != currentVersion
 }
 
 // releaseNotesStatePath returns the release-notes state file in the same
@@ -108,15 +116,18 @@ func MarkReleaseNotesShown(version string) error {
 	return updateReleaseNotesState(func(s *ReleaseNotesState) {
 		s.Version = version
 		s.RetryAfter = time.Time{}
+		s.RetryVersion = ""
 	})
 }
 
 // MarkReleaseNotesFailure suppresses automatic release-notes attempts for
-// ReleaseNotesRetryBackoff from now, leaving the displayed version untouched.
-// Any failed check, including a 404 for a missing release, belongs here.
-func MarkReleaseNotesFailure(now time.Time) error {
+// version for ReleaseNotesRetryBackoff from now, leaving the displayed version
+// untouched. Notes for a different version are unaffected. Any failed check,
+// including a 404 for a missing release, belongs here.
+func MarkReleaseNotesFailure(version string, now time.Time) error {
 	return updateReleaseNotesState(func(s *ReleaseNotesState) {
 		s.RetryAfter = now.Add(ReleaseNotesRetryBackoff)
+		s.RetryVersion = version
 	})
 }
 
