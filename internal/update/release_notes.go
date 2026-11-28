@@ -20,6 +20,10 @@ var (
 	// ErrReleaseNotesRateLimited reports that GitHub refused the release notes
 	// request through rate limiting or insufficient access (HTTP 403 or 429).
 	ErrReleaseNotesRateLimited = errors.New("release notes request rate limited")
+	// ErrReleaseNotesTagMismatch reports that GitHub returned a release without
+	// a tag_name or with one that differs from the requested version, so its
+	// notes do not describe that version and must not be displayed.
+	ErrReleaseNotesTagMismatch = errors.New("release notes tag mismatch")
 )
 
 const (
@@ -39,8 +43,8 @@ const (
 // ReleaseNotes is the displayable subset of a GitHub release published for one
 // exact version.
 type ReleaseNotes struct {
-	// TagName is the release tag reported by GitHub, falling back to the
-	// requested version when GitHub reports none.
+	// TagName is the release tag, which FetchReleaseNotes verifies equals the
+	// normalized requested version before returning notes.
 	TagName string
 	// Title is the release name with terminal escape sequences removed and
 	// bounded to maxReleaseNotesTitleBytes. It falls back to TagName when the
@@ -57,7 +61,9 @@ type ReleaseNotes struct {
 // FetchReleaseNotes fetches the notes of the release tagged for one exact
 // version. It never falls back to the latest release: a version without a
 // published release returns an error matching ErrReleaseNotesNotFound. GitHub
-// rate limiting or access refusals return ErrReleaseNotesRateLimited.
+// rate limiting or access refusals return ErrReleaseNotesRateLimited, and a
+// response whose tag_name is missing or differs from the requested tag returns
+// ErrReleaseNotesTagMismatch, so notes for another release are never returned.
 //
 // version is normalized to a leading "v" like other update lookups, and the
 // caller decides whether the version is eligible, such as by gating on the
@@ -75,15 +81,15 @@ func FetchReleaseNotes(ctx context.Context, owner, repo, version, token string) 
 	if err != nil {
 		return ReleaseNotes{}, fmt.Errorf("fetch release notes for %s: %w", tag, err)
 	}
+	if rel.TagName != tag {
+		return ReleaseNotes{}, fmt.Errorf("%w: requested %q, got %q", ErrReleaseNotesTagMismatch, tag, rel.TagName)
+	}
 
 	notes := ReleaseNotes{
 		TagName: releaseNotesTitle(rel.TagName),
 		Title:   releaseNotesTitle(rel.Name),
 		Body:    releaseNotesBody(rel.Body),
 		URL:     releaseNotesURL(owner, repo, tag),
-	}
-	if notes.TagName == "" {
-		notes.TagName = releaseNotesTitle(tag)
 	}
 	if notes.Title == "" {
 		notes.Title = notes.TagName

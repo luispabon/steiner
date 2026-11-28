@@ -172,10 +172,46 @@ func TestFetchReleaseNotes_EscapesTag(t *testing.T) {
 	}
 }
 
-func TestFetchReleaseNotes_TitleFallback(t *testing.T) {
+func TestFetchReleaseNotes_TagNameMismatch(t *testing.T) {
+	tests := []struct {
+		name    string
+		tagName string
+	}{
+		{"different tag", "v9.9.9"},
+		{"missing tag", ""},
+		{"case differs", "V1.2.3"},
+		{"tag with escape sequence", "v1.2.3\x1b[31m"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				_ = json.NewEncoder(w).Encode(release{TagName: tt.tagName, Name: "Wrong release", Body: "wrong notes"})
+			}))
+			defer server.Close()
+
+			defer saveHTTPClient()()
+			httpClient = newTestClient(server.URL)
+
+			notes, err := FetchReleaseNotes(context.Background(), "owner", "repo", "1.2.3", "")
+			if !errors.Is(err, ErrReleaseNotesTagMismatch) {
+				t.Fatalf("FetchReleaseNotes error = %v, want ErrReleaseNotesTagMismatch", err)
+			}
+			if strings.ContainsRune(err.Error(), '\x1b') {
+				t.Errorf("error = %q, must not contain a raw escape byte", err.Error())
+			}
+			if notes != (ReleaseNotes{}) {
+				t.Errorf("notes = %+v, want zero value so mismatched notes are never displayed", notes)
+			}
+		})
+	}
+}
+
+func TestFetchReleaseNotes_EmptyTitleFallsBackToTag(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(release{})
+		_ = json.NewEncoder(w).Encode(release{TagName: "v1.2.3"})
 	}))
 	defer server.Close()
 
@@ -185,9 +221,6 @@ func TestFetchReleaseNotes_TitleFallback(t *testing.T) {
 	notes, err := FetchReleaseNotes(context.Background(), "owner", "repo", "1.2.3", "")
 	if err != nil {
 		t.Fatalf("FetchReleaseNotes: %v", err)
-	}
-	if want := "v1.2.3"; notes.TagName != want {
-		t.Errorf("TagName = %q, want %q", notes.TagName, want)
 	}
 	if want := "v1.2.3"; notes.Title != want {
 		t.Errorf("Title = %q, want %q", notes.Title, want)
