@@ -22,29 +22,27 @@ const (
 	releaseNotesCompactMinRows = 5
 	// releaseNotesMaxTitleRows bounds the title rows.
 	releaseNotesMaxTitleRows = 2
-	// releaseNotesUncappedCompactRows bounds the compact fallback when no height
-	// cap has been published yet, so a pathological link or tiny width cannot
-	// wrap into unbounded rows before layout runs.
-	releaseNotesUncappedCompactRows = 20
+	// releaseNotesUncappedRows is the default transcript-row budget used until
+	// layout publishes the viewport cap, so an uncapped wide, narrow or
+	// pathological card cannot wrap into unbounded rows first. Both the box and
+	// the compact fallback obey it.
+	releaseNotesUncappedRows = 20
 )
 
 // renderReleaseNotesSegment draws a display-only release-notes card. The card
-// stays within releaseNotesMaxLines transcript rows, the blank separator row
-// joinSeparator adds included. Body text is truncated first; the link is kept
-// whole. A short viewport or narrow transcript gets the compact fallback.
+// stays within its transcript-row budget, the blank separator row joinSeparator
+// adds included. Body text is truncated first; the link is kept whole. A short
+// viewport or narrow transcript gets the compact fallback.
 func (b *contentBuffer) renderReleaseNotesSegment(segment contentSegment, width int) string {
 	d := segment.notesData
 	if d == nil || width < 1 {
 		return ""
 	}
-	total := b.releaseNotesMaxLines
-	if total > 0 {
-		total -= releaseNotesSeparatorRows
-		if total < 1 {
-			return ""
-		}
+	total, ok := releaseNotesBudget(b.releaseNotesMaxLines)
+	if !ok {
+		return ""
 	}
-	if width < releaseNotesMinBoxWidth || (total > 0 && total < releaseNotesCompactMinRows) {
+	if width < releaseNotesMinBoxWidth || total < releaseNotesCompactMinRows {
 		return b.renderReleaseNotesCompact(d, width, total)
 	}
 	rows, ok := b.releaseNotesCardRows(d, max(1, width-releaseNotesBoxChrome), total)
@@ -57,11 +55,22 @@ func (b *contentBuffer) renderReleaseNotesSegment(segment contentSegment, width 
 	return renderStyledBox(strings.Join(rows, "\n"), b.styles.AccentColor, lipgloss.Color(b.styles.Palette.ContentBG), width) + "\n"
 }
 
+// releaseNotesBudget returns the transcript rows one card may use, the
+// separator gap excluded, and whether a card fits at all. An unpublished cap
+// (0) uses releaseNotesUncappedRows.
+func releaseNotesBudget(maxLines int) (total int, ok bool) {
+	if maxLines <= 0 {
+		return releaseNotesUncappedRows - releaseNotesSeparatorRows, true
+	}
+	total = maxLines - releaseNotesSeparatorRows
+	return total, total >= 1
+}
+
 // releaseNotesCardRows lays out the bordered card's interior rows, spending the
-// cap on the title and link before the body. ok is false when the cap cannot
-// hold the label, title and link even without the header, which sends the card
-// to the compact fallback. total is the capped row budget including the
-// separator gap, or 0 when uncapped.
+// budget on the title and link before the body. ok is false when the budget
+// cannot hold the label, title and link even without the header, which sends
+// the card to the compact fallback. total is the row budget from
+// releaseNotesBudget, separator gap excluded.
 func (b *contentBuffer) releaseNotesCardRows(d *releaseNotesData, inner, total int) (rows []string, ok bool) {
 	titleRows := releaseNotesRowLimit(releaseNotesWrap(d.title, inner), releaseNotesMaxTitleRows, inner)
 	linkRows := releaseNotesWrap(d.link, inner)
@@ -70,10 +79,7 @@ func (b *contentBuffer) releaseNotesCardRows(d *releaseNotesData, inner, total i
 		hintRows = releaseNotesWrap(releaseNotesHintText, inner)
 	}
 
-	budget := -1 // interior rows; -1 means uncapped
-	if total > 0 {
-		budget = total - 2 // top and bottom border
-	}
+	budget := total - 2 // interior rows; the top and bottom border take two
 	headerRows := 1
 	linkBlockRows := len(linkRows) + len(hintRows)
 	blankRow := 0
@@ -81,20 +87,14 @@ func (b *contentBuffer) releaseNotesCardRows(d *releaseNotesData, inner, total i
 		blankRow = 1
 	}
 	fixed := headerRows + len(titleRows) + linkBlockRows + blankRow
-	if budget >= 0 {
-		if fixed > budget {
-			headerRows = 0
-			fixed--
-		}
-		if fixed > budget {
-			return nil, false
-		}
+	if fixed > budget {
+		headerRows = 0
+		fixed--
 	}
-	bodyLimit := -1
-	if budget >= 0 {
-		bodyLimit = budget - fixed
+	if fixed > budget {
+		return nil, false
 	}
-	bodyRows := releaseNotesRowLimit(releaseNotesWrap(d.body, inner), bodyLimit, inner)
+	bodyRows := releaseNotesRowLimit(releaseNotesWrap(d.body, inner), budget-fixed, inner)
 
 	rows = make([]string, 0, fixed+len(bodyRows))
 	if headerRows > 0 {
@@ -123,12 +123,9 @@ func (b *contentBuffer) releaseNotesCardRows(d *releaseNotesData, inner, total i
 // label, title and hint: it is wrapped and kept whole whenever the cap leaves
 // room for it, and only when it cannot fit at all is it truncated (with an
 // ellipsis) to the cap, because the cap is never violated. Every row is clamped
-// to width.
+// to width. limit comes from releaseNotesBudget and is always positive.
 func (b *contentBuffer) renderReleaseNotesCompact(d *releaseNotesData, width, limit int) string {
 	width = max(1, width)
-	if limit <= 0 {
-		limit = releaseNotesUncappedCompactRows
-	}
 	linkRows := releaseNotesWrap(d.link, width)
 	if len(linkRows) > limit {
 		return strings.Join(releaseNotesStyledRows(linkRows, limit, width, b.styles.Accent), "\n") + "\n"

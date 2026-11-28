@@ -158,12 +158,32 @@ func TestRenderReleaseNotesUncappedCompactRowBound(t *testing.T) {
 	link := "https://example.com/" + strings.Repeat("x", 500)
 	b.AppendReleaseNotes("v1.2.3", "body", link, true)
 	rows := releaseNotesTranscript(t, b, 1)
-	if len(rows) > releaseNotesUncappedCompactRows {
-		t.Fatalf("rows = %d, want <= %d", len(rows), releaseNotesUncappedCompactRows)
+	if len(rows) > releaseNotesUncappedRows {
+		t.Fatalf("rows = %d, want <= %d", len(rows), releaseNotesUncappedRows)
 	}
 	assertReleaseNotesRowWidths(t, rows, 1)
 	if last := stripANSI(rows[len(rows)-1]); !strings.HasSuffix(last, "…") {
 		t.Fatalf("last row = %q, want a truncation ellipsis", last)
+	}
+}
+
+// TestRenderReleaseNotesUncappedBorderedRowBound pins that the bordered card
+// obeys the default row budget when no height cap has been published, so a wide
+// uncapped render truncates a long body instead of emitting hundreds of rows.
+func TestRenderReleaseNotesUncappedBorderedRowBound(t *testing.T) {
+	t.Parallel()
+	b := newTestBuffer(t)
+	b.AppendReleaseNotes("v1.2.3", strings.Repeat("body text that wraps. ", 2000), "https://example.com/v1.2.3", true)
+	rows := releaseNotesTranscript(t, b, 100)
+	if len(rows) > releaseNotesUncappedRows {
+		t.Fatalf("rows = %d, want <= %d", len(rows), releaseNotesUncappedRows)
+	}
+	joined := stripANSI(strings.Join(rows, "\n"))
+	if !strings.Contains(joined, "┌") {
+		t.Fatalf("wide uncapped card must stay bordered:\n%s", joined)
+	}
+	if !strings.Contains(joined, "…") {
+		t.Fatalf("capped body must be marked truncated:\n%s", joined)
 	}
 }
 
