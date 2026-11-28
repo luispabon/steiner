@@ -418,6 +418,8 @@ func (b *contentBuffer) renderSupplementalSegment(segment contentSegment, width 
 		return b.renderNoticeSegment(segment)
 	case segmentImagesAttached:
 		return b.renderImagesAttachedSegment(segment, width)
+	case segmentReleaseNotes:
+		return b.renderReleaseNotesSegment(segment, width)
 	default:
 		return b.styles.AssistantProse.Render(segment.text) + "\n"
 	}
