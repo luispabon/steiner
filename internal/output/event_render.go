@@ -318,9 +318,20 @@ func renderAdvisorBudgetExhaustedEvent(payload AdvisorBudgetExhaustedEvent) Segm
 	return Segment{Channel: ChannelStatus, Label: "advisor", Text: strings.Join(parts, " ")}
 }
 
+// advisorPendingLabelReplacer keeps a model-supplied pending label on one
+// display line; SanitizeDisplayText leaves newlines and tabs in place.
+var advisorPendingLabelReplacer = strings.NewReplacer("\n", " ", "\t", " ", "\r", " ")
+
 func renderAdvisorPendingInvestigationsEvent(payload AdvisorPendingInvestigationsEvent) Segment {
 	parts := []string{"advisor not called"}
-	parts = appendField(parts, "pending", strings.Join(payload.Pending, ", "))
+	labels := make([]string, 0, len(payload.Pending))
+	for _, label := range payload.Pending {
+		label = strings.TrimSpace(advisorPendingLabelReplacer.Replace(SanitizeDisplayText(label)))
+		if label != "" {
+			labels = append(labels, label)
+		}
+	}
+	parts = appendField(parts, "pending", strings.Join(labels, ", "))
 	return Segment{Channel: ChannelStatus, Label: "advisor", Text: strings.Join(parts, " ")}
 }
 

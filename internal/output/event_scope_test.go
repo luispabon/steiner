@@ -359,6 +359,30 @@ func TestAdvisorPendingInvestigationsEventRendersAndBounds(t *testing.T) {
 	}
 }
 
+func TestAdvisorPendingInvestigationsRenderingSanitizesLabels(t *testing.T) {
+	t.Parallel()
+
+	event := NewAdvisorPendingInvestigationsEvent([]string{
+		"\x1b[31mexplore\x1b[0m abc123",
+		"review\n\x1b]8;;https://evil.test\x1b\\def456\x1b]8;;\x1b\\",
+		"evaluate\tghi",
+		"\x1b[2J\x1b[1;1Hspoofed",
+	})
+	got := renderEvent(event).Text
+
+	if strings.ContainsAny(got, "\x1b\n\t\r") {
+		t.Fatalf("rendered text = %q, want no terminal controls, newlines, or tabs", got)
+	}
+	if strings.Contains(got, "evil.test") {
+		t.Fatalf("rendered text = %q, want OSC hyperlink target stripped", got)
+	}
+	for _, want := range []string{"pending=explore abc123", "review def456", "evaluate ghi", "spoofed"} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("rendered text = %q, want %q", got, want)
+		}
+	}
+}
+
 func TestAdvisorEventsRender(t *testing.T) {
 	start := renderEvent(NewAdvisorStartedEvent("advisor-model", 1, 2, "", nil))
 	if got := start.Text; !strings.Contains(got, "advisor started") || !strings.Contains(got, "use=1/2") {
