@@ -43,7 +43,7 @@ In interactive sessions and oneshot phases, `sub_agent` returns an acknowledgeme
 advisor: investigation sub-agent(s) pending (explore abc123, review def456). End your turn; their results arrive automatically and you will be resumed. Call the advisor afterwards if still needed.
 ```
 
-The refusal spends no use from `advisor.max_uses_per_run` and shows no advisor panel. `code`, `documentor`, `sanity_check`, and `vision` sub-agents do not block the advisor, and `--exec` runs never block it because each `sub_agent` call waits for the child. Sub-agents keep their own advisor access; the guard applies to the main agent only.
+The refusal spends no use from `advisor.max_uses_per_run` and never reaches the advisor model. The TUI shows a collapsed warning card instead of an advisor panel: its header reads `Not called: waiting for investigation sub-agents`, and expanding it lists the pending sub-agents. Resuming a session saved during such a refusal shows the same warning rather than a spurious advisor answer. `code`, `documentor`, `sanity_check`, and `vision` sub-agents do not block the advisor, and `--exec` runs never block it because each `sub_agent` call waits for the child. Sub-agents keep their own advisor access; the guard applies to the main agent only.
 
 Known limitation: children have turn and token caps but no default wall-clock limit, because a spawn's timeout starts unset. An investigator that never finishes keeps the advisor refused for as long as it stays pending. In interactive mode, stop it to lift the guard.
 

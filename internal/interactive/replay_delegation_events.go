@@ -1,8 +1,10 @@
 package interactive
 
 import (
+	"strings"
 	"time"
 
+	"github.com/luispabon/steiner/internal/advisor"
 	"github.com/luispabon/steiner/internal/agent"
 	"github.com/luispabon/steiner/internal/output"
 	"github.com/luispabon/steiner/internal/tool"
@@ -27,9 +29,13 @@ func acceptedAdmission(msg agent.Message) *tool.DelegationAdmission {
 
 func (s *Session) replayOwnedToolResult(msg agent.Message, owner replayOccurrenceKey, call agent.ToolCall, state replayState, entry agent.SubAgentLedgerEntry) {
 	if isAdvisorToolCall(call.Name) {
-		question, files := advisorQuestionAndFilesFromArgs(call.Arguments)
-		s.events.Emit(eventWithTimestamp(output.NewAdvisorStartedEvent("", 0, 0, question, files), msg.Timestamp))
-		s.events.Emit(eventWithTimestamp(output.NewAdvisorCompleteEvent(output.AdvisorCompleteParams{Note: msg.Content}), msg.Timestamp))
+		if labels, pending := replayedPendingInvestigations(msg.Content); pending {
+			s.events.Emit(eventWithTimestamp(output.NewAdvisorPendingInvestigationsEvent(labels), msg.Timestamp))
+		} else {
+			question, files := advisorQuestionAndFilesFromArgs(call.Arguments)
+			s.events.Emit(eventWithTimestamp(output.NewAdvisorStartedEvent("", 0, 0, question, files), msg.Timestamp))
+			s.events.Emit(eventWithTimestamp(output.NewAdvisorCompleteEvent(output.AdvisorCompleteParams{Note: msg.Content}), msg.Timestamp))
+		}
 	} else if isDelegateToolCall(call.Name) {
 		s.replayDelegateResult(msg, call, owner, state.acks, entry)
 	}
@@ -37,6 +43,25 @@ func (s *Session) replayOwnedToolResult(msg agent.Message, owner replayOccurrenc
 		s.replayToolFinished(msg)
 		delete(state.startedToolCalls, owner)
 	}
+}
+
+// replayedPendingInvestigations recognizes a persisted advisor refusal and
+// parses its pending labels best effort from PendingInvestigationsMessage's
+// format. It reports true for every result carrying the stable prefix, so a
+// malformed label list still replays the warning.
+func replayedPendingInvestigations(content string) ([]string, bool) {
+	if !strings.HasPrefix(content, advisor.PendingInvestigationsMessagePrefix) {
+		return nil, false
+	}
+	rest := strings.TrimSpace(strings.TrimPrefix(content, advisor.PendingInvestigationsMessagePrefix))
+	if !strings.HasPrefix(rest, "(") {
+		return nil, true
+	}
+	end := strings.Index(rest, ")")
+	if end < 0 {
+		return nil, true
+	}
+	return strings.Split(rest[1:end], ","), true
 }
 
 // replayDelegateResult emits the delegation events for one persisted delegate

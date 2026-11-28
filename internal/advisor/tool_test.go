@@ -208,8 +208,9 @@ func TestNewHandlerRequiresConversationSnapshot(t *testing.T) {
 }
 
 // TestNewHandlerRefusesWhileInvestigationsPending verifies the pending guard is
-// a normal result: it names the pending sub-agents, spends no budget, calls no
-// provider, and emits no events, so a later call with nothing pending works.
+// a normal result: it names the pending sub-agents, emits one warning event,
+// spends no budget, calls no provider, and still serves a later call once
+// nothing is pending.
 func TestNewHandlerRefusesWhileInvestigationsPending(t *testing.T) {
 	t.Parallel()
 
@@ -250,8 +251,15 @@ func TestNewHandlerRefusesWhileInvestigationsPending(t *testing.T) {
 	if len(prov.requests) != 0 {
 		t.Fatalf("provider calls = %d, want 0", len(prov.requests))
 	}
-	if len(sink.events) != 0 {
-		t.Fatalf("events = %d, want 0", len(sink.events))
+	if len(sink.events) != 1 {
+		t.Fatalf("events = %d, want 1 pending-investigations event", len(sink.events))
+	}
+	pendingEvent, ok := sink.events[0].Payload.(output.AdvisorPendingInvestigationsEvent)
+	if !ok {
+		t.Fatalf("event payload = %T, want AdvisorPendingInvestigationsEvent", sink.events[0].Payload)
+	}
+	if got, want := strings.Join(pendingEvent.Pending, ", "), "explore abc123, review def456"; got != want {
+		t.Fatalf("event pending labels = %q, want %q", got, want)
 	}
 	shared.mu.Lock()
 	used := shared.uses

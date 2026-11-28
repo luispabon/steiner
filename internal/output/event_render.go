@@ -31,19 +31,20 @@ var eventRenderers = map[reflect.Type]func(Event) Segment{
 		payload := event.Payload.(ContextReportEvent)
 		return Segment{Channel: ChannelAssistant, Label: "context", Text: payload.Content}
 	},
-	reflect.TypeOf(ModelCallStartedEvent{}):       typedRenderer(renderModelCallStartedEvent),
-	reflect.TypeOf(ModelCallFinishedEvent{}):      typedRenderer(renderModelCallFinishedEvent),
-	reflect.TypeOf(ToolCallStartedEvent{}):        typedRenderer(renderToolCallStartedEvent),
-	reflect.TypeOf(ToolCallQueuedEvent{}):         typedRenderer(renderToolCallQueuedEvent),
-	reflect.TypeOf(ToolCallFinishedEvent{}):       typedRenderer(renderToolCallFinishedEvent),
-	reflect.TypeOf(BashArtifactTruncatedEvent{}):  typedRenderer(renderBashArtifactTruncatedEvent),
-	reflect.TypeOf(DelegationAcceptedEvent{}):     typedRenderer(renderDelegationAcceptedEvent),
-	reflect.TypeOf(DelegationCompleteEvent{}):     typedRenderer(renderDelegationCompleteEvent),
-	reflect.TypeOf(AdvisorStartedEvent{}):         typedRenderer(renderAdvisorStartedEvent),
-	reflect.TypeOf(AdvisorCompleteEvent{}):        typedRenderer(renderAdvisorCompleteEvent),
-	reflect.TypeOf(AdvisorBudgetExhaustedEvent{}): typedRenderer(renderAdvisorBudgetExhaustedEvent),
-	reflect.TypeOf(PhaseTransitionEvent{}):        typedRenderer(renderPhaseTransitionEvent),
-	reflect.TypeOf(PhaseIndicatorEvent{}):         typedRenderer(renderPhaseIndicatorEvent),
+	reflect.TypeOf(ModelCallStartedEvent{}):             typedRenderer(renderModelCallStartedEvent),
+	reflect.TypeOf(ModelCallFinishedEvent{}):            typedRenderer(renderModelCallFinishedEvent),
+	reflect.TypeOf(ToolCallStartedEvent{}):              typedRenderer(renderToolCallStartedEvent),
+	reflect.TypeOf(ToolCallQueuedEvent{}):               typedRenderer(renderToolCallQueuedEvent),
+	reflect.TypeOf(ToolCallFinishedEvent{}):             typedRenderer(renderToolCallFinishedEvent),
+	reflect.TypeOf(BashArtifactTruncatedEvent{}):        typedRenderer(renderBashArtifactTruncatedEvent),
+	reflect.TypeOf(DelegationAcceptedEvent{}):           typedRenderer(renderDelegationAcceptedEvent),
+	reflect.TypeOf(DelegationCompleteEvent{}):           typedRenderer(renderDelegationCompleteEvent),
+	reflect.TypeOf(AdvisorStartedEvent{}):               typedRenderer(renderAdvisorStartedEvent),
+	reflect.TypeOf(AdvisorCompleteEvent{}):              typedRenderer(renderAdvisorCompleteEvent),
+	reflect.TypeOf(AdvisorBudgetExhaustedEvent{}):       typedRenderer(renderAdvisorBudgetExhaustedEvent),
+	reflect.TypeOf(AdvisorPendingInvestigationsEvent{}): typedRenderer(renderAdvisorPendingInvestigationsEvent),
+	reflect.TypeOf(PhaseTransitionEvent{}):              typedRenderer(renderPhaseTransitionEvent),
+	reflect.TypeOf(PhaseIndicatorEvent{}):               typedRenderer(renderPhaseIndicatorEvent),
 	reflect.TypeOf(ApprovalEvent{}): func(event Event) Segment {
 		return renderApprovalEvent(event, event.Payload.(ApprovalEvent))
 	},
@@ -314,6 +315,12 @@ func renderAdvisorBudgetExhaustedEvent(payload AdvisorBudgetExhaustedEvent) Segm
 		parts = append(parts, fmt.Sprintf("use=%d/%d", payload.Used, payload.MaxUses))
 	}
 	parts = appendField(parts, "message", payload.Message)
+	return Segment{Channel: ChannelStatus, Label: "advisor", Text: strings.Join(parts, " ")}
+}
+
+func renderAdvisorPendingInvestigationsEvent(payload AdvisorPendingInvestigationsEvent) Segment {
+	parts := []string{"advisor not called"}
+	parts = appendField(parts, "pending", strings.Join(payload.Pending, ", "))
 	return Segment{Channel: ChannelStatus, Label: "advisor", Text: strings.Join(parts, " ")}
 }
 

@@ -359,6 +359,78 @@ func TestReplaySessionMessagesAdvisorEvent(t *testing.T) {
 	}
 }
 
+func TestReplaySessionMessagesAdvisorPendingInvestigations(t *testing.T) {
+	t.Parallel()
+
+	const (
+		prefix      = "advisor: investigation sub-agent(s) pending"
+		validLabels = " (explore abc123, review def456). End your turn; their results arrive automatically and you will be resumed. Call the advisor afterwards if still needed."
+	)
+	tests := []struct {
+		name       string
+		content    string
+		wantLabels []string
+	}{
+		{
+			name:       "labels parsed",
+			content:    prefix + validLabels,
+			wantLabels: []string{"explore abc123", "review def456"},
+		},
+		{
+			name:    "missing label list still warns",
+			content: prefix + ". End your turn.",
+		},
+		{
+			name:    "unterminated label list still warns",
+			content: prefix + " (explore abc123",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			var events []output.Event
+			s := testNewSession(t, Dependencies{
+				BaseEvents: output.SinkFunc(func(e output.Event) { events = append(events, e) }),
+			})
+			msgs := []agent.Message{
+				{
+					Role:    agent.MessageRoleAssistant,
+					Content: "asking",
+					ToolCalls: []agent.ToolCall{
+						{ID: "call-a1", Name: "advisor", Arguments: map[string]any{"question": "which option?", "files": []any{"secret.go"}}},
+					},
+				},
+				{
+					Role:       agent.MessageRoleTool,
+					ToolCallID: "call-a1",
+					Name:       "advisor",
+					Content:    tt.content,
+				},
+			}
+			s.replaySessionMessages(msgs, nil)
+
+			var pending []output.AdvisorPendingInvestigationsEvent
+			for _, e := range events {
+				switch p := e.Payload.(type) {
+				case output.AdvisorPendingInvestigationsEvent:
+					pending = append(pending, p)
+				case output.AdvisorStartedEvent:
+					t.Fatalf("replay emitted advisor_started for a pending refusal: %+v", p)
+				case output.AdvisorCompleteEvent:
+					t.Fatalf("replay emitted advisor_complete for a pending refusal: %+v", p)
+				}
+			}
+			if len(pending) != 1 {
+				t.Fatalf("pending investigation events = %d, want 1", len(pending))
+			}
+			if got, want := strings.Join(pending[0].Pending, "|"), strings.Join(tt.wantLabels, "|"); got != want {
+				t.Fatalf("pending labels = %q, want %q", got, want)
+			}
+		})
+	}
+}
+
 func TestReplaySessionMessagesToolCallError(t *testing.T) {
 	t.Parallel()
 	var events []output.Event

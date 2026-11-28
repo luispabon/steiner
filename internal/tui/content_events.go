@@ -292,6 +292,9 @@ type delegationDisplayState struct {
 	advisorDenied         int
 	advisorQuestion       string
 	advisorFiles          []string
+	// pendingInvestigations holds the display labels of the investigation
+	// sub-agents that refused an advisor call; set only on that warning card.
+	pendingInvestigations []string
 	briefObjective        string
 	briefContext          string
 	briefDeliverable      string
@@ -459,36 +462,37 @@ func (b *contentBuffer) resolveAliasBadge(alias string) (string, string) {
 type contentEventHandler func(*contentBuffer, output.Event)
 
 var contentEventHandlers = map[string]contentEventHandler{
-	output.EventTypeThinkingChunk:             (*contentBuffer).appendThinkingChunkEvent,
-	output.EventTypeAssistantChunk:            (*contentBuffer).appendAssistantChunkEvent,
-	output.EventTypeApprovalRequested:         (*contentBuffer).appendApprovalRequestedEvent,
-	output.EventTypeApprovalAccepted:          (*contentBuffer).appendApprovalDecisionEvent,
-	output.EventTypeApprovalDenied:            (*contentBuffer).appendApprovalDecisionEvent,
-	output.EventTypeDelegationAccepted:        (*contentBuffer).appendDelegationAcceptedEvent,
-	output.EventTypeDelegationStarted:         (*contentBuffer).appendDelegationEvent,
-	output.EventTypeDelegationComplete:        (*contentBuffer).appendDelegationEvent,
-	output.EventTypeDelegationQueued:          (*contentBuffer).appendDelegationEvent,
-	output.EventTypeDelegationCacheWaiting:    (*contentBuffer).appendDelegationEvent,
-	output.EventTypeDelegationFailed:          (*contentBuffer).appendDelegationEvent,
-	output.EventTypeSubAgentsDelivered:        (*contentBuffer).appendSubAgentsDeliveredEvent,
-	output.EventTypeSubAgentResultsUnanswered: (*contentBuffer).appendSubAgentResultsUnansweredEvent,
-	output.EventTypeAdvisorStarted:            (*contentBuffer).appendAdvisorEvent,
-	output.EventTypeAdvisorComplete:           (*contentBuffer).appendAdvisorEvent,
-	output.EventTypeAdvisorBudgetExhausted:    (*contentBuffer).appendAdvisorEvent,
-	output.EventTypeProviderDiagnostic:        (*contentBuffer).appendProviderDiagnosticEvent,
-	output.EventTypeToolCallStarted:           (*contentBuffer).appendToolCallStartedEvent,
-	output.EventTypeToolCallQueued:            (*contentBuffer).appendToolCallQueuedEvent,
-	output.EventTypeToolCallFinished:          (*contentBuffer).appendToolCallFinishedEvent,
-	output.EventTypeStopReason:                (*contentBuffer).appendStopReasonEvent,
-	output.EventTypeAssistantMessage:          (*contentBuffer).appendAssistantMessageEvent,
-	output.EventTypeContextReport:             (*contentBuffer).appendContextReportEvent,
-	output.EventTypeModelCallStarted:          (*contentBuffer).appendModelCallStartedEvent,
-	output.EventTypeModelCallFinished:         (*contentBuffer).appendModelCallDiagnosticsEvent,
-	output.EventTypeContextDiagnostics:        (*contentBuffer).appendModelCallDiagnosticsEvent,
-	output.EventTypeUserInput:                 (*contentBuffer).appendUserInputEvent,
-	output.EventTypePhaseTransition:           (*contentBuffer).appendPhaseTransitionEvent,
-	output.EventTypeRunStarted:                func(*contentBuffer, output.Event) {},
-	output.EventTypeRunFinished:               func(*contentBuffer, output.Event) {},
+	output.EventTypeThinkingChunk:                (*contentBuffer).appendThinkingChunkEvent,
+	output.EventTypeAssistantChunk:               (*contentBuffer).appendAssistantChunkEvent,
+	output.EventTypeApprovalRequested:            (*contentBuffer).appendApprovalRequestedEvent,
+	output.EventTypeApprovalAccepted:             (*contentBuffer).appendApprovalDecisionEvent,
+	output.EventTypeApprovalDenied:               (*contentBuffer).appendApprovalDecisionEvent,
+	output.EventTypeDelegationAccepted:           (*contentBuffer).appendDelegationAcceptedEvent,
+	output.EventTypeDelegationStarted:            (*contentBuffer).appendDelegationEvent,
+	output.EventTypeDelegationComplete:           (*contentBuffer).appendDelegationEvent,
+	output.EventTypeDelegationQueued:             (*contentBuffer).appendDelegationEvent,
+	output.EventTypeDelegationCacheWaiting:       (*contentBuffer).appendDelegationEvent,
+	output.EventTypeDelegationFailed:             (*contentBuffer).appendDelegationEvent,
+	output.EventTypeSubAgentsDelivered:           (*contentBuffer).appendSubAgentsDeliveredEvent,
+	output.EventTypeSubAgentResultsUnanswered:    (*contentBuffer).appendSubAgentResultsUnansweredEvent,
+	output.EventTypeAdvisorStarted:               (*contentBuffer).appendAdvisorEvent,
+	output.EventTypeAdvisorComplete:              (*contentBuffer).appendAdvisorEvent,
+	output.EventTypeAdvisorBudgetExhausted:       (*contentBuffer).appendAdvisorEvent,
+	output.EventTypeAdvisorPendingInvestigations: (*contentBuffer).appendAdvisorEvent,
+	output.EventTypeProviderDiagnostic:           (*contentBuffer).appendProviderDiagnosticEvent,
+	output.EventTypeToolCallStarted:              (*contentBuffer).appendToolCallStartedEvent,
+	output.EventTypeToolCallQueued:               (*contentBuffer).appendToolCallQueuedEvent,
+	output.EventTypeToolCallFinished:             (*contentBuffer).appendToolCallFinishedEvent,
+	output.EventTypeStopReason:                   (*contentBuffer).appendStopReasonEvent,
+	output.EventTypeAssistantMessage:             (*contentBuffer).appendAssistantMessageEvent,
+	output.EventTypeContextReport:                (*contentBuffer).appendContextReportEvent,
+	output.EventTypeModelCallStarted:             (*contentBuffer).appendModelCallStartedEvent,
+	output.EventTypeModelCallFinished:            (*contentBuffer).appendModelCallDiagnosticsEvent,
+	output.EventTypeContextDiagnostics:           (*contentBuffer).appendModelCallDiagnosticsEvent,
+	output.EventTypeUserInput:                    (*contentBuffer).appendUserInputEvent,
+	output.EventTypePhaseTransition:              (*contentBuffer).appendPhaseTransitionEvent,
+	output.EventTypeRunStarted:                   func(*contentBuffer, output.Event) {},
+	output.EventTypeRunFinished:                  func(*contentBuffer, output.Event) {},
 	// ModeChanged transcript lines are appended explicitly by model_events.go
 	// so the "mode → x" wording matches other status-line conventions.
 	output.EventTypeModeChanged: func(*contentBuffer, output.Event) {},

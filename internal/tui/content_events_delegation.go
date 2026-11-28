@@ -64,6 +64,8 @@ func (b *contentBuffer) appendAdvisorEvent(event output.Event) {
 		b.handleAdvisorComplete(event)
 	case output.EventTypeAdvisorBudgetExhausted:
 		b.handleAdvisorBudgetExhausted(event)
+	case output.EventTypeAdvisorPendingInvestigations:
+		b.handleAdvisorPendingInvestigations(event)
 	case output.EventTypeThinkingChunk:
 		b.handleAdvisorThinkingChunk(event)
 	default:
