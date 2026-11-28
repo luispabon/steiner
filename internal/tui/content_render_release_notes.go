@@ -22,6 +22,10 @@ const (
 	releaseNotesCompactMinRows = 5
 	// releaseNotesMaxTitleRows bounds the title rows.
 	releaseNotesMaxTitleRows = 2
+	// releaseNotesUncappedCompactRows bounds the compact fallback when no height
+	// cap has been published yet, so a pathological link or tiny width cannot
+	// wrap into unbounded rows before layout runs.
+	releaseNotesUncappedCompactRows = 20
 )
 
 // renderReleaseNotesSegment draws a display-only release-notes card. The card
@@ -122,27 +126,22 @@ func (b *contentBuffer) releaseNotesCardRows(d *releaseNotesData, inner, total i
 // to width.
 func (b *contentBuffer) renderReleaseNotesCompact(d *releaseNotesData, width, limit int) string {
 	width = max(1, width)
+	if limit <= 0 {
+		limit = releaseNotesUncappedCompactRows
+	}
 	linkRows := releaseNotesWrap(d.link, width)
-	if limit > 0 && len(linkRows) > limit {
+	if len(linkRows) > limit {
 		return strings.Join(releaseNotesStyledRows(linkRows, limit, width, b.styles.Accent), "\n") + "\n"
 	}
-	remaining := -1 // unlimited
-	if limit > 0 {
-		remaining = limit - len(linkRows)
-	}
+	remaining := limit - len(linkRows)
 	rows := make([]string, 0, len(linkRows)+3)
-	if remaining != 0 {
+	if remaining > 0 {
 		rows = append(rows, b.renderReleaseNotesCompactTitle(d.title, width))
-		if remaining > 0 {
-			remaining--
-		}
+		remaining--
 	}
 	rows = append(rows, releaseNotesStyledRows(linkRows, -1, width, b.styles.Accent)...)
-	if d.automatic && remaining != 0 {
-		hintRows := releaseNotesWrap(releaseNotesHintText, width)
-		if remaining > 0 {
-			hintRows = releaseNotesRowLimit(hintRows, remaining, width)
-		}
+	if d.automatic && remaining > 0 {
+		hintRows := releaseNotesRowLimit(releaseNotesWrap(releaseNotesHintText, width), remaining, width)
 		rows = append(rows, releaseNotesStyledRows(hintRows, -1, width, b.styles.FgFaint)...)
 	}
 	if len(rows) == 0 {
@@ -152,15 +151,13 @@ func (b *contentBuffer) renderReleaseNotesCompact(d *releaseNotesData, width, li
 }
 
 // renderReleaseNotesCompactTitle renders the label and title on one row,
-// clamped to width; a line narrower than the label keeps the label's first
-// cells.
+// clamped to width; a line with no room for both keeps the label alone.
 func (b *contentBuffer) renderReleaseNotesCompactTitle(title string, width int) string {
 	labelStyle := b.styles.Accent.Bold(true)
-	labelWidth := lipgloss.Width(releaseNotesLabel)
-	if title == "" || width <= labelWidth {
+	titleWidth := width - lipgloss.Width(releaseNotesLabel) - 1
+	if title == "" || titleWidth < 1 {
 		return labelStyle.Render(releaseNotesClampRow(releaseNotesLabel, width))
 	}
-	titleWidth := width - labelWidth - 1
 	return labelStyle.Render(releaseNotesLabel) + " " + b.baseTextStyle().Bold(true).Render(releaseNotesClampRow(title, titleWidth))
 }
 

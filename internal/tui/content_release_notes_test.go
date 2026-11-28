@@ -134,6 +134,39 @@ func TestRenderReleaseNotesRespectsHeightCap(t *testing.T) {
 	}
 }
 
+// TestRenderReleaseNotesCompactTitleAtLabelEdge pins the width where the label
+// leaves less than one cell for the title: the title is dropped instead of
+// being clamped to one cell, which would overflow the row.
+func TestRenderReleaseNotesCompactTitleAtLabelEdge(t *testing.T) {
+	t.Parallel()
+	b := newTestBuffer(t)
+	b.AppendReleaseNotes("v1.2.3", "body", "https://example.com/v1.2.3", true)
+	b.setReleaseNotesMaxLines(20)
+	rows := releaseNotesTranscript(t, b, 16)
+	assertReleaseNotesRowWidths(t, rows, 16)
+	if got := stripANSI(rows[0]); got != releaseNotesLabel {
+		t.Fatalf("first row = %q, want the label alone", got)
+	}
+}
+
+// TestRenderReleaseNotesUncappedCompactRowBound pins the fixed row bound on the
+// uncapped compact fallback: an extreme link at a one-cell width cannot wrap
+// into unbounded rows.
+func TestRenderReleaseNotesUncappedCompactRowBound(t *testing.T) {
+	t.Parallel()
+	b := newTestBuffer(t)
+	link := "https://example.com/" + strings.Repeat("x", 500)
+	b.AppendReleaseNotes("v1.2.3", "body", link, true)
+	rows := releaseNotesTranscript(t, b, 1)
+	if len(rows) > releaseNotesUncappedCompactRows {
+		t.Fatalf("rows = %d, want <= %d", len(rows), releaseNotesUncappedCompactRows)
+	}
+	assertReleaseNotesRowWidths(t, rows, 1)
+	if last := stripANSI(rows[len(rows)-1]); !strings.HasSuffix(last, "…") {
+		t.Fatalf("last row = %q, want a truncation ellipsis", last)
+	}
+}
+
 // assertReleaseNotesRowWidths fails when any rendered row is wider than the
 // transcript width.
 func assertReleaseNotesRowWidths(t *testing.T, rows []string, width int) {
