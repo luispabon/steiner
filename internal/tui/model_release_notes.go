@@ -66,7 +66,7 @@ func (m *Model) handleReleaseNotesResultMsg(msg releaseNotesResultMsg) (tea.Mode
 	if msg.err != nil {
 		// Automatic failures stay silent and back off, including a missing
 		// release (404).
-		if err := markReleaseNotesFailure(timeNow()); err != nil {
+		if err := markReleaseNotesFailure(m.version, timeNow()); err != nil {
 			m.content.AppendNotice(noticeWarn, fmt.Sprintf("release notes state not saved: %v", err), "")
 			m.syncViewport()
 		}
@@ -100,7 +100,7 @@ func (m *Model) executeShowReleaseNotesAction() (tea.Model, tea.Cmd) {
 	m.input.Reset()
 	m.relayoutInput()
 	if m.fetchReleaseNotesFunc == nil {
-		m.content.AppendLine("status: release notes are unavailable for release builds only")
+		m.content.AppendLine("status: release notes are available for stable release builds only")
 		m.syncViewport()
 		return m, nil
 	}

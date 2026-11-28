@@ -131,7 +131,7 @@ func TestReleaseNotesTUIConfigGateMatrix(t *testing.T) {
 			wantFetch: true,
 			setup: func(t *testing.T) {
 				t.Helper()
-				if err := prefs.MarkReleaseNotesFailure(now); err != nil {
+				if err := prefs.MarkReleaseNotesFailure("1.2.3", now); err != nil {
 					t.Fatalf("MarkReleaseNotesFailure() = %v", err)
 				}
 			},
@@ -144,7 +144,20 @@ func TestReleaseNotesTUIConfigGateMatrix(t *testing.T) {
 			wantAuto:  true,
 			setup: func(t *testing.T) {
 				t.Helper()
-				if err := prefs.MarkReleaseNotesFailure(now.Add(-7 * time.Hour)); err != nil {
+				if err := prefs.MarkReleaseNotesFailure("1.2.3", now.Add(-7*time.Hour)); err != nil {
+					t.Fatalf("MarkReleaseNotesFailure() = %v", err)
+				}
+			},
+		},
+		{
+			name:      "failure backoff recorded for another version",
+			version:   "2.0.0",
+			channel:   "stable",
+			wantFetch: true,
+			wantAuto:  true,
+			setup: func(t *testing.T) {
+				t.Helper()
+				if err := prefs.MarkReleaseNotesFailure("1.2.3", now); err != nil {
 					t.Fatalf("MarkReleaseNotesFailure() = %v", err)
 				}
 			},

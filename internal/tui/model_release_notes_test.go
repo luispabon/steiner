@@ -21,8 +21,9 @@ type releaseNotesCall struct {
 // releaseNotesSeams replaces the prefs writers for one test and reports what
 // they recorded.
 type releaseNotesSeams struct {
-	shownVersions []string
-	failures      []time.Time
+	shownVersions   []string
+	failureVersions []string
+	failures        []time.Time
 }
 
 func stubReleaseNotesSeams(t *testing.T, shownErr, failureErr error) *releaseNotesSeams {
@@ -33,7 +34,8 @@ func stubReleaseNotesSeams(t *testing.T, shownErr, failureErr error) *releaseNot
 		s.shownVersions = append(s.shownVersions, version)
 		return shownErr
 	}
-	markReleaseNotesFailure = func(now time.Time) error {
+	markReleaseNotesFailure = func(version string, now time.Time) error {
+		s.failureVersions = append(s.failureVersions, version)
 		s.failures = append(s.failures, now)
 		return failureErr
 	}
@@ -197,6 +199,9 @@ func TestReleaseNotesAutomaticFailureIsSilentWithBackoff(t *testing.T) {
 	if len(seams.failures) != 1 || seams.failures[0].IsZero() {
 		t.Fatalf("failures = %#v, want one recorded failure time", seams.failures)
 	}
+	if len(seams.failureVersions) != 1 || seams.failureVersions[0] != "1.2.3" {
+		t.Fatalf("failure versions = %#v, want [1.2.3]", seams.failureVersions)
+	}
 	if len(m.content.segments) != before {
 		t.Fatalf("transcript grew by %d segments, want silent failure", len(m.content.segments)-before)
 	}
@@ -294,8 +299,8 @@ func TestReleaseNotesCommandUnavailableOnDevBuild(t *testing.T) {
 	if m.releaseNotesFetching {
 		t.Fatal("release-notes fetch started on a dev build")
 	}
-	if got := lastSegmentText(m); !strings.Contains(got, "unavailable") {
-		t.Fatalf("last segment = %q, want an unavailable status", got)
+	if got := lastSegmentText(m); !strings.Contains(got, "stable release builds only") {
+		t.Fatalf("last segment = %q, want the build-availability status", got)
 	}
 }
 
