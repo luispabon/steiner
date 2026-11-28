@@ -8,6 +8,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
+	"github.com/luispabon/steiner/internal/output"
 	"github.com/luispabon/steiner/internal/tui/prefs"
 	"github.com/luispabon/steiner/internal/update"
 )
@@ -304,25 +305,36 @@ func TestReleaseNotesCommandUnavailableOnDevBuild(t *testing.T) {
 	}
 }
 
-func TestReleaseNotesCommandRefusedWhileStreaming(t *testing.T) {
-	fetches := 0
-	m := releaseNotesTestModel(t, Config{Version: "1.2.3", FetchReleaseNotesFunc: func() (update.ReleaseNotes, error) {
-		fetches++
-		return update.ReleaseNotes{}, nil
-	}})
-	m.status.mode = "running"
-	m.input.SetValue("/release-notes")
-
-	// The key path steers input during a run, so exercise the command entry
-	// point directly: the command must still refuse to insert mid-stream.
-	next, _ := m.handleEnter()
-	m = next.(*Model)
-
-	if m.releaseNotesFetching || fetches != 0 {
-		t.Fatalf("fetch started mid-stream: fetching=%v fetches=%d", m.releaseNotesFetching, fetches)
+func TestReleaseNotesCommandRefusedWhileBusy(t *testing.T) {
+	tests := []struct {
+		name string
+		busy func(*Model)
+	}{
+		{"streaming run", func(m *Model) { m.status.mode = "running" }},
+		{"compaction", func(m *Model) { m.compaction = compactionState{active: true} }},
 	}
-	if got := lastSegmentText(m); !strings.Contains(got, "in progress") {
-		t.Fatalf("last segment = %q, want a busy status", got)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			fetches := 0
+			m := releaseNotesTestModel(t, Config{Version: "1.2.3", FetchReleaseNotesFunc: func() (update.ReleaseNotes, error) {
+				fetches++
+				return update.ReleaseNotes{}, nil
+			}})
+			tt.busy(m)
+			m.input.SetValue("/release-notes")
+
+			// The key path steers input during a run, so exercise the command
+			// entry point directly: the command must still refuse while busy.
+			next, _ := m.handleEnter()
+			m = next.(*Model)
+
+			if m.releaseNotesFetching || fetches != 0 {
+				t.Fatalf("fetch started while busy: fetching=%v fetches=%d", m.releaseNotesFetching, fetches)
+			}
+			if got := lastSegmentText(m); !strings.Contains(got, "retry after it finishes") {
+				t.Fatalf("last segment = %q, want a retry-after-run busy status", got)
+			}
+		})
 	}
 }
 
@@ -451,29 +463,62 @@ func TestReleaseNotesAutomaticResultDroppedWhileRunning(t *testing.T) {
 	}
 }
 
-func TestReleaseNotesManualAndPromotedResultsDeferredWhileBusy(t *testing.T) {
+// releaseNotesStreamSnapshot captures the live stream state a busy result must
+// not disturb. Every field is comparable, so snapshots compare with ==.
+type releaseNotesStreamSnapshot struct {
+	streaming bool
+	phase     string
+	source    output.ChunkSource
+	buffer    string
+	hadChunks bool
+	segments  int
+}
+
+func snapshotReleaseNotesStream(m *Model) releaseNotesStreamSnapshot {
+	return releaseNotesStreamSnapshot{
+		streaming: m.content.streaming,
+		phase:     m.content.streamingPhase,
+		source:    m.content.streamingSource,
+		buffer:    m.content.streamBuffer,
+		hadChunks: m.content.hadChunks,
+		segments:  len(m.content.segments),
+	}
+}
+
+func TestReleaseNotesBusyResultsLeaveStreamUntouched(t *testing.T) {
 	tests := []struct {
 		name         string
 		msgAutomatic bool
-		promote      bool
+		err          error
+		stream       bool
 		busy         func(*Model)
 	}{
 		{
-			name:         "promoted result after oneshot started",
+			name:         "promoted success while streaming",
 			msgAutomatic: true,
-			promote:      true,
-			busy:         func(m *Model) { m.oneshotRunning = true },
+			stream:       true,
 		},
 		{
-			name: "manual result after run started",
-			busy: func(m *Model) { m.status.mode = "running" },
+			name:         "promoted failure while streaming",
+			msgAutomatic: true,
+			err:          errors.New("no release for this version"),
+			stream:       true,
 		},
 		{
-			name: "manual result after oneshot started",
+			name:   "manual success while streaming",
+			stream: true,
+		},
+		{
+			name:   "manual failure while streaming",
+			err:    errors.New("rate limited; set STEINER_GITHUB_TOKEN"),
+			stream: true,
+		},
+		{
+			name: "manual success during oneshot",
 			busy: func(m *Model) { m.oneshotRunning = true },
 		},
 		{
-			name: "manual result after compaction started",
+			name: "manual success during compaction",
 			busy: func(m *Model) { m.compaction = compactionState{active: true} },
 		},
 	}
@@ -491,21 +536,35 @@ func TestReleaseNotesManualAndPromotedResultsDeferredWhileBusy(t *testing.T) {
 			if !m.releaseNotesFetching {
 				t.Fatal("/release-notes did not leave a fetch in flight")
 			}
-			tt.busy(m)
+			if tt.busy != nil {
+				tt.busy(m)
+			}
+			if tt.stream {
+				m = updateModel(t, m, runtimeEventMsg{Event: output.NewAssistantChunkEventWithSource(1, "partial answer", output.ChunkSourceAssistant)})
+				if !m.content.streaming || m.content.streamingPhase == "" {
+					t.Fatalf("stream not live before the result: streaming=%v phase=%q", m.content.streaming, m.content.streamingPhase)
+				}
+			}
+			before := snapshotReleaseNotesStream(m)
 
 			m = updateModel(t, m, releaseNotesResultMsg{
 				notes:     update.ReleaseNotes{Title: "v1.2.3", Body: "body", URL: "https://example.test/release"},
+				err:       tt.err,
 				automatic: tt.msgAutomatic,
 			})
 
+			after := snapshotReleaseNotesStream(m)
+			if after != before {
+				t.Fatalf("busy result changed the stream: before %+v, after %+v", before, after)
+			}
+			if len(after.buffer) == 0 && tt.stream {
+				t.Fatal("stream buffer empty after a busy result, want the partial answer intact")
+			}
 			if len(*calls) != 0 {
 				t.Fatalf("appends = %#v, want none while busy", *calls)
 			}
 			if len(seams.shownVersions) != 0 || len(seams.failures) != 0 {
 				t.Fatalf("state writes = shown %#v, failures %#v; want none", seams.shownVersions, seams.failures)
-			}
-			if got := lastSegmentText(m); !strings.Contains(got, "after it finishes") {
-				t.Fatalf("last segment = %q, want a retry-after-run status", got)
 			}
 			if m.releaseNotesFetching || m.releaseNotesInFlightAuto || m.releaseNotesPromoteManual {
 				t.Fatalf("in-flight state not cleared: fetching=%v automatic=%v promote=%v",

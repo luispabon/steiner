@@ -48,15 +48,15 @@ func (m *Model) handleReleaseNotesResultMsg(msg releaseNotesResultMsg) (tea.Mode
 	m.releaseNotesInFlightAuto = false
 	m.releaseNotesPromoteManual = false
 	if !msg.automatic || promoted {
-		if msg.err != nil {
-			m.appendError(msg.err)
-			m.syncViewport()
+		if m.releaseNotesBusy() {
+			// Every transcript write finalizes a live stream, so a busy session
+			// drops the result with no output at all: neither the card nor an
+			// error notice may land here. The user must retry /release-notes
+			// once the run finishes.
 			return m, nil
 		}
-		if m.releaseNotesBusy() {
-			// The fetch outlived the composer, so the card would land inside the
-			// run's transcript. Report it and let the user ask again afterwards.
-			m.content.AppendLine("status: release notes were not shown while a run is in progress; run /release-notes after it finishes")
+		if msg.err != nil {
+			m.appendError(msg.err)
 			m.syncViewport()
 			return m, nil
 		}
@@ -108,8 +108,9 @@ func (m *Model) appendReleaseNotes(notes update.ReleaseNotes, automatic bool) {
 
 // executeShowReleaseNotesAction shows the running version's notes on demand.
 // Manual display bypasses the release-notes state and backoff and never
-// writes them. The card is refused while a run is active so a display-only
-// block is never spliced into a streamed response.
+// writes them. The request is refused while any run, tool call, delegation,
+// compaction or oneshot owns the session, and the refusal says to retry after
+// it finishes: a fetch started mid-run would only be dropped when it lands.
 func (m *Model) executeShowReleaseNotesAction() (tea.Model, tea.Cmd) {
 	m.input.Reset()
 	m.relayoutInput()
@@ -118,8 +119,8 @@ func (m *Model) executeShowReleaseNotesAction() (tea.Model, tea.Cmd) {
 		m.syncViewport()
 		return m, nil
 	}
-	if m.hasActiveConversation() {
-		m.content.AppendLine("status: cannot show release notes while a run is in progress")
+	if m.releaseNotesBusy() {
+		m.content.AppendLine("status: cannot show release notes while a run is in progress; retry after it finishes")
 		m.syncViewport()
 		return m, nil
 	}
