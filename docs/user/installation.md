@@ -94,7 +94,7 @@ export STEINER_GITHUB_TOKEN=ghp_...
 
 ### Network timeouts
 
-Update requests fail instead of hanging: release lookups time out after 30 seconds, the checksums file after 60 seconds and the binary after 15 minutes. A request that makes no progress for 30 seconds is abandoned.
+Update requests fail instead of hanging: release lookups time out after 30 seconds, the checksums file after 60 seconds and the binary after 15 minutes. A request that makes no progress for 30 seconds is abandoned. Release-notes fetches are separate and time out after 5 seconds.
 
 ### Update notices
 
