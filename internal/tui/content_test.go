@@ -419,6 +419,82 @@ func TestAppendEventAdvisorLifecycle(t *testing.T) {
 	}
 }
 
+func TestAdvisorPendingInvestigationsCard(t *testing.T) {
+	t.Parallel()
+	buffer := newTestBuffer(t)
+	buffer.AppendEvent(output.NewAdvisorPendingInvestigationsEvent([]string{"explore abc123", "review def456"}))
+
+	if len(buffer.segments) != 1 {
+		t.Fatalf("segments = %d, want one warning card and no advisor output", len(buffer.segments))
+	}
+	seg := buffer.segments[0]
+	if seg.kind != segmentDelegation || seg.delegData == nil {
+		t.Fatalf("segment = %#v, want an advisor delegation card", seg)
+	}
+	dd := seg.delegData
+	if !dd.isAdvisor || dd.status != "pending_investigations" || dd.resultStatus != "not called" {
+		t.Fatalf("card state = %+v, want advisor pending_investigations/not called", dd)
+	}
+	if !dd.collapsed {
+		t.Fatal("warning card must start collapsed")
+	}
+	if dd.advisorUse != 0 || dd.advisorDenied != 0 {
+		t.Fatalf("advisor use/denied = %d/%d, want 0/0", dd.advisorUse, dd.advisorDenied)
+	}
+	if buffer.activeAdvisorSegment != 0 {
+		t.Fatalf("activeAdvisorSegment = %d, want 0 because no advisor call ran", buffer.activeAdvisorSegment)
+	}
+
+	header := stripANSI(buffer.renderDelegationHeader(dd, 100))
+	if !strings.Contains(header, "Not called: waiting for investigation sub-agents") {
+		t.Fatalf("collapsed header = %q, want the refusal reason", header)
+	}
+	if strings.Contains(header, "Advisor output") {
+		t.Fatalf("collapsed header = %q, must not show advisor output", header)
+	}
+
+	dd.collapsed = false
+	body := stripANSI(strings.Join(buffer.renderDelegationBoxRows(dd, 100), "\n"))
+	for _, label := range []string{"explore abc123", "review def456"} {
+		if !strings.Contains(body, label) {
+			t.Fatalf("expanded body missing label %q: %q", label, body)
+		}
+	}
+	if strings.Contains(body, "Advisor output") {
+		t.Fatalf("expanded body = %q, must not show advisor output", body)
+	}
+}
+
+func TestAdvisorPendingInvestigationsLabelsBoundedAndSanitized(t *testing.T) {
+	t.Parallel()
+	buffer := newTestBuffer(t)
+	labels := []string{
+		"\x1b]8;;https://example.test\x1b\\explore abc123\x1b]8;;\x1b\\",
+		strings.Repeat("z", 300),
+	}
+	for i := range 10 {
+		labels = append(labels, "explore id"+strconv.Itoa(i))
+	}
+	buffer.AppendEvent(output.NewAdvisorPendingInvestigationsEvent(labels))
+
+	dd := buffer.segments[0].delegData
+	if len(dd.pendingInvestigations) != 8 {
+		t.Fatalf("pending labels = %d, want 8", len(dd.pendingInvestigations))
+	}
+	for _, label := range dd.pendingInvestigations {
+		if len([]rune(label)) > 120 {
+			t.Fatalf("label %q is %d runes, want at most 120", label, len([]rune(label)))
+		}
+	}
+
+	dd.collapsed = false
+	for _, row := range buffer.renderDelegationBoxRows(dd, 100) {
+		if strings.Contains(row, "\x1b]") {
+			t.Fatalf("rendered row kept an OSC sequence: %q", row)
+		}
+	}
+}
+
 func TestAppendEventAdvisorLifecycleFailure(t *testing.T) {
 	t.Parallel()
 	buffer := &contentBuffer{

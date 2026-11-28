@@ -327,7 +327,7 @@ func (m *Model) shouldSuppressInterruptedRunEvent(event output.Event) bool {
 		return false
 	}
 	switch event.Type {
-	case output.EventTypeRunStarted, output.EventTypeRunFinished, output.EventTypeStopReason, output.EventTypeHistoryLoaded, output.EventTypeContextReport, output.EventTypeToolCallFinished, output.EventTypeAdvisorComplete:
+	case output.EventTypeRunStarted, output.EventTypeRunFinished, output.EventTypeStopReason, output.EventTypeHistoryLoaded, output.EventTypeContextReport, output.EventTypeToolCallFinished, output.EventTypeAdvisorComplete, output.EventTypeAdvisorPendingInvestigations:
 		return false
 	default:
 		return true

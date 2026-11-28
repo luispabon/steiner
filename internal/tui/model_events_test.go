@@ -596,6 +596,25 @@ func TestAdvisorFlagResetOnInterruptedRunCompletion(t *testing.T) {
 	}
 }
 
+func TestAdvisorPendingInvestigationsSurvivesInterrupt(t *testing.T) {
+	t.Parallel()
+	m := newModel(Config{}, nil)
+	m.interruptPending = true
+
+	event := output.NewAdvisorPendingInvestigationsEvent([]string{"explore abc123"})
+	if m.shouldSuppressInterruptedRunEvent(event) {
+		t.Fatal("pending-investigations event suppressed while an interrupt is pending")
+	}
+	_ = m.applyEvent(event)
+
+	for _, seg := range m.content.segments {
+		if seg.kind == segmentDelegation && seg.delegData != nil && seg.delegData.status == "pending_investigations" {
+			return
+		}
+	}
+	t.Fatalf("pending-investigations warning card missing from %d segments", len(m.content.segments))
+}
+
 func TestApplyEventModelWaitingStateOmitsModelDetail(t *testing.T) {
 	t.Parallel()
 	cases := []struct {

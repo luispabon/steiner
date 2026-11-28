@@ -113,6 +113,13 @@ func (b *contentBuffer) delegationSectionRows(dd *delegationDisplayState, width 
 				rows = append(rows, delegationRow{kind: delegationRowFilesBody, text: line})
 			}
 		}
+		if len(dd.pendingInvestigations) > 0 {
+			hasSections = true
+			rows = append(rows, delegationRow{kind: delegationRowQuestionHeader, text: b.renderDelegationSectionHeader("pending investigations")})
+			for _, line := range b.renderBulletList(dd.pendingInvestigations, width, b.styles.FgMute) {
+				rows = append(rows, delegationRow{kind: delegationRowQuestionBody, text: line})
+			}
+		}
 		if dd.advisorDenied > 0 {
 			hasSections = true
 			denialLine := b.renderAdvisorDenialWarning(dd, width)

@@ -97,6 +97,9 @@ const (
 	// EventTypeAdvisorBudgetExhausted marks a skipped advisor call because the
 	// per-run budget was already exhausted.
 	EventTypeAdvisorBudgetExhausted = "advisor_budget_exhausted"
+	// EventTypeAdvisorPendingInvestigations marks an advisor call refused
+	// because investigation sub-agents were still pending.
+	EventTypeAdvisorPendingInvestigations = "advisor_pending_investigations"
 	// EventTypePhaseTransition marks a oneshot phase transition.
 	EventTypePhaseTransition = "phase_transition"
 	// EventTypePhaseIndicator marks a oneshot phase status indicator.

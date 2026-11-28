@@ -108,6 +108,48 @@ func cloneAdvisorReductionInfo(info *AdvisorReductionInfo) *AdvisorReductionInfo
 	return &cloned
 }
 
+// AdvisorPendingInvestigationsEvent records an advisor call refused because
+// investigation sub-agents were still pending. It carries display labels only:
+// the steering message and requested files are never included.
+type AdvisorPendingInvestigationsEvent struct {
+	Pending []string `json:"pending,omitempty"`
+}
+
+const (
+	// maxAdvisorPendingLabels bounds how many labels one event carries.
+	maxAdvisorPendingLabels = 8
+	// maxAdvisorPendingLabelLen bounds one label in characters.
+	maxAdvisorPendingLabelLen = 120
+)
+
+// NewAdvisorPendingInvestigationsEvent creates an
+// advisor_pending_investigations event. Labels are trimmed, empty labels are
+// dropped, and the list is bounded so a replayed or malformed result cannot
+// grow the event.
+func NewAdvisorPendingInvestigationsEvent(labels []string) Event {
+	return newEvent(EventTypeAdvisorPendingInvestigations, AdvisorPendingInvestigationsEvent{
+		Pending: normalizeAdvisorPendingLabels(labels),
+	})
+}
+
+func normalizeAdvisorPendingLabels(labels []string) []string {
+	normalized := make([]string, 0, min(len(labels), maxAdvisorPendingLabels))
+	for _, label := range labels {
+		label = strings.TrimSpace(label)
+		if label == "" {
+			continue
+		}
+		normalized = append(normalized, TruncateWithEllipsis(label, maxAdvisorPendingLabelLen))
+		if len(normalized) == maxAdvisorPendingLabels {
+			break
+		}
+	}
+	if len(normalized) == 0 {
+		return nil
+	}
+	return normalized
+}
+
 // NewAdvisorBudgetExhaustedEvent creates an advisor_budget_exhausted event.
 func NewAdvisorBudgetExhaustedEvent(model string, used, maxUses int, message, question string, files []string) Event {
 	return newEvent(EventTypeAdvisorBudgetExhausted, AdvisorBudgetExhaustedEvent{

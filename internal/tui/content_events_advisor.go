@@ -154,6 +154,32 @@ func (b *contentBuffer) handleAdvisorBudgetExhausted(event output.Event) {
 	})
 }
 
+// handleAdvisorPendingInvestigations renders the warning card for a call the
+// guard refused. It is not an advisor call, so it carries no advisor output,
+// use count, or denial.
+func (b *contentBuffer) handleAdvisorPendingInvestigations(event output.Event) {
+	payload, ok := event.Payload.(output.AdvisorPendingInvestigationsEvent)
+	if !ok {
+		b.appendStyled(strings.TrimSpace(output.FormatEvent(event)), segmentStatus)
+		return
+	}
+
+	b.segments = append(b.segments, contentSegment{
+		kind: segmentDelegation,
+		delegData: &delegationDisplayState{
+			isAdvisor:             true,
+			toolLabel:             "advisor",
+			taskPreview:           "stronger-model steering",
+			currentOperation:      "Not called: waiting for investigation sub-agents",
+			status:                "pending_investigations",
+			resultStatus:          "not called",
+			collapsed:             true,
+			pendingInvestigations: payload.Pending,
+		},
+		renderDirty: true,
+	})
+}
+
 func (b *contentBuffer) appendScopedAdvisorBudgetExhausted(agentID string, payload output.AdvisorBudgetExhaustedEvent) bool {
 	loc, active := b.activeDelegations[agentID]
 	if !active || loc.dd == nil {

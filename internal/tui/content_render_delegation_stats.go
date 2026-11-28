@@ -114,6 +114,8 @@ func (b *contentBuffer) renderDelegationStatsStatus(status string) string {
 		return label + b.styles.SuccessStyle.Render(status)
 	case "budget exhausted":
 		return label + b.styles.Warn.Render(status)
+	case "not called":
+		return label + b.styles.Warn.Render(status)
 	case "failed", "error":
 		return label + b.styles.ErrorStyle.Render(status)
 	default:

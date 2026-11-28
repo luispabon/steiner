@@ -24,6 +24,10 @@ func TestDevLogParamsFor(t *testing.T) {
 		callID   string
 	}{
 		{
+			name:  "advisor pending investigations warning never reaches the dev log",
+			event: output.NewAdvisorPendingInvestigationsEvent([]string{"explore abc123"}),
+		},
+		{
 			name:     "provider retry is a warning",
 			event:    output.NewProviderDiagnosticEvent(output.ProviderDiagnosticEvent{Kind: output.DiagnosticKindRetry, Severity: "warning", Message: "retrying turn", Attempt: 1, MaxAttempts: 3}),
 			want:     true,

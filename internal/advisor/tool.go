@@ -163,6 +163,7 @@ func (s *handlerState) handle(ctx context.Context, deps HandlerDeps, input map[s
 	// repeat-failure guard and abort the run.
 	if deps.PendingInvestigations != nil {
 		if labels := deps.PendingInvestigations(); len(labels) > 0 {
+			emitEvent(deps.Events, output.NewAdvisorPendingInvestigationsEvent(labels))
 			return PendingInvestigationsMessage(labels), nil
 		}
 	}

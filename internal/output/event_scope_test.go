@@ -312,6 +312,77 @@ func TestWithAPICallIdentity(t *testing.T) {
 	}
 }
 
+func TestAdvisorPendingInvestigationsEventRendersAndBounds(t *testing.T) {
+	t.Parallel()
+
+	longLabel := strings.Repeat("x", 200)
+	labels := []string{" explore abc123 ", "", longLabel}
+	for i := range 10 {
+		labels = append(labels, "explore id"+string(rune('a'+i)))
+	}
+
+	event := NewAdvisorPendingInvestigationsEvent(labels)
+	if event.Type != EventTypeAdvisorPendingInvestigations {
+		t.Fatalf("event type = %q, want %q", event.Type, EventTypeAdvisorPendingInvestigations)
+	}
+	payload, ok := event.Payload.(AdvisorPendingInvestigationsEvent)
+	if !ok {
+		t.Fatalf("payload = %T, want AdvisorPendingInvestigationsEvent", event.Payload)
+	}
+	if len(payload.Pending) != maxAdvisorPendingLabels {
+		t.Fatalf("pending labels = %d, want %d", len(payload.Pending), maxAdvisorPendingLabels)
+	}
+	if got := payload.Pending[0]; got != "explore abc123" {
+		t.Fatalf("first label = %q, want trimmed 'explore abc123'", got)
+	}
+	if got := len([]rune(payload.Pending[1])); got != maxAdvisorPendingLabelLen {
+		t.Fatalf("long label runes = %d, want %d", got, maxAdvisorPendingLabelLen)
+	}
+	if strings.Contains(payload.Pending[1], longLabel) {
+		t.Fatal("long label was not truncated")
+	}
+
+	rendered := renderEvent(event)
+	if !strings.Contains(rendered.Text, "advisor not called") || !strings.Contains(rendered.Text, "pending=explore abc123") {
+		t.Fatalf("rendered text = %q, want advisor not called summary with pending labels", rendered.Text)
+	}
+
+	data, err := json.Marshal(event)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), `"type":"advisor_pending_investigations"`) || !strings.Contains(string(data), `"pending":`) {
+		t.Fatalf("event JSON = %s, want pending labels", data)
+	}
+	if strings.Contains(string(data), "question") || strings.Contains(string(data), "files") {
+		t.Fatalf("event JSON = %s, want no steering message or file arguments", data)
+	}
+}
+
+func TestAdvisorPendingInvestigationsRenderingSanitizesLabels(t *testing.T) {
+	t.Parallel()
+
+	event := NewAdvisorPendingInvestigationsEvent([]string{
+		"\x1b[31mexplore\x1b[0m abc123",
+		"review\n\x1b]8;;https://evil.test\x1b\\def456\x1b]8;;\x1b\\",
+		"evaluate\tghi",
+		"\x1b[2J\x1b[1;1Hspoofed",
+	})
+	got := renderEvent(event).Text
+
+	if strings.ContainsAny(got, "\x1b\n\t\r") {
+		t.Fatalf("rendered text = %q, want no terminal controls, newlines, or tabs", got)
+	}
+	if strings.Contains(got, "evil.test") {
+		t.Fatalf("rendered text = %q, want OSC hyperlink target stripped", got)
+	}
+	for _, want := range []string{"pending=explore abc123", "review def456", "evaluate ghi", "spoofed"} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("rendered text = %q, want %q", got, want)
+		}
+	}
+}
+
 func TestAdvisorEventsRender(t *testing.T) {
 	start := renderEvent(NewAdvisorStartedEvent("advisor-model", 1, 2, "", nil))
 	if got := start.Text; !strings.Contains(got, "advisor started") || !strings.Contains(got, "use=1/2") {

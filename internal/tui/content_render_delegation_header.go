@@ -121,6 +121,8 @@ func (b *contentBuffer) renderDelegationHeaderStatus(dd *delegationDisplayState)
 		styled = b.styles.SuccessStyle.Render("✓")
 	case "budget_exhausted":
 		styled = b.styles.Warn.Render("!")
+	case "pending_investigations":
+		styled = b.styles.Warn.Render("!")
 	case "failed":
 		styled = b.styles.ErrorStyle.Render("✗")
 	default:
@@ -162,6 +164,8 @@ func (b *contentBuffer) renderDelegationHeaderMeta(dd *delegationDisplayState) s
 	case "budget_exhausted":
 		metaParts := delegationBudgetMeta(dd)
 		parts = append(parts, b.renderStyledDelegationMeta(metaParts))
+	case "pending_investigations":
+		parts = append(parts, b.styles.FgDim.Render("not called"))
 	case "failed":
 		metaParts := delegationFailedMeta(dd)
 		parts = append(parts, b.renderStyledDelegationMeta(metaParts))

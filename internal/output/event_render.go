@@ -31,19 +31,20 @@ var eventRenderers = map[reflect.Type]func(Event) Segment{
 		payload := event.Payload.(ContextReportEvent)
 		return Segment{Channel: ChannelAssistant, Label: "context", Text: payload.Content}
 	},
-	reflect.TypeOf(ModelCallStartedEvent{}):       typedRenderer(renderModelCallStartedEvent),
-	reflect.TypeOf(ModelCallFinishedEvent{}):      typedRenderer(renderModelCallFinishedEvent),
-	reflect.TypeOf(ToolCallStartedEvent{}):        typedRenderer(renderToolCallStartedEvent),
-	reflect.TypeOf(ToolCallQueuedEvent{}):         typedRenderer(renderToolCallQueuedEvent),
-	reflect.TypeOf(ToolCallFinishedEvent{}):       typedRenderer(renderToolCallFinishedEvent),
-	reflect.TypeOf(BashArtifactTruncatedEvent{}):  typedRenderer(renderBashArtifactTruncatedEvent),
-	reflect.TypeOf(DelegationAcceptedEvent{}):     typedRenderer(renderDelegationAcceptedEvent),
-	reflect.TypeOf(DelegationCompleteEvent{}):     typedRenderer(renderDelegationCompleteEvent),
-	reflect.TypeOf(AdvisorStartedEvent{}):         typedRenderer(renderAdvisorStartedEvent),
-	reflect.TypeOf(AdvisorCompleteEvent{}):        typedRenderer(renderAdvisorCompleteEvent),
-	reflect.TypeOf(AdvisorBudgetExhaustedEvent{}): typedRenderer(renderAdvisorBudgetExhaustedEvent),
-	reflect.TypeOf(PhaseTransitionEvent{}):        typedRenderer(renderPhaseTransitionEvent),
-	reflect.TypeOf(PhaseIndicatorEvent{}):         typedRenderer(renderPhaseIndicatorEvent),
+	reflect.TypeOf(ModelCallStartedEvent{}):             typedRenderer(renderModelCallStartedEvent),
+	reflect.TypeOf(ModelCallFinishedEvent{}):            typedRenderer(renderModelCallFinishedEvent),
+	reflect.TypeOf(ToolCallStartedEvent{}):              typedRenderer(renderToolCallStartedEvent),
+	reflect.TypeOf(ToolCallQueuedEvent{}):               typedRenderer(renderToolCallQueuedEvent),
+	reflect.TypeOf(ToolCallFinishedEvent{}):             typedRenderer(renderToolCallFinishedEvent),
+	reflect.TypeOf(BashArtifactTruncatedEvent{}):        typedRenderer(renderBashArtifactTruncatedEvent),
+	reflect.TypeOf(DelegationAcceptedEvent{}):           typedRenderer(renderDelegationAcceptedEvent),
+	reflect.TypeOf(DelegationCompleteEvent{}):           typedRenderer(renderDelegationCompleteEvent),
+	reflect.TypeOf(AdvisorStartedEvent{}):               typedRenderer(renderAdvisorStartedEvent),
+	reflect.TypeOf(AdvisorCompleteEvent{}):              typedRenderer(renderAdvisorCompleteEvent),
+	reflect.TypeOf(AdvisorBudgetExhaustedEvent{}):       typedRenderer(renderAdvisorBudgetExhaustedEvent),
+	reflect.TypeOf(AdvisorPendingInvestigationsEvent{}): typedRenderer(renderAdvisorPendingInvestigationsEvent),
+	reflect.TypeOf(PhaseTransitionEvent{}):              typedRenderer(renderPhaseTransitionEvent),
+	reflect.TypeOf(PhaseIndicatorEvent{}):               typedRenderer(renderPhaseIndicatorEvent),
 	reflect.TypeOf(ApprovalEvent{}): func(event Event) Segment {
 		return renderApprovalEvent(event, event.Payload.(ApprovalEvent))
 	},
@@ -314,6 +315,23 @@ func renderAdvisorBudgetExhaustedEvent(payload AdvisorBudgetExhaustedEvent) Segm
 		parts = append(parts, fmt.Sprintf("use=%d/%d", payload.Used, payload.MaxUses))
 	}
 	parts = appendField(parts, "message", payload.Message)
+	return Segment{Channel: ChannelStatus, Label: "advisor", Text: strings.Join(parts, " ")}
+}
+
+// advisorPendingLabelReplacer keeps a model-supplied pending label on one
+// display line; SanitizeDisplayText leaves newlines and tabs in place.
+var advisorPendingLabelReplacer = strings.NewReplacer("\n", " ", "\t", " ", "\r", " ")
+
+func renderAdvisorPendingInvestigationsEvent(payload AdvisorPendingInvestigationsEvent) Segment {
+	parts := []string{"advisor not called"}
+	labels := make([]string, 0, len(payload.Pending))
+	for _, label := range payload.Pending {
+		label = strings.TrimSpace(advisorPendingLabelReplacer.Replace(SanitizeDisplayText(label)))
+		if label != "" {
+			labels = append(labels, label)
+		}
+	}
+	parts = appendField(parts, "pending", strings.Join(labels, ", "))
 	return Segment{Channel: ChannelStatus, Label: "advisor", Text: strings.Join(parts, " ")}
 }
 
