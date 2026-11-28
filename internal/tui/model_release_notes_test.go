@@ -405,9 +405,23 @@ func TestReleaseNotesAutomaticResultDroppedWhileRunning(t *testing.T) {
 	tests := []struct {
 		name string
 		msg  releaseNotesResultMsg
+		busy func(*Model)
 	}{
-		{name: "success", msg: releaseNotesResultMsg{notes: update.ReleaseNotes{Title: "v1.2.3"}, automatic: true}},
-		{name: "failure", msg: releaseNotesResultMsg{err: errors.New("no release"), automatic: true}},
+		{
+			name: "success while streaming",
+			msg:  releaseNotesResultMsg{notes: update.ReleaseNotes{Title: "v1.2.3"}, automatic: true},
+			busy: func(m *Model) { m.status.mode = "running" },
+		},
+		{
+			name: "failure while streaming",
+			msg:  releaseNotesResultMsg{err: errors.New("no release"), automatic: true},
+			busy: func(m *Model) { m.status.mode = "running" },
+		},
+		{
+			name: "success during oneshot",
+			msg:  releaseNotesResultMsg{notes: update.ReleaseNotes{Title: "v1.2.3"}, automatic: true},
+			busy: func(m *Model) { m.oneshotRunning = true },
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -416,7 +430,7 @@ func TestReleaseNotesAutomaticResultDroppedWhileRunning(t *testing.T) {
 				return update.ReleaseNotes{}, nil
 			}, AutoReleaseNotes: true})
 			calls := captureReleaseNotesAppends(m)
-			m.status.mode = "running"
+			tt.busy(m)
 			before := len(m.content.segments)
 
 			m = updateModel(t, m, tt.msg)
@@ -432,6 +446,70 @@ func TestReleaseNotesAutomaticResultDroppedWhileRunning(t *testing.T) {
 			}
 			if m.releaseNotesFetching || m.releaseNotesInFlightAuto {
 				t.Fatalf("in-flight state not cleared: fetching=%v automatic=%v", m.releaseNotesFetching, m.releaseNotesInFlightAuto)
+			}
+		})
+	}
+}
+
+func TestReleaseNotesManualAndPromotedResultsDeferredWhileBusy(t *testing.T) {
+	tests := []struct {
+		name         string
+		msgAutomatic bool
+		promote      bool
+		busy         func(*Model)
+	}{
+		{
+			name:         "promoted result after oneshot started",
+			msgAutomatic: true,
+			promote:      true,
+			busy:         func(m *Model) { m.oneshotRunning = true },
+		},
+		{
+			name: "manual result after run started",
+			busy: func(m *Model) { m.status.mode = "running" },
+		},
+		{
+			name: "manual result after oneshot started",
+			busy: func(m *Model) { m.oneshotRunning = true },
+		},
+		{
+			name: "manual result after compaction started",
+			busy: func(m *Model) { m.compaction = compactionState{active: true} },
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			seams := stubReleaseNotesSeams(t, nil, nil)
+			m := releaseNotesTestModel(t, Config{Version: "1.2.3", FetchReleaseNotesFunc: func() (update.ReleaseNotes, error) {
+				return update.ReleaseNotes{}, nil
+			}, AutoReleaseNotes: tt.msgAutomatic})
+			calls := captureReleaseNotesAppends(m)
+			if tt.msgAutomatic {
+				m.Init()
+			}
+			m = submitInput(t, m, "/release-notes")
+			if !m.releaseNotesFetching {
+				t.Fatal("/release-notes did not leave a fetch in flight")
+			}
+			tt.busy(m)
+
+			m = updateModel(t, m, releaseNotesResultMsg{
+				notes:     update.ReleaseNotes{Title: "v1.2.3", Body: "body", URL: "https://example.test/release"},
+				automatic: tt.msgAutomatic,
+			})
+
+			if len(*calls) != 0 {
+				t.Fatalf("appends = %#v, want none while busy", *calls)
+			}
+			if len(seams.shownVersions) != 0 || len(seams.failures) != 0 {
+				t.Fatalf("state writes = shown %#v, failures %#v; want none", seams.shownVersions, seams.failures)
+			}
+			if got := lastSegmentText(m); !strings.Contains(got, "after it finishes") {
+				t.Fatalf("last segment = %q, want a retry-after-run status", got)
+			}
+			if m.releaseNotesFetching || m.releaseNotesInFlightAuto || m.releaseNotesPromoteManual {
+				t.Fatalf("in-flight state not cleared: fetching=%v automatic=%v promote=%v",
+					m.releaseNotesFetching, m.releaseNotesInFlightAuto, m.releaseNotesPromoteManual)
 			}
 		})
 	}

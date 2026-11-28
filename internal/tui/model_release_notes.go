@@ -53,11 +53,18 @@ func (m *Model) handleReleaseNotesResultMsg(msg releaseNotesResultMsg) (tea.Mode
 			m.syncViewport()
 			return m, nil
 		}
+		if m.releaseNotesBusy() {
+			// The fetch outlived the composer, so the card would land inside the
+			// run's transcript. Report it and let the user ask again afterwards.
+			m.content.AppendLine("status: release notes were not shown while a run is in progress; run /release-notes after it finishes")
+			m.syncViewport()
+			return m, nil
+		}
 		m.appendReleaseNotes(msg.notes, false)
 		m.syncViewport()
 		return m, nil
 	}
-	if m.releaseNotesSuppressed || m.hideReleaseNotes || m.hasActiveConversation() {
+	if m.releaseNotesSuppressed || m.hideReleaseNotes || m.releaseNotesBusy() {
 		// The user already submitted input or turned automatic notes off, or a
 		// run started, so drop the result without recording it: a later fresh
 		// start may still show this version's notes.
@@ -80,6 +87,13 @@ func (m *Model) handleReleaseNotesResultMsg(msg releaseNotesResultMsg) (tea.Mode
 	}
 	m.syncViewport()
 	return m, nil
+}
+
+// releaseNotesBusy reports whether a run, tool call, delegation, compaction or
+// oneshot is in flight. A release-notes card is display-only and must not be
+// inserted while any of those own the transcript.
+func (m *Model) releaseNotesBusy() bool {
+	return m.sessionBusy() || m.hasActiveConversation()
 }
 
 // appendReleaseNotes renders the display-only card in the transcript. The card
