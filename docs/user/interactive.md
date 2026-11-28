@@ -147,7 +147,7 @@ Loading, forking and clearing are refused while a run or sub-agent is still acti
 
 Clean stable release builds show the GitHub release notes for the exact version they are running in a visually distinct block in the transcript, once per version, unless `hide_release_notes` is set. The block is capped at half the height of the conversation viewport, with longer notes truncated and a link to the release page on GitHub. It scrolls with the transcript, so the mouse wheel and `pgup`/`pgdn` move it.
 
-- Notes appear only on a fresh start, not when you resume a session with `steiner --resume`. An automatic attempt reuses a manual `/release-notes` fetch that is already in flight instead of starting another, and shows the notes once that response arrives; if you have submitted a prompt by then, that start skips them.
+- Notes appear only on a fresh start, not when you resume a session with `steiner --resume`. `/release-notes` run while the startup fetch is still in flight reuses that request instead of starting another. If you start a run before the startup fetch returns, that start skips the notes; run `/release-notes` afterwards to see them.
 - Source, dev, git-describe, dirty and prerelease builds never fetch release notes, and `/release-notes` reports that they are unavailable.
 - A failed automatic fetch is silent and is not retried for that version for six hours. A request times out after five seconds. The GitHub API request uses `STEINER_GITHUB_TOKEN` when set (see [Installation](installation.md#github-token)).
 - Release notes are independent of the [`update_check` block](configuration.md#update_check-block): either can be configured without the other. Notes are display-only; they are not added to the session or sent to the model.
