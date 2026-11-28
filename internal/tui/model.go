@@ -17,6 +17,7 @@ import (
 	"github.com/luispabon/steiner/internal/provider"
 	"github.com/luispabon/steiner/internal/session"
 	"github.com/luispabon/steiner/internal/tui/theme"
+	"github.com/luispabon/steiner/internal/update"
 	"github.com/luispabon/steiner/internal/usagestats"
 )
 
@@ -320,6 +321,17 @@ type Model struct {
 
 	lastCursorLine int
 	lastCursorCol  int
+
+	version                string
+	fetchReleaseNotesFunc  func() (update.ReleaseNotes, error)
+	autoReleaseNotes       bool
+	hideReleaseNotes       bool
+	releaseNotesFetching   bool
+	releaseNotesSuppressed bool
+	// appendReleaseNotesFn overrides the transcript append; nil renders the
+	// display-only card. Tests set it to observe the append without depending
+	// on the card renderer.
+	appendReleaseNotesFn func(update.ReleaseNotes, bool)
 }
 
 func (m *Model) resolvedPalette() theme.Palette {

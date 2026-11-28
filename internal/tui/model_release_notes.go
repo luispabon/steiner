@@ -1,0 +1,137 @@
+package tui
+
+import (
+	"fmt"
+
+	tea "charm.land/bubbletea/v2"
+
+	"github.com/luispabon/steiner/internal/tui/prefs"
+	"github.com/luispabon/steiner/internal/update"
+)
+
+// Release-notes prefs writes are seams so tests can exercise the persistence
+// failure paths without a writable cache directory.
+var (
+	markReleaseNotesShown   = prefs.MarkReleaseNotesShown
+	markReleaseNotesFailure = prefs.MarkReleaseNotesFailure
+)
+
+// releaseNotesResultMsg carries an asynchronous release-notes fetch result.
+// automatic reports whether the fetch came from the startup display rather
+// than the /release-notes command, which changes how failures and state are
+// handled.
+type releaseNotesResultMsg struct {
+	notes     update.ReleaseNotes
+	err       error
+	automatic bool
+}
+
+// fetchReleaseNotesCmd starts a release-notes fetch in a tea.Cmd, so neither
+// startup nor the composer blocks on GitHub.
+func (m *Model) fetchReleaseNotesCmd(automatic bool) tea.Cmd {
+	fetch := m.fetchReleaseNotesFunc
+	m.releaseNotesFetching = true
+	return func() tea.Msg {
+		notes, err := fetch()
+		return releaseNotesResultMsg{notes: notes, err: err, automatic: automatic}
+	}
+}
+
+func (m *Model) handleReleaseNotesResultMsg(msg releaseNotesResultMsg) (tea.Model, tea.Cmd) {
+	m.releaseNotesFetching = false
+	if !msg.automatic {
+		if msg.err != nil {
+			m.appendError(msg.err)
+			m.syncViewport()
+			return m, nil
+		}
+		m.appendReleaseNotes(msg.notes, false)
+		m.syncViewport()
+		return m, nil
+	}
+	if m.releaseNotesSuppressed || m.hideReleaseNotes {
+		// The user already submitted input or turned automatic notes off, so
+		// drop the result without recording it: a later fresh start may still
+		// show this version's notes.
+		return m, nil
+	}
+	if msg.err != nil {
+		// Automatic failures stay silent and back off, including a missing
+		// release (404).
+		if err := markReleaseNotesFailure(timeNow()); err != nil {
+			m.content.AppendNotice(noticeWarn, fmt.Sprintf("release notes state not saved: %v", err), "")
+			m.syncViewport()
+		}
+		return m, nil
+	}
+	m.appendReleaseNotes(msg.notes, true)
+	if m.version != "" {
+		if err := markReleaseNotesShown(m.version); err != nil {
+			m.content.AppendNotice(noticeWarn, fmt.Sprintf("release notes state not saved: %v", err), "")
+		}
+	}
+	m.syncViewport()
+	return m, nil
+}
+
+// appendReleaseNotes renders the display-only card in the transcript. The card
+// never enters model context or session history.
+func (m *Model) appendReleaseNotes(notes update.ReleaseNotes, automatic bool) {
+	if m.appendReleaseNotesFn != nil {
+		m.appendReleaseNotesFn(notes, automatic)
+		return
+	}
+	m.content.AppendReleaseNotes(notes.Title, notes.Body, notes.URL, automatic)
+}
+
+// executeShowReleaseNotesAction shows the running version's notes on demand.
+// Manual display bypasses the release-notes state and backoff and never
+// writes them. The card is refused while a run is streaming: appending it
+// mid-stream would end the streamed response.
+func (m *Model) executeShowReleaseNotesAction() (tea.Model, tea.Cmd) {
+	m.input.Reset()
+	m.relayoutInput()
+	if m.fetchReleaseNotesFunc == nil {
+		m.content.AppendLine("status: release notes are unavailable for dev builds")
+		m.syncViewport()
+		return m, nil
+	}
+	if m.hasActiveConversation() {
+		m.content.AppendLine("status: cannot show release notes while a run is in progress")
+		m.syncViewport()
+		return m, nil
+	}
+	if m.releaseNotesFetching {
+		m.content.AppendLine("status: release notes are already being fetched")
+		m.syncViewport()
+		return m, nil
+	}
+	return m, m.fetchReleaseNotesCmd(false)
+}
+
+// executeSetReleaseNotesAutoAction saves the automatic-display preference.
+// It never fetches: turning notes back on affects the next fresh start only.
+func (m *Model) executeSetReleaseNotesAutoAction(value string) (tea.Model, tea.Cmd) {
+	m.input.Reset()
+	m.relayoutInput()
+	hide := value == "off"
+	m.hideReleaseNotes = hide
+	if err := prefs.SetHideReleaseNotes(hide); err != nil {
+		m.content.AppendNotice(noticeWarn, fmt.Sprintf("prefs save failed: %v", err), "")
+	}
+	if hide {
+		m.content.AppendLine("status: release notes will not show automatically at startup")
+	} else {
+		m.content.AppendLine("status: release notes will show automatically at startup")
+	}
+	m.syncViewport()
+	return m, nil
+}
+
+func (m *Model) executeInvalidReleaseNotesArgAction(arg string) (tea.Model, tea.Cmd) {
+	m.input.Reset()
+	m.relayoutInput()
+	m.content.AppendLine(fmt.Sprintf("status: unknown /release-notes argument %q; use on or off", arg))
+	m.syncViewport()
+	return m, nil
+}

@@ -230,6 +230,22 @@ var slashCommands = []slashCommand{
 		},
 	},
 	{
+		ID:          "/release-notes",
+		Name:        "Release notes",
+		Desc:        "show the running version's release notes, or turn automatic display on or off",
+		ArgVariants: []string{"on", "off"},
+		Build: func(arg string) inputAction {
+			switch arg {
+			case "":
+				return inputAction{showReleaseNotes: true}
+			case "on", "off":
+				return inputAction{setReleaseNotesAuto: arg}
+			default:
+				return inputAction{invalidReleaseNotesArg: arg}
+			}
+		},
+	},
+	{
 		ID:          "/review",
 		Name:        "Review plan",
 		Desc:        "review a completed plan",

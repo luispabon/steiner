@@ -18,6 +18,7 @@ import (
 	"github.com/luispabon/steiner/internal/quota"
 	"github.com/luispabon/steiner/internal/tui/prefs"
 	"github.com/luispabon/steiner/internal/tui/theme"
+	"github.com/luispabon/steiner/internal/update"
 	"github.com/luispabon/steiner/internal/usagestats"
 )
 
@@ -89,6 +90,20 @@ type Config struct {
 	// update is available; a nil/zero result (empty version) means no update
 	// check result is available for this run.
 	CheckUpdateFunc func() (latestVersion string, needsUpdate bool)
+	// FetchReleaseNotesFunc, when non-nil, fetches the release notes of the
+	// exact version the binary is running. The TUI invokes it from a tea.Cmd
+	// for both the `/release-notes` command and the optional startup display,
+	// so neither startup nor the composer blocks on GitHub. A nil func means
+	// release notes are unavailable, as on dev builds.
+	FetchReleaseNotesFunc func() (update.ReleaseNotes, error)
+	// AutoReleaseNotes requests one automatic display at startup. The
+	// composition root sets it only for a fresh stable start that the hide
+	// preference and the persisted release-notes state allow.
+	AutoReleaseNotes bool
+	// HideReleaseNotes seeds the automatic-display preference. NewApp also
+	// reads it from prefs, so an explicit false does not override a hidden
+	// preference.
+	HideReleaseNotes bool
 	// PollLSPStatesFunc, when non-nil, is polled on every ticker frame while the
 	// ticker is running (see needsTicking) to refresh the LSP sidebar row and
 	// /lsp overlay from internal/lsp.Manager's live state without importing it.
@@ -202,6 +217,7 @@ func NewApp(cfg Config) (*App, error) {
 	if !cfg.ShowThinking {
 		cfg.ShowThinking = p.ShowThinking
 	}
+	cfg.HideReleaseNotes = cfg.HideReleaseNotes || p.HideReleaseNotes
 	if cfg.SidebarPosition == "" {
 		cfg.SidebarPosition = p.SidebarPosition
 	}

@@ -127,6 +127,8 @@ func (m *Model) updateDispatch(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m.handleUsageViewsLoadedMsg(msg)
 	case updateCheckResultMsg:
 		return m.handleUpdateCheckResultMsg(msg)
+	case releaseNotesResultMsg:
+		return m.handleReleaseNotesResultMsg(msg)
 	case syncDebounceFiredMsg:
 		return m.handleSyncDebounceFiredMsg(msg)
 	case resizeReflowFiredMsg:
