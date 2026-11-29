@@ -21,7 +21,7 @@ func releaseNotesTranscript(t *testing.T, b *contentBuffer, width int) []string 
 func TestAppendReleaseNotes(t *testing.T) {
 	t.Parallel()
 	b := newTestBuffer(t)
-	b.AppendReleaseNotes("v1.2.3", "Fixes\nMore fixes", "https://example.com/notes", true)
+	b.AppendReleaseNotes("v1.2.3", "Fixes\nMore fixes", "https://example.com/notes", false, true)
 	if len(b.segments) != 1 {
 		t.Fatalf("segments = %d, want 1", len(b.segments))
 	}
@@ -52,7 +52,7 @@ func TestAppendReleaseNotesKeepsStreaming(t *testing.T) {
 	b.streaming = true
 	b.streamingPhase = "answer"
 	b.streamBuffer = "partial answer"
-	b.AppendReleaseNotes("v1.2.3", "body", "https://example.com/notes", false)
+	b.AppendReleaseNotes("v1.2.3", "body", "https://example.com/notes", false, false)
 	if !b.streaming || b.streamingPhase != "answer" || b.streamBuffer != "partial answer" {
 		t.Fatalf("stream state = streaming %v phase %q buffer %q, want untouched",
 			b.streaming, b.streamingPhase, b.streamBuffer)
@@ -62,7 +62,7 @@ func TestAppendReleaseNotesKeepsStreaming(t *testing.T) {
 func TestAppendReleaseNotesSanitizesText(t *testing.T) {
 	t.Parallel()
 	b := newTestBuffer(t)
-	b.AppendReleaseNotes("v1\x1b[31m.0", "body\x07text", "https://example.com/\x1b]0;x\x07notes", true)
+	b.AppendReleaseNotes("v1\x1b[31m.0", "body\x07text", "https://example.com/\x1b]0;x\x07notes", false, true)
 	d := b.segments[0].notesData
 	if d == nil {
 		t.Fatal("notesData is nil")
@@ -78,13 +78,13 @@ func TestAppendReleaseNotesSanitizesText(t *testing.T) {
 	}
 }
 
-// TestAppendReleaseNotesUpstreamTruncation pins that the update package's body
-// truncation marker is stripped and replaced by the card's own Read more line.
+// TestAppendReleaseNotesUpstreamTruncation pins that fetch truncation metadata
+// strips the body marker and shows the card's own Read more line.
 func TestAppendReleaseNotesUpstreamTruncation(t *testing.T) {
 	t.Parallel()
 	b := newTestBuffer(t)
 	const url = "https://example.com/releases/v1.2.3"
-	b.AppendReleaseNotes("v1.2.3", "Notes.\n"+update.BodyTruncatedSuffix, url, false)
+	b.AppendReleaseNotes("v1.2.3", "Notes.\n"+update.BodyTruncatedSuffix, url, true, false)
 	d := b.segments[0].notesData
 	if !d.bodyTruncated {
 		t.Fatal("upstream truncation must be recorded")
@@ -97,6 +97,33 @@ func TestAppendReleaseNotesUpstreamTruncation(t *testing.T) {
 	flat := strings.ReplaceAll(stripANSI(strings.Join(rows, "\n")), "\n", "")
 	if !strings.Contains(flat, "Read more: "+url) {
 		t.Fatalf("upstream truncation has no Read more line:\n%s", strings.Join(rows, "\n"))
+	}
+}
+
+// TestAppendReleaseNotesLiteralSuffixNotTruncated pins that body text is not
+// interpreted: without fetch truncation metadata, a body that legitimately
+// ends with the marker text is kept and shown as written.
+func TestAppendReleaseNotesLiteralSuffixNotTruncated(t *testing.T) {
+	t.Parallel()
+	b := newTestBuffer(t)
+	const url = "https://example.com/releases/v1.2.3"
+	const body = "Notes.\n" + update.BodyTruncatedSuffix
+	b.AppendReleaseNotes("v1.2.3", body, url, false, false)
+	d := b.segments[0].notesData
+	if d.bodyTruncated {
+		t.Fatal("literal marker text must not report truncation")
+	}
+	if !strings.HasSuffix(d.body, update.BodyTruncatedSuffix) {
+		t.Fatalf("literal marker text was stripped: %q", d.body)
+	}
+	b.setReleaseNotesMaxLines(30)
+	rows := releaseNotesTranscript(t, b, 100)
+	flat := strings.ReplaceAll(stripANSI(strings.Join(rows, "\n")), "\n", "")
+	if strings.Contains(flat, "Read more:") {
+		t.Fatalf("literal marker text must not show a Read more line:\n%s", flat)
+	}
+	if !strings.Contains(flat, "[release notes truncated]") {
+		t.Fatalf("literal marker text missing from the card:\n%s", flat)
 	}
 }
 
@@ -125,7 +152,7 @@ func TestReleaseNotesHeadingText(t *testing.T) {
 func TestRenderReleaseNotesHeadingCarriesTitle(t *testing.T) {
 	t.Parallel()
 	b := newTestBuffer(t)
-	b.AppendReleaseNotes("v0.46.0", "Short notes.", "https://example.com/notes", false)
+	b.AppendReleaseNotes("v0.46.0", "Short notes.", "https://example.com/notes", false, false)
 	b.setReleaseNotesMaxLines(30)
 	rows := releaseNotesTranscript(t, b, 100)
 	if got := stripANSI(rows[1]); !strings.Contains(got, "✨ v0.46.0 release notes") {
@@ -143,7 +170,7 @@ func TestRenderReleaseNotesHeadingCarriesTitle(t *testing.T) {
 func TestRenderReleaseNotesMissingTitle(t *testing.T) {
 	t.Parallel()
 	b := newTestBuffer(t)
-	b.AppendReleaseNotes("", "Short notes.", "https://example.com/notes", false)
+	b.AppendReleaseNotes("", "Short notes.", "https://example.com/notes", false, false)
 	b.setReleaseNotesMaxLines(30)
 	rows := releaseNotesTranscript(t, b, 100)
 	if got := stripANSI(rows[1]); !strings.Contains(got, "✨ release notes") {
@@ -158,7 +185,7 @@ func TestRenderReleaseNotesMarkdown(t *testing.T) {
 	b := newTestBuffer(t)
 	b.glamourStyleSheet = theme.BuildGlamourStyleSheet("#5599ff")
 	body := "## Fixes\n\n**Important** change.\n\n- first\n- second\n\nUse `--resume`."
-	b.AppendReleaseNotes("v0.46.0", body, "https://example.com/notes", false)
+	b.AppendReleaseNotes("v0.46.0", body, "https://example.com/notes", false, false)
 	b.setReleaseNotesMaxLines(30)
 	joined := stripANSI(strings.Join(releaseNotesTranscript(t, b, 100), "\n"))
 	for _, unwanted := range []string{"**", "`", "- first"} {
@@ -196,7 +223,7 @@ func TestRenderReleaseNotesReadMoreOnlyWhenTruncated(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			b := newTestBuffer(t)
-			b.AppendReleaseNotes("v1.2.3", tt.body, url, false)
+			b.AppendReleaseNotes("v1.2.3", tt.body, url, false, false)
 			b.setReleaseNotesMaxLines(tt.cap)
 			rows := releaseNotesTranscript(t, b, tt.width)
 			flat := strings.ReplaceAll(stripANSI(strings.Join(rows, "\n")), "\n", "")
@@ -239,7 +266,7 @@ func TestRenderReleaseNotesRespectsHeightCap(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			b := newTestBuffer(t)
-			b.AppendReleaseNotes("v1.2.3", body, url, true)
+			b.AppendReleaseNotes("v1.2.3", body, url, false, true)
 			b.setReleaseNotesMaxLines(tt.cap)
 			rows := releaseNotesTranscript(t, b, tt.width)
 			if len(rows) != tt.wantRows {
@@ -281,7 +308,7 @@ func TestRenderReleaseNotesUncappedCompactRowBound(t *testing.T) {
 	t.Parallel()
 	b := newTestBuffer(t)
 	link := "https://example.com/" + strings.Repeat("x", 500)
-	b.AppendReleaseNotes("v1.2.3", "body", link, true)
+	b.AppendReleaseNotes("v1.2.3", "body", link, false, true)
 	rows := releaseNotesTranscript(t, b, 1)
 	if len(rows) > releaseNotesUncappedRows {
 		t.Fatalf("rows = %d, want <= %d", len(rows), releaseNotesUncappedRows)
@@ -298,7 +325,7 @@ func TestRenderReleaseNotesUncappedCompactRowBound(t *testing.T) {
 func TestRenderReleaseNotesUncappedBorderedRowBound(t *testing.T) {
 	t.Parallel()
 	b := newTestBuffer(t)
-	b.AppendReleaseNotes("v1.2.3", strings.Repeat("body text that wraps. ", 2000), "https://example.com/v1.2.3", true)
+	b.AppendReleaseNotes("v1.2.3", strings.Repeat("body text that wraps. ", 2000), "https://example.com/v1.2.3", false, true)
 	rows := releaseNotesTranscript(t, b, 100)
 	if len(rows) > releaseNotesUncappedRows {
 		t.Fatalf("rows = %d, want <= %d", len(rows), releaseNotesUncappedRows)
@@ -353,7 +380,7 @@ func TestRenderReleaseNotesCompactPrioritizesLink(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			b := newTestBuffer(t)
-			b.AppendReleaseNotes("v1.2.3", tt.body, tt.url, true)
+			b.AppendReleaseNotes("v1.2.3", tt.body, tt.url, false, true)
 			b.setReleaseNotesMaxLines(tt.cap)
 			rows := releaseNotesTranscript(t, b, tt.width)
 			if len(rows) != tt.wantRows {
@@ -394,7 +421,7 @@ func TestRenderReleaseNotesNarrowUncapped(t *testing.T) {
 	t.Parallel()
 	b := newTestBuffer(t)
 	const url = "https://example.com/releases/v1.2.3"
-	b.AppendReleaseNotes("v1.2.3", strings.Repeat("body ", 50), url, true)
+	b.AppendReleaseNotes("v1.2.3", strings.Repeat("body ", 50), url, false, true)
 	rows := releaseNotesTranscript(t, b, 12)
 	if strings.Contains(stripANSI(strings.Join(rows, "\n")), "┌") {
 		t.Fatalf("narrow uncapped card must use the compact fallback:\n%s", strings.Join(rows, "\n"))
@@ -421,7 +448,7 @@ func TestRenderReleaseNotesNarrowUncapped(t *testing.T) {
 func TestRenderReleaseNotesCompactHeadingClamped(t *testing.T) {
 	t.Parallel()
 	b := newTestBuffer(t)
-	b.AppendReleaseNotes("v1.2.3", "body", "https://example.com/v1.2.3", true)
+	b.AppendReleaseNotes("v1.2.3", "body", "https://example.com/v1.2.3", false, true)
 	b.setReleaseNotesMaxLines(20)
 	rows := releaseNotesTranscript(t, b, 16)
 	assertReleaseNotesRowWidths(t, rows, 16)
@@ -438,7 +465,7 @@ func TestReleaseNotesClippingMarksTruncation(t *testing.T) {
 	b := newTestBuffer(t)
 	longBody := strings.Repeat("b", releaseNotesMaxBodyRunes+100)
 	longLink := "https://example.com/" + strings.Repeat("x", releaseNotesMaxLinkRunes)
-	b.AppendReleaseNotes("v1.2.3", longBody, longLink, false)
+	b.AppendReleaseNotes("v1.2.3", longBody, longLink, false, false)
 	d := b.segments[0].notesData
 	if d == nil {
 		t.Fatal("notesData is nil")
@@ -468,7 +495,7 @@ func TestRenderReleaseNotesHintOnlyWhenAutomatic(t *testing.T) {
 	t.Parallel()
 	for _, automatic := range []bool{true, false} {
 		b := newTestBuffer(t)
-		b.AppendReleaseNotes("v1.2.3", "body", "https://example.com/notes", automatic)
+		b.AppendReleaseNotes("v1.2.3", "body", "https://example.com/notes", false, automatic)
 		b.setReleaseNotesMaxLines(30)
 		joined := stripANSI(strings.Join(releaseNotesTranscript(t, b, 100), "\n"))
 		if got := strings.Contains(joined, "Don't show again: /release-notes off"); got != automatic {
@@ -480,7 +507,7 @@ func TestRenderReleaseNotesHintOnlyWhenAutomatic(t *testing.T) {
 func TestRenderReleaseNotesEmptyBodyKeepsLink(t *testing.T) {
 	t.Parallel()
 	b := newTestBuffer(t)
-	b.AppendReleaseNotes("v1.2.3", "", "https://example.com/notes", false)
+	b.AppendReleaseNotes("v1.2.3", "", "https://example.com/notes", false, false)
 	b.setReleaseNotesMaxLines(30)
 	joined := stripANSI(strings.Join(releaseNotesTranscript(t, b, 100), "\n"))
 	if !strings.Contains(joined, "https://example.com/notes") {
@@ -497,7 +524,7 @@ func TestRenderReleaseNotesEmptyBodyKeepsLink(t *testing.T) {
 func TestReleaseNotesHeightCapRefresh(t *testing.T) {
 	t.Parallel()
 	b := newTestBuffer(t)
-	b.AppendReleaseNotes("v1.0.0", strings.Repeat("body text that wraps. ", 60), "https://example.com/releases/v1.0.0", true)
+	b.AppendReleaseNotes("v1.0.0", strings.Repeat("body text that wraps. ", 60), "https://example.com/releases/v1.0.0", false, true)
 	b.setReleaseNotesMaxLines(40)
 	tall := releaseNotesTranscript(t, b, 80)
 	if len(tall) > 39 {
@@ -560,7 +587,7 @@ func TestLayoutCapsReleaseNotesAtHalfViewport(t *testing.T) {
 	t.Parallel()
 	m := newModel(Config{}, nil)
 	m = updateModel(t, m, tea.WindowSizeMsg{Width: 120, Height: 60})
-	m.content.AppendReleaseNotes("v1.0.0", strings.Repeat("body text that wraps. ", 200), "https://example.com/releases/v1.0.0", true)
+	m.content.AppendReleaseNotes("v1.0.0", strings.Repeat("body text that wraps. ", 200), "https://example.com/releases/v1.0.0", false, true)
 	m.layout()
 
 	if got, want := m.content.releaseNotesMaxLines, m.viewport.Height()/2; got != want {

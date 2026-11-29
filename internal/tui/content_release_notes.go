@@ -40,28 +40,31 @@ type releaseNotesData struct {
 
 // AppendReleaseNotes appends a display-only release-notes card. The card never
 // enters model context, session history or output events, and it does not
-// finalize an in-flight stream. automatic adds the "Don't show again" hint.
-// The renderer caps the card at half the conversation viewport height.
-func (b *contentBuffer) AppendReleaseNotes(title, body, link string, automatic bool) {
+// finalize an in-flight stream. bodyTruncated reports that the fetch cut the
+// body at its size bound. automatic adds the "Don't show again" hint. The
+// renderer caps the card at half the conversation viewport height.
+func (b *contentBuffer) AppendReleaseNotes(title, body, link string, bodyTruncated, automatic bool) {
 	b.segments = append(b.segments, contentSegment{
 		kind:        segmentReleaseNotes,
-		notesData:   newReleaseNotesData(title, body, link, automatic),
+		notesData:   newReleaseNotesData(title, body, link, bodyTruncated, automatic),
 		renderDirty: true,
 	})
 }
 
-func newReleaseNotesData(title, body, link string, automatic bool) *releaseNotesData {
-	sanitizedBody, upstreamTruncated := strings.CutSuffix(
-		strings.TrimSpace(output.SanitizeDisplayText(body)),
-		update.BodyTruncatedSuffix,
-	)
-	clippedBody, clipped := releaseNotesClipText(strings.TrimSpace(sanitizedBody), releaseNotesMaxBodyRunes)
+func newReleaseNotesData(title, body, link string, bodyTruncated, automatic bool) *releaseNotesData {
+	body = strings.TrimSpace(output.SanitizeDisplayText(body))
+	if bodyTruncated {
+		// The fetch appends the marker when it cuts the body, so strip it and
+		// let the card show its own Read more line.
+		body = strings.TrimSpace(strings.TrimSuffix(body, update.BodyTruncatedSuffix))
+	}
+	clippedBody, clipped := releaseNotesClipText(body, releaseNotesMaxBodyRunes)
 	return &releaseNotesData{
 		title:         releaseNotesClip(strings.TrimSpace(singleLineDisplayText(title)), releaseNotesMaxTitleRunes),
 		body:          clippedBody,
 		link:          releaseNotesClipEllipsis(strings.TrimSpace(singleLineDisplayText(link)), releaseNotesMaxLinkRunes),
 		automatic:     automatic,
-		bodyTruncated: upstreamTruncated || clipped,
+		bodyTruncated: bodyTruncated || clipped,
 	}
 }
 
