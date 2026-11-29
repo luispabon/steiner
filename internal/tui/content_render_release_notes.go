@@ -87,7 +87,7 @@ func (b *contentBuffer) releaseNotesCardRows(d *releaseNotesData, inner, total i
 	bodyRows := b.releaseNotesBodyRows(d.body, inner)
 	var hintRows []string
 	if d.automatic {
-		hintRows = releaseNotesStyledRows(releaseNotesWrap(releaseNotesHintText, inner), -1, inner, b.styles.FgFaint)
+		hintRows = releaseNotesStyledRows(releaseNotesWrap(releaseNotesHintText, inner), inner, b.styles.FgFaint)
 	}
 
 	// fixedRows counts everything except body rows: heading, the gap before
@@ -175,7 +175,7 @@ func (b *contentBuffer) releaseNotesBodyRows(body string, width int) []string {
 	if err != nil {
 		b.lastRenderErr = fmt.Errorf("render release notes markdown: %w", err)
 	}
-	return releaseNotesStyledRows(releaseNotesWrap(body, width), -1, width, b.baseTextStyle())
+	return releaseNotesStyledRows(releaseNotesWrap(body, width), width, b.baseTextStyle())
 }
 
 // releaseNotesMarkdownRows turns rendered Markdown into display rows, dropping
@@ -207,7 +207,7 @@ func (b *contentBuffer) releaseNotesFooterRows(link string, width int, truncated
 		return nil
 	}
 	if !truncated {
-		return releaseNotesStyledRows(releaseNotesWrap(link, width), -1, width, b.styles.Accent)
+		return releaseNotesStyledRows(releaseNotesWrap(link, width), width, b.styles.Accent)
 	}
 	label := releaseNotesReadMoreLabel
 	linkStyle := b.styles.Accent
@@ -267,7 +267,7 @@ func (b *contentBuffer) renderReleaseNotesCompact(d *releaseNotesData, width, li
 	rows = append(rows, linkRows...)
 	if d.automatic && remaining > 0 {
 		hintRows := releaseNotesRowLimit(releaseNotesWrap(releaseNotesHintText, width), remaining, width)
-		rows = append(rows, releaseNotesStyledRows(hintRows, -1, width, b.styles.FgFaint)...)
+		rows = append(rows, releaseNotesStyledRows(hintRows, width, b.styles.FgFaint)...)
 	}
 	if len(rows) == 0 {
 		return ""
@@ -275,10 +275,8 @@ func (b *contentBuffer) renderReleaseNotesCompact(d *releaseNotesData, width, li
 	return strings.Join(rows, "\n") + "\n"
 }
 
-// releaseNotesStyledRows clamps each plain row to width, applies style and
-// keeps at most limit rows (negative limit keeps every row).
-func releaseNotesStyledRows(rows []string, limit, width int, style lipgloss.Style) []string {
-	rows = releaseNotesRowLimit(rows, limit, width)
+// releaseNotesStyledRows clamps each plain row to width and applies style.
+func releaseNotesStyledRows(rows []string, width int, style lipgloss.Style) []string {
 	out := make([]string, 0, len(rows))
 	for _, row := range rows {
 		out = append(out, style.Render(releaseNotesClampRow(row, width)))
