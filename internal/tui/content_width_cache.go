@@ -18,11 +18,13 @@ const renderCacheWidths = 3
 const glamourPoolSize = 2 * renderCacheWidths
 
 // renderStamp records render inputs that live outside a segment's own data and
-// change without dirtying it: renderEpoch, and the delegation body cap, which
-// follows the viewport height and is read only by delegation cards.
+// change without dirtying it: renderEpoch, the delegation body cap, which
+// follows the viewport height and is read only by delegation cards, and the
+// release-notes height cap, read only by release-notes cards.
 type renderStamp struct {
 	epoch    int
 	delegCap int
+	notesCap int
 }
 
 // widthRender is a segment's render at one viewport width.
@@ -38,13 +40,15 @@ type widthRender struct {
 type widthRenders [renderCacheWidths - 1]widthRender
 
 func (b *contentBuffer) currentRenderStamp() renderStamp {
-	return renderStamp{epoch: b.renderEpoch, delegCap: b.maxDelegationBodyLines}
+	return renderStamp{epoch: b.renderEpoch, delegCap: b.maxDelegationBodyLines, notesCap: b.releaseNotesMaxLines}
 }
 
 // stampCurrent reports whether a render stamped s for a segment of kind still
 // reflects the buffer's out-of-segment render inputs.
 func (b *contentBuffer) stampCurrent(kind contentSegmentKind, s renderStamp) bool {
-	return s.epoch == b.renderEpoch && (!isDelegationSegment(kind) || s.delegCap == b.maxDelegationBodyLines)
+	return s.epoch == b.renderEpoch &&
+		(!isDelegationSegment(kind) || s.delegCap == b.maxDelegationBodyLines) &&
+		(kind != segmentReleaseNotes || s.notesCap == b.releaseNotesMaxLines)
 }
 
 // renderAtWidth returns seg's render at width when its active render is for

@@ -16,6 +16,11 @@ func (m *Model) handleEnter() (tea.Model, tea.Cmd) {
 	if m.approval.active {
 		return m.executeApprovalDecision(m.selectedApprovalDecision())
 	}
+	if value != "" {
+		// Any submitted input or command cancels a pending automatic
+		// release-notes display.
+		m.releaseNotesSuppressed = true
+	}
 
 	if m.oneshotRunning && !oneshotAllowedAction(value) {
 		return m.executeSteerAction(), nil
@@ -74,6 +79,15 @@ func (m *Model) handleEnter() (tea.Model, tea.Cmd) {
 	}
 	if action.invalidMode != "" {
 		return m.executeInvalidModeAction(action.invalidMode)
+	}
+	if action.showReleaseNotes {
+		return m.executeShowReleaseNotesAction()
+	}
+	if action.setReleaseNotesAuto != "" {
+		return m.executeSetReleaseNotesAutoAction(action.setReleaseNotesAuto)
+	}
+	if action.invalidReleaseNotesArg != "" {
+		return m.executeInvalidReleaseNotesArgAction(action.invalidReleaseNotesArg)
 	}
 	if action.openOrchestrationPicker {
 		return m.executeOpenOrchestrationPickerAction()

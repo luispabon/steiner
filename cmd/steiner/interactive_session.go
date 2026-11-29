@@ -352,6 +352,7 @@ func buildInteractiveApp(cmd *cobra.Command, flags *cliFlags, rt cliRuntime, ses
 			return latest, needs
 		}
 	}
+	tuiCfg.FetchReleaseNotesFunc, tuiCfg.AutoReleaseNotes = releaseNotesTUIConfig(version, channel, flags.resume != "", time.Now())
 	app, err := tui.NewApp(tuiCfg)
 	if err != nil {
 		return nil, err

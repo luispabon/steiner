@@ -29,6 +29,8 @@ type asset struct {
 // release represents a GitHub release.
 type release struct {
 	TagName string  `json:"tag_name"`
+	Name    string  `json:"name"`
+	Body    string  `json:"body"`
 	Assets  []asset `json:"assets"`
 }
 
@@ -47,11 +49,22 @@ func fetchReleaseByTag(ctx context.Context, owner, repo, tag, token string) (*re
 	return fetchRelease(ctx, url, token)
 }
 
+// statusErrorFunc classifies a non-200 HTTP status into the error to report. It
+// returns nil when the caller wants the generic status error.
+type statusErrorFunc func(statusCode int) error
+
 // fetchRelease performs a GET request to the given GitHub API URL and returns
 // the parsed release. If token is non-empty, it is passed as a Bearer token.
 // The request ends when the caller's context ends, after releaseFetchTimeout,
 // or after networkIdleTimeout without progress.
 func fetchRelease(ctx context.Context, url, token string) (*release, error) {
+	return fetchReleaseWithStatus(ctx, url, token, nil)
+}
+
+// fetchReleaseWithStatus is fetchRelease with an optional classifier for
+// non-200 statuses. When classify returns a non-nil error, that error is
+// returned instead of the generic status error.
+func fetchReleaseWithStatus(ctx context.Context, url, token string, classify statusErrorFunc) (*release, error) {
 	ctx, cancel := context.WithTimeout(ctx, releaseFetchTimeout)
 	defer cancel()
 
@@ -76,6 +89,11 @@ func fetchRelease(ctx context.Context, url, token string) (*release, error) {
 	defer resp.Body.Close() //nolint:errcheck
 
 	if resp.StatusCode != http.StatusOK {
+		if classify != nil {
+			if err := classify(resp.StatusCode); err != nil {
+				return nil, err
+			}
+		}
 		return nil, fmt.Errorf("GitHub API returned %d", resp.StatusCode)
 	}
 

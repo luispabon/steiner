@@ -18,6 +18,9 @@ func TestDefaultPrefs(t *testing.T) {
 	if p.SidebarPosition != "left" {
 		t.Errorf("DefaultPrefs().SidebarPosition = %q, want %q", p.SidebarPosition, "left")
 	}
+	if p.HideReleaseNotes {
+		t.Errorf("DefaultPrefs().HideReleaseNotes = %v, want %v", p.HideReleaseNotes, false)
+	}
 	if p.SidebarBG != "" || p.ContentBG != "" {
 		t.Fatalf("DefaultPrefs() background fields = %q, %q, want empty unresolved values", p.SidebarBG, p.ContentBG)
 	}

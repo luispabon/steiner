@@ -13,11 +13,12 @@ import (
 
 // Prefs stores persisted TUI preferences.
 type Prefs struct {
-	Accent          string `yaml:"accent"`
-	ShowThinking    bool   `yaml:"show_thinking"`
-	SidebarPosition string `yaml:"sidebar_position"`
-	SidebarBG       string `yaml:"sidebar_bg"`
-	ContentBG       string `yaml:"content_bg"`
+	Accent           string `yaml:"accent"`
+	ShowThinking     bool   `yaml:"show_thinking"`
+	HideReleaseNotes bool   `yaml:"hide_release_notes"`
+	SidebarPosition  string `yaml:"sidebar_position"`
+	SidebarBG        string `yaml:"sidebar_bg"`
+	ContentBG        string `yaml:"content_bg"`
 }
 
 // DefaultPrefs returns the default TUI preferences.
@@ -73,13 +74,21 @@ func Load() (Prefs, error) {
 	return p, nil
 }
 
+// update applies fn to the stored prefs. The read-modify-write runs under the
+// prefs file's cross-process lock so concurrent setters do not lose updates.
 func update(fn func(*Prefs)) error {
-	p, err := Load()
+	path, err := configPath()
 	if err != nil {
 		return err
 	}
-	fn(&p)
-	return Save(p)
+	return withFileLock(path, func() error {
+		p, err := Load()
+		if err != nil {
+			return err
+		}
+		fn(&p)
+		return Save(p)
+	})
 }
 
 // SetAccent updates the persisted accent preference.
@@ -93,6 +102,14 @@ func SetAccent(accent string) error {
 func SetShowThinking(showThinking bool) error {
 	return update(func(p *Prefs) {
 		p.ShowThinking = showThinking
+	})
+}
+
+// SetHideReleaseNotes updates the persisted release-notes preference. The zero
+// value displays release notes, so an absent field means display is enabled.
+func SetHideReleaseNotes(hide bool) error {
+	return update(func(p *Prefs) {
+		p.HideReleaseNotes = hide
 	})
 }
 

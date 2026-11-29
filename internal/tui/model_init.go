@@ -107,6 +107,10 @@ func newModel(cfg Config, external <-chan tea.Msg) *Model {
 		resolveReasoningFunc:         cfg.ResolveReasoningFunc,
 		resolveReasoningForAliasFunc: cfg.ResolveReasoningForAliasFunc,
 		checkUpdateFunc:              cfg.CheckUpdateFunc,
+		version:                      cfg.Version,
+		fetchReleaseNotesFunc:        cfg.FetchReleaseNotesFunc,
+		autoReleaseNotes:             cfg.AutoReleaseNotes,
+		hideReleaseNotes:             cfg.HideReleaseNotes,
 		pollLSPStatesFunc:            cfg.PollLSPStatesFunc,
 		mode:                         cfg.InitialMode,
 		ticking:                      true,
@@ -536,6 +540,9 @@ func (m *Model) Init() tea.Cmd {
 			latest, needs := check()
 			return updateCheckResultMsg{latestVersion: latest, available: needs}
 		})
+	}
+	if m.autoReleaseNotes && m.fetchReleaseNotesFunc != nil {
+		cmds = append(cmds, m.fetchReleaseNotesCmd(true))
 	}
 	if m.modelEntriesUpdates != nil {
 		cmds = append(cmds, waitForModelEntries(m.modelEntriesUpdates))

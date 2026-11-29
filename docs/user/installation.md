@@ -86,7 +86,7 @@ The updater always installs a release binary over whatever is running; it does n
 
 ### GitHub token
 
-Update checks use the GitHub API, which applies rate limits to anonymous requests. Set `STEINER_GITHUB_TOKEN` to use a token:
+Update checks and release-notes fetches use the GitHub API, which applies rate limits to anonymous requests. Set `STEINER_GITHUB_TOKEN` to use a token:
 
 ```bash
 export STEINER_GITHUB_TOKEN=ghp_...
@@ -94,8 +94,10 @@ export STEINER_GITHUB_TOKEN=ghp_...
 
 ### Network timeouts
 
-Update requests fail instead of hanging: release lookups time out after 30 seconds, the checksums file after 60 seconds and the binary after 15 minutes. A request that makes no progress for 30 seconds is abandoned.
+Update requests fail instead of hanging: release lookups time out after 30 seconds, the checksums file after 60 seconds and the binary after 15 minutes. A request that makes no progress for 30 seconds is abandoned. Release-notes fetches are separate and time out after 5 seconds.
 
 ### Update notices
 
 The interactive TUI checks for a newer release in the background at startup and shows a notice in the sidebar when one is available. `steiner --exec` and other commands do not check. Configure or disable the check with the [`update_check` block](configuration.md#update_check-block).
+
+Clean stable interactive release builds also fetch the GitHub release notes for the exact version they are running and show them in the transcript once per version at startup. The two features are independent: disabling `update_check` leaves release notes on, and `/release-notes off` leaves the update check on. Source, dev, git-describe, dirty and prerelease builds do not fetch release notes. See [Release notes](interactive.md#release-notes) for the `/release-notes` command and the `hide_release_notes` preference.

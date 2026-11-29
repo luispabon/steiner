@@ -476,6 +476,9 @@ func (m *Model) executeSteerAction() tea.Model {
 	if text == "" {
 		return m
 	}
+	// A queued steer is submitted input, so a pending automatic release-notes
+	// display is skipped for this start.
+	m.releaseNotesSuppressed = true
 	images := m.pendingImageBlocks()
 	if m.steers != nil {
 		m.steers.Add(agent.SteerMessage{Text: text, Images: images})

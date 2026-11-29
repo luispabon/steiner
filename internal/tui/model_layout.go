@@ -38,6 +38,8 @@ func (m *Model) layoutContent(resize bool) tea.Cmd {
 	// Overhead: lipgloss border (2) + blank after box (1) + hint+newline (2) + header (1) + separator (1) + stats (1) = 8.
 	// Using delegationBodyOverhead leaves one spare row so the box never grazes the viewport edge.
 	m.content.maxDelegationBodyLines = max(0, m.viewport.Height()-delegationBodyOverhead)
+	// Release-notes cards are capped at half the conversation viewport.
+	m.content.setReleaseNotesMaxLines(max(1, m.viewport.Height()/2))
 	cmd := m.planReflow(resize)
 	m.syncViewport()
 	return cmd
@@ -58,6 +60,7 @@ func (m *Model) relayoutInput() {
 	}
 	m.viewport.SetHeight(newHeight)
 	m.content.maxDelegationBodyLines = max(0, m.viewport.Height()-delegationBodyOverhead)
+	m.content.setReleaseNotesMaxLines(max(1, m.viewport.Height()/2))
 	m.syncViewport()
 }
 
