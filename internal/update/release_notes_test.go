@@ -56,6 +56,38 @@ func TestFetchReleaseNotes_HappyPath(t *testing.T) {
 	if want := "https://github.com/owner/repo/releases/tag/v1.2.3"; notes.URL != want {
 		t.Errorf("URL = %q, want %q", notes.URL, want)
 	}
+	if notes.BodyTruncated {
+		t.Error("short body must not report truncation")
+	}
+}
+
+func TestFetchReleaseNotes_BodyTruncationMetadata(t *testing.T) {
+	// Longer than maxReleaseNotesBodyBytes before the marker is appended.
+	longBody := strings.Repeat("body ", maxReleaseNotesBodyBytes/4)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if err := json.NewEncoder(w).Encode(map[string]any{
+			"tag_name": "v1.2.3",
+			"body":     longBody,
+		}); err != nil {
+			t.Errorf("encode response: %v", err)
+		}
+	}))
+	defer server.Close()
+
+	defer saveHTTPClient()()
+	httpClient = newTestClient(server.URL)
+
+	notes, err := FetchReleaseNotes(context.Background(), "owner", "repo", "1.2.3", "")
+	if err != nil {
+		t.Fatalf("FetchReleaseNotes: %v", err)
+	}
+	if !notes.BodyTruncated {
+		t.Fatal("oversized body must report truncation")
+	}
+	if !strings.HasSuffix(notes.Body, BodyTruncatedSuffix) {
+		t.Fatalf("body does not end with the truncation marker: %q", notes.Body[len(notes.Body)-40:])
+	}
 }
 
 func TestFetchReleaseNotes_NoLatestFallback(t *testing.T) {
@@ -290,22 +322,25 @@ func TestSanitizeTerminalText_Layout(t *testing.T) {
 
 func TestReleaseNotesBody_Truncated(t *testing.T) {
 	long := strings.Repeat("\u00e9", maxReleaseNotesBodyBytes)
-	got := releaseNotesBody(long)
+	got, truncated := releaseNotesBody(long)
 
-	if !strings.HasSuffix(got, bodyTruncatedSuffix) {
+	if !truncated {
+		t.Fatal("body cut at the bound must report truncation")
+	}
+	if !strings.HasSuffix(got, BodyTruncatedSuffix) {
 		t.Fatalf("body does not end with truncation suffix")
 	}
-	trimmed := strings.TrimSuffix(got, bodyTruncatedSuffix)
+	trimmed := strings.TrimSuffix(got, BodyTruncatedSuffix)
 	if len(trimmed) > maxReleaseNotesBodyBytes {
 		t.Errorf("len(body) = %d, want at most %d", len(trimmed), maxReleaseNotesBodyBytes)
 	}
-	if len(got) != maxReleaseNotesBodyBytes+len(bodyTruncatedSuffix) {
-		t.Errorf("len(body with suffix) = %d, want %d", len(got), maxReleaseNotesBodyBytes+len(bodyTruncatedSuffix))
+	if len(got) != maxReleaseNotesBodyBytes+len(BodyTruncatedSuffix) {
+		t.Errorf("len(body with suffix) = %d, want %d", len(got), maxReleaseNotesBodyBytes+len(BodyTruncatedSuffix))
 	}
 	if !utf8.ValidString(got) {
 		t.Errorf("truncated body is not valid UTF-8")
 	}
-	if got != strings.Repeat("\u00e9", maxReleaseNotesBodyBytes/2)+bodyTruncatedSuffix {
+	if got != strings.Repeat("\u00e9", maxReleaseNotesBodyBytes/2)+BodyTruncatedSuffix {
 		t.Errorf("truncated body cut at the wrong boundary")
 	}
 }
@@ -319,10 +354,28 @@ func TestReleaseNotes_TitleTruncated(t *testing.T) {
 }
 
 func TestReleaseNotes_ShortFieldsUnchanged(t *testing.T) {
-	if got, want := releaseNotesBody("short\nnote\n"), "short\nnote"; got != want {
-		t.Errorf("body = %q, want %q", got, want)
+	body, truncated := releaseNotesBody("short\nnote\n")
+	if truncated {
+		t.Error("short body must not report truncation")
+	}
+	if want := "short\nnote"; body != want {
+		t.Errorf("body = %q, want %q", body, want)
 	}
 	if got, want := releaseNotesTitle(" single line "), "single line"; got != want {
 		t.Errorf("title = %q, want %q", got, want)
+	}
+}
+
+// TestReleaseNotesBody_LiteralSuffixNotTruncated pins that truncation is
+// reported only by the size check: a body that legitimately ends with the
+// marker text is not treated as cut.
+func TestReleaseNotesBody_LiteralSuffixNotTruncated(t *testing.T) {
+	const body = "Notes.\n" + BodyTruncatedSuffix
+	got, truncated := releaseNotesBody(body)
+	if truncated {
+		t.Fatal("a body ending in the marker text must not report truncation")
+	}
+	if got != body {
+		t.Fatalf("body = %q, want the literal body unchanged", got)
 	}
 }

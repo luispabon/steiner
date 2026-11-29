@@ -4,6 +4,7 @@ import (
 	"strings"
 
 	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/update"
 )
 
 const (
@@ -15,46 +16,60 @@ const (
 	// card's whole footprint stays inside releaseNotesMaxLines.
 	releaseNotesSeparatorRows = 1
 	// The rune caps bound stored display text so a pathological title, link or
-	// body cannot wrap into an unbounded row slice. A clipped body or link keeps
-	// a trailing ellipsis so the truncation is visible.
+	// body cannot wrap into an unbounded row slice. A clipped body is reported
+	// by the card's Read more line rather than an inline ellipsis; a clipped
+	// link keeps a trailing ellipsis.
 	releaseNotesMaxTitleRunes = 512
 	releaseNotesMaxLinkRunes  = 2048
 	releaseNotesMaxBodyRunes  = 8192
 )
 
 // releaseNotesData is a display-only release-notes card. The stored strings are
-// already sanitized and clipped; rendering only wraps and truncates them.
+// already sanitized and clipped; rendering formats the body as Markdown and
+// truncates the rendered rows to the card's budget.
 type releaseNotesData struct {
 	title     string
 	body      string
 	link      string
 	automatic bool
+	// bodyTruncated records that an upstream or local size limit omitted body
+	// text. The card then shows a Read more line, which stays distinguishable
+	// from a legitimate ellipsis in the notes.
+	bodyTruncated bool
 }
 
 // AppendReleaseNotes appends a display-only release-notes card. The card never
 // enters model context, session history or output events, and it does not
-// finalize an in-flight stream. automatic adds the "Don't show again" hint.
-// The renderer caps the card at half the conversation viewport height.
-func (b *contentBuffer) AppendReleaseNotes(title, body, link string, automatic bool) {
+// finalize an in-flight stream. bodyTruncated reports that the fetch cut the
+// body at its size bound. automatic adds the "Don't show again" hint. The
+// renderer caps the card at half the conversation viewport height.
+func (b *contentBuffer) AppendReleaseNotes(title, body, link string, bodyTruncated, automatic bool) {
 	b.segments = append(b.segments, contentSegment{
 		kind:        segmentReleaseNotes,
-		notesData:   newReleaseNotesData(title, body, link, automatic),
+		notesData:   newReleaseNotesData(title, body, link, bodyTruncated, automatic),
 		renderDirty: true,
 	})
 }
 
-func newReleaseNotesData(title, body, link string, automatic bool) *releaseNotesData {
+func newReleaseNotesData(title, body, link string, bodyTruncated, automatic bool) *releaseNotesData {
+	body = strings.TrimSpace(output.SanitizeDisplayText(body))
+	if bodyTruncated {
+		// The fetch appends the marker when it cuts the body, so strip it and
+		// let the card show its own Read more line.
+		body = strings.TrimSpace(strings.TrimSuffix(body, update.BodyTruncatedSuffix))
+	}
+	clippedBody, clipped := releaseNotesClipText(body, releaseNotesMaxBodyRunes)
 	return &releaseNotesData{
-		title:     releaseNotesClip(strings.TrimSpace(singleLineDisplayText(title)), releaseNotesMaxTitleRunes),
-		body:      releaseNotesClipEllipsis(strings.TrimSpace(output.SanitizeDisplayText(body)), releaseNotesMaxBodyRunes),
-		link:      releaseNotesClipEllipsis(strings.TrimSpace(singleLineDisplayText(link)), releaseNotesMaxLinkRunes),
-		automatic: automatic,
+		title:         releaseNotesClip(strings.TrimSpace(singleLineDisplayText(title)), releaseNotesMaxTitleRunes),
+		body:          clippedBody,
+		link:          releaseNotesClipEllipsis(strings.TrimSpace(singleLineDisplayText(link)), releaseNotesMaxLinkRunes),
+		automatic:     automatic,
+		bodyTruncated: bodyTruncated || clipped,
 	}
 }
 
 // releaseNotesClipEllipsis bounds text and marks a clipped tail with an
-// ellipsis, so a body or link signals truncation even when the height cap is
-// uncapped and no row limit applies.
+// ellipsis, so a clipped link cannot silently change to another target.
 func releaseNotesClipEllipsis(text string, maxRunes int) string {
 	if len(text) <= maxRunes {
 		return text
@@ -94,12 +109,19 @@ func (b *contentBuffer) setReleaseNotesMaxLines(lines int) {
 }
 
 func releaseNotesClip(text string, maxRunes int) string {
+	clipped, _ := releaseNotesClipText(text, maxRunes)
+	return clipped
+}
+
+// releaseNotesClipText bounds text and reports whether it cut anything, so the
+// caller can show an explicit truncation signal.
+func releaseNotesClipText(text string, maxRunes int) (string, bool) {
 	if len(text) <= maxRunes {
-		return text
+		return text, false
 	}
 	runes := []rune(text)
 	if len(runes) <= maxRunes {
-		return text
+		return text, false
 	}
-	return string(runes[:maxRunes])
+	return string(runes[:maxRunes]), true
 }

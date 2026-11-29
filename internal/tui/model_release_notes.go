@@ -105,7 +105,7 @@ func (m *Model) appendReleaseNotes(notes update.ReleaseNotes, automatic bool) {
 		m.appendReleaseNotesFn(notes, automatic)
 		return
 	}
-	m.content.AppendReleaseNotes(notes.Title, notes.Body, notes.URL, automatic)
+	m.content.AppendReleaseNotes(notes.Title, notes.Body, notes.URL, notes.BodyTruncated, automatic)
 }
 
 // executeShowReleaseNotesAction shows the running version's notes on demand.

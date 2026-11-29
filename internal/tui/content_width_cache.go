@@ -12,9 +12,11 @@ import (
 // resize or the sidebar auto-hide threshold without evicting either.
 const renderCacheWidths = 3
 
-// glamourPoolSize bounds the pooled glamour renderers. Each viewport width
-// renders markdown at two target widths (assistant prose and the narrower
-// user-prompt card), so the pool holds two per cached viewport width.
+// glamourPoolSize bounds the pooled glamour renderers. A cached viewport width
+// can render markdown at three target widths: assistant prose, the narrower
+// user-prompt card, and the release-notes body, which its box chrome narrows
+// further. The pool is not sized for every combination, so it evicts the least
+// recently used slot and rebuilds a renderer that returns.
 const glamourPoolSize = 2 * renderCacheWidths
 
 // renderStamp records render inputs that live outside a segment's own data and

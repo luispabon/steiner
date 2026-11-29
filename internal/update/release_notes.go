@@ -36,8 +36,10 @@ const (
 	maxReleaseNotesBodyBytes = 16 * 1024
 	// titleTruncatedSuffix replaces the cut tail of an oversized title.
 	titleTruncatedSuffix = "..."
-	// bodyTruncatedSuffix is appended to a body cut at its bound.
-	bodyTruncatedSuffix = "\n\n[release notes truncated]"
+	// BodyTruncatedSuffix is appended to a body cut at its bound. It stays in
+	// Body for display code that wants to strip it, while BodyTruncated reports
+	// the cut without inspecting the text.
+	BodyTruncatedSuffix = "\n\n[release notes truncated]"
 )
 
 // ReleaseNotes is the displayable subset of a GitHub release published for one
@@ -51,8 +53,12 @@ type ReleaseNotes struct {
 	// release has no name.
 	Title string
 	// Body is the release body with terminal escape sequences removed, bounded
-	// to maxReleaseNotesBodyBytes plus bodyTruncatedSuffix when it overflows.
+	// to maxReleaseNotesBodyBytes plus BodyTruncatedSuffix when it overflows.
 	Body string
+	// BodyTruncated reports that Body was cut at maxReleaseNotesBodyBytes. It is
+	// set from the fetch, so display code does not have to infer truncation from
+	// body text that may legitimately end with BodyTruncatedSuffix.
+	BodyTruncated bool
 	// URL is the GitHub release page built from owner, repo, and the requested
 	// tag. It never comes from the API response.
 	URL string
@@ -85,11 +91,13 @@ func FetchReleaseNotes(ctx context.Context, owner, repo, version, token string) 
 		return ReleaseNotes{}, fmt.Errorf("%w: requested %q, got %q", ErrReleaseNotesTagMismatch, tag, rel.TagName)
 	}
 
+	body, bodyTruncated := releaseNotesBody(rel.Body)
 	notes := ReleaseNotes{
-		TagName: releaseNotesTitle(rel.TagName),
-		Title:   releaseNotesTitle(rel.Name),
-		Body:    releaseNotesBody(rel.Body),
-		URL:     releaseNotesURL(owner, repo, tag),
+		TagName:       releaseNotesTitle(rel.TagName),
+		Title:         releaseNotesTitle(rel.Name),
+		Body:          body,
+		BodyTruncated: bodyTruncated,
+		URL:           releaseNotesURL(owner, repo, tag),
 	}
 	if notes.Title == "" {
 		notes.Title = notes.TagName
@@ -122,10 +130,14 @@ func releaseNotesTitle(s string) string {
 	return truncateUTF8(s, maxReleaseNotesTitleBytes, titleTruncatedSuffix)
 }
 
-// releaseNotesBody sanitizes a multi-line release body for display.
-func releaseNotesBody(s string) string {
+// releaseNotesBody sanitizes a multi-line release body for display and reports
+// whether it exceeded the body bound.
+func releaseNotesBody(s string) (string, bool) {
 	s = strings.TrimSpace(sanitizeTerminalText(s, true))
-	return truncateUTF8(s, maxReleaseNotesBodyBytes, bodyTruncatedSuffix)
+	if len(s) <= maxReleaseNotesBodyBytes {
+		return s, false
+	}
+	return truncateUTF8(s, maxReleaseNotesBodyBytes, BodyTruncatedSuffix), true
 }
 
 // sanitizeTerminalText removes terminal escape sequences and control
