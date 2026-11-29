@@ -292,20 +292,20 @@ func TestReleaseNotesBody_Truncated(t *testing.T) {
 	long := strings.Repeat("\u00e9", maxReleaseNotesBodyBytes)
 	got := releaseNotesBody(long)
 
-	if !strings.HasSuffix(got, bodyTruncatedSuffix) {
+	if !strings.HasSuffix(got, BodyTruncatedSuffix) {
 		t.Fatalf("body does not end with truncation suffix")
 	}
-	trimmed := strings.TrimSuffix(got, bodyTruncatedSuffix)
+	trimmed := strings.TrimSuffix(got, BodyTruncatedSuffix)
 	if len(trimmed) > maxReleaseNotesBodyBytes {
 		t.Errorf("len(body) = %d, want at most %d", len(trimmed), maxReleaseNotesBodyBytes)
 	}
-	if len(got) != maxReleaseNotesBodyBytes+len(bodyTruncatedSuffix) {
-		t.Errorf("len(body with suffix) = %d, want %d", len(got), maxReleaseNotesBodyBytes+len(bodyTruncatedSuffix))
+	if len(got) != maxReleaseNotesBodyBytes+len(BodyTruncatedSuffix) {
+		t.Errorf("len(body with suffix) = %d, want %d", len(got), maxReleaseNotesBodyBytes+len(BodyTruncatedSuffix))
 	}
 	if !utf8.ValidString(got) {
 		t.Errorf("truncated body is not valid UTF-8")
 	}
-	if got != strings.Repeat("\u00e9", maxReleaseNotesBodyBytes/2)+bodyTruncatedSuffix {
+	if got != strings.Repeat("\u00e9", maxReleaseNotesBodyBytes/2)+BodyTruncatedSuffix {
 		t.Errorf("truncated body cut at the wrong boundary")
 	}
 }

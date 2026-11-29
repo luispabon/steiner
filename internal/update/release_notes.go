@@ -36,8 +36,9 @@ const (
 	maxReleaseNotesBodyBytes = 16 * 1024
 	// titleTruncatedSuffix replaces the cut tail of an oversized title.
 	titleTruncatedSuffix = "..."
-	// bodyTruncatedSuffix is appended to a body cut at its bound.
-	bodyTruncatedSuffix = "\n\n[release notes truncated]"
+	// BodyTruncatedSuffix is appended to a body cut at its bound. Display code
+	// strips it and shows its own truncation indicator instead.
+	BodyTruncatedSuffix = "\n\n[release notes truncated]"
 )
 
 // ReleaseNotes is the displayable subset of a GitHub release published for one
@@ -51,7 +52,7 @@ type ReleaseNotes struct {
 	// release has no name.
 	Title string
 	// Body is the release body with terminal escape sequences removed, bounded
-	// to maxReleaseNotesBodyBytes plus bodyTruncatedSuffix when it overflows.
+	// to maxReleaseNotesBodyBytes plus BodyTruncatedSuffix when it overflows.
 	Body string
 	// URL is the GitHub release page built from owner, repo, and the requested
 	// tag. It never comes from the API response.
@@ -125,7 +126,7 @@ func releaseNotesTitle(s string) string {
 // releaseNotesBody sanitizes a multi-line release body for display.
 func releaseNotesBody(s string) string {
 	s = strings.TrimSpace(sanitizeTerminalText(s, true))
-	return truncateUTF8(s, maxReleaseNotesBodyBytes, bodyTruncatedSuffix)
+	return truncateUTF8(s, maxReleaseNotesBodyBytes, BodyTruncatedSuffix)
 }
 
 // sanitizeTerminalText removes terminal escape sequences and control

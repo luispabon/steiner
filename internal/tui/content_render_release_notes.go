@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"fmt"
 	"strings"
 
 	"charm.land/lipgloss/v2"
@@ -8,8 +9,13 @@ import (
 )
 
 const (
-	// releaseNotesLabel heads the card and the compact fallback.
-	releaseNotesLabel = "✦ release notes"
+	// releaseNotesHeadingPrefix and releaseNotesHeadingSuffix frame the card's
+	// first line, such as "✨ v0.46.0 release notes".
+	releaseNotesHeadingPrefix = "✨ "
+	releaseNotesHeadingSuffix = " release notes"
+	// releaseNotesReadMoreLabel heads the release URL when the card dropped
+	// body text, so truncation is explicit rather than an inline ellipsis.
+	releaseNotesReadMoreLabel = "Read more:"
 	// releaseNotesBoxChrome is the width the card's border (2) and horizontal
 	// padding (2) consume.
 	releaseNotesBoxChrome = 4
@@ -17,11 +23,9 @@ const (
 	// the bordered card; below it the compact fallback is used.
 	releaseNotesMinBoxWidth = 24
 	// releaseNotesCompactMinRows is the fewest capped rows, separator included,
-	// that can hold the label, title and link inside a border. Below it the card
+	// that can hold the heading and link inside a border. Below it the card
 	// renders border-free.
 	releaseNotesCompactMinRows = 5
-	// releaseNotesMaxTitleRows bounds the title rows.
-	releaseNotesMaxTitleRows = 2
 	// releaseNotesUncappedRows is the default transcript-row budget used until
 	// layout publishes the viewport cap, so an uncapped wide, narrow or
 	// pathological card cannot wrap into unbounded rows first. Both the box and
@@ -31,8 +35,10 @@ const (
 
 // renderReleaseNotesSegment draws a display-only release-notes card. The card
 // stays within its transcript-row budget, the blank separator row joinSeparator
-// adds included. Body text is truncated first; the link is kept whole. A short
-// viewport or narrow transcript gets the compact fallback.
+// adds included. The body is rendered as Markdown and its rows are truncated
+// first; the heading and link are kept, and a truncated body is marked with a
+// Read more line. A short viewport or narrow transcript gets the compact
+// fallback.
 func (b *contentBuffer) renderReleaseNotesSegment(segment contentSegment, width int) string {
 	d := segment.notesData
 	if d == nil || width < 1 {
@@ -66,77 +72,199 @@ func releaseNotesBudget(maxLines int) (total int, ok bool) {
 	return total, total >= 1
 }
 
-// releaseNotesCardRows lays out the bordered card's interior rows, spending the
-// budget on the title and link before the body. ok is false when the budget
-// cannot hold the label, title and link even without the header, which sends
-// the card to the compact fallback. total is the row budget from
-// releaseNotesBudget, separator gap excluded.
+// releaseNotesCardRows lays out the bordered card's interior rows. The
+// heading carries the title, the body is rendered as Markdown and row-counted
+// after rendering, and the link is kept. total is the row budget from
+// releaseNotesBudget, separator gap excluded. ok is false when the budget
+// cannot hold the heading, link and hint, which sends the card to the compact
+// fallback.
 func (b *contentBuffer) releaseNotesCardRows(d *releaseNotesData, inner, total int) (rows []string, ok bool) {
-	titleRows := releaseNotesRowLimit(releaseNotesWrap(d.title, inner), releaseNotesMaxTitleRows, inner)
-	linkRows := releaseNotesWrap(d.link, inner)
-	var hintRows []string
-	if d.automatic {
-		hintRows = releaseNotesWrap(releaseNotesHintText, inner)
-	}
-
 	budget := total - 2 // interior rows; the top and bottom border take two
-	headerRows := 1
-	linkBlockRows := len(linkRows) + len(hintRows)
-	blankRow := 0
-	if linkBlockRows > 0 {
-		blankRow = 1
-	}
-	fixed := headerRows + len(titleRows) + linkBlockRows + blankRow
-	if fixed > budget {
-		headerRows = 0
-		fixed--
-	}
-	if fixed > budget {
+	if budget < 1 {
 		return nil, false
 	}
-	bodyRows := releaseNotesRowLimit(releaseNotesWrap(d.body, inner), budget-fixed, inner)
 
-	rows = make([]string, 0, fixed+len(bodyRows))
-	if headerRows > 0 {
-		rows = append(rows, b.styles.Accent.Bold(true).Render(releaseNotesLabel))
+	bodyRows := b.releaseNotesBodyRows(d.body, inner)
+	var hintRows []string
+	if d.automatic {
+		hintRows = releaseNotesStyledRows(releaseNotesWrap(releaseNotesHintText, inner), -1, inner, b.styles.FgFaint)
 	}
-	for _, row := range titleRows {
-		rows = append(rows, b.baseTextStyle().Bold(true).Render(row))
+
+	// fixedRows counts everything except body rows: heading, the gap before
+	// the body, the gap and rows of the footer, and the hint.
+	fixedRows := func(footer, hint []string, withBody bool) int {
+		n := 1 + len(hint)
+		if withBody {
+			n++
+		}
+		if len(footer) > 0 {
+			n += 1 + len(footer)
+		}
+		return n
 	}
-	for _, row := range bodyRows {
-		rows = append(rows, b.baseTextStyle().Render(row))
+
+	footer := b.releaseNotesFooterRows(d.link, inner, d.bodyTruncated)
+	if fixedRows(footer, hintRows, len(bodyRows) > 0) > budget {
+		hintRows = nil
 	}
-	if blankRow > 0 {
+	bodyBudget := budget - fixedRows(footer, hintRows, len(bodyRows) > 0)
+	if len(bodyRows) > bodyBudget {
+		footer = b.releaseNotesFooterRows(d.link, inner, true)
+		if fixedRows(footer, hintRows, len(bodyRows) > 0) > budget {
+			hintRows = nil
+		}
+		bodyBudget = budget - fixedRows(footer, hintRows, len(bodyRows) > 0)
+	}
+	if bodyBudget < 0 || fixedRows(footer, hintRows, false) > budget {
+		return nil, false
+	}
+	bodyRows = bodyRows[:min(len(bodyRows), bodyBudget)]
+
+	rows = make([]string, 0, budget)
+	rows = append(rows, b.renderReleaseNotesHeading(d.title, inner))
+	if len(bodyRows) > 0 {
 		rows = append(rows, "")
+		rows = append(rows, bodyRows...)
 	}
-	for _, row := range linkRows {
-		rows = append(rows, b.styles.Accent.Render(row))
+	if len(footer) > 0 {
+		rows = append(rows, "")
+		rows = append(rows, footer...)
 	}
-	for _, row := range hintRows {
-		rows = append(rows, b.styles.FgFaint.Render(row))
-	}
+	rows = append(rows, hintRows...)
 	return rows, true
+}
+
+// releaseNotesHeadingText builds the card heading from the stored release
+// title. A missing title leaves the heading without a version.
+func releaseNotesHeadingText(title string) string {
+	title = strings.TrimSpace(title)
+	if title == "" {
+		return releaseNotesHeadingPrefix + strings.TrimSpace(releaseNotesHeadingSuffix)
+	}
+	return releaseNotesHeadingPrefix + title + releaseNotesHeadingSuffix
+}
+
+// renderReleaseNotesHeading renders the card's first line, clamped to width so
+// a long release title cannot wrap the heading.
+func (b *contentBuffer) renderReleaseNotesHeading(title string, width int) string {
+	return b.styles.Accent.Bold(true).Render(releaseNotesClampRow(releaseNotesHeadingText(title), width))
+}
+
+// releaseNotesBodyRows renders the sanitized body as themed Markdown rows and
+// clips each row to width. Row counting therefore happens on the formatted
+// output. A Glamour failure falls back to plain wrapped text.
+func (b *contentBuffer) releaseNotesBodyRows(body string, width int) []string {
+	body = strings.TrimSpace(body)
+	if body == "" {
+		return nil
+	}
+	slot := b.glamour.slot(width)
+	rendered, err := renderMarkdownBlock(markdownBlockParams{
+		block:       body,
+		width:       width,
+		styles:      b.styles,
+		styleSheet:  b.glamourStyleSheet,
+		renderer:    &slot.renderer,
+		renderWidth: &slot.width,
+	})
+	if err == nil {
+		if rows := releaseNotesMarkdownRows(rendered, width); len(rows) > 0 {
+			return rows
+		}
+	}
+	if err != nil {
+		b.lastRenderErr = fmt.Errorf("render release notes markdown: %w", err)
+	}
+	return releaseNotesStyledRows(releaseNotesWrap(body, width), -1, width, b.baseTextStyle())
+}
+
+// releaseNotesMarkdownRows turns rendered Markdown into display rows, dropping
+// the renderer's document margins and clipping every row to width without
+// splitting an escape sequence.
+func releaseNotesMarkdownRows(rendered string, width int) []string {
+	lines := strings.Split(strings.Trim(rendered, "\n"), "\n")
+	for i, line := range lines {
+		lines[i] = strings.TrimRight(ansi.Truncate(line, max(1, width), ""), " ")
+	}
+	for len(lines) > 0 && releaseNotesBlankRow(lines[0]) {
+		lines = lines[1:]
+	}
+	for len(lines) > 0 && releaseNotesBlankRow(lines[len(lines)-1]) {
+		lines = lines[:len(lines)-1]
+	}
+	return lines
+}
+
+func releaseNotesBlankRow(row string) bool {
+	return strings.TrimSpace(ansi.Strip(row)) == ""
+}
+
+// releaseNotesFooterRows renders the card's link block. Body text was dropped
+// when truncated is true, so a bold Read more label precedes the URL; a whole
+// note keeps the bare URL.
+func (b *contentBuffer) releaseNotesFooterRows(link string, width int, truncated bool) []string {
+	if link == "" {
+		return nil
+	}
+	if !truncated {
+		return releaseNotesStyledRows(releaseNotesWrap(link, width), -1, width, b.styles.Accent)
+	}
+	label := releaseNotesReadMoreLabel
+	linkStyle := b.styles.Accent
+	labelStyle := b.baseTextStyle().Bold(true)
+
+	rows := make([]string, 0, 2)
+	remaining := label
+	for _, row := range releaseNotesWrap(label+" "+link, width) {
+		boldLen := releaseNotesLabelPrefixLen(row, &remaining)
+		styled := labelStyle.Render(releaseNotesClampRow(row[:boldLen], width))
+		if rest := row[boldLen:]; rest != "" {
+			styled += linkStyle.Render(releaseNotesClampRow(rest, width))
+		}
+		rows = append(rows, styled)
+	}
+	return rows
+}
+
+// releaseNotesLabelPrefixLen returns how many leading bytes of row belong to
+// the remaining label, advancing the cursor past spaces a wrap dropped.
+func releaseNotesLabelPrefixLen(row string, remaining *string) int {
+	n := 0
+	for n < len(row) && *remaining != "" && row[n] == (*remaining)[0] {
+		n++
+		*remaining = (*remaining)[1:]
+	}
+	*remaining = strings.TrimLeft(*remaining, " ")
+	return n
 }
 
 // renderReleaseNotesCompact renders the border-free fallback used when the cap
 // or the transcript width cannot hold the card. The complete URL outranks the
-// label, title and hint: it is wrapped and kept whole whenever the cap leaves
-// room for it, and only when it cannot fit at all is it truncated (with an
-// ellipsis) to the cap, because the cap is never violated. Every row is clamped
-// to width. limit comes from releaseNotesBudget and is always positive.
+// Read more label, heading and hint: it is wrapped and kept whole whenever the
+// cap leaves room for it, and only when it cannot fit at all is it truncated
+// (with an ellipsis) to the cap, because the cap is never violated. The Read
+// more label appears only when the URL still fits beside it. Every row is
+// clamped to width. limit comes from releaseNotesBudget and is always
+// positive.
 func (b *contentBuffer) renderReleaseNotesCompact(d *releaseNotesData, width, limit int) string {
 	width = max(1, width)
-	linkRows := releaseNotesWrap(d.link, width)
+	linkRows := b.releaseNotesFooterRows(d.link, width, false)
+	// The compact layout drops the body, so a non-empty body is omitted text.
+	if d.bodyTruncated || d.body != "" {
+		if readMore := b.releaseNotesFooterRows(d.link, width, true); len(readMore) > 0 && len(readMore) <= limit {
+			linkRows = readMore
+		}
+	}
 	if len(linkRows) > limit {
-		return strings.Join(releaseNotesStyledRows(linkRows, limit, width, b.styles.Accent), "\n") + "\n"
+		linkRows = releaseNotesRowLimit(linkRows, limit, width)
 	}
 	remaining := limit - len(linkRows)
-	rows := make([]string, 0, len(linkRows)+3)
+	rows := make([]string, 0, len(linkRows)+2)
 	if remaining > 0 {
-		rows = append(rows, b.renderReleaseNotesCompactTitle(d.title, width))
+		rows = append(rows, b.renderReleaseNotesHeading(d.title, width))
 		remaining--
 	}
-	rows = append(rows, releaseNotesStyledRows(linkRows, -1, width, b.styles.Accent)...)
+	rows = append(rows, linkRows...)
 	if d.automatic && remaining > 0 {
 		hintRows := releaseNotesRowLimit(releaseNotesWrap(releaseNotesHintText, width), remaining, width)
 		rows = append(rows, releaseNotesStyledRows(hintRows, -1, width, b.styles.FgFaint)...)
@@ -145,17 +273,6 @@ func (b *contentBuffer) renderReleaseNotesCompact(d *releaseNotesData, width, li
 		return ""
 	}
 	return strings.Join(rows, "\n") + "\n"
-}
-
-// renderReleaseNotesCompactTitle renders the label and title on one row,
-// clamped to width; a line with no room for both keeps the label alone.
-func (b *contentBuffer) renderReleaseNotesCompactTitle(title string, width int) string {
-	labelStyle := b.styles.Accent.Bold(true)
-	titleWidth := width - lipgloss.Width(releaseNotesLabel) - 1
-	if title == "" || titleWidth < 1 {
-		return labelStyle.Render(releaseNotesClampRow(releaseNotesLabel, width))
-	}
-	return labelStyle.Render(releaseNotesLabel) + " " + b.baseTextStyle().Bold(true).Render(releaseNotesClampRow(title, titleWidth))
 }
 
 // releaseNotesStyledRows clamps each plain row to width, applies style and
