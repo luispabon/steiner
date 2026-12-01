@@ -112,7 +112,11 @@ func (o *Orchestrator) resumeFromManifest(ctx context.Context, store *ManifestSt
 	}
 
 	o.reportOrphanedWorktrees(manifest, startPhase)
-	o.emitSandboxStatus(phaseRuntime.SandboxStatus, phaseRuntime.SandboxDetail)
+	status, detail := phaseRuntime.SandboxStatus, phaseRuntime.SandboxDetail
+	if status == "" {
+		status, detail = o.deps.SandboxStatus, o.deps.SandboxDetail
+	}
+	o.emitSandboxStatus(status, detail)
 
 	interruptCtx, interruptStop := o.deps.InterruptFactory(ctx)
 	defer interruptStop()

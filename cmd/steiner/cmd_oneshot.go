@@ -95,6 +95,17 @@ func newPhaseRunner(ctx context.Context, cmd *cobra.Command, flags *cliFlags, pa
 	phaseFlags.startupLog = nil
 	var runtime cliRuntime
 	var err error
+	if params.SandboxStatus == "active" {
+		if params.SandboxWriteRoot == "" {
+			return nil, fmt.Errorf("active oneshot sandbox requires an explicit write root")
+		}
+		if params.SandboxScope.WorkTree == "" || params.SandboxScope.GitDir == "" || params.SandboxScope.CommonDir == "" {
+			return nil, fmt.Errorf("active oneshot sandbox requires complete Git write scope identities")
+		}
+		if params.SandboxScope.WorkTree != params.SandboxWriteRoot || params.WorkDir != params.SandboxWriteRoot {
+			return nil, fmt.Errorf("oneshot sandbox write root must match scope worktree and runtime work directory")
+		}
+	}
 	if params.SandboxWriteRoot != "" {
 		runtime, err = buildPhaseRuntimeWithOptions(ctx, cmd, &phaseFlags, params.ProjectRoot, params.WorkDir, params.ModelAlias, runtimeBuildOptions{
 			SandboxScope:     &params.SandboxScope,
