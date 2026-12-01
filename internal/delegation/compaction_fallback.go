@@ -2,7 +2,6 @@ package delegation
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"strings"
 	"sync"
@@ -46,7 +45,8 @@ type CompactionFallbackParams struct {
 	// ResolveModel resolves the fallback ref. It is called on every resolve.
 	ResolveModel func(string) (provider.ResolvedModel, error)
 	// ProviderFactory builds the provider for a resolved model. It is called once
-	// per memoized identity and cache scope.
+	// per memoized identity and cache scope, and again after a Codex sign-in change
+	// makes the memoized provider stale.
 	ProviderFactory func(provider.ResolvedModel, string) (provider.Provider, error)
 	// SessionID is passed to ProviderFactory as transport affinity.
 	SessionID string
@@ -95,7 +95,7 @@ func NewCompactionFallback(p CompactionFallbackParams) agent.CompactionFallback 
 // miss it builds the provider with factory while holding the mutex, so
 // concurrent callers build each identity once. A failed build, including a
 // factory that returns a nil provider without error, is returned and not
-// memoized.
+// memoized. The provider rebuilds through factory after a Codex sign-in change.
 func (t *CompactionFallbackTargets) target(model provider.ResolvedModel, sessionID, cacheScope string, factory func(provider.ResolvedModel, string) (provider.Provider, error)) (agent.CompactionTarget, error) {
 	key := compactionTargetKey{providerAlias: model.ProviderAlias, backendModelID: model.BackendModelID, cacheScope: cacheScope}
 	t.mu.Lock()
@@ -103,12 +103,11 @@ func (t *CompactionFallbackTargets) target(model provider.ResolvedModel, session
 	if target, ok := t.targets[key]; ok {
 		return target, nil
 	}
-	prov, err := factory(model, sessionID)
+	prov, err := provider.NewCodexSignInRebuild(func() (provider.Provider, error) {
+		return factory(model, sessionID)
+	})
 	if err != nil {
 		return agent.CompactionTarget{}, fmt.Errorf("build compaction fallback provider for %q: %w", model.Alias, err)
-	}
-	if prov == nil {
-		return agent.CompactionTarget{}, errors.New("build compaction fallback provider: factory returned nil provider")
 	}
 	target := agent.CompactionTarget{
 		Provider:      prov,

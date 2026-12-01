@@ -59,6 +59,14 @@ var (
 	errCodexSignInNoToken = errors.New("stored Codex sign-in has no access token")
 )
 
+// IsCodexSignInChanged reports whether err means the stored Codex sign-in no
+// longer matches the identity a provider was built with. Only that failure is
+// fixed by rebuilding the provider; resolver failures and cancellations are not
+// matched. The cause is reached through errors.Is, never through the message.
+func IsCodexSignInChanged(err error) bool {
+	return errors.Is(err, errCodexSignInChanged)
+}
+
 // wsAuthErrorPrefix names the failing step without quoting the cause: an OAuth
 // retrieve error can embed the token endpoint's response body, which may carry
 // credential material.

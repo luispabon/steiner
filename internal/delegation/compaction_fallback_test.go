@@ -24,8 +24,10 @@ type compactionFallbackTestProvider struct {
 	build int
 }
 
-func (*compactionFallbackTestProvider) ChatCompletion(context.Context, provider.ChatRequest) (provider.ChatResponse, error) {
-	return provider.ChatResponse{}, nil
+// ChatCompletion answers with its build number, so a target's provider can be
+// identified through the rebuild wrapper.
+func (p *compactionFallbackTestProvider) ChatCompletion(context.Context, provider.ChatRequest) (provider.ChatResponse, error) {
+	return provider.ChatResponse{FinishReason: fmt.Sprintf("build-%d", p.build)}, nil
 }
 
 func (*compactionFallbackTestProvider) StreamChatCompletion(context.Context, provider.ChatRequest) (<-chan provider.ChatChunk, error) {
@@ -232,9 +234,9 @@ func TestCompactionFallbackResolveBuildsTarget(t *testing.T) {
 	if gotSession != p.SessionID {
 		t.Errorf("factory session = %q, want %q", gotSession, p.SessionID)
 	}
-	prov, ok := target.Provider.(*compactionFallbackTestProvider)
-	if !ok || prov.build != 1 {
-		t.Errorf("Provider = %#v, want provider from build 1", target.Provider)
+	resp, err := target.Provider.ChatCompletion(context.Background(), provider.ChatRequest{})
+	if err != nil || resp.FinishReason != "build-1" {
+		t.Errorf("Provider answered %q (error %v), want the provider from build 1", resp.FinishReason, err)
 	}
 	if !reflect.DeepEqual(target.ResolvedModel, model) {
 		t.Errorf("ResolvedModel = %#v, want %#v", target.ResolvedModel, model)
