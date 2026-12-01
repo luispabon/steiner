@@ -43,7 +43,9 @@ Word editing follows bash: a word is a run of letters and digits, so `_`, `-` an
 punctuation separate words. `ctrl+w` follows fish's path-component rule and also
 stops at `/`, whitespace and shell punctuation such as `@`, `=`, `{`, `:` and `|`.
 On terminals without the kitty keyboard protocol `ctrl+backspace` arrives as
-`ctrl+h`, so it deletes a single character there.
+`ctrl+h`, so it deletes a single character there. At the start of a line, word
+delete back (`alt+backspace`, `ctrl+backspace`) and `ctrl+w` join it with the
+previous line; at a line edge, the word moves cross to the adjacent line.
 
 ### Session and view
 

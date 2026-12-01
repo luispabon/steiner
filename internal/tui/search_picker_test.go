@@ -6,6 +6,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
+	"github.com/luispabon/steiner/internal/session"
 	"github.com/luispabon/steiner/internal/tui/theme"
 )
 
@@ -203,6 +204,46 @@ func TestModelUpdatePasteRoutesToOpenPicker(t *testing.T) {
 	}
 }
 
+func TestModelUpdatePasteRoutesToSessionPickerQuery(t *testing.T) {
+	t.Parallel()
+	m := newModel(Config{}, nil)
+	m = updateModel(t, m, tea.WindowSizeMsg{Width: 100, Height: 30})
+	m.sessionPicker = m.sessionPicker.Open([]session.IndexEntry{
+		{ID: "id1", Title: "alpha", Model: "m"},
+		{ID: "id2", Title: "beta", Model: "m"},
+	})
+
+	m = updateModel(t, m, tea.PasteMsg{Content: "bet"})
+	if got := m.sessionPicker.query.Value(); got != "bet" {
+		t.Fatalf("picker query = %q, want bet", got)
+	}
+	if got := m.input.Value(); got != "" {
+		t.Fatalf("composer = %q, want untouched", got)
+	}
+	if got := len(m.sessionPicker.candidates); got != 1 {
+		t.Fatalf("candidates = %d, want 1", got)
+	}
+}
+
+func TestModelUpdatePasteStaysInComposerForSlashOverlay(t *testing.T) {
+	t.Parallel()
+	m := newModel(Config{}, nil)
+	m = updateModel(t, m, tea.WindowSizeMsg{Width: 100, Height: 30})
+	m = updateModel(t, m, tea.KeyPressMsg{Code: '/', Text: "/"})
+	if !m.slashOverlay.IsOpen() {
+		t.Fatal("slash overlay must open on /")
+	}
+	before := m.slashOverlay.query
+
+	m = updateModel(t, m, tea.PasteMsg{Content: "cl"})
+	if got, want := m.input.Value(), "/cl"; got != want {
+		t.Fatalf("composer = %q, want %q", got, want)
+	}
+	if got := m.slashOverlay.query; got != before {
+		t.Fatalf("slash query = %q, want %q: the paste must stay in the composer", got, before)
+	}
+}
+
 func TestModelUpdatePasteStaysInComposerForFilePicker(t *testing.T) {
 	t.Parallel()
 	m := newModel(Config{WorkingDir: filePickerFixtureDir(t)}, nil)
@@ -220,6 +261,25 @@ func TestModelUpdatePasteStaysInComposerForFilePicker(t *testing.T) {
 	m = updateModel(t, m, tea.PasteMsg{Content: "x"})
 	if got := m.input.Value(); got != "@mainx" {
 		t.Fatalf("composer = %q, want @mainx", got)
+	}
+}
+
+func TestModelPickerMemoInvalidatedByCursorMove(t *testing.T) {
+	t.Parallel()
+	p := newModelPickerOverlay(testStyles(theme.AccentPresets["amber"])).Open(
+		[]string{"alpha", "beta"}, "alpha")
+	p.width, p.height = 100, 30
+	p, _ = p.Update(tea.KeyPressMsg{Code: 'b', Text: "b"})
+
+	var memo renderMemo[modelPickerRenderKey]
+	if first := p.memoView(&memo); first == "" {
+		t.Fatal("overlay rendered empty")
+	}
+	memo.out = memoSentinel
+
+	p, _ = p.Update(tea.KeyPressMsg{Code: tea.KeyLeft})
+	if got := p.memoView(&memo); got == memoSentinel {
+		t.Fatal("cursor-only change reused the memo")
 	}
 }
 

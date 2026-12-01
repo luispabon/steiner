@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"strings"
 	"testing"
 
 	tea "charm.land/bubbletea/v2"
@@ -220,6 +221,48 @@ func TestComposerWordEditLineBoundaries(t *testing.T) {
 			t.Fatalf("column = %d, want 0", got)
 		}
 	})
+}
+
+// narrowComposerRows is a composer draft whose first two logical rows are wide
+// enough to soft-wrap in a 100-column model, so visual rows outnumber logical
+// rows above the caret.
+func narrowComposerRows() string {
+	return strings.Join([]string{strings.Repeat("x", 250), strings.Repeat("x", 250), "abc def"}, "\n")
+}
+
+func TestComposerWordEditKeepsCaretOnSoftWrappedRow(t *testing.T) {
+	t.Parallel()
+	m := newWordEditModel(t)
+	value := narrowComposerRows()
+	setComposerCaret(m, value, 2, len("abc def"))
+	if got := m.input.Line(); got != 2 {
+		t.Fatalf("caret row before the edit = %d, want 2", got)
+	}
+
+	m = updateModel(t, m, altBackspaceKey())
+	if got, want := m.input.Value(), strings.Join([]string{strings.Repeat("x", 250), strings.Repeat("x", 250), "abc "}, "\n"); got != want {
+		t.Fatalf("value = %q, want %q", got, want)
+	}
+	if got, want := m.input.Line(), 2; got != want {
+		t.Fatalf("caret row after the edit = %d, want %d", got, want)
+	}
+	if got, want := m.input.Column(), len("abc "); got != want {
+		t.Fatalf("caret column after the edit = %d, want %d", got, want)
+	}
+}
+
+func TestRestoreCursorFromRuneOffsetAcrossSoftWrappedRows(t *testing.T) {
+	t.Parallel()
+	m := newWordEditModel(t)
+	value := narrowComposerRows()
+
+	m.restoreCursorFromRuneOffset(value, cursorRuneOffset(value, 2, 4))
+	if got, want := m.input.Line(), 2; got != want {
+		t.Fatalf("caret row = %d, want %d", got, want)
+	}
+	if got, want := m.input.Column(), 4; got != want {
+		t.Fatalf("caret column = %d, want %d", got, want)
+	}
 }
 
 func TestComposerCtrlHDeletesOneRune(t *testing.T) {

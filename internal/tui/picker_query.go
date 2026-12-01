@@ -19,8 +19,10 @@ const pickerQueryCharLimit = 256
 //
 // The input lives behind a pointer because a textinput.Model is large enough to
 // blow the Model size budget when embedded eight times. Every mutation installs
-// a fresh copy, so comparing two pickerQuery values reports whether the input
-// changed, which is what the model picker's render memo keys on.
+// a fresh copy, so a render memo keyed on the pickerQuery sees a new pointer
+// after any update, cursor-only moves included. The copy is shallow: the
+// textinput's rune slices may be shared, so a value taken before an update must
+// not be read afterwards.
 type pickerQuery struct {
 	input *textinput.Model
 }

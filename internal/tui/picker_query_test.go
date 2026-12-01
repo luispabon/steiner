@@ -83,8 +83,8 @@ func TestPickerQueryUpdateInsertsAtCursor(t *testing.T) {
 	t.Parallel()
 	q := newPickerQuery()
 	q.SetValue("ac")
-	q = mustPickerUpdate(t, q, tea.KeyPressMsg{Code: tea.KeyLeft})
-	q = mustPickerUpdate(t, q, tea.KeyPressMsg{Code: 'b', Text: "b"})
+	q = mustPickerUpdate(t, q, tea.KeyPressMsg{Code: tea.KeyLeft}, false)
+	q = mustPickerUpdate(t, q, tea.KeyPressMsg{Code: 'b', Text: "b"}, true)
 	if got := q.Value(); got != "abc" {
 		t.Fatalf("Value = %q, want abc", got)
 	}
@@ -97,8 +97,8 @@ func TestPickerQueryUpdatePastes(t *testing.T) {
 	t.Parallel()
 	q := newPickerQuery()
 	q.SetValue("ab")
-	q = mustPickerUpdate(t, q, tea.KeyPressMsg{Code: tea.KeyLeft})
-	q = mustPickerUpdate(t, q, tea.PasteMsg{Content: "XY\nZ"})
+	q = mustPickerUpdate(t, q, tea.KeyPressMsg{Code: tea.KeyLeft}, false)
+	q = mustPickerUpdate(t, q, tea.PasteMsg{Content: "XY\nZ"}, true)
 	// Newlines are collapsed to spaces so the query stays single line.
 	if got := q.Value(); got != "aXY Zb" {
 		t.Fatalf("Value = %q, want %q", got, "aXY Zb")
@@ -108,7 +108,7 @@ func TestPickerQueryUpdatePastes(t *testing.T) {
 func TestPickerQueryUpdateCapsValueLength(t *testing.T) {
 	t.Parallel()
 	q := newPickerQuery()
-	q = mustPickerUpdate(t, q, tea.PasteMsg{Content: strings.Repeat("x", pickerQueryCharLimit+50)})
+	q = mustPickerUpdate(t, q, tea.PasteMsg{Content: strings.Repeat("x", pickerQueryCharLimit+50)}, true)
 	if got := len([]rune(q.Value())); got != pickerQueryCharLimit {
 		t.Fatalf("value length = %d, want %d", got, pickerQueryCharLimit)
 	}
@@ -141,7 +141,7 @@ func TestPickerQueryWordEditing(t *testing.T) {
 			wantPos:   len("see @internal/tui/model_view."),
 		},
 		{
-			name:      "ctrl+backspace is reported distinctly",
+			name:      "ctrl+backspace deletes the whole word",
 			value:     "fix foo-bar now",
 			cursorAt:  -1,
 			key:       tea.KeyPressMsg{Code: tea.KeyBackspace, Mod: tea.ModCtrl},
@@ -197,7 +197,7 @@ func TestPickerQueryWordEditing(t *testing.T) {
 			if tc.cursorAt >= 0 {
 				q.input.SetCursor(tc.cursorAt)
 			}
-			q = mustPickerUpdate(t, q, tc.key)
+			q = mustPickerUpdate(t, q, tc.key, tc.wantValue != tc.value)
 			if got := q.Value(); got != tc.wantValue {
 				t.Fatalf("Value = %q, want %q", got, tc.wantValue)
 			}
@@ -242,10 +242,12 @@ func TestPickerQueryView(t *testing.T) {
 	}
 }
 
-// mustPickerUpdate applies msg and fails when the value unexpectedly changes
-// where the caller only wanted cursor movement.
-func mustPickerUpdate(t *testing.T, q pickerQuery, msg tea.Msg) pickerQuery {
+// mustPickerUpdate applies msg and asserts whether the query value changed.
+func mustPickerUpdate(t *testing.T, q pickerQuery, msg tea.Msg, wantChanged bool) pickerQuery {
 	t.Helper()
-	next, _ := q.Update(msg)
+	next, changed := q.Update(msg)
+	if changed != wantChanged {
+		t.Fatalf("Update(%v) changed = %v, want %v", msg, changed, wantChanged)
+	}
 	return next
 }

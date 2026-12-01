@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"testing"
 
+	tea "charm.land/bubbletea/v2"
+
 	"github.com/luispabon/steiner/internal/agent"
 	"github.com/luispabon/steiner/internal/tui/theme"
 )
@@ -400,6 +402,34 @@ func TestSnapCursorPastMarkers(t *testing.T) {
 	plain := "ab[img-9]cd"
 	if got := snapCursorPastMarkers(plain, 5, markers, 1); got != 5 {
 		t.Errorf("snapCursorPastMarkers(plain text) = %d, want 5", got)
+	}
+}
+
+func TestComposerWordMoveBackSnapsPastMarkers(t *testing.T) {
+	t.Parallel()
+	m := newWordEditModel(t)
+	value := "foo[img-1]"
+	m.imageMarkers = []imageMarker{{label: "[img-1]", image: agent.ImageBlock{ID: "img-1"}}}
+	setComposerCaret(m, value, 0, len([]rune(value)))
+
+	// The word run inside the label ends at the digit, so alt+b from the end of
+	// the value would otherwise stop inside [img-1].
+	m = updateModel(t, m, tea.KeyPressMsg{Code: 'b', Mod: tea.ModAlt})
+	if got, want := m.cursorCol(), len([]rune("foo")); got != want {
+		t.Fatalf("caret column after alt+b = %d, want %d (marker start)", got, want)
+	}
+}
+
+func TestComposerWordMoveForwardStopsAtMarkerEnd(t *testing.T) {
+	t.Parallel()
+	m := newWordEditModel(t)
+	value := "foo [img-1]bar"
+	m.imageMarkers = []imageMarker{{label: "[img-1]", image: agent.ImageBlock{ID: "img-1"}}}
+	setComposerCaret(m, value, 0, len([]rune("foo")))
+
+	m = updateModel(t, m, tea.KeyPressMsg{Code: 'f', Mod: tea.ModAlt})
+	if got, want := m.cursorCol(), len([]rune("foo [img-1]")); got != want {
+		t.Fatalf("caret column after alt+f = %d, want %d (marker end)", got, want)
 	}
 }
 

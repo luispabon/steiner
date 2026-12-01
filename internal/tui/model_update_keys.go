@@ -328,11 +328,20 @@ func (m *Model) removeMarkerImage(idx int) {
 }
 
 func (m *Model) applyMarkerPostEdit(msg tea.KeyPressMsg) *Model {
-	if msg.Code == tea.KeyLeft || msg.Code == tea.KeyRight {
-		direction := 1
-		if msg.Code == tea.KeyLeft {
-			direction = -1
-		}
+	direction := 0
+	switch msg.Code {
+	case tea.KeyLeft:
+		direction = -1
+	case tea.KeyRight:
+		direction = 1
+	}
+	switch classifyWordEditKey(msg) {
+	case wordEditMoveBack:
+		direction = -1
+	case wordEditMoveForward:
+		direction = 1
+	}
+	if direction != 0 {
 		value := m.input.Value()
 		runeOff := cursorRuneOffset(value, m.input.Line(), m.cursorCol())
 		newOff := snapCursorPastMarkers(value, runeOff, m.imageMarkers, direction)

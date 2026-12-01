@@ -114,6 +114,20 @@ func (s subAgentPickerOverlay) nextSelectable(start, dir int) int {
 	return start
 }
 
+// pagedSelection returns the card row maxDisplay selectable rows away from the
+// current one in direction dir, clamped to the last card row.
+func (s subAgentPickerOverlay) pagedSelection(dir int) int {
+	target := s.selection
+	for moved := 0; moved < maxDisplay; moved++ {
+		next := s.nextSelectable(target, dir)
+		if next == target {
+			break
+		}
+		target = next
+	}
+	return target
+}
+
 // SelectedKey returns the occurrence key of the selected card row.
 func (s subAgentPickerOverlay) SelectedKey() (occurrenceKey, bool) {
 	if s.selection < 0 || s.selection >= len(s.rows) || !s.rows[s.selection].selectable() {
@@ -134,6 +148,12 @@ func (s subAgentPickerOverlay) Update(msg tea.Msg) (subAgentPickerOverlay, tea.C
 			return s.keepSelectionVisible(), nil
 		case key.Matches(keyMsg, searchPickerDownKeys):
 			s.selection = s.nextSelectable(s.selection, 1)
+			return s.keepSelectionVisible(), nil
+		case keyMsg.Code == tea.KeyPgUp:
+			s.selection = s.pagedSelection(-1)
+			return s.keepSelectionVisible(), nil
+		case keyMsg.Code == tea.KeyPgDown:
+			s.selection = s.pagedSelection(1)
 			return s.keepSelectionVisible(), nil
 		}
 	}
