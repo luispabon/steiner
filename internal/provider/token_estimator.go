@@ -302,7 +302,8 @@ type counterSelectOptions struct {
 	// codecLoader loads the tiktoken codec for every other model. It must be set.
 	codecLoader func(string) (tokenizer.Codec, error)
 	// candidate counts models in ids. Nil uses the shared lazy claudeCounter.
-	candidate textCounter
+	candidate    textCounter
+	memoizeCodec bool
 }
 
 // textCounterSelector returns the text counter and metadata to use for a model.
@@ -310,7 +311,7 @@ type textCounterSelector func(model string) (textCounter, tokenizerMetadata, err
 
 // productionCounterSelectOptions returns the options backed by the production ctok table.
 func productionCounterSelectOptions() counterSelectOptions {
-	return counterSelectOptions{ids: ctokActiveModelIDs, codecLoader: tokenizerForModel}
+	return counterSelectOptions{ids: ctokActiveModelIDs, codecLoader: tokenizerForModel, memoizeCodec: true}
 }
 
 // selectProductionTextCounter selects a text counter with the production options.
@@ -339,7 +340,15 @@ func selectTextCounter(model string, opts counterSelectOptions) (textCounter, to
 	if tokenizerMatchConfidence(key, encodingNameForModel(key)) == "high" {
 		confidence = "high"
 	}
-	return enc, tokenizerMetadata{strategy: TokenizerStrategyTiktoken, confidence: confidence}, nil
+	var counter textCounter = enc
+	if opts.memoizeCodec {
+		memoKey := key
+		if memoKey == "" {
+			memoKey = string(tokenizer.Cl100kBase)
+		}
+		counter = memoizedTokenizerCounter(memoKey, enc)
+	}
+	return counter, tokenizerMetadata{strategy: TokenizerStrategyTiktoken, confidence: confidence}, nil
 }
 
 func defaultTokenizerForModel(model string) (tokenizer.Codec, error) {
