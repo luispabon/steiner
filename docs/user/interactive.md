@@ -78,7 +78,9 @@ If delegation worktrees remain when you exit, Steiner asks whether to clean them
 
 ### Overlays and pickers
 
-Scrollable overlays (usage, error log, MCP, LSP and similar reports) scroll with `up`/`down`, `j`/`k`, `pgup`/`pgdn` and `home`/`end`, and close with `esc` or `enter`. The context overlay (`ctrl+t`) scrolls with `up`/`down` and `pgup`/`pgdn`, and closes with `esc`. Pickers filter as you type, move with `up`/`down`, select with `enter` and close with `esc`.
+Scrollable overlays (usage, error log, MCP, LSP and similar reports) scroll with `up`/`down`, `j`/`k`, `pgup`/`pgdn` and `home`/`end`, and close with `esc` or `enter`. The context overlay (`ctrl+t`) scrolls with `up`/`down` and `pgup`/`pgdn`, and closes with `esc`.
+
+Pickers filter as you type, select with `enter` and close with `esc`. The query line is a real single-line input: `left`/`right`, `home`/`end` and `ctrl+a`/`ctrl+e` move the cursor, `backspace`/`delete`, `ctrl+u` and `ctrl+k` edit around it, typing inserts at the cursor, and a paste adds the clipboard text. The word-editing keys from the [composer](#composer) also work in a picker query, including `alt+backspace`, `ctrl+w` and their forward and movement variants. Move the highlight with `up`/`down` or `ctrl+p`/`ctrl+n`, and by a page with `pgup`/`pgdn`. The file picker (`@`) and the slash overlay follow the composer text, so their typing and paste go to the composer.
 
 The context overlay reports the latest request context and lists the orchestrator and the turn's sub-agents in a sidebar. `tab` selects the next agent and `shift+tab` the previous one (instead of toggling the mode), and both wrap at either end; clicking an agent row selects it too. The report of the selected agent fills the pane beside the sidebar, and the rows follow sub-agents as they queue, start, finish or fail. The mouse wheel scrolls the agent list while the pointer is over the sidebar and the report while it is over the pane. On narrow terminals a single-line agent cycler replaces the sidebar.
 

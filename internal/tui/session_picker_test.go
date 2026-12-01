@@ -38,8 +38,8 @@ func TestSessionPickerOverlayOpen(t *testing.T) {
 	if opened.selection != 0 {
 		t.Fatalf("selection = %d, want 0", opened.selection)
 	}
-	if opened.query != "" {
-		t.Fatalf("query = %q, want empty", opened.query)
+	if opened.query.Value() != "" {
+		t.Fatalf("query = %q, want empty", opened.query.Value())
 	}
 }
 
@@ -192,21 +192,21 @@ func TestSessionPickerOverlayBackspaceDeletesQuery(t *testing.T) {
 
 	// Type "project"
 	filtered, _ := opened.Update(tea.KeyPressMsg{Text: "project"})
-	if filtered.query != "project" {
-		t.Fatalf("query = %q, want 'project'", filtered.query)
+	if filtered.query.Value() != "project" {
+		t.Fatalf("query = %q, want 'project'", filtered.query.Value())
 	}
 
 	// Backspace
 	filtered, _ = filtered.Update(tea.KeyPressMsg{Code: tea.KeyBackspace})
-	if filtered.query != "projec" {
-		t.Fatalf("query after backspace = %q, want 'projec'", filtered.query)
+	if filtered.query.Value() != "projec" {
+		t.Fatalf("query after backspace = %q, want 'projec'", filtered.query.Value())
 	}
 	if len(filtered.candidates) != 1 {
 		t.Fatalf("candidates after backspace = %d, want 1", len(filtered.candidates))
 	}
 
 	// Backspace all the way
-	for len(filtered.query) > 0 {
+	for filtered.query.Value() != "" {
 		filtered, _ = filtered.Update(tea.KeyPressMsg{Code: tea.KeyBackspace})
 	}
 	if len(filtered.candidates) != 2 {

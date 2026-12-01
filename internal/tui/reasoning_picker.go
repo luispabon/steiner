@@ -28,7 +28,7 @@ type reasoningEffortOption struct {
 // after a reasoning-capable model is selected in modelPickerOverlay.
 type reasoningPickerOverlay struct {
 	OverlayShell
-	query        string
+	query        pickerQuery
 	allOptions   []reasoningEffortOption
 	candidates   []reasoningEffortOption
 	selection    int
@@ -38,7 +38,7 @@ type reasoningPickerOverlay struct {
 }
 
 func newReasoningPickerOverlay(styles *theme.Styles) reasoningPickerOverlay {
-	return reasoningPickerOverlay{styles: styles}
+	return reasoningPickerOverlay{styles: styles, query: newPickerQuery()}
 }
 
 // Open builds the effort option list for modelName from caps: a leading
@@ -49,7 +49,7 @@ func newReasoningPickerOverlay(styles *theme.Styles) reasoningPickerOverlay {
 // current, or the provider-default option when configuredEffort is empty.
 func (m reasoningPickerOverlay) Open(modelName string, caps provider.ReasoningCapabilities, current provider.ReasoningOverride, configuredEffort string) reasoningPickerOverlay {
 	m.OverlayShell = m.openShell()
-	m.query = ""
+	m.query.Reset()
 	m.modelName = modelName
 
 	defaultDesc := "let the provider decide"
@@ -158,11 +158,8 @@ func (m reasoningPickerOverlay) render(innerW int) string {
 		Width(innerW).
 		Render(title))
 
-	queryDisplay := m.query
-	if queryDisplay == "" {
-		queryDisplay = lipgloss.NewStyle().Foreground(lipgloss.Color(theme.FgMute)).Render("search effort…")
-	}
-	headerLine := lipgloss.NewStyle().Width(innerW).Render(m.styles.Accent.Render("effort") + " " + queryDisplay)
+	hint := lipgloss.NewStyle().Foreground(lipgloss.Color(theme.FgMute)).Render("search effort…")
+	headerLine := lipgloss.NewStyle().Width(innerW).Render(m.query.View(innerW, m.styles.Accent.Render("effort"), hint))
 	divider := lipgloss.NewStyle().Foreground(lipgloss.Color(theme.BorderSoft)).Render(strings.Repeat("─", innerW))
 	lines = append(lines, headerLine, divider)
 

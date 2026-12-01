@@ -104,7 +104,7 @@ func (f *filePickerOverlay) memoView(m *renderMemo[filePickerRenderKey]) string 
 
 type modelPickerRenderKey struct {
 	OverlayShell
-	query        string
+	query        pickerQuery
 	candidates   sliceID[ModelEntry]
 	matchIndexes sliceID[[]int]
 	selection    int

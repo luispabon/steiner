@@ -10,8 +10,6 @@ import (
 	"github.com/luispabon/steiner/internal/tui/theme"
 )
 
-const maxDisplay = 8
-
 type filePickerOverlay struct {
 	OverlayShell
 	root         string
@@ -23,14 +21,6 @@ type filePickerOverlay struct {
 	scrollOffset int
 	styles       *theme.Styles
 }
-
-type searchPickerUpdateResult int
-
-const (
-	searchPickerIgnored searchPickerUpdateResult = iota
-	searchPickerHandled
-	searchPickerClosed
-)
 
 func newFilePickerOverlay(styles *theme.Styles) filePickerOverlay {
 	return filePickerOverlay{styles: styles}
@@ -68,22 +58,36 @@ func (f *filePickerOverlay) syncQuery(query string) {
 	f.filter()
 }
 
+// Update handles the keys the model routes here (esc and navigation) for the
+// composer-driven file picker. Its query mirrors the composer's @token, so
+// typing and backspace go to the composer and arrive through syncQuery.
 func (f filePickerOverlay) Update(msg tea.Msg) (filePickerOverlay, tea.Cmd) {
 	if !f.IsOpen() {
 		return f, nil
 	}
-	switch updateSearchPicker(&f.query, &f.selection, &f.scrollOffset, &f.candidates, f.allEntries, msg, func(query string, entries []string) []string {
-		results, matchIndexes := fuzzyMatchStrings(entries, query)
-		f.matchIndexes = matchIndexes
-		return results
-	}) {
-	case searchPickerClosed:
-		return f.Close(), nil
-	case searchPickerHandled, searchPickerIgnored:
-		return f, nil
-	default:
+	keyMsg, ok := msg.(tea.KeyPressMsg)
+	if !ok {
 		return f, nil
 	}
+	switch keyMsg.Code {
+	case tea.KeyEsc:
+		return f.Close(), nil
+	case tea.KeyUp:
+		moveSearchPickerSelection(&f.selection, &f.scrollOffset, len(f.candidates), -1)
+	case tea.KeyDown:
+		moveSearchPickerSelection(&f.selection, &f.scrollOffset, len(f.candidates), 1)
+	case tea.KeyBackspace:
+		if runes := []rune(f.query); len(runes) > 0 {
+			f.query = string(runes[:len(runes)-1])
+			f.filter()
+		}
+	default:
+		if keyMsg.Text != "" {
+			f.query += keyMsg.Text
+			f.filter()
+		}
+	}
+	return f, nil
 }
 
 func (f *filePickerOverlay) filter() {
@@ -167,64 +171,8 @@ func (f filePickerOverlay) filePickerInnerWidth() int {
 	return inner
 }
 
-func updateSearchPicker[T any](query *string, selection *int, scrollOffset *int, candidates *[]T, allEntries []T, msg tea.Msg, filter func(string, []T) []T) searchPickerUpdateResult {
-	keyMsg, ok := msg.(tea.KeyPressMsg)
-	if !ok {
-		return searchPickerIgnored
-	}
-
-	switch keyMsg.Code {
-	case tea.KeyEsc:
-		return searchPickerClosed
-	case tea.KeyEnter:
-		return searchPickerHandled
-	case tea.KeyUp:
-		if *selection > 0 {
-			*selection--
-		}
-		scrollSearchPickerIntoView(selection, scrollOffset)
-		return searchPickerHandled
-	case tea.KeyDown:
-		if *selection < len(*candidates)-1 {
-			*selection++
-		}
-		scrollSearchPickerIntoView(selection, scrollOffset)
-		return searchPickerHandled
-	case tea.KeyBackspace:
-		if len(*query) > 0 {
-			queryRunes := []rune(*query)
-			*query = string(queryRunes[:len(queryRunes)-1])
-			*candidates = filter(*query, allEntries)
-			*selection = 0
-			*scrollOffset = 0
-		}
-		return searchPickerHandled
-	}
-	// Handle printable characters (tea.KeyRunes equivalent)
-	if keyMsg.Text != "" {
-		*query += keyMsg.Text
-		*candidates = filter(*query, allEntries)
-		*selection = 0
-		*scrollOffset = 0
-		return searchPickerHandled
-	}
-	return searchPickerIgnored
-}
-
 // renderMoreFooter returns the muted "and N more" line shown under a picker
 // whose candidates overflow its visible window.
 func renderMoreFooter(remaining int) string {
 	return lipgloss.NewStyle().Foreground(lipgloss.Color(theme.FgMute)).Render(fmt.Sprintf("… and %d more", remaining))
-}
-
-func scrollSearchPickerIntoView(selection *int, scrollOffset *int) {
-	if *selection >= *scrollOffset+maxDisplay {
-		*scrollOffset = *selection - maxDisplay + 1
-	}
-	if *selection < *scrollOffset {
-		*scrollOffset = *selection
-	}
-	if *scrollOffset < 0 {
-		*scrollOffset = 0
-	}
 }

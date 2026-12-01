@@ -16,7 +16,7 @@ import (
 
 type planPickerOverlay struct {
 	OverlayShell
-	query          string
+	query          pickerQuery
 	allNames       []string
 	candidates     []string
 	matchIndexes   [][]int
@@ -27,12 +27,12 @@ type planPickerOverlay struct {
 }
 
 func newPlanPickerOverlay(styles *theme.Styles) planPickerOverlay {
-	return planPickerOverlay{styles: styles}
+	return planPickerOverlay{styles: styles, query: newPickerQuery()}
 }
 
 func (m planPickerOverlay) Open(triggerCommand string) planPickerOverlay {
 	m.OverlayShell = m.openShell()
-	m.query = ""
+	m.query.Reset()
 	m.selection = 0
 	m.scrollOffset = 0
 	m.triggerCommand = triggerCommand
@@ -158,15 +158,11 @@ func (m planPickerOverlay) View() string {
 	const idlePrefix = "  "
 
 	prefix := m.styles.Accent.Render(m.triggerCommand)
-	queryDisplay := m.query
-	if queryDisplay == "" {
-		if len(m.candidates) > 0 {
-			queryDisplay = m.styles.Accent.Render(m.candidates[m.selection])
-		} else {
-			queryDisplay = lipgloss.NewStyle().Foreground(lipgloss.Color(theme.FgMute)).Render("search plans…")
-		}
+	hint := lipgloss.NewStyle().Foreground(lipgloss.Color(theme.FgMute)).Render("search plans…")
+	if len(m.candidates) > 0 {
+		hint = m.styles.Accent.Render(m.candidates[m.selection])
 	}
-	headerLine := lipgloss.NewStyle().Width(innerW).Render(prefix + " " + queryDisplay)
+	headerLine := lipgloss.NewStyle().Width(innerW).Render(m.query.View(innerW, prefix, hint))
 	divider := lipgloss.NewStyle().Foreground(lipgloss.Color(theme.BorderSoft)).Render(strings.Repeat("─", innerW))
 
 	lines := []string{headerLine, divider}

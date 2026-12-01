@@ -13,7 +13,7 @@ import (
 
 type oneshotResumePickerOverlay struct {
 	OverlayShell
-	query        string
+	query        pickerQuery
 	allRuns      []oneshot.ResumableRun
 	candidates   []oneshot.ResumableRun
 	selection    int
@@ -22,7 +22,7 @@ type oneshotResumePickerOverlay struct {
 }
 
 func newOneshotResumePickerOverlay(styles *theme.Styles) oneshotResumePickerOverlay {
-	return oneshotResumePickerOverlay{styles: styles}
+	return oneshotResumePickerOverlay{styles: styles, query: newPickerQuery()}
 }
 
 func (o oneshotResumePickerOverlay) withDimensions(width, height int) oneshotResumePickerOverlay {
@@ -32,7 +32,7 @@ func (o oneshotResumePickerOverlay) withDimensions(width, height int) oneshotRes
 
 func (o oneshotResumePickerOverlay) Open(runs []oneshot.ResumableRun) oneshotResumePickerOverlay {
 	o.OverlayShell = o.openShell()
-	o.query = ""
+	o.query.Reset()
 	o.selection = 0
 	o.scrollOffset = 0
 	o.allRuns = append([]oneshot.ResumableRun(nil), runs...)
@@ -73,15 +73,11 @@ func (o oneshotResumePickerOverlay) View() string {
 	innerWidth := o.InnerWidth()
 
 	prefix := o.styles.Accent.Render("▶")
-	queryDisplay := o.query
-	if queryDisplay == "" {
-		if len(o.candidates) > 0 {
-			queryDisplay = o.styles.Accent.Render(o.candidates[o.selection].Task)
-		} else {
-			queryDisplay = lipgloss.NewStyle().Foreground(lipgloss.Color(theme.FgMute)).Render("search runs…")
-		}
+	hint := lipgloss.NewStyle().Foreground(lipgloss.Color(theme.FgMute)).Render("search runs…")
+	if len(o.candidates) > 0 {
+		hint = o.styles.Accent.Render(o.candidates[o.selection].Task)
 	}
-	headerLine := lipgloss.NewStyle().Width(innerWidth).Render(prefix + " " + queryDisplay)
+	headerLine := lipgloss.NewStyle().Width(innerWidth).Render(o.query.View(innerWidth, prefix, hint))
 	divider := o.Divider()
 
 	lines := []string{headerLine, divider}

@@ -12,7 +12,7 @@ import (
 // accentPickerOverlay is a search-and-select overlay for accent colour presets.
 type accentPickerOverlay struct {
 	OverlayShell
-	query        string
+	query        pickerQuery
 	allNames     []string
 	candidates   []string
 	selection    int
@@ -23,13 +23,13 @@ type accentPickerOverlay struct {
 
 // newAccentPickerOverlay constructs an uninitialised accent picker.
 func newAccentPickerOverlay(styles *theme.Styles) accentPickerOverlay {
-	return accentPickerOverlay{styles: styles}
+	return accentPickerOverlay{styles: styles, query: newPickerQuery()}
 }
 
 // Open opens the picker, initialising entries from AccentPresets plus "random".
 func (m accentPickerOverlay) Open(current string) accentPickerOverlay {
 	m.OverlayShell = m.openShell()
-	m.query = ""
+	m.query.Reset()
 	m.selection = 0
 	m.scrollOffset = 0
 	m.current = current
@@ -101,15 +101,11 @@ func (m accentPickerOverlay) render(innerW int) string {
 
 	lines := make([]string, 0, maxDisplay+5)
 
-	queryDisplay := m.query
-	if queryDisplay == "" {
-		if name := m.SelectedName(); name != "" {
-			queryDisplay = m.styles.Accent.Render(name)
-		} else {
-			queryDisplay = lipgloss.NewStyle().Foreground(lipgloss.Color(theme.FgMute)).Render("search accents…")
-		}
+	hint := lipgloss.NewStyle().Foreground(lipgloss.Color(theme.FgMute)).Render("search accents…")
+	if name := m.SelectedName(); name != "" {
+		hint = m.styles.Accent.Render(name)
 	}
-	headerLine := lipgloss.NewStyle().Width(innerW).Render(m.styles.Accent.Render("/accent") + " " + queryDisplay)
+	headerLine := lipgloss.NewStyle().Width(innerW).Render(m.query.View(innerW, m.styles.Accent.Render("/accent"), hint))
 	divider := lipgloss.NewStyle().Foreground(lipgloss.Color(theme.BorderSoft)).Render(strings.Repeat("─", innerW))
 	lines = append(lines, headerLine, divider)
 

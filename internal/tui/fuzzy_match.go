@@ -280,17 +280,3 @@ func renderMatchedText(text string, matchedIndexes []int, baseStyle lipgloss.Sty
 	flush(len(text))
 	return b.String()
 }
-
-func filterSearchPickerEntries[T any](allEntries []T, query string, matches func(T, string) bool) []T {
-	q := strings.ToLower(strings.TrimSpace(query))
-	if q == "" {
-		return append([]T(nil), allEntries...)
-	}
-	result := make([]T, 0, len(allEntries))
-	for _, entry := range allEntries {
-		if matches(entry, q) {
-			result = append(result, entry)
-		}
-	}
-	return result
-}

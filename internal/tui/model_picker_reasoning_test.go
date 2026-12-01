@@ -219,19 +219,19 @@ func TestModelPickerAsyncUpdatePreservesQueryAndSelection(t *testing.T) {
 	m.modelPicker = m.modelPicker.OpenEntries(m.modelPickerEntries(), "one")
 	m.modelPicker, _ = m.modelPicker.Update(tea.KeyPressMsg{Text: "e"})
 	m.modelPicker, _ = m.modelPicker.Update(tea.KeyPressMsg{Text: "e"})
-	if got := m.modelPicker.query; got != "ee" {
+	if got := m.modelPicker.query.Value(); got != "ee" {
 		t.Fatalf("query before update = %q, want ee", got)
 	}
 	// Replace data while keeping selected ref available under the same query.
-	m.modelPicker.query = "e"
-	m.modelPicker.candidates, _ = fuzzyMatchModelEntries(m.modelPicker.allEntries, m.modelPicker.query)
+	m.modelPicker.query.SetValue("e")
+	m.modelPicker.candidates, _ = fuzzyMatchModelEntries(m.modelPicker.allEntries, m.modelPicker.query.Value())
 	m.modelPicker.selection = 1
 	updates <- []ModelEntry{
 		{Ref: "two", Display: "Updated second"},
 		{Ref: "three", Display: "Third"},
 	}
 	m = updateModel(t, m, waitForModelEntries(updates)())
-	if got := m.modelPicker.query; got != "e" {
+	if got := m.modelPicker.query.Value(); got != "e" {
 		t.Fatalf("query after update = %q, want e", got)
 	}
 	if got := m.modelPicker.SelectedRef(); got != "two" {

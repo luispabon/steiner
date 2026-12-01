@@ -54,8 +54,8 @@ func TestOneshotResumePickerOverlayOpen(t *testing.T) {
 	if opened.selection != 0 {
 		t.Fatalf("selection = %d, want 0", opened.selection)
 	}
-	if opened.query != "" {
-		t.Fatalf("query = %q, want empty", opened.query)
+	if opened.query.Value() != "" {
+		t.Fatalf("query = %q, want empty", opened.query.Value())
 	}
 }
 

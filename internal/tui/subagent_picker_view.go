@@ -18,13 +18,9 @@ func (s subAgentPickerOverlay) View() string {
 	mute := lipgloss.NewStyle().Foreground(lipgloss.Color(theme.FgMute))
 
 	title := s.styles.Accent.Render(fmt.Sprintf("sub-agents · %d running · %d finished", s.totalRunning, s.totalDone))
-	query := s.query
-	if query == "" {
-		query = mute.Render("filter sub-agents…")
-	}
 	lines := []string{
 		lipgloss.NewStyle().MaxWidth(w).Render(title),
-		lipgloss.NewStyle().Width(w).MaxWidth(w).Render(s.styles.Accent.Render("▶") + " " + query),
+		lipgloss.NewStyle().Width(w).MaxWidth(w).Render(s.query.View(w, s.styles.Accent.Render("▶"), mute.Render("filter sub-agents…"))),
 		"",
 	}
 

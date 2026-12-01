@@ -14,7 +14,7 @@ import (
 
 type sessionPickerOverlay struct {
 	OverlayShell
-	query        string
+	query        pickerQuery
 	allEntries   []session.IndexEntry
 	candidates   []session.IndexEntry
 	selection    int
@@ -23,7 +23,7 @@ type sessionPickerOverlay struct {
 }
 
 func newSessionPickerOverlay(styles *theme.Styles) sessionPickerOverlay {
-	return sessionPickerOverlay{styles: styles}
+	return sessionPickerOverlay{styles: styles, query: newPickerQuery()}
 }
 
 func (s sessionPickerOverlay) withDimensions(width, height int) sessionPickerOverlay {
@@ -33,7 +33,7 @@ func (s sessionPickerOverlay) withDimensions(width, height int) sessionPickerOve
 
 func (s sessionPickerOverlay) Open(entries []session.IndexEntry) sessionPickerOverlay {
 	s.OverlayShell = s.openShell()
-	s.query = ""
+	s.query.Reset()
 	s.selection = 0
 	s.scrollOffset = 0
 	s.allEntries = append([]session.IndexEntry(nil), entries...)
@@ -72,15 +72,11 @@ func (s sessionPickerOverlay) View() string {
 	innerWidth := s.InnerWidth()
 
 	prefix := s.styles.Accent.Render("▶")
-	queryDisplay := s.query
-	if queryDisplay == "" {
-		if len(s.candidates) > 0 {
-			queryDisplay = s.styles.Accent.Render(s.candidates[s.selection].Title)
-		} else {
-			queryDisplay = lipgloss.NewStyle().Foreground(lipgloss.Color(theme.FgMute)).Render("search sessions…")
-		}
+	hint := lipgloss.NewStyle().Foreground(lipgloss.Color(theme.FgMute)).Render("search sessions…")
+	if len(s.candidates) > 0 {
+		hint = s.styles.Accent.Render(s.candidates[s.selection].Title)
 	}
-	headerLine := lipgloss.NewStyle().Width(innerWidth).Render(prefix + " " + queryDisplay)
+	headerLine := lipgloss.NewStyle().Width(innerWidth).Render(s.query.View(innerWidth, prefix, hint))
 	divider := s.Divider()
 
 	lines := []string{headerLine, divider}

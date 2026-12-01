@@ -890,7 +890,8 @@ func mustMkdir(t *testing.T, root, rel string) {
 // byte, leaving an invalid UTF-8 suffix in the query string.
 func TestUpdateSearchPickerBackspaceRemovesFullRune(t *testing.T) {
 	t.Parallel()
-	query := "café"
+	query := newPickerQuery()
+	query.SetValue("café")
 	selection := 0
 	scrollOffset := 0
 	candidates := []string{}
@@ -911,11 +912,11 @@ func TestUpdateSearchPickerBackspaceRemovesFullRune(t *testing.T) {
 	if result != searchPickerHandled {
 		t.Fatalf("result = %v, want searchPickerHandled", result)
 	}
-	if query != "caf" {
-		t.Fatalf("query = %q, want %q (one full rune removed, not one byte)", query, "caf")
+	if query.Value() != "caf" {
+		t.Fatalf("query = %q, want %q (one full rune removed, not one byte)", query.Value(), "caf")
 	}
-	if !utf8.ValidString(query) {
-		t.Fatalf("query = %q is not valid UTF-8 after backspace", query)
+	if !utf8.ValidString(query.Value()) {
+		t.Fatalf("query = %q is not valid UTF-8 after backspace", query.Value())
 	}
 }
 
@@ -926,7 +927,8 @@ func TestUpdateSearchPickerBackspaceRemovesFullRune(t *testing.T) {
 // helper must use Text, not String(), for printable input.
 func TestUpdateSearchPickerSpaceKeyAppendsLiteralSpace(t *testing.T) {
 	t.Parallel()
-	query := "foo"
+	query := newPickerQuery()
+	query.SetValue("foo")
 	selection := 0
 	scrollOffset := 0
 	candidates := []string{}
@@ -939,7 +941,7 @@ func TestUpdateSearchPickerSpaceKeyAppendsLiteralSpace(t *testing.T) {
 	if result != searchPickerHandled {
 		t.Fatalf("result = %v, want searchPickerHandled", result)
 	}
-	if query != "foo " {
-		t.Fatalf("query = %q, want %q (a literal space, not the word \"space\")", query, "foo ")
+	if query.Value() != "foo " {
+		t.Fatalf("query = %q, want %q (a literal space, not the word \"space\")", query.Value(), "foo ")
 	}
 }

@@ -103,8 +103,8 @@ func TestSubAgentPickerFilterTyping(t *testing.T) {
 	for _, r := range "bb" {
 		updateModel(t, m, tea.KeyPressMsg{Code: r, Text: string(r)})
 	}
-	if m.subAgentPicker.query != "bb" || selectedID(m) != "bbb" {
-		t.Errorf("query=%q selected=%q", m.subAgentPicker.query, selectedID(m))
+	if m.subAgentPicker.query.Value() != "bb" || selectedID(m) != "bbb" {
+		t.Errorf("query=%q selected=%q", m.subAgentPicker.query.Value(), selectedID(m))
 	}
 	updateModel(t, m, tea.KeyPressMsg{Code: 'z', Text: "z"})
 	if _, ok := m.subAgentPicker.SelectedKey(); ok {

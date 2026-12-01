@@ -146,6 +146,9 @@ func (m *Model) updateDispatch(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.KeyPressMsg:
 		return m.handleKeyMsg(msg)
 	case tea.PasteMsg:
+		if cmd, ok := m.pasteToPickerQuery(msg); ok {
+			return m, cmd
+		}
 		var cmd tea.Cmd
 		m.input, cmd = m.input.Update(msg)
 		m.relayoutInput()
@@ -155,6 +158,36 @@ func (m *Model) updateDispatch(msg tea.Msg) (tea.Model, tea.Cmd) {
 	var cmd tea.Cmd
 	m.input, cmd = m.input.Update(msg)
 	return m, cmd
+}
+
+// pasteToPickerQuery sends a paste to the open overlay that owns a pickerQuery.
+// The file picker and slash overlay mirror the composer text, so their pastes
+// stay in the composer.
+//
+//nolint:gocyclo // one explicit branch per picker keeps the precedence obvious
+func (m *Model) pasteToPickerQuery(msg tea.PasteMsg) (tea.Cmd, bool) {
+	var cmd tea.Cmd
+	switch {
+	case m.modelPicker.IsOpen():
+		m.modelPicker, cmd = m.modelPicker.Update(msg)
+	case m.sessionPicker.IsOpen():
+		m.sessionPicker, cmd = m.sessionPicker.Update(msg)
+	case m.subAgentPicker.IsOpen():
+		m.subAgentPicker, cmd = m.subAgentPicker.Update(msg)
+	case m.oneshotResumePicker.IsOpen():
+		m.oneshotResumePicker, cmd = m.oneshotResumePicker.Update(msg)
+	case m.planPicker.IsOpen():
+		m.planPicker, cmd = m.planPicker.Update(msg)
+	case m.accentPicker.IsOpen():
+		m.accentPicker, cmd = m.accentPicker.Update(msg)
+	case m.reasoningPicker.IsOpen():
+		m.reasoningPicker, cmd = m.reasoningPicker.Update(msg)
+	case m.profilePicker.IsOpen():
+		m.profilePicker, cmd = m.profilePicker.Update(msg)
+	default:
+		return nil, false
+	}
+	return cmd, true
 }
 
 func (m *Model) handleGitRefreshDoneMsg() (tea.Model, tea.Cmd) {
