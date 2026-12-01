@@ -33,10 +33,6 @@ func pruneCodeWorktreeWithEnv(projectRoot string, worktree CodeWorktree, env []s
 	return pruneCodeWorktreeEnv(cleanupCtx, projectRoot, relID, env)
 }
 
-func applyFinalizeCancellation(events output.EventSink, store *SessionStore, controller *ActiveController, projectRoot, agentID string, result *tool.ExecutionResult) {
-	applyFinalizeCancellationEnv(events, store, controller, projectRoot, agentID, result, nil)
-}
-
 func applyFinalizeCancellationEnv(events output.EventSink, store *SessionStore, controller *ActiveController, projectRoot, agentID string, result *tool.ExecutionResult, env []string) {
 	dr, ok := result.Value.(Result)
 	if !ok {

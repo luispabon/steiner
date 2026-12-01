@@ -75,10 +75,6 @@ type CodeWorktree struct {
 }
 
 // getParentBranchName returns the current branch of the parent repo, or "detached" if HEAD is detached.
-func getParentBranchName(ctx context.Context, projectRoot string) (string, error) {
-	return getParentBranchNameEnv(ctx, projectRoot, nil)
-}
-
 func getParentBranchNameEnv(ctx context.Context, projectRoot string, env []string) (string, error) {
 	if _, err := gitOutputEnv(ctx, projectRoot, env, "rev-parse", "--is-inside-work-tree"); err != nil {
 		return "", err
@@ -140,10 +136,6 @@ func checkCodeWorktreeFeasibleEnv(ctx context.Context, projectRoot string, env [
 
 // worktreeIdentity derives the sanitized parent branch name and process hash
 // that make worktree paths collision-free.
-func worktreeIdentity(ctx context.Context, projectRoot string) (sanitizedBranch, processHash string, err error) {
-	return worktreeIdentityEnv(ctx, projectRoot, nil)
-}
-
 func worktreeIdentityEnv(ctx context.Context, projectRoot string, env []string) (sanitizedBranch, processHash string, err error) {
 	parentBranch, err := getParentBranchNameEnv(ctx, projectRoot, env)
 	if err != nil {
@@ -163,10 +155,10 @@ func worktreeIdentityEnv(ctx context.Context, projectRoot string, env []string) 
 // process hash, parent branch name, and agentID to ensure collision-free
 // isolation across process restarts.
 func ProvisionCodeWorktree(ctx context.Context, projectRoot, agentID string) (CodeWorktree, error) {
-	return provisionCodeWorktree(ctx, projectRoot, agentID, nil, nil)
+	return provisionCodeWorktreeEnv(ctx, projectRoot, agentID, nil)
 }
 
-func provisionCodeWorktree(ctx context.Context, projectRoot, agentID string, env []string, recordBranch func(string)) (CodeWorktree, error) {
+func provisionCodeWorktreeEnv(ctx context.Context, projectRoot, agentID string, env []string) (CodeWorktree, error) {
 	worktreeMu.Lock()
 	defer worktreeMu.Unlock()
 
@@ -221,9 +213,6 @@ func provisionCodeWorktree(ctx context.Context, projectRoot, agentID string, env
 		return CodeWorktree{}, fmt.Errorf("provision worktree: %w", ErrWorktreeProvisioning)
 	}
 
-	if recordBranch != nil {
-		recordBranch(branchName)
-	}
 	return CodeWorktree{
 		Path:   worktreePath,
 		Branch: branchName,
@@ -264,10 +253,6 @@ func dirtyPathsEnv(ctx context.Context, projectRoot string, env []string) ([]str
 }
 
 // Internal helpers.
-
-func verifyCodeWorktree(ctx context.Context, worktreePath, wantBranch string) error {
-	return verifyCodeWorktreeEnv(ctx, worktreePath, wantBranch, nil)
-}
 
 func verifyCodeWorktreeEnv(ctx context.Context, worktreePath, wantBranch string, env []string) error {
 	if stat, err := os.Stat(worktreePath); err != nil {

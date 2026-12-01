@@ -81,8 +81,6 @@ type DelegateDeps struct {
 	// HostGitEnv is the complete environment for host-side delegation Git operations.
 	// Nil preserves the process environment.
 	HostGitEnv []string
-	// RecordWorktreeBranch reports a successfully provisioned delegation branch.
-	RecordWorktreeBranch func(string)
 	// SandboxTmpDir is the path to the sandbox temporary directory inside the
 	// project root. When non-empty, child executors inherit it so that /tmp
 	// path rewriting works for tools like mutate. Derived from the parent's
@@ -413,7 +411,6 @@ func BuildDelegateRegistry(deps DelegateDeps) (*tool.Registry, error) {
 		CompactionTargets:     NewCompactionFallbackTargets(),
 		CurrentEffective:      deps.CurrentEffectiveModelAssignments,
 		HostGitEnv:            deps.HostGitEnv,
-		RecordWorktreeBranch:  deps.RecordWorktreeBranch,
 	}
 	ensureSupervisor(&subAgentDeps)
 

@@ -12,11 +12,7 @@ import (
 
 // provisionCodeWorktreeAndWarnings checks for dirty changes and provisions an isolated
 // worktree for worktree-isolated agents, collecting warnings for any issues encountered.
-func provisionCodeWorktreeAndWarnings(ctx context.Context, workDir string, agentID string) (CodeWorktree, []string, error) {
-	return provisionCodeWorktreeAndWarningsEnv(ctx, workDir, agentID, nil, nil)
-}
-
-func provisionCodeWorktreeAndWarningsEnv(ctx context.Context, workDir string, agentID string, env []string, recordBranch func(string)) (CodeWorktree, []string, error) {
+func provisionCodeWorktreeAndWarningsEnv(ctx context.Context, workDir string, agentID string, env []string) (CodeWorktree, []string, error) {
 	var warnings []string
 	var provisionedWorktree CodeWorktree
 
@@ -35,7 +31,7 @@ func provisionCodeWorktreeAndWarningsEnv(ctx context.Context, workDir string, ag
 		}
 	}
 
-	provisionedWorktree, err := provisionCodeWorktree(ctx, workDir, agentID, env, recordBranch)
+	provisionedWorktree, err := provisionCodeWorktreeEnv(ctx, workDir, agentID, env)
 	if err != nil {
 		return provisionedWorktree, warnings, err
 	}
@@ -60,7 +56,7 @@ func applyCodeWorktreeResult(result tool.ExecutionResult, worktree CodeWorktree,
 // provisionCodePlan provisions a worktree-isolated agent's worktree and builds its
 // request. It runs at dequeue time on the supervisor goroutine.
 func provisionCodePlan(ctx context.Context, plan *delegatePlan, spec Spec, deps SpecializedToolDeps, resolvedProvider provider.Provider, resolvedModel provider.ResolvedModel, allowedTools []string) error {
-	worktree, warnings, err := provisionCodeWorktreeAndWarningsEnv(ctx, deps.WorkDir, spec.AgentID, deps.HostGitEnv, deps.RecordWorktreeBranch)
+	worktree, warnings, err := provisionCodeWorktreeAndWarningsEnv(ctx, deps.WorkDir, spec.AgentID, deps.HostGitEnv)
 	if err != nil {
 		return fmt.Errorf("%s: %w", spec.AgentType, err)
 	}
@@ -124,10 +120,6 @@ func applySpecializedWorktreeResult(agentType AgentType, result tool.ExecutionRe
 		return applyCodeWorktreeResult(result, worktree, warnings, workDir)
 	}
 	return result
-}
-
-func cleanupRegistrationWorktree(agentType AgentType, workDir string, worktree CodeWorktree) {
-	cleanupRegistrationWorktreeEnv(agentType, workDir, worktree, nil)
 }
 
 func cleanupRegistrationWorktreeEnv(agentType AgentType, workDir string, worktree CodeWorktree, env []string) {

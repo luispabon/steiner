@@ -13,23 +13,16 @@ import (
 	"testing"
 )
 
-func TestProvisionCodeWorktree_RecordsExactBranch(t *testing.T) {
+func TestProvisionCodeWorktree_UsesHostGitEnvironment(t *testing.T) {
 	repo := setupTestRepo(t)
-	env := append(os.Environ(), "STEINER_DELEGATION_GIT_TEST=sentinel")
-	env = append(env, "GIT_CONFIG_COUNT=1", "GIT_CONFIG_KEY_0=steiner.delegation-test", "GIT_CONFIG_VALUE_0=sentinel")
-	got, err := gitOutputEnv(context.Background(), repo, env, "config", "--get", "steiner.delegation-test")
-	if err != nil || strings.TrimSpace(got) != "sentinel" {
-		t.Fatalf("gitOutputEnv = %q, %v, want sentinel", got, err)
-	}
-	var recorded string
-	wt, err := provisionCodeWorktree(context.Background(), repo, "record-branch", env, func(branch string) {
-		recorded = branch
-	})
+	env := append(os.Environ(), "GIT_CONFIG_COUNT=1", "GIT_CONFIG_KEY_0=core.logAllRefUpdates", "GIT_CONFIG_VALUE_0=false")
+	wt, err := provisionCodeWorktreeEnv(context.Background(), repo, "host-env", env)
 	if err != nil {
-		t.Fatalf("provisionCodeWorktree: %v", err)
+		t.Fatalf("provisionCodeWorktreeEnv: %v", err)
 	}
-	if recorded == "" || recorded != wt.Branch {
-		t.Fatalf("recorded branch = %q, worktree branch = %q", recorded, wt.Branch)
+	branchLog := filepath.Join(repo, ".git", "logs", "refs", "heads", filepath.FromSlash(wt.Branch))
+	if _, err := os.Stat(branchLog); !os.IsNotExist(err) {
+		t.Fatalf("branch reflog stat error = %v, want no reflog due to host Git environment", err)
 	}
 }
 

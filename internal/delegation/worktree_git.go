@@ -8,10 +8,6 @@ import (
 	"strings"
 )
 
-func runGit(ctx context.Context, workDir string, args ...string) error {
-	return runGitEnv(ctx, workDir, nil, args...)
-}
-
 func runGitEnv(ctx context.Context, workDir string, env []string, args ...string) error {
 	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", workDir}, args...)...)
 	if env != nil {
