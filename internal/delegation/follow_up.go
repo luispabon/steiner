@@ -78,7 +78,7 @@ func runFollowUp(ctx context.Context, input map[string]any, deps SubAgentHandler
 	}
 	childHasMutate := childHasMutateTool(session.Request)
 	usesWorktree := childHasMutate && session.Remediation != nil
-	if err := denyFollowUpOnDeadWorktree(ctx, agentID, usesWorktree, session.Remediation); err != nil {
+	if err := denyFollowUpOnDeadWorktreeEnv(ctx, agentID, usesWorktree, session.Remediation, deps.HostGitEnv); err != nil {
 		return nil, tool.WithModelGuidance(err)
 	}
 	if err := denyFollowUpInPlanMode(ctx, childHasMutate); err != nil {
@@ -122,7 +122,7 @@ func runFollowUp(ctx context.Context, input map[string]any, deps SubAgentHandler
 			emitDelegateStarted(deps.Events, spec, req.ResolvedModel.Alias, spec.AgentType)
 			emitDelegateStopped(deps.Events, spec, spec.AgentType)
 			result := cancelledBeforeDispatchResult(agentID)
-			applyFinalizeCancellation(deps.Events, deps.SessionStore, deps.ActiveController, deps.WorkDir, agentID, &result)
+			applyFinalizeCancellationEnv(deps.Events, deps.SessionStore, deps.ActiveController, deps.WorkDir, agentID, &result, deps.HostGitEnv)
 			emitDelegateCancelled(deps.Events, spec, spec.AgentType)
 			return result
 		},
@@ -168,7 +168,7 @@ func executeFollowUp(childCtx context.Context, deps SubAgentHandlerDeps, spec Sp
 			result.Value = delegationResult
 		}
 	}
-	applyFinalizeCancellation(deps.Events, deps.SessionStore, deps.ActiveController, deps.WorkDir, agentID, &result)
+	applyFinalizeCancellationEnv(deps.Events, deps.SessionStore, deps.ActiveController, deps.WorkDir, agentID, &result, deps.HostGitEnv)
 	if err != nil {
 		if result != (tool.ExecutionResult{}) {
 			return result, nil
@@ -219,10 +219,14 @@ func validateFollowUp(input map[string]any, deps SubAgentHandlerDeps) (string, s
 // denyFollowUpOnDeadWorktree denies resuming a worktree-isolated child (code
 // or documentor) whose worktree is gone or no longer on its expected branch.
 func denyFollowUpOnDeadWorktree(ctx context.Context, agentID string, usesWorktree bool, remediation *RemediationConfig) error {
+	return denyFollowUpOnDeadWorktreeEnv(ctx, agentID, usesWorktree, remediation, nil)
+}
+
+func denyFollowUpOnDeadWorktreeEnv(ctx context.Context, agentID string, usesWorktree bool, remediation *RemediationConfig, env []string) error {
 	if !usesWorktree {
 		return nil
 	}
-	if err := verifyCodeWorktree(ctx, remediation.WorktreePath, remediation.ExpectedBranch); err != nil {
+	if err := verifyCodeWorktreeEnv(ctx, remediation.WorktreePath, remediation.ExpectedBranch, env); err != nil {
 		return fmt.Errorf(
 			"follow_up: agent %q's worktree is no longer usable (%w); delegate a fresh sub-agent instead of resuming this one",
 			agentID, err)

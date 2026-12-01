@@ -67,7 +67,11 @@ func filterProcessCodeWorktrees(worktrees []CodeWorktree) ([]CodeWorktree, error
 // listWorktreeEntries parses git worktree list --porcelain and returns all entries.
 // Branch may be empty for detached-HEAD worktrees.
 func listWorktreeEntries(ctx context.Context, projectRoot string) ([]CodeWorktree, error) {
-	out, err := gitOutput(ctx, projectRoot, "worktree", "list", "--porcelain")
+	return listWorktreeEntriesEnv(ctx, projectRoot, nil)
+}
+
+func listWorktreeEntriesEnv(ctx context.Context, projectRoot string, env []string) ([]CodeWorktree, error) {
+	out, err := gitOutputEnv(ctx, projectRoot, env, "worktree", "list", "--porcelain")
 	if err != nil {
 		return nil, err
 	}

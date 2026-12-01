@@ -13,6 +13,26 @@ import (
 	"testing"
 )
 
+func TestProvisionCodeWorktree_RecordsExactBranch(t *testing.T) {
+	repo := setupTestRepo(t)
+	env := append(os.Environ(), "STEINER_DELEGATION_GIT_TEST=sentinel")
+	env = append(env, "GIT_CONFIG_COUNT=1", "GIT_CONFIG_KEY_0=steiner.delegation-test", "GIT_CONFIG_VALUE_0=sentinel")
+	got, err := gitOutputEnv(context.Background(), repo, env, "config", "--get", "steiner.delegation-test")
+	if err != nil || strings.TrimSpace(got) != "sentinel" {
+		t.Fatalf("gitOutputEnv = %q, %v, want sentinel", got, err)
+	}
+	var recorded string
+	wt, err := provisionCodeWorktree(context.Background(), repo, "record-branch", env, func(branch string) {
+		recorded = branch
+	})
+	if err != nil {
+		t.Fatalf("provisionCodeWorktree: %v", err)
+	}
+	if recorded == "" || recorded != wt.Branch {
+		t.Fatalf("recorded branch = %q, worktree branch = %q", recorded, wt.Branch)
+	}
+}
+
 func TestProvisionCodeWorktree_UnbornHeadRequiresCommit(t *testing.T) {
 	repo := t.TempDir()
 	runCmd(t, repo, "git", "init")
