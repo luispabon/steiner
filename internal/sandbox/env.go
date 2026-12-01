@@ -7,19 +7,18 @@ import (
 
 // allowedEnvVars is the set of exact-match environment variable keys passed through.
 var allowedEnvVars = map[string]bool{
-	"PATH":             true,
-	"HOME":             true,
-	"TERM":             true,
-	"LANG":             true,
-	"TZ":               true,
-	"SSH_AUTH_SOCK":    true,
-	"GIT_CONFIG_COUNT": true,
-	"EDITOR":           true,
-	"VISUAL":           true,
-	"SHELL":            true,
-	"USER":             true,
-	"LOGNAME":          true,
-	"XDG_RUNTIME_DIR":  true,
+	"PATH":            true,
+	"HOME":            true,
+	"TERM":            true,
+	"LANG":            true,
+	"TZ":              true,
+	"SSH_AUTH_SOCK":   true,
+	"EDITOR":          true,
+	"VISUAL":          true,
+	"SHELL":           true,
+	"USER":            true,
+	"LOGNAME":         true,
+	"XDG_RUNTIME_DIR": true,
 
 	// Proxy
 	"HTTP_PROXY":  true,

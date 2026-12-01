@@ -1,13 +1,18 @@
 package sandbox
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 
 	"github.com/luispabon/steiner/internal/config"
 )
 
-func buildScopedArgs(root, writeRoot, workDir, sandboxHome, userHome string, hostMounts []config.HostMount, overlayArgs []string, tmpDir string, readOnlyProject bool, perms config.PermissionsConfig, bindHostCache bool, scope WriteScope) []string {
+func buildScopedArgs(root, writeRoot, workDir, sandboxHome, userHome string, hostMounts []config.HostMount, overlayArgs []string, tmpDir string, readOnlyProject bool, perms config.PermissionsConfig, bindHostCache bool, scope WriteScope) ([]string, error) {
+	stateMounts, err := scopedStateMounts(root, sandboxHome, userHome, tmpDir, readOnlyProject, bindHostCache, scope)
+	if err != nil {
+		return nil, err
+	}
 	args := buildSystemArgs(root, tmpDir, readOnlyProject)
 	if readOnlyProject {
 		args = append(args, "--ro-bind", writeRoot, writeRoot)
@@ -20,16 +25,25 @@ func buildScopedArgs(root, writeRoot, workDir, sandboxHome, userHome string, hos
 	args = append(args, "--ro-bind", filepath.Join(writeRoot, ".git"), filepath.Join(writeRoot, ".git"))
 	for _, name := range []string{"objects", "refs", "logs", "worktrees", "reftable"} {
 		path := filepath.Join(scope.CommonDir, name)
-		info, err := os.Lstat(path)
-		if err == nil && info.IsDir() && info.Mode()&os.ModeSymlink == 0 {
-			args = append(args, "--bind", path, path)
+		info, statErr := os.Lstat(path)
+		if os.IsNotExist(statErr) && name == "reftable" {
+			continue
 		}
+		if statErr != nil {
+			return nil, fmt.Errorf("inspect git allowlist path %q: %w", path, statErr)
+		}
+		if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+			return nil, fmt.Errorf("git allowlist path %q is not a real directory", path)
+		}
+		args = append(args, "--bind", path, path)
 	}
-	args = appendSandboxCacheArgs(args, root, sandboxHome, userHome, readOnlyProject, bindHostCache)
+	for _, mount := range stateMounts {
+		args = append(args, "--bind", mount.source, mount.destination)
+	}
 	args = appendHostMountArgs(args, hostMounts)
 	args = append(args, overlayArgs...)
 	if !perms.Docker {
 		args = append(args, dockerDenyArgs(dockerSocketCandidates())...)
 	}
-	return append(args, "--chdir", workDir)
+	return append(args, "--chdir", workDir), nil
 }

@@ -6,6 +6,9 @@ import (
 )
 
 func TestSandboxEnvScopedAppendsGitConfig(t *testing.T) {
+	if got := FilterEnv([]string{"GIT_CONFIG_COUNT=1", "GIT_CONFIG_KEY_0=user.name", "GIT_CONFIG_VALUE_0=test"}, EnvPolicy{}); len(got) != 0 {
+		t.Fatalf("generic FilterEnv passed Git config entries: %v", got)
+	}
 	for _, test := range []struct {
 		name        string
 		input, want []string
@@ -19,7 +22,7 @@ func TestSandboxEnvScopedAppendsGitConfig(t *testing.T) {
 			}
 		})
 	}
-	input := []string{"PATH=/bin"}
+	input := []string{"PATH=/bin", "GIT_CONFIG_COUNT=1", "GIT_CONFIG_KEY_0=user.name", "GIT_CONFIG_VALUE_0=test"}
 	if got := sandboxEnv(input, input, false); !reflect.DeepEqual(got, input) {
 		t.Fatalf("unscoped env changed: %v", got)
 	}

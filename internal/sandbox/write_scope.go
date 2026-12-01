@@ -19,9 +19,17 @@ type WriteScope struct {
 
 // ScopeWritesTo restricts sandbox writes to a worktree and its approved Git metadata directories.
 func (s *Sandbox) ScopeWritesTo(scope WriteScope) error {
+	if !s.cfg.Enabled {
+		return errors.New("cannot scope writes when sandbox is disabled")
+	}
 	if err := validateWriteScope(s.root, scope); err != nil {
 		return fmt.Errorf("validate sandbox write scope: %w", err)
 	}
+	canonical, err := canonicalScope(scope)
+	if err != nil {
+		return fmt.Errorf("canonicalize sandbox write scope: %w", err)
+	}
+	scope = canonical
 	if err := validateWritableMounts(s.root, scope, s.cfg.HostMounts); err != nil {
 		return err
 	}
@@ -73,7 +81,12 @@ func validateWriteScope(root string, scope WriteScope) error {
 	if err != nil || pointed != gitDir {
 		return errors.New("worktree .git pointer does not match git directory")
 	}
-	commondir, err := os.ReadFile(filepath.Join(gitDir, "commondir"))
+	commondirPath := filepath.Join(gitDir, "commondir")
+	commondirInfo, err := os.Lstat(commondirPath)
+	if err != nil || !commondirInfo.Mode().IsRegular() {
+		return errors.New("git commondir must be a regular file")
+	}
+	commondir, err := os.ReadFile(commondirPath)
 	if err != nil {
 		return fmt.Errorf("read git commondir: %w", err)
 	}
@@ -131,6 +144,20 @@ func readGitPointer(path, base string) (string, error) {
 		value = filepath.Join(base, value)
 	}
 	return resolveNoSymlinks(value)
+}
+
+func canonicalScope(scope WriteScope) (WriteScope, error) {
+	var err error
+	if scope.WorkTree, err = filepath.EvalSymlinks(scope.WorkTree); err != nil {
+		return WriteScope{}, err
+	}
+	if scope.GitDir, err = filepath.EvalSymlinks(scope.GitDir); err != nil {
+		return WriteScope{}, err
+	}
+	if scope.CommonDir, err = filepath.EvalSymlinks(scope.CommonDir); err != nil {
+		return WriteScope{}, err
+	}
+	return scope, nil
 }
 
 func validateWritableMounts(root string, scope WriteScope, mounts []config.HostMount) error {

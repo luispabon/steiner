@@ -37,7 +37,7 @@ func runGitTest(t *testing.T, dir string, args ...string) string {
 
 func TestScopeWritesTo_ValidatesIdentityAndWritableMounts(t *testing.T) {
 	root, scope := scopedFixture(t)
-	s := New(config.SandboxConfig{}, config.PermissionsConfig{}, root, root, "", "")
+	s := New(config.SandboxConfig{Enabled: true}, config.PermissionsConfig{}, root, root, "", "")
 	if err := s.ScopeWritesTo(scope); err != nil {
 		t.Fatalf("scope valid worktree: %v", err)
 	}
@@ -45,7 +45,7 @@ func TestScopeWritesTo_ValidatesIdentityAndWritableMounts(t *testing.T) {
 		t.Fatalf("write root = %q, want %q", s.writeRoot, scope.WorkTree)
 	}
 	for _, mountPath := range []string{root, scope.CommonDir, filepath.Join(scope.CommonDir, "refs")} {
-		cfg := config.SandboxConfig{HostMounts: []config.HostMount{{Path: mountPath, Mode: "rw"}}}
+		cfg := config.SandboxConfig{Enabled: true, HostMounts: []config.HostMount{{Path: mountPath, Mode: "rw"}}}
 		bad := New(cfg, config.PermissionsConfig{}, root, root, "", "")
 		if err := bad.ScopeWritesTo(scope); err == nil {
 			t.Errorf("accepted overlapping writable mount %q", mountPath)
@@ -91,7 +91,11 @@ func TestWrapCommand_ScopedOneshotWorktree(t *testing.T) {
 	if err := PrereqCheck(); err != nil {
 		t.Skipf("bwrap unusable in this environment: %v", err)
 	}
-	parent, err := os.MkdirTemp(".", ".sandbox-live-")
+	home, err := os.UserHomeDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	parent, err := os.MkdirTemp(home, ".sandbox-live-")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -129,8 +133,9 @@ func TestWrapCommand_ScopedOneshotWorktree(t *testing.T) {
 	if out, err := inside(wt, "echo scoped > scoped-file && git add scoped-file && git commit -m scoped"); err != nil {
 		t.Fatalf("scoped commit: %v: %s", err, out)
 	}
-	if out, err := inside(wt, "echo denied > "+filepath.Join(root, "denied")); err == nil {
-		t.Fatalf("write to main checkout succeeded: %s", out)
+	denied := filepath.Join(root, "denied")
+	if out, err := inside(wt, "test -r "+filepath.Join(root, "base")+" && echo denied > "+denied); err == nil || !strings.Contains(strings.ToLower(string(out)), "permission denied") {
+		t.Fatalf("main checkout write did not fail for permission denial: %v: %s", err, out)
 	}
 	if _, err := os.Stat(filepath.Join(root, "denied")); !os.IsNotExist(err) {
 		t.Fatalf("main checkout changed: %v", err)
@@ -140,14 +145,18 @@ func TestWrapCommand_ScopedOneshotWorktree(t *testing.T) {
 		t.Fatal(err)
 	}
 	runGitTest(t, wt, "worktree", "add", "-b", "delegate/x", child)
-	cmd := exec.Command("sh", "-c", "echo child > child-file && git add child-file && git commit -m child")
-	cmd.Dir = child
+	childFile := filepath.Join(child, "child-file")
+	cmd := exec.Command("sh", "-c", `printf child > "$1" && git -C "$2" add child-file && git -C "$2" commit -m child`, "sh", childFile, child)
+	cmd.Dir = wt
 	wrapped, err := s.WrapCommand(cmd)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if out, err := wrapped.CombinedOutput(); err != nil {
 		t.Fatalf("child commit: %v: %s", err, out)
+	}
+	if got := strings.TrimSpace(runGitTest(t, child, "rev-parse", "--show-toplevel")); got != child {
+		t.Fatalf("child worktree top level = %q, want %q", got, child)
 	}
 	runGitTest(t, wt, "merge", "--no-edit", "delegate/x")
 	runGitTest(t, wt, "worktree", "remove", child)

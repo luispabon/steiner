@@ -217,6 +217,14 @@ func (s *Sandbox) WrapCommandMode(cmd *exec.Cmd, readOnlyProject bool) (*exec.Cm
 	}
 	overlay := s.prepareOverlay(cmd)
 	sandboxHome := filepath.Join(s.root, ".steiner", "home")
+	if s.scope != nil {
+		if err := EnsureDirectoryPath(s.root, sandboxHome); err != nil {
+			if overlay != nil {
+				_ = overlay.Close()
+			}
+			return nil, fmt.Errorf("create scoped sandbox home: %w", err)
+		}
+	}
 	if err := s.prepareCache(sandboxHome, readOnlyProject); err != nil {
 		if overlay != nil {
 			_ = overlay.Close()
@@ -229,7 +237,14 @@ func (s *Sandbox) WrapCommandMode(cmd *exec.Cmd, readOnlyProject bool) (*exec.Cm
 	}
 	bwrapArgs := BuildArgs(s.root, s.workDir, sandboxHome, s.userHome, s.cfg.HostMounts, overlayArgs, tmpDir, readOnlyProject, s.perms, s.cfg.BindHostCache)
 	if s.scope != nil {
-		bwrapArgs = buildScopedArgs(s.root, s.writeRoot, s.workDir, sandboxHome, s.userHome, s.cfg.HostMounts, overlayArgs, tmpDir, readOnlyProject, s.perms, s.cfg.BindHostCache, *s.scope)
+		var err error
+		bwrapArgs, err = buildScopedArgs(s.root, s.writeRoot, s.workDir, sandboxHome, s.userHome, s.cfg.HostMounts, overlayArgs, tmpDir, readOnlyProject, s.perms, s.cfg.BindHostCache, *s.scope)
+		if err != nil {
+			if overlay != nil {
+				_ = overlay.Close()
+			}
+			return nil, err
+		}
 	}
 
 	// Build the new Args slice: [bwrap, ...bwrap-args..., "--", original-cmd, original-args...]
