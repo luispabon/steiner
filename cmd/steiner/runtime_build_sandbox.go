@@ -161,12 +161,17 @@ func createSandboxTmpDirAttempt(parentDir string) (string, error) {
 // when bwrap is unavailable (unsupported platform or missing binary). The
 // returned status is "bypassed", "unavailable", or "active" respectively. sl
 // receives the cache cleanup progress lines.
-func buildRuntimeSandbox(cfg *config.Config, projectRoot, workDir, userHome string, sl *startupLogger) (*sandbox.Sandbox, string, error) {
+func buildRuntimeSandbox(cfg *config.Config, projectRoot, workDir, userHome string, sl *startupLogger, options runtimeBuildOptions) (*sandbox.Sandbox, string, error) {
+	if options.SandboxStatus == "bypassed" || options.SandboxStatus == "unavailable" {
+		return nil, options.SandboxStatus, nil
+	}
 	if !cfg.Sandbox.Enabled {
 		return nil, "bypassed", nil
 	}
-	if err := sandbox.PrereqCheck(); err != nil {
-		return nil, "unavailable", nil
+	if options.SandboxStatus != "active" {
+		if err := sandbox.PrereqCheck(); err != nil {
+			return nil, "unavailable", nil
+		}
 	}
 
 	// Session-scoped tmp directory.

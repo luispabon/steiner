@@ -17,6 +17,7 @@ import (
 	"github.com/luispabon/steiner/internal/oneshot"
 	"github.com/luispabon/steiner/internal/output"
 	"github.com/luispabon/steiner/internal/prompt"
+	"github.com/luispabon/steiner/internal/sandbox"
 	"github.com/luispabon/steiner/internal/session"
 	"github.com/luispabon/steiner/internal/tool"
 )
@@ -33,6 +34,26 @@ var newOneshotOrchestrator = func(deps oneshot.Dependencies) (oneshotOrchestrato
 var listOneshotRuns = oneshot.ListRuns
 
 var resolveOneshotCloseout = oneshot.ResolveCloseout
+
+func resolveOneshotSandboxDecision(cfg config.Config) (string, string) {
+	if !cfg.Sandbox.Enabled {
+		return "bypassed", cfg.Sandbox.DisabledBy
+	}
+	if err := sandbox.PrereqCheck(); err != nil {
+		return "unavailable", err.Error()
+	}
+	return "active", ""
+}
+
+func oneshotSandboxDetail(cfg config.Config, status string) string {
+	if status == "bypassed" {
+		return cfg.Sandbox.DisabledBy
+	}
+	if status == "unavailable" {
+		return "bubblewrap prerequisite unavailable"
+	}
+	return ""
+}
 
 type phaseRunner struct {
 	runner cliRunner
@@ -64,7 +85,12 @@ type phaseRunnerParams struct {
 	OrchestrationLevel func() config.OrchestrationLevel
 	// CacheBaseline is the baseline store shared by every phase of one oneshot
 	// execution; see phaseRunnerFactory.baseline.
-	CacheBaseline *agent.CacheBaselineStore
+	CacheBaseline    *agent.CacheBaselineStore
+	SandboxWriteRoot string
+	SandboxStatus    string
+	SandboxDetail    string
+	HostGitEnv       []string
+	SandboxScope     sandbox.WriteScope
 	// Steers is the launching session's steer queue; nil for a headless run.
 	Steers *agent.SteerQueue
 }
@@ -72,6 +98,7 @@ type phaseRunnerParams struct {
 // buildPhaseRuntime is the runtime constructor used by newPhaseRunner; tests
 // replace it to observe the flags a phase runtime is built from.
 var buildPhaseRuntime = buildRuntimeWithRoots
+var buildPhaseRuntimeWithOptions = buildRuntimeWithOptions
 
 func newPhaseRunner(ctx context.Context, cmd *cobra.Command, flags *cliFlags, params phaseRunnerParams) (oneshot.PhaseRunner, error) {
 	// A phase runtime is single-use and has no readiness wait of its own, so it
@@ -86,7 +113,18 @@ func newPhaseRunner(ctx context.Context, cmd *cobra.Command, flags *cliFlags, pa
 	// The launching TUI may be live while this phase runtime builds, so the
 	// startup logger must not write to the console below it.
 	phaseFlags.startupLog = nil
-	runtime, err := buildPhaseRuntime(ctx, cmd, &phaseFlags, params.ProjectRoot, params.WorkDir, params.ModelAlias)
+	var runtime cliRuntime
+	var err error
+	if params.SandboxScope.WorkTree != "" {
+		runtime, err = buildPhaseRuntimeWithOptions(ctx, cmd, &phaseFlags, params.ProjectRoot, params.WorkDir, params.ModelAlias, runtimeBuildOptions{
+			SandboxScope:     &params.SandboxScope,
+			SandboxWriteRoot: params.SandboxWriteRoot,
+			SandboxStatus:    params.SandboxStatus,
+			SandboxDetail:    params.SandboxDetail,
+		})
+	} else {
+		runtime, err = buildPhaseRuntime(ctx, cmd, &phaseFlags, params.ProjectRoot, params.WorkDir, params.ModelAlias)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -122,6 +160,7 @@ func newPhaseRunner(ctx context.Context, cmd *cobra.Command, flags *cliFlags, pa
 		currentEffective:     params.CurrentEffective,
 		orchestrationLevelFn: params.OrchestrationLevel,
 		staticContext:        &prompt.StaticContextCache{},
+		hostGitEnv:           append([]string(nil), params.HostGitEnv...),
 		cacheBaseline:        params.CacheBaseline,
 		compactionTargets:    delegation.NewCompactionFallbackTargets(),
 	}
@@ -234,6 +273,7 @@ func runOneshotTask(cmd *cobra.Command, flags *cliFlags, task string) error {
 	if err := oneshot.RequireSubAgents(rt.cfg); err != nil {
 		return err
 	}
+	detail := oneshotSandboxDetail(rt.cfg, rt.sandboxStatus)
 
 	identity, err := oneshot.NewRunIdentity(task)
 	if err != nil {
@@ -242,18 +282,22 @@ func runOneshotTask(cmd *cobra.Command, flags *cliFlags, task string) error {
 
 	sessionDate := prompt.NewSessionDate(time.Now())
 	orch, err := newOneshotOrchestrator(oneshot.Dependencies{
-		ProjectRoot:  rt.projectRoot,
-		Identity:     identity,
-		Task:         task,
-		Config:       rt.cfg,
-		SessionStore: rt.sessionStore,
+		ProjectRoot:   rt.projectRoot,
+		Identity:      identity,
+		Task:          task,
+		Config:        rt.cfg,
+		SessionStore:  rt.sessionStore,
+		SandboxStatus: rt.sandboxStatus,
+		SandboxDetail: detail,
 		RunnerFactory: phaseRunnerFactory{
-			cmd:         cmd,
-			flags:       flags,
-			rootDir:     rt.projectRoot,
-			identity:    identity,
-			sessionDate: sessionDate,
-			baseline:    agent.NewCacheBaselineStore(),
+			sandboxStatus: rt.sandboxStatus,
+			sandboxDetail: detail,
+			cmd:           cmd,
+			flags:         flags,
+			rootDir:       rt.projectRoot,
+			identity:      identity,
+			sessionDate:   sessionDate,
+			baseline:      agent.NewCacheBaselineStore(),
 		},
 		Events: rt.events,
 	})
@@ -283,6 +327,7 @@ func runOneshotResume(cmd *cobra.Command, flags *cliFlags, resumeID string) erro
 	if err := oneshot.RequireSubAgents(rt.cfg); err != nil {
 		return err
 	}
+	detail := oneshotSandboxDetail(rt.cfg, rt.sandboxStatus)
 
 	store := oneshot.NewManifestStore(oneshot.RunIdentity{ID: strings.TrimSpace(resumeID)}.ManifestPath(rt.projectRoot))
 	manifest, err := store.Read()
@@ -302,13 +347,17 @@ func runOneshotResume(cmd *cobra.Command, flags *cliFlags, resumeID string) erro
 		Config:        rt.cfg,
 		ManifestStore: store,
 		SessionStore:  rt.sessionStore,
+		SandboxStatus: rt.sandboxStatus,
+		SandboxDetail: detail,
 		RunnerFactory: phaseRunnerFactory{
-			cmd:         cmd,
-			flags:       flags,
-			rootDir:     rt.projectRoot,
-			identity:    identity,
-			sessionDate: sessionDate,
-			baseline:    agent.NewCacheBaselineStore(),
+			sandboxStatus: rt.sandboxStatus,
+			sandboxDetail: detail,
+			cmd:           cmd,
+			flags:         flags,
+			rootDir:       rt.projectRoot,
+			identity:      identity,
+			sessionDate:   sessionDate,
+			baseline:      agent.NewCacheBaselineStore(),
 		},
 		Events: rt.events,
 	})
@@ -386,6 +435,9 @@ func runOneshotList(cmd *cobra.Command) error {
 }
 
 type phaseRunnerFactory struct {
+	sandboxStatus      string
+	sandboxDetail      string
+	hostGitEnv         []string
 	cmd                *cobra.Command
 	flags              *cliFlags
 	rootDir            string
@@ -410,6 +462,10 @@ func (f phaseRunnerFactory) phaseParams(phase oneshot.Phase, modelAlias string, 
 		return phaseRunnerParams{}, err
 	}
 	return phaseRunnerParams{
+		SandboxWriteRoot:   f.identity.WorktreePath(f.rootDir),
+		SandboxStatus:      f.sandboxStatus,
+		SandboxDetail:      f.sandboxDetail,
+		HostGitEnv:         append([]string(nil), f.hostGitEnv...),
 		ProjectRoot:        f.rootDir,
 		WorkDir:            f.identity.WorktreePath(f.rootDir),
 		ModelAlias:         modelAlias,
@@ -433,9 +489,18 @@ func (f phaseRunnerFactory) phaseParams(phase oneshot.Phase, modelAlias string, 
 }
 
 func (f phaseRunnerFactory) NewPhaseRunner(ctx context.Context, phase oneshot.Phase, modelAlias string, approver tool.ApprovalResponder, advisorCfg config.AdvisorConfig) (oneshot.PhaseRunner, error) {
+	return f.NewPhaseRunnerWithContext(ctx, oneshot.PhaseRuntimeContext{}, phase, modelAlias, approver, advisorCfg)
+}
+
+func (f phaseRunnerFactory) NewPhaseRunnerWithContext(ctx context.Context, runtimeCtx oneshot.PhaseRuntimeContext, phase oneshot.Phase, modelAlias string, approver tool.ApprovalResponder, advisorCfg config.AdvisorConfig) (oneshot.PhaseRunner, error) {
 	params, err := f.phaseParams(phase, modelAlias, approver, advisorCfg)
 	if err != nil {
 		return nil, err
 	}
+	params.SandboxWriteRoot = runtimeCtx.SandboxWriteScope.WorkTree
+	params.SandboxScope = runtimeCtx.SandboxWriteScope
+	params.SandboxStatus = runtimeCtx.SandboxStatus
+	params.SandboxDetail = runtimeCtx.SandboxDetail
+	params.HostGitEnv = append([]string(nil), runtimeCtx.HostGitEnv...)
 	return newPhaseRunner(ctx, f.cmd, f.flags, params)
 }

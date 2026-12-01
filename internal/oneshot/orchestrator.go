@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"github.com/luispabon/steiner/internal/agent"
+	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/sandbox"
 )
 
 // Run executes the autonomous plan -> implement -> review loop.
@@ -20,12 +22,24 @@ func (o *Orchestrator) Run(ctx context.Context) (manifest Manifest, err error) {
 		return Manifest{}, fmt.Errorf("orchestrator is required")
 	}
 
+	hostCommonDir, err := ResolveCommonDir(ctx, o.deps.ProjectRoot)
+	if err != nil {
+		return Manifest{}, fmt.Errorf("resolve host git common directory: %w", err)
+	}
+	hostGitEnv := HostGitEnv(hostCommonDir, os.Environ())
+	ctx = WithHostGitEnv(ctx, hostGitEnv)
+	sandboxStatus, sandboxDetail := o.deps.SandboxStatus, o.deps.SandboxDetail
+
 	worktree, err := ProvisionWorktree(ctx, o.deps.ProjectRoot, o.deps.Identity)
 	if err != nil {
 		return Manifest{}, fmt.Errorf("provision worktree: %w", err)
 	}
 	worktreePath := worktree.Path
 	planningPath := o.deps.Identity.PlanningPath(worktreePath)
+	phaseRuntime, err := o.phaseRuntimeContext(ctx, worktreePath, hostCommonDir, hostGitEnv, sandboxStatus, sandboxDetail)
+	if err != nil {
+		return Manifest{}, err
+	}
 
 	defer func() {
 		o.reportFailureIfNeeded(ctx, &manifest, err)
@@ -73,6 +87,7 @@ func (o *Orchestrator) Run(ctx context.Context) (manifest Manifest, err error) {
 		return Manifest{}, err
 	}
 
+	o.emitSandboxStatus(sandboxStatus, sandboxDetail)
 	var previousPhase Phase
 	for _, phase := range phaseOrder() {
 		if err := interruptCtx.Err(); err != nil {
@@ -93,6 +108,7 @@ func (o *Orchestrator) Run(ctx context.Context) (manifest Manifest, err error) {
 			PlanningPath:  planningPath,
 			Phase:         phase,
 			PreviousPhase: previousPhase,
+			Runtime:       phaseRuntime,
 		}); err != nil {
 			return manifest, err
 		}
@@ -108,6 +124,42 @@ func (o *Orchestrator) Run(ctx context.Context) (manifest Manifest, err error) {
 
 // reportFailureIfNeeded generates a failure report if Run is returning with
 // a non-nil error on a manifest that has already been assigned a RunID.
+func (o *Orchestrator) phaseRuntimeContext(ctx context.Context, worktreePath, hostCommonDir string, hostGitEnv []string, status, detail string) (PhaseRuntimeContext, error) {
+	if _, ok := o.deps.RunnerFactory.(ContextPhaseRunnerFactory); !ok || status == "" {
+		return PhaseRuntimeContext{}, nil
+	}
+	gitDir, commonDir, err := ResolveWorktreeGitDirs(ctx, worktreePath)
+	if err != nil {
+		return PhaseRuntimeContext{}, fmt.Errorf("resolve worktree git directories: %w", err)
+	}
+	if status == "active" && commonDir != hostCommonDir {
+		return PhaseRuntimeContext{}, fmt.Errorf("worktree git common directory %q does not match host repository %q", commonDir, hostCommonDir)
+	}
+	return PhaseRuntimeContext{
+		SandboxWriteScope: sandbox.WriteScope{WorkTree: worktreePath, GitDir: gitDir, CommonDir: commonDir},
+		SandboxStatus:     status,
+		SandboxDetail:     detail,
+		HostGitEnv:        append([]string(nil), hostGitEnv...),
+	}, nil
+}
+
+func (o *Orchestrator) emitSandboxStatus(status, detail string) {
+	if status != "bypassed" && status != "unavailable" {
+		return
+	}
+	message := "sandbox " + status
+	if detail != "" {
+		message += ": " + detail
+	} else if status == "unavailable" {
+		message += ": bubblewrap prerequisite unavailable"
+	} else {
+		message += ": sandbox disabled by config"
+	}
+	if o.deps.Events != nil {
+		o.deps.Events.Emit(output.NewSandboxStatusEvent(status, message))
+	}
+}
+
 func (o *Orchestrator) reportFailureIfNeeded(ctx context.Context, manifest *Manifest, err error) {
 	if err != nil && manifest.RunID != "" {
 		o.tryFailureReport(ctx, o.manifestStore(), manifest)
@@ -133,6 +185,7 @@ type runPhaseParams struct {
 	PlanningPath  string
 	Phase         Phase
 	PreviousPhase Phase
+	Runtime       PhaseRuntimeContext
 }
 
 type phaseFailureOptions struct {
@@ -201,7 +254,13 @@ func (o *Orchestrator) runPhase(p runPhaseParams) error {
 	// path outside the project root fails with a policy error instead of being
 	// approved, and a sandbox denial is returned without an unsandboxed retry.
 	// In-root mutate calls need no approval, so they still succeed.
-	runner, err := o.deps.RunnerFactory.NewPhaseRunner(phaseCtx, p.Phase, modelAlias, nil, advisorCfg)
+	var runner PhaseRunner
+	var err error
+	if factory, ok := o.deps.RunnerFactory.(ContextPhaseRunnerFactory); ok {
+		runner, err = factory.NewPhaseRunnerWithContext(phaseCtx, p.Runtime, p.Phase, modelAlias, nil, advisorCfg)
+	} else {
+		runner, err = o.deps.RunnerFactory.NewPhaseRunner(phaseCtx, p.Phase, modelAlias, nil, advisorCfg)
+	}
 	if err != nil {
 		return o.finalizePhaseFailure(p, cancel, err, phaseFailureOptions{
 			IndicatorState:       phaseIndicatorBoundary,

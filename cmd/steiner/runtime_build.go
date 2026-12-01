@@ -100,7 +100,18 @@ func selectionModelSource(cfg config.Config, flags *cliFlags) string {
 	return ""
 }
 
+type runtimeBuildOptions struct {
+	SandboxScope     *sandbox.WriteScope
+	SandboxWriteRoot string
+	SandboxStatus    string
+	SandboxDetail    string
+}
+
 func buildRuntimeWithRoots(ctx context.Context, cmd *cobra.Command, flags *cliFlags, projectRoot, workDir, modelAlias string) (cliRuntime, error) {
+	return buildRuntimeWithOptions(ctx, cmd, flags, projectRoot, workDir, modelAlias, runtimeBuildOptions{})
+}
+
+func buildRuntimeWithOptions(ctx context.Context, cmd *cobra.Command, flags *cliFlags, projectRoot, workDir, modelAlias string, options runtimeBuildOptions) (cliRuntime, error) {
 	// Parse the experimental segmented compaction policy before any resource
 	// is created, so a bad value fails startup instead of the first compaction.
 	segmentedCompaction, err := config.ParseSegmentedCompactionPolicy(os.LookupEnv)
@@ -182,10 +193,24 @@ func buildRuntimeWithRoots(ctx context.Context, cmd *cobra.Command, flags *cliFl
 		return cliRuntime{}, err
 	}
 	sl.step("Discovering skills", fmt.Sprintf("%d found", len(skillNames)))
-	sb, status, err := buildRuntimeSandbox(&cfg, projectRoot, workDir, homeDir, sl)
+	sb, status, err := buildRuntimeSandbox(&cfg, projectRoot, workDir, homeDir, sl, options)
 	if err != nil {
 		closeRuntime(&rt)
 		return cliRuntime{}, err
+	}
+	if options.SandboxStatus != "" {
+		status = options.SandboxStatus
+	}
+	if status == "active" && options.SandboxScope != nil {
+		if sb == nil {
+			closeRuntime(&rt)
+			return cliRuntime{}, fmt.Errorf("scope oneshot sandbox writes: active sandbox was not constructed")
+		}
+		if err := sb.ScopeWritesTo(*options.SandboxScope); err != nil {
+			_ = sb.Cleanup()
+			closeRuntime(&rt)
+			return cliRuntime{}, fmt.Errorf("scope oneshot sandbox writes: %w", err)
+		}
 	}
 	rt.sandbox = sb
 	sl.step("Sandbox", status)

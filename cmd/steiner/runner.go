@@ -21,6 +21,7 @@ import (
 )
 
 type cliRunner struct {
+	hostGitEnv               []string
 	runtime                  cliRuntime
 	approver                 tool.ApprovalResponder
 	maxTurns                 int
@@ -239,6 +240,7 @@ func (r cliRunner) resolveModelFor(cfg config.Config) func(string) (provider.Res
 func (r cliRunner) newDelegateDeps(setup runnerSetup, events output.EventSink, searcher web.Searcher, extraAllowedTools map[delegation.AgentType][]string, sandboxTmpDir string) delegation.DelegateDeps {
 	cfg := r.liveConfig()
 	return delegation.DelegateDeps{
+		HostGitEnv:                       append([]string(nil), r.hostGitEnv...),
 		BaseRegistry:                     r.runtime.registry,
 		SubAgentCfg:                      r.runtime.cfg.SubAgent,
 		AdvisorCfg:                       r.runtime.cfg.Advisor,
