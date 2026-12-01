@@ -44,6 +44,7 @@ func assertTokenErrorRedacted(t *testing.T, err error, secret string) {
 		if strings.Contains(e.Error(), secret) {
 			t.Errorf("error %T quotes the token endpoint response: %q", e, e.Error())
 		}
+		//nolint:errorlint // deliberately walks the chain manually to inspect every link
 		switch u := e.(type) {
 		case interface{ Unwrap() error }:
 			walk(u.Unwrap())
