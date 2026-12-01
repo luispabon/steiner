@@ -6,8 +6,8 @@ import (
 	"strings"
 
 	"charm.land/lipgloss/v2"
-	"github.com/sahilm/fuzzy"
 
+	"github.com/luispabon/steiner/internal/fuzzymatch"
 	"github.com/luispabon/steiner/internal/tui/theme"
 )
 
@@ -17,192 +17,82 @@ type slashOverlayMatch struct {
 	descIndexes    []int
 }
 
-type slashOverlaySource []slashOverlayItem
-
-func (s slashOverlaySource) String(i int) string {
-	item := s[i]
-	return strings.Join([]string{item.command, item.name, item.desc}, " ")
+// fuzzyHit is one entry that matched a query. field is the index of the matched
+// field in the entry's fields, or -1 for an empty query. positions are byte
+// offsets within that field.
+type fuzzyHit[T any] struct {
+	entry     T
+	index     int
+	field     int
+	score     int
+	positions []int
 }
 
-func (s slashOverlaySource) Len() int { return len(s) }
-
-// scoreStringMatch computes a custom relevance score for a fuzzy match.
-// Higher scores indicate better matches. Exact and prefix substring matches
-// are heavily boosted, followed by consecutive runs, word boundaries, and
-// early match position.
-func scoreStringMatch(str string, lowerQuery string, matchedIndexes []int) int {
-	if len(matchedIndexes) == 0 {
-		return 0
+// fuzzyRank matches query against each entry's fields. tiered=false ranks by the
+// best field score, then lower field, then input order. tiered=true ranks by the
+// lowest matching field, then score, then input order. An empty or whitespace
+// query returns all entries in input order with field -1 and nil positions.
+func fuzzyRank[T any](entries []T, query string, fields func(T) []string, tiered bool) []fuzzyHit[T] {
+	p := fuzzymatch.NewPattern(query)
+	hits := make([]fuzzyHit[T], 0, len(entries))
+	if p.Empty() {
+		for i, entry := range entries {
+			hits = append(hits, fuzzyHit[T]{entry: entry, index: i, field: -1})
+		}
+		return hits
 	}
 
-	lowerStr := strings.ToLower(str)
-	score := 0
-
-	// Exact substring bonus
-	if strings.Contains(lowerStr, lowerQuery) {
-		score += 100000
-		// Prefix bonus
-		if strings.HasPrefix(lowerStr, lowerQuery) {
-			score += 50000
-		}
-	}
-
-	// Consecutive character run bonus
-	score += consecutiveScore(matchedIndexes) * 100
-
-	// Word boundary / first character bonuses
-	for _, idx := range matchedIndexes {
-		if idx == 0 {
-			score += 1000
-			continue
-		}
-		switch str[idx-1] {
-		case ' ', '_', '-', '/', '.', '\\':
-			score += 300
-		}
-	}
-
-	// Penalize late first match
-	score -= matchedIndexes[0] * 10
-
-	return score
-}
-
-// consecutiveScore rewards contiguous matched characters. Longer runs
-// produce quadratically higher scores.
-func consecutiveScore(indexes []int) int {
-	if len(indexes) == 0 {
-		return 0
-	}
-	score := 0
-	runLen := 1
-	for i := 1; i < len(indexes); i++ {
-		if indexes[i] == indexes[i-1]+1 {
-			runLen++
-		} else {
-			score += runLen * runLen
-			runLen = 1
-		}
-	}
-	score += runLen * runLen
-	return score
-}
-
-// scoreSlashMatch computes a field-aware relevance score for slash overlay items.
-// Matches in the command field are weighted highest, followed by name, then description.
-func scoreSlashMatch(item slashOverlayItem, query string, matchData slashOverlayMatch) int {
-	lowerQ := strings.ToLower(query)
-	score := 0
-
-	// Command field scoring — highest priority
-	if len(matchData.commandIndexes) > 0 {
-		lowerCmd := strings.ToLower(item.command)
-		if strings.Contains(lowerCmd, lowerQ) {
-			score += 500000
-			if strings.HasPrefix(lowerCmd, lowerQ) {
-				score += 250000
-			} else if strings.HasPrefix(lowerCmd, "/"+lowerQ) {
-				score += 200000
-			}
-		}
-		score += consecutiveScore(matchData.commandIndexes) * 10
-
-		for _, idx := range matchData.commandIndexes {
-			if idx == 0 {
-				score += 2000
+	for i, entry := range entries {
+		var best *fuzzyHit[T]
+		for f, text := range fields(entry) {
+			score, positions, ok := p.Match(text)
+			if !ok || best != nil && (tiered || score <= best.score) {
 				continue
 			}
-			if idx == 1 && item.command[0] == '/' {
-				score += 2000
-				continue
-			}
-			switch item.command[idx-1] {
-			case ' ', '_', '-':
-				score += 500
-			}
+			best = &fuzzyHit[T]{entry: entry, index: i, field: f, score: score, positions: positions}
+		}
+		if best != nil {
+			hits = append(hits, *best)
 		}
 	}
 
-	// Name field scoring — medium priority
-	if len(matchData.nameIndexes) > 0 {
-		lowerName := strings.ToLower(item.name)
-		if strings.Contains(lowerName, lowerQ) {
-			score += 100000
-			if strings.HasPrefix(lowerName, lowerQ) {
-				score += 50000
-			}
+	sort.SliceStable(hits, func(i, j int) bool {
+		a, b := hits[i], hits[j]
+		if tiered && a.field != b.field {
+			return a.field < b.field
 		}
-		score += consecutiveScore(matchData.nameIndexes) * 5
-	}
-
-	// Description field scoring — lowest priority
-	if len(matchData.descIndexes) > 0 {
-		lowerDesc := strings.ToLower(item.desc)
-		if strings.Contains(lowerDesc, lowerQ) {
-			score += 50000
+		if a.score != b.score {
+			return a.score > b.score
 		}
-		score += consecutiveScore(matchData.descIndexes)
-	}
-
-	return score
+		return a.field < b.field
+	})
+	return hits
 }
 
+// fuzzyMatchSlashItems ranks items by command, then name, then desc. A leading
+// "/" in query is ignored.
 func fuzzyMatchSlashItems(items []slashOverlayItem, query string) ([]slashOverlayItem, []slashOverlayMatch) {
 	q := strings.TrimSpace(strings.TrimPrefix(query, "/"))
-	if q == "" {
-		return append([]slashOverlayItem(nil), items...), make([]slashOverlayMatch, len(items))
-	}
+	hits := fuzzyRank(items, q, func(item slashOverlayItem) []string {
+		return []string{item.command, item.name, item.desc}
+	}, true)
 
-	matches := fuzzy.FindFrom(q, slashOverlaySource(items))
-
-	type scoredSlashMatch struct {
-		match     fuzzy.Match
-		matchData slashOverlayMatch
-		score     int
-	}
-
-	scored := make([]scoredSlashMatch, len(matches))
-	for i, match := range matches {
-		item := items[match.Index]
-		matchData := splitSlashOverlayMatch(item, match.MatchedIndexes)
-		scored[i] = scoredSlashMatch{
-			match:     match,
-			matchData: matchData,
-			score:     scoreSlashMatch(item, q, matchData),
+	results := make([]slashOverlayItem, 0, len(hits))
+	matchData := make([]slashOverlayMatch, 0, len(hits))
+	for _, hit := range hits {
+		var m slashOverlayMatch
+		switch hit.field {
+		case 0:
+			m.commandIndexes = hit.positions
+		case 1:
+			m.nameIndexes = hit.positions
+		case 2:
+			m.descIndexes = hit.positions
 		}
-	}
-
-	sort.SliceStable(scored, func(i, j int) bool {
-		return scored[i].score > scored[j].score
-	})
-
-	results := make([]slashOverlayItem, 0, len(matches))
-	matchData := make([]slashOverlayMatch, 0, len(matches))
-	for _, s := range scored {
-		results = append(results, items[s.match.Index])
-		matchData = append(matchData, s.matchData)
+		results = append(results, hit.entry)
+		matchData = append(matchData, m)
 	}
 	return results, matchData
-}
-
-func splitSlashOverlayMatch(item slashOverlayItem, indexes []int) slashOverlayMatch {
-	commandLen := len(item.command)
-	nameOffset := commandLen + 1
-	nameLen := len(item.name)
-	descOffset := nameOffset + nameLen + 1
-
-	var result slashOverlayMatch
-	for _, idx := range indexes {
-		switch {
-		case idx < commandLen:
-			result.commandIndexes = append(result.commandIndexes, idx)
-		case idx >= nameOffset && idx < nameOffset+nameLen:
-			result.nameIndexes = append(result.nameIndexes, idx-nameOffset)
-		case idx >= descOffset && idx < descOffset+len(item.desc):
-			result.descIndexes = append(result.descIndexes, idx-descOffset)
-		}
-	}
-	return result
 }
 
 // renderMatchedText renders text with the runes at matchedIndexes (byte

@@ -1,12 +1,10 @@
 package tui
 
 import (
-	"sort"
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
-	"github.com/sahilm/fuzzy"
 
 	"github.com/luispabon/steiner/internal/tui/theme"
 )
@@ -161,45 +159,15 @@ func (m profilePickerOverlay) profilePickerInnerWidth() int {
 }
 
 func fuzzyMatchProfileNames(names []string, query string) ([]string, [][]int) {
-	q := strings.TrimSpace(query)
-	if q == "" {
-		return append([]string(nil), names...), make([][]int, len(names))
-	}
+	hits := fuzzyRank(names, query, func(name string) []string {
+		return []string{name}
+	}, false)
 
-	type scoredMatch struct {
-		name           string
-		matchedIndexes []int
-		score          int
-	}
-
-	lowerQ := strings.ToLower(q)
-	scored := make([]scoredMatch, 0, len(names))
-	for _, name := range names {
-		if name == "" {
-			continue
-		}
-
-		matches := fuzzy.Find(q, []string{name})
-		if len(matches) == 0 {
-			continue
-		}
-		match := matches[0]
-		scored = append(scored, scoredMatch{
-			name:           name,
-			matchedIndexes: append([]int(nil), match.MatchedIndexes...),
-			score:          scoreStringMatch(name, lowerQ, match.MatchedIndexes),
-		})
-	}
-
-	sort.SliceStable(scored, func(i, j int) bool {
-		return scored[i].score > scored[j].score
-	})
-
-	results := make([]string, 0, len(scored))
-	indexes := make([][]int, 0, len(scored))
-	for _, match := range scored {
-		results = append(results, match.name)
-		indexes = append(indexes, match.matchedIndexes)
+	results := make([]string, 0, len(hits))
+	indexes := make([][]int, 0, len(hits))
+	for _, hit := range hits {
+		results = append(results, hit.entry)
+		indexes = append(indexes, hit.positions)
 	}
 	return results, indexes
 }

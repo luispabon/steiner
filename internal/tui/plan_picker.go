@@ -9,7 +9,6 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
-	"github.com/sahilm/fuzzy"
 
 	"github.com/luispabon/steiner/internal/tui/theme"
 )
@@ -80,52 +79,20 @@ func (m planPickerOverlay) Close() planPickerOverlay {
 }
 
 func fuzzyMatchPlanNames(names []string, query string) ([]string, [][]int) {
-	q := strings.TrimSpace(query)
-	if q == "" {
-		return append([]string(nil), names...), make([][]int, len(names))
-	}
+	hits := fuzzyRank(names, query, func(name string) []string {
+		return []string{filepath.Base(name)}
+	}, false)
 
-	type scoredMatch struct {
-		name    string
-		score   int
-		indexes []int
-	}
-
-	lowerQ := strings.ToLower(q)
-	scored := make([]scoredMatch, 0, len(names))
-	for _, name := range names {
-		base := filepath.Base(name)
-		if base == "" {
-			continue
+	results := make([]string, 0, len(hits))
+	indexes := make([][]int, 0, len(hits))
+	for _, hit := range hits {
+		// Positions are relative to the base name; shift them onto the full path.
+		offset := len(hit.entry) - len(filepath.Base(hit.entry))
+		for i := range hit.positions {
+			hit.positions[i] += offset
 		}
-		matches := fuzzy.Find(q, []string{base})
-		if len(matches) == 0 {
-			continue
-		}
-
-		indexes := append([]int(nil), matches[0].MatchedIndexes...)
-		offset := len(name) - len(base)
-		if offset != 0 {
-			for i := range indexes {
-				indexes[i] += offset
-			}
-		}
-		scored = append(scored, scoredMatch{
-			name:    name,
-			score:   scoreStringMatch(base, lowerQ, matches[0].MatchedIndexes),
-			indexes: indexes,
-		})
-	}
-
-	sort.SliceStable(scored, func(i, j int) bool {
-		return scored[i].score > scored[j].score
-	})
-
-	results := make([]string, 0, len(scored))
-	indexes := make([][]int, 0, len(scored))
-	for _, match := range scored {
-		results = append(results, match.name)
-		indexes = append(indexes, match.indexes)
+		results = append(results, hit.entry)
+		indexes = append(indexes, hit.positions)
 	}
 	return results, indexes
 }
