@@ -2,6 +2,7 @@ package tui
 
 import (
 	"slices"
+	"strings"
 	"testing"
 
 	tea "charm.land/bubbletea/v2"
@@ -84,6 +85,29 @@ func TestAccentPickerRandomEntry(t *testing.T) {
 	// random must be the last entry
 	if p.allNames[len(p.allNames)-1] != "random" {
 		t.Fatalf("expected 'random' to be last, got %q", p.allNames[len(p.allNames)-1])
+	}
+}
+
+func TestAccentPickerFuzzyMatchFindsRandom(t *testing.T) {
+	t.Parallel()
+	styles := testStyles(theme.AccentPresets["amber"])
+	p, _ := newAccentPickerOverlay(styles).Open("").Update(tea.PasteMsg{Content: "rnd"})
+	if len(p.candidates) != 1 || p.candidates[0] != "random" {
+		t.Fatalf("candidates = %v, want [random]", p.candidates)
+	}
+}
+
+func TestAccentPickerHighlightsMatchedName(t *testing.T) {
+	t.Parallel()
+	styles := testStyles(theme.AccentPresets["amber"])
+	p, _ := newAccentPickerOverlay(styles).Open("").Update(tea.PasteMsg{Content: "bl"})
+	highlight := theme.HighlightStyle(theme.ColorHex(styles.AccentColor))
+	// The view re-encodes styled runs per cell, so each matched rune is checked alone.
+	view := p.View()
+	for _, want := range []string{"b", "l"} {
+		if !strings.Contains(view, highlight.Render(want)) {
+			t.Fatalf("view has no highlighted %q for query bl", want)
+		}
 	}
 }
 

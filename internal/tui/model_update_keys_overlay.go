@@ -32,30 +32,6 @@ func (m *Model) handleContextOverlayKey(msg tea.KeyPressMsg) tea.Model {
 	return m
 }
 
-func (m *Model) handleFilePickerKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
-	switch msg.Code {
-	case tea.KeyEsc:
-		m.replaceComposerToken('@', "")
-		m.filePicker = m.filePicker.Close()
-	case tea.KeyEnter, tea.KeyTab:
-		if m.filePicker.selection >= 0 && len(m.filePicker.candidates) > 0 {
-			selected := m.filePicker.candidates[m.filePicker.selection]
-			m.replaceComposerToken('@', selected+" ")
-			m.filePicker = m.filePicker.Close()
-		}
-	case tea.KeyUp, tea.KeyDown:
-		var cmd tea.Cmd
-		m.filePicker, cmd = m.filePicker.Update(msg)
-		return m, cmd
-	default:
-		var cmd tea.Cmd
-		m.input, cmd = m.input.Update(msg)
-		m.syncFilePickerWithComposer()
-		return m, cmd
-	}
-	return m, nil
-}
-
 func (m *Model) handleSessionPickerKey(msg tea.KeyPressMsg) tea.Cmd {
 	switch msg.Code {
 	case tea.KeyEsc:
@@ -367,8 +343,7 @@ func (m *Model) handleSlashOverlayKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) 
 		m.slashOverlay, cmd = m.slashOverlay.Update(msg)
 		return m, cmd
 	default:
-		var cmd tea.Cmd
-		m.input, cmd = m.input.Update(msg)
+		cmd := m.updateComposerInput(msg)
 		if next, ok := m.openPickerForCompletedSlashCommand(m.input.Value()); ok {
 			return next, cmd
 		}

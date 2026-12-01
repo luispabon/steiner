@@ -56,18 +56,8 @@ func (m *Model) syncSlashOverlayWithComposer() {
 	m.slashOverlay.syncQuery(token)
 }
 
-func (m *Model) syncFilePickerWithComposer() {
-	if !m.filePicker.IsOpen() {
-		return
-	}
-	token, _, _, ok := m.activeComposerToken('@')
-	if !ok {
-		m.filePicker = m.filePicker.Close()
-		return
-	}
-	m.filePicker.syncQuery(strings.TrimPrefix(token, "@"))
-}
-
+// replaceComposerToken replaces the whitespace-delimited token at the cursor
+// with replacement and puts the cursor at the end of the composer.
 func (m *Model) replaceComposerToken(prefix rune, replacement string) {
 	_, start, end, ok := m.activeComposerToken(prefix)
 	if !ok {

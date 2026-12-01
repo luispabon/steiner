@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 
@@ -103,8 +104,8 @@ func TestSubAgentPickerFilterTyping(t *testing.T) {
 	for _, r := range "bb" {
 		updateModel(t, m, tea.KeyPressMsg{Code: r, Text: string(r)})
 	}
-	if m.subAgentPicker.query != "bb" || selectedID(m) != "bbb" {
-		t.Errorf("query=%q selected=%q", m.subAgentPicker.query, selectedID(m))
+	if m.subAgentPicker.query.Value() != "bb" || selectedID(m) != "bbb" {
+		t.Errorf("query=%q selected=%q", m.subAgentPicker.query.Value(), selectedID(m))
 	}
 	updateModel(t, m, tea.KeyPressMsg{Code: 'z', Text: "z"})
 	if _, ok := m.subAgentPicker.SelectedKey(); ok {
@@ -118,6 +119,57 @@ func TestSubAgentPickerFilterTyping(t *testing.T) {
 	updateModel(t, m, tea.KeyPressMsg{Code: tea.KeyBackspace})
 	if selectedID(m) != "bbb" {
 		t.Errorf("after backspace selected=%q", selectedID(m))
+	}
+}
+
+// pickerModelWithCards builds a model holding n completed, ungrouped cards, so
+// the picker has n selectable rows.
+func pickerModelWithCards(t *testing.T, n int) *Model {
+	t.Helper()
+	m := newJumpTestModel(t)
+	for i := range n {
+		if i > 0 {
+			m.content.AppendLine("filler")
+		}
+		id := fmt.Sprintf("id%02d", i)
+		k := addJumpCard(m, i+1, id, "")
+		dd := m.content.delegations[k].dd
+		dd.agentID, dd.agentType, dd.toolLabel, dd.status = id, "explore", "explore", "complete"
+		dd.startTime, dd.taskPreview = int64(i+1), "task "+id
+	}
+	addJumpFiller(m, 60)
+	m.syncViewport()
+	return m
+}
+
+func TestSubAgentPickerPageKeys(t *testing.T) {
+	t.Parallel()
+	m := pickerModelWithCards(t, maxDisplay*2)
+	updateModel(t, m, altKey('a'))
+	if got := m.subAgentPicker.visibleRows(); got != maxDisplay {
+		t.Fatalf("visibleRows = %d, want %d", got, maxDisplay)
+	}
+	// Rows are newest first: id15 is the first card, id00 the last.
+	if got := selectedID(m); got != "id15" {
+		t.Fatalf("initial selection = %q, want id15", got)
+	}
+
+	updateModel(t, m, tea.KeyPressMsg{Code: tea.KeyPgDown})
+	if got := selectedID(m); got != "id07" {
+		t.Fatalf("after pgdn = %q, want id07 (one page of selectable rows)", got)
+	}
+	if m.subAgentPicker.scrollOffset == 0 {
+		t.Fatal("pgdn left the selection outside the visible window")
+	}
+
+	updateModel(t, m, tea.KeyPressMsg{Code: tea.KeyPgDown})
+	if got := selectedID(m); got != "id00" {
+		t.Fatalf("pgdn past the last page = %q, want id00 (clamped)", got)
+	}
+
+	updateModel(t, m, tea.KeyPressMsg{Code: tea.KeyPgUp})
+	if got := selectedID(m); got != "id08" {
+		t.Fatalf("after pgup = %q, want id08", got)
 	}
 }
 

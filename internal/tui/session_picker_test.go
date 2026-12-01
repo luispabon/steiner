@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	tea "charm.land/bubbletea/v2"
 
@@ -38,8 +39,8 @@ func TestSessionPickerOverlayOpen(t *testing.T) {
 	if opened.selection != 0 {
 		t.Fatalf("selection = %d, want 0", opened.selection)
 	}
-	if opened.query != "" {
-		t.Fatalf("query = %q, want empty", opened.query)
+	if opened.query.Value() != "" {
+		t.Fatalf("query = %q, want empty", opened.query.Value())
 	}
 }
 
@@ -192,21 +193,21 @@ func TestSessionPickerOverlayBackspaceDeletesQuery(t *testing.T) {
 
 	// Type "project"
 	filtered, _ := opened.Update(tea.KeyPressMsg{Text: "project"})
-	if filtered.query != "project" {
-		t.Fatalf("query = %q, want 'project'", filtered.query)
+	if filtered.query.Value() != "project" {
+		t.Fatalf("query = %q, want 'project'", filtered.query.Value())
 	}
 
 	// Backspace
 	filtered, _ = filtered.Update(tea.KeyPressMsg{Code: tea.KeyBackspace})
-	if filtered.query != "projec" {
-		t.Fatalf("query after backspace = %q, want 'projec'", filtered.query)
+	if filtered.query.Value() != "projec" {
+		t.Fatalf("query after backspace = %q, want 'projec'", filtered.query.Value())
 	}
 	if len(filtered.candidates) != 1 {
 		t.Fatalf("candidates after backspace = %d, want 1", len(filtered.candidates))
 	}
 
 	// Backspace all the way
-	for len(filtered.query) > 0 {
+	for filtered.query.Value() != "" {
 		filtered, _ = filtered.Update(tea.KeyPressMsg{Code: tea.KeyBackspace})
 	}
 	if len(filtered.candidates) != 2 {
@@ -256,7 +257,7 @@ func TestFormatSessionRowShortID(t *testing.T) {
 		UpdatedAt: time.Now(),
 	}
 
-	row := overlay.formatSessionRow(entry, 80)
+	row := overlay.formatSessionRow(entry, nil, 80)
 	if row == "" {
 		t.Fatal("formatSessionRow returned empty string")
 	}
@@ -281,7 +282,7 @@ func TestFormatSessionRowWithVeryShortID(t *testing.T) {
 				CreatedAt: time.Now(),
 				UpdatedAt: time.Now(),
 			}
-			row := overlay.formatSessionRow(entry, 80)
+			row := overlay.formatSessionRow(entry, nil, 80)
 			if row == "" {
 				t.Fatalf("formatSessionRow returned empty string for short ID %q", id)
 			}
@@ -290,6 +291,104 @@ func TestFormatSessionRowWithVeryShortID(t *testing.T) {
 				t.Errorf("formatSessionRow output %q does not contain [%s]", row, id)
 			}
 		})
+	}
+}
+
+func TestSessionPickerOverlayFuzzyAbbreviation(t *testing.T) {
+	t.Parallel()
+	styles := testStyles(theme.AccentPresets["amber"])
+	entries := []session.IndexEntry{
+		{ID: "id1", Title: "Resume flow", Model: "m1", CreatedAt: time.Now(), UpdatedAt: time.Now()},
+		{ID: "id2", Title: "Project planning", Model: "m2", CreatedAt: time.Now(), UpdatedAt: time.Now()},
+	}
+
+	filtered, _ := newSessionPickerOverlay(styles).Open(entries).Update(tea.KeyPressMsg{Text: "rsm"})
+	if len(filtered.candidates) != 1 || filtered.candidates[0].Title != "Resume flow" {
+		t.Fatalf("candidates = %+v, want only Resume flow", filtered.candidates)
+	}
+}
+
+func TestSessionPickerOverlayRanksByScore(t *testing.T) {
+	t.Parallel()
+	styles := testStyles(theme.AccentPresets["amber"])
+	// The title that starts with the query scores higher, so it ranks first although it is listed second.
+	entries := []session.IndexEntry{
+		{ID: "id1", Title: "Long notes about the resume flow", Model: "m1", CreatedAt: time.Now(), UpdatedAt: time.Now()},
+		{ID: "id2", Title: "Resume flow", Model: "m2", CreatedAt: time.Now(), UpdatedAt: time.Now()},
+	}
+
+	filtered, _ := newSessionPickerOverlay(styles).Open(entries).Update(tea.KeyPressMsg{Text: "resume"})
+	if len(filtered.candidates) != 2 || filtered.candidates[0].ID != "id2" {
+		t.Fatalf("candidates = %+v, want Resume flow first", filtered.candidates)
+	}
+}
+
+func TestSessionPickerOverlayHighlightsMatchedTitle(t *testing.T) {
+	t.Parallel()
+	styles := testStyles(theme.AccentPresets["amber"])
+	entries := []session.IndexEntry{{ID: "id1", Title: "Resume flow", Model: "m1", CreatedAt: time.Now(), UpdatedAt: time.Now()}}
+
+	filtered, _ := newSessionPickerOverlay(styles).Open(entries).Update(tea.KeyPressMsg{Text: "rsm"})
+	view := filtered.View()
+	highlight := theme.HighlightStyle(theme.ColorHex(styles.AccentColor))
+	for _, want := range []string{"R", "s", "m"} {
+		if !strings.Contains(view, highlight.Render(want)) {
+			t.Fatalf("view has no highlighted %q for query rsm", want)
+		}
+	}
+}
+
+func TestFormatSessionRowDoesNotHighlightEllipsis(t *testing.T) {
+	t.Parallel()
+	styles := testStyles(theme.AccentPresets["amber"])
+	overlay := newSessionPickerOverlay(styles)
+	entry := session.IndexEntry{ID: "id1", Title: strings.Repeat("a", 31), Model: "m1", CreatedAt: time.Now(), UpdatedAt: time.Now()}
+
+	// At width 60 the title keeps 23 bytes, so byte 23 is where the ellipsis starts.
+	row := overlay.formatSessionRow(entry, []int{23}, 60)
+	if !strings.Contains(stripANSI(row), "…") {
+		t.Fatalf("row %q is not truncated, want an ellipsis", stripANSI(row))
+	}
+	ellipsis := theme.HighlightStyle(theme.ColorHex(styles.AccentColor)).Render("…")
+	if strings.Contains(row, ellipsis) {
+		t.Fatalf("row highlights the ellipsis: %q", row)
+	}
+}
+
+func TestFormatSessionRowTruncatesMultibyteTitle(t *testing.T) {
+	t.Parallel()
+	styles := testStyles(theme.AccentPresets["amber"])
+	overlay := newSessionPickerOverlay(styles)
+	entry := session.IndexEntry{ID: "id1", Title: strings.Repeat("界", 20), Model: "m1", CreatedAt: time.Now(), UpdatedAt: time.Now()}
+
+	// At width 60 the title gets 24 cells, so 11 CJK runes (33 bytes) and the ellipsis are kept. Offset 33 starts a clipped rune.
+	row := overlay.formatSessionRow(entry, []int{0, 33}, 60)
+	if !utf8.ValidString(row) {
+		t.Fatalf("row is not valid UTF-8: %q", row)
+	}
+	if want := strings.Repeat("界", 11) + "…"; !strings.Contains(stripANSI(row), want) {
+		t.Fatalf("row %q does not contain %q", stripANSI(row), want)
+	}
+	ellipsis := theme.HighlightStyle(theme.ColorHex(styles.AccentColor)).Render("…")
+	if strings.Contains(row, ellipsis) {
+		t.Fatalf("row highlights the ellipsis: %q", row)
+	}
+}
+
+func TestSessionPickerOverlayViewPrefixesSelectedRow(t *testing.T) {
+	t.Parallel()
+	styles := testStyles(theme.AccentPresets["amber"])
+	entries := []session.IndexEntry{
+		{ID: "id1", Title: "First", Model: "m1", CreatedAt: time.Now(), UpdatedAt: time.Now()},
+		{ID: "id2", Title: "Second", Model: "m2", CreatedAt: time.Now(), UpdatedAt: time.Now()},
+	}
+	view := newSessionPickerOverlay(styles).Open(entries).View()
+
+	if line := pickerLineContaining(t, view, "(m1)"); !strings.Contains(line, "> [ ") {
+		t.Fatalf("selected row %q has no \"> \" prefix", line)
+	}
+	if line := pickerLineContaining(t, view, "(m2)"); strings.Contains(line, "> [ ") || !strings.Contains(line, "  [ ") {
+		t.Fatalf("idle row %q does not have the \"  \" prefix", line)
 	}
 }
 

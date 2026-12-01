@@ -83,15 +83,37 @@ func (s *slashOverlay) memoView(m *renderMemo[slashRenderKey]) string {
 type filePickerRenderKey struct {
 	OverlayShell
 	query        string
+	resultsQuery string
+	typedQuery   string
+	previewing   bool
+	indexErr     string
 	candidates   sliceID[string]
-	matchIndexes sliceID[[]int]
+	total        int
+	indexed      int
+	scanning     bool
+	truncated    bool
 	selection    int
 	scrollOffset int
 	styles       *theme.Styles
 }
 
 func (f filePickerOverlay) renderKey() filePickerRenderKey {
-	return filePickerRenderKey{f.OverlayShell, f.query, idOf(f.candidates), idOf(f.matchIndexes), f.selection, f.scrollOffset, f.styles}
+	return filePickerRenderKey{
+		OverlayShell: f.OverlayShell,
+		query:        f.query,
+		resultsQuery: f.resultsQuery,
+		typedQuery:   f.typedQuery,
+		previewing:   f.previewing,
+		indexErr:     f.indexErr,
+		candidates:   idOf(f.candidates),
+		total:        f.total,
+		indexed:      f.indexed,
+		scanning:     f.scanning,
+		truncated:    f.truncated,
+		selection:    f.selection,
+		scrollOffset: f.scrollOffset,
+		styles:       f.styles,
+	}
 }
 
 func (f *filePickerOverlay) memoView(m *renderMemo[filePickerRenderKey]) string {
@@ -104,7 +126,7 @@ func (f *filePickerOverlay) memoView(m *renderMemo[filePickerRenderKey]) string 
 
 type modelPickerRenderKey struct {
 	OverlayShell
-	query        string
+	query        pickerQuery
 	candidates   sliceID[ModelEntry]
 	matchIndexes sliceID[[]int]
 	selection    int

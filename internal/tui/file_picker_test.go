@@ -9,6 +9,8 @@ import (
 	"unicode/utf8"
 
 	tea "charm.land/bubbletea/v2"
+
+	"github.com/luispabon/steiner/internal/filesearch"
 )
 
 func TestFilePickerOverlay_NewClose(t *testing.T) {
@@ -23,8 +25,8 @@ func TestFilePickerOverlay_NewClose(t *testing.T) {
 	if !f.IsOpen() {
 		t.Fatal("expected picker to be open after Open()")
 	}
-	if len(f.allEntries) == 0 {
-		t.Fatal("expected non-empty entries from walking current dir")
+	if f.indexed != 0 || len(f.candidates) != 0 {
+		t.Fatal("expected Open to start with no index state and no rows")
 	}
 
 	f = f.Close()
@@ -59,420 +61,78 @@ func TestFilePickerOverlay_ViewNonEmpty(t *testing.T) {
 	}
 }
 
-func TestFilePickerOverlay_QueryFiltersCandidates(t *testing.T) {
+func TestFilePickerOverlay_ApplyIndexRecordsStatus(t *testing.T) {
 	t.Parallel()
-	s := testStyles("#ff0000")
-	f := newFilePickerOverlay(s)
-	f = f.Open(filePickerFixtureDir(t))
-	if !f.IsOpen() {
-		t.Fatal("expected picker to be open")
-	}
-
-	initialCount := len(f.candidates)
-	if initialCount == 0 {
-		t.Fatal("expected candidates from fixture directory")
-	}
-
-	f.query = ".go"
-	f.filter()
-	if len(f.candidates) == 0 {
-		t.Fatal("expected at least one candidate matching .go")
-	}
-
-	f.query = "nonexistent_marker_xyzzy"
-	f.filter()
-	if len(f.candidates) != 0 {
-		t.Fatal("expected zero candidates for non-matching query")
+	f := newFilePickerOverlay(testStyles("#ff0000")).Open("root")
+	f = f.applyIndex(filesearch.Snapshot{Items: make([]filesearch.Item, 12), Scanning: true, Truncated: true})
+	if f.indexed != 12 || !f.scanning || !f.truncated {
+		t.Fatalf("index state = %d/%t/%t, want 12/true/true", f.indexed, f.scanning, f.truncated)
 	}
 }
 
-func TestFilePickerOverlay_EmptyQueryShowsAll(t *testing.T) {
+func TestFilePickerOverlay_ApplyResultsKeepsHighlightedPath(t *testing.T) {
 	t.Parallel()
-	s := testStyles("#ff0000")
-	f := newFilePickerOverlay(s)
-	f = f.Open(filePickerFixtureDir(t))
-	allCount := len(f.candidates)
-
-	f.query = ".go"
-	f.filter()
-	if len(f.candidates) == 0 {
-		t.Fatal("expected at least one .go file to filter")
+	f := newFilePickerOverlay(testStyles("#ff0000")).Open("root")
+	f = f.applyResults("a", []string{"alpha", "beta", "gamma"}, 3)
+	f.selection = 2
+	f = f.applyResults("a", []string{"alpha", "gamma"}, 2)
+	if got := f.highlightedPath(); got != "gamma" {
+		t.Fatalf("highlighted = %q, want gamma (kept across a refresh)", got)
 	}
 
-	f.query = ""
-	f.filter()
-	if len(f.candidates) != allCount {
-		t.Fatalf("expected %d candidates after clearing query, got %d", allCount, len(f.candidates))
-	}
-}
-
-func TestFilePickerOverlay_SyncQueryFiltersCandidates(t *testing.T) {
-	t.Parallel()
-	s := testStyles("#ff0000")
-	f := newFilePickerOverlay(s)
-	f = f.Open(filePickerFixtureDir(t))
-	if len(f.candidates) == 0 {
-		t.Fatal("expected candidates from fixture directory")
-	}
-
-	f.syncQuery(".go")
-	if f.query != ".go" {
-		t.Fatalf("query = %q, want .go", f.query)
-	}
-	if len(f.candidates) == 0 {
-		t.Fatal("expected at least one candidate matching .go")
-	}
-	if len(f.matchIndexes) != len(f.candidates) {
-		t.Fatalf("match indexes = %d, want %d", len(f.matchIndexes), len(f.candidates))
-	}
-}
-
-func TestFilePickerOverlay_FuzzyQueryRanksAbbreviatedPathMatches(t *testing.T) {
-	t.Parallel()
-	s := testStyles("#ff0000")
-	f := newFilePickerOverlay(s)
-	f.OverlayShell = f.openShell()
-	f.allEntries = []string{
-		"internal/tui/file_picker.go",
-		"internal/tool/file_policy.go",
-		"docs/picker-notes.md",
-	}
-
-	f.syncQuery("ifpg")
-
-	if len(f.candidates) == 0 {
-		t.Fatal("expected fuzzy matches for abbreviated path query")
-	}
-	if got := f.candidates[0]; got != "internal/tui/file_picker.go" {
-		t.Fatalf("top candidate = %q, want internal/tui/file_picker.go", got)
-	}
-	if len(f.matchIndexes[0]) == 0 {
-		t.Fatal("expected matched indexes for top candidate")
-	}
-}
-
-func TestFilePickerOverlay_Navigation(t *testing.T) {
-	t.Parallel()
-	s := testStyles("#ff0000")
-	f := newFilePickerOverlay(s)
-	f = f.Open(filePickerFixtureDir(t))
-	if len(f.candidates) == 0 {
-		t.Fatal("expected candidates from fixture directory")
-	}
-
+	f = f.applyResults("b", []string{"beta"}, 1)
 	if f.selection != 0 {
-		t.Fatal("expected initial selection at 0")
-	}
-
-	f, _ = f.Update(tea.KeyPressMsg{Code: tea.KeyDown})
-	if f.selection != 1 {
-		t.Fatalf("expected selection 1 after Down, got %d", f.selection)
-	}
-
-	f, _ = f.Update(tea.KeyPressMsg{Code: tea.KeyUp})
-	if f.selection != 0 {
-		t.Fatalf("expected selection 0 after Up, got %d", f.selection)
-	}
-
-	f, _ = f.Update(tea.KeyPressMsg{Code: tea.KeyUp})
-	if f.selection != 0 {
-		t.Fatalf("expected selection to stay at 0 at top boundary")
+		t.Fatalf("selection = %d, want 0 when the highlighted path is gone", f.selection)
 	}
 }
 
-func TestFilePickerOverlay_EscCloses(t *testing.T) {
+func TestFilePickerOverlay_StatusHeaderText(t *testing.T) {
 	t.Parallel()
-	s := testStyles("#ff0000")
-	f := newFilePickerOverlay(s)
-	f = f.Open(filePickerFixtureDir(t))
-	if !f.IsOpen() {
-		t.Fatal("expected picker to be open")
+	f := newFilePickerOverlay(testStyles("#ff0000")).Open("root")
+	f.width = 80
+	f.height = 24
+	f = f.applyIndex(filesearch.Snapshot{Items: make([]filesearch.Item, 120), Scanning: true, Truncated: true})
+	f = f.applyResults("mo", []string{"internal/tui/model.go"}, 3)
+
+	plain := stripANSI(f.View())
+	if !strings.Contains(plain, "3/120") {
+		t.Fatalf("view = %q, want matched/indexed status 3/120", plain)
+	}
+	if !strings.Contains(plain, "indexing…") {
+		t.Fatalf("view = %q, want indexing marker while scanning", plain)
+	}
+	if !strings.Contains(plain, "(truncated)") {
+		t.Fatalf("view = %q, want truncated marker", plain)
 	}
 
-	updated, _ := f.Update(tea.KeyPressMsg{Code: tea.KeyEsc})
-	if updated.IsOpen() {
-		t.Fatal("expected picker to close on Esc")
+	f = f.applyIndex(filesearch.Snapshot{Items: make([]filesearch.Item, 120)})
+	plain = stripANSI(f.View())
+	if strings.Contains(plain, "indexing…") || strings.Contains(plain, "(truncated)") {
+		t.Fatalf("view = %q, want no indexing or truncated marker once the index is complete", plain)
 	}
 }
 
-func TestFilePickerOverlay_EnterDoesNotClose(t *testing.T) {
+func TestFilePickerOverlay_HeaderShowsTypedQueryWhilePreviewing(t *testing.T) {
 	t.Parallel()
-	s := testStyles("#ff0000")
-	f := newFilePickerOverlay(s)
-	f = f.Open(filePickerFixtureDir(t))
-	if !f.IsOpen() {
-		t.Fatal("expected picker to be open")
+	f := newFilePickerOverlay(testStyles("#ff0000")).Open("root")
+	f.width = 80
+	f.height = 24
+	f.query = "mod"
+	f.resultsQuery = "mod"
+	f.candidates = []string{"internal/tui/model.go"}
+
+	if plain := stripANSI(f.View()); !strings.Contains(plain, "@ mod") {
+		t.Fatalf("view = %q, want the typed query in the header", plain)
 	}
 
-	updated, _ := f.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
-	if !updated.IsOpen() {
-		t.Fatal("expected picker to stay open on Enter (handled by caller)")
+	f.previewing = true
+	f.typedQuery = "mod"
+	plain := stripANSI(f.View())
+	if !strings.Contains(plain, "@ mod") {
+		t.Fatalf("view = %q, want the typed query while previewing", plain)
 	}
-}
-
-func TestFilePickerOverlay_BackspaceRemovesQueryChar(t *testing.T) {
-	t.Parallel()
-	s := testStyles("#ff0000")
-	f := newFilePickerOverlay(s)
-	f = f.Open(filePickerFixtureDir(t))
-	f.query = "abc"
-	f.filter()
-
-	f, _ = f.Update(tea.KeyPressMsg{Code: tea.KeyBackspace})
-	if f.query != "ab" {
-		t.Fatalf("expected query 'ab', got %q", f.query)
-	}
-}
-
-func TestFilePickerOverlay_KeyRunesAppendsToQuery(t *testing.T) {
-	t.Parallel()
-	s := testStyles("#ff0000")
-	f := newFilePickerOverlay(s)
-	f = f.Open(filePickerFixtureDir(t))
-
-	f, _ = f.Update(tea.KeyPressMsg{Code: 's', Text: "s"})
-	if f.query != "s" {
-		t.Fatalf("expected query 's', got %q", f.query)
-	}
-
-	f, _ = f.Update(tea.KeyPressMsg{Code: 'r', Text: "r"})
-	if f.query != "sr" {
-		t.Fatalf("expected query 'sr', got %q", f.query)
-	}
-
-	f, _ = f.Update(tea.KeyPressMsg{Code: 'c', Text: "c"})
-	if f.query != "src" {
-		t.Fatalf("expected query 'src', got %q", f.query)
-	}
-}
-
-func TestFilePickerOverlay_RespectsExclusions(t *testing.T) {
-	t.Parallel()
-	root := t.TempDir()
-	mustMkdir(t, root, ".git")
-	mustWriteFile(t, root, "src/main.go", "package main\n")
-
-	s := testStyles("#ff0000")
-	f := newFilePickerOverlay(s).Open(root)
-	foundExcluded := false
-	for _, entry := range f.allEntries {
-		if entry == ".git/" || entry == ".git" || strings.HasPrefix(entry, ".git/") {
-			foundExcluded = true
-			break
-		}
-	}
-	if foundExcluded {
-		t.Fatal("expected .git to be excluded from picker entries")
-	}
-}
-
-func TestFilePickerOverlay_ResetsQueryOnOpen(t *testing.T) {
-	t.Parallel()
-	s := testStyles("#ff0000")
-	f := newFilePickerOverlay(s)
-	f = f.Open(filePickerFixtureDir(t))
-	f.query = "test"
-	f = f.Close()
-	f = f.Open(filePickerFixtureDir(t))
-	if f.query != "" {
-		t.Fatalf("expected empty query after reopen, got %q", f.query)
-	}
-	if f.selection != 0 {
-		t.Fatalf("expected selection 0 after reopen, got %d", f.selection)
-	}
-}
-
-func TestModelFilePicker_OpensOnAt(t *testing.T) {
-	t.Parallel()
-	m := newModel(Config{WorkingDir: filePickerFixtureDir(t)}, nil)
-	m = updateModel(t, m, tea.WindowSizeMsg{Width: 80, Height: 24})
-
-	m = updateModel(t, m, tea.KeyPressMsg{Code: '@', Text: "@"})
-	if !m.filePicker.IsOpen() {
-		t.Fatal("expected file picker to open after @")
-	}
-}
-
-func TestModelFilePicker_EscCloses(t *testing.T) {
-	t.Parallel()
-	m := newModel(Config{WorkingDir: filePickerFixtureDir(t)}, nil)
-	m = updateModel(t, m, tea.WindowSizeMsg{Width: 80, Height: 24})
-
-	m = updateModel(t, m, tea.KeyPressMsg{Code: '@', Text: "@"})
-	if !m.filePicker.IsOpen() {
-		t.Fatal("expected file picker to open after @")
-	}
-
-	m = updateModel(t, m, tea.KeyPressMsg{Code: tea.KeyEsc})
-	if m.filePicker.IsOpen() {
-		t.Fatal("expected file picker to close on Esc")
-	}
-}
-
-func TestModelFilePicker_EnterInsertsPath(t *testing.T) {
-	t.Parallel()
-	m := newModel(Config{WorkingDir: filePickerFixtureDir(t)}, nil)
-	m = updateModel(t, m, tea.WindowSizeMsg{Width: 80, Height: 24})
-
-	m = updateModel(t, m, tea.KeyPressMsg{Code: '@', Text: "@"})
-	if !m.filePicker.IsOpen() {
-		t.Fatal("expected file picker to open")
-	}
-	if len(m.filePicker.candidates) == 0 {
-		t.Fatal("expected candidates from fixture directory")
-	}
-
-	selected := m.filePicker.candidates[m.filePicker.selection]
-
-	m = updateModel(t, m, tea.KeyPressMsg{Code: tea.KeyEnter})
-	if m.filePicker.IsOpen() {
-		t.Fatal("expected file picker to close after Enter")
-	}
-
-	val := m.input.Value()
-	if !strings.HasPrefix(val, selected+" ") && val != selected {
-		t.Fatalf("expected input to start with %q, got %q", selected+" ", val)
-	}
-}
-
-func TestModelFilePicker_TypingUpdatesComposerAndPickerQuery(t *testing.T) {
-	t.Parallel()
-	m := newModel(Config{WorkingDir: filePickerFixtureDir(t)}, nil)
-	m = updateModel(t, m, tea.WindowSizeMsg{Width: 80, Height: 24})
-
-	m = updateModel(t, m, tea.KeyPressMsg{Code: '@', Text: "@"})
-	m = updateModel(t, m, tea.KeyPressMsg{Code: 'g', Text: "g"})
-	m = updateModel(t, m, tea.KeyPressMsg{Code: 'o', Text: "o"})
-
-	if got := m.input.Value(); got != "@go" {
-		t.Fatalf("input value = %q, want @go", got)
-	}
-	if !m.filePicker.IsOpen() {
-		t.Fatal("expected file picker to stay open")
-	}
-	if got := m.filePicker.query; got != "go" {
-		t.Fatalf("picker query = %q, want go", got)
-	}
-}
-
-func TestModelFilePicker_EscRemovesActiveToken(t *testing.T) {
-	t.Parallel()
-	m := newModel(Config{WorkingDir: filePickerFixtureDir(t)}, nil)
-	m = updateModel(t, m, tea.WindowSizeMsg{Width: 80, Height: 24})
-
-	m = updateModel(t, m, tea.KeyPressMsg{Code: '@', Text: "@"})
-	m = updateModel(t, m, tea.KeyPressMsg{Code: 'g', Text: "g"})
-	m = updateModel(t, m, tea.KeyPressMsg{Code: tea.KeyEsc})
-
-	if m.filePicker.IsOpen() {
-		t.Fatal("expected file picker to close on Esc")
-	}
-	if got := m.input.Value(); got != "" {
-		t.Fatalf("input value = %q, want empty after Esc", got)
-	}
-}
-
-func TestFilePickerOverlay_ScrollOffsetAdvancesAfterMaxDisplay(t *testing.T) {
-	t.Parallel()
-	s := testStyles("#ff0000")
-	f := newFilePickerOverlay(s)
-	f.OverlayShell = f.openShell()
-	f.candidates = make([]string, 20)
-	for i := range 20 {
-		f.candidates[i] = string(rune('a' + i))
-	}
-
-	if f.scrollOffset != 0 {
-		t.Fatalf("expected scrollOffset 0 initially, got %d", f.scrollOffset)
-	}
-
-	// Down 7 times: selection 7, last item in the first visible window — no scroll yet
-	for range 7 {
-		f, _ = f.Update(tea.KeyPressMsg{Code: tea.KeyDown})
-	}
-	if f.scrollOffset != 0 {
-		t.Fatalf("expected scrollOffset 0 after 7 downs (selection 7 still fits), got %d", f.scrollOffset)
-	}
-	if f.selection != 7 {
-		t.Fatalf("expected selection 7 after 7 downs, got %d", f.selection)
-	}
-
-	// One more down: selection 8, which exceeds scrollOffset+maxDisplay-1 → scrollOffset=1
-	f, _ = f.Update(tea.KeyPressMsg{Code: tea.KeyDown})
-	if f.scrollOffset != 1 {
-		t.Fatalf("expected scrollOffset 1 when selection (8) leaves the first window, got %d", f.scrollOffset)
-	}
-	if f.selection != 8 {
-		t.Fatalf("expected selection 8, got %d", f.selection)
-	}
-
-	// Scroll down one more to verify offset keeps advancing
-	f, _ = f.Update(tea.KeyPressMsg{Code: tea.KeyDown})
-	if f.scrollOffset != 2 {
-		t.Fatalf("expected scrollOffset 2 after another Down, got %d", f.scrollOffset)
-	}
-	if f.selection != 9 {
-		t.Fatalf("expected selection 9, got %d", f.selection)
-	}
-}
-
-func TestFilePickerOverlay_ScrollOffsetMovesBackOnUp(t *testing.T) {
-	t.Parallel()
-	s := testStyles("#ff0000")
-	f := newFilePickerOverlay(s)
-	f.OverlayShell = f.openShell()
-	f.candidates = make([]string, 20)
-	for i := range 20 {
-		f.candidates[i] = string(rune('a' + i))
-	}
-	f.selection = 10
-	f.scrollOffset = 3
-
-	// Press Up until selection moves below scrollOffset
-	for i := 0; i < 8; i++ {
-		f, _ = f.Update(tea.KeyPressMsg{Code: tea.KeyUp})
-	}
-	if f.selection != 2 {
-		t.Fatalf("expected selection 2, got %d", f.selection)
-	}
-	if f.scrollOffset != 2 {
-		t.Fatalf("expected scrollOffset 2 (matching selection), got %d", f.scrollOffset)
-	}
-}
-
-func TestFilePickerOverlay_FilterResetsScrollOffset(t *testing.T) {
-	t.Parallel()
-	s := testStyles("#ff0000")
-	f := newFilePickerOverlay(s)
-	f.OverlayShell = f.openShell()
-	f.allEntries = make([]string, 20)
-	for i := range 20 {
-		f.allEntries[i] = string(rune('a' + i))
-	}
-	f.selection = 10
-	f.scrollOffset = 5
-	f.query = "a"
-	f.filter()
-
-	if f.selection != 0 {
-		t.Fatalf("expected selection 0 after filter, got %d", f.selection)
-	}
-	if f.scrollOffset != 0 {
-		t.Fatalf("expected scrollOffset 0 after filter, got %d", f.scrollOffset)
-	}
-}
-
-func TestFilePickerOverlay_OpenResetsScrollOffset(t *testing.T) {
-	t.Parallel()
-	s := testStyles("#ff0000")
-	f := newFilePickerOverlay(s)
-	f = f.Open(filePickerFixtureDir(t))
-	f.selection = 5
-	f.scrollOffset = 3
-	f = f.Close()
-	f = f.Open(filePickerFixtureDir(t))
-	if f.scrollOffset != 0 {
-		t.Fatalf("expected scrollOffset 0 after reopen, got %d", f.scrollOffset)
+	if strings.Contains(plain, "internal/tui/model.go") && !strings.Contains(plain, "> internal/tui/model.go") {
+		t.Fatalf("view = %q, want the path only as a row", plain)
 	}
 }
 
@@ -484,25 +144,21 @@ func TestFilePickerOverlay_ViewRendersScrolledWindow(t *testing.T) {
 	f.width = 80
 	f.height = 24
 	// Use distinctive candidates that won't appear in UI chrome text.
-	f.candidates = make([]string, 20)
+	candidates := make([]string, 20)
 	for i := range 20 {
-		f.candidates[i] = fmt.Sprintf("zzz_file_%02d", i)
+		candidates[i] = fmt.Sprintf("zzz_file_%02d", i)
 	}
+	f = f.applyResults("", candidates, len(candidates))
 	f.selection = 10
 	f.scrollOffset = 3
 
 	view := stripANSI(f.View())
-	// The visible window includes items at indices 3 through 3+maxDisplay-1 (3..10)
 	if !strings.Contains(view, "zzz_file_03") {
 		t.Fatal("expected item at scrollOffset to be visible")
 	}
 	if strings.Contains(view, "zzz_file_00") {
 		t.Fatal("expected item before scrollOffset to NOT be visible")
 	}
-	if strings.Contains(view, "zzz_file_01") {
-		t.Fatal("expected second item before scrollOffset to NOT be visible")
-	}
-	// Check that the "more" indicator appears since 20 > 3+8=11
 	if !strings.Contains(view, "more") {
 		t.Fatal("expected 'more' indicator since there are items beyond visible window")
 	}
@@ -515,15 +171,15 @@ func TestFilePickerOverlay_ViewHidesMoreIndicatorAtEnd(t *testing.T) {
 	f.OverlayShell = f.openShell()
 	f.width = 80
 	f.height = 24
-	f.candidates = make([]string, 10)
+	candidates := make([]string, 10)
 	for i := range 10 {
-		f.candidates[i] = fmt.Sprintf("zzz_file_%02d", i)
+		candidates[i] = fmt.Sprintf("zzz_file_%02d", i)
 	}
+	f = f.applyResults("", candidates, len(candidates))
 	f.selection = 9
 	f.scrollOffset = 2
 
 	view := f.View()
-	// scrollOffset+maxDisplay = 10, len(candidates) = 10, so no "more" needed
 	if strings.Contains(view, "more") {
 		t.Fatal("expected no 'more' indicator when at end of list")
 	}
@@ -546,10 +202,11 @@ func TestFilePickerOverlay_ViewShowsMoreFooter(t *testing.T) {
 	f.width = 80
 	f.height = 24
 	// 11 candidates with maxDisplay 8 leave 3 hidden below the window.
-	f.candidates = make([]string, 11)
+	candidates := make([]string, 11)
 	for i := range 11 {
-		f.candidates[i] = fmt.Sprintf("zzz_file_%02d", i)
+		candidates[i] = fmt.Sprintf("zzz_file_%02d", i)
 	}
+	f = f.applyResults("", candidates, len(candidates))
 
 	view := stripANSI(f.View())
 	if !strings.Contains(view, "… and 3 more") {
@@ -557,62 +214,17 @@ func TestFilePickerOverlay_ViewShowsMoreFooter(t *testing.T) {
 	}
 }
 
-func TestFilePickerOverlay_EmptyQueryShowsSelectedCandidate(t *testing.T) {
+func TestFilePickerOverlay_EmptyQueryShowsPlaceholder(t *testing.T) {
 	t.Parallel()
-	s := testStyles("#ff0000")
-	f := newFilePickerOverlay(s)
+	f := newFilePickerOverlay(testStyles("#ff0000"))
 	f.OverlayShell = f.openShell()
 	f.width = 80
 	f.height = 24
-	f.candidates = []string{"alpha.txt", "beta.go", "gamma.md"}
-	f.selection = 1
+	f.candidates = []string{"alpha.txt", "beta.go"}
 
 	view := f.View()
-	// Should show "beta.go" (the selected candidate) in the header
-	if !strings.Contains(view, "beta.go") {
-		t.Fatal("expected selected candidate to appear in header when query is empty")
-	}
-	// Should NOT show placeholder text
-	if strings.Contains(view, "search files") {
-		t.Fatal("expected no placeholder text when candidates exist")
-	}
-}
-
-func TestFilePickerOverlay_EmptyQueryShowsPlaceholderWhenNoCandidates(t *testing.T) {
-	t.Parallel()
-	s := testStyles("#ff0000")
-	f := newFilePickerOverlay(s)
-	f.OverlayShell = f.openShell()
-	f.width = 80
-	f.height = 24
-	f.candidates = nil
-
-	view := f.View()
-	if !strings.Contains(view, "search files") {
-		t.Fatal("expected placeholder text when no candidates")
-	}
-}
-
-func TestFilePickerOverlay_QueryMirrorUpdatesOnSelectionChange(t *testing.T) {
-	t.Parallel()
-	s := testStyles("#ff0000")
-	f := newFilePickerOverlay(s)
-	f.OverlayShell = f.openShell()
-	f.width = 80
-	f.height = 24
-	f.candidates = []string{"alpha.txt", "beta.go", "gamma.md"}
-
-	// At selection 0, the header should mirror "alpha.txt"
-	view1 := f.View()
-	if !strings.Contains(view1, "alpha.txt") {
-		t.Fatal("expected first candidate in header at selection 0")
-	}
-
-	// After moving selection to 2, the header should mirror "gamma.md"
-	f.selection = 2
-	view2 := f.View()
-	if !strings.Contains(view2, "gamma.md") {
-		t.Fatal("expected third candidate in header after selection changes")
+	if !strings.Contains(stripANSI(view), "search files") {
+		t.Fatal("expected placeholder text when the query is empty")
 	}
 }
 
@@ -623,15 +235,12 @@ func TestFilePickerOverlay_ViewMarksSelectedRowWithPrefix(t *testing.T) {
 	f.OverlayShell = f.openShell()
 	f.width = 80
 	f.height = 24
-	f.candidates = []string{"alpha.txt", "beta.go", "gamma.md"}
+	f = f.applyResults("", []string{"alpha.txt", "beta.go", "gamma.md"}, 3)
 	f.selection = 1
 
 	plain := stripANSI(f.View())
-	lines := strings.Split(plain, "\n")
-
-	var selectedLine string
-	var unselectedLine string
-	for _, line := range lines {
+	var selectedLine, unselectedLine string
+	for _, line := range strings.Split(plain, "\n") {
 		if strings.Contains(line, "beta.go") {
 			selectedLine = line
 		}
@@ -658,14 +267,11 @@ func TestFilePickerOverlay_ViewHighlightsMatchedCharacters(t *testing.T) {
 	f.OverlayShell = f.openShell()
 	f.width = 80
 	f.height = 24
-	f.candidates = []string{"internal/tui/file_picker.go"}
-	f.matchIndexes = [][]int{{0, 9, 13, 18}}
-	f.query = "ifpg"
+	f = f.applyResults("ifpg", []string{"internal/tui/file_picker.go"}, 1)
 
 	view := f.View()
-	plain := stripANSI(view)
-	if !strings.Contains(plain, "internal/tui/file_picker.go") {
-		t.Fatalf("view = %q, want candidate text", plain)
+	if !strings.Contains(stripANSI(view), "internal/tui/file_picker.go") {
+		t.Fatalf("view = %q, want candidate text", stripANSI(view))
 	}
 	if strings.Contains(view, "internal/tui/file_picker.go") {
 		t.Fatalf("raw view = %q, want inline escape sequences inside matched candidate", view)
@@ -679,169 +285,12 @@ func TestFilePickerOverlay_ViewOmitsFooterHelpRow(t *testing.T) {
 	f.OverlayShell = f.openShell()
 	f.width = 80
 	f.height = 24
-	f.candidates = []string{"alpha.txt", "beta.go"}
+	f = f.applyResults("", []string{"alpha.txt", "beta.go"}, 2)
 
 	plain := stripANSI(f.View())
 	for _, unwanted := range []string{"select", "navigate", "close"} {
 		if strings.Contains(plain, unwanted) {
 			t.Fatalf("view = %q, want no footer help text %q", plain, unwanted)
-		}
-	}
-}
-
-func TestModelFilePicker_DoesNotOpenOnOtherChars(t *testing.T) {
-	t.Parallel()
-	m := newModel(Config{WorkingDir: filePickerFixtureDir(t)}, nil)
-	m = updateModel(t, m, tea.WindowSizeMsg{Width: 80, Height: 24})
-
-	m = updateModel(t, m, tea.KeyPressMsg{Code: 'a', Text: "a"})
-	if m.filePicker.IsOpen() {
-		t.Fatal("expected file picker to stay closed on non-@")
-	}
-}
-
-func TestModelFilePicker_OverlayPreservesSidebarContent(t *testing.T) {
-	t.Parallel()
-	m := newModel(Config{WorkingDir: ".", Model: "test-model", SidebarPosition: "right"}, nil)
-	m = updateModel(t, m, tea.WindowSizeMsg{Width: 120, Height: 50})
-	m.sidebar.expanded = true
-
-	if !m.sidebar.Visible(m.width) {
-		t.Fatal("sidebar should be visible at width 120")
-	}
-
-	beforeView := stripANSI(m.View().Content)
-	branchRow := ""
-	for _, line := range strings.Split(beforeView, "\n") {
-		if idx := strings.Index(line, "branch "); idx >= 0 {
-			branchRow = strings.TrimSpace(line[idx:])
-			break
-		}
-	}
-	if branchRow == "" {
-		t.Fatal("expected sidebar branch row before opening file picker overlay")
-	}
-
-	m = updateModel(t, m, tea.KeyPressMsg{Code: '@', Text: "@"})
-	if !m.filePicker.IsOpen() {
-		t.Fatal("expected file picker to open after @")
-	}
-
-	view := stripANSI(m.View().Content)
-
-	if !strings.Contains(view, "workdir.") {
-		t.Fatal("expected sidebar workdir row to survive file picker overlay")
-	}
-	if !strings.Contains(view, branchRow) {
-		t.Fatalf("expected sidebar branch row %q to survive file picker overlay", branchRow)
-	}
-}
-
-func TestModelFilePicker_OverlayPreservesLeftSidebarContent(t *testing.T) {
-	t.Parallel()
-	m := newModel(Config{WorkingDir: filePickerFixtureDir(t), Model: "test-model"}, nil)
-	m = updateModel(t, m, tea.WindowSizeMsg{Width: 120, Height: 24})
-	m.sidebar.expanded = true
-
-	if !m.sidebar.Visible(m.width) {
-		t.Fatal("sidebar should be visible at width 120")
-	}
-
-	m = updateModel(t, m, tea.KeyPressMsg{Code: '@', Text: "@"})
-	if !m.filePicker.IsOpen() {
-		t.Fatal("expected file picker to open after @")
-	}
-
-	view := stripANSI(m.View().Content)
-
-	if !strings.Contains(view, "test-model") {
-		t.Fatal("expected sidebar model name to survive file picker overlay")
-	}
-}
-
-func TestFilePickerOverlay_OpenIncludesSteiner(t *testing.T) {
-	t.Parallel()
-	root := t.TempDir()
-	mustWriteFile(t, root, ".steiner/config.yaml", "model: foo\n")
-	mustWriteFile(t, root, ".steiner/plans/2026-01-01_x/overview.md", "# x\n")
-	mustMkdir(t, root, "node_modules")
-	mustWriteFile(t, root, "node_modules/foo.js", "module.exports = 1\n")
-	mustWriteFile(t, root, "src/main.go", "package main\n")
-
-	s := testStyles("#ff0000")
-	f := newFilePickerOverlay(s).Open(root)
-
-	if !f.IsOpen() {
-		t.Fatal("expected picker to be open")
-	}
-
-	wantIncluded := []string{
-		".steiner/",
-		".steiner/config.yaml",
-		".steiner/plans/",
-		".steiner/plans/2026-01-01_x/",
-		".steiner/plans/2026-01-01_x/overview.md",
-		"src/",
-		"src/main.go",
-	}
-	for _, entry := range wantIncluded {
-		if !containsString(f.allEntries, entry) {
-			t.Errorf("expected entries to include %q, got %v", entry, f.allEntries)
-		}
-	}
-
-	wantExcluded := []string{
-		"node_modules/",
-		"node_modules/foo.js",
-	}
-	for _, entry := range wantExcluded {
-		if containsString(f.allEntries, entry) {
-			t.Errorf("expected entries to exclude %q, got %v", entry, f.allEntries)
-		}
-	}
-}
-
-func TestFilePickerOverlay_ExcludesSteinerTmpAndWorktrees(t *testing.T) {
-	t.Parallel()
-	root := t.TempDir()
-	mustWriteFile(t, root, ".steiner/config.yaml", "model: foo\n")
-	mustWriteFile(t, root, ".steiner/plans/2026-01-01_x/overview.md", "# x\n")
-	mustWriteFile(t, root, ".steiner/tmp/images/shot.png", "png\n")
-	mustWriteFile(t, root, ".steiner/tmp/scratch.log", "log\n")
-	mustWriteFile(t, root, ".steiner/worktrees/oneshot-1/main.go", "package main\n")
-	mustWriteFile(t, root, ".steiner/tmpfiles/keep.txt", "keep\n")
-	mustWriteFile(t, root, "src/main.go", "package main\n")
-
-	s := testStyles("#ff0000")
-	f := newFilePickerOverlay(s).Open(root)
-
-	if !f.IsOpen() {
-		t.Fatal("expected picker to be open")
-	}
-
-	wantIncluded := []string{
-		".steiner/config.yaml",
-		".steiner/plans/2026-01-01_x/overview.md",
-		".steiner/tmpfiles/",
-		".steiner/tmpfiles/keep.txt",
-		"src/main.go",
-	}
-	for _, entry := range wantIncluded {
-		if !containsString(f.allEntries, entry) {
-			t.Errorf("expected entries to include %q, got %v", entry, f.allEntries)
-		}
-	}
-
-	wantExcluded := []string{
-		".steiner/tmp/",
-		".steiner/tmp/images/shot.png",
-		".steiner/tmp/scratch.log",
-		".steiner/worktrees/",
-		".steiner/worktrees/oneshot-1/main.go",
-	}
-	for _, entry := range wantExcluded {
-		if containsString(f.allEntries, entry) {
-			t.Errorf("expected entries to exclude %q, got %v", entry, f.allEntries)
 		}
 	}
 }
@@ -890,7 +339,8 @@ func mustMkdir(t *testing.T, root, rel string) {
 // byte, leaving an invalid UTF-8 suffix in the query string.
 func TestUpdateSearchPickerBackspaceRemovesFullRune(t *testing.T) {
 	t.Parallel()
-	query := "café"
+	query := newPickerQuery()
+	query.SetValue("café")
 	selection := 0
 	scrollOffset := 0
 	candidates := []string{}
@@ -911,11 +361,11 @@ func TestUpdateSearchPickerBackspaceRemovesFullRune(t *testing.T) {
 	if result != searchPickerHandled {
 		t.Fatalf("result = %v, want searchPickerHandled", result)
 	}
-	if query != "caf" {
-		t.Fatalf("query = %q, want %q (one full rune removed, not one byte)", query, "caf")
+	if query.Value() != "caf" {
+		t.Fatalf("query = %q, want %q (one full rune removed, not one byte)", query.Value(), "caf")
 	}
-	if !utf8.ValidString(query) {
-		t.Fatalf("query = %q is not valid UTF-8 after backspace", query)
+	if !utf8.ValidString(query.Value()) {
+		t.Fatalf("query = %q is not valid UTF-8 after backspace", query.Value())
 	}
 }
 
@@ -926,7 +376,8 @@ func TestUpdateSearchPickerBackspaceRemovesFullRune(t *testing.T) {
 // helper must use Text, not String(), for printable input.
 func TestUpdateSearchPickerSpaceKeyAppendsLiteralSpace(t *testing.T) {
 	t.Parallel()
-	query := "foo"
+	query := newPickerQuery()
+	query.SetValue("foo")
 	selection := 0
 	scrollOffset := 0
 	candidates := []string{}
@@ -939,7 +390,7 @@ func TestUpdateSearchPickerSpaceKeyAppendsLiteralSpace(t *testing.T) {
 	if result != searchPickerHandled {
 		t.Fatalf("result = %v, want searchPickerHandled", result)
 	}
-	if query != "foo " {
-		t.Fatalf("query = %q, want %q (a literal space, not the word \"space\")", query, "foo ")
+	if query.Value() != "foo " {
+		t.Fatalf("query = %q, want %q (a literal space, not the word \"space\")", query.Value(), "foo ")
 	}
 }

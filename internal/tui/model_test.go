@@ -3746,8 +3746,9 @@ func TestModelFilePicker_TabInsertsPath(t *testing.T) {
 	}
 	m := newModel(Config{WorkingDir: dir}, nil)
 	m = updateModel(t, m, tea.WindowSizeMsg{Width: 80, Height: 24})
+	t.Cleanup(m.closeFileIndex)
 
-	m = updateModel(t, m, tea.KeyPressMsg{Code: '@', Text: "@"})
+	m = openFilePickerForTest(t, m)
 	if !m.filePicker.IsOpen() {
 		t.Fatal("expected file picker to open")
 	}
@@ -3757,14 +3758,14 @@ func TestModelFilePicker_TabInsertsPath(t *testing.T) {
 
 	selected := m.filePicker.candidates[m.filePicker.selection]
 
-	m = updateModel(t, m, tea.KeyPressMsg{Code: tea.KeyTab})
+	m = pressFilePickerKey(t, m, filePickerTab)
 	if m.filePicker.IsOpen() {
-		t.Fatal("expected file picker to close after Tab")
+		t.Fatal("expected file picker to close after Tab on a file")
 	}
 
-	val := m.input.Value()
-	if !strings.HasPrefix(val, selected+" ") && val != selected {
-		t.Fatalf("expected input to start with %q, got %q", selected+" ", val)
+	want := "@" + selected + " "
+	if got := m.input.Value(); got != want {
+		t.Fatalf("expected input %q, got %q", want, got)
 	}
 }
 

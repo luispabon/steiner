@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"slices"
 	"testing"
+
+	"github.com/luispabon/steiner/internal/filesearch"
 )
 
 // writeSymlinkTestTree creates each slash-separated rel path as a file under
@@ -136,17 +138,16 @@ func TestWalkDirEntries_SymlinkRootKeepsPickerExclusions(t *testing.T) {
 	}
 }
 
-// TestFilePickerOverlay_SymlinkRootListsEntries proves the picker surfaces
-// candidates when opened on a symlinked root.
-func TestFilePickerOverlay_SymlinkRootListsEntries(t *testing.T) {
+// TestFilePickerIndexResolvesSymlinkedRoot proves the picker's index resolves a
+// symlinked root, so the listed paths are relative to the link's target.
+func TestFilePickerIndexResolvesSymlinkedRoot(t *testing.T) {
 	t.Parallel()
 	linkRoot := symlinkTestRoot(t, []string{"src/main.go"})
 
-	f := newFilePickerOverlay(testStyles("#ff0000")).Open(linkRoot)
-	if !slices.Contains(f.allEntries, "src/main.go") {
-		t.Errorf("allEntries missing %q: %v", "src/main.go", f.allEntries)
-	}
-	if !slices.Contains(f.candidates, "src/") {
-		t.Errorf("candidates missing %q: %v", "src/", f.candidates)
+	idx := filesearch.NewIndex(linkRoot)
+	t.Cleanup(idx.Close)
+	idx.Refresh()
+	if got := idx.Root(); got != resolveWalkRoot(linkRoot) {
+		t.Fatalf("index root = %q, want %q", got, resolveWalkRoot(linkRoot))
 	}
 }

@@ -2,59 +2,74 @@ package tui
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
-	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 
+	"github.com/luispabon/steiner/internal/filesearch"
+	"github.com/luispabon/steiner/internal/fuzzymatch"
 	"github.com/luispabon/steiner/internal/tui/theme"
 )
 
-const maxDisplay = 8
-
+// filePickerOverlay is the composer-driven @ file picker. Its query mirrors the
+// composer's @token; candidates are the matches of the last search the model
+// dispatched, so the overlay itself never walks or filters the tree.
 type filePickerOverlay struct {
 	OverlayShell
-	root         string
-	query        string
-	allEntries   []string
+	// root is the resolved index root the shown results and paths belong to.
+	root string
+	// query is the query the user typed, including edits still in flight.
+	query string
+	// resultsQuery, resultsGen and resultsRoot describe the snapshot the shown
+	// candidates were matched against.
+	resultsQuery string
+	resultsGen   int64
+	resultsRoot  string
+	// indexErr is the short index error marker shown in the status.
+	indexErr string
+	// typedQuery is the query to restore when a preview is cancelled.
+	typedQuery string
+	// previewing is set while the composer token shows the highlighted path.
+	previewing bool
+	// tokenStart and tokenLen locate the previewed @token in composer runes.
+	tokenStart   int
+	tokenLen     int
 	candidates   []string
-	matchIndexes [][]int
+	total        int
+	indexed      int
+	scanning     bool
+	truncated    bool
 	selection    int
 	scrollOffset int
 	styles       *theme.Styles
 }
 
-type searchPickerUpdateResult int
-
-const (
-	searchPickerIgnored searchPickerUpdateResult = iota
-	searchPickerHandled
-	searchPickerClosed
-)
-
 func newFilePickerOverlay(styles *theme.Styles) filePickerOverlay {
 	return filePickerOverlay{styles: styles}
 }
 
+// Open resets the picker for root. The caller seeds the index state with
+// applyIndex and the matches with applyResults; nothing is walked here.
 func (f filePickerOverlay) Open(root string) filePickerOverlay {
 	f.OverlayShell = f.openShell()
 	f.root = root
 	f.query = ""
+	f.resultsQuery = ""
+	f.resultsGen = 0
+	f.resultsRoot = ""
+	f.indexErr = ""
+	f.typedQuery = ""
+	f.previewing = false
+	f.tokenStart = 0
+	f.tokenLen = 0
+	f.candidates = nil
+	f.total = 0
+	f.indexed = 0
+	f.scanning = false
+	f.truncated = false
 	f.selection = 0
 	f.scrollOffset = 0
-	f.allEntries = nil
-	f.candidates = nil
-	f.matchIndexes = nil
-
-	entries, err := walkDirEntries(root)
-	if err != nil {
-		f.allEntries = nil
-	} else {
-		f.allEntries = entries
-	}
-
-	f.candidates = append([]string(nil), f.allEntries...)
-	f.matchIndexes = make([][]int, len(f.candidates))
 	return f
 }
 
@@ -63,33 +78,75 @@ func (f filePickerOverlay) Close() filePickerOverlay {
 	return f
 }
 
-func (f *filePickerOverlay) syncQuery(query string) {
-	f.query = query
-	f.filter()
+// applyIndex records the index snapshot the picker searches. The shown rows
+// stay until the matching search returns, so a growing snapshot never blanks
+// the list.
+func (f filePickerOverlay) applyIndex(snap filesearch.Snapshot) filePickerOverlay {
+	f.indexed = len(snap.Items)
+	f.scanning = snap.Scanning
+	f.truncated = snap.Truncated
+	f.indexErr = ""
+	if snap.Err != nil {
+		f.indexErr = "index error"
+	}
+	return f
 }
 
-func (f filePickerOverlay) Update(msg tea.Msg) (filePickerOverlay, tea.Cmd) {
-	if !f.IsOpen() {
-		return f, nil
-	}
-	switch updateSearchPicker(&f.query, &f.selection, &f.scrollOffset, &f.candidates, f.allEntries, msg, func(query string, entries []string) []string {
-		results, matchIndexes := fuzzyMatchStrings(entries, query)
-		f.matchIndexes = matchIndexes
-		return results
-	}) {
-	case searchPickerClosed:
-		return f.Close(), nil
-	case searchPickerHandled, searchPickerIgnored:
-		return f, nil
-	default:
-		return f, nil
-	}
+// applySearchResult shows result and records the query, snapshot generation and
+// root it belongs to, so a later accept can tell whether the rows are current.
+func (f filePickerOverlay) applySearchResult(result filesearch.Result, root string, paths []string) filePickerOverlay {
+	f.resultsGen = int64(result.Gen)
+	f.resultsRoot = root
+	return f.applyResults(result.Query, paths, result.Total)
 }
 
-func (f *filePickerOverlay) filter() {
-	f.scrollOffset = 0
+// applyResults replaces the shown rows with the matches of query, keeping the
+// previously highlighted path selected while it is still present.
+func (f filePickerOverlay) applyResults(query string, paths []string, total int) filePickerOverlay {
+	keep := f.highlightedPath()
+	f.resultsQuery = query
+	f.candidates = paths
+	f.total = total
 	f.selection = 0
-	f.candidates, f.matchIndexes = fuzzyMatchStrings(f.allEntries, f.query)
+	if idx := slices.Index(paths, keep); idx >= 0 {
+		f.selection = idx
+	}
+	f.scrollOffset = 0
+	scrollSearchPickerIntoView(&f.selection, &f.scrollOffset)
+	return f
+}
+
+// highlightedPath returns the path the picker would accept.
+func (f filePickerOverlay) highlightedPath() string {
+	if f.selection < 0 || f.selection >= len(f.candidates) {
+		return ""
+	}
+	return f.candidates[f.selection]
+}
+
+// displayQuery is the query shown in the header: the typed query while a
+// preview holds the token, the live query otherwise.
+func (f filePickerOverlay) displayQuery() string {
+	if f.previewing {
+		return f.typedQuery
+	}
+	return f.query
+}
+
+// statusText is the right-aligned header status: matches/indexed, plus the
+// scanning and truncation markers.
+func (f filePickerOverlay) statusText() string {
+	status := fmt.Sprintf("%d/%d", f.total, f.indexed)
+	if f.scanning {
+		status += " indexing…"
+	}
+	if f.truncated {
+		status += " (truncated)"
+	}
+	if f.indexErr != "" {
+		status += " " + f.indexErr
+	}
+	return f.styles.FgMute.Render(status)
 }
 
 func (f filePickerOverlay) View() string {
@@ -102,15 +159,11 @@ func (f filePickerOverlay) View() string {
 	const idlePrefix = "  "
 
 	prefix := f.styles.Accent.Render("@")
-	queryDisplay := f.query
+	queryDisplay := f.displayQuery()
 	if queryDisplay == "" {
-		if len(f.candidates) > 0 {
-			queryDisplay = f.styles.Accent.Render(f.candidates[f.selection])
-		} else {
-			queryDisplay = lipgloss.NewStyle().Foreground(lipgloss.Color(theme.FgMute)).Render("search files…")
-		}
+		queryDisplay = lipgloss.NewStyle().Foreground(lipgloss.Color(theme.FgMute)).Render("search files…")
 	}
-	headerLine := lipgloss.NewStyle().Width(innerWidth).Render(prefix + " " + queryDisplay)
+	headerLine := renderRightAlignedRow(innerWidth, prefix+" "+queryDisplay, f.statusText())
 	divider := lipgloss.NewStyle().Foreground(lipgloss.Color(theme.BorderSoft)).Render(strings.Repeat("─", innerWidth))
 
 	lines := []string{headerLine, divider}
@@ -120,15 +173,14 @@ func (f filePickerOverlay) View() string {
 
 	for i := f.scrollOffset; i < min(f.scrollOffset+maxDisplay, len(f.candidates)); i++ {
 		entry := f.candidates[i]
-		matchedIndexes := []int(nil)
-		if i < len(f.matchIndexes) {
-			matchedIndexes = f.matchIndexes[i]
-		}
+		// Only visible rows need match offsets, and Positions re-runs the
+		// matcher for this one path.
+		matched := fuzzymatch.Positions(entry, f.resultsQuery)
 		var row string
 		if strings.HasSuffix(entry, "/") {
-			row = renderMatchedText(entry, matchedIndexes, dirStyle, f.styles.AccentColor)
+			row = renderMatchedText(entry, matched, dirStyle, f.styles.AccentColor)
 		} else {
-			row = renderMatchedText(entry, matchedIndexes, fileStyle, f.styles.AccentColor)
+			row = renderMatchedText(entry, matched, fileStyle, f.styles.AccentColor)
 		}
 		if i == f.selection {
 			lines = append(lines, f.styles.PaletteItemActive.
@@ -167,64 +219,15 @@ func (f filePickerOverlay) filePickerInnerWidth() int {
 	return inner
 }
 
-func updateSearchPicker[T any](query *string, selection *int, scrollOffset *int, candidates *[]T, allEntries []T, msg tea.Msg, filter func(string, []T) []T) searchPickerUpdateResult {
-	keyMsg, ok := msg.(tea.KeyPressMsg)
-	if !ok {
-		return searchPickerIgnored
-	}
-
-	switch keyMsg.Code {
-	case tea.KeyEsc:
-		return searchPickerClosed
-	case tea.KeyEnter:
-		return searchPickerHandled
-	case tea.KeyUp:
-		if *selection > 0 {
-			*selection--
-		}
-		scrollSearchPickerIntoView(selection, scrollOffset)
-		return searchPickerHandled
-	case tea.KeyDown:
-		if *selection < len(*candidates)-1 {
-			*selection++
-		}
-		scrollSearchPickerIntoView(selection, scrollOffset)
-		return searchPickerHandled
-	case tea.KeyBackspace:
-		if len(*query) > 0 {
-			queryRunes := []rune(*query)
-			*query = string(queryRunes[:len(queryRunes)-1])
-			*candidates = filter(*query, allEntries)
-			*selection = 0
-			*scrollOffset = 0
-		}
-		return searchPickerHandled
-	}
-	// Handle printable characters (tea.KeyRunes equivalent)
-	if keyMsg.Text != "" {
-		*query += keyMsg.Text
-		*candidates = filter(*query, allEntries)
-		*selection = 0
-		*scrollOffset = 0
-		return searchPickerHandled
-	}
-	return searchPickerIgnored
+// renderRightAlignedRow lays left and right out on one innerWidth-wide line with
+// right flushed right and at least one space between them.
+func renderRightAlignedRow(innerWidth int, left, right string) string {
+	gap := max(innerWidth-lipgloss.Width(left)-lipgloss.Width(right), 1)
+	return lipgloss.NewStyle().Width(innerWidth).Render(left + strings.Repeat(" ", gap) + right)
 }
 
 // renderMoreFooter returns the muted "and N more" line shown under a picker
 // whose candidates overflow its visible window.
 func renderMoreFooter(remaining int) string {
 	return lipgloss.NewStyle().Foreground(lipgloss.Color(theme.FgMute)).Render(fmt.Sprintf("… and %d more", remaining))
-}
-
-func scrollSearchPickerIntoView(selection *int, scrollOffset *int) {
-	if *selection >= *scrollOffset+maxDisplay {
-		*scrollOffset = *selection - maxDisplay + 1
-	}
-	if *selection < *scrollOffset {
-		*scrollOffset = *selection
-	}
-	if *scrollOffset < 0 {
-		*scrollOffset = 0
-	}
 }

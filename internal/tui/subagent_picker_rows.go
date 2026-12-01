@@ -2,6 +2,8 @@ package tui
 
 import (
 	"strings"
+
+	"github.com/luispabon/steiner/internal/fuzzymatch"
 )
 
 // subAgentPickerRow is one display line of the sub-agent picker. Only card rows
@@ -31,23 +33,23 @@ type pickerUnit struct {
 	age     int64
 }
 
-// searchText is the lowercase haystack a query is matched against.
+// searchText is the haystack a query is matched against. fzf matching ignores case.
 func (u pickerUnit) searchText(dd *delegationDisplayState) string {
-	return strings.ToLower(strings.Join([]string{dd.effectiveTypeLabel(), dd.agentType, dd.agentID, u.group, dd.taskPreview}, " "))
+	return strings.Join([]string{dd.effectiveTypeLabel(), dd.agentType, dd.agentID, u.group, dd.taskPreview}, " ")
 }
 
 // subAgentPickerRows builds layout-A rows from the conversation's occurrence index (D7).
 func (b *contentBuffer) subAgentPickerRows(query string) []subAgentPickerRow {
 	units := b.subAgentPickerUnits()
-	q := strings.ToLower(strings.TrimSpace(query))
+	pattern := fuzzymatch.NewPattern(query)
 
 	var running, done []pickerUnit
 	for _, u := range units {
 		matched := u.members
-		if q != "" {
+		if !pattern.Empty() {
 			matched = nil
 			for _, mem := range u.members {
-				if strings.Contains(u.searchText(mem.dd), q) {
+				if _, _, ok := pattern.Match(u.searchText(mem.dd)); ok {
 					matched = append(matched, mem)
 				}
 			}

@@ -118,7 +118,13 @@ func TestOverlayRenderKeys(t *testing.T) {
 	})
 	t.Run("filepicker", func(t *testing.T) {
 		t.Parallel()
-		ign := map[string]string{"root": "not rendered", "allEntries": "View renders candidates"}
+		ign := map[string]string{
+			"root":        "not rendered",
+			"tokenStart":  "only used to rewrite the composer token",
+			"tokenLen":    "only used to rewrite the composer token",
+			"resultsGen":  "only used to guard stale results",
+			"resultsRoot": "only used to guard stale results",
+		}
 		assertRenderKeyParity(t, filePickerOverlay{}, filePickerRenderKey{}, ign)
 		assertRenderKeyCopiesEveryField(t, filePickerOverlay{styles: styles}, ign, func(s filePickerOverlay) any { return s.renderKey() })
 	})
@@ -250,9 +256,7 @@ func memoCases() []memoCase {
 				m.input.SetValue("@s")
 				m.input.CursorEnd()
 				f := m.filePicker.Open(t.TempDir())
-				f.allEntries = benchFilePaths(60)
-				f.candidates = append([]string(nil), f.allEntries...)
-				f.matchIndexes = make([][]int, len(f.candidates))
+				f = seedFilePicker(f, benchFilePaths(60), "s")
 				f.width, f.height = m.width, m.height
 				m.filePicker = f
 				m.syncFilePickerWithComposer()

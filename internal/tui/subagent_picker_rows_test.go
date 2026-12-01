@@ -68,8 +68,11 @@ func TestSubAgentPickerRows(t *testing.T) {
 		want  []string
 	}{
 		{"all", "", []string{"#RUNNING", "queued", "run", "┌batch-a", "mix1", "mix2", "#COMPLETED", "┌fan", "g1", "g2", "old"}},
-		{"group name lists whole group", "FAN", []string{"#COMPLETED", "┌fan", "g1", "g2"}},
+		// Fuzzy: "old" also matches f-a-n in "draft plan", so it stays listed after the group.
+		{"group name lists whole group", "FAN", []string{"#COMPLETED", "┌fan", "g1", "g2", "old"}},
 		{"type lists all of type", "explore", []string{"#COMPLETED", "┌fan", "g1", "g2"}},
+		// Abbreviated subsequence match keeps the unfiltered section, group and member order.
+		{"abbreviated query keeps order", "re", []string{"#RUNNING", "queued", "run", "┌batch-a", "mix1", "mix2", "#COMPLETED", "┌fan", "g1", "g2"}},
 		{"id matches single member keeps group in running", "mix1", []string{"#RUNNING", "┌batch-a", "mix1"}},
 		{"task word", "parser", []string{"#RUNNING", "queued"}},
 		{"no match", "zzz", nil},
@@ -99,6 +102,20 @@ func TestSubAgentPickerRowsCarryOwnKeys(t *testing.T) {
 		if r.selectable() && !r.inGroup {
 			t.Errorf("row %s should be inGroup", r.dd.agentID)
 		}
+	}
+}
+
+func TestSubAgentPickerRowsMatchesMixedCaseText(t *testing.T) {
+	t.Parallel()
+	b, _ := buildPickerBuffer(t, []pickerCard{
+		{id: "m", typ: "Explore", status: "complete", start: 1, task: "Map TUI"},
+	})
+	for _, query := range []string{"EXPLORE", "explore", "MAP TUI"} {
+		t.Run(query, func(t *testing.T) {
+			if got, want := strings.Join(rowIDs(b.subAgentPickerRows(query)), ","), "#COMPLETED,m"; got != want {
+				t.Fatalf("rows = %s, want %s", got, want)
+			}
+		})
 	}
 }
 

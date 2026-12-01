@@ -12,9 +12,10 @@ import (
 // accentPickerOverlay is a search-and-select overlay for accent colour presets.
 type accentPickerOverlay struct {
 	OverlayShell
-	query        string
+	query        pickerQuery
 	allNames     []string
 	candidates   []string
+	matchIndexes [][]int
 	selection    int
 	scrollOffset int
 	current      string
@@ -23,13 +24,13 @@ type accentPickerOverlay struct {
 
 // newAccentPickerOverlay constructs an uninitialised accent picker.
 func newAccentPickerOverlay(styles *theme.Styles) accentPickerOverlay {
-	return accentPickerOverlay{styles: styles}
+	return accentPickerOverlay{styles: styles, query: newPickerQuery()}
 }
 
 // Open opens the picker, initialising entries from AccentPresets plus "random".
 func (m accentPickerOverlay) Open(current string) accentPickerOverlay {
 	m.OverlayShell = m.openShell()
-	m.query = ""
+	m.query.Reset()
 	m.selection = 0
 	m.scrollOffset = 0
 	m.current = current
@@ -39,6 +40,7 @@ func (m accentPickerOverlay) Open(current string) accentPickerOverlay {
 
 	m.allNames = names
 	m.candidates = append([]string(nil), names...)
+	m.matchIndexes = nil
 
 	// Position selection on the current preset.
 	for i, name := range m.candidates {
@@ -66,9 +68,17 @@ func (m accentPickerOverlay) Update(msg tea.Msg) (accentPickerOverlay, tea.Cmd) 
 		return m, nil
 	}
 	switch updateSearchPicker(&m.query, &m.selection, &m.scrollOffset, &m.candidates, m.allNames, msg, func(query string, entries []string) []string {
-		return filterSearchPickerEntries(entries, query, func(entry string, loweredQuery string) bool {
-			return strings.Contains(strings.ToLower(entry), loweredQuery)
-		})
+		hits := fuzzyRank(entries, query, func(name string) []string {
+			return []string{name}
+		}, false)
+		results := make([]string, 0, len(hits))
+		indexes := make([][]int, 0, len(hits))
+		for _, hit := range hits {
+			results = append(results, hit.entry)
+			indexes = append(indexes, hit.positions)
+		}
+		m.matchIndexes = indexes
+		return results
 	}) {
 	case searchPickerClosed:
 		return m.Close(), nil
@@ -101,15 +111,11 @@ func (m accentPickerOverlay) render(innerW int) string {
 
 	lines := make([]string, 0, maxDisplay+5)
 
-	queryDisplay := m.query
-	if queryDisplay == "" {
-		if name := m.SelectedName(); name != "" {
-			queryDisplay = m.styles.Accent.Render(name)
-		} else {
-			queryDisplay = lipgloss.NewStyle().Foreground(lipgloss.Color(theme.FgMute)).Render("search accents…")
-		}
+	hint := lipgloss.NewStyle().Foreground(lipgloss.Color(theme.FgMute)).Render("search accents…")
+	if name := m.SelectedName(); name != "" {
+		hint = m.styles.Accent.Render(name)
 	}
-	headerLine := lipgloss.NewStyle().Width(innerW).Render(m.styles.Accent.Render("/accent") + " " + queryDisplay)
+	headerLine := lipgloss.NewStyle().Width(innerW).Render(m.query.View(innerW, m.styles.Accent.Render("/accent"), hint))
 	divider := lipgloss.NewStyle().Foreground(lipgloss.Color(theme.BorderSoft)).Render(strings.Repeat("─", innerW))
 	lines = append(lines, headerLine, divider)
 
@@ -118,17 +124,19 @@ func (m accentPickerOverlay) render(innerW int) string {
 
 	for i := m.scrollOffset; i < min(m.scrollOffset+maxDisplay, len(m.candidates)); i++ {
 		name := m.candidates[i]
+		var matched []int
+		if i < len(m.matchIndexes) {
+			matched = m.matchIndexes[i]
+		}
 
 		swatch := m.renderSwatch(name)
 
-		var label string
+		baseStyle := nameStyle
 		if name == m.current {
-			label = currentStyle.Render(name)
-		} else {
-			label = nameStyle.Render(name)
+			baseStyle = currentStyle
 		}
 
-		row := swatch + " " + label
+		row := swatch + " " + renderMatchedText(name, matched, baseStyle, m.styles.AccentColor)
 		if i == m.selection {
 			lines = append(lines, m.styles.PaletteItemActive.
 				Width(innerW).

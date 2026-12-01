@@ -1,171 +1,123 @@
 package tui
 
 import (
+	"reflect"
 	"testing"
+
+	"github.com/luispabon/steiner/internal/fuzzymatch"
 )
 
-func TestScoreStringMatch_ExactSubstringBoost(t *testing.T) {
-	// A weak fuzzy match in a long string vs an exact substring match
-	t.Parallel()
-	weak := scoreStringMatch("some very long description text", "plan", []int{5, 10, 15, 20})
-	exact := scoreStringMatch("/plan", "plan", []int{1, 2, 3, 4})
-	if exact <= weak {
-		t.Fatalf("expected exact substring match to score higher than weak fuzzy match, got weak=%d exact=%d", weak, exact)
-	}
+type rankEntry struct {
+	id string
+	a  string
+	b  string
 }
 
-func TestScoreStringMatch_PrefixBoost(t *testing.T) {
-	t.Parallel()
-	prefix := scoreStringMatch("planning.md", "plan", []int{0, 1, 2, 3})
-	middle := scoreStringMatch("my-planning.md", "plan", []int{3, 4, 5, 6})
-	if prefix <= middle {
-		t.Fatalf("expected prefix match to score higher than middle match, got prefix=%d middle=%d", prefix, middle)
+func rankFields(e rankEntry) []string { return []string{e.a, e.b} }
+
+func rankIDs(hits []fuzzyHit[rankEntry]) []string {
+	ids := make([]string, 0, len(hits))
+	for _, hit := range hits {
+		ids = append(ids, hit.entry.id)
 	}
+	return ids
 }
 
-func TestScoreStringMatch_ConsecutiveRunBonus(t *testing.T) {
-	// Consecutive match "plan" should score higher than scattered match
-	t.Parallel()
-	consecutive := scoreStringMatch("plan", "plan", []int{0, 1, 2, 3})
-	scattered := scoreStringMatch("p___l__a___n", "plan", []int{0, 4, 7, 11})
-	if consecutive <= scattered {
-		t.Fatalf("expected consecutive match to score higher than scattered match, got consecutive=%d scattered=%d", consecutive, scattered)
-	}
-}
-
-func TestScoreStringMatch_WordBoundaryBonus(t *testing.T) {
-	// Match at word boundary should score higher than match in middle of word
-	t.Parallel()
-	boundary := scoreStringMatch("plan file", "plan", []int{0, 1, 2, 3})
-	midWord := scoreStringMatch("template", "plan", []int{2, 3, 4, 5})
-	if boundary <= midWord {
-		t.Fatalf("expected word-boundary match to score higher than mid-word match, got boundary=%d midWord=%d", boundary, midWord)
-	}
-}
-
-func TestScoreStringMatch_EarlyMatchBonus(t *testing.T) {
-	t.Parallel()
-	early := scoreStringMatch("plan something", "plan", []int{0, 1, 2, 3})
-	late := scoreStringMatch("something plan", "plan", []int{10, 11, 12, 13})
-	if early <= late {
-		t.Fatalf("expected early match to score higher than late match, got early=%d late=%d", early, late)
-	}
-}
-
-func TestConsecutiveScore(t *testing.T) {
+func TestFuzzyRankOrder(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
 		name    string
-		indexes []int
-		want    int
+		entries []rankEntry
+		query   string
+		tiered  bool
+		want    []string
 	}{
-		{"empty", []int{}, 0},
-		{"single", []int{0}, 1},
-		{"two consecutive", []int{0, 1}, 4},
-		{"three consecutive", []int{0, 1, 2}, 9},
-		{"two separate singles", []int{0, 2}, 2},
-		{"run then single", []int{0, 1, 3}, 5},
-		{"two runs", []int{0, 1, 3, 4}, 8},
+		{
+			name:    "untiered orders by best field score",
+			entries: []rankEntry{{id: "mid", a: "x-plan-y", b: "zz"}, {id: "prefix", a: "zz", b: "plan"}},
+			query:   "plan",
+			want:    []string{"prefix", "mid"},
+		},
+		{
+			name:    "untiered equal scores break to lower field",
+			entries: []rankEntry{{id: "second", a: "zz", b: "plan"}, {id: "first", a: "plan", b: "zz"}},
+			query:   "plan",
+			want:    []string{"first", "second"},
+		},
+		{
+			name:    "tiered ranks lowest matching field before score",
+			entries: []rankEntry{{id: "fieldB", a: "zz", b: "plan"}, {id: "fieldA", a: "x-plan-y", b: "zz"}},
+			query:   "plan",
+			tiered:  true,
+			want:    []string{"fieldA", "fieldB"},
+		},
+		{
+			name:    "tiered orders by score within a field",
+			entries: []rankEntry{{id: "mid", a: "x-plan-y", b: "zz"}, {id: "prefix", a: "plan", b: "zz"}},
+			query:   "plan",
+			tiered:  true,
+			want:    []string{"prefix", "mid"},
+		},
+		{
+			name:    "equal scores keep input order",
+			entries: []rankEntry{{id: "c", a: "plan"}, {id: "a", a: "plan"}, {id: "b", a: "plan"}},
+			query:   "plan",
+			want:    []string{"c", "a", "b"},
+		},
+		{
+			name:    "non-matching entries are dropped",
+			entries: []rankEntry{{id: "no", a: "zz", b: "yy"}, {id: "yes", a: "plan"}},
+			query:   "plan",
+			want:    []string{"yes"},
+		},
+		{
+			name:    "empty query keeps input order",
+			entries: []rankEntry{{id: "b", a: "zz"}, {id: "a", a: "yy"}},
+			query:   "",
+			want:    []string{"b", "a"},
+		},
+		{
+			name:    "whitespace query keeps input order",
+			entries: []rankEntry{{id: "b", a: "zz"}, {id: "a", a: "yy"}},
+			query:   " \t ",
+			tiered:  true,
+			want:    []string{"b", "a"},
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			got := consecutiveScore(tt.indexes)
-			if got != tt.want {
-				t.Fatalf("consecutiveScore(%v) = %d, want %d", tt.indexes, got, tt.want)
+			got := rankIDs(fuzzyRank(tt.entries, tt.query, rankFields, tt.tiered))
+			if !reflect.DeepEqual(got, tt.want) {
+				t.Fatalf("fuzzyRank order = %v, want %v", got, tt.want)
 			}
 		})
 	}
 }
 
-func TestFuzzyMatchStrings_ReordersByCustomScore(t *testing.T) {
+func TestFuzzyRankReportsMatchedFieldAndPositions(t *testing.T) {
 	t.Parallel()
-	entries := []string{
-		"planning",
-		"some-plan",
-		"plan",
+	hits := fuzzyRank([]rankEntry{{id: "x", a: "zz", b: "plan"}}, "pl", rankFields, false)
+	if len(hits) != 1 {
+		t.Fatalf("fuzzyRank hits = %d, want 1", len(hits))
 	}
-	results, indexes := fuzzyMatchStrings(entries, "plan")
-	if len(results) != 3 {
-		t.Fatalf("expected 3 results, got %d", len(results))
+	if hits[0].field != 1 {
+		t.Fatalf("matched field = %d, want 1", hits[0].field)
 	}
-	// "plan" should be first because it's an exact prefix match
-	if results[0] != "plan" {
-		t.Fatalf("expected first result to be %q, got %q", "plan", results[0])
-	}
-	// "planning" should be second because it's a prefix match
-	if results[1] != "planning" {
-		t.Fatalf("expected second result to be %q, got %q", "planning", results[1])
-	}
-	// Verify matched indexes are preserved and in correct order
-	if len(indexes[0]) != 4 {
-		t.Fatalf("expected 4 matched indexes for exact match, got %d", len(indexes[0]))
+	if want := []int{0, 1}; !reflect.DeepEqual(hits[0].positions, want) {
+		t.Fatalf("positions = %v, want %v (offsets within field b)", hits[0].positions, want)
 	}
 }
 
-func TestFuzzyMatchStrings_EmptyQuery(t *testing.T) {
+func TestFuzzyRankEmptyQueryHasNoFieldOrPositions(t *testing.T) {
 	t.Parallel()
-	entries := []string{"alpha", "beta", "gamma"}
-	results, indexes := fuzzyMatchStrings(entries, "")
-	if len(results) != 3 {
-		t.Fatalf("expected 3 results for empty query, got %d", len(results))
+	hits := fuzzyRank([]rankEntry{{id: "x", a: "zz"}}, "  ", rankFields, true)
+	if len(hits) != 1 {
+		t.Fatalf("fuzzyRank hits = %d, want 1", len(hits))
 	}
-	for i := range indexes {
-		if len(indexes[i]) != 0 {
-			t.Fatalf("expected empty indexes for empty query at %d, got %v", i, indexes[i])
-		}
-	}
-}
-
-func TestFuzzyMatchStrings_NoMatches(t *testing.T) {
-	t.Parallel()
-	entries := []string{"alpha", "beta"}
-	results, _ := fuzzyMatchStrings(entries, "zzz")
-	if len(results) != 0 {
-		t.Fatalf("expected 0 results for non-matching query, got %d", len(results))
-	}
-}
-
-func TestScoreSlashMatch_CommandBeatsDescription(t *testing.T) {
-	// A weak command match should still outrank a strong description match
-	t.Parallel()
-	itemCmd := slashOverlayItem{command: "/plan", name: "Plan", desc: "plan things"}
-	matchCmd := slashOverlayMatch{commandIndexes: []int{1, 2, 3, 4}}
-
-	itemDesc := slashOverlayItem{command: "/other", name: "Other", desc: "plan your work"}
-	matchDesc := slashOverlayMatch{descIndexes: []int{0, 1, 2, 3}}
-
-	scoreCmd := scoreSlashMatch(itemCmd, "plan", matchCmd)
-	scoreDesc := scoreSlashMatch(itemDesc, "plan", matchDesc)
-
-	if scoreCmd <= scoreDesc {
-		t.Fatalf("expected command match to outrank description match, got cmd=%d desc=%d", scoreCmd, scoreDesc)
-	}
-}
-
-func TestScoreSlashMatch_PrefixSlashCommand(t *testing.T) {
-	t.Parallel()
-	item := slashOverlayItem{command: "/plan", name: "Plan", desc: "plan things"}
-	match := slashOverlayMatch{commandIndexes: []int{1, 2, 3, 4}}
-	score := scoreSlashMatch(item, "plan", match)
-	if score < 200000 {
-		t.Fatalf("expected /plan prefix match to score at least 200k, got %d", score)
-	}
-}
-
-func TestScoreSlashMatch_NameBeatsDescription(t *testing.T) {
-	t.Parallel()
-	itemName := slashOverlayItem{command: "/other", name: "Planner", desc: "something"}
-	matchName := slashOverlayMatch{nameIndexes: []int{0, 1, 2, 3}}
-
-	itemDesc := slashOverlayItem{command: "/other", name: "Other", desc: "plan your work"}
-	matchDesc := slashOverlayMatch{descIndexes: []int{0, 1, 2, 3}}
-
-	scoreName := scoreSlashMatch(itemName, "plan", matchName)
-	scoreDesc := scoreSlashMatch(itemDesc, "plan", matchDesc)
-
-	if scoreName <= scoreDesc {
-		t.Fatalf("expected name match to outrank description match, got name=%d desc=%d", scoreName, scoreDesc)
+	if hits[0].field != -1 || hits[0].positions != nil || hits[0].score != 0 {
+		t.Fatalf("empty query hit = field %d score %d positions %v, want field -1, score 0, nil positions",
+			hits[0].field, hits[0].score, hits[0].positions)
 	}
 }
 
@@ -183,9 +135,37 @@ func TestFuzzyMatchSlashItems_ReordersByField(t *testing.T) {
 	if results[0].command != "/plan" {
 		t.Fatalf("expected first result to be /plan, got %s", results[0].command)
 	}
-	// Verify command indexes are populated for the top result
-	if len(matchData[0].commandIndexes) == 0 {
-		t.Fatalf("expected command indexes for /plan match")
+	if want := []int{1, 2, 3, 4}; !reflect.DeepEqual(matchData[0].commandIndexes, want) {
+		t.Fatalf("command indexes = %v, want %v", matchData[0].commandIndexes, want)
+	}
+}
+
+func TestFuzzyMatchSlashItems_CommandRanksAboveHigherScoringDescription(t *testing.T) {
+	t.Parallel()
+	const query = "plan"
+	cmdItem := slashOverlayItem{command: "/my-plan-tool", name: "Tool", desc: "zz"}
+	descItem := slashOverlayItem{command: "/other", name: "Other", desc: "plan your work"}
+
+	// Precondition: the description match scores higher on its own, so only the
+	// field tier can put the command row first.
+	cmdScore, _, _ := fuzzymatch.NewPattern(query).Match(cmdItem.command)
+	descScore, _, _ := fuzzymatch.NewPattern(query).Match(descItem.desc)
+	if descScore <= cmdScore {
+		t.Fatalf("precondition failed: desc score %d must exceed command score %d", descScore, cmdScore)
+	}
+
+	results, matchData := fuzzyMatchSlashItems([]slashOverlayItem{descItem, cmdItem}, query)
+	if len(results) != 2 {
+		t.Fatalf("expected 2 results, got %d", len(results))
+	}
+	if results[0].command != cmdItem.command {
+		t.Fatalf("expected command row first, got %s", results[0].command)
+	}
+	if want := []int{4, 5, 6, 7}; !reflect.DeepEqual(matchData[0].commandIndexes, want) {
+		t.Fatalf("command indexes = %v, want %v", matchData[0].commandIndexes, want)
+	}
+	if len(matchData[1].commandIndexes) != 0 || len(matchData[1].descIndexes) == 0 {
+		t.Fatalf("description row should highlight desc only, got %+v", matchData[1])
 	}
 }
 

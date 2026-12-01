@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"charm.land/bubbles/v2/key"
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/luispabon/steiner/internal/tui/theme"
@@ -11,7 +12,7 @@ import (
 // content buffer.
 type subAgentPickerOverlay struct {
 	OverlayShell
-	query        string
+	query        pickerQuery
 	rows         []subAgentPickerRow
 	selection    int // index into rows; -1 when no card row exists
 	scrollOffset int
@@ -22,7 +23,7 @@ type subAgentPickerOverlay struct {
 }
 
 func newSubAgentPickerOverlay(styles *theme.Styles) subAgentPickerOverlay {
-	return subAgentPickerOverlay{styles: styles, selection: -1}
+	return subAgentPickerOverlay{styles: styles, selection: -1, query: newPickerQuery()}
 }
 
 func (s subAgentPickerOverlay) withDimensions(width, height int) subAgentPickerOverlay {
@@ -34,9 +35,9 @@ func (s subAgentPickerOverlay) withDimensions(width, height int) subAgentPickerO
 func (s subAgentPickerOverlay) Open(build func(query string) []subAgentPickerRow) subAgentPickerOverlay {
 	s.OverlayShell = s.openShell()
 	s.build = build
-	s.query = ""
+	s.query.Reset()
 	s.scrollOffset = 0
-	return s.countTotals().setQuery("")
+	return s.countTotals().filterRows()
 }
 
 // countTotals recomputes the running and finished card counts over every card.
@@ -62,7 +63,7 @@ func (s subAgentPickerOverlay) refresh() subAgentPickerOverlay {
 		return s
 	}
 	key, hadKey := s.SelectedKey()
-	s = s.countTotals().rebuild(s.query)
+	s = s.countTotals().rebuild(s.query.Value())
 	s.selection = -1
 	if hadKey {
 		for i, r := range s.rows {
@@ -93,10 +94,10 @@ func (s subAgentPickerOverlay) rebuild(query string) subAgentPickerOverlay {
 	return s
 }
 
-// setQuery rebuilds the rows and moves the selection to the first card row.
-func (s subAgentPickerOverlay) setQuery(query string) subAgentPickerOverlay {
-	s.query = query
-	s = s.rebuild(query)
+// filterRows rebuilds the rows for the current query and moves the selection
+// to the first card row.
+func (s subAgentPickerOverlay) filterRows() subAgentPickerOverlay {
+	s = s.rebuild(s.query.Value())
 	s.selection = s.nextSelectable(-1, 1)
 	s.scrollOffset = 0
 	return s.keepSelectionVisible()
@@ -113,6 +114,20 @@ func (s subAgentPickerOverlay) nextSelectable(start, dir int) int {
 	return start
 }
 
+// pagedSelection returns the card row maxDisplay selectable rows away from the
+// current one in direction dir, clamped to the last card row.
+func (s subAgentPickerOverlay) pagedSelection(dir int) int {
+	target := s.selection
+	for moved := 0; moved < maxDisplay; moved++ {
+		next := s.nextSelectable(target, dir)
+		if next == target {
+			break
+		}
+		target = next
+	}
+	return target
+}
+
 // SelectedKey returns the occurrence key of the selected card row.
 func (s subAgentPickerOverlay) SelectedKey() (occurrenceKey, bool) {
 	if s.selection < 0 || s.selection >= len(s.rows) || !s.rows[s.selection].selectable() {
@@ -123,27 +138,31 @@ func (s subAgentPickerOverlay) SelectedKey() (occurrenceKey, bool) {
 
 // Update handles navigation and query edits. Esc, enter and alt+a are handled by the model.
 func (s subAgentPickerOverlay) Update(msg tea.Msg) (subAgentPickerOverlay, tea.Cmd) {
-	key, ok := msg.(tea.KeyPressMsg)
-	if !ok || !s.IsOpen() {
+	if !s.IsOpen() {
 		return s, nil
 	}
-	switch key.Code {
-	case tea.KeyUp:
-		s.selection = s.nextSelectable(s.selection, -1)
-	case tea.KeyDown:
-		s.selection = s.nextSelectable(s.selection, 1)
-	case tea.KeyBackspace:
-		if r := []rune(s.query); len(r) > 0 {
-			s = s.setQuery(string(r[:len(r)-1]))
+	if keyMsg, ok := msg.(tea.KeyPressMsg); ok {
+		switch {
+		case key.Matches(keyMsg, searchPickerUpKeys):
+			s.selection = s.nextSelectable(s.selection, -1)
+			return s.keepSelectionVisible(), nil
+		case key.Matches(keyMsg, searchPickerDownKeys):
+			s.selection = s.nextSelectable(s.selection, 1)
+			return s.keepSelectionVisible(), nil
+		case keyMsg.Code == tea.KeyPgUp:
+			s.selection = s.pagedSelection(-1)
+			return s.keepSelectionVisible(), nil
+		case keyMsg.Code == tea.KeyPgDown:
+			s.selection = s.pagedSelection(1)
+			return s.keepSelectionVisible(), nil
 		}
-		return s, nil
-	default:
-		if key.Text != "" && key.Mod&(tea.ModAlt|tea.ModCtrl) == 0 {
-			s = s.setQuery(s.query + key.Text)
-		}
-		return s, nil
 	}
-	return s.keepSelectionVisible(), nil
+	next, changed := s.query.Update(msg)
+	s.query = next
+	if changed {
+		s = s.filterRows()
+	}
+	return s, nil
 }
 
 // visibleRows is how many list lines fit, derived from the terminal height.

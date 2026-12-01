@@ -1,19 +1,17 @@
 package tui
 
 import (
-	"sort"
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
-	"github.com/sahilm/fuzzy"
 
 	"github.com/luispabon/steiner/internal/tui/theme"
 )
 
 type modelPickerOverlay struct {
 	OverlayShell
-	query        string
+	query        pickerQuery
 	allEntries   []ModelEntry
 	candidates   []ModelEntry
 	matchIndexes [][]int
@@ -33,7 +31,7 @@ const (
 )
 
 func newModelPickerOverlay(styles *theme.Styles) modelPickerOverlay {
-	return modelPickerOverlay{styles: styles}
+	return modelPickerOverlay{styles: styles, query: newPickerQuery()}
 }
 
 func (m modelPickerOverlay) Open(names []string, current string) modelPickerOverlay {
@@ -58,7 +56,7 @@ func (m modelPickerOverlay) OpenForWorkflowHandoff(title string, names []string,
 
 func (m modelPickerOverlay) open(entries []ModelEntry, current string, title string, mode modelPickerMode) modelPickerOverlay {
 	m.OverlayShell = m.openShell()
-	m.query = ""
+	m.query.Reset()
 	m.selection = 0
 	m.scrollOffset = 0
 	m.allEntries = cloneModelEntries(entries)
@@ -73,7 +71,7 @@ func (m modelPickerOverlay) open(entries []ModelEntry, current string, title str
 func (m modelPickerOverlay) ReplaceEntries(entries []ModelEntry) modelPickerOverlay {
 	selectedRef := m.SelectedRef()
 	m.allEntries = cloneModelEntries(entries)
-	m.candidates, m.matchIndexes = fuzzyMatchModelEntries(m.allEntries, m.query)
+	m.candidates, m.matchIndexes = fuzzyMatchModelEntries(m.allEntries, m.query.Value())
 	m.selection = 0
 	m.scrollOffset = 0
 	for i, entry := range m.candidates {
@@ -145,15 +143,11 @@ func (m modelPickerOverlay) render(innerW int) string {
 			Render(title))
 	}
 
-	queryDisplay := m.query
-	if queryDisplay == "" {
-		if name := m.SelectedName(); name != "" {
-			queryDisplay = m.styles.Accent.Render(name)
-		} else {
-			queryDisplay = lipgloss.NewStyle().Foreground(lipgloss.Color(theme.FgMute)).Render("search models…")
-		}
+	hint := lipgloss.NewStyle().Foreground(lipgloss.Color(theme.FgMute)).Render("search models…")
+	if name := m.SelectedName(); name != "" {
+		hint = m.styles.Accent.Render(name)
 	}
-	headerLine := lipgloss.NewStyle().Width(innerW).Render(m.headerPrefix() + " " + queryDisplay)
+	headerLine := lipgloss.NewStyle().Width(innerW).Render(m.query.View(innerW, m.headerPrefix(), hint))
 	divider := lipgloss.NewStyle().Foreground(lipgloss.Color(theme.BorderSoft)).Render(strings.Repeat("─", innerW))
 
 	lines = append(lines, headerLine, divider)
@@ -274,49 +268,18 @@ func (m modelPickerOverlay) headerPrefix() string {
 }
 
 func fuzzyMatchModelEntries(entries []ModelEntry, query string) ([]ModelEntry, [][]int) {
-	q := strings.TrimSpace(query)
-	if q == "" {
-		return cloneModelEntries(entries), make([][]int, len(entries))
-	}
-
-	type scoredMatch struct {
-		entry          ModelEntry
-		matchedIndexes []int
-		score          int
-	}
-
-	lowerQ := strings.ToLower(q)
-	scored := make([]scoredMatch, 0, len(entries))
-	for _, entry := range entries {
-		name := entry.Display
-		if name == "" {
-			name = entry.Ref
+	hits := fuzzyRank(entries, query, func(entry ModelEntry) []string {
+		if entry.Display != "" {
+			return []string{entry.Display}
 		}
-		if name == "" {
-			continue
-		}
+		return []string{entry.Ref}
+	}, false)
 
-		matches := fuzzy.Find(q, []string{name})
-		if len(matches) == 0 {
-			continue
-		}
-		match := matches[0]
-		scored = append(scored, scoredMatch{
-			entry:          entry,
-			matchedIndexes: append([]int(nil), match.MatchedIndexes...),
-			score:          scoreStringMatch(name, lowerQ, match.MatchedIndexes),
-		})
-	}
-
-	sort.SliceStable(scored, func(i, j int) bool {
-		return scored[i].score > scored[j].score
-	})
-
-	results := make([]ModelEntry, 0, len(scored))
-	indexes := make([][]int, 0, len(scored))
-	for _, match := range scored {
-		results = append(results, match.entry)
-		indexes = append(indexes, match.matchedIndexes)
+	results := make([]ModelEntry, 0, len(hits))
+	indexes := make([][]int, 0, len(hits))
+	for _, hit := range hits {
+		results = append(results, hit.entry)
+		indexes = append(indexes, hit.positions)
 	}
 	return results, indexes
 }

@@ -231,6 +231,10 @@ func (m *Model) removeVanishedMarkers(survivors []imageMarker) {
 	}
 }
 
+// restoreCursorFromRuneOffset replaces the composer value and puts the caret at
+// targetRuneOff. CursorDown moves by visual row, so stepping down once per
+// logical row stops short when a row above soft-wraps; walk down until the
+// textarea reports the target logical row instead.
 func (m *Model) restoreCursorFromRuneOffset(value string, targetRuneOff int) {
 	lines := strings.Split(value, "\n")
 	remaining := targetRuneOff
@@ -238,12 +242,16 @@ func (m *Model) restoreCursorFromRuneOffset(value string, targetRuneOff int) {
 		lineRunes := len([]rune(line))
 		if remaining <= lineRunes {
 			m.input.SetValue(value)
-			m.input.CursorStart()
 			for m.input.Line() > 0 {
 				m.input.CursorUp()
 			}
-			for i := 0; i < row; i++ {
+			for m.input.Line() < row {
+				lineBefore, offsetBefore := m.input.Line(), m.input.LineInfo().RowOffset
 				m.input.CursorDown()
+				// Stop if the caret cannot advance, so a short value cannot spin.
+				if m.input.Line() == lineBefore && m.input.LineInfo().RowOffset == offsetBefore {
+					break
+				}
 			}
 			m.input.SetCursorColumn(remaining)
 			return

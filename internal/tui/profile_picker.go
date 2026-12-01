@@ -1,12 +1,10 @@
 package tui
 
 import (
-	"sort"
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
-	"github.com/sahilm/fuzzy"
 
 	"github.com/luispabon/steiner/internal/tui/theme"
 )
@@ -15,7 +13,7 @@ import (
 // configured profile names with fuzzy filtering.
 type profilePickerOverlay struct {
 	OverlayShell
-	query          string
+	query          pickerQuery
 	allNames       []string
 	candidates     []string
 	matchIndexes   [][]int
@@ -27,14 +25,14 @@ type profilePickerOverlay struct {
 
 // newProfilePickerOverlay constructs an uninitialised profile picker.
 func newProfilePickerOverlay(styles *theme.Styles) profilePickerOverlay {
-	return profilePickerOverlay{styles: styles}
+	return profilePickerOverlay{styles: styles, query: newPickerQuery()}
 }
 
 // Open opens the picker, initialising entries from names and positioning the
 // selection on current if present.
 func (m profilePickerOverlay) Open(names []string, current string) profilePickerOverlay {
 	m.OverlayShell = m.openShell()
-	m.query = ""
+	m.query.Reset()
 	m.selection = 0
 	m.scrollOffset = 0
 	m.currentProfile = current
@@ -102,15 +100,11 @@ func (m profilePickerOverlay) render(innerW int) string {
 
 	lines := make([]string, 0, maxDisplay+5)
 
-	queryDisplay := m.query
-	if queryDisplay == "" {
-		if name, ok := m.SelectedName(); ok {
-			queryDisplay = m.styles.Accent.Render(name)
-		} else {
-			queryDisplay = lipgloss.NewStyle().Foreground(lipgloss.Color(theme.FgMute)).Render("search profiles…")
-		}
+	hint := lipgloss.NewStyle().Foreground(lipgloss.Color(theme.FgMute)).Render("search profiles…")
+	if name, ok := m.SelectedName(); ok {
+		hint = m.styles.Accent.Render(name)
 	}
-	headerLine := lipgloss.NewStyle().Width(innerW).Render(m.styles.Accent.Render("/profile") + " " + queryDisplay)
+	headerLine := lipgloss.NewStyle().Width(innerW).Render(m.query.View(innerW, m.styles.Accent.Render("/profile"), hint))
 	divider := lipgloss.NewStyle().Foreground(lipgloss.Color(theme.BorderSoft)).Render(strings.Repeat("─", innerW))
 	lines = append(lines, headerLine, divider)
 
@@ -165,45 +159,15 @@ func (m profilePickerOverlay) profilePickerInnerWidth() int {
 }
 
 func fuzzyMatchProfileNames(names []string, query string) ([]string, [][]int) {
-	q := strings.TrimSpace(query)
-	if q == "" {
-		return append([]string(nil), names...), make([][]int, len(names))
-	}
+	hits := fuzzyRank(names, query, func(name string) []string {
+		return []string{name}
+	}, false)
 
-	type scoredMatch struct {
-		name           string
-		matchedIndexes []int
-		score          int
-	}
-
-	lowerQ := strings.ToLower(q)
-	scored := make([]scoredMatch, 0, len(names))
-	for _, name := range names {
-		if name == "" {
-			continue
-		}
-
-		matches := fuzzy.Find(q, []string{name})
-		if len(matches) == 0 {
-			continue
-		}
-		match := matches[0]
-		scored = append(scored, scoredMatch{
-			name:           name,
-			matchedIndexes: append([]int(nil), match.MatchedIndexes...),
-			score:          scoreStringMatch(name, lowerQ, match.MatchedIndexes),
-		})
-	}
-
-	sort.SliceStable(scored, func(i, j int) bool {
-		return scored[i].score > scored[j].score
-	})
-
-	results := make([]string, 0, len(scored))
-	indexes := make([][]int, 0, len(scored))
-	for _, match := range scored {
-		results = append(results, match.name)
-		indexes = append(indexes, match.matchedIndexes)
+	results := make([]string, 0, len(hits))
+	indexes := make([][]int, 0, len(hits))
+	for _, hit := range hits {
+		results = append(results, hit.entry)
+		indexes = append(indexes, hit.positions)
 	}
 	return results, indexes
 }
