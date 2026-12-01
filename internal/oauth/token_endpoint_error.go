@@ -30,6 +30,16 @@ func redactTokenEndpointError(ctx context.Context, err error) error {
 	return redacted
 }
 
+// isTokenEndpointServerError reports whether err is a token endpoint answer with a
+// 5xx status, the only failure refreshToken retries. A 4xx answer, a transport
+// error without a status, and cancellation are not retried: with refresh-token
+// rotation a lost response may mean the server already consumed the old token.
+func isTokenEndpointServerError(err error) bool {
+	var retrieve *oauth2.RetrieveError
+	return errors.As(err, &retrieve) && retrieve.Response != nil &&
+		retrieve.Response.StatusCode >= 500 && retrieve.Response.StatusCode <= 599
+}
+
 // tokenEndpointError names a failed token request by category and, when known,
 // the HTTP status, which the endpoint does not control. It keeps no cause, so
 // no response body is reachable through errors.Is or errors.As either.
