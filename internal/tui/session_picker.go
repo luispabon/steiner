@@ -2,7 +2,6 @@ package tui
 
 import (
 	"fmt"
-	"strings"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
@@ -17,6 +16,7 @@ type sessionPickerOverlay struct {
 	query        pickerQuery
 	allEntries   []session.IndexEntry
 	candidates   []session.IndexEntry
+	matchIndexes [][]int
 	selection    int
 	scrollOffset int
 	styles       *theme.Styles
@@ -38,6 +38,7 @@ func (s sessionPickerOverlay) Open(entries []session.IndexEntry) sessionPickerOv
 	s.scrollOffset = 0
 	s.allEntries = append([]session.IndexEntry(nil), entries...)
 	s.candidates = append([]session.IndexEntry(nil), entries...)
+	s.matchIndexes = nil
 	return s
 }
 
@@ -51,9 +52,17 @@ func (s sessionPickerOverlay) Update(msg tea.Msg) (sessionPickerOverlay, tea.Cmd
 		return s, nil
 	}
 	switch updateSearchPicker(&s.query, &s.selection, &s.scrollOffset, &s.candidates, s.allEntries, msg, func(query string, entries []session.IndexEntry) []session.IndexEntry {
-		return filterSearchPickerEntries(entries, query, func(entry session.IndexEntry, loweredQuery string) bool {
-			return strings.Contains(strings.ToLower(entry.Title), loweredQuery)
-		})
+		hits := fuzzyRank(entries, query, func(entry session.IndexEntry) []string {
+			return []string{entry.Title}
+		}, false)
+		results := make([]session.IndexEntry, 0, len(hits))
+		indexes := make([][]int, 0, len(hits))
+		for _, hit := range hits {
+			results = append(results, hit.entry)
+			indexes = append(indexes, hit.positions)
+		}
+		s.matchIndexes = indexes
+		return results
 	}) {
 	case searchPickerClosed:
 		return s.Close(), nil
@@ -83,9 +92,14 @@ func (s sessionPickerOverlay) View() string {
 
 	for i := s.scrollOffset; i < min(s.scrollOffset+maxDisplay, len(s.candidates)); i++ {
 		entry := s.candidates[i]
-		row := s.formatSessionRow(entry, innerWidth)
+		var matched []int
+		if i < len(s.matchIndexes) {
+			matched = s.matchIndexes[i]
+		}
+		row := s.formatSessionRow(entry, matched, innerWidth)
 		if i == s.selection {
-			lines = append(lines, s.styles.AccentBg.MaxWidth(innerWidth).Render(row))
+			// PaletteItemActive, not AccentBg: the accent-coloured highlight would be invisible on the accent background.
+			lines = append(lines, s.styles.PaletteItemActive.MaxWidth(innerWidth).Render(row))
 		} else {
 			lines = append(lines, lipgloss.NewStyle().MaxWidth(innerWidth).Render(row))
 		}
@@ -103,7 +117,7 @@ func (s sessionPickerOverlay) View() string {
 }
 
 //nolint:dupl // same row-layout algorithm as oneshotResumePickerOverlay.formatRunRow; types differ
-func (s sessionPickerOverlay) formatSessionRow(entry session.IndexEntry, maxWidth int) string {
+func (s sessionPickerOverlay) formatSessionRow(entry session.IndexEntry, matched []int, maxWidth int) string {
 	datetime := fmt.Sprintf("[ %s ] ", entry.UpdatedAt.Local().Format("2006-01-02 15:04:05"))
 	modelStr := fmt.Sprintf(" (%s)", entry.Model)
 	idSuffix := fmt.Sprintf(" [%s]", safeSuffix(entry.ID, 8))
@@ -119,9 +133,10 @@ func (s sessionPickerOverlay) formatSessionRow(entry session.IndexEntry, maxWidt
 	title := entry.Title
 	if len(title) > titleMaxWidth {
 		title = title[:titleMaxWidth-1] + "…"
+		matched = clipMatchIndexes(matched, titleMaxWidth-1)
 	}
 
-	return datetime + title + modelStr + spacer + idSuffix
+	return datetime + renderMatchedText(title, matched, lipgloss.NewStyle(), s.styles.AccentColor) + modelStr + spacer + idSuffix
 }
 
 func relativeTime(t time.Time) string {

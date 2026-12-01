@@ -2,6 +2,8 @@ package tui
 
 import (
 	"strings"
+
+	"github.com/luispabon/steiner/internal/fuzzymatch"
 )
 
 // subAgentPickerRow is one display line of the sub-agent picker. Only card rows
@@ -39,15 +41,15 @@ func (u pickerUnit) searchText(dd *delegationDisplayState) string {
 // subAgentPickerRows builds layout-A rows from the conversation's occurrence index (D7).
 func (b *contentBuffer) subAgentPickerRows(query string) []subAgentPickerRow {
 	units := b.subAgentPickerUnits()
-	q := strings.ToLower(strings.TrimSpace(query))
+	pattern := fuzzymatch.NewPattern(query)
 
 	var running, done []pickerUnit
 	for _, u := range units {
 		matched := u.members
-		if q != "" {
+		if !pattern.Empty() {
 			matched = nil
 			for _, mem := range u.members {
-				if strings.Contains(u.searchText(mem.dd), q) {
+				if _, _, ok := pattern.Match(u.searchText(mem.dd)); ok {
 					matched = append(matched, mem)
 				}
 			}

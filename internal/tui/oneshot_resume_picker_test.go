@@ -191,6 +191,51 @@ func TestOneshotResumePickerOverlaySelectedRunID(t *testing.T) {
 	}
 }
 
+func TestOneshotResumePickerOverlayFuzzyHighlightsTask(t *testing.T) {
+	t.Parallel()
+	styles := testStyles(theme.AccentPresets["amber"])
+	runs := []oneshot.ResumableRun{
+		{RunID: "run-abc123", Slug: "fix-issue", Task: "Fix issue #123", ResumePhase: "review", CreatedAt: time.Now(), UpdatedAt: time.Now()},
+		{RunID: "run-xyz789", Slug: "feat-dashboard", Task: "Implement dashboard", ResumePhase: "implement", CreatedAt: time.Now(), UpdatedAt: time.Now()},
+	}
+
+	filtered, _ := newOneshotResumePickerOverlay(styles).Open(runs).Update(tea.KeyPressMsg{Text: "fix"})
+	if len(filtered.candidates) != 1 || filtered.candidates[0].RunID != "run-abc123" {
+		t.Fatalf("candidates = %+v, want only run-abc123", filtered.candidates)
+	}
+	highlight := theme.HighlightStyle(theme.ColorHex(styles.AccentColor))
+	// The view re-encodes styled runs per cell, so each matched rune is checked alone.
+	view := filtered.View()
+	for _, want := range []string{"F", "i", "x"} {
+		if !strings.Contains(view, highlight.Render(want)) {
+			t.Fatalf("view has no highlighted %q for query fix", want)
+		}
+	}
+}
+
+func TestOneshotResumePickerOverlayRunIDAndSlugHitsStayPlain(t *testing.T) {
+	t.Parallel()
+	styles := testStyles(theme.AccentPresets["amber"])
+	runs := []oneshot.ResumableRun{
+		{RunID: "run-abc123", Slug: "fix-issue", Task: "Fix issue #123", ResumePhase: "review", CreatedAt: time.Now(), UpdatedAt: time.Now()},
+		{RunID: "run-xyz789", Slug: "feat-dashboard", Task: "Implement dashboard", ResumePhase: "implement", CreatedAt: time.Now(), UpdatedAt: time.Now()},
+	}
+
+	// Neither query matches the task, so the hit comes from the run ID or the slug.
+	for _, query := range []string{"xyz", "feat"} {
+		t.Run(query, func(t *testing.T) {
+			t.Parallel()
+			filtered, _ := newOneshotResumePickerOverlay(styles).Open(runs).Update(tea.KeyPressMsg{Text: query})
+			if len(filtered.candidates) != 1 || filtered.candidates[0].RunID != "run-xyz789" {
+				t.Fatalf("candidates = %+v, want only run-xyz789", filtered.candidates)
+			}
+			if len(filtered.matchIndexes[0]) != 0 {
+				t.Fatalf("matchIndexes = %v, want none for a run ID or slug hit", filtered.matchIndexes[0])
+			}
+		})
+	}
+}
+
 func TestFormatRunRowShortID(t *testing.T) {
 	t.Parallel()
 	styles := testStyles(theme.AccentPresets["amber"])
@@ -206,7 +251,7 @@ func TestFormatRunRowShortID(t *testing.T) {
 		UpdatedAt:   time.Now(),
 	}
 
-	row := overlay.formatRunRow(run, 80)
+	row := overlay.formatRunRow(run, nil, 80)
 	if row == "" {
 		t.Fatal("formatRunRow returned empty string")
 	}
@@ -236,7 +281,7 @@ func TestFormatRunRowCJKTruncation(t *testing.T) {
 	// The task "a界b界c界d界e界f界" is 16 cells wide (8 runes × 2 cells each)
 	// + datetime ~21, + phaseStr 7, + spacer 1, + idSuffix 8 = ~37 required
 	// So maxWidth of 50 leaves 13 cells for task, which should truncate
-	row := overlay.formatRunRow(run, 50)
+	row := overlay.formatRunRow(run, nil, 50)
 	if row == "" {
 		t.Fatal("formatRunRow returned empty string")
 	}

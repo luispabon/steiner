@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"strings"
 	"testing"
 
 	tea "charm.land/bubbletea/v2"
@@ -152,6 +153,41 @@ func TestReasoningPickerFilter(t *testing.T) {
 	}
 	if p.candidates[0].Value != "high" {
 		t.Fatalf("expected candidate 'high', got %+v", p.candidates[0])
+	}
+}
+
+func TestReasoningPickerWhitespaceQueryReturnsAll(t *testing.T) {
+	t.Parallel()
+	styles := testStyles(theme.AccentPresets["amber"])
+	caps := provider.ReasoningCapabilities{SupportedEfforts: []string{"low", "medium", "high"}}
+
+	p := newReasoningPickerOverlay(styles).Open("gpt-5", caps, provider.ReasoningOverride{}, "")
+	p, _ = p.Update(tea.PasteMsg{Content: " "})
+	if p.query.Value() != " " {
+		t.Fatalf("query = %q, want a single space", p.query.Value())
+	}
+	if len(p.candidates) != 4 {
+		t.Fatalf("candidates = %d, want all 4 options for a blank query", len(p.candidates))
+	}
+}
+
+func TestReasoningPickerHighlightsMatchedLabel(t *testing.T) {
+	t.Parallel()
+	styles := testStyles(theme.AccentPresets["amber"])
+	caps := provider.ReasoningCapabilities{SupportedEfforts: []string{"low", "medium", "high"}}
+
+	p := newReasoningPickerOverlay(styles).Open("gpt-5", caps, provider.ReasoningOverride{}, "")
+	p, _ = p.Update(tea.PasteMsg{Content: "hi"})
+	if len(p.candidates) != 1 || p.candidates[0].Value != "high" {
+		t.Fatalf("candidates = %+v, want only high", p.candidates)
+	}
+	highlight := theme.HighlightStyle(theme.ColorHex(styles.AccentColor))
+	// The view re-encodes styled runs per cell, so each matched rune is checked alone.
+	view := p.View()
+	for _, want := range []string{"h", "i"} {
+		if !strings.Contains(view, highlight.Render(want)) {
+			t.Fatalf("view has no highlighted %q for query hi", want)
+		}
 	}
 }
 

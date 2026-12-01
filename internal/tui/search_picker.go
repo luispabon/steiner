@@ -1,8 +1,6 @@
 package tui
 
 import (
-	"strings"
-
 	"charm.land/bubbles/v2/key"
 	tea "charm.land/bubbletea/v2"
 )
@@ -88,16 +86,13 @@ func scrollSearchPickerIntoView(selection *int, scrollOffset *int) {
 	}
 }
 
-func filterSearchPickerEntries[T any](allEntries []T, query string, matches func(T, string) bool) []T {
-	q := strings.ToLower(strings.TrimSpace(query))
-	if q == "" {
-		return append([]T(nil), allEntries...)
+// clipMatchIndexes keeps the ascending byte offsets below length. A truncated
+// row passes the length of its kept text, so offsets that now point at the
+// ellipsis are not highlighted.
+func clipMatchIndexes(indexes []int, length int) []int {
+	n := 0
+	for n < len(indexes) && indexes[n] < length {
+		n++
 	}
-	result := make([]T, 0, len(allEntries))
-	for _, entry := range allEntries {
-		if matches(entry, q) {
-			result = append(result, entry)
-		}
-	}
-	return result
+	return indexes[:n]
 }

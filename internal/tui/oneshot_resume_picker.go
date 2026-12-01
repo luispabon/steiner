@@ -2,7 +2,6 @@ package tui
 
 import (
 	"fmt"
-	"strings"
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
@@ -16,6 +15,7 @@ type oneshotResumePickerOverlay struct {
 	query        pickerQuery
 	allRuns      []oneshot.ResumableRun
 	candidates   []oneshot.ResumableRun
+	matchIndexes [][]int
 	selection    int
 	scrollOffset int
 	styles       *theme.Styles
@@ -37,6 +37,7 @@ func (o oneshotResumePickerOverlay) Open(runs []oneshot.ResumableRun) oneshotRes
 	o.scrollOffset = 0
 	o.allRuns = append([]oneshot.ResumableRun(nil), runs...)
 	o.candidates = append([]oneshot.ResumableRun(nil), runs...)
+	o.matchIndexes = nil
 	return o
 }
 
@@ -50,11 +51,22 @@ func (o oneshotResumePickerOverlay) Update(msg tea.Msg) (oneshotResumePickerOver
 		return o, nil
 	}
 	switch updateSearchPicker(&o.query, &o.selection, &o.scrollOffset, &o.candidates, o.allRuns, msg, func(query string, runs []oneshot.ResumableRun) []oneshot.ResumableRun {
-		return filterSearchPickerEntries(runs, query, func(run oneshot.ResumableRun, loweredQuery string) bool {
-			return strings.Contains(strings.ToLower(run.Task), loweredQuery) ||
-				strings.Contains(strings.ToLower(run.RunID), loweredQuery) ||
-				strings.Contains(strings.ToLower(run.Slug), loweredQuery)
-		})
+		hits := fuzzyRank(runs, query, func(run oneshot.ResumableRun) []string {
+			return []string{run.Task, run.RunID, run.Slug}
+		}, false)
+		results := make([]oneshot.ResumableRun, 0, len(hits))
+		indexes := make([][]int, 0, len(hits))
+		for _, hit := range hits {
+			results = append(results, hit.entry)
+			// Only a task hit is highlighted; a run ID or slug hit leaves the task plain.
+			var positions []int
+			if hit.field == 0 {
+				positions = hit.positions
+			}
+			indexes = append(indexes, positions)
+		}
+		o.matchIndexes = indexes
+		return results
 	}) {
 	case searchPickerClosed:
 		return o.Close(), nil
@@ -84,9 +96,14 @@ func (o oneshotResumePickerOverlay) View() string {
 
 	for i := o.scrollOffset; i < min(o.scrollOffset+maxDisplay, len(o.candidates)); i++ {
 		run := o.candidates[i]
-		row := o.formatRunRow(run, innerWidth)
+		var matched []int
+		if i < len(o.matchIndexes) {
+			matched = o.matchIndexes[i]
+		}
+		row := o.formatRunRow(run, matched, innerWidth)
 		if i == o.selection {
-			lines = append(lines, o.styles.AccentBg.MaxWidth(innerWidth).Render(row))
+			// PaletteItemActive, not AccentBg: the accent-coloured highlight would be invisible on the accent background.
+			lines = append(lines, o.styles.PaletteItemActive.MaxWidth(innerWidth).Render(row))
 		} else {
 			lines = append(lines, lipgloss.NewStyle().MaxWidth(innerWidth).Render(row))
 		}
@@ -104,7 +121,7 @@ func (o oneshotResumePickerOverlay) View() string {
 }
 
 //nolint:dupl // same row-layout algorithm as sessionPickerOverlay.formatSessionRow; types differ
-func (o oneshotResumePickerOverlay) formatRunRow(run oneshot.ResumableRun, maxWidth int) string {
+func (o oneshotResumePickerOverlay) formatRunRow(run oneshot.ResumableRun, matched []int, maxWidth int) string {
 	datetime := fmt.Sprintf("[ %s ] ", run.UpdatedAt.Local().Format("2006-01-02 15:04:05"))
 	phaseStr := fmt.Sprintf(" (%s)", run.ResumePhase)
 	idSuffix := fmt.Sprintf(" [%s]", safeSuffix(run.RunID, 8))
@@ -123,10 +140,12 @@ func (o oneshotResumePickerOverlay) formatRunRow(run oneshot.ResumableRun, maxWi
 		for len(runes) > 0 && lipgloss.Width(string(runes))+lipgloss.Width("…") > titleMaxWidth {
 			runes = runes[:len(runes)-1]
 		}
-		task = string(runes) + "…"
+		kept := string(runes)
+		task = kept + "…"
+		matched = clipMatchIndexes(matched, len(kept))
 	}
 
-	return datetime + task + phaseStr + spacer + idSuffix
+	return datetime + renderMatchedText(task, matched, lipgloss.NewStyle(), o.styles.AccentColor) + phaseStr + spacer + idSuffix
 }
 
 func (o oneshotResumePickerOverlay) SelectedRunID() string {

@@ -256,7 +256,7 @@ func TestFormatSessionRowShortID(t *testing.T) {
 		UpdatedAt: time.Now(),
 	}
 
-	row := overlay.formatSessionRow(entry, 80)
+	row := overlay.formatSessionRow(entry, nil, 80)
 	if row == "" {
 		t.Fatal("formatSessionRow returned empty string")
 	}
@@ -281,7 +281,7 @@ func TestFormatSessionRowWithVeryShortID(t *testing.T) {
 				CreatedAt: time.Now(),
 				UpdatedAt: time.Now(),
 			}
-			row := overlay.formatSessionRow(entry, 80)
+			row := overlay.formatSessionRow(entry, nil, 80)
 			if row == "" {
 				t.Fatalf("formatSessionRow returned empty string for short ID %q", id)
 			}
@@ -290,6 +290,67 @@ func TestFormatSessionRowWithVeryShortID(t *testing.T) {
 				t.Errorf("formatSessionRow output %q does not contain [%s]", row, id)
 			}
 		})
+	}
+}
+
+func TestSessionPickerOverlayFuzzyAbbreviation(t *testing.T) {
+	t.Parallel()
+	styles := testStyles(theme.AccentPresets["amber"])
+	entries := []session.IndexEntry{
+		{ID: "id1", Title: "Resume flow", Model: "m1", CreatedAt: time.Now(), UpdatedAt: time.Now()},
+		{ID: "id2", Title: "Project planning", Model: "m2", CreatedAt: time.Now(), UpdatedAt: time.Now()},
+	}
+
+	filtered, _ := newSessionPickerOverlay(styles).Open(entries).Update(tea.KeyPressMsg{Text: "rsm"})
+	if len(filtered.candidates) != 1 || filtered.candidates[0].Title != "Resume flow" {
+		t.Fatalf("candidates = %+v, want only Resume flow", filtered.candidates)
+	}
+}
+
+func TestSessionPickerOverlayRanksByScore(t *testing.T) {
+	t.Parallel()
+	styles := testStyles(theme.AccentPresets["amber"])
+	// The title that starts with the query scores higher, so it ranks first although it is listed second.
+	entries := []session.IndexEntry{
+		{ID: "id1", Title: "Long notes about the resume flow", Model: "m1", CreatedAt: time.Now(), UpdatedAt: time.Now()},
+		{ID: "id2", Title: "Resume flow", Model: "m2", CreatedAt: time.Now(), UpdatedAt: time.Now()},
+	}
+
+	filtered, _ := newSessionPickerOverlay(styles).Open(entries).Update(tea.KeyPressMsg{Text: "resume"})
+	if len(filtered.candidates) != 2 || filtered.candidates[0].ID != "id2" {
+		t.Fatalf("candidates = %+v, want Resume flow first", filtered.candidates)
+	}
+}
+
+func TestSessionPickerOverlayHighlightsMatchedTitle(t *testing.T) {
+	t.Parallel()
+	styles := testStyles(theme.AccentPresets["amber"])
+	entries := []session.IndexEntry{{ID: "id1", Title: "Resume flow", Model: "m1", CreatedAt: time.Now(), UpdatedAt: time.Now()}}
+
+	filtered, _ := newSessionPickerOverlay(styles).Open(entries).Update(tea.KeyPressMsg{Text: "rsm"})
+	view := filtered.View()
+	highlight := theme.HighlightStyle(theme.ColorHex(styles.AccentColor))
+	for _, want := range []string{"R", "s", "m"} {
+		if !strings.Contains(view, highlight.Render(want)) {
+			t.Fatalf("view has no highlighted %q for query rsm", want)
+		}
+	}
+}
+
+func TestFormatSessionRowDoesNotHighlightEllipsis(t *testing.T) {
+	t.Parallel()
+	styles := testStyles(theme.AccentPresets["amber"])
+	overlay := newSessionPickerOverlay(styles)
+	entry := session.IndexEntry{ID: "id1", Title: strings.Repeat("a", 31), Model: "m1", CreatedAt: time.Now(), UpdatedAt: time.Now()}
+
+	// At width 60 the title keeps 23 bytes, so byte 23 is where the ellipsis starts.
+	row := overlay.formatSessionRow(entry, []int{23}, 60)
+	if !strings.Contains(stripANSI(row), "…") {
+		t.Fatalf("row %q is not truncated, want an ellipsis", stripANSI(row))
+	}
+	ellipsis := theme.HighlightStyle(theme.ColorHex(styles.AccentColor)).Render("…")
+	if strings.Contains(row, ellipsis) {
+		t.Fatalf("row highlights the ellipsis: %q", row)
 	}
 }
 

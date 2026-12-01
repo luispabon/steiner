@@ -15,6 +15,7 @@ type accentPickerOverlay struct {
 	query        pickerQuery
 	allNames     []string
 	candidates   []string
+	matchIndexes [][]int
 	selection    int
 	scrollOffset int
 	current      string
@@ -39,6 +40,7 @@ func (m accentPickerOverlay) Open(current string) accentPickerOverlay {
 
 	m.allNames = names
 	m.candidates = append([]string(nil), names...)
+	m.matchIndexes = nil
 
 	// Position selection on the current preset.
 	for i, name := range m.candidates {
@@ -66,9 +68,17 @@ func (m accentPickerOverlay) Update(msg tea.Msg) (accentPickerOverlay, tea.Cmd) 
 		return m, nil
 	}
 	switch updateSearchPicker(&m.query, &m.selection, &m.scrollOffset, &m.candidates, m.allNames, msg, func(query string, entries []string) []string {
-		return filterSearchPickerEntries(entries, query, func(entry string, loweredQuery string) bool {
-			return strings.Contains(strings.ToLower(entry), loweredQuery)
-		})
+		hits := fuzzyRank(entries, query, func(name string) []string {
+			return []string{name}
+		}, false)
+		results := make([]string, 0, len(hits))
+		indexes := make([][]int, 0, len(hits))
+		for _, hit := range hits {
+			results = append(results, hit.entry)
+			indexes = append(indexes, hit.positions)
+		}
+		m.matchIndexes = indexes
+		return results
 	}) {
 	case searchPickerClosed:
 		return m.Close(), nil
@@ -114,17 +124,19 @@ func (m accentPickerOverlay) render(innerW int) string {
 
 	for i := m.scrollOffset; i < min(m.scrollOffset+maxDisplay, len(m.candidates)); i++ {
 		name := m.candidates[i]
+		var matched []int
+		if i < len(m.matchIndexes) {
+			matched = m.matchIndexes[i]
+		}
 
 		swatch := m.renderSwatch(name)
 
-		var label string
+		baseStyle := nameStyle
 		if name == m.current {
-			label = currentStyle.Render(name)
-		} else {
-			label = nameStyle.Render(name)
+			baseStyle = currentStyle
 		}
 
-		row := swatch + " " + label
+		row := swatch + " " + renderMatchedText(name, matched, baseStyle, m.styles.AccentColor)
 		if i == m.selection {
 			lines = append(lines, m.styles.PaletteItemActive.
 				Width(innerW).

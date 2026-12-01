@@ -31,6 +31,7 @@ type reasoningPickerOverlay struct {
 	query        pickerQuery
 	allOptions   []reasoningEffortOption
 	candidates   []reasoningEffortOption
+	matchIndexes [][]int
 	selection    int
 	scrollOffset int
 	modelName    string
@@ -84,6 +85,7 @@ func (m reasoningPickerOverlay) Open(modelName string, caps provider.ReasoningCa
 
 	m.allOptions = options
 	m.candidates = append([]reasoningEffortOption(nil), options...)
+	m.matchIndexes = nil
 	m.selection = 0
 	m.scrollOffset = 0
 	for i, opt := range m.candidates {
@@ -111,14 +113,17 @@ func (m reasoningPickerOverlay) Update(msg tea.Msg) (reasoningPickerOverlay, tea
 		return m, nil
 	}
 	switch updateSearchPicker(&m.query, &m.selection, &m.scrollOffset, &m.candidates, m.allOptions, msg, func(query string, entries []reasoningEffortOption) []reasoningEffortOption {
-		loweredQuery := strings.ToLower(query)
-		filtered := make([]reasoningEffortOption, 0, len(entries))
-		for _, entry := range entries {
-			if strings.Contains(strings.ToLower(entry.Label), loweredQuery) {
-				filtered = append(filtered, entry)
-			}
+		hits := fuzzyRank(entries, query, func(opt reasoningEffortOption) []string {
+			return []string{opt.Label}
+		}, false)
+		results := make([]reasoningEffortOption, 0, len(hits))
+		indexes := make([][]int, 0, len(hits))
+		for _, hit := range hits {
+			results = append(results, hit.entry)
+			indexes = append(indexes, hit.positions)
 		}
-		return filtered
+		m.matchIndexes = indexes
+		return results
 	}) {
 	case searchPickerClosed:
 		return m.Close(), nil
@@ -169,12 +174,15 @@ func (m reasoningPickerOverlay) render(innerW int) string {
 
 	for i := m.scrollOffset; i < min(m.scrollOffset+maxDisplay, len(m.candidates)); i++ {
 		opt := m.candidates[i]
-		var row string
-		if opt.IsCurrent {
-			row = currentStyle.Render(opt.Label)
-		} else {
-			row = nameStyle.Render(opt.Label)
+		var matched []int
+		if i < len(m.matchIndexes) {
+			matched = m.matchIndexes[i]
 		}
+		baseStyle := nameStyle
+		if opt.IsCurrent {
+			baseStyle = currentStyle
+		}
+		row := renderMatchedText(opt.Label, matched, baseStyle, m.styles.AccentColor)
 		if desc := strings.TrimSpace(opt.Description); desc != "" {
 			row += " " + descStyle.Render(desc)
 		}

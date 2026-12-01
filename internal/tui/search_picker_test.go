@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -129,6 +130,29 @@ func TestUpdateSearchPickerEscAndEnter(t *testing.T) {
 	}
 	if got := updateSearchPicker(&query, &selection, &scrollOffset, &candidates, allEntries, tea.KeyPressMsg{Code: tea.KeyEnter}, filter); got != searchPickerHandled {
 		t.Fatalf("enter result = %v, want searchPickerHandled", got)
+	}
+}
+
+func TestClipMatchIndexes(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name    string
+		indexes []int
+		length  int
+		want    []int
+	}{
+		{"keeps offsets below length", []int{0, 2, 4}, 3, []int{0, 2}},
+		{"drops offsets at or past length", []int{1, 3}, 3, []int{1}},
+		{"all dropped", []int{7}, 3, nil},
+		{"nil stays empty", nil, 5, nil},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			if got := clipMatchIndexes(tt.indexes, tt.length); !slices.Equal(got, tt.want) {
+				t.Fatalf("clipMatchIndexes(%v, %d) = %v, want %v", tt.indexes, tt.length, got, tt.want)
+			}
+		})
 	}
 }
 
