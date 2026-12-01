@@ -15,7 +15,20 @@ func TestScopedStateMountsValidateSourcesAndDestinations(t *testing.T) {
 	if err := EnsureDirectoryPath(root, filepath.Join(home, "cache")); err != nil {
 		t.Fatal(err)
 	}
-	userHome := t.TempDir()
+	cacheBase, err := filepath.Abs(".")
+	if err != nil {
+		t.Fatal(err)
+	}
+	userHome, err := os.MkdirTemp(cacheBase, ".sandbox-cache-test-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(userHome) })
+	userHome, err = filepath.Abs(userHome)
+	if err != nil {
+		t.Fatal(err)
+	}
+	userHome = filepath.Join(userHome, "..", filepath.Base(userHome))
 	cache := filepath.Join(userHome, ".cache")
 	if err := os.Mkdir(cache, 0o755); err != nil {
 		t.Fatal(err)
@@ -40,6 +53,15 @@ func TestScopedStateMountsValidateSourcesAndDestinations(t *testing.T) {
 	}
 	if _, err := scopedStateMounts(root, aliasHome, "", "", false, false, scope); err == nil {
 		t.Fatal("accepted symlinked private home source")
+	}
+	if _, err := scopedStateMounts(root, home, "", filepath.Join(root, ".steiner", "tmp", "..", "tmp", "session"), false, false, scope); err == nil {
+		t.Fatal("accepted tmp path with parent traversal")
+	}
+	if err := os.Mkdir(filepath.Join(root, ".cache"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := scopedStateMounts(root, home, root, "", false, true, scope); err == nil {
+		t.Fatal("accepted cache destination overlapping the root when host cache enabled")
 	}
 
 	if _, err := scopedStateMounts(root, home, "", "", false, false, scope); err != nil {

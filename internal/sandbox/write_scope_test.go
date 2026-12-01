@@ -73,9 +73,14 @@ func TestScopeWritesTo_RejectsTamperedIdentity(t *testing.T) {
 				}
 				scope.WorkTree = path
 			}
-			s := New(config.SandboxConfig{}, config.PermissionsConfig{}, root, root, "", "")
-			if err := s.ScopeWritesTo(scope); err == nil {
+			s := New(config.SandboxConfig{Enabled: true}, config.PermissionsConfig{}, root, root, "", "")
+			err := s.ScopeWritesTo(scope)
+			if err == nil {
 				t.Fatal("accepted invalid scope")
+			}
+			want := map[string]string{"pointer": "pointer does not match", "commondir": "commondir does not match", "symlink": "symlink"}[change]
+			if !strings.Contains(strings.ToLower(err.Error()), want) {
+				t.Fatalf("error %q does not identify %s mismatch", err, change)
 			}
 		})
 	}
@@ -105,6 +110,8 @@ func TestWrapCommand_ScopedOneshotWorktree(t *testing.T) {
 		t.Fatal(err)
 	}
 	runGitTest(t, root, "init", "-b", "main")
+	runGitTest(t, root, "config", "user.name", "Sandbox Test")
+	runGitTest(t, root, "config", "user.email", "sandbox@example.invalid")
 	if err := os.WriteFile(filepath.Join(root, "base"), []byte("base\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -134,7 +141,7 @@ func TestWrapCommand_ScopedOneshotWorktree(t *testing.T) {
 		t.Fatalf("scoped commit: %v: %s", err, out)
 	}
 	denied := filepath.Join(root, "denied")
-	if out, err := inside(wt, "test -r "+filepath.Join(root, "base")+" && echo denied > "+denied); err == nil || !strings.Contains(strings.ToLower(string(out)), "permission denied") {
+	if out, err := inside(wt, "test -r "+filepath.Join(root, "base")+" && echo denied > "+denied); err == nil || (!strings.Contains(strings.ToLower(string(out)), "permission denied") && !strings.Contains(strings.ToLower(string(out)), "read-only file system")) {
 		t.Fatalf("main checkout write did not fail for permission denial: %v: %s", err, out)
 	}
 	if _, err := os.Stat(filepath.Join(root, "denied")); !os.IsNotExist(err) {

@@ -13,7 +13,14 @@ func buildScopedArgs(root, writeRoot, workDir, sandboxHome, userHome string, hos
 	if err != nil {
 		return nil, err
 	}
-	args := buildSystemArgs(root, tmpDir, readOnlyProject)
+	validatedTmp := ""
+	for _, mount := range stateMounts {
+		if mount.destination == "/tmp" {
+			validatedTmp = mount.source
+			break
+		}
+	}
+	args := buildSystemArgs(root, validatedTmp, readOnlyProject)
 	if readOnlyProject {
 		args = append(args, "--ro-bind", writeRoot, writeRoot)
 		for _, path := range planModeWritableBinds(writeRoot) {
@@ -37,7 +44,12 @@ func buildScopedArgs(root, writeRoot, workDir, sandboxHome, userHome string, hos
 		}
 		args = append(args, "--bind", path, path)
 	}
+	commondirControl := filepath.Join(scope.GitDir, "commondir")
+	args = append(args, "--ro-bind", commondirControl, commondirControl)
 	for _, mount := range stateMounts {
+		if mount.destination == "/tmp" {
+			continue
+		}
 		args = append(args, "--bind", mount.source, mount.destination)
 	}
 	args = appendHostMountArgs(args, hostMounts)
