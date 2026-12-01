@@ -43,5 +43,6 @@
 
 - [Internals](internals/index.md)
 - [File search internals](internals/file-search.md)
+- [Fuzzy matching internals](internals/fuzzy-matching.md)
 - [Canon drift checks](maintenance/canon-drift-checks.md)
 - [Third-party license notices](maintenance/third-party-notices.md)
