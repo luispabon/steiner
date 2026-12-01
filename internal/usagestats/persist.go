@@ -2,10 +2,15 @@ package usagestats
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"sync"
 )
+
+// errRetryDropped marks a batch dropped after its one retry failed. Drain
+// reports it so shutdown can warn about the lost usage.
+var errRetryDropped = errors.New("usage stats batch dropped after a failed retry")
 
 // persistWriter coalesces usage deltas and writes them to the store on its own
 // goroutine, so Recorder.Record never waits on the cross-process store lock.
@@ -14,27 +19,35 @@ import (
 // fresh one and persists it with a single locked read, merge and atomic write.
 // Under load that batches without a timer.
 //
+// A batch whose write fails moves to the retry slot, which is kept apart from
+// pending. The next wake writes the retry batch alone before the pending
+// batches, and a retry that fails again is dropped and logged. A failure does
+// not signal wake, so a persistently failing store cannot spin the writer.
+//
 // The writer cannot cancel a store write blocked on the file lock: it stays
 // blocked until the lock is released or the process exits. A drain that expires
 // therefore abandons the wait while the writer may stay blocked, and the deltas
 // still pending are lost, which the drain caller reports as a warning. Deltas
 // keep being accepted while a drain runs: each one is queued normally, and only
 // an expired deadline stops the wait. Close stops the writer; callers are
-// expected to Drain first. Everything pending at that moment is dropped.
+// expected to Drain first. Everything pending or awaiting retry at that moment
+// is dropped.
 type persistWriter struct {
 	store *store
 	logf  func(string, ...any)
 
 	stop      chan struct{}
 	done      chan struct{} // closed when run returns
-	wake      chan struct{} // capacity one: pending deltas wait to be written
+	wake      chan struct{} // capacity one: work waits for the writer
 	closeOnce sync.Once
 
-	mu      sync.Mutex
-	pending map[bucketKey]*bucket
-	writing bool          // a swapped batch is being written
-	stopped bool          // Close ran; new deltas are dropped
-	idle    chan struct{} // closed when pending is empty and writing is false
+	mu       sync.Mutex
+	pending  map[bucketKey]*bucket
+	retry    map[bucketKey]*bucket // failed batch awaiting its one retry; nil when none
+	writing  bool                  // a claimed batch is being written
+	stopped  bool                  // Close ran; new deltas are dropped
+	dropped  int                   // buckets dropped after a failed retry
+	progress chan struct{}         // closed and replaced when a claimed write finishes
 }
 
 // newPersistWriter starts the writer goroutine for store. A nil logf uses
@@ -44,15 +57,14 @@ func newPersistWriter(store *store, logf func(string, ...any)) *persistWriter {
 		logf = logPersist
 	}
 	w := &persistWriter{
-		store:   store,
-		logf:    logf,
-		stop:    make(chan struct{}),
-		done:    make(chan struct{}),
-		wake:    make(chan struct{}, 1),
-		pending: make(map[bucketKey]*bucket),
-		idle:    make(chan struct{}),
+		store:    store,
+		logf:     logf,
+		stop:     make(chan struct{}),
+		done:     make(chan struct{}),
+		wake:     make(chan struct{}, 1),
+		pending:  make(map[bucketKey]*bucket),
+		progress: make(chan struct{}),
 	}
-	close(w.idle)
 	go w.run()
 	return w
 }
@@ -73,13 +85,21 @@ func (w *persistWriter) add(key bucketKey, delta bucket) {
 			key.providerAlias, key.providerType, key.backendModelID, key.hourUnix)
 		return
 	}
-	if len(w.pending) == 0 && !w.writing {
-		w.idle = make(chan struct{})
+	addDelta(w.pending, key, &delta)
+	w.mu.Unlock()
+
+	select {
+	case w.wake <- struct{}{}:
+	default:
 	}
-	b, ok := w.pending[key]
+}
+
+// addDelta sums delta into the entry for key in m, creating the entry if needed.
+func addDelta(m map[bucketKey]*bucket, key bucketKey, delta *bucket) {
+	b, ok := m[key]
 	if !ok {
 		b = &bucket{}
-		w.pending[key] = b
+		m[key] = b
 	}
 	b.Requests += delta.Requests
 	b.InputTokens += delta.InputTokens
@@ -92,29 +112,48 @@ func (w *persistWriter) add(key bucketKey, delta bucket) {
 	b.CostMicroUSD += delta.CostMicroUSD
 	b.ReportedCostRequests += delta.ReportedCostRequests
 	b.UnpricedRequests += delta.UnpricedRequests
-	w.mu.Unlock()
+}
 
-	select {
-	case w.wake <- struct{}{}:
-	default:
+// mergeBatch sums every entry of src into dst.
+func mergeBatch(dst, src map[bucketKey]*bucket) {
+	for key, delta := range src {
+		addDelta(dst, key, delta)
 	}
 }
 
-// drain waits until every pending and in-flight write has finished, until ctx
-// ends, or until Close runs. A write cannot be cancelled, so an expired ctx
-// abandons the wait while the writer may stay blocked on the store lock; the
-// deltas still pending are then lost. Safe for concurrent and repeated use.
+// drain waits until every pending, retry and in-flight write has finished, until
+// ctx ends, or until Close runs. A parked retry batch gets its final attempt from
+// the writer, kicked here. Once idle, drain returns errRetryDropped wrapped with
+// the bucket count if any batch was dropped since the writer started. A write
+// cannot be cancelled, so an expired ctx abandons the wait while the writer may
+// stay blocked on the store lock; the deltas still pending are then lost. Safe
+// for concurrent and repeated use.
 func (w *persistWriter) drain(ctx context.Context) error {
 	for {
 		w.mu.Lock()
-		if w.stopped || (len(w.pending) == 0 && !w.writing) {
+		if w.stopped {
 			w.mu.Unlock()
 			return nil
 		}
-		idle := w.idle
+		if len(w.pending) == 0 && !w.writing {
+			if w.retry == nil {
+				dropped := w.dropped
+				w.mu.Unlock()
+				if dropped > 0 {
+					return fmt.Errorf("%w: %d buckets", errRetryDropped, dropped)
+				}
+				return nil
+			}
+			// A token already queued covers the kick, so this never blocks.
+			select {
+			case w.wake <- struct{}{}:
+			default:
+			}
+		}
+		progress := w.progress
 		w.mu.Unlock()
 		select {
-		case <-idle:
+		case <-progress:
 		case <-w.stop:
 			return nil
 		case <-ctx.Done():
@@ -126,8 +165,8 @@ func (w *persistWriter) drain(ctx context.Context) error {
 // close stops the writer goroutine and wakes drainers waiting on it. Once close
 // returns, no new write starts: a claim not yet taken sees stopped, and a write
 // already in flight still finishes (or stays blocked on the store lock until the
-// lock is released or the process exits). Deltas pending at that moment are
-// dropped and logged when the writer stops. Idempotent.
+// lock is released or the process exits). Deltas pending or awaiting retry at
+// that moment are dropped and logged when the writer stops. Idempotent.
 func (w *persistWriter) close() {
 	w.closeOnce.Do(func() {
 		w.mu.Lock()
@@ -137,7 +176,8 @@ func (w *persistWriter) close() {
 	})
 }
 
-// run writes pending batches until Close runs, then closes done.
+// run writes batches until Close runs, then closes done. Each wake gives the
+// retry batch one attempt before the pending batches are written.
 func (w *persistWriter) run() {
 	defer close(w.done)
 	for {
@@ -146,6 +186,10 @@ func (w *persistWriter) run() {
 			w.abandon()
 			return
 		case <-w.wake:
+		}
+		if !w.writeRetry() {
+			w.abandon()
+			return
 		}
 		for {
 			next := w.next()
@@ -162,12 +206,52 @@ func (w *persistWriter) run() {
 	}
 }
 
-// flush writes one claimed batch and logs a failure. It runs with no writer
-// mutex held, so logging never happens under a lock.
+// flush writes one claimed batch. A failed batch joins the retry slot for the
+// next wake. It runs with no writer mutex held, so logging never happens under a
+// lock.
 func (w *persistWriter) flush(batch map[bucketKey]*bucket) {
 	if err := w.store.writeBatch(batch); err != nil {
-		w.logf("usage stats: persist %d buckets: %v", len(batch), err)
+		w.mu.Lock()
+		if w.retry == nil {
+			w.retry = make(map[bucketKey]*bucket)
+		}
+		mergeBatch(w.retry, batch)
+		w.mu.Unlock()
+		w.logf("usage stats: persist %d buckets, retrying once: %v", len(batch), err)
 	}
+}
+
+// writeRetry gives the retry batch its single attempt on this wake. A failure
+// drops it. It returns false once Close has run.
+func (w *persistWriter) writeRetry() bool {
+	w.mu.Lock()
+	if w.stopped {
+		w.mu.Unlock()
+		return false
+	}
+	batch := w.retry
+	if batch == nil {
+		w.mu.Unlock()
+		return true
+	}
+	w.retry = nil
+	w.writing = true
+	w.mu.Unlock()
+
+	if err := w.store.writeBatch(batch); err != nil {
+		w.dropRetry(batch, err)
+	}
+	w.finish()
+	return true
+}
+
+// dropRetry records and logs a batch whose retry failed. The count is kept so
+// Drain reports the loss.
+func (w *persistWriter) dropRetry(batch map[bucketKey]*bucket, err error) {
+	w.mu.Lock()
+	w.dropped += len(batch)
+	w.mu.Unlock()
+	w.logf("usage stats: dropped %d buckets after a failed retry: %v", len(batch), err)
 }
 
 // batchClaim is what next found under the writer mutex.
@@ -200,29 +284,29 @@ func (w *persistWriter) next() batchClaim {
 	return batchClaim{batch: batch, claimed: true}
 }
 
-// finish clears the in-flight marker and releases drainers once nothing is left
-// to write.
+// finish clears the in-flight marker and closes progress so drainers re-check
+// whether a retry is parked or nothing is left to write.
 func (w *persistWriter) finish() {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	w.writing = false
-	if len(w.pending) == 0 {
-		close(w.idle)
-	}
+	close(w.progress)
+	w.progress = make(chan struct{})
 }
 
-// abandon drops the pending deltas and releases drainers. It runs only with no
-// write in flight, so the idle channel is open exactly when deltas were
-// pending.
+// abandon drops the pending and retry deltas and logs both counts. It runs only
+// with no write in flight. Drainers are released by the stop channel.
 func (w *persistWriter) abandon() {
 	w.mu.Lock()
 	dropped := len(w.pending)
+	retried := len(w.retry)
 	w.pending = nil
-	if dropped > 0 {
-		close(w.idle)
-	}
+	w.retry = nil
 	w.mu.Unlock()
 	if dropped > 0 {
 		w.logf("usage stats: dropped %d pending buckets: persistence writer closed", dropped)
+	}
+	if retried > 0 {
+		w.logf("usage stats: dropped %d retry buckets: persistence writer closed", retried)
 	}
 }
