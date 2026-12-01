@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
+	"regexp"
+	"strings"
 	"time"
 
 	"github.com/luispabon/steiner/internal/diagnostics"
@@ -86,8 +88,11 @@ type toolRecordPayload struct {
 	// OpsRequested counts the operation types the call asked for, keyed by the
 	// tool's fixed operation labels. It is a pointer so an absent field and an
 	// empty count map ({}), meaning zero operations requested, stay distinct.
-	OpsRequested *opsRequested          `json:"ops_requested,omitempty"`
-	Failures     []toolOpFailurePayload `json:"failures,omitempty"`
+	OpsRequested *opsRequested `json:"ops_requested,omitempty"`
+	// OpsInvalid counts invalid operations by reason. It is nil when none were
+	// invalid, so the field is omitted rather than written as {}.
+	OpsInvalid *opsRequested          `json:"ops_invalid,omitempty"`
+	Failures   []toolOpFailurePayload `json:"failures,omitempty"`
 }
 
 // opsRequested is the ops_requested payload: fixed operation labels mapped to
@@ -138,13 +143,20 @@ func (e *Executor) recordDiagnostics(ctx context.Context, toolName string, input
 		outcome = "error"
 	}
 
+	// Unregistered names come from the model, so they are never recorded.
+	recordedTool := "unknown"
+	def, registered := e.registeredDef(toolName)
+	if registered {
+		recordedTool = toolName
+	}
 	payload := toolRecordPayload{
-		Tool:         toolName,
+		Tool:         recordedTool,
 		Outcome:      outcome,
 		DurationMs:   int(dur.Milliseconds()),
 		OpsTotal:     opsTotal,
 		OpsFailed:    len(failures),
-		OpsRequested: e.requestedOps(toolName, input),
+		OpsRequested: requestedOps(def.OpsRequested, input),
+		OpsInvalid:   invalidOps(def.OpsInvalid, input),
 	}
 	for _, f := range failures {
 		payload.Failures = append(payload.Failures, toolOpFailurePayload{
@@ -171,21 +183,24 @@ func (e *Executor) recordDiagnostics(ctx context.Context, toolName string, input
 	e.diagnostics.Write(record)
 }
 
-// requestedOps returns the tool's requested per-operation-type counts for one
-// call, or nil when the record must omit ops_requested. It reads the raw call
-// input, so counts survive policy denials and handler failures, and it only
-// runs once recordDiagnostics has confirmed the tool stream is enabled. Nothing
-// it returns can break the call: a nil or panicking extractor, or one that
-// returns labels which are not fixed identifiers, yields nil rather than a
-// malformed record. ops_total is computed separately and never changes.
-func (e *Executor) requestedOps(toolName string, input map[string]any) (counts *opsRequested) {
+// registeredDef returns the stored definition for toolName. It reads defs
+// directly because Registry.Get clones the parameter schema, which diagnostics
+// never need.
+func (e *Executor) registeredDef(toolName string) (ToolDef, bool) {
 	if e.registry == nil {
-		return nil
+		return ToolDef{}, false
 	}
-	// Read the stored definition directly: Registry.Get clones the parameter
-	// schema, which this lookup never needs.
 	def, ok := e.registry.defs[toolName]
-	if !ok || def.OpsRequested == nil {
+	return def, ok
+}
+
+// requestedOps runs an ops hook on the raw call input and returns its counts, or
+// nil when the record must omit the field. The input is read after the call, so
+// counts survive policy denials and handler failures. A nil or panicking hook, or
+// one whose labels are not fixed identifiers, yields nil rather than a malformed
+// record. ops_total is computed separately and never changes.
+func requestedOps(hook OpsRequestedFunc, input map[string]any) (counts *opsRequested) {
+	if hook == nil {
 		return nil
 	}
 	defer func() {
@@ -193,7 +208,17 @@ func (e *Executor) requestedOps(toolName string, input map[string]any) (counts *
 			counts = nil
 		}
 	}()
-	return sanitizeRequestedOps(def.OpsRequested(input))
+	return sanitizeRequestedOps(hook(input))
+}
+
+// invalidOps is requestedOps for ops_invalid. It returns nil when no operation
+// was invalid, so an all-valid batch adds no empty ops_invalid field.
+func invalidOps(hook OpsRequestedFunc, input map[string]any) *opsRequested {
+	counts := requestedOps(hook, input)
+	if counts == nil || len(*counts) == 0 {
+		return nil
+	}
+	return counts
 }
 
 // sanitizeRequestedOps bounds an extractor result to fixed operation labels.
@@ -217,8 +242,9 @@ func sanitizeRequestedOps(raw map[string]int) *opsRequested {
 }
 
 // fixedOpLabel reports whether label has the shape of a fixed operation name
-// (lowercase ASCII, digits, underscores; leading letter; bounded length). Model
-// text, paths, and file content do not pass it.
+// (lowercase ASCII, digits, underscores; leading letter; bounded length). It
+// checks shape only: a short model word such as "rename" passes, so producers
+// must map input to a fixed set before it becomes a label.
 func fixedOpLabel(label string) bool {
 	if label == "" || len(label) > maxOpLabelLen {
 		return false
@@ -236,12 +262,20 @@ func fixedOpLabel(label string) bool {
 	return true
 }
 
-// pathExt returns path's extension, or "" for an extensionless name —
-// including a dotfile like ".env", where filepath.Ext would otherwise return
-// the whole basename and leak it into the diagnostics stream.
+// pathExtPattern is the only extension shape the stream keeps: a dot, then 1 to
+// 10 lowercase letters or digits.
+var pathExtPattern = regexp.MustCompile(`^\.[a-z0-9]{1,10}$`)
+
+// pathExt returns path's lowercased extension when it matches pathExtPattern,
+// and "" otherwise. That drops extensionless names, dotfiles like ".env" (where
+// filepath.Ext returns the whole basename), and free text in a file name.
 func pathExt(path string) string {
 	ext := filepath.Ext(path)
 	if ext == filepath.Base(path) {
+		return ""
+	}
+	ext = strings.ToLower(ext)
+	if !pathExtPattern.MatchString(ext) {
 		return ""
 	}
 	return ext
@@ -259,6 +293,9 @@ func isPolicyDenied(err error) bool {
 // classification lives in builtin.classifyMutateError; this covers the
 // single-operation tools that only ever fail or succeed as a whole.
 func classifyToolError(err error) string {
+	if errors.Is(err, errToolNotRegistered) {
+		return "unknown_tool"
+	}
 	var toolErr *ToolExecutionError
 	if errors.As(err, &toolErr) {
 		switch toolErr.Kind {

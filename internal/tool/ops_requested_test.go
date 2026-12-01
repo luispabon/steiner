@@ -215,6 +215,13 @@ func TestExecuteOpsRequested(t *testing.T) {
 			if payload.Outcome != tt.wantOutcome {
 				t.Errorf("Outcome = %q, want %q", payload.Outcome, tt.wantOutcome)
 			}
+			wantTool := tt.tool
+			if !tt.register {
+				wantTool = "unknown"
+			}
+			if payload.Tool != wantTool {
+				t.Errorf("Tool = %q, want %q", payload.Tool, wantTool)
+			}
 			if payload.OpsTotal != tt.wantOpsTotal {
 				t.Errorf("OpsTotal = %d, want %d", payload.OpsTotal, tt.wantOpsTotal)
 			}
@@ -225,6 +232,62 @@ func TestExecuteOpsRequested(t *testing.T) {
 			if tt.wantCounts != nil && len(tt.wantCounts) == 0 && !strings.Contains(raw, `"ops_requested":{}`) {
 				t.Errorf("tool.jsonl omits the empty ops_requested map:\n%s", raw)
 			}
+		})
+	}
+}
+
+// TestExecuteOpsInvalid covers ops_invalid: it is omitted unless an operation was
+// invalid, and like ops_requested it is bounded and panic-safe. ops_requested is
+// unaffected by the invalid hook.
+func TestExecuteOpsInvalid(t *testing.T) {
+	tests := []struct {
+		name string
+		hook OpsRequestedFunc
+		want map[string]int
+	}{
+		{name: "hook absent omits the field", hook: nil, want: nil},
+		{
+			name: "reason counts recorded",
+			hook: func(map[string]any) map[string]int { return map[string]int{"type_unknown": 2, "type_missing": 1} },
+			want: map[string]int{"type_unknown": 2, "type_missing": 1},
+		},
+		{
+			name: "no invalid operations omits the field",
+			hook: func(map[string]any) map[string]int { return map[string]int{} },
+			want: nil,
+		},
+		{
+			name: "panicking hook omits the field",
+			hook: func(map[string]any) map[string]int { panic("hook bug") },
+			want: nil,
+		},
+		{name: "oversized label set omits the field", hook: manyLabelsExtractor, want: nil},
+		{
+			name: "non-identifier reasons dropped",
+			hook: func(map[string]any) map[string]int {
+				return map[string]int{"type_unknown": 1, "secret content": 2, "/etc/passwd": 1}
+			},
+			want: map[string]int{"type_unknown": 1},
+		},
+		{
+			name: "negative count dropped",
+			hook: func(map[string]any) map[string]int { return map[string]int{"type_unknown": -1} },
+			want: nil,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			reg := NewRegistry(ToolDef{Name: "mutate", Handler: okHandler, OpsRequested: fakeOpsExtractor, OpsInvalid: tt.hook})
+			executor, diagDir := newToolStreamExecutor(t, reg, t.TempDir())
+
+			payload, _, err := executeForOps(t, executor, diagDir, "mutate", map[string]any{
+				"operations": []any{map[string]any{"type": "create"}, map[string]any{"type": "rename"}},
+			})
+			if err != nil {
+				t.Fatalf("Execute() error = %v", err)
+			}
+			assertOpsRequested(t, payload.OpsInvalid, tt.want)
+			assertOpsRequested(t, payload.OpsRequested, map[string]int{"create": 2})
 		})
 	}
 }

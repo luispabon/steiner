@@ -316,6 +316,54 @@ func TestMutateFailedOps_PartialFailure(t *testing.T) {
 	}
 }
 
+// TestMutateFailedOpsUsesFixedLabels checks a failed operation's op is a fixed
+// label: a valid type passes through, and any other type becomes invalid without
+// its text reaching the tool record.
+func TestMutateFailedOpsUsesFixedLabels(t *testing.T) {
+	tests := []struct {
+		name    string
+		opType  string
+		want    string
+		leakRaw bool
+	}{
+		{name: "valid type unchanged", opType: "delete_file", want: "delete_file"},
+		{name: "valid type trimmed", opType: " delete_file\t", want: "delete_file"},
+		{name: "unknown word", opType: "rename", want: invalidOpLabel, leakRaw: true},
+		{name: "number-like word", opType: "42", want: invalidOpLabel},
+		{name: "empty", opType: "", want: invalidOpLabel},
+		{name: "blank", opType: "   ", want: invalidOpLabel},
+		{name: "oversized", opType: strings.Repeat("x", 200), want: invalidOpLabel, leakRaw: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			root := t.TempDir()
+			executor, diagDir := mutateStreamExecutor(t, root)
+			result, err := executor.Execute(context.Background(), "mutate", "call-1", map[string]any{
+				"operations": []any{map[string]any{"type": tt.opType, "path": "secret-missing.txt"}},
+			})
+			if err != nil {
+				t.Fatalf("Execute() error = %v", err)
+			}
+			got, ok := result.(*MutateResult)
+			if !ok {
+				t.Fatalf("Execute() result = %T, want *MutateResult", result)
+			}
+			failures := got.FailedOps()
+			if len(failures) != 1 {
+				t.Fatalf("FailedOps() = %v, want exactly one entry", failures)
+			}
+			if failures[0].Op != tt.want {
+				t.Errorf("FailedOps()[0].Op = %q, want %q", failures[0].Op, tt.want)
+			}
+
+			_, line := readMutateRecord(t, diagDir)
+			if raw := strings.TrimSpace(tt.opType); tt.leakRaw && strings.Contains(line, raw) {
+				t.Errorf("tool record contains raw type %q:\n%s", raw, line)
+			}
+		})
+	}
+}
+
 // TestMutateFailedOps_EmptyOperations asserts the "operations is required"
 // failure — which never enters the per-operation loop — still records a
 // failure entry, so it cannot silently surface as outcome "ok" upstream.

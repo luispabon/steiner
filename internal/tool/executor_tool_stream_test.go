@@ -217,10 +217,51 @@ func TestPathExt(t *testing.T) {
 		{path: ".env", want: ""},
 		{path: "/home/user/Makefile", want: ""},
 		{path: "", want: ""},
+		{path: "notes.some model text", want: ""},
+		{path: "a.TXT", want: ".txt"},
+		{path: "a.tar.gz", want: ".gz"},
+		{path: "a.abcdefghij", want: ".abcdefghij"},
+		{path: "a.abcdefghijk", want: ""},
+		{path: "/home/user/notes", want: ""},
 	}
 	for _, tt := range tests {
 		if got := pathExt(tt.path); got != tt.want {
 			t.Errorf("pathExt(%q) = %q, want %q", tt.path, got, tt.want)
+		}
+	}
+}
+
+// TestExecuteRecordsUnregisteredToolAsUnknown checks a model-supplied name that
+// is not registered is recorded as "unknown" with reason unknown_tool, and that
+// the name itself never reaches the stream.
+func TestExecuteRecordsUnregisteredToolAsUnknown(t *testing.T) {
+	const name = "rm -rf secret-dir; cat secret.go"
+	root := t.TempDir()
+	executor, diagDir := newToolStreamExecutor(t, NewRegistry(), root)
+
+	if _, err := executor.Execute(context.Background(), name, "", map[string]any{}); err == nil {
+		t.Fatal("Execute() error = nil, want not registered")
+	}
+
+	records := readToolRecords(t, diagDir)
+	if len(records) != 1 {
+		t.Fatalf("records = %d, want 1", len(records))
+	}
+	got := records[0]
+	if got.Tool != "unknown" {
+		t.Errorf("Tool = %q, want %q", got.Tool, "unknown")
+	}
+	if len(got.Failures) != 1 || got.Failures[0].Reason != "unknown_tool" {
+		t.Errorf("Failures = %+v, want one entry with reason unknown_tool", got.Failures)
+	}
+
+	raw, err := os.ReadFile(filepath.Join(diagDir, "tool.jsonl"))
+	if err != nil {
+		t.Fatalf("read tool.jsonl: %v", err)
+	}
+	for _, secret := range []string{name, "secret-dir", "secret.go"} {
+		if strings.Contains(string(raw), secret) {
+			t.Errorf("tool.jsonl contains %q:\n%s", secret, raw)
 		}
 	}
 }

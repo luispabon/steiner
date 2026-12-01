@@ -41,6 +41,11 @@ type ToolDef struct {
 	// call finishes and only when that stream is enabled, so it covers denied
 	// and failed calls too.
 	OpsRequested OpsRequestedFunc
+	// OpsInvalid, when non-nil, counts a call's invalid operations by reason for
+	// the tool diagnostics stream. Reasons are fixed labels only, and their counts
+	// must sum to the invalid entry of OpsRequested. It runs under the same rules
+	// as OpsRequested.
+	OpsInvalid OpsRequestedFunc
 }
 
 // RetentionKindDelegateSummary identifies retained delegate summaries.
