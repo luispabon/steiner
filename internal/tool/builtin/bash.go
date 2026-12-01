@@ -46,6 +46,7 @@ func NewBashTool(env Env) tool.ToolDef {
 		Name:            "bash",
 		Description:     "Run a shell command in the workspace. Prefer targeted commands. Set cwd instead of running cd commands when needed. Output may be truncated. Background jobs are unsupported.",
 		ParameterSchema: BashSchema(maxTimeoutSeconds),
+		OpsRequested:    bashOpsRequested,
 		Handler: func(ctx context.Context, input map[string]any) (any, error) {
 			in, err := decodeInput[BashInput](input)
 			if err != nil {
