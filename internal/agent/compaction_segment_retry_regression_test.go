@@ -5,6 +5,7 @@ import (
 	"errors"
 	"path/filepath"
 	"reflect"
+	"sort"
 	"strings"
 	"testing"
 
@@ -89,16 +90,20 @@ func TestSegmentedRetryRebaseNoFitKeepsStateAndReportsFailure(t *testing.T) {
 		return fit.Fits
 	}
 	maxContextSize := max(firstEstimate, retryEstimate) + 512
-	firstFitsAt, retryFitsAt := 0, 0
-	for size := 1; size <= maxContextSize; size++ {
-		budget.ContextSize = size
-		if firstFitsAt == 0 && fits(probe.requests[0]) {
-			firstFitsAt = size
+	// Fit is monotonic in ContextSize, so binary search finds the first fitting size.
+	smallestFit := func(request provider.ChatRequest) int {
+		i := sort.Search(maxContextSize, func(i int) bool {
+			budget.ContextSize = i + 1
+			return fits(request)
+		})
+		if i == maxContextSize {
+			return 0
 		}
-		if retryFitsAt == 0 && fits(probe.requests[1]) {
-			retryFitsAt = size
-		}
+		return i + 1
 	}
+	firstFitsAt := smallestFit(probe.requests[0])
+	retryFitsAt := smallestFit(probe.requests[1])
+	budget.ContextSize = maxContextSize
 	if firstFitsAt == 0 || retryFitsAt <= firstFitsAt {
 		t.Fatalf("fit thresholds first=%d retry=%d, want append to fit before rebuilt rebase", firstFitsAt, retryFitsAt)
 	}

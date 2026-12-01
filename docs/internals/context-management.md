@@ -75,7 +75,7 @@ Interactive sessions keep skills out of the static prefix, so toggling a skill n
 
 ## Token estimation
 
-`EstimateChatRequestTokenEstimate` (`internal/provider`) returns a `TokenEstimate` with `Tokens`, `RawTokens`, `Strategy`, and `Confidence`.
+`EstimateChatRequestTokenEstimate` (`internal/provider`) returns a `TokenEstimate` with `Tokens`, `RawTokens`, `Strategy`, and `Confidence`. Tiktoken counts use a bounded per-codec memo in `tokenCountMemo` (`internal/provider/token_count_memo.go`), keyed by exact text; oversized text is counted without caching. The memo clears when an insertion would exceed its entry or retained-key-byte limit.
 
 - Model IDs in `ctokActiveModelIDs` (`internal/provider/token_estimator_claude.go`, exact match after whitespace trimming) use `claudeTextCounter`. It calls ctok `CountContent`, which omits the single-message framing that ctok `Count` adds. Steiner does not add that framing back. Strategy `ctok`, confidence `low`.
 - The ctok counter loads once. A failed load is returned on every call. The counter never falls back to another tokenizer.

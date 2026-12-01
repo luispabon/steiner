@@ -302,7 +302,8 @@ type counterSelectOptions struct {
 	// codecLoader loads the tiktoken codec for every other model. It must be set.
 	codecLoader func(string) (tokenizer.Codec, error)
 	// candidate counts models in ids. Nil uses the shared lazy claudeCounter.
-	candidate textCounter
+	candidate    textCounter
+	memoizeCodec bool
 }
 
 // textCounterSelector returns the text counter and metadata to use for a model.
@@ -310,7 +311,7 @@ type textCounterSelector func(model string) (textCounter, tokenizerMetadata, err
 
 // productionCounterSelectOptions returns the options backed by the production ctok table.
 func productionCounterSelectOptions() counterSelectOptions {
-	return counterSelectOptions{ids: ctokActiveModelIDs, codecLoader: tokenizerForModel}
+	return counterSelectOptions{ids: ctokActiveModelIDs, codecLoader: tokenizerForModel, memoizeCodec: true}
 }
 
 // selectProductionTextCounter selects a text counter with the production options.
@@ -339,7 +340,11 @@ func selectTextCounter(model string, opts counterSelectOptions) (textCounter, to
 	if tokenizerMatchConfidence(key, encodingNameForModel(key)) == "high" {
 		confidence = "high"
 	}
-	return enc, tokenizerMetadata{strategy: TokenizerStrategyTiktoken, confidence: confidence}, nil
+	var counter textCounter = enc
+	if opts.memoizeCodec {
+		counter = memoizedTokenizerCounter(string(encodingNameForModel(key)), enc)
+	}
+	return counter, tokenizerMetadata{strategy: TokenizerStrategyTiktoken, confidence: confidence}, nil
 }
 
 func defaultTokenizerForModel(model string) (tokenizer.Codec, error) {
@@ -348,22 +353,21 @@ func defaultTokenizerForModel(model string) (tokenizer.Codec, error) {
 		key = string(tokenizer.Cl100kBase)
 	}
 	if cached, ok := tokenizerCache.Load(key); ok {
-		if enc, ok := cached.(tokenizer.Codec); ok {
-			return enc, nil
-		}
+		return cached.(tokenizer.Codec), nil
 	}
+	var enc tokenizer.Codec
 	if key != "" {
-		if enc, err := tokenizer.ForModel(tokenizer.Model(key)); err == nil {
-			tokenizerCache.Store(key, enc)
-			return enc, nil
+		enc, _ = tokenizer.ForModel(tokenizer.Model(key))
+	}
+	if enc == nil {
+		var err error
+		enc, err = tokenizer.Get(encodingNameForModel(model))
+		if err != nil {
+			return nil, fmt.Errorf("load tokenizer %s: %w", key, err)
 		}
 	}
-	enc, err := tokenizer.Get(encodingNameForModel(model))
-	if err != nil {
-		return nil, fmt.Errorf("load tokenizer %s: %w", key, err)
-	}
-	tokenizerCache.Store(key, enc)
-	return enc, nil
+	cached, _ := tokenizerCache.LoadOrStore(key, enc)
+	return cached.(tokenizer.Codec), nil
 }
 
 func encodingNameForModel(model string) tokenizer.Encoding {
