@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"strconv"
 	"strings"
 )
 
@@ -40,11 +41,10 @@ func HostGitEnv(commonDir string, base []string) []string {
 		values[key] = value
 	}
 
-	count := 0
-	if raw := values["GIT_CONFIG_COUNT"]; raw != "" {
-		fmt.Sscan(raw, &count)
-	}
-	if count < 0 {
+	count, err := strconv.ParseUint(values["GIT_CONFIG_COUNT"], 10, strconv.IntSize)
+	// Malformed or unappendable counts are treated as zero so hardening remains
+	// deterministic; a syntactically valid count is preserved only if two indexes fit.
+	if err != nil || count > uint64(^uint(0)>>1)-2 {
 		count = 0
 	}
 	for _, item := range []struct{ key, value string }{

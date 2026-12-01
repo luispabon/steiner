@@ -9,7 +9,7 @@ import (
 )
 
 func TestHostGitEnvAppendsOverridesAndDeduplicates(t *testing.T) {
-	base := []string{"PATH=/bin", "GIT_CONFIG_COUNT=1", "GIT_CONFIG_KEY_0=user.name", "GIT_CONFIG_VALUE_0=Tester", "PATH=/usr/bin", "GIT_COMMON_DIR=/inherited"}
+	base := []string{"PATH=/bin", "GIT_CONFIG_COUNT=01", "GIT_CONFIG_KEY_0=user.name", "GIT_CONFIG_VALUE_0=Tester", "PATH=/usr/bin", "GIT_COMMON_DIR=/inherited"}
 	got := HostGitEnv("/actual/common", base)
 	values := make(map[string]string)
 	for _, entry := range got {
@@ -68,7 +68,8 @@ func TestResolveGitDirsIgnoresInheritedCommonDirPin(t *testing.T) {
 		_ = CleanupWorktree(context.Background(), root, RunIdentity{ID: "resolve123", Slug: "resolve"})
 	})
 	actualCommon := filepath.Join(root, ".git")
-	ctx := WithHostGitEnv(context.Background(), HostGitEnv(actualCommon, os.Environ()))
+	falsePin := filepath.Join(t.TempDir(), "unrelated-common")
+	ctx := WithHostGitEnv(context.Background(), HostGitEnv(falsePin, os.Environ()))
 	rootCommon, err := ResolveCommonDir(ctx, root)
 	if err != nil {
 		t.Fatalf("ResolveCommonDir: %v", err)
@@ -78,9 +79,23 @@ func TestResolveGitDirsIgnoresInheritedCommonDirPin(t *testing.T) {
 		t.Fatalf("ResolveWorktreeGitDirs: %v", err)
 	}
 	if rootCommon != actualCommon || commonDir != actualCommon {
-		t.Fatalf("common dirs = %q, %q, want %q", rootCommon, commonDir, actualCommon)
+		t.Fatalf("common dirs = %q, %q, want %q (not pin %q)", rootCommon, commonDir, actualCommon, falsePin)
 	}
 	if gitDir == commonDir {
 		t.Fatalf("worktree git dir %q unexpectedly equals common dir", gitDir)
+	}
+}
+
+func TestHostGitEnvMalformedCountFallsBackDeterministically(t *testing.T) {
+	for _, count := range []string{"bad", "-1", "18446744073709551615"} {
+		got := HostGitEnv("", []string{"GIT_CONFIG_COUNT=" + count})
+		values := make(map[string]string)
+		for _, entry := range got {
+			key, value, _ := strings.Cut(entry, "=")
+			values[key] = value
+		}
+		if values["GIT_CONFIG_COUNT"] != "2" || values["GIT_CONFIG_KEY_0"] != "core.hooksPath" || values["GIT_CONFIG_KEY_1"] != "core.fsmonitor" {
+			t.Errorf("count %q fallback env = %#v", count, values)
+		}
 	}
 }
