@@ -32,6 +32,8 @@ const (
 // BashSession is a persistent bash process with marker-based output capture.
 // Attribution: forked and adapted from github.com/deepnoodle-ai/dive
 type BashSession struct {
+	WorkDir string
+
 	// CommandWrapper is called before starting the bash process. If non-nil,
 	// the returned *exec.Cmd replaces the original. Set this to wrap the process
 	// in a sandbox (e.g. bubblewrap). nil means no-op.
@@ -62,6 +64,7 @@ func (s *BashSession) Start() error {
 	}
 
 	cmd := exec.Command("/bin/bash", "--norc", "--noprofile") //nolint:noctx // persistent session process, not tied to a single request context
+	cmd.Dir = s.WorkDir
 
 	// Apply the wrapper (for sandbox integration) before starting.
 	if s.CommandWrapper != nil {
@@ -368,6 +371,7 @@ func (s *BashSession) restartLocked(_ context.Context) error {
 	s.started = false
 
 	cmd := exec.Command("/bin/bash", "--norc", "--noprofile") //nolint:noctx // persistent session process, not tied to a single request context
+	cmd.Dir = s.WorkDir
 	if s.CommandWrapper != nil {
 		wrapped, err := s.CommandWrapper(cmd)
 		if err != nil {
