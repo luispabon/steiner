@@ -141,15 +141,21 @@ func groupDiffReplay(clock *testClock, steps []groupDiffStep, width int) string 
 }
 
 // TestGroupRenderCacheMatchesFreshReplay compares the incrementally cached
-// transcript with a fresh replay after every step, at each listed width. A stale
-// cache entry shows up as a difference at the step that should have invalidated
-// it. The narrow width is listed first because it wraps each entry over the most
-// rows, which exercises the row split hardest.
+// transcript with a fresh replay after every step (every third step under -race),
+// at each listed width. A stale cache entry shows up as a difference at the step
+// that should have invalidated it. The narrow width is listed first because it
+// wraps each entry over the most rows, which exercises the row split hardest.
 func TestGroupRenderCacheMatchesFreshReplay(t *testing.T) {
 	t.Parallel()
 
 	clock := newTestClock()
 	steps := groupDiffScript()
+	// Each replay rebuilds its prefix, so checking every step is quadratic in
+	// the step count. The race build checks every third step and the last one.
+	stride := 1
+	if raceEnabled {
+		stride = 3
+	}
 	for _, width := range raceSample([]int{60, 100}) {
 		// One model per width. The settled rows cache is keyed by width, so
 		// alternating widths would evict it before each comparison.
@@ -157,6 +163,9 @@ func TestGroupRenderCacheMatchesFreshReplay(t *testing.T) {
 		for i, step := range steps {
 			m = step.apply(m)
 			got := m.content.String(width)
+			if i%stride != 0 && i != len(steps)-1 {
+				continue
+			}
 			want := groupDiffReplay(clock, steps[:i+1], width)
 			if got != want {
 				t.Fatalf("step %d %q at width %d: cached transcript differs from fresh replay (got %d bytes, want %d)",

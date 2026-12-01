@@ -100,6 +100,7 @@ func (b *contentBuffer) renderUserMarkdownSegment(segment contentSegment, width 
 		width:       contentWidth - 2,
 		styles:      b.styles,
 		styleSheet:  b.glamourStyleSheet,
+		styleKey:    b.glamourStyleKey,
 		renderer:    &slot.renderer,
 		renderWidth: &slot.width,
 	})
@@ -243,6 +244,7 @@ func (b *contentBuffer) renderMarkdown(block string, isAssistant bool, width int
 		width:       width,
 		styles:      b.styles,
 		styleSheet:  b.glamourStyleSheet,
+		styleKey:    b.glamourStyleKey,
 		renderer:    &slot.renderer,
 		renderWidth: &slot.width,
 	})
@@ -259,11 +261,34 @@ type markdownBlockParams struct {
 	width       int
 	styles      *theme.Styles
 	styleSheet  glamour.TermRendererOption
+	styleKey    string
 	renderer    **glamour.TermRenderer
 	renderWidth *int
 }
 
+// markdownMemo, when set, serves keyed renders from a cache. Tests install it in
+// TestMain; production leaves it nil so every block renders.
+var markdownMemo func(k markdownMemoKey, render func() (string, error)) (string, error)
+
+// markdownMemoKey is the output identity of a keyed render. Output depends only
+// on the glamour wrap width, the style sheet named by style, and the block.
+type markdownMemoKey struct {
+	width int
+	style string
+	block string
+}
+
+// renderMarkdownBlock goes through markdownMemo when p has a styleKey. An empty
+// styleKey means the style sheet cannot be keyed, so the block always renders.
 func renderMarkdownBlock(p markdownBlockParams) (string, error) {
+	if markdownMemo != nil && p.styleKey != "" {
+		key := markdownMemoKey{width: max(1, p.width-markdownRenderPadding), style: p.styleKey, block: p.block}
+		return markdownMemo(key, func() (string, error) { return renderGlamourBlock(p) })
+	}
+	return renderGlamourBlock(p)
+}
+
+func renderGlamourBlock(p markdownBlockParams) (string, error) {
 	targetWidth := max(1, p.width-markdownRenderPadding)
 	if p.renderer != nil && *p.renderer != nil && p.renderWidth != nil && *p.renderWidth == targetWidth {
 		rendered, err := (*p.renderer).Render(p.block)

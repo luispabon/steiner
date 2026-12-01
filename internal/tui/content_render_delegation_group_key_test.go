@@ -52,6 +52,7 @@ func TestSettledRowsKeyCoversUndirtiedInputs(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			m := mixedGroupModelAt(newTestClock(), 2, true, mixedGroupTestMessages())
 			m.content.String(80)
 			tc.apply(m)

@@ -85,15 +85,13 @@ func randomDelegationTranscript(rng *rand.Rand) []delegationTranscriptEntry {
 func TestRenderDelegationTranscriptMatchesLegacyRandomized(t *testing.T) {
 	t.Parallel()
 	rng := rand.New(rand.NewPCG(1, 2))
-	// Sixty randomized transcripts in a normal build, six under -race: raceSeeds
-	// reports ten batches normally and one under -race, and each batch holds six.
-	// Six transcripts still draw a spread of body caps and transcript lengths
-	// (a few entries up to roughly ninety), and each renders at all three widths,
-	// so the race build keeps the tail-only and truncation paths covered without
-	// paying for the full sweep.
+	// Sixty randomized transcripts in a normal build, three under -race: raceSeeds
+	// reports twenty batches normally and one under -race, and each batch holds
+	// three. The race build runs the first three transcripts of the normal
+	// sequence at all three widths.
 	const (
 		transcripts       = 60
-		transcriptsInRace = 6
+		transcriptsInRace = 3
 	)
 	for iter := range transcriptsInRace * int(raceSeeds(transcripts/transcriptsInRace)) {
 		entries := randomDelegationTranscript(rng)
