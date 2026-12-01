@@ -137,6 +137,7 @@ func sandboxEnv(env, inherited []string, scoped bool) []string {
 	return append(env, entries...)
 }
 
+// FilterEnv filters os.Environ()-style KEY=VALUE pairs through the allowlist.
 func FilterEnv(env []string, policy EnvPolicy) []string {
 	if env == nil {
 		return nil

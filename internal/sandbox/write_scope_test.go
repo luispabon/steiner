@@ -26,7 +26,7 @@ func scopedFixture(t *testing.T) (string, WriteScope) {
 
 func runGitTest(t *testing.T, dir string, args ...string) string {
 	t.Helper()
-	cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
+	cmd := exec.CommandContext(t.Context(), "git", append([]string{"-C", dir}, args...)...)
 	cmd.Env = append(os.Environ(), "GIT_AUTHOR_NAME=Test", "GIT_AUTHOR_EMAIL=test@example.com", "GIT_COMMITTER_NAME=Test", "GIT_COMMITTER_EMAIL=test@example.com")
 	out, err := cmd.CombinedOutput()
 	if err != nil {
@@ -129,7 +129,7 @@ func TestWrapCommand_ScopedOneshotWorktree(t *testing.T) {
 		t.Fatal(err)
 	}
 	inside := func(dir, script string) ([]byte, error) {
-		cmd := exec.Command("sh", "-c", script)
+		cmd := exec.CommandContext(t.Context(), "sh", "-c", script)
 		cmd.Dir = dir
 		wrapped, err := s.WrapCommand(cmd)
 		if err != nil {
@@ -153,7 +153,7 @@ func TestWrapCommand_ScopedOneshotWorktree(t *testing.T) {
 	}
 	runGitTest(t, wt, "worktree", "add", "-b", "delegate/x", child)
 	childFile := filepath.Join(child, "child-file")
-	cmd := exec.Command("sh", "-c", `printf child > "$1" && git -C "$2" add child-file && git -C "$2" commit -m child`, "sh", childFile, child)
+	cmd := exec.CommandContext(t.Context(), "sh", "-c", `printf child > "$1" && git -C "$2" add child-file && git -C "$2" commit -m child`, "sh", childFile, child)
 	cmd.Dir = wt
 	wrapped, err := s.WrapCommand(cmd)
 	if err != nil {
@@ -167,7 +167,7 @@ func TestWrapCommand_ScopedOneshotWorktree(t *testing.T) {
 	}
 	runGitTest(t, wt, "merge", "--no-edit", "delegate/x")
 	runGitTest(t, wt, "worktree", "remove", child)
-	cmd = exec.Command("git", "branch", "-D", "delegate/x")
+	cmd = exec.CommandContext(t.Context(), "git", "branch", "-D", "delegate/x")
 	cmd.Dir = wt
 	wrapped, err = s.WrapCommand(cmd)
 	if err != nil {

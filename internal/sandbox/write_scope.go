@@ -47,27 +47,38 @@ func validateWriteScope(root string, scope WriteScope) error {
 	if err != nil {
 		return fmt.Errorf("resolve project root: %w", err)
 	}
-	paths := []string{scope.WorkTree, scope.GitDir, scope.CommonDir}
-	resolved := make([]string, len(paths))
-	for i, path := range paths {
-		if !filepath.IsAbs(path) {
-			return fmt.Errorf("scope path %q is not absolute", path)
-		}
-		resolved[i], err = resolveNoSymlinks(path)
-		if err != nil {
-			return err
-		}
+	workTree, err := resolveScopePath(scope.WorkTree)
+	if err != nil {
+		return err
 	}
-	workTree, gitDir, commonDir := resolved[0], resolved[1], resolved[2]
+	gitDir, err := resolveScopePath(scope.GitDir)
+	if err != nil {
+		return err
+	}
+	commonDir, err := resolveScopePath(scope.CommonDir)
+	if err != nil {
+		return err
+	}
 	if !pathWithin(resolvedRoot, workTree) || workTree == resolvedRoot {
 		return errors.New("worktree must be strictly inside project root")
-	}
-	if !pathWithin(filepath.Join(commonDir, "worktrees"), gitDir) || filepath.Dir(gitDir) != filepath.Join(commonDir, "worktrees") {
-		return errors.New("git directory must be a direct child of common worktrees")
 	}
 	if pathWithin(workTree, commonDir) {
 		return errors.New("common directory cannot be inside worktree")
 	}
+	if err := validateWorktreePointer(workTree, gitDir); err != nil {
+		return err
+	}
+	return validateCommonRelationship(gitDir, commonDir)
+}
+
+func resolveScopePath(path string) (string, error) {
+	if !filepath.IsAbs(path) {
+		return "", fmt.Errorf("scope path %q is not absolute", path)
+	}
+	return resolveNoSymlinks(path)
+}
+
+func validateWorktreePointer(workTree, gitDir string) error {
 	info, err := os.Stat(workTree)
 	if err != nil || !info.IsDir() {
 		return errors.New("worktree is not a directory")
@@ -81,21 +92,29 @@ func validateWriteScope(root string, scope WriteScope) error {
 	if err != nil || pointed != gitDir {
 		return errors.New("worktree .git pointer does not match git directory")
 	}
+	return nil
+}
+
+func validateCommonRelationship(gitDir, commonDir string) error {
+	worktrees := filepath.Join(commonDir, "worktrees")
+	if filepath.Dir(gitDir) != worktrees {
+		return errors.New("git directory must be a direct child of common worktrees")
+	}
 	commondirPath := filepath.Join(gitDir, "commondir")
-	commondirInfo, err := os.Lstat(commondirPath)
-	if err != nil || !commondirInfo.Mode().IsRegular() {
+	info, err := os.Lstat(commondirPath)
+	if err != nil || !info.Mode().IsRegular() {
 		return errors.New("git commondir must be a regular file")
 	}
-	commondir, err := os.ReadFile(commondirPath)
+	data, err := os.ReadFile(commondirPath)
 	if err != nil {
 		return fmt.Errorf("read git commondir: %w", err)
 	}
-	commonPointer := strings.TrimSpace(string(commondir))
-	if !filepath.IsAbs(commonPointer) {
-		commonPointer = filepath.Join(gitDir, commonPointer)
+	pointer := strings.TrimSpace(string(data))
+	if !filepath.IsAbs(pointer) {
+		pointer = filepath.Join(gitDir, pointer)
 	}
-	commonResolved, err := resolveNoSymlinks(commonPointer)
-	if err != nil || commonResolved != commonDir {
+	resolved, err := resolveNoSymlinks(pointer)
+	if err != nil || resolved != commonDir {
 		return errors.New("git commondir does not match common directory")
 	}
 	return nil

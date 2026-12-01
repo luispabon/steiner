@@ -186,6 +186,49 @@ func ensureDirectoryComponent(path string) error {
 	return nil
 }
 
+func (s *Sandbox) commandTmpDir(readOnlyProject bool) (string, error) {
+	tmpDir := s.tmpDir
+	if tmpDir == "" {
+		return "", nil
+	}
+	bindable, err := s.ensureTmpDir()
+	if err != nil {
+		if errors.Is(err, errSandboxClosed) || !readOnlyProject {
+			return "", err
+		}
+		slog.Warn("sandbox tmp dir unavailable, using tmpfs /tmp", "path", s.tmpDir, "error", err)
+		return "", nil
+	}
+	if bindable {
+		return tmpDir, nil
+	}
+	if !readOnlyProject {
+		return "", fmt.Errorf("sandbox tmp dir %s: %w", s.tmpDir, errTmpDirNotOwned)
+	}
+	slog.Warn("sandbox tmp dir not owned by this session, using tmpfs /tmp", "path", s.tmpDir)
+	return "", nil
+}
+
+func (s *Sandbox) commandArgs(tmpDir string, readOnlyProject bool, overlay *sshOverlay) ([]string, error) {
+	sandboxHome := filepath.Join(s.root, ".steiner", "home")
+	if s.scope != nil {
+		if err := EnsureDirectoryPath(s.root, sandboxHome); err != nil {
+			return nil, fmt.Errorf("create scoped sandbox home: %w", err)
+		}
+	}
+	if err := s.prepareCache(sandboxHome, readOnlyProject); err != nil {
+		return nil, err
+	}
+	var overlayArgs []string
+	if overlay != nil {
+		overlayArgs = overlay.bwrapArgs
+	}
+	if s.scope != nil {
+		return buildScopedArgs(s.root, s.writeRoot, s.workDir, sandboxHome, s.userHome, s.cfg.HostMounts, overlayArgs, tmpDir, readOnlyProject, s.perms, s.cfg.BindHostCache, *s.scope)
+	}
+	return BuildArgs(s.root, s.workDir, sandboxHome, s.userHome, s.cfg.HostMounts, overlayArgs, tmpDir, readOnlyProject, s.perms, s.cfg.BindHostCache), nil
+}
+
 // WrapCommandMode wraps cmd with bubblewrap, optionally with project read-only mode.
 // Returns cmd unchanged when sandbox is disabled. When enabled but bwrap could
 // not be resolved, it fails closed with an error instead of returning cmd.
@@ -196,55 +239,17 @@ func (s *Sandbox) WrapCommandMode(cmd *exec.Cmd, readOnlyProject bool) (*exec.Cm
 	if !s.cfg.Enabled {
 		return cmd, nil
 	}
-	tmpDir := s.tmpDir
-	if tmpDir != "" {
-		bindable, err := s.ensureTmpDir()
-		if err != nil {
-			if errors.Is(err, errSandboxClosed) || !readOnlyProject {
-				return nil, err
-			}
-			// Read-only mode cannot bind a directory that is missing or
-			// unusable, so it falls back to a tmpfs /tmp.
-			slog.Warn("sandbox tmp dir unavailable, using tmpfs /tmp", "path", s.tmpDir, "error", err)
-			tmpDir = ""
-		} else if !bindable {
-			if !readOnlyProject {
-				return nil, fmt.Errorf("sandbox tmp dir %s: %w", s.tmpDir, errTmpDirNotOwned)
-			}
-			slog.Warn("sandbox tmp dir not owned by this session, using tmpfs /tmp", "path", s.tmpDir)
-			tmpDir = ""
-		}
+	tmpDir, err := s.commandTmpDir(readOnlyProject)
+	if err != nil {
+		return nil, err
 	}
 	overlay := s.prepareOverlay(cmd)
-	sandboxHome := filepath.Join(s.root, ".steiner", "home")
-	if s.scope != nil {
-		if err := EnsureDirectoryPath(s.root, sandboxHome); err != nil {
-			if overlay != nil {
-				_ = overlay.Close()
-			}
-			return nil, fmt.Errorf("create scoped sandbox home: %w", err)
-		}
-	}
-	if err := s.prepareCache(sandboxHome, readOnlyProject); err != nil {
+	bwrapArgs, err := s.commandArgs(tmpDir, readOnlyProject, overlay)
+	if err != nil {
 		if overlay != nil {
 			_ = overlay.Close()
 		}
 		return nil, err
-	}
-	var overlayArgs []string
-	if overlay != nil {
-		overlayArgs = overlay.bwrapArgs
-	}
-	bwrapArgs := BuildArgs(s.root, s.workDir, sandboxHome, s.userHome, s.cfg.HostMounts, overlayArgs, tmpDir, readOnlyProject, s.perms, s.cfg.BindHostCache)
-	if s.scope != nil {
-		var err error
-		bwrapArgs, err = buildScopedArgs(s.root, s.writeRoot, s.workDir, sandboxHome, s.userHome, s.cfg.HostMounts, overlayArgs, tmpDir, readOnlyProject, s.perms, s.cfg.BindHostCache, *s.scope)
-		if err != nil {
-			if overlay != nil {
-				_ = overlay.Close()
-			}
-			return nil, err
-		}
 	}
 
 	// Build the new Args slice: [bwrap, ...bwrap-args..., "--", original-cmd, original-args...]
