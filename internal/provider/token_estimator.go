@@ -342,11 +342,7 @@ func selectTextCounter(model string, opts counterSelectOptions) (textCounter, to
 	}
 	var counter textCounter = enc
 	if opts.memoizeCodec {
-		memoKey := key
-		if memoKey == "" {
-			memoKey = string(tokenizer.Cl100kBase)
-		}
-		counter = memoizedTokenizerCounter(memoKey, enc)
+		counter = memoizedTokenizerCounter(string(encodingNameForModel(key)), enc)
 	}
 	return counter, tokenizerMetadata{strategy: TokenizerStrategyTiktoken, confidence: confidence}, nil
 }
@@ -357,22 +353,21 @@ func defaultTokenizerForModel(model string) (tokenizer.Codec, error) {
 		key = string(tokenizer.Cl100kBase)
 	}
 	if cached, ok := tokenizerCache.Load(key); ok {
-		if enc, ok := cached.(tokenizer.Codec); ok {
-			return enc, nil
-		}
+		return cached.(tokenizer.Codec), nil
 	}
+	var enc tokenizer.Codec
 	if key != "" {
-		if enc, err := tokenizer.ForModel(tokenizer.Model(key)); err == nil {
-			tokenizerCache.Store(key, enc)
-			return enc, nil
+		enc, _ = tokenizer.ForModel(tokenizer.Model(key))
+	}
+	if enc == nil {
+		var err error
+		enc, err = tokenizer.Get(encodingNameForModel(model))
+		if err != nil {
+			return nil, fmt.Errorf("load tokenizer %s: %w", key, err)
 		}
 	}
-	enc, err := tokenizer.Get(encodingNameForModel(model))
-	if err != nil {
-		return nil, fmt.Errorf("load tokenizer %s: %w", key, err)
-	}
-	tokenizerCache.Store(key, enc)
-	return enc, nil
+	cached, _ := tokenizerCache.LoadOrStore(key, enc)
+	return cached.(tokenizer.Codec), nil
 }
 
 func encodingNameForModel(model string) tokenizer.Encoding {
