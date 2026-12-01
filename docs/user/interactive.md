@@ -30,10 +30,20 @@ Open the help overlay with `ctrl+f1` for a short list of key bindings.
 | `tab` | Cycle completions for a slash command |
 | `@` | Open the file picker; `enter` or `tab` inserts the selected path, `esc` cancels |
 | `ctrl+a` / `ctrl+e` | Move to line start / end |
+| `alt+b`, `alt+left`, `ctrl+left` / `alt+f`, `alt+right`, `ctrl+right` | Move back / forward one word |
+| `alt+backspace`, `ctrl+alt+h`, `ctrl+backspace` | Delete the word before the cursor |
+| `alt+d`, `alt+delete`, `ctrl+delete` | Delete the word after the cursor |
+| `ctrl+w` | Delete the previous path component |
 | `ctrl+k` | Delete to end of line |
-| `ctrl+w` | Delete the previous word |
 | `ctrl+u` | Delete to start of line |
+| `ctrl+h`, `backspace` | Delete one character |
 | `ctrl+v` | Paste an image (see [Images](#images)) |
+
+Word editing follows bash: a word is a run of letters and digits, so `_`, `-` and
+punctuation separate words. `ctrl+w` follows fish's path-component rule and also
+stops at `/`, whitespace and shell punctuation such as `@`, `=`, `{`, `:` and `|`.
+On terminals without the kitty keyboard protocol `ctrl+backspace` arrives as
+`ctrl+h`, so it deletes a single character there.
 
 ### Session and view
 

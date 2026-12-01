@@ -48,8 +48,7 @@ func (m *Model) handleFilePickerKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		m.filePicker, cmd = m.filePicker.Update(msg)
 		return m, cmd
 	default:
-		var cmd tea.Cmd
-		m.input, cmd = m.input.Update(msg)
+		cmd := m.updateComposerInput(msg)
 		m.syncFilePickerWithComposer()
 		return m, cmd
 	}
@@ -367,8 +366,7 @@ func (m *Model) handleSlashOverlayKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) 
 		m.slashOverlay, cmd = m.slashOverlay.Update(msg)
 		return m, cmd
 	default:
-		var cmd tea.Cmd
-		m.input, cmd = m.input.Update(msg)
+		cmd := m.updateComposerInput(msg)
 		if next, ok := m.openPickerForCompletedSlashCommand(m.input.Value()); ok {
 			return next, cmd
 		}

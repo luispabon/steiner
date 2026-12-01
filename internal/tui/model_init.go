@@ -143,6 +143,14 @@ func newModelInput() textarea.Model {
 	} {
 		b.SetEnabled(false)
 	}
+	// The composer applies bash/fish word editing itself (word_edit.go), so the
+	// textarea's whitespace-delimited word bindings must never fire.
+	for _, b := range []*key.Binding{
+		&input.KeyMap.DeleteWordBackward, &input.KeyMap.DeleteWordForward,
+		&input.KeyMap.WordBackward, &input.KeyMap.WordForward,
+	} {
+		b.SetEnabled(false)
+	}
 	input.Focus()
 	return input
 }

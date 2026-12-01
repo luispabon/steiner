@@ -278,8 +278,7 @@ func (m *Model) handleComposerKeyMsg(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		}
 	}
 
-	var cmd tea.Cmd
-	m.input, cmd = m.input.Update(msg)
+	cmd := m.updateComposerInput(msg)
 
 	if len(m.imageMarkers) > 0 {
 		m = m.applyMarkerPostEdit(msg)
@@ -368,7 +367,11 @@ func isEditKey(msg tea.KeyPressMsg) bool {
 	case tea.KeyBackspace, tea.KeyDelete:
 		return true
 	}
-	if isCtrl(msg, 'k') || isCtrl(msg, 'u') || isCtrl(msg, 'w') {
+	switch classifyWordEditKey(msg) {
+	case wordEditDeleteBack, wordEditDeletePathBack, wordEditDeleteForward:
+		return true
+	}
+	if isCtrl(msg, 'k') || isCtrl(msg, 'u') {
 		return true
 	}
 	// Also check for printable characters (tea.KeyRunes equivalent)
