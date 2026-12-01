@@ -8,6 +8,7 @@ import (
 	"charm.land/lipgloss/v2"
 
 	"github.com/luispabon/steiner/internal/filesearch"
+	"github.com/luispabon/steiner/internal/fuzzymatch"
 	"github.com/luispabon/steiner/internal/tui/theme"
 )
 
@@ -174,7 +175,7 @@ func (f filePickerOverlay) View() string {
 		entry := f.candidates[i]
 		// Only visible rows need match offsets, and Positions re-runs the
 		// matcher for this one path.
-		matched := filesearch.Positions(entry, f.resultsQuery)
+		matched := fuzzymatch.Positions(entry, f.resultsQuery)
 		var row string
 		if strings.HasSuffix(entry, "/") {
 			row = renderMatchedText(entry, matched, dirStyle, f.styles.AccentColor)

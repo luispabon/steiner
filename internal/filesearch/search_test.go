@@ -356,28 +356,3 @@ func randomQuery(rng *rand.Rand, path string) string {
 	}
 	return string(query)
 }
-
-func TestPositions(t *testing.T) {
-	t.Parallel()
-	tests := []struct {
-		name  string
-		path  string
-		query string
-		want  []int
-	}{
-		{"ascii", "internal/tui/model.go", "model", []int{13, 14, 15, 16, 17}},
-		{"non-ascii byte offsets", "café/naïve.go", "nav", []int{6, 7, 10}},
-		{"scattered", "docs/user/interactive.md", "uia", []int{5, 10, 15}},
-		{"empty query", "internal/tui/model.go", "", nil},
-		{"no match", "internal/tui/model.go", "zzz", nil},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-			got := Positions(tt.path, tt.query)
-			if !slices.Equal(got, tt.want) {
-				t.Fatalf("Positions(%q, %q) = %v, want %v", tt.path, tt.query, got, tt.want)
-			}
-		})
-	}
-}

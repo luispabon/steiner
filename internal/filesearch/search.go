@@ -1,3 +1,7 @@
+// Package filesearch owns the file picker's path index and searcher. An Index
+// scans a root (git ls-files inside a repository, a fastwalk walk otherwise)
+// into append-only snapshots, and a Searcher scores queries over Items. Fuzzy
+// scoring is delegated to internal/fuzzymatch.
 package filesearch
 
 import (
@@ -10,13 +14,10 @@ import (
 	"sync"
 	"sync/atomic"
 
-	"github.com/junegunn/fzf/src/algo"
+	"github.com/luispabon/steiner/internal/fuzzymatch"
 )
 
 const (
-	// maxQueryRunes bounds the pattern so a pasted blob cannot turn every item
-	// into an O(n*m) scoring pass.
-	maxQueryRunes = 256
 	// searchChunkSize is how many candidates one worker claims per step, small
 	// enough to balance uneven path lengths across workers.
 	searchChunkSize = 4096
@@ -63,7 +64,7 @@ type Result struct {
 // Searcher matches queries against item snapshots and caches prepared queries.
 //
 // A Searcher handles one Search at a time; concurrent searches need separate
-// instances (the slab pool and the fzf globals are process-wide, the cache is
+// instances (the scratch pool and the fzf globals are process-wide, the cache is
 // not).
 type Searcher struct {
 	gen    uint64
@@ -93,7 +94,8 @@ func (s *Searcher) Search(ctx context.Context, req Request) (Result, error) {
 	if err := ctx.Err(); err != nil {
 		return Result{}, err
 	}
-	pattern, key := prepareQuery(req.Query)
+	pattern := fuzzymatch.NewPattern(req.Query)
+	key := pattern.Key()
 	res := Result{Gen: req.Gen, Query: req.Query}
 
 	if !s.genSet || req.Gen != s.gen {
@@ -101,7 +103,7 @@ func (s *Searcher) Search(ctx context.Context, req Request) (Result, error) {
 		s.gen, s.genSet = req.Gen, true
 	}
 
-	if len(pattern) == 0 {
+	if pattern.Empty() {
 		res.Matches, res.Total = emptyQueryMatches(req)
 		if err := ctx.Err(); err != nil {
 			return Result{}, err
@@ -126,23 +128,6 @@ func (s *Searcher) Search(ctx context.Context, req Request) (Result, error) {
 		s.store(cacheEntry{pattern: key, indexes: matched, covered: int32(n)})
 	}
 	return res, nil
-}
-
-// prepareQuery trims, caps, lowercases and normalizes the query, returning the
-// pattern to match and its cache key.
-func prepareQuery(query string) ([]rune, string) {
-	trimmed := strings.TrimSpace(query)
-	if trimmed == "" {
-		return nil, ""
-	}
-	runes := []rune(trimmed)
-	if len(runes) > maxQueryRunes {
-		runes = runes[:maxQueryRunes]
-	}
-	// fzf expects a pre-lowercased, pre-normalized pattern when matching is
-	// case-insensitive and normalized.
-	runes = algo.NormalizeRunes([]rune(strings.ToLower(string(runes))))
-	return runes, string(runes)
 }
 
 // lookup returns the longest cached query that is a prefix of pattern and marks
@@ -269,7 +254,7 @@ type scanResult struct {
 	heap    rankHeap
 }
 
-func (s *Searcher) scan(ctx context.Context, req Request, pattern []rune, candidates []int32) ([]int32, []Match, error) {
+func (s *Searcher) scan(ctx context.Context, req Request, pattern fuzzymatch.Pattern, candidates []int32) ([]int32, []Match, error) {
 	total := len(candidates)
 	chunks := (total + searchChunkSize - 1) / searchChunkSize
 	workers := min(runtime.GOMAXPROCS(0), chunks)
@@ -281,8 +266,8 @@ func (s *Searcher) scan(ctx context.Context, req Request, pattern []rune, candid
 		wg.Add(1)
 		go func(result *scanResult) {
 			defer wg.Done()
-			slab := getSlab()
-			defer putSlab(slab)
+			scratch := fuzzymatch.GetScratch()
+			defer fuzzymatch.PutScratch(scratch)
 			for ctx.Err() == nil {
 				chunk := int(next.Add(1)) - 1
 				if chunk >= chunks {
@@ -292,8 +277,8 @@ func (s *Searcher) scan(ctx context.Context, req Request, pattern []rune, candid
 				end := min(start+searchChunkSize, total)
 				for _, idx := range candidates[start:end] {
 					item := &req.Items[idx]
-					matched, _ := matchItem(&item.chars, pattern, false, slab)
-					if matched.Start < 0 {
+					score, ok := pattern.Score(&item.text, scratch)
+					if !ok {
 						continue
 					}
 					boost := noBoostRank
@@ -301,7 +286,7 @@ func (s *Searcher) scan(ctx context.Context, req Request, pattern []rune, candid
 						boost = int32(rank)
 					}
 					result.matched = append(result.matched, idx)
-					pushBounded(&result.heap, rank{index: idx, score: matched.Score, boost: boost, length: item.runeLen}, req.Limit)
+					pushBounded(&result.heap, rank{index: idx, score: score, boost: boost, length: int32(item.text.RuneLen())}, req.Limit)
 				}
 			}
 		}(&results[w])
