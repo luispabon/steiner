@@ -480,7 +480,7 @@ func refreshToken(ctx context.Context, conf *oauth2.Config, httpClient *http.Cli
 	inner := conf.TokenSource(withHTTPClient(ctx, httpClient), token)
 	refreshed, err := oauth2.ReuseTokenSourceWithExpiry(token, inner, proactiveRefreshWindow).Token()
 	if err != nil {
-		return nil, fmt.Errorf("refresh token: %w", redactRefreshError(ctx, err))
+		return nil, fmt.Errorf("refresh token: %w", redactTokenEndpointError(ctx, err))
 	}
 	return preserveTokenMetadata(refreshed, token), nil
 }

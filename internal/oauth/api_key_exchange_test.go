@@ -47,7 +47,50 @@ func TestExchangeOpenAIAPIKey(t *testing.T) {
 	}
 }
 
-func TestExchangeOpenAIAPIKeyReturnsErrorBodyReadError(t *testing.T) {
+// TestExchangeOpenAIAPIKeyNonSuccessRedactsBody proves a rejected exchange reports
+// its status without quoting the endpoint response.
+func TestExchangeOpenAIAPIKeyNonSuccessRedactsBody(t *testing.T) {
+	const secret = "secret-rejected-credential"
+
+	cases := []struct {
+		name   string
+		status int
+		body   string
+		want   string
+	}{
+		{
+			name:   "bad request",
+			status: http.StatusBadRequest,
+			body:   `{"error":"invalid_grant","error_description":"` + secret + ` rejected"}`,
+			want:   "exchange api key: token endpoint request failed: status 400",
+		},
+		{
+			name:   "server error",
+			status: http.StatusInternalServerError,
+			body:   "<html>" + secret + "</html>",
+			want:   "exchange api key: token endpoint request failed: status 500",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			server := tokenEndpointBodyServer(t, tc.status, "application/json", tc.body)
+
+			_, err := ExchangeOpenAIAPIKey(context.Background(), server.URL, "client-id", "id-token", server.Client())
+			if err == nil {
+				t.Fatal("ExchangeOpenAIAPIKey() error = nil, want the rejected exchange")
+			}
+			if got := err.Error(); got != tc.want {
+				t.Errorf("ExchangeOpenAIAPIKey() error = %q, want %q", got, tc.want)
+			}
+			assertTokenErrorRedacted(t, err, secret)
+		})
+	}
+}
+
+// TestExchangeOpenAIAPIKeyNonSuccessDoesNotReadBody proves a non-2xx response is
+// reported by its status alone, so a failing body read cannot replace it.
+func TestExchangeOpenAIAPIKeyNonSuccessDoesNotReadBody(t *testing.T) {
 	readErr := errors.New("body read failed")
 	client := &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
 		return &http.Response{
@@ -58,8 +101,42 @@ func TestExchangeOpenAIAPIKeyReturnsErrorBodyReadError(t *testing.T) {
 	})}
 
 	_, err := ExchangeOpenAIAPIKey(context.Background(), "http://example.test/token", "client-id", "id-token", client)
-	if !errors.Is(err, readErr) {
-		t.Fatalf("error = %v, want body read error", err)
+	const want = "exchange api key: token endpoint request failed: status 400"
+	if err == nil || err.Error() != want {
+		t.Fatalf("ExchangeOpenAIAPIKey() error = %v, want %q", err, want)
+	}
+	if errors.Is(err, readErr) {
+		t.Error("ExchangeOpenAIAPIKey() error reports the body read, which the status-only path never performs")
+	}
+}
+
+// TestExchangeOpenAIAPIKeyDecodeErrorRedactsBody proves a 2xx body that fails to
+// decode is reported without quoting its fragments.
+func TestExchangeOpenAIAPIKeyDecodeErrorRedactsBody(t *testing.T) {
+	const secret = "secret-malformed-credential"
+	const want = "decode api key exchange response failed"
+
+	cases := []struct {
+		name string
+		body string
+	}{
+		{name: "truncated json", body: `{"access_token":"` + secret},
+		{name: "not json", body: "access_token=" + secret},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			server := tokenEndpointBodyServer(t, http.StatusOK, "application/json", tc.body)
+
+			_, err := ExchangeOpenAIAPIKey(context.Background(), server.URL, "client-id", "id-token", server.Client())
+			if err == nil {
+				t.Fatal("ExchangeOpenAIAPIKey() error = nil, want the decode failure")
+			}
+			if got := err.Error(); got != want {
+				t.Errorf("ExchangeOpenAIAPIKey() error = %q, want %q", got, want)
+			}
+			assertTokenErrorRedacted(t, err, secret)
+		})
 	}
 }
 

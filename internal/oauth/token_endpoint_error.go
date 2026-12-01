@@ -8,14 +8,14 @@ import (
 	"golang.org/x/oauth2"
 )
 
-// redactRefreshError reports a failed token request without quoting or exposing
+// redactTokenEndpointError reports a failed token request without quoting or exposing
 // what the endpoint returned. oauth2 formats the response body into its retrieve
 // errors and into the parse errors it reports for a 2xx body, so every
 // non-context failure is reduced to a fixed category plus the HTTP status when
 // one is known. A cancelled or timed-out request keeps its cause for errors.Is
 // only: oauth2 reports a body read aborted by the context without wrapping the
 // cause, so the refresh context is consulted as well.
-func redactRefreshError(ctx context.Context, err error) error {
+func redactTokenEndpointError(ctx context.Context, err error) error {
 	if ctxErr := ctx.Err(); ctxErr != nil {
 		return &refreshCancelledError{cause: ctxErr}
 	}

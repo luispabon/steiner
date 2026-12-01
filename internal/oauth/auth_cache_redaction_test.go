@@ -27,6 +27,35 @@ func tokenEndpointBodyServer(t *testing.T, status int, contentType, body string)
 	return server
 }
 
+// assertTokenErrorRedacted fails if secret appears in err or in any error
+// reachable through Unwrap, or if an oauth2.RetrieveError is reachable, since it
+// carries the response body.
+func assertTokenErrorRedacted(t *testing.T, err error, secret string) {
+	t.Helper()
+	var retrieve *oauth2.RetrieveError
+	if errors.As(err, &retrieve) {
+		t.Error("error chain exposes *oauth2.RetrieveError, whose body can hold credentials")
+	}
+	var walk func(error)
+	walk = func(e error) {
+		if e == nil {
+			return
+		}
+		if strings.Contains(e.Error(), secret) {
+			t.Errorf("error %T quotes the token endpoint response: %q", e, e.Error())
+		}
+		switch u := e.(type) {
+		case interface{ Unwrap() error }:
+			walk(u.Unwrap())
+		case interface{ Unwrap() []error }:
+			for _, inner := range u.Unwrap() {
+				walk(inner)
+			}
+		}
+	}
+	walk(err)
+}
+
 // TestAuthResolverRefreshErrorRedactsTokenEndpointBody proves a failed refresh
 // reports a fixed category, plus the status of a rejected request, without
 // quoting or otherwise exposing what the token endpoint returned.

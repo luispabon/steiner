@@ -3,8 +3,8 @@ package oauth
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"net/url"
 	"strings"
@@ -48,18 +48,16 @@ func ExchangeOpenAIAPIKey(ctx context.Context, tokenURL, clientID, idToken strin
 	}()
 
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
-		body, err := io.ReadAll(io.LimitReader(resp.Body, 1000))
-		if err != nil {
-			return "", fmt.Errorf("read api key exchange error response: %w", err)
-		}
-		return "", fmt.Errorf("exchange api key: %s: %s", resp.Status, strings.TrimSpace(string(body)))
+		// The body is not read: it can hold credentials, and the status is enough to act on.
+		return "", fmt.Errorf("exchange api key: %w", &tokenEndpointError{status: resp.StatusCode})
 	}
 
 	var payload struct {
 		AccessToken string `json:"access_token"`
 	}
 	if err := json.NewDecoder(resp.Body).Decode(&payload); err != nil {
-		return "", fmt.Errorf("decode api key exchange response: %w", err)
+		// json errors can quote body fragments, so the decoder error is not wrapped.
+		return "", errors.New("decode api key exchange response failed")
 	}
 	if strings.TrimSpace(payload.AccessToken) == "" {
 		return "", fmt.Errorf("api key exchange response missing access_token")
