@@ -125,7 +125,7 @@ func (o *Orchestrator) Run(ctx context.Context) (manifest Manifest, err error) {
 // reportFailureIfNeeded generates a failure report if Run is returning with
 // a non-nil error on a manifest that has already been assigned a RunID.
 func (o *Orchestrator) phaseRuntimeContext(ctx context.Context, worktreePath, hostCommonDir string, hostGitEnv []string, status, detail string) (PhaseRuntimeContext, error) {
-	if _, ok := o.deps.RunnerFactory.(ContextPhaseRunnerFactory); !ok || status == "" {
+	if _, ok := o.deps.RunnerFactory.(ContextPhaseRunnerFactory); !ok {
 		return PhaseRuntimeContext{}, nil
 	}
 	gitDir, commonDir, err := ResolveWorktreeGitDirs(ctx, worktreePath)
@@ -150,10 +150,6 @@ func (o *Orchestrator) emitSandboxStatus(status, detail string) {
 	message := "sandbox " + status
 	if detail != "" {
 		message += ": " + detail
-	} else if status == "unavailable" {
-		message += ": bubblewrap prerequisite unavailable"
-	} else {
-		message += ": sandbox disabled by config"
 	}
 	if o.deps.Events != nil {
 		o.deps.Events.Emit(output.NewSandboxStatusEvent(status, message))
@@ -426,8 +422,10 @@ func (o *Orchestrator) tryFailureReport(ctx context.Context, store *ManifestStor
 		return
 	}
 	outcome := ReviewOutcome{
-		Passed:    false,
-		Attempted: string(manifest.CurrentPhase),
+		Passed:        false,
+		Attempted:     string(manifest.CurrentPhase),
+		SandboxStatus: o.deps.SandboxStatus,
+		SandboxDetail: o.deps.SandboxDetail,
 	}
 	report, err := GenerateFinalReport(ctx, *manifest, outcome)
 	if err != nil {
@@ -476,8 +474,10 @@ func (o *Orchestrator) finalizeRun(ctx context.Context, store *ManifestStore, ma
 	manualRequired := closeoutOutcomeUnknown(*manifest)
 
 	outcome := ReviewOutcome{
-		Passed:  manifest.PhaseStatuses[PhaseReview] == PhaseStatusDone,
-		Summary: "review phase completed",
+		Passed:        manifest.PhaseStatuses[PhaseReview] == PhaseStatusDone,
+		Summary:       "review phase completed",
+		SandboxStatus: o.deps.SandboxStatus,
+		SandboxDetail: o.deps.SandboxDetail,
 	}
 	if !outcome.Passed {
 		outcome.Attempted = string(manifest.CurrentPhase)

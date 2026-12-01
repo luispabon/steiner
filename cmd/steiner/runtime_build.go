@@ -105,6 +105,7 @@ type runtimeBuildOptions struct {
 	SandboxWriteRoot string
 	SandboxStatus    string
 	SandboxDetail    string
+	SandboxWarning   bool
 }
 
 func buildRuntimeWithRoots(ctx context.Context, cmd *cobra.Command, flags *cliFlags, projectRoot, workDir, modelAlias string) (cliRuntime, error) {
@@ -193,13 +194,14 @@ func buildRuntimeWithOptions(ctx context.Context, cmd *cobra.Command, flags *cli
 		return cliRuntime{}, err
 	}
 	sl.step("Discovering skills", fmt.Sprintf("%d found", len(skillNames)))
-	sb, status, err := buildRuntimeSandbox(&cfg, projectRoot, workDir, homeDir, sl, options)
+	sb, status, detail, err := buildRuntimeSandbox(&cfg, projectRoot, workDir, homeDir, sl, options)
 	if err != nil {
 		closeRuntime(&rt)
 		return cliRuntime{}, err
 	}
 	if options.SandboxStatus != "" {
 		status = options.SandboxStatus
+		detail = options.SandboxDetail
 	}
 	if status == "active" && options.SandboxScope != nil {
 		if sb == nil {
@@ -216,7 +218,13 @@ func buildRuntimeWithOptions(ctx context.Context, cmd *cobra.Command, flags *cli
 	sl.step("Sandbox", status)
 	wireSandboxTmpWarning(sb, events)
 
-	emitSandboxWarning(cfg, status, events)
+	if !options.SandboxWarning {
+		if flags.modelRequirement == requireOneshotModels {
+			emitSandboxEnvWarning(cfg, status, events)
+		} else {
+			emitSandboxWarning(cfg, status, detail, events)
+		}
+	}
 	emitProjectContextDeprecationWarning(cfg, events)
 
 	// Connect MCP servers after the sandbox exists (so server commands can be
@@ -291,6 +299,7 @@ func buildRuntimeWithOptions(ctx context.Context, cmd *cobra.Command, flags *cli
 	return cliRuntime{
 		cfg:                          cfg,
 		sandboxStatus:                status,
+		sandboxDetail:                detail,
 		configWarnings:               projectContextConfigWarnings(cfg),
 		providerFactory:              providerFactory,
 		httpClient:                   httpClient,

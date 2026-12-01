@@ -32,8 +32,10 @@ func TestAssembleAndWriteFinalReportSuccess(t *testing.T) {
 		FilesChanged: []string{"internal/oneshot/report.go", "internal/oneshot/report_test.go"},
 	}
 	review := ReviewOutcome{
-		Summary: "review passed",
-		Passed:  true,
+		Summary:       "review passed",
+		Passed:        true,
+		SandboxStatus: "bypassed",
+		SandboxDetail: "cli_unsafe",
 		ChangesMade: []string{
 			"assembled a bounded final report",
 			"wrote the report to the run planning folder",
@@ -51,6 +53,9 @@ func TestAssembleAndWriteFinalReportSuccess(t *testing.T) {
 	}
 
 	report := AssembleFinalReport(manifest, git, review)
+	if report.SandboxStatus != review.SandboxStatus || report.SandboxDetail != review.SandboxDetail {
+		t.Fatalf("sandbox report status/detail = %q/%q, want %q/%q", report.SandboxStatus, report.SandboxDetail, review.SandboxStatus, review.SandboxDetail)
+	}
 	if got, want := report.Status, "success"; got != want {
 		t.Fatalf("Status = %q, want %q", got, want)
 	}

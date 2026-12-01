@@ -724,7 +724,7 @@ func TestBuildRuntimeSandbox_Bypassed(t *testing.T) {
 		Sandbox: config.SandboxConfig{Enabled: false},
 	}
 
-	sb, status, err := buildRuntimeSandbox(&cfg, "/tmp", "/tmp", "/tmp", nil, runtimeBuildOptions{})
+	sb, status, _, err := buildRuntimeSandbox(&cfg, "/tmp", "/tmp", "/tmp", nil, runtimeBuildOptions{})
 	if err != nil {
 		t.Fatalf("expected nil error when sandbox is disabled, got: %v", err)
 	}
@@ -743,7 +743,7 @@ func TestBuildRuntimeSandbox_Unavailable(t *testing.T) {
 		Sandbox: config.SandboxConfig{Enabled: true},
 	}
 
-	sb, status, err := buildRuntimeSandbox(&cfg, "/tmp", "/tmp", "/tmp", nil, runtimeBuildOptions{})
+	sb, status, _, err := buildRuntimeSandbox(&cfg, "/tmp", "/tmp", "/tmp", nil, runtimeBuildOptions{})
 	if err != nil {
 		t.Fatalf("expected nil error, got: %v", err)
 	}
@@ -784,7 +784,7 @@ func TestEmitSandboxWarning_EnvPassthroughAll(t *testing.T) {
 			var emitted []output.Event
 			sink := output.SinkFunc(func(e output.Event) { emitted = append(emitted, e) })
 
-			emitSandboxWarning(tt.cfg, "active", sink)
+			emitSandboxWarning(tt.cfg, "active", "", sink)
 
 			if !tt.wantEmitted {
 				if len(emitted) != 0 {
@@ -842,7 +842,7 @@ func TestEmitSandboxWarning_BypassedMessageByDisabledBy(t *testing.T) {
 			var emitted []output.Event
 			sink := output.SinkFunc(func(e output.Event) { emitted = append(emitted, e) })
 
-			emitSandboxWarning(cfg, "bypassed", sink)
+			emitSandboxWarning(cfg, "bypassed", cfg.Sandbox.DisabledBy, sink)
 
 			if len(emitted) == 0 {
 				t.Fatal("expected a SandboxStatusEvent, got none")

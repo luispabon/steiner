@@ -35,26 +35,6 @@ var listOneshotRuns = oneshot.ListRuns
 
 var resolveOneshotCloseout = oneshot.ResolveCloseout
 
-func resolveOneshotSandboxDecision(cfg config.Config) (string, string) {
-	if !cfg.Sandbox.Enabled {
-		return "bypassed", cfg.Sandbox.DisabledBy
-	}
-	if err := sandbox.PrereqCheck(); err != nil {
-		return "unavailable", err.Error()
-	}
-	return "active", ""
-}
-
-func oneshotSandboxDetail(cfg config.Config, status string) string {
-	if status == "bypassed" {
-		return cfg.Sandbox.DisabledBy
-	}
-	if status == "unavailable" {
-		return "bubblewrap prerequisite unavailable"
-	}
-	return ""
-}
-
 type phaseRunner struct {
 	runner cliRunner
 	// steers is the launching session's steer queue, or nil when headless.
@@ -115,12 +95,13 @@ func newPhaseRunner(ctx context.Context, cmd *cobra.Command, flags *cliFlags, pa
 	phaseFlags.startupLog = nil
 	var runtime cliRuntime
 	var err error
-	if params.SandboxScope.WorkTree != "" {
+	if params.SandboxWriteRoot != "" {
 		runtime, err = buildPhaseRuntimeWithOptions(ctx, cmd, &phaseFlags, params.ProjectRoot, params.WorkDir, params.ModelAlias, runtimeBuildOptions{
 			SandboxScope:     &params.SandboxScope,
 			SandboxWriteRoot: params.SandboxWriteRoot,
 			SandboxStatus:    params.SandboxStatus,
 			SandboxDetail:    params.SandboxDetail,
+			SandboxWarning:   true,
 		})
 	} else {
 		runtime, err = buildPhaseRuntime(ctx, cmd, &phaseFlags, params.ProjectRoot, params.WorkDir, params.ModelAlias)
@@ -273,7 +254,7 @@ func runOneshotTask(cmd *cobra.Command, flags *cliFlags, task string) error {
 	if err := oneshot.RequireSubAgents(rt.cfg); err != nil {
 		return err
 	}
-	detail := oneshotSandboxDetail(rt.cfg, rt.sandboxStatus)
+	detail := rt.sandboxDetail
 
 	identity, err := oneshot.NewRunIdentity(task)
 	if err != nil {
@@ -288,7 +269,7 @@ func runOneshotTask(cmd *cobra.Command, flags *cliFlags, task string) error {
 		Config:        rt.cfg,
 		SessionStore:  rt.sessionStore,
 		SandboxStatus: rt.sandboxStatus,
-		SandboxDetail: detail,
+		SandboxDetail: rt.sandboxDetail,
 		RunnerFactory: phaseRunnerFactory{
 			sandboxStatus: rt.sandboxStatus,
 			sandboxDetail: detail,
@@ -327,7 +308,7 @@ func runOneshotResume(cmd *cobra.Command, flags *cliFlags, resumeID string) erro
 	if err := oneshot.RequireSubAgents(rt.cfg); err != nil {
 		return err
 	}
-	detail := oneshotSandboxDetail(rt.cfg, rt.sandboxStatus)
+	detail := rt.sandboxDetail
 
 	store := oneshot.NewManifestStore(oneshot.RunIdentity{ID: strings.TrimSpace(resumeID)}.ManifestPath(rt.projectRoot))
 	manifest, err := store.Read()
@@ -348,7 +329,7 @@ func runOneshotResume(cmd *cobra.Command, flags *cliFlags, resumeID string) erro
 		ManifestStore: store,
 		SessionStore:  rt.sessionStore,
 		SandboxStatus: rt.sandboxStatus,
-		SandboxDetail: detail,
+		SandboxDetail: rt.sandboxDetail,
 		RunnerFactory: phaseRunnerFactory{
 			sandboxStatus: rt.sandboxStatus,
 			sandboxDetail: detail,

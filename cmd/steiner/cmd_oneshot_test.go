@@ -502,6 +502,9 @@ func TestPhaseParamsProjectAgentsPathFromWorktree(t *testing.T) {
 	}
 
 	wantWorktree := filepath.Join(projectRoot, ".steiner", "worktrees", "oneshot-run-abc")
+	if got := params.SandboxWriteRoot; got != wantWorktree {
+		t.Errorf("SandboxWriteRoot = %q, want explicit worktree root %q", got, wantWorktree)
+	}
 	if got, want := params.WorkDir, wantWorktree; got != want {
 		t.Errorf("WorkDir = %q, want %q", got, want)
 	}
