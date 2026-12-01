@@ -43,7 +43,11 @@ The run ID is 8 random bytes, hex-encoded (`generateRunID`). The slug comes from
 
 ## Sandbox and worktree
 
-Each phase runtime is built by `newPhaseRunner` through `buildRuntimeWithRoots`, with the main checkout as `projectRoot` and the run worktree as `workDir` (`phaseParams`, `cmd_oneshot.go`). `buildRuntimeSandbox` (`runtime_build_sandbox.go`) passes `projectRoot` to `sandbox.New` as the writable root and `workDir` as the `--chdir` target. Sandboxed commands therefore start in the worktree, and the main checkout is the sandbox root.
+Each phase runtime uses the main checkout as the state root and the run worktree as its working directory and scoped write root. Active sandbox subprocesses start in the worktree; an invalid scope fails the runtime rather than falling back. Mounts, shared Git metadata and exceptions are described in [Oneshot scope](sandboxing.md#oneshot-scope). This contains main checkout writes, not shared Git metadata changes or all host Git effects.
+
+The public sandbox status is `active`, `bypassed` or `unavailable`. Explicit `sandbox.enabled: false` and `--unsafe` bypass it; unsupported platforms, a missing `bwrap` or a failed probe make it unavailable with the cause. Bypassed and unavailable runs warn before phases regardless of the unsupported-platform warning setting and run unsandboxed with the worktree as cwd. The final report records status and the unavailable cause.
+
+`HostGitEnv` (`internal/oneshot/host_git.go`) disables hooks with `core.hooksPath=/dev/null` and disables fsmonitor for oneshot host Git, pinning the common directory. It does not make the per-worktree Git directory, `HEAD`, index or `config.worktree` trustworthy. Writable `config.worktree` and `include.path` or `includeIf` can influence host Git; repository contents and `objects/info/alternates` are untrusted. Interactive Git is unchanged. Provider commands receive the hook and fsmonitor overrides without the common-directory pin (`providerCommandEnv`, `internal/oneshot/host_git_env.go`).
 
 ## Phase execution
 
@@ -170,9 +174,10 @@ Closeout (`closeout.go`) runs on the host, not in the sandbox.
 - Target branch: the branch's upstream (`@{u}`), else `refs/remotes/<remote>/main`, else `master`. If none resolve, closeout fails.
 - Title: the first non-blank line of `overview.md` when it is an H1, else `task_summary`, else `slug`, else `oneshot closeout`.
 - Body (`assembleCloseoutBody`): `overview.md` minus its leading H1 and the blank lines after it, then a `---` separator and `review.md`. The separator and review are added only when the trimmed review is non-empty. Without a leading H1, the whole trimmed overview is used. Bodies over 60,000 runes are cut at a line boundary with a note naming the planning dir. The user-facing title and body rule is in [Oneshot](../user/oneshot.md).
-- GitHub: pushes the branch, then runs `gh pr create` (requires `gh` on `PATH`).
-- GitLab: pushes with `merge_request` push options. It returns no URL, so `closeout_url` stays empty and the note says the merge request was created through push options.
-- Azure DevOps: pushes, then runs `az repos pr create` (requires `az` on `PATH`).
+- GitHub: pushes the branch, checks `gh auth status`, then runs `gh pr create`, with `gh pr view` for an existing request (requires `gh` on `PATH`). `gh pr create` can publish an unpublished branch, but oneshot explicitly pushes first.
+- GitLab: pushes with `merge_request` push options, without `glab`. It returns no URL, so `closeout_url` stays empty and the note says the merge request was created through push options.
+- Azure DevOps: pushes, then runs `az repos pr create` against the published ref (requires `az` on `PATH`).
+- Provider calls inherit hook and fsmonitor overrides but not the common-directory pin. No separate push prevention flags are added.
 - States: `created` (with `closeout_url` and `closeout_provider`), `unsupported`, `skipped`, `failed`, `unknown`, and `retry_authorized`. `Closeout` returns the first four. Finalization records `unknown` when the call errors, because the request may have reached the provider, and a result it cannot persist leaves any pending `closeout_intent` in place, which classifies the run as unknown in the same way. Manual resolution records `created` with an operator-supplied URL or `retry_authorized`. Every closeout error and every persisted `closeout_intent` without a recorded result is an unknown external outcome and is never retried automatically. A manifest without `finalization_version` whose `closeout_state` is empty or `failed` counts as unknown too, since it cannot prove the external request did not happen. Such a run becomes resumable again only through [manual resolution](#manual-closeout-resolution).
 
 ## Manual closeout resolution

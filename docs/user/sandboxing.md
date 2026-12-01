@@ -29,9 +29,9 @@ Treat it as protection against mistakes, not against deliberately malicious code
 
 ## Platform support and fallback
 
-The sandbox works on Linux with `bwrap` on `PATH`. Install it with `sudo apt-get install bubblewrap`, `sudo dnf install bubblewrap`, or `apk add bubblewrap`.
+The sandbox works on Linux with `bwrap` on `PATH`. For oneshot status and warnings, see [Sandbox and Git limits](oneshot.md#sandbox-and-git-limits). Install it with `sudo apt-get install bubblewrap`, `sudo dnf install bubblewrap`, or `apk add bubblewrap`.
 
-**If the sandbox is unavailable, Steiner does not refuse to run.** On macOS or Windows, or on Linux when `bwrap` is missing or cannot create a namespace, Steiner starts with the sandbox unavailable and runs `bash`, custom tools, MCP stdio servers, and language servers directly on the host. It shows a warning that tools run unsandboxed. Setting `sandbox.warning_on_unsupported_platform: false` hides that warning. On Windows, use WSL2 or a Linux VM to get the sandbox.
+**If the sandbox is unavailable, Steiner does not refuse to run.** On macOS or Windows, or on Linux when `bwrap` is missing or cannot create a namespace, Steiner starts with the sandbox unavailable and runs `bash`, custom tools, MCP stdio servers, and language servers directly on the host. It shows a warning that tools run unsandboxed. Setting `sandbox.warning_on_unsupported_platform: false` hides that warning outside oneshot. Oneshot always warns before phases. On Windows, use WSL2 or a Linux VM to get the sandbox.
 
 Path policy for the built-in file tools, plan-mode `mutate` limits, and MCP approval still apply without the sandbox.
 
@@ -41,7 +41,7 @@ Path policy for the built-in file tools, plan-mode `mutate` limits, and MCP appr
 steiner --unsafe
 ```
 
-`--unsafe`, or `sandbox.enabled: false` in config, runs subprocesses directly on the host for the whole session. Unless `sandbox.warning_on_unsupported_platform` is false, Steiner shows a warning naming the source: `--unsafe`, the project config, or the global config. Without the sandbox there are no sandbox denial prompts. `--unsafe` is independent of project trust (see [Configuration](configuration.md)).
+`--unsafe`, or `sandbox.enabled: false` in config, runs subprocesses directly on the host for the whole session. Unless `sandbox.warning_on_unsupported_platform` is false, Steiner shows a warning naming the source: `--unsafe`, the project config, or the global config. Oneshot always warns before phases. Without the sandbox there are no sandbox denial prompts. `--unsafe` is independent of project trust (see [Configuration](configuration.md)).
 
 ## Filesystem inside the sandbox
 
@@ -66,12 +66,18 @@ sandbox:
 
 See the [`sandbox` block](configuration.md#sandbox-block) and [`permissions` block](configuration.md#permissions-block).
 
+### Oneshot write scope
+
+With an active sandbox, oneshot uses the run worktree as its writable checkout and keeps its `.git` pointer read-only. Shared Git `objects`, `refs`, `logs` and `worktrees` directories are writable, as is `reftable` when present. All worktree administrative metadata is shared and writable, and refs for other branches can change. The common Git root, hooks, config, `info` and `packed-refs` are not writable. Operations requiring changes to `packed-refs` or `rr-cache` are unavailable; even deleting a loose ref may require a `packed-refs` lock with Git's files backend.
+
+This scope contains main checkout writes, not shared Git metadata changes. `objects/info/alternates`, worktree Git configuration and repository contents remain untrusted. The sandbox home under the main root remains writable, as do the normal temporary and cache mounts and any permitted external host mounts. Writable host mounts overlapping the checkout or scoped Git paths are rejected. See [Oneshot sandbox and Git limits](oneshot.md#sandbox-and-git-limits) for fallback and host Git risks.
+
 ### Plan mode
 
 In plan mode, sandboxed `bash` and custom tools see the project read-only, except:
 
 - `.steiner/plans/` and `.steiner/security/`, only when they are real directories inside the project and not symlinks
-- `.git`, and for a linked worktree its git directory and the shared repository directory, so plan-mode `bash` can stage, commit, and create branches
+- `.git`, and for a linked worktree its git directory and the shared repository directory, so plan-mode `bash` can stage, commit, and create branches. Oneshot uses the narrower Git scope above instead.
 
 A symlinked `.steiner`, sandbox home, or sandbox `/tmp` is rejected rather than mounted writable. Steiner still writes saved bash output under `.steiner/tmp/bash-output/` itself, but sandboxed commands cannot write there in plan mode.
 
@@ -136,7 +142,7 @@ A sandbox denial or SSH-config denial prompts with **Allow once** or **Deny** on
 ### Non-interactive runs
 
 - `steiner --exec` reads the answer from the terminal (`/dev/tty`) when one is available, otherwise from stdin. `y` or `yes` approves; anything else, or no input, denies. Each prompt is answered separately.
-- [Oneshot](oneshot.md) runs have nobody to ask, so every prompt is denied. Edits inside the run worktree need no approval; a path outside it is refused rather than approved, and a sandbox denial is returned without an unsandboxed retry. The refusal depends on `paths.project_root_only`, which defaults to `true`: setting it to `false` turns it off, and oneshot runs can then write outside the worktree.
+- [Oneshot](oneshot.md) runs have nobody to ask, so every prompt is denied. Edits inside the run worktree need no approval; a path outside it is refused rather than approved, and a sandbox denial is returned without an unsandboxed retry. The path refusal depends on `paths.project_root_only`, which defaults to `true`; setting it to `false` turns that refusal off. Subprocess write containment depends separately on an active sandbox.
 - MCP `ask` tools use the same approval input in `--exec`. Oneshot denies calls that require approval. See [MCP](mcp.md).
 
 ### Avoiding prompts
