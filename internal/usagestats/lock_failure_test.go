@@ -60,8 +60,9 @@ func TestRecorderDegradesWhenLockFails(t *testing.T) {
 	// file, otherwise the assertion races the writer.
 	drainCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	if err := recorder.Drain(drainCtx); err != nil {
-		t.Fatalf("Drain: %v", err)
+	// The failed write gets its one retry, which fails the same way and is dropped.
+	if err := recorder.Drain(drainCtx); !errors.Is(err, errRetryDropped) {
+		t.Fatalf("Drain = %v, want errRetryDropped", err)
 	}
 
 	if _, err := os.Stat(recorder.store.path); !os.IsNotExist(err) {

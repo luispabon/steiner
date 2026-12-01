@@ -121,6 +121,88 @@ func TestRunAuthCodeFlowContextCancellation(t *testing.T) {
 	}
 }
 
+// TestRunAuthCodeFlowExchangeErrorRedactsTokenEndpointBody proves a rejected code
+// exchange reports its status without quoting the token endpoint response.
+func TestRunAuthCodeFlowExchangeErrorRedactsTokenEndpointBody(t *testing.T) {
+	const secret = "secret-login-credential"
+
+	cases := []struct {
+		name        string
+		status      int
+		contentType string
+		body        string
+		want        string
+	}{
+		{
+			name:        "bad request with error description",
+			status:      http.StatusBadRequest,
+			contentType: "application/json",
+			body:        `{"error":"invalid_grant","error_description":"` + secret + ` rejected","access_token":"` + secret + `"}`,
+			want:        "exchange code for token: token endpoint request failed: status 400",
+		},
+		{
+			name:        "server error with raw body",
+			status:      http.StatusInternalServerError,
+			contentType: "text/plain",
+			body:        "upstream failure " + secret,
+			want:        "exchange code for token: token endpoint request failed: status 500",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			tokenServer := tokenEndpointBodyServer(t, tc.status, tc.contentType, tc.body)
+			cfg := FlowConfig{
+				Endpoint: oauth2.Endpoint{
+					AuthURL:  tokenServer.URL + "/auth",
+					TokenURL: tokenServer.URL + "/token",
+				},
+				ClientID:     "test_client",
+				CallbackPath: "/callback",
+				Scopes:       []string{"openid"},
+				OpenBrowser:  simulateCallbackBrowser(t),
+			}
+
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+
+			_, err := RunAuthCodeFlow(ctx, cfg)
+			if err == nil {
+				t.Fatal("RunAuthCodeFlow() error = nil, want the rejected exchange")
+			}
+			if got := err.Error(); got != tc.want {
+				t.Errorf("RunAuthCodeFlow() error = %q, want %q", got, tc.want)
+			}
+			assertTokenErrorRedacted(t, err, secret)
+		})
+	}
+}
+
+// simulateCallbackBrowser stands in for the browser: it follows the auth URL's
+// redirect to the local callback server with a test authorization code.
+func simulateCallbackBrowser(t *testing.T) func(string) error {
+	return func(authURL string) error {
+		u, err := url.Parse(authURL)
+		if err != nil {
+			return err
+		}
+		ru, err := url.Parse(u.Query().Get("redirect_uri"))
+		if err != nil {
+			return err
+		}
+		callbackURL := fmt.Sprintf("http://localhost:%s/callback?code=test_code&state=%s", ru.Port(), u.Query().Get("state"))
+		go func() {
+			resp, err := http.Get(callbackURL) //nolint:noctx
+			if err != nil {
+				t.Errorf("callback request: %v", err)
+				return
+			}
+			_ = resp.Body.Close()
+		}()
+		return nil
+	}
+}
+
 func TestGenerateState(t *testing.T) {
 	state1, err := generateState()
 	if err != nil {

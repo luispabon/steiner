@@ -262,7 +262,8 @@ func TestConcurrentRecordersOnOneStoreLoseNothing(t *testing.T) {
 }
 
 // TestPersistWriteFailureIsLoggedAndDoesNotBlock proves a store write failure is
-// logged by the writer and neither blocks Record nor fails Drain.
+// logged by the writer and neither blocks Record nor hangs Drain: the failed
+// batch gets its one retry, then Drain reports the drop.
 func TestPersistWriteFailureIsLoggedAndDoesNotBlock(t *testing.T) {
 	rec := newLockedTestRecorder(t, failingFileLocker{})
 	logs := make(chan string, 4)
@@ -274,7 +275,9 @@ func TestPersistWriteFailureIsLoggedAndDoesNotBlock(t *testing.T) {
 	}
 
 	rec.Record(usageObservation("a"))
-	mustDrain(t, rec)
+	if err := drainRecorder(rec); !errors.Is(err, errRetryDropped) {
+		t.Fatalf("Drain = %v, want errRetryDropped", err)
+	}
 
 	select {
 	case msg := <-logs:
@@ -289,62 +292,211 @@ func TestPersistWriteFailureIsLoggedAndDoesNotBlock(t *testing.T) {
 	}
 }
 
-// lockOnceLocker fails the first lock acquisition and succeeds afterwards, so a
-// test can drive one failed batch followed by a recoverable one.
-type lockOnceLocker struct {
-	mu     sync.Mutex
-	failed bool
+// passLocker is a fileLocker that always succeeds, for tests that only exercise
+// the writer and not a real lock.
+type passLocker struct{}
+
+func (passLocker) lock(uintptr) error   { return nil }
+func (passLocker) unlock(uintptr) error { return nil }
+
+// scriptedLocker numbers its lock calls from 1. A call that fails returns an
+// error without reaching base, so a test picks which store writes fail.
+type scriptedLocker struct {
+	base  fileLocker
+	fails func(call int) bool
+
+	mu    sync.Mutex
+	calls int
 }
 
-func (l *lockOnceLocker) lock(uintptr) error {
+func (l *scriptedLocker) lock(fd uintptr) error {
+	l.mu.Lock()
+	l.calls++
+	call := l.calls
+	l.mu.Unlock()
+	if l.fails(call) {
+		return errors.New("locking unavailable")
+	}
+	return l.base.lock(fd)
+}
+
+func (l *scriptedLocker) unlock(fd uintptr) error { return l.base.unlock(fd) }
+
+func (l *scriptedLocker) lockCalls() int {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if l.failed {
-		return nil
-	}
-	l.failed = true
-	return errors.New("locking unavailable")
+	return l.calls
 }
 
-func (l *lockOnceLocker) unlock(uintptr) error { return nil }
+// failFirstCall fails only the first lock call.
+func failFirstCall(call int) bool { return call == 1 }
 
-// TestWriterPersistsAfterFailedBatch proves a failed batch does not wedge the
-// writer: once the store accepts writes again, the next recorded delta reaches
-// the store while the failed batch stays out of it.
-func TestWriterPersistsAfterFailedBatch(t *testing.T) {
-	rec := newLockedTestRecorder(t, &lockOnceLocker{})
-	logs := make(chan string, 4)
+// captureWriterLogs routes rec's writer logs to the returned channel. Call it
+// before the first Record, so the writer never reads logf while it is replaced.
+func captureWriterLogs(rec *Recorder) <-chan string {
+	logs := make(chan string, 16)
 	rec.writer.logf = func(format string, args ...any) {
 		select {
 		case logs <- fmt.Sprintf(format, args...):
 		default:
 		}
 	}
+	return logs
+}
+
+// waitForLog returns once a logged message contains substr.
+func waitForLog(t *testing.T, logs <-chan string, substr string) {
+	t.Helper()
+	timeout := time.After(5 * time.Second)
+	for {
+		select {
+		case msg := <-logs:
+			if strings.Contains(msg, substr) {
+				return
+			}
+		case <-timeout:
+			t.Fatalf("no log containing %q", substr)
+		}
+	}
+}
+
+// TestWriterRetriesFailedBatchOnNextAdd proves a failed batch is written again on
+// the next add, ahead of that add's batch, and each delta reaches the store once.
+func TestWriterRetriesFailedBatchOnNextAdd(t *testing.T) {
+	locker := &scriptedLocker{base: passLocker{}, fails: failFirstCall}
+	rec := newLockedTestRecorder(t, locker)
+	logs := captureWriterLogs(rec)
 
 	rec.Record(usageObservation("a"))
-	mustDrain(t, rec)
-
-	select {
-	case msg := <-logs:
-		if !strings.Contains(msg, "lock store file") {
-			t.Fatalf("failure log = %q, want the store lock error", msg)
-		}
-	default:
-		t.Fatal("failed batch was not logged")
-	}
-	if _, err := os.Stat(rec.store.path); !os.IsNotExist(err) {
-		t.Fatalf("failed batch reached the store: %v", err)
-	}
-
+	waitForLog(t, logs, "retrying once")
 	rec.Record(usageObservation("b"))
 	mustDrain(t, rec)
 
 	stored := rec.store.load()
-	if b := stored[usageKey("b")]; b == nil || b.Requests != 1 {
-		t.Fatalf("bucket b = %+v, want the batch after the failure persisted", b)
+	for _, alias := range []string{"a", "b"} {
+		if b := stored[usageKey(alias)]; b == nil || b.Requests != 1 || b.InputTokens != 10 {
+			t.Errorf("bucket %s = %+v, want 1 request and 10 input tokens", alias, b)
+		}
 	}
-	if b := stored[usageKey("a")]; b != nil {
-		t.Errorf("bucket a = %+v, want the failed batch dropped from persistence", b)
+	// The failed write, the retry of a, then the batch holding b.
+	if got := locker.lockCalls(); got != 3 {
+		t.Errorf("store writes = %d, want 3", got)
+	}
+}
+
+// TestDrainRetriesFailedBatchWithoutFurtherAdd proves Drain makes the final
+// attempt for a batch that failed with no later add.
+func TestDrainRetriesFailedBatchWithoutFurtherAdd(t *testing.T) {
+	locker := &scriptedLocker{base: passLocker{}, fails: failFirstCall}
+	rec := newLockedTestRecorder(t, locker)
+
+	rec.Record(usageObservation("a"))
+	mustDrain(t, rec)
+
+	if b := rec.store.load()[usageKey("a")]; b == nil || b.Requests != 1 {
+		t.Fatalf("bucket a = %+v, want the retried batch persisted", b)
+	}
+	if got := locker.lockCalls(); got != 2 {
+		t.Errorf("store writes = %d, want 2", got)
+	}
+}
+
+// TestPersistentFailureDropsBatchAfterOneRetry proves a batch is written at most
+// twice, then dropped and logged, and that Drain reports the drop without waiting
+// for its deadline.
+func TestPersistentFailureDropsBatchAfterOneRetry(t *testing.T) {
+	locker := &scriptedLocker{base: passLocker{}, fails: func(int) bool { return true }}
+	rec := newLockedTestRecorder(t, locker)
+	logs := captureWriterLogs(rec)
+
+	rec.Record(usageObservation("a"))
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	start := time.Now()
+	if err := rec.Drain(ctx); !errors.Is(err, errRetryDropped) {
+		t.Fatalf("Drain = %v, want errRetryDropped", err)
+	}
+	if elapsed := time.Since(start); elapsed > 2*time.Second {
+		t.Errorf("Drain took %v, want it to return well before its 5s deadline", elapsed)
+	}
+	if got := locker.lockCalls(); got != 2 {
+		t.Errorf("store writes = %d, want 2 (first attempt and one retry)", got)
+	}
+	waitForLog(t, logs, "dropped 1 buckets after a failed retry")
+	if _, err := os.Stat(rec.store.path); !os.IsNotExist(err) {
+		t.Errorf("store file written despite failed writes: %v", err)
+	}
+}
+
+// TestRetryKeepsConcurrentDeltasApart proves deltas recorded while a retry is in
+// flight are neither lost nor merged into it: each delta is counted once.
+func TestRetryKeepsConcurrentDeltasApart(t *testing.T) {
+	gate := newGateLocker()
+	t.Cleanup(gate.unlockAll)
+	locker := &scriptedLocker{base: gate, fails: failFirstCall}
+	rec := newLockedTestRecorder(t, locker)
+	logs := captureWriterLogs(rec)
+
+	rec.Record(usageObservation("a"))
+	waitForLog(t, logs, "retrying once")
+	rec.Record(usageObservation("b"))
+	waitAcquired(t, gate) // the retry of a is now blocked on the store lock
+	rec.Record(usageObservation("c"))
+	gate.unlockAll()
+	mustDrain(t, rec)
+
+	stored := rec.store.load()
+	for _, alias := range []string{"a", "b", "c"} {
+		if b := stored[usageKey(alias)]; b == nil || b.Requests != 1 || b.InputTokens != 10 {
+			t.Errorf("bucket %s = %+v, want 1 request and 10 input tokens", alias, b)
+		}
+	}
+}
+
+// TestRetryNeverOverwritesCorruptStore proves a corrupt store fails both attempts
+// closed: the retry drops the batch and the unreadable file stays byte-for-byte.
+func TestRetryNeverOverwritesCorruptStore(t *testing.T) {
+	rec := newLockedTestRecorder(t, passLocker{})
+	const corrupt = "{not json"
+	if err := os.MkdirAll(filepath.Dir(rec.store.path), 0o700); err != nil {
+		t.Fatalf("create store dir: %v", err)
+	}
+	if err := os.WriteFile(rec.store.path, []byte(corrupt), 0o600); err != nil {
+		t.Fatalf("write corrupt store: %v", err)
+	}
+
+	rec.Record(usageObservation("a"))
+	if err := drainRecorder(rec); !errors.Is(err, errRetryDropped) {
+		t.Fatalf("Drain = %v, want errRetryDropped", err)
+	}
+	got, err := os.ReadFile(rec.store.path)
+	if err != nil {
+		t.Fatalf("read store: %v", err)
+	}
+	if string(got) != corrupt {
+		t.Errorf("corrupt store was rewritten to %q", got)
+	}
+}
+
+// TestCloseDropsRetryBatch proves Close drops and logs a batch parked for retry
+// without making another attempt.
+func TestCloseDropsRetryBatch(t *testing.T) {
+	locker := &scriptedLocker{base: passLocker{}, fails: func(int) bool { return true }}
+	rec := newLockedTestRecorder(t, locker)
+	logs := captureWriterLogs(rec)
+
+	rec.Record(usageObservation("a"))
+	waitForLog(t, logs, "retrying once")
+	rec.Close()
+	select {
+	case <-rec.writer.done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("writer goroutine did not exit after Close")
+	}
+
+	waitForLog(t, logs, "dropped 1 retry buckets")
+	if got := locker.lockCalls(); got != 1 {
+		t.Errorf("store writes = %d, want 1: Close must not retry the parked batch", got)
 	}
 }
 

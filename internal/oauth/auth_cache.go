@@ -474,13 +474,20 @@ func tokenFileError(err error) error {
 }
 
 // refreshToken exchanges token's refresh token for a new token and keeps stored
-// metadata the response omits. A failed token request reports a category, and
-// its status when known, so no response body reaches the error.
+// metadata the response omits. A 5xx answer is retried once under ctx; the retry
+// is classified on the raw error, before redaction drops the status. A failed
+// token request reports a category, and its status when known, so no response
+// body reaches the error.
 func refreshToken(ctx context.Context, conf *oauth2.Config, httpClient *http.Client, token *oauth2.Token) (*oauth2.Token, error) {
 	inner := conf.TokenSource(withHTTPClient(ctx, httpClient), token)
-	refreshed, err := oauth2.ReuseTokenSourceWithExpiry(token, inner, proactiveRefreshWindow).Token()
+	source := oauth2.ReuseTokenSourceWithExpiry(token, inner, proactiveRefreshWindow)
+	refreshed, err := source.Token()
+	if isTokenEndpointServerError(err) && ctx.Err() == nil {
+		// The reuse source does not cache a failed token, so this calls the endpoint again.
+		refreshed, err = source.Token()
+	}
 	if err != nil {
-		return nil, fmt.Errorf("refresh token: %w", redactRefreshError(ctx, err))
+		return nil, fmt.Errorf("refresh token: %w", redactTokenEndpointError(ctx, err))
 	}
 	return preserveTokenMetadata(refreshed, token), nil
 }

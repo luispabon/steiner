@@ -83,7 +83,7 @@ func RunAuthCodeFlow(ctx context.Context, cfg FlowConfig) (*oauth2.Token, error)
 	// Exchange code for token
 	token, err := conf.Exchange(ctx, code, oauth2.VerifierOption(verifier))
 	if err != nil {
-		return nil, fmt.Errorf("exchange code for token: %w", err)
+		return nil, fmt.Errorf("exchange code for token: %w", redactTokenEndpointError(ctx, err))
 	}
 
 	return token, nil

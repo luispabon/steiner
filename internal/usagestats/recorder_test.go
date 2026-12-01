@@ -2,6 +2,7 @@ package usagestats
 
 import (
 	"context"
+	"errors"
 	"reflect"
 	"testing"
 	"time"
@@ -31,7 +32,8 @@ func newTestRecorder(t *testing.T, now func() time.Time) *Recorder {
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		if err := rec.Drain(ctx); err != nil {
+		// errRetryDropped is asserted by tests that expect a dropped batch.
+		if err := rec.Drain(ctx); err != nil && !errors.Is(err, errRetryDropped) {
 			t.Errorf("drain usage stats recorder: %v", err)
 		}
 		rec.Close()

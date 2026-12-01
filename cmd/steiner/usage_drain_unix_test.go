@@ -145,6 +145,68 @@ func TestCloseRuntimeWarnsWhenUsageStatsDrainExpires(t *testing.T) {
 	}
 }
 
+// TestCloseRuntimeWarnsWhenUsageStatsBatchIsDropped pins that a batch dropped
+// after its retry failed reaches teardown as a session_health warning. The store
+// is corrupt, so both attempts fail closed and leave the file untouched.
+func TestCloseRuntimeWarnsWhenUsageStatsBatchIsDropped(t *testing.T) {
+	stateDir := t.TempDir()
+	t.Setenv("XDG_STATE_HOME", stateDir)
+	t.Setenv(usagestats.TelemetryEnvVar, "")
+	path := filepath.Join(stateDir, "steiner", "cache-stats.json")
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatalf("create state dir: %v", err)
+	}
+	const corrupt = "{not json"
+	if err := os.WriteFile(path, []byte(corrupt), 0o600); err != nil {
+		t.Fatalf("write corrupt store: %v", err)
+	}
+
+	rec := usagestats.New(nil)
+	rec.Record(usagestats.Observation{
+		ProviderAlias:  "p",
+		ProviderType:   "openai",
+		BackendModelID: "m",
+		PromptTokens:   10,
+		Source:         usagestats.SourceParent,
+	})
+
+	var mu sync.Mutex
+	var events []output.Event
+	sink := output.SinkFunc(func(event output.Event) {
+		mu.Lock()
+		events = append(events, event)
+		mu.Unlock()
+	})
+	rt := cliRuntime{usageRecorder: rec, events: sink}
+	closeRuntime(&rt)
+
+	mu.Lock()
+	emitted := append([]output.Event(nil), events...)
+	mu.Unlock()
+	warned := false
+	for _, event := range emitted {
+		data, err := json.Marshal(event)
+		if err != nil {
+			t.Fatalf("marshal event: %v", err)
+		}
+		if strings.Contains(string(data), "flush usage stats") && strings.Contains(string(data), "dropped after a failed retry") {
+			warned = true
+			break
+		}
+	}
+	if !warned {
+		t.Errorf("no usage stats drop warning emitted, events: %v", emitted)
+	}
+
+	got, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read store: %v", err)
+	}
+	if string(got) != corrupt {
+		t.Errorf("corrupt store was rewritten to %q", got)
+	}
+}
+
 // holdUsageStatsStoreLock isolates the cache-stats store to the test's temp state
 // home and holds its flock, returning the store path, a recorder writing to that
 // path, and a release func that unlocks it. The lock file is left at mode 0644 so
