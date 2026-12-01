@@ -30,6 +30,9 @@ const PEAK_SESSION_OLD = join(PEAK_FIXTURES, "session.jsonl.1");
 const PEAK_SESSION = join(PEAK_FIXTURES, "session.jsonl");
 const PEAK_TELEMETRY = join(PEAK_FIXTURES, "telemetry.jsonl");
 const PEAK_FILES = [PEAK_SESSION_OLD, PEAK_SESSION, PEAK_TELEMETRY];
+// ops holds mutate and bash records with ops_requested and ops_invalid, plus
+// calls that omit them, for the op-mix and bash-transfer aggregates.
+const OPS_FIXTURES = join(FIXTURES, "ops");
 
 function run(args) {
 	const out = execFileSync("node", [SCRIPT, ...args], { encoding: "utf8" });
@@ -139,6 +142,30 @@ test("tools mode: reason histogram is keyed by tool, not reason alone", () => {
 	// A flat "no_match"/"approval_denied" key (no tool prefix) would wrongly
 	// merge failures from different tools into the same bucket.
 	assert.ok(!keys.includes("no_match"));
+});
+
+test("tools mode: bash transfers total labels and count omitted ops_requested as no_data", () => {
+	const out = run(["tools", "--dir", OPS_FIXTURES, "--json"]);
+	const rows = Object.fromEntries(out.bash_transfers.map((r) => [r.key, r]));
+	assert.equal(rows.parent.n, 3);
+	assert.deepEqual(rows.parent.metrics, { with_data: 2, no_data: 1, labels: { mv: 1 } });
+	assert.equal(rows["sub_agent/documentor"].n, 2);
+	assert.deepEqual(rows["sub_agent/documentor"].metrics, {
+		with_data: 2,
+		no_data: 0,
+		labels: { cp_recursive: 1, mkdir: 1, rm: 1, rm_recursive: 1 },
+	});
+});
+
+test("tools mode: a bash call without ops_requested is no_data, not zero", () => {
+	const out = run(["tools", "--dir", FIXTURES, "--json"]);
+	assert.deepEqual(out.bash_transfers, [{ key: "sub_agent/explore", n: 1, metrics: { with_data: 0, no_data: 1, labels: {} } }]);
+});
+
+test("tools mode text prints the bash transfers table", () => {
+	const out = execFileSync("node", [SCRIPT, "tools", "--dir", OPS_FIXTURES], { encoding: "utf8" });
+	assert.match(out, /== bash transfers by source\/agent_type/);
+	assert.match(out, /mv=1/);
 });
 
 test("prefix mode: append-only and break-at-N verdicts", () => {
@@ -455,6 +482,8 @@ test("--top bounds every unbounded listing", () => {
 	assert.ok(tools.by_tool.length <= 1);
 	assert.ok(tools.reason_histogram.length <= 1);
 	assert.ok(tools.mutate_by_op.length <= 1);
+	const opsTools = run(["tools", "--dir", OPS_FIXTURES, "--top", "1", "--json"]);
+	assert.equal(opsTools.bash_transfers.length, 1);
 });
 
 test("loads rotated generations oldest first and active last", () => {

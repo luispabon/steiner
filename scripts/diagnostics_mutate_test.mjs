@@ -12,11 +12,13 @@ import { readFileSync } from "node:fs";
 
 import {
 	analyze,
+	bashTransferRows,
 	callFailed,
 	collectSamples,
 	groupMessages,
 	groupMessagesExact,
 	groupMessagesLegacy,
+	opMixReport,
 	taxonomyBucket,
 	windowMetrics,
 } from "./diagnostics_mutate.mjs";
@@ -24,6 +26,7 @@ import {
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const SCRIPT = join(__dirname, "diagnostics.mjs");
 const FIXTURES = join(__dirname, "..", "testdata", "diagnostics", "mutate");
+const OPS_FIXTURES = join(__dirname, "..", "testdata", "diagnostics", "ops");
 
 function readJsonl(path) {
 	return readFileSync(path, "utf8")
@@ -276,6 +279,66 @@ test("samples come from capture_bodies records and filter by cause", () => {
 	assert.equal(collectSamples(messages, { cause: "encoding:crlf", limit: 10 }).length, 0);
 });
 
+// ------------------------------------------------------------------ op mix
+
+// opCall is a mutate call record. Pass undefined as ops to omit ops_requested.
+const opCall = (ops, extra = {}) => ({
+	source: "parent",
+	payload: { tool: "mutate", outcome: "ok", ...(ops === undefined ? {} : { ops_requested: ops }), ...extra },
+});
+
+test("op mix: a call without ops_requested is no_data, never a zero count", () => {
+	const mix = opMixReport([opCall({ move: 2 }), opCall(undefined), opCall("move:2"), opCall(null)]);
+	assert.equal(mix.with_data, 1);
+	assert.equal(mix.no_data, 3);
+	assert.deepEqual(mix.labels, { move: 2 });
+});
+
+test("op mix: move batches split into move-only and mixed, keyed by sorted label signature", () => {
+	const mix = opMixReport([
+		opCall({ move: 2 }),
+		opCall({ create: 1, move: 1 }),
+		opCall({ move: 1, create: 1 }),
+		opCall({ replace: 3 }),
+	]);
+	const parent = mix.by_source_agent[0].metrics;
+	assert.equal(parent.move_calls, 3);
+	assert.equal(parent.move_ops, 4);
+	assert.equal(parent.move_only, 1);
+	assert.equal(parent.move_mixed, 2);
+	assert.deepEqual(
+		mix.move_signatures.map((r) => [r.key, r.n]),
+		[["create:1,move:1", 2], ["move:2", 1]],
+	);
+	assert.equal(mix.move_signatures[0].metrics.pct, 2 / 3);
+});
+
+test("op mix: ops_invalid counts only calls that also carry ops_requested", () => {
+	const mix = opMixReport([
+		opCall({ invalid: 1 }, { ops_invalid: { not_object: 1 } }),
+		opCall(undefined, { ops_invalid: { type_unknown: 5 } }),
+	]);
+	assert.deepEqual(mix.ops_invalid, { calls: 1, reasons: { not_object: 1 } });
+});
+
+test("bash transfers: calls without ops_requested are no_data, and {} is with data", () => {
+	const bash = (source, ops) => ({
+		source,
+		payload: { tool: "bash", ...(ops === undefined ? {} : { ops_requested: ops }) },
+	});
+	const rows = bashTransferRows([
+		bash("parent", { mv: 1 }),
+		bash("parent", { mv: 2, rm: 1 }),
+		bash("parent", {}),
+		bash("parent", undefined),
+		{ source: "parent", payload: { tool: "mutate", ops_requested: { move: 9 } } },
+	]);
+	assert.equal(rows.length, 1);
+	assert.equal(rows[0].key, "parent");
+	assert.equal(rows[0].n, 4);
+	assert.deepEqual(rows[0].metrics, { with_data: 3, no_data: 1, labels: { mv: 3, rm: 1 } });
+});
+
 // ------------------------------------------------------------------- CLI
 
 function run(args) {
@@ -302,6 +365,34 @@ test("CLI mutate refuses --compare", () => {
 		() => execFileSync("node", [SCRIPT, "mutate", "--dir", FIXTURES, "--compare", "a", "b"], { encoding: "utf8", stdio: "pipe" }),
 		(err) => err.status === 1,
 	);
+});
+
+test("CLI mutate --json reports the op mix of the ops fixtures", () => {
+	const mix = run(["mutate", "--dir", OPS_FIXTURES, "--json"]).windows.all.op_mix;
+	assert.equal(mix.with_data, 6);
+	assert.equal(mix.no_data, 1);
+	assert.deepEqual(mix.labels, { create: 3, delete_file: 1, invalid: 2, move: 5, replace: 1, write: 1 });
+	assert.deepEqual(
+		mix.by_source_agent.map((r) => [r.key, r.n]),
+		[["parent", 3], ["sub_agent/code", 2], ["sub_agent/documentor", 2]],
+	);
+	const parent = mix.by_source_agent[0].metrics;
+	assert.equal(parent.move_calls, 2);
+	assert.equal(parent.move_only, 1);
+	assert.equal(parent.move_mixed, 1);
+	assert.deepEqual(parent.move_outcomes, { ok: 1, error: 1 });
+	assert.deepEqual(
+		mix.move_signatures.map((r) => r.key).sort(),
+		["create:1,move:1,replace:1", "delete_file:1,move:1", "invalid:2,move:1", "move:2"],
+	);
+	assert.deepEqual(mix.ops_invalid, { calls: 1, reasons: { not_object: 1, type_unknown: 1 } });
+});
+
+test("CLI mutate text prints the op mix tables", () => {
+	const out = execFileSync("node", [SCRIPT, "mutate", "--dir", OPS_FIXTURES], { encoding: "utf8" });
+	assert.match(out, /op_mix: with_data=6 no_data=1/);
+	assert.match(out, /== mutate all op_mix by source\/agent_type/);
+	assert.match(out, /== mutate all move signatures/);
 });
 
 test("callFailed treats a non-ok outcome as a failure", () => {

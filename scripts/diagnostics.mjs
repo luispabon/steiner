@@ -58,8 +58,8 @@
 //                          adequacy stays a human judgement.
 //
 // mutate mode reads tool.jsonl and provider.jsonl and reports call/ops
-// metrics, message grouping, failure reasons, a feature report and a cause
-// taxonomy (see scripts/diagnostics_mutate.mjs). Its extra flags:
+// metrics, message grouping, failure reasons, a feature report, a cause
+// taxonomy and an op mix (see scripts/diagnostics_mutate.mjs). Its extra flags:
 //   --baseline-sha <sha>   split windows by whether <sha> is an ancestor of
 //                          each record's build_sha (git merge-base). Without
 //                          it there is a single "all" window. A "featured"
@@ -69,6 +69,11 @@
 //   --model <prefix>       keep only calls attributed to a matching model
 //   --samples N            print up to N raw capture_bodies samples
 //   --cause <bucket>       with --samples, keep one taxonomy bucket only
+//
+// tools mode adds bash_transfers: bash calls grouped by source and agent_type,
+// with their ops_requested labels totalled (cp, mv, rm, ...). A call without
+// the field counts as no_data. The table and --json output carry it; --compare
+// does not.
 //
 // tui mode reads tui.jsonl (internal/tui/frame_stats.go): per message type,
 // Update and View count, p50/p95 (histogram bucket upper bounds) and max in
@@ -111,7 +116,7 @@
 import { readFileSync, existsSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { homedir } from "node:os";
-import { runMutate } from "./diagnostics_mutate.mjs";
+import { bashTransferRows, formatHistogram, runMutate } from "./diagnostics_mutate.mjs";
 import { runTui, runTuiCompare } from "./diagnostics_tui.mjs";
 
 const argv = process.argv.slice(2);
@@ -528,6 +533,12 @@ function mutateOpRows(records) {
 	})));
 }
 
+const BASH_TRANSFER_COLUMNS = [
+	{ name: "with_data", value: (r) => r.metrics.with_data, fmt: String },
+	{ name: "no_data", value: (r) => r.metrics.no_data, fmt: String },
+	{ name: "labels", value: (r) => r.metrics.labels, fmt: formatHistogram },
+];
+
 function runTools(records) {
 	if (AS_JSON) {
 		console.log(
@@ -536,6 +547,7 @@ function runTools(records) {
 					by_tool: toolGroupRows(records, (r) => r.payload?.tool ?? "unknown"),
 					reason_histogram: reasonHistogramRows(records),
 					mutate_by_op: mutateOpRows(records),
+					bash_transfers: capTop(bashTransferRows(records)),
 				},
 				null,
 				1,
@@ -546,6 +558,7 @@ function runTools(records) {
 	printTable("tool failure rate by tool", toolGroupRows(records, (r) => r.payload?.tool ?? "unknown"), TOOL_COLUMNS);
 	printTable("tool reason histogram", reasonHistogramRows(records), OUTCOME_COLUMN);
 	printTable("mutate failures by op", mutateOpRows(records), OUTCOME_COLUMN);
+	printTable("bash transfers by source/agent_type", capTop(bashTransferRows(records)), BASH_TRANSFER_COLUMNS);
 }
 
 function runToolsCompare(all) {
