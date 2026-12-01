@@ -25,13 +25,18 @@ type executionContext struct {
 	NormalizedInput map[string]any
 }
 
+// errToolNotRegistered marks a call to a name the registry does not hold. Its
+// text completes "tool %q is not registered", so the model sees the same message
+// as before, and diagnostics match it to reason unknown_tool.
+var errToolNotRegistered = errors.New("is not registered")
+
 func (e *Executor) resolveDefinition(in executionInput) (ToolDef, error) {
 	if e == nil || e.registry == nil {
 		return ToolDef{}, fmt.Errorf("tool executor is not configured")
 	}
 	def, ok := e.registry.Get(in.ToolName)
 	if !ok {
-		return ToolDef{}, fmt.Errorf("tool %q is not registered", in.ToolName)
+		return ToolDef{}, fmt.Errorf("tool %q %w", in.ToolName, errToolNotRegistered)
 	}
 	return def, nil
 }

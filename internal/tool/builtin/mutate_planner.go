@@ -175,8 +175,10 @@ func (p *mutatePlanner) recordFailure(op MutateOperation, err error) {
 	if path == "" {
 		path = op.From
 	}
+	// The label is fixed so an unrecognised type never reaches the diagnostics stream.
+	label, _ := classifyOpType(op.Type)
 	failure := mutateOpFailure{
-		op:     strings.TrimSpace(op.Type),
+		op:     label,
 		reason: classifyMutateError(err),
 		path:   path,
 	}

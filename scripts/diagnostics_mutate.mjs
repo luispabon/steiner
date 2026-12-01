@@ -1,5 +1,6 @@
 // `mutate` mode for scripts/diagnostics.mjs: call/ops metrics, message
-// grouping, failure reasons, the feature report and the cause taxonomy over
+// grouping, failure reasons, the feature report, the cause taxonomy and the
+// op mix over
 // the tool and provider diagnostics streams.
 //
 // The analysis functions are exported so scripts/diagnostics_mutate_test.mjs
@@ -498,6 +499,126 @@ export function collectSamples(messages, { cause = null, limit = 0 } = {}) {
 	return limit > 0 ? rows.slice(0, limit) : rows;
 }
 
+// ---------------------------------------------------------------- op mix
+
+const isPlainObject = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
+
+// requestedOpsOf returns a record's ops_requested map, or null when the record
+// has none (older builds, or operations sent as a JSON string). Callers count
+// null as no_data and never as zero.
+export function requestedOpsOf(rec) {
+	const ops = rec.payload?.ops_requested;
+	return isPlainObject(ops) ? ops : null;
+}
+
+// sourceAgentKey names the agent behind a record: "parent" or "sub_agent/code".
+export function sourceAgentKey(rec) {
+	const source = rec.source || "(unknown)";
+	return rec.agent_type ? `${source}/${rec.agent_type}` : source;
+}
+
+// countEntries lists a count map's labels in sorted order, skipping any value
+// that is not a non-negative integer.
+function countEntries(counts) {
+	return Object.keys(counts)
+		.sort()
+		.filter((label) => Number.isInteger(counts[label]) && counts[label] >= 0)
+		.map((label) => [label, counts[label]]);
+}
+
+function isMoveCall(rec) {
+	const req = requestedOpsOf(rec);
+	return req !== null && Number.isInteger(req.move) && req.move > 0;
+}
+
+function moveSignature(req) {
+	return countEntries(req)
+		.filter(([, n]) => n > 0)
+		.map(([label, n]) => `${label}:${n}`)
+		.join(",");
+}
+
+function groupByKey(items, keyOf) {
+	const groups = new Map();
+	for (const item of items) {
+		const key = keyOf(item);
+		if (!groups.has(key)) groups.set(key, []);
+		groups.get(key).push(item);
+	}
+	return groups;
+}
+
+// rowsOf turns groups into {key, n, metrics} rows, largest group first.
+function rowsOf(groups, metricsOf) {
+	return [...groups.entries()]
+		.map(([key, items]) => ({ key, n: items.length, metrics: metricsOf(items) }))
+		.sort((a, b) => b.n - a.n || a.key.localeCompare(b.key));
+}
+
+// requestedTotals sums ops_requested labels over the calls that carry the
+// field. The producer lists only the labels it saw, so a label missing from one
+// call's map adds nothing for that call.
+function requestedTotals(calls) {
+	const labels = {};
+	let withData = 0;
+	for (const c of calls) {
+		const req = requestedOpsOf(c);
+		if (!req) continue;
+		withData++;
+		for (const [label, n] of countEntries(req)) labels[label] = (labels[label] ?? 0) + n;
+	}
+	return { with_data: withData, no_data: calls.length - withData, labels };
+}
+
+function opMixMetrics(calls) {
+	const moves = calls.filter(isMoveCall);
+	const mixed = moves.filter((c) => countEntries(requestedOpsOf(c)).some(([label, n]) => label !== "move" && n > 0)).length;
+	return {
+		...requestedTotals(calls),
+		move_calls: moves.length,
+		move_ops: moves.reduce((a, c) => a + requestedOpsOf(c).move, 0),
+		move_only: moves.length - mixed,
+		move_mixed: mixed,
+		move_outcomes: histogram(moves.map((c) => c.payload?.outcome || "unknown")),
+	};
+}
+
+// invalidReasons totals ops_invalid over the calls that also carry
+// ops_requested. A call without ops_requested is no_data and adds nothing.
+function invalidReasons(calls) {
+	const reasons = {};
+	let n = 0;
+	for (const c of calls) {
+		const invalid = c.payload?.ops_invalid;
+		if (!requestedOpsOf(c) || !isPlainObject(invalid)) continue;
+		n++;
+		for (const [reason, count] of countEntries(invalid)) reasons[reason] = (reasons[reason] ?? 0) + count;
+	}
+	return { calls: n, reasons };
+}
+
+// opMixReport covers the mutate calls of one window: requested ops grouped by
+// source and agent type, and move batches counted by their label signature.
+export function opMixReport(calls) {
+	const moves = calls.filter(isMoveCall);
+	return {
+		...requestedTotals(calls),
+		by_source_agent: rowsOf(groupByKey(calls, sourceAgentKey), opMixMetrics),
+		move_signatures: rowsOf(
+			groupByKey(moves, (c) => moveSignature(requestedOpsOf(c))),
+			(group) => ({ pct: ratio(group.length, moves.length) }),
+		),
+		ops_invalid: invalidReasons(calls),
+	};
+}
+
+// bashTransferRows groups the bash calls of a window like opMixReport does and
+// totals their ops_requested labels. A bash call without the field is no_data.
+export function bashTransferRows(toolRecords) {
+	const bash = toolRecords.filter((r) => r.payload?.tool === "bash");
+	return rowsOf(groupByKey(bash, sourceAgentKey), requestedTotals);
+}
+
 // ---------------------------------------------------------------- analyze
 
 export function isFeaturedCall(call) {
@@ -531,6 +652,7 @@ function windowReport(messages) {
 		by_model: groupRows(messages, (m) => m.model || "(unknown)"),
 		by_agent_type: groupRows(messages, (m) => m.agentType || "(top-level)"),
 		features: featureReport(calls),
+		op_mix: opMixReport(calls),
 		taxonomy_by_model: taxonomyRows(messages, (m) => m.model || "(unknown)"),
 		taxonomy_by_agent_type: taxonomyRows(messages, (m) => m.agentType || "(top-level)"),
 	};
@@ -593,13 +715,35 @@ const TAXONOMY_COLUMNS = [
 	{ name: "pct", value: (r) => r.metrics.pct, fmt: fpct },
 ];
 
+const OP_MIX_COLUMNS = [
+	{ name: "with_data", value: (r) => r.metrics.with_data, fmt: fint },
+	{ name: "no_data", value: (r) => r.metrics.no_data, fmt: fint },
+	{ name: "labels", value: (r) => r.metrics.labels, fmt: formatHistogram },
+	{ name: "move_calls", value: (r) => r.metrics.move_calls, fmt: fint },
+	{ name: "move_ops", value: (r) => r.metrics.move_ops, fmt: fint },
+	{ name: "move_only", value: (r) => r.metrics.move_only, fmt: fint },
+	{ name: "move_mixed", value: (r) => r.metrics.move_mixed, fmt: fint },
+	{ name: "move_outcomes", value: (r) => r.metrics.move_outcomes, fmt: formatHistogram },
+];
+
+const SIGNATURE_COLUMNS = [{ name: "pct", value: (r) => r.metrics.pct, fmt: fpct }];
+
+// renderOpMix prints one window's op mix. Calls without ops_requested stay in
+// no_data and are not counted as zero in any label total.
+function renderOpMix(name, opMix, { printTable, top }) {
+	console.log(`\n  op_mix: with_data=${opMix.with_data} no_data=${opMix.no_data} labels: ${formatHistogram(opMix.labels)}`);
+	console.log(`  ops_invalid: calls=${opMix.ops_invalid.calls} ${formatHistogram(opMix.ops_invalid.reasons)}`);
+	printTable(`${name} op_mix by source/agent_type`, capRows(opMix.by_source_agent, top), OP_MIX_COLUMNS);
+	printTable(`${name} move signatures`, capRows(opMix.move_signatures, top), SIGNATURE_COLUMNS);
+}
+
 function groupingLabel(grouping) {
 	if (grouping === "legacy") return "legacy grouping (approximate)";
 	if (grouping === "mixed") return "mixed grouping (exact + legacy grouping (approximate))";
 	return "exact grouping";
 }
 
-function formatHistogram(h) {
+export function formatHistogram(h) {
 	const parts = Object.entries(h ?? {}).map(([k, v]) => `${k}=${v}`);
 	return parts.length ? parts.join(" ") : "(none)";
 }
@@ -654,6 +798,7 @@ export function renderReport(report, { printTable, top = 20 } = {}) {
 		console.log(`\nderived buckets; read raw samples (\`sample\`) before acting`);
 		printTable(`mutate ${name} taxonomy by model`, capRows(w.taxonomy_by_model, top), TAXONOMY_COLUMNS);
 		printTable(`mutate ${name} taxonomy by agent_type`, capRows(w.taxonomy_by_agent_type, top), TAXONOMY_COLUMNS);
+		renderOpMix(`mutate ${name}`, w.op_mix, { printTable, top });
 	}
 }
 
