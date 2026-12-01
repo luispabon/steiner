@@ -1,21 +1,25 @@
 package sandbox
 
-import "strings"
+import (
+	"strconv"
+	"strings"
+)
 
 // allowedEnvVars is the set of exact-match environment variable keys passed through.
 var allowedEnvVars = map[string]bool{
-	"PATH":            true,
-	"HOME":            true,
-	"TERM":            true,
-	"LANG":            true,
-	"TZ":              true,
-	"SSH_AUTH_SOCK":   true,
-	"EDITOR":          true,
-	"VISUAL":          true,
-	"SHELL":           true,
-	"USER":            true,
-	"LOGNAME":         true,
-	"XDG_RUNTIME_DIR": true,
+	"PATH":             true,
+	"HOME":             true,
+	"TERM":             true,
+	"LANG":             true,
+	"TZ":               true,
+	"SSH_AUTH_SOCK":    true,
+	"GIT_CONFIG_COUNT": true,
+	"EDITOR":           true,
+	"VISUAL":           true,
+	"SHELL":            true,
+	"USER":             true,
+	"LOGNAME":          true,
+	"XDG_RUNTIME_DIR":  true,
 
 	// Proxy
 	"HTTP_PROXY":  true,
@@ -102,6 +106,38 @@ func newEnvPolicy(passthroughAll bool, extra []string) EnvPolicy {
 // not "inherit the host environment". Callers that want host inheritance must
 // pass os.Environ() explicitly; conflating the two is what let the sandbox's
 // allowlist go unenforced for every built-in tool before this was fixed.
+func sandboxEnv(env, inherited []string, scoped bool) []string {
+	if !scoped {
+		return env
+	}
+	for _, entry := range inherited {
+		key, _, ok := strings.Cut(entry, "=")
+		if !ok || (key != "GIT_CONFIG_COUNT" && !strings.HasPrefix(key, "GIT_CONFIG_KEY_") && !strings.HasPrefix(key, "GIT_CONFIG_VALUE_")) {
+			continue
+		}
+		present := false
+		for _, filtered := range env {
+			if strings.HasPrefix(filtered, key+"=") {
+				present = true
+				break
+			}
+		}
+		if !present {
+			env = append(env, entry)
+		}
+	}
+	count := 0
+	for _, entry := range env {
+		if key, value, ok := strings.Cut(entry, "="); ok && key == "GIT_CONFIG_COUNT" {
+			if n, err := strconv.Atoi(value); err == nil && n > count {
+				count = n
+			}
+		}
+	}
+	entries := []string{"GIT_CONFIG_COUNT=" + strconv.Itoa(count+2), "GIT_CONFIG_KEY_" + strconv.Itoa(count) + "=gc.auto", "GIT_CONFIG_VALUE_" + strconv.Itoa(count) + "=0", "GIT_CONFIG_KEY_" + strconv.Itoa(count+1) + "=maintenance.auto", "GIT_CONFIG_VALUE_" + strconv.Itoa(count+1) + "=false"}
+	return append(env, entries...)
+}
+
 func FilterEnv(env []string, policy EnvPolicy) []string {
 	if env == nil {
 		return nil

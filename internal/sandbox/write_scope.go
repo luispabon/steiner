@@ -1,0 +1,159 @@
+package sandbox
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"github.com/luispabon/steiner/internal/config"
+)
+
+// WriteScope identifies the worktree and Git metadata directories writable in a scoped sandbox.
+type WriteScope struct {
+	WorkTree  string
+	GitDir    string
+	CommonDir string
+}
+
+// ScopeWritesTo restricts sandbox writes to a worktree and its approved Git metadata directories.
+func (s *Sandbox) ScopeWritesTo(scope WriteScope) error {
+	if err := validateWriteScope(s.root, scope); err != nil {
+		return fmt.Errorf("validate sandbox write scope: %w", err)
+	}
+	if err := validateWritableMounts(s.root, scope, s.cfg.HostMounts); err != nil {
+		return err
+	}
+	logs := filepath.Join(scope.CommonDir, "logs")
+	if err := EnsureDirectoryPath(scope.CommonDir, logs); err != nil {
+		return fmt.Errorf("create git logs directory: %w", err)
+	}
+	s.scope = &scope
+	s.writeRoot = scope.WorkTree
+	return nil
+}
+
+func validateWriteScope(root string, scope WriteScope) error {
+	resolvedRoot, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		return fmt.Errorf("resolve project root: %w", err)
+	}
+	paths := []string{scope.WorkTree, scope.GitDir, scope.CommonDir}
+	resolved := make([]string, len(paths))
+	for i, path := range paths {
+		if !filepath.IsAbs(path) {
+			return fmt.Errorf("scope path %q is not absolute", path)
+		}
+		resolved[i], err = resolveNoSymlinks(path)
+		if err != nil {
+			return err
+		}
+	}
+	workTree, gitDir, commonDir := resolved[0], resolved[1], resolved[2]
+	if !pathWithin(resolvedRoot, workTree) || workTree == resolvedRoot {
+		return errors.New("worktree must be strictly inside project root")
+	}
+	if !pathWithin(filepath.Join(commonDir, "worktrees"), gitDir) || filepath.Dir(gitDir) != filepath.Join(commonDir, "worktrees") {
+		return errors.New("git directory must be a direct child of common worktrees")
+	}
+	if pathWithin(workTree, commonDir) {
+		return errors.New("common directory cannot be inside worktree")
+	}
+	info, err := os.Stat(workTree)
+	if err != nil || !info.IsDir() {
+		return errors.New("worktree is not a directory")
+	}
+	pointer := filepath.Join(workTree, ".git")
+	info, err = os.Lstat(pointer)
+	if err != nil || !info.Mode().IsRegular() {
+		return errors.New("worktree .git must be a regular pointer file")
+	}
+	pointed, err := readGitPointer(pointer, workTree)
+	if err != nil || pointed != gitDir {
+		return errors.New("worktree .git pointer does not match git directory")
+	}
+	commondir, err := os.ReadFile(filepath.Join(gitDir, "commondir"))
+	if err != nil {
+		return fmt.Errorf("read git commondir: %w", err)
+	}
+	commonPointer := strings.TrimSpace(string(commondir))
+	if !filepath.IsAbs(commonPointer) {
+		commonPointer = filepath.Join(gitDir, commonPointer)
+	}
+	commonResolved, err := resolveNoSymlinks(commonPointer)
+	if err != nil || commonResolved != commonDir {
+		return errors.New("git commondir does not match common directory")
+	}
+	return nil
+}
+
+func resolveNoSymlinks(path string) (string, error) {
+	clean := filepath.Clean(path)
+	volume := filepath.VolumeName(clean)
+	current := string(filepath.Separator)
+	if volume != "" {
+		current = volume + string(filepath.Separator)
+	}
+	rel := strings.TrimPrefix(clean, current)
+	for _, component := range strings.Split(rel, string(filepath.Separator)) {
+		if component == "" {
+			continue
+		}
+		current = filepath.Join(current, component)
+		info, err := os.Lstat(current)
+		if err != nil {
+			return "", fmt.Errorf("inspect scope path %q: %w", current, err)
+		}
+		if info.Mode()&os.ModeSymlink != 0 {
+			return "", fmt.Errorf("scope path contains symlink %q", current)
+		}
+	}
+	resolved, err := filepath.EvalSymlinks(clean)
+	if err != nil {
+		return "", fmt.Errorf("resolve scope path %q: %w", clean, err)
+	}
+	return resolved, nil
+}
+
+func readGitPointer(path, base string) (string, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return "", err
+	}
+	line := strings.TrimSpace(string(data))
+	value, ok := strings.CutPrefix(line, "gitdir:")
+	if !ok {
+		return "", errors.New("invalid git pointer")
+	}
+	value = strings.TrimSpace(value)
+	if !filepath.IsAbs(value) {
+		value = filepath.Join(base, value)
+	}
+	return resolveNoSymlinks(value)
+}
+
+func validateWritableMounts(root string, scope WriteScope, mounts []config.HostMount) error {
+	protected := []string{root, scope.CommonDir, scope.GitDir, scope.WorkTree}
+	for _, mount := range mounts {
+		if mount.Mode != "rw" {
+			continue
+		}
+		resolved, err := filepath.EvalSymlinks(mount.Path)
+		if err != nil {
+			return fmt.Errorf("resolve writable host mount %q: %w", mount.Path, err)
+		}
+		for _, path := range protected {
+			target, err := filepath.EvalSymlinks(path)
+			if err != nil {
+				return fmt.Errorf("resolve protected path %q: %w", path, err)
+			}
+			if pathsOverlap(resolved, target) {
+				return fmt.Errorf("writable host mount %q overlaps protected path %q", mount.Path, path)
+			}
+		}
+	}
+	return nil
+}
+
+func pathsOverlap(a, b string) bool { return pathWithin(a, b) || pathWithin(b, a) }
