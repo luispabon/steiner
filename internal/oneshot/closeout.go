@@ -372,6 +372,7 @@ func commandOutput(ctx context.Context, worktreePath, name string, args ...strin
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
+	cmd.Env = providerCommandEnv(ctx)
 	err := cmd.Run()
 	if err != nil {
 		return "", &commandError{

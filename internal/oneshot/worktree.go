@@ -145,7 +145,7 @@ func runGit(ctx context.Context, workDir string, args ...string) error {
 	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", workDir}, args...)...)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
-	cmd.Env = append(os.Environ(), "LC_ALL=C")
+	cmd.Env = append(gitCommandEnv(ctx), "LC_ALL=C")
 	if err := cmd.Run(); err != nil {
 		msg := strings.TrimSpace(stderr.String())
 		if msg == "" {
@@ -161,7 +161,7 @@ func gitOutput(ctx context.Context, workDir string, args ...string) (string, err
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
-	cmd.Env = append(os.Environ(), "LC_ALL=C")
+	cmd.Env = append(gitCommandEnv(ctx), "LC_ALL=C")
 	if err := cmd.Run(); err != nil {
 		msg := strings.TrimSpace(stderr.String())
 		if msg == "" {

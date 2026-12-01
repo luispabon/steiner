@@ -45,6 +45,7 @@ func extractURL(out string) string {
 
 func runGitHubAuth(ctx context.Context) error {
 	cmd := exec.CommandContext(ctx, "gh", "auth", "status")
+	cmd.Env = providerCommandEnv(ctx)
 	if err := cmd.Run(); err != nil {
 		return fmt.Errorf("closeout: github auth check failed: %w", err)
 	}
