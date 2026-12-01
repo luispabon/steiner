@@ -231,14 +231,19 @@ func TestSyncViewportIncrementalLinesMatchOldPipeline(t *testing.T) {
 // the changed tail, under 10% of the transcript, is fed to the formatter.
 func TestSyncViewportBgFormatBoundsWork(t *testing.T) {
 	t.Parallel()
+	// Under -race, 12 turns (377 lines) still clear the floor and keep the tail under 10%.
+	turns, minLines := 25, 700
+	if raceEnabled {
+		turns, minLines = 12, 300
+	}
 	clock := newTestClock()
-	m := populateLongTranscript(newContentBenchModelWithClock(clock), 25)
+	m := populateLongTranscript(newContentBenchModelWithClock(clock), turns)
 	startInflightChildren(m, 1)
 	updateModelDirect(m, tickMsg{})
 	m.syncViewport()
 	settled := m.bgFormat.source()
-	if lines := strings.Count(settled, "\n") + 1; lines < 700 {
-		t.Fatalf("setup: transcript has %d lines, want >= 700", lines)
+	if lines := strings.Count(settled, "\n") + 1; lines < minLines {
+		t.Fatalf("setup: transcript has %d lines, want >= %d", lines, minLines)
 	}
 
 	const marker = "POISONED"
