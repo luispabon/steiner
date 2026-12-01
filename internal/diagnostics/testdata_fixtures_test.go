@@ -25,6 +25,10 @@ import (
 // from their seq order, and records with the field explicit versus absent. It
 // is separate so the original coldturns/ row counts stay pinned by their own
 // assertions.
+//
+// ops/ is a tool-only set for the op-mix and bash-transfer aggregates: its
+// mutate and bash records carry ops_requested and ops_invalid, and some calls
+// omit them.
 func TestSharedFixturesDecode(t *testing.T) {
 	root := filepath.Join("..", "..", "testdata", "diagnostics")
 
@@ -37,6 +41,7 @@ func TestSharedFixturesDecode(t *testing.T) {
 		{name: "coldturns", dir: filepath.Join(root, "coldturns"), kinds: []Kind{KindCache, KindTool}},
 		{name: "coldturns_seq", dir: filepath.Join(root, "coldturns_seq"), kinds: []Kind{KindCache, KindTool}},
 		{name: "mutate", dir: filepath.Join(root, "mutate"), kinds: []Kind{KindProvider, KindTool}},
+		{name: "ops", dir: filepath.Join(root, "ops"), kinds: []Kind{KindTool}},
 	} {
 		t.Run(set.name, func(t *testing.T) {
 			for _, kind := range set.kinds {
