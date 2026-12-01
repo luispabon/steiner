@@ -3,6 +3,7 @@ package tui
 import (
 	"charm.land/bubbles/v2/key"
 	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 )
 
 // maxDisplay is how many candidate rows a search picker shows at once, and how
@@ -95,4 +96,18 @@ func clipMatchIndexes(indexes []int, length int) []int {
 		n++
 	}
 	return indexes[:n]
+}
+
+// truncateMatchedText cuts text to maxWidth cells on a rune boundary, ending a cut
+// text with "…", and clips matched byte offsets to the kept text.
+func truncateMatchedText(text string, matched []int, maxWidth int) (string, []int) {
+	if lipgloss.Width(text) <= maxWidth {
+		return text, matched
+	}
+	runes := []rune(text)
+	for len(runes) > 0 && lipgloss.Width(string(runes))+lipgloss.Width("…") > maxWidth {
+		runes = runes[:len(runes)-1]
+	}
+	kept := string(runes)
+	return kept + "…", clipMatchIndexes(matched, len(kept))
 }

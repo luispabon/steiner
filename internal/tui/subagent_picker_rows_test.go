@@ -105,6 +105,20 @@ func TestSubAgentPickerRowsCarryOwnKeys(t *testing.T) {
 	}
 }
 
+func TestSubAgentPickerRowsMatchesMixedCaseText(t *testing.T) {
+	t.Parallel()
+	b, _ := buildPickerBuffer(t, []pickerCard{
+		{id: "m", typ: "Explore", status: "complete", start: 1, task: "Map TUI"},
+	})
+	for _, query := range []string{"EXPLORE", "explore", "MAP TUI"} {
+		t.Run(query, func(t *testing.T) {
+			if got, want := strings.Join(rowIDs(b.subAgentPickerRows(query)), ","), "#COMPLETED,m"; got != want {
+				t.Fatalf("rows = %s, want %s", got, want)
+			}
+		})
+	}
+}
+
 func TestSubAgentPickerRowsFollowUpIsOwnRow(t *testing.T) {
 	t.Parallel()
 	m := newJumpTestModel(t)

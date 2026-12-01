@@ -296,3 +296,37 @@ func TestFormatRunRowCJKTruncation(t *testing.T) {
 		t.Errorf("formatRunRow should not contain full task %q in %q", run.Task, row)
 	}
 }
+
+func TestFormatRunRowDoesNotHighlightEllipsis(t *testing.T) {
+	t.Parallel()
+	styles := testStyles(theme.AccentPresets["amber"])
+	overlay := newOneshotResumePickerOverlay(styles)
+	run := oneshot.ResumableRun{RunID: "test", Slug: "test", Task: strings.Repeat("a", 60), ResumePhase: "plan", CreatedAt: time.Now(), UpdatedAt: time.Now()}
+
+	// At width 50 the task gets 11 cells, so 10 bytes are kept. Offsets 10 and 20 are at or past the kept text.
+	row := overlay.formatRunRow(run, []int{0, 10, 20}, 50)
+	if want := strings.Repeat("a", 10) + "…"; !strings.Contains(stripANSI(row), want) {
+		t.Fatalf("row %q does not contain %q", stripANSI(row), want)
+	}
+	ellipsis := theme.HighlightStyle(theme.ColorHex(styles.AccentColor)).Render("…")
+	if strings.Contains(row, ellipsis) {
+		t.Fatalf("row highlights the ellipsis: %q", row)
+	}
+}
+
+func TestOneshotResumePickerOverlayViewPrefixesSelectedRow(t *testing.T) {
+	t.Parallel()
+	styles := testStyles(theme.AccentPresets["amber"])
+	runs := []oneshot.ResumableRun{
+		{RunID: "run-abc123", Slug: "fix-issue", Task: "Fix issue #123", ResumePhase: "review", CreatedAt: time.Now(), UpdatedAt: time.Now()},
+		{RunID: "run-xyz789", Slug: "feat-dashboard", Task: "Implement dashboard", ResumePhase: "implement", CreatedAt: time.Now(), UpdatedAt: time.Now()},
+	}
+	view := newOneshotResumePickerOverlay(styles).Open(runs).View()
+
+	if line := pickerLineContaining(t, view, "(review)"); !strings.Contains(line, "> [ ") {
+		t.Fatalf("selected row %q has no \"> \" prefix", line)
+	}
+	if line := pickerLineContaining(t, view, "(implement)"); strings.Contains(line, "> [ ") || !strings.Contains(line, "  [ ") {
+		t.Fatalf("idle row %q does not have the \"  \" prefix", line)
+	}
+}

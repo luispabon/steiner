@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	tea "charm.land/bubbletea/v2"
 
@@ -351,6 +352,43 @@ func TestFormatSessionRowDoesNotHighlightEllipsis(t *testing.T) {
 	ellipsis := theme.HighlightStyle(theme.ColorHex(styles.AccentColor)).Render("…")
 	if strings.Contains(row, ellipsis) {
 		t.Fatalf("row highlights the ellipsis: %q", row)
+	}
+}
+
+func TestFormatSessionRowTruncatesMultibyteTitle(t *testing.T) {
+	t.Parallel()
+	styles := testStyles(theme.AccentPresets["amber"])
+	overlay := newSessionPickerOverlay(styles)
+	entry := session.IndexEntry{ID: "id1", Title: strings.Repeat("界", 20), Model: "m1", CreatedAt: time.Now(), UpdatedAt: time.Now()}
+
+	// At width 60 the title gets 24 cells, so 11 CJK runes (33 bytes) and the ellipsis are kept. Offset 33 starts a clipped rune.
+	row := overlay.formatSessionRow(entry, []int{0, 33}, 60)
+	if !utf8.ValidString(row) {
+		t.Fatalf("row is not valid UTF-8: %q", row)
+	}
+	if want := strings.Repeat("界", 11) + "…"; !strings.Contains(stripANSI(row), want) {
+		t.Fatalf("row %q does not contain %q", stripANSI(row), want)
+	}
+	ellipsis := theme.HighlightStyle(theme.ColorHex(styles.AccentColor)).Render("…")
+	if strings.Contains(row, ellipsis) {
+		t.Fatalf("row highlights the ellipsis: %q", row)
+	}
+}
+
+func TestSessionPickerOverlayViewPrefixesSelectedRow(t *testing.T) {
+	t.Parallel()
+	styles := testStyles(theme.AccentPresets["amber"])
+	entries := []session.IndexEntry{
+		{ID: "id1", Title: "First", Model: "m1", CreatedAt: time.Now(), UpdatedAt: time.Now()},
+		{ID: "id2", Title: "Second", Model: "m2", CreatedAt: time.Now(), UpdatedAt: time.Now()},
+	}
+	view := newSessionPickerOverlay(styles).Open(entries).View()
+
+	if line := pickerLineContaining(t, view, "(m1)"); !strings.Contains(line, "> [ ") {
+		t.Fatalf("selected row %q has no \"> \" prefix", line)
+	}
+	if line := pickerLineContaining(t, view, "(m2)"); strings.Contains(line, "> [ ") || !strings.Contains(line, "  [ ") {
+		t.Fatalf("idle row %q does not have the \"  \" prefix", line)
 	}
 }
 

@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 
 	"github.com/luispabon/steiner/internal/session"
 	"github.com/luispabon/steiner/internal/tui/theme"
@@ -154,6 +155,48 @@ func TestClipMatchIndexes(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestTruncateMatchedText(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name        string
+		text        string
+		matched     []int
+		width       int
+		wantText    string
+		wantMatched []int
+	}{
+		{"fits unchanged", "abc", []int{1}, 5, "abc", []int{1}},
+		{"cuts ascii and clips offsets", "abcdefgh", []int{0, 5, 7}, 5, "abcd…", []int{0}},
+		{"cuts on rune boundary", "界界界界", []int{0, 3, 6}, 5, "界界…", []int{0, 3}},
+		{"keeps only ellipsis", "abcdef", []int{4}, 1, "…", nil},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			gotText, gotMatched := truncateMatchedText(tt.text, tt.matched, tt.width)
+			if gotText != tt.wantText || !slices.Equal(gotMatched, tt.wantMatched) {
+				t.Fatalf("truncateMatchedText(%q, %v, %d) = %q, %v, want %q, %v", tt.text, tt.matched, tt.width, gotText, gotMatched, tt.wantText, tt.wantMatched)
+			}
+			if w := lipgloss.Width(gotText); w > tt.width {
+				t.Fatalf("width of %q = %d, want at most %d", gotText, w, tt.width)
+			}
+		})
+	}
+}
+
+// pickerLineContaining returns the first line of the stripped view that contains needle.
+func pickerLineContaining(t *testing.T, view, needle string) string {
+	t.Helper()
+	plain := stripANSI(view)
+	for _, line := range strings.Split(plain, "\n") {
+		if strings.Contains(line, needle) {
+			return line
+		}
+	}
+	t.Fatalf("view has no line containing %q:\n%s", needle, plain)
+	return ""
 }
 
 func TestSessionPickerWordEditingAndPaste(t *testing.T) {

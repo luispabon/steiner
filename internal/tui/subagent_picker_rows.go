@@ -33,9 +33,9 @@ type pickerUnit struct {
 	age     int64
 }
 
-// searchText is the lowercase haystack a query is matched against.
+// searchText is the haystack a query is matched against. fzf matching ignores case.
 func (u pickerUnit) searchText(dd *delegationDisplayState) string {
-	return strings.ToLower(strings.Join([]string{dd.effectiveTypeLabel(), dd.agentType, dd.agentID, u.group, dd.taskPreview}, " "))
+	return strings.Join([]string{dd.effectiveTypeLabel(), dd.agentType, dd.agentID, u.group, dd.taskPreview}, " ")
 }
 
 // subAgentPickerRows builds layout-A rows from the conversation's occurrence index (D7).

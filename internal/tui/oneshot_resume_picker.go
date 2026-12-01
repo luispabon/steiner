@@ -77,6 +77,7 @@ func (o oneshotResumePickerOverlay) Update(msg tea.Msg) (oneshotResumePickerOver
 	}
 }
 
+//nolint:dupl // same selected-row layout as sessionPickerOverlay.View; the candidate types differ
 func (o oneshotResumePickerOverlay) View() string {
 	if !o.IsOpen() {
 		return ""
@@ -93,6 +94,8 @@ func (o oneshotResumePickerOverlay) View() string {
 	divider := o.Divider()
 
 	lines := []string{headerLine, divider}
+	const selectionPrefix = "> "
+	const idlePrefix = "  "
 
 	for i := o.scrollOffset; i < min(o.scrollOffset+maxDisplay, len(o.candidates)); i++ {
 		run := o.candidates[i]
@@ -100,12 +103,18 @@ func (o oneshotResumePickerOverlay) View() string {
 		if i < len(o.matchIndexes) {
 			matched = o.matchIndexes[i]
 		}
-		row := o.formatRunRow(run, matched, innerWidth)
+		row := o.formatRunRow(run, matched, innerWidth-len(selectionPrefix))
 		if i == o.selection {
 			// PaletteItemActive, not AccentBg: the accent-coloured highlight would be invisible on the accent background.
-			lines = append(lines, o.styles.PaletteItemActive.MaxWidth(innerWidth).Render(row))
+			lines = append(lines, o.styles.PaletteItemActive.
+				Width(innerWidth).
+				MaxWidth(innerWidth).
+				Render(o.styles.Accent.Render(selectionPrefix)+row))
 		} else {
-			lines = append(lines, lipgloss.NewStyle().MaxWidth(innerWidth).Render(row))
+			lines = append(lines, lipgloss.NewStyle().
+				Width(innerWidth).
+				MaxWidth(innerWidth).
+				Render(idlePrefix+row))
 		}
 	}
 
@@ -134,16 +143,7 @@ func (o oneshotResumePickerOverlay) formatRunRow(run oneshot.ResumableRun, match
 		titleMaxWidth = 10
 	}
 
-	task := run.Task
-	if lipgloss.Width(task) > titleMaxWidth {
-		runes := []rune(task)
-		for len(runes) > 0 && lipgloss.Width(string(runes))+lipgloss.Width("…") > titleMaxWidth {
-			runes = runes[:len(runes)-1]
-		}
-		kept := string(runes)
-		task = kept + "…"
-		matched = clipMatchIndexes(matched, len(kept))
-	}
+	task, matched := truncateMatchedText(run.Task, matched, titleMaxWidth)
 
 	return datetime + renderMatchedText(task, matched, lipgloss.NewStyle(), o.styles.AccentColor) + phaseStr + spacer + idSuffix
 }

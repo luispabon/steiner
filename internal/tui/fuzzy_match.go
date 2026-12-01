@@ -22,7 +22,6 @@ type slashOverlayMatch struct {
 // offsets within that field.
 type fuzzyHit[T any] struct {
 	entry     T
-	index     int
 	field     int
 	score     int
 	positions []int
@@ -36,20 +35,20 @@ func fuzzyRank[T any](entries []T, query string, fields func(T) []string, tiered
 	p := fuzzymatch.NewPattern(query)
 	hits := make([]fuzzyHit[T], 0, len(entries))
 	if p.Empty() {
-		for i, entry := range entries {
-			hits = append(hits, fuzzyHit[T]{entry: entry, index: i, field: -1})
+		for _, entry := range entries {
+			hits = append(hits, fuzzyHit[T]{entry: entry, field: -1})
 		}
 		return hits
 	}
 
-	for i, entry := range entries {
+	for _, entry := range entries {
 		var best *fuzzyHit[T]
 		for f, text := range fields(entry) {
 			score, positions, ok := p.Match(text)
 			if !ok || best != nil && (tiered || score <= best.score) {
 				continue
 			}
-			best = &fuzzyHit[T]{entry: entry, index: i, field: f, score: score, positions: positions}
+			best = &fuzzyHit[T]{entry: entry, field: f, score: score, positions: positions}
 		}
 		if best != nil {
 			hits = append(hits, *best)

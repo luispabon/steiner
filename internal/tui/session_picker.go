@@ -73,6 +73,7 @@ func (s sessionPickerOverlay) Update(msg tea.Msg) (sessionPickerOverlay, tea.Cmd
 	}
 }
 
+//nolint:dupl // same selected-row layout as oneshotResumePickerOverlay.View; the candidate types differ
 func (s sessionPickerOverlay) View() string {
 	if !s.IsOpen() {
 		return ""
@@ -89,6 +90,8 @@ func (s sessionPickerOverlay) View() string {
 	divider := s.Divider()
 
 	lines := []string{headerLine, divider}
+	const selectionPrefix = "> "
+	const idlePrefix = "  "
 
 	for i := s.scrollOffset; i < min(s.scrollOffset+maxDisplay, len(s.candidates)); i++ {
 		entry := s.candidates[i]
@@ -96,12 +99,18 @@ func (s sessionPickerOverlay) View() string {
 		if i < len(s.matchIndexes) {
 			matched = s.matchIndexes[i]
 		}
-		row := s.formatSessionRow(entry, matched, innerWidth)
+		row := s.formatSessionRow(entry, matched, innerWidth-len(selectionPrefix))
 		if i == s.selection {
 			// PaletteItemActive, not AccentBg: the accent-coloured highlight would be invisible on the accent background.
-			lines = append(lines, s.styles.PaletteItemActive.MaxWidth(innerWidth).Render(row))
+			lines = append(lines, s.styles.PaletteItemActive.
+				Width(innerWidth).
+				MaxWidth(innerWidth).
+				Render(s.styles.Accent.Render(selectionPrefix)+row))
 		} else {
-			lines = append(lines, lipgloss.NewStyle().MaxWidth(innerWidth).Render(row))
+			lines = append(lines, lipgloss.NewStyle().
+				Width(innerWidth).
+				MaxWidth(innerWidth).
+				Render(idlePrefix+row))
 		}
 	}
 
@@ -130,11 +139,7 @@ func (s sessionPickerOverlay) formatSessionRow(entry session.IndexEntry, matched
 		titleMaxWidth = 10
 	}
 
-	title := entry.Title
-	if len(title) > titleMaxWidth {
-		title = title[:titleMaxWidth-1] + "…"
-		matched = clipMatchIndexes(matched, titleMaxWidth-1)
-	}
+	title, matched := truncateMatchedText(entry.Title, matched, titleMaxWidth)
 
 	return datetime + renderMatchedText(title, matched, lipgloss.NewStyle(), s.styles.AccentColor) + modelStr + spacer + idSuffix
 }
