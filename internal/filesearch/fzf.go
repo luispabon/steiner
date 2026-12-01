@@ -1,6 +1,8 @@
-// Package filesearch owns the file picker's fuzzy matcher. It defines the
-// Item/Request contract a path index feeds and wraps the fzf scoring algorithm
-// behind this one package, so an upstream API change touches fzf.go only.
+// Package filesearch owns the file picker's path index and fuzzy matcher. An
+// Index scans a root (git ls-files inside a repository, a fastwalk walk
+// otherwise) into append-only snapshots, and a Searcher scores queries over
+// Items. The fzf scoring algorithm is wrapped here, so an upstream API change
+// touches fzf.go only.
 package filesearch
 
 import (
