@@ -243,9 +243,7 @@ func benchScenarios() []overlayScenario {
 				m.input.SetValue("@s")
 				m.input.CursorEnd()
 				f := m.filePicker.Open(b.TempDir())
-				f.allEntries = benchFilePaths(3000)
-				f.candidates = append([]string(nil), f.allEntries...)
-				f.matchIndexes = make([][]int, len(f.candidates))
+				f = seedFilePicker(f, benchFilePaths(3000), "s")
 				f.width, f.height = m.width, m.height
 				m.filePicker = f
 				m.syncFilePickerWithComposer()

@@ -78,54 +78,6 @@ func TestConsecutiveScore(t *testing.T) {
 	}
 }
 
-func TestFuzzyMatchStrings_ReordersByCustomScore(t *testing.T) {
-	t.Parallel()
-	entries := []string{
-		"planning",
-		"some-plan",
-		"plan",
-	}
-	results, indexes := fuzzyMatchStrings(entries, "plan")
-	if len(results) != 3 {
-		t.Fatalf("expected 3 results, got %d", len(results))
-	}
-	// "plan" should be first because it's an exact prefix match
-	if results[0] != "plan" {
-		t.Fatalf("expected first result to be %q, got %q", "plan", results[0])
-	}
-	// "planning" should be second because it's a prefix match
-	if results[1] != "planning" {
-		t.Fatalf("expected second result to be %q, got %q", "planning", results[1])
-	}
-	// Verify matched indexes are preserved and in correct order
-	if len(indexes[0]) != 4 {
-		t.Fatalf("expected 4 matched indexes for exact match, got %d", len(indexes[0]))
-	}
-}
-
-func TestFuzzyMatchStrings_EmptyQuery(t *testing.T) {
-	t.Parallel()
-	entries := []string{"alpha", "beta", "gamma"}
-	results, indexes := fuzzyMatchStrings(entries, "")
-	if len(results) != 3 {
-		t.Fatalf("expected 3 results for empty query, got %d", len(results))
-	}
-	for i := range indexes {
-		if len(indexes[i]) != 0 {
-			t.Fatalf("expected empty indexes for empty query at %d, got %v", i, indexes[i])
-		}
-	}
-}
-
-func TestFuzzyMatchStrings_NoMatches(t *testing.T) {
-	t.Parallel()
-	entries := []string{"alpha", "beta"}
-	results, _ := fuzzyMatchStrings(entries, "zzz")
-	if len(results) != 0 {
-		t.Fatalf("expected 0 results for non-matching query, got %d", len(results))
-	}
-}
-
 func TestScoreSlashMatch_CommandBeatsDescription(t *testing.T) {
 	// A weak command match should still outrank a strong description match
 	t.Parallel()

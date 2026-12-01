@@ -16,6 +16,7 @@ type worktreeCountMsg struct {
 
 func (m *Model) doExit() (tea.Model, tea.Cmd) {
 	m.cancelWorkflowHandoffSettlement()
+	m.closeFileIndex()
 	if m.controller != nil {
 		if err := m.controller.Handle(context.Background(), interactive.RequestExit{}); err != nil {
 			m.appendError(err)

@@ -143,11 +143,18 @@ func (m *Model) updateDispatch(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m.handleJumpFlashTick(msg)
 	case mouseClickMsg, mouseMotionMsg, mouseReleaseMsg, mouseWheelMsg, dragAutoScrollTickMsg:
 		return m.handleMouseEventMsg(msg)
+	case fileSearchResultMsg:
+		return m.handleFileSearchResultMsg(msg)
+	case fileIndexUpdatedMsg:
+		return m.handleFileIndexUpdatedMsg(msg)
 	case tea.KeyPressMsg:
 		return m.handleKeyMsg(msg)
 	case tea.PasteMsg:
 		if cmd, ok := m.pasteToPickerQuery(msg); ok {
 			return m, cmd
+		}
+		if m.filePicker.IsOpen() {
+			return m, m.applyFilePickerEdit(msg)
 		}
 		var cmd tea.Cmd
 		m.input, cmd = m.input.Update(msg)
@@ -580,6 +587,7 @@ func (m *Model) handleRuntimeEventMsg(msg runtimeEventMsg) (tea.Model, tea.Cmd) 
 
 func (m *Model) handleBridgeClosedMsg(_ bridgeClosedMsg) (tea.Model, tea.Cmd) {
 	m.cancelWorkflowHandoffSettlement()
+	m.closeFileIndex()
 	return m, nil
 }
 

@@ -268,13 +268,10 @@ func (m *Model) handleComposerKeyMsg(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			if root == "" {
 				root = "."
 			}
-			m.filePicker = m.filePicker.Open(root)
-			m.filePicker.width = m.width
-			m.filePicker.height = m.height
+			waitCmd := m.openFilePicker(root)
 			var cmd tea.Cmd
 			m.input, cmd = m.input.Update(msg)
-			m.syncFilePickerWithComposer()
-			return m, cmd
+			return m, tea.Batch(cmd, waitCmd, m.syncFilePickerWithComposer())
 		}
 	}
 
@@ -284,9 +281,10 @@ func (m *Model) handleComposerKeyMsg(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		m = m.applyMarkerPostEdit(msg)
 	}
 
-	m = m.maybeReopenPickers()
+	var reopenCmd tea.Cmd
+	m, reopenCmd = m.maybeReopenPickers()
 	m.relayoutInput()
-	return m, cmd
+	return m, tea.Batch(cmd, reopenCmd)
 }
 
 func (m *Model) tryDeleteMarker(msg tea.KeyPressMsg) (*Model, bool) {
@@ -390,15 +388,8 @@ func isEditKey(msg tea.KeyPressMsg) bool {
 	return false
 }
 
-func (m *Model) maybeReopenPickers() *Model {
-	if !m.filePicker.IsOpen() && len(m.filePicker.allEntries) > 0 {
-		if _, _, _, ok := m.activeComposerToken('@'); ok {
-			m.filePicker.OverlayShell = m.filePicker.openShell()
-			m.filePicker.width = m.width
-			m.filePicker.height = m.height
-			m.syncFilePickerWithComposer()
-		}
-	}
+func (m *Model) maybeReopenPickers() (*Model, tea.Cmd) {
+	fileCmd := m.reopenFilePicker()
 
 	if !m.slashOverlay.IsOpen() && len(m.slashOverlay.allItems) > 0 {
 		if _, start, _, ok := m.activeComposerToken('/'); ok && start == 0 {
@@ -408,7 +399,7 @@ func (m *Model) maybeReopenPickers() *Model {
 			m.syncSlashOverlayWithComposer()
 		}
 	}
-	return m
+	return m, fileCmd
 }
 
 func (m *Model) handleTabKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {

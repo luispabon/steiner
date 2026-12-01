@@ -11,6 +11,7 @@ import (
 
 	"github.com/luispabon/steiner/internal/agent"
 	"github.com/luispabon/steiner/internal/config"
+	"github.com/luispabon/steiner/internal/filesearch"
 
 	"github.com/luispabon/steiner/internal/interactive"
 	"github.com/luispabon/steiner/internal/output"
@@ -157,6 +158,11 @@ type Model struct {
 	mcpOverlay                   mcpOverlay
 	lspOverlay                   lspOverlay
 	filePicker                   filePickerOverlay
+	fileIndex                    *filesearch.Index
+	fileSearcher                 *fileSearcher
+	fileSearchCancel             context.CancelFunc
+	fileSearchSeq                uint64
+	filePickerMRU                []string
 	sessionPicker                sessionPickerOverlay
 	subAgentPicker               subAgentPickerOverlay
 	oneshotResumePicker          oneshotResumePickerOverlay

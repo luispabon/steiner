@@ -88,41 +88,6 @@ func consecutiveScore(indexes []int) int {
 	return score
 }
 
-func fuzzyMatchStrings(entries []string, query string) ([]string, [][]int) {
-	q := strings.TrimSpace(query)
-	if q == "" {
-		return append([]string(nil), entries...), make([][]int, len(entries))
-	}
-
-	matches := fuzzy.Find(q, entries)
-
-	type scoredMatch struct {
-		match fuzzy.Match
-		score int
-	}
-
-	scored := make([]scoredMatch, len(matches))
-	lowerQ := strings.ToLower(q)
-	for i, match := range matches {
-		scored[i] = scoredMatch{
-			match: match,
-			score: scoreStringMatch(entries[match.Index], lowerQ, match.MatchedIndexes),
-		}
-	}
-
-	sort.SliceStable(scored, func(i, j int) bool {
-		return scored[i].score > scored[j].score
-	})
-
-	results := make([]string, 0, len(matches))
-	indexes := make([][]int, 0, len(matches))
-	for _, s := range scored {
-		results = append(results, entries[s.match.Index])
-		indexes = append(indexes, append([]int(nil), s.match.MatchedIndexes...))
-	}
-	return results, indexes
-}
-
 // scoreSlashMatch computes a field-aware relevance score for slash overlay items.
 // Matches in the command field are weighted highest, followed by name, then description.
 func scoreSlashMatch(item slashOverlayItem, query string, matchData slashOverlayMatch) int {
