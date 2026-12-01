@@ -17,10 +17,6 @@ const (
 	cancelledSessionDiscardNotice   = "session discarded and worktree removed by request"
 )
 
-func pruneCodeWorktree(projectRoot string, worktree CodeWorktree) (bool, error) {
-	return pruneCodeWorktreeWithEnv(projectRoot, worktree, nil)
-}
-
 func pruneCodeWorktreeWithEnv(projectRoot string, worktree CodeWorktree, env []string) (bool, error) {
 	delegationBase := filepath.Join(projectRoot, ".steiner", "worktrees")
 	relID, err := filepath.Rel(delegationBase, worktree.Path)

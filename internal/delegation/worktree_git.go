@@ -26,10 +26,6 @@ func runGitEnv(ctx context.Context, workDir string, env []string, args ...string
 	return nil
 }
 
-func gitOutput(ctx context.Context, workDir string, args ...string) (string, error) {
-	return gitOutputEnv(ctx, workDir, nil, args...)
-}
-
 func gitOutputEnv(ctx context.Context, workDir string, env []string, args ...string) (string, error) {
 	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", workDir}, args...)...)
 	if env != nil {

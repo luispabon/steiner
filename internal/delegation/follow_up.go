@@ -216,12 +216,6 @@ func validateFollowUp(input map[string]any, deps SubAgentHandlerDeps) (string, s
 	return agentID, message, session, nil
 }
 
-// denyFollowUpOnDeadWorktree denies resuming a worktree-isolated child (code
-// or documentor) whose worktree is gone or no longer on its expected branch.
-func denyFollowUpOnDeadWorktree(ctx context.Context, agentID string, usesWorktree bool, remediation *RemediationConfig) error {
-	return denyFollowUpOnDeadWorktreeEnv(ctx, agentID, usesWorktree, remediation, nil)
-}
-
 func denyFollowUpOnDeadWorktreeEnv(ctx context.Context, agentID string, usesWorktree bool, remediation *RemediationConfig, env []string) error {
 	if !usesWorktree {
 		return nil
