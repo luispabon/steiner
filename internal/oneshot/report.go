@@ -57,6 +57,8 @@ type ReviewOutcome struct {
 	Blocked             string               `json:"blocked,omitempty"`
 	ChangesLeftBehind   bool                 `json:"changes_left_behind"`
 	LeftBehindSummary   string               `json:"left_behind_summary,omitempty"`
+	SandboxStatus       string               `json:"sandbox_status,omitempty"`
+	SandboxDetail       string               `json:"sandbox_detail,omitempty"`
 }
 
 // PhaseSessionReport captures the durable session id for a oneshot phase.
@@ -71,6 +73,8 @@ type FailureReport struct {
 	Blocked           string `json:"blocked,omitempty"`
 	ChangesLeftBehind bool   `json:"changes_left_behind"`
 	LeftBehindSummary string `json:"left_behind_summary,omitempty"`
+	SandboxStatus     string `json:"sandbox_status,omitempty"`
+	SandboxDetail     string `json:"sandbox_detail,omitempty"`
 }
 
 // FinalReport is the bounded structured oneshot closeout artifact.
@@ -96,6 +100,8 @@ type FinalReport struct {
 	Risks               []string             `json:"risks,omitempty"`
 	UnresolvedIssues    []string             `json:"unresolved_issues,omitempty"`
 	Failure             *FailureReport       `json:"failure,omitempty"`
+	SandboxStatus       string               `json:"sandbox_status,omitempty"`
+	SandboxDetail       string               `json:"sandbox_detail,omitempty"`
 	GeneratedAt         time.Time            `json:"generated_at"`
 }
 
@@ -205,6 +211,8 @@ func AssembleFinalReport(manifest Manifest, git GitSnapshot, review ReviewOutcom
 		Assumptions:         assumptions,
 		Risks:               risks,
 		UnresolvedIssues:    unresolved,
+		SandboxStatus:       strings.TrimSpace(review.SandboxStatus),
+		SandboxDetail:       review.SandboxDetail,
 		GeneratedAt:         time.Now().UTC(),
 	}
 
@@ -214,6 +222,8 @@ func AssembleFinalReport(manifest Manifest, git GitSnapshot, review ReviewOutcom
 			Blocked:           compactText(review.Blocked),
 			ChangesLeftBehind: review.ChangesLeftBehind,
 			LeftBehindSummary: compactText(review.LeftBehindSummary),
+			SandboxStatus:     strings.TrimSpace(review.SandboxStatus),
+			SandboxDetail:     review.SandboxDetail,
 		}
 	}
 
