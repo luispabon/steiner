@@ -164,6 +164,7 @@ func (b *contentBuffer) releaseNotesBodyRows(body string, width int) []string {
 		width:       width,
 		styles:      b.styles,
 		styleSheet:  b.glamourStyleSheet,
+		styleKey:    b.glamourStyleKey,
 		renderer:    &slot.renderer,
 		renderWidth: &slot.width,
 	})

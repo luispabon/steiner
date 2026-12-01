@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"fmt"
 	"strings"
 
 	"charm.land/lipgloss/v2"
@@ -445,5 +446,6 @@ func (b *contentBuffer) baseTextStyle() lipgloss.Style {
 // renderers so the next markdown render picks up the new accent colour.
 func (b *contentBuffer) setGlamourStyleSheet(accentHex string, palettes ...theme.Palette) {
 	b.glamourStyleSheet = theme.BuildGlamourStyleSheet(accentHex, palettes...)
+	b.glamourStyleKey = fmt.Sprintf("%s %v", accentHex, palettes)
 	b.glamour = glamourPool{}
 }

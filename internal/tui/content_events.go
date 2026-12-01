@@ -371,6 +371,7 @@ type contentBuffer struct {
 	modelBadge        func(backend string) (alias, effort string)
 	modelAliasBadge   func(alias string) (name, effort string)
 	glamourStyleSheet glamour.TermRendererOption
+	glamourStyleKey   string
 	previewStyleCache map[chroma.TokenType]lipgloss.Style
 	collapseState     map[int]bool    // segment index → collapsed (for tool calls and thinking)
 	segmentHeights    []int           // rendered line count per segment (recomputed in String())

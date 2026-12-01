@@ -37,6 +37,8 @@ func TestMain(m *testing.M) {
 	// developer's branch and dirty state. A non-repo dir keeps them hermetic;
 	// tests that exercise git build their own repo and pass it as WorkingDir.
 	getWorkingDir = func() (string, error) { return tmp, nil }
+	// The package renders the same blocks thousands of times; serve keyed renders from a memo.
+	markdownMemo = testMarkdownMemo.render
 	code := m.Run()
 	if err := os.Setenv("HOME", oldHome); err != nil {
 		fmt.Fprintf(os.Stderr, "failed to restore HOME for tui tests: %v\n", err)
