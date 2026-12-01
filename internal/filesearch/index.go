@@ -141,7 +141,11 @@ func (i *Index) run(ctx context.Context, streaming bool) {
 				i.building = append(i.building, item)
 			}
 		}
-		i.notifyLocked(false)
+		// A refresh appends to a private snapshot that stays invisible until the
+		// scan completes, so only the streaming first scan notifies per batch.
+		if streaming {
+			i.notifyLocked(false)
+		}
 	}
 	summary, err := i.scanFn(ctx, i.root, i.maxEntries, emit)
 

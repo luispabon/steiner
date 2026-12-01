@@ -52,7 +52,10 @@ func scanGit(ctx context.Context, c *pathCollector) (map[string]struct{}, int, e
 // subdirectory. Untracked directories are not listed, so an empty directory
 // never appears in a git-backed index.
 func gitFiles(ctx context.Context, root string, c *pathCollector) (int, error) {
-	cmd := exec.CommandContext(ctx, "git", "--no-optional-locks", "-C", root, "ls-files", "-z", "-c", "-o", "--exclude-standard", "--deduplicate")
+	// No --deduplicate: it needs git 2.31, and on older git the command would
+	// fail into the ignore-blind walker. The collector's seen set drops the
+	// duplicate paths -c -o can list (an unmerged path appears in both).
+	cmd := exec.CommandContext(ctx, "git", "--no-optional-locks", "-C", root, "ls-files", "-z", "-c", "-o", "--exclude-standard")
 	cmd.Env = gitEnv()
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr

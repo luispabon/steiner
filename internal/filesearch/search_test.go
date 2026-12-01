@@ -312,6 +312,24 @@ func TestSearchCacheMatchesCold(t *testing.T) {
 
 // TestSearchCacheEviction pushes more distinct queries than the LRU holds, so
 // evicted entries fall back to a full scan without changing any result.
+func TestSearchCacheKeepsOneEntryPerPattern(t *testing.T) {
+	t.Parallel()
+	items := makeItems(syntheticPaths(400))
+	s := NewSearcher()
+	// A shorter pattern can sit behind its own longer extension, so storing it
+	// again must replace it instead of adding a duplicate.
+	for _, query := range []string{"mo", "model", "mo"} {
+		mustSearch(t, s, Request{Items: items, Gen: 7, Query: query, Limit: 10})
+	}
+	seen := make(map[string]bool, len(s.cache))
+	for _, entry := range s.cache {
+		if seen[entry.pattern] {
+			t.Fatalf("cache has duplicate entries for %q: %+v", entry.pattern, s.cache)
+		}
+		seen[entry.pattern] = true
+	}
+}
+
 func TestSearchCacheEviction(t *testing.T) {
 	t.Parallel()
 	items := makeItems(syntheticPaths(400))

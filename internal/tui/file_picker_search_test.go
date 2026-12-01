@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"errors"
 	"fmt"
 	"path/filepath"
 	"strings"
@@ -512,6 +513,154 @@ func TestFileIndexClosedOnBridgeClose(t *testing.T) {
 	m = updateModel(t, m, bridgeClosedMsg{})
 	if m.fileIndex != nil {
 		t.Fatal("expected the file index to be closed when the bridge closes")
+	}
+	if m.filePicker.IsOpen() {
+		t.Fatal("expected the file picker overlay to close when the bridge closes")
+	}
+}
+
+func TestFileIndexWaiterArmedOncePerIndex(t *testing.T) {
+	t.Parallel()
+	root := filePickerSearchFixture(t)
+	m := newFilePickerModel(t, root)
+
+	if cmd := m.ensureFileIndex(root); cmd == nil {
+		t.Fatal("first ensureFileIndex must arm the update waiter")
+	}
+	if cmd := m.ensureFileIndex(root); cmd != nil {
+		t.Fatal("a second open of the same index must not arm another waiter")
+	}
+}
+
+func TestFilePickerCursorMoveInPreviewKeepsPreview(t *testing.T) {
+	t.Parallel()
+	m := newFilePickerModel(t, filePickerSearchFixture(t))
+	m = openFilePickerForTest(t, m)
+	m = typeFilePickerQuery(t, m, "docs")
+	m = pressFilePickerKey(t, m, filePickerDown)
+	if !m.filePicker.previewing {
+		t.Fatal("expected preview mode")
+	}
+
+	m = pressFilePickerKey(t, m, tea.KeyPressMsg{Code: tea.KeyLeft})
+	if !m.filePicker.previewing {
+		t.Fatal("expected a cursor move to keep the preview")
+	}
+	if got := m.filePicker.query; got != "docs" {
+		t.Fatalf("picker query = %q, want docs", got)
+	}
+
+	m = pressFilePickerKey(t, m, filePickerEsc)
+	if !m.filePicker.IsOpen() {
+		t.Fatal("expected the picker to stay open on esc while previewing")
+	}
+	if got, want := m.input.Value(), "@docs"; got != want {
+		t.Fatalf("composer = %q, want %q", got, want)
+	}
+}
+
+func TestFilePickerWhitespaceInPreviewFallsBackToTokenSync(t *testing.T) {
+	t.Parallel()
+	m := newFilePickerModel(t, filePickerSearchFixture(t))
+	m = openFilePickerForTest(t, m)
+	m = typeFilePickerQuery(t, m, "docs")
+	m = pressFilePickerKey(t, m, filePickerDown)
+	if !m.filePicker.previewing {
+		t.Fatal("expected preview mode")
+	}
+
+	m = pressFilePickerKey(t, m, tea.KeyPressMsg{Code: ' ', Text: " "})
+
+	if m.filePicker.IsOpen() {
+		t.Fatal("expected the picker to close once whitespace ends the token")
+	}
+	if got, want := m.input.Value(), "@docs/my notes.md "; got != want {
+		t.Fatalf("composer = %q, want %q", got, want)
+	}
+}
+
+func TestFilePickerEnterWithNoRowsUsesFreshQuery(t *testing.T) {
+	t.Parallel()
+	m := newFilePickerModel(t, filePickerSearchFixture(t))
+	m = openFilePickerForTest(t, m)
+	m = typeFilePickerQuery(t, m, "modelx")
+	if len(m.filePicker.candidates) != 0 {
+		t.Fatalf("candidates = %v, want none", m.filePicker.candidates)
+	}
+
+	// Backspace narrows to a matching query, but its search never arrives.
+	m, _ = updateModelCmds(t, m, tea.KeyPressMsg{Code: tea.KeyBackspace})
+	if len(m.filePicker.candidates) != 0 {
+		t.Fatalf("candidates = %v, want the stale empty rows", m.filePicker.candidates)
+	}
+
+	m = pressFilePickerKey(t, m, filePickerEnter)
+	if got, want := m.input.Value(), "@internal/tui/model.go "; got != want {
+		t.Fatalf("composer = %q, want the fresh result %q", got, want)
+	}
+}
+
+func TestFilePickerReopenSearchesImmediately(t *testing.T) {
+	t.Parallel()
+	m := newFilePickerModel(t, filePickerSearchFixture(t))
+	m = openFilePickerForTest(t, m)
+	m = typeFilePickerQuery(t, m, "model")
+	m = pressFilePickerKey(t, m, filePickerEnter)
+	if m.filePicker.IsOpen() {
+		t.Fatal("expected the picker to close on accept")
+	}
+
+	// Backspace moves the cursor into the accepted token, which reopens the
+	// picker on the index that already finished scanning.
+	m, cmd := updateModelCmds(t, m, tea.KeyPressMsg{Code: tea.KeyBackspace})
+	if !m.filePicker.IsOpen() {
+		t.Fatal("expected the picker to reopen inside the token")
+	}
+	m = pumpFilePicker(t, m, cmd)
+	if len(m.filePicker.candidates) == 0 {
+		t.Fatal("expected the reopen to search the finished index without a new notification")
+	}
+	if got := m.filePicker.highlightedPath(); got == "" {
+		t.Fatal("expected a highlighted path after reopening")
+	}
+}
+
+func TestFilePickerStaleGuardComparesSnapshotGen(t *testing.T) {
+	t.Parallel()
+	m := newFilePickerModel(t, filePickerSearchFixture(t))
+	m = openFilePickerForTest(t, m)
+	m = typeFilePickerQuery(t, m, "model")
+	if !m.filePickerResultsCurrent() {
+		t.Fatal("expected fresh results after the search settled")
+	}
+
+	m.fileIndex.Refresh()
+	deadline := time.Now().Add(5 * time.Second)
+	for m.fileIndex.Snapshot().Scanning {
+		if time.Now().After(deadline) {
+			t.Fatal("refresh did not finish")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	if m.filePickerResultsCurrent() {
+		t.Fatal("expected results for the previous generation to be stale")
+	}
+
+	m = pressFilePickerKey(t, m, filePickerEnter)
+	if got, want := m.input.Value(), "@internal/tui/model.go "; got != want {
+		t.Fatalf("composer = %q, want the re-searched result %q", got, want)
+	}
+}
+
+func TestFilePickerStatusShowsIndexError(t *testing.T) {
+	t.Parallel()
+	f := newFilePickerOverlay(testStyles("#ff0000")).Open("root")
+	f.width = 80
+	f.height = 24
+	f = f.applyIndex(filesearch.Snapshot{Err: errors.New("permission denied")})
+
+	if plain := stripANSI(f.View()); !strings.Contains(plain, "index error") {
+		t.Fatalf("view = %q, want an index error marker", plain)
 	}
 }
 

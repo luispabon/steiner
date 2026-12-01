@@ -3,6 +3,7 @@ package tui
 import (
 	"slices"
 	"strings"
+	"unicode"
 
 	"charm.land/bubbles/v2/key"
 	tea "charm.land/bubbletea/v2"
@@ -94,41 +95,76 @@ func (m *Model) restoreFilePickerTypedQuery() {
 // query from the edited text. While previewing, the edited token becomes the
 // new query; otherwise the whitespace-delimited token does.
 func (m *Model) applyFilePickerEdit(msg tea.Msg) tea.Cmd {
-	before := len([]rune(m.input.Value()))
+	keyMsg, isKey := msg.(tea.KeyPressMsg)
+	beforeValue := m.input.Value()
+	before := len([]rune(beforeValue))
 	var cmd tea.Cmd
-	if keyMsg, ok := msg.(tea.KeyPressMsg); ok {
+	if isKey {
 		cmd = m.updateComposerInput(keyMsg)
 	} else {
 		m.input, cmd = m.input.Update(msg)
 	}
-	if m.filePicker.previewing {
-		return tea.Batch(cmd, m.editFilePickerPreview(before))
+
+	var searchCmd tea.Cmd
+	switch {
+	case !m.filePicker.previewing:
+		searchCmd = m.syncFilePickerWithComposer()
+	case m.input.Value() == beforeValue:
+		// A cursor move keeps the preview until the cursor leaves the token.
+		if !m.filePickerCursorInToken() {
+			m.closeFilePicker()
+		}
+	default:
+		searchCmd = m.editFilePickerPreview(before, insertsSpace(msg))
 	}
-	if keyMsg, ok := msg.(tea.KeyPressMsg); ok && len(m.imageMarkers) > 0 {
+
+	if isKey && len(m.imageMarkers) > 0 {
 		m = m.applyMarkerPostEdit(keyMsg)
 	}
 	m.relayoutInput()
-	return tea.Batch(cmd, m.syncFilePickerWithComposer())
+	return tea.Batch(cmd, searchCmd)
+}
+
+// filePickerCursorInToken reports whether the composer cursor sits inside the
+// previewed token range.
+func (m *Model) filePickerCursorInToken() bool {
+	cursor := composerCursorOffset(m.input)
+	start := m.filePicker.tokenStart
+	return cursor >= start && cursor <= start+m.filePicker.tokenLen
+}
+
+// insertsSpace reports whether an edit types or pastes whitespace.
+func insertsSpace(msg tea.Msg) bool {
+	switch msg := msg.(type) {
+	case tea.KeyPressMsg:
+		return strings.ContainsFunc(msg.Text, unicode.IsSpace)
+	case tea.PasteMsg:
+		return strings.ContainsFunc(msg.Content, unicode.IsSpace)
+	}
+	return false
 }
 
 // editFilePickerPreview turns an edit made inside the previewed token into the
-// new query. If the cursor left the token the preview no longer names a query
-// and the picker closes.
-func (m *Model) editFilePickerPreview(before int) tea.Cmd {
+// new query. An edit that types whitespace ends the token, so it falls back to
+// the normal composer token sync; an edit that moves the cursor out of the
+// token closes the picker.
+func (m *Model) editFilePickerPreview(before int, insertedSpace bool) tea.Cmd {
 	f := &m.filePicker
 	f.tokenLen += len([]rune(m.input.Value())) - before
 	cursor := composerCursorOffset(m.input)
 	if cursor < f.tokenStart+1 || cursor > f.tokenStart+f.tokenLen {
 		m.closeFilePicker()
-		m.relayoutInput()
 		return nil
 	}
 	value := []rune(m.input.Value())
-	f.query = string(value[f.tokenStart+1 : cursor])
-	f.typedQuery = ""
+	query := string(value[f.tokenStart+1 : cursor])
 	f.previewing = false
-	m.relayoutInput()
-	return m.startFileSearch(f.query)
+	f.typedQuery = ""
+	if insertedSpace {
+		return m.syncFilePickerWithComposer()
+	}
+	f.query = query
+	return m.startFileSearch(query)
 }
 
 // filePickerTab drills into the highlighted directory, or accepts the
@@ -146,6 +182,7 @@ func (m *Model) filePickerTab() tea.Cmd {
 	m.filePicker.query = path
 	m.filePicker.typedQuery = ""
 	m.filePicker.previewing = false
+	m.relayoutInput()
 	return m.startFileSearch(path)
 }
 
@@ -166,25 +203,37 @@ func (m *Model) acceptFilePickerPath(path string) {
 }
 
 // selectedFilePickerPath returns the path to accept. When the shown rows belong
-// to an older query it searches again synchronously and keeps the highlighted
-// path if the fresh results still contain it.
+// to an older query, snapshot or root it searches again synchronously and keeps
+// the highlighted path if the fresh results still contain it.
 func (m *Model) selectedFilePickerPath() (string, bool) {
 	f := &m.filePicker
-	if len(f.candidates) == 0 {
-		return "", false
-	}
 	highlighted := f.highlightedPath()
-	if f.resultsQuery == f.query {
-		return highlighted, highlighted != ""
+	if !m.filePickerResultsCurrent() {
+		fresh := m.searchFilePickerNow(f.query)
+		if !slices.Contains(fresh, highlighted) {
+			highlighted = ""
+			if len(fresh) > 0 {
+				highlighted = fresh[0]
+			}
+		}
 	}
-	fresh := m.searchFilePickerNow(f.query)
-	if slices.Contains(fresh, highlighted) {
-		return highlighted, true
-	}
-	if len(fresh) == 0 {
+	if highlighted == "" {
 		return "", false
 	}
-	return fresh[0], true
+	return highlighted, true
+}
+
+// filePickerResultsCurrent reports whether the shown rows match the current
+// query, picker root and index snapshot generation.
+func (m *Model) filePickerResultsCurrent() bool {
+	f := m.filePicker
+	if f.resultsQuery != f.query {
+		return false
+	}
+	if m.fileIndex == nil || f.resultsRoot != m.fileIndex.Root() {
+		return false
+	}
+	return f.resultsGen == int64(m.fileIndex.Snapshot().Gen)
 }
 
 // replaceFilePickerToken replaces the picker's token with replacement. While
@@ -253,7 +302,7 @@ func (m *Model) openFilePicker(root string) tea.Cmd {
 	m.filePicker = m.filePicker.applyIndex(m.fileIndex.Snapshot())
 	m.filePicker.width = m.width
 	m.filePicker.height = m.height
-	return waitCmd
+	return tea.Batch(waitCmd, m.startFileSearch(m.filePicker.query))
 }
 
 // reopenFilePicker reopens the picker when the composer's cursor sits in an

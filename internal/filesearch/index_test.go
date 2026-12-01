@@ -83,7 +83,12 @@ func TestIndexCloseStopsScan(t *testing.T) {
 	if snap := idx.Snapshot(); snap.Scanning {
 		t.Fatalf("snapshot still scanning after Close: %+v", snap)
 	}
+	// A closed index ignores Refresh: no scan starts and no snapshot appears.
+	before := idx.Snapshot()
 	idx.Refresh()
+	if after := idx.Snapshot(); after.Scanning || after.Gen != before.Gen || len(after.Items) != len(before.Items) {
+		t.Fatalf("snapshot after Refresh on a closed index = %+v, want it unchanged from %+v", after, before)
+	}
 }
 
 // TestIndexConcurrentSnapshotDuringStreaming exercises Snapshot callers against
@@ -92,7 +97,7 @@ func TestIndexConcurrentSnapshotDuringStreaming(t *testing.T) {
 	idx := NewIndex(t.TempDir())
 	t.Cleanup(idx.Close)
 	const batches, perBatch = 40, 50
-	idx.scanFn = func(ctx context.Context, _ string, _ int, emit func([]string)) (scanSummary, error) {
+	idx.scanFn = func(_ context.Context, _ string, _ int, emit func([]string)) (scanSummary, error) {
 		for batch := 0; batch < batches; batch++ {
 			paths := make([]string, perBatch)
 			for i := range paths {

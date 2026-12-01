@@ -167,7 +167,17 @@ func (s *Searcher) lookup(pattern string) *cacheEntry {
 	return &s.cache[0]
 }
 
+// store records entry as the most recently used cache entry. A search for an
+// existing pattern replaces that entry instead of adding a duplicate.
 func (s *Searcher) store(entry cacheEntry) {
+	for i := range s.cache {
+		if s.cache[i].pattern != entry.pattern {
+			continue
+		}
+		copy(s.cache[1:i+1], s.cache[:i])
+		s.cache[0] = entry
+		return
+	}
 	if len(s.cache) < queryCacheEntries {
 		s.cache = append(s.cache, cacheEntry{})
 	}

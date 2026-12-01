@@ -41,7 +41,7 @@ func requireGit(t *testing.T) {
 // on the developer's git settings.
 func gitRun(t *testing.T, dir string, args ...string) {
 	t.Helper()
-	cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
+	cmd := exec.CommandContext(t.Context(), "git", append([]string{"-C", dir}, args...)...)
 	cmd.Env = append(os.Environ(),
 		"GIT_AUTHOR_NAME=filesearch",
 		"GIT_AUTHOR_EMAIL=filesearch@example.com",
@@ -242,6 +242,26 @@ func TestIndexNonGitWalker(t *testing.T) {
 	paths, _ := indexPathSet(t, root)
 	requireContains(t, paths, "README.md", "src/", "src/main.go", ".steiner/", ".steiner/config.yaml")
 	requireNoPrefix(t, paths, "node_modules", "vendor", "build", ".steiner/tmp", ".steiner/worktrees")
+}
+
+func TestIndexGitTrackedModifiedFileListedOnce(t *testing.T) {
+	requireGit(t)
+	root := newGitRepo(t)
+	writeIndexTree(t, root, "a.go", "src/main.go")
+	gitRun(t, root, "add", "a.go", "src/main.go")
+	gitRun(t, root, "commit", "-m", "init")
+	writeIndexFile(t, root, "a.go", "changed\n")
+
+	paths, _ := indexPathSet(t, root)
+	count := 0
+	for _, path := range paths {
+		if path == "a.go" {
+			count++
+		}
+	}
+	if count != 1 {
+		t.Fatalf("a.go listed %d times in %v, want once", count, paths)
+	}
 }
 
 func TestIndexEmptyRoot(t *testing.T) {

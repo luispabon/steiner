@@ -62,28 +62,34 @@ func waitForFileIndexUpdate(idx *filesearch.Index) tea.Cmd {
 	}
 }
 
-// ensureFileIndex starts (or reuses) the index for root and returns the command
-// that keeps feeding its updates. An index for another root is closed and
-// replaced together with its searcher.
+// ensureFileIndex starts (or reuses) the index for root. A new index is
+// followed by one update waiter, which handleFileIndexUpdatedMsg re-arms; an
+// existing index is only refreshed, so repeated opens never arm a second one.
 func (m *Model) ensureFileIndex(root string) tea.Cmd {
 	resolved := resolveWalkRoot(root)
 	if m.fileIndex != nil && m.fileIndex.Root() != resolved {
 		m.closeFileIndex()
 	}
-	if m.fileIndex == nil {
-		m.fileIndex = filesearch.NewIndex(resolved)
-		m.fileSearcher = newFileSearcher()
+	if m.fileIndex != nil {
+		m.fileIndex.Refresh()
+		return nil
 	}
+	m.fileIndex = filesearch.NewIndex(resolved)
+	m.fileSearcher = newFileSearcher()
 	m.fileIndex.Refresh()
 	return waitForFileIndexUpdate(m.fileIndex)
 }
 
-// closeFileIndex cancels the running search and stops the index.
+// closeFileIndex cancels the running search, closes the picker and stops the
+// index.
 func (m *Model) closeFileIndex() {
 	m.cancelFileSearch()
-	if m.fileIndex != nil {
-		m.fileIndex.Close()
+	m.filePicker = m.filePicker.Close()
+	if idx := m.fileIndex; idx != nil {
 		m.fileIndex = nil
+		// Close waits for a running scan, so it must not hold the update loop;
+		// Close stays safe to call twice and from any goroutine.
+		go idx.Close()
 	}
 	m.fileSearcher = nil
 }
@@ -149,7 +155,7 @@ func (m *Model) searchFilePickerNow(query string) []string {
 		return nil
 	}
 	paths := matchPaths(req.Items, result.Matches)
-	m.filePicker = m.filePicker.applyResults(result.Query, paths, result.Total)
+	m.filePicker = m.filePicker.applySearchResult(result, m.fileIndex.Root(), paths)
 	return paths
 }
 
@@ -243,6 +249,6 @@ func (m *Model) handleFileSearchResultMsg(msg fileSearchResultMsg) (tea.Model, t
 	if msg.seq != m.fileSearchSeq || !m.filePicker.IsOpen() || msg.root != m.filePicker.root {
 		return m, nil
 	}
-	m.filePicker = m.filePicker.applyResults(msg.result.Query, msg.paths, msg.result.Total)
+	m.filePicker = m.filePicker.applySearchResult(msg.result, msg.root, msg.paths)
 	return m, nil
 }

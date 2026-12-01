@@ -20,9 +20,13 @@ type filePickerOverlay struct {
 	root string
 	// query is the query the user typed, including edits still in flight.
 	query string
-	// resultsQuery is the query the shown candidates were matched against; it
-	// lags behind query until the search result arrives.
+	// resultsQuery, resultsGen and resultsRoot describe the snapshot the shown
+	// candidates were matched against.
 	resultsQuery string
+	resultsGen   int64
+	resultsRoot  string
+	// indexErr is the short index error marker shown in the status.
+	indexErr string
 	// typedQuery is the query to restore when a preview is cancelled.
 	typedQuery string
 	// previewing is set while the composer token shows the highlighted path.
@@ -51,6 +55,9 @@ func (f filePickerOverlay) Open(root string) filePickerOverlay {
 	f.root = root
 	f.query = ""
 	f.resultsQuery = ""
+	f.resultsGen = 0
+	f.resultsRoot = ""
+	f.indexErr = ""
 	f.typedQuery = ""
 	f.previewing = false
 	f.tokenStart = 0
@@ -77,7 +84,19 @@ func (f filePickerOverlay) applyIndex(snap filesearch.Snapshot) filePickerOverla
 	f.indexed = len(snap.Items)
 	f.scanning = snap.Scanning
 	f.truncated = snap.Truncated
+	f.indexErr = ""
+	if snap.Err != nil {
+		f.indexErr = "index error"
+	}
 	return f
+}
+
+// applySearchResult shows result and records the query, snapshot generation and
+// root it belongs to, so a later accept can tell whether the rows are current.
+func (f filePickerOverlay) applySearchResult(result filesearch.Result, root string, paths []string) filePickerOverlay {
+	f.resultsGen = int64(result.Gen)
+	f.resultsRoot = root
+	return f.applyResults(result.Query, paths, result.Total)
 }
 
 // applyResults replaces the shown rows with the matches of query, keeping the
@@ -122,6 +141,9 @@ func (f filePickerOverlay) statusText() string {
 	}
 	if f.truncated {
 		status += " (truncated)"
+	}
+	if f.indexErr != "" {
+		status += " " + f.indexErr
 	}
 	return f.styles.FgMute.Render(status)
 }

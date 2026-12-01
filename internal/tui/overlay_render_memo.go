@@ -86,6 +86,7 @@ type filePickerRenderKey struct {
 	resultsQuery string
 	typedQuery   string
 	previewing   bool
+	indexErr     string
 	candidates   sliceID[string]
 	total        int
 	indexed      int
@@ -103,6 +104,7 @@ func (f filePickerOverlay) renderKey() filePickerRenderKey {
 		resultsQuery: f.resultsQuery,
 		typedQuery:   f.typedQuery,
 		previewing:   f.previewing,
+		indexErr:     f.indexErr,
 		candidates:   idOf(f.candidates),
 		total:        f.total,
 		indexed:      f.indexed,

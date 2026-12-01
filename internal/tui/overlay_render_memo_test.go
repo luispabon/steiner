@@ -119,9 +119,11 @@ func TestOverlayRenderKeys(t *testing.T) {
 	t.Run("filepicker", func(t *testing.T) {
 		t.Parallel()
 		ign := map[string]string{
-			"root":       "not rendered",
-			"tokenStart": "only used to rewrite the composer token",
-			"tokenLen":   "only used to rewrite the composer token",
+			"root":        "not rendered",
+			"tokenStart":  "only used to rewrite the composer token",
+			"tokenLen":    "only used to rewrite the composer token",
+			"resultsGen":  "only used to guard stale results",
+			"resultsRoot": "only used to guard stale results",
 		}
 		assertRenderKeyParity(t, filePickerOverlay{}, filePickerRenderKey{}, ign)
 		assertRenderKeyCopiesEveryField(t, filePickerOverlay{styles: styles}, ign, func(s filePickerOverlay) any { return s.renderKey() })
