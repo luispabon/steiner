@@ -240,7 +240,7 @@ providers:
 
 Optional settings:
 
-- `codex.transport` defaults to `http`. `websocket` is experimental and does not fall back to HTTP on failure. Each WebSocket dial reads the stored sign-in again, so a redial after a release does not reuse an expired token. After you sign in to a different account or auth mode, a provider that was already built fails its dials instead of sending the new credentials with the old account: the interactive session rebuilds its cached connection on the next request, while providers created for advisors or compaction fallbacks need a new run or a restart. The `http` transport keeps the credential resolved when its provider was built.
+- `codex.transport` defaults to `http`. `websocket` is experimental and does not fall back to HTTP on failure. Each WebSocket dial reads the stored sign-in again, so a redial after a release does not reuse an expired token. After you sign in to a different account or auth mode, a provider that was already built fails its dials instead of sending the new credentials with the old account: the interactive session rebuilds its cached connection on the next request, and advisor and compaction fallback providers are rebuilt on their next call. The request that hits the mismatch still fails. The `http` transport keeps the credential resolved when its provider was built.
 - `codex.min_request_interval` sets the minimum gap between requests and defaults to `0s` (disabled).
 - `prompt_cache_ttl` defaults to `30m`. `compaction_fallback_after` uses it when unset.
 
