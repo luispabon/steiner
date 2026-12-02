@@ -1,6 +1,7 @@
 package sandbox
 
 import (
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -177,8 +178,8 @@ func TestWrapCommand_ScopedOneshotWorktree(t *testing.T) {
 	branchExists := false
 	verifyBranch := exec.CommandContext(t.Context(), "git", "-C", wt, "show-ref", "--verify", "--quiet", "refs/heads/delegate/x")
 	if err := verifyBranch.Run(); err != nil {
-		exitErr, ok := err.(*exec.ExitError)
-		if !ok || exitErr.ExitCode() != 1 {
+		var exitErr *exec.ExitError
+		if !errors.As(err, &exitErr) || exitErr.ExitCode() != 1 {
 			t.Fatalf("verify delegate/x branch: %v", err)
 		}
 	} else {
