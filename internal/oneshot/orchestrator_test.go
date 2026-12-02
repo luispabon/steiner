@@ -224,6 +224,8 @@ func TestOrchestratorRunsAllPhasesAndPersistsSessions(t *testing.T) {
 	var controlLog []string
 	orch, err := NewOrchestrator(Dependencies{
 		ProjectRoot:   projectRoot,
+		SandboxStatus: "bypassed",
+		SandboxDetail: "saved bypass source",
 		Identity:      identity,
 		Task:          "Build the parser",
 		Config:        cfg,
@@ -316,11 +318,24 @@ func TestOrchestratorRunsAllPhasesAndPersistsSessions(t *testing.T) {
 	if got := len(events); got == 0 {
 		t.Fatal("expected phase events to be emitted")
 	}
-	if got, want := events[0].Type, output.EventTypePhaseTransition; got != want {
-		t.Fatalf("first event type = %q, want %q", got, want)
+	if got, want := events[0].Type, output.EventTypeSandboxStatus; got != want {
+		t.Fatalf("first event type = %q, want pre-phase sandbox status %q", got, want)
 	}
-	if got, want := events[1].Type, output.EventTypePhaseIndicator; got != want {
+	if got, want := events[1].Type, output.EventTypePhaseTransition; got != want {
 		t.Fatalf("second event type = %q, want %q", got, want)
+	}
+	statusCount := 0
+	for _, event := range events {
+		if event.Type == output.EventTypeSandboxStatus {
+			statusCount++
+			payload, ok := event.Payload.(output.SandboxStatusEvent)
+			if !ok || payload.Status != "bypassed" || payload.Message != "sandbox bypassed: saved bypass source" {
+				t.Errorf("sandbox event payload = %#v, want saved bypass detail", event.Payload)
+			}
+		}
+	}
+	if statusCount != 1 {
+		t.Errorf("sandbox status events = %d, want exactly one", statusCount)
 	}
 	if got, want := len(planCall.conversation), 1; got != want {
 		t.Fatalf("plan conversation len = %d, want %d", got, want)

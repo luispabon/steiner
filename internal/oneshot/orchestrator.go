@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"github.com/luispabon/steiner/internal/agent"
+	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/sandbox"
 )
 
 // Run executes the autonomous plan -> implement -> review loop.
@@ -20,12 +22,24 @@ func (o *Orchestrator) Run(ctx context.Context) (manifest Manifest, err error) {
 		return Manifest{}, fmt.Errorf("orchestrator is required")
 	}
 
+	hostCommonDir, err := ResolveCommonDir(ctx, o.deps.ProjectRoot)
+	if err != nil {
+		return Manifest{}, fmt.Errorf("resolve host git common directory: %w", err)
+	}
+	hostGitEnv := HostGitEnv(hostCommonDir, os.Environ())
+	ctx = WithHostGitEnv(ctx, hostGitEnv)
+	sandboxStatus, sandboxDetail := o.deps.SandboxStatus, o.deps.SandboxDetail
+
 	worktree, err := ProvisionWorktree(ctx, o.deps.ProjectRoot, o.deps.Identity)
 	if err != nil {
 		return Manifest{}, fmt.Errorf("provision worktree: %w", err)
 	}
 	worktreePath := worktree.Path
 	planningPath := o.deps.Identity.PlanningPath(worktreePath)
+	phaseRuntime, err := o.phaseRuntimeContext(ctx, worktreePath, hostCommonDir, hostGitEnv, sandboxStatus, sandboxDetail)
+	if err != nil {
+		return Manifest{}, err
+	}
 
 	defer func() {
 		o.reportFailureIfNeeded(ctx, &manifest, err)
@@ -73,6 +87,7 @@ func (o *Orchestrator) Run(ctx context.Context) (manifest Manifest, err error) {
 		return Manifest{}, err
 	}
 
+	o.emitSandboxStatus(sandboxStatus, sandboxDetail)
 	var previousPhase Phase
 	for _, phase := range phaseOrder() {
 		if err := interruptCtx.Err(); err != nil {
@@ -93,6 +108,7 @@ func (o *Orchestrator) Run(ctx context.Context) (manifest Manifest, err error) {
 			PlanningPath:  planningPath,
 			Phase:         phase,
 			PreviousPhase: previousPhase,
+			Runtime:       phaseRuntime,
 		}); err != nil {
 			return manifest, err
 		}
@@ -108,6 +124,47 @@ func (o *Orchestrator) Run(ctx context.Context) (manifest Manifest, err error) {
 
 // reportFailureIfNeeded generates a failure report if Run is returning with
 // a non-nil error on a manifest that has already been assigned a RunID.
+func (o *Orchestrator) phaseRuntimeContext(ctx context.Context, worktreePath, hostCommonDir string, hostGitEnv []string, status, detail string) (PhaseRuntimeContext, error) {
+	if _, ok := o.deps.RunnerFactory.(ContextPhaseRunnerFactory); !ok {
+		return PhaseRuntimeContext{}, nil
+	}
+	gitDir, commonDir, err := ResolveWorktreeGitDirs(ctx, worktreePath)
+	if err != nil {
+		return PhaseRuntimeContext{}, fmt.Errorf("resolve worktree git directories: %w", err)
+	}
+	if status == "active" && commonDir != hostCommonDir {
+		return PhaseRuntimeContext{}, fmt.Errorf("worktree git common directory %q does not match host repository %q", commonDir, hostCommonDir)
+	}
+	var branchCollector *delegatedBranchCollector
+	if status == "active" {
+		branchCollector = newDelegatedBranchCollector()
+	}
+	runtime := PhaseRuntimeContext{
+		SandboxWriteScope: sandbox.WriteScope{WorkTree: worktreePath, GitDir: gitDir, CommonDir: commonDir},
+		SandboxStatus:     status,
+		SandboxDetail:     detail,
+		HostGitEnv:        append([]string(nil), hostGitEnv...),
+		branchCollector:   branchCollector,
+	}
+	if branchCollector != nil {
+		runtime.RecordWorktreeBranch = branchCollector.record
+	}
+	return runtime, nil
+}
+
+func (o *Orchestrator) emitSandboxStatus(status, detail string) {
+	if status != "bypassed" && status != "unavailable" {
+		return
+	}
+	message := "sandbox " + status
+	if detail != "" {
+		message += ": " + detail
+	}
+	if o.deps.Events != nil {
+		o.deps.Events.Emit(output.NewSandboxStatusEvent(status, message))
+	}
+}
+
 func (o *Orchestrator) reportFailureIfNeeded(ctx context.Context, manifest *Manifest, err error) {
 	if err != nil && manifest.RunID != "" {
 		o.tryFailureReport(ctx, o.manifestStore(), manifest)
@@ -133,6 +190,7 @@ type runPhaseParams struct {
 	PlanningPath  string
 	Phase         Phase
 	PreviousPhase Phase
+	Runtime       PhaseRuntimeContext
 }
 
 type phaseFailureOptions struct {
@@ -174,6 +232,8 @@ func (o *Orchestrator) finalizePhaseFailure(p runPhaseParams, cancel context.Can
 // runPhase executes a single phase: starting events, runner construction, execution, session
 // persistence, boundary checking, and success bookkeeping. It mutates manifest and writes it via
 // store at each state transition, and heartbeats lock at phase start and on successful completion.
+//
+//nolint:gocyclo // phase lifecycle is kept ordered in one function
 func (o *Orchestrator) runPhase(p runPhaseParams) error {
 	modelAlias := phaseModelAlias(o.deps.Config, p.Phase)
 	advisorCfg := phaseAdvisorConfig(o.deps.Config, p.Phase)
@@ -201,7 +261,13 @@ func (o *Orchestrator) runPhase(p runPhaseParams) error {
 	// path outside the project root fails with a policy error instead of being
 	// approved, and a sandbox denial is returned without an unsandboxed retry.
 	// In-root mutate calls need no approval, so they still succeed.
-	runner, err := o.deps.RunnerFactory.NewPhaseRunner(phaseCtx, p.Phase, modelAlias, nil, advisorCfg)
+	var runner PhaseRunner
+	var err error
+	if factory, ok := o.deps.RunnerFactory.(ContextPhaseRunnerFactory); ok {
+		runner, err = factory.NewPhaseRunnerWithContext(phaseCtx, p.Runtime, p.Phase, modelAlias, nil, advisorCfg)
+	} else {
+		runner, err = o.deps.RunnerFactory.NewPhaseRunner(phaseCtx, p.Phase, modelAlias, nil, advisorCfg)
+	}
 	if err != nil {
 		return o.finalizePhaseFailure(p, cancel, err, phaseFailureOptions{
 			IndicatorState:       phaseIndicatorBoundary,
@@ -295,6 +361,9 @@ func (o *Orchestrator) runPhase(p runPhaseParams) error {
 		emitPhaseTransition(o.deps.Events, p.Manifest.RunID, p.Phase, p.Phase, phaseTransitionFailed, modelAlias, sessionID)
 		return err
 	}
+	if p.Runtime.SandboxStatus == "active" && p.Runtime.RecordWorktreeBranch != nil && p.Runtime.branchCollector != nil {
+		o.cleanupMergedDelegatedBranches(WithHostGitEnv(context.WithoutCancel(p.InterruptCtx), p.Runtime.HostGitEnv), p.Runtime.branchCollector, o.deps.ProjectRoot, p.Manifest.Branch)
+	}
 	emitPhaseIndicator(o.deps.Events, p.Manifest.RunID, p.Phase, phaseIndicatorCompleted, "phase complete")
 	emitPhaseTransition(o.deps.Events, p.Manifest.RunID, p.Phase, p.Phase, phaseTransitionCompleted, modelAlias, sessionID)
 	return nil
@@ -367,8 +436,10 @@ func (o *Orchestrator) tryFailureReport(ctx context.Context, store *ManifestStor
 		return
 	}
 	outcome := ReviewOutcome{
-		Passed:    false,
-		Attempted: string(manifest.CurrentPhase),
+		Passed:        false,
+		Attempted:     string(manifest.CurrentPhase),
+		SandboxStatus: o.deps.SandboxStatus,
+		SandboxDetail: o.deps.SandboxDetail,
 	}
 	report, err := GenerateFinalReport(ctx, *manifest, outcome)
 	if err != nil {
@@ -417,8 +488,10 @@ func (o *Orchestrator) finalizeRun(ctx context.Context, store *ManifestStore, ma
 	manualRequired := closeoutOutcomeUnknown(*manifest)
 
 	outcome := ReviewOutcome{
-		Passed:  manifest.PhaseStatuses[PhaseReview] == PhaseStatusDone,
-		Summary: "review phase completed",
+		Passed:        manifest.PhaseStatuses[PhaseReview] == PhaseStatusDone,
+		Summary:       "review phase completed",
+		SandboxStatus: o.deps.SandboxStatus,
+		SandboxDetail: o.deps.SandboxDetail,
 	}
 	if !outcome.Passed {
 		outcome.Attempted = string(manifest.CurrentPhase)

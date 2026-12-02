@@ -35,6 +35,14 @@ func (o *Orchestrator) Resume(ctx context.Context) (manifest Manifest, err error
 		return Manifest{}, fmt.Errorf("orchestrator is required")
 	}
 
+	hostCommonDir, err := ResolveCommonDir(ctx, o.deps.ProjectRoot)
+	if err != nil {
+		return Manifest{}, fmt.Errorf("resolve host git common directory: %w", err)
+	}
+	hostGitEnv := HostGitEnv(hostCommonDir, os.Environ())
+	ctx = WithHostGitEnv(ctx, hostGitEnv)
+	sandboxStatus, sandboxDetail := o.deps.SandboxStatus, o.deps.SandboxDetail
+
 	store := o.manifestStore()
 
 	// This copy only feeds the early error checks below, so a missing manifest
@@ -79,12 +87,16 @@ func (o *Orchestrator) Resume(ctx context.Context) (manifest Manifest, err error
 		return Manifest{}, err
 	}
 	manifest.WorktreePath = worktree.Path
+	phaseRuntime, err := o.phaseRuntimeContext(ctx, worktree.Path, hostCommonDir, hostGitEnv, sandboxStatus, sandboxDetail)
+	if err != nil {
+		return Manifest{}, err
+	}
 
-	return o.resumeFromManifest(ctx, store, manifest, worktree, lock)
+	return o.resumeFromManifest(ctx, store, manifest, worktree, lock, phaseRuntime)
 }
 
 //nolint:gocyclo
-func (o *Orchestrator) resumeFromManifest(ctx context.Context, store *ManifestStore, manifest Manifest, worktree Worktree, lock *RunLock) (ret Manifest, retErr error) {
+func (o *Orchestrator) resumeFromManifest(ctx context.Context, store *ManifestStore, manifest Manifest, worktree Worktree, lock *RunLock, phaseRuntime PhaseRuntimeContext) (ret Manifest, retErr error) {
 	startPhase, ok := firstIncompletePhase(manifest)
 	if !ok {
 		if !reportPending(manifest) && !closeoutOutcomeUnknown(manifest) && !closeoutRetryable(manifest) {
@@ -100,6 +112,11 @@ func (o *Orchestrator) resumeFromManifest(ctx context.Context, store *ManifestSt
 	}
 
 	o.reportOrphanedWorktrees(manifest, startPhase)
+	status, detail := phaseRuntime.SandboxStatus, phaseRuntime.SandboxDetail
+	if status == "" {
+		status, detail = o.deps.SandboxStatus, o.deps.SandboxDetail
+	}
+	o.emitSandboxStatus(status, detail)
 
 	interruptCtx, interruptStop := o.deps.InterruptFactory(ctx)
 	defer interruptStop()
@@ -149,6 +166,7 @@ func (o *Orchestrator) resumeFromManifest(ctx context.Context, store *ManifestSt
 			PlanningPath:  planningPath,
 			Phase:         phase,
 			PreviousPhase: previousPhase,
+			Runtime:       phaseRuntime,
 		}); err != nil {
 			return manifest, err
 		}

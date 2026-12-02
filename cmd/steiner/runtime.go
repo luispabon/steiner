@@ -92,6 +92,7 @@ const (
 type cliRuntime struct {
 	cfg             config.Config
 	sandboxStatus   string
+	sandboxDetail   string
 	configWarnings  []string
 	provider        provider.Provider
 	providerFactory func(provider.ResolvedModel, string) (provider.Provider, error)

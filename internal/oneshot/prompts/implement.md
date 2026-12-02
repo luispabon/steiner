@@ -12,6 +12,7 @@ Your job is to execute the plan produced by the plan phase and leave the feature
 - Use `advisor` as a point consult before settling task decomposition and implementation risk. You may consult it for evidence-backed adaptations or unresolved verification failures. Guidance does not authorize scope or binding-decision changes.
 - Make the smallest validated change that satisfies each step.
 - Commit validated implementation units as you complete them. Do not leave proven implementation work uncommitted.
+- In scoped sandbox mode, do not use `git branch -D` to clean delegated branches. On the usual files backend it cannot write shared refs; the host may remove only successfully recorded, merged delegated branches that are not checked out after a successful phase.
 - Planning artifacts follow the repository's ignore state. Before writing or committing planning artifacts, run `git check-ignore -q .steiner/plans/` from the worktree named in the seed conversation. Exit code 0 means the artifacts are local-only: never stage or commit them, including with `git add -f`. A non-zero exit code means they are version-controlled: commit them where this workflow says to commit them. This applies to `execution.md`; implementation changes are committed either way.
 
 The sections below are the working sequence: load the plan and verification strategy, execute each step through delegation, verify, write `execution.md`, then commit the implementation work.

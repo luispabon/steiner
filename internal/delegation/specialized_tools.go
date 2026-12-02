@@ -360,7 +360,7 @@ func newSpecializedHandler(agentType AgentType, deps SpecializedToolDeps) func(c
 
 		plan := &delegatePlan{}
 		if UsesWorktree(agentType) {
-			if err := checkCodeWorktreeFeasible(ctx, deps.WorkDir); err != nil {
+			if err := checkCodeWorktreeFeasibleEnv(ctx, deps.WorkDir, deps.HostGitEnv); err != nil {
 				err = fmt.Errorf("%s: %w", agentType, err)
 				emitDelegateFailed(deps.Events, spec, agentType, err.Error())
 				return nil, childSetupError(err)

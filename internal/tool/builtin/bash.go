@@ -89,6 +89,7 @@ func NewBashTool(env Env) tool.ToolDef {
 			}
 
 			session := NewBashSession()
+			session.WorkDir = env.WorkDir
 			session.CommandWrapper = resolved.Wrap
 			session.ReleaseCommandResources = resolved.ReleaseCommandResources
 			if err := session.Start(); err != nil {

@@ -114,10 +114,39 @@ func TestBashToolRejectsNULCWD(t *testing.T) {
 	}
 }
 
-// TestBashToolCWDIsLiteral proves the resolved cwd reaches bash as one literal
-// word: dollar expansion, command substitution, backticks, quotes, backslashes,
-// shell metacharacters, spaces and newlines in directory names neither break the
-// cd nor execute as shell code.
+func TestBashToolStartsInWorkDir(t *testing.T) {
+	workDir := t.TempDir()
+	if resolved, err := filepath.EvalSymlinks(workDir); err == nil {
+		workDir = resolved
+	}
+	processDir, err := os.Getwd()
+	if err != nil {
+		t.Fatalf("getwd: %v", err)
+	}
+	if workDir == processDir {
+		t.Fatal("temporary work directory unexpectedly equals process directory")
+	}
+
+	policy := tool.NewPathPolicy(workDir, config.PathsConfig{})
+	toolDef := NewBashTool(Env{WorkDir: workDir, PathPolicy: &policy})
+	resultI, err := toolDef.Handler(withUnsandboxedWrapper(context.Background()), map[string]any{
+		"command": "pwd",
+	})
+	if err != nil {
+		t.Fatalf("Handler() error = %v", err)
+	}
+	result, ok := resultI.(*BashResult)
+	if !ok {
+		t.Fatalf("Handler() result type = %T, want *BashResult", resultI)
+	}
+	if result.ExitCode != 0 {
+		t.Fatalf("ExitCode = %d, output = %q", result.ExitCode, result.Output)
+	}
+	if want := workDir + "\n"; result.Output != want {
+		t.Errorf("Output = %q, want %q", result.Output, want)
+	}
+}
+
 func TestBashToolCWDIsLiteral(t *testing.T) {
 	root := t.TempDir()
 	if resolved, err := filepath.EvalSymlinks(root); err == nil {
@@ -125,8 +154,7 @@ func TestBashToolCWDIsLiteral(t *testing.T) {
 	}
 
 	// Command substitution and backticks in the cwd would run in the session's
-	// cwd, which is this process's cwd because the session is started without
-	// an explicit Dir.
+	// starting cwd, which is the configured work directory.
 	origWD, err := os.Getwd()
 	if err != nil {
 		t.Fatalf("getwd: %v", err)

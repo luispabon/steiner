@@ -7,7 +7,6 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"time"
 
@@ -161,36 +160,41 @@ func createSandboxTmpDirAttempt(parentDir string) (string, error) {
 // when bwrap is unavailable (unsupported platform or missing binary). The
 // returned status is "bypassed", "unavailable", or "active" respectively. sl
 // receives the cache cleanup progress lines.
-func buildRuntimeSandbox(cfg *config.Config, projectRoot, workDir, userHome string, sl *startupLogger) (*sandbox.Sandbox, string, error) {
-	if !cfg.Sandbox.Enabled {
-		return nil, "bypassed", nil
+func buildRuntimeSandbox(cfg *config.Config, projectRoot, workDir, userHome string, sl *startupLogger, options runtimeBuildOptions) (*sandbox.Sandbox, string, string, error) {
+	if options.SandboxStatus == "bypassed" || options.SandboxStatus == "unavailable" {
+		return nil, options.SandboxStatus, options.SandboxDetail, nil
 	}
-	if err := sandbox.PrereqCheck(); err != nil {
-		return nil, "unavailable", nil
+	if !cfg.Sandbox.Enabled {
+		return nil, "bypassed", cfg.Sandbox.DisabledBy, nil
+	}
+	if options.SandboxStatus != "active" {
+		if err := sandbox.PrereqCheck(); err != nil {
+			return nil, "unavailable", err.Error(), nil
+		}
 	}
 
 	// Session-scoped tmp directory.
 	parentDir := filepath.Join(projectRoot, ".steiner", "tmp", "sandbox-tmp")
 
 	if err := sandbox.EnsureDirectoryPath(projectRoot, parentDir); err != nil {
-		return nil, "", fmt.Errorf("sandbox setup: unsafe temporary directory: %w", err)
+		return nil, "", "", fmt.Errorf("sandbox setup: unsafe temporary directory: %w", err)
 	}
 	tmpDir, err := createSandboxTmpDir(parentDir)
 	if err != nil {
-		return nil, "", err
+		return nil, "", "", err
 	}
 
 	s := sandbox.New(cfg.Sandbox, cfg.Permissions, projectRoot, workDir, userHome, tmpDir)
 	if err := s.LockTmpDir(); err != nil {
 		_ = s.Cleanup()
-		return nil, "", fmt.Errorf("sandbox setup: %w", err)
+		return nil, "", "", fmt.Errorf("sandbox setup: %w", err)
 	}
 	if err := s.EnsureHome(); err != nil {
 		_ = s.Cleanup()
-		return nil, "", fmt.Errorf("sandbox setup: %w", err)
+		return nil, "", "", fmt.Errorf("sandbox setup: %w", err)
 	}
 	runSandboxCacheCleanups(sl, projectRoot, parentDir, cfg.Sandbox.BindHostCache)
-	return s, "active", nil
+	return s, "active", "", nil
 }
 
 // wireSandboxTmpWarning points the sandbox tmp warning handler at events so a
@@ -217,20 +221,24 @@ func sandboxTmpWarningHandler(events output.EventSink) func(string) {
 	}
 }
 
-// emitSandboxWarning emits a SandboxStatusEvent when sandbox is not active and
-// WarningOnUnsupportedPlatform is enabled, and independently when the sandbox
-// is active but env_passthrough_all disables the credential barrier.
-func emitSandboxWarning(cfg config.Config, status string, events output.EventSink) {
+func emitSandboxEnvWarning(cfg config.Config, status string, events output.EventSink) {
 	if cfg.Sandbox.Enabled && cfg.Sandbox.EnvPassthroughAll {
 		events.Emit(output.NewSandboxStatusEvent(status, "sandbox env_passthrough_all is enabled: the credential barrier is disabled and the full host environment (including credentials) is passed to sandboxed processes unfiltered."))
 	}
+}
+
+// emitSandboxWarning emits a SandboxStatusEvent when sandbox is not active and
+// WarningOnUnsupportedPlatform is enabled, and independently when the sandbox
+// is active but env_passthrough_all disables the credential barrier.
+func emitSandboxWarning(cfg config.Config, status, detail string, events output.EventSink) {
+	emitSandboxEnvWarning(cfg, status, events)
 	if status == "active" || !cfg.Sandbox.WarningOnUnsupportedPlatform {
 		return
 	}
 	var msg string
 	switch status {
 	case "unavailable":
-		msg = fmt.Sprintf("sandbox unavailable: bubblewrap is not supported on %s. Bash and subprocess tools run unsandboxed.", runtime.GOOS)
+		msg = fmt.Sprintf("sandbox unavailable: %s. Bash and subprocess tools run unsandboxed.", detail)
 	case "bypassed":
 		switch cfg.Sandbox.DisabledBy {
 		case config.SandboxDisabledByCLIUnsafe:

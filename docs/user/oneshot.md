@@ -36,14 +36,24 @@ From an interactive session:
 
 ## What a run does
 
-- **Worktree and branch.** The run works in `.steiner/worktrees/oneshot-<run-id>` on branch `oneshot/<slug>-<run-id>`. It starts from `origin/main` when that ref exists, otherwise from the repository's local `HEAD`. Your working tree is not touched.
+- **Worktree and branch.** The run works in `.steiner/worktrees/oneshot-<run-id>` on branch `oneshot/<slug>-<run-id>`. It starts from `origin/main` when that ref exists, otherwise from the repository's local `HEAD`. While the sandbox is active, subprocess writes to the main checkout are contained as described in [Sandbox and Git limits](#sandbox-and-git-limits).
 - **Run state.** The manifest and lock live in `.steiner/oneshot/<run-id>/`. Planning artifacts and the final report (`final-report.json`) are written inside the worktree under `.steiner/plans/oneshot-<run-id>/`. Phases commit planning artifacts only when `.steiner/plans/` is not gitignored; when it is gitignored, only implementation changes are committed. The engine never deletes planning artifacts. The manifest also carries finalization progress: `finalization_version`, `report_state`, and `closeout_intent`.
-- **Approvals.** Oneshot never prompts and never approves. Edits inside the run worktree need no approval, and every approval request is denied: a `mutate` or `bash` path outside the worktree is refused instead of approved, and a sandbox denial is returned to the model without an unsandboxed retry. Because `paths.project_root_only` defaults to `true`, this refusal is what keeps a run inside its worktree. Setting it to `false` explicitly turns the refusal off, and then a run can write outside the worktree; keep the default for autonomous runs. MCP tools that require approval are denied.
+- **Approvals.** Oneshot never prompts and never approves. Edits inside the run worktree need no approval, and every approval request is denied: a `mutate` or `bash` path outside the worktree is refused instead of approved, and a sandbox denial is returned to the model without an unsandboxed retry. `paths.project_root_only` defaults to `true`; setting it to `false` turns off this path refusal. It is not a substitute for the subprocess sandbox. MCP tools that require approval are denied.
 - **Advisor.** The advisor is always available to oneshot phases, using the profile's `advisor` model or `default_model`.
 - **Sub-agents.** Children run in the background while the phase continues. A phase finishes only after every child it started has finished and its result is recorded.
 - **Budget.** Each phase has the same completion-token budget as a normal run (`limits.max_tokens`), counted across all its turns. If it runs out with children still running, they are cancelled and the phase fails.
 
 When the run finishes, the CLI prints the report path and the manifest as JSON.
+
+## Sandbox and Git limits
+
+Oneshot reports sandbox status as `active`, `bypassed` or `unavailable`. An explicit `sandbox.enabled: false` or `--unsafe` is `bypassed`. An unsupported OS, missing `bwrap` or failed sandbox probe is `unavailable`, with the cause. In either case, oneshot warns before phases even if `sandbox.warning_on_unsupported_platform` is false, then runs unsandboxed from the oneshot worktree. The final report records the status and any unavailable cause. No additional configuration is needed.
+
+When active, the sandbox contains subprocess writes to the main checkout, with the worktree and shared Git metadata exceptions described in [Sandboxing and approvals](sandboxing.md#oneshot-write-scope). An invalid scope or overlapping writable host mount fails the active runtime rather than silently disabling the scope. The shared sandbox home, temporary directory, cache and permitted external host mounts are separate writable exceptions. This is not a trust boundary for shared Git metadata or universal protection for host Git commands.
+
+After each successfully persisted phase in an active sandbox, the host best-effort removes only delegated branches provisioned and recorded during this invocation whose tips are merged into the oneshot branch and are not checked out in any worktree. Failed or interrupted phases do not trigger cleanup, and branches from older invocations or resumed runs are not covered. In scoped mode, `git branch -D` is unsupported on the usual files backend because subprocess writes cannot update shared refs; do not use it for cleanup.
+
+Oneshot host Git commands disable hooks and fsmonitor and pin the common Git directory. The per-worktree Git directory, including `HEAD`, index and `config.worktree`, remains untrusted. Writable `config.worktree` and Git `include.path` or `includeIf` configuration can still influence host Git. Repository contents and `objects/info/alternates` are also untrusted. Interactive Git behavior is unchanged.
 
 ## Steering input
 
@@ -52,6 +62,8 @@ While a run started with `/oneshot` is active, the composer sends your input to 
 ## Pull request closeout
 
 With `oneshot.auto_pr: true` and a completed review phase, regardless of the review verdict, Steiner pushes the branch and opens a pull or merge request on GitHub, GitLab, or Azure DevOps, using your existing git credentials. GitHub needs the `gh` CLI and Azure DevOps needs `az`. It is off by default. See [Configuration](configuration.md#oneshot-block).
+
+GitHub closeout explicitly pushes first, checks `gh auth status`, then uses `gh pr create` or `gh pr view` for an existing request. Although `gh pr create` can publish an unpublished branch, oneshot publishes it first. GitLab uses Git push options, not `glab`. Azure explicitly pushes first, then `az repos pr create` submits against the published ref. Provider commands inherit the hooks and fsmonitor overrides, not the pinned common directory. No separate push prevention flags are added.
 
 The title is the first line of `overview.md` when that line is an H1 heading; otherwise the task summary, then the run slug, then `oneshot closeout`. The body is `overview.md` without its H1, followed by the review outcome after a `---` separator when there is one.
 

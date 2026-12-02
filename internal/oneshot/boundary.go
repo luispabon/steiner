@@ -107,6 +107,7 @@ func dirtyPaths(ctx context.Context, worktreePath string) ([]string, error) {
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
+	cmd.Env = gitCommandEnv(ctx)
 	if err := cmd.Run(); err != nil {
 		msg := strings.TrimSpace(stderr.String())
 		if msg == "" {

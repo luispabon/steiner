@@ -369,9 +369,11 @@ func (e *commandError) Unwrap() error {
 func commandOutput(ctx context.Context, worktreePath, name string, args ...string) (string, error) {
 	cmd := exec.CommandContext(ctx, name, args...)
 	cmd.Dir = worktreePath
+	cmd.Env = commandEnv(ctx)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
+	cmd.Env = HostGitEnv("", cmd.Environ())
 	err := cmd.Run()
 	if err != nil {
 		return "", &commandError{

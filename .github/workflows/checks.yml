@@ -352,3 +352,84 @@ jobs:
 
       - name: Test scripts
         run: make test-scripts
+
+  sandbox-bwrap:
+    runs-on: ubuntu-22.04
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Set up Go
+        uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - name: Install bubblewrap
+        run: sudo apt-get update && sudo apt-get install --yes bubblewrap
+
+      - name: Probe unprivileged bubblewrap
+        run: bwrap --ro-bind / / true
+
+      - name: Test scoped oneshot worktree bubblewrap
+        shell: bash
+        run: |
+          set -euo pipefail
+          test_cases=(
+            'internal/sandbox:TestWrapCommand_ScopedOneshotWorktree'
+            'internal/oneshot:TestOneshotWorktreeCommitSucceeds'
+          )
+          test_names=()
+          packages=()
+          for pair in "${test_cases[@]}"; do
+            package=${pair%%:*}
+            test_name=${pair#*:}
+            packages+=("./$package")
+            test_names+=("$test_name")
+          done
+          printf -v test_regex '^(%s)$' "$(IFS='|'; printf '%s' "${test_names[*]}")"
+          go test -json -count=1 -run "$test_regex" "${packages[@]}" | tee bwrap-test.jsonl
+          python3 - "${test_cases[@]}" <<'PY'
+          import json
+          import sys
+
+          expected = {}
+          for pair in sys.argv[1:]:
+              package, test = pair.split(":", 1)
+              expected[test] = "github.com/luispabon/steiner/" + package
+          package_passes = set()
+          test_passes = set()
+          errors = []
+          with open("bwrap-test.jsonl", encoding="utf-8") as stream:
+              for line_number, line in enumerate(stream, 1):
+                  try:
+                      event = json.loads(line)
+                  except json.JSONDecodeError as exc:
+                      errors.append(f"invalid JSON at line {line_number}: {exc}")
+                      continue
+                  package = event.get("Package")
+                  action = event.get("Action")
+                  test = event.get("Test")
+                  if test in expected:
+                      wanted_package = expected[test]
+                      if package != wanted_package:
+                          errors.append(f"{test}: unexpected package {package!r}")
+                      elif action == "pass":
+                          test_passes.add(test)
+                      elif action in ("fail", "skip"):
+                          errors.append(f"{test}: {action} event")
+                  if package in set(expected.values()):
+                      if action == "pass" and not test:
+                          package_passes.add(package)
+                      elif action in ("fail", "skip") and not test:
+                          errors.append(f"{package}: package {action} event")
+          for test, package in expected.items():
+              if test not in test_passes:
+                  errors.append(f"missing explicit pass event for {package} {test}")
+              if package not in package_passes:
+                  errors.append(f"missing explicit package pass event for {package}")
+          if errors:
+              print("\n".join(errors), file=sys.stderr)
+              sys.exit(1)
+          PY

@@ -10,6 +10,7 @@ import (
 
 	"github.com/luispabon/steiner/internal/config"
 	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/sandbox"
 	"github.com/luispabon/steiner/internal/session"
 	"github.com/luispabon/steiner/internal/tool"
 )
@@ -33,6 +34,21 @@ func (f PhaseRunnerFactoryFunc) NewPhaseRunner(ctx context.Context, phase Phase,
 	return f(ctx, phase, modelAlias, approver, advisorCfg)
 }
 
+// PhaseRuntimeContext carries immutable host identities into phase runtime construction.
+type PhaseRuntimeContext struct {
+	SandboxWriteScope    sandbox.WriteScope
+	SandboxStatus        string
+	SandboxDetail        string
+	HostGitEnv           []string
+	RecordWorktreeBranch func(string)
+	branchCollector      *delegatedBranchCollector
+}
+
+// ContextPhaseRunnerFactory optionally receives invocation-wide phase runtime data.
+type ContextPhaseRunnerFactory interface {
+	NewPhaseRunnerWithContext(ctx context.Context, runtime PhaseRuntimeContext, phase Phase, modelAlias string, approver tool.ApprovalResponder, advisorCfg config.AdvisorConfig) (PhaseRunner, error)
+}
+
 // SessionStore persists phase sessions for later resume and review.
 type SessionStore interface {
 	Save(session.Session) error
@@ -44,6 +60,9 @@ type InterruptFactory func(parent context.Context) (context.Context, context.Can
 // Dependencies captures the orchestrator inputs for an autonomous run.
 type Dependencies struct {
 	ProjectRoot      string
+	SandboxStatus    string
+	SandboxDetail    string
+	HostGitEnv       []string
 	Identity         RunIdentity
 	Task             string
 	Config           config.Config

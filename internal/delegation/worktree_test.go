@@ -13,6 +13,19 @@ import (
 	"testing"
 )
 
+func TestProvisionCodeWorktree_UsesHostGitEnvironment(t *testing.T) {
+	repo := setupTestRepo(t)
+	env := append(os.Environ(), "GIT_CONFIG_COUNT=1", "GIT_CONFIG_KEY_0=core.logAllRefUpdates", "GIT_CONFIG_VALUE_0=false")
+	wt, err := provisionCodeWorktreeEnv(context.Background(), repo, "host-env", env)
+	if err != nil {
+		t.Fatalf("provisionCodeWorktreeEnv: %v", err)
+	}
+	branchLog := filepath.Join(repo, ".git", "logs", "refs", "heads", filepath.FromSlash(wt.Branch))
+	if _, err := os.Stat(branchLog); !os.IsNotExist(err) {
+		t.Fatalf("branch reflog stat error = %v, want no reflog due to host Git environment", err)
+	}
+}
+
 func TestProvisionCodeWorktree_UnbornHeadRequiresCommit(t *testing.T) {
 	repo := t.TempDir()
 	runCmd(t, repo, "git", "init")

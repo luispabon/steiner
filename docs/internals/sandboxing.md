@@ -20,7 +20,13 @@ Subprocess tools are rebuilt with `exec.CommandContext` after wrapping, since wr
 
 The cache directory is validated with `safeDirectoryPath` and opened with `os.OpenRoot`; each target goes through `openVerifiedDir`, which compares the opened handle with the `Lstat` result using `os.SameFile`, so a symlinked, escaping, or swapped directory removes nothing. `removeStaleFile` re-`Lstat`s each candidate before unlinking, leaving files that disappeared or were rewritten during the sweep.
 
-`sandbox.host_mounts` paths pass through verbatim on both sides; only `~` is expanded at config load.
+`sandbox.host_mounts` paths pass through verbatim on both sides; only `~` is expanded at config load. Scoped sandboxes reject writable host mounts that overlap the checkout or scoped Git paths.
+
+### Oneshot scope
+
+`ScopeWritesTo` and `validateWriteScope` (`internal/sandbox/write_scope.go`) validate the worktree, its `.git` pointer and Git directories; `ScopeWritesTo` ensures the common `logs` directory exists. `buildScopedArgs` (`internal/sandbox/scoped_mounts.go`) uses the worktree as the write root and binds its `.git` pointer read-only. It binds existing real common `objects`, `refs`, `logs`, `worktrees` and `reftable` directories writable. The common root, hooks, config, `info`, `packed-refs` and `rr-cache` are not writable. Git operations needing `packed-refs` changes or `rr-cache` are unavailable; the files backend may need a `packed-refs` lock even for loose ref deletion. All worktree administrative metadata is shared and writable, and refs for other branches can change. `objects/info/alternates` and repository contents are untrusted.
+
+The state root remains the main checkout, so the standard sandbox home, tmp and cache binds remain separate writable exceptions, as do permitted external host mounts. `sandboxEnv` (`internal/sandbox/env.go`) appends `gc.auto=0` and `maintenance.auto=false` for scoped commands. Scope validation also runs when wrapping a command; an active runtime fails on a scope error instead of falling back unsandboxed.
 
 `dockerDenyArgs` binds `/dev/null` over each existing socket among `/run/docker.sock`, `/var/run/docker.sock`, and `$XDG_RUNTIME_DIR/docker.sock` when `permissions.docker` is false, and unsets `DOCKER_HOST`. It is applied last.
 

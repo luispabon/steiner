@@ -100,7 +100,19 @@ func selectionModelSource(cfg config.Config, flags *cliFlags) string {
 	return ""
 }
 
+type runtimeBuildOptions struct {
+	SandboxScope     *sandbox.WriteScope
+	SandboxWriteRoot string
+	SandboxStatus    string
+	SandboxDetail    string
+	SandboxWarning   bool
+}
+
 func buildRuntimeWithRoots(ctx context.Context, cmd *cobra.Command, flags *cliFlags, projectRoot, workDir, modelAlias string) (cliRuntime, error) {
+	return buildRuntimeWithOptions(ctx, cmd, flags, projectRoot, workDir, modelAlias, runtimeBuildOptions{})
+}
+
+func buildRuntimeWithOptions(ctx context.Context, cmd *cobra.Command, flags *cliFlags, projectRoot, workDir, modelAlias string, options runtimeBuildOptions) (cliRuntime, error) {
 	// Parse the experimental segmented compaction policy before any resource
 	// is created, so a bad value fails startup instead of the first compaction.
 	segmentedCompaction, err := config.ParseSegmentedCompactionPolicy(os.LookupEnv)
@@ -182,16 +194,37 @@ func buildRuntimeWithRoots(ctx context.Context, cmd *cobra.Command, flags *cliFl
 		return cliRuntime{}, err
 	}
 	sl.step("Discovering skills", fmt.Sprintf("%d found", len(skillNames)))
-	sb, status, err := buildRuntimeSandbox(&cfg, projectRoot, workDir, homeDir, sl)
+	sb, status, detail, err := buildRuntimeSandbox(&cfg, projectRoot, workDir, homeDir, sl, options)
 	if err != nil {
 		closeRuntime(&rt)
 		return cliRuntime{}, err
+	}
+	if options.SandboxStatus != "" {
+		status = options.SandboxStatus
+		detail = options.SandboxDetail
+	}
+	if status == "active" && options.SandboxScope != nil {
+		if sb == nil {
+			closeRuntime(&rt)
+			return cliRuntime{}, fmt.Errorf("scope oneshot sandbox writes: active sandbox was not constructed")
+		}
+		if err := sb.ScopeWritesTo(*options.SandboxScope); err != nil {
+			_ = sb.Cleanup()
+			closeRuntime(&rt)
+			return cliRuntime{}, fmt.Errorf("scope oneshot sandbox writes: %w", err)
+		}
 	}
 	rt.sandbox = sb
 	sl.step("Sandbox", status)
 	wireSandboxTmpWarning(sb, events)
 
-	emitSandboxWarning(cfg, status, events)
+	if !options.SandboxWarning {
+		if flags.modelRequirement == requireOneshotModels {
+			emitSandboxEnvWarning(cfg, status, events)
+		} else {
+			emitSandboxWarning(cfg, status, detail, events)
+		}
+	}
 	emitProjectContextDeprecationWarning(cfg, events)
 
 	// Connect MCP servers after the sandbox exists (so server commands can be
@@ -202,7 +235,7 @@ func buildRuntimeWithRoots(ctx context.Context, cmd *cobra.Command, flags *cliFl
 	// while servers connect and the session runner waits before the first turn.
 	var mcpMgr *mcp.Manager
 	var mcpState *mcpStateProducer
-	if cfg.MCP.Enabled {
+	if cfg.MCP.Enabled && !(flags.modelRequirement == requireOneshotModels && options.SandboxScope == nil) {
 		mcpServerLogPath := mcp.ServerLogPath(runtimeLogFile(cfg, flags))
 		mcpServerLogWriter, err := buildMCPServerLogWriter(mcpServerLogPath)
 		if err != nil {
@@ -266,6 +299,7 @@ func buildRuntimeWithRoots(ctx context.Context, cmd *cobra.Command, flags *cliFl
 	return cliRuntime{
 		cfg:                          cfg,
 		sandboxStatus:                status,
+		sandboxDetail:                detail,
 		configWarnings:               projectContextConfigWarnings(cfg),
 		providerFactory:              providerFactory,
 		httpClient:                   httpClient,

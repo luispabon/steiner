@@ -23,6 +23,8 @@ type Sandbox struct {
 	cfg       config.SandboxConfig
 	perms     config.PermissionsConfig
 	root      string // absolute project root
+	writeRoot string // scoped write root, defaults to root
+	scope     *WriteScope
 	workDir   string // absolute agent workDir
 	userHome  string // host user home
 	tmpDir    string // session-scoped temp directory
@@ -48,6 +50,7 @@ func New(cfg config.SandboxConfig, perms config.PermissionsConfig, rootDir, work
 		cfg:       cfg,
 		perms:     perms,
 		root:      rootDir,
+		writeRoot: rootDir,
 		workDir:   workDir,
 		userHome:  userHome,
 		tmpDir:    tmpDir,
@@ -183,6 +186,49 @@ func ensureDirectoryComponent(path string) error {
 	return nil
 }
 
+func (s *Sandbox) commandTmpDir(readOnlyProject bool) (string, error) {
+	tmpDir := s.tmpDir
+	if tmpDir == "" {
+		return "", nil
+	}
+	bindable, err := s.ensureTmpDir()
+	if err != nil {
+		if errors.Is(err, errSandboxClosed) || !readOnlyProject {
+			return "", err
+		}
+		slog.Warn("sandbox tmp dir unavailable, using tmpfs /tmp", "path", s.tmpDir, "error", err)
+		return "", nil
+	}
+	if bindable {
+		return tmpDir, nil
+	}
+	if !readOnlyProject {
+		return "", fmt.Errorf("sandbox tmp dir %s: %w", s.tmpDir, errTmpDirNotOwned)
+	}
+	slog.Warn("sandbox tmp dir not owned by this session, using tmpfs /tmp", "path", s.tmpDir)
+	return "", nil
+}
+
+func (s *Sandbox) commandArgs(tmpDir string, readOnlyProject bool, overlay *sshOverlay) ([]string, error) {
+	sandboxHome := filepath.Join(s.root, ".steiner", "home")
+	if s.scope != nil {
+		if err := EnsureDirectoryPath(s.root, sandboxHome); err != nil {
+			return nil, fmt.Errorf("create scoped sandbox home: %w", err)
+		}
+	}
+	if err := s.prepareCache(sandboxHome, readOnlyProject); err != nil {
+		return nil, err
+	}
+	var overlayArgs []string
+	if overlay != nil {
+		overlayArgs = overlay.bwrapArgs
+	}
+	if s.scope != nil {
+		return buildScopedArgs(s.root, s.writeRoot, s.workDir, sandboxHome, s.userHome, s.cfg.HostMounts, overlayArgs, tmpDir, readOnlyProject, s.perms, s.cfg.BindHostCache, *s.scope)
+	}
+	return BuildArgs(s.root, s.workDir, sandboxHome, s.userHome, s.cfg.HostMounts, overlayArgs, tmpDir, readOnlyProject, s.perms, s.cfg.BindHostCache), nil
+}
+
 // WrapCommandMode wraps cmd with bubblewrap, optionally with project read-only mode.
 // Returns cmd unchanged when sandbox is disabled. When enabled but bwrap could
 // not be resolved, it fails closed with an error instead of returning cmd.
@@ -193,38 +239,18 @@ func (s *Sandbox) WrapCommandMode(cmd *exec.Cmd, readOnlyProject bool) (*exec.Cm
 	if !s.cfg.Enabled {
 		return cmd, nil
 	}
-	tmpDir := s.tmpDir
-	if tmpDir != "" {
-		bindable, err := s.ensureTmpDir()
-		if err != nil {
-			if errors.Is(err, errSandboxClosed) || !readOnlyProject {
-				return nil, err
-			}
-			// Read-only mode cannot bind a directory that is missing or
-			// unusable, so it falls back to a tmpfs /tmp.
-			slog.Warn("sandbox tmp dir unavailable, using tmpfs /tmp", "path", s.tmpDir, "error", err)
-			tmpDir = ""
-		} else if !bindable {
-			if !readOnlyProject {
-				return nil, fmt.Errorf("sandbox tmp dir %s: %w", s.tmpDir, errTmpDirNotOwned)
-			}
-			slog.Warn("sandbox tmp dir not owned by this session, using tmpfs /tmp", "path", s.tmpDir)
-			tmpDir = ""
-		}
+	tmpDir, err := s.commandTmpDir(readOnlyProject)
+	if err != nil {
+		return nil, err
 	}
 	overlay := s.prepareOverlay(cmd)
-	sandboxHome := filepath.Join(s.root, ".steiner", "home")
-	if err := s.prepareCache(sandboxHome, readOnlyProject); err != nil {
+	bwrapArgs, err := s.commandArgs(tmpDir, readOnlyProject, overlay)
+	if err != nil {
 		if overlay != nil {
 			_ = overlay.Close()
 		}
 		return nil, err
 	}
-	var overlayArgs []string
-	if overlay != nil {
-		overlayArgs = overlay.bwrapArgs
-	}
-	bwrapArgs := BuildArgs(s.root, s.workDir, sandboxHome, s.userHome, s.cfg.HostMounts, overlayArgs, tmpDir, readOnlyProject, s.perms, s.cfg.BindHostCache)
 
 	// Build the new Args slice: [bwrap, ...bwrap-args..., "--", original-cmd, original-args...]
 	args := make([]string, 0, 1+len(bwrapArgs)+1+len(cmd.Args))
@@ -247,7 +273,7 @@ func (s *Sandbox) WrapCommandMode(cmd *exec.Cmd, readOnlyProject bool) (*exec.Cm
 		Stdin:  cmd.Stdin,
 		Stdout: cmd.Stdout,
 		Stderr: cmd.Stderr,
-		Env:    FilterEnv(inherited, s.envPolicy),
+		Env:    sandboxEnv(FilterEnv(inherited, s.envPolicy), inherited, s.scope != nil),
 	}
 	if len(cmd.ExtraFiles) > 0 {
 		wrapped.ExtraFiles = append(wrapped.ExtraFiles, cmd.ExtraFiles...)
@@ -265,6 +291,14 @@ func (s *Sandbox) validateWrap(readOnlyProject bool) error {
 	}
 	if s.bwrapErr != nil {
 		return fmt.Errorf("sandbox enabled but unavailable: %w", s.bwrapErr)
+	}
+	if s.scope != nil {
+		if err := validateWriteScope(s.root, *s.scope); err != nil {
+			return fmt.Errorf("invalid sandbox write scope: %w", err)
+		}
+		if err := validateWritableMounts(s.root, *s.scope, s.cfg.HostMounts); err != nil {
+			return err
+		}
 	}
 	if readOnlyProject {
 		ensurePlanModeDirs(s.root)

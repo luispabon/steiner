@@ -78,6 +78,11 @@ type DelegateDeps struct {
 	ProviderFactory func(provider.ResolvedModel, string) (provider.Provider, error)
 	// Searcher provides the web search backend when available.
 	Searcher web.Searcher
+	// HostGitEnv is the complete environment for host-side delegation Git operations.
+	// Nil preserves the process environment.
+	HostGitEnv []string
+	// RecordWorktreeBranch records successfully provisioned code worktree branches.
+	RecordWorktreeBranch func(string)
 	// SandboxTmpDir is the path to the sandbox temporary directory inside the
 	// project root. When non-empty, child executors inherit it so that /tmp
 	// path rewriting works for tools like mutate. Derived from the parent's
@@ -407,6 +412,8 @@ func BuildDelegateRegistry(deps DelegateDeps) (*tool.Registry, error) {
 		ProviderFactory:       deps.ProviderFactory,
 		CompactionTargets:     NewCompactionFallbackTargets(),
 		CurrentEffective:      deps.CurrentEffectiveModelAssignments,
+		HostGitEnv:            deps.HostGitEnv,
+		RecordWorktreeBranch:  deps.RecordWorktreeBranch,
 	}
 	ensureSupervisor(&subAgentDeps)
 

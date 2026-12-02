@@ -8,8 +8,11 @@ import (
 	"strings"
 )
 
-func runGit(ctx context.Context, workDir string, args ...string) error {
+func runGitEnv(ctx context.Context, workDir string, env []string, args ...string) error {
 	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", workDir}, args...)...)
+	if env != nil {
+		cmd.Env = env
+	}
 	var stderr bytes.Buffer
 	cmd.Stdout = &bytes.Buffer{}
 	cmd.Stderr = &stderr
@@ -23,8 +26,11 @@ func runGit(ctx context.Context, workDir string, args ...string) error {
 	return nil
 }
 
-func gitOutput(ctx context.Context, workDir string, args ...string) (string, error) {
+func gitOutputEnv(ctx context.Context, workDir string, env []string, args ...string) (string, error) {
 	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", workDir}, args...)...)
+	if env != nil {
+		cmd.Env = env
+	}
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
