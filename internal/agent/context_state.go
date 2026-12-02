@@ -32,10 +32,10 @@ func cloneStrings(items []string) []string {
 
 type conversationSnapshotContextKey struct{}
 
-// WithConversationSnapshot returns a cloned provider-message snapshot for
-// tool-adjacent consumers. A trailing in-flight tool turn is kept raw, so its
-// calls may be unanswered and that tail is not provider-replay-safe; it is meant
-// for flattening consumers such as the advisor.
+// WithConversationSnapshot returns a context carrying a cloned provider-message
+// snapshot for tool-adjacent consumers. A trailing in-flight tool turn is kept raw, so its calls may be unanswered
+// and that tail is not provider-replay-safe; it is meant for flattening consumers
+// such as the advisor.
 func WithConversationSnapshot(ctx context.Context, snapshot []provider.Message) context.Context {
 	return context.WithValue(ctx, conversationSnapshotContextKey{}, provider.CloneMessages(snapshot))
 }

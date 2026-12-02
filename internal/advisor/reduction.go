@@ -292,9 +292,11 @@ func currentReductionPayload(deps HandlerDeps, req reductionRequest, replay redu
 // reductionPayload assembles the reduced payload shared by the current and
 // final request paths.
 func reductionPayload(deps HandlerDeps, transcript []provider.Message, stages []reductionStage, files []advisorFile, question string, tail []provider.Message) ([]advisorFile, []provider.Message) {
-	files = dedupeAttachments(files, transcript, stages, deps.WorkDir)
-	snapshot := append(append([]provider.Message(nil), transcript...), tail...)
-	return files, buildMessages(snapshot, question, files)
+	evidence := append(append([]provider.Message(nil), transcript...), tail...)
+	evidenceStages := make([]reductionStage, len(evidence))
+	copy(evidenceStages, stages)
+	files = dedupeAttachments(files, evidence, evidenceStages, deps.WorkDir)
+	return files, buildMessages(evidence, question, files)
 }
 
 // legacyReductionPayload reproduces the pre-reduction payload exactly,

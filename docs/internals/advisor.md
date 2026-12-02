@@ -4,7 +4,7 @@ User guide: [Advisor sub-agent](../user/advisor.md).
 
 ## Request flow
 
-The `advisor` handler (`internal/advisor/tool.go`) loads the optional `question` and `files` arguments, snapshots the live parent conversation from the run context, and sends one request. The model receives no tools. The request holds an advisor system prompt, the complete flattened snapshot including the trailing in-flight tool turn, and one final user message containing files, any question not already rendered in that turn, and a short fixed closing line. This keeps every message except the final one append-only across consecutive calls.
+The `advisor` handler (`internal/advisor/tool.go`) loads the optional `question` and `files` arguments, snapshots the live parent conversation from the run context, and sends one request. The model receives no tools. Its layout is an advisor system prompt, the complete flattened snapshot, and one final user message containing files, any question not already rendered in the trailing turn, and a short closing line. The layout keeps all snapshot messages before the final message; this is not a cache guarantee.
 
 Without reasoning, the call is a non-streaming chat completion. When the request sets reasoning, it streams. A non-streaming call that fails with a stream-required error is retried as a stream ([stream-required retry](architecture.md#stream-required-retry)).
 
@@ -19,8 +19,8 @@ Tool calls and tool results in the snapshot are flattened to text. A tool call b
 - Caller files are capped at 8 files, 32 KB each, and 96 KB in total. The question is capped at 4000 bytes. A ninth file is rejected before the call counts against the budget.
 - `dedupeAgainstSnapshot` (`internal/advisor/files.go`) builds the base payload: it drops a file's content when the snapshot already holds a full `read` of it with a matching `file_hash`. Files over `maxAdvisorFileBytes` are never deduped. This base path, including its file-hash normalization, is what a below-threshold request or a request with no frozen reduction state sends unchanged.
 - The final user message contains rendered files and the fixed `advisorClosingPrompt`; it contains the capped question only when the trailing in-flight turn does not contain exactly one matching advisor call. Files appear only in this final message. A call with files is not reusable as the next call's entire prior request, but the next call can still reuse its prefix before that message.
-- `liveConversationSnapshot` (`internal/agent/turn_progression_tools.go`) keeps the trailing incomplete assistant tool turn raw, including any sibling tool results already appended. Earlier messages are replay-safe normalized. `buildMessages` (`internal/advisor/prompt.go`) flattens that raw tail without moving it, so its advisor call line and question stay part of the reusable prefix. Earlier user images may be stripped after a tool turn, changing the transcript once.
-- Codex reuses a cached prefix only near the end of an earlier request, so a short fixed final message keeps the shared prefix close to the prior request's end.
+- `liveConversationSnapshot` (`internal/agent/turn_progression_tools.go`) keeps either a trailing incomplete assistant tool turn raw, including any sibling tool results already appended, or a trailing plain assistant message. Earlier messages are replay-safe normalized. `buildMessages` (`internal/advisor/prompt.go`) flattens these tail shapes in their original positions. Earlier user images may be stripped after a tool turn, changing the transcript.
+- Codex reuses a cached prefix only near the end of an earlier request. Reuse can fail after compaction, image stripping, or a new reduction batch changes the prefix. A long final suffix, such as attached files or a fallback question, can also end the request beyond Codex's near-end reuse window. This layout does not guarantee cache reuse.
 
 ## Context reduction
 

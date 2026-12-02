@@ -39,9 +39,8 @@ func TestBuildMessagesAppendOnlyQuestionFilesAndFallback(t *testing.T) {
 func TestBuildMessagesSequentialSiblingPrefix(t *testing.T) {
 	prior := []provider.Message{
 		{Role: provider.MessageRoleUser, Content: "start"},
-		{Role: provider.MessageRoleAssistant, ToolCalls: []provider.ToolCall{{ID: "sibling", Name: "bash", Arguments: map[string]any{"command": "test"}}}},
-		{Role: provider.MessageRoleTool, Name: "bash", ToolCallID: "sibling", Content: "ok"},
-		{Role: provider.MessageRoleAssistant, ToolCalls: []provider.ToolCall{{ID: "advisor", Name: ToolName, Arguments: map[string]any{"question": "review"}}}},
+		{Role: provider.MessageRoleAssistant, ToolCalls: []provider.ToolCall{{ID: "sibling", Name: "read", Arguments: map[string]any{"path": "main.go"}}, {ID: "advisor", Name: ToolName, Arguments: map[string]any{"question": "review"}}}},
+		{Role: provider.MessageRoleTool, Name: "read", ToolCallID: "sibling", Content: "ok"},
 	}
 	first := buildMessages(prior, "review", nil)
 	nextSnapshot := append(append([]provider.Message(nil), prior...), provider.Message{Role: provider.MessageRoleTool, Name: ToolName, ToolCallID: "advisor", Content: "note"})
@@ -49,5 +48,17 @@ func TestBuildMessagesSequentialSiblingPrefix(t *testing.T) {
 	next := buildMessages(nextSnapshot, "next", nil)
 	if !reflect.DeepEqual(first[:len(first)-1], next[:len(first)-1]) {
 		t.Fatal("sequential advisor call changed the existing prefix")
+	}
+	if first[len(first)-1].Content != advisorClosingPrompt || next[len(next)-1].Content != advisorClosingPrompt {
+		t.Fatal("matching question should leave only the fixed closing prompt")
+	}
+	if !strings.Contains(first[2].Content, "[tool_call: read") || !strings.Contains(first[2].Content, "[tool_call: advisor") || !strings.Contains(first[3].Content, "[tool_result: read]") {
+		t.Fatalf("serial snapshot prefix does not contain read and advisor exchange: %#v", first)
+	}
+	if strings.Contains(first[len(first)-1].Content, "[tool_call: advisor") {
+		t.Fatal("advisor call was moved into the final suffix")
+	}
+	if !strings.Contains(next[4].Content, "Your earlier note (update if circumstances have changed):") {
+		t.Fatalf("next snapshot lacks the earlier advisor note: %#v", next)
 	}
 }

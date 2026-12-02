@@ -32,7 +32,7 @@ The Responses and Codex wire maps an `incomplete` response with reason `max_outp
 
 When the key is non-empty, Codex Responses requests set `session-id` and `thread-id` to the key and `originator` to `codex_cli_rs`. `(*responsesWire).HTTPRequest` sets them in `wire_responses.go`, and the WebSocket dial in `codex_ws_conn.go` sets the same three headers. The headers pin one conversation to one backend shard.
 
-Codex rejects `prompt_cache_retention`, so `responsesWire` never sends it. A Codex replica also rejects that field with an OpenAI-shaped error. `isCodexPromptCacheRetentionRejection` matches that error, and the retry drops the cache key, so the retried request sends no affinity headers. Codex reuses a cached prefix only when its end is near the end of an earlier request; dropping a long prior tail prevents reuse. Advisor requests keep all but a short final message append-only ([advisor internals](advisor.md#payload-shaping)).
+Codex rejects `prompt_cache_retention`, so `responsesWire` never sends it. A Codex replica also rejects that field with an OpenAI-shaped error. `isCodexPromptCacheRetentionRejection` matches that error, and the retry drops the cache key, so the retried request sends no affinity headers. Codex reuses a cached prefix only when its end is near the end of an earlier request; dropping a long prior tail prevents reuse. The advisor request layout places its flattened snapshot before a final user message, but this is not a cache guarantee. Compaction, image stripping, a new reduction batch, or a long final suffix containing files or a fallback question can prevent reuse ([advisor internals](advisor.md#payload-shaping)).
 
 ## Request pacing
 

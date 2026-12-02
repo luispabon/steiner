@@ -11,11 +11,11 @@ import (
 
 const (
 	// Keep the task guidance in the system message. The conversation ends with
-	// the agent's advisor tool call, whose question and attached files are the task.
-	advisorSystemPrompt = "You are Steiner's internal advisor. The conversation ends with the agent's advisor tool call; its question argument and any attached files are the task. Return a short advisory note for the main agent. Focus on risks, missing reasoning, and the most useful next move. Do not call tools, invent tool results, or address the end user directly."
+	// the agent's advisor tool call, whose question and any attached files are the task. If the final user message contains a question, it is authoritative; otherwise answer the question argument of the latest advisor call in the conversation.
+	advisorSystemPrompt = "You are Steiner's internal advisor. The conversation ends with the agent's advisor tool call; its question argument and any attached files are the task. If the final user message contains a question, that question is authoritative. Otherwise, answer the question argument of the latest advisor call in the conversation. Return a short advisory note for the main agent. Focus on risks, missing reasoning, and the most useful next move. Do not call tools, invent tool results, or address the end user directly."
 	// advisorClosingPrompt stays short because Codex reuses only a cached prefix
 	// near the end of an earlier request.
-	advisorClosingPrompt = "Answer the agent's advisor call above."
+	advisorClosingPrompt = "Answer the advisor question above."
 
 	// maxToolArgStringLen bounds any single string value inside a flattened
 	// tool call's arguments. Longer strings (e.g. mutate's whole-file
@@ -140,7 +140,7 @@ func capAdvisorQuestion(arguments map[string]any) map[string]any {
 	for key, value := range arguments {
 		if key == "question" {
 			if question, ok := value.(string); ok {
-				out[key] = elide(question, maxAdvisorQuestionBytes)
+				out[key] = elide(strings.TrimSpace(question), maxAdvisorQuestionBytes)
 				continue
 			}
 		}
@@ -204,10 +204,9 @@ func writeAdvisorFiles(w io.Writer, files []advisorFile) {
 	}
 }
 
-// buildMessages assembles an append-only advisor request. Every message except
-// the final user message stays stable across consecutive calls; Codex reuses a
-// cached prefix only near the end of an earlier request, so this final message
-// is kept short. Files and any fallback question go only in that final message.
+// buildMessages assembles an append-only advisor request. The conversation
+// snapshot is flattened in full before the final user message, which contains
+// files, any fallback question, and a short closing line.
 func buildMessages(snapshot []provider.Message, question string, files []advisorFile) []provider.Message {
 	transcript := flattenToolMessages(snapshot)
 	messages := make([]provider.Message, 0, len(transcript)+2)

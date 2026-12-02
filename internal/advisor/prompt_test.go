@@ -634,7 +634,7 @@ func TestBuildMessagesKeepsCachedPrefixStableAcrossCalls(t *testing.T) {
 	}
 }
 
-func TestBuildMessagesDropsInFlightAssistantWithoutText(t *testing.T) {
+func TestBuildMessagesPreservesPlainAssistantTail(t *testing.T) {
 	snapshot := []provider.Message{
 		{Role: provider.MessageRoleUser, Content: "fix it"},
 		{Role: provider.MessageRoleAssistant, Content: "  \n\t"},
