@@ -135,12 +135,21 @@ func (o *Orchestrator) phaseRuntimeContext(ctx context.Context, worktreePath, ho
 	if status == "active" && commonDir != hostCommonDir {
 		return PhaseRuntimeContext{}, fmt.Errorf("worktree git common directory %q does not match host repository %q", commonDir, hostCommonDir)
 	}
-	return PhaseRuntimeContext{
+	var branchCollector *delegatedBranchCollector
+	if status == "active" {
+		branchCollector = newDelegatedBranchCollector()
+	}
+	runtime := PhaseRuntimeContext{
 		SandboxWriteScope: sandbox.WriteScope{WorkTree: worktreePath, GitDir: gitDir, CommonDir: commonDir},
 		SandboxStatus:     status,
 		SandboxDetail:     detail,
 		HostGitEnv:        append([]string(nil), hostGitEnv...),
-	}, nil
+		branchCollector:   branchCollector,
+	}
+	if branchCollector != nil {
+		runtime.RecordWorktreeBranch = branchCollector.record
+	}
+	return runtime, nil
 }
 
 func (o *Orchestrator) emitSandboxStatus(status, detail string) {
@@ -223,6 +232,8 @@ func (o *Orchestrator) finalizePhaseFailure(p runPhaseParams, cancel context.Can
 // runPhase executes a single phase: starting events, runner construction, execution, session
 // persistence, boundary checking, and success bookkeeping. It mutates manifest and writes it via
 // store at each state transition, and heartbeats lock at phase start and on successful completion.
+//
+//nolint:gocyclo // phase lifecycle is kept ordered in one function
 func (o *Orchestrator) runPhase(p runPhaseParams) error {
 	modelAlias := phaseModelAlias(o.deps.Config, p.Phase)
 	advisorCfg := phaseAdvisorConfig(o.deps.Config, p.Phase)
@@ -349,6 +360,9 @@ func (o *Orchestrator) runPhase(p runPhaseParams) error {
 		emitPhaseIndicator(o.deps.Events, p.Manifest.RunID, p.Phase, phaseIndicatorCancelled, err.Error())
 		emitPhaseTransition(o.deps.Events, p.Manifest.RunID, p.Phase, p.Phase, phaseTransitionFailed, modelAlias, sessionID)
 		return err
+	}
+	if p.Runtime.SandboxStatus == "active" && p.Runtime.RecordWorktreeBranch != nil && p.Runtime.branchCollector != nil {
+		o.cleanupMergedDelegatedBranches(WithHostGitEnv(context.WithoutCancel(p.InterruptCtx), p.Runtime.HostGitEnv), p.Runtime.branchCollector, o.deps.ProjectRoot, p.Manifest.Branch)
 	}
 	emitPhaseIndicator(o.deps.Events, p.Manifest.RunID, p.Phase, phaseIndicatorCompleted, "phase complete")
 	emitPhaseTransition(o.deps.Events, p.Manifest.RunID, p.Phase, p.Phase, phaseTransitionCompleted, modelAlias, sessionID)

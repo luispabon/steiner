@@ -60,6 +60,9 @@ func provisionCodePlan(ctx context.Context, plan *delegatePlan, spec Spec, deps 
 	if err != nil {
 		return fmt.Errorf("%s: %w", spec.AgentType, err)
 	}
+	if deps.RecordWorktreeBranch != nil && worktree.Branch != "" {
+		deps.RecordWorktreeBranch(worktree.Branch)
+	}
 	plan.worktree = worktree
 	plan.warnings = warnings
 	req, limits, err := buildSpecializedRun(ctx, spec, deps, resolvedProvider, resolvedModel, allowedTools, worktree)

@@ -51,6 +51,8 @@ Oneshot reports sandbox status as `active`, `bypassed` or `unavailable`. An expl
 
 When active, the sandbox contains subprocess writes to the main checkout, with the worktree and shared Git metadata exceptions described in [Sandboxing and approvals](sandboxing.md#oneshot-write-scope). An invalid scope or overlapping writable host mount fails the active runtime rather than silently disabling the scope. The shared sandbox home, temporary directory, cache and permitted external host mounts are separate writable exceptions. This is not a trust boundary for shared Git metadata or universal protection for host Git commands.
 
+After each successfully persisted phase in an active sandbox, the host best-effort removes only delegated branches provisioned and recorded during this invocation whose tips are merged into the oneshot branch and are not checked out in any worktree. Failed or interrupted phases do not trigger cleanup, and branches from older invocations or resumed runs are not covered. In scoped mode, `git branch -D` is unsupported on the usual files backend because subprocess writes cannot update shared refs; do not use it for cleanup.
+
 Oneshot host Git commands disable hooks and fsmonitor and pin the common Git directory. The per-worktree Git directory, including `HEAD`, index and `config.worktree`, remains untrusted. Writable `config.worktree` and Git `include.path` or `includeIf` configuration can still influence host Git. Repository contents and `objects/info/alternates` are also untrusted. Interactive Git behavior is unchanged.
 
 ## Steering input

@@ -65,12 +65,13 @@ type phaseRunnerParams struct {
 	OrchestrationLevel func() config.OrchestrationLevel
 	// CacheBaseline is the baseline store shared by every phase of one oneshot
 	// execution; see phaseRunnerFactory.baseline.
-	CacheBaseline    *agent.CacheBaselineStore
-	SandboxWriteRoot string
-	SandboxStatus    string
-	SandboxDetail    string
-	HostGitEnv       []string
-	SandboxScope     sandbox.WriteScope
+	CacheBaseline        *agent.CacheBaselineStore
+	SandboxWriteRoot     string
+	SandboxStatus        string
+	SandboxDetail        string
+	HostGitEnv           []string
+	RecordWorktreeBranch func(string)
+	SandboxScope         sandbox.WriteScope
 	// Steers is the launching session's steer queue; nil for a headless run.
 	Steers *agent.SteerQueue
 }
@@ -153,6 +154,7 @@ func newPhaseRunner(ctx context.Context, cmd *cobra.Command, flags *cliFlags, pa
 		orchestrationLevelFn: params.OrchestrationLevel,
 		staticContext:        &prompt.StaticContextCache{},
 		hostGitEnv:           append([]string(nil), params.HostGitEnv...),
+		recordWorktreeBranch: params.RecordWorktreeBranch,
 		cacheBaseline:        params.CacheBaseline,
 		compactionTargets:    delegation.NewCompactionFallbackTargets(),
 	}
@@ -494,5 +496,6 @@ func (f phaseRunnerFactory) NewPhaseRunnerWithContext(ctx context.Context, runti
 	params.SandboxStatus = runtimeCtx.SandboxStatus
 	params.SandboxDetail = runtimeCtx.SandboxDetail
 	params.HostGitEnv = append([]string(nil), runtimeCtx.HostGitEnv...)
+	params.RecordWorktreeBranch = runtimeCtx.RecordWorktreeBranch
 	return newPhaseRunner(ctx, f.cmd, f.flags, params)
 }

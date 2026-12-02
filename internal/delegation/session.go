@@ -23,6 +23,7 @@ type SubAgentHandlerDeps struct {
 	Runner               AgentRunner
 	WorkDir              string
 	HostGitEnv           []string
+	RecordWorktreeBranch func(string)
 	HomeDir              string
 	SessionID            string
 	ProjectContextConfig config.ProjectContextConfig

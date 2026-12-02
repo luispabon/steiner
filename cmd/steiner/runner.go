@@ -22,6 +22,7 @@ import (
 
 type cliRunner struct {
 	hostGitEnv               []string
+	recordWorktreeBranch     func(string)
 	runtime                  cliRuntime
 	approver                 tool.ApprovalResponder
 	maxTurns                 int
@@ -241,6 +242,7 @@ func (r cliRunner) newDelegateDeps(setup runnerSetup, events output.EventSink, s
 	cfg := r.liveConfig()
 	return delegation.DelegateDeps{
 		HostGitEnv:                       append([]string(nil), r.hostGitEnv...),
+		RecordWorktreeBranch:             r.recordWorktreeBranch,
 		BaseRegistry:                     r.runtime.registry,
 		SubAgentCfg:                      r.runtime.cfg.SubAgent,
 		AdvisorCfg:                       r.runtime.cfg.Advisor,

@@ -36,10 +36,12 @@ func (f PhaseRunnerFactoryFunc) NewPhaseRunner(ctx context.Context, phase Phase,
 
 // PhaseRuntimeContext carries immutable host identities into phase runtime construction.
 type PhaseRuntimeContext struct {
-	SandboxWriteScope sandbox.WriteScope
-	SandboxStatus     string
-	SandboxDetail     string
-	HostGitEnv        []string
+	SandboxWriteScope    sandbox.WriteScope
+	SandboxStatus        string
+	SandboxDetail        string
+	HostGitEnv           []string
+	RecordWorktreeBranch func(string)
+	branchCollector      *delegatedBranchCollector
 }
 
 // ContextPhaseRunnerFactory optionally receives invocation-wide phase runtime data.

@@ -49,6 +49,8 @@ The public sandbox status is `active`, `bypassed` or `unavailable`. Explicit `sa
 
 `HostGitEnv` (`internal/oneshot/host_git.go`) disables hooks with `core.hooksPath=/dev/null` and disables fsmonitor for oneshot host Git, pinning the common directory. It does not make the per-worktree Git directory, `HEAD`, index or `config.worktree` trustworthy. Writable `config.worktree` and `include.path` or `includeIf` can influence host Git; repository contents and `objects/info/alternates` are untrusted. Interactive Git is unchanged. Provider commands receive the hook and fsmonitor overrides without the common-directory pin (`providerCommandEnv`, `internal/oneshot/host_git_env.go`).
 
+For an active sandbox, `PhaseRuntimeContext` carries a synchronized, invocation-local collector. `provisionCodePlan` records a branch only after provisioning succeeds. After the phase status is persisted as `done`, `runPhase` rechecks recorded refs against the oneshot branch and removes only merged refs not checked out in a host worktree, using compare-and-delete with the inspected object ID. Git errors retain the branch and emit a bounded nonfatal warning. Bypassed or unavailable sandbox runs and failed phases do not clean refs. This is best effort: the host-worktree check is not atomic with external checkouts, and the collector does not survive resume.
+
 ## Phase execution
 
 Phases run in order: plan, implement, review. `runPhase` builds a fresh runner for each phase:
