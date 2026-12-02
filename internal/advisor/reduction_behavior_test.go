@@ -341,9 +341,9 @@ func TestReductionLedgerReplayAppendDivergenceAndInFlight(t *testing.T) {
 	}
 
 	transcriptWithInflight := append(append([]provider.Message(nil), transcript...), provider.Message{Role: provider.MessageRoleAssistant, Content: "in flight"})
-	base, inFlight := splitTrailingAssistant(transcriptWithInflight)
-	if inFlight == nil || inFlight.Content != "in flight" || len(base) != len(transcript) {
-		t.Fatalf("splitTrailingAssistant() = %#v, %#v", base, inFlight)
+	base, tail := splitInFlightTurn(transcriptWithInflight)
+	if len(tail) != 1 || tail[0].Content != "in flight" || len(base) != len(transcript) {
+		t.Fatalf("splitInFlightTurn() = %#v, %#v", base, tail)
 	}
 	replayed = replayReductionLedger(base, entries)
 	if replayed.valid != 2 || replayed.transcript[1].Content != "stub" {

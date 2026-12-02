@@ -516,11 +516,22 @@ func TestExecuteToolCalls_SharedPreBatchSnapshot(t *testing.T) {
 	}}
 	p := newTurnProgressor(RunRequest{Executor: executor, ParallelClassOf: func(string) ParallelClass { return ParallelClassTool }, MaxParallelTools: 2}, prompt.AssemblyOptions{}, nil)
 	state := RunState{Conversation: initial, Lineage: newConversationLineage(initial)}
+	parentCalls := []ToolCall{
+		{ID: "a", Name: "a", Arguments: map[string]any{}},
+		{ID: "b", Name: "b", Arguments: map[string]any{}},
+	}
+	state.Conversation = append(state.Conversation, Message{Role: MessageRoleAssistant, Content: "work", ToolCalls: parentCalls})
+	state.Lineage = newConversationLineage(state.Conversation)
 	p.executeToolCalls(context.Background(), state, parallelCalls("a", "b"))
 	mu.Lock()
 	defer mu.Unlock()
-	if len(snapshots) != 2 || len(snapshots[0]) != 1 || len(snapshots[1]) != 1 || snapshots[0][0].Content != "A" || snapshots[1][0].Content != "A" {
-		t.Fatalf("snapshots=%#v, want both [A]", snapshots)
+	if len(snapshots) != 2 {
+		t.Fatalf("snapshot count = %d, want 2", len(snapshots))
+	}
+	for _, snapshot := range snapshots {
+		if len(snapshot) != 2 || len(snapshot[1].ToolCalls) != 2 || snapshot[1].ToolCalls[0].ID != "a" || snapshot[1].ToolCalls[1].ID != "b" {
+			t.Fatalf("snapshot=%#v, want raw assistant with all two calls", snapshot)
+		}
 	}
 }
 func TestPrepareTurn_SuccessfulFit(t *testing.T) {
@@ -2127,8 +2138,9 @@ func TestExecuteSingleToolCallSetsConversationSnapshot(t *testing.T) {
 	want := []provider.Message{
 		{Role: provider.MessageRoleUser, Content: "hi"},
 		{
-			Role:    provider.MessageRoleAssistant,
-			Content: "checking the file first",
+			Role:      provider.MessageRoleAssistant,
+			Content:   "checking the file first",
+			ToolCalls: []provider.ToolCall{{ID: "call-1", Name: "bash", Arguments: map[string]any{"cmd": "pwd"}}},
 		},
 	}
 	if fmt.Sprintf("%#v", snapshot) != fmt.Sprintf("%#v", want) {

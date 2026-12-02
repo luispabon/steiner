@@ -79,13 +79,29 @@ func reductionScopeKey(deps HandlerDeps, cacheKey string, tuning reductionTuning
 	}, "\x00")
 }
 
-func rebuildSnapshot(transcript []provider.Message, inFlight *provider.Message) []provider.Message {
-	out := make([]provider.Message, 0, len(transcript)+1)
-	out = append(out, transcript...)
-	if inFlight != nil {
-		out = append(out, *inFlight)
+func splitInFlightTurn(messages []provider.Message) ([]provider.Message, []provider.Message) {
+	for i := len(messages) - 1; i >= 0; i-- {
+		message := messages[i]
+		if message.Role != provider.MessageRoleAssistant {
+			continue
+		}
+		if len(message.ToolCalls) > 0 {
+			for _, trailing := range messages[i+1:] {
+				if trailing.Role != provider.MessageRoleTool {
+					return messages, nil
+				}
+			}
+			if len(messages)-i-1 < len(message.ToolCalls) {
+				return messages[:i], messages[i:]
+			}
+			return messages, nil
+		}
+		if i == len(messages)-1 {
+			return messages[:i], messages[i:]
+		}
+		return messages, nil
 	}
-	return out
+	return messages, nil
 }
 
 func requestContentBytes(messages []provider.Message) int {
@@ -190,10 +206,10 @@ func (s *handlerState) reduceAdvisorMessages(ctx context.Context, deps HandlerDe
 		_, messages := legacyReductionPayload(deps, req)
 		return reductionOutcome{messages: messages}
 	}
-	transcript, inFlight := splitTrailingAssistant(req.snapshot)
+	transcript, tail := splitInFlightTurn(req.snapshot)
 	scope := reductionScopeKey(deps, s.cacheKey, tuning)
 	state, replay := s.replayReductionState(scope, transcript)
-	currentFiles, currentMessages := currentReductionPayload(deps, req, replay, inFlight, len(state.entries) > 0)
+	currentFiles, currentMessages := currentReductionPayload(deps, req, replay, tail, len(state.entries) > 0)
 
 	estimate := estimateAdvisorMessages(ctx, deps, currentMessages)
 	diagnostics := advisorReductionDiagnostics{
@@ -240,7 +256,7 @@ func (s *handlerState) reduceAdvisorMessages(ctx context.Context, deps HandlerDe
 		return reductionOutcome{messages: currentMessages, diagnostics: diagnostics}
 	}
 
-	_, finalMessages := reductionPayload(deps, plan.transcript, plan.stages, req.files, req.question, inFlight)
+	_, finalMessages := reductionPayload(deps, plan.transcript, plan.stages, req.files, req.question, tail)
 	finalEstimate := estimateAdvisorMessages(ctx, deps, finalMessages)
 	diagnostics.Strategy = "reduced"
 	diagnostics.AfterTokens = finalEstimate.tokens
@@ -266,18 +282,21 @@ func (s *handlerState) replayReductionState(scope string, transcript []provider.
 
 // currentReductionPayload builds the payload for the current transcript. With
 // no frozen ledger it keeps the legacy dedupe and message builder untouched.
-func currentReductionPayload(deps HandlerDeps, req reductionRequest, replay reductionReplay, inFlight *provider.Message, hasLedger bool) ([]advisorFile, []provider.Message) {
+func currentReductionPayload(deps HandlerDeps, req reductionRequest, replay reductionReplay, tail []provider.Message, hasLedger bool) ([]advisorFile, []provider.Message) {
 	if !hasLedger {
 		return legacyReductionPayload(deps, req)
 	}
-	return reductionPayload(deps, replay.transcript, replay.stages, req.files, req.question, inFlight)
+	return reductionPayload(deps, replay.transcript, replay.stages, req.files, req.question, tail)
 }
 
 // reductionPayload assembles the reduced payload shared by the current and
 // final request paths.
-func reductionPayload(deps HandlerDeps, transcript []provider.Message, stages []reductionStage, files []advisorFile, question string, inFlight *provider.Message) ([]advisorFile, []provider.Message) {
-	files = dedupeAttachments(files, transcript, stages, deps.WorkDir)
-	return files, buildMessages(rebuildSnapshot(transcript, inFlight), question, files)
+func reductionPayload(deps HandlerDeps, transcript []provider.Message, stages []reductionStage, files []advisorFile, question string, tail []provider.Message) ([]advisorFile, []provider.Message) {
+	evidence := append(append([]provider.Message(nil), transcript...), tail...)
+	evidenceStages := make([]reductionStage, len(evidence))
+	copy(evidenceStages, stages)
+	files = dedupeAttachments(files, evidence, evidenceStages, deps.WorkDir)
+	return files, buildMessages(evidence, question, files)
 }
 
 // legacyReductionPayload reproduces the pre-reduction payload exactly,

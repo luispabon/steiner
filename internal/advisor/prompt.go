@@ -10,17 +10,13 @@ import (
 )
 
 const (
-	advisorSystemPrompt = "You are Steiner's internal advisor. Review the conversation and give concise strategic guidance for the main agent's next response. Do not call tools, do not invent tool results, and do not address the end user directly."
-	advisorUserPrompt   = "Analyze the conversation above and return a short advisory note for the main agent. Focus on risks, missing reasoning, and the most useful next move."
-
-	// inFlightLabel introduces the latest assistant message that issued the
-	// advisor call still being served. That message has no tool result yet, so
-	// it is rendered at the head of the uncached final user message instead of
-	// the transcript. Keeping it out of the transcript makes the cacheable
-	// prefix identical across consecutive advisor calls: once its advisor tool
-	// result exists, the same message flattens differently (it gains a
-	// [tool_call: advisor ...] line) and would invalidate the cached prefix.
-	inFlightLabel = "The agent's latest message, still in progress (it issued this advisor call):\n"
+	// Keep the task guidance in the system message. The conversation ends with
+	// the agent's advisor tool call, whose question and any attached files are the task. If the final user message contains a question, it is authoritative; otherwise answer the question argument of the latest advisor call in the conversation.
+	advisorSystemPrompt = "You are Steiner's internal advisor. The final user message defines the task: follow its question when present, or give general guidance when it says no question. Otherwise use the latest advisor call's question argument. Attached files are task context. Return a short advisory note for the main agent. Focus on risks, missing reasoning, and the most useful next move. Do not call tools, invent tool results, or address the end user directly."
+	// advisorClosingPrompt stays short because Codex reuses only a cached prefix
+	// near the end of an earlier request.
+	advisorClosingPrompt        = "Answer the advisor question above."
+	advisorGeneralClosingPrompt = "No question: give general guidance on the conversation above."
 
 	// maxToolArgStringLen bounds any single string value inside a flattened
 	// tool call's arguments. Longer strings (e.g. mutate's whole-file
@@ -29,11 +25,8 @@ const (
 	// position or budget, which would break prompt caching.
 	maxToolArgStringLen = 1000
 
-	// Caller-supplied files and question are appended strictly after the
-	// conversation snapshot (see buildMessages), so the cached prefix never
-	// shifts when a caller passes different artifacts across calls. These
-	// bounds are fixed constants, not derived from conversation state,
-	// keeping the suffix itself bounded and predictable.
+	// Caller-supplied files remain in the final message. The advisor question
+	// is also capped in the tool-call line at maxAdvisorQuestionBytes.
 	maxAdvisorFiles           = 8         // max number of files a single call may pass
 	maxAdvisorFileBytes       = 32 * 1024 // per-file cap before truncation
 	maxAdvisorFilesTotalBytes = 96 * 1024 // aggregate cap across all files before truncation
@@ -119,7 +112,11 @@ func flattenToolMessages(messages []provider.Message) []provider.Message {
 				sb.WriteByte('\n')
 			}
 			for _, tc := range m.ToolCalls {
-				argsJSON, err := json.Marshal(capToolArgStrings(tc.Arguments))
+				arguments := capToolArgStrings(tc.Arguments)
+				if tc.Name == ToolName {
+					arguments = capAdvisorQuestion(tc.Arguments)
+				}
+				argsJSON, err := json.Marshal(arguments)
 				if err != nil {
 					argsJSON = []byte(fmt.Sprintf("%v", tc.Arguments))
 				}
@@ -139,15 +136,18 @@ func flattenToolMessages(messages []provider.Message) []provider.Message {
 	return out
 }
 
-// splitTrailingAssistant separates a trailing assistant message from the
-// stable transcript before it. That message is the parent assistant turn still
-// in flight while an advisor call runs, so callers render it separately.
-func splitTrailingAssistant(messages []provider.Message) ([]provider.Message, *provider.Message) {
-	if n := len(messages); n > 0 && messages[n-1].Role == provider.MessageRoleAssistant {
-		inFlight := messages[n-1]
-		return messages[:n-1], &inFlight
+func capAdvisorQuestion(arguments map[string]any) map[string]any {
+	out := make(map[string]any, len(arguments))
+	for key, value := range arguments {
+		if key == "question" {
+			if question, ok := value.(string); ok {
+				out[key] = elide(strings.TrimSpace(question), maxAdvisorQuestionBytes)
+				continue
+			}
+		}
+		out[key] = capToolArgStrings(value)
 	}
-	return messages, nil
+	return out
 }
 
 // renderAdvisorFiles renders the caller-supplied files as labelled fenced
@@ -205,46 +205,59 @@ func writeAdvisorFiles(w io.Writer, files []advisorFile) {
 	}
 }
 
-// buildMessages assembles the advisor request. The conversation snapshot is
-// the cached prefix; the in-flight assistant message text, the
-// caller-supplied files and question (each capped by the maxAdvisor*
-// constants), and the advisor user prompt form a suffix appended strictly
-// after it so the prefix stays position-stable across calls regardless of
-// what artifacts a caller passes.
+// buildMessages assembles an append-only advisor request. The conversation
+// snapshot is flattened in full before the final user message, which contains
+// files, any fallback question, and a short closing line.
 func buildMessages(snapshot []provider.Message, question string, files []advisorFile) []provider.Message {
-	transcript, inFlightMessage := splitTrailingAssistant(flattenToolMessages(snapshot))
-
-	// The in-flight assistant message text moves to the final user message so
-	// the cached prefix ends on a message whose rendering never changes
-	// between advisor calls.
-	var inFlight string
-	if inFlightMessage != nil {
-		inFlight = strings.TrimSpace(inFlightMessage.Content)
-	}
-
+	transcript := flattenToolMessages(snapshot)
 	messages := make([]provider.Message, 0, len(transcript)+2)
-	messages = append(messages, provider.Message{
-		Role:    provider.MessageRoleSystem,
-		Content: advisorSystemPrompt,
-	})
+	messages = append(messages, provider.Message{Role: provider.MessageRoleSystem, Content: advisorSystemPrompt})
 	messages = append(messages, provider.CloneMessages(transcript)...)
 
 	var suffix strings.Builder
-	if inFlight != "" {
-		suffix.WriteString(inFlightLabel)
-		suffix.WriteString(inFlight)
-		suffix.WriteString("\n\n")
-	}
 	suffix.WriteString(renderAdvisorFiles(files))
-	if q := strings.TrimSpace(question); q != "" {
-		suffix.WriteString(elide(q, maxAdvisorQuestionBytes))
-		suffix.WriteString("\n\n")
+	trimmedQuestion := strings.TrimSpace(question)
+	if trimmedQuestion == "" {
+		if suffix.Len() > 0 {
+			suffix.WriteByte('\n')
+		}
+		suffix.WriteString(advisorGeneralClosingPrompt)
+	} else {
+		if !trailingAdvisorQuestionMatches(snapshot, question) {
+			suffix.WriteString(elide(trimmedQuestion, maxAdvisorQuestionBytes))
+			suffix.WriteString("\n\n")
+		}
+		suffix.WriteString(advisorClosingPrompt)
 	}
-	suffix.WriteString(advisorUserPrompt)
-
-	messages = append(messages, provider.Message{
-		Role:    provider.MessageRoleUser,
-		Content: suffix.String(),
-	})
+	messages = append(messages, provider.Message{Role: provider.MessageRoleUser, Content: suffix.String()})
 	return messages
+}
+
+func trailingAdvisorQuestionMatches(snapshot []provider.Message, question string) bool {
+	for i := len(snapshot) - 1; i >= 0; i-- {
+		message := snapshot[i]
+		if message.Role != provider.MessageRoleAssistant || len(message.ToolCalls) == 0 {
+			continue
+		}
+		for _, trailing := range snapshot[i+1:] {
+			if trailing.Role != provider.MessageRoleTool {
+				return false
+			}
+		}
+		if len(snapshot)-i-1 >= len(message.ToolCalls) {
+			return false
+		}
+		count := 0
+		matched := false
+		for _, call := range message.ToolCalls {
+			if call.Name != ToolName {
+				continue
+			}
+			count++
+			q, ok := call.Arguments["question"].(string)
+			matched = ok && q == question
+		}
+		return count == 1 && matched
+	}
+	return false
 }

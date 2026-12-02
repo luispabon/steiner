@@ -262,24 +262,14 @@ func TestReductionDisabledKeepsLegacyPayload(t *testing.T) {
 	}
 }
 
-func TestSplitTrailingAssistantTrimsOnlyInFlightText(t *testing.T) {
-	snapshot := []provider.Message{
-		{Role: provider.MessageRoleUser, Content: "fix it"},
-		{Role: provider.MessageRoleAssistant, Content: "  note \n\t"},
-	}
-	base, inFlight := splitTrailingAssistant(snapshot)
-	if len(base) != 1 || base[0].Content != "fix it" {
-		t.Fatalf("base transcript = %#v, want the user message", base)
-	}
-	if inFlight == nil || inFlight.Content != "  note \n\t" {
-		t.Fatalf("in-flight message = %#v, want the untrimmed assistant message", inFlight)
+func TestSplitInFlightTurnKeepsTrailingAssistant(t *testing.T) {
+	snapshot := []provider.Message{{Role: provider.MessageRoleUser, Content: "fix it"}, {Role: provider.MessageRoleAssistant, Content: "  note \n\t"}}
+	base, tail := splitInFlightTurn(snapshot)
+	if len(base) != 1 || base[0].Content != "fix it" || len(tail) != 1 || tail[0].Content != "  note \n\t" {
+		t.Fatalf("splitInFlightTurn() = %#v, %#v", base, tail)
 	}
 	messages := buildMessages(snapshot, "", nil)
-	if len(messages) != 3 {
-		t.Fatalf("len(messages) = %d, want 3", len(messages))
-	}
-	want := inFlightLabel + "note\n\n" + advisorUserPrompt
-	if got := messages[len(messages)-1].Content; got != want {
-		t.Fatalf("final user message = %q, want %q", got, want)
+	if messages[len(messages)-1].Content != advisorGeneralClosingPrompt {
+		t.Fatalf("final user message = %q, want %q", messages[len(messages)-1].Content, advisorGeneralClosingPrompt)
 	}
 }

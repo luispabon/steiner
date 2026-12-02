@@ -496,7 +496,7 @@ func TestBuildMessagesEmptyFilesAndQuestionMatchesLegacyOutput(t *testing.T) {
 	want := []provider.Message{
 		{Role: provider.MessageRoleSystem, Content: advisorSystemPrompt},
 		{Role: provider.MessageRoleUser, Content: "fix it"},
-		{Role: provider.MessageRoleUser, Content: advisorUserPrompt},
+		{Role: provider.MessageRoleUser, Content: advisorGeneralClosingPrompt},
 	}
 	if len(got) != len(want) {
 		t.Fatalf("len(messages) = %d, want %d", len(got), len(want))
@@ -544,15 +544,14 @@ func TestBuildMessagesOrdersFilesAndQuestionAfterSnapshot(t *testing.T) {
 		t.Fatalf("last message missing second file content: %q", last.Content)
 	}
 	if !strings.Contains(last.Content, "is this sound?") {
-		t.Fatalf("last message missing question: %q", last.Content)
+		t.Fatalf("last message missing fallback question: %q", last.Content)
 	}
-	if !strings.Contains(last.Content, advisorUserPrompt) {
+	if !strings.HasSuffix(last.Content, advisorClosingPrompt) {
 		t.Fatalf("last message missing closing instruction: %q", last.Content)
 	}
-	// files must precede the question, which must precede the closing instruction.
 	filesIdx := strings.Index(last.Content, "do the thing")
 	questionIdx := strings.Index(last.Content, "is this sound?")
-	closingIdx := strings.Index(last.Content, advisorUserPrompt)
+	closingIdx := strings.Index(last.Content, advisorClosingPrompt)
 	if filesIdx >= questionIdx || questionIdx >= closingIdx {
 		t.Fatalf("suffix ordering wrong: filesIdx=%d questionIdx=%d closingIdx=%d", filesIdx, questionIdx, closingIdx)
 	}
@@ -596,7 +595,6 @@ func TestBuildMessagesTruncatesAggregateAcrossFiles(t *testing.T) {
 
 func TestBuildMessagesTruncatesQuestion(t *testing.T) {
 	longQuestion := strings.Repeat("q", maxAdvisorQuestionBytes+200)
-
 	got := buildMessages(nil, longQuestion, nil)
 	last := got[len(got)-1]
 	if strings.Contains(last.Content, longQuestion) {
@@ -608,79 +606,35 @@ func TestBuildMessagesTruncatesQuestion(t *testing.T) {
 	}
 }
 
-// assertInFlightRenderedInFinalMessage checks that want is rendered under
-// inFlightLabel in the final user message and appears nowhere in the cached
-// transcript before it.
-func assertInFlightRenderedInFinalMessage(t *testing.T, messages []provider.Message, want string) {
-	t.Helper()
-	last := messages[len(messages)-1]
-	if last.Role != provider.MessageRoleUser {
-		t.Fatalf("last message role = %q, want user", last.Role)
-	}
-	if !strings.Contains(last.Content, inFlightLabel+want) {
-		t.Fatalf("last message missing labelled in-flight text: %q", last.Content)
-	}
-	for i, m := range messages[:len(messages)-1] {
-		if strings.Contains(m.Content, want) {
-			t.Fatalf("messages[%d] transcript still holds in-flight text: %q", i, m.Content)
-		}
-	}
-}
-
 func TestBuildMessagesKeepsCachedPrefixStableAcrossCalls(t *testing.T) {
-	// First advisor call: the parent message that issued it is still in flight,
-	// so replay leaves it with bare text and no tool calls.
 	firstConversation := []agent.Message{
 		{Role: agent.MessageRoleUser, Content: "fix the failing test"},
-		{
-			Role:    agent.MessageRoleAssistant,
-			Content: "Let me consult the advisor.",
-			ToolCalls: []agent.ToolCall{{
-				ID:        "advisor-1",
-				Name:      ToolName,
-				Arguments: map[string]any{"question": "is this sound?"},
-			}},
-		},
+		{Role: agent.MessageRoleAssistant, Content: "Let me consult the advisor.", ToolCalls: []agent.ToolCall{
+			{ID: "advisor-1", Name: ToolName, Arguments: map[string]any{"question": "is this sound?"}},
+			{ID: "sibling-1", Name: "bash", Arguments: map[string]any{"command": "go test"}},
+		}},
 	}
-	first := buildMessages(agent.ToReplaySafeProviderMessages(firstConversation), "is this sound?", nil)
-
-	// Second advisor call: the first call's result exists now, so its issuing
-	// message flattens with a [tool_call: advisor ...] line, and the parent has
-	// produced a new in-flight message.
-	secondConversation := append([]agent.Message{}, firstConversation...)
+	first := buildMessages(agent.ToProviderMessages(firstConversation), "is this sound?", nil)
+	secondConversation := append([]agent.Message(nil), firstConversation...)
 	secondConversation = append(secondConversation,
 		agent.Message{Role: agent.MessageRoleTool, Name: ToolName, ToolCallID: "advisor-1", Content: "Cover the boundary case first."},
+		agent.Message{Role: agent.MessageRoleTool, Name: "bash", ToolCallID: "sibling-1", Content: "ok"},
 		agent.Message{Role: agent.MessageRoleUser, Content: "Applying that now."},
-		agent.Message{
-			Role:    agent.MessageRoleAssistant,
-			Content: "Let me get a second opinion on the boundary fix.",
-			ToolCalls: []agent.ToolCall{{
-				ID:        "advisor-2",
-				Name:      ToolName,
-				Arguments: map[string]any{"question": "anything missed?"},
-			}},
-		},
+		agent.Message{Role: agent.MessageRoleAssistant, Content: "Review boundary fix.", ToolCalls: []agent.ToolCall{{ID: "advisor-2", Name: ToolName, Arguments: map[string]any{"question": "anything missed?"}}}},
 	)
-	second := buildMessages(agent.ToReplaySafeProviderMessages(secondConversation), "anything missed?", nil)
-
-	firstPrefix := first[:len(first)-1]
-	if len(second) <= len(firstPrefix) {
-		t.Fatalf("len(second) = %d, want more than %d", len(second), len(firstPrefix))
+	second := buildMessages(agent.ToProviderMessages(secondConversation), "anything missed?", nil)
+	if !reflect.DeepEqual(first[:len(first)-1], second[:len(first)-1]) {
+		t.Fatalf("append-only prefix differs:\nfirst: %#v\nsecond: %#v", first[:len(first)-1], second[:len(first)-1])
 	}
-	if !reflect.DeepEqual(second[:len(firstPrefix)], firstPrefix) {
-		t.Fatalf("second call does not start with the first call's cached prefix:\nfirst:  %#v\nsecond: %#v", firstPrefix, second[:len(firstPrefix)])
+	if first[len(first)-1].Content != advisorClosingPrompt || second[len(second)-1].Content != advisorClosingPrompt {
+		t.Fatalf("final messages = %q, %q, want fixed closing prompt", first[len(first)-1].Content, second[len(second)-1].Content)
 	}
-
-	// system prompt, one user message, and the final user message: the
-	// in-flight assistant message is not part of the transcript.
-	if len(first) != 3 {
-		t.Fatalf("len(first) = %d, want 3", len(first))
+	if !strings.Contains(second[3].Content, "Your earlier note (update if circumstances have changed):") {
+		t.Fatalf("earlier advisor result not rendered as a note: %#v", second)
 	}
-	assertInFlightRenderedInFinalMessage(t, first, "Let me consult the advisor.")
-	assertInFlightRenderedInFinalMessage(t, second, "Let me get a second opinion on the boundary fix.")
 }
 
-func TestBuildMessagesDropsInFlightAssistantWithoutText(t *testing.T) {
+func TestBuildMessagesPreservesPlainAssistantTail(t *testing.T) {
 	snapshot := []provider.Message{
 		{Role: provider.MessageRoleUser, Content: "fix it"},
 		{Role: provider.MessageRoleAssistant, Content: "  \n\t"},
@@ -690,13 +644,14 @@ func TestBuildMessagesDropsInFlightAssistantWithoutText(t *testing.T) {
 	want := []provider.Message{
 		{Role: provider.MessageRoleSystem, Content: advisorSystemPrompt},
 		{Role: provider.MessageRoleUser, Content: "fix it"},
-		{Role: provider.MessageRoleUser, Content: advisorUserPrompt},
+		{Role: provider.MessageRoleAssistant, Content: "  \n\t"},
+		{Role: provider.MessageRoleUser, Content: advisorGeneralClosingPrompt},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("messages = %#v, want %#v", got, want)
 	}
 	for i, m := range got {
-		if strings.Contains(m.Content, inFlightLabel) {
+		if strings.Contains(m.Content, "The agent's latest message, still in progress (it issued this advisor call):\n") {
 			t.Fatalf("messages[%d] has an in-flight label for an empty message: %q", i, m.Content)
 		}
 	}
@@ -734,7 +689,7 @@ func TestBuildMessagesTrailingToolResultPassesThrough(t *testing.T) {
 		t.Fatalf("messages[3] = %#v, want the flattened tool result", got[3])
 	}
 	last := got[len(got)-1]
-	if last.Role != provider.MessageRoleUser || last.Content != advisorUserPrompt {
+	if last.Role != provider.MessageRoleUser || last.Content != advisorGeneralClosingPrompt {
 		t.Fatalf("last message = %#v, want the advisor user prompt alone", last)
 	}
 }

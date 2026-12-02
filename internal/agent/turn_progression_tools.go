@@ -289,8 +289,31 @@ func (p *turnProgressor) finalizeCancelledTurn(ctx context.Context, state RunSta
 	return turnOutcome{State: cancelled, Stop: true}
 }
 
+// liveConversationSnapshot normalizes completed history for replay while keeping
+// an incomplete trailing tool turn raw for flattening consumers such as the advisor.
 func liveConversationSnapshot(state RunState) []provider.Message {
-	return ToReplaySafeProviderMessages(conversationForProjection(state))
+	conv := conversationForProjection(state)
+	for k := len(conv) - 1; k >= 0; k-- {
+		if conv[k].Role != MessageRoleAssistant || len(conv[k].ToolCalls) == 0 {
+			continue
+		}
+		allTools := true
+		for _, message := range conv[k+1:] {
+			if message.Role != MessageRoleTool {
+				allTools = false
+				break
+			}
+		}
+		if !allTools {
+			break
+		}
+		if len(conv)-k-1 >= len(conv[k].ToolCalls) {
+			return ToReplaySafeProviderMessages(conv)
+		}
+		out := ToReplaySafeProviderMessages(conv[:k])
+		return append(out, ToProviderMessages(conv[k:])...)
+	}
+	return ToReplaySafeProviderMessages(conv)
 }
 
 func (p *turnProgressor) finalizeToolTurn(_ context.Context, state RunState, _ int, _ provider.ChatResponse) turnOutcome {
