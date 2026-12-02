@@ -353,7 +353,7 @@ jobs:
       - name: Test scripts
         run: make test-scripts
 
-  sandbox-bwrap-trial:
+  sandbox-bwrap:
     runs-on: ubuntu-22.04
 
     steps:

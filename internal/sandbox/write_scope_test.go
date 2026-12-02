@@ -174,7 +174,29 @@ func TestWrapCommand_ScopedOneshotWorktree(t *testing.T) {
 		t.Fatal(err)
 	}
 	out, branchErr := wrapped.CombinedOutput()
-	if branchErr != nil && !strings.Contains(string(out), "packed-refs.lock") {
+	branchExists := false
+	verifyBranch := exec.CommandContext(t.Context(), "git", "-C", wt, "show-ref", "--verify", "--quiet", "refs/heads/delegate/x")
+	if err := verifyBranch.Run(); err != nil {
+		exitErr, ok := err.(*exec.ExitError)
+		if !ok || exitErr.ExitCode() != 1 {
+			t.Fatalf("verify delegate/x branch: %v", err)
+		}
+	} else {
+		branchExists = true
+	}
+	if branchErr == nil {
+		if branchExists {
+			t.Fatal("branch deletion succeeded but delegate/x still exists")
+		}
+		t.Log("branch deletion outcome: success")
+		return
+	}
+	lowerOutput := strings.ToLower(string(out))
+	if !strings.Contains(lowerOutput, "packed-refs.lock") || (!strings.Contains(lowerOutput, "read-only file system") && !strings.Contains(lowerOutput, "permission denied")) {
 		t.Fatalf("branch deletion failed for unexpected reason: %v: %s", branchErr, out)
 	}
+	if !branchExists {
+		t.Fatalf("branch deletion was denied but delegate/x is absent: %v: %s", branchErr, out)
+	}
+	t.Log("branch deletion outcome: read-only packed-refs lock")
 }
