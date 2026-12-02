@@ -18,13 +18,14 @@ import (
 // It tolerates "not a working tree" errors (already-removed paths) and missing branches
 // as idempotent no-ops, but refuses to remove worktrees not owned by delegation.
 func PruneCodeWorktree(ctx context.Context, projectRoot, relID string) (bool, error) {
-	return pruneCodeWorktreeEnv(ctx, projectRoot, relID, nil)
+	return PruneCodeWorktreeWithHostGit(ctx, projectRoot, relID, HostGitOptions{})
 }
 
-func pruneCodeWorktreeEnv(ctx context.Context, projectRoot, relID string, env []string) (bool, error) {
+// PruneCodeWorktreeWithHostGit removes an owned worktree using the supplied host Git options.
+func PruneCodeWorktreeWithHostGit(ctx context.Context, projectRoot, relID string, options HostGitOptions) (bool, error) {
 	worktreeMu.Lock()
 	defer worktreeMu.Unlock()
-	return pruneCodeWorktreeLockedEnv(ctx, projectRoot, relID, env)
+	return pruneCodeWorktreeLockedHost(ctx, projectRoot, relID, options)
 }
 
 // pruneCodeWorktreeLocked implements PruneCodeWorktree's removal logic and
@@ -32,10 +33,10 @@ func pruneCodeWorktreeEnv(ctx context.Context, projectRoot, relID string, env []
 // the prune-all helpers hold it across their whole sweep and call this directly
 // so they never re-enter a non-reentrant mutex through the public helper.
 func pruneCodeWorktreeLocked(ctx context.Context, projectRoot, relID string) (bool, error) {
-	return pruneCodeWorktreeLockedEnv(ctx, projectRoot, relID, nil)
+	return pruneCodeWorktreeLockedHost(ctx, projectRoot, relID, HostGitOptions{})
 }
 
-func pruneCodeWorktreeLockedEnv(ctx context.Context, projectRoot, relID string, env []string) (bool, error) {
+func pruneCodeWorktreeLockedHost(ctx context.Context, projectRoot, relID string, options HostGitOptions) (bool, error) {
 	delegationBase := filepath.Clean(filepath.Join(projectRoot, ".steiner", "worktrees"))
 	worktreePath := filepath.Clean(filepath.Join(delegationBase, relID))
 
@@ -46,7 +47,7 @@ func pruneCodeWorktreeLockedEnv(ctx context.Context, projectRoot, relID string, 
 	}
 
 	// Check if the worktree is known to git and what branch it has.
-	entries, err := listWorktreeEntriesEnv(ctx, projectRoot, env)
+	entries, err := listWorktreeEntriesHost(ctx, projectRoot, options)
 	if err != nil {
 		return false, err
 	}
@@ -75,7 +76,7 @@ func pruneCodeWorktreeLockedEnv(ctx context.Context, projectRoot, relID string, 
 	}
 
 	// Attempt to remove via git worktree remove.
-	err = runGitEnv(ctx, projectRoot, env, "worktree", "remove", "--force", worktreePath)
+	err = runHostGit(ctx, projectRoot, options, "worktree", "remove", "--force", worktreePath)
 	if err != nil && !isGitWorktreeRemovalMissingPath(err) {
 		return false, err
 	}
@@ -93,7 +94,7 @@ func pruneCodeWorktreeLockedEnv(ctx context.Context, projectRoot, relID string, 
 
 	// Delete the branch ref if it exists and is non-empty.
 	if foundEntry.Branch != "" {
-		if err := runGitEnv(ctx, projectRoot, env, "branch", "-D", foundEntry.Branch); err != nil && !isGitBranchNotFound(err) {
+		if err := runHostGit(ctx, projectRoot, options, "branch", "-D", foundEntry.Branch); err != nil && !isGitBranchNotFound(err) {
 			cleanupErrs = append(cleanupErrs, err)
 		}
 	}
@@ -146,10 +147,15 @@ func PruneAllCodeWorktrees(ctx context.Context, projectRoot string) (int, error)
 // deregistered, counting a worktree even when its post-removal cleanup failed and an
 // aggregated error is returned. Worktrees at the protected paths are left in place.
 func PruneProcessCodeWorktrees(ctx context.Context, projectRoot string, protected ...string) (int, error) {
+	return PruneProcessCodeWorktreesWithHostGit(ctx, projectRoot, HostGitOptions{}, protected...)
+}
+
+// PruneProcessCodeWorktreesWithHostGit prunes this process's unprotected worktrees using the supplied host Git options.
+func PruneProcessCodeWorktreesWithHostGit(ctx context.Context, projectRoot string, options HostGitOptions, protected ...string) (int, error) {
 	worktreeMu.Lock()
 	defer worktreeMu.Unlock()
 
-	worktrees, err := ListCodeWorktrees(ctx, projectRoot)
+	worktrees, err := ListCodeWorktreesWithHostGit(ctx, projectRoot, options)
 	if err != nil {
 		return 0, err
 	}
@@ -175,7 +181,7 @@ func PruneProcessCodeWorktrees(ctx context.Context, projectRoot string, protecte
 			errs = append(errs, fmt.Errorf("extract relative worktree ID: %w", err))
 			continue
 		}
-		removed, err := pruneCodeWorktreeLocked(ctx, projectRoot, relID)
+		removed, err := pruneCodeWorktreeLockedHost(ctx, projectRoot, relID, options)
 		if removed {
 			removedCount++
 		}

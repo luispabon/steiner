@@ -167,7 +167,7 @@ func runRegisteredDelegate(
 		},
 		func() {
 			removeAndCloseToolCallTraceWriter(spec.AgentID)
-			cleanupRegistrationWorktreeEnv(spec.AgentType, sub.WorkDir, plan.worktree, sub.HostGitEnv)
+			cleanupRegistrationWorktreeHost(spec.AgentType, sub.WorkDir, plan.worktree, sub.HostGitOptions)
 		},
 	)
 }
@@ -216,7 +216,7 @@ func executeRegisteredDelegate(
 
 	result = decorate(result)
 	result = applySpecializedWorktreeResult(spec.AgentType, result, worktree, plan.warnings, deps.WorkDir)
-	applyFinalizeCancellationEnv(deps.Events, deps.SessionStore, deps.ActiveController, deps.WorkDir, spec.AgentID, &result, deps.HostGitEnv)
+	applyFinalizeCancellationHost(deps.Events, deps.SessionStore, deps.ActiveController, deps.WorkDir, spec.AgentID, &result, deps.HostGitOptions)
 	return result, nil
 }
 
@@ -238,7 +238,7 @@ func finishCancelledBeforeDispatch(
 	if plan.ready() && deps.SessionStore != nil && deps.SessionStore.Save(&ChildSession{Spec: spec, Request: plan.req, Remediation: plan.remediation}) {
 		markResultPersisted(&result)
 	}
-	applyFinalizeCancellationEnv(deps.Events, deps.SessionStore, deps.ActiveController, deps.WorkDir, spec.AgentID, &result, deps.HostGitEnv)
+	applyFinalizeCancellationHost(deps.Events, deps.SessionStore, deps.ActiveController, deps.WorkDir, spec.AgentID, &result, deps.HostGitOptions)
 	emitDelegateCancelled(deps.Events, spec, spec.AgentType)
 	return result
 }

@@ -22,6 +22,7 @@ import (
 
 type cliRunner struct {
 	hostGitEnv               []string
+	disableHostGitHooks      bool
 	recordWorktreeBranch     func(string)
 	runtime                  cliRuntime
 	approver                 tool.ApprovalResponder
@@ -241,7 +242,7 @@ func (r cliRunner) resolveModelFor(cfg config.Config) func(string) (provider.Res
 func (r cliRunner) newDelegateDeps(setup runnerSetup, events output.EventSink, searcher web.Searcher, extraAllowedTools map[delegation.AgentType][]string, sandboxTmpDir string) delegation.DelegateDeps {
 	cfg := r.liveConfig()
 	return delegation.DelegateDeps{
-		HostGitEnv:                       append([]string(nil), r.hostGitEnv...),
+		HostGitOptions:                   delegation.HostGitOptions{Env: append([]string(nil), r.hostGitEnv...), DisableHooksAndFSMonitor: r.disableHostGitHooks},
 		RecordWorktreeBranch:             r.recordWorktreeBranch,
 		BaseRegistry:                     r.runtime.registry,
 		SubAgentCfg:                      r.runtime.cfg.SubAgent,

@@ -155,7 +155,7 @@ Each `code` and `documentor` child works in its own git worktree, so parallel ch
 
 ### Cleaning up
 
-When you exit an idle interactive session that created worktrees, Steiner offers `Clean up N worktrees?`. **Exit without cleaning** is the default. **Clean up on exit** removes only this process's worktrees, after the run has stopped; if that takes too long, cleanup is skipped with a warning. **Esc** cancels the exit.
+When you exit an idle interactive session that created worktrees, Steiner offers `Clean up N worktrees?`. **Exit without cleaning** is the default. **Clean up on exit** removes only this process's worktrees, after the run has stopped; if that takes too long, cleanup is skipped with a warning. Interactive host Git calls for delegation worktree management disable Git hooks and fsmonitor for that command only, even when Git environment configuration requests them. Git up to version 2.35.1 may interpret fsmonitor `false` as a hook executable whenever the override is applied; this behavior has not been tested against those versions or Windows. Child Git commands and CLI worktree commands are not affected. **Esc** cancels the exit.
 
 From the command line, run in the project root:
 

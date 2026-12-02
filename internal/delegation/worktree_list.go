@@ -12,7 +12,12 @@ import (
 // projectRoot/.steiner/worktrees, parsing git worktree list --porcelain.
 // Only includes worktrees whose branch name starts with "delegate/" (the delegation ownership marker).
 func ListCodeWorktrees(ctx context.Context, projectRoot string) ([]CodeWorktree, error) {
-	entries, err := listWorktreeEntries(ctx, projectRoot)
+	return ListCodeWorktreesWithHostGit(ctx, projectRoot, HostGitOptions{})
+}
+
+// ListCodeWorktreesWithHostGit lists delegation-owned worktrees using the supplied host Git options.
+func ListCodeWorktreesWithHostGit(ctx context.Context, projectRoot string, options HostGitOptions) ([]CodeWorktree, error) {
+	entries, err := listWorktreeEntriesHost(ctx, projectRoot, options)
 	if err != nil {
 		return nil, err
 	}
@@ -41,7 +46,12 @@ func ListCodeWorktrees(ctx context.Context, projectRoot string) ([]CodeWorktree,
 // ListProcessCodeWorktrees lists delegation-owned worktrees (code and
 // documentor) created by this process.
 func ListProcessCodeWorktrees(ctx context.Context, projectRoot string) ([]CodeWorktree, error) {
-	worktrees, err := ListCodeWorktrees(ctx, projectRoot)
+	return ListProcessCodeWorktreesWithHostGit(ctx, projectRoot, HostGitOptions{})
+}
+
+// ListProcessCodeWorktreesWithHostGit lists this process's delegation worktrees using the supplied host Git options.
+func ListProcessCodeWorktreesWithHostGit(ctx context.Context, projectRoot string, options HostGitOptions) ([]CodeWorktree, error) {
+	worktrees, err := ListCodeWorktreesWithHostGit(ctx, projectRoot, options)
 	if err != nil {
 		return nil, err
 	}
@@ -67,11 +77,11 @@ func filterProcessCodeWorktrees(worktrees []CodeWorktree) ([]CodeWorktree, error
 // listWorktreeEntries parses git worktree list --porcelain and returns all entries.
 // Branch may be empty for detached-HEAD worktrees.
 func listWorktreeEntries(ctx context.Context, projectRoot string) ([]CodeWorktree, error) {
-	return listWorktreeEntriesEnv(ctx, projectRoot, nil)
+	return listWorktreeEntriesHost(ctx, projectRoot, HostGitOptions{})
 }
 
-func listWorktreeEntriesEnv(ctx context.Context, projectRoot string, env []string) ([]CodeWorktree, error) {
-	out, err := gitOutputEnv(ctx, projectRoot, env, "worktree", "list", "--porcelain")
+func listWorktreeEntriesHost(ctx context.Context, projectRoot string, options HostGitOptions) ([]CodeWorktree, error) {
+	out, err := gitOutputHost(ctx, projectRoot, options, "worktree", "list", "--porcelain")
 	if err != nil {
 		return nil, err
 	}

@@ -75,13 +75,13 @@ type CodeWorktree struct {
 }
 
 // getParentBranchName returns the current branch of the parent repo, or "detached" if HEAD is detached.
-func getParentBranchNameEnv(ctx context.Context, projectRoot string, env []string) (string, error) {
-	if _, err := gitOutputEnv(ctx, projectRoot, env, "rev-parse", "--is-inside-work-tree"); err != nil {
+func getParentBranchNameHost(ctx context.Context, projectRoot string, options HostGitOptions) (string, error) {
+	if _, err := gitOutputHost(ctx, projectRoot, options, "rev-parse", "--is-inside-work-tree"); err != nil {
 		return "", err
 	}
-	out, err := gitOutputEnv(ctx, projectRoot, env, "rev-parse", "--abbrev-ref", "HEAD")
+	out, err := gitOutputHost(ctx, projectRoot, options, "rev-parse", "--abbrev-ref", "HEAD")
 	if err != nil {
-		if _, verifyErr := gitOutputEnv(ctx, projectRoot, env, "rev-parse", "--verify", "HEAD"); verifyErr != nil {
+		if _, verifyErr := gitOutputHost(ctx, projectRoot, options, "rev-parse", "--verify", "HEAD"); verifyErr != nil {
 			return "", ErrCodeWorktreeRequiresCommit
 		}
 		return "", err
@@ -126,18 +126,18 @@ func sanitizeBranchName(name string) string {
 // worktree work, so callers can surface them synchronously ahead of dequeue-time
 // provisioning.
 func checkCodeWorktreeFeasible(ctx context.Context, projectRoot string) error {
-	return checkCodeWorktreeFeasibleEnv(ctx, projectRoot, nil)
+	return checkCodeWorktreeFeasibleHost(ctx, projectRoot, HostGitOptions{})
 }
 
-func checkCodeWorktreeFeasibleEnv(ctx context.Context, projectRoot string, env []string) error {
-	_, _, err := worktreeIdentityEnv(ctx, projectRoot, env)
+func checkCodeWorktreeFeasibleHost(ctx context.Context, projectRoot string, options HostGitOptions) error {
+	_, _, err := worktreeIdentityHost(ctx, projectRoot, options)
 	return err
 }
 
 // worktreeIdentity derives the sanitized parent branch name and process hash
 // that make worktree paths collision-free.
-func worktreeIdentityEnv(ctx context.Context, projectRoot string, env []string) (sanitizedBranch, processHash string, err error) {
-	parentBranch, err := getParentBranchNameEnv(ctx, projectRoot, env)
+func worktreeIdentityHost(ctx context.Context, projectRoot string, options HostGitOptions) (sanitizedBranch, processHash string, err error) {
+	parentBranch, err := getParentBranchNameHost(ctx, projectRoot, options)
 	if err != nil {
 		return "", "", fmt.Errorf("provision worktree: %w", errors.Join(ErrWorktreeProvisioning, err))
 	}
@@ -155,14 +155,14 @@ func worktreeIdentityEnv(ctx context.Context, projectRoot string, env []string) 
 // process hash, parent branch name, and agentID to ensure collision-free
 // isolation across process restarts.
 func ProvisionCodeWorktree(ctx context.Context, projectRoot, agentID string) (CodeWorktree, error) {
-	return provisionCodeWorktreeEnv(ctx, projectRoot, agentID, nil)
+	return provisionCodeWorktreeHost(ctx, projectRoot, agentID, HostGitOptions{})
 }
 
-func provisionCodeWorktreeEnv(ctx context.Context, projectRoot, agentID string, env []string) (CodeWorktree, error) {
+func provisionCodeWorktreeHost(ctx context.Context, projectRoot, agentID string, options HostGitOptions) (CodeWorktree, error) {
 	worktreeMu.Lock()
 	defer worktreeMu.Unlock()
 
-	sanitizedBranch, processHash, err := worktreeIdentityEnv(ctx, projectRoot, env)
+	sanitizedBranch, processHash, err := worktreeIdentityHost(ctx, projectRoot, options)
 	if err != nil {
 		return CodeWorktree{}, err
 	}
@@ -173,13 +173,13 @@ func provisionCodeWorktreeEnv(ctx context.Context, projectRoot, agentID string, 
 	branchName := "delegate/" + strings.ReplaceAll(relID, string(filepath.Separator), "/")
 
 	// Prune stale metadata and remove any existing path at this location.
-	if err := runGitEnv(ctx, projectRoot, env, "worktree", "prune"); err != nil {
+	if err := runHostGit(ctx, projectRoot, options, "worktree", "prune"); err != nil {
 		return CodeWorktree{}, fmt.Errorf("provision worktree: %w", ErrWorktreeProvisioning)
 	}
 
 	// Refuse to clobber a path that is still a registered worktree: kept
 	// worktrees may hold uncommitted or unmerged work needed by follow_up.
-	if registered, err := listWorktreeEntriesEnv(ctx, projectRoot, env); err == nil {
+	if registered, err := listWorktreeEntriesHost(ctx, projectRoot, options); err == nil {
 		for _, e := range registered {
 			if filepath.Clean(e.Path) == filepath.Clean(worktreePath) {
 				return CodeWorktree{}, fmt.Errorf("provision worktree: %w", errors.Join(ErrWorktreeProvisioning, fmt.Errorf("worktree %s already exists (branch %s); refusing to overwrite", worktreePath, e.Branch)))
@@ -198,17 +198,17 @@ func provisionCodeWorktreeEnv(ctx context.Context, projectRoot, agentID string, 
 	}
 
 	// Create the worktree, branching from current HEAD.
-	if err := runGitEnv(ctx, projectRoot, env, "worktree", "add", "-b", branchName, worktreePath, "HEAD"); err != nil {
+	if err := runHostGit(ctx, projectRoot, options, "worktree", "add", "-b", branchName, worktreePath, "HEAD"); err != nil {
 		// Best-effort cleanup on failure.
-		_ = runGitEnv(ctx, projectRoot, env, "worktree", "prune")
+		_ = runHostGit(ctx, projectRoot, options, "worktree", "prune")
 		_ = os.RemoveAll(worktreePath)
 		return CodeWorktree{}, fmt.Errorf("provision worktree: %w", ErrWorktreeProvisioning)
 	}
 
 	// Verify the worktree was created correctly.
-	if err := verifyCodeWorktreeEnv(ctx, worktreePath, branchName, env); err != nil {
+	if err := verifyCodeWorktreeHost(ctx, worktreePath, branchName, options); err != nil {
 		// Best-effort cleanup on failure.
-		_ = runGitEnv(ctx, projectRoot, env, "worktree", "prune")
+		_ = runHostGit(ctx, projectRoot, options, "worktree", "prune")
 		_ = os.RemoveAll(worktreePath)
 		return CodeWorktree{}, fmt.Errorf("provision worktree: %w", ErrWorktreeProvisioning)
 	}
@@ -223,11 +223,11 @@ func provisionCodeWorktreeEnv(ctx context.Context, projectRoot, agentID string, 
 // by parsing git status --porcelain -z. Renames and copies contribute both the
 // new and the original path. Returns an empty slice if the tree is clean.
 func DirtyPaths(ctx context.Context, projectRoot string) ([]string, error) {
-	return dirtyPathsEnv(ctx, projectRoot, nil)
+	return dirtyPathsHost(ctx, projectRoot, HostGitOptions{})
 }
 
-func dirtyPathsEnv(ctx context.Context, projectRoot string, env []string) ([]string, error) {
-	out, err := gitOutputEnv(ctx, projectRoot, env, "status", "--porcelain", "-z")
+func dirtyPathsHost(ctx context.Context, projectRoot string, options HostGitOptions) ([]string, error) {
+	out, err := gitOutputHost(ctx, projectRoot, options, "status", "--porcelain", "-z")
 	if err != nil {
 		return nil, err
 	}
@@ -254,14 +254,14 @@ func dirtyPathsEnv(ctx context.Context, projectRoot string, env []string) ([]str
 
 // Internal helpers.
 
-func verifyCodeWorktreeEnv(ctx context.Context, worktreePath, wantBranch string, env []string) error {
+func verifyCodeWorktreeHost(ctx context.Context, worktreePath, wantBranch string, options HostGitOptions) error {
 	if stat, err := os.Stat(worktreePath); err != nil {
 		return fmt.Errorf("verify worktree path: %w", err)
 	} else if !stat.IsDir() {
 		return fmt.Errorf("verify worktree path: %s is not a directory", worktreePath)
 	}
 
-	out, err := gitOutputEnv(ctx, worktreePath, env, "branch", "--show-current")
+	out, err := gitOutputHost(ctx, worktreePath, options, "branch", "--show-current")
 	if err != nil {
 		return err
 	}

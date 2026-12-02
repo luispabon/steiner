@@ -12,12 +12,12 @@ import (
 
 // provisionCodeWorktreeAndWarnings checks for dirty changes and provisions an isolated
 // worktree for worktree-isolated agents, collecting warnings for any issues encountered.
-func provisionCodeWorktreeAndWarningsEnv(ctx context.Context, workDir string, agentID string, env []string) (CodeWorktree, []string, error) {
+func provisionCodeWorktreeAndWarningsHost(ctx context.Context, workDir string, agentID string, options HostGitOptions) (CodeWorktree, []string, error) {
 	var warnings []string
 	var provisionedWorktree CodeWorktree
 
 	// Best-effort dirty-tree check; skip silently on error.
-	if paths, err := dirtyPathsEnv(ctx, workDir, env); err == nil && len(paths) > 0 {
+	if paths, err := dirtyPathsHost(ctx, workDir, options); err == nil && len(paths) > 0 {
 		shown := paths
 		if len(paths) > 10 {
 			shown = paths[:10]
@@ -31,7 +31,7 @@ func provisionCodeWorktreeAndWarningsEnv(ctx context.Context, workDir string, ag
 		}
 	}
 
-	provisionedWorktree, err := provisionCodeWorktreeEnv(ctx, workDir, agentID, env)
+	provisionedWorktree, err := provisionCodeWorktreeHost(ctx, workDir, agentID, options)
 	if err != nil {
 		return provisionedWorktree, warnings, err
 	}
@@ -56,7 +56,7 @@ func applyCodeWorktreeResult(result tool.ExecutionResult, worktree CodeWorktree,
 // provisionCodePlan provisions a worktree-isolated agent's worktree and builds its
 // request. It runs at dequeue time on the supervisor goroutine.
 func provisionCodePlan(ctx context.Context, plan *delegatePlan, spec Spec, deps SpecializedToolDeps, resolvedProvider provider.Provider, resolvedModel provider.ResolvedModel, allowedTools []string) error {
-	worktree, warnings, err := provisionCodeWorktreeAndWarningsEnv(ctx, deps.WorkDir, spec.AgentID, deps.HostGitEnv)
+	worktree, warnings, err := provisionCodeWorktreeAndWarningsHost(ctx, deps.WorkDir, spec.AgentID, deps.HostGitOptions)
 	if err != nil {
 		return fmt.Errorf("%s: %w", spec.AgentType, err)
 	}
@@ -71,15 +71,15 @@ func provisionCodePlan(ctx context.Context, plan *delegatePlan, spec Spec, deps 
 	}
 	plan.req = req
 	plan.limits = limits
-	plan.remediation = codeRemediationConfigEnv(worktree, deps.HostGitEnv)
+	plan.remediation = codeRemediationConfigHost(worktree, deps.HostGitOptions)
 	return nil
 }
 
 func codeRemediationConfig(worktree CodeWorktree) *RemediationConfig {
-	return codeRemediationConfigEnv(worktree, nil)
+	return codeRemediationConfigHost(worktree, HostGitOptions{})
 }
 
-func codeRemediationConfigEnv(worktree CodeWorktree, env []string) *RemediationConfig {
+func codeRemediationConfigHost(worktree CodeWorktree, options HostGitOptions) *RemediationConfig {
 	if worktree.Path == "" {
 		return nil
 	}
@@ -87,17 +87,17 @@ func codeRemediationConfigEnv(worktree CodeWorktree, env []string) *RemediationC
 		WorktreePath:   worktree.Path,
 		ExpectedBranch: worktree.Branch,
 		IsDirty: func(ctx context.Context) ([]string, error) {
-			return dirtyPathsEnv(ctx, worktree.Path, env)
+			return dirtyPathsHost(ctx, worktree.Path, options)
 		},
 		Head: func(ctx context.Context) (string, error) {
-			out, err := gitOutputEnv(ctx, worktree.Path, env, "rev-parse", "HEAD")
+			out, err := gitOutputHost(ctx, worktree.Path, options, "rev-parse", "HEAD")
 			if err != nil {
 				return "", err
 			}
 			return strings.TrimSpace(out), nil
 		},
 		Committed: func(ctx context.Context, preHEAD string, initialDirty []string) (bool, error) {
-			diffOut, err := gitOutputEnv(ctx, worktree.Path, env, "diff", "--name-only", "--no-renames", preHEAD+"..HEAD")
+			diffOut, err := gitOutputHost(ctx, worktree.Path, options, "diff", "--name-only", "--no-renames", preHEAD+"..HEAD")
 			if err != nil {
 				return false, err
 			}
@@ -109,7 +109,7 @@ func codeRemediationConfigEnv(worktree CodeWorktree, env []string) *RemediationC
 				}
 			}
 			// Tree must now be clean.
-			stillDirty, err := dirtyPathsEnv(ctx, worktree.Path, env)
+			stillDirty, err := dirtyPathsHost(ctx, worktree.Path, options)
 			if err != nil {
 				return false, err
 			}
@@ -125,10 +125,10 @@ func applySpecializedWorktreeResult(agentType AgentType, result tool.ExecutionRe
 	return result
 }
 
-func cleanupRegistrationWorktreeEnv(agentType AgentType, workDir string, worktree CodeWorktree, env []string) {
+func cleanupRegistrationWorktreeHost(agentType AgentType, workDir string, worktree CodeWorktree, options HostGitOptions) {
 	if !UsesWorktree(agentType) || workDir == "" || worktree.Path == "" {
 		return
 	}
 	// best-effort: worktree left for manual cleanup if prune fails
-	_, _ = pruneCodeWorktreeWithEnv(workDir, worktree, env)
+	_, _ = pruneCodeWorktreeWithHostGit(workDir, worktree, options)
 }

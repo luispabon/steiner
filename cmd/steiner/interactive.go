@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"io"
+	"os"
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/spf13/cobra"
@@ -11,6 +12,22 @@ import (
 	"github.com/luispabon/steiner/internal/delegation"
 	"github.com/luispabon/steiner/internal/tui"
 )
+
+func interactiveHostGitOptions() delegation.HostGitOptions {
+	return delegation.HostGitOptions{Env: os.Environ(), DisableHooksAndFSMonitor: true}
+}
+
+func interactiveWorktreeCleanupPlan(projectRoot string, supervisor *delegation.Supervisor) *tui.WorktreeCleanupPlan {
+	return tui.NewWorktreeCleanupPlan(
+		func(ctx context.Context) (int, error) {
+			worktrees, err := delegation.ListProcessCodeWorktreesWithHostGit(ctx, projectRoot, interactiveHostGitOptions())
+			return len(worktrees), err
+		},
+		func(ctx context.Context) (int, error) {
+			return delegation.PruneProcessCodeWorktreesWithHostGit(ctx, projectRoot, interactiveHostGitOptions(), protectedWorktrees(supervisor)...)
+		},
+	)
+}
 
 const terminalClearSequence = "\x1b[2J\x1b[H"
 
@@ -68,15 +85,7 @@ func runInteractiveMode(cmd *cobra.Command, flags *cliFlags) error {
 	}
 	flags.startupLog.step("Session created", sess.SessionID())
 	rt = buildInteractiveRuntime(rt, sess)
-	rt.worktreeCleanup = tui.NewWorktreeCleanupPlan(
-		func(ctx context.Context) (int, error) {
-			worktrees, err := delegation.ListProcessCodeWorktrees(ctx, rt.projectRoot)
-			return len(worktrees), err
-		},
-		func(ctx context.Context) (int, error) {
-			return delegation.PruneProcessCodeWorktrees(ctx, rt.projectRoot, protectedWorktrees(rt.delegationSupervisor)...)
-		},
-	)
+	rt.worktreeCleanup = interactiveWorktreeCleanupPlan(rt.projectRoot, rt.delegationSupervisor)
 	tuiApp, err := buildInteractiveApp(cmd, flags, rt, sess)
 	if err != nil {
 		closeRuntime(&rt)

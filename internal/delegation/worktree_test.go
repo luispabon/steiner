@@ -16,13 +16,104 @@ import (
 func TestProvisionCodeWorktree_UsesHostGitEnvironment(t *testing.T) {
 	repo := setupTestRepo(t)
 	env := append(os.Environ(), "GIT_CONFIG_COUNT=1", "GIT_CONFIG_KEY_0=core.logAllRefUpdates", "GIT_CONFIG_VALUE_0=false")
-	wt, err := provisionCodeWorktreeEnv(context.Background(), repo, "host-env", env)
+	wt, err := provisionCodeWorktreeHost(context.Background(), repo, "host-env", HostGitOptions{Env: env})
 	if err != nil {
 		t.Fatalf("provisionCodeWorktreeEnv: %v", err)
 	}
 	branchLog := filepath.Join(repo, ".git", "logs", "refs", "heads", filepath.FromSlash(wt.Branch))
 	if _, err := os.Stat(branchLog); !os.IsNotExist(err) {
 		t.Fatalf("branch reflog stat error = %v, want no reflog due to host Git environment", err)
+	}
+}
+
+func TestInteractiveHostGitDisablesHooksAndOverridesConfigParameters(t *testing.T) {
+	repo := setupTestRepo(t)
+	hookDir := t.TempDir()
+	hookPath := filepath.Join(hookDir, "post-checkout")
+	marker := filepath.Join(t.TempDir(), "hook-ran")
+	if err := os.WriteFile(hookPath, []byte("#!/bin/sh\nprintf ran > "+marker+"\n"), 0o700); err != nil {
+		t.Fatalf("write post-checkout hook: %v", err)
+	}
+	if err := runHostGit(context.Background(), repo, HostGitOptions{}, "config", "core.hooksPath", hookDir); err != nil {
+		t.Fatalf("configure hook path: %v", err)
+	}
+	if _, err := provisionCodeWorktreeHost(context.Background(), repo, "hook-control", HostGitOptions{Env: os.Environ()}); err != nil {
+		t.Fatalf("positive-control provisioning: %v", err)
+	}
+	if _, err := os.Stat(marker); err != nil {
+		t.Fatalf("positive-control hook did not run: %v", err)
+	}
+	if err := os.Remove(marker); err != nil {
+		t.Fatalf("remove hook marker: %v", err)
+	}
+
+	commonDir := filepath.Join(repo, ".git")
+	env := append(os.Environ(), "GIT_CONFIG_PARAMETERS='core.hooksPath="+hookDir+"' 'core.fsmonitor=true'", "GIT_CONFIG_COUNT=1", "GIT_CONFIG_KEY_0=core.logAllRefUpdates", "GIT_CONFIG_VALUE_0=false", "GIT_COMMON_DIR="+commonDir)
+	gotCommonDir, err := gitOutputHost(context.Background(), repo, HostGitOptions{Env: env, DisableHooksAndFSMonitor: true}, "rev-parse", "--git-common-dir")
+	if err != nil {
+		t.Fatalf("read common dir with hardened options: %v", err)
+	}
+	if filepath.Clean(strings.TrimSpace(gotCommonDir)) != commonDir {
+		t.Fatalf("GIT_COMMON_DIR = %q, want %q", strings.TrimSpace(gotCommonDir), commonDir)
+	}
+	effectiveFSMonitor, err := gitOutputHost(context.Background(), repo, HostGitOptions{Env: env, DisableHooksAndFSMonitor: true}, "config", "--get", "core.fsmonitor")
+	if err != nil {
+		t.Fatalf("read effective fsmonitor setting: %v", err)
+	}
+	if strings.TrimSpace(effectiveFSMonitor) != "false" {
+		t.Fatalf("effective core.fsmonitor = %q, want false", strings.TrimSpace(effectiveFSMonitor))
+	}
+	wt, err := provisionCodeWorktreeHost(context.Background(), repo, "hardened", HostGitOptions{Env: env, DisableHooksAndFSMonitor: true})
+	if err != nil {
+		t.Fatalf("hardened provisioning: %v", err)
+	}
+	if _, err := os.Stat(marker); !os.IsNotExist(err) {
+		t.Fatalf("post-checkout hook ran under interactive policy: stat error = %v", err)
+	}
+	branchLog := filepath.Join(repo, ".git", "logs", "refs", "heads", filepath.FromSlash(wt.Branch))
+	if _, err := os.Stat(branchLog); !os.IsNotExist(err) {
+		t.Fatalf("unrelated GIT_CONFIG_COUNT setting was lost: reflog stat error = %v", err)
+	}
+}
+
+func TestPruneProcessCodeWorktreesWithHostGitDisablesHooksAndPreservesOwnership(t *testing.T) {
+	ctx := context.Background()
+	repo := setupTestRepo(t)
+	t.Cleanup(resetProcessHashForTesting)
+	kept, err := ProvisionCodeWorktree(ctx, repo, "interactive-kept")
+	if err != nil {
+		t.Fatalf("provision protected worktree: %v", err)
+	}
+	removed, err := ProvisionCodeWorktree(ctx, repo, "interactive-removed")
+	if err != nil {
+		t.Fatalf("provision removable worktree: %v", err)
+	}
+	foreignPath := filepath.Join(repo, "foreign-worktree")
+	runCmd(t, repo, "git", "worktree", "add", "-b", "foreign", foreignPath)
+	hookDir := t.TempDir()
+	marker := filepath.Join(t.TempDir(), "prune-hook")
+	if err := os.WriteFile(filepath.Join(hookDir, "post-checkout"), []byte("#!/bin/sh\nprintf ran > "+marker+"\n"), 0o700); err != nil {
+		t.Fatalf("write hostile post-checkout hook: %v", err)
+	}
+	env := append(os.Environ(), "GIT_CONFIG_PARAMETERS='core.hooksPath="+hookDir+"' 'core.fsmonitor=true'")
+	count, err := PruneProcessCodeWorktreesWithHostGit(ctx, repo, HostGitOptions{Env: env, DisableHooksAndFSMonitor: true}, kept.Path)
+	if err != nil {
+		t.Fatalf("interactive prune: %v", err)
+	}
+	if count != 1 {
+		t.Fatalf("removed count = %d, want 1", count)
+	}
+	if _, err := os.Stat(marker); !os.IsNotExist(err) {
+		t.Fatalf("hostile post-checkout hook ran during cleanup: stat error = %v", err)
+	}
+	for path, wantPresent := range map[string]bool{kept.Path: true, removed.Path: false, foreignPath: true} {
+		_, err := os.Stat(path)
+		if wantPresent && err != nil {
+			t.Errorf("expected retained worktree %q: %v", path, err)
+		}
+		if !wantPresent && !os.IsNotExist(err) {
+			t.Errorf("expected removed worktree %q, stat error = %v", path, err)
+		}
 	}
 }
 
