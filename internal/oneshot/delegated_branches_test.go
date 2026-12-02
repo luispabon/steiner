@@ -76,6 +76,58 @@ func TestDeleteMergedDelegatedBranchGuardsTargetAndMissingRefs(t *testing.T) {
 	}
 }
 
+func TestDeleteMergedDelegatedBranchRejectsSymbolicRefs(t *testing.T) {
+	root := initDelegatedBranchRepo(t)
+	gitTest(t, root, "branch", "delegate/test/merged", "main")
+	gitTest(t, root, "symbolic-ref", "refs/heads/target-alias", "refs/heads/main")
+	if _, err := resolveGitRef(context.Background(), root, "refs/heads/target-alias"); err == nil {
+		t.Fatal("symbolic target ref accepted")
+	}
+	if err := deleteMergedDelegatedBranch(context.Background(), root, "target-alias", "delegate/test/merged"); err == nil {
+		t.Fatal("cleanup accepted symbolic target ref")
+	}
+	gitTest(t, root, "symbolic-ref", "refs/heads/delegate/test/alias", "refs/heads/main")
+	if _, err := resolveGitRef(context.Background(), root, "refs/heads/delegate/test/alias"); err == nil {
+		t.Fatal("symbolic delegate ref accepted")
+	}
+	mainBefore, err := resolveGitRef(context.Background(), root, "refs/heads/main")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := deleteRefIfUnchanged(context.Background(), root, "refs/heads/main", mainBefore, "refs/heads/delegate/test/alias", mainBefore); err == nil {
+		t.Fatal("no-deref transaction accepted symbolic delegate")
+	}
+	mainAfter, err := resolveGitRef(context.Background(), root, "refs/heads/main")
+	if err != nil || mainAfter != mainBefore {
+		t.Fatalf("transaction changed branch behind alias: before=%s after=%s err=%v", mainBefore, mainAfter, err)
+	}
+	gitTest(t, root, "symbolic-ref", "refs/heads/delegate/test/alias", "refs/heads/main")
+	if err := deleteMergedDelegatedBranch(context.Background(), root, "target-alias", "delegate/test/merged"); err == nil {
+		t.Fatal("cleanup accepted symbolic target")
+	}
+	if _, err := resolveGitRef(context.Background(), root, "refs/heads/delegate/test/merged"); err != nil {
+		t.Fatalf("delegate ref was removed through target alias: %v", err)
+	}
+}
+
+func TestDeleteMergedDelegatedBranchPausedAttachedWorktree(t *testing.T) {
+	root := initDelegatedBranchRepo(t)
+	gitTest(t, root, "branch", "delegate/test/merged", "main")
+	gitTest(t, root, "branch", "other", "main")
+	worktree := filepath.Join(t.TempDir(), "attached")
+	gitTest(t, root, "worktree", "add", worktree, "other")
+	gitTest(t, worktree, "bisect", "start")
+	if safe, err := worktreesSafeForRefCleanup(context.Background(), root, "refs/heads/delegate/test/merged"); err != nil || safe {
+		t.Fatalf("paused attached worktree safe=%t err=%v, want unsafe", safe, err)
+	}
+	if err := deleteMergedDelegatedBranch(context.Background(), root, "main", "delegate/test/merged"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := resolveGitRef(context.Background(), root, "refs/heads/delegate/test/merged"); err != nil {
+		t.Fatalf("paused attached worktree ref was removed: %v", err)
+	}
+}
+
 func TestDeleteMergedDelegatedBranchPausedDetachedWorktree(t *testing.T) {
 	root := initDelegatedBranchRepo(t)
 	gitTest(t, root, "branch", "delegate/test/merged", "main")

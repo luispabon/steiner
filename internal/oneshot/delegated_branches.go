@@ -1,6 +1,7 @@
 package oneshot
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"errors"
@@ -15,7 +16,10 @@ import (
 	"github.com/luispabon/steiner/internal/output"
 )
 
-const delegatedBranchCleanupTimeout = 5 * time.Second
+const (
+	delegatedBranchCleanupTimeout = 5 * time.Second
+	delegatedBranchWaitDelay      = 250 * time.Millisecond
+)
 
 var errGitRefMissing = errors.New("git ref is missing")
 
@@ -83,7 +87,7 @@ func deleteMergedDelegatedBranch(ctx context.Context, root, targetBranch, branch
 	if err != nil {
 		return fmt.Errorf("read target branch tip: %w", err)
 	}
-	if _, err := runGitOutputEnv(ctx, gitGraphEnv(ctx), root, "--no-replace-objects", "merge-base", "--is-ancestor", delegateOID, targetOID); err != nil {
+	if _, err := cleanupGitOutput(ctx, gitGraphEnv(ctx), root, "--no-replace-objects", "merge-base", "--is-ancestor", delegateOID, targetOID); err != nil {
 		var exitErr *exec.ExitError
 		if errors.As(err, &exitErr) && exitErr.ExitCode() == 1 {
 			return nil
@@ -102,14 +106,18 @@ func deleteMergedDelegatedBranch(ctx context.Context, root, targetBranch, branch
 }
 
 func resolveGitRef(ctx context.Context, root, ref string) (string, error) {
-	out, err := runGitOutputEnv(ctx, gitCommandEnv(ctx), root, "for-each-ref", "--format=%(refname) %(objectname)", ref)
+	out, err := cleanupGitOutput(ctx, gitCommandEnv(ctx), root, "for-each-ref", "--format=%(refname) %(objectname) %(symref)", ref)
 	if err != nil {
 		return "", err
 	}
-	for _, line := range strings.Split(strings.TrimSpace(out), "\n") {
+	for _, line := range strings.Split(strings.TrimSuffix(out, "\n"), "\n") {
 		name, oid, found := strings.Cut(line, " ")
 		if !found || name != ref {
 			continue
+		}
+		oid, symref, found := strings.Cut(oid, " ")
+		if !found || symref != "" {
+			return "", errors.New("symbolic git ref is not eligible for cleanup")
 		}
 		if oid == "" || strings.ContainsAny(oid, "\r\n \t") {
 			return "", errors.New("git returned an invalid object id")
@@ -120,7 +128,7 @@ func resolveGitRef(ctx context.Context, root, ref string) (string, error) {
 }
 
 func worktreesSafeForRefCleanup(ctx context.Context, root, ref string) (bool, error) {
-	worktrees, err := runGitOutputEnv(ctx, gitCommandEnv(ctx), root, "worktree", "list", "--porcelain", "-z")
+	worktrees, err := cleanupGitOutput(ctx, gitCommandEnv(ctx), root, "worktree", "list", "--porcelain", "-z")
 	if err != nil {
 		return false, err
 	}
@@ -176,14 +184,11 @@ func parseWorktreeState(fields []string, ref string) (string, bool, bool, error)
 }
 
 func inspectWorktreeState(ctx context.Context, fields []string, ref string) (bool, error) {
-	path, detached, safe, err := parseWorktreeState(fields, ref)
+	path, _, safe, err := parseWorktreeState(fields, ref)
 	if err != nil || !safe {
 		return safe, err
 	}
-	if !detached {
-		return true, nil
-	}
-	gitDir, err := runGitOutputEnv(ctx, gitCommandEnv(ctx), path, "rev-parse", "--absolute-git-dir")
+	gitDir, err := cleanupGitOutput(ctx, gitCommandEnv(ctx), path, "rev-parse", "--absolute-git-dir")
 	if err != nil {
 		return false, err
 	}
@@ -202,24 +207,94 @@ func inspectWorktreeState(ctx context.Context, fields []string, ref string) (boo
 }
 
 func deleteRefIfUnchanged(ctx context.Context, root, targetRef, targetOID, delegateRef, delegateOID string) error {
-	input := []byte("start\x00verify " + targetRef + "\x00" + targetOID + "\x00delete " + delegateRef + "\x00" + delegateOID + "\x00prepare\x00commit\x00")
-	cmd := exec.CommandContext(ctx, "git", "-C", root, "update-ref", "--stdin", "-z")
+	cmd := exec.CommandContext(ctx, "git", "-C", root, "update-ref", "--no-deref", "--stdin", "-z")
 	cmd.Env = gitCommandEnv(ctx)
-	cmd.Stdin = bytes.NewReader(input)
-	out, err := cmd.CombinedOutput()
+	cmd.WaitDelay = delegatedBranchWaitDelay
+	stdin, err := cmd.StdinPipe()
 	if err != nil {
-		return fmt.Errorf("git update-ref transaction: %w: %s", err, strings.TrimSpace(string(out)))
+		return fmt.Errorf("open update-ref input: %w", err)
 	}
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		return fmt.Errorf("open update-ref output: %w", err)
+	}
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	if err := cmd.Start(); err != nil {
+		return fmt.Errorf("start update-ref transaction: %w", err)
+	}
+	reader := bufio.NewReader(stdout)
+	prefix := []byte("start\x00option no-deref\x00verify " + targetRef + "\x00" + targetOID + "\x00option no-deref\x00delete " + delegateRef + "\x00" + delegateOID + "\x00prepare\x00")
+	if _, err := stdin.Write(prefix); err != nil {
+		_ = stdin.Close()
+		_ = cmd.Wait()
+		return fmt.Errorf("prepare update-ref transaction: %w", err)
+	}
+	prepared := false
+	for {
+		line, readErr := reader.ReadString('\n')
+		if strings.TrimSpace(line) == "prepare: ok" {
+			prepared = true
+			break
+		}
+		if readErr != nil {
+			_ = stdin.Close()
+			waitErr := cmd.Wait()
+			return fmt.Errorf("prepare update-ref transaction: %w: %s %s", errors.Join(readErr, waitErr), strings.TrimSpace(line), strings.TrimSpace(stderr.String()))
+		}
+	}
+	defer func() {
+		if !prepared {
+			_ = stdin.Close()
+			_ = cmd.Wait()
+		}
+	}()
+	for _, item := range []struct{ ref, oid string }{{targetRef, targetOID}, {delegateRef, delegateOID}} {
+		current, err := resolveGitRef(ctx, root, item.ref)
+		if err != nil || current != item.oid {
+			_ = stdin.Close()
+			waitErr := cmd.Wait()
+			prepared = false
+			return fmt.Errorf("ref changed or became symbolic during update-ref transaction: %w", errors.Join(err, waitErr))
+		}
+	}
+	if _, err := stdin.Write([]byte("commit\x00")); err != nil {
+		_ = stdin.Close()
+		waitErr := cmd.Wait()
+		prepared = false
+		return fmt.Errorf("commit update-ref transaction: %w", errors.Join(err, waitErr))
+	}
+	if err := stdin.Close(); err != nil {
+		waitErr := cmd.Wait()
+		prepared = false
+		return fmt.Errorf("close update-ref transaction: %w", errors.Join(err, waitErr))
+	}
+	if err := cmd.Wait(); err != nil {
+		prepared = false
+		return fmt.Errorf("commit update-ref transaction: %w: %s", err, strings.TrimSpace(stderr.String()))
+	}
+	prepared = false
 	return nil
 }
 
 func gitGraphEnv(ctx context.Context) []string {
 	env := append([]string(nil), gitCommandEnv(ctx)...)
-	return append(env, "GIT_GRAFT_FILE=/dev/null")
+	return append(env, "GIT_GRAFT_FILE=/dev/null", "GIT_NO_LAZY_FETCH=1")
+}
+
+func cleanupGitOutput(ctx context.Context, env []string, root string, args ...string) (string, error) {
+	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", root}, args...)...)
+	cmd.Env = env
+	cmd.WaitDelay = delegatedBranchWaitDelay
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		return "", fmt.Errorf("git %s: %w: %s", strings.Join(args, " "), err, strings.TrimSpace(string(out)))
+	}
+	return string(out), nil
 }
 
 func validGitRef(ctx context.Context, root, ref string) bool {
-	_, err := runGitOutputEnv(ctx, gitCommandEnv(ctx), root, "check-ref-format", ref)
+	_, err := cleanupGitOutput(ctx, gitCommandEnv(ctx), root, "check-ref-format", ref)
 	return err == nil
 }
 
