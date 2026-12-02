@@ -12,10 +12,11 @@ import (
 const (
 	// Keep the task guidance in the system message. The conversation ends with
 	// the agent's advisor tool call, whose question and any attached files are the task. If the final user message contains a question, it is authoritative; otherwise answer the question argument of the latest advisor call in the conversation.
-	advisorSystemPrompt = "You are Steiner's internal advisor. The conversation ends with the agent's advisor tool call; its question argument and any attached files are the task. If the final user message contains a question, that question is authoritative. Otherwise, answer the question argument of the latest advisor call in the conversation. Return a short advisory note for the main agent. Focus on risks, missing reasoning, and the most useful next move. Do not call tools, invent tool results, or address the end user directly."
+	advisorSystemPrompt = "You are Steiner's internal advisor. The final user message defines the task: follow its question when present, or give general guidance when it says no question. Otherwise use the latest advisor call's question argument. Attached files are task context. Return a short advisory note for the main agent. Focus on risks, missing reasoning, and the most useful next move. Do not call tools, invent tool results, or address the end user directly."
 	// advisorClosingPrompt stays short because Codex reuses only a cached prefix
 	// near the end of an earlier request.
-	advisorClosingPrompt = "Answer the advisor question above."
+	advisorClosingPrompt        = "Answer the advisor question above."
+	advisorGeneralClosingPrompt = "No question: give general guidance on the conversation above."
 
 	// maxToolArgStringLen bounds any single string value inside a flattened
 	// tool call's arguments. Longer strings (e.g. mutate's whole-file
@@ -215,13 +216,19 @@ func buildMessages(snapshot []provider.Message, question string, files []advisor
 
 	var suffix strings.Builder
 	suffix.WriteString(renderAdvisorFiles(files))
-	if !trailingAdvisorQuestionMatches(snapshot, question) {
-		if q := strings.TrimSpace(question); q != "" {
-			suffix.WriteString(elide(q, maxAdvisorQuestionBytes))
+	trimmedQuestion := strings.TrimSpace(question)
+	if trimmedQuestion == "" {
+		if suffix.Len() > 0 {
+			suffix.WriteByte('\n')
+		}
+		suffix.WriteString(advisorGeneralClosingPrompt)
+	} else {
+		if !trailingAdvisorQuestionMatches(snapshot, question) {
+			suffix.WriteString(elide(trimmedQuestion, maxAdvisorQuestionBytes))
 			suffix.WriteString("\n\n")
 		}
+		suffix.WriteString(advisorClosingPrompt)
 	}
-	suffix.WriteString(advisorClosingPrompt)
 	messages = append(messages, provider.Message{Role: provider.MessageRoleUser, Content: suffix.String()})
 	return messages
 }

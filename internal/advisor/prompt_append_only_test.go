@@ -34,6 +34,14 @@ func TestBuildMessagesAppendOnlyQuestionFilesAndFallback(t *testing.T) {
 	if fallback[len(fallback)-1].Content != "fallback question\n\n"+advisorClosingPrompt {
 		t.Fatalf("fallback final message = %q", fallback[len(fallback)-1].Content)
 	}
+	bare := buildMessages([]provider.Message{{Role: provider.MessageRoleAssistant, ToolCalls: []provider.ToolCall{{ID: "bare", Name: ToolName, Arguments: map[string]any{}}}}}, "", nil)
+	if bare[len(bare)-1].Content != advisorGeneralClosingPrompt {
+		t.Fatalf("bare-call final message = %q, want %q", bare[len(bare)-1].Content, advisorGeneralClosingPrompt)
+	}
+	withSiblingQuestion := buildMessages([]provider.Message{{Role: provider.MessageRoleAssistant, ToolCalls: []provider.ToolCall{{ID: "other", Name: ToolName, Arguments: map[string]any{"question": "unrelated"}}, {ID: "bare", Name: ToolName, Arguments: map[string]any{}}}}}, "", nil)
+	if withSiblingQuestion[len(withSiblingQuestion)-1].Content != advisorGeneralClosingPrompt {
+		t.Fatalf("bare-call with sibling final message = %q, want %q", withSiblingQuestion[len(withSiblingQuestion)-1].Content, advisorGeneralClosingPrompt)
+	}
 }
 
 func TestBuildMessagesSequentialSiblingPrefix(t *testing.T) {

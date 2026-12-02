@@ -79,14 +79,14 @@ func TestReductionBatchReplayPreservesInFlightTailAndLedger(t *testing.T) {
 			t.Fatalf("sent request lost raw in-flight tail: %#v", messages)
 		}
 	}
-	if !messagesContain(providerStub.requests[0].Messages) {
-		t.Fatal("first request did not apply a reduction batch")
-	}
-	if !messagesContain(providerStub.requests[1].Messages) {
-		t.Fatal("replayed request lost the frozen reduction")
-	}
 	tuning := resolveReductionTuning(Config{ContextReductionThresholdTokens: initial.tokens}, deps.Model)
 	state := shared.reductionLedger(reductionScopeKey(deps, "tail-replay", tuning))
+	if state.epoch != 1 {
+		t.Fatalf("ledger epoch = %d after repeated request, want one committed batch reused", state.epoch)
+	}
+	if !messagesContain(providerStub.requests[0].Messages) || !messagesContain(providerStub.requests[1].Messages) {
+		t.Fatal("replay request did not preserve the committed reduction")
+	}
 	if len(state.entries) != len(transcript) {
 		t.Fatalf("ledger entries = %d, want transcript length %d", len(state.entries), len(transcript))
 	}

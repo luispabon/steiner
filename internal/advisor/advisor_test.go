@@ -178,7 +178,7 @@ func TestAdviseUsesConversationSnapshotUnmodified(t *testing.T) {
 	}
 
 	last := req.Messages[len(req.Messages)-1]
-	if last.Role != provider.MessageRoleUser || last.Content != advisorClosingPrompt {
+	if last.Role != provider.MessageRoleUser || last.Content != advisorGeneralClosingPrompt {
 		t.Fatalf("last advisor message = %#v, want fixed closing prompt", last)
 	}
 

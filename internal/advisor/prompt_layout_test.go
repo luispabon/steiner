@@ -17,8 +17,12 @@ func TestBuildMessagesTailAndQuestionCases(t *testing.T) {
 		{name: "completed exchange", snapshot: []provider.Message{{Role: provider.MessageRoleAssistant, ToolCalls: []provider.ToolCall{{ID: "a", Name: ToolName, Arguments: map[string]any{"question": "known"}}}}, {Role: provider.MessageRoleTool, Name: ToolName, ToolCallID: "a", Content: "note"}}, question: "known", wantQ: true},
 		{name: "plain assistant tail", snapshot: []provider.Message{{Role: provider.MessageRoleAssistant, Content: "plain"}}, question: "fallback", wantQ: true},
 		{name: "exact question", snapshot: []provider.Message{{Role: provider.MessageRoleAssistant, ToolCalls: []provider.ToolCall{{ID: "a", Name: ToolName, Arguments: map[string]any{"question": "known"}}}}}, question: "known"},
+		{name: "padded exact question", snapshot: []provider.Message{{Role: provider.MessageRoleAssistant, ToolCalls: []provider.ToolCall{{ID: "a", Name: ToolName, Arguments: map[string]any{"question": "  known  "}}}}}, question: "  known  "},
+		{name: "padded exact question", snapshot: []provider.Message{{Role: provider.MessageRoleAssistant, ToolCalls: []provider.ToolCall{{ID: "a", Name: ToolName, Arguments: map[string]any{"question": "  known  "}}}}}, question: "  known  "},
+		{name: "non-string historical question", snapshot: []provider.Message{{Role: provider.MessageRoleAssistant, ToolCalls: []provider.ToolCall{{ID: "a", Name: ToolName, Arguments: map[string]any{"question": 42}}}}}, question: "42", wantQ: true},
 		{name: "mismatched question", snapshot: []provider.Message{{Role: provider.MessageRoleAssistant, ToolCalls: []provider.ToolCall{{ID: "a", Name: ToolName, Arguments: map[string]any{"question": "known"}}}}}, question: "different", wantQ: true},
 		{name: "multiple advisor calls", snapshot: []provider.Message{{Role: provider.MessageRoleAssistant, ToolCalls: []provider.ToolCall{{ID: "a", Name: ToolName, Arguments: map[string]any{"question": "known"}}, {ID: "b", Name: ToolName, Arguments: map[string]any{"question": "other"}}}}}, question: "fallback", wantQ: true},
+		{name: "multiple advisor calls matching one", snapshot: []provider.Message{{Role: provider.MessageRoleAssistant, ToolCalls: []provider.ToolCall{{ID: "a", Name: ToolName, Arguments: map[string]any{"question": "known"}}, {ID: "b", Name: ToolName, Arguments: map[string]any{"question": "other"}}}}}, question: "known", wantQ: true},
 	}
 	for _, tt := range cases {
 		t.Run(tt.name, func(t *testing.T) {
@@ -49,8 +53,8 @@ func TestBuildMessagesAdvisorQuestionByteBoundaryAndLeadingWhitespace(t *testing
 	}
 	question := strings.Repeat(" ", maxAdvisorQuestionBytes+100) + "visible question"
 	call := provider.Message{Role: provider.MessageRoleAssistant, ToolCalls: []provider.ToolCall{{ID: "a", Name: ToolName, Arguments: map[string]any{"question": question}}}}
-	messages := flattenToolMessages([]provider.Message{call})
-	if !strings.Contains(messages[0].Content, "visible question") {
-		t.Fatalf("trimmed question missing from tool call: %q", messages[0].Content)
+	messages := buildMessages([]provider.Message{call}, question, nil)
+	if !strings.Contains(messages[1].Content, "visible question") || strings.Contains(messages[len(messages)-1].Content, "visible question") {
+		t.Fatalf("trimmed question placement is wrong: %#v", messages)
 	}
 }

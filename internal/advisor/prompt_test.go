@@ -496,7 +496,7 @@ func TestBuildMessagesEmptyFilesAndQuestionMatchesLegacyOutput(t *testing.T) {
 	want := []provider.Message{
 		{Role: provider.MessageRoleSystem, Content: advisorSystemPrompt},
 		{Role: provider.MessageRoleUser, Content: "fix it"},
-		{Role: provider.MessageRoleUser, Content: advisorClosingPrompt},
+		{Role: provider.MessageRoleUser, Content: advisorGeneralClosingPrompt},
 	}
 	if len(got) != len(want) {
 		t.Fatalf("len(messages) = %d, want %d", len(got), len(want))
@@ -645,7 +645,7 @@ func TestBuildMessagesPreservesPlainAssistantTail(t *testing.T) {
 		{Role: provider.MessageRoleSystem, Content: advisorSystemPrompt},
 		{Role: provider.MessageRoleUser, Content: "fix it"},
 		{Role: provider.MessageRoleAssistant, Content: "  \n\t"},
-		{Role: provider.MessageRoleUser, Content: advisorClosingPrompt},
+		{Role: provider.MessageRoleUser, Content: advisorGeneralClosingPrompt},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("messages = %#v, want %#v", got, want)
@@ -689,7 +689,7 @@ func TestBuildMessagesTrailingToolResultPassesThrough(t *testing.T) {
 		t.Fatalf("messages[3] = %#v, want the flattened tool result", got[3])
 	}
 	last := got[len(got)-1]
-	if last.Role != provider.MessageRoleUser || last.Content != advisorClosingPrompt {
+	if last.Role != provider.MessageRoleUser || last.Content != advisorGeneralClosingPrompt {
 		t.Fatalf("last message = %#v, want the advisor user prompt alone", last)
 	}
 }

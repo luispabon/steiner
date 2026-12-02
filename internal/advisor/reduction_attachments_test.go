@@ -269,7 +269,7 @@ func TestSplitInFlightTurnKeepsTrailingAssistant(t *testing.T) {
 		t.Fatalf("splitInFlightTurn() = %#v, %#v", base, tail)
 	}
 	messages := buildMessages(snapshot, "", nil)
-	if messages[len(messages)-1].Content != advisorClosingPrompt {
-		t.Fatalf("final user message = %q, want %q", messages[len(messages)-1].Content, advisorClosingPrompt)
+	if messages[len(messages)-1].Content != advisorGeneralClosingPrompt {
+		t.Fatalf("final user message = %q, want %q", messages[len(messages)-1].Content, advisorGeneralClosingPrompt)
 	}
 }
