@@ -380,12 +380,14 @@ func newOneshotRunnerFactoryBuilder(cmd *cobra.Command, flags *cliFlags, project
 	}
 }
 
-func wireInteractiveRunner(rt cliRuntime, sess *interactive.Session) {
+func wireInteractiveRunner(rt cliRuntime, sess *interactive.Session) cliRunner {
 	// The archive resolves the session ID on every call, so a fork or resume
 	// that changes the session is reflected in later compactions.
 	runner := cliRunner{
 		runtime:                  rt,
 		runMode:                  "interactive",
+		hostGitEnv:               os.Environ(),
+		disableHostGitHooks:      true,
 		streamingPreferred:       true,
 		currentAlias:             sess.CurrentModelAlias,
 		currentEffective:         sess.CurrentEffective,
@@ -407,6 +409,7 @@ func wireInteractiveRunner(rt cliRuntime, sess *interactive.Session) {
 		rt.mcpState.setPreListener(func() { emitMCPServerStatesSnapshot(rt, sess.EventSink()) })
 	}
 	sess.SetRunner(sessionRunner{runner: runner, mcpInit: rt.mcpInit})
+	return runner
 }
 func resumeInteractiveSession(ctx context.Context, sess *interactive.Session, resumeID string, rt *cliRuntime) error {
 	if resumeID == "" {

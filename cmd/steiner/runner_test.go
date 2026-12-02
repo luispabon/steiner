@@ -273,6 +273,25 @@ func TestNewDelegateDepsDelegationModelIsBaseResolvedModel(t *testing.T) {
 	}
 }
 
+func TestNewDelegateDepsHostGitPolicyIsExplicit(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		runner   cliRunner
+		expected bool
+	}{
+		{name: "default", runner: cliRunner{}},
+		{name: "interactive", runner: cliRunner{disableHostGitHooks: true}, expected: true},
+		{name: "oneshot", runner: cliRunner{runMode: "oneshot"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := tc.runner.newDelegateDeps(runnerSetup{}, nil, nil, nil, "").HostGitOptions
+			if got.DisableHooksAndFSMonitor != tc.expected {
+				t.Fatalf("DisableHooksAndFSMonitor = %t, want %t", got.DisableHooksAndFSMonitor, tc.expected)
+			}
+		})
+	}
+}
+
 func TestNewDelegateDepsUsesSharedActiveController(t *testing.T) {
 	controller := delegation.NewActiveController()
 	r := cliRunner{runtime: cliRuntime{delegationActiveController: controller}}

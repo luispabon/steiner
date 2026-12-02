@@ -1211,6 +1211,21 @@ func TestSessionRunnerForwardsNilStaticSkillNames(t *testing.T) {
 	}
 }
 
+func TestWireInteractiveRunnerSetsHostGitPolicy(t *testing.T) {
+	sess, err := interactive.NewSession(interactive.Dependencies{})
+	if err != nil {
+		t.Fatalf("NewSession: %v", err)
+	}
+	runner := wireInteractiveRunner(cliRuntime{}, sess)
+	options := runner.newDelegateDeps(runnerSetup{}, nil, nil, nil, "").HostGitOptions
+	if !options.DisableHooksAndFSMonitor {
+		t.Fatal("interactive runner did not enable host Git hardening")
+	}
+	if options.Env == nil {
+		t.Fatal("interactive runner did not preserve host environment")
+	}
+}
+
 func TestSessionRunnerReturnsTokenCountAndStopReason(t *testing.T) {
 	providerStub := &fakeProvider{responses: []provider.ChatResponse{
 		{

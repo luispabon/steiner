@@ -13,6 +13,10 @@ User guide: [Sub-agent delegation](../user/sub-agent-delegation.md).
 
 `follow_up` resumes the child session stored in `SessionStore` (`internal/delegation/session.go`).
 
+## Host Git policy
+
+`HostGitOptions` (`worktree_git.go`) carries the complete environment and an optional command-local policy. The interactive runner sets `DisableHooksAndFSMonitor`; the shared host Git command constructor applies `-c core.hooksPath=<os.DevNull> -c core.fsmonitor=false` to delegation worktree-management Git calls. Git versions up to 2.35.1 may interpret `false` as a hook executable when the override is applied. This behavior has not been tested against those versions or Windows; the override remains to disable fsmonitor against hostile configuration, and affected older versions may attempt to run `false`. The settings win over `GIT_CONFIG_PARAMETERS` without replacing the environment, including `GIT_COMMON_DIR` and unrelated Git settings. The zero value preserves existing behavior. Interactive cleanup discovery and pruning use the same policy, including ownership rechecks and branch deletion. It does not cover child Git commands, standalone `steiner worktrees` CLI commands, or oneshot phase runs.
+
 ## Tool registration
 
 - The `sub_agent` schema in `specialized_tools.go` requires `type` and six brief fields: `objective`, `context`, `deliverable`, `constraints`, `success_criteria`, and `checks`.

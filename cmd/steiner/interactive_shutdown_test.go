@@ -4,6 +4,9 @@ import (
 	"bytes"
 	"context"
 	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -104,6 +107,99 @@ func TestRunInteractiveSessionShutsDownSupervisorBeforePruneAndClose(t *testing.
 	}
 	if !sup.Closed() {
 		t.Error("supervisor was not shut down")
+	}
+}
+
+func TestInteractiveWorktreeCleanupPlanUsesHostPolicyAndProtectedPaths(t *testing.T) {
+	repo, cleanupRepo := setupTestRepo(t)
+	defer cleanupRepo()
+	kept, err := delegation.ProvisionCodeWorktree(context.Background(), repo, "shutdown-kept")
+	if err != nil {
+		t.Fatalf("provision protected worktree: %v", err)
+	}
+	removed, err := delegation.ProvisionCodeWorktree(context.Background(), repo, "shutdown-remove")
+	if err != nil {
+		t.Fatalf("provision removable worktree: %v", err)
+	}
+	hookDir := t.TempDir()
+	marker := filepath.Join(t.TempDir(), "hook-ran")
+	if err := os.WriteFile(filepath.Join(hookDir, "post-checkout"), []byte("#!/bin/sh\nprintf ran > "+marker+"\n"), 0o700); err != nil {
+		t.Fatalf("write hostile hook: %v", err)
+	}
+	t.Setenv("GIT_CONFIG_PARAMETERS", "'core.hooksPath="+hookDir+"' 'core.fsmonitor=true'")
+
+	realGit, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatalf("find real git: %v", err)
+	}
+	wrapperDir := t.TempDir()
+	logPath := filepath.Join(t.TempDir(), "git-invocations")
+	wrapper := "#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"" + logPath + "\"\nexec \"" + realGit + "\" \"$@\"\n"
+	if err := os.WriteFile(filepath.Join(wrapperDir, "git"), []byte(wrapper), 0o700); err != nil {
+		t.Fatalf("write git wrapper: %v", err)
+	}
+	t.Setenv("PATH", wrapperDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	supervisor := delegation.NewSupervisor(delegation.SupervisorOptions{MaxParallel: 1, JoinTimeout: 10 * time.Millisecond})
+	release := make(chan struct{})
+	t.Cleanup(func() { close(release) })
+	startShutdownChild(t, supervisor, "shutdown-protected", kept.Path, func(context.Context) (tool.ExecutionResult, error) {
+		<-release
+		return tool.ExecutionResult{}, nil
+	})
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	defer cancel()
+	_ = supervisor.Shutdown(shutdownCtx, delegation.CancelCauseSystem)
+	plan := interactiveWorktreeCleanupPlan(repo, supervisor)
+	count, err := plan.Count(context.Background())
+	if err != nil || count != 2 {
+		t.Fatalf("cleanup count = %d, error = %v, want 2 and nil", count, err)
+	}
+	count, err = plan.Prune(context.Background())
+	if err != nil || count != 1 {
+		t.Fatalf("cleanup prune = %d, error = %v, want 1 and nil", count, err)
+	}
+	if _, err := os.Stat(marker); !os.IsNotExist(err) {
+		t.Fatalf("hostile hook ran during shutdown cleanup: stat error = %v", err)
+	}
+	if _, err := os.Stat(kept.Path); err != nil {
+		t.Fatalf("protected worktree removed: %v", err)
+	}
+	if _, err := os.Stat(removed.Path); !os.IsNotExist(err) {
+		t.Fatalf("unprotected worktree remains: %v", err)
+	}
+	invocations, err := os.ReadFile(logPath)
+	if err != nil {
+		t.Fatalf("read Git invocation log: %v", err)
+	}
+	lines := strings.Split(strings.TrimSpace(string(invocations)), string(rune(10)))
+	listCount := 0
+	removeCount := 0
+	branchDeleteCount := 0
+	for _, line := range lines {
+		if !strings.Contains(line, "worktree list --porcelain") && !strings.Contains(line, "worktree remove --force") && !strings.Contains(line, "branch -D") {
+			continue
+		}
+		if !strings.Contains(line, "-c core.hooksPath="+os.DevNull) || !strings.Contains(line, "-c core.fsmonitor=false") {
+			t.Errorf("Git invocation lacks host policy: %s", line)
+		}
+		switch {
+		case strings.Contains(line, "worktree list --porcelain"):
+			listCount++
+		case strings.Contains(line, "worktree remove --force"):
+			removeCount++
+		case strings.Contains(line, "branch -D"):
+			branchDeleteCount++
+		}
+	}
+	if listCount < 3 {
+		t.Errorf("hardened worktree-list calls = %d, want at least 3 for count, prune discovery, and ownership recheck; invocations: %s", listCount, invocations)
+	}
+	if removeCount != 1 {
+		t.Errorf("hardened worktree removals = %d, want 1; invocations: %s", removeCount, invocations)
+	}
+	if branchDeleteCount != 1 {
+		t.Errorf("hardened branch deletions = %d, want 1; invocations: %s", branchDeleteCount, invocations)
 	}
 }
 

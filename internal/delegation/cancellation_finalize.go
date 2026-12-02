@@ -17,7 +17,7 @@ const (
 	cancelledSessionDiscardNotice   = "session discarded and worktree removed by request"
 )
 
-func pruneCodeWorktreeWithEnv(projectRoot string, worktree CodeWorktree, env []string) (bool, error) {
+func pruneCodeWorktreeWithHostGit(projectRoot string, worktree CodeWorktree, options HostGitOptions) (bool, error) {
 	delegationBase := filepath.Join(projectRoot, ".steiner", "worktrees")
 	relID, err := filepath.Rel(delegationBase, worktree.Path)
 	if err != nil {
@@ -26,15 +26,15 @@ func pruneCodeWorktreeWithEnv(projectRoot string, worktree CodeWorktree, env []s
 
 	cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), cancellationCleanupTimeout)
 	defer cleanupCancel()
-	return pruneCodeWorktreeEnv(cleanupCtx, projectRoot, relID, env)
+	return PruneCodeWorktreeWithHostGit(cleanupCtx, projectRoot, relID, options)
 }
 
-func applyFinalizeCancellationEnv(events output.EventSink, store *SessionStore, controller *ActiveController, projectRoot, agentID string, result *tool.ExecutionResult, env []string) {
+func applyFinalizeCancellationHost(events output.EventSink, store *SessionStore, controller *ActiveController, projectRoot, agentID string, result *tool.ExecutionResult, options HostGitOptions) {
 	dr, ok := result.Value.(Result)
 	if !ok {
 		return
 	}
-	finalizeDelegateCancellationEnv(events, store, controller, projectRoot, agentID, &dr, env)
+	finalizeDelegateCancellationHost(events, store, controller, projectRoot, agentID, &dr, options)
 	result.Value = dr
 }
 
@@ -43,10 +43,10 @@ func applyFinalizeCancellationEnv(events output.EventSink, store *SessionStore, 
 // An explicit discard request is authoritative even when the returned result is
 // complete because cancellation and completion are linearized by the controller.
 func finalizeDelegateCancellation(events output.EventSink, store *SessionStore, controller *ActiveController, projectRoot, agentID string, result *Result) {
-	finalizeDelegateCancellationEnv(events, store, controller, projectRoot, agentID, result, nil)
+	finalizeDelegateCancellationHost(events, store, controller, projectRoot, agentID, result, HostGitOptions{})
 }
 
-func finalizeDelegateCancellationEnv(events output.EventSink, store *SessionStore, controller *ActiveController, projectRoot, agentID string, result *Result, env []string) {
+func finalizeDelegateCancellationHost(events output.EventSink, store *SessionStore, controller *ActiveController, projectRoot, agentID string, result *Result, options HostGitOptions) {
 	if result == nil || controller == nil || !controller.DiscardRequested(agentID) {
 		return
 	}
@@ -77,7 +77,7 @@ func finalizeDelegateCancellationEnv(events output.EventSink, store *SessionStor
 		return
 	}
 
-	removed, err := pruneCodeWorktreeWithEnv(projectRoot, worktree, env)
+	removed, err := pruneCodeWorktreeWithHostGit(projectRoot, worktree, options)
 	if err != nil {
 		emitDisposal(removed, err.Error())
 		return

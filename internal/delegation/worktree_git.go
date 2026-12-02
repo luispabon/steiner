@@ -4,15 +4,32 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"os"
 	"os/exec"
 	"strings"
 )
 
-func runGitEnv(ctx context.Context, workDir string, env []string, args ...string) error {
-	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", workDir}, args...)...)
-	if env != nil {
-		cmd.Env = env
+// HostGitOptions controls host-side Git calls made by delegation worktree management.
+type HostGitOptions struct {
+	Env                      []string
+	DisableHooksAndFSMonitor bool
+}
+
+func hostGitCommand(ctx context.Context, workDir string, options HostGitOptions, args ...string) *exec.Cmd {
+	gitArgs := []string{"-C", workDir}
+	if options.DisableHooksAndFSMonitor {
+		gitArgs = append(gitArgs, "-c", "core.hooksPath="+os.DevNull, "-c", "core.fsmonitor=false")
 	}
+	gitArgs = append(gitArgs, args...)
+	cmd := exec.CommandContext(ctx, "git", gitArgs...)
+	if options.Env != nil {
+		cmd.Env = options.Env
+	}
+	return cmd
+}
+
+func runHostGit(ctx context.Context, workDir string, options HostGitOptions, args ...string) error {
+	cmd := hostGitCommand(ctx, workDir, options, args...)
 	var stderr bytes.Buffer
 	cmd.Stdout = &bytes.Buffer{}
 	cmd.Stderr = &stderr
@@ -26,11 +43,8 @@ func runGitEnv(ctx context.Context, workDir string, env []string, args ...string
 	return nil
 }
 
-func gitOutputEnv(ctx context.Context, workDir string, env []string, args ...string) (string, error) {
-	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", workDir}, args...)...)
-	if env != nil {
-		cmd.Env = env
-	}
+func gitOutputHost(ctx context.Context, workDir string, options HostGitOptions, args ...string) (string, error) {
+	cmd := hostGitCommand(ctx, workDir, options, args...)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr

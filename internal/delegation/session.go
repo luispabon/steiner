@@ -22,7 +22,7 @@ type SubAgentHandlerDeps struct {
 	Events               output.EventSink
 	Runner               AgentRunner
 	WorkDir              string
-	HostGitEnv           []string
+	HostGitOptions       HostGitOptions
 	RecordWorktreeBranch func(string)
 	HomeDir              string
 	SessionID            string
