@@ -178,8 +178,8 @@ func TestAdviseUsesConversationSnapshotUnmodified(t *testing.T) {
 	}
 
 	last := req.Messages[len(req.Messages)-1]
-	if last.Role != provider.MessageRoleUser || !strings.Contains(last.Content, "advisory note") {
-		t.Fatalf("last advisor message = %#v, want advisor user prompt", last)
+	if last.Role != provider.MessageRoleUser || last.Content != advisorClosingPrompt {
+		t.Fatalf("last advisor message = %#v, want fixed closing prompt", last)
 	}
 
 	// snapshot must not be mutated by flattening

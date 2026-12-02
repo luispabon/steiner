@@ -87,10 +87,8 @@ func TestHandlerBelowTriggerMatchesLegacyPayload(t *testing.T) {
 				SizeBytes: 6,
 			}},
 		},
-		{
-			Role:    provider.MessageRoleUser,
-			Content: inFlightLabel + "Let me consult the advisor.\n[tool_call: advisor {\"question\":\"is this sound?\"}]\n\n" + "File: main.go (already fully present above from an earlier read in this conversation; content unchanged)\n\n" + question + "\n\n" + advisorUserPrompt,
-		},
+		{Role: provider.MessageRoleAssistant, Content: "Let me consult the advisor.\n[tool_call: advisor {\"question\":\"is this sound?\"}]"},
+		{Role: provider.MessageRoleUser, Content: "File: main.go (already fully present above from an earlier read in this conversation; content unchanged)\n\n" + advisorClosingPrompt},
 	}
 
 	prov := &fakeProvider{
