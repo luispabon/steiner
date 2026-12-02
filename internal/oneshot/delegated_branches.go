@@ -1,15 +1,23 @@
 package oneshot
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/luispabon/steiner/internal/output"
 )
+
+const delegatedBranchCleanupTimeout = 5 * time.Second
+
+var errGitRefMissing = errors.New("git ref is missing")
 
 type delegatedBranchCollector struct {
 	mu       sync.Mutex
@@ -43,11 +51,11 @@ func (o *Orchestrator) cleanupMergedDelegatedBranches(ctx context.Context, colle
 	if collector == nil || o.deps.SandboxStatus != "active" {
 		return
 	}
+	cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), delegatedBranchCleanupTimeout)
+	defer cancel()
 	for _, branch := range collector.snapshot() {
-		if err := deleteMergedDelegatedBranch(ctx, runRoot, targetBranch, branch); err != nil {
-			if o.deps.Events != nil {
-				o.deps.Events.Emit(output.NewConfigWarningEvent(fmt.Sprintf("oneshot delegated branch cleanup skipped: %s", boundedGitError(err))))
-			}
+		if err := deleteMergedDelegatedBranch(cleanupCtx, runRoot, targetBranch, branch); err != nil && o.deps.Events != nil {
+			o.deps.Events.Emit(output.NewConfigWarningEvent(fmt.Sprintf("oneshot delegated branch cleanup skipped: %s", boundedGitError(err))))
 		}
 	}
 }
@@ -57,39 +65,157 @@ func deleteMergedDelegatedBranch(ctx context.Context, root, targetBranch, branch
 		return errors.New("invalid delegated branch name")
 	}
 	ref := "refs/heads/" + branch
-	if !validGitRef(ctx, root, ref) {
-		return errors.New("invalid delegated branch ref")
+	targetRef := "refs/heads/" + targetBranch
+	if !validGitRef(ctx, root, ref) || !validGitRef(ctx, root, targetRef) {
+		return errors.New("invalid branch ref")
 	}
-	tip, err := runGitOutputEnv(ctx, gitCommandEnv(ctx), root, "show-ref", "--verify", "--hash", ref)
+	delegateOID, err := resolveGitRef(ctx, root, ref)
+	if errors.Is(err, errGitRefMissing) {
+		return nil
+	}
 	if err != nil {
-		var exitErr *exec.ExitError
-		if errors.As(err, &exitErr) && exitErr.ExitCode() == 1 {
-			return nil
-		}
 		return fmt.Errorf("read delegated branch tip: %w", err)
 	}
-	tip = strings.TrimSpace(tip)
-	target := "refs/heads/" + targetBranch
-	if _, err := runGitOutputEnv(ctx, gitCommandEnv(ctx), root, "merge-base", "--is-ancestor", tip, target); err != nil {
+	targetOID, err := resolveGitRef(ctx, root, targetRef)
+	if errors.Is(err, errGitRefMissing) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("read target branch tip: %w", err)
+	}
+	if _, err := runGitOutputEnv(ctx, gitGraphEnv(ctx), root, "--no-replace-objects", "merge-base", "--is-ancestor", delegateOID, targetOID); err != nil {
 		var exitErr *exec.ExitError
 		if errors.As(err, &exitErr) && exitErr.ExitCode() == 1 {
 			return nil
 		}
 		return fmt.Errorf("check delegated branch ancestry: %w", err)
 	}
-	worktrees, err := runGitOutputEnv(ctx, gitCommandEnv(ctx), root, "worktree", "list", "--porcelain", "-z")
-	if err != nil {
-		return fmt.Errorf("list host worktrees: %w", err)
+	if safe, err := worktreesSafeForRefCleanup(ctx, root, ref); err != nil {
+		return fmt.Errorf("inspect host worktrees: %w", err)
+	} else if !safe {
+		return nil
 	}
-	for _, field := range strings.Split(worktrees, "\x00") {
-		if field == "branch "+ref {
-			return nil
-		}
-	}
-	if _, err := runGitOutputEnv(ctx, gitCommandEnv(ctx), root, "update-ref", "-d", ref, tip); err != nil {
+	if err := deleteRefIfUnchanged(ctx, root, targetRef, targetOID, ref, delegateOID); err != nil {
 		return fmt.Errorf("delete merged delegated branch: %w", err)
 	}
 	return nil
+}
+
+func resolveGitRef(ctx context.Context, root, ref string) (string, error) {
+	out, err := runGitOutputEnv(ctx, gitCommandEnv(ctx), root, "for-each-ref", "--format=%(refname) %(objectname)", ref)
+	if err != nil {
+		return "", err
+	}
+	for _, line := range strings.Split(strings.TrimSpace(out), "\n") {
+		name, oid, found := strings.Cut(line, " ")
+		if !found || name != ref {
+			continue
+		}
+		if oid == "" || strings.ContainsAny(oid, "\r\n \t") {
+			return "", errors.New("git returned an invalid object id")
+		}
+		return oid, nil
+	}
+	return "", errGitRefMissing
+}
+
+func worktreesSafeForRefCleanup(ctx context.Context, root, ref string) (bool, error) {
+	worktrees, err := runGitOutputEnv(ctx, gitCommandEnv(ctx), root, "worktree", "list", "--porcelain", "-z")
+	if err != nil {
+		return false, err
+	}
+	var fields []string
+	for _, field := range strings.Split(worktrees, "\x00") {
+		if field == "" {
+			if len(fields) > 0 {
+				if safe, err := inspectWorktreeState(ctx, fields, ref); err != nil || !safe {
+					return safe, err
+				}
+				fields = nil
+			}
+			continue
+		}
+		fields = append(fields, field)
+	}
+	if len(fields) > 0 {
+		return inspectWorktreeState(ctx, fields, ref)
+	}
+	return true, nil
+}
+
+func parseWorktreeState(fields []string, ref string) (string, bool, bool, error) {
+	path := ""
+	head := false
+	detached := false
+	branch := false
+	bare := false
+	for _, field := range fields {
+		switch {
+		case strings.HasPrefix(field, "worktree "):
+			path = strings.TrimPrefix(field, "worktree ")
+		case strings.HasPrefix(field, "HEAD "):
+			head = true
+		case field == "detached":
+			detached = true
+		case strings.HasPrefix(field, "branch "):
+			branch = true
+			if field == "branch "+ref {
+				return "", false, false, nil
+			}
+		case field == "bare":
+			bare = true
+		}
+	}
+	if bare {
+		return "", false, true, nil
+	}
+	if path == "" || !head || detached == branch {
+		return "", false, false, errors.New("worktree state is incomplete or unreadable")
+	}
+	return path, detached, true, nil
+}
+
+func inspectWorktreeState(ctx context.Context, fields []string, ref string) (bool, error) {
+	path, detached, safe, err := parseWorktreeState(fields, ref)
+	if err != nil || !safe {
+		return safe, err
+	}
+	if !detached {
+		return true, nil
+	}
+	gitDir, err := runGitOutputEnv(ctx, gitCommandEnv(ctx), path, "rev-parse", "--absolute-git-dir")
+	if err != nil {
+		return false, err
+	}
+	gitDir = strings.TrimSpace(gitDir)
+	if gitDir == "" {
+		return false, errors.New("detached worktree has no git directory")
+	}
+	for _, state := range []string{"rebase-apply", "rebase-merge", "BISECT_START", "BISECT_LOG", "BISECT_NAMES"} {
+		if _, err := os.Stat(filepath.Join(gitDir, state)); err == nil {
+			return false, nil
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return false, err
+		}
+	}
+	return true, nil
+}
+
+func deleteRefIfUnchanged(ctx context.Context, root, targetRef, targetOID, delegateRef, delegateOID string) error {
+	input := []byte("start\x00verify " + targetRef + "\x00" + targetOID + "\x00delete " + delegateRef + "\x00" + delegateOID + "\x00prepare\x00commit\x00")
+	cmd := exec.CommandContext(ctx, "git", "-C", root, "update-ref", "--stdin", "-z")
+	cmd.Env = gitCommandEnv(ctx)
+	cmd.Stdin = bytes.NewReader(input)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("git update-ref transaction: %w: %s", err, strings.TrimSpace(string(out)))
+	}
+	return nil
+}
+
+func gitGraphEnv(ctx context.Context) []string {
+	env := append([]string(nil), gitCommandEnv(ctx)...)
+	return append(env, "GIT_GRAFT_FILE=/dev/null")
 }
 
 func validGitRef(ctx context.Context, root, ref string) bool {

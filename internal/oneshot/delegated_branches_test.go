@@ -46,6 +46,53 @@ func TestDeleteMergedDelegatedBranch(t *testing.T) {
 	}
 }
 
+func TestDeleteMergedDelegatedBranchGuardsTargetAndMissingRefs(t *testing.T) {
+	root := initDelegatedBranchRepo(t)
+	gitTest(t, root, "branch", "delegate/test/merged", "main")
+	targetOID, err := resolveGitRef(context.Background(), root, "refs/heads/main")
+	if err != nil {
+		t.Fatal(err)
+	}
+	delegateOID, err := resolveGitRef(context.Background(), root, "refs/heads/delegate/test/merged")
+	if err != nil {
+		t.Fatal(err)
+	}
+	gitTest(t, root, "checkout", "-b", "advanced")
+	if err := os.WriteFile(filepath.Join(root, "advanced.txt"), []byte("advanced\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	gitTest(t, root, "add", "advanced.txt")
+	gitTest(t, root, "commit", "-m", "advance target")
+	gitTest(t, root, "branch", "-f", "main", "HEAD")
+	gitTest(t, root, "checkout", "main")
+	if err := deleteRefIfUnchanged(context.Background(), root, "refs/heads/main", targetOID, "refs/heads/delegate/test/merged", delegateOID); err == nil {
+		t.Fatal("transaction deleted ref after target changed")
+	}
+	if _, err := resolveGitRef(context.Background(), root, "refs/heads/delegate/test/merged"); err != nil {
+		t.Fatalf("delegate ref deleted after target changed: %v", err)
+	}
+	if err := deleteMergedDelegatedBranch(context.Background(), root, "main", "delegate/test/missing"); err != nil {
+		t.Fatalf("missing delegate ref should be quiet: %v", err)
+	}
+}
+
+func TestDeleteMergedDelegatedBranchPausedDetachedWorktree(t *testing.T) {
+	root := initDelegatedBranchRepo(t)
+	gitTest(t, root, "branch", "delegate/test/merged", "main")
+	worktree := filepath.Join(t.TempDir(), "detached")
+	gitTest(t, root, "worktree", "add", "--detach", worktree, "main")
+	gitTest(t, worktree, "bisect", "start")
+	if safe, err := worktreesSafeForRefCleanup(context.Background(), root, "refs/heads/delegate/test/merged"); err != nil || safe {
+		t.Fatalf("paused detached worktree safe=%t err=%v, want unsafe", safe, err)
+	}
+	if err := deleteMergedDelegatedBranch(context.Background(), root, "main", "delegate/test/merged"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := resolveGitRef(context.Background(), root, "refs/heads/delegate/test/merged"); err != nil {
+		t.Fatalf("paused checkout ref was removed: %v", err)
+	}
+}
+
 func TestDelegatedBranchCleanupScopeGuard(t *testing.T) {
 	root := initDelegatedBranchRepo(t)
 	gitTest(t, root, "branch", "delegate/test/merged", "main")
@@ -53,7 +100,7 @@ func TestDelegatedBranchCleanupScopeGuard(t *testing.T) {
 	collector.record("delegate/test/merged")
 	o := &Orchestrator{deps: Dependencies{SandboxStatus: "bypassed"}}
 	o.cleanupMergedDelegatedBranches(context.Background(), collector, root, "main")
-	if _, err := runGitOutputEnv(context.Background(), nil, root, "show-ref", "--verify", "--hash", "refs/heads/delegate/test/merged"); err != nil {
+	if _, err := resolveGitRef(context.Background(), root, "refs/heads/delegate/test/merged"); err != nil {
 		t.Fatalf("bypassed cleanup removed ref: %v", err)
 	}
 	if err := deleteMergedDelegatedBranch(context.Background(), root, "main", "user/merged"); err == nil {
