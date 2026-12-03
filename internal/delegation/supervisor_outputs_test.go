@@ -1,12 +1,14 @@
 package delegation
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"sync"
 	"testing"
 
 	"github.com/luispabon/steiner/internal/agent"
+	"github.com/luispabon/steiner/internal/tool"
 )
 
 // newOutputScope opens a fresh conversation scope for output record tests.
@@ -502,5 +504,145 @@ func TestOutputRecordsConcurrentAcceptPublishSnapshot(t *testing.T) {
 		if record.Status != string(StatusComplete) || record.Output != "out-"+wantID {
 			t.Fatalf("record %s = %+v, want a complete out-%s", wantID, record, wantID)
 		}
+	}
+}
+
+// TestOutputRecordStaleBlockingPublishKeepsNewRunPending reproduces the window
+// where ClearFinishedSubAgents prunes a finished blocking state and a follow_up
+// re-enqueues its agent ID before the blocking waiter wakes. The waiter's stale
+// publish must leave the newer pending record untouched.
+func TestOutputRecordStaleBlockingPublishKeepsNewRunPending(t *testing.T) {
+	s := NewSupervisor(SupervisorOptions{MaxParallel: 1})
+	scope := newOutputScope(s)
+	first := newAsyncChild("a", "")
+	first.job.GroupScope = scope
+	first.job.Objective = "first objective"
+	// Enqueue without a waiter: the blocking state finishes and is cleared, and
+	// the test then replays the waiter's publish on the stale state.
+	if _, err := s.enqueue(batchCtx(testBatchID(1)), first.job, true); err != nil {
+		t.Fatalf("enqueue first run: %v", err)
+	}
+	waitClosed(t, first.started, "first run start")
+	close(first.release)
+	waitFinished(t, s, "a")
+	stale := jobFor(s, "a")
+	if stale == nil {
+		t.Fatal("first blocking state missing")
+	}
+	if remaining := s.ClearFinishedSubAgents(scope); remaining != 0 {
+		t.Fatalf("ClearFinishedSubAgents = %d, want 0", remaining)
+	}
+	if jobFor(s, "a") != nil {
+		t.Fatal("cleared blocking state retained")
+	}
+
+	second := newAsyncChild("a", "")
+	second.job.GroupScope = scope
+	second.job.Objective = "second objective"
+	if _, err := s.enqueue(batchCtx(testBatchID(2)), second.job, true); err != nil {
+		t.Fatalf("enqueue second run: %v", err)
+	}
+	fresh := jobFor(s, "a")
+	if fresh == nil {
+		t.Fatal("second blocking state missing")
+	}
+
+	s.mu.Lock()
+	s.publishDeliveredLocked(stale)
+	stale.acked = true
+	s.pruneLocked(stale)
+	s.mu.Unlock()
+
+	if jobFor(s, "a") != fresh {
+		t.Fatal("stale prune removed the newer blocking state")
+	}
+	record, ok := recordFor(t, s, scope, "a")
+	if !ok || record.Status != agent.SubAgentOutputPending || record.BatchID != testBatchID(2) || record.Objective != "second objective" || record.Output != "" {
+		t.Fatalf("stale publish changed the newer record: %+v, %v", record, ok)
+	}
+
+	// The live state still publishes normally once its run returns.
+	waitClosed(t, second.started, "second run start")
+	close(second.release)
+	waitFinished(t, s, "a")
+	s.mu.Lock()
+	s.publishDeliveredLocked(fresh)
+	s.mu.Unlock()
+	record, ok = recordFor(t, s, scope, "a")
+	if !ok || record.Status != string(StatusComplete) || record.BatchID != testBatchID(2) || record.Output != "out-a" {
+		t.Fatalf("current-state publish = %+v, %v", record, ok)
+	}
+}
+
+func TestOutputRecordCancelledPublishesStatusWithoutOutput(t *testing.T) {
+	t.Run("running", func(t *testing.T) {
+		s, sink := newAsyncSupervisor(1)
+		scope := newOutputScope(s)
+		a := newAsyncChild("a", "")
+		a.job.GroupScope = scope
+		spawnAsync(batchCtx(testBatchID(1)), t, s, a)
+		waitClosed(t, a.started, "a started")
+		if got := s.CancelAgent("a", false, CancelCauseUser); got != CancelAccepted {
+			t.Fatalf("CancelAgent = %v, want CancelAccepted", got)
+		}
+		if batch := recv(t, sink.ch, "cancelled completion"); len(batch) != 1 || batch[0].Status != string(StatusCancelled) {
+			t.Fatalf("cancelled completion = %+v", batch)
+		}
+		s.MarkDelivered([]string{"call-a"})
+		record, ok := recordFor(t, s, scope, "a")
+		if !ok || record.Status != string(StatusCancelled) || record.Output != "" {
+			t.Fatalf("cancelled record = %+v, %v", record, ok)
+		}
+	})
+
+	t.Run("queued before start", func(t *testing.T) {
+		s, sink := newAsyncSupervisor(1)
+		scope := newOutputScope(s)
+		a, b := newAsyncChild("a", ""), newAsyncChild("b", "")
+		a.job.GroupScope, b.job.GroupScope = scope, scope
+		spawnAsync(batchCtx(testBatchID(1)), t, s, a)
+		spawnAsync(batchCtx(testBatchID(2)), t, s, b)
+		waitClosed(t, a.started, "a started")
+		if got := s.CancelAgent("b", false, CancelCauseUser); got != CancelAccepted {
+			t.Fatalf("CancelAgent(b) = %v, want CancelAccepted", got)
+		}
+		if batch := recv(t, sink.ch, "queued cancellation"); len(batch) != 1 || batch[0].AgentID != "b" || batch[0].Status != string(StatusCancelled) {
+			t.Fatalf("queued cancellation = %+v", batch)
+		}
+		s.MarkDelivered([]string{"call-b"})
+		record, ok := recordFor(t, s, scope, "b")
+		if !ok || record.Status != string(StatusCancelled) || record.Output != "" {
+			t.Fatalf("queued cancelled record = %+v, %v", record, ok)
+		}
+		close(a.release)
+		recv(t, sink.ch, "a completion")
+		waitFinished(t, s, "a")
+	})
+}
+
+func TestOutputRecordProjectionFailurePublishesFailed(t *testing.T) {
+	s, sink := newAsyncSupervisor(1)
+	scope := newOutputScope(s)
+	job := ChildJob{
+		AgentID:      "a",
+		AgentType:    AgentTypeExplore,
+		ParentCallID: "call-a",
+		GroupScope:   scope,
+		Objective:    "unprojectable",
+		Execute: func(context.Context) (tool.ExecutionResult, error) {
+			return tool.ExecutionResult{Value: "plain value"}, nil
+		},
+	}
+	if _, _, err := s.Spawn(batchCtx(testBatchID(1)), job); err != nil {
+		t.Fatalf("Spawn: %v", err)
+	}
+	if batch := recv(t, sink.ch, "projection failure completion"); len(batch) != 1 || batch[0].Status != string(StatusFailed) {
+		t.Fatalf("projection failure completion = %+v", batch)
+	}
+	waitFinished(t, s, "a")
+	s.MarkDelivered([]string{"call-a"})
+	record, ok := recordFor(t, s, scope, "a")
+	if !ok || record.Status != string(StatusFailed) || record.Output != "" {
+		t.Fatalf("failed record = %+v, %v", record, ok)
 	}
 }

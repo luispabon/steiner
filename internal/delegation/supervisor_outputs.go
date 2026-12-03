@@ -41,9 +41,12 @@ func (s *Supervisor) recordAcceptedLocked(state *jobState) {
 // publishDeliveredLocked publishes the completion of a job the parent has
 // received: the record takes the completion status and, for a complete
 // result, the exact output the parent got. A missing record or scope is a
-// no-op, so a record stays pending when its scope is deleted first.
+// no-op, so a record stays pending when its scope is deleted first. Only the
+// state that currently owns the agent ID may publish: a cleared blocking state
+// can wake after a follow_up re-enqueued the ID and must not clobber the fresh
+// pending record.
 func (s *Supervisor) publishDeliveredLocked(state *jobState) {
-	if state.completion == nil {
+	if state.completion == nil || s.jobs[state.job.AgentID] != state {
 		return
 	}
 	scope := s.scopes[state.job.GroupScope]
@@ -63,8 +66,9 @@ func (s *Supervisor) publishDeliveredLocked(state *jobState) {
 
 // SeedSubAgentOutputs replaces the records of a live scope with the persisted
 // ledger and raises the agent ID counter to the highest sequence the ledger
-// holds. An unknown scope still advances the counter, and the counter never
-// moves backwards.
+// holds. It is meant for a newly opened scope before any job is accepted;
+// seeding a scope that already holds live records replaces them. An unknown
+// scope still advances the counter, and the counter never moves backwards.
 func (s *Supervisor) SeedSubAgentOutputs(scope string, l agent.SubAgentOutputLedger) {
 	s.mu.Lock()
 	if state := s.scopes[scope]; state != nil {
