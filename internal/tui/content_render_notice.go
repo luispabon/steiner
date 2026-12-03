@@ -1,10 +1,15 @@
 package tui
 
-import "fmt"
+import (
+	"fmt"
+	"strings"
+)
 
 // renderNoticeSegment renders a notice as one line: a severity glyph, the
-// display text in the base foreground, and a muted ×N suffix when the notice
-// collapsed more than one occurrence. Notices have no border.
+// scope's agent ID when the notice came from a sub-agent, the display text in
+// the base foreground, and a muted ×N suffix when the notice collapsed more
+// than one occurrence. Notices have no border and are not wrapped, so the
+// scope prefix needs no width budget.
 func (b *contentBuffer) renderNoticeSegment(segment contentSegment) string {
 	glyph := b.styles.FgMute.Render("○")
 	switch segment.noticeSeverity {
@@ -13,7 +18,11 @@ func (b *contentBuffer) renderNoticeSegment(segment contentSegment) string {
 	case noticeWarn:
 		glyph = b.styles.WarningStyle.Render("⚠")
 	}
-	line := glyph + " " + b.baseTextStyle().Render(segment.text)
+	line := glyph + " "
+	if scope := strings.TrimSpace(singleLineDisplayText(segment.noticeScope)); scope != "" {
+		line += b.styles.FgDim.Render(scope) + " " + b.styles.FgMute.Render("·") + " "
+	}
+	line += b.baseTextStyle().Render(segment.text)
 	if segment.noticeCount > 1 {
 		line += " " + b.styles.FgMute.Render(fmt.Sprintf("×%d", segment.noticeCount))
 	}
