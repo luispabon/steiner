@@ -86,18 +86,28 @@ func TestParseStructuredDelegateBriefContextFrom(t *testing.T) {
 		want []string
 	}{
 		{
-			name: "ordered ids",
-			args: map[string]any{"objective": "task", "context_from": []any{"child-1", "child-2"}},
+			name: "ids trimmed in order",
+			args: map[string]any{"objective": "task", "context_from": []any{" child-1 ", "child-2"}},
 			want: []string{"child-1", "child-2"},
 		},
 		{
-			name: "blank and non-string entries filtered",
-			args: map[string]any{"objective": "task", "context_from": []any{"child-2", "  ", 7, "child-1"}},
-			want: []string{"child-2", "child-1"},
+			name: "non-string element rejects the list",
+			args: map[string]any{"objective": "task", "context_from": []any{"child-2", 7, "child-1"}},
+			want: nil,
+		},
+		{
+			name: "blank element rejects the list",
+			args: map[string]any{"objective": "task", "context_from": []any{"child-2", "  "}},
+			want: nil,
 		},
 		{
 			name: "missing",
 			args: map[string]any{"objective": "task"},
+			want: nil,
+		},
+		{
+			name: "null",
+			args: map[string]any{"objective": "task", "context_from": nil},
 			want: nil,
 		},
 		{

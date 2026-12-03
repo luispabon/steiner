@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/luispabon/steiner/internal/output"
 )
 
 func TestDelegationCompleteMetaIncludesOnlyStatusDurationAndCache(t *testing.T) {
@@ -646,6 +648,65 @@ func TestCollapsedDelegationPreviewIgnoresContextFrom(t *testing.T) {
 	}
 	if len(previews) != 1 || previews[0] != "do the thing" {
 		t.Fatalf("collapsed prompt preview = %v, want [\"do the thing\"]", previews)
+	}
+}
+
+func TestDelegationCardContextFromRenderedFromToolCallStarted(t *testing.T) {
+	t.Parallel()
+
+	m := newIdentityTestModel()
+	m.content.styles = testStyles("#5599ff")
+	start := output.NewToolCallStartedEvent(1, "sub_agent", "cf-call", map[string]any{
+		"type":         "explore",
+		"objective":    "inspect the parser",
+		"context":      "background info",
+		"context_from": []any{" child-2 ", "child-1"},
+	})
+	m.applyEvent(start)
+	occ := output.DelegationOccurrence{CallID: "cf-call", BatchID: "batch", AgentID: "child-x"}
+	m.applyEvent(output.NewDelegationAcceptedEvent(occ, "explore"))
+	m.applyEvent(output.NewDelegationStartedEvent(occ, "inspect the parser", "", "explore"))
+
+	loc, ok := m.content.activeDelegations["child-x"]
+	if !ok || loc.dd == nil {
+		t.Fatalf("child card missing after replay: %#v", loc)
+	}
+	loc.dd.collapsed = false
+
+	var previews []string
+	for _, row := range m.content.delegationRows(loc.dd, 80) {
+		if row.kind == delegationRowPromptBody {
+			previews = append(previews, strings.TrimSpace(stripANSI(row.text)))
+		}
+	}
+	if len(previews) != 1 || previews[0] != "inspect the parser" {
+		t.Fatalf("collapsed prompt preview = %v, want the objective only", previews)
+	}
+
+	loc.dd.promptCollapsed = false
+	var body []string
+	for _, row := range m.content.delegationRows(loc.dd, 80) {
+		if row.kind == delegationRowPromptBody {
+			body = append(body, strings.TrimSpace(stripANSI(row.text)))
+		}
+	}
+	index := func(label string) int {
+		for i, line := range body {
+			if line == label {
+				return i
+			}
+		}
+		return -1
+	}
+	objective, contextFrom, context := index("Objective"), index("Context From"), index("Context")
+	if objective < 0 || contextFrom < 0 || context < 0 {
+		t.Fatalf("expanded prompt body = %v, want Objective, Context From, and Context", body)
+	}
+	if !(objective < contextFrom && contextFrom < context) {
+		t.Fatalf("label order = objective %d, context from %d, context %d; want Objective before Context From before Context", objective, contextFrom, context)
+	}
+	if !strings.Contains(strings.Join(body, "\n"), "child-2, child-1") {
+		t.Fatalf("expanded prompt body = %v, want trimmed ids joined by comma-space", body)
 	}
 }
 
