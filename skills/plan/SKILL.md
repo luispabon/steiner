@@ -101,7 +101,7 @@ Close with a **Recommendation**: name the proposal you recommend and explain why
 
 **Approach checkpoint ▸ GATE.** Present all proposals and the recommendation, then halt until the user explicitly picks one (or asks for refinements or more alternatives).
 
-**Auto-research.** If the chosen approach flagged research areas, delegate that research automatically; no extra gate, since the user approved knowing it was flagged. When it builds on research whose complete results you already received, pass those research agent IDs in `context_from` and put only the new questions in Context. Write the findings to `research_approach.md` (or append them to an existing research artifact) and link that artifact's actual path in Markdown. As in Stage 2, always summarize findings inline in 3 to 5 bullets covering findings, implications, surprises, and risks. Proceed to Stage 4 only after auto-research is complete (or if none was needed).
+**Auto-research.** If the chosen approach flagged research areas, delegate that research automatically; no extra gate, since the user approved knowing it was flagged. When it builds on research whose complete results you already received, pass those research agent IDs in `context_from` instead of restating their findings in Context; Context still carries the new questions and the paths, constraints, and decisions the round needs. Write the findings to `research_approach.md` (or append them to an existing research artifact) and link that artifact's actual path in Markdown. As in Stage 2, always summarize findings inline in 3 to 5 bullets covering findings, implications, surprises, and risks. Proceed to Stage 4 only after auto-research is complete (or if none was needed).
 
 ### Stage 4 — Overview
 
