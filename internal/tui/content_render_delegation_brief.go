@@ -34,6 +34,13 @@ func (b *contentBuffer) renderDelegationBriefBody(dd *delegationDisplayState, wi
 		rows = append(rows, objLines...)
 	}
 
+	// Context From
+	if len(dd.briefContextFrom) > 0 {
+		rows = append(rows, h2.Render("Context From"))
+		fromLines := b.wrapStyledDelegationLines(strings.Join(dd.briefContextFrom, ", "), width, b.styles.FgMute.Italic(true))
+		rows = append(rows, fromLines...)
+	}
+
 	// Context
 	if dd.briefContext != "" {
 		rows = append(rows, h2.Render("Context"))

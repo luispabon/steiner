@@ -574,6 +574,81 @@ func TestRenderDelegationBriefBodyIncludesAllFields(t *testing.T) {
 	}
 }
 
+func TestRenderDelegationBriefBodyContextFromBetweenObjectiveAndContext(t *testing.T) {
+	t.Parallel()
+	buffer := newTestBuffer(t)
+	dd := &delegationDisplayState{
+		briefObjective:   "implement feature",
+		briefContextFrom: []string{"child-1", "child-2"},
+		briefContext:     "background info",
+	}
+
+	lines := buffer.renderDelegationBriefBody(dd, 80)
+	labels := make(map[string]int, len(lines))
+	for i, line := range lines {
+		labels[strings.TrimSpace(stripANSI(line))] = i
+	}
+
+	objective, okObj := labels["Objective"]
+	contextFrom, okFrom := labels["Context From"]
+	context, okCtx := labels["Context"]
+	if !okObj || !okFrom || !okCtx {
+		t.Fatalf("brief body labels = %v, want Objective, Context From, and Context", labels)
+	}
+	if !(objective < contextFrom && contextFrom < context) {
+		t.Fatalf("label order = objective %d, context from %d, context %d; want Objective before Context From before Context", objective, contextFrom, context)
+	}
+}
+
+func TestRenderDelegationBriefBodyContextFromJoinsIDs(t *testing.T) {
+	t.Parallel()
+	buffer := newTestBuffer(t)
+	dd := &delegationDisplayState{
+		briefObjective:   "implement feature",
+		briefContextFrom: []string{"child-1", "child-2"},
+	}
+
+	plain := stripANSI(strings.Join(buffer.renderDelegationBriefBody(dd, 80), "\n"))
+	if !strings.Contains(plain, "child-1, child-2") {
+		t.Fatalf("brief body = %q, want ids joined by comma-space", plain)
+	}
+}
+
+func TestRenderDelegationBriefBodyOmitsEmptyContextFrom(t *testing.T) {
+	t.Parallel()
+	buffer := newTestBuffer(t)
+	dd := &delegationDisplayState{briefObjective: "task"}
+
+	plain := stripANSI(strings.Join(buffer.renderDelegationBriefBody(dd, 80), "\n"))
+	if strings.Contains(plain, "Context From") {
+		t.Fatalf("brief body = %q, want no Context From section", plain)
+	}
+}
+
+func TestCollapsedDelegationPreviewIgnoresContextFrom(t *testing.T) {
+	t.Parallel()
+	buffer := newTestBuffer(t)
+	dd := &delegationDisplayState{
+		agentID:          "child-1",
+		agentType:        "explore",
+		status:           "active",
+		promptText:       "do the thing",
+		promptCollapsed:  true,
+		briefObjective:   "do the thing",
+		briefContextFrom: []string{"child-1", "child-2"},
+	}
+
+	var previews []string
+	for _, row := range buffer.delegationRows(dd, 80) {
+		if row.kind == delegationRowPromptBody {
+			previews = append(previews, strings.TrimSpace(stripANSI(row.text)))
+		}
+	}
+	if len(previews) != 1 || previews[0] != "do the thing" {
+		t.Fatalf("collapsed prompt preview = %v, want [\"do the thing\"]", previews)
+	}
+}
+
 func TestRenderDelegationBriefBodyOmitsEmptyFields(t *testing.T) {
 	t.Parallel()
 	buffer := newTestBuffer(t)

@@ -302,6 +302,7 @@ type delegationDisplayState struct {
 	briefConstraints      []string
 	briefSuccessCriteria  []string
 	briefChecks           []string
+	briefContextFrom      []string
 }
 
 type imagesAttachedRowData struct {
