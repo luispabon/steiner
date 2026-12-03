@@ -375,7 +375,7 @@ func newSpecializedHandler(agentType AgentType, deps SpecializedToolDeps) func(c
 
 		// Validate context_from before any feasibility check or dispatch, so a
 		// rejected reference never creates a worktree or starts a child.
-		inherited, err := prepareInheritedContext(ctx, deps.SubAgentHandlerDeps, inheritedParams{
+		inherited, contextFrom, err := prepareInheritedContext(ctx, deps.SubAgentHandlerDeps, inheritedParams{
 			toolName: SubAgentToolName,
 			batchID:  spec.BatchID,
 			input:    input,
@@ -385,7 +385,7 @@ func newSpecializedHandler(agentType AgentType, deps SpecializedToolDeps) func(c
 			return nil, err
 		}
 		spec.InheritedContext = inherited
-		spec.RunContextFrom = runContextFromIDs(SubAgentToolName, input)
+		spec.RunContextFrom = contextFrom
 
 		advisorAvailable := slices.Contains(allowedTools, advisor.ToolName) && deps.AdvisorForChild != nil
 		lspAvailable := deps.LSPEnabled && slices.Contains(allowedTools, "lsp_definitions")

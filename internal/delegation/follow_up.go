@@ -107,7 +107,7 @@ func runFollowUp(ctx context.Context, input map[string]any, deps SubAgentHandler
 			agentID, deps.SubAgentCfg.MaxFollowUps))
 	}
 	freshLimits := DefaultLimits(deps.SubAgentCfg)
-	inherited, err := prepareInheritedContext(ctx, deps, inheritedParams{
+	inherited, contextFrom, err := prepareInheritedContext(ctx, deps, inheritedParams{
 		toolName: FollowUpToolName,
 		selfID:   agentID,
 		batchID:  agent.ToolBatchIDFrom(ctx),
@@ -136,7 +136,7 @@ func runFollowUp(ctx context.Context, input map[string]any, deps SubAgentHandler
 	// The run history records what started this run: the follow-up message
 	// verbatim and the results it inherited.
 	spec.RunMessage = message
-	spec.RunContextFrom = runContextFromIDs(FollowUpToolName, input)
+	spec.RunContextFrom = contextFrom
 	advisorAvailable := childHasAdvisorTool(session.Request)
 	spec.AdvisorBudget = effectiveAdvisorBudget(advisorAvailable, deps.AdvisorSubAgentBudget)
 

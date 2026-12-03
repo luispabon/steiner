@@ -40,10 +40,12 @@ type inheritedParams struct {
 }
 
 // prepareInheritedContext parses and validates the context_from parameter and
-// returns the inherited results section for the receiver's message. An absent,
-// null or empty parameter returns "". Every invalid reference fails the whole
-// call with one model-guidance error listing each failure in listed order and
-// the newest eligible IDs; nothing may be dispatched after an error. A record
+// returns the inherited results section for the receiver's message together
+// with the parsed IDs, so callers never reparse the input. An absent or null
+// parameter returns "" and nil IDs; an empty array returns "" and a non-nil
+// empty slice, mirroring parseContextFrom. Every invalid reference fails the
+// whole call with one model-guidance error listing each failure in listed order
+// and the newest eligible IDs; nothing may be dispatched after an error. A record
 // is referenceable when it holds a delivered complete response with output,
 // even if its latest run ended failed, partial, cancelled, lost or discarded;
 // a pending latest run, a same-batch run, and a record without any complete
@@ -51,13 +53,13 @@ type inheritedParams struct {
 // inheritedContextWindowPercent of the receiver's context window (integer
 // division, so rounded down), with no truncation: exceeding the cap is a hard
 // error.
-func prepareInheritedContext(ctx context.Context, deps SubAgentHandlerDeps, p inheritedParams) (string, error) {
+func prepareInheritedContext(ctx context.Context, deps SubAgentHandlerDeps, p inheritedParams) (string, []string, error) {
 	ids, err := parseContextFrom(p.toolName, p.input)
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
 	if len(ids) == 0 {
-		return "", nil
+		return "", ids, nil
 	}
 
 	var ok []agent.SubAgentOutput
@@ -69,9 +71,13 @@ func prepareInheritedContext(ctx context.Context, deps SubAgentHandlerDeps, p in
 		ok, failures, eligible = deps.Supervisor.resolveOutputs(deps.GroupScope, p.batchID, p.selfID, ids)
 	}
 	if len(failures) > 0 {
-		return "", contextFromRejection(p.toolName, failures, eligible)
+		return "", nil, contextFromRejection(p.toolName, failures, eligible)
 	}
-	return inheritedContextSection(ctx, p, ok)
+	section, err := inheritedContextSection(ctx, p, ok)
+	if err != nil {
+		return "", nil, err
+	}
+	return section, ids, nil
 }
 
 // parseContextFrom decodes the optional context_from parameter. A non-array
