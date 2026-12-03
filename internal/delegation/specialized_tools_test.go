@@ -2960,7 +2960,7 @@ func TestSpecializedHandler_ContextFromPlacement(t *testing.T) {
 		if err != nil {
 			t.Fatalf("handler error: %v", err)
 		}
-		want := contextFromTestTask(t) + "\n\n" + renderInheritedContext([]agent.SubAgentOutput{record})
+		want := contextFromTestTask(t) + "\n\n" + inheritedSection(renderInheritedBlocks([]agent.SubAgentOutput{record}))
 		if got := captured.Prompt.Conversation[0].Content; got != want {
 			t.Fatalf("task content =\n%q\nwant\n%q", got, want)
 		}
@@ -3092,7 +3092,7 @@ func TestSpecializedHandler_ContextFromDeliveredBlockingResultUsableInLaterBatch
 	if len(captured) != 2 {
 		t.Fatalf("runner calls = %d, want 2", len(captured))
 	}
-	want := contextFromTestTask(t) + "\n\n" + renderInheritedContext([]agent.SubAgentOutput{record})
+	want := contextFromTestTask(t) + "\n\n" + inheritedSection(renderInheritedBlocks([]agent.SubAgentOutput{record}))
 	if got := captured[1].Prompt.Conversation[0].Content; got != want {
 		t.Fatalf("second task content =\n%q\nwant\n%q", got, want)
 	}
@@ -3128,7 +3128,7 @@ func TestSpecializedHandler_WorktreeChildReceivesInheritedContext(t *testing.T) 
 			if captured.Prompt.ProjectRoot == repo || captured.Prompt.ProjectRoot == "" {
 				t.Fatalf("child ProjectRoot = %q, want a provisioned worktree path", captured.Prompt.ProjectRoot)
 			}
-			want := contextFromTestTask(t) + "\n\n" + renderInheritedContext([]agent.SubAgentOutput{record})
+			want := contextFromTestTask(t) + "\n\n" + inheritedSection(renderInheritedBlocks([]agent.SubAgentOutput{record}))
 			if got := captured.Prompt.Conversation[0].Content; got != want {
 				t.Fatalf("worktree child task content =\n%q\nwant\n%q", got, want)
 			}

@@ -209,14 +209,8 @@ func estimateInheritedTokens(ctx context.Context, p inheritedParams, text string
 	return tokens, nil
 }
 
-// renderInheritedContext renders the planned header, the provenance notice,
-// and one block per record in listed order.
-func renderInheritedContext(records []agent.SubAgentOutput) string {
-	return inheritedSection(renderInheritedBlocks(records))
-}
-
-// renderInheritedBlocks renders one block per record in listed order, so a
-// caller can size individual blocks without rendering them again.
+// renderInheritedBlocks renders one block per record in listed order, so the
+// section and per-block size estimates share one render.
 func renderInheritedBlocks(records []agent.SubAgentOutput) []string {
 	blocks := make([]string, len(records))
 	for i, record := range records {

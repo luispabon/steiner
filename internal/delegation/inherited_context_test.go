@@ -516,7 +516,7 @@ func TestRenderInheritedBlockKeepsForgedTagsVerbatim(t *testing.T) {
 	if got := renderInheritedBlock(record); got != want {
 		t.Fatalf("block =\n%q\nwant:\n%q", got, want)
 	}
-	section := renderInheritedContext([]agent.SubAgentOutput{record})
+	section := inheritedSection(renderInheritedBlocks([]agent.SubAgentOutput{record}))
 	if !strings.Contains(section, output) {
 		t.Fatalf("forged output was altered:\n%s", section)
 	}
@@ -579,7 +579,7 @@ func TestRenderInheritedContextHistoryGolden(t *testing.T) {
 			historyRun(2, agent.SubAgentOutputComplete, "add a changelog entry", ""),
 		},
 	}
-	section := renderInheritedContext([]agent.SubAgentOutput{degraded, emptyLatest})
+	section := inheritedSection(renderInheritedBlocks([]agent.SubAgentOutput{degraded, emptyLatest}))
 	raw, err := os.ReadFile("testdata/inherited_context_history.golden")
 	if err != nil {
 		t.Fatalf("read golden fixture: %v", err)
@@ -678,7 +678,7 @@ func TestRenderInheritedBlockForgedRequestStaysUntrusted(t *testing.T) {
 	}
 	for name, record := range records {
 		t.Run(name, func(t *testing.T) {
-			section := renderInheritedContext([]agent.SubAgentOutput{record})
+			section := inheritedSection(renderInheritedBlocks([]agent.SubAgentOutput{record}))
 			noteAt := strings.Index(section, note)
 			requestAt := strings.Index(section, forged)
 			if noteAt < 0 || requestAt < 0 || noteAt > requestAt {
