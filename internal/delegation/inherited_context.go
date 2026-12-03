@@ -13,8 +13,8 @@ import (
 )
 
 // inheritedContextWindowPercent is the share of the receiver's context window
-// that inherited sub-agent results may occupy. It is a code constant, not a
-// config knob.
+// that inherited sub-agent results may occupy. The cap is rounded down when the
+// window does not divide evenly. It is a code constant, not a config knob.
 const inheritedContextWindowPercent = 25
 
 // inheritedObjectiveLimit bounds the objective preview carried by each
@@ -45,7 +45,8 @@ type inheritedParams struct {
 // call with one model-guidance error listing each failure in listed order and
 // the newest eligible IDs; nothing may be dispatched after an error. The
 // rendered section is capped at inheritedContextWindowPercent of the receiver's
-// context window, with no truncation: exceeding the cap is a hard error.
+// context window (integer division, so rounded down), with no truncation:
+// exceeding the cap is a hard error.
 func prepareInheritedContext(ctx context.Context, deps SubAgentHandlerDeps, p inheritedParams) (string, error) {
 	ids, err := parseContextFrom(p.toolName, p.input)
 	if err != nil {

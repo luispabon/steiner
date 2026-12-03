@@ -56,9 +56,24 @@ func specializedDescription(t AgentType) string {
 	}
 }
 
+// contextFromDescription is the context_from schema description shared by the
+// sub_agent and follow_up tools.
+const contextFromDescription = "Optional IDs (child-N) of sub-agents whose complete results you have already received. Their final outputs are included verbatim in the receiver's context; use this instead of restating them. Total size is capped."
+
+// contextFromSchema is the optional context_from property: an array of agent
+// ID strings.
+func contextFromSchema() map[string]any {
+	return map[string]any{
+		"type":        "array",
+		"items":       map[string]any{"type": "string"},
+		"description": contextFromDescription,
+	}
+}
+
 // SubAgentToolDef returns a unified ToolDef for all sub-agent types with a type enum parameter.
 // It accepts structured task fields: type, objective, context, deliverable, constraints,
-// success_criteria, checks, and optionally image_id. Vision requires image_id.
+// success_criteria, and checks, an optional context_from list of earlier sub-agent IDs,
+// and optionally image_id. Vision requires image_id.
 func SubAgentToolDef(deps SpecializedToolDeps, excludeTypes []AgentType) tool.ToolDef {
 	excluded := make(map[AgentType]bool, len(excludeTypes))
 	for _, t := range excludeTypes {
@@ -113,6 +128,7 @@ func SubAgentToolDef(deps SpecializedToolDeps, excludeTypes []AgentType) tool.To
 			"type":        "string",
 			"description": "Required when type is \"vision\". The image ID to examine (e.g. 'img-1'). Shown in the image placeholder in the conversation.",
 		},
+		"context_from": contextFromSchema(),
 	}
 	properties["group"] = map[string]any{
 		"type":        "string",
@@ -356,6 +372,19 @@ func newSpecializedHandler(agentType AgentType, deps SpecializedToolDeps) func(c
 			emitDelegateFailed(deps.Events, spec, agentType, err.Error())
 			return nil, childSetupError(err)
 		}
+
+		// Validate context_from before any feasibility check or dispatch, so a
+		// rejected reference never creates a worktree or starts a child.
+		inherited, err := prepareInheritedContext(ctx, deps.SubAgentHandlerDeps, inheritedParams{
+			toolName: SubAgentToolName,
+			batchID:  spec.BatchID,
+			input:    input,
+			model:    resolvedModel,
+		})
+		if err != nil {
+			return nil, err
+		}
+		spec.InheritedContext = inherited
 
 		advisorAvailable := slices.Contains(allowedTools, advisor.ToolName) && deps.AdvisorForChild != nil
 		lspAvailable := deps.LSPEnabled && slices.Contains(allowedTools, "lsp_definitions")

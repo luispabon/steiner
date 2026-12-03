@@ -802,6 +802,20 @@ func TestSubAgentToolDef_Schema(t *testing.T) {
 		t.Error("schema missing 'image_id'")
 	}
 
+	contextFrom, ok := props["context_from"].(map[string]any)
+	if !ok {
+		t.Fatal("schema missing 'context_from'")
+	}
+	if contextFrom["type"] != "array" {
+		t.Errorf("context_from type = %v, want array", contextFrom["type"])
+	}
+	if items, ok := contextFrom["items"].(map[string]any); !ok || items["type"] != "string" {
+		t.Errorf("context_from items = %v, want string items", contextFrom["items"])
+	}
+	if contextFrom["description"] == "" {
+		t.Error("context_from description is empty")
+	}
+
 	required, ok := def.ParameterSchema["required"].([]any)
 	if !ok {
 		t.Fatal("required missing from schema")
@@ -1631,6 +1645,17 @@ func TestVisionToolDef_Schema(t *testing.T) {
 		t.Error("vision schema missing 'image_id' property")
 	}
 
+	contextFrom, ok := schema["context_from"].(map[string]any)
+	if !ok {
+		t.Fatal("vision schema missing 'context_from' property")
+	}
+	if contextFrom["type"] != "array" {
+		t.Errorf("context_from type = %v, want array", contextFrom["type"])
+	}
+	if items, ok := contextFrom["items"].(map[string]any); !ok || items["type"] != "string" {
+		t.Errorf("context_from items = %v, want string items", contextFrom["items"])
+	}
+
 	required, ok := def.ParameterSchema["required"].([]any)
 	if !ok {
 		t.Fatal("ParameterSchema missing 'required' slice")
@@ -1649,6 +1674,9 @@ func TestVisionToolDef_Schema(t *testing.T) {
 	// image_id is present but not required in schema; handler enforces it for type=vision
 	if requiredSet["image_id"] {
 		t.Error("'image_id' must NOT be in required array (conditionally required by handler)")
+	}
+	if requiredSet["context_from"] {
+		t.Error("'context_from' must NOT be in required array")
 	}
 	// Should have 7 required fields: type + 6 task fields (image_id is not required)
 	if len(requiredSet) != 7 {
@@ -2860,5 +2888,136 @@ func TestSpecializedHandler_FeasibilityFailureIsSynchronous(t *testing.T) {
 				t.Fatalf("events = %d, want the single delegation_failed", got)
 			}
 		})
+	}
+}
+
+// contextFromTestInput returns a valid structured task whose assembled text
+// ends with a Checks section, so placement after the brief is observable.
+func contextFromTestInput() map[string]any {
+	return map[string]any{
+		"objective":        "locate the parser",
+		"context":          "the parser moved",
+		"deliverable":      "paths",
+		"constraints":      []any{"read only"},
+		"success_criteria": []any{"paths found"},
+		"checks":           []any{"go test ./..."},
+	}
+}
+
+// contextFromTestTask is the task text contextFromTestInput renders to.
+func contextFromTestTask(t *testing.T) string {
+	t.Helper()
+	brief, err := parseStructuredBrief("sub_agent", contextFromTestInput())
+	if err != nil {
+		t.Fatalf("parseStructuredBrief: %v", err)
+	}
+	return assembleTaskContent(brief)
+}
+
+func TestSpecializedHandler_ContextFromPlacement(t *testing.T) {
+	t.Run("omitted keeps the task byte-identical", func(t *testing.T) {
+		var captured agent.RunRequest
+		deps := minimalDeps(&mockRunner{runFunc: func(_ context.Context, req agent.RunRequest) (agent.RunState, error) {
+			captured = req
+			return successRunState(), nil
+		}})
+		if _, err := newSpecializedHandler(AgentTypeExplore, deps)(context.Background(), contextFromTestInput()); err != nil {
+			t.Fatalf("handler error: %v", err)
+		}
+		if got := captured.Prompt.Conversation[0].Content; got != contextFromTestTask(t) {
+			t.Fatalf("task content =\n%q\nwant\n%q", got, contextFromTestTask(t))
+		}
+	})
+
+	t.Run("referenced result appended after checks", func(t *testing.T) {
+		s := NewSupervisor(SupervisorOptions{MaxParallel: 1})
+		scope := newOutputScope(s)
+		record := completeRecord("child-1", "explore", "found it")
+		putOutputRecord(t, s, scope, record)
+		var captured agent.RunRequest
+		deps := minimalDeps(&mockRunner{runFunc: func(_ context.Context, req agent.RunRequest) (agent.RunState, error) {
+			captured = req
+			return successRunState(), nil
+		}})
+		deps.Supervisor = s
+		deps.GroupScope = scope
+		input := contextFromTestInput()
+		input["context_from"] = []any{"child-1"}
+		if _, err := newSpecializedHandler(AgentTypeExplore, deps)(batchCtx(testBatchID(9)), input); err != nil {
+			t.Fatalf("handler error: %v", err)
+		}
+		want := contextFromTestTask(t) + "\n\n" + renderInheritedContext([]agent.SubAgentOutput{record})
+		if got := captured.Prompt.Conversation[0].Content; got != want {
+			t.Fatalf("task content =\n%q\nwant\n%q", got, want)
+		}
+	})
+}
+
+func TestSpecializedHandler_ContextFromFailureSkipsDispatch(t *testing.T) {
+	deps := minimalDeps(&mockRunner{runFunc: func(_ context.Context, _ agent.RunRequest) (agent.RunState, error) {
+		t.Fatal("runner called after a context_from rejection")
+		return agent.RunState{}, nil
+	}})
+	deps.WorkDir = t.TempDir()
+	s := NewSupervisor(SupervisorOptions{MaxParallel: 1})
+	deps.Supervisor = s
+	deps.GroupScope = newOutputScope(s)
+	input := contextFromTestInput()
+	input["context_from"] = []any{"child-9"}
+
+	_, err := newSpecializedHandler(AgentTypeCode, deps)(batchCtx(testBatchID(9)), input)
+	if err == nil || !strings.Contains(err.Error(), "sub_agent: context_from rejected, nothing was dispatched:") {
+		t.Fatalf("handler error = %v, want a context_from rejection", err)
+	}
+	if !tool.IsModelGuidance(err) {
+		t.Fatal("context_from rejection is not model guidance")
+	}
+	if _, statErr := os.Stat(filepath.Join(deps.WorkDir, ".steiner", "worktrees")); !os.IsNotExist(statErr) {
+		t.Fatalf("worktree directory status = %v, want it absent", statErr)
+	}
+	if s.HasPending() {
+		t.Fatal("context_from rejection enqueued a child")
+	}
+}
+
+func TestSpecializedHandler_ContextFromRejectsSameBatchBlockingResult(t *testing.T) {
+	s := NewSupervisor(SupervisorOptions{MaxParallel: 1})
+	scope := newOutputScope(s)
+	runs := 0
+	deps := minimalDeps(&mockRunner{runFunc: func(_ context.Context, _ agent.RunRequest) (agent.RunState, error) {
+		runs++
+		return successRunState(), nil
+	}})
+	deps.Supervisor = s
+	deps.GroupScope = scope
+	originalIDGen := idGen
+	idGen = func() string { return "child-1" }
+	defer func() { idGen = originalIDGen }()
+	handler := newSpecializedHandler(AgentTypeExplore, deps)
+	ctx := batchCtx(testBatchID(9))
+
+	first, err := handler(ctx, contextFromTestInput())
+	if err != nil {
+		t.Fatalf("first handler error: %v", err)
+	}
+	result, ok := first.(tool.ExecutionResult)
+	if !ok {
+		t.Fatalf("first result type = %T, want tool.ExecutionResult", first)
+	}
+	if dr, ok := result.Value.(Result); !ok || dr.AgentID != "child-1" {
+		t.Fatalf("first result value = %#v, want agent child-1", result.Value)
+	}
+
+	input := contextFromTestInput()
+	input["context_from"] = []any{"child-1"}
+	_, err = handler(ctx, input)
+	want := "sub_agent: context_from rejected, nothing was dispatched:\n" +
+		"child-1 finished in this same response; reference it in a later one\n" +
+		"no eligible results"
+	if err == nil || err.Error() != want {
+		t.Fatalf("second handler error = %v, want %q", err, want)
+	}
+	if runs != 1 {
+		t.Fatalf("runner calls = %d, want 1", runs)
 	}
 }

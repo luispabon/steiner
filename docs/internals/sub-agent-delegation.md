@@ -19,7 +19,7 @@ User guide: [Sub-agent delegation](../user/sub-agent-delegation.md).
 
 ## Tool registration
 
-- The `sub_agent` schema in `specialized_tools.go` requires `type` and six brief fields: `objective`, `context`, `deliverable`, `constraints`, `success_criteria`, and `checks`.
+- The `sub_agent` schema in `specialized_tools.go` requires `type` and six brief fields: `objective`, `context`, `deliverable`, `constraints`, `success_criteria`, and `checks`. `follow_up` requires `agent_id` and `message`. Both tools take an optional `context_from` array of agent ID strings; `contextFromSchema` builds that one property for both schemas.
 - `research` is omitted when `deps.Searcher` is nil (`registry.go`). `vision` is omitted when `Models.Effective.SubAgents["vision"]` is empty or `ImageStore` is nil, and it requires `image_id`.
 - Per-type allowlists are in `agent_type.go` (`agentAllowlists`). `documentor` clones `codeAgentAllowlist`, so its narrower write surface is enforced by `documentorWriteScope`, not by a shorter tool list. `mergedAllowedTools` (`specialized_tools.go`) sorts and dedupes the allowed tool names.
 
@@ -75,6 +75,19 @@ On success it acknowledges and prunes each job, removes it from its `jobGroup` (
 - **Host persistence.** `internal/interactive` mirrors the ledger in `Session.subAgentOutputs`: a new driver seeds its scope through `Dependencies.SeedSubAgentOutputs` before any job is accepted and reads the live scope back through `Dependencies.SnapshotSubAgentOutputs` on each save, so a resumed or rotated session keeps recording. The snapshot callback only touches the supervisor, never the driver or the session lock. A driver swap snapshots the old scope before its successor opens, and a save after that scope is released falls back to the driver's last successful snapshot. Records persist as `session.Session.SubAgentOutputs`, with the key absent when there are none. `/fork` copies them through `session.Fork`, `/clear` drops them, `SeedSubAgentOutputs` normalizes a seeded pending record to the lost completion status with no output (the supervising process is gone), and `resolveSubAgentOutputs` drops the records of an unknown ledger version with a session-health warning while rebuilding the agent ID floor from structured fields.
 
 Completions still reach the sink through `postList.deliver()` after the supervisor unlock, so supervisor code never calls the conversation driver while holding `Supervisor.mu`.
+
+## Inherited results (`context_from`)
+
+`context_from` lets the orchestrator pass earlier sub-agent results to a child without restating them. Everything below is in `internal/delegation/inherited_context.go` unless named otherwise.
+
+- **Parsing.** `parseContextFrom` treats an absent, null, or empty array as no references. A non-array value, a non-string element, or a blank ID is a model-guidance shape error. IDs are trimmed.
+- **Classification.** `Supervisor.resolveOutputs` (`supervisor_outputs.go`) reads one conversation scope under `s.mu` and applies the first matching check to each ID in listed order: duplicate, self, unacked (a job in this scope whose completion the parent has not received), unknown, pending, not complete, same batch, empty output. `eligibleOutputs` returns the newest complete, non-empty results of the scope, excluding the caller's own record and a result the current batch produced when both batch IDs are non-empty and equal.
+- **All-or-nothing.** `prepareInheritedContext` rejects the whole call when any reference fails, with one model-guidance error listing each failure in listed order and the eligible IDs. Without a supervisor or with an empty group scope, every ID resolves as unknown.
+- **Rendering.** `renderInheritedContext` writes the header and provenance notice, then one `<steiner-inherited-result agent_id type bytes>` block per result in listed order. Each block carries the whitespace-collapsed, 200-character objective preview and the final output verbatim; `bytes` counts the inner text only, matching `RenderSubAgentResultEnvelope`.
+- **Cap.** `inheritedContextSection` estimates the section as one user message with `provider.EstimateMessageTokens`. The cap is the receiver's context window divided by four (25 percent, rounded down); a nonpositive window means no cap. Exceeding the cap is a hard error naming every reference's estimate. The section is never truncated and no model call is made.
+- **Call sites.** `newSpecializedHandler` (`specialized_tools.go`) and `newVisionHandler` (`vision_tool.go`) run it after model resolution and before the worktree feasibility check, with an empty self ID and the current call's batch. `runFollowUp` (`follow_up.go`) runs it after the `MaxFollowUps` check with the resumed agent as self, the receiver's model from `session.Request.ResolvedModel`, and the current batch. A rejection returns before any plan, child, event, or worktree is created.
+- **Placement.** The specialized and vision handlers set `Spec.InheritedContext` (internal, `json:"-"`), which `buildChildPrompt` (`bootstrap.go`) appends after the assembled brief. `Spec.Task` and its previews stay unchanged. `runFollowUp` uses `buildContinuationRequestWithInherited`, which appends the section to the final user message and sets `Message.RequestText` to the message alone, so child compaction's latest-request block selects only the instruction. An empty inherited string produces exactly `buildContinuationRequest`'s request.
+- **Scope lifetime.** Records live on the conversation scope. `/clear` drops the scope, a fork seeds a copied ledger, and a resumed session seeds its saved ledger, so complete delivered results stay referenceable. Oneshot phases open separate scopes and do not read another phase's records.
 
 ## Worktree provisioning
 

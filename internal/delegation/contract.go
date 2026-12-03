@@ -38,6 +38,12 @@ type Spec struct {
 	// Context is optional additional context for the child.
 	Context string `json:"context,omitempty"`
 
+	// InheritedContext is the rendered context_from section that
+	// buildChildPrompt appends after the child's task message. Internal
+	// bookkeeping only: the host keeps Task as the child's task and the section
+	// reaches the model only inside the child's first message.
+	InheritedContext string `json:"-"`
+
 	// SystemPrompt is an optional override of the system prompt.
 	SystemPrompt string `json:"system_prompt,omitempty"`
 

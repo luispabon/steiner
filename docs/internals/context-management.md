@@ -265,6 +265,8 @@ Fork rewriting parses user-message result envelopes by shape, so user text that 
 
 - `appendPendingSubAgentsLine` (`internal/agent/compaction.go`) appends one `sub_agent_result` user message listing pending sub-agents at the tail.
 - Compaction strips skill envelopes from retained messages (`stripRetainedSkillBlocks`), then re-injects the active envelopes as one user message ahead of the retained turns (`replayedSkillMessage`, `internal/agent/compaction_skills.go`). `activeSkillBlocks` scans the whole generation, so an activation in the summarized part still counts. A disabled skill drops out at the next compaction.
+- `buildChildPrompt` (`internal/delegation/bootstrap.go`) appends `Spec.InheritedContext` after the assembled brief, so a child's inherited sub-agent results are part of its first user message and never part of `Spec.Task` or its previews.
+- `buildContinuationRequestWithInherited` (`internal/delegation/follow_up.go`) appends the inherited section to the final follow-up message and sets `Message.RequestText` to the message alone, so `latestRequestBlock` never selects inherited output. A follow-up without inherited content leaves the message byte-identical to `buildContinuationRequest`.
 
 ### Stateful transcript providers
 

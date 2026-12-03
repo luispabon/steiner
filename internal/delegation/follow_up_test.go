@@ -39,10 +39,20 @@ func TestFollowUpToolDef(t *testing.T) {
 	if !ok {
 		t.Fatal("properties missing from schema")
 	}
-	for _, key := range []string{"agent_id", "message", "group"} {
+	for _, key := range []string{"agent_id", "message", "group", "context_from"} {
 		if _, ok := props[key]; !ok {
 			t.Fatalf("property %q missing from schema", key)
 		}
+	}
+	contextFrom, ok := props["context_from"].(map[string]any)
+	if !ok {
+		t.Fatal("context_from is not a schema object")
+	}
+	if contextFrom["type"] != "array" {
+		t.Errorf("context_from type = %v, want array", contextFrom["type"])
+	}
+	if items, ok := contextFrom["items"].(map[string]any); !ok || items["type"] != "string" {
+		t.Errorf("context_from items = %v, want string items", contextFrom["items"])
 	}
 	required, ok := def.ParameterSchema["required"].([]any)
 	if !ok || !reflect.DeepEqual(required, []any{"agent_id", "message"}) {
@@ -1926,6 +1936,146 @@ func TestFollowUpHandler_ReattachesVisionImagesOnly(t *testing.T) {
 			}
 			if gotData != tt.wantData {
 				t.Fatalf("follow-up image data = %q, want %q", gotData, tt.wantData)
+			}
+		})
+	}
+}
+
+// newFollowUpContextFromFixture builds a saved child session, a supervisor
+// scope that owns it, and a complete result for child-2 when extraResult is
+// set. The caller's context_from references are classified against that scope.
+func newFollowUpContextFromFixture(t *testing.T, extraResult bool, runner AgentRunner) (SubAgentHandlerDeps, *Supervisor, string, *SessionStore) {
+	t.Helper()
+	store := NewSessionStore()
+	store.Save(&ChildSession{
+		Spec: Spec{AgentID: "child-1", AgentType: AgentTypeReview, Task: "inspect code"},
+		Request: agent.RunRequest{
+			Prompt: promptWithConversation("initial task"),
+			Limits: agent.Limits{MaxTurns: 2, MaxTokens: 9},
+		},
+		Conversation: []agent.Message{
+			{Role: agent.MessageRoleUser, Content: "initial task"},
+			{Role: agent.MessageRoleAssistant, Content: "first answer"},
+		},
+		TurnCount:  1,
+		TokenCount: 10,
+	})
+	s := NewSupervisor(SupervisorOptions{MaxParallel: 1})
+	scope := newOutputScope(s)
+	putOutputRecord(t, s, scope, agent.SubAgentOutput{
+		AgentID: "child-1", AgentType: string(AgentTypeReview), Status: string(StatusComplete), BatchID: testBatchID(1), Output: "first answer", Origin: s.origin,
+	})
+	if extraResult {
+		putOutputRecord(t, s, scope, agent.SubAgentOutput{
+			AgentID: "child-2", AgentType: string(AgentTypeExplore), Status: string(StatusComplete), BatchID: testBatchID(1), Output: "found the parser", Origin: s.origin,
+		})
+	}
+	deps := SubAgentHandlerDeps{
+		SubAgentCfg:  config.SubAgentConfig{MaxTurns: 5, MaxTokens: 100, MaxFollowUps: 10},
+		Events:       noopEventSink{},
+		SessionStore: store,
+		Supervisor:   s,
+		GroupScope:   scope,
+		Runner:       runner,
+	}
+	return deps, s, scope, store
+}
+
+func TestBuildContinuationRequestInheritedSection(t *testing.T) {
+	base := agent.RunRequest{}
+	conversation := []agent.Message{{Role: agent.MessageRoleUser, Content: "initial task"}}
+	limits := Limits{MaxTurns: 3}
+	plain := buildContinuationRequest(base, conversation, agent.LastMainRequest{}, "continue", nil, 2, limits)
+	empty := buildContinuationRequestWithInherited(base, conversation, agent.LastMainRequest{}, "continue", "", nil, 2, limits)
+	if !reflect.DeepEqual(plain, empty) {
+		t.Fatal("an empty inherited section changed the continuation request")
+	}
+	plainLast := plain.SourceConversation[len(plain.SourceConversation)-1]
+	if plainLast.Content != "continue" || plainLast.RequestText != "" {
+		t.Fatalf("plain last message = %#v, want message content only", plainLast)
+	}
+
+	inherited := buildContinuationRequestWithInherited(base, conversation, agent.LastMainRequest{}, "continue", "SECTION", nil, 2, limits)
+	if len(inherited.SourceConversation) != len(plain.SourceConversation) {
+		t.Fatalf("source conversation length = %d, want %d", len(inherited.SourceConversation), len(plain.SourceConversation))
+	}
+	inheritedLast := inherited.SourceConversation[len(inherited.SourceConversation)-1]
+	if inheritedLast.Content != "continue\n\nSECTION" {
+		t.Fatalf("inherited last content = %q, want the section after the message", inheritedLast.Content)
+	}
+	if inheritedLast.RequestText != "continue" {
+		t.Fatalf("inherited last RequestText = %q, want only the message", inheritedLast.RequestText)
+	}
+}
+
+func TestFollowUpHandler_ContextFromAppendsInheritedSection(t *testing.T) {
+	var captured agent.RunRequest
+	deps, s, scope, _ := newFollowUpContextFromFixture(t, true, &mockRunner{runFunc: func(_ context.Context, req agent.RunRequest) (agent.RunState, error) {
+		captured = req
+		return successRunState(), nil
+	}})
+	record, ok := recordFor(t, s, scope, "child-2")
+	if !ok {
+		t.Fatal("child-2 record missing from the fixture")
+	}
+	_, err := NewFollowUpHandler(deps)(batchCtx(testBatchID(9)), map[string]any{
+		"agent_id":     "child-1",
+		"message":      "continue",
+		"context_from": []any{"child-2"},
+	})
+	if err != nil {
+		t.Fatalf("handler error: %v", err)
+	}
+	last := captured.SourceConversation[len(captured.SourceConversation)-1]
+	want := "continue\n\n" + renderInheritedContext([]agent.SubAgentOutput{record})
+	if last.Content != want {
+		t.Fatalf("last message content =\n%q\nwant\n%q", last.Content, want)
+	}
+	if last.RequestText != "continue" {
+		t.Fatalf("last RequestText = %q, want only the message", last.RequestText)
+	}
+}
+
+func TestFollowUpHandler_ContextFromRejectsBeforeDispatch(t *testing.T) {
+	tests := []struct {
+		name     string
+		ids      []any
+		wantLine string
+	}{
+		{
+			name:     "unknown",
+			ids:      []any{"child-9"},
+			wantLine: "child-9 is not a known sub-agent result in this conversation",
+		},
+		{
+			name:     "self",
+			ids:      []any{"child-1"},
+			wantLine: "child-1 is the agent being resumed and already holds its own output; remove it",
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			runs := 0
+			deps, _, _, _ := newFollowUpContextFromFixture(t, false, &mockRunner{runFunc: func(_ context.Context, _ agent.RunRequest) (agent.RunState, error) {
+				runs++
+				return successRunState(), nil
+			}})
+			_, err := NewFollowUpHandler(deps)(batchCtx(testBatchID(9)), map[string]any{
+				"agent_id":     "child-1",
+				"message":      "continue",
+				"context_from": tc.ids,
+			})
+			if err == nil || !strings.Contains(err.Error(), "follow_up: context_from rejected, nothing was dispatched:") {
+				t.Fatalf("handler error = %v, want a context_from rejection", err)
+			}
+			if !strings.Contains(err.Error(), tc.wantLine) {
+				t.Fatalf("handler error = %v, want line %q", err, tc.wantLine)
+			}
+			if !tool.IsModelGuidance(err) {
+				t.Fatal("context_from rejection is not model guidance")
+			}
+			if runs != 0 {
+				t.Fatalf("runner calls = %d, want 0", runs)
 			}
 		})
 	}
