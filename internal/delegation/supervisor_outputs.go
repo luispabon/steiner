@@ -1,6 +1,7 @@
 package delegation
 
 import (
+	"slices"
 	"sort"
 
 	"github.com/luispabon/steiner/internal/agent"
@@ -66,6 +67,126 @@ func (s *Supervisor) publishDeliveredLocked(state *jobState) {
 		record.Output = state.finalOutput
 	}
 	scope.outputs[state.job.AgentID] = record
+}
+
+// maxEligibleResults caps the eligible result list reported to the model.
+const maxEligibleResults = 20
+
+// refFailureKind classifies a rejected context_from reference. The constant
+// order is the order resolveOutputs applies the checks.
+type refFailureKind int
+
+const (
+	// refFailureDuplicate marks an ID listed more than once.
+	refFailureDuplicate refFailureKind = iota
+	// refFailureSelf marks a follow_up naming its own agent ID.
+	refFailureSelf
+	// refFailureUnacked marks an ID whose job in this scope has not been
+	// acknowledged by the parent, so the parent cannot hold its result yet.
+	refFailureUnacked
+	// refFailureUnknown marks an ID with no record in the conversation scope.
+	refFailureUnknown
+	// refFailurePending marks a record whose latest run has not delivered.
+	refFailurePending
+	// refFailureNotComplete marks a record that ended in another status.
+	refFailureNotComplete
+	// refFailureSameBatch marks a result produced by the current tool batch.
+	refFailureSameBatch
+	// refFailureEmptyOutput marks a complete record with no output text.
+	refFailureEmptyOutput
+)
+
+// refFailure is one rejected context_from reference, in listed order.
+type refFailure struct {
+	ID     string
+	Kind   refFailureKind
+	Status string
+}
+
+// resolveOutputs resolves context_from references in listed order against one
+// conversation scope. It classifies each ID with the first matching check
+// (duplicate, self, unacked, unknown, pending, notComplete, sameBatch,
+// emptyOutput) and returns the eligible records in listed order, every
+// failure, and the newest eligible results in scope for error guidance. The
+// returned records are copies; callers cannot reach the store through them.
+func (s *Supervisor) resolveOutputs(scope, batchID, selfID string, ids []string) (ok []agent.SubAgentOutput, failures []refFailure, eligible []agent.SubAgentOutput) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var records map[string]agent.SubAgentOutput
+	if state := s.scopes[scope]; state != nil {
+		records = state.outputs
+	}
+	return resolveOutputsLocked(scope, batchID, selfID, ids, s.jobs, records)
+}
+
+// resolveOutputsLocked is the lock-free core of resolveOutputs. A nil jobs or
+// records map resolves every ID as unknown, which is how a handler without a
+// supervisor or conversation scope reports references.
+func resolveOutputsLocked(scope, batchID, selfID string, ids []string, jobs map[string]*jobState, records map[string]agent.SubAgentOutput) (ok []agent.SubAgentOutput, failures []refFailure, eligible []agent.SubAgentOutput) {
+	seen := make(map[string]struct{}, len(ids))
+	for _, id := range ids {
+		if _, duplicate := seen[id]; duplicate {
+			failures = append(failures, refFailure{ID: id, Kind: refFailureDuplicate})
+			continue
+		}
+		seen[id] = struct{}{}
+		if id == selfID {
+			failures = append(failures, refFailure{ID: id, Kind: refFailureSelf})
+			continue
+		}
+		if state := jobs[id]; state != nil && !state.acked && state.job.GroupScope == scope {
+			failures = append(failures, refFailure{ID: id, Kind: refFailureUnacked})
+			continue
+		}
+		record, exists := records[id]
+		if !exists {
+			failures = append(failures, refFailure{ID: id, Kind: refFailureUnknown})
+			continue
+		}
+		switch {
+		case record.Status == agent.SubAgentOutputPending:
+			failures = append(failures, refFailure{ID: id, Kind: refFailurePending})
+		case record.Status != string(StatusComplete):
+			failures = append(failures, refFailure{ID: id, Kind: refFailureNotComplete, Status: record.Status})
+		case record.BatchID != "" && record.BatchID == batchID:
+			failures = append(failures, refFailure{ID: id, Kind: refFailureSameBatch})
+		case record.Output == "":
+			failures = append(failures, refFailure{ID: id, Kind: refFailureEmptyOutput})
+		default:
+			ok = append(ok, record)
+		}
+	}
+	return ok, failures, eligibleOutputs(records, batchID)
+}
+
+// eligibleOutputs returns the newest complete, non-empty results of the scope
+// that the current batch did not produce, newest first, capped at
+// maxEligibleResults. Records without a parsed sequence count as oldest, so
+// the cap drops them before any parsed result.
+func eligibleOutputs(records map[string]agent.SubAgentOutput, batchID string) []agent.SubAgentOutput {
+	eligible := make([]agent.SubAgentOutput, 0, len(records))
+	for _, record := range records {
+		if record.Status == string(StatusComplete) && record.Output != "" && record.BatchID != batchID {
+			eligible = append(eligible, record)
+		}
+	}
+	sort.Slice(eligible, func(i, j int) bool {
+		iSeq, iOK := ParseAgentSeq(eligible[i].AgentID)
+		jSeq, jOK := ParseAgentSeq(eligible[j].AgentID)
+		switch {
+		case iOK && jOK:
+			return iSeq < jSeq
+		case iOK != jOK:
+			return !iOK
+		default:
+			return eligible[i].AgentID < eligible[j].AgentID
+		}
+	})
+	if len(eligible) > maxEligibleResults {
+		eligible = eligible[len(eligible)-maxEligibleResults:]
+	}
+	slices.Reverse(eligible)
+	return eligible
 }
 
 // ownsAgent reports whether the conversation scope holds an output record for

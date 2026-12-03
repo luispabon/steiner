@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"reflect"
 	"sync"
 	"testing"
 
@@ -795,6 +796,194 @@ func TestOutputRecordCancelledPublishesStatusWithoutOutput(t *testing.T) {
 		recv(t, sink.ch, "a completion")
 		waitFinished(t, s, "a")
 	})
+}
+
+// putOutputRecord stores one output record directly, bypassing enqueue so
+// resolution tests can build arbitrary record states.
+func putOutputRecord(t *testing.T, s *Supervisor, scope string, record agent.SubAgentOutput) {
+	t.Helper()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	state := s.scopes[scope]
+	if state == nil {
+		t.Fatalf("scope %q is unknown", scope)
+	}
+	state.outputs[record.AgentID] = record
+}
+
+// putJobState registers an unacknowledged or acknowledged job state directly.
+func putJobState(t *testing.T, s *Supervisor, agentID, scope string, acked bool) {
+	t.Helper()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.jobs[agentID] = &jobState{job: ChildJob{AgentID: agentID, GroupScope: scope}, acked: acked}
+}
+
+// resolveIDs collects agent IDs from records for compact assertions.
+func resolveIDs(records []agent.SubAgentOutput) []string {
+	ids := make([]string, len(records))
+	for i, record := range records {
+		ids[i] = record.AgentID
+	}
+	return ids
+}
+
+func TestResolveOutputsClassifiesEachFailureKind(t *testing.T) {
+	s := NewSupervisor(SupervisorOptions{MaxParallel: 1})
+	scope := newOutputScope(s)
+	other := newOutputScope(s)
+	complete := func(id, batch, output string) agent.SubAgentOutput {
+		return agent.SubAgentOutput{AgentID: id, AgentType: string(AgentTypeExplore), Status: string(StatusComplete), BatchID: batch, Output: output}
+	}
+	putOutputRecord(t, s, scope, complete("child-1", testBatchID(1), "one"))
+	putOutputRecord(t, s, scope, agent.SubAgentOutput{AgentID: "child-2", AgentType: "explore", Status: agent.SubAgentOutputPending, BatchID: testBatchID(1)})
+	putOutputRecord(t, s, scope, agent.SubAgentOutput{AgentID: "child-3", AgentType: "explore", Status: string(StatusFailed), BatchID: testBatchID(1)})
+	putOutputRecord(t, s, scope, complete("child-4", testBatchID(9), "four"))
+	putOutputRecord(t, s, scope, complete("child-5", testBatchID(1), ""))
+	putJobState(t, s, "child-6", scope, false)
+	putJobState(t, s, "child-7", other, false)
+
+	ids := []string{"child-1", "child-1", "child-9", "child-6", "child-7", "child-8", "child-2", "child-3", "child-4", "child-5"}
+	ok, failures, eligible := s.resolveOutputs(scope, testBatchID(9), "child-9", ids)
+
+	wantFailures := []refFailure{
+		{ID: "child-1", Kind: refFailureDuplicate},
+		{ID: "child-9", Kind: refFailureSelf},
+		{ID: "child-6", Kind: refFailureUnacked},
+		{ID: "child-7", Kind: refFailureUnknown},
+		{ID: "child-8", Kind: refFailureUnknown},
+		{ID: "child-2", Kind: refFailurePending},
+		{ID: "child-3", Kind: refFailureNotComplete, Status: string(StatusFailed)},
+		{ID: "child-4", Kind: refFailureSameBatch},
+		{ID: "child-5", Kind: refFailureEmptyOutput},
+	}
+	if !reflect.DeepEqual(failures, wantFailures) {
+		t.Fatalf("failures = %+v, want %+v", failures, wantFailures)
+	}
+	if got := resolveIDs(ok); len(got) != 1 || got[0] != "child-1" {
+		t.Fatalf("resolved IDs = %v, want [child-1]", got)
+	}
+	if got := resolveIDs(eligible); len(got) != 1 || got[0] != "child-1" {
+		t.Fatalf("eligible IDs = %v, want [child-1]", got)
+	}
+
+	ok[0].Output = "mutated"
+	if record, _ := recordFor(t, s, scope, "child-1"); record.Output != "one" {
+		t.Fatalf("resolved record mutation reached the store: %+v", record)
+	}
+}
+
+func TestResolveOutputsAckedSameScopeJobResolvesRecord(t *testing.T) {
+	s := NewSupervisor(SupervisorOptions{MaxParallel: 1})
+	scope := newOutputScope(s)
+	putOutputRecord(t, s, scope, agent.SubAgentOutput{
+		AgentID: "child-1", AgentType: "explore", Status: string(StatusComplete), BatchID: testBatchID(1), Output: "one",
+	})
+	putJobState(t, s, "child-1", scope, true)
+	ok, failures, _ := s.resolveOutputs(scope, testBatchID(9), "", []string{"child-1"})
+	if len(failures) != 0 || len(ok) != 1 || ok[0].Output != "one" {
+		t.Fatalf("resolved = %+v, failures = %+v; want the complete record", ok, failures)
+	}
+}
+
+func TestResolveOutputsScopeIsolation(t *testing.T) {
+	s := NewSupervisor(SupervisorOptions{MaxParallel: 1})
+	first := newOutputScope(s)
+	second := newOutputScope(s)
+	putOutputRecord(t, s, second, agent.SubAgentOutput{
+		AgentID: "child-1", AgentType: "explore", Status: string(StatusComplete), BatchID: testBatchID(1), Output: "one",
+	})
+	ok, failures, eligible := s.resolveOutputs(first, testBatchID(9), "", []string{"child-1"})
+	if len(ok) != 0 || len(failures) != 1 || failures[0].Kind != refFailureUnknown {
+		t.Fatalf("cross-scope resolution = %+v, %+v; want one unknown failure", ok, failures)
+	}
+	if len(eligible) != 0 {
+		t.Fatalf("cross-scope eligible = %+v, want none", eligible)
+	}
+}
+
+func TestResolveOutputsEligibleNewestTwenty(t *testing.T) {
+	s := NewSupervisor(SupervisorOptions{MaxParallel: 1})
+	scope := newOutputScope(s)
+	for i := 1; i <= 25; i++ {
+		putOutputRecord(t, s, scope, agent.SubAgentOutput{
+			AgentID: fmt.Sprintf("child-%d", i), AgentType: "explore", Status: string(StatusComplete), BatchID: testBatchID(1), Output: fmt.Sprintf("out-%d", i),
+		})
+	}
+	putOutputRecord(t, s, scope, agent.SubAgentOutput{
+		AgentID: "child-26", AgentType: "explore", Status: string(StatusComplete), BatchID: testBatchID(9), Output: "same batch",
+	})
+	putOutputRecord(t, s, scope, agent.SubAgentOutput{
+		AgentID: "child-27", AgentType: "explore", Status: string(StatusComplete), BatchID: testBatchID(1), Output: "",
+	})
+	putOutputRecord(t, s, scope, agent.SubAgentOutput{
+		AgentID: "child-28", AgentType: "explore", Status: agent.SubAgentOutputPending, BatchID: testBatchID(1), Output: "pending output",
+	})
+	putOutputRecord(t, s, scope, agent.SubAgentOutput{
+		AgentID: "notes", AgentType: "explore", Status: string(StatusComplete), BatchID: testBatchID(1), Output: "unparsable ID",
+	})
+
+	_, _, eligible := s.resolveOutputs(scope, testBatchID(9), "", []string{"child-25"})
+	if len(eligible) != maxEligibleResults {
+		t.Fatalf("eligible count = %d, want %d", len(eligible), maxEligibleResults)
+	}
+	for i, record := range eligible {
+		want := fmt.Sprintf("child-%d", 25-i)
+		if record.AgentID != want {
+			t.Fatalf("eligible[%d] = %q, want %q", i, record.AgentID, want)
+		}
+	}
+}
+
+func TestResolveOutputsConcurrentAcceptPublish(t *testing.T) {
+	s, sink := newAsyncSupervisor(4)
+	scope := newOutputScope(s)
+	const count = 4
+	children := make([]*asyncChild, count)
+	for i := range children {
+		children[i] = newAsyncChild(fmt.Sprintf("child-%d", i+1), "")
+		children[i].job.GroupScope = scope
+		spawnAsync(batchCtx(testBatchID(1)), t, s, children[i])
+	}
+
+	stop := make(chan struct{})
+	var observers sync.WaitGroup
+	observers.Add(1)
+	go func() {
+		defer observers.Done()
+		for {
+			select {
+			case <-stop:
+				return
+			default:
+				ok, _, _ := s.resolveOutputs(scope, testBatchID(9), "child-99", []string{"child-1", "child-2", "child-3", "child-4"})
+				for _, record := range ok {
+					if record.Status != string(StatusComplete) || record.Output == "" {
+						t.Errorf("resolved an ineligible record: %+v", record)
+						return
+					}
+				}
+			}
+		}
+	}()
+
+	for _, child := range children {
+		close(child.release)
+	}
+	for range children {
+		recv(t, sink.ch, "concurrent resolve completion")
+	}
+	for _, child := range children {
+		waitFinished(t, s, child.job.AgentID)
+	}
+	s.MarkDelivered([]string{"call-child-1", "call-child-2", "call-child-3", "call-child-4"})
+	close(stop)
+	observers.Wait()
+
+	ok, failures, eligible := s.resolveOutputs(scope, testBatchID(9), "child-99", []string{"child-1", "child-2", "child-3", "child-4"})
+	if len(failures) != 0 || len(ok) != count || len(eligible) != count {
+		t.Fatalf("final resolution = %+v, %+v, %+v; want %d complete records", ok, failures, eligible, count)
+	}
 }
 
 func TestOutputRecordProjectionFailurePublishesFailed(t *testing.T) {
