@@ -94,6 +94,10 @@ func tokenStatsWindows(rec *usagestats.Recorder, monthFrom time.Time) []tokenSta
 // executeOpenTokenStatsAction opens the token usage dashboard overlay.
 func (m *Model) executeOpenTokenStatsAction() (tea.Model, tea.Cmd) {
 	m.contextOverlay = openContextOverlay("Token usage", tokenStatsEmptyReport, m.width, m.height, m.styles, m.content.glamourStyleSheet)
+	// Other context overlays cap their width at 120 columns; the token tables
+	// need every column the terminal can give them, so this one uses the full
+	// width left after the overlay margins.
+	m.contextOverlay.OverlayShell = m.contextOverlay.WithPreferredWidth(0)
 	// The table columns depend on the report width, so the overlay rebuilds the
 	// report on every reflow, including a terminal resize.
 	m.contextOverlay.contentForWidth = func(width int) string {

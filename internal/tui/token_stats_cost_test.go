@@ -109,7 +109,7 @@ func TestTokenStatsReasonColumn(t *testing.T) {
 	got := formatTokenStatsReport(rec, tokenStatsNow, 120)
 	section := tokenStatsSection(t, got, "### Last 24 hours")
 	for _, want := range []string{
-		"| alpha | with-reasoning | 1 | 1.0k | - | - | 200 | 80 | 1.2k | - | - |",
+		"| alpha | with-reasoning | 1 | 1.0k | - | - | 200 | 6.7% | 1.2k | - | - |",
 		"| alpha | no-reasoning | 1 | 1.0k | - | - | 200 | - | 1.2k | - | - |",
 	} {
 		if !strings.Contains(section, want) {

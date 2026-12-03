@@ -87,6 +87,36 @@ func TestContextOverlayTwoPaneThresholds(t *testing.T) {
 	}
 }
 
+// TestOpenContextOverlayKeepsSharedWidthCap pins the 120-column cap the shared
+// context overlays keep; token stats opts out of it separately.
+func TestOpenContextOverlayKeepsSharedWidthCap(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name           string
+		terminal       int
+		wantWidth      int
+		wantInnerWidth int
+	}{
+		{name: "wide terminal capped", terminal: 200, wantWidth: 120, wantInnerWidth: 116},
+		{name: "narrow terminal keeps the margins", terminal: 100, wantWidth: 96, wantInnerWidth: 92},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			m := newModel(Config{}, nil)
+			m = updateModel(t, m, tea.WindowSizeMsg{Width: tt.terminal, Height: 40})
+			overlay := openContextOverlay("Context", "body", m.width, m.height, m.styles, m.content.glamourStyleSheet)
+
+			if got := overlay.overlayWidth(); got != tt.wantWidth {
+				t.Fatalf("overlay width at %d columns = %d, want %d", tt.terminal, got, tt.wantWidth)
+			}
+			if got := overlay.InnerWidth(); got != tt.wantInnerWidth {
+				t.Fatalf("inner width at %d columns = %d, want %d", tt.terminal, got, tt.wantInnerWidth)
+			}
+		})
+	}
+}
+
 // TestContextOverlayResizeAcrossThreshold reflows between the two layouts and
 // keeps an end-anchored report at its end across both resizes.
 func TestContextOverlayResizeAcrossThreshold(t *testing.T) {

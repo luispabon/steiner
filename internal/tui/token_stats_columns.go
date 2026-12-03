@@ -32,9 +32,9 @@ type tokenStatsOptionalColumn int
 
 const (
 	tokenStatsRequired tokenStatsOptionalColumn = iota
-	tokenStatsOptionalReason
+	tokenStatsOptionalUncached
 	tokenStatsOptionalWrite
-	tokenStatsOptionalHit
+	tokenStatsOptionalReason
 )
 
 // tokenStatsColumn describes one table column.
@@ -50,30 +50,30 @@ type tokenStatsColumn struct {
 // tokenStatsColumnSet is the set of optional columns one report keeps. Columns
 // marked required are always shown.
 type tokenStatsColumnSet struct {
-	reason bool
-	write  bool
-	hit    bool
+	uncached bool
+	write    bool
+	reason   bool
 }
 
-// tokenStatsColumnSets lists the candidate sets widest first: Reason is dropped
-// before Write, and Write before Hit, so Cost and the count columns keep their
-// place.
+// tokenStatsColumnSets lists the candidate sets widest first: Uncached is
+// dropped before Write, and Write before Reason. Hit stays required so a
+// cache-aware provider's rate is never hidden.
 var tokenStatsColumnSets = []tokenStatsColumnSet{
-	{reason: true, write: true, hit: true},
-	{write: true, hit: true},
-	{hit: true},
+	{uncached: true, write: true, reason: true},
+	{write: true, reason: true},
+	{reason: true},
 	{},
 }
 
 // keeps reports whether the set shows a column.
 func (s tokenStatsColumnSet) keeps(optional tokenStatsOptionalColumn) bool {
 	switch optional {
-	case tokenStatsOptionalReason:
-		return s.reason
+	case tokenStatsOptionalUncached:
+		return s.uncached
 	case tokenStatsOptionalWrite:
 		return s.write
-	case tokenStatsOptionalHit:
-		return s.hit
+	case tokenStatsOptionalReason:
+		return s.reason
 	default:
 		return true
 	}

@@ -13,13 +13,13 @@ var windowTableColumns = []tokenStatsColumn{
 	{header: "Provider"},
 	{header: "Model", flex: true},
 	{header: "Reqs", right: true},
-	{header: "Uncached", right: true},
+	{header: "Uncached", right: true, optional: tokenStatsOptionalUncached},
 	{header: "Read", right: true},
 	{header: "Write", right: true, optional: tokenStatsOptionalWrite},
 	{header: "Output", right: true},
 	{header: "Reason", right: true, optional: tokenStatsOptionalReason},
 	{header: "Total", right: true},
-	{header: "Hit", right: true, optional: tokenStatsOptionalHit},
+	{header: "Hit", right: true},
 	{header: "Cost", right: true},
 }
 
@@ -27,7 +27,7 @@ var windowTableColumns = []tokenStatsColumn{
 var sourceTableColumns = []tokenStatsColumn{
 	{header: "Source"},
 	{header: "Reqs", right: true},
-	{header: "Uncached in", right: true},
+	{header: "Uncached in", right: true, optional: tokenStatsOptionalUncached},
 	{header: "Cache read", right: true},
 	{header: "Output", right: true},
 	{header: "Reason", right: true, optional: tokenStatsOptionalReason},
@@ -95,7 +95,7 @@ func windowRowCells(provider, model string, t usagestats.Totals) []string {
 		formatTokens(t.CacheReadTokens),
 		formatTokens(t.CacheCreateTokens),
 		formatTokens(t.CompletionTokens),
-		formatTokens(t.ReasoningTokens),
+		formatReasonShare(t),
 		formatTokens(t.Total()),
 		formatPercent(rate, ok),
 		formatCostCell(t),
@@ -135,7 +135,7 @@ func tokenStatsSourceTable(rec *usagestats.Recorder, from time.Time) (tokenStats
 			formatTokens(source.InputTokens),
 			formatTokens(source.CacheReadTokens),
 			formatTokens(source.CompletionTokens),
-			formatTokens(source.ReasoningTokens),
+			formatReasonShare(source.Totals),
 			formatCostCell(source.Totals),
 			formatShare(source.Total(), total),
 		}})
@@ -148,6 +148,18 @@ func writeBySourceSection(sb *strings.Builder, table tokenStatsTable, plan token
 	sb.WriteString("### By source (last calendar month)\n\n")
 	writeTokenStatsTable(sb, table, plan)
 	sb.WriteString("\n")
+}
+
+// formatReasonShare renders the row's reasoning tokens as a one-decimal share
+// of its total. "-" covers both no recorded reasoning and a zero total, since
+// a provider that reports nothing and one that reports zero are
+// indistinguishable here.
+func formatReasonShare(t usagestats.Totals) string {
+	total := t.Total()
+	if t.ReasoningTokens <= 0 || total <= 0 {
+		return "-"
+	}
+	return formatPercent(float64(t.ReasoningTokens)/float64(total), true)
 }
 
 // formatShare renders value as a whole percent of total, or "-" when either is

@@ -20,7 +20,7 @@ func tokenStatsSampleTable() tokenStatsTable {
 		rows: []tokenStatsRow{{
 			cells: []string{
 				"opencode-go", "deepseek-v4.1-flash",
-				"12.1k", "23.2k", "-", "300", "124", "35.5k",
+				"12.1k", "23.2k", "-", "300", "124", "0.1%",
 				"65.7k", "65.7%", "<$0.01",
 			},
 		}},
@@ -42,9 +42,9 @@ func tokenStatsHeaderLine(t *testing.T, report string) string {
 func TestTokenStatsColumnSetsDropOrder(t *testing.T) {
 	t.Parallel()
 	all := "| Provider | Model | Reqs | Uncached | Read | Write | Output | Reason | Total | Hit | Cost |"
-	withoutReason := "| Provider | Model | Reqs | Uncached | Read | Write | Output | Total | Hit | Cost |"
-	withoutWrite := "| Provider | Model | Reqs | Uncached | Read | Output | Total | Hit | Cost |"
-	minimum := "| Provider | Model | Reqs | Uncached | Read | Output | Total | Cost |"
+	withoutUncached := "| Provider | Model | Reqs | Read | Write | Output | Reason | Total | Hit | Cost |"
+	withoutUncachedWrite := "| Provider | Model | Reqs | Read | Output | Reason | Total | Hit | Cost |"
+	minimum := "| Provider | Model | Reqs | Read | Output | Total | Hit | Cost |"
 
 	tests := []struct {
 		name      string
@@ -54,16 +54,16 @@ func TestTokenStatsColumnSetsDropOrder(t *testing.T) {
 	}{
 		{name: "room for every column", width: 140, want: all},
 		{name: "exactly the full set", width: 120, want: all},
-		{name: "one column short of the full set", width: 119, want: withoutReason},
-		{name: "exactly without Reason", width: 111, want: withoutReason},
-		{name: "one column short without Reason", width: 110, want: withoutWrite},
-		{name: "exactly without Write", width: 103, want: withoutWrite},
-		{name: "one column short without Write", width: 102, want: minimum},
-		{name: "exactly the minimum set", width: 95, want: minimum},
-		{name: "model shortened by one", width: 94, want: minimum, wantModel: 18},
-		{name: "model shortened to the header width", width: 81, want: minimum, wantModel: 5},
-		{name: "model shortened below the header", width: 80, want: "| Provider | Mod… | Reqs | Uncached | Read | Output | Total | Cost |", wantModel: 4},
-		{name: "minimum set still overflows", width: 60, want: "| Provider | … | Reqs | Uncached | Read | Output | Total | Cost |", wantModel: 1},
+		{name: "one column short of the full set", width: 119, want: withoutUncached},
+		{name: "exactly without Uncached", width: 109, want: withoutUncached},
+		{name: "one column short without Uncached", width: 108, want: withoutUncachedWrite},
+		{name: "exactly without Uncached and Write", width: 101, want: withoutUncachedWrite},
+		{name: "one column short without Uncached and Write", width: 100, want: minimum},
+		{name: "exactly the minimum set", width: 92, want: minimum},
+		{name: "model shortened by one", width: 91, want: minimum, wantModel: 18},
+		{name: "model shortened to the header width", width: 78, want: minimum, wantModel: 5},
+		{name: "model shortened below the header", width: 77, want: "| Provider | Mod… | Reqs | Read | Output | Total | Hit | Cost |", wantModel: 4},
+		{name: "minimum set still overflows", width: 60, want: "| Provider | … | Reqs | Read | Output | Total | Hit | Cost |", wantModel: 1},
 	}
 
 	for _, tt := range tests {
@@ -137,10 +137,11 @@ func TestTokenStatsTablesFitEveryReportWidth(t *testing.T) {
 	}{
 		{width: 140, want: "Provider Model Reqs Uncached Read Write Output Reason Total Hit Cost", wantModel: "deepseek-v4.1-flash"},
 		{width: 120, want: "Provider Model Reqs Uncached Read Write Output Reason Total Hit Cost", wantModel: "deepseek-v4.1-flash"},
-		{width: 110, want: "Provider Model Reqs Uncached Read Output Total Hit Cost", wantModel: "deepseek-v4.1-flash"},
-		{width: 100, want: "Provider Model Reqs Uncached Read Output Total Cost", wantModel: "deepseek-v4.1-flash"},
-		{width: 90, want: "Provider Model Reqs Uncached Read Output Total Cost", wantModel: "deepseek-v4.1…"},
-		{width: 80, want: "Provider Mod… Reqs Uncached Read Output Total Cost", wantModel: "dee…"},
+		{width: 110, want: "Provider Model Reqs Read Write Output Reason Total Hit Cost", wantModel: "deepseek-v4.1-flash"},
+		{width: 100, want: "Provider Model Reqs Read Output Total Hit Cost", wantModel: "deepseek-v4.1-flash"},
+		{width: 90, want: "Provider Model Reqs Read Output Total Hit Cost", wantModel: "deepseek-v4.1-fl…"},
+		{width: 80, want: "Provider Model Reqs Read Output Total Hit Cost", wantModel: "deepse…"},
+		{width: 77, want: "Provider Mod… Reqs Read Output Total Hit Cost", wantModel: "dee…"},
 	}
 
 	for _, tt := range tests {
@@ -183,7 +184,7 @@ func TestTokenStatsTableOverflowFloor(t *testing.T) {
 	table := tokenStatsSampleTable()
 	plan := planTokenStatsTables([]tokenStatsTable{table}, tokenStatsTableLimit(60))
 
-	if plan.columns.reason || plan.columns.write || plan.columns.hit {
+	if plan.columns.uncached || plan.columns.write || plan.columns.reason {
 		t.Fatalf("columns at width 60 = %+v, want only the required columns", plan.columns)
 	}
 	if plan.modelWidth != 1 {
@@ -206,21 +207,34 @@ func TestTokenStatsOverlayResizeRefitsTables(t *testing.T) {
 	m.recorder = rec
 	m.executeOpenTokenStatsAction()
 
-	if reportWidth := m.contextOverlay.reportWidth(); reportWidth != 116 {
-		t.Fatalf("report width = %d, want the 120-column overlay inner width", reportWidth)
+	// The token stats overlay uses the full terminal width instead of the
+	// 120-column cap the shared context overlays keep.
+	if reportWidth := m.contextOverlay.reportWidth(); reportWidth != 132 {
+		t.Fatalf("report width = %d, want the full terminal inner width", reportWidth)
 	}
 	wide := m.contextOverlay.content
-	if !strings.Contains(wide, "| Provider | Model | Reqs | Uncached | Read | Write | Output | Total | Hit | Cost |") {
-		t.Fatalf("wide report = %q, want Reason dropped at the widest overlay", wide)
+	if !strings.Contains(wide, "| Provider | Model | Reqs | Uncached | Read | Write | Output | Reason | Total | Hit | Cost |") {
+		t.Fatalf("wide report = %q, want every column", wide)
 	}
 
 	m = updateModel(t, m, tea.WindowSizeMsg{Width: 100, Height: 120})
 	narrow := m.contextOverlay.content
-	if strings.Contains(narrow, "| Reason |") || strings.Contains(narrow, "| Write |") || strings.Contains(narrow, "| Hit |") {
+	if !strings.Contains(narrow, "| Provider | Model | Reqs | Read | Output | Total | Hit | Cost |") {
 		t.Fatalf("narrow report = %q, want only the required columns", narrow)
 	}
-	if !strings.Contains(narrow, "deepseek-v4.1-f…") {
-		t.Fatalf("narrow report = %q, want the Model cell shortened to the pane", narrow)
+	for _, dropped := range []string{"| Uncached |", "| Uncached in |", "| Write |", "| Reason |"} {
+		if strings.Contains(narrow, dropped) {
+			t.Fatalf("narrow report = %q, want %q dropped", narrow, dropped)
+		}
+	}
+	if !strings.Contains(narrow, "| deepseek-v4.1-flash |") {
+		t.Fatalf("narrow report = %q, want the model name whole at this width", narrow)
+	}
+
+	m = updateModel(t, m, tea.WindowSizeMsg{Width: 85, Height: 120})
+	tight := m.contextOverlay.content
+	if !strings.Contains(tight, "| Provider | Mod… |") || !strings.Contains(tight, "| dee… |") {
+		t.Fatalf("tight report = %q, want the Model column shortened", tight)
 	}
 	for _, line := range m.contextOverlay.renderedLines {
 		if lipgloss.Width(line) > m.contextOverlay.reportWidth() {
@@ -231,5 +245,31 @@ func TestTokenStatsOverlayResizeRefitsTables(t *testing.T) {
 	m = updateModel(t, m, tea.WindowSizeMsg{Width: 140, Height: 120})
 	if got := m.contextOverlay.content; got != wide {
 		t.Fatalf("report after growing back = %q, want the wide report %q", got, wide)
+	}
+}
+
+func TestTokenStatsOverlayWideTerminalKeepsEveryColumn(t *testing.T) {
+	now := time.Now()
+	rec := newTokenStatsRecorder(t, now)
+	const longModel = "claude-sonnet-4-5-20250929-very-long-thinking"
+	rec.Record(usagestats.Observation{
+		ProviderAlias: "opencode-go", ProviderType: "openai", BackendModelID: longModel,
+		PromptTokens: 20000, CompletionTokens: 4000, ReasoningTokens: 2500,
+		CacheReadTokens: 10000, At: now.Add(-time.Hour),
+	})
+
+	m := newModel(Config{}, nil)
+	m = updateModel(t, m, tea.WindowSizeMsg{Width: 160, Height: 60})
+	m.recorder = rec
+	m.executeOpenTokenStatsAction()
+
+	content := m.contextOverlay.content
+	for _, column := range []string{"| Uncached |", "| Write |", "| Reason |", "| Hit |"} {
+		if !strings.Contains(content, column) {
+			t.Fatalf("wide report = %q, want %q on a long model row", content, column)
+		}
+	}
+	if !strings.Contains(content, "| "+longModel+" |") {
+		t.Fatalf("wide report = %q, want the whole model identifier", content)
 	}
 }

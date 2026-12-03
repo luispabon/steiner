@@ -96,9 +96,9 @@ Sub-agent boxes show their own cache rate as each model request finishes, for ex
 4. Tables for **This session**, **Last hour**, **Last 24 hours**, **Last 7 days**, and **Last calendar month**. Each has a summary of requests, the percentage of input from cache, output per request, and counts of models and providers.
 5. **By source (last calendar month)**, including each source's share of total tokens.
 
-Each table has Provider, Model, Reqs, Uncached (uncached input), Read (cache read), Write (cache write), Output, Reason (reasoning tokens, part of Output), Total, Hit (hit rate), and Cost columns, plus a Total row. Source rows (`parent`, `sub_agent`, `advisor`) appear nested under a model only when it has more than one source. Advisor calls are included as an `advisor` source, not as separate model rows.
+Each table has Provider, Model, Reqs, Uncached (uncached input), Read (cache read), Write (cache write), Output, Reason (reasoning tokens as a share of the row total, part of Output), Total, Hit (hit rate), and Cost columns, plus a Total row. Source rows (`parent`, `sub_agent`, `advisor`) appear nested under a model only when it has more than one source. Advisor calls are included as an `advisor` source, not as separate model rows.
 
-On narrow terminals the tables drop the Reason column first, then Write, then Hit, so the Cost column stays visible. Below about 103 terminal columns the Model column is shortened with an ellipsis, and below about 77 the remaining columns alone need more room than the overlay has.
+On narrow terminals the tables drop the Uncached column first, then Write, then Reason, so Hit and Cost stay visible. The width at which each step happens depends on the table contents, such as model name and token-count lengths; with typical contents the Model column is shortened with an ellipsis below about 100 terminal columns, and below about 81 the remaining columns alone need more room than the overlay has.
 
 ```text
 Uncached in = prompt tokens - cache read - cache write
@@ -106,7 +106,7 @@ Total = uncached in + cache read + cache write + output
 Hit rate = cache read / (uncached in + cache read + cache write)
 ```
 
-Reason is part of Output and is never added to Total. Uncached input is floored at zero for each response. Numbers use raw values below 1,000 and one-decimal `k`, `M`, or `B` above that; zero is shown as `-`.
+Reason is part of Output and is never added to Total. It shows the row's reasoning tokens as a one-decimal percentage of that row's Total, and `-` when no reasoning tokens were recorded or the row has no tokens; a provider that reports nothing and one that reports zero look the same. Uncached input is floored at zero for each response. Numbers use raw values below 1,000 and one-decimal `k`, `M`, or `B` above that; zero is shown as `-`.
 
 Hit rate counts only requests whose provider reported cache data, so a provider that says nothing about caching is not counted as a miss. When no request in a group reported cache data, Hit shows `-`.
 
