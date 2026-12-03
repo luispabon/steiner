@@ -621,7 +621,7 @@ func TestMergeSteers(t *testing.T) {
 	}
 }
 
-func TestInitialConversationTurnCount(t *testing.T) {
+func TestHighestTurn(t *testing.T) {
 	tests := []struct {
 		name     string
 		messages []Message
@@ -654,8 +654,8 @@ func TestInitialConversationTurnCount(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := initialConversationTurnCount(tc.messages); got != tc.want {
-				t.Fatalf("initialConversationTurnCount() = %d, want %d", got, tc.want)
+			if got := HighestTurn(tc.messages); got != tc.want {
+				t.Fatalf("HighestTurn() = %d, want %d", got, tc.want)
 			}
 		})
 	}

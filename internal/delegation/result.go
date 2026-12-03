@@ -16,25 +16,10 @@ func BuildResult(agentID string, state agent.RunState) Result {
 }
 
 // buildResultWithTrace is the trace-aware variant used by SpawnDelegate.
-// priorTurns is lastTurnNumber of the conversation before this run; a follow-up
-// passes it so output and activity attribution ignore earlier runs.
+// priorTurns is agent.HighestTurn of the conversation before this run; a
+// follow-up passes it so output and activity attribution ignore earlier runs.
 func buildResultWithTrace(agentID string, state agent.RunState, priorTurns int, tc *traceCollector, cache TokenUsage) Result {
 	return buildResultInternal(agentID, state, priorTurns, tc, cache)
-}
-
-// lastTurnNumber returns the highest turn stamped in messages. The runner seeds
-// a resumed run's turn counter from the same value (see
-// agent.initializeRunState), so messages with a higher turn were appended by
-// the current run. Compaction stores summarized messages without a turn, and
-// replay preserves the stamps, so the marker survives both.
-func lastTurnNumber(messages []agent.Message) int {
-	highest := 0
-	for _, msg := range messages {
-		if msg.Turn > highest {
-			highest = msg.Turn
-		}
-	}
-	return highest
 }
 
 // runTurnCount returns the number of turns this run completed. TurnCount is
@@ -54,7 +39,7 @@ func runTurnCount(state agent.RunState, priorTurns int) int {
 // when priorTurns is zero that is a fresh delegation or a test double, so it
 // falls back to the conversation's last assistant message.
 func lastRunAssistantMessage(conversation []agent.Message, priorTurns int) (agent.Message, bool) {
-	if priorTurns <= 0 && lastTurnNumber(conversation) == 0 {
+	if priorTurns <= 0 && agent.HighestTurn(conversation) == 0 {
 		return agent.LastAssistantMessage(conversation)
 	}
 	for i := len(conversation) - 1; i >= 0; i-- {
@@ -69,7 +54,7 @@ func lastRunAssistantMessage(conversation []agent.Message, priorTurns int) (agen
 // countRunToolCalls counts tool calls issued after priorTurns. It uses the same
 // fallback as lastRunAssistantMessage for conversations without turn stamps.
 func countRunToolCalls(conversation []agent.Message, priorTurns int) int {
-	if priorTurns <= 0 && lastTurnNumber(conversation) == 0 {
+	if priorTurns <= 0 && agent.HighestTurn(conversation) == 0 {
 		return countToolCalls(conversation)
 	}
 	n := 0

@@ -124,7 +124,7 @@ func runFollowUp(ctx context.Context, input map[string]any, deps SubAgentHandler
 	spec.PriorTokenUsage = session.TokenUsage
 	// The runner numbers resumed turns after the highest stamp in the source it
 	// receives, so that value separates this run's messages from earlier runs'.
-	spec.PriorTurnCount = lastTurnNumber(req.SourceConversation)
+	spec.PriorTurnCount = agent.HighestTurn(req.SourceConversation)
 	// ParentCallID must be this follow_up call's own CallID, not the
 	// original delegate call's (carried over from session.Spec) — the TUI
 	// binds each follow-up's display box to its DelegationStartedEvent by
