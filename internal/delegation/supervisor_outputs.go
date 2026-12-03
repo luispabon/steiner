@@ -319,7 +319,8 @@ func resolveOutputsLocked(scope, batchID, selfID string, ids []string, jobs map[
 // parent has not acknowledged, a record whose latest run is pending, or a
 // record the current batch produced when both batch IDs are non-empty and
 // equal). Records without a parsed sequence count as oldest, so the cap drops
-// them before any parsed result.
+// them before any parsed result. The returned records are deep copies, like the
+// resolved ones, so callers cannot reach the store through their run history.
 func eligibleOutputs(records map[string]agent.SubAgentOutput, jobs map[string]*jobState, scope, batchID, selfID string) []agent.SubAgentOutput {
 	eligible := make([]agent.SubAgentOutput, 0, len(records))
 	for _, record := range records {
@@ -353,7 +354,11 @@ func eligibleOutputs(records map[string]agent.SubAgentOutput, jobs map[string]*j
 		eligible = eligible[len(eligible)-maxEligibleResults:]
 	}
 	slices.Reverse(eligible)
-	return eligible
+	out := make([]agent.SubAgentOutput, len(eligible))
+	for i, record := range eligible {
+		out[i] = record.Clone()
+	}
+	return out
 }
 
 // outputRecordStatus returns the status of the record's newest started run, or

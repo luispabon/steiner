@@ -1294,3 +1294,25 @@ func TestResolveOutputsClonesRunHistory(t *testing.T) {
 		t.Fatalf("resolved history mutation reached the store: %+v", record.Runs[0])
 	}
 }
+
+func TestEligibleOutputsClonesRunHistory(t *testing.T) {
+	s := NewSupervisor(SupervisorOptions{MaxParallel: 1})
+	scope := newOutputScope(s)
+	putOutputRecord(t, s, scope, agent.SubAgentOutput{
+		AgentID: "child-1", AgentType: "explore", Status: string(StatusFailed), BatchID: testBatchID(1),
+		Runs: []agent.SubAgentRun{
+			{Seq: 1, Status: agent.SubAgentOutputComplete, Output: "one", ContextFrom: []string{"child-2"}},
+			{Seq: 2, Status: string(StatusFailed)},
+		},
+	})
+	_, failures, eligible := s.resolveOutputs(scope, testBatchID(9), "", []string{"child-unknown"})
+	if len(failures) != 1 || len(eligible) != 1 || len(eligible[0].Runs) != 2 {
+		t.Fatalf("failures = %+v, eligible = %+v; want one degraded eligible record", failures, eligible)
+	}
+	eligible[0].Runs[0].Output = "mutated"
+	eligible[0].Runs[0].ContextFrom[0] = "mutated"
+	record, _ := recordFor(t, s, scope, "child-1")
+	if record.Runs[0].Output != "one" || !reflect.DeepEqual(record.Runs[0].ContextFrom, []string{"child-2"}) {
+		t.Fatalf("eligible mutation reached the store: %+v", record.Runs[0])
+	}
+}
