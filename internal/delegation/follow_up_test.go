@@ -1944,7 +1944,7 @@ func TestFollowUpHandler_ReattachesVisionImagesOnly(t *testing.T) {
 // newFollowUpContextFromFixture builds a saved child session, a supervisor
 // scope that owns it, and a complete result for child-2 when extraResult is
 // set. The caller's context_from references are classified against that scope.
-func newFollowUpContextFromFixture(t *testing.T, extraResult bool, runner AgentRunner) (SubAgentHandlerDeps, *Supervisor, string, *SessionStore) {
+func newFollowUpContextFromFixture(t *testing.T, extraResult bool, runner AgentRunner) (SubAgentHandlerDeps, *Supervisor, string) {
 	t.Helper()
 	store := NewSessionStore()
 	store.Save(&ChildSession{
@@ -1978,7 +1978,7 @@ func newFollowUpContextFromFixture(t *testing.T, extraResult bool, runner AgentR
 		GroupScope:   scope,
 		Runner:       runner,
 	}
-	return deps, s, scope, store
+	return deps, s, scope
 }
 
 func TestBuildContinuationRequestInheritedSection(t *testing.T) {
@@ -2010,7 +2010,7 @@ func TestBuildContinuationRequestInheritedSection(t *testing.T) {
 
 func TestFollowUpHandler_ContextFromAppendsInheritedSection(t *testing.T) {
 	var captured agent.RunRequest
-	deps, s, scope, _ := newFollowUpContextFromFixture(t, true, &mockRunner{runFunc: func(_ context.Context, req agent.RunRequest) (agent.RunState, error) {
+	deps, s, scope := newFollowUpContextFromFixture(t, true, &mockRunner{runFunc: func(_ context.Context, req agent.RunRequest) (agent.RunState, error) {
 		captured = req
 		return successRunState(), nil
 	}})
@@ -2056,7 +2056,7 @@ func TestFollowUpHandler_ContextFromRejectsBeforeDispatch(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			runs := 0
-			deps, _, _, _ := newFollowUpContextFromFixture(t, false, &mockRunner{runFunc: func(_ context.Context, _ agent.RunRequest) (agent.RunState, error) {
+			deps, _, _ := newFollowUpContextFromFixture(t, false, &mockRunner{runFunc: func(_ context.Context, _ agent.RunRequest) (agent.RunState, error) {
 				runs++
 				return successRunState(), nil
 			}})

@@ -597,7 +597,7 @@ func TestRenderDelegationBriefBodyContextFromBetweenObjectiveAndContext(t *testi
 	if !okObj || !okFrom || !okCtx {
 		t.Fatalf("brief body labels = %v, want Objective, Context From, and Context", labels)
 	}
-	if !(objective < contextFrom && contextFrom < context) {
+	if objective >= contextFrom || contextFrom >= context {
 		t.Fatalf("label order = objective %d, context from %d, context %d; want Objective before Context From before Context", objective, contextFrom, context)
 	}
 }
@@ -702,7 +702,7 @@ func TestDelegationCardContextFromRenderedFromToolCallStarted(t *testing.T) {
 	if objective < 0 || contextFrom < 0 || context < 0 {
 		t.Fatalf("expanded prompt body = %v, want Objective, Context From, and Context", body)
 	}
-	if !(objective < contextFrom && contextFrom < context) {
+	if objective >= contextFrom || contextFrom >= context {
 		t.Fatalf("label order = objective %d, context from %d, context %d; want Objective before Context From before Context", objective, contextFrom, context)
 	}
 	if !strings.Contains(strings.Join(body, "\n"), "child-2, child-1") {
