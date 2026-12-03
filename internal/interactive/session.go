@@ -49,7 +49,11 @@ type Session struct {
 	lineage      agent.ConversationLineage
 	// ledger mirrors the supervisor's outstanding sub-agents as of the driver's
 	// last save; it is persisted with the session so a restart can report them lost.
-	ledger           []agent.SubAgentLedgerEntry
+	ledger []agent.SubAgentLedgerEntry
+	// subAgentOutputs mirrors the supervisor's recorded sub-agent outputs as of
+	// the driver's last save or a swap snapshot; the next driver seeds from it
+	// and it is persisted with the session.
+	subAgentOutputs  *agent.SubAgentOutputLedger
 	delegationGroups *agent.DelegationGroupLedger
 	driver           *driverHandle
 	// driverEpoch is the last epoch handed to a driver handle and liveEpoch is
@@ -174,13 +178,14 @@ func (s *Session) SetConversation(conversation []agent.Message) {
 	s.retireDriver(old)
 }
 
-// resetConversationLocked clears the conversation, its lineage, the carried
-// last main request, and the retained request context snapshots together so
-// they cannot drift. The caller must hold s.mu.
+// resetConversationLocked clears the conversation, its lineage, the recorded
+// sub-agent outputs, the carried last main request, and the retained request
+// context snapshots together so they cannot drift. The caller must hold s.mu.
 func (s *Session) resetConversationLocked() {
 	s.conversation = nil
 	s.lineage = agent.ConversationLineage{}
 	s.delegationGroups = newEmptyDelegationGroupLedger()
+	s.subAgentOutputs = nil
 	s.lastMainRequest = agent.LastMainRequest{}
 	s.snapshots.Clear()
 }

@@ -80,13 +80,21 @@ func (s *Session) newDriverLocked(conv []agent.Message, lineage agent.Conversati
 	if s.deps.OpenGroupScope != nil {
 		scope, release = s.deps.OpenGroupScope(groupLedger.Clone())
 	}
-	h := &driverHandle{epoch: epoch, groupScope: scope, releaseScope: release, lastSaved: &agent.DriverSnapshot{Conversation: conv, Lineage: lineage, Ledger: slices.Clone(s.ledger), GroupLedger: groupLedger.Clone(), LastMainRequest: s.lastMainRequest}}
+	if s.deps.SeedSubAgentOutputs != nil && scope != "" && s.subAgentOutputs != nil {
+		s.deps.SeedSubAgentOutputs(scope, s.subAgentOutputs.Clone())
+	}
+	seedOutputs := agent.SubAgentOutputLedger{}
+	if s.subAgentOutputs != nil {
+		seedOutputs = s.subAgentOutputs.Clone()
+	}
+	h := &driverHandle{epoch: epoch, groupScope: scope, releaseScope: release, lastSaved: &agent.DriverSnapshot{Conversation: conv, Lineage: lineage, Ledger: slices.Clone(s.ledger), GroupLedger: groupLedger.Clone(), OutputLedger: seedOutputs.Clone(), LastMainRequest: s.lastMainRequest}}
 	options := agent.DriverOptions{
 		GroupLedger: groupLedger,
 		Run: func(ctx context.Context, in agent.DriverRunInput) (agent.DriverRunOutput, error) {
 			return s.driverRun(ctx, in, scope)
 		},
 		Background:          s.deps.Background,
+		OutputLedger:        agent.CloneSubAgentOutputLedger(s.subAgentOutputs),
 		Steers:              s.steersForNewDriverLocked(),
 		Save:                s.driverSave(h),
 		Events:              s.driverEvents(h),
@@ -97,6 +105,13 @@ func (s *Session) newDriverLocked(conv []agent.Message, lineage agent.Conversati
 	}
 	if s.deps.SnapshotGroupLedger != nil && scope != "" {
 		options.SnapshotDelegationGroups = func() agent.DelegationGroupLedger { return s.deps.SnapshotGroupLedger(scope) }
+	}
+	// The closure only reads the supervisor: the driver calls it under outputMu,
+	// so taking the session lock here would invert the lock order.
+	if s.deps.SnapshotSubAgentOutputs != nil && scope != "" {
+		options.SnapshotSubAgentOutputs = func() (agent.SubAgentOutputLedger, bool) {
+			return s.deps.SnapshotSubAgentOutputs(scope)
+		}
 	}
 	h.drv = agent.NewConversationDriver(options, conv, lineage)
 	if s.deps.SetCompletionSink != nil {
@@ -130,6 +145,14 @@ func (s *Session) swapDetachedDriverLocked(old *driverHandle, apply func()) *dri
 	if s.deps.SnapshotGroupLedger != nil && old.groupScope != "" {
 		ledger := s.deps.SnapshotGroupLedger(old.groupScope)
 		s.delegationGroups = &ledger
+	}
+	// The old scope's records must land in the session before apply moves it,
+	// and a save after the scope was already released falls back to the last
+	// ledger the session mirrored.
+	if s.deps.SnapshotSubAgentOutputs != nil && old.groupScope != "" {
+		if outputs, ok := s.deps.SnapshotSubAgentOutputs(old.groupScope); ok {
+			s.subAgentOutputs = outputLedgerSnapshot(outputs)
+		}
 	}
 	old.retired = &meta
 	s.ledger = nil
@@ -229,6 +252,7 @@ func (s *Session) driverSave(h *driverHandle) func(context.Context, agent.Driver
 			s.conversation = snap.Conversation
 			s.lineage = snap.Lineage
 			s.ledger = slices.Clone(snap.Ledger)
+			s.subAgentOutputs = outputLedgerSnapshot(snap.OutputLedger)
 			s.lastMainRequest = snap.LastMainRequest
 			groupLedger := snap.GroupLedger.Clone()
 			s.delegationGroups = &groupLedger
@@ -280,6 +304,11 @@ func snapshotUnchanged(previous *agent.DriverSnapshot, snap agent.DriverSnapshot
 		return false
 	}
 	if !reflect.DeepEqual(previous.GroupLedger, snap.GroupLedger) {
+		return false
+	}
+	// The snapshot carries the process-wide sequence counter, which other
+	// scopes advance without touching this session, so only records count.
+	if !slices.Equal(previous.OutputLedger.Records, snap.OutputLedger.Records) {
 		return false
 	}
 	if previous.LastMainRequest != snap.LastMainRequest {
@@ -334,6 +363,7 @@ func (s *Session) writeLineageAs(meta runSessionMeta, snap agent.DriverSnapshot)
 	}
 	sess.ReasoningOverrides = meta.reasoningOverrides
 	sess.SubAgentLedger = slices.Clone(snap.Ledger)
+	sess.SubAgentOutputs = persistedSubAgentOutputs(&snap.OutputLedger)
 	sess.LastMainRequest = storedLastMainRequest(snap.LastMainRequest)
 	groups := snap.GroupLedger.Clone()
 	sess.DelegationGroups = &groups

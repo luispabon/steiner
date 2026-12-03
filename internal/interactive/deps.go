@@ -166,6 +166,18 @@ type Dependencies struct {
 	// it (RunInput.DelegationGroupScope) and the loop seals it, never the session.
 	OpenGroupScope      func(agent.DelegationGroupLedger) (scope string, release func())
 	SnapshotGroupLedger func(string) agent.DelegationGroupLedger
+	// SeedSubAgentOutputs replaces a freshly opened scope's sub-agent output
+	// records with the conversation's saved ledger and raises the supervisor's
+	// agent ID counter to its floor. The session calls it once per new driver,
+	// after the scope opens and before any job is accepted. cmd/steiner wires the
+	// delegation supervisor; nil skips seeding.
+	SeedSubAgentOutputs func(scope string, l agent.SubAgentOutputLedger)
+	// SnapshotSubAgentOutputs reads a driver scope's sub-agent output records.
+	// The driver calls it from its snapshot callback under its output mutex, so
+	// it must only touch supervisor state: it must never reenter the driver or
+	// take the interactive Session lock. cmd/steiner wires the delegation
+	// supervisor; nil disables output persistence.
+	SnapshotSubAgentOutputs func(scope string) (agent.SubAgentOutputLedger, bool)
 	// SetCompletionSink installs the driver as the supervisor's completion
 	// sink each time the session builds one, replacing a retired driver.
 	SetCompletionSink func(agent.CompletionSink)

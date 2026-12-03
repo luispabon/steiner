@@ -92,6 +92,8 @@ func buildInteractiveSession(rt cliRuntime) (*interactive.Session, error) {
 		sessDeps.SetCompletionSink = rt.delegationSupervisor.SetCompletionSink
 		sessDeps.OpenGroupScope = rt.delegationSupervisor.OpenGroupScope
 		sessDeps.SnapshotGroupLedger = rt.delegationSupervisor.SnapshotGroupLedger
+		sessDeps.SeedSubAgentOutputs = rt.delegationSupervisor.SeedSubAgentOutputs
+		sessDeps.SnapshotSubAgentOutputs = rt.delegationSupervisor.SnapshotSubAgentOutputs
 	}
 	sessDeps.StartupModel, sessDeps.StartupModelSource = startupModelSelection(rt)
 	return interactive.NewSession(sessDeps)

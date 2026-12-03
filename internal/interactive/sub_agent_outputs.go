@@ -1,8 +1,11 @@
 package interactive
 
 import (
+	"fmt"
+
 	"github.com/luispabon/steiner/internal/agent"
 	"github.com/luispabon/steiner/internal/delegation"
+	"github.com/luispabon/steiner/internal/output"
 )
 
 // resolveSubAgentOutputs returns the sub-agent output ledger a loaded session
@@ -63,4 +66,42 @@ func parsedAgentSeq(id string) uint64 {
 		return 0
 	}
 	return seq
+}
+
+// outputLedgerSnapshot mirrors a driver snapshot's output ledger in memory. An
+// explicit empty ledger is kept so its sequence floor carries to the next
+// driver; a zero ledger becomes nil.
+func outputLedgerSnapshot(l agent.SubAgentOutputLedger) *agent.SubAgentOutputLedger {
+	if l.Version == 0 && l.LastAgentSeq == 0 && len(l.Records) == 0 {
+		return nil
+	}
+	clone := l.Clone()
+	return &clone
+}
+
+// persistedSubAgentOutputs returns the ledger to store, or nil when it holds no
+// records, so a session that never recorded an output has no sub_agent_outputs
+// key and a floor-only ledger stays in memory.
+func persistedSubAgentOutputs(l *agent.SubAgentOutputLedger) *agent.SubAgentOutputLedger {
+	if l == nil || len(l.Records) == 0 {
+		return nil
+	}
+	clone := l.Clone()
+	return &clone
+}
+
+// warnDroppedSubAgentOutputs reports a saved ledger written by a version this
+// binary cannot read. The load continues with the records dropped and the ID
+// floor rebuilt from structured evidence.
+func (s *Session) warnDroppedSubAgentOutputs(saved *agent.SubAgentOutputLedger) {
+	if saved == nil || saved.Version == agent.SubAgentOutputLedgerVersion {
+		return
+	}
+	s.events.Emit(output.NewContextDiagnosticsEvent(output.ContextDiagnosticsEvent{
+		Kind:     "session_health",
+		Severity: "warning",
+		Notes: []string{fmt.Sprintf(
+			"sub-agent outputs: unsupported ledger version %d; records dropped and the agent ID floor rebuilt",
+			saved.Version)},
+	}))
 }
