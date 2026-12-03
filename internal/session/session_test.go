@@ -687,6 +687,43 @@ func TestSubAgentOutputsForkIsolation(t *testing.T) {
 	}
 }
 
+func TestPersistedSubAgentOutputs(t *testing.T) {
+	tests := []struct {
+		name   string
+		ledger *agent.SubAgentOutputLedger
+	}{
+		{name: "nil ledger", ledger: nil},
+		{name: "zero ledger", ledger: &agent.SubAgentOutputLedger{}},
+		{name: "floor only", ledger: &agent.SubAgentOutputLedger{Version: agent.SubAgentOutputLedgerVersion, LastAgentSeq: 5}},
+		{name: "empty records", ledger: &agent.SubAgentOutputLedger{Version: agent.SubAgentOutputLedgerVersion, Records: []agent.SubAgentOutput{}}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := PersistedSubAgentOutputs(tt.ledger); got != nil {
+				t.Fatalf("PersistedSubAgentOutputs(%#v) = %#v, want nil", tt.ledger, got)
+			}
+		})
+	}
+
+	source := &agent.SubAgentOutputLedger{
+		Version:      agent.SubAgentOutputLedgerVersion,
+		LastAgentSeq: 7,
+		Records:      []agent.SubAgentOutput{{AgentID: "a1", Output: "first"}},
+	}
+	got := PersistedSubAgentOutputs(source)
+	if got == nil || got == source {
+		t.Fatalf("PersistedSubAgentOutputs returned %#v, want an independent copy", got)
+	}
+	source.LastAgentSeq = 9
+	source.Records[0].Output = "changed"
+	if got.Version != agent.SubAgentOutputLedgerVersion || got.LastAgentSeq != 7 {
+		t.Fatalf("persisted ledger header = %#v, want version 1 and LastAgentSeq 7", got)
+	}
+	if len(got.Records) != 1 || got.Records[0].Output != "first" {
+		t.Fatalf("persisted ledger records changed with source: %#v", got.Records)
+	}
+}
+
 func TestForkPreservesMode(t *testing.T) {
 	for _, mode := range []string{"", "plan", "build"} {
 		t.Run("mode="+mode, func(t *testing.T) {

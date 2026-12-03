@@ -110,6 +110,17 @@ func cloneLastMainRequest(last *LastMainRequest) *LastMainRequest {
 	return &clone
 }
 
+// PersistedSubAgentOutputs returns the ledger to store on a session, or nil when
+// it holds no records, so a session that never recorded an output has no
+// sub_agent_outputs key and a floor-only ledger stays in memory. A returned
+// ledger is an independent copy.
+func PersistedSubAgentOutputs(l *agent.SubAgentOutputLedger) *agent.SubAgentOutputLedger {
+	if l == nil || len(l.Records) == 0 {
+		return nil
+	}
+	return agent.CloneSubAgentOutputLedger(l)
+}
+
 // CacheKey returns the session's prompt cache key, falling back to the session ID
 // for records written before the field existed.
 func (s Session) CacheKey() string {

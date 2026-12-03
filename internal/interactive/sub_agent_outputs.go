@@ -79,17 +79,6 @@ func outputLedgerSnapshot(l agent.SubAgentOutputLedger) *agent.SubAgentOutputLed
 	return &clone
 }
 
-// persistedSubAgentOutputs returns the ledger to store, or nil when it holds no
-// records, so a session that never recorded an output has no sub_agent_outputs
-// key and a floor-only ledger stays in memory.
-func persistedSubAgentOutputs(l *agent.SubAgentOutputLedger) *agent.SubAgentOutputLedger {
-	if l == nil || len(l.Records) == 0 {
-		return nil
-	}
-	clone := l.Clone()
-	return &clone
-}
-
 // warnDroppedSubAgentOutputs reports a saved ledger written by a version this
 // binary cannot read. The load continues with the records dropped and the ID
 // floor rebuilt from structured evidence.

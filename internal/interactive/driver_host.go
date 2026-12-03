@@ -363,7 +363,7 @@ func (s *Session) writeLineageAs(meta runSessionMeta, snap agent.DriverSnapshot)
 	}
 	sess.ReasoningOverrides = meta.reasoningOverrides
 	sess.SubAgentLedger = slices.Clone(snap.Ledger)
-	sess.SubAgentOutputs = persistedSubAgentOutputs(&snap.OutputLedger)
+	sess.SubAgentOutputs = session.PersistedSubAgentOutputs(&snap.OutputLedger)
 	sess.LastMainRequest = storedLastMainRequest(snap.LastMainRequest)
 	groups := snap.GroupLedger.Clone()
 	sess.DelegationGroups = &groups

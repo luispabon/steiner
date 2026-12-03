@@ -63,22 +63,12 @@ func (p *phaseSession) saveState(lineage agent.ConversationLineage, ledger []age
 	defer p.mu.Unlock()
 	next := p.sess.WithLineage(lineage)
 	next.SubAgentLedger = slices.Clone(ledger)
-	next.SubAgentOutputs = cloneSubAgentOutputs(outputs)
+	next.SubAgentOutputs = session.PersistedSubAgentOutputs(outputs)
 	if err := p.store.Save(next); err != nil {
 		return fmt.Errorf("save phase session: %w", err)
 	}
 	p.sess = next
 	return nil
-}
-
-// cloneSubAgentOutputs returns an independent copy of a ledger with records, or
-// nil when it holds none, so an empty ledger leaves the session key absent.
-func cloneSubAgentOutputs(ledger *agent.SubAgentOutputLedger) *agent.SubAgentOutputLedger {
-	if ledger == nil || len(ledger.Records) == 0 {
-		return nil
-	}
-	clone := ledger.Clone()
-	return &clone
 }
 
 func lineageOf(lineage agent.ConversationLineage, conversation []agent.Message) agent.ConversationLineage {

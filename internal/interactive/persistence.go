@@ -104,7 +104,7 @@ func (s *Session) saveSession() error {
 	sess.Mode = string(s.mode)
 	sess.Skills = s.skills.Snapshot()
 	sess.SubAgentLedger = slices.Clone(s.ledger)
-	sess.SubAgentOutputs = persistedSubAgentOutputs(s.subAgentOutputs)
+	sess.SubAgentOutputs = session.PersistedSubAgentOutputs(s.subAgentOutputs)
 	if s.delegationGroups != nil {
 		groups := s.delegationGroups.Clone()
 		sess.DelegationGroups = &groups
@@ -547,7 +547,7 @@ func (s *Session) handleForkSession(ctx context.Context) error {
 		LastMainRequest:    storedLastMainRequest(s.lastMainRequest),
 		Skills:             s.skills.Snapshot(),
 		DelegationGroups:   agent.CloneDelegationGroupLedger(s.delegationGroups),
-		SubAgentOutputs:    persistedSubAgentOutputs(s.subAgentOutputs),
+		SubAgentOutputs:    session.PersistedSubAgentOutputs(s.subAgentOutputs),
 	}
 	originalTitle := s.sessionTitle
 	s.mu.RUnlock()
