@@ -45,6 +45,7 @@ func (s *Supervisor) MarkDelivered(parentCallIDs []string) {
 	defer s.mu.Unlock()
 	for _, state := range s.jobs {
 		if state.completion != nil && state.route != routeHeld && slices.Contains(parentCallIDs, state.job.ParentCallID) {
+			s.publishDeliveredLocked(state)
 			state.acked = true
 			s.pruneLocked(state)
 		}
@@ -211,6 +212,13 @@ func (s *Supervisor) completeLocked(state *jobState, result tool.ExecutionResult
 	}
 	completion.Quiet = state.cause == CancelCauseUser && completion.Status == string(StatusCancelled)
 	state.completion = completion
+	// The record keeps exactly what the parent receives, so it holds the same
+	// projection rather than the raw child output.
+	if completion.Status == string(StatusComplete) {
+		if projector, ok := result.Value.(agent.ToolResultProjector); ok {
+			state.finalOutput = projector.ProjectToolResult().Output
+		}
+	}
 }
 
 var errNoProjection = errors.New("sub-agent produced no projectable result")

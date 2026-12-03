@@ -70,6 +70,7 @@ func (s *Supervisor) enqueue(handlerCtx context.Context, job ChildJob, blocking 
 		s.enrollLocked(state, batchID)
 	}
 	s.jobs[job.AgentID] = state
+	s.recordAcceptedLocked(state)
 	s.queue = append(s.queue, state)
 	state.wasQueued = s.running+len(s.queue) > s.maxParallel
 	events := job.Events

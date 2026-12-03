@@ -2,6 +2,7 @@ package delegation
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"sync"
 	"time"
@@ -107,6 +108,7 @@ type jobState struct {
 	startedAt   time.Time
 	group       *jobGroup
 	completion  *agent.SubAgentCompletion
+	finalOutput string
 	route       completionRoute
 	done        chan struct{}
 	exited      chan struct{}
@@ -138,6 +140,9 @@ type Supervisor struct {
 	groups   map[groupKey]*jobGroup
 	scopeSeq uint64
 	scopes   map[string]*delegationGroupScope
+
+	// origin identifies this supervisor process in output records.
+	origin string
 }
 
 // NewSupervisor returns an initialized Supervisor.
@@ -158,6 +163,7 @@ func NewSupervisor(opts SupervisorOptions) *Supervisor {
 		protected:   make(map[string]struct{}),
 		groups:      make(map[groupKey]*jobGroup),
 		scopes:      make(map[string]*delegationGroupScope),
+		origin:      rand.Text(),
 	}
 }
 
@@ -177,6 +183,7 @@ func (s *Supervisor) SpawnAndWait(handlerCtx context.Context, job ChildJob) (too
 		select {
 		case <-state.done:
 			s.mu.Lock()
+			s.publishDeliveredLocked(state)
 			state.acked = true
 			s.pruneLocked(state)
 			result := state.result

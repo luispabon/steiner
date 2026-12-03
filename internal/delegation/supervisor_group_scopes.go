@@ -8,8 +8,13 @@ import (
 	"github.com/luispabon/steiner/internal/tool"
 )
 
+// delegationGroupScope is the conversation-scoped delegation state of one run
+// stream: reserved group names, the batch seal point, release state, and the
+// sub-agent output records of the children it accepted.
 type delegationGroupScope struct {
 	names map[string]string
+	// outputs holds one record per accepted agent, keyed by agent ID.
+	outputs map[string]agent.SubAgentOutput
 	// sealedThrough is the highest tool batch sequence sealed in this scope.
 	// Batches in a scope run sequentially with increasing sequence numbers, so
 	// one counter closes every batch up to it without per-batch state.
@@ -23,7 +28,10 @@ func (s *Supervisor) newGroupScope(seed agent.DelegationGroupLedger) string {
 	defer s.mu.Unlock()
 	s.scopeSeq++
 	id := fmt.Sprintf("scope-%d", s.scopeSeq)
-	state := &delegationGroupScope{names: make(map[string]string)}
+	state := &delegationGroupScope{
+		names:   make(map[string]string),
+		outputs: make(map[string]agent.SubAgentOutput),
+	}
 	for _, name := range seed.Clone().Names {
 		state.names[name] = ""
 	}

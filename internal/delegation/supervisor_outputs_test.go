@@ -1,0 +1,506 @@
+package delegation
+
+import (
+	"errors"
+	"fmt"
+	"sync"
+	"testing"
+
+	"github.com/luispabon/steiner/internal/agent"
+)
+
+// newOutputScope opens a fresh conversation scope for output record tests.
+func newOutputScope(s *Supervisor) string {
+	return s.newGroupScope(agent.DelegationGroupLedger{Version: agent.DelegationGroupLedgerVersion})
+}
+
+// outputsSnapshot returns the scope's ledger, failing when the scope is gone.
+func outputsSnapshot(t *testing.T, s *Supervisor, scope string) agent.SubAgentOutputLedger {
+	t.Helper()
+	ledger, ok := s.SnapshotSubAgentOutputs(scope)
+	if !ok {
+		t.Fatalf("SnapshotSubAgentOutputs(%q) reported an unknown scope", scope)
+	}
+	return ledger
+}
+
+// recordFor returns the scope's record for one agent ID.
+func recordFor(t *testing.T, s *Supervisor, scope, agentID string) (agent.SubAgentOutput, bool) {
+	t.Helper()
+	for _, record := range outputsSnapshot(t, s, scope).Records {
+		if record.AgentID == agentID {
+			return record, true
+		}
+	}
+	return agent.SubAgentOutput{}, false
+}
+
+func TestOutputRecordAcceptCompleteAndPublishAsync(t *testing.T) {
+	s, sink := newAsyncSupervisor(1)
+	scope := newOutputScope(s)
+	a := newAsyncChild("a", "")
+	a.job.GroupScope = scope
+	a.job.Objective = "ship the parser"
+	spawnAsync(batchCtx(testBatchID(1)), t, s, a)
+
+	if s.origin == "" {
+		t.Fatal("supervisor origin token is empty")
+	}
+	ledger := outputsSnapshot(t, s, scope)
+	if ledger.Version != agent.SubAgentOutputLedgerVersion {
+		t.Fatalf("ledger version = %d, want %d", ledger.Version, agent.SubAgentOutputLedgerVersion)
+	}
+	want := agent.SubAgentOutput{
+		AgentID:   "a",
+		AgentType: string(AgentTypeExplore),
+		Status:    agent.SubAgentOutputPending,
+		Objective: "ship the parser",
+		BatchID:   testBatchID(1),
+		Origin:    s.origin,
+	}
+	if len(ledger.Records) != 1 || ledger.Records[0] != want {
+		t.Fatalf("accepted records = %+v, want [%+v]", ledger.Records, want)
+	}
+
+	close(a.release)
+	if batch := recv(t, sink.ch, "completion"); len(batch) != 1 || batch[0].AgentID != "a" {
+		t.Fatalf("completion = %+v", batch)
+	}
+	waitFinished(t, s, "a")
+	if record, _ := recordFor(t, s, scope, "a"); record.Status != agent.SubAgentOutputPending || record.Output != "" {
+		t.Fatalf("record published before delivery: %+v", record)
+	}
+
+	s.MarkDelivered([]string{"call-a"})
+	want.Status = string(StatusComplete)
+	want.Output = "out-a"
+	record, ok := recordFor(t, s, scope, "a")
+	if !ok || record != want {
+		t.Fatalf("delivered record = %+v, %v, want %+v", record, ok, want)
+	}
+	if _, ok := s.SnapshotSubAgentOutputs(scope); !ok {
+		t.Fatal("unreleased scope disappeared after delivery")
+	}
+}
+
+func TestOutputRecordRejectedEnqueueWritesNone(t *testing.T) {
+	t.Run("duplicate active agent id", func(t *testing.T) {
+		s, sink := newAsyncSupervisor(2)
+		scope := newOutputScope(s)
+		a := newAsyncChild("a", "")
+		a.job.GroupScope = scope
+		spawnAsync(batchCtx(testBatchID(1)), t, s, a)
+		duplicate := newAsyncChild("a", "")
+		duplicate.job.GroupScope = scope
+		if _, _, err := s.Spawn(batchCtx(testBatchID(2)), duplicate.job); !errors.Is(err, ErrAgentAlreadyActive) {
+			t.Fatalf("duplicate spawn error = %v, want ErrAgentAlreadyActive", err)
+		}
+		record, ok := recordFor(t, s, scope, "a")
+		if !ok || record.BatchID != testBatchID(1) || record.Status != agent.SubAgentOutputPending {
+			t.Fatalf("record after rejected duplicate = %+v, %v", record, ok)
+		}
+		close(a.release)
+		recv(t, sink.ch, "completion")
+		waitFinished(t, s, "a")
+	})
+
+	t.Run("group reservation", func(t *testing.T) {
+		s := NewSupervisor(SupervisorOptions{MaxParallel: 1})
+		scope := s.newGroupScope(agent.DelegationGroupLedger{Version: agent.DelegationGroupLedgerVersion, Names: []string{"taken"}})
+		job := newAsyncChild("a", "taken")
+		job.job.GroupScope = scope
+		if _, _, err := s.Spawn(batchCtx(testBatchID(1)), job.job); err == nil {
+			t.Fatal("reused group name was accepted")
+		}
+		if ledger := outputsSnapshot(t, s, scope); len(ledger.Records) != 0 {
+			t.Fatalf("rejected enqueue recorded %+v", ledger.Records)
+		}
+	})
+
+	t.Run("outstanding cap", func(t *testing.T) {
+		s, sink := newAsyncSupervisor(1)
+		scope := newOutputScope(s)
+		a, b := newAsyncChild("a", ""), newAsyncChild("b", "")
+		a.job.GroupScope, b.job.GroupScope = scope, scope
+		spawnAsync(batchCtx(testBatchID(1)), t, s, a)
+		spawnAsync(batchCtx(testBatchID(1)), t, s, b)
+		c := newAsyncChild("c", "")
+		c.job.GroupScope = scope
+		if _, _, err := s.Spawn(batchCtx(testBatchID(1)), c.job); !errors.Is(err, ErrOutstandingCap) {
+			t.Fatalf("third spawn error = %v, want ErrOutstandingCap", err)
+		}
+		ledger := outputsSnapshot(t, s, scope)
+		if len(ledger.Records) != 2 || ledger.Records[0].AgentID != "a" || ledger.Records[1].AgentID != "b" {
+			t.Fatalf("records after cap rejection = %+v", ledger.Records)
+		}
+		close(a.release)
+		close(b.release)
+		recv(t, sink.ch, "first completion")
+		recv(t, sink.ch, "second completion")
+		waitFinished(t, s, "a")
+		waitFinished(t, s, "b")
+	})
+}
+
+func TestOutputRecordFollowUpReenqueueSupersedes(t *testing.T) {
+	s, sink := newAsyncSupervisor(1)
+	scope := newOutputScope(s)
+	first := newAsyncChild("a", "")
+	first.job.GroupScope = scope
+	first.job.Objective = "keep this objective"
+	spawnAsync(batchCtx(testBatchID(1)), t, s, first)
+	close(first.release)
+	recv(t, sink.ch, "first completion")
+	waitFinished(t, s, "a")
+	s.MarkDelivered([]string{"call-a"})
+	if record, _ := recordFor(t, s, scope, "a"); record.Status != string(StatusComplete) {
+		t.Fatalf("first record = %+v, want a complete record", record)
+	}
+
+	// follow_up re-enqueues the agent under its original ID and carried spec.
+	second := newAsyncChild("a", "")
+	second.job.GroupScope = scope
+	second.job.Objective = "keep this objective"
+	spawnAsync(batchCtx(testBatchID(2)), t, s, second)
+	record, ok := recordFor(t, s, scope, "a")
+	want := agent.SubAgentOutput{
+		AgentID:   "a",
+		AgentType: string(AgentTypeExplore),
+		Status:    agent.SubAgentOutputPending,
+		Objective: "keep this objective",
+		BatchID:   testBatchID(2),
+		Origin:    s.origin,
+	}
+	if !ok || record != want {
+		t.Fatalf("re-enqueued record = %+v, %v, want %+v", record, ok, want)
+	}
+
+	close(second.release)
+	recv(t, sink.ch, "second completion")
+	waitFinished(t, s, "a")
+	s.MarkDelivered([]string{"call-a"})
+	want.Status = string(StatusComplete)
+	want.Output = "out-a"
+	if record, ok := recordFor(t, s, scope, "a"); !ok || record != want {
+		t.Fatalf("second delivered record = %+v, %v, want %+v", record, ok, want)
+	}
+}
+
+func TestOutputRecordBlockingPublishesOnReturn(t *testing.T) {
+	s := NewSupervisor(SupervisorOptions{MaxParallel: 1})
+	scope := newOutputScope(s)
+	a := newAsyncChild("a", "")
+	a.job.GroupScope = scope
+	a.job.Objective = "blocking objective"
+	resultCh := make(chan spawnResult, 1)
+	go func() {
+		result, err := s.SpawnAndWait(batchCtx(testBatchID(3)), a.job)
+		resultCh <- spawnResult{result: result, err: err}
+	}()
+	waitClosed(t, a.started, "blocking child start")
+	if record, _ := recordFor(t, s, scope, "a"); record.Status != agent.SubAgentOutputPending {
+		t.Fatalf("record before return = %+v, want pending", record)
+	}
+	close(a.release)
+	got := recv(t, resultCh, "blocking result")
+	if got.err != nil {
+		t.Fatalf("SpawnAndWait error = %v", got.err)
+	}
+	dr, ok := got.result.Value.(Result)
+	if !ok {
+		t.Fatalf("blocking result value = %T, want Result", got.result.Value)
+	}
+	record, ok := recordFor(t, s, scope, "a")
+	if !ok {
+		t.Fatal("blocking run left no output record")
+	}
+	if record.Status != string(StatusComplete) || record.BatchID != testBatchID(3) || record.Objective != "blocking objective" {
+		t.Fatalf("blocking record = %+v", record)
+	}
+	if want := dr.ProjectToolResult().Output; record.Output != want {
+		t.Fatalf("blocking record output = %q, want %q", record.Output, want)
+	}
+}
+
+func TestOutputRecordHeldUntilDelivered(t *testing.T) {
+	s, sink := newAsyncSupervisor(2)
+	a := newAsyncChild("a", "g")
+	spawnAsync(batchCtx(testBatchID(1)), t, s, a)
+	scope := a.job.GroupScope
+	waitClosed(t, a.started, "a started")
+	close(a.release)
+	waitFinished(t, s, "a")
+	sink.none(t)
+	if record, _ := recordFor(t, s, scope, "a"); record.Status != agent.SubAgentOutputPending {
+		t.Fatalf("held completion published early: %+v", record)
+	}
+
+	s.SealGroupBatch(scope, testBatchID(1))
+	if batch := recv(t, sink.ch, "group completion"); len(batch) != 1 || batch[0].AgentID != "a" {
+		t.Fatalf("group completion = %+v", batch)
+	}
+	if record, _ := recordFor(t, s, scope, "a"); record.Status != agent.SubAgentOutputPending || record.Output != "" {
+		t.Fatalf("posted completion published before delivery: %+v", record)
+	}
+
+	s.MarkDelivered([]string{"call-a"})
+	record, ok := recordFor(t, s, scope, "a")
+	if !ok || record.Status != string(StatusComplete) || record.Output != "out-a" {
+		t.Fatalf("delivered group record = %+v, %v", record, ok)
+	}
+}
+
+func TestOutputRecordClearDoesNotPublish(t *testing.T) {
+	s, sink := newAsyncSupervisor(1)
+	a := newAsyncChild("a", "g")
+	spawnAsync(batchCtx(testBatchID(1)), t, s, a)
+	scope := a.job.GroupScope
+	waitClosed(t, a.started, "a started")
+	close(a.release)
+	waitFinished(t, s, "a")
+	if remaining := s.ClearFinishedSubAgents(scope); remaining != 0 {
+		t.Fatalf("ClearFinishedSubAgents = %d, want 0", remaining)
+	}
+	sink.none(t)
+	if record, _ := recordFor(t, s, scope, "a"); record.Status != agent.SubAgentOutputPending || record.Output != "" {
+		t.Fatalf("clear published the record: %+v", record)
+	}
+	s.MarkDelivered([]string{"call-a"})
+	if record, _ := recordFor(t, s, scope, "a"); record.Status != agent.SubAgentOutputPending || record.Output != "" {
+		t.Fatalf("late delivery published a cleared record: %+v", record)
+	}
+}
+
+func TestOutputRecordDroppedWithScope(t *testing.T) {
+	s, sink := newAsyncSupervisor(1)
+	scope, release := s.OpenGroupScope(agent.DelegationGroupLedger{Version: agent.DelegationGroupLedgerVersion})
+	a := newAsyncChild("a", "")
+	a.job.GroupScope = scope
+	spawnAsync(batchCtx(testBatchID(1)), t, s, a)
+	close(a.release)
+	recv(t, sink.ch, "completion")
+	waitFinished(t, s, "a")
+
+	release()
+	if _, ok := s.SnapshotSubAgentOutputs(scope); !ok {
+		t.Fatal("released scope dropped while a record was still unacknowledged")
+	}
+	s.MarkDelivered([]string{"call-a"})
+	if _, ok := s.SnapshotSubAgentOutputs(scope); ok {
+		t.Fatal("scope retained its output records after the last acknowledgment")
+	}
+}
+
+func TestSeedSubAgentOutputsReplacesRecordsAndRaisesCounter(t *testing.T) {
+	base := agentCounter.Load()
+	s := NewSupervisor(SupervisorOptions{MaxParallel: 1})
+	scope := newOutputScope(s)
+	id := func(seq uint64) string { return fmt.Sprintf("child-%d", seq) }
+
+	s.SeedSubAgentOutputs(scope, agent.SubAgentOutputLedger{
+		Version:      agent.SubAgentOutputLedgerVersion,
+		LastAgentSeq: base + 12,
+		Records: []agent.SubAgentOutput{
+			{AgentID: id(base + 9), Status: agent.SubAgentOutputPending},
+			{AgentID: id(base + 4), Status: string(StatusComplete), Output: "restored"},
+		},
+	})
+	got := outputsSnapshot(t, s, scope)
+	if got.LastAgentSeq != base+12 {
+		t.Fatalf("seeded LastAgentSeq = %d, want %d", got.LastAgentSeq, base+12)
+	}
+	if len(got.Records) != 2 || got.Records[0].AgentID != id(base+4) || got.Records[1].AgentID != id(base+9) {
+		t.Fatalf("seeded records = %+v", got.Records)
+	}
+	if got.Records[0].Output != "restored" {
+		t.Fatalf("restored output = %q", got.Records[0].Output)
+	}
+	if next := generateAgentID(); next != id(base+13) {
+		t.Fatalf("next agent ID = %q, want %q", next, id(base+13))
+	}
+
+	s.SeedSubAgentOutputs(scope, agent.SubAgentOutputLedger{
+		Version:      agent.SubAgentOutputLedgerVersion,
+		LastAgentSeq: base + 2,
+		Records:      []agent.SubAgentOutput{{AgentID: id(base + 2), Status: agent.SubAgentOutputPending}},
+	})
+	got = outputsSnapshot(t, s, scope)
+	if len(got.Records) != 1 || got.Records[0].AgentID != id(base+2) {
+		t.Fatalf("records after reseed = %+v", got.Records)
+	}
+	if got.LastAgentSeq != base+13 {
+		t.Fatalf("lower seed lowered the counter to %d, want %d", got.LastAgentSeq, base+13)
+	}
+
+	s.SeedSubAgentOutputs(scope, agent.SubAgentOutputLedger{
+		Version:      agent.SubAgentOutputLedgerVersion,
+		LastAgentSeq: base + 3,
+		Records:      []agent.SubAgentOutput{{AgentID: id(base + 20), Status: agent.SubAgentOutputPending}},
+	})
+	if got := outputsSnapshot(t, s, scope).LastAgentSeq; got != base+20 {
+		t.Fatalf("record sequence did not raise the counter: %d, want %d", got, base+20)
+	}
+
+	s.SeedSubAgentOutputs("unknown-scope", agent.SubAgentOutputLedger{LastAgentSeq: base + 25})
+	if _, ok := s.SnapshotSubAgentOutputs("unknown-scope"); ok {
+		t.Fatal("seed created an unknown scope")
+	}
+	if got := agentCounter.Load(); got != base+25 {
+		t.Fatalf("unknown-scope seed left counter at %d, want %d", got, base+25)
+	}
+}
+
+func TestSnapshotSubAgentOutputsSortedAndScopeIsolated(t *testing.T) {
+	s := NewSupervisor(SupervisorOptions{MaxParallel: 1})
+	first := newOutputScope(s)
+	second := newOutputScope(s)
+	s.SeedSubAgentOutputs(first, agent.SubAgentOutputLedger{
+		Version: agent.SubAgentOutputLedgerVersion,
+		Records: []agent.SubAgentOutput{
+			{AgentID: "child-10", Status: agent.SubAgentOutputPending},
+			{AgentID: "notes", Status: agent.SubAgentOutputPending},
+			{AgentID: "child-2", Status: string(StatusFailed)},
+			{AgentID: "child-x", Status: agent.SubAgentOutputPending},
+		},
+	})
+	want := []string{"child-2", "child-10", "child-x", "notes"}
+	for attempt := 0; attempt < 3; attempt++ {
+		ledger := outputsSnapshot(t, s, first)
+		var got []string
+		for _, record := range ledger.Records {
+			got = append(got, record.AgentID)
+		}
+		if len(got) != len(want) {
+			t.Fatalf("snapshot %d records = %v, want %v", attempt, got, want)
+		}
+		for i := range want {
+			if got[i] != want[i] {
+				t.Fatalf("snapshot %d order = %v, want %v", attempt, got, want)
+			}
+		}
+	}
+	ledger := outputsSnapshot(t, s, first)
+	ledger.Records[0].Output = "mutated"
+	if record, _ := recordFor(t, s, first, "child-2"); record.Output != "" {
+		t.Fatalf("snapshot mutation reached the store: %+v", record)
+	}
+
+	if got := outputsSnapshot(t, s, second); len(got.Records) != 0 {
+		t.Fatalf("second scope sees %+v", got.Records)
+	}
+	a := newAsyncChild("child-1", "")
+	a.job.GroupScope = second
+	ticket, _, err := s.Spawn(batchCtx(testBatchID(1)), a.job)
+	if err != nil || ticket.AgentID != "child-1" {
+		t.Fatalf("Spawn(%q) = %+v, %v", "child-1", ticket, err)
+	}
+	if _, ok := recordFor(t, s, first, "child-1"); ok {
+		t.Fatal("record from one scope is visible in another")
+	}
+	if _, ok := recordFor(t, s, second, "child-1"); !ok {
+		t.Fatal("accepted record missing from its own scope")
+	}
+	close(a.release)
+	waitFinished(t, s, "child-1")
+}
+
+func TestOriginTokenIsPerSupervisor(t *testing.T) {
+	a := NewSupervisor(SupervisorOptions{MaxParallel: 1})
+	b := NewSupervisor(SupervisorOptions{MaxParallel: 1})
+	if a.origin == "" || b.origin == "" {
+		t.Fatalf("origin tokens = %q, %q", a.origin, b.origin)
+	}
+	if a.origin == b.origin {
+		t.Fatalf("two supervisors share origin token %q", a.origin)
+	}
+}
+
+func TestOutputRecordsConcurrentAcceptPublishSnapshot(t *testing.T) {
+	s, sink := newAsyncSupervisor(4)
+	scope := newOutputScope(s)
+	const count = 8
+	children := make([]*asyncChild, count)
+	start := make(chan struct{})
+	var spawns sync.WaitGroup
+	for i := range children {
+		children[i] = newAsyncChild(fmt.Sprintf("child-%d", i+1), "")
+		children[i].job.GroupScope = scope
+		spawns.Add(1)
+		go func(child *asyncChild) {
+			defer spawns.Done()
+			<-start
+			if _, _, err := s.Spawn(batchCtx(testBatchID(1)), child.job); err != nil {
+				t.Errorf("Spawn(%s): %v", child.job.AgentID, err)
+			}
+		}(children[i])
+	}
+
+	stop := make(chan struct{})
+	var observers sync.WaitGroup
+	observers.Add(2)
+	go func() {
+		defer observers.Done()
+		for {
+			select {
+			case <-stop:
+				return
+			default:
+				if _, ok := s.SnapshotSubAgentOutputs(scope); !ok {
+					t.Error("scope disappeared while records were live")
+					return
+				}
+			}
+		}
+	}()
+	go func() {
+		defer observers.Done()
+		calls := make([]string, 0, count)
+		for _, child := range children {
+			calls = append(calls, child.job.ParentCallID)
+		}
+		for {
+			select {
+			case <-stop:
+				return
+			default:
+				s.MarkDelivered(calls)
+			}
+		}
+	}()
+
+	close(start)
+	spawns.Wait()
+	states := make([]*jobState, count)
+	for i, child := range children {
+		states[i] = jobFor(s, child.job.AgentID)
+		if states[i] == nil {
+			t.Fatalf("job state for %s missing before completion", child.job.AgentID)
+		}
+	}
+	for _, child := range children {
+		close(child.release)
+	}
+	for range children {
+		recv(t, sink.ch, "concurrent completion")
+	}
+	for _, state := range states {
+		waitClosed(t, state.done, "concurrent child completion")
+	}
+	close(stop)
+	observers.Wait()
+	s.MarkDelivered([]string{"call-child-1", "call-child-2", "call-child-3", "call-child-4", "call-child-5", "call-child-6", "call-child-7", "call-child-8"})
+
+	ledger := outputsSnapshot(t, s, scope)
+	if len(ledger.Records) != count {
+		t.Fatalf("final records = %+v, want %d", ledger.Records, count)
+	}
+	for i, record := range ledger.Records {
+		wantID := fmt.Sprintf("child-%d", i+1)
+		if record.AgentID != wantID {
+			t.Fatalf("record %d = %q, want %q", i, record.AgentID, wantID)
+		}
+		if record.Status != string(StatusComplete) || record.Output != "out-"+wantID {
+			t.Fatalf("record %s = %+v, want a complete out-%s", wantID, record, wantID)
+		}
+	}
+}

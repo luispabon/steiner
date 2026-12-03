@@ -63,6 +63,18 @@ The conversation driver (`internal/agent/conversation_driver.go`) calls `Supervi
 
 On success it acknowledges and prunes each job, removes it from its `jobGroup` (`discardGroupMemberLocked`, `supervisor_groups.go`), and deletes any group left empty, so a later `SealGroupBatch` cannot post the discarded members. It does not post to the completion sink itself, and a later `MarkDelivered` finds the jobs already acknowledged. The discarded jobs also leave `Supervisor.Ledger()`, so the old driver's retire save (`writeLineageAs`, `internal/interactive/driver_host.go`) omits them from the replaced session's `SubAgentLedger`. `/clear` calls this only when the live driver is waiting with completions held and every outstanding result is finished in that driver's group scope; `/new`, session switching, and forking still refuse every pending result through `pendingRefusalLocked` (`internal/interactive/persistence.go`).
 
+## Output records
+
+`Supervisor` keeps one output record per accepted child on the conversation-scoped delegation state (`delegationGroupScope.outputs`, `supervisor_group_scopes.go`). Records are keyed by agent ID, so a scope key alone selects them, and they are dropped when the scope is deleted; hosts snapshot before releasing a scope. Every read and write happens under `Supervisor.mu`.
+
+- **Origin.** `NewSupervisor` (`supervisor.go`) sets `Supervisor.origin` from `crypto/rand.Text()`, one token per supervisor process, and every accepted record carries it.
+- **Accept.** `enqueue` (`supervisor_queue.go`) writes a `pending` record (`agent.SubAgentOutputPending`, `internal/agent/sub_agent_outputs.go`) with the agent ID, type, objective, and producing batch ID. A rejected enqueue writes nothing. A `follow_up` re-enqueue replaces the agent's earlier record with a fresh pending one, so a record never keeps a superseded result. Jobs without a group scope record nothing; blocking runs are recorded because they enqueue too.
+- **Complete.** `completeLocked` (`supervisor_async.go`) stores `ProjectToolResult().Output` for a complete result, the same provider-facing text the parent receives. The record itself stays pending.
+- **Publish.** `MarkDelivered` (`supervisor_async.go`) publishes each completion the parent has consumed unless a group still holds it, and `SpawnAndWait` (`supervisor.go`) publishes when a blocking run returns with a completion. Publication sets the completion status and, for a complete result, the stored output. Group-held results stay pending until delivered, and `ClearFinishedSubAgents` never publishes.
+- **Seed and snapshot.** `SeedSubAgentOutputs` replaces a scope's records with a persisted ledger and raises the agent ID counter to `max(LastAgentSeq, highest record sequence)`; the counter never moves backwards. `SnapshotSubAgentOutputs` returns a versioned ledger sorted by agent sequence, unparsable IDs last by string, and reports `ok=false` for a scope that is unknown or already deleted.
+
+Completions still reach the sink through `postList.deliver()` after the supervisor unlock, so supervisor code never calls the conversation driver while holding `Supervisor.mu`.
+
 ## Worktree provisioning
 
 For a worktree-isolated type (`UsesWorktree` in `agent_type.go`: `code` and `documentor`), the `Prepare` hook (`provisionCodePlan`, `specialized_worktree.go`) runs these steps at dequeue, before `BuildChildRun`:
