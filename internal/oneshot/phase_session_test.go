@@ -2,9 +2,11 @@ package oneshot
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/luispabon/steiner/internal/agent"
@@ -169,6 +171,69 @@ func TestRunPhaseSessionCreateFailureSkipsRunner(t *testing.T) {
 	}
 	if got := params.Manifest.PhaseStatuses[PhasePlan]; got != PhaseStatusFailed {
 		t.Fatalf("phase status = %q, want failed", got)
+	}
+}
+
+func TestPhaseSessionPersistsSubAgentOutputs(t *testing.T) {
+	sessions := &recordingSessionStore{}
+	o := &Orchestrator{deps: Dependencies{SessionStore: sessions, Identity: RunIdentity{ID: "abc123"}, Task: "t"}}
+	ps, err := o.newPhaseSession(PhaseImplement, "m")
+	if err != nil {
+		t.Fatalf("newPhaseSession: %v", err)
+	}
+	if got := sessions.sessions[0].SubAgentOutputs; got != nil {
+		t.Fatalf("new phase session outputs = %+v, want none", got)
+	}
+	ledger := agent.SubAgentOutputLedger{
+		Version:      agent.SubAgentOutputLedgerVersion,
+		LastAgentSeq: 2,
+		Records:      []agent.SubAgentOutput{{AgentID: "a2", AgentType: "explore", Status: "complete", Output: "found it"}},
+	}
+	if err := ps.save(context.Background(), agent.DriverSnapshot{Conversation: userMessages("x"), OutputLedger: ledger}); err != nil {
+		t.Fatalf("save with outputs: %v", err)
+	}
+	got := sessions.sessions[0].SubAgentOutputs
+	if got == nil || got.Version != ledger.Version || got.LastAgentSeq != ledger.LastAgentSeq || !slices.Equal(got.Records, ledger.Records) {
+		t.Fatalf("saved outputs = %+v, want %+v", got, ledger)
+	}
+	ledger.Records[0].Output = "changed"
+	if got := sessions.sessions[0].SubAgentOutputs.Records[0].Output; got != "found it" {
+		t.Fatalf("saved output = %q, want an independent clone", got)
+	}
+
+	if err := ps.saveResult(RunResult{Conversation: userMessages("x", "y")}); err != nil {
+		t.Fatalf("saveResult with outputs: %v", err)
+	}
+	if got := sessions.sessions[0].SubAgentOutputs; got == nil || got.Records[0].Output != "found it" {
+		t.Fatalf("outputs after final save = %+v, want the saved ledger", got)
+	}
+	if err := ps.saveResult(RunResult{}); err != nil {
+		t.Fatalf("saveResult without conversation: %v", err)
+	}
+	if got := sessions.sessions[0].SubAgentOutputs; got == nil || got.Records[0].Output != "found it" {
+		t.Fatalf("outputs after empty result = %+v, want the saved ledger", got)
+	}
+
+	empty := agent.SubAgentOutputLedger{Version: agent.SubAgentOutputLedgerVersion, LastAgentSeq: 2}
+	if err := ps.save(context.Background(), agent.DriverSnapshot{Conversation: userMessages("x", "y"), OutputLedger: empty}); err != nil {
+		t.Fatalf("save without records: %v", err)
+	}
+	sess := sessions.sessions[0]
+	if sess.SubAgentOutputs != nil {
+		t.Fatalf("outputs after empty ledger = %+v, want none", sess.SubAgentOutputs)
+	}
+	encoded, err := json.Marshal(sess)
+	if err != nil {
+		t.Fatalf("marshal session: %v", err)
+	}
+	if strings.Contains(string(encoded), "sub_agent_outputs") {
+		t.Fatalf("session JSON = %s, want no sub_agent_outputs key", encoded)
+	}
+	if err := ps.saveResult(RunResult{Conversation: userMessages("x", "y")}); err != nil {
+		t.Fatalf("final save without records: %v", err)
+	}
+	if got := sessions.sessions[0].SubAgentOutputs; got != nil {
+		t.Fatalf("outputs after final save = %+v, want none", got)
 	}
 }
 

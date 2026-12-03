@@ -253,6 +253,11 @@ func (r phaseRunner) RunPhase(ctx context.Context, in oneshot.PhaseRunInput) (on
 		host.background = sup
 		host.setSink = sup.SetCompletionSink
 		host.canceller = delegationCanceller{s: sup}
+		// The driver calls this under its output mutex, so it only takes the
+		// supervisor mutex (outputMu then supervisor.mu).
+		host.snapshotOutputs = func() (agent.SubAgentOutputLedger, bool) {
+			return sup.SnapshotSubAgentOutputs(groupScope)
+		}
 	}
 	return runPhaseOnDriver(ctx, in, host)
 }

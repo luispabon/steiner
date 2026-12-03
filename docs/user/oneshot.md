@@ -41,6 +41,7 @@ From an interactive session:
 - **Approvals.** Oneshot never prompts and never approves. Edits inside the run worktree need no approval, and every approval request is denied: a `mutate` or `bash` path outside the worktree is refused instead of approved, and a sandbox denial is returned to the model without an unsandboxed retry. `paths.project_root_only` defaults to `true`; setting it to `false` turns off this path refusal. It is not a substitute for the subprocess sandbox. MCP tools that require approval are denied.
 - **Advisor.** The advisor is always available to oneshot phases, using the profile's `advisor` model or `default_model`.
 - **Sub-agents.** Children run in the background while the phase continues. A phase finishes only after every child it started has finished and its result is recorded.
+- **Phase sessions.** Each phase saves its conversation, and the outputs of sub-agents it delegated, to its own session. Outputs stay with the phase that produced them: a later phase, or a resumed attempt of the same phase, starts with none.
 - **Budget.** Each phase has the same completion-token budget as a normal run (`limits.max_tokens`), counted across all its turns. If it runs out with children still running, they are cancelled and the phase fails.
 
 When the run finishes, the CLI prints the report path and the manifest as JSON.

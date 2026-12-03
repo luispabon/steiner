@@ -93,9 +93,11 @@ Phase runners build compaction fallback providers through the runtime `providerF
 
 `newPhaseSession` creates a session titled `<phase> phase: <task>` before the phase runs, records its ID in `phase_session_ids`, and writes the manifest. `PhaseRunInput.Session` carries the ID and a `Save` callback for that session.
 
-Each driver snapshot saves the session with its outstanding sub-agent ledger (`sub_agent_ledger`, `internal/session/session.go`), so a crash mid-phase leaves the ledger on disk. After the phase, `saveResult` saves once more with the last stored ledger. It does nothing when the phase recorded no conversation lineage.
+Each driver snapshot saves the session with its outstanding sub-agent ledger (`sub_agent_ledger`) and, when the phase's delegation scope holds recorded sub-agent outputs, its output ledger (`sub_agent_outputs`, `internal/session/session.go`), so a crash mid-phase leaves both on disk. `phaseRunner.RunPhase` (`cmd/steiner/cmd_oneshot.go`) binds `DriverOptions.SnapshotSubAgentOutputs` to `Supervisor.SnapshotSubAgentOutputs(groupScope)`. The driver calls that callback under its output mutex, and the callback takes only the supervisor mutex, so the lock order is the driver's output mutex then `Supervisor.mu`; it must never take the interactive session lock or reenter the driver. `phaseSession.save` clones the ledger and writes it only when it holds records; an empty ledger sets the field to nil, leaving no `sub_agent_outputs` key in the session file.
 
-Each phase attempt has one session. Resume starts the interrupted phase with a new session and leaves the old one on disk. Compaction history is archived per phase session. `phaseHistoryArchive` (`cmd/steiner/cmd_oneshot.go`) keys each archive by the phase session ID. Archive storage and write rules are in [Compaction history archive](context-management.md#compaction-history-archive). The phase session archive is not a run-level archive.
+After the phase, `saveResult` saves once more and keeps the ledger the driver last saved. It does nothing when the phase recorded no conversation lineage.
+
+Each phase is a distinct conversation and session: its driver starts with no seeded output ledger, and no phase reads a ledger another phase or an earlier attempt saved. Resume starts the interrupted phase with a new session and leaves the old one on disk. Compaction history is archived per phase session. `phaseHistoryArchive` (`cmd/steiner/cmd_oneshot.go`) keys each archive by the phase session ID. Archive storage and write rules are in [Compaction history archive](context-management.md#compaction-history-archive). The phase session archive is not a run-level archive.
 
 ## Run manifest
 

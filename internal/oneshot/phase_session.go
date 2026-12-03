@@ -40,7 +40,8 @@ func (p *phaseSession) id() string {
 
 // save persists a driver snapshot to the phase session.
 func (p *phaseSession) save(_ context.Context, snap agent.DriverSnapshot) error {
-	return p.saveState(lineageOf(snap.Lineage, snap.Conversation), snap.Ledger)
+	outputs := snap.OutputLedger
+	return p.saveState(lineageOf(snap.Lineage, snap.Conversation), snap.Ledger, &outputs)
 }
 
 // saveResult does the final save from a finished run. A result without any
@@ -52,20 +53,32 @@ func (p *phaseSession) saveResult(result RunResult) error {
 	}
 	p.mu.Lock()
 	ledger := p.sess.SubAgentLedger
+	outputs := p.sess.SubAgentOutputs
 	p.mu.Unlock()
-	return p.saveState(lineage, ledger)
+	return p.saveState(lineage, ledger, outputs)
 }
 
-func (p *phaseSession) saveState(lineage agent.ConversationLineage, ledger []agent.SubAgentLedgerEntry) error {
+func (p *phaseSession) saveState(lineage agent.ConversationLineage, ledger []agent.SubAgentLedgerEntry, outputs *agent.SubAgentOutputLedger) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	next := p.sess.WithLineage(lineage)
 	next.SubAgentLedger = slices.Clone(ledger)
+	next.SubAgentOutputs = cloneSubAgentOutputs(outputs)
 	if err := p.store.Save(next); err != nil {
 		return fmt.Errorf("save phase session: %w", err)
 	}
 	p.sess = next
 	return nil
+}
+
+// cloneSubAgentOutputs returns an independent copy of a ledger with records, or
+// nil when it holds none, so an empty ledger leaves the session key absent.
+func cloneSubAgentOutputs(ledger *agent.SubAgentOutputLedger) *agent.SubAgentOutputLedger {
+	if ledger == nil || len(ledger.Records) == 0 {
+		return nil
+	}
+	clone := ledger.Clone()
+	return &clone
 }
 
 func lineageOf(lineage agent.ConversationLineage, conversation []agent.Message) agent.ConversationLineage {
