@@ -31,7 +31,7 @@ const preCommitChecklistBlock = "### Pre-Commit Checklist\n" +
 // only. The surrounding prose deliberately differs ("The review-fix delegated
 // agent must:" vs "The fix delegated agent must:"), so the pinned span is the
 // bullet list itself rather than the whole section.
-const fixDelegationBulletsBlock = "- receive only the approved findings, fix plan, relevant files, constraints, and verification strategy; the orchestrator passes a review result through `context_from` only when every finding in it is approved\n" +
+const fixDelegationBulletsBlock = "- receive only the approved findings, fix plan, relevant files, constraints, and verification strategy; the orchestrator passes a review result through `context_from` only when it is complete, already received, and every finding in it is approved\n" +
 	"- use `documentor` for documentation-only fixes and `code` for code or mixed fixes\n" +
 	"- run the pre-commit checklist before committing (see below)\n" +
 	"- commit its changes on the runtime-provided `delegate/` branch\n" +

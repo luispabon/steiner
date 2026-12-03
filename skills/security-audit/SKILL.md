@@ -155,7 +155,7 @@ Role prefix (`<lens>` is the lens name):
 SECURITY AUDIT — FINDER: <lens>. Hunt for exploitable weaknesses in the assigned components from an attacker's perspective. This is not a correctness review.
 ```
 
-Context: snapshot block, lens checklist, components and files assigned from the map, and the one-hop rule. Pass the map sub-agent's ID in `context_from` so it reads the map itself, and keep component assignment in Context.
+Context: snapshot block, lens checklist, components and files assigned from the map, and the one-hop rule. Once the map sub-agent's result is complete and received, pass its ID in `context_from` so the finder reads the map itself, and keep component assignment in Context.
 
 Deliverable contract:
 
@@ -194,7 +194,7 @@ Parent work, no sub-agent:
 
 ## Phase: Verify
 
-One fresh `evaluate` sub-agent per candidate, no cap. Never reuse a finder, batch claims, or use `follow_up`.
+One fresh `evaluate` sub-agent per candidate, no cap. Never reuse a finder, batch claims, or use `follow_up`. Never pass `context_from` when dispatching a verifier: it would give the verifier the finder's reasoning.
 
 Role prefix:
 
@@ -202,7 +202,7 @@ Role prefix:
 SECURITY AUDIT — VERIFIER. Try to disprove the claim below by tracing the code yourself. Do not assume it is true.
 ```
 
-Context holds only: snapshot block, candidate ID, title, location(s), preconditions, and the alleged source-to-impact path as a neutral hypothesis. Never include finder reasoning, self-critique, confidence, severity, or persuasive framing. Never set `context_from`: it would leak finder reasoning. Constraints add: do not call the `advisor` tool.
+Context holds only: snapshot block, candidate ID, title, location(s), preconditions, and the alleged source-to-impact path as a neutral hypothesis. Never include finder reasoning, self-critique, confidence, severity, or persuasive framing. Constraints add: do not call the `advisor` tool.
 
 For an out-of-lens candidate, give only the location and the suspicion stated neutrally, and mark the path "not established — trace it yourself". Never invent preconditions or a path; `unresolved` is an acceptable outcome.
 
