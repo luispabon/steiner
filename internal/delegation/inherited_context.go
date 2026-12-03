@@ -160,7 +160,9 @@ func inheritedContextSection(ctx context.Context, p inheritedParams, records []a
 	if window <= 0 {
 		return section, nil
 	}
-	capTokens := window * inheritedContextWindowPercent / 100
+	// Divide rather than multiply by the percentage: window*25 overflows a
+	// positive int near MaxInt, and the constant divides 100 exactly.
+	capTokens := window / (100 / inheritedContextWindowPercent)
 	total, err := estimateInheritedTokens(ctx, p, section)
 	if err != nil {
 		return "", err

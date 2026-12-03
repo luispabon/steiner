@@ -156,17 +156,25 @@ func resolveOutputsLocked(scope, batchID, selfID string, ids []string, jobs map[
 			ok = append(ok, record)
 		}
 	}
-	return ok, failures, eligibleOutputs(records, batchID)
+	return ok, failures, eligibleOutputs(records, batchID, selfID)
 }
 
 // eligibleOutputs returns the newest complete, non-empty results of the scope
-// that the current batch did not produce, newest first, capped at
-// maxEligibleResults. Records without a parsed sequence count as oldest, so
-// the cap drops them before any parsed result.
-func eligibleOutputs(records map[string]agent.SubAgentOutput, batchID string) []agent.SubAgentOutput {
+// that the receiver could reference, newest first, capped at
+// maxEligibleResults. It excludes the caller's own record and, mirroring
+// classification, a result the current batch produced only when both batch IDs
+// are non-empty and equal. Records without a parsed sequence count as oldest,
+// so the cap drops them before any parsed result.
+func eligibleOutputs(records map[string]agent.SubAgentOutput, batchID, selfID string) []agent.SubAgentOutput {
 	eligible := make([]agent.SubAgentOutput, 0, len(records))
 	for _, record := range records {
-		if record.Status == string(StatusComplete) && record.Output != "" && record.BatchID != batchID {
+		if record.AgentID == selfID {
+			continue
+		}
+		if record.BatchID != "" && record.BatchID == batchID {
+			continue
+		}
+		if record.Status == string(StatusComplete) && record.Output != "" {
 			eligible = append(eligible, record)
 		}
 	}

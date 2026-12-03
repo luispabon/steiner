@@ -902,6 +902,30 @@ func TestResolveOutputsScopeIsolation(t *testing.T) {
 	}
 }
 
+func TestResolveOutputsEligibleEmptyBatchAndSelfExclusion(t *testing.T) {
+	s := NewSupervisor(SupervisorOptions{MaxParallel: 1})
+	scope := newOutputScope(s)
+	putOutputRecord(t, s, scope, agent.SubAgentOutput{
+		AgentID: "child-1", AgentType: "explore", Status: string(StatusComplete), BatchID: "", Output: "one",
+	})
+	putOutputRecord(t, s, scope, agent.SubAgentOutput{
+		AgentID: "child-2", AgentType: "code", Status: string(StatusComplete), BatchID: testBatchID(1), Output: "two",
+	})
+
+	ok, failures, eligible := s.resolveOutputs(scope, "", "child-2", []string{"child-1"})
+	if len(failures) != 0 || len(ok) != 1 || ok[0].AgentID != "child-1" {
+		t.Fatalf("empty-batch resolution = %+v, %+v; want child-1 resolved", ok, failures)
+	}
+	if got := resolveIDs(eligible); !reflect.DeepEqual(got, []string{"child-1"}) {
+		t.Fatalf("eligible IDs = %v, want [child-1] (empty batch passes, self excluded)", got)
+	}
+
+	_, failures, _ = s.resolveOutputs(scope, testBatchID(1), "", []string{"child-2"})
+	if len(failures) != 1 || failures[0].Kind != refFailureSameBatch {
+		t.Fatalf("non-empty same-batch failures = %+v, want sameBatch", failures)
+	}
+}
+
 func TestResolveOutputsEligibleNewestTwenty(t *testing.T) {
 	s := NewSupervisor(SupervisorOptions{MaxParallel: 1})
 	scope := newOutputScope(s)
