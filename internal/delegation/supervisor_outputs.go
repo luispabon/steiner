@@ -68,6 +68,20 @@ func (s *Supervisor) publishDeliveredLocked(state *jobState) {
 	scope.outputs[state.job.AgentID] = record
 }
 
+// ownsAgent reports whether the conversation scope holds an output record for
+// agentID that this supervisor process accepted. Records of another process
+// keep their foreign origin, so only a child started here is resumable.
+func (s *Supervisor) ownsAgent(scope, id string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	state := s.scopes[scope]
+	if state == nil {
+		return false
+	}
+	record, ok := state.outputs[id]
+	return ok && record.Origin == s.origin
+}
+
 // seededLostStatus is the status a seeded pending record takes: the child's
 // supervising process is gone, so the host delivers it as lost
 // (agent.LostSubAgentCompletion) and the record must match that vocabulary.

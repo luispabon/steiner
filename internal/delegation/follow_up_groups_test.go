@@ -30,6 +30,7 @@ func TestFollowUpMixedGroupOrders(t *testing.T) {
 			deps.GroupScope = deps.Supervisor.newGroupScope(agent.DelegationGroupLedger{Version: agent.DelegationGroupLedgerVersion})
 			deps.SubAgentCfg = config.SubAgentConfig{MaxTurns: 3, MaxTokens: 30, MaxFollowUps: 10, MaxParallel: 4}
 			deps.SessionStore.Save(followUpGroupSession("warm-" + order))
+			seedOwnedFollowUpOutput(t, deps.Supervisor, deps.GroupScope, "warm-"+order)
 			deps.Events = &recordingEventSink{}
 			subDeps := deps.SubAgentHandlerDeps
 			specialized := SpecializedToolDeps{SubAgentHandlerDeps: subDeps}
@@ -125,6 +126,7 @@ func TestFollowUpOmittedGroupIsUngroupedAndReuseRejected(t *testing.T) {
 	store.Save(followUpGroupSession("warm"))
 	s, sink := newAsyncSupervisor(2)
 	scope := s.newGroupScope(agent.DelegationGroupLedger{Version: agent.DelegationGroupLedgerVersion, Names: []string{"old-name"}})
+	seedOwnedFollowUpOutput(t, s, scope, "warm")
 	deps := SubAgentHandlerDeps{
 		SubAgentCfg: config.SubAgentConfig{MaxTurns: 3, MaxTokens: 30, MaxFollowUps: 10, MaxParallel: 2},
 		Runner: &mockRunner{runFunc: func(_ context.Context, req agent.RunRequest) (agent.RunState, error) {
@@ -209,6 +211,7 @@ func TestFollowUpRejectedAdmissionLeavesSessionAndGroupNames(t *testing.T) {
 			beforeCopy := cloneFollowUpTestSession(store)
 			s, _ := newAsyncSupervisor(2)
 			scope := s.newGroupScope(agent.DelegationGroupLedger{Version: agent.DelegationGroupLedgerVersion})
+			seedOwnedFollowUpOutput(t, s, scope, "warm")
 			input := tc.input
 			if input == nil {
 				input = map[string]any{"agent_id": "warm", "message": "continue", "group": "reject-" + tc.name}
@@ -266,6 +269,7 @@ func TestFollowUpBusyRejectionDoesNotReserveGroup(t *testing.T) {
 	original := cloneFollowUpTestSession(store)
 	s, _ := newAsyncSupervisor(1)
 	scope := s.newGroupScope(agent.DelegationGroupLedger{Version: agent.DelegationGroupLedgerVersion})
+	seedOwnedFollowUpOutput(t, s, scope, "warm")
 	block := make(chan struct{})
 	_, _, err := s.Spawn(batchCtx(testBatchID(3)), ChildJob{AgentID: "warm", Execute: func(context.Context) (tool.ExecutionResult, error) {
 		<-block
@@ -298,6 +302,7 @@ func TestFollowUpConcurrentBusyRejectionDoesNotReserveRejectedName(t *testing.T)
 	release := make(chan struct{})
 	s, sink := newAsyncSupervisor(2)
 	scope := s.newGroupScope(agent.DelegationGroupLedger{Version: agent.DelegationGroupLedgerVersion})
+	seedOwnedFollowUpOutput(t, s, scope, "warm")
 	runner := &mockRunner{runFunc: func(_ context.Context, req agent.RunRequest) (agent.RunState, error) {
 		close(started)
 		<-release
@@ -373,6 +378,7 @@ func TestFollowUpQueuedAndFinishedUndeliveredRejections(t *testing.T) {
 			original := cloneFollowUpTestSession(store)
 			s, sink := newAsyncSupervisor(1)
 			scope := s.newGroupScope(agent.DelegationGroupLedger{Version: agent.DelegationGroupLedgerVersion})
+			seedOwnedFollowUpOutput(t, s, scope, "warm")
 			block := make(chan struct{})
 			_, _, err := s.Spawn(batchCtx(testBatchID(5)), ChildJob{AgentID: "blocker", ParentCallID: "blocker-call", Execute: func(context.Context) (tool.ExecutionResult, error) { <-block; return tool.ExecutionResult{}, nil }})
 			if err != nil {

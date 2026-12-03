@@ -100,7 +100,8 @@ A child that stops because the same tool error repeats also returns `failed`. Wh
 - Each follow-up runs with a fresh `max_turns` and token budget.
 - A single child accepts at most `sub_agent.max_follow_ups` follow-ups.
 - A follow-up to a `code` or `documentor` child fails if its worktree has been removed or is on a different branch.
-- A follow-up fails while the target is running, queued, or has an undelivered result, and for a child from an earlier Steiner process.
+- A follow-up fails while the target is running, queued, or has an undelivered result.
+- `follow_up` only resumes an agent that this Steiner process started in the current conversation. A forked conversation shares its parent's child sessions; a child from another conversation or an earlier process is refused.
 - Each follow-up to a `vision` child re-sends the image, so it costs a full image request.
 
 ### Turn budget

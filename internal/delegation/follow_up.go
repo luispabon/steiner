@@ -213,6 +213,9 @@ func validateFollowUp(input map[string]any, deps SubAgentHandlerDeps) (string, s
 	if !ok {
 		return "", "", nil, errFollowUpNoSession(agentID)
 	}
+	if deps.GroupScope != "" && deps.Supervisor != nil && !deps.Supervisor.ownsAgent(deps.GroupScope, agentID) {
+		return "", "", nil, errFollowUpNoSession(agentID)
+	}
 	return agentID, message, session, nil
 }
 
