@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -143,6 +144,279 @@ func TestSnapshotDelegationGroupsSeedWithoutCallback(t *testing.T) {
 	snap := driver.Snapshot()
 	if len(snap.GroupLedger.Names) != 1 || snap.GroupLedger.Names[0] != "saved" {
 		t.Fatalf("snapshot ledger = %#v", snap.GroupLedger)
+	}
+}
+
+func TestSnapshotSubAgentOutputsOutsideLockAndClones(t *testing.T) {
+	seed := SubAgentOutputLedger{Version: SubAgentOutputLedgerVersion, LastAgentSeq: 1, Records: []SubAgentOutput{{AgentID: "seed", Status: SubAgentOutputPending}}}
+	callbackLedger := SubAgentOutputLedger{Version: SubAgentOutputLedgerVersion, LastAgentSeq: 2, Records: []SubAgentOutput{{AgentID: "callback", Status: "complete"}}}
+	calls := 0
+	var driver *ConversationDriver
+	driver = NewConversationDriver(DriverOptions{
+		OutputLedger: &seed,
+		SnapshotSubAgentOutputs: func() (SubAgentOutputLedger, bool) {
+			calls++
+			if !driverMutexAccessible(driver) {
+				t.Error("driver mutex held while snapshotting sub-agent outputs")
+			}
+			return callbackLedger, true
+		},
+	}, nil, ConversationLineage{})
+	seed.Records[0].AgentID = "mutated seed"
+	snap := driver.Snapshot()
+	if got := snap.OutputLedger; got.Version != SubAgentOutputLedgerVersion || got.LastAgentSeq != 2 ||
+		len(got.Records) != 1 || got.Records[0].AgentID != "callback" {
+		t.Fatalf("snapshot output ledger = %#v", got)
+	}
+	if calls != 1 {
+		t.Fatalf("callback calls = %d, want 1", calls)
+	}
+	snap.OutputLedger.Records[0].AgentID = "mutated snapshot"
+	if callbackLedger.Records[0].AgentID != "callback" {
+		t.Fatalf("snapshot aliases callback ledger: %#v", callbackLedger)
+	}
+}
+
+func TestSnapshotSubAgentOutputsFallback(t *testing.T) {
+	seed := SubAgentOutputLedger{Version: SubAgentOutputLedgerVersion, LastAgentSeq: 1, Records: []SubAgentOutput{{AgentID: "seed"}}}
+	callbackLedger := SubAgentOutputLedger{Version: SubAgentOutputLedgerVersion, LastAgentSeq: 2, Records: []SubAgentOutput{{AgentID: "callback"}}}
+	ok := false
+	driver := NewConversationDriver(DriverOptions{
+		OutputLedger: &seed,
+		SnapshotSubAgentOutputs: func() (SubAgentOutputLedger, bool) {
+			return callbackLedger, ok
+		},
+	}, nil, ConversationLineage{})
+	tests := []struct {
+		name      string
+		ok        bool
+		wantAgent string
+		wantSeq   uint64
+	}{
+		{name: "failed snapshot uses seed", wantAgent: "seed", wantSeq: 1},
+		{name: "successful snapshot records callback", ok: true, wantAgent: "callback", wantSeq: 2},
+		{name: "failure after success keeps last successful", wantAgent: "callback", wantSeq: 2},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ok = tt.ok
+			got := driver.Snapshot().OutputLedger
+			if got.Version != SubAgentOutputLedgerVersion || got.LastAgentSeq != tt.wantSeq ||
+				len(got.Records) != 1 || got.Records[0].AgentID != tt.wantAgent {
+				t.Fatalf("output ledger = %#v, want agent %q seq %d", got, tt.wantAgent, tt.wantSeq)
+			}
+		})
+	}
+	snap := driver.Snapshot()
+	snap.OutputLedger.Records[0].AgentID = "mutated snapshot"
+	if got := driver.Snapshot().OutputLedger; len(got.Records) != 1 || got.Records[0].AgentID != "callback" {
+		t.Fatalf("fallback ledger aliases returned snapshot: %#v", got)
+	}
+}
+
+func TestSnapshotSubAgentOutputsSeedWithoutCallback(t *testing.T) {
+	seed := SubAgentOutputLedger{Version: SubAgentOutputLedgerVersion, LastAgentSeq: 3, Records: []SubAgentOutput{{AgentID: "seed"}}}
+	driver := NewConversationDriver(DriverOptions{OutputLedger: &seed}, nil, ConversationLineage{})
+	seed.Records[0].AgentID = "mutated seed"
+	snap := driver.Snapshot().OutputLedger
+	if snap.Version != SubAgentOutputLedgerVersion || snap.LastAgentSeq != 3 || len(snap.Records) != 1 || snap.Records[0].AgentID != "seed" {
+		t.Fatalf("snapshot output ledger = %#v", snap)
+	}
+	empty := NewConversationDriver(DriverOptions{}, nil, ConversationLineage{})
+	if got := empty.Snapshot().OutputLedger; got.Version != 0 || len(got.Records) != 0 {
+		t.Fatalf("unseeded output ledger = %#v, want zero", got)
+	}
+}
+
+func TestSaveTransitionSnapshotsSubAgentOutputsOutsideLock(t *testing.T) {
+	tests := []struct {
+		name string
+		run  func(*driverHarness)
+	}{
+		{
+			name: "dispatch and run checkpoints",
+			run: func(h *driverHarness) {
+				h.start()
+				h.d.Submit("go", nil, SubmitMeta{})
+				h.nextRun().finish()
+				h.waitQuiescent()
+			},
+		},
+		{
+			name: "cancellation and finalization",
+			run: func(h *driverHarness) {
+				h.start()
+				h.d.Submit("go", nil, SubmitMeta{})
+				h.nextRun()
+				h.closeDriver()
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			seed := SubAgentOutputLedger{Version: SubAgentOutputLedgerVersion, LastAgentSeq: 1, Records: []SubAgentOutput{{AgentID: "seed"}}}
+			live := SubAgentOutputLedger{Version: SubAgentOutputLedgerVersion, LastAgentSeq: 2, Records: []SubAgentOutput{{AgentID: "live"}}}
+			var driver *ConversationDriver
+			var blocked atomic.Bool
+			h := newDriverHarnessOpts(t, nil, nil, func(opts *DriverOptions) {
+				opts.OutputLedger = &seed
+				opts.SnapshotSubAgentOutputs = func() (SubAgentOutputLedger, bool) {
+					if !driverMutexAccessible(driver) {
+						blocked.Store(true)
+					}
+					return live, true
+				}
+			})
+			driver = h.d
+			tt.run(h)
+			h.closeDriver()
+			if blocked.Load() {
+				t.Fatal("output snapshot callback could not access driver locks")
+			}
+			h.mu.Lock()
+			saves := slices.Clone(h.saves)
+			h.mu.Unlock()
+			if len(saves) < 2 {
+				t.Fatalf("got %d saves, want multiple transition snapshots", len(saves))
+			}
+			for i := range saves {
+				got := saves[i].OutputLedger
+				if got.Version != SubAgentOutputLedgerVersion || got.LastAgentSeq != 2 ||
+					len(got.Records) != 1 || got.Records[0].AgentID != "live" {
+					t.Fatalf("save %d output ledger = %#v", i, got)
+				}
+				saves[i].OutputLedger.Records[0].AgentID = "mutated saved ledger"
+			}
+			if live.Records[0].AgentID != "live" {
+				t.Fatalf("saved snapshot aliases callback ledger: %#v", live)
+			}
+		})
+	}
+}
+
+func TestSaveSnapshotsGroupAndSubAgentOutputs(t *testing.T) {
+	groupLedger := DelegationGroupLedger{Version: DelegationGroupLedgerVersion, Names: []string{"group"}}
+	outputLedger := SubAgentOutputLedger{Version: SubAgentOutputLedgerVersion, LastAgentSeq: 4, Records: []SubAgentOutput{{AgentID: "output"}}}
+	var driver *ConversationDriver
+	var blocked atomic.Bool
+	var outputCalls atomic.Int64
+	h := newDriverHarnessOpts(t, nil, nil, func(opts *DriverOptions) {
+		opts.SnapshotDelegationGroups = func() DelegationGroupLedger {
+			if !driverMutexAccessible(driver) {
+				blocked.Store(true)
+			}
+			return groupLedger
+		}
+		opts.SnapshotSubAgentOutputs = func() (SubAgentOutputLedger, bool) {
+			if !driverMutexAccessible(driver) {
+				blocked.Store(true)
+			}
+			outputCalls.Add(1)
+			return outputLedger, true
+		}
+	})
+	driver = h.d
+	h.start()
+	h.d.Submit("go", nil, SubmitMeta{})
+	h.nextRun().finish()
+	h.waitQuiescent()
+	h.closeDriver()
+	if blocked.Load() {
+		t.Fatal("snapshot callback ran while the driver mutex was held")
+	}
+	if outputCalls.Load() == 0 {
+		t.Fatal("output snapshot callback never ran")
+	}
+	h.mu.Lock()
+	saves := slices.Clone(h.saves)
+	h.mu.Unlock()
+	if len(saves) < 2 {
+		t.Fatalf("got %d saves, want multiple transition snapshots", len(saves))
+	}
+	for i := range saves {
+		if !slices.Equal(saves[i].GroupLedger.Names, []string{"group"}) {
+			t.Fatalf("save %d group ledger = %#v", i, saves[i].GroupLedger)
+		}
+		got := saves[i].OutputLedger
+		if got.LastAgentSeq != 4 || len(got.Records) != 1 || got.Records[0].AgentID != "output" {
+			t.Fatalf("save %d output ledger = %#v", i, got)
+		}
+	}
+}
+
+func TestCloseSaveFallsBackToLastSubAgentOutputs(t *testing.T) {
+	seed := SubAgentOutputLedger{Version: SubAgentOutputLedgerVersion, LastAgentSeq: 1, Records: []SubAgentOutput{{AgentID: "seed"}}}
+	live := SubAgentOutputLedger{Version: SubAgentOutputLedgerVersion, LastAgentSeq: 2, Records: []SubAgentOutput{{AgentID: "live"}}}
+	var ok atomic.Bool
+	ok.Store(true)
+	h := newDriverHarnessOpts(t, nil, nil, func(opts *DriverOptions) {
+		opts.OutputLedger = &seed
+		opts.SnapshotSubAgentOutputs = func() (SubAgentOutputLedger, bool) {
+			if !ok.Load() {
+				return SubAgentOutputLedger{}, false
+			}
+			return live, true
+		}
+	})
+	h.start()
+	h.d.Submit("go", nil, SubmitMeta{})
+	h.nextRun().finish()
+	h.waitQuiescent()
+	ok.Store(false)
+	h.closeDriver()
+	h.mu.Lock()
+	saves := slices.Clone(h.saves)
+	h.mu.Unlock()
+	if len(saves) < 2 {
+		t.Fatalf("got %d saves, want multiple transition snapshots", len(saves))
+	}
+	last := saves[len(saves)-1].OutputLedger
+	if last.Version != SubAgentOutputLedgerVersion || last.LastAgentSeq != 2 ||
+		len(last.Records) != 1 || last.Records[0].AgentID != "live" {
+		t.Fatalf("close save output ledger = %#v, want last successful", last)
+	}
+}
+
+func TestSnapshotSubAgentOutputsConcurrentOrdering(t *testing.T) {
+	var seq atomic.Uint64
+	var live atomic.Bool
+	live.Store(true)
+	driver := NewConversationDriver(DriverOptions{
+		SnapshotSubAgentOutputs: func() (SubAgentOutputLedger, bool) {
+			if !live.Load() {
+				return SubAgentOutputLedger{}, false
+			}
+			n := seq.Add(1)
+			return SubAgentOutputLedger{
+				Version:      SubAgentOutputLedgerVersion,
+				LastAgentSeq: n,
+				Records:      []SubAgentOutput{{AgentID: "live"}},
+			}, true
+		},
+	}, nil, ConversationLineage{})
+	const goroutines, perGoroutine = 8, 25
+	var wg sync.WaitGroup
+	for i := 0; i < goroutines; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for j := 0; j < perGoroutine; j++ {
+				if got := driver.Snapshot().OutputLedger; got.LastAgentSeq == 0 {
+					t.Error("snapshot returned empty ledger while the callback succeeds")
+					return
+				}
+			}
+		}()
+	}
+	wg.Wait()
+	want := uint64(goroutines * perGoroutine)
+	if got := seq.Load(); got != want {
+		t.Fatalf("callback calls = %d, want %d", got, want)
+	}
+	live.Store(false)
+	got := driver.Snapshot().OutputLedger
+	if got.LastAgentSeq != want || len(got.Records) != 1 || got.Records[0].AgentID != "live" {
+		t.Fatalf("fallback ledger = %#v, want max seq %d", got, want)
 	}
 }
 

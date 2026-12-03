@@ -171,6 +171,12 @@ func buildChildPrompt(p childPromptParams) prompt.AssemblyOptions {
 	if p.spec.Context != "" {
 		taskContent = fmt.Sprintf("%s\n\nAdditional context:\n%s", p.spec.Task, p.spec.Context)
 	}
+	if p.spec.InheritedContext != "" {
+		// The inherited section goes last, after the brief's own sections, so
+		// the task text and its previews stay byte-identical to a run without
+		// context_from.
+		taskContent += "\n\n" + p.spec.InheritedContext
+	}
 
 	msg := provider.Message{Role: provider.MessageRoleUser, Content: taskContent}
 	if len(p.spec.Images) > 0 {

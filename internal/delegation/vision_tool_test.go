@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/luispabon/steiner/internal/agent"
 	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/tool"
 )
 
 func TestVisionHandler_DeferredGateReleaseUnblocksFollower(t *testing.T) {
@@ -191,5 +193,72 @@ func TestVisionHandler_CancelledBeforeDispatchCleansTraceWriter(t *testing.T) {
 	}
 	if got := toolCallTraceFields(startedAgentID); got != nil {
 		t.Fatalf("toolCallTraceFields(%q) = %v, want nil", startedAgentID, got)
+	}
+}
+
+func TestVisionHandler_ContextFromAppendsSection(t *testing.T) {
+	dir := t.TempDir()
+	imgPath := filepath.Join(dir, "test.png")
+	if err := os.WriteFile(imgPath, []byte("fake-png-content"), 0o600); err != nil {
+		t.Fatalf("write temp image: %v", err)
+	}
+	store := agent.NewImageStore(dir)
+	ref := store.Register(imgPath, "image/png", 10, 20, 15)
+	s := NewSupervisor(SupervisorOptions{MaxParallel: 1})
+	scope := newOutputScope(s)
+	record := completeRecord("child-2", "explore", "the image shows a cat")
+	putOutputRecord(t, s, scope, record)
+
+	var captured agent.RunRequest
+	deps := minimalDeps(&mockRunner{runFunc: func(_ context.Context, req agent.RunRequest) (agent.RunState, error) {
+		captured = req
+		return successRunState(), nil
+	}})
+	deps.ImageStore = store
+	deps.Supervisor = s
+	deps.GroupScope = scope
+
+	input := contextFromTestInput()
+	input["image_id"] = ref.ID
+	input["context_from"] = []any{"child-2"}
+	if _, err := newVisionHandler(deps)(batchCtx(testBatchID(9)), input); err != nil {
+		t.Fatalf("handler error: %v", err)
+	}
+	want := contextFromTestTask(t) + "\n\n" + renderInheritedContext([]agent.SubAgentOutput{record})
+	if got := captured.Prompt.Conversation[0].Content; got != want {
+		t.Fatalf("task content =\n%q\nwant\n%q", got, want)
+	}
+}
+
+func TestVisionHandler_ContextFromFailureSkipsDispatch(t *testing.T) {
+	dir := t.TempDir()
+	imgPath := filepath.Join(dir, "test.png")
+	if err := os.WriteFile(imgPath, []byte("fake-png-content"), 0o600); err != nil {
+		t.Fatalf("write temp image: %v", err)
+	}
+	store := agent.NewImageStore(dir)
+	ref := store.Register(imgPath, "image/png", 10, 20, 15)
+
+	deps := minimalDeps(&mockRunner{runFunc: func(_ context.Context, _ agent.RunRequest) (agent.RunState, error) {
+		t.Fatal("runner called after a context_from rejection")
+		return agent.RunState{}, nil
+	}})
+	deps.ImageStore = store
+	s := NewSupervisor(SupervisorOptions{MaxParallel: 1})
+	deps.Supervisor = s
+	deps.GroupScope = newOutputScope(s)
+
+	input := contextFromTestInput()
+	input["image_id"] = ref.ID
+	input["context_from"] = []any{"child-9"}
+	_, err := newVisionHandler(deps)(batchCtx(testBatchID(9)), input)
+	if err == nil || !strings.Contains(err.Error(), "sub_agent: context_from rejected, nothing was dispatched:") {
+		t.Fatalf("handler error = %v, want a context_from rejection", err)
+	}
+	if !tool.IsModelGuidance(err) {
+		t.Fatal("context_from rejection is not model guidance")
+	}
+	if s.HasPending() {
+		t.Fatal("context_from rejection enqueued a child")
 	}
 }

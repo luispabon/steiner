@@ -155,7 +155,7 @@ Role prefix (`<lens>` is the lens name):
 SECURITY AUDIT — FINDER: <lens>. Hunt for exploitable weaknesses in the assigned components from an attacker's perspective. This is not a correctness review.
 ```
 
-Context: snapshot block, lens checklist, components and files assigned from the map, the relevant map excerpt, and the one-hop rule.
+Context: snapshot block, lens checklist, components and files assigned from the map, and the one-hop rule. Once the map sub-agent's result is complete and received, pass its ID in `context_from` so the finder reads the map itself, and keep component assignment in Context.
 
 Deliverable contract:
 
@@ -194,7 +194,7 @@ Parent work, no sub-agent:
 
 ## Phase: Verify
 
-One fresh `evaluate` sub-agent per candidate, no cap. Never reuse a finder, batch claims, or use `follow_up`.
+One fresh `evaluate` sub-agent per candidate, no cap. Never reuse a finder, batch claims, or use `follow_up`. Never pass `context_from` when dispatching a verifier: it would give the verifier the finder's reasoning.
 
 Role prefix:
 

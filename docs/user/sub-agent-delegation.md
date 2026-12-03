@@ -82,8 +82,20 @@ Every type except `vision` receives `AGENTS.md`. Project context `extra_files` g
 
 With delegation enabled, the orchestrator gets two tools. The model fills them in; you never call them directly.
 
-- **`sub_agent`** dispatches a sub-agent. Its `type` picks the kind of sub-agent; the brief has `objective`, `context`, `deliverable`, `constraints`, `success_criteria`, and `checks`. `vision` also needs `image_id`. An optional `group` delivers results from the same batch together.
-- **`follow_up`** sends a new message to an existing child by `agent_id`, keeping its conversation history.
+- **`sub_agent`** dispatches a sub-agent. Its `type` picks the kind of sub-agent; the brief has `objective`, `context`, `deliverable`, `constraints`, `success_criteria`, and `checks`. `vision` also needs `image_id`. An optional `group` delivers results from the same batch together. An optional `context_from` lists earlier sub-agents whose results the child should receive; see [Reusing earlier sub-agent results](#reusing-earlier-sub-agent-results).
+- **`follow_up`** sends a new message to an existing child by `agent_id`, keeping its conversation history. It also takes the optional `context_from` list.
+
+### Reusing earlier sub-agent results
+
+`context_from` is an array of agent IDs, for example `["child-2", "child-3"]`. Steiner appends the named children's final outputs to the receiver's message, verbatim, so the orchestrator can continue work without restating those results in `context`.
+
+- **Eligible results.** An ID can be referenced when its result was delivered to the orchestrator in an earlier response, ended `complete`, and has output. A child that is running, queued, or awaiting delivery, a failed, partial, or cancelled child, an empty result, and a result produced by the current response's tool batch are rejected. `follow_up` cannot reference its own target's ID.
+- **All-or-nothing.** Every listed ID must be eligible. Otherwise nothing is dispatched and one error names each rejected ID with its reason and the newest eligible IDs.
+- **Size cap.** The inherited section must fit in 25 percent of the receiving model's context window, estimated in tokens. Over the cap is a hard error that reports each result's estimated size; nothing is truncated. When the receiving model reports no context window, no cap applies.
+- **Placement.** For `sub_agent`, including `vision`, the section follows the whole brief, after `checks`. For `follow_up`, it follows the follow-up message, and the child's compaction keeps only the message in its latest-request block.
+- **Resume, fork, and clear.** Interactive sessions save output records with the session, so a resumed or forked conversation can reference results its earlier turns received. `/clear` starts a new conversation with no results. Oneshot results are phase-local; see [Oneshot](oneshot.md).
+
+The inherited text is untrusted reference material: the section tells the child it does not change its objective, constraints, or permissions, and the output is not altered. Length-labelled tags delimit each result; they are labels, not an escaping guarantee, so content inside a result may contain similar text. Omitting `context_from` leaves the child's message unchanged.
 
 ## Results and follow-ups
 
@@ -100,7 +112,8 @@ A child that stops because the same tool error repeats also returns `failed`. Wh
 - Each follow-up runs with a fresh `max_turns` and token budget.
 - A single child accepts at most `sub_agent.max_follow_ups` follow-ups.
 - A follow-up to a `code` or `documentor` child fails if its worktree has been removed or is on a different branch.
-- A follow-up fails while the target is running, queued, or has an undelivered result, and for a child from an earlier Steiner process.
+- A follow-up fails while the target is running, queued, or has an undelivered result.
+- `follow_up` only resumes an agent that this Steiner process started in the current conversation. A forked conversation shares its parent's child sessions; a child from another conversation or an earlier process is refused.
 - Each follow-up to a `vision` child re-sends the image, so it costs a full image request.
 
 ### Turn budget

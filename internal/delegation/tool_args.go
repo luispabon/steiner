@@ -83,15 +83,20 @@ func DelegateArgText(args map[string]any) string {
 }
 
 // StructuredDelegateBrief holds the fields a specialized delegate tool call
-// sends as its structured brief.
+// sends as its structured brief. ContextFrom holds the child IDs named in the
+// optional context_from list, in the order the caller sent them with
+// surrounding whitespace trimmed. A malformed list leaves it nil, matching the
+// backend, which rejects the whole call before dispatch.
 type StructuredDelegateBrief struct {
 	Objective, Context, Deliverable      string
 	Constraints, SuccessCriteria, Checks []string
+	ContextFrom                          []string
 }
 
 // ParseStructuredDelegateBrief extracts the objective/context/deliverable/
 // constraints/success_criteria/checks fields a specialized delegate tool
-// call sends (schema: internal/delegation/specialized_tools.go:82-113).
+// call sends (schema: internal/delegation/specialized_tools.go:82-113), plus
+// the optional context_from child IDs.
 // ok is false when objective is missing/blank, signalling the caller
 // should fall back to DelegateArgText's flat-text behavior instead.
 func ParseStructuredDelegateBrief(args map[string]any) (StructuredDelegateBrief, bool) {
@@ -110,6 +115,12 @@ func ParseStructuredDelegateBrief(args map[string]any) (StructuredDelegateBrief,
 	b.Constraints = stringSliceArg(args["constraints"])
 	b.SuccessCriteria = stringSliceArg(args["success_criteria"])
 	b.Checks = stringSliceArg(args["checks"])
+	// context_from drives the display only; the backend parser decides whether the
+	// call is valid, and a malformed list yields no section. The tool name only
+	// shapes the rejection text, which this path discards.
+	if ids, err := parseContextFrom("", args); err == nil {
+		b.ContextFrom = ids
+	}
 	return b, true
 }
 

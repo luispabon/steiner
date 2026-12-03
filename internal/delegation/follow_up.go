@@ -21,6 +21,7 @@ func FollowUpToolDef(handler func(ctx context.Context, input map[string]any) (an
 		"agent_id": map[string]any{"type": "string", "description": "Required. The delegated agent ID to resume."},
 		"message":  map[string]any{"type": "string", "description": "Required. The follow-up user message to append."},
 	}
+	properties["context_from"] = contextFromSchema()
 	properties["group"] = map[string]any{"type": "string", "description": "Optional conversation-unique group name. In async sessions, calls sharing a name in one assistant response deliver together after all finish, failures included. Use a name not reserved in earlier responses; omit for independent delivery."}
 	return tool.ToolDef{
 		Name:        FollowUpToolName,
@@ -41,12 +42,27 @@ func FollowUpToolDef(handler func(ctx context.Context, input map[string]any) (an
 // image cache to fall back on.
 //
 // last is the session's last main request, seeded as SeedLastMainRequest so the
-// continuation's compaction fallback sees the prior cache warmth.
+// continuation's compaction fallback sees the prior cache warmth. It appends no
+// inherited context_from section; follow-ups that inherit results use
+// buildContinuationRequestWithInherited.
 func buildContinuationRequest(base agent.RunRequest, conversation []agent.Message, last agent.LastMainRequest, message string, images []provider.ImageBlock, priorTurns int, freshLimits Limits) agent.RunRequest {
+	return buildContinuationRequestWithInherited(base, conversation, last, message, "", images, priorTurns, freshLimits)
+}
+
+// buildContinuationRequestWithInherited is buildContinuationRequest plus an
+// optional inherited context_from section appended after the follow-up message.
+// RequestText pins only the message, so child compaction's latest-request block
+// never quotes inherited reference material. An empty inherited string produces
+// exactly buildContinuationRequest's message.
+func buildContinuationRequestWithInherited(base agent.RunRequest, conversation []agent.Message, last agent.LastMainRequest, message, inherited string, images []provider.ImageBlock, priorTurns int, freshLimits Limits) agent.RunRequest {
 	final := agent.Message{
 		Role:    agent.MessageRoleUser,
 		Content: message,
 		Images:  agent.ImageBlocksFromProvider(images),
+	}
+	if inherited != "" {
+		final.Content = message + "\n\n" + inherited
+		final.RequestText = message
 	}
 	base.SourceConversation = append(agent.ReplaySafeConversation(conversation), final)
 	base.Prompt.Conversation = nil
@@ -91,7 +107,17 @@ func runFollowUp(ctx context.Context, input map[string]any, deps SubAgentHandler
 			agentID, deps.SubAgentCfg.MaxFollowUps))
 	}
 	freshLimits := DefaultLimits(deps.SubAgentCfg)
-	req := buildContinuationRequest(session.Request, session.Conversation, session.LastMainRequest, message, followUpImages(session), session.TurnCount, freshLimits)
+	inherited, err := prepareInheritedContext(ctx, deps, inheritedParams{
+		toolName: FollowUpToolName,
+		selfID:   agentID,
+		batchID:  agent.ToolBatchIDFrom(ctx),
+		input:    input,
+		model:    session.Request.ResolvedModel,
+	})
+	if err != nil {
+		return nil, err
+	}
+	req := buildContinuationRequestWithInherited(session.Request, session.Conversation, session.LastMainRequest, message, inherited, followUpImages(session), session.TurnCount, freshLimits)
 
 	spec := session.Spec
 	spec.Limits = freshLimits
@@ -211,6 +237,9 @@ func validateFollowUp(input map[string]any, deps SubAgentHandlerDeps) (string, s
 	}
 	session, ok := deps.SessionStore.Get(agentID)
 	if !ok {
+		return "", "", nil, errFollowUpNoSession(agentID)
+	}
+	if deps.GroupScope != "" && deps.Supervisor != nil && !deps.Supervisor.ownsAgent(deps.GroupScope, agentID) {
 		return "", "", nil, errFollowUpNoSession(agentID)
 	}
 	return agentID, message, session, nil

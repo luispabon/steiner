@@ -67,4 +67,4 @@ Instructions for the agent...
 
 Without a `description`, Steiner uses the first line of prose in the file. The skill name always comes from the directory name, not the frontmatter `name`.
 
-A skill body larger than 107520 bytes is truncated with a marker, and Steiner warns with the original size and the cap.
+In interactive sessions, a skill body larger than 109568 bytes is truncated with a marker when it is activated, and Steiner warns with the original size and the cap. Exec and oneshot runs instead share one aggregate skill budget. A partially fitting skill block is clipped and reported through `context_diagnostics` (kind `budget`, scope `skill`), with no per-skill marker. A fully omitted skill has no diagnostic, even though the framing lists it as enabled.

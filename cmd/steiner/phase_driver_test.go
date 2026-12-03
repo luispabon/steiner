@@ -121,6 +121,43 @@ func assistantReply(text string, conv []agent.Message) []agent.Message {
 	return append(slices.Clone(conv), agent.Message{Role: agent.MessageRoleAssistant, Content: text})
 }
 
+func TestRunPhaseOnDriverSavesHostSnapshotOutputs(t *testing.T) {
+	h := &phaseHarness{bg: &phaseBackground{}}
+	host := h.host(func(_ context.Context, in agent.DriverRunInput) (agent.DriverRunOutput, error) {
+		return agent.DriverRunOutput{Conversation: assistantReply("done", in.Conversation), StopReason: agent.StopReasonComplete}, nil
+	})
+	ledger := agent.SubAgentOutputLedger{
+		Version:      agent.SubAgentOutputLedgerVersion,
+		LastAgentSeq: 3,
+		Records:      []agent.SubAgentOutput{{AgentID: "a3", AgentType: "explore", Status: "complete", Output: "found it"}},
+	}
+	calls := 0
+	host.snapshotOutputs = func() (agent.SubAgentOutputLedger, bool) {
+		calls++
+		return ledger, true
+	}
+	in := h.input()
+	var saved []agent.DriverSnapshot
+	in.Session.Save = func(_ context.Context, snap agent.DriverSnapshot) error {
+		saved = append(saved, snap)
+		return nil
+	}
+
+	if _, err := runPhaseOnDriver(context.Background(), in, host); err != nil {
+		t.Fatalf("runPhaseOnDriver() error = %v", err)
+	}
+	if calls == 0 {
+		t.Fatal("snapshotOutputs was never called")
+	}
+	if len(saved) == 0 {
+		t.Fatal("no driver snapshot was saved")
+	}
+	last := saved[len(saved)-1].OutputLedger
+	if len(last.Records) != 1 || last.Records[0].AgentID != "a3" || last.Records[0].Output != "found it" {
+		t.Fatalf("saved output ledger = %+v, want the host snapshot", last)
+	}
+}
+
 func TestRunPhaseOnDriverSuccessSkipsShutdown(t *testing.T) {
 	h := &phaseHarness{bg: &phaseBackground{}}
 	host := h.host(func(_ context.Context, in agent.DriverRunInput) (agent.DriverRunOutput, error) {

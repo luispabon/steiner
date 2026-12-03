@@ -3,6 +3,7 @@ package delegation
 import (
 	"time"
 
+	"github.com/luispabon/steiner/internal/agent"
 	"github.com/luispabon/steiner/internal/provider"
 )
 
@@ -14,8 +15,10 @@ const (
 	StatusPending Status = "pending"
 	// StatusRunning indicates the child agent is actively executing.
 	StatusRunning Status = "running"
-	// StatusComplete indicates the child agent finished successfully.
-	StatusComplete Status = "complete"
+	// StatusComplete indicates the child agent finished successfully. It is the
+	// ledger's complete vocabulary, so derivation keeps the persisted record
+	// status equal to the completion status it copies.
+	StatusComplete Status = Status(agent.SubAgentOutputComplete)
 	// StatusPartial indicates the child stopped due to a resource budget (turn or
 	// token limit) rather than completing its task. The result may be incomplete.
 	StatusPartial Status = "partial"
@@ -30,8 +33,19 @@ type Spec struct {
 	// Task is the required task description.
 	Task string `json:"task"`
 
+	// Objective is the raw brief objective, kept for sub-agent output records.
+	// Internal bookkeeping only, not part of the wire contract; Task holds the
+	// assembled content the child receives.
+	Objective string `json:"-"`
+
 	// Context is optional additional context for the child.
 	Context string `json:"context,omitempty"`
+
+	// InheritedContext is the rendered context_from section that
+	// buildChildPrompt appends after the child's task message. Internal
+	// bookkeeping only: the host keeps Task as the child's task and the section
+	// reaches the model only inside the child's first message.
+	InheritedContext string `json:"-"`
 
 	// SystemPrompt is an optional override of the system prompt.
 	SystemPrompt string `json:"system_prompt,omitempty"`

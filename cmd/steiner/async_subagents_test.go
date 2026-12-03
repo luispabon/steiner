@@ -100,6 +100,7 @@ func TestAsyncToolDefinitionsStableAcrossTurns(t *testing.T) {
 		t.Fatalf("definition count %d != %d", len(first), len(second))
 	}
 	var sawGroup bool
+	sawContextFrom := map[string]bool{}
 	for i := range first {
 		if first[i].Name != second[i].Name || !reflect.DeepEqual(first[i].ParameterSchema, second[i].ParameterSchema) {
 			t.Fatalf("definition %q differs between turns", first[i].Name)
@@ -108,8 +109,17 @@ func TestAsyncToolDefinitionsStableAcrossTurns(t *testing.T) {
 			props, _ := first[i].ParameterSchema["properties"].(map[string]any)
 			_, sawGroup = props["group"]
 		}
+		if first[i].Name == "sub_agent" || first[i].Name == "follow_up" {
+			props, _ := first[i].ParameterSchema["properties"].(map[string]any)
+			_, sawContextFrom[first[i].Name] = props["context_from"]
+		}
 	}
 	if !sawGroup {
 		t.Fatal("async sub_agent schema lacks the group property")
+	}
+	for _, name := range []string{"sub_agent", "follow_up"} {
+		if !sawContextFrom[name] {
+			t.Fatalf("%s schema lacks the context_from property", name)
+		}
 	}
 }

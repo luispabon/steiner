@@ -26,6 +26,11 @@ type phaseDriverHost struct {
 	maxTokensPerEpisode int
 	// steers is the queue the driver reads user steers from; nil when headless.
 	steers *agent.SteerQueue
+	// snapshotOutputs reads the delegation scope's recorded sub-agent outputs
+	// for the driver to persist. It must only snapshot the supervisor: the
+	// driver calls it under its output mutex, so it must not take the
+	// interactive session lock or reenter the driver.
+	snapshotOutputs func() (agent.SubAgentOutputLedger, bool)
 	// images is the phase runtime's image store. Queued and submitted steer
 	// images are imported into it, because their markers name the launching
 	// session's store instead.
@@ -145,13 +150,14 @@ func runPhaseOnDriver(ctx context.Context, in oneshot.PhaseRunInput, host phaseD
 
 	gate := &phaseControlGate{}
 	driver := agent.NewConversationDriver(agent.DriverOptions{
-		Run:                 host.run,
-		Background:          host.background,
-		Steers:              host.steers,
-		ProcessSteers:       phaseSteerImporter(host.images),
-		Save:                in.Session.Save,
-		Events:              phaseDriverEvents(host.events, in.RegisterControl != nil),
-		MaxTokensPerEpisode: host.maxTokensPerEpisode,
+		Run:                     host.run,
+		Background:              host.background,
+		Steers:                  host.steers,
+		ProcessSteers:           phaseSteerImporter(host.images),
+		Save:                    in.Session.Save,
+		SnapshotSubAgentOutputs: host.snapshotOutputs,
+		Events:                  phaseDriverEvents(host.events, in.RegisterControl != nil),
+		MaxTokensPerEpisode:     host.maxTokensPerEpisode,
 	}, history, agent.ConversationLineage{})
 	if host.setSink != nil {
 		host.setSink(driver)

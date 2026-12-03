@@ -169,6 +169,7 @@ func (dd *delegationDisplayState) applyStructuredBrief(b delegation.StructuredDe
 	dd.briefConstraints = b.Constraints
 	dd.briefSuccessCriteria = b.SuccessCriteria
 	dd.briefChecks = b.Checks
+	dd.briefContextFrom = b.ContextFrom
 }
 
 // promptPreviewText returns previewDelegationText(dd.promptText), cached by the

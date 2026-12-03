@@ -1368,7 +1368,7 @@ func TestProvisionCodeWorktree_SurvivesConversationReset(t *testing.T) {
 	repo := setupTestRepo(t)
 	resetAgentCounterForTesting()
 
-	first, err := ProvisionCodeWorktree(ctx, repo, generateAgentID())
+	first, err := ProvisionCodeWorktree(ctx, repo, mintAgentID(t))
 	if err != nil {
 		t.Fatalf("first provision: %v", err)
 	}
@@ -1379,7 +1379,7 @@ func TestProvisionCodeWorktree_SurvivesConversationReset(t *testing.T) {
 
 	ResetForNewConversation(NewSessionStore(), NewAdvisorBudgetStore())
 
-	second, err := ProvisionCodeWorktree(ctx, repo, generateAgentID())
+	second, err := ProvisionCodeWorktree(ctx, repo, mintAgentID(t))
 	if err != nil {
 		t.Fatalf("second provision after reset: %v", err)
 	}

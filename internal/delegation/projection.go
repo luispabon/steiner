@@ -23,6 +23,8 @@ func (e *SetupError) ProjectToolError() agent.DelegationResultEnvelope {
 		reason = "agent_id already has a call in flight: wait for that result before sending another follow_up to the same agent_id; end your turn unless you have an action outside pending scope that needs no pending result, and the harness resumes you when the result arrives"
 	case errors.Is(e.err, ErrCodeWorktreeRequiresCommit):
 		reason = "worktree-isolated sub-agent requires a Git repository with at least one commit; commit the project files and retry"
+	case errors.Is(e.err, errAgentIDExhausted):
+		reason = "child agent ID space exhausted: this process cannot spawn another sub-agent; continue without a new child or resume an existing one with follow_up"
 	}
 	return agent.DelegationResultEnvelope{Output: "", Status: "failed", Reason: reason}
 }

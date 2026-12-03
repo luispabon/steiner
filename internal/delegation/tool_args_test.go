@@ -78,6 +78,69 @@ func TestParseStructuredDelegateBriefFiltersEmptyStrings(t *testing.T) {
 	}
 }
 
+func TestParseStructuredDelegateBriefContextFrom(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name string
+		args map[string]any
+		want []string
+	}{
+		{
+			name: "ids trimmed in order",
+			args: map[string]any{"objective": "task", "context_from": []any{" child-1 ", "child-2"}},
+			want: []string{"child-1", "child-2"},
+		},
+		{
+			name: "non-string element rejects the list",
+			args: map[string]any{"objective": "task", "context_from": []any{"child-2", 7, "child-1"}},
+			want: nil,
+		},
+		{
+			name: "blank element rejects the list",
+			args: map[string]any{"objective": "task", "context_from": []any{"child-2", "  "}},
+			want: nil,
+		},
+		{
+			name: "missing",
+			args: map[string]any{"objective": "task"},
+			want: nil,
+		},
+		{
+			name: "null",
+			args: map[string]any{"objective": "task", "context_from": nil},
+			want: nil,
+		},
+		{
+			name: "empty",
+			args: map[string]any{"objective": "task", "context_from": []any{}},
+			want: nil,
+		},
+		{
+			name: "wrong type",
+			args: map[string]any{"objective": "task", "context_from": "child-1"},
+			want: nil,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			b, ok := ParseStructuredDelegateBrief(tt.args)
+			if !ok {
+				t.Fatal("ParseStructuredDelegateBrief returned ok=false, want true")
+			}
+			if len(b.ContextFrom) != len(tt.want) {
+				t.Fatalf("ContextFrom = %v, want %v", b.ContextFrom, tt.want)
+			}
+			for i := range tt.want {
+				if b.ContextFrom[i] != tt.want[i] {
+					t.Fatalf("ContextFrom = %v, want %v", b.ContextFrom, tt.want)
+				}
+			}
+		})
+	}
+}
+
 func TestDelegateArgTextIncludesObjective(t *testing.T) {
 	t.Parallel()
 	args := map[string]any{

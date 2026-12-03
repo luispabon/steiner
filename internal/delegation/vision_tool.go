@@ -42,11 +42,15 @@ func newVisionHandler(deps SpecializedToolDeps) func(ctx context.Context, input 
 
 		agentID := agent.DelegationAgentIDFrom(ctx)
 		if agentID == "" {
-			agentID = generateAgentID()
+			agentID, err = generateAgentID()
+			if err != nil {
+				return nil, childSetupError(err)
+			}
 		}
 		callID, _ := ctx.Value(tool.ExecutionCallIDKey{}).(string)
 		spec := Spec{
 			Task:         task,
+			Objective:    brief.Objective,
 			AgentType:    AgentTypeVision,
 			SystemPrompt: AgentSystemPrompt(AgentTypeVision),
 			ParentCallID: callID,
@@ -60,6 +64,19 @@ func newVisionHandler(deps SpecializedToolDeps) func(ctx context.Context, input 
 			emitDelegateFailed(deps.Events, spec, AgentTypeVision, err.Error())
 			return nil, childSetupError(err)
 		}
+
+		// A rejected context_from reference returns before the plan or child is
+		// created, so nothing is dispatched.
+		inherited, err := prepareInheritedContext(ctx, deps.SubAgentHandlerDeps, inheritedParams{
+			toolName: SubAgentToolName,
+			batchID:  spec.BatchID,
+			input:    input,
+			model:    resolvedModel,
+		})
+		if err != nil {
+			return nil, err
+		}
+		spec.InheritedContext = inherited
 
 		plan := &delegatePlan{modelAlias: resolvedModel.Alias, group: groupInput(input)}
 		plan.provision = func(childCtx context.Context, plan *delegatePlan) error {

@@ -3,6 +3,8 @@ package session
 import (
 	"encoding/json"
 	"fmt"
+	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -586,6 +588,139 @@ func TestDelegationGroupsJSONAndForkIsolation(t *testing.T) {
 	original.DelegationGroups.Names[0] = "changed"
 	if forked.DelegationGroups.Names[0] != "group" {
 		t.Fatalf("fork ledger changed with original: %#v", forked.DelegationGroups)
+	}
+}
+
+func TestSubAgentOutputsJSONRoundTrip(t *testing.T) {
+	ledger := &agent.SubAgentOutputLedger{
+		Version:      agent.SubAgentOutputLedgerVersion,
+		LastAgentSeq: 7,
+		Records: []agent.SubAgentOutput{{
+			AgentID:   "a1",
+			AgentType: "code",
+			Status:    agent.SubAgentOutputPending,
+			Objective: "review the change",
+			BatchID:   "batch-1",
+			Origin:    "main",
+			Output:    "done",
+		}},
+	}
+	encoded, err := json.Marshal(Session{ID: "round-trip", Title: "session", SubAgentOutputs: ledger})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(encoded), `"sub_agent_outputs"`) {
+		t.Fatalf("ledger missing from serialized session: %s", encoded)
+	}
+
+	var decoded Session
+	if err := json.Unmarshal(encoded, &decoded); err != nil {
+		t.Fatalf("unmarshal session: %v", err)
+	}
+	if !reflect.DeepEqual(decoded.SubAgentOutputs, ledger) {
+		t.Fatalf("decoded ledger = %#v, want %#v", decoded.SubAgentOutputs, ledger)
+	}
+}
+
+func TestSubAgentOutputsLegacyJSONStaysAbsent(t *testing.T) {
+	data, err := os.ReadFile(filepath.Join("testdata", "legacy_session_saved.json"))
+	if err != nil {
+		t.Fatalf("read legacy session: %v", err)
+	}
+	var legacy Session
+	if err := json.Unmarshal(data, &legacy); err != nil {
+		t.Fatalf("unmarshal legacy session: %v", err)
+	}
+	if legacy.SubAgentOutputs != nil {
+		t.Fatalf("legacy session decoded ledger = %#v, want nil", legacy.SubAgentOutputs)
+	}
+
+	resaved, err := json.Marshal(legacy)
+	if err != nil {
+		t.Fatalf("marshal legacy session: %v", err)
+	}
+	if strings.Contains(string(resaved), "sub_agent_outputs") {
+		t.Fatalf("re-saved legacy session gained a ledger key: %s", resaved)
+	}
+}
+
+func TestSubAgentOutputsForkIsolation(t *testing.T) {
+	original := Session{
+		ID:    "parent",
+		Title: "session",
+		SubAgentOutputs: &agent.SubAgentOutputLedger{
+			Version:      agent.SubAgentOutputLedgerVersion,
+			LastAgentSeq: 7,
+			Records:      []agent.SubAgentOutput{{AgentID: "a1", Output: "first"}},
+		},
+	}
+	forked, err := Fork(original)
+	if err != nil {
+		t.Fatalf("Fork failed: %v", err)
+	}
+	if forked.SubAgentOutputs == original.SubAgentOutputs {
+		t.Fatal("fork shares sub-agent output ledger pointer")
+	}
+	if forked.SubAgentOutputs.LastAgentSeq != 7 {
+		t.Fatalf("fork LastAgentSeq = %d, want 7", forked.SubAgentOutputs.LastAgentSeq)
+	}
+	if !reflect.DeepEqual(forked.SubAgentOutputs.Records, original.SubAgentOutputs.Records) {
+		t.Fatalf("fork records = %#v, want %#v", forked.SubAgentOutputs.Records, original.SubAgentOutputs.Records)
+	}
+
+	original.SubAgentOutputs.LastAgentSeq = 9
+	original.SubAgentOutputs.Records[0].Output = "changed"
+	original.SubAgentOutputs.Records = append(original.SubAgentOutputs.Records, agent.SubAgentOutput{AgentID: "a2"})
+	if forked.SubAgentOutputs.LastAgentSeq != 7 {
+		t.Fatalf("fork LastAgentSeq changed with original: %d", forked.SubAgentOutputs.LastAgentSeq)
+	}
+	if len(forked.SubAgentOutputs.Records) != 1 || forked.SubAgentOutputs.Records[0].Output != "first" {
+		t.Fatalf("fork records changed with original: %#v", forked.SubAgentOutputs.Records)
+	}
+
+	nilFork, err := Fork(Session{ID: "no-ledger"})
+	if err != nil {
+		t.Fatalf("Fork failed: %v", err)
+	}
+	if nilFork.SubAgentOutputs != nil {
+		t.Fatalf("fork of session without ledger gained %#v", nilFork.SubAgentOutputs)
+	}
+}
+
+func TestPersistedSubAgentOutputs(t *testing.T) {
+	tests := []struct {
+		name   string
+		ledger *agent.SubAgentOutputLedger
+	}{
+		{name: "nil ledger", ledger: nil},
+		{name: "zero ledger", ledger: &agent.SubAgentOutputLedger{}},
+		{name: "floor only", ledger: &agent.SubAgentOutputLedger{Version: agent.SubAgentOutputLedgerVersion, LastAgentSeq: 5}},
+		{name: "empty records", ledger: &agent.SubAgentOutputLedger{Version: agent.SubAgentOutputLedgerVersion, Records: []agent.SubAgentOutput{}}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := PersistedSubAgentOutputs(tt.ledger); got != nil {
+				t.Fatalf("PersistedSubAgentOutputs(%#v) = %#v, want nil", tt.ledger, got)
+			}
+		})
+	}
+
+	source := &agent.SubAgentOutputLedger{
+		Version:      agent.SubAgentOutputLedgerVersion,
+		LastAgentSeq: 7,
+		Records:      []agent.SubAgentOutput{{AgentID: "a1", Output: "first"}},
+	}
+	got := PersistedSubAgentOutputs(source)
+	if got == nil || got == source {
+		t.Fatalf("PersistedSubAgentOutputs returned %#v, want an independent copy", got)
+	}
+	source.LastAgentSeq = 9
+	source.Records[0].Output = "changed"
+	if got.Version != agent.SubAgentOutputLedgerVersion || got.LastAgentSeq != 7 {
+		t.Fatalf("persisted ledger header = %#v, want version 1 and LastAgentSeq 7", got)
+	}
+	if len(got.Records) != 1 || got.Records[0].Output != "first" {
+		t.Fatalf("persisted ledger records changed with source: %#v", got.Records)
 	}
 }
 

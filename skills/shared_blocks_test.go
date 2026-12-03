@@ -31,7 +31,7 @@ const preCommitChecklistBlock = "### Pre-Commit Checklist\n" +
 // only. The surrounding prose deliberately differs ("The review-fix delegated
 // agent must:" vs "The fix delegated agent must:"), so the pinned span is the
 // bullet list itself rather than the whole section.
-const fixDelegationBulletsBlock = "- receive only the approved findings, fix plan, relevant files, constraints, and verification strategy\n" +
+const fixDelegationBulletsBlock = "- receive only the approved findings, fix plan, relevant files, constraints, and verification strategy; the orchestrator passes a review result through `context_from` only when it is complete, already received, and every finding in it is approved\n" +
 	"- use `documentor` for documentation-only fixes and `code` for code or mixed fixes\n" +
 	"- run the pre-commit checklist before committing (see below)\n" +
 	"- commit its changes on the runtime-provided `delegate/` branch\n" +
@@ -70,5 +70,20 @@ func TestSharedBlocksAreByteIdenticalAcrossSkills(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// TestSecurityAuditVerifierIsolation pins the clause that keeps verifier
+// sub-agents from receiving finder reasoning through context_from.
+func TestSecurityAuditVerifierIsolation(t *testing.T) {
+	const isolationClause = "Never pass `context_from` when dispatching a verifier"
+
+	loader := skill.Loader{BundledFS: skills.FS}
+	loaded, err := loader.Load(context.Background(), "security-audit")
+	if err != nil {
+		t.Fatalf("load skill %q: %v", "security-audit", err)
+	}
+	if count := strings.Count(loaded.Content, isolationClause); count != 1 {
+		t.Errorf("skills/security-audit/SKILL.md contains the verifier isolation clause %d times, want exactly 1", count)
 	}
 }
