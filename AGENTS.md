@@ -174,7 +174,7 @@ Canon and consumer-file changes (`internal/prompt/system.go`'s `delegationInstru
 * Update docs/maintenance/canon-drift-checks.md if the change affects what counts as canon or the consumer file list.
 * The `## Your sub-agents` table renders from the `specialists` slice in `internal/prompt/specialists.go` — edit the slice, never the markdown.
 * Canon must not name a tool gated behind config independently of `delegation.enabled` (e.g. `advisor`); put such mentions in that tool's own preamble section.
-* `internal/oneshot/prompts/{plan,review}.md` share four blocks verbatim with `skills/{plan,review}/SKILL.md`, pinned by `internal/oneshot/prompts_shared_test.go` — edit both copies and the test literal together.
+* `internal/oneshot/prompts/{implement,plan,review}.md` share five blocks verbatim with `skills/{implement,plan,review}/SKILL.md` (in `implement`, only the `context_from` inheritance sentence run), pinned by `internal/oneshot/prompts_shared_test.go` — edit both copies and the test literal together.
 * The `### Worktree Handling` block, the `### Pre-Commit Checklist` block, and the fix-delegation bullet list are each deliberately duplicated verbatim: the first two across `skills/{implement,review,simplify}/SKILL.md`, the fix-delegation list across `skills/{review,simplify}/SKILL.md`. All three are pinned by `skills/shared_blocks_test.go` — edit every copy and the test literal together, never one alone.
 
 ## Docs
