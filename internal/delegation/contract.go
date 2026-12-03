@@ -3,6 +3,7 @@ package delegation
 import (
 	"time"
 
+	"github.com/luispabon/steiner/internal/agent"
 	"github.com/luispabon/steiner/internal/provider"
 )
 
@@ -14,8 +15,10 @@ const (
 	StatusPending Status = "pending"
 	// StatusRunning indicates the child agent is actively executing.
 	StatusRunning Status = "running"
-	// StatusComplete indicates the child agent finished successfully.
-	StatusComplete Status = "complete"
+	// StatusComplete indicates the child agent finished successfully. It is the
+	// ledger's complete vocabulary, so derivation keeps the persisted record
+	// status equal to the completion status it copies.
+	StatusComplete Status = Status(agent.SubAgentOutputComplete)
 	// StatusPartial indicates the child stopped due to a resource budget (turn or
 	// token limit) rather than completing its task. The result may be incomplete.
 	StatusPartial Status = "partial"
