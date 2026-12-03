@@ -335,7 +335,10 @@ func newSpecializedHandler(agentType AgentType, deps SpecializedToolDeps) func(c
 
 		agentID := agent.DelegationAgentIDFrom(ctx)
 		if agentID == "" {
-			agentID = generateAgentID()
+			agentID, err = generateAgentID()
+			if err != nil {
+				return nil, childSetupError(err)
+			}
 		}
 		callID, _ := ctx.Value(tool.ExecutionCallIDKey{}).(string)
 		spec := Spec{

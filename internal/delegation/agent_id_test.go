@@ -1,16 +1,37 @@
 package delegation
 
 import (
+	"errors"
+	"math"
 	"strings"
 	"sync"
 	"testing"
 )
 
+// mintAgentID returns a freshly minted child ID, failing the test on error.
+func mintAgentID(t *testing.T) string {
+	t.Helper()
+	id, err := generateAgentID()
+	if err != nil {
+		t.Fatalf("generateAgentID() error: %v", err)
+	}
+	return id
+}
+
+// setAgentCounterForTesting moves the global counter to value and restores the
+// original value when the test ends.
+func setAgentCounterForTesting(t *testing.T, value uint64) {
+	t.Helper()
+	original := agentCounter.Load()
+	agentCounter.Store(value)
+	t.Cleanup(func() { agentCounter.Store(original) })
+}
+
 func TestResetAgentCounterForTesting(t *testing.T) {
-	generateAgentID()
-	generateAgentID()
+	mintAgentID(t)
+	mintAgentID(t)
 	resetAgentCounterForTesting()
-	if got := generateAgentID(); got != "child-1" {
+	if got := mintAgentID(t); got != "child-1" {
 		t.Errorf("generateAgentID() after reset = %q, want child-1", got)
 	}
 }
@@ -46,7 +67,7 @@ func TestResetForNewConversation(t *testing.T) {
 			if tt.budgets != nil {
 				tt.budgets.StateFor("child-1")
 			}
-			if got := generateAgentID(); got != "child-1" {
+			if got := mintAgentID(t); got != "child-1" {
 				t.Fatalf("generateAgentID() before reset = %q, want child-1", got)
 			}
 
@@ -58,7 +79,7 @@ func TestResetForNewConversation(t *testing.T) {
 			if tt.budgets != nil && len(tt.budgets.states) != tt.wantBudgetCnt {
 				t.Errorf("AdvisorBudgetStore states = %d, want %d", len(tt.budgets.states), tt.wantBudgetCnt)
 			}
-			if got := generateAgentID(); got != "child-2" {
+			if got := mintAgentID(t); got != "child-2" {
 				t.Errorf("generateAgentID() after ResetForNewConversation = %q, want child-2 (counter must survive /clear)", got)
 			}
 		})
@@ -70,19 +91,23 @@ func TestResetForNewConversation(t *testing.T) {
 func TestGenerateAgentID_UniqueUnderRace(t *testing.T) {
 	const n = 200
 	results := make([]string, n)
+	errs := make([]error, n)
 	var wg sync.WaitGroup
 	wg.Add(n)
 	for i := 0; i < n; i++ {
 		i := i
 		go func() {
 			defer wg.Done()
-			results[i] = generateAgentID()
+			results[i], errs[i] = generateAgentID()
 		}()
 	}
 	wg.Wait()
 
 	seen := make(map[string]struct{}, n)
-	for _, id := range results {
+	for i, id := range results {
+		if errs[i] != nil {
+			t.Fatalf("generateAgentID() error: %v", errs[i])
+		}
 		if !strings.HasPrefix(id, "child-") {
 			t.Errorf("id %q missing child- prefix", id)
 		}
@@ -90,6 +115,78 @@ func TestGenerateAgentID_UniqueUnderRace(t *testing.T) {
 			t.Fatalf("duplicate id %q", id)
 		}
 		seen[id] = struct{}{}
+	}
+}
+
+// TestGenerateAgentIDExhaustion verifies the last valid ID mints once and later
+// mints fail without moving the counter, so no earlier child ID is reused.
+func TestGenerateAgentIDExhaustion(t *testing.T) {
+	setAgentCounterForTesting(t, math.MaxUint64-1)
+
+	if got, want := mintAgentID(t), "child-18446744073709551615"; got != want {
+		t.Fatalf("last mint = %q, want %q", got, want)
+	}
+	if got := agentCounter.Load(); got != math.MaxUint64 {
+		t.Fatalf("counter = %d after last mint, want %d", got, uint64(math.MaxUint64))
+	}
+
+	for i := 0; i < 3; i++ {
+		id, err := generateAgentID()
+		if !errors.Is(err, errAgentIDExhausted) {
+			t.Fatalf("mint %d error = %v, want errAgentIDExhausted", i, err)
+		}
+		if id != "" {
+			t.Fatalf("mint %d = %q, want empty", i, id)
+		}
+		if got := agentCounter.Load(); got != math.MaxUint64 {
+			t.Fatalf("counter = %d after failed mint, want %d", got, uint64(math.MaxUint64))
+		}
+	}
+	if got := ReserveDelegationAgentID(SubAgentToolName); got != "" {
+		t.Fatalf("ReserveDelegationAgentID at exhaustion = %q, want empty", got)
+	}
+}
+
+// TestGenerateAgentIDExhaustedUnderRace verifies concurrent mints at the
+// boundary produce exactly one last valid ID and fail the rest without
+// wrapping. Run with -race.
+func TestGenerateAgentIDExhaustedUnderRace(t *testing.T) {
+	const n = 200
+	setAgentCounterForTesting(t, math.MaxUint64-1)
+	ids := make([]string, n)
+	errs := make([]error, n)
+	var wg sync.WaitGroup
+	wg.Add(n)
+	for i := 0; i < n; i++ {
+		i := i
+		go func() {
+			defer wg.Done()
+			ids[i], errs[i] = generateAgentID()
+		}()
+	}
+	wg.Wait()
+
+	minted := 0
+	for i := range ids {
+		if errs[i] == nil {
+			minted++
+			if want := "child-18446744073709551615"; ids[i] != want {
+				t.Errorf("successful mint = %q, want %q", ids[i], want)
+			}
+			continue
+		}
+		if !errors.Is(errs[i], errAgentIDExhausted) {
+			t.Errorf("mint %d error = %v, want errAgentIDExhausted", i, errs[i])
+		}
+		if ids[i] != "" {
+			t.Errorf("failed mint %d = %q, want empty", i, ids[i])
+		}
+	}
+	if minted != 1 {
+		t.Errorf("minted %d IDs at the boundary, want 1", minted)
+	}
+	if got := agentCounter.Load(); got != math.MaxUint64 {
+		t.Errorf("counter = %d after boundary mints, want %d", got, uint64(math.MaxUint64))
 	}
 }
 

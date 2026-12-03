@@ -1920,8 +1920,9 @@ func TestSubAgentHandlerDepsCarriesSandboxState(t *testing.T) {
 	var capturedReq agent.RunRequest
 	firstCall := true
 
+	originalIDGen := idGen
 	idGen = func() string { return "child-sandbox-test" }
-	t.Cleanup(func() { idGen = func() string { return fmt.Sprintf("child-%d", agentCounter.Add(1)) } })
+	t.Cleanup(func() { idGen = originalIDGen })
 
 	deps := SpecializedToolDeps{
 		SubAgentHandlerDeps: SubAgentHandlerDeps{
@@ -1962,8 +1963,9 @@ func TestSubAgentHandlerDepsDisabledSandboxNotCarried(t *testing.T) {
 	var capturedReq agent.RunRequest
 	firstCall := true
 
+	originalIDGen := idGen
 	idGen = func() string { return "child-nil-sandbox" }
-	t.Cleanup(func() { idGen = func() string { return fmt.Sprintf("child-%d", agentCounter.Add(1)) } })
+	t.Cleanup(func() { idGen = originalIDGen })
 
 	deps := SpecializedToolDeps{
 		SubAgentHandlerDeps: SubAgentHandlerDeps{

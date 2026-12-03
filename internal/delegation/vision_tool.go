@@ -42,7 +42,10 @@ func newVisionHandler(deps SpecializedToolDeps) func(ctx context.Context, input 
 
 		agentID := agent.DelegationAgentIDFrom(ctx)
 		if agentID == "" {
-			agentID = generateAgentID()
+			agentID, err = generateAgentID()
+			if err != nil {
+				return nil, childSetupError(err)
+			}
 		}
 		callID, _ := ctx.Value(tool.ExecutionCallIDKey{}).(string)
 		spec := Spec{
