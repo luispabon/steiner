@@ -97,7 +97,7 @@ Each driver snapshot saves the session with its outstanding sub-agent ledger (`s
 
 After the phase, `saveResult` saves once more and keeps the ledger the driver last saved. It does nothing when the phase recorded no conversation lineage.
 
-Each phase is a distinct conversation and session: its driver starts with no seeded output ledger, and no phase reads a ledger another phase or an earlier attempt saved. Resume starts the interrupted phase with a new session and leaves the old one on disk. Compaction history is archived per phase session. `phaseHistoryArchive` (`cmd/steiner/cmd_oneshot.go`) keys each archive by the phase session ID. Archive storage and write rules are in [Compaction history archive](context-management.md#compaction-history-archive). The phase session archive is not a run-level archive.
+Each phase is a distinct conversation and session: its driver starts with no seeded output ledger, and no phase reads a ledger another phase or an earlier attempt saved. `follow_up` is confined the same way: `validateFollowUp` checks the agent ID against the phase's delegation scope with `Supervisor.ownsAgent`, so an ID from another phase or an earlier attempt is refused with the no-session error even when a shared child session store still holds its `ChildSession`. Resume starts the interrupted phase with a new session and leaves the old one on disk. Compaction history is archived per phase session. `phaseHistoryArchive` (`cmd/steiner/cmd_oneshot.go`) keys each archive by the phase session ID. Archive storage and write rules are in [Compaction history archive](context-management.md#compaction-history-archive). The phase session archive is not a run-level archive.
 
 ## Run manifest
 

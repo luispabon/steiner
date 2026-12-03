@@ -1,0 +1,378 @@
+package main
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/spf13/cobra"
+
+	"github.com/luispabon/steiner/internal/agent"
+	"github.com/luispabon/steiner/internal/config"
+	"github.com/luispabon/steiner/internal/delegation"
+	"github.com/luispabon/steiner/internal/oneshot"
+	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/provider"
+)
+
+// scopeScript is a provider whose parent turns follow a script and whose child
+// turns return immediately, recording each child request so tests can assert
+// that a follow_up resumed the stored conversation. Parent requests carry the
+// sub_agent tool; children never do.
+type scopeScript struct {
+	mu     sync.Mutex
+	parent []func(provider.ChatRequest) provider.ChatResponse
+	next   int
+	child  []scopeChildTurn
+}
+
+type scopeChildTurn struct {
+	objective string
+	messages  []provider.Message
+}
+
+func (p *scopeScript) SupportsUsageStats() bool { return false }
+
+func (p *scopeScript) StreamChatCompletion(context.Context, provider.ChatRequest) (<-chan provider.ChatChunk, error) {
+	return nil, fmt.Errorf("stream not used")
+}
+
+func (p *scopeScript) ChatCompletion(_ context.Context, req provider.ChatRequest) (provider.ChatResponse, error) {
+	for _, spec := range req.Tools {
+		if spec.Function.Name == delegation.SubAgentToolName {
+			return p.parentTurn(req), nil
+		}
+	}
+	return p.childTurn(req), nil
+}
+
+func (p *scopeScript) parentTurn(req provider.ChatRequest) provider.ChatResponse {
+	p.mu.Lock()
+	var step func(provider.ChatRequest) provider.ChatResponse
+	if p.next < len(p.parent) {
+		step = p.parent[p.next]
+		p.next++
+	}
+	p.mu.Unlock()
+	if step == nil {
+		return textResponse("scope script done")
+	}
+	return step(req)
+}
+
+func (p *scopeScript) childTurn(req provider.ChatRequest) provider.ChatResponse {
+	objective := childObjective(req.Messages)
+	p.mu.Lock()
+	p.child = append(p.child, scopeChildTurn{objective: objective, messages: append([]provider.Message(nil), req.Messages...)})
+	p.mu.Unlock()
+	return textResponse("finished " + objective)
+}
+
+func (p *scopeScript) childTurns() []scopeChildTurn {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return append([]scopeChildTurn(nil), p.child...)
+}
+
+// childObjective returns the child's first-line objective, preferring the
+// delegated objective marker. A follow-up request has no marker, so its last
+// user message is the follow-up text.
+func childObjective(messages []provider.Message) string {
+	const marker = "## Objective\n\n"
+	for i := len(messages) - 1; i >= 0; i-- {
+		message := messages[i]
+		if message.Role != provider.MessageRoleUser || strings.TrimSpace(message.Content) == "" {
+			continue
+		}
+		if start := strings.LastIndex(message.Content, marker); start >= 0 {
+			return strings.SplitN(message.Content[start+len(marker):], "\n", 2)[0]
+		}
+		return strings.SplitN(strings.TrimSpace(message.Content), "\n", 2)[0]
+	}
+	return ""
+}
+
+// childSawObjective reports whether a child request still carries the first
+// run's objective message, which proves the follow_up resumed stored history.
+func childSawObjective(messages []provider.Message, objective string) bool {
+	for _, message := range messages {
+		if strings.Contains(message.Content, "## Objective") && strings.Contains(message.Content, "\n"+objective) {
+			return true
+		}
+	}
+	return false
+}
+
+func followUpCall(id, agentID, message string) provider.ToolCall {
+	return provider.ToolCall{ID: id, Name: delegation.FollowUpToolName, Arguments: map[string]any{
+		"agent_id": agentID, "message": message,
+	}}
+}
+
+// lockedString shares a value captured by a provider script with the test
+// goroutine.
+type lockedString struct {
+	mu    sync.Mutex
+	value string
+}
+
+func (s *lockedString) set(value string) {
+	s.mu.Lock()
+	s.value = value
+	s.mu.Unlock()
+}
+
+func (s *lockedString) get() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.value
+}
+
+// scopeTestConfig returns a config with delegation enabled and limits large
+// enough for a spawn and resume in one run.
+func scopeTestConfig() config.Config {
+	cfg := testRuntimeConfig("test-model")
+	cfg.SubAgent.Enabled = true
+	cfg.SubAgent.MaxParallel = 2
+	cfg.SubAgent.MaxFollowUps = 4
+	model := cfg.Models.Definitions["test-model"]
+	model.Advanced.Limits.ContextWindow = 200_000
+	model.Advanced.Limits.MaxOutputTokens = 4096
+	cfg.Models.Definitions["test-model"] = model
+	cfg.Limits.MaxTurns = 20
+	cfg.Limits.MaxTokens = 1_000_000
+	return cfg
+}
+
+// TestExecFollowUpResumesChildInSameConversation drives a real --exec run: the
+// parent spawns a blocking sub-agent, reads its result, then follow_up resumes
+// the same child. Exec blocks on each child, so both results arrive in the one
+// conversation without any completion sink.
+func TestExecFollowUpResumesChildInSameConversation(t *testing.T) {
+	cfg := scopeTestConfig()
+	workDir := t.TempDir()
+	controller := delegation.NewActiveController()
+	sup := delegation.NewSupervisor(delegation.SupervisorOptions{MaxParallel: 2, Controller: controller})
+	events := newAsyncEventRecorder()
+
+	prov := &scopeScript{}
+	var childID, followResult lockedString
+	prov.parent = []func(provider.ChatRequest) provider.ChatResponse{
+		step(toolCallsResponse(subAgentCall("exec-spawn", "exec-child", ""))),
+		func(req provider.ChatRequest) provider.ChatResponse {
+			childID.set(agentIDPattern.FindString(toolResultFor(req.Messages, "exec-spawn")))
+			return toolCallsResponse(followUpCall("exec-follow", childID.get(), "exec-child-followup"))
+		},
+		func(req provider.ChatRequest) provider.ChatResponse {
+			followResult.set(toolResultFor(req.Messages, "exec-follow"))
+			return textResponse("exec done")
+		},
+	}
+
+	oldBuildRuntime := buildRuntime
+	t.Cleanup(func() { buildRuntime = oldBuildRuntime })
+	buildRuntime = func(context.Context, *cobra.Command, *cliFlags) (cliRuntime, error) {
+		return cliRuntime{
+			cfg:                        cfg,
+			provider:                   prov,
+			workDir:                    workDir,
+			homeDir:                    t.TempDir(),
+			human:                      output.NewStream(io.Discard),
+			status:                     output.NewStream(io.Discard),
+			events:                     events,
+			registry:                   runtimeRegistryWithSinkAndMode(cfg, workDir, events, false, nil, nil, nil, nil),
+			delegationSessionStore:     delegation.NewSessionStore(),
+			delegationActiveController: controller,
+			delegationSupervisor:       sup,
+		}, nil
+	}
+
+	cmd := newRootCommand()
+	cmd.SetOut(io.Discard)
+	cmd.SetErr(io.Discard)
+	cmd.SetArgs([]string{"--exec", "spawn and resume a child"})
+	if err := cmd.Execute(); err != nil {
+		t.Fatalf("exec command error = %v", err)
+	}
+
+	id := childID.get()
+	if id == "" {
+		t.Fatal("spawn result carried no agent ID; the blocking ack should name its continuation")
+	}
+	turns := prov.childTurns()
+	if len(turns) != 2 || turns[0].objective != "exec-child" || turns[1].objective != "exec-child-followup" {
+		t.Fatalf("child turns = %+v, want the spawn then the follow-up objective", turns)
+	}
+	if !childSawObjective(turns[1].messages, "exec-child") {
+		t.Fatalf("follow-up child request did not carry the first run's objective: %+v", turns[1].messages)
+	}
+	result := followResult.get()
+	if !strings.Contains(result, "finished exec-child-followup") || !strings.Contains(result, `"agent_id":"`+id+`"`) {
+		t.Fatalf("follow_up result = %q, want the resumed child's output and agent ID", result)
+	}
+	if strings.Contains(result, "has no session in this process") {
+		t.Fatalf("follow_up result = %q, want no ownership rejection", result)
+	}
+}
+
+// TestOneshotPhaseFollowUpResumesChildInSamePhase drives a real phase runner:
+// the phase delegates a child, receives its result through the driver, then
+// follow_up resumes that child inside the same phase conversation.
+func TestOneshotPhaseFollowUpResumesChildInSamePhase(t *testing.T) {
+	prov := &scopeScript{}
+	var childID lockedString
+	prov.parent = []func(provider.ChatRequest) provider.ChatResponse{
+		step(toolCallsResponse(subAgentCall("phase-spawn", "phase-child", ""))),
+		// The spawn ack is not the result: end the run so the completion
+		// delivery starts the episode that can call follow_up.
+		step(textResponse("phase waiting")),
+		func(req provider.ChatRequest) provider.ChatResponse {
+			childID.set(agentIDPattern.FindString(toolResultFor(req.Messages, "phase-spawn")))
+			return toolCallsResponse(followUpCall("phase-follow", childID.get(), "phase-child-followup"))
+		},
+		step(textResponse("phase waiting for follow-up")),
+		step(textResponse("phase done")),
+	}
+
+	runner := newScopePhaseRunner(t, prov, delegation.NewSessionStore(), "phase-one")
+	result := runScopePhase(t, runner, "phase-one")
+
+	if childID.get() == "" {
+		t.Fatal("phase spawn ack carried no agent ID")
+	}
+	turns := prov.childTurns()
+	if len(turns) != 2 || turns[0].objective != "phase-child" || turns[1].objective != "phase-child-followup" {
+		t.Fatalf("child turns = %+v, want the spawn then the follow-up objective", turns)
+	}
+	if !childSawObjective(turns[1].messages, "phase-child") {
+		t.Fatalf("follow-up child request did not carry the first run's objective: %+v", turns[1].messages)
+	}
+	deliveries := subAgentResultMessages(result.Conversation)
+	if len(deliveries) != 2 {
+		t.Fatalf("%d delivered result messages, want the spawn and the follow-up", len(deliveries))
+	}
+	if !strings.Contains(deliveries[0].Content, `call_id="phase-spawn"`) || !strings.Contains(deliveries[1].Content, `call_id="phase-follow"`) {
+		t.Fatalf("deliveries = %+v, want both call IDs", deliveries)
+	}
+	if !strings.Contains(deliveries[1].Content, "finished phase-child-followup") {
+		t.Fatalf("follow-up delivery = %q, want the resumed child's output", deliveries[1].Content)
+	}
+	for _, message := range result.Conversation {
+		if strings.Contains(message.Content, "has no session in this process") {
+			t.Fatalf("phase conversation carries an ownership rejection: %q", message.Content)
+		}
+	}
+}
+
+// TestOneshotPhaseFollowUpRefusesPreviousPhaseChild proves the phase boundary:
+// two real phases share a child session store in one process, as a process-wide
+// store would, but each phase opens its own delegation scope. The second phase
+// therefore cannot follow_up the first phase's child, and its own driver never
+// starts one.
+func TestOneshotPhaseFollowUpRefusesPreviousPhaseChild(t *testing.T) {
+	store := delegation.NewSessionStore()
+
+	phaseOne := &scopeScript{}
+	var previousChild lockedString
+	phaseOne.parent = []func(provider.ChatRequest) provider.ChatResponse{
+		step(toolCallsResponse(subAgentCall("cross-spawn", "cross-child", ""))),
+		func(req provider.ChatRequest) provider.ChatResponse {
+			previousChild.set(agentIDPattern.FindString(toolResultFor(req.Messages, "cross-spawn")))
+			return textResponse("phase one waiting")
+		},
+		step(textResponse("phase one done")),
+	}
+	if result := runScopePhase(t, newScopePhaseRunner(t, phaseOne, store, "phase-one"), "phase-one"); len(subAgentResultMessages(result.Conversation)) != 1 {
+		t.Fatalf("phase one deliveries = %d, want the single delegated result", len(subAgentResultMessages(result.Conversation)))
+	}
+	id := previousChild.get()
+	if id == "" {
+		t.Fatal("phase one spawn ack carried no agent ID")
+	}
+	if _, ok := store.Get(id); !ok {
+		t.Fatal("phase one child session left the shared store; the rejection would not exercise the phase scope")
+	}
+
+	phaseTwo := &scopeScript{}
+	var rejection lockedString
+	phaseTwo.parent = []func(provider.ChatRequest) provider.ChatResponse{
+		func(provider.ChatRequest) provider.ChatResponse {
+			return toolCallsResponse(followUpCall("cross-follow", id, "cross-child-followup"))
+		},
+		func(req provider.ChatRequest) provider.ChatResponse {
+			rejection.set(toolResultFor(req.Messages, "cross-follow"))
+			return textResponse("phase two done")
+		},
+	}
+	runScopePhase(t, newScopePhaseRunner(t, phaseTwo, store, "phase-two"), "phase-two")
+
+	if got := rejection.get(); !strings.Contains(got, "has no session in this process") {
+		t.Fatalf("cross-phase follow_up result = %q, want the no-session rejection", got)
+	}
+	if turns := phaseTwo.childTurns(); len(turns) != 0 {
+		t.Fatalf("phase two child turns = %+v, want no resumed child", turns)
+	}
+}
+
+// newScopePhaseRunner stubs the phase runtime constructor and returns a real
+// phase runner over prov, bound to the given child session store and a fresh
+// supervisor.
+func newScopePhaseRunner(t *testing.T, prov provider.Provider, store *delegation.SessionStore, sessionID string) oneshot.PhaseRunner {
+	t.Helper()
+	cfg := scopeTestConfig()
+	controller := delegation.NewActiveController()
+	sup := delegation.NewSupervisor(delegation.SupervisorOptions{MaxParallel: 2, Controller: controller})
+	workDir := t.TempDir()
+	runtime := cliRuntime{
+		cfg:                        cfg,
+		provider:                   prov,
+		workDir:                    workDir,
+		homeDir:                    t.TempDir(),
+		events:                     output.NoopSink{},
+		registry:                   runtimeRegistryWithSinkAndMode(cfg, workDir, output.NoopSink{}, true, nil, nil, nil, nil, withPendingSubAgents(sup)),
+		delegationSessionStore:     store,
+		delegationActiveController: controller,
+		delegationSupervisor:       sup,
+	}
+
+	oldBuildPhaseRuntime := buildPhaseRuntime
+	t.Cleanup(func() { buildPhaseRuntime = oldBuildPhaseRuntime })
+	buildPhaseRuntime = func(context.Context, *cobra.Command, *cliFlags, string, string, string) (cliRuntime, error) {
+		return runtime, nil
+	}
+
+	cmd := &cobra.Command{}
+	cmd.SetContext(context.Background())
+	runner, err := newPhaseRunner(context.Background(), cmd, &cliFlags{}, phaseRunnerParams{
+		WorkDir:    workDir,
+		ModelAlias: "test-model",
+		MaxTurns:   20,
+		RunMode:    "oneshot",
+		SessionID:  sessionID,
+	})
+	if err != nil {
+		t.Fatalf("newPhaseRunner: %v", err)
+	}
+	return runner
+}
+
+// runScopePhase runs one phase with a bounded context and a no-op session save.
+func runScopePhase(t *testing.T, runner oneshot.PhaseRunner, sessionID string) oneshot.RunResult {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	result, err := runner.RunPhase(ctx, oneshot.PhaseRunInput{
+		Conversation: []agent.Message{{Role: agent.MessageRoleUser, Content: "run " + sessionID}},
+		Session: oneshot.PhaseSession{ID: sessionID, Save: func(context.Context, agent.DriverSnapshot) error {
+			return nil
+		}},
+	})
+	if err != nil {
+		t.Fatalf("RunPhase(%s) error = %v", sessionID, err)
+	}
+	return result
+}
