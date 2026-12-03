@@ -47,6 +47,9 @@ type RunInput struct {
 	ParentUsage *agent.ParentUsage
 	// LastMainRequest seeds the run's last main request; zero starts without one.
 	LastMainRequest agent.LastMainRequest
+	// HistoryCompacted seeds the run's compaction signal after a manual
+	// compaction applied; the next normal call reports a routine replay.
+	HistoryCompacted bool
 }
 
 // runExecutor starts and manages model-in-the-loop runs. Consumer-defined to

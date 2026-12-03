@@ -70,7 +70,10 @@ type Session struct {
 	// lastMainRequest mirrors the driver's last main request as of its last
 	// save. It is persisted with the session so a resumed session keeps its
 	// prompt-cache age.
-	lastMainRequest    agent.LastMainRequest
+	lastMainRequest agent.LastMainRequest
+	// historyCompacted records that a manual compaction applied since the last
+	// normal run. The next driver run consumes it and seeds its RunRequest.
+	historyCompacted   bool
 	reasoningOverrides map[string]provider.ReasoningOverride
 	mode               config.ExecutionMode
 	modeListener       func(config.ExecutionMode)
@@ -217,6 +220,16 @@ func (s *Session) currentRunner() runExecutor {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	return s.deps.Runner
+}
+
+// takeHistoryCompacted reports and clears the accepted-compaction signal a
+// manual compaction left for the next run.
+func (s *Session) takeHistoryCompacted() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	compacted := s.historyCompacted
+	s.historyCompacted = false
+	return compacted
 }
 
 // SetMode updates the execution mode. If m is the same as the current mode,

@@ -34,6 +34,7 @@ func claudeSubNormalTurn(ctx context.Context, pool *ClaudeSubscriptionPool, req 
 	if err != nil {
 		return err
 	}
+	a.restoreReason = restoreReason
 	if a.hasState {
 		// A stopped turn leaves its kept partial in the request suffix, after the
 		// stored checkpoint the stopped delivery was meant to extend.
@@ -60,8 +61,15 @@ func claudeSubNormalTurn(ctx context.Context, pool *ClaudeSubscriptionPool, req 
 	// claims a retry happened.
 	pendingAction := claudeSubRetryNone
 	var pendingDelay time.Duration
+	// compaction comes from the agent's accepted-compaction signal and is given
+	// only to the first attempt's attach: a retry follows a failure, not the
+	// compaction.
+	compaction := req.HistoryCompacted
 	for {
-		attached, err := claudeSubAttachSession(ctx, pool, req, a, false, recoveries > 0)
+		attempt := a
+		attempt.compaction = compaction
+		compaction = false
+		attached, err := claudeSubAttachSession(ctx, pool, req, attempt, false, recoveries > 0)
 		if err != nil {
 			if recoveries > 0 && errors.Is(err, errClaudeSubRetryNeedsReseed) {
 				return recoveryErr
@@ -92,7 +100,7 @@ func claudeSubNormalTurn(ctx context.Context, pool *ClaudeSubscriptionPool, req 
 		// A pending replacement notice is reported before this attempt's first
 		// chunk, so an attempt that produces nothing reports nothing. A reseed
 		// attempt reports the flattened replay the same way.
-		report := &claudeSubReplacementReport{pool: pool, key: key, emit: emit, flattened: attached.reseed}
+		report := &claudeSubReplacementReport{pool: pool, key: key, emit: emit, flattened: attached.reseed && !attached.compactionReseed}
 		visible := false
 		// cliRetried records that the CLI retried its own API request in this
 		// attempt. Its retry budget is then spent, so a recovery would only repeat

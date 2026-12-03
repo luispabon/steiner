@@ -22,6 +22,7 @@ func (s *Session) driverRun(ctx context.Context, in agent.DriverRunInput, scope 
 		DelegationGroupScope: scope,
 		ParentUsage:          in.ParentUsage,
 		LastMainRequest:      in.LastMainRequest,
+		HistoryCompacted:     s.takeHistoryCompacted(),
 	})
 	if err != nil {
 		var reported *agent.ReportedError

@@ -168,6 +168,10 @@ type ChatRequest struct {
 	// CompactionSummary marks a request that asks for a conversation summary
 	// for compaction. Only providers with a compaction transition read it.
 	CompactionSummary bool `json:"-"`
+	// HistoryCompacted reports that an accepted compaction rewrote the messages
+	// since the last successful normal call, so a provider that must replay
+	// history may treat that replay as expected. Other providers ignore it.
+	HistoryCompacted bool `json:"-"`
 	// CompactionSourceMessages is the number of leading non-system request
 	// messages that the summary covers. The request holds exactly those source
 	// messages followed by one summary instruction; retained messages after the
