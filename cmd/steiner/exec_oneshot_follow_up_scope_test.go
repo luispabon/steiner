@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -26,8 +27,12 @@ import (
 type scopeScript struct {
 	mu     sync.Mutex
 	parent []func(provider.ChatRequest) provider.ChatResponse
-	next   int
-	child  []scopeChildTurn
+	// parentHandler, when set, answers every parent request instead of parent.
+	// A stateful handler suits a run whose turn count depends on when results
+	// arrive.
+	parentHandler func(provider.ChatRequest) provider.ChatResponse
+	next          int
+	child         []scopeChildTurn
 }
 
 type scopeChildTurn struct {
@@ -52,6 +57,11 @@ func (p *scopeScript) ChatCompletion(_ context.Context, req provider.ChatRequest
 
 func (p *scopeScript) parentTurn(req provider.ChatRequest) provider.ChatResponse {
 	p.mu.Lock()
+	if p.parentHandler != nil {
+		handler := p.parentHandler
+		p.mu.Unlock()
+		return handler(req)
+	}
 	var step func(provider.ChatRequest) provider.ChatResponse
 	if p.next < len(p.parent) {
 		step = p.parent[p.next]
@@ -224,30 +234,98 @@ func TestExecFollowUpResumesChildInSameConversation(t *testing.T) {
 	}
 }
 
+// deliveredResult reports whether messages carry the delivered sub-agent
+// result envelope for callID. The spawn acknowledgement is a tool message, so
+// only the envelope the driver delivers as a user message matches.
+func deliveredResult(messages []provider.Message, callID string) bool {
+	const envelope = "<steiner-sub-agent-result "
+	for _, message := range messages {
+		if message.Role != provider.MessageRoleUser {
+			continue
+		}
+		if strings.Contains(message.Content, envelope) && strings.Contains(message.Content, `call_id="`+callID+`"`) {
+			return true
+		}
+	}
+	return false
+}
+
+// deliveredResultMessage builds the user message the driver appends for one
+// delivered sub-agent result.
+func deliveredResultMessage(callID string) provider.Message {
+	return provider.Message{
+		Role: provider.MessageRoleUser,
+		Content: agent.RenderSubAgentResultEnvelope(agent.SubAgentCompletion{
+			AgentID:          "child-phase-one",
+			AgentType:        "explore",
+			Status:           "ok",
+			ParentCallID:     callID,
+			ObjectivePreview: "phase objective",
+			Body:             "finished phase objective",
+		}),
+	}
+}
+
+// phaseFollowUpScript is the parent script for
+// TestOneshotPhaseFollowUpResumesChildInSamePhase. It reacts to delivered
+// results instead of counting turns: a child result can be drained into the
+// request after its tool turn or wake a later episode, so the script waits
+// through each delivery and calls follow_up once the spawn result is present.
+type phaseFollowUpScript struct {
+	childID   lockedString // agent ID read from the spawn acknowledgement
+	followFor lockedString // agent ID passed to follow_up, once issued
+	stalled   lockedString // why the script could not continue
+	issued    bool         // set from the provider goroutine only
+}
+
+func (s *phaseFollowUpScript) respond(req provider.ChatRequest) provider.ChatResponse {
+	ack := toolResultFor(req.Messages, "phase-spawn")
+	if ack == "" {
+		return toolCallsResponse(subAgentCall("phase-spawn", "phase-child", ""))
+	}
+	if id := agentIDPattern.FindString(ack); id != "" {
+		s.childID.set(id)
+	}
+	if !deliveredResult(req.Messages, "phase-spawn") {
+		// The ack is not the result: end the run so the delivery wakes the
+		// episode that can call follow_up.
+		return textResponse("phase waiting")
+	}
+	if s.issued {
+		if deliveredResult(req.Messages, "phase-follow") {
+			return textResponse("phase done")
+		}
+		return textResponse("phase waiting for follow-up")
+	}
+	id := s.childID.get()
+	if id == "" {
+		s.stalled.set("spawn acknowledgement carried no agent ID, so follow_up was never issued")
+		return textResponse("phase waiting")
+	}
+	s.issued = true
+	s.followFor.set(id)
+	return toolCallsResponse(followUpCall("phase-follow", id, "phase-child-followup"))
+}
+
 // TestOneshotPhaseFollowUpResumesChildInSamePhase drives a real phase runner:
 // the phase delegates a child, receives its result through the driver, then
-// follow_up resumes that child inside the same phase conversation.
+// follow_up resumes that child inside the same phase conversation. The parent
+// script reacts to the delivered results, so they may arrive in the request
+// after each tool turn or wake a later episode.
 func TestOneshotPhaseFollowUpResumesChildInSamePhase(t *testing.T) {
 	prov := &scopeScript{}
-	var childID lockedString
-	prov.parent = []func(provider.ChatRequest) provider.ChatResponse{
-		step(toolCallsResponse(subAgentCall("phase-spawn", "phase-child", ""))),
-		// The spawn ack is not the result: end the run so the completion
-		// delivery starts the episode that can call follow_up.
-		step(textResponse("phase waiting")),
-		func(req provider.ChatRequest) provider.ChatResponse {
-			childID.set(agentIDPattern.FindString(toolResultFor(req.Messages, "phase-spawn")))
-			return toolCallsResponse(followUpCall("phase-follow", childID.get(), "phase-child-followup"))
-		},
-		step(textResponse("phase waiting for follow-up")),
-		step(textResponse("phase done")),
-	}
+	script := &phaseFollowUpScript{}
+	prov.parentHandler = script.respond
 
 	runner := newScopePhaseRunner(t, prov, delegation.NewSessionStore(), "phase-one")
 	result := runScopePhase(t, runner, "phase-one")
 
-	if childID.get() == "" {
-		t.Fatal("phase spawn ack carried no agent ID")
+	deliveries := subAgentResultMessages(result.Conversation)
+	if stalled := script.stalled.get(); stalled != "" {
+		t.Fatalf("phase follow_up never issued: %s (%d result messages delivered)", stalled, len(deliveries))
+	}
+	if followID := script.followFor.get(); followID == "" {
+		t.Fatalf("phase script never reached follow_up after a delivered spawn result (%d result messages delivered)", len(deliveries))
 	}
 	turns := prov.childTurns()
 	if len(turns) != 2 || turns[0].objective != "phase-child" || turns[1].objective != "phase-child-followup" {
@@ -256,7 +334,6 @@ func TestOneshotPhaseFollowUpResumesChildInSamePhase(t *testing.T) {
 	if !childSawObjective(turns[1].messages, "phase-child") {
 		t.Fatalf("follow-up child request did not carry the first run's objective: %+v", turns[1].messages)
 	}
-	deliveries := subAgentResultMessages(result.Conversation)
 	if len(deliveries) != 2 {
 		t.Fatalf("%d delivered result messages, want the spawn and the follow-up", len(deliveries))
 	}
@@ -270,6 +347,77 @@ func TestOneshotPhaseFollowUpResumesChildInSamePhase(t *testing.T) {
 		if strings.Contains(message.Content, "has no session in this process") {
 			t.Fatalf("phase conversation carries an ownership rejection: %q", message.Content)
 		}
+	}
+}
+
+// phaseScriptStep is one request and its expected answer for
+// phaseFollowUpScript.
+type phaseScriptStep struct {
+	messages []provider.Message
+	want     provider.ChatResponse
+}
+
+// TestOneshotPhaseFollowUpScriptCoversBothDeliveryTimings pins the parent
+// script against both timings the driver produces: a result drained into the
+// request after its tool turn, and a result that wakes a later episode.
+func TestOneshotPhaseFollowUpScriptCoversBothDeliveryTimings(t *testing.T) {
+	user := provider.Message{Role: provider.MessageRoleUser, Content: "run phase-one"}
+	spawnAck := provider.Message{Role: provider.MessageRoleTool, ToolCallID: "phase-spawn", Content: `{"agent_id":"child-phase-one"}`}
+	followAck := provider.Message{Role: provider.MessageRoleTool, ToolCallID: "phase-follow", Content: `{"agent_id":"child-phase-one"}`}
+	spawnResult := deliveredResultMessage("phase-spawn")
+	followResult := deliveredResultMessage("phase-follow")
+	wait := textResponse("phase waiting")
+	waitFollow := textResponse("phase waiting for follow-up")
+	spawn := toolCallsResponse(subAgentCall("phase-spawn", "phase-child", ""))
+	follow := toolCallsResponse(followUpCall("phase-follow", "child-phase-one", "phase-child-followup"))
+	done := textResponse("phase done")
+
+	tests := []struct {
+		name  string
+		steps []phaseScriptStep
+	}{
+		{
+			name: "results drained in the same episode",
+			steps: []phaseScriptStep{
+				{messages: []provider.Message{user}, want: spawn},
+				{messages: []provider.Message{user, spawnAck, spawnResult}, want: follow},
+				{messages: []provider.Message{user, spawnAck, spawnResult, followAck, followResult}, want: done},
+			},
+		},
+		{
+			name: "results wake a later episode",
+			steps: []phaseScriptStep{
+				{messages: []provider.Message{user}, want: spawn},
+				{messages: []provider.Message{user, spawnAck}, want: wait},
+				{messages: []provider.Message{user, spawnAck, spawnResult}, want: follow},
+				{messages: []provider.Message{user, spawnAck, spawnResult, followAck}, want: waitFollow},
+				{messages: []provider.Message{user, spawnAck, spawnResult, followAck, followResult}, want: done},
+			},
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			script := &phaseFollowUpScript{}
+			follows := 0
+			for i, request := range tc.steps {
+				resp := script.respond(provider.ChatRequest{Messages: request.messages})
+				if !reflect.DeepEqual(resp, request.want) {
+					t.Fatalf("request %d response = %+v, want %+v", i, resp, request.want)
+				}
+				if calls := resp.Message.ToolCalls; len(calls) == 1 && calls[0].Name == delegation.FollowUpToolName {
+					follows++
+				}
+			}
+			if follows != 1 {
+				t.Fatalf("follow_up issued %d times, want once", follows)
+			}
+			if id := script.followFor.get(); id != "child-phase-one" {
+				t.Fatalf("follow_up agent ID = %q, want the spawn ack's child-phase-one", id)
+			}
+			if stalled := script.stalled.get(); stalled != "" {
+				t.Fatalf("phase script stalled: %s", stalled)
+			}
+		})
 	}
 }
 
