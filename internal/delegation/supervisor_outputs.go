@@ -219,11 +219,14 @@ const (
 	refFailureUnknown
 	// refFailurePending marks a record whose latest run has not delivered.
 	refFailurePending
-	// refFailureNotComplete marks a record that ended in another status.
+	// refFailureNotComplete marks a record with no delivered complete response
+	// whose latest run ended in another status.
 	refFailureNotComplete
-	// refFailureSameBatch marks a result produced by the current tool batch.
+	// refFailureSameBatch marks a non-pending record whose latest run ran in
+	// the current tool batch, even when that run failed.
 	refFailureSameBatch
-	// refFailureEmptyOutput marks a complete record with no output text.
+	// refFailureEmptyOutput marks a record with no delivered complete response
+	// whose latest run completed with no output text.
 	refFailureEmptyOutput
 )
 
@@ -236,11 +239,14 @@ type refFailure struct {
 
 // resolveOutputs resolves context_from references in listed order against one
 // conversation scope. It classifies each ID with the first matching check
-// (duplicate, self, unacked, unknown, pending, notComplete, sameBatch,
+// (duplicate, self, unacked, unknown, pending, sameBatch, notComplete,
 // emptyOutput) and returns the resolved records in listed order, every failure,
 // and the newest eligible results in scope for error guidance. The eligible
 // results are only computed for a rejection, the only case that reports them.
-// The returned records are copies; callers cannot reach the store through them.
+// A record is resolvable when it holds a delivered complete response with
+// output, so a later failed, partial, cancelled, lost or discarded run does not
+// make its earlier responses unreferenceable. The returned records are deep
+// copies; callers cannot reach the store through their run history.
 func (s *Supervisor) resolveOutputs(scope, batchID, selfID string, ids []string) (ok []agent.SubAgentOutput, failures []refFailure, eligible []agent.SubAgentOutput) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -276,43 +282,50 @@ func resolveOutputsLocked(scope, batchID, selfID string, ids []string, jobs map[
 			failures = append(failures, refFailure{ID: id, Kind: refFailureUnknown})
 			continue
 		}
-		switch {
-		case record.Status == agent.SubAgentOutputPending:
+		switch status := outputRecordStatus(record); {
+		case status == agent.SubAgentOutputPending:
 			failures = append(failures, refFailure{ID: id, Kind: refFailurePending})
-		case record.Status != agent.SubAgentOutputComplete:
-			failures = append(failures, refFailure{ID: id, Kind: refFailureNotComplete, Status: record.Status})
 		case record.BatchID != "" && record.BatchID == batchID:
 			failures = append(failures, refFailure{ID: id, Kind: refFailureSameBatch})
-		case record.Output == "":
+		case outputRecordInheritable(record):
+			ok = append(ok, record.Clone())
+		case status == agent.SubAgentOutputComplete:
 			failures = append(failures, refFailure{ID: id, Kind: refFailureEmptyOutput})
 		default:
-			ok = append(ok, record)
+			failures = append(failures, refFailure{ID: id, Kind: refFailureNotComplete, Status: status})
 		}
 	}
 	if len(failures) > 0 {
-		return ok, failures, eligibleOutputs(records, batchID, selfID)
+		return ok, failures, eligibleOutputs(records, jobs, scope, batchID, selfID)
 	}
 	return ok, failures, nil
 }
 
-// eligibleOutputs returns the newest complete, non-empty results of the scope
-// that the receiver could reference, newest first, capped at
-// maxEligibleResults. It excludes the caller's own record and, mirroring
-// classification, a result the current batch produced only when both batch IDs
-// are non-empty and equal. Records without a parsed sequence count as oldest,
-// so the cap drops them before any parsed result.
-func eligibleOutputs(records map[string]agent.SubAgentOutput, batchID, selfID string) []agent.SubAgentOutput {
+// eligibleOutputs returns the newest results of the scope the receiver could
+// reference, newest first, capped at maxEligibleResults. It mirrors resolution:
+// a record qualifies when it holds a delivered complete response with output,
+// even if a later run ended failed, partial, cancelled, lost or discarded, and
+// it is excluded when the caller is excluded (self, a job in this scope the
+// parent has not acknowledged, a record whose latest run is pending, or a
+// record the current batch produced when both batch IDs are non-empty and
+// equal). Records without a parsed sequence count as oldest, so the cap drops
+// them before any parsed result.
+func eligibleOutputs(records map[string]agent.SubAgentOutput, jobs map[string]*jobState, scope, batchID, selfID string) []agent.SubAgentOutput {
 	eligible := make([]agent.SubAgentOutput, 0, len(records))
 	for _, record := range records {
 		if record.AgentID == selfID {
 			continue
 		}
+		if state := jobs[record.AgentID]; state != nil && !state.acked && state.job.GroupScope == scope {
+			continue
+		}
 		if record.BatchID != "" && record.BatchID == batchID {
 			continue
 		}
-		if record.Status == agent.SubAgentOutputComplete && record.Output != "" {
-			eligible = append(eligible, record)
+		if outputRecordStatus(record) == agent.SubAgentOutputPending || !outputRecordInheritable(record) {
+			continue
 		}
+		eligible = append(eligible, record)
 	}
 	sort.Slice(eligible, func(i, j int) bool {
 		iSeq, iOK := ParseAgentSeq(eligible[i].AgentID)
@@ -331,6 +344,34 @@ func eligibleOutputs(records map[string]agent.SubAgentOutput, batchID, selfID st
 	}
 	slices.Reverse(eligible)
 	return eligible
+}
+
+// outputRecordStatus returns the status of the record's newest started run, or
+// the mirror status for a record without run history. A record mirror can stay
+// pending after a clear dropped a held run, so the run history is what decides
+// whether a run can still deliver.
+func outputRecordStatus(record agent.SubAgentOutput) string {
+	if len(record.Runs) == 0 {
+		return record.Status
+	}
+	return record.Runs[len(record.Runs)-1].Status
+}
+
+// outputRecordInheritable reports whether the record holds a delivered complete
+// response with output text, which is what makes its history referenceable. A
+// record without run history relies on the mirror; otherwise any complete run
+// with output qualifies, so a degraded latest run keeps the earlier responses
+// inheritable.
+func outputRecordInheritable(record agent.SubAgentOutput) bool {
+	if len(record.Runs) == 0 {
+		return record.Status == agent.SubAgentOutputComplete && record.Output != ""
+	}
+	for _, run := range record.Runs {
+		if run.Status == agent.SubAgentOutputComplete && run.Output != "" {
+			return true
+		}
+	}
+	return false
 }
 
 // ownsAgent reports whether the conversation scope holds an output record for

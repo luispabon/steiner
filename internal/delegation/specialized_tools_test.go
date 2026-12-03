@@ -815,6 +815,19 @@ func TestSubAgentToolDef_Schema(t *testing.T) {
 	if contextFrom["description"] == "" {
 		t.Error("context_from description is empty")
 	}
+	description, _ := contextFrom["description"].(string)
+	for _, want := range []string{
+		"complete responses verbatim in order",
+		"follow-up requests between them",
+		"pending or undelivered run",
+		"no complete response",
+		"included with a warning",
+		"Total size is capped",
+	} {
+		if !strings.Contains(description, want) {
+			t.Errorf("context_from description is missing %q: %s", want, description)
+		}
+	}
 
 	required, ok := def.ParameterSchema["required"].([]any)
 	if !ok {

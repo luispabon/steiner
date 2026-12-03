@@ -1088,3 +1088,209 @@ func TestOutputRecordProjectionFailurePublishesFailed(t *testing.T) {
 		t.Fatalf("failed record = %+v, %v", record, ok)
 	}
 }
+
+func TestResolveOutputsHistoryEligibility(t *testing.T) {
+	completed := func(seq uint64, output string) agent.SubAgentRun {
+		return agent.SubAgentRun{Seq: seq, Status: agent.SubAgentOutputComplete, Output: output}
+	}
+	cases := []struct {
+		name      string
+		record    agent.SubAgentOutput
+		wantKind  refFailureKind
+		wantState string
+		wantOK    bool
+	}{
+		{
+			name: "legacy complete",
+			record: agent.SubAgentOutput{
+				AgentID: "child-1", Status: agent.SubAgentOutputComplete, BatchID: testBatchID(1), Output: "one",
+			},
+			wantOK: true,
+		},
+		{
+			name: "legacy failed",
+			record: agent.SubAgentOutput{
+				AgentID: "child-1", Status: string(StatusFailed), BatchID: testBatchID(1),
+			},
+			wantKind:  refFailureNotComplete,
+			wantState: string(StatusFailed),
+		},
+		{
+			name: "legacy pending",
+			record: agent.SubAgentOutput{
+				AgentID: "child-1", Status: agent.SubAgentOutputPending, BatchID: testBatchID(1),
+			},
+			wantKind: refFailurePending,
+		},
+		{
+			name: "legacy complete empty",
+			record: agent.SubAgentOutput{
+				AgentID: "child-1", Status: agent.SubAgentOutputComplete, BatchID: testBatchID(1),
+			},
+			wantKind: refFailureEmptyOutput,
+		},
+		{
+			name: "failed latest keeps earlier complete",
+			record: agent.SubAgentOutput{
+				AgentID: "child-1", Status: string(StatusFailed), BatchID: testBatchID(1),
+				Runs: []agent.SubAgentRun{completed(1, "one"), {Seq: 2, Message: "again", Status: string(StatusFailed)}},
+			},
+			wantOK: true,
+		},
+		{
+			name: "partial latest keeps earlier complete",
+			record: agent.SubAgentOutput{
+				AgentID: "child-1", Status: string(StatusPartial), BatchID: testBatchID(1),
+				Runs: []agent.SubAgentRun{completed(1, "one"), {Seq: 2, Status: string(StatusPartial)}},
+			},
+			wantOK: true,
+		},
+		{
+			name: "cancelled aggregate keeps earlier complete",
+			record: agent.SubAgentOutput{
+				AgentID: "child-1", Status: string(StatusCancelled), BatchID: testBatchID(1), CancelledBeforeStart: 1,
+				Runs: []agent.SubAgentRun{completed(1, "one")},
+			},
+			wantOK: true,
+		},
+		{
+			name: "lost latest keeps earlier complete",
+			record: agent.SubAgentOutput{
+				AgentID: "child-1", Status: agent.SubAgentOutputLost, BatchID: testBatchID(1),
+				Runs: []agent.SubAgentRun{completed(1, "one"), {Seq: 2, Status: agent.SubAgentOutputLost}},
+			},
+			wantOK: true,
+		},
+		{
+			name: "discarded latest keeps earlier complete",
+			record: agent.SubAgentOutput{
+				AgentID: "child-1", Status: agent.SubAgentOutputPending, BatchID: testBatchID(1),
+				Runs: []agent.SubAgentRun{completed(1, "one"), {Seq: 2, Status: agent.SubAgentOutputDiscarded}},
+			},
+			wantOK: true,
+		},
+		{
+			name: "empty latest keeps earlier complete",
+			record: agent.SubAgentOutput{
+				AgentID: "child-1", Status: agent.SubAgentOutputComplete, BatchID: testBatchID(1),
+				Runs: []agent.SubAgentRun{completed(1, "one"), completed(2, "")},
+			},
+			wantOK: true,
+		},
+		{
+			name: "pending latest rejects earlier complete",
+			record: agent.SubAgentOutput{
+				AgentID: "child-1", Status: agent.SubAgentOutputPending, BatchID: testBatchID(1),
+				Runs: []agent.SubAgentRun{completed(1, "one"), {Seq: 2, Status: agent.SubAgentOutputPending}},
+			},
+			wantKind: refFailurePending,
+		},
+		{
+			name: "same-batch failure rejects earlier complete",
+			record: agent.SubAgentOutput{
+				AgentID: "child-1", Status: string(StatusFailed), BatchID: testBatchID(9),
+				Runs: []agent.SubAgentRun{completed(1, "one"), {Seq: 2, Status: string(StatusFailed)}},
+			},
+			wantKind: refFailureSameBatch,
+		},
+		{
+			name: "no complete response",
+			record: agent.SubAgentOutput{
+				AgentID: "child-1", Status: string(StatusFailed), BatchID: testBatchID(1),
+				Runs: []agent.SubAgentRun{{Seq: 1, Status: string(StatusPartial)}, {Seq: 2, Status: string(StatusFailed)}},
+			},
+			wantKind:  refFailureNotComplete,
+			wantState: string(StatusFailed),
+		},
+		{
+			name: "empty history without output",
+			record: agent.SubAgentOutput{
+				AgentID: "child-1", Status: agent.SubAgentOutputComplete, BatchID: testBatchID(1),
+				Runs: []agent.SubAgentRun{completed(1, "")},
+			},
+			wantKind: refFailureEmptyOutput,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			s := NewSupervisor(SupervisorOptions{MaxParallel: 1})
+			scope := newOutputScope(s)
+			putOutputRecord(t, s, scope, tc.record)
+			ok, failures, _ := s.resolveOutputs(scope, testBatchID(9), "", []string{"child-1"})
+			if tc.wantOK {
+				if len(failures) != 0 || len(ok) != 1 || ok[0].AgentID != "child-1" {
+					t.Fatalf("resolved = %+v, failures = %+v; want the record resolved", ok, failures)
+				}
+				return
+			}
+			if len(ok) != 0 || len(failures) != 1 {
+				t.Fatalf("resolved = %+v, failures = %+v; want exactly one failure", ok, failures)
+			}
+			if failures[0].Kind != tc.wantKind || failures[0].Status != tc.wantState {
+				t.Fatalf("failure = %+v, want kind %v with status %q", failures[0], tc.wantKind, tc.wantState)
+			}
+		})
+	}
+}
+
+func TestResolveOutputsEligibleIncludesDegradedRecords(t *testing.T) {
+	s := NewSupervisor(SupervisorOptions{MaxParallel: 1})
+	scope := newOutputScope(s)
+	completeRun := func(seq uint64) agent.SubAgentRun {
+		return agent.SubAgentRun{Seq: seq, Status: agent.SubAgentOutputComplete, Output: "one"}
+	}
+	putOutputRecord(t, s, scope, agent.SubAgentOutput{
+		AgentID: "child-1", AgentType: "explore", Status: string(StatusFailed), BatchID: testBatchID(1),
+		Runs: []agent.SubAgentRun{completeRun(1), {Seq: 2, Status: string(StatusFailed)}},
+	})
+	putOutputRecord(t, s, scope, agent.SubAgentOutput{
+		AgentID: "child-2", AgentType: "explore", Status: agent.SubAgentOutputPending, BatchID: testBatchID(1),
+		Runs: []agent.SubAgentRun{completeRun(1), {Seq: 2, Status: agent.SubAgentOutputPending}},
+	})
+	putOutputRecord(t, s, scope, agent.SubAgentOutput{
+		AgentID: "child-3", AgentType: "explore", Status: string(StatusFailed), BatchID: testBatchID(1),
+		Runs: []agent.SubAgentRun{{Seq: 1, Status: string(StatusFailed)}},
+	})
+	putOutputRecord(t, s, scope, agent.SubAgentOutput{
+		AgentID: "child-4", AgentType: "explore", Status: agent.SubAgentOutputPending, BatchID: testBatchID(1),
+		Runs: []agent.SubAgentRun{completeRun(1), {Seq: 2, Status: agent.SubAgentOutputDiscarded}},
+	})
+	putOutputRecord(t, s, scope, agent.SubAgentOutput{
+		AgentID: "child-5", AgentType: "explore", Status: agent.SubAgentOutputComplete, BatchID: testBatchID(9), Output: "same batch",
+	})
+	putOutputRecord(t, s, scope, agent.SubAgentOutput{
+		AgentID: "child-6", AgentType: "explore", Status: agent.SubAgentOutputComplete, BatchID: testBatchID(1), Output: "self",
+	})
+	// child-7 holds an unacknowledged job in this scope, so resolution rejects
+	// it and the eligible list must too.
+	putOutputRecord(t, s, scope, agent.SubAgentOutput{
+		AgentID: "child-7", AgentType: "explore", Status: agent.SubAgentOutputComplete, BatchID: testBatchID(1), Output: "unacked",
+	})
+	putJobState(t, s, "child-7", scope, false)
+
+	_, failures, eligible := s.resolveOutputs(scope, testBatchID(9), "child-6", []string{"child-unknown"})
+	if len(failures) != 1 || failures[0].Kind != refFailureUnknown {
+		t.Fatalf("failures = %+v, want one unknown failure", failures)
+	}
+	if got := resolveIDs(eligible); !reflect.DeepEqual(got, []string{"child-4", "child-1"}) {
+		t.Fatalf("eligible IDs = %v, want [child-4 child-1] (degraded records newest first)", got)
+	}
+}
+
+func TestResolveOutputsClonesRunHistory(t *testing.T) {
+	s := NewSupervisor(SupervisorOptions{MaxParallel: 1})
+	scope := newOutputScope(s)
+	putOutputRecord(t, s, scope, agent.SubAgentOutput{
+		AgentID: "child-1", AgentType: "explore", Status: agent.SubAgentOutputComplete, BatchID: testBatchID(1), Output: "one",
+		Runs: []agent.SubAgentRun{{Seq: 1, Status: agent.SubAgentOutputComplete, Output: "one"}},
+	})
+	ok, failures, _ := s.resolveOutputs(scope, testBatchID(9), "", []string{"child-1"})
+	if len(failures) != 0 || len(ok) != 1 || len(ok[0].Runs) != 1 {
+		t.Fatalf("resolved = %+v, failures = %+v; want one record with history", ok, failures)
+	}
+	ok[0].Runs[0].Output = "mutated"
+	ok[0].Runs[0].ContextFrom = append(ok[0].Runs[0].ContextFrom, "child-9")
+	if record, _ := recordFor(t, s, scope, "child-1"); record.Runs[0].Output != "one" || len(record.Runs[0].ContextFrom) != 0 {
+		t.Fatalf("resolved history mutation reached the store: %+v", record.Runs[0])
+	}
+}
