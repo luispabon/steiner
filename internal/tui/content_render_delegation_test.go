@@ -710,6 +710,157 @@ func TestDelegationCardContextFromRenderedFromToolCallStarted(t *testing.T) {
 	}
 }
 
+// singleDelegationCard returns the only delegation card in the buffer, failing
+// the test when an event sequence produced a duplicate or missing card.
+func singleDelegationCard(t *testing.T, b *contentBuffer) *delegationDisplayState {
+	t.Helper()
+	var cards []*delegationDisplayState
+	for _, seg := range b.segments {
+		if seg.kind == segmentDelegation && seg.delegData != nil {
+			cards = append(cards, seg.delegData)
+		}
+	}
+	if len(cards) != 1 {
+		t.Fatalf("delegation cards = %d, want exactly 1", len(cards))
+	}
+	return cards[0]
+}
+
+// expandedPromptBody expands the card and returns its rendered prompt body.
+func expandedPromptBody(t *testing.T, b *contentBuffer, dd *delegationDisplayState) []string {
+	t.Helper()
+	dd.collapsed = false
+	dd.promptCollapsed = false
+	var body []string
+	for _, row := range b.delegationRows(dd, 80) {
+		if row.kind == delegationRowPromptBody {
+			body = append(body, strings.TrimSpace(stripANSI(row.text)))
+		}
+	}
+	return body
+}
+
+// assertContextFromRow asserts the expanded body places the inherited IDs
+// between Objective and Context and renders them exactly once.
+func assertContextFromRow(t *testing.T, body []string, wantIDs string) {
+	t.Helper()
+	index := func(label string) int {
+		for i, line := range body {
+			if line == label {
+				return i
+			}
+		}
+		return -1
+	}
+	objective, contextFrom, context := index("Objective"), index("Context From"), index("Context")
+	if objective < 0 || contextFrom < 0 || context < 0 {
+		t.Fatalf("expanded prompt body = %v, want Objective, Context From, and Context", body)
+	}
+	if objective >= contextFrom || contextFrom >= context {
+		t.Fatalf("label order = objective %d, context from %d, context %d; want Objective before Context From before Context", objective, contextFrom, context)
+	}
+	if plain := strings.Join(body, "\n"); strings.Count(plain, wantIDs) != 1 {
+		t.Fatalf("expanded prompt body = %v, want %q exactly once", body, wantIDs)
+	}
+}
+
+func TestDelegationCardContextFromQueuedEventPath(t *testing.T) {
+	t.Parallel()
+
+	m := newIdentityTestModel()
+	m.content.styles = testStyles("#5599ff")
+	args := map[string]any{
+		"type":         "explore",
+		"objective":    "inspect the parser",
+		"context":      "background info",
+		"context_from": []any{" child-2 ", "child-1"},
+	}
+
+	m.applyEvent(output.NewToolCallQueuedEvent(1, "sub_agent", "cf-queued", args))
+	queued := singleDelegationCard(t, &m.content)
+	if !queued.queuedForSlot {
+		t.Fatal("queuedForSlot = false after queued event, want true")
+	}
+	assertContextFromRow(t, expandedPromptBody(t, &m.content, queued), "child-2, child-1")
+
+	m.applyEvent(output.NewToolCallStartedEvent(1, "sub_agent", "cf-queued", args))
+	started := singleDelegationCard(t, &m.content)
+	if started != queued {
+		t.Fatalf("card after start = %p, want the queued card %p", started, queued)
+	}
+	if started.queuedForSlot {
+		t.Fatal("queuedForSlot = true after start, want false")
+	}
+	assertContextFromRow(t, expandedPromptBody(t, &m.content, started), "child-2, child-1")
+}
+
+func TestDelegationCardContextFromLateBindAfterDelegationStarted(t *testing.T) {
+	t.Parallel()
+
+	m := newIdentityTestModel()
+	m.content.styles = testStyles("#5599ff")
+	occ := output.DelegationOccurrence{CallID: "cf-late", BatchID: "batch", AgentID: "child-late"}
+	m.applyEvent(output.NewDelegationStartedEvent(occ, "inspect the parser", "", "explore"))
+
+	pending := singleDelegationCard(t, &m.content)
+	before := expandedPromptBody(t, &m.content, pending)
+	if strings.Contains(strings.Join(before, "\n"), "Context From") {
+		t.Fatalf("prompt body before parent call = %v, want no Context From", before)
+	}
+
+	m.applyEvent(output.NewToolCallStartedEvent(1, "sub_agent", "cf-late", map[string]any{
+		"type":         "explore",
+		"objective":    "inspect the parser",
+		"context":      "background info",
+		"context_from": []any{"child-9", "child-8"},
+	}))
+
+	bound := singleDelegationCard(t, &m.content)
+	if bound != pending {
+		t.Fatalf("card after late bind = %p, want the lifecycle card %p", bound, pending)
+	}
+	assertContextFromRow(t, expandedPromptBody(t, &m.content, bound), "child-9, child-8")
+}
+
+func TestDelegationCardContextFromMalformedArgumentsOmitRow(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name        string
+		contextFrom any
+	}{
+		{name: "non-array", contextFrom: "child-1"},
+		{name: "non-string element", contextFrom: []any{"child-1", 7}},
+		{name: "blank id", contextFrom: []any{"child-1", "  "}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			m := newIdentityTestModel()
+			m.content.styles = testStyles("#5599ff")
+			m.applyEvent(output.NewToolCallStartedEvent(1, "sub_agent", "cf-bad", map[string]any{
+				"type":         "explore",
+				"objective":    "inspect the parser",
+				"context":      "background info",
+				"deliverable":  "a report",
+				"context_from": tc.contextFrom,
+			}))
+
+			card := singleDelegationCard(t, &m.content)
+			plain := strings.Join(expandedPromptBody(t, &m.content, card), "\n")
+			if strings.Contains(plain, "Context From") {
+				t.Fatalf("expanded prompt body = %q, want no Context From row", plain)
+			}
+			for _, label := range []string{"Objective", "Context", "Deliverable"} {
+				if !strings.Contains(plain, label) {
+					t.Fatalf("expanded prompt body = %q, want %s section", plain, label)
+				}
+			}
+		})
+	}
+}
+
 func TestRenderDelegationBriefBodyOmitsEmptyFields(t *testing.T) {
 	t.Parallel()
 	buffer := newTestBuffer(t)
