@@ -88,6 +88,7 @@ func superviseDelegate(
 	var began atomic.Bool
 	job := ChildJob{
 		AgentID:          spec.AgentID,
+		Objective:        spec.Objective,
 		AgentType:        spec.AgentType,
 		ParentCallID:     spec.ParentCallID,
 		BatchID:          spec.BatchID,

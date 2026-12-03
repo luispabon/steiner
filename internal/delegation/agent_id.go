@@ -4,6 +4,8 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"fmt"
+	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 )
@@ -56,6 +58,32 @@ func resetProcessHashForTesting() {
 // resetAgentCounterForTesting resets the agent ID counter for tests.
 func resetAgentCounterForTesting() {
 	agentCounter.Store(0)
+}
+
+// ParseAgentSeq parses a child agent ID of the form "child-N" and returns N.
+// N must be canonical decimal (no sign, no leading zeros) and at least 1; any
+// other id reports ok=false.
+func ParseAgentSeq(id string) (uint64, bool) {
+	digits, ok := strings.CutPrefix(id, "child-")
+	if !ok || digits == "" || (len(digits) > 1 && digits[0] == '0') {
+		return 0, false
+	}
+	seq, err := strconv.ParseUint(digits, 10, 64)
+	if err != nil || seq == 0 {
+		return 0, false
+	}
+	return seq, true
+}
+
+// advanceAgentCounter raises the agent ID counter to at least floor, never
+// lowering it. Concurrent callers converge on the highest floor requested.
+func advanceAgentCounter(floor uint64) {
+	for {
+		current := agentCounter.Load()
+		if current >= floor || agentCounter.CompareAndSwap(current, floor) {
+			return
+		}
+	}
 }
 
 func generateAgentID() string {

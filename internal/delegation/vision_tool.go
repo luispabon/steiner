@@ -47,6 +47,7 @@ func newVisionHandler(deps SpecializedToolDeps) func(ctx context.Context, input 
 		callID, _ := ctx.Value(tool.ExecutionCallIDKey{}).(string)
 		spec := Spec{
 			Task:         task,
+			Objective:    brief.Objective,
 			AgentType:    AgentTypeVision,
 			SystemPrompt: AgentSystemPrompt(AgentTypeVision),
 			ParentCallID: callID,

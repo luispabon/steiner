@@ -30,6 +30,11 @@ type Spec struct {
 	// Task is the required task description.
 	Task string `json:"task"`
 
+	// Objective is the raw brief objective, kept for sub-agent output records.
+	// Internal bookkeeping only, not part of the wire contract; Task holds the
+	// assembled content the child receives.
+	Objective string `json:"-"`
+
 	// Context is optional additional context for the child.
 	Context string `json:"context,omitempty"`
 

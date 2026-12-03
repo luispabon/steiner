@@ -31,6 +31,7 @@ type SupervisorOptions struct {
 // after a recorded cancel, cancelled) completion.
 type ChildJob struct {
 	AgentID      string
+	Objective    string
 	AgentType    AgentType
 	ParentCallID string
 	// BatchID is the tool batch that issued the call; with ParentCallID it

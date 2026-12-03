@@ -340,6 +340,7 @@ func newSpecializedHandler(agentType AgentType, deps SpecializedToolDeps) func(c
 		callID, _ := ctx.Value(tool.ExecutionCallIDKey{}).(string)
 		spec := Spec{
 			Task:         task,
+			Objective:    brief.Objective,
 			AgentType:    agentType,
 			SystemPrompt: AgentSystemPrompt(agentType),
 			ParentCallID: callID,

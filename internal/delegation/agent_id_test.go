@@ -92,3 +92,81 @@ func TestGenerateAgentID_UniqueUnderRace(t *testing.T) {
 		seen[id] = struct{}{}
 	}
 }
+
+func TestParseAgentSeq(t *testing.T) {
+	tests := []struct {
+		name string
+		id   string
+		want uint64
+		ok   bool
+	}{
+		{name: "first id", id: "child-1", want: 1, ok: true},
+		{name: "later id", id: "child-42", want: 42, ok: true},
+		{name: "max uint64", id: "child-18446744073709551615", want: 18446744073709551615, ok: true},
+		{name: "zero", id: "child-0", want: 0, ok: false},
+		{name: "leading zero", id: "child-01", want: 0, ok: false},
+		{name: "empty number", id: "child-", want: 0, ok: false},
+		{name: "negative", id: "child--1", want: 0, ok: false},
+		{name: "plus sign", id: "child-+1", want: 0, ok: false},
+		{name: "space", id: "child- 1", want: 0, ok: false},
+		{name: "trailing junk", id: "child-1x", want: 0, ok: false},
+		{name: "overflow", id: "child-18446744073709551616", want: 0, ok: false},
+		{name: "other prefix", id: "agent-1", want: 0, ok: false},
+		{name: "bare child", id: "child", want: 0, ok: false},
+		{name: "upper case prefix", id: "Child-1", want: 0, ok: false},
+		{name: "empty", id: "", want: 0, ok: false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, ok := ParseAgentSeq(tt.id)
+			if got != tt.want || ok != tt.ok {
+				t.Errorf("ParseAgentSeq(%q) = (%d, %t), want (%d, %t)", tt.id, got, ok, tt.want, tt.ok)
+			}
+		})
+	}
+}
+
+// TestAdvanceAgentCounterRaisesOnly verifies the counter moves up to a floor
+// and never moves down, including for a zero floor.
+func TestAdvanceAgentCounterRaisesOnly(t *testing.T) {
+	base := agentCounter.Load()
+	advanceAgentCounter(base + 5)
+	if got := agentCounter.Load(); got != base+5 {
+		t.Fatalf("advanceAgentCounter(%d) left counter at %d", base+5, got)
+	}
+	advanceAgentCounter(base + 3)
+	if got := agentCounter.Load(); got != base+5 {
+		t.Fatalf("advanceAgentCounter(%d) lowered counter to %d, want %d", base+3, got, base+5)
+	}
+	advanceAgentCounter(base + 7)
+	if got := agentCounter.Load(); got != base+7 {
+		t.Fatalf("advanceAgentCounter(%d) left counter at %d", base+7, got)
+	}
+	advanceAgentCounter(0)
+	if got := agentCounter.Load(); got != base+7 {
+		t.Fatalf("advanceAgentCounter(0) lowered counter to %d, want %d", got, base+7)
+	}
+}
+
+// TestAdvanceAgentCounterConcurrent verifies concurrent advances never lose the
+// highest floor. Run with -race.
+func TestAdvanceAgentCounterConcurrent(t *testing.T) {
+	base := agentCounter.Load()
+	const n = 200
+	var wg sync.WaitGroup
+	wg.Add(n)
+	for i := uint64(1); i <= n; i++ {
+		floor := base + i
+		go func() {
+			defer wg.Done()
+			advanceAgentCounter(floor)
+			if got := agentCounter.Load(); got < floor {
+				t.Errorf("counter %d below advanced floor %d", got, floor)
+			}
+		}()
+	}
+	wg.Wait()
+	if got := agentCounter.Load(); got != base+n {
+		t.Errorf("counter = %d after concurrent advances, want %d", got, base+n)
+	}
+}
