@@ -1277,7 +1277,7 @@ func TestResolveOutputsEligibleIncludesDegradedRecords(t *testing.T) {
 	}
 }
 
-func TestOutputRefVerdictSharedByResolutionAndEligibility(t *testing.T) {
+func TestOutputRefEligibilitySharedByResolutionAndEligibility(t *testing.T) {
 	completeRun := agent.SubAgentRun{Seq: 1, Status: agent.SubAgentOutputComplete, Output: "one"}
 	cases := []struct {
 		name      string
