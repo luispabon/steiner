@@ -69,21 +69,17 @@ func (d *ConversationDriver) withDelegationState(snap DriverSnapshot) DriverSnap
 }
 
 // snapshotOutputLedger records and returns the sub-agent output ledger. The
-// host callback runs without the driver lock. A nil callback or a failed
-// snapshot falls back to the last recorded ledger. Concurrent successful
-// snapshots may arrive out of order, so a stale result can replace a newer
-// one; hosts that need strict ordering must serialise their callback.
+// host callback runs without the driver mutex but under outputMu, so snapshots
+// are recorded in call order and a failure always falls back to the newest
+// success. The callback must not call back into the driver.
 func (d *ConversationDriver) snapshotOutputLedger() SubAgentOutputLedger {
-	if d.opts.SnapshotSubAgentOutputs != nil {
-		if current, ok := d.opts.SnapshotSubAgentOutputs(); ok {
-			clone := current.Clone()
-			d.outputMu.Lock()
-			d.lastOutputLedger = clone
-			d.outputMu.Unlock()
-		}
-	}
 	d.outputMu.Lock()
 	defer d.outputMu.Unlock()
+	if d.opts.SnapshotSubAgentOutputs != nil {
+		if current, ok := d.opts.SnapshotSubAgentOutputs(); ok {
+			d.lastOutputLedger = current.Clone()
+		}
+	}
 	return d.lastOutputLedger.Clone()
 }
 

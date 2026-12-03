@@ -98,7 +98,10 @@ type DriverOptions struct {
 	OutputLedger *SubAgentOutputLedger
 	// SnapshotSubAgentOutputs captures current supervisor output state and
 	// reports whether it is meaningful. A false result falls back to the last
-	// ledger the driver recorded. It runs outside the driver lock.
+	// ledger the driver recorded. It runs outside the driver mutex but under
+	// outputMu, and must not call back into ConversationDriver. Lock order is
+	// outputMu then the supervisor mutex; the supervisor never calls the
+	// driver while holding its mutex.
 	SnapshotSubAgentOutputs func() (SubAgentOutputLedger, bool)
 	// Steers may be nil (headless oneshot).
 	Steers *SteerQueue
@@ -173,12 +176,12 @@ type ConversationDriver struct {
 	// and lineage advancement leave it unchanged.
 	lastMainRequest LastMainRequest
 
-	// outputMu is a leaf lock guarding lastOutputLedger. It is never held
-	// while host callbacks run.
+	// outputMu serialises the host output snapshot callback and guards
+	// lastOutputLedger. Callers acquire it without d.mu held; the callback
+	// must not call back into the driver.
 	outputMu sync.Mutex
 	// lastOutputLedger is the most recent successful sub-agent output
-	// snapshot, or the seed. Concurrent successful snapshots may be recorded
-	// out of order, so the newest result can be replaced by an older one.
+	// snapshot, or the seed.
 	lastOutputLedger SubAgentOutputLedger
 
 	lastEmitted   driverStateKey
@@ -202,7 +205,7 @@ func NewConversationDriver(opts DriverOptions, conv []Message, lineage Conversat
 	opts.OutputLedger = CloneSubAgentOutputLedger(opts.OutputLedger)
 	lastOutputLedger := SubAgentOutputLedger{}
 	if opts.OutputLedger != nil {
-		lastOutputLedger = opts.OutputLedger.Clone()
+		lastOutputLedger = *opts.OutputLedger
 	}
 	return &ConversationDriver{
 		opts:             opts,
