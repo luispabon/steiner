@@ -100,8 +100,13 @@ func childObjective(messages []provider.Message) string {
 // run's objective message, which proves the follow_up resumed stored history.
 func childSawObjective(messages []provider.Message, objective string) bool {
 	for _, message := range messages {
-		if strings.Contains(message.Content, "## Objective") && strings.Contains(message.Content, "\n"+objective) {
-			return true
+		if !strings.Contains(message.Content, "## Objective") {
+			continue
+		}
+		for _, line := range strings.Split(message.Content, "\n") {
+			if line == objective {
+				return true
+			}
 		}
 	}
 	return false
@@ -268,53 +273,79 @@ func TestOneshotPhaseFollowUpResumesChildInSamePhase(t *testing.T) {
 	}
 }
 
-// TestOneshotPhaseFollowUpRefusesPreviousPhaseChild proves the phase boundary:
-// two real phases share a child session store in one process, as a process-wide
-// store would, but each phase opens its own delegation scope. The second phase
-// therefore cannot follow_up the first phase's child, and its own driver never
-// starts one.
+// TestOneshotPhaseFollowUpRefusesPreviousPhaseChild proves the phase boundary.
+// Production builds each phase its own child session store and delegation
+// scope; this harness shares the store so the first phase's child session is
+// still present in the second phase. Only the phase scope can then produce the
+// refusal, which makes the assertion stronger than a missing-session check.
 func TestOneshotPhaseFollowUpRefusesPreviousPhaseChild(t *testing.T) {
 	store := delegation.NewSessionStore()
+	id := runSpawnPhase(t, store, "phase-one", "cross-spawn", "cross-child")
+	assertFollowUpRefused(t, store, "phase-two", id)
+}
 
-	phaseOne := &scopeScript{}
-	var previousChild lockedString
-	phaseOne.parent = []func(provider.ChatRequest) provider.ChatResponse{
-		step(toolCallsResponse(subAgentCall("cross-spawn", "cross-child", ""))),
+// TestOneshotPhaseFollowUpRefusesEarlierAttemptOfSamePhase proves that a
+// resumed attempt of one phase is a new conversation too. Production gives the
+// attempt a new session, store and supervisor; sharing the store here leaves
+// the earlier attempt's child session present, so the new attempt's phase
+// scope must refuse it.
+func TestOneshotPhaseFollowUpRefusesEarlierAttemptOfSamePhase(t *testing.T) {
+	store := delegation.NewSessionStore()
+	id := runSpawnPhase(t, store, "phase-one", "retry-spawn", "retry-child")
+	assertFollowUpRefused(t, store, "phase-one-retry", id)
+}
+
+// runSpawnPhase runs one real phase that delegates a child, then returns the
+// agent ID from the acknowledged spawn. The child session is left in store.
+func runSpawnPhase(t *testing.T, store *delegation.SessionStore, sessionID, callID, objective string) string {
+	t.Helper()
+	prov := &scopeScript{}
+	var id lockedString
+	prov.parent = []func(provider.ChatRequest) provider.ChatResponse{
+		step(toolCallsResponse(subAgentCall(callID, objective, ""))),
+		// The spawn ack is not the result: end the run so the completion
+		// delivery settles the phase after one delivery.
 		func(req provider.ChatRequest) provider.ChatResponse {
-			previousChild.set(agentIDPattern.FindString(toolResultFor(req.Messages, "cross-spawn")))
-			return textResponse("phase one waiting")
+			id.set(agentIDPattern.FindString(toolResultFor(req.Messages, callID)))
+			return textResponse("waiting for the child")
 		},
-		step(textResponse("phase one done")),
+		step(textResponse("phase done")),
 	}
-	if result := runScopePhase(t, newScopePhaseRunner(t, phaseOne, store, "phase-one"), "phase-one"); len(subAgentResultMessages(result.Conversation)) != 1 {
-		t.Fatalf("phase one deliveries = %d, want the single delegated result", len(subAgentResultMessages(result.Conversation)))
+	result := runScopePhase(t, newScopePhaseRunner(t, prov, store, sessionID), sessionID)
+	if deliveries := subAgentResultMessages(result.Conversation); len(deliveries) != 1 {
+		t.Fatalf("%s deliveries = %d, want one delegated result", sessionID, len(deliveries))
 	}
-	id := previousChild.get()
-	if id == "" {
-		t.Fatal("phase one spawn ack carried no agent ID")
+	agentID := id.get()
+	if agentID == "" {
+		t.Fatalf("%s spawn ack carried no agent ID", sessionID)
 	}
-	if _, ok := store.Get(id); !ok {
-		t.Fatal("phase one child session left the shared store; the rejection would not exercise the phase scope")
+	if _, ok := store.Get(agentID); !ok {
+		t.Fatalf("%s child session left the shared store; the refusal would not exercise the phase scope", sessionID)
 	}
+	return agentID
+}
 
-	phaseTwo := &scopeScript{}
+// assertFollowUpRefused runs one real phase that calls follow_up with agentID.
+// It asserts the no-session rejection reaches the model and no child starts.
+func assertFollowUpRefused(t *testing.T, store *delegation.SessionStore, sessionID, agentID string) {
+	t.Helper()
+	prov := &scopeScript{}
 	var rejection lockedString
-	phaseTwo.parent = []func(provider.ChatRequest) provider.ChatResponse{
+	prov.parent = []func(provider.ChatRequest) provider.ChatResponse{
 		func(provider.ChatRequest) provider.ChatResponse {
-			return toolCallsResponse(followUpCall("cross-follow", id, "cross-child-followup"))
+			return toolCallsResponse(followUpCall("refused-follow", agentID, "refused-followup"))
 		},
 		func(req provider.ChatRequest) provider.ChatResponse {
-			rejection.set(toolResultFor(req.Messages, "cross-follow"))
-			return textResponse("phase two done")
+			rejection.set(toolResultFor(req.Messages, "refused-follow"))
+			return textResponse("follow-up refused")
 		},
 	}
-	runScopePhase(t, newScopePhaseRunner(t, phaseTwo, store, "phase-two"), "phase-two")
-
+	runScopePhase(t, newScopePhaseRunner(t, prov, store, sessionID), sessionID)
 	if got := rejection.get(); !strings.Contains(got, "has no session in this process") {
-		t.Fatalf("cross-phase follow_up result = %q, want the no-session rejection", got)
+		t.Fatalf("follow_up of %q in phase %s = %q, want the no-session rejection", agentID, sessionID, got)
 	}
-	if turns := phaseTwo.childTurns(); len(turns) != 0 {
-		t.Fatalf("phase two child turns = %+v, want no resumed child", turns)
+	if turns := prov.childTurns(); len(turns) != 0 {
+		t.Fatalf("phase %s child turns = %+v, want no resumed child", sessionID, turns)
 	}
 }
 
