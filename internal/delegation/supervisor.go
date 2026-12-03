@@ -47,9 +47,9 @@ type ChildJob struct {
 	Message string
 	// ContextFrom lists the agent IDs this call referenced through context_from.
 	ContextFrom []string
-	// StartRun allocates this run's sequence from the child session store at the
-	// moment the job starts. Nil, or ok=false, means no stored session exists
-	// yet, so the run continues its record's own history.
+	// StartRun allocates this run's sequence from the child session store when
+	// the supervisor dequeues the job for execution. Nil, or ok=false, means no
+	// stored session exists yet, so the run continues its record's own history.
 	StartRun func() (seq uint64, ok bool)
 	// Events is the sink for this job's Accepted and Queued events; it is the
 	// same sink the handler uses for Started, Complete and Failed. A nil sink

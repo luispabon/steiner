@@ -92,11 +92,13 @@ func (s *Supervisor) storeOutputRecordLocked(state *jobState, record agent.SubAg
 }
 
 // startOutputRunLocked appends the history entry of a run that has just
-// started. The run sequence comes from the child session store, so runs of a
-// session shared by live forks keep their shared numbering and gaps. A job
-// without a stored session (an initial delegation) continues its record's own
-// history. Nothing is recorded for a generation a newer accept or a seed has
-// already superseded, but the session sequence is still consumed.
+// started, which is the supervisor dequeuing the job for execution: a cancel
+// that arrives before the Execute hook runs closes this run instead of counting
+// as a cancellation before start. The run sequence comes from the child session
+// store, so runs of a session shared by live forks keep their shared numbering
+// and gaps. A job without a stored session (an initial delegation) continues
+// its record's own history. Nothing is recorded for a generation a newer accept
+// or a seed has already superseded, but the session sequence is still consumed.
 func (s *Supervisor) startOutputRunLocked(state *jobState) {
 	if state.job.StartRun != nil {
 		state.runSeq, _ = state.job.StartRun()
@@ -165,29 +167,37 @@ func publishRun(runs []agent.SubAgentRun, seq uint64, status, output string) {
 
 // recordCancelledBeforeStartLocked records an accepted run cancelled while
 // still queued. It started nothing, so it leaves no history entry and stores no
-// message text; the mirror takes the terminal status and a bounded counter
-// records how many such cancellations this agent has accumulated.
+// message text; a bounded counter records how many such cancellations this
+// agent has accumulated. The mirror stays pending until the parent receives the
+// completion, like every other terminal status: an undelivered cancellation is
+// not a result the record can show.
 func (s *Supervisor) recordCancelledBeforeStartLocked(state *jobState) {
 	record, ok := s.ownedOutputRecordLocked(state)
 	if !ok {
 		return
 	}
-	record.Status = string(StatusCancelled)
-	record.Output = ""
 	record.CancelledBeforeStart++
 	s.storeOutputRecordLocked(state, record)
 }
 
-// discardHeldOutputLocked marks the run of a completion a clear drops while a
-// group still holds it, which proves it can never reach the parent. A posted
-// completion may still arrive, so its run stays pending for a later
-// publication; the record mirror itself stays unchanged for both.
-func (s *Supervisor) discardHeldOutputLocked(state *jobState) {
-	if state.route != routeHeld {
-		return
-	}
+// discardClearedOutputLocked closes the history of a completion a clear drops.
+// The job is acknowledged and pruned, so no later delivery can publish it,
+// whether a group held the completion or it was already routed to a sink that
+// may still deliver it. A started run becomes discarded; a run that never
+// started leaves no history entry, so its mirror takes the terminal status
+// instead of staying pending. The mirror of a discarded run stays unchanged, as
+// it does for any other run that never delivered.
+func (s *Supervisor) discardClearedOutputLocked(state *jobState) {
 	record, ok := s.ownedOutputRecordLocked(state)
 	if !ok {
+		return
+	}
+	if state.runSeq == 0 {
+		if state.completion != nil {
+			record.Status = state.completion.Status
+			record.Output = ""
+		}
+		s.storeOutputRecordLocked(state, record)
 		return
 	}
 	for i := range record.Runs {
@@ -195,9 +205,9 @@ func (s *Supervisor) discardHeldOutputLocked(state *jobState) {
 			continue
 		}
 		record.Runs[i].Status = agent.SubAgentOutputDiscarded
-		break
+		s.storeOutputRecordLocked(state, record)
+		return
 	}
-	s.storeOutputRecordLocked(state, record)
 }
 
 // maxEligibleResults caps the eligible result list reported to the model.

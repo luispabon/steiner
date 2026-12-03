@@ -141,7 +141,7 @@ func TestOutputHistoryClearDiscardsOnlyHeldRuns(t *testing.T) {
 		}
 	})
 
-	t.Run("posted completion stays pending", func(t *testing.T) {
+	t.Run("posted completion is discarded with no later publish", func(t *testing.T) {
 		s, sink := newAsyncSupervisor(1)
 		scope := newOutputScope(s)
 		posted := newAsyncChild("p", "")
@@ -156,11 +156,123 @@ func TestOutputHistoryClearDiscardsOnlyHeldRuns(t *testing.T) {
 		if remaining := s.ClearFinishedSubAgents(scope); remaining != 0 {
 			t.Fatalf("ClearFinishedSubAgents = %d, want 0", remaining)
 		}
+		ledger := outputsSnapshot(t, s, scope)
 		record, _ := recordFor(t, s, scope, "p")
-		if len(record.Runs) != 1 || record.Runs[0].Status != agent.SubAgentOutputPending {
-			t.Fatalf("posted run after clear = %+v, want pending", record.Runs)
+		if len(record.Runs) != 1 || record.Runs[0].Status != agent.SubAgentOutputDiscarded || record.Runs[0].Output != "" {
+			t.Fatalf("posted run after clear = %+v, want discarded with no output", record.Runs)
+		}
+
+		// The cleared job is pruned, so a delivery that arrives afterwards cannot
+		// publish the discarded run.
+		s.MarkDelivered([]string{"call-p"})
+		if got := outputsSnapshot(t, s, scope); !reflect.DeepEqual(got.Records, ledger.Records) {
+			t.Fatalf("late delivery changed the cleared ledger: %+v, want %+v", got.Records, ledger.Records)
+		}
+
+		// A discarded run is terminal: later batches see the status, and a
+		// reference from the run's own batch is still rejected as same-batch.
+		if _, failures, _ := s.resolveOutputs(scope, testBatchID(2), "", []string{"p"}); len(failures) != 1 || failures[0].Kind != refFailureNotComplete || failures[0].Status != agent.SubAgentOutputDiscarded {
+			t.Fatalf("resolution after clear = %+v, want one discarded-terminated failure", failures)
+		}
+		if _, failures, _ := s.resolveOutputs(scope, testBatchID(1), "", []string{"p"}); len(failures) != 1 || failures[0].Kind != refFailureSameBatch {
+			t.Fatalf("same-batch resolution after clear = %+v, want one same-batch failure", failures)
 		}
 	})
+}
+
+func TestOutputHistoryHeldCancellationStaysPendingUntilDelivery(t *testing.T) {
+	s, sink := newAsyncSupervisor(1)
+	scope := newOutputScope(s)
+	blocker := newAsyncChild("a", "")
+	blocker.job.GroupScope = scope
+	blocker.job.StartRun = func() (uint64, bool) { return 1, true }
+	spawnAsync(batchCtx(testBatchID(1)), t, s, blocker)
+	waitClosed(t, blocker.started, "blocker start")
+
+	queued := newAsyncChild("b", "g")
+	queued.job.GroupScope = scope
+	queued.job.Message = "text that must not be stored"
+	spawnAsync(batchCtx(testBatchID(1)), t, s, queued)
+	if got := s.CancelAgent("b", false, CancelCauseUser); got != CancelAccepted {
+		t.Fatalf("CancelAgent(b) = %v, want CancelAccepted", got)
+	}
+	waitFinished(t, s, "b")
+	sink.none(t)
+
+	// The group still holds the cancellation, so the record must not claim a
+	// terminal status the parent has not received.
+	record, ok := recordFor(t, s, scope, "b")
+	if !ok || record.Status != agent.SubAgentOutputPending || record.Output != "" || len(record.Runs) != 0 || record.CancelledBeforeStart != 1 {
+		t.Fatalf("held cancellation record = %+v, %v; want pending mirror with one counted cancellation", record, ok)
+	}
+
+	s.SealGroupBatch(scope, testBatchID(1))
+	batch := recv(t, sink.ch, "held cancellation completion")
+	if len(batch) != 1 || batch[0].AgentID != "b" || batch[0].Status != string(StatusCancelled) {
+		t.Fatalf("held cancellation completion = %+v, want b cancelled", batch)
+	}
+	s.MarkDelivered([]string{"call-b"})
+	record, _ = recordFor(t, s, scope, "b")
+	if record.Status != string(StatusCancelled) || record.Output != "" || len(record.Runs) != 0 || record.CancelledBeforeStart != 1 {
+		t.Fatalf("delivered cancellation record = %+v, want cancelled mirror with no run history", record)
+	}
+
+	close(blocker.release)
+	recv(t, sink.ch, "blocker completion")
+	waitFinished(t, s, "a")
+}
+
+func TestOutputHistoryClearDropsHeldCancellation(t *testing.T) {
+	s, sink := newAsyncSupervisor(1)
+	scope := newOutputScope(s)
+	blocker := newAsyncChild("a", "")
+	blocker.job.GroupScope = scope
+	blocker.job.StartRun = func() (uint64, bool) { return 1, true }
+	spawnAsync(batchCtx(testBatchID(1)), t, s, blocker)
+	waitClosed(t, blocker.started, "blocker start")
+
+	queued := newAsyncChild("b", "g")
+	queued.job.GroupScope = scope
+	queued.job.Message = "text that must not be stored"
+	spawnAsync(batchCtx(testBatchID(1)), t, s, queued)
+	if got := s.CancelAgent("b", false, CancelCauseUser); got != CancelAccepted {
+		t.Fatalf("CancelAgent(b) = %v, want CancelAccepted", got)
+	}
+	waitFinished(t, s, "b")
+	sink.none(t)
+
+	if remaining := s.ClearFinishedSubAgents(scope); remaining != 2 {
+		t.Fatalf("ClearFinishedSubAgents with a running blocker = %d, want 2", remaining)
+	}
+	if record, _ := recordFor(t, s, scope, "b"); record.Status != agent.SubAgentOutputPending {
+		t.Fatalf("refused clear changed the held cancellation mirror to %q, want pending", record.Status)
+	}
+
+	close(blocker.release)
+	recv(t, sink.ch, "blocker completion")
+	waitFinished(t, s, "a")
+	if remaining := s.ClearFinishedSubAgents(scope); remaining != 0 {
+		t.Fatalf("ClearFinishedSubAgents = %d, want 0", remaining)
+	}
+	ledger := outputsSnapshot(t, s, scope)
+
+	// A cancelled request that never started has no history entry, so the clear
+	// settles its mirror instead of leaving a pending record behind.
+	record, _ := recordFor(t, s, scope, "b")
+	if record.Status != string(StatusCancelled) || record.Output != "" || len(record.Runs) != 0 || record.CancelledBeforeStart != 1 {
+		t.Fatalf("cleared cancellation record = %+v, want cancelled mirror with the bounded count", record)
+	}
+	if record, _ := recordFor(t, s, scope, "a"); len(record.Runs) != 1 || record.Runs[0].Status != agent.SubAgentOutputDiscarded {
+		t.Fatalf("cleared blocker record = %+v, want one discarded run", record)
+	}
+
+	s.MarkDelivered([]string{"call-a", "call-b"})
+	if got := outputsSnapshot(t, s, scope); !reflect.DeepEqual(got.Records, ledger.Records) {
+		t.Fatalf("late delivery changed the cleared ledger: %+v, want %+v", got.Records, ledger.Records)
+	}
+	if s.HasPending() {
+		t.Fatal("cleared agents still pending")
+	}
 }
 
 func TestSeedSubAgentOutputsKeepsRunHistory(t *testing.T) {

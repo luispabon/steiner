@@ -229,6 +229,96 @@ func TestSpecializedHandlerCacheWaitingCancellationReturnsCancelled(t *testing.T
 	}
 }
 
+// TestSpecializedHandlerDequeuedCancellationRecordsStartedRun pins the start
+// boundary: a run starts when the supervisor dequeues it, so a cancel before the
+// runner is dispatched closes its history entry and keeps the allocated run
+// sequence instead of counting as a cancellation before start.
+func TestSpecializedHandlerDequeuedCancellationRecordsStartedRun(t *testing.T) {
+	gates := NewCacheKeyStore()
+	gates.testWaitTimeout = time.Second
+	key, err := gates.KeyFor(AgentTypeExplore, provider.NewPromptCacheKey)
+	if err != nil {
+		t.Fatalf("mint cache key: %v", err)
+	}
+	_, release, _ := gates.beginDispatch(key)
+	defer release(output.DelegationCacheReleaseLeaderExited)
+
+	store := NewSessionStore()
+	controller := NewActiveController()
+	events := &recordingEventSink{}
+	var runnerCalls atomic.Int32
+	deps := minimalDeps(&mockRunner{runFunc: func(_ context.Context, _ agent.RunRequest) (agent.RunState, error) {
+		runnerCalls.Add(1)
+		return successRunState(), nil
+	}})
+	deps.CacheKeyStore = gates
+	deps.SessionStore = store
+	deps.ActiveController = controller
+	deps.Events = events
+	deps.SubAgentCfg.MaxParallel = 1
+	deps.Supervisor = NewSupervisor(SupervisorOptions{MaxParallel: 1, Controller: controller})
+	scope := newOutputScope(deps.Supervisor)
+	deps.GroupScope = scope
+
+	originalIDGen := idGen
+	idGen = func() string { return "dequeued-child" }
+	defer func() { idGen = originalIDGen }()
+
+	errs := make(chan error, 1)
+	go func() {
+		_, err := newSpecializedHandler(AgentTypeExplore, deps)(context.Background(), lifecycleTestStructuredTask("wait"))
+		errs <- err
+	}()
+
+	deadline := time.NewTimer(5 * time.Second)
+	defer deadline.Stop()
+	for {
+		active := controller.ActiveAgentIDs()
+		waiting := waitingEvents(events.Events())
+		if len(active) == 1 && len(waiting) == 1 {
+			break
+		}
+		select {
+		case <-deadline.C:
+			t.Fatal("timed out waiting for the dequeued child at the dispatch gate")
+		case <-time.After(time.Millisecond):
+		}
+	}
+	if got := deps.Supervisor.CancelAgent("dequeued-child", false, CancelCauseUser); got != CancelAccepted {
+		t.Fatalf("CancelAgent = %v, want CancelAccepted", got)
+	}
+	select {
+	case err := <-errs:
+		if err != nil {
+			t.Fatalf("handler returned error: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for the cancelled handler")
+	}
+	if got := runnerCalls.Load(); got != 0 {
+		t.Fatalf("runner calls = %d, want 0", got)
+	}
+
+	record, ok := recordFor(t, deps.Supervisor, scope, "dequeued-child")
+	if !ok || len(record.Runs) != 1 {
+		t.Fatalf("record = %+v, %v; want one started run", record, ok)
+	}
+	if run := record.Runs[0]; run.Seq != 1 || run.Status != string(StatusCancelled) || run.Output != "" {
+		t.Fatalf("cancelled run = %+v, want run 1 cancelled with no output", run)
+	}
+	if record.Status != string(StatusCancelled) || record.CancelledBeforeStart != 0 {
+		t.Fatalf("record mirror = %+v, want cancelled with no before-start count", record)
+	}
+
+	session, ok := store.Get("dequeued-child")
+	if !ok || session.RunSeq != 1 {
+		t.Fatalf("stored session = %+v, %v; want the allocated run sequence 1", session, ok)
+	}
+	if seq, ok := store.StartRun("dequeued-child"); !ok || seq != 2 {
+		t.Fatalf("next StartRun = %d, %v; want 2 so the sequence is not reused", seq, ok)
+	}
+}
+
 // cancelledCompletionEvents returns the terminal completion events for agentID.
 func cancelledCompletionEvents(events []output.Event, agentID string) []output.Event {
 	var completions []output.Event

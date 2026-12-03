@@ -63,7 +63,7 @@ func (s *Supervisor) MarkDelivered(parentCallIDs []string) {
 // outside scope, has no completion yet, or has not finished, nothing is
 // discarded and the number of unacknowledged sub-agents is returned. A zero
 // return means every unacknowledged sub-agent in scope was discarded. A later
-// MarkDelivered is harmless because the discarded jobs are already acknowledged
+// MarkDelivered is a no-op because the discarded jobs are already acknowledged
 // and pruned.
 //
 // scope is compared literally, so the empty scope matches sub-agents enqueued
@@ -91,7 +91,7 @@ func (s *Supervisor) ClearFinishedSubAgents(scope string) int {
 			continue
 		}
 		state.acked = true
-		s.discardHeldOutputLocked(state)
+		s.discardClearedOutputLocked(state)
 		s.discardGroupMemberLocked(state)
 		s.pruneLocked(state)
 	}
