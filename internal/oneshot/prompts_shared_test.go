@@ -39,6 +39,10 @@ const planStepSchemaBlock = "```yaml\n" +
 	"    verification: []\n" +
 	"```"
 
+// Mid-sentence span: the surrounding sentences differ deliberately (the skill
+// opens from a re-brief, the oneshot prompt from a task dispatch).
+const implementContextFromBlock = "builds on an earlier sub-agent result that was already received, pass that agent ID in `context_from` instead of retyping the result; Steiner inherits its complete responses in order with the follow-up requests between them. A latest run that failed, was partial, or was cancelled is inherited with a warning, so restate that failure in Context. A pending or undelivered run, or an agent with no complete response, is rejected."
+
 const reviewInputsBlock = "## Review Standard\n" +
 	"\n" +
 	"Compare these inputs:\n" +
@@ -62,6 +66,7 @@ func TestSharedBlocksMatchSkillCounterparts(t *testing.T) {
 		phase string
 		text  string
 	}{
+		{"implement context_from inheritance", "implement", implementContextFromBlock},
 		{"research triggers", "plan", researchTriggersBlock},
 		{"plan step schema", "plan", planStepSchemaBlock},
 		{"review inputs", "review", reviewInputsBlock},
