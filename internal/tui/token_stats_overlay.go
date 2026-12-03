@@ -34,7 +34,7 @@ type tokenStatsWindow struct {
 // headline month total, daily and weekly strips, one table per fixed window,
 // and the per-source split. now pins the calendar arithmetic. width is the
 // markdown width the overlay renders the report at: it bounds the banner and
-// decides which table columns fit.
+// sets the room the tables have before the Model column is shortened.
 func formatTokenStatsReport(rec *usagestats.Recorder, now time.Time, width int) string {
 	if rec == nil {
 		return tokenStatsEmptyReport
@@ -91,9 +91,20 @@ func tokenStatsWindows(rec *usagestats.Recorder, monthFrom time.Time) []tokenSta
 	}
 }
 
+// tokenStatsOverlayWidth returns the overlay shell width for a terminal width:
+// four fifths of the room left after the overlay margins. Opening the overlay
+// and a later terminal resize both size the frame this way.
+func tokenStatsOverlayWidth(terminalWidth int) int {
+	return max(1, (terminalWidth-4)*4/5)
+}
+
 // executeOpenTokenStatsAction opens the token usage dashboard overlay.
 func (m *Model) executeOpenTokenStatsAction() (tea.Model, tea.Cmd) {
 	m.contextOverlay = openContextOverlay("Token usage", tokenStatsEmptyReport, m.width, m.height, m.styles, m.content.glamourStyleSheet)
+	// The shared context overlays cap their width at 120 columns; the token
+	// tables use four fifths of the terminal room, on open and after a resize.
+	m.contextOverlay.preferredWidthFor = tokenStatsOverlayWidth
+	m.contextOverlay.OverlayShell = m.contextOverlay.WithPreferredWidth(tokenStatsOverlayWidth(m.width))
 	// The table columns depend on the report width, so the overlay rebuilds the
 	// report on every reflow, including a terminal resize.
 	m.contextOverlay.contentForWidth = func(width int) string {

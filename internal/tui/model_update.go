@@ -540,6 +540,9 @@ func (m *Model) handleWindowSizeMsg(msg tea.WindowSizeMsg) (tea.Model, tea.Cmd) 
 		// An overflowing report that was showing its end stays at the end after the resize.
 		wasAtEnd := m.contextOverlay.atEnd()
 		m.contextOverlay.OverlayShell = m.contextOverlay.WithDimensions(msg.Width, msg.Height)
+		if m.contextOverlay.preferredWidthFor != nil {
+			m.contextOverlay.OverlayShell = m.contextOverlay.WithPreferredWidth(m.contextOverlay.preferredWidthFor(msg.Width))
+		}
 		m.contextOverlay = m.contextOverlay.reflow()
 		if m.contextOverlay.reportMode() {
 			// A shorter terminal removes sidebar rows; keep the selected agent

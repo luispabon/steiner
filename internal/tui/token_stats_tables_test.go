@@ -22,10 +22,10 @@ func TestTokenStatsWindowTable(t *testing.T) {
 		t.Fatalf("section = %q, want the summary line", section)
 	}
 	for _, want := range []string{
-		"| Provider | Model | Reqs | Uncached | Read | Write | Output | Reason | Total | Hit | Cost |",
-		"|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
-		"| alpha | m1 | 1 | 400 | 500 | 100 | 200 | - | 1.2k | 50.0% | - |",
-		"| **Total** |  | 1 | 400 | 500 | 100 | 200 | - | 1.2k | 50.0% | - |",
+		"| Provider | Model | Reqs | Total | Input | Output | Reasoning | Cache | Cost |",
+		"|---|---|---:|---:|---:|---:|---:|---:|---:|",
+		"| alpha | m1 | 1 | 1.2k | 1.0k | 200 | - | 50.0% | - |",
+		"| **Total** |  | 1 | 1.2k | 1.0k | 200 | - | 50.0% | - |",
 	} {
 		if !strings.Contains(section, want) {
 			t.Fatalf("section = %q, want %q", section, want)
@@ -58,11 +58,11 @@ func TestTokenStatsNestedSourceRowsOnlyWhenMultiple(t *testing.T) {
 	}
 }
 
-func TestTokenStatsBySourceShares(t *testing.T) {
+func TestTokenStatsBySourceRows(t *testing.T) {
 	rec := newTokenStatsRecorder(t, tokenStatsNow)
 	at := tokenStatsNow.Add(-2 * time.Hour)
 	for _, observation := range []usagestats.Observation{
-		{ProviderAlias: "alpha", ProviderType: "openai", BackendModelID: "m1", PromptTokens: 1000, CompletionTokens: 200, At: at},
+		{ProviderAlias: "alpha", ProviderType: "openai", BackendModelID: "m1", PromptTokens: 1000, CompletionTokens: 200, CacheReadTokens: 400, At: at},
 		{ProviderAlias: "alpha", ProviderType: "openai", BackendModelID: "m1", PromptTokens: 300, At: at, Source: usagestats.SourceAdvisor},
 		{ProviderAlias: "alpha", ProviderType: "openai", BackendModelID: "m1", At: at, Source: usagestats.SourceSubAgent},
 	} {
@@ -73,13 +73,83 @@ func TestTokenStatsBySourceShares(t *testing.T) {
 	section := tokenStatsSection(t, got, "### By source (last calendar month)")
 
 	for _, want := range []string{
-		"| Source | Reqs | Uncached in | Cache read | Output | Reason | Cost | Share of total |",
-		"| parent | 1 | 1.0k | - | 200 | - | - | 80% |",
-		"| advisor | 1 | 300 | - | - | - | - | 20% |",
+		"| Source | Reqs | Total | Input | Output | Reasoning | Cache | Cost |",
+		"|---|---:|---:|---:|---:|---:|---:|---:|",
+		"| parent | 1 | 1.2k | 1.0k | 200 | - | 40.0% | - |",
+		"| advisor | 1 | 300 | 300 | - | - | - | - |",
 		"| sub_agent | 1 | - | - | - | - | - | - |",
 	} {
 		if !strings.Contains(section, want) {
 			t.Fatalf("section = %q, want %q", section, want)
+		}
+	}
+}
+
+func TestFormatReasonShare(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name   string
+		totals usagestats.Totals
+		want   string
+	}{
+		{name: "no reasoning recorded", totals: usagestats.Totals{InputTokens: 900, CompletionTokens: 100}, want: "-"},
+		{name: "zero total", totals: usagestats.Totals{ReasoningTokens: 5}, want: "-"},
+		{name: "share of the row total", totals: usagestats.Totals{InputTokens: 900, CompletionTokens: 100, ReasoningTokens: 100}, want: "10.0%"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			if got := formatReasonShare(tt.totals); got != tt.want {
+				t.Fatalf("formatReasonShare(%+v) = %q, want %q", tt.totals, got, tt.want)
+			}
+		})
+	}
+}
+
+func TestTokenStatsReasonShareIsRowLocal(t *testing.T) {
+	rec := newTokenStatsRecorder(t, tokenStatsNow)
+	at := tokenStatsNow.Add(-2 * time.Hour)
+	for _, observation := range []usagestats.Observation{
+		{ProviderAlias: "alpha", ProviderType: "openai", BackendModelID: "m1", PromptTokens: 1000, CompletionTokens: 1000, ReasoningTokens: 100, At: at},
+		{ProviderAlias: "alpha", ProviderType: "openai", BackendModelID: "m1", PromptTokens: 9000, CompletionTokens: 1000, ReasoningTokens: 10, At: at, Source: usagestats.SourceAdvisor},
+	} {
+		rec.Record(observation)
+	}
+
+	got := formatTokenStatsReport(rec, tokenStatsNow, 120)
+	window := tokenStatsSection(t, got, "### This session")
+	for _, want := range []string{
+		"| alpha | m1 | 2 | 12.0k | 10.0k | 2.0k | 0.9% | - | - |",
+		"|  | └ parent | 1 | 2.0k | 1.0k | 1.0k | 5.0% | - | - |",
+		"|  | └ advisor | 1 | 10.0k | 9.0k | 1.0k | 0.1% | - | - |",
+		"| **Total** |  | 2 | 12.0k | 10.0k | 2.0k | 0.9% | - | - |",
+	} {
+		if !strings.Contains(window, want) {
+			t.Fatalf("session section = %q, want %q", window, want)
+		}
+	}
+
+	source := tokenStatsSection(t, got, "### By source (last calendar month)")
+	for _, want := range []string{
+		"| parent | 1 | 2.0k | 1.0k | 1.0k | 5.0% | - | - |",
+		"| advisor | 1 | 10.0k | 9.0k | 1.0k | 0.1% | - | - |",
+	} {
+		if !strings.Contains(source, want) {
+			t.Fatalf("source section = %q, want %q", source, want)
+		}
+	}
+
+	// The by-source table keeps every column when the overlay is narrow, so
+	// its row-local shares are still there.
+	narrow := formatTokenStatsReport(rec, tokenStatsNow, 77)
+	narrowSource := tokenStatsSection(t, narrow, "### By source (last calendar month)")
+	if !strings.Contains(narrowSource, "| Source | Reqs | Total | Input | Output | Reasoning | Cache | Cost |") {
+		t.Fatalf("narrow source section = %q, want every column kept", narrowSource)
+	}
+	for _, want := range []string{"| 5.0% |", "| 0.1% |"} {
+		if !strings.Contains(narrowSource, want) {
+			t.Fatalf("narrow source section = %q, want the row-local share %q", narrowSource, want)
 		}
 	}
 }

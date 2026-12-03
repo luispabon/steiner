@@ -94,23 +94,25 @@ Sub-agent boxes show their own cache rate as each model request finishes, for ex
 2. **This week**, Monday to Sunday, with one bar per day.
 3. **Previous weeks**, Monday to Sunday, with one line per week. The oldest week may be partial.
 4. Tables for **This session**, **Last hour**, **Last 24 hours**, **Last 7 days**, and **Last calendar month**. Each has a summary of requests, the percentage of input from cache, output per request, and counts of models and providers.
-5. **By source (last calendar month)**, including each source's share of total tokens.
+5. **By source (last calendar month)**, split by call surface.
 
-Each table has Provider, Model, Reqs, Uncached (uncached input), Read (cache read), Write (cache write), Output, Reason (reasoning tokens, part of Output), Total, Hit (hit rate), and Cost columns, plus a Total row. Source rows (`parent`, `sub_agent`, `advisor`) appear nested under a model only when it has more than one source. Advisor calls are included as an `advisor` source, not as separate model rows.
+Each model table has Provider, Model, Reqs, Total, Input, Output, Reasoning, Cache, and Cost columns, plus a Total row. The by-source table has Source in place of Provider and Model and no Total row. Source rows (`parent`, `sub_agent`, `advisor`) appear nested under a model only when it has more than one source. Advisor calls are included as an `advisor` source, not as separate model rows.
 
-On narrow terminals the tables drop the Reason column first, then Write, then Hit, so the Cost column stays visible. Below about 103 terminal columns the Model column is shortened with an ellipsis, and below about 77 the remaining columns alone need more room than the overlay has.
+Total counts every token in the row. Input counts the input side only: uncached input plus cache read plus cache write. Output counts completion tokens, which include any reasoning tokens. Reasoning shows the row's reasoning tokens as a one-decimal share of its Total. Cache shows the row's cache hit rate.
 
 ```text
-Uncached in = prompt tokens - cache read - cache write
-Total = uncached in + cache read + cache write + output
-Hit rate = cache read / (uncached in + cache read + cache write)
+Input = uncached input + cache read + cache write
+Total = Input + output
+Cache hit rate = cache read / input of the requests that reported cache data
 ```
 
-Reason is part of Output and is never added to Total. Uncached input is floored at zero for each response. Numbers use raw values below 1,000 and one-decimal `k`, `M`, or `B` above that; zero is shown as `-`.
+Every column stays visible at any width. The overlay frame is four fifths of the room left after the terminal margins, `(terminal width - 4) * 4 / 5`, and it follows a terminal resize. When the report width runs out, the Model column is shortened with an ellipsis to leave the other columns their room. The width where that starts depends on the table contents: with long model identifiers it is below about 140 terminal columns, and below about 115 the other columns alone need more room than the overlay gives, so the table is squeezed further and its cells wrap onto extra lines.
 
-Hit rate counts only requests whose provider reported cache data, so a provider that says nothing about caching is not counted as a miss. When no request in a group reported cache data, Hit shows `-`.
+Reasoning is part of Output and is never added to Total. It shows the row's reasoning tokens as a one-decimal percentage of that row's Total, and `-` when no reasoning tokens were recorded or the row has no tokens; a provider that reports nothing and one that reports zero look the same. Uncached input is floored at zero for each response. Numbers use raw values below 1,000 and one-decimal `k`, `M`, or `B` above that; zero is shown as `-`.
 
-The Cost column shows what the group's requests cost, and the Total column follows the same rules for the whole table:
+Cache counts only requests whose provider reported cache data, so a provider that says nothing about caching is not counted as a miss. When no request in a group reported cache data, Cache shows `-`. The rate divides the group's cache reads by the input tokens of those reporting requests, so a group that mixes reporting and non-reporting requests can show a rate different from cache read / Input.
+
+The Cost column shows what the group's requests cost. The Total row's Cost cell follows the same rules for the whole table:
 
 - `-` when no request in the group has a price.
 - `<$0.01` when the amount is positive but below one cent.

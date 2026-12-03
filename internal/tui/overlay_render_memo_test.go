@@ -158,6 +158,7 @@ func TestOverlayRenderKeys(t *testing.T) {
 			"lineCount":         "len(renderedLines)",
 			"glamourStyleSheet": "only used by reflow",
 			"contentForWidth":   "only used by reflow",
+			"preferredWidthFor": "only used on resize",
 			"renderer":          "only used by reflow",
 			"renderWidth":       "only used by reflow",
 			"styles":            "the render reads Model.styles, keyed separately",

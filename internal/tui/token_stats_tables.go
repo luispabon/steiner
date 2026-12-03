@@ -13,13 +13,11 @@ var windowTableColumns = []tokenStatsColumn{
 	{header: "Provider"},
 	{header: "Model", flex: true},
 	{header: "Reqs", right: true},
-	{header: "Uncached", right: true},
-	{header: "Read", right: true},
-	{header: "Write", right: true, optional: tokenStatsOptionalWrite},
-	{header: "Output", right: true},
-	{header: "Reason", right: true, optional: tokenStatsOptionalReason},
 	{header: "Total", right: true},
-	{header: "Hit", right: true, optional: tokenStatsOptionalHit},
+	{header: "Input", right: true},
+	{header: "Output", right: true},
+	{header: "Reasoning", right: true},
+	{header: "Cache", right: true},
 	{header: "Cost", right: true},
 }
 
@@ -27,12 +25,12 @@ var windowTableColumns = []tokenStatsColumn{
 var sourceTableColumns = []tokenStatsColumn{
 	{header: "Source"},
 	{header: "Reqs", right: true},
-	{header: "Uncached in", right: true},
-	{header: "Cache read", right: true},
+	{header: "Total", right: true},
+	{header: "Input", right: true},
 	{header: "Output", right: true},
-	{header: "Reason", right: true, optional: tokenStatsOptionalReason},
+	{header: "Reasoning", right: true},
+	{header: "Cache", right: true},
 	{header: "Cost", right: true},
-	{header: "Share of total", right: true},
 }
 
 // writeWindowSection renders one window's heading, summary line and per-model
@@ -91,12 +89,10 @@ func windowRowCells(provider, model string, t usagestats.Totals) []string {
 		provider,
 		model,
 		formatTokens(t.Requests),
-		formatTokens(t.InputTokens),
-		formatTokens(t.CacheReadTokens),
-		formatTokens(t.CacheCreateTokens),
-		formatTokens(t.CompletionTokens),
-		formatTokens(t.ReasoningTokens),
 		formatTokens(t.Total()),
+		formatTokens(t.InputTotal()),
+		formatTokens(t.CompletionTokens),
+		formatReasonShare(t),
 		formatPercent(rate, ok),
 		formatCostCell(t),
 	}
@@ -123,21 +119,18 @@ func tokenStatsSourceTable(rec *usagestats.Recorder, from time.Time) (tokenStats
 	if len(sources) == 0 {
 		return tokenStatsTable{}, false
 	}
-	total := 0
-	for _, source := range sources {
-		total += source.Total()
-	}
 	rows := make([]tokenStatsRow, 0, len(sources))
 	for _, source := range sources {
+		rate, ok := source.HitRate()
 		rows = append(rows, tokenStatsRow{cells: []string{
 			tokenStatsSourceLabel(source.Source),
 			formatTokens(source.Requests),
-			formatTokens(source.InputTokens),
-			formatTokens(source.CacheReadTokens),
+			formatTokens(source.Total()),
+			formatTokens(source.InputTotal()),
 			formatTokens(source.CompletionTokens),
-			formatTokens(source.ReasoningTokens),
+			formatReasonShare(source.Totals),
+			formatPercent(rate, ok),
 			formatCostCell(source.Totals),
-			formatShare(source.Total(), total),
 		}})
 	}
 	return tokenStatsTable{columns: sourceTableColumns, rows: rows}, true
@@ -150,11 +143,14 @@ func writeBySourceSection(sb *strings.Builder, table tokenStatsTable, plan token
 	sb.WriteString("\n")
 }
 
-// formatShare renders value as a whole percent of total, or "-" when either is
-// zero.
-func formatShare(value, total int) string {
-	if total <= 0 || value <= 0 {
+// formatReasonShare renders the row's reasoning tokens as a one-decimal share
+// of its total. "-" covers both no recorded reasoning and a zero total, since
+// a provider that reports nothing and one that reports zero are
+// indistinguishable here.
+func formatReasonShare(t usagestats.Totals) string {
+	total := t.Total()
+	if t.ReasoningTokens <= 0 || total <= 0 {
 		return "-"
 	}
-	return fmt.Sprintf("%.0f%%", 100*float64(value)/float64(total))
+	return formatPercent(float64(t.ReasoningTokens)/float64(total), true)
 }
