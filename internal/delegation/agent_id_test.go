@@ -245,6 +245,27 @@ func TestAdvanceAgentCounterRaisesOnly(t *testing.T) {
 	}
 }
 
+// TestAdvanceAgentCounterToMaxExhausts verifies a persisted max floor survives
+// advanceAgentCounter, so the next mint fails instead of wrapping to child-1.
+func TestAdvanceAgentCounterToMaxExhausts(t *testing.T) {
+	setAgentCounterForTesting(t, 0)
+	advanceAgentCounter(math.MaxUint64)
+	if got := agentCounter.Load(); got != math.MaxUint64 {
+		t.Fatalf("counter = %d after advancing to max, want %d", got, uint64(math.MaxUint64))
+	}
+
+	id, err := generateAgentID()
+	if !errors.Is(err, errAgentIDExhausted) {
+		t.Fatalf("mint at max floor error = %v, want errAgentIDExhausted", err)
+	}
+	if id != "" {
+		t.Fatalf("mint at max floor = %q, want empty", id)
+	}
+	if got := agentCounter.Load(); got != math.MaxUint64 {
+		t.Fatalf("counter = %d after failed mint, want %d (max floor must not wrap)", got, uint64(math.MaxUint64))
+	}
+}
+
 // TestAdvanceAgentCounterConcurrent verifies concurrent advances never lose the
 // highest floor. Run with -race.
 func TestAdvanceAgentCounterConcurrent(t *testing.T) {

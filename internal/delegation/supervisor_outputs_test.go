@@ -317,7 +317,7 @@ func TestSeedSubAgentOutputsReplacesRecordsAndRaisesCounter(t *testing.T) {
 	if got.Records[0].Output != "restored" {
 		t.Fatalf("restored output = %q", got.Records[0].Output)
 	}
-	if next := generateAgentID(); next != id(base+13) {
+	if next := mintAgentID(t); next != id(base+13) {
 		t.Fatalf("next agent ID = %q, want %q", next, id(base+13))
 	}
 
