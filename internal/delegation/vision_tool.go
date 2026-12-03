@@ -77,6 +77,7 @@ func newVisionHandler(deps SpecializedToolDeps) func(ctx context.Context, input 
 			return nil, err
 		}
 		spec.InheritedContext = inherited
+		spec.RunContextFrom = runContextFromIDs(SubAgentToolName, input)
 
 		plan := &delegatePlan{modelAlias: resolvedModel.Alias, group: groupInput(input)}
 		plan.provision = func(childCtx context.Context, plan *delegatePlan) error {

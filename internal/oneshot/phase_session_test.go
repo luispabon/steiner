@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -193,7 +194,7 @@ func TestPhaseSessionPersistsSubAgentOutputs(t *testing.T) {
 		t.Fatalf("save with outputs: %v", err)
 	}
 	got := sessions.sessions[0].SubAgentOutputs
-	if got == nil || got.Version != ledger.Version || got.LastAgentSeq != ledger.LastAgentSeq || !slices.Equal(got.Records, ledger.Records) {
+	if got == nil || got.Version != ledger.Version || got.LastAgentSeq != ledger.LastAgentSeq || !reflect.DeepEqual(got.Records, ledger.Records) {
 		t.Fatalf("saved outputs = %+v, want %+v", got, ledger)
 	}
 	ledger.Records[0].Output = "changed"

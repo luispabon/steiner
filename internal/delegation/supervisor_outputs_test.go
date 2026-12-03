@@ -38,6 +38,19 @@ func recordFor(t *testing.T, s *Supervisor, scope, agentID string) (agent.SubAge
 	return agent.SubAgentOutput{}, false
 }
 
+// mirrorOf drops the run history so a test can compare the latest-status
+// mirror a record keeps for readers that predate Runs.
+func mirrorOf(record agent.SubAgentOutput) agent.SubAgentOutput {
+	record.Runs = nil
+	record.CancelledBeforeStart = 0
+	return record
+}
+
+// sameRecord compares a record with its expected mirror, ignoring run history.
+func sameRecord(record, want agent.SubAgentOutput) bool {
+	return reflect.DeepEqual(mirrorOf(record), want)
+}
+
 func TestOutputRecordAcceptCompleteAndPublishAsync(t *testing.T) {
 	s, sink := newAsyncSupervisor(1)
 	scope := newOutputScope(s)
@@ -61,7 +74,7 @@ func TestOutputRecordAcceptCompleteAndPublishAsync(t *testing.T) {
 		BatchID:   testBatchID(1),
 		Origin:    s.origin,
 	}
-	if len(ledger.Records) != 1 || ledger.Records[0] != want {
+	if len(ledger.Records) != 1 || !sameRecord(ledger.Records[0], want) {
 		t.Fatalf("accepted records = %+v, want [%+v]", ledger.Records, want)
 	}
 
@@ -78,7 +91,7 @@ func TestOutputRecordAcceptCompleteAndPublishAsync(t *testing.T) {
 	want.Status = string(StatusComplete)
 	want.Output = "out-a"
 	record, ok := recordFor(t, s, scope, "a")
-	if !ok || record != want {
+	if !ok || !sameRecord(record, want) {
 		t.Fatalf("delivered record = %+v, %v, want %+v", record, ok, want)
 	}
 	if _, ok := s.SnapshotSubAgentOutputs(scope); !ok {
@@ -174,7 +187,7 @@ func TestOutputRecordFollowUpReenqueueSupersedes(t *testing.T) {
 		BatchID:   testBatchID(2),
 		Origin:    s.origin,
 	}
-	if !ok || record != want {
+	if !ok || !sameRecord(record, want) {
 		t.Fatalf("re-enqueued record = %+v, %v, want %+v", record, ok, want)
 	}
 
@@ -184,7 +197,7 @@ func TestOutputRecordFollowUpReenqueueSupersedes(t *testing.T) {
 	s.MarkDelivered([]string{"call-a"})
 	want.Status = string(StatusComplete)
 	want.Output = "out-a"
-	if record, ok := recordFor(t, s, scope, "a"); !ok || record != want {
+	if record, ok := recordFor(t, s, scope, "a"); !ok || !sameRecord(record, want) {
 		t.Fatalf("second delivered record = %+v, %v, want %+v", record, ok, want)
 	}
 }
@@ -422,7 +435,7 @@ func TestSeedSubAgentOutputsNormalizesPendingRecordsToLost(t *testing.T) {
 		BatchID:   "batch-9",
 		Origin:    "dead-process",
 	}
-	if pending != wantPending {
+	if !reflect.DeepEqual(pending, wantPending) {
 		t.Fatalf("normalized pending record = %+v, want %+v", pending, wantPending)
 	}
 	if record, _ := recordFor(t, s, scope, "child-32"); record.Status != string(StatusComplete) || record.Output != "done" {

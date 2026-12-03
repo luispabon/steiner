@@ -87,14 +87,22 @@ func superviseDelegate(
 ) (tool.ExecutionResult, error) {
 	var began atomic.Bool
 	job := ChildJob{
-		AgentID:          spec.AgentID,
-		Objective:        spec.Objective,
-		AgentType:        spec.AgentType,
-		ParentCallID:     spec.ParentCallID,
-		BatchID:          spec.BatchID,
-		Group:            group,
-		GroupScope:       deps.GroupScope,
-		Events:           deps.Events,
+		AgentID:      spec.AgentID,
+		Objective:    spec.Objective,
+		AgentType:    spec.AgentType,
+		ParentCallID: spec.ParentCallID,
+		BatchID:      spec.BatchID,
+		Group:        group,
+		GroupScope:   deps.GroupScope,
+		Events:       deps.Events,
+		Message:      spec.RunMessage,
+		ContextFrom:  spec.RunContextFrom,
+		StartRun: func() (uint64, bool) {
+			if deps.SessionStore == nil {
+				return 0, false
+			}
+			return deps.SessionStore.StartRun(spec.AgentID)
+		},
 		ObjectivePreview: truncateTaskPreview(spec.Task, 120),
 		Worktree:         worktree,
 		Prepare:          prepare,
@@ -136,6 +144,14 @@ func superviseDelegate(
 		return tool.ExecutionResult{}, err
 	}
 	return tool.ExecutionResult{}, childSetupError(err)
+}
+
+// runContextFromIDs returns the context_from IDs of an input that
+// prepareInheritedContext already validated. Its parse error is unreachable at
+// these call sites, so callers ignore it.
+func runContextFromIDs(toolName string, input map[string]any) []string {
+	ids, _ := parseContextFrom(toolName, input)
+	return ids
 }
 
 func runRegisteredDelegate(

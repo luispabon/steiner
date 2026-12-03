@@ -385,6 +385,7 @@ func newSpecializedHandler(agentType AgentType, deps SpecializedToolDeps) func(c
 			return nil, err
 		}
 		spec.InheritedContext = inherited
+		spec.RunContextFrom = runContextFromIDs(SubAgentToolName, input)
 
 		advisorAvailable := slices.Contains(allowedTools, advisor.ToolName) && deps.AdvisorForChild != nil
 		lspAvailable := deps.LSPEnabled && slices.Contains(allowedTools, "lsp_definitions")

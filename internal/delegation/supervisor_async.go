@@ -91,6 +91,7 @@ func (s *Supervisor) ClearFinishedSubAgents(scope string) int {
 			continue
 		}
 		state.acked = true
+		s.discardHeldOutputLocked(state)
 		s.discardGroupMemberLocked(state)
 		s.pruneLocked(state)
 	}

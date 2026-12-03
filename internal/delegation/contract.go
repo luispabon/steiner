@@ -86,6 +86,15 @@ type Spec struct {
 	// from the handler context, never persisted. Internal bookkeeping only.
 	BatchID string `json:"-"`
 
+	// RunMessage is the exact follow_up message that starts this run; empty for
+	// an initial delegation. The child's run history records it once the run
+	// starts. Internal bookkeeping only, not part of the wire contract.
+	RunMessage string `json:"-"`
+	// RunContextFrom lists the agent IDs this call referenced through
+	// context_from, in listed order, for the child's run history. Internal
+	// bookkeeping only, not part of the wire contract.
+	RunContextFrom []string `json:"-"`
+
 	// AdvisorBudget is the effective per-child advisor budget for this
 	// delegation, zero if advisor is unavailable to this child. Set by the
 	// specialized/follow_up handlers before SpawnDelegate runs so SpawnDelegate

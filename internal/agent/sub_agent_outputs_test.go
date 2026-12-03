@@ -15,6 +15,7 @@ func TestSubAgentOutputStatusStrings(t *testing.T) {
 		{name: "pending", got: SubAgentOutputPending, want: "pending"},
 		{name: "complete", got: SubAgentOutputComplete, want: "complete"},
 		{name: "lost", got: SubAgentOutputLost, want: "lost"},
+		{name: "discarded", got: SubAgentOutputDiscarded, want: "discarded"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -46,6 +47,33 @@ func TestSubAgentOutputLedgerClone(t *testing.T) {
 	got.Records = append(got.Records, SubAgentOutput{AgentID: "a3"})
 	if len(ledger.Records) != 2 {
 		t.Fatalf("Clone append grew source to %d records", len(ledger.Records))
+	}
+}
+
+func TestSubAgentOutputLedgerCloneRunHistory(t *testing.T) {
+	ledger := SubAgentOutputLedger{
+		Version: SubAgentOutputLedgerVersion,
+		Records: []SubAgentOutput{{
+			AgentID: "a1",
+			Status:  SubAgentOutputComplete,
+			Runs: []SubAgentRun{
+				{Seq: 1, Status: SubAgentOutputComplete, Output: "first"},
+				{Seq: 2, Message: "again", ContextFrom: []string{"a2"}, Status: SubAgentOutputPending},
+			},
+		}},
+	}
+	got := ledger.Clone()
+	if !reflect.DeepEqual(got, ledger) {
+		t.Fatalf("Clone = %+v, want %+v", got, ledger)
+	}
+	got.Records[0].Runs[0].Output = "changed"
+	got.Records[0].Runs[1].ContextFrom[0] = "changed"
+	if ledger.Records[0].Runs[0].Output != "first" || ledger.Records[0].Runs[1].ContextFrom[0] != "a2" {
+		t.Fatal("Clone aliases run history")
+	}
+	got.Records[0].Runs = append(got.Records[0].Runs, SubAgentRun{Seq: 3})
+	if len(ledger.Records[0].Runs) != 2 {
+		t.Fatalf("Clone run history grew the source to %d runs", len(ledger.Records[0].Runs))
 	}
 }
 
@@ -99,6 +127,21 @@ func TestSubAgentOutputJSONTags(t *testing.T) {
 			name:  "omits empty optionals",
 			value: SubAgentOutput{AgentID: "a1", AgentType: "code", Status: SubAgentOutputPending},
 			want:  `{"agent_id":"a1","agent_type":"code","status":"pending"}`,
+		},
+		{
+			name: "record with run history",
+			value: SubAgentOutput{
+				AgentID:              "a1",
+				AgentType:            "code",
+				Status:               SubAgentOutputComplete,
+				Output:               "latest",
+				CancelledBeforeStart: 2,
+				Runs: []SubAgentRun{
+					{Seq: 1, Message: "first", ContextFrom: []string{"a2"}, Status: SubAgentOutputComplete, Output: "first output"},
+					{Seq: 2, Status: SubAgentOutputPending},
+				},
+			},
+			want: `{"agent_id":"a1","agent_type":"code","status":"complete","output":"latest","runs":[{"seq":1,"message":"first","context_from":["a2"],"status":"complete","output":"first output"},{"seq":2,"status":"pending"}],"cancelled_before_start":2}`,
 		},
 		{
 			name:  "ledger omits nil records",

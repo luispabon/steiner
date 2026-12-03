@@ -147,6 +147,11 @@ type ChildSession struct {
 	// with a successfully provisioned worktree.
 	Remediation   *RemediationConfig
 	FollowUpCount int
+	// RunSeq is the last run sequence allocated for this session. Runs are
+	// numbered from 1 at actual start, independent of FollowUpCount, so a gap
+	// marks a run that started but never finished on this branch of a session
+	// shared by live forks.
+	RunSeq uint64
 	// LastMainRequest is the child's last successful main request. Follow-ups and
 	// remediation seed their runs with it so compaction fallback sees the prior
 	// cache warmth.
@@ -234,6 +239,24 @@ func (s *SessionStore) Update(id string, params SessionUpdateParams) bool {
 	return true
 }
 
+// StartRun allocates the next run sequence for id at actual start and reports
+// false when no session is stored. Sequences only grow, so a session shared by
+// live forks gives every started run a distinct number.
+func (s *SessionStore) StartRun(id string) (uint64, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if _, ok := s.tombstones[id]; ok {
+		return 0, false
+	}
+	session, ok := s.sessions[id]
+	if !ok {
+		return 0, false
+	}
+	session.RunSeq++
+	return session.RunSeq, true
+}
+
 // Reset clears all stored sessions. Call this on conversation boundaries
 // (e.g. /new) to prevent cross-conversation session bleed.
 func (s *SessionStore) Reset() {
@@ -263,5 +286,7 @@ func saveChildSession(store *SessionStore, spec Spec, req agent.RunRequest, stat
 		TokenUsage:      cache,
 		Remediation:     remediation,
 		LastMainRequest: state.LastMainRequest,
+		// A first save follows the initial run's start, which took sequence 1.
+		RunSeq: 1,
 	})
 }

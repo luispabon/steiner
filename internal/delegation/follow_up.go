@@ -133,6 +133,10 @@ func runFollowUp(ctx context.Context, input map[string]any, deps SubAgentHandler
 	spec.ParentCallID, _ = ctx.Value(tool.ExecutionCallIDKey{}).(string)
 	// BatchID likewise: session.Spec carries the original call's batch.
 	spec.BatchID = agent.ToolBatchIDFrom(ctx)
+	// The run history records what started this run: the follow-up message
+	// verbatim and the results it inherited.
+	spec.RunMessage = message
+	spec.RunContextFrom = runContextFromIDs(FollowUpToolName, input)
 	advisorAvailable := childHasAdvisorTool(session.Request)
 	spec.AdvisorBudget = effectiveAdvisorBudget(advisorAvailable, deps.AdvisorSubAgentBudget)
 

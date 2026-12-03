@@ -42,6 +42,15 @@ type ChildJob struct {
 	Group string
 	// GroupScope identifies the runtime conversation that owns group names.
 	GroupScope string
+	// Message is the exact follow_up message that starts this run; empty for an
+	// initial delegation. It reaches the record only when the run starts.
+	Message string
+	// ContextFrom lists the agent IDs this call referenced through context_from.
+	ContextFrom []string
+	// StartRun allocates this run's sequence from the child session store at the
+	// moment the job starts. Nil, or ok=false, means no stored session exists
+	// yet, so the run continues its record's own history.
+	StartRun func() (seq uint64, ok bool)
 	// Events is the sink for this job's Accepted and Queued events; it is the
 	// same sink the handler uses for Started, Complete and Failed. A nil sink
 	// suppresses both.
@@ -110,8 +119,10 @@ type jobState struct {
 	completion  *agent.SubAgentCompletion
 	finalOutput string
 	// outputRun is the run generation of this job's output record; zero when
-	// the job recorded none.
+	// the job recorded none. runSeq is the child session's run sequence, set
+	// when the job starts.
 	outputRun uint64
+	runSeq    uint64
 	route     completionRoute
 	done      chan struct{}
 	exited    chan struct{}
@@ -285,6 +296,7 @@ func (s *Supervisor) finishCancelled(state *jobState) {
 	s.controller.MarkComplete(state.job.AgentID)
 	s.controller.Unregister(state.job.AgentID)
 	var posts postList
+	s.recordCancelledBeforeStartLocked(state)
 	s.completeLocked(state, result, nil)
 	if s.closed {
 		posts = s.routeShutdownCompletionLocked(state)
