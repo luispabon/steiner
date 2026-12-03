@@ -162,7 +162,7 @@ Every `code` or `documentor` sub-agent runs in its own runtime-provisioned and r
 
 The fix delegated agent must:
 
-- receive only the approved findings, fix plan, relevant files, constraints, and verification strategy
+- receive only the approved findings, fix plan, relevant files, constraints, and verification strategy; pass a review result through `context_from` only when every finding in it is approved
 - use `documentor` for documentation-only fixes and `code` for code or mixed fixes
 - run the pre-commit checklist before committing (see below)
 - commit its changes on the runtime-provided `delegate/` branch

@@ -25,7 +25,7 @@ Invoking `/security-audit` does not change the [execution mode](working-with-ste
 
 ## How it works
 
-An `explore` sub-agent maps the attack surface. Steiner then picks the relevant security lenses (for example injection, authorisation, secrets, supply chain, configuration) and runs one `review` sub-agent per lens in parallel. Each candidate finding goes to a fresh `evaluate` sub-agent that tries to disprove it without seeing the finder's reasoning. When the [advisor](advisor.md) is enabled, it is consulted on the lens choice and on the final verdicts.
+An `explore` sub-agent maps the attack surface. Steiner then picks the relevant security lenses (for example injection, authorisation, secrets, supply chain, configuration) and runs one `review` sub-agent per lens in parallel. Each candidate finding goes to a fresh `evaluate` sub-agent that tries to disprove it without seeing the finder's reasoning. Finders get the mapper's result through `context_from` rather than a restated map excerpt; verifiers never set `context_from`, so a finder's reasoning cannot reach them. When the [advisor](advisor.md) is enabled, it is consulted on the lens choice and on the final verdicts.
 
 The full workflow, lens list, and report format are in the skill file: [skills/security-audit/SKILL.md](https://github.com/luispabon/steiner/blob/main/skills/security-audit/SKILL.md).
 

@@ -155,7 +155,7 @@ Role prefix (`<lens>` is the lens name):
 SECURITY AUDIT — FINDER: <lens>. Hunt for exploitable weaknesses in the assigned components from an attacker's perspective. This is not a correctness review.
 ```
 
-Context: snapshot block, lens checklist, components and files assigned from the map, the relevant map excerpt, and the one-hop rule.
+Context: snapshot block, lens checklist, components and files assigned from the map, and the one-hop rule. Pass the map sub-agent's ID in `context_from` so it reads the map itself, and keep component assignment in Context.
 
 Deliverable contract:
 
@@ -202,7 +202,7 @@ Role prefix:
 SECURITY AUDIT — VERIFIER. Try to disprove the claim below by tracing the code yourself. Do not assume it is true.
 ```
 
-Context holds only: snapshot block, candidate ID, title, location(s), preconditions, and the alleged source-to-impact path as a neutral hypothesis. Never include finder reasoning, self-critique, confidence, severity, or persuasive framing. Constraints add: do not call the `advisor` tool.
+Context holds only: snapshot block, candidate ID, title, location(s), preconditions, and the alleged source-to-impact path as a neutral hypothesis. Never include finder reasoning, self-critique, confidence, severity, or persuasive framing. Never set `context_from`: it would leak finder reasoning. Constraints add: do not call the `advisor` tool.
 
 For an out-of-lens candidate, give only the location and the suspicion stated neutrally, and mark the path "not established — trace it yourself". Never invent preconditions or a path; `unresolved` is an acceptable outcome.
 
