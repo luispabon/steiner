@@ -34,12 +34,19 @@ func runTurnCount(state agent.RunState, priorTurns int) int {
 	return state.TurnCount - priorTurns
 }
 
+// noTurnBaseline reports the conversation that cannot separate runs: priorTurns
+// is zero and no message carries a turn. That is a fresh delegation or a test
+// double, so run-local attribution covers the whole conversation.
+func noTurnBaseline(conversation []agent.Message, priorTurns int) bool {
+	return priorTurns <= 0 && agent.HighestTurn(conversation) == 0
+}
+
 // lastRunAssistantMessage returns the last assistant message appended after
 // priorTurns. A conversation with no turn stamps at all cannot separate runs;
 // when priorTurns is zero that is a fresh delegation or a test double, so it
 // falls back to the conversation's last assistant message.
 func lastRunAssistantMessage(conversation []agent.Message, priorTurns int) (agent.Message, bool) {
-	if priorTurns <= 0 && agent.HighestTurn(conversation) == 0 {
+	if noTurnBaseline(conversation, priorTurns) {
 		return agent.LastAssistantMessage(conversation)
 	}
 	for i := len(conversation) - 1; i >= 0; i-- {
@@ -54,7 +61,7 @@ func lastRunAssistantMessage(conversation []agent.Message, priorTurns int) (agen
 // countRunToolCalls counts tool calls issued after priorTurns. It uses the same
 // fallback as lastRunAssistantMessage for conversations without turn stamps.
 func countRunToolCalls(conversation []agent.Message, priorTurns int) int {
-	if priorTurns <= 0 && agent.HighestTurn(conversation) == 0 {
+	if noTurnBaseline(conversation, priorTurns) {
 		return countToolCalls(conversation)
 	}
 	n := 0

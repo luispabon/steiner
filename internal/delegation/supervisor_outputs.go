@@ -318,8 +318,10 @@ func resolveOutputsLocked(scope, batchID, selfID string, ids []string, jobs map[
 		}
 		seen[id] = struct{}{}
 		record, exists := records[id]
-		// Self and unacked judge the ID, so they outrank the unknown check; the
-		// other kinds only describe a record the scope holds.
+		// A missing ID reaches the classifier with the zero record, where only
+		// self and unacked are meaningful: they judge the ID, not the record.
+		// Every other kind describes a stored record, and the zero record would
+		// classify as notComplete, so !exists must come first.
 		kind := classifyOutputRef(id, record, jobs, scope, batchID, selfID)
 		switch {
 		case kind == refFailureSelf || kind == refFailureUnacked:
