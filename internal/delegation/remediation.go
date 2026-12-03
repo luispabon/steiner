@@ -55,7 +55,7 @@ func applyRemediation(
 	tc *traceCollector,
 ) (agent.RunState, TokenUsage, Result, remediationOutcome, error) {
 	total := spec.PriorTokenUsage.Add(runUsage)
-	result := buildResultWithTrace(spec.AgentID, state, tc, total)
+	result := buildResultWithTrace(spec.AgentID, state, spec.PriorTurnCount, tc, total)
 	if cfg == nil {
 		return state, runUsage, result, remediationNotAttempted, nil
 	}
@@ -74,7 +74,7 @@ func applyRemediation(
 	if err != nil {
 		originalOutput := result.Output
 		checkErr := fmt.Errorf("check worktree cleanliness: %w", err)
-		result = buildResultWithTrace(spec.AgentID, state, tc, spec.PriorTokenUsage.Add(runUsage))
+		result = buildResultWithTrace(spec.AgentID, state, spec.PriorTurnCount, tc, spec.PriorTokenUsage.Add(runUsage))
 		result.Status = StatusFailed
 		result.Output = originalOutput
 		result.Warnings = append(result.Warnings, fmt.Sprintf("child worktree %s: could not verify the working tree is clean: %v", cfg.WorktreePath, err))
@@ -129,7 +129,7 @@ Uncommitted paths: %s`, cfg.WorktreePath, cfg.ExpectedBranch, preHEAD, strings.J
 	committed, committedErr := cfg.Committed(ctx, preHEAD, dirty)
 	succeeded := remErr == nil && dirtyErr == nil && committedErr == nil && len(stillDirty) == 0 && committed
 	if succeeded {
-		result = buildResultWithTrace(spec.AgentID, state, tc, spec.PriorTokenUsage.Add(runUsage))
+		result = buildResultWithTrace(spec.AgentID, state, spec.PriorTurnCount, tc, spec.PriorTokenUsage.Add(runUsage))
 		result.Output = originalOutput + "\n\n<remediation note: committed remaining changes; worktree left clean>"
 		tc.add("remediation", "remediation succeeded", map[string]any{
 			"pre_head":      preHEAD,
@@ -139,7 +139,7 @@ Uncommitted paths: %s`, cfg.WorktreePath, cfg.ExpectedBranch, preHEAD, strings.J
 	}
 
 	verificationErr := remediationVerificationError(remErr, dirtyErr, committedErr, stillDirty, committed)
-	failedStateResult := buildResultWithTrace(spec.AgentID, state, tc, spec.PriorTokenUsage.Add(runUsage))
+	failedStateResult := buildResultWithTrace(spec.AgentID, state, spec.PriorTurnCount, tc, spec.PriorTokenUsage.Add(runUsage))
 	failedStateResult.Status = StatusFailed
 	failedStateResult.Output = originalOutput
 	// The kept output is the initial complete run's text, not the failed
@@ -167,7 +167,7 @@ func failedRemediation(
 	tc *traceCollector,
 	err error,
 ) (agent.RunState, TokenUsage, Result, remediationOutcome, error) {
-	result := buildResultWithTrace(spec.AgentID, state, tc, spec.PriorTokenUsage.Add(runUsage))
+	result := buildResultWithTrace(spec.AgentID, state, spec.PriorTurnCount, tc, spec.PriorTokenUsage.Add(runUsage))
 	result.Status = StatusFailed
 	result.Output = originalOutput
 	// The kept output is the initial complete run's text; drop any notice

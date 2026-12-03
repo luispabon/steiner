@@ -122,6 +122,9 @@ func runFollowUp(ctx context.Context, input map[string]any, deps SubAgentHandler
 	spec := session.Spec
 	spec.Limits = freshLimits
 	spec.PriorTokenUsage = session.TokenUsage
+	// The runner numbers resumed turns after the highest stamp in the source it
+	// receives, so that value separates this run's messages from earlier runs'.
+	spec.PriorTurnCount = lastTurnNumber(req.SourceConversation)
 	// ParentCallID must be this follow_up call's own CallID, not the
 	// original delegate call's (carried over from session.Spec) — the TUI
 	// binds each follow-up's display box to its DelegationStartedEvent by
@@ -241,6 +244,11 @@ func validateFollowUp(input map[string]any, deps SubAgentHandlerDeps) (string, s
 	}
 	if deps.GroupScope != "" && deps.Supervisor != nil && !deps.Supervisor.ownsAgent(deps.GroupScope, agentID) {
 		return "", "", nil, errFollowUpNoSession(agentID)
+	}
+	if len(session.Conversation) == 0 {
+		return "", "", nil, fmt.Errorf(
+			"follow_up: agent %q has no recorded conversation because its initial delegation was cancelled before it ran; dispatch a fresh sub_agent with the task and context it needs instead",
+			agentID)
 	}
 	return agentID, message, session, nil
 }

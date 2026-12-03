@@ -471,6 +471,7 @@ func TestDocumentorFollowUpPlanModeDenied(t *testing.T) {
 			WorktreePath:   worktree.Path,
 			ExpectedBranch: worktree.Branch,
 		},
+		Conversation: []agent.Message{{Role: agent.MessageRoleUser, Content: "write docs"}},
 	})
 
 	runCalled := false

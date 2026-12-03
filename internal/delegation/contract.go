@@ -71,6 +71,11 @@ type Spec struct {
 	// figures describe the agent's whole life rather than a single run.
 	// Zero for a fresh spawn.
 	PriorTokenUsage TokenUsage `json:"-"`
+	// PriorTurnCount is the highest turn stamped in the child's conversation
+	// before this run. The follow_up handler seeds it so result attribution
+	// ignores earlier runs, whose answers must not be reported as this run's
+	// output. Zero for a fresh spawn. Internal bookkeeping only.
+	PriorTurnCount int `json:"-"`
 	// ParentCallID is the ID of the tool call that triggered this delegation,
 	// threaded through from tool.ExecutionCallIDKey{} in the handler's context.
 	// Used by the TUI to bind this delegation's display box without relying on

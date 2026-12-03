@@ -29,8 +29,8 @@ func TestDelegationDenialsModelGuidance(t *testing.T) {
 	mutateTools := []provider.ToolSpec{{Function: provider.ToolFunctionSpec{Name: "mutate"}}}
 	followUpDeps := func() SubAgentHandlerDeps {
 		store := NewSessionStore()
-		store.Save(&ChildSession{Spec: Spec{AgentID: "exhausted", AgentType: AgentTypeReview}, FollowUpCount: 1})
-		store.Save(&ChildSession{Spec: Spec{AgentID: "coder", AgentType: AgentTypeCode}, Request: agent.RunRequest{Tools: mutateTools}})
+		store.Save(&ChildSession{Spec: Spec{AgentID: "exhausted", AgentType: AgentTypeReview}, FollowUpCount: 1, Conversation: []agent.Message{{Role: agent.MessageRoleUser, Content: "initial task"}}})
+		store.Save(&ChildSession{Spec: Spec{AgentID: "coder", AgentType: AgentTypeCode}, Request: agent.RunRequest{Tools: mutateTools}, Conversation: []agent.Message{{Role: agent.MessageRoleUser, Content: "initial task"}}})
 		return SubAgentHandlerDeps{SessionStore: store, SubAgentCfg: config.SubAgentConfig{MaxFollowUps: 1}}
 	}
 	planCtx := context.WithValue(context.Background(), tool.ExecutionModeKey{}, config.ExecutionModePlan)

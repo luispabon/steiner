@@ -11,7 +11,7 @@ User guide: [Sub-agent delegation](../user/sub-agent-delegation.md).
 5. The supervised job runs `SpawnDelegate` (`task.go`), which returns a `tool.ExecutionResult` with retention metadata.
 6. Session persistence, unregistration, and cleanup follow.
 
-`follow_up` resumes the child session stored in `SessionStore` (`internal/delegation/session.go`).
+`follow_up` resumes the child session stored in `SessionStore` (`internal/delegation/session.go`). `validateFollowUp` (`follow_up.go`) refuses a session whose `ChildSession.Conversation` is empty: the initial delegation was cancelled before it dispatched, so there is nothing to resume and the error points at a fresh `sub_agent`. A follow-up's turn-stamp baseline is `Spec.PriorTurnCount`, set from the replay-safe source conversation; results attribute output and activity only to messages stamped after that baseline.
 
 ## Host Git policy
 
@@ -136,7 +136,7 @@ Stop reasons (`result.go`):
 
 Failure classification reads the child context snapshot `childCtx.Err()` that `SpawnDelegate` (`task.go`) captures when `runner.Run` returns, before the deferred limit cancel. `failedDelegateExecution` and `runStateFields` use that snapshot, while the runner error supplies the failure message and usage-limit notice. A provider transport timeout that wraps `context.DeadlineExceeded` on a live child context is therefore `failed`; only a done child context maps to `partial` or `cancelled` and marks the session resumable. The provider retries that timeout inside the child only before visible stream output; once visible chunks have been emitted, it returns the timeout so the child run fails.
 
-Token counters accumulate across follow-ups, seeded from `Spec.PriorTokenUsage`.
+Token counters accumulate across follow-ups, seeded from `Spec.PriorTokenUsage`. Output, failure output, usefulness, and activity attribution are run-local: `lastRunAssistantMessage` and `countRunToolCalls` (`result.go`) only accept messages stamped after `Spec.PriorTurnCount`. The runner stamps every committed message with its turn and compaction stores summarized messages without one, so the marker survives replay and compaction; `follow_up.go` sets the baseline from the replay-safe source it hands the runner.
 
 `internal/agent` appends turn-budget notices at 50, 75, and 90 percent of the budget (`turnBudgetNoticeFractions`, `internal/agent/turn_budget_notice.go`). A follow-up counts from its own start turn (`RunState.BudgetStartTurn`). The notices do not change the limit.
 
@@ -152,9 +152,9 @@ Token counters accumulate across follow-ups, seeded from `Spec.PriorTokenUsage`.
 
 | Field | Content |
 |-------|---------|
-| `output` | Child output. When the child's model call ended mid-message, this is the partial assistant message committed at run exit (`Message.Incomplete`). With advisor usage, an `advisor: N used` line follows it. |
+| `output` | Child output: the last assistant message this run produced, never an earlier follow-up's answer. When the child's model call ended mid-message, this is the partial assistant message committed at run exit (`Message.Incomplete`). With advisor usage, an `advisor: N used` line follows it. |
 | `status` | Omitted on success. Otherwise `partial`, `cancelled`, or `failed` |
-| `reason` | The error for failures (`unknown failure` when empty). A persisted repeated-tool-failure result appends `repeatedToolFailureFollowUpHint` after `; ` when the follow-up budget is available, or `repeatedToolFailureExhaustedHint` when it is exhausted. Partial results carry the short token (`cancelled` or `limit reached`); when the last assistant message is incomplete, the truncation explanation follows it after `; `. Cancelled results usually carry the session-preserved explanation; a child cancelled before dispatch, or one whose session was discarded, carries a different notice. |
+| `reason` | The error for failures (`unknown failure` when empty). A persisted repeated-tool-failure result appends `repeatedToolFailureFollowUpHint` after `; ` when the follow-up budget is available, or `repeatedToolFailureExhaustedHint` when it is exhausted. Partial results carry the short token (`cancelled` or `limit reached`); when the run's last assistant message is incomplete, the truncation explanation follows it after `; `. Cancelled results usually carry the session-preserved explanation; a child cancelled before dispatch, or one whose session was discarded, carries a different notice. |
 | `continuation` | `agent_id` of a saved child session. Resuming it with `follow_up` is subject to the remaining budget, workspace availability (including its worktree, when applicable), and mode; the field is set only when the child is persisted. |
 | `worktree_path` | Project-relative path of a worktree-isolated child's worktree. |
 

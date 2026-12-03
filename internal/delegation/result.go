@@ -12,12 +12,61 @@ import (
 // BuildResult constructs a Result from an agent.RunState.
 // Maps StopReason to Status and captures state metrics.
 func BuildResult(agentID string, state agent.RunState) Result {
-	return buildResultInternal(agentID, state, nil, tokenUsageOf(state))
+	return buildResultInternal(agentID, state, 0, nil, tokenUsageOf(state))
 }
 
 // buildResultWithTrace is the trace-aware variant used by SpawnDelegate.
-func buildResultWithTrace(agentID string, state agent.RunState, tc *traceCollector, cache TokenUsage) Result {
-	return buildResultInternal(agentID, state, tc, cache)
+// priorTurns is lastTurnNumber of the conversation before this run; a follow-up
+// passes it so output and activity attribution ignore earlier runs.
+func buildResultWithTrace(agentID string, state agent.RunState, priorTurns int, tc *traceCollector, cache TokenUsage) Result {
+	return buildResultInternal(agentID, state, priorTurns, tc, cache)
+}
+
+// lastTurnNumber returns the highest turn stamped in messages. The runner seeds
+// a resumed run's turn counter from the same value (see
+// agent.initializeRunState), so messages with a higher turn were appended by
+// the current run. Compaction stores summarized messages without a turn, and
+// replay preserves the stamps, so the marker survives both.
+func lastTurnNumber(messages []agent.Message) int {
+	highest := 0
+	for _, msg := range messages {
+		if msg.Turn > highest {
+			highest = msg.Turn
+		}
+	}
+	return highest
+}
+
+// lastRunAssistantMessage returns the last assistant message appended after
+// priorTurns. A conversation with no turn stamps at all cannot separate runs;
+// when priorTurns is zero that is a fresh delegation or a test double, so it
+// falls back to the conversation's last assistant message.
+func lastRunAssistantMessage(conversation []agent.Message, priorTurns int) (agent.Message, bool) {
+	if priorTurns <= 0 && lastTurnNumber(conversation) == 0 {
+		return agent.LastAssistantMessage(conversation)
+	}
+	for i := len(conversation) - 1; i >= 0; i-- {
+		msg := conversation[i]
+		if msg.Role == agent.MessageRoleAssistant && msg.Turn > priorTurns {
+			return msg, true
+		}
+	}
+	return agent.Message{}, false
+}
+
+// countRunToolCalls counts tool calls issued after priorTurns. It uses the same
+// fallback as lastRunAssistantMessage for conversations without turn stamps.
+func countRunToolCalls(conversation []agent.Message, priorTurns int) int {
+	if priorTurns <= 0 && lastTurnNumber(conversation) == 0 {
+		return countToolCalls(conversation)
+	}
+	n := 0
+	for _, msg := range conversation {
+		if msg.Role == agent.MessageRoleAssistant && msg.Turn > priorTurns {
+			n += len(msg.ToolCalls)
+		}
+	}
+	return n
 }
 
 func countToolCalls(conversation []agent.Message) int {
@@ -92,19 +141,20 @@ func appendAdvisorSummaryLine(output string, uses, denied int) string {
 // interruptedOutputNotice explains that a child's output is the partial
 // assistant message committed when its model call ended mid-message. It returns
 // an empty string when the last assistant message completed normally.
-func interruptedOutputNotice(state agent.RunState) string {
-	msg, ok := agent.LastAssistantMessage(state.Conversation)
+func interruptedOutputNotice(state agent.RunState, priorTurns int) string {
+	msg, ok := lastRunAssistantMessage(state.Conversation, priorTurns)
 	if !ok || !msg.Incomplete {
 		return ""
 	}
 	return fmt.Sprintf("output is the partial assistant message from turn %d; the model call ended mid-message and the text may be truncated", msg.Turn)
 }
 
-func buildResultInternal(agentID string, state agent.RunState, tc *traceCollector, cache TokenUsage) Result {
+func buildResultInternal(agentID string, state agent.RunState, priorTurns int, tc *traceCollector, cache TokenUsage) Result {
 	output := ""
-	if msg, ok := agent.LastAssistantMessage(state.Conversation); ok {
+	if msg, ok := lastRunAssistantMessage(state.Conversation, priorTurns); ok {
 		output = msg.Content
 	}
+	runToolCalls := countRunToolCalls(state.Conversation, priorTurns)
 
 	uses, denied := countAdvisorUsage(state.Conversation)
 	result := Result{
@@ -128,7 +178,7 @@ func buildResultInternal(agentID string, state agent.RunState, tc *traceCollecto
 	case "error", "usage_limit":
 		result.Status = StatusFailed
 	case "cancelled":
-		if state.TurnCount > 0 && (strings.TrimSpace(output) != "" || countToolCalls(state.Conversation) > 0) {
+		if state.TurnCount > priorTurns && (strings.TrimSpace(output) != "" || runToolCalls > 0) {
 			result.Status = StatusPartial
 			result.StopReason = "cancelled"
 		} else {
@@ -147,7 +197,7 @@ func buildResultInternal(agentID string, state agent.RunState, tc *traceCollecto
 	// Only a partial projection reads the notice; failed and cancelled results
 	// carry their own reason.
 	if result.Status == StatusPartial {
-		result.truncationNotice = interruptedOutputNotice(state)
+		result.truncationNotice = interruptedOutputNotice(state, priorTurns)
 	}
 
 	if tc != nil {
