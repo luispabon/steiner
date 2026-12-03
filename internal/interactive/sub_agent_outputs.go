@@ -2,6 +2,7 @@ package interactive
 
 import (
 	"fmt"
+	"maps"
 
 	"github.com/luispabon/steiner/internal/agent"
 	"github.com/luispabon/steiner/internal/delegation"
@@ -95,18 +96,14 @@ var subAgentMirrorStatuses = map[string]struct{}{
 	string(delegation.StatusCancelled): {},
 }
 
-// subAgentRunStatuses are the run history statuses the supervisor writes:
-// pending at start, the published completion statuses, lost for a seeded
-// pending run, and discarded for a run whose completion can no longer arrive.
-var subAgentRunStatuses = map[string]struct{}{
-	agent.SubAgentOutputPending:        {},
-	agent.SubAgentOutputComplete:       {},
-	agent.SubAgentOutputLost:           {},
-	agent.SubAgentOutputDiscarded:      {},
-	string(delegation.StatusPartial):   {},
-	string(delegation.StatusFailed):    {},
-	string(delegation.StatusCancelled): {},
-}
+// subAgentRunStatuses are the run history statuses the supervisor writes: the
+// mirror statuses plus discarded, for a run whose completion can no longer
+// arrive.
+var subAgentRunStatuses = func() map[string]struct{} {
+	statuses := maps.Clone(subAgentMirrorStatuses)
+	statuses[agent.SubAgentOutputDiscarded] = struct{}{}
+	return statuses
+}()
 
 // malformedSubAgentHistory returns why a record's persisted history cannot be
 // trusted, or an empty string when it can. The mirror is checked separately by
