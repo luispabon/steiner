@@ -1277,6 +1277,130 @@ func TestResolveOutputsEligibleIncludesDegradedRecords(t *testing.T) {
 	}
 }
 
+func TestOutputRefVerdictSharedByResolutionAndEligibility(t *testing.T) {
+	completeRun := agent.SubAgentRun{Seq: 1, Status: agent.SubAgentOutputComplete, Output: "one"}
+	cases := []struct {
+		name      string
+		record    agent.SubAgentOutput
+		batch     string
+		selfID    string
+		scopeJob  bool
+		acked     bool
+		wantOK    bool
+		wantKind  refFailureKind
+		wantState string
+	}{
+		{
+			name: "complete in another batch",
+			record: agent.SubAgentOutput{
+				AgentID: "child-1", AgentType: "explore", Status: string(StatusComplete), BatchID: testBatchID(1), Output: "one",
+			},
+			batch:  testBatchID(9),
+			wantOK: true,
+		},
+		{
+			name: "pending latest run",
+			record: agent.SubAgentOutput{
+				AgentID: "child-1", AgentType: "explore", Status: agent.SubAgentOutputPending, BatchID: testBatchID(1),
+				Runs: []agent.SubAgentRun{completeRun, {Seq: 2, Status: agent.SubAgentOutputPending}},
+			},
+			batch:    testBatchID(9),
+			wantKind: refFailurePending,
+		},
+		{
+			name: "same batch",
+			record: agent.SubAgentOutput{
+				AgentID: "child-1", AgentType: "explore", Status: string(StatusComplete), BatchID: testBatchID(9), Output: "one",
+			},
+			batch:    testBatchID(9),
+			wantKind: refFailureSameBatch,
+		},
+		{
+			name: "complete without output",
+			record: agent.SubAgentOutput{
+				AgentID: "child-1", AgentType: "explore", Status: string(StatusComplete), BatchID: testBatchID(1),
+			},
+			batch:    testBatchID(9),
+			wantKind: refFailureEmptyOutput,
+		},
+		{
+			name: "failed record",
+			record: agent.SubAgentOutput{
+				AgentID: "child-1", AgentType: "explore", Status: string(StatusFailed), BatchID: testBatchID(1),
+			},
+			batch:     testBatchID(9),
+			wantKind:  refFailureNotComplete,
+			wantState: string(StatusFailed),
+		},
+		{
+			name: "self reference",
+			record: agent.SubAgentOutput{
+				AgentID: "child-1", AgentType: "explore", Status: string(StatusComplete), BatchID: testBatchID(1), Output: "one",
+			},
+			batch:    testBatchID(9),
+			selfID:   "child-1",
+			wantKind: refFailureSelf,
+		},
+		{
+			name: "unacked job in scope",
+			record: agent.SubAgentOutput{
+				AgentID: "child-1", AgentType: "explore", Status: string(StatusComplete), BatchID: testBatchID(1), Output: "one",
+			},
+			batch:    testBatchID(9),
+			scopeJob: true,
+			wantKind: refFailureUnacked,
+		},
+		{
+			name: "acked job in scope",
+			record: agent.SubAgentOutput{
+				AgentID: "child-1", AgentType: "explore", Status: string(StatusComplete), BatchID: testBatchID(1), Output: "one",
+			},
+			batch:    testBatchID(9),
+			scopeJob: true,
+			acked:    true,
+			wantOK:   true,
+		},
+		{
+			name: "degraded latest run keeps earlier complete",
+			record: agent.SubAgentOutput{
+				AgentID: "child-1", AgentType: "explore", Status: string(StatusFailed), BatchID: testBatchID(1),
+				Runs: []agent.SubAgentRun{completeRun, {Seq: 2, Status: string(StatusFailed)}},
+			},
+			batch:  testBatchID(9),
+			wantOK: true,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			s := NewSupervisor(SupervisorOptions{MaxParallel: 1})
+			scope := newOutputScope(s)
+			putOutputRecord(t, s, scope, tc.record)
+			if tc.scopeJob {
+				putJobState(t, s, tc.record.AgentID, scope, tc.acked)
+			}
+			ok, failures, _ := s.resolveOutputs(scope, tc.batch, tc.selfID, []string{tc.record.AgentID})
+			if tc.wantOK {
+				if len(failures) != 0 || len(ok) != 1 {
+					t.Fatalf("resolved = %+v, failures = %+v; want the record resolved", ok, failures)
+				}
+			} else if len(ok) != 0 || len(failures) != 1 || failures[0].Kind != tc.wantKind || failures[0].Status != tc.wantState {
+				t.Fatalf("resolved = %+v, failures = %+v; want one kind %v failure with status %q", ok, failures, tc.wantKind, tc.wantState)
+			}
+
+			// An unknown reference forces the eligible list, which must keep only
+			// the records resolution accepts.
+			_, _, eligible := s.resolveOutputs(scope, tc.batch, tc.selfID, []string{tc.record.AgentID, "child-unknown"})
+			wantEligible := []string{}
+			if tc.wantOK {
+				wantEligible = []string{tc.record.AgentID}
+			}
+			if got := resolveIDs(eligible); !reflect.DeepEqual(got, wantEligible) {
+				t.Fatalf("eligible IDs = %v, want %v", got, wantEligible)
+			}
+		})
+	}
+}
+
 func TestResolveOutputsClonesRunHistory(t *testing.T) {
 	s := NewSupervisor(SupervisorOptions{MaxParallel: 1})
 	scope := newOutputScope(s)

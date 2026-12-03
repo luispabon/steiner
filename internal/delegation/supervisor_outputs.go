@@ -214,7 +214,8 @@ func (s *Supervisor) discardClearedOutputLocked(state *jobState) {
 const maxEligibleResults = 20
 
 // refFailureKind classifies a rejected context_from reference. The constant
-// order is the order resolveOutputs applies the checks.
+// order is the order resolveOutputs reports the checks, which refVerdict
+// shares.
 type refFailureKind int
 
 const (
@@ -247,12 +248,64 @@ type refFailure struct {
 	Status string
 }
 
+// refVerdict is the shared eligibility verdict for a context_from reference:
+// whether the scope lets the parent reference it, and why not when it does
+// not. Resolution reports the verdict as a refFailure and adds the duplicate
+// and unknown checks, which judge the listed IDs rather than a scope record.
+// The constant order is the order the checks apply, which resolution keeps
+// when it reports the failure.
+type refVerdict int
+
+const (
+	// refVerdictEligible marks a record holding a delivered complete response
+	// with output, so the parent can reference it.
+	refVerdictEligible refVerdict = iota
+	// refVerdictSelf marks a follow_up naming its own agent ID.
+	refVerdictSelf
+	// refVerdictUnacked marks an ID whose job in this scope has not been
+	// acknowledged by the parent, so the parent cannot hold its result yet.
+	refVerdictUnacked
+	// refVerdictPending marks a record whose latest run has not delivered.
+	refVerdictPending
+	// refVerdictSameBatch marks a record the current tool batch produced, even
+	// when that run failed.
+	refVerdictSameBatch
+	// refVerdictNotInheritable marks a record without a delivered complete
+	// response with output.
+	refVerdictNotInheritable
+)
+
+// classifyOutputRef returns the shared eligibility verdict for agentID's record
+// in the scope, so resolution and the eligible result list apply the same
+// exclusions. A missing record still gets a verdict: self and unacked judge the
+// ID and the scope, while the record checks read the zero record's empty status
+// and batch, so only the caller can turn a missing record into a rejection.
+func classifyOutputRef(agentID string, record agent.SubAgentOutput, jobs map[string]*jobState, scope, batchID, selfID string) refVerdict {
+	if agentID == selfID {
+		return refVerdictSelf
+	}
+	if state := jobs[agentID]; state != nil && !state.acked && state.job.GroupScope == scope {
+		return refVerdictUnacked
+	}
+	if outputRecordStatus(record) == agent.SubAgentOutputPending {
+		return refVerdictPending
+	}
+	if record.BatchID != "" && record.BatchID == batchID {
+		return refVerdictSameBatch
+	}
+	if !outputRecordInheritable(record) {
+		return refVerdictNotInheritable
+	}
+	return refVerdictEligible
+}
+
 // resolveOutputs resolves context_from references in listed order against one
 // conversation scope. It classifies each ID with the first matching check
-// (duplicate, self, unacked, unknown, pending, sameBatch, notComplete,
-// emptyOutput) and returns the resolved records in listed order, every failure,
-// and the newest eligible results in scope for error guidance. The eligible
-// results are only computed for a rejection, the only case that reports them.
+// (duplicate, self, unacked, unknown, then the classifyOutputRef verdicts
+// pending, sameBatch, notComplete, emptyOutput) and returns the resolved
+// records in listed order, every failure, and the newest eligible results in
+// scope for error guidance. The eligible results are only computed for a
+// rejection, the only case that reports them.
 // A record is resolvable when it holds a delivered complete response with
 // output, so a later failed, partial, cancelled, lost or discarded run does not
 // make its earlier responses unreferenceable. The returned records are deep
@@ -279,30 +332,27 @@ func resolveOutputsLocked(scope, batchID, selfID string, ids []string, jobs map[
 			continue
 		}
 		seen[id] = struct{}{}
-		if id == selfID {
-			failures = append(failures, refFailure{ID: id, Kind: refFailureSelf})
-			continue
-		}
-		if state := jobs[id]; state != nil && !state.acked && state.job.GroupScope == scope {
-			failures = append(failures, refFailure{ID: id, Kind: refFailureUnacked})
-			continue
-		}
 		record, exists := records[id]
-		if !exists {
+		// Self and unacked judge the ID, so they outrank the unknown check; the
+		// record verdicts only describe a record the scope holds.
+		verdict := classifyOutputRef(id, record, jobs, scope, batchID, selfID)
+		switch {
+		case verdict == refVerdictSelf:
+			failures = append(failures, refFailure{ID: id, Kind: refFailureSelf})
+		case verdict == refVerdictUnacked:
+			failures = append(failures, refFailure{ID: id, Kind: refFailureUnacked})
+		case !exists:
 			failures = append(failures, refFailure{ID: id, Kind: refFailureUnknown})
-			continue
-		}
-		switch status := outputRecordStatus(record); {
-		case status == agent.SubAgentOutputPending:
+		case verdict == refVerdictPending:
 			failures = append(failures, refFailure{ID: id, Kind: refFailurePending})
-		case record.BatchID != "" && record.BatchID == batchID:
+		case verdict == refVerdictSameBatch:
 			failures = append(failures, refFailure{ID: id, Kind: refFailureSameBatch})
-		case outputRecordInheritable(record):
+		case verdict == refVerdictEligible:
 			ok = append(ok, record.Clone())
-		case status == agent.SubAgentOutputComplete:
+		case outputRecordStatus(record) == agent.SubAgentOutputComplete:
 			failures = append(failures, refFailure{ID: id, Kind: refFailureEmptyOutput})
 		default:
-			failures = append(failures, refFailure{ID: id, Kind: refFailureNotComplete, Status: status})
+			failures = append(failures, refFailure{ID: id, Kind: refFailureNotComplete, Status: outputRecordStatus(record)})
 		}
 	}
 	if len(failures) > 0 {
@@ -312,28 +362,18 @@ func resolveOutputsLocked(scope, batchID, selfID string, ids []string, jobs map[
 }
 
 // eligibleOutputs returns the newest results of the scope the receiver could
-// reference, newest first, capped at maxEligibleResults. It mirrors resolution:
-// a record qualifies when it holds a delivered complete response with output,
+// reference, newest first, capped at maxEligibleResults. It applies the same
+// classifyOutputRef verdict as resolution, so a record qualifies exactly when
+// resolution accepts it: it holds a delivered complete response with output,
 // even if a later run ended failed, partial, cancelled, lost or discarded, and
-// it is excluded when the caller is excluded (self, a job in this scope the
-// parent has not acknowledged, a record whose latest run is pending, or a
-// record the current batch produced when both batch IDs are non-empty and
-// equal). Records without a parsed sequence count as oldest, so the cap drops
-// them before any parsed result. The returned records are deep copies, like the
-// resolved ones, so callers cannot reach the store through their run history.
+// no exclusion verdict applies. Records without a parsed sequence count as
+// oldest, so the cap drops them before any parsed result. The returned records
+// are deep copies, like the resolved ones, so callers cannot reach the store
+// through their run history.
 func eligibleOutputs(records map[string]agent.SubAgentOutput, jobs map[string]*jobState, scope, batchID, selfID string) []agent.SubAgentOutput {
 	eligible := make([]agent.SubAgentOutput, 0, len(records))
 	for _, record := range records {
-		if record.AgentID == selfID {
-			continue
-		}
-		if state := jobs[record.AgentID]; state != nil && !state.acked && state.job.GroupScope == scope {
-			continue
-		}
-		if record.BatchID != "" && record.BatchID == batchID {
-			continue
-		}
-		if outputRecordStatus(record) == agent.SubAgentOutputPending || !outputRecordInheritable(record) {
+		if classifyOutputRef(record.AgentID, record, jobs, scope, batchID, selfID) != refVerdictEligible {
 			continue
 		}
 		eligible = append(eligible, record)
