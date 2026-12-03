@@ -202,6 +202,33 @@ func TestDelegationInstructionsAsyncStructure(t *testing.T) {
 	}
 }
 
+// TestDelegationInstructionsContextFromGuidance pins the context_from briefing
+// guidance as fragments, not whole prose, and checks the canon renders
+// deterministically for every level and delivery mode.
+func TestDelegationInstructionsContextFromGuidance(t *testing.T) {
+	t.Parallel()
+
+	want := []string{
+		"`context_from` (optional, `sub_agent` and `follow_up`): IDs of sub-agents whose complete results you have received.",
+		"the call is rejected before anything is dispatched: reference fewer results or summarise them in Context instead.",
+		"Sub-agents see their brief and any results passed through `context_from`; they cannot delegate or ask the user.",
+	}
+	for _, level := range []config.OrchestrationLevel{config.OrchestrationLevelStandard, config.OrchestrationLevelLow} {
+		for _, async := range []bool{true, false} {
+			first := delegationInstructions(level, async)
+			second := delegationInstructions(level, async)
+			if first != second {
+				t.Errorf("level %q async=%v: delegation canon differs between renders", level, async)
+			}
+			for _, fragment := range want {
+				if got := strings.Count(first, fragment); got != 1 {
+					t.Errorf("level %q async=%v: guidance %q count = %d, want 1", level, async, fragment, got)
+				}
+			}
+		}
+	}
+}
+
 func TestSystemPreambleAsyncDeterministic(t *testing.T) {
 	t.Parallel()
 

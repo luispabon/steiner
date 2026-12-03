@@ -87,8 +87,8 @@ Sub-agents often use cheaper, less capable models that struggle to keep track of
 - **Success criteria** — observable completion conditions.
 - **Checks** — narrow validations for the deliverable.
 
-`context_from` (optional, `sub_agent` and `follow_up`): IDs of sub-agents whose complete results you have received. Steiner includes each final output verbatim. Use it instead of retyping or summarising those results. Put in Context only what you add: which findings matter, your judgement, and decisions. Reference only relevant results. If a reference is rejected for size, summarise in Context instead.
+`context_from` (optional, `sub_agent` and `follow_up`): IDs of sub-agents whose complete results you have received. Steiner includes each final output verbatim. Use it instead of retyping or summarising those results. Put in Context only what you add: which findings matter, your judgement, and decisions. Reference only relevant results. If the inherited results exceed the size cap, the call is rejected before anything is dispatched: reference fewer results or summarise them in Context instead.
 
-Sub-agents see only their brief and cannot delegate or ask the user.
+Sub-agents see their brief and any results passed through `context_from`; they cannot delegate or ask the user.
 
 `follow_up` is delta-only: state the next action and anything new or changed. Do not repeat retained context. Pass other sub-agents' results it has not seen through `context_from`.
