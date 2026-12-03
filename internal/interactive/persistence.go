@@ -258,7 +258,7 @@ func (s *Session) loadSession(ctx context.Context, sessionID string) error {
 		return err
 	}
 	restored := s.resolveRestoredModel(sess)
-	subAgentOutputs := resolveSubAgentOutputs(sess.SubAgentOutputs, sess.Lineage, sess.SubAgentLedger)
+	subAgentOutputs, malformedOutputNotes := resolveSubAgentOutputs(sess.SubAgentOutputs, sess.Lineage, sess.SubAgentLedger)
 
 	s.mu.Lock()
 	if err := s.loadSessionGuardLocked(); err != nil {
@@ -307,6 +307,7 @@ func (s *Session) loadSession(ctx context.Context, sessionID string) error {
 	// existing transcript untouched.
 	s.events.Emit(output.NewConversationResetEvent())
 	s.warnDroppedSubAgentOutputs(sess.SubAgentOutputs)
+	s.warnMalformedSubAgentOutputs(malformedOutputNotes)
 
 	s.bindImageStore(sess.ID, agent.NextImageIDFloor(sess.Lineage))
 
