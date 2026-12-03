@@ -68,17 +68,31 @@ func (s *Supervisor) publishDeliveredLocked(state *jobState) {
 	scope.outputs[state.job.AgentID] = record
 }
 
+// seededLostStatus is the status a seeded pending record takes: the child's
+// supervising process is gone, so the host delivers it as lost
+// (agent.LostSubAgentCompletion) and the record must match that vocabulary.
+var seededLostStatus = agent.LostSubAgentCompletion(agent.SubAgentLedgerEntry{}).Status
+
 // SeedSubAgentOutputs replaces the records of a live scope with the persisted
 // ledger and raises the agent ID counter to the highest sequence the ledger
 // holds. It is meant for a newly opened scope before any job is accepted;
 // seeding a scope that already holds live records replaces them. An unknown
 // scope still advances the counter, and the counter never moves backwards.
+//
+// A seeded record left pending belonged to a process that no longer exists, so
+// it takes the lost completion status with no output; its metadata is kept. A
+// seeded scope has no live run generations, so nothing can publish the record
+// until a new run of the same agent ID is accepted, which supersedes it.
 func (s *Supervisor) SeedSubAgentOutputs(scope string, l agent.SubAgentOutputLedger) {
 	s.mu.Lock()
 	if state := s.scopes[scope]; state != nil {
 		state.outputs = make(map[string]agent.SubAgentOutput, len(l.Records))
 		state.outputRuns = make(map[string]uint64)
 		for _, record := range l.Records {
+			if record.Status == agent.SubAgentOutputPending {
+				record.Status = seededLostStatus
+				record.Output = ""
+			}
 			state.outputs[record.AgentID] = record
 		}
 	}

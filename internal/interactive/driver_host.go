@@ -146,9 +146,9 @@ func (s *Session) swapDetachedDriverLocked(old *driverHandle, apply func()) *dri
 		ledger := s.deps.SnapshotGroupLedger(old.groupScope)
 		s.delegationGroups = &ledger
 	}
-	// The old scope's records must land in the session before apply moves it,
-	// and a save after the scope was already released falls back to the last
-	// ledger the session mirrored.
+	// Capture the old scope's records before apply moves the session. A scope
+	// that is already released reports ok=false: the session keeps its last
+	// known ledger and the driver falls back to its last successful snapshot.
 	if s.deps.SnapshotSubAgentOutputs != nil && old.groupScope != "" {
 		if outputs, ok := s.deps.SnapshotSubAgentOutputs(old.groupScope); ok {
 			s.subAgentOutputs = outputLedgerSnapshot(outputs)

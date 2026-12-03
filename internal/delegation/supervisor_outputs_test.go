@@ -317,6 +317,9 @@ func TestSeedSubAgentOutputsReplacesRecordsAndRaisesCounter(t *testing.T) {
 	if got.Records[0].Output != "restored" {
 		t.Fatalf("restored output = %q", got.Records[0].Output)
 	}
+	if got.Records[1].Status != agent.LostSubAgentCompletion(agent.SubAgentLedgerEntry{}).Status {
+		t.Fatalf("seeded pending status = %q, want the lost completion status", got.Records[1].Status)
+	}
 	if next := mintAgentID(t); next != id(base+13) {
 		t.Fatalf("next agent ID = %q, want %q", next, id(base+13))
 	}
@@ -329,6 +332,9 @@ func TestSeedSubAgentOutputsReplacesRecordsAndRaisesCounter(t *testing.T) {
 	got = outputsSnapshot(t, s, scope)
 	if len(got.Records) != 1 || got.Records[0].AgentID != id(base+2) {
 		t.Fatalf("records after reseed = %+v", got.Records)
+	}
+	if got.Records[0].Status != agent.LostSubAgentCompletion(agent.SubAgentLedgerEntry{}).Status {
+		t.Fatalf("reseeded pending status = %q, want the lost completion status", got.Records[0].Status)
 	}
 	if got.LastAgentSeq != base+13 {
 		t.Fatalf("lower seed lowered the counter to %d, want %d", got.LastAgentSeq, base+13)
@@ -349,6 +355,95 @@ func TestSeedSubAgentOutputsReplacesRecordsAndRaisesCounter(t *testing.T) {
 	}
 	if got := agentCounter.Load(); got != base+25 {
 		t.Fatalf("unknown-scope seed left counter at %d, want %d", got, base+25)
+	}
+}
+
+func TestSeedSubAgentOutputsNormalizesPendingRecordsToLost(t *testing.T) {
+	s := NewSupervisor(SupervisorOptions{MaxParallel: 1})
+	scope := newOutputScope(s)
+	lostStatus := agent.LostSubAgentCompletion(agent.SubAgentLedgerEntry{}).Status
+
+	s.SeedSubAgentOutputs(scope, agent.SubAgentOutputLedger{
+		Version:      agent.SubAgentOutputLedgerVersion,
+		LastAgentSeq: 30,
+		Records: []agent.SubAgentOutput{
+			{AgentID: "child-31", AgentType: "code", Status: agent.SubAgentOutputPending, Objective: "pending work", BatchID: "batch-9", Origin: "dead-process", Output: "stale"},
+			{AgentID: "child-32", AgentType: "explore", Status: string(StatusComplete), Output: "done"},
+			{AgentID: "child-33", AgentType: "review", Status: string(StatusFailed), Output: "failed text"},
+			{AgentID: "child-34", AgentType: "evaluate", Status: string(StatusCancelled)},
+		},
+	})
+
+	pending, ok := recordFor(t, s, scope, "child-31")
+	if !ok {
+		t.Fatal("seeded pending record is missing")
+	}
+	wantPending := agent.SubAgentOutput{
+		AgentID:   "child-31",
+		AgentType: "code",
+		Status:    lostStatus,
+		Objective: "pending work",
+		BatchID:   "batch-9",
+		Origin:    "dead-process",
+	}
+	if pending != wantPending {
+		t.Fatalf("normalized pending record = %+v, want %+v", pending, wantPending)
+	}
+	if lostStatus != "lost" {
+		t.Fatalf("lost completion status = %q, want lost", lostStatus)
+	}
+	if record, _ := recordFor(t, s, scope, "child-32"); record.Status != string(StatusComplete) || record.Output != "done" {
+		t.Fatalf("complete record changed: %+v", record)
+	}
+	if record, _ := recordFor(t, s, scope, "child-33"); record.Status != string(StatusFailed) || record.Output != "failed text" {
+		t.Fatalf("failed record changed: %+v", record)
+	}
+	if record, _ := recordFor(t, s, scope, "child-34"); record.Status != string(StatusCancelled) {
+		t.Fatalf("cancelled record changed: %+v", record)
+	}
+
+	s.mu.Lock()
+	outputRuns := len(s.scopes[scope].outputRuns)
+	s.mu.Unlock()
+	if outputRuns != 0 {
+		t.Fatalf("seeded scope holds %d live run generations, want 0 so nothing can publish", outputRuns)
+	}
+}
+
+func TestSeedSubAgentOutputsReenqueuedAgentPublishesOverLostRecord(t *testing.T) {
+	s, sink := newAsyncSupervisor(1)
+	scope := newOutputScope(s)
+
+	s.SeedSubAgentOutputs(scope, agent.SubAgentOutputLedger{
+		Version: agent.SubAgentOutputLedgerVersion,
+		Records: []agent.SubAgentOutput{{
+			AgentID:   "child-77",
+			AgentType: string(AgentTypeExplore),
+			Status:    agent.SubAgentOutputPending,
+			Objective: "resumed work",
+		}},
+	})
+	seeded, _ := recordFor(t, s, scope, "child-77")
+	if seeded.Status != agent.LostSubAgentCompletion(agent.SubAgentLedgerEntry{}).Status {
+		t.Fatalf("seeded status = %q, want lost", seeded.Status)
+	}
+
+	a := newAsyncChild("child-77", "")
+	a.job.GroupScope = scope
+	a.job.Objective = "resumed work"
+	spawnAsync(batchCtx(testBatchID(2)), t, s, a)
+	record, _ := recordFor(t, s, scope, "child-77")
+	if record.Status != agent.SubAgentOutputPending || record.BatchID != testBatchID(2) || record.Objective != "resumed work" {
+		t.Fatalf("re-enqueued record = %+v, want a fresh pending record", record)
+	}
+
+	close(a.release)
+	recv(t, sink.ch, "re-enqueued completion")
+	waitFinished(t, s, "child-77")
+	s.MarkDelivered([]string{"call-child-77"})
+	record, _ = recordFor(t, s, scope, "child-77")
+	if record.Status != string(StatusComplete) || record.Output != "out-child-77" {
+		t.Fatalf("published record = %+v, want the re-enqueued result", record)
 	}
 }
 
@@ -638,7 +733,8 @@ func TestOutputRecordRunGeneration(t *testing.T) {
 		})
 		settleBlocking(t, s, stale)
 		record, ok := recordFor(t, s, scope, "a")
-		if !ok || record.Status != agent.SubAgentOutputPending || record.Objective != "seeded objective" || record.BatchID != "seeded-batch" || record.Output != "" {
+		lostStatus := agent.LostSubAgentCompletion(agent.SubAgentLedgerEntry{}).Status
+		if !ok || record.Status != lostStatus || record.Objective != "seeded objective" || record.BatchID != "seeded-batch" || record.Output != "" {
 			t.Fatalf("stale run changed the seeded record: %+v, %v", record, ok)
 		}
 

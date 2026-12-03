@@ -333,6 +333,54 @@ func TestLoadSessionLegacySubAgentOutputsBackfillsFloor(t *testing.T) {
 	}
 }
 
+func TestLoadSessionNormalizesPendingOutputsToLost(t *testing.T) {
+	store := newMockSessionStore()
+	store.loadedSessions["saved-pending"] = session.Session{
+		ID:             "saved-pending",
+		Model:          "test",
+		Lineage:        lineageOf(userMsg("hi")),
+		SubAgentLedger: []agent.SubAgentLedgerEntry{{AgentID: "child-11", AgentType: "code"}},
+		SubAgentOutputs: outputLedger(11, agent.SubAgentOutput{
+			AgentID:   "child-11",
+			AgentType: "code",
+			Status:    agent.SubAgentOutputPending,
+			Objective: "pending work",
+			BatchID:   "batch-1",
+			Origin:    "dead-process",
+		}),
+	}
+	supervisor := delegation.NewSupervisor(delegation.SupervisorOptions{})
+	var scope string
+	s := testNewSession(t, Dependencies{
+		SessionStore: store,
+		OpenGroupScope: func(seed agent.DelegationGroupLedger) (string, func()) {
+			var release func()
+			scope, release = supervisor.OpenGroupScope(seed)
+			return scope, release
+		},
+		SeedSubAgentOutputs:     supervisor.SeedSubAgentOutputs,
+		SnapshotSubAgentOutputs: supervisor.SnapshotSubAgentOutputs,
+	})
+	if err := s.loadSession(context.Background(), "saved-pending"); err != nil {
+		t.Fatalf("loadSession() = %v", err)
+	}
+	ledger, ok := supervisor.SnapshotSubAgentOutputs(scope)
+	if !ok {
+		t.Fatal("loaded scope is gone")
+	}
+	if len(ledger.Records) != 1 {
+		t.Fatalf("loaded records = %+v", ledger.Records)
+	}
+	record := ledger.Records[0]
+	wantStatus := agent.LostSubAgentCompletion(agent.SubAgentLedgerEntry{AgentID: "child-11"}).Status
+	if record.Status != wantStatus || record.Output != "" {
+		t.Fatalf("loaded pending record = %+v, want status %q and no output", record, wantStatus)
+	}
+	if record.AgentType != "code" || record.Objective != "pending work" || record.BatchID != "batch-1" || record.Origin != "dead-process" {
+		t.Fatalf("loaded record metadata = %+v", record)
+	}
+}
+
 func TestSaveSessionOmitsSubAgentOutputsWithoutRecords(t *testing.T) {
 	store := newMockSessionStore()
 	s := testNewSession(t, Dependencies{SessionStore: store})
