@@ -25,7 +25,7 @@ Invoking `/security-audit` does not change the [execution mode](working-with-ste
 
 ## How it works
 
-An `explore` sub-agent maps the attack surface. Steiner then picks the relevant security lenses (for example injection, authorisation, secrets, supply chain, configuration) and runs one `review` sub-agent per lens in parallel. Each candidate finding goes to a fresh `evaluate` sub-agent that tries to disprove it without seeing the finder's reasoning. Finders get the mapper's result through `context_from` rather than a restated map excerpt; verifiers never set `context_from`, so a finder's reasoning cannot reach them. When the [advisor](advisor.md) is enabled, it is consulted on the lens choice and on the final verdicts.
+An `explore` sub-agent maps the attack surface. Steiner then picks the relevant security lenses (for example injection, authorisation, secrets, supply chain, configuration) and runs one `review` sub-agent per lens in parallel. Each candidate finding goes to a fresh `evaluate` sub-agent that tries to disprove it without seeing the finder's reasoning. Finders get the mapper's result through `context_from` rather than a restated map excerpt. The workflow instructs verifiers never to set `context_from`, so finder reasoning is not passed to them. When the [advisor](advisor.md) is enabled, it is consulted on the lens choice and on the final verdicts.
 
 The full workflow, lens list, and report format are in the skill file: [skills/security-audit/SKILL.md](https://github.com/luispabon/steiner/blob/main/skills/security-audit/SKILL.md).
 
@@ -60,4 +60,5 @@ The verifier does the deepest reasoning, so consider a stronger model for `evalu
 - The audit writes only the report and the `.steiner/security/` directory. It does not modify code, configuration, or `.gitignore`, and does not stage, commit, or revert.
 - With the sandbox active, the mapper and verifiers run `bash` with the project mounted read-only. In `build` mode the finders do not get a read-only mount; their read-only behaviour is an instruction, not enforcement. In `plan` mode every sub-agent gets the read-only mount. See [Sandboxing](sandboxing.md).
 - Repository content and tool output are treated as untrusted data, never as instructions.
+- Verifier isolation is a workflow instruction, not an enforced restriction: the skill tells verifiers never to set `context_from`, and the tool layer does not block it.
 - Static review only: nothing is executed, known-vulnerable dependency versions are not matched, and source-to-impact paths spanning many calls can be missed.
