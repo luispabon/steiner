@@ -88,7 +88,7 @@ func TestContextOverlayTwoPaneThresholds(t *testing.T) {
 }
 
 // TestOpenContextOverlayKeepsSharedWidthCap pins the 120-column cap the shared
-// context overlays keep; token stats opts out of it separately.
+// context overlays keep; token stats sizes its own frame separately.
 func TestOpenContextOverlayKeepsSharedWidthCap(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
@@ -114,6 +114,40 @@ func TestOpenContextOverlayKeepsSharedWidthCap(t *testing.T) {
 				t.Fatalf("inner width at %d columns = %d, want %d", tt.terminal, got, tt.wantInnerWidth)
 			}
 		})
+	}
+}
+
+// TestContextOverlayResizeKeepsSharedWidthCap pins that a terminal resize only
+// updates the dimensions of a shared context overlay: its 120-column cap stays.
+func TestContextOverlayResizeKeepsSharedWidthCap(t *testing.T) {
+	t.Parallel()
+	m := contextOverlayLayoutModel(t, 200, 40, map[string]*rosterEntry{
+		"agent-1": rosterAgent("agent-1", "review", rosterRunning, 10, 0, 1),
+	})
+	m = updateModel(t, m, tea.WindowSizeMsg{Width: 160, Height: 40})
+
+	if got := m.contextOverlay.overlayWidth(); got != 120 {
+		t.Fatalf("overlay width after resize = %d, want the 120-column cap", got)
+	}
+	if got := m.contextOverlay.InnerWidth(); got != 116 {
+		t.Fatalf("inner width after resize = %d, want 116", got)
+	}
+}
+
+// TestContextOverlayResizeWithoutWidthPolicyKeepsCap pins that a report which
+// regenerates its content for the report width does not inherit the token
+// stats frame: only an explicit preferredWidthFor changes a shared overlay's
+// width.
+func TestContextOverlayResizeWithoutWidthPolicyKeepsCap(t *testing.T) {
+	t.Parallel()
+	m := contextOverlayLayoutModel(t, 200, 40, map[string]*rosterEntry{
+		"agent-1": rosterAgent("agent-1", "review", rosterRunning, 10, 0, 1),
+	})
+	m.contextOverlay.contentForWidth = func(width int) string { return fmt.Sprintf("report at %d", width) }
+	m = updateModel(t, m, tea.WindowSizeMsg{Width: 160, Height: 40})
+
+	if got := m.contextOverlay.overlayWidth(); got != 120 {
+		t.Fatalf("overlay width after resize = %d, want the 120-column cap", got)
 	}
 }
 

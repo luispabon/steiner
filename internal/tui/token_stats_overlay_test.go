@@ -84,9 +84,9 @@ func TestFormatTokenStatsReportSessionRows(t *testing.T) {
 	}
 
 	section := tokenStatsSection(t, got, "### This session")
-	// Two requests, 900 uncached input, 2000 cache read, 100 cache write,
-	// 500 output, 3500 total, hit rate 2000/3000.
-	wantRow := "| alpha | m1 | 2 | 900 | 2.0k | 100 | 500 | - | 3.5k | 66.7% | - |"
+	// Two requests: 900 uncached input, 2000 cache read, 100 cache write and
+	// 500 output, so 3000 input, 3500 total and a 2000/3000 hit rate.
+	wantRow := "| alpha | m1 | 2 | 3.5k | 3.0k | 500 | - | 66.7% | - |"
 	if !strings.Contains(section, wantRow) {
 		t.Fatalf("session section = %q, want row %q", section, wantRow)
 	}
@@ -129,6 +129,39 @@ func TestExecuteOpenTokenStatsActionSetsTitle(t *testing.T) {
 	}
 	if got := m.contextOverlay.content; got != tokenStatsEmptyReport {
 		t.Fatalf("overlay content = %q, want %q", got, tokenStatsEmptyReport)
+	}
+}
+
+// TestExecuteOpenTokenStatsActionSizesFrame pins the token stats frame: four
+// fifths of the room left after the overlay margins, which is narrower than
+// the 120-column cap the shared context overlays keep.
+func TestExecuteOpenTokenStatsActionSizesFrame(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name       string
+		terminal   int
+		wantWidth  int
+		wantReport int
+	}{
+		{name: "wide terminal", terminal: 200, wantWidth: 156, wantReport: 152},
+		{name: "140 columns", terminal: 140, wantWidth: 108, wantReport: 104},
+		{name: "120 columns", terminal: 120, wantWidth: 92, wantReport: 88},
+		{name: "narrow terminal", terminal: 85, wantWidth: 64, wantReport: 60},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			m := newModel(Config{}, nil)
+			m = updateModel(t, m, tea.WindowSizeMsg{Width: tt.terminal, Height: 60})
+			m.executeOpenTokenStatsAction()
+
+			if got := m.contextOverlay.overlayWidth(); got != tt.wantWidth {
+				t.Fatalf("overlay width at %d columns = %d, want %d", tt.terminal, got, tt.wantWidth)
+			}
+			if got := m.contextOverlay.reportWidth(); got != tt.wantReport {
+				t.Fatalf("report width at %d columns = %d, want %d", tt.terminal, got, tt.wantReport)
+			}
+		})
 	}
 }
 

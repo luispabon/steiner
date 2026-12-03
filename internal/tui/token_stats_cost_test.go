@@ -109,8 +109,8 @@ func TestTokenStatsReasonColumn(t *testing.T) {
 	got := formatTokenStatsReport(rec, tokenStatsNow, 120)
 	section := tokenStatsSection(t, got, "### Last 24 hours")
 	for _, want := range []string{
-		"| alpha | with-reasoning | 1 | 1.0k | - | - | 200 | 6.7% | 1.2k | - | - |",
-		"| alpha | no-reasoning | 1 | 1.0k | - | - | 200 | - | 1.2k | - | - |",
+		"| alpha | with-reasoning | 1 | 1.2k | 1.0k | 200 | 6.7% | - | - |",
+		"| alpha | no-reasoning | 1 | 1.2k | 1.0k | 200 | - | - | - |",
 	} {
 		if !strings.Contains(section, want) {
 			t.Fatalf("section = %q, want row %q", section, want)
@@ -134,9 +134,9 @@ func TestTokenStatsTotalRowSumsCostAndFlagsUnpriced(t *testing.T) {
 	got := formatTokenStatsReport(rec, tokenStatsNow, 120)
 	section := tokenStatsSection(t, got, "### Last 24 hours")
 	for _, want := range []string{
-		"| alpha | free | 1 | 10 | - | - | - | - | 10 | - | - |",
-		"| alpha | paid | 2 | 20 | - | - | - | - | 20 | - | $3.12 |",
-		"| **Total** |  | 3 | 30 | - | - | - | - | 30 | - | $3.12+ |",
+		"| alpha | free | 1 | 10 | 10 | - | - | - | - |",
+		"| alpha | paid | 2 | 20 | 20 | - | - | - | $3.12 |",
+		"| **Total** |  | 3 | 30 | 30 | - | - | - | $3.12+ |",
 	} {
 		if !strings.Contains(section, want) {
 			t.Fatalf("section = %q, want row %q", section, want)

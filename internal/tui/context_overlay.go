@@ -42,6 +42,11 @@ type contextOverlayState struct {
 	// every reflow, so a report whose layout depends on its width keeps fitting
 	// after a terminal resize.
 	contentForWidth func(width int) string
+	// preferredWidthFor, when set, returns the overlay shell width for a
+	// terminal width and is reapplied on every resize. It keeps a report's frame
+	// policy apart from its content regeneration, so other width-dependent
+	// reports do not inherit it.
+	preferredWidthFor func(terminalWidth int) int
 }
 
 // openContextOverlay returns a copy of the state with the overlay open and

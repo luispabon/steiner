@@ -25,58 +25,13 @@ func tokenStatsTableLimit(reportWidth int) int {
 	return max(0, reportWidth-markdownRenderPadding-2*tokenStatsDocumentMargin)
 }
 
-// tokenStatsOptionalColumn names a table column that can be dropped when the
-// tables do not fit the report width. The zero value marks a column that is
-// always shown.
-type tokenStatsOptionalColumn int
-
-const (
-	tokenStatsRequired tokenStatsOptionalColumn = iota
-	tokenStatsOptionalUncached
-	tokenStatsOptionalWrite
-	tokenStatsOptionalReason
-)
-
 // tokenStatsColumn describes one table column.
 type tokenStatsColumn struct {
-	header   string
-	optional tokenStatsOptionalColumn
-	right    bool
-	// flex marks the Model column: its cells are shortened when even the
-	// narrowest column set needs more room than the report has.
+	header string
+	right  bool
+	// flex marks the Model column: its cells are shortened with an ellipsis
+	// when the columns need more room than the report has.
 	flex bool
-}
-
-// tokenStatsColumnSet is the set of optional columns one report keeps. Columns
-// marked required are always shown.
-type tokenStatsColumnSet struct {
-	uncached bool
-	write    bool
-	reason   bool
-}
-
-// tokenStatsColumnSets lists the candidate sets widest first: Uncached is
-// dropped before Write, and Write before Reason. Hit stays required so a
-// cache-aware provider's rate is never hidden.
-var tokenStatsColumnSets = []tokenStatsColumnSet{
-	{uncached: true, write: true, reason: true},
-	{write: true, reason: true},
-	{reason: true},
-	{},
-}
-
-// keeps reports whether the set shows a column.
-func (s tokenStatsColumnSet) keeps(optional tokenStatsOptionalColumn) bool {
-	switch optional {
-	case tokenStatsOptionalUncached:
-		return s.uncached
-	case tokenStatsOptionalWrite:
-		return s.write
-	case tokenStatsOptionalReason:
-		return s.reason
-	default:
-		return true
-	}
 }
 
 // tokenStatsRow is one table row: plain-text cells in column order. bold
@@ -86,29 +41,16 @@ type tokenStatsRow struct {
 	bold  bool
 }
 
-// tokenStatsTable is one table: its full column list and its rows. A report's
-// plan decides which optional columns are written.
+// tokenStatsTable is one table: its column list and its rows.
 type tokenStatsTable struct {
 	columns []tokenStatsColumn
 	rows    []tokenStatsRow
 }
 
-// tokenStatsPlan is the column set and Model cell width one report renders all
-// of its tables with. A zero modelWidth leaves Model cells whole.
+// tokenStatsPlan is the Model cell width one report renders all of its tables
+// with. A zero modelWidth leaves Model cells whole.
 type tokenStatsPlan struct {
-	columns    tokenStatsColumnSet
 	modelWidth int
-}
-
-// keptColumns returns the indices of the table's columns the plan keeps.
-func (p tokenStatsPlan) keptColumns(columns []tokenStatsColumn) []int {
-	kept := make([]int, 0, len(columns))
-	for i, column := range columns {
-		if p.columns.keeps(column.optional) {
-			kept = append(kept, i)
-		}
-	}
-	return kept
 }
 
 // cell returns one cell's rendered text, shortened when a Model cell needs more
@@ -120,23 +62,18 @@ func (p tokenStatsPlan) cell(column tokenStatsColumn, value string) string {
 	return ansi.Truncate(value, p.modelWidth, "…")
 }
 
-// planTokenStatsTables picks the widest column set whose tables all fit limit.
-// A table fits when its printed width, the cell contents plus one padding
-// column on each side and one separator between columns, stays within limit.
-// When even the narrowest set overflows, Model cells are shortened to the room
-// the other columns leave so Cost keeps its place; below the width those other
-// columns need, the tables still overflow and glamour shrinks them.
+// planTokenStatsTables returns the plan that fits every table into limit, the
+// printed width of the cell contents plus one padding column on each side and
+// one separator between columns. When the columns overflow, Model cells are
+// shortened to the room the other columns leave so Cost keeps its place; below
+// the width those other columns need, the tables still overflow and glamour
+// shrinks them.
 func planTokenStatsTables(tables []tokenStatsTable, limit int) tokenStatsPlan {
-	var plan tokenStatsPlan
-	for _, set := range tokenStatsColumnSets {
-		plan = tokenStatsPlan{columns: set}
-		if width, _ := tokenStatsTablesFit(tables, plan); width <= limit {
-			return plan
-		}
+	width, fixedWidth := tokenStatsTablesFit(tables, tokenStatsPlan{})
+	if width <= limit {
+		return tokenStatsPlan{}
 	}
-	_, fixedWidth := tokenStatsTablesFit(tables, plan)
-	plan.modelWidth = max(1, limit-fixedWidth)
-	return plan
+	return tokenStatsPlan{modelWidth: max(1, limit-fixedWidth)}
 }
 
 // tokenStatsTablesFit returns the printed width of the widest table for the
@@ -169,14 +106,12 @@ func (t tokenStatsTable) flexible() bool {
 // tokenStatsTableFit returns one table's printed width and the width it takes
 // without its Model column's content.
 func tokenStatsTableFit(table tokenStatsTable, plan tokenStatsPlan) (width, fixedWidth int) {
-	kept := plan.keptColumns(table.columns)
-	if len(kept) == 0 {
+	if len(table.columns) == 0 {
 		return 0, 0
 	}
-	chrome := tokenStatsCellPadding*len(kept) + len(kept) - 1
+	chrome := tokenStatsCellPadding*len(table.columns) + len(table.columns) - 1
 	width, fixedWidth = chrome, chrome
-	for _, j := range kept {
-		column := table.columns[j]
+	for j, column := range table.columns {
 		content := lipgloss.Width(column.header)
 		for _, row := range table.rows {
 			content = max(content, lipgloss.Width(row.cells[j]))
@@ -192,13 +127,11 @@ func tokenStatsTableFit(table tokenStatsTable, plan tokenStatsPlan) (width, fixe
 	return width, fixedWidth
 }
 
-// writeTokenStatsTable writes one markdown table with the plan's columns.
+// writeTokenStatsTable writes one markdown table with the plan's Model width.
 func writeTokenStatsTable(sb *strings.Builder, table tokenStatsTable, plan tokenStatsPlan) {
-	kept := plan.keptColumns(table.columns)
-	headers := make([]string, len(kept))
-	alignments := make([]string, len(kept))
-	for i, j := range kept {
-		column := table.columns[j]
+	headers := make([]string, len(table.columns))
+	alignments := make([]string, len(table.columns))
+	for i, column := range table.columns {
 		headers[i] = plan.cell(column, column.header)
 		alignments[i] = "---"
 		if column.right {
@@ -210,9 +143,9 @@ func writeTokenStatsTable(sb *strings.Builder, table tokenStatsTable, plan token
 	// separator row glamour expects.
 	sb.WriteString("|" + strings.Join(alignments, "|") + "|\n")
 	for _, row := range table.rows {
-		cells := make([]string, len(kept))
-		for i, j := range kept {
-			cells[i] = plan.cell(table.columns[j], row.cells[j])
+		cells := make([]string, len(table.columns))
+		for i, column := range table.columns {
+			cells[i] = plan.cell(column, row.cells[i])
 		}
 		writeTokenStatsCells(sb, cells, row.bold)
 	}
