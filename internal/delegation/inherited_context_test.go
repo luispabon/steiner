@@ -116,14 +116,25 @@ func TestParseContextFrom(t *testing.T) {
 }
 
 func TestPrepareInheritedContextOmittedParameter(t *testing.T) {
-	s := NewSupervisor(SupervisorOptions{MaxParallel: 1})
-	p := inheritedParams{toolName: "sub_agent", input: map[string]any{}, model: inheritedTestModel(0)}
-	section, ids, err := prepareInheritedContext(context.Background(), SubAgentHandlerDeps{Supervisor: s, GroupScope: newOutputScope(s)}, p)
-	if err != nil || section != "" {
-		t.Fatalf("prepareInheritedContext = %q, %v; want empty result", section, err)
+	cases := []struct {
+		name  string
+		input map[string]any
+	}{
+		{name: "absent", input: map[string]any{}},
+		{name: "null", input: map[string]any{"context_from": nil}},
 	}
-	if ids != nil {
-		t.Fatalf("IDs = %v, want nil for an absent parameter", ids)
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			s := NewSupervisor(SupervisorOptions{MaxParallel: 1})
+			p := inheritedParams{toolName: "sub_agent", input: tc.input, model: inheritedTestModel(0)}
+			section, ids, err := prepareInheritedContext(context.Background(), SubAgentHandlerDeps{Supervisor: s, GroupScope: newOutputScope(s)}, p)
+			if err != nil || section != "" {
+				t.Fatalf("prepareInheritedContext = %q, %v; want empty result", section, err)
+			}
+			if ids != nil {
+				t.Fatalf("IDs = %v, want nil for an absent or null parameter", ids)
+			}
+		})
 	}
 }
 
