@@ -2011,7 +2011,7 @@ func TestFollowUpHandler_ContextFromAppendsInheritedSection(t *testing.T) {
 		t.Fatalf("handler error: %v", err)
 	}
 	last := captured.SourceConversation[len(captured.SourceConversation)-1]
-	want := "continue\n\n" + renderInheritedContext([]agent.SubAgentOutput{record})
+	want := "continue\n\n" + inheritedSection(renderInheritedBlocks([]agent.SubAgentOutput{record}))
 	if last.Content != want {
 		t.Fatalf("last message content =\n%q\nwant\n%q", last.Content, want)
 	}

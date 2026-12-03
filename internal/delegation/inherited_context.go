@@ -166,7 +166,8 @@ func eligibleLine(eligible []agent.SubAgentOutput) string {
 // the error names the total, the cap, the window, and every reference's
 // estimated size; the section is never truncated.
 func inheritedContextSection(ctx context.Context, p inheritedParams, records []agent.SubAgentOutput) (string, error) {
-	section := renderInheritedContext(records)
+	blocks := renderInheritedBlocks(records)
+	section := inheritedSection(blocks)
 	window := p.model.EffectiveLimits.ContextWindow
 	if window <= 0 {
 		return section, nil
@@ -183,7 +184,7 @@ func inheritedContextSection(ctx context.Context, p inheritedParams, records []a
 	}
 	sizes := make([]string, len(records))
 	for i, record := range records {
-		tokens, err := estimateInheritedTokens(ctx, p, renderInheritedBlock(record))
+		tokens, err := estimateInheritedTokens(ctx, p, blocks[i])
 		if err != nil {
 			return "", err
 		}
@@ -208,13 +209,18 @@ func estimateInheritedTokens(ctx context.Context, p inheritedParams, text string
 	return tokens, nil
 }
 
-// renderInheritedContext renders the planned header, the provenance notice,
-// and one block per record in listed order.
-func renderInheritedContext(records []agent.SubAgentOutput) string {
+// renderInheritedBlocks renders one block per record in listed order, so the
+// section and per-block size estimates share one render.
+func renderInheritedBlocks(records []agent.SubAgentOutput) []string {
 	blocks := make([]string, len(records))
 	for i, record := range records {
 		blocks[i] = renderInheritedBlock(record)
 	}
+	return blocks
+}
+
+// inheritedSection wraps rendered blocks with the header and provenance notice.
+func inheritedSection(blocks []string) string {
 	return inheritedHeader + "\n\n" + inheritedNotice + "\n\n" + strings.Join(blocks, "\n\n")
 }
 

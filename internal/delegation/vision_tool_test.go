@@ -226,7 +226,7 @@ func TestVisionHandler_ContextFromAppendsSection(t *testing.T) {
 	if err != nil {
 		t.Fatalf("handler error: %v", err)
 	}
-	want := contextFromTestTask(t) + "\n\n" + renderInheritedContext([]agent.SubAgentOutput{record})
+	want := contextFromTestTask(t) + "\n\n" + inheritedSection(renderInheritedBlocks([]agent.SubAgentOutput{record}))
 	if got := captured.Prompt.Conversation[0].Content; got != want {
 		t.Fatalf("task content =\n%q\nwant\n%q", got, want)
 	}
