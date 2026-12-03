@@ -404,12 +404,19 @@ func TestLoadSessionDropsMalformedSubAgentHistory(t *testing.T) {
 		Status:    agent.SubAgentOutputPending,
 		Runs:      []agent.SubAgentRun{{Seq: 2, Status: agent.SubAgentOutputPending}},
 	}
+	badMirror := agent.SubAgentOutput{
+		AgentID:   "child-5",
+		AgentType: "review",
+		Status:    string(delegation.StatusRunning),
+		Output:    "stale",
+		Runs:      []agent.SubAgentRun{{Seq: 3, Status: agent.SubAgentOutputComplete, Output: "delivered"}},
+	}
 	store := newMockSessionStore()
 	store.loadedSessions["malformed"] = session.Session{
 		ID:              "malformed",
 		Model:           "test",
 		Lineage:         lineageOf(admissionMessage("child-3")),
-		SubAgentOutputs: outputLedger(7, malformed, valid),
+		SubAgentOutputs: outputLedger(7, malformed, valid, badMirror),
 	}
 	events := &eventCollector{}
 	scopes := newTestOutputScopes()
@@ -425,8 +432,8 @@ func TestLoadSessionDropsMalformedSubAgentHistory(t *testing.T) {
 	}
 
 	got := subAgentOutputsOf(s)
-	if got == nil || got.LastAgentSeq != 7 || len(got.Records) != 2 {
-		t.Fatalf("session outputs = %+v, want two records at sequence floor 7", got)
+	if got == nil || got.LastAgentSeq != 7 || len(got.Records) != 3 {
+		t.Fatalf("session outputs = %+v, want three records at sequence floor 7", got)
 	}
 	if record := got.Records[0]; record.AgentID != "child-7" || record.Runs != nil || record.CancelledBeforeStart != 0 {
 		t.Fatalf("malformed record = %+v, want its history dropped", record)
@@ -436,6 +443,12 @@ func TestLoadSessionDropsMalformedSubAgentHistory(t *testing.T) {
 	}
 	if !reflect.DeepEqual(got.Records[1], valid) {
 		t.Fatalf("valid record = %+v, want %+v", got.Records[1], valid)
+	}
+	if record := got.Records[2]; record.AgentID != "child-5" || record.Status != agent.SubAgentOutputLost || record.Output != "" {
+		t.Fatalf("corrupt mirror record = %+v, want a normalized summary", record)
+	}
+	if record := got.Records[2]; !reflect.DeepEqual(record.Runs, badMirror.Runs) {
+		t.Fatalf("corrupt mirror record runs = %+v, want the valid history kept", record.Runs)
 	}
 	if seed := scopes.seeded(t, s.driver.groupScope); !reflect.DeepEqual(seed, *got) {
 		t.Fatalf("seeded ledger = %+v, want %+v", seed, *got)
@@ -452,6 +465,15 @@ func TestLoadSessionDropsMalformedSubAgentHistory(t *testing.T) {
 	}
 	if len(dropped) != 1 {
 		t.Fatalf("session-health warnings = %v, want one naming child-7", subAgentWarningNotes(events.snapshot()))
+	}
+	var repaired []string
+	for _, note := range subAgentWarningNotes(events.snapshot()) {
+		if strings.Contains(note, "child-5") {
+			repaired = append(repaired, note)
+		}
+	}
+	if len(repaired) != 1 || !strings.Contains(repaired[0], "corrupt summary") {
+		t.Fatalf("session-health warnings = %v, want one summary warning for child-5", subAgentWarningNotes(events.snapshot()))
 	}
 	for _, note := range subAgentWarningNotes(events.snapshot()) {
 		if strings.Contains(note, "child-3") {

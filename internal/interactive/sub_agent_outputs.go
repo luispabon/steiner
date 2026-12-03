@@ -42,23 +42,45 @@ func resolveSubAgentOutputs(saved *agent.SubAgentOutputLedger, lineage agent.Con
 // sanitizeSubAgentOutputLedger clones a current-version ledger and drops the run
 // history of every record this build cannot have written. A record with no
 // problem is cloned untouched, so a legacy record without Runs loads as it was
-// persisted. Dropping history keeps the record's legacy mirror, which older
-// readers relied on, and only the history metadata is discarded.
+// persisted.
+//
+// A corrupt mirror and malformed history are repaired independently: valid run
+// history is never dropped because of a mirror defect. A corrupt mirror is
+// normalized conservatively so it cannot enable inheritance: an unknown status
+// becomes agent.SubAgentOutputLost with its output cleared, and output on any
+// other non-complete status is cleared. Records with valid history keep it, and
+// inheritance from that run history is unaffected.
 func sanitizeSubAgentOutputLedger(saved *agent.SubAgentOutputLedger) (*agent.SubAgentOutputLedger, []string) {
 	out := agent.CloneSubAgentOutputLedger(saved)
 	var notes []string
 	for i := range out.Records {
-		reason := malformedSubAgentHistory(out.Records[i])
-		if reason == "" {
-			continue
+		record := &out.Records[i]
+		if reason := malformedSubAgentHistory(*record); reason != "" {
+			notes = append(notes, subAgentHistoryDroppedNote(record.AgentID, reason, len(record.Runs) > 0))
+			record.Runs = nil
+			record.CancelledBeforeStart = 0
 		}
-		out.Records[i].Runs = nil
-		out.Records[i].CancelledBeforeStart = 0
-		notes = append(notes, fmt.Sprintf(
-			"sub-agent outputs: record %q has malformed run history (%s); run history dropped",
-			out.Records[i].AgentID, reason))
+		if reason := normalizeSubAgentMirror(record); reason != "" {
+			notes = append(notes, fmt.Sprintf(
+				"sub-agent outputs: record %q has a corrupt summary (%s); summary normalized",
+				record.AgentID, reason))
+		}
 	}
 	return out, notes
+}
+
+// subAgentHistoryDroppedNote words the history warning for what was actually
+// discarded: a record without runs has no run history to drop, only its
+// cancelled-before-start counter.
+func subAgentHistoryDroppedNote(agentID, reason string, hasRuns bool) string {
+	if !hasRuns {
+		return fmt.Sprintf(
+			"sub-agent outputs: record %q has malformed history metadata (%s); history metadata dropped",
+			agentID, reason)
+	}
+	return fmt.Sprintf(
+		"sub-agent outputs: record %q has malformed run history (%s); run history dropped",
+		agentID, reason)
 }
 
 // subAgentMirrorStatuses are the record statuses the supervisor writes: the
@@ -87,21 +109,16 @@ var subAgentRunStatuses = map[string]struct{}{
 }
 
 // malformedSubAgentHistory returns why a record's persisted history cannot be
-// trusted, or an empty string when it can. Run sequences must be nonzero and
-// strictly increasing (gaps are legitimate: a shared child session numbers runs
-// across its live branches), run and mirror statuses must be ones this build
-// writes, output belongs only to a complete run or mirror, and the
-// cancelled-before-start counter cannot be negative. Mirror-to-run status
+// trusted, or an empty string when it can. The mirror is checked separately by
+// normalizeSubAgentMirror. Run sequences must be nonzero and strictly
+// increasing (gaps are legitimate: a shared child session numbers runs across
+// its live branches), run statuses must be ones this build writes, output
+// belongs only to a complete run, pending is only legal on the newest run, and
+// the cancelled-before-start counter cannot be negative. Mirror-to-run status
 // equality is not checked: designed lifecycle states deliberately diverge, such
 // as a pending mirror over a discarded latest run or a never-started cancellation
 // publishing a terminal mirror over the previous run's completion.
 func malformedSubAgentHistory(record agent.SubAgentOutput) string {
-	if _, ok := subAgentMirrorStatuses[record.Status]; !ok {
-		return fmt.Sprintf("unknown status %q", record.Status)
-	}
-	if record.Output != "" && record.Status != agent.SubAgentOutputComplete {
-		return fmt.Sprintf("output with status %q", record.Status)
-	}
 	if record.CancelledBeforeStart < 0 {
 		return fmt.Sprintf("negative cancelled-before-start count %d", record.CancelledBeforeStart)
 	}
@@ -116,10 +133,34 @@ func malformedSubAgentHistory(record agent.SubAgentOutput) string {
 		if _, ok := subAgentRunStatuses[run.Status]; !ok {
 			return fmt.Sprintf("run %d has unknown status %q", i, run.Status)
 		}
+		if run.Status == agent.SubAgentOutputPending && i != len(record.Runs)-1 {
+			return fmt.Sprintf("run %d is pending but not the newest run", i)
+		}
 		if run.Output != "" && run.Status != agent.SubAgentOutputComplete {
 			return fmt.Sprintf("run %d has output with status %q", i, run.Status)
 		}
 		previous = run.Seq
+	}
+	return ""
+}
+
+// normalizeSubAgentMirror repairs a corrupt legacy summary and returns why, or
+// an empty string when the mirror is sound. The repairs are conservative: a
+// status this build never writes becomes agent.SubAgentOutputLost, the status a
+// seeded pending record takes when its process is gone, and output on any
+// non-complete status is cleared. Either repair makes a record without runs
+// non-inheritable (outputRecordInheritable requires complete status and output),
+// while run history stays authoritative for records that have it.
+func normalizeSubAgentMirror(record *agent.SubAgentOutput) string {
+	if _, ok := subAgentMirrorStatuses[record.Status]; !ok {
+		previous := record.Status
+		record.Status = agent.SubAgentOutputLost
+		record.Output = ""
+		return fmt.Sprintf("unknown status %q normalized to %q, output cleared", previous, agent.SubAgentOutputLost)
+	}
+	if record.Output != "" && record.Status != agent.SubAgentOutputComplete {
+		record.Output = ""
+		return fmt.Sprintf("output cleared for status %q", record.Status)
 	}
 	return ""
 }

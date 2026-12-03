@@ -261,16 +261,17 @@ func TestResolveSubAgentOutputsKeepsValidLifecycleStates(t *testing.T) {
 }
 
 func TestResolveSubAgentOutputsDropsMalformedHistory(t *testing.T) {
-	mirror := agent.SubAgentOutput{AgentID: "child-4", AgentType: "code", Objective: "keep me", BatchID: "batch-1", Origin: "dead"}
 	tests := []struct {
-		name   string
-		record agent.SubAgentOutput
+		name     string
+		record   agent.SubAgentOutput
+		wantNote string
 	}{
 		{
 			name: "run sequence zero",
 			record: agent.SubAgentOutput{AgentID: "child-4", Status: agent.SubAgentOutputPending, Runs: []agent.SubAgentRun{
 				{Seq: 0, Status: agent.SubAgentOutputPending},
 			}},
+			wantNote: "malformed run history",
 		},
 		{
 			name: "repeated run sequence",
@@ -278,6 +279,7 @@ func TestResolveSubAgentOutputsDropsMalformedHistory(t *testing.T) {
 				{Seq: 2, Status: agent.SubAgentOutputComplete, Output: "done"},
 				{Seq: 2, Status: agent.SubAgentOutputPending},
 			}},
+			wantNote: "malformed run history",
 		},
 		{
 			name: "out of order run sequence",
@@ -285,45 +287,52 @@ func TestResolveSubAgentOutputsDropsMalformedHistory(t *testing.T) {
 				{Seq: 3, Status: agent.SubAgentOutputComplete, Output: "done"},
 				{Seq: 1, Status: agent.SubAgentOutputPending},
 			}},
+			wantNote: "malformed run history",
 		},
 		{
 			name: "unknown run status",
 			record: agent.SubAgentOutput{AgentID: "child-4", Status: agent.SubAgentOutputPending, Runs: []agent.SubAgentRun{
 				{Seq: 1, Status: string(delegation.StatusRunning)},
 			}},
+			wantNote: "malformed run history",
 		},
 		{
 			name: "output on a failed run",
 			record: agent.SubAgentOutput{AgentID: "child-4", Status: string(delegation.StatusFailed), Runs: []agent.SubAgentRun{
 				{Seq: 1, Status: string(delegation.StatusFailed), Output: "leaked"},
 			}},
+			wantNote: "malformed run history",
 		},
 		{
-			name:   "unknown mirror status",
-			record: agent.SubAgentOutput{AgentID: "child-4", Status: string(delegation.StatusRunning)},
+			name: "pending run that is not the newest",
+			record: agent.SubAgentOutput{AgentID: "child-4", Status: agent.SubAgentOutputPending, Runs: []agent.SubAgentRun{
+				{Seq: 1, Status: agent.SubAgentOutputPending},
+				{Seq: 2, Status: agent.SubAgentOutputComplete, Output: "done"},
+			}},
+			wantNote: "malformed run history",
 		},
 		{
-			name:   "output on a failed mirror",
-			record: agent.SubAgentOutput{AgentID: "child-4", Status: string(delegation.StatusFailed), Output: "leaked"},
-		},
-		{
-			name:   "negative cancelled-before-start count",
+			name:   "negative cancelled-before-start count without runs",
 			record: agent.SubAgentOutput{AgentID: "child-4", Status: agent.SubAgentOutputPending, CancelledBeforeStart: -2},
+			// The record packed no run history, so the note must not claim one
+			// was dropped.
+			wantNote: "malformed history metadata",
 		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			tt.record.AgentType, tt.record.Objective = mirror.AgentType, mirror.Objective
-			tt.record.BatchID, tt.record.Origin = mirror.BatchID, mirror.Origin
+			meta := agent.SubAgentOutput{AgentType: "code", Objective: "keep me", BatchID: "batch-1", Origin: "dead"}
+			tt.record.AgentType, tt.record.Objective = meta.AgentType, meta.Objective
+			tt.record.BatchID, tt.record.Origin = meta.BatchID, meta.Origin
 			saved := &agent.SubAgentOutputLedger{
 				Version:      agent.SubAgentOutputLedgerVersion,
 				LastAgentSeq: 9,
 				Records:      []agent.SubAgentOutput{tt.record},
 			}
 			got, notes := resolveSubAgentOutputs(saved, agent.ConversationLineage{}, nil)
-			if len(notes) != 1 || !strings.Contains(notes[0], "child-4") || !strings.Contains(notes[0], "malformed run history") {
-				t.Fatalf("notes = %v, want one warning naming the record", notes)
+			if len(notes) != 1 || !strings.Contains(notes[0], "child-4") || !strings.Contains(notes[0], tt.wantNote) {
+				t.Fatalf("notes = %v, want one warning containing %q", notes, tt.wantNote)
 			}
 			if got.LastAgentSeq != 9 || len(got.Records) != 1 {
 				t.Fatalf("ledger = %+v, want the record kept with its sequence floor", got)
@@ -332,12 +341,89 @@ func TestResolveSubAgentOutputsDropsMalformedHistory(t *testing.T) {
 			if record.Runs != nil || record.CancelledBeforeStart != 0 {
 				t.Fatalf("record = %+v, want the history dropped", record)
 			}
-			mirrorStatus := tt.record.Status
-			if record.Status != mirrorStatus || record.Output != tt.record.Output {
-				t.Fatalf("mirror = %+v, want status %q and output %q kept", record, mirrorStatus, tt.record.Output)
+			if record.Status != tt.record.Status || record.Output != tt.record.Output {
+				t.Fatalf("mirror = %+v, want status %q and output %q kept", record, tt.record.Status, tt.record.Output)
 			}
 			if record.AgentType != "code" || record.Objective != "keep me" || record.BatchID != "batch-1" || record.Origin != "dead" {
 				t.Fatalf("record metadata = %+v, want the saved metadata kept", record)
+			}
+		})
+	}
+}
+
+func TestResolveSubAgentOutputsRepairsCorruptMirrorKeepsHistory(t *testing.T) {
+	validRuns := []agent.SubAgentRun{
+		{Seq: 1, Status: agent.SubAgentOutputComplete, Output: "delivered"},
+		{Seq: 2, Status: agent.SubAgentOutputDiscarded},
+	}
+	tests := []struct {
+		name       string
+		record     agent.SubAgentOutput
+		wantStatus string
+		wantOutput string
+		hasRuns    bool
+		reason     string
+	}{
+		{
+			name:       "unknown mirror status over valid history",
+			record:     agent.SubAgentOutput{AgentID: "child-4", Status: string(delegation.StatusRunning), Output: "stale", Runs: validRuns},
+			wantStatus: agent.SubAgentOutputLost,
+			wantOutput: "",
+			hasRuns:    true,
+			reason:     "normalized to",
+		},
+		{
+			name:       "output on a failed mirror over valid history",
+			record:     agent.SubAgentOutput{AgentID: "child-4", Status: string(delegation.StatusFailed), Output: "leaked", Runs: validRuns},
+			wantStatus: string(delegation.StatusFailed),
+			wantOutput: "",
+			hasRuns:    true,
+			reason:     "output cleared",
+		},
+		{
+			name:       "output on a legacy pending mirror without runs",
+			record:     agent.SubAgentOutput{AgentID: "child-4", Status: agent.SubAgentOutputPending, Output: "leaked"},
+			wantStatus: agent.SubAgentOutputPending,
+			wantOutput: "",
+			reason:     "output cleared",
+		},
+		{
+			name:       "unknown legacy mirror status without runs",
+			record:     agent.SubAgentOutput{AgentID: "child-4", Status: string(delegation.StatusRunning), Output: "stale"},
+			wantStatus: agent.SubAgentOutputLost,
+			wantOutput: "",
+			reason:     "normalized to",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			saved := &agent.SubAgentOutputLedger{
+				Version:      agent.SubAgentOutputLedgerVersion,
+				LastAgentSeq: 4,
+				Records:      []agent.SubAgentOutput{tt.record},
+			}
+			got, notes := resolveSubAgentOutputs(saved, agent.ConversationLineage{}, nil)
+			if len(notes) != 1 || !strings.Contains(notes[0], "corrupt summary") || !strings.Contains(notes[0], tt.reason) {
+				t.Fatalf("notes = %v, want one summary warning containing %q", notes, tt.reason)
+			}
+			for _, note := range notes {
+				if strings.Contains(note, "dropped") {
+					t.Fatalf("mirror-only repair claimed history was dropped: %q", note)
+				}
+			}
+			record := got.Records[0]
+			if record.Status != tt.wantStatus || record.Output != tt.wantOutput {
+				t.Fatalf("mirror = %+v, want status %q and output %q", record, tt.wantStatus, tt.wantOutput)
+			}
+			if tt.hasRuns && !reflect.DeepEqual(record.Runs, validRuns) {
+				t.Fatalf("runs = %+v, want the valid history kept", record.Runs)
+			}
+			if !tt.hasRuns && record.Runs != nil {
+				t.Fatalf("runs = %+v, want none", record.Runs)
+			}
+			if !reflect.DeepEqual(saved.Records[0], tt.record) {
+				t.Fatalf("saved record changed: %+v, want %+v", saved.Records[0], tt.record)
 			}
 		})
 	}
@@ -347,30 +433,36 @@ func TestResolveSubAgentOutputsMalformedRecordKeepsOthers(t *testing.T) {
 	good := agent.SubAgentOutput{AgentID: "child-2", Status: agent.SubAgentOutputComplete, Output: "kept", Runs: []agent.SubAgentRun{
 		{Seq: 1, Status: agent.SubAgentOutputComplete, Output: "kept"},
 	}}
-	bad := agent.SubAgentOutput{AgentID: "child-3", Status: agent.SubAgentOutputPending, Runs: []agent.SubAgentRun{
+	badHistory := agent.SubAgentOutput{AgentID: "child-3", Status: agent.SubAgentOutputPending, Runs: []agent.SubAgentRun{
 		{Seq: 0, Status: agent.SubAgentOutputPending},
+	}}
+	badMirror := agent.SubAgentOutput{AgentID: "child-4", Status: string(delegation.StatusRunning), Output: "stale", Runs: []agent.SubAgentRun{
+		{Seq: 2, Status: agent.SubAgentOutputComplete, Output: "delivered"},
 	}}
 	saved := &agent.SubAgentOutputLedger{
 		Version:      agent.SubAgentOutputLedgerVersion,
-		LastAgentSeq: 3,
-		Records:      []agent.SubAgentOutput{bad, good},
+		LastAgentSeq: 4,
+		Records:      []agent.SubAgentOutput{badHistory, badMirror, good},
 	}
 
 	got, notes := resolveSubAgentOutputs(saved, agent.ConversationLineage{}, nil)
-	if len(notes) != 1 {
-		t.Fatalf("notes = %v, want one warning", notes)
+	if len(notes) != 2 {
+		t.Fatalf("notes = %v, want one history and one summary warning", notes)
 	}
-	if !reflect.DeepEqual(got.Records[1], good) {
-		t.Fatalf("valid record = %+v, want %+v", got.Records[1], good)
+	if !reflect.DeepEqual(got.Records[2], good) {
+		t.Fatalf("valid record = %+v, want %+v", got.Records[2], good)
 	}
 	if got.Records[0].Runs != nil || got.Records[0].Status != agent.SubAgentOutputPending {
 		t.Fatalf("malformed record = %+v, want mirror kept and history dropped", got.Records[0])
 	}
-	if saved.Records[0].Runs == nil {
+	if got.Records[1].Runs == nil || got.Records[1].Status != agent.SubAgentOutputLost || got.Records[1].Output != "" {
+		t.Fatalf("corrupt mirror record = %+v, want normalized summary and history kept", got.Records[1])
+	}
+	if saved.Records[0].Runs == nil || saved.Records[1].Runs == nil {
 		t.Fatal("resolveSubAgentOutputs mutated the saved ledger")
 	}
-	got.Records[1].Runs[0].Status = agent.SubAgentOutputLost
-	if saved.Records[1].Runs[0].Status != agent.SubAgentOutputComplete {
+	got.Records[2].Runs[0].Status = agent.SubAgentOutputLost
+	if saved.Records[2].Runs[0].Status != agent.SubAgentOutputComplete {
 		t.Fatal("resolved records alias the saved ledger")
 	}
 }
