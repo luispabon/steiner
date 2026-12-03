@@ -68,14 +68,14 @@ func TestBuildResult(t *testing.T) {
 			wantStopReason: "",
 		},
 		{
-			name:                 "maps cancelled stop reason",
+			name:                 "cancelled run with a completed turn maps to partial",
 			agentID:              "agent-3",
 			state:                makeRunState(1, 100, agent.StopReasonCancelled, ""),
-			wantStatus:           StatusCancelled,
+			wantStatus:           StatusPartial,
 			wantTurnCount:        1,
 			wantTokenCount:       100,
 			wantOutput:           "",
-			wantStopReason:       "",
+			wantStopReason:       "cancelled",
 			wantSessionResumable: true,
 		},
 		{
@@ -741,6 +741,35 @@ func TestBuildResultIgnoresEarlierRuns(t *testing.T) {
 				StopReason: agent.StopReasonCancelled,
 				Conversation: []agent.Message{
 					{Role: agent.MessageRoleAssistant, Content: "first answer", Turn: 2, ToolCalls: []agent.ToolCall{{ID: "c0", Name: "read"}}},
+				},
+			},
+			wantStatus: StatusCancelled,
+			wantOutput: "",
+		},
+		{
+			name:       "cancelled run whose activity compaction summarized is partial",
+			priorTurns: 2,
+			state: agent.RunState{
+				TurnCount:  5,
+				StopReason: agent.StopReasonCancelled,
+				Conversation: []agent.Message{
+					{Role: agent.MessageRoleSummary, Content: "summary of turns 3-5"},
+					{Role: agent.MessageRoleUser, Content: "inbox delivery"},
+				},
+			},
+			wantStatus: StatusPartial,
+			wantOutput: "",
+			wantStop:   "cancelled",
+		},
+		{
+			name:       "cancelled run with no new turn after compaction is cancelled",
+			priorTurns: 2,
+			state: agent.RunState{
+				TurnCount:  2,
+				StopReason: agent.StopReasonCancelled,
+				Conversation: []agent.Message{
+					{Role: agent.MessageRoleSummary, Content: "summary of earlier runs"},
+					{Role: agent.MessageRoleUser, Content: "follow-up message"},
 				},
 			},
 			wantStatus: StatusCancelled,

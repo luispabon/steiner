@@ -37,6 +37,18 @@ func lastTurnNumber(messages []agent.Message) int {
 	return highest
 }
 
+// runTurnCount returns the number of turns this run completed. TurnCount is
+// seeded from the highest turn stamped in the source conversation (see
+// agent.initializeRunState), so the difference is run-local. Compaction rewrites
+// messages but never this scalar, so it still counts activity whose messages
+// were summarized away.
+func runTurnCount(state agent.RunState, priorTurns int) int {
+	if state.TurnCount <= priorTurns {
+		return 0
+	}
+	return state.TurnCount - priorTurns
+}
+
 // lastRunAssistantMessage returns the last assistant message appended after
 // priorTurns. A conversation with no turn stamps at all cannot separate runs;
 // when priorTurns is zero that is a fresh delegation or a test double, so it
@@ -178,7 +190,9 @@ func buildResultInternal(agentID string, state agent.RunState, priorTurns int, t
 	case "error", "usage_limit":
 		result.Status = StatusFailed
 	case "cancelled":
-		if state.TurnCount > priorTurns && (strings.TrimSpace(output) != "" || runToolCalls > 0) {
+		// A completed turn is activity even when compaction summarized the
+		// output and tool calls that recorded it.
+		if runTurnCount(state, priorTurns) > 0 || strings.TrimSpace(output) != "" || runToolCalls > 0 {
 			result.Status = StatusPartial
 			result.StopReason = "cancelled"
 		} else {

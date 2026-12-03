@@ -41,8 +41,56 @@ func TestFailedDelegateReason_CancellationSaysSessionPreserved(t *testing.T) {
 func TestCancelledDelegateReason_ZeroTurnsTellsParentSessionIsPreserved(t *testing.T) {
 	t.Parallel()
 	reason := cancelledDelegateReason(agent.RunState{StopReason: agent.StopReasonCancelled}, 0)
+	if !strings.Contains(reason, "before this run did any work") {
+		t.Errorf("expected a run-scoped no-work claim, got: %s", reason)
+	}
 	if !strings.Contains(reason, "session is preserved") || !strings.Contains(reason, "follow_up") {
 		t.Fatalf("expected preserved-session follow_up note, got: %s", reason)
+	}
+}
+
+// TestCancelledDelegateReason_CompactedActivityIsNotNoWork pins that compaction
+// summarizing a run's messages cannot make its cancellation read as no work:
+// the run-local turn count comes from RunState.TurnCount, not the conversation.
+func TestCancelledDelegateReason_CompactedActivityIsNotNoWork(t *testing.T) {
+	t.Parallel()
+	state := agent.RunState{
+		TurnCount:  5,
+		StopReason: agent.StopReasonCancelled,
+		Conversation: []agent.Message{
+			{Role: agent.MessageRoleSummary, Content: "summary of turns 3-5"},
+			{Role: agent.MessageRoleUser, Content: "inbox delivery"},
+		},
+	}
+	reason := cancelledDelegateReason(state, 2)
+	if strings.Contains(reason, "did any work") {
+		t.Fatalf("reason claims no work after compacted turns: %s", reason)
+	}
+	if !strings.Contains(reason, "cancelled after 3 turns") {
+		t.Errorf("reason = %q, want the run-local turn count 3", reason)
+	}
+	if !strings.Contains(reason, "no tool calls remain") || !strings.Contains(reason, "session is preserved") {
+		t.Errorf("reason = %q, want the retained-conversation note and the resume notice", reason)
+	}
+}
+
+func TestCancelledDelegateReason_UsesRunLocalTurnCount(t *testing.T) {
+	t.Parallel()
+	state := agent.RunState{
+		TurnCount:  7,
+		StopReason: agent.StopReasonCancelled,
+		Conversation: []agent.Message{
+			{Role: agent.MessageRoleAssistant, Content: "earlier answer", Turn: 5},
+			{Role: agent.MessageRoleAssistant, ToolCalls: []agent.ToolCall{{ID: "c6", Name: "grep"}}, Turn: 6},
+			{Role: agent.MessageRoleAssistant, ToolCalls: []agent.ToolCall{{ID: "c7", Name: "read"}}, Turn: 7},
+		},
+	}
+	reason := cancelledDelegateReason(state, 5)
+	if !strings.Contains(reason, "cancelled after 2 turns, 2 tool call(s)") {
+		t.Errorf("reason = %q, want the run-local turn and tool counts", reason)
+	}
+	if strings.Contains(reason, "7 turns") {
+		t.Errorf("reason = %q, want no cumulative turn count", reason)
 	}
 }
 
@@ -170,6 +218,25 @@ func TestFailedDelegateExecutionIgnoresEarlierRuns(t *testing.T) {
 		}
 		if result.Output != "" {
 			t.Errorf("output = %q, want empty", result.Output)
+		}
+	})
+
+	t.Run("cancelled after compacted turns stays partial", func(t *testing.T) {
+		t.Parallel()
+		state := agent.RunState{
+			TurnCount:  4,
+			StopReason: agent.StopReasonCancelled,
+			Conversation: []agent.Message{
+				{Role: agent.MessageRoleSummary, Content: "summary of turns 3-4"},
+				{Role: agent.MessageRoleUser, Content: "inbox delivery"},
+			},
+		}
+		result := failedDelegateExecution(spec, state, TokenUsage{}, context.Canceled, context.Canceled, newTraceCollector(spec.AgentID, spec.Task), nil).Value.(Result)
+		if result.Status != StatusPartial || result.StopReason != "cancelled" {
+			t.Fatalf("status/reason = %q/%q, want partial/cancelled", result.Status, result.StopReason)
+		}
+		if strings.Contains(result.Reason, "before any work") {
+			t.Errorf("reason = %q, want no no-work claim after compacted turns", result.Reason)
 		}
 	})
 }

@@ -352,6 +352,11 @@ func failedDelegateExecution(spec Spec, state agent.RunState, runUsage TokenUsag
 }
 
 func delegateHasUsefulActivity(state agent.RunState, priorTurns int) bool {
+	// A completed turn is activity even when compaction summarized the output
+	// and tool calls that would otherwise show it.
+	if runTurnCount(state, priorTurns) > 0 {
+		return true
+	}
 	if msg, ok := lastRunAssistantMessage(state.Conversation, priorTurns); ok && strings.TrimSpace(msg.Content) != "" {
 		return true
 	}
@@ -400,23 +405,34 @@ func failedDelegateReason(err, childCtxErr error, state agent.RunState, priorTur
 }
 
 // cancelledDelegateReason builds the deterministic cancellation explanation
-// surfaced to the parent model. It names the tool call count and the last tool
-// without previewing arguments, and always carries the resume notice.
+// surfaced to the parent model. Turn and tool counts are run-local. A run that
+// completed turns never claims to have done no work, even when compaction
+// summarized the messages that recorded it. The last tool is named without
+// previewing arguments, and the explanation always carries the resume notice.
 func cancelledDelegateReason(state agent.RunState, priorTurns int) string {
+	runTurns := runTurnCount(state, priorTurns)
 	toolCount := countRunToolCalls(state.Conversation, priorTurns)
+	if runTurns == 0 && toolCount == 0 {
+		// No turn completed in this run, so it had no chance to act. The child
+		// session is still preserved by SpawnDelegate, so the parent can resume
+		// it with follow_up. Spell that out so the parent does not conclude the
+		// session is gone. Scope the claim to this run: earlier runs may have
+		// done work.
+		return "cancelled before this run did any work; the child session is preserved and can be resumed with follow_up using the same agent_id"
+	}
 	if toolCount == 0 {
-		// No tool activity before the cancellation. The child session is still
-		// preserved by SpawnDelegate, so the parent can resume it with follow_up.
-		// Spell that out so the parent does not conclude the session is gone.
-		return "cancelled before any work; the child session is preserved and can be resumed with follow_up using the same agent_id"
+		// This run completed turns but no tool call is left in the retained
+		// conversation. Compaction may have summarized them, so report the turns
+		// instead of presenting the run as tool-free work.
+		return fmt.Sprintf("cancelled after %d turns; no tool calls remain in the retained conversation; the child session is preserved and can be resumed with follow_up", runTurns)
 	}
 	msg, ok := lastRunAssistantMessage(state.Conversation, priorTurns)
 	if !ok || len(msg.ToolCalls) == 0 {
-		return fmt.Sprintf("cancelled after %d turns, %d tool call(s); the child session is preserved and can be resumed with follow_up", state.TurnCount, toolCount)
+		return fmt.Sprintf("cancelled after %d turns, %d tool call(s); the child session is preserved and can be resumed with follow_up", runTurns, toolCount)
 	}
 	last := msg.ToolCalls[len(msg.ToolCalls)-1]
 	return fmt.Sprintf("cancelled after %d turns, %d tool call(s); last activity: %s; the child session is preserved and can be resumed with follow_up",
-		state.TurnCount, toolCount, last.Name)
+		runTurns, toolCount, last.Name)
 }
 
 // runStateFields builds trace fields from a child run's outcome. childCtxErr is
