@@ -526,8 +526,9 @@ func TestClaudeSubSummaryParentAfterToolCallAppendsInPlace(t *testing.T) {
 }
 
 // TestClaudeSubSummaryAfterToolCallReseedsNextRequest pins the behaviour after an
-// in-place sub-agent summary: the process is retired, so the next normal request
-// cold-reseeds with no_state.
+// in-place sub-agent summary: the process is retired, and the next normal request
+// reseeds flat as routine compaction work, reporting the compaction reason and no
+// warning.
 func TestClaudeSubSummaryAfterToolCallReseedsNextRequest(t *testing.T) {
 	pool, spawner, source, tools := claudeSubTwoToolCallSubAgentSetup(t)
 	if got := claudeSubRunSubAgentToolCallSummary(t, pool, source, tools); got.err != nil {
@@ -551,6 +552,7 @@ func TestClaudeSubSummaryAfterToolCallReseedsNextRequest(t *testing.T) {
 	if sub.ReseedReason != claudeSubReseedNoState {
 		t.Errorf("reseed reason = %q, want %q", sub.ReseedReason, claudeSubReseedNoState)
 	}
+	claudeSubWantFlattenedWarning(t, next)
 	if sub.Process != claudeSubProcessSpawn {
 		t.Errorf("process = %q, want %q", sub.Process, claudeSubProcessSpawn)
 	}

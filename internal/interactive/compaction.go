@@ -26,6 +26,11 @@ func (s *Session) manualCompaction(drv *agent.ConversationDriver, steering strin
 			// from, so its stored state must go even when no stage applied.
 			lineage = lineage.WithoutLatestBackendState()
 		}
+		// Match the in-loop overwrite rule: a failed or not-applied attempt
+		// clears any seed an earlier applied compaction left behind.
+		s.mu.Lock()
+		s.historyCompacted = ok
+		s.mu.Unlock()
 		if !ok {
 			return conversation, lineage, nil
 		}

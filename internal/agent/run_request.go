@@ -42,6 +42,11 @@ type RunRequest struct {
 	Events         output.EventSink
 	ContextManager *ContextStateManager
 
+	// HistoryCompacted seeds the run's compaction signal: an accepted manual or
+	// external compaction since the last successful normal call. It is copied to
+	// the first normal request and cleared once that request succeeds.
+	HistoryCompacted bool
+
 	// StreamingPreferred signals whether the caller wants streaming responses.
 	// When false, ChatCompletion is tried first and streaming is used only as a
 	// fallback. Interactive mode sets this to true; --exec defaults to false.

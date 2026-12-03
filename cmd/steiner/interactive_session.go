@@ -610,6 +610,7 @@ func (r sessionRunner) Run(ctx context.Context, in interactive.RunInput) (intera
 		maxTokens:            in.MaxTokens,
 		parentUsage:          in.ParentUsage,
 		lastMainRequest:      in.LastMainRequest,
+		historyCompacted:     in.HistoryCompacted,
 	})
 	return interactive.RunResult{
 		Conversation:    result.Conversation,

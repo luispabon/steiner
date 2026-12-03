@@ -37,6 +37,10 @@ type fallbackGoldenRequest struct {
 	BackendState             string
 	CompactionSummary        bool
 	CompactionSourceMessages int
+	// HistoryCompacted is the agent's accepted-compaction signal, never wire
+	// payload. It is recorded only so the reflection coverage test accepts it,
+	// and json:"-" keeps it out of the golden encoding.
+	HistoryCompacted bool `json:"-"`
 	// RawPromptTokenEstimate is estimator metadata, never wire payload. It is
 	// recorded only so TestFallbackGoldenRequestCoversChatRequest accepts it, and
 	// json:"-" keeps it out of the golden encoding.

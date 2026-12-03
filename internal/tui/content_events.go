@@ -334,7 +334,7 @@ type contentSegment struct {
 	notesData          *releaseNotesData       // non-nil only for segmentReleaseNotes
 	noticeSeverity     noticeSeverity          // segmentNotice only
 	noticeCount        int                     // segmentNotice only: occurrences collapsed into this row
-	noticeScope        string                  // segmentNotice only: notices in different scopes never collapse
+	noticeScope        string                  // segmentNotice only: agent ID rendered before the text; notices in different scopes never collapse
 	noticeKey          string                  // segmentNotice only: full untruncated text, compared on collapse
 	// streamAttempt identifies the root model call attempt that streamed this
 	// segment. Zero means the segment was not created by the model stream, so a

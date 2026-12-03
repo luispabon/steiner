@@ -349,9 +349,9 @@ func claudeGateSameRequest(recorded json.RawMessage, want []byte) bool {
 func TestClaudeTokenGateJSONOmittedMatchesChatRequest(t *testing.T) {
 	t.Parallel()
 	// RawPromptTokenEstimate carries the pre-send estimate to post-response
-	// calibration. It is not a launch control, so the frozen evidence does not
-	// name it.
-	nonLaunch := map[string]struct{}{"RawPromptTokenEstimate": {}}
+	// calibration. HistoryCompacted is the agent's compaction signal. Neither is
+	// a launch control, so the frozen evidence does not name them.
+	nonLaunch := map[string]struct{}{"RawPromptTokenEstimate": {}, "HistoryCompacted": {}}
 	var omitted []string
 	typ := reflect.TypeFor[ChatRequest]()
 	for i := range typ.NumField() {

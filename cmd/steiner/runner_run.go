@@ -350,6 +350,9 @@ type runHooks struct {
 	parentUsage *agent.ParentUsage
 	// lastMainRequest seeds the run's last main request; the zero value starts without one.
 	lastMainRequest agent.LastMainRequest
+	// historyCompacted seeds the run's compaction signal after an accepted manual
+	// compaction; the first normal call reports the replay as expected.
+	historyCompacted bool
 }
 
 // compactionFallback returns the lazy compaction fallback for a request on
@@ -428,6 +431,7 @@ func buildRunRequest(r cliRunner, setup runnerSetup, activeRegistry *tool.Regist
 		SeedLineage:         hooks.lineage,
 		SeedParentUsage:     hooks.parentUsage,
 		SeedLastMainRequest: hooks.lastMainRequest,
+		HistoryCompacted:    hooks.historyCompacted,
 		// Reserve child agent IDs in parent call-emission order so concurrent
 		// specialized and vision handlers bind to their own call's ID instead of
 		// racing the ID generator.

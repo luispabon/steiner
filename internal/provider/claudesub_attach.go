@@ -37,6 +37,14 @@ type claudeSubAttach struct {
 	// stopped is set when the retired process was abandoned by a stopped turn,
 	// which the recovery measurement reports as a stop recovery.
 	stopped bool
+	// compaction is set when the request follows a compaction this runtime
+	// performed for key. It survives into the result only for the ordinary
+	// no-resume spawn, because every other branch reseeds for its own reason.
+	compaction bool
+	// restoreReason is the branch claudeSubRestoreFor took when the request has
+	// no restorable stored state; only claudeSubReseedNoState is a routine
+	// replay after a compaction.
+	restoreReason string
 }
 
 // claudeSubAttachResult is how claudeSubAttachSession settled a request: the
@@ -45,6 +53,9 @@ type claudeSubAttach struct {
 type claudeSubAttachResult struct {
 	session *claudeSubSession
 	reseed  bool
+	// compactionReseed marks a reseed that answers a compaction this runtime
+	// performed: it is routine, so it reports no flattened-replay warning.
+	compactionReseed bool
 	// fold is set when a resume sends the stopped turn's partial as a note
 	// instead of plan's plain delta. It already carries the record the delivery
 	// leaves behind.
@@ -84,11 +95,14 @@ func claudeSubAttachSession(ctx context.Context, pool *ClaudeSubscriptionPool, r
 		// still pooled (usually nothing, because that call already evicted it),
 		// then reseed on a new session instead of resuming the stored one.
 		claudeSubMetricsFrom(ctx).noteReseed(claudeSubReseedUnconfirmed)
+		a.compaction = false
 		forceReseed = true
 		pool.retirePooled(a.key)
 	}
 	if evicted, confirmed := pool.evictDead(a.key); evicted {
 		claudeSubMetricsFrom(ctx).noteReseed(claudeSubReseedExited)
+		// An exit is not a compaction's doing, so its reseed keeps the warning.
+		a.compaction = false
 		// The stored session resumes on a new process, which is safe only once
 		// the dead one was provably taken down.
 		if !confirmed {
@@ -132,6 +146,7 @@ func claudeSubAttachSession(ctx context.Context, pool *ClaudeSubscriptionPool, r
 		// nothing is planned on it. Its stored checkpoint stays resumable, but only
 		// when teardown confirms the process is gone: a deadline that expires first
 		// reseeds with a new session instead.
+		a.compaction = false
 		resume := a.restorable && !forceReseed
 		confirmed := pool.retireConfirmed(a.key, s)
 		pool.release(s)
@@ -172,6 +187,7 @@ func claudeSubAttachSession(ctx context.Context, pool *ClaudeSubscriptionPool, r
 				if forkOnly {
 					return claudeSubAttachResult{}, errClaudeSubRetryNeedsReseed
 				}
+				a.compaction = false
 				return claudeSubAttachSession(ctx, pool, req, a, true, forkOnly)
 			}
 			pool.release(s)
@@ -188,6 +204,9 @@ func claudeSubAttachSession(ctx context.Context, pool *ClaudeSubscriptionPool, r
 		}
 		owner := a.hasState && a.stored.TransportSession != a.key
 		claudeSubMetricsFrom(ctx).noteReseed(rejectReason)
+		// The live process refused the request, so this reseed is not the
+		// compaction's doing.
+		a.compaction = false
 		if owner {
 			// The stored state belongs to another transport session, so its restore
 			// forks instead of reseeding. The fork never writes the live process's
@@ -231,6 +250,7 @@ func claudeSubAttachSession(ctx context.Context, pool *ClaudeSubscriptionPool, r
 		// different resume target or prompt, so it cannot serve this request.
 		// Persist is not compared: a key always maps to one process kind.
 		claudeSubMetricsFrom(ctx).noteReseed(claudeSubReseedRetry)
+		a.compaction = false
 		pool.retireAndRelease(a.key, s)
 		if forkOnly {
 			return claudeSubAttachResult{}, errClaudeSubRetryNeedsReseed
@@ -242,7 +262,11 @@ func claudeSubAttachSession(ctx context.Context, pool *ClaudeSubscriptionPool, r
 		// forkOnly cannot reach this branch: it refuses above unless the spawn
 		// carries a fork target.
 		claudeSubMetricsFrom(ctx).setProcess(claudeSubProcessSpawn)
-		return claudeSubAttachResult{session: s, reseed: claudeSubHasHistory(a.msgs)}, nil
+		return claudeSubAttachResult{
+			session:          s,
+			reseed:           claudeSubHasHistory(a.msgs),
+			compactionReseed: a.compaction && a.restoreReason == claudeSubReseedNoState,
+		}, nil
 	}
 	entries, ok := claudeSubResumeEntries(a.msgs, a.stored)
 	if !ok {

@@ -64,6 +64,8 @@ func (p *turnProgressor) executeModelCall(ctx context.Context, state RunState, a
 		}
 		return p.handleModelCallError(ctx, state, turn, err), nil
 	}
+	// A failed normal call keeps the signal, so agent-level retries carry it.
+	p.historyCompacted = false
 
 	// A successful attempt replaces any pending partial with its own message.
 	state.PendingAssistant = PendingAssistant{}
@@ -261,6 +263,12 @@ type turnProgressor struct {
 	compactionHistory map[string]bool
 	// compactionCount tracks the number of applied compaction stages in this run.
 	compactionCount int
+	// historyCompacted reports that an accepted compaction rewrote the messages
+	// since the last successful normal call. It is set by an accepted compaction
+	// (or seeded by the run request after an external one) and cleared by the
+	// first normal call that succeeds, so a provider that must replay history can
+	// treat that replay as expected.
+	historyCompacted bool
 	// skipNonStream signals that non-streaming requests should be skipped.
 	// Set to true after detecting a "stream required" error, so subsequent
 	// turns go straight to streaming.
@@ -325,6 +333,7 @@ func newTurnProgressor(req RunRequest, base prompt.AssemblyOptions, compactFn co
 		basePrompt:        base,
 		compactFn:         compactFn,
 		compactionHistory: map[string]bool{},
+		historyCompacted:  req.HistoryCompacted,
 	}
 }
 
@@ -426,6 +435,11 @@ func (p *turnProgressor) handleCompaction(ctx context.Context, state RunState, f
 	turn := state.TurnCount + 1
 	emitCompactionStartedEvent(p.request.Events, turn)
 	attempted, applied, fallbackReason, err := p.compactFn(ctx, p.request, &state, turn, &fit, p.compactionHistory, &p.compactionCount)
+	// An attempted compaction decides the history signal: an accepted one sets
+	// it, a failed or rejected one clears it. No attempt leaves it unchanged.
+	if err != nil || attempted {
+		p.historyCompacted = err == nil && applied
+	}
 	if err != nil {
 		return turnOutcome{State: state, Error: err, Stop: true}
 	}
@@ -498,6 +512,7 @@ func (p *turnProgressor) prepareTurn(ctx context.Context, state RunState) (promp
 		TransportSession:       p.request.TransportSession,
 		ParentTransportSession: p.request.ParentTransportSession,
 		Reasoning:              resolvedReasoningRequest(p.request.ResolvedModel),
+		HistoryCompacted:       p.historyCompacted,
 		Params:                 p.request.ResolvedModel.Params,
 		ExtraParams:            p.request.ResolvedModel.ExtraParams,
 	}
