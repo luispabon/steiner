@@ -146,14 +146,6 @@ func superviseDelegate(
 	return tool.ExecutionResult{}, childSetupError(err)
 }
 
-// runContextFromIDs returns the context_from IDs of an input that
-// prepareInheritedContext already validated. Its parse error is unreachable at
-// these call sites, so callers ignore it.
-func runContextFromIDs(toolName string, input map[string]any) []string {
-	ids, _ := parseContextFrom(toolName, input)
-	return ids
-}
-
 func runRegisteredDelegate(
 	ctx context.Context,
 	deps SpecializedToolDeps,

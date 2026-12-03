@@ -118,9 +118,44 @@ func TestParseContextFrom(t *testing.T) {
 func TestPrepareInheritedContextOmittedParameter(t *testing.T) {
 	s := NewSupervisor(SupervisorOptions{MaxParallel: 1})
 	p := inheritedParams{toolName: "sub_agent", input: map[string]any{}, model: inheritedTestModel(0)}
-	section, err := prepareInheritedContext(context.Background(), SubAgentHandlerDeps{Supervisor: s, GroupScope: newOutputScope(s)}, p)
+	section, ids, err := prepareInheritedContext(context.Background(), SubAgentHandlerDeps{Supervisor: s, GroupScope: newOutputScope(s)}, p)
 	if err != nil || section != "" {
 		t.Fatalf("prepareInheritedContext = %q, %v; want empty result", section, err)
+	}
+	if ids != nil {
+		t.Fatalf("IDs = %v, want nil for an absent parameter", ids)
+	}
+}
+
+// TestPrepareInheritedContextEmptyParameterKeepsEmptyIDs pins that an empty
+// context_from array yields a non-nil empty ID list, as parseContextFrom does,
+// while an absent parameter yields nil, so run history keeps the distinction.
+func TestPrepareInheritedContextEmptyParameterKeepsEmptyIDs(t *testing.T) {
+	s := NewSupervisor(SupervisorOptions{MaxParallel: 1})
+	p := inheritedParams{toolName: "sub_agent", input: map[string]any{"context_from": []any{}}, model: inheritedTestModel(0)}
+	section, ids, err := prepareInheritedContext(context.Background(), SubAgentHandlerDeps{Supervisor: s, GroupScope: newOutputScope(s)}, p)
+	if err != nil || section != "" {
+		t.Fatalf("prepareInheritedContext = %q, %v; want empty result", section, err)
+	}
+	if ids == nil || len(ids) != 0 {
+		t.Fatalf("IDs = %#v, want a non-nil empty slice", ids)
+	}
+}
+
+// TestPrepareInheritedContextReturnsReferencedIDs pins that the returned IDs
+// are the validated references in listed order, so handlers record in history
+// exactly what was accepted without reparsing the input.
+func TestPrepareInheritedContextReturnsReferencedIDs(t *testing.T) {
+	s := NewSupervisor(SupervisorOptions{MaxParallel: 1})
+	scope := newOutputScope(s)
+	putOutputRecord(t, s, scope, completeRecord("child-1", "explore", "one"))
+	putOutputRecord(t, s, scope, completeRecord("child-2", "code", "two"))
+	_, ids, err := prepareInheritedContext(context.Background(), SubAgentHandlerDeps{Supervisor: s, GroupScope: scope}, inheritedTestParams(" child-2", "child-1\t"))
+	if err != nil {
+		t.Fatalf("prepareInheritedContext: %v", err)
+	}
+	if want := []string{"child-2", "child-1"}; !slices.Equal(ids, want) {
+		t.Fatalf("IDs = %v, want %v", ids, want)
 	}
 }
 
@@ -133,7 +168,7 @@ func TestPrepareInheritedContextTrimsIDs(t *testing.T) {
 		input:    map[string]any{"context_from": []any{"  child-1\t"}},
 		model:    inheritedTestModel(0),
 	}
-	section, err := prepareInheritedContext(context.Background(), SubAgentHandlerDeps{Supervisor: s, GroupScope: scope}, p)
+	section, _, err := prepareInheritedContext(context.Background(), SubAgentHandlerDeps{Supervisor: s, GroupScope: scope}, p)
 	if err != nil {
 		t.Fatalf("prepareInheritedContext: %v", err)
 	}
@@ -157,7 +192,7 @@ func TestPrepareInheritedContextWithoutSupervisorOrScope(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			_, err := prepareInheritedContext(context.Background(), tc.deps, p)
+			_, _, err := prepareInheritedContext(context.Background(), tc.deps, p)
 			if err == nil || err.Error() != want {
 				t.Fatalf("error = %v, want %q", err, want)
 			}
@@ -258,7 +293,7 @@ func TestPrepareInheritedContextFailureMessages(t *testing.T) {
 			tc.setup(t, s, scope)
 			p := inheritedTestParams(tc.ids...)
 			p.selfID = tc.selfID
-			_, err := prepareInheritedContext(context.Background(), SubAgentHandlerDeps{Supervisor: s, GroupScope: scope}, p)
+			_, _, err := prepareInheritedContext(context.Background(), SubAgentHandlerDeps{Supervisor: s, GroupScope: scope}, p)
 			if err == nil {
 				t.Fatal("rejected references returned no error")
 			}
@@ -278,7 +313,7 @@ func TestPrepareInheritedContextReportsAllFailuresInListedOrder(t *testing.T) {
 	scope := newOutputScope(s)
 	putOutputRecord(t, s, scope, agent.SubAgentOutput{AgentID: "child-1", AgentType: "explore", Status: agent.SubAgentOutputPending})
 	putOutputRecord(t, s, scope, completeRecord("child-2", "code", "two"))
-	_, err := prepareInheritedContext(context.Background(), SubAgentHandlerDeps{Supervisor: s, GroupScope: scope}, inheritedTestParams("child-3", "child-1", "child-1", "child-2"))
+	_, _, err := prepareInheritedContext(context.Background(), SubAgentHandlerDeps{Supervisor: s, GroupScope: scope}, inheritedTestParams("child-3", "child-1", "child-1", "child-2"))
 	want := "sub_agent: context_from rejected, nothing was dispatched:\n" +
 		"child-3 is not a known sub-agent result in this conversation\n" +
 		"child-1's latest run has not delivered a result\n" +
@@ -294,7 +329,7 @@ func TestPrepareInheritedContextEligibleList(t *testing.T) {
 	scope := newOutputScope(s)
 	putOutputRecord(t, s, scope, completeRecord("child-1", "explore", "one"))
 	putOutputRecord(t, s, scope, completeRecord("child-2", "code", "two"))
-	_, err := prepareInheritedContext(context.Background(), SubAgentHandlerDeps{Supervisor: s, GroupScope: scope}, inheritedTestParams("child-9"))
+	_, _, err := prepareInheritedContext(context.Background(), SubAgentHandlerDeps{Supervisor: s, GroupScope: scope}, inheritedTestParams("child-9"))
 	want := "sub_agent: context_from rejected, nothing was dispatched:\n" +
 		"child-9 is not a known sub-agent result in this conversation\n" +
 		"eligible IDs: child-2 (code), child-1 (explore)"
@@ -313,7 +348,7 @@ func TestPrepareInheritedContextSizeCap(t *testing.T) {
 	deps := SubAgentHandlerDeps{Supervisor: s, GroupScope: scope}
 	ctx := context.Background()
 
-	section, err := prepareInheritedContext(ctx, deps, inheritedTestParams("child-1", "child-2"))
+	section, _, err := prepareInheritedContext(ctx, deps, inheritedTestParams("child-1", "child-2"))
 	if err != nil {
 		t.Fatalf("uncapped prepareInheritedContext: %v", err)
 	}
@@ -328,7 +363,7 @@ func TestPrepareInheritedContextSizeCap(t *testing.T) {
 	for _, window := range []int{0, -1} {
 		p := inheritedTestParams("child-1", "child-2")
 		p.model = inheritedTestModel(window)
-		got, err := prepareInheritedContext(ctx, deps, p)
+		got, _, err := prepareInheritedContext(ctx, deps, p)
 		if err != nil || got != section {
 			t.Fatalf("window %d: section changed (%v), want the uncapped section", window, err)
 		}
@@ -336,7 +371,7 @@ func TestPrepareInheritedContextSizeCap(t *testing.T) {
 
 	exact := inheritedTestParams("child-1", "child-2")
 	exact.model = inheritedTestModel(total * 4)
-	got, err := prepareInheritedContext(ctx, deps, exact)
+	got, _, err := prepareInheritedContext(ctx, deps, exact)
 	if err != nil || got != section {
 		t.Fatalf("section at the exact cap was rejected (%v)", err)
 	}
@@ -344,7 +379,7 @@ func TestPrepareInheritedContextSizeCap(t *testing.T) {
 	overWindow := total*4 - 4
 	over := inheritedTestParams("child-1", "child-2")
 	over.model = inheritedTestModel(overWindow)
-	_, err = prepareInheritedContext(ctx, deps, over)
+	_, _, err = prepareInheritedContext(ctx, deps, over)
 	if err == nil {
 		t.Fatal("section over the cap was accepted")
 	}
@@ -388,7 +423,7 @@ func TestRenderInheritedContextGolden(t *testing.T) {
 	})
 	putOutputRecord(t, s, scope, completeRecord("child-5", "code", "third result"))
 
-	section, err := prepareInheritedContext(context.Background(), SubAgentHandlerDeps{Supervisor: s, GroupScope: scope}, inheritedTestParams("child-3", "child-2", "child-5"))
+	section, _, err := prepareInheritedContext(context.Background(), SubAgentHandlerDeps{Supervisor: s, GroupScope: scope}, inheritedTestParams("child-3", "child-2", "child-5"))
 	if err != nil {
 		t.Fatalf("prepareInheritedContext: %v", err)
 	}
@@ -452,7 +487,7 @@ func TestPrepareInheritedContextExtremeWindowHasNoOverflow(t *testing.T) {
 	for _, window := range []int{maxInt, 7 << 60} {
 		p := inheritedTestParams("child-1")
 		p.model = inheritedTestModel(window)
-		section, err := prepareInheritedContext(context.Background(), deps, p)
+		section, _, err := prepareInheritedContext(context.Background(), deps, p)
 		if err != nil {
 			t.Fatalf("window %d: prepareInheritedContext: %v", window, err)
 		}
@@ -486,7 +521,7 @@ func TestRenderInheritedContextListedOrderAndQuoting(t *testing.T) {
 	putOutputRecord(t, s, scope, agent.SubAgentOutput{
 		AgentID: "child-2", AgentType: `custom"type`, Status: string(StatusComplete), BatchID: testBatchID(1), Output: "two",
 	})
-	section, err := prepareInheritedContext(context.Background(), SubAgentHandlerDeps{Supervisor: s, GroupScope: scope}, inheritedTestParams("child-2", "child-1"))
+	section, _, err := prepareInheritedContext(context.Background(), SubAgentHandlerDeps{Supervisor: s, GroupScope: scope}, inheritedTestParams("child-2", "child-1"))
 	if err != nil {
 		t.Fatalf("prepareInheritedContext: %v", err)
 	}
@@ -851,7 +886,7 @@ func TestPrepareInheritedContextHistoryEligibility(t *testing.T) {
 			if tc.batchID != "" {
 				p.batchID = tc.batchID
 			}
-			section, err := prepareInheritedContext(context.Background(), SubAgentHandlerDeps{Supervisor: s, GroupScope: scope}, p)
+			section, _, err := prepareInheritedContext(context.Background(), SubAgentHandlerDeps{Supervisor: s, GroupScope: scope}, p)
 			if tc.wantErr != "" {
 				if err == nil {
 					t.Fatalf("reference was accepted, want rejection %q", tc.wantErr)
@@ -890,7 +925,7 @@ func TestPrepareInheritedContextHistorySizeCap(t *testing.T) {
 	deps := SubAgentHandlerDeps{Supervisor: s, GroupScope: scope}
 	ctx := context.Background()
 
-	section, err := prepareInheritedContext(ctx, deps, inheritedTestParams("child-1"))
+	section, _, err := prepareInheritedContext(ctx, deps, inheritedTestParams("child-1"))
 	if err != nil {
 		t.Fatalf("uncapped prepareInheritedContext: %v", err)
 	}
@@ -904,13 +939,13 @@ func TestPrepareInheritedContextHistorySizeCap(t *testing.T) {
 
 	exact := inheritedTestParams("child-1")
 	exact.model = inheritedTestModel(total * 4)
-	if got, err := prepareInheritedContext(ctx, deps, exact); err != nil || got != section {
+	if got, _, err := prepareInheritedContext(ctx, deps, exact); err != nil || got != section {
 		t.Fatalf("history section at the exact cap was rejected (%v)", err)
 	}
 
 	over := inheritedTestParams("child-1")
 	over.model = inheritedTestModel(total*4 - 4)
-	_, overErr := prepareInheritedContext(ctx, deps, over)
+	_, _, overErr := prepareInheritedContext(ctx, deps, over)
 	if overErr == nil {
 		t.Fatal("history section over the cap was accepted")
 	}
