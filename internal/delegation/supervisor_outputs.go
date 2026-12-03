@@ -63,7 +63,7 @@ func (s *Supervisor) publishDeliveredLocked(state *jobState) {
 		return
 	}
 	record.Status = state.completion.Status
-	if record.Status == string(StatusComplete) {
+	if record.Status == agent.SubAgentOutputComplete {
 		record.Output = state.finalOutput
 	}
 	scope.outputs[state.job.AgentID] = record
@@ -106,9 +106,10 @@ type refFailure struct {
 // resolveOutputs resolves context_from references in listed order against one
 // conversation scope. It classifies each ID with the first matching check
 // (duplicate, self, unacked, unknown, pending, notComplete, sameBatch,
-// emptyOutput) and returns the eligible records in listed order, every
-// failure, and the newest eligible results in scope for error guidance. The
-// returned records are copies; callers cannot reach the store through them.
+// emptyOutput) and returns the resolved records in listed order, every failure,
+// and the newest eligible results in scope for error guidance. The eligible
+// results are only computed for a rejection, the only case that reports them.
+// The returned records are copies; callers cannot reach the store through them.
 func (s *Supervisor) resolveOutputs(scope, batchID, selfID string, ids []string) (ok []agent.SubAgentOutput, failures []refFailure, eligible []agent.SubAgentOutput) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -121,7 +122,8 @@ func (s *Supervisor) resolveOutputs(scope, batchID, selfID string, ids []string)
 
 // resolveOutputsLocked is the lock-free core of resolveOutputs. A nil jobs or
 // records map resolves every ID as unknown, which is how a handler without a
-// supervisor or conversation scope reports references.
+// supervisor or conversation scope reports references. Eligibility is computed
+// only when at least one reference failed.
 func resolveOutputsLocked(scope, batchID, selfID string, ids []string, jobs map[string]*jobState, records map[string]agent.SubAgentOutput) (ok []agent.SubAgentOutput, failures []refFailure, eligible []agent.SubAgentOutput) {
 	seen := make(map[string]struct{}, len(ids))
 	for _, id := range ids {
@@ -146,7 +148,7 @@ func resolveOutputsLocked(scope, batchID, selfID string, ids []string, jobs map[
 		switch {
 		case record.Status == agent.SubAgentOutputPending:
 			failures = append(failures, refFailure{ID: id, Kind: refFailurePending})
-		case record.Status != string(StatusComplete):
+		case record.Status != agent.SubAgentOutputComplete:
 			failures = append(failures, refFailure{ID: id, Kind: refFailureNotComplete, Status: record.Status})
 		case record.BatchID != "" && record.BatchID == batchID:
 			failures = append(failures, refFailure{ID: id, Kind: refFailureSameBatch})
@@ -156,7 +158,10 @@ func resolveOutputsLocked(scope, batchID, selfID string, ids []string, jobs map[
 			ok = append(ok, record)
 		}
 	}
-	return ok, failures, eligibleOutputs(records, batchID, selfID)
+	if len(failures) > 0 {
+		return ok, failures, eligibleOutputs(records, batchID, selfID)
+	}
+	return ok, failures, nil
 }
 
 // eligibleOutputs returns the newest complete, non-empty results of the scope
@@ -174,7 +179,7 @@ func eligibleOutputs(records map[string]agent.SubAgentOutput, batchID, selfID st
 		if record.BatchID != "" && record.BatchID == batchID {
 			continue
 		}
-		if record.Status == string(StatusComplete) && record.Output != "" {
+		if record.Status == agent.SubAgentOutputComplete && record.Output != "" {
 			eligible = append(eligible, record)
 		}
 	}
@@ -211,11 +216,6 @@ func (s *Supervisor) ownsAgent(scope, id string) bool {
 	return ok && record.Origin == s.origin
 }
 
-// seededLostStatus is the status a seeded pending record takes: the child's
-// supervising process is gone, so the host delivers it as lost
-// (agent.LostSubAgentCompletion) and the record must match that vocabulary.
-var seededLostStatus = agent.LostSubAgentCompletion(agent.SubAgentLedgerEntry{}).Status
-
 // SeedSubAgentOutputs replaces the records of a live scope with the persisted
 // ledger and raises the agent ID counter to the highest sequence the ledger
 // holds. It is meant for a newly opened scope before any job is accepted;
@@ -223,7 +223,8 @@ var seededLostStatus = agent.LostSubAgentCompletion(agent.SubAgentLedgerEntry{})
 // scope still advances the counter, and the counter never moves backwards.
 //
 // A seeded record left pending belonged to a process that no longer exists, so
-// it takes the lost completion status with no output; its metadata is kept. A
+// it takes agent.SubAgentOutputLost, the status LostSubAgentCompletion
+// delivers, with no output; its metadata is kept. A
 // seeded scope has no live run generations, so nothing can publish the record
 // until a new run of the same agent ID is accepted, which supersedes it.
 func (s *Supervisor) SeedSubAgentOutputs(scope string, l agent.SubAgentOutputLedger) {
@@ -233,7 +234,7 @@ func (s *Supervisor) SeedSubAgentOutputs(scope string, l agent.SubAgentOutputLed
 		state.outputRuns = make(map[string]uint64)
 		for _, record := range l.Records {
 			if record.Status == agent.SubAgentOutputPending {
-				record.Status = seededLostStatus
+				record.Status = agent.SubAgentOutputLost
 				record.Output = ""
 			}
 			state.outputs[record.AgentID] = record

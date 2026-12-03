@@ -138,7 +138,7 @@ func TestFollowUpKeepsOwnershipAcrossSeededScopes(t *testing.T) {
 			if record, ok := recordFor(t, s, next, "warm"); !ok || record.Origin != s.origin || record.Status != string(StatusComplete) {
 				t.Fatalf("record after resume = %+v, %v, want this supervisor's complete record", record, ok)
 			}
-			if record, _ := recordFor(t, s, source, "warm"); record.Status != seededLostStatus {
+			if record, _ := recordFor(t, s, source, "warm"); record.Status != agent.SubAgentOutputLost {
 				t.Fatalf("source record = %+v, want the seeded lost status untouched", record)
 			}
 		})

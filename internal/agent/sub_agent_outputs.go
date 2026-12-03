@@ -9,6 +9,14 @@ const SubAgentOutputLedgerVersion = 1
 // recorded yet.
 const SubAgentOutputPending = "pending"
 
+// SubAgentOutputComplete is the status of a sub-agent that finished
+// successfully and whose output was recorded.
+const SubAgentOutputComplete = "complete"
+
+// SubAgentOutputLost is the status of a sub-agent whose supervising process is
+// gone before its output was published.
+const SubAgentOutputLost = "lost"
+
 // SubAgentOutput is one recorded sub-agent output entry.
 type SubAgentOutput struct {
 	AgentID   string `json:"agent_id"`
