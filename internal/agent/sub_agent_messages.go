@@ -66,13 +66,13 @@ func LostSubAgentCompletion(e SubAgentLedgerEntry) SubAgentCompletion {
 		BatchID:          e.BatchID,
 		AgentID:          e.AgentID,
 		AgentType:        e.AgentType,
-		Status:           "lost",
+		Status:           SubAgentOutputLost,
 		Quiet:            true,
 		ObjectivePreview: "Lost",
 		TurnCount:        0,
 		TokenCount:       0,
 		Duration:         0,
-		Body:             FailureBody("lost", note),
+		Body:             FailureBody(SubAgentOutputLost, note),
 	}
 }
 

@@ -6,6 +6,25 @@ import (
 	"testing"
 )
 
+func TestSubAgentOutputStatusStrings(t *testing.T) {
+	tests := []struct {
+		name string
+		got  string
+		want string
+	}{
+		{name: "pending", got: SubAgentOutputPending, want: "pending"},
+		{name: "complete", got: SubAgentOutputComplete, want: "complete"},
+		{name: "lost", got: SubAgentOutputLost, want: "lost"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if tt.got != tt.want {
+				t.Fatalf("status constant = %q, want %q", tt.got, tt.want)
+			}
+		})
+	}
+}
+
 func TestSubAgentOutputLedgerClone(t *testing.T) {
 	ledger := SubAgentOutputLedger{
 		Version:      SubAgentOutputLedgerVersion,

@@ -318,7 +318,7 @@ func TestSeedSubAgentOutputsReplacesRecordsAndRaisesCounter(t *testing.T) {
 	if got.Records[0].Output != "restored" {
 		t.Fatalf("restored output = %q", got.Records[0].Output)
 	}
-	if got.Records[1].Status != agent.LostSubAgentCompletion(agent.SubAgentLedgerEntry{}).Status {
+	if got.Records[1].Status != agent.SubAgentOutputLost {
 		t.Fatalf("seeded pending status = %q, want the lost completion status", got.Records[1].Status)
 	}
 	if next := mintAgentID(t); next != id(base+13) {
@@ -334,7 +334,7 @@ func TestSeedSubAgentOutputsReplacesRecordsAndRaisesCounter(t *testing.T) {
 	if len(got.Records) != 1 || got.Records[0].AgentID != id(base+2) {
 		t.Fatalf("records after reseed = %+v", got.Records)
 	}
-	if got.Records[0].Status != agent.LostSubAgentCompletion(agent.SubAgentLedgerEntry{}).Status {
+	if got.Records[0].Status != agent.SubAgentOutputLost {
 		t.Fatalf("reseeded pending status = %q, want the lost completion status", got.Records[0].Status)
 	}
 	if got.LastAgentSeq != base+13 {
@@ -398,7 +398,6 @@ func TestSeedSubAgentOutputsRaisesMintedIDFloor(t *testing.T) {
 func TestSeedSubAgentOutputsNormalizesPendingRecordsToLost(t *testing.T) {
 	s := NewSupervisor(SupervisorOptions{MaxParallel: 1})
 	scope := newOutputScope(s)
-	lostStatus := agent.LostSubAgentCompletion(agent.SubAgentLedgerEntry{}).Status
 
 	s.SeedSubAgentOutputs(scope, agent.SubAgentOutputLedger{
 		Version:      agent.SubAgentOutputLedgerVersion,
@@ -418,16 +417,13 @@ func TestSeedSubAgentOutputsNormalizesPendingRecordsToLost(t *testing.T) {
 	wantPending := agent.SubAgentOutput{
 		AgentID:   "child-31",
 		AgentType: "code",
-		Status:    lostStatus,
+		Status:    agent.SubAgentOutputLost,
 		Objective: "pending work",
 		BatchID:   "batch-9",
 		Origin:    "dead-process",
 	}
 	if pending != wantPending {
 		t.Fatalf("normalized pending record = %+v, want %+v", pending, wantPending)
-	}
-	if lostStatus != "lost" {
-		t.Fatalf("lost completion status = %q, want lost", lostStatus)
 	}
 	if record, _ := recordFor(t, s, scope, "child-32"); record.Status != string(StatusComplete) || record.Output != "done" {
 		t.Fatalf("complete record changed: %+v", record)
@@ -461,7 +457,7 @@ func TestSeedSubAgentOutputsReenqueuedAgentPublishesOverLostRecord(t *testing.T)
 		}},
 	})
 	seeded, _ := recordFor(t, s, scope, "child-77")
-	if seeded.Status != agent.LostSubAgentCompletion(agent.SubAgentLedgerEntry{}).Status {
+	if seeded.Status != agent.SubAgentOutputLost {
 		t.Fatalf("seeded status = %q, want lost", seeded.Status)
 	}
 
@@ -770,8 +766,7 @@ func TestOutputRecordRunGeneration(t *testing.T) {
 		})
 		settleBlocking(t, s, stale)
 		record, ok := recordFor(t, s, scope, "a")
-		lostStatus := agent.LostSubAgentCompletion(agent.SubAgentLedgerEntry{}).Status
-		if !ok || record.Status != lostStatus || record.Objective != "seeded objective" || record.BatchID != "seeded-batch" || record.Output != "" {
+		if !ok || record.Status != agent.SubAgentOutputLost || record.Objective != "seeded objective" || record.BatchID != "seeded-batch" || record.Output != "" {
 			t.Fatalf("stale run changed the seeded record: %+v, %v", record, ok)
 		}
 
@@ -952,6 +947,14 @@ func TestResolveOutputsEligibleEmptyBatchAndSelfExclusion(t *testing.T) {
 	if len(failures) != 0 || len(ok) != 1 || ok[0].AgentID != "child-1" {
 		t.Fatalf("empty-batch resolution = %+v, %+v; want child-1 resolved", ok, failures)
 	}
+	if len(eligible) != 0 {
+		t.Fatalf("successful resolution computed eligible = %+v, want none", eligible)
+	}
+
+	_, failures, eligible = s.resolveOutputs(scope, "", "child-2", []string{"child-1", "child-unknown"})
+	if len(failures) != 1 || failures[0].Kind != refFailureUnknown {
+		t.Fatalf("unknown reference failures = %+v, want unknown", failures)
+	}
 	if got := resolveIDs(eligible); !reflect.DeepEqual(got, []string{"child-1"}) {
 		t.Fatalf("eligible IDs = %v, want [child-1] (empty batch passes, self excluded)", got)
 	}
@@ -983,7 +986,7 @@ func TestResolveOutputsEligibleNewestTwenty(t *testing.T) {
 		AgentID: "notes", AgentType: "explore", Status: string(StatusComplete), BatchID: testBatchID(1), Output: "unparsable ID",
 	})
 
-	_, _, eligible := s.resolveOutputs(scope, testBatchID(9), "", []string{"child-25"})
+	_, _, eligible := s.resolveOutputs(scope, testBatchID(9), "", []string{"child-25", "child-unknown"})
 	if len(eligible) != maxEligibleResults {
 		t.Fatalf("eligible count = %d, want %d", len(eligible), maxEligibleResults)
 	}
@@ -1040,8 +1043,8 @@ func TestResolveOutputsConcurrentAcceptPublish(t *testing.T) {
 	close(stop)
 	observers.Wait()
 
-	ok, failures, eligible := s.resolveOutputs(scope, testBatchID(9), "child-99", []string{"child-1", "child-2", "child-3", "child-4"})
-	if len(failures) != 0 || len(ok) != count || len(eligible) != count {
+	ok, failures, eligible := s.resolveOutputs(scope, testBatchID(9), "child-99", []string{"child-1", "child-2", "child-3", "child-4", "child-unknown"})
+	if len(failures) != 1 || failures[0].Kind != refFailureUnknown || len(ok) != count || len(eligible) != count {
 		t.Fatalf("final resolution = %+v, %+v, %+v; want %d complete records", ok, failures, eligible, count)
 	}
 }
