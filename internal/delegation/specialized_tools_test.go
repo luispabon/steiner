@@ -3021,3 +3021,115 @@ func TestSpecializedHandler_ContextFromRejectsSameBatchBlockingResult(t *testing
 		t.Fatalf("runner calls = %d, want 1", runs)
 	}
 }
+
+// TestSpecializedHandler_ContextFromDeliveredBlockingResultUsableInLaterBatch
+// exercises the real blocking SpawnAndWait path: the first call produces and
+// delivers a result, and a later tool batch can reference it.
+func TestSpecializedHandler_ContextFromDeliveredBlockingResultUsableInLaterBatch(t *testing.T) {
+	t.Parallel()
+	s := NewSupervisor(SupervisorOptions{MaxParallel: 1})
+	scope := newOutputScope(s)
+	var captured []agent.RunRequest
+	deps := minimalDeps(&mockRunner{runFunc: func(_ context.Context, req agent.RunRequest) (agent.RunState, error) {
+		captured = append(captured, req)
+		return successRunState(), nil
+	}})
+	deps.Supervisor = s
+	deps.GroupScope = scope
+	handler := newSpecializedHandler(AgentTypeExplore, deps)
+
+	first, err := handler(batchCtx(testBatchID(9)), contextFromTestInput())
+	if err != nil {
+		t.Fatalf("first handler error: %v", err)
+	}
+	firstResult, ok := first.(tool.ExecutionResult)
+	if !ok {
+		t.Fatalf("first result type = %T, want tool.ExecutionResult", first)
+	}
+	delegationResult, ok := firstResult.Value.(Result)
+	if !ok || delegationResult.AgentID == "" {
+		t.Fatalf("first result value = %#v, want a result with an agent ID", firstResult.Value)
+	}
+	record, ok := recordFor(t, s, scope, delegationResult.AgentID)
+	if !ok || record.Status != string(StatusComplete) || record.Output == "" {
+		t.Fatalf("delivered record = %+v, %v; want a complete record with output", record, ok)
+	}
+
+	input := contextFromTestInput()
+	input["context_from"] = []any{delegationResult.AgentID}
+	if _, err := handler(batchCtx(testBatchID(10)), input); err != nil {
+		t.Fatalf("second handler error: %v", err)
+	}
+	if len(captured) != 2 {
+		t.Fatalf("runner calls = %d, want 2", len(captured))
+	}
+	want := contextFromTestTask(t) + "\n\n" + renderInheritedContext([]agent.SubAgentOutput{record})
+	if got := captured[1].Prompt.Conversation[0].Content; got != want {
+		t.Fatalf("second task content =\n%q\nwant\n%q", got, want)
+	}
+}
+
+func TestSpecializedHandler_WorktreeChildReceivesInheritedContext(t *testing.T) {
+	t.Parallel()
+	for _, agentType := range []AgentType{AgentTypeCode, AgentTypeDocumentor} {
+		t.Run(string(agentType), func(t *testing.T) {
+			repo := setupTestRepo(t)
+			s := NewSupervisor(SupervisorOptions{MaxParallel: 1})
+			scope := newOutputScope(s)
+			record := completeRecord("child-2", "explore", "worktree guidance")
+			putOutputRecord(t, s, scope, record)
+
+			var captured agent.RunRequest
+			runs := 0
+			deps := minimalDeps(&mockRunner{runFunc: func(_ context.Context, req agent.RunRequest) (agent.RunState, error) {
+				if runs == 0 {
+					captured = req
+				}
+				runs++
+				return successRunState(), nil
+			}})
+			deps.WorkDir = repo
+			deps.Supervisor = s
+			deps.GroupScope = scope
+			input := contextFromTestInput()
+			input["context_from"] = []any{"child-2"}
+			if _, err := newSpecializedHandler(agentType, deps)(batchCtx(testBatchID(9)), input); err != nil {
+				t.Fatalf("handler error: %v", err)
+			}
+			if captured.Prompt.ProjectRoot == repo || captured.Prompt.ProjectRoot == "" {
+				t.Fatalf("child ProjectRoot = %q, want a provisioned worktree path", captured.Prompt.ProjectRoot)
+			}
+			want := contextFromTestTask(t) + "\n\n" + renderInheritedContext([]agent.SubAgentOutput{record})
+			if got := captured.Prompt.Conversation[0].Content; got != want {
+				t.Fatalf("worktree child task content =\n%q\nwant\n%q", got, want)
+			}
+		})
+	}
+}
+
+func TestSpecializedHandler_WorktreeChildContextFromFailureCreatesNoWorktree(t *testing.T) {
+	t.Parallel()
+	repo := setupTestRepo(t)
+	s := NewSupervisor(SupervisorOptions{MaxParallel: 1})
+	scope := newOutputScope(s)
+	deps := minimalDeps(&mockRunner{runFunc: func(_ context.Context, _ agent.RunRequest) (agent.RunState, error) {
+		t.Fatal("runner called after a context_from rejection")
+		return agent.RunState{}, nil
+	}})
+	deps.WorkDir = repo
+	deps.Supervisor = s
+	deps.GroupScope = scope
+	input := contextFromTestInput()
+	input["context_from"] = []any{"child-9"}
+
+	_, err := newSpecializedHandler(AgentTypeCode, deps)(batchCtx(testBatchID(9)), input)
+	if err == nil || !strings.Contains(err.Error(), "sub_agent: context_from rejected, nothing was dispatched:") {
+		t.Fatalf("handler error = %v, want a context_from rejection", err)
+	}
+	if _, statErr := os.Stat(filepath.Join(repo, ".steiner", "worktrees")); !os.IsNotExist(statErr) {
+		t.Fatalf("worktree directory status = %v, want it absent", statErr)
+	}
+	if s.HasPending() {
+		t.Fatal("context_from rejection enqueued a child")
+	}
+}

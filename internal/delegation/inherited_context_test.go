@@ -48,6 +48,15 @@ func completeRecord(id, agentType, output string) agent.SubAgentOutput {
 	}
 }
 
+// TestInheritedContextWindowPercentDivides100 pins the overflow-safe cap
+// assumption: inheritedContextSection divides by 100/percent instead of
+// multiplying by percent, so percent must divide 100 exactly.
+func TestInheritedContextWindowPercentDivides100(t *testing.T) {
+	if 100%inheritedContextWindowPercent != 0 {
+		t.Fatalf("inheritedContextWindowPercent = %d, want a divisor of 100", inheritedContextWindowPercent)
+	}
+}
+
 func TestParseContextFrom(t *testing.T) {
 	t.Run("absent null and empty", func(t *testing.T) {
 		cases := []struct {
