@@ -507,71 +507,152 @@ func TestOutputRecordsConcurrentAcceptPublishSnapshot(t *testing.T) {
 	}
 }
 
-// TestOutputRecordStaleBlockingPublishKeepsNewRunPending reproduces the window
-// where ClearFinishedSubAgents prunes a finished blocking state and a follow_up
-// re-enqueues its agent ID before the blocking waiter wakes. The waiter's stale
-// publish must leave the newer pending record untouched.
-func TestOutputRecordStaleBlockingPublishKeepsNewRunPending(t *testing.T) {
-	s := NewSupervisor(SupervisorOptions{MaxParallel: 1})
-	scope := newOutputScope(s)
-	first := newAsyncChild("a", "")
-	first.job.GroupScope = scope
-	first.job.Objective = "first objective"
-	// Enqueue without a waiter: the blocking state finishes and is cleared, and
-	// the test then replays the waiter's publish on the stale state.
-	if _, err := s.enqueue(batchCtx(testBatchID(1)), first.job, true); err != nil {
-		t.Fatalf("enqueue first run: %v", err)
+// enqueueBlocking starts a blocking run without a waiter and returns its state
+// once the child's Execute has begun.
+func enqueueBlocking(t *testing.T, s *Supervisor, scope string, child *asyncChild, batchID string) *jobState {
+	t.Helper()
+	child.job.GroupScope = scope
+	if _, err := s.enqueue(batchCtx(batchID), child.job, true); err != nil {
+		t.Fatalf("enqueue blocking run %s: %v", child.job.AgentID, err)
 	}
-	waitClosed(t, first.started, "first run start")
-	close(first.release)
-	waitFinished(t, s, "a")
-	stale := jobFor(s, "a")
-	if stale == nil {
-		t.Fatal("first blocking state missing")
+	waitClosed(t, child.started, child.job.AgentID+" start")
+	state := jobFor(s, child.job.AgentID)
+	if state == nil {
+		t.Fatalf("blocking state for %s missing", child.job.AgentID)
 	}
-	if remaining := s.ClearFinishedSubAgents(scope); remaining != 0 {
-		t.Fatalf("ClearFinishedSubAgents = %d, want 0", remaining)
-	}
-	if jobFor(s, "a") != nil {
-		t.Fatal("cleared blocking state retained")
-	}
+	return state
+}
 
-	second := newAsyncChild("a", "")
-	second.job.GroupScope = scope
-	second.job.Objective = "second objective"
-	if _, err := s.enqueue(batchCtx(testBatchID(2)), second.job, true); err != nil {
-		t.Fatalf("enqueue second run: %v", err)
-	}
-	fresh := jobFor(s, "a")
-	if fresh == nil {
-		t.Fatal("second blocking state missing")
-	}
+// finishBlocking releases a blocking child and waits for its state to finish.
+func finishBlocking(t *testing.T, s *Supervisor, child *asyncChild) {
+	t.Helper()
+	close(child.release)
+	waitFinished(t, s, child.job.AgentID)
+}
 
+// settleBlocking replays SpawnAndWait's locked tail for a blocking state.
+func settleBlocking(t *testing.T, s *Supervisor, state *jobState) {
+	t.Helper()
 	s.mu.Lock()
-	s.publishDeliveredLocked(stale)
-	stale.acked = true
-	s.pruneLocked(stale)
+	_, _ = s.settleBlockingLocked(state)
 	s.mu.Unlock()
+}
 
-	if jobFor(s, "a") != fresh {
-		t.Fatal("stale prune removed the newer blocking state")
-	}
-	record, ok := recordFor(t, s, scope, "a")
-	if !ok || record.Status != agent.SubAgentOutputPending || record.BatchID != testBatchID(2) || record.Objective != "second objective" || record.Output != "" {
-		t.Fatalf("stale publish changed the newer record: %+v, %v", record, ok)
-	}
+// TestOutputRecordRunGeneration pins which run may publish a record: the latest
+// accepted run does, a cleared run is not revoked, a superseded run is silent,
+// and seeding the scope drops every pending generation.
+func TestOutputRecordRunGeneration(t *testing.T) {
+	t.Run("cleared without superseding publishes", func(t *testing.T) {
+		s := NewSupervisor(SupervisorOptions{MaxParallel: 1})
+		scope := newOutputScope(s)
+		first := newAsyncChild("a", "")
+		state := enqueueBlocking(t, s, scope, first, testBatchID(1))
+		finishBlocking(t, s, first)
+		if remaining := s.ClearFinishedSubAgents(scope); remaining != 0 {
+			t.Fatalf("ClearFinishedSubAgents = %d, want 0", remaining)
+		}
+		if jobFor(s, "a") != nil {
+			t.Fatal("cleared blocking state retained")
+		}
+		settleBlocking(t, s, state)
+		record, ok := recordFor(t, s, scope, "a")
+		if !ok || record.Status != string(StatusComplete) || record.BatchID != testBatchID(1) || record.Output != "out-a" {
+			t.Fatalf("cleared blocking record = %+v, %v", record, ok)
+		}
+	})
 
-	// The live state still publishes normally once its run returns.
-	waitClosed(t, second.started, "second run start")
-	close(second.release)
-	waitFinished(t, s, "a")
-	s.mu.Lock()
-	s.publishDeliveredLocked(fresh)
-	s.mu.Unlock()
-	record, ok = recordFor(t, s, scope, "a")
-	if !ok || record.Status != string(StatusComplete) || record.BatchID != testBatchID(2) || record.Output != "out-a" {
-		t.Fatalf("current-state publish = %+v, %v", record, ok)
-	}
+	t.Run("superseded run does not publish", func(t *testing.T) {
+		s := NewSupervisor(SupervisorOptions{MaxParallel: 1})
+		scope := newOutputScope(s)
+		first := newAsyncChild("a", "")
+		stale := enqueueBlocking(t, s, scope, first, testBatchID(1))
+		finishBlocking(t, s, first)
+		if remaining := s.ClearFinishedSubAgents(scope); remaining != 0 {
+			t.Fatalf("ClearFinishedSubAgents = %d, want 0", remaining)
+		}
+		second := newAsyncChild("a", "")
+		second.job.Objective = "second objective"
+		fresh := enqueueBlocking(t, s, scope, second, testBatchID(2))
+		settleBlocking(t, s, stale)
+		record, ok := recordFor(t, s, scope, "a")
+		if !ok || record.Status != agent.SubAgentOutputPending || record.BatchID != testBatchID(2) || record.Objective != "second objective" || record.Output != "" {
+			t.Fatalf("stale run published over the newer record: %+v, %v", record, ok)
+		}
+		if jobFor(s, "a") != fresh {
+			t.Fatal("stale settlement removed the newer blocking state")
+		}
+		finishBlocking(t, s, second)
+		settleBlocking(t, s, fresh)
+		record, ok = recordFor(t, s, scope, "a")
+		if !ok || record.Status != string(StatusComplete) || record.BatchID != testBatchID(2) || record.Output != "out-a" {
+			t.Fatalf("latest run record = %+v, %v", record, ok)
+		}
+	})
+
+	t.Run("new run cleared after supersede still does not", func(t *testing.T) {
+		s := NewSupervisor(SupervisorOptions{MaxParallel: 1})
+		scope := newOutputScope(s)
+		first := newAsyncChild("a", "")
+		stale := enqueueBlocking(t, s, scope, first, testBatchID(1))
+		finishBlocking(t, s, first)
+		if remaining := s.ClearFinishedSubAgents(scope); remaining != 0 {
+			t.Fatalf("first ClearFinishedSubAgents = %d, want 0", remaining)
+		}
+		second := newAsyncChild("a", "")
+		second.job.Objective = "second objective"
+		fresh := enqueueBlocking(t, s, scope, second, testBatchID(2))
+		finishBlocking(t, s, second)
+		if remaining := s.ClearFinishedSubAgents(scope); remaining != 0 {
+			t.Fatalf("second ClearFinishedSubAgents = %d, want 0", remaining)
+		}
+		settleBlocking(t, s, stale)
+		record, ok := recordFor(t, s, scope, "a")
+		if !ok || record.Status != agent.SubAgentOutputPending || record.BatchID != testBatchID(2) {
+			t.Fatalf("stale run published over a cleared newer run: %+v, %v", record, ok)
+		}
+		settleBlocking(t, s, fresh)
+		record, ok = recordFor(t, s, scope, "a")
+		if !ok || record.Status != string(StatusComplete) || record.BatchID != testBatchID(2) || record.Output != "out-a" {
+			t.Fatalf("cleared latest run record = %+v, %v", record, ok)
+		}
+	})
+
+	t.Run("seed drops stale run generations", func(t *testing.T) {
+		s := NewSupervisor(SupervisorOptions{MaxParallel: 1})
+		scope := newOutputScope(s)
+		first := newAsyncChild("a", "")
+		stale := enqueueBlocking(t, s, scope, first, testBatchID(1))
+		finishBlocking(t, s, first)
+		if remaining := s.ClearFinishedSubAgents(scope); remaining != 0 {
+			t.Fatalf("ClearFinishedSubAgents = %d, want 0", remaining)
+		}
+		s.SeedSubAgentOutputs(scope, agent.SubAgentOutputLedger{
+			Version: agent.SubAgentOutputLedgerVersion,
+			Records: []agent.SubAgentOutput{{
+				AgentID:   "a",
+				AgentType: string(AgentTypeExplore),
+				Status:    agent.SubAgentOutputPending,
+				Objective: "seeded objective",
+				BatchID:   "seeded-batch",
+			}},
+		})
+		settleBlocking(t, s, stale)
+		record, ok := recordFor(t, s, scope, "a")
+		if !ok || record.Status != agent.SubAgentOutputPending || record.Objective != "seeded objective" || record.BatchID != "seeded-batch" || record.Output != "" {
+			t.Fatalf("stale run changed the seeded record: %+v, %v", record, ok)
+		}
+
+		// A run accepted after the seed gets a fresh generation and publishes.
+		third := newAsyncChild("a", "")
+		third.job.Objective = "post-seed objective"
+		fresh := enqueueBlocking(t, s, scope, third, testBatchID(3))
+		finishBlocking(t, s, third)
+		settleBlocking(t, s, fresh)
+		record, ok = recordFor(t, s, scope, "a")
+		if !ok || record.Status != string(StatusComplete) || record.Objective != "post-seed objective" || record.BatchID != testBatchID(3) || record.Output != "out-a" {
+			t.Fatalf("post-seed run record = %+v, %v", record, ok)
+		}
+	})
 }
 
 func TestOutputRecordCancelledPublishesStatusWithoutOutput(t *testing.T) {

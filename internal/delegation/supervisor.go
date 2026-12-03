@@ -109,11 +109,14 @@ type jobState struct {
 	group       *jobGroup
 	completion  *agent.SubAgentCompletion
 	finalOutput string
-	route       completionRoute
-	done        chan struct{}
-	exited      chan struct{}
-	result      tool.ExecutionResult
-	err         error
+	// outputRun is the run generation of this job's output record; zero when
+	// the job recorded none.
+	outputRun uint64
+	route     completionRoute
+	done      chan struct{}
+	exited    chan struct{}
+	result    tool.ExecutionResult
+	err       error
 }
 
 // Supervisor owns detached sub-agent lifecycles for one runtime.
@@ -141,6 +144,8 @@ type Supervisor struct {
 	scopeSeq uint64
 	scopes   map[string]*delegationGroupScope
 
+	// outputRunSeq stamps accepted output records with run generations.
+	outputRunSeq uint64
 	// origin identifies this supervisor process in output records.
 	origin string
 }
@@ -183,12 +188,7 @@ func (s *Supervisor) SpawnAndWait(handlerCtx context.Context, job ChildJob) (too
 		select {
 		case <-state.done:
 			s.mu.Lock()
-			s.publishDeliveredLocked(state)
-			state.acked = true
-			s.pruneLocked(state)
-			result := state.result
-			result.DelegationAdmission = admissionForState(state)
-			err := tool.WithDelegationAdmission(state.err, result.DelegationAdmission)
+			result, err := s.settleBlockingLocked(state)
 			s.mu.Unlock()
 			return result, err
 		case <-cancelled:
@@ -196,6 +196,18 @@ func (s *Supervisor) SpawnAndWait(handlerCtx context.Context, job ChildJob) (too
 			s.CancelAgent(job.AgentID, false, CancelCauseUser)
 		}
 	}
+}
+
+// settleBlockingLocked publishes a finished blocking job's output record,
+// acknowledges it and prunes it. It must run with Supervisor.mu held and is the
+// single tail shared by SpawnAndWait and the blocking record tests.
+func (s *Supervisor) settleBlockingLocked(state *jobState) (tool.ExecutionResult, error) {
+	s.publishDeliveredLocked(state)
+	state.acked = true
+	s.pruneLocked(state)
+	result := state.result
+	result.DelegationAdmission = admissionForState(state)
+	return result, tool.WithDelegationAdmission(state.err, result.DelegationAdmission)
 }
 
 func admissionFor(ctx context.Context, job ChildJob, status string) *tool.DelegationAdmission {

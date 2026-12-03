@@ -15,6 +15,10 @@ type delegationGroupScope struct {
 	names map[string]string
 	// outputs holds one record per accepted agent, keyed by agent ID.
 	outputs map[string]agent.SubAgentOutput
+	// outputRuns holds the run generation of the latest accepted record per
+	// agent ID. Clearing a run keeps its entry; superseding or seeding the
+	// scope replaces or drops it.
+	outputRuns map[string]uint64
 	// sealedThrough is the highest tool batch sequence sealed in this scope.
 	// Batches in a scope run sequentially with increasing sequence numbers, so
 	// one counter closes every batch up to it without per-batch state.
@@ -29,8 +33,9 @@ func (s *Supervisor) newGroupScope(seed agent.DelegationGroupLedger) string {
 	s.scopeSeq++
 	id := fmt.Sprintf("scope-%d", s.scopeSeq)
 	state := &delegationGroupScope{
-		names:   make(map[string]string),
-		outputs: make(map[string]agent.SubAgentOutput),
+		names:      make(map[string]string),
+		outputs:    make(map[string]agent.SubAgentOutput),
+		outputRuns: make(map[string]uint64),
 	}
 	for _, name := range seed.Clone().Names {
 		state.names[name] = ""

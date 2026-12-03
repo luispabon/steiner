@@ -19,7 +19,8 @@ import (
 // recordAcceptedLocked writes the pending output record for a job that has
 // just been registered. It must run with Supervisor.mu held, in the same
 // section that stores the job in s.jobs. A job without a group scope, or one
-// whose scope is already gone, records nothing.
+// whose scope is already gone, records nothing. Each accepted record gets a
+// fresh run generation so a superseded run's delivery cannot publish over it.
 func (s *Supervisor) recordAcceptedLocked(state *jobState) {
 	if state.job.GroupScope == "" {
 		return
@@ -28,6 +29,9 @@ func (s *Supervisor) recordAcceptedLocked(state *jobState) {
 	if scope == nil {
 		return
 	}
+	s.outputRunSeq++
+	state.outputRun = s.outputRunSeq
+	scope.outputRuns[state.job.AgentID] = state.outputRun
 	scope.outputs[state.job.AgentID] = agent.SubAgentOutput{
 		AgentID:   state.job.AgentID,
 		AgentType: string(state.job.AgentType),
@@ -41,16 +45,16 @@ func (s *Supervisor) recordAcceptedLocked(state *jobState) {
 // publishDeliveredLocked publishes the completion of a job the parent has
 // received: the record takes the completion status and, for a complete
 // result, the exact output the parent got. A missing record or scope is a
-// no-op, so a record stays pending when its scope is deleted first. Only the
-// state that currently owns the agent ID may publish: a cleared blocking state
-// can wake after a follow_up re-enqueued the ID and must not clobber the fresh
-// pending record.
+// no-op, so a record stays pending when its scope is deleted first. The latest
+// accepted run of an agent ID publishes: clearing a run does not revoke it, but
+// a newer accepted run supersedes it, and a re-seeded scope drops every pending
+// generation.
 func (s *Supervisor) publishDeliveredLocked(state *jobState) {
-	if state.completion == nil || s.jobs[state.job.AgentID] != state {
+	if state.completion == nil || state.outputRun == 0 {
 		return
 	}
 	scope := s.scopes[state.job.GroupScope]
-	if scope == nil {
+	if scope == nil || scope.outputRuns[state.job.AgentID] != state.outputRun {
 		return
 	}
 	record, ok := scope.outputs[state.job.AgentID]
@@ -73,6 +77,7 @@ func (s *Supervisor) SeedSubAgentOutputs(scope string, l agent.SubAgentOutputLed
 	s.mu.Lock()
 	if state := s.scopes[scope]; state != nil {
 		state.outputs = make(map[string]agent.SubAgentOutput, len(l.Records))
+		state.outputRuns = make(map[string]uint64)
 		for _, record := range l.Records {
 			state.outputs[record.AgentID] = record
 		}
