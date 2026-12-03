@@ -34,9 +34,8 @@ func runTurnCount(state agent.RunState, priorTurns int) int {
 	return state.TurnCount - priorTurns
 }
 
-// noTurnBaseline reports the conversation that cannot separate runs: priorTurns
-// is zero and no message carries a turn. That is a fresh delegation or a test
-// double, so run-local attribution covers the whole conversation.
+// noTurnBaseline reports a priorTurns at or below zero against a conversation
+// with no turn stamps, where run-local attribution covers every message.
 func noTurnBaseline(conversation []agent.Message, priorTurns int) bool {
 	return priorTurns <= 0 && agent.HighestTurn(conversation) == 0
 }
