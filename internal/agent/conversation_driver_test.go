@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -21,6 +22,23 @@ func driverMutexAccessible(d *ConversationDriver) bool {
 		state := d.state
 		d.mu.Unlock()
 		_ = state
+		close(accessed)
+	}()
+	select {
+	case <-accessed:
+		return true
+	case <-time.After(driverTestTimeout):
+		return false
+	}
+}
+
+func driverOutputMutexAccessible(d *ConversationDriver) bool {
+	accessed := make(chan struct{})
+	go func() {
+		d.outputMu.Lock()
+		ledger := d.lastOutputLedger
+		d.outputMu.Unlock()
+		_ = ledger
 		close(accessed)
 	}()
 	select {
@@ -144,6 +162,225 @@ func TestSnapshotDelegationGroupsSeedWithoutCallback(t *testing.T) {
 	if len(snap.GroupLedger.Names) != 1 || snap.GroupLedger.Names[0] != "saved" {
 		t.Fatalf("snapshot ledger = %#v", snap.GroupLedger)
 	}
+}
+
+func TestSnapshotSubAgentOutputsOutsideLockAndClones(t *testing.T) {
+	seed := SubAgentOutputLedger{Version: SubAgentOutputLedgerVersion, LastAgentSeq: 1, Records: []SubAgentOutput{{AgentID: "seed", Status: SubAgentOutputPending}}}
+	callbackLedger := SubAgentOutputLedger{Version: SubAgentOutputLedgerVersion, LastAgentSeq: 2, Records: []SubAgentOutput{{AgentID: "callback", Status: "complete"}}}
+	calls := 0
+	var driver *ConversationDriver
+	driver = NewConversationDriver(DriverOptions{
+		OutputLedger: &seed,
+		SnapshotSubAgentOutputs: func() (SubAgentOutputLedger, bool) {
+			calls++
+			if !driverMutexAccessible(driver) || !driverOutputMutexAccessible(driver) {
+				t.Error("driver lock held while snapshotting sub-agent outputs")
+			}
+			return callbackLedger, true
+		},
+	}, nil, ConversationLineage{})
+	seed.Records[0].AgentID = "mutated seed"
+	snap := driver.Snapshot()
+	if got := snap.OutputLedger; got.Version != SubAgentOutputLedgerVersion || got.LastAgentSeq != 2 ||
+		len(got.Records) != 1 || got.Records[0].AgentID != "callback" {
+		t.Fatalf("snapshot output ledger = %#v", got)
+	}
+	if calls != 1 {
+		t.Fatalf("callback calls = %d, want 1", calls)
+	}
+	snap.OutputLedger.Records[0].AgentID = "mutated snapshot"
+	if callbackLedger.Records[0].AgentID != "callback" {
+		t.Fatalf("snapshot aliases callback ledger: %#v", callbackLedger)
+	}
+}
+
+func TestSnapshotSubAgentOutputsFallback(t *testing.T) {
+	seed := SubAgentOutputLedger{Version: SubAgentOutputLedgerVersion, LastAgentSeq: 1, Records: []SubAgentOutput{{AgentID: "seed"}}}
+	callbackLedger := SubAgentOutputLedger{Version: SubAgentOutputLedgerVersion, LastAgentSeq: 2, Records: []SubAgentOutput{{AgentID: "callback"}}}
+	ok := false
+	driver := NewConversationDriver(DriverOptions{
+		OutputLedger: &seed,
+		SnapshotSubAgentOutputs: func() (SubAgentOutputLedger, bool) {
+			return callbackLedger, ok
+		},
+	}, nil, ConversationLineage{})
+	tests := []struct {
+		name      string
+		ok        bool
+		wantAgent string
+		wantSeq   uint64
+	}{
+		{name: "failed snapshot uses seed", wantAgent: "seed", wantSeq: 1},
+		{name: "successful snapshot records callback", ok: true, wantAgent: "callback", wantSeq: 2},
+		{name: "failure after success keeps last successful", wantAgent: "callback", wantSeq: 2},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ok = tt.ok
+			got := driver.Snapshot().OutputLedger
+			if got.Version != SubAgentOutputLedgerVersion || got.LastAgentSeq != tt.wantSeq ||
+				len(got.Records) != 1 || got.Records[0].AgentID != tt.wantAgent {
+				t.Fatalf("output ledger = %#v, want agent %q seq %d", got, tt.wantAgent, tt.wantSeq)
+			}
+		})
+	}
+	snap := driver.Snapshot()
+	snap.OutputLedger.Records[0].AgentID = "mutated snapshot"
+	if got := driver.Snapshot().OutputLedger; len(got.Records) != 1 || got.Records[0].AgentID != "callback" {
+		t.Fatalf("fallback ledger aliases returned snapshot: %#v", got)
+	}
+}
+
+func TestSnapshotSubAgentOutputsSeedWithoutCallback(t *testing.T) {
+	seed := SubAgentOutputLedger{Version: SubAgentOutputLedgerVersion, LastAgentSeq: 3, Records: []SubAgentOutput{{AgentID: "seed"}}}
+	driver := NewConversationDriver(DriverOptions{OutputLedger: &seed}, nil, ConversationLineage{})
+	seed.Records[0].AgentID = "mutated seed"
+	snap := driver.Snapshot().OutputLedger
+	if snap.Version != SubAgentOutputLedgerVersion || snap.LastAgentSeq != 3 || len(snap.Records) != 1 || snap.Records[0].AgentID != "seed" {
+		t.Fatalf("snapshot output ledger = %#v", snap)
+	}
+	empty := NewConversationDriver(DriverOptions{}, nil, ConversationLineage{})
+	if got := empty.Snapshot().OutputLedger; got.Version != 0 || len(got.Records) != 0 {
+		t.Fatalf("unseeded output ledger = %#v, want zero", got)
+	}
+}
+
+func TestSaveTransitionSnapshotsSubAgentOutputsOutsideLock(t *testing.T) {
+	tests := []struct {
+		name string
+		run  func(*driverHarness)
+	}{
+		{
+			name: "dispatch and run checkpoints",
+			run: func(h *driverHarness) {
+				h.start()
+				h.d.Submit("go", nil, SubmitMeta{})
+				h.nextRun().finish()
+				h.waitQuiescent()
+			},
+		},
+		{
+			name: "cancellation and finalization",
+			run: func(h *driverHarness) {
+				h.start()
+				h.d.Submit("go", nil, SubmitMeta{})
+				h.nextRun()
+				h.closeDriver()
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			seed := SubAgentOutputLedger{Version: SubAgentOutputLedgerVersion, LastAgentSeq: 1, Records: []SubAgentOutput{{AgentID: "seed"}}}
+			live := SubAgentOutputLedger{Version: SubAgentOutputLedgerVersion, LastAgentSeq: 2, Records: []SubAgentOutput{{AgentID: "live"}}}
+			var driver *ConversationDriver
+			var blocked atomic.Bool
+			h := newDriverHarnessOpts(t, nil, nil, func(opts *DriverOptions) {
+				opts.OutputLedger = &seed
+				opts.SnapshotSubAgentOutputs = func() (SubAgentOutputLedger, bool) {
+					if !driverMutexAccessible(driver) || !driverOutputMutexAccessible(driver) {
+						blocked.Store(true)
+					}
+					return live, true
+				}
+			})
+			driver = h.d
+			tt.run(h)
+			h.closeDriver()
+			if blocked.Load() {
+				t.Fatal("output snapshot callback could not access driver locks")
+			}
+			h.mu.Lock()
+			saves := slices.Clone(h.saves)
+			h.mu.Unlock()
+			if len(saves) < 2 {
+				t.Fatalf("got %d saves, want multiple transition snapshots", len(saves))
+			}
+			for i := range saves {
+				got := saves[i].OutputLedger
+				if got.Version != SubAgentOutputLedgerVersion || got.LastAgentSeq != 2 ||
+					len(got.Records) != 1 || got.Records[0].AgentID != "live" {
+					t.Fatalf("save %d output ledger = %#v", i, got)
+				}
+				saves[i].OutputLedger.Records[0].AgentID = "mutated saved ledger"
+			}
+			if live.Records[0].AgentID != "live" {
+				t.Fatalf("saved snapshot aliases callback ledger: %#v", live)
+			}
+		})
+	}
+}
+
+func TestCloseSaveFallsBackToLastSubAgentOutputs(t *testing.T) {
+	seed := SubAgentOutputLedger{Version: SubAgentOutputLedgerVersion, LastAgentSeq: 1, Records: []SubAgentOutput{{AgentID: "seed"}}}
+	live := SubAgentOutputLedger{Version: SubAgentOutputLedgerVersion, LastAgentSeq: 2, Records: []SubAgentOutput{{AgentID: "live"}}}
+	var ok atomic.Bool
+	ok.Store(true)
+	h := newDriverHarnessOpts(t, nil, nil, func(opts *DriverOptions) {
+		opts.OutputLedger = &seed
+		opts.SnapshotSubAgentOutputs = func() (SubAgentOutputLedger, bool) {
+			if !ok.Load() {
+				return SubAgentOutputLedger{}, false
+			}
+			return live, true
+		}
+	})
+	h.start()
+	h.d.Submit("go", nil, SubmitMeta{})
+	h.nextRun().finish()
+	h.waitQuiescent()
+	ok.Store(false)
+	h.closeDriver()
+	h.mu.Lock()
+	saves := slices.Clone(h.saves)
+	h.mu.Unlock()
+	if len(saves) < 2 {
+		t.Fatalf("got %d saves, want multiple transition snapshots", len(saves))
+	}
+	last := saves[len(saves)-1].OutputLedger
+	if last.Version != SubAgentOutputLedgerVersion || last.LastAgentSeq != 2 ||
+		len(last.Records) != 1 || last.Records[0].AgentID != "live" {
+		t.Fatalf("close save output ledger = %#v, want last successful", last)
+	}
+}
+
+func TestSnapshotSubAgentOutputsConcurrent(t *testing.T) {
+	seed := SubAgentOutputLedger{Version: SubAgentOutputLedgerVersion, LastAgentSeq: 1, Records: []SubAgentOutput{{AgentID: "seed"}}}
+	callbackLedger := SubAgentOutputLedger{Version: SubAgentOutputLedgerVersion, LastAgentSeq: 2, Records: []SubAgentOutput{{AgentID: "callback"}}}
+	var ok atomic.Bool
+	ok.Store(true)
+	driver := NewConversationDriver(DriverOptions{
+		OutputLedger: &seed,
+		SnapshotSubAgentOutputs: func() (SubAgentOutputLedger, bool) {
+			if !ok.Load() {
+				return SubAgentOutputLedger{}, false
+			}
+			return callbackLedger, true
+		},
+	}, nil, ConversationLineage{})
+	var wg sync.WaitGroup
+	for i := 0; i < 8; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			for j := 0; j < 100; j++ {
+				ok.Store((i+j)%2 == 0)
+				got := driver.Snapshot().OutputLedger
+				if got.Version != SubAgentOutputLedgerVersion || len(got.Records) != 1 {
+					t.Errorf("snapshot output ledger = %#v", got)
+					return
+				}
+				switch got.Records[0].AgentID {
+				case "seed", "callback":
+				default:
+					t.Errorf("snapshot returned unexpected record %q", got.Records[0].AgentID)
+					return
+				}
+				got.Records[0].AgentID = "mutated snapshot"
+			}
+		}(i)
+	}
+	wg.Wait()
 }
 
 type fakeBackground struct {

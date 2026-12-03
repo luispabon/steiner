@@ -47,7 +47,7 @@ func (d *ConversationDriver) Snapshot() DriverSnapshot {
 	d.mu.Lock()
 	snap := d.snapshotLocked()
 	d.mu.Unlock()
-	return d.withGroupLedger(snap)
+	return d.withDelegationState(snap)
 }
 
 func (d *ConversationDriver) snapshotLocked() DriverSnapshot {
@@ -58,13 +58,33 @@ func (d *ConversationDriver) snapshotLocked() DriverSnapshot {
 	return snap
 }
 
-func (d *ConversationDriver) withGroupLedger(snap DriverSnapshot) DriverSnapshot {
+func (d *ConversationDriver) withDelegationState(snap DriverSnapshot) DriverSnapshot {
 	ledger := d.opts.GroupLedger
 	if d.opts.SnapshotDelegationGroups != nil {
 		ledger = d.opts.SnapshotDelegationGroups()
 	}
 	snap.GroupLedger = ledger.Clone()
+	snap.OutputLedger = d.snapshotOutputLedger()
 	return snap
+}
+
+// snapshotOutputLedger records and returns the sub-agent output ledger. The
+// host callback runs without the driver lock. A nil callback or a failed
+// snapshot falls back to the last recorded ledger. Concurrent successful
+// snapshots may arrive out of order, so a stale result can replace a newer
+// one; hosts that need strict ordering must serialise their callback.
+func (d *ConversationDriver) snapshotOutputLedger() SubAgentOutputLedger {
+	if d.opts.SnapshotSubAgentOutputs != nil {
+		if current, ok := d.opts.SnapshotSubAgentOutputs(); ok {
+			clone := current.Clone()
+			d.outputMu.Lock()
+			d.lastOutputLedger = clone
+			d.outputMu.Unlock()
+		}
+	}
+	d.outputMu.Lock()
+	defer d.outputMu.Unlock()
+	return d.lastOutputLedger.Clone()
 }
 
 func (d *ConversationDriver) hasPendingLocked() bool {

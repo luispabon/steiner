@@ -66,6 +66,9 @@ type DriverSnapshot struct {
 	Lineage      ConversationLineage
 	Ledger       []SubAgentLedgerEntry
 	GroupLedger  DelegationGroupLedger
+	// OutputLedger is the durable set of sub-agent outputs. Hosts persist it;
+	// the driver does not read it back.
+	OutputLedger SubAgentOutputLedger
 	// LastMainRequest is the last successful main request carried between
 	// runs. Hosts persist it so a resumed session keeps its prompt-cache age;
 	// it is never part of the lineage.
@@ -87,8 +90,16 @@ type DriverOptions struct {
 	Background BackgroundAgents
 	// GroupLedger seeds durable delegation group state when no snapshot callback is bound.
 	GroupLedger DelegationGroupLedger
-	// SnapshotDelegationGroups captures current supervisor group state.
+	// SnapshotDelegationGroups captures current supervisor group state. It runs
+	// outside the driver lock.
 	SnapshotDelegationGroups func() DelegationGroupLedger
+	// OutputLedger seeds durable sub-agent output state, used until a snapshot
+	// callback first succeeds.
+	OutputLedger *SubAgentOutputLedger
+	// SnapshotSubAgentOutputs captures current supervisor output state and
+	// reports whether it is meaningful. A false result falls back to the last
+	// ledger the driver recorded. It runs outside the driver lock.
+	SnapshotSubAgentOutputs func() (SubAgentOutputLedger, bool)
 	// Steers may be nil (headless oneshot).
 	Steers *SteerQueue
 	// ProcessSteers rewrites queued steering messages before delivery and
@@ -162,6 +173,14 @@ type ConversationDriver struct {
 	// and lineage advancement leave it unchanged.
 	lastMainRequest LastMainRequest
 
+	// outputMu is a leaf lock guarding lastOutputLedger. It is never held
+	// while host callbacks run.
+	outputMu sync.Mutex
+	// lastOutputLedger is the most recent successful sub-agent output
+	// snapshot, or the seed. Concurrent successful snapshots may be recorded
+	// out of order, so the newest result can be replaced by an older one.
+	lastOutputLedger SubAgentOutputLedger
+
 	lastEmitted   driverStateKey
 	emitted       bool
 	pendingEvents []output.Event
@@ -180,16 +199,22 @@ func NewConversationDriver(opts DriverOptions, conv []Message, lineage Conversat
 		clock = realClock{}
 	}
 	opts.GroupLedger = opts.GroupLedger.Clone()
+	opts.OutputLedger = CloneSubAgentOutputLedger(opts.OutputLedger)
+	lastOutputLedger := SubAgentOutputLedger{}
+	if opts.OutputLedger != nil {
+		lastOutputLedger = opts.OutputLedger.Clone()
+	}
 	return &ConversationDriver{
-		opts:            opts,
-		clock:           clock,
-		conv:            slices.Clone(conv),
-		lineage:         lineage.Clone(),
-		lastMainRequest: opts.LastMainRequest,
-		state:           DriverIdle,
-		changed:         make(chan struct{}),
-		wake:            make(chan struct{}, 1),
-		done:            make(chan struct{}),
+		opts:             opts,
+		clock:            clock,
+		conv:             slices.Clone(conv),
+		lineage:          lineage.Clone(),
+		lastMainRequest:  opts.LastMainRequest,
+		lastOutputLedger: lastOutputLedger,
+		state:            DriverIdle,
+		changed:          make(chan struct{}),
+		wake:             make(chan struct{}, 1),
+		done:             make(chan struct{}),
 	}
 }
 
@@ -308,7 +333,7 @@ func (d *ConversationDriver) step(ctx context.Context) bool {
 	}
 	snap := d.snapshotLocked()
 	d.unlockEmit()
-	d.save(ctx, d.withGroupLedger(snap))
+	d.save(ctx, d.withDelegationState(snap))
 
 	out, err := d.opts.Run(runCtx, in)
 	cancel()
@@ -417,7 +442,7 @@ func (d *ConversationDriver) saveAndUnlock(ctx context.Context, more bool) bool 
 	snap := d.snapshotLocked()
 	d.saving++
 	d.unlockEmit()
-	d.save(ctx, d.withGroupLedger(snap))
+	d.save(ctx, d.withDelegationState(snap))
 	d.mu.Lock()
 	d.saving--
 	d.unlockEmit()
