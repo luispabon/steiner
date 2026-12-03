@@ -359,6 +359,42 @@ func TestSeedSubAgentOutputsReplacesRecordsAndRaisesCounter(t *testing.T) {
 	}
 }
 
+// TestSeedSubAgentOutputsRaisesMintedIDFloor seeds saved records whose
+// sequences run past LastAgentSeq and checks the next minted ID clears both.
+func TestSeedSubAgentOutputsRaisesMintedIDFloor(t *testing.T) {
+	original := agentCounter.Load()
+	t.Cleanup(func() { agentCounter.Store(original) })
+	resetAgentCounterForTesting()
+
+	s := NewSupervisor(SupervisorOptions{MaxParallel: 1})
+	scope := newOutputScope(s)
+	saved := []string{"child-6", "child-4"}
+	records := make([]agent.SubAgentOutput, 0, len(saved))
+	for _, id := range saved {
+		records = append(records, agent.SubAgentOutput{AgentID: id, Status: string(StatusComplete), Output: "saved"})
+	}
+	s.SeedSubAgentOutputs(scope, agent.SubAgentOutputLedger{
+		Version:      agent.SubAgentOutputLedgerVersion,
+		LastAgentSeq: 3,
+		Records:      records,
+	})
+
+	next := mintAgentID(t)
+	nextSeq, ok := ParseAgentSeq(next)
+	if !ok {
+		t.Fatalf("minted agent ID %q does not parse", next)
+	}
+	if nextSeq <= 3 {
+		t.Fatalf("minted agent ID %q does not exceed seeded LastAgentSeq 3", next)
+	}
+	for _, id := range saved {
+		seq, _ := ParseAgentSeq(id)
+		if nextSeq <= seq {
+			t.Fatalf("minted agent ID %q does not exceed saved record %q", next, id)
+		}
+	}
+}
+
 func TestSeedSubAgentOutputsNormalizesPendingRecordsToLost(t *testing.T) {
 	s := NewSupervisor(SupervisorOptions{MaxParallel: 1})
 	scope := newOutputScope(s)

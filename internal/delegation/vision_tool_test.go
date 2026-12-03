@@ -252,7 +252,7 @@ func TestVisionHandler_ContextFromFailureSkipsDispatch(t *testing.T) {
 	input["image_id"] = ref.ID
 	input["context_from"] = []any{"child-9"}
 	_, err := newVisionHandler(deps)(batchCtx(testBatchID(9)), input)
-	if err == nil || !strings.Contains(err.Error(), "vision: context_from rejected, nothing was dispatched:") {
+	if err == nil || !strings.Contains(err.Error(), "sub_agent: context_from rejected, nothing was dispatched:") {
 		t.Fatalf("handler error = %v, want a context_from rejection", err)
 	}
 	if !tool.IsModelGuidance(err) {
