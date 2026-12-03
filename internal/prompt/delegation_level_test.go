@@ -212,6 +212,7 @@ func TestDelegationInstructionsContextFromGuidance(t *testing.T) {
 		"`context_from` (optional, `sub_agent` and `follow_up`): IDs of sub-agents whose complete results you have received.",
 		"the call is rejected before anything is dispatched: reference fewer results or summarise them in Context instead.",
 		"Sub-agents see their brief and any results passed through `context_from`; they cannot delegate or ask the user.",
+		"Pass other sub-agents' results it has not seen through `context_from`.",
 	}
 	for _, level := range []config.OrchestrationLevel{config.OrchestrationLevelStandard, config.OrchestrationLevelLow} {
 		for _, async := range []bool{true, false} {

@@ -72,3 +72,18 @@ func TestSharedBlocksAreByteIdenticalAcrossSkills(t *testing.T) {
 		})
 	}
 }
+
+// TestSecurityAuditVerifierIsolation pins the clause that keeps verifier
+// sub-agents from receiving finder reasoning through context_from.
+func TestSecurityAuditVerifierIsolation(t *testing.T) {
+	const isolationClause = "Never pass `context_from` when dispatching a verifier"
+
+	loader := skill.Loader{BundledFS: skills.FS}
+	loaded, err := loader.Load(context.Background(), "security-audit")
+	if err != nil {
+		t.Fatalf("load skill %q: %v", "security-audit", err)
+	}
+	if count := strings.Count(loaded.Content, isolationClause); count != 1 {
+		t.Errorf("skills/security-audit/SKILL.md contains the verifier isolation clause %d times, want exactly 1", count)
+	}
+}
