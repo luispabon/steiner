@@ -41,6 +41,10 @@ type Session struct {
 	SubAgentLedger []agent.SubAgentLedgerEntry `json:"sub_agent_ledger,omitempty"`
 	// DelegationGroups records reserved group names for the session scope.
 	DelegationGroups *agent.DelegationGroupLedger `json:"delegation_groups,omitempty"`
+	// SubAgentOutputs records recorded sub-agent outputs and the sequence
+	// counter that allocates their ordering. Nil on records written before this
+	// field existed.
+	SubAgentOutputs *agent.SubAgentOutputLedger `json:"sub_agent_outputs,omitempty"`
 	// SessionDate records the local date the session started, as rendered parts,
 	// so a resumed or forked session reproduces the exact date line including the
 	// zone abbreviation. Nil on records written before this field existed.
@@ -206,6 +210,7 @@ func Fork(s Session) (Session, error) {
 		Skills:             s.Skills,
 		Lineage:            lineage,
 		DelegationGroups:   agent.CloneDelegationGroupLedger(s.DelegationGroups),
+		SubAgentOutputs:    agent.CloneSubAgentOutputLedger(s.SubAgentOutputs),
 		// The fork deliberately shares the parent's prompt cache key so the
 		// warm prefix carries over; CacheKey() heals pre-change records that
 		// have no stored key instead of propagating an empty one.

@@ -70,7 +70,7 @@ A non-streaming 400 whose body mentions `stream` and `must` or `required` is mat
 
 | Store | Location | Code | Holds |
 |---|---|---|---|
-| Sessions | `~/.config/steiner/sessions` | `session.Store` (`store.go`) | `session.Session`: model, mode, skills, `Lineage`, cache key, sub-agent ledger |
+| Sessions | `~/.config/steiner/sessions` | `session.Store` (`store.go`) | `session.Session`: model, mode, skills, `Lineage`, cache key, sub-agent ledger, sub-agent output ledger |
 | Compaction history | `~/.config/steiner/sessions/<sessionID>/history.md` | `session.HistoryArchive` (`history_archive.go`) | Markdown source removed by compaction |
 | Prompt history | `~/.config/steiner/history.log` | `history.Writer` | Input history |
 | Project directory | `.steiner/` in the project | `session.EnsureSteinerProjectDir` (`project_dir.go`) | Project state, with a `.gitignore` |
