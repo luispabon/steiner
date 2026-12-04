@@ -83,7 +83,7 @@ func TestSummarizeCompactionStageSignaledRetirementClearsBackendState(t *testing
 	msgs := compactionFallbackSummaryMessages()
 	state := RunState{Conversation: msgs, Lineage: newConversationLineage(msgs)}
 	latestID := state.Lineage.latestGenerationID()
-	state.Lineage = state.Lineage.withBackendState(latestID, []byte(`{"previous_response_id":"resp_1"}`), false)
+	state.Lineage = state.Lineage.withBackendState(latestID, []byte(`{"state":"s1"}`), false)
 	prov := &fakeProvider{responses: []provider.ChatResponse{compactionFallbackSummaryResponse(false)}}
 	req := compactionFallbackSummaryFixture(prov, &testRecorder{})
 
@@ -160,7 +160,7 @@ func TestCompactWithFallbackMainRetryKeepsSignaledRetirement(t *testing.T) {
 	msgs := compactionFallbackSummaryMessages()
 	state := RunState{Conversation: msgs, Lineage: newConversationLineage(msgs)}
 	latestID := state.Lineage.latestGenerationID()
-	state.Lineage = state.Lineage.withBackendState(latestID, []byte(`{"previous_response_id":"resp_1"}`), false)
+	state.Lineage = state.Lineage.withBackendState(latestID, []byte(`{"state":"s1"}`), false)
 
 	targetErr := markCompactionBackendStateRetired(errors.New("target retired its transcript"))
 	targetProv := &fakeProvider{chatFn: func(context.Context, provider.ChatRequest) (provider.ChatResponse, error) {

@@ -391,7 +391,7 @@ func TestBuildCompactionRequestFallbackOmitsBackendState(t *testing.T) {
 		t.Fatalf("compactionFallbackRequest() error = %v", err)
 	}
 	msgs := compactionFallbackSummaryMessages()
-	lineage := newConversationLineage(msgs).WithNewGenerationState(nil, msgs, json.RawMessage(`{"previous_response_id":"resp_1"}`))
+	lineage := newConversationLineage(msgs).WithNewGenerationState(nil, msgs, json.RawMessage(`{"state":"s1"}`))
 	state := RunState{Conversation: msgs, Lineage: lineage}
 	candidate := ConversationCandidate{Messages: msgs}
 
@@ -424,7 +424,7 @@ func TestBuildCompactionRequestFallbackOmitsBackendState(t *testing.T) {
 func TestSummarizeCompactionStageClearBackendStateScope(t *testing.T) {
 	t.Parallel()
 	msgs := compactionFallbackSummaryMessages()
-	lineage := newConversationLineage(msgs).WithNewGenerationState(nil, msgs, json.RawMessage(`{"previous_response_id":"resp_1"}`))
+	lineage := newConversationLineage(msgs).WithNewGenerationState(nil, msgs, json.RawMessage(`{"state":"s1"}`))
 	latestID := lineage.latestGenerationID()
 
 	tests := []struct {
