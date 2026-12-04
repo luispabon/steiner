@@ -9,14 +9,10 @@ import (
 	"time"
 )
 
-// TestCodexPacingCacheEffect tests whether the 4-second minimum request
-// interval (config.DefaultCodexMinRequestInterval) actually improves cache hit
-// rates, as docs/user/configuration.md claims: "Codex limits cache reuse when too
-// many requests from the same key land on cold cache shards. This interval
-// paces rapid bursts to reduce cold-shard cache misses."
-//
-// That claim has never been measured against a control. It costs 4 seconds on
-// every request in burst/exec mode, so it is worth checking.
+// TestCodexPacingCacheEffect measures whether the 4-second minimum request
+// interval (config.DefaultCodexMinRequestInterval) improves prompt cache hit
+// rates. The interval costs 4 seconds on every request in burst/exec mode, so
+// the effect is worth measuring.
 //
 // Both arms send an identical prefix under one prompt cache key, back to back,
 // differing only in the gap between requests. Well inside the ~5 minute cache
@@ -26,7 +22,7 @@ import (
 func TestCodexPacingCacheEffect(t *testing.T) {
 	raw := os.Getenv("STEINER_CODEX_PACING")
 	if raw == "" {
-		t.Skip("set STEINER_CODEX_PACING=<requests per arm> (e.g. 5) to test the pacing cache claim")
+		t.Skip("set STEINER_CODEX_PACING=<requests per arm> (e.g. 5) to measure the pacing cache effect")
 	}
 	perArm, err := strconv.Atoi(raw)
 	if err != nil || perArm < 2 {

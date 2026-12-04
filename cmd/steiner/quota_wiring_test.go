@@ -84,17 +84,18 @@ func TestRuntimeProviderFactoryMarksQuotaUsed(t *testing.T) {
 	}
 }
 
-// TestRuntimeProviderNilQuotaServiceIsSafe pins that a runtime without a quota
-// service still builds providers.
-func TestRuntimeProviderNilQuotaServiceIsSafe(t *testing.T) {
-	r := cliRunner{
-		runtime: cliRuntime{
-			providerFactory: func(provider.ResolvedModel, string) (provider.Provider, error) {
-				return &fakeProvider{}, nil
-			},
-		},
+// TestRuntimeProviderFactoryNilQuotaServiceIsSafe pins that a provider factory
+// built without a quota service still builds providers.
+func TestRuntimeProviderFactoryNilQuotaServiceIsSafe(t *testing.T) {
+	r := cliRunner{runtime: cliRuntime{providerFactory: buildRuntimeProviderFactory(nil, nil, nil, nil)}}
+	rm := provider.ResolvedModel{
+		Alias:                 "local",
+		ProviderAlias:         "local",
+		ProviderConfig:        config.ProviderConfig{Type: config.ProviderTypeOpenAICompat, BaseURL: "http://localhost:11434/v1"},
+		BackendModelID:        "test-model",
+		EffectiveProviderType: config.ProviderTypeOpenAICompat,
 	}
-	prov, err := r.runtimeProvider(codexResolvedModel("codex"))
+	prov, err := r.runtimeProvider(rm)
 	if err != nil || prov == nil {
 		t.Errorf("runtimeProvider() = %v, %v; want a provider and nil error", prov, err)
 	}

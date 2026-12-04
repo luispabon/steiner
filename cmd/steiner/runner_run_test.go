@@ -42,7 +42,7 @@ func newCodexRunner(t *testing.T) cliRunner {
 	}
 }
 
-func TestRuntimeProviderCodexHTTPNeverCached(t *testing.T) {
+func TestRuntimeProviderBuildsFreshCodexProviderPerCall(t *testing.T) {
 	setupCodexAuthFixture(t)
 	oldHTTP := newCodexResponses
 	t.Cleanup(func() { newCodexResponses = oldHTTP })

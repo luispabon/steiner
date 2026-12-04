@@ -40,8 +40,11 @@ func codexProbePrefix(t *testing.T) string {
 	return b.String()
 }
 
-// codexTestClientConfig builds a ClientConfig from the live OAuth token,
-// mirroring newCodexProvider in cmd/steiner/runtime_build_provider.go.
+// codexTestClientConfig builds a ClientConfig from the live OAuth token for a
+// live Codex probe. A token carrying an OpenAI API key sends that key to the
+// public OpenAI API base URL; a ChatGPT token sends the access token to the
+// ChatGPT backend URL with the account ID header. The model comes from
+// STEINER_CODEX_PROBE_MODEL, defaulting to gpt-5.6-luna.
 func codexTestClientConfig(t *testing.T) ClientConfig {
 	t.Helper()
 

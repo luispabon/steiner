@@ -120,16 +120,19 @@ func TestResponsesStreamErrorFrames(t *testing.T) {
 	nonIntStatus := strings.Replace(frame, `"status":429,`, `"status":"failed",`, 1)
 	quotedStatus := strings.Replace(frame, `"status":429,`, `"status":"429",`, 1)
 	belowStatus := strings.Replace(frame, `"status":429,`, `"status":399,`, 1)
+	at400Status := strings.Replace(frame, `"status":429,`, `"status":400,`, 1)
 	tests := []struct {
-		name     string
-		frame    string
-		wantHTTP bool
+		name       string
+		frame      string
+		wantHTTP   bool
+		wantStatus int
 	}{
-		{"status-bearing frame becomes HTTPError", frame, true},
-		{"frame without status stays plain", noStatus, false},
-		{"status below 400 stays plain", belowStatus, false},
-		{"non-integer status stays plain", nonIntStatus, false},
-		{"quoted integer status becomes HTTPError", quotedStatus, true},
+		{"status-bearing frame becomes HTTPError", frame, true, 429},
+		{"status exactly 400 becomes HTTPError", at400Status, true, 400},
+		{"frame without status stays plain", noStatus, false, 0},
+		{"status below 400 stays plain", belowStatus, false, 0},
+		{"non-integer status stays plain", nonIntStatus, false, 0},
+		{"quoted integer status becomes HTTPError", quotedStatus, true, 429},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -150,14 +153,17 @@ func TestResponsesStreamErrorFrames(t *testing.T) {
 				}
 				return
 			}
-			if httpErr.StatusCode != 429 {
-				t.Fatalf("status = %d", httpErr.StatusCode)
+			if httpErr.StatusCode != tt.wantStatus {
+				t.Fatalf("status = %d, want %d", httpErr.StatusCode, tt.wantStatus)
 			}
 			if got := httpErr.Header.Get("X-Codex-Primary-Used-Percent"); got != "100.0" {
 				t.Fatalf("header = %q, want 100.0", got)
 			}
-			if _, ok := AsUsageLimit(wrapUsageLimit("codex", err, time.Unix(1738880000, 0))); !ok {
-				t.Fatal("frame error not classified as usage limit")
+			// Usage-limit classification keys on status 429.
+			if tt.wantStatus == http.StatusTooManyRequests {
+				if _, ok := AsUsageLimit(wrapUsageLimit("codex", err, time.Unix(1738880000, 0))); !ok {
+					t.Fatal("frame error not classified as usage limit")
+				}
 			}
 		})
 	}
