@@ -2,6 +2,7 @@ package builtin
 
 import (
 	"fmt"
+	"math"
 	"strings"
 	"time"
 )
@@ -89,16 +90,17 @@ const (
 	defaultGrepHeadLimit      = 100
 	maxGrepHeadLimit          = 500
 	defaultBashTimeoutSeconds = 120
-	// maxBashTimeoutCapSeconds is the absolute bash timeout ceiling. Config
-	// validation mirrors it because internal/config cannot import this package.
-	maxBashTimeoutCapSeconds = 600
 	// defaultBashTimeoutCapSeconds is the finite fallback cap used when a
 	// programmatically constructed Env cap is non-positive or not a whole
 	// number of seconds.
 	defaultBashTimeoutCapSeconds = 120
-	defaultBashMaxOutputBytes    = 12288
-	maxBashMaxOutputBytes        = 32768
-	defaultFetchURLMaxSize       = 10 << 20
+	// maxBashTimeoutSeconds is the largest whole-second bash timeout that is
+	// representable both as a time.Duration and as an int on this platform.
+	// NewBashTool clamps larger programmatic Env caps to it.
+	maxBashTimeoutSeconds     = min(math.MaxInt64/int64(time.Second), math.MaxInt)
+	defaultBashMaxOutputBytes = 12288
+	maxBashMaxOutputBytes     = 32768
+	defaultFetchURLMaxSize    = 10 << 20
 	// fetchRawText reads up to MaxSize+1 bytes into memory. An opted-in 32 MiB
 	// fetch therefore holds about 32 MiB plus saveFetchedContent's copies.
 	maxFetchURLMaxSize    = 32 << 20
@@ -159,19 +161,20 @@ func validateGrep(in *GrepInput) error {
 }
 
 // resolveBashTimeoutCapSeconds converts a configured bash timeout cap into
-// whole seconds. Config validation guarantees a positive whole-second value
-// no larger than maxBashTimeoutCapSeconds, but programmatic Env construction
-// bypasses it: a cap above the ceiling clamps to maxBashTimeoutCapSeconds,
-// and a non-positive cap or one that is not an exact multiple of a second
-// falls back to the 120-second default.
+// whole seconds. Config validation guarantees a positive whole-second value,
+// but programmatic Env construction bypasses it: a non-positive cap or one that
+// is not an exact multiple of a second falls back to the 120-second default.
+// A larger cap is preserved up to maxBashTimeoutSeconds, so the handler's
+// time.Duration conversion cannot overflow.
 func resolveBashTimeoutCapSeconds(cap time.Duration) int {
-	if cap > time.Duration(maxBashTimeoutCapSeconds)*time.Second {
-		return maxBashTimeoutCapSeconds
-	}
 	if cap <= 0 || cap%time.Second != 0 {
 		return defaultBashTimeoutCapSeconds
 	}
-	return int(cap / time.Second)
+	seconds := int64(cap / time.Second)
+	if seconds > maxBashTimeoutSeconds {
+		seconds = maxBashTimeoutSeconds
+	}
+	return int(seconds)
 }
 
 // normalizeBash applies defaults and caps to bash input. maxTimeoutSeconds is

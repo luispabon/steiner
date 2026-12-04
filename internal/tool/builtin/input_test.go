@@ -2,6 +2,7 @@ package builtin
 
 import (
 	"math"
+	"strconv"
 	"testing"
 	"time"
 )
@@ -145,7 +146,7 @@ func TestNormalizeBash(t *testing.T) {
 		}
 	})
 
-	t.Run("preserves request equal to 600s ceiling", func(t *testing.T) {
+	t.Run("preserves request equal to configured 600s cap", func(t *testing.T) {
 		in := &BashInput{TimeoutSeconds: 600}
 		normalizeBash(in, 600)
 		if in.TimeoutSeconds != 600 {
@@ -153,11 +154,19 @@ func TestNormalizeBash(t *testing.T) {
 		}
 	})
 
-	t.Run("clamps request above 600s ceiling", func(t *testing.T) {
+	t.Run("clamps request above configured 600s cap", func(t *testing.T) {
 		in := &BashInput{TimeoutSeconds: 900}
 		normalizeBash(in, 600)
 		if in.TimeoutSeconds != 600 {
 			t.Errorf("TimeoutSeconds = %d, want 600", in.TimeoutSeconds)
+		}
+	})
+
+	t.Run("clamps request above a cap above 600s", func(t *testing.T) {
+		in := &BashInput{TimeoutSeconds: 7200}
+		normalizeBash(in, 3600)
+		if in.TimeoutSeconds != 3600 {
+			t.Errorf("TimeoutSeconds = %d, want 3600", in.TimeoutSeconds)
 		}
 	})
 
@@ -233,8 +242,10 @@ func TestResolveBashTimeoutCapSeconds(t *testing.T) {
 		{"default 120 preserved", 120 * time.Second, 120},
 		{"configured 300 preserved", 300 * time.Second, 300},
 		{"configured 600 preserved", 600 * time.Second, 600},
-		{"above 600 clamps to 600", 900 * time.Second, 600},
-		{"fractional above 600 clamps to 600", 601*time.Second + 500*time.Millisecond, 600},
+		{"above the former 600s ceiling preserved", 900 * time.Second, 900},
+		{"long unattended timeout preserved", 6 * time.Hour, 21600},
+		{"fractional above 600 falls back to 120", 601*time.Second + 500*time.Millisecond, defaultBashTimeoutCapSeconds},
+		{"duration maximum with fractional nanoseconds falls back to 120", time.Duration(math.MaxInt64), defaultBashTimeoutCapSeconds},
 		{"below default preserved", 10 * time.Second, 10},
 	}
 	for _, tt := range tests {
@@ -243,5 +254,27 @@ func TestResolveBashTimeoutCapSeconds(t *testing.T) {
 				t.Errorf("resolveBashTimeoutCapSeconds(%v) = %d, want %d", tt.cap, got, tt.want)
 			}
 		})
+	}
+}
+
+// TestResolveBashTimeoutCapSecondsPlatformLimit proves the resolved cap stays
+// convertible to a positive time.Duration, and that on 32-bit platforms a cap
+// above the int range clamps to the representable limit.
+func TestResolveBashTimeoutCapSecondsPlatformLimit(t *testing.T) {
+	boundary := time.Duration(maxBashTimeoutSeconds) * time.Second
+	got := resolveBashTimeoutCapSeconds(boundary)
+	if got != int(maxBashTimeoutSeconds) {
+		t.Fatalf("resolved cap = %d, want %d", got, int(maxBashTimeoutSeconds))
+	}
+	if d := time.Duration(got) * time.Second; d <= 0 || d/time.Second != time.Duration(got) {
+		t.Errorf("time.Duration(%d) * time.Second = %v, want a positive exact duration", got, d)
+	}
+
+	if strconv.IntSize == 32 {
+		overSeconds := maxBashTimeoutSeconds + 1
+		over := time.Duration(overSeconds) * time.Second
+		if got := resolveBashTimeoutCapSeconds(over); got != int(maxBashTimeoutSeconds) {
+			t.Errorf("32-bit cap above int range resolved to %d, want %d", got, int(maxBashTimeoutSeconds))
+		}
 	}
 }

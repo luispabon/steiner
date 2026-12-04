@@ -229,22 +229,62 @@ func TestBashToolFailsClosedWithoutSandboxWrapperKey(t *testing.T) {
 }
 
 // TestBashToolConfiguredTimeoutCapInSchema proves NewBashTool threads the Env
-// cap into the parameter schema: the 300-second cap is the schema maximum and
-// the default stays at the 120-second request default.
+// cap into the parameter schema: the cap is the schema maximum and the default
+// stays at the 120-second request default.
 func TestBashToolConfiguredTimeoutCapInSchema(t *testing.T) {
-	policy := tool.NewPathPolicy(t.TempDir(), config.PathsConfig{})
-	toolDef := NewBashTool(Env{PathPolicy: &policy, BashTimeoutCap: 300 * time.Second})
+	tests := []struct {
+		name string
+		cap  time.Duration
+		want int
+	}{
+		{"300 second cap", 300 * time.Second, 300},
+		{"cap above the former 600s ceiling", 900 * time.Second, 900},
+		{"long unattended cap", 6 * time.Hour, 21600},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			policy := tool.NewPathPolicy(t.TempDir(), config.PathsConfig{})
+			toolDef := NewBashTool(Env{PathPolicy: &policy, BashTimeoutCap: tt.cap})
 
-	props, _ := toolDef.ParameterSchema["properties"].(map[string]any)
-	ts, _ := props["timeout_seconds"].(map[string]any)
-	if ts == nil {
-		t.Fatal("bash schema missing timeout_seconds")
+			props, _ := toolDef.ParameterSchema["properties"].(map[string]any)
+			ts, _ := props["timeout_seconds"].(map[string]any)
+			if ts == nil {
+				t.Fatal("bash schema missing timeout_seconds")
+			}
+			if got := ts["maximum"]; got != tt.want {
+				t.Errorf("timeout_seconds maximum = %v, want %d", got, tt.want)
+			}
+			if got := ts["default"]; got != defaultBashTimeoutSeconds {
+				t.Errorf("timeout_seconds default = %v, want %d", got, defaultBashTimeoutSeconds)
+			}
+		})
 	}
-	if got := ts["maximum"]; got != 300 {
-		t.Errorf("timeout_seconds maximum = %v, want 300", got)
+}
+
+// TestBashToolTimeoutAboveFormerCeilingRuns proves a cap above the former
+// 600-second ceiling still bounds a model request without overflowing the
+// handler's duration conversion.
+func TestBashToolTimeoutAboveFormerCeilingRuns(t *testing.T) {
+	policy := tool.NewPathPolicy(t.TempDir(), config.PathsConfig{})
+	toolDef := NewBashTool(Env{PathPolicy: &policy, BashTimeoutCap: 6 * time.Hour})
+
+	ctx := withUnsandboxedWrapper(context.Background())
+	resultValue, err := toolDef.Handler(ctx, map[string]any{
+		"command":         "printf long-timeout-ok",
+		"timeout_seconds": 100000,
+	})
+	if err != nil {
+		t.Fatalf("handler error = %v", err)
 	}
-	if got := ts["default"]; got != defaultBashTimeoutSeconds {
-		t.Errorf("timeout_seconds default = %v, want %d", got, defaultBashTimeoutSeconds)
+	result, ok := resultValue.(*BashResult)
+	if !ok {
+		t.Fatalf("result type = %T, want *BashResult", resultValue)
+	}
+	if result.ExitCode != 0 {
+		t.Errorf("ExitCode = %d, want 0", result.ExitCode)
+	}
+	if !strings.Contains(result.Output, "long-timeout-ok") {
+		t.Errorf("Output = %q, want to contain %q", result.Output, "long-timeout-ok")
 	}
 }
 

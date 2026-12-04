@@ -338,9 +338,12 @@ func TestValidateLimitsConfigBashTimeoutWholeSeconds(t *testing.T) {
 			timeouts: map[string]Duration{"bash": MustDuration("600s")},
 		},
 		{
-			name:     "bash above 600 second ceiling rejected",
+			name:     "bash above the former 600 second ceiling accepted",
 			timeouts: map[string]Duration{"bash": MustDuration("601s")},
-			wantErr:  `limits.tool_timeouts["bash"] must be at most 600 seconds`,
+		},
+		{
+			name:     "bash long unattended timeout accepted",
+			timeouts: map[string]Duration{"bash": MustDuration("6h")},
 		},
 		{
 			name:     "bash zero rejected",
