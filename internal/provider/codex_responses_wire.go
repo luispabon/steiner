@@ -6,6 +6,11 @@ import (
 	"strings"
 )
 
+// codexCommentaryNote is fixed so the instruction prefix stays cache-stable.
+// Codex shows commentary and final-answer messages as separate blocks, so a
+// model that repeats its status narrates the same turn twice.
+const codexCommentaryNote = "Commentary messages are shown to the user. Do not repeat commentary text in the final answer. When ending a turn with only a status update, state it once, either as commentary or as the final answer, not both. A final answer may be empty if commentary already conveyed everything needed."
+
 // responsesRequest is serialized exclusively by its MarshalJSON below, which
 // builds the wire object field by field. Struct tags would be dead decoration
 // here, and worse, a trap: adding a tagged field emits nothing, so a change that
@@ -195,6 +200,8 @@ func responsesRequestWire(request ChatRequest, defaultModel string, stream bool)
 		wire.Input = append(wire.Input, items...)
 	}
 	flushImages()
+	// Unconditional: requests without system messages still carry the note.
+	instructions = append(instructions, codexCommentaryNote)
 	wire.Instructions = strings.Join(instructions, "\n\n")
 	return wire, nil
 }

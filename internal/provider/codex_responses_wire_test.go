@@ -7,6 +7,10 @@ import (
 	"testing"
 )
 
+// wantCodexCommentaryNote pins the fixed note wording independently of the
+// production constant.
+const wantCodexCommentaryNote = "Commentary messages are shown to the user. Do not repeat commentary text in the final answer. When ending a turn with only a status update, state it once, either as commentary or as the final answer, not both. A final answer may be empty if commentary already conveyed everything needed."
+
 func TestResponsesRequestMarshalJSONIncludesPromptCacheFields(t *testing.T) {
 	req := responsesRequest{
 		Model:          "gpt-5.5",
@@ -358,7 +362,7 @@ func TestResponsesRequestWire_UserMessageFollowsSystemMessage(t *testing.T) {
 		t.Fatalf("responsesRequestWire() error = %v", err)
 	}
 
-	if got, want := wire.Instructions, "You are a helpful assistant"; got != want {
+	if got, want := wire.Instructions, "You are a helpful assistant\n\n"+wantCodexCommentaryNote; got != want {
 		t.Fatalf("instructions = %q, want %q", got, want)
 	}
 
@@ -386,6 +390,81 @@ func TestResponsesRequestWire_UserMessageFollowsSystemMessage(t *testing.T) {
 	}
 	if got, want := secondItem.Content[0].Text, "Hello"; got != want {
 		t.Fatalf("input[1].content text = %q, want %q", got, want)
+	}
+}
+
+func TestResponsesRequestWire_AppendsCodexCommentaryNote(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name     string
+		messages []Message
+		want     string
+	}{
+		{
+			name: "after every system message",
+			messages: []Message{
+				{Role: MessageRoleSystem, Content: "first system"},
+				{Role: MessageRoleUser, Content: "hi"},
+				{Role: MessageRoleSystem, Content: "second system"},
+			},
+			want: "first system\n\nsecond system\n\n" + wantCodexCommentaryNote,
+		},
+		{
+			name:     "without system messages",
+			messages: []Message{{Role: MessageRoleUser, Content: "hi"}},
+			want:     wantCodexCommentaryNote,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			wire, err := responsesRequestWire(ChatRequest{Model: "m", Messages: tt.messages}, "m", false)
+			if err != nil {
+				t.Fatalf("responsesRequestWire() error = %v", err)
+			}
+			if got := wire.Instructions; got != tt.want {
+				t.Fatalf("instructions = %q, want %q", got, tt.want)
+			}
+			if got := strings.Count(wire.Instructions, wantCodexCommentaryNote); got != 1 {
+				t.Fatalf("commentary note count = %d, want 1", got)
+			}
+		})
+	}
+}
+
+func TestResponsesRequestWire_CodexCommentaryNoteStable(t *testing.T) {
+	t.Parallel()
+	request := ChatRequest{
+		Model: "gpt-5.5",
+		Messages: []Message{
+			{Role: MessageRoleSystem, Content: "system prompt"},
+			{Role: MessageRoleUser, Content: "hi"},
+		},
+	}
+	first, err := responsesRequestWire(request, "gpt-5.5", false)
+	if err != nil {
+		t.Fatalf("first responsesRequestWire() error = %v", err)
+	}
+	second, err := responsesRequestWire(request, "gpt-5.5", false)
+	if err != nil {
+		t.Fatalf("second responsesRequestWire() error = %v", err)
+	}
+	if first.Instructions != second.Instructions {
+		t.Fatalf("instructions changed across equivalent requests:\nfirst  = %q\nsecond = %q", first.Instructions, second.Instructions)
+	}
+	firstJSON, err := json.Marshal(first)
+	if err != nil {
+		t.Fatalf("json.Marshal(first) error = %v", err)
+	}
+	secondJSON, err := json.Marshal(second)
+	if err != nil {
+		t.Fatalf("json.Marshal(second) error = %v", err)
+	}
+	if string(firstJSON) != string(secondJSON) {
+		t.Fatalf("serialized body changed across equivalent requests:\nfirst  = %s\nsecond = %s", firstJSON, secondJSON)
+	}
+	if got, want := strings.Count(first.Instructions, wantCodexCommentaryNote), 1; got != want {
+		t.Fatalf("commentary note count = %d, want %d", got, want)
 	}
 }
 
@@ -528,7 +607,7 @@ func TestResponsesRequestWire_ToolResultImageExactJSON(t *testing.T) {
 	if err != nil {
 		t.Fatalf("json.Marshal() error = %v", err)
 	}
-	const want = `{"input":[{"type":"function_call_output","call_id":"call_1","output":"{\"ok\":true}"},{"type":"message","role":"user","content":[{"type":"input_image","image_url":"data:image/png;base64,QUJD"}]}],"model":"m"}`
+	want := `{"input":[{"type":"function_call_output","call_id":"call_1","output":"{\"ok\":true}"},{"type":"message","role":"user","content":[{"type":"input_image","image_url":"data:image/png;base64,QUJD"}]}],"instructions":"` + wantCodexCommentaryNote + `","model":"m"}`
 	if got := string(data); got != want {
 		t.Fatalf("serialized JSON mismatch:\n got: %s\nwant: %s", got, want)
 	}
@@ -558,7 +637,7 @@ func TestResponsesRequestWire_UserSummaryStaysUser(t *testing.T) {
 	if err != nil {
 		t.Fatalf("responsesRequestWire() error = %v", err)
 	}
-	if got, want := wire.Instructions, "system prompt"; got != want {
+	if got, want := wire.Instructions, "system prompt\n\n"+wantCodexCommentaryNote; got != want {
 		t.Fatalf("instructions = %q, want %q", got, want)
 	}
 	if wire.Instructions != baseline.Instructions {

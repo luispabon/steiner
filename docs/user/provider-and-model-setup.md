@@ -221,6 +221,8 @@ These types use an account sign-in and count usage against that subscription. Co
 
 Codex uses OAuth to sign in with your ChatGPT account. For a ChatGPT sign-in, requests go to the ChatGPT backend over the OpenAI Responses API; `base_url` is ignored. If the stored sign-in carries an OpenAI API key (API mode), requests use the configured `base_url` or the default `https://api.openai.com/v1` instead. Codex always uses the stored sign-in, never the configured `api_key` or `api_key_env`; without a sign-in, Steiner stops and tells you to run `steiner login codex`.
 
+Codex shows commentary messages as well as final answers. Steiner appends a fixed instruction to every Codex request asking the model not to repeat commentary text in the final answer and allowing the final answer to be empty when commentary already says everything. This is a prompt instruction, not client-side filtering.
+
 Sign in, then check the stored login:
 
 ```bash
