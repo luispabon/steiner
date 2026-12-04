@@ -81,6 +81,9 @@ type BashDenialResult interface {
 	BashExitCode() int
 	// BashOutput returns the combined stdout/stderr output of the bash command.
 	BashOutput() string
+	// BashTimedOut reports whether the command was cut short by a timeout or
+	// cancellation, so its partial output is not mistaken for a sandbox denial.
+	BashTimedOut() bool
 	// AppendOutput appends s to the command output (used to add grant instructions).
 	AppendOutput(s string)
 }
