@@ -7,11 +7,8 @@ import (
 	"net/url"
 	"os"
 	"reflect"
-	"strings"
 	"testing"
 	"time"
-
-	"github.com/coder/websocket"
 
 	"github.com/luispabon/steiner/internal/quota"
 )
@@ -436,93 +433,4 @@ func TestCodexQuotaNilObserverIsNoop(t *testing.T) {
 		t.Fatalf("executeRequest() error = %v", err)
 	}
 	_ = resp.Body.Close()
-}
-
-func TestCodexQuotaWSHandshakeAndRateLimitFrames(t *testing.T) {
-	frame := codexQuotaTestRead(t, "codex_ws_rate_limits.json")
-	unrelated := []byte(`{"type":"response.output_text.delta","delta":"hi"}`)
-	completed := []byte(`{"type":"response.completed","response":{"status":"success"}}`)
-
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("X-Codex-Primary-Used-Percent", "17")
-		w.Header().Set("X-Codex-Primary-Window-Minutes", "300")
-		w.Header().Set("X-Codex-Primary-Reset-At", "1761900000")
-		conn, err := websocket.Accept(w, r, nil)
-		if err != nil {
-			return
-		}
-		defer func() { _ = conn.CloseNow() }()
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		for range 2 {
-			if _, _, err := conn.Read(ctx); err != nil {
-				return
-			}
-			for _, payload := range [][]byte{frame, unrelated, completed} {
-				if err := conn.Write(ctx, websocket.MessageText, payload); err != nil {
-					return
-				}
-			}
-		}
-	}))
-	defer server.Close()
-
-	var (
-		ws       *codexWSProvider
-		got      []quota.Snapshot
-		lockHeld bool
-	)
-	p, err := NewCodexResponsesWS(ClientConfig{
-		BaseURL:    "http://localhost:8080",
-		APIKey:     "test-key",
-		Model:      "test-model",
-		Headers:    map[string]string{"ChatGPT-Account-ID": "acct-1"},
-		HTTPClient: &http.Client{},
-		QuotaObserver: func(snap quota.Snapshot) {
-			// The observer runs after mu is released, so TryLock succeeds.
-			if ws.mu.TryLock() {
-				ws.mu.Unlock()
-			} else {
-				lockHeld = true
-			}
-			got = append(got, snap)
-		},
-	})
-	if err != nil {
-		t.Fatalf("NewCodexResponsesWS() error = %v", err)
-	}
-	ws = p.(*codexWSProvider)
-	ws.wsURL = "ws" + strings.TrimPrefix(server.URL, "http")
-	defer func() {
-		ws.mu.Lock()
-		ws.closeConn()
-		ws.mu.Unlock()
-	}()
-
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	request := ChatRequest{Model: "test-model", Messages: []Message{{Role: MessageRoleUser, Content: "hi"}}}
-	for i := range 2 {
-		if _, err := ws.ChatCompletion(ctx, request); err != nil {
-			t.Fatalf("ChatCompletion() call %d error = %v", i+1, err)
-		}
-	}
-
-	if lockHeld {
-		t.Error("observer ran while the provider mutex was held")
-	}
-	// One handshake snapshot (17%, no plan) on the first dial, then one frame
-	// snapshot per call. The unrelated delta frame is not observed.
-	wantPlan := []string{"", "pro", "pro"}
-	wantWindows := []int{1, 2, 2}
-	wantUsed := []float64{17, 42, 42}
-	if len(got) != len(wantUsed) {
-		t.Fatalf("observed %d snapshots, want %d", len(got), len(wantUsed))
-	}
-	for i, snap := range got {
-		if snap.AccountKey != codexQuotaTestAccountKey || snap.Plan != wantPlan[i] ||
-			len(snap.Windows) != wantWindows[i] || snap.Windows[0].UsedPercent != wantUsed[i] {
-			t.Errorf("snapshot %d = %+v, want plan %q, %d windows, first at %v%%", i, snap, wantPlan[i], wantWindows[i], wantUsed[i])
-		}
-	}
 }

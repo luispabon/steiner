@@ -12,8 +12,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/coder/websocket"
-
 	"github.com/luispabon/steiner/internal/diagnostics"
 )
 
@@ -305,84 +303,5 @@ func TestClientStreamTTFTLessThanDuration(t *testing.T) {
 	}
 	if records[0].TTFTMillis >= records[0].DurationMillis {
 		t.Fatalf("ttft_ms = %d, duration_ms = %d, want ttft < duration", records[0].TTFTMillis, records[0].DurationMillis)
-	}
-}
-
-// TestCodexWSChatCompletionEmitsProviderCall covers 3.2 for the WebSocket
-// transport: one record per call, transport "ws", outcome "ok".
-func TestCodexWSChatCompletionEmitsProviderCall(t *testing.T) {
-	completed := mustJSON(t, map[string]any{
-		"type":     "response.completed",
-		"response": map[string]any{"output": []any{}, "status": "success"},
-	})
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		conn, err := websocket.Accept(w, r, nil)
-		if err != nil {
-			t.Errorf("websocket.Accept() error = %v", err)
-			return
-		}
-		defer func() { _ = conn.CloseNow() }()
-
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		if _, _, err := conn.Read(ctx); err != nil {
-			t.Errorf("server read request frame: %v", err)
-			return
-		}
-		if err := conn.Write(ctx, websocket.MessageText, completed); err != nil {
-			t.Errorf("server write event: %v", err)
-		}
-	}))
-	defer server.Close()
-
-	logPath := filepath.Join(t.TempDir(), "stream-errors.log")
-	streamErrorLog, err := NewStreamErrorLogger(logPath)
-	if err != nil {
-		t.Fatalf("NewStreamErrorLogger() error = %v", err)
-	}
-	defer func() { _ = streamErrorLog.Close() }()
-
-	cfg := ClientConfig{
-		BaseURL:        "http://127.0.0.1:1",
-		APIKey:         "test-key",
-		Model:          "test-model",
-		ProviderType:   "codex",
-		HTTPClient:     &http.Client{Timeout: time.Second},
-		StreamErrorLog: streamErrorLog,
-		Retry: RetryConfig{
-			Enabled:        false,
-			MaxAttempts:    1,
-			InitialBackoff: time.Millisecond,
-			MaxBackoff:     time.Millisecond,
-		},
-	}
-	created, err := NewCodexResponsesWS(cfg)
-	if err != nil {
-		t.Fatalf("create provider: %v", err)
-	}
-	wsProvider := created.(*codexWSProvider)
-	wsProvider.wsURL = "ws" + server.URL[4:]
-
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	if _, err := wsProvider.ChatCompletion(ctx, ChatRequest{
-		Model:    "test-model",
-		Messages: []Message{{Role: MessageRoleUser, Content: "hi"}},
-	}); err != nil {
-		t.Fatalf("ChatCompletion() error = %v", err)
-	}
-
-	records := readStreamErrorRecords(t, logPath)
-	if len(records) != 1 {
-		t.Fatalf("stream error log records = %d, want 1", len(records))
-	}
-	if got, want := records[0].Transport, "ws"; got != want {
-		t.Errorf("transport = %q, want %q", got, want)
-	}
-	if got, want := records[0].Outcome, "ok"; got != want {
-		t.Errorf("outcome = %q, want %q", got, want)
-	}
-	if got, want := records[0].Attempts, 1; got != want {
-		t.Errorf("attempts = %d, want %d", got, want)
 	}
 }

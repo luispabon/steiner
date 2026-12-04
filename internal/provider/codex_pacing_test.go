@@ -42,7 +42,7 @@ func TestCodexPacingCacheEffect(t *testing.T) {
 		t.Fatalf("construct http provider: %v", err)
 	}
 
-	prefix := codexIdleProbePrefix(t)
+	prefix := codexProbePrefix(t)
 	cacheKey, err := NewPromptCacheKey()
 	if err != nil {
 		t.Fatalf("generate prompt cache key: %v", err)

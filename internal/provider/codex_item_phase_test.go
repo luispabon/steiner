@@ -1,14 +1,8 @@
 package provider
 
 import (
-	"context"
-	"net/http"
-	"net/http/httptest"
 	"strings"
 	"testing"
-	"time"
-
-	"github.com/coder/websocket"
 )
 
 func codexSSE(frames ...string) string {
@@ -140,56 +134,7 @@ func TestCodexStreamItemPhaseAndOrderedRecovery(t *testing.T) {
 	}
 }
 
-func TestCodexWSTransportMixedItems(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		conn, err := websocket.Accept(w, r, nil)
-		if err != nil {
-			t.Error(err)
-			return
-		}
-		defer func() { _ = conn.CloseNow() }()
-		if _, _, err := conn.Read(r.Context()); err != nil {
-			t.Error(err)
-			return
-		}
-		for _, frame := range []string{
-			`{"type":"response.output_item.done","output_index":0,"item":{"type":"message","id":"m1","phase":"commentary","content":[{"type":"output_text","text":"note"}]}}`,
-			`{"type":"response.output_item.done","output_index":1,"item":{"type":"function_call","call_id":"c1","name":"tool","arguments":"{}"}}`,
-			`{"type":"response.output_item.done","output_index":2,"item":{"type":"message","id":"m2","phase":"final","content":[{"type":"output_text","text":"answer"}]}}`,
-			`{"type":"response.completed","response":{"output":[{"type":"message","id":"m1","phase":"commentary","content":[{"type":"output_text","text":"note"}]},{"type":"function_call","call_id":"c1","name":"tool","arguments":"{}"},{"type":"message","id":"m2","phase":"final","content":[{"type":"output_text","text":"answer"}]}]}}`,
-			`[DONE]`,
-		} {
-			if err := conn.Write(r.Context(), websocket.MessageText, []byte(frame)); err != nil {
-				t.Error(err)
-				return
-			}
-		}
-	}))
-	defer server.Close()
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	conn, resp, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(server.URL, "http"), nil)
-	if resp != nil && resp.Body != nil {
-		defer func() { _ = resp.Body.Close() }()
-	}
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = conn.CloseNow() }()
-	p := &codexWSProvider{conn: conn, model: "test", writeTimeout: time.Second, interFrameTimeout: time.Second}
-	response, err := p.sendRequest(ctx, ChatRequest{Model: "test"}, &wsEmitter{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if response.Message.Content != "note\n\nanswer" || len(response.Message.ToolCalls) != 1 {
-		t.Fatalf("response = %#v", response.Message)
-	}
-	if response.Message.ProviderMetadata == nil || len(response.Message.ProviderMetadata.Codex.Blocks) != 3 {
-		t.Fatalf("metadata = %#v", response.Message.ProviderMetadata)
-	}
-}
-
-func TestCodexWSSharedDecoderMixedItems(t *testing.T) {
+func TestResponsesDecoderMixedItems(t *testing.T) {
 	state := responsesStreamState{}
 	var chunks []ChatChunk
 	emit := func(c ChatChunk) error { chunks = append(chunks, c); return nil }

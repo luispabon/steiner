@@ -130,7 +130,7 @@ The overlay includes the current session immediately. Statistics from other Stei
 
 ### Usage telemetry file
 
-For headless runs, set `STEINER_USAGE_TELEMETRY` to a file path. Steiner appends one JSON line per model response that reports usage, and one per Codex WebSocket connection event. `STEINER_USAGE_TELEMETRY_RUN` adds a run ID to each line. Recording is off unless the variable is set, and Steiner never reads the file back.
+For headless runs, set `STEINER_USAGE_TELEMETRY` to a file path. Steiner appends one JSON line per model response that reports usage. `STEINER_USAGE_TELEMETRY_RUN` adds a run ID to each line. Recording is off unless the variable is set, and Steiner never reads the file back.
 
 ```bash
 export STEINER_USAGE_TELEMETRY=~/.local/state/steiner/telemetry.jsonl

@@ -9,8 +9,6 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
-
-	"github.com/coder/websocket"
 )
 
 func newUsageLimitClient(t *testing.T, baseURL, providerType string) *Client {
@@ -181,59 +179,5 @@ func TestRetryableProviderErrorUsageLimit(t *testing.T) {
 	ule := wrapUsageLimit("codex", &HTTPError{StatusCode: 429, Body: usageFixture(t, "codex_http_usage_limit.json")}, time.Unix(1789670000, 0))
 	if d, ok := RetryableProviderError(ule); ok || d != 0 {
 		t.Fatalf("RetryableProviderError(usage limit) = %v, %v; want 0, false", d, ok)
-	}
-}
-
-func TestCodexWSUsageLimitSingleSendNoReconnect(t *testing.T) {
-	var conns, reads int32
-	frame := usageFixture(t, "codex_ws_usage_limit.json")
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		atomic.AddInt32(&conns, 1)
-		conn, err := websocket.Accept(w, r, nil)
-		if err != nil {
-			return
-		}
-		defer func() { _ = conn.CloseNow() }()
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		for {
-			if _, _, err := conn.Read(ctx); err != nil {
-				return
-			}
-			atomic.AddInt32(&reads, 1)
-			if err := conn.Write(ctx, websocket.MessageText, []byte(frame)); err != nil {
-				return
-			}
-		}
-	}))
-	defer server.Close()
-
-	provider, err := NewCodexResponsesWS(ClientConfig{
-		BaseURL: "http://localhost:8080", APIKey: "k", Model: "test-model", ProviderType: "codex", HTTPClient: &http.Client{},
-	})
-	if err != nil {
-		t.Fatalf("create provider: %v", err)
-	}
-	ws := provider.(*codexWSProvider)
-	ws.wsURL = "ws" + server.URL[4:]
-	defer ws.closeConn()
-
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	_, err = ws.ChatCompletion(ctx, ChatRequest{Model: "test-model", Messages: []Message{{Role: MessageRoleUser, Content: "hi"}}})
-	if _, ok := AsUsageLimit(err); !ok {
-		t.Fatalf("error = %v, want *UsageLimitError", err)
-	}
-	if got := atomic.LoadInt32(&reads); got != 1 {
-		t.Fatalf("sends = %d, want 1", got)
-	}
-	if got := atomic.LoadInt32(&conns); got != 1 {
-		t.Fatalf("connections = %d, want 1", got)
-	}
-	ws.mu.Lock()
-	open := ws.conn != nil
-	ws.mu.Unlock()
-	if !open {
-		t.Fatal("connection was closed on usage limit, want it kept open")
 	}
 }

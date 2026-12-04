@@ -20,7 +20,7 @@ In `cmd/steiner`, `runtime_build.go` builds the service and store, and `primeQuo
 
 ## Passive observations
 
-- `claudeSubQuotaObservedGetUsage` wraps the Claude usage call. `parseCodexRateLimitsFrame` parses Codex rate-limit frames.
+- `claudeSubQuotaObservedGetUsage` wraps the Claude usage call. `NewCodexQuotaFetcher` reads Codex usage from the wham/usage endpoint, and `parseCodexQuotaHeaders` derives snapshots from Codex HTTP response headers.
 - `Observe` stamps a zero `FetchedAt` with the service clock. `mergePassive` overwrites windows with the same label and keeps the others. It keeps the existing provider type, plan, and credits when the observation has none, and replaces budgets when it has any. It takes the observation's time and source.
 - A successful fetch replaces the latest snapshot and clears the error. A failed fetch keeps the snapshot and stores the error, truncated to 80 runes. Passive observations do not clear that error, so it can show beside newer data until the next successful fetch.
 

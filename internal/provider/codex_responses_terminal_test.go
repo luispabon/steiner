@@ -7,8 +7,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/coder/websocket"
 )
 
 func TestResponsesStreamTerminalEvents(t *testing.T) {
@@ -90,82 +88,5 @@ func TestClassifyProviderErrorFailedResponseIgnoresRetryableText(t *testing.T) {
 	err := responsesFailedError(resp)
 	if decision := classifyProviderError(context.Background(), err, time.Second); decision.retry {
 		t.Fatalf("retry = true, want false for %v", err)
-	}
-}
-
-func TestCodexWSTerminalEvents(t *testing.T) {
-	tests := []struct {
-		name       string
-		terminal   map[string]any
-		wantErr    string
-		wantFinish string
-	}{
-		{
-			name: "incomplete finishes turn",
-			terminal: map[string]any{
-				"type": "response.incomplete",
-				"response": map[string]any{
-					"output":             []any{},
-					"status":             "incomplete",
-					"incomplete_details": map[string]any{"reason": "max_output_tokens"},
-				},
-			},
-			wantFinish: "length",
-		},
-		{
-			name: "failed errors without resend",
-			terminal: map[string]any{
-				"type": "response.failed",
-				"response": map[string]any{
-					"status": "failed",
-					"error":  map[string]any{"code": "invalid_prompt", "message": "model exploded"},
-				},
-			},
-			wantErr: "model exploded",
-		},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			server := newWSTestServer(t, nil, func(conn *websocket.Conn, _ int) {
-				if !wsServerRead(t, conn) {
-					return
-				}
-				wsServerWrite(t, conn, tt.terminal)
-				// Hold the socket open: a client that keeps waiting for more
-				// frames would hang here instead of returning.
-				time.Sleep(3 * time.Second)
-			})
-			provider := newTestWSProvider(t, server.wsURL())
-
-			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-			defer cancel()
-			stream, err := provider.StreamChatCompletion(ctx, ChatRequest{
-				Model:    "test-model",
-				Messages: []Message{{Role: MessageRoleUser, Content: "hello"}},
-			})
-			if err != nil {
-				t.Fatalf("StreamChatCompletion: %v", err)
-			}
-			chunks := drainChunks(stream)
-			if len(chunks) == 0 {
-				t.Fatal("no chunks received")
-			}
-			final := chunks[len(chunks)-1]
-			if tt.wantErr != "" {
-				if final.Error == "" || !strings.Contains(final.Error, tt.wantErr) {
-					t.Fatalf("final = %#v, want error containing %q", final, tt.wantErr)
-				}
-			} else {
-				if final.Error != "" || !final.Done {
-					t.Fatalf("final = %#v, want clean Done chunk", final)
-				}
-				if final.FinishReason != tt.wantFinish {
-					t.Fatalf("FinishReason = %q, want %q", final.FinishReason, tt.wantFinish)
-				}
-			}
-			if got := server.connCount(); got != 1 {
-				t.Fatalf("connections = %d, want 1 (no redial)", got)
-			}
-		})
 	}
 }
