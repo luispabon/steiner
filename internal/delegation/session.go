@@ -156,6 +156,11 @@ type ChildSession struct {
 	// remediation seed their runs with it so compaction fallback sees the prior
 	// cache warmth.
 	LastMainRequest agent.LastMainRequest
+	// inheritedSeen is the context_from cursor for this recipient: per source
+	// agent ID, the runs and cancelled-before-start count it has already been
+	// shown. It is transient process state, so a restart re-sends full
+	// histories.
+	inheritedSeen inheritedCursor
 }
 
 // SessionStore provides concurrent-safe access to child sessions by agent ID.
@@ -197,6 +202,24 @@ func (s *SessionStore) Get(id string) (*ChildSession, bool) {
 	return session, ok
 }
 
+// snapshotConversation returns the stored conversation and the context_from
+// cursor for id in one lock, so a follow-up renders its delta and builds its
+// continuation from the same base. The returned cursor is a copy the caller
+// may union with new deliveries without touching stored state.
+func (s *SessionStore) snapshotConversation(id string) ([]agent.Message, inheritedCursor, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if _, ok := s.tombstones[id]; ok {
+		return nil, nil, false
+	}
+	session, ok := s.sessions[id]
+	if !ok {
+		return nil, nil, false
+	}
+	return session.Conversation, session.inheritedSeen.clone(), true
+}
+
 // SessionUpdateParams carries the deltas applied by SessionStore.Update.
 type SessionUpdateParams struct {
 	Conversation    []agent.Message
@@ -205,6 +228,10 @@ type SessionUpdateParams struct {
 	ToolCallCount   int
 	TokenUsage      TokenUsage
 	LastMainRequest agent.LastMainRequest
+	// inherited is the cursor the run's own base implies, not the storage's
+	// current cursor: a run prepared from an older conversation replaces both
+	// together.
+	inherited inheritedCursor
 }
 
 // Invalidate permanently prevents saving or updating a session for id until Reset.
@@ -231,6 +258,7 @@ func (s *SessionStore) Update(id string, params SessionUpdateParams) bool {
 
 	session.Conversation = params.Conversation
 	session.LastMainRequest = params.LastMainRequest
+	session.inheritedSeen = params.inherited
 	session.TurnCount += params.TurnCount
 	session.TokenCount += params.TokenCount
 	session.ToolCallCount += params.ToolCallCount
@@ -276,8 +304,15 @@ func (s *SessionStore) Count() int {
 }
 
 func saveChildSession(store *SessionStore, spec Spec, req agent.RunRequest, state agent.RunState, cache TokenUsage, remediation *RemediationConfig) bool {
+	// The dispatch message is the composed task user message this first run
+	// injected; its base conversation is empty, so only that prompt can match.
+	dispatch := spec.inherited
+	dispatch.dispatch = initialDispatchMessage(req)
+	// The stored spec keeps no transient cursor maps.
+	saved := spec
+	saved.inherited = inheritedDispatch{}
 	return store.Save(&ChildSession{
-		Spec:            spec,
+		Spec:            saved,
 		Request:         req,
 		Conversation:    state.Conversation,
 		TurnCount:       state.TurnCount,
@@ -288,5 +323,8 @@ func saveChildSession(store *SessionStore, spec Spec, req agent.RunRequest, stat
 		LastMainRequest: state.LastMainRequest,
 		// A first save follows the initial run's start, which took sequence 1.
 		RunSeq: 1,
+		// Only a retained delivery can advance the cursor; a cancelled or
+		// rejected dispatch never reaches this save.
+		inheritedSeen: dispatch.cursorAfter(spec.InheritedContext, state.Conversation),
 	})
 }

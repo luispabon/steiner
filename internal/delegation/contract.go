@@ -95,6 +95,13 @@ type Spec struct {
 	// bookkeeping only, not part of the wire contract.
 	RunContextFrom []string `json:"-"`
 
+	// inherited carries this dispatch's context_from cursor bookkeeping: the
+	// recipient's cursor at preparation, what InheritedContext delivered, and
+	// how many copies of the section its base conversation held. The save paths
+	// store the union when the section survives in the returned conversation.
+	// Internal and transient: it never leaves the process.
+	inherited inheritedDispatch
+
 	// AdvisorBudget is the effective per-child advisor budget for this
 	// delegation, zero if advisor is unavailable to this child. Set by the
 	// specialized/follow_up handlers before SpawnDelegate runs so SpawnDelegate

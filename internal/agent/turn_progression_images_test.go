@@ -489,3 +489,37 @@ func TestFreezeImagePlaceholdersHintsOnlyAvailableRoutes(t *testing.T) {
 		})
 	}
 }
+
+// TestRecordedDispatchMessageMatchesFrozenImageDelivery proves the delegation
+// cursor can recognise its own dispatch once the save path froze the image
+// placeholder into the text and recorded the user's words.
+func TestRecordedDispatchMessageMatchesFrozenImageDelivery(t *testing.T) {
+	img := ImageBlock{ID: "img-1", FilePath: "/tmp/a.png", MediaType: "image/png", Data: "AAAA", Width: 10, Height: 20}
+	first := Message{Role: MessageRoleUser, Content: "task\n\nSECTION"}
+	frozenFirst := freezeImagePlaceholders([]Message{{Role: first.Role, Content: first.Content, Images: []ImageBlock{img}}}, false)[0]
+	if !RecordedDispatchMessage(frozenFirst, first) {
+		t.Fatalf("frozen first dispatch was not recognised: saved %+v", frozenFirst)
+	}
+
+	follow := Message{Role: MessageRoleUser, Content: "continue\n\nSECTION", RequestText: "continue"}
+	frozenFollow := freezeImagePlaceholders([]Message{{Role: follow.Role, Content: follow.Content, RequestText: follow.RequestText, Images: []ImageBlock{img}}}, false)[0]
+	if !RecordedDispatchMessage(frozenFollow, follow) {
+		t.Fatalf("frozen image follow-up was not recognised: saved %+v", frozenFollow)
+	}
+
+	cases := []struct {
+		name     string
+		dispatch Message
+	}{
+		{name: "hand-authored quote", dispatch: Message{Role: MessageRoleUser, Content: "earlier notes:\n\n" + frozenFirst.Content}},
+		{name: "different request text", dispatch: Message{Role: MessageRoleUser, Content: follow.Content}},
+		{name: "assistant role", dispatch: Message{Role: MessageRoleAssistant, Content: follow.Content, RequestText: "continue"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if RecordedDispatchMessage(frozenFollow, tc.dispatch) {
+				t.Fatalf("saved %+v matched unrelated %+v", frozenFollow, tc.dispatch)
+			}
+		})
+	}
+}

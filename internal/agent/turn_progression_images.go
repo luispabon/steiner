@@ -193,3 +193,40 @@ func appendContentToken(content, token string) string {
 	}
 	return content + "\n" + token
 }
+
+// RecordedDispatchMessage reports whether saved is the conversation form of
+// dispatch, a user message a run request handed to an agent. Saving freezes
+// each image's placeholder token into the message text and records the user's
+// own words as RequestText before that append, so the saved message is compared
+// with its recorded placeholders removed and both sides' user text read through
+// UserRequestText. Callers use it to tell their own dispatch from older text
+// that merely quotes it; it never falls back to text search.
+func RecordedDispatchMessage(saved, dispatch Message) bool {
+	if saved.Role != MessageRoleUser || dispatch.Role != MessageRoleUser {
+		return false
+	}
+	saved = withoutFrozenPlaceholders(saved)
+	return saved.Content == dispatch.Content &&
+		UserRequestText(saved) == UserRequestText(dispatch)
+}
+
+// withoutFrozenPlaceholders removes the placeholder tokens this message's own
+// metadata records as appended to its text, so no string shape of a token is
+// duplicated outside this file.
+func withoutFrozenPlaceholders(message Message) Message {
+	tokens := message.imagePlaceholders()
+	if len(tokens) == 0 {
+		return message
+	}
+	content := message.Content
+	for i := len(tokens) - 1; i >= 0; i-- {
+		token := tokens[i]
+		if content == token {
+			content = ""
+			continue
+		}
+		content = strings.TrimSuffix(content, "\n"+token)
+	}
+	message.Content = content
+	return message
+}

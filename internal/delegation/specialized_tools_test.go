@@ -819,6 +819,7 @@ func TestSubAgentToolDef_Schema(t *testing.T) {
 	for _, want := range []string{
 		"complete responses verbatim in order",
 		"follow-up requests between them",
+		"The first reference to an agent sends its whole history; a later reference to the same receiver sends only runs started since its earlier copy.",
 		"pending or undelivered run",
 		"no complete response",
 		"included with a warning",

@@ -107,17 +107,24 @@ func runFollowUp(ctx context.Context, input map[string]any, deps SubAgentHandler
 			agentID, deps.SubAgentCfg.MaxFollowUps))
 	}
 	freshLimits := DefaultLimits(deps.SubAgentCfg)
-	inherited, contextFrom, err := prepareInheritedContext(ctx, deps, inheritedParams{
+	// One snapshot supplies both the continuation base and the cursor the delta
+	// renders against, so the two can never describe different histories.
+	conversation, cursor, ok := deps.SessionStore.snapshotConversation(agentID)
+	if !ok {
+		return nil, tool.WithModelGuidance(errFollowUpNoSession(agentID))
+	}
+	inherited, contextFrom, delivery, err := prepareInheritedContext(ctx, deps, inheritedParams{
 		toolName: FollowUpToolName,
 		selfID:   agentID,
 		batchID:  agent.ToolBatchIDFrom(ctx),
 		input:    input,
 		model:    session.Request.ResolvedModel,
+		cursor:   cursor,
 	})
 	if err != nil {
 		return nil, err
 	}
-	req := buildContinuationRequestWithInherited(session.Request, session.Conversation, session.LastMainRequest, message, inherited, followUpImages(session), session.TurnCount, freshLimits)
+	req := buildContinuationRequestWithInherited(session.Request, conversation, session.LastMainRequest, message, inherited, followUpImages(session), session.TurnCount, freshLimits)
 
 	spec := session.Spec
 	spec.Limits = freshLimits
@@ -134,9 +141,21 @@ func runFollowUp(ctx context.Context, input map[string]any, deps SubAgentHandler
 	// BatchID likewise: session.Spec carries the original call's batch.
 	spec.BatchID = agent.ToolBatchIDFrom(ctx)
 	// The run history records what started this run: the follow-up message
-	// verbatim and the results it inherited.
+	// verbatim and the results it inherited. The inherited fields are replaced
+	// unconditionally, never carried over from the session's initial Spec.
 	spec.RunMessage = message
 	spec.RunContextFrom = contextFrom
+	spec.InheritedContext = inherited
+	// Retention is judged on the exact final user message the runner receives,
+	// against a baseline counted from the same snapshot the delta rendered, so an
+	// older message that merely quotes the section never counts.
+	dispatch := req.SourceConversation[len(req.SourceConversation)-1]
+	spec.inherited = inheritedDispatch{
+		base:       cursor,
+		delivered:  delivery,
+		dispatch:   dispatch,
+		baseCopies: countDispatchMessages(conversation, dispatch),
+	}
 	advisorAvailable := childHasAdvisorTool(session.Request)
 	spec.AdvisorBudget = effectiveAdvisorBudget(advisorAvailable, deps.AdvisorSubAgentBudget)
 
@@ -186,6 +205,7 @@ func executeFollowUp(childCtx context.Context, deps SubAgentHandlerDeps, spec Sp
 			ToolCallCount:   countToolCalls(state.Conversation),
 			TokenUsage:      runUsage,
 			LastMainRequest: state.LastMainRequest,
+			inherited:       spec.inherited.cursorAfter(spec.InheritedContext, state.Conversation),
 		})
 		updated, ok := deps.SessionStore.Get(agentID)
 		if !updatedOK || !ok {
