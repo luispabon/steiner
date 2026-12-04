@@ -71,6 +71,11 @@ type Spec struct {
 	// figures describe the agent's whole life rather than a single run.
 	// Zero for a fresh spawn.
 	PriorTokenUsage TokenUsage `json:"-"`
+	// PriorTurnCount is the highest turn stamped in the child's conversation
+	// before this run. The follow_up handler seeds it so result attribution
+	// ignores earlier runs, whose answers must not be reported as this run's
+	// output. Zero for a fresh spawn. Internal bookkeeping only.
+	PriorTurnCount int `json:"-"`
 	// ParentCallID is the ID of the tool call that triggered this delegation,
 	// threaded through from tool.ExecutionCallIDKey{} in the handler's context.
 	// Used by the TUI to bind this delegation's display box without relying on
@@ -80,6 +85,15 @@ type Spec struct {
 	// ParentCallID it identifies the delegation occurrence. Set by the handlers
 	// from the handler context, never persisted. Internal bookkeeping only.
 	BatchID string `json:"-"`
+
+	// RunMessage is the exact follow_up message that starts this run; empty for
+	// an initial delegation. The child's run history records it once the run
+	// starts. Internal bookkeeping only, not part of the wire contract.
+	RunMessage string `json:"-"`
+	// RunContextFrom lists the agent IDs this call referenced through
+	// context_from, in listed order, for the child's run history. Internal
+	// bookkeeping only, not part of the wire contract.
+	RunContextFrom []string `json:"-"`
 
 	// AdvisorBudget is the effective per-child advisor budget for this
 	// delegation, zero if advisor is unavailable to this child. Set by the

@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/luispabon/steiner/internal/delegation"
 	"github.com/luispabon/steiner/internal/output"
 )
 
@@ -858,6 +859,195 @@ func TestDelegationCardContextFromMalformedArgumentsOmitRow(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// promptBodyRows returns the rendered prompt body rows without expanding them,
+// so a collapsed prompt contributes its preview line.
+func promptBodyRows(b *contentBuffer, dd *delegationDisplayState) []string {
+	var body []string
+	for _, row := range b.delegationRows(dd, 80) {
+		if row.kind == delegationRowPromptBody {
+			body = append(body, strings.TrimSpace(stripANSI(row.text)))
+		}
+	}
+	return body
+}
+
+func TestFollowUpCardExpandedPromptShowsMessageAndContextFrom(t *testing.T) {
+	t.Parallel()
+
+	m := newIdentityTestModel()
+	m.content.styles = testStyles("#5599ff")
+	m.applyEvent(output.NewToolCallStartedEvent(1, "follow_up", "fu-call", map[string]any{
+		"agent_id":     "child-target",
+		"message":      "add the missing tests",
+		"context_from": []any{" child-2 ", "child-1"},
+		"group":        "shared-batch",
+	}))
+
+	card := singleDelegationCard(t, &m.content)
+	body := expandedPromptBody(t, &m.content, card)
+	plain := strings.Join(body, "\n")
+	for _, want := range []string{"Message", "add the missing tests", "Context From", "child-2, child-1"} {
+		if !strings.Contains(plain, want) {
+			t.Fatalf("expanded prompt body = %q, want %q", plain, want)
+		}
+	}
+	for _, unwanted := range []string{"Objective", "child-target", "Group", "shared-batch"} {
+		if strings.Contains(plain, unwanted) {
+			t.Fatalf("expanded prompt body = %q, want no %q", plain, unwanted)
+		}
+	}
+	message, from := -1, -1
+	for i, line := range body {
+		switch line {
+		case "Message":
+			message = i
+		case "Context From":
+			from = i
+		}
+	}
+	if message < 0 || from < 0 || message >= from {
+		t.Fatalf("prompt body = %q, want Message before Context From", body)
+	}
+}
+
+func TestFollowUpCardCollapsedPreviewShowsMessageOnly(t *testing.T) {
+	t.Parallel()
+
+	m := newIdentityTestModel()
+	m.content.styles = testStyles("#5599ff")
+	m.applyEvent(output.NewToolCallStartedEvent(1, "follow_up", "fu-call", map[string]any{
+		"agent_id":     "child-target",
+		"message":      "add the missing tests",
+		"context_from": []any{"child-2", "child-1"},
+	}))
+
+	card := singleDelegationCard(t, &m.content)
+	if !card.promptCollapsed {
+		t.Fatal("promptCollapsed = false for a new follow_up card, want true")
+	}
+	card.collapsed = false
+	previews := promptBodyRows(&m.content, card)
+	if len(previews) != 1 || previews[0] != "add the missing tests" {
+		t.Fatalf("collapsed prompt preview = %v, want the message only", previews)
+	}
+}
+
+func TestFollowUpCardOmitsMalformedContextFrom(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name        string
+		contextFrom any
+	}{
+		{name: "absent", contextFrom: nil},
+		{name: "empty", contextFrom: []any{}},
+		{name: "non-array", contextFrom: "child-1"},
+		{name: "non-string element", contextFrom: []any{"child-1", 7}},
+		{name: "blank id", contextFrom: []any{"child-1", "  "}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			m := newIdentityTestModel()
+			m.content.styles = testStyles("#5599ff")
+			args := map[string]any{"agent_id": "child-target", "message": "add the missing tests"}
+			if tc.contextFrom != nil {
+				args["context_from"] = tc.contextFrom
+			}
+			m.applyEvent(output.NewToolCallStartedEvent(1, "follow_up", "fu-bad", args))
+
+			card := singleDelegationCard(t, &m.content)
+			plain := strings.Join(expandedPromptBody(t, &m.content, card), "\n")
+			if !strings.Contains(plain, "Message") {
+				t.Fatalf("expanded prompt body = %q, want Message section", plain)
+			}
+			if strings.Contains(plain, "Context From") {
+				t.Fatalf("expanded prompt body = %q, want no Context From section", plain)
+			}
+		})
+	}
+}
+
+func TestFollowUpCardQueuedEventKeepsPromptAndTransitions(t *testing.T) {
+	t.Parallel()
+
+	args := map[string]any{
+		"agent_id":     "child-target",
+		"message":      "add the missing tests",
+		"context_from": []any{" child-2 ", "child-1"},
+		"group":        "shared-batch",
+	}
+	m := newIdentityTestModel()
+	m.content.styles = testStyles("#5599ff")
+	m.applyEvent(output.NewToolCallQueuedEvent(1, "follow_up", "fu-queued", args))
+
+	queued := singleDelegationCard(t, &m.content)
+	if !queued.isFollowUp || !queued.queuedForSlot {
+		t.Fatalf("queued card isFollowUp/queuedForSlot = %v/%v, want true/true", queued.isFollowUp, queued.queuedForSlot)
+	}
+	if queued.followUpAgentID != "" {
+		t.Fatalf("followUpAgentID = %q while queued, want the header placeholder", queued.followUpAgentID)
+	}
+	queuedHeader := stripANSI(m.content.renderDelegationHeader(queued, 80))
+	if !strings.Contains(queuedHeader, "pending") || strings.Contains(queuedHeader, "follow up") {
+		t.Fatalf("queued header = %q, want the pending placeholder and no follow-up suffix", queuedHeader)
+	}
+	body := expandedPromptBody(t, &m.content, queued)
+	plain := strings.Join(body, "\n")
+	if !strings.Contains(plain, "Message") || !strings.Contains(plain, "child-2, child-1") {
+		t.Fatalf("queued prompt body = %q, want Message and the context_from ids", plain)
+	}
+	for _, unwanted := range []string{"child-target", "Group", "shared-batch"} {
+		if strings.Contains(plain, unwanted) {
+			t.Fatalf("queued prompt body = %q, want no %q", plain, unwanted)
+		}
+	}
+
+	m.applyEvent(output.NewToolCallStartedEvent(1, "follow_up", "fu-queued", args))
+	started := singleDelegationCard(t, &m.content)
+	if started != queued {
+		t.Fatalf("card after start = %p, want the queued card %p", started, queued)
+	}
+	if started.queuedForSlot {
+		t.Fatal("queuedForSlot = true after start, want false")
+	}
+	startedHeader := stripANSI(m.content.renderDelegationHeader(started, 80))
+	if !strings.Contains(startedHeader, "follow up child-target") {
+		t.Fatalf("started header = %q, want the follow-up suffix", startedHeader)
+	}
+	if got := expandedPromptBody(t, &m.content, started); strings.Join(got, "\n") != plain {
+		t.Fatalf("started prompt body = %q, want the queued body %q", got, body)
+	}
+}
+
+func TestApplyFollowUpDisplayClearsStaleBriefState(t *testing.T) {
+	t.Parallel()
+
+	buffer := newTestBuffer(t)
+	dd := &delegationDisplayState{
+		briefObjective:       "stale objective",
+		briefContext:         "stale context",
+		briefDeliverable:     "stale deliverable",
+		briefConstraints:     []string{"constraint"},
+		briefSuccessCriteria: []string{"criterion"},
+		briefChecks:          []string{"check"},
+		briefContextFrom:     []string{"child-9"},
+	}
+
+	dd.applyFollowUpDisplay(delegation.FollowUpDisplay{Message: "carry on"}, "child-1")
+
+	if dd.briefObjective != "" || dd.briefContext != "" || dd.briefDeliverable != "" ||
+		len(dd.briefConstraints) != 0 || len(dd.briefSuccessCriteria) != 0 ||
+		len(dd.briefChecks) != 0 || len(dd.briefContextFrom) != 0 {
+		t.Fatalf("brief state after follow_up display = %#v, want cleared", dd)
+	}
+	plain := strings.Join(promptBodyRows(buffer, dd), "\n")
+	if !strings.Contains(plain, "Message") || strings.Contains(plain, "Objective") {
+		t.Fatalf("prompt body = %q, want Message and no Objective", plain)
 	}
 }
 

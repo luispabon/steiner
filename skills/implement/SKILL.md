@@ -131,7 +131,7 @@ Track each task's parent-linked id, state, agent, and tallies of correction foll
 
 ### Struggle Escalation
 
-When a task needs correction on the same problem a second time, suspect the brief before the agent. Before another follow-up, choose one option and record it in `execution.md`: narrow the task by splitting the remaining work, re-brief a fresh agent with the failure evidence, or consult `advisor` if available. A fresh re-brief follows the `context_from` rule in Delegation Model: reference the earlier result only when it ended `complete` and was already received, and restate failure evidence otherwise. There is no numeric loop cap.
+When a task needs correction on the same problem a second time, suspect the brief before the agent. Before another follow-up, choose one option and record it in `execution.md`: narrow the task by splitting the remaining work, re-brief a fresh agent with the failure evidence, or consult `advisor` if available. A fresh re-brief follows the `context_from` rule in Delegation Model: reference an already received agent with complete responses, and restate a failed, partial, or cancelled latest run in Context. There is no numeric loop cap.
 
 ## Progress Reporting
 
@@ -183,7 +183,7 @@ Before any implementation action, ask: have I dispatched a sub-agent for this st
 
 Follow the system prompt's briefing template. Include the parent step id and goal, plus any sub-task id, in every delegated brief.
 
-When a fresh re-brief or a consumer task builds on an earlier sub-agent result that ended `complete` and was already received, pass that agent ID in `context_from` instead of retyping the result. Failure evidence from a failed, partial, or cancelled agent is not eligible, so restate it in Context.
+When a fresh re-brief or a consumer task builds on an earlier sub-agent result that was already received, pass that agent ID in `context_from` instead of retyping the result; Steiner inherits its complete responses in order with the follow-up requests between them. A latest run that failed, was partial, or was cancelled is inherited with a warning, so restate that failure in Context. A pending or undelivered run, or an agent with no complete response, is rejected.
 
 The feature branch is owned by the executor. Implementation-scoped code must be changed only by delegated sub-agents (see Implementation code restriction above). Every `code` or `documentor` sub-agent is automatically placed in a runtime-provisioned, runtime-verified worktree on a `delegate/` branch — the executor arranges nothing.
 

@@ -172,6 +172,23 @@ func (dd *delegationDisplayState) applyStructuredBrief(b delegation.StructuredDe
 	dd.briefContextFrom = b.ContextFrom
 }
 
+// applyFollowUpDisplay applies a follow_up call's display fields, clearing any
+// structured brief state a reused card may hold so the expanded prompt can
+// never render brief sections or label the message Objective.
+func (dd *delegationDisplayState) applyFollowUpDisplay(display delegation.FollowUpDisplay, agentID string) {
+	dd.isFollowUp = true
+	dd.followUpAgentID = agentID
+	dd.followUpFrom = display.ContextFrom
+	dd.promptText = display.Message
+	dd.briefObjective = ""
+	dd.briefContext = ""
+	dd.briefDeliverable = ""
+	dd.briefConstraints = nil
+	dd.briefSuccessCriteria = nil
+	dd.briefChecks = nil
+	dd.briefContextFrom = nil
+}
+
 // promptPreviewText returns previewDelegationText(dd.promptText), cached by the
 // prompt it was computed from so expanded cards do not re-sanitize the prompt on
 // every frame. The zero value is consistent: an empty prompt previews to "", so

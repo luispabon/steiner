@@ -210,10 +210,10 @@ func TestRunnerRetryWithoutTextKeepsEarlierPartial(t *testing.T) {
 	}
 }
 
-// TestInitialConversationTurnCountSeedsFromIncompleteMessage proves a
+// TestHighestTurnSeedsFromIncompleteMessage proves a
 // conversation whose last message is an interrupted partial seeds the next run
 // at the partial's turn, so the next turn is that turn plus one.
-func TestInitialConversationTurnCountSeedsFromIncompleteMessage(t *testing.T) {
+func TestHighestTurnSeedsFromIncompleteMessage(t *testing.T) {
 	tests := []struct {
 		name         string
 		conversation []Message
@@ -236,8 +236,8 @@ func TestInitialConversationTurnCountSeedsFromIncompleteMessage(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			if got := initialConversationTurnCount(tt.conversation); got != tt.wantTurn {
-				t.Fatalf("initialConversationTurnCount() = %d, want %d", got, tt.wantTurn)
+			if got := HighestTurn(tt.conversation); got != tt.wantTurn {
+				t.Fatalf("HighestTurn() = %d, want %d", got, tt.wantTurn)
 			}
 			state := initializeRunState(RunRequest{SourceConversation: tt.conversation})
 			if state.TurnCount != tt.wantTurn {

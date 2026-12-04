@@ -372,16 +372,16 @@ func (b *contentBuffer) nowNanos() int64 {
 	return nanoNow()
 }
 
-// findChildDelegationInfo searches for a delegation segment by agentID and returns
-// its label and toolLabel. Falls back gracefully if not found.
-func (b *contentBuffer) findChildDelegationInfo(agentID string) (label, toolLabel string) {
+// findChildDelegationInfo returns the tool label of the most recent delegation
+// segment for agentID. Falls back gracefully when the segment is not found.
+func (b *contentBuffer) findChildDelegationInfo(agentID string) (toolLabel string) {
 	if agentID == "" {
-		return "", ""
+		return ""
 	}
 	if loc, ok := b.findDelegation(agentID); ok {
-		return agentID, loc.dd.effectiveTypeLabel()
+		return loc.dd.effectiveTypeLabel()
 	}
-	return agentID, ""
+	return ""
 }
 
 // captureChildBaselineStats searches for the most recent delegation segment

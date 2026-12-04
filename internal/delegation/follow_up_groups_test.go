@@ -339,7 +339,13 @@ func TestFollowUpConcurrentBusyRejectionDoesNotReserveRejectedName(t *testing.T)
 		t.Fatalf("concurrent outcomes = {%s, %v}, {%s, %v}", first.group, first.err, second.group, second.err)
 	}
 	if afterAdmission := cloneFollowUpTestSession(store); !reflect.DeepEqual(afterAdmission, before) {
-		t.Fatalf("session changed before winning execution: before=%+v after=%+v", before, afterAdmission)
+		// Starting the winning run allocates its session run sequence; nothing
+		// else about the session may change before that run executes.
+		beforeRunSeq, afterRunSeq := before.RunSeq, afterAdmission.RunSeq
+		before.RunSeq, afterAdmission.RunSeq = 0, 0
+		if !reflect.DeepEqual(afterAdmission, before) || beforeRunSeq != 0 || afterRunSeq != 1 {
+			t.Fatalf("session changed before winning execution: before=%+v after=%+v", before, afterAdmission)
+		}
 	}
 	if got := s.SnapshotGroupLedger(scope).Names; len(got) != 1 || got[0] != accepted.group {
 		t.Fatalf("ledger names = %v, want only accepted group %q", got, accepted.group)

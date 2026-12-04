@@ -329,3 +329,38 @@ func TestSpawnDelegate_NonCompleteDirtySkipsRemediation(t *testing.T) {
 		t.Errorf("remediation calls = %d, want 0", remediationCalls)
 	}
 }
+
+// TestApplyRemediationDoesNotAttributeEarlierAnswer pins run-local attribution
+// through the remediation path: a follow-up whose remediation run produced no
+// assistant message must not reuse the stored earlier answer as its output.
+func TestApplyRemediationDoesNotAttributeEarlierAnswer(t *testing.T) {
+	t.Parallel()
+	state := agent.RunState{
+		TurnCount:  2,
+		StopReason: agent.StopReasonComplete,
+		Conversation: []agent.Message{
+			{Role: agent.MessageRoleUser, Content: "initial task"},
+			{Role: agent.MessageRoleAssistant, Content: "first answer", Turn: 2},
+		},
+	}
+	spec := remediationTestSpec()
+	spec.PriorTurnCount = 2
+	runner := &mockRunner{runFunc: func(context.Context, agent.RunRequest) (agent.RunState, error) {
+		return state, nil
+	}}
+	cfg := remediationConfigForDirty([]string{"changed.go"}, nil, nil)
+
+	_, _, result, outcome, err := applyRemediation(
+		context.Background(), spec, remediationTestRequest(), runner,
+		state, TokenUsage{}, cfg, newTraceCollector(spec.AgentID, spec.Task),
+	)
+	if outcome != remediationAttempted || err != nil {
+		t.Fatalf("outcome = %q, err = %v, want attempted with no error", outcome, err)
+	}
+	if !strings.Contains(result.Output, "<remediation note: committed remaining changes; worktree left clean>") {
+		t.Errorf("output = %q, want the remediation note", result.Output)
+	}
+	if strings.Contains(result.Output, "first answer") {
+		t.Errorf("output = %q, must not reuse the earlier run's answer", result.Output)
+	}
+}

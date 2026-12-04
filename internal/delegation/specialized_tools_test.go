@@ -815,6 +815,19 @@ func TestSubAgentToolDef_Schema(t *testing.T) {
 	if contextFrom["description"] == "" {
 		t.Error("context_from description is empty")
 	}
+	description, _ := contextFrom["description"].(string)
+	for _, want := range []string{
+		"complete responses verbatim in order",
+		"follow-up requests between them",
+		"pending or undelivered run",
+		"no complete response",
+		"included with a warning",
+		"Total size is capped",
+	} {
+		if !strings.Contains(description, want) {
+			t.Errorf("context_from description is missing %q: %s", want, description)
+		}
+	}
 
 	required, ok := def.ParameterSchema["required"].([]any)
 	if !ok {
@@ -2943,12 +2956,28 @@ func TestSpecializedHandler_ContextFromPlacement(t *testing.T) {
 		deps.GroupScope = scope
 		input := contextFromTestInput()
 		input["context_from"] = []any{"child-1"}
-		if _, err := newSpecializedHandler(AgentTypeExplore, deps)(batchCtx(testBatchID(9)), input); err != nil {
+		res, err := newSpecializedHandler(AgentTypeExplore, deps)(batchCtx(testBatchID(9)), input)
+		if err != nil {
 			t.Fatalf("handler error: %v", err)
 		}
-		want := contextFromTestTask(t) + "\n\n" + renderInheritedContext([]agent.SubAgentOutput{record})
+		want := contextFromTestTask(t) + "\n\n" + inheritedSection(renderInheritedBlocks([]agent.SubAgentOutput{record}))
 		if got := captured.Prompt.Conversation[0].Content; got != want {
 			t.Fatalf("task content =\n%q\nwant\n%q", got, want)
+		}
+		execution, ok := res.(tool.ExecutionResult)
+		if !ok {
+			t.Fatalf("result type = %T, want tool.ExecutionResult", res)
+		}
+		delegated, ok := execution.Value.(Result)
+		if !ok {
+			t.Fatalf("result value = %#v, want delegation.Result", execution.Value)
+		}
+		recorded, ok := recordFor(t, s, scope, delegated.AgentID)
+		if !ok || len(recorded.Runs) != 1 {
+			t.Fatalf("initial run record = %+v, %v; want one started run", recorded, ok)
+		}
+		if run := recorded.Runs[0]; run.Message != "" || !reflect.DeepEqual(run.ContextFrom, []string{"child-1"}) {
+			t.Fatalf("initial run = %+v, want no message and the validated references", run)
 		}
 	})
 }
@@ -3063,7 +3092,7 @@ func TestSpecializedHandler_ContextFromDeliveredBlockingResultUsableInLaterBatch
 	if len(captured) != 2 {
 		t.Fatalf("runner calls = %d, want 2", len(captured))
 	}
-	want := contextFromTestTask(t) + "\n\n" + renderInheritedContext([]agent.SubAgentOutput{record})
+	want := contextFromTestTask(t) + "\n\n" + inheritedSection(renderInheritedBlocks([]agent.SubAgentOutput{record}))
 	if got := captured[1].Prompt.Conversation[0].Content; got != want {
 		t.Fatalf("second task content =\n%q\nwant\n%q", got, want)
 	}
@@ -3099,7 +3128,7 @@ func TestSpecializedHandler_WorktreeChildReceivesInheritedContext(t *testing.T) 
 			if captured.Prompt.ProjectRoot == repo || captured.Prompt.ProjectRoot == "" {
 				t.Fatalf("child ProjectRoot = %q, want a provisioned worktree path", captured.Prompt.ProjectRoot)
 			}
-			want := contextFromTestTask(t) + "\n\n" + renderInheritedContext([]agent.SubAgentOutput{record})
+			want := contextFromTestTask(t) + "\n\n" + inheritedSection(renderInheritedBlocks([]agent.SubAgentOutput{record}))
 			if got := captured.Prompt.Conversation[0].Content; got != want {
 				t.Fatalf("worktree child task content =\n%q\nwant\n%q", got, want)
 			}

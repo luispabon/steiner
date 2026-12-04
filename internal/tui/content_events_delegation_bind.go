@@ -68,48 +68,64 @@ func (b *contentBuffer) bindParentDelegateCall(loc delegationLocator, payload ou
 
 func (b *contentBuffer) handleFollowUpToolCallStarted(payload output.ToolCallStartedEvent) {
 	childAgentID := extractFollowUpAgentID(payload.Arguments)
-	childToolLabel := ""
 	var baselineTurns, baselineToolCalls int
 	if childAgentID != "" {
-		_, childToolLabel = b.findChildDelegationInfo(childAgentID)
 		baselineTurns, baselineToolCalls = b.captureChildBaselineStats(childAgentID)
 	}
 
-	summary := delegation.SummarizeFollowUpArgs(payload.Arguments)
-	promptText := delegation.ExtractFollowUpMessage(payload.Arguments)
-
 	loc, queued := b.takeQueuedDelegation(payload.CallID)
 	if !queued {
-		loc.dd = &delegationDisplayState{
-			toolLabel:       childToolLabel,
-			taskPreview:     summary,
-			promptText:      promptText,
-			promptCollapsed: true,
-			parentCallID:    payload.CallID,
-			parentArgs:      summary,
-			status:          "active",
-			collapsed:       true,
-			isFollowUp:      true,
-			followUpAgentID: childAgentID,
-		}
+		loc.dd = b.newFollowUpCard(payload.CallID, payload.Arguments, false)
 		loc.seg = b.appendDelegationSegment(loc.dd)
+	} else {
+		summary := delegation.SummarizeFollowUpArgs(payload.Arguments)
+		loc.dd.parentArgs = summary
+		loc.dd.taskPreview = summary
+		if childAgentID != "" {
+			loc.dd.toolLabel = b.findChildDelegationInfo(childAgentID)
+		}
+		loc.dd.applyFollowUpDisplay(delegation.ParseFollowUpDisplay(payload.Arguments), childAgentID)
 	}
 	dd := loc.dd
 	dd.queuedForSlot = false
 	dd.parentCallID = payload.CallID
-	dd.parentArgs = summary
-	dd.taskPreview = summary
-	dd.promptText = promptText
 	dd.status = "active"
 	dd.startTime = b.nowNanos()
-	dd.isFollowUp = true
-	dd.followUpAgentID = childAgentID
 	dd.baselineTurnCount = baselineTurns
 	dd.baselineToolCallCount = baselineToolCalls
 	dd.compactionCount = 0
-	dd.toolLabel = childToolLabel
 	b.markDelegationDirty(loc.seg)
 	b.openDelegation(loc)
+}
+
+// newFollowUpCard builds a follow_up card whose prompt shows the message and
+// optional context_from IDs, never the target agent ID or group. The started
+// card takes the child's type label from its original delegation so it keeps the
+// sub-agent styling; the queued card leaves the label and target ID for the
+// started path.
+func (b *contentBuffer) newFollowUpCard(callID string, args map[string]any, queued bool) *delegationDisplayState {
+	childAgentID := extractFollowUpAgentID(args)
+	summary := delegation.SummarizeFollowUpArgs(args)
+	dd := &delegationDisplayState{
+		taskPreview:     summary,
+		promptCollapsed: true,
+		parentCallID:    callID,
+		parentArgs:      summary,
+		queuedForSlot:   queued,
+		status:          "active",
+		collapsed:       true,
+	}
+	if queued {
+		// The header keeps its pre-start placeholder; the started path fills in
+		// the target ID and child label when the call is dispatched.
+		dd.applyFollowUpDisplay(delegation.ParseFollowUpDisplay(args), "")
+		return dd
+	}
+	if childAgentID != "" {
+		dd.toolLabel = b.findChildDelegationInfo(childAgentID)
+	}
+	dd.applyFollowUpDisplay(delegation.ParseFollowUpDisplay(args), childAgentID)
+	return dd
 }
 
 func (b *contentBuffer) handleParentDelegateToolCallStarted(payload output.ToolCallStartedEvent) {
@@ -195,21 +211,26 @@ func (b *contentBuffer) appendToolCallQueuedEvent(event output.Event) {
 	if b.queuedDelegations == nil {
 		b.queuedDelegations = make(map[string]delegationLocator)
 	}
-	summary := delegation.SummarizeToolArgs(payload.Tool, payload.Arguments)
-	toolLabel, promptText, brief := delegateCallDetails(payload.Tool, payload.Arguments)
-	dd := &delegationDisplayState{
-		toolLabel:       toolLabel,
-		taskPreview:     summary,
-		promptText:      promptText,
-		promptCollapsed: true,
-		parentCallID:    payload.CallID,
-		parentArgs:      summary,
-		queuedForSlot:   true,
-		status:          "active",
-		collapsed:       true,
-	}
-	if brief != nil {
-		dd.applyStructuredBrief(*brief)
+	var dd *delegationDisplayState
+	if strings.EqualFold(payload.Tool, "follow_up") {
+		dd = b.newFollowUpCard(payload.CallID, payload.Arguments, true)
+	} else {
+		summary := delegation.SummarizeToolArgs(payload.Tool, payload.Arguments)
+		toolLabel, promptText, brief := delegateCallDetails(payload.Tool, payload.Arguments)
+		dd = &delegationDisplayState{
+			toolLabel:       toolLabel,
+			taskPreview:     summary,
+			promptText:      promptText,
+			promptCollapsed: true,
+			parentCallID:    payload.CallID,
+			parentArgs:      summary,
+			queuedForSlot:   true,
+			status:          "active",
+			collapsed:       true,
+		}
+		if brief != nil {
+			dd.applyStructuredBrief(*brief)
+		}
 	}
 	loc := delegationLocator{seg: b.appendDelegationSegment(dd), dd: dd}
 	b.queuedDelegations[payload.CallID] = loc

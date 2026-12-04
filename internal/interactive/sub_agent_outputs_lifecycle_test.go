@@ -37,8 +37,7 @@ type testOutputSeed struct {
 
 func newTestOutputScopes() *testOutputScopes {
 	return &testOutputScopes{
-		counter: 9000,
-		scopes:  make(map[string]map[string]agent.SubAgentOutput),
+		scopes: make(map[string]map[string]agent.SubAgentOutput),
 	}
 }
 
@@ -64,6 +63,13 @@ func (o *testOutputScopes) seed(id string, l agent.SubAgentOutputLedger) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	o.seeds = append(o.seeds, testOutputSeed{scope: id, ledger: l.Clone()})
+	// Seeding raises the agent ID counter like Supervisor.SeedSubAgentOutputs.
+	o.counter = max(o.counter, l.LastAgentSeq)
+	for _, record := range l.Records {
+		if seq, ok := delegation.ParseAgentSeq(record.AgentID); ok {
+			o.counter = max(o.counter, seq)
+		}
+	}
 	if _, ok := o.scopes[id]; !ok {
 		return
 	}
@@ -161,6 +167,52 @@ func recreateDriver(t *testing.T, s *Session) {
 	s.retireDriver(old)
 }
 
+// eventCollector is a concurrency-safe event sink: the driver loop emits while
+// the test goroutine reads.
+type eventCollector struct {
+	mu     sync.Mutex
+	events []output.Event
+}
+
+func (c *eventCollector) Emit(event output.Event) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.events = append(c.events, event)
+}
+
+func (c *eventCollector) snapshot() []output.Event {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return append([]output.Event(nil), c.events...)
+}
+
+// subAgentOutputsOf reads the session's output ledger under the session lock,
+// because the driver writes it from its own goroutine.
+func subAgentOutputsOf(s *Session) *agent.SubAgentOutputLedger {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return agent.CloneSubAgentOutputLedger(s.subAgentOutputs)
+}
+
+// subAgentWarningNotes collects the notes of every session-health warning event.
+func subAgentWarningNotes(events []output.Event) []string {
+	var notes []string
+	for _, event := range events {
+		var payloadNotes []string
+		var severity string
+		switch payload := event.Payload.(type) {
+		case output.ContextSessionHealthEvent:
+			payloadNotes, severity = payload.Notes, payload.Severity
+		case output.ContextDiagnosticsEvent:
+			payloadNotes, severity = payload.Notes, payload.Severity
+		}
+		if severity == "warning" {
+			notes = append(notes, payloadNotes...)
+		}
+	}
+	return notes
+}
+
 func TestNewDriverSeedsSubAgentOutputs(t *testing.T) {
 	scopes := newTestOutputScopes()
 	s := testNewSession(t, Dependencies{
@@ -229,7 +281,7 @@ func TestLoadSessionRestoresSubAgentOutputsIntoNewScope(t *testing.T) {
 	if err := s.loadSession(context.Background(), "saved"); err != nil {
 		t.Fatalf("loadSession() = %v", err)
 	}
-	if got := s.subAgentOutputs; got == nil || len(got.Records) != 1 || got.Records[0].Output != "kept" {
+	if got := subAgentOutputsOf(s); got == nil || len(got.Records) != 1 || got.Records[0].Output != "kept" {
 		t.Fatalf("session outputs = %+v", got)
 	}
 	if got := scopes.seeded(t, s.driver.groupScope).Records; len(got) != 1 || got[0].AgentID != "child-4" {
@@ -257,10 +309,10 @@ func TestLoadSessionUnknownSubAgentOutputsWarnsAndRebuildsFloor(t *testing.T) {
 			Records:      []agent.SubAgentOutput{{AgentID: "child-40", Status: "complete", Output: "stale"}},
 		},
 	}
-	var events []output.Event
+	events := &eventCollector{}
 	scopes := newTestOutputScopes()
 	s := testNewSession(t, Dependencies{
-		BaseEvents:              output.SinkFunc(func(event output.Event) { events = append(events, event) }),
+		BaseEvents:              events,
 		SessionStore:            store,
 		OpenGroupScope:          scopes.open,
 		SeedSubAgentOutputs:     scopes.seed,
@@ -272,7 +324,7 @@ func TestLoadSessionUnknownSubAgentOutputsWarnsAndRebuildsFloor(t *testing.T) {
 
 	warned := false
 	wantNote := "unsupported ledger version " + strconv.Itoa(agent.SubAgentOutputLedgerVersion+1)
-	for _, event := range events {
+	for _, event := range events.snapshot() {
 		var notes []string
 		var severity string
 		switch payload := event.Payload.(type) {
@@ -291,12 +343,13 @@ func TestLoadSessionUnknownSubAgentOutputsWarnsAndRebuildsFloor(t *testing.T) {
 		}
 	}
 	if !warned {
-		t.Fatalf("events = %#v, want an unsupported-version session-health warning", events)
+		t.Fatalf("events = %#v, want an unsupported-version session-health warning", events.snapshot())
 	}
 
-	want := &agent.SubAgentOutputLedger{Version: agent.SubAgentOutputLedgerVersion, LastAgentSeq: 9}
-	if !reflect.DeepEqual(s.subAgentOutputs, want) {
-		t.Fatalf("session outputs = %+v, want %+v", s.subAgentOutputs, want)
+	// A driver save after the load may rewrite the ledger with an empty,
+	// non-nil record slice, so compare content rather than nil-ness.
+	if got := subAgentOutputsOf(s); got == nil || got.Version != agent.SubAgentOutputLedgerVersion || got.LastAgentSeq != 9 || len(got.Records) != 0 {
+		t.Fatalf("session outputs = %+v, want floor 9 and no records", got)
 	}
 	seed := scopes.seeded(t, s.driver.groupScope)
 	if seed.LastAgentSeq != 9 || len(seed.Records) != 0 {
@@ -325,11 +378,107 @@ func TestLoadSessionLegacySubAgentOutputsBackfillsFloor(t *testing.T) {
 		t.Fatalf("loadSession() = %v", err)
 	}
 	want := &agent.SubAgentOutputLedger{Version: agent.SubAgentOutputLedgerVersion, LastAgentSeq: 6}
-	if !reflect.DeepEqual(s.subAgentOutputs, want) {
-		t.Fatalf("session outputs = %+v, want %+v", s.subAgentOutputs, want)
+	if got := subAgentOutputsOf(s); !reflect.DeepEqual(got, want) {
+		t.Fatalf("session outputs = %+v, want %+v", got, want)
 	}
 	if seed := scopes.seeded(t, s.driver.groupScope); seed.LastAgentSeq != 6 || len(seed.Records) != 0 {
 		t.Fatalf("legacy seed = %+v, want floor 6 and no records", seed)
+	}
+}
+
+func TestLoadSessionDropsMalformedSubAgentHistory(t *testing.T) {
+	malformed := agent.SubAgentOutput{
+		AgentID:   "child-7",
+		AgentType: "code",
+		Status:    agent.SubAgentOutputComplete,
+		Objective: "keep the mirror",
+		Output:    "kept",
+		Runs: []agent.SubAgentRun{
+			{Seq: 4, Status: agent.SubAgentOutputComplete, Output: "kept"},
+			{Seq: 4, Status: agent.SubAgentOutputPending},
+		},
+	}
+	valid := agent.SubAgentOutput{
+		AgentID:   "child-3",
+		AgentType: "explore",
+		Status:    agent.SubAgentOutputPending,
+		Runs:      []agent.SubAgentRun{{Seq: 2, Status: agent.SubAgentOutputPending}},
+	}
+	badMirror := agent.SubAgentOutput{
+		AgentID:   "child-5",
+		AgentType: "review",
+		Status:    string(delegation.StatusRunning),
+		Output:    "stale",
+		Runs:      []agent.SubAgentRun{{Seq: 3, Status: agent.SubAgentOutputComplete, Output: "delivered"}},
+	}
+	store := newMockSessionStore()
+	store.loadedSessions["malformed"] = session.Session{
+		ID:              "malformed",
+		Model:           "test",
+		Lineage:         lineageOf(admissionMessage("child-3")),
+		SubAgentOutputs: outputLedger(7, malformed, valid, badMirror),
+	}
+	events := &eventCollector{}
+	scopes := newTestOutputScopes()
+	s := testNewSession(t, Dependencies{
+		BaseEvents:              events,
+		SessionStore:            store,
+		OpenGroupScope:          scopes.open,
+		SeedSubAgentOutputs:     scopes.seed,
+		SnapshotSubAgentOutputs: scopes.snapshot,
+	})
+	if err := s.loadSession(context.Background(), "malformed"); err != nil {
+		t.Fatalf("loadSession() = %v", err)
+	}
+
+	got := subAgentOutputsOf(s)
+	if got == nil || got.LastAgentSeq != 7 || len(got.Records) != 3 {
+		t.Fatalf("session outputs = %+v, want three records at sequence floor 7", got)
+	}
+	if record := got.Records[0]; record.AgentID != "child-7" || record.Runs != nil || record.CancelledBeforeStart != 0 {
+		t.Fatalf("malformed record = %+v, want its history dropped", record)
+	}
+	if record := got.Records[0]; record.Status != agent.SubAgentOutputComplete || record.Output != "kept" || record.Objective != "keep the mirror" {
+		t.Fatalf("malformed record mirror = %+v, want it preserved", record)
+	}
+	if !reflect.DeepEqual(got.Records[1], valid) {
+		t.Fatalf("valid record = %+v, want %+v", got.Records[1], valid)
+	}
+	if record := got.Records[2]; record.AgentID != "child-5" || record.Status != agent.SubAgentOutputLost || record.Output != "" {
+		t.Fatalf("corrupt mirror record = %+v, want a normalized summary", record)
+	}
+	if record := got.Records[2]; !reflect.DeepEqual(record.Runs, badMirror.Runs) {
+		t.Fatalf("corrupt mirror record runs = %+v, want the valid history kept", record.Runs)
+	}
+	if seed := scopes.seeded(t, s.driver.groupScope); !reflect.DeepEqual(seed, *got) {
+		t.Fatalf("seeded ledger = %+v, want %+v", seed, *got)
+	}
+	if savedRecord := store.loadedSessions["malformed"].SubAgentOutputs.Records[0]; len(savedRecord.Runs) != 2 {
+		t.Fatalf("loaded session ledger was mutated: %+v", savedRecord)
+	}
+
+	var dropped []string
+	for _, note := range subAgentWarningNotes(events.snapshot()) {
+		if strings.Contains(note, "child-7") {
+			dropped = append(dropped, note)
+		}
+	}
+	if len(dropped) != 1 {
+		t.Fatalf("session-health warnings = %v, want one naming child-7", subAgentWarningNotes(events.snapshot()))
+	}
+	var repaired []string
+	for _, note := range subAgentWarningNotes(events.snapshot()) {
+		if strings.Contains(note, "child-5") {
+			repaired = append(repaired, note)
+		}
+	}
+	if len(repaired) != 1 || !strings.Contains(repaired[0], "corrupt summary") {
+		t.Fatalf("session-health warnings = %v, want one summary warning for child-5", subAgentWarningNotes(events.snapshot()))
+	}
+	for _, note := range subAgentWarningNotes(events.snapshot()) {
+		if strings.Contains(note, "child-3") {
+			t.Fatalf("valid record was warned about: %q", note)
+		}
 	}
 }
 

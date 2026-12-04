@@ -248,7 +248,7 @@ func TestFollowUpHandler_MultipleFollowUpsAccumulateStats(t *testing.T) {
 			// The real runner reports a cumulative turn count: the session
 			// starts at 1 and each follow-up adds 2 turns.
 			return agent.RunState{
-				Conversation: providerToAgentMessages(req.Prompt.Conversation),
+				Conversation: req.SourceConversation,
 				TurnCount:    1 + 2*call,
 				TokenCount:   5 * call,
 				StopReason:   agent.StopReasonComplete,
@@ -353,68 +353,45 @@ func TestFollowUpHandler_DelegationStartedUsesFollowUpCallID(t *testing.T) {
 	}
 }
 
-func TestFollowUpHandler_ResumesFailedChildWhenSessionExists(t *testing.T) {
+func TestFollowUpHandler_RefusesSessionWithoutInitialConversation(t *testing.T) {
 	t.Parallel()
 	store := NewSessionStore()
 	store.Save(&ChildSession{
-		Spec:          Spec{AgentID: "child-failed", Task: "inspect code"},
-		Request:       agent.RunRequest{Prompt: promptWithConversation("initial task")},
-		Conversation:  nil,
-		TurnCount:     0,
-		TokenCount:    0,
-		ToolCallCount: 0,
+		Spec:    Spec{AgentID: "child-never-ran", Task: "inspect code"},
+		Request: agent.RunRequest{Prompt: promptWithConversation("initial task")},
 	})
 
+	runs := 0
 	handler := NewFollowUpHandler(SubAgentHandlerDeps{
 		SubAgentCfg:  config.SubAgentConfig{MaxTurns: 5, MaxTokens: 50, MaxFollowUps: 100},
 		SessionStore: store,
-		Runner: &mockRunner{runFunc: func(_ context.Context, req agent.RunRequest) (agent.RunState, error) {
-			if len(req.SourceConversation) != 1 {
-				return agent.RunState{}, errors.New("expected follow-up to start from appended user message")
-			}
-			last := req.SourceConversation[0]
-			if last.Content != "retry with narrower scope" {
-				return agent.RunState{}, errors.New("expected follow-up message to be appended")
-			}
-			return agent.RunState{
-				Conversation: []agent.Message{
-					{Role: agent.MessageRoleUser, Content: "retry with narrower scope"},
-					{Role: agent.MessageRoleAssistant, Content: "recovered"},
-				},
-				TurnCount:  1,
-				TokenCount: 8,
-				StopReason: agent.StopReasonComplete,
-			}, nil
+		Runner: &mockRunner{runFunc: func(context.Context, agent.RunRequest) (agent.RunState, error) {
+			runs++
+			return successRunState(), nil
 		}},
 	})
 
 	got, err := handler(context.Background(), map[string]any{
-		"agent_id": "child-failed",
+		"agent_id": "child-never-ran",
 		"message":  "retry with narrower scope",
 	})
-	if err != nil {
-		t.Fatalf("handler returned error: %v", err)
+	if err == nil {
+		t.Fatal("expected follow-up of a session with no initial conversation to be refused")
 	}
-
-	result := got.(tool.ExecutionResult).Value.(Result)
-	if result.Status != StatusComplete {
-		t.Fatalf("Status=%q, want %q", result.Status, StatusComplete)
+	if got != nil {
+		t.Fatalf("got non-nil result %v for refused follow-up", got)
 	}
-	if result.FollowUpCount != 1 {
-		t.Fatalf("FollowUpCount=%d, want 1", result.FollowUpCount)
+	if !strings.Contains(err.Error(), "cancelled before it ran") || !strings.Contains(err.Error(), "fresh sub_agent") {
+		t.Fatalf("error = %q, want an actionable fresh-sub-agent error", err.Error())
 	}
-
-	session, ok := store.Get("child-failed")
-	if !ok {
-		t.Fatal("session missing after failed-child follow-up")
+	if runs != 0 {
+		t.Fatalf("runner calls = %d, want 0", runs)
 	}
-	if session.FollowUpCount != 1 {
-		t.Fatalf("stored FollowUpCount=%d, want 1", session.FollowUpCount)
-	}
-	if len(session.Conversation) != 2 {
-		t.Fatalf("stored conversation length=%d, want 2", len(session.Conversation))
+	if _, ok := store.Get("child-never-ran"); !ok {
+		t.Fatal("refused follow-up dropped the stored session")
 	}
 }
+
 func TestFollowUpHandler_CodeRemediationOnlyForProvisionedCodeSession(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
@@ -714,8 +691,9 @@ func TestFollowUpHandler_RejectsDeadCodeWorktree(t *testing.T) {
 
 			store := NewSessionStore()
 			store.Save(&ChildSession{
-				Spec:    Spec{AgentID: "child-dead", Task: "fix bug"},
-				Request: agent.RunRequest{Prompt: promptWithConversation("initial task"), Tools: []provider.ToolSpec{{Function: provider.ToolFunctionSpec{Name: "mutate"}}}},
+				Spec:         Spec{AgentID: "child-dead", Task: "fix bug"},
+				Request:      agent.RunRequest{Prompt: promptWithConversation("initial task"), Tools: []provider.ToolSpec{{Function: provider.ToolFunctionSpec{Name: "mutate"}}}},
+				Conversation: []agent.Message{{Role: agent.MessageRoleUser, Content: "initial task"}},
 				Remediation: &RemediationConfig{
 					WorktreePath:   worktreePath,
 					ExpectedBranch: tt.expectedBranch,
@@ -775,8 +753,9 @@ func TestFollowUpHandler_NonCodeSessionSkipsWorktreeCheck(t *testing.T) {
 	t.Parallel()
 	store := NewSessionStore()
 	store.Save(&ChildSession{
-		Spec:    Spec{AgentID: "child-readonly-followup", Task: "investigate"},
-		Request: agent.RunRequest{Prompt: promptWithConversation("initial task"), Tools: []provider.ToolSpec{{Function: provider.ToolFunctionSpec{Name: "read"}}}},
+		Spec:         Spec{AgentID: "child-readonly-followup", Task: "investigate"},
+		Request:      agent.RunRequest{Prompt: promptWithConversation("initial task"), Tools: []provider.ToolSpec{{Function: provider.ToolFunctionSpec{Name: "read"}}}},
+		Conversation: []agent.Message{{Role: agent.MessageRoleUser, Content: "initial task"}},
 	})
 
 	runs := 0
@@ -812,8 +791,9 @@ func TestFollowUpHandler_CodeSessionWithLiveWorktreeStillResumes(t *testing.T) {
 
 	store := NewSessionStore()
 	store.Save(&ChildSession{
-		Spec:    Spec{AgentID: "child-live", Task: "fix bug"},
-		Request: agent.RunRequest{Prompt: promptWithConversation("initial task"), Tools: []provider.ToolSpec{{Function: provider.ToolFunctionSpec{Name: "mutate"}}}},
+		Spec:         Spec{AgentID: "child-live", Task: "fix bug"},
+		Request:      agent.RunRequest{Prompt: promptWithConversation("initial task"), Tools: []provider.ToolSpec{{Function: provider.ToolFunctionSpec{Name: "mutate"}}}},
+		Conversation: []agent.Message{{Role: agent.MessageRoleUser, Content: "initial task"}},
 		Remediation: &RemediationConfig{
 			WorktreePath:   repo,
 			ExpectedBranch: "delegate/child-live",
@@ -866,8 +846,9 @@ func TestFollowUpHandler_CodeSessionProjectsWorktreePath(t *testing.T) {
 
 	store := NewSessionStore()
 	store.Save(&ChildSession{
-		Spec:    Spec{AgentID: "child-1", Task: "fix bug"},
-		Request: agent.RunRequest{Prompt: promptWithConversation("initial task"), Tools: []provider.ToolSpec{{Function: provider.ToolFunctionSpec{Name: "mutate"}}}},
+		Spec:         Spec{AgentID: "child-1", Task: "fix bug"},
+		Request:      agent.RunRequest{Prompt: promptWithConversation("initial task"), Tools: []provider.ToolSpec{{Function: provider.ToolFunctionSpec{Name: "mutate"}}}},
+		Conversation: []agent.Message{{Role: agent.MessageRoleUser, Content: "initial task"}},
 		Remediation: &RemediationConfig{
 			WorktreePath:   worktreeDir,
 			ExpectedBranch: "delegate/child-1",
@@ -944,8 +925,9 @@ func TestFollowUpHandler_CodeSessionRejectsDeadWorktreeOmitsPath(t *testing.T) {
 	// Create a session with a worktree path that doesn't exist.
 	deadWorktreePath := filepath.Join(projectRoot, ".steiner", "worktrees", "dead", "main", "child-gone")
 	store.Save(&ChildSession{
-		Spec:    Spec{AgentID: "child-gone", Task: "fix bug"},
-		Request: agent.RunRequest{Prompt: promptWithConversation("initial task"), Tools: []provider.ToolSpec{{Function: provider.ToolFunctionSpec{Name: "mutate"}}}},
+		Spec:         Spec{AgentID: "child-gone", Task: "fix bug"},
+		Request:      agent.RunRequest{Prompt: promptWithConversation("initial task"), Tools: []provider.ToolSpec{{Function: provider.ToolFunctionSpec{Name: "mutate"}}}},
+		Conversation: []agent.Message{{Role: agent.MessageRoleUser, Content: "initial task"}},
 		Remediation: &RemediationConfig{
 			WorktreePath:   deadWorktreePath,
 			ExpectedBranch: "delegate/child-gone",
@@ -997,6 +979,7 @@ func TestFollowUpHandler_CodeSessionPartialRetainsPath(t *testing.T) {
 			Limits: agent.Limits{MaxTurns: 1},
 			Tools:  []provider.ToolSpec{{Function: provider.ToolFunctionSpec{Name: "mutate"}}},
 		},
+		Conversation: []agent.Message{{Role: agent.MessageRoleUser, Content: "initial task"}},
 		Remediation: &RemediationConfig{
 			WorktreePath:   worktreeDir,
 			ExpectedBranch: "delegate/child-partial",
@@ -1089,6 +1072,7 @@ func TestFollowUpHandler_CodeSessionCancelledRetainsPath(t *testing.T) {
 			Prompt: promptWithConversation("initial task"),
 			Tools:  []provider.ToolSpec{{Function: provider.ToolFunctionSpec{Name: "mutate"}}},
 		},
+		Conversation: []agent.Message{{Role: agent.MessageRoleUser, Content: "initial task"}},
 		Remediation: &RemediationConfig{
 			WorktreePath:   worktreeDir,
 			ExpectedBranch: "delegate/child-cancelled",
@@ -1686,7 +1670,7 @@ func TestFollowUpHandler_EnforcesMaxFollowUps(t *testing.T) {
 		SessionStore: store,
 		Runner: &mockRunner{runFunc: func(_ context.Context, req agent.RunRequest) (agent.RunState, error) {
 			return agent.RunState{
-				Conversation: providerToAgentMessages(req.Prompt.Conversation),
+				Conversation: req.SourceConversation,
 				TurnCount:    2,
 				TokenCount:   15,
 				StopReason:   agent.StopReasonComplete,
@@ -1757,7 +1741,7 @@ func TestFollowUpHandler_CountsAttemptsTowardCeiling(t *testing.T) {
 		SessionStore: store,
 		Runner: &mockRunner{runFunc: func(_ context.Context, req agent.RunRequest) (agent.RunState, error) {
 			return agent.RunState{
-				Conversation: providerToAgentMessages(req.Prompt.Conversation),
+				Conversation: req.SourceConversation,
 				TurnCount:    2,
 				TokenCount:   15,
 				StopReason:   agent.StopReasonComplete,
@@ -2027,7 +2011,7 @@ func TestFollowUpHandler_ContextFromAppendsInheritedSection(t *testing.T) {
 		t.Fatalf("handler error: %v", err)
 	}
 	last := captured.SourceConversation[len(captured.SourceConversation)-1]
-	want := "continue\n\n" + renderInheritedContext([]agent.SubAgentOutput{record})
+	want := "continue\n\n" + inheritedSection(renderInheritedBlocks([]agent.SubAgentOutput{record}))
 	if last.Content != want {
 		t.Fatalf("last message content =\n%q\nwant\n%q", last.Content, want)
 	}
@@ -2076,6 +2060,79 @@ func TestFollowUpHandler_ContextFromRejectsBeforeDispatch(t *testing.T) {
 			}
 			if runs != 0 {
 				t.Fatalf("runner calls = %d, want 0", runs)
+			}
+		})
+	}
+}
+
+// TestFollowUpHandler_ReportsOnlyThisRunsAnswer pins run-local output
+// attribution end to end: the stored earlier answer is never reported as the
+// follow-up's output when the follow-up produced no assistant message.
+func TestFollowUpHandler_ReportsOnlyThisRunsAnswer(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name       string
+		run        func(agent.RunRequest) (agent.RunState, error)
+		wantOutput string
+	}{
+		{
+			name: "no new assistant message",
+			run: func(req agent.RunRequest) (agent.RunState, error) {
+				return agent.RunState{Conversation: req.SourceConversation, TurnCount: 2, StopReason: agent.StopReasonComplete}, nil
+			},
+			wantOutput: "",
+		},
+		{
+			name: "failed before answering",
+			run: func(req agent.RunRequest) (agent.RunState, error) {
+				return agent.RunState{Conversation: req.SourceConversation, TurnCount: 2, StopReason: agent.StopReasonError}, errors.New("provider failed")
+			},
+			wantOutput: "",
+		},
+		{
+			name: "new answer",
+			run: func(req agent.RunRequest) (agent.RunState, error) {
+				conversation := append(append([]agent.Message{}, req.SourceConversation...),
+					agent.Message{Role: agent.MessageRoleAssistant, Content: "second answer", Turn: 3})
+				return agent.RunState{Conversation: conversation, TurnCount: 3, StopReason: agent.StopReasonComplete}, nil
+			},
+			wantOutput: "second answer",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			store := NewSessionStore()
+			store.Save(&ChildSession{
+				Spec:    Spec{AgentID: "child-answer", AgentType: AgentTypeReview, Task: "inspect"},
+				Request: agent.RunRequest{Prompt: promptWithConversation("initial task")},
+				Conversation: []agent.Message{
+					{Role: agent.MessageRoleUser, Content: "initial task"},
+					{Role: agent.MessageRoleAssistant, Content: "first answer", Turn: 2},
+				},
+				TurnCount: 2,
+			})
+			handler := NewFollowUpHandler(SubAgentHandlerDeps{
+				SubAgentCfg:  config.SubAgentConfig{MaxTurns: 5, MaxTokens: 50, MaxFollowUps: 100},
+				SessionStore: store,
+				Runner: &mockRunner{runFunc: func(_ context.Context, req agent.RunRequest) (agent.RunState, error) {
+					return tt.run(req)
+				}},
+			})
+
+			got, err := handler(context.Background(), map[string]any{
+				"agent_id": "child-answer",
+				"message":  "continue",
+			})
+			if err != nil {
+				t.Fatalf("handler returned error: %v", err)
+			}
+			result, ok := got.(tool.ExecutionResult).Value.(Result)
+			if !ok {
+				t.Fatalf("result value = %T, want Result", got)
+			}
+			if result.Output != tt.wantOutput {
+				t.Errorf("output = %q, want %q", result.Output, tt.wantOutput)
 			}
 		})
 	}

@@ -67,7 +67,7 @@ func newVisionHandler(deps SpecializedToolDeps) func(ctx context.Context, input 
 
 		// A rejected context_from reference returns before the plan or child is
 		// created, so nothing is dispatched.
-		inherited, err := prepareInheritedContext(ctx, deps.SubAgentHandlerDeps, inheritedParams{
+		inherited, contextFrom, err := prepareInheritedContext(ctx, deps.SubAgentHandlerDeps, inheritedParams{
 			toolName: SubAgentToolName,
 			batchID:  spec.BatchID,
 			input:    input,
@@ -77,6 +77,7 @@ func newVisionHandler(deps SpecializedToolDeps) func(ctx context.Context, input 
 			return nil, err
 		}
 		spec.InheritedContext = inherited
+		spec.RunContextFrom = contextFrom
 
 		plan := &delegatePlan{modelAlias: resolvedModel.Alias, group: groupInput(input)}
 		plan.provision = func(childCtx context.Context, plan *delegatePlan) error {

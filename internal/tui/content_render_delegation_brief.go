@@ -18,6 +18,34 @@ func (b *contentBuffer) renderBulletList(items []string, width int, style lipglo
 	return rows
 }
 
+// renderFollowUpPromptBody renders the expanded follow_up prompt using the
+// structured brief's heading and body styles: the message under Message and,
+// when the call named valid context_from IDs, those IDs under Context From. It
+// never shows the target agent ID or group.
+func (b *contentBuffer) renderFollowUpPromptBody(dd *delegationDisplayState, width int) []string {
+	message := strings.TrimSpace(dd.promptText)
+	if message == "" && len(dd.followUpFrom) == 0 {
+		return nil
+	}
+
+	h2 := b.styles.AccentLine.Bold(true)
+	var rows []string
+	if message != "" {
+		rows = append(rows, h2.Render("Message"))
+		rows = append(rows, b.wrapStyledDelegationLines(message, width, b.styles.FgMute.Italic(true))...)
+	}
+	if len(dd.followUpFrom) > 0 {
+		rows = append(rows, h2.Render("Context From"))
+		rows = append(rows, b.wrapStyledDelegationLines(strings.Join(dd.followUpFrom, ", "), width, b.styles.FgMute.Italic(true))...)
+	}
+
+	// Apply viewport height cap if set (maxDelegationBodyLines > 0).
+	if b.maxDelegationBodyLines > 0 && len(rows) > b.maxDelegationBodyLines {
+		rows = rows[:b.maxDelegationBodyLines]
+	}
+	return rows
+}
+
 // renderDelegationBriefBody renders the expanded body of a structured delegation brief.
 func (b *contentBuffer) renderDelegationBriefBody(dd *delegationDisplayState, width int) []string {
 	if dd.briefObjective == "" {

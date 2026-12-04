@@ -35,7 +35,7 @@ func TestFailedDelegateReason_UsageLimitNotice(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			reason := failedDelegateReason(tt.err, nil, agent.RunState{})
+			reason := failedDelegateReason(tt.err, nil, agent.RunState{}, 0)
 			if !strings.HasPrefix(reason, "delegation failed: ") {
 				t.Errorf("reason = %q, want delegation failed prefix", reason)
 			}
@@ -109,7 +109,7 @@ func TestFailedDelegateExecution_CompleteOutputHasNoNotice(t *testing.T) {
 	}
 	res := failedDelegateExecution(Spec{AgentID: "a"}, state, TokenUsage{}, testUsageLimitErr(), nil, newTraceCollector("a", "task"), nil)
 	result := res.Value.(Result)
-	if notice := interruptedOutputNotice(state); notice != "" {
+	if notice := interruptedOutputNotice(state, 0); notice != "" {
 		t.Fatalf("interruptedOutputNotice() = %q, want empty for a complete message", notice)
 	}
 	if strings.Contains(result.Reason, "may be truncated") {

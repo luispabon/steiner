@@ -58,7 +58,7 @@ func specializedDescription(t AgentType) string {
 
 // contextFromDescription is the context_from schema description shared by the
 // sub_agent and follow_up tools.
-const contextFromDescription = "Optional IDs (child-N) of sub-agents whose complete results you have already received. Their final outputs are included verbatim in the receiver's context; use this instead of restating them. Total size is capped."
+const contextFromDescription = "Optional IDs (child-N) of sub-agents whose results you have already received. The receiver gets each agent's complete responses verbatim in order, with the follow-up requests between them and the IDs they reference; use this instead of restating them. A pending or undelivered run, or an agent with no complete response, is rejected; a latest run that failed, was partial, or was cancelled is included with a warning. Total size is capped."
 
 // contextFromSchema is the optional context_from property: an array of agent
 // ID strings.
@@ -375,7 +375,7 @@ func newSpecializedHandler(agentType AgentType, deps SpecializedToolDeps) func(c
 
 		// Validate context_from before any feasibility check or dispatch, so a
 		// rejected reference never creates a worktree or starts a child.
-		inherited, err := prepareInheritedContext(ctx, deps.SubAgentHandlerDeps, inheritedParams{
+		inherited, contextFrom, err := prepareInheritedContext(ctx, deps.SubAgentHandlerDeps, inheritedParams{
 			toolName: SubAgentToolName,
 			batchID:  spec.BatchID,
 			input:    input,
@@ -385,6 +385,7 @@ func newSpecializedHandler(agentType AgentType, deps SpecializedToolDeps) func(c
 			return nil, err
 		}
 		spec.InheritedContext = inherited
+		spec.RunContextFrom = contextFrom
 
 		advisorAvailable := slices.Contains(allowedTools, advisor.ToolName) && deps.AdvisorForChild != nil
 		lspAvailable := deps.LSPEnabled && slices.Contains(allowedTools, "lsp_definitions")

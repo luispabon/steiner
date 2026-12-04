@@ -87,14 +87,22 @@ func superviseDelegate(
 ) (tool.ExecutionResult, error) {
 	var began atomic.Bool
 	job := ChildJob{
-		AgentID:          spec.AgentID,
-		Objective:        spec.Objective,
-		AgentType:        spec.AgentType,
-		ParentCallID:     spec.ParentCallID,
-		BatchID:          spec.BatchID,
-		Group:            group,
-		GroupScope:       deps.GroupScope,
-		Events:           deps.Events,
+		AgentID:      spec.AgentID,
+		Objective:    spec.Objective,
+		AgentType:    spec.AgentType,
+		ParentCallID: spec.ParentCallID,
+		BatchID:      spec.BatchID,
+		Group:        group,
+		GroupScope:   deps.GroupScope,
+		Events:       deps.Events,
+		Message:      spec.RunMessage,
+		ContextFrom:  spec.RunContextFrom,
+		StartRun: func() (uint64, bool) {
+			if deps.SessionStore == nil {
+				return 0, false
+			}
+			return deps.SessionStore.StartRun(spec.AgentID)
+		},
 		ObjectivePreview: truncateTaskPreview(spec.Task, 120),
 		Worktree:         worktree,
 		Prepare:          prepare,
@@ -222,9 +230,11 @@ func executeRegisteredDelegate(
 }
 
 // finishCancelledBeforeDispatch finalises a child cancelled before its runner
-// was dispatched: it never ran, but its session is saved so it stays resumable
-// state for the caller and cancellation cleanup still applies. A child
-// cancelled before provisioning has no request or worktree to save.
+// was dispatched: its runner never ran, but its session is saved so it stays
+// resumable state for the caller and cancellation cleanup still applies. The
+// run sequence was allocated at dequeue and is already recorded, so the saved
+// session keeps it instead of restarting numbering. A child cancelled before
+// provisioning has no request or worktree to save.
 func finishCancelledBeforeDispatch(
 	deps SubAgentHandlerDeps,
 	spec Spec,
@@ -236,7 +246,7 @@ func finishCancelledBeforeDispatch(
 	result := cancelledBeforeDispatchResult(spec.AgentID)
 	result = decorate(result)
 	result = applySpecializedWorktreeResult(spec.AgentType, result, plan.worktree, plan.warnings, deps.WorkDir)
-	if plan.ready() && deps.SessionStore != nil && deps.SessionStore.Save(&ChildSession{Spec: spec, Request: plan.req, Remediation: plan.remediation}) {
+	if plan.ready() && deps.SessionStore != nil && deps.SessionStore.Save(&ChildSession{Spec: spec, Request: plan.req, Remediation: plan.remediation, RunSeq: 1}) {
 		markResultPersisted(&result)
 	}
 	applyFinalizeCancellationHost(deps.Events, deps.SessionStore, deps.ActiveController, deps.WorkDir, spec.AgentID, &result, deps.HostGitOptions)

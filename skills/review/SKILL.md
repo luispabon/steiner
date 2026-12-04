@@ -76,7 +76,7 @@ Focus on:
 
 ## Review Pass
 
-Map changed files and plan outcomes to bounded areas, including direct callers, interfaces, and tests. Review small changes alone; review larger areas with parallel `review` agents. Risk lenses cannot replace area coverage. Brief agents with the same committed head, relevant files, decisions, and checks. Require inspected scope, gaps, and concrete evidence in their built-in finding format, not fixes or a verdict. Reassess if the head changes. A replacement or gap-filling reviewer references prior reviewers' reports that ended `complete` and were already received through `context_from` instead of restating their coverage.
+Map changed files and plan outcomes to bounded areas, including direct callers, interfaces, and tests. Review small changes alone; review larger areas with parallel `review` agents. Risk lenses cannot replace area coverage. Brief agents with the same committed head, relevant files, decisions, and checks. Require inspected scope, gaps, and concrete evidence in their built-in finding format, not fixes or a verdict. Reassess if the head changes. A replacement or gap-filling reviewer references prior reviewers whose latest run ended `complete` and was already received through `context_from` instead of restating their coverage.
 
 Synthesize cross-area contracts, verify material claims, and deduplicate. Fill incomplete coverage; material gaps block a pass. Do not re-review unrelated code. Use native tools for inspection and `mutate` for `review.md`.
 
@@ -129,7 +129,8 @@ Every `code` or `documentor` sub-agent runs in its own runtime-provisioned and r
 
 The review-fix delegated agent must:
 
-- receive only the approved findings, fix plan, relevant files, constraints, and verification strategy; the orchestrator passes a review result through `context_from` only when it is complete, already received, and every finding in it is approved
+- receive only the approved findings, fix plan, relevant files, constraints, and verification strategy; the orchestrator passes a review result through `context_from` only when the latest reviewer run is complete and already received, every finding in it is approved, and no reviewer follow-up came after it
+- after any reviewer follow-up, receive a summary of the approved current findings in Context instead of that history through `context_from`
 - use `documentor` for documentation-only fixes and `code` for code or mixed fixes
 - run the pre-commit checklist before committing (see below)
 - commit its changes on the runtime-provided `delegate/` branch

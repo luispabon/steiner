@@ -153,7 +153,7 @@ func initializeRunState(req RunRequest) RunState {
 		ParentUsage:     seedParentUsage(req.SeedParentUsage, req),
 		LastMainRequest: seedLastMainRequest(req.SeedLastMainRequest, req),
 	}
-	state.TurnCount = initialConversationTurnCount(conversation)
+	state.TurnCount = HighestTurn(conversation)
 	state.BudgetStartTurn = state.TurnCount
 	return state
 }
@@ -252,7 +252,12 @@ func stopRunBeforeTurn(ctx context.Context, req RunRequest, state RunState) (Run
 	return state, false
 }
 
-func initialConversationTurnCount(messages []Message) int {
+// HighestTurn returns the highest turn stamped in messages, or zero when no
+// message carries one. The runner seeds a resumed run's turn counter from it,
+// and delegation uses the same value to separate one run's messages from an
+// earlier run's. Compaction stores summarized messages without a turn and
+// replay preserves the stamps, so the marker survives both.
+func HighestTurn(messages []Message) int {
 	maxTurn := 0
 	for _, message := range messages {
 		if message.Turn > maxTurn {

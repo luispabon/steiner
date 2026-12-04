@@ -187,7 +187,7 @@ func SpawnDelegate(ctx context.Context, spec Spec, req agent.RunRequest, runner 
 	if result.Status == StatusCancelled {
 		// Cancellation: a reason that tells the parent the session can be
 		// resumed with follow_up.
-		result.Reason = cancelledDelegateReason(state)
+		result.Reason = cancelledDelegateReason(state, spec.PriorTurnCount)
 		result.SessionResumable = true
 	}
 	result.Output = appendAdvisorSummaryLine(result.Output, result.AdvisorUses, result.AdvisorDenied)
@@ -244,7 +244,7 @@ func applyRemediationResult(
 	}
 
 	total := spec.PriorTokenUsage.Add(runUsage)
-	result := buildResultWithTrace(spec.AgentID, state, tc, total)
+	result := buildResultWithTrace(spec.AgentID, state, spec.PriorTurnCount, tc, total)
 	if remediation != nil {
 		result.Status = remediationResult.Status
 		result.Output = remediationResult.Output
@@ -279,7 +279,7 @@ func failedDelegateExecution(spec Spec, state agent.RunState, runUsage TokenUsag
 	stopReason := ""
 	ctxCancelled := errors.Is(childCtxErr, context.Canceled)
 	ctxDeadline := errors.Is(childCtxErr, context.DeadlineExceeded)
-	usefulActivity := delegateHasUsefulActivity(state)
+	usefulActivity := delegateHasUsefulActivity(state, spec.PriorTurnCount)
 	if ctxCancelled || ctxDeadline {
 		if usefulActivity {
 			status = StatusPartial
@@ -325,13 +325,13 @@ func failedDelegateExecution(spec Spec, state agent.RunState, runUsage TokenUsag
 		AdvisorUses:              advisorUses,
 		AdvisorDenied:            advisorDenied,
 	}
-	if msg, ok := agent.LastAssistantMessage(state.Conversation); ok {
+	if msg, ok := lastRunAssistantMessage(state.Conversation, spec.PriorTurnCount); ok {
 		result.Output = msg.Content
 	}
 
 	result.repeatedToolFailure = status == StatusFailed && repeatedToolFailureOf(err)
-	result.Reason = failedDelegateReason(err, childCtxErr, state)
-	result.truncationNotice = interruptedOutputNotice(state)
+	result.Reason = failedDelegateReason(err, childCtxErr, state, spec.PriorTurnCount)
+	result.truncationNotice = interruptedOutputNotice(state, spec.PriorTurnCount)
 
 	if fields := toolCallTraceFields(spec.AgentID); fields != nil {
 		tc.add("tool_calls", "per-tool-call trace recorded", fields)
@@ -351,11 +351,16 @@ func failedDelegateExecution(spec Spec, state agent.RunState, runUsage TokenUsag
 	}
 }
 
-func delegateHasUsefulActivity(state agent.RunState) bool {
-	if msg, ok := agent.LastAssistantMessage(state.Conversation); ok && strings.TrimSpace(msg.Content) != "" {
+func delegateHasUsefulActivity(state agent.RunState, priorTurns int) bool {
+	// A completed turn is activity even when compaction summarized the output
+	// and tool calls that would otherwise show it.
+	if runTurnCount(state, priorTurns) > 0 {
 		return true
 	}
-	return countToolCalls(state.Conversation) > 0
+	if msg, ok := lastRunAssistantMessage(state.Conversation, priorTurns); ok && strings.TrimSpace(msg.Content) != "" {
+		return true
+	}
+	return countRunToolCalls(state.Conversation, priorTurns) > 0
 }
 
 // repeatedToolFailureOf reports whether err is the child runner's typed
@@ -380,9 +385,9 @@ func repeatedToolFailureOf(err error) bool {
 // preserved-session resume notice for child-context cancellation. childCtxErr is
 // the child context snapshot, so a provider timeout does not claim the session
 // is resumable.
-func failedDelegateReason(err, childCtxErr error, state agent.RunState) string {
+func failedDelegateReason(err, childCtxErr error, state agent.RunState, priorTurns int) string {
 	parts := []string{fmt.Sprintf("delegation failed: %s", err.Error())}
-	if toolCount := countToolCalls(state.Conversation); toolCount > 0 {
+	if toolCount := countRunToolCalls(state.Conversation, priorTurns); toolCount > 0 {
 		parts = append(parts, fmt.Sprintf("activity before failure: %d tool call(s)", toolCount))
 	}
 	// Cancellation preserves the child session; surface that to the parent so it
@@ -393,30 +398,41 @@ func failedDelegateReason(err, childCtxErr error, state agent.RunState) string {
 	if _, ok := provider.AsUsageLimit(err); ok {
 		parts = append(parts, usageLimitDelegateNotice)
 	}
-	if notice := interruptedOutputNotice(state); notice != "" {
+	if notice := interruptedOutputNotice(state, priorTurns); notice != "" {
 		parts = append(parts, notice)
 	}
 	return strings.Join(parts, "\n")
 }
 
 // cancelledDelegateReason builds the deterministic cancellation explanation
-// surfaced to the parent model. It names the tool call count and the last tool
-// without previewing arguments, and always carries the resume notice.
-func cancelledDelegateReason(state agent.RunState) string {
-	toolCount := countToolCalls(state.Conversation)
-	if toolCount == 0 {
-		// No tool activity before the cancellation. The child session is still
-		// preserved by SpawnDelegate, so the parent can resume it with follow_up.
-		// Spell that out so the parent does not conclude the session is gone.
-		return "cancelled before any work; the child session is preserved and can be resumed with follow_up using the same agent_id"
+// surfaced to the parent model. Turn and tool counts are run-local. A run that
+// completed turns never claims to have done no work, even when compaction
+// summarized the messages that recorded it. The last tool is named without
+// previewing arguments, and the explanation always carries the resume notice.
+func cancelledDelegateReason(state agent.RunState, priorTurns int) string {
+	runTurns := runTurnCount(state, priorTurns)
+	toolCount := countRunToolCalls(state.Conversation, priorTurns)
+	if runTurns == 0 && toolCount == 0 {
+		// No turn completed in this run, so it had no chance to act. The child
+		// session is still preserved by SpawnDelegate, so the parent can resume
+		// it with follow_up. Spell that out so the parent does not conclude the
+		// session is gone. Scope the claim to this run: earlier runs may have
+		// done work.
+		return "cancelled before this run did any work; the child session is preserved and can be resumed with follow_up using the same agent_id"
 	}
-	msg, ok := agent.LastAssistantMessage(state.Conversation)
+	if toolCount == 0 {
+		// This run completed turns but no tool call is left in the retained
+		// conversation. Compaction may have summarized them, so report the turns
+		// instead of presenting the run as tool-free work.
+		return fmt.Sprintf("cancelled after %d turns; no tool calls remain in the retained conversation; the child session is preserved and can be resumed with follow_up", runTurns)
+	}
+	msg, ok := lastRunAssistantMessage(state.Conversation, priorTurns)
 	if !ok || len(msg.ToolCalls) == 0 {
-		return fmt.Sprintf("cancelled after %d turns, %d tool call(s); the child session is preserved and can be resumed with follow_up", state.TurnCount, toolCount)
+		return fmt.Sprintf("cancelled after %d turns, %d tool call(s); the child session is preserved and can be resumed with follow_up", runTurns, toolCount)
 	}
 	last := msg.ToolCalls[len(msg.ToolCalls)-1]
 	return fmt.Sprintf("cancelled after %d turns, %d tool call(s); last activity: %s; the child session is preserved and can be resumed with follow_up",
-		state.TurnCount, toolCount, last.Name)
+		runTurns, toolCount, last.Name)
 }
 
 // runStateFields builds trace fields from a child run's outcome. childCtxErr is

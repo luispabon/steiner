@@ -68,14 +68,14 @@ func TestBuildResult(t *testing.T) {
 			wantStopReason: "",
 		},
 		{
-			name:                 "maps cancelled stop reason",
+			name:                 "cancelled run with a completed turn maps to partial",
 			agentID:              "agent-3",
 			state:                makeRunState(1, 100, agent.StopReasonCancelled, ""),
-			wantStatus:           StatusCancelled,
+			wantStatus:           StatusPartial,
 			wantTurnCount:        1,
 			wantTokenCount:       100,
 			wantOutput:           "",
-			wantStopReason:       "",
+			wantStopReason:       "cancelled",
 			wantSessionResumable: true,
 		},
 		{
@@ -670,6 +670,173 @@ func TestProjectToolResultWorktreePathSerialization(t *testing.T) {
 				if envelope.WorktreePath != tt.wantPath {
 					t.Errorf("got %q, want %q", envelope.WorktreePath, tt.wantPath)
 				}
+			}
+		})
+	}
+}
+
+// TestBuildResultIgnoresEarlierRuns pins run-local attribution: a follow-up
+// reports only an assistant message produced after its prior-turn baseline, so
+// an earlier answer is never presented as the follow-up's output.
+func TestBuildResultIgnoresEarlierRuns(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name       string
+		priorTurns int
+		state      agent.RunState
+		wantStatus Status
+		wantOutput string
+		wantNotice string
+		wantStop   string
+	}{
+		{
+			name:       "no new assistant message after compaction",
+			priorTurns: 2,
+			state: agent.RunState{
+				TurnCount:  2,
+				StopReason: agent.StopReasonComplete,
+				Conversation: []agent.Message{
+					{Role: agent.MessageRoleSummary, Content: "compacted summary"},
+					{Role: agent.MessageRoleAssistant, Content: "first answer", Turn: 2},
+				},
+			},
+			wantStatus: StatusComplete,
+			wantOutput: "",
+		},
+		{
+			name:       "new assistant message is reported",
+			priorTurns: 2,
+			state: agent.RunState{
+				TurnCount:  3,
+				StopReason: agent.StopReasonComplete,
+				Conversation: []agent.Message{
+					{Role: agent.MessageRoleAssistant, Content: "first answer", Turn: 2},
+					{Role: agent.MessageRoleUser, Content: "continue"},
+					{Role: agent.MessageRoleAssistant, Content: "second answer", Turn: 3},
+				},
+			},
+			wantStatus: StatusComplete,
+			wantOutput: "second answer",
+		},
+		{
+			name:       "tool-only follow-up turn reports no text",
+			priorTurns: 2,
+			state: agent.RunState{
+				TurnCount:  3,
+				StopReason: agent.StopReasonMaxTurns,
+				Conversation: []agent.Message{
+					{Role: agent.MessageRoleAssistant, Content: "first answer", Turn: 2},
+					{Role: agent.MessageRoleAssistant, ToolCalls: []agent.ToolCall{{ID: "c0", Name: "read"}}, Turn: 3},
+				},
+			},
+			wantStatus: StatusPartial,
+			wantOutput: "",
+			wantStop:   "max_turns",
+		},
+		{
+			name:       "cancelled follow-up with only earlier activity is cancelled",
+			priorTurns: 2,
+			state: agent.RunState{
+				TurnCount:  2,
+				StopReason: agent.StopReasonCancelled,
+				Conversation: []agent.Message{
+					{Role: agent.MessageRoleAssistant, Content: "first answer", Turn: 2, ToolCalls: []agent.ToolCall{{ID: "c0", Name: "read"}}},
+				},
+			},
+			wantStatus: StatusCancelled,
+			wantOutput: "",
+		},
+		{
+			name:       "cancelled run whose activity compaction summarized is partial",
+			priorTurns: 2,
+			state: agent.RunState{
+				TurnCount:  5,
+				StopReason: agent.StopReasonCancelled,
+				Conversation: []agent.Message{
+					{Role: agent.MessageRoleSummary, Content: "summary of turns 3-5"},
+					{Role: agent.MessageRoleUser, Content: "inbox delivery"},
+				},
+			},
+			wantStatus: StatusPartial,
+			wantOutput: "",
+			wantStop:   "cancelled",
+		},
+		{
+			name:       "cancelled run with no new turn after compaction is cancelled",
+			priorTurns: 2,
+			state: agent.RunState{
+				TurnCount:  2,
+				StopReason: agent.StopReasonCancelled,
+				Conversation: []agent.Message{
+					{Role: agent.MessageRoleSummary, Content: "summary of earlier runs"},
+					{Role: agent.MessageRoleUser, Content: "follow-up message"},
+				},
+			},
+			wantStatus: StatusCancelled,
+			wantOutput: "",
+		},
+		{
+			name:       "cancelled follow-up with its own tool call is partial",
+			priorTurns: 2,
+			state: agent.RunState{
+				TurnCount:  3,
+				StopReason: agent.StopReasonCancelled,
+				Conversation: []agent.Message{
+					{Role: agent.MessageRoleAssistant, Content: "first answer", Turn: 2, ToolCalls: []agent.ToolCall{{ID: "c0", Name: "read"}}},
+					{Role: agent.MessageRoleAssistant, ToolCalls: []agent.ToolCall{{ID: "c1", Name: "grep"}}, Turn: 3},
+				},
+			},
+			wantStatus: StatusPartial,
+			wantOutput: "",
+			wantStop:   "cancelled",
+		},
+		{
+			name:       "earlier interrupted partial carries no notice",
+			priorTurns: 2,
+			state: agent.RunState{
+				TurnCount:  2,
+				StopReason: agent.StopReasonMaxTokens,
+				Conversation: []agent.Message{
+					{Role: agent.MessageRoleAssistant, Content: "cut off earlier", Turn: 2, Incomplete: true},
+				},
+			},
+			wantStatus: StatusPartial,
+			wantOutput: "",
+			wantNotice: "",
+			wantStop:   "max_tokens",
+		},
+		{
+			name:       "this run's interrupted partial carries its notice",
+			priorTurns: 2,
+			state: agent.RunState{
+				TurnCount:  3,
+				StopReason: agent.StopReasonMaxTokens,
+				Conversation: []agent.Message{
+					{Role: agent.MessageRoleAssistant, Content: "first answer", Turn: 2},
+					{Role: agent.MessageRoleAssistant, Content: "cut off now", Turn: 3, Incomplete: true},
+				},
+			},
+			wantStatus: StatusPartial,
+			wantOutput: "cut off now",
+			wantNotice: "output is the partial assistant message from turn 3; the model call ended mid-message and the text may be truncated",
+			wantStop:   "max_tokens",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			result := buildResultWithTrace("a", tt.state, tt.priorTurns, nil, TokenUsage{})
+			if result.Status != tt.wantStatus {
+				t.Errorf("status = %q, want %q", result.Status, tt.wantStatus)
+			}
+			if result.Output != tt.wantOutput {
+				t.Errorf("output = %q, want %q", result.Output, tt.wantOutput)
+			}
+			if result.truncationNotice != tt.wantNotice {
+				t.Errorf("truncation notice = %q, want %q", result.truncationNotice, tt.wantNotice)
+			}
+			if result.StopReason != tt.wantStop {
+				t.Errorf("stop reason = %q, want %q", result.StopReason, tt.wantStop)
 			}
 		})
 	}

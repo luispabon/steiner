@@ -308,7 +308,8 @@ func snapshotUnchanged(previous *agent.DriverSnapshot, snap agent.DriverSnapshot
 	}
 	// The snapshot carries the process-wide sequence counter, which other
 	// scopes advance without touching this session, so only records count.
-	if !slices.Equal(previous.OutputLedger.Records, snap.OutputLedger.Records) {
+	// Records are compared deeply because they carry run history slices.
+	if !slices.EqualFunc(previous.OutputLedger.Records, snap.OutputLedger.Records, func(a, b agent.SubAgentOutput) bool { return reflect.DeepEqual(a, b) }) {
 		return false
 	}
 	if previous.LastMainRequest != snap.LastMainRequest {

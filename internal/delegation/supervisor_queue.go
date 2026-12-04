@@ -138,6 +138,9 @@ func (s *Supervisor) startQueuedLocked() {
 		s.queue = s.queue[1:]
 		state.phase = phaseRunning
 		state.startedAt = time.Now()
+		// Dequeue is the start: the run's history entry and session sequence are
+		// allocated before Execute runs, so an early cancel closes this run.
+		s.startOutputRunLocked(state)
 		s.running++
 		if state.job.Prepare == nil {
 			err := s.controller.RegisterWithCancel(state.job.AgentID, state.cancel, state.job.AgentType, state.job.Worktree)

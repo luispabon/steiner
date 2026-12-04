@@ -153,6 +153,26 @@ func ExtractFollowUpMessage(args map[string]any) string {
 	return strings.TrimSpace(msg)
 }
 
+// FollowUpDisplay holds the fields a follow_up card displays: the trimmed
+// message and the context_from child IDs in the order the caller sent them.
+// ContextFrom is nil when the parameter is absent or malformed; the backend
+// rejects a malformed list before dispatch, so the card shows the message only.
+// The target agent_id and group are deliberately not part of this display.
+type FollowUpDisplay struct {
+	Message     string
+	ContextFrom []string
+}
+
+// ParseFollowUpDisplay extracts the display fields of a follow_up call, reusing
+// the same context_from parser and trimming rules as the backend.
+func ParseFollowUpDisplay(args map[string]any) FollowUpDisplay {
+	display := FollowUpDisplay{Message: ExtractFollowUpMessage(args)}
+	if ids, err := parseContextFrom("", args); err == nil {
+		display.ContextFrom = ids
+	}
+	return display
+}
+
 // SummarizeFollowUpArgs returns a human-readable summary of follow_up arguments.
 func SummarizeFollowUpArgs(args map[string]any) string {
 	msg := ExtractFollowUpMessage(args)
