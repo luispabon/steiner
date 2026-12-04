@@ -141,9 +141,6 @@ func (r cliRunner) runtimeProvider(rm provider.ResolvedModel) (provider.Provider
 		}
 		return r.runtime.provider, nil
 	}
-	if cache := r.runtime.codexWSProviderCache; cache != nil && isCodexWSDispatch(rm) {
-		return r.cachedCodexWSProvider(cache, rm)
-	}
 	prov, err := r.runtime.providerFactory(rm, r.sessionID())
 	if err != nil {
 		return nil, err
@@ -152,25 +149,6 @@ func (r cliRunner) runtimeProvider(rm provider.ResolvedModel) (provider.Provider
 		return nil, fmt.Errorf("provider is required")
 	}
 	return prov, nil
-}
-
-// cachedCodexWSProvider returns a process-lifetime cached Codex WebSocket
-// provider for rm's (alias, promptCacheKey), building one via
-// providerFactory on a miss. The prompt cache key is the cache generation, so
-// acquiring a provider for a new key retires the previous generation's entries.
-func (r cliRunner) cachedCodexWSProvider(cache *provider.CodexWSCache, rm provider.ResolvedModel) (provider.Provider, error) {
-	generation := r.promptCacheKey()
-	key := rm.Alias + "|" + generation
-	return provider.NewCachingCodexWS(cache, generation, key, func() (provider.Provider, error) {
-		built, err := r.runtime.providerFactory(rm, r.sessionID())
-		if err != nil {
-			return nil, err
-		}
-		if built == nil {
-			return nil, fmt.Errorf("provider is required")
-		}
-		return built, nil
-	})
 }
 
 // activeParentRegistry builds the tool registry a parent run sends: the base

@@ -137,7 +137,6 @@ func appendProviderProblems(problems *[]string, name string, p ProviderConfig) {
 		*problems = append(*problems, fmt.Sprintf("providers[%q] must set api_key or api_key_env", name))
 	}
 	appendClaudeSubscriptionProblems(problems, name, p)
-	appendCodexTransportProblems(problems, name, p)
 	if p.CompactionFallbackAfter.Duration() < 0 {
 		*problems = append(*problems, fmt.Sprintf("providers[%q].compaction_fallback_after must not be negative", name))
 	}
@@ -171,20 +170,6 @@ func appendClaudeSubscriptionProblems(problems *[]string, name string, p Provide
 	}
 	if len(rejected) > 0 {
 		*problems = append(*problems, fmt.Sprintf("providers[%q]: claude_subscription takes no %s — it uses your claude CLI login", name, strings.Join(rejected, ", ")))
-	}
-}
-
-func appendCodexTransportProblems(problems *[]string, name string, p ProviderConfig) {
-	if p.Type != ProviderTypeCodex {
-		return
-	}
-	switch p.Codex.Transport {
-	case "", CodexTransportHTTP, CodexTransportWebSocket:
-		// valid
-	case "auto":
-		*problems = append(*problems, fmt.Sprintf("providers[%q].codex.transport %q was removed — the auto transport no longer exists, set http or websocket", name, p.Codex.Transport))
-	default:
-		*problems = append(*problems, fmt.Sprintf("providers[%q].codex.transport %q is not supported", name, p.Codex.Transport))
 	}
 }
 

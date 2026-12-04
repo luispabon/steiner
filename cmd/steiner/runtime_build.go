@@ -346,7 +346,6 @@ func buildRuntimeWithOptions(ctx context.Context, cmd *cobra.Command, flags *cli
 		modelPopularity:              modelPopularity,
 		modelResolver:                modelResolver,
 		modelEntriesUpdates:          make(chan []tui.ModelEntry, max(1, len(modelCatalogEndpoints))),
-		codexWSProviderCache:         provider.NewCodexWSCache(),
 		startupModelSource:           selectionModelSource(cfg, flags),
 	}, nil
 }

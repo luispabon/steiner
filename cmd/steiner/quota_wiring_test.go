@@ -84,36 +84,6 @@ func TestRuntimeProviderFactoryMarksQuotaUsed(t *testing.T) {
 	}
 }
 
-// TestRuntimeProviderMarksQuotaUsedOnCachedCodexWS pins that the cached Codex
-// WebSocket route marks its alias used. The fake factory does not mark quota,
-// so only runtimeProvider can make RefreshUsed fetch.
-func TestRuntimeProviderMarksQuotaUsedOnCachedCodexWS(t *testing.T) {
-	svc := quota.NewService(quota.ServiceOptions{})
-	fetcher := registerQuotaCountingAccount(svc, "codex")
-	r := cliRunner{
-		runtime: cliRuntime{
-			providerFactory: func(provider.ResolvedModel, string) (provider.Provider, error) {
-				return &fakeProvider{}, nil
-			},
-			codexWSProviderCache: provider.NewCodexWSCache(),
-			quotaService:         svc,
-		},
-		promptCacheKeyFn: func() string { return "cache-key" },
-	}
-	rm := codexResolvedModel("codex-sonnet")
-	rm.ProviderAlias = "codex"
-	if rm.Alias == rm.ProviderAlias {
-		t.Fatal("test model alias must differ from provider alias")
-	}
-	if _, err := r.runtimeProvider(rm); err != nil {
-		t.Fatalf("runtimeProvider() error = %v", err)
-	}
-	svc.RefreshUsed(context.Background(), 0)
-	if fetcher.calls != 1 {
-		t.Errorf("fetch calls = %d, want 1", fetcher.calls)
-	}
-}
-
 // TestRuntimeProviderNilQuotaServiceIsSafe pins that a runtime without a quota
 // service still builds providers.
 func TestRuntimeProviderNilQuotaServiceIsSafe(t *testing.T) {
@@ -122,9 +92,7 @@ func TestRuntimeProviderNilQuotaServiceIsSafe(t *testing.T) {
 			providerFactory: func(provider.ResolvedModel, string) (provider.Provider, error) {
 				return &fakeProvider{}, nil
 			},
-			codexWSProviderCache: provider.NewCodexWSCache(),
 		},
-		promptCacheKeyFn: func() string { return "cache-key" },
 	}
 	prov, err := r.runtimeProvider(codexResolvedModel("codex"))
 	if err != nil || prov == nil {
@@ -132,49 +100,29 @@ func TestRuntimeProviderNilQuotaServiceIsSafe(t *testing.T) {
 	}
 }
 
-// TestCodexFactoryWiresQuotaObserver pins that the Codex client config built for
-// both the HTTP and WebSocket transports observes into the runtime quota service.
+// TestCodexFactoryWiresQuotaObserver pins that the Codex client config observes
+// into the runtime quota service.
 func TestCodexFactoryWiresQuotaObserver(t *testing.T) {
 	isolateQuotaState(t)
 	setupCodexAuthFixture(t)
-	tests := []struct {
-		name      string
-		websocket bool
-	}{
-		{name: "http"},
-		{name: "websocket", websocket: true},
+	var got provider.ClientConfig
+	oldHTTP := newCodexResponses
+	t.Cleanup(func() { newCodexResponses = oldHTTP })
+	newCodexResponses = func(cfg provider.ClientConfig) (provider.Provider, error) {
+		got = cfg
+		return &fakeProvider{}, nil
 	}
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			var got provider.ClientConfig
-			capture := func(cfg provider.ClientConfig) (provider.Provider, error) {
-				got = cfg
-				return &fakeProvider{}, nil
-			}
-			oldHTTP, oldWS := newCodexResponses, newCodexResponsesWS
-			t.Cleanup(func() {
-				newCodexResponses = oldHTTP
-				newCodexResponsesWS = oldWS
-			})
-			newCodexResponses = capture
-			newCodexResponsesWS = capture
 
-			svc := quota.NewService(quota.ServiceOptions{})
-			svc.Register(quota.Account{Key: "codex:acct-123", ProviderType: "codex", Aliases: []string{"codex"}})
-			rm := codexResolvedModel("codex")
-			if !tc.websocket {
-				rm.ProviderConfig.Codex.Transport = ""
-			}
-			if _, err := buildRuntimeProviderFactory(nil, nil, nil, svc)(rm, "session"); err != nil {
-				t.Fatalf("factory() error = %v", err)
-			}
-			if got.QuotaObserver == nil {
-				t.Fatal("ClientConfig.QuotaObserver = nil, want the quota service observer")
-			}
-			got.QuotaObserver(quota.Snapshot{AccountKey: "codex:acct-123", ProviderType: "codex"})
-			assertQuotaObserved(t, svc, "codex:acct-123")
-		})
+	svc := quota.NewService(quota.ServiceOptions{})
+	svc.Register(quota.Account{Key: "codex:acct-123", ProviderType: "codex", Aliases: []string{"codex"}})
+	if _, err := buildRuntimeProviderFactory(nil, nil, nil, svc)(codexResolvedModel("codex"), "session"); err != nil {
+		t.Fatalf("factory() error = %v", err)
 	}
+	if got.QuotaObserver == nil {
+		t.Fatal("ClientConfig.QuotaObserver = nil, want the quota service observer")
+	}
+	got.QuotaObserver(quota.Snapshot{AccountKey: "codex:acct-123", ProviderType: "codex"})
+	assertQuotaObserved(t, svc, "codex:acct-123")
 }
 
 // TestBuildRuntimeWiresClaudePoolQuotaObserver pins that the claude_subscription

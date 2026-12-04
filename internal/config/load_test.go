@@ -146,68 +146,6 @@ func TestMCPFilterAndSubAgentsYAMLParsingEmpty(t *testing.T) {
 	}
 }
 
-func TestCodexTransportYAMLParsing(t *testing.T) {
-	tests := []struct {
-		name string
-		yaml string
-		want CodexTransport
-	}{
-		{
-			name: "parses http transport",
-			yaml: `providers:
-  codex:
-    type: codex
-    codex:
-      transport: http`,
-			want: CodexTransportHTTP,
-		},
-		{
-			name: "parses websocket transport",
-			yaml: `providers:
-  codex:
-    type: codex
-    codex:
-      transport: websocket`,
-			want: CodexTransportWebSocket,
-		},
-		{
-			name: "unset transport leaves initial value untouched",
-			yaml: `providers:
-  codex:
-    type: codex`,
-			want: CodexTransportHTTP,
-		},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			patch, err := parseConfigPatch(tt.yaml)
-			if err != nil {
-				t.Fatalf("parseConfigPatch() error = %v", err)
-			}
-			if patch.Providers == nil {
-				t.Fatal("patch.Providers = nil, want parsed providers")
-			}
-			providers := *patch.Providers
-			if _, ok := providers["codex"]; !ok {
-				t.Fatal("codex provider not found in patch")
-			}
-			codexProvider := providers["codex"]
-
-			// Create initial config with default values
-			dst := CodexConfig{Transport: CodexTransportHTTP}
-
-			// Apply patch
-			if codexProvider.Codex != nil {
-				applyCodexPatch(&dst, codexProvider.Codex)
-			}
-
-			if got := dst.Transport; got != tt.want {
-				t.Fatalf("Transport = %q, want %q", got, tt.want)
-			}
-		})
-	}
-}
-
 func TestLoadResolvesDefaultProfile(t *testing.T) {
 	cfg := loadProfileTestConfig(t, `providers:
   local:
