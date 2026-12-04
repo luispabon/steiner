@@ -191,55 +191,6 @@ func TestParseCodexQuotaHeaders(t *testing.T) {
 	}
 }
 
-func TestParseCodexRateLimitsFrame(t *testing.T) {
-	got, ok := parseCodexRateLimitsFrame(codexQuotaTestRead(t, "codex_ws_rate_limits.json"), codexQuotaTestAccountKey)
-	if !ok {
-		t.Fatal("parseCodexRateLimitsFrame() ok = false for codex.rate_limits fixture")
-	}
-	want := quota.Snapshot{
-		AccountKey:   codexQuotaTestAccountKey,
-		ProviderType: "codex",
-		Plan:         "pro",
-		Source:       quota.SourcePassive,
-		Windows: []quota.Window{
-			{Label: "5h", Duration: 5 * time.Hour, UsedPercent: 42, ResetsAt: codexQuotaTestTime(1761901200)},
-			{Label: "weekly", Duration: 7 * 24 * time.Hour, UsedPercent: 84, ResetsAt: codexQuotaTestTime(1764500000)},
-		},
-		Credits: "$9.99",
-	}
-	if !reflect.DeepEqual(got, want) {
-		t.Errorf("parseCodexRateLimitsFrame() = %+v, want %+v", got, want)
-	}
-}
-
-func TestParseCodexRateLimitsFrameMissingResetAt(t *testing.T) {
-	got, ok := parseCodexRateLimitsFrame([]byte(`{"type":"codex.rate_limits","plan_type":"pro","rate_limits":{"primary":{"used_percent":5,"window_minutes":300}}}`), codexQuotaTestAccountKey)
-	if !ok || len(got.Windows) != 1 {
-		t.Fatalf("parseCodexRateLimitsFrame() = %+v, %v; want one window", got, ok)
-	}
-	if !got.Windows[0].ResetsAt.IsZero() {
-		t.Errorf("ResetsAt = %v, want zero time when reset_at is absent", got.Windows[0].ResetsAt)
-	}
-}
-
-func TestParseCodexRateLimitsFrameIgnoresOtherFrames(t *testing.T) {
-	tests := []struct {
-		name string
-		raw  string
-	}{
-		{name: "text delta", raw: `{"type":"response.output_text.delta","delta":"hi"}`},
-		{name: "rate_limits with wrong shape", raw: `{"type":"codex.rate_limits","rate_limits":[]}`},
-		{name: "not json", raw: `not json`},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			if snap, ok := parseCodexRateLimitsFrame([]byte(tt.raw), codexQuotaTestAccountKey); ok {
-				t.Errorf("parseCodexRateLimitsFrame() = %+v, true; want false", snap)
-			}
-		})
-	}
-}
-
 // codexQuotaTestRedirect sends every request to the local httptest server, so
 // the fetcher's chatgpt.com URL is exercised without network access.
 type codexQuotaTestRedirect struct {

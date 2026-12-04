@@ -46,8 +46,7 @@ func (w *responsesWire) HTTPRequest(ctx context.Context, request ChatRequest, bo
 	// plus originator=codex_cli_rs pins the conversation to one shard and raised
 	// the measured hit rate from ~0.68 to ~0.89 on gpt-5.4-mini. Do NOT remove
 	// these or change the originator value: they are the primary win here, and
-	// prompt_cache_key in the body alone was not sufficient. Deterministic
-	// stickiness needs the WebSocket transport (see #322).
+	// prompt_cache_key in the body alone was not sufficient.
 	if key := request.PromptCacheKey; key != "" {
 		req.Header.Set("session-id", key)
 		req.Header.Set("thread-id", key)

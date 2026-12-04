@@ -15,10 +15,8 @@ import (
 // many requests from the same key land on cold cache shards. This interval
 // paces rapid bursts to reduce cold-shard cache misses."
 //
-// That claim is the same shape as the WebSocket cache-affinity hypothesis that
-// the idle-TTL measurement disproved: a plausible mechanism asserted in a
-// comment, never measured against a control. It costs 4 seconds on every
-// request in burst/exec mode, so it is worth checking.
+// That claim has never been measured against a control. It costs 4 seconds on
+// every request in burst/exec mode, so it is worth checking.
 //
 // Both arms send an identical prefix under one prompt cache key, back to back,
 // differing only in the gap between requests. Well inside the ~5 minute cache

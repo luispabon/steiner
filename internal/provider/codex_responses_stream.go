@@ -10,8 +10,6 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
-
-	"github.com/luispabon/steiner/internal/quota"
 )
 
 type responsesStreamEvent struct {
@@ -24,9 +22,8 @@ type responsesStreamEvent struct {
 	Response     responsesResponse `json:"response,omitempty"`
 	Item         responsesItem     `json:"item,omitempty"`
 	Error        *struct {
-		Message string          `json:"message"`
-		Type    string          `json:"type"`
-		Code    json.RawMessage `json:"code"`
+		Message string `json:"message"`
+		Type    string `json:"type"`
 	} `json:"error,omitempty"`
 	Status     json.RawMessage            `json:"status,omitempty"`
 	StatusCode json.RawMessage            `json:"status_code,omitempty"`
@@ -60,12 +57,6 @@ type responsesStreamState struct {
 	textEntrySet             bool
 	textBoundaryCommitted    bool
 	pendingTextNewlines      string
-
-	// quotaAccountKey and quotaSink carry codex.rate_limits frames to the
-	// observer. quotaSink is nil outside the WebSocket path or when quota
-	// capture is off.
-	quotaAccountKey string
-	quotaSink       func(quota.Snapshot)
 }
 
 func decodeResponsesStreamWithHandler(_ context.Context, body io.Reader, emit func(ChatChunk) error) error {
@@ -104,7 +95,7 @@ func decodeResponsesStreamWithHandler(_ context.Context, body io.Reader, emit fu
 	return nil
 }
 
-//nolint:gocyclo // The event switch dispatches the shared SSE and WS protocol stream.
+//nolint:gocyclo // The event switch dispatches the shared Responses SSE stream.
 func processResponsesStreamEvent(state *responsesStreamState, event string, emit func(ChatChunk) error) (bool, error) {
 	if event == "[DONE]" {
 		if err := flushPendingResponsesText(state, emit); err != nil {
@@ -161,13 +152,6 @@ func processResponsesStreamEvent(state *responsesStreamState, event string, emit
 			return false, err
 		}
 		return false, responsesFailedError(payload.Response)
-	case codexQuotaRateLimitsEvent:
-		if state.quotaSink != nil {
-			if snap, ok := parseCodexRateLimitsFrame([]byte(event), state.quotaAccountKey); ok {
-				state.quotaSink(snap)
-			}
-		}
-		return false, nil
 	}
 	return false, nil
 }
@@ -544,13 +528,6 @@ func responsesStreamStateToChatChunk(state responsesStreamState) ChatChunk {
 	}
 }
 
-// wsRetryableErrorCodes keep the plain-error path so the WebSocket provider can
-// reconnect or resend instead of surfacing an HTTP-style failure.
-var wsRetryableErrorCodes = map[string]struct{}{
-	"websocket_connection_limit_reached": {},
-	"previous_response_not_found":        {},
-}
-
 // frameStatus parses a frame's status field leniently: absent, null, a bare
 // integer, or a quoted integer string. It returns (0, false) when raw does
 // not decode to an integer.
@@ -569,21 +546,13 @@ func frameStatus(raw json.RawMessage) (int, bool) {
 
 // responsesFrameHTTPError converts a status-bearing error frame (status >= 400)
 // into an *HTTPError so it can be classified like an HTTP response. It returns
-// nil for frames without a status or with a WebSocket-retryable code.
+// nil for frames without a status or with a status below 400.
 func responsesFrameHTTPError(payload *responsesStreamEvent, frame string) *HTTPError {
 	status, ok := frameStatus(payload.Status)
 	if !ok {
 		status, ok = frameStatus(payload.StatusCode)
 	}
 	if !ok || status < 400 {
-		return nil
-	}
-	code := strings.TrimSpace(string(payload.Error.Code))
-	if code == "null" {
-		code = ""
-	}
-	code = strings.Trim(code, `"`)
-	if _, ok := wsRetryableErrorCodes[code]; ok {
 		return nil
 	}
 	header := http.Header{}

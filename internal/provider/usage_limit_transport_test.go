@@ -115,11 +115,11 @@ func TestPlainRateLimitStillRetried(t *testing.T) {
 }
 
 func TestResponsesStreamErrorFrames(t *testing.T) {
-	frame := usageFixture(t, "codex_ws_usage_limit.json")
+	frame := usageFixture(t, "codex_stream_usage_limit.json")
 	noStatus := strings.Replace(frame, `"status":429,`, "", 1)
-	retryable := strings.Replace(frame, `"type":"usage_limit_reached"`, `"type":"usage_limit_reached","code":"websocket_connection_limit_reached"`, 1)
 	nonIntStatus := strings.Replace(frame, `"status":429,`, `"status":"failed",`, 1)
 	quotedStatus := strings.Replace(frame, `"status":429,`, `"status":"429",`, 1)
+	belowStatus := strings.Replace(frame, `"status":429,`, `"status":399,`, 1)
 	tests := []struct {
 		name     string
 		frame    string
@@ -127,7 +127,7 @@ func TestResponsesStreamErrorFrames(t *testing.T) {
 	}{
 		{"status-bearing frame becomes HTTPError", frame, true},
 		{"frame without status stays plain", noStatus, false},
-		{"websocket-retryable code stays plain", retryable, false},
+		{"status below 400 stays plain", belowStatus, false},
 		{"non-integer status stays plain", nonIntStatus, false},
 		{"quoted integer status becomes HTTPError", quotedStatus, true},
 	}

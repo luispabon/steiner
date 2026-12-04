@@ -41,7 +41,7 @@ func TestClassifyUsageLimit(t *testing.T) {
 		message  string
 	}{
 		{"codex http", "codex", 429, usageFixture(t, "codex_http_usage_limit.json"), true, UsageLimitKindUsage, "usage_limit_reached", "plus", "The usage limit has been reached"},
-		{"codex ws frame", "codex", 429, usageFixture(t, "codex_ws_usage_limit.json"), true, UsageLimitKindUsage, "usage_limit_reached", "pro", "The usage limit has been reached"},
+		{"codex stream error frame", "codex", 429, usageFixture(t, "codex_stream_usage_limit.json"), true, UsageLimitKindUsage, "usage_limit_reached", "pro", "The usage limit has been reached"},
 		{"openai quota", "openai", 429, usageFixture(t, "openai_insufficient_quota.json"), true, UsageLimitKindQuota, "insufficient_quota", "", "You exceeded your current quota, please check your plan and billing details."},
 		{"litellm budget", "litellm", 429, usageFixture(t, "litellm_budget_exceeded.json"), true, UsageLimitKindBudget, "400", "", "Budget has been exceeded! Current cost: 12.4, Max budget: 10.0"},
 		{"litellm budget wrong provider", "openai", 429, usageFixture(t, "litellm_budget_exceeded.json"), false, "", "", "", ""},
