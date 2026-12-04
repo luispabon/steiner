@@ -6,7 +6,7 @@ User guide: [Subscription usage dashboard](../user/usage.md#usage-dashboard).
 
 `internal/quota` imports only the standard library, `internal/fsatomic` (store writes), and `golang.org/x/sys/unix` (file locking). Callers pass in fetchers and observations. Provider fetchers are in `internal/provider/quota_*.go`, with `BuildQuotaAccounts` in `quota_registry.go`. The overlay is in `internal/tui/usage_overlay*.go`.
 
-In `cmd/steiner`, `runtime_build.go` builds the service and store, and `primeQuota` registers configured accounts at startup. `MarkUsed` is called from the provider factory closure (`runtime_build_provider.go`) and from `cliRunner` (`runner_run.go`) before cache routing, so cached Codex WebSocket providers are marked too.
+In `cmd/steiner`, `runtime_build.go` builds the service and store, and `primeQuota` registers configured accounts at startup. `MarkUsed` is called from the provider factory closure (`runtime_build_provider.go`), so every route built through it marks its alias used.
 
 ## Service
 
@@ -20,7 +20,7 @@ In `cmd/steiner`, `runtime_build.go` builds the service and store, and `primeQuo
 
 ## Passive observations
 
-- `claudeSubQuotaObservedGetUsage` wraps the Claude usage call. `parseCodexRateLimitsFrame` parses Codex rate-limit frames.
+- `claudeSubQuotaObservedGetUsage` wraps the Claude usage call. `NewCodexQuotaFetcher` reads Codex usage from the wham/usage endpoint, and `parseCodexQuotaHeaders` derives snapshots from Codex HTTP response headers.
 - `Observe` stamps a zero `FetchedAt` with the service clock. `mergePassive` overwrites windows with the same label and keeps the others. It keeps the existing provider type, plan, and credits when the observation has none, and replaces budgets when it has any. It takes the observation's time and source.
 - A successful fetch replaces the latest snapshot and clears the error. A failed fetch keeps the snapshot and stores the error, truncated to 80 runes. Passive observations do not clear that error, so it can show beside newer data until the next successful fetch.
 

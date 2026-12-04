@@ -107,3 +107,12 @@ func claudeSubCallKind(req ChatRequest) string {
 		return claudeSubCallKindNormal
 	}
 }
+
+// sendChunk delivers a terminal chunk, giving up if the consumer has gone away
+// so an abandoned stream cannot wedge the provider.
+func sendChunk(ctx context.Context, out chan<- ChatChunk, chunk ChatChunk) {
+	select {
+	case out <- chunk:
+	case <-ctx.Done():
+	}
+}

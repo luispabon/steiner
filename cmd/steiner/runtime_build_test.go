@@ -94,12 +94,10 @@ func TestBuildRuntimeProviderFactoryDispatchesByResolvedProviderType(t *testing.
 	oldNewOpenAICompat := newOpenAICompat
 	oldNewAnthropic := newAnthropic
 	oldNewCodexResponses := newCodexResponses
-	oldNewCodexResponsesWS := newCodexResponsesWS
 	t.Cleanup(func() {
 		newOpenAICompat = oldNewOpenAICompat
 		newAnthropic = oldNewAnthropic
 		newCodexResponses = oldNewCodexResponses
-		newCodexResponsesWS = oldNewCodexResponsesWS
 	})
 
 	httpClient := &http.Client{}
@@ -122,11 +120,9 @@ func TestBuildRuntimeProviderFactoryDispatchesByResolvedProviderType(t *testing.
 		openAICompatCalls int
 		anthropicCalls    int
 		codexCalls        int
-		codexWSCalls      int
 		openAICompatCfg   provider.ClientConfig
 		anthropicCfg      provider.ClientConfig
 		codexCfg          provider.ClientConfig
-		codexWSCfg        provider.ClientConfig
 	}
 
 	runFactory := func(t *testing.T, rm provider.ResolvedModel, wantErr string, wantProviderKind string) capture {
@@ -146,11 +142,6 @@ func TestBuildRuntimeProviderFactoryDispatchesByResolvedProviderType(t *testing.
 		newCodexResponses = func(cfg provider.ClientConfig) (provider.Provider, error) {
 			got.codexCalls++
 			got.codexCfg = cfg
-			return &fakeProvider{}, nil
-		}
-		newCodexResponsesWS = func(cfg provider.ClientConfig) (provider.Provider, error) {
-			got.codexWSCalls++
-			got.codexWSCfg = cfg
 			return &fakeProvider{}, nil
 		}
 
@@ -193,10 +184,7 @@ func TestBuildRuntimeProviderFactoryDispatchesByResolvedProviderType(t *testing.
 			}
 		case "codex":
 			if got.codexCalls != 1 {
-				t.Fatalf("codex HTTP constructor calls = %d, want 1 (default transport http)", got.codexCalls)
-			}
-			if got.codexWSCalls != 0 {
-				t.Fatalf("codex WS constructor calls = %d, want 0", got.codexWSCalls)
+				t.Fatalf("codex HTTP constructor calls = %d, want 1", got.codexCalls)
 			}
 			if got.openAICompatCalls != 0 {
 				t.Fatalf("openai compat constructor calls = %d, want 0", got.openAICompatCalls)
@@ -630,92 +618,6 @@ func TestBuildRuntimeProviderFactoryOpencodeZenAnthropicSurvivesEffectiveTranspo
 	}
 	if got := gotCfg.Headers["X-Opencode-Session"]; got != "session-xyz" {
 		t.Fatalf("X-Opencode-Session = %q, want session-xyz", got)
-	}
-}
-
-func TestCodexTransportSwitch(t *testing.T) {
-	tests := []struct {
-		name      string
-		transport config.CodexTransport
-		wantWS    bool
-		wantHTTP  bool
-	}{
-		{
-			name:      "CodexTransportWebSocket uses the WebSocket transport",
-			transport: config.CodexTransportWebSocket,
-			wantWS:    true,
-		},
-		{
-			name:      "CodexTransportHTTP uses HTTP only",
-			transport: config.CodexTransportHTTP,
-			wantHTTP:  true,
-		},
-		{
-			name:      "empty transport defaults to HTTP",
-			transport: "",
-			wantHTTP:  true,
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			configHome := t.TempDir()
-			t.Setenv("XDG_CONFIG_HOME", configHome)
-			tokenPath := filepath.Join(configHome, "steiner", "codex_auth.json")
-			if err := os.MkdirAll(filepath.Dir(tokenPath), 0o700); err != nil {
-				t.Fatalf("mkdir token dir: %v", err)
-			}
-			if err := os.WriteFile(tokenPath, []byte(`{"access_token":"api-key-123","refresh_token":"refresh","token_type":"Bearer","account_id":"acct-123"}`), 0o600); err != nil {
-				t.Fatalf("write token: %v", err)
-			}
-
-			var wsCallCount, httpCallCount int
-			oldWS := newCodexResponsesWS
-			oldHTTP := newCodexResponses
-			t.Cleanup(func() {
-				newCodexResponsesWS = oldWS
-				newCodexResponses = oldHTTP
-			})
-
-			newCodexResponsesWS = func(cfg provider.ClientConfig) (provider.Provider, error) {
-				wsCallCount++
-				return &fakeProvider{}, nil
-			}
-			newCodexResponses = func(cfg provider.ClientConfig) (provider.Provider, error) {
-				httpCallCount++
-				return &fakeProvider{}, nil
-			}
-
-			factory := buildRuntimeProviderFactory(&http.Client{}, nil, nil, nil)
-
-			codexRM := provider.ResolvedModel{
-				Alias:                 "codex",
-				ProviderConfig:        config.ProviderConfig{Type: config.ProviderTypeCodex, Codex: config.CodexConfig{Transport: tt.transport}},
-				BackendModelID:        "codex-default",
-				EffectiveProviderType: config.ProviderTypeCodex,
-			}
-			_, err := factory(codexRM, "test-session")
-			if err != nil {
-				t.Fatalf("factory() error = %v", err)
-			}
-
-			if tt.wantWS {
-				if wsCallCount != 1 {
-					t.Fatalf("newCodexResponsesWS calls = %d, want 1", wsCallCount)
-				}
-				if httpCallCount != 0 {
-					t.Fatalf("newCodexResponses calls = %d, want 0", httpCallCount)
-				}
-			}
-			if tt.wantHTTP {
-				if httpCallCount != 1 {
-					t.Fatalf("newCodexResponses calls = %d, want 1", httpCallCount)
-				}
-				if wsCallCount != 0 {
-					t.Fatalf("newCodexResponsesWS calls = %d, want 0", wsCallCount)
-				}
-			}
-		})
 	}
 }
 

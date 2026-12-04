@@ -72,20 +72,9 @@ const (
 	ProviderTypeClaudeSubscription ProviderType = "claude_subscription"
 )
 
-// CodexTransport specifies the transport mode for Codex requests.
-type CodexTransport string
-
-const (
-	// CodexTransportHTTP forces HTTP-only requests. This is the default.
-	CodexTransportHTTP CodexTransport = "http"
-	// CodexTransportWebSocket forces WebSocket requests, errors instead of falling back.
-	CodexTransportWebSocket CodexTransport = "websocket"
-)
-
 // CodexConfig configures Codex OAuth provider-specific behavior.
 type CodexConfig struct {
-	MinRequestInterval Duration       `yaml:"min_request_interval"`
-	Transport          CodexTransport `yaml:"transport"`
+	MinRequestInterval Duration `yaml:"min_request_interval"`
 }
 
 // ProviderConfig configures a model provider.

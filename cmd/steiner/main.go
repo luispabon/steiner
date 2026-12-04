@@ -27,9 +27,6 @@ var newAnthropic = func(cfg provider.ClientConfig) (provider.Provider, error) {
 var newCodexResponses = func(cfg provider.ClientConfig) (provider.Provider, error) {
 	return provider.NewCodexResponses(cfg)
 }
-var newCodexResponsesWS = func(cfg provider.ClientConfig) (provider.Provider, error) {
-	return provider.NewCodexResponsesWS(cfg)
-}
 
 func main() {
 	if err := executeRootCommand(os.Args[1:]); err != nil {

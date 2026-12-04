@@ -62,7 +62,7 @@ docs/                    Product/design docs and implementation notes
   * Keep static sources (preamble, agents, project context, and, for exec and oneshot runs, skills) before dynamic sources (conversation, tool summaries); don't reorder `internal/prompt/source_plan.go`. Interactive sessions exclude skills from static assembly and append length-delimited skill blocks to the conversation instead.
   * No per-turn non-determinism in the prefix (preamble, tool definitions, skills, project context) — the preamble is memoized per session by `CachedSystemPreamble`.
   * Tool definition ordering stays deterministic (`internal/tool/registry.go` sorts by name; filtered subsets must not depend on map iteration order).
-  * Don't remove or rename cache hints: Codex `session-id`/`thread-id` headers (`internal/provider/wire_responses.go` and `internal/provider/codex_ws_conn.go`), Anthropic `cache_control` breakpoints (`internal/provider/anthropic_wire.go`), or `PromptCacheKey` assignment rules.
+  * Don't remove or rename cache hints: Codex `session-id`/`thread-id` headers (`internal/provider/wire_responses.go`), Anthropic `cache_control` breakpoints (`internal/provider/anthropic_wire.go`), or `PromptCacheKey` assignment rules.
   * Compaction intentionally invalidates the summarized portion of the prefix — that's expected, not a bug.
 
 ## File organisation

@@ -9,8 +9,6 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
-
-	"github.com/coder/websocket"
 )
 
 func newUsageLimitClient(t *testing.T, baseURL, providerType string) *Client {
@@ -117,21 +115,24 @@ func TestPlainRateLimitStillRetried(t *testing.T) {
 }
 
 func TestResponsesStreamErrorFrames(t *testing.T) {
-	frame := usageFixture(t, "codex_ws_usage_limit.json")
+	frame := usageFixture(t, "codex_stream_usage_limit.json")
 	noStatus := strings.Replace(frame, `"status":429,`, "", 1)
-	retryable := strings.Replace(frame, `"type":"usage_limit_reached"`, `"type":"usage_limit_reached","code":"websocket_connection_limit_reached"`, 1)
 	nonIntStatus := strings.Replace(frame, `"status":429,`, `"status":"failed",`, 1)
 	quotedStatus := strings.Replace(frame, `"status":429,`, `"status":"429",`, 1)
+	belowStatus := strings.Replace(frame, `"status":429,`, `"status":399,`, 1)
+	at400Status := strings.Replace(frame, `"status":429,`, `"status":400,`, 1)
 	tests := []struct {
-		name     string
-		frame    string
-		wantHTTP bool
+		name       string
+		frame      string
+		wantHTTP   bool
+		wantStatus int
 	}{
-		{"status-bearing frame becomes HTTPError", frame, true},
-		{"frame without status stays plain", noStatus, false},
-		{"websocket-retryable code stays plain", retryable, false},
-		{"non-integer status stays plain", nonIntStatus, false},
-		{"quoted integer status becomes HTTPError", quotedStatus, true},
+		{"status-bearing frame becomes HTTPError", frame, true, 429},
+		{"status exactly 400 becomes HTTPError", at400Status, true, 400},
+		{"frame without status stays plain", noStatus, false, 0},
+		{"status below 400 stays plain", belowStatus, false, 0},
+		{"non-integer status stays plain", nonIntStatus, false, 0},
+		{"quoted integer status becomes HTTPError", quotedStatus, true, 429},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -152,14 +153,17 @@ func TestResponsesStreamErrorFrames(t *testing.T) {
 				}
 				return
 			}
-			if httpErr.StatusCode != 429 {
-				t.Fatalf("status = %d", httpErr.StatusCode)
+			if httpErr.StatusCode != tt.wantStatus {
+				t.Fatalf("status = %d, want %d", httpErr.StatusCode, tt.wantStatus)
 			}
 			if got := httpErr.Header.Get("X-Codex-Primary-Used-Percent"); got != "100.0" {
 				t.Fatalf("header = %q, want 100.0", got)
 			}
-			if _, ok := AsUsageLimit(wrapUsageLimit("codex", err, time.Unix(1738880000, 0))); !ok {
-				t.Fatal("frame error not classified as usage limit")
+			// Usage-limit classification keys on status 429.
+			if tt.wantStatus == http.StatusTooManyRequests {
+				if _, ok := AsUsageLimit(wrapUsageLimit("codex", err, time.Unix(1738880000, 0))); !ok {
+					t.Fatal("frame error not classified as usage limit")
+				}
 			}
 		})
 	}
@@ -181,59 +185,5 @@ func TestRetryableProviderErrorUsageLimit(t *testing.T) {
 	ule := wrapUsageLimit("codex", &HTTPError{StatusCode: 429, Body: usageFixture(t, "codex_http_usage_limit.json")}, time.Unix(1789670000, 0))
 	if d, ok := RetryableProviderError(ule); ok || d != 0 {
 		t.Fatalf("RetryableProviderError(usage limit) = %v, %v; want 0, false", d, ok)
-	}
-}
-
-func TestCodexWSUsageLimitSingleSendNoReconnect(t *testing.T) {
-	var conns, reads int32
-	frame := usageFixture(t, "codex_ws_usage_limit.json")
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		atomic.AddInt32(&conns, 1)
-		conn, err := websocket.Accept(w, r, nil)
-		if err != nil {
-			return
-		}
-		defer func() { _ = conn.CloseNow() }()
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		for {
-			if _, _, err := conn.Read(ctx); err != nil {
-				return
-			}
-			atomic.AddInt32(&reads, 1)
-			if err := conn.Write(ctx, websocket.MessageText, []byte(frame)); err != nil {
-				return
-			}
-		}
-	}))
-	defer server.Close()
-
-	provider, err := NewCodexResponsesWS(ClientConfig{
-		BaseURL: "http://localhost:8080", APIKey: "k", Model: "test-model", ProviderType: "codex", HTTPClient: &http.Client{},
-	})
-	if err != nil {
-		t.Fatalf("create provider: %v", err)
-	}
-	ws := provider.(*codexWSProvider)
-	ws.wsURL = "ws" + server.URL[4:]
-	defer ws.closeConn()
-
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	_, err = ws.ChatCompletion(ctx, ChatRequest{Model: "test-model", Messages: []Message{{Role: MessageRoleUser, Content: "hi"}}})
-	if _, ok := AsUsageLimit(err); !ok {
-		t.Fatalf("error = %v, want *UsageLimitError", err)
-	}
-	if got := atomic.LoadInt32(&reads); got != 1 {
-		t.Fatalf("sends = %d, want 1", got)
-	}
-	if got := atomic.LoadInt32(&conns); got != 1 {
-		t.Fatalf("connections = %d, want 1", got)
-	}
-	ws.mu.Lock()
-	open := ws.conn != nil
-	ws.mu.Unlock()
-	if !open {
-		t.Fatal("connection was closed on usage limit, want it kept open")
 	}
 }

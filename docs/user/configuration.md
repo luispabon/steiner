@@ -130,7 +130,6 @@ A map of named provider connections. The key is an arbitrary name that `models.d
 | `providers.<name>.prompt_cache_ttl` | duration | `5m` anthropic, `60m` claude_subscription, `30m` openai and codex, `0` otherwise | How long Steiner presumes the provider prompt cache stays warm after a successful request. A positive value enables the cache expiry estimate in the sidebar and status bar; `0` disables it; negative is invalid. Other provider types default to `0`, so set this key explicitly for them. Because `compaction_fallback_after` is unset by default and inherits this value, `0` also disables the compaction fallback unless `compaction_fallback_after` is set explicitly. See [Cache expiry indicator](context-management.md#cache-expiry-indicator). |
 | `providers.<name>.compaction_fallback_after` | duration | unset, uses `prompt_cache_ttl` | Idle time after which compaction may use `models.profiles.<profile>.compaction_fallback`. It controls fallback selection only and does not affect the cache expiry estimate. `0` disables the fallback; negative is invalid. See [Compaction fallback](context-management.md#compaction-fallback). |
 | `providers.<name>.codex.min_request_interval` | duration | `0s` | `codex` only. Minimum gap between consecutive requests; `0` disables pacing. |
-| `providers.<name>.codex.transport` | string | `http` | `codex` only. `http`, or `websocket` (experimental; failures return an error with no HTTP fallback). |
 
 ### Provider types
 

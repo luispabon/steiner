@@ -250,7 +250,7 @@ func parsePacingGaps(t *testing.T, raw string) []time.Duration {
 }
 
 // codexPacingPrefix builds a byte-stable system prefix large enough to be
-// cacheable but far smaller than codexIdleProbePrefix's ~17k tokens, since this
+// cacheable but far smaller than codexProbePrefix's ~17k tokens, since this
 // sweep sends an order of magnitude more requests.
 func codexPacingPrefix(t *testing.T) string {
 	t.Helper()

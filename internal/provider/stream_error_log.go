@@ -30,7 +30,7 @@ type streamErrorRecord struct {
 	Timestamp      time.Time `json:"ts"`
 	Provider       string    `json:"provider,omitempty"`
 	Model          string    `json:"model,omitempty"`
-	Transport      string    `json:"transport,omitempty"` // "ws" | "http" | "sse" | "cli"
+	Transport      string    `json:"transport,omitempty"` // "http" | "sse" | "cli"
 	CallKind       string    `json:"call_kind,omitempty"` // claude_subscription only: "normal" | "advisor" | "summary" | "sub_agent"
 	Outcome        string    `json:"outcome"`             // "ok" | "retried" | "exhausted" | "cancelled"
 	Attempts       int       `json:"attempts"`
@@ -151,12 +151,12 @@ func StreamErrorLogPath(sessionLogPath string) string {
 }
 
 // providerCallInput captures what one model call observed, independent of
-// transport (HTTP client or WebSocket provider).
+// transport (HTTP client, SSE stream or CLI subprocess).
 type providerCallInput struct {
 	log       *StreamErrorLogger
 	provider  string
 	model     string
-	transport string // "ws" | "http" | "sse" | "cli"
+	transport string // "http" | "sse" | "cli"
 	callKind  string // claude_subscription only; empty for other transports
 
 	start time.Time

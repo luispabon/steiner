@@ -23,9 +23,6 @@ const codexQuotaUsageURL = "https://chatgpt.com/backend-api/wham/usage"
 // codexQuotaMaxBody bounds how much of a wham/usage response is read.
 const codexQuotaMaxBody = 1 << 20
 
-// codexQuotaRateLimitsEvent is the WebSocket frame type carrying rate limits.
-const codexQuotaRateLimitsEvent = "codex.rate_limits"
-
 // codexQuotaMainFamily is the header prefix of the main Codex rate-limit family.
 const codexQuotaMainFamily = "x-codex"
 
@@ -148,45 +145,6 @@ func codexQuotaAppendWhamWindows(windows []quota.Window, prefix string, limit *c
 		windows = append(windows, codexQuotaWindow(prefix+quota.WindowLabel(d), d, w.UsedPercent, w.ResetAt))
 	}
 	return windows
-}
-
-// codexQuotaFrame is a codex.rate_limits WebSocket frame.
-type codexQuotaFrame struct {
-	Type       string                `json:"type"`
-	PlanType   string                `json:"plan_type"`
-	RateLimits codexQuotaFrameLimits `json:"rate_limits"`
-	Credits    codexQuotaCredits     `json:"credits"`
-}
-
-type codexQuotaFrameLimits struct {
-	Primary   *codexQuotaFrameWindow `json:"primary"`
-	Secondary *codexQuotaFrameWindow `json:"secondary"`
-}
-
-type codexQuotaFrameWindow struct {
-	UsedPercent   float64 `json:"used_percent"`
-	WindowMinutes int64   `json:"window_minutes"`
-	ResetAt       int64   `json:"reset_at"`
-}
-
-// parseCodexRateLimitsFrame parses a codex.rate_limits frame. Any other frame
-// type, and any payload that does not decode, returns ok false.
-func parseCodexRateLimitsFrame(raw []byte, accountKey string) (quota.Snapshot, bool) {
-	var frame codexQuotaFrame
-	if err := json.Unmarshal(raw, &frame); err != nil || frame.Type != codexQuotaRateLimitsEvent {
-		return quota.Snapshot{}, false
-	}
-	snap := codexQuotaNewSnapshot(accountKey, frame.PlanType)
-	snap.Source = quota.SourcePassive
-	for _, w := range []*codexQuotaFrameWindow{frame.RateLimits.Primary, frame.RateLimits.Secondary} {
-		if w == nil {
-			continue
-		}
-		d := time.Duration(w.WindowMinutes) * time.Minute
-		snap.Windows = append(snap.Windows, codexQuotaWindow(quota.WindowLabel(d), d, w.UsedPercent, w.ResetAt))
-	}
-	snap.Credits = codexQuotaCreditsText(frame.Credits)
-	return snap, true
 }
 
 // parseCodexQuotaHeaders parses Codex rate-limit response headers. A header

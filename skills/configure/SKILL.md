@@ -36,7 +36,6 @@ Compact canonical reference for safe configuration edits.
 |`providers.<name>.prompt_cache_ttl`|duration|type default|Cache expiry estimate; `0` disables.|
 |`providers.<name>.compaction_fallback_after`|duration|unset, uses `prompt_cache_ttl`|Cold-cache compaction delay; `0` disables.|
 |`providers.<name>.codex.min_request_interval`|duration|`0s`|Positive values pace Codex requests.|
-|`providers.<name>.codex.transport`|string|`http`|`http` or experimental `websocket`; no HTTP fallback.|
 |`models.discovery_enabled`|bool|`true`|Discover provider models; false uses configured entries only.|
 |`models.definitions.<alias>.provider`|string|unset|Provider name.|
 |`models.definitions.<alias>.id`|string|unset|Model ID.|

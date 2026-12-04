@@ -14,7 +14,6 @@ require (
 	github.com/charmbracelet/ultraviolet v0.0.0-20261001125412-878653296cfd
 	github.com/charmbracelet/x/ansi v0.11.8
 	github.com/charmbracelet/x/term v0.2.2
-	github.com/coder/websocket v1.8.15
 	github.com/deepnoodle-ai/dive v1.25.1
 	github.com/deepnoodle-ai/wonton v0.0.38
 	github.com/esiqveland/notify v0.14.0

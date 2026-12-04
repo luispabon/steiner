@@ -15,8 +15,8 @@ import (
 )
 
 // buildRuntimeProviderFactory returns the provider factory for every model
-// route, including sub-agents and advisors. Each call marks rm.Alias used for
-// quota refresh. quotaService may be nil.
+// route, including sub-agents and advisors. Each call marks rm.ProviderAlias
+// used for quota refresh. quotaService may be nil.
 func buildRuntimeProviderFactory(httpClient *http.Client, streamErrorLog *provider.StreamErrorLogger, claudePool *provider.ClaudeSubscriptionPool, quotaService *quota.Service) func(provider.ResolvedModel, string) (provider.Provider, error) {
 	return func(rm provider.ResolvedModel, sessionID string) (provider.Provider, error) {
 		quotaService.MarkUsed(rm.ProviderAlias)
@@ -81,20 +81,7 @@ func newCodexProvider(rm provider.ResolvedModel, providerType config.ProviderTyp
 		cfg.Headers = cloneStringMap(cfg.Headers)
 		setHeaderReplacingCaseVariants(cfg.Headers, "ChatGPT-Account-ID", auth.AccountID)
 	}
-	if !isCodexWSDispatch(rm) {
-		return newCodexResponses(cfg)
-	}
-	// A WebSocket provider outlives this build: releases and evictions make it
-	// redial long after the token read above, so it resolves the stored sign-in
-	// again on every dial instead of replaying an expired bearer. The identity of
-	// this build's sign-in is passed explicitly, so a later dial can reject a
-	// re-login to another account or auth mode.
-	signIn := auth.SignInIdentity()
-	cfg.CodexSignIn = &signIn
-	cfg.DialBearerResolver = func(ctx context.Context) (provider.CodexAuth, error) {
-		return provider.ResolveCodexAuth(ctx, httpClient)
-	}
-	return newCodexResponsesWS(cfg)
+	return newCodexResponses(cfg)
 }
 
 // effectiveProviderType returns the resolved effective provider type, falling
@@ -104,19 +91,6 @@ func effectiveProviderType(rm provider.ResolvedModel) config.ProviderType {
 		return rm.EffectiveProviderType
 	}
 	return rm.ProviderConfig.Type
-}
-
-// isCodexWSDispatch reports whether rm resolves to a Codex WebSocket
-// transport (explicit websocket only; anything else, including unset,
-// dispatches to HTTP). This is the single place defining WS eligibility;
-// buildRuntimeProviderFactory's dispatch and cliRunner.runtimeProvider's
-// caching both consult it.
-func isCodexWSDispatch(rm provider.ResolvedModel) bool {
-	providerType := effectiveProviderType(rm)
-	if providerType != config.ProviderTypeCodex {
-		return false
-	}
-	return rm.ProviderConfig.Codex.Transport == config.CodexTransportWebSocket
 }
 
 func runtimeProviderConfig(rm provider.ResolvedModel, providerType config.ProviderType, httpClient *http.Client, streamErrorLog *provider.StreamErrorLogger) provider.ClientConfig {

@@ -923,15 +923,14 @@ function peakFiles(args) {
 }
 
 // PEAK_TELEMETRY_KINDS are the only `kind` values peak reads. Telemetry is the
-// only producer of them: internal/usagestats writes "usage" and the Codex
-// WebSocket recorder writes "ws". A diagnostics stream record also carries
-// `kind` plus `ts`, so accepting any string kind would let a mistyped stream
-// path read as an experiment with zero runs.
-const PEAK_TELEMETRY_KINDS = new Set(["usage", "ws"]);
+// only producer: internal/usagestats writes "usage". A diagnostics stream
+// record also carries `kind` plus `ts`, so accepting any string kind would let
+// a mistyped stream path read as an experiment with zero runs.
+const PEAK_TELEMETRY_KINDS = new Set(["usage"]);
 
 // isPeakRecord reports whether a parsed line has the shape peak reads: a
 // session-log event envelope, a JSON object with a string top-level `type`, or
-// a telemetry line whose top-level `kind` is "usage" or "ws", either one with a
+// a telemetry line whose top-level `kind` is "usage", either one with a
 // `timestamp`, a `ts`, or a `payload` object. A type alone is too weak, as a
 // package.json carries `"type": "module"`. Anything else parses but is not a
 // record, so a minified raw.json, `null`, an array line, or a diagnostics

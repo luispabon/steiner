@@ -67,7 +67,7 @@ func TestMarkCompactionBackendStateRetired(t *testing.T) {
 func TestSummarizeCompactionStagesKeepsClearThroughFitError(t *testing.T) {
 	t.Parallel()
 	msgs := compactionFallbackSummaryMessages()
-	lineage := newConversationLineage(msgs).WithNewGenerationState(nil, msgs, json.RawMessage(`{"previous_response_id":"resp_1"}`))
+	lineage := newConversationLineage(msgs).WithNewGenerationState(nil, msgs, json.RawMessage(`{"state":"s1"}`))
 	state := RunState{Conversation: msgs, Lineage: lineage}
 	prov := &fakeProvider{responses: []provider.ChatResponse{compactionFallbackSummaryResponse(true)}}
 	req := compactionFallbackSummaryFixture(prov, &testRecorder{})
@@ -142,7 +142,7 @@ func TestSummarizeCompactionStagesClearsStateBeforeEmergencyAfterNotApplied(t *t
 	msgs := compactionFallbackSummaryMessages()
 	state := RunState{Conversation: msgs, Lineage: newConversationLineage(msgs)}
 	latestID := state.Lineage.latestGenerationID()
-	state.Lineage = state.Lineage.withBackendState(latestID, []byte(`{"previous_response_id":"resp_1"}`), false)
+	state.Lineage = state.Lineage.withBackendState(latestID, []byte(`{"state":"s1"}`), false)
 	candidate := ConversationCandidate{Messages: msgs}
 	fits := prompt.RequestTokenBudget{Fits: true, ContextSize: 1000, PromptUsage: 0.1}
 
