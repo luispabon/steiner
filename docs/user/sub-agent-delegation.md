@@ -139,6 +139,7 @@ While an `explore`, `research`, `evaluate`, or `review` child is pending, the or
 ### In the TUI
 
 - Each child has a card in the transcript; grouped cards share a frame. A "sub-agent(s) finished" row marks each delivery: `✓` complete, `✗` failed, `?` lost on restart.
+- A follow-up card's expanded prompt shows the message under **Message** and, when the call has a non-empty valid `context_from` list, the referenced IDs under **Context From**. Collapsed, the prompt is the message alone; the prompt never shows the target `agent_id` or `group`.
 - The sidebar lists running, queued, and finished children. Click a row to jump to its card.
 - `/agents` or `alt+a` opens a filterable picker of all sub-agent cards. `alt+.` and `alt+,` cycle through running children. Within 10 seconds of a jump, `alt+/` expands or collapses the card you jumped to. On macOS, the terminal must send Option as Alt.
 - The status bar shows finished and total children, the queued count, and failures.

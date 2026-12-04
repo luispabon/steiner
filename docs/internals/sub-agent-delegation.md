@@ -203,6 +203,10 @@ A child cancelled while queued, or after dequeue but before its runner starts, e
 
 Grouped card boxes are cached in `settledGroupRows` and `groupBoxCache` (`internal/tui`). `markDelegationDirty` (`content_events_delegation.go`) sets `renderDirty` and calls `invalidatePrefixIfCached`. `dirtyDelegationCard` (`delegation_jump.go`) sets `renderDirty` and bumps `gen`. After any entry change, call one of them. A direct `renderDirty` writer must also call `invalidatePrefixIfCached` or bump `gen`, or the settled prefix serves stale output. `AdvanceDelegationSpinners` must not set `renderDirty`. Inputs that change a settled entry's box belong in `settledRowsKey`.
 
+## Follow-up card prompt
+
+`ParseFollowUpDisplay` (`tool_args.go`) returns a `follow_up` call's trimmed message and its `context_from` IDs in sent order, using the backend's `parseContextFrom`; an absent or malformed list yields no IDs. `newFollowUpCard` (`content_events_delegation_bind.go`) builds the queued and started cards, so both show the message and IDs; the queued card keeps the `pending` header identity and the started path fills in the target ID and child label. `applyFollowUpDisplay` (`content_delegation_state.go`) stores those fields and clears any structured brief fields on the card. `renderFollowUpPromptBody` (`content_render_delegation_brief.go`) renders `Message` and, when valid IDs exist, `Context From` with the structured brief's heading and body styles and the same viewport cap; it never renders the target agent ID or group. The collapsed prompt preview stays the message through `promptPreviewText`.
+
 ## Canon and workflow
 
 - `delegationInstructions` in `internal/prompt/system.go` is gated on `DelegationEnabled`. The `## Your sub-agents` roster renders from the `specialists` slice in `internal/prompt/specialists.go`. Edit the slice, not the rendered markdown.

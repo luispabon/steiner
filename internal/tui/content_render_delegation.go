@@ -114,6 +114,9 @@ func (b *contentBuffer) renderDelegationPromptHeader(dd *delegationDisplayState)
 }
 
 func (b *contentBuffer) renderDelegationPromptBody(dd *delegationDisplayState, width int) []string {
+	if dd.isFollowUp {
+		return b.renderFollowUpPromptBody(dd, width)
+	}
 	if dd.briefObjective != "" {
 		return b.renderDelegationBriefBody(dd, width)
 	}

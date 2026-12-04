@@ -141,6 +141,75 @@ func TestParseStructuredDelegateBriefContextFrom(t *testing.T) {
 	}
 }
 
+func TestParseFollowUpDisplay(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name        string
+		args        map[string]any
+		wantMessage string
+		wantFrom    []string
+	}{
+		{
+			name:        "message only",
+			args:        map[string]any{"agent_id": "child-1", "message": "  add tests  "},
+			wantMessage: "add tests",
+		},
+		{
+			name:        "ids trimmed in order",
+			args:        map[string]any{"agent_id": "child-1", "message": "continue", "context_from": []any{" child-2 ", "child-3"}},
+			wantMessage: "continue",
+			wantFrom:    []string{"child-2", "child-3"},
+		},
+		{
+			name:        "empty list",
+			args:        map[string]any{"message": "continue", "context_from": []any{}},
+			wantMessage: "continue",
+		},
+		{
+			name:        "null list",
+			args:        map[string]any{"message": "continue", "context_from": nil},
+			wantMessage: "continue",
+		},
+		{
+			name:        "non-array rejects the list",
+			args:        map[string]any{"message": "continue", "context_from": "child-1"},
+			wantMessage: "continue",
+		},
+		{
+			name:        "non-string element rejects the list",
+			args:        map[string]any{"message": "continue", "context_from": []any{"child-1", 7}},
+			wantMessage: "continue",
+		},
+		{
+			name:        "blank id rejects the list",
+			args:        map[string]any{"message": "continue", "context_from": []any{"child-1", "  "}},
+			wantMessage: "continue",
+		},
+		{
+			name: "nil args",
+			args: nil,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			display := ParseFollowUpDisplay(tt.args)
+			if display.Message != tt.wantMessage {
+				t.Fatalf("Message = %q, want %q", display.Message, tt.wantMessage)
+			}
+			if len(display.ContextFrom) != len(tt.wantFrom) {
+				t.Fatalf("ContextFrom = %v, want %v", display.ContextFrom, tt.wantFrom)
+			}
+			for i := range tt.wantFrom {
+				if display.ContextFrom[i] != tt.wantFrom[i] {
+					t.Fatalf("ContextFrom = %v, want %v", display.ContextFrom, tt.wantFrom)
+				}
+			}
+		})
+	}
+}
+
 func TestDelegateArgTextIncludesObjective(t *testing.T) {
 	t.Parallel()
 	args := map[string]any{
