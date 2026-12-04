@@ -492,11 +492,8 @@ func emitModelWarnings(events output.EventSink, model provider.ResolvedModel) {
 func resolveToolProvider(current provider.Provider, currentModel provider.ResolvedModel, target provider.ResolvedModel, providerFactory func(provider.ResolvedModel, string) (provider.Provider, error), sessionID string) (provider.Provider, error) {
 	if providerFactory != nil {
 		// Keep parent SessionID as transport affinity; advisor's PromptCacheKey
-		// is allocated separately and is not a replacement for this ID. The
-		// provider outlives this build, so a Codex sign-in change rebuilds it.
-		return provider.NewCodexSignInRebuild(func() (provider.Provider, error) {
-			return providerFactory(target, sessionID)
-		})
+		// is allocated separately and is not a replacement for this ID.
+		return buildOwnedProvider(providerFactory, target, sessionID)
 	}
 	if current != nil && currentModel.ProviderAlias == target.ProviderAlias && currentModel.EffectiveProviderType == target.EffectiveProviderType {
 		return current, nil
