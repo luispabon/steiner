@@ -117,13 +117,15 @@ Steiner asks for approval in three cases:
 
 | Trigger | What approving does |
 |---------|---------------------|
-| A sandboxed `bash` command exits nonzero with `Permission denied` or `Operation not permitted` in its output | Runs the same command again **without the sandbox**, directly on the host |
+| A sandboxed `bash` command exits nonzero with `Permission denied` or `Operation not permitted` in its output, unless the command timed out or was cancelled | Runs the same command again **without the sandbox**, directly on the host |
 | `mutate` targets a path outside the project root, or `bash` gets a `cwd` outside it, while `paths.project_root_only` is on | Lets that call skip the project-root check; `paths.blocked_paths` and `paths.writable_paths` still apply |
 | An MCP tool on a server with approval `ask` | Calls the tool; see [MCP](mcp.md) |
 
 Approving a sandbox denial does not add a writable mount: the retry runs unsandboxed with full host access. In plan mode, and for sub-agents limited to a read-only project, the retry stays in the read-only sandbox instead.
 
 If OpenSSH rejects a config file inside the sandbox (`Bad owner or permissions on ...`), Steiner prompts the same way. Approving reruns the command outside the sandbox.
+
+A timed-out or cancelled command never prompts, even when its partial output contains these markers. Its result is returned to the model unchanged, with no unsandboxed retry.
 
 Denying a sandbox denial returns the original result to the model with a hint to add a `sandbox.host_mounts` entry or use `--unsafe`. Path violations that are not about the project root, such as `paths.blocked_paths`, `paths.writable_paths`, or plan-mode write limits, are denied without a prompt.
 
