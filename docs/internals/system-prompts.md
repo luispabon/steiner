@@ -26,7 +26,7 @@ This page reproduces prompt text received by models. The code is the source of t
 `responsesRequestWire` (`internal/provider/codex_responses_wire.go`) appends this fixed note to the `instructions` of every Codex Responses request, after any hoisted system messages. It is sent even when a request has no system messages, so main, compactor, advisor and sub-agent calls all carry it.
 
 ```text
-Commentary messages are shown to the user. Do not repeat commentary text in the final answer. When ending a turn with only a status update, state it once, either as commentary or as the final answer, not both. A final answer may be empty if commentary already conveyed everything needed.
+Commentary output is visible to the recipient. When a turn only yields a status update, including after tool calls or sub-agent dispatch, do not repeat the commentary in the final answer: state the update once, either as commentary or as the final answer, not both. That final answer may be empty if commentary already conveyed everything needed. Substantive final reports are still required when the task calls for one.
 ```
 
 ## Main orchestrator

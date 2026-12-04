@@ -7,9 +7,9 @@ import (
 )
 
 // codexCommentaryNote is fixed so the instruction prefix stays cache-stable.
-// Codex shows commentary and final-answer messages as separate blocks, so a
-// model that repeats its status narrates the same turn twice.
-const codexCommentaryNote = "Commentary messages are shown to the user. Do not repeat commentary text in the final answer. When ending a turn with only a status update, state it once, either as commentary or as the final answer, not both. A final answer may be empty if commentary already conveyed everything needed."
+// Steiner renders commentary and final-answer blocks separately, so a model
+// that repeats its status shows the same turn twice.
+const codexCommentaryNote = "Commentary output is visible to the recipient. When a turn only yields a status update, including after tool calls or sub-agent dispatch, do not repeat the commentary in the final answer: state the update once, either as commentary or as the final answer, not both. That final answer may be empty if commentary already conveyed everything needed. Substantive final reports are still required when the task calls for one."
 
 // responsesRequest is serialized exclusively by its MarshalJSON below, which
 // builds the wire object field by field. Struct tags would be dead decoration

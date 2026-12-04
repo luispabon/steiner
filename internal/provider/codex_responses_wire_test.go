@@ -2,6 +2,8 @@ package provider
 
 import (
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -9,7 +11,7 @@ import (
 
 // wantCodexCommentaryNote pins the fixed note wording independently of the
 // production constant.
-const wantCodexCommentaryNote = "Commentary messages are shown to the user. Do not repeat commentary text in the final answer. When ending a turn with only a status update, state it once, either as commentary or as the final answer, not both. A final answer may be empty if commentary already conveyed everything needed."
+const wantCodexCommentaryNote = "Commentary output is visible to the recipient. When a turn only yields a status update, including after tool calls or sub-agent dispatch, do not repeat the commentary in the final answer: state the update once, either as commentary or as the final answer, not both. That final answer may be empty if commentary already conveyed everything needed. Substantive final reports are still required when the task calls for one."
 
 func TestResponsesRequestMarshalJSONIncludesPromptCacheFields(t *testing.T) {
 	req := responsesRequest{
@@ -465,6 +467,19 @@ func TestResponsesRequestWire_CodexCommentaryNoteStable(t *testing.T) {
 	}
 	if got, want := strings.Count(first.Instructions, wantCodexCommentaryNote), 1; got != want {
 		t.Fatalf("commentary note count = %d, want %d", got, want)
+	}
+}
+
+func TestSystemPromptsDocMirrorsCodexCommentaryNote(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join("..", "..", "docs", "internals", "system-prompts.md")
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("os.ReadFile(%q) error = %v", path, err)
+	}
+	block := "```text\n" + wantCodexCommentaryNote + "\n```"
+	if got := strings.Count(string(data), block); got != 1 {
+		t.Fatalf("system prompts doc contains the note block %d times, want 1", got)
 	}
 }
 
