@@ -827,9 +827,8 @@ test("peak: a diagnostics stream file is not a peak input", () => {
 	}
 });
 
-// Telemetry is the only `kind` producer peak reads: "usage" and the Codex
-// WebSocket recorder's "ws". Any other kind, including a session-log type used
-// as a kind, is malformed; a "ws" line is a record but measures no peak.
+// Telemetry is the only `kind` producer peak reads: "usage". Any other kind,
+// including a session-log type used as a kind, is malformed.
 test("peak: only the telemetry kinds are records", () => {
 	const dir = mkdtempSync(join(tmpdir(), "diagnostics-peak-kind-"));
 	try {
@@ -837,7 +836,6 @@ test("peak: only the telemetry kinds are records", () => {
 		const lines = [
 			{ type: "model_call_finished", payload: { prompt_tokens: 250000 }, run_id: "run-kind" },
 			{ kind: "usage", ts: "2026-09-06T10:00:00Z", run_id: "run-kind", source: "parent", prompt_tokens: 400000 },
-			{ kind: "ws", ts: "2026-09-06T10:00:01Z", run_id: "run-kind", event: "dial" },
 			{ kind: "api_request", ts: "2026-09-06T10:00:02Z", payload: {} },
 			{ kind: "provider", ts: "2026-09-06T10:00:03Z", payload: {} },
 		];
@@ -861,17 +859,6 @@ test("peak: only the telemetry kinds are records", () => {
 		assert.equal(cleanOut.runs, 1);
 		assert.equal(cleanOut.skipped_malformed_lines, 0);
 		assert.deepEqual(cleanOut.by_run_agent, [{ key: "run-clean/main", n: 2, metrics: { peakPromptTokens: 300000 } }]);
-
-		// A ws line alone is a record, so the input is accepted, but it measures
-		// no peak and leaves no unattributed observation.
-		const ws = join(dir, "ws.jsonl");
-		writeFileSync(ws, JSON.stringify({ kind: "ws", ts: "2026-09-06T12:00:00Z", event: "reconnect" }) + "\n");
-		const wsOut = peak([ws]);
-		assert.equal(wsOut.runs, 0);
-		assert.deepEqual(wsOut.by_run_agent, []);
-		assert.equal(wsOut.skipped_malformed_lines, 0);
-		assert.equal(wsOut.unattributed_observations, 0);
-		assert.deepEqual(wsOut.unattributed, []);
 	} finally {
 		rmSync(dir, { recursive: true, force: true });
 	}
