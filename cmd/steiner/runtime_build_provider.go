@@ -16,7 +16,7 @@ import (
 
 // buildRuntimeProviderFactory returns the provider factory for every model
 // route, including sub-agents and advisors. Each call marks rm.ProviderAlias
-// quota refresh. quotaService may be nil.
+// used for quota refresh. quotaService may be nil.
 func buildRuntimeProviderFactory(httpClient *http.Client, streamErrorLog *provider.StreamErrorLogger, claudePool *provider.ClaudeSubscriptionPool, quotaService *quota.Service) func(provider.ResolvedModel, string) (provider.Provider, error) {
 	return func(rm provider.ResolvedModel, sessionID string) (provider.Provider, error) {
 		quotaService.MarkUsed(rm.ProviderAlias)
