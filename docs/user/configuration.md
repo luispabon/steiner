@@ -13,11 +13,11 @@ Sources are applied in this order; later sources win:
 3. Project config: `<project>/.steiner/config.yaml`, applied only once the project is trusted (see [Project trust](#project-trust)).
 4. [Environment variables](#environment-variables).
 5. Repeatable [`--set` overrides](#command-line-overrides), in command-line order.
-6. Applicable dedicated flags, including `--profile`, `--model`, `--verbose` (sets `logging.level` to `debug`) and `--unsafe` (sets `sandbox.enabled` to `false`).
+6. Applicable dedicated flags, including `--profile`, `--model`, `--verbose` (sets `logging.level` to `debug`) and `--unsafe` (sets `sandbox.enabled` to `false`). For runtime logging, `--log-file` and `--compaction-log-file` take precedence over `logging.file` and `logging.compaction_log_file`, respectively.
 
 Both files are optional and neither is created for you. `--config <path>` replaces the project config path (the global file is still read); unlike the default path, that file must exist. With no providers, models or profiles configured, starting a session fails with `no model configured`; inspection commands such as `steiner config` still work.
 
-Maps generally merge by key across files (providers, model definitions, profiles, tools, MCP and LSP servers, `limits.tool_timeouts`, and the string maps inside them). Scalars and lists are replaced by the later file. Model `params`, `extra_params` and custom tool `parameters` are replacement maps; see [Command-line overrides](#command-line-overrides).
+Maps generally merge by key across files (providers, model definitions, profiles, tools, MCP and LSP servers, `limits.tool_timeouts`, and many string maps inside them). Scalars and lists are replaced by the later file. Provider `headers`, model `params` and `extra_params`, and custom tool `parameters` are replacement maps; see [Command-line overrides](#command-line-overrides).
 
 Unknown structured configuration fields are rejected. Map entries have their own validation rules. Durations are Go duration strings such as `250ms`, `30s`, `5m` or `1h`. A leading `~/` is expanded to your home directory in these path fields: `logging.file`, `logging.compaction_log_file`, `diagnostics.dir`, `lsp.cache_dir`, `paths.writable_paths`, `paths.blocked_paths`, `paths.exclude_paths`, `sandbox.host_mounts.<index>.path`, `tools.<name>.exec`, `project_context.extra_files` and `project_context.ignore_files`.
 
@@ -25,7 +25,7 @@ Unknown structured configuration fields are rejected. Map entries have their own
 
 ## Command-line overrides
 
-Use `--set PATH=YAML_VALUE` to apply a configuration patch for one invocation. The flag is repeatable, and assignments apply in order. For example, the second assignment wins here:
+Use `--set PATH=YAML_VALUE` to apply a configuration patch for one invocation. The flag is repeatable, and assignments apply in order. Commands that do not load configuration accept the flag but do not parse or validate its assignments. For example, the second assignment wins here:
 
 ```bash
 steiner --set 'limits.max_turns=3' --set 'limits.max_turns=7' config
@@ -43,7 +43,7 @@ The model example requires a configured `local` provider. Named models must alre
 
 The right-hand side is exactly one YAML value. Blank values, top-level `null`, and YAML comments are rejected. A nested `null` leaves a typed patch field unset; inside freeform data it can be a null value. Unlike config file values, `--set` values do not expand environment variables. Quote values that must be strings rather than YAML booleans or numbers. For a boolean field, `--set 'sandbox.enabled=false'` is valid, while `--set 'sandbox.enabled="false"'` is a string and is rejected. Path fields still receive the home-directory expansion described above.
 
-Each assignment follows the file merge rules. Lists replace the previous list, and `[]` clears a list. Most maps merge by key, so `{}` does not clear them. Model `params` and `extra_params` and custom tool `parameters` replace the whole map, even when the path names a nested key. Assign the complete map to keep other entries; `{}` clears these replacement maps.
+Each assignment follows the file merge rules. Lists replace the previous list, and `[]` clears a list. Most maps merge by key, so `{}` does not clear them. Provider `headers`, model `params` and `extra_params`, and custom tool `parameters` replace the whole map, even when the path names a nested key. Assign the complete map to keep other entries; `{}` clears each of these replacement maps, including provider headers.
 
 A `--set` assignment overrides the environment for the same field. If an integer environment variable is malformed, parsing it is skipped only when `--set` assigns that same field; an unrelated malformed integer still fails. `STEINER_MODEL` is a separate model selector, not a `--set` config field. `--model` takes precedence over it. Applicable dedicated flags take precedence over `--set`.
 
