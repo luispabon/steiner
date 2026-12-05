@@ -380,9 +380,7 @@ func (s *cliSetCredentialScan) scanPair(keyNode, value *yaml.Node, schema *cliSe
 	if key == nil {
 		return ""
 	}
-	// Only an unquoted `<<` carries the merge tag; a quoted "<<" is a literal
-	// key that strict decoding reports as unknown.
-	if key.Tag == "!!merge" {
+	if cliSetKeyIsMerge(key) {
 		return s.scanMerge(value, schema, depth)
 	}
 	name, ok := cliSetKeyName(key)
@@ -398,6 +396,15 @@ func (s *cliSetCredentialScan) scanPair(keyNode, value *yaml.Node, schema *cliSe
 		return s.scanValue(value, sub, depth)
 	}
 	return s.scanValue(value, schema.anyKey, depth)
+}
+
+// cliSetKeyIsMerge reports whether key is a YAML merge key. yaml.v3 merges
+// only a plain `<<` scalar, so a key that merely carries an explicit !!merge
+// tag is a literal field name and is matched as such. A quoted "<<" is tagged
+// !!str and is likewise literal, which strict decoding reports as unknown.
+func cliSetKeyIsMerge(key *yaml.Node) bool {
+	return key.Kind == yaml.ScalarNode && key.Value == "<<" &&
+		(key.Tag == "" || key.Tag == "!" || key.Tag == "!!merge")
 }
 
 // cliSetKeyName returns the key string a strict decode reads. A tagged key such

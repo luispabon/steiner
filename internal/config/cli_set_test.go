@@ -750,6 +750,52 @@ func TestParseCLISetAcceptsNonCredentialFields(t *testing.T) {
 			},
 		},
 		{
+			name: "provider explicit merge tag non-credential key",
+			raw:  `providers.openai={!!merge base_url: https://example.com}`,
+			check: func(t *testing.T, p configPatch) {
+				checkCLISetString(t, "providers.openai.base_url", cliSetProvider(t, p, "openai").BaseURL, "https://example.com")
+			},
+		},
+		{
+			name: "provider explicit tag genuine merge",
+			raw:  `providers.openai={!!merge <<: {base_url: https://example.com}}`,
+			check: func(t *testing.T, p configPatch) {
+				checkCLISetString(t, "providers.openai.base_url", cliSetProvider(t, p, "openai").BaseURL, "https://example.com")
+			},
+		},
+		{
+			name: "search explicit merge tag backend",
+			raw:  `search={!!merge backend: kagi}`,
+			check: func(t *testing.T, p configPatch) {
+				if p.Search == nil {
+					t.Fatal("search patch is nil")
+				}
+				checkCLISetString(t, "search.backend", p.Search.Backend, "kagi")
+			},
+		},
+		{
+			name: "provider headers explicit merge tag payload",
+			raw:  `providers.openai.headers={!!merge api_key: ` + secret + `}`,
+			check: func(t *testing.T, p configPatch) {
+				headers := cliSetProvider(t, p, "openai").Headers
+				if headers == nil {
+					t.Fatalf("providers.openai.headers is nil")
+				}
+				if got := (*headers)["api_key"]; got != secret {
+					t.Errorf("headers[api_key] = %q, want %q", got, secret)
+				}
+			},
+		},
+		{
+			name: "model params explicit merge tag payload",
+			raw:  `models.definitions.gpt.params={!!merge api_key: ` + secret + `}`,
+			check: func(t *testing.T, p configPatch) {
+				if got := cliSetParams(t, p)["api_key"]; got != secret {
+					t.Errorf("params[api_key] = %#v, want %q", got, secret)
+				}
+			},
+		},
+		{
 			name: "model params payload",
 			raw:  `models.definitions.gpt.params={api_key: ` + secret + `}`,
 			check: func(t *testing.T, p configPatch) {
@@ -844,6 +890,34 @@ func TestParseCLISetAcceptsNonCredentialFields(t *testing.T) {
 func TestParseCLISetQuotedMergeKeyIsLiteral(t *testing.T) {
 	const secret = "sk-live-secret-value"
 	checkCLISetCredentialRejection(t, `providers.openai={"<<": {api_key: `+secret+`}}`, cliSetValueErrUnknownKey, secret)
+}
+
+// TestParseCLISetExplicitMergeTagIsNotMerge pins yaml.v3 merge recognition:
+// only a plain `<<` scalar inherits keys, so a key carrying an explicit !!merge
+// tag is a literal field name that still matches the credential schema.
+func TestParseCLISetExplicitMergeTagIsNotMerge(t *testing.T) {
+	const secret = "sk-live-secret-value"
+	tests := []struct {
+		name string
+		raw  string
+	}{
+		{name: "provider key", raw: "providers.openai={!!merge api_key: " + secret + "}"},
+		{name: "provider key empty string", raw: `providers.openai={!!merge api_key: ""}`},
+		{name: "provider key null", raw: "providers.openai={!!merge api_key: null}"},
+		{name: "provider object", raw: "providers={openai: {!!merge api_key: " + secret + "}}"},
+		{name: "providers object", raw: "providers={!!merge openai: {api_key: " + secret + "}}"},
+		{name: "provider alias key", raw: "providers.openai={k: &m !!merge api_key, *m: " + secret + "}"},
+		{name: "provider merged map", raw: "providers.openai={<<: {!!merge api_key: " + secret + "}}"},
+		{name: "provider tagged merge key", raw: "providers.openai={!!merge <<: {api_key: " + secret + "}}"},
+		{name: "search kagi key", raw: "search={!!merge kagi_api_key: " + secret + "}"},
+		{name: "search kagi key null", raw: "search={!!merge kagi_api_key: null}"},
+		{name: "search brave key", raw: "search={!!merge brave_api_key: " + secret + "}"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			checkCLISetCredentialRejection(t, tc.raw, cliSetValueErrCredentialField, secret)
+		})
+	}
 }
 
 // TestParseCLISetCredentialScanBoundsCycle pins that a merge target aliasing
