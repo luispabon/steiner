@@ -19,6 +19,7 @@ All flags except `--resume` are accepted by every subcommand, though most only a
 | Flag | What it does |
 |------|--------------|
 | `--config <path>` | Use this file as the project config instead of `.steiner/config.yaml`. The user config is still loaded first. The file must exist. See [Configuration](configuration.md). |
+| `--set PATH=YAML_VALUE` | Override configuration for this invocation; repeat for multiple assignments. See [Command-line overrides](configuration.md#command-line-overrides) for syntax, precedence and safety. |
 | `--model <ref>` | Set the active orchestrator model for this run. Takes precedence over `STEINER_MODEL`. See [Provider and model setup](provider-and-model-setup.md). |
 | `--profile <name>` | Select a model profile for this run. |
 | `--exec` | Run a single request and exit. See [Single-request mode](#single-request-mode). |
