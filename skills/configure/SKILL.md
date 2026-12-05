@@ -74,7 +74,7 @@ Compact canonical reference for safe configuration edits.
 |`limits.max_parallel_tools`|int|`4`|Parallel-safe built-in, LSP, and MCP read-only-hint tools; at least 1.|
 |`sandbox`|block|see fields|Bubblewrap settings.|
 |`sandbox.enabled`|bool|`true`|Enable bubblewrap; `--set sandbox.enabled=false` or `--unsafe` disables it.|
-|`sandbox.warning_on_unsupported_platform`|bool|`true`|Control CLI stderr warning, not TUI or oneshot notices.|
+|`sandbox.warning_on_unsupported_platform`|bool|`true`|Control `--exec` warning, not TUI or oneshot notices.|
 |`sandbox.env_passthrough`|[]string|`[]`|Extra env names; trailing `*` is a prefix.|
 |`sandbox.env_passthrough_all`|bool|`false`|Pass all host env, including credentials; always warns.|
 |`sandbox.bind_host_cache`|bool|`false`|Bind real `~/.cache` read-write.|
