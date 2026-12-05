@@ -11,20 +11,60 @@ Sources are applied in this order; later sources win:
 1. Compiled defaults.
 2. Global config: `~/.config/steiner/config.yaml` (under `$HOME`).
 3. Project config: `<project>/.steiner/config.yaml`, applied only once the project is trusted (see [Project trust](#project-trust)).
-4. [Environment variables](#environment-variables).
-5. Command-line flags that override config: `--profile`, `--model`, `--verbose` (sets `logging.level` to `debug`) and `--unsafe` (sets `sandbox.enabled` to `false`).
+4. [Environment variables](#environment-variables), except the `STEINER_MODEL` selector.
+5. Repeatable [`--set` overrides](#command-line-overrides), in command-line order.
+6. The `STEINER_MODEL` selector, then applicable dedicated flags, including `--profile`, `--model`, `--verbose` (sets `logging.level` to `debug`) and `--unsafe` (sets `sandbox.enabled` to `false`). For runtime logging, `--log-file` and `--compaction-log-file` take precedence over `logging.file` and `logging.compaction_log_file`, respectively.
 
 Both files are optional and neither is created for you. `--config <path>` replaces the project config path (the global file is still read); unlike the default path, that file must exist. With no providers, models or profiles configured, starting a session fails with `no model configured`; inspection commands such as `steiner config` still work.
 
-Maps merge by key across files (providers, model definitions, profiles, tools, MCP and LSP servers, `limits.tool_timeouts`, and the string maps inside them). Scalars and lists are replaced by the later file.
+Maps generally merge by key across files (providers, model definitions, profiles, tools, MCP and LSP servers, `limits.tool_timeouts`, and many string maps inside them). Scalars and lists are replaced by the later file. Provider `headers`, model `params` and `extra_params`, and custom tool `parameters` are replacement maps; see [Command-line overrides](#command-line-overrides).
 
 Unknown structured configuration fields are rejected. Map entries have their own validation rules. Durations are Go duration strings such as `250ms`, `30s`, `5m` or `1h`. A leading `~/` is expanded to your home directory in these path fields: `logging.file`, `logging.compaction_log_file`, `diagnostics.dir`, `lsp.cache_dir`, `paths.writable_paths`, `paths.blocked_paths`, `paths.exclude_paths`, `sandbox.host_mounts.<index>.path`, `tools.<name>.exec`, `project_context.extra_files` and `project_context.ignore_files`.
 
 `steiner config` prints the resolved configuration. It includes secrets in the output, so redact before sharing.
 
+## Command-line overrides
+
+Use `--set PATH=YAML_VALUE` to apply a configuration patch for one invocation. The flag is repeatable, and assignments apply in order. Commands that do not load configuration accept the flag but do not parse or validate its assignments. For example, the second assignment wins here:
+
+```bash
+steiner --set 'limits.max_turns=3' --set 'limits.max_turns=7' config
+```
+
+The path consists of dot-separated key segments. Segments are strings, including names that look like YAML scalars. Use a Go double-quoted string literal for a segment containing a dot, whitespace, a quote, an equals sign or brackets. List indices are not supported; assign the whole list instead. Shell quoting protects the assignment from the shell:
+
+```bash
+steiner --set 'paths.exclude_patterns=["**/a,b/**", "**/c/**"]' config
+steiner --set 'sandbox.host_mounts=[{path: /tmp/one, mode: ro}, {path: /tmp/two, mode: rw}]' config
+steiner --set 'models.definitions."claude.4".provider=local' --set 'models.definitions."claude.4".id=claude-set' config
+```
+
+The model example requires a configured `local` provider, for example:
+
+```yaml
+providers:
+  local:
+    type: ollama
+    base_url: http://localhost:11434/v1
+```
+
+Without that provider, the example fails with a combined-config error. Named models must already exist or be defined sufficiently for validation.
+
+The right-hand side is exactly one YAML value. Blank values, top-level `null`, and YAML comments are rejected. A nested `null` leaves a typed patch field unset; inside freeform data it can be a null value. Unlike config file values, `--set` values do not expand environment variables. Quote values that must be strings rather than YAML booleans or numbers. For a boolean field, `--set 'sandbox.enabled=false'` is valid, while `--set 'sandbox.enabled="false"'` is a string and is rejected. Path fields still receive the home-directory expansion described above.
+
+Each assignment follows the file merge rules. Lists replace the previous list, and `[]` clears a list. Most maps merge by key, so `{}` does not clear them. Provider `headers`, model `params` and `extra_params`, and custom tool `parameters` replace the whole map in file merging too. Each `--set` is one patch, so a nested path replaces the map and drops its siblings. Assign the complete map to keep other entries; `{}` clears each of these replacement maps, including provider headers.
+
+A `--set` assignment overrides the environment for the same field. If an integer environment variable is malformed, parsing it is skipped only when `--set` assigns that same field; an unrelated malformed integer still fails. `STEINER_MODEL` is a separate model selector, not a `--set` config field. A valid `STEINER_MODEL` overrides a profile `default_model` assigned with `--set`; `--model` takes precedence over `STEINER_MODEL`. Applicable dedicated flags take precedence over `--set`.
+
+For safety, `--set` rejects `providers.<name>.api_key`, `search.kagi_api_key` and `search.brave_api_key`, including when supplied inside an object assignment. `providers.<name>.api_key_env` is allowed. Other fields can still contain sensitive data: command arguments can be exposed through shell history, process listings and scripts, so do not put secrets in `--set` values.
+
+`steiner config` displays the resolved configuration with overrides but does not save patches or grant project trust. It can display secrets, so redact its output before sharing. `--set` does not grant, persist or remove project trust or change how approvals are enforced. Safety and approval settings that trusted YAML can set can also be set with `--set` and take effect.
+
+When final validation fails with `--set`, some errors with fixed field text appear as `invalid combined config after --set: <message> (supplied paths: ...)`. Other validation errors and profile resolution failures withhold the underlying cause and use `invalid combined config after --set (supplied paths: ...)`. The listed paths are the supplied paths, not necessarily the cause.
+
 ## Environment variables
 
-Only the variables below override configuration; there is no generic `STEINER_` prefix mapping. Integer variables that do not parse make config loading fail. Steiner reads a few other variables outside config loading: `STEINER_GITHUB_TOKEN` for update checks (see [Installation](installation.md)), `STEINER_USAGE_TELEMETRY` and `STEINER_USAGE_TELEMETRY_RUN` for usage telemetry (see [Usage and cache statistics](usage.md)), `STEINER_EXPERIMENT_SEGMENTED_COMPACTION`, `STEINER_EXPERIMENT_SEGMENT_MAX_COUNT`, `STEINER_EXPERIMENT_SEGMENT_MAX_CHAIN_PERCENT`, and `STEINER_EXPERIMENT_SEGMENT_MAX_POST_PERCENT` for [experimental summary segments](context-management.md#immutable-summary-segments-experimental), the variable named by `providers.<name>.api_key_env`, and any variable referenced by `${VAR}` expansion below.
+Only the variables below override configuration; there is no generic `STEINER_` prefix mapping. Integer variables that do not parse make config loading fail unless a `--set` assignment overrides the same field. Steiner reads a few other variables outside config loading: `STEINER_GITHUB_TOKEN` for update checks (see [Installation](installation.md)), `STEINER_USAGE_TELEMETRY` and `STEINER_USAGE_TELEMETRY_RUN` for usage telemetry (see [Usage and cache statistics](usage.md)), `STEINER_EXPERIMENT_SEGMENTED_COMPACTION`, `STEINER_EXPERIMENT_SEGMENT_MAX_COUNT`, `STEINER_EXPERIMENT_SEGMENT_MAX_CHAIN_PERCENT`, and `STEINER_EXPERIMENT_SEGMENT_MAX_POST_PERCENT` for [experimental summary segments](context-management.md#immutable-summary-segments-experimental), the variable named by `providers.<name>.api_key_env`, and any variable referenced by `${VAR}` expansion below.
 
 | Variable | Effect |
 | --- | --- |
@@ -85,7 +125,7 @@ The dialog needs an interactive terminal. With `--exec` or without a TTY, an unt
 
 `steiner config` never prompts: it prints the resolved config including the project layer, prefixed with `# project <root> is NOT trusted` when the project is not in the trust store.
 
-`--unsafe` and project trust are independent of each other.
+`--unsafe` and project trust are independent of each other. [`--set`](#command-line-overrides) does not grant, persist or remove project trust.
 
 ## Top-level keys
 
@@ -212,7 +252,7 @@ Bubblewrap sandbox for `bash` and subprocess tools. What the sandbox isolates, h
 | Path | Type | Default | Description |
 | --- | --- | --- | --- |
 | `sandbox.enabled` | bool | `true` | Enable the sandbox. `--unsafe` forces `false`. |
-| `sandbox.warning_on_unsupported_platform` | bool | `true` | Warn when the sandbox is unavailable or bypassed. |
+| `sandbox.warning_on_unsupported_platform` | bool | `true` | Control the `--exec` warning on stdout when the sandbox is unavailable or bypassed. The interactive startup notice and oneshot warnings are not gated by this setting. |
 | `sandbox.env_passthrough` | []string | `[]` | Extra host environment variable names passed to sandboxed processes. A trailing `*` matches a prefix (`MYAPP_*`). Entries must be non-empty, contain no `=`, and `*` may only be the last character. A bare `*` is rejected; use `env_passthrough_all`. |
 | `sandbox.env_passthrough_all` | bool | `false` | Pass the full host environment, credentials included, with no filtering. Always prints a warning while the sandbox is enabled, regardless of `warning_on_unsupported_platform`. |
 | `sandbox.bind_host_cache` | bool | `false` | Bind the real `~/.cache` read-write instead of a sandbox-private cache directory. |

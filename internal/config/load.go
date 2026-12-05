@@ -1,8 +1,10 @@
 package config
 
 import (
+	"errors"
 	"fmt"
 	"os"
+	"strings"
 	"time"
 )
 
@@ -18,6 +20,8 @@ type CLIOverrides struct {
 	Profile    string
 	Verbose    bool
 	Unsafe     bool
+	// Set holds raw --set PATH=VALUE assignments in command-line order.
+	Set []string
 }
 
 // LoadOptions contains options for loading configuration.
@@ -67,25 +71,40 @@ func Load(opts LoadOptions) (Config, error) {
 			return Config{}, err
 		}
 		applyPatch(&cfg, patch)
-		recordSandboxDisabledBy(&cfg, patch, item.project)
+		recordSandboxDisabledBy(&cfg, patch, sandboxFileDisabledBy(item.project))
 	}
 
-	if err := applyEnvOverrides(&cfg, env); err != nil {
+	sets, err := parseCLISetPatches(opts.CLI.Set)
+	if err != nil {
 		return Config{}, err
 	}
-	if err := applyCLIOverrides(&cfg, opts.CLI); err != nil {
+	patches := make([]configPatch, len(sets))
+	for i, set := range sets {
+		patches[i] = set.patch
+	}
+	if err := applyEnvOverridesMasked(&cfg, env, envIntMaskFromPatches(patches...)); err != nil {
 		return Config{}, err
+	}
+	for _, set := range sets {
+		applyPatch(&cfg, set.patch)
+		recordSandboxDisabledBy(&cfg, set.patch, SandboxDisabledByCLISet)
+	}
+	// STEINER_MODEL is an independent selector, so it is resolved against the
+	// model catalog the file and set layers produced, not an earlier one.
+	applyEnvModelOverride(&cfg, envLookup(env))
+	if err := applyCLIOverrides(&cfg, opts.CLI); err != nil {
+		return Config{}, cliSetFinalError(sets, err)
 	}
 	normalizePaths(&cfg, homeDir)
 	normalizeExecutionModes(&cfg)
 	applyMCPDefaults(&cfg.MCP)
 	if err := validate(cfg, workingDir); err != nil {
-		return Config{}, err
+		return Config{}, cliSetFinalError(sets, err)
 	}
 
 	effective, err := ResolveEffectiveAssignments(&cfg, cfg.Selection.Profile)
 	if err != nil {
-		return Config{}, err
+		return Config{}, cliSetFinalError(sets, err)
 	}
 	if cfg.Selection.ModelOverride != "" {
 		effective.ActiveOrchestratorModel = cfg.Selection.ModelOverride
@@ -93,6 +112,69 @@ func Load(opts LoadOptions) (Config, error) {
 	cfg.Models.Effective = effective
 
 	return cfg, nil
+}
+
+// parseCLISetPatches decodes each raw --set assignment exactly once, in
+// command-line order, keeping the rendered path for value-free diagnostics. A
+// failure names its 1-based occurrence; the parser's errors never echo the
+// assignment text.
+func parseCLISetPatches(assignments []string) ([]cliSetPatch, error) {
+	if len(assignments) == 0 {
+		return nil, nil
+	}
+	sets := make([]cliSetPatch, 0, len(assignments))
+	for i, assignment := range assignments {
+		set, err := parseCLISet(assignment)
+		if err != nil {
+			return nil, fmt.Errorf("set assignment %d: %w", i+1, err)
+		}
+		sets = append(sets, set)
+	}
+	return sets, nil
+}
+
+// cliSetCombinedErrorCategory is the fixed, value-free label for a failure
+// after CLI assignments were applied. The resolved config may quote values
+// from those assignments or from file and environment fields combined with
+// them, so only a message marked via cliSetSafeError may be reported.
+const cliSetCombinedErrorCategory = "invalid combined config after --set"
+
+// cliSetCombinedError reports a late load failure. It carries the fixed
+// category, an optional safe detail, and the rendered assignment paths.
+type cliSetCombinedError struct {
+	// detail is the marked-safe message; empty keeps the error generic.
+	detail string
+	paths  []string
+}
+
+func (e *cliSetCombinedError) Error() string {
+	msg := cliSetCombinedErrorCategory
+	if e.detail != "" {
+		msg += ": " + e.detail
+	}
+	return fmt.Sprintf("%s (supplied paths: %s)", msg, strings.Join(e.paths, ", "))
+}
+
+// cliSetFinalError returns err unchanged when no assignment was applied and a
+// value-free error otherwise. A marked-safe error contributes only its own
+// text, never the outer wrapped chain's, which could interpolate a name. The
+// returned error deliberately does not wrap err: unwrapping would expose
+// resolved values from the assignments or from combined file and environment
+// fields.
+func cliSetFinalError(sets []cliSetPatch, err error) error {
+	if err == nil || len(sets) == 0 {
+		return err
+	}
+	paths := make([]string, len(sets))
+	for i, set := range sets {
+		paths[i] = set.path
+	}
+	detail := ""
+	var safe *cliSetSafeError
+	if errors.As(err, &safe) {
+		detail = strings.TrimPrefix(safe.Error(), invalidConfigPrefix)
+	}
+	return &cliSetCombinedError{detail: detail, paths: paths}
 }
 
 // checkProjectTrust refuses an existing, untrusted project config layer. A
@@ -113,20 +195,25 @@ func checkProjectTrust(item configFilePatch, trust ProjectTrust) error {
 	}
 }
 
-// recordSandboxDisabledBy sets cfg.Sandbox.DisabledBy to the layer that last
-// toggled sandbox.enabled in patch, leaving it untouched if patch doesn't set it.
-func recordSandboxDisabledBy(cfg *Config, patch configPatch, project bool) {
+// recordSandboxDisabledBy sets cfg.Sandbox.DisabledBy to source when patch
+// disables the sandbox and clears it when patch enables the sandbox, leaving
+// it untouched if patch doesn't set sandbox.enabled.
+func recordSandboxDisabledBy(cfg *Config, patch configPatch, source string) {
 	if patch.Sandbox == nil || patch.Sandbox.Enabled == nil {
 		return
 	}
-	switch {
-	case *patch.Sandbox.Enabled:
+	if *patch.Sandbox.Enabled {
 		cfg.Sandbox.DisabledBy = ""
-	case project:
-		cfg.Sandbox.DisabledBy = SandboxDisabledByProjectConfig
-	default:
-		cfg.Sandbox.DisabledBy = SandboxDisabledByGlobalConfig
+		return
 	}
+	cfg.Sandbox.DisabledBy = source
+}
+
+func sandboxFileDisabledBy(project bool) string {
+	if project {
+		return SandboxDisabledByProjectConfig
+	}
+	return SandboxDisabledByGlobalConfig
 }
 
 func normalizeExecutionModes(cfg *Config) {

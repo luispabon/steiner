@@ -111,10 +111,10 @@ func TestValidateProfilesRequireDefaultModelOnEveryProfile(t *testing.T) {
 	cfg.Models.Profiles["zeta"] = ModelProfile{SubAgents: map[string]string{"code": "base"}}
 	cfg.Models.Profiles["alpha"] = ModelProfile{DefaultModel: "  "}
 
-	var problems []string
+	var problems validationProblems
 	validateProfilesConfig(&problems, cfg)
 	var got []string
-	for _, problem := range problems {
+	for _, problem := range problems.messages {
 		if strings.Contains(problem, "default_model is required") {
 			got = append(got, problem)
 		}
@@ -294,9 +294,9 @@ func TestCompactionFallbackReferenceValidation(t *testing.T) {
 	if _, err := ResolveEffectiveAssignments(&cfg, "fast"); err == nil || !strings.Contains(err.Error(), wantPath) {
 		t.Fatalf("ResolveEffectiveAssignments() error = %v, want path %s", err, wantPath)
 	}
-	var problems []string
+	var problems validationProblems
 	validateProfilesConfig(&problems, cfg)
-	if got := strings.Join(problems, "; "); !strings.Contains(got, wantPath) {
+	if got := strings.Join(problems.messages, "; "); !strings.Contains(got, wantPath) {
 		t.Fatalf("validation problems = %q, want path %s", got, wantPath)
 	}
 }

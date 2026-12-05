@@ -19,7 +19,7 @@ Use this skill when a user asks to understand or change Steiner configuration. A
 
 Compact canonical reference for safe configuration edits.
 
-**Targets/precedence.** Project: `.steiner/config.yaml` or `--config <path>`; global: `~/.config/steiner/config.yaml`. Precedence: defaults, global, project, env, CLI; later wins; project needs trust. `--profile <name>` selects a profile; `STEINER_MODEL`, then `--model <ref>`, select the model; `--verbose` enables verbose logging; `--unsafe` disables `sandbox.enabled`. Expansion: `${VAR}`, `${VAR:-default}`, `$VAR`, `$$`; undefined fails except `${VAR:-}`.
+**Targets/precedence.** Project: `.steiner/config.yaml` or `--config <path>`; global: `~/.config/steiner/config.yaml`. Precedence: defaults, global, project, env, `--set`, dedicated CLI flags; later wins; project needs trust. `--profile <name>` selects a profile; `STEINER_MODEL` overrides `--set` profile `default_model`; `--model <ref>` wins; `--verbose` enables verbose logging; `--unsafe` disables `sandbox.enabled`. Expansion: `${VAR}`, `${VAR:-default}`, `$VAR`, `$$`; undefined fails except `${VAR:-}`.
 
 **Environment.** `STEINER_MODEL` -> model; `STEINER_SUB_AGENTS_MAX_PARALLEL` -> `sub_agent.max_parallel`; `STEINER_TUI_FPS` -> `tui.fps`; `STEINER_MAX_TURNS`, `STEINER_MAX_TOKENS`, `STEINER_TOOL_OUTPUT_MAX_BYTES`, `STEINER_MAX_PARALLEL_TOOLS` -> `limits`; `STEINER_LOG_LEVEL`, `STEINER_LOG_FILE`, `STEINER_COMPACTION_LOG_FILE` -> `logging`. Search keys `KAGI_API_KEY`, `BRAVE_API_KEY` fill empty fields. Integer overrides parse.
 
@@ -73,8 +73,8 @@ Compact canonical reference for safe configuration edits.
 |`limits.tool_output_max_bytes`|int|`65536`|Captured output per tool call; at least 1.|
 |`limits.max_parallel_tools`|int|`4`|Parallel-safe built-in, LSP, and MCP read-only-hint tools; at least 1.|
 |`sandbox`|block|see fields|Bubblewrap settings.|
-|`sandbox.enabled`|bool|`true`|Enable bubblewrap; `--unsafe` forces false.|
-|`sandbox.warning_on_unsupported_platform`|bool|`true`|Warn when unavailable or bypassed.|
+|`sandbox.enabled`|bool|`true`|Enable bubblewrap; `--set sandbox.enabled=false` or `--unsafe` disables it.|
+|`sandbox.warning_on_unsupported_platform`|bool|`true`|Control `--exec` warning, not TUI or oneshot notices.|
 |`sandbox.env_passthrough`|[]string|`[]`|Extra env names; trailing `*` is a prefix.|
 |`sandbox.env_passthrough_all`|bool|`false`|Pass all host env, including credentials; always warns.|
 |`sandbox.bind_host_cache`|bool|`false`|Bind real `~/.cache` read-write.|

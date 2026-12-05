@@ -1,8 +1,10 @@
 package tui
 
 import (
+	"strings"
 	"testing"
 
+	"github.com/luispabon/steiner/internal/config"
 	"github.com/luispabon/steiner/internal/tui/theme"
 )
 
@@ -117,6 +119,76 @@ func TestResolveAccentPreset(t *testing.T) {
 				if !found {
 					t.Errorf("resolveAccentPreset(%q, ...) = %q, which is not in AccentPresets", tt.preset, got)
 				}
+			}
+		})
+	}
+}
+
+func TestConfigureModelStateSandboxNoticeNamesDisablingSource(t *testing.T) {
+	t.Parallel()
+	const (
+		genericBypassed = "sandbox bypassed: running with --unsafe or sandbox.enabled=false. Bash and subprocess tools run unsandboxed."
+		cliSetBypassed  = "sandbox bypassed by --set sandbox.enabled=false. Bash and subprocess tools run unsandboxed."
+		unavailable     = "sandbox unavailable: bubblewrap is not supported on this platform. Bash and subprocess tools run unsandboxed."
+	)
+	tests := []struct {
+		name       string
+		status     string
+		disabledBy string
+		want       string
+		absent     string
+	}{
+		{
+			name:       "cli set names --set",
+			status:     "bypassed",
+			disabledBy: config.SandboxDisabledByCLISet,
+			want:       cliSetBypassed,
+			absent:     genericBypassed,
+		},
+		{
+			name:       "unsafe source keeps generic bypassed notice",
+			status:     "bypassed",
+			disabledBy: config.SandboxDisabledByCLIUnsafe,
+			want:       genericBypassed,
+			absent:     "by --set",
+		},
+		{
+			name:       "project config source keeps generic bypassed notice",
+			status:     "bypassed",
+			disabledBy: config.SandboxDisabledByProjectConfig,
+			want:       genericBypassed,
+			absent:     "by --set",
+		},
+		{
+			name:   "unknown source keeps generic bypassed notice",
+			status: "bypassed",
+			want:   genericBypassed,
+			absent: "by --set",
+		},
+		{
+			name:       "unavailable notice unchanged",
+			status:     "unavailable",
+			disabledBy: config.SandboxDisabledByCLISet,
+			want:       unavailable,
+			absent:     "by --set",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			m := newModel(Config{SandboxStatus: tt.status, SandboxDisabledBy: tt.disabledBy}, nil)
+			var lines []string
+			for _, seg := range m.content.segments {
+				if seg.kind == segmentStatus {
+					lines = append(lines, seg.text)
+				}
+			}
+			joined := strings.Join(lines, "\n")
+			if !strings.Contains(joined, tt.want) {
+				t.Errorf("sandbox status segments = %q, want to contain %q", joined, tt.want)
+			}
+			if strings.Contains(joined, tt.absent) {
+				t.Errorf("sandbox status segments = %q, must not contain %q", joined, tt.absent)
 			}
 		})
 	}

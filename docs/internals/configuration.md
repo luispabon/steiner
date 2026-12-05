@@ -9,8 +9,15 @@ User guide: [Configuration](../user/configuration.md).
 1. Compiled defaults (`internal/config/defaults.go`).
 2. Global config, `~/.config/steiner/config.yaml`.
 3. Project config, `.steiner/config.yaml`.
-4. `STEINER_` environment variables.
-5. CLI overrides (`load_override.go`). `--unsafe` sets `sandbox.enabled` to false and records the reason in `Sandbox.DisabledBy`.
+4. Environment overrides, except `STEINER_MODEL`.
+5. Ordered `--set` patches.
+6. The `STEINER_MODEL` selector, then dedicated CLI overrides (`load_override.go`).
+
+`parseCLISetPatches` (`internal/config/load.go`) parses each assignment once in command-line order, then reuses the typed patches for the environment mask and application. `parseCLISet` (`internal/config/cli_set.go`) splits a dotted path from one YAML value, wraps it as a patch, and uses the same strict decoder as config files. The value is not environment-expanded; comments, multiple documents, and a top-level null are rejected. `scanCLISetCredentials` checks declared provider and search credential fields before decoding, including aliases and YAML merges, with bounded traversal. It does not descend into free-form maps.
+
+`envIntMaskFromPatches` (`internal/config/env.go`) masks the six integer environment destinations assigned by any patch, including through a parent object, so their environment values are not parsed. Other environment overrides run before the patches. `applyEnvModelOverride` resolves `STEINER_MODEL` separately against the resulting model catalog and accepts only a valid reference. `applyCLIOverrides` then applies the dedicated profile, model, verbose, and unsafe flags. See the [user configuration guide](../user/configuration.md) for the user-facing options.
+
+Parse errors identify the assignment occurrence and a fixed category; value errors also identify the rendered path without the value. For failures in dedicated overrides, validation, or effective assignment resolution after any `--set`, `cliSetFinalError` (`internal/config/load.go`) reports supplied paths, which are not necessarily the cause. Some validation errors marked as safe include fixed text as `invalid combined config after --set: <message> (supplied paths: ...)`. Other validation errors and failures in dedicated overrides or effective assignment resolution withhold the underlying cause and use `invalid combined config after --set (supplied paths: ...)`.
 
 After the merge, `Load` normalizes paths and execution modes, applies MCP defaults, validates, resolves role assignments for the selected profile, and applies any model override to the active orchestrator model.
 
@@ -34,7 +41,7 @@ An ordinary lock error fails the call. On Windows, `internal/filelock` uses `Loc
 
 `ensureProjectTrust` in `cmd/steiner` resolves trust once per process, memoized on `cliFlags.trustResolved`. Order: stored trust, `--trust-project-config`, `STEINER_TRUST_PROJECT_CONFIG`, the trust dialog (only when not `exec` and the terminal is interactive), then an error naming both fixes. "Always trust" calls `config.TrustProject`. The session choice trusts for the run only. Deny is an error.
 
-`steiner config` loads with `ProjectTrustTrusted`, prints the untrusted-project header from `InspectProject`, and never persists trust. Trust dialog styles come only from user-level TUI preferences, so a project cannot restyle its own trust prompt.
+`loadCLIConfig` (`cmd/steiner/project_trust.go`) resolves trust before passing `flags.set` to `config.Load`; CLI patches do not bypass the project trust gate. `newConfigCommand` (`cmd/steiner/commands.go`) instead passes the same assignments to `Load` with `ProjectTrustTrusted`, prints the untrusted-project header from `InspectProject`, and never persists trust. Trust dialog styles come only from user-level TUI preferences, so a project cannot restyle its own trust prompt.
 
 `security_fields_test.go` requires every MCP server field to be covered by an `mcp.servers.*` security pattern or a named exception set, so new fields fail tests until classified.
 

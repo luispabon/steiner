@@ -159,6 +159,9 @@ type Config struct {
 	WorktreeCleanup *WorktreeCleanupPlan
 	// SandboxStatus seeds the initial sandbox status at startup.
 	SandboxStatus string
+	// SandboxDisabledBy names the config layer that disabled the sandbox
+	// (a config.SandboxDisabledBy* value), so the startup notice can name it.
+	SandboxDisabledBy string
 	// SubAgentsEnabled seeds whether sub-agents are enabled at startup.
 	SubAgentsEnabled bool
 	// OrchestrationLevel seeds the initial orchestration level at startup.

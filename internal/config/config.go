@@ -228,6 +228,8 @@ const (
 	SandboxDisabledByProjectConfig = "project_config"
 	// SandboxDisabledByCLIUnsafe marks the sandbox as disabled by the --unsafe CLI flag.
 	SandboxDisabledByCLIUnsafe = "cli_unsafe"
+	// SandboxDisabledByCLISet marks the sandbox as disabled by a --set CLI assignment.
+	SandboxDisabledByCLISet = "cli_set"
 )
 
 // PermissionsConfig holds host-capability flags granted to the sandbox.

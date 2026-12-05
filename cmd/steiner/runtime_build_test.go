@@ -710,29 +710,34 @@ func TestEmitSandboxWarning_EnvPassthroughAll(t *testing.T) {
 
 func TestEmitSandboxWarning_BypassedMessageByDisabledBy(t *testing.T) {
 	tests := []struct {
-		name          string
-		disabledBy    string
-		wantSubstring string
+		name           string
+		disabledBy     string
+		wantSubstrings []string
 	}{
 		{
-			name:          "cli unsafe",
-			disabledBy:    config.SandboxDisabledByCLIUnsafe,
-			wantSubstring: "sandbox bypassed by --unsafe.",
+			name:           "cli unsafe",
+			disabledBy:     config.SandboxDisabledByCLIUnsafe,
+			wantSubstrings: []string{"sandbox bypassed by --unsafe.", "subprocess tools run unsandboxed"},
 		},
 		{
-			name:          "project config",
-			disabledBy:    config.SandboxDisabledByProjectConfig,
-			wantSubstring: "sandbox bypassed by sandbox.enabled=false in the project config.",
+			name:           "cli set",
+			disabledBy:     config.SandboxDisabledByCLISet,
+			wantSubstrings: []string{"sandbox bypassed by --set sandbox.enabled=false.", "subprocess tools run unsandboxed"},
 		},
 		{
-			name:          "global config",
-			disabledBy:    config.SandboxDisabledByGlobalConfig,
-			wantSubstring: "sandbox bypassed by sandbox.enabled=false in the global config.",
+			name:           "project config",
+			disabledBy:     config.SandboxDisabledByProjectConfig,
+			wantSubstrings: []string{"sandbox bypassed by sandbox.enabled=false in the project config."},
 		},
 		{
-			name:          "unknown falls back to generic message",
-			disabledBy:    "",
-			wantSubstring: "sandbox bypassed: running with --unsafe or sandbox.enabled=false.",
+			name:           "global config",
+			disabledBy:     config.SandboxDisabledByGlobalConfig,
+			wantSubstrings: []string{"sandbox bypassed by sandbox.enabled=false in the global config."},
+		},
+		{
+			name:           "unknown falls back to generic message",
+			disabledBy:     "",
+			wantSubstrings: []string{"sandbox bypassed: running with --unsafe or sandbox.enabled=false."},
 		},
 	}
 
@@ -753,8 +758,10 @@ func TestEmitSandboxWarning_BypassedMessageByDisabledBy(t *testing.T) {
 			if !ok {
 				t.Fatalf("payload type = %T, want output.SandboxStatusEvent", emitted[0].Payload)
 			}
-			if !strings.Contains(payload.Message, tt.wantSubstring) {
-				t.Fatalf("message = %q, want substring %q", payload.Message, tt.wantSubstring)
+			for _, want := range tt.wantSubstrings {
+				if !strings.Contains(payload.Message, want) {
+					t.Fatalf("message = %q, want substring %q", payload.Message, want)
+				}
 			}
 		})
 	}

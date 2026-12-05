@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -1810,5 +1811,169 @@ func TestExecModeReportsProviderWarningOnce(t *testing.T) {
 	}
 	if got := strings.Count(string(data), warning); got != 1 {
 		t.Errorf("warning appears %d times in the log, want exactly once", got)
+	}
+}
+
+func TestNormalizeRootResumeArgsPreservesSetValues(t *testing.T) {
+	tests := []struct {
+		name string
+		args []string
+		want []string
+	}{
+		{
+			name: "separate set payload oneshot",
+			args: []string{"--set", "oneshot", "--resume", "session-id"},
+			want: []string{"--set", "oneshot", "--resume=session-id"},
+		},
+		{
+			name: "separate set payload dash boundary",
+			args: []string{"--set", "--", "--resume", "session-id"},
+			want: []string{"--set", "--", "--resume=session-id"},
+		},
+		{
+			name: "separate set payload resume flag",
+			args: []string{"--set", "--resume", "--resume", "session-id"},
+			want: []string{"--set", "--resume", "--resume=session-id"},
+		},
+		{
+			name: "attached set payload oneshot",
+			args: []string{"--set=key=oneshot", "--resume", "session-id"},
+			want: []string{"--set=key=oneshot", "--resume=session-id"},
+		},
+		{
+			name: "attached set payload dash boundary",
+			args: []string{"--set=key=--", "--resume", "session-id"},
+			want: []string{"--set=key=--", "--resume=session-id"},
+		},
+		{
+			name: "trailing set",
+			args: []string{"--resume", "session-id", "--set"},
+			want: []string{"--resume=session-id", "--set"},
+		},
+		{
+			name: "set without value",
+			args: []string{"--set"},
+			want: []string{"--set"},
+		},
+		{
+			name: "resume after set payload",
+			args: []string{"--set", "key=value", "--resume", "session-id"},
+			want: []string{"--set", "key=value", "--resume=session-id"},
+		},
+		{
+			name: "oneshot boundary",
+			args: []string{"--resume", "session-id", "oneshot", "--set", "--resume", "run-id"},
+			want: []string{"--resume=session-id", "oneshot", "--set", "--resume", "run-id"},
+		},
+		{
+			name: "dash boundary",
+			args: []string{"--resume", "session-id", "--", "--set", "key=value"},
+			want: []string{"--resume=session-id", "--", "--set", "key=value"},
+		},
+		{
+			name: "log file value is literal set",
+			args: []string{"--log-file", "--set", "--resume", "id"},
+			want: []string{"--log-file", "--set", "--resume=id"},
+		},
+		{
+			name: "config value is literal set",
+			args: []string{"--config", "--set", "--resume", "id"},
+			want: []string{"--config", "--set", "--resume=id"},
+		},
+		{
+			name: "compaction log file value is literal set",
+			args: []string{"--compaction-log-file", "--set", "--resume", "id"},
+			want: []string{"--compaction-log-file", "--set", "--resume=id"},
+		},
+		{
+			name: "set value token does not arm the next --set payload",
+			args: []string{"--log-file", "--set", "--set", "--resume", "id"},
+			want: []string{"--log-file", "--set", "--set", "--resume", "id"},
+		},
+		{
+			name: "value token equal to config does not consume the next token",
+			args: []string{"--log-file", "--config", "--set", "--resume", "id"},
+			want: []string{"--log-file", "--config", "--set", "--resume", "id"},
+		},
+		{
+			name: "value token equal to log file does not consume the next token",
+			args: []string{"--config", "--log-file", "--set", "--resume", "id"},
+			want: []string{"--config", "--log-file", "--set", "--resume", "id"},
+		},
+		{
+			name: "resume after value flag is normalized despite being the value",
+			args: []string{"--log-file", "--resume", "id"},
+			want: []string{"--log-file", "--resume=id"},
+		},
+		{
+			name: "value flag value then resume",
+			args: []string{"--log-file", "session.log", "--resume", "id"},
+			want: []string{"--log-file", "session.log", "--resume=id"},
+		},
+		{
+			name: "value flag value is dash boundary",
+			args: []string{"--log-file", "--", "--resume", "id"},
+			want: []string{"--log-file", "--", "--resume", "id"},
+		},
+		{
+			name: "value flag value is oneshot",
+			args: []string{"--log-file", "oneshot", "--resume", "id"},
+			want: []string{"--log-file", "oneshot", "--resume", "id"},
+		},
+		{
+			name: "oneshot boundary after value flag",
+			args: []string{"--log-file", "session.log", "oneshot", "--resume", "run-id"},
+			want: []string{"--log-file", "session.log", "oneshot", "--resume", "run-id"},
+		},
+		{
+			name: "bare resume",
+			args: []string{"--resume"},
+			want: []string{"--resume"},
+		},
+		{
+			name: "equals resume",
+			args: []string{"--resume=session-id"},
+			want: []string{"--resume=session-id"},
+		},
+		{
+			name: "space separated resume",
+			args: []string{"--resume", "session-id"},
+			want: []string{"--resume=session-id"},
+		},
+		{
+			name: "resume before next option",
+			args: []string{"--resume", "--exec", "prompt"},
+			want: []string{"--resume", "--exec", "prompt"},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := normalizeRootResumeArgsForCommand(tt.args, newRootCommand()); !slices.Equal(got, tt.want) {
+				t.Fatalf("normalizeRootResumeArgsForCommand(%q) = %q, want %q", tt.args, got, tt.want)
+			}
+		})
+	}
+}
+
+func TestExecuteRootCommandNormalizesBeforeParsing(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	configPath := writeCLISetTestConfig(t)
+
+	// executeRootCommand is the entry path that normalizes argv; without it the
+	// space-separated resume ID stays a stray positional argument.
+	err := executeRootCommand([]string{"--set", "limits.max_turns=6", "--resume", "session-one", "--exec", "prompt"})
+	if err == nil || !strings.Contains(err.Error(), "--resume unsupported with --exec mode") {
+		t.Fatalf("executeRootCommand() error = %v, want the --resume with --exec rejection", err)
+	}
+
+	// --set assignments survive normalization and still reach config load.
+	const secret = "sk-live-SECRET-1234"
+	err = executeRootCommand([]string{"--config", configPath, "--set", secret, "config"})
+	if err == nil || !strings.Contains(err.Error(), "set assignment 1") {
+		t.Fatalf("executeRootCommand() error = %v, want a --set parse failure", err)
+	}
+	if strings.Contains(err.Error(), secret) {
+		t.Fatalf("executeRootCommand() error = %q, must not echo the raw --set argument", err)
 	}
 }

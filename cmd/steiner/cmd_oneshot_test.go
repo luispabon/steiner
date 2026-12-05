@@ -136,6 +136,53 @@ func TestOneshotCommandRun(t *testing.T) {
 	}
 }
 
+func TestOneshotCommandRefusesCLISetDisabledSubAgents(t *testing.T) {
+	oldBuildRuntime := buildRuntime
+	oldNewOrchestrator := newOneshotOrchestrator
+	t.Cleanup(func() {
+		buildRuntime = oldBuildRuntime
+		newOneshotOrchestrator = oldNewOrchestrator
+	})
+
+	configPath := writeCLISetTestConfig(t)
+	buildRuntime = func(_ context.Context, cmd *cobra.Command, flags *cliFlags) (cliRuntime, error) {
+		cfg, err := loadRuntimeConfig(cmd, flags, "")
+		if err != nil {
+			return cliRuntime{}, err
+		}
+		return cliRuntime{cfg: cfg, projectRoot: t.TempDir(), events: output.NoopSink{}}, nil
+	}
+	newOneshotOrchestrator = func(oneshot.Dependencies) (oneshotOrchestrator, error) {
+		t.Error("oneshot orchestrator constructed with sub_agent.enabled=false from --set")
+		return &fakeOneshotOrchestrator{}, nil
+	}
+
+	tests := []struct {
+		name string
+		args []string
+	}{
+		{name: "run", args: []string{"build the parser"}},
+		{name: "resume", args: []string{"--resume", "run-123"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cmd := newRootCommand()
+			var stdout, stderr bytes.Buffer
+			cmd.SetOut(&stdout)
+			cmd.SetErr(&stderr)
+			cmd.SetArgs(append([]string{"--config", configPath, "--set", "sub_agent.enabled=false", "oneshot"}, tt.args...))
+
+			err := cmd.Execute()
+			if err == nil {
+				t.Fatal("Execute() error = nil, want the disabled sub-agent refusal")
+			}
+			if got, want := err.Error(), "oneshot unavailable: sub-agents are disabled in config"; got != want {
+				t.Fatalf("Execute() error = %q, want %q", got, want)
+			}
+		})
+	}
+}
+
 func TestOneshotCommandResume(t *testing.T) {
 	oldBuildRuntime := buildRuntime
 	oldNewOrchestrator := newOneshotOrchestrator
@@ -907,5 +954,70 @@ func TestNewPhaseRunnerBlocksOnMCPReadiness(t *testing.T) {
 	}
 	if shared.startupLog == nil {
 		t.Error("shared flags startupLog = nil, want the interactive logger kept")
+	}
+}
+
+func TestPhaseFlagsCopyIsolatesSetAssignments(t *testing.T) {
+	flags := &cliFlags{set: []string{"limits.max_turns=1", "sandbox.enabled=false"}}
+	phaseFlags := phaseFlagsCopy(flags)
+
+	phaseFlags.set[0] = "limits.max_turns=2"
+	if got, want := flags.set[0], "limits.max_turns=1"; got != want {
+		t.Fatalf("launching flags set[0] = %q after phase copy mutation, want %q", got, want)
+	}
+
+	flags.set[1] = "sandbox.enabled=true"
+	if got, want := phaseFlags.set[1], "sandbox.enabled=false"; got != want {
+		t.Fatalf("phase flags set[1] = %q after launching flags mutation, want %q", got, want)
+	}
+}
+
+func TestOneshotCommandRunPropagatesCLISetSandboxBypass(t *testing.T) {
+	oldBuildRuntime := buildRuntime
+	oldNewOrchestrator := newOneshotOrchestrator
+	t.Cleanup(func() {
+		buildRuntime = oldBuildRuntime
+		newOneshotOrchestrator = oldNewOrchestrator
+	})
+
+	projectRoot := t.TempDir()
+	configPath := writeCLISetTestConfig(t)
+	buildRuntime = func(_ context.Context, cmd *cobra.Command, flags *cliFlags) (cliRuntime, error) {
+		cfg, err := loadRuntimeConfig(cmd, flags, "")
+		if err != nil {
+			return cliRuntime{}, err
+		}
+		_, status, detail, err := buildRuntimeSandbox(&cfg, projectRoot, projectRoot, t.TempDir(), nil, runtimeBuildOptions{})
+		if err != nil {
+			return cliRuntime{}, err
+		}
+		return cliRuntime{
+			cfg:           cfg,
+			projectRoot:   projectRoot,
+			sandboxStatus: status,
+			sandboxDetail: detail,
+			events:        output.NoopSink{},
+		}, nil
+	}
+	captured := oneshot.Dependencies{}
+	newOneshotOrchestrator = func(deps oneshot.Dependencies) (oneshotOrchestrator, error) {
+		captured = deps
+		return &fakeOneshotOrchestrator{}, nil
+	}
+
+	cmd := newRootCommand()
+	var stdout, stderr bytes.Buffer
+	cmd.SetOut(&stdout)
+	cmd.SetErr(&stderr)
+	cmd.SetArgs([]string{"--config", configPath, "--set", "sandbox.enabled=false", "oneshot", "Build parser"})
+
+	if err := cmd.Execute(); err != nil {
+		t.Fatalf("Execute() error = %v", err)
+	}
+	if got, want := captured.SandboxStatus, "bypassed"; got != want {
+		t.Fatalf("orchestrator sandbox status = %q, want %q", got, want)
+	}
+	if got, want := captured.SandboxDetail, config.SandboxDisabledByCLISet; got != want {
+		t.Fatalf("orchestrator sandbox detail = %q, want %q", got, want)
 	}
 }

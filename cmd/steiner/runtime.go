@@ -35,6 +35,7 @@ type cliFlags struct {
 	configPath        string
 	model             string
 	profile           string
+	set               []string // repeatable --set PATH=YAML_VALUE assignments, in command-line order
 	verbose           bool
 	exec              bool
 	logFile           string

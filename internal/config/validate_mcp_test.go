@@ -48,9 +48,9 @@ func TestValidateMCPConnectTimeout(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			var problems []string
+			var problems validationProblems
 			validateMCPConfig(&problems, tt.cfg)
-			got := strings.Join(problems, "; ")
+			got := strings.Join(problems.messages, "; ")
 			if tt.wantErr == "" {
 				if got != "" {
 					t.Fatalf("validateMCPConfig() = %q, want no problems", got)
@@ -115,9 +115,9 @@ func TestValidateMCPSubAgents(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			var problems []string
+			var problems validationProblems
 			validateMCPConfig(&problems, tt.cfg)
-			got := strings.Join(problems, "; ")
+			got := strings.Join(problems.messages, "; ")
 			if tt.wantErr == "" {
 				if got != "" {
 					t.Fatalf("validateMCPConfig() = %q, want no problems", got)

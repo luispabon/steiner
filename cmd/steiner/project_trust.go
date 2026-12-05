@@ -105,5 +105,8 @@ func loadCLIConfig(cmd *cobra.Command, flags *cliFlags, cli config.CLIOverrides)
 	if err := ensureProjectTrust(cmd, flags); err != nil {
 		return config.Config{}, err
 	}
+	// The raw --set assignments live only on flags, so take them here and keep
+	// every resolved-trust load path on the same override source.
+	cli.Set = flags.set
 	return config.Load(config.LoadOptions{CLI: cli, ProjectTrust: flags.projectTrust})
 }

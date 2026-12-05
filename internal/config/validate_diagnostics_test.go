@@ -80,11 +80,11 @@ func TestValidateDiagnosticsConfig(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			var problems []string
+			var problems validationProblems
 			validateDiagnosticsConfig(&problems, tt.cfg, tt.root)
-			joined := strings.Join(problems, "; ")
+			joined := strings.Join(problems.messages, "; ")
 			if tt.wantErr == "" {
-				if len(problems) != 0 {
+				if len(problems.messages) != 0 {
 					t.Fatalf("validateDiagnosticsConfig() problems = %q, want none", joined)
 				}
 				return

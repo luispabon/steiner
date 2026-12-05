@@ -2,10 +2,12 @@ package oneshot
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/luispabon/steiner/internal/config"
+	"github.com/luispabon/steiner/internal/output"
 	"github.com/luispabon/steiner/internal/tool"
 )
 
@@ -29,5 +31,138 @@ func TestPhaseRuntimeContextRejectsInvalidActiveScope(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "resolve worktree git directories") {
 		t.Fatalf("error = %v, want worktree scope validation error", err)
+	}
+}
+
+func TestEmitSandboxStatusMessage(t *testing.T) {
+	tests := []struct {
+		name   string
+		status string
+		detail string
+		want   string
+	}{
+		{
+			name:   "cli set names the flag and unsandboxed subprocesses",
+			status: "bypassed",
+			detail: config.SandboxDisabledByCLISet,
+			want:   "sandbox bypassed by --set sandbox.enabled=false. Bash and subprocess tools run unsandboxed.",
+		},
+		{
+			name:   "unsafe keeps its source label",
+			status: "bypassed",
+			detail: config.SandboxDisabledByCLIUnsafe,
+			want:   "sandbox bypassed: cli_unsafe",
+		},
+		{
+			name:   "unavailable keeps its detail",
+			status: "unavailable",
+			detail: "bubblewrap missing",
+			want:   "sandbox unavailable: bubblewrap missing",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var events []output.Event
+			orch := &Orchestrator{deps: Dependencies{Events: output.SinkFunc(func(event output.Event) {
+				events = append(events, event)
+			})}}
+
+			orch.emitSandboxStatus(tt.status, tt.detail)
+
+			if len(events) != 1 {
+				t.Fatalf("sandbox status events = %d, want 1", len(events))
+			}
+			payload, ok := events[0].Payload.(output.SandboxStatusEvent)
+			if !ok {
+				t.Fatalf("payload = %#v, want output.SandboxStatusEvent", events[0].Payload)
+			}
+			if payload.Status != tt.status || payload.Message != tt.want {
+				t.Fatalf("sandbox status = (%q, %q), want (%q, %q)", payload.Status, payload.Message, tt.status, tt.want)
+			}
+		})
+	}
+}
+
+func TestEmitSandboxStatusSkipsActiveSandbox(t *testing.T) {
+	orch := &Orchestrator{deps: Dependencies{Events: output.SinkFunc(func(output.Event) {
+		t.Error("active sandbox emitted a status event")
+	})}}
+
+	orch.emitSandboxStatus("active", "")
+}
+
+func TestOrchestratorRunEmitsCLISetSandboxBypassMessage(t *testing.T) {
+	projectRoot := setupGitRepo(t)
+	identity := RunIdentity{ID: "cli-set-run", Slug: "cli-set-run"}
+	t.Cleanup(func() {
+		_ = CleanupWorktree(context.Background(), projectRoot, identity)
+	})
+
+	planningPath := identity.PlanningPath(identity.WorktreePath(projectRoot))
+	runnerFactory := &recordingRunnerFactory{
+		planningPath: planningPath,
+		runners: map[Phase]*phaseRunnerStub{
+			PhasePlan:      {writePlan: true},
+			PhaseImplement: {writePlan: true},
+			PhaseReview:    {writePlan: true},
+		},
+	}
+	var events []output.Event
+	orch, err := NewOrchestrator(Dependencies{
+		ProjectRoot:   projectRoot,
+		SandboxStatus: "bypassed",
+		SandboxDetail: config.SandboxDisabledByCLISet,
+		Identity:      identity,
+		Task:          "Build the parser",
+		Config:        configWithEffectiveModels("fallback-model", nil),
+		SessionStore:  &recordingSessionStore{},
+		RunnerFactory: runnerFactory,
+		ManifestStore: NewManifestStore(identity.ManifestPath(projectRoot)),
+		Events:        output.SinkFunc(func(event output.Event) { events = append(events, event) }),
+	})
+	if err != nil {
+		t.Fatalf("NewOrchestrator failed: %v", err)
+	}
+
+	if _, err := orch.Run(context.Background()); err != nil {
+		t.Fatalf("Run failed: %v", err)
+	}
+	requireCLISetSandboxBypassEvent(t, events)
+}
+
+func TestOrchestratorResumeEmitsCLISetSandboxBypassMessage(t *testing.T) {
+	projectRoot := setupGitRepo(t)
+	identity := RunIdentity{ID: "cli-set-resume", Slug: "cli-set-resume"}
+	_, _, _, orch := setupResumeTestFixture(t, projectRoot, identity)
+	var events []output.Event
+	orch.deps.SandboxStatus = "bypassed"
+	orch.deps.SandboxDetail = config.SandboxDisabledByCLISet
+	orch.deps.Events = output.SinkFunc(func(event output.Event) { events = append(events, event) })
+
+	if _, err := orch.Resume(context.Background()); err != nil {
+		t.Fatalf("Resume failed: %v", err)
+	}
+	requireCLISetSandboxBypassEvent(t, events)
+}
+
+// requireCLISetSandboxBypassEvent asserts the orchestrator emitted exactly one
+// sandbox status event naming the --set assignment that disabled the sandbox.
+func requireCLISetSandboxBypassEvent(t *testing.T, events []output.Event) {
+	t.Helper()
+	want := []string{"sandbox bypassed by --set sandbox.enabled=false. Bash and subprocess tools run unsandboxed."}
+	var messages []string
+	for _, event := range events {
+		if event.Type != output.EventTypeSandboxStatus {
+			continue
+		}
+		payload, ok := event.Payload.(output.SandboxStatusEvent)
+		if !ok {
+			t.Fatalf("sandbox event payload = %#v, want output.SandboxStatusEvent", event.Payload)
+		}
+		messages = append(messages, payload.Message)
+	}
+	if !slices.Equal(messages, want) {
+		t.Fatalf("sandbox status messages = %q, want %q", messages, want)
 	}
 }

@@ -23,102 +23,102 @@ func providerNeedsCredential(providerType ProviderType) bool {
 	}
 }
 
-func appendModelProblems(problems *[]string, prefix string, model ModelConfig, providers map[string]ProviderConfig) {
+func appendModelProblems(problems *validationProblems, prefix string, model ModelConfig, providers map[string]ProviderConfig) {
 	if model.Provider == "" {
-		*problems = append(*problems, fmt.Sprintf("%s.provider is required", prefix))
+		problems.addUnsafe(fmt.Sprintf("%s.provider is required", prefix))
 	} else if _, ok := providers[model.Provider]; !ok {
-		*problems = append(*problems, fmt.Sprintf("%s.provider %q is not defined in providers", prefix, model.Provider))
+		problems.addUnsafe(fmt.Sprintf("%s.provider %q is not defined in providers", prefix, model.Provider))
 	}
 	if strings.TrimSpace(model.ID) == "" {
-		*problems = append(*problems, fmt.Sprintf("%s.id is required", prefix))
+		problems.addUnsafe(fmt.Sprintf("%s.id is required", prefix))
 	}
 	if provider, ok := providers[model.Provider]; ok && model.Advanced.Codex.UseMaxContextWindow && provider.Type != ProviderTypeCodex {
-		*problems = append(*problems, fmt.Sprintf("%s.advanced.codex.use_max_context_window is only supported for codex providers", prefix))
+		problems.addUnsafe(fmt.Sprintf("%s.advanced.codex.use_max_context_window is only supported for codex providers", prefix))
 	}
 	switch model.Advanced.Transport {
 	case "", ModelTransportAuto, ModelTransportOpenAICompat, ModelTransportAnthropic:
 		// valid
 	default:
-		*problems = append(*problems, fmt.Sprintf("%s.advanced.transport %q is not supported", prefix, model.Advanced.Transport))
+		problems.addUnsafe(fmt.Sprintf("%s.advanced.transport %q is not supported", prefix, model.Advanced.Transport))
 	}
 	appendAdvancedLimitsProblems(problems, prefix+".advanced.limits", model.Advanced.Limits)
 	appendReasoningProblems(problems, prefix+".advanced.reasoning", model.Advanced.Reasoning)
 	appendRetryProblems(problems, prefix+".retry", model.Retry)
 }
 
-func appendAdvancedLimitsProblems(problems *[]string, path string, limits AdvancedLimitsConfig) {
+func appendAdvancedLimitsProblems(problems *validationProblems, path string, limits AdvancedLimitsConfig) {
 	if limits.CompactionThresholdTokensExplicit() && limits.CompactionThresholdTokens <= 0 {
-		*problems = append(*problems, fmt.Sprintf("%s.compaction_threshold_tokens must be greater than zero", path))
+		problems.addUnsafe(fmt.Sprintf("%s.compaction_threshold_tokens must be greater than zero", path))
 	}
 }
 
-func appendReasoningProblems(problems *[]string, path string, reasoning ReasoningConfig) {
+func appendReasoningProblems(problems *validationProblems, path string, reasoning ReasoningConfig) {
 	effort := strings.TrimSpace(reasoning.Effort)
 	if reasoning.Effort != "" && effort == "" {
-		*problems = append(*problems, fmt.Sprintf("%s.effort must not be blank", path))
+		problems.addUnsafe(fmt.Sprintf("%s.effort must not be blank", path))
 	}
 
 	seen := make(map[string]bool, len(reasoning.SupportedEfforts))
 	for _, raw := range reasoning.SupportedEfforts {
 		trimmed := strings.TrimSpace(raw)
 		if trimmed == "" {
-			*problems = append(*problems, fmt.Sprintf("%s.supported_efforts must not contain blank values", path))
+			problems.addUnsafe(fmt.Sprintf("%s.supported_efforts must not contain blank values", path))
 			continue
 		}
 		if seen[trimmed] {
-			*problems = append(*problems, fmt.Sprintf("%s.supported_efforts contains duplicate value %q", path, trimmed))
+			problems.addUnsafe(fmt.Sprintf("%s.supported_efforts contains duplicate value %q", path, trimmed))
 			continue
 		}
 		seen[trimmed] = true
 	}
 
 	if effort != "" && len(reasoning.SupportedEfforts) > 0 && !seen[effort] {
-		*problems = append(*problems, fmt.Sprintf("%s.effort %q is not present in %s.supported_efforts", path, reasoning.Effort, path))
+		problems.addUnsafe(fmt.Sprintf("%s.effort %q is not present in %s.supported_efforts", path, reasoning.Effort, path))
 	}
 }
 
-func appendRetryProblems(problems *[]string, path string, retry RetryConfig) {
+func appendRetryProblems(problems *validationProblems, path string, retry RetryConfig) {
 	if retry.MaxAttempts < 1 {
-		*problems = append(*problems, fmt.Sprintf("%s.max_attempts must be at least 1", path))
+		problems.addUnsafe(fmt.Sprintf("%s.max_attempts must be at least 1", path))
 	}
 	if retry.InitialBackoff.Duration() <= 0 {
-		*problems = append(*problems, fmt.Sprintf("%s.initial_backoff must be greater than zero", path))
+		problems.addUnsafe(fmt.Sprintf("%s.initial_backoff must be greater than zero", path))
 	}
 	if retry.MaxBackoff.Duration() <= 0 {
-		*problems = append(*problems, fmt.Sprintf("%s.max_backoff must be greater than zero", path))
+		problems.addUnsafe(fmt.Sprintf("%s.max_backoff must be greater than zero", path))
 	}
 	if retry.RetryAfterMax.Duration() <= 0 {
-		*problems = append(*problems, fmt.Sprintf("%s.retry_after_max must be greater than zero", path))
+		problems.addUnsafe(fmt.Sprintf("%s.retry_after_max must be greater than zero", path))
 	}
 	if retry.InitialBackoff.Duration() > 0 && retry.MaxBackoff.Duration() > 0 && retry.MaxBackoff.Duration() < retry.InitialBackoff.Duration() {
-		*problems = append(*problems, fmt.Sprintf("%s.max_backoff must be greater than or equal to %s.initial_backoff", path, path))
+		problems.addUnsafe(fmt.Sprintf("%s.max_backoff must be greater than or equal to %s.initial_backoff", path, path))
 	}
 	if retry.InitialBackoff.Duration() > 0 && retry.RetryAfterMax.Duration() > 0 && retry.RetryAfterMax.Duration() < retry.InitialBackoff.Duration() {
-		*problems = append(*problems, fmt.Sprintf("%s.retry_after_max must be greater than or equal to %s.initial_backoff", path, path))
+		problems.addUnsafe(fmt.Sprintf("%s.retry_after_max must be greater than or equal to %s.initial_backoff", path, path))
 	}
 }
 
-func validateTUIConfig(problems *[]string, cfg TUIConfig) {
+func validateTUIConfig(problems *validationProblems, cfg TUIConfig) {
 	if cfg.FPS < 1 || cfg.FPS > 120 {
-		*problems = append(*problems, "tui.fps must be between 1 and 120")
+		problems.add("tui.fps must be between 1 and 120")
 	}
 	if cfg.QuotaRefreshInterval.Duration() < 0 {
-		*problems = append(*problems, "tui.quota_refresh_interval must not be negative")
+		problems.add("tui.quota_refresh_interval must not be negative")
 	}
 }
 
-func validateProvidersConfig(problems *[]string, providers map[string]ProviderConfig) {
+func validateProvidersConfig(problems *validationProblems, providers map[string]ProviderConfig) {
 	for name, p := range providers {
 		if strings.TrimSpace(name) == "" {
-			*problems = append(*problems, "providers contains an empty alias")
+			problems.add("providers contains an empty alias")
 		}
 		appendProviderProblems(problems, name, p)
 	}
 }
 
-func appendProviderProblems(problems *[]string, name string, p ProviderConfig) {
+func appendProviderProblems(problems *validationProblems, name string, p ProviderConfig) {
 	if p.Type == "" {
-		*problems = append(*problems, fmt.Sprintf("providers[%q].type is required", name))
+		problems.addUnsafe(fmt.Sprintf("providers[%q].type is required", name))
 	} else {
 		switch p.Type {
 		case ProviderTypeOpenAICompat, ProviderTypeOllama, ProviderTypeLMStudio,
@@ -127,21 +127,21 @@ func appendProviderProblems(problems *[]string, name string, p ProviderConfig) {
 			ProviderTypeMistral, ProviderTypeClaudeSubscription:
 			// valid
 		default:
-			*problems = append(*problems, fmt.Sprintf("providers[%q].type %q is not supported", name, p.Type))
+			problems.addUnsafe(fmt.Sprintf("providers[%q].type %q is not supported", name, p.Type))
 		}
 	}
 	if providerNeedsBaseURL(p.Type) && strings.TrimSpace(p.BaseURL) == "" {
-		*problems = append(*problems, fmt.Sprintf("providers[%q].base_url is required", name))
+		problems.addUnsafe(fmt.Sprintf("providers[%q].base_url is required", name))
 	}
 	if providerNeedsCredential(p.Type) && strings.TrimSpace(p.APIKey) == "" && strings.TrimSpace(p.APIKeyEnv) == "" {
-		*problems = append(*problems, fmt.Sprintf("providers[%q] must set api_key or api_key_env", name))
+		problems.addUnsafe(fmt.Sprintf("providers[%q] must set api_key or api_key_env", name))
 	}
 	appendClaudeSubscriptionProblems(problems, name, p)
 	if p.CompactionFallbackAfter.Duration() < 0 {
-		*problems = append(*problems, fmt.Sprintf("providers[%q].compaction_fallback_after must not be negative", name))
+		problems.addUnsafe(fmt.Sprintf("providers[%q].compaction_fallback_after must not be negative", name))
 	}
 	if p.PromptCacheTTL.Duration() < 0 {
-		*problems = append(*problems, fmt.Sprintf("providers[%q].prompt_cache_ttl must not be negative", name))
+		problems.addUnsafe(fmt.Sprintf("providers[%q].prompt_cache_ttl must not be negative", name))
 	}
 }
 
@@ -158,7 +158,7 @@ var claudeSubscriptionRejectedFields = []struct {
 	{"timeout", func(p ProviderConfig) bool { return !p.Timeout.IsZero() }},
 }
 
-func appendClaudeSubscriptionProblems(problems *[]string, name string, p ProviderConfig) {
+func appendClaudeSubscriptionProblems(problems *validationProblems, name string, p ProviderConfig) {
 	if p.Type != ProviderTypeClaudeSubscription {
 		return
 	}
@@ -169,14 +169,14 @@ func appendClaudeSubscriptionProblems(problems *[]string, name string, p Provide
 		}
 	}
 	if len(rejected) > 0 {
-		*problems = append(*problems, fmt.Sprintf("providers[%q]: claude_subscription takes no %s — it uses your claude CLI login", name, strings.Join(rejected, ", ")))
+		problems.addUnsafe(fmt.Sprintf("providers[%q]: claude_subscription takes no %s — it uses your claude CLI login", name, strings.Join(rejected, ", ")))
 	}
 }
 
-func validateModelsConfig(problems *[]string, models map[string]ModelConfig, providers map[string]ProviderConfig) {
+func validateModelsConfig(problems *validationProblems, models map[string]ModelConfig, providers map[string]ProviderConfig) {
 	for name, model := range models {
 		if strings.TrimSpace(name) == "" {
-			*problems = append(*problems, "models contains an empty alias")
+			problems.add("models contains an empty alias")
 		}
 		appendModelProblems(problems, fmt.Sprintf("models[%q]", name), model, providers)
 	}

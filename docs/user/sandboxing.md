@@ -31,7 +31,7 @@ Treat it as protection against mistakes, not against deliberately malicious code
 
 The sandbox works on Linux with `bwrap` on `PATH`. For oneshot status and warnings, see [Sandbox and Git limits](oneshot.md#sandbox-and-git-limits). Install it with `sudo apt-get install bubblewrap`, `sudo dnf install bubblewrap`, or `apk add bubblewrap`.
 
-**If the sandbox is unavailable, Steiner does not refuse to run.** On macOS or Windows, or on Linux when `bwrap` is missing or cannot create a namespace, Steiner starts with the sandbox unavailable and runs `bash`, custom tools, MCP stdio servers, and language servers directly on the host. It shows a warning that tools run unsandboxed. Setting `sandbox.warning_on_unsupported_platform: false` hides that warning outside oneshot. Oneshot always warns before phases. On Windows, use WSL2 or a Linux VM to get the sandbox.
+**If the sandbox is unavailable, Steiner does not refuse to run.** On macOS or Windows, or on Linux when `bwrap` is missing or cannot create a namespace, Steiner starts with the sandbox unavailable and runs `bash`, custom tools, MCP stdio servers, and language servers directly on the host. It shows a warning that tools run unsandboxed. Setting `sandbox.warning_on_unsupported_platform: false` suppresses the `--exec` warning on stdout, but not the interactive startup notice. Oneshot always warns before phases. On Windows, use WSL2 or a Linux VM to get the sandbox.
 
 Path policy for the built-in file tools, plan-mode `mutate` limits, and MCP approval still apply without the sandbox.
 
@@ -41,7 +41,7 @@ Path policy for the built-in file tools, plan-mode `mutate` limits, and MCP appr
 steiner --unsafe
 ```
 
-`--unsafe`, or `sandbox.enabled: false` in config, runs subprocesses directly on the host for the whole session. Unless `sandbox.warning_on_unsupported_platform` is false, Steiner shows a warning naming the source: `--unsafe`, the project config, or the global config. Oneshot always warns before phases. Without the sandbox there are no sandbox denial prompts. `--unsafe` is independent of project trust (see [Configuration](configuration.md)).
+`--unsafe`, `--set sandbox.enabled=false`, or `sandbox.enabled: false` in config runs subprocesses directly on the host for the whole session. Unless `sandbox.warning_on_unsupported_platform` is false, the `--exec` warning on stdout names the source: `--unsafe`, `--set`, the project config, or the global config. The interactive startup notice is not gated by that setting. Oneshot always warns before phases. Without the sandbox there are no sandbox denial prompts. These settings do not grant project trust or change other tool approvals. See [Command-line overrides](configuration.md#command-line-overrides) and [Project trust](configuration.md#project-trust).
 
 ## Filesystem inside the sandbox
 
