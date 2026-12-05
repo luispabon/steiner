@@ -884,6 +884,59 @@ func TestParseCLISetAcceptsNonCredentialFields(t *testing.T) {
 	}
 }
 
+// TestParseCLISetQuotedNonPrintableSegmentsStayLiteral pins that a quoted path
+// segment carrying a non-printable rune survives wrapCLISetValue's marshal and
+// re-decode as the same literal key: in a free-form map it is an ordinary key,
+// and under `search` or a provider it stays unknown, so it cannot spell a
+// declared credential field.
+func TestParseCLISetQuotedNonPrintableSegmentsStayLiteral(t *testing.T) {
+	runes := []struct {
+		name string
+		char string
+	}{
+		{name: "byte order mark", char: "\uFEFF"},
+		{name: "line separator", char: "\u2028"},
+		{name: "next line", char: "\u0085"},
+		{name: "nul", char: "\x00"},
+	}
+	credentialTargets := []struct {
+		name   string
+		prefix string
+		leaf   string
+	}{
+		{name: "search", prefix: "search", leaf: "kagi_api_key"},
+		{name: "provider", prefix: "providers.openai", leaf: "api_key"},
+	}
+	for _, r := range runes {
+		t.Run(r.name, func(t *testing.T) {
+			key := r.char + "api_key"
+			set, err := parseCLISet(`models.definitions.gpt.extra_params."` + key + `"=value`)
+			if err != nil {
+				t.Fatalf("parseCLISet() error = %v", err)
+			}
+			extra := cliSetModel(t, set.patch).ExtraParams
+			if extra == nil {
+				t.Fatal("models.definitions.gpt.extra_params is nil")
+			}
+			if got := (*extra)[key]; got != "value" {
+				t.Errorf("extra_params[%q] = %#v, want value", key, got)
+			}
+			if _, ok := (*extra)["api_key"]; ok {
+				t.Errorf("extra_params = %#v, must keep the non-printable key literal", *extra)
+			}
+
+			for _, target := range credentialTargets {
+				_, err := parseCLISet(target.prefix + `."` + r.char + target.leaf + `"=secret`)
+				var valueErr *cliSetValueError
+				if !errors.As(err, &valueErr) || valueErr.category != cliSetValueErrUnknownKey {
+					t.Errorf("%s: parseCLISet() error = %v, want the %q category", target.name, err, cliSetValueErrUnknownKey)
+				}
+				checkCLISetCredentialRejection(t, target.prefix+"."+target.leaf+"=secret", cliSetValueErrCredentialField, "secret")
+			}
+		})
+	}
+}
+
 // TestParseCLISetQuotedMergeKeyIsLiteral pins that only the unquoted `<<` merge
 // key inherits keys: a quoted "<<" stays a literal key, which strict decoding
 // reports as unknown instead of as an inherited credential.

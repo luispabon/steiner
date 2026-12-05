@@ -172,7 +172,7 @@ func cliSetFinalError(sets []cliSetPatch, err error) error {
 	detail := ""
 	var safe *cliSetSafeError
 	if errors.As(err, &safe) {
-		detail = safe.Error()
+		detail = strings.TrimPrefix(safe.Error(), invalidConfigPrefix)
 	}
 	return &cliSetCombinedError{detail: detail, paths: paths}
 }
