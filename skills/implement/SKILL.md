@@ -13,33 +13,13 @@ The planning folder, feature branch, and repository state are the authoritative 
 
 - Require one argument: the feature planning folder, containing `overview.md` and `plan.yaml`.
 - Stop if artifacts are missing, conflict materially, or cannot be parsed.
-- The expected branch is `cl/YYYY-MM-DD_FEATURE_NAME` and must exist.
+- The expected branch is `cl/YYYY-MM-DD_FEATURE_NAME` and must exist and be clean before implementation starts.
 - Run `git check-ignore -q .steiner/plans/`. Exit 0 means local-only planning artifacts: never stage or commit them. Otherwise commit them as described below.
 - `overview.md` and `plan.yaml` are immutable planner-owned inputs unless the user explicitly requests replanning.
 
 ## Execution Flow
 
-Start or resume, delegate ready steps (end the turn and act when results arrive; implement directly only for `no_delegate` steps, stating why), verify, then hand off. Ask for manual verification only when the plan or risk requires it. Stop and report blockers instead of widening scope.
-
-## Start or Resume
-
-Complete startup reconciliation and the initial report before any `advisor` call, decomposition, dispatch, or implementation edit.
-
-### Startup Gate
-
-- Already on the expected branch: read `execution.md` if present, read-only even if other changes exist, before evaluating cleanliness.
-- Checkout needed: first require no staged, unstaged, or untracked changes on the current branch, including a dirty checkpoint. Never carry local changes across a checkout. After checkout, read the target checkpoint before validating its worktree.
-- On the expected branch, initially or after checkout, require no staged, unstaged, or untracked changes outside this plan's `execution.md`. A dirty `execution.md`, tracked or not, is an executor-owned checkpoint that may be retained.
-- Check for an in-progress Git operation, even if status is clean. Report an interrupted merge's state and possible task attribution as a startup blocker; preserve it, with no automated resume or abort.
-- Preserve and report dirty implementation work and any other unsafe state. Never reset, stash, overwrite, or discard local changes to pass the gate. Do not write the checkpoint before the gate passes.
-
-### Reconciliation
-
-- Compare the plan and recorded task and verification state with the branch commit log and worktree status and diff. Inspect actual commits or patches attributable to each task and matching its contract, including the diff of a known delegate tip reachable from the feature branch when relevant. Filename overlap or commit subjects alone do not establish integration. Never invent verification results.
-- Preserve substantiated implemented and complete tasks and steps, decomposition, and notes. A merge may precede a checkpoint update: evidenced integration is `implemented`, not `complete` unless required checks are known to pass on the relevant code. If a recorded result cannot be mapped reliably to the current implementation, leave it outstanding and rerun it; do not reimplement merged work. Missing verification metadata alone does not make an older checkpoint incompatible.
-- Before dispatching, resolve recorded running tasks from this session's sub-agent statuses and results and known delegate branches or worktrees: wait for live work, review available results as usual, and re-dispatch only confirmed unfinished work with no usable active or returned work. Preserve and report unmerged partial or uncommitted work whose safe disposition is unclear; do not silently re-dispatch, delete, or reuse it. Reuse recorded decomposition.
-- A missing `execution.md` does not by itself mean a fresh run: reconstruct state from branch history and worktree evidence, and start fresh only when evidence supports no prior implementation. Correct stale state only with evidence. If the checkpoint is unreadable or incompatible, or material ambiguity remains, preserve existing files and report a startup blocker instead of starting fresh.
-- Record confirmed progress in `execution.md` and print the initial report. Resume at the first ready unfinished step or task (see Scheduling), or at remaining verification and handoff if all steps are implemented, subject to their gates.
+Validate the inputs and branch state, check out the expected branch, load the verification strategy from `overview.md`, and create or resume `execution.md`. Delegate ready steps (end the turn and act when results arrive; implement directly only for `no_delegate` steps, stating why), verify, then hand off. Ask for manual verification only when the plan or risk requires it. Stop and report blockers instead of widening scope.
 
 ## Execution Artifact
 
@@ -48,7 +28,7 @@ Complete startup reconciliation and the initial report before any `advisor` call
 - active branch
 - verification strategy or explicit overrides
 - current, completed, blocked, and skipped steps
-- verification commands and results, with the checked revision and whether scoped uncommitted changes were included, if relevant
+- verification commands and results
 - deviations and manual verification notes
 - per step, its task list or a one-line reason for a single task; per task, a parent-linked id, state, agent, and tallies of correction follow-ups, rejected results, and failed checks
 - a struggle note (one or two sentences) per implemented step, updated with its tallies if later verification fails or rework is needed
@@ -95,14 +75,14 @@ When a task needs correction on the same problem a second time, suspect the brie
 
 ## Progress Reporting
 
-Print a report after startup reconciliation and each time a step becomes `implemented` (the final step's report comes before verification and handoff, and is not handoff prose):
+Print a report at the start of execution (after loading the plan, or after `execution.md` on resume) and each time a step becomes `implemented` (the final step's report comes before verification and handoff, and is not handoff prose):
 
 - header: `Progress: N/M steps done`, where N counts `done` steps
 - one line per step, in plan order: status label, step id, title
 
 Labels: `pending` (pending, ready), `in progress` (running), `done` (implemented, complete), `blocked`.
 
-Below it, print a newly implemented step's struggle note (task count, tallies, and causes, or plainly no struggle) and save the same text in `execution.md`. Keep it short, with no commentary between report lines. On resume, add a compact line outside the report body naming the next task, verification, or handoff. Example:
+Below it, print a newly implemented step's struggle note (task count, tallies, and causes, or plainly no struggle) and save the same text in `execution.md`. Keep it short, with no commentary between report lines. Example:
 
 ```
 Progress: 1/3 steps done
@@ -114,7 +94,7 @@ step-1: 3 tasks, 1 correction follow-up (config task missed a nil check), no rej
 
 ### Blocker Report
 
-On a blocker, print the progress report, then the step and task id, what failed, evidence such as the exact error, and what would unblock it (a decision, input, or fix). Once startup succeeds, record the same in `execution.md`. Report startup blockers without creating or updating `execution.md`, giving available evidence and the unblocker even if step, task, or reliable counts are unknown.
+On a blocker, print the progress report, then the step and task id, what failed, evidence such as the exact error, and what would unblock it (a decision, input, or fix). Record the same in `execution.md`.
 
 ## Executor-Owned Work
 
@@ -168,7 +148,7 @@ If any check fails, the sub-agent must not commit. It must report the mismatch a
 
 ## Strategic Guidance via `advisor`
 
-If available, consult `advisor` before settling task decomposition and implementation risk, and optionally for evidence-backed adaptations or unresolved verification failures. On resume, give a compact completed/remaining summary and ask about remaining work only. Do not pass files already in context. Its guidance does not authorize scope or binding-decision changes.
+If available, consult `advisor` before settling task decomposition and implementation risk, and optionally for evidence-backed adaptations or unresolved verification failures. Its guidance does not authorize scope or binding-decision changes.
 
 ## Verification Policy
 
