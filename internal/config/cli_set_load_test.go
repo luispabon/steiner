@@ -787,6 +787,19 @@ func TestLoadCLISetRecordsSandboxDisabledBy(t *testing.T) {
 			wantSource: SandboxDisabledByCLISet,
 		},
 		{
+			name:       "global disable overwritten by cli disable",
+			global:     fileDisable,
+			set:        []string{"sandbox.enabled=false"},
+			wantSource: SandboxDisabledByCLISet,
+		},
+		{
+			name:        "project disable cleared by cli enable",
+			project:     fileDisable,
+			set:         []string{"sandbox.enabled=true"},
+			wantEnabled: true,
+			wantSource:  "",
+		},
+		{
 			name:       "untoggled patch inherits global disable source",
 			global:     fileDisable,
 			set:        []string{"sandbox.env_passthrough_all=true"},
