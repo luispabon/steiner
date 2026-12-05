@@ -14,7 +14,8 @@ import (
 // claudeSubFakeConn is an in-memory claudeSubConn for tests. Send records lines
 // and, when responder is set, pushes scripted events for the router to read.
 // Close models the production contract: it is bounded (closeDelay) and closes
-// Events.
+// Events. Pushes are serialized with that close, and one blocked on a full
+// buffer is released instead of left sending on a closed channel.
 type claudeSubFakeConn struct {
 	mu         sync.Mutex
 	sent       [][]byte
@@ -33,6 +34,9 @@ type claudeSubFakeConn struct {
 
 	releaseOnce sync.Once
 	releaseSend chan struct{} // closed by Close/ForceClose to release a blocked Send
+	stopOnce    sync.Once
+	stopPushes  chan struct{} // closed by Close/ForceClose to release a blocked push
+	pushMu      sync.Mutex    // serializes pushes with the Events close
 	drainOnce   sync.Once
 	drained     chan struct{} // closed on the first Err call (the router's control.close)
 
@@ -44,6 +48,7 @@ func newClaudeSubFakeConn() *claudeSubFakeConn {
 	return &claudeSubFakeConn{
 		events:      make(chan claudeSubEvent, claudeSubEventBuffer),
 		releaseSend: make(chan struct{}),
+		stopPushes:  make(chan struct{}),
 		drained:     make(chan struct{}),
 	}
 }
@@ -137,6 +142,11 @@ func (f *claudeSubFakeConn) shutdown(ctx context.Context) error {
 		return cerr
 	}
 
+	// Release a blocked push, then wait for any push already in flight, so the
+	// close below can never race a send on Events.
+	f.stopOnce.Do(func() { close(f.stopPushes) })
+	f.pushMu.Lock()
+	defer f.pushMu.Unlock()
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if !f.closed {
@@ -158,15 +168,30 @@ func (f *claudeSubFakeConn) shutdownRequests() []error {
 	return append([]error(nil), f.shutdownCalls...)
 }
 
-// push queues an event for the router. Tests must not push after Close.
+// push queues an event for the router. A push with no room to queue waits for
+// space or for Close to release it, and a push after Close is dropped, so no
+// push can send on the closed channel.
 func (f *claudeSubFakeConn) push(ev claudeSubEvent) {
-	f.mu.Lock()
-	closed := f.closed
-	f.mu.Unlock()
-	if closed {
+	f.pushMu.Lock()
+	defer f.pushMu.Unlock()
+	// Drop the event first: a send on an already closed Events panics even when
+	// it sits in a select, and stopPushes is closed before Events is.
+	select {
+	case <-f.stopPushes:
 		return
+	default:
 	}
-	f.events <- ev
+	// Queue when there is room: a two-way select would also pick the closed
+	// stopPushes case and drop an event that fits.
+	select {
+	case f.events <- ev:
+		return
+	default:
+	}
+	select {
+	case f.events <- ev:
+	case <-f.stopPushes:
+	}
 }
 
 func (f *claudeSubFakeConn) isClosed() bool {
