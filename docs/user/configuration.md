@@ -60,7 +60,7 @@ For safety, `--set` rejects `providers.<name>.api_key`, `search.kagi_api_key` an
 
 `steiner config` displays the resolved configuration with overrides but does not save patches or grant project trust. It can display secrets, so redact its output before sharing. `--set` does not grant, persist or remove project trust or change how approvals are enforced. Safety and approval settings that trusted YAML can set can also be set with `--set` and take effect.
 
-When final validation or profile resolution fails with `--set`, an error containing only fixed field text appears as `invalid combined config after --set: <message> (supplied paths: ...)`. If the error could quote config values or names, the underlying cause is withheld and the message is `invalid combined config after --set (supplied paths: ...)`. The listed paths are the supplied paths, not necessarily the cause.
+When final validation fails with `--set`, some errors with fixed field text appear as `invalid combined config after --set: invalid config: <message> (supplied paths: ...)`. Other validation errors and profile resolution failures withhold the underlying cause and use `invalid combined config after --set (supplied paths: ...)`. The listed paths are the supplied paths, not necessarily the cause.
 
 ## Environment variables
 
@@ -252,7 +252,7 @@ Bubblewrap sandbox for `bash` and subprocess tools. What the sandbox isolates, h
 | Path | Type | Default | Description |
 | --- | --- | --- | --- |
 | `sandbox.enabled` | bool | `true` | Enable the sandbox. `--unsafe` forces `false`. |
-| `sandbox.warning_on_unsupported_platform` | bool | `true` | Control the CLI stderr warning when the sandbox is unavailable or bypassed. The interactive startup notice and oneshot warnings are not gated by this setting. |
+| `sandbox.warning_on_unsupported_platform` | bool | `true` | Control the `--exec` warning on stdout when the sandbox is unavailable or bypassed. The interactive startup notice and oneshot warnings are not gated by this setting. |
 | `sandbox.env_passthrough` | []string | `[]` | Extra host environment variable names passed to sandboxed processes. A trailing `*` matches a prefix (`MYAPP_*`). Entries must be non-empty, contain no `=`, and `*` may only be the last character. A bare `*` is rejected; use `env_passthrough_all`. |
 | `sandbox.env_passthrough_all` | bool | `false` | Pass the full host environment, credentials included, with no filtering. Always prints a warning while the sandbox is enabled, regardless of `warning_on_unsupported_platform`. |
 | `sandbox.bind_host_cache` | bool | `false` | Bind the real `~/.cache` read-write instead of a sandbox-private cache directory. |
