@@ -168,7 +168,7 @@ step-1: 3 tasks, 1 correction follow-up (config task missed a nil check), no rej
 
 ### Blocker Report
 
-On a blocker, print the progress report, then the step and task id, what failed, evidence such as the exact error, and what is needed to unblock (a decision, input, or fix). Record the same in `execution.md`. For a startup blocker without a known step, task, or reliable counts, report the available evidence and what is needed without those details; do not create or overwrite an unreadable or untrusted checkpoint.
+On a blocker, print the progress report, then the step and task id, what failed, evidence such as the exact error, and what is needed to unblock (a decision, input, or fix). Once startup succeeds, record the same in `execution.md`. Report startup blockers without creating or updating `execution.md`; if the step, task, or reliable counts are unknown, report the available evidence and what is needed without those details.
 
 ## Executor-Owned Work
 
