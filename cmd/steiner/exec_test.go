@@ -118,6 +118,64 @@ func TestExecModeWiresSessionIDToPromptCacheKey(t *testing.T) {
 	}
 }
 
+func TestExecMaxTurnsDedicatedFlagSemantics(t *testing.T) {
+	tests := []struct {
+		name string
+		args []string
+		want int
+	}{
+		{name: "positive flag wins", args: []string{"--exec", "--max-turns", "5", "prompt"}, want: 5},
+		{name: "zero uses config", args: []string{"--exec", "prompt"}, want: 4},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			oldBuildRuntime := buildRuntime
+			t.Cleanup(func() { buildRuntime = oldBuildRuntime })
+
+			var runMaxTurns int
+			var sawRunStarted bool
+			buildRuntime = func(_ context.Context, _ *cobra.Command, _ *cliFlags) (cliRuntime, error) {
+				return cliRuntime{
+					cfg: testRuntimeConfig("test-model"),
+					provider: &fakeProvider{responses: []provider.ChatResponse{{
+						Message:      provider.Message{Role: provider.MessageRoleAssistant, Content: "done"},
+						FinishReason: "stop",
+					}}},
+					registry: tool.NewRegistry(),
+					workDir:  t.TempDir(),
+					homeDir:  t.TempDir(),
+					human:    output.NewStream(io.Discard),
+					status:   output.NewStream(io.Discard),
+					events: output.SinkFunc(func(ev output.Event) {
+						if ev.Type != output.EventTypeRunStarted {
+							return
+						}
+						if payload, ok := ev.Payload.(output.RunStartedEvent); ok {
+							runMaxTurns = payload.MaxTurns
+							sawRunStarted = true
+						}
+					}),
+				}, nil
+			}
+
+			cmd := newRootCommand()
+			cmd.SetOut(io.Discard)
+			cmd.SetErr(io.Discard)
+			cmd.SetArgs(tt.args)
+			if err := cmd.Execute(); err != nil {
+				t.Fatalf("Execute() error = %v", err)
+			}
+			if !sawRunStarted {
+				t.Fatal("run_started event not observed")
+			}
+			if runMaxTurns != tt.want {
+				t.Fatalf("run max turns = %d, want %d", runMaxTurns, tt.want)
+			}
+		})
+	}
+}
+
 func TestExecModeEmptyPromptReturnsError(t *testing.T) {
 	oldBuildRuntime := buildRuntime
 	t.Cleanup(func() { buildRuntime = oldBuildRuntime })
