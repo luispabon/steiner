@@ -331,7 +331,7 @@ func TestClaudeSubCancelBeforeDeliveryKeepsProcess(t *testing.T) {
 
 	// An unconfirmable usage reply keeps the gate polling, so no user line is
 	// written before the cancellation lands.
-	script.usage = json.RawMessage(`{"rate_limits_available":false}`)
+	script.setUsage(json.RawMessage(`{"rate_limits_available":false}`))
 	err := claudeSubCancelTurnAfter(t, pool, conn, 3, false, ChatRequest{
 		TransportSession: "parent",
 		Model:            model,
@@ -344,7 +344,7 @@ func TestClaudeSubCancelBeforeDeliveryKeepsProcess(t *testing.T) {
 	if lines := claudeSubUserLines(conn); len(lines) != 1 {
 		t.Fatalf("user lines = %q, want only the first turn's (nothing delivered)", lines)
 	}
-	script.usage = nil
+	script.setUsage(nil)
 
 	got := claudeSubRunCollected(t, pool, ChatRequest{
 		TransportSession: "parent",

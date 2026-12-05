@@ -6,6 +6,7 @@ import (
 	"errors"
 	"reflect"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -220,17 +221,34 @@ func TestClaudeSubConsumeUsageCountsEachMessageOnce(t *testing.T) {
 }
 
 // claudeSubScript answers control requests and, on each user line, pushes the
-// next scripted batch of stream events. setModelErr makes set_model fail.
+// next scripted batch of stream events. modelErr makes set_model fail.
 // usage replaces the get_usage reply and usageErr makes get_usage fail.
 // interrupt scripts the reply to an interrupt control request; nil answers with a
 // bare acknowledgement and no further events.
 type claudeSubScript struct {
-	batches     [][]claudeSubEvent
-	users       int
-	setModelErr bool
-	usage       json.RawMessage
-	usageErr    string
-	interrupt   *claudeSubInterruptReply
+	// mu guards every field below: respond runs on the control writer goroutine,
+	// which can outlive the turn that queued the line it is answering.
+	mu        sync.Mutex
+	batches   [][]claudeSubEvent
+	users     int
+	modelErr  bool
+	usage     json.RawMessage
+	usageErr  string
+	interrupt *claudeSubInterruptReply
+}
+
+// setUsage replaces the get_usage reply later respond calls return.
+func (sc *claudeSubScript) setUsage(raw json.RawMessage) {
+	sc.mu.Lock()
+	defer sc.mu.Unlock()
+	sc.usage = raw
+}
+
+// setModelErr makes set_model control requests fail when fail is set.
+func (sc *claudeSubScript) setModelErr(fail bool) {
+	sc.mu.Lock()
+	defer sc.mu.Unlock()
+	sc.modelErr = fail
 }
 
 // claudeSubInterruptReply is how a scripted fake CLI answers an interrupt: an
@@ -246,6 +264,8 @@ type claudeSubInterruptReply struct {
 }
 
 func (sc *claudeSubScript) respond(line []byte) []claudeSubEvent {
+	sc.mu.Lock()
+	defer sc.mu.Unlock()
 	var envelope struct {
 		Type      string `json:"type"`
 		RequestID string `json:"request_id"`
@@ -268,7 +288,7 @@ func (sc *claudeSubScript) respond(line []byte) []claudeSubEvent {
 			}
 			return []claudeSubEvent{claudeSubSuccessEvent(envelope.RequestID, json.RawMessage(`{"rate_limits_available":true,"rate_limits":{"extra_usage":{"is_enabled":false}}}`))}
 		case "set_model":
-			if sc.setModelErr {
+			if sc.modelErr {
 				return []claudeSubEvent{claudeSubErrorEvent(envelope.RequestID, "model unavailable")}
 			}
 		case "interrupt":
@@ -346,12 +366,12 @@ func TestClaudeSubTurnPreConsumeFailureRetryKeepsMessageUsage(t *testing.T) {
 		t.Fatalf("tool chunk = %+v, want tool_calls usage %+v", toolChunk, wantTool)
 	}
 	// A model switch fails in set_model, before the tool result is delivered.
-	sc.setModelErr = true
+	sc.setModelErr(true)
 	continuation := ChatRequest{TransportSession: "retry", Model: "claude-sonnet-5-5", Messages: claudeSubToolResultMessages()}
 	if err := claudeSubTurn(context.Background(), pool, continuation, noop); err == nil {
 		t.Fatal("continuation with failing set_model returned nil error")
 	}
-	sc.setModelErr = false
+	sc.setModelErr(false)
 	var final ChatChunk
 	if err := claudeSubTurn(context.Background(), pool, continuation, func(chunk ChatChunk) error {
 		if chunk.Done {
@@ -611,9 +631,14 @@ func TestClaudeSubTurnFailureThenRetry(t *testing.T) {
 			spec := claudeSubTestSpec()
 			spec.Tools = []ToolSpec{{Type: "function", Function: ToolFunctionSpec{Name: "read"}}}
 			ctx := context.Background()
-			var fault claudeSubRetryFault
+			// mu guards fault and userSends: the responder runs on the control
+			// writer goroutine, which can outlive the turn that set them.
+			var retryState struct {
+				mu        sync.Mutex
+				fault     claudeSubRetryFault
+				userSends int
+			}
 			var conn *claudeSubFakeConn
-			userSends := 0
 			responder := func(line []byte) []claudeSubEvent {
 				var envelope struct {
 					Type      string `json:"type"`
@@ -625,6 +650,9 @@ func TestClaudeSubTurnFailureThenRetry(t *testing.T) {
 				if json.Unmarshal(line, &envelope) != nil {
 					return nil
 				}
+				retryState.mu.Lock()
+				fault := retryState.fault
+				retryState.mu.Unlock()
 				switch envelope.Type {
 				case "control_request":
 					switch envelope.Request.Subtype {
@@ -649,9 +677,12 @@ func TestClaudeSubTurnFailureThenRetry(t *testing.T) {
 					}
 					return []claudeSubEvent{claudeSubSuccessEvent(envelope.RequestID, nil)}
 				case "user":
-					userSends++
+					retryState.mu.Lock()
+					retryState.userSends++
+					sends := retryState.userSends
+					retryState.mu.Unlock()
 					all := claudeSubDecodeEvents(t, "turn_text.jsonl")
-					if userSends == 1 {
+					if sends == 1 {
 						all = claudeSubDecodeEvents(t, "turn_tool_use.jsonl")[:9]
 					}
 					for _, ev := range all {
@@ -701,11 +732,15 @@ func TestClaudeSubTurnFailureThenRetry(t *testing.T) {
 					{Role: MessageRoleUser, Content: "summarize it"},
 				},
 			}
-			fault = tc.fault
+			retryState.mu.Lock()
+			retryState.fault = tc.fault
+			retryState.mu.Unlock()
 			if err := claudeSubTurn(ctx, pool, second, func(ChatChunk) error { return nil }); err == nil {
 				t.Fatal("failing turn returned nil error")
 			}
-			fault = claudeSubRetryFault{}
+			retryState.mu.Lock()
+			retryState.fault = claudeSubRetryFault{}
+			retryState.mu.Unlock()
 			conn.mu.Lock()
 			conn.sendErr = nil
 			conn.mu.Unlock()

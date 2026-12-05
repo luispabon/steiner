@@ -297,7 +297,7 @@ func TestClaudeSubRecoveryPreDeliveryFailureReusesProcess(t *testing.T) {
 	model := claudeSubTestSpec().Model
 	other := "claude-other-model"
 	script := claudeSubTextTurns(t, 2)
-	script.setModelErr = true
+	script.setModelErr(true)
 	pool, spawner := claudeSubPoolWithScripts(t, script)
 	first := claudeSubRunTurn(t, pool, ChatRequest{TransportSession: "parent", Model: model, Messages: []Message{claudeSubUserText("read notes")}})
 	stored := claudeSubDecodeState(t, first.BackendState)
@@ -322,7 +322,7 @@ func TestClaudeSubRecoveryPreDeliveryFailureReusesProcess(t *testing.T) {
 		t.Fatalf("live record entries = %d, want the stored %d (nothing delivered)", live, stored.SyncEntries)
 	}
 
-	script.setModelErr = false
+	script.setModelErr(false)
 	next := append(append([]Message(nil), history...), claudeSubUserText("again"))
 	final := claudeSubRecoveryRunStream(t, pool, ChatRequest{
 		TransportSession: "parent",
