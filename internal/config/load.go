@@ -84,9 +84,7 @@ func Load(opts LoadOptions) (Config, error) {
 	}
 	// STEINER_MODEL is an independent selector, so it is resolved against the
 	// model catalog the file and set layers produced, not an earlier one.
-	if err := applyEnvModelOverride(&cfg, envLookup(env)); err != nil {
-		return Config{}, err
-	}
+	applyEnvModelOverride(&cfg, envLookup(env))
 	if err := applyCLIOverrides(&cfg, opts.CLI); err != nil {
 		return Config{}, err
 	}

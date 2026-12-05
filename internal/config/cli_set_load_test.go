@@ -182,7 +182,7 @@ func TestEnvIntMaskIgnoresUnrelatedPatchFields(t *testing.T) {
 	}
 }
 
-func TestApplyEnvOverridesWithoutMask(t *testing.T) {
+func TestApplyEnvOverridesMaskedWithoutMask(t *testing.T) {
 	env := map[string]string{
 		"STEINER_SUB_AGENTS_MAX_PARALLEL": "2",
 		"STEINER_TUI_FPS":                 "30",
@@ -192,8 +192,8 @@ func TestApplyEnvOverridesWithoutMask(t *testing.T) {
 		"STEINER_MAX_PARALLEL_TOOLS":      "5",
 	}
 	cfg := defaultConfig(nil)
-	if err := applyEnvOverrides(&cfg, env); err != nil {
-		t.Fatalf("applyEnvOverrides() error = %v", err)
+	if err := applyEnvOverridesMasked(&cfg, env, nil); err != nil {
+		t.Fatalf("applyEnvOverridesMasked() error = %v", err)
 	}
 
 	checks := []struct {
@@ -215,13 +215,13 @@ func TestApplyEnvOverridesWithoutMask(t *testing.T) {
 	}
 }
 
-func TestApplyEnvOverridesWithoutMaskRejectsMalformedEnv(t *testing.T) {
+func TestApplyEnvOverridesMaskedWithoutMaskRejectsMalformedEnv(t *testing.T) {
 	for _, tc := range envIntDestinations() {
 		t.Run(tc.name, func(t *testing.T) {
 			cfg := defaultConfig(nil)
-			err := applyEnvOverrides(&cfg, map[string]string{tc.envName: "not-a-number"})
+			err := applyEnvOverridesMasked(&cfg, map[string]string{tc.envName: "not-a-number"}, nil)
 			if err == nil {
-				t.Fatalf("applyEnvOverrides() error = nil; malformed %s must fail", tc.envName)
+				t.Fatalf("applyEnvOverridesMasked() error = nil; malformed %s must fail", tc.envName)
 			}
 			if !strings.Contains(err.Error(), tc.envName) {
 				t.Errorf("error = %q, want it to name %s", err, tc.envName)
@@ -581,6 +581,31 @@ func TestLoadCLISetRepairsSemanticInvalidValue(t *testing.T) {
 	}
 }
 
+// TestLoadCLISetNestedNullLeavesTypedLeafUnset pins the planned contract: a
+// nested null is unset for a typed patch leaf, so it assigns nothing and does
+// not mask the same-field environment value.
+func TestLoadCLISetNestedNullLeavesTypedLeafUnset(t *testing.T) {
+	assignment := `limits={max_turns: null}`
+
+	cfg := loadCLISetConfig(t, "", cliSetBaseConfigYAML, nil, CLIOverrides{Set: []string{assignment}})
+	if got := cfg.Limits.MaxTurns; got != 50 {
+		t.Errorf("limits.max_turns = %d, want the default 50 left unset", got)
+	}
+
+	env := map[string]string{"STEINER_MAX_TURNS": "40"}
+	cfg = loadCLISetConfig(t, "", cliSetBaseConfigYAML, env, CLIOverrides{Set: []string{assignment}})
+	if got := cfg.Limits.MaxTurns; got != 40 {
+		t.Errorf("limits.max_turns = %d, want 40 from the environment", got)
+	}
+
+	_, err := loadCLISetConfigResult(t, "", cliSetBaseConfigYAML,
+		map[string]string{"STEINER_MAX_TURNS": "not-a-number"},
+		CLIOverrides{Set: []string{assignment}})
+	if err == nil || !strings.Contains(err.Error(), "STEINER_MAX_TURNS") {
+		t.Fatalf("Load() error = %v, want STEINER_MAX_TURNS failure because the null leaf masks nothing", err)
+	}
+}
+
 func TestLoadCLISetModelSelectorUsesCombinedCatalog(t *testing.T) {
 	defineEnvModel := []string{
 		"models.definitions.envmodel.provider=local",
@@ -691,6 +716,27 @@ func TestLoadCLISetDedicatedFlagsWin(t *testing.T) {
 	}
 	if got := cfg.Selection.ModelOverride; got != "default" {
 		t.Errorf("selection.model_override = %q, want default from --model", got)
+	}
+}
+
+func TestLoadWithoutCLISetAppliesEnv(t *testing.T) {
+	cfg := loadCLISetConfig(t, "", cliSetBaseConfigYAML, map[string]string{
+		"STEINER_SUB_AGENTS_MAX_PARALLEL": "4",
+		"STEINER_MAX_TURNS":               "30",
+		"STEINER_MODEL":                   "default",
+	}, CLIOverrides{})
+
+	if got := cfg.SubAgent.MaxParallel; got != 4 {
+		t.Errorf("sub_agent.max_parallel = %d, want 4", got)
+	}
+	if got := cfg.Limits.MaxTurns; got != 30 {
+		t.Errorf("limits.max_turns = %d, want 30", got)
+	}
+	if got := cfg.Selection.ModelOverride; got != "default" {
+		t.Errorf("selection.model_override = %q, want default", got)
+	}
+	if got := cfg.Models.Effective.ActiveOrchestratorModel; got != "default" {
+		t.Errorf("effective.active_orchestrator_model = %q, want default", got)
 	}
 }
 

@@ -7,15 +7,6 @@ import (
 	"time"
 )
 
-func applyEnvOverrides(cfg *Config, env map[string]string) error {
-	if err := applyEnvOverridesMasked(cfg, env, nil); err != nil {
-		return err
-	}
-	// The selector resolves against the catalog available at call time; Load
-	// calls applyEnvModelOverride itself after the CLI patches are applied.
-	return applyEnvModelOverride(cfg, envLookup(env))
-}
-
 // applyEnvOverridesMasked applies environment overrides, skipping the integer
 // destinations that mask marks because a CLI patch assigns the same field. The
 // STEINER_MODEL selector is applied separately: Load resolves it after the CLI
@@ -119,15 +110,14 @@ func applyEnvSearchOverrides(cfg *Config, lookup func(string) (string, bool)) {
 	}
 }
 
-func applyEnvModelOverride(cfg *Config, lookup func(string) (string, bool)) error {
+func applyEnvModelOverride(cfg *Config, lookup func(string) (string, bool)) {
 	value, ok := lookup("STEINER_MODEL")
 	if !ok {
-		return nil
+		return
 	}
 	if IsValidModelReference(cfg, value) {
 		cfg.Selection.ModelOverride = value
 	}
-	return nil
 }
 
 func applyEnvIntOverride(target *int, name string, lookup func(string) (string, bool)) error {

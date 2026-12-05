@@ -174,9 +174,11 @@ func TestModelReferenceValidationAndOverrides(t *testing.T) {
 	if cfg.Selection.ModelOverride != "local/raw-model" {
 		t.Fatalf("invalid CLI model override changed default to %q", cfg.Selection.ModelOverride)
 	}
-	if err := applyEnvOverrides(&cfg, map[string]string{"STEINER_MODEL": "local/env-model"}); err != nil {
-		t.Fatalf("applyEnvOverrides() error = %v", err)
+	env := map[string]string{"STEINER_MODEL": "local/env-model"}
+	if err := applyEnvOverridesMasked(&cfg, env, nil); err != nil {
+		t.Fatalf("applyEnvOverridesMasked() error = %v", err)
 	}
+	applyEnvModelOverride(&cfg, envLookup(env))
 	if cfg.Selection.ModelOverride != "local/env-model" {
 		t.Fatalf("env model override = %q, want raw reference", cfg.Selection.ModelOverride)
 	}
