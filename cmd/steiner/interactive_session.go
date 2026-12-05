@@ -278,6 +278,7 @@ func buildInteractiveApp(cmd *cobra.Command, flags *cliFlags, rt cliRuntime, ses
 		Controller:          sess,
 		SteerQueue:          sess.ActiveRunController().SteerQueue(),
 		SandboxStatus:       rt.sandboxStatus,
+		SandboxDisabledBy:   rt.cfg.Sandbox.DisabledBy,
 		ConfigWarnings:      rt.configWarnings,
 		DevLogWarnings:      excludePatternDevLogWarnings(rt.cfg.Paths.ExcludePatterns),
 		WorktreeCleanup:     rt.worktreeCleanup,

@@ -1291,3 +1291,65 @@ func TestSessionRunnerForwardsExactDelegationGroupScope(t *testing.T) {
 		t.Fatalf("explicit scope names = %v, want [interactive-group]", got)
 	}
 }
+
+// TestBuildInteractiveAppSeedsSandboxDisabledBy pins the wiring behind the
+// --set-specific startup notice. Interactive runs emit emitSandboxWarning
+// before the TUI event sink exists, so the TUI startup notice is the only
+// place the disabling source reaches the user.
+func TestBuildInteractiveAppSeedsSandboxDisabledBy(t *testing.T) {
+	sess, err := interactive.NewSession(interactive.Dependencies{})
+	if err != nil {
+		t.Fatalf("NewSession: %v", err)
+	}
+
+	cfg := testRuntimeConfig("test-model")
+	cfg.Sandbox.Enabled = false
+	cfg.Sandbox.DisabledBy = config.SandboxDisabledByCLISet
+	rt := cliRuntime{
+		cfg:           cfg,
+		registry:      tool.NewRegistry(),
+		workDir:       t.TempDir(),
+		homeDir:       t.TempDir(),
+		sandboxStatus: "bypassed",
+	}
+
+	cmd := &cobra.Command{}
+	cmd.SetContext(context.Background())
+
+	app, err := buildInteractiveApp(cmd, &cliFlags{}, rt, sess)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	prog := app.NewProgram(
+		tea.WithInput(strings.NewReader("")),
+		tea.WithOutput(io.Discard),
+		tea.WithoutRenderer(),
+		tea.WithoutSignalHandler(),
+		tea.WithWindowSize(80, 24),
+	)
+	done := make(chan tea.Model, 1)
+	go func() {
+		final, _ := prog.Run()
+		done <- final
+	}()
+	prog.Quit()
+
+	select {
+	case final := <-done:
+		model, ok := final.(*tui.Model)
+		if !ok {
+			t.Fatalf("final model type = %T, want *tui.Model", final)
+		}
+		sized, _ := model.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
+		model, ok = sized.(*tui.Model)
+		if !ok {
+			t.Fatalf("sized model type = %T, want *tui.Model", sized)
+		}
+		if got := model.View().Content; !strings.Contains(got, "sandbox bypassed by --set sandbox.enabled=false") {
+			t.Fatalf("TUI view does not name --set as the sandbox bypass source:\n%s", got)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("TUI program did not exit after Quit")
+	}
+}

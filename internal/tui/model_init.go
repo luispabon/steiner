@@ -398,6 +398,9 @@ func (m *Model) configureModelState(cfg Config, accentHex string) {
 			msg = "sandbox unavailable: bubblewrap is not supported on this platform. Bash and subprocess tools run unsandboxed."
 		case "bypassed":
 			msg = "sandbox bypassed: running with --unsafe or sandbox.enabled=false. Bash and subprocess tools run unsandboxed."
+			if cfg.SandboxDisabledBy == config.SandboxDisabledByCLISet {
+				msg = "sandbox bypassed by --set sandbox.enabled=false. Bash and subprocess tools run unsandboxed."
+			}
 		}
 		if msg != "" {
 			m.content.AppendLine(fmt.Sprintf("status: %s", msg))
