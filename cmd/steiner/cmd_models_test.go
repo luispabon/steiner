@@ -112,6 +112,28 @@ func TestModelsStatusDisabled(t *testing.T) {
 	}
 }
 
+func TestModelsStatusCLISetOverridesDiscovery(t *testing.T) {
+	oldFactory := modelCatalogServiceFactory
+	t.Cleanup(func() { modelCatalogServiceFactory = oldFactory })
+	var gotConfig config.Config
+	modelCatalogServiceFactory = func(cfg *config.Config, _ *http.Client) (*modelcatalog.Service, []modelcatalog.Endpoint, *modelcatalog.Store) {
+		gotConfig = *cfg
+		return modelcatalog.NewService(nil, nil, nil, nil, cfg.Models.DiscoveryEnabled), nil, nil
+	}
+
+	configPath := writeModelsTestConfig(t, "http://unused", true)
+	output, err := executeModelsCommand(t, "--config", configPath, "--set=models.discovery_enabled=false", "models", "status")
+	if err != nil {
+		t.Fatalf("status error = %v", err)
+	}
+	if gotConfig.Models.DiscoveryEnabled {
+		t.Fatal("models.status config discovery_enabled = true, want false from --set")
+	}
+	if !strings.Contains(output, "model discovery: disabled\n") {
+		t.Fatalf("status output = %q, want disabled status", output)
+	}
+}
+
 func executeModelsCommand(t *testing.T, args ...string) (string, error) {
 	t.Helper()
 	cmd := newRootCommand()

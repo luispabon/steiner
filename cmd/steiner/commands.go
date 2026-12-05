@@ -56,6 +56,7 @@ func newRootCommand() *cobra.Command {
 	rootCmd.PersistentFlags().StringVar(&flags.configPath, "config", "", "project config file path")
 	rootCmd.PersistentFlags().StringVar(&flags.model, "model", "", "override selected model alias")
 	rootCmd.PersistentFlags().StringVar(&flags.profile, "profile", "", "select model profile")
+	rootCmd.PersistentFlags().StringArrayVar(&flags.set, "set", nil, "override a config value with PATH=YAML_VALUE (repeatable)")
 	rootCmd.PersistentFlags().BoolVar(&flags.verbose, "verbose", false, "enable verbose logging")
 	rootCmd.PersistentFlags().BoolVar(&flags.exec, "exec", false, "run a single request and exit")
 	rootCmd.PersistentFlags().StringVar(&flags.logFile, "log-file", "", "write full session logs to file")
@@ -209,6 +210,7 @@ func newConfigCommand(flags *cliFlags) *cobra.Command {
 					Profile:    flags.profile,
 					Verbose:    flags.verbose,
 					Unsafe:     flags.unsafe,
+					Set:        flags.set,
 				},
 				// steiner config always shows the resolved config, including an
 				// untrusted project layer, without prompting or persisting trust.
