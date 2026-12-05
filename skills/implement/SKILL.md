@@ -17,7 +17,9 @@ Treat the planning folder, feature branch, and repository state as the authorita
 - Require `overview.md` and `plan.yaml`.
 - Stop if artifacts are missing, conflict materially, or cannot be parsed.
 - Derive the expected branch as `cl/YYYY-MM-DD_FEATURE_NAME`.
-- Require the expected branch to exist and be clean before implementation starts.
+- Require the expected branch to exist. On that branch, require no staged, unstaged, or untracked changes outside this plan's `execution.md`; a dirty tracked or untracked `execution.md` is an executor-owned checkpoint that may be retained.
+- Read `execution.md` on startup if present. Its absence alone does not mean a fresh run.
+- Never carry `execution.md` or any other local changes across a branch checkout. Preserve and report dirty implementation work or a checkout that would need to carry local changes; do not reset, stash, or overwrite them to pass the gate.
 - Run `git check-ignore -q .steiner/plans/`. Exit 0 means local-only planning artifacts: never stage or commit them. Otherwise commit them as described below.
 - Treat `overview.md` and `plan.yaml` as immutable planner-owned inputs unless the user explicitly requests replanning.
 
@@ -25,16 +27,25 @@ Treat the planning folder, feature branch, and repository state as the authorita
 
 Follow this sequence:
 
-1. Validate input artifacts and branch state.
-2. Check out the expected feature branch.
-3. Load verification strategy from `overview.md`.
-4. Create or resume compact `execution.md`.
-5. Execute ready steps through delegation, decomposing each into tasks first (see Splitting Steps into Sub-Agent Tasks); end the turn and act when results arrive. Implement directly only for `no_delegate` steps, stating why. Report progress as described in Progress Reporting.
-6. Run planned verification and fix failures.
-7. Ask for manual verification only when the plan or risk requires it.
-8. If planning artifacts are version-controlled, commit final executor state. Hand off to review.
+1. Load and validate the required inputs and verification strategy, then safely select the expected feature branch.
+2. Read any existing checkpoint, reconcile state, record confirmed progress, and print the initial report (see Start or Resume).
+3. Execute ready steps through delegation, decomposing each into tasks first (see Splitting Steps into Sub-Agent Tasks); end the turn and act when results arrive. Implement directly only for `no_delegate` steps, stating why. Report progress as described in Progress Reporting.
+4. Run planned verification and fix failures.
+5. Ask for manual verification only when the plan or risk requires it.
+6. If planning artifacts are version-controlled, commit final executor state. Hand off to review.
 
 Stop and report blockers instead of widening scope (see Blocker Report).
+
+## Start or Resume
+
+Complete startup reconciliation and the initial report before any strategic guidance call, decomposition, dispatch, or implementation edit.
+
+- Validate branch and worktree state before checkout. If not already on the expected branch, check it out only without carrying local changes; then enforce the Input Contract's cleanliness rule. Preserve unsafe changes and report a blocker.
+- On the expected branch, read `execution.md` if present before creating or updating it. Compare the plan and recorded task and verification state with the branch commit log and worktree status and diff; inspect available delegate results and worktrees when relevant. Do not infer completion from commit subjects or invent verification results.
+- Preserve substantiated implemented and complete tasks and steps, decomposition, and recorded notes. A merge may precede a checkpoint update: treat evidenced integration as implemented, not complete unless required checks are known to pass on the relevant code. Run outstanding checks rather than reimplement merged work.
+- Resolve recorded running tasks using available runs, results, and branch or worktree evidence before dispatching again. Wait for live work, review available results through the existing flow, and re-dispatch only confirmed unfinished work with no usable active or returned task work. Reuse recorded decomposition for unfinished steps.
+- If the checkpoint is missing, reconstruct state from feature branch history and worktree evidence; create fresh state only when evidence supports no prior implementation. Correct stale state only with evidence. If the checkpoint is unreadable or incompatible, or material ambiguity remains, preserve existing files and report a startup blocker instead of starting fresh.
+- Record confirmed progress in `execution.md` and print the initial progress report. Resume at the first ready unfinished step or task under Scheduling, or proceed to remaining verification and handoff if all steps are implemented, subject to their existing gates.
 
 ## Execution Artifact
 
@@ -135,12 +146,14 @@ When a task needs correction on the same problem a second time, suspect the brie
 
 ## Progress Reporting
 
-Print a report at the start of execution (after loading the plan, or after `execution.md` on resume) and each time a step becomes `implemented`:
+Print a report after startup reconciliation and each time a step becomes `implemented`:
 
 - header: `Progress: N/M steps done`, where N counts `done` steps
 - one line per plan step, in plan order: status label, step id, title
 
 Labels: `pending` for pending and ready; `in progress` for running; `done` for implemented and complete; `blocked`.
+
+On resume, print a compact line outside the report body identifying the next task, verification, or handoff.
 
 After a step becomes `implemented`, print its short struggle note (one or two sentences) below the report as the per-step summary: task count, correction follow-ups, rejected results, failed checks, and their causes, or state plainly that there was no struggle. Save the same text as that step's struggle note in `execution.md`. Print no commentary between report lines, and keep the report short. The progress report is not handoff prose: the final step's report prints when that step is implemented, before verification and handoff. Example:
 
@@ -154,13 +167,13 @@ step-1: 3 tasks, 1 correction follow-up (config task missed a nil check), no rej
 
 ### Blocker Report
 
-On a blocker, print the progress report, then the step and task id, what failed, evidence such as the exact error, and what is needed to unblock (a decision, input, or fix). Record the same in `execution.md`.
+On a blocker, print the progress report, then the step and task id, what failed, evidence such as the exact error, and what is needed to unblock (a decision, input, or fix). Record the same in `execution.md`. For a startup blocker without a known step, task, or reliable counts, report the available evidence and what is needed without those details; do not create or overwrite an unreadable or untrusted checkpoint.
 
 ## Executor-Owned Work
 
 The executor performs these actions directly using the native tool for each:
 
-- artifact loading — `read` to load plan files; `grep` and `glob` to locate files
+- artifact loading — `read` to load plan files and existing `execution.md`; `grep` and `glob` to locate files
 - `execution.md` creation and updates — `mutate`
 - branch checkout, merge/conflict handling, cleanup — `bash` for git operations
 - step scheduling and sub-agent dispatch
@@ -227,7 +240,7 @@ If any check fails, the sub-agent must not commit. It must report the mismatch a
 
 ## Strategic Guidance via `advisor`
 
-If `advisor` is available, consult it before settling task decomposition and implementation risk. You may also consult it for evidence-backed adaptations and after unresolved verification failures before choosing a fix. Its guidance does not authorize scope or binding-decision changes.
+Do not call `advisor` before the startup checkpoint and initial report. If available, consult it before settling remaining task decomposition and implementation risk. On resume, use reconciled state, include a compact completed/remaining summary, and ask about remaining work only; do not pass files already read in context. You may also consult it for evidence-backed adaptations and after unresolved verification failures before choosing a fix. Its guidance does not authorize scope or binding-decision changes.
 
 ## Verification Policy
 
