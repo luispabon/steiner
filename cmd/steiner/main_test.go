@@ -1886,7 +1886,22 @@ func TestNormalizeRootResumeArgsPreservesSetValues(t *testing.T) {
 			want: []string{"--compaction-log-file", "--set", "--resume=id"},
 		},
 		{
-			name: "value flag consumes resume before own value",
+			name: "null value token does not consume the next token",
+			args: []string{"--log-file", "--set", "--set", "--resume", "id"},
+			want: []string{"--log-file", "--set", "--set", "--resume", "id"},
+		},
+		{
+			name: "value token equal to config does not consume the next token",
+			args: []string{"--log-file", "--config", "--set", "--resume", "id"},
+			want: []string{"--log-file", "--config", "--set", "--resume", "id"},
+		},
+		{
+			name: "value token equal to log file does not consume the next token",
+			args: []string{"--config", "--log-file", "--set", "--resume", "id"},
+			want: []string{"--config", "--log-file", "--set", "--resume", "id"},
+		},
+		{
+			name: "resume after value flag is normalized despite being the value",
 			args: []string{"--log-file", "--resume", "id"},
 			want: []string{"--log-file", "--resume=id"},
 		},
