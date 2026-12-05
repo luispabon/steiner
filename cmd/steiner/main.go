@@ -44,9 +44,9 @@ func executeRootCommand(args []string) error {
 
 func normalizeRootResumeArgsForCommand(args []string, cmd *cobra.Command) []string {
 	normalized := make([]string, 0, len(args))
-	// pendingValue marks a root flag whose value is the next token. That value
-	// is never scanned, so a literal --set used as the value is not mistaken
-	// for the --set option itself.
+	// pendingValue marks a root flag whose value is the next token. A value
+	// token never arms pendingValue and never opens a new --set payload, so a
+	// literal --set used as a value is not mistaken for the option itself.
 	pendingValue := false
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
@@ -70,7 +70,9 @@ func normalizeRootResumeArgsForCommand(args []string, cmd *cobra.Command) []stri
 			}
 			continue
 		}
-		pendingValue = rootFlagTakesSeparateValue(cmd, arg)
+		// A token consumed as another flag's value is not a flag itself, so it
+		// must not arm pendingValue for the token that follows it.
+		pendingValue = !pendingValue && rootFlagTakesSeparateValue(cmd, arg)
 		normalized = append(normalized, arg)
 	}
 	return normalized

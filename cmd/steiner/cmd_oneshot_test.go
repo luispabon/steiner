@@ -956,3 +956,68 @@ func TestNewPhaseRunnerBlocksOnMCPReadiness(t *testing.T) {
 		t.Error("shared flags startupLog = nil, want the interactive logger kept")
 	}
 }
+
+func TestPhaseFlagsCopyIsolatesSetAssignments(t *testing.T) {
+	flags := &cliFlags{set: []string{"limits.max_turns=1", "sandbox.enabled=false"}}
+	phaseFlags := phaseFlagsCopy(flags)
+
+	phaseFlags.set[0] = "limits.max_turns=2"
+	if got, want := flags.set[0], "limits.max_turns=1"; got != want {
+		t.Fatalf("launching flags set[0] = %q after phase copy mutation, want %q", got, want)
+	}
+
+	flags.set[1] = "sandbox.enabled=true"
+	if got, want := phaseFlags.set[1], "sandbox.enabled=false"; got != want {
+		t.Fatalf("phase flags set[1] = %q after launching flags mutation, want %q", got, want)
+	}
+}
+
+func TestOneshotCommandRunPropagatesCLISetSandboxBypass(t *testing.T) {
+	oldBuildRuntime := buildRuntime
+	oldNewOrchestrator := newOneshotOrchestrator
+	t.Cleanup(func() {
+		buildRuntime = oldBuildRuntime
+		newOneshotOrchestrator = oldNewOrchestrator
+	})
+
+	projectRoot := t.TempDir()
+	configPath := writeCLISetTestConfig(t)
+	buildRuntime = func(_ context.Context, cmd *cobra.Command, flags *cliFlags) (cliRuntime, error) {
+		cfg, err := loadRuntimeConfig(cmd, flags, "")
+		if err != nil {
+			return cliRuntime{}, err
+		}
+		_, status, detail, err := buildRuntimeSandbox(&cfg, projectRoot, projectRoot, t.TempDir(), nil, runtimeBuildOptions{})
+		if err != nil {
+			return cliRuntime{}, err
+		}
+		return cliRuntime{
+			cfg:           cfg,
+			projectRoot:   projectRoot,
+			sandboxStatus: status,
+			sandboxDetail: detail,
+			events:        output.NoopSink{},
+		}, nil
+	}
+	captured := oneshot.Dependencies{}
+	newOneshotOrchestrator = func(deps oneshot.Dependencies) (oneshotOrchestrator, error) {
+		captured = deps
+		return &fakeOneshotOrchestrator{}, nil
+	}
+
+	cmd := newRootCommand()
+	var stdout, stderr bytes.Buffer
+	cmd.SetOut(&stdout)
+	cmd.SetErr(&stderr)
+	cmd.SetArgs([]string{"--config", configPath, "--set", "sandbox.enabled=false", "oneshot", "Build parser"})
+
+	if err := cmd.Execute(); err != nil {
+		t.Fatalf("Execute() error = %v", err)
+	}
+	if got, want := captured.SandboxStatus, "bypassed"; got != want {
+		t.Fatalf("orchestrator sandbox status = %q, want %q", got, want)
+	}
+	if got, want := captured.SandboxDetail, config.SandboxDisabledByCLISet; got != want {
+		t.Fatalf("orchestrator sandbox detail = %q, want %q", got, want)
+	}
+}
