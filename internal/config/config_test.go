@@ -388,15 +388,15 @@ func TestAdvisorReductionTriggerMergeAndValidation(t *testing.T) {
 	}
 	for _, tt := range validationTests {
 		t.Run(tt.name, func(t *testing.T) {
-			var problems []string
+			var problems validationProblems
 			validateAdvisorConfig(&problems, AdvisorConfig{ContextReductionThresholdTokens: tt.value})
 			if tt.wantErr == "" {
-				if len(problems) != 0 {
-					t.Fatalf("validateAdvisorConfig(%d) problems = %v, want none", tt.value, problems)
+				if len(problems.messages) != 0 {
+					t.Fatalf("validateAdvisorConfig(%d) problems = %v, want none", tt.value, problems.messages)
 				}
 				return
 			}
-			if len(problems) != 1 || problems[0] != tt.wantErr {
+			if len(problems.messages) != 1 || problems.messages[0] != tt.wantErr {
 				t.Fatalf("validateAdvisorConfig(%d) problems = %v, want [%q]", tt.value, problems, tt.wantErr)
 			}
 		})

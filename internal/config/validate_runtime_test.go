@@ -65,14 +65,14 @@ func TestValidateToolsConfigReservedNames(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			var problems []string
+			var problems validationProblems
 			validateToolsConfig(&problems, tt.tools)
 			// Map iteration order is unspecified, so compare sorted.
-			sort.Strings(problems)
+			sort.Strings(problems.messages)
 			want := append([]string(nil), tt.wantErr...)
 			sort.Strings(want)
-			if !reflect.DeepEqual(problems, want) {
-				t.Fatalf("validateToolsConfig() problems = %v, want %v", problems, want)
+			if !reflect.DeepEqual(problems.messages, want) {
+				t.Fatalf("validateToolsConfig() problems = %v, want %v", problems.messages, want)
 			}
 		})
 	}
@@ -81,7 +81,7 @@ func TestValidateToolsConfigReservedNames(t *testing.T) {
 func TestValidateSubAgentConfigMinimumMaxTurns(t *testing.T) {
 	for maxTurns := 1; maxTurns < MinSubAgentMaxTurns; maxTurns++ {
 		t.Run(fmt.Sprintf("max_turns_%d", maxTurns), func(t *testing.T) {
-			var problems []string
+			var problems validationProblems
 			validateSubAgentConfig(&problems, SubAgentConfig{
 				Enabled:            true,
 				MaxParallel:        1,
@@ -91,14 +91,14 @@ func TestValidateSubAgentConfigMinimumMaxTurns(t *testing.T) {
 				OrchestrationLevel: OrchestrationLevelStandard,
 			})
 			if !containsProblem(problems, fmt.Sprintf("sub_agent.max_turns must be at least %d when enabled", MinSubAgentMaxTurns)) {
-				t.Fatalf("validateSubAgentConfig() problems = %v, want minimum max_turns error", problems)
+				t.Fatalf("validateSubAgentConfig() problems = %v, want minimum max_turns error", problems.messages)
 			}
 		})
 	}
 }
 
-func containsProblem(problems []string, want string) bool {
-	for _, problem := range problems {
+func containsProblem(problems validationProblems, want string) bool {
+	for _, problem := range problems.messages {
 		if problem == want {
 			return true
 		}
@@ -151,17 +151,17 @@ func TestValidateSubAgentConfigOrchestrationLevel(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			var problems []string
+			var problems validationProblems
 			validateSubAgentConfig(&problems, tt.cfg)
 			hasErr := false
-			for _, p := range problems {
+			for _, p := range problems.messages {
 				if strings.Contains(p, "orchestration_level") {
 					hasErr = true
 					break
 				}
 			}
 			if hasErr != tt.wantErr {
-				t.Fatalf("validateSubAgentConfig() found error = %v, want %v; problems = %v", hasErr, tt.wantErr, problems)
+				t.Fatalf("validateSubAgentConfig() found error = %v, want %v; problems = %v", hasErr, tt.wantErr, problems.messages)
 			}
 		})
 	}

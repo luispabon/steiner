@@ -1,6 +1,7 @@
 package config
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -135,23 +136,31 @@ func parseCLISetPatches(assignments []string) ([]cliSetPatch, error) {
 // cliSetCombinedErrorCategory is the fixed, value-free label for a failure
 // after CLI assignments were applied. The resolved config may quote values
 // from those assignments or from file and environment fields combined with
-// them, so the underlying error is never reported.
+// them, so only a message marked via cliSetSafeError may be reported.
 const cliSetCombinedErrorCategory = "invalid combined config after --set"
 
-// cliSetCombinedError reports a late load failure without the underlying
-// error. It carries only the fixed category and the rendered assignment paths.
+// cliSetCombinedError reports a late load failure. It carries the fixed
+// category, an optional safe detail, and the rendered assignment paths.
 type cliSetCombinedError struct {
-	paths []string
+	// detail is the marked-safe message; empty keeps the error generic.
+	detail string
+	paths  []string
 }
 
 func (e *cliSetCombinedError) Error() string {
-	return fmt.Sprintf("%s (supplied paths: %s)", cliSetCombinedErrorCategory, strings.Join(e.paths, ", "))
+	msg := cliSetCombinedErrorCategory
+	if e.detail != "" {
+		msg += ": " + e.detail
+	}
+	return fmt.Sprintf("%s (supplied paths: %s)", msg, strings.Join(e.paths, ", "))
 }
 
 // cliSetFinalError returns err unchanged when no assignment was applied and a
-// value-free error otherwise. The returned error deliberately does not wrap
-// err: unwrapping would expose resolved values from the assignments or from
-// combined file and environment fields.
+// value-free error otherwise. A marked-safe error contributes only its own
+// text, never the outer wrapped chain's, which could interpolate a name. The
+// returned error deliberately does not wrap err: unwrapping would expose
+// resolved values from the assignments or from combined file and environment
+// fields.
 func cliSetFinalError(sets []cliSetPatch, err error) error {
 	if err == nil || len(sets) == 0 {
 		return err
@@ -160,7 +169,12 @@ func cliSetFinalError(sets []cliSetPatch, err error) error {
 	for i, set := range sets {
 		paths[i] = set.path
 	}
-	return &cliSetCombinedError{paths: paths}
+	detail := ""
+	var safe *cliSetSafeError
+	if errors.As(err, &safe) {
+		detail = safe.Error()
+	}
+	return &cliSetCombinedError{detail: detail, paths: paths}
 }
 
 // checkProjectTrust refuses an existing, untrusted project config layer. A

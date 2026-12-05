@@ -118,9 +118,9 @@ func TestCompactionFallbackAndPromptCacheTTLYAMLMalformedAndNegative(t *testing.
 			if err := yaml.Unmarshal([]byte(doc), &provider); err != nil {
 				t.Fatalf("yaml.Unmarshal() error = %v", err)
 			}
-			var problems []string
+			var problems validationProblems
 			validateProvidersConfig(&problems, map[string]ProviderConfig{"claude": provider})
-			joined := strings.Join(problems, "; ")
+			joined := strings.Join(problems.messages, "; ")
 			if joined != tt.wantProb {
 				t.Fatalf("problems = %q, want %q", joined, tt.wantProb)
 			}
