@@ -243,6 +243,8 @@ func emitSandboxWarning(cfg config.Config, status, detail string, events output.
 		switch cfg.Sandbox.DisabledBy {
 		case config.SandboxDisabledByCLIUnsafe:
 			msg = "sandbox bypassed by --unsafe. Bash and subprocess tools run unsandboxed."
+		case config.SandboxDisabledByCLISet:
+			msg = "sandbox bypassed by --set sandbox.enabled=false. Bash and subprocess tools run unsandboxed."
 		case config.SandboxDisabledByProjectConfig:
 			msg = "sandbox bypassed by sandbox.enabled=false in the project config. Bash and subprocess tools run unsandboxed."
 		case config.SandboxDisabledByGlobalConfig:
