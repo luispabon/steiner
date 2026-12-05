@@ -171,6 +171,8 @@ const (
 	cliSetValueErrMalformedYAML     cliSetValueErrorCategory = "malformed YAML"
 	cliSetValueErrUnknownKey        cliSetValueErrorCategory = "unknown config key"
 	cliSetValueErrSchemaMismatch    cliSetValueErrorCategory = "value does not match the config schema"
+	cliSetValueErrCredentialField   cliSetValueErrorCategory = "credential fields cannot be set from the CLI"
+	cliSetValueErrValueTooComplex   cliSetValueErrorCategory = "value is too deeply nested or aliased"
 )
 
 // cliSetValueError reports a CLI assignment value that failed to decode. It
@@ -195,9 +197,11 @@ type cliSetPatch struct {
 
 // parseCLISet decodes one CLI assignment of the form path.to.key=value into a
 // strict config patch. The right-hand side must be exactly one YAML document
-// and is never environment-expanded: a literal ${VAR} stays literal. Failures
-// report a fixed category and, when the path parsed, its rendered form; the
-// right-hand side is never echoed. A path scanner failure is returned as is.
+// and is never environment-expanded: a literal ${VAR} stays literal. A
+// declared credential field, direct or inherited through a YAML alias or merge
+// key, is rejected before strict decoding. Failures report a fixed category
+// and, when the path parsed, its rendered form; the right-hand side is never
+// echoed. A path scanner failure is returned as is.
 func parseCLISet(raw string) (cliSetPatch, error) {
 	segs, rhs, err := parseCLISetPath(raw)
 	if err != nil {
@@ -236,14 +240,21 @@ func decodeCLISetValue(segs []string, rhs string) (configPatch, cliSetValueError
 		return configPatch{}, cliSetValueErrMissingValue
 	}
 	value := doc.Content[0]
-	if value.Kind == yaml.ScalarNode && value.ShortTag() == "!!null" {
-		return configPatch{}, cliSetValueErrNullValue
-	}
 	if cliSetNodeHasComment(&doc) {
 		return configPatch{}, cliSetValueErrComment
 	}
 
-	cleaned, err := yaml.Marshal(wrapCLISetValue(segs, value))
+	// The credential scan runs before the null check so a declared credential
+	// path is rejected for its presence alone, whatever the value.
+	wrapped := wrapCLISetValue(segs, value)
+	if category := scanCLISetCredentials(wrapped); category != "" {
+		return configPatch{}, category
+	}
+	if value.Kind == yaml.ScalarNode && value.ShortTag() == "!!null" {
+		return configPatch{}, cliSetValueErrNullValue
+	}
+
+	cleaned, err := yaml.Marshal(wrapped)
 	if err != nil {
 		return configPatch{}, cliSetValueErrMalformedYAML
 	}
@@ -263,6 +274,142 @@ func wrapCLISetValue(segs []string, value *yaml.Node) *yaml.Node {
 		node = &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map", Content: []*yaml.Node{key, node}}
 	}
 	return &yaml.Node{Kind: yaml.DocumentNode, Content: []*yaml.Node{node}}
+}
+
+// cliSetCredentialSchema is the config schema position of a declared
+// credential. Only these positions are inspected: the walk never descends into
+// free-form maps such as params, extra_params, or headers, so a payload key
+// that happens to be named api_key is not treated as a schema key.
+type cliSetCredentialSchema struct {
+	// reject names leaf keys whose presence is rejected.
+	reject []string
+	// descend maps a key to the schema of its value.
+	descend map[string]*cliSetCredentialSchema
+	// anyKey is the schema applied to keys that descend does not name.
+	anyKey *cliSetCredentialSchema
+}
+
+var (
+	cliSetProviderSchema  = &cliSetCredentialSchema{reject: []string{"api_key"}}
+	cliSetProvidersSchema = &cliSetCredentialSchema{anyKey: cliSetProviderSchema}
+	cliSetSearchSchema    = &cliSetCredentialSchema{reject: []string{"kagi_api_key", "brave_api_key"}}
+	cliSetRootSchema      = &cliSetCredentialSchema{descend: map[string]*cliSetCredentialSchema{
+		"providers": cliSetProvidersSchema,
+		"search":    cliSetSearchSchema,
+	}}
+)
+
+const (
+	// cliSetCredentialMaxDepth bounds recursion through nested mappings and
+	// merge chains. Config schema positions sit far below it.
+	cliSetCredentialMaxDepth = 64
+	// cliSetCredentialMaxNodes bounds alias fan-out, where one anchored mapping
+	// merged repeatedly can multiply into an exponential number of walks.
+	cliSetCredentialMaxNodes = 10000
+	// cliSetCredentialMaxAliasHops bounds alias-to-alias resolution.
+	cliSetCredentialMaxAliasHops = 8
+)
+
+// cliSetCredentialScan walks a patch tree looking for declared credential
+// fields. It tracks the mapping nodes on the current path so a recursive alias
+// stops instead of looping, and decrements a node budget so alias fan-out
+// terminates.
+type cliSetCredentialScan struct {
+	onPath map[*yaml.Node]bool
+	remain int
+}
+
+// scanCLISetCredentials rejects a patch tree that assigns a declared credential
+// field. It follows YAML aliases and `<<` merge keys, so a credential inherited
+// from an anchored or merged mapping counts as present, and it inspects keys
+// only: no value is ever read into the returned category.
+func scanCLISetCredentials(root *yaml.Node) cliSetValueErrorCategory {
+	s := &cliSetCredentialScan{onPath: map[*yaml.Node]bool{}, remain: cliSetCredentialMaxNodes}
+	return s.scanValue(root, cliSetRootSchema, 0)
+}
+
+func (s *cliSetCredentialScan) scanValue(node *yaml.Node, schema *cliSetCredentialSchema, depth int) cliSetValueErrorCategory {
+	node = resolveCLISetAlias(node)
+	if node == nil || schema == nil {
+		return ""
+	}
+	if depth > cliSetCredentialMaxDepth {
+		return cliSetValueErrValueTooComplex
+	}
+	s.remain--
+	if s.remain < 0 {
+		return cliSetValueErrValueTooComplex
+	}
+	if node.Kind == yaml.DocumentNode {
+		for _, child := range node.Content {
+			if category := s.scanValue(child, schema, depth+1); category != "" {
+				return category
+			}
+		}
+		return ""
+	}
+	if node.Kind != yaml.MappingNode {
+		return ""
+	}
+	if s.onPath[node] {
+		return ""
+	}
+	s.onPath[node] = true
+	defer delete(s.onPath, node)
+	for i := 0; i+1 < len(node.Content); i += 2 {
+		if category := s.scanPair(node.Content[i], node.Content[i+1], schema, depth+1); category != "" {
+			return category
+		}
+	}
+	return ""
+}
+
+func (s *cliSetCredentialScan) scanPair(keyNode, value *yaml.Node, schema *cliSetCredentialSchema, depth int) cliSetValueErrorCategory {
+	key := resolveCLISetAlias(keyNode)
+	if key == nil {
+		return ""
+	}
+	// Only an unquoted `<<` carries the merge tag; a quoted "<<" is a literal
+	// key that strict decoding reports as unknown.
+	if key.Tag == "!!merge" {
+		return s.scanMerge(value, schema, depth)
+	}
+	for _, name := range schema.reject {
+		if key.Value == name {
+			return cliSetValueErrCredentialField
+		}
+	}
+	if sub, ok := schema.descend[key.Value]; ok {
+		return s.scanValue(value, sub, depth)
+	}
+	return s.scanValue(value, schema.anyKey, depth)
+}
+
+// scanMerge walks the mappings inherited through a `<<` key, which may be one
+// mapping or a sequence of them.
+func (s *cliSetCredentialScan) scanMerge(node *yaml.Node, schema *cliSetCredentialSchema, depth int) cliSetValueErrorCategory {
+	node = resolveCLISetAlias(node)
+	if node == nil {
+		return ""
+	}
+	if node.Kind == yaml.SequenceNode {
+		for _, child := range node.Content {
+			if category := s.scanValue(child, schema, depth+1); category != "" {
+				return category
+			}
+		}
+		return ""
+	}
+	return s.scanValue(node, schema, depth)
+}
+
+// resolveCLISetAlias follows an alias node to its anchor target. An alias can
+// only point at a node parsed earlier, so the hop bound is defensive.
+func resolveCLISetAlias(node *yaml.Node) *yaml.Node {
+	for i := 0; node != nil && node.Kind == yaml.AliasNode && i < cliSetCredentialMaxAliasHops; i++ {
+		node = node.Alias
+	}
+	return node
 }
 
 func cliSetNodeHasComment(node *yaml.Node) bool {

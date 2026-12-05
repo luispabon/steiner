@@ -644,3 +644,235 @@ func checkCLISetOne(t *testing.T, label string, got any) {
 		t.Errorf("%s = %#v, want 1", label, got)
 	}
 }
+
+// TestParseCLISetRejectsCredentialFields pins that every declared credential
+// field is rejected for its presence alone: assigned directly, inside an
+// assigned object, through a quoted path segment, or inherited from an anchored
+// mapping through a YAML alias or `<<` merge key. The reported path is the
+// supplied path, never the offending leaf, and no value reaches the error.
+func TestParseCLISetRejectsCredentialFields(t *testing.T) {
+	const secret = "sk-live-secret-value"
+	tests := []struct {
+		name string
+		raw  string
+	}{
+		{name: "provider key", raw: "providers.openai.api_key=" + secret},
+		{name: "provider key empty string", raw: `providers.openai.api_key=""`},
+		{name: "provider key null", raw: "providers.openai.api_key=null"},
+		{name: "provider key tilde null", raw: "providers.openai.api_key=~"},
+		{name: "provider key tagged null", raw: "providers.openai.api_key=!!null null"},
+		{name: "provider key quoted segment", raw: `providers."openai".api_key=` + secret},
+		{name: "provider key quoted segments", raw: `"providers"."openai"."api_key"="` + secret + `"`},
+		{name: "provider key dotted name", raw: `providers."vendor.openai".api_key=` + secret},
+		{name: "provider object", raw: "providers.openai={api_key: " + secret + "}"},
+		{name: "provider object null leaf", raw: "providers.openai={api_key: null}"},
+		{name: "provider object among fields", raw: `providers.openai={base_url: "https://example.com/v1", api_key: ` + secret + `}`},
+		{name: "provider object quoted key", raw: `providers.openai={"api_key": ` + secret + `}`},
+		{name: "providers object", raw: "providers={openai: {api_key: " + secret + "}}"},
+		{name: "providers object quoted name", raw: `providers={"openai": {"api_key": ` + secret + `}}`},
+		{name: "provider merge map", raw: "providers.openai={<<: {api_key: " + secret + "}}"},
+		{name: "provider merge anchored map", raw: "providers.openai={<<: &b {api_key: " + secret + "}}"},
+		{name: "provider merge sequence", raw: "providers.openai={<<: [{base_url: https://example.com}, {api_key: " + secret + "}]}"},
+		{name: "provider merge chain", raw: "providers.openai={<<: {<<: {api_key: " + secret + "}}}"},
+		{name: "provider merge alias key", raw: "providers.openai={n: &k api_key, *k: " + secret + "}"},
+		{name: "providers merge alias", raw: "providers={<<: &p {openai: {api_key: " + secret + "}}}"},
+		{name: "providers merge sequence alias", raw: "providers={<<: [&p {openai: {api_key: " + secret + "}}]}"},
+		{name: "search kagi key", raw: "search.kagi_api_key=" + secret},
+		{name: "search kagi key empty string", raw: `search.kagi_api_key=""`},
+		{name: "search kagi key null", raw: "search.kagi_api_key=null"},
+		{name: "search brave key", raw: "search.brave_api_key=" + secret},
+		{name: "search brave key quoted segments", raw: `"search"."brave_api_key"="` + secret + `"`},
+		{name: "search object", raw: `search={backend: kagi, kagi_api_key: ` + secret + `}`},
+		{name: "search object merge", raw: "search={<<: &s {brave_api_key: " + secret + "}}"},
+		{name: "search object merge sequence", raw: "search={<<: [{backend: brave}, {brave_api_key: " + secret + "}]}"},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			checkCLISetCredentialRejection(t, tc.raw, cliSetValueErrCredentialField, secret)
+		})
+	}
+}
+
+// TestParseCLISetAcceptsNonCredentialFields pins that the exclusion is limited
+// to declared credential fields: api_key_env and free-form payload maps still
+// accept a key named api_key, including through merges and aliases.
+func TestParseCLISetAcceptsNonCredentialFields(t *testing.T) {
+	const secret = "sk-live-secret-value"
+	tests := []struct {
+		name  string
+		raw   string
+		check func(t *testing.T, p configPatch)
+	}{
+		{
+			name: "provider api_key_env",
+			raw:  "providers.openai.api_key_env=OPENAI_API_KEY",
+			check: func(t *testing.T, p configPatch) {
+				checkCLISetString(t, "providers.openai.api_key_env", cliSetProvider(t, p, "openai").APIKeyEnv, "OPENAI_API_KEY")
+			},
+		},
+		{
+			name: "provider api_key_env in object",
+			raw:  `providers.openai={api_key_env: OPENAI_API_KEY}`,
+			check: func(t *testing.T, p configPatch) {
+				checkCLISetString(t, "providers.openai.api_key_env", cliSetProvider(t, p, "openai").APIKeyEnv, "OPENAI_API_KEY")
+			},
+		},
+		{
+			name: "providers api_key_env",
+			raw:  `providers={anthropic: {api_key_env: ANTHROPIC_API_KEY}}`,
+			check: func(t *testing.T, p configPatch) {
+				checkCLISetString(t, "providers.anthropic.api_key_env", cliSetProvider(t, p, "anthropic").APIKeyEnv, "ANTHROPIC_API_KEY")
+			},
+		},
+		{
+			name: "provider headers payload",
+			raw:  `providers.openai.headers={api_key: ` + secret + `}`,
+			check: func(t *testing.T, p configPatch) {
+				headers := cliSetProvider(t, p, "openai").Headers
+				if headers == nil {
+					t.Fatalf("providers.openai.headers is nil")
+				}
+				if got := (*headers)["api_key"]; got != secret {
+					t.Errorf("headers[api_key] = %q, want %q", got, secret)
+				}
+			},
+		},
+		{
+			name: "model params payload",
+			raw:  `models.definitions.gpt.params={api_key: ` + secret + `}`,
+			check: func(t *testing.T, p configPatch) {
+				if got := cliSetParams(t, p)["api_key"]; got != secret {
+					t.Errorf("params[api_key] = %#v, want %q", got, secret)
+				}
+			},
+		},
+		{
+			name: "model extra params payload",
+			raw:  `models.definitions.gpt.extra_params={api_key: ` + secret + `}`,
+			check: func(t *testing.T, p configPatch) {
+				extra := cliSetModel(t, p).ExtraParams
+				if extra == nil {
+					t.Fatalf("models.definitions.gpt.extra_params is nil")
+				}
+				if got := (*extra)["api_key"]; got != secret {
+					t.Errorf("extra_params[api_key] = %#v, want %q", got, secret)
+				}
+			},
+		},
+		{
+			name: "model params merge payload",
+			raw:  `models.definitions.gpt.params={<<: {api_key: ` + secret + `}}`,
+			check: func(t *testing.T, p configPatch) {
+				if got := cliSetParams(t, p)["api_key"]; got != secret {
+					t.Errorf("params[api_key] = %#v, want %q", got, secret)
+				}
+			},
+		},
+		{
+			name: "model params alias payload",
+			raw:  `models.definitions.gpt.params={a: &p {api_key: ` + secret + `}, b: *p}`,
+			check: func(t *testing.T, p configPatch) {
+				if got := cliSetParams(t, p)["b"]; !reflect.DeepEqual(got, map[string]any{"api_key": secret}) {
+					t.Errorf(`params[b] = %#v, want map with api_key`, got)
+				}
+			},
+		},
+		{name: "search backend", raw: "search.backend=kagi"},
+		{name: "unrelated provider field", raw: "providers.anthropic.base_url=https://example.com"},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := parseCLISet(tc.raw)
+			if err != nil {
+				t.Fatalf("parseCLISet(%q) error = %v", tc.raw, err)
+			}
+			if tc.check != nil {
+				tc.check(t, got.patch)
+			}
+		})
+	}
+}
+
+// TestParseCLISetQuotedMergeKeyIsLiteral pins that only the unquoted `<<` merge
+// key inherits keys: a quoted "<<" stays a literal key, which strict decoding
+// reports as unknown instead of as an inherited credential.
+func TestParseCLISetQuotedMergeKeyIsLiteral(t *testing.T) {
+	const secret = "sk-live-secret-value"
+	checkCLISetCredentialRejection(t, `providers.openai={"<<": {api_key: `+secret+`}}`, cliSetValueErrUnknownKey, secret)
+}
+
+// TestParseCLISetCredentialScanBoundsCycle pins that a merge target aliasing
+// its own enclosing mapping stops at the cycle instead of recursing, so the
+// sibling credential is still rejected.
+func TestParseCLISetCredentialScanBoundsCycle(t *testing.T) {
+	const secret = "sk-live-secret-value"
+	checkCLISetCredentialRejection(t, `providers.openai=&p {<<: *p, api_key: `+secret+`}`, cliSetValueErrCredentialField, secret)
+}
+
+// TestParseCLISetCredentialScanBoundsAliasFanOut pins the node budget: each
+// level merges the previous anchored mapping twice, so an unbounded walk would
+// visit 2^levels mappings before returning.
+func TestParseCLISetCredentialScanBoundsAliasFanOut(t *testing.T) {
+	const levels = 24
+	var raw strings.Builder
+	raw.WriteString("providers={p0: &l0 {base_url: https://example.com}")
+	for i := 1; i <= levels; i++ {
+		level := strconv.Itoa(i)
+		prev := strconv.Itoa(i - 1)
+		raw.WriteString(", p" + level + ": &l" + level + " {<<: [*l" + prev + ", *l" + prev + "]}")
+	}
+	raw.WriteString(", last: *l" + strconv.Itoa(levels) + "}")
+	checkCLISetCredentialRejection(t, raw.String(), cliSetValueErrValueTooComplex, "")
+}
+
+// TestParseCLISetCredentialScanBoundsDepth pins the depth bound: a pathological
+// chain of nested merge keys is rejected rather than descended without limit.
+func TestParseCLISetCredentialScanBoundsDepth(t *testing.T) {
+	const levels = cliSetCredentialMaxDepth + 1
+	raw := "providers.openai=" + strings.Repeat("{<<: ", levels) + "{base_url: https://example.com}" + strings.Repeat("}", levels)
+	checkCLISetCredentialRejection(t, raw, cliSetValueErrValueTooComplex, "")
+}
+
+// checkCLISetCredentialRejection asserts that raw fails as a value error with
+// wantCategory and the rendered supplied path, without leaking secret or
+// wrapping another error.
+func checkCLISetCredentialRejection(t *testing.T, raw string, wantCategory cliSetValueErrorCategory, secret string) {
+	t.Helper()
+	got, err := parseCLISet(raw)
+	if err == nil {
+		t.Fatalf("parseCLISet(%q) = %#v; want error", raw, got)
+	}
+	if !reflect.DeepEqual(got, cliSetPatch{}) {
+		t.Errorf("parse result on error = %#v, want zero", got)
+	}
+	var valueErr *cliSetValueError
+	if !errors.As(err, &valueErr) {
+		t.Fatalf("error type = %T, want *cliSetValueError", err)
+	}
+	if valueErr.category != wantCategory {
+		t.Errorf("category = %q, want %q", valueErr.category, wantCategory)
+	}
+	segs, _, pathErr := parseCLISetPath(raw)
+	if pathErr != nil {
+		t.Fatalf("parseCLISetPath(%q) error = %v", raw, pathErr)
+	}
+	wantPath := renderCLISetPath(segs)
+	if valueErr.path != wantPath {
+		t.Errorf("path = %q, want supplied path %q", valueErr.path, wantPath)
+	}
+	if unwrapped := errors.Unwrap(err); unwrapped != nil {
+		t.Errorf("errors.Unwrap(err) = %v, want nil", unwrapped)
+	}
+	wantMsg := "invalid set value for " + strconv.Quote(wantPath) + ": " + string(wantCategory)
+	if msg := err.Error(); msg != wantMsg {
+		t.Errorf("error = %q, want %q", msg, wantMsg)
+	}
+	if secret != "" && strings.Contains(err.Error(), secret) {
+		t.Errorf("error %q leaks the right-hand side %q", err.Error(), secret)
+	}
+	if strings.ContainsAny(err.Error(), "\n\x1b") {
+		t.Errorf("error %q contains a raw control character", err.Error())
+	}
+}
