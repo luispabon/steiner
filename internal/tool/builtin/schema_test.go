@@ -239,7 +239,9 @@ func TestBashSchemaConfiguredCap(t *testing.T) {
 		wantDefault int
 	}{
 		{"cap above 120 keeps the 120s default", 300, defaultBashTimeoutSeconds},
-		{"cap at 600 ceiling keeps the 120s default", 600, defaultBashTimeoutSeconds},
+		{"cap at 600 keeps the 120s default", 600, defaultBashTimeoutSeconds},
+		{"cap above the former 600s ceiling flows through", 900, defaultBashTimeoutSeconds},
+		{"long unattended cap flows through", 21600, defaultBashTimeoutSeconds},
 		{"cap equal to 120", 120, 120},
 		{"cap below 120 becomes the default", 10, 10},
 	}

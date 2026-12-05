@@ -36,6 +36,10 @@ func (r *BashResult) BashExitCode() int { return r.ExitCode }
 // BashOutput returns the combined output. Implements tool.BashDenialResult.
 func (r *BashResult) BashOutput() string { return r.Output }
 
+// BashTimedOut reports whether the command was cut short by a timeout.
+// Implements tool.BashDenialResult.
+func (r *BashResult) BashTimedOut() bool { return r.TimedOut }
+
 // AppendOutput appends s to the output. Implements tool.BashDenialResult.
 func (r *BashResult) AppendOutput(s string) { r.Output += s }
 

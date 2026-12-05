@@ -17,9 +17,9 @@ type Env struct {
 	Excluder *tool.WorkspaceExcluder
 	// BashTimeoutCap is the authoritative execution-timeout cap for the bash
 	// tool, normally sourced from limits.tool_timeouts["bash"]. NewBashTool
-	// resolves it to whole seconds: caps above 600s clamp to 600s, and
-	// non-positive caps or caps that are not an exact multiple of one second
-	// fall back to 120s.
+	// resolves it to whole seconds: non-positive caps or caps that are not an
+	// exact multiple of one second fall back to 120s, and larger caps are
+	// preserved up to the platform's representable maximum.
 	BashTimeoutCap time.Duration
 	// GrepTimeout is the cooperative search deadline for the grep tool,
 	// normally sourced from limits.tool_timeouts["grep"]. The deadline is

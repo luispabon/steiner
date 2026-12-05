@@ -16,11 +16,13 @@ import (
 // mockBashResult implements BashDenialResult for testing.
 type mockBashResult struct {
 	exitCode int
+	timedOut bool
 	output   string
 }
 
 func (r *mockBashResult) BashExitCode() int     { return r.exitCode }
 func (r *mockBashResult) BashOutput() string    { return r.output }
+func (r *mockBashResult) BashTimedOut() bool    { return r.timedOut }
 func (r *mockBashResult) AppendOutput(s string) { r.output += s }
 
 // testSandbox satisfies SandboxWrapper for testing. It records the
@@ -659,6 +661,119 @@ func TestExecuteTool_BashSSHConfigSyntaxErrorNotClassified(t *testing.T) {
 	}
 	if strings.Contains(br.output, "outside the sandbox") {
 		t.Fatalf("output = %q, want no SSH fallback text for config syntax errors", br.output)
+	}
+}
+
+// TestExecuteTool_BashDenialSkipped_TimedOut pins that a timed-out result whose
+// partial output contains denial markers neither prompts for approval nor gets
+// denial guidance appended.
+func TestExecuteTool_BashDenialSkipped_TimedOut(t *testing.T) {
+	tests := []struct {
+		name   string
+		output string
+	}{
+		{"permission denied", "Permission denied /host/path"},
+		{"ssh config ownership", "Bad owner or permissions on /etc/ssh/ssh_config.d/10-main.conf"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			approver := &mockApprover{response: ApprovalResponse{Allow: true}}
+			var handlerCalls int
+			reg := NewRegistry(ToolDef{
+				Name: "bash",
+				Handler: func(_ context.Context, _ map[string]any) (any, error) {
+					handlerCalls++
+					return &mockBashResult{exitCode: 1, timedOut: true, output: tt.output}, nil
+				},
+			})
+			executor := NewExecutor(reg, config.Config{}, approver, t.TempDir(), "", &testSandbox{})
+			result, err := executor.Execute(context.Background(), "bash", "", map[string]any{"command": "cat /host/path"})
+			if err != nil {
+				t.Fatalf("Execute() error = %v, want nil", err)
+			}
+			if approver.called {
+				t.Fatalf("approver.RequestApproval() was called (reason %q), want no prompt for a timed-out result", approver.lastReq.Reason)
+			}
+			if handlerCalls != 1 {
+				t.Fatalf("handler call count = %d, want 1 (no retry)", handlerCalls)
+			}
+			br, ok := result.(*mockBashResult)
+			if !ok {
+				t.Fatalf("result type = %T, want *mockBashResult", result)
+			}
+			if br.output != tt.output {
+				t.Fatalf("output = %q, want unchanged %q", br.output, tt.output)
+			}
+		})
+	}
+}
+
+// TestExecuteTool_BashDenialSkipped_Cancelled pins that a cancelled run returns
+// its result unchanged even when the handler did not flag a timeout.
+func TestExecuteTool_BashDenialSkipped_Cancelled(t *testing.T) {
+	approver := &mockApprover{response: ApprovalResponse{Allow: true}}
+	var handlerCalls int
+	reg := NewRegistry(ToolDef{
+		Name: "bash",
+		Handler: func(_ context.Context, _ map[string]any) (any, error) {
+			handlerCalls++
+			return &mockBashResult{exitCode: 1, output: "Permission denied /host/path"}, nil
+		},
+	})
+	executor := NewExecutor(reg, config.Config{}, approver, t.TempDir(), "", &testSandbox{})
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	result, err := executor.Execute(ctx, "bash", "", map[string]any{"command": "cat /host/path"})
+	if err != nil {
+		t.Fatalf("Execute() error = %v, want nil", err)
+	}
+	if approver.called {
+		t.Fatalf("approver.RequestApproval() was called (reason %q), want no prompt after cancellation", approver.lastReq.Reason)
+	}
+	if handlerCalls != 1 {
+		t.Fatalf("handler call count = %d, want 1 (no retry)", handlerCalls)
+	}
+	br, ok := result.(*mockBashResult)
+	if !ok {
+		t.Fatalf("result type = %T, want *mockBashResult", result)
+	}
+	if br.output != "Permission denied /host/path" {
+		t.Fatalf("output = %q, want unchanged denial output", br.output)
+	}
+}
+
+// TestExecuteTool_BashDenialStillPrompts_NotTimedOut pins that the timeout guard
+// does not disable the normal denial retry.
+func TestExecuteTool_BashDenialStillPrompts_NotTimedOut(t *testing.T) {
+	approver := &mockApprover{response: ApprovalResponse{Allow: true}}
+	var handlerCalls int
+	reg := NewRegistry(ToolDef{
+		Name: "bash",
+		Handler: func(ctx context.Context, _ map[string]any) (any, error) {
+			handlerCalls++
+			if isIdentityWrapped(ctx) {
+				return &mockBashResult{exitCode: 0, output: "success"}, nil
+			}
+			return &mockBashResult{exitCode: 1, output: "Permission denied /host/path"}, nil
+		},
+	})
+	executor := NewExecutor(reg, config.Config{}, approver, t.TempDir(), "", &testSandbox{})
+	result, err := executor.Execute(context.Background(), "bash", "", map[string]any{"command": "cat /host/path"})
+	if err != nil {
+		t.Fatalf("Execute() error = %v, want nil", err)
+	}
+	if !approver.called {
+		t.Fatal("approver.RequestApproval() was not called, want prompt for a non-timed-out denial")
+	}
+	if handlerCalls != 2 {
+		t.Fatalf("handler call count = %d, want 2 (initial + retry)", handlerCalls)
+	}
+	br, ok := result.(*mockBashResult)
+	if !ok {
+		t.Fatalf("result type = %T, want *mockBashResult", result)
+	}
+	if br.exitCode != 0 || br.output != "success" {
+		t.Fatalf("result = %+v, want exitCode=0 output='success'", br)
 	}
 }
 

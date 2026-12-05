@@ -1928,7 +1928,7 @@ func TestChildBashSubsetPreservesTimeoutCap(t *testing.T) {
 
 	workDir := t.TempDir()
 	pp := tool.NewPathPolicy(workDir, config.PathsConfig{})
-	env := builtin.Env{WorkDir: workDir, PathPolicy: &pp, BashTimeoutCap: 300 * time.Second}
+	env := builtin.Env{WorkDir: workDir, PathPolicy: &pp, BashTimeoutCap: 6 * time.Hour}
 	parent := tool.NewRegistry(builtin.NewBashTool(env))
 
 	visible, execReg := buildChildRegistries(parent, []string{"bash"})
@@ -1945,15 +1945,15 @@ func TestChildBashSubsetPreservesTimeoutCap(t *testing.T) {
 	if ts == nil {
 		t.Fatal("child bash schema missing timeout_seconds")
 	}
-	if got := ts["maximum"]; got != 300 {
-		t.Errorf("child bash timeout_seconds maximum = %v, want 300", got)
+	if got := ts["maximum"]; got != 21600 {
+		t.Errorf("child bash timeout_seconds maximum = %v, want 21600", got)
 	}
 	if got := ts["default"]; got != 120 {
 		t.Errorf("child bash timeout_seconds default = %v, want 120", got)
 	}
 
 	ctx := context.WithValue(context.Background(), tool.SandboxWrapperKey{}, tool.ResolvedSandbox{Wrapper: tool.Unsandboxed{}})
-	resultValue, err := execDef.Handler(ctx, map[string]any{"command": "printf subset-ok", "timeout_seconds": 300})
+	resultValue, err := execDef.Handler(ctx, map[string]any{"command": "printf subset-ok", "timeout_seconds": 21600})
 	if err != nil {
 		t.Fatalf("child bash handler error = %v", err)
 	}

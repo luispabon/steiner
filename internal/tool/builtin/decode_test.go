@@ -618,6 +618,19 @@ func TestDecodeInput(t *testing.T) {
 		}
 	})
 
+	t.Run("BashInput rejects an out-of-range timeout without wrapping", func(t *testing.T) {
+		_, err := decodeInput[BashInput](map[string]any{
+			"command":         "echo hello",
+			"timeout_seconds": 1e30,
+		})
+		if err == nil {
+			t.Fatal("expected an error for an out-of-range timeout, got nil")
+		}
+		if !strings.Contains(err.Error(), "out of range") {
+			t.Errorf("error = %v, want an out-of-range parse error", err)
+		}
+	})
+
 	t.Run("float64 coerced to string", func(t *testing.T) {
 		result, err := decodeInput[MutateOperation](map[string]any{
 			"type":       "replace",

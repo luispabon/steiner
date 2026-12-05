@@ -43,6 +43,13 @@ func (e *Executor) handleBashDenial(ctx context.Context, ec *executionContext, r
 		return result, nil
 	}
 
+	// A timed-out or cancelled run kept only partial output. Its denial-like
+	// lines may precede the command that was actually cut short, so prompting
+	// to retry would replay a command the user already stopped.
+	if br.BashTimedOut() || ctx.Err() != nil {
+		return result, nil
+	}
+
 	output := br.BashOutput()
 	if isBashDenial(output) {
 		return e.handleSandboxDenial(ctx, ec, br, sandboxDenialParams{

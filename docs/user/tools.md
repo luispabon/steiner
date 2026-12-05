@@ -75,7 +75,7 @@ Sub-agents get a per-type subset of these tools. MCP tools reach children only t
 
 When output does not fit, Steiner keeps the start and end and marks the omitted bytes. On a nonzero exit, stderr gets priority. Steiner attempts to save the captured output, capped at 1 MiB, to `.steiner/tmp/bash-output/` in the working directory. When saved, the result's `file_path` lets the model page through it with `read`. A timed-out command returns the output captured so far.
 
-The per-call `bash` timeout is capped by `limits.tool_timeouts.bash` (600s by default). See the [`limits` block](configuration.md#limits-block).
+The model selects a per-call `timeout_seconds` (120s by default, or the cap when lower), clamped to `limits.tool_timeouts.bash` (600s by default). The configured cap has no fixed ceiling, so raise it for long unattended commands. An enclosing run, sub-agent, or cancellation deadline can still end the call sooner. See the [`limits` block](configuration.md#limits-block).
 
 ### Saved output and privacy
 

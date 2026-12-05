@@ -100,9 +100,9 @@ func registryTestConfig() config.Config {
 	}
 }
 
-// TestBashToolTimeoutCeilingFromConfig proves a 600-second configured cap
-// reaches the bash schema unchanged, so the model can request the full ceiling.
-func TestBashToolTimeoutCeilingFromConfig(t *testing.T) {
+// TestBashToolTimeoutDefaultFromConfig proves the 600-second default
+// configured cap reaches the bash schema unchanged.
+func TestBashToolTimeoutDefaultFromConfig(t *testing.T) {
 	cfg := registryTestConfig()
 	cfg.Limits.ToolTimeouts = map[string]config.Duration{"bash": config.MustDuration("600s")}
 
@@ -118,6 +118,30 @@ func TestBashToolTimeoutCeilingFromConfig(t *testing.T) {
 	}
 	if got := ts["maximum"]; got != 600 {
 		t.Errorf("timeout_seconds maximum = %v, want 600", got)
+	}
+	if got := ts["default"]; got != 120 {
+		t.Errorf("timeout_seconds default = %v, want 120", got)
+	}
+}
+
+// TestBashToolTimeoutAboveFormerCeilingFromConfig proves a configured cap above
+// the former 600-second ceiling flows to the bash schema unchanged.
+func TestBashToolTimeoutAboveFormerCeilingFromConfig(t *testing.T) {
+	cfg := registryTestConfig()
+	cfg.Limits.ToolTimeouts = map[string]config.Duration{"bash": config.MustDuration("6h")}
+
+	registry := runtimeRegistryWithSinkAndMode(cfg, t.TempDir(), nil, false, nil, nil, nil, nil)
+	def, ok := registry.Get("bash")
+	if !ok {
+		t.Fatal("registry missing bash")
+	}
+	props, _ := def.ParameterSchema["properties"].(map[string]any)
+	ts, _ := props["timeout_seconds"].(map[string]any)
+	if ts == nil {
+		t.Fatal("schema missing timeout_seconds")
+	}
+	if got := ts["maximum"]; got != 21600 {
+		t.Errorf("timeout_seconds maximum = %v, want 21600", got)
 	}
 	if got := ts["default"]; got != 120 {
 		t.Errorf("timeout_seconds default = %v, want 120", got)
