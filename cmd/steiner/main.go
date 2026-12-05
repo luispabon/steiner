@@ -42,10 +42,6 @@ func executeRootCommand(args []string) error {
 	return cmd.Execute()
 }
 
-func normalizeRootResumeArgs(args []string) []string {
-	return normalizeRootResumeArgsForCommand(args, newRootCommand())
-}
-
 func normalizeRootResumeArgsForCommand(args []string, cmd *cobra.Command) []string {
 	normalized := make([]string, 0, len(args))
 	for i := 0; i < len(args); i++ {

@@ -1896,6 +1896,21 @@ func TestNormalizeRootResumeArgsPreservesSetValues(t *testing.T) {
 			want: []string{"--log-file", "session.log", "--resume=id"},
 		},
 		{
+			name: "value flag value is dash boundary",
+			args: []string{"--log-file", "--", "--resume", "id"},
+			want: []string{"--log-file", "--", "--resume=id"},
+		},
+		{
+			name: "value flag value is oneshot",
+			args: []string{"--log-file", "oneshot", "--resume", "id"},
+			want: []string{"--log-file", "oneshot", "--resume=id"},
+		},
+		{
+			name: "oneshot boundary after value flag",
+			args: []string{"--log-file", "session.log", "oneshot", "--resume", "run-id"},
+			want: []string{"--log-file", "session.log", "oneshot", "--resume", "run-id"},
+		},
+		{
 			name: "bare resume",
 			args: []string{"--resume"},
 			want: []string{"--resume"},
@@ -1919,8 +1934,8 @@ func TestNormalizeRootResumeArgsPreservesSetValues(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := normalizeRootResumeArgs(tt.args); !slices.Equal(got, tt.want) {
-				t.Fatalf("normalizeRootResumeArgs(%q) = %q, want %q", tt.args, got, tt.want)
+			if got := normalizeRootResumeArgsForCommand(tt.args, newRootCommand()); !slices.Equal(got, tt.want) {
+				t.Fatalf("normalizeRootResumeArgsForCommand(%q) = %q, want %q", tt.args, got, tt.want)
 			}
 		})
 	}
