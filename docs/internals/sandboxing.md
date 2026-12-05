@@ -43,3 +43,5 @@ A lost session tmp directory is recovered before the next wrapped command and by
 ## Status
 
 `PrereqCheck` checks the platform, then bwrap on `PATH`, then runs the probe `bwrap --ro-bind / / true` (`internal/sandbox/probe.go`). A failed check gives status `unavailable`; a nested `bwrap` that cannot create namespaces fails the probe the same way. The other status values are `active` and `bypassed` (`sandbox.enabled` false, for example `--unsafe`).
+
+`recordSandboxDisabledBy` (`internal/config/load.go`) records `cli_set` when a CLI patch disables the sandbox, clears the source when a patch enables it, and leaves it unchanged when the field is absent. File patches use their own source labels. `applyCLIOverrides` (`internal/config/load_override.go`) applies `--unsafe` after patches and records `cli_unsafe`, even if a patch enabled the sandbox. `buildRuntimeSandbox` (`cmd/steiner/runtime_build_sandbox.go`) returns the recorded source as the bypass detail when configuration disables the sandbox. The interactive startup status in `internal/tui/model_init.go` names `--set` specifically for a bypass attributed to `cli_set`.
