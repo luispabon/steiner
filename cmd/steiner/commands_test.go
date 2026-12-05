@@ -831,7 +831,7 @@ func TestResumeWithExecRejected(t *testing.T) {
 		},
 		{
 			name: "space separated",
-			args: normalizeRootResumeArgs([]string{"--resume", "some-uuid", "--exec"}),
+			args: normalizeRootResumeArgsForCommand([]string{"--resume", "some-uuid", "--exec"}, newRootCommand()),
 		},
 	}
 
@@ -862,7 +862,7 @@ func TestResumeBareDoesNotConsumeFollowingOption(t *testing.T) {
 	cmd := newRootCommand()
 	var stdout bytes.Buffer
 	cmd.SetOut(&stdout)
-	cmd.SetArgs(normalizeRootResumeArgs([]string{"--resume", "--exec", "prompt"}))
+	cmd.SetArgs(normalizeRootResumeArgsForCommand([]string{"--resume", "--exec", "prompt"}, newRootCommand()))
 
 	if err := cmd.Execute(); err != nil {
 		t.Fatalf("Execute() error = %v", err)
@@ -912,8 +912,8 @@ func TestNormalizeRootResumeArgs(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := normalizeRootResumeArgs(tt.args); !slices.Equal(got, tt.want) {
-				t.Fatalf("normalizeRootResumeArgs(%q) = %q, want %q", tt.args, got, tt.want)
+			if got := normalizeRootResumeArgsForCommand(tt.args, newRootCommand()); !slices.Equal(got, tt.want) {
+				t.Fatalf("normalizeRootResumeArgsForCommand(%q) = %q, want %q", tt.args, got, tt.want)
 			}
 		})
 	}
