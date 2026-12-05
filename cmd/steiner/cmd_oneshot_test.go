@@ -136,6 +136,53 @@ func TestOneshotCommandRun(t *testing.T) {
 	}
 }
 
+func TestOneshotCommandRefusesCLISetDisabledSubAgents(t *testing.T) {
+	oldBuildRuntime := buildRuntime
+	oldNewOrchestrator := newOneshotOrchestrator
+	t.Cleanup(func() {
+		buildRuntime = oldBuildRuntime
+		newOneshotOrchestrator = oldNewOrchestrator
+	})
+
+	configPath := writeCLISetTestConfig(t)
+	buildRuntime = func(_ context.Context, cmd *cobra.Command, flags *cliFlags) (cliRuntime, error) {
+		cfg, err := loadRuntimeConfig(cmd, flags, "")
+		if err != nil {
+			return cliRuntime{}, err
+		}
+		return cliRuntime{cfg: cfg, projectRoot: t.TempDir(), events: output.NoopSink{}}, nil
+	}
+	newOneshotOrchestrator = func(oneshot.Dependencies) (oneshotOrchestrator, error) {
+		t.Error("oneshot orchestrator constructed with sub_agent.enabled=false from --set")
+		return &fakeOneshotOrchestrator{}, nil
+	}
+
+	tests := []struct {
+		name string
+		args []string
+	}{
+		{name: "run", args: []string{"build the parser"}},
+		{name: "resume", args: []string{"--resume", "run-123"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cmd := newRootCommand()
+			var stdout, stderr bytes.Buffer
+			cmd.SetOut(&stdout)
+			cmd.SetErr(&stderr)
+			cmd.SetArgs(append([]string{"--config", configPath, "--set", "sub_agent.enabled=false", "oneshot"}, tt.args...))
+
+			err := cmd.Execute()
+			if err == nil {
+				t.Fatal("Execute() error = nil, want the disabled sub-agent refusal")
+			}
+			if got, want := err.Error(), "oneshot unavailable: sub-agents are disabled in config"; got != want {
+				t.Fatalf("Execute() error = %q, want %q", got, want)
+			}
+		})
+	}
+}
+
 func TestOneshotCommandResume(t *testing.T) {
 	oldBuildRuntime := buildRuntime
 	oldNewOrchestrator := newOneshotOrchestrator

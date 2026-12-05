@@ -176,6 +176,69 @@ func TestExecMaxTurnsDedicatedFlagSemantics(t *testing.T) {
 	}
 }
 
+func TestExecPositiveMaxTurnsBeatsCLISetLimit(t *testing.T) {
+	tests := []struct {
+		name string
+		args []string
+		want int
+	}{
+		{name: "positive flag beats set", args: []string{"--exec", "--max-turns", "5", "--set", "limits.max_turns=9", "prompt"}, want: 5},
+		{name: "set applies without flag", args: []string{"--exec", "--set", "limits.max_turns=9", "prompt"}, want: 9},
+	}
+
+	configPath := writeCLISetTestConfig(t)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			oldBuildRuntime := buildRuntime
+			t.Cleanup(func() { buildRuntime = oldBuildRuntime })
+
+			var runMaxTurns int
+			var sawRunStarted bool
+			buildRuntime = func(_ context.Context, cmd *cobra.Command, flags *cliFlags) (cliRuntime, error) {
+				cfg, err := loadRuntimeConfig(cmd, flags, "")
+				if err != nil {
+					return cliRuntime{}, err
+				}
+				return cliRuntime{
+					cfg: cfg,
+					provider: &fakeProvider{responses: []provider.ChatResponse{{
+						Message:      provider.Message{Role: provider.MessageRoleAssistant, Content: "done"},
+						FinishReason: "stop",
+					}}},
+					registry: tool.NewRegistry(),
+					workDir:  t.TempDir(),
+					homeDir:  t.TempDir(),
+					human:    output.NewStream(io.Discard),
+					status:   output.NewStream(io.Discard),
+					events: output.SinkFunc(func(ev output.Event) {
+						if ev.Type != output.EventTypeRunStarted {
+							return
+						}
+						if payload, ok := ev.Payload.(output.RunStartedEvent); ok {
+							runMaxTurns = payload.MaxTurns
+							sawRunStarted = true
+						}
+					}),
+				}, nil
+			}
+
+			cmd := newRootCommand()
+			cmd.SetOut(io.Discard)
+			cmd.SetErr(io.Discard)
+			cmd.SetArgs(append([]string{"--config", configPath}, tt.args...))
+			if err := cmd.Execute(); err != nil {
+				t.Fatalf("Execute() error = %v", err)
+			}
+			if !sawRunStarted {
+				t.Fatal("run_started event not observed")
+			}
+			if runMaxTurns != tt.want {
+				t.Fatalf("run max turns = %d, want %d", runMaxTurns, tt.want)
+			}
+		})
+	}
+}
+
 func TestExecModeEmptyPromptReturnsError(t *testing.T) {
 	oldBuildRuntime := buildRuntime
 	t.Cleanup(func() { buildRuntime = oldBuildRuntime })

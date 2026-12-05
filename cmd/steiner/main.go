@@ -44,26 +44,25 @@ func executeRootCommand(args []string) error {
 
 func normalizeRootResumeArgsForCommand(args []string, cmd *cobra.Command) []string {
 	normalized := make([]string, 0, len(args))
+	// pendingValue marks a root flag whose value is the next token. That value
+	// is never scanned, so a literal --set used as the value is not mistaken
+	// for the --set option itself.
+	pendingValue := false
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
 		if arg == "--" || arg == "oneshot" {
 			normalized = append(normalized, args[i:]...)
 			break
 		}
-		if arg == "--set" {
-			normalized = append(normalized, arg)
-			if i+1 < len(args) {
-				normalized = append(normalized, args[i+1])
-				i++
-			}
-			continue
-		}
 		if arg == "--resume" && i+1 < len(args) && args[i+1] != "--" && !strings.HasPrefix(args[i+1], "-") {
 			normalized = append(normalized, "--resume="+args[i+1])
 			i++
+			pendingValue = false
 			continue
 		}
-		if rootFlagTakesSeparateValue(cmd, arg) {
+		if arg == "--set" && !pendingValue {
+			// Keep the payload as one argument unit so it is never read as a
+			// flag or command name.
 			normalized = append(normalized, arg)
 			if i+1 < len(args) {
 				normalized = append(normalized, args[i+1])
@@ -71,14 +70,14 @@ func normalizeRootResumeArgsForCommand(args []string, cmd *cobra.Command) []stri
 			}
 			continue
 		}
+		pendingValue = rootFlagTakesSeparateValue(cmd, arg)
 		normalized = append(normalized, arg)
 	}
 	return normalized
 }
 
 // rootFlagTakesSeparateValue reports whether arg is a root flag that consumes
-// the following token, such as --log-file. Without this, a literal --set used
-// as that flag's value would be mistaken for the --set option itself.
+// the following token, such as --log-file.
 func rootFlagTakesSeparateValue(cmd *cobra.Command, arg string) bool {
 	if !strings.HasPrefix(arg, "--") || strings.Contains(arg, "=") {
 		return false

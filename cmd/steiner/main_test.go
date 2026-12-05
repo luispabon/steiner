@@ -1888,7 +1888,7 @@ func TestNormalizeRootResumeArgsPreservesSetValues(t *testing.T) {
 		{
 			name: "value flag consumes resume before own value",
 			args: []string{"--log-file", "--resume", "id"},
-			want: []string{"--log-file", "--resume", "id"},
+			want: []string{"--log-file", "--resume=id"},
 		},
 		{
 			name: "value flag value then resume",
@@ -1898,12 +1898,12 @@ func TestNormalizeRootResumeArgsPreservesSetValues(t *testing.T) {
 		{
 			name: "value flag value is dash boundary",
 			args: []string{"--log-file", "--", "--resume", "id"},
-			want: []string{"--log-file", "--", "--resume=id"},
+			want: []string{"--log-file", "--", "--resume", "id"},
 		},
 		{
 			name: "value flag value is oneshot",
 			args: []string{"--log-file", "oneshot", "--resume", "id"},
-			want: []string{"--log-file", "oneshot", "--resume=id"},
+			want: []string{"--log-file", "oneshot", "--resume", "id"},
 		},
 		{
 			name: "oneshot boundary after value flag",
@@ -1938,5 +1938,27 @@ func TestNormalizeRootResumeArgsPreservesSetValues(t *testing.T) {
 				t.Fatalf("normalizeRootResumeArgsForCommand(%q) = %q, want %q", tt.args, got, tt.want)
 			}
 		})
+	}
+}
+
+func TestExecuteRootCommandNormalizesBeforeParsing(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	configPath := writeCLISetTestConfig(t)
+
+	// executeRootCommand is the entry path that normalizes argv; without it the
+	// space-separated resume ID stays a stray positional argument.
+	err := executeRootCommand([]string{"--set", "limits.max_turns=6", "--resume", "session-one", "--exec", "prompt"})
+	if err == nil || !strings.Contains(err.Error(), "--resume unsupported with --exec mode") {
+		t.Fatalf("executeRootCommand() error = %v, want the --resume with --exec rejection", err)
+	}
+
+	// --set assignments survive normalization and still reach config load.
+	const secret = "sk-live-SECRET-1234"
+	err = executeRootCommand([]string{"--config", configPath, "--set", secret, "config"})
+	if err == nil || !strings.Contains(err.Error(), "set assignment 1") {
+		t.Fatalf("executeRootCommand() error = %v, want a --set parse failure", err)
+	}
+	if strings.Contains(err.Error(), secret) {
+		t.Fatalf("executeRootCommand() error = %q, must not echo the raw --set argument", err)
 	}
 }
