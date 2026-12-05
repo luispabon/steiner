@@ -8,20 +8,20 @@ import (
 )
 
 func applyEnvOverrides(cfg *Config, env map[string]string) error {
-	return applyEnvOverridesMasked(cfg, env, nil)
+	if err := applyEnvOverridesMasked(cfg, env, nil); err != nil {
+		return err
+	}
+	// The selector resolves against the catalog available at call time; Load
+	// calls applyEnvModelOverride itself after the CLI patches are applied.
+	return applyEnvModelOverride(cfg, envLookup(env))
 }
 
 // applyEnvOverridesMasked applies environment overrides, skipping the integer
-// destinations that mask marks because a CLI patch assigns the same field.
+// destinations that mask marks because a CLI patch assigns the same field. The
+// STEINER_MODEL selector is applied separately: Load resolves it after the CLI
+// patches build the model catalog.
 func applyEnvOverridesMasked(cfg *Config, env map[string]string, mask envIntMask) error {
-	lookup := func(name string) (string, bool) {
-		value, ok := env[name]
-		return value, ok
-	}
-
-	if err := applyEnvModelOverride(cfg, lookup); err != nil {
-		return err
-	}
+	lookup := envLookup(env)
 
 	if err := applyEnvIntOverrides(cfg, lookup, mask); err != nil {
 		return err
@@ -30,6 +30,13 @@ func applyEnvOverridesMasked(cfg *Config, env map[string]string, mask envIntMask
 	applyEnvSearchOverrides(cfg, lookup)
 
 	return nil
+}
+
+func envLookup(env map[string]string) func(string) (string, bool) {
+	return func(name string) (string, bool) {
+		value, ok := env[name]
+		return value, ok
+	}
 }
 
 // envIntMask marks integer destinations that a CLI patch assigns. It is indexed

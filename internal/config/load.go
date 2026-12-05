@@ -18,6 +18,8 @@ type CLIOverrides struct {
 	Profile    string
 	Verbose    bool
 	Unsafe     bool
+	// Set holds raw --set PATH=VALUE assignments in command-line order.
+	Set []string
 }
 
 // LoadOptions contains options for loading configuration.
@@ -70,7 +72,19 @@ func Load(opts LoadOptions) (Config, error) {
 		recordSandboxDisabledBy(&cfg, patch, item.project)
 	}
 
-	if err := applyEnvOverrides(&cfg, env); err != nil {
+	patches, err := parseCLISetPatches(opts.CLI.Set)
+	if err != nil {
+		return Config{}, err
+	}
+	if err := applyEnvOverridesMasked(&cfg, env, envIntMaskFromPatches(patches...)); err != nil {
+		return Config{}, err
+	}
+	for _, patch := range patches {
+		applyPatch(&cfg, patch)
+	}
+	// STEINER_MODEL is an independent selector, so it is resolved against the
+	// model catalog the file and set layers produced, not an earlier one.
+	if err := applyEnvModelOverride(&cfg, envLookup(env)); err != nil {
 		return Config{}, err
 	}
 	if err := applyCLIOverrides(&cfg, opts.CLI); err != nil {
@@ -93,6 +107,24 @@ func Load(opts LoadOptions) (Config, error) {
 	cfg.Models.Effective = effective
 
 	return cfg, nil
+}
+
+// parseCLISetPatches decodes each raw --set assignment exactly once, in
+// command-line order. A failure names its 1-based occurrence; the parser's
+// errors never echo the assignment text.
+func parseCLISetPatches(assignments []string) ([]configPatch, error) {
+	if len(assignments) == 0 {
+		return nil, nil
+	}
+	patches := make([]configPatch, 0, len(assignments))
+	for i, assignment := range assignments {
+		set, err := parseCLISet(assignment)
+		if err != nil {
+			return nil, fmt.Errorf("set assignment %d: %w", i+1, err)
+		}
+		patches = append(patches, set.patch)
+	}
+	return patches, nil
 }
 
 // checkProjectTrust refuses an existing, untrusted project config layer. A

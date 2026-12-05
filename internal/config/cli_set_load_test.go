@@ -1,6 +1,9 @@
 package config
 
 import (
+	"errors"
+	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -224,5 +227,483 @@ func TestApplyEnvOverridesWithoutMaskRejectsMalformedEnv(t *testing.T) {
 				t.Errorf("error = %q, want it to name %s", err, tc.envName)
 			}
 		})
+	}
+}
+
+// cliSetBaseConfigYAML is the smallest fixture that passes validation: one
+// provider, one model definition, and a default profile with one sub-agent.
+const cliSetBaseConfigYAML = `providers:
+  local:
+    type: openai_compat
+    base_url: http://localhost:11434/v1
+models:
+  definitions:
+    default:
+      provider: local
+      id: base
+  profiles:
+    default:
+      default_model: default
+      sub_agents:
+        code: default
+`
+
+// cliSetLoadOptions writes a global and a project config layer and returns
+// load options for them. An empty layer is left absent.
+func cliSetLoadOptions(t *testing.T, globalYAML, projectYAML string, env map[string]string, cli CLIOverrides) LoadOptions {
+	t.Helper()
+	if env == nil {
+		env = map[string]string{}
+	}
+	tempDir := t.TempDir()
+	homeDir := filepath.Join(tempDir, "home")
+	projectDir := filepath.Join(tempDir, "project")
+	if globalYAML != "" {
+		path := filepath.Join(homeDir, ".config", "steiner", "config.yaml")
+		mustMkdirAll(t, filepath.Dir(path))
+		writeFile(t, path, globalYAML)
+	}
+	if projectYAML != "" {
+		path := filepath.Join(projectDir, ".steiner", "config.yaml")
+		mustMkdirAll(t, filepath.Dir(path))
+		writeFile(t, path, projectYAML)
+	}
+	return LoadOptions{HomeDir: homeDir, WorkingDir: projectDir, Env: env, CLI: cli}
+}
+
+func loadCLISetConfigResult(t *testing.T, globalYAML, projectYAML string, env map[string]string, cli CLIOverrides) (Config, error) {
+	t.Helper()
+	return loadTrusted(cliSetLoadOptions(t, globalYAML, projectYAML, env, cli))
+}
+
+func loadCLISetConfig(t *testing.T, globalYAML, projectYAML string, env map[string]string, cli CLIOverrides) Config {
+	t.Helper()
+	cfg, err := loadCLISetConfigResult(t, globalYAML, projectYAML, env, cli)
+	if err != nil {
+		t.Fatalf("Load() error = %v", err)
+	}
+	return cfg
+}
+
+func TestLoadCLISetPrecedence(t *testing.T) {
+	globalYAML := cliSetBaseConfigYAML + `sub_agent:
+  max_parallel: 2
+limits:
+  max_turns: 20
+  max_tokens: 1000
+paths:
+  project_root_only: true
+logging:
+  level: warn
+`
+	projectYAML := cliSetBaseConfigYAML + `sub_agent:
+  max_parallel: 3
+limits:
+  max_turns: 30
+paths:
+  project_root_only: false
+logging:
+  level: error
+`
+	env := map[string]string{
+		"STEINER_SUB_AGENTS_MAX_PARALLEL": "4",
+		"STEINER_MAX_TURNS":               "40",
+		"STEINER_LOG_LEVEL":               "debug",
+		"STEINER_LOG_FILE":                "/tmp/steiner-cli-set.log",
+	}
+	cfg := loadCLISetConfig(t, globalYAML, projectYAML, env, CLIOverrides{Set: []string{
+		"sub_agent.max_parallel=5",
+		"limits.max_turns=10",
+		"limits.max_tokens=2000",
+		"limits.tool_output_max_bytes=8192",
+		"limits.max_parallel_tools=2",
+		"tui.fps=25",
+		"logging.level=info",
+	}})
+
+	checks := []struct {
+		name string
+		got  any
+		want any
+	}{
+		{"sub_agent.max_parallel", cfg.SubAgent.MaxParallel, 5},
+		{"limits.max_turns", cfg.Limits.MaxTurns, 10},
+		{"limits.max_tokens", cfg.Limits.MaxTokens, 2000},
+		{"limits.tool_output_max_bytes", cfg.Limits.ToolOutputMaxBytes, 8192},
+		{"limits.max_parallel_tools", cfg.Limits.MaxParallelTools, 2},
+		{"tui.fps", cfg.TUI.FPS, 25},
+		{"logging.level", cfg.Logging.Level, "info"},
+		{"logging.file", cfg.Logging.File, "/tmp/steiner-cli-set.log"},
+		{"paths.project_root_only", cfg.Paths.ProjectRootOnly, false},
+	}
+	for _, check := range checks {
+		if check.got != check.want {
+			t.Errorf("%s = %v, want %v", check.name, check.got, check.want)
+		}
+	}
+}
+
+func TestLoadCLISetOverridesMalformedSameFieldEnv(t *testing.T) {
+	tests := []struct {
+		name       string
+		assignment string
+		envName    string
+		get        func(*Config) int
+		want       int
+	}{
+		{name: "sub agent max parallel", assignment: "sub_agent.max_parallel=5", envName: "STEINER_SUB_AGENTS_MAX_PARALLEL", get: func(c *Config) int { return c.SubAgent.MaxParallel }, want: 5},
+		{name: "sub agent max parallel parent object", assignment: `sub_agent={"max_parallel": 6}`, envName: "STEINER_SUB_AGENTS_MAX_PARALLEL", get: func(c *Config) int { return c.SubAgent.MaxParallel }, want: 6},
+		{name: "tui fps", assignment: "tui.fps=24", envName: "STEINER_TUI_FPS", get: func(c *Config) int { return c.TUI.FPS }, want: 24},
+		{name: "limits max turns zero", assignment: "limits.max_turns=0", envName: "STEINER_MAX_TURNS", get: func(c *Config) int { return c.Limits.MaxTurns }, want: 0},
+		{name: "limits max turns parent object zero", assignment: `limits={"max_turns": 0}`, envName: "STEINER_MAX_TURNS", get: func(c *Config) int { return c.Limits.MaxTurns }, want: 0},
+		{name: "limits max tokens", assignment: "limits.max_tokens=2048", envName: "STEINER_MAX_TOKENS", get: func(c *Config) int { return c.Limits.MaxTokens }, want: 2048},
+		{name: "limits max tokens parent object", assignment: `limits={"max_tokens": 3000}`, envName: "STEINER_MAX_TOKENS", get: func(c *Config) int { return c.Limits.MaxTokens }, want: 3000},
+		{name: "limits tool output max bytes", assignment: "limits.tool_output_max_bytes=1234", envName: "STEINER_TOOL_OUTPUT_MAX_BYTES", get: func(c *Config) int { return c.Limits.ToolOutputMaxBytes }, want: 1234},
+		{name: "limits max parallel tools", assignment: "limits.max_parallel_tools=1", envName: "STEINER_MAX_PARALLEL_TOOLS", get: func(c *Config) int { return c.Limits.MaxParallelTools }, want: 1},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			env := map[string]string{tc.envName: "not-a-number"}
+			cfg := loadCLISetConfig(t, "", cliSetBaseConfigYAML, env, CLIOverrides{Set: []string{tc.assignment}})
+			if got := tc.get(&cfg); got != tc.want {
+				t.Errorf("%s = %d, want %d", tc.envName, got, tc.want)
+			}
+			if _, err := loadCLISetConfigResult(t, "", cliSetBaseConfigYAML, env, CLIOverrides{}); err == nil {
+				t.Errorf("Load() without --set error = nil; malformed %s must fail", tc.envName)
+			}
+		})
+	}
+}
+
+func otherEnvIntAssignment(t *testing.T, envName string) string {
+	t.Helper()
+	for _, d := range envIntDestinations() {
+		if d.envName != envName {
+			return d.assignment
+		}
+	}
+	t.Fatalf("no integer env destination other than %s", envName)
+	return ""
+}
+
+func TestLoadCLISetLeavesUnrelatedMalformedEnv(t *testing.T) {
+	for _, tc := range envIntDestinations() {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := loadCLISetConfigResult(t, "", cliSetBaseConfigYAML,
+				map[string]string{tc.envName: "not-a-number"},
+				CLIOverrides{Set: []string{otherEnvIntAssignment(t, tc.envName)}})
+			if err == nil {
+				t.Fatalf("Load() error = nil; an unrelated malformed %s must fail", tc.envName)
+			}
+			if !strings.Contains(err.Error(), tc.envName) {
+				t.Errorf("error = %q, want it to name %s", err, tc.envName)
+			}
+		})
+	}
+}
+
+func TestLoadCLISetAppliesAssignmentsInOrder(t *testing.T) {
+	tests := []struct {
+		name  string
+		set   []string
+		check func(*testing.T, Config)
+	}{
+		{
+			name: "later scalar wins",
+			set:  []string{"logging.level=warn", "logging.level=error"},
+			check: func(t *testing.T, cfg Config) {
+				if got := cfg.Logging.Level; got != "error" {
+					t.Errorf("logging.level = %q, want error", got)
+				}
+			},
+		},
+		{
+			name: "list replacement keeps commas",
+			set:  []string{`paths.exclude_patterns=["**/a/**"]`, `paths.exclude_patterns=["**/b,b/**", "**/c/**"]`},
+			check: func(t *testing.T, cfg Config) {
+				want := []string{"**/b,b/**", "**/c/**"}
+				if got := cfg.Paths.ExcludePatterns; !reflect.DeepEqual(got, want) {
+					t.Errorf("paths.exclude_patterns = %#v, want %#v", got, want)
+				}
+			},
+		},
+		{
+			name: "empty list clears",
+			set:  []string{`paths.exclude_patterns=["**/a/**"]`, `paths.exclude_patterns=[]`},
+			check: func(t *testing.T, cfg Config) {
+				if got := cfg.Paths.ExcludePatterns; len(got) != 0 {
+					t.Errorf("paths.exclude_patterns = %#v, want empty", got)
+				}
+			},
+		},
+		{
+			name: "bool assignment applies",
+			set:  []string{"sandbox.enabled=false"},
+			check: func(t *testing.T, cfg Config) {
+				if got := cfg.Sandbox.Enabled; got {
+					t.Error("sandbox.enabled = true, want false")
+				}
+			},
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := loadCLISetConfig(t, "", cliSetBaseConfigYAML, nil, CLIOverrides{Set: tc.set})
+			tc.check(t, cfg)
+		})
+	}
+}
+
+func TestLoadCLISetMergesTypedMapEntries(t *testing.T) {
+	cfg := loadCLISetConfig(t, "", cliSetBaseConfigYAML, nil, CLIOverrides{Set: []string{
+		"providers.local.base_url=http://set.example/v1",
+		"models.profiles.default.sub_agents.explore=default",
+	}})
+
+	provider := cfg.Providers["local"]
+	if got, want := provider.BaseURL, "http://set.example/v1"; got != want {
+		t.Errorf("providers.local.base_url = %q, want %q", got, want)
+	}
+	if got, want := provider.Type, ProviderTypeOpenAICompat; got != want {
+		t.Errorf("providers.local.type = %q, want %q", got, want)
+	}
+	agents := cfg.Models.Profiles["default"].SubAgents
+	if agents["code"] != "default" || agents["explore"] != "default" {
+		t.Errorf("models.profiles.default.sub_agents = %#v, want code and explore preserved", agents)
+	}
+}
+
+// cliSetMapsBaseYAML carries the three replacement maps (model params,
+// model extra_params, and custom tool parameters) plus a merging map.
+const cliSetMapsBaseYAML = `providers:
+  local:
+    type: openai_compat
+    base_url: http://localhost:11434/v1
+models:
+  definitions:
+    default:
+      provider: local
+      id: base
+      params:
+        temperature: 0.1
+        top_p: 0.5
+      extra_params:
+        seed: 1
+        label: keep
+  profiles:
+    default:
+      default_model: default
+      sub_agents:
+        code: default
+tools:
+  example:
+    exec: echo
+    timeout: 5s
+    parameters:
+      temperature: 0.1
+      top_p: 0.5
+`
+
+func TestLoadCLISetReplacementMaps(t *testing.T) {
+	tests := []struct {
+		name  string
+		set   []string
+		check func(*testing.T, Config)
+	}{
+		{
+			name: "nested params assignment drops siblings",
+			set:  []string{"models.definitions.default.params.temperature=0.9"},
+			check: func(t *testing.T, cfg Config) {
+				want := map[string]any{"temperature": 0.9}
+				if got := cfg.Models.Definitions["default"].Params; !reflect.DeepEqual(got, want) {
+					t.Errorf("models.definitions.default.params = %#v, want %#v", got, want)
+				}
+			},
+		},
+		{
+			name: "empty params object clears the map",
+			set:  []string{"models.definitions.default.params={}"},
+			check: func(t *testing.T, cfg Config) {
+				if got := cfg.Models.Definitions["default"].Params; len(got) != 0 {
+					t.Errorf("models.definitions.default.params = %#v, want empty", got)
+				}
+			},
+		},
+		{
+			name: "empty extra_params object clears the map",
+			set:  []string{"models.definitions.default.extra_params={}"},
+			check: func(t *testing.T, cfg Config) {
+				if got := cfg.Models.Definitions["default"].ExtraParams; len(got) != 0 {
+					t.Errorf("models.definitions.default.extra_params = %#v, want empty", got)
+				}
+			},
+		},
+		{
+			name: "nested tool parameters assignment drops siblings",
+			set:  []string{"tools.example.parameters.top_p=0.9"},
+			check: func(t *testing.T, cfg Config) {
+				want := map[string]any{"top_p": 0.9}
+				if got := cfg.Tools["example"].Parameters; !reflect.DeepEqual(got, want) {
+					t.Errorf("tools.example.parameters = %#v, want %#v", got, want)
+				}
+			},
+		},
+		{
+			name: "empty merge map object keeps entries",
+			set:  []string{"models.profiles.default.sub_agents={}"},
+			check: func(t *testing.T, cfg Config) {
+				if got := cfg.Models.Profiles["default"].SubAgents["code"]; got != "default" {
+					t.Errorf("models.profiles.default.sub_agents[code] = %q, want default", got)
+				}
+			},
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := loadCLISetConfig(t, "", cliSetMapsBaseYAML, nil, CLIOverrides{Set: tc.set})
+			tc.check(t, cfg)
+		})
+	}
+}
+
+func TestLoadCLISetRepairsSemanticInvalidValue(t *testing.T) {
+	cfg := loadCLISetConfig(t, "", cliSetBaseConfigYAML, nil, CLIOverrides{Set: []string{
+		"limits.max_tokens=0",
+		"limits.max_tokens=500",
+	}})
+	if got := cfg.Limits.MaxTokens; got != 500 {
+		t.Errorf("limits.max_tokens = %d, want 500 after the repair", got)
+	}
+
+	_, err := loadCLISetConfigResult(t, "", cliSetBaseConfigYAML, nil, CLIOverrides{Set: []string{"limits.max_tokens=0"}})
+	if err == nil || !strings.Contains(err.Error(), "limits.max_tokens must be at least 1") {
+		t.Fatalf("Load() error = %v, want limits.max_tokens validation failure", err)
+	}
+}
+
+func TestLoadCLISetModelSelectorUsesCombinedCatalog(t *testing.T) {
+	defineEnvModel := []string{
+		"models.definitions.envmodel.provider=local",
+		"models.definitions.envmodel.id=env-backend",
+	}
+	tests := []struct {
+		name         string
+		env          map[string]string
+		model        string
+		wantOverride string
+		wantActive   string
+	}{
+		{
+			name:         "env selector resolves against set catalog",
+			env:          map[string]string{"STEINER_MODEL": "envmodel"},
+			wantOverride: "envmodel",
+			wantActive:   "envmodel",
+		},
+		{
+			name:         "unknown env selector is ignored",
+			env:          map[string]string{"STEINER_MODEL": "missing"},
+			wantOverride: "",
+			wantActive:   "default",
+		},
+		{
+			name:         "model flag wins",
+			env:          map[string]string{"STEINER_MODEL": "envmodel"},
+			model:        "default",
+			wantOverride: "default",
+			wantActive:   "default",
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := loadCLISetConfig(t, "", cliSetBaseConfigYAML, tc.env, CLIOverrides{Model: tc.model, Set: defineEnvModel})
+			if got := cfg.Selection.ModelOverride; got != tc.wantOverride {
+				t.Errorf("selection.model_override = %q, want %q", got, tc.wantOverride)
+			}
+			if got := cfg.Models.Effective.ActiveOrchestratorModel; got != tc.wantActive {
+				t.Errorf("effective.active_orchestrator_model = %q, want %q", got, tc.wantActive)
+			}
+			if got, want := cfg.Models.Definitions["envmodel"].ID, "env-backend"; got != want {
+				t.Errorf("models.definitions.envmodel.id = %q, want %q", got, want)
+			}
+		})
+	}
+}
+
+func TestLoadCLISetErrorsNameOccurrenceWithoutValue(t *testing.T) {
+	tests := []struct {
+		name   string
+		set    []string
+		want   []string
+		absent []string
+	}{
+		{
+			name: "syntax failure at first occurrence",
+			set:  []string{"logging.level"},
+			want: []string{"set assignment 1", "missing '='"},
+		},
+		{
+			name:   "decode failure names second occurrence",
+			set:    []string{"logging.level=warn", "limits.max_tokens=not-a-number"},
+			want:   []string{"set assignment 2", "value does not match the config schema"},
+			absent: []string{"not-a-number"},
+		},
+		{
+			name:   "credential field",
+			set:    []string{"search.kagi_api_key=secret-kagi-value"},
+			want:   []string{"credential fields cannot be set"},
+			absent: []string{"secret-kagi-value"},
+		},
+		{
+			name:   "malformed YAML",
+			set:    []string{"tui.fps={unclosed"},
+			want:   []string{"set assignment 1", "malformed YAML"},
+			absent: []string{"unclosed"},
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := loadCLISetConfigResult(t, "", cliSetBaseConfigYAML, nil, CLIOverrides{Set: tc.set})
+			if err == nil {
+				t.Fatal("Load() error = nil, want a failure")
+			}
+			for _, want := range tc.want {
+				if !strings.Contains(err.Error(), want) {
+					t.Errorf("error = %q, want substring %q", err, want)
+				}
+			}
+			for _, absent := range tc.absent {
+				if strings.Contains(err.Error(), absent) {
+					t.Errorf("error = %q, must not contain %q", err, absent)
+				}
+			}
+		})
+	}
+}
+
+func TestLoadCLISetDedicatedFlagsWin(t *testing.T) {
+	cfg := loadCLISetConfig(t, "", cliSetBaseConfigYAML, nil, CLIOverrides{
+		Verbose: true,
+		Model:   "default",
+		Set:     []string{"logging.level=warn"},
+	})
+	if got := cfg.Logging.Level; got != "debug" {
+		t.Errorf("logging.level = %q, want debug from --verbose", got)
+	}
+	if got := cfg.Selection.ModelOverride; got != "default" {
+		t.Errorf("selection.model_override = %q, want default from --model", got)
+	}
+}
+
+func TestLoadWithoutCLISetRejectsMalformedEnv(t *testing.T) {
+	_, err := loadCLISetConfigResult(t, "", cliSetBaseConfigYAML, map[string]string{"STEINER_TUI_FPS": "not-a-number"}, CLIOverrides{})
+	if err == nil || !strings.Contains(err.Error(), "STEINER_TUI_FPS") {
+		t.Fatalf("Load() error = %v, want STEINER_TUI_FPS failure", err)
+	}
+}
+
+func TestLoadCLISetRespectsProjectTrust(t *testing.T) {
+	opts := cliSetLoadOptions(t, "", cliSetBaseConfigYAML, nil, CLIOverrides{Set: []string{"sub_agent.max_parallel=2"}})
+	if _, err := Load(opts); !errors.Is(err, ErrProjectUntrusted) {
+		t.Fatalf("Load() error = %v, want ErrProjectUntrusted", err)
 	}
 }
