@@ -473,12 +473,16 @@ func TestLoadCLISetMergesTypedMapEntries(t *testing.T) {
 	}
 }
 
-// cliSetMapsBaseYAML carries the three replacement maps (model params,
-// model extra_params, and custom tool parameters) plus a merging map.
+// cliSetMapsBaseYAML carries the four replacement maps (model params, model
+// extra_params, custom tool parameters, and provider headers) plus a merging
+// map.
 const cliSetMapsBaseYAML = `providers:
   local:
     type: openai_compat
     base_url: http://localhost:11434/v1
+    headers:
+      X-Api-Version: v1
+      X-Keep: keep
 models:
   definitions:
     default:
@@ -549,6 +553,35 @@ func TestLoadCLISetReplacementMaps(t *testing.T) {
 			},
 		},
 		{
+			name: "headers map assignment drops siblings",
+			set:  []string{"providers.local.headers={X-Only: only}"},
+			check: func(t *testing.T, cfg Config) {
+				want := map[string]string{"X-Only": "only"}
+				if got := cfg.Providers["local"].Headers; !reflect.DeepEqual(got, want) {
+					t.Errorf("providers.local.headers = %#v, want %#v", got, want)
+				}
+			},
+		},
+		{
+			name: "nested header assignment drops siblings",
+			set:  []string{"providers.local.headers.X-Api-Version=v2"},
+			check: func(t *testing.T, cfg Config) {
+				want := map[string]string{"X-Api-Version": "v2"}
+				if got := cfg.Providers["local"].Headers; !reflect.DeepEqual(got, want) {
+					t.Errorf("providers.local.headers = %#v, want %#v", got, want)
+				}
+			},
+		},
+		{
+			name: "empty headers object clears the map",
+			set:  []string{"providers.local.headers={}"},
+			check: func(t *testing.T, cfg Config) {
+				if got := cfg.Providers["local"].Headers; len(got) != 0 {
+					t.Errorf("providers.local.headers = %#v, want empty", got)
+				}
+			},
+		},
+		{
 			name: "empty merge map object keeps entries",
 			set:  []string{"models.profiles.default.sub_agents={}"},
 			check: func(t *testing.T, cfg Config) {
@@ -563,6 +596,22 @@ func TestLoadCLISetReplacementMaps(t *testing.T) {
 			cfg := loadCLISetConfig(t, "", cliSetMapsBaseYAML, nil, CLIOverrides{Set: tc.set})
 			tc.check(t, cfg)
 		})
+	}
+}
+
+// TestLoadCLISetExpandsHomeInPathFields pins that a path supplied through
+// --set still gets ~/ expansion during normalization.
+func TestLoadCLISetExpandsHomeInPathFields(t *testing.T) {
+	opts := cliSetLoadOptions(t, "", cliSetBaseConfigYAML, nil, CLIOverrides{Set: []string{
+		"logging.file=~/logs/steiner-set.log",
+	}})
+	cfg, err := loadTrusted(opts)
+	if err != nil {
+		t.Fatalf("Load() error = %v", err)
+	}
+	want := filepath.Join(opts.HomeDir, "logs", "steiner-set.log")
+	if got := cfg.Logging.File; got != want {
+		t.Errorf("logging.file = %q, want %q", got, want)
 	}
 }
 
