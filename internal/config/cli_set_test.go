@@ -685,6 +685,17 @@ func TestParseCLISetRejectsCredentialFields(t *testing.T) {
 		{name: "search object", raw: `search={backend: kagi, kagi_api_key: ` + secret + `}`},
 		{name: "search object merge", raw: "search={<<: &s {brave_api_key: " + secret + "}}"},
 		{name: "search object merge sequence", raw: "search={<<: [{backend: brave}, {brave_api_key: " + secret + "}]}"},
+		// A !!binary key is matched as the string the decoder reads, so a
+		// base64 spelling of a credential field is still rejected.
+		{name: "provider binary key", raw: "providers.openai={!!binary YXBpX2tleQ==: " + secret + "}"},
+		{name: "provider object binary key", raw: "providers={openai: {!!binary YXBpX2tleQ==: " + secret + "}}"},
+		{name: "provider binary name and key", raw: "providers={!!binary b3BlbmFp: {!!binary YXBpX2tleQ==: " + secret + "}}"},
+		{name: "provider explicit binary key", raw: "providers.openai={? !!binary YXBpX2tleQ== : " + secret + "}"},
+		{name: "provider merge binary key", raw: "providers.openai={<<: {!!binary YXBpX2tleQ==: " + secret + "}}"},
+		{name: "search binary kagi key", raw: "search={!!binary a2FnaV9hcGlfa2V5: " + secret + "}"},
+		{name: "search binary kagi key null", raw: "search={!!binary a2FnaV9hcGlfa2V5: ~}"},
+		{name: "search binary brave key", raw: "search={!!binary YnJhdmVfYXBpX2tleQ==: " + secret + "}"},
+		{name: "search merge binary key", raw: "search={<<: {!!binary a2FnaV9hcGlfa2V5: " + secret + "}}"},
 	}
 
 	for _, tc := range tests {
@@ -778,6 +789,38 @@ func TestParseCLISetAcceptsNonCredentialFields(t *testing.T) {
 				}
 			},
 		},
+		{
+			name: "provider headers binary payload",
+			raw:  `providers.openai.headers={!!binary YXBpX2tleQ==: ` + secret + `}`,
+			check: func(t *testing.T, p configPatch) {
+				headers := cliSetProvider(t, p, "openai").Headers
+				if headers == nil {
+					t.Fatalf("providers.openai.headers is nil")
+				}
+				if got := (*headers)["api_key"]; got != secret {
+					t.Errorf("headers[api_key] = %q, want %q", got, secret)
+				}
+			},
+		},
+		{
+			name: "model params binary payload",
+			raw:  `models.definitions.gpt.params={!!binary YXBpX2tleQ==: ` + secret + `}`,
+			check: func(t *testing.T, p configPatch) {
+				if got := cliSetParams(t, p)["api_key"]; got != secret {
+					t.Errorf("params[api_key] = %#v, want %q", got, secret)
+				}
+			},
+		},
+		{
+			name: "provider binary non-credential key",
+			raw:  `providers.openai={!!binary dHlwZQ==: openai}`,
+			check: func(t *testing.T, p configPatch) {
+				prov := cliSetProvider(t, p, "openai")
+				if prov.Type == nil || *prov.Type != ProviderType("openai") {
+					t.Errorf("providers.openai.type = %v, want openai", prov.Type)
+				}
+			},
+		},
 		{name: "search backend", raw: "search.backend=kagi"},
 		{name: "unrelated provider field", raw: "providers.anthropic.base_url=https://example.com"},
 	}
@@ -833,6 +876,35 @@ func TestParseCLISetCredentialScanBoundsDepth(t *testing.T) {
 	const levels = cliSetCredentialMaxDepth + 1
 	raw := "providers.openai=" + strings.Repeat("{<<: ", levels) + "{base_url: https://example.com}" + strings.Repeat("}", levels)
 	checkCLISetCredentialRejection(t, raw, cliSetValueErrValueTooComplex, "")
+}
+
+// TestParseCLISetCredentialScanBoundsRepeatedAlias pins that mapping pairs are
+// charged to the traversal budget: one large anchored mapping reused as many
+// provider values cannot cost references x pairs work.
+func TestParseCLISetCredentialScanBoundsRepeatedAlias(t *testing.T) {
+	const pairs = 50
+	const refs = 300
+	var raw strings.Builder
+	raw.WriteString("providers={first: &m {")
+	for i := 0; i < pairs; i++ {
+		if i > 0 {
+			raw.WriteString(", ")
+		}
+		raw.WriteString("k" + strconv.Itoa(i) + ": 0")
+	}
+	raw.WriteString("}")
+	for i := 0; i < refs; i++ {
+		raw.WriteString(", ref" + strconv.Itoa(i) + ": *m")
+	}
+	raw.WriteString("}")
+	checkCLISetCredentialRejection(t, raw.String(), cliSetValueErrValueTooComplex, "")
+}
+
+// TestParseCLISetBinaryKeyInvalidBase64 pins that an undecodable binary key at a
+// schema position is rejected as a schema mismatch, with no key text echoed.
+func TestParseCLISetBinaryKeyInvalidBase64(t *testing.T) {
+	const secret = "sk-live-secret-value"
+	checkCLISetCredentialRejection(t, `providers.openai={!!binary not-base64!: `+secret+`}`, cliSetValueErrSchemaMismatch, secret)
 }
 
 // checkCLISetCredentialRejection asserts that raw fails as a value error with

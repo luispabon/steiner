@@ -303,8 +303,9 @@ const (
 	// cliSetCredentialMaxDepth bounds recursion through nested mappings and
 	// merge chains. Config schema positions sit far below it.
 	cliSetCredentialMaxDepth = 64
-	// cliSetCredentialMaxNodes bounds alias fan-out, where one anchored mapping
-	// merged repeatedly can multiply into an exponential number of walks.
+	// cliSetCredentialMaxNodes is the traversal budget in units: one per
+	// visited node and one per mapping pair. Alias fan-out and a large mapping
+	// reused through aliases both stay bounded by it.
 	cliSetCredentialMaxNodes = 10000
 	// cliSetCredentialMaxAliasHops bounds alias-to-alias resolution.
 	cliSetCredentialMaxAliasHops = 8
@@ -312,8 +313,8 @@ const (
 
 // cliSetCredentialScan walks a patch tree looking for declared credential
 // fields. It tracks the mapping nodes on the current path so a recursive alias
-// stops instead of looping, and decrements a node budget so alias fan-out
-// terminates.
+// stops instead of looping, and spends a traversal budget on visited nodes and
+// mapping pairs so alias fan-out terminates.
 type cliSetCredentialScan struct {
 	onPath map[*yaml.Node]bool
 	remain int
@@ -336,8 +337,7 @@ func (s *cliSetCredentialScan) scanValue(node *yaml.Node, schema *cliSetCredenti
 	if depth > cliSetCredentialMaxDepth {
 		return cliSetValueErrValueTooComplex
 	}
-	s.remain--
-	if s.remain < 0 {
+	if !s.charge() {
 		return cliSetValueErrValueTooComplex
 	}
 	if node.Kind == yaml.DocumentNode {
@@ -357,11 +357,22 @@ func (s *cliSetCredentialScan) scanValue(node *yaml.Node, schema *cliSetCredenti
 	s.onPath[node] = true
 	defer delete(s.onPath, node)
 	for i := 0; i+1 < len(node.Content); i += 2 {
+		// Charge pairs too, so a large mapping reused through aliases cannot
+		// cost more work than the budget allows.
+		if !s.charge() {
+			return cliSetValueErrValueTooComplex
+		}
 		if category := s.scanPair(node.Content[i], node.Content[i+1], schema, depth+1); category != "" {
 			return category
 		}
 	}
 	return ""
+}
+
+// charge spends one unit of the traversal budget, reporting whether any is left.
+func (s *cliSetCredentialScan) charge() bool {
+	s.remain--
+	return s.remain >= 0
 }
 
 func (s *cliSetCredentialScan) scanPair(keyNode, value *yaml.Node, schema *cliSetCredentialSchema, depth int) cliSetValueErrorCategory {
@@ -374,15 +385,34 @@ func (s *cliSetCredentialScan) scanPair(keyNode, value *yaml.Node, schema *cliSe
 	if key.Tag == "!!merge" {
 		return s.scanMerge(value, schema, depth)
 	}
-	for _, name := range schema.reject {
-		if key.Value == name {
+	name, ok := cliSetKeyName(key)
+	if !ok {
+		return cliSetValueErrSchemaMismatch
+	}
+	for _, reject := range schema.reject {
+		if name == reject {
 			return cliSetValueErrCredentialField
 		}
 	}
-	if sub, ok := schema.descend[key.Value]; ok {
+	if sub, ok := schema.descend[name]; ok {
 		return s.scanValue(value, sub, depth)
 	}
 	return s.scanValue(value, schema.anyKey, depth)
+}
+
+// cliSetKeyName returns the key string a strict decode reads. A tagged key such
+// as `!!binary YXBpX2tleQ==` is matched as the decoded `api_key` the decoder
+// sees, not its base64 spelling. An undecodable key fails the strict decode
+// too, so it is reported as a schema mismatch.
+func cliSetKeyName(key *yaml.Node) (string, bool) {
+	if key.Tag != "!!binary" {
+		return key.Value, true
+	}
+	var name string
+	if err := key.Decode(&name); err != nil {
+		return "", false
+	}
+	return name, true
 }
 
 // scanMerge walks the mappings inherited through a `<<` key, which may be one
