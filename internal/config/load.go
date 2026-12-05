@@ -69,7 +69,7 @@ func Load(opts LoadOptions) (Config, error) {
 			return Config{}, err
 		}
 		applyPatch(&cfg, patch)
-		recordSandboxDisabledBy(&cfg, patch, item.project)
+		recordSandboxDisabledBy(&cfg, patch, sandboxFileDisabledBy(item.project))
 	}
 
 	patches, err := parseCLISetPatches(opts.CLI.Set)
@@ -81,6 +81,7 @@ func Load(opts LoadOptions) (Config, error) {
 	}
 	for _, patch := range patches {
 		applyPatch(&cfg, patch)
+		recordSandboxDisabledBy(&cfg, patch, SandboxDisabledByCLISet)
 	}
 	// STEINER_MODEL is an independent selector, so it is resolved against the
 	// model catalog the file and set layers produced, not an earlier one.
@@ -143,20 +144,25 @@ func checkProjectTrust(item configFilePatch, trust ProjectTrust) error {
 	}
 }
 
-// recordSandboxDisabledBy sets cfg.Sandbox.DisabledBy to the layer that last
-// toggled sandbox.enabled in patch, leaving it untouched if patch doesn't set it.
-func recordSandboxDisabledBy(cfg *Config, patch configPatch, project bool) {
+// recordSandboxDisabledBy sets cfg.Sandbox.DisabledBy to source when patch
+// disables the sandbox and clears it when patch enables the sandbox, leaving
+// it untouched if patch doesn't set sandbox.enabled.
+func recordSandboxDisabledBy(cfg *Config, patch configPatch, source string) {
 	if patch.Sandbox == nil || patch.Sandbox.Enabled == nil {
 		return
 	}
-	switch {
-	case *patch.Sandbox.Enabled:
+	if *patch.Sandbox.Enabled {
 		cfg.Sandbox.DisabledBy = ""
-	case project:
-		cfg.Sandbox.DisabledBy = SandboxDisabledByProjectConfig
-	default:
-		cfg.Sandbox.DisabledBy = SandboxDisabledByGlobalConfig
+		return
 	}
+	cfg.Sandbox.DisabledBy = source
+}
+
+func sandboxFileDisabledBy(project bool) string {
+	if project {
+		return SandboxDisabledByProjectConfig
+	}
+	return SandboxDisabledByGlobalConfig
 }
 
 func normalizeExecutionModes(cfg *Config) {

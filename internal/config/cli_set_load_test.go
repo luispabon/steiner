@@ -753,3 +753,80 @@ func TestLoadCLISetRespectsProjectTrust(t *testing.T) {
 		t.Fatalf("Load() error = %v, want ErrProjectUntrusted", err)
 	}
 }
+
+func TestLoadCLISetRecordsSandboxDisabledBy(t *testing.T) {
+	const fileDisable = cliSetBaseConfigYAML + "sandbox:\n  enabled: false\n"
+	tests := []struct {
+		name        string
+		global      string
+		project     string
+		set         []string
+		unsafe      bool
+		wantEnabled bool
+		wantSource  string
+	}{
+		{
+			name:       "direct assignment disables",
+			set:        []string{"sandbox.enabled=false"},
+			wantSource: SandboxDisabledByCLISet,
+		},
+		{
+			name:       "parent object assignment disables",
+			set:        []string{`sandbox={"enabled": false}`},
+			wantSource: SandboxDisabledByCLISet,
+		},
+		{
+			name:        "later enable clears source",
+			set:         []string{"sandbox.enabled=false", "sandbox.enabled=true"},
+			wantEnabled: true,
+			wantSource:  "",
+		},
+		{
+			name:       "later disable after enable sets source",
+			set:        []string{"sandbox.enabled=true", "sandbox.enabled=false"},
+			wantSource: SandboxDisabledByCLISet,
+		},
+		{
+			name:       "untoggled patch inherits global disable source",
+			global:     fileDisable,
+			set:        []string{"sandbox.env_passthrough_all=true"},
+			wantSource: SandboxDisabledByGlobalConfig,
+		},
+		{
+			name:       "untoggled patch keeps project disable source",
+			project:    fileDisable,
+			set:        []string{"sandbox.warning_on_unsupported_platform=false"},
+			wantSource: SandboxDisabledByProjectConfig,
+		},
+		{
+			name:        "untoggled patch leaves default source empty",
+			set:         []string{"sandbox.env_passthrough_all=true"},
+			wantEnabled: true,
+			wantSource:  "",
+		},
+		{
+			name:       "unsafe wins after set disable",
+			set:        []string{"sandbox.enabled=false"},
+			unsafe:     true,
+			wantSource: SandboxDisabledByCLIUnsafe,
+		},
+		{
+			name:       "unsafe wins after set enable",
+			global:     fileDisable,
+			set:        []string{"sandbox.enabled=true"},
+			unsafe:     true,
+			wantSource: SandboxDisabledByCLIUnsafe,
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := loadCLISetConfig(t, tc.global, tc.project, nil, CLIOverrides{Set: tc.set, Unsafe: tc.unsafe})
+			if got := cfg.Sandbox.Enabled; got != tc.wantEnabled {
+				t.Errorf("Sandbox.Enabled = %v, want %v", got, tc.wantEnabled)
+			}
+			if got := cfg.Sandbox.DisabledBy; got != tc.wantSource {
+				t.Errorf("Sandbox.DisabledBy = %q, want %q", got, tc.wantSource)
+			}
+		})
+	}
+}
