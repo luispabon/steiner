@@ -19,7 +19,7 @@ The planning folder, feature branch, and repository state are the authoritative 
 
 ## Execution Flow
 
-Load inputs and verification strategy; start or resume; decompose and delegate ready steps, ending the turn and acting when results arrive (implement directly only for `no_delegate` steps, stating why); run planned verification and fix failures; ask for manual verification only when the plan or risk requires it; hand off to review. Stop and report blockers instead of widening scope.
+Start or resume, delegate ready steps (end the turn and act when results arrive; implement directly only for `no_delegate` steps, stating why), verify, then hand off. Ask for manual verification only when the plan or risk requires it. Stop and report blockers instead of widening scope.
 
 ## Start or Resume
 
@@ -30,7 +30,7 @@ Complete startup reconciliation and the initial report before any `advisor` call
 - Already on the expected branch: read `execution.md` if present, read-only even if other changes exist, before evaluating cleanliness.
 - Checkout needed: first require no staged, unstaged, or untracked changes on the current branch, including a dirty checkpoint. Never carry local changes across a checkout. After checkout, read the target checkpoint before validating its worktree.
 - On the expected branch, initially or after checkout, require no staged, unstaged, or untracked changes outside this plan's `execution.md`. A dirty `execution.md`, tracked or not, is an executor-owned checkpoint that may be retained.
-- Check for an in-progress Git operation, even if status is clean. Report an interrupted merge's state and possible task attribution as a startup blocker; do not resume or abort it automatically.
+- Check for an in-progress Git operation, even if status is clean. Report an interrupted merge's state and possible task attribution as a startup blocker; preserve it, with no automated resume or abort.
 - Preserve and report dirty implementation work and any other unsafe state. Never reset, stash, overwrite, or discard local changes to pass the gate. Do not write the checkpoint before the gate passes.
 
 ### Reconciliation
@@ -114,17 +114,17 @@ step-1: 3 tasks, 1 correction follow-up (config task missed a nil check), no rej
 
 ### Blocker Report
 
-On a blocker, print the progress report, then the step and task id, what failed, evidence such as the exact error, and what would unblock it (a decision, input, or fix). Once startup succeeds, record the same in `execution.md`. Report startup blockers without creating or updating `execution.md`, giving available evidence and the unblocker even if step, task, or counts are unknown.
+On a blocker, print the progress report, then the step and task id, what failed, evidence such as the exact error, and what would unblock it (a decision, input, or fix). Once startup succeeds, record the same in `execution.md`. Report startup blockers without creating or updating `execution.md`, giving available evidence and the unblocker even if step, task, or reliable counts are unknown.
 
 ## Executor-Owned Work
 
-The executor itself loads artifacts, maintains `execution.md` (with `mutate`), runs git operations and verification, dispatches sub-agents, and hands off, using native tools. Everything else is delegated.
+The executor itself loads artifacts (`read`, `grep`, `glob`), maintains `execution.md` (`mutate`), runs git and checks (`bash`), schedules and dispatches sub-agents, and hands off. Everything else is delegated.
 
 ### Implementation code restriction
 
 The executor MUST NOT edit **implementation-scoped files** (step `files`) via `mutate` or shell writes. All implementation edits and verification fixes, automated or manual, MUST go through `code` sub-agents, even tiny in-context edits; the system prompt's local-edit permission is not a fallback. Documentation-only deliverables MUST go through a `documentor` sub-agent; documentation that must ship in the same commit as a code change stays with that `code` deliverable.
 
-Only `execution.md`, branch operations, and steps marked `no_delegate` are exempt. There is no inline fallback: if delegation is unavailable or worktree provisioning fails (the call fails outright), report a blocker.
+Only `execution.md`, branch operations, and steps marked `no_delegate` are exempt. There is no inline fallback: if delegation is unavailable or worktree provisioning fails (the call fails outright), report a blocker; never work on the feature branch instead.
 
 Before any implementation action, ask: have I dispatched a sub-agent for this step? If no, stop and delegate.
 
@@ -148,7 +148,7 @@ Every `code` or `documentor` sub-agent runs in its own runtime-provisioned and r
 
 ### Delegation Steps
 
-1. dispatch the scoped task
+1. dispatch the scoped task to a `code` or `documentor` sub-agent
 2. review the arrived result against the step contract
 3. merge its branch into the feature branch
 4. run verification required at that point
@@ -174,7 +174,7 @@ If available, consult `advisor` before settling task decomposition and implement
 
 Before running `make check` or `golangci-lint run`, run `golangci-lint cache clean` to avoid false positives from stale cache entries pointing at deleted worktree paths.
 
-Use the narrowest verification that gives sufficient confidence, preferring in order: repo-mandated checks for the affected area, step verification from `plan.yaml`, cheap planner-recorded checks scoped to changed files, then broader checks only when risk or repo policy requires them. Defer automated verification until all steps are implemented, unless the plan, repo policy, or risk requires it earlier.
+Use the narrowest verification that gives sufficient confidence, preferring in order: repo-mandated checks for the affected area, step verification from `plan.yaml`, cheap planner-recorded checks scoped to changed files or subsystem, then broader checks only when risk or repo policy requires them. Defer automated verification until all steps are implemented, unless the plan, repo policy, or risk requires it earlier.
 
 Prefer fix mode over check-only mode when it is safe: scoped to touched or relevant files, non-destructive, compatible with repo policy and approval requirements, and reviewable before commit.
 
