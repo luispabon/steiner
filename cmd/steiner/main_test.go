@@ -1886,7 +1886,7 @@ func TestNormalizeRootResumeArgsPreservesSetValues(t *testing.T) {
 			want: []string{"--compaction-log-file", "--set", "--resume=id"},
 		},
 		{
-			name: "null value token does not consume the next token",
+			name: "set value token does not arm the next --set payload",
 			args: []string{"--log-file", "--set", "--set", "--resume", "id"},
 			want: []string{"--log-file", "--set", "--set", "--resume", "id"},
 		},
