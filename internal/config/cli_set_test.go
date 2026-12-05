@@ -76,6 +76,7 @@ func TestParseCLISetPathErrors(t *testing.T) {
 		{name: "unterminated quote", raw: `"a=v`, wantCategory: cliSetErrUnterminatedQuote},
 		{name: "unterminated quote with escape", raw: `"a\"=v`, wantCategory: cliSetErrUnterminatedQuote},
 		{name: "invalid escape", raw: `"a\qb"=v`, wantCategory: cliSetErrInvalidQuote},
+		{name: "escaped invalid utf8", raw: `"\xff"=v`, wantCategory: cliSetErrInvalidQuote},
 		{name: "invalid utf8 in quote", raw: "\"\xfftok\"=v", wantCategory: cliSetErrInvalidQuote},
 		{name: "truncated rune in quote", raw: "\"\xc3\"=v", wantCategory: cliSetErrInvalidQuote},
 		{name: "raw newline in quote", raw: "\"a\nb\"=v", wantCategory: cliSetErrInvalidQuote},
@@ -129,6 +130,29 @@ func TestParseCLISetPathQuotedInvalidUTF8(t *testing.T) {
 	}
 	if want := []string{"\uFFFDtok"}; !reflect.DeepEqual(segs, want) || rhs != "v" {
 		t.Errorf("escaped U+FFFD = %#v, %q; want %#v, %q", segs, rhs, want, "v")
+	}
+}
+
+// TestParseCLISetQuotedEscapedInvalidUTF8 pins that an escape producing an
+// invalid byte is a path syntax failure, not a later YAML failure.
+func TestParseCLISetQuotedEscapedInvalidUTF8(t *testing.T) {
+	got, err := parseCLISet(`providers."\xff".base_url=x`)
+	if err == nil {
+		t.Fatalf("parseCLISet accepted escaped invalid UTF-8: %#v", got)
+	}
+	if !reflect.DeepEqual(got, cliSetPatch{}) {
+		t.Errorf("result = %#v, want zero", got)
+	}
+	var pathErr *cliSetPathError
+	if !errors.As(err, &pathErr) {
+		t.Fatalf("error type = %T, want *cliSetPathError", err)
+	}
+	if pathErr.category != cliSetErrInvalidQuote {
+		t.Errorf("category = %q, want %q", pathErr.category, cliSetErrInvalidQuote)
+	}
+	var valueErr *cliSetValueError
+	if errors.As(err, &valueErr) {
+		t.Errorf("error type = *cliSetValueError, want *cliSetPathError only")
 	}
 }
 
@@ -223,7 +247,7 @@ func TestCLISetPathRoundTrip(t *testing.T) {
 		{segs: []string{`a"b`}, rhs: "v"},
 		{segs: []string{"a'b"}, rhs: "v"},
 		{segs: []string{"a\x1bb"}, rhs: "v"},
-		{segs: []string{"a\xffb"}, rhs: "v"},
+		// Invalid UTF-8 is rejected by the scanner, so it cannot round-trip.
 		{segs: []string{`a\b`}, rhs: "v"},
 		{segs: []string{"héllo", "wörld"}, rhs: "v"},
 	}
@@ -366,6 +390,17 @@ func TestParseCLISet(t *testing.T) {
 			path: "providers.openai.base_url",
 			check: func(t *testing.T, p configPatch) {
 				checkCLISetString(t, "providers.openai.base_url", cliSetProvider(t, p, "openai").BaseURL, "https://example.com/v1")
+			},
+		},
+		{
+			name: "yaml alias",
+			raw:  "sandbox.env_passthrough=[&a A, *a]",
+			path: "sandbox.env_passthrough",
+			check: func(t *testing.T, p configPatch) {
+				if p.Sandbox == nil {
+					t.Fatal("sandbox patch is nil")
+				}
+				checkCLISetStrings(t, "sandbox.env_passthrough", p.Sandbox.EnvPassthrough, []string{"A", "A"})
 			},
 		},
 		{

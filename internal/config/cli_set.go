@@ -90,9 +90,9 @@ func parseCLISetPath(raw string) ([]string, string, error) {
 }
 
 // scanCLISetQuoted unquotes the double-quoted segment starting at raw[start]
-// and returns it with the index just past the closing quote. The literal must
-// be valid UTF-8: strconv.Unquote rewrites invalid bytes as U+FFFD, which would
-// merge distinct raw keys.
+// and returns it with the index just past the closing quote. Both the literal
+// and the unquoted result must be valid UTF-8: an escape such as \xff would
+// otherwise yield an invalid byte that merges distinct raw keys.
 func scanCLISetQuoted(raw string, start int) (string, int, error) {
 	i := start + 1
 	for i < len(raw) {
@@ -106,7 +106,7 @@ func scanCLISetQuoted(raw string, start int) (string, int, error) {
 				return "", 0, newCLISetPathError(cliSetErrInvalidQuote)
 			}
 			seg, err := strconv.Unquote(literal)
-			if err != nil {
+			if err != nil || !utf8.ValidString(seg) {
 				return "", 0, newCLISetPathError(cliSetErrInvalidQuote)
 			}
 			return seg, i + 1, nil
@@ -128,8 +128,9 @@ func cliSetBareRuneAllowed(r rune, size int) bool {
 
 // renderCLISetPath joins segs into a dotted path. A segment is quoted with
 // strconv.Quote when it is empty or contains '.', '=', brackets, quotes,
-// whitespace, or a non-graphic rune, so the result parses back to segs and a
-// hostile key cannot be mistaken for a separator.
+// whitespace, or a non-graphic rune, so a hostile key cannot be mistaken for a
+// separator. Invalid UTF-8 is also quoted, but the scanner rejects the escape
+// it produces, so such a segment cannot round-trip.
 func renderCLISetPath(segs []string) string {
 	parts := make([]string, len(segs))
 	for i, seg := range segs {
