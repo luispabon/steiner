@@ -576,8 +576,14 @@ func TestLoadCLISetRepairsSemanticInvalidValue(t *testing.T) {
 	}
 
 	_, err := loadCLISetConfigResult(t, "", cliSetBaseConfigYAML, nil, CLIOverrides{Set: []string{"limits.max_tokens=0"}})
-	if err == nil || !strings.Contains(err.Error(), "limits.max_tokens must be at least 1") {
-		t.Fatalf("Load() error = %v, want limits.max_tokens validation failure", err)
+	if err == nil {
+		t.Fatal("Load() error = nil, want a validation failure")
+	}
+	if !strings.HasPrefix(err.Error(), cliSetCombinedErrorCategory) || !strings.Contains(err.Error(), "limits.max_tokens") {
+		t.Fatalf("Load() error = %v, want the value-free combined config error naming limits.max_tokens", err)
+	}
+	if strings.Contains(err.Error(), "must be at least 1") {
+		t.Errorf("Load() error = %v, must not expose the validation detail", err)
 	}
 }
 
@@ -842,4 +848,172 @@ func TestLoadCLISetRecordsSandboxDisabledBy(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestLoadCLISetFinalErrorsAreValueFree pins D8: once any --set assignment is
+// applied, final validation and profile resolution report only the fixed
+// category and the supplied paths. Values from the assignments, from the
+// files, and from the environment are all equally unsafe to echo because
+// combined validation can name any of them.
+func TestLoadCLISetFinalErrorsAreValueFree(t *testing.T) {
+	const (
+		cliSentinel     = "sentinel-cli-invalid-7a1c"
+		fileSentinel    = "sentinel-file-invalid-3b9d"
+		envSentinel     = "sentinel-env-invalid-5e2f"
+		modelSentinel   = "sentinel-model-invalid-8c4a"
+		profileSentinel = "sentinel-profile-invalid-1d6b"
+	)
+	fileInvalid := cliSetBaseConfigYAML + "logging:\n  level: " + fileSentinel + "\n"
+
+	tests := []struct {
+		name      string
+		global    string
+		env       map[string]string
+		cli       CLIOverrides
+		noSetCLI  CLIOverrides
+		wantPaths []string
+		sentinel  string
+		noSetWant []string
+	}{
+		{
+			name:      "CLI validator value",
+			cli:       CLIOverrides{Set: []string{"logging.level=" + cliSentinel, "limits.max_tokens=100"}},
+			wantPaths: []string{"logging.level", "limits.max_tokens"},
+			sentinel:  cliSentinel,
+		},
+		{
+			name:      "file value reached by combined validation",
+			global:    fileInvalid,
+			cli:       CLIOverrides{Set: []string{"limits.max_tokens=100"}},
+			wantPaths: []string{"limits.max_tokens"},
+			sentinel:  fileSentinel,
+			noSetWant: []string{fileSentinel, "is not supported"},
+		},
+		{
+			name:      "environment value reached by combined validation",
+			env:       map[string]string{"STEINER_LOG_LEVEL": envSentinel},
+			cli:       CLIOverrides{Set: []string{"limits.max_tokens=100"}},
+			wantPaths: []string{"limits.max_tokens"},
+			sentinel:  envSentinel,
+			noSetWant: []string{envSentinel, "is not supported"},
+		},
+		{
+			name:      "profile model reference",
+			cli:       CLIOverrides{Set: []string{"models.profiles.default.default_model=" + modelSentinel, "limits.max_tokens=100"}},
+			wantPaths: []string{"models.profiles.default.default_model", "limits.max_tokens"},
+			sentinel:  modelSentinel,
+		},
+		{
+			name:      "selected profile resolution",
+			cli:       CLIOverrides{Profile: profileSentinel, Set: []string{"limits.max_tokens=100"}},
+			noSetCLI:  CLIOverrides{Profile: profileSentinel},
+			wantPaths: []string{"limits.max_tokens"},
+			sentinel:  profileSentinel,
+			noSetWant: []string{profileSentinel, "profile is not defined"},
+		},
+		{
+			name:      "integer validator without a value",
+			cli:       CLIOverrides{Set: []string{"limits.max_tokens=0"}},
+			wantPaths: []string{"limits.max_tokens"},
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if tc.noSetWant == nil {
+				if _, err := loadCLISetConfigResult(t, tc.global, "", tc.env, tc.noSetCLI); err != nil {
+					t.Fatalf("Load() without --set error = %v, want success", err)
+				}
+			} else {
+				_, err := loadCLISetConfigResult(t, tc.global, "", tc.env, tc.noSetCLI)
+				if err == nil {
+					t.Fatal("Load() without --set error = nil, want the unchanged diagnostic")
+				}
+				for _, want := range tc.noSetWant {
+					if !strings.Contains(err.Error(), want) {
+						t.Errorf("no-set error = %q, want substring %q", err, want)
+					}
+				}
+			}
+
+			_, err := loadCLISetConfigResult(t, tc.global, "", tc.env, tc.cli)
+			if err == nil {
+				t.Fatal("Load() with --set error = nil, want a failure")
+			}
+			if !strings.HasPrefix(err.Error(), cliSetCombinedErrorCategory) {
+				t.Errorf("error = %q, want the %q category", err, cliSetCombinedErrorCategory)
+			}
+			if tc.sentinel != "" && strings.Contains(err.Error(), tc.sentinel) {
+				t.Errorf("error = %q, must not contain resolved value %q", err, tc.sentinel)
+			}
+			for _, path := range tc.wantPaths {
+				if !strings.Contains(err.Error(), path) {
+					t.Errorf("error = %q, want supplied path %q", err, path)
+				}
+			}
+			if unwrapped := errors.Unwrap(err); unwrapped != nil {
+				t.Errorf("errors.Unwrap(error) = %v, want nil so the raw error cannot surface", unwrapped)
+			}
+		})
+	}
+}
+
+func TestLoadCLISetWrapsApplyOverrideError(t *testing.T) {
+	_, err := loadCLISetConfigResult(t, "", cliSetBaseConfigYAML, nil, CLIOverrides{
+		Profile: " \t ",
+		Set:     []string{"limits.max_tokens=100"},
+	})
+	if err == nil {
+		t.Fatal("Load() error = nil, want applyCLIOverrides failure")
+	}
+	if !strings.HasPrefix(err.Error(), cliSetCombinedErrorCategory) || !strings.Contains(err.Error(), "limits.max_tokens") {
+		t.Errorf("error = %q, want the fixed category and the supplied path", err)
+	}
+	if strings.Contains(err.Error(), "profile name is required") {
+		t.Errorf("error = %q, must not expose the underlying error", err)
+	}
+	if unwrapped := errors.Unwrap(err); unwrapped != nil {
+		t.Errorf("errors.Unwrap(error) = %v, want nil", unwrapped)
+	}
+
+	_, noSetErr := loadCLISetConfigResult(t, "", cliSetBaseConfigYAML, nil, CLIOverrides{Profile: " \t "})
+	if noSetErr == nil || noSetErr.Error() != "profile name is required" {
+		t.Fatalf("Load() without --set error = %v, want the unchanged profile name error", noSetErr)
+	}
+}
+
+// TestLoadCLISetPreservesTrustAndFileErrors checks that the value-free final
+// error does not swallow diagnostics raised before CLI patches are applied.
+func TestLoadCLISetPreservesTrustAndFileErrors(t *testing.T) {
+	t.Run("untrusted project", func(t *testing.T) {
+		opts := cliSetLoadOptions(t, "", cliSetBaseConfigYAML, nil, CLIOverrides{})
+		_, wantErr := Load(opts)
+		if !errors.Is(wantErr, ErrProjectUntrusted) {
+			t.Fatalf("Load() without --set error = %v, want ErrProjectUntrusted", wantErr)
+		}
+		opts.CLI.Set = []string{"logging.level=warn"}
+		_, gotErr := Load(opts)
+		if gotErr == nil || gotErr.Error() != wantErr.Error() {
+			t.Fatalf("Load() with --set error = %v, want unchanged %v", gotErr, wantErr)
+		}
+		if !errors.Is(gotErr, ErrProjectUntrusted) {
+			t.Error("errors.Is(error, ErrProjectUntrusted) = false, want true")
+		}
+	})
+
+	t.Run("malformed base file", func(t *testing.T) {
+		const malformed = "logging: [unterminated\n"
+		opts := cliSetLoadOptions(t, malformed, "", nil, CLIOverrides{})
+		_, wantErr := loadTrusted(opts)
+		if wantErr == nil {
+			t.Fatal("Load() without --set error = nil, want the malformed file error")
+		}
+		opts.CLI.Set = []string{"logging.level=warn"}
+		_, gotErr := loadTrusted(opts)
+		if gotErr == nil || gotErr.Error() != wantErr.Error() {
+			t.Fatalf("Load() with --set error = %v, want unchanged %v", gotErr, wantErr)
+		}
+		if !strings.Contains(gotErr.Error(), "parse config") || !strings.Contains(gotErr.Error(), "yaml:") {
+			t.Errorf("error = %q, want the existing YAML diagnostic", gotErr)
+		}
+	})
 }

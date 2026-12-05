@@ -3,6 +3,7 @@ package config
 import (
 	"fmt"
 	"os"
+	"strings"
 	"time"
 )
 
@@ -72,33 +73,37 @@ func Load(opts LoadOptions) (Config, error) {
 		recordSandboxDisabledBy(&cfg, patch, sandboxFileDisabledBy(item.project))
 	}
 
-	patches, err := parseCLISetPatches(opts.CLI.Set)
+	sets, err := parseCLISetPatches(opts.CLI.Set)
 	if err != nil {
 		return Config{}, err
+	}
+	patches := make([]configPatch, len(sets))
+	for i, set := range sets {
+		patches[i] = set.patch
 	}
 	if err := applyEnvOverridesMasked(&cfg, env, envIntMaskFromPatches(patches...)); err != nil {
 		return Config{}, err
 	}
-	for _, patch := range patches {
-		applyPatch(&cfg, patch)
-		recordSandboxDisabledBy(&cfg, patch, SandboxDisabledByCLISet)
+	for _, set := range sets {
+		applyPatch(&cfg, set.patch)
+		recordSandboxDisabledBy(&cfg, set.patch, SandboxDisabledByCLISet)
 	}
 	// STEINER_MODEL is an independent selector, so it is resolved against the
 	// model catalog the file and set layers produced, not an earlier one.
 	applyEnvModelOverride(&cfg, envLookup(env))
 	if err := applyCLIOverrides(&cfg, opts.CLI); err != nil {
-		return Config{}, err
+		return Config{}, cliSetFinalError(sets, err)
 	}
 	normalizePaths(&cfg, homeDir)
 	normalizeExecutionModes(&cfg)
 	applyMCPDefaults(&cfg.MCP)
 	if err := validate(cfg, workingDir); err != nil {
-		return Config{}, err
+		return Config{}, cliSetFinalError(sets, err)
 	}
 
 	effective, err := ResolveEffectiveAssignments(&cfg, cfg.Selection.Profile)
 	if err != nil {
-		return Config{}, err
+		return Config{}, cliSetFinalError(sets, err)
 	}
 	if cfg.Selection.ModelOverride != "" {
 		effective.ActiveOrchestratorModel = cfg.Selection.ModelOverride
@@ -109,21 +114,53 @@ func Load(opts LoadOptions) (Config, error) {
 }
 
 // parseCLISetPatches decodes each raw --set assignment exactly once, in
-// command-line order. A failure names its 1-based occurrence; the parser's
-// errors never echo the assignment text.
-func parseCLISetPatches(assignments []string) ([]configPatch, error) {
+// command-line order, keeping the rendered path for value-free diagnostics. A
+// failure names its 1-based occurrence; the parser's errors never echo the
+// assignment text.
+func parseCLISetPatches(assignments []string) ([]cliSetPatch, error) {
 	if len(assignments) == 0 {
 		return nil, nil
 	}
-	patches := make([]configPatch, 0, len(assignments))
+	sets := make([]cliSetPatch, 0, len(assignments))
 	for i, assignment := range assignments {
 		set, err := parseCLISet(assignment)
 		if err != nil {
 			return nil, fmt.Errorf("set assignment %d: %w", i+1, err)
 		}
-		patches = append(patches, set.patch)
+		sets = append(sets, set)
 	}
-	return patches, nil
+	return sets, nil
+}
+
+// cliSetCombinedErrorCategory is the fixed, value-free label for a failure
+// after CLI assignments were applied. The resolved config may quote values
+// from those assignments or from file and environment fields combined with
+// them, so the underlying error is never reported.
+const cliSetCombinedErrorCategory = "invalid combined config after --set"
+
+// cliSetCombinedError reports a late load failure without the underlying
+// error. It carries only the fixed category and the rendered assignment paths.
+type cliSetCombinedError struct {
+	paths []string
+}
+
+func (e *cliSetCombinedError) Error() string {
+	return fmt.Sprintf("%s (supplied paths: %s)", cliSetCombinedErrorCategory, strings.Join(e.paths, ", "))
+}
+
+// cliSetFinalError returns err unchanged when no assignment was applied and a
+// value-free error otherwise. The returned error deliberately does not wrap
+// err: unwrapping would expose resolved values from the assignments or from
+// combined file and environment fields.
+func cliSetFinalError(sets []cliSetPatch, err error) error {
+	if err == nil || len(sets) == 0 {
+		return err
+	}
+	paths := make([]string, len(sets))
+	for i, set := range sets {
+		paths[i] = set.path
+	}
+	return &cliSetCombinedError{paths: paths}
 }
 
 // checkProjectTrust refuses an existing, untrusted project config layer. A
