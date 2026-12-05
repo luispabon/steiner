@@ -427,6 +427,53 @@ func TestCommandsConfigCLISetPreservesValuesAndOrder(t *testing.T) {
 	}
 }
 
+func TestCommandsConfigCLISetNestedExtraParamsTypes(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	configPath := filepath.Join(t.TempDir(), "config.yaml")
+	writeFile(t, configPath, `providers:
+  local:
+    type: openai_compat
+    base_url: http://example/v1
+models:
+  profiles:
+    default:
+      default_model: team.dev
+  definitions:
+    team.dev:
+      provider: local
+      id: team-model
+`)
+
+	stdout, _, err := executeCLISetCommand(t,
+		"--config", configPath,
+		"--set", `models.definitions."team.dev".extra_params={label: "false", enabled: false}`,
+		"config",
+	)
+	if err != nil {
+		t.Fatalf("Execute() error = %v", err)
+	}
+	extra := parseCLISetConfigOutput(t, stdout).Models.Definitions["team.dev"].ExtraParams
+	if got, ok := extra["label"].(string); !ok || got != "false" {
+		t.Errorf("extra_params.label = %#v, want the string %q", extra["label"], "false")
+	}
+	if got, ok := extra["enabled"].(bool); !ok || got {
+		t.Errorf("extra_params.enabled = %#v, want the bool false", extra["enabled"])
+	}
+}
+
+func TestCommandsCLISetWithoutValueNamesFlag(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	configPath := writeCLISetTestConfig(t)
+
+	_, _, err := executeCLISetCommand(t, "--config", configPath, "config", "--set")
+	if err == nil {
+		t.Fatal("Execute() error = nil, want a missing --set value error")
+	}
+	if got, want := err.Error(), "flag needs an argument: --set"; got != want {
+		t.Fatalf("Execute() error = %q, want %q", got, want)
+	}
+}
+
 func TestCommandsConfigCLISetLeavesTrustUnchanged(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)

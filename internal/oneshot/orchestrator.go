@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/luispabon/steiner/internal/agent"
+	"github.com/luispabon/steiner/internal/config"
 	"github.com/luispabon/steiner/internal/output"
 	"github.com/luispabon/steiner/internal/sandbox"
 )
@@ -156,9 +157,14 @@ func (o *Orchestrator) emitSandboxStatus(status, detail string) {
 	if status != "bypassed" && status != "unavailable" {
 		return
 	}
-	message := "sandbox " + status
-	if detail != "" {
-		message += ": " + detail
+	var message string
+	if status == "bypassed" && detail == config.SandboxDisabledByCLISet {
+		message = "sandbox bypassed by --set sandbox.enabled=false. Bash and subprocess tools run unsandboxed."
+	} else {
+		message = "sandbox " + status
+		if detail != "" {
+			message += ": " + detail
+		}
 	}
 	if o.deps.Events != nil {
 		o.deps.Events.Emit(output.NewSandboxStatusEvent(status, message))

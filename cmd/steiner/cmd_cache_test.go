@@ -59,6 +59,41 @@ func TestCacheRefreshRunsActionsInOrder(t *testing.T) {
 	}
 }
 
+func TestCacheRefreshAppliesCLISet(t *testing.T) {
+	const configuredProviderURL = "http://configured-cache-refresh.test"
+	const setProviderURL = "http://set-cache-refresh.test"
+	configPath := writeModelsTestConfig(t, configuredProviderURL, true)
+
+	oldMetadataFactory := metadataCacheFactory
+	oldServiceFactory := modelCatalogServiceFactory
+	t.Cleanup(func() {
+		metadataCacheFactory = oldMetadataFactory
+		modelCatalogServiceFactory = oldServiceFactory
+	})
+	metadataCacheFactory = func(*http.Client) *metadata.Cache {
+		return &metadata.Cache{Dir: t.TempDir(), HTTPClient: &http.Client{Transport: refreshTestTransport{}}}
+	}
+	var observedProviderURL string
+	modelCatalogServiceFactory = func(cfg *config.Config, _ *http.Client) (*modelcatalog.Service, []modelcatalog.Endpoint, *modelcatalog.Store) {
+		observedProviderURL = cfg.Providers["provider"].BaseURL
+		service := modelcatalog.NewService(func(string, *http.Client) (modelcatalog.Enumerator, error) {
+			return refreshTestEnumerator{}, nil
+		}, modelcatalog.NewCache(t.TempDir()), nil, nil, cfg.Models.DiscoveryEnabled)
+		return service, []modelcatalog.Endpoint{{Alias: "provider", Type: "openai_compat", BaseURL: setProviderURL}}, nil
+	}
+
+	output, err := executeCacheRefresh(t, "--config", configPath, "--set", "providers.provider.base_url="+setProviderURL, "cache", "refresh")
+	if err != nil {
+		t.Fatalf("refresh error = %v\noutput:\n%s", err, output)
+	}
+	if observedProviderURL != setProviderURL {
+		t.Fatalf("provider URL = %q, want the --set value %q", observedProviderURL, setProviderURL)
+	}
+	if !strings.Contains(output, "provider: ok\n") {
+		t.Fatalf("refresh output = %q, want the provider result", output)
+	}
+}
+
 func TestCacheRefreshContinuesAfterMetadataFailure(t *testing.T) {
 	configPath := writeModelsTestConfig(t, "http://unused", true)
 	metadataPath := t.TempDir() + "/not-a-directory"

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -84,11 +85,10 @@ var buildPhaseRuntimeWithOptions = buildRuntimeWithOptions
 func newPhaseRunner(ctx context.Context, cmd *cobra.Command, flags *cliFlags, params phaseRunnerParams) (oneshot.PhaseRunner, error) {
 	// A phase runtime is single-use and has no readiness wait of its own, so it
 	// must block on MCP connects even when the launching TUI runs asyncMCP.
-	// Copy the flags so the shared *cliFlags is never mutated.
-	// Shallow copy: only scalars are overridden, so this isolates them. If
-	// cliFlags gains a slice or map field, deep-copy it here or C1 silently
-	// regresses.
+	// Copy the flags so the shared *cliFlags is never mutated. Slice fields are
+	// cloned so each copy owns its backing array.
 	phaseFlags := *flags
+	phaseFlags.set = slices.Clone(flags.set)
 	phaseFlags.asyncMCP = false
 	phaseFlags.modelRequirement = requireOrchestratorModel
 	// The launching TUI may be live while this phase runtime builds, so the
