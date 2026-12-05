@@ -28,7 +28,7 @@ Follow this sequence:
 1. Validate input artifacts and branch state.
 2. Check out the expected feature branch.
 3. Load verification strategy from `overview.md`.
-4. Create or resume compact `execution.md`.
+4. Before calling `advisor`, decomposing steps, or dispatching work, check for `execution.md` in the planning folder and read it if present. Use the recorded progress to resume at the first ready unfinished step or task, or proceed to outstanding verification or handoff if all steps are implemented. Create `execution.md` only for a fresh run. If the file is unreadable, conflicts with prior work, or is missing despite evidence of prior work, report a blocker without creating or updating it.
 5. Execute ready steps through delegation, decomposing each into tasks first (see Splitting Steps into Sub-Agent Tasks); end the turn and act when results arrive. Implement directly only for `no_delegate` steps, stating why. Report progress as described in Progress Reporting.
 6. Run planned verification and fix failures.
 7. Ask for manual verification only when the plan or risk requires it.
@@ -227,7 +227,7 @@ If any check fails, the sub-agent must not commit. It must report the mismatch a
 
 ## Strategic Guidance via `advisor`
 
-If `advisor` is available, consult it before settling task decomposition and implementation risk. You may also consult it for evidence-backed adaptations and after unresolved verification failures before choosing a fix. Its guidance does not authorize scope or binding-decision changes.
+If `advisor` is available, consult it only after loading or creating `execution.md` as described in Execution Flow, and before settling decomposition and implementation risk for remaining work. You may also consult it for evidence-backed adaptations and after unresolved verification failures before choosing a fix. Its guidance does not authorize scope or binding-decision changes.
 
 ## Verification Policy
 
