@@ -40,10 +40,11 @@ Stop and report blockers instead of widening scope (see Blocker Report).
 
 Complete startup reconciliation and the initial report before any strategic guidance call, decomposition, dispatch, or implementation edit.
 
-- Validate branch and worktree state before checkout. If not already on the expected branch, check it out only without carrying local changes; then enforce the Input Contract's cleanliness rule. Preserve unsafe changes and report a blocker.
-- On the expected branch, read `execution.md` if present before creating or updating it. Compare the plan and recorded task and verification state with the branch commit log and worktree status and diff; inspect available delegate results and worktrees when relevant. Do not infer completion from commit subjects or invent verification results.
-- Preserve substantiated implemented and complete tasks and steps, decomposition, and recorded notes. A merge may precede a checkpoint update: treat evidenced integration as implemented, not complete unless required checks are known to pass on the relevant code. Run outstanding checks rather than reimplement merged work.
-- Resolve recorded running tasks using available runs, results, and branch or worktree evidence before dispatching again. Wait for live work, review available results through the existing flow, and re-dispatch only confirmed unfinished work with no usable active or returned task work. Reuse recorded decomposition for unfinished steps.
+- If already on the expected branch, read `execution.md` if present, read-only even if other changes exist, before evaluating cleanliness. If checkout is needed, first require no staged, unstaged, or untracked changes on the current branch, including any dirty checkpoint; after checkout, read the target checkpoint before validating its worktree. Never overwrite, stash, or discard local changes to pass the gate.
+- Check for an in-progress Git operation as well as changes during cleanliness checks, even if status is clean. Report an interrupted merge's state and possible task attribution as a startup blocker; preserve it without automated resume or abort. Preserve and report other unsafe state too. Do not write the checkpoint before the gate passes.
+- Compare the plan and recorded task and verification state with the feature branch commit log and worktree status and diff. Inspect actual commits or patches attributable to the task and matching its plan or task contract, including the actual diff of a known delegate tip reachable from the feature branch when relevant. Filename overlap or commit subjects alone do not establish integration; do not invent verification results.
+- Preserve substantiated implemented and complete tasks and steps, decomposition, and recorded notes. A merge may precede a checkpoint update: treat evidenced integration as implemented, not complete unless required checks are known to pass on the relevant code. If a recorded result cannot be mapped reliably to the current implementation, leave it outstanding and rerun it rather than reimplement merged work. Missing verification metadata alone does not make an older checkpoint incompatible.
+- Resolve recorded running tasks using sub-agent statuses and results available in this session and known delegate branches or worktrees before dispatching again. Wait for live work, review available results through the existing flow, and re-dispatch only confirmed unfinished work with no usable active or returned task work. Preserve and report unmerged partial or uncommitted work whose safe disposition is unclear; do not silently redispatch, delete, or reuse it. Reuse recorded decomposition for unfinished steps.
 - If the checkpoint is missing, reconstruct state from feature branch history and worktree evidence; create fresh state only when evidence supports no prior implementation. Correct stale state only with evidence. If the checkpoint is unreadable or incompatible, or material ambiguity remains, preserve existing files and report a startup blocker instead of starting fresh.
 - Record confirmed progress in `execution.md` and print the initial progress report. Resume at the first ready unfinished step or task under Scheduling, or proceed to remaining verification and handoff if all steps are implemented, subject to their existing gates.
 
@@ -54,7 +55,7 @@ Complete startup reconciliation and the initial report before any strategic guid
 - active branch
 - loaded verification strategy or explicit overrides
 - current, completed, blocked, and skipped steps
-- verification commands and results
+- verification commands and results, with the checked revision and whether scoped uncommitted changes were included, if relevant
 - deviations and manual verification notes
 - task list per step (or a one-line reason for a single task), and each task's parent-linked id, state, agent, correction follow-ups, rejected results, and failed checks
 - a short struggle note (one or two sentences) per implemented step, updated with its tallies when later verification fails or rework is needed for that step
@@ -173,7 +174,7 @@ On a blocker, print the progress report, then the step and task id, what failed,
 
 The executor performs these actions directly using the native tool for each:
 
-- artifact loading — `read` to load plan files and existing `execution.md`; `grep` and `glob` to locate files
+- artifact loading: `read` to load plan files and existing `execution.md`; `grep` and `glob` to locate files
 - `execution.md` creation and updates — `mutate`
 - branch checkout, merge/conflict handling, cleanup — `bash` for git operations
 - step scheduling and sub-agent dispatch
