@@ -48,6 +48,18 @@ func normalizeRootResumeArgs(args []string) []string {
 			normalized = append(normalized, args[i:]...)
 			break
 		}
+		if arg == "--set" {
+			normalized = append(normalized, arg)
+			if i+1 < len(args) {
+				normalized = append(normalized, args[i+1])
+				i++
+			}
+			continue
+		}
+		if strings.HasPrefix(arg, "--set=") {
+			normalized = append(normalized, arg)
+			continue
+		}
 		if arg == "--resume" && i+1 < len(args) && args[i+1] != "--" && !strings.HasPrefix(args[i+1], "-") {
 			normalized = append(normalized, "--resume="+args[i+1])
 			i++

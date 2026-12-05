@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -1810,5 +1811,92 @@ func TestExecModeReportsProviderWarningOnce(t *testing.T) {
 	}
 	if got := strings.Count(string(data), warning); got != 1 {
 		t.Errorf("warning appears %d times in the log, want exactly once", got)
+	}
+}
+
+func TestNormalizeRootResumeArgsPreservesSetValues(t *testing.T) {
+	tests := []struct {
+		name string
+		args []string
+		want []string
+	}{
+		{
+			name: "separate set payload oneshot",
+			args: []string{"--set", "oneshot", "--resume", "session-id"},
+			want: []string{"--set", "oneshot", "--resume=session-id"},
+		},
+		{
+			name: "separate set payload dash boundary",
+			args: []string{"--set", "--", "--resume", "session-id"},
+			want: []string{"--set", "--", "--resume=session-id"},
+		},
+		{
+			name: "separate set payload resume flag",
+			args: []string{"--set", "--resume", "--resume", "session-id"},
+			want: []string{"--set", "--resume", "--resume=session-id"},
+		},
+		{
+			name: "attached set payload oneshot",
+			args: []string{"--set=key=oneshot", "--resume", "session-id"},
+			want: []string{"--set=key=oneshot", "--resume=session-id"},
+		},
+		{
+			name: "attached set payload dash boundary",
+			args: []string{"--set=key=--", "--resume", "session-id"},
+			want: []string{"--set=key=--", "--resume=session-id"},
+		},
+		{
+			name: "trailing set",
+			args: []string{"--resume", "session-id", "--set"},
+			want: []string{"--resume=session-id", "--set"},
+		},
+		{
+			name: "set without value",
+			args: []string{"--set"},
+			want: []string{"--set"},
+		},
+		{
+			name: "resume after set payload",
+			args: []string{"--set", "key=value", "--resume", "session-id"},
+			want: []string{"--set", "key=value", "--resume=session-id"},
+		},
+		{
+			name: "oneshot boundary",
+			args: []string{"--resume", "session-id", "oneshot", "--set", "--resume", "run-id"},
+			want: []string{"--resume=session-id", "oneshot", "--set", "--resume", "run-id"},
+		},
+		{
+			name: "dash boundary",
+			args: []string{"--resume", "session-id", "--", "--set", "key=value"},
+			want: []string{"--resume=session-id", "--", "--set", "key=value"},
+		},
+		{
+			name: "bare resume",
+			args: []string{"--resume"},
+			want: []string{"--resume"},
+		},
+		{
+			name: "equals resume",
+			args: []string{"--resume=session-id"},
+			want: []string{"--resume=session-id"},
+		},
+		{
+			name: "space separated resume",
+			args: []string{"--resume", "session-id"},
+			want: []string{"--resume=session-id"},
+		},
+		{
+			name: "resume before next option",
+			args: []string{"--resume", "--exec", "prompt"},
+			want: []string{"--resume", "--exec", "prompt"},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := normalizeRootResumeArgs(tt.args); !slices.Equal(got, tt.want) {
+				t.Fatalf("normalizeRootResumeArgs(%q) = %q, want %q", tt.args, got, tt.want)
+			}
+		})
 	}
 }
