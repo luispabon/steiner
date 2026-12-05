@@ -1871,6 +1871,31 @@ func TestNormalizeRootResumeArgsPreservesSetValues(t *testing.T) {
 			want: []string{"--resume=session-id", "--", "--set", "key=value"},
 		},
 		{
+			name: "log file value is literal set",
+			args: []string{"--log-file", "--set", "--resume", "id"},
+			want: []string{"--log-file", "--set", "--resume=id"},
+		},
+		{
+			name: "config value is literal set",
+			args: []string{"--config", "--set", "--resume", "id"},
+			want: []string{"--config", "--set", "--resume=id"},
+		},
+		{
+			name: "compaction log file value is literal set",
+			args: []string{"--compaction-log-file", "--set", "--resume", "id"},
+			want: []string{"--compaction-log-file", "--set", "--resume=id"},
+		},
+		{
+			name: "value flag consumes resume before own value",
+			args: []string{"--log-file", "--resume", "id"},
+			want: []string{"--log-file", "--resume", "id"},
+		},
+		{
+			name: "value flag value then resume",
+			args: []string{"--log-file", "session.log", "--resume", "id"},
+			want: []string{"--log-file", "session.log", "--resume=id"},
+		},
+		{
 			name: "bare resume",
 			args: []string{"--resume"},
 			want: []string{"--resume"},
