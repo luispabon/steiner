@@ -60,7 +60,7 @@ For safety, `--set` rejects `providers.<name>.api_key`, `search.kagi_api_key` an
 
 `steiner config` displays the resolved configuration with overrides but does not save patches or grant project trust. It can display secrets, so redact its output before sharing. `--set` does not grant, persist or remove project trust or change how approvals are enforced. Safety and approval settings that trusted YAML can set can also be set with `--set` and take effect.
 
-When final validation fails with `--set`, some errors with fixed field text appear as `invalid combined config after --set: invalid config: <message> (supplied paths: ...)`. Other validation errors and profile resolution failures withhold the underlying cause and use `invalid combined config after --set (supplied paths: ...)`. The listed paths are the supplied paths, not necessarily the cause.
+When final validation fails with `--set`, some errors with fixed field text appear as `invalid combined config after --set: <message> (supplied paths: ...)`. Other validation errors and profile resolution failures withhold the underlying cause and use `invalid combined config after --set (supplied paths: ...)`. The listed paths are the supplied paths, not necessarily the cause.
 
 ## Environment variables
 

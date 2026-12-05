@@ -564,6 +564,16 @@ func TestLoadCLISetReplacementMaps(t *testing.T) {
 			},
 		},
 		{
+			name: "non-empty extra_params object replaces the map",
+			set:  []string{"models.definitions.default.extra_params={seed: 2}"},
+			check: func(t *testing.T, cfg Config) {
+				want := map[string]any{"seed": 2}
+				if got := cfg.Models.Definitions["default"].ExtraParams; !reflect.DeepEqual(got, want) {
+					t.Errorf("models.definitions.default.extra_params = %#v, want %#v", got, want)
+				}
+			},
+		},
+		{
 			name: "nested tool parameters assignment drops siblings",
 			set:  []string{"tools.example.parameters.top_p=0.9"},
 			check: func(t *testing.T, cfg Config) {
@@ -725,6 +735,58 @@ func TestLoadCLISetModelSelectorUsesCombinedCatalog(t *testing.T) {
 			}
 			if got, want := cfg.Models.Definitions["envmodel"].ID, "env-backend"; got != want {
 				t.Errorf("models.definitions.envmodel.id = %q, want %q", got, want)
+			}
+		})
+	}
+}
+
+// TestLoadCLISetModelSelectorOverridesSetProfileModel pins the load order:
+// STEINER_MODEL is resolved after the --set patches, so it overrides a profile
+// default_model assigned with --set, while --model still wins over it.
+func TestLoadCLISetModelSelectorOverridesSetProfileModel(t *testing.T) {
+	sets := []string{
+		"models.definitions.envmodel.provider=local",
+		"models.definitions.envmodel.id=env-backend",
+		"models.definitions.setmodel.provider=local",
+		"models.definitions.setmodel.id=set-backend",
+		"models.profiles.default.default_model=setmodel",
+	}
+	tests := []struct {
+		name         string
+		env          map[string]string
+		model        string
+		wantOverride string
+		wantActive   string
+	}{
+		{
+			name:       "set profile model is active without the selector",
+			wantActive: "setmodel",
+		},
+		{
+			name:         "env selector overrides the set profile model",
+			env:          map[string]string{"STEINER_MODEL": "envmodel"},
+			wantOverride: "envmodel",
+			wantActive:   "envmodel",
+		},
+		{
+			name:         "model flag overrides the env selector",
+			env:          map[string]string{"STEINER_MODEL": "envmodel"},
+			model:        "setmodel",
+			wantOverride: "setmodel",
+			wantActive:   "setmodel",
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := loadCLISetConfig(t, "", cliSetBaseConfigYAML, tc.env, CLIOverrides{Model: tc.model, Set: sets})
+			if got, want := cfg.Models.Profiles["default"].DefaultModel, "setmodel"; got != want {
+				t.Errorf("models.profiles.default.default_model = %q, want the --set value %q", got, want)
+			}
+			if got := cfg.Selection.ModelOverride; got != tc.wantOverride {
+				t.Errorf("selection.model_override = %q, want %q", got, tc.wantOverride)
+			}
+			if got := cfg.Models.Effective.ActiveOrchestratorModel; got != tc.wantActive {
+				t.Errorf("effective.active_orchestrator_model = %q, want %q", got, tc.wantActive)
 			}
 		})
 	}
@@ -987,14 +1049,14 @@ func TestLoadCLISetFinalErrorsAreValueFree(t *testing.T) {
 			name:       "literal validator message from the assignment",
 			cli:        CLIOverrides{Set: []string{"limits.max_tokens=0"}},
 			wantPaths:  []string{"limits.max_tokens"},
-			wantDetail: "invalid config: limits.max_tokens must be at least 1",
+			wantDetail: "limits.max_tokens must be at least 1",
 		},
 		{
 			name:       "literal validator message from a field outside the assignment",
 			global:     cliSetBaseConfigYAML + "limits:\n  max_turns: -1\n",
 			cli:        CLIOverrides{Set: []string{"limits.max_tokens=100"}},
 			wantPaths:  []string{"limits.max_tokens"},
-			wantDetail: "invalid config: limits.max_turns must be non-negative",
+			wantDetail: "limits.max_turns must be non-negative",
 			noSetWant:  []string{"limits.max_turns must be non-negative"},
 		},
 	}
@@ -1042,6 +1104,64 @@ func TestLoadCLISetFinalErrorsAreValueFree(t *testing.T) {
 				t.Errorf("errors.Unwrap(error) = %v, want nil so the raw error cannot surface", unwrapped)
 			}
 		})
+	}
+}
+
+// TestLoadCLISetFixedTextErrorFormat pins the exact final error text. Without
+// --set the validation message and its prefix are unchanged; with --set the
+// category replaces that prefix instead of repeating it.
+func TestLoadCLISetFixedTextErrorFormat(t *testing.T) {
+	const detail = "limits.max_turns must be non-negative"
+
+	t.Run("without --set", func(t *testing.T) {
+		_, err := loadCLISetConfigResult(t, cliSetBaseConfigYAML+"limits:\n  max_turns: -1\n", "", nil, CLIOverrides{})
+		if err == nil {
+			t.Fatal("Load() error = nil, want a validation failure")
+		}
+		if got, want := err.Error(), invalidConfigPrefix+detail; got != want {
+			t.Errorf("Load() error = %q, want %q", got, want)
+		}
+	})
+
+	t.Run("with --set", func(t *testing.T) {
+		_, err := loadCLISetConfigResult(t, "", cliSetBaseConfigYAML, nil, CLIOverrides{Set: []string{"limits.max_turns=-1"}})
+		if err == nil {
+			t.Fatal("Load() error = nil, want a validation failure")
+		}
+		want := cliSetCombinedErrorCategory + ": " + detail + " (supplied paths: limits.max_turns)"
+		if got := err.Error(); got != want {
+			t.Errorf("Load() error = %q, want %q", got, want)
+		}
+	})
+}
+
+// TestLoadCLISetMixedProblemAggregateStaysGeneric pins that one fixed-text
+// problem and one problem interpolating config data keep the whole --set error
+// generic, so no config data or partial detail is surfaced.
+func TestLoadCLISetMixedProblemAggregateStaysGeneric(t *testing.T) {
+	const sentinel = "sentinel-log-level-9f3e"
+	global := cliSetBaseConfigYAML + "logging:\n  level: " + sentinel + "\n"
+
+	_, noSetErr := loadCLISetConfigResult(t, global, "", nil, CLIOverrides{})
+	if noSetErr == nil || !strings.Contains(noSetErr.Error(), sentinel) {
+		t.Fatalf("Load() without --set error = %v, want the interpolated level", noSetErr)
+	}
+
+	_, err := loadCLISetConfigResult(t, global, "", nil, CLIOverrides{Set: []string{"limits.max_turns=-1"}})
+	if err == nil {
+		t.Fatal("Load() with --set error = nil, want a validation failure")
+	}
+	want := cliSetCombinedErrorCategory + " (supplied paths: limits.max_turns)"
+	if got := err.Error(); got != want {
+		t.Errorf("Load() error = %q, want %q", got, want)
+	}
+	for _, absent := range []string{sentinel, "max_turns must be non-negative"} {
+		if strings.Contains(err.Error(), absent) {
+			t.Errorf("error = %q, must not contain %q", err, absent)
+		}
+	}
+	if unwrapped := errors.Unwrap(err); unwrapped != nil {
+		t.Errorf("errors.Unwrap(error) = %v, want nil", unwrapped)
 	}
 }
 

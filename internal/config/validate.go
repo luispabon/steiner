@@ -28,6 +28,10 @@ func (p *validationProblems) addUnsafe(msg string) {
 	p.unsafe = true
 }
 
+// invalidConfigPrefix begins the combined validation message. cliSetFinalError
+// trims it, because its own category already reports the config as invalid.
+const invalidConfigPrefix = "invalid config: "
+
 // validate checks cfg for problems. projectRoot is the resolved working
 // directory; it may be empty, which skips checks that need it.
 func validate(cfg Config, projectRoot string) error {
@@ -55,7 +59,7 @@ func validate(cfg Config, projectRoot string) error {
 	if len(problems.messages) == 0 {
 		return nil
 	}
-	joined := "invalid config: " + strings.Join(problems.messages, "; ")
+	joined := invalidConfigPrefix + strings.Join(problems.messages, "; ")
 	if problems.unsafe {
 		return errors.New(joined)
 	}
