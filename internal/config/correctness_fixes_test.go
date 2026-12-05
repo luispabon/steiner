@@ -91,11 +91,11 @@ func TestValidateLimitsConfigRejectsNegativeToolTimeouts(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			var problems []string
+			var problems validationProblems
 			validateLimitsConfig(&problems, tt.cfg)
-			joined := strings.Join(problems, "; ")
+			joined := strings.Join(problems.messages, "; ")
 			if tt.wantErr == "" {
-				if len(problems) != 0 {
+				if len(problems.messages) != 0 {
 					t.Fatalf("validateLimitsConfig() problems = %q, want none", joined)
 				}
 				return
@@ -216,11 +216,11 @@ func TestAppendRetryProblemsRejectsNegativeDurations(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			var problems []string
+			var problems validationProblems
 			appendRetryProblems(&problems, "retry", tt.retry)
-			joined := strings.Join(problems, "; ")
+			joined := strings.Join(problems.messages, "; ")
 			if tt.wantErr == "" {
-				if len(problems) != 0 {
+				if len(problems.messages) != 0 {
 					t.Fatalf("appendRetryProblems() problems = %q, want none", joined)
 				}
 				return
@@ -377,7 +377,7 @@ func TestValidateLimitsConfigBashTimeoutWholeSeconds(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			var problems []string
+			var problems validationProblems
 			validateLimitsConfig(&problems, LimitsConfig{
 				MaxTurns:           10,
 				MaxTokens:          100000,
@@ -386,9 +386,9 @@ func TestValidateLimitsConfigBashTimeoutWholeSeconds(t *testing.T) {
 				ToolOutputMaxBytes: 65536,
 				MaxParallelTools:   1,
 			})
-			joined := strings.Join(problems, "; ")
+			joined := strings.Join(problems.messages, "; ")
 			if tt.wantErr == "" {
-				if len(problems) != 0 {
+				if len(problems.messages) != 0 {
 					t.Fatalf("validateLimitsConfig() problems = %q, want none", joined)
 				}
 				return

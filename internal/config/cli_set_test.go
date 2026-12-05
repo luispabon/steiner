@@ -892,6 +892,58 @@ func TestParseCLISetQuotedMergeKeyIsLiteral(t *testing.T) {
 	checkCLISetCredentialRejection(t, `providers.openai={"<<": {api_key: `+secret+`}}`, cliSetValueErrUnknownKey, secret)
 }
 
+// TestParseCLISetMergeKeyPathSegmentsAreLiteral pins that a `<<` path segment
+// is a literal key, not a YAML merge key. The wrapped value is re-marshalled
+// before strict decoding, so a wrapper key whose style leaves it plain would
+// re-parse as a merge and inherit a credential the scan never saw.
+func TestParseCLISetMergeKeyPathSegmentsAreLiteral(t *testing.T) {
+	const secret = "sk-live-secret-value"
+	tests := []struct {
+		name     string
+		raw      string
+		category cliSetValueErrorCategory
+	}{
+		{name: "search segment", raw: "search.<<={kagi_api_key: " + secret + "}", category: cliSetValueErrUnknownKey},
+		{name: "provider segment", raw: "providers.q.<<={api_key: " + secret + "}", category: cliSetValueErrUnknownKey},
+		{name: "providers segment", raw: "providers.<<={q: {api_key: " + secret + "}}", category: cliSetValueErrUnknownKey},
+		{name: "root segment", raw: "<<={providers: {q: {api_key: " + secret + "}}}", category: cliSetValueErrUnknownKey},
+		{name: "quoted search segment", raw: `search."<<"={kagi_api_key: ` + secret + `}`, category: cliSetValueErrUnknownKey},
+		{name: "credential under a provider named merge key", raw: `providers."<<".api_key=` + secret, category: cliSetValueErrCredentialField},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			checkCLISetCredentialRejection(t, tc.raw, tc.category, secret)
+		})
+	}
+}
+
+// TestParseCLISetLiteralMergeKeyAfterMarshal pins that a literal `<<` key that
+// survives re-marshalling keeps its meaning: a quoted path segment into a
+// free-form map stays a map key, and an explicitly tagged `<<` key inside the
+// value stays the literal field name the encoder preserves with its tag.
+func TestParseCLISetLiteralMergeKeyAfterMarshal(t *testing.T) {
+	set, err := parseCLISet(`models.definitions.gpt.extra_params."<<"={a: 1}`)
+	if err != nil {
+		t.Fatalf("parseCLISet() error = %v", err)
+	}
+	extra := cliSetModel(t, set.patch).ExtraParams
+	if extra == nil {
+		t.Fatal("model extra_params missing")
+	}
+	want := map[string]any{"<<": map[string]any{"a": 1}}
+	if !reflect.DeepEqual(*extra, want) {
+		t.Errorf("model extra_params = %#v, want %#v", *extra, want)
+	}
+
+	set, err = parseCLISet(`models.definitions.gpt.params={!!str <<: 1}`)
+	if err != nil {
+		t.Fatalf("parseCLISet() error = %v", err)
+	}
+	if got := cliSetParams(t, set.patch)["<<"]; !reflect.DeepEqual(got, 1) {
+		t.Errorf("model params[\"<<\"] = %#v, want 1", got)
+	}
+}
+
 // TestParseCLISetExplicitMergeTagIsNotMerge pins yaml.v3 merge recognition:
 // only a plain `<<` scalar inherits keys, so a key carrying an explicit !!merge
 // tag is a literal field name that still matches the credential schema.

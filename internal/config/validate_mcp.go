@@ -7,14 +7,14 @@ import (
 	"strings"
 )
 
-func validateMCPConfig(problems *[]string, cfg MCPConfig) {
+func validateMCPConfig(problems *validationProblems, cfg MCPConfig) {
 	for name, srv := range cfg.Servers {
 		if name == "" {
-			*problems = append(*problems, "mcp.servers contains an empty server name")
+			problems.add("mcp.servers contains an empty server name")
 			continue
 		}
 		if strings.Contains(name, "__") {
-			*problems = append(*problems, fmt.Sprintf("mcp.servers.%s: server name must not contain \"__\" (the naming delimiter)", name))
+			problems.addUnsafe(fmt.Sprintf("mcp.servers.%s: server name must not contain \"__\" (the naming delimiter)", name))
 		}
 
 		// Normalize empty transport to "stdio" for validation, matching applyMCPDefaults behavior.
@@ -25,7 +25,7 @@ func validateMCPConfig(problems *[]string, cfg MCPConfig) {
 
 		// Validate transport value.
 		if transport != "stdio" && transport != "http" {
-			*problems = append(*problems, fmt.Sprintf("mcp.servers.%s.transport: %q is not supported (must be stdio or http)", name, srv.Transport))
+			problems.addUnsafe(fmt.Sprintf("mcp.servers.%s.transport: %q is not supported (must be stdio or http)", name, srv.Transport))
 		}
 
 		// Per-transport field validation and URL validation.
@@ -37,13 +37,13 @@ func validateMCPConfig(problems *[]string, cfg MCPConfig) {
 
 		// Validate approval value.
 		if srv.Approval != "" && srv.Approval != "ask" && srv.Approval != "allow" && srv.Approval != "deny" {
-			*problems = append(*problems, fmt.Sprintf("mcp.servers.%s.approval: %q is invalid (must be ask, allow, or deny)", name, srv.Approval))
+			problems.addUnsafe(fmt.Sprintf("mcp.servers.%s.approval: %q is invalid (must be ask, allow, or deny)", name, srv.Approval))
 		}
 
 		// Reject negative connect timeouts. Zero (absent or explicit) means
 		// unset and is defaulted to 15s by applyMCPDefaults.
 		if srv.ConnectTimeout.Duration() < 0 {
-			*problems = append(*problems, fmt.Sprintf("mcp.servers.%s.connect_timeout must be non-negative", name))
+			problems.addUnsafe(fmt.Sprintf("mcp.servers.%s.connect_timeout must be non-negative", name))
 		}
 
 		// Validate sub_agents against the fixed Steiner agent-type vocabulary.
@@ -51,58 +51,58 @@ func validateMCPConfig(problems *[]string, cfg MCPConfig) {
 		// run yet, so unknown names are non-fatal warnings later.
 		for _, agentType := range srv.SubAgents {
 			if !validAgentTypes[agentType] {
-				*problems = append(*problems, fmt.Sprintf("mcp.servers.%s.sub_agents: unknown agent type %q (must be one of %s)", name, agentType, agentTypeNames()))
+				problems.addUnsafe(fmt.Sprintf("mcp.servers.%s.sub_agents: unknown agent type %q (must be one of %s)", name, agentType, agentTypeNames()))
 			}
 		}
 	}
 }
 
-func validateMCPTransportFields(problems *[]string, name, transport string, srv MCPServerConfig) {
+func validateMCPTransportFields(problems *validationProblems, name, transport string, srv MCPServerConfig) {
 	switch transport {
 	case "stdio":
 		if srv.Command == "" {
-			*problems = append(*problems, fmt.Sprintf("mcp.servers.%s.command is required", name))
+			problems.addUnsafe(fmt.Sprintf("mcp.servers.%s.command is required", name))
 		}
 		if srv.URL != "" {
-			*problems = append(*problems, fmt.Sprintf("mcp.servers.%s.url: must be empty for stdio transport", name))
+			problems.addUnsafe(fmt.Sprintf("mcp.servers.%s.url: must be empty for stdio transport", name))
 		}
 		if len(srv.Headers) > 0 {
-			*problems = append(*problems, fmt.Sprintf("mcp.servers.%s.headers: must be empty for stdio transport", name))
+			problems.addUnsafe(fmt.Sprintf("mcp.servers.%s.headers: must be empty for stdio transport", name))
 		}
 	case "http":
 		if srv.URL == "" {
-			*problems = append(*problems, fmt.Sprintf("mcp.servers.%s.url is required", name))
+			problems.addUnsafe(fmt.Sprintf("mcp.servers.%s.url is required", name))
 		}
 		if srv.Command != "" {
-			*problems = append(*problems, fmt.Sprintf("mcp.servers.%s.command: must be empty for http transport", name))
+			problems.addUnsafe(fmt.Sprintf("mcp.servers.%s.command: must be empty for http transport", name))
 		}
 		if len(srv.Args) > 0 {
-			*problems = append(*problems, fmt.Sprintf("mcp.servers.%s.args: must be empty for http transport", name))
+			problems.addUnsafe(fmt.Sprintf("mcp.servers.%s.args: must be empty for http transport", name))
 		}
 		if len(srv.Env) > 0 {
-			*problems = append(*problems, fmt.Sprintf("mcp.servers.%s.env: must be empty for http transport", name))
+			problems.addUnsafe(fmt.Sprintf("mcp.servers.%s.env: must be empty for http transport", name))
 		}
 	}
 }
 
-func validateMCPURL(problems *[]string, name, rawURL string) {
+func validateMCPURL(problems *validationProblems, name, rawURL string) {
 	if rawURL == "" {
 		return
 	}
 	parsed, err := url.Parse(rawURL)
 	if err != nil {
-		*problems = append(*problems, fmt.Sprintf("mcp.servers.%s.url: %v", name, err))
+		problems.addUnsafe(fmt.Sprintf("mcp.servers.%s.url: %v", name, err))
 		return
 	}
 	if parsed.Scheme != "http" && parsed.Scheme != "https" {
-		*problems = append(*problems, fmt.Sprintf("mcp.servers.%s.url: unsupported scheme %q (must be http or https)", name, parsed.Scheme))
+		problems.addUnsafe(fmt.Sprintf("mcp.servers.%s.url: unsupported scheme %q (must be http or https)", name, parsed.Scheme))
 	}
 	if parsed.Host == "" {
-		*problems = append(*problems, fmt.Sprintf("mcp.servers.%s.url: must have a non-empty host", name))
+		problems.addUnsafe(fmt.Sprintf("mcp.servers.%s.url: must have a non-empty host", name))
 	}
 }
 
-func validateMCPHeaders(problems *[]string, serverName string, headers map[string]string) {
+func validateMCPHeaders(problems *validationProblems, serverName string, headers map[string]string) {
 	sdkReservedHeaders := map[string]bool{
 		"Content-Type":         true,
 		"Accept":               true,
@@ -115,36 +115,36 @@ func validateMCPHeaders(problems *[]string, serverName string, headers map[strin
 
 	for name, value := range headers {
 		if name == "" {
-			*problems = append(*problems, fmt.Sprintf("mcp.servers.%s.headers: header name must not be empty", serverName))
+			problems.addUnsafe(fmt.Sprintf("mcp.servers.%s.headers: header name must not be empty", serverName))
 			continue
 		}
 
 		// Check for invalid HTTP token characters.
 		if strings.ContainsAny(name, " :\n") {
-			*problems = append(*problems, fmt.Sprintf("mcp.servers.%s.headers: header name %q contains invalid characters (space, colon, or newline)", serverName, name))
+			problems.addUnsafe(fmt.Sprintf("mcp.servers.%s.headers: header name %q contains invalid characters (space, colon, or newline)", serverName, name))
 			continue
 		}
 
 		// Check if it's a valid HTTP token.
 		if !isValidHTTPToken(name) {
-			*problems = append(*problems, fmt.Sprintf("mcp.servers.%s.headers: header name %q contains invalid characters", serverName, name))
+			problems.addUnsafe(fmt.Sprintf("mcp.servers.%s.headers: header name %q contains invalid characters", serverName, name))
 			continue
 		}
 
 		// Check for SDK-reserved headers (case-insensitive).
 		canonical := http.CanonicalHeaderKey(name)
 		if sdkReservedHeaders[canonical] {
-			*problems = append(*problems, fmt.Sprintf("mcp.servers.%s.headers: header %q is reserved by the SDK", serverName, name))
+			problems.addUnsafe(fmt.Sprintf("mcp.servers.%s.headers: header %q is reserved by the SDK", serverName, name))
 		}
 
 		// Check for Mcp-Param- prefix (case-insensitive).
 		if strings.HasPrefix(strings.ToLower(canonical), "mcp-param-") {
-			*problems = append(*problems, fmt.Sprintf("mcp.servers.%s.headers: header %q uses reserved Mcp-Param- prefix", serverName, name))
+			problems.addUnsafe(fmt.Sprintf("mcp.servers.%s.headers: header %q uses reserved Mcp-Param- prefix", serverName, name))
 		}
 
 		// Check for CR/LF in header value.
 		if strings.ContainsAny(value, "\r\n") {
-			*problems = append(*problems, fmt.Sprintf("mcp.servers.%s.headers: header %q has a value containing a newline or carriage return", serverName, name))
+			problems.addUnsafe(fmt.Sprintf("mcp.servers.%s.headers: header %q has a value containing a newline or carriage return", serverName, name))
 		}
 	}
 }

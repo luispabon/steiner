@@ -43,10 +43,10 @@ func TestValidateTUIQuotaRefreshInterval(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			var problems []string
+			var problems validationProblems
 			validateTUIConfig(&problems, TUIConfig{FPS: 60, QuotaRefreshInterval: MustDuration(tc.value)})
-			if !slices.Equal(problems, tc.want) {
-				t.Errorf("validateTUIConfig(quota_refresh_interval=%s) problems = %q, want %q", tc.value, problems, tc.want)
+			if !slices.Equal(problems.messages, tc.want) {
+				t.Errorf("validateTUIConfig(quota_refresh_interval=%s) problems = %q, want %q", tc.value, problems.messages, tc.want)
 			}
 		})
 	}
@@ -100,11 +100,11 @@ func TestValidateTUIConfig(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			var problems []string
+			var problems validationProblems
 			validateTUIConfig(&problems, TUIConfig{FPS: tc.fps})
-			if got := len(problems) > 0; got != tc.wantProblem {
+			if got := len(problems.messages) > 0; got != tc.wantProblem {
 				t.Errorf("validateTUIConfig(fps=%d) problems=%v, wantProblem=%v",
-					tc.fps, problems, tc.wantProblem)
+					tc.fps, problems.messages, tc.wantProblem)
 			}
 		})
 	}

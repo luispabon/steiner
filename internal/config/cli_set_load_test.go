@@ -2,6 +2,7 @@ package config
 
 import (
 	"errors"
+	"fmt"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -543,6 +544,26 @@ func TestLoadCLISetReplacementMaps(t *testing.T) {
 			},
 		},
 		{
+			name: "nested extra_params assignment drops siblings",
+			set:  []string{"models.definitions.default.extra_params.seed=1"},
+			check: func(t *testing.T, cfg Config) {
+				want := map[string]any{"seed": 1}
+				if got := cfg.Models.Definitions["default"].ExtraParams; !reflect.DeepEqual(got, want) {
+					t.Errorf("models.definitions.default.extra_params = %#v, want %#v", got, want)
+				}
+			},
+		},
+		{
+			name: "non-empty params object replaces the map",
+			set:  []string{"models.definitions.default.params={top_p: 0.9}"},
+			check: func(t *testing.T, cfg Config) {
+				want := map[string]any{"top_p": 0.9}
+				if got := cfg.Models.Definitions["default"].Params; !reflect.DeepEqual(got, want) {
+					t.Errorf("models.definitions.default.params = %#v, want %#v", got, want)
+				}
+			},
+		},
+		{
 			name: "nested tool parameters assignment drops siblings",
 			set:  []string{"tools.example.parameters.top_p=0.9"},
 			check: func(t *testing.T, cfg Config) {
@@ -631,8 +652,8 @@ func TestLoadCLISetRepairsSemanticInvalidValue(t *testing.T) {
 	if !strings.HasPrefix(err.Error(), cliSetCombinedErrorCategory) || !strings.Contains(err.Error(), "limits.max_tokens") {
 		t.Fatalf("Load() error = %v, want the value-free combined config error naming limits.max_tokens", err)
 	}
-	if strings.Contains(err.Error(), "must be at least 1") {
-		t.Errorf("Load() error = %v, must not expose the validation detail", err)
+	if !strings.Contains(err.Error(), "limits.max_tokens must be at least 1") {
+		t.Errorf("Load() error = %v, want the fixed limits message surfaced", err)
 	}
 }
 
@@ -900,10 +921,11 @@ func TestLoadCLISetRecordsSandboxDisabledBy(t *testing.T) {
 }
 
 // TestLoadCLISetFinalErrorsAreValueFree pins D8: once any --set assignment is
-// applied, final validation and profile resolution report only the fixed
-// category and the supplied paths. Values from the assignments, from the
-// files, and from the environment are all equally unsafe to echo because
-// combined validation can name any of them.
+// applied, final validation and profile resolution report the supplied paths
+// and, when every problem is a fixed message, that message. A problem that
+// interpolates a value, name, or parser text keeps the whole combined error
+// generic, because combined validation can name data from files and the
+// environment as well as from the assignments.
 func TestLoadCLISetFinalErrorsAreValueFree(t *testing.T) {
 	const (
 		cliSentinel     = "sentinel-cli-invalid-7a1c"
@@ -915,14 +937,15 @@ func TestLoadCLISetFinalErrorsAreValueFree(t *testing.T) {
 	fileInvalid := cliSetBaseConfigYAML + "logging:\n  level: " + fileSentinel + "\n"
 
 	tests := []struct {
-		name      string
-		global    string
-		env       map[string]string
-		cli       CLIOverrides
-		noSetCLI  CLIOverrides
-		wantPaths []string
-		sentinel  string
-		noSetWant []string
+		name       string
+		global     string
+		env        map[string]string
+		cli        CLIOverrides
+		noSetCLI   CLIOverrides
+		wantPaths  []string
+		sentinel   string
+		wantDetail string
+		noSetWant  []string
 	}{
 		{
 			name:      "CLI validator value",
@@ -961,9 +984,18 @@ func TestLoadCLISetFinalErrorsAreValueFree(t *testing.T) {
 			noSetWant: []string{profileSentinel, "profile is not defined"},
 		},
 		{
-			name:      "integer validator without a value",
-			cli:       CLIOverrides{Set: []string{"limits.max_tokens=0"}},
-			wantPaths: []string{"limits.max_tokens"},
+			name:       "literal validator message from the assignment",
+			cli:        CLIOverrides{Set: []string{"limits.max_tokens=0"}},
+			wantPaths:  []string{"limits.max_tokens"},
+			wantDetail: "invalid config: limits.max_tokens must be at least 1",
+		},
+		{
+			name:       "literal validator message from a field outside the assignment",
+			global:     cliSetBaseConfigYAML + "limits:\n  max_turns: -1\n",
+			cli:        CLIOverrides{Set: []string{"limits.max_tokens=100"}},
+			wantPaths:  []string{"limits.max_tokens"},
+			wantDetail: "invalid config: limits.max_turns must be non-negative",
+			noSetWant:  []string{"limits.max_turns must be non-negative"},
 		},
 	}
 	for _, tc := range tests {
@@ -993,6 +1025,13 @@ func TestLoadCLISetFinalErrorsAreValueFree(t *testing.T) {
 			}
 			if tc.sentinel != "" && strings.Contains(err.Error(), tc.sentinel) {
 				t.Errorf("error = %q, must not contain resolved value %q", err, tc.sentinel)
+			}
+			if tc.wantDetail == "" {
+				if strings.Contains(err.Error(), "invalid config:") {
+					t.Errorf("error = %q, want a generic combined config error", err)
+				}
+			} else if !strings.Contains(err.Error(), tc.wantDetail) {
+				t.Errorf("error = %q, want the safe detail %q", err, tc.wantDetail)
 			}
 			for _, path := range tc.wantPaths {
 				if !strings.Contains(err.Error(), path) {
@@ -1027,6 +1066,22 @@ func TestLoadCLISetWrapsApplyOverrideError(t *testing.T) {
 	_, noSetErr := loadCLISetConfigResult(t, "", cliSetBaseConfigYAML, nil, CLIOverrides{Profile: " \t "})
 	if noSetErr == nil || noSetErr.Error() != "profile name is required" {
 		t.Fatalf("Load() without --set error = %v, want the unchanged profile name error", noSetErr)
+	}
+}
+
+// TestCLISetFinalErrorUsesOnlyMarkedText pins that a marked-safe error
+// contributes only its own message even when an outer wrapper interpolates a
+// name: the generic category plus the supplied paths is all that remains.
+func TestCLISetFinalErrorUsesOnlyMarkedText(t *testing.T) {
+	sets := []cliSetPatch{{path: "limits.max_tokens"}}
+	outer := fmt.Errorf("invalid config for %q: %w", "profile-name", newCLISetSafeError("limits.max_turns must be non-negative"))
+	err := cliSetFinalError(sets, outer)
+	want := "invalid combined config after --set: limits.max_turns must be non-negative (supplied paths: limits.max_tokens)"
+	if got := err.Error(); got != want {
+		t.Errorf("cliSetFinalError() = %q, want %q", got, want)
+	}
+	if unwrapped := errors.Unwrap(err); unwrapped != nil {
+		t.Errorf("errors.Unwrap(error) = %v, want nil", unwrapped)
 	}
 }
 

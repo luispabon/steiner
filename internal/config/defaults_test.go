@@ -224,17 +224,17 @@ func TestValidateAdvisorConfigMaxUsesPerSubAgent(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			var problems []string
+			var problems validationProblems
 			validateAdvisorConfig(&problems, tt.cfg)
 			hasErr := false
-			for _, p := range problems {
+			for _, p := range problems.messages {
 				if strings.Contains(p, "max_uses_per_sub_agent") {
 					hasErr = true
 					break
 				}
 			}
 			if hasErr != tt.wantErr {
-				t.Fatalf("validateAdvisorConfig() found error = %v, want %v; problems = %v", hasErr, tt.wantErr, problems)
+				t.Fatalf("validateAdvisorConfig() found error = %v, want %v; problems = %v", hasErr, tt.wantErr, problems.messages)
 			}
 		})
 	}

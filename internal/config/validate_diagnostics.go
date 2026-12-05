@@ -10,20 +10,20 @@ import (
 // validateDiagnosticsConfig checks the diagnostics section. projectRoot may be
 // empty, in which case the containment check is skipped; callers that know the
 // root (config.Load) always pass it.
-func validateDiagnosticsConfig(problems *[]string, cfg DiagnosticsConfig, projectRoot string) {
+func validateDiagnosticsConfig(problems *validationProblems, cfg DiagnosticsConfig, projectRoot string) {
 	if !cfg.Enabled {
 		return
 	}
 	if cfg.RetentionDays < 1 {
-		*problems = append(*problems, "diagnostics.retention_days must be greater than zero when enabled")
+		problems.add("diagnostics.retention_days must be greater than zero when enabled")
 	}
 	dir := strings.TrimSpace(cfg.Dir)
 	if dir == "" {
-		*problems = append(*problems, "diagnostics.dir is required when enabled")
+		problems.add("diagnostics.dir is required when enabled")
 		return
 	}
 	if insideProjectRoot(dir, projectRoot) {
-		*problems = append(*problems, fmt.Sprintf("diagnostics.dir %q must not resolve inside the project root %q: diagnostics are user state, not repo content", dir, projectRoot))
+		problems.addUnsafe(fmt.Sprintf("diagnostics.dir %q must not resolve inside the project root %q: diagnostics are user state, not repo content", dir, projectRoot))
 	}
 }
 

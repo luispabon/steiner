@@ -266,11 +266,15 @@ func decodeCLISetValue(segs []string, rhs string) (configPatch, cliSetValueError
 }
 
 // wrapCLISetValue nests value under segs as mapping keys with explicit string
-// tags, so a key that looks like a bool, number, or null stays a string key.
+// tags and double-quoted style, so the credential scan and the strict decode
+// read every segment as the same literal key. The style is load-bearing for a
+// `<<` segment: yaml.v3's encoder resolves a plain `<<` as !!merge, drops the
+// explicit !!str tag, and re-parsing then merges the segment's mapping into its
+// parent while the scan saw a literal field name.
 func wrapCLISetValue(segs []string, value *yaml.Node) *yaml.Node {
 	node := value
 	for i := len(segs) - 1; i >= 0; i-- {
-		key := &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: segs[i]}
+		key := &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Style: yaml.DoubleQuotedStyle, Value: segs[i]}
 		node = &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map", Content: []*yaml.Node{key, node}}
 	}
 	return &yaml.Node{Kind: yaml.DocumentNode, Content: []*yaml.Node{node}}

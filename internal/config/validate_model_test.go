@@ -62,9 +62,9 @@ func TestValidateProvidersConfigClaudeSubscription(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			var problems []string
+			var problems validationProblems
 			validateProvidersConfig(&problems, map[string]ProviderConfig{"claude": tt.provider})
-			joined := strings.Join(problems, "; ")
+			joined := strings.Join(problems.messages, "; ")
 			if tt.wantFields == "" {
 				if joined != "" {
 					t.Fatalf("problems = %q, want none", joined)
