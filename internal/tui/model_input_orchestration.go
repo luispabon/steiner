@@ -88,7 +88,7 @@ func (m *Model) executeInvalidOrchestrationLevelAction(arg string) (tea.Model, t
 // now only takes effect after the in-flight turn: a turn is running (not just
 // waiting on the conversation) or a oneshot run is in flight.
 func (m *Model) switchAppliesAfterTurn() bool {
-	return (m.activity.busy() && !m.ordinaryConversationWaiting()) || m.oneshotRunning
+	return m.rootTurnActive || m.oneshotRunning
 }
 
 // requestOrchestrationLevel is the single apply-or-confirm entry point used

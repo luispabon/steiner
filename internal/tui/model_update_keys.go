@@ -472,12 +472,15 @@ func (m *Model) handleKeyUp(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	if m.fileHistoryIdx >= 0 && m.fileHistoryIdx < len(m.fileHistory)-1 {
 		m.fileHistoryIdx++
 		m.input.SetValue(m.fileHistory[m.fileHistoryIdx])
+		m.imageMarkers = nil
 		return m, nil
 	}
 	if len(m.fileHistory) > 0 && m.fileHistoryIdx < 0 {
 		m.historyDraft = m.input.Value()
+		m.historyDraftMarkers = append([]imageMarker(nil), m.imageMarkers...)
 		m.fileHistoryIdx = 0
 		m.input.SetValue(m.fileHistory[0])
+		m.imageMarkers = nil
 		return m, nil
 	}
 	m.fileHistoryIdx = -1
@@ -499,11 +502,14 @@ func (m *Model) handleKeyDown(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	if m.fileHistoryIdx > 0 {
 		m.fileHistoryIdx--
 		m.input.SetValue(m.fileHistory[m.fileHistoryIdx])
+		m.imageMarkers = nil
 		return m, nil
 	}
 	if m.fileHistoryIdx == 0 {
 		m.input.SetValue(m.historyDraft)
 		m.fileHistoryIdx = -1
+		m.imageMarkers = m.historyDraftMarkers
+		m.historyDraftMarkers = nil
 		return m, nil
 	}
 	m.fileHistoryIdx = -1
@@ -519,7 +525,8 @@ func (m *Model) executeSteerAction() tea.Model {
 	}
 	images := imageBlocksForText(text, m.imageMarkers)
 	if m.pendingVisionChangeDuringTurn && len(images) > 0 {
-		m.blockImageSubmission(images, false)
+		m.content.AppendLine("  Image steer not sent because the model or vision route changed for the next turn; attachments remain in the draft.")
+		m.syncViewport()
 		return m
 	}
 	if m.blockImageSubmission(images, false) {
