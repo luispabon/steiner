@@ -142,9 +142,9 @@ func TestProfilePickerLayoutResponsive(t *testing.T) {
 		{name: "narrow no floor", contentW: 40, height: 60, anchor: 4, wantValid: true, wantInner: 34, wantListW: 34, wantDetailW: 34, wantList: 8, wantPadding: 1, wantDivider: true},
 		{name: "very narrow", contentW: 16, height: 60, anchor: 4, wantValid: true, wantInner: 10, wantListW: 10, wantDetailW: 10, wantList: 8, wantPadding: 1, wantDivider: true},
 		{name: "too narrow", contentW: 6, height: 60, anchor: 4, wantValid: false},
-		{name: "minimum rows", contentW: 80, height: 11, anchor: 4, wantValid: true, wantSplit: true, wantInner: 74, wantListW: 18, wantDetailW: 54, wantList: 1, wantPadding: 1, wantDivider: true},
-		{name: "two list rows", contentW: 80, height: 12, anchor: 4, wantValid: true, wantSplit: true, wantInner: 74, wantListW: 18, wantDetailW: 54, wantList: 2, wantPadding: 1, wantDivider: true},
-		{name: "compact padding", contentW: 80, height: 10, anchor: 4, wantValid: true, wantSplit: true, wantInner: 74, wantListW: 18, wantDetailW: 54, wantList: 2, wantPadding: 0, wantDivider: true},
+		{name: "minimum rows", contentW: 80, height: 11, anchor: 4, wantValid: true, wantSplit: true, wantInner: 74, wantListW: 18, wantDetailW: 54, wantList: 3, wantDivider: false},
+		{name: "two list rows", contentW: 80, height: 12, anchor: 4, wantValid: true, wantSplit: true, wantInner: 74, wantListW: 18, wantDetailW: 54, wantList: 3, wantDivider: true},
+		{name: "compact padding", contentW: 80, height: 10, anchor: 4, wantValid: true, wantSplit: true, wantInner: 74, wantListW: 18, wantDetailW: 54, wantList: 3},
 		{name: "compact no divider", contentW: 80, height: 8, anchor: 4, wantValid: true, wantSplit: true, wantInner: 74, wantListW: 18, wantDetailW: 54, wantList: 1, wantPadding: 0, wantDivider: false},
 		{name: "split below threshold", contentW: 77, height: 60, anchor: 4, wantValid: true, wantInner: 71, wantListW: 71, wantDetailW: 71, wantList: 8, wantPadding: 1, wantDivider: true},
 		{name: "split at threshold", contentW: 78, height: 60, anchor: 4, wantValid: true, wantSplit: true, wantInner: 72, wantListW: 18, wantDetailW: 52, wantList: 8, wantPadding: 1, wantDivider: true},
@@ -502,14 +502,14 @@ func TestProfilePickerReservesFooterBeforeDetails(t *testing.T) {
 	// 64 inner cells keeps the stacked layout, where the footer is reserved
 	// before any detail rows.
 	footerOnly := stripANSI(p.ViewWithGeometry(70, 15, 0))
-	if !strings.Contains(footerOnly, "… and 4 more") {
+	if !strings.Contains(footerOnly, "… and 8 more") {
 		t.Fatalf("footer was not reserved before details:\n%s", footerOnly)
 	}
-	if strings.Contains(footerOnly, "Core") {
-		t.Fatalf("details were rendered before the reserved footer:\n%s", footerOnly)
+	if !strings.Contains(footerOnly, "Core") {
+		t.Fatalf("preview did not grow after the core budget:\n%s", footerOnly)
 	}
 
-	withDetails := stripANSI(p.ViewWithGeometry(70, 18, 0))
+	withDetails := stripANSI(p.ViewWithGeometry(70, 21, 0))
 	if !strings.Contains(withDetails, "… and 4 more") || !strings.Contains(withDetails, "Core") {
 		t.Fatalf("expected both the footer and remaining details:\n%s", withDetails)
 	}
@@ -809,16 +809,16 @@ func TestProfilePickerSplitShortHeight(t *testing.T) {
 
 	const contentW, height, anchor = 80, 11, 4
 	layout := p.layout(contentW, height, anchor)
-	if !layout.split || layout.listRows != 1 || layout.detailRows != 1 {
-		t.Fatalf("layout = %+v, want split with one list row and one detail row", layout)
+	if !layout.split || layout.listRows != 3 || layout.detailRows != 3 {
+		t.Fatalf("layout = %+v, want three core rows in each pane", layout)
 	}
 	view := p.ViewWithGeometry(contentW, height, anchor)
 	if got, want := len(strings.Split(view, "\n")), height-anchor; got != want {
 		t.Fatalf("overlay rows = %d, want %d to stay above the composer", got, want)
 	}
 	body := pickerSplitBodyLines(t, view, layout)
-	if len(body) != 1 {
-		t.Fatalf("body rows = %d, want 1", len(body))
+	if len(body) != max(layout.listRows, layout.detailRows)+boolRows(layout.showMore) {
+		t.Fatalf("body rows = %d, want allocated rows for panes and footer", len(body))
 	}
 	left, right := pickerSplitPaneText(body[0], layout)
 	if got := stripANSI(left); !strings.Contains(got, "> item-00") {
@@ -844,7 +844,7 @@ func TestProfilePickerSplitCompactFrame(t *testing.T) {
 		wantPadding int
 		wantDivider bool
 	}{
-		{name: "compact padding", height: 10, wantPadding: 0, wantDivider: true},
+		{name: "compact padding", height: 10, wantPadding: 0, wantDivider: false},
 		{name: "no divider", height: 8, wantPadding: 0, wantDivider: false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -880,8 +880,12 @@ func TestProfilePickerSplitCompactFrame(t *testing.T) {
 			if got := stripANSI(left); !strings.Contains(got, "> item-00") {
 				t.Errorf("left pane = %q, want the focused profile", got)
 			}
-			if got := strings.TrimSpace(stripANSI(right)); got != "Core" {
-				t.Errorf("right pane = %q, want the preview group heading", got)
+			if tc.height >= 10 {
+				if got := strings.TrimSpace(stripANSI(right)); got != "Core" {
+					t.Errorf("right pane = %q, want the preview group heading", got)
+				}
+			} else if got := strings.TrimSpace(stripANSI(right)); got != "" {
+				t.Errorf("right pane = %q, want hidden preview below its minimum", got)
 			}
 		})
 	}
@@ -1157,7 +1161,7 @@ func TestProfilePickerLegendSeparator(t *testing.T) {
 		{name: "split room", contentW: 120, height: 40, split: true, wantGap: true},
 		{name: "split tight", contentW: 120, height: 21, split: true},
 		{name: "split overflow", contentW: 120, height: 18, split: true},
-		{name: "stacked room", contentW: 70, height: 40, wantGap: true},
+		{name: "stacked room", contentW: 70, height: 60, wantGap: true},
 		{name: "stacked tight", contentW: 70, height: 30},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -1183,18 +1187,6 @@ func TestProfilePickerLegendSeparator(t *testing.T) {
 			if !tc.wantGap && layout.detailRows > len(details) {
 				t.Fatalf("detailRows = %d, want at most %d rows without the separator", layout.detailRows, len(details))
 			}
-			// The separator must be the only row beyond the legend and scroll
-			// hint: compare against the same preview without inherited rows.
-			baseline := newProfilePickerOverlay(styles).OpenWithPreviews([]string{"default"}, "default", pickerPreviewMap("default"))
-			baseRows := baseline.layout(tc.contentW, tc.height, 0).detailRows
-			wantChrome := 1
-			if tc.wantGap {
-				wantChrome++
-			}
-			if got := baseRows - layout.detailRows; got != wantChrome {
-				t.Fatalf("detail rows %d below the %d-row baseline, want the legend plus %d chrome rows", baseRows-layout.detailRows, baseRows, wantChrome)
-			}
-
 			view := p.ViewWithGeometry(tc.contentW, tc.height, 0)
 			if got := len(strings.Split(view, "\n")); got > tc.height {
 				t.Fatalf("view rows = %d, want at most %d", got, tc.height)

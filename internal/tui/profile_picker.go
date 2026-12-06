@@ -36,20 +36,6 @@ const (
 	profilePickerSplitGap = 2
 )
 
-// profilePickerFrameMode is the chrome reduction available at a given height.
-// The picker drops vertical padding first, then the divider, so the search row
-// and one focused row survive on terminals where the framed box still fits.
-type profilePickerFrameMode struct {
-	padding int
-	divider bool
-}
-
-var profilePickerFrameModes = []profilePickerFrameMode{
-	{padding: 1, divider: true},
-	{padding: 0, divider: true},
-	{padding: 0, divider: false},
-}
-
 // profilePickerLayout is the height and width budget for one render or key
 // press. It is derived from the live terminal geometry so a resize, a taller
 // composer or a sidebar never leaves the picker overlapping other rows.
@@ -198,129 +184,142 @@ func (m profilePickerOverlay) ViewWithGeometry(contentWidth, terminalHeight, anc
 	return m.renderWithLayout(layout)
 }
 
-// layout allocates the frame and chrome, then splits the body between the
-// profile list and the assignment details once the inner width reaches
-// profilePickerSplitMinInnerWidth. In split mode both panes share the body
-// height: the left pane holds up to eight list rows plus the overflow footer,
-// the right pane scrolls its details under the legend and scroll hint. Narrower
-// terminals keep the stacked layout, where the list and footer are reserved
-// before the details. On a short terminal the frame drops padding and then the
-// divider before the picker is hidden.
+// layout allocates the frame and body from one row budget so every rendered
+// row stays above the composer as the terminal grows.
 func (m profilePickerOverlay) layout(contentWidth, terminalHeight, anchorOffset int) profilePickerLayout {
 	if contentWidth < profilePickerMinWidth {
 		return profilePickerLayout{}
 	}
-	available := terminalHeight - anchorOffset
-	listRequired := 0
-	if len(m.candidates) > 0 {
-		listRequired = 1
-	}
-	frame, ok := profilePickerFrame(available, listRequired)
-	if !ok {
+	budget := terminalHeight - anchorOffset - profilePickerBorderRows - 1
+	if budget < 0 || (len(m.candidates) > 0 && budget < 1) {
 		return profilePickerLayout{}
 	}
 
-	chromeRows := 1 // search row
-	if frame.divider {
-		chromeRows++
-	}
-	bodyBudget := available - profilePickerBorderRows - 2*frame.padding
 	innerWidth := min(profilePickerMaxInnerWidth, contentWidth-profilePickerWidthOverhead)
 	layout := profilePickerLayout{
-		valid:           true,
-		split:           innerWidth >= profilePickerSplitMinInnerWidth,
-		innerWidth:      innerWidth,
-		listWidth:       innerWidth,
-		detailWidth:     innerWidth,
-		verticalPadding: frame.padding,
-		showDivider:     frame.divider,
+		valid:       true,
+		split:       innerWidth >= profilePickerSplitMinInnerWidth,
+		innerWidth:  innerWidth,
+		listWidth:   innerWidth,
+		detailWidth: innerWidth,
 	}
-	bodyRows := bodyBudget - chromeRows
 	if layout.split {
 		layout.listWidth = profilePickerSplitListWidth
 		layout.detailWidth = innerWidth - profilePickerSplitListWidth - profilePickerSplitGap
-		m.allocateSplitBody(&layout, bodyRows)
-		return layout
 	}
-	m.allocateStackedBody(&layout, bodyRows)
+	m.allocateBody(&layout, budget)
 	return layout
 }
 
-// allocateStackedBody keeps the approved stacked order: the list takes up to
-// eight rows, the overflow footer is reserved before the details, and the
-// details take whatever remains.
-func (m profilePickerOverlay) allocateStackedBody(layout *profilePickerLayout, bodyRows int) {
-	layout.listRows = min(maxDisplay, len(m.candidates), bodyRows)
-	windowStart := m.listWindow(layout.listRows)
-	remaining := bodyRows - layout.listRows
-	layout.showMore = len(m.candidates) > windowStart+layout.listRows && remaining > 0
+// allocateBody reserves the core list and preview before adding frame chrome or
+// extra rows. The same row count bounds both panes in split mode.
+func (m profilePickerOverlay) allocateBody(layout *profilePickerLayout, budget int) {
+	candidates := len(m.candidates)
+	listFloor := min(3, maxDisplay, candidates)
+	details := m.previewRows(layout.detailWidth)
+	preview, _ := m.selectedPreview()
+	minPreview := 0
+	if len(details) > 0 {
+		minPreview = min(2, len(details))
+		if previewHasInherited(preview) {
+			minPreview++
+		}
+		if len(details) > 2 {
+			minPreview++
+		}
+	}
+	footerRows := 0
+	if candidates > listFloor {
+		footerRows = 1
+	}
+	listNeed := listFloor + footerRows
+	coreNeed := listNeed + minPreview
+	if layout.split {
+		coreNeed = max(listNeed, minPreview)
+	}
+
+	extra := max(0, budget-coreNeed)
+	chrome := min(1, extra)
+	layout.showDivider = chrome > 0
+	if extra >= 3 {
+		layout.verticalPadding = 1
+		chrome = 3
+	}
+	bodyRows := budget - chrome
+	if extra == 2 {
+		bodyRows--
+	}
+	growth := 0
+	if extra >= 3 {
+		growth = extra - 3
+	}
+
+	listRows := min(listFloor, candidates, bodyRows)
+	if layout.split && budget < coreNeed {
+		listRows = min(listRows, minPreview)
+	}
+	if !layout.split && budget < coreNeed && candidates > listFloor && bodyRows > listRows {
+		listRows = min(listRows, bodyRows-1)
+	}
+	if layout.split {
+		if growth > 0 {
+			listRows = min(maxDisplay, candidates, listRows+growth)
+		}
+		layout.listRows = listRows
+		windowStart := m.listWindow(listRows)
+		layout.showMore = candidates > windowStart+listRows && bodyRows > listRows
+		if bodyRows >= minPreview {
+			m.applyPreview(layout, bodyRows, details, preview)
+		}
+		return
+	}
+
+	remaining := max(0, bodyRows-listRows-footerRows)
+	if budget >= coreNeed && growth > 0 {
+		listExtra := min(maxDisplay-listRows, candidates-listRows, growth, max(0, remaining-minPreview-footerRows))
+		listRows += listExtra
+		remaining -= listExtra
+	}
+	layout.listRows = listRows
+	windowStart := m.listWindow(listRows)
+	layout.showMore = candidates > windowStart+listRows && bodyRows-listRows > 0
 	if layout.showMore {
-		remaining--
+		remaining = max(0, remaining-1)
 	}
-
-	details := m.previewRows(layout.detailWidth)
-	if len(details) == 0 || remaining == 0 {
-		return
+	if remaining >= minPreview {
+		m.applyPreview(layout, remaining, details, preview)
 	}
-	preview, _ := m.selectedPreview()
-	applyProfilePreviewBudget(layout, remaining, details, preview)
 }
 
-// allocateSplitBody gives both panes the same row budget. The list keeps its
-// row priority and shows the overflow footer only when a body row is left over,
-// so the focused profile survives a short terminal.
-func (m profilePickerOverlay) allocateSplitBody(layout *profilePickerLayout, bodyRows int) {
-	if bodyRows <= 0 {
+func (m profilePickerOverlay) applyPreview(layout *profilePickerLayout, rows int, details []string, preview interactive.ProfilePreview) {
+	if len(details) == 0 || rows <= 0 {
 		return
 	}
-	layout.listRows = min(maxDisplay, len(m.candidates), bodyRows)
-	windowStart := m.listWindow(layout.listRows)
-	layout.showMore = len(m.candidates) > windowStart+layout.listRows && bodyRows > layout.listRows
+	applyProfilePreviewBudget(layout, rows, details, preview)
+}
 
-	details := m.previewRows(layout.detailWidth)
-	if len(details) == 0 {
+// applyProfilePreviewBudget reserves a visible detail row before an inherited
+// legend, and reserves a scroll hint whenever clipped details have room for it.
+func applyProfilePreviewBudget(layout *profilePickerLayout, rows int, details []string, preview interactive.ProfilePreview) {
+	if rows <= 0 || len(details) == 0 {
 		return
 	}
-	preview, _ := m.selectedPreview()
-	applyProfilePreviewBudget(layout, bodyRows, details, preview)
-}
-
-// profilePickerFrame picks the least reduced chrome that fits the search row
-// and, when there are candidates, one focused row.
-func profilePickerFrame(available, listRequired int) (profilePickerFrameMode, bool) {
-	for _, frame := range profilePickerFrameModes {
-		chromeRows := 1
-		if frame.divider {
-			chromeRows++
-		}
-		if available-profilePickerBorderRows-2*frame.padding >= chromeRows+listRequired {
-			return frame, true
-		}
-	}
-	return profilePickerFrameMode{}, false
-}
-
-// applyProfilePreviewBudget splits the rows left after the search, list and
-// footer between the preview details, its legend, the blank separator above the
-// legend and its scroll hint. Details keep the last row; chrome only takes a row
-// when at least one detail row remains. The separator is optional and only uses
-// a row no detail row needs, so clipped details keep every visible row.
-func applyProfilePreviewBudget(layout *profilePickerLayout, remaining int, details []string, preview interactive.ProfilePreview) {
-	capacity := remaining
-	layout.showScrollHint = len(details) > capacity && capacity >= 2
-	if layout.showScrollHint {
+	inherited := previewHasInherited(preview)
+	capacity := rows
+	if inherited && capacity > 1 {
+		layout.showLegend = true
 		capacity--
 	}
-	layout.showLegend = previewHasInherited(preview) &&
-		(len(details) < capacity || (len(details) > capacity && capacity >= 3))
-	if layout.showLegend {
-		capacity--
-		layout.showLegendGap = len(details) < capacity
-		if layout.showLegendGap {
+	if len(details) > capacity {
+		if capacity > 1 {
+			layout.showScrollHint = true
 			capacity--
 		}
+	} else if layout.showLegend && rows > len(details)+1 {
+		layout.showLegendGap = true
+		capacity--
 	}
-	layout.detailRows = capacity
+	layout.detailRows = min(len(details), capacity)
 }
 
 func (m profilePickerOverlay) renderWithLayout(layout profilePickerLayout) string {
@@ -492,12 +491,12 @@ func (m profilePickerOverlay) renderCandidateRows(innerW, listRows, scrollOffset
 			lines = append(lines, m.styles.PaletteItemActive.
 				Width(innerW).
 				MaxWidth(innerW).
-				Render(m.styles.Accent.Render(selectionPrefix)+row))
+				Render(ansi.Truncate(m.styles.Accent.Render(selectionPrefix)+row, innerW, "")))
 		} else {
 			lines = append(lines, lipgloss.NewStyle().
 				Width(innerW).
 				MaxWidth(innerW).
-				Render(idlePrefix+row))
+				Render(ansi.Truncate(idlePrefix+row, innerW, "")))
 		}
 	}
 	return lines
