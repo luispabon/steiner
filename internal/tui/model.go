@@ -270,7 +270,9 @@ type Model struct {
 	// state. It starts the runtime at a prompt, covers a compaction run while the
 	// driver is idle, and is the only source when no driver state is seen. The
 	// driver's generating state stays authoritative while it is known.
-	rootTurnActive bool
+	rootTurnActive                bool
+	pendingVisionChangeDuringTurn bool
+	ordinaryModelAlias            string
 	// compactionRunActive latches a root compaction run from its active
 	// diagnostic until the run finishes or is stopped. Compaction display state
 	// is transient (a terminal diagnostic or a run start can clear it before the

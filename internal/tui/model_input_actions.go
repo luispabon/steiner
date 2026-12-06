@@ -208,6 +208,11 @@ func (m *Model) executeSwitchProfileAction(name string) (tea.Model, tea.Cmd) {
 		if err := m.controller.Handle(context.Background(), interactive.SwitchProfile{Name: name}); err != nil {
 			m.appendError(err)
 		} else {
+			if m.switchAppliesAfterTurn() {
+				m.pendingVisionChangeDuringTurn = true
+			} else if reader, ok := m.controller.(currentModelAliasProvider); ok {
+				m.ordinaryModelAlias = reader.CurrentModelAlias()
+			}
 			m.content.AppendLine(fmt.Sprintf("status: profile switched to %s", name))
 			m.sidebar.profile = name
 			// A profile switch changes the provider or model, so the previous
@@ -338,7 +343,12 @@ func (m *Model) executeForkSessionAction() (tea.Model, tea.Cmd) {
 	return m, nil
 }
 func (m *Model) executeSubmitAction(submitText string, displayText string) (tea.Model, tea.Cmd) {
-	if len(m.imageMarkers) > 0 && m.blockImageSubmission() {
+	images := imageBlocksForText(submitText, m.imageMarkers)
+	if m.pendingVisionChangeDuringTurn && len(images) > 0 {
+		m.blockImageSubmission(images, false)
+		return m, nil
+	}
+	if m.blockImageSubmission(images, false) {
 		return m, nil
 	}
 	m.stopErrorShown = false
@@ -354,8 +364,6 @@ func (m *Model) executeSubmitAction(submitText string, displayText string) (tea.
 	previousTurnActive := m.rootTurnActive
 	m.rootTurnActive = true
 	m.evaluateSessionWork()
-	// Capture images before clearing
-	images := m.pendingImageBlocks()
 	if m.controller != nil {
 		if err := m.controller.Handle(context.Background(), interactive.SubmitPrompt{Text: submitText, Images: images}); err != nil {
 			m.rootTurnActive = previousTurnActive
@@ -401,6 +409,18 @@ func skillExecutionMode(skillName string) (config.ExecutionMode, bool) {
 }
 
 func (m *Model) executeInvokeSkillAction(skillName, args string) (tea.Model, tea.Cmd) {
+	displayText := "/" + skillName
+	if args != "" {
+		displayText += " " + args
+	}
+	images := imageBlocksForText(displayText, m.imageMarkers)
+	if m.pendingVisionChangeDuringTurn && len(images) > 0 {
+		m.blockImageSubmission(images, false)
+		return m, nil
+	}
+	if m.blockImageSubmission(images, false) {
+		return m, nil
+	}
 	m = m.updateSkillState(skillName, true)
 
 	if m.controller != nil {
@@ -415,9 +435,5 @@ func (m *Model) executeInvokeSkillAction(skillName, args string) (tea.Model, tea
 	// Submit the literal "/skillname [args]" text so the model sees an
 	// unambiguous invocation, matching each skill's "invoked by name" trigger
 	// instead of relying solely on the passive "Active Skills" framing.
-	displayText := "/" + skillName
-	if args != "" {
-		displayText += " " + args
-	}
 	return m.executeSubmitAction(displayText, displayText)
 }

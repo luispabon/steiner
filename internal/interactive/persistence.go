@@ -295,11 +295,15 @@ func (s *Session) loadSession(ctx context.Context, sessionID string) error {
 			s.skills.Set(name, true)
 		}
 	})
+	effective := s.deps.Config.Models.Effective
 	listener := s.modeListener
 	msgs := append([]agent.Message(nil), s.conversation...)
 	drv := s.driver.drv
 	s.mu.Unlock()
 	s.retireDriver(old)
+	if restored.applied && s.deps.OnEffectiveAssignmentsChanged != nil {
+		s.deps.OnEffectiveAssignmentsChanged(effective)
+	}
 
 	// Reset display state before anything else the load emits: the image-store
 	// warning below and the replay must land on a clean transcript. Emitted only

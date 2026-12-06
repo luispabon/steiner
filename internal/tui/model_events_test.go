@@ -127,6 +127,19 @@ func TestApplyEventOneshotFinishedClearsState(t *testing.T) {
 	}
 }
 
+func TestOneshotFinishedRestoresOrdinaryModelAfterPhase(t *testing.T) {
+	m := newModel(Config{Model: "ordinary", CurrentModelAlias: "ordinary", ModelNames: []string{"ordinary", "phase"}}, nil)
+	m.oneshotRunning = true
+	m.applyModelSelection("phase", "")
+	if m.primaryModel != "phase" {
+		t.Fatalf("phase model = %q, want phase", m.primaryModel)
+	}
+	_ = m.applyEvent(output.NewOneshotFinishedEvent("run-x", nil))
+	if m.primaryModel != "ordinary" || m.currentModelAlias != "ordinary" {
+		t.Fatalf("model after oneshot finish = (%q, %q), want ordinary", m.primaryModel, m.currentModelAlias)
+	}
+}
+
 func TestApplyEventPromotesQueuedStandaloneApprovalPill(t *testing.T) {
 	t.Parallel()
 	first := &approvalPillData{tool: "bash", mode: "prompt", preview: `{"command":"pwd"}`}

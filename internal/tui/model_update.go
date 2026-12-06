@@ -225,6 +225,7 @@ func (m *Model) handleControllerHandleFailedMsg(msg controllerHandleFailedMsg) (
 // model picker uses.
 func (m *Model) handleSessionLoadedMsg(msg sessionLoadedMsg) (tea.Model, tea.Cmd) {
 	if alias := strings.TrimSpace(msg.alias); alias != "" {
+		m.ordinaryModelAlias = alias
 		m.applyModelSelection(alias, m.modelBaseURLs[alias])
 	}
 	m.syncViewport()

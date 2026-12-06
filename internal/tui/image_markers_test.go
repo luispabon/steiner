@@ -343,7 +343,7 @@ func TestExecuteSubmitActionAppendsImagesAttached(t *testing.T) {
 		},
 	}
 
-	updated, _ := m.executeSubmitAction("describe this", "describe this")
+	updated, _ := m.executeSubmitAction("describe this [img-1]", "describe this [img-1]")
 	got := updated.(*Model)
 
 	// Check that imageMarkers were cleared

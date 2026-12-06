@@ -45,6 +45,23 @@ func pendingImageBlocks(markers []imageMarker) []agent.ImageBlock {
 	return out
 }
 
+func imageBlocksForText(text string, markers []imageMarker) []agent.ImageBlock {
+	if len(markers) == 0 {
+		return nil
+	}
+	present := make(map[string]struct{})
+	for _, label := range imageMarkerPattern.FindAllString(text, -1) {
+		present[label] = struct{}{}
+	}
+	blocks := make([]agent.ImageBlock, 0, len(markers))
+	for _, marker := range markers {
+		if _, ok := present[marker.label]; ok {
+			blocks = append(blocks, marker.image)
+		}
+	}
+	return blocks
+}
+
 // removeMarkerFromValue removes the first complete marker token whose label
 // matches marker exactly. Matching full tokens keeps [img-1] from matching a
 // prefix of a different marker such as [img-10], and leaves marker-shaped user

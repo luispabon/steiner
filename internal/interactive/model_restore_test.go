@@ -58,6 +58,26 @@ func warningMessages(events []output.Event) []string {
 	return warnings
 }
 
+func TestLoadSessionNotifiesEffectiveAssignmentsAfterRestore(t *testing.T) {
+	cfg := restoreTestConfig(t)
+	store := newMockSessionStore()
+	store.loadedSessions["saved"] = session.Session{ID: "saved", ModelRef: "large", Model: "large-backend", ModelProvider: "local", Lineage: restoreTestLineage()}
+	var got []config.EffectiveModelAssignments
+	s := testNewSession(t, Dependencies{
+		SessionStore: store,
+		Config:       cfg,
+		OnEffectiveAssignmentsChanged: func(effective config.EffectiveModelAssignments) {
+			got = append(got, effective)
+		},
+	})
+	if err := s.loadSession(context.Background(), "saved"); err != nil {
+		t.Fatalf("loadSession() error = %v", err)
+	}
+	if len(got) != 1 || got[0].ActiveOrchestratorModel != "large" {
+		t.Fatalf("effective callback = %+v, want restored alias large", got)
+	}
+}
+
 func TestLoadSessionRestoresSavedModelAndReasoning(t *testing.T) {
 	t.Setenv("STEINER_TEST_MISSING_KEY", "")
 	cfg := restoreTestConfig(t)

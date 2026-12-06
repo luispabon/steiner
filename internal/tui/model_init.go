@@ -367,6 +367,7 @@ func resolveTheme(name string) theme.Theme {
 func (m *Model) configureModelState(cfg Config, accentHex string) {
 	m.primaryModel = strings.TrimSpace(cfg.Model)
 	m.currentModelAlias = strings.TrimSpace(cfg.CurrentModelAlias)
+	m.ordinaryModelAlias = m.currentModelAlias
 	m.status.model = m.primaryModel
 	m.status.reasoning = m.reasoningLabels[m.currentModelAlias]
 	m.sidebar.model = m.primaryModel

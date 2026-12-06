@@ -29,6 +29,10 @@ func (m *Model) applyRunStartedEvent(payload output.RunStartedEvent) {
 // arrive between chained runs.
 func (m *Model) applyRunFinishedEvent(payload output.RunFinishedEvent) {
 	m.rootTurnActive = false
+	m.pendingVisionChangeDuringTurn = false
+	if !m.oneshotRunning && strings.TrimSpace(m.currentModelAlias) != "" {
+		m.ordinaryModelAlias = m.currentModelAlias
+	}
 	m.compactionRunActive = false
 	m.evaluateSessionWork()
 	m.status.mode = strings.TrimSpace(payload.Reason)
@@ -46,6 +50,10 @@ func (m *Model) applyRunFinishedEvent(payload output.RunFinishedEvent) {
 // waiting or idle.
 func (m *Model) applyStopReasonEvent(payload output.StopReasonEvent) {
 	m.rootTurnActive = false
+	m.pendingVisionChangeDuringTurn = false
+	if !m.oneshotRunning && strings.TrimSpace(m.currentModelAlias) != "" {
+		m.ordinaryModelAlias = m.currentModelAlias
+	}
 	m.compactionRunActive = false
 	m.evaluateSessionWork()
 	m.status.mode = strings.TrimSpace(payload.Reason)

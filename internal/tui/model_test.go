@@ -46,6 +46,10 @@ func (c *testController) CurrentReasoningOverride() provider.ReasoningOverride {
 	return c.reasoningOverride
 }
 
+func (c *testController) CurrentModelAlias() string {
+	return c.config.Models.Effective.ActiveOrchestratorModel
+}
+
 func (c *testController) WaitRuns(context.Context) bool { return true }
 func (c *testController) Config() config.Config         { return c.config }
 

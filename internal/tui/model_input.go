@@ -16,17 +16,28 @@ func (m *Model) handleEnter() (tea.Model, tea.Cmd) {
 	if m.approval.active {
 		return m.executeApprovalDecision(m.selectedApprovalDecision())
 	}
+	if m.oneshotRunning && !oneshotAllowedAction(value) {
+		return m.executeSteerAction(), nil
+	}
+
+	action := parseInputWithSkills(value, m.enabledSkills, m.skillNames)
+	if action.invokeSkill != "" {
+		displayText := "/" + action.invokeSkill
+		if action.invokeSkillArgs != "" {
+			displayText += " " + action.invokeSkillArgs
+		}
+		if m.blockImageSubmission(imageBlocksForText(displayText, m.imageMarkers), false) {
+			return m, nil
+		}
+	} else if action.submit != "" && m.blockImageSubmission(imageBlocksForText(action.submit, m.imageMarkers), false) {
+		return m, nil
+	}
 	if value != "" {
 		// Any submitted input or command cancels a pending automatic
 		// release-notes display.
 		m.releaseNotesSuppressed = true
 	}
 
-	if m.oneshotRunning && !oneshotAllowedAction(value) {
-		return m.executeSteerAction(), nil
-	}
-
-	action := parseInputWithSkills(value, m.enabledSkills, m.skillNames)
 	if action.quit {
 		return m.beginExitFlow()
 	}
