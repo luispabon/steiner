@@ -171,10 +171,7 @@ func (m modelPickerOverlay) render(innerW int) string {
 		}
 		row := renderMatchedText(name, matchedIndexes, baseStyle, m.styles.AccentColor)
 		if i == m.selection {
-			lines = append(lines, m.styles.PaletteItemActive.
-				Width(innerW).
-				MaxWidth(innerW).
-				Render(m.styles.Accent.Render(selectionPrefix)+row))
+			lines = append(lines, renderFocusedPickerRow(m.styles.PaletteItemActive, m.styles.Accent.Render(selectionPrefix)+row, innerW))
 		} else {
 			lines = append(lines, lipgloss.NewStyle().
 				Width(innerW).

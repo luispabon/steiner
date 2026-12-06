@@ -187,10 +187,7 @@ func (m reasoningPickerOverlay) render(innerW int) string {
 			row += " " + descStyle.Render(desc)
 		}
 		if i == m.selection {
-			lines = append(lines, m.styles.PaletteItemActive.
-				Width(innerW).
-				MaxWidth(innerW).
-				Render(m.styles.Accent.Render(selectionPrefix)+row))
+			lines = append(lines, renderFocusedPickerRow(m.styles.PaletteItemActive, m.styles.Accent.Render(selectionPrefix)+row, innerW))
 		} else {
 			lines = append(lines, lipgloss.NewStyle().
 				Width(innerW).
