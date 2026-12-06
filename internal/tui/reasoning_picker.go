@@ -170,7 +170,7 @@ func (m reasoningPickerOverlay) render(innerW int) string {
 
 	nameStyle := lipgloss.NewStyle().Foreground(lipgloss.Color(theme.Fg))
 	descStyle := lipgloss.NewStyle().Foreground(lipgloss.Color(theme.FgMute))
-	currentStyle := m.styles.Accent
+	currentStyle := m.styles.PaletteItemCurrent
 
 	for i := m.scrollOffset; i < min(m.scrollOffset+maxDisplay, len(m.candidates)); i++ {
 		opt := m.candidates[i]

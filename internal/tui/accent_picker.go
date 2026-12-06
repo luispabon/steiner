@@ -120,7 +120,7 @@ func (m accentPickerOverlay) render(innerW int) string {
 	lines = append(lines, headerLine, divider)
 
 	nameStyle := lipgloss.NewStyle().Foreground(lipgloss.Color(theme.Fg))
-	currentStyle := m.styles.Accent
+	currentStyle := m.styles.PaletteItemCurrent
 
 	for i := m.scrollOffset; i < min(m.scrollOffset+maxDisplay, len(m.candidates)); i++ {
 		name := m.candidates[i]

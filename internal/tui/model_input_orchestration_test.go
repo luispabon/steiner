@@ -10,6 +10,7 @@ import (
 	"github.com/luispabon/steiner/internal/config"
 	"github.com/luispabon/steiner/internal/interactive"
 	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/tui/theme"
 )
 
 // conversationTestController extends testController with a fake
@@ -408,4 +409,51 @@ func TestOpenOrchestrationPickerDisabledShowsStatusAndDoesNotOpen(t *testing.T) 
 	if len(m.content.segments) != 1 || !strings.Contains(m.content.segments[0].text, "orchestration unavailable") {
 		t.Fatalf("content segments = %#v, want one unavailable status line", m.content.segments)
 	}
+}
+
+// TestOrchestrationPickerCurrentLevelStyle checks only the applied level label
+// takes the bold accent style, leaving the radio marker and description alone.
+func TestOrchestrationPickerCurrentLevelStyle(t *testing.T) {
+	useTrueColor(t)
+	amber := strings.ToLower(theme.AccentPresets["amber"])
+	styles := testStyles(amber)
+	p := orchestrationPickerOverlay{styles: styles}.Open(config.OrchestrationLevelStandard)
+
+	line := pickerLineWith(t, p.render(40), "standard")
+	cells, start, end := pickerCellsForRun(t, line, "standard")
+	assertPickerCellsBold(t, cells, start, end, true)
+	assertPickerCellsUnderlined(t, cells, start, end, false)
+	assertPickerCellsForeground(t, cells, start, end, amber)
+
+	// The current-level radio marker keeps the accent colour without bold.
+	cells, start, end = pickerCellsForRun(t, line, "●")
+	assertPickerCellsBold(t, cells, start, end, false)
+	assertPickerCellsForeground(t, cells, start, end, amber)
+
+	// The description keeps its muted, unbolded style.
+	cells, start, end = pickerCellsForRun(t, line, "steered to delegate")
+	assertPickerCellsBold(t, cells, start, end, false)
+	assertPickerCellsForeground(t, cells, start, end, theme.FgMute)
+
+	// The cursor can move off the current level (focus background and cursor
+	// marker stay independent), but the label keeps its style.
+	line = pickerLineWith(t, p.moveSelection(1).render(40), "standard")
+	if !strings.Contains(stripANSI(line), "●") || strings.Contains(stripANSI(line), "▸") {
+		t.Fatalf("current level row = %q, want marker without cursor", stripANSI(line))
+	}
+	cells, start, end = pickerCellsForRun(t, line, "standard")
+	assertPickerCellsBold(t, cells, start, end, true)
+	assertPickerCellsForeground(t, cells, start, end, amber)
+
+	// A non-current level label stays plain.
+	lowLine := pickerLineWith(t, p.moveSelection(1).render(40), "low")
+	cells, start, end = pickerCellsForRun(t, lowLine, "low")
+	assertPickerCellsBold(t, cells, start, end, false)
+	assertPickerCellsForeground(t, cells, start, end, theme.Fg)
+
+	// The applied level follows accent changes.
+	blue := strings.ToLower(theme.AccentPresets["blue"])
+	blueLine := pickerLineWith(t, orchestrationPickerOverlay{styles: testStyles(blue)}.Open(config.OrchestrationLevelStandard).render(40), "standard")
+	cells, start, end = pickerCellsForRun(t, blueLine, "standard")
+	assertPickerCellsForeground(t, cells, start, end, blue)
 }

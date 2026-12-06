@@ -94,7 +94,11 @@ func (m orchestrationPickerOverlay) render(innerW int) string {
 		if row.level == m.current {
 			radio = m.styles.Accent.Render("●")
 		}
-		name := nameStyle.Render(fmt.Sprintf("%-*s", nameColumns, string(row.level)))
+		labelStyle := nameStyle
+		if row.level == m.current {
+			labelStyle = m.styles.PaletteItemCurrent
+		}
+		name := labelStyle.Render(fmt.Sprintf("%-*s", nameColumns, string(row.level)))
 		text := radio + " " + name + " " + descStyle.Render(row.desc)
 
 		if i == m.selection {

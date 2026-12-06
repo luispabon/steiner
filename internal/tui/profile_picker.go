@@ -358,7 +358,7 @@ func (m profilePickerOverlay) renderCandidateRows(innerW, listRows, scrollOffset
 	const idlePrefix = "  "
 
 	nameStyle := lipgloss.NewStyle().Foreground(lipgloss.Color(theme.Fg))
-	currentStyle := m.styles.Accent
+	currentStyle := m.styles.PaletteItemCurrent
 	nameWidth := innerW - lipgloss.Width(selectionPrefix)
 	lines := make([]string, 0, listRows)
 	for i := scrollOffset; i < min(scrollOffset+listRows, len(m.candidates)); i++ {

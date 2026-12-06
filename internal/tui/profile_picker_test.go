@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	tea "charm.land/bubbletea/v2"
+	uv "github.com/charmbracelet/ultraviolet"
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/luispabon/steiner/internal/interactive"
@@ -536,4 +537,119 @@ func TestProfilePickerRenderedRowsFitBudget(t *testing.T) {
 			}
 		}
 	}
+}
+
+// pickerCellsForRun locates want in one styled picker line and returns the
+// screen cells covering it, so style assertions check the rendered output
+// rather than the style a renderer was configured with.
+func pickerCellsForRun(t *testing.T, line, want string) (cells []*uv.Cell, start, end int) {
+	t.Helper()
+	plain := ansi.Strip(line)
+	byteStart := strings.Index(plain, want)
+	if byteStart < 0 {
+		t.Fatalf("line %q does not contain %q", plain, want)
+	}
+	start = ansi.StringWidth(plain[:byteStart])
+	end = start + ansi.StringWidth(want)
+	cells = cellGrid(line, ansi.StringWidth(line))
+	if end > len(cells) {
+		t.Fatalf("run %q ends at cell %d past rendered width %d", want, end, len(cells))
+	}
+	return cells, start, end
+}
+
+// pickerLineWith returns the first styled view line whose plain text contains
+// want.
+func pickerLineWith(t *testing.T, view, want string) string {
+	t.Helper()
+	for _, line := range strings.Split(view, "\n") {
+		if strings.Contains(ansi.Strip(line), want) {
+			return line
+		}
+	}
+	t.Fatalf("view has no line containing %q:\n%s", want, ansi.Strip(view))
+	return ""
+}
+
+func assertPickerCellsBold(t *testing.T, cells []*uv.Cell, start, end int, want bool) {
+	t.Helper()
+	for i := start; i < end; i++ {
+		if cells[i] == nil {
+			t.Fatalf("cell %d is empty, want a styled glyph", i)
+		}
+		if got := cells[i].Style.Attrs&uv.AttrBold != 0; got != want {
+			t.Fatalf("cell %d (%q) bold = %v, want %v", i, cells[i].Content, got, want)
+		}
+	}
+}
+
+func assertPickerCellsUnderlined(t *testing.T, cells []*uv.Cell, start, end int, want bool) {
+	t.Helper()
+	for i := start; i < end; i++ {
+		if got := cells[i].Style.Underline != uv.UnderlineNone; got != want {
+			t.Fatalf("cell %d (%q) underlined = %v, want %v", i, cells[i].Content, got, want)
+		}
+	}
+}
+
+func assertPickerCellsForeground(t *testing.T, cells []*uv.Cell, start, end int, wantHex string) {
+	t.Helper()
+	for i := start; i < end; i++ {
+		if got := theme.ColorHex(cells[i].Style.Fg); got != wantHex {
+			t.Fatalf("cell %d (%q) foreground = %q, want %q", i, cells[i].Content, got, wantHex)
+		}
+	}
+}
+
+// TestProfilePickerCurrentValueStyle checks the applied profile renders as
+// bold accent text independent of the focused row and of query matches.
+func TestProfilePickerCurrentValueStyle(t *testing.T) {
+	useTrueColor(t)
+	amber := strings.ToLower(theme.AccentPresets["amber"])
+	styles := testStyles(amber)
+	names := []string{"default", "fast"}
+
+	focused := newProfilePickerOverlay(styles).Open(names, "fast")
+	view := focused.ViewWithGeometry(60, 30, 0)
+	cells, start, end := pickerCellsForRun(t, pickerLineWith(t, view, "> fast"), "fast")
+	assertPickerCellsBold(t, cells, start, end, true)
+	assertPickerCellsUnderlined(t, cells, start, end, false)
+	assertPickerCellsForeground(t, cells, start, end, amber)
+
+	// The cursor prefix keeps the focus background and stays unbolded.
+	if got := cells[2].Content; got != ">" {
+		t.Fatalf("cell 2 = %q, want the selection prefix", got)
+	}
+	assertPickerCellsBold(t, cells, 2, 4, false)
+	if got, want := theme.ColorHex(cells[2].Style.Bg), theme.ColorHex(styles.PaletteItemActive.GetBackground()); got != want {
+		t.Fatalf("focused prefix background = %q, want focus background %q", got, want)
+	}
+
+	// A non-current row keeps the plain foreground.
+	cells, start, end = pickerCellsForRun(t, pickerLineWith(t, view, "default"), "default")
+	assertPickerCellsBold(t, cells, start, end, false)
+	assertPickerCellsForeground(t, cells, start, end, theme.Fg)
+
+	// The current value stays bold accent once the cursor leaves its row.
+	unfocused, _ := focused.UpdateWithPageSize(tea.KeyPressMsg{Code: tea.KeyUp}, 8)
+	if got, ok := unfocused.SelectedName(); !ok || got != "default" {
+		t.Fatalf("selection = %q, want cursor moved off the current profile", got)
+	}
+	cells, start, end = pickerCellsForRun(t, pickerLineWith(t, unfocused.ViewWithGeometry(60, 30, 0), "fast"), "fast")
+	assertPickerCellsBold(t, cells, start, end, true)
+	assertPickerCellsForeground(t, cells, start, end, amber)
+
+	// Matched glyphs underline on top of the bold current style, unmatched
+	// glyphs stay bold without an underline.
+	matched, _ := newProfilePickerOverlay(styles).Open(names, "fast").UpdateWithPageSize(tea.PasteMsg{Content: "fa"}, 8)
+	cells, start, end = pickerCellsForRun(t, pickerLineWith(t, matched.ViewWithGeometry(60, 30, 0), "fast"), "fast")
+	assertPickerCellsBold(t, cells, start, end, true)
+	assertPickerCellsUnderlined(t, cells, start, start+2, true)
+	assertPickerCellsUnderlined(t, cells, start+2, end, false)
+
+	// The applied value follows accent changes.
+	blue := strings.ToLower(theme.AccentPresets["blue"])
+	blueView := newProfilePickerOverlay(testStyles(blue)).Open(names, "fast").ViewWithGeometry(60, 30, 0)
+	cells, start, end = pickerCellsForRun(t, pickerLineWith(t, blueView, "> fast"), "fast")
+	assertPickerCellsForeground(t, cells, start, end, blue)
 }
