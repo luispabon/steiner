@@ -296,6 +296,8 @@ func buildRuntimeWithOptions(ctx context.Context, cmd *cobra.Command, flags *cli
 	usageRecorder := usagestats.New(nil)
 	usageRecorder.SetPricer(newUsagePricer(modelResolver))
 	imageStore := agent.NewImageStore(filepath.Join(workDir, ".steiner", "tmp", "images"))
+	visionCapabilities := agent.NewVisionCapabilities(false)
+	syncVisionRouteAvailability(cfg, imageStore, visionCapabilities)
 
 	return cliRuntime{
 		cfg:                          cfg,
@@ -341,7 +343,7 @@ func buildRuntimeWithOptions(ctx context.Context, cmd *cobra.Command, flags *cli
 		segmentedCompaction:          segmentedCompaction,
 		usageRecorder:                usageRecorder,
 		imageStore:                   imageStore,
-		visionCapabilities:           agent.NewVisionCapabilities(delegation.VisionSubAgentAvailable(cfg.SubAgent.Enabled, imageStore)),
+		visionCapabilities:           visionCapabilities,
 		modelCatalog:                 modelCatalog,
 		modelCatalogEndpoints:        modelCatalogEndpoints,
 		modelPopularity:              modelPopularity,

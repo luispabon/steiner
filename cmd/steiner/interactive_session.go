@@ -75,6 +75,11 @@ func buildInteractiveSession(rt cliRuntime) (*interactive.Session, error) {
 		ResolveModel:        rt.resolveModel,
 		MaxTokensPerEpisode: sessionCfg.Limits.MaxTokens,
 	}
+	sessDeps.OnEffectiveAssignmentsChanged = func(effective config.EffectiveModelAssignments) {
+		cfg := rt.cfg
+		cfg.Models.Effective = effective
+		syncVisionRouteAvailability(cfg, rt.imageStore, rt.visionCapabilities)
+	}
 	if rt.historyWriter != nil {
 		sessDeps.HistoryWriter = rt.historyWriter
 	}

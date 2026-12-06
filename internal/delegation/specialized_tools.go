@@ -204,6 +204,16 @@ func availableAgentTypeNames(excluded map[AgentType]bool) []string {
 	return validTypes
 }
 
+// VisionModelAlias returns the model alias automatic image routing uses: the
+// trimmed vision sub-agent assignment, else the trimmed profile default, else
+// empty, which inherits the parent model.
+func VisionModelAlias(effective config.EffectiveModelAssignments) string {
+	if alias := strings.TrimSpace(effective.SubAgents[string(AgentTypeVision)]); alias != "" {
+		return alias
+	}
+	return strings.TrimSpace(effective.DefaultModel)
+}
+
 // resolveModel resolves the provider and model for a specific agent type,
 // applying per-type model alias overrides when configured. Effective
 // assignments are read once per call, so a sub-agent spawned after a mid-run
@@ -218,12 +228,18 @@ func resolveModel(agentType AgentType, deps SpecializedToolDeps) (provider.Provi
 		effective := deps.CurrentEffectiveAssignments()
 		agentModels, defaultModel = effective.SubAgents, effective.DefaultModel
 	}
-	alias := strings.TrimSpace(agentModels[string(agentType)])
-	if alias == "" {
-		alias = strings.TrimSpace(defaultModel)
+	var alias string
+	if agentType == AgentTypeVision {
+		// Automatic image routing must select the same route model as the tool.
+		alias = VisionModelAlias(config.EffectiveModelAssignments{SubAgents: agentModels, DefaultModel: defaultModel})
+	} else {
+		alias = strings.TrimSpace(agentModels[string(agentType)])
 		if alias == "" {
-			return deps.Provider, deps.ResolvedModel, nil
+			alias = strings.TrimSpace(defaultModel)
 		}
+	}
+	if alias == "" {
+		return deps.Provider, deps.ResolvedModel, nil
 	}
 	p, rm, err := deps.ModelResolver(alias)
 	if err != nil {

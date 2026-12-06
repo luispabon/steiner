@@ -363,8 +363,10 @@ func buildRunRequest(r cliRunner, setup runnerSetup, activeRegistry *tool.Regist
 	if r.modeGetterFunc != nil {
 		executor = executor.WithModeGetter(r.modeGetterFunc)
 	}
+	cfg := r.liveConfig()
 	visionCapabilities := r.runtime.visionCapabilities
 	if visionCapabilities != nil {
+		syncVisionRouteAvailability(cfg, r.runtime.imageStore, visionCapabilities)
 		visionCapabilities = visionCapabilities.SnapshotWithSubAgentConfigured(visionCapabilities.SubAgentConfigured())
 	}
 	// A nil supervisor must stay a nil interface, not a typed-nil sealer.
@@ -372,7 +374,6 @@ func buildRunRequest(r cliRunner, setup runnerSetup, activeRegistry *tool.Regist
 	if r.runtime.delegationSupervisor != nil {
 		sealer = r.runtime.delegationSupervisor
 	}
-	cfg := r.liveConfig()
 	req := agent.RunRequest{
 		Provider:      setup.provider,
 		Executor:      executor,

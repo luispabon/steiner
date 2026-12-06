@@ -14,9 +14,10 @@ import (
 
 const (
 	// profilePickerMaxInnerWidth bounds the overlay on wide terminals. The
-	// split threshold needs an inner width of 18+2+72 = 92 cells for the
-	// detail pane to reach the preview renderer's 72-cell two-column layout;
-	// this cap leaves the detail pane up to 96 cells for long references.
+	// wide-preview threshold is a 92-cell inner width (18-cell list + 2-cell gap
+	// + 72-cell detail), where the preview renderer switches to its two-column
+	// layout; split mode starts at the 72-cell split threshold. This cap leaves
+	// the detail pane up to 96 cells for long references.
 	profilePickerMaxInnerWidth = 116
 	// The framed box costs six columns: a two-column border, two columns of
 	// horizontal padding, and the two spare columns the inner Width adds around

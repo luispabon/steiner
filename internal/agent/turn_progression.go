@@ -549,15 +549,16 @@ func (p *turnProgressor) freezeImagesBeforeDelivery(state RunState) RunState {
 	return state
 }
 
-// visionSubAgentAvailable reports whether a vision sub-agent is configured, the
-// only condition under which the placeholder may advertise that route.
+// visionSubAgentAvailable reports whether automatic image routing is currently
+// usable: a vision sub-agent is available and its route is not known to reject
+// images. It gates whether a placeholder advertises that route.
 func (p *turnProgressor) visionSubAgentAvailable() bool {
 	return visionSubAgentAvailableForRequest(p.request)
 }
 
-// visionSubAgentAvailableForRequest reports whether the request's own vision
-// configuration offers a vision sub-agent, so a child with delegation disabled
-// never advertises that route.
+// visionSubAgentAvailableForRequest reports whether the request's own tracker
+// allows vision routing, so a child with delegation disabled never advertises
+// that route.
 func visionSubAgentAvailableForRequest(req RunRequest) bool {
 	if vc := req.VisionCapabilities; vc != nil {
 		return vc.SubAgentConfigured()

@@ -179,7 +179,7 @@ Press `ctrl+v` to paste an image. Steiner reads an image from the clipboard; if 
 - Supported formats: PNG, JPEG, GIF and WebP.
 - Maximum size: 5 MB per image. Images larger than 2048 px on the longest side are resized.
 - Each image appears in the composer as a marker such as `[img-3]`. You can paste several before sending. `Backspace` at the end of a marker or `Delete` at its start removes that image. Labels are not reused.
-- If the current model cannot view images and no vision sub-agent is configured, the paste is ignored with a notice. See [Sub-agent delegation](sub-agent-delegation.md).
+- If the current model cannot view images and no vision sub-agent can accept them, the paste is ignored with a notice. Routing is unavailable when sub-agent delegation is disabled or when the selected vision model is known from config, or from an earlier rejection by the same model in the parent session, to reject images; a vision child's own rejection is not propagated to the parent session. In that case set `sub_agents.vision` to a vision-capable model. A route whose capability is not known yet still accepts the paste. That includes a route known to reject images only through provider metadata: the vision tool rejects it before the child starts instead of the paste being blocked. If the provider rejects an unknown route, the vision call fails closed with an error. See [Sub-agent delegation](sub-agent-delegation.md).
 
 Image data is removed from the conversation once the model has responded. A text placeholder with the image ID and file path stays in the history, so the model can look at the image again later. Steiner writes the placeholder before the image is first sent, so removing the data later does not change the conversation text.
 

@@ -406,16 +406,36 @@ models:
 }
 
 // TestBuildRuntimeVisionCapabilitiesFollowAvailability pins that runtime vision
-// capability is enabled by delegation availability alone, not by an explicit
-// vision model assignment.
+// routing availability requires delegation registration and a route model that
+// is not known to reject images. An unknown route stays usable.
 func TestBuildRuntimeVisionCapabilitiesFollowAvailability(t *testing.T) {
 	tests := []struct {
-		name  string
-		extra string
-		want  bool
+		name             string
+		profileExtra     string
+		baseVision       string
+		extraDefinitions string
+		topLevel         string
+		want             bool
 	}{
-		{name: "delegation enabled inherits default", want: true},
-		{name: "delegation disabled", extra: "sub_agent:\n  enabled: false\n", want: false},
+		{name: "delegation enabled inherits unknown default", want: true},
+		{name: "delegation disabled", topLevel: "sub_agent:\n  enabled: false\n", want: false},
+		{
+			name:             "explicit capable vision assignment",
+			profileExtra:     "      sub_agents:\n        vision: sighted\n",
+			extraDefinitions: "    sighted:\n      provider: local\n      id: sighted-id\n      vision: true\n",
+			want:             true,
+		},
+		{
+			name:             "explicit incapable vision assignment",
+			profileExtra:     "      sub_agents:\n        vision: text-only\n",
+			extraDefinitions: "    text-only:\n      provider: local\n      id: text-id\n      vision: false\n",
+			want:             false,
+		},
+		{
+			name:       "inherited default incapable",
+			baseVision: "      vision: false\n",
+			want:       false,
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -430,11 +450,11 @@ models:
   profiles:
     default:
       default_model: base
-  definitions:
+`+tt.profileExtra+`  definitions:
     base:
       provider: local
       id: base-id
-`+tt.extra)
+`+tt.baseVision+tt.extraDefinitions+tt.topLevel)
 			cmd := &cobra.Command{}
 			cmd.SetIn(strings.NewReader(""))
 			cmd.SetOut(io.Discard)

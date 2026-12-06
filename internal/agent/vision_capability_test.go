@@ -80,7 +80,7 @@ func TestVisionCapabilities_SnapshotPreservesStateAndSessionSemantics(t *testing
 		t.Fatalf("shared runtime-latched state = %v, want VisionIncapable", got)
 	}
 
-	shared.SetSubAgentConfigured(true)
+	shared.SetVisionRoute(true, "")
 	if snapshot.SubAgentConfigured() {
 		t.Fatal("snapshot configuration changed after shared update, should remain frozen at false")
 	}
@@ -129,13 +129,49 @@ func TestVisionCapabilities_SubAgentConfigured(t *testing.T) {
 	if !cap2.SubAgentConfigured() {
 		t.Errorf("SubAgentConfigured returned false, want true")
 	}
-	cap2.SetSubAgentConfigured(false)
+	cap2.SetVisionRoute(false, "")
 	if cap2.SubAgentConfigured() {
 		t.Errorf("SubAgentConfigured returned true after update, want false")
 	}
-	cap2.SetSubAgentConfigured(true)
+	cap2.SetVisionRoute(true, "")
 	if !cap2.SubAgentConfigured() {
 		t.Errorf("SubAgentConfigured returned false after update, want true")
+	}
+}
+
+func TestVisionCapabilities_SetVisionRouteTracksLatch(t *testing.T) {
+	cap := NewVisionCapabilities(false)
+	cap.SetVisionRoute(true, "route")
+	if !cap.SubAgentConfigured() {
+		t.Fatal("SubAgentConfigured() = false for an available unknown route, want true")
+	}
+
+	cap.LatchIncapable("route")
+	if cap.SubAgentConfigured() {
+		t.Fatal("SubAgentConfigured() = true after the route latched incapable, want false")
+	}
+
+	cap.SetVisionRoute(true, "")
+	if !cap.SubAgentConfigured() {
+		t.Fatal("SubAgentConfigured() = false after SetVisionRoute(true, \"\") cleared the route alias, want true")
+	}
+}
+
+func TestVisionCapabilities_SnapshotCopiesRouteAndLatch(t *testing.T) {
+	shared := NewVisionCapabilities(false)
+	shared.SetVisionRoute(true, "route")
+
+	snapshot := shared.SnapshotWithSubAgentConfigured(shared.SubAgentConfigured())
+	if !snapshot.SubAgentConfigured() {
+		t.Fatal("snapshot SubAgentConfigured() = false before any latch, want true")
+	}
+
+	snapshot.LatchIncapable("route")
+	if snapshot.SubAgentConfigured() {
+		t.Fatal("snapshot SubAgentConfigured() = true after its route latched, want false")
+	}
+	if shared.SubAgentConfigured() {
+		t.Fatal("shared SubAgentConfigured() = true after a snapshot latch propagated, want false")
 	}
 }
 
