@@ -373,6 +373,7 @@ func (m *Model) configureModelState(cfg Config, accentHex string) {
 	m.sidebar.version = cfg.Version
 	m.sidebar.profile = strings.TrimSpace(cfg.ProfileName)
 	m.profileNames = cfg.ProfileNames
+	m.profilePreviews = cfg.ProfilePreviews
 	m.sidebar.contextBudget = m.contextBudgetForModel(m.sidebar.model)
 	m.sidebar.reasoning = m.reasoningLabels[m.currentModelAlias]
 	m.sidebar.provider = strings.TrimSpace(cfg.ProviderBaseURL)

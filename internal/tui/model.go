@@ -235,6 +235,7 @@ type Model struct {
 	rosterLayoutCache            rosterLayoutCache
 	primaryModel                 string
 	profileNames                 []string
+	profilePreviews              map[string]interactive.ProfilePreview
 	imageMarkers                 []imageMarker
 	localImageCounter            int
 	oneshotRunning               bool

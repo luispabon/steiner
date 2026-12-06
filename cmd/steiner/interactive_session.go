@@ -265,6 +265,7 @@ func buildInteractiveApp(cmd *cobra.Command, flags *cliFlags, rt cliRuntime, ses
 		CurrentModelAlias:   startupCfg.CurrentModelAlias,
 		ProfileName:         rt.cfg.Models.Effective.ProfileName,
 		ProfileNames:        interactive.SortedProfileNames(rt.cfg.Models.Profiles),
+		ProfilePreviews:     interactive.BuildProfilePreviews(rt.cfg.Models.Profiles),
 		InitialMode:         string(sess.Mode()),
 		ProviderBaseURL:     selectedProviderBaseURL,
 		ProviderName:        selectedProviderName,
