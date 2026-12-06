@@ -477,3 +477,63 @@ func TestProfilePickerHiddenIgnoresKeysExceptEsc(t *testing.T) {
 	}
 	assertDraftKept(t, m)
 }
+
+func TestProfilePickerHiddenIgnoresPaste(t *testing.T) {
+	t.Parallel()
+	ctrl := &testController{}
+	m := newModel(Config{
+		Controller:      ctrl,
+		ProfileNames:    []string{"default", "fast"},
+		ProfilePreviews: pickerPreviewMap("default", "fast"),
+	}, nil)
+	m = updateModel(t, m, tea.WindowSizeMsg{Width: 20, Height: 5})
+	m.input.SetValue("draft text")
+	m.input.SetCursorColumn(3)
+	m = pressKeys(t, m, keybindAlt('p'))
+
+	contentWidth := m.contentWidth()
+	if layout := m.profilePicker.layout(contentWidth, m.height, m.overlayAnchorOffset(contentWidth)); layout.valid {
+		t.Fatalf("setup: picker must be hidden, layout = %+v", layout)
+	}
+	selection := m.profilePicker.selection
+	m = updateModel(t, m, tea.PasteMsg{Content: "fa"})
+	if !m.profilePicker.IsOpen() {
+		t.Fatal("hidden picker closed on paste")
+	}
+	if m.profilePicker.selection != selection {
+		t.Fatalf("selection = %d, want unchanged %d after paste", m.profilePicker.selection, selection)
+	}
+	if m.profilePicker.query.Value() != "" {
+		t.Fatalf("hidden picker filtered on %q after paste", m.profilePicker.query.Value())
+	}
+	for _, action := range ctrl.actions {
+		if _, ok := action.(interactive.SwitchProfile); ok {
+			t.Fatal("hidden picker activated a profile on paste")
+		}
+	}
+	assertDraftKept(t, m)
+}
+
+func TestProfilePickerVisiblePasteFilters(t *testing.T) {
+	t.Parallel()
+	m := newSwitchTestModel(t, Config{Controller: &testController{}, ProfilePreviews: pickerPreviewMap("default", "fast")})
+	m.input.SetValue("draft text")
+	m.input.SetCursorColumn(3)
+	m = pressKeys(t, m, keybindAlt('p'))
+
+	contentWidth := m.contentWidth()
+	if layout := m.profilePicker.layout(contentWidth, m.height, m.overlayAnchorOffset(contentWidth)); !layout.valid {
+		t.Fatalf("setup: picker must be visible, layout = %+v", layout)
+	}
+	m = updateModel(t, m, tea.PasteMsg{Content: "fa"})
+	if !m.profilePicker.IsOpen() {
+		t.Fatal("visible picker closed on paste")
+	}
+	if got := m.profilePicker.query.Value(); got != "fa" {
+		t.Fatalf("query = %q, want %q after paste", got, "fa")
+	}
+	if name, ok := m.profilePicker.SelectedName(); !ok || name != "fast" {
+		t.Fatalf("selected = %q (ok=%v), want %q after paste", name, ok, "fast")
+	}
+	assertDraftKept(t, m)
+}

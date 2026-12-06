@@ -190,6 +190,12 @@ func (m *Model) pasteToPickerQuery(msg tea.PasteMsg) (tea.Cmd, bool) {
 	case m.reasoningPicker.IsOpen():
 		m.reasoningPicker, cmd = m.reasoningPicker.Update(msg)
 	case m.profilePicker.IsOpen():
+		contentWidth := m.contentWidth()
+		if !m.profilePicker.layout(contentWidth, m.height, m.overlayAnchorOffset(contentWidth)).valid {
+			// The picker is not drawn; consume the paste so it cannot filter
+			// entries the user cannot see and does not reach the composer.
+			return nil, true
+		}
 		m.profilePicker, cmd = m.profilePicker.Update(msg)
 	default:
 		return nil, false
