@@ -212,6 +212,7 @@ func (r *Runner) CompactWithLineage(ctx context.Context, req RunRequest, lineage
 		Lineage:         newConversationLineage(currentConv),
 		LastMainRequest: seedLastMainRequest(req.SeedLastMainRequest, req),
 	}
+	state.Lineage.ImageRecoveries = cloneImageRecoveryRecords(lineage.ImageRecoveries)
 	state.Lineage = state.Lineage.withBackendState(state.Lineage.latestGenerationID(), lineage.latestBackendState(), false)
 	startID := state.Lineage.latestGenerationID()
 	hadState := state.Lineage.latestBackendState() != nil

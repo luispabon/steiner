@@ -112,6 +112,9 @@ func freezeImagePlaceholders(msgs []Message, visionAvailable bool) []Message {
 	out := make([]Message, len(msgs))
 	copy(out, msgs)
 	for i := range out {
+		if out[i].PendingImageDelivery != nil {
+			continue
+		}
 		needed := imageBlockPlaceholders(out[i], visionAvailable)
 		if len(needed) == 0 {
 			continue
@@ -140,6 +143,10 @@ func stripImagesFromMessages(msgs []Message, visionAvailable bool) []Message {
 	out := make([]Message, len(msgs))
 	copy(out, msgs)
 	for i := range out {
+		if out[i].PendingImageDelivery != nil {
+			out[i].Images = nil
+			continue
+		}
 		// A message that never went through the freeze gets its tokens here, and
 		// records the user's words first. Frozen messages append nothing.
 		needed := imageBlockPlaceholders(out[i], visionAvailable)

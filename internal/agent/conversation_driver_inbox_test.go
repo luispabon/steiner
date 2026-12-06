@@ -55,6 +55,33 @@ func TestConversationDriverProcessSteersRewritesDelivery(t *testing.T) {
 	}
 }
 
+func TestConversationDriverImageDrainKeepsExactProvenance(t *testing.T) {
+	t.Parallel()
+	h := newDriverHarness(t, nil, nil)
+	h.bg.setPending("a")
+	h.d.Submit("plain context", nil, SubmitMeta{})
+	h.d.Submit("first exact text", []ImageBlock{{ID: "repeat", FilePath: "/first", Data: "first bytes"}}, SubmitMeta{})
+	h.d.Submit("second exact text", []ImageBlock{{ID: "repeat", FilePath: "/second", Data: "second bytes"}}, SubmitMeta{})
+	h.d.DeliverCompletions([]SubAgentCompletion{completionFor(1, "a")})
+	h.start()
+	call := h.nextRun()
+	msg := call.in.Conversation[len(call.in.Conversation)-1]
+	if !strings.HasSuffix(msg.Content, "plain context\n\nfirst exact text\n\nsecond exact text") || !strings.Contains(msg.Content, `agent_id="a"`) {
+		t.Fatalf("ordinary delivery content changed: %q", msg.Content)
+	}
+	pending := msg.PendingImageDelivery
+	if pending == nil || !strings.HasSuffix(pending.Retained.Content, "plain context") || !strings.Contains(pending.Retained.Content, `agent_id="a"`) {
+		t.Fatalf("retained message = %+v", pending)
+	}
+	if len(pending.Records) != 2 || pending.Records[0].Text != "first exact text" || pending.Records[1].Text != "second exact text" || pending.Records[0].Images[0].FilePath != "/first" || pending.Records[1].Images[0].FilePath != "/second" {
+		t.Fatalf("records = %+v", pending.Records)
+	}
+	if pending.Records[0].Images[0].ID != pending.Records[1].Images[0].ID || pending.Records[0].ID == pending.Records[1].ID {
+		t.Fatalf("record identity or repeated image refs wrong: %+v", pending.Records)
+	}
+	call.finish()
+}
+
 func TestConversationDriverTakeBackRacingDrain(t *testing.T) {
 	t.Parallel()
 	for i := range 50 {

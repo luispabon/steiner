@@ -195,6 +195,22 @@ func (d *ConversationDriver) drainItemsLocked(prefix DeliveryParts) (InboxDrain,
 	if !ok {
 		return InboxDrain{}, SteerMessage{}
 	}
+	if len(parts.Images) > 0 {
+		textItems := make([]SteerMessage, 0, len(items))
+		for _, item := range items {
+			if len(item.Images) == 0 {
+				textItems = append(textItems, item)
+			}
+		}
+		retainedParts := parts
+		retainedParts.Images = nil
+		retainedParts.UserText = ""
+		if len(textItems) > 0 {
+			retainedParts.UserText = MergeSteers(textItems).Content
+		}
+		retained, _ := BuildDeliveryMessage(retainedParts)
+		msg.PendingImageDelivery = &PendingImageDelivery{Retained: retained, Records: imageRecoveryRecords(items)}
+	}
 	d.disarmWindowLocked()
 	if len(completions) > 0 {
 		delivered := make([]output.DeliveredSubAgent, len(completions))

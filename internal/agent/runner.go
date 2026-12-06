@@ -165,6 +165,7 @@ func initializeRunState(req RunRequest) RunState {
 func seedRunLineage(seed ConversationLineage, conversation []Message) ConversationLineage {
 	lineage := newConversationLineage(conversation)
 	latest, ok := seed.Latest()
+	lineage.ImageRecoveries = cloneImageRecoveryRecords(seed.ImageRecoveries)
 	if !ok || !sameMessages(latest.FullMessages(), lineage.FullMessages()) {
 		return lineage
 	}
