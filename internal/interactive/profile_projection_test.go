@@ -65,7 +65,7 @@ func TestBuildProfilePreviews(t *testing.T) {
 			},
 			want: map[string]ProfilePreview{
 				"default": {
-					DefaultModel:       "openai/gpt-5",
+					DefaultModel:       assignedPreview("openai/gpt-5"),
 					Advisor:            assignedPreview("openai/gpt-5"),
 					CompactionFallback: assignedPreview("anthropic/claude-fallback"),
 					SubAgents: buildExpectedRoles(wantSubAgentRoleKeys, func(key string) ProfileAssignment {
@@ -294,8 +294,8 @@ func TestBuildProfilePreviewsDoesNotRetainOrMutateInput(t *testing.T) {
 	profiles["default"] = config.ModelProfile{DefaultModel: "provider/changed"}
 
 	preview := previews["default"]
-	if preview.DefaultModel != "provider/default" {
-		t.Fatalf("DefaultModel = %q, want %q", preview.DefaultModel, "provider/default")
+	if preview.DefaultModel != assignedPreview("provider/default") {
+		t.Fatalf("DefaultModel = %#v, want %#v", preview.DefaultModel, assignedPreview("provider/default"))
 	}
 	if got := preview.SubAgents[0].Assignment.Reference; got != "provider/code" {
 		t.Fatalf("sub agent code = %q, want %q", got, "provider/code")
@@ -310,7 +310,7 @@ func TestBuildProfilePreviewsDoesNotRetainOrMutateInput(t *testing.T) {
 
 func inheritedPreview(defaultModel string) ProfilePreview {
 	return ProfilePreview{
-		DefaultModel: defaultModel,
+		DefaultModel: assignedPreview(defaultModel),
 		Advisor:      inheritedAssignment(defaultModel),
 		SubAgents: buildExpectedRoles(wantSubAgentRoleKeys, func(key string) ProfileAssignment {
 			if key == "vision" {

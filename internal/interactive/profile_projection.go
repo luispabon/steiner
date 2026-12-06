@@ -23,8 +23,10 @@ type ProfileRoleAssignment struct {
 // ProfilePreview is the deterministic projection of one configured profile.
 // Role slices always list every canonical key in preview order; assignments
 // that inherit are resolved against the profile's own default model.
+// DefaultModel is never inherited: it reports the profile's own reference,
+// which may be empty.
 type ProfilePreview struct {
-	DefaultModel       string
+	DefaultModel       ProfileAssignment
 	Advisor            ProfileAssignment
 	CompactionFallback ProfileAssignment
 	SubAgents          []ProfileRoleAssignment
@@ -68,18 +70,18 @@ var (
 func BuildProfilePreviews(profiles map[string]config.ModelProfile) map[string]ProfilePreview {
 	previews := make(map[string]ProfilePreview, len(profiles))
 	for name, profile := range profiles {
-		defaultModel := strings.TrimSpace(profile.DefaultModel)
+		defaultModel := ProfileAssignment{Reference: strings.TrimSpace(profile.DefaultModel)}
 		previews[name] = ProfilePreview{
 			DefaultModel: defaultModel,
 			Advisor: resolvePreviewAssignment(
-				profile.Advisor, defaultModel, true,
+				profile.Advisor, defaultModel.Reference, true,
 			),
 			CompactionFallback: resolvePreviewAssignment(
-				profile.CompactionFallback, defaultModel, false,
+				profile.CompactionFallback, defaultModel.Reference, false,
 			),
-			SubAgents:       buildPreviewRoleAssignments(previewSubAgentRoles, profile.SubAgents, defaultModel),
-			OneShot:         buildPreviewRoleAssignments(previewOneShotRoles, profile.OneShot, defaultModel),
-			WorkflowHandoff: buildPreviewRoleAssignments(previewHandoffRoles, profile.WorkflowHandoff, defaultModel),
+			SubAgents:       buildPreviewRoleAssignments(previewSubAgentRoles, profile.SubAgents, defaultModel.Reference),
+			OneShot:         buildPreviewRoleAssignments(previewOneShotRoles, profile.OneShot, defaultModel.Reference),
+			WorkflowHandoff: buildPreviewRoleAssignments(previewHandoffRoles, profile.WorkflowHandoff, defaultModel.Reference),
 		}
 	}
 	return previews
