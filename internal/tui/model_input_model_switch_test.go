@@ -351,7 +351,7 @@ func TestProfilePickerShiftScrollsDetailsWithoutChangingSelection(t *testing.T) 
 	contentWidth := m.contentWidth()
 	anchor := m.overlayAnchorOffset(contentWidth)
 	layout := m.profilePicker.layout(contentWidth, m.height, anchor)
-	rows := m.profilePicker.previewRows(layout.innerWidth)
+	rows := m.profilePicker.previewRows(layout.detailWidth)
 	if layout.detailRows == 0 || len(rows) <= layout.detailRows {
 		t.Fatalf("preview rows = %d, detail rows = %d, want an overflowing preview", len(rows), layout.detailRows)
 	}
@@ -377,29 +377,44 @@ func TestProfilePickerShiftScrollsDetailsWithoutChangingSelection(t *testing.T) 
 func TestProfilePickerEnterKeepsFullClippedName(t *testing.T) {
 	t.Parallel()
 	longName := "profile-with-a-name-too-long-for-the-picker"
-	ctrl := &testController{}
-	m := newModel(Config{
-		Controller:      ctrl,
-		ProfileNames:    []string{"default", longName},
-		ProfilePreviews: pickerPreviewMap(longName),
-	}, nil)
-	m = updateModel(t, m, tea.WindowSizeMsg{Width: 40, Height: 24})
+	for _, tc := range []struct {
+		name  string
+		width int
+	}{
+		{name: "stacked", width: 40},
+		{name: "split", width: 120},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			ctrl := &testController{}
+			m := newModel(Config{
+				Controller:      ctrl,
+				ProfileNames:    []string{"default", longName},
+				ProfilePreviews: pickerPreviewMap(longName),
+			}, nil)
+			m = updateModel(t, m, tea.WindowSizeMsg{Width: tc.width, Height: 24})
 
-	m = pressKeys(t, m, keybindAlt('p'), keyDown)
-	view := stripANSI(m.profilePicker.ViewWithGeometry(m.contentWidth(), m.height, m.overlayAnchorOffset(m.contentWidth())))
-	if !strings.Contains(view, "…") {
-		t.Fatalf("long profile name was not clipped in the list:\n%s", view)
-	}
+			m = pressKeys(t, m, keybindAlt('p'), keyDown)
+			layout := m.profilePicker.layout(m.contentWidth(), m.height, m.overlayAnchorOffset(m.contentWidth()))
+			if got := layout.split; got != (tc.name == "split") {
+				t.Fatalf("layout split = %v at width %d, want %v", got, tc.width, tc.name == "split")
+			}
+			view := stripANSI(m.profilePicker.ViewWithGeometry(m.contentWidth(), m.height, m.overlayAnchorOffset(m.contentWidth())))
+			if !strings.Contains(view, "…") {
+				t.Fatalf("long profile name was not clipped in the list:\n%s", view)
+			}
 
-	pressKeys(t, m, keyEnter)
-	var switched []string
-	for _, action := range ctrl.actions {
-		if profile, ok := action.(interactive.SwitchProfile); ok {
-			switched = append(switched, profile.Name)
-		}
-	}
-	if len(switched) != 1 || switched[0] != longName {
-		t.Fatalf("SwitchProfile actions = %v, want the full name %q", switched, longName)
+			pressKeys(t, m, keyEnter)
+			var switched []string
+			for _, action := range ctrl.actions {
+				if profile, ok := action.(interactive.SwitchProfile); ok {
+					switched = append(switched, profile.Name)
+				}
+			}
+			if len(switched) != 1 || switched[0] != longName {
+				t.Fatalf("SwitchProfile actions = %v, want the full name %q", switched, longName)
+			}
+		})
 	}
 }
 

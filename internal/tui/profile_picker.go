@@ -21,6 +21,14 @@ const (
 	// Borders always cost two rows; vertical padding is added on top.
 	profilePickerBorderRows = 2
 	profilePickerMinWidth   = profilePickerWidthOverhead + 1
+	// profilePickerSplitMinInnerWidth is the narrowest inner width that keeps a
+	// fixed profile list beside a readable assignment pane.
+	profilePickerSplitMinInnerWidth = 72
+	// profilePickerSplitListWidth is the profile list width in split mode; the
+	// details take the remaining cells after the separator.
+	profilePickerSplitListWidth = 24
+	// profilePickerSplitGap is the pane divider plus the space after it.
+	profilePickerSplitGap = 2
 )
 
 // profilePickerFrameMode is the chrome reduction available at a given height.
@@ -42,7 +50,10 @@ var profilePickerFrameModes = []profilePickerFrameMode{
 // composer or a sidebar never leaves the picker overlapping other rows.
 type profilePickerLayout struct {
 	valid           bool
+	split           bool
 	innerWidth      int
+	listWidth       int
+	detailWidth     int
 	listRows        int
 	detailRows      int
 	verticalPadding int
@@ -181,10 +192,14 @@ func (m profilePickerOverlay) ViewWithGeometry(contentWidth, terminalHeight, anc
 	return m.renderWithLayout(layout)
 }
 
-// layout allocates the frame, the search row, up to eight list rows, the list
-// overflow footer and then the preview. The footer is reserved before details
-// once the search and list have taken their rows. On a short terminal the
-// frame drops padding and then the divider before the picker is hidden.
+// layout allocates the frame and chrome, then splits the body between the
+// profile list and the assignment details once the inner width reaches
+// profilePickerSplitMinInnerWidth. In split mode both panes share the body
+// height: the left pane holds up to eight list rows plus the overflow footer,
+// the right pane scrolls its details under the legend and scroll hint. Narrower
+// terminals keep the stacked layout, where the list and footer are reserved
+// before the details. On a short terminal the frame drops padding and then the
+// divider before the picker is hidden.
 func (m profilePickerOverlay) layout(contentWidth, terminalHeight, anchorOffset int) profilePickerLayout {
 	if contentWidth < profilePickerMinWidth {
 		return profilePickerLayout{}
@@ -204,27 +219,64 @@ func (m profilePickerOverlay) layout(contentWidth, terminalHeight, anchorOffset 
 		chromeRows++
 	}
 	bodyBudget := available - profilePickerBorderRows - 2*frame.padding
+	innerWidth := min(profilePickerMaxInnerWidth, contentWidth-profilePickerWidthOverhead)
 	layout := profilePickerLayout{
 		valid:           true,
-		innerWidth:      min(profilePickerMaxInnerWidth, contentWidth-profilePickerWidthOverhead),
+		split:           innerWidth >= profilePickerSplitMinInnerWidth,
+		innerWidth:      innerWidth,
+		listWidth:       innerWidth,
+		detailWidth:     innerWidth,
 		verticalPadding: frame.padding,
 		showDivider:     frame.divider,
 	}
-	layout.listRows = min(maxDisplay, len(m.candidates), bodyBudget-chromeRows)
+	bodyRows := bodyBudget - chromeRows
+	if layout.split {
+		layout.listWidth = profilePickerSplitListWidth
+		layout.detailWidth = innerWidth - profilePickerSplitListWidth - profilePickerSplitGap
+		m.allocateSplitBody(&layout, bodyRows)
+		return layout
+	}
+	m.allocateStackedBody(&layout, bodyRows)
+	return layout
+}
+
+// allocateStackedBody keeps the approved stacked order: the list takes up to
+// eight rows, the overflow footer is reserved before the details, and the
+// details take whatever remains.
+func (m profilePickerOverlay) allocateStackedBody(layout *profilePickerLayout, bodyRows int) {
+	layout.listRows = min(maxDisplay, len(m.candidates), bodyRows)
 	windowStart := m.listWindow(layout.listRows)
-	remaining := bodyBudget - chromeRows - layout.listRows
+	remaining := bodyRows - layout.listRows
 	layout.showMore = len(m.candidates) > windowStart+layout.listRows && remaining > 0
 	if layout.showMore {
 		remaining--
 	}
 
-	details := m.previewRows(layout.innerWidth)
+	details := m.previewRows(layout.detailWidth)
 	if len(details) == 0 || remaining == 0 {
-		return layout
+		return
 	}
 	preview, _ := m.selectedPreview()
-	applyProfilePreviewBudget(&layout, remaining, details, preview)
-	return layout
+	applyProfilePreviewBudget(layout, remaining, details, preview)
+}
+
+// allocateSplitBody gives both panes the same row budget. The list keeps its
+// row priority and shows the overflow footer only when a body row is left over,
+// so the focused profile survives a short terminal.
+func (m profilePickerOverlay) allocateSplitBody(layout *profilePickerLayout, bodyRows int) {
+	if bodyRows <= 0 {
+		return
+	}
+	layout.listRows = min(maxDisplay, len(m.candidates), bodyRows)
+	windowStart := m.listWindow(layout.listRows)
+	layout.showMore = len(m.candidates) > windowStart+layout.listRows && bodyRows > layout.listRows
+
+	details := m.previewRows(layout.detailWidth)
+	if len(details) == 0 {
+		return
+	}
+	preview, _ := m.selectedPreview()
+	applyProfilePreviewBudget(layout, bodyRows, details, preview)
 }
 
 // profilePickerFrame picks the least reduced chrome that fits the search row
@@ -263,23 +315,20 @@ func applyProfilePreviewBudget(layout *profilePickerLayout, remaining int, detai
 func (m profilePickerOverlay) renderWithLayout(layout profilePickerLayout) string {
 	innerW := layout.innerWidth
 	lines := make([]string, 0, layout.listRows+layout.detailRows+7)
-	lines = append(lines, m.renderPreviewLines(layout)...)
-	lines = append(lines, m.renderSearchHeader(innerW))
-	if layout.showDivider {
-		lines = append(lines, lipgloss.NewStyle().Foreground(lipgloss.Color(theme.BorderSoft)).Render(strings.Repeat("─", innerW)))
-	}
-
-	scrollOffset := m.listWindow(layout.listRows)
-	lines = append(lines, m.renderCandidateRows(innerW, layout.listRows, scrollOffset)...)
-	if layout.showMore {
-		remaining := len(m.candidates) - (scrollOffset + layout.listRows)
-		if remaining > 0 {
-			footer := truncateOverlayText(fmt.Sprintf("… and %d more", remaining), innerW)
-			lines = append(lines, lipgloss.NewStyle().
-				Width(innerW).
-				Foreground(lipgloss.Color(theme.FgMute)).
-				Render(footer))
+	divider := lipgloss.NewStyle().Foreground(lipgloss.Color(theme.BorderSoft)).Render(strings.Repeat("─", innerW))
+	if layout.split {
+		lines = append(lines, m.renderSearchHeader(innerW))
+		if layout.showDivider {
+			lines = append(lines, divider)
 		}
+		lines = append(lines, m.renderSplitBody(layout)...)
+	} else {
+		lines = append(lines, m.renderPreviewLines(layout)...)
+		lines = append(lines, m.renderSearchHeader(innerW))
+		if layout.showDivider {
+			lines = append(lines, divider)
+		}
+		lines = append(lines, m.renderListLines(layout)...)
 	}
 
 	body := lipgloss.JoinVertical(lipgloss.Left, lines...)
@@ -289,8 +338,55 @@ func (m profilePickerOverlay) renderWithLayout(layout profilePickerLayout) strin
 	return theme.WithBg(m.styles.PaletteOverlay.Width(innerW+4).Padding(layout.verticalPadding, 1).Render(body), theme.BgElev)
 }
 
+// renderSplitBody lays the profile list and the assignment details side by side
+// at the full body height, joined by a divider column. Rows beyond a pane's
+// content are blank, so both panes start at the top and never overlap.
+func (m profilePickerOverlay) renderSplitBody(layout profilePickerLayout) []string {
+	left := m.renderListLines(layout)
+	right := m.renderPreviewLines(layout)
+	rows := max(len(left), len(right))
+	if rows == 0 {
+		return nil
+	}
+	divider := lipgloss.NewStyle().Foreground(lipgloss.Color(theme.BorderSoft)).Render("│") + " "
+	blankLeft := strings.Repeat(" ", layout.listWidth)
+	blankRight := strings.Repeat(" ", layout.detailWidth)
+	lines := make([]string, 0, rows)
+	for i := range rows {
+		leftRow := blankLeft
+		if i < len(left) {
+			leftRow = padCells(left[i], layout.listWidth)
+		}
+		rightRow := blankRight
+		if i < len(right) {
+			rightRow = padCells(right[i], layout.detailWidth)
+		}
+		lines = append(lines, leftRow+divider+rightRow)
+	}
+	return lines
+}
+
+// renderListLines renders the candidate rows and the list overflow footer, the
+// left pane in split mode.
+func (m profilePickerOverlay) renderListLines(layout profilePickerLayout) []string {
+	scrollOffset := m.listWindow(layout.listRows)
+	lines := m.renderCandidateRows(layout.listWidth, layout.listRows, scrollOffset)
+	if !layout.showMore {
+		return lines
+	}
+	remaining := len(m.candidates) - (scrollOffset + layout.listRows)
+	if remaining <= 0 {
+		return lines
+	}
+	footer := truncateOverlayText(fmt.Sprintf("… and %d more", remaining), layout.listWidth)
+	return append(lines, lipgloss.NewStyle().
+		Width(layout.listWidth).
+		Foreground(lipgloss.Color(theme.FgMute)).
+		Render(footer))
+}
+
 func (m profilePickerOverlay) renderPreviewLines(layout profilePickerLayout) []string {
-	details := m.previewRows(layout.innerWidth)
+	details := m.previewRows(layout.detailWidth)
 	if len(details) == 0 || layout.detailRows == 0 {
 		return nil
 	}
@@ -298,13 +394,13 @@ func (m profilePickerOverlay) renderPreviewLines(layout profilePickerLayout) []s
 	end := min(scroll+layout.detailRows, len(details))
 	lines := make([]string, 0, end-scroll+2)
 	for _, row := range details[scroll:end] {
-		lines = append(lines, padCells(row, layout.innerWidth))
+		lines = append(lines, padCells(row, layout.detailWidth))
 	}
 	if layout.showLegend {
-		lines = append(lines, previewChromeLine("* inherited from the profile default", layout.innerWidth))
+		lines = append(lines, previewChromeLine("* inherited from the profile default", layout.detailWidth))
 	}
 	if layout.showScrollHint {
-		lines = append(lines, previewChromeLine("shift+up/down scroll details", layout.innerWidth))
+		lines = append(lines, previewChromeLine("shift+up/down scroll details", layout.detailWidth))
 	}
 	return lines
 }
@@ -398,7 +494,7 @@ func (m profilePickerOverlay) scrollDetail(delta, contentWidth, terminalHeight, 
 	if !layout.valid || layout.detailRows < 1 {
 		return m
 	}
-	rows := m.previewRows(layout.innerWidth)
+	rows := m.previewRows(layout.detailWidth)
 	maxScroll := max(0, len(rows)-layout.detailRows)
 	// A resize can leave the stored offset beyond the new maximum. Clamp it
 	// before applying the delta so the first key moves from the visible end.
