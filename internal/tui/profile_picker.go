@@ -65,6 +65,7 @@ type profilePickerLayout struct {
 	showDivider     bool
 	showMore        bool
 	showLegend      bool
+	showLegendGap   bool
 	showScrollHint  bool
 }
 
@@ -300,9 +301,10 @@ func profilePickerFrame(available, listRequired int) (profilePickerFrameMode, bo
 }
 
 // applyProfilePreviewBudget splits the rows left after the search, list and
-// footer between the preview details, its legend and its scroll hint. Details
-// keep the last row; chrome only takes a row when at least one detail row
-// remains.
+// footer between the preview details, its legend, the blank separator above the
+// legend and its scroll hint. Details keep the last row; chrome only takes a row
+// when at least one detail row remains. The separator is optional and only uses
+// a row no detail row needs, so clipped details keep every visible row.
 func applyProfilePreviewBudget(layout *profilePickerLayout, remaining int, details []string, preview interactive.ProfilePreview) {
 	capacity := remaining
 	layout.showScrollHint = len(details) > capacity && capacity >= 2
@@ -313,6 +315,10 @@ func applyProfilePreviewBudget(layout *profilePickerLayout, remaining int, detai
 		(len(details) < capacity || (len(details) > capacity && capacity >= 3))
 	if layout.showLegend {
 		capacity--
+		layout.showLegendGap = len(details) < capacity
+		if layout.showLegendGap {
+			capacity--
+		}
 	}
 	layout.detailRows = capacity
 }
@@ -404,6 +410,9 @@ func (m profilePickerOverlay) renderPreviewLines(layout profilePickerLayout) []s
 		lines = append(lines, padCells(row, layout.detailWidth))
 	}
 	if layout.showLegend {
+		if layout.showLegendGap {
+			lines = append(lines, strings.Repeat(" ", layout.detailWidth))
+		}
 		lines = append(lines, previewLegendLine(layout.detailWidth, m.styles))
 	}
 	if layout.showScrollHint {
@@ -563,8 +572,8 @@ func previewChromeLine(text string, width int) string {
 		Render(truncateOverlayText(text, width))
 }
 
-// previewLegendLine renders the inherited-marker legend with its marker in the
-// same FgDim the role rows use, leaving the text in the chrome FgMute.
+// previewLegendLine renders the inherited-marker legend in the same FgDim the
+// inherited marker uses, with the whole clipped line in italic.
 func previewLegendLine(width int, styles *theme.Styles) string {
 	legend := profilePreviewMarker + " inherited from the profile default"
 	text := truncateOverlayText(legend, width)
@@ -575,9 +584,7 @@ func previewLegendLine(width int, styles *theme.Styles) string {
 		// A single-cell legend keeps the marker instead of a bare ellipsis.
 		text = profilePreviewMarker
 	}
-	line := styles.FgDim.Render(profilePreviewMarker) +
-		styles.FgMute.Render(strings.TrimPrefix(text, profilePreviewMarker))
-	return lipgloss.NewStyle().Width(width).Render(line)
+	return lipgloss.NewStyle().Width(width).Render(styles.FgDim.Italic(true).Render(text))
 }
 
 func fuzzyMatchProfileNames(names []string, query string) ([]string, [][]int) {

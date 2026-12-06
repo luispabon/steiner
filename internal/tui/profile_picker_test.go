@@ -611,6 +611,18 @@ func assertPickerCellsUnderlined(t *testing.T, cells []*uv.Cell, start, end int,
 	}
 }
 
+func assertPickerCellsItalic(t *testing.T, cells []*uv.Cell, start, end int, want bool) {
+	t.Helper()
+	for i := start; i < end; i++ {
+		if cells[i] == nil {
+			t.Fatalf("cell %d is empty, want a styled glyph", i)
+		}
+		if got := cells[i].Style.Attrs&uv.AttrItalic != 0; got != want {
+			t.Fatalf("cell %d (%q) italic = %v, want %v", i, cells[i].Content, got, want)
+		}
+	}
+}
+
 func assertPickerCellsForeground(t *testing.T, cells []*uv.Cell, start, end int, wantHex string) {
 	t.Helper()
 	for i := start; i < end; i++ {
@@ -1081,31 +1093,39 @@ func TestProfilePickerSplitTwoColumnUnicodeFitsPanes(t *testing.T) {
 	}
 }
 
-// TestProfilePickerLegendMarkerStyle keeps the legend marker as bright as the
-// preview rows while the legend text stays chrome.
-func TestProfilePickerLegendMarkerStyle(t *testing.T) {
+// TestProfilePickerLegendStyle keeps the whole clipped legend light gray and
+// italic, marker included.
+func TestProfilePickerLegendStyle(t *testing.T) {
 	useTrueColor(t)
 	styles := testStyles(theme.AccentAmber)
+	legend := profilePreviewMarker + " inherited from the profile default"
+	legendWidth := ansi.StringWidth(legend)
+	dim := strings.ToLower(theme.FgDim)
 
 	line := previewLegendLine(80, styles)
-	if !strings.HasPrefix(line, styles.FgDim.Render(profilePreviewMarker)) {
-		t.Errorf("legend = %q, want the marker in FgDim", line)
+	if got := strings.TrimRight(ansi.Strip(line), " "); got != legend {
+		t.Fatalf("legend = %q, want %q", got, legend)
 	}
-	if !strings.Contains(line, styles.FgMute.Render(" inherited from the profile default")) {
-		t.Errorf("legend = %q, want the text in FgMute", line)
-	}
-	if got := ansi.StringWidth(line); got != 80 {
-		t.Errorf("legend width = %d, want 80", got)
-	}
+	cells := cellGrid(line, 80)
+	assertPickerCellsForeground(t, cells, 0, legendWidth, dim)
+	assertPickerCellsItalic(t, cells, 0, legendWidth, true)
 
-	for width := 1; width <= 12; width++ {
+	for width := 1; width < legendWidth; width++ {
 		clipped := previewLegendLine(width, styles)
-		if got := ansi.StringWidth(clipped); got > width {
-			t.Errorf("width %d: legend is %d cells", width, got)
+		if got := ansi.StringWidth(clipped); got != width {
+			t.Fatalf("width %d: legend is %d cells", width, got)
 		}
-		if !strings.HasPrefix(clipped, styles.FgDim.Render(profilePreviewMarker)) {
-			t.Errorf("width %d: legend = %q, want the marker kept in FgDim", width, clipped)
+		plain := strings.TrimRight(ansi.Strip(clipped), " ")
+		if !strings.HasPrefix(plain, profilePreviewMarker) {
+			t.Fatalf("width %d: legend = %q, want the marker kept", width, plain)
 		}
+		if trimmed := strings.TrimSuffix(plain, "…"); !strings.HasPrefix(legend, trimmed) {
+			t.Fatalf("width %d: legend = %q, want a clipped prefix of %q", width, plain, legend)
+		}
+		cells := cellGrid(clipped, width)
+		textWidth := ansi.StringWidth(plain)
+		assertPickerCellsForeground(t, cells, 0, textWidth, dim)
+		assertPickerCellsItalic(t, cells, 0, textWidth, true)
 	}
 	if got := ansi.Strip(previewLegendLine(1, styles)); got != profilePreviewMarker {
 		t.Errorf("width 1 legend = %q, want just the marker", got)
@@ -1114,6 +1134,130 @@ func TestProfilePickerLegendMarkerStyle(t *testing.T) {
 	if hint := previewChromeLine("shift+up/down scroll details", 40); !strings.HasPrefix(hint, styles.FgMute.Render("shift+up/down scroll details")) {
 		t.Errorf("scroll hint = %q, want unchanged FgMute chrome", hint)
 	}
+}
+
+// TestProfilePickerLegendSeparator puts one blank row directly above the legend
+// when the detail pane has a spare row in either layout, and drops it when the
+// detail rows or the scroll hint need it.
+func TestProfilePickerLegendSeparator(t *testing.T) {
+	t.Parallel()
+	styles := testStyles(theme.AccentAmber)
+	previews := pickerPreviewMap("default")
+	inherited := previews["default"]
+	inherited.Advisor.Inherited = true
+	previews["default"] = inherited
+
+	for _, tc := range []struct {
+		name     string
+		contentW int
+		height   int
+		split    bool
+		wantGap  bool
+	}{
+		{name: "split room", contentW: 120, height: 40, split: true, wantGap: true},
+		{name: "split tight", contentW: 120, height: 20, split: true},
+		{name: "split overflow", contentW: 120, height: 18, split: true},
+		{name: "stacked room", contentW: 70, height: 40, wantGap: true},
+		{name: "stacked tight", contentW: 70, height: 30},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			p := newProfilePickerOverlay(styles).OpenWithPreviews([]string{"default"}, "default", previews)
+			layout := p.layout(tc.contentW, tc.height, 0)
+			if layout.split != tc.split {
+				t.Fatalf("split = %v, want %v: %+v", layout.split, tc.split, layout)
+			}
+			if !layout.showLegend {
+				t.Fatalf("layout = %+v, want the inherited legend", layout)
+			}
+			if layout.showLegendGap != tc.wantGap {
+				t.Fatalf("showLegendGap = %v, want %v: %+v", layout.showLegendGap, tc.wantGap, layout)
+			}
+			details := p.previewRows(layout.detailWidth)
+			if len(details) == 0 {
+				t.Fatal("setup: no preview detail rows")
+			}
+			if tc.wantGap && layout.detailRows < len(details) {
+				t.Fatalf("detailRows = %d, want all %d rows visible with the separator", layout.detailRows, len(details))
+			}
+			if !tc.wantGap && layout.detailRows > len(details) {
+				t.Fatalf("detailRows = %d, want at most %d rows without the separator", layout.detailRows, len(details))
+			}
+			// The separator must be the only row beyond the legend and scroll
+			// hint: compare against the same preview without inherited rows.
+			baseline := newProfilePickerOverlay(styles).OpenWithPreviews([]string{"default"}, "default", pickerPreviewMap("default"))
+			baseRows := baseline.layout(tc.contentW, tc.height, 0).detailRows
+			wantChrome := 1
+			if tc.wantGap {
+				wantChrome++
+			}
+			if got := baseRows - layout.detailRows; got != wantChrome {
+				t.Fatalf("detail rows %d below the %d-row baseline, want the legend plus %d chrome rows", baseRows-layout.detailRows, baseRows, wantChrome)
+			}
+
+			view := p.ViewWithGeometry(tc.contentW, tc.height, 0)
+			if got := len(strings.Split(view, "\n")); got > tc.height {
+				t.Fatalf("view rows = %d, want at most %d", got, tc.height)
+			}
+			lines := pickerDetailLines(t, view, layout)
+			legendRow := pickerLineIndex(lines, "inherited from the profile default")
+			if legendRow < 1 {
+				t.Fatalf("legend row = %d, want a detail row above it:\n%s", legendRow, stripANSI(view))
+			}
+			above := strings.TrimSpace(stripANSI(lines[legendRow-1]))
+			switch {
+			case tc.wantGap:
+				if above != "" {
+					t.Fatalf("row above legend = %q, want blank:\n%s", above, stripANSI(view))
+				}
+				if before := strings.TrimSpace(stripANSI(lines[legendRow-2])); before == "" {
+					t.Fatalf("row above the separator is blank too:\n%s", stripANSI(view))
+				}
+			case above == "":
+				t.Fatalf("row above legend is blank without the separator:\n%s", stripANSI(view))
+			}
+			if layout.showScrollHint {
+				if hintRow := pickerLineIndex(lines, "shift+up/down scroll details"); hintRow != legendRow+1 {
+					t.Fatalf("scroll hint row = %d, want %d directly below the legend:\n%s", hintRow, legendRow+1, stripANSI(view))
+				}
+			}
+		})
+	}
+
+	explicit := newProfilePickerOverlay(styles).OpenWithPreviews([]string{"default"}, "default", map[string]interactive.ProfilePreview{
+		"default": {DefaultModel: interactive.ProfileAssignment{Reference: "example/default"}},
+	})
+	if layout := explicit.layout(120, 40, 0); layout.showLegend || layout.showLegendGap {
+		t.Fatalf("layout = %+v, want no legend or separator without inherited rows", layout)
+	}
+}
+
+// pickerDetailLines returns the view rows that carry the detail pane: the right
+// pane in split mode, or the inner body of the stacked rows.
+func pickerDetailLines(t *testing.T, view string, layout profilePickerLayout) []string {
+	t.Helper()
+	if !layout.split {
+		lines := strings.Split(view, "\n")
+		for i, line := range lines {
+			lines[i] = ansi.Cut(line, pickerSplitTextStart, pickerSplitTextStart+layout.innerWidth)
+		}
+		return lines
+	}
+	body := pickerSplitBodyLines(t, view, layout)
+	lines := make([]string, len(body))
+	for i, line := range body {
+		_, lines[i] = pickerSplitPaneText(line, layout)
+	}
+	return lines
+}
+
+func pickerLineIndex(lines []string, want string) int {
+	for i, line := range lines {
+		if strings.Contains(ansi.Strip(line), want) {
+			return i
+		}
+	}
+	return -1
 }
 
 // TestProfilePickerSplitShowsLegendAndHints keeps the inherited-marker legend,
@@ -1134,6 +1278,9 @@ func TestProfilePickerSplitShowsLegendAndHints(t *testing.T) {
 	layout := p.layout(contentW, height, 0)
 	if !layout.split || !layout.showMore || !layout.showLegend || !layout.showScrollHint {
 		t.Fatalf("layout = %+v, want split with footer, legend and scroll hint", layout)
+	}
+	if layout.showLegendGap {
+		t.Fatalf("layout = %+v, want no separator while the details overflow", layout)
 	}
 	view := stripANSI(p.ViewWithGeometry(contentW, height, 0))
 	for _, want := range []string{"… and 4 more", "* inherited from the profile default", "shift+up/down scroll details"} {
