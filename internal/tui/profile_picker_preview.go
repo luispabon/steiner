@@ -59,11 +59,13 @@ func renderProfilePreview(preview interactive.ProfilePreview, selectedName strin
 		return rows
 	}
 
+	// Stacked order follows the wide layout's reading order: the left column
+	// first, then the right column, so collapsing never interleaves panes.
 	return append(rows, renderProfilePreviewSections([]profilePreviewSection{
 		profilePreviewCoreSection(preview),
-		profilePreviewSubAgentSection(preview),
 		profilePreviewRoleSection("Oneshot", preview.OneShot),
 		profilePreviewRoleSection("Handoff defaults", preview.WorkflowHandoff),
+		profilePreviewSubAgentSection(preview),
 	}, width, profilePreviewLeftLabelMax, styles)...)
 }
 

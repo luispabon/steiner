@@ -201,9 +201,9 @@ func TestProfilePreviewNarrowLayout(t *testing.T) {
 		row   int
 	}{
 		{title: "Core", row: 1},
-		{title: "Sub-agents", row: 5},
-		{title: "Oneshot", row: 14},
-		{title: "Handoff defaults", row: 18},
+		{title: "Oneshot", row: 5},
+		{title: "Handoff defaults", row: 9},
+		{title: "Sub-agents", row: 13},
 	} {
 		got, _ := previewTitlePosition(t, rows, want.title)
 		if got != want.row {
@@ -217,20 +217,20 @@ func TestProfilePreviewNarrowLayout(t *testing.T) {
 		{row: 2, label: "Profile default"},
 		{row: 3, label: "Advisor"},
 		{row: 4, label: "Compaction fallback"},
-		{row: 6, label: "code"},
-		{row: 7, label: "documentor"},
-		{row: 8, label: "evaluate"},
-		{row: 9, label: "explore"},
-		{row: 10, label: "research"},
+		{row: 6, label: "plan"},
+		{row: 7, label: "implement"},
+		{row: 8, label: "review"},
+		{row: 10, label: "implement"},
 		{row: 11, label: "review"},
-		{row: 12, label: "sanity_check"},
-		{row: 13, label: "vision"},
-		{row: 15, label: "plan"},
-		{row: 16, label: "implement"},
-		{row: 17, label: "review"},
-		{row: 19, label: "implement"},
-		{row: 20, label: "review"},
-		{row: 21, label: "build"},
+		{row: 12, label: "build"},
+		{row: 14, label: "code"},
+		{row: 15, label: "documentor"},
+		{row: 16, label: "evaluate"},
+		{row: 17, label: "explore"},
+		{row: 18, label: "research"},
+		{row: 19, label: "review"},
+		{row: 20, label: "sanity_check"},
+		{row: 21, label: "vision"},
 	} {
 		assertPreviewLabelColumn(t, rows[want.row], 1, want.label)
 	}
@@ -305,13 +305,13 @@ func TestProfilePreviewInheritedMarkerAndNotConfigured(t *testing.T) {
 	if strings.Contains(compactionLine, "Not configured") {
 		t.Errorf("compaction fallback row = %q, want inherited assignment, not Not configured", compactionLine)
 	}
-	if !strings.HasPrefix(ansi.Strip(rows[6]), "*") {
-		t.Errorf("code row = %q, want inherited marker", ansi.Strip(rows[6]))
+	if !strings.HasPrefix(ansi.Strip(rows[14]), "*") {
+		t.Errorf("code row = %q, want inherited marker", ansi.Strip(rows[14]))
 	}
 	if strings.HasPrefix(ansi.Strip(rows[2]), "*") {
 		t.Errorf("profile default row = %q, want no inherited marker", ansi.Strip(rows[2]))
 	}
-	visionLine := ansi.Strip(rows[13])
+	visionLine := ansi.Strip(rows[21])
 	if !strings.HasPrefix(visionLine, "*") {
 		t.Errorf("vision row = %q, want inherited marker", visionLine)
 	}
@@ -336,7 +336,7 @@ func TestProfilePreviewInheritedMarkerAndNotConfigured(t *testing.T) {
 		if got := ansi.Strip(narrow[2]); strings.HasPrefix(got, "*") {
 			t.Errorf("width %d: profile default row = %q, want no inherited marker", width, got)
 		}
-		if got := ansi.Strip(narrow[13]); !strings.HasPrefix(got, "*") {
+		if got := ansi.Strip(narrow[21]); !strings.HasPrefix(got, "*") {
 			t.Errorf("width %d: vision row = %q, want inherited marker", width, got)
 		}
 		for i, row := range narrow {
