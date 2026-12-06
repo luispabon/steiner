@@ -696,12 +696,12 @@ func TestProfilePickerSplitPaneLayout(t *testing.T) {
 		t.Errorf("first bottom-aligned pane row left = %q, want the focused default entry", got)
 	}
 	_, right := pickerSplitPaneText(body[0], layout)
-	if got := strings.TrimSpace(stripANSI(right)); got != "default" {
-		t.Errorf("first pane row right = %q, want the preview heading", got)
+	if got := strings.TrimSpace(stripANSI(right)); !strings.HasPrefix(got, "Core") {
+		t.Errorf("first pane row right = %q, want the Core group heading", got)
 	}
 	_, right = pickerSplitPaneText(body[1], layout)
-	if !strings.Contains(stripANSI(right), "Core") {
-		t.Errorf("second pane row right = %q, want the stacked Core section", stripANSI(right))
+	if !strings.Contains(stripANSI(right), "Profile default") {
+		t.Errorf("second pane row right = %q, want the first Core role", stripANSI(right))
 	}
 	for i, line := range lines {
 		if got, maxWidth := ansi.StringWidth(line), contentW; got > maxWidth {
@@ -824,8 +824,8 @@ func TestProfilePickerSplitShortHeight(t *testing.T) {
 	if got := stripANSI(left); !strings.Contains(got, "> item-00") {
 		t.Errorf("left pane = %q, want the focused profile", got)
 	}
-	if got := strings.TrimSpace(stripANSI(right)); got != "item-00" {
-		t.Errorf("right pane = %q, want the preview heading", got)
+	if got := strings.TrimSpace(stripANSI(right)); got != "Core" {
+		t.Errorf("right pane = %q, want the preview group heading", got)
 	}
 }
 
@@ -880,8 +880,8 @@ func TestProfilePickerSplitCompactFrame(t *testing.T) {
 			if got := stripANSI(left); !strings.Contains(got, "> item-00") {
 				t.Errorf("left pane = %q, want the focused profile", got)
 			}
-			if got := strings.TrimSpace(stripANSI(right)); got != "item-00" {
-				t.Errorf("right pane = %q, want the preview heading", got)
+			if got := strings.TrimSpace(stripANSI(right)); got != "Core" {
+				t.Errorf("right pane = %q, want the preview group heading", got)
 			}
 		})
 	}
@@ -911,7 +911,7 @@ func TestProfilePickerSplitDetailScroll(t *testing.T) {
 	_, secondRight := pickerSplitPaneText(after[0], layout)
 	details := p.previewRows(layout.detailWidth)
 	if got, want := stripANSI(firstRight), stripANSI(padCells(details[0], layout.detailWidth)); got != want {
-		t.Fatalf("right pane before scroll = %q, want the heading row %q", got, want)
+		t.Fatalf("right pane before scroll = %q, want the first detail row %q", got, want)
 	}
 	if got, want := stripANSI(secondRight), stripANSI(padCells(details[1], layout.detailWidth)); got != want {
 		t.Fatalf("right pane after scroll = %q, want the exact second detail row %q", got, want)
@@ -972,8 +972,8 @@ func TestProfilePickerSplitFilterUpdatesPanes(t *testing.T) {
 			t.Fatalf("left pane row %d kept the filtered-out profile: %q", i, stripANSI(left))
 		}
 	}
-	if !strings.Contains(stripANSI(view), "beta") {
-		t.Fatalf("right pane lost the preview heading:\n%s", stripANSI(view))
+	if _, right := pickerSplitPaneText(body[0], layout); !strings.Contains(stripANSI(right), "Core") {
+		t.Fatalf("right pane lost the assignment groups:\n%s", stripANSI(view))
 	}
 }
 
@@ -1155,7 +1155,7 @@ func TestProfilePickerLegendSeparator(t *testing.T) {
 		wantGap  bool
 	}{
 		{name: "split room", contentW: 120, height: 40, split: true, wantGap: true},
-		{name: "split tight", contentW: 120, height: 20, split: true},
+		{name: "split tight", contentW: 120, height: 21, split: true},
 		{name: "split overflow", contentW: 120, height: 18, split: true},
 		{name: "stacked room", contentW: 70, height: 40, wantGap: true},
 		{name: "stacked tight", contentW: 70, height: 30},
@@ -1201,20 +1201,25 @@ func TestProfilePickerLegendSeparator(t *testing.T) {
 			}
 			lines := pickerDetailLines(t, view, layout)
 			legendRow := pickerLineIndex(lines, "inherited from the profile default")
-			if legendRow < 1 {
-				t.Fatalf("legend row = %d, want a detail row above it:\n%s", legendRow, stripANSI(view))
+			detailStart := pickerLineIndex(lines, "Core")
+			if legendRow < 1 || detailStart < 0 {
+				t.Fatalf("legend row = %d, detail start = %d, want a detail row above the legend:\n%s", legendRow, detailStart, stripANSI(view))
 			}
-			above := strings.TrimSpace(stripANSI(lines[legendRow-1]))
-			switch {
-			case tc.wantGap:
+			wantLegendOffset := min(len(details), layout.detailRows)
+			if tc.wantGap {
+				wantLegendOffset++
+			}
+			if got := legendRow - detailStart; got != wantLegendOffset {
+				t.Fatalf("legend offset = %d, want %d with %d detail rows: no extra separator\n%s", got, wantLegendOffset, layout.detailRows, stripANSI(view))
+			}
+			if tc.wantGap {
+				above := strings.TrimSpace(stripANSI(lines[legendRow-1]))
 				if above != "" {
 					t.Fatalf("row above legend = %q, want blank:\n%s", above, stripANSI(view))
 				}
 				if before := strings.TrimSpace(stripANSI(lines[legendRow-2])); before == "" {
 					t.Fatalf("row above the separator is blank too:\n%s", stripANSI(view))
 				}
-			case above == "":
-				t.Fatalf("row above legend is blank without the separator:\n%s", stripANSI(view))
 			}
 			if layout.showScrollHint {
 				if hintRow := pickerLineIndex(lines, "shift+up/down scroll details"); hintRow != legendRow+1 {

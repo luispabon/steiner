@@ -119,37 +119,46 @@ func TestProfilePreviewWideLayout(t *testing.T) {
 	styles := testStyles(theme.AccentAmber)
 	rows := renderProfilePreview(profilePreviewFixture(), "default", 80, styles)
 
-	if len(rows) != 13 {
-		t.Fatalf("rows = %d, want 13", len(rows))
+	if len(rows) != 14 {
+		t.Fatalf("rows = %d, want 14", len(rows))
 	}
 	plain := make([]string, len(rows))
 	for i, row := range rows {
 		plain[i] = ansi.Strip(row)
 	}
 
-	if !strings.Contains(plain[0], "default") {
-		t.Errorf("heading row = %q, want selected name", plain[0])
+	if !strings.HasPrefix(plain[0], "Core") || !strings.Contains(plain[0], "Sub-agents") {
+		t.Errorf("wide first row = %q, want Core and Sub-agents", plain[0])
 	}
-	if !strings.Contains(plain[1], "Core") || !strings.Contains(plain[1], "Sub-agents") {
-		t.Errorf("wide first group row = %q, want Core and Sub-agents", plain[1])
+	if strings.Contains(plain[0], "default") {
+		t.Errorf("first row = %q, want no profile name heading", plain[0])
 	}
-	if got := previewColumn(t, rows[1], "Sub-agents"); got != 41 {
+	if got := previewColumn(t, rows[0], "Sub-agents"); got != 41 {
 		t.Errorf("right pane starts at column %d, want 41", got)
+	}
+	for _, row := range []int{4, 9} {
+		left := ansi.Cut(rows[row], 0, 39)
+		if got := strings.TrimSpace(ansi.Strip(left)); got != "" {
+			t.Errorf("row %d left pane = %q, want a blank group separator", row, got)
+		}
 	}
 	if !strings.Contains(plain[5], "Oneshot") {
 		t.Errorf("row 5 = %q, want Oneshot heading", plain[5])
 	}
-	if !strings.Contains(plain[9], "Handoff defaults") {
-		t.Errorf("row 9 = %q, want Handoff defaults heading", plain[9])
+	if !strings.Contains(plain[10], "Handoff defaults") {
+		t.Errorf("row 10 = %q, want Handoff defaults heading", plain[10])
+	}
+	if strings.TrimSpace(plain[len(plain)-1]) == "" {
+		t.Error("last row is blank, want no trailing group margin")
 	}
 
 	for _, want := range []struct {
 		label string
 		row   int
 	}{
-		{label: "Profile default", row: 2},
-		{label: "Advisor", row: 3},
-		{label: "Compaction fallback", row: 4},
+		{label: "Profile default", row: 1},
+		{label: "Advisor", row: 2},
+		{label: "Compaction fallback", row: 3},
 	} {
 		assertPreviewLabelColumn(t, rows[want.row], 1, want.label)
 		if got := previewColumn(t, rows[want.row], "example/"); got != 22 {
@@ -158,13 +167,35 @@ func TestProfilePreviewWideLayout(t *testing.T) {
 	}
 
 	for i, label := range []string{"code", "documentor", "evaluate", "explore", "research", "review", "sanity_check", "vision"} {
-		assertPreviewLabelColumn(t, rows[2+i], 42, label)
+		assertPreviewLabelColumn(t, rows[1+i], 42, label)
 	}
-	if got := previewColumn(t, rows[2], "example/code"); got != 55 {
+	if got := previewColumn(t, rows[1], "example/code"); got != 55 {
 		t.Errorf("right pane reference column = %d, want 55", got)
 	}
-	if got := previewColumn(t, rows[8], "example/sanity-check"); got != 55 {
+	if got := previewColumn(t, rows[7], "example/sanity-check"); got != 55 {
 		t.Errorf("sanity_check reference column = %d, want 55", got)
+	}
+}
+
+func TestProfilePreviewWideUnevenColumnHeights(t *testing.T) {
+	t.Parallel()
+	styles := testStyles(theme.AccentAmber)
+	preview := profilePreviewFixture()
+	preview.OneShot = nil
+	preview.WorkflowHandoff = nil
+
+	// The left column holds only the group headings, so the right column ends
+	// last and must not pad a trailing blank row after its final role.
+	rows := renderProfilePreview(preview, "default", 80, styles)
+	if len(rows) != 9 {
+		t.Fatalf("rows = %d, want the right column's 9 rows", len(rows))
+	}
+	last := rows[len(rows)-1]
+	if got := strings.TrimSpace(ansi.Strip(ansi.Cut(last, 0, 39))); got != "" {
+		t.Errorf("last row left pane = %q, want blank padding", got)
+	}
+	if !strings.Contains(ansi.Strip(last), "example/vision") {
+		t.Errorf("last row = %q, want the final sub-agent role", ansi.Strip(last))
 	}
 }
 
@@ -174,16 +205,19 @@ func TestProfilePreviewWideThresholdAndSpareColumn(t *testing.T) {
 	preview := profilePreviewFixture()
 
 	narrow := renderProfilePreview(preview, "default", 71, styles)
-	if strings.Contains(ansi.Strip(narrow[1]), "Sub-agents") {
-		t.Fatalf("width 71 row 1 = %q, want stacked layout", ansi.Strip(narrow[1]))
+	if strings.Contains(ansi.Strip(narrow[0]), "Sub-agents") {
+		t.Fatalf("width 71 row 0 = %q, want stacked layout", ansi.Strip(narrow[0]))
+	}
+	if !strings.HasPrefix(ansi.Strip(narrow[0]), "Core") {
+		t.Fatalf("width 71 row 0 = %q, want the Core heading", ansi.Strip(narrow[0]))
 	}
 
 	wide := renderProfilePreview(preview, "default", 73, styles)
-	row := ansi.Strip(wide[1])
+	row := ansi.Strip(wide[0])
 	if !strings.Contains(row, "Core") || !strings.Contains(row, "Sub-agents") {
-		t.Fatalf("width 73 row 1 = %q, want wide layout", row)
+		t.Fatalf("width 73 row 0 = %q, want wide layout", row)
 	}
-	if got := previewColumn(t, wide[1], "Sub-agents"); got != 37 {
+	if got := previewColumn(t, wide[0], "Sub-agents"); got != 37 {
 		t.Errorf("spare column: right pane starts at %d, want 37", got)
 	}
 }
@@ -193,44 +227,52 @@ func TestProfilePreviewNarrowLayout(t *testing.T) {
 	styles := testStyles(theme.AccentAmber)
 	rows := renderProfilePreview(profilePreviewFixture(), "default", 60, styles)
 
-	if len(rows) != 22 {
-		t.Fatalf("rows = %d, want 22", len(rows))
+	if len(rows) != 24 {
+		t.Fatalf("rows = %d, want 24", len(rows))
 	}
 	for _, want := range []struct {
 		title string
 		row   int
 	}{
-		{title: "Core", row: 1},
+		{title: "Core", row: 0},
 		{title: "Oneshot", row: 5},
-		{title: "Handoff defaults", row: 9},
-		{title: "Sub-agents", row: 13},
+		{title: "Handoff defaults", row: 10},
+		{title: "Sub-agents", row: 15},
 	} {
 		got, _ := previewTitlePosition(t, rows, want.title)
 		if got != want.row {
 			t.Errorf("%s heading row = %d, want %d", want.title, got, want.row)
 		}
 	}
+	for _, row := range []int{4, 9, 14} {
+		if got := strings.TrimSpace(ansi.Strip(rows[row])); got != "" {
+			t.Errorf("row %d = %q, want a blank group separator", row, got)
+		}
+	}
+	if got := strings.TrimSpace(ansi.Strip(rows[len(rows)-1])); got == "" {
+		t.Error("last row is blank, want no trailing group margin")
+	}
 	for _, want := range []struct {
 		row   int
 		label string
 	}{
-		{row: 2, label: "Profile default"},
-		{row: 3, label: "Advisor"},
-		{row: 4, label: "Compaction fallback"},
+		{row: 1, label: "Profile default"},
+		{row: 2, label: "Advisor"},
+		{row: 3, label: "Compaction fallback"},
 		{row: 6, label: "plan"},
 		{row: 7, label: "implement"},
 		{row: 8, label: "review"},
-		{row: 10, label: "implement"},
-		{row: 11, label: "review"},
-		{row: 12, label: "build"},
-		{row: 14, label: "code"},
-		{row: 15, label: "documentor"},
-		{row: 16, label: "evaluate"},
-		{row: 17, label: "explore"},
-		{row: 18, label: "research"},
-		{row: 19, label: "review"},
-		{row: 20, label: "sanity_check"},
-		{row: 21, label: "vision"},
+		{row: 11, label: "implement"},
+		{row: 12, label: "review"},
+		{row: 13, label: "build"},
+		{row: 16, label: "code"},
+		{row: 17, label: "documentor"},
+		{row: 18, label: "evaluate"},
+		{row: 19, label: "explore"},
+		{row: 20, label: "research"},
+		{row: 21, label: "review"},
+		{row: 22, label: "sanity_check"},
+		{row: 23, label: "vision"},
 	} {
 		assertPreviewLabelColumn(t, rows[want.row], 1, want.label)
 	}
@@ -259,19 +301,20 @@ func TestProfilePreviewAllRoleGroupsAndContent(t *testing.T) {
 	}
 }
 
-func TestProfilePreviewHeadingEllipsis(t *testing.T) {
+func TestProfilePreviewSelectionGate(t *testing.T) {
 	t.Parallel()
 	styles := testStyles(theme.AccentAmber)
 	rows := renderProfilePreview(profilePreviewFixture(), "very-long-profile-name", 9, styles)
 	if len(rows) == 0 {
 		t.Fatal("expected rows")
 	}
-	heading := ansi.Strip(rows[0])
-	if got := previewCellWidth(heading); got > 9 {
-		t.Errorf("heading width = %d, want <= 9", got)
+	if joined := ansi.Strip(strings.Join(rows, "\n")); strings.Contains(joined, "very-long-profile-name") {
+		t.Errorf("detail rows repeat the selected profile name:\n%s", joined)
 	}
-	if !strings.HasPrefix(heading, "very") || !strings.HasSuffix(heading, "…") {
-		t.Errorf("heading = %q, want prefix and ellipsis", heading)
+	for i, row := range rows {
+		if got := previewCellWidth(row); got > 9 {
+			t.Errorf("row %d is %d cells, want <= 9", i, got)
+		}
 	}
 
 	if rows := renderProfilePreview(profilePreviewFixture(), "", 40, styles); rows != nil {
@@ -293,13 +336,13 @@ func TestProfilePreviewInheritedMarkerAndNotConfigured(t *testing.T) {
 		},
 	})["profile"]
 	rows := renderProfilePreview(preview, "profile", 60, styles)
-	if len(rows) != 22 {
-		t.Fatalf("rows = %d, want 22", len(rows))
+	if len(rows) != 24 {
+		t.Fatalf("rows = %d, want 24", len(rows))
 	}
 
 	// Inherited rows keep the reference column that starts at cell 22 and put
 	// the marker after the inherited reference.
-	for _, row := range []int{4, 6, 7, 8, 10, 11, 12, 15, 16, 17, 18, 19, 20, 21} {
+	for _, row := range []int{3, 6, 7, 8, 11, 12, 13, 17, 18, 19, 20, 21, 22, 23} {
 		line := ansi.Strip(rows[row])
 		if !strings.HasSuffix(line, "example/default"+profilePreviewMarker) {
 			t.Errorf("row %d = %q, want the reference followed by the inherited marker", row, line)
@@ -313,7 +356,7 @@ func TestProfilePreviewInheritedMarkerAndNotConfigured(t *testing.T) {
 	}
 
 	// Explicit assignments keep the plain reference column and carry no marker.
-	for _, row := range []int{2, 3, 14} {
+	for _, row := range []int{1, 2, 16} {
 		line := ansi.Strip(rows[row])
 		if strings.Contains(line, profilePreviewMarker) {
 			t.Errorf("row %d = %q, want no inherited marker", row, line)
@@ -330,12 +373,12 @@ func TestProfilePreviewInheritedMarkerAndNotConfigured(t *testing.T) {
 		if len(narrow) != len(rows) {
 			t.Fatalf("width %d: rows = %d, want %d", width, len(narrow), len(rows))
 		}
-		for _, row := range []int{4, 21} {
+		for _, row := range []int{3, 23} {
 			if got := ansi.Strip(narrow[row]); !strings.HasSuffix(got, profilePreviewMarker) {
 				t.Errorf("width %d: inherited row %d = %q, want trailing marker", width, row, got)
 			}
 		}
-		for _, row := range []int{2, 3, 14} {
+		for _, row := range []int{1, 2, 16} {
 			if got := ansi.Strip(narrow[row]); strings.Contains(got, profilePreviewMarker) {
 				t.Errorf("width %d: explicit row %d = %q, want no marker", width, row, got)
 			}
@@ -356,7 +399,7 @@ func TestProfilePreviewInheritedMarkerSurvivesReferenceTruncation(t *testing.T) 
 	})["unicode"]
 
 	const width = 20
-	line := renderProfilePreview(preview, "unicode", width, styles)[4]
+	line := renderProfilePreview(preview, "unicode", width, styles)[3]
 	plain := ansi.Strip(line)
 	if got := previewCellWidth(line); got != width {
 		t.Fatalf("row is %d cells, want %d: %q", got, width, plain)
@@ -436,8 +479,7 @@ func TestProfilePreviewRoleStyles(t *testing.T) {
 		name string
 		text string
 	}{
-		{name: "heading", text: styles.Accent.Bold(true).Render("styled")},
-		{name: "group heading", text: styles.FgDim.Bold(true).Render("Core")},
+		{name: "group heading", text: styles.Accent.Bold(true).Render("Core")},
 		{name: "advisor label", text: styles.DelegateTagStyles["advisor"].Render("Advisor")},
 		{name: "sub-agent label", text: styles.DelegateTagStyles["code"].Render("code")},
 		{name: "standard label", text: styles.PaletteItem.Render("plan")},
@@ -447,6 +489,10 @@ func TestProfilePreviewRoleStyles(t *testing.T) {
 		if !strings.Contains(joined, want.text) {
 			t.Errorf("%s style not found in rendered preview", want.name)
 		}
+	}
+
+	if strings.Contains(joined, "styled") {
+		t.Error("selected profile name is rendered in the detail rows")
 	}
 
 	inherited := interactive.BuildProfilePreviews(map[string]config.ModelProfile{
@@ -461,7 +507,7 @@ func TestProfilePreviewRoleStyles(t *testing.T) {
 		t.Error("inherited marker still uses the FgMute chrome style")
 	}
 
-	line := inheritedRows[4]
+	line := inheritedRows[3]
 	referenceColumn := previewColumn(t, line, "example/default")
 	markerColumn := previewColumn(t, line, profilePreviewMarker)
 	if want := referenceColumn + previewCellWidth("example/default"); markerColumn != want {

@@ -19,8 +19,10 @@ const (
 // profilePreviewMarker flags a role row that inherits the profile default.
 const profilePreviewMarker = "*"
 
-// renderProfilePreview returns the detail rows for one profile: the selected
-// name heading, group headings, and role rows. It excludes the scroll hint and
+// renderProfilePreview returns the detail rows for one profile: the assignment
+// groups with one blank row between them. selectedName only gates the
+// empty-selection case; the picker highlight already identifies the profile, so
+// its name is not repeated here. It excludes the scroll hint and
 // inherited-marker legend, which the picker integration renders around the
 // scrolling rows. width is the inner content cell budget; every returned row
 // fits it.
@@ -28,11 +30,6 @@ func renderProfilePreview(preview interactive.ProfilePreview, selectedName strin
 	if width <= 0 || selectedName == "" {
 		return nil
 	}
-	heading := truncateRunes(singleLineDisplayText(selectedName), width)
-	if heading == "" {
-		return nil
-	}
-	rows := []string{styles.Accent.Bold(true).Render(heading)}
 
 	if width >= profilePreviewWideMinWidth {
 		leftWidth := (width - profilePreviewPaneGap) / 2
@@ -48,6 +45,7 @@ func renderProfilePreview(preview interactive.ProfilePreview, selectedName strin
 
 		blankLeft := strings.Repeat(" ", leftWidth)
 		gap := strings.Repeat(" ", profilePreviewPaneGap)
+		rows := make([]string, 0, max(len(left), len(right)))
 		for i := range max(len(left), len(right)) {
 			leftRow := blankLeft
 			if i < len(left) {
@@ -64,12 +62,12 @@ func renderProfilePreview(preview interactive.ProfilePreview, selectedName strin
 
 	// Stacked order follows the wide layout's reading order: the left column
 	// first, then the right column, so collapsing never interleaves panes.
-	return append(rows, renderProfilePreviewSections([]profilePreviewSection{
+	return renderProfilePreviewSections([]profilePreviewSection{
 		profilePreviewCoreSection(preview),
 		profilePreviewRoleSection("Oneshot", preview.OneShot),
 		profilePreviewRoleSection("Handoff defaults", preview.WorkflowHandoff),
 		profilePreviewSubAgentSection(preview),
-	}, width, profilePreviewLeftLabelMax, styles)...)
+	}, width, profilePreviewLeftLabelMax, styles)
 }
 
 type profilePreviewSection struct {
@@ -114,9 +112,15 @@ func profilePreviewRoleSection(title string, roles []interactive.ProfileRoleAssi
 	return profilePreviewSection{title: title, rows: rows}
 }
 
+// renderProfilePreviewSections puts one blank row between sections and none
+// after the last, so a column never adds a trailing margin that could double
+// the picker's own legend separator.
 func renderProfilePreviewSections(sections []profilePreviewSection, width, maxLabel int, styles *theme.Styles) []string {
 	var rows []string
-	for _, section := range sections {
+	for i, section := range sections {
+		if i > 0 {
+			rows = append(rows, "")
+		}
 		rows = append(rows, profilePreviewGroupHeading(section.title, width, styles))
 		for _, role := range section.rows {
 			rows = append(rows, profilePreviewRoleRow(role, width, maxLabel, styles))
@@ -130,7 +134,7 @@ func profilePreviewGroupHeading(title string, width int, styles *theme.Styles) s
 	if title == "" {
 		return ""
 	}
-	return styles.FgDim.Bold(true).Render(title)
+	return styles.Accent.Bold(true).Render(title)
 }
 
 func profilePreviewRoleRow(role profilePreviewRole, width, maxLabel int, styles *theme.Styles) string {
