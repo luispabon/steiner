@@ -488,10 +488,7 @@ func (m profilePickerOverlay) renderCandidateRows(innerW, listRows, scrollOffset
 			row = renderMatchedText(display, matched, baseStyle, m.styles.AccentColor)
 		}
 		if i == m.selection {
-			lines = append(lines, m.styles.PaletteItemActive.
-				Width(innerW).
-				MaxWidth(innerW).
-				Render(ansi.Truncate(m.styles.Accent.Render(selectionPrefix)+row, innerW, "")))
+			lines = append(lines, renderFocusedPickerRow(m.styles.PaletteItemActive, ansi.Truncate(m.styles.Accent.Render(selectionPrefix)+row, innerW, ""), innerW))
 		} else {
 			lines = append(lines, lipgloss.NewStyle().
 				Width(innerW).

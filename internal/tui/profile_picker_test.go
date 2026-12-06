@@ -1327,6 +1327,38 @@ func TestProfilePickerSplitClampsStoredDetailScrollAfterResize(t *testing.T) {
 	}
 }
 
+func TestProfilePickerFocusBackground(t *testing.T) {
+	useTrueColor(t)
+	styles := testStyles(theme.AccentPresets["amber"])
+	picker := newProfilePickerOverlay(styles).OpenWithPreviews([]string{"fast", "careful"}, "fast", pickerPreviewMap("fast", "careful"))
+	picker.matchIndexes = [][]int{{0, 1}, nil}
+	const contentW, height = 120, 40
+	layout := picker.layout(contentW, height, 0)
+	if !layout.split {
+		t.Fatalf("layout = %+v, want split layout", layout)
+	}
+	line := pickerLineWith(t, picker.ViewWithGeometry(contentW, height, 0), "> fast")
+	cells, prefixStart, nameEnd := pickerCellsForRun(t, line, "> fast")
+	focusHex := theme.ColorHex(styles.PaletteItemActive.GetBackground())
+	rowStart := prefixStart
+	rowEnd := rowStart + layout.listWidth
+	assertFocusBackground(t, cells, rowStart, rowEnd, focusHex)
+	if got := cells[rowStart].Content; got != ">" {
+		t.Fatalf("cursor cell = %q, want selection prefix", got)
+	}
+	assertPickerCellsUnderlined(t, cells, nameEnd-4, nameEnd-2, true)
+	assertPickerCellsForeground(t, cells, nameEnd-4, nameEnd, theme.ColorHex(styles.AccentColor))
+	assertPickerCellsBold(t, cells, nameEnd-4, nameEnd, true)
+	for i := rowEnd; i < len(cells); i++ {
+		if got := theme.ColorHex(cells[i].Style.Bg); got == focusHex {
+			t.Fatalf("cell %d (%q) leaked focus background into divider or detail pane", i, cells[i].Content)
+		}
+	}
+	if got, want := ansi.StringWidth(line), layout.innerWidth+4; got != want {
+		t.Fatalf("line width = %d, want %d", got, want)
+	}
+}
+
 // TestProfilePickerCurrentValueStyle checks the applied profile renders as
 // bold accent text independent of the focused row and of query matches.
 func TestProfilePickerCurrentValueStyle(t *testing.T) {
