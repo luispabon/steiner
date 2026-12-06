@@ -338,6 +338,9 @@ func (m *Model) executeForkSessionAction() (tea.Model, tea.Cmd) {
 	return m, nil
 }
 func (m *Model) executeSubmitAction(submitText string, displayText string) (tea.Model, tea.Cmd) {
+	if len(m.imageMarkers) > 0 && m.blockImageSubmission() {
+		return m, nil
+	}
 	m.stopErrorShown = false
 	var sessionCmd tea.Cmd
 	newSession := m.sessionStartedAt == nil

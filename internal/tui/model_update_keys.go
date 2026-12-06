@@ -201,20 +201,27 @@ func (m *Model) handleNavigationKeyMsg(msg tea.KeyPressMsg) (bool, tea.Model, te
 // the current model can't view images and images cannot be routed to a vision
 // sub-agent, otherwise proceeds with the normal clipboard paste.
 func (m *Model) handlePasteKey() (tea.Model, tea.Cmd) {
-	if m.visionCapabilities != nil &&
-		m.visionCapabilities.Get(m.primaryModel) == agent.VisionIncapable &&
-		!m.visionCapabilities.SubAgentConfigured() {
-		var notice string
-		if m.subAgentsEnabled {
-			notice = fmt.Sprintf("  %s can't view images and the vision sub-agent's model can't accept them; paste ignored. Set sub_agents.vision to a vision-capable model.", m.primaryModel)
-		} else {
-			notice = fmt.Sprintf("  %s can't view images and no vision sub-agent is available; paste ignored. Enable sub-agent delegation to analyse images with the \"vision\" agent type.", m.primaryModel)
-		}
-		m.content.AppendLine(notice)
-		m.syncViewport()
+	if m.blockImageSubmission() {
 		return m, nil
 	}
 	return m, pasteImageCmd(m.imageStore)
+}
+
+func (m *Model) blockImageSubmission() bool {
+	if m.visionCapabilities == nil ||
+		m.visionCapabilities.Get(m.primaryModel) != agent.VisionIncapable ||
+		m.visionCapabilities.SubAgentConfigured() {
+		return false
+	}
+	var notice string
+	if m.subAgentsEnabled {
+		notice = fmt.Sprintf("  %s can't view images and the vision sub-agent's model can't accept them; paste ignored. Set sub_agents.vision to a vision-capable model.", m.primaryModel)
+	} else {
+		notice = fmt.Sprintf("  %s can't view images and no vision sub-agent is available; paste ignored. Enable sub-agent delegation to analyse images with the \"vision\" agent type.", m.primaryModel)
+	}
+	m.content.AppendLine(notice)
+	m.syncViewport()
+	return true
 }
 
 // handleSelectionEscKey clears an active selection when Esc is pressed.
@@ -489,6 +496,9 @@ func (m *Model) executeSteerAction() tea.Model {
 	// display is skipped for this start.
 	m.releaseNotesSuppressed = true
 	images := m.pendingImageBlocks()
+	if len(images) > 0 && m.blockImageSubmission() {
+		return m
+	}
 	if m.steers != nil {
 		m.steers.Add(agent.SteerMessage{Text: text, Images: images})
 	}

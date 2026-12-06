@@ -80,6 +80,59 @@ func TestHandleEnterRoutesToSteerDuringOneshot(t *testing.T) {
 	}
 }
 
+func TestSubmitBlocksKnownIncapableImageWithoutClearingDraft(t *testing.T) {
+	input := newModelInput()
+	input.SetValue("describe image [img-1]")
+	ctrl := &testController{}
+	styles := testStyles(theme.AccentAmber)
+	vc := agent.NewVisionCapabilities(false)
+	vc.SetDerived("text-only", agent.VisionIncapable)
+	m := &Model{
+		controller:         ctrl,
+		input:              input,
+		primaryModel:       "text-only",
+		visionCapabilities: vc,
+		imageMarkers:       []imageMarker{{label: "[img-1]", image: agent.ImageBlock{MediaType: "image/png", Data: "image-data"}}},
+		content:            contentBuffer{segments: make([]contentSegment, 0), collapseState: make(map[int]bool), styles: styles},
+		styles:             styles,
+	}
+	updated, _ := m.executeSubmitAction("describe image [img-1]", "describe image [img-1]")
+	m = updated.(*Model)
+	if len(m.imageMarkers) != 1 || m.input.Value() != "describe image [img-1]" {
+		t.Fatalf("pending draft after blocked submit: markers=%d input=%q", len(m.imageMarkers), m.input.Value())
+	}
+	if len(ctrl.actions) != 0 {
+		t.Fatalf("controller actions = %d, want none", len(ctrl.actions))
+	}
+}
+
+func TestSteerSubmissionBlocksKnownIncapableImage(t *testing.T) {
+	input := newModelInput()
+	input.SetValue("describe image [img-1]")
+	ctrl := &testController{}
+	q := agent.NewSteerQueue()
+	styles := testStyles(theme.AccentAmber)
+	vc := agent.NewVisionCapabilities(false)
+	vc.SetDerived("text-only", agent.VisionIncapable)
+	m := &Model{
+		controller:         ctrl,
+		steers:             q,
+		input:              input,
+		primaryModel:       "text-only",
+		visionCapabilities: vc,
+		imageMarkers:       []imageMarker{{label: "[img-1]", image: agent.ImageBlock{MediaType: "image/png", Data: "image-data"}}},
+		content:            contentBuffer{segments: make([]contentSegment, 0), collapseState: make(map[int]bool), styles: styles},
+		styles:             styles,
+	}
+	m.executeSteerAction()
+	if len(m.imageMarkers) != 1 || m.input.Value() != "describe image [img-1]" {
+		t.Fatalf("pending draft after blocked steer: markers=%d input=%q", len(m.imageMarkers), m.input.Value())
+	}
+	if q.Len() != 0 || len(ctrl.actions) != 0 {
+		t.Fatalf("steer queue=%d controller actions=%d, want none", q.Len(), len(ctrl.actions))
+	}
+}
+
 func TestSteerActionCapturesImagesForOneshot(t *testing.T) {
 	t.Parallel()
 	input := newModelInput()

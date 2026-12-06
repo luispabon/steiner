@@ -5032,6 +5032,31 @@ func TestPasteGate_CapableModel_AllowsPaste(t *testing.T) {
 	}
 }
 
+func TestPasteGate_SwitchToConfigIncapableModelBlocksPaste(t *testing.T) {
+	vc := agent.NewVisionCapabilities(false)
+	vc.SetDerived("sighted", agent.VisionCapable)
+	vc.SetDerived("text-only", agent.VisionIncapable)
+	m := newModel(Config{
+		Model:              "sighted",
+		ModelNames:         []string{"sighted", "text-only"},
+		Controller:         &testController{},
+		VisionCapabilities: vc,
+	}, nil)
+	m.primaryModel = "sighted"
+	msg := tea.KeyPressMsg{Code: 'v', Mod: tea.ModCtrl}
+	if _, _, cmd := m.handleNavigationKeyMsg(msg); cmd == nil {
+		t.Fatal("paste for capable model returned nil command")
+	}
+	m.applyModelSelection("text-only", "")
+	_, nextModel, cmd := m.handleNavigationKeyMsg(msg)
+	if cmd != nil {
+		t.Fatal("paste for config-known incapable model returned a command")
+	}
+	if !strings.Contains(stripANSI(nextModel.(*Model).content.String(80)), "can't view images") {
+		t.Fatal("blocked paste did not show the image capability notice")
+	}
+}
+
 func TestPasteGate_UnknownModel_AllowsPaste(t *testing.T) {
 	t.Parallel()
 	vc := agent.NewVisionCapabilities(false)

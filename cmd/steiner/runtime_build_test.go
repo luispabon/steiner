@@ -14,6 +14,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/luispabon/steiner/internal/agent"
 	"github.com/luispabon/steiner/internal/config"
 	"github.com/luispabon/steiner/internal/lsp"
 	"github.com/luispabon/steiner/internal/mcp"
@@ -416,9 +417,20 @@ func TestBuildRuntimeVisionCapabilitiesFollowAvailability(t *testing.T) {
 		extraDefinitions string
 		topLevel         string
 		want             bool
+		wantStates       map[string]agent.VisionState
 	}{
 		{name: "delegation enabled inherits unknown default", want: true},
 		{name: "delegation disabled", topLevel: "sub_agent:\n  enabled: false\n", want: false},
+		{
+			name:             "seeds non-route alias when delegation disabled",
+			extraDefinitions: "    text-only:\n      provider: local\n      id: text-id\n      vision: false\n",
+			topLevel:         "sub_agent:\n  enabled: false\n",
+			want:             false,
+			wantStates: map[string]agent.VisionState{
+				"base":      agent.VisionUnknown,
+				"text-only": agent.VisionIncapable,
+			},
+		},
 		{
 			name:             "explicit capable vision assignment",
 			profileExtra:     "      sub_agents:\n        vision: sighted\n",
@@ -474,6 +486,11 @@ models:
 			}
 			if got := rt.visionCapabilities.SubAgentConfigured(); got != tt.want {
 				t.Fatalf("vision SubAgentConfigured = %t, want %t", got, tt.want)
+			}
+			for alias, want := range tt.wantStates {
+				if got := rt.visionCapabilities.Get(alias); got != want {
+					t.Errorf("vision state for %q = %v, want %v", alias, got, want)
+				}
 			}
 		})
 	}

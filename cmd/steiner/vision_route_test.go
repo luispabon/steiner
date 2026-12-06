@@ -151,6 +151,32 @@ func TestSyncVisionRouteAvailability(t *testing.T) {
 	}
 }
 
+func TestSeedConfiguredVision(t *testing.T) {
+	vision := func(value bool) *bool { return &value }
+	vc := agent.NewVisionCapabilities(false)
+	vc.LatchIncapable("latched")
+	vc.SetDerived("metadata", agent.VisionCapable)
+	seedConfiguredVision(map[string]config.ModelConfig{
+		"capable":   {Vision: vision(true)},
+		"incapable": {Vision: vision(false)},
+		"unknown":   {},
+		"latched":   {Vision: vision(true)},
+		"metadata":  {},
+	}, vc)
+	for alias, want := range map[string]agent.VisionState{
+		"capable":   agent.VisionCapable,
+		"incapable": agent.VisionIncapable,
+		"unknown":   agent.VisionUnknown,
+		"latched":   agent.VisionIncapable,
+		"metadata":  agent.VisionCapable,
+	} {
+		if got := vc.Get(alias); got != want {
+			t.Errorf("Get(%q) = %v, want %v", alias, got, want)
+		}
+	}
+	seedConfiguredVision(nil, nil)
+}
+
 func TestSyncVisionRouteAvailabilityLatchFlipsWithoutResync(t *testing.T) {
 	store := agent.NewImageStore(t.TempDir())
 	cfg := config.Config{

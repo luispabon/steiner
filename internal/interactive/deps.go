@@ -135,8 +135,8 @@ type Dependencies struct {
 	CompactionLogPath string
 	// RecordModelSwitch records a successful model switch for popularity stats.
 	RecordModelSwitch func(providerAlias, modelID string) error
-	// OnEffectiveAssignmentsChanged is called after a successful profile switch
-	// with the new effective assignments.
+	// OnEffectiveAssignmentsChanged is called after a successful model or
+	// profile switch with the new effective assignments.
 	OnEffectiveAssignmentsChanged func(config.EffectiveModelAssignments)
 	DelegateCanceller             DelegateCanceller
 	// ImageStore scopes image registrations to the active conversation. cmd/steiner

@@ -297,6 +297,7 @@ func buildRuntimeWithOptions(ctx context.Context, cmd *cobra.Command, flags *cli
 	usageRecorder.SetPricer(newUsagePricer(modelResolver))
 	imageStore := agent.NewImageStore(filepath.Join(workDir, ".steiner", "tmp", "images"))
 	visionCapabilities := agent.NewVisionCapabilities(false)
+	seedConfiguredVision(cfg.Models.Definitions, visionCapabilities)
 	syncVisionRouteAvailability(cfg, imageStore, visionCapabilities)
 
 	return cliRuntime{
