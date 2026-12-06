@@ -72,7 +72,8 @@ type MessageProviderMetadata struct {
 	// ImagePlaceholders lists the image placeholder tokens already appended to
 	// Content, in order. It lives here rather than on Message so the hot
 	// Message value keeps its size; ToProviderMessages omits it.
-	ImagePlaceholders []string `json:"image_placeholders,omitempty"`
+	ImagePlaceholders    []string              `json:"image_placeholders,omitempty"`
+	PendingImageDelivery *PendingImageDelivery `json:"pending_image_delivery,omitempty"`
 }
 
 // SteerMessage carries a between-turn steering message with attached images.
@@ -94,17 +95,16 @@ type ImageBlock struct {
 
 // Message is the agent-side conversation record used across compaction flows.
 type Message struct {
-	Role                 MessageRole           `json:"role"`
-	Content              string                `json:"content,omitempty"`
-	ReasoningContent     string                `json:"reasoning_content,omitempty"`
-	Name                 string                `json:"name,omitempty"`
-	ToolCallID           string                `json:"tool_call_id,omitempty"`
-	ToolCalls            []ToolCall            `json:"tool_calls,omitempty"`
-	Images               []ImageBlock          `json:"images,omitempty"`
-	PendingImageDelivery *PendingImageDelivery `json:"pending_image_delivery,omitempty"`
-	Source               string                `json:"source,omitempty"`
-	ByteSize             int                   `json:"byte_size,omitempty"`
-	Turn                 int                   `json:"turn,omitempty"`
+	Role             MessageRole  `json:"role"`
+	Content          string       `json:"content,omitempty"`
+	ReasoningContent string       `json:"reasoning_content,omitempty"`
+	Name             string       `json:"name,omitempty"`
+	ToolCallID       string       `json:"tool_call_id,omitempty"`
+	ToolCalls        []ToolCall   `json:"tool_calls,omitempty"`
+	Images           []ImageBlock `json:"images,omitempty"`
+	Source           string       `json:"source,omitempty"`
+	ByteSize         int          `json:"byte_size,omitempty"`
+	Turn             int          `json:"turn,omitempty"`
 	// RequestText holds the user's own words from a real user message, without
 	// the mode notice, skill blocks, pending line, or sub-agent results its
 	// Content may also carry. Compaction reads it for the latest-request block;

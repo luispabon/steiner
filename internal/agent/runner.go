@@ -169,6 +169,7 @@ func seedRunLineage(seed ConversationLineage, conversation []Message) Conversati
 	if !ok || !sameMessages(latest.FullMessages(), lineage.FullMessages()) {
 		return lineage
 	}
+	lineage = NormalizePendingImageDeliveries(lineage)
 	return lineage.withBackendState(lineage.latestGenerationID(), latest.BackendState, false)
 }
 

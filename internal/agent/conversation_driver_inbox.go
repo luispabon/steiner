@@ -209,7 +209,11 @@ func (d *ConversationDriver) drainItemsLocked(prefix DeliveryParts) (InboxDrain,
 			retainedParts.UserText = MergeSteers(textItems).Content
 		}
 		retained, _ := BuildDeliveryMessage(retainedParts)
-		msg.PendingImageDelivery = &PendingImageDelivery{Retained: retained, Records: imageRecoveryRecords(items)}
+		msg = withPendingImageDelivery(msg, &PendingImageDelivery{
+			Retained:  RetainedImageContext{Role: retained.Role, Content: retained.Content, Source: retained.Source, RequestText: retained.RequestText},
+			Records:   imageRecoveryRecords(items),
+			Timestamp: msg.Timestamp,
+		})
 	}
 	d.disarmWindowLocked()
 	if len(completions) > 0 {

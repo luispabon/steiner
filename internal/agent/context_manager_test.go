@@ -2,9 +2,19 @@ package agent
 
 import (
 	"fmt"
+	"reflect"
 	"strings"
 	"testing"
 )
+
+func TestPostIngestionPreservesImageRecoveries(t *testing.T) {
+	lineage := newConversationLineage([]Message{{Role: MessageRoleUser, Content: "text"}})
+	lineage.ImageRecoveries = []ImageRecoveryRecord{{ID: "persisted", Text: "question", Images: []ImageReference{{ID: "img"}}, Status: ImageRecoveryFailed}}
+	state, err := (&ContextStateManager{}).PostIngestion(t.Context(), RunState{Conversation: lineage.FullMessages(), Lineage: lineage})
+	if err != nil || !reflect.DeepEqual(state.Lineage.ImageRecoveries, lineage.ImageRecoveries) {
+		t.Fatalf("PostIngestion recoveries = %+v, err = %v", state.Lineage.ImageRecoveries, err)
+	}
+}
 
 func TestEnrichContextStateSummarizesToolCallsDeepInConversation(t *testing.T) {
 	messages := []Message{

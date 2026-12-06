@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"strconv"
 	"sync/atomic"
+	"time"
 )
 
 // ImageReference contains image metadata without image payload bytes.
@@ -33,10 +34,40 @@ type ImageRecoveryRecord struct {
 	Status ImageRecoveryStatus `json:"status"`
 }
 
-// PendingImageDelivery identifies a coalesced message containing image items.
+// RetainedImageContext contains only text fields retained after quarantine.
+type RetainedImageContext struct {
+	Role        MessageRole `json:"role,omitempty"`
+	Content     string      `json:"content,omitempty"`
+	Source      string      `json:"source,omitempty"`
+	RequestText string      `json:"request_text,omitempty"`
+}
+
+// PendingImageDelivery marks an image-bearing delivery without adding bytes to snapshots.
 type PendingImageDelivery struct {
-	Retained Message               `json:"retained"`
-	Records  []ImageRecoveryRecord `json:"records"`
+	Retained  RetainedImageContext  `json:"retained"`
+	Records   []ImageRecoveryRecord `json:"records"`
+	Timestamp time.Time             `json:"timestamp,omitzero"`
+}
+
+// PendingImageDelivery returns the marker from local provider metadata.
+func (m Message) PendingImageDelivery() *PendingImageDelivery {
+	if m.ProviderMetadata == nil {
+		return nil
+	}
+	return m.ProviderMetadata.PendingImageDelivery
+}
+
+func withPendingImageDelivery(m Message, pending *PendingImageDelivery) Message {
+	if m.ProviderMetadata == nil {
+		if pending == nil {
+			return m
+		}
+		m.ProviderMetadata = &MessageProviderMetadata{}
+	}
+	metadata := *m.ProviderMetadata
+	metadata.PendingImageDelivery = clonePendingImageDelivery(pending)
+	m.ProviderMetadata = &metadata
+	return m
 }
 
 var imageRecoverySequence atomic.Uint64
@@ -69,7 +100,7 @@ func clonePendingImageDelivery(pending *PendingImageDelivery) *PendingImageDeliv
 	if pending == nil {
 		return nil
 	}
-	return &PendingImageDelivery{Retained: cloneMessage(pending.Retained), Records: cloneImageRecoveryRecords(pending.Records)}
+	return &PendingImageDelivery{Retained: pending.Retained, Records: cloneImageRecoveryRecords(pending.Records), Timestamp: pending.Timestamp}
 }
 
 func cloneImageRecoveryRecords(records []ImageRecoveryRecord) []ImageRecoveryRecord {
@@ -84,69 +115,80 @@ func cloneImageRecoveryRecords(records []ImageRecoveryRecord) []ImageRecoveryRec
 	return cloned
 }
 
-// QuarantineImageDelivery replaces the tagged message at index with its retained
-// context, or removes it when no unrelated content remains. Records are appended
-// outside generations so compaction and cleanup cannot erase their provenance.
-func QuarantineImageDelivery(lineage ConversationLineage, messages []Message, index int, status ImageRecoveryStatus) ([]Message, ConversationLineage, bool) {
-	if index < 0 || index >= len(messages) || messages[index].PendingImageDelivery == nil {
-		return cloneMessages(messages), lineage.Clone(), false
+// QuarantineImageDelivery replaces or removes the tagged message at rawIndex in
+// the latest generation's RawMessages, preserving the original timestamp.
+// rawIndex indexes ConversationGeneration.Messages, never SummaryPrefix.
+// Conversation is returned from the updated lineage's full latest view.
+func QuarantineImageDelivery(lineage ConversationLineage, rawIndex int, status ImageRecoveryStatus) ([]Message, ConversationLineage, bool) {
+	if len(lineage.Generations) == 0 {
+		return nil, lineage.Clone(), false
 	}
-	nextMessages := cloneMessages(messages)
-	pending := clonePendingImageDelivery(messages[index].PendingImageDelivery)
-	if pending.Retained.Role != "" || pending.Retained.Content != "" || len(pending.Retained.Images) > 0 {
-		nextMessages[index] = pending.Retained
-	} else {
-		nextMessages = append(nextMessages[:index], nextMessages[index+1:]...)
+	latest := lineage.Generations[len(lineage.Generations)-1]
+	if rawIndex < 0 || rawIndex >= len(latest.Messages) || latest.Messages[rawIndex].PendingImageDelivery() == nil {
+		return lineage.FullMessages(), lineage.Clone(), false
 	}
 	nextLineage := lineage.Clone()
+	generation := &nextLineage.Generations[len(nextLineage.Generations)-1]
+	message := generation.Messages[rawIndex]
+	pending := message.PendingImageDelivery()
+	if pending.Retained.Role != "" || pending.Retained.Content != "" {
+		generation.Messages[rawIndex] = Message{Role: pending.Retained.Role, Content: pending.Retained.Content, Source: pending.Retained.Source, RequestText: pending.Retained.RequestText, Timestamp: message.Timestamp}
+	} else {
+		generation.Messages = append(generation.Messages[:rawIndex], generation.Messages[rawIndex+1:]...)
+	}
 	records := cloneImageRecoveryRecords(pending.Records)
 	for i := range records {
 		records[i].Status = status
 	}
 	nextLineage.ImageRecoveries = append(nextLineage.ImageRecoveries, records...)
-	if len(nextLineage.Generations) == 0 {
-		nextLineage = newConversationLineage(nextMessages)
-		nextLineage.ImageRecoveries = append(cloneImageRecoveryRecords(lineage.ImageRecoveries), records...)
-	} else {
-		generation := &nextLineage.Generations[len(nextLineage.Generations)-1]
-		if index < len(generation.SummaryPrefix) {
-			generation.SummaryPrefix[index] = cloneMessage(nextMessages[index])
-		} else {
-			rawIndex := index - len(generation.SummaryPrefix)
-			if rawIndex >= 0 && rawIndex < len(generation.Messages) {
-				if index < len(nextMessages) {
-					generation.Messages[rawIndex] = cloneMessage(nextMessages[index])
-				} else {
-					generation.Messages = append(generation.Messages[:rawIndex], generation.Messages[rawIndex+1:]...)
-				}
-			}
-		}
-	}
-	return nextMessages, nextLineage, true
+	return nextLineage.FullMessages(), nextLineage, true
 }
 
 // ResolveImageDelivery clears the marker for the exact tagged message only.
 func ResolveImageDelivery(messages []Message, index int) ([]Message, bool) {
-	if index < 0 || index >= len(messages) || messages[index].PendingImageDelivery == nil {
+	if index < 0 || index >= len(messages) || messages[index].PendingImageDelivery() == nil {
 		return cloneMessages(messages), false
 	}
 	next := cloneMessages(messages)
-	next[index].PendingImageDelivery = nil
+	next[index] = withPendingImageDelivery(next[index], nil)
 	return next, true
 }
 
-// NormalizePendingImageDeliveries marks persisted pending deliveries unconfirmed.
+// NormalizePendingImageDeliveries quarantines pending markers in every saved
+// generation. Only raw messages contribute; summary copies are discarded as
+// markers and cannot retain the original pending text. No content is submitted.
 func NormalizePendingImageDeliveries(lineage ConversationLineage) ConversationLineage {
 	next := lineage.Clone()
+	seen := make(map[string]struct{}, len(next.ImageRecoveries))
+	for _, record := range next.ImageRecoveries {
+		seen[record.ID] = struct{}{}
+	}
 	for i := range next.Generations {
-		for _, messages := range [][]Message{next.Generations[i].SummaryPrefix, next.Generations[i].Messages} {
-			for j := range messages {
-				if messages[j].PendingImageDelivery == nil {
+		generation := &next.Generations[i]
+		for j := range generation.SummaryPrefix {
+			if generation.SummaryPrefix[j].PendingImageDelivery() != nil {
+				generation.SummaryPrefix[j] = withPendingImageDelivery(generation.SummaryPrefix[j], nil)
+			}
+		}
+		for j := range generation.Messages {
+			message := generation.Messages[j]
+			if message.PendingImageDelivery() == nil {
+				continue
+			}
+			pending := message.PendingImageDelivery()
+			if pending.Retained.Role != "" || pending.Retained.Content != "" {
+				generation.Messages[j] = withPendingImageDelivery(Message{Role: pending.Retained.Role, Content: pending.Retained.Content, Source: pending.Retained.Source, RequestText: pending.Retained.RequestText, Timestamp: message.Timestamp}, nil)
+			} else {
+				generation.Messages = append(generation.Messages[:j], generation.Messages[j+1:]...)
+				j--
+			}
+			for _, record := range pending.Records {
+				if _, exists := seen[record.ID]; exists {
 					continue
 				}
-				for k := range messages[j].PendingImageDelivery.Records {
-					messages[j].PendingImageDelivery.Records[k].Status = ImageRecoveryDeliveryUnconfirmed
-				}
+				record.Status = ImageRecoveryDeliveryUnconfirmed
+				next.ImageRecoveries = append(next.ImageRecoveries, cloneImageRecoveryRecords([]ImageRecoveryRecord{record})[0])
+				seen[record.ID] = struct{}{}
 			}
 		}
 	}

@@ -69,7 +69,7 @@ func TestConversationDriverImageDrainKeepsExactProvenance(t *testing.T) {
 	if !strings.HasSuffix(msg.Content, "plain context\n\nfirst exact text\n\nsecond exact text") || !strings.Contains(msg.Content, `agent_id="a"`) {
 		t.Fatalf("ordinary delivery content changed: %q", msg.Content)
 	}
-	pending := msg.PendingImageDelivery
+	pending := msg.PendingImageDelivery()
 	if pending == nil || !strings.HasSuffix(pending.Retained.Content, "plain context") || !strings.Contains(pending.Retained.Content, `agent_id="a"`) {
 		t.Fatalf("retained message = %+v", pending)
 	}

@@ -53,11 +53,7 @@ type ConversationGeneration struct {
 }
 
 func newConversationGeneration(id int, summaryPrefix, messages []Message) ConversationGeneration {
-	return ConversationGeneration{
-		ID:            id,
-		SummaryPrefix: cloneMessages(summaryPrefix),
-		Messages:      cloneMessages(messages),
-	}
+	return ConversationGeneration{ID: id, SummaryPrefix: cloneMessages(summaryPrefix), Messages: cloneMessages(messages)}
 }
 
 // Clone returns a deep copy of the generation.

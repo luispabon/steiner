@@ -18,7 +18,7 @@ func cloneMessages(messages []Message) []Message {
 	}
 	out := make([]Message, len(messages))
 	for i := range messages {
-		out[i] = cloneMessage(messages[i])
+		out[i] = cloneMessageWithImageDelivery(cloneMessage(messages[i]))
 	}
 	return out
 }
@@ -35,7 +35,6 @@ func cloneMessage(message Message) Message {
 	// ImageBlock holds only value fields, so copying the slice is a deep copy.
 	// Unlike the old provider round-trip, this preserves images with empty Data.
 	cloned.Images = append([]ImageBlock(nil), message.Images...)
-	cloned.PendingImageDelivery = clonePendingImageDelivery(message.PendingImageDelivery)
 	cloned.Retention = cloneMessageRetention(message.Retention)
 	cloned.Segment = cloneSummarySegment(message.Segment)
 	cloned.DelegationAdmission = message.DelegationAdmission.Clone()
@@ -115,5 +114,6 @@ func cloneMessageProviderMetadata(metadata *MessageProviderMetadata) *MessagePro
 		cloned.Codex = &codex
 	}
 	cloned.ImagePlaceholders = append([]string(nil), metadata.ImagePlaceholders...)
+	cloned.PendingImageDelivery = clonePendingImageDelivery(metadata.PendingImageDelivery)
 	return cloned
 }
