@@ -133,7 +133,7 @@ func TestBuildRunRequestCompactionFallbackDisabled(t *testing.T) {
 	}
 }
 
-func TestBuildRunRequestCompactionFallbackInheritsDefaultModel(t *testing.T) {
+func TestBuildRunRequestCompactionFallbackDoesNotInheritDefaultModel(t *testing.T) {
 	tests := []struct {
 		name         string
 		ref          string
@@ -141,10 +141,10 @@ func TestBuildRunRequestCompactionFallbackInheritsDefaultModel(t *testing.T) {
 		zeroDelay    bool
 		wantRef      string
 	}{
-		{name: "unset ref inherits default model", defaultModel: "fallback-model", wantRef: "fallback-model"},
+		{name: "unset ref ignores default model", defaultModel: "fallback-model"},
 		{name: "explicit ref wins over default model", ref: "other-model", defaultModel: "fallback-model", wantRef: "other-model"},
 		{name: "blank default model leaves fallback disabled", defaultModel: "  "},
-		{name: "zero delay disables inherited default", defaultModel: "fallback-model", zeroDelay: true},
+		{name: "zero delay disables explicit fallback", ref: "fallback-model", defaultModel: "other-model", zeroDelay: true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

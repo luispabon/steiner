@@ -62,9 +62,9 @@ type CompactionFallbackParams struct {
 // Targets, ResolveModel or ProviderFactory is nil, when the resolved ref is
 // empty, or when Config.CompactionFallbackAfter for p.Main's provider alias is
 // not positive. That covers an explicit zero delay and an unknown alias. The ref
-// is the trimmed CompactionFallback, or the trimmed DefaultModel when that is
-// blank, so an unset fallback inherits the selected profile's own default. The
-// main model's token threshold does not affect enablement. Otherwise the
+// is the trimmed CompactionFallback, so an unset fallback stays disabled even
+// when DefaultModel is set. The main model's token threshold does not affect
+// enablement. Otherwise the
 // returned Resolve resolves the ref on every call and reuses or builds the
 // target for the resolved model. Nothing is resolved or built before Resolve
 // runs.
@@ -73,9 +73,6 @@ func NewCompactionFallback(p CompactionFallbackParams) agent.CompactionFallback 
 		return agent.CompactionFallback{}
 	}
 	ref := strings.TrimSpace(p.Config.Models.Effective.CompactionFallback)
-	if ref == "" {
-		ref = strings.TrimSpace(p.Config.Models.Effective.DefaultModel)
-	}
 	after := p.Config.CompactionFallbackAfter(p.Main.ProviderAlias)
 	if ref == "" || after <= 0 {
 		return agent.CompactionFallback{}

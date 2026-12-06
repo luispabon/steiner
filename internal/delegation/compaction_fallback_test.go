@@ -193,7 +193,7 @@ func TestNewCompactionFallbackFields(t *testing.T) {
 	}
 }
 
-func TestNewCompactionFallbackInheritsDefaultModel(t *testing.T) {
+func TestNewCompactionFallbackDoesNotInheritDefaultModel(t *testing.T) {
 	model := compactionFallbackTestModel("fb", "fb-model")
 	tests := []struct {
 		name        string
@@ -203,11 +203,11 @@ func TestNewCompactionFallbackInheritsDefaultModel(t *testing.T) {
 		wantEnabled bool
 		wantRef     string
 	}{
-		{name: "unset ref inherits trimmed default", defaultRef: " fallback ", wantEnabled: true, wantRef: "fallback"},
-		{name: "blank ref inherits trimmed default", ref: "  ", defaultRef: " fallback ", wantEnabled: true, wantRef: "fallback"},
+		{name: "unset ref stays disabled despite default", defaultRef: " fallback "},
+		{name: "blank ref stays disabled despite default", ref: "  ", defaultRef: " fallback "},
 		{name: "explicit ref wins over default", ref: "other", defaultRef: "fallback", wantEnabled: true, wantRef: "other"},
 		{name: "blank default leaves fallback disabled", ref: "  ", defaultRef: " \t "},
-		{name: "explicit zero delay disables inherited default", defaultRef: "fallback", after: config.MustDuration("0s")},
+		{name: "explicit zero delay disables explicit fallback", ref: "fallback", defaultRef: "other", after: config.MustDuration("0s")},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

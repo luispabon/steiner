@@ -151,7 +151,7 @@ Cache behaviour of the retries is in [prompt caching internals](prompt-caching.m
 
 ### Compaction fallback
 
-`RunRequest.CompactionFallback` names a second model for compaction summary calls. The zero value disables it. The CLI runner sets it per run request (`cliRunner.compactionFallback`, `cmd/steiner/runner_run.go`), and delegated children set it through `delegation.NewCompactionFallback` (`internal/delegation/compaction_fallback.go`, called from `internal/delegation/bootstrap.go`). `NewCompactionFallback` uses the trimmed `EffectiveModelAssignments.CompactionFallback`, or the profile's trimmed `DefaultModel` when that is blank. Config fields are in the [configuration internals](configuration.md#compaction-fallback).
+`RunRequest.CompactionFallback` names a second model for compaction summary calls. The zero value disables it. The CLI runner sets it per run request (`cliRunner.compactionFallback`, `cmd/steiner/runner_run.go`), and delegated children set it through `delegation.NewCompactionFallback` (`internal/delegation/compaction_fallback.go`, called from `internal/delegation/bootstrap.go`). `NewCompactionFallback` uses the trimmed `EffectiveModelAssignments.CompactionFallback`; a blank reference disables the fallback, regardless of `DefaultModel`. Config fields are in the [configuration internals](configuration.md#compaction-fallback).
 
 Selection (`compactWithFallback`, `internal/agent/compaction_fallback.go`):
 

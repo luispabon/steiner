@@ -71,17 +71,10 @@ func TestSessionRunnerCompactWithLineageFallbackColdDecision(t *testing.T) {
 			wantFallback: true,
 		},
 		{
-			name:         "inherited default equal to main stays on main",
-			ref:          "",
-			defaultModel: "main-model",
-			change:       func(s *agent.LastMainRequest) { s.At = time.Time{} },
-		},
-		{
-			name:         "inherited default different from main is selected",
+			name:         "unset fallback with different default stays on main",
 			ref:          "",
 			defaultModel: "fallback-model",
 			change:       func(s *agent.LastMainRequest) { s.At = time.Time{} },
-			wantFallback: true,
 		},
 	}
 	for _, tc := range tests {

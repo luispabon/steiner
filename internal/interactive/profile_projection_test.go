@@ -38,7 +38,11 @@ func TestBuildProfilePreviews(t *testing.T) {
 				"default": {DefaultModel: " openai/gpt-5 "},
 			},
 			want: map[string]ProfilePreview{
-				"default": inheritedPreview("openai/gpt-5"),
+				"default": func() ProfilePreview {
+					preview := inheritedPreview("openai/gpt-5")
+					preview.CompactionFallback = ProfileAssignment{}
+					return preview
+				}(),
 			},
 		},
 		{
@@ -175,6 +179,7 @@ func TestBuildProfilePreviews(t *testing.T) {
 			want: map[string]ProfilePreview{
 				"default": func() ProfilePreview {
 					preview := inheritedPreview("openai/gpt-5")
+					preview.CompactionFallback = ProfileAssignment{}
 					preview.SubAgents[0].Assignment = assignedPreview("provider/code")
 					return preview
 				}(),
@@ -312,7 +317,7 @@ func inheritedPreview(defaultModel string) ProfilePreview {
 	return ProfilePreview{
 		DefaultModel:       assignedPreview(defaultModel),
 		Advisor:            inheritedAssignment(defaultModel),
-		CompactionFallback: inheritedAssignment(defaultModel),
+		CompactionFallback: ProfileAssignment{},
 		SubAgents: buildExpectedRoles(wantSubAgentRoleKeys, func(string) ProfileAssignment {
 			return inheritedAssignment(defaultModel)
 		}),

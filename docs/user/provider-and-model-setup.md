@@ -313,14 +313,14 @@ Without the reasoning setting, `openai/my-model` would do the same job. For ever
 A profile under `models.profiles` assigns models to roles: `default_model`, `advisor`, `compaction_fallback`, `sub_agents`, `oneshot`, and `workflow_handoff`. Each role accepts an alias or a raw reference.
 
 - Every declared profile must set `default_model`. A profile without one fails to load.
-- Profiles are independent. A named profile does not inherit from `default`; a role it omits falls back to its own `default_model`.
+- Profiles are independent. A named profile does not inherit from `default`; most roles it omits fall back to its own `default_model`, but an unset `compaction_fallback` stays unset.
 - Without a `default` profile, no roles are assigned unless you pick a profile, and the orchestrator model must come from `--model`, `STEINER_MODEL`, or `/model`.
 - Selecting an undeclared profile, including `default`, is an error.
-- `default_model` is mandatory and is the fallback model for everything undeclared on that profile.
+- `default_model` is mandatory and is the fallback model for undeclared roles, except `compaction_fallback`, which remains unset.
 
 For a complete configuration with several profiles, see the [full example](#full-example-local-codex-claude-subscription-and-opencode-go). Its `cheaper` profile sets no `sub_agents`, so every sub-agent uses its `default_model`, `deepseek-flash`. Select a profile at startup with `--profile <name>`.
 
-The profile picker previews the highlighted profile's configured references, including its `default_model`, advisor, compaction fallback, oneshot destinations, workflow-handoff destinations and sub-agents. Inherited rows resolve to the profile's own `default_model` and are marked `*`. A `workflow_handoff` row shows the reference configured on that profile; the handoff confirmation preselects it only when it is a defined model alias, otherwise it uses the profile default. Selecting a row sends the full profile name even when the narrow picker clips it with an ellipsis. See [Interactive mode](interactive.md#overlays-and-pickers) for the preview keys.
+The profile picker previews the highlighted profile's configured references, including its `default_model`, advisor, compaction fallback, oneshot destinations, workflow-handoff destinations and sub-agents. Inherited rows resolve to the profile's own `default_model` and are marked `*`; an unset compaction fallback is shown as absent. A `workflow_handoff` row shows the reference configured on that profile; the handoff confirmation preselects it only when it is a defined model alias, otherwise it uses the profile default. Selecting a row sends the full profile name even when the narrow picker clips it with an ellipsis. See [Interactive mode](interactive.md#overlays-and-pickers) for the preview keys.
 
 ### Choosing the active model
 
@@ -334,7 +334,7 @@ At startup, the active orchestrator model is chosen in this order, with later en
 
 Resuming a saved session restores the model and reasoning effort the session was using. The saved model takes precedence over `--model` and `STEINER_MODEL`; a notice after the replayed transcript names an explicit choice it replaced. If the saved model cannot be used on this machine, the session keeps the startup selection (`--model`, then `STEINER_MODEL`, then the profile default) and the notice states the reason, such as a provider that is no longer configured or a missing credential environment variable. A legacy session that recorded only a backend model id is matched to its configured alias when exactly one alias uses that id; if several do, the startup alias is kept when it is one of them, otherwise the session falls back to the startup model with a warning.
 
-If a provider rejects the active model (for example an unknown or unsupported model name), the run fails once and advises changing the model with `/model`. A later `/compact` may use the effective compaction fallback for its summary when it is eligible: the explicit `compaction_fallback`, or the selected profile's `default_model` when that is unset, once the prompt cache is cold. That does not switch the conversation's model: the next turn still uses the rejected model until you change it. Steiner does not retry the rejected model or switch models automatically.
+If a provider rejects the active model (for example an unknown or unsupported model name), the run fails once and advises changing the model with `/model`. A later `/compact` may use the effective compaction fallback for its summary when it is eligible: the explicit `compaction_fallback` when the prompt cache is cold. An unset fallback stays disabled. That does not switch the conversation's model: the next turn still uses the rejected model until you change it. Steiner does not retry the rejected model or switch models automatically.
 
 During an interactive session:
 

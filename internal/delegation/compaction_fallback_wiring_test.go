@@ -158,12 +158,12 @@ func TestBuildChildRunCompactionFallbackFollowsCurrentEffective(t *testing.T) {
 			wantRef:   "",
 		},
 		{
-			name:      "live profile without fallback inherits its default",
+			name:      "live profile without fallback ignores its default",
 			staticRef: staticRef,
 			live: func() config.EffectiveModelAssignments {
 				return config.EffectiveModelAssignments{DefaultModel: "fallback-model"}
 			},
-			wantRef: "fallback-model",
+			wantRef: "",
 		},
 		{
 			name:      "live profile explicit fallback wins over its default",
