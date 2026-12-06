@@ -8,6 +8,8 @@ import (
 	uv "github.com/charmbracelet/ultraviolet"
 	"github.com/charmbracelet/x/ansi"
 
+	"github.com/luispabon/steiner/internal/config"
+	"github.com/luispabon/steiner/internal/provider"
 	"github.com/luispabon/steiner/internal/tui/theme"
 )
 
@@ -59,6 +61,93 @@ func TestRenderFocusedPickerRow(t *testing.T) {
 			t.Fatalf("rendered %q, want identical output %q", got, want)
 		}
 	})
+}
+
+func TestNonProfilePickersKeepIntegratedFocusBackground(t *testing.T) {
+	useTrueColor(t)
+	styles := testStyles(theme.AccentPresets["amber"])
+	const innerWidth = 40
+	cases := []struct {
+		name     string
+		render   func() string
+		idleText string
+	}{
+		{
+			name: "accent",
+			render: func() string {
+				return newAccentPickerOverlay(styles).Open("amber").render(innerWidth)
+			},
+			idleText: "gold",
+		},
+		{
+			name: "model",
+			render: func() string {
+				return newModelPickerOverlay(styles).OpenEntries([]ModelEntry{
+					{Ref: "one", Display: "Selected model"},
+					{Ref: "two", Display: "Idle model"},
+				}, "one").render(innerWidth)
+			},
+			idleText: "Idle model",
+		},
+		{
+			name: "reasoning",
+			render: func() string {
+				caps := provider.ReasoningCapabilities{SupportedEfforts: []string{"low", "high"}}
+				return newReasoningPickerOverlay(styles).Open("gpt-5", caps, provider.ReasoningOverride{}, "").render(innerWidth)
+			},
+			idleText: "low",
+		},
+		{
+			name: "orchestration",
+			render: func() string {
+				picker := (orchestrationPickerOverlay{styles: styles}).Open(config.OrchestrationLevelStandard).moveSelection(1)
+				return picker.render(innerWidth)
+			},
+			idleText: "standard",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			view := tc.render()
+			var focusedLine, idleLine string
+			for _, line := range strings.Split(view, "\n") {
+				plain := stripANSI(line)
+				if strings.Contains(plain, "▸") || strings.Contains(plain, "> ") {
+					focusedLine = line
+				}
+				if strings.Contains(plain, tc.idleText) {
+					idleLine = line
+				}
+			}
+			if focusedLine == "" || idleLine == "" {
+				t.Fatalf("focused line = %q, idle line = %q in %q", focusedLine, idleLine, ansi.Strip(view))
+			}
+
+			focusedCells := cellGrid(focusedLine, ansi.StringWidth(focusedLine))
+			plainFocused := stripANSI(focusedLine)
+			marker := strings.Index(plainFocused, "▸")
+			if marker < 0 {
+				marker = strings.Index(plainFocused, "> ")
+			}
+			cursor := ansi.StringWidth(plainFocused[:marker])
+			focusHex := theme.ColorHex(styles.PaletteItemActive.GetBackground())
+			assertFocusBackground(t, focusedCells, cursor, cursor+innerWidth, focusHex)
+			if got := theme.ColorHex(focusedCells[cursor].Style.Fg); got != theme.ColorHex(styles.Accent.GetForeground()) {
+				t.Fatalf("cursor foreground = %q, want accent %q", got, theme.ColorHex(styles.Accent.GetForeground()))
+			}
+			for _, x := range []int{cursor - 1, cursor + innerWidth} {
+				if got := theme.ColorHex(focusedCells[x].Style.Bg); got != theme.BgElev {
+					t.Fatalf("neighbor cell %d background = %q, want box background %q", x, got, theme.BgElev)
+				}
+			}
+			idleCells := cellGrid(idleLine, ansi.StringWidth(idleLine))
+			for x, cell := range idleCells {
+				if got := theme.ColorHex(cell.Style.Bg); got != theme.BgElev {
+					t.Fatalf("idle cell %d background = %q, want box background %q", x, got, theme.BgElev)
+				}
+			}
+		})
+	}
 }
 
 func assertFocusBackground(t *testing.T, cells []*uv.Cell, start, end int, wantHex string) {
