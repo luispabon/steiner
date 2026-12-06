@@ -404,7 +404,7 @@ func (m profilePickerOverlay) renderPreviewLines(layout profilePickerLayout) []s
 		lines = append(lines, padCells(row, layout.detailWidth))
 	}
 	if layout.showLegend {
-		lines = append(lines, previewChromeLine("* inherited from the profile default", layout.detailWidth))
+		lines = append(lines, previewLegendLine(layout.detailWidth, m.styles))
 	}
 	if layout.showScrollHint {
 		lines = append(lines, previewChromeLine("shift+up/down scroll details", layout.detailWidth))
@@ -561,6 +561,23 @@ func previewChromeLine(text string, width int) string {
 		Width(width).
 		Foreground(lipgloss.Color(theme.FgMute)).
 		Render(truncateOverlayText(text, width))
+}
+
+// previewLegendLine renders the inherited-marker legend with its marker in the
+// same FgDim the role rows use, leaving the text in the chrome FgMute.
+func previewLegendLine(width int, styles *theme.Styles) string {
+	legend := profilePreviewMarker + " inherited from the profile default"
+	text := truncateOverlayText(legend, width)
+	if width < 1 {
+		return previewChromeLine(legend, width)
+	}
+	if !strings.HasPrefix(text, profilePreviewMarker) {
+		// A single-cell legend keeps the marker instead of a bare ellipsis.
+		text = profilePreviewMarker
+	}
+	line := styles.FgDim.Render(profilePreviewMarker) +
+		styles.FgMute.Render(strings.TrimPrefix(text, profilePreviewMarker))
+	return lipgloss.NewStyle().Width(width).Render(line)
 }
 
 func fuzzyMatchProfileNames(names []string, query string) ([]string, [][]int) {

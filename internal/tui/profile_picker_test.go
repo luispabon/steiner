@@ -1081,6 +1081,41 @@ func TestProfilePickerSplitTwoColumnUnicodeFitsPanes(t *testing.T) {
 	}
 }
 
+// TestProfilePickerLegendMarkerStyle keeps the legend marker as bright as the
+// preview rows while the legend text stays chrome.
+func TestProfilePickerLegendMarkerStyle(t *testing.T) {
+	useTrueColor(t)
+	styles := testStyles(theme.AccentAmber)
+
+	line := previewLegendLine(80, styles)
+	if !strings.HasPrefix(line, styles.FgDim.Render(profilePreviewMarker)) {
+		t.Errorf("legend = %q, want the marker in FgDim", line)
+	}
+	if !strings.Contains(line, styles.FgMute.Render(" inherited from the profile default")) {
+		t.Errorf("legend = %q, want the text in FgMute", line)
+	}
+	if got := ansi.StringWidth(line); got != 80 {
+		t.Errorf("legend width = %d, want 80", got)
+	}
+
+	for width := 1; width <= 12; width++ {
+		clipped := previewLegendLine(width, styles)
+		if got := ansi.StringWidth(clipped); got > width {
+			t.Errorf("width %d: legend is %d cells", width, got)
+		}
+		if !strings.HasPrefix(clipped, styles.FgDim.Render(profilePreviewMarker)) {
+			t.Errorf("width %d: legend = %q, want the marker kept in FgDim", width, clipped)
+		}
+	}
+	if got := ansi.Strip(previewLegendLine(1, styles)); got != profilePreviewMarker {
+		t.Errorf("width 1 legend = %q, want just the marker", got)
+	}
+
+	if hint := previewChromeLine("shift+up/down scroll details", 40); !strings.HasPrefix(hint, styles.FgMute.Render("shift+up/down scroll details")) {
+		t.Errorf("scroll hint = %q, want unchanged FgMute chrome", hint)
+	}
+}
+
 // TestProfilePickerSplitShowsLegendAndHints keeps the inherited-marker legend,
 // the detail scroll hint and the list overflow footer in their panes.
 func TestProfilePickerSplitShowsLegendAndHints(t *testing.T) {

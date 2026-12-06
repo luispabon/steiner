@@ -286,64 +286,86 @@ func TestProfilePreviewInheritedMarkerAndNotConfigured(t *testing.T) {
 	t.Parallel()
 	styles := testStyles(theme.AccentAmber)
 	preview := interactive.BuildProfilePreviews(map[string]config.ModelProfile{
-		"profile": {DefaultModel: "example/default"},
+		"profile": {
+			DefaultModel: "example/default",
+			Advisor:      "example/advisor",
+			SubAgents:    map[string]string{"code": "example/code"},
+		},
 	})["profile"]
 	rows := renderProfilePreview(preview, "profile", 60, styles)
 	if len(rows) != 22 {
 		t.Fatalf("rows = %d, want 22", len(rows))
 	}
-	if !strings.HasPrefix(ansi.Strip(rows[3]), "*") {
-		t.Errorf("advisor row = %q, want inherited marker", ansi.Strip(rows[3]))
-	}
-	compactionLine := ansi.Strip(rows[4])
-	if !strings.HasPrefix(compactionLine, "*") {
-		t.Errorf("compaction fallback row = %q, want inherited marker", compactionLine)
-	}
-	if !strings.Contains(compactionLine, "example/default") {
-		t.Errorf("compaction fallback row = %q, want inherited profile default reference", compactionLine)
-	}
-	if strings.Contains(compactionLine, "Not configured") {
-		t.Errorf("compaction fallback row = %q, want inherited assignment, not Not configured", compactionLine)
-	}
-	if !strings.HasPrefix(ansi.Strip(rows[14]), "*") {
-		t.Errorf("code row = %q, want inherited marker", ansi.Strip(rows[14]))
-	}
-	if strings.HasPrefix(ansi.Strip(rows[2]), "*") {
-		t.Errorf("profile default row = %q, want no inherited marker", ansi.Strip(rows[2]))
-	}
-	visionLine := ansi.Strip(rows[21])
-	if !strings.HasPrefix(visionLine, "*") {
-		t.Errorf("vision row = %q, want inherited marker", visionLine)
-	}
-	if !strings.Contains(visionLine, "example/default") {
-		t.Errorf("vision row = %q, want inherited profile default reference", visionLine)
-	}
-	if strings.Contains(visionLine, "Not configured") {
-		t.Errorf("vision row = %q, want inherited assignment, not Not configured", visionLine)
+
+	// Inherited rows keep the reference column that starts at cell 22 and put
+	// the marker after the inherited reference.
+	for _, row := range []int{4, 6, 7, 8, 10, 11, 12, 15, 16, 17, 18, 19, 20, 21} {
+		line := ansi.Strip(rows[row])
+		if !strings.HasSuffix(line, "example/default"+profilePreviewMarker) {
+			t.Errorf("row %d = %q, want the reference followed by the inherited marker", row, line)
+		}
+		if got := previewColumn(t, rows[row], "example/default"); got != 22 {
+			t.Errorf("row %d reference column = %d, want 22", row, got)
+		}
+		if got := previewColumn(t, rows[row], profilePreviewMarker); got != 37 {
+			t.Errorf("row %d marker column = %d, want 37", row, got)
+		}
 	}
 
-	for _, width := range []int{1, 2, 3, 4, 8, 11} {
+	// Explicit assignments keep the plain reference column and carry no marker.
+	for _, row := range []int{2, 3, 14} {
+		line := ansi.Strip(rows[row])
+		if strings.Contains(line, profilePreviewMarker) {
+			t.Errorf("row %d = %q, want no inherited marker", row, line)
+		}
+		if got := previewColumn(t, rows[row], "example/"); got != 22 {
+			t.Errorf("row %d reference column = %d, want 22", row, got)
+		}
+	}
+
+	// Narrow panes keep the marker visible by taking a reference cell, then a
+	// label cell, then the single pane cell, and never overflow.
+	for _, width := range []int{1, 2, 3, 4, 8, 11, 60} {
 		narrow := renderProfilePreview(preview, "profile", width, styles)
 		if len(narrow) != len(rows) {
 			t.Fatalf("width %d: rows = %d, want %d", width, len(narrow), len(rows))
 		}
-		if got := ansi.Strip(narrow[3]); !strings.HasPrefix(got, "*") {
-			t.Errorf("width %d: advisor row = %q, want inherited marker", width, got)
+		for _, row := range []int{4, 21} {
+			if got := ansi.Strip(narrow[row]); !strings.HasSuffix(got, profilePreviewMarker) {
+				t.Errorf("width %d: inherited row %d = %q, want trailing marker", width, row, got)
+			}
 		}
-		if got := ansi.Strip(narrow[4]); !strings.HasPrefix(got, "*") {
-			t.Errorf("width %d: compaction fallback row = %q, want inherited marker", width, got)
-		}
-		if got := ansi.Strip(narrow[2]); strings.HasPrefix(got, "*") {
-			t.Errorf("width %d: profile default row = %q, want no inherited marker", width, got)
-		}
-		if got := ansi.Strip(narrow[21]); !strings.HasPrefix(got, "*") {
-			t.Errorf("width %d: vision row = %q, want inherited marker", width, got)
+		for _, row := range []int{2, 3, 14} {
+			if got := ansi.Strip(narrow[row]); strings.Contains(got, profilePreviewMarker) {
+				t.Errorf("width %d: explicit row %d = %q, want no marker", width, row, got)
+			}
 		}
 		for i, row := range narrow {
 			if got := previewCellWidth(row); got > width {
 				t.Errorf("width %d: row %d is %d cells", width, i, got)
 			}
 		}
+	}
+}
+
+func TestProfilePreviewInheritedMarkerSurvivesReferenceTruncation(t *testing.T) {
+	t.Parallel()
+	styles := testStyles(theme.AccentAmber)
+	preview := interactive.BuildProfilePreviews(map[string]config.ModelProfile{
+		"unicode": {DefaultModel: strings.Repeat("モデル", 12)},
+	})["unicode"]
+
+	const width = 20
+	line := renderProfilePreview(preview, "unicode", width, styles)[4]
+	plain := ansi.Strip(line)
+	if got := previewCellWidth(line); got != width {
+		t.Fatalf("row is %d cells, want %d: %q", got, width, plain)
+	}
+	if !strings.HasSuffix(plain, profilePreviewMarker) {
+		t.Fatalf("row = %q, want the marker kept after the truncated reference", plain)
+	}
+	if got := previewColumn(t, line, profilePreviewMarker); got != width-1 {
+		t.Errorf("marker column = %d, want %d", got, width-1)
 	}
 }
 
@@ -431,7 +453,27 @@ func TestProfilePreviewRoleStyles(t *testing.T) {
 		"inherited": {DefaultModel: "example/default"},
 	})["inherited"]
 	inheritedRows := renderProfilePreview(inherited, "inherited", 80, styles)
-	if marker := styles.FgMute.Render("*"); !strings.Contains(strings.Join(inheritedRows, "\n"), marker) {
-		t.Error("inherited marker style not found")
+	inheritedJoined := strings.Join(inheritedRows, "\n")
+	if marker := styles.FgDim.Render(profilePreviewMarker); !strings.Contains(inheritedJoined, marker) {
+		t.Error("inherited marker is not rendered in the FgDim reference style")
+	}
+	if marker := styles.FgMute.Render(profilePreviewMarker); strings.Contains(inheritedJoined, marker) {
+		t.Error("inherited marker still uses the FgMute chrome style")
+	}
+
+	line := inheritedRows[4]
+	referenceColumn := previewColumn(t, line, "example/default")
+	markerColumn := previewColumn(t, line, profilePreviewMarker)
+	if want := referenceColumn + previewCellWidth("example/default"); markerColumn != want {
+		t.Fatalf("marker column = %d, want %d immediately after the reference", markerColumn, want)
+	}
+	marker := styles.FgDim.Render(profilePreviewMarker)
+	markerPrefix := marker[:strings.Index(marker, profilePreviewMarker)+len(profilePreviewMarker)]
+	cell := ansi.Cut(line, markerColumn, markerColumn+1)
+	if got := ansi.Strip(cell); got != profilePreviewMarker {
+		t.Errorf("marker cell = %q, want the marker glyph", got)
+	}
+	if !strings.Contains(cell, markerPrefix) {
+		t.Errorf("marker cell = %q, want the FgDim marker style %q", cell, markerPrefix)
 	}
 }

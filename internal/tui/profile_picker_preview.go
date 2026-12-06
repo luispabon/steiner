@@ -16,6 +16,9 @@ const (
 	profilePreviewMinReference  = 8
 )
 
+// profilePreviewMarker flags a role row that inherits the profile default.
+const profilePreviewMarker = "*"
+
 // renderProfilePreview returns the detail rows for one profile: the selected
 // name heading, group headings, and role rows. It excludes the scroll hint and
 // inherited-marker legend, which the picker integration renders around the
@@ -133,11 +136,23 @@ func profilePreviewGroupHeading(title string, width int, styles *theme.Styles) s
 func profilePreviewRoleRow(role profilePreviewRole, width, maxLabel int, styles *theme.Styles) string {
 	markerWidth, labelWidth, gapWidth, referenceWidth := profilePreviewColumns(width, maxLabel)
 
+	// The leading cell stays blank so label and reference columns do not move
+	// between inherited and explicit rows. An inherited row spends one
+	// reference cell on the trailing marker before truncation, so the ellipsis
+	// cannot clip it. With no reference column it borrows a label cell, and in
+	// a single-cell pane the marker is all that fits.
+	leading := strings.Repeat(" ", markerWidth)
 	marker := ""
-	if markerWidth > 0 {
-		marker = " "
-		if role.assignment.Inherited {
-			marker = styles.FgMute.Render("*")
+	referenceCells := referenceWidth
+	if role.assignment.Inherited {
+		marker = styles.FgDim.Render(profilePreviewMarker)
+		switch {
+		case referenceCells > 0:
+			referenceCells--
+		case labelWidth > 0:
+			labelWidth--
+		case markerWidth > 0:
+			leading = ""
 		}
 	}
 
@@ -153,15 +168,15 @@ func profilePreviewRoleRow(role profilePreviewRole, width, maxLabel int, styles 
 	if reference == "" {
 		reference = "Not configured"
 	}
-	reference = truncateOverlayText(reference, referenceWidth)
+	reference = truncateOverlayText(reference, referenceCells)
 
-	return marker + label + strings.Repeat(" ", gapWidth) + styles.FgDim.Render(reference)
+	return leading + label + strings.Repeat(" ", gapWidth) + styles.FgDim.Render(reference) + marker
 }
 
-// profilePreviewColumns always reserves the inherited marker in the first
-// cell, then caps the label column and gives the remaining cells to the
-// reference. The columns depend only on width and the pane's label cap, never
-// on row content.
+// profilePreviewColumns always reserves a blank leading cell so the label and
+// reference columns stay fixed, then caps the label column and gives the
+// remaining cells to the reference. The columns depend only on width and the
+// pane's label cap, never on row content.
 func profilePreviewColumns(width, maxLabel int) (markerWidth, labelWidth, gapWidth, referenceWidth int) {
 	if width <= 0 {
 		return 0, 0, 0, 0
