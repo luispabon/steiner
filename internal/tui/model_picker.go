@@ -153,7 +153,7 @@ func (m modelPickerOverlay) render(innerW int) string {
 	lines = append(lines, headerLine, divider)
 
 	nameStyle := lipgloss.NewStyle().Foreground(lipgloss.Color(theme.Fg))
-	currentStyle := m.styles.Accent
+	currentStyle := m.styles.PaletteItemCurrent
 
 	for i := m.scrollOffset; i < min(m.scrollOffset+maxDisplay, len(m.candidates)); i++ {
 		entry := m.candidates[i]
@@ -166,7 +166,7 @@ func (m modelPickerOverlay) render(innerW int) string {
 			matchedIndexes = m.matchIndexes[i]
 		}
 		baseStyle := nameStyle
-		if entry.Current || entry.Ref == m.currentModel {
+		if m.isCurrentEntry(entry) {
 			baseStyle = currentStyle
 		}
 		row := renderMatchedText(name, matchedIndexes, baseStyle, m.styles.AccentColor)
@@ -244,6 +244,16 @@ func (m modelPickerOverlay) SelectedEntry() (ModelEntry, bool) {
 
 func (m modelPickerOverlay) IsWorkflowHandoff() bool {
 	return m.mode == modelPickerModeWorkflowHandoff
+}
+
+// isCurrentEntry reports whether entry marks the applied model for the picker's
+// mode. Workflow handoff ignores catalog Current flags: only the handoff alias
+// decides the applied value there.
+func (m modelPickerOverlay) isCurrentEntry(entry ModelEntry) bool {
+	if m.mode == modelPickerModeWorkflowHandoff {
+		return m.currentModel != "" && entry.Ref == m.currentModel
+	}
+	return entry.Current || entry.Ref == m.currentModel
 }
 
 func (m modelPickerOverlay) withCurrentSelection(current string) modelPickerOverlay {

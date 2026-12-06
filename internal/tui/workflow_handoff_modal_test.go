@@ -302,3 +302,65 @@ func TestWorkflowHandoffModalWithAttachedPickerKeepsLineWidthsBounded(t *testing
 		t.Fatalf("rendered modal = %q, want attached picker content", stripANSI(rendered))
 	}
 }
+
+func TestWorkflowHandoffModelPickerAppliedAliasIgnoresCatalogCurrent(t *testing.T) {
+	useTrueColor(t)
+	m := newModel(Config{
+		Model: "session-model",
+		Entries: []ModelEntry{
+			{Ref: "catalog/model", Display: "catalog model", Current: true},
+			{Ref: "modal-alias", Display: "modal alias"},
+		},
+	}, nil)
+	m = updateModel(t, m, tea.WindowSizeMsg{Width: 100, Height: 30})
+	m.workflowHandoff = openWorkflowHandoffModal(m.width, m.height, output.WorkflowHandoffEvent{
+		Next:   "implement",
+		Target: "target",
+	}, interactive.WorkflowHandoffModelSelection{ModelAlias: "modal-alias"})
+	m = m.openWorkflowHandoffModelPicker()
+
+	view := m.modelPicker.ViewAttached(m.workflowHandoff.InnerWidth())
+	line := modelPickerRowLine(t, view, "catalog model")
+	assertModelPickerCell(t, "catalog current before refresh", modelPickerCell(t, line, "catalog model", 0), false, false, m.styles.PaletteItem.GetForeground())
+	line = modelPickerRowLine(t, view, "modal alias")
+	assertModelPickerCell(t, "modal alias before refresh", modelPickerCell(t, line, "modal alias", 0), true, false, m.styles.PaletteItemCurrent.GetForeground())
+	if !m.modelPicker.candidates[0].Current {
+		t.Fatal("catalog Current flag was stripped at open")
+	}
+
+	m = updateModel(t, m, modelEntriesUpdatedMsg{ok: true, entries: []ModelEntry{
+		{Ref: "catalog/model", Display: "catalog refreshed", Current: true},
+		{Ref: "modal-alias", Display: "modal refreshed"},
+	}})
+	view = m.modelPicker.ViewAttached(m.workflowHandoff.InnerWidth())
+	line = modelPickerRowLine(t, view, "catalog refreshed")
+	assertModelPickerCell(t, "catalog current after refresh", modelPickerCell(t, line, "catalog refreshed", 0), false, false, m.styles.PaletteItem.GetForeground())
+	line = modelPickerRowLine(t, view, "modal refreshed")
+	assertModelPickerCell(t, "modal alias after refresh", modelPickerCell(t, line, "modal refreshed", 0), true, false, m.styles.PaletteItemCurrent.GetForeground())
+	if !m.modelPicker.candidates[0].Current {
+		t.Fatal("catalog Current flag was stripped by ReplaceEntries")
+	}
+}
+
+func TestWorkflowHandoffModelPickerEmptyAliasMarksNothingCurrent(t *testing.T) {
+	useTrueColor(t)
+	m := newModel(Config{
+		Model: "session-model",
+		Entries: []ModelEntry{
+			{Ref: "catalog/model", Display: "catalog model", Current: true},
+			{Ref: "other", Display: "other model"},
+		},
+	}, nil)
+	m = updateModel(t, m, tea.WindowSizeMsg{Width: 100, Height: 30})
+	m.workflowHandoff = openWorkflowHandoffModal(m.width, m.height, output.WorkflowHandoffEvent{
+		Next:   "implement",
+		Target: "target",
+	}, interactive.WorkflowHandoffModelSelection{})
+	m = m.openWorkflowHandoffModelPicker()
+
+	view := m.modelPicker.ViewAttached(m.workflowHandoff.InnerWidth())
+	for _, name := range []string{"catalog model", "other model"} {
+		line := modelPickerRowLine(t, view, name)
+		assertModelPickerCell(t, name+" with empty alias", modelPickerCell(t, line, name, 0), false, false, m.styles.PaletteItem.GetForeground())
+	}
+}
