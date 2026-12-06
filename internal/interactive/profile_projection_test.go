@@ -310,8 +310,9 @@ func TestBuildProfilePreviewsDoesNotRetainOrMutateInput(t *testing.T) {
 
 func inheritedPreview(defaultModel string) ProfilePreview {
 	return ProfilePreview{
-		DefaultModel: assignedPreview(defaultModel),
-		Advisor:      inheritedAssignment(defaultModel),
+		DefaultModel:       assignedPreview(defaultModel),
+		Advisor:            inheritedAssignment(defaultModel),
+		CompactionFallback: inheritedAssignment(defaultModel),
 		SubAgents: buildExpectedRoles(wantSubAgentRoleKeys, func(string) ProfileAssignment {
 			return inheritedAssignment(defaultModel)
 		}),

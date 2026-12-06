@@ -92,9 +92,12 @@ func TestBuildRunRequestCompactionFallbackDisabled(t *testing.T) {
 		memo   bool
 	}{
 		{
-			name:   "no fallback ref",
-			config: func(cfg *config.Config) { cfg.Models.Effective.CompactionFallback = "" },
-			memo:   true,
+			name: "no fallback ref or default model",
+			config: func(cfg *config.Config) {
+				cfg.Models.Effective.CompactionFallback = ""
+				cfg.Models.Effective.DefaultModel = ""
+			},
+			memo: true,
 		},
 		{
 			name: "zero cold-cache delay",
@@ -125,6 +128,53 @@ func TestBuildRunRequestCompactionFallbackDisabled(t *testing.T) {
 			}
 			if len(rec.models) != 0 {
 				t.Fatalf("provider builds = %d, want 0", len(rec.models))
+			}
+		})
+	}
+}
+
+func TestBuildRunRequestCompactionFallbackInheritsDefaultModel(t *testing.T) {
+	tests := []struct {
+		name         string
+		ref          string
+		defaultModel string
+		zeroDelay    bool
+		wantRef      string
+	}{
+		{name: "unset ref inherits default model", defaultModel: "fallback-model", wantRef: "fallback-model"},
+		{name: "explicit ref wins over default model", ref: "other-model", defaultModel: "fallback-model", wantRef: "other-model"},
+		{name: "blank default model leaves fallback disabled", defaultModel: "  "},
+		{name: "zero delay disables inherited default", defaultModel: "fallback-model", zeroDelay: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			rec := &fallbackBuildRecorder{}
+			cfg := compactionFallbackRuntimeConfig(tt.ref)
+			cfg.Models.Effective.DefaultModel = tt.defaultModel
+			if tt.zeroDelay {
+				cfg.Providers["local"] = config.ProviderConfig{Type: config.ProviderTypeOpenAICompat, BaseURL: "http://localhost:11434/v1"}
+			}
+			r := compactionFallbackRunner(cfg, rec.factory, nil)
+
+			req := buildRunRequest(r, compactionFallbackSetup(t, r), tool.NewRegistry(), nil, runHooks{})
+			if tt.wantRef == "" {
+				if req.CompactionFallback.Resolve != nil || req.CompactionFallback.After != 0 {
+					t.Fatalf("CompactionFallback = {After: %v, Ref: %q, Resolve set: %t}, want disabled", req.CompactionFallback.After, req.CompactionFallback.Ref, req.CompactionFallback.Resolve != nil)
+				}
+				if len(rec.models) != 0 {
+					t.Fatalf("provider builds = %d, want 0", len(rec.models))
+				}
+				return
+			}
+			if req.CompactionFallback.Ref != tt.wantRef || req.CompactionFallback.After != 5*time.Minute || req.CompactionFallback.Resolve == nil {
+				t.Fatalf("CompactionFallback Ref, After, Resolve nil = %q, %v, %t; want %q, 5m0s, false", req.CompactionFallback.Ref, req.CompactionFallback.After, req.CompactionFallback.Resolve == nil, tt.wantRef)
+			}
+			target, err := req.CompactionFallback.Resolve(context.Background())
+			if err != nil {
+				t.Fatalf("Resolve() error = %v", err)
+			}
+			if got := target.ResolvedModel.BackendModelID; got != tt.wantRef {
+				t.Errorf("resolved backend model = %q, want %q", got, tt.wantRef)
 			}
 		})
 	}

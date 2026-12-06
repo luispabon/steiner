@@ -61,7 +61,7 @@ Compact canonical reference for safe configuration edits.
 |`models.definitions.<alias>.vision`|bool or null|null|Null assumes vision; false removes images.|
 |`models.profiles.<profile>.default_model`|string|unset|Required in every declared profile.|
 |`models.profiles.<profile>.advisor`|string|unset|Advisor model.|
-|`models.profiles.<profile>.compaction_fallback`|string|unset|Cold-cache compaction model; needs a positive effective cold-cache delay.|
+|`models.profiles.<profile>.compaction_fallback`|string|unset|Cold-cache compaction model; unset uses `default_model`; positive delay required.|
 |`models.profiles.<profile>.sub_agents.<key>`|string|unset|Model by supported sub-agent type.|
 |`models.profiles.<profile>.oneshot.<key>`|string|unset|Model by `plan`, `implement`, or `review`.|
 |`models.profiles.<profile>.workflow_handoff.<key>`|string|unset|Model by `implement`, `review`, or `build`.|

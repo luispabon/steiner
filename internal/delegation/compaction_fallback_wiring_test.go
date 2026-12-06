@@ -112,6 +112,14 @@ func TestBuildChildRunCompactionFallbackDisabledWithoutDeps(t *testing.T) {
 			}
 		}},
 		{name: "unknown main provider alias", mutate: func(d *SubAgentHandlerDeps) { d.Config.Providers = map[string]config.ProviderConfig{} }},
+		{name: "zero delay with inherited default", mutate: func(d *SubAgentHandlerDeps) {
+			d.Config.Models.Effective.CompactionFallback = ""
+			d.Config.Models.Effective.DefaultModel = "fallback-model"
+			d.Config.Providers["main"] = config.ProviderConfig{
+				Type:                    config.ProviderTypeAnthropic,
+				CompactionFallbackAfter: config.MustDuration("0s"),
+			}
+		}},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -148,6 +156,22 @@ func TestBuildChildRunCompactionFallbackFollowsCurrentEffective(t *testing.T) {
 			staticRef: staticRef,
 			live:      func() config.EffectiveModelAssignments { return config.EffectiveModelAssignments{} },
 			wantRef:   "",
+		},
+		{
+			name:      "live profile without fallback inherits its default",
+			staticRef: staticRef,
+			live: func() config.EffectiveModelAssignments {
+				return config.EffectiveModelAssignments{DefaultModel: "fallback-model"}
+			},
+			wantRef: "fallback-model",
+		},
+		{
+			name:      "live profile explicit fallback wins over its default",
+			staticRef: staticRef,
+			live: func() config.EffectiveModelAssignments {
+				return config.EffectiveModelAssignments{CompactionFallback: "other", DefaultModel: "fallback-model"}
+			},
+			wantRef: "other",
 		},
 		{
 			name:      "live profile enables fallback absent from static config",

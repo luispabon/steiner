@@ -295,6 +295,16 @@ func TestProfilePreviewInheritedMarkerAndNotConfigured(t *testing.T) {
 	if !strings.HasPrefix(ansi.Strip(rows[3]), "*") {
 		t.Errorf("advisor row = %q, want inherited marker", ansi.Strip(rows[3]))
 	}
+	compactionLine := ansi.Strip(rows[4])
+	if !strings.HasPrefix(compactionLine, "*") {
+		t.Errorf("compaction fallback row = %q, want inherited marker", compactionLine)
+	}
+	if !strings.Contains(compactionLine, "example/default") {
+		t.Errorf("compaction fallback row = %q, want inherited profile default reference", compactionLine)
+	}
+	if strings.Contains(compactionLine, "Not configured") {
+		t.Errorf("compaction fallback row = %q, want inherited assignment, not Not configured", compactionLine)
+	}
 	if !strings.HasPrefix(ansi.Strip(rows[6]), "*") {
 		t.Errorf("code row = %q, want inherited marker", ansi.Strip(rows[6]))
 	}
@@ -319,6 +329,9 @@ func TestProfilePreviewInheritedMarkerAndNotConfigured(t *testing.T) {
 		}
 		if got := ansi.Strip(narrow[3]); !strings.HasPrefix(got, "*") {
 			t.Errorf("width %d: advisor row = %q, want inherited marker", width, got)
+		}
+		if got := ansi.Strip(narrow[4]); !strings.HasPrefix(got, "*") {
+			t.Errorf("width %d: compaction fallback row = %q, want inherited marker", width, got)
 		}
 		if got := ansi.Strip(narrow[2]); strings.HasPrefix(got, "*") {
 			t.Errorf("width %d: profile default row = %q, want no inherited marker", width, got)

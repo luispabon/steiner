@@ -193,6 +193,56 @@ func TestNewCompactionFallbackFields(t *testing.T) {
 	}
 }
 
+func TestNewCompactionFallbackInheritsDefaultModel(t *testing.T) {
+	model := compactionFallbackTestModel("fb", "fb-model")
+	tests := []struct {
+		name        string
+		ref         string
+		defaultRef  string
+		after       config.Duration
+		wantEnabled bool
+		wantRef     string
+	}{
+		{name: "unset ref inherits trimmed default", defaultRef: " fallback ", wantEnabled: true, wantRef: "fallback"},
+		{name: "blank ref inherits trimmed default", ref: "  ", defaultRef: " fallback ", wantEnabled: true, wantRef: "fallback"},
+		{name: "explicit ref wins over default", ref: "other", defaultRef: "fallback", wantEnabled: true, wantRef: "other"},
+		{name: "blank default leaves fallback disabled", ref: "  ", defaultRef: " \t "},
+		{name: "explicit zero delay disables inherited default", defaultRef: "fallback", after: config.MustDuration("0s")},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var resolves, builds atomic.Int32
+			p := compactionFallbackTestParams(tt.ref, compactionFallbackTestResolver(tt.wantRef, model, &resolves), compactionFallbackTestFactory(&builds))
+			p.Config.Models.Effective.DefaultModel = tt.defaultRef
+			p.Config.Providers["main"] = config.ProviderConfig{Type: config.ProviderTypeAnthropic, CompactionFallbackAfter: tt.after}
+
+			got := NewCompactionFallback(p)
+			if !tt.wantEnabled {
+				if got.After != 0 || got.Ref != "" || got.Resolve != nil {
+					t.Fatalf("NewCompactionFallback() = {After: %v, Ref: %q, Resolve nil: %v}, want zero value", got.After, got.Ref, got.Resolve == nil)
+				}
+				if resolves.Load() != 0 || builds.Load() != 0 {
+					t.Errorf("disabled fallback resolved %d models and built %d providers, want none", resolves.Load(), builds.Load())
+				}
+				return
+			}
+			if got.After != 5*time.Minute || got.Ref != tt.wantRef || got.Resolve == nil {
+				t.Fatalf("NewCompactionFallback() = {After: %v, Ref: %q, Resolve nil: %v}, want enabled with 5m and ref %q", got.After, got.Ref, got.Resolve == nil, tt.wantRef)
+			}
+			target, err := got.Resolve(context.Background())
+			if err != nil {
+				t.Fatalf("Resolve: %v", err)
+			}
+			if target.ResolvedModel.BackendModelID != "fb-model" {
+				t.Errorf("resolved backend model = %q, want fb-model", target.ResolvedModel.BackendModelID)
+			}
+			if resolves.Load() != 1 || builds.Load() != 1 {
+				t.Errorf("resolves, builds = %d, %d; want 1, 1", resolves.Load(), builds.Load())
+			}
+		})
+	}
+}
+
 func TestCompactionFallbackResolveIsLazy(t *testing.T) {
 	var resolves, builds atomic.Int32
 	model := compactionFallbackTestModel("fb", "fb-model")

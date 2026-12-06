@@ -76,7 +76,7 @@ func BuildProfilePreviews(profiles map[string]config.ModelProfile) map[string]Pr
 				profile.Advisor, defaultModel.Reference, true,
 			),
 			CompactionFallback: resolvePreviewAssignment(
-				profile.CompactionFallback, defaultModel.Reference, false,
+				profile.CompactionFallback, defaultModel.Reference, true,
 			),
 			SubAgents:       buildPreviewRoleAssignments(previewSubAgentRoles, profile.SubAgents, defaultModel.Reference),
 			OneShot:         buildPreviewRoleAssignments(previewOneShotRoles, profile.OneShot, defaultModel.Reference),
