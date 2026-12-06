@@ -320,6 +320,8 @@ A profile under `models.profiles` assigns models to roles: `default_model`, `adv
 
 For a complete configuration with several profiles, see the [full example](#full-example-local-codex-claude-subscription-and-opencode-go). Its `cheaper` profile sets no `sub_agents`, so every sub-agent uses its `default_model`, `deepseek-flash`. Select a profile at startup with `--profile <name>`.
 
+The profile picker previews the highlighted profile's configured references, including its `default_model`, advisor, compaction fallback, oneshot destinations, workflow-handoff destinations and sub-agents. Inherited rows resolve to the profile's own `default_model` and are marked `*`. A `workflow_handoff` row shows the reference configured on that profile; the handoff confirmation preselects it only when it is a defined model alias, otherwise it uses the profile default. Selecting a row sends the full profile name even when the narrow picker clips it with an ellipsis. See [Interactive mode](interactive.md#overlays-and-pickers) for the preview keys.
+
 ### Choosing the active model
 
 At startup, the active orchestrator model is chosen in this order, with later entries overriding earlier ones:

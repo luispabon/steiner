@@ -313,16 +313,28 @@ func (m *Model) renderBottomAnchoredOverlays(base string, contentWidth int) stri
 		xOffset = m.width - contentWidth
 	}
 
+	if m.profilePicker.IsOpen() {
+		// The profile picker re-derives its layout every frame, so keep the
+		// shell height used for bottom placement in step with the terminal.
+		m.profilePicker.OverlayShell = m.profilePicker.WithDimensions(contentWidth, m.height)
+	}
+
 	for i, o := range m.bottomOverlays() {
-		if o.IsOpen() {
-			base = m.overlayCache.placeBottom(i, o, base, m.bottomOverlayView(o), offset, xOffset)
+		if !o.IsOpen() {
+			continue
 		}
+		view := m.bottomOverlayView(o)
+		if view == "" {
+			continue
+		}
+		base = m.overlayCache.placeBottom(i, o, base, view, offset, xOffset)
 	}
 	return base
 }
 
 // bottomOverlayView renders o, skipping the render for the overlays that
-// memoise it while their state is unchanged.
+// memoise it while their state is unchanged. The profile picker derives its
+// geometry from the live model and is never memoised.
 func (m *Model) bottomOverlayView(o bottomAnchoredOverlay) string {
 	switch v := o.(type) {
 	case *slashOverlay:
@@ -331,6 +343,9 @@ func (m *Model) bottomOverlayView(o bottomAnchoredOverlay) string {
 		return v.memoView(&m.overlayMemos.filePick)
 	case *modelPickerOverlay:
 		return v.memoView(&m.overlayMemos.modelPick)
+	case *profilePickerOverlay:
+		contentWidth := m.contentWidth()
+		return v.ViewWithGeometry(contentWidth, m.height, m.overlayAnchorOffset(contentWidth))
 	}
 	return o.View()
 }

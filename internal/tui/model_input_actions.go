@@ -194,8 +194,8 @@ func (m *Model) executeModelAction(modelName string, reasoning *provider.Reasoni
 }
 
 func (m *Model) executeOpenProfilePickerAction() (tea.Model, tea.Cmd) {
-	m.profilePicker = m.profilePicker.Open(m.profileNames, m.sidebar.profile)
-	m.profilePicker.width = m.width
+	m.profilePicker = m.profilePicker.OpenWithPreviews(m.profileNames, m.sidebar.profile, m.profilePreviews)
+	m.profilePicker.width = m.contentWidth()
 	m.profilePicker.height = m.height
 	m.input.SetValue("/profile ")
 	m.input.CursorEnd()

@@ -8,6 +8,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/luispabon/steiner/internal/agent"
+	"github.com/luispabon/steiner/internal/interactive"
 	"github.com/luispabon/steiner/internal/provider"
 )
 
@@ -335,4 +336,144 @@ func TestHelpListsModelAndProfileKeybinds(t *testing.T) {
 	if !strings.Contains(stripANSI(m.View().Content), "alt+m / alt+p") {
 		t.Fatal("help overlay does not list alt+m / alt+p")
 	}
+}
+
+func TestProfilePickerShiftScrollsDetailsWithoutChangingSelection(t *testing.T) {
+	t.Parallel()
+	previews := pickerPreviewMap("default", "fast")
+	m := newSwitchTestModel(t, Config{Controller: &testController{}, ProfilePreviews: previews})
+	m = updateModel(t, m, tea.WindowSizeMsg{Width: 120, Height: 20})
+	m.input.SetValue("draft text")
+	m.input.SetCursorColumn(3)
+
+	m = pressKeys(t, m, keybindAlt('p'))
+	selection := m.profilePicker.selection
+	contentWidth := m.contentWidth()
+	anchor := m.overlayAnchorOffset(contentWidth)
+	layout := m.profilePicker.layout(contentWidth, m.height, anchor)
+	rows := m.profilePicker.previewRows(layout.innerWidth)
+	if layout.detailRows == 0 || len(rows) <= layout.detailRows {
+		t.Fatalf("preview rows = %d, detail rows = %d, want an overflowing preview", len(rows), layout.detailRows)
+	}
+
+	m = pressKeys(t, m, tea.KeyPressMsg{Code: tea.KeyDown, Mod: tea.ModShift})
+	if m.profilePicker.previewScroll != 1 {
+		t.Fatalf("previewScroll = %d, want 1 after shift+down", m.profilePicker.previewScroll)
+	}
+	if m.profilePicker.selection != selection {
+		t.Fatalf("selection = %d, want unchanged %d", m.profilePicker.selection, selection)
+	}
+	if m.profilePicker.query.Value() != "" {
+		t.Fatalf("query = %q, want empty", m.profilePicker.query.Value())
+	}
+	assertDraftKept(t, m)
+
+	m = pressKeys(t, m, tea.KeyPressMsg{Code: tea.KeyUp, Mod: tea.ModShift})
+	if m.profilePicker.previewScroll != 0 {
+		t.Fatalf("previewScroll = %d, want 0 after shift+up", m.profilePicker.previewScroll)
+	}
+}
+
+func TestProfilePickerEnterKeepsFullClippedName(t *testing.T) {
+	t.Parallel()
+	longName := "profile-with-a-name-too-long-for-the-picker"
+	ctrl := &testController{}
+	m := newModel(Config{
+		Controller:      ctrl,
+		ProfileNames:    []string{"default", longName},
+		ProfilePreviews: pickerPreviewMap(longName),
+	}, nil)
+	m = updateModel(t, m, tea.WindowSizeMsg{Width: 40, Height: 24})
+
+	m = pressKeys(t, m, keybindAlt('p'), keyDown)
+	view := stripANSI(m.profilePicker.ViewWithGeometry(m.contentWidth(), m.height, m.overlayAnchorOffset(m.contentWidth())))
+	if !strings.Contains(view, "…") {
+		t.Fatalf("long profile name was not clipped in the list:\n%s", view)
+	}
+
+	pressKeys(t, m, keyEnter)
+	var switched []string
+	for _, action := range ctrl.actions {
+		if profile, ok := action.(interactive.SwitchProfile); ok {
+			switched = append(switched, profile.Name)
+		}
+	}
+	if len(switched) != 1 || switched[0] != longName {
+		t.Fatalf("SwitchProfile actions = %v, want the full name %q", switched, longName)
+	}
+}
+
+func TestProfilePickerOpeningPathsCarryPreviews(t *testing.T) {
+	t.Parallel()
+	previews := pickerPreviewMap("default", "fast")
+	for _, tc := range []struct {
+		name string
+		open func(*Model)
+	}{
+		{name: "slash helper", open: func(m *Model) { m.openProfilePickerFromSlashCommand() }},
+		{name: "slash action", open: func(m *Model) { m.executeOpenProfilePickerAction() }},
+		{name: "keybind", open: func(m *Model) { m.openProfilePickerFromKeybind() }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			m := newModel(Config{
+				Controller:      &testController{},
+				ProfileNames:    []string{"default", "fast"},
+				ProfilePreviews: previews,
+			}, nil)
+			m = updateModel(t, m, tea.WindowSizeMsg{Width: 80, Height: 30})
+			tc.open(m)
+			if !m.profilePicker.IsOpen() {
+				t.Fatal("picker did not open")
+			}
+			if _, ok := m.profilePicker.selectedPreview(); !ok {
+				t.Fatal("picker opened without the selected profile preview")
+			}
+			if m.profilePicker.width != m.contentWidth() {
+				t.Fatalf("picker width = %d, want content width %d", m.profilePicker.width, m.contentWidth())
+			}
+		})
+	}
+}
+
+func TestProfilePickerHiddenIgnoresKeysExceptEsc(t *testing.T) {
+	t.Parallel()
+	ctrl := &testController{}
+	m := newModel(Config{
+		Controller:      ctrl,
+		ProfileNames:    []string{"default", "fast"},
+		ProfilePreviews: pickerPreviewMap("default", "fast"),
+	}, nil)
+	m = updateModel(t, m, tea.WindowSizeMsg{Width: 20, Height: 5})
+	m.input.SetValue("draft text")
+	m.input.SetCursorColumn(3)
+	m = pressKeys(t, m, keybindAlt('p'))
+
+	contentWidth := m.contentWidth()
+	if layout := m.profilePicker.layout(contentWidth, m.height, m.overlayAnchorOffset(contentWidth)); layout.valid {
+		t.Fatalf("setup: picker must be hidden, layout = %+v", layout)
+	}
+	selection := m.profilePicker.selection
+	m = pressKeys(t, m, keyDown, keyEnter, tea.KeyPressMsg{Code: 'f', Text: "f"})
+	if !m.profilePicker.IsOpen() {
+		t.Fatal("hidden picker closed on enter")
+	}
+	if m.profilePicker.selection != selection {
+		t.Fatalf("selection = %d, want unchanged %d", m.profilePicker.selection, selection)
+	}
+	if m.profilePicker.query.Value() != "" {
+		t.Fatalf("hidden picker filtered on %q", m.profilePicker.query.Value())
+	}
+	for _, action := range ctrl.actions {
+		if _, ok := action.(interactive.SwitchProfile); ok {
+			t.Fatal("hidden picker activated a profile")
+		}
+	}
+	assertDraftKept(t, m)
+
+	m = pressKeys(t, m, keyEsc)
+	if m.profilePicker.IsOpen() {
+		t.Fatal("hidden picker did not close on esc")
+	}
+	assertDraftKept(t, m)
 }

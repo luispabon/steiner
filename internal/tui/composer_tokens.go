@@ -24,8 +24,8 @@ func (m *Model) openAccentPickerFromSlashCommand() *Model {
 
 func (m *Model) openProfilePickerFromSlashCommand() *Model {
 	m.pickerFromKeybind = false
-	m.profilePicker = m.profilePicker.Open(m.profileNames, m.sidebar.profile)
-	m.profilePicker.width = m.width
+	m.profilePicker = m.profilePicker.OpenWithPreviews(m.profileNames, m.sidebar.profile, m.profilePreviews)
+	m.profilePicker.width = m.contentWidth()
 	m.profilePicker.height = m.height
 	return m
 }
