@@ -1992,6 +1992,101 @@ func TestBuildContinuationRequestInheritedSection(t *testing.T) {
 	}
 }
 
+func TestBuildContinuationRequestPreservesRequireImages(t *testing.T) {
+	t.Parallel()
+	base := agent.RunRequest{RequireImages: true}
+	continuation := buildContinuationRequest(base, nil, agent.LastMainRequest{}, "continue", []provider.ImageBlock{{MediaType: "image/png", Data: "abc"}}, 1, Limits{MaxTurns: 2})
+	if !continuation.RequireImages {
+		t.Fatal("follow-up request lost RequireImages")
+	}
+}
+
+func TestFollowUpAfterVisionLatchFailsClosed(t *testing.T) {
+	t.Parallel()
+	prov := &fakeProvider{responses: []provider.ChatResponse{{
+		Message: provider.Message{Role: provider.MessageRoleAssistant, Content: "should not run"},
+	}}}
+	deps := SubAgentHandlerDeps{
+		SubAgentCfg:   config.SubAgentConfig{MaxFollowUps: 10, MaxTurns: 5, MaxTokens: 100},
+		ParentReg:     tool.NewRegistry(tool.ToolDef{Name: "read", Handler: func(context.Context, map[string]any) (any, error) { return nil, nil }}),
+		Provider:      prov,
+		ResolvedModel: provider.ResolvedModel{Alias: "vision-model", BackendModelID: "vision-model"},
+		Events:        noopEventSink{},
+		WorkDir:       t.TempDir(),
+	}
+	image := provider.ImageBlock{MediaType: "image/png", Data: "abc"}
+	spec := Spec{
+		AgentID:   "child-vision",
+		AgentType: AgentTypeVision,
+		Task:      "describe the image",
+		Images:    []provider.ImageBlock{image},
+		Limits:    Limits{MaxTurns: 1},
+	}
+	override := ChildBootstrapOverrides{
+		AgentType:     AgentTypeVision,
+		AllowedTools:  []string{"read"},
+		Provider:      prov,
+		ResolvedModel: deps.ResolvedModel,
+	}
+	req, _, err := BuildChildRun(context.Background(), deps, override, spec)
+	if err != nil {
+		t.Fatalf("BuildChildRun() error = %v", err)
+	}
+	if !req.RequireImages {
+		t.Fatal("initial vision request did not set RequireImages")
+	}
+	req.VisionCapabilities.LatchIncapable(req.ResolvedModel.Alias)
+	if got := req.VisionCapabilities.Get(req.ResolvedModel.Alias); got != agent.VisionIncapable {
+		t.Fatalf("capability = %v, want VisionIncapable", got)
+	}
+
+	store := NewSessionStore()
+	store.Save(&ChildSession{
+		Spec:         spec,
+		Request:      req,
+		Conversation: []agent.Message{{Role: agent.MessageRoleUser, Content: "initial task"}},
+		TurnCount:    1,
+	})
+	var followReq agent.RunRequest
+	realRunner := agent.NewRunner()
+	deps.SessionStore = store
+	deps.Runner = &mockRunner{runFunc: func(ctx context.Context, req agent.RunRequest) (agent.RunState, error) {
+		followReq = req
+		return realRunner.Run(ctx, req)
+	}}
+
+	raw, err := NewFollowUpHandler(deps)(context.Background(), map[string]any{
+		"agent_id": "child-vision",
+		"message":  "continue",
+	})
+	if err != nil {
+		t.Fatalf("follow-up handler error = %v", err)
+	}
+	if !followReq.RequireImages {
+		t.Fatal("follow-up request lost RequireImages")
+	}
+	if got := followReq.VisionCapabilities.Get(followReq.ResolvedModel.Alias); got != agent.VisionIncapable {
+		t.Fatalf("follow-up capability = %v, want VisionIncapable", got)
+	}
+	if prov.callCount != 0 {
+		t.Fatalf("provider calls = %d, want 0 after a latched incapability", prov.callCount)
+	}
+	execution, ok := raw.(tool.ExecutionResult)
+	if !ok {
+		t.Fatalf("result type = %T, want tool.ExecutionResult", raw)
+	}
+	result, ok := execution.Value.(Result)
+	if !ok {
+		t.Fatalf("result value = %T, want delegation.Result", execution.Value)
+	}
+	if result.Status != StatusFailed {
+		t.Fatalf("status = %q, want failed", result.Status)
+	}
+	if !strings.Contains(result.Reason, agent.ErrImagesRequired.Error()) {
+		t.Fatalf("reason = %q, want ErrImagesRequired text", result.Reason)
+	}
+}
+
 func TestFollowUpHandler_ContextFromAppendsInheritedSection(t *testing.T) {
 	var captured agent.RunRequest
 	deps, s, scope := newFollowUpContextFromFixture(t, true, &mockRunner{runFunc: func(_ context.Context, req agent.RunRequest) (agent.RunState, error) {

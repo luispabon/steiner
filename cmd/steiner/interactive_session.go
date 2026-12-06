@@ -74,11 +74,6 @@ func buildInteractiveSession(rt cliRuntime) (*interactive.Session, error) {
 		RecordModelSwitch:   modelPopularityRecorder(rt.modelPopularity),
 		ResolveModel:        rt.resolveModel,
 		MaxTokensPerEpisode: sessionCfg.Limits.MaxTokens,
-		OnEffectiveAssignmentsChanged: func(effective config.EffectiveModelAssignments) {
-			if rt.visionCapabilities != nil {
-				rt.visionCapabilities.SetSubAgentConfigured(effective.SubAgents["vision"] != "")
-			}
-		},
 	}
 	if rt.historyWriter != nil {
 		sessDeps.HistoryWriter = rt.historyWriter

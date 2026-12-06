@@ -64,6 +64,11 @@ func newVisionHandler(deps SpecializedToolDeps) func(ctx context.Context, input 
 			emitDelegateFailed(deps.Events, spec, AgentTypeVision, err.Error())
 			return nil, childSetupError(err)
 		}
+		if agent.VisionStateFromPtr(resolvedModel.Vision) == agent.VisionIncapable {
+			err := tool.WithModelGuidance(fmt.Errorf("vision: model %q cannot view images; set sub_agents.vision to a vision-capable model or change the profile default_model", resolvedModel.Alias))
+			emitDelegateFailed(deps.Events, spec, AgentTypeVision, err.Error())
+			return nil, err
+		}
 
 		// A rejected context_from reference returns before the plan or child is
 		// created, so nothing is dispatched.

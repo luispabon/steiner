@@ -225,11 +225,11 @@ No profile is required. Every declared profile must set `default_model`, and pro
 | `models.profiles.<profile>.default_model` | string | none | Required in every declared profile. A model reference, also the fallback for roles without their own assignment. |
 | `models.profiles.<profile>.advisor` | string | unset | Model for advisor calls; falls back to `default_model`. |
 | `models.profiles.<profile>.compaction_fallback` | string | unset | Model for compaction when the prompt cache is presumed cold. Needs a positive effective cold-cache delay: `providers.<name>.compaction_fallback_after`, or the provider's `prompt_cache_ttl` when that key is unset. Unset disables it; it does not fall back to `default_model`. |
-| `models.profiles.<profile>.sub_agents.<type>` | string | unset | Model per agent type: `explore`, `research`, `code`, `documentor`, `evaluate`, `sanity_check`, `review`, `vision`. Empty or unset assignments use `default_model`, except `vision`, which requires an explicit assignment. |
+| `models.profiles.<profile>.sub_agents.<type>` | string | unset | Model per agent type: `explore`, `research`, `code`, `documentor`, `evaluate`, `sanity_check`, `review`, `vision`. Empty or unset assignments use `default_model`. |
 | `models.profiles.<profile>.oneshot.<phase>` | string | unset | Model per oneshot phase: `plan`, `implement`, `review`. Unset phases use `default_model`. |
 | `models.profiles.<profile>.workflow_handoff.<destination>` | string | unset | Model per handoff destination: `implement`, `review`, `build`. Unset destinations use `default_model`. |
 
-The `vision` sub-agent type needs a vision-capable model; the `vision` tool is not registered unless `sub_agents.vision` is set. See [Sub-agent delegation](sub-agent-delegation.md).
+The `vision` sub-agent type needs a vision-capable model. The `vision` tool is registered when sub-agent delegation is enabled; its model is `sub_agents.vision` when set, otherwise the profile's `default_model`. When the active model cannot view images, the parent routes pasted image data automatically to that vision model, which may be on a different provider than the orchestrator. A model known not to accept images is rejected before the child starts, and an unknown model that rejects the image fails the call rather than answering without it. A provider that silently discards images after returning success cannot be detected. See [Sub-agent delegation](sub-agent-delegation.md).
 
 ## `limits` block
 

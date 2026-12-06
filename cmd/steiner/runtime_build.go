@@ -295,6 +295,7 @@ func buildRuntimeWithOptions(ctx context.Context, cmd *cobra.Command, flags *cli
 	warmModelsDevIndex(modelResolver, warmCtx)
 	usageRecorder := usagestats.New(nil)
 	usageRecorder.SetPricer(newUsagePricer(modelResolver))
+	imageStore := agent.NewImageStore(filepath.Join(workDir, ".steiner", "tmp", "images"))
 
 	return cliRuntime{
 		cfg:                          cfg,
@@ -339,8 +340,8 @@ func buildRuntimeWithOptions(ctx context.Context, cmd *cobra.Command, flags *cli
 		compactionLogFile:            compactionLogFile,
 		segmentedCompaction:          segmentedCompaction,
 		usageRecorder:                usageRecorder,
-		imageStore:                   agent.NewImageStore(filepath.Join(workDir, ".steiner", "tmp", "images")),
-		visionCapabilities:           agent.NewVisionCapabilities(cfg.Models.Effective.SubAgents["vision"] != ""),
+		imageStore:                   imageStore,
+		visionCapabilities:           agent.NewVisionCapabilities(delegation.VisionSubAgentAvailable(cfg.SubAgent.Enabled, imageStore)),
 		modelCatalog:                 modelCatalog,
 		modelCatalogEndpoints:        modelCatalogEndpoints,
 		modelPopularity:              modelPopularity,

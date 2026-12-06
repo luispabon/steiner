@@ -136,7 +136,7 @@ type DelegateDeps struct {
 	// map grants no extra tools.
 	ExtraAllowedTools map[AgentType][]string
 	// ImageStore provides image lookup for the vision sub-agent tool.
-	// When nil or when no vision model is configured, the vision tool is not registered.
+	// When nil, the vision tool is not registered.
 	ImageStore *agent.ImageStore
 	// CacheKeyStore is the singleton store shared across the process for
 	// cache-key reuse. Nil means no reuse: each delegation mints a fresh key.
@@ -322,6 +322,14 @@ func cloneWithWebSearch(deps DelegateDeps) *tool.Registry {
 	return cloned
 }
 
+// VisionSubAgentAvailable reports whether the vision sub-agent tool is
+// registered: sub-agent delegation must be enabled and an image store must be
+// provided. It does not depend on a per-profile vision model assignment,
+// because an unset assignment inherits the profile default model.
+func VisionSubAgentAvailable(enabled bool, imageStore *agent.ImageStore) bool {
+	return enabled && imageStore != nil
+}
+
 // BuildDelegateRegistry assembles the active registry for a run, cloning the base registry
 // and registering advisor, delegation, and specialized sub-agent tools when enabled.
 func BuildDelegateRegistry(deps DelegateDeps) (*tool.Registry, error) {
@@ -424,7 +432,7 @@ func BuildDelegateRegistry(deps DelegateDeps) (*tool.Registry, error) {
 
 	// Register a specialized tool for each agent type.
 	// Skip research agent when no search backend is configured.
-	// Skip vision agent when no vision model is configured.
+	// Skip vision agent when its tool prerequisites are unavailable.
 	specializedDeps := SpecializedToolDeps{
 		SubAgentHandlerDeps:         subAgentDeps,
 		ModelResolver:               modelResolver,
@@ -437,7 +445,7 @@ func BuildDelegateRegistry(deps DelegateDeps) (*tool.Registry, error) {
 	if deps.Searcher == nil {
 		excludeTypes = append(excludeTypes, AgentTypeResearch)
 	}
-	if deps.Config.Models.Effective.SubAgents[string(AgentTypeVision)] == "" || deps.ImageStore == nil {
+	if !VisionSubAgentAvailable(deps.SubAgentCfg.Enabled, deps.ImageStore) {
 		excludeTypes = append(excludeTypes, AgentTypeVision)
 	}
 	cloned.Register(SubAgentToolDef(specializedDeps, excludeTypes))

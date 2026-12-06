@@ -104,6 +104,12 @@ type RunRequest struct {
 	// Nil disables capability-driven retry logic (tests, unwired paths preserve old behavior).
 	VisionCapabilities *VisionCapabilities
 
+	// RequireImages makes normal model calls send their images or fail with
+	// ErrImagesRequired. Set only for vision children carrying images. Compaction
+	// calls strip images and do not pass through the guard. When false,
+	// image-stripping and retry-without-images behavior is unchanged.
+	RequireImages bool
+
 	// ImageStore registers read-produced images for vision tools. Nil disables
 	// registration, but does not prevent the parent model from receiving image data.
 	ImageStore *ImageStore

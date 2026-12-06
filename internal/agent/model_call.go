@@ -20,6 +20,11 @@ func newRequestID() string { return fmt.Sprintf("req-%d", requestIDSeq.Add(1)) }
 
 var errRetryTurnForVision = errors.New("retry turn for vision capability change")
 
+// ErrImagesRequired reports that a model call had to send an image but the
+// resolved model would drop it, either because it is known vision-incapable or
+// because the provider rejected the image.
+var ErrImagesRequired = errors.New("image input is required but the model would drop it; set sub_agents.vision to a vision-capable model or change the profile default_model")
+
 type chatExecOptions struct {
 	prefit *prompt.RequestTokenBudget
 	// onSend, when non-nil, observes each provider delivery attempt with the
@@ -53,24 +58,15 @@ func recordModelUsage(req RunRequest, usage *provider.UsageStats, kind usagestat
 	})
 }
 
-func stripImagesIfVisionDisabled(vision *bool, messages []provider.Message, modelAlias string, turn int, events output.EventSink, capabilities *VisionCapabilities) ([]provider.Message, bool) {
-	shouldStrip := false
+func shouldStripImages(vision *bool, modelAlias string, capabilities *VisionCapabilities) bool {
 	if capabilities != nil {
-		shouldStrip = capabilities.Get(modelAlias) == VisionIncapable
-	} else {
-		shouldStrip = vision != nil && !*vision
+		return capabilities.Get(modelAlias) == VisionIncapable
 	}
-	if !shouldStrip {
-		return messages, false
-	}
-	hasImages := false
-	for _, msg := range messages {
-		if len(msg.Images) > 0 {
-			hasImages = true
-			break
-		}
-	}
-	if !hasImages {
+	return vision != nil && !*vision
+}
+
+func stripImagesIfVisionDisabled(vision *bool, messages []provider.Message, modelAlias string, turn int, events output.EventSink, capabilities *VisionCapabilities) ([]provider.Message, bool) {
+	if !shouldStripImages(vision, modelAlias, capabilities) || !requestHasImages(messages) {
 		return messages, false
 	}
 	stripped := provider.CloneMessages(messages)
@@ -232,7 +228,24 @@ func completeModelCall(ctx context.Context, req RunRequest, turn int, chatReques
 	return completeModelCallWithOptions(ctx, req, turn, chatRequest, blocks, budget, skipNonStream, chatExecOptions{})
 }
 
+// requireImagesRejection returns a fail-closed error when a run that requires
+// images receives a 400 image rejection. It latches the child run's own
+// capability tracker incapable, so later calls in that child fail fast; the
+// parent session tracker is unchanged. Nil means normal retry behavior applies.
+func requireImagesRejection(req RunRequest, err error) error {
+	if !req.RequireImages {
+		return nil
+	}
+	if req.VisionCapabilities != nil {
+		req.VisionCapabilities.LatchIncapable(req.ResolvedModel.Alias)
+	}
+	return fmt.Errorf("model %s rejected image attachments: %w: %w", req.ResolvedModel.Alias, err, ErrImagesRequired)
+}
+
 func completeModelCallWithOptions(ctx context.Context, req RunRequest, turn int, chatRequest provider.ChatRequest, blocks []prompt.ContextBlock, budget prompt.ModelTokenBudget, skipNonStream *bool, opts chatExecOptions) (provider.ChatResponse, time.Time, error) {
+	if req.RequireImages && requestHasImages(chatRequest.Messages) && shouldStripImages(req.ResolvedModel.Vision, req.ResolvedModel.Alias, req.VisionCapabilities) {
+		return provider.ChatResponse{}, time.Time{}, fmt.Errorf("model %s cannot view images: %w", req.ResolvedModel.Alias, ErrImagesRequired)
+	}
 	var imagesStripped bool
 	chatRequest.Messages, imagesStripped = stripImagesIfVisionDisabled(req.ResolvedModel.Vision, chatRequest.Messages, req.ResolvedModel.Alias, turn, req.Events, req.VisionCapabilities)
 	if imagesStripped {
@@ -251,6 +264,9 @@ func completeModelCallWithOptions(ctx context.Context, req RunRequest, turn int,
 	}
 	if !shouldRetryWithoutImages(err, chatRequest.Messages) {
 		return response, firstChunkTime, err
+	}
+	if requiredErr := requireImagesRejection(req, err); requiredErr != nil {
+		return provider.ChatResponse{}, time.Time{}, requiredErr
 	}
 	if req.VisionCapabilities != nil && req.VisionCapabilities.Get(req.ResolvedModel.Alias) != VisionIncapable {
 		if changed := req.VisionCapabilities.LatchIncapable(req.ResolvedModel.Alias); changed {

@@ -202,7 +202,7 @@ Documentation that must ship in the same commit as a code change belongs with th
 
 ## `vision` type
 
-`vision` is offered only when the selected profile sets `sub_agents.vision` to a vision-capable model. When you paste an image, the TUI shows its ID (for example `img-1`) below your message; the orchestrator passes it as `image_id`.
+`vision` is offered whenever sub-agent delegation is enabled. It uses the selected profile's `sub_agents.vision` model when set, otherwise the profile's `default_model`. When the orchestrator cannot view images, pasted image data is sent automatically to that vision model; with an unset assignment this is the profile default, which may use a different provider than the active model. Set `sub_agents.vision` to choose where image data goes. A vision model known to reject images fails the call with an actionable error before the child starts. An unknown model that rejects images also fails the call instead of answering without the image. A provider that accepts the request but silently discards the image cannot be detected. When you paste an image, the TUI shows its ID (for example `img-1`) below your message; the orchestrator passes it as `image_id`.
 
 Children can also read image files with `read`. The image is visible only on the next model request, so a child re-reads the file if it needs the image again.
 

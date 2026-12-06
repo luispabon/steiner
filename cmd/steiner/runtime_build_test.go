@@ -405,6 +405,60 @@ models:
 	closeRuntime(&rt)
 }
 
+// TestBuildRuntimeVisionCapabilitiesFollowAvailability pins that runtime vision
+// capability is enabled by delegation availability alone, not by an explicit
+// vision model assignment.
+func TestBuildRuntimeVisionCapabilitiesFollowAvailability(t *testing.T) {
+	tests := []struct {
+		name  string
+		extra string
+		want  bool
+	}{
+		{name: "delegation enabled inherits default", want: true},
+		{name: "delegation disabled", extra: "sub_agent:\n  enabled: false\n", want: false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			useSeededModelsDevCache(t)
+			projectRoot := t.TempDir()
+			configPath := filepath.Join(projectRoot, "config.yaml")
+			writeFile(t, configPath, `providers:
+  local:
+    type: openai_compat
+    base_url: http://localhost:11434/v1
+models:
+  profiles:
+    default:
+      default_model: base
+  definitions:
+    base:
+      provider: local
+      id: base-id
+`+tt.extra)
+			cmd := &cobra.Command{}
+			cmd.SetIn(strings.NewReader(""))
+			cmd.SetOut(io.Discard)
+			cmd.SetErr(io.Discard)
+			flags := &cliFlags{configPath: configPath, trustProjectConfig: true, exec: true}
+
+			rt, err := buildRuntimeWithRoots(context.Background(), cmd, flags, projectRoot, projectRoot, "")
+			if err != nil {
+				t.Fatalf("buildRuntimeWithRoots() error = %v", err)
+			}
+			t.Cleanup(func() { closeRuntime(&rt) })
+			if rt.imageStore == nil {
+				t.Fatal("runtime image store = nil, want an image store")
+			}
+			if rt.visionCapabilities == nil {
+				t.Fatal("runtime vision capabilities = nil")
+			}
+			if got := rt.visionCapabilities.SubAgentConfigured(); got != tt.want {
+				t.Fatalf("vision SubAgentConfigured = %t, want %t", got, tt.want)
+			}
+		})
+	}
+}
+
 // TestBuildRuntimeWarmsModelsDevIndex pins that runtime construction starts the
 // models.dev warm-up for the pricer's resolver and that closing the runtime
 // cancels it.

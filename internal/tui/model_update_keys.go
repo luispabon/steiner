@@ -198,13 +198,13 @@ func (m *Model) handleNavigationKeyMsg(msg tea.KeyPressMsg) (bool, tea.Model, te
 }
 
 // handlePasteKey handles Ctrl-V: blocks the paste with an inline notice when
-// the current model can't view images and no vision sub-agent is configured
+// the current model can't view images and no vision sub-agent is available
 // to route them, otherwise proceeds with the normal clipboard paste.
 func (m *Model) handlePasteKey() (tea.Model, tea.Cmd) {
 	if m.visionCapabilities != nil &&
 		m.visionCapabilities.Get(m.primaryModel) == agent.VisionIncapable &&
 		!m.visionCapabilities.SubAgentConfigured() {
-		m.content.AppendLine(fmt.Sprintf("  %s can't view images and no vision sub-agent is configured; paste ignored. Configure sub_agent model for the \"vision\" agent type to analyse images.", m.primaryModel))
+		m.content.AppendLine(fmt.Sprintf("  %s can't view images and no vision sub-agent is available; paste ignored. Enable sub-agent delegation to analyse images with the \"vision\" agent type.", m.primaryModel))
 		m.syncViewport()
 		return m, nil
 	}

@@ -302,11 +302,14 @@ func TestProfilePreviewInheritedMarkerAndNotConfigured(t *testing.T) {
 		t.Errorf("profile default row = %q, want no inherited marker", ansi.Strip(rows[2]))
 	}
 	visionLine := ansi.Strip(rows[13])
-	if !strings.Contains(visionLine, "Not configured") {
-		t.Errorf("vision row = %q, want Not configured", visionLine)
+	if !strings.HasPrefix(visionLine, "*") {
+		t.Errorf("vision row = %q, want inherited marker", visionLine)
 	}
-	if strings.HasPrefix(visionLine, "*") {
-		t.Errorf("vision row = %q, want no inherited marker", visionLine)
+	if !strings.Contains(visionLine, "example/default") {
+		t.Errorf("vision row = %q, want inherited profile default reference", visionLine)
+	}
+	if strings.Contains(visionLine, "Not configured") {
+		t.Errorf("vision row = %q, want inherited assignment, not Not configured", visionLine)
 	}
 
 	for _, width := range []int{1, 2, 3, 4, 8, 11} {
@@ -319,6 +322,9 @@ func TestProfilePreviewInheritedMarkerAndNotConfigured(t *testing.T) {
 		}
 		if got := ansi.Strip(narrow[2]); strings.HasPrefix(got, "*") {
 			t.Errorf("width %d: profile default row = %q, want no inherited marker", width, got)
+		}
+		if got := ansi.Strip(narrow[13]); !strings.HasPrefix(got, "*") {
+			t.Errorf("width %d: vision row = %q, want inherited marker", width, got)
 		}
 		for i, row := range narrow {
 			if got := previewCellWidth(row); got > width {

@@ -33,21 +33,23 @@ func TestProfileFallbacksResolveToIsolatedDefaultModel(t *testing.T) {
 		}
 	})
 
-	t.Run("sub-agent", func(t *testing.T) {
-		var resolved string
-		deps := minimalDeps(nil)
-		deps.CurrentEffectiveAssignments = func() config.EffectiveModelAssignments { return cfg.Models.Effective }
-		deps.ModelResolver = func(alias string) (provider.Provider, provider.ResolvedModel, error) {
-			resolved = alias
-			return nil, provider.ResolvedModel{}, errors.New("stop after alias")
-		}
-		if _, _, err := resolveModel(AgentTypeExplore, deps); err == nil {
-			t.Fatal("resolveModel() error = nil, want resolver error")
-		}
-		if resolved != "fast" {
-			t.Fatalf("sub-agent resolved alias = %q, want %q", resolved, "fast")
-		}
-	})
+	for _, agentType := range []AgentType{AgentTypeExplore, AgentTypeVision} {
+		t.Run(string(agentType), func(t *testing.T) {
+			var resolved string
+			deps := minimalDeps(nil)
+			deps.CurrentEffectiveAssignments = func() config.EffectiveModelAssignments { return cfg.Models.Effective }
+			deps.ModelResolver = func(alias string) (provider.Provider, provider.ResolvedModel, error) {
+				resolved = alias
+				return nil, provider.ResolvedModel{}, errors.New("stop after alias")
+			}
+			if _, _, err := resolveModel(agentType, deps); err == nil {
+				t.Fatal("resolveModel() error = nil, want resolver error")
+			}
+			if resolved != "fast" {
+				t.Fatalf("sub-agent resolved alias = %q, want %q", resolved, "fast")
+			}
+		})
+	}
 }
 
 func loadIsolatedFastProfileConfig(t *testing.T) config.Config {

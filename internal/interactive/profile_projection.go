@@ -48,8 +48,7 @@ var (
 		{key: "research", inheritDefault: true},
 		{key: "review", inheritDefault: true},
 		{key: "sanity_check", inheritDefault: true},
-		// A blank vision alias disables the vision tool instead of inheriting.
-		{key: "vision"},
+		{key: "vision", inheritDefault: true},
 	}
 	previewOneShotRoles = []previewRoleSpec{
 		{key: "plan", inheritDefault: true},

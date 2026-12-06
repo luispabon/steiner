@@ -312,10 +312,7 @@ func inheritedPreview(defaultModel string) ProfilePreview {
 	return ProfilePreview{
 		DefaultModel: assignedPreview(defaultModel),
 		Advisor:      inheritedAssignment(defaultModel),
-		SubAgents: buildExpectedRoles(wantSubAgentRoleKeys, func(key string) ProfileAssignment {
-			if key == "vision" {
-				return ProfileAssignment{}
-			}
+		SubAgents: buildExpectedRoles(wantSubAgentRoleKeys, func(string) ProfileAssignment {
 			return inheritedAssignment(defaultModel)
 		}),
 		OneShot: buildExpectedRoles(wantOneShotRoleKeys, func(string) ProfileAssignment {

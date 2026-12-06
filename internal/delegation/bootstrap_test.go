@@ -206,6 +206,46 @@ func TestBuildChildRunUsesOverrideProviderAndModel(t *testing.T) {
 	}
 }
 
+func TestBuildChildRunRequireImagesOnlyForVisionWithImages(t *testing.T) {
+	t.Parallel()
+	deps := SubAgentHandlerDeps{
+		SubAgentCfg: config.SubAgentConfig{MaxFollowUps: 100},
+		ParentReg:   tool.NewRegistry(tool.ToolDef{Name: "read", Handler: func(context.Context, map[string]any) (any, error) { return nil, nil }}),
+		Provider:    stubProvider{},
+		Events:      output.NoopSink{},
+		WorkDir:     "/tmp/work",
+	}
+	image := provider.ImageBlock{MediaType: "image/png", Data: "abc"}
+	tests := []struct {
+		name      string
+		agentType AgentType
+		images    []provider.ImageBlock
+		want      bool
+	}{
+		{name: "vision with image", agentType: AgentTypeVision, images: []provider.ImageBlock{image}, want: true},
+		{name: "vision without image", agentType: AgentTypeVision, want: false},
+		{name: "non-vision with image", agentType: AgentTypeCode, images: []provider.ImageBlock{image}, want: false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			override := ChildBootstrapOverrides{
+				AgentType:     tt.agentType,
+				AllowedTools:  []string{"read"},
+				Provider:      deps.Provider,
+				ResolvedModel: deps.ResolvedModel,
+			}
+			spec := Spec{Task: "t", AgentID: "a", Limits: Limits{MaxTurns: 1}, Images: tt.images}
+			req, _, err := BuildChildRun(context.Background(), deps, override, spec)
+			if err != nil {
+				t.Fatalf("BuildChildRun() error = %v", err)
+			}
+			if req.RequireImages != tt.want {
+				t.Fatalf("RequireImages = %t, want %t", req.RequireImages, tt.want)
+			}
+		})
+	}
+}
+
 func TestDeriveChildLimits(t *testing.T) {
 	t.Parallel()
 	tests := []struct {

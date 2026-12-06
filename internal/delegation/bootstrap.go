@@ -147,6 +147,9 @@ func BuildChildRun(ctx context.Context, deps SubAgentHandlerDeps, override Child
 	childVision := agent.NewVisionCapabilities(false)
 	childVision.SetDerived(override.ResolvedModel.Alias, agent.VisionStateFromPtr(override.ResolvedModel.Vision))
 	req.VisionCapabilities = childVision
+	// Only a vision child carrying an image must fail closed when the image
+	// would be dropped. Follow-ups reuse this request, so they inherit it.
+	req.RequireImages = override.AgentType == AgentTypeVision && len(spec.Images) > 0
 	return req, limits, nil
 }
 

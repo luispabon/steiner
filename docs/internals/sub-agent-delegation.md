@@ -20,7 +20,7 @@ User guide: [Sub-agent delegation](../user/sub-agent-delegation.md).
 ## Tool registration
 
 - The `sub_agent` schema in `specialized_tools.go` requires `type` and six brief fields: `objective`, `context`, `deliverable`, `constraints`, `success_criteria`, and `checks`. `follow_up` requires `agent_id` and `message`. Both tools take an optional `context_from` array of agent ID strings; `contextFromSchema` builds that one property for both schemas.
-- `research` is omitted when `deps.Searcher` is nil (`registry.go`). `vision` is omitted when `Models.Effective.SubAgents["vision"]` is empty or `ImageStore` is nil, and it requires `image_id`.
+- `research` is omitted when `deps.Searcher` is nil (`registry.go`). `vision` is omitted when `VisionSubAgentAvailable` is false: delegation must be enabled and `ImageStore` non-nil. Registration does not depend on a `sub_agents.vision` assignment, and the tool requires `image_id`.
 - Per-type allowlists are in `agent_type.go` (`agentAllowlists`). `documentor` clones `codeAgentAllowlist`, so its narrower write surface is enforced by `documentorWriteScope`, not by a shorter tool list. `mergedAllowedTools` (`specialized_tools.go`) sorts and dedupes the allowed tool names.
 
 ## Write scope
@@ -121,7 +121,7 @@ Other types skip provisioning. `denyFollowUpOnDeadCodeWorktree` (`follow_up.go`)
 8. **Workflow mode.** `childWorkflowMode` (`bootstrap.go`) maps `code` to `DelegatedCodeSubAgentWorkflowMode` and `documentor` to `DelegatedDocumentorWorkflowMode`. `explore`, `research`, `evaluate`, `sanity_check`, `review`, and `vision` map to `DelegatedNonCodeChildWorkflowMode`. Other types use `DelegatedChildWorkflowMode`.
 9. **Cache key.** `CacheKeyStore.KeyFor` (`cache_keys.go`) assigns `PromptCacheKey`. Cache rules are in [Prompt caching](prompt-caching.md).
 
-Child model resolution is in `resolveModel` (`specialized_tools.go`). It uses the per-type alias from `Models.Effective.SubAgents`, else the profile's `DefaultModel`, else the parent model. Assignments are read through `CurrentEffectiveModelAssignments` on each spawn, so a profile switch reaches later spawns. A `vision` child with no alias reuses the parent model.
+Child model resolution is in `resolveModel` (`specialized_tools.go`). It uses the per-type alias from `Models.Effective.SubAgents`, else the profile's `DefaultModel`, else the parent model. Assignments are read through `CurrentEffectiveModelAssignments` on each spawn, so a profile switch reaches later spawns.
 
 ## Execution
 
@@ -188,7 +188,7 @@ Host-only diagnostics stay out of the provider payload described above.
 
 ## Vision handler
 
-`newVisionHandler` (`vision_tool.go`) validates the brief and `image_id`, resolves the image from `ImageStore`, and base64-encodes it (`loadVisionImageBlock`). It runs the child on the `sub_agents.vision` assignment with the image block in the request.
+`newVisionHandler` (`vision_tool.go`) validates the brief and `image_id`, resolves the image from `ImageStore`, and base64-encodes it (`loadVisionImageBlock`). It runs the child on the resolved `vision` assignment (an explicit `sub_agents.vision`, else the profile default) with the image block in the request. `BuildChildRun` sets `RunRequest.RequireImages` for a vision child carrying images, so normal model calls in that child send the image or fail with `agent.ErrImagesRequired`; `handleImagesForVision` leaves the image in place for such a run. Compaction calls strip images before the request and are exempt. A resolved model known to be vision-incapable (`agent.VisionStateFromPtr(resolvedModel.Vision) == agent.VisionIncapable`) is rejected before dispatch, so no child starts and no image is transmitted; unknown capability remains allowed.
 
 `ImageStore` (`internal/agent/image_store.go`) maps `img-N` IDs to `ImageRef` values. Its images directory is `.steiner/tmp/images` under the working directory.
 

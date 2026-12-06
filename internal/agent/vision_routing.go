@@ -39,6 +39,11 @@ func (p *turnProgressor) handleImagesForVision(ctx context.Context, state *RunSt
 	if !p.conversationHasPastedImages(currentMessages) && !p.conversationHasDeferredReadImages(currentMessages) {
 		return false
 	}
+	if p.request.RequireImages {
+		// Leave the image in place so the model call fails closed instead of
+		// stripping it and letting the child answer without the image.
+		return false
+	}
 
 	if vc.TakeNotify(alias) {
 		disposition := "routed"
@@ -189,11 +194,21 @@ func (p *turnProgressor) routeImageToVision(ctx context.Context, msg *Message, i
 		Continuation *struct {
 			AgentID string `json:"agent_id"`
 		} `json:"continuation"`
+		Status string `json:"status"`
+		Reason string `json:"reason"`
 		Output string `json:"output"`
 	}
 	if err := json.Unmarshal([]byte(env.Content), &result); err != nil {
 		emitEvent(p.request.Events, output.NewToolCallFinishedEvent(0, "sub_agent", callID, "", err))
 		return fmt.Errorf("unmarshal vision result: %w", err)
+	}
+
+	if result.Status == "failed" {
+		reason := result.Reason
+		if reason == "" {
+			reason = "vision sub-agent failed"
+		}
+		return p.failVisionCall(callID, errors.New(reason))
 	}
 
 	if result.Output == "" {

@@ -220,9 +220,6 @@ func resolveModel(agentType AgentType, deps SpecializedToolDeps) (provider.Provi
 	}
 	alias := strings.TrimSpace(agentModels[string(agentType)])
 	if alias == "" {
-		if agentType == AgentTypeVision {
-			return deps.Provider, deps.ResolvedModel, nil
-		}
 		alias = strings.TrimSpace(defaultModel)
 		if alias == "" {
 			return deps.Provider, deps.ResolvedModel, nil

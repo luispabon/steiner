@@ -101,7 +101,7 @@ func validateModelReferenceMap(problems *validationProblems, mapName, keyLabel s
 			continue
 		}
 		if alias == "" {
-			continue // empty alias is the documented disabled sentinel for optional sub-agents.
+			continue // empty alias means no assignment; the role inherits the profile default.
 		}
 		if !IsValidModelReference(&cfg, alias) {
 			problems.addUnsafe(fmt.Sprintf("%s[%q] %q is not defined in models.definitions or providers", mapName, key, alias))
