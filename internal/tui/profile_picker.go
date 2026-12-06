@@ -13,7 +13,11 @@ import (
 )
 
 const (
-	profilePickerMaxInnerWidth = 90
+	// profilePickerMaxInnerWidth bounds the overlay on wide terminals. The
+	// split threshold needs an inner width of 18+2+72 = 92 cells for the
+	// detail pane to reach the preview renderer's 72-cell two-column layout;
+	// this cap leaves the detail pane up to 96 cells for long references.
+	profilePickerMaxInnerWidth = 116
 	// The framed box costs six columns: a two-column border, two columns of
 	// horizontal padding, and the two spare columns the inner Width adds around
 	// the body. Vertical padding is budgeted per frame below.
@@ -24,9 +28,9 @@ const (
 	// profilePickerSplitMinInnerWidth is the narrowest inner width that keeps a
 	// fixed profile list beside a readable assignment pane.
 	profilePickerSplitMinInnerWidth = 72
-	// profilePickerSplitListWidth is the profile list width in split mode; the
-	// details take the remaining cells after the separator.
-	profilePickerSplitListWidth = 24
+	// profilePickerSplitListWidth keeps profile names in a narrow list so the
+	// detail pane gets the cells needed for its own two-column layout.
+	profilePickerSplitListWidth = 18
 	// profilePickerSplitGap is the pane divider plus the space after it.
 	profilePickerSplitGap = 2
 )
@@ -339,8 +343,9 @@ func (m profilePickerOverlay) renderWithLayout(layout profilePickerLayout) strin
 }
 
 // renderSplitBody lays the profile list and the assignment details side by side
-// at the full body height, joined by a divider column. Rows beyond a pane's
-// content are blank, so both panes start at the top and never overlap.
+// at the full body height, joined by a divider column. The list, including its
+// overflow footer, is bottom aligned so the profile pane hugs the pane floor
+// while the details start at the top. Rows beyond a pane's content are blank.
 func (m profilePickerOverlay) renderSplitBody(layout profilePickerLayout) []string {
 	left := m.renderListLines(layout)
 	right := m.renderPreviewLines(layout)
@@ -351,11 +356,12 @@ func (m profilePickerOverlay) renderSplitBody(layout profilePickerLayout) []stri
 	divider := lipgloss.NewStyle().Foreground(lipgloss.Color(theme.BorderSoft)).Render("│") + " "
 	blankLeft := strings.Repeat(" ", layout.listWidth)
 	blankRight := strings.Repeat(" ", layout.detailWidth)
+	leftStart := rows - len(left)
 	lines := make([]string, 0, rows)
 	for i := range rows {
 		leftRow := blankLeft
-		if i < len(left) {
-			leftRow = padCells(left[i], layout.listWidth)
+		if i >= leftStart {
+			leftRow = padCells(left[i-leftStart], layout.listWidth)
 		}
 		rightRow := blankRight
 		if i < len(right) {

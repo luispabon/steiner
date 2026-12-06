@@ -137,17 +137,20 @@ func TestProfilePickerLayoutResponsive(t *testing.T) {
 		wantPadding int
 		wantDivider bool
 	}{
-		{name: "wide caps inner", contentW: 200, height: 60, anchor: 4, wantValid: true, wantSplit: true, wantInner: 90, wantListW: 24, wantDetailW: 64, wantList: 8, wantPadding: 1, wantDivider: true},
-		{name: "exact cap", contentW: 96, height: 60, anchor: 4, wantValid: true, wantSplit: true, wantInner: 90, wantListW: 24, wantDetailW: 64, wantList: 8, wantPadding: 1, wantDivider: true},
+		{name: "wide caps inner", contentW: 200, height: 60, anchor: 4, wantValid: true, wantSplit: true, wantInner: 116, wantListW: 18, wantDetailW: 96, wantList: 8, wantPadding: 1, wantDivider: true},
+		{name: "cap at bound", contentW: 122, height: 60, anchor: 4, wantValid: true, wantSplit: true, wantInner: 116, wantListW: 18, wantDetailW: 96, wantList: 8, wantPadding: 1, wantDivider: true},
 		{name: "narrow no floor", contentW: 40, height: 60, anchor: 4, wantValid: true, wantInner: 34, wantListW: 34, wantDetailW: 34, wantList: 8, wantPadding: 1, wantDivider: true},
 		{name: "very narrow", contentW: 16, height: 60, anchor: 4, wantValid: true, wantInner: 10, wantListW: 10, wantDetailW: 10, wantList: 8, wantPadding: 1, wantDivider: true},
 		{name: "too narrow", contentW: 6, height: 60, anchor: 4, wantValid: false},
-		{name: "minimum rows", contentW: 80, height: 11, anchor: 4, wantValid: true, wantSplit: true, wantInner: 74, wantListW: 24, wantDetailW: 48, wantList: 1, wantPadding: 1, wantDivider: true},
-		{name: "two list rows", contentW: 80, height: 12, anchor: 4, wantValid: true, wantSplit: true, wantInner: 74, wantListW: 24, wantDetailW: 48, wantList: 2, wantPadding: 1, wantDivider: true},
-		{name: "compact padding", contentW: 80, height: 10, anchor: 4, wantValid: true, wantSplit: true, wantInner: 74, wantListW: 24, wantDetailW: 48, wantList: 2, wantPadding: 0, wantDivider: true},
-		{name: "compact no divider", contentW: 80, height: 8, anchor: 4, wantValid: true, wantSplit: true, wantInner: 74, wantListW: 24, wantDetailW: 48, wantList: 1, wantPadding: 0, wantDivider: false},
+		{name: "minimum rows", contentW: 80, height: 11, anchor: 4, wantValid: true, wantSplit: true, wantInner: 74, wantListW: 18, wantDetailW: 54, wantList: 1, wantPadding: 1, wantDivider: true},
+		{name: "two list rows", contentW: 80, height: 12, anchor: 4, wantValid: true, wantSplit: true, wantInner: 74, wantListW: 18, wantDetailW: 54, wantList: 2, wantPadding: 1, wantDivider: true},
+		{name: "compact padding", contentW: 80, height: 10, anchor: 4, wantValid: true, wantSplit: true, wantInner: 74, wantListW: 18, wantDetailW: 54, wantList: 2, wantPadding: 0, wantDivider: true},
+		{name: "compact no divider", contentW: 80, height: 8, anchor: 4, wantValid: true, wantSplit: true, wantInner: 74, wantListW: 18, wantDetailW: 54, wantList: 1, wantPadding: 0, wantDivider: false},
 		{name: "split below threshold", contentW: 77, height: 60, anchor: 4, wantValid: true, wantInner: 71, wantListW: 71, wantDetailW: 71, wantList: 8, wantPadding: 1, wantDivider: true},
-		{name: "split at threshold", contentW: 78, height: 60, anchor: 4, wantValid: true, wantSplit: true, wantInner: 72, wantListW: 24, wantDetailW: 46, wantList: 8, wantPadding: 1, wantDivider: true},
+		{name: "split at threshold", contentW: 78, height: 60, anchor: 4, wantValid: true, wantSplit: true, wantInner: 72, wantListW: 18, wantDetailW: 52, wantList: 8, wantPadding: 1, wantDivider: true},
+		{name: "detail below wide threshold", contentW: 97, height: 60, anchor: 4, wantValid: true, wantSplit: true, wantInner: 91, wantListW: 18, wantDetailW: 71, wantList: 8, wantPadding: 1, wantDivider: true},
+		{name: "detail at wide threshold", contentW: 98, height: 60, anchor: 4, wantValid: true, wantSplit: true, wantInner: 92, wantListW: 18, wantDetailW: 72, wantList: 8, wantPadding: 1, wantDivider: true},
+		{name: "detail above wide threshold", contentW: 99, height: 60, anchor: 4, wantValid: true, wantSplit: true, wantInner: 93, wantListW: 18, wantDetailW: 73, wantList: 8, wantPadding: 1, wantDivider: true},
 		{name: "too short rows", contentW: 80, height: 7, anchor: 4, wantValid: false},
 		{name: "anchor consumes height", contentW: 80, height: 60, anchor: 60, wantValid: false},
 	} {
@@ -676,10 +679,11 @@ func TestProfilePickerSplitPaneLayout(t *testing.T) {
 			t.Fatalf("body row %d divider cell = %q, want │: %q", i, got, stripANSI(line))
 		}
 	}
-	left, right := pickerSplitPaneText(body[0], layout)
+	left, _ := pickerSplitPaneText(body[len(body)-layout.listRows], layout)
 	if got := strings.TrimRight(stripANSI(left), " "); !strings.HasPrefix(got, "> default") {
-		t.Errorf("first pane row left = %q, want the focused default entry", got)
+		t.Errorf("first bottom-aligned pane row left = %q, want the focused default entry", got)
 	}
+	_, right := pickerSplitPaneText(body[0], layout)
 	if got := strings.TrimSpace(stripANSI(right)); got != "default" {
 		t.Errorf("first pane row right = %q, want the preview heading", got)
 	}
@@ -694,6 +698,92 @@ func TestProfilePickerSplitPaneLayout(t *testing.T) {
 	}
 	if got, minWidth := ansi.StringWidth(lines[0]), pickerSplitTextStart+layout.listWidth+profilePickerSplitGap+layout.detailWidth; got < minWidth {
 		t.Errorf("box width = %d, want at least the %d cells of both panes", got, minWidth)
+	}
+}
+
+// TestProfilePickerSplitBottomAlignsProfiles keeps the profile list and its
+// overflow footer on the pane floor while the details start at the top.
+func TestProfilePickerSplitBottomAlignsProfiles(t *testing.T) {
+	t.Parallel()
+	styles := testStyles(theme.AccentAmber)
+	names := pickerFooterNames(12)
+	p := newProfilePickerOverlay(styles).OpenWithPreviews(names, names[0], pickerPreviewMap(names[0]))
+
+	const contentW, height = 120, 30
+	layout := p.layout(contentW, height, 0)
+	if !layout.split || !layout.showMore {
+		t.Fatalf("layout = %+v, want a split with a list footer", layout)
+	}
+	body := pickerSplitBodyLines(t, p.ViewWithGeometry(contentW, height, 0), layout)
+	leftContentRows := layout.listRows + 1 // list rows plus the overflow footer
+	if leftContentRows >= len(body) {
+		t.Fatalf("body rows = %d, want blank rows above the %d left content rows", len(body), leftContentRows)
+	}
+	for i := 0; i < len(body)-leftContentRows; i++ {
+		left, _ := pickerSplitPaneText(body[i], layout)
+		if got := strings.TrimSpace(stripANSI(left)); got != "" {
+			t.Fatalf("left pane row %d = %q, want blank above the bottom-aligned list", i, got)
+		}
+	}
+	focused, _ := pickerSplitPaneText(body[len(body)-leftContentRows], layout)
+	if got := strings.TrimRight(stripANSI(focused), " "); !strings.HasPrefix(got, "> item-00") {
+		t.Fatalf("focused row = %q, want the bottom-aligned first profile", got)
+	}
+	footer, _ := pickerSplitPaneText(body[len(body)-1], layout)
+	if got := strings.TrimSpace(stripANSI(footer)); !strings.Contains(got, "… and 4 more") {
+		t.Fatalf("last left pane row = %q, want the overflow footer", got)
+	}
+}
+
+// TestProfilePickerSplitDetailColumnsFollowPaneWidth checks the integrated
+// detail pane switches to two side-by-side columns exactly at the preview
+// renderer's wide threshold.
+func TestProfilePickerSplitDetailColumnsFollowPaneWidth(t *testing.T) {
+	t.Parallel()
+	styles := testStyles(theme.AccentAmber)
+	p := newProfilePickerOverlay(styles).OpenWithPreviews([]string{"default"}, "default", pickerPreviewMap("default"))
+
+	for _, tc := range []struct {
+		name        string
+		contentW    int
+		detailWidth int
+		wantColumns bool
+	}{
+		{name: "below threshold", contentW: 97, detailWidth: 71, wantColumns: false},
+		{name: "at threshold", contentW: 98, detailWidth: 72, wantColumns: true},
+		{name: "above threshold", contentW: 99, detailWidth: 73, wantColumns: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			layout := p.layout(tc.contentW, 30, 0)
+			if !layout.split || layout.detailWidth != tc.detailWidth {
+				t.Fatalf("layout = %+v, want a split with a %d-cell detail pane", layout, tc.detailWidth)
+			}
+			body := pickerSplitBodyLines(t, p.ViewWithGeometry(tc.contentW, 30, 0), layout)
+			sameRow := ""
+			for _, line := range body {
+				_, right := pickerSplitPaneText(line, layout)
+				plain := stripANSI(right)
+				if strings.Contains(plain, "Core") && strings.Contains(plain, "Sub-agents") {
+					sameRow = plain
+					break
+				}
+			}
+			if (sameRow != "") != tc.wantColumns {
+				t.Fatalf("Core and Sub-agents on one row = %v, want %v (detail width %d)", sameRow != "", tc.wantColumns, layout.detailWidth)
+			}
+			if tc.wantColumns {
+				coreCol := strings.Index(sameRow, "Core")
+				subCol := strings.Index(sameRow, "Sub-agents")
+				wantSubCol := (layout.detailWidth-profilePreviewPaneGap)/2 + profilePreviewPaneGap
+				if subCol <= coreCol {
+					t.Fatalf("Sub-agents column = %d, want to the right of Core at %d: %q", subCol, coreCol, sameRow)
+				}
+				if got := ansi.StringWidth(sameRow[:subCol]); got != wantSubCol {
+					t.Fatalf("Sub-agents heading column = %d, want %d: %q", got, wantSubCol, sameRow)
+				}
+			}
+		})
 	}
 }
 
@@ -793,7 +883,7 @@ func TestProfilePickerSplitDetailScroll(t *testing.T) {
 	names := []string{"default", "fast"}
 	p := newProfilePickerOverlay(styles).OpenWithPreviews(names, "default", pickerPreviewMap(names...))
 
-	const contentW, height = 120, 24
+	const contentW, height = 120, 18
 	layout := p.layout(contentW, height, 0)
 	if !layout.split || layout.detailRows >= len(p.previewRows(layout.detailWidth)) {
 		t.Fatalf("layout = %+v, want a split with overflowing details", layout)
@@ -807,11 +897,12 @@ func TestProfilePickerSplitDetailScroll(t *testing.T) {
 
 	_, firstRight := pickerSplitPaneText(before[0], layout)
 	_, secondRight := pickerSplitPaneText(after[0], layout)
-	if got := strings.TrimSpace(stripANSI(firstRight)); got != "default" {
-		t.Fatalf("right pane before scroll = %q, want the heading", got)
+	details := p.previewRows(layout.detailWidth)
+	if got, want := stripANSI(firstRight), stripANSI(padCells(details[0], layout.detailWidth)); got != want {
+		t.Fatalf("right pane before scroll = %q, want the heading row %q", got, want)
 	}
-	if got := strings.TrimSpace(stripANSI(secondRight)); got != "Core" {
-		t.Fatalf("right pane after scroll = %q, want the second detail row", got)
+	if got, want := stripANSI(secondRight), stripANSI(padCells(details[1], layout.detailWidth)); got != want {
+		t.Fatalf("right pane after scroll = %q, want the exact second detail row %q", got, want)
 	}
 	for i := range after {
 		leftBefore, _ := pickerSplitPaneText(before[i], layout)
@@ -846,9 +937,22 @@ func TestProfilePickerSplitFilterUpdatesPanes(t *testing.T) {
 	layout := p.layout(contentW, height, 0)
 	view := p.ViewWithGeometry(contentW, height, 0)
 	body := pickerSplitBodyLines(t, view, layout)
-	left, _ := pickerSplitPaneText(body[0], layout)
-	if got := strings.TrimRight(stripANSI(left), " "); !strings.HasPrefix(got, "> beta") {
-		t.Fatalf("left pane first row = %q, want the filtered entry", got)
+	leftRows := layout.listRows
+	if layout.showMore {
+		leftRows++
+	}
+	if leftRows == 0 || leftRows > len(body) {
+		t.Fatalf("left rows = %d, body rows = %d", leftRows, len(body))
+	}
+	for i := 0; i < len(body)-leftRows; i++ {
+		left, _ := pickerSplitPaneText(body[i], layout)
+		if got := strings.TrimSpace(stripANSI(left)); got != "" {
+			t.Fatalf("left pane row %d = %q, want blank above the bottom-aligned filter result", i, got)
+		}
+	}
+	focused, _ := pickerSplitPaneText(body[len(body)-leftRows], layout)
+	if got := strings.TrimRight(stripANSI(focused), " "); !strings.HasPrefix(got, "> beta") {
+		t.Fatalf("focused row = %q, want the bottom-aligned filtered entry", got)
 	}
 	for i, line := range body {
 		left, _ := pickerSplitPaneText(line, layout)
@@ -901,6 +1005,79 @@ func TestProfilePickerSplitUnicodeFitsPanes(t *testing.T) {
 	}
 	if !strings.Contains(stripANSI(view), "…") {
 		t.Fatalf("long unicode name or reference was not clipped with an ellipsis:\n%s", stripANSI(view))
+	}
+}
+
+// TestProfilePickerSplitTwoColumnUnicodeFitsPanes checks wide-character
+// profile names stay inside the narrow list pane and CJK and emoji references
+// fit the two-column detail pane.
+func TestProfilePickerSplitTwoColumnUnicodeFitsPanes(t *testing.T) {
+	t.Parallel()
+	styles := testStyles(theme.AccentAmber)
+	preview := interactive.ProfilePreview{
+		DefaultModel:       interactive.ProfileAssignment{Reference: strings.Repeat("モデル", 20)},
+		Advisor:            interactive.ProfileAssignment{Reference: strings.Repeat("🚀", 20)},
+		CompactionFallback: interactive.ProfileAssignment{Reference: strings.Repeat("薄圧", 20)},
+		SubAgents: []interactive.ProfileRoleAssignment{
+			{Key: "code", Assignment: interactive.ProfileAssignment{Reference: strings.Repeat("サブ", 20)}},
+			{Key: "review", Assignment: interactive.ProfileAssignment{Reference: strings.Repeat("確認", 20)}},
+		},
+	}
+	for _, tc := range []struct {
+		name     string
+		selected string
+	}{
+		{name: "cjk name", selected: strings.Repeat("名", 20)},
+		{name: "emoji name", selected: "🚀" + strings.Repeat("🚀", 20)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			p := newProfilePickerOverlay(styles).OpenWithPreviews(
+				[]string{tc.selected}, tc.selected, map[string]interactive.ProfilePreview{tc.selected: preview},
+			)
+			const contentW, height = 120, 30
+			layout := p.layout(contentW, height, 0)
+			if !layout.split || layout.detailWidth < profilePreviewWideMinWidth {
+				t.Fatalf("layout = %+v, want a split with a two-column detail pane", layout)
+			}
+			view := p.ViewWithGeometry(contentW, height, 0)
+			body := pickerSplitBodyLines(t, view, layout)
+			dividerCol := pickerSplitTextStart + layout.listWidth
+			columns := false
+			rightClipped := false
+			for i, line := range body {
+				if got, maxWidth := ansi.StringWidth(line), contentW; got > maxWidth {
+					t.Fatalf("body row %d width = %d, want at most %d", i, got, maxWidth)
+				}
+				if got := stripANSI(ansi.Cut(line, dividerCol, dividerCol+1)); got != "│" {
+					t.Fatalf("body row %d divider cell = %q, want │", i, got)
+				}
+				left, right := pickerSplitPaneText(line, layout)
+				if got := ansi.StringWidth(left); got != layout.listWidth {
+					t.Fatalf("body row %d left pane = %d cells, want %d", i, got, layout.listWidth)
+				}
+				if got := ansi.StringWidth(right); got != layout.detailWidth {
+					t.Fatalf("body row %d right pane = %d cells, want %d", i, got, layout.detailWidth)
+				}
+				plainRight := stripANSI(right)
+				if core, sub := strings.Index(plainRight, "Core"), strings.Index(plainRight, "Sub-agents"); core >= 0 && sub > core {
+					columns = true
+				}
+				if strings.Contains(plainRight, "…") {
+					rightClipped = true
+				}
+			}
+			if !columns {
+				t.Fatalf("detail pane did not render Core and Sub-agents side by side:\n%s", stripANSI(view))
+			}
+			if !rightClipped {
+				t.Fatalf("wide-character references were not clipped in the detail pane:\n%s", stripANSI(view))
+			}
+			focused, _ := pickerSplitPaneText(body[len(body)-1], layout)
+			if got := strings.TrimRight(stripANSI(focused), " "); !strings.HasSuffix(got, "…") {
+				t.Fatalf("focused list row = %q, want a clipped wide-character name", got)
+			}
+		})
 	}
 }
 
