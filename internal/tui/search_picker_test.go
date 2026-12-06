@@ -207,8 +207,8 @@ func TestUpdateSearchPickerWithPageSizeNavigation(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			query, selection, scrollOffset, candidates, allEntries, filter := searchPickerFixture(10)
-			selection, scrollOffset = tc.startSelection, tc.startScrollOffset
+			query, _, _, candidates, allEntries, filter := searchPickerFixture(10)
+			selection, scrollOffset := tc.startSelection, tc.startScrollOffset
 			result := updateSearchPickerWithPageSize(&query, &selection, &scrollOffset, &candidates, allEntries, tc.pageSize, tc.msg, filter)
 			if result != searchPickerHandled {
 				t.Fatalf("result = %v, want searchPickerHandled", result)
