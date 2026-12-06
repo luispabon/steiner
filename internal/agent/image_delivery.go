@@ -155,40 +155,49 @@ func ResolveImageDelivery(messages []Message, index int) ([]Message, bool) {
 }
 
 // NormalizePendingImageDeliveries quarantines pending markers in every saved
-// generation. Only raw messages contribute; summary copies are discarded as
-// markers and cannot retain the original pending text. No content is submitted.
+// generation. Raw messages are replaced by their retained context or removed;
+// summary copies only lose the marker, and a summary copy can be the sole
+// surviving holder of a record after compaction, so its records move too.
+// Records dedupe by ID across generations and existing recoveries. No content
+// is submitted.
 func NormalizePendingImageDeliveries(lineage ConversationLineage) ConversationLineage {
 	next := lineage.Clone()
 	seen := make(map[string]struct{}, len(next.ImageRecoveries))
 	for _, record := range next.ImageRecoveries {
 		seen[record.ID] = struct{}{}
 	}
+	moveRecords := func(records []ImageRecoveryRecord) {
+		for _, record := range records {
+			if _, exists := seen[record.ID]; exists {
+				continue
+			}
+			record.Status = ImageRecoveryDeliveryUnconfirmed
+			next.ImageRecoveries = append(next.ImageRecoveries, cloneImageRecoveryRecords([]ImageRecoveryRecord{record})[0])
+			seen[record.ID] = struct{}{}
+		}
+	}
 	for i := range next.Generations {
 		generation := &next.Generations[i]
 		for j := range generation.SummaryPrefix {
-			if generation.SummaryPrefix[j].PendingImageDelivery() != nil {
-				generation.SummaryPrefix[j] = withPendingImageDelivery(generation.SummaryPrefix[j], nil)
-			}
-		}
-		for j := range generation.Messages {
-			message := generation.Messages[j]
-			if message.PendingImageDelivery() == nil {
+			pending := generation.SummaryPrefix[j].PendingImageDelivery()
+			if pending == nil {
 				continue
 			}
+			moveRecords(pending.Records)
+			generation.SummaryPrefix[j] = withPendingImageDelivery(generation.SummaryPrefix[j], nil)
+		}
+		for j := 0; j < len(generation.Messages); j++ {
+			message := generation.Messages[j]
 			pending := message.PendingImageDelivery()
+			if pending == nil {
+				continue
+			}
+			moveRecords(pending.Records)
 			if pending.Retained.Role != "" || pending.Retained.Content != "" {
 				generation.Messages[j] = withPendingImageDelivery(Message{Role: pending.Retained.Role, Content: pending.Retained.Content, Source: pending.Retained.Source, RequestText: pending.Retained.RequestText, Timestamp: message.Timestamp}, nil)
 			} else {
 				generation.Messages = append(generation.Messages[:j], generation.Messages[j+1:]...)
 				j--
-			}
-			for _, record := range pending.Records {
-				if _, exists := seen[record.ID]; exists {
-					continue
-				}
-				record.Status = ImageRecoveryDeliveryUnconfirmed
-				next.ImageRecoveries = append(next.ImageRecoveries, cloneImageRecoveryRecords([]ImageRecoveryRecord{record})[0])
-				seen[record.ID] = struct{}{}
 			}
 		}
 	}

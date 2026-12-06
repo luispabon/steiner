@@ -82,6 +82,26 @@ func TestConversationDriverImageDrainKeepsExactProvenance(t *testing.T) {
 	call.finish()
 }
 
+func TestConversationDriverSnapshotClonesPendingRecords(t *testing.T) {
+	t.Parallel()
+	msg := withPendingImageDelivery(Message{Role: MessageRoleUser, Content: "images"}, &PendingImageDelivery{
+		Retained: RetainedImageContext{Role: MessageRoleUser, Content: "retained"},
+		Records:  []ImageRecoveryRecord{{ID: "record", Text: "original", Images: []ImageReference{{ID: "img"}}, Status: ImageRecoveryDeliveryUnconfirmed}},
+	})
+	h := newDriverHarness(t, []Message{msg}, nil)
+	snap := h.d.Snapshot()
+	if len(snap.Conversation) != 1 || snap.Conversation[0].PendingImageDelivery() == nil {
+		t.Fatalf("snapshot conversation = %+v", snap.Conversation)
+	}
+	snap.Conversation[0].PendingImageDelivery().Retained.Content = "mutated"
+	snap.Conversation[0].PendingImageDelivery().Records[0].Text = "mutated"
+	snap.Conversation[0].PendingImageDelivery().Records[0].Images[0].ID = "mutated"
+	live := h.d.Snapshot().Conversation[0].PendingImageDelivery()
+	if live.Retained.Content != "retained" || live.Records[0].Text != "original" || live.Records[0].Images[0].ID != "img" {
+		t.Fatalf("snapshot mutation reached live driver state: %+v", live)
+	}
+}
+
 func TestConversationDriverTakeBackRacingDrain(t *testing.T) {
 	t.Parallel()
 	for i := range 50 {
