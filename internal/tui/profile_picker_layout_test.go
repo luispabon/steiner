@@ -60,6 +60,53 @@ func TestProfilePickerLayoutBudgetMonotonic(t *testing.T) {
 	}
 }
 
+// A names-only picker has no preview entry, so split mode must not let the
+// missing preview take the list rows that keep the focused candidate visible.
+func TestProfilePickerLayoutNamesOnlyKeepsFocusedRow(t *testing.T) {
+	t.Parallel()
+	styles := testStyles(theme.AccentAmber)
+	names := pickerFooterNames(12)
+	focused := names[4]
+	p := newProfilePickerOverlay(styles).Open(names, focused)
+
+	for _, tc := range []struct {
+		name          string
+		width, height int
+		anchor        int
+		wantList      int
+	}{
+		{name: "reported narrow short", width: 78, height: 4, anchor: 0, wantList: 1},
+		{name: "narrow short two rows", width: 78, height: 5, anchor: 0, wantList: 2},
+		{name: "anchored composer", width: 80, height: 8, anchor: 4, wantList: 1},
+		{name: "wide short", width: 120, height: 6, anchor: 0, wantList: 3},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			layout := p.layout(tc.width, tc.height, tc.anchor)
+			if !layout.valid || !layout.split {
+				t.Fatalf("valid=%v split=%v, want a valid split layout (layout %+v)", layout.valid, layout.split, layout)
+			}
+			if layout.listRows != tc.wantList {
+				t.Fatalf("listRows = %d, want %d (layout %+v)", layout.listRows, tc.wantList, layout)
+			}
+
+			view := p.ViewWithGeometry(tc.width, tc.height, tc.anchor)
+			lines := strings.Split(view, "\n")
+			if len(lines) > tc.height-tc.anchor {
+				t.Fatalf("rendered %d rows, budget %d", len(lines), tc.height-tc.anchor)
+			}
+			for row, line := range lines {
+				if cells := ansi.StringWidth(line); cells > tc.width {
+					t.Fatalf("row %d rendered %d cells, want at most %d", row, cells, tc.width)
+				}
+			}
+			if plain := ansi.Strip(view); !strings.Contains(plain, "> "+focused) {
+				t.Fatalf("focused row %q is not visible:\n%s", focused, plain)
+			}
+		})
+	}
+}
+
 func boolRows(value bool) int {
 	if value {
 		return 1

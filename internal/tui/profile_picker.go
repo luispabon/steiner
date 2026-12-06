@@ -247,6 +247,7 @@ func (m profilePickerOverlay) allocateBody(layout *profilePickerLayout, budget i
 	}
 	bodyRows := budget - chrome
 	if extra == 2 {
+		// Keep one row idle so vertical padding at the next height costs one content row, not two.
 		bodyRows--
 	}
 	growth := 0
@@ -255,11 +256,9 @@ func (m profilePickerOverlay) allocateBody(layout *profilePickerLayout, budget i
 	}
 
 	listRows := min(listFloor, candidates, bodyRows)
-	if layout.split && budget < coreNeed {
+	// A missing preview (names-only picker) must not cap the list rows.
+	if layout.split && budget < coreNeed && minPreview > 0 {
 		listRows = min(listRows, minPreview)
-	}
-	if !layout.split && budget < coreNeed && candidates > listFloor && bodyRows > listRows {
-		listRows = min(listRows, bodyRows-1)
 	}
 	if layout.split {
 		if growth > 0 {
