@@ -340,9 +340,15 @@ func TestProfilePreviewInheritedMarkerAndNotConfigured(t *testing.T) {
 		t.Fatalf("rows = %d, want 24", len(rows))
 	}
 
+	// An unset compaction fallback is displayed as absent, not inherited.
+	compactionRow := ansi.Strip(rows[3])
+	if !strings.Contains(compactionRow, "Not configured") || strings.Contains(compactionRow, profilePreviewMarker) || strings.Contains(compactionRow, "example/default") {
+		t.Errorf("compaction row = %q, want Not configured without an inherited reference or marker", compactionRow)
+	}
+
 	// Inherited rows keep the reference column that starts at cell 22 and put
 	// the marker after the inherited reference.
-	for _, row := range []int{3, 6, 7, 8, 11, 12, 13, 17, 18, 19, 20, 21, 22, 23} {
+	for _, row := range []int{6, 7, 8, 11, 12, 13, 17, 18, 19, 20, 21, 22, 23} {
 		line := ansi.Strip(rows[row])
 		if !strings.HasSuffix(line, "example/default"+profilePreviewMarker) {
 			t.Errorf("row %d = %q, want the reference followed by the inherited marker", row, line)
@@ -373,7 +379,10 @@ func TestProfilePreviewInheritedMarkerAndNotConfigured(t *testing.T) {
 		if len(narrow) != len(rows) {
 			t.Fatalf("width %d: rows = %d, want %d", width, len(narrow), len(rows))
 		}
-		for _, row := range []int{3, 23} {
+		if got := ansi.Strip(narrow[3]); strings.Contains(got, profilePreviewMarker) || strings.Contains(got, "example/default") {
+			t.Errorf("width %d: compaction row = %q, want no inherited reference or marker", width, got)
+		}
+		for _, row := range []int{23} {
 			if got := ansi.Strip(narrow[row]); !strings.HasSuffix(got, profilePreviewMarker) {
 				t.Errorf("width %d: inherited row %d = %q, want trailing marker", width, row, got)
 			}
@@ -399,7 +408,7 @@ func TestProfilePreviewInheritedMarkerSurvivesReferenceTruncation(t *testing.T) 
 	})["unicode"]
 
 	const width = 20
-	line := renderProfilePreview(preview, "unicode", width, styles)[3]
+	line := renderProfilePreview(preview, "unicode", width, styles)[2]
 	plain := ansi.Strip(line)
 	if got := previewCellWidth(line); got != width {
 		t.Fatalf("row is %d cells, want %d: %q", got, width, plain)
