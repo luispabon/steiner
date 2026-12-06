@@ -473,6 +473,61 @@ func TestUsageSpendAndCreditsRows(t *testing.T) {
 	}
 }
 
+func TestUsageResetCreditRows(t *testing.T) {
+	t.Parallel()
+	available := 2
+	f := usageTestFrame(t, quota.AccountView{
+		ProviderType: "codex",
+		DisplayAlias: "work",
+		Latest: &quota.Snapshot{
+			ResetCreditsAvailable: &available,
+			ResetCredits: []quota.ResetCredit{
+				{ResetType: "codex_rate_limits", ExpiresAt: time.Date(2026, 12, 13, 4, 11, 9, 0, time.UTC)},
+				{ResetType: "codex_rate_limits", ExpiresAt: time.Date(2026, 10, 1, 9, 0, 0, 0, time.UTC)},
+				{ResetType: "codex_rate_limits", ExpiresAt: time.Date(2026, 12, 12, 20, 32, 51, 524107000, time.UTC)},
+			},
+		},
+	})
+	lines := usageStrippedLines(f)
+	want := []string{
+		"  resets       2 available",
+		"  reset 1      expires 2026-12-12 20:32:51 UTC",
+		"  reset 2      expires 2026-12-13 04:11:09 UTC",
+	}
+	if len(lines) != 4 || lines[1] != want[0] || lines[2] != want[1] || lines[3] != want[2] {
+		t.Errorf("got %q, want reset rows %q", lines, want)
+	}
+}
+
+func TestUsageResetCreditRowsHiddenWithoutAvailableCount(t *testing.T) {
+	t.Parallel()
+	zero := 0
+	tests := []struct {
+		name      string
+		available *int
+	}{
+		{"nil count", nil},
+		{"zero count", &zero},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			f := usageTestFrame(t, quota.AccountView{
+				ProviderType: "codex",
+				DisplayAlias: "work",
+				Latest: &quota.Snapshot{
+					ResetCreditsAvailable: tt.available,
+					ResetCredits: []quota.ResetCredit{
+						{ResetType: "codex_rate_limits", ExpiresAt: usageTestNow.Add(48 * time.Hour)},
+					},
+				},
+			})
+			if lines := usageStrippedLines(f); len(lines) != 1 {
+				t.Errorf("got %q, want only the header row", lines)
+			}
+		})
+	}
+}
+
 func TestUsageSpendOnlyRowHasNoDuplicateLabel(t *testing.T) {
 	t.Parallel()
 	f := usageTestFrame(t, quota.AccountView{

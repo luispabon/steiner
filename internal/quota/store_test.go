@@ -2,10 +2,12 @@ package quota
 
 import (
 	"bytes"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -66,6 +68,69 @@ func TestStoreRoundTrip(t *testing.T) {
 	}
 	if !sameState(latest["b"], b1) {
 		t.Errorf("Latest[b] = %+v, want %+v", latest["b"], b1)
+	}
+}
+
+func TestStoreRoundTripResetCredits(t *testing.T) {
+	requireFileLocking(t)
+	path := filepath.Join(t.TempDir(), "quota-history.json")
+	store := NewStore(path)
+	snap := sampleSnapshot("a", testBase, 10)
+	snap.ResetCreditsAvailable = ptr(2)
+	snap.ResetCredits = []ResetCredit{
+		{ResetType: "codex_rate_limits", ExpiresAt: testBase.Add(24 * time.Hour)},
+		{ResetType: "codex_rate_limits", ExpiresAt: testBase.Add(48 * time.Hour)},
+	}
+	if err := store.Append(snap, snap.FetchedAt); err != nil {
+		t.Fatalf("Append: %v", err)
+	}
+
+	latest, err := store.Latest()
+	if err != nil {
+		t.Fatalf("Latest: %v", err)
+	}
+	got, ok := latest["a"]
+	if !ok {
+		t.Fatal("Latest() missing account a")
+	}
+	if !sameState(got, snap) {
+		t.Errorf("stored snapshot = %+v, want reset credits %+v", got, snap.ResetCredits)
+	}
+
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read store: %v", err)
+	}
+	var file struct {
+		Version int `json:"version"`
+	}
+	if err := json.Unmarshal(data, &file); err != nil {
+		t.Fatalf("decode store: %v", err)
+	}
+	if file.Version != storeVersion {
+		t.Errorf("store version = %d, want %d", file.Version, storeVersion)
+	}
+	for _, key := range []string{`"reset_credits_available":2`, `"reset_credits":[`} {
+		if !strings.Contains(string(data), key) {
+			t.Errorf("store file missing %s: %s", key, data)
+		}
+	}
+}
+
+func TestStoreOmitsAbsentResetCredits(t *testing.T) {
+	requireFileLocking(t)
+	path := filepath.Join(t.TempDir(), "quota-history.json")
+	store := NewStore(path)
+	snap := sampleSnapshot("a", testBase, 10)
+	if err := store.Append(snap, snap.FetchedAt); err != nil {
+		t.Fatalf("Append: %v", err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read store: %v", err)
+	}
+	if strings.Contains(string(data), "reset_credits") {
+		t.Errorf("store file wrote absent reset credits: %s", data)
 	}
 }
 

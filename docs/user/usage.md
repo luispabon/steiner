@@ -19,7 +19,7 @@ Opening the dashboard shows the stored values at once and refreshes every accoun
 
 | Provider type | Source | Shows |
 | --- | --- | --- |
-| `codex` | ChatGPT usage endpoint, using your Codex sign-in, plus rate-limit information on normal Codex responses. | Rate-limit windows, the plan, and credits. |
+| `codex` | ChatGPT usage and reset-credits endpoints, using your Codex sign-in, plus rate-limit information on normal Codex responses. | Rate-limit windows, the plan, credits, and the banked reset count and expiries. |
 | `claude_subscription` | The `claude` CLI's usage reply, plus the usage check Steiner makes before each turn. | Five-hour and weekly windows, extra weekly windows when reported, and the plan. |
 | `opencode_go` | OpenCode's usage endpoint. | Rolling, weekly, and monthly windows. |
 | `openrouter` | OpenRouter's key endpoint. | Budgets or the key limit, and daily, weekly, and monthly spend. |
@@ -40,6 +40,7 @@ Each account has its own block:
 - **Windows.** A bar, the percentage used, and the reset time, such as `14:05 (2h05m)` or `Thu 09:41 (1d17h)`. The bar changes to warning style from 75% and error style from 90%. Standard window lengths show as `5h`, `daily`, `weekly`, or `monthly`.
 - **Budgets.** `used / limit` in the currency the provider reports, the period, and the reset time, such as `$40.00 / $50.00` or `€40.00 / €50.00`. A currency with no known symbol shows as a code prefix, such as `GBP 40.00`. Spend without a limit appears under `spend`.
 - **Credits.** A text row, when the provider reports credits.
+- **Banked resets.** For Codex, a `resets` row with how many banked rate-limit resets the account has, followed by up to two rows with the soonest expiry times, each an exact UTC time. Expired resets are never shown. Steiner only reads the reset-credits endpoint; it never redeems a reset.
 
 A failed fetch keeps the previous values and shows the error in the header.
 
@@ -67,6 +68,8 @@ The window start is inferred from the reset time and is not observed. The five-h
 - **Opening the dashboard or pressing `r`** fetches every account, whatever the age of its data.
 - **During normal use**, Steiner records usage that responses already carry: Codex rate-limit information and the Claude usage check before each turn. This makes no extra requests.
 - **When a run finishes**, each account the run used is fetched again if its data is older than `tui.quota_refresh_interval` (default `5m`). See the [`tui` block](configuration.md#tui-block).
+
+A Codex refresh reads the usage endpoint and then the reset-credits endpoint. If the reset-credits read fails, the usage, plan, credits, and reset count already read stay in place.
 
 For Claude, Steiner reads usage through a running `claude` CLI session and never reads Claude credential files. If no session is running, opening the dashboard or pressing `r` starts a background CLI session that stays open until Steiner exits. The end-of-run refresh never starts one; with no running session it shows `no live claude session` and keeps the previous values.
 

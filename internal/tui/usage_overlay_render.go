@@ -127,6 +127,21 @@ func usageAccountLines(f usageFrame, v quota.AccountView) []string {
 	if snap.Credits != "" {
 		lines = append(lines, usageRow("credits", snap.Credits))
 	}
+	return appendResetCreditLines(lines, f, snap)
+}
+
+// appendResetCreditLines appends the banked rate-limit reset rows: the available
+// count and up to two soonest unexpired expiries in UTC. It renders nothing when
+// the provider reports no available resets.
+func appendResetCreditLines(lines []string, f usageFrame, snap *quota.Snapshot) []string {
+	if snap.ResetCreditsAvailable == nil || *snap.ResetCreditsAvailable <= 0 {
+		return lines
+	}
+	lines = append(lines, usageRow("resets", fmt.Sprintf("%d available", *snap.ResetCreditsAvailable)))
+	for i, credit := range quota.UnexpiredResetCredits(snap.ResetCredits, f.now) {
+		expiry := credit.ExpiresAt.UTC().Format("2006-01-02 15:04:05") + " UTC"
+		lines = append(lines, usageRow(fmt.Sprintf("reset %d", i+1), "expires "+expiry))
+	}
 	return lines
 }
 

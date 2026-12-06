@@ -80,9 +80,9 @@ func (o usageOverlayState) Close() usageOverlayState {
 // number of lines their body renders. The count comes from a render, so it
 // cannot drift from the body. Refresh state and width do not change the line
 // count because rows are truncated, never wrapped. A window's empty-by forecast
-// drops its row once its time has passed, so the body can be shorter than the
-// cached count until the next views load; View clamps the stored scroll offset
-// to the body it renders.
+// and an expired banked reset drop their rows once their times pass, so the body
+// can be shorter than the cached count until the next views load; View clamps the
+// stored scroll offset to the body it renders.
 func (o usageOverlayState) withViews(views []quota.AccountView) usageOverlayState {
 	o.views = views
 	o.bodyCount = len(o.bodyLines())
@@ -141,8 +141,8 @@ func (o usageOverlayState) Update(msg tea.Msg) (usageOverlayState, tea.Cmd) {
 }
 
 // View renders the overlay, or "" while it is closed. It clamps the stored
-// scroll offset to the body it renders, because a window forecast that expires
-// drops its row while bodyCount still counts it.
+// scroll offset to the body it renders, because a window forecast or reset
+// expiry that has passed drops its row while bodyCount still counts it.
 func (o *usageOverlayState) View() string {
 	if !o.IsOpen() {
 		return ""
