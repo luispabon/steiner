@@ -6,6 +6,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/x/ansi"
 
 	"github.com/luispabon/steiner/internal/interactive"
 	"github.com/luispabon/steiner/internal/tui/theme"
@@ -312,8 +313,11 @@ func (m profilePickerOverlay) renderSearchHeader(innerW int) string {
 	prefixText, _ := truncateMatchedText("/profile", nil, innerW)
 	styledPrefix := m.styles.Accent.Render(prefixText)
 	lineWidth := lipgloss.Width(styledPrefix) + 1
-	if lineWidth >= innerW {
-		return lipgloss.NewStyle().Width(innerW).MaxWidth(innerW).Render(styledPrefix)
+	// A typed query needs at least one cell for the text and one for the
+	// cursor. Without them pickerQuery.View sets a zero textinput width, which
+	// renders the whole query and wraps the header.
+	if lineWidth >= innerW || (m.query.Value() != "" && innerW-lineWidth-1 < 1) {
+		return fitHeaderLine(styledPrefix, innerW)
 	}
 
 	name, hasName := m.SelectedName()
@@ -331,7 +335,14 @@ func (m profilePickerOverlay) renderSearchHeader(innerW int) string {
 			}
 		}
 	}
-	return lipgloss.NewStyle().Width(innerW).MaxWidth(innerW).Render(m.query.View(innerW, styledPrefix, hint))
+	return fitHeaderLine(m.query.View(innerW, styledPrefix, hint), innerW)
+}
+
+// fitHeaderLine truncates an ANSI-styled header to width cells and pads it.
+// lipgloss Width wraps before MaxWidth truncates, so composing a wide query
+// that way leaves newlines in the row; truncate directly instead.
+func fitHeaderLine(line string, width int) string {
+	return padCells(ansi.Truncate(line, max(0, width), ""), width)
 }
 
 func (m profilePickerOverlay) listWindow(listRows int) int {

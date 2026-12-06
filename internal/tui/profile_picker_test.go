@@ -322,27 +322,63 @@ func TestProfilePickerSearchHeaderFitsNarrowWidths(t *testing.T) {
 	t.Parallel()
 	styles := testStyles(theme.AccentAmber)
 	longName := strings.Repeat("名", 60)
-	selected := newProfilePickerOverlay(styles).OpenWithPreviews([]string{longName}, longName, pickerPreviewMap(longName))
-	typed := newProfilePickerOverlay(styles).Open([]string{"default"}, "")
-	typed, _ = typed.Update(tea.KeyPressMsg{Code: 'a', Text: "a"})
+	names := []string{"default", longName}
+	populated := newProfilePickerOverlay(styles).OpenWithPreviews(names, longName, pickerPreviewMap(names...))
+	bare := newProfilePickerOverlay(styles).Open(nil, "")
 
-	for _, tc := range []struct {
+	queries := []struct {
+		name  string
+		value string
+	}{
+		{name: "empty", value: ""},
+		{name: "one ascii", value: "x"},
+		{name: "thirty ascii", value: strings.Repeat("abcdef", 5)},
+		{name: "cjk", value: strings.Repeat("日本語", 5)},
+		{name: "emoji", value: strings.Repeat("🚀", 10)},
+	}
+	for _, source := range []struct {
 		name   string
 		picker profilePickerOverlay
 	}{
-		{name: "empty placeholder", picker: newProfilePickerOverlay(styles).Open(nil, "")},
-		{name: "selected unicode name", picker: selected},
-		{name: "typed query", picker: typed},
+		{name: "no selection", picker: bare},
+		{name: "selected name", picker: populated},
 	} {
-		for innerW := 1; innerW <= 9; innerW++ {
-			line := tc.picker.renderSearchHeader(innerW)
-			if strings.Contains(line, "\n") {
-				t.Errorf("%s inner width %d: header wrapped: %q", tc.name, innerW, ansi.Strip(line))
-			}
-			if got := ansi.StringWidth(line); got > innerW {
-				t.Errorf("%s inner width %d: header is %d cells: %q", tc.name, innerW, got, ansi.Strip(line))
+		for _, query := range queries {
+			p := source.picker
+			p.query.SetValue(query.value)
+			for innerW := 1; innerW <= 40; innerW++ {
+				line := p.renderSearchHeader(innerW)
+				if strings.Contains(line, "\n") {
+					t.Errorf("%s query %s inner width %d: header wrapped: %q", source.name, query.name, innerW, ansi.Strip(line))
+				}
+				if got := ansi.StringWidth(line); got != innerW {
+					t.Errorf("%s query %s inner width %d: header is %d cells: %q", source.name, query.name, innerW, got, ansi.Strip(line))
+				}
 			}
 		}
+	}
+}
+
+func TestProfilePickerSearchHeaderShowsQueryTailAndCursor(t *testing.T) {
+	t.Parallel()
+	styles := testStyles(theme.AccentAmber)
+	p := newProfilePickerOverlay(styles).Open([]string{"default"}, "")
+	query := "abcdefghijklmnopqrstuvwxyz"
+	p.query.SetValue(query)
+
+	const innerW = 24
+	line := p.renderSearchHeader(innerW)
+	if strings.Contains(line, "\n") {
+		t.Fatalf("normal width header wrapped: %q", ansi.Strip(line))
+	}
+	if got := ansi.StringWidth(line); got != innerW {
+		t.Fatalf("normal width header is %d cells, want %d: %q", got, innerW, ansi.Strip(line))
+	}
+	if plain := strings.TrimRight(ansi.Strip(line), " "); !strings.HasSuffix(plain, "qrstuvwxyz") {
+		t.Errorf("scrolled query tail missing: %q", plain)
+	}
+	if !strings.Contains(line, "\x1b[7;") {
+		t.Errorf("query cursor is not rendered: %q", line)
 	}
 }
 
@@ -379,6 +415,37 @@ func TestProfilePickerNarrowGeometryNeverOverflows(t *testing.T) {
 				for i, line := range lines {
 					if got := ansi.StringWidth(line); got > contentW {
 						t.Errorf("%s width %d height %d row %d: %d cells, want at most %d: %q", tc.name, contentW, height, i, got, contentW, ansi.Strip(line))
+					}
+				}
+			}
+		}
+	}
+}
+
+func TestProfilePickerTypedQueryNarrowGeometryFits(t *testing.T) {
+	t.Parallel()
+	styles := testStyles(theme.AccentAmber)
+	longName := strings.Repeat("名", 20)
+	p := newProfilePickerOverlay(styles).OpenWithPreviews(
+		[]string{"default", longName}, longName, pickerPreviewMap("default", longName),
+	)
+	p.query.SetValue(strings.Repeat("abcdef", 5))
+
+	for contentW := 1; contentW <= 40; contentW++ {
+		for height := 1; height <= 24; height++ {
+			for _, anchor := range []int{0, 2, 4, 9} {
+				available := height - anchor
+				view := p.ViewWithGeometry(contentW, height, anchor)
+				if view == "" {
+					continue
+				}
+				lines := strings.Split(view, "\n")
+				if len(lines) > available {
+					t.Fatalf("width %d height %d anchor %d: %d rows for %d available", contentW, height, anchor, len(lines), available)
+				}
+				for i, line := range lines {
+					if got := ansi.StringWidth(line); got > contentW {
+						t.Fatalf("width %d height %d anchor %d row %d: %d cells, want at most %d", contentW, height, anchor, i, got, contentW)
 					}
 				}
 			}
