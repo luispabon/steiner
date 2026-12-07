@@ -89,10 +89,12 @@ type storeFile struct {
 	Entries       []storeEntry `json:"entries"`
 }
 
-// fileLocker abstracts platform-specific file locking.
+// fileLocker abstracts platform-specific file locking. fd is the store's open
+// handle on dataPath+".lock"; dataPath is the store file being protected, which
+// only the windows locker needs to take its own byte-range lock on that sibling.
 type fileLocker interface {
-	lock(fd uintptr) error
-	unlock(fd uintptr) error
+	lock(fd uintptr, dataPath string) error
+	unlock(fd uintptr, dataPath string) error
 }
 
 // store manages durable persistence of cache stats.
@@ -301,11 +303,11 @@ func (s *store) writeBatch(deltas map[bucketKey]*bucket) error {
 	}
 	defer f.Close() //nolint:errcheck
 
-	if err := s.locker.lock(f.Fd()); err != nil {
+	if err := s.locker.lock(f.Fd(), s.path); err != nil {
 		return fmt.Errorf("lock store file: %w", err)
 	}
 	defer func() {
-		_ = s.locker.unlock(f.Fd())
+		_ = s.locker.unlock(f.Fd(), s.path)
 	}()
 
 	currentData, err := os.ReadFile(s.path)

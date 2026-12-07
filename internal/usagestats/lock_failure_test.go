@@ -10,36 +10,58 @@ import (
 	"time"
 )
 
-// failingFileLocker stands in for a platform whose file locking is unavailable.
-type failingFileLocker struct{}
+// failingFileLocker stands in for a locker whose lock is unavailable: either an
+// unspecified acquisition failure or a platform that cannot lock at all.
+type failingFileLocker struct{ err error }
 
-func (failingFileLocker) lock(uintptr) error   { return errors.New("locking unsupported") }
-func (failingFileLocker) unlock(uintptr) error { return nil }
+func (f failingFileLocker) lock(uintptr, string) error {
+	if f.err != nil {
+		return f.err
+	}
+	return errors.New("locking unsupported")
+}
 
-// TestStoreWriteFailsClosedWhenLockFails proves a lock failure aborts the write
-// instead of persisting unlocked and clobbering concurrent writers.
+func (failingFileLocker) unlock(uintptr, string) error { return nil }
+
+// TestStoreWriteFailsClosedWhenLockFails proves an unsupported lock and an
+// ordinary acquisition error both abort the write instead of persisting
+// unlocked and clobbering concurrent writers.
 func TestStoreWriteFailsClosedWhenLockFails(t *testing.T) {
-	dir := t.TempDir()
-	path := filepath.Join(dir, "cache-stats.json")
-
-	oldPath := storePath
-	t.Cleanup(func() { storePath = oldPath })
-	storePath = func() string { return path }
-
-	s := newStore(newMockClock(time.Date(2024, 6, 21, 12, 0, 0, 0, time.UTC)).Now)
-	s.locker = failingFileLocker{}
-
-	err := s.writeBatch(map[bucketKey]*bucket{
-		{providerAlias: "p", providerType: "openai", backendModelID: "m"}: {Requests: 1},
-	})
-	if err == nil {
-		t.Fatal("write succeeded, want lock error")
+	tests := []struct {
+		name    string
+		lockErr error
+	}{
+		{name: "acquisition error", lockErr: nil},
+		{name: "locking unsupported", lockErr: errLockingUnsupported},
 	}
-	if !strings.Contains(err.Error(), "lock store file") {
-		t.Fatalf("write error = %v, want wrapped lock failure", err)
-	}
-	if _, statErr := os.Stat(path); !os.IsNotExist(statErr) {
-		t.Fatalf("store file written despite lock failure: %v", statErr)
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			path := filepath.Join(dir, "cache-stats.json")
+
+			oldPath := storePath
+			t.Cleanup(func() { storePath = oldPath })
+			storePath = func() string { return path }
+
+			s := newStore(newMockClock(time.Date(2024, 6, 21, 12, 0, 0, 0, time.UTC)).Now)
+			s.locker = failingFileLocker{err: tc.lockErr}
+
+			err := s.writeBatch(map[bucketKey]*bucket{
+				{providerAlias: "p", providerType: "openai", backendModelID: "m"}: {Requests: 1},
+			})
+			if err == nil {
+				t.Fatal("write succeeded, want lock error")
+			}
+			if !strings.Contains(err.Error(), "lock store file") {
+				t.Fatalf("write error = %v, want wrapped lock failure", err)
+			}
+			if tc.lockErr != nil && !errors.Is(err, tc.lockErr) {
+				t.Fatalf("write error = %v, want it to wrap %v", err, tc.lockErr)
+			}
+			if _, statErr := os.Stat(path); !os.IsNotExist(statErr) {
+				t.Fatalf("store file written despite lock failure: %v", statErr)
+			}
+		})
 	}
 }
 
