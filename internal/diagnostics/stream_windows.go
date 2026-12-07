@@ -10,8 +10,8 @@ import (
 	"syscall"
 )
 
-// maxPathWithoutPrefix is the length from which extendedLengthPath prefixes a
-// path; os.OpenFile applies the same conversion before opening.
+// maxPathWithoutPrefix is the absolute-path length from which a Windows path
+// needs the \\?\ prefix; os.OpenFile applies the same conversion before opening.
 const maxPathWithoutPrefix = 248
 
 // streamFileAccess is the access package syscall requests for
@@ -77,21 +77,40 @@ func createStreamFile(path string) (syscall.Handle, error) {
 }
 
 // extendedLengthPath converts path for CreateFile beyond MAX_PATH, as
-// os.OpenFile does before calling the same API: short paths and paths already
-// carrying a \\?\ or \\.\ prefix pass through, and longer paths are made
-// absolute and prefixed, with UNC paths using \\?\UNC\ instead.
+// os.OpenFile does before calling the same API: a path already carrying an
+// extended, device or NT prefix passes through, a path whose absolute form is
+// short is returned unchanged, and a long one is prefixed with \\?\ or
+// \\?\UNC\ (syscall.FullPath also folds . and .. lexically).
 func extendedLengthPath(path string) (string, error) {
-	if len(path) < maxPathWithoutPrefix || strings.HasPrefix(path, `\\?\`) || strings.HasPrefix(path, `\\.\`) {
+	if hasWindowsPathPrefix(path) {
 		return path, nil
 	}
 	absolute, err := syscall.FullPath(path)
 	if err != nil {
 		return "", err
 	}
+	if len(absolute) < maxPathWithoutPrefix {
+		return path, nil
+	}
 	if strings.HasPrefix(absolute, `\\`) {
 		return `\\?\UNC\` + absolute[2:], nil
 	}
 	return `\\?\` + absolute, nil
+}
+
+// hasWindowsPathPrefix reports whether path already names an extended, device
+// or NT object path, which CreateFile must receive unchanged. Extended and
+// device forms accept either separator at positions 0, 1 and 3, as os.OpenFile
+// does.
+func hasWindowsPathPrefix(path string) bool {
+	if len(path) < 4 {
+		return false
+	}
+	separator := func(b byte) bool { return b == '\\' || b == '/' }
+	if separator(path[0]) && separator(path[1]) && (path[2] == '?' || path[2] == '.') && separator(path[3]) {
+		return true
+	}
+	return separator(path[0]) && path[1] == '?' && path[2] == '?' && separator(path[3])
 }
 
 // replaceStream replaces path with tmpPath using Root.Rename, which asks for
