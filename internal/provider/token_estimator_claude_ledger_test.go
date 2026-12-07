@@ -12,6 +12,7 @@ import (
 	"runtime"
 	"slices"
 	"sync"
+	"testing"
 	"time"
 
 	"github.com/luispabon/steiner/internal/fsatomic"
@@ -234,12 +235,12 @@ func (l *claudeLedger) complete(id int, obs *claudeLedgerObservation, launchErr 
 	return rec, nil
 }
 
-// commit writes attempts as the whole ledger file and then syncs the directory so
-// the rename survives a crash. fsatomic syncs the file but not its directory. A
-// failed file write leaves the in-memory state unchanged. A failed directory sync
-// happens after the rename, so the new state is kept, counted, and the session is
-// poisoned: the write may or may not be durable, and no attempt may be burned or
-// reused on that basis.
+// commit writes attempts as the whole ledger file and then calls l.syncDir so the
+// rename into place is durable where the platform can sync a directory. fsatomic
+// syncs the file but not its directory. A failed file write leaves the in-memory
+// state unchanged. A failed directory sync happens after the rename, so the new
+// state is kept, counted, and the session is poisoned: the write may or may not be
+// durable, and no attempt may be burned or reused on that basis.
 func (l *claudeLedger) commit(attempts []claudeLedgerRecord) error {
 	data, err := claudeLedgerEncode(attempts)
 	if err != nil {
@@ -258,8 +259,8 @@ func (l *claudeLedger) commit(attempts []claudeLedgerRecord) error {
 
 // claudeLedgerSyncDir fsyncs dir so a rename inside it is durable. Windows cannot
 // fsync a directory: FlushFileBuffers needs a writable handle and os.Open opens
-// read-only. NTFS journals metadata, so the rename still replays after a crash,
-// but that durability is weaker than a POSIX directory fsync.
+// read-only. The sync is a no-op there, so this code gives no crash-durability
+// guarantee for the rename on Windows.
 func claudeLedgerSyncDir(dir string) error {
 	if runtime.GOOS == "windows" {
 		return nil
@@ -276,6 +277,23 @@ func claudeLedgerSyncDir(dir string) error {
 		return fmt.Errorf("close attempt ledger dir: %w", err)
 	}
 	return nil
+}
+
+// The real directory sync reports a missing directory where a directory can be
+// fsynced. The Windows guard returns nil without touching the path.
+func TestClaudeLedgerSyncDirMissingDir(t *testing.T) {
+	t.Parallel()
+	dir := filepath.Join(t.TempDir(), "missing")
+	err := claudeLedgerSyncDir(dir)
+	if runtime.GOOS == "windows" {
+		if err != nil {
+			t.Fatalf("sync missing dir err = %v, want nil from the Windows no-op", err)
+		}
+		return
+	}
+	if !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("sync missing dir err = %v, want fs.ErrNotExist", err)
+	}
 }
 
 // claudeLedgerLoad reads and verifies the ledger file in dir.
