@@ -2,6 +2,7 @@ package provider
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -151,13 +152,15 @@ func TestParseCodexResetCreditsBody(t *testing.T) {
 		want      []quota.ResetCredit
 	}{
 		{
-			name:      "normalizes the live payload shape",
+			name:      "normalizes a fixture with mixed entries",
 			body:      string(fixture),
 			now:       codexQuotaTestTime(1765000000),
 			wantCount: ptrInt(3),
 			want: []quota.ResetCredit{
 				{ResetType: "codex_rate_limits", ExpiresAt: tie},
 				{ResetType: "other_limit", ExpiresAt: tie},
+				{ResetType: "codex_rate_limits", ExpiresAt: time.Date(2099, 1, 3, 0, 0, 0, 0, time.UTC)},
+				{ResetType: "codex_rate_limits", ExpiresAt: time.Date(2099, 12, 12, 20, 32, 51, 524107000, time.UTC)},
 			},
 		},
 		{
@@ -166,8 +169,36 @@ func TestParseCodexResetCreditsBody(t *testing.T) {
 			now:       tie,
 			wantCount: ptrInt(3),
 			want: []quota.ResetCredit{
+				{ResetType: "codex_rate_limits", ExpiresAt: time.Date(2099, 1, 3, 0, 0, 0, 0, time.UTC)},
 				{ResetType: "codex_rate_limits", ExpiresAt: time.Date(2099, 12, 12, 20, 32, 51, 524107000, time.UTC)},
 			},
+		},
+		{
+			name: "unavailable statuses are ignored",
+			body: `{"credits":[
+				{"reset_type":"a","expires_at":"2099-01-01T00:00:00Z"},
+				{"reset_type":"b","expires_at":"2099-01-01T00:00:00Z","status":"redeemed"},
+				{"reset_type":"c","expires_at":"2099-01-01T00:00:00Z","status":""},
+				{"reset_type":"d","expires_at":"2099-01-01T00:00:00Z","status":"AVAILABLE"}
+			]}`,
+			now: codexQuotaTestTime(1765000000),
+			want: []quota.ResetCredit{
+				{ResetType: "a", ExpiresAt: time.Date(2099, 1, 1, 0, 0, 0, 0, time.UTC)},
+				{ResetType: "c", ExpiresAt: time.Date(2099, 1, 1, 0, 0, 0, 0, time.UTC)},
+				{ResetType: "d", ExpiresAt: time.Date(2099, 1, 1, 0, 0, 0, 0, time.UTC)},
+			},
+		},
+		{
+			name:      "count without credits",
+			body:      `{"available_count":2}`,
+			now:       codexQuotaTestTime(1765000000),
+			wantCount: ptrInt(2),
+		},
+		{
+			name:      "only expired credits",
+			body:      `{"available_count":1,"credits":[{"reset_type":"a","expires_at":"2020-01-01T00:00:00Z"}]}`,
+			now:       codexQuotaTestTime(1765000000),
+			wantCount: ptrInt(1),
 		},
 		{
 			name: "empty body reports no count or credits",
@@ -308,6 +339,31 @@ func codexQuotaTestClient(t *testing.T, serverURL string) *http.Client {
 	return &http.Client{Transport: codexQuotaTestRedirect{target: target}}
 }
 
+// codexQuotaTestFailDetail sends every request to the test server except the
+// reset-credits request, which fails at the transport layer.
+type codexQuotaTestFailDetail struct {
+	target *url.URL
+}
+
+func (rt codexQuotaTestFailDetail) RoundTrip(req *http.Request) (*http.Response, error) {
+	if req.URL.Path == "/backend-api/wham/rate-limit-reset-credits" {
+		return nil, errors.New("reset credits unavailable")
+	}
+	clone := req.Clone(req.Context())
+	clone.URL.Scheme = rt.target.Scheme
+	clone.URL.Host = rt.target.Host
+	return http.DefaultTransport.RoundTrip(clone)
+}
+
+func codexQuotaTestFailDetailClient(t *testing.T, serverURL string) *http.Client {
+	t.Helper()
+	target, err := url.Parse(serverURL)
+	if err != nil {
+		t.Fatalf("parse server URL: %v", err)
+	}
+	return &http.Client{Transport: codexQuotaTestFailDetail{target: target}}
+}
+
 func TestCodexQuotaFetcherFetch(t *testing.T) {
 	body := codexQuotaTestRead(t, "codex_wham_usage.json")
 	codexQuotaTestWriteToken(t, codexQuotaTestTokenPath(t), `{"access_token":"tok-1","token_type":"Bearer","expiry":"2099-01-01T00:00:00Z","account_id":"acct-1"}`)
@@ -362,6 +418,7 @@ func TestCodexQuotaFetcherResetCreditsDetail(t *testing.T) {
 		name        string
 		status      int
 		body        string
+		failDetail  bool
 		wantCount   int
 		wantCredits int
 	}{
@@ -370,7 +427,7 @@ func TestCodexQuotaFetcherResetCreditsDetail(t *testing.T) {
 			status:      http.StatusOK,
 			body:        string(fixture),
 			wantCount:   3,
-			wantCredits: 2,
+			wantCredits: 4,
 		},
 		{
 			name:        "detail without count keeps wham count",
@@ -378,6 +435,18 @@ func TestCodexQuotaFetcherResetCreditsDetail(t *testing.T) {
 			body:        `{"credits":[{"reset_type":"codex_rate_limits","expires_at":"2099-01-01T00:00:00Z"}]}`,
 			wantCount:   1,
 			wantCredits: 1,
+		},
+		{
+			name:      "detail count without credits",
+			status:    http.StatusOK,
+			body:      `{"available_count":2}`,
+			wantCount: 2,
+		},
+		{
+			name:      "detail with only expired credits",
+			status:    http.StatusOK,
+			body:      `{"available_count":2,"credits":[{"reset_type":"codex_rate_limits","expires_at":"2020-01-01T00:00:00Z"}]}`,
+			wantCount: 2,
 		},
 		{
 			name:      "detail server error keeps wham count",
@@ -389,6 +458,11 @@ func TestCodexQuotaFetcherResetCreditsDetail(t *testing.T) {
 			status:    http.StatusOK,
 			body:      "{",
 			wantCount: 1,
+		},
+		{
+			name:       "detail transport error keeps wham count",
+			failDetail: true,
+			wantCount:  1,
 		},
 	}
 	for _, tt := range tests {
@@ -408,21 +482,27 @@ func TestCodexQuotaFetcherResetCreditsDetail(t *testing.T) {
 			}))
 			defer server.Close()
 
-			snap, err := NewCodexQuotaFetcher(codexQuotaTestClient(t, server.URL)).Fetch(context.Background(), quota.FetchOptions{})
+			client := codexQuotaTestClient(t, server.URL)
+			if tt.failDetail {
+				client = codexQuotaTestFailDetailClient(t, server.URL)
+			}
+			snap, err := NewCodexQuotaFetcher(client).Fetch(context.Background(), quota.FetchOptions{})
 			if err != nil {
 				t.Fatalf("Fetch() error = %v", err)
 			}
-			if detail == nil {
-				t.Fatal("no reset-credits request")
-			}
-			if detail.URL.Path != "/backend-api/wham/rate-limit-reset-credits" {
-				t.Errorf("detail path = %q", detail.URL.Path)
-			}
-			if got := detail.Header.Get("Authorization"); got != "Bearer tok-1" {
-				t.Errorf("detail Authorization = %q, want Bearer tok-1", got)
-			}
-			if got := detail.Header.Get("ChatGPT-Account-Id"); got != "acct-1" {
-				t.Errorf("detail ChatGPT-Account-Id = %q, want acct-1", got)
+			if !tt.failDetail {
+				if detail == nil {
+					t.Fatal("no reset-credits request")
+				}
+				if detail.URL.Path != "/backend-api/wham/rate-limit-reset-credits" {
+					t.Errorf("detail path = %q", detail.URL.Path)
+				}
+				if got := detail.Header.Get("Authorization"); got != "Bearer tok-1" {
+					t.Errorf("detail Authorization = %q, want Bearer tok-1", got)
+				}
+				if got := detail.Header.Get("ChatGPT-Account-Id"); got != "acct-1" {
+					t.Errorf("detail ChatGPT-Account-Id = %q, want acct-1", got)
+				}
 			}
 			if snap.ResetCreditsAvailable == nil || *snap.ResetCreditsAvailable != tt.wantCount {
 				t.Errorf("ResetCreditsAvailable = %v, want %d", snap.ResetCreditsAvailable, tt.wantCount)

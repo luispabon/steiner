@@ -24,6 +24,10 @@ const codexQuotaUsageURL = "https://chatgpt.com/backend-api/wham/usage"
 // rate-limit resets. Steiner only reads it; it never redeems a reset.
 const codexQuotaResetCreditsURL = "https://chatgpt.com/backend-api/wham/rate-limit-reset-credits"
 
+// codexQuotaResetCreditsTimeout bounds the detail request on its own, so a slow
+// reset-credits endpoint cannot hold the usage snapshot past this budget.
+const codexQuotaResetCreditsTimeout = 3 * time.Second
+
 // codexQuotaMaxBody bounds how much of a wham/usage response is read.
 const codexQuotaMaxBody = 1 << 20
 
@@ -172,12 +176,14 @@ type codexQuotaResetCredits struct {
 type codexQuotaResetCredit struct {
 	ResetType string `json:"reset_type"`
 	ExpiresAt string `json:"expires_at"`
+	// Status is optional; an empty status is treated as available.
+	Status string `json:"status"`
 }
 
 // parseCodexResetCreditsBody decodes a reset-credits body into the count the
-// endpoint reports and the unexpired credits to show. Credits with a missing or
-// unparseable expiry are dropped, as are expired credits. A missing count stays
-// nil.
+// endpoint reports and the unexpired available credits to show. A credit with a
+// known status other than "available" is ignored, as are credits with a missing,
+// unparseable, or past expiry. A missing count stays nil.
 func parseCodexResetCreditsBody(body []byte, now time.Time) (*int, []quota.ResetCredit, error) {
 	var payload codexQuotaResetCredits
 	if err := json.Unmarshal(body, &payload); err != nil {
@@ -185,6 +191,9 @@ func parseCodexResetCreditsBody(body []byte, now time.Time) (*int, []quota.Reset
 	}
 	credits := make([]quota.ResetCredit, 0, len(payload.Credits))
 	for _, c := range payload.Credits {
+		if status := strings.TrimSpace(c.Status); status != "" && !strings.EqualFold(status, "available") {
+			continue
+		}
 		expiresAt, err := time.Parse(time.RFC3339, c.ExpiresAt)
 		if err != nil {
 			continue
@@ -194,11 +203,13 @@ func parseCodexResetCreditsBody(body []byte, now time.Time) (*int, []quota.Reset
 	return payload.AvailableCount, quota.UnexpiredResetCredits(credits, now), nil
 }
 
-// fetchResetCredits reads the banked reset-credits detail. It is best effort: a
-// failed request or decode leaves the usage snapshot untouched and reports
-// ok=false, so the caller keeps the count from wham/usage.
+// fetchResetCredits reads the banked reset-credits detail. It is best effort:
+// every failure below reports ok=false, leaving the usage snapshot and the count
+// from wham/usage in place rather than failing the whole fetch.
 func (f *codexQuotaFetcher) fetchResetCredits(ctx context.Context, client *http.Client, auth CodexAuth) (*int, []quota.ResetCredit, bool) {
-	req, err := codexQuotaNewRequest(ctx, codexQuotaResetCreditsURL, auth)
+	detailCtx, cancel := context.WithTimeout(ctx, codexQuotaResetCreditsTimeout)
+	defer cancel()
+	req, err := codexQuotaNewRequest(detailCtx, codexQuotaResetCreditsURL, auth)
 	if err != nil {
 		return nil, nil, false
 	}

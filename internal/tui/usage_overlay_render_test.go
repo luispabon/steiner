@@ -499,6 +499,35 @@ func TestUsageResetCreditRows(t *testing.T) {
 	}
 }
 
+func TestUsageResetCreditRowsFitNarrowWidth(t *testing.T) {
+	t.Parallel()
+	available := 2
+	f := usageTestFrame(t, quota.AccountView{
+		ProviderType: "codex",
+		DisplayAlias: "work",
+		Latest: &quota.Snapshot{
+			ResetCreditsAvailable: &available,
+			ResetCredits: []quota.ResetCredit{
+				{ResetType: "codex_rate_limits", ExpiresAt: time.Date(2026, 12, 12, 20, 32, 51, 0, time.UTC)},
+			},
+		},
+	})
+	f.width = 30
+	lines := usageStrippedLines(f)
+	if len(lines) != 3 {
+		t.Fatalf("got %d lines, want header, count and one expiry: %q", len(lines), lines)
+	}
+	if want := "  resets       2 available"; lines[1] != want {
+		t.Errorf("count row = %q, want %q", lines[1], want)
+	}
+	if w := lipgloss.Width(lines[2]); w > f.width {
+		t.Errorf("expiry row %q width %d exceeds %d", lines[2], w, f.width)
+	}
+	if !strings.HasSuffix(lines[2], "…") {
+		t.Errorf("expiry row %q is not truncated with an ellipsis", lines[2])
+	}
+}
+
 func TestUsageResetCreditRowsHiddenWithoutAvailableCount(t *testing.T) {
 	t.Parallel()
 	zero := 0

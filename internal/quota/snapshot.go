@@ -164,14 +164,10 @@ func sameResetTime(a, b time.Time) bool {
 	return a.Sub(b).Abs() <= resetsAtTolerance
 }
 
-// maxResetCredits is how many banked reset expiries a snapshot keeps and the
-// dashboard shows.
-const maxResetCredits = 2
-
 // UnexpiredResetCredits returns the credits that expire after now, with
-// duplicate reset type and expiry pairs removed, sorted by expiry and then
-// reset type, and capped at the number the dashboard shows. It returns nil when
-// none remain.
+// duplicate reset type and expiry pairs removed and sorted by expiry and then
+// reset type. It keeps every unexpired credit; callers that display a subset cap
+// the result themselves. It returns nil when none remain.
 func UnexpiredResetCredits(credits []ResetCredit, now time.Time) []ResetCredit {
 	seen := make(map[ResetCredit]struct{}, len(credits))
 	out := make([]ResetCredit, 0, len(credits))
@@ -192,9 +188,6 @@ func UnexpiredResetCredits(credits []ResetCredit, now time.Time) []ResetCredit {
 		}
 		return strings.Compare(a.ResetType, b.ResetType)
 	})
-	if len(out) > maxResetCredits {
-		out = out[:maxResetCredits]
-	}
 	if len(out) == 0 {
 		return nil
 	}

@@ -112,10 +112,11 @@ func TestUnexpiredResetCredits(t *testing.T) {
 			want: []ResetCredit{
 				{ResetType: "codex_rate_limits", ExpiresAt: early},
 				{ResetType: "other_limit", ExpiresAt: early},
+				{ResetType: "codex_rate_limits", ExpiresAt: late},
 			},
 		},
 		{
-			name: "caps at the displayed count",
+			name: "keeps every unexpired credit beyond the display cap",
 			credits: []ResetCredit{
 				{ResetType: "codex_rate_limits", ExpiresAt: late},
 				{ResetType: "codex_rate_limits", ExpiresAt: early},
@@ -125,6 +126,7 @@ func TestUnexpiredResetCredits(t *testing.T) {
 			want: []ResetCredit{
 				{ResetType: "codex_rate_limits", ExpiresAt: early},
 				{ResetType: "codex_rate_limits", ExpiresAt: late},
+				{ResetType: "codex_rate_limits", ExpiresAt: third},
 			},
 		},
 		{

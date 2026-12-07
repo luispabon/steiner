@@ -69,7 +69,7 @@ The window start is inferred from the reset time and is not observed. The five-h
 - **During normal use**, Steiner records usage that responses already carry: Codex rate-limit information and the Claude usage check before each turn. This makes no extra requests.
 - **When a run finishes**, each account the run used is fetched again if its data is older than `tui.quota_refresh_interval` (default `5m`). See the [`tui` block](configuration.md#tui-block).
 
-A Codex refresh reads the usage endpoint and then the reset-credits endpoint. If the reset-credits read fails, the usage, plan, credits, and reset count already read stay in place.
+A Codex refresh reads the usage endpoint and then the reset-credits endpoint. If the reset-credits read fails, the usage, plan, credits, and reset count already read stay in place, but the expiry rows can be missing until the next successful read.
 
 For Claude, Steiner reads usage through a running `claude` CLI session and never reads Claude credential files. If no session is running, opening the dashboard or pressing `r` starts a background CLI session that stays open until Steiner exits. The end-of-run refresh never starts one; with no running session it shows `no live claude session` and keeps the previous values.
 

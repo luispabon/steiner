@@ -113,6 +113,17 @@ func TestMergePassiveResetCredits(t *testing.T) {
 			credits: prev.ResetCredits,
 		},
 		{
+			name: "count without expiries drops previous expiries",
+			obs: Snapshot{
+				AccountKey:            "a",
+				ResetCreditsAvailable: ptr(1),
+				FetchedAt:             obsAt,
+				Source:                SourcePassive,
+			},
+			want:    ptr(1),
+			credits: nil,
+		},
+		{
 			name:    "observation with reset credits replaces previous",
 			obs:     obs,
 			want:    ptr(0),

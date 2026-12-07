@@ -14,13 +14,15 @@ import (
 )
 
 const (
-	usageBarCells     = 24
-	usageLabelWidth   = 13
-	usageWarnPercent  = 75
-	usageErrorPercent = 90
-	usageEmptyText    = "No configured providers report subscription usage."
-	usageDay          = 24 * time.Hour
-	usageWeek         = 7 * usageDay
+	usageBarCells   = 24
+	usageLabelWidth = 13
+	// usageResetCreditRows caps the banked reset expiries the overlay shows.
+	usageResetCreditRows = 2
+	usageWarnPercent     = 75
+	usageErrorPercent    = 90
+	usageEmptyText       = "No configured providers report subscription usage."
+	usageDay             = 24 * time.Hour
+	usageWeek            = 7 * usageDay
 )
 
 // usageLevel classifies a usage percentage for styling.
@@ -131,16 +133,18 @@ func usageAccountLines(f usageFrame, v quota.AccountView) []string {
 }
 
 // appendResetCreditLines appends the banked rate-limit reset rows: the available
-// count and up to two soonest unexpired expiries in UTC. It renders nothing when
-// the provider reports no available resets.
+// count and up to usageResetCreditRows soonest unexpired expiries in UTC. It
+// renders nothing when the provider reports no available resets, and fits each
+// row to the frame width.
 func appendResetCreditLines(lines []string, f usageFrame, snap *quota.Snapshot) []string {
 	if snap.ResetCreditsAvailable == nil || *snap.ResetCreditsAvailable <= 0 {
 		return lines
 	}
-	lines = append(lines, usageRow("resets", fmt.Sprintf("%d available", *snap.ResetCreditsAvailable)))
-	for i, credit := range quota.UnexpiredResetCredits(snap.ResetCredits, f.now) {
+	lines = append(lines, usageFit(usageRow("resets", fmt.Sprintf("%d available", *snap.ResetCreditsAvailable)), f.width))
+	credits := quota.UnexpiredResetCredits(snap.ResetCredits, f.now)
+	for i, credit := range credits[:min(len(credits), usageResetCreditRows)] {
 		expiry := credit.ExpiresAt.UTC().Format("2006-01-02 15:04:05") + " UTC"
-		lines = append(lines, usageRow(fmt.Sprintf("reset %d", i+1), "expires "+expiry))
+		lines = append(lines, usageFit(usageRow(fmt.Sprintf("reset %d", i+1), "expires "+expiry), f.width))
 	}
 	return lines
 }

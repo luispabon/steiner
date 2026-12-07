@@ -3,9 +3,11 @@ package quota
 // mergePassive overlays a passive observation onto prev and returns a new
 // snapshot. Observed windows overwrite earlier windows with the same Label, and
 // windows not observed are kept. Empty ProviderType, Plan, and Credits keep the
-// previous values. A non-empty Budgets list replaces the previous budgets, and a
-// reset-credit count or list in the observation replaces the previous one. The
-// result takes the observation's FetchedAt and Source.
+// previous values. A non-empty Budgets list replaces the previous budgets. A
+// reset-credit count in the observation replaces the previous count and drops
+// previous expiries unless the observation carries its own; an expiry list
+// without a count replaces the previous list. The result takes the
+// observation's FetchedAt and Source.
 func mergePassive(prev, obs Snapshot) Snapshot {
 	out := prev
 	out.Windows = append([]Window(nil), prev.Windows...)
@@ -26,6 +28,9 @@ func mergePassive(prev, obs Snapshot) Snapshot {
 	}
 	if obs.ResetCreditsAvailable != nil {
 		out.ResetCreditsAvailable = obs.ResetCreditsAvailable
+		if len(obs.ResetCredits) == 0 {
+			out.ResetCredits = nil
+		}
 	}
 	if len(obs.ResetCredits) > 0 {
 		out.ResetCredits = append([]ResetCredit(nil), obs.ResetCredits...)

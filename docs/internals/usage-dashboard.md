@@ -20,8 +20,8 @@ In `cmd/steiner`, `runtime_build.go` builds the service and store, and `primeQuo
 
 ## Passive observations
 
-- `claudeSubQuotaObservedGetUsage` wraps the Claude usage call. `NewCodexQuotaFetcher` reads Codex usage from the wham/usage endpoint, then the read-only rate-limit-reset-credits endpoint, and `parseCodexQuotaHeaders` derives snapshots from Codex HTTP response headers. `parseCodexUsageBody` takes the reset count from `rate_limit_reset_credits.available_count`; a count in the detail response wins when present. A failed detail request or decode is ignored and the usage snapshot stands with the count from wham/usage.
-- `Observe` stamps a zero `FetchedAt` with the service clock. `mergePassive` overwrites windows with the same label and keeps the others. It keeps the existing provider type, plan, and credits when the observation has none, and replaces budgets when it has any. Reset-credit fields follow the same rule: an observation that carries a count or expiry list replaces the previous one, and one that carries neither keeps it. It takes the observation's time and source.
+- `claudeSubQuotaObservedGetUsage` wraps the Claude usage call. `NewCodexQuotaFetcher` reads Codex usage from the wham/usage endpoint, then the read-only rate-limit-reset-credits endpoint, and `parseCodexQuotaHeaders` derives snapshots from Codex HTTP response headers. `parseCodexUsageBody` takes the reset count from `rate_limit_reset_credits.available_count`; a count in the detail response wins when present. Detail credits with a known `status` other than `available` are ignored, and the detail request has its own three-second timeout. A failed detail request or decode is ignored and the usage snapshot stands with the count from wham/usage.
+- `Observe` stamps a zero `FetchedAt` with the service clock. `mergePassive` overwrites windows with the same label and keeps the others. It keeps the existing provider type, plan, and credits when the observation has none, and replaces budgets when it has any. Reset-credit expiries follow the same rule; a count without expiries also clears the stored expiries, so a new count is never shown with stale ones, and an observation that carries neither keeps both. It takes the observation's time and source.
 - A successful fetch replaces the latest snapshot and clears the error. A failed fetch keeps the snapshot and stores the error, truncated to 80 runes. Passive observations do not clear that error, so it can show beside newer data until the next successful fetch.
 
 ## Store
@@ -31,7 +31,7 @@ In `cmd/steiner`, `runtime_build.go` builds the service and store, and `primeQuo
 - `Latest` and the history read in `Views` take no lock. Each sees the old or the new file, never a partial one.
 - Locking is unix-only. Elsewhere `lockFile` returns an error, so `Append` writes nothing.
 - A file that fails to decode makes `Append` fail, so history is never overwritten. `Views` treats an unreadable history as empty and logs the error.
-- `Snapshot.ResetCreditsAvailable` is a pointer so nil can mean "no count reported", and it and `ResetCredits` carry `omitempty`; both are optional additions to store version 1. `UnexpiredResetCredits` drops zero or expired expiries, removes duplicate reset type and expiry pairs, sorts by expiry and then reset type, and keeps at most two entries. Fetchers and the overlay both call it, so stored and rendered lists are already normalized.
+- `Snapshot.ResetCreditsAvailable` is a pointer so nil can mean "no count reported", and it and `ResetCredits` carry `omitempty`; both are optional additions to store version 1. `UnexpiredResetCredits` drops zero or expired expiries, removes duplicate reset type and expiry pairs, sorts by expiry and then reset type, and keeps every unexpired entry. Fetchers and the overlay both call it; the overlay caps its own rows at two, so a stale head entry falls away without a fetch truncating the stored list.
 
 ## Projection
 
@@ -45,7 +45,7 @@ Otherwise the history path applies: `oldestMatch` finds the oldest stored sample
 
 `usageAccountLines` in `internal/tui/usage_overlay_render.go` renders a trend row under each window through `appendWindowTrend`. When `usageAtLimit` reports that the window's displayed whole percentage is 100 or more, the row reads `trend: limit reached` in the error style, whether or not a projection exists. `usageAtLimit` rounds half to even, the rounding the row's `%3.0f` text uses, so a window showing `100%` always reads as exhausted. Otherwise `appendWindowTrend` drops an `empty by` row whose `EmptyAt` is not after `usageFrame.now`, because a past time is not a forecast, and defers to `appendTrend` for the remaining rows. Budgets render through `appendTrend` alone.
 
-`appendResetCreditLines` renders the banked reset rows after credits. It renders nothing when the count is nil or zero; otherwise it shows a `resets` row with the count and one `reset N` row per entry from `UnexpiredResetCredits` at `usageFrame.now`, formatted as an exact UTC time. A credit that expires between views loads drops its row, the same way an expired forecast does.
+`appendResetCreditLines` renders the banked reset rows after credits. It renders nothing when the count is nil or zero; otherwise it shows a `resets` row with the count and one `reset N` row per entry from the first two of `UnexpiredResetCredits` at `usageFrame.now`, formatted as an exact UTC time and fitted to the frame width with `usageFit`. A credit that expires between views loads drops its row, the same way an expired forecast does.
 
 ## In-memory state
 
