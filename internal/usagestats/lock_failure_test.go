@@ -10,18 +10,16 @@ import (
 	"time"
 )
 
-// failingFileLocker stands in for a locker whose lock is unavailable: either an
-// unspecified acquisition failure or a platform that cannot lock at all.
+// failingFileLocker stands in for a locker whose lock reports err.
 type failingFileLocker struct{ err error }
 
-func (f failingFileLocker) lock(uintptr, string) error {
-	if f.err != nil {
-		return f.err
-	}
-	return errors.New("locking unsupported")
-}
+func (f failingFileLocker) lock(uintptr, string) error { return f.err }
 
 func (failingFileLocker) unlock(uintptr, string) error { return nil }
+
+// errAcquireDenied is a distinct acquisition failure, so the fail-closed tests
+// do not confuse it with the unsupported-locking sentinel.
+var errAcquireDenied = errors.New("open store lock file: access denied")
 
 // TestStoreWriteFailsClosedWhenLockFails proves an unsupported lock and an
 // ordinary acquisition error both abort the write instead of persisting
@@ -31,7 +29,7 @@ func TestStoreWriteFailsClosedWhenLockFails(t *testing.T) {
 		name    string
 		lockErr error
 	}{
-		{name: "acquisition error", lockErr: nil},
+		{name: "acquisition error", lockErr: errAcquireDenied},
 		{name: "locking unsupported", lockErr: errLockingUnsupported},
 	}
 	for _, tc := range tests {
@@ -55,7 +53,7 @@ func TestStoreWriteFailsClosedWhenLockFails(t *testing.T) {
 			if !strings.Contains(err.Error(), "lock store file") {
 				t.Fatalf("write error = %v, want wrapped lock failure", err)
 			}
-			if tc.lockErr != nil && !errors.Is(err, tc.lockErr) {
+			if !errors.Is(err, tc.lockErr) {
 				t.Fatalf("write error = %v, want it to wrap %v", err, tc.lockErr)
 			}
 			if _, statErr := os.Stat(path); !os.IsNotExist(statErr) {
@@ -74,7 +72,7 @@ func TestRecorderDegradesWhenLockFails(t *testing.T) {
 	t.Setenv(TelemetryEnvVar, "")
 
 	recorder := newTestRecorder(t, nil)
-	recorder.store.locker = failingFileLocker{}
+	recorder.store.locker = failingFileLocker{err: errAcquireDenied}
 
 	recorder.Record(Observation{ProviderAlias: "p", ProviderType: "openai", BackendModelID: "m", Source: SourceParent})
 

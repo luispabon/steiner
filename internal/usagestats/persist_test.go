@@ -265,7 +265,7 @@ func TestConcurrentRecordersOnOneStoreLoseNothing(t *testing.T) {
 // logged by the writer and neither blocks Record nor hangs Drain: the failed
 // batch gets its one retry, then Drain reports the drop.
 func TestPersistWriteFailureIsLoggedAndDoesNotBlock(t *testing.T) {
-	rec := newLockedTestRecorder(t, failingFileLocker{})
+	rec := newLockedTestRecorder(t, failingFileLocker{err: errAcquireDenied})
 	logs := make(chan string, 4)
 	rec.writer.logf = func(format string, args ...any) {
 		select {

@@ -10,6 +10,23 @@ import (
 	"github.com/luispabon/steiner/internal/filelock"
 )
 
+// storeFileLock is the part of a *filelock.Lock the locker uses. Narrowing it
+// lets a test drive windowsFileLocker's unsupported-lock path.
+type storeFileLock interface {
+	Unsupported() bool
+	Release() error
+}
+
+// acquireStoreLock takes the sibling-file lock. Only tests replace it, to reach
+// the unsupported and acquisition-error paths of windowsFileLocker.
+var acquireStoreLock = func(ctx context.Context, path string) (storeFileLock, error) {
+	lock, err := filelock.Acquire(ctx, path)
+	if err != nil {
+		return nil, err
+	}
+	return lock, nil
+}
+
 // windowsFileLocker takes LockFileEx locks through internal/filelock. A
 // byte-range lock belongs to the handle that took it and lasts until released,
 // so the locker keeps that handle open between lock and unlock, keyed by data
@@ -25,7 +42,7 @@ type windowsFileLocker struct {
 // this process would wait on the first one's handle, which never completes.
 type windowsLock struct {
 	holder sync.Mutex
-	lock   *filelock.Lock
+	lock   storeFileLock
 }
 
 func newFileLocker() fileLocker {
@@ -36,21 +53,18 @@ func (l *windowsFileLocker) lock(_ uintptr, dataPath string) error {
 	path := dataPath + ".lock"
 	entry := l.entry(path)
 	entry.holder.Lock()
-	lock, err := filelock.Acquire(context.Background(), path)
+	lock, err := acquireStoreLock(context.Background(), path)
 	if err != nil {
 		entry.holder.Unlock()
 		return fmt.Errorf("acquire store lock: %w", err)
 	}
 	if lock.Unsupported() {
-		// Fail closed: persisting without cross-process exclusion would let two
-		// writers clobber each other's history.
-		warning := lock.Warning()
-		releaseErr := lock.Release()
+		// Fail closed. An unsupported Lock holds no handle, so Release only
+		// drops it; the lock's own warning is not used because it says the
+		// write continues without exclusion, which is what must not happen.
+		_ = lock.Release() //nolint:errcheck // no handle to lose on an unsupported lock
 		entry.holder.Unlock()
-		if releaseErr != nil {
-			return fmt.Errorf("%w: %s: %w", errLockingUnsupported, warning, releaseErr)
-		}
-		return fmt.Errorf("%w: %s", errLockingUnsupported, warning)
+		return fmt.Errorf("%w: %s", errLockingUnsupported, path)
 	}
 	entry.lock = lock
 	return nil
