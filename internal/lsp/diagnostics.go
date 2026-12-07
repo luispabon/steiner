@@ -2,6 +2,7 @@ package lsp
 
 import (
 	"context"
+	"runtime"
 	"sort"
 	"time"
 )
@@ -47,6 +48,7 @@ func (m *Manager) collectDiagnostics(ctx context.Context, _ *entry, sess session
 	drainDiagnostics(sess.Diagnostics())
 
 	var result DiagResult
+	fileKey := pathCompareKey(file)
 
 	// Open the document and collect diagnostics within the window.
 	err := withDocument(ctx, sess, file, func() error {
@@ -55,7 +57,7 @@ func (m *Manager) collectDiagnostics(ctx context.Context, _ *entry, sess session
 		windowTimer := time.NewTimer(time.Duration(m.cfg.DiagnosticsWindow.Duration()))
 		defer windowTimer.Stop()
 
-		diags := make(map[string][]Diagnostic) // by file URI
+		diags := make(map[string][]Diagnostic) // by pathCompareKey
 
 		for {
 			select {
@@ -63,15 +65,15 @@ func (m *Manager) collectDiagnostics(ctx context.Context, _ *entry, sess session
 				// Context cancelled; return collected-so-far. Without a publication
 				// for the requested file the collection is interrupted, not clean,
 				// so mark it expired rather than claiming the file checked out.
-				_, receivedPublication := diags[file]
-				result = flattenAndSortDiagnostics(diags, m.cfg.MaxResults, !receivedPublication, file)
+				_, receivedPublication := diags[fileKey]
+				result = flattenAndSortDiagnostics(diags, m.cfg.MaxResults, !receivedPublication, fileKey)
 				return nil
 			case <-windowTimer.C:
 				// Window expired. Check if we received any publication for the requested file.
 				// WindowExpired=true only if the server never published for this file.
 				// If a publication was received (even with zero items), WindowExpired=false.
-				_, receivedPublication := diags[file]
-				result = flattenAndSortDiagnostics(diags, m.cfg.MaxResults, !receivedPublication, file)
+				_, receivedPublication := diags[fileKey]
+				result = flattenAndSortDiagnostics(diags, m.cfg.MaxResults, !receivedPublication, fileKey)
 				return nil
 			case <-sess.Exited():
 				// Server died; return error.
@@ -79,8 +81,9 @@ func (m *Manager) collectDiagnostics(ctx context.Context, _ *entry, sess session
 			case pub := <-sess.Diagnostics():
 				// Filter: keep only diagnostics for the requested file.
 				// Later publications for the same file replace earlier ones (replace-not-append).
-				if pub.File == file {
-					diags[pub.File] = pub.Items
+				pubKey := pathCompareKey(pub.File)
+				if pubKey == fileKey {
+					diags[pubKey] = pub.Items
 				}
 				// Else: discard publications for other files without putting them back.
 			}
@@ -88,6 +91,28 @@ func (m *Manager) collectDiagnostics(ctx context.Context, _ *entry, sess session
 	})
 
 	return result, err
+}
+
+// pathCompareKey returns the key used to match a published diagnostics file
+// against the requested file. Windows drive letters are case-insensitive and
+// uri.URI.FsPath lower-cases them, while path/filepath keeps the caller's
+// casing, so only the drive letter is case-folded. Other path components are
+// not folded, and Unix paths are returned unchanged.
+func pathCompareKey(path string) string {
+	return normalizeDriveCase(path, runtime.GOOS == "windows")
+}
+
+// normalizeDriveCase upper-cases an ASCII drive letter on Windows only. A UNC
+// path and any path without a drive letter are returned as is.
+func normalizeDriveCase(path string, windows bool) string {
+	if !windows || len(path) < 2 || path[1] != ':' {
+		return path
+	}
+	c := path[0]
+	if c < 'a' || c > 'z' {
+		return path
+	}
+	return string(c-'a'+'A') + path[1:]
 }
 
 // drainDiagnostics drains all pending notifications from the diagnostics channel
@@ -105,10 +130,10 @@ func drainDiagnostics(diagsChan <-chan PublishedDiagnostics) {
 	}
 }
 
-// flattenAndSortDiagnostics converts the per-file map to a sorted slice,
-// filtered to the requested file only, capped at MaxResults.
-func flattenAndSortDiagnostics(diags map[string][]Diagnostic, maxResults int, windowExpired bool, requestedFile string) DiagResult {
-	items := diags[requestedFile]
+// flattenAndSortDiagnostics converts the per-file map, keyed by pathCompareKey,
+// to a sorted slice for the requested key, capped at MaxResults.
+func flattenAndSortDiagnostics(diags map[string][]Diagnostic, maxResults int, windowExpired bool, requestedKey string) DiagResult {
+	items := diags[requestedKey]
 
 	// Sort by (Line, Column, Severity).
 	sortDiagnostics(items)

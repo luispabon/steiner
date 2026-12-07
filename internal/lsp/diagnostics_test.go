@@ -992,7 +992,7 @@ func TestDiagnosticsConcurrentNonInterleaving(t *testing.T) {
 		// openedFile are local, so no shared mutable selector (and no lock) is
 		// needed.
 		openedURI := params.TextDocument.URI
-		openedFile := openedURI.FsPath()
+		openedFile := uriToPath(openedURI)
 
 		// Publish synchronously: the session's diagnostics channel is buffered,
 		// so the collection loop receives this without a fixed delay.
@@ -1000,9 +1000,9 @@ func TestDiagnosticsConcurrentNonInterleaving(t *testing.T) {
 		// Publish diagnostics specific to the opened file.
 		var msg string
 		switch openedFile {
-		case fileA:
+		case pathCompareKey(fileA):
 			msg = "diagnostic for A"
-		case fileB:
+		case pathCompareKey(fileB):
 			msg = "diagnostic for B"
 		default:
 			return

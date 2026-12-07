@@ -30,7 +30,7 @@ The existing Wait goroutine closes the tree handle after `cmd.Wait` returns and 
 
 ## Diagnostics and tools
 
-Diagnostics come from `publishDiagnostics` pushes after `didOpen`, not pull diagnostics. Post-mutate injection (`ReadyForFile`) uses only ready sessions, bounded by `maxMutateDiagnosticsFiles` and `maxMutateDiagnosticsLines` (`mutate_diagnostics.go`).
+Diagnostics come from `publishDiagnostics` pushes after `didOpen`, not pull diagnostics. Protocol URIs convert to filesystem paths through `uriToPath` (`internal/lsp/uri_path.go`), which upper-cases an ASCII drive letter on Windows after `uri.URI.FsPath`; published diagnostics and navigation locations therefore carry normalized drive casing. The requested path comes from `path/filepath` and keeps the caller's casing, so `collectDiagnostics` additionally matches the published file against the requested file through `pathCompareKey` (`internal/lsp/diagnostics.go`), which folds only the drive letter. Other path components are not case-folded, and UNC and Unix paths are unchanged in both steps. Post-mutate injection (`ReadyForFile`) uses only ready sessions, bounded by `maxMutateDiagnosticsFiles` and `maxMutateDiagnosticsLines` (`mutate_diagnostics.go`).
 
 Navigation, symbol, and diagnostics queries hold no result cache: each query runs its own open, request, and close cycle and returns the server's answer. A repeated query reaches the server again, so edits to related files and edits made while a request is in flight are reflected by the next query. A repeated diagnostics query therefore collects again and waits up to the configured `diagnostics_window` for a publication, just as the first one did. `Manager.Close` therefore shuts down only sessions and the reaper.
 
