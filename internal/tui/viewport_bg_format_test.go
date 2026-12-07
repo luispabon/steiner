@@ -129,7 +129,7 @@ func (s *bgFormatScenario) op() func(m *Model) {
 		k := s.r.IntN(2) * 6
 		return func(m *Model) {
 			if seg := toolSegFromEnd(m, k); seg != nil {
-				m.handleToolCallClick(seg)
+				m.applyToggle(toggleTarget{kind: toggleTool, tool: seg.toolData}, findToolSegmentIndex(m, seg))
 			}
 		}
 	case 8:

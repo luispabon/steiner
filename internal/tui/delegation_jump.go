@@ -53,19 +53,33 @@ func (b *contentBuffer) delegationTopRow(key occurrenceKey, width int) (seg, row
 	if s.delegGroupData == nil {
 		return 0, 0, nil, false
 	}
-	// Mirrors delegationGroupEntryAtRow: member 0 starts at segment row 1 and
-	// each later member follows the previous one's rows plus a divider.
-	header := 1
 	for i, entry := range s.delegGroupData.entries {
 		if entry == dd {
 			if i == 0 {
 				return seg, 0, dd, true
 			}
-			return seg, header - 1, dd, true
+			row, ok := b.delegationGroupEntryFirstRow(s.delegGroupData, i, width)
+			if !ok {
+				return 0, 0, nil, false
+			}
+			return seg, row - 1, dd, true
 		}
-		header += len(b.delegationContentRows(entry, width)) + 1
 	}
 	return 0, 0, nil, false
+}
+
+func (b *contentBuffer) delegationGroupEntryFirstRow(group *delegationGroupSegment, index, width int) (int, bool) {
+	if group == nil || index < 0 || index >= len(group.entries) {
+		return 0, false
+	}
+	row := 1
+	for i, entry := range group.entries {
+		if i == index {
+			return row, true
+		}
+		row += len(b.delegationContentRows(entry, width)) + 1
+	}
+	return 0, false
 }
 
 // dirtyDelegationCard re-renders the segment holding dd on the next sync and
@@ -86,8 +100,14 @@ func (b *contentBuffer) dirtyDelegationCard(dd *delegationDisplayState) {
 // disables follow-to-bottom, flashes its header, and arms the expand window.
 // It returns nil and changes nothing when the card cannot be resolved (D9).
 func (m *Model) jumpToDelegation(key occurrenceKey) tea.Cmd {
+	m.lastToggle.valid = false
+	wasPinned := m.pin.active
+	m.pin = viewPin{}
 	seg, row, dd, ok := m.content.delegationTopRow(key, m.contentRenderWidth())
 	if !ok {
+		if wasPinned {
+			m.syncViewport()
+		}
 		return nil
 	}
 	prevAuto, prevOffset := m.autoScroll, m.viewport.YOffset()

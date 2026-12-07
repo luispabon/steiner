@@ -117,6 +117,14 @@ func (m *Model) handleMultiClickSelection(clampedX, clampedY int) (tea.Model, te
 	return m, nil
 }
 
+func (m *Model) withinClickSlop(x, y int) bool {
+	colDiff := x - m.mousePressX
+	if colDiff < 0 {
+		colDiff = -colDiff
+	}
+	return y == m.mousePressY && colDiff <= 1
+}
+
 func (m *Model) handleMouseClickMsg(msg mouseClickMsg) (tea.Model, tea.Cmd) {
 	m.dragScrollDir = 0
 	m.dragScrollTicking = false
@@ -125,6 +133,7 @@ func (m *Model) handleMouseClickMsg(msg mouseClickMsg) (tea.Model, tea.Cmd) {
 	// A press inside the context overlay belongs to it: it selects a sidebar
 	// agent row and never starts a transcript selection or drag.
 	if m.handleContextOverlayClick(msg.x, msg.y) {
+		m.lastToggle.valid = false
 		return m, nil
 	}
 
@@ -135,6 +144,9 @@ func (m *Model) handleMouseClickMsg(msg mouseClickMsg) (tea.Model, tea.Cmd) {
 	m.lastClickTime = clickTime
 	m.lastClickPos = clickPos
 	m.activeRegion = m.detectRegion(msg.x, msg.y)
+	if m.activeRegion != regionViewport {
+		m.lastToggle.valid = false
+	}
 
 	m.sidebarPressX, m.sidebarPressY = -1, -1
 	if m.activeRegion == regionSidebar {
@@ -150,7 +162,11 @@ func (m *Model) handleMouseClickMsg(msg mouseClickMsg) (tea.Model, tea.Cmd) {
 	clampedX, clampedY := m.clampToRegion(msg.x, msg.y, m.activeRegion)
 
 	if m.activeRegion == regionViewport && (m.clickCount == 2 || m.clickCount == 3) {
-		return m.handleMultiClickSelection(clampedX, clampedY)
+		if m.pressOnToggleRow(msg.x, msg.y) {
+			m.clickCount = 1
+		} else {
+			return m.handleMultiClickSelection(clampedX, clampedY)
+		}
 	}
 
 	start := m.anchorPoint(clampedX, clampedY)
@@ -162,11 +178,17 @@ func (m *Model) handleMouseClickMsg(msg mouseClickMsg) (tea.Model, tea.Cmd) {
 	}
 	m.mousePressX = msg.x
 	m.mousePressY = msg.y
+	m.pressDragged = false
 	return m, nil
 }
 
 func (m *Model) handleMouseMotionMsg(msg mouseMotionMsg) (tea.Model, tea.Cmd) {
 	if m.mousePressX >= 0 {
+		if m.activeRegion == regionViewport && !m.pressDragged && m.withinClickSlop(msg.x, msg.y) {
+			return m, nil
+		}
+		m.pressDragged = true
+		m.lastToggle.valid = false
 		var cmd tea.Cmd
 		// A drag over new coordinates abandons any follow-to-bottom scrolling;
 		// the pointer position and selection define the view now.
@@ -223,36 +245,54 @@ func (m *Model) handleMouseReleaseMsg(msg mouseReleaseMsg) (tea.Model, tea.Cmd) 
 		return m, nil
 	}
 
+	return m.finishMouseRelease(msg)
+}
+
+func (m *Model) finishMouseRelease(msg mouseReleaseMsg) (tea.Model, tea.Cmd) {
 	clampedX, clampedY := m.clampToRegion(msg.x, msg.y, m.activeRegion)
 	m.selection.end = m.anchorPoint(clampedX, clampedY)
 	m.anchorViewportSelectionEnd()
 	m.dragScrollDir = 0
 	m.dragScrollTicking = false
 	var cmd tea.Cmd
-	if m.mousePressX != msg.x || m.mousePressY != msg.y {
-		m.selection.active = false
-		var text string
-		if m.activeRegion == regionViewport {
-			text = m.extractViewportText()
-		} else {
-			left, right := m.selectionHighlightBounds()
-			m.flushScreenFrame()
-			text = extractText(m.screenLines, m.selection, left, right)
-		}
-		if text != "" {
-			m.mousePressX = -1
-			m.mousePressY = -1
-			cmd = copyToClipboard(text)
-		}
-	} else {
+	isClick := m.mousePressX == msg.x && m.mousePressY == msg.y
+	if m.activeRegion == regionViewport {
+		isClick = !m.pressDragged && m.withinClickSlop(msg.x, msg.y)
+	}
+	if isClick {
 		m.selection = m.selection.clear()
 		if m.activeRegion == regionViewport && msg.y >= m.viewportContentTopRow() && msg.y <= m.viewportContentBottomRow() {
-			m.handleLeftClick(msg.y)
+			if m.handleLeftClick(msg.x, msg.y) {
+				m.clickCount = 0
+			}
+		} else {
+			m.lastToggle.valid = false
 		}
+	} else {
+		cmd = m.finishMouseDragSelection(msg.y)
 	}
-	m.mousePressX = -1
-	m.mousePressY = -1
+	m.mousePressX, m.mousePressY = -1, -1
 	return m, cmd
+}
+
+func (m *Model) finishMouseDragSelection(endY int) tea.Cmd {
+	if m.activeRegion == regionViewport && m.isPinPadScreenRow(m.mousePressY) && m.isPinPadScreenRow(endY) {
+		m.selection = m.selection.clear()
+		return nil
+	}
+	m.selection.active = false
+	var text string
+	if m.activeRegion == regionViewport {
+		text = m.extractViewportText()
+	} else {
+		left, right := m.selectionHighlightBounds()
+		m.flushScreenFrame()
+		text = extractText(m.screenLines, m.selection, left, right)
+	}
+	if text != "" {
+		return copyToClipboard(text)
+	}
+	return nil
 }
 
 // handleDragAutoScrollTick scrolls one line per tick while the drag hovers
@@ -278,14 +318,26 @@ func (m *Model) handleDragAutoScrollTick(msg dragAutoScrollTickMsg) (tea.Model, 
 			m.dragScrollTicking = false
 			return m, nil
 		}
-		m.viewport.ScrollUp(1)
-	} else {
-		if m.viewport.AtBottom() {
-			m.dragScrollDir = 0
-			m.dragScrollTicking = false
-			return m, nil
+		if m.pin.active {
+			m.pin.off++
+			m.viewport.ScrollUp(1)
+			m.syncViewport()
+		} else {
+			m.viewport.ScrollUp(1)
 		}
-		m.viewport.ScrollDown(1)
+	} else {
+		if m.pin.active {
+			m.pin = viewPin{}
+			m.syncViewport()
+			m.viewport.ScrollDown(1)
+		} else {
+			if m.viewport.AtBottom() {
+				m.dragScrollDir = 0
+				m.dragScrollTicking = false
+				return m, nil
+			}
+			m.viewport.ScrollDown(1)
+		}
 	}
 	m.autoScroll = false
 	clampedX, clampedY := m.clampToRegion(m.dragLastX, m.dragLastY, m.activeRegion)

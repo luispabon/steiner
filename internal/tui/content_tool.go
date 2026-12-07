@@ -72,11 +72,12 @@ func (b *contentBuffer) toolBorderStyle(tool string) lipgloss.Style {
 	return styleByKey(b.styles.ToolBorderStyles, normalizeToolName(tool), b.styles.ToolBorderDefault)
 }
 
+func toolCallInnerWidth(width int) int {
+	return max(1, width-4)
+}
+
 func (b *contentBuffer) renderToolCall(tc *toolCallSegment, width int) string {
-	innerWidth := width - 4 // border (2) + padding (2)
-	if innerWidth < 1 {
-		innerWidth = 1
-	}
+	innerWidth := toolCallInnerWidth(width)
 	content := b.renderToolCallFrame(tc, innerWidth)
 	return b.renderToolCallBox(content, tc.tool, width)
 }
@@ -87,18 +88,14 @@ func (b *contentBuffer) renderToolCallGroup(group *toolCallGroupSegment, width i
 	}
 
 	parts := make([]string, 0, len(group.entries)*2-1)
-	dividerWidth := width - 4
-	if dividerWidth < 1 {
-		dividerWidth = 1
-	}
-	innerWidth := width - 4 // border (2) + padding (2)
-	if innerWidth < 1 {
-		innerWidth = 1
-	}
+	innerWidth := toolCallInnerWidth(width)
 	for i, tc := range group.entries {
+		// The box wraps the joined frame itself, so pre-wrapping here would only
+		// repeat the wrap on every render; toolCallGroupEntryFrame serves the
+		// hit-test row count that must mirror that wrap.
 		parts = append(parts, b.renderToolCallFrame(tc, innerWidth))
 		if i < len(group.entries)-1 {
-			parts = append(parts, b.renderToolCallDivider(dividerWidth))
+			parts = append(parts, b.renderToolCallDivider(innerWidth))
 		}
 	}
 
@@ -107,6 +104,16 @@ func (b *contentBuffer) renderToolCallGroup(group *toolCallGroupSegment, width i
 		toolForBox = ""
 	}
 	return b.renderToolCallBox(strings.Join(parts, "\n"), toolForBox, width)
+}
+
+func (b *contentBuffer) toolCallGroupEntryFrame(tc *toolCallSegment, innerWidth int) string {
+	if tc == nil {
+		return ""
+	}
+	frame := b.renderToolCallFrame(tc, innerWidth)
+	frame = strings.ReplaceAll(frame, "\t", strings.Repeat(" ", 4))
+	frame = strings.ReplaceAll(frame, "\r\n", "\n")
+	return lipgloss.Wrap(frame, innerWidth, "")
 }
 
 func (b *contentBuffer) renderToolCallFrame(tc *toolCallSegment, width int) string {

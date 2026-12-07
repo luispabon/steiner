@@ -8,7 +8,7 @@ Before the TUI draws, interactive startup prints one line per step to standard e
 
 ## Layout
 
-- **Transcript**: the main pane. It shows your messages, model replies, thinking blocks, tool calls, approval prompts, sub-agent cards and the compaction banner. Click a tool call, thinking block, sub-agent card or the compaction banner to expand or collapse its detail.
+- **Transcript**: the main pane. It shows your messages, model replies, thinking blocks, tool calls, approval prompts, sub-agent cards and the compaction banner. Click anywhere on a tool call, thinking block, compaction banner or sub-agent card to expand or collapse it; the `prompt` row of a sub-agent card toggles its prompt. Collapsing keeps the item where it is, which can leave blank space below the transcript until new output arrives or you scroll down. Following new output continues.
 - **Composer**: the input box at the bottom. Queued messages appear in a box above it.
 - **Status bar**: below the composer. It shows the model, context usage, the execution mode and key hints. Context usage reads `ctx --` until a model request reports usage together with a usable context window, and stays `ctx --` if no usable window is reported; after that it shows used / budget tokens with a percentage. Once the main prompt cache is presumed cold, it also shows `cache expired` after the context segment (see [Cache expiry indicator](context-management.md#cache-expiry-indicator)).
 - **Sidebar**: model and profile, context gauge, sandbox status, orchestration level, active skill, MCP and LSP server counts, sub-agents, performance, session start and active runtime, repository branch and modified files. When a newer release is available, the sidebar shows `↑ <version> · upgrade` (see [Installation](installation.md)). Press `ctrl+b` to show or hide it. It is hidden when the terminal is narrower than 100 columns.
@@ -193,7 +193,7 @@ Images are stored under `.steiner/tmp/images/<session id>/` in the project. Fold
 
 ## Copying text
 
-Select text in the transcript with the mouse; it is copied when you release the button. Double-click copies a word and triple-click copies a line. In the error log, press `y` to copy the whole log.
+Select text in the transcript with the mouse; it is copied when you release the button. A click that wobbles by one column still counts as a click. Double-click and triple-click on a box toggle it rather than selecting text; selection elsewhere is unchanged. In the error log, press `y` to copy the whole log.
 
 Steiner tries `wl-copy` (when `WAYLAND_DISPLAY` is set), then `xclip` or `xsel` (when `DISPLAY` is set). If none succeeds, it sends an OSC 52 escape sequence, which asks your terminal emulator to set the clipboard.
 

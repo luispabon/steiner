@@ -129,10 +129,6 @@ func (b *contentBuffer) delegationSectionRows(dd *delegationDisplayState, width 
 	return rows, hasSections
 }
 
-func delegationRowIsInteractive(row delegationRowKind) bool {
-	return row == delegationRowHeader || row == delegationRowPromptHeader
-}
-
 // delegationContentRows returns the rows renderDelegationBoxRows actually emits:
 // delegationRows minus the two border rows and minus empty-text rows. Single
 // source of truth for both an entry's rendered line count and the row-kind

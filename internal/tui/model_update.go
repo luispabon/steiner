@@ -361,6 +361,8 @@ func (m *Model) resetConversationUI() {
 // alone, so it is safe to run mid-stream when a loaded session replaces the
 // conversation.
 func (m *Model) resetConversationDisplay() {
+	m.lastToggle.valid = false
+	m.pin = viewPin{}
 	m.content.Clear()
 	m.imageRecoveries = nil
 	m.imageDeliveryWarningAttempt = ""

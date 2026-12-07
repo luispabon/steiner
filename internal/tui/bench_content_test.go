@@ -275,6 +275,16 @@ func benchIdleFrameInflight(b *testing.B, n int) {
 	}
 }
 
+// findToolSegmentIndex returns the index of target in the content segments.
+func findToolSegmentIndex(m *Model, target *contentSegment) int {
+	for i := range m.content.segments {
+		if &m.content.segments[i] == target {
+			return i
+		}
+	}
+	return -1
+}
+
 // toolSegFromEnd returns the k-th tool call segment counting from the end.
 func toolSegFromEnd(m *Model, k int) *contentSegment {
 	for i := len(m.content.segments) - 1; i >= 0; i-- {
@@ -308,9 +318,17 @@ func benchToggleBlock(b *testing.B, n, k int) {
 	if seg == nil {
 		b.Fatal("no tool segment")
 	}
+	target, ok := toolToggleTarget(seg.toolData)
+	if !ok {
+		b.Fatal("no toggle target")
+	}
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		m.handleToolCallClick(seg)
+		// performToggle is what handleLeftClick drives: toggle, pin, sync and
+		// memo, so the timed work matches a real click on the block.
+		if !m.performToggle(target, 0, 0) {
+			b.Fatal("toggle target did not resolve")
+		}
 	}
 }
 

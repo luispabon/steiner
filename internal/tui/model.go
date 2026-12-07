@@ -108,6 +108,7 @@ type Model struct {
 	external      <-chan tea.Msg
 	autoScroll    bool
 	contentTopPad int
+	pin           viewPin
 	devLog        devLogState
 	devLogOverlay devLogOverlay
 
@@ -213,6 +214,8 @@ type Model struct {
 	reflow                       resizeReflow
 	mousePressX                  int
 	mousePressY                  int
+	pressDragged                 bool
+	lastToggle                   toggleMemo
 	sidebarPressX, sidebarPressY int  // sidebar press cell awaiting release; -1 when none
 	overlayPress                 bool // press inside the context overlay owns the next release
 	selection                    selectionState

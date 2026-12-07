@@ -51,6 +51,9 @@ func (m *Model) anchorPoint(x, y int) selectionPoint {
 	if m.activeRegion == regionViewport {
 		left, _ := m.regionXBounds(regionViewport)
 		line := max(0, m.contentLineAtScreenY(y))
+		if m.isPinPadScreenRow(y) {
+			line = len(m.bgFormat.lines) - 1
+		}
 		if maxContent := len(m.viewport.Lines()) - m.contentTopPad - 1; maxContent >= 0 {
 			line = min(line, maxContent)
 		}
