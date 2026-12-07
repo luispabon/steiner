@@ -120,16 +120,27 @@ func TestAcquireFileLockHandsOffOnRelease(t *testing.T) {
 		err     error
 	}
 	acquired := make(chan acquisition, 1)
+	waiterDone := make(chan struct{})
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	go func() {
 		release, err := acquireFileLock(ctx, path)
 		acquired <- acquisition{release: release, err: err}
+		close(waiterDone)
 	}()
-	// A waiter still blocked at the end of a failed test is bounded by cancel,
-	// and any lock it did acquire is released here.
+	// A waiter still blocked at the end of a failed test is canceled and then
+	// awaited, because cancellation is asynchronous: a late acquisition after
+	// the cancel still returns a lock. The buffered send precedes waiterDone,
+	// so the drain cannot race the result, and a result already consumed by the
+	// test leaves the channel empty, so nothing is released twice.
 	t.Cleanup(func() {
 		cancel()
+		select {
+		case <-waiterDone:
+		case <-time.After(5 * time.Second):
+			t.Error("waiter did not finish after cancellation")
+			return
+		}
 		select {
 		case got := <-acquired:
 			if got.release != nil {
