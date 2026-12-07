@@ -5,9 +5,9 @@ package prefs
 import "os"
 
 // syncDir checks that dir is reachable, then returns nil without flushing it.
-// os.Open supplies a read-only directory handle, which FlushFileBuffers
-// rejects, so Windows has no directory flush equivalent to fsync(2) and a
-// saved rename carries no crash-durability guarantee here.
+// os.Open supplies a read-only directory handle, and FlushFileBuffers cannot
+// flush a read-only handle, so this path cannot flush the directory and a saved
+// rename carries no crash-durability guarantee here.
 func syncDir(dir string) error {
 	dirf, err := os.Open(dir)
 	if err != nil {

@@ -257,10 +257,10 @@ func (l *claudeLedger) commit(attempts []claudeLedgerRecord) error {
 	return nil
 }
 
-// claudeLedgerSyncDir fsyncs dir so a rename inside it is durable. Windows cannot
-// fsync a directory: FlushFileBuffers needs a writable handle and os.Open opens
-// read-only. The sync is a no-op there, so this code gives no crash-durability
-// guarantee for the rename on Windows.
+// claudeLedgerSyncDir fsyncs dir so a rename inside it is durable. Windows
+// returns early without flushing: os.Open opens a directory read-only, and
+// FlushFileBuffers cannot flush a read-only handle, so this code gives no
+// crash-durability guarantee for the rename there.
 func claudeLedgerSyncDir(dir string) error {
 	if runtime.GOOS == "windows" {
 		return nil
@@ -279,8 +279,9 @@ func claudeLedgerSyncDir(dir string) error {
 	return nil
 }
 
-// The real directory sync reports a missing directory where a directory can be
-// fsynced. The Windows guard returns nil without touching the path.
+// TestClaudeLedgerSyncDirMissingDir checks that the real directory sync reports
+// a missing directory where a directory can be fsynced, and that the Windows
+// guard returns nil without touching the path.
 func TestClaudeLedgerSyncDirMissingDir(t *testing.T) {
 	t.Parallel()
 	dir := filepath.Join(t.TempDir(), "missing")
