@@ -791,8 +791,8 @@ func TestModelMouseClickTogglesDelegation(t *testing.T) {
 	if dd.collapsed {
 		t.Fatal("delegation should stay expanded when prompt header toggles")
 	}
-	if !dd.promptCollapsed {
-		t.Fatal("prompt subsection should collapse on prompt header click")
+	if dd.promptCollapsed {
+		t.Fatal("prompt subsection should expand on prompt header click")
 	}
 
 	nonToggleY := -1
@@ -819,8 +819,8 @@ func TestModelMouseClickTogglesDelegation(t *testing.T) {
 	if !dd.collapsed {
 		t.Fatal("transcript/body click should collapse delegation")
 	}
-	if !dd.promptCollapsed {
-		t.Fatal("transcript/body click should not toggle prompt subsection")
+	if dd.promptCollapsed {
+		t.Fatal("transcript/body click should leave prompt expanded")
 	}
 }
 
