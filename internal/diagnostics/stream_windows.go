@@ -6,8 +6,13 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"syscall"
 )
+
+// maxPathWithoutPrefix is the length from which extendedLengthPath prefixes a
+// path; os.OpenFile applies the same conversion before opening.
+const maxPathWithoutPrefix = 248
 
 // streamFileAccess is the access package syscall requests for
 // O_WRONLY|O_APPEND without O_TRUNC: append data plus the attribute and
@@ -40,12 +45,16 @@ func openStreamFile(path string) (*os.File, error) {
 // creation and attribute arguments match syscall.Open for
 // os.O_CREATE|os.O_WRONLY|os.O_APPEND.
 func createStreamFile(path string) (syscall.Handle, error) {
-	name, err := syscall.UTF16PtrFromString(path)
+	name, err := extendedLengthPath(path)
+	if err != nil {
+		return syscall.InvalidHandle, &os.PathError{Op: "open", Path: path, Err: err}
+	}
+	namep, err := syscall.UTF16PtrFromString(name)
 	if err != nil {
 		return syscall.InvalidHandle, &os.PathError{Op: "open", Path: path, Err: err}
 	}
 	handle, err := syscall.CreateFile(
-		name,
+		namep,
 		streamFileAccess,
 		syscall.FILE_SHARE_READ|syscall.FILE_SHARE_WRITE|syscall.FILE_SHARE_DELETE,
 		nil,
@@ -54,9 +63,35 @@ func createStreamFile(path string) (syscall.Handle, error) {
 		0,
 	)
 	if err != nil {
+		// CreateFile reports access denied for a directory opened for writing;
+		// syscall.Open maps that to EISDIR, and the converted name inspects the
+		// same file CreateFile tried.
+		if err == syscall.ERROR_ACCESS_DENIED {
+			if attrs, attrErr := syscall.GetFileAttributes(namep); attrErr == nil && attrs&syscall.FILE_ATTRIBUTE_DIRECTORY != 0 {
+				err = syscall.EISDIR
+			}
+		}
 		return syscall.InvalidHandle, &os.PathError{Op: "open", Path: path, Err: err}
 	}
 	return handle, nil
+}
+
+// extendedLengthPath converts path for CreateFile beyond MAX_PATH, as
+// os.OpenFile does before calling the same API: short paths and paths already
+// carrying a \\?\ or \\.\ prefix pass through, and longer paths are made
+// absolute and prefixed, with UNC paths using \\?\UNC\ instead.
+func extendedLengthPath(path string) (string, error) {
+	if len(path) < maxPathWithoutPrefix || strings.HasPrefix(path, `\\?\`) || strings.HasPrefix(path, `\\.\`) {
+		return path, nil
+	}
+	absolute, err := syscall.FullPath(path)
+	if err != nil {
+		return "", err
+	}
+	if strings.HasPrefix(absolute, `\\`) {
+		return `\\?\UNC\` + absolute[2:], nil
+	}
+	return `\\?\` + absolute, nil
 }
 
 // replaceStream replaces path with tmpPath using Root.Rename, which asks for
