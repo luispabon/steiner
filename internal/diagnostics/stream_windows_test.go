@@ -474,9 +474,6 @@ func TestOpenStreamFileDirectoryIsEISDIR(t *testing.T) {
 	}
 }
 
-// TestStreamHandleShareDeleteThroughSymlink covers the retention case: a stream
-// opened through a symlink still shares delete, so a POSIX rename replaces the
-// stream's directory entry while the handle is open. The link is replaced and
 // TestStreamHandleShareDeleteThroughSymlink isolates FILE_SHARE_DELETE on a
 // handle opened through a symlink: a POSIX rename replaces the link's target
 // while that handle is open, which only succeeds because the open shares delete.
