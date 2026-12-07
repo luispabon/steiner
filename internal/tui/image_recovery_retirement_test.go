@@ -32,8 +32,7 @@ func TestImageRetrySubmitRetiresRestoredRecordOnce(t *testing.T) {
 		t.Fatalf("restored markers = %+v, want both images of the record", m.imageMarkers)
 	}
 
-	updated, _ := m.executeSubmitAction(m.input.Value(), m.input.Value())
-	m = updated.(*Model)
+	m.executeSubmitAction(m.input.Value(), m.input.Value())
 
 	submits := ctrl.submitPrompts()
 	if len(submits) != 1 {
@@ -64,8 +63,7 @@ func TestImageRetrySubmitRetiresOnlyIncludedRecords(t *testing.T) {
 		styles:  styles,
 	}
 
-	updated, _ := m.executeSubmitAction(input.Value(), input.Value())
-	m = updated.(*Model)
+	m.executeSubmitAction(input.Value(), input.Value())
 
 	submits := ctrl.submitPrompts()
 	if len(submits) != 1 {
@@ -96,8 +94,7 @@ func TestImageRetrySubmitRefusedByAdmissionKeepsRecord(t *testing.T) {
 		styles:  styles,
 	}
 
-	updated, _ := m.executeSubmitAction(input.Value(), input.Value())
-	m = updated.(*Model)
+	m.executeSubmitAction(input.Value(), input.Value())
 
 	if got := ctrl.countSubmitPrompt(); got != 0 {
 		t.Fatalf("SubmitPrompt calls = %d, want none for a refused image submit", got)
