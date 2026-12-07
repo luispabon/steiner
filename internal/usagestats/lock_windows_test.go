@@ -111,12 +111,18 @@ func (w *windowsLockTest) cleanup() {
 	}
 }
 
-// blocked fails when the waiter's lock completes before d elapses.
+// blocked fails when the waiter's lock completes before d elapses, releasing a
+// lock it did collect so the failed test leaves no handle behind.
 func (wait *windowsWait) blocked(t *testing.T, d time.Duration) {
 	t.Helper()
 	select {
 	case err := <-wait.done:
 		wait.received = true
+		if err == nil {
+			if releaseErr := wait.locker.unlock(0, wait.path); releaseErr != nil {
+				t.Errorf("release unexpectedly acquired lock on %s: %v", wait.path, releaseErr)
+			}
+		}
 		t.Fatalf("lock on %s completed while another holder held it: %v", wait.path, err)
 	case <-time.After(d):
 	}
@@ -129,10 +135,10 @@ func (wait *windowsWait) acquired(w *windowsLockTest, d time.Duration) *windowsH
 	case err := <-wait.done:
 		wait.received = true
 		if err != nil {
-			w.t.Fatalf("lock on %s after handoff: %v", wait.path, err)
+			w.t.Fatalf("lock on %s after wait: %v", wait.path, err)
 		}
 	case <-time.After(d):
-		w.t.Fatalf("lock on %s never acquired after handoff", wait.path)
+		w.t.Fatalf("lock on %s never acquired within %s", wait.path, d)
 	}
 	return w.track(&windowsHold{locker: wait.locker, path: wait.path, held: true})
 }
@@ -262,12 +268,30 @@ func (s *stubStoreLock) Release() error {
 	return nil
 }
 
-// stubAcquire replaces the locker's lock acquisition for this test.
-func stubAcquire(t *testing.T, acquire func(context.Context, string) (storeFileLock, error)) {
+// stubAcquire replaces the locker's lock acquisition for this test and returns
+// a func that restores the previous one early.
+func stubAcquire(t *testing.T, acquire func(context.Context, string) (storeFileLock, error)) (restore func()) {
 	t.Helper()
 	old := acquireStoreLock
 	acquireStoreLock = acquire
-	t.Cleanup(func() { acquireStoreLock = old })
+	restored := false
+	restore = func() {
+		if restored {
+			return
+		}
+		restored = true
+		acquireStoreLock = old
+	}
+	t.Cleanup(restore)
+	return restore
+}
+
+// canRelock proves the locker let go of its per-path holder by taking the path
+// again within a bounded wait, then releasing it.
+func canRelock(t *testing.T, locker fileLocker, dataPath string) {
+	t.Helper()
+	w := newWindowsLockTest(t)
+	w.start(locker, dataPath).acquired(w, 5*time.Second).mustRelease(t)
 }
 
 // storePathForTest isolates the store at a temp path for this test.
@@ -285,9 +309,9 @@ func storePathForTest(t *testing.T) string {
 // filelock warning that claims the write continues, and that writeBatch then
 // persists nothing.
 func TestWindowsFileLockerFailsClosedOnUnsupportedLock(t *testing.T) {
-	lock := &stubStoreLock{unsupported: true}
-	stubAcquire(t, func(context.Context, string) (storeFileLock, error) { return lock, nil })
 	path := storePathForTest(t)
+	lock := &stubStoreLock{unsupported: true}
+	restore := stubAcquire(t, func(context.Context, string) (storeFileLock, error) { return lock, nil })
 
 	s := newStore(fixedClock(baseTime))
 	err := s.writeBatch(map[bucketKey]*bucket{usageKey("a"): {Requests: 1}})
@@ -306,15 +330,19 @@ func TestWindowsFileLockerFailsClosedOnUnsupportedLock(t *testing.T) {
 	if _, statErr := os.Stat(path); !os.IsNotExist(statErr) {
 		t.Fatalf("store written despite an unsupported lock: %v", statErr)
 	}
+
+	// The failed attempt must leave the locker free for the next write.
+	restore()
+	canRelock(t, s.locker, path)
 }
 
 // TestWindowsFileLockerFailsClosedOnAcquireError proves a distinct acquisition
 // failure is wrapped as such, not as unsupported locking, and that writeBatch
 // persists nothing.
 func TestWindowsFileLockerFailsClosedOnAcquireError(t *testing.T) {
-	acquireErr := errors.New("open lock file: access denied")
-	stubAcquire(t, func(context.Context, string) (storeFileLock, error) { return nil, acquireErr })
 	path := storePathForTest(t)
+	acquireErr := errors.New("open lock file: access denied")
+	restore := stubAcquire(t, func(context.Context, string) (storeFileLock, error) { return nil, acquireErr })
 
 	s := newStore(fixedClock(baseTime))
 	err := s.writeBatch(map[bucketKey]*bucket{usageKey("a"): {Requests: 1}})
@@ -330,4 +358,8 @@ func TestWindowsFileLockerFailsClosedOnAcquireError(t *testing.T) {
 	if _, statErr := os.Stat(path); !os.IsNotExist(statErr) {
 		t.Fatalf("store written despite a failed lock acquisition: %v", statErr)
 	}
+
+	// The failed attempt must leave the locker free for the next write.
+	restore()
+	canRelock(t, s.locker, path)
 }
