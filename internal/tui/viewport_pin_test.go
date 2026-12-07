@@ -66,8 +66,20 @@ func TestCollapseWhileFollowingKeepsFollow(t *testing.T) {
 	if !m.pin.active || !m.autoScroll || m.screenYAtContentLine(line) != before {
 		t.Fatal("collapse did not preserve the pinned following view")
 	}
-	if len(m.viewport.Lines()) <= len(m.bgFormat.lines)+m.contentTopPad {
+	padBefore := len(m.viewport.Lines()) - m.contentTopPad - len(m.bgFormat.lines)
+	if padBefore <= 0 {
 		t.Fatal("collapse did not add a bottom pad")
+	}
+	m.content.segments = append(m.content.segments, contentSegment{kind: segmentPlain, text: "streamed output row", renderDirty: true})
+	m.content.gen++
+	m.syncViewport()
+	line, _ = m.content.contentLineForSegmentRow(0, 0)
+	if got := m.screenYAtContentLine(line); got != before {
+		t.Fatalf("header moved after output: row=%d want=%d", got, before)
+	}
+	padAfter := len(m.viewport.Lines()) - m.contentTopPad - len(m.bgFormat.lines)
+	if padAfter >= padBefore {
+		t.Fatalf("bottom pad did not shrink: before=%d after=%d", padBefore, padAfter)
 	}
 }
 
