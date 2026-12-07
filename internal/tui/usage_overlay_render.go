@@ -93,8 +93,8 @@ func usageBodyLines(f usageFrame) []string {
 	return lines
 }
 
-// usageAccountLines renders one account: a header row, then its windows,
-// budgets, spend and credits when usage was read.
+// usageAccountLines renders one account: a header row, banked resets when
+// reported, then its windows, budgets, spend and credits when usage was read.
 func usageAccountLines(f usageFrame, v quota.AccountView) []string {
 	marker := "  "
 	if v.Active {
@@ -106,6 +106,7 @@ func usageAccountLines(f usageFrame, v quota.AccountView) []string {
 		return lines
 	}
 	snap := v.Latest
+	lines = appendResetCreditLines(lines, f, snap)
 	for i, w := range snap.Windows {
 		lines = append(lines, usageWindowLine(f, w))
 		lines = appendWindowTrend(lines, f, v.WindowProjections, i, w.UsedPercent)
@@ -129,7 +130,7 @@ func usageAccountLines(f usageFrame, v quota.AccountView) []string {
 	if snap.Credits != "" {
 		lines = append(lines, usageRow("credits", snap.Credits))
 	}
-	return appendResetCreditLines(lines, f, snap)
+	return lines
 }
 
 // appendResetCreditLines appends the banked rate-limit reset rows: the available

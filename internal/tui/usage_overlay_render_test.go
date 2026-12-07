@@ -480,6 +480,7 @@ func TestUsageResetCreditRows(t *testing.T) {
 		ProviderType: "codex",
 		DisplayAlias: "work",
 		Latest: &quota.Snapshot{
+			Windows:               []quota.Window{{Label: "5h", Duration: 5 * time.Hour, UsedPercent: 10}},
 			ResetCreditsAvailable: &available,
 			ResetCredits: []quota.ResetCredit{
 				{ResetType: "codex_rate_limits", ExpiresAt: time.Date(2026, 12, 13, 4, 11, 9, 0, time.UTC)},
@@ -494,8 +495,11 @@ func TestUsageResetCreditRows(t *testing.T) {
 		"  reset 1      expires 2026-12-12 20:32:51 UTC",
 		"  reset 2      expires 2026-12-13 04:11:09 UTC",
 	}
-	if len(lines) != 4 || lines[1] != want[0] || lines[2] != want[1] || lines[3] != want[2] {
-		t.Errorf("got %q, want reset rows %q", lines, want)
+	if len(lines) != 5 || lines[1] != want[0] || lines[2] != want[1] || lines[3] != want[2] {
+		t.Errorf("got %q, want reset rows under the header: %q", lines, want)
+	}
+	if !strings.Contains(lines[4], "5h") {
+		t.Errorf("window row %q does not follow reset rows", lines[4])
 	}
 }
 
