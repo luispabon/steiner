@@ -210,16 +210,21 @@ func isBlockedBashPath(path, systemRoot string) bool {
 // cleanWindowsPath strips verbatim and device prefixes and cleans the result,
 // so a prefixed path cannot hide a System32 or WindowsApps component.
 func cleanWindowsPath(path string) string {
-	for _, prefix := range []string{`\\?\`, `\??\`, `\\.\`} {
-		for {
-			rest, ok := strings.CutPrefix(path, prefix)
-			if !ok {
+	path = strings.ReplaceAll(path, "/", `\`)
+	prefixes := []string{`\\?\`, `\??\`, `\\.\`}
+	for {
+		stripped := false
+		for _, prefix := range prefixes {
+			if rest, ok := strings.CutPrefix(path, prefix); ok {
+				path = rest
+				stripped = true
 				break
 			}
-			path = rest
+		}
+		if !stripped {
+			return filepath.Clean(path)
 		}
 	}
-	return filepath.Clean(path)
 }
 
 // windowsPathComponents splits a path on either Windows separator.

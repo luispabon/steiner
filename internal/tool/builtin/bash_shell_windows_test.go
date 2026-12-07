@@ -224,6 +224,12 @@ func TestResolvePlatformBashLaunchWindowsSkipsUnsafeRoots(t *testing.T) {
 			env:      map[string]string{"SystemRoot": `C:\Windows`},
 		},
 		{
+			name:     "nested prefixed registry System32 root",
+			bash:     `\??\\\?\C:\Windows\System32\usr\bin\bash.exe`,
+			registry: `\??\\\?\C:\Windows\System32`,
+			env:      map[string]string{"SystemRoot": `C:\Windows`},
+		},
+		{
 			name:     "registry System32 root matches SystemRoot case-insensitively",
 			bash:     `C:\Windows\System32\usr\bin\bash.exe`,
 			registry: `C:\Windows\System32`,
@@ -383,6 +389,16 @@ func TestResolvePlatformBashLaunchWindowsOverrideErrors(t *testing.T) {
 			name:     "WindowsApps alias",
 			override: `C:\Users\me\AppData\Local\Microsoft\WindowsApps\bash.exe`,
 			existing: []string{`C:\Users\me\AppData\Local\Microsoft\WindowsApps\bash.exe`},
+		},
+		{
+			name:     "forward slash prefixed System32 stub",
+			override: `//?/C:/Windows/System32/bash.exe`,
+			existing: []string{`//?/C:/Windows/System32/bash.exe`},
+		},
+		{
+			name:     "nested prefixed System32 stub",
+			override: `\??\\\?\C:\Windows\System32\bash.exe`,
+			existing: []string{`\??\\\?\C:\Windows\System32\bash.exe`},
 		},
 	}
 	for _, tt := range tests {
