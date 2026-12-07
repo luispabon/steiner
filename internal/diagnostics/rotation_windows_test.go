@@ -9,9 +9,10 @@ import (
 )
 
 // TestRotationSucceedsWhilePeerHoldsStream pins the documented Windows
-// behaviour: a peer writer's handle shares delete, so it does not block the
-// generation renames of a rotation, and the rotating writer recovers with the
-// expected records in place.
+// behaviour for a rotation that moves only the active file: a peer writer's
+// handle shares delete, so it does not block that move into generation 1, and
+// the rotating writer recovers with the expected records in place. The shift of
+// already-existing generations is not covered.
 func TestRotationSucceedsWhilePeerHoldsStream(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "tool.jsonl")
