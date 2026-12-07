@@ -172,7 +172,7 @@ func TestBashSession(t *testing.T) {
 
 		ctx := context.Background()
 		outFile := filepath.Join(t.TempDir(), "heredoc.txt")
-		cmd := fmt.Sprintf("cat > %s << 'EOF'\nline one\nline two\nEOF", outFile)
+		cmd := fmt.Sprintf("cat > %s << 'EOF'\nline one\nline two\nEOF", shellQuote(bashPath(t, outFile)))
 
 		stdout, stderr, code, err := execSession(ctx, s, cmd)
 		if err != nil {

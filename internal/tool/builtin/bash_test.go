@@ -68,7 +68,7 @@ func TestBashTool(t *testing.T) {
 
 	t.Run("respects cwd", func(t *testing.T) {
 		resultI, err := toolDef.Handler(ctx, map[string]any{
-			"command": "pwd",
+			"command": bashPwdCommand(),
 			"cwd":     ".",
 		})
 		if err != nil {
@@ -82,6 +82,7 @@ func TestBashTool(t *testing.T) {
 		if err != nil {
 			t.Fatalf("EvalSymlinks: %v", err)
 		}
+
 		pwdOut := strings.TrimSpace(result.Output)
 		if pwdOut != wantDir {
 			t.Fatalf("pwd output = %q, want %q", pwdOut, wantDir)
