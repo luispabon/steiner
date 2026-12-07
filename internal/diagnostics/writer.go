@@ -182,18 +182,6 @@ func (w *Writer) prepareStream(kind Kind, cutoff time.Time) error {
 	return nil
 }
 
-func openStreamFile(path string) (*os.File, error) {
-	file, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
-	if err != nil {
-		return nil, fmt.Errorf("open diagnostics stream: %w", err)
-	}
-	if err := file.Chmod(0o600); err != nil {
-		_ = file.Close()
-		return nil, fmt.Errorf("secure diagnostics stream: %w", err)
-	}
-	return file, nil
-}
-
 func newRunID() string {
 	b := make([]byte, 4)
 	if _, err := rand.Read(b); err != nil {

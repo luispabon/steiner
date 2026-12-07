@@ -61,13 +61,20 @@ func oldestIsStale(path string, cutoff time.Time) (bool, error) {
 
 // rewriteAfter writes every line at or after cutoff to a temporary file in the
 // same directory and renames it over path. Lines that cannot be dated are
-// dropped: retention cannot be enforced on a record with no timestamp.
+// dropped: retention cannot be enforced on a record with no timestamp. The
+// source is closed before the replacement so this process no longer holds the
+// file the rename replaces; on Windows the replacement also needs
+// replaceStream's POSIX-semantics rename to displace a peer's handle.
 func rewriteAfter(path string, cutoff time.Time) error {
 	src, err := os.Open(path)
 	if err != nil {
 		return fmt.Errorf("open diagnostics stream for retention: %w", err)
 	}
-	defer func() { _ = src.Close() }()
+	defer func() {
+		// Best-effort: the source is read only, and the successful path closes it
+		// before the replacement; a second Close here returns os.ErrClosed.
+		_ = src.Close()
+	}()
 
 	tmp, err := os.CreateTemp(filepath.Dir(path), filepath.Base(path)+".prune-*")
 	if err != nil {
@@ -106,7 +113,10 @@ func rewriteAfter(path string, cutoff time.Time) error {
 	if err := tmp.Close(); err != nil {
 		return fmt.Errorf("close diagnostics retention temp file: %w", err)
 	}
-	if err := os.Rename(tmpPath, path); err != nil {
+	if err := src.Close(); err != nil {
+		return fmt.Errorf("close diagnostics stream for retention: %w", err)
+	}
+	if err := replaceStream(tmpPath, path); err != nil {
 		return fmt.Errorf("replace diagnostics stream after retention: %w", err)
 	}
 	return nil

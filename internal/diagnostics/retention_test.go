@@ -2,8 +2,10 @@ package diagnostics
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -122,6 +124,78 @@ func TestRetentionPrunesAllGenerations(t *testing.T) {
 	// file beside it has to survive for the next process to lock.
 	if _, err := os.Stat(streamLockPath(dir, KindCache)); err != nil {
 		t.Errorf("stream lock stat error = %v, want the lock file kept across retention", err)
+	}
+}
+
+// TestRetentionReplacesStreamHeldByPeer covers the cross-process case: a peer
+// holds the active stream open between records while another process prunes it.
+// On Windows this needs a share-delete handle and a POSIX-semantics replace; a
+// plain handle and os.Rename fail with access denied and New returns the error.
+func TestRetentionReplacesStreamHeldByPeer(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "cache.jsonl")
+	seedStream(t, path, 40*24*time.Hour, 2*24*time.Hour)
+
+	peer, err := openStreamFile(path)
+	if err != nil {
+		t.Fatalf("open peer stream handle: %v", err)
+	}
+	defer func() {
+		// Best-effort: the handle only models a peer writer between records.
+		_ = peer.Close()
+	}()
+	held, err := peer.Stat()
+	if err != nil {
+		t.Fatalf("stat peer handle: %v", err)
+	}
+
+	w, err := New(Options{Dir: dir, Streams: Streams{Cache: true}, RetentionDays: 30})
+	if err != nil {
+		t.Fatalf("New() with a peer holding the stream open: %v", err)
+	}
+	if err := w.Close(); err != nil {
+		t.Fatalf("Close() error = %v", err)
+	}
+
+	records := readRecords(t, path)
+	if len(records) != 1 || records[0].AgentID != ageLabel(2*24*time.Hour) {
+		t.Fatalf("records = %+v, want only the fresh record", records)
+	}
+	active, err := os.Stat(path)
+	if err != nil {
+		t.Fatalf("stat active stream: %v", err)
+	}
+	if os.SameFile(held, active) {
+		t.Error("peer handle still names the active stream, want the replacement visible")
+	}
+}
+
+// TestRetentionRemovesTempFileWhenReplaceFails covers the error path: a failed
+// replacement returns the error, leaves the original file untouched and removes
+// the retained copy's temp file.
+func TestRetentionRemovesTempFileWhenReplaceFails(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "cache.jsonl")
+	seedStream(t, path, 40*24*time.Hour, 2*24*time.Hour)
+
+	orig := replaceStream
+	t.Cleanup(func() { replaceStream = orig })
+	replaceStream = func(string, string) error { return errors.New("boom") }
+
+	_, err := New(Options{Dir: dir, Streams: Streams{Cache: true}, RetentionDays: 30})
+	if err == nil || !strings.Contains(err.Error(), "replace diagnostics stream after retention: boom") {
+		t.Fatalf("New() error = %v, want the failed replacement", err)
+	}
+	temps, err := filepath.Glob(path + ".prune-*")
+	if err != nil {
+		t.Fatalf("glob temp files: %v", err)
+	}
+	if len(temps) != 0 {
+		t.Errorf("retention temp files = %v, want none after a failed replacement", temps)
+	}
+	records := readRecords(t, path)
+	if len(records) != 2 {
+		t.Errorf("records = %d, want the original file untouched at 2", len(records))
 	}
 }
 

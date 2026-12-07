@@ -322,8 +322,11 @@ func rotateStream(s *stream) error {
 	if err := writeRotationMarker(s.path, m); err != nil {
 		return s.deferRotation(err)
 	}
-	// Windows refuses to rename a file another handle has open, so the
-	// descriptor is closed before any source moves.
+	// The descriptor is closed before any source moves, so a transaction that
+	// fails after moving a generation leaves the stream closed instead of
+	// appending through a descriptor that may name the moved generation. On
+	// Windows a handle opened without share-delete would also refuse the source
+	// rename.
 	if s.file != nil {
 		closeErr := s.file.Close()
 		s.file = nil
