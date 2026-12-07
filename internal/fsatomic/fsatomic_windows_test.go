@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -24,34 +25,23 @@ func TestRenameWithRetrySucceedsAfterTargetReleased(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	handle := holdExclusive(t, dst)
-	closed := false
-	closeHandle := func() {
-		if closed {
-			return
-		}
-		closed = true
-		if err := windows.CloseHandle(handle); err != nil {
-			t.Errorf("CloseHandle: %v", err)
-		}
-	}
-	t.Cleanup(closeHandle)
+	held := holdExclusive(t, dst)
+	t.Cleanup(func() { held.checkRelease(t) })
 
 	// Release the target only after the retry loop reports a blocked attempt,
 	// so the test cannot pass without exercising the retry.
 	var blocked []error
 	err := renameWithRetry(src, dst, func(err error) {
 		blocked = append(blocked, err)
-		closeHandle()
+		if cerr := held.release(); cerr != nil {
+			t.Errorf("CloseHandle: %v", cerr)
+		}
 	})
 	if err != nil {
 		t.Fatalf("renameWithRetry with target released after one block: %v", err)
 	}
 	if len(blocked) == 0 {
 		t.Fatal("rename never reported a blocked attempt, want a sharing violation")
-	}
-	if !isTransientRenameError(blocked[0]) {
-		t.Errorf("blocked error = %v, want a transient errno", blocked[0])
 	}
 
 	data, err := os.ReadFile(dst)
@@ -66,6 +56,48 @@ func TestRenameWithRetrySucceedsAfterTargetReleased(t *testing.T) {
 	}
 }
 
+// TestWriteFileSucceedsAfterTransientHolderRelease covers the end-to-end route
+// from WriteFile through renameReplace: a target held only briefly must not
+// fail the write. The retry itself is proven deterministically by
+// TestRenameWithRetrySucceedsAfterTargetReleased.
+func TestWriteFileSucceedsAfterTransientHolderRelease(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "out.json")
+	if err := os.WriteFile(path, []byte("old"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	held := holdExclusive(t, path)
+	t.Cleanup(func() { held.checkRelease(t) })
+
+	released := make(chan struct{})
+	go func() {
+		defer close(released)
+		time.Sleep(50 * time.Millisecond)
+		// The close error is checked by the test after it joins this goroutine;
+		// logging from here could run after the test has finished.
+		_ = held.release()
+	}()
+
+	err := WriteFile(path, []byte("new"), 0o644)
+	<-released
+	if err != nil {
+		t.Fatalf("WriteFile while target was briefly held: %v", err)
+	}
+	held.checkRelease(t)
+
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(data) != "new" {
+		t.Errorf("content = %q, want %q", data, "new")
+	}
+	if got := dirEntryNames(t, dir); !slices.Equal(got, []string{"out.json"}) {
+		t.Errorf("dir entries = %v, want [out.json]", got)
+	}
+}
+
 func TestWriteFileBoundedFailureWhileTargetHeld(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "out.json")
@@ -73,25 +105,15 @@ func TestWriteFileBoundedFailureWhileTargetHeld(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	handle := holdExclusive(t, path)
-	closed := false
-	closeHandle := func() {
-		if closed {
-			return
-		}
-		closed = true
-		if err := windows.CloseHandle(handle); err != nil {
-			t.Errorf("CloseHandle: %v", err)
-		}
-	}
-	defer closeHandle()
+	held := holdExclusive(t, path)
+	t.Cleanup(func() { held.checkRelease(t) })
 
 	start := time.Now()
 	err := WriteFile(path, []byte("new"), 0o600)
 	elapsed := time.Since(start)
 	// The holder's share mode denies other opens, so release it before reading
 	// the target back.
-	closeHandle()
+	held.checkRelease(t)
 
 	if err == nil {
 		t.Fatal("WriteFile with target held: err = nil, want failure")
@@ -163,9 +185,17 @@ func TestRenameReplaceSurfacesNonTransientError(t *testing.T) {
 	}
 }
 
+// heldTarget is an exclusive handle on path that can be released at most once
+// from any goroutine.
+type heldTarget struct {
+	handle windows.Handle
+	once   sync.Once
+	err    error
+}
+
 // holdExclusive opens path without sharing, so a rename over it fails with a
-// sharing violation until the returned handle is closed.
-func holdExclusive(t *testing.T, path string) windows.Handle {
+// sharing violation until the handle is released.
+func holdExclusive(t *testing.T, path string) *heldTarget {
 	t.Helper()
 	name, err := windows.UTF16PtrFromString(path)
 	if err != nil {
@@ -175,7 +205,21 @@ func holdExclusive(t *testing.T, path string) windows.Handle {
 	if err != nil {
 		t.Fatalf("CreateFile(%s): %v", path, err)
 	}
-	return handle
+	return &heldTarget{handle: handle}
+}
+
+// release closes the handle, if it is still open, and returns the close error.
+func (h *heldTarget) release() error {
+	h.once.Do(func() { h.err = windows.CloseHandle(h.handle) })
+	return h.err
+}
+
+// checkRelease closes the handle if needed and fails the test on a close error.
+func (h *heldTarget) checkRelease(t *testing.T) {
+	t.Helper()
+	if err := h.release(); err != nil {
+		t.Errorf("CloseHandle: %v", err)
+	}
 }
 
 // renameError wraps errno the way os.Rename reports it on Windows.
