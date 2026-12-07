@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"path/filepath"
+	"runtime"
 	"strings"
 )
 
@@ -22,15 +23,17 @@ func ListCodeWorktreesWithHostGit(ctx context.Context, projectRoot string, optio
 		return nil, err
 	}
 
-	delegationPath := filepath.Join(projectRoot, ".steiner", "worktrees")
-	delegationPathPrefix := delegationPath + string(filepath.Separator)
-	var worktrees []CodeWorktree
+	return delegationWorktrees(entries, filepath.Clean(filepath.Join(projectRoot, ".steiner", "worktrees"))), nil
+}
 
+// delegationWorktrees keeps entries under delegationPath with a delegate/
+// branch. The trailing separator guards against sibling directories that
+// merely share the string prefix (e.g. .steiner/worktrees-other).
+func delegationWorktrees(entries []CodeWorktree, delegationPath string) []CodeWorktree {
+	delegationPathPrefix := delegationPath + string(filepath.Separator)
+	worktrees := make([]CodeWorktree, 0, len(entries))
 	for _, entry := range entries {
-		// Only include worktrees under .steiner/worktrees AND with delegate/ branch.
-		// A trailing separator guards against sibling directories that merely
-		// share the string prefix (e.g. .steiner/worktrees-other).
-		if entry.Path != delegationPath && !strings.HasPrefix(entry.Path, delegationPathPrefix) {
+		if !samePath(entry.Path, delegationPath) && !hasPathPrefix(entry.Path, delegationPathPrefix) {
 			continue
 		}
 		if !strings.HasPrefix(entry.Branch, "delegate/") {
@@ -40,7 +43,25 @@ func ListCodeWorktreesWithHostGit(ctx context.Context, projectRoot string, optio
 		worktrees = append(worktrees, entry)
 	}
 
-	return worktrees, nil
+	return worktrees
+}
+
+// samePath reports whether two native paths are equal. Windows filesystems are
+// case-insensitive, so Windows compares case-folded; other hosts compare exactly.
+func samePath(a, b string) bool {
+	if runtime.GOOS == "windows" {
+		return strings.EqualFold(a, b)
+	}
+	return a == b
+}
+
+// hasPathPrefix reports whether path starts with prefix. Callers pass a prefix
+// ending in a separator; Windows compares case-folded like samePath.
+func hasPathPrefix(path, prefix string) bool {
+	if runtime.GOOS == "windows" {
+		return strings.HasPrefix(strings.ToLower(path), strings.ToLower(prefix))
+	}
+	return strings.HasPrefix(path, prefix)
 }
 
 // ListProcessCodeWorktrees lists delegation-owned worktrees (code and
@@ -86,6 +107,13 @@ func listWorktreeEntriesHost(ctx context.Context, projectRoot string, options Ho
 		return nil, err
 	}
 
+	return parseWorktreeListPorcelain(out), nil
+}
+
+// parseWorktreeListPorcelain parses git worktree list --porcelain output.
+// Git emits forward-slash paths on Windows, so entry paths are stored cleaned
+// and in the host's native separator form.
+func parseWorktreeListPorcelain(out string) []CodeWorktree {
 	var worktrees []CodeWorktree
 	lines := strings.Split(out, "\n")
 	i := 0
@@ -131,10 +159,10 @@ func listWorktreeEntriesHost(ctx context.Context, projectRoot string, options Ho
 		}
 
 		worktrees = append(worktrees, CodeWorktree{
-			Path:   worktreePath,
+			Path:   filepath.Clean(filepath.FromSlash(worktreePath)),
 			Branch: branch,
 		})
 	}
 
-	return worktrees, nil
+	return worktrees
 }
