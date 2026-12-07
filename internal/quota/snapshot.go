@@ -114,6 +114,12 @@ func sameState(a, b Snapshot) bool {
 			return false
 		}
 	}
+	return sameResetCreditState(a, b)
+}
+
+// sameResetCreditState compares the optional banked-reset count and the
+// reported reset credits, including their exact expiry instants.
+func sameResetCreditState(a, b Snapshot) bool {
 	if !sameIntPtr(a.ResetCreditsAvailable, b.ResetCreditsAvailable) ||
 		len(a.ResetCredits) != len(b.ResetCredits) {
 		return false
