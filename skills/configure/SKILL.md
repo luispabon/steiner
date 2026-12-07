@@ -32,7 +32,7 @@ Compact canonical reference for safe configuration edits.
 |`providers.<name>.api_key`|string|unset|Credential; prefer `api_key_env`. Required for providers that need credentials.|
 |`providers.<name>.api_key_env`|string|unset|Environment variable containing the credential.|
 |`providers.<name>.headers.<key>`|string|unset|One extra header value.|
-|`providers.<name>.timeout`|duration|unset|Overall request timeout; unset means none; a separate 30s response-header timeout applies otherwise.|
+|`providers.<name>.timeout`|duration|unset|Overall request timeout; unset has no overall limit. The default transport has a separate 30s response-header timeout.|
 |`providers.<name>.prompt_cache_ttl`|duration|type default|Cache expiry estimate; `0` disables.|
 |`providers.<name>.compaction_fallback_after`|duration|unset, uses `prompt_cache_ttl`|Cold-cache compaction delay; `0` disables.|
 |`providers.<name>.codex.min_request_interval`|duration|`0s`|Positive values pace Codex requests.|
@@ -61,7 +61,7 @@ Compact canonical reference for safe configuration edits.
 |`models.definitions.<alias>.vision`|bool or null|null|Null assumes vision; false removes images.|
 |`models.profiles.<profile>.default_model`|string|unset|Required in every declared profile.|
 |`models.profiles.<profile>.advisor`|string|unset|Advisor model.|
-|`models.profiles.<profile>.compaction_fallback`|string|unset|Cold-cache compaction model; unset disables; positive delay required.|
+|`models.profiles.<profile>.compaction_fallback`|string|unset|Cold-cache compaction model; unset disables fallback; positive delay required.|
 |`models.profiles.<profile>.sub_agents.<key>`|string|unset|Model by supported sub-agent type.|
 |`models.profiles.<profile>.oneshot.<key>`|string|unset|Model by `plan`, `implement`, or `review`.|
 |`models.profiles.<profile>.workflow_handoff.<key>`|string|unset|Model by `implement`, `review`, or `build`.|
@@ -69,9 +69,9 @@ Compact canonical reference for safe configuration edits.
 |`limits.max_tokens`|int|`500000`|Output (completion) tokens only; at least 1.|
 |`limits.model_call_timeout`|duration|`10m`|Single model-call limit; `0` disables it.|
 |`limits.tool_timeout_default`|duration|`30s`|MCP fallback for tools without a `tool_timeouts` entry; positive.|
-|`limits.tool_timeouts.<tool>`|duration|per tool|Per-tool override; positive. `bash` `600s`, no fixed maximum; `grep` `30s` (cooperative); `read` ignored.|
+|`limits.tool_timeouts.<tool>`|duration|per tool|Per-tool override; positive. `bash` default `600s`, no fixed maximum; `grep` `30s` (cooperative); `read` ignored.|
 |`limits.tool_output_max_bytes`|int|`65536`|Captured output per tool call; at least 1.|
-|`limits.max_parallel_tools`|int|`4`|Parallel-safe built-in, LSP and MCP read-only tools; at least 1.|
+|`limits.max_parallel_tools`|int|`4`|Parallel-safe built-in, LSP, and MCP read-only-hint tools; at least 1.|
 |`sandbox`|block|see fields|Bubblewrap settings.|
 |`sandbox.enabled`|bool|`true`|Enable bubblewrap; `--set sandbox.enabled=false` or `--unsafe` disables it.|
 |`sandbox.warning_on_unsupported_platform`|bool|`true`|Control `--exec` warning, not TUI or oneshot notices.|
@@ -91,10 +91,10 @@ Compact canonical reference for safe configuration edits.
 |`advisor.max_uses_per_run`|int|`3`|Run cap; at least 1 when enabled.|
 |`advisor.max_uses_per_sub_agent`|int|`1`|Child cap; at least 1 when enabled.|
 |`advisor.max_tokens`|int or null|nil|Optional positive output-token ceiling.|
-|`advisor.context_reduction_threshold_tokens`|int|`64000`|Soft input threshold for trimming older tool output; `0` disables, otherwise at least `48000`; model context window can lower it.|
+|`advisor.context_reduction_threshold_tokens`|int|`64000`|Soft input threshold for trimming older tool output; `0` disables, otherwise at least `48000`; model context window can lower the effective trigger.|
 |`advisor.timeout`|duration or null|`180s`|Optional positive HTTP timeout.|
 |`oneshot.auto_pr`|bool|`false`|Allow closeout to push and open a PR or MR.|
-|`desktop_notifications.enabled`|bool|`false`|Interactive TUI only; approval-required and workflow-handoff events.|
+|`desktop_notifications.enabled`|bool|`false`|Interactive TUI only. Notifications are for approval required and workflow handoff requested.|
 |`desktop_notifications.duration`|int|`0`|0 persists; positive auto-dismisses; negative invalid.|
 |`update_check.enabled`|bool|`true`|Interactive TUI startup check only.|
 |`update_check.interval_hours`|int|`6`|Hours between checks; non-negative.|
@@ -102,10 +102,10 @@ Compact canonical reference for safe configuration edits.
 |`tools.<tool>.subcommand`|string|unset|First executable argument.|
 |`tools.<tool>.description`|string|unset|Description shown to the model.|
 |`tools.<tool>.parameters`|map[string]any|unset|JSON Schema input data.|
-|`tools.<tool>.timeout`|duration|unset|Required custom-tool timeout; positive; `limits` timeouts do not apply. Script: [Tools](../../docs/user/tools.md).|
+|`tools.<tool>.timeout`|duration|unset|Required custom-tool timeout; positive; bounds each call, and `limits` timeouts do not apply. Script contract: [Tools](../../docs/user/tools.md).|
 |`project_context.max_bytes`|int|`8000`|Extra-context byte budget; at least 1.|
 |`project_context.max_tokens`|int|unset|Deprecated alias; converts to bytes when max_bytes is unset.|
-|`project_context.extra_files`|[]string|unset|Root-relative files; directories skipped; `~` expands.|
+|`project_context.extra_files`|[]string|unset|Root-relative context files; directories are skipped; `~` expands.|
 |`project_context.ignore_files`|[]string|unset|Exact path, basename, or path-suffix match; directories do not match; `~` expands.|
 |`paths.project_root_only`|bool|`true`|Confine tool paths to the project root.|
 |`paths.writable_paths`|[]string|`[]`|Extra writable paths, inside or outside root; `~` expands.|
@@ -144,7 +144,7 @@ Compact canonical reference for safe configuration edits.
 |`mcp.servers.<server>.headers.<key>`|string|unset|One HTTP header.|
 |`mcp.servers.<server>.approval`|string|`ask`|`ask`, `allow`, or `deny`; allow becomes ask in plan mode.|
 |`mcp.servers.<server>.trust_annotations`|bool|`false`|Read-only annotated tools may skip approval.|
-|`mcp.servers.<server>.connect_timeout`|duration|`15s`|Zero uses 15s; only negatives are invalid.|
+|`mcp.servers.<server>.connect_timeout`|duration|`15s`|Zero uses 15s; only negative values are invalid.|
 |`mcp.servers.<server>.allowed_tools`|[]string|unset|Native-name allowlist; `[]` denies all.|
 |`mcp.servers.<server>.blocked_tools`|[]string|unset|Native-name denylist after allowlist.|
 |`mcp.servers.<server>.sub_agents`|[]string|closed|Allowed sub-agent types.|
