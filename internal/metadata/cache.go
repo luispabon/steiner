@@ -201,7 +201,7 @@ func (c *Cache) Refresh(ctx context.Context) error {
 	case http.StatusNotModified:
 		// Cache is still valid; bump expires_at only.
 		existingMeta.ExpiresAt = time.Now().Add(cacheTTL)
-		return c.writeLocked(func() error { return c.saveMetadata(existingMeta) })
+		return c.writeLocked(ctx, func() error { return c.saveMetadata(existingMeta) })
 
 	case http.StatusOK:
 		// Read and validate body.
@@ -228,7 +228,7 @@ func (c *Cache) Refresh(ctx context.Context) error {
 			URL:           modelsDevURL,
 			SchemaVersion: schemaVersion,
 		}
-		return c.writeLocked(func() error {
+		return c.writeLocked(ctx, func() error {
 			if err := atomicWrite(c.CachePath(), buf); err != nil {
 				return fmt.Errorf("atomic write cache: %w", err)
 			}
@@ -243,12 +243,14 @@ func (c *Cache) Refresh(ctx context.Context) error {
 
 // writeLocked runs write under the cross-process cache lock. Only the local
 // cache writes are locked, never the network fetch, so a slow fetch in one
-// process cannot block another process's startup.
-func (c *Cache) writeLocked(write func() error) error {
+// process cannot block another process's startup. ctx bounds the wait for the
+// lock, so a peer holding it past the refresh timeout fails the write instead
+// of stalling the caller.
+func (c *Cache) writeLocked(ctx context.Context, write func() error) error {
 	if err := os.MkdirAll(c.Dir, 0o700); err != nil {
 		return fmt.Errorf("create cache dir: %w", err)
 	}
-	release, err := acquireFileLock(filepath.Join(c.Dir, lockFilename))
+	release, err := acquireFileLock(ctx, filepath.Join(c.Dir, lockFilename))
 	if err != nil {
 		return fmt.Errorf("lock cache: %w", err)
 	}
