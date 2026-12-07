@@ -83,7 +83,7 @@ func TestCacheDirFor(t *testing.T) {
 				if err != nil {
 					t.Fatalf("cache dir stat for perms: %v", err)
 				}
-				// Windows synthesizes mode bits; privacy comes from inherited ACLs.
+				// Windows synthesizes mode bits; privacy comes from the directory's ACLs.
 				if runtime.GOOS != "windows" && info.Mode().Perm() != 0o700 {
 					t.Errorf("cache dir perms = %o, want 0o700", info.Mode().Perm())
 				}
@@ -137,7 +137,7 @@ func TestCacheDirDifferentRootsAreDifferent(t *testing.T) {
 		if err != nil {
 			t.Fatalf("stat cache dir %q: %v", dir, err)
 		}
-		// Windows synthesizes mode bits; privacy comes from inherited ACLs.
+		// Windows synthesizes mode bits; privacy comes from the directory's ACLs.
 		if runtime.GOOS != "windows" && info.Mode().Perm() != 0o700 {
 			t.Errorf("cache dir perms = %o, want 0o700", info.Mode().Perm())
 		}

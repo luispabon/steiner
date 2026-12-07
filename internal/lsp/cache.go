@@ -10,7 +10,7 @@ import (
 
 // cacheDirFor returns the persistent cache directory for a given root.
 // It creates the directory with 0o700 permissions if it doesn't exist (Unix;
-// Windows applies the ACLs the directory inherits from its parent).
+// on Windows access is governed by the directory's ACLs, not a mode).
 // The directory is derived from configCacheDir (or os.UserCacheDir if not set)
 // and contains a hash of the root to isolate roots.
 func cacheDirFor(configCacheDir, root string) (string, error) {
