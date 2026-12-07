@@ -29,6 +29,11 @@ const (
 	bashSessionCaptureJoinTimeout = 2 * time.Second
 )
 
+type bashTree interface {
+	Kill() error
+	Close() error
+}
+
 // BashSession is a persistent bash process with marker-based output capture.
 // Attribution: forked and adapted from github.com/deepnoodle-ai/dive
 type BashSession struct {
@@ -43,6 +48,7 @@ type BashSession struct {
 
 	mu      sync.Mutex
 	cmd     *exec.Cmd
+	tree    bashTree
 	stdin   io.WriteCloser
 	stdoutR *bufio.Reader
 	stderrR *bufio.Reader
@@ -103,7 +109,6 @@ func (s *BashSession) Start() error {
 	}
 
 	startErr := cmd.Start()
-	release()
 	if startErr != nil {
 		_ = stdinPipe.Close()
 		_ = stdoutPipe.Close()
@@ -111,6 +116,8 @@ func (s *BashSession) Start() error {
 		return fmt.Errorf("bash session: start: %w", startErr)
 	}
 
+	s.tree = attachBashTree(cmd)
+	release()
 	s.cmd = cmd
 	s.stdin = stdinPipe
 	s.stdoutR = bufio.NewReader(stdoutPipe)
@@ -289,7 +296,7 @@ func takeCaptureResult(ch chan bashCaptureResult) bashCaptureResult {
 func (s *BashSession) cancelInFlight(captures *sync.WaitGroup) {
 	if s.cmd != nil {
 		_ = s.stdin.Close()
-		killBashProcess(s.cmd)
+		killBashProcess(s.cmd, s.tree)
 	}
 	joined := joinCaptureGoroutines(captures, bashSessionCaptureJoinTimeout)
 	s.restartAfterCancel(context.Background())
@@ -367,8 +374,11 @@ func (s *BashSession) restartAfterCancel(ctx context.Context) {
 func (s *BashSession) restartLocked(_ context.Context) error {
 	if s.cmd != nil {
 		_ = s.stdin.Close()
-		killBashProcess(s.cmd)
+		killBashProcess(s.cmd, s.tree)
 		_ = s.cmd.Wait()
+		if err := s.closeBashTree(); err != nil {
+			slog.Warn("bash session: close process tree", "error", err)
+		}
 	}
 	s.cmd = nil
 	s.stdin = nil
@@ -410,14 +420,16 @@ func (s *BashSession) restartLocked(_ context.Context) error {
 		return fmt.Errorf("bash session: restart stderr pipe: %w", err)
 	}
 	startErr := cmd.Start()
-	release()
 	if startErr != nil {
+		release()
 		_ = stdinPipe.Close()
 		_ = stdoutPipe.Close()
 		_ = stderrPipe.Close()
 		return fmt.Errorf("bash session: restart start: %w", startErr)
 	}
 
+	s.tree = attachBashTree(cmd)
+	release()
 	s.cmd = cmd
 	s.stdin = stdinPipe
 	s.stdoutR = bufio.NewReader(stdoutPipe)
@@ -432,19 +444,23 @@ func (s *BashSession) Close() error {
 	defer s.mu.Unlock()
 
 	if !s.started || s.cmd == nil {
-		return nil
+		return s.closeBashTree()
 	}
 
 	_ = s.stdin.Close()
-	killBashProcess(s.cmd)
+	killBashProcess(s.cmd, s.tree)
 	err := s.cmd.Wait()
+	treeErr := s.closeBashTree()
 	s.started = false
 	s.cmd = nil
 	s.stdin = nil
 	s.stdoutR = nil
 	s.stderrR = nil
 
-	// Ignore "signal: killed" — that is expected from our Kill call.
+	if treeErr != nil {
+		return fmt.Errorf("bash session: close process tree: %w", treeErr)
+	}
+	// Ignore "signal: killed" because it is expected from our Kill call.
 	if err != nil {
 		var exitErr *exec.ExitError
 		if errors.As(err, &exitErr) {
@@ -453,6 +469,15 @@ func (s *BashSession) Close() error {
 		return fmt.Errorf("bash session: close: %w", err)
 	}
 	return nil
+}
+
+func (s *BashSession) closeBashTree() error {
+	if s.tree == nil {
+		return nil
+	}
+	err := s.tree.Close()
+	s.tree = nil
+	return err
 }
 
 // parseBashExitLine parses the exit code from a bash session exit marker line.

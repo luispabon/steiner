@@ -73,6 +73,8 @@ Sub-agents get a per-type subset of these tools. MCP tools reach children only t
 
 On Windows, bash uses Git for Windows when available. To select a specific installation, set `shell.bash_path` in the configuration to the absolute path of its `bash.exe`, for example `C:\\Program Files\\Git\\bin\\bash.exe`. The selected executable is also used when a session restarts. See [configuration](configuration.md) for the `shell` block.
 
+When the default Git Bash process tree is attached successfully, a timeout, cancellation, restart, or close terminates its background descendants through a Windows Job Object. Attachment is best-effort: if it fails, Steiner warns and can only fall back to killing the shell process directly, so descendant cleanup is not guaranteed. Custom bash launchers may impose their own process handling.
+
 `bash` returns at most `max_output_bytes` of output: 12288 bytes by default, at most 32768. Output is cleaned by default: ANSI escape sequences are removed, OSC 8 hyperlinks become `text (uri)`, and adjacent CRLF becomes LF. Set `raw_output: true` to skip cleaning.
 
 When output does not fit, Steiner keeps the start and end and marks the omitted bytes. On a nonzero exit, stderr gets priority. Steiner attempts to save the captured output, capped at 1 MiB, to `.steiner/tmp/bash-output/` in the working directory. When saved, the result's `file_path` lets the model page through it with `read`. A timed-out command returns the output captured so far.

@@ -29,6 +29,7 @@ internal/oauth/          OAuth flows: token exchange, refresh, PKCE
 internal/oneshot/        Autonomous oneshot engine: phases, manifest, lock/resume, closeout
 internal/output/         Terminal and machine-readable event output
 internal/prompt/         Context gathering, budgeting, assembly, compaction
+internal/proctree/       Windows Job Object process-tree lifecycle
 internal/provider/       Model transport
 internal/quota/          Subscription quota snapshots, history store, projections
 internal/sandbox/        Sandboxed execution: bubblewrap (Linux), mounts, env isolation
@@ -145,6 +146,7 @@ A code change updates its matching docs in the same commit. Doc paths (`user/`, 
 | `internal/lsp`: server types, config, tools, server lifecycle | both `lsp.md` (user page holds server setup examples); config fields also `user/configuration.md`; tool availability also `user/sub-agent-delegation.md` allowlists |
 | `internal/diagnostics`: envelope, streams, writer/rotation/retention | `user/configuration.md` "`diagnostics` block"; `internals/diagnostics.md`; `skills/configure/SKILL.md` |
 | `internal/filelock`: lock file layout, acquisition, platform degradation | the docs page of the store that adopts it; internals pages that describe on-disk locking |
+| `internal/proctree`: process-tree attachment and lifecycle | `internals/architecture.md`; `user/tools.md` for bash cleanup behaviour |
 | `internal/filesearch`: index sources, exclusions, caching | `internals/file-search.md` |
 | `internal/fuzzymatch`: scheme, query preparation, positions; `internal/tui` `fuzzyRank` ordering rules | `internals/fuzzy-matching.md` |
 | `internal/notify`: platform driver or Service behaviour | both `desktop-notifications.md` (internals if driver interface, extension points, lifecycle, or error handling changed) |
