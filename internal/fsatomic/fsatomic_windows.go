@@ -25,12 +25,22 @@ const (
 // errors with jittered exponential backoff for at most renameRetryBudget. It
 // returns the last rename error once that budget is spent.
 func renameReplace(src, dst string) error {
+	return renameWithRetry(src, dst, nil)
+}
+
+// renameWithRetry is the retry loop behind renameReplace. onTransient, when
+// non-nil, observes each blocked attempt; tests use it to release a held
+// target only after a rename has actually failed.
+func renameWithRetry(src, dst string, onTransient func(error)) error {
 	deadline := time.Now().Add(renameRetryBudget)
 	delay := renameRetryMin
 	for {
 		err := os.Rename(src, dst)
 		if err == nil || !isTransientRenameError(err) {
 			return err
+		}
+		if onTransient != nil {
+			onTransient(err)
 		}
 		remaining := time.Until(deadline)
 		if remaining <= 0 {

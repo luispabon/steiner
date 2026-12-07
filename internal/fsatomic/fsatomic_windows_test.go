@@ -13,32 +13,56 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-func TestWriteFileRetriesTransientSharingViolation(t *testing.T) {
+func TestRenameWithRetrySucceedsAfterTargetReleased(t *testing.T) {
 	dir := t.TempDir()
-	path := filepath.Join(dir, "out.json")
-	if err := os.WriteFile(path, []byte("old"), 0o600); err != nil {
+	src := filepath.Join(dir, "src")
+	dst := filepath.Join(dir, "dst")
+	if err := os.WriteFile(src, []byte("new"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(dst, []byte("old"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 
-	handle := holdExclusive(t, path)
-	released := make(chan struct{})
-	go func() {
-		time.Sleep(100 * time.Millisecond)
-		_ = windows.CloseHandle(handle)
-		close(released)
-	}()
-
-	if err := WriteFile(path, []byte("new"), 0o644); err != nil {
-		t.Fatalf("WriteFile while target was briefly held: %v", err)
+	handle := holdExclusive(t, dst)
+	closed := false
+	closeHandle := func() {
+		if closed {
+			return
+		}
+		closed = true
+		if err := windows.CloseHandle(handle); err != nil {
+			t.Errorf("CloseHandle: %v", err)
+		}
 	}
-	<-released
+	t.Cleanup(closeHandle)
 
-	data, err := os.ReadFile(path)
+	// Release the target only after the retry loop reports a blocked attempt,
+	// so the test cannot pass without exercising the retry.
+	var blocked []error
+	err := renameWithRetry(src, dst, func(err error) {
+		blocked = append(blocked, err)
+		closeHandle()
+	})
+	if err != nil {
+		t.Fatalf("renameWithRetry with target released after one block: %v", err)
+	}
+	if len(blocked) == 0 {
+		t.Fatal("rename never reported a blocked attempt, want a sharing violation")
+	}
+	if !isTransientRenameError(blocked[0]) {
+		t.Errorf("blocked error = %v, want a transient errno", blocked[0])
+	}
+
+	data, err := os.ReadFile(dst)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if string(data) != "new" {
 		t.Errorf("content = %q, want %q", data, "new")
+	}
+	if _, err := os.Lstat(src); !os.IsNotExist(err) {
+		t.Errorf("source survived the rename: err = %v", err)
 	}
 }
 
@@ -50,15 +74,24 @@ func TestWriteFileBoundedFailureWhileTargetHeld(t *testing.T) {
 	}
 
 	handle := holdExclusive(t, path)
-	defer func() {
+	closed := false
+	closeHandle := func() {
+		if closed {
+			return
+		}
+		closed = true
 		if err := windows.CloseHandle(handle); err != nil {
 			t.Errorf("CloseHandle: %v", err)
 		}
-	}()
+	}
+	defer closeHandle()
 
 	start := time.Now()
 	err := WriteFile(path, []byte("new"), 0o600)
 	elapsed := time.Since(start)
+	// The holder's share mode denies other opens, so release it before reading
+	// the target back.
+	closeHandle()
 
 	if err == nil {
 		t.Fatal("WriteFile with target held: err = nil, want failure")
