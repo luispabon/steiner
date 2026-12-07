@@ -539,16 +539,12 @@ func (m *Model) executeSteerAction() tea.Model {
 		m.steers.Add(agent.SteerMessage{Text: text, Images: images})
 	}
 	if m.controller != nil {
-		notify := interactive.NotifySteer{}
-		if m.steers != nil {
-			// Only a queued steer resends the images, so only then is a restored
-			// record retired.
-			notify.RetiredImageRecoveryIDs = imageRecoveryIDsForText(text, m.imageMarkers)
-		}
+		// A steer never retires a restored recovery record: taking it back with
+		// ctrl+g must leave the record recoverable.
 		// The active driver drains the steer queue; the notice wakes it when
 		// its run has already passed its last boundary. During a oneshot run
 		// the session routes it to the running phase.
-		if err := m.controller.Handle(context.Background(), notify); err != nil {
+		if err := m.controller.Handle(context.Background(), interactive.NotifySteer{}); err != nil {
 			m.appendError(err)
 		}
 		if err := m.controller.Handle(context.Background(), interactive.RecordPromptHistory{Text: text}); err != nil {

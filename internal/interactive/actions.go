@@ -33,12 +33,10 @@ type SubmitPrompt struct {
 func (SubmitPrompt) isInteractiveAction() {}
 
 // NotifySteer tells the session that text was added to the steer queue, so the
-// conversation driver delivers it even when no run is active.
-type NotifySteer struct {
-	// RetiredImageRecoveryIDs names lineage image recovery records the queued
-	// steer resubmits. The session retires them together with the steer.
-	RetiredImageRecoveryIDs []string
-}
+// conversation driver delivers it even when no run is active. A steer never
+// retires image recovery records: it may be taken back before delivery, and
+// the persisted record is then the only copy left.
+type NotifySteer struct{}
 
 func (NotifySteer) isInteractiveAction() {}
 

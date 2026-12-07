@@ -181,21 +181,64 @@ func TestDroppedSubmitPromptKeepsImageRecoveries(t *testing.T) {
 	}
 }
 
-func TestNotifySteerRetiresResubmittedImageRecovery(t *testing.T) {
+// TestNotifySteerKeepsImageRecoveryAfterTakeBack covers the lossless steer
+// rule: a queued steer can be taken back before delivery, so steering never
+// retires a restored recovery record. The persisted record must survive a
+// taken-back steer and its discarded draft, and still resolve after resume.
+func TestNotifySteerKeepsImageRecoveryAfterTakeBack(t *testing.T) {
 	t.Parallel()
 	store := newMockSessionStore()
 	started := make(chan struct{})
-	s := testNewSession(t, Dependencies{SessionStore: store, Runner: &seedingImageRecoveryRunner{enter: func() { close(started) }}})
+	release := make(chan struct{})
+	s := testNewSession(t, Dependencies{SessionStore: store, Runner: &seedingImageRecoveryRunner{enter: func() {
+		close(started)
+		<-release
+	}}})
 	seedConversation(s, nil, agent.ConversationLineage{ImageRecoveries: imageRecoveryFixture()})
 
-	s.ActiveRunController().SteerQueue().Add(agent.SteerMessage{Text: "resend", Images: []agent.ImageBlock{{ID: "img-1"}}})
-	if err := s.Handle(context.Background(), NotifySteer{RetiredImageRecoveryIDs: []string{"record-1"}}); err != nil {
+	if err := s.Handle(context.Background(), SubmitPrompt{Text: "start"}); err != nil {
+		t.Fatalf("SubmitPrompt: %v", err)
+	}
+	recv(t, started, "run start")
+
+	queue := s.ActiveRunController().SteerQueue()
+	queue.Add(agent.SteerMessage{Text: "resend", Images: []agent.ImageBlock{{ID: "img-1"}}})
+	if err := s.Handle(context.Background(), NotifySteer{}); err != nil {
 		t.Fatalf("NotifySteer: %v", err)
 	}
-	recv(t, started, "steer run start")
-	waitSettled(t, s)
+	// ctrl+g takes the queued steer back, so it is never delivered.
+	if got := queue.Drain(); len(got) != 1 {
+		t.Fatalf("taken back steers = %+v, want the queued steer", got)
+	}
 
-	assertRetiredImageRecoveryLanded(t, s, store)
+	want := []string{"record-1", "record-2"}
+	assertKept := func(when string) {
+		t.Helper()
+		if got := sessionImageRecoveryIDs(t, s); !slices.Equal(got, want) {
+			t.Fatalf("%s: session image recoveries = %q, want %q", when, got, want)
+		}
+		if got := storedImageRecoveryIDs(t, store, s.SessionID()); !slices.Equal(got, want) {
+			t.Fatalf("%s: stored image recoveries = %q, want %q", when, got, want)
+		}
+	}
+	assertKept("after take-back")
+
+	close(release)
+	waitSettled(t, s)
+	assertKept("after the run settled")
+
+	// A resumed session still offers the record, so /image-retry resolves it.
+	var events []output.Event
+	resumed := testNewSession(t, Dependencies{SessionStore: store, BaseEvents: output.SinkFunc(func(event output.Event) {
+		events = append(events, event)
+	})})
+	if err := resumed.Handle(context.Background(), LoadSession{SessionID: s.SessionID()}); err != nil {
+		t.Fatalf("LoadSession: %v", err)
+	}
+	payload := findImageDeliveryEvent(t, events)
+	if !slices.ContainsFunc(payload.Records, func(record output.ImageDeliveryRecord) bool { return record.ID == "record-1" }) {
+		t.Fatalf("resumed recovery records = %+v, want record-1 still offered", payload.Records)
+	}
 }
 
 func TestLoadSessionAfterRetirementOffersNoRetiredRecord(t *testing.T) {

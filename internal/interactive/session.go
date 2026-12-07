@@ -48,8 +48,9 @@ type Session struct {
 	conversation []agent.Message
 	lineage      agent.ConversationLineage
 	// retiredImageRecoveries holds image recovery record IDs this session has
-	// already resubmitted. A run reseeds its records from the driver's lineage,
-	// so the IDs are stripped from every lineage the session adopts or saves.
+	// already resubmitted as a prompt. A run reseeds its records from the
+	// driver's lineage, so the IDs are stripped from every lineage the session
+	// adopts or saves. A steer never adds an ID here: it may be taken back.
 	retiredImageRecoveries map[string]struct{}
 	// ledger mirrors the supervisor's outstanding sub-agents as of the driver's
 	// last save; it is persisted with the session so a restart can report them lost.

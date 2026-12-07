@@ -31,7 +31,8 @@ type imageMarker struct {
 	// from the composer must not delete the store file history still references.
 	historyOwned bool
 	// recoveryID names the /image-retry record that restored this marker; empty
-	// for a pasted image. Submitting the marker retires that persisted record.
+	// for a pasted image. Submitting the marker as a prompt retires that
+	// persisted record; a steer keeps it.
 	recoveryID string
 }
 

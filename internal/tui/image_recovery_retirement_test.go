@@ -3,6 +3,7 @@ package tui
 import (
 	"os"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/luispabon/steiner/internal/agent"
@@ -104,35 +105,54 @@ func TestImageRetrySubmitRefusedByAdmissionKeepsRecord(t *testing.T) {
 	}
 }
 
-func TestImageRetrySteerRetiresRestoredRecord(t *testing.T) {
+// TestImageRetrySteerKeepsRecordThroughTakeBack keeps retirement on the prompt
+// path. A steer may be taken back with ctrl+g, so it must never retire the
+// restored record, and the record must still resolve after a resume.
+func TestImageRetrySteerKeepsRecordThroughTakeBack(t *testing.T) {
 	t.Parallel()
-	styles := testStyles(theme.AccentAmber)
-	input := newModelInput()
-	input.SetValue("[img-1] steer this")
+	store, write := newMarkerStore(t)
+	path, ref := write("a.png")
 	ctrl := &testController{}
 	queue := agent.NewSteerQueue()
-	m := &Model{
-		controller: ctrl,
-		steers:     queue,
-		input:      input,
-		imageMarkers: []imageMarker{
-			{label: "[img-1]", image: agent.ImageBlock{ID: "img-1", MediaType: "image/png", Data: "data"}, historyOwned: true, recoveryID: "record-1"},
-		},
-		content: contentBuffer{segments: make([]contentSegment, 0), collapseState: make(map[int]bool), styles: styles},
-		styles:  styles,
+	record := output.ImageDeliveryRecord{
+		ID:     "record-1",
+		Text:   "resend me",
+		Status: string(agent.ImageRecoveryFailed),
+		Images: []output.ImageDeliveryRef{recoveryRef(ref)},
 	}
+	m := newModel(Config{ImageStore: store, Controller: ctrl, SteerQueue: queue}, nil)
+	m.applyEvent(recoveryEvent(record))
 
+	m.executeImageRetryAction("")
 	m.executeSteerAction()
-
 	if queue.Len() != 1 {
 		t.Fatalf("queued steers = %d, want the restored image steer", queue.Len())
 	}
-	notifies := ctrl.notifySteers()
-	if len(notifies) != 1 {
-		t.Fatalf("NotifySteer calls = %d, want 1", len(notifies))
+	if got := len(ctrl.notifySteers()); got != 1 {
+		t.Fatalf("NotifySteer calls = %d, want 1", got)
 	}
-	if got, want := notifies[0].RetiredImageRecoveryIDs, []string{"record-1"}; !slices.Equal(got, want) {
-		t.Fatalf("steer retired recovery IDs = %q, want %q", got, want)
+	if got := ctrl.countSubmitPrompt(); got != 0 {
+		t.Fatalf("SubmitPrompt calls = %d, want none for a steer", got)
+	}
+
+	m = m.executeTakeBackSteersAction().(*Model)
+	if len(m.imageMarkers) != 1 || !m.imageMarkers[0].historyOwned {
+		t.Fatalf("taken-back markers = %+v, want the restored image still history-owned", m.imageMarkers)
+	}
+	m.removeMarkerImage(0)
+	if _, err := os.Stat(path); err != nil {
+		t.Errorf("discarding a taken-back marker deleted its store file: %v", err)
+	}
+
+	// A resumed model replays the persisted record, so /image-retry resolves it.
+	resumed := newModel(Config{ImageStore: store, Controller: &testController{}}, nil)
+	resumed.applyEvent(recoveryEvent(record))
+	resumed.executeImageRetryAction("")
+	if !strings.Contains(resumed.input.Value(), "resend me") {
+		t.Fatalf("resumed composer = %q, want the persisted record restored", resumed.input.Value())
+	}
+	if len(resumed.imageMarkers) != 1 || resumed.imageMarkers[0].recoveryID != "record-1" {
+		t.Fatalf("resumed markers = %+v, want record-1 restored", resumed.imageMarkers)
 	}
 }
 

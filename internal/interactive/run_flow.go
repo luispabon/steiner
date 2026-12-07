@@ -54,14 +54,6 @@ func (s *Session) submitPrompt(ctx context.Context, text string, images []agent.
 	}
 }
 
-// retireImageRecoveries records the image recovery records a queued steer
-// resubmits and drops them from the session lineage.
-func (s *Session) retireImageRecoveries(ids []string) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.retireImageRecoveriesLocked(ids)
-}
-
 // retireImageRecoveriesLocked records ids as resubmitted and removes their
 // records from the session lineage. The caller must hold s.mu.
 func (s *Session) retireImageRecoveriesLocked(ids []string) {
