@@ -64,7 +64,10 @@ func TestHandleImagesForVision_NoCapabilityTracking(t *testing.T) {
 	}
 	p := newTurnProgressor(req, prompt.AssemblyOptions{}, nil)
 
-	mutated := p.handleImagesForVision(context.Background(), &state)
+	mutated, err := p.handleImagesForVision(context.Background(), &state)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if mutated {
 		t.Fatalf("mutated = true, want false (no capability tracking)")
 	}
@@ -113,7 +116,10 @@ func TestHandleImagesForVision_CapableModel(t *testing.T) {
 	}
 	p := newTurnProgressor(req, prompt.AssemblyOptions{}, nil)
 
-	mutated := p.handleImagesForVision(context.Background(), &state)
+	mutated, err := p.handleImagesForVision(context.Background(), &state)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if mutated {
 		t.Fatalf("mutated = true, want false (capable model)")
 	}
@@ -162,7 +168,10 @@ func TestHandleImagesForVision_NoImages(t *testing.T) {
 	}
 	p := newTurnProgressor(req, prompt.AssemblyOptions{}, nil)
 
-	mutated := p.handleImagesForVision(context.Background(), &state)
+	mutated, err := p.handleImagesForVision(context.Background(), &state)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if mutated {
 		t.Fatalf("mutated = true, want false (no pasted images)")
 	}
@@ -234,7 +243,10 @@ func TestHandleImagesForVision_WithSubAgent_RoutesSuccessfully(t *testing.T) {
 	}
 	p := newTurnProgressor(req, prompt.AssemblyOptions{}, nil)
 
-	mutated := p.handleImagesForVision(context.Background(), &state)
+	mutated, err := p.handleImagesForVision(context.Background(), &state)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if !mutated {
 		t.Fatalf("mutated = false, want true")
 	}
@@ -333,7 +345,10 @@ func TestHandleImagesForVision_ExecutorError_FallsBackToStripping(t *testing.T) 
 	}
 	p := newTurnProgressor(req, prompt.AssemblyOptions{}, nil)
 
-	mutated := p.handleImagesForVision(context.Background(), &state)
+	mutated, err := p.handleImagesForVision(context.Background(), &state)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if !mutated {
 		t.Fatalf("mutated = false, want true")
 	}
@@ -393,7 +408,10 @@ func TestHandleImagesForVision_ImageWithoutID_SkipsRouting(t *testing.T) {
 	}
 	p := newTurnProgressor(req, prompt.AssemblyOptions{}, nil)
 
-	mutated := p.handleImagesForVision(context.Background(), &state)
+	mutated, err := p.handleImagesForVision(context.Background(), &state)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if !mutated {
 		t.Fatalf("mutated = false, want true")
 	}
@@ -452,7 +470,10 @@ func TestHandleImagesForVision_NoSubAgent_StripDefensively(t *testing.T) {
 	}
 	p := newTurnProgressor(req, prompt.AssemblyOptions{}, nil)
 
-	mutated := p.handleImagesForVision(context.Background(), &state)
+	mutated, err := p.handleImagesForVision(context.Background(), &state)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if !mutated {
 		t.Fatalf("mutated = false, want true")
 	}
@@ -557,7 +578,10 @@ func TestHandleImagesForVision_MultipleMessages(t *testing.T) {
 	}
 	p := newTurnProgressor(req, prompt.AssemblyOptions{}, nil)
 
-	mutated := p.handleImagesForVision(context.Background(), &state)
+	mutated, err := p.handleImagesForVision(context.Background(), &state)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if !mutated {
 		t.Fatalf("mutated = false, want true")
 	}
@@ -678,7 +702,10 @@ func TestRouteImageToVision_EmitsDiagnosticEvent(t *testing.T) {
 	}
 	p := newTurnProgressor(req, prompt.AssemblyOptions{}, nil)
 
-	mutated := p.handleImagesForVision(context.Background(), &state)
+	mutated, err := p.handleImagesForVision(context.Background(), &state)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if !mutated {
 		t.Fatalf("mutated = false, want true")
 	}
@@ -782,7 +809,10 @@ func TestRouteImageToVision_EmitsToolCallEvents(t *testing.T) {
 	}
 	p := newTurnProgressor(req, prompt.AssemblyOptions{}, nil)
 
-	mutated := p.handleImagesForVision(context.Background(), &state)
+	mutated, err := p.handleImagesForVision(context.Background(), &state)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if !mutated {
 		t.Fatalf("mutated = false, want true")
 	}
@@ -897,7 +927,10 @@ func TestHandleImagesForVision_MultipleImagesInOnceMessage_UncontaminatedText(t 
 	}
 	p := newTurnProgressor(req, prompt.AssemblyOptions{}, nil)
 
-	mutated := p.handleImagesForVision(context.Background(), &state)
+	mutated, err := p.handleImagesForVision(context.Background(), &state)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if !mutated {
 		t.Fatalf("mutated = false, want true")
 	}
@@ -979,7 +1012,10 @@ func TestHandleImagesForVision_RoutingError_EmitsDiagnostic(t *testing.T) {
 	}
 	p := newTurnProgressor(req, prompt.AssemblyOptions{}, nil)
 
-	mutated := p.handleImagesForVision(context.Background(), &state)
+	mutated, err := p.handleImagesForVision(context.Background(), &state)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if !mutated {
 		t.Fatalf("mutated = false, want true")
 	}
@@ -1053,7 +1089,11 @@ func TestHandleImagesForVision_FailedResultReasonEmitsDiagnostic(t *testing.T) {
 	}
 	p := newTurnProgressor(req, prompt.AssemblyOptions{}, nil)
 
-	if mutated := p.handleImagesForVision(context.Background(), &state); !mutated {
+	mutated, err := p.handleImagesForVision(context.Background(), &state)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !mutated {
 		t.Fatal("mutated = false, want true")
 	}
 	var foundEvent *output.ProviderDiagnosticEvent
@@ -1093,7 +1133,11 @@ func TestHandleImagesForVision_RequireImagesLeavesImageForFailClosed(t *testing.
 	}
 	p := newTurnProgressor(req, prompt.AssemblyOptions{}, nil)
 
-	if mutated := p.handleImagesForVision(context.Background(), &state); mutated {
+	mutated, err := p.handleImagesForVision(context.Background(), &state)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if mutated {
 		t.Fatal("handleImagesForVision mutated a RequireImages run; the model call must fail closed instead")
 	}
 	if len(state.Conversation[0].Images) != 1 {
@@ -1161,7 +1205,7 @@ func TestHandleImagesForVision_SummaryPrefixNotDuplicated(t *testing.T) {
 	}
 	p := newTurnProgressor(req, prompt.AssemblyOptions{}, nil)
 
-	if !p.handleImagesForVision(context.Background(), &state) {
+	if mutated, err := p.handleImagesForVision(context.Background(), &state); !mutated || err != nil {
 		t.Fatal("mutated = false, want true")
 	}
 
@@ -1239,7 +1283,7 @@ func TestHandleImagesForVision_DeferredReadImageUnderSummaryPrefix(t *testing.T)
 	}
 	p := newTurnProgressor(req, prompt.AssemblyOptions{}, nil)
 
-	if !p.handleImagesForVision(context.Background(), &state) {
+	if mutated, err := p.handleImagesForVision(context.Background(), &state); !mutated || err != nil {
 		t.Fatal("mutated = false, want true (deferred read image)")
 	}
 

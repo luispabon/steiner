@@ -3,9 +3,13 @@ package agent
 import (
 	"crypto/rand"
 	"encoding/hex"
+	"fmt"
 	"strconv"
+	"strings"
 	"sync/atomic"
 	"time"
+
+	"github.com/luispabon/steiner/internal/output"
 )
 
 // ImageReference contains image metadata without image payload bytes.
@@ -47,6 +51,59 @@ type PendingImageDelivery struct {
 	Retained  RetainedImageContext  `json:"retained"`
 	Records   []ImageRecoveryRecord `json:"records"`
 	Timestamp time.Time             `json:"timestamp,omitzero"`
+	// Fresh marks a delivery drained into the live session and not yet
+	// attempted. A run seed keeps a fresh marker so the turn can deliver it;
+	// normalization for any persisted lineage quarantines it instead.
+	Fresh bool `json:"-"`
+	// Permitted marks the exact delivery the current turn has routed and may
+	// project. The turn sets it immediately before assembly and clears it after
+	// the call; it is never serialized.
+	Permitted bool `json:"-"`
+}
+
+// ImageDeliveryError reports a user image delivery that could not reach the
+// model. It wraps ErrImagesRequired so callers that classify required-image
+// failures keep working, and it names the images and the next step.
+type ImageDeliveryError struct {
+	AttemptID string
+	ImageIDs  []string
+	Cause     string
+}
+
+// Error implements error.
+func (e *ImageDeliveryError) Error() string {
+	ids := strings.Join(e.ImageIDs, ", ")
+	if ids == "" {
+		ids = "unknown"
+	}
+	return fmt.Sprintf("image delivery %s failed: %s; images: %s: %v", e.AttemptID, e.Cause, ids, ErrImagesRequired)
+}
+
+// Unwrap reports the required-image sentinel.
+func (e *ImageDeliveryError) Unwrap() error { return ErrImagesRequired }
+
+// ImageDeliveryAttemptID identifies one attempt to deliver a pending marker.
+func ImageDeliveryAttemptID(pending *PendingImageDelivery, turn int) string {
+	if pending == nil {
+		return fmt.Sprintf("image-delivery-turn-%d", turn)
+	}
+	return fmt.Sprintf("image-delivery-%d-turn-%d", pending.Timestamp.UnixNano(), turn)
+}
+
+// ImageDeliveryImageIDs returns the image IDs recorded for a pending delivery.
+func ImageDeliveryImageIDs(pending *PendingImageDelivery) []string {
+	if pending == nil {
+		return nil
+	}
+	var ids []string
+	for _, record := range pending.Records {
+		for _, image := range record.Images {
+			if image.ID != "" {
+				ids = append(ids, image.ID)
+			}
+		}
+	}
+	return ids
 }
 
 // PendingImageDelivery returns the marker from local provider metadata.
@@ -100,7 +157,7 @@ func clonePendingImageDelivery(pending *PendingImageDelivery) *PendingImageDeliv
 	if pending == nil {
 		return nil
 	}
-	return &PendingImageDelivery{Retained: pending.Retained, Records: cloneImageRecoveryRecords(pending.Records), Timestamp: pending.Timestamp}
+	return &PendingImageDelivery{Retained: pending.Retained, Records: cloneImageRecoveryRecords(pending.Records), Timestamp: pending.Timestamp, Fresh: pending.Fresh, Permitted: pending.Permitted}
 }
 
 func cloneImageRecoveryRecords(records []ImageRecoveryRecord) []ImageRecoveryRecord {
@@ -161,6 +218,13 @@ func ResolveImageDelivery(messages []Message, index int) ([]Message, bool) {
 // Records dedupe by ID across generations and existing recoveries. No content
 // is submitted.
 func NormalizePendingImageDeliveries(lineage ConversationLineage) ConversationLineage {
+	return normalizePendingImageDeliveries(lineage, false)
+}
+
+// normalizePendingImageDeliveries quarantines pending markers as
+// delivery_unconfirmed. keepFresh leaves a marker the live session drained and
+// has not yet attempted, so the run it seeds can still deliver it.
+func normalizePendingImageDeliveries(lineage ConversationLineage, keepFresh bool) ConversationLineage {
 	next := lineage.Clone()
 	seen := make(map[string]struct{}, len(next.ImageRecoveries))
 	for _, record := range next.ImageRecoveries {
@@ -189,7 +253,7 @@ func NormalizePendingImageDeliveries(lineage ConversationLineage) ConversationLi
 		for j := 0; j < len(generation.Messages); j++ {
 			message := generation.Messages[j]
 			pending := message.PendingImageDelivery()
-			if pending == nil {
+			if pending == nil || (keepFresh && pending.Fresh) {
 				continue
 			}
 			moveRecords(pending.Records)
@@ -202,4 +266,76 @@ func NormalizePendingImageDeliveries(lineage ConversationLineage) ConversationLi
 		}
 	}
 	return next
+}
+
+// PendingImageDeliveryIndex returns the raw index of the latest generation's
+// pending image delivery, or -1 when none exists.
+func PendingImageDeliveryIndex(lineage ConversationLineage) int {
+	if len(lineage.Generations) == 0 {
+		return -1
+	}
+	messages := lineage.Generations[len(lineage.Generations)-1].Messages
+	for i := len(messages) - 1; i >= 0; i-- {
+		if messages[i].PendingImageDelivery() != nil {
+			return i
+		}
+	}
+	return -1
+}
+
+// SetImageDeliveryPermit marks or clears the projection permit on the pending
+// delivery at rawIndex in the latest generation. Only the live attempt that
+// routed the delivery sets it; a reloaded lineage never carries one.
+func SetImageDeliveryPermit(lineage ConversationLineage, rawIndex int, permit bool) (ConversationLineage, bool) {
+	if rawIndex < 0 || len(lineage.Generations) == 0 {
+		return lineage.Clone(), false
+	}
+	latest := lineage.Generations[len(lineage.Generations)-1]
+	if rawIndex >= len(latest.Messages) || latest.Messages[rawIndex].PendingImageDelivery() == nil {
+		return lineage.Clone(), false
+	}
+	next := lineage.Clone()
+	message := &next.Generations[len(next.Generations)-1].Messages[rawIndex]
+	pending := clonePendingImageDelivery(message.PendingImageDelivery())
+	pending.Permitted = permit
+	if permit {
+		pending.Fresh = false
+	}
+	*message = withPendingImageDelivery(*message, pending)
+	return next, true
+}
+
+// clearImageDeliveryPermits removes any projection permit left in lineage.
+func clearImageDeliveryPermits(lineage ConversationLineage) ConversationLineage {
+	next := lineage.Clone()
+	for i := range next.Generations {
+		generation := &next.Generations[i]
+		clear := func(messages []Message) {
+			for j := range messages {
+				pending := messages[j].PendingImageDelivery()
+				if pending == nil || !pending.Permitted {
+					continue
+				}
+				cleared := clonePendingImageDelivery(pending)
+				cleared.Permitted = false
+				messages[j] = withPendingImageDelivery(messages[j], cleared)
+			}
+		}
+		clear(generation.SummaryPrefix)
+		clear(generation.Messages)
+	}
+	return next
+}
+
+// imageDeliveryFailedEvent builds the bounded failure event for records.
+func imageDeliveryFailedEvent(attemptID, cause string, records []ImageRecoveryRecord) output.Event {
+	out := make([]output.ImageDeliveryRecord, 0, len(records))
+	for _, record := range records {
+		recordOut := output.ImageDeliveryRecord{ID: record.ID, Text: record.Text, Status: string(record.Status)}
+		for _, image := range record.Images {
+			recordOut.Images = append(recordOut.Images, output.ImageDeliveryRef{ID: image.ID, FilePath: image.FilePath, MediaType: image.MediaType, Width: image.Width, Height: image.Height, SizeBytes: image.SizeBytes})
+		}
+		out = append(out, recordOut)
+	}
+	return output.NewImageDeliveryFailedEvent(attemptID, cause, out)
 }

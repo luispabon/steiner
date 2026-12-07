@@ -653,7 +653,7 @@ func TestLatestRequestBlockKeepsImageTurnText(t *testing.T) {
 				VisionCapabilities: vc,
 			}
 			p := newTurnProgressor(req, prompt.AssemblyOptions{}, nil)
-			if !p.handleImagesForVision(context.Background(), &state) {
+			if mutated, err := p.handleImagesForVision(context.Background(), &state); !mutated || err != nil {
 				t.Fatal("handleImagesForVision() = false, want true")
 			}
 			last := state.Conversation[len(state.Conversation)-1]

@@ -59,6 +59,33 @@ type SteerReceivedEvent struct {
 	Images []ImageBlock `json:"images,omitempty"`
 }
 
+// ImageDeliveryFailedEvent is the payload for EventTypeImageDeliveryFailed. It
+// mirrors the agent's quarantined recovery records without importing
+// internal/agent (which imports internal/output).
+type ImageDeliveryFailedEvent struct {
+	AttemptID string                `json:"attempt_id"`
+	Cause     string                `json:"cause,omitempty"`
+	Records   []ImageDeliveryRecord `json:"records,omitempty"`
+}
+
+// ImageDeliveryRecord is one quarantined image-bearing item without bytes.
+type ImageDeliveryRecord struct {
+	ID     string             `json:"id"`
+	Text   string             `json:"text,omitempty"`
+	Images []ImageDeliveryRef `json:"images,omitempty"`
+	Status string             `json:"status"`
+}
+
+// ImageDeliveryRef identifies one image in a quarantined delivery.
+type ImageDeliveryRef struct {
+	ID        string `json:"id,omitempty"`
+	FilePath  string `json:"file_path,omitempty"`
+	MediaType string `json:"media_type,omitempty"`
+	Width     int    `json:"width,omitempty"`
+	Height    int    `json:"height,omitempty"`
+	SizeBytes int    `json:"size_bytes,omitempty"`
+}
+
 // NewStopReasonEvent creates a new stop reason event.
 func NewStopReasonEvent(turn int, reason string, err error) Event {
 	payload := StopReasonEvent{
@@ -157,4 +184,10 @@ func NewRunFinishedEvent(turn int, reason, summary, nextAction string, err error
 // NewSteerReceivedEvent creates an Event for a consumed steer message.
 func NewSteerReceivedEvent(text string, images []ImageBlock) Event {
 	return newEvent(EventTypeSteerReceived, SteerReceivedEvent{Text: text, Images: images})
+}
+
+// NewImageDeliveryFailedEvent creates an Event for a quarantined user image
+// delivery.
+func NewImageDeliveryFailedEvent(attemptID, cause string, records []ImageDeliveryRecord) Event {
+	return newEvent(EventTypeImageDeliveryFailed, ImageDeliveryFailedEvent{AttemptID: attemptID, Cause: cause, Records: records})
 }

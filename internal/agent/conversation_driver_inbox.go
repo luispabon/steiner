@@ -213,6 +213,7 @@ func (d *ConversationDriver) drainItemsLocked(prefix DeliveryParts) (InboxDrain,
 			Retained:  RetainedImageContext{Role: retained.Role, Content: retained.Content, Source: retained.Source, RequestText: retained.RequestText},
 			Records:   imageRecoveryRecords(items),
 			Timestamp: msg.Timestamp,
+			Fresh:     true,
 		})
 	}
 	d.disarmWindowLocked()

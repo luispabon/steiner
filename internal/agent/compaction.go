@@ -396,7 +396,7 @@ func buildCompactionExecutionPlanWithMode(ctx context.Context, req RunRequest, s
 
 func newCompactionExecutionPlanWithMode(ctx context.Context, req RunRequest, state RunState, candidate ConversationCandidate, params summarizeCompactionStageParams) (compactionExecutionPlan, error) {
 	workingCandidate := candidate
-	workingCandidate.Messages = stripImages(cloneMessages(params.sourceMessages))
+	workingCandidate.Messages = stripImages(withoutPendingImageDeliveries(params.sourceMessages))
 	summary := compactionSummaryRequest(req, params.summaryReq)
 	// An append keeps the same projected conversation and asks only for the span
 	// after the last segment. An append is always normal mode, because emergency,
@@ -412,7 +412,7 @@ func newCompactionExecutionPlanWithMode(ctx context.Context, req RunRequest, sta
 	}
 	return compactionExecutionPlan{
 		candidate:        workingCandidate,
-		sourceMessages:   stripImages(cloneMessages(params.sourceMessages)),
+		sourceMessages:   stripImages(withoutPendingImageDeliveries(params.sourceMessages)),
 		retainedMessages: cloneMessages(params.retainedMessages),
 		request:          request,
 		blocks:           blocks,

@@ -87,6 +87,13 @@ func (r *Runner) run(ctx context.Context, req RunRequest) (RunState, error) {
 				delivered := stampMessageTimestamp(*drain.Message)
 				state.Conversation = append(state.Conversation, delivered)
 				state.Lineage = state.Lineage.WithAppendedMessages([]Message{delivered})
+				if delivered.PendingImageDelivery() != nil && req.PersistPendingImageDelivery != nil {
+					if err := req.PersistPendingImageDelivery(state.Lineage); err != nil {
+						state.StopReason = StopReasonError
+						emitStop(req.Events, state, err)
+						return state, &ReportedError{Err: fmt.Errorf("persist image delivery: %w", err)}
+					}
+				}
 			}
 			if drain.UserText != "" {
 				emitEvent(req.Events, output.NewSteerReceivedEvent(drain.UserText, outputImageBlocks(drain.Images)))
@@ -147,9 +154,10 @@ func initializeRunState(req RunRequest) RunState {
 	} else {
 		conversation = fromProviderMessages(req.Prompt.Conversation)
 	}
+	lineage := seedRunLineage(req.SeedLineage, conversation)
 	state := RunState{
-		Conversation:    conversation,
-		Lineage:         seedRunLineage(req.SeedLineage, conversation),
+		Conversation:    lineage.FullMessages(),
+		Lineage:         lineage,
 		ParentUsage:     seedParentUsage(req.SeedParentUsage, req),
 		LastMainRequest: seedLastMainRequest(req.SeedLastMainRequest, req),
 	}
@@ -166,10 +174,13 @@ func seedRunLineage(seed ConversationLineage, conversation []Message) Conversati
 	lineage := newConversationLineage(conversation)
 	latest, ok := seed.Latest()
 	lineage.ImageRecoveries = cloneImageRecoveryRecords(seed.ImageRecoveries)
+	// A marker drained into the live session (Fresh) may still be delivered; any
+	// other pending marker was persisted or left by a finished attempt and is
+	// quarantined as unconfirmed before the run can project it.
+	lineage = normalizePendingImageDeliveries(lineage, true)
 	if !ok || !sameMessages(latest.FullMessages(), lineage.FullMessages()) {
 		return lineage
 	}
-	lineage = NormalizePendingImageDeliveries(lineage)
 	return lineage.withBackendState(lineage.latestGenerationID(), latest.BackendState, false)
 }
 

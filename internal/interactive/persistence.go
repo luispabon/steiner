@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"reflect"
 	"slices"
 	"strings"
 
@@ -222,6 +223,16 @@ func (s *Session) loadSessionPreflight(sessionID string) (session.Session, agent
 	if err != nil {
 		s.events.Emit(output.NewOverlayReportEvent("Context Report", fmt.Sprintf("load session failed: %v", err)))
 		return session.Session{}, agent.DelegationGroupLedger{}, "", err
+	}
+
+	// A persisted pending image delivery was never confirmed: quarantine it
+	// before the lineage can seed a run, and persist that so no later run
+	// projects the missing images.
+	if normalized := agent.NormalizePendingImageDeliveries(sess.Lineage); !reflect.DeepEqual(normalized, sess.Lineage) {
+		sess.Lineage = normalized
+		if err := s.deps.SessionStore.Save(sess); err != nil {
+			s.emitSaveWarning(err)
+		}
 	}
 
 	groupLedger, err := resolveDelegationGroups(sess.DelegationGroups, sess.Lineage)

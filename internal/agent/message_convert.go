@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"fmt"
 	"strings"
 
 	"github.com/luispabon/steiner/internal/prompt"
@@ -8,19 +9,45 @@ import (
 )
 
 // ToProviderMessages converts a slice of agent Messages to provider Messages.
+// A pending image delivery is never projected here: the caller is outside a
+// provider request (display, advisor, estimation), so it is omitted rather
+// than sent without its images. Provider requests use
+// toProviderMessagesChecked, which fails closed instead.
 func ToProviderMessages(messages []Message) []provider.Message {
 	if len(messages) == 0 {
 		return nil
 	}
 	out := make([]provider.Message, 0, len(messages))
 	for _, message := range messages {
+		if message.PendingImageDelivery() != nil {
+			continue
+		}
 		out = append(out, toProviderMessage(message))
 	}
 	return out
 }
 
+// toProviderMessagesChecked converts messages for a provider request. A pending
+// image delivery is projectable only when the live attempt permitted it;
+// anything else fails closed instead of sending a request that lost the user's
+// images.
+func toProviderMessagesChecked(messages []Message) ([]provider.Message, error) {
+	if len(messages) == 0 {
+		return nil, nil
+	}
+	out := make([]provider.Message, 0, len(messages))
+	for _, message := range messages {
+		if pending := message.PendingImageDelivery(); pending != nil && !pending.Permitted {
+			return nil, fmt.Errorf("pending image delivery %s is not permitted for this request: %w", ImageDeliveryAttemptID(pending, 0), ErrImagesRequired)
+		}
+		out = append(out, toProviderMessage(message))
+	}
+	return out, nil
+}
+
 // ToReplaySafeProviderMessages converts agent messages to provider messages
-// after normalizing the transcript for provider replay.
+// after normalizing the transcript for provider replay. Pending deliveries are
+// omitted; see ToProviderMessages.
 func ToReplaySafeProviderMessages(messages []Message) []provider.Message {
 	return ToProviderMessages(ReplaySafeConversation(messages))
 }

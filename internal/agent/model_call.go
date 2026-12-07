@@ -280,6 +280,10 @@ func completeModelCallWithOptions(ctx context.Context, req RunRequest, turn int,
 			return provider.ChatResponse{}, time.Time{}, errRetryTurnForVision
 		}
 	}
+	if req.imageDeliveryRequired {
+		// A user image delivery must not degrade to a text-only retry.
+		return provider.ChatResponse{}, time.Time{}, fmt.Errorf("model %s rejected required image attachments: %w", req.ResolvedModel.Alias, ErrImagesRequired)
+	}
 	stripped := provider.CloneMessages(chatRequest.Messages)
 	for i := range stripped {
 		stripped[i].Images = nil

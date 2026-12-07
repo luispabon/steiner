@@ -16,17 +16,12 @@ import (
 // cannot view images, mutating state in place. It acts on the latest
 // generation's raw messages and leaves the summary prefix untouched. Returns
 // mutated=true if any change was made to state.Conversation/state.Lineage.
-func (p *turnProgressor) handleImagesForVision(ctx context.Context, state *RunState) bool {
-	vc := p.request.VisionCapabilities
-	if vc == nil {
-		return false
-	}
-
-	alias := p.request.ResolvedModel.Alias
-	if vc.Get(alias) != VisionIncapable {
-		return false
-	}
-
+//
+// A user delivery carrying a pending image marker is fail-closed: its images
+// must all reach either the model or the vision route. Any failure returns an
+// error after discarding that message's tentative routed descriptions, and the
+// caller quarantines the delivery instead of sending text without the images.
+func (p *turnProgressor) handleImagesForVision(ctx context.Context, state *RunState) (bool, error) {
 	// Image handling runs on the latest generation's raw messages only. The
 	// summary prefix is carried untouched by the lineage, so folding
 	// state.Conversation (prefix plus raw messages) into the generation's
@@ -35,14 +30,35 @@ func (p *turnProgressor) handleImagesForVision(ctx context.Context, state *RunSt
 	if state.Lineage.Empty() {
 		currentMessages = state.Conversation
 	}
+	turn := state.TurnCount + 1
+
+	vc := p.request.VisionCapabilities
+	if vc == nil {
+		// Without a capability tracker the model's configured vision flag is the
+		// only route decision. A model configured to drop images cannot deliver a
+		// pending delivery at all.
+		index := pendingImageDeliveryIndex(currentMessages)
+		if index < 0 || !hasImageData(currentMessages[index]) {
+			return false, nil
+		}
+		if p.modelDeclinesImages() {
+			return false, p.imageDeliveryError(currentMessages[index], turn, "the model is configured without image support and no vision route is available")
+		}
+		return false, nil
+	}
+
+	alias := p.request.ResolvedModel.Alias
+	if vc.Get(alias) != VisionIncapable {
+		return false, nil
+	}
 
 	if !p.conversationHasPastedImages(currentMessages) && !p.conversationHasDeferredReadImages(currentMessages) {
-		return false
+		return false, nil
 	}
 	if p.request.RequireImages {
 		// Leave the image in place so the model call fails closed instead of
 		// stripping it and letting the child answer without the image.
-		return false
+		return false, nil
 	}
 
 	if vc.TakeNotify(alias) {
@@ -64,13 +80,77 @@ func (p *turnProgressor) handleImagesForVision(ctx context.Context, state *RunSt
 		if !eligibleVisionMessage(newMessages[i]) {
 			continue
 		}
+		if newMessages[i].PendingImageDelivery() != nil {
+			if err := p.processPendingImageMessage(ctx, &newMessages[i], visionTaskContent(originalMessages, i), vc.SubAgentConfigured()); err != nil {
+				return false, p.imageDeliveryError(originalMessages[i], turn, err.Error())
+			}
+			continue
+		}
 
 		p.processImagesInMessage(ctx, &newMessages[i], vc.SubAgentConfigured(), visionTaskContent(originalMessages, i))
 	}
 	state.Lineage = state.Lineage.WithCurrentMessages(newMessages)
 	state.Conversation = state.Lineage.FullMessages()
 
-	return true
+	return true, nil
+}
+
+// modelDeclinesImages reports whether the resolved model is known to drop
+// image input, judging by the capability tracker when present and the
+// configured vision flag otherwise.
+func (p *turnProgressor) modelDeclinesImages() bool {
+	if p.request.VisionCapabilities != nil {
+		return p.request.VisionCapabilities.Get(p.request.ResolvedModel.Alias) == VisionIncapable
+	}
+	vision := p.request.ResolvedModel.Vision
+	return vision != nil && !*vision
+}
+
+// pendingImageDeliveryIndex returns the index of the newest pending image
+// delivery in messages, or -1 when there is none.
+func pendingImageDeliveryIndex(messages []Message) int {
+	for i := len(messages) - 1; i >= 0; i-- {
+		if messages[i].PendingImageDelivery() != nil {
+			return i
+		}
+	}
+	return -1
+}
+
+// hasImageData reports whether msg still carries any image payload.
+func hasImageData(msg Message) bool {
+	for _, image := range msg.Images {
+		if image.Data != "" {
+			return true
+		}
+	}
+	return false
+}
+
+// processPendingImageMessage routes every image of a pending delivery to the
+// vision assistant. It is all-or-nothing: the first failure returns an error
+// and the caller discards the message copy, so no partial descriptions reach
+// the model.
+func (p *turnProgressor) processPendingImageMessage(ctx context.Context, msg *Message, taskContent string, subAgentConfigured bool) error {
+	if !subAgentConfigured {
+		return errors.New("no vision sub-agent is configured")
+	}
+	for i := range msg.Images {
+		if msg.Images[i].Data == "" {
+			continue
+		}
+		if err := p.routeImageToVision(ctx, msg, &msg.Images[i], taskContent); err != nil {
+			return err
+		}
+	}
+	msg.Images = nil
+	return nil
+}
+
+// imageDeliveryError builds the typed fail-closed error for a pending delivery.
+func (p *turnProgressor) imageDeliveryError(msg Message, turn int, cause string) error {
+	pending := msg.PendingImageDelivery()
+	return &ImageDeliveryError{AttemptID: ImageDeliveryAttemptID(pending, turn), ImageIDs: ImageDeliveryImageIDs(pending), Cause: cause}
 }
 
 // conversationHasPastedImages scans for user-role messages with unstripped images.

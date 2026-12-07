@@ -54,6 +54,11 @@ func (p *turnProgressor) executeModelCall(ctx context.Context, state RunState, a
 		if errors.Is(err, errRetryTurnForVision) {
 			return turnOutcome{State: state, Retry: true}, nil
 		}
+		if p.request.imageDeliveryRequired && errors.Is(err, ErrImagesRequired) {
+			// The model rejected a required user image, or was known to drop it:
+			// fail closed instead of reporting a delivery that lost the images.
+			return p.quarantineImageDelivery(ctx, state, err), nil
+		}
 		// Hold the text streamed before the failure. The runner does not know yet
 		// whether it will retry this turn, so nothing is emitted or committed here.
 		// Rule: a later attempt overwrites the pending partial only when it streams
@@ -64,8 +69,12 @@ func (p *turnProgressor) executeModelCall(ctx context.Context, state RunState, a
 		}
 		return p.handleModelCallError(ctx, state, turn, err), nil
 	}
-	// A failed normal call keeps the signal, so agent-level retries carry it.
+	// A successful normal call keeps the signal, so agent-level retries carry it.
 	p.historyCompacted = false
+
+	// The delivery this call carried reached the provider: resolve exactly that
+	// pending marker, keeping the delivered content unchanged.
+	state = p.resolveImageDelivery(state)
 
 	// A successful attempt replaces any pending partial with its own message.
 	state.PendingAssistant = PendingAssistant{}
@@ -273,6 +282,9 @@ type turnProgressor struct {
 	// Set to true after detecting a "stream required" error, so subsequent
 	// turns go straight to streaming.
 	skipNonStream bool
+	// imageDeliveryIndex is the raw index of the live user image delivery this
+	// turn permitted for projection, or -1 when the turn carries none.
+	imageDeliveryIndex int
 
 	// lastBudget holds a copy of the most recent request token budget.
 	// It is updated after each tool result is appended so the context
@@ -329,11 +341,12 @@ type turnProgressor struct {
 
 func newTurnProgressor(req RunRequest, base prompt.AssemblyOptions, compactFn compactConversationFn) *turnProgressor {
 	return &turnProgressor{
-		request:           req,
-		basePrompt:        base,
-		compactFn:         compactFn,
-		compactionHistory: map[string]bool{},
-		historyCompacted:  req.HistoryCompacted,
+		request:            req,
+		basePrompt:         base,
+		compactFn:          compactFn,
+		compactionHistory:  map[string]bool{},
+		historyCompacted:   req.HistoryCompacted,
+		imageDeliveryIndex: -1,
 	}
 }
 
@@ -346,7 +359,9 @@ func newTurnProgressor(req RunRequest, base prompt.AssemblyOptions, compactFn co
 func (p *turnProgressor) advance(ctx context.Context, state RunState) turnOutcome {
 	// The bool is unused: handleImagesForVision rewrites state in place through the
 	// pointer, and the rest of the turn reads that state.
-	_ = p.handleImagesForVision(ctx, &state)
+	if _, err := p.handleImagesForVision(ctx, &state); err != nil {
+		return p.quarantineImageDelivery(ctx, state, err)
+	}
 	// Freeze each image's placeholder into the text the provider is about to
 	// receive, so cleanup after delivery removes only bytes.
 	state = p.freezeImagesBeforeDelivery(state)
@@ -354,8 +369,17 @@ func (p *turnProgressor) advance(ctx context.Context, state RunState) turnOutcom
 	// records report which context generation they were issued against.
 	p.request.contextGeneration = p.compactionCount
 
+	state, deliveryIndex, err := p.permitImageDelivery(state)
+	if err != nil {
+		return p.quarantineImageDelivery(ctx, state, err)
+	}
+
 	assembly, chatRequest, fit, err := p.prepareTurn(ctx, state)
 	if err != nil {
+		p.clearImageDeliveryPermit(&state)
+		if deliveryIndex >= 0 {
+			return p.quarantineImageDelivery(ctx, state, p.imageDeliveryBuildError(state, deliveryIndex, err))
+		}
 		return p.handleError(ctx, state, err)
 	}
 
@@ -379,6 +403,7 @@ func (p *turnProgressor) advance(ctx context.Context, state RunState) turnOutcom
 		defer cancelModel()
 	}
 	modelOutcome, response := p.executeModelCall(modelCtx, state, assembly, chatRequest, fit)
+	p.clearImageDeliveryPermit(&modelOutcome.State)
 
 	// Auto-detect interleaved reasoning: if the model returned reasoning_content
 	// but ReasoningEchoBack was not configured, enable it on the progressor's
@@ -400,6 +425,122 @@ func (p *turnProgressor) advance(ctx context.Context, state RunState) turnOutcom
 // handleError converts an error into a turnOutcome, checking for cancellation
 // first. Cancellation returns Stop with a nil error; everything else sets
 // StopReasonError.
+// permitImageDelivery marks the newest pending image delivery as projectable
+// for this attempt when every image is deliverable, and fails closed when one
+// is not. A model that cannot view images only delivers a pending marker after
+// routing replaced its images with descriptions.
+func (p *turnProgressor) permitImageDelivery(state RunState) (RunState, int, error) {
+	index := PendingImageDeliveryIndex(state.Lineage)
+	if index < 0 {
+		return state, -1, nil
+	}
+	message := state.Lineage.Generations[len(state.Lineage.Generations)-1].Messages[index]
+	turn := state.TurnCount + 1
+	fail := func(cause string) (RunState, int, error) {
+		return state, index, p.imageDeliveryError(message, turn, cause)
+	}
+	if p.modelDeclinesImages() {
+		if len(message.Images) > 0 {
+			return fail("the images were not routed to the vision assistant")
+		}
+	} else {
+		if len(message.Images) == 0 {
+			return fail("the delivery no longer carries its images")
+		}
+		for _, image := range message.Images {
+			if image.Data == "" {
+				return fail("an attached image no longer carries its data")
+			}
+		}
+	}
+	next, ok := SetImageDeliveryPermit(state.Lineage, index, true)
+	if !ok {
+		return fail("the delivery could not be permitted")
+	}
+	state.Lineage = next
+	state.Conversation = next.FullMessages()
+	p.imageDeliveryIndex = index
+	p.request.imageDeliveryRequired = true
+	return state, index, nil
+}
+
+// clearImageDeliveryPermit removes the projection permit an attempt set and
+// forgets its index.
+func (p *turnProgressor) clearImageDeliveryPermit(state *RunState) {
+	if state != nil {
+		state.Lineage = clearImageDeliveryPermits(state.Lineage)
+		state.Conversation = state.Lineage.FullMessages()
+	}
+	p.imageDeliveryIndex = -1
+	p.request.imageDeliveryRequired = false
+}
+
+// resolveImageDelivery clears the marker of the exact delivery the successful
+// call consumed, keeping the delivered content.
+func (p *turnProgressor) resolveImageDelivery(state RunState) RunState {
+	index := p.imageDeliveryIndex
+	if index < 0 || !p.request.imageDeliveryRequired || len(state.Lineage.Generations) == 0 {
+		return state
+	}
+	messages := state.Lineage.Generations[len(state.Lineage.Generations)-1].Messages
+	resolved, ok := ResolveImageDelivery(messages, index)
+	if !ok {
+		return state
+	}
+	state.Lineage = state.Lineage.WithCurrentMessages(resolved)
+	state.Conversation = state.Lineage.FullMessages()
+	return state
+}
+
+// quarantineImageDelivery replaces the pending delivery with its retained
+// context, records the failed recovery, emits the failure event once and stops
+// the turn with a typed error.
+func (p *turnProgressor) quarantineImageDelivery(ctx context.Context, state RunState, cause error) turnOutcome {
+	index := PendingImageDeliveryIndex(state.Lineage)
+	if index < 0 {
+		return p.handleError(ctx, state, cause)
+	}
+	turn := state.TurnCount + 1
+	pending := state.Lineage.Generations[len(state.Lineage.Generations)-1].Messages[index].PendingImageDelivery()
+	attemptID := ImageDeliveryAttemptID(pending, turn)
+	causeText := imageDeliveryCause(cause)
+	conversation, lineage, ok := QuarantineImageDelivery(state.Lineage, index, ImageRecoveryFailed)
+	if !ok {
+		return p.handleError(ctx, state, cause)
+	}
+	state.Lineage = lineage
+	state.Conversation = conversation
+	state.StopReason = StopReasonError
+	records := cloneImageRecoveryRecords(pending.Records)
+	for i := range records {
+		records[i].Status = ImageRecoveryFailed
+	}
+	emitEvent(p.request.Events, imageDeliveryFailedEvent(attemptID, causeText, records))
+	return turnOutcome{State: state, Stop: true, Error: &ImageDeliveryError{AttemptID: attemptID, ImageIDs: ImageDeliveryImageIDs(pending), Cause: causeText}}
+}
+
+// imageDeliveryBuildError names the pending delivery a request-build failure
+// stopped.
+func (p *turnProgressor) imageDeliveryBuildError(state RunState, index int, err error) error {
+	if len(state.Lineage.Generations) == 0 {
+		return err
+	}
+	messages := state.Lineage.Generations[len(state.Lineage.Generations)-1].Messages
+	if index < 0 || index >= len(messages) || messages[index].PendingImageDelivery() == nil {
+		return err
+	}
+	return p.imageDeliveryError(messages[index], state.TurnCount+1, err.Error())
+}
+
+// imageDeliveryCause returns the underlying cause of a delivery error.
+func imageDeliveryCause(err error) string {
+	var delivery *ImageDeliveryError
+	if errors.As(err, &delivery) {
+		return delivery.Cause
+	}
+	return err.Error()
+}
+
 func (p *turnProgressor) handleError(ctx context.Context, state RunState, err error) turnOutcome {
 	if cancelled, ok := contextCancellationState(ctx, state); ok {
 		emitStop(p.request.Events, cancelled, nil)
@@ -487,7 +628,11 @@ func (p *turnProgressor) prepareTurn(ctx context.Context, state RunState) (promp
 		return prompt.Assembly{}, provider.ChatRequest{}, prompt.RequestTokenBudget{}, fmt.Errorf("pre assembly: %w", err)
 	}
 
-	assembly, err := prompt.Assemble(ctx, requestAssemblyOptions(p.basePrompt, state, p.request.SegmentedCompaction.Enabled))
+	options, err := requestAssemblyOptions(p.basePrompt, state, p.request.SegmentedCompaction.Enabled)
+	if err != nil {
+		return prompt.Assembly{}, provider.ChatRequest{}, prompt.RequestTokenBudget{}, err
+	}
+	assembly, err := prompt.Assemble(ctx, options)
 	if err != nil {
 		return prompt.Assembly{}, provider.ChatRequest{}, prompt.RequestTokenBudget{}, err
 	}
