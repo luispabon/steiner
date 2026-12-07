@@ -13,55 +13,63 @@ import (
 // into input text, such as [img-3].
 var phaseImageMarker = regexp.MustCompile(`\[img-(\d+)\]`)
 
-// phaseUnavailableMarker replaces the marker of an attachment that did not
-// reach the phase. It does not match the image reference patterns, so it never
-// names a store ID.
-const phaseUnavailableMarker = "[image unavailable]"
-
-// importPhaseSteer copies each pasted image in steer into store and rewrites
-// the marker of every attachment to its new local ID. An attachment that cannot
-// be imported becomes phaseUnavailableMarker and is reported to warn; the steer
-// text and the other images are still delivered. Any other [img-N] reference is
-// left alone: IDs are phase-local, so a reference the phase cannot resolve
-// fails its lookup. The source file path is never used.
-func importPhaseSteer(steer agent.SteerMessage, store *agent.ImageStore, warn func(string)) agent.SteerMessage {
+// importPhaseSteer copies every pasted image in steer into store and rewrites
+// each attachment marker to its new local ID. Import is atomic per steer: every
+// attachment is validated before any file is written, and a failed write
+// removes what this call already copied. On failure it returns a clear error
+// and no steer, so the caller reports it and keeps the original interactive
+// references untouched. Text-only steers pass through unchanged. Any other
+// [img-N] reference is left alone: IDs are phase-local, so a reference the
+// phase cannot resolve fails its lookup. The source file path is never used.
+func importPhaseSteer(steer agent.SteerMessage, store *agent.ImageStore) (agent.SteerMessage, error) {
+	if len(steer.Images) == 0 {
+		return steer, nil
+	}
+	if store == nil {
+		return agent.SteerMessage{}, errors.New("phase image store is unavailable")
+	}
+	data := make([][]byte, len(steer.Images))
+	for i, block := range steer.Images {
+		decoded, err := decodePhaseImage(block)
+		if err != nil {
+			return agent.SteerMessage{}, phaseImageImportError(block.ID, err)
+		}
+		data[i] = decoded
+	}
 	images := make([]agent.ImageBlock, 0, len(steer.Images))
 	replacements := make(map[string]string, len(steer.Images))
-	for _, block := range steer.Images {
-		sourceID := block.ID
-		ref, err := importPhaseImage(store, block)
+	imported := make([]string, 0, len(steer.Images))
+	for i, block := range steer.Images {
+		ref, err := store.Import(data[i], block.MediaType, block.Width, block.Height)
 		if err != nil {
-			replacements[sourceID] = ""
-			if warn != nil {
-				warn(phaseImageFailure(sourceID, err))
+			for _, id := range imported {
+				store.Remove(id)
 			}
-			continue
+			return agent.SteerMessage{}, phaseImageImportError(block.ID, err)
 		}
-		replacements[sourceID] = ref.ID
+		imported = append(imported, ref.ID)
+		replacements[block.ID] = ref.ID
 		block.ID = ref.ID
 		block.FilePath = ref.FilePath
 		images = append(images, block)
 	}
-	return agent.SteerMessage{Text: rewritePhaseMarkers(steer.Text, replacements), Images: images}
+	return agent.SteerMessage{Text: rewritePhaseMarkers(steer.Text, replacements), Images: images}, nil
 }
 
-// importPhaseImage writes one block's decoded bytes into store.
-func importPhaseImage(store *agent.ImageStore, block agent.ImageBlock) (agent.ImageRef, error) {
-	if store == nil {
-		return agent.ImageRef{}, errors.New("image store is unavailable")
-	}
+// decodePhaseImage validates one block's inline bytes. The launching session's
+// file path is deliberately unused: the bytes travel with the block.
+func decodePhaseImage(block agent.ImageBlock) ([]byte, error) {
 	data, err := base64.StdEncoding.DecodeString(block.Data)
 	if err != nil || len(data) == 0 {
-		return agent.ImageRef{}, errors.New("image data is missing or invalid")
+		return nil, errors.New("image data is missing or invalid")
 	}
-	return store.Import(data, block.MediaType, block.Width, block.Height)
+	return data, nil
 }
 
-// rewritePhaseMarkers applies the marker rule to each exact composer marker.
-// The marker of an attachment is replaced with its new local ID, or with
-// phaseUnavailableMarker when that attachment failed to import. Every other
-// marker is left unchanged: IDs are phase-local, and a reference the phase does
-// not hold simply fails its lookup. Text outside markers is left alone.
+// rewritePhaseMarkers rewrites each exact composer marker that names an
+// imported attachment to its new local ID. Every other marker is left
+// unchanged: IDs are phase-local, and a reference the phase does not hold
+// simply fails its lookup. Text outside markers is left alone.
 func rewritePhaseMarkers(text string, replacements map[string]string) string {
 	return phaseImageMarker.ReplaceAllStringFunc(text, func(marker string) string {
 		id := "img-" + marker[len("[img-"):len(marker)-1]
@@ -69,36 +77,44 @@ func rewritePhaseMarkers(text string, replacements map[string]string) string {
 		if !ok {
 			return marker
 		}
-		if replacement == "" {
-			return phaseUnavailableMarker
-		}
 		return "[" + replacement + "]"
 	})
 }
 
-// phaseImageFailure is the warning text for a pasted image that did not reach
-// the phase.
-func phaseImageFailure(id string, err error) string {
+// phaseImageImportError names the attachment that stopped an atomic steer
+// import.
+func phaseImageImportError(id string, err error) error {
 	if id == "" {
-		return "oneshot steer image was not delivered: " + err.Error()
+		return fmt.Errorf("steer image could not be imported: %w", err)
 	}
-	return fmt.Sprintf("oneshot steer image %s was not delivered: %v", id, err)
+	return fmt.Errorf("steer image %s could not be imported: %w", id, err)
+}
+
+// phaseSteerImageFailure is the warning text for a steer the phase refuses
+// because one of its images could not be imported.
+func phaseSteerImageFailure(err error) string {
+	return "oneshot steer was not delivered: " + err.Error()
 }
 
 // phaseSteerImporter returns the driver hook that imports queued steer images
-// into store. The hook runs under the driver lock and writes the pasted image
-// files there; the clipboard paste path caps an image at 5 MiB and resizes it
-// when it is oversized, so the write is bounded. Warnings come back to the
-// driver because the hook must not emit events or do work that waits on the
-// user or the network.
+// into store. Each queued steer imports atomically: a steer whose images cannot
+// all be imported is dropped with a warning instead of being delivered without
+// them. The hook runs under the driver lock and writes the pasted image files
+// there; the clipboard paste path caps an image at 5 MiB and resizes it when it
+// is oversized, so the write is bounded. Warnings come back to the driver
+// because the hook must not emit events or do work that waits on the user or
+// the network.
 func phaseSteerImporter(store *agent.ImageStore) func([]agent.SteerMessage) ([]agent.SteerMessage, []string) {
 	return func(steers []agent.SteerMessage) ([]agent.SteerMessage, []string) {
-		processed := make([]agent.SteerMessage, len(steers))
+		processed := make([]agent.SteerMessage, 0, len(steers))
 		var warnings []string
-		for i, steer := range steers {
-			processed[i] = importPhaseSteer(steer, store, func(warning string) {
-				warnings = append(warnings, warning)
-			})
+		for _, steer := range steers {
+			imported, err := importPhaseSteer(steer, store)
+			if err != nil {
+				warnings = append(warnings, phaseSteerImageFailure(err))
+				continue
+			}
+			processed = append(processed, imported)
 		}
 		return processed, warnings
 	}

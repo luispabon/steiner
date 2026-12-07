@@ -7,6 +7,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -71,10 +72,13 @@ func TestImportPhaseSteerUsesReceivingStoreID(t *testing.T) {
 		t.Fatalf("seed ID = %q, want img-1", seeded.ID)
 	}
 
-	got := importPhaseSteer(agent.SteerMessage{
+	got, err := importPhaseSteer(agent.SteerMessage{
 		Text:   "inspect [img-1]",
 		Images: []agent.ImageBlock{pastedImage("img-1", "/launch/pasted.png", "pasted bytes")},
-	}, store, func(message string) { t.Errorf("unexpected warning: %s", message) })
+	}, store)
+	if err != nil {
+		t.Fatalf("importPhaseSteer: %v", err)
+	}
 
 	if got.Text != "inspect [img-2]" {
 		t.Fatalf("text = %q, want inspect [img-2]", got.Text)
@@ -109,28 +113,92 @@ func TestImportPhaseSteerUsesReceivingStoreID(t *testing.T) {
 	}
 }
 
-func TestImportPhaseSteerDropsFailedImageOnly(t *testing.T) {
+func TestImportPhaseSteerImportsEveryImage(t *testing.T) {
 	store := agent.NewImageStore(t.TempDir())
-	mustSeedImage(t, store, "one")
-	mustSeedImage(t, store, "two")
+	mustSeedImage(t, store, "phase image")
 
-	var warnings []string
-	got := importPhaseSteer(agent.SteerMessage{
-		Text: "keep [img-1] and [img-2] and nowhere",
-		Images: []agent.ImageBlock{
-			pastedImage("img-1", "/launch/good.png", "good bytes"),
-			{ID: "img-2", FilePath: "/launch/bad.png", MediaType: "image/png", Data: "not base64"},
+	images := []agent.ImageBlock{
+		pastedImage("img-1", "/launch/one.png", "one bytes"),
+		pastedImage("img-2", "/launch/two.png", "two bytes"),
+	}
+	got, err := importPhaseSteer(agent.SteerMessage{
+		Text:   "keep [img-1], [img-2] and [img-9]",
+		Images: images,
+	}, store)
+	if err != nil {
+		t.Fatalf("importPhaseSteer: %v", err)
+	}
+
+	if got.Text != "keep [img-2], [img-3] and [img-9]" {
+		t.Fatalf("text = %q, want the attachment markers rewritten", got.Text)
+	}
+	if len(got.Images) != 2 {
+		t.Fatalf("images = %+v, want two blocks", got.Images)
+	}
+	for i, wantID := range []string{"img-2", "img-3"} {
+		if got.Images[i].ID != wantID {
+			t.Fatalf("image %d ID = %q, want %q", i, got.Images[i].ID, wantID)
+		}
+		if got.Images[i].FilePath == images[i].FilePath {
+			t.Fatalf("image %d kept the launching session's file path", i)
+		}
+	}
+	assertStoreBytes(t, store, "img-2", "one bytes")
+	assertStoreBytes(t, store, "img-3", "two bytes")
+
+	// A failed import must never consume the interactive references.
+	if images[0].ID != "img-1" || images[1].ID != "img-2" {
+		t.Fatalf("source image IDs = %q, %q, want them unchanged", images[0].ID, images[1].ID)
+	}
+	if images[0].FilePath != "/launch/one.png" || images[1].FilePath != "/launch/two.png" {
+		t.Fatalf("source image paths = %q, %q, want them unchanged", images[0].FilePath, images[1].FilePath)
+	}
+}
+
+func TestImportPhaseSteerFailsWholeSubmissionOnBadImage(t *testing.T) {
+	tests := []struct {
+		name  string
+		block agent.ImageBlock
+	}{
+		{
+			name:  "missing data",
+			block: agent.ImageBlock{ID: "img-2", FilePath: "/launch/missing.png", MediaType: "image/png"},
 		},
-	}, store, func(message string) { warnings = append(warnings, message) })
+		{
+			name:  "invalid data",
+			block: agent.ImageBlock{ID: "img-2", FilePath: "/launch/bad.png", MediaType: "image/png", Data: "not base64"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			store := agent.NewImageStore(t.TempDir())
+			mustSeedImage(t, store, "phase image")
+			before := len(store.All())
+			images := []agent.ImageBlock{
+				pastedImage("img-1", "/launch/good.png", "good bytes"),
+				tt.block,
+			}
 
-	if got.Text != "keep [img-3] and [image unavailable] and nowhere" {
-		t.Fatalf("text = %q, want the failed marker marked unavailable", got.Text)
-	}
-	if len(got.Images) != 1 || got.Images[0].ID != "img-3" {
-		t.Fatalf("images = %+v, want one img-3", got.Images)
-	}
-	if len(warnings) != 1 || !strings.Contains(warnings[0], "img-2") {
-		t.Fatalf("warnings = %v, want one naming img-2", warnings)
+			got, err := importPhaseSteer(agent.SteerMessage{
+				Text:   "keep [img-1] and [img-2]",
+				Images: images,
+			}, store)
+			if err == nil {
+				t.Fatal("importPhaseSteer accepted a submission with a broken image")
+			}
+			if !strings.Contains(err.Error(), "img-2") {
+				t.Fatalf("error = %q, want it to name img-2", err)
+			}
+			if got.Text != "" || len(got.Images) != 0 {
+				t.Fatalf("failed import returned %+v, want no steer", got)
+			}
+			if after := len(store.All()); after != before {
+				t.Fatalf("store grew from %d to %d on a failed import", before, after)
+			}
+			if images[0].ID != "img-1" || images[0].FilePath != "/launch/good.png" {
+				t.Fatalf("source image = %+v, want the interactive reference unchanged", images[0])
+			}
+		})
 	}
 }
 
@@ -138,17 +206,16 @@ func TestImportPhaseSteerRewritesAttachmentMarkers(t *testing.T) {
 	store := agent.NewImageStore(t.TempDir())
 	mustSeedImage(t, store, "phase image")
 
-	var warnings []string
-	got := importPhaseSteer(agent.SteerMessage{
+	got, err := importPhaseSteer(agent.SteerMessage{
 		Text:   "keep [img-1] and attach [img-7]",
 		Images: []agent.ImageBlock{pastedImage("img-7", "/launch/seven.png", "seven bytes")},
-	}, store, func(message string) { warnings = append(warnings, message) })
+	}, store)
+	if err != nil {
+		t.Fatalf("importPhaseSteer: %v", err)
+	}
 
 	if got.Text != "keep [img-1] and attach [img-2]" {
 		t.Fatalf("text = %q, want only the attachment marker rewritten", got.Text)
-	}
-	if len(warnings) != 0 {
-		t.Fatalf("warnings = %v, want none", warnings)
 	}
 	assertStoreBytes(t, store, "img-1", "phase image")
 	assertImportedImage(t, store, got.Images, "seven bytes")
@@ -157,17 +224,16 @@ func TestImportPhaseSteerRewritesAttachmentMarkers(t *testing.T) {
 func TestImportPhaseSteerLeavesOtherMarkersUnchanged(t *testing.T) {
 	store := agent.NewImageStore(t.TempDir())
 
-	var warnings []string
-	got := importPhaseSteer(agent.SteerMessage{Text: "see [img-1] and [img-9]"}, store, func(message string) { warnings = append(warnings, message) })
+	got, err := importPhaseSteer(agent.SteerMessage{Text: "see [img-1] and [img-9]"}, store)
+	if err != nil {
+		t.Fatalf("importPhaseSteer: %v", err)
+	}
 
 	if got.Text != "see [img-1] and [img-9]" {
 		t.Fatalf("text = %q, want the references left alone", got.Text)
 	}
 	if len(got.Images) != 0 {
 		t.Fatalf("images = %+v, want none", got.Images)
-	}
-	if len(warnings) != 0 {
-		t.Fatalf("warnings = %v, want none", warnings)
 	}
 	if all := store.All(); len(all) != 0 {
 		t.Fatalf("store = %+v, want no registrations", all)
@@ -284,16 +350,19 @@ func TestPhaseDriverKeepsEarlierSteerImageReference(t *testing.T) {
 	}
 }
 
-func TestPhaseDriverDeliversSteerTextWhenImageImportFails(t *testing.T) {
+func TestPhaseDriverDropsWholeSteerWhenImageImportFails(t *testing.T) {
 	store := agent.NewImageStore(t.TempDir())
 	queue := agent.NewSteerQueue()
+	queue.Add(agent.SteerMessage{
+		Text:   "keep this [img-1]",
+		Images: []agent.ImageBlock{{ID: "img-1", FilePath: "/launch/missing.png", MediaType: "image/png"}},
+	})
 
 	h := &phaseHarness{bg: &phaseBackground{}}
-	delivered := make(chan agent.Message, 1)
+	var runs atomic.Int32
 	warnings := make(chan string, 4)
 	host := h.host(func(_ context.Context, in agent.DriverRunInput) (agent.DriverRunOutput, error) {
-		queue.Add(agent.SteerMessage{Text: "keep this [img-1]", Images: []agent.ImageBlock{{ID: "img-1", FilePath: "/launch/broken.png", MediaType: "image/png", Data: "not base64"}}})
-		delivered <- *in.DrainInbox().Message
+		runs.Add(1)
 		return agent.DriverRunOutput{Conversation: assistantReply("done", in.Conversation)}, nil
 	})
 	host.images = store
@@ -307,17 +376,16 @@ func TestPhaseDriverDeliversSteerTextWhenImageImportFails(t *testing.T) {
 	if _, err := runPhaseOnDriver(context.Background(), h.input(), host); err != nil {
 		t.Fatalf("runPhaseOnDriver: %v", err)
 	}
-	msg := <-delivered
-	if !strings.Contains(msg.Content, "keep this") || strings.Contains(msg.Content, "[img-1]") {
-		t.Fatalf("delivered content = %q, want the text without the stale marker", msg.Content)
+	if got := runs.Load(); got != 1 {
+		t.Fatalf("runs = %d, want only the phase prompt", got)
 	}
-	if len(msg.Images) != 0 {
-		t.Fatalf("delivered images = %+v, want none", msg.Images)
+	if all := store.All(); len(all) != 0 {
+		t.Fatalf("store = %+v, want no imported images", all)
 	}
 	select {
 	case warning := <-warnings:
-		if !strings.Contains(warning, "img-1") {
-			t.Fatalf("warning = %q, want it to name img-1", warning)
+		if !strings.Contains(warning, "not delivered") || !strings.Contains(warning, "img-1") {
+			t.Fatalf("warning = %q, want an undelivered steer naming img-1", warning)
 		}
 	default:
 		t.Fatal("no warning emitted for the failed steer image")
@@ -403,6 +471,74 @@ func TestPhaseControlSubmitImportsImageAndCloses(t *testing.T) {
 		}
 	default:
 		t.Fatal("late submit was dropped without a warning")
+	}
+}
+
+func TestPhaseControlSubmitFailsAtomicallyOnBadImage(t *testing.T) {
+	store := agent.NewImageStore(t.TempDir())
+
+	h := &phaseHarness{bg: &phaseBackground{}}
+	var runs atomic.Int32
+	started := make(chan struct{})
+	release := make(chan struct{})
+	host := h.host(func(_ context.Context, in agent.DriverRunInput) (agent.DriverRunOutput, error) {
+		if runs.Add(1) == 1 {
+			close(started)
+			<-release
+		}
+		return agent.DriverRunOutput{Conversation: assistantReply("done", in.Conversation)}, nil
+	})
+	host.images = store
+	warnings := make(chan string, 8)
+	host.events = output.SinkFunc(func(event output.Event) {
+		if payload, ok := event.Payload.(output.ConversationWarningEvent); ok {
+			warnings <- payload.Message
+		}
+	})
+
+	var control oneshot.PhaseControl
+	in := h.input()
+	in.RegisterControl = func(pc oneshot.PhaseControl) func() {
+		control = pc
+		return func() {}
+	}
+	done := make(chan error, 1)
+	go func() {
+		_, err := runPhaseOnDriver(context.Background(), in, host)
+		done <- err
+	}()
+	<-started
+	images := []agent.ImageBlock{
+		pastedImage("img-1", "/launch/good.png", "good bytes"),
+		{ID: "img-2", FilePath: "/launch/missing.png", MediaType: "image/png"},
+	}
+	control.Submit("keep [img-1] and [img-2]", images)
+	close(release)
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("runPhaseOnDriver: %v", err)
+		}
+	case <-time.After(phaseDriverTestTimeout):
+		t.Fatal("phase did not finish")
+	}
+
+	if got := runs.Load(); got != 1 {
+		t.Fatalf("runs = %d, want only the phase prompt", got)
+	}
+	if all := store.All(); len(all) != 0 {
+		t.Fatalf("store = %+v, want no imported images", all)
+	}
+	if images[0].ID != "img-1" || images[0].FilePath != "/launch/good.png" {
+		t.Fatalf("source image = %+v, want the interactive reference unchanged", images[0])
+	}
+	select {
+	case warning := <-warnings:
+		if !strings.Contains(warning, "not delivered") || !strings.Contains(warning, "img-2") {
+			t.Fatalf("warning = %q, want an undelivered steer naming img-2", warning)
+		}
+	default:
+		t.Fatal("no warning emitted for the failed steer image")
 	}
 }
 

@@ -95,16 +95,24 @@ func (g *phaseControlGate) close() {
 }
 
 func (c *phaseControl) Submit(text string, images []agent.ImageBlock) {
+	var failure string
 	run := c.gate.enter(func() {
-		steer := importPhaseSteer(agent.SteerMessage{Text: text, Images: images}, c.images, c.warn)
+		steer, err := importPhaseSteer(agent.SteerMessage{Text: text, Images: images}, c.images)
+		if err != nil {
+			failure = phaseSteerImageFailure(err)
+			return
+		}
 		c.driver.Submit(steer.Text, steer.Images, agent.SubmitMeta{})
 	})
+	// Warnings are emitted after enter returns so a sink that calls back into
+	// control cannot deadlock on the gate. A failed import delivered nothing,
+	// so c.images and the caller's interactive image blocks are unchanged.
 	if !run {
-		// Only this closed-phase warning is emitted outside the gate; import
-		// warnings are emitted inside it by the import path. Emitting it after
-		// enter returns keeps a sink that calls back into control from
-		// deadlocking on the gate.
 		c.warn(phaseSteerClosedWarning)
+		return
+	}
+	if failure != "" {
+		c.warn(failure)
 	}
 }
 
