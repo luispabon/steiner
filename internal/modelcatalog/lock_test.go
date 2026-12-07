@@ -38,6 +38,25 @@ func useFakeLock(t *testing.T, acquire func() (catalogLock, error)) {
 	t.Cleanup(func() { acquireLockFile = restore })
 }
 
+// holdFileLock takes path's real lock for the test, skipping platforms that
+// cannot lock files, and releases it at cleanup.
+func holdFileLock(t *testing.T, path string) *filelock.Lock {
+	t.Helper()
+	holder, err := filelock.Acquire(context.Background(), path)
+	if err != nil {
+		t.Fatalf("Acquire() error = %v", err)
+	}
+	if holder.Unsupported() {
+		t.Skip("platform cannot lock files")
+	}
+	t.Cleanup(func() {
+		if err := holder.Release(); err != nil {
+			t.Errorf("Release() error = %v", err)
+		}
+	})
+	return holder
+}
+
 func TestAcquireFileLockReturnsAcquireError(t *testing.T) {
 	wantErr := errors.New("open lock file: permission denied")
 	useFakeLock(t, func() (catalogLock, error) { return nil, wantErr })
@@ -53,18 +72,7 @@ func TestAcquireFileLockReturnsAcquireError(t *testing.T) {
 
 func TestAcquireFileLockExcludesOtherHandles(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "cache.lock")
-	holder, err := filelock.Acquire(context.Background(), path)
-	if err != nil {
-		t.Fatalf("Acquire() error = %v", err)
-	}
-	if holder.Unsupported() {
-		t.Skip("platform cannot lock files")
-	}
-	defer func() {
-		if err := holder.Release(); err != nil {
-			t.Errorf("Release() error = %v", err)
-		}
-	}()
+	holder := holdFileLock(t, path)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
 	defer cancel()
@@ -89,18 +97,7 @@ func TestAcquireFileLockExcludesOtherHandles(t *testing.T) {
 
 func TestAcquireFileLockHonorsCanceledContext(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "popularity.lock")
-	holder, err := filelock.Acquire(context.Background(), path)
-	if err != nil {
-		t.Fatalf("Acquire() error = %v", err)
-	}
-	if holder.Unsupported() {
-		t.Skip("platform cannot lock files")
-	}
-	defer func() {
-		if err := holder.Release(); err != nil {
-			t.Errorf("Release() error = %v", err)
-		}
-	}()
+	holdFileLock(t, path)
 
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
@@ -111,6 +108,89 @@ func TestAcquireFileLockHonorsCanceledContext(t *testing.T) {
 	}
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("error = %v, want context.Canceled", err)
+	}
+}
+
+func TestAcquireFileLockHandsOffOnRelease(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "handoff.lock")
+	holder := holdFileLock(t, path)
+
+	type acquisition struct {
+		release func()
+		err     error
+	}
+	acquired := make(chan acquisition, 1)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	go func() {
+		release, err := acquireFileLock(ctx, path)
+		acquired <- acquisition{release: release, err: err}
+	}()
+	// A waiter still blocked at the end of a failed test is bounded by cancel,
+	// and any lock it did acquire is released here.
+	t.Cleanup(func() {
+		cancel()
+		select {
+		case got := <-acquired:
+			if got.release != nil {
+				got.release()
+			}
+		default:
+		}
+	})
+
+	select {
+	case got := <-acquired:
+		if got.release != nil {
+			got.release()
+		}
+		t.Fatalf("waiter returned while the lock was held: %v", got.err)
+	case <-time.After(100 * time.Millisecond):
+	}
+
+	if err := holder.Release(); err != nil {
+		t.Fatalf("Release() error = %v", err)
+	}
+	select {
+	case got := <-acquired:
+		if got.err != nil {
+			t.Fatalf("waiter error after handoff = %v", got.err)
+		}
+		got.release()
+	case <-time.After(5 * time.Second):
+		t.Fatal("waiter did not acquire the lock after release")
+	}
+}
+
+func TestAcquireFileLockCanceledWhileWaiting(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "cancel.lock")
+	holdFileLock(t, path)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	waited := make(chan error, 1)
+	go func() {
+		release, err := acquireFileLock(ctx, path)
+		if release != nil {
+			release()
+		}
+		waited <- err
+	}()
+
+	select {
+	case err := <-waited:
+		t.Fatalf("acquireFileLock returned while the lock was held: %v", err)
+	case <-time.After(100 * time.Millisecond):
+	}
+
+	cancel()
+	select {
+	case err := <-waited:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("error after cancel = %v, want context.Canceled", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("acquireFileLock ignored cancellation while waiting")
 	}
 }
 
