@@ -10,7 +10,6 @@ func TestPinnedScrollGestures(t *testing.T) {
 			line := pinFirstLine(t, f)
 			m.autoScroll = false
 			m.viewport.GotoBottom()
-			m.autoScroll = true
 			if !clickPinTarget(t, f, line) || !m.pin.active {
 				t.Fatal("collapse did not create a pin")
 			}

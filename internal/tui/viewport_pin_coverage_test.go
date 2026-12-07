@@ -105,27 +105,33 @@ func TestClickToggleTwiceRestoresView(t *testing.T) {
 					m.autoScroll = false
 					m.viewport.SetYOffset(max(0, m.viewport.maxYOffset()-2))
 				}
-				if line < m.viewport.YOffset() || line >= m.viewport.YOffset()+m.viewport.Height() {
-					m.autoScroll = false
+				following := layout == "following long transcript" || layout == "short transcript with top pad"
+				if following {
+					if !m.autoScroll || line < m.viewport.YOffset() || line >= m.viewport.YOffset()+m.viewport.Height() {
+						t.Fatal("following setup does not show the target header")
+					}
+				} else if line < m.viewport.YOffset() || line >= m.viewport.YOffset()+m.viewport.Height() {
 					m.viewport.SetYOffset(min(line, m.viewport.maxYOffset()))
 				}
-				before := make([]string, 0, m.viewport.Height())
-				for _, s := range m.viewport.Lines()[m.viewport.YOffset():min(m.viewport.YOffset()+m.viewport.Height(), len(m.viewport.Lines()))] {
-					before = append(before, stripANSI(s))
-				}
-				if !clickPinTarget(t, f, line) || m.toggleExpanded(f.target) {
+				before := visibleViewportRows(m)
+				left, _ := m.regionXBounds(regionViewport)
+				if !m.handleLeftClick(left+5, m.screenYAtContentLine(line)) || m.toggleExpanded(f.target) {
 					t.Fatal("first click did not collapse target")
 				}
-				// The target memo is needed when collapse removes the clicked body row.
-				left, _ := m.regionXBounds(regionViewport)
-				if !m.handleLeftClick(left+5, m.lastToggle.y) || !m.toggleExpanded(f.target) {
+				if following {
+					assertFollowingNoPinPad(t, m)
+					newLine := pinFirstLine(t, f)
+					m.lastToggle.valid = false
+					if !m.handleLeftClick(left+5, m.screenYAtContentLine(newLine)) || !m.toggleExpanded(f.target) {
+						t.Fatal("second click did not expand target through hit-testing")
+					}
+				} else if !clickPinTarget(t, f, line) || !m.toggleExpanded(f.target) {
 					t.Fatal("second click did not expand the same target")
 				}
-				after := make([]string, 0, m.viewport.Height())
-				for _, s := range m.viewport.Lines()[m.viewport.YOffset():min(m.viewport.YOffset()+m.viewport.Height(), len(m.viewport.Lines()))] {
-					after = append(after, stripANSI(s))
+				if following {
+					assertFollowingNoPinPad(t, m)
 				}
-				if strings.Join(before, "\n") != strings.Join(after, "\n") {
+				if got := visibleViewportRows(m); strings.Join(before, "\n") != strings.Join(got, "\n") {
 					t.Fatalf("visible rows changed after two clicks")
 				}
 			})
@@ -181,7 +187,6 @@ func TestPinSurvivesTickAndDebounce(t *testing.T) {
 			line := pinFirstLine(t, f)
 			m.autoScroll = false
 			m.viewport.GotoBottom()
-			m.autoScroll = true
 			if !clickPinTarget(t, f, line) || !m.pin.active {
 				t.Fatal("collapse did not create a pin")
 			}
@@ -209,7 +214,6 @@ func TestCollapseWhilePinned(t *testing.T) {
 	line := pinFirstLine(t, f)
 	m.autoScroll = false
 	m.viewport.GotoBottom()
-	m.autoScroll = true
 	if !clickPinTarget(t, f, line) || !m.pin.active {
 		t.Fatal("first collapse did not pin")
 	}
@@ -217,10 +221,13 @@ func TestCollapseWhilePinned(t *testing.T) {
 	m.content.segments = append(m.content.segments, contentSegment{kind: segmentThinkingBlock, thinkData: second, renderDirty: true})
 	m.content.gen++
 	m.syncViewport()
+	m.viewport.GotoBottom()
+	m.autoScroll = false
 	seg := len(m.content.segments) - 1
 	secondTarget := toggleTarget{kind: toggleThinking, thinking: second}
 	secondLine, _ := m.content.contentLineForSegmentRow(seg, 0)
 	m.lastToggle.valid = false
+	m.autoScroll = false
 	if !clickPinTarget(t, pinCase{m: m, target: secondTarget, seg: seg}, secondLine) {
 		t.Fatal("second collapse click did not toggle")
 	}
@@ -237,7 +244,6 @@ func TestPinClearedOnWidthChangeClearJumpRegroup(t *testing.T) {
 			line := pinFirstLine(t, f)
 			m.autoScroll = false
 			m.viewport.GotoBottom()
-			m.autoScroll = true
 			if !clickPinTarget(t, f, line) || !m.pin.active {
 				t.Fatal("test setup did not create a pin")
 			}
@@ -284,10 +290,11 @@ func TestPinPadRowsInert(t *testing.T) {
 	m := f.m
 	m.autoScroll = false
 	m.viewport.GotoBottom()
-	m.autoScroll = true
 	m.content.segments = append(m.content.segments, contentSegment{kind: segmentPlain, text: "final transcript text", renderDirty: true})
 	m.content.gen++
 	m.syncViewport()
+	m.viewport.GotoBottom()
+	m.autoScroll = false
 	line := pinFirstLine(t, f)
 	if !clickPinTarget(t, f, line) || !m.pin.active {
 		t.Fatal("collapse did not create a pin pad")

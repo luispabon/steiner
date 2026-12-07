@@ -21,7 +21,6 @@ func TestCollapsePinsToolHeader(t *testing.T) {
 	m, tool := pinTestModel(t, 14)
 	m.autoScroll = false
 	m.viewport.SetYOffset(0)
-	m.autoScroll = true
 	line, ok := m.content.contentLineForSegmentRow(0, 0)
 	if !ok {
 		t.Fatal("tool header line missing")
@@ -36,13 +35,14 @@ func TestCollapsePinsToolHeader(t *testing.T) {
 	if !m.pin.active {
 		t.Fatal("collapse did not retain a pin")
 	}
-	if !m.autoScroll {
-		t.Fatal("collapse disabled following")
+	if m.autoScroll {
+		t.Fatal("collapse changed scrolled-up mode")
 	}
 }
 
-func TestCollapseShortTranscriptKeepsHeaderRow(t *testing.T) {
+func TestCollapseShortTranscriptKeepsHeaderRowWhenScrolledUp(t *testing.T) {
 	m, tool := pinTestModel(t, 40)
+	m.autoScroll = false
 	m.syncViewport()
 	if m.contentTopPad == 0 {
 		t.Fatal("expected a short transcript top pad")
@@ -57,37 +57,35 @@ func TestCollapseShortTranscriptKeepsHeaderRow(t *testing.T) {
 
 func TestCollapseWhileFollowingKeepsFollow(t *testing.T) {
 	m, tool := pinTestModel(t, 14)
-	m.autoScroll = false
-	m.viewport.SetYOffset(0)
-	m.autoScroll = true
-	line, _ := m.content.contentLineForSegmentRow(0, 0)
-	before := m.screenYAtContentLine(line)
-	m.performToggle(toggleTarget{kind: toggleTool, tool: tool}, 5, before)
-	if !m.pin.active || !m.autoScroll || m.screenYAtContentLine(line) != before {
-		t.Fatal("collapse did not preserve the pinned following view")
-	}
-	padBefore := len(m.viewport.Lines()) - m.contentTopPad - len(m.bgFormat.lines)
-	if padBefore <= 0 {
-		t.Fatal("collapse did not add a bottom pad")
-	}
-	m.content.segments = append(m.content.segments, contentSegment{kind: segmentPlain, text: "streamed output row", renderDirty: true})
+	tool.collapsed = false
+	m.content.segments[0].renderDirty = true
 	m.content.gen++
 	m.syncViewport()
-	line, _ = m.content.contentLineForSegmentRow(0, 0)
-	if got := m.screenYAtContentLine(line); got != before {
-		t.Fatalf("header moved after output: row=%d want=%d", got, before)
+	m.autoScroll = true
+	m.viewport.GotoBottom()
+	line, _ := m.content.contentLineForSegmentRow(0, 0)
+	if !m.performToggle(toggleTarget{kind: toggleTool, tool: tool}, 5, m.screenYAtContentLine(line)) {
+		t.Fatal("collapse failed")
 	}
-	padAfter := len(m.viewport.Lines()) - m.contentTopPad - len(m.bgFormat.lines)
-	if padAfter >= padBefore {
-		t.Fatalf("bottom pad did not shrink: before=%d after=%d", padBefore, padAfter)
-	}
+	assertFollowingNoPinPad(t, m)
+
+	delegation := &delegationDisplayState{agentID: "streaming", agentType: "explore", taskPreview: "running", output: "first output", status: "running", collapsed: true}
+	m.content.segments = append(m.content.segments, contentSegment{kind: segmentDelegation, delegData: delegation, renderDirty: true})
+	m.content.gen++
+	m.syncViewport()
+	m.autoScroll = true
+	m.viewport.GotoBottom()
+	delegation.output += "\\nmore streamed output"
+	m.content.segments[len(m.content.segments)-1].renderDirty = true
+	m.content.gen++
+	m.syncViewport()
+	assertFollowingNoPinPad(t, m)
 }
 
 func TestPinnedPadIsNotContentOrSelectable(t *testing.T) {
 	m, tool := pinTestModel(t, 14)
 	m.autoScroll = false
 	m.viewport.SetYOffset(0)
-	m.autoScroll = true
 	line, _ := m.content.contentLineForSegmentRow(0, 0)
 	m.performToggle(toggleTarget{kind: toggleTool, tool: tool}, 5, m.screenYAtContentLine(line))
 	padLine := len(m.bgFormat.lines)
@@ -124,6 +122,7 @@ func TestExpandWhileFollowingKeepsFollow(t *testing.T) {
 
 func TestPinClearsOnWidthChange(t *testing.T) {
 	m, tool := pinTestModel(t, 14)
+	m.autoScroll = false
 	line, _ := m.content.contentLineForSegmentRow(0, 0)
 	m.performToggle(toggleTarget{kind: toggleTool, tool: tool}, 5, m.screenYAtContentLine(line))
 	if !m.pin.active {

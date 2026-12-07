@@ -244,7 +244,12 @@ func (m *Model) performToggle(t toggleTarget, x, y int) bool {
 		return false
 	}
 	collapsing := m.toggleExpanded(t)
-	if collapsing {
+	switch {
+	case m.autoScroll:
+		// Following keeps the bottom anchored for both toggle directions; a pin leaves a gap idle sessions never fill.
+		m.pin = viewPin{}
+		m.applyToggle(t, segIndex)
+	case collapsing:
 		first, found := m.content.contentLineForSegmentRow(segIndex, row)
 		if found {
 			// A toggle only changes rows at or after this row, so its line stays fixed while collapsing.
@@ -255,7 +260,7 @@ func (m *Model) performToggle(t toggleTarget, x, y int) bool {
 		} else {
 			m.applyToggle(t, segIndex)
 		}
-	} else {
+	default:
 		m.applyToggle(t, segIndex)
 	}
 	m.syncViewport()
