@@ -32,7 +32,8 @@ const (
 // BashSession is a persistent bash process with marker-based output capture.
 // Attribution: forked and adapted from github.com/deepnoodle-ai/dive
 type BashSession struct {
-	WorkDir string
+	WorkDir  string
+	BashPath string
 
 	// CommandWrapper is called before starting the bash process. If non-nil,
 	// the returned *exec.Cmd replaces the original. Set this to wrap the process
@@ -63,7 +64,12 @@ func (s *BashSession) Start() error {
 		return fmt.Errorf("bash session: already started")
 	}
 
-	cmd := exec.Command("/bin/bash", "--norc", "--noprofile") //nolint:noctx // persistent session process, not tied to a single request context
+	launch, err := resolveBashLaunch(s.BashPath)
+	if err != nil {
+		return fmt.Errorf("bash session: %w", err)
+	}
+	cmd := exec.Command(launch.Path, launch.Args...) //nolint:noctx // persistent session process, not tied to a single request context
+	cmd.Env = launch.Env
 	cmd.Dir = s.WorkDir
 
 	// Apply the wrapper (for sandbox integration) before starting.
@@ -370,7 +376,12 @@ func (s *BashSession) restartLocked(_ context.Context) error {
 	s.stderrR = nil
 	s.started = false
 
-	cmd := exec.Command("/bin/bash", "--norc", "--noprofile") //nolint:noctx // persistent session process, not tied to a single request context
+	launch, err := resolveBashLaunch(s.BashPath)
+	if err != nil {
+		return fmt.Errorf("bash session: %w", err)
+	}
+	cmd := exec.Command(launch.Path, launch.Args...) //nolint:noctx // persistent session process, not tied to a single request context
+	cmd.Env = launch.Env
 	cmd.Dir = s.WorkDir
 	if s.CommandWrapper != nil {
 		wrapped, err := s.CommandWrapper(cmd)

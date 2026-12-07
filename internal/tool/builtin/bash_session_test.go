@@ -210,6 +210,56 @@ func TestBashSession(t *testing.T) {
 		}
 	})
 
+	t.Run("configured executable reaches wrapper on start and restart", func(t *testing.T) {
+		defaultLaunch, err := resolveBashLaunch("")
+		if err != nil {
+			t.Skipf("bash unavailable: %v", err)
+		}
+		s := NewBashSession()
+		s.BashPath = defaultLaunch.Path
+		var paths []string
+		s.CommandWrapper = func(cmd *exec.Cmd) (*exec.Cmd, error) {
+			paths = append(paths, cmd.Path)
+			return cmd, nil
+		}
+		if err := s.Start(); err != nil {
+			t.Fatalf("Start: %v", err)
+		}
+		if err := s.Restart(context.Background()); err != nil {
+			t.Fatalf("Restart: %v", err)
+		}
+		if err := s.Close(); err != nil {
+			t.Fatalf("Close: %v", err)
+		}
+		if len(paths) != 2 || paths[0] != defaultLaunch.Path || paths[1] != defaultLaunch.Path {
+			t.Fatalf("wrapper paths = %v, want %q twice", paths, defaultLaunch.Path)
+		}
+	})
+
+	t.Run("missing executable errors leave session retryable", func(t *testing.T) {
+		missing := filepath.Join(t.TempDir(), "missing-bash")
+		s := NewBashSession()
+		s.BashPath = missing
+		if err := s.Start(); err == nil || !strings.Contains(err.Error(), "bash session:") {
+			t.Fatalf("Start error = %v, want bash session error", err)
+		}
+		defaultLaunch, err := resolveBashLaunch("")
+		if err != nil {
+			t.Skipf("bash unavailable: %v", err)
+		}
+		s.BashPath = defaultLaunch.Path
+		if err := s.Start(); err != nil {
+			t.Fatalf("Start retry: %v", err)
+		}
+		s.BashPath = missing
+		if err := s.Restart(context.Background()); err == nil || !strings.Contains(err.Error(), "bash session:") {
+			t.Fatalf("Restart error = %v, want bash session error", err)
+		}
+		if s.started || s.cmd != nil {
+			t.Fatal("failed restart left session running")
+		}
+	})
+
 	t.Run("CommandWrapper hook is called", func(t *testing.T) {
 		wrapperCalled := false
 		var wrappedCmd *exec.Cmd

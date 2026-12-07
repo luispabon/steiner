@@ -208,6 +208,20 @@ func TestBashToolTimeoutCapWiredFromConfig(t *testing.T) {
 // limits.tool_timeouts["grep"] into builtin.Env. Registry.Subset, which builds
 // delegated sub-agent registries, copies the same ToolDef, so delegated grep
 // runs this handler and inherits the configured deadline.
+func TestBashPathWiredFromConfig(t *testing.T) {
+	cfg := registryTestConfig()
+	cfg.Shell.BashPath = "/opt/git/bin/bash"
+
+	var got string
+	registry := runtimeRegistryWithSinkAndMode(cfg, t.TempDir(), nil, false, nil, nil, nil, nil, func(env *builtin.Env) { got = env.BashPath })
+	if got != cfg.Shell.BashPath {
+		t.Errorf("Env.BashPath = %q, want %q", got, cfg.Shell.BashPath)
+	}
+	if _, ok := registry.Get("bash"); !ok {
+		t.Fatal("registry missing bash")
+	}
+}
+
 func TestGrepTimeoutWiredFromConfig(t *testing.T) {
 	cfg := registryTestConfig()
 	cfg.Limits.ToolTimeouts = map[string]config.Duration{"grep": config.MustDuration("45s")}
