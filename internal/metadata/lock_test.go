@@ -31,30 +31,127 @@ func holdCacheLock(t *testing.T, path string) *filelock.Lock {
 	return lock
 }
 
+// lockWaitContext returns a context bounded by timeout and cancelled when the
+// test ends.
+func lockWaitContext(t *testing.T, timeout time.Duration) context.Context {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	t.Cleanup(cancel)
+	return ctx
+}
+
+// lockAttempt is one acquireFileLock call run on its own goroutine, so a test
+// bounds its observation instead of hanging on a lock call that never returns.
+type lockAttempt struct {
+	// started closes just before the goroutine calls acquireFileLock. It shows
+	// the call has begun, not that it reached the kernel wait.
+	started  chan struct{}
+	results  chan lockResult
+	done     chan struct{}
+	stopOnce sync.Once
+}
+
+// lockResult is one acquireFileLock outcome.
+type lockResult struct {
+	release func()
+	err     error
+}
+
+// startLockAttempt runs one acquireFileLock call on its own goroutine. The
+// attempt releases whatever it acquires: a result the test never received is
+// released when it arrives after stop, and one the test received is released
+// when the test ends.
+func startLockAttempt(ctx context.Context, t *testing.T, path string) *lockAttempt {
+	t.Helper()
+	a := &lockAttempt{
+		started: make(chan struct{}),
+		results: make(chan lockResult, 1), // buffered, so no reader can strand the sender
+		done:    make(chan struct{}),
+	}
+	t.Cleanup(a.stop)
+	go func() {
+		close(a.started)
+		release, err := acquireFileLock(ctx, path)
+		select {
+		case a.results <- lockResult{release: release, err: err}:
+		case <-a.done:
+			releaseLock(release)
+			return
+		}
+		<-a.done
+		releaseLock(release)
+	}()
+	return a
+}
+
+// resultWithin returns the attempt's outcome when it arrives within timeout.
+func (a *lockAttempt) resultWithin(timeout time.Duration) (lockResult, bool) {
+	select {
+	case got := <-a.results:
+		return got, true
+	case <-time.After(timeout):
+		return lockResult{}, false
+	}
+}
+
+// stop releases the attempt's lock and lets a late result release itself. It
+// never waits on the acquire call: a lock call that ignores its context and
+// never returns still leaks that goroutine, and the test reports the timeout
+// instead of hanging.
+func (a *lockAttempt) stop() {
+	a.stopOnce.Do(func() { close(a.done) })
+}
+
+func releaseLock(release func()) {
+	if release != nil {
+		release()
+	}
+}
+
 func TestAcquireFileLockExcludesConcurrentAcquire(t *testing.T) {
 	path := filepath.Join(t.TempDir(), lockFilename)
 	held := holdCacheLock(t, path)
 
-	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
-	defer cancel()
-	if _, err := acquireFileLock(ctx, path); !errors.Is(err, context.DeadlineExceeded) {
-		t.Fatalf("acquireFileLock() error = %v, want context.DeadlineExceeded while another holder owns the lock", err)
+	probe := startLockAttempt(lockWaitContext(t, 100*time.Millisecond), t, path)
+	<-probe.started
+	got, ok := probe.resultWithin(5 * time.Second)
+	if !ok {
+		t.Fatal("acquireFileLock() did not return while another holder owned the lock")
+	}
+	if !errors.Is(got.err, context.DeadlineExceeded) {
+		t.Fatalf("acquireFileLock() error = %v, want context.DeadlineExceeded while another holder owns the lock", got.err)
+	}
+	if got.release != nil {
+		t.Error("acquireFileLock() returned a release closure along with an error")
 	}
 
 	if err := held.Release(); err != nil {
 		t.Fatalf("Release() error = %v", err)
 	}
-	release, err := acquireFileLock(context.Background(), path)
-	if err != nil {
-		t.Fatalf("acquireFileLock() after release error = %v, want nil", err)
-	}
-	release()
 
-	again, err := acquireFileLock(context.Background(), path)
-	if err != nil {
-		t.Fatalf("acquireFileLock() after release closure error = %v, want nil", err)
+	first := startLockAttempt(lockWaitContext(t, 5*time.Second), t, path)
+	<-first.started
+	firstResult, ok := first.resultWithin(5 * time.Second)
+	if !ok {
+		t.Fatal("acquireFileLock() did not return after the holder released the lock")
 	}
-	again()
+	if firstResult.err != nil {
+		t.Fatalf("acquireFileLock() after release error = %v, want nil", firstResult.err)
+	}
+	if firstResult.release == nil {
+		t.Fatal("acquireFileLock() succeeded without a release closure")
+	}
+	first.stop()
+
+	second := startLockAttempt(lockWaitContext(t, 5*time.Second), t, path)
+	<-second.started
+	secondResult, ok := second.resultWithin(5 * time.Second)
+	if !ok {
+		t.Fatal("acquireFileLock() did not return after the first release closure ran")
+	}
+	if secondResult.err != nil {
+		t.Fatalf("acquireFileLock() after the release closure error = %v, want nil", secondResult.err)
+	}
 }
 
 func TestAcquireFileLockHonorsCancellation(t *testing.T) {
@@ -62,57 +159,58 @@ func TestAcquireFileLockHonorsCancellation(t *testing.T) {
 	holdCacheLock(t, path)
 
 	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
 	cancel()
-	if _, err := acquireFileLock(ctx, path); !errors.Is(err, context.Canceled) {
-		t.Fatalf("acquireFileLock() error = %v, want context.Canceled", err)
-	}
-}
 
-// lockWaiter is one acquireFileLock call run on its own goroutine.
-type lockWaiter struct {
-	release func()
-	err     error
+	attempt := startLockAttempt(ctx, t, path)
+	<-attempt.started
+	got, ok := attempt.resultWithin(5 * time.Second)
+	if !ok {
+		t.Fatal("acquireFileLock() did not return for a cancelled context")
+	}
+	if !errors.Is(got.err, context.Canceled) {
+		t.Fatalf("acquireFileLock() error = %v, want context.Canceled", got.err)
+	}
+	if got.release != nil {
+		t.Error("acquireFileLock() returned a release closure along with an error")
+	}
 }
 
 func TestAcquireFileLockHandsOffToWaiter(t *testing.T) {
 	path := filepath.Join(t.TempDir(), lockFilename)
 	held := holdCacheLock(t, path)
 
-	waiterCtx, waiterCancel := context.WithTimeout(context.Background(), 30*time.Second)
-	t.Cleanup(waiterCancel)
-	// Buffered, so a failed test never strands the waiter on its send.
-	acquired := make(chan lockWaiter, 1)
-	go func() {
-		release, err := acquireFileLock(waiterCtx, path)
-		acquired <- lockWaiter{release: release, err: err}
-	}()
-
-	// A waiter must not slip past the holder.
-	select {
-	case got := <-acquired:
-		t.Fatalf("acquireFileLock() before the holder released the lock returned err = %v, want a blocked waiter", got.err)
-	case <-time.After(100 * time.Millisecond):
+	waiter := startLockAttempt(lockWaitContext(t, 30*time.Second), t, path)
+	<-waiter.started
+	// The call has begun; no outcome inside the window means it has not
+	// acquired while the holder still owns the lock.
+	if got, ok := waiter.resultWithin(100 * time.Millisecond); ok {
+		t.Fatalf("acquireFileLock() before the holder released the lock returned err = %v, want a waiting call", got.err)
 	}
 
 	if err := held.Release(); err != nil {
 		t.Fatalf("Release() error = %v", err)
 	}
 
-	var got lockWaiter
-	select {
-	case got = <-acquired:
-	case <-time.After(5 * time.Second):
+	got, ok := waiter.resultWithin(5 * time.Second)
+	if !ok {
 		t.Fatal("waiter did not acquire the lock after the holder released it")
 	}
 	if got.err != nil {
 		t.Fatalf("waiter acquire error after release = %v, want nil", got.err)
 	}
-	t.Cleanup(got.release)
+	if got.release == nil {
+		t.Fatal("waiter acquired the lock without a release closure")
+	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
-	defer cancel()
-	if _, err := acquireFileLock(ctx, path); !errors.Is(err, context.DeadlineExceeded) {
-		t.Fatalf("acquireFileLock() while the handed-off lock is held error = %v, want context.DeadlineExceeded", err)
+	probe := startLockAttempt(lockWaitContext(t, 100*time.Millisecond), t, path)
+	<-probe.started
+	probeResult, ok := probe.resultWithin(5 * time.Second)
+	if !ok {
+		t.Fatal("acquireFileLock() did not return while the handed-off lock was held")
+	}
+	if !errors.Is(probeResult.err, context.DeadlineExceeded) {
+		t.Fatalf("acquireFileLock() while the handed-off lock is held error = %v, want context.DeadlineExceeded", probeResult.err)
 	}
 }
 
@@ -122,33 +220,24 @@ func TestAcquireFileLockCancelsWaiter(t *testing.T) {
 
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
-	acquired := make(chan lockWaiter, 1)
-	go func() {
-		release, err := acquireFileLock(ctx, path)
-		acquired <- lockWaiter{release: release, err: err}
-	}()
-
-	// Let the waiter block on the held lock, then cancel it mid-wait.
-	select {
-	case got := <-acquired:
-		if got.release != nil {
-			got.release()
-		}
-		t.Fatalf("acquireFileLock() before cancellation returned err = %v, want a blocked waiter", got.err)
-	case <-time.After(100 * time.Millisecond):
+	waiter := startLockAttempt(ctx, t, path)
+	<-waiter.started
+	// The call has begun; no outcome inside the window means it has not
+	// acquired while the holder still owns the lock.
+	if got, ok := waiter.resultWithin(100 * time.Millisecond); ok {
+		t.Fatalf("acquireFileLock() before cancellation returned err = %v, want a waiting call", got.err)
 	}
 	cancel()
 
-	select {
-	case got := <-acquired:
-		if got.release != nil {
-			got.release()
-		}
-		if !errors.Is(got.err, context.Canceled) {
-			t.Fatalf("acquireFileLock() error = %v, want context.Canceled", got.err)
-		}
-	case <-time.After(5 * time.Second):
+	got, ok := waiter.resultWithin(5 * time.Second)
+	if !ok {
 		t.Fatal("acquireFileLock() did not return after cancellation")
+	}
+	if !errors.Is(got.err, context.Canceled) {
+		t.Fatalf("acquireFileLock() error = %v, want context.Canceled", got.err)
+	}
+	if got.release != nil {
+		t.Error("acquireFileLock() returned a release closure along with an error")
 	}
 }
 
