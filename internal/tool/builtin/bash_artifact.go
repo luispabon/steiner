@@ -52,9 +52,9 @@ func saveBashArtifact(workDir string, body []byte) (string, error) {
 }
 
 // bashArtifactStore saves artifacts under workDir. hook is a test seam called
-// at named stages ("before-create", "after-write" in the windows store, and
-// "before-verify") with the artifact file name (empty before creation); it is
-// nil in production.
+// at named stages ("before-create", "after-create" and "after-write" in the
+// windows store, and "before-verify") with the artifact file name (empty before
+// creation); it is nil in production.
 type bashArtifactStore struct {
 	workDir string
 	hook    func(stage, name string)

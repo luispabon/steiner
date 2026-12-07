@@ -48,6 +48,7 @@ func (s *bashArtifactStore) savePlatform(body []byte) (string, error) {
 		if err != nil {
 			return "", fmt.Errorf("create bash artifact: %w", err)
 		}
+		s.runHook("after-create", name)
 		return s.finishArtifact(leaf, leafInfo, f, name, body)
 	}
 	return "", errors.New("create bash artifact: name collisions exhausted")
@@ -56,10 +57,11 @@ func (s *bashArtifactStore) savePlatform(body []byte) (string, error) {
 // finishArtifact verifies the freshly created file, writes body, then verifies
 // again. The first check re-opens workDir and confirms that the path still
 // resolves, without following reparse points, to the directory the file was
-// created in, and that the name still identifies the file we opened; on
-// failure the still-empty file is discarded and body is never written. The
-// second check repeats both after the write. The file handle stays open until
-// verification so the file identity cannot be recycled.
+// created in, and that the name still identifies the file we opened; on failure
+// body is not written and the still-empty file is discarded when the name is
+// still the one created here. The second check repeats both after the write.
+// The file handle stays open until verification so the file identity cannot be
+// recycled.
 func (s *bashArtifactStore) finishArtifact(leaf *os.Root, leafInfo fs.FileInfo, f *os.File, name string, body []byte) (string, error) {
 	defer f.Close() //nolint:errcheck // handle released after verification; write errors are checked below
 
@@ -79,7 +81,9 @@ func (s *bashArtifactStore) finishArtifact(leaf *os.Root, leafInfo fs.FileInfo, 
 		}
 	}
 
-	// Verify before writing so a swapped directory or file never receives body.
+	// Check the name and leaf path before writing. The body goes through the
+	// open file handle, so a rename after this point is the accepted
+	// concurrent-rename limit rather than something this check can prevent.
 	if err := s.verifyArtifactLocation(leaf, leafInfo, name, own, "before write"); err != nil {
 		removeOwn()
 		return "", err
@@ -91,7 +95,7 @@ func (s *bashArtifactStore) finishArtifact(leaf *os.Root, leafInfo fs.FileInfo, 
 	s.runHook("after-write", name)
 
 	s.runHook("before-verify", name)
-	if err := s.verifyArtifactLocation(leaf, leafInfo, name, own, "during write"); err != nil {
+	if err := s.verifyArtifactLocation(leaf, leafInfo, name, own, "after write"); err != nil {
 		removeOwn()
 		return "", err
 	}

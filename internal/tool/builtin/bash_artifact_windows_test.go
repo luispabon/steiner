@@ -248,6 +248,8 @@ func TestBashArtifactWindowsRewalkRejectsJunctionSwap(t *testing.T) {
 // the pre-write leaf identity comparison directly. A real before-write rename
 // is covered by TestBashArtifactWindowsSwapBeforeWriteDiscardsEmptyArtifact;
 // once the artifact file exists, the Windows VM denies renaming its directory.
+// The post-write call of verifyArtifactLocation cannot be reached by a
+// filesystem swap for the same reason; it shares the helper exercised here.
 func TestBashArtifactWindowsDirectoryIdentityMismatchDiscardsArtifact(t *testing.T) {
 	dir := t.TempDir()
 	root, err := os.OpenRoot(dir)
@@ -278,13 +280,51 @@ func TestBashArtifactWindowsDirectoryIdentityMismatchDiscardsArtifact(t *testing
 		t.Fatalf("create: %v", err)
 	}
 	_, err = (&bashArtifactStore{workDir: dir}).finishArtifact(leaf, otherInfo, f, name, []byte("secret"))
-	if err == nil || !strings.Contains(err.Error(), "bash artifact directory was replaced") {
-		t.Fatalf("err = %v, want directory replaced", err)
+	if err == nil || !strings.Contains(err.Error(), "bash artifact directory was replaced before write") {
+		t.Fatalf("err = %v, want before-write directory replacement", err)
 	}
 	if _, err := leaf.Lstat(name); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("own artifact not cleaned up: %v", err)
 	}
 	assertTreeEmpty(t, decoy)
+}
+
+// TestBashArtifactWindowsFileSwapBeforeWriteDiscards swaps the created name
+// before the pre-write check. No body byte may be written, the substitute must
+// survive, and the error must name the pre-write stage.
+func TestBashArtifactWindowsFileSwapBeforeWriteDiscards(t *testing.T) {
+	dir := t.TempDir()
+	var file string
+	var wrote bool
+	store := &bashArtifactStore{workDir: dir, hook: func(stage, name string) {
+		switch stage {
+		case "after-create":
+			file = filepath.Join(dir, ".steiner", "tmp", "bash-output", name)
+			if err := os.Remove(file); err != nil {
+				t.Fatalf("remove created file: %v", err)
+			}
+			if err := os.WriteFile(file, []byte("other"), 0o600); err != nil {
+				t.Fatalf("write substitute: %v", err)
+			}
+		case "after-write":
+			wrote = true
+		}
+	}}
+
+	rel, err := store.save([]byte("secret"))
+	if err == nil {
+		t.Fatalf("expected error, got success %q", rel)
+	}
+	if wrote {
+		t.Error("body was written after the name was replaced")
+	}
+	if !strings.Contains(err.Error(), "bash artifact was replaced or removed before write") {
+		t.Errorf("err = %v, want before-write replacement", err)
+	}
+	got, err := os.ReadFile(file)
+	if err != nil || string(got) != "other" {
+		t.Fatalf("substitute = %q, %v; want left untouched", got, err)
+	}
 }
 
 func TestBashArtifactWindowsFileSwapDetected(t *testing.T) {
@@ -332,6 +372,8 @@ func TestBashArtifactWindowsFileSwapDetected(t *testing.T) {
 			}}
 			if rel, err := store.save([]byte("secret")); err == nil {
 				t.Fatalf("expected error, got success %q", rel)
+			} else if !strings.Contains(err.Error(), "bash artifact was replaced or removed after write") {
+				t.Errorf("err = %v, want after-write replacement", err)
 			}
 			if got, err := os.ReadFile(decoyFile); err != nil || string(got) != "decoy" {
 				t.Fatalf("decoy = %q, %v", got, err)
