@@ -213,7 +213,7 @@ func TestBashSession(t *testing.T) {
 
 	t.Run("configured executable and launch environment reach wrapper on start and restart", func(t *testing.T) {
 		if runtime.GOOS == "windows" {
-			t.Skip("copying Git Bash without its install layout cannot reliably run on Windows")
+			t.Skip("copied Git Bash execution is covered on Unix; Windows uses the installed executable")
 		}
 		defaultLaunch, err := resolveBashLaunch("")
 		if err != nil {
