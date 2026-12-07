@@ -24,6 +24,7 @@ import (
 const (
 	subprocessChildEnv          = "STEINER_TOOL_SUBPROCESS_CHILD"
 	subprocessGrandchildPIDFile = "grandchild.pid"
+	subprocessExitGateFile      = "child.exit"
 	subprocessTestTimeout       = 20 * time.Second
 	subprocessExitTimeout       = 10 * time.Second
 
@@ -35,21 +36,43 @@ const (
 
 func TestSubprocessChildTree(t *testing.T) {
 	requireSubprocessChild(t)
-	// Gate the grandchild on attachment: a descendant created before
-	// proctree.Attach is not in the job object and would survive its close.
+	spawnAttachedGrandchild(t, os.Stderr)
+	// Stay alive until the process tree is killed; the grandchild cannot exit
+	// on its own within the test window.
+	time.Sleep(10 * time.Minute)
+}
+
+func TestSubprocessChildTreeExit(t *testing.T) {
+	requireSubprocessChild(t)
+	spawnAttachedGrandchild(t, nil)
+	// Hold the exit until the test retains the grandchild handle, so the job
+	// close that kills the grandchild cannot race PID reuse.
+	deadline := time.Now().Add(30 * time.Second)
+	for time.Now().Before(deadline) {
+		if _, err := os.Stat(subprocessExitGateFile); err == nil {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatal("exit gate file was not written before deadline")
+}
+
+// spawnAttachedGrandchild gates the grandchild on attachment, since a
+// descendant created before proctree.Attach is not in the job object and would
+// survive its close, and records its pid. A nil output keeps the grandchild
+// from holding the child's pipes open after the child exits.
+func spawnAttachedGrandchild(t *testing.T, output io.Writer) {
+	t.Helper()
 	waitAttachedJob(t)
 	grandchild := exec.Command(subprocessTestExecutable(t), "-test.run=^TestSubprocessChildIdle$")
-	grandchild.Stdout = os.Stderr
-	grandchild.Stderr = os.Stderr
+	grandchild.Stdout = output
+	grandchild.Stderr = output
 	if err := grandchild.Start(); err != nil {
 		t.Fatalf("start grandchild: %v", err)
 	}
 	if err := os.WriteFile(subprocessGrandchildPIDFile, []byte(strconv.Itoa(grandchild.Process.Pid)), 0o600); err != nil {
 		t.Fatalf("write grandchild pid: %v", err)
 	}
-	// Stay alive until the process tree is killed; the grandchild cannot exit
-	// on its own within the test window.
-	time.Sleep(10 * time.Minute)
 }
 
 func TestSubprocessChildIdle(t *testing.T) {
@@ -188,6 +211,9 @@ func TestSubprocessTreeAttachFailureLeavesNoTree(t *testing.T) {
 	if err := cmd.Start(); err != nil {
 		t.Fatalf("start exit child: %v", err)
 	}
+	// Keep a handle open across Wait so the pid cannot be reused before the
+	// attach below sees the exited process.
+	process := openSubprocessHandle(t, uint32(cmd.Process.Pid))
 	if err := cmd.Wait(); err != nil {
 		t.Fatalf("exit child: %v", err)
 	}
@@ -198,6 +224,11 @@ func TestSubprocessTreeAttachFailureLeavesNoTree(t *testing.T) {
 	}
 	holder.release()
 	holder.release()
+	if status, err := windows.WaitForSingleObject(process, 0); err != nil {
+		t.Fatalf("check exit child: %v", err)
+	} else if status != uint32(windows.WAIT_OBJECT_0) {
+		t.Fatalf("exit child still running after Wait (wait status %#x)", status)
+	}
 	if got := warnings(); !strings.Contains(got, subprocessAttachWarning) {
 		t.Errorf("missing attach failure warning, got %q", got)
 	}
@@ -323,6 +354,35 @@ func TestRunSubprocessCancellationKillsGrandchild(t *testing.T) {
 	case <-time.After(subprocessTestTimeout):
 		t.Fatal("runSubprocess() did not return after cancellation")
 	}
+	waitSubprocessExit(t, grandchild, "grandchild")
+}
+
+func TestRunSubprocessNormalExitKillsRemainingGrandchild(t *testing.T) {
+	t.Setenv(subprocessChildEnv, "1")
+	workDir := t.TempDir()
+	done := make(chan error, 1)
+	go func() {
+		def := ToolDef{Name: "tree-exit", ExecPath: subprocessTestExecutable(t), Subcommand: "-test.run=^TestSubprocessChildTreeExit$"}
+		_, _, runErr := runSubprocess(context.Background(), def, nil, workDir, 1024, ResolvedSandbox{Wrapper: Unsandboxed{}})
+		done <- runErr
+	}()
+
+	grandchildPID := waitSubprocessPIDFile(t, filepath.Join(workDir, subprocessGrandchildPIDFile), nil)
+	grandchild := openSubprocessHandle(t, grandchildPID)
+	assertSubprocessRunning(t, grandchild, "grandchild")
+	if err := os.WriteFile(filepath.Join(workDir, subprocessExitGateFile), nil, 0o600); err != nil {
+		t.Fatalf("release child exit gate: %v", err)
+	}
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("runSubprocess() error = %v, want nil after a normal exit", err)
+		}
+	case <-time.After(subprocessTestTimeout):
+		t.Fatal("runSubprocess() did not return after the child exited")
+	}
+	// The job close after Wait terminates the grandchild left behind by the
+	// normally exited root process.
 	waitSubprocessExit(t, grandchild, "grandchild")
 }
 
