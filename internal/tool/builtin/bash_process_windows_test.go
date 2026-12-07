@@ -27,6 +27,11 @@ const (
 	bashKillHoldEnv        = "STEINER_BASH_KILL_TEST_HOLD"
 	bashTestJobDeadline    = 75 * time.Second
 	bashTestJobKillTimeout = 5 * time.Second
+
+	// The fallback log messages warn assertions must match, so unrelated
+	// process-global logging cannot satisfy or break them.
+	bashKillTreeWarning   = "bash session: kill process tree failed, using direct process kill"
+	bashKillDirectWarning = "bash session: direct process kill failed"
 )
 
 type bashChildProcess struct {
@@ -175,11 +180,13 @@ func TestBashKillHoldHelperProcess(t *testing.T) {
 	if os.Getenv(bashKillHoldEnv) != "1" {
 		t.Skip("helper process for bash kill tests")
 	}
-	_, _ = io.Copy(io.Discard, os.Stdin)
+	if _, err := io.Copy(io.Discard, os.Stdin); err != nil {
+		t.Fatalf("hold helper process until stdin closes: %v", err)
+	}
 }
 
 func TestKillBashProcessNilTreeKillsDirectly(t *testing.T) {
-	warnings := captureBashSessionWarnings(t)
+	warnings := captureBashKillWarnings(t)
 	cmd, children := startBashKillTestProcess(t)
 	assertBashChildrenRunning(t, children)
 
@@ -191,12 +198,12 @@ func TestKillBashProcessNilTreeKillsDirectly(t *testing.T) {
 	}
 	waitBashChildrenExit(t, children)
 	if got := warnings(); got != "" {
-		t.Errorf("direct kill logged warnings: %q", got)
+		t.Errorf("direct kill logged kill-path warnings: %q", got)
 	}
 }
 
 func TestKillBashProcessFallsBackToDirectKillWhenTreeKillFails(t *testing.T) {
-	warnings := captureBashSessionWarnings(t)
+	warnings := captureBashKillWarnings(t)
 	cmd, children := startBashKillTestProcess(t)
 	assertBashChildrenRunning(t, children)
 	tree := &failingKillBashTree{}
@@ -215,10 +222,10 @@ func TestKillBashProcessFallsBackToDirectKillWhenTreeKillFails(t *testing.T) {
 	}
 	waitBashChildrenExit(t, children)
 	got := warnings()
-	if !strings.Contains(got, "kill process tree failed, using direct process kill") {
+	if !strings.Contains(got, bashKillTreeWarning) {
 		t.Errorf("missing tree kill warning, got %q", got)
 	}
-	if strings.Contains(got, "direct process kill failed") {
+	if strings.Contains(got, bashKillDirectWarning) {
 		t.Errorf("direct kill fallback failed, got %q", got)
 	}
 }
@@ -251,15 +258,24 @@ func startBashKillTestProcess(t *testing.T) (*exec.Cmd, []bashChildProcess) {
 	return cmd, children
 }
 
-// captureBashSessionWarnings redirects the default logger so kill fallbacks can
-// assert their warnings, restoring it when the test ends.
-func captureBashSessionWarnings(t *testing.T) func() string {
+// captureBashKillWarnings redirects the default logger, restoring it when the
+// test ends, and returns only the warnings the bash kill fallbacks emit so
+// unrelated process-global logging cannot affect the assertions.
+func captureBashKillWarnings(t *testing.T) func() string {
 	t.Helper()
 	records := &lockedBuffer{}
 	previous := slog.Default()
 	slog.SetDefault(slog.New(slog.NewTextHandler(records, &slog.HandlerOptions{Level: slog.LevelWarn})))
 	t.Cleanup(func() { slog.SetDefault(previous) })
-	return records.String
+	return func() string {
+		var killWarnings []string
+		for _, line := range strings.Split(records.String(), "\n") {
+			if strings.Contains(line, bashKillTreeWarning) || strings.Contains(line, bashKillDirectWarning) {
+				killWarnings = append(killWarnings, line)
+			}
+		}
+		return strings.Join(killWarnings, "\n")
+	}
 }
 
 func testBashTimeoutKillsBackgroundChildren(t *testing.T) {
@@ -387,8 +403,53 @@ func waitForBashChildren(t *testing.T, root uint32) []bashChildProcess {
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
-	t.Fatal("sleep.exe child was not discovered before deadline")
+	t.Fatal("sleep.exe child was not discovered before deadline" + bashProcessDiagnostics(root))
 	return nil
+}
+
+// bashProcessDiagnostics reports the shell and sleep.exe entries visible at
+// discovery failure so a broken parent chain shows up in the test output.
+func bashProcessDiagnostics(root uint32) string {
+	snapshot, err := windows.CreateToolhelp32Snapshot(windows.TH32CS_SNAPPROCESS, 0)
+	if err != nil {
+		return fmt.Sprintf(": enumerate processes: %v", err)
+	}
+	defer windows.CloseHandle(snapshot)
+	var entry windows.ProcessEntry32
+	entry.Size = uint32(unsafe.Sizeof(entry))
+	if err := windows.Process32First(snapshot, &entry); err != nil {
+		return fmt.Sprintf(": enumerate processes: %v", err)
+	}
+	processes := make(map[uint32]bashProcessInfo)
+	for {
+		processes[entry.ProcessID] = bashProcessInfo{parent: entry.ParentProcessID, name: windows.UTF16ToString(entry.ExeFile[:])}
+		if err := windows.Process32Next(snapshot, &entry); err != nil {
+			break
+		}
+	}
+	var lines []string
+	if shell, ok := processes[root]; ok {
+		lines = append(lines, fmt.Sprintf("shell %s pid=%d parent=%d", shell.name, root, shell.parent))
+	} else {
+		lines = append(lines, fmt.Sprintf("shell pid=%d missing from snapshot", root))
+	}
+	for pid, info := range processes {
+		if !strings.EqualFold(filepath.Base(info.name), "sleep.exe") {
+			continue
+		}
+		trace := []string{fmt.Sprintf("%s pid=%d parent=%d", info.name, pid, info.parent)}
+		for parent := info.parent; parent != 0; {
+			ancestor, ok := processes[parent]
+			if !ok {
+				trace = append(trace, fmt.Sprintf("pid=%d missing", parent))
+				break
+			}
+			trace = append(trace, fmt.Sprintf("%s pid=%d", ancestor.name, parent))
+			parent = ancestor.parent
+		}
+		lines = append(lines, strings.Join(trace, " -> "))
+	}
+	return fmt.Sprintf(" (root pid=%d): %s", root, strings.Join(lines, "; "))
 }
 
 func bashSleepChildren(root uint32) ([]bashChildProcess, error) {
@@ -451,7 +512,7 @@ func isBashDescendant(parents map[uint32]bashProcessInfo, pid, root uint32) bool
 func assertBashChildrenRunning(t *testing.T, children []bashChildProcess) {
 	t.Helper()
 	if len(children) == 0 {
-		t.Fatal("no sleep.exe child handles retained")
+		t.Fatal("no child process handles retained")
 	}
 	for _, child := range children {
 		status, err := windows.WaitForSingleObject(child.handle, 0)
@@ -485,7 +546,7 @@ func waitBashChildrenExit(t *testing.T, children []bashChildProcess) {
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
-	t.Fatal("background sleep.exe child survived teardown")
+	t.Fatal("retained child process survived teardown")
 }
 
 func cleanupBashChildren(children []bashChildProcess) error {
