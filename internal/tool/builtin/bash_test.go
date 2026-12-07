@@ -144,6 +144,39 @@ func TestBashTool(t *testing.T) {
 // ResolvedSandbox decision found in context: it calls WrapCommandMode with the
 // baked-in readOnlyProject value, and never needs a readOnlyProject bool of its
 // own to pass alongside it.
+func TestBashToolConfiguredPathReachesSessionWrapper(t *testing.T) {
+	policy := tool.NewPathPolicy(t.TempDir(), config.PathsConfig{})
+	defaultLaunch, err := resolveBashLaunch("")
+	if err != nil {
+		t.Skipf("bash unavailable: %v", err)
+	}
+	configuredPath := filepath.Dir(defaultLaunch.Path) + string(filepath.Separator) + ".." + string(filepath.Separator) + filepath.Base(filepath.Dir(defaultLaunch.Path)) + string(filepath.Separator) + filepath.Base(defaultLaunch.Path)
+	if configuredPath == defaultLaunch.Path {
+		t.Fatal("configured executable path must differ from default")
+	}
+	var got string
+	wrapper := commandWrapperFunc(func(cmd *exec.Cmd, _ bool) (*exec.Cmd, error) {
+		got = cmd.Path
+		return cmd, nil
+	})
+	toolDef := NewBashTool(Env{PathPolicy: &policy, BashPath: configuredPath})
+	ctx := context.WithValue(context.Background(), tool.SandboxWrapperKey{}, tool.ResolvedSandbox{Wrapper: wrapper})
+	if _, err := toolDef.Handler(ctx, map[string]any{"command": "true"}); err != nil {
+		t.Fatalf("Handler: %v", err)
+	}
+	if got != configuredPath {
+		t.Errorf("wrapper command path = %q, want configured %q", got, configuredPath)
+	}
+}
+
+type commandWrapperFunc func(*exec.Cmd, bool) (*exec.Cmd, error)
+
+func (f commandWrapperFunc) Enabled() bool { return true }
+
+func (f commandWrapperFunc) WrapCommandMode(cmd *exec.Cmd, readOnlyProject bool) (*exec.Cmd, error) {
+	return f(cmd, readOnlyProject)
+}
+
 func TestBashToolUsesResolvedSandboxWrapper(t *testing.T) {
 	policy := tool.NewPathPolicy(t.TempDir(), config.PathsConfig{})
 

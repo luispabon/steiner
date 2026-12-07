@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"strings"
 	"sync"
@@ -210,16 +211,29 @@ func TestBashSession(t *testing.T) {
 		}
 	})
 
-	t.Run("configured executable reaches wrapper on start and restart", func(t *testing.T) {
+	t.Run("configured executable and launch environment reach wrapper on start and restart", func(t *testing.T) {
 		defaultLaunch, err := resolveBashLaunch("")
 		if err != nil {
 			t.Skipf("bash unavailable: %v", err)
 		}
+		// Add a parent/child traversal without cleaning it. It resolves to the
+		// same executable but remains a distinct configured path on every OS.
+		dir := filepath.Dir(defaultLaunch.Path)
+		configuredPath := dir + string(filepath.Separator) + ".." + string(filepath.Separator) + filepath.Base(dir) + string(filepath.Separator) + filepath.Base(defaultLaunch.Path)
+		launch, err := resolveBashLaunch(configuredPath)
+		if err != nil {
+			t.Fatalf("resolve configured bash path: %v", err)
+		}
+		if configuredPath == defaultLaunch.Path {
+			t.Fatal("configured executable path must differ from the default path")
+		}
 		s := NewBashSession()
-		s.BashPath = defaultLaunch.Path
+		s.BashPath = configuredPath
 		var paths []string
+		var envs [][]string
 		s.CommandWrapper = func(cmd *exec.Cmd) (*exec.Cmd, error) {
 			paths = append(paths, cmd.Path)
+			envs = append(envs, cmd.Env)
 			return cmd, nil
 		}
 		if err := s.Start(); err != nil {
@@ -231,8 +245,11 @@ func TestBashSession(t *testing.T) {
 		if err := s.Close(); err != nil {
 			t.Fatalf("Close: %v", err)
 		}
-		if len(paths) != 2 || paths[0] != defaultLaunch.Path || paths[1] != defaultLaunch.Path {
-			t.Fatalf("wrapper paths = %v, want %q twice", paths, defaultLaunch.Path)
+		if len(paths) != 2 || paths[0] != configuredPath || paths[1] != configuredPath {
+			t.Fatalf("wrapper paths = %v, want configured path %q twice", paths, configuredPath)
+		}
+		if len(envs) != 2 || !reflect.DeepEqual(envs[0], launch.Env) || !reflect.DeepEqual(envs[1], launch.Env) {
+			t.Fatalf("wrapper environments = %v, want resolver environment %v on start and restart", envs, launch.Env)
 		}
 	})
 
