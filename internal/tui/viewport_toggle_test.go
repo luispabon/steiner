@@ -13,6 +13,7 @@ func TestToggleTargetAtTable(t *testing.T) {
 	m := newModel(Config{}, nil)
 	m = updateModel(t, m, tea.WindowSizeMsg{Width: 100, Height: 40})
 	tool := &toolCallSegment{tool: "bash", collapsed: true}
+	m.showThinking = true
 	m.content.showThinking = true
 	dd := &delegationDisplayState{collapsed: false, promptText: "prompt", promptCollapsed: true, output: "body"}
 	thinking := &thinkingBlockData{collapsed: true, body: "thinking"}
@@ -29,10 +30,11 @@ func TestToggleTargetAtTable(t *testing.T) {
 		seg, row int
 		kind     toggleKind
 		action   toggleAction
-		ptr      any
+		tool     *toolCallSegment
+		dd       *delegationDisplayState
 	}{
-		{0, 0, toggleTool, toggleActionBox, tool},
-		{1, 1, toggleDelegation, toggleActionBox, dd},
+		{0, 0, toggleTool, toggleActionBox, tool, nil},
+		{1, 1, toggleDelegation, toggleActionBox, nil, dd},
 	}
 	for _, tc := range rows {
 		line, ok := m.content.contentLineForSegmentRow(tc.seg, tc.row)
@@ -40,7 +42,7 @@ func TestToggleTargetAtTable(t *testing.T) {
 			t.Fatalf("segment %d row %d not found", tc.seg, tc.row)
 		}
 		target, ok := m.toggleTargetAt(line)
-		if !ok || target.kind != tc.kind || target.action != tc.action {
+		if !ok || target.kind != tc.kind || target.action != tc.action || target.tool != tc.tool || target.delegation != tc.dd {
 			t.Fatalf("target at segment %d row %d = %#v, %v", tc.seg, tc.row, target, ok)
 		}
 	}
@@ -52,7 +54,6 @@ func TestToggleTargetAtTable(t *testing.T) {
 	if target, ok := m.toggleTargetAt(line); !ok || target.compaction != compaction {
 		t.Fatalf("compaction target = %#v, %v", target, ok)
 	}
-	_ = rows
 }
 
 func TestModelMouseQuickSecondClickTogglesAgain(t *testing.T) {
@@ -171,14 +172,33 @@ func TestToggleMemoInvalidation(t *testing.T) {
 				}
 				return
 			}
-			if name == "scroll" || name == "resize" || name == "clear" || name == "regroup" {
-				if m.lastToggle.valid && name != "regroup" {
+			if name == "scroll" || name == "drag" || name == "jump" || name == "resize" || name == "clear" {
+				if m.lastToggle.valid {
 					t.Fatal("memo not invalidated")
 				}
 				return
 			}
+			if name == "regroup" {
+				if m.lastToggle.structureGen == m.content.structureGen {
+					t.Fatal("structure generation did not change")
+				}
+				return
+			}
 			if name == "expired" || name == "moved" || name == "different-row" {
-				if m.lastToggle.valid { /* eligibility is checked by click path */
+				m.lastToggle.x, m.lastToggle.y = x, y
+				if name == "moved" {
+					x += 2
+				}
+				if name == "different-row" {
+					y++
+				}
+				line := m.contentLineAtScreenY(y)
+				target, ok := m.toggleTargetAt(line)
+				if !ok || target.tool != tool {
+					t.Fatal("test click is not a tool toggle target")
+				}
+				if m.lastToggle.valid && time.Since(m.lastToggle.at) <= 500*time.Millisecond && y == m.lastToggle.y && absInt(x-m.lastToggle.x) <= 1 {
+					t.Fatal("memo unexpectedly eligible")
 				}
 			}
 		})
