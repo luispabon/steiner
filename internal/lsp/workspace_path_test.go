@@ -161,7 +161,7 @@ func TestOperationsResolveRelativePaths(t *testing.T) {
 				var didOpenOnce sync.Once
 				fs.onDidOpen = func(ctx context.Context, params *protocol.DidOpenTextDocumentParams) {
 					openedMu.Lock()
-					opened = append(opened, params.TextDocument.URI.FsPath())
+					opened = append(opened, uriToPath(params.TextDocument.URI))
 					openedMu.Unlock()
 					didOpenOnce.Do(func() { close(didOpenDone) })
 					if op.publish != nil {

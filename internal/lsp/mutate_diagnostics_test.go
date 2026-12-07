@@ -269,7 +269,7 @@ func TestPostMutateDiagnosticsCapsFileCount(t *testing.T) {
 	opened := make(map[string]bool)
 	fs.onDidOpen = func(_ context.Context, params *protocol.DidOpenTextDocumentParams) {
 		mu.Lock()
-		opened[params.TextDocument.URI.FsPath()] = true
+		opened[uriToPath(params.TextDocument.URI)] = true
 		mu.Unlock()
 		// No diagnostics published; we only care which files were opened.
 	}
@@ -420,7 +420,7 @@ func TestPostMutateDiagnosticsSortsAcrossFiles(t *testing.T) {
 		// so the collection loop receives this without a fixed delay.
 		bgCtx := context.WithoutCancel(ctx)
 		var msg string
-		switch params.TextDocument.URI.FsPath() {
+		switch uriToPath(params.TextDocument.URI) {
 		case fileA:
 			msg = "issue in a"
 		case fileB:
