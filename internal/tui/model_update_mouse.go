@@ -117,6 +117,14 @@ func (m *Model) handleMultiClickSelection(clampedX, clampedY int) (tea.Model, te
 	return m, nil
 }
 
+func (m *Model) withinClickSlop(x, y int) bool {
+	colDiff := x - m.mousePressX
+	if colDiff < 0 {
+		colDiff = -colDiff
+	}
+	return y == m.mousePressY && colDiff <= 1
+}
+
 func (m *Model) handleMouseClickMsg(msg mouseClickMsg) (tea.Model, tea.Cmd) {
 	m.dragScrollDir = 0
 	m.dragScrollTicking = false
@@ -162,11 +170,16 @@ func (m *Model) handleMouseClickMsg(msg mouseClickMsg) (tea.Model, tea.Cmd) {
 	}
 	m.mousePressX = msg.x
 	m.mousePressY = msg.y
+	m.pressDragged = false
 	return m, nil
 }
 
 func (m *Model) handleMouseMotionMsg(msg mouseMotionMsg) (tea.Model, tea.Cmd) {
 	if m.mousePressX >= 0 {
+		if m.activeRegion == regionViewport && !m.pressDragged && m.withinClickSlop(msg.x, msg.y) {
+			return m, nil
+		}
+		m.pressDragged = true
 		var cmd tea.Cmd
 		// A drag over new coordinates abandons any follow-to-bottom scrolling;
 		// the pointer position and selection define the view now.
@@ -229,7 +242,11 @@ func (m *Model) handleMouseReleaseMsg(msg mouseReleaseMsg) (tea.Model, tea.Cmd) 
 	m.dragScrollDir = 0
 	m.dragScrollTicking = false
 	var cmd tea.Cmd
-	if m.mousePressX != msg.x || m.mousePressY != msg.y {
+	isClick := m.mousePressX == msg.x && m.mousePressY == msg.y
+	if m.activeRegion == regionViewport {
+		isClick = !m.pressDragged && m.withinClickSlop(msg.x, msg.y)
+	}
+	if !isClick {
 		m.selection.active = false
 		var text string
 		if m.activeRegion == regionViewport {
