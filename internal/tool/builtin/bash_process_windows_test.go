@@ -438,6 +438,7 @@ func bashJobProcessIDs() ([]uint32, error) {
 			capacity *= 2
 			continue
 		}
+		// processIDList is a one-element placeholder; raw backs capacity entries.
 		entries := unsafe.Slice(&list.processIDList[0], capacity)
 		ids := make([]uint32, 0, list.processIDsInList)
 		for i := 0; i < int(list.processIDsInList); i++ {
@@ -474,20 +475,20 @@ func bashJobSleepChildren(exclude map[uint32]struct{}) ([]bashChildProcess, erro
 		}
 		name, err := bashProcessImageName(handle)
 		if err != nil {
-			_ = windows.CloseHandle(handle)
+			releaseBashHandle(handle)
 			return nil, errors.Join(fmt.Errorf("query image name of job process %d: %w", pid, err), closeBashChildHandles(candidates))
 		}
 		if !strings.EqualFold(filepath.Base(name), "sleep.exe") {
-			_ = windows.CloseHandle(handle)
+			releaseBashHandle(handle)
 			continue
 		}
 		status, err := windows.WaitForSingleObject(handle, 0)
 		if err != nil {
-			_ = windows.CloseHandle(handle)
+			releaseBashHandle(handle)
 			return nil, errors.Join(fmt.Errorf("check job process %d: %w", pid, err), closeBashChildHandles(candidates))
 		}
 		if status != uint32(windows.WAIT_TIMEOUT) {
-			_ = windows.CloseHandle(handle)
+			releaseBashHandle(handle)
 			continue
 		}
 		candidates = append(candidates, bashChildProcess{pid: pid, handle: handle})
@@ -512,18 +513,38 @@ func bashJobSleepChildren(exclude map[uint32]struct{}) ([]bashChildProcess, erro
 			children = append(children, candidate)
 			continue
 		}
-		_ = windows.CloseHandle(candidate.handle)
+		releaseBashHandle(candidate.handle)
 	}
 	return children, nil
 }
 
+// Windows caps a process image path at 32767 UTF-16 characters.
+const bashImageNameMaxChars = 1 << 15
+
+// bashProcessImageName returns the full image path of a process handle, growing
+// the buffer on ERROR_INSUFFICIENT_BUFFER up to the Windows path limit.
 func bashProcessImageName(handle windows.Handle) (string, error) {
 	buffer := make([]uint16, windows.MAX_PATH)
-	size := uint32(len(buffer))
-	if err := windows.QueryFullProcessImageName(handle, 0, &buffer[0], &size); err != nil {
-		return "", err
+	for {
+		size := uint32(len(buffer))
+		err := windows.QueryFullProcessImageName(handle, 0, &buffer[0], &size)
+		if err == nil {
+			return windows.UTF16ToString(buffer[:size]), nil
+		}
+		if !errors.Is(err, windows.ERROR_INSUFFICIENT_BUFFER) {
+			return "", err
+		}
+		if len(buffer) >= bashImageNameMaxChars {
+			return "", fmt.Errorf("process image path exceeds %d characters: %w", bashImageNameMaxChars, err)
+		}
+		buffer = make([]uint16, min(len(buffer)*2, bashImageNameMaxChars))
 	}
-	return windows.UTF16ToString(buffer[:size]), nil
+}
+
+// releaseBashHandle drops a handle whose close error cannot be acted on: the
+// process was already classified, or the caller is failing the test.
+func releaseBashHandle(handle windows.Handle) {
+	_ = windows.CloseHandle(handle)
 }
 
 func closeBashChildHandles(children []bashChildProcess) error {
@@ -556,7 +577,7 @@ func bashJobDiagnostics() string {
 			continue
 		}
 		name, nameErr := bashProcessImageName(handle)
-		_ = windows.CloseHandle(handle)
+		releaseBashHandle(handle)
 		if nameErr != nil {
 			entries = append(entries, fmt.Sprintf("pid=%d name failed: %v", pid, nameErr))
 			continue
