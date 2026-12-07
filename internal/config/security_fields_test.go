@@ -58,6 +58,7 @@ func TestIsSecurityPath(t *testing.T) {
 		{"tools.t.description", false},
 		{"providers.p.base_url", true},
 		{"providers.p.timeout", false},
+		{"shell.bash_path", true},
 		{"models.default", false},
 		{"mcp.servers", true},
 		{"tui.fps", false},

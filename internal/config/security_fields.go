@@ -14,7 +14,7 @@ var securityFieldPatterns = []string{
 	"mcp.servers.*.env", "mcp.servers.*.url", "mcp.servers.*.headers",
 	"mcp.servers.*.approval", "mcp.servers.*.trust_annotations",
 	"lsp.servers.*.command", "lsp.servers.*.args", "lsp.servers.*.env",
-	"tools.*.exec", "tools.*.subcommand",
+	"tools.*.exec", "tools.*.subcommand", "shell.bash_path",
 	"providers.*.base_url", "providers.*.headers", "providers.*.api_key",
 	"providers.*.api_key_env",
 }

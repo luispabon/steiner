@@ -55,6 +55,7 @@ func validate(cfg Config, projectRoot string) error {
 	validateDesktopNotificationsConfig(&problems, cfg.DesktopNotifications)
 	validateUpdateCheckConfig(&problems, cfg.UpdateCheck)
 	validateModesConfig(&problems, cfg.Modes)
+	validateShellConfig(&problems, cfg.Shell)
 
 	if len(problems.messages) == 0 {
 		return nil

@@ -57,7 +57,7 @@ Compact canonical reference for safe configuration edits.
 |`models.definitions.<alias>.advanced.reasoning_echo_back`|bool or null|unset|Provider reasoning echo control.|
 |`models.definitions.<alias>.advanced.transport`|string|`auto`|`auto`, `openai_compat`, or `anthropic`.|
 |`models.definitions.<alias>.advanced.reasoning.effort`|string|unset|Native reasoning effort.|
-|`models.definitions.<alias>.advanced.reasoning.supported_efforts`|[]string|unset|Native efforts for validation and selection.|
+|`models.definitions.<alias>.advanced.reasoning.supported_efforts`|[]string|unset|Native efforts.|
 |`models.definitions.<alias>.vision`|bool or null|null|Null assumes vision; false removes images.|
 |`models.profiles.<profile>.default_model`|string|unset|Required in every declared profile.|
 |`models.profiles.<profile>.advisor`|string|unset|Advisor model.|
@@ -163,7 +163,8 @@ Compact canonical reference for safe configuration edits.
 |`lsp.servers.<name>.file_extensions`|[]string|unset|Required non-empty extensions.|
 |`lsp.servers.<name>.root_markers`|[]string|unset|Required non-empty workspace markers.|
 |`lsp.servers.<name>.initialization_options`|map[string]any|unset|Server initialise options.|
-|`modes.default`|string|`build`|`plan` or `build`; plan writes only `.steiner/plans` and `.steiner/security`. See [Execution modes](../../docs/user/working-with-steiner.md#plan-and-build-modes).|
+|`modes.default`|string|`build`|`plan` or `build`; plan writes only `.steiner/plans` and `.steiner/security`.|
+|`shell.bash_path`|string|unset|Absolute bash path; empty = `/bin/bash` or Git Bash discovery. Security-relevant.|
 |`tui.fps`|int|`60`|Interactive renderer rate, 1 through 120.|
 |`tui.quota_refresh_interval`|duration|`5m`|Post-run usage refetch age; zero disables.|
 

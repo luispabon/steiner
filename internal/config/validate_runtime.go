@@ -2,6 +2,7 @@ package config
 
 import (
 	"fmt"
+	"path/filepath"
 	"sort"
 	"strings"
 )
@@ -135,6 +136,15 @@ func validateToolsConfig(problems *validationProblems, tools map[string]ToolConf
 			problems.addUnsafe(fmt.Sprintf("tools[%q].timeout must be greater than zero", name))
 		}
 	}
+}
+
+func validateShellConfig(problems *validationProblems, cfg ShellConfig) {
+	// An empty path means platform default resolution; the resolver checks
+	// that the chosen executable exists when it launches.
+	if cfg.BashPath == "" || filepath.IsAbs(cfg.BashPath) {
+		return
+	}
+	problems.add("shell.bash_path must be an absolute path")
 }
 
 func validateSandboxConfig(problems *validationProblems, cfg SandboxConfig) {

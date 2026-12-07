@@ -243,6 +243,13 @@ type HostMount struct {
 	Mode string `yaml:"mode"` // "ro" or "rw"
 }
 
+// ShellConfig configures the shell that runs bash tool commands.
+type ShellConfig struct {
+	// BashPath is the absolute path to the bash executable. Empty means the
+	// platform default: /bin/bash on Unix, Git Bash discovery on Windows.
+	BashPath string `yaml:"bash_path"`
+}
+
 // Config is the complete application configuration.
 type Config struct {
 	Providers            map[string]ProviderConfig  `yaml:"providers"`
@@ -265,6 +272,7 @@ type Config struct {
 	MCP                  MCPConfig                  `yaml:"mcp"`
 	LSP                  LSPConfig                  `yaml:"lsp"`
 	Modes                ModesConfig                `yaml:"modes"`
+	Shell                ShellConfig                `yaml:"shell"`
 	TUI                  TUIConfig                  `yaml:"tui"`
 	Selection            SelectionConfig            `yaml:"-"`
 }

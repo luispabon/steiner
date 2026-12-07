@@ -109,7 +109,7 @@ providers:
 
 The first time Steiner runs in a directory it has not seen, it asks whether to trust that project before applying `.steiner/config.yaml`. The prompt appears whether or not the project has a config file. The trust key is the symlink-resolved absolute working directory, not a discovered git root, so a subdirectory of a trusted project prompts again.
 
-When the project has a config, the dialog lists each leaf setting it overrides, compared against your global config (or the compiled defaults where the global file does not set it). Security-relevant fields are flagged with a leading `!`: `sandbox`, `permissions`, `paths.writable_paths`, `paths.blocked_paths`, `paths.project_root_only`, `mcp.servers.<name>.transport`, `command`, `args`, `env`, `url`, `headers`, `approval` and `trust_annotations`, `lsp.servers.<name>.command`, `args` and `env`, `tools.<name>.exec` and `subcommand`, and `providers.<name>.base_url`, `headers`, `api_key` and `api_key_env`. Existing values of `api_key` fields and anything under `headers` or `env` are shown as `(set)`. Project values are shown unexpanded, so `${VAR}` shows which variable would be used. If the project YAML fails to parse, the dialog shows the parse error instead of the diff.
+When the project has a config, the dialog lists each leaf setting it overrides, compared against your global config (or the compiled defaults where the global file does not set it). Security-relevant fields are flagged with a leading `!`: `sandbox`, `permissions`, `shell.bash_path`, `paths.writable_paths`, `paths.blocked_paths`, `paths.project_root_only`, `mcp.servers.<name>.transport`, `command`, `args`, `env`, `url`, `headers`, `approval` and `trust_annotations`, `lsp.servers.<name>.command`, `args` and `env`, `tools.<name>.exec` and `subcommand`, and `providers.<name>.base_url`, `headers`, `api_key` and `api_key_env`. Existing values of `api_key` fields and anything under `headers` or `env` are shown as `(set)`. Project values are shown unexpanded, so `${VAR}` shows which variable would be used. If the project YAML fails to parse, the dialog shows the parse error instead of the diff.
 
 Choices:
 
@@ -151,6 +151,7 @@ The dialog needs an interactive terminal. With `--exec` or without a TTY, an unt
 | `mcp` | block | enabled | MCP servers. See [`mcp` block](#mcp-block). |
 | `lsp` | block | disabled | Language servers. See [`lsp` block](#lsp-block). |
 | `modes` | block | see section | Execution mode default. See [`modes` block](#modes-block). |
+| `shell` | block | platform default | Shell used by the `bash` tool. See [`shell` block](#shell-block). |
 | `tui` | block | see section | Interactive UI settings. See [`tui` block](#tui-block). |
 
 TUI appearance preferences (accent, sidebar, backgrounds) are not config keys; they live in `~/.config/steiner/prefs.yaml`. See [Interactive mode](interactive.md).
@@ -458,6 +459,18 @@ Execution mode at startup. Mode behaviour and switching are in [Execution modes]
 | Path | Type | Default | Description |
 | --- | --- | --- | --- |
 | `modes.default` | string | `build` | `plan` or `build`. `plan` limits project edits to `.steiner/plans` and `.steiner/security`. |
+
+## `shell` block
+
+The shell that runs `bash` tool commands.
+
+| Path | Type | Default | Description |
+| --- | --- | --- | --- |
+| `shell.bash_path` | string | platform default | Absolute path to the bash executable. Empty selects the platform default. The value must be absolute; Steiner checks that the executable exists when it launches a command, not at load time. |
+
+On Unix the default is `/bin/bash`. On Windows Steiner looks for Git for Windows bash, in this order: `shell.bash_path`, the `InstallPath` value under `HKLM\SOFTWARE\GitForWindows` and then `HKCU\SOFTWARE\GitForWindows`, `git.exe` on `PATH` with `bash.exe` beside it, `%ProgramFiles%\Git\bin\bash.exe`, and `%LOCALAPPDATA%\Programs\Git\bin\bash.exe`. There is no PowerShell fallback: when no Git Bash is found, `bash` calls fail with an error.
+
+A configured `shell.bash_path` is used as given. Steiner does not fall back to discovery when that path is missing or not executable; the `bash` call fails instead. `shell.bash_path` is security-relevant for [project trust](#project-trust), because a project layer could otherwise point tool commands at an arbitrary executable.
 
 ## `tui` block
 
