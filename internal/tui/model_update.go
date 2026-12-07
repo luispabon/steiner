@@ -362,6 +362,8 @@ func (m *Model) resetConversationUI() {
 // conversation.
 func (m *Model) resetConversationDisplay() {
 	m.content.Clear()
+	m.imageRecoveries = nil
+	m.imageDeliveryWarningAttempt = ""
 	m.jumpTarget = occurrenceKey{}
 	m.jumpAt = time.Time{}
 	m.jumpFlashLeft = 0

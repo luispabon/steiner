@@ -1,0 +1,289 @@
+package tui
+
+import (
+	"encoding/base64"
+	"errors"
+	"fmt"
+	"net/http"
+	"os"
+	"strconv"
+	"strings"
+
+	tea "charm.land/bubbletea/v2"
+
+	"github.com/luispabon/steiner/internal/agent"
+	"github.com/luispabon/steiner/internal/output"
+)
+
+// imageRecoveryBatch keeps one quarantined delivery's attempt identity with the
+// records the user can restore.
+type imageRecoveryBatch struct {
+	attemptID string
+	cause     string
+	records   []output.ImageDeliveryRecord
+}
+
+// applyImageDeliveryFailedEvent stores the recoverable records and shows one
+// notice. A repeated attempt is ignored so the notice never duplicates.
+func (m *Model) applyImageDeliveryFailedEvent(payload output.ImageDeliveryFailedEvent) {
+	records := recoverableImageRecoveryRecords(payload.Records)
+	if len(records) == 0 {
+		return
+	}
+	if payload.AttemptID != "" && m.hasImageRecoveryAttempt(payload.AttemptID) {
+		return
+	}
+	m.imageRecoveries = append(m.imageRecoveries, imageRecoveryBatch{
+		attemptID: payload.AttemptID,
+		cause:     payload.Cause,
+		records:   records,
+	})
+	m.imageDeliveryWarningAttempt = payload.AttemptID
+
+	target := "the failed image delivery"
+	if ids := imageRecoveryImageIDs(records); len(ids) > 0 {
+		target = strings.Join(ids, ", ")
+	}
+	m.content.AppendNotice(noticeWarn, fmt.Sprintf("image delivery did not complete for %s; run /image-retry to restore and resend", target), "")
+}
+
+func (m *Model) hasImageRecoveryAttempt(attemptID string) bool {
+	for _, batch := range m.imageRecoveries {
+		if batch.attemptID == attemptID {
+			return true
+		}
+	}
+	return false
+}
+
+func recoverableImageRecoveryRecords(records []output.ImageDeliveryRecord) []output.ImageDeliveryRecord {
+	out := make([]output.ImageDeliveryRecord, 0, len(records))
+	for _, record := range records {
+		switch record.Status {
+		case string(agent.ImageRecoveryFailed), string(agent.ImageRecoveryDeliveryUnconfirmed):
+			out = append(out, record)
+		}
+	}
+	return out
+}
+
+func imageRecoveryImageIDs(records []output.ImageDeliveryRecord) []string {
+	seen := make(map[string]struct{})
+	var ids []string
+	for _, record := range records {
+		for _, image := range record.Images {
+			if image.ID == "" {
+				continue
+			}
+			if _, ok := seen[image.ID]; ok {
+				continue
+			}
+			seen[image.ID] = struct{}{}
+			ids = append(ids, image.ID)
+		}
+	}
+	return ids
+}
+
+func (m *Model) imageRecoveryRecords() []output.ImageDeliveryRecord {
+	var records []output.ImageDeliveryRecord
+	for _, batch := range m.imageRecoveries {
+		records = append(records, batch.records...)
+	}
+	return records
+}
+
+// selectImageRecovery picks the 1-based record named by arg, defaulting to the
+// most recent record when arg is empty.
+func (m *Model) selectImageRecovery(arg string) (output.ImageDeliveryRecord, error) {
+	records := m.imageRecoveryRecords()
+	if len(records) == 0 {
+		return output.ImageDeliveryRecord{}, errors.New("no failed image deliveries to retry")
+	}
+	index := len(records) - 1
+	if arg != "" {
+		n, err := strconv.Atoi(arg)
+		if err != nil || n < 1 || n > len(records) {
+			return output.ImageDeliveryRecord{}, fmt.Errorf("index %q is out of range 1-%d", arg, len(records))
+		}
+		index = n - 1
+	}
+	return records[index], nil
+}
+
+// consumeImageDeliveryRunWarning reports whether message is the generic run
+// warning for the image delivery failure just recorded, so its notice does not
+// duplicate the typed one.
+func (m *Model) consumeImageDeliveryRunWarning(message string) bool {
+	attempt := m.imageDeliveryWarningAttempt
+	if attempt == "" || !strings.Contains(message, attempt) {
+		return false
+	}
+	m.imageDeliveryWarningAttempt = ""
+	return true
+}
+
+func (m *Model) executeImageRetryAction(arg string) (tea.Model, tea.Cmd) {
+	record, err := m.selectImageRecovery(arg)
+	if err != nil {
+		m.reportImageRetryError(err)
+		return m, nil
+	}
+	images, err := m.resolveImageRecoveryImages(record)
+	if err != nil {
+		m.reportImageRetryError(err)
+		return m, nil
+	}
+
+	m.restoreImageRecoveryMarkers(images)
+	m.input.SetValue(imageRecoveryComposerText(imageRetryDraft(m.input.Value()), record.Text, images))
+	m.input.CursorEnd()
+	m.relayoutInput()
+	m.syncInputChrome()
+	m.syncViewport()
+	return m, nil
+}
+
+// imageRetryDraft returns the composer text that should survive restoration.
+// The command's own text is not a draft.
+func imageRetryDraft(value string) string {
+	trimmed := strings.TrimSpace(value)
+	if trimmed == "/image-retry" || strings.HasPrefix(trimmed, "/image-retry ") {
+		return ""
+	}
+	return value
+}
+
+func (m *Model) reportImageRetryError(err error) {
+	m.content.AppendNotice(noticeError, "image retry failed; draft and recovery record kept: "+err.Error(), "")
+	m.syncViewport()
+}
+
+// resolveImageRecoveryImages loads every referenced file from the session-bound
+// image store. It returns no partial result, so a missing file leaves the
+// composer untouched.
+func (m *Model) resolveImageRecoveryImages(record output.ImageDeliveryRecord) ([]agent.ImageBlock, error) {
+	if m.imageStore == nil {
+		return nil, errors.New("no image store is configured")
+	}
+	if len(record.Images) == 0 {
+		return nil, errors.New("recovery record has no images")
+	}
+	blocks := make([]agent.ImageBlock, 0, len(record.Images))
+	for _, image := range record.Images {
+		if image.ID == "" {
+			return nil, errors.New("recovery image has no ID")
+		}
+		stored, ok := m.imageStore.Get(image.ID)
+		if !ok {
+			return nil, fmt.Errorf("image %s is no longer in the session image store", image.ID)
+		}
+		path := stored.FilePath
+		if path == "" {
+			path = image.FilePath
+		}
+		if path == "" {
+			return nil, fmt.Errorf("image %s has no stored file", image.ID)
+		}
+		info, err := os.Stat(path)
+		if err != nil {
+			return nil, fmt.Errorf("read image %s: %w", image.ID, err)
+		}
+		if info.IsDir() {
+			return nil, fmt.Errorf("read image %s: %s is a directory", image.ID, path)
+		}
+		if info.Size() > clipboardMaxImageBytes {
+			return nil, fmt.Errorf("image %s exceeds the %d byte limit", image.ID, clipboardMaxImageBytes)
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return nil, fmt.Errorf("read image %s: %w", image.ID, err)
+		}
+		if len(data) == 0 {
+			return nil, fmt.Errorf("image %s is empty", image.ID)
+		}
+		mediaType := stored.MediaType
+		if mediaType == "" {
+			mediaType = image.MediaType
+		}
+		if mediaType == "" {
+			mediaType = http.DetectContentType(data)
+		}
+		width, height := stored.Width, stored.Height
+		if width == 0 {
+			width = image.Width
+		}
+		if height == 0 {
+			height = image.Height
+		}
+		blocks = append(blocks, agent.ImageBlock{
+			ID:        stored.ID,
+			FilePath:  path,
+			MediaType: mediaType,
+			Data:      base64.StdEncoding.EncodeToString(data),
+			Width:     width,
+			Height:    height,
+			SizeBytes: len(data),
+		})
+	}
+	return blocks, nil
+}
+
+// imageRecoveryComposerText merges the recovered item into the draft without
+// replacing it. Markers already present in either text are not duplicated.
+func imageRecoveryComposerText(draft, text string, images []agent.ImageBlock) string {
+	combined := draft
+	if restored := strings.TrimRight(text, "\n"); restored != "" {
+		if combined != "" && !strings.HasSuffix(combined, "\n") {
+			combined += "\n"
+		}
+		combined += restored
+	}
+
+	var missing []string
+	for _, image := range images {
+		label := "[" + image.ID + "]"
+		if !hasImageMarkerToken(combined, label) {
+			missing = append(missing, label)
+		}
+	}
+	if len(missing) == 0 {
+		return combined
+	}
+	if combined == "" {
+		return strings.Join(missing, " ")
+	}
+	if !strings.HasSuffix(combined, "\n") {
+		combined += "\n"
+	}
+	return combined + strings.Join(missing, " ")
+}
+
+func hasImageMarkerToken(text, label string) bool {
+	for _, token := range imageMarkerPattern.FindAllString(text, -1) {
+		if token == label {
+			return true
+		}
+	}
+	return false
+}
+
+// restoreImageRecoveryMarkers registers the resolved images as history-owned.
+// Removing one later must not delete a store file history still references.
+func (m *Model) restoreImageRecoveryMarkers(images []agent.ImageBlock) {
+	for _, image := range images {
+		label := "[" + image.ID + "]"
+		found := false
+		for i := range m.imageMarkers {
+			if m.imageMarkers[i].label == label {
+				m.imageMarkers[i].historyOwned = true
+				found = true
+				break
+			}
+		}
+		if found {
+			continue
+		}
+		m.imageMarkers = append(m.imageMarkers, imageMarker{label: label, image: image, historyOwned: true})
+	}
+}

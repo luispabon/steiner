@@ -27,6 +27,9 @@ func tuiFormatSize(sizeBytes int) string {
 type imageMarker struct {
 	label string
 	image agent.ImageBlock
+	// historyOwned marks a marker restored from a recovery record. Removing it
+	// from the composer must not delete the store file history still references.
+	historyOwned bool
 }
 
 var imageMarkerPattern = regexp.MustCompile(`\[img-\d+\]`)
@@ -224,7 +227,7 @@ func (m *Model) pendingImageBlocks() []agent.ImageBlock {
 // removeStoreImage forgets a marker's image in the store, tolerating no store
 // and empty IDs.
 func (m *Model) removeStoreImage(mk imageMarker) {
-	if m.imageStore != nil && mk.image.ID != "" {
+	if m.imageStore != nil && mk.image.ID != "" && !mk.historyOwned {
 		m.imageStore.Remove(mk.image.ID)
 	}
 }

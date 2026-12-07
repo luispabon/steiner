@@ -129,7 +129,37 @@ func (s *Session) replayLoadedTranscript(msgs []agent.Message, ledger []agent.Su
 	s.events.Emit(output.NewReplayStartedEvent())
 	defer func() { s.events.Emit(output.NewReplayFinishedEvent()) }()
 	s.replaySessionMessages(msgs, ledger)
+	s.replayImageRecoveries()
 	s.emitUnansweredResults(msgs, "")
+}
+
+// replayImageRecoveries surfaces quarantined image deliveries so a resumed
+// session can restore them with /image-retry. It never submits their text.
+func (s *Session) replayImageRecoveries() {
+	records := make([]output.ImageDeliveryRecord, 0, len(s.lineage.ImageRecoveries))
+	for _, record := range s.lineage.ImageRecoveries {
+		switch record.Status {
+		case agent.ImageRecoveryFailed, agent.ImageRecoveryDeliveryUnconfirmed:
+		default:
+			continue
+		}
+		converted := output.ImageDeliveryRecord{ID: record.ID, Text: record.Text, Status: string(record.Status)}
+		for _, image := range record.Images {
+			converted.Images = append(converted.Images, output.ImageDeliveryRef{
+				ID:        image.ID,
+				FilePath:  image.FilePath,
+				MediaType: image.MediaType,
+				Width:     image.Width,
+				Height:    image.Height,
+				SizeBytes: image.SizeBytes,
+			})
+		}
+		records = append(records, converted)
+	}
+	if len(records) == 0 {
+		return
+	}
+	s.events.Emit(output.NewImageDeliveryFailedEvent("replay-image-recovery", "", records))
 }
 
 // replaySessionMessages replays conversation messages and emits display events

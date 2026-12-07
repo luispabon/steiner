@@ -148,6 +148,9 @@ func (m *Model) handleEnter() (tea.Model, tea.Cmd) {
 	if action.resumeOneshotID != "" {
 		return m.executeResumeOneshotAction(action.resumeOneshotID)
 	}
+	if action.imageRetry {
+		return m.executeImageRetryAction(action.imageRetryArg)
+	}
 	if action.submit != "" {
 		return m.executeSubmitAction(action.submit, value)
 	}

@@ -6,8 +6,8 @@ import (
 
 func TestRegistrySize(t *testing.T) {
 	t.Parallel()
-	if len(slashCommands) != 27 {
-		t.Fatalf("registry length = %d, want 27", len(slashCommands))
+	if len(slashCommands) != 28 {
+		t.Fatalf("registry length = %d, want 28", len(slashCommands))
 	}
 }
 
@@ -57,6 +57,7 @@ func TestRegistryOrder(t *testing.T) {
 		"/config",
 		"/errors",
 		"/exit",
+		"/image-retry",
 		"/fork",
 		"/implement",
 		"/ls",
@@ -363,9 +364,9 @@ func TestProjectOverlayItemsWithSkills(t *testing.T) {
 	skillNames := []string{"foo"}
 	skillDescs := map[string]string{"foo": "a useful skill"}
 	got := projectOverlayItems(false, skillNames, skillDescs)
-	// 27 commands + 1 skill = 28 items
-	if len(got) != 28 {
-		t.Fatalf("projectOverlayItems with skill length = %d, want 28", len(got))
+	// 28 commands + 1 skill = 29 items
+	if len(got) != 29 {
+		t.Fatalf("projectOverlayItems with skill length = %d, want 29", len(got))
 	}
 	// Last item should be the skill
 	last := got[len(got)-1]

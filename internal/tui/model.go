@@ -238,6 +238,8 @@ type Model struct {
 	profileNames                 []string
 	profilePreviews              map[string]interactive.ProfilePreview
 	imageMarkers                 []imageMarker
+	imageRecoveries              []imageRecoveryBatch
+	imageDeliveryWarningAttempt  string
 	localImageCounter            int
 	oneshotRunning               bool
 	oneshotPhase                 string

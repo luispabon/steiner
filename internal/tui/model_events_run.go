@@ -13,6 +13,7 @@ import (
 // runs, so a start marks the fallback root turn until it finishes.
 func (m *Model) applyRunStartedEvent(payload output.RunStartedEvent) {
 	m.rootTurnActive = true
+	m.imageDeliveryWarningAttempt = ""
 	m.evaluateSessionWork()
 	m.interruptPending = false
 	m.setCompaction(compactionState{})
@@ -76,6 +77,9 @@ func (m *Model) applyStopReasonEvent(payload output.StopReasonEvent) {
 func (m *Model) applyConversationWarningEvent(payload output.ConversationWarningEvent) {
 	if payload.Kind != output.ConversationWarningKindRun {
 		m.content.AppendNotice(noticeWarn, payload.Message, "")
+		return
+	}
+	if m.consumeImageDeliveryRunWarning(payload.Message) {
 		return
 	}
 	if !m.stopErrorShown {

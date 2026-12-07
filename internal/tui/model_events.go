@@ -178,6 +178,8 @@ func (m *Model) applyPayloadEvent(event output.Event) (tea.Cmd, bool) {
 		if payload.Kind == output.DiagnosticKindRetry && payload.Message != "" {
 			m.activity.retry = retryLabel(payload.Attempt, payload.MaxAttempts)
 		}
+	case output.ImageDeliveryFailedEvent:
+		m.applyImageDeliveryFailedEvent(payload)
 	case output.ConversationWarningEvent:
 		m.applyConversationWarningEvent(payload)
 	case output.AssistantChunkEvent, output.ThinkingChunkEvent:

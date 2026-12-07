@@ -78,6 +78,14 @@ var slashCommands = []slashCommand{
 		},
 	},
 	{
+		ID:   "/image-retry",
+		Name: "Retry image delivery",
+		Desc: "restore a failed image delivery into the composer",
+		Build: func(arg string) inputAction {
+			return inputAction{imageRetry: true, imageRetryArg: strings.TrimSpace(arg)}
+		},
+	},
+	{
 		ID:   "/fork",
 		Name: "Fork conversation",
 		Desc: "fork current conversation into a new session",
@@ -365,7 +373,7 @@ func projectPrefixes(allowlistOnly bool) []string {
 
 // commandsAcceptingArbitraryArgs lists commands that accept arbitrary
 // (non-predefined) arguments, used by takesArg alongside ArgVariants.
-var commandsAcceptingArbitraryArgs = []string{"/compact", "/ls", "/model", "/profile", "/skill", "/oneshot"}
+var commandsAcceptingArbitraryArgs = []string{"/compact", "/image-retry", "/ls", "/model", "/profile", "/skill", "/oneshot"}
 
 // takesArg reports whether a slashCommand accepts an argument.
 func takesArg(sc slashCommand) bool {
