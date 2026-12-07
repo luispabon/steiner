@@ -150,13 +150,23 @@ func TestBashToolConfiguredPathReachesSessionWrapper(t *testing.T) {
 	if err != nil {
 		t.Skipf("bash unavailable: %v", err)
 	}
-	configuredPath := filepath.Dir(defaultLaunch.Path) + string(filepath.Separator) + ".." + string(filepath.Separator) + filepath.Base(filepath.Dir(defaultLaunch.Path)) + string(filepath.Separator) + filepath.Base(defaultLaunch.Path)
-	if configuredPath == defaultLaunch.Path {
-		t.Fatal("configured executable path must differ from default")
+	configuredPath := filepath.Join(t.TempDir(), "configured-bash.exe")
+	if err := os.WriteFile(configuredPath, nil, 0o600); err != nil {
+		t.Fatalf("write configured executable fixture: %v", err)
+	}
+	launch, err := resolveBashLaunch(configuredPath)
+	if err != nil {
+		t.Fatalf("resolve configured bash path: %v", err)
+	}
+	if launch.Path == defaultLaunch.Path {
+		t.Fatalf("resolver path = %q, want configured path distinct from default %q", launch.Path, defaultLaunch.Path)
 	}
 	var got string
 	wrapper := commandWrapperFunc(func(cmd *exec.Cmd, _ bool) (*exec.Cmd, error) {
 		got = cmd.Path
+		// Record the selected command, then run the platform's actual bash.
+		cmd.Path = defaultLaunch.Path
+		cmd.Args[0] = defaultLaunch.Path
 		return cmd, nil
 	})
 	toolDef := NewBashTool(Env{PathPolicy: &policy, BashPath: configuredPath})
@@ -164,8 +174,11 @@ func TestBashToolConfiguredPathReachesSessionWrapper(t *testing.T) {
 	if _, err := toolDef.Handler(ctx, map[string]any{"command": "true"}); err != nil {
 		t.Fatalf("Handler: %v", err)
 	}
-	if got != configuredPath {
-		t.Errorf("wrapper command path = %q, want configured %q", got, configuredPath)
+	if got == "" {
+		t.Fatal("command wrapper was not called")
+	}
+	if got != launch.Path {
+		t.Errorf("wrapper command path = %q, want resolver path %q", got, launch.Path)
 	}
 }
 

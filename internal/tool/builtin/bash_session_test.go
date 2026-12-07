@@ -216,16 +216,16 @@ func TestBashSession(t *testing.T) {
 		if err != nil {
 			t.Skipf("bash unavailable: %v", err)
 		}
-		// Add a parent/child traversal without cleaning it. It resolves to the
-		// same executable but remains a distinct configured path on every OS.
-		dir := filepath.Dir(defaultLaunch.Path)
-		configuredPath := dir + string(filepath.Separator) + ".." + string(filepath.Separator) + filepath.Base(dir) + string(filepath.Separator) + filepath.Base(defaultLaunch.Path)
+		configuredPath := filepath.Join(t.TempDir(), "configured-bash.exe")
+		if err := os.WriteFile(configuredPath, nil, 0o600); err != nil {
+			t.Fatalf("write configured executable fixture: %v", err)
+		}
 		launch, err := resolveBashLaunch(configuredPath)
 		if err != nil {
 			t.Fatalf("resolve configured bash path: %v", err)
 		}
-		if configuredPath == defaultLaunch.Path {
-			t.Fatal("configured executable path must differ from the default path")
+		if launch.Path == defaultLaunch.Path {
+			t.Fatalf("resolver path = %q, want configured path distinct from default %q", launch.Path, defaultLaunch.Path)
 		}
 		s := NewBashSession()
 		s.BashPath = configuredPath
@@ -234,6 +234,10 @@ func TestBashSession(t *testing.T) {
 		s.CommandWrapper = func(cmd *exec.Cmd) (*exec.Cmd, error) {
 			paths = append(paths, cmd.Path)
 			envs = append(envs, cmd.Env)
+			// The fixture path is intentionally not executable. Redirect only after
+			// recording the resolver-selected command so the session can run.
+			cmd.Path = defaultLaunch.Path
+			cmd.Args[0] = defaultLaunch.Path
 			return cmd, nil
 		}
 		if err := s.Start(); err != nil {
@@ -245,8 +249,8 @@ func TestBashSession(t *testing.T) {
 		if err := s.Close(); err != nil {
 			t.Fatalf("Close: %v", err)
 		}
-		if len(paths) != 2 || paths[0] != configuredPath || paths[1] != configuredPath {
-			t.Fatalf("wrapper paths = %v, want configured path %q twice", paths, configuredPath)
+		if len(paths) != 2 || paths[0] != launch.Path || paths[1] != launch.Path {
+			t.Fatalf("wrapper paths = %v, want resolver path %q twice", paths, launch.Path)
 		}
 		if len(envs) != 2 || !reflect.DeepEqual(envs[0], launch.Env) || !reflect.DeepEqual(envs[1], launch.Env) {
 			t.Fatalf("wrapper environments = %v, want resolver environment %v on start and restart", envs, launch.Env)
