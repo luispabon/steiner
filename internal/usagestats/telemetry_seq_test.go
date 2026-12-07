@@ -21,7 +21,7 @@ func TestTelemetrySeqMatchesLineOrderUnderConcurrency(t *testing.T) {
 		t.Fatal("telemetry disabled, want enabled")
 	}
 	t.Cleanup(func() {
-		_ = tel.file.Close()
+		_ = tel.close()
 	})
 
 	const goroutines = 8

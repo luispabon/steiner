@@ -95,6 +95,9 @@ func (t *telemetry) record(obs Observation, at time.Time, costMicroUSD int64, re
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	if t.file == nil {
+		return
+	}
 	t.seq++
 	line.Seq = t.seq
 	encoded, err := json.Marshal(line)
@@ -105,6 +108,24 @@ func (t *telemetry) record(obs Observation, at time.Time, costMicroUSD int64, re
 	if _, err := t.file.Write(append(encoded, '\n')); err != nil {
 		slog.Warn("write usage telemetry line", "error", err)
 	}
+}
+
+// close releases the telemetry file and marks the writer closed, so later
+// records write nothing. It runs under mu, so a record in flight either
+// completes before the file is closed or observes the closed writer. Safe on a
+// nil receiver; repeated calls are no-ops returning nil.
+func (t *telemetry) close() error {
+	if t == nil {
+		return nil
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.file == nil {
+		return nil
+	}
+	err := t.file.Close()
+	t.file = nil
+	return err
 }
 
 func sourceName(s Source) string {
