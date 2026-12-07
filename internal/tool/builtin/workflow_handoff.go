@@ -2,6 +2,7 @@ package builtin
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -282,12 +283,24 @@ func validateWorkflowHandoffResolvedContainment(baseDir, prefix, absTarget strin
 }
 
 func validateWorkflowHandoffTargetSafetyFor(goos, raw string) error {
-	// Traversal is scanned on raw components split at both separators: a
-	// Windows target may mix "/" and "\\", and backslash is never part of a
-	// path component on Unix because it is rejected as a shell metacharacter.
-	for _, part := range strings.FieldsFunc(raw, func(r rune) bool { return r == '/' || r == '\\' }) {
+	// Unix splits on "/" only, so a mixed target keeps failing the
+	// metacharacter check below on its backslash; Windows splits on both
+	// separators because it accepts either.
+	separators := "/"
+	if goos == "windows" {
+		separators = `/\`
+	}
+	isSeparator := func(r rune) bool { return strings.ContainsRune(separators, r) }
+
+	// Outer whitespace is trimmed here because the caller trims it too.
+	for _, part := range strings.FieldsFunc(strings.TrimSpace(raw), isSeparator) {
 		if part == ".." {
 			return fmt.Errorf("workflow_handoff: target contains traversal")
+		}
+		// Win32 drops trailing dots and spaces from a path component, so
+		// ".. ", "..." and "step-1." alias other names.
+		if goos == "windows" && strings.TrimRight(part, ". ") != part {
+			return errors.New("workflow_handoff: target contains a component ending in a dot or space")
 		}
 	}
 

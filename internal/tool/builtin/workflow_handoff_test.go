@@ -252,7 +252,17 @@ func TestWorkflowHandoffToolRejectsInvalidInputWithoutEvents(t *testing.T) {
 				"next":   "review",
 				"target": `.steiner\plans\..\..\escape`,
 			},
-			want: "traversal",
+			want:        "traversal",
+			windowsOnly: true,
+		},
+		{
+			name: "target with backslash stays a metacharacter on unix",
+			input: map[string]any{
+				"next":   "review",
+				"target": `.steiner\plans\..\..\escape`,
+			},
+			want:     "shell metacharacters",
+			unixOnly: true,
 		},
 		{
 			name: "target with mixed separator traversal",
@@ -260,7 +270,62 @@ func TestWorkflowHandoffToolRejectsInvalidInputWithoutEvents(t *testing.T) {
 				"next":   "review",
 				"target": `.steiner/plans\../..\escape`,
 			},
-			want: "traversal",
+			want:        "traversal",
+			windowsOnly: true,
+		},
+		{
+			name: "target with mixed separators stays a metacharacter on unix",
+			input: map[string]any{
+				"next":   "review",
+				"target": `.steiner/plans\../..\escape`,
+			},
+			want:     "shell metacharacters",
+			unixOnly: true,
+		},
+		{
+			name: "target with trailing dot component",
+			input: map[string]any{
+				"next":   "review",
+				"target": `.steiner\plans\step-1.`,
+			},
+			want:        "ending in a dot or space",
+			windowsOnly: true,
+		},
+		{
+			name: "target with dot-dot space component",
+			input: map[string]any{
+				"next":   "review",
+				"target": `.steiner\plans\.. \step-1`,
+			},
+			want:        "ending in a dot or space",
+			windowsOnly: true,
+		},
+		{
+			name: "target with dot-dot trailing space",
+			input: map[string]any{
+				"next":   "review",
+				"target": `.steiner\plans\.. `,
+			},
+			want:        "traversal",
+			windowsOnly: true,
+		},
+		{
+			name: "drive-relative target",
+			input: map[string]any{
+				"next":   "review",
+				"target": `C:.steiner\plans\step-1`,
+			},
+			want:        "must be under",
+			windowsOnly: true,
+		},
+		{
+			name: "forward slash UNC target",
+			input: map[string]any{
+				"next":   "review",
+				"target": `//server/share/step-1`,
+			},
+			want:        "relative",
+			windowsOnly: true,
 		},
 		{
 			name: "target with control character",
@@ -592,6 +657,14 @@ func TestWorkflowHandoffTargetSafetySeparators(t *testing.T) {
 		{name: "windows backslash traversal rejected", goos: "windows", target: `.steiner\plans\..\step-1`, wantErr: "traversal"},
 		{name: "windows mixed traversal rejected", goos: "windows", target: `.steiner/plans\../step-1`, wantErr: "traversal"},
 		{name: "unix slash traversal rejected", goos: "linux", target: ".steiner/plans/../step-1", wantErr: "traversal"},
+		{name: "unix mixed backslash target stays a metacharacter", goos: "linux", target: `.steiner/plans\..\..\escape`, wantErr: "shell metacharacters"},
+		{name: "unix backslash traversal stays a metacharacter", goos: "linux", target: `.steiner\plans\..\..\escape`, wantErr: "shell metacharacters"},
+		{name: "unix trailing dot accepted", goos: "linux", target: ".steiner/plans/step-1."},
+		{name: "windows trailing dot component rejected", goos: "windows", target: `.steiner\plans\step-1.`, wantErr: "ending in a dot or space"},
+		{name: "windows dot-dot space component rejected", goos: "windows", target: `.steiner\plans\.. \escape`, wantErr: "ending in a dot or space"},
+		{name: "windows triple dot component rejected", goos: "windows", target: `.steiner\plans\... \escape`, wantErr: "ending in a dot or space"},
+		{name: "windows dot-dot trailing space is traversal", goos: "windows", target: `.steiner\plans\.. `, wantErr: "traversal"},
+		{name: "windows outer trailing space trimmed", goos: "windows", target: `.steiner\plans\step-1 `},
 		{name: "windows shell metacharacter rejected", goos: "windows", target: `.steiner\plans\step-1;x`, wantErr: "shell metacharacters"},
 		{name: "windows control characters rejected", goos: "windows", target: ".steiner\\plans\\step-1\nchild", wantErr: "control characters"},
 	}
@@ -669,6 +742,105 @@ func TestNormalizeWorkflowHandoffTargetWindowsSeparators(t *testing.T) {
 				t.Fatalf("absTarget = %q, want %q", absTarget, absStep)
 			}
 		})
+	}
+}
+
+func TestNormalizeWorkflowHandoffTargetWindowsSymlinkContainment(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("asserts Windows path separator handling")
+	}
+
+	tests := []struct {
+		name       string
+		setup      func(t *testing.T, root string) string
+		wantErr    string
+		wantTarget string
+	}{
+		{
+			name: "backslash symlink escaping prefix rejected",
+			setup: func(t *testing.T, root string) string {
+				writeWorkflowHandoffEscapeLink(t, root)
+				return `.steiner\plans\escape`
+			},
+			wantErr: "must stay under .steiner/plans",
+		},
+		{
+			name: "mixed separator symlink escaping prefix rejected",
+			setup: func(t *testing.T, root string) string {
+				writeWorkflowHandoffEscapeLink(t, root)
+				return `.steiner\plans/escape`
+			},
+			wantErr: "must stay under .steiner/plans",
+		},
+		{
+			name: "backslash symlink inside prefix accepted",
+			setup: func(t *testing.T, root string) string {
+				prefixDir := filepath.Join(root, ".steiner", "plans")
+				realDir := filepath.Join(prefixDir, "real-step")
+				if err := os.MkdirAll(realDir, 0o755); err != nil {
+					t.Fatalf("MkdirAll(%q) error = %v", realDir, err)
+				}
+				if err := os.Symlink(realDir, filepath.Join(prefixDir, "linked-step")); err != nil {
+					t.Fatalf("Symlink error = %v", err)
+				}
+				return `.steiner\plans\linked-step`
+			},
+			wantTarget: ".steiner/plans/linked-step",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			target := tc.setup(t, root)
+
+			gotTarget, absTarget, err := normalizeWorkflowHandoffTarget(root, target, ".steiner/plans")
+			if tc.wantErr != "" {
+				if err == nil {
+					t.Fatalf("normalizeWorkflowHandoffTarget(%q) = %q, %q, nil error, want substring %q", target, gotTarget, absTarget, tc.wantErr)
+				}
+				if !strings.Contains(err.Error(), tc.wantErr) {
+					t.Fatalf("error = %v, want substring %q", err, tc.wantErr)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("unexpected error = %v", err)
+			}
+			if gotTarget != tc.wantTarget {
+				t.Fatalf("target = %q, want %q", gotTarget, tc.wantTarget)
+			}
+			if want := filepath.Join(root, ".steiner", "plans", "linked-step"); absTarget != want {
+				t.Fatalf("absTarget = %q, want %q", absTarget, want)
+			}
+		})
+	}
+}
+
+// writeWorkflowHandoffEscapeLink creates .steiner\plans\escape as a symlink to
+// a populated directory outside the plans prefix and proves the escape is real.
+func writeWorkflowHandoffEscapeLink(t *testing.T, root string) {
+	t.Helper()
+
+	prefixDir := filepath.Join(root, ".steiner", "plans")
+	if err := os.MkdirAll(prefixDir, 0o755); err != nil {
+		t.Fatalf("MkdirAll(%q) error = %v", prefixDir, err)
+	}
+
+	outside := t.TempDir()
+	if err := os.WriteFile(filepath.Join(outside, "overview.md"), []byte("# overview\n"), 0o644); err != nil {
+		t.Fatalf("WriteFile(overview.md) error = %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(outside, "plan.yaml"), []byte("steps: []\n"), 0o644); err != nil {
+		t.Fatalf("WriteFile(plan.yaml) error = %v", err)
+	}
+
+	link := filepath.Join(prefixDir, "escape")
+	if err := os.Symlink(outside, link); err != nil {
+		t.Fatalf("Symlink error = %v", err)
+	}
+	if err := validateWorkflowHandoffArtifacts(link, []string{"overview.md", "plan.yaml"}); err != nil {
+		t.Fatalf("artifact validation through symlink = %v, want nil (setup must be otherwise valid)", err)
 	}
 }
 
