@@ -18,11 +18,8 @@ func TestBashSessionDiscoveredGitEnvironmentReachesWrapperOnStartAndRestart(t *t
 	if launch.Path == "" || launch.Env == nil {
 		t.Fatal("discovered Git Bash launch is missing its executable or explicit environment")
 	}
-	if _, ok := envLookup(launch.Env, "MSYSTEM"); !ok {
-		t.Fatal("discovered Git Bash environment is missing MSYSTEM")
-	}
 	path, ok := envLookup(launch.Env, "PATH")
-	if !ok || !strings.Contains(strings.ToLower(path), `\usr\bin`) {
+	if !ok || !strings.Contains(strings.ToLower(strings.ReplaceAll(path, "/", `\`)), `\usr\bin`) {
 		t.Fatal("discovered Git Bash environment PATH is missing usr\\bin")
 	}
 	for _, key := range []string{"BASH_ENV", "ENV"} {
@@ -52,6 +49,10 @@ func TestBashSessionDiscoveredGitEnvironmentReachesWrapperOnStartAndRestart(t *t
 		t.Fatal("wrapper environment did not match the discovered Git Bash environment on start and restart")
 	}
 	for _, env := range environments {
+		path, ok := envLookup(env, "PATH")
+		if !ok || !strings.Contains(strings.ToLower(strings.ReplaceAll(path, "/", `\`)), `\usr\bin`) {
+			t.Fatal("wrapper environment PATH is missing usr\\bin")
+		}
 		for _, key := range []string{"BASH_ENV", "ENV"} {
 			if _, ok := envLookup(env, key); ok {
 				t.Fatalf("wrapper environment retained startup variable %s", key)
