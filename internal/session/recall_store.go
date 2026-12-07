@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 
 	"github.com/luispabon/steiner/internal/agent"
@@ -65,8 +66,9 @@ func safeRecallName(name string) error {
 //
 // The write is idempotent by name: an existing path is accepted only when it is
 // a regular file, not a symlink, whose size and complete bytes equal the
-// expected file and whose mode is 0o600. Any other existing path fails the
-// write and is left untouched.
+// expected file and, on Unix, whose mode is 0o600. Windows mode bits do not
+// reflect ACLs, so there the file type and content are checked and the mode is
+// not. Any other existing path fails the write and is left untouched.
 //
 // The session directory is trusted: it belongs to the user running steiner, and
 // this method does not attempt to defend against same-user processes tampering
@@ -161,7 +163,8 @@ func acceptExistingRecall(path string, info fs.FileInfo, data []byte) error {
 	if !bytes.Equal(existing, data) {
 		return fmt.Errorf("%s exists with different content", path)
 	}
-	if mode := info.Mode().Perm(); mode != fileMode {
+	// Windows mode bits do not reflect ACLs, so only Unix compares them.
+	if mode := info.Mode().Perm(); runtime.GOOS != "windows" && mode != fileMode {
 		return fmt.Errorf("%s exists with mode %o, want %o; chmod it to match", path, mode, fileMode)
 	}
 	return nil
@@ -169,8 +172,8 @@ func acceptExistingRecall(path string, info fs.FileInfo, data []byte) error {
 
 // recallFileCurrent reports whether the recall file WriteRecall would use for
 // entry is already the exact expected file: a regular file that is not a
-// symlink, with the expected bytes and mode 0o600. It reads only. It never
-// creates the session or recall directory and never changes permissions or
+// symlink, with the expected bytes and, on Unix, mode 0o600. It reads only. It
+// never creates the session or recall directory and never changes permissions or
 // modes; a symlinked or non-directory session or recall path reports false, so
 // a caller cannot be pointed outside the session directory.
 func (s *Store) recallFileCurrent(id string, entry agent.RecallEntry) bool {
