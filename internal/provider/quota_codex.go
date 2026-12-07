@@ -48,6 +48,8 @@ func NewCodexQuotaFetcher(httpClient *http.Client) quota.Fetcher {
 
 type codexQuotaFetcher struct {
 	httpClient *http.Client
+	// resetCreditsTimeout overrides codexQuotaResetCreditsTimeout in tests.
+	resetCreditsTimeout time.Duration
 }
 
 // Fetch implements quota.Fetcher.
@@ -191,11 +193,14 @@ func parseCodexResetCreditsBody(body []byte, now time.Time) (*int, []quota.Reset
 	}
 	credits := make([]quota.ResetCredit, 0, len(payload.Credits))
 	for _, c := range payload.Credits {
+		// An absent status keeps older payloads working; only credits the
+		// endpoint reports as available are shown.
 		if status := strings.TrimSpace(c.Status); status != "" && !strings.EqualFold(status, "available") {
 			continue
 		}
 		expiresAt, err := time.Parse(time.RFC3339, c.ExpiresAt)
 		if err != nil {
+			// A credit without a usable expiry cannot be shown.
 			continue
 		}
 		credits = append(credits, quota.ResetCredit{ResetType: c.ResetType, ExpiresAt: expiresAt})
@@ -207,12 +212,14 @@ func parseCodexResetCreditsBody(body []byte, now time.Time) (*int, []quota.Reset
 // every failure below reports ok=false, leaving the usage snapshot and the count
 // from wham/usage in place rather than failing the whole fetch.
 func (f *codexQuotaFetcher) fetchResetCredits(ctx context.Context, client *http.Client, auth CodexAuth) (*int, []quota.ResetCredit, bool) {
-	detailCtx, cancel := context.WithTimeout(ctx, codexQuotaResetCreditsTimeout)
+	detailCtx, cancel := context.WithTimeout(ctx, f.resetCreditsBudget())
 	defer cancel()
 	req, err := codexQuotaNewRequest(detailCtx, codexQuotaResetCreditsURL, auth)
 	if err != nil {
 		return nil, nil, false
 	}
+	// Every failure from here on is non-fatal: the caller keeps the usage
+	// snapshot and the count from wham/usage.
 	resp, err := client.Do(req)
 	if err != nil {
 		return nil, nil, false
@@ -230,6 +237,15 @@ func (f *codexQuotaFetcher) fetchResetCredits(ctx context.Context, client *http.
 		return nil, nil, false
 	}
 	return available, credits, true
+}
+
+// resetCreditsBudget returns the detail request timeout, using the package
+// default unless a test overrides it.
+func (f *codexQuotaFetcher) resetCreditsBudget() time.Duration {
+	if f.resetCreditsTimeout > 0 {
+		return f.resetCreditsTimeout
+	}
+	return codexQuotaResetCreditsTimeout
 }
 
 // codexQuotaNewRequest builds a GET for url with the Codex request headers.

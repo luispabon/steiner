@@ -517,6 +517,39 @@ func TestCodexQuotaFetcherResetCreditsDetail(t *testing.T) {
 	}
 }
 
+func TestCodexQuotaFetcherResetCreditsTimeout(t *testing.T) {
+	codexQuotaTestWriteToken(t, codexQuotaTestTokenPath(t), `{"access_token":"tok-1","token_type":"Bearer","expiry":"2099-01-01T00:00:00Z","account_id":"acct-1"}`)
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/backend-api/wham/rate-limit-reset-credits" {
+			<-r.Context().Done()
+			return
+		}
+		_, _ = w.Write([]byte(`{"plan_type":"pro","rate_limit_reset_credits":{"available_count":1}}`))
+	}))
+	defer server.Close()
+
+	fetcher := &codexQuotaFetcher{
+		httpClient:          codexQuotaTestClient(t, server.URL),
+		resetCreditsTimeout: 50 * time.Millisecond,
+	}
+	start := time.Now()
+	snap, err := fetcher.Fetch(context.Background(), quota.FetchOptions{})
+	elapsed := time.Since(start)
+	if err != nil {
+		t.Fatalf("Fetch() error = %v", err)
+	}
+	if snap.ResetCreditsAvailable == nil || *snap.ResetCreditsAvailable != 1 {
+		t.Errorf("ResetCreditsAvailable = %v, want the wham count 1", snap.ResetCreditsAvailable)
+	}
+	if snap.ResetCredits != nil {
+		t.Errorf("ResetCredits = %+v, want none after a timeout", snap.ResetCredits)
+	}
+	if elapsed >= 2*time.Second {
+		t.Errorf("Fetch() took %v, want the overridden detail timeout to end it quickly", elapsed)
+	}
+}
+
 func TestCodexQuotaFetcherErrors(t *testing.T) {
 	tests := []struct {
 		name     string
