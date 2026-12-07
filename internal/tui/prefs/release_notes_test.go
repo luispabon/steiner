@@ -168,8 +168,8 @@ func TestMarkReleaseNotesShown(t *testing.T) {
 	}
 
 	path := filepath.Join(cacheDir, "steiner", "release-notes.json")
-	assertPrivateMode(t, path, 0o600)
-	assertPrivateMode(t, filepath.Dir(path), 0o700)
+	assertStoredPath(t, path, 0o600)
+	assertStoredPath(t, filepath.Dir(path), 0o700)
 	data, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatalf("read state file: %v", err)

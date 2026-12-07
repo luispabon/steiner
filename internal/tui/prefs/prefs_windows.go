@@ -2,10 +2,21 @@
 
 package prefs
 
-// syncDir reports success without flushing the directory. Windows opens a
-// directory only through a handle that FlushFileBuffers rejects, so fsync(2)'s
-// directory guarantee has no portable equivalent. NTFS journals the metadata
-// update, which makes the rename survive a process crash, but the journal is
-// only flushed on its own schedule, so a power loss or bugcheck can still undo
-// the rename.
-func syncDir(string) error { return nil }
+import "os"
+
+// syncDir checks that dir is reachable, then returns nil without flushing it.
+// os.Open supplies a read-only directory handle, which FlushFileBuffers
+// rejects, so Windows has no directory flush equivalent to fsync(2) and a
+// saved rename carries no crash-durability guarantee here.
+func syncDir(dir string) error {
+	dirf, err := os.Open(dir)
+	if err != nil {
+		return err
+	}
+	// Only the open error is reported, as on Unix, where the close error of the
+	// deferred Close was already ignored.
+	defer func() {
+		_ = dirf.Close()
+	}()
+	return nil
+}

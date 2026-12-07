@@ -12,8 +12,10 @@ import (
 // a regular file as not-a-directory, which Load surfaces as an error.
 const wantLoadErrorWhenConfigDirIsFile = true
 
-// assertPrivateMode fails when path's POSIX mode differs from want.
-func assertPrivateMode(t *testing.T, path string, want os.FileMode) {
+// assertStoredPath fails unless path exists with exactly the POSIX mode want.
+// It lives in both build variants so callers stay platform neutral; the Windows
+// variant can only assert existence.
+func assertStoredPath(t *testing.T, path string, want os.FileMode) {
 	t.Helper()
 	info, err := os.Stat(path)
 	if err != nil {
@@ -46,6 +48,6 @@ func TestSavePrivatePermissions(t *testing.T) {
 	}
 
 	cfgDir := filepath.Join(home, ".config", "steiner")
-	assertPrivateMode(t, cfgDir, 0o700)
-	assertPrivateMode(t, filepath.Join(cfgDir, "prefs.yaml"), 0o600)
+	assertStoredPath(t, cfgDir, 0o700)
+	assertStoredPath(t, filepath.Join(cfgDir, "prefs.yaml"), 0o600)
 }
