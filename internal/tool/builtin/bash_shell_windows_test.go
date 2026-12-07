@@ -332,6 +332,35 @@ func TestResolvePlatformBashLaunchWindowsOverrideRemapsBinToUsrBin(t *testing.T)
 	}
 }
 
+func TestResolvePlatformBashLaunchWindowsPrefixedOverrideRemapsBinToUsrBin(t *testing.T) {
+	override := `\\?\C:\Git\bin\bash.exe`
+	p := newFakeWindowsProbe(override, `\\?\C:\Git\usr\bin\bash.exe`, `\\?\C:\Git\mingw64`)
+	p.environ = []string{`Path=C:\Windows`, `BASH_ENV=C:\hook.sh`, `ENV=C:\env.sh`, `KEEP=1`}
+
+	launch, err := resolvePlatformBashLaunch(override, p.probe())
+	if err != nil {
+		t.Fatalf("resolvePlatformBashLaunch: %v", err)
+	}
+	if want := `\\?\C:\Git\usr\bin\bash.exe`; launch.Path != want {
+		t.Errorf("Path = %q, want %q", launch.Path, want)
+	}
+	if got, _ := envLookup(launch.Env, "MSYSTEM"); got != "MINGW64" {
+		t.Errorf("MSYSTEM = %q, want MINGW64", got)
+	}
+	if got, _ := envLookup(launch.Env, "PATH"); got != `\\?\C:\Git\mingw64\bin;\\?\C:\Git\usr\bin;C:\Windows` {
+		t.Errorf("PATH = %q", got)
+	}
+	if got, ok := envLookup(launch.Env, "KEEP"); !ok || got != "1" {
+		t.Errorf("KEEP = %q, %v; want 1, true", got, ok)
+	}
+	if _, ok := envLookup(launch.Env, "BASH_ENV"); ok {
+		t.Errorf("BASH_ENV survived: %q", launch.Env)
+	}
+	if _, ok := envLookup(launch.Env, "ENV"); ok {
+		t.Errorf("ENV survived: %q", launch.Env)
+	}
+}
+
 func TestResolvePlatformBashLaunchWindowsOverrideKeepsCustomBinLayout(t *testing.T) {
 	p := newFakeWindowsProbe(`C:\Tools\bin\bash.exe`)
 	p.environ = []string{`PATH=C:\Windows`, `BASH_ENV=C:\hook.sh`}
