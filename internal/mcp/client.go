@@ -507,8 +507,8 @@ func isTransportError(err error) bool {
 }
 
 // Close shuts the current SDK session down. For stdio transport, it reaps the
-// server process and, on Windows, releases its process tree after that wait.
-// Safe to call concurrently with Call and reconnect swaps.
+// server process and, on Windows, releases its process tree once the SDK's close
+// returns. Safe to call concurrently with Call and reconnect swaps.
 func (s *Session) Close() error {
 	s.mu.Lock()
 	s.closed = true

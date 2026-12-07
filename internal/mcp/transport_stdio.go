@@ -52,8 +52,8 @@ func (t *releaseTransport) Connect(ctx context.Context) (mcpsdk.Connection, erro
 		t.tree.attach(t.cmd)
 	}
 	if err != nil {
-		// A started process whose connect failed is never returned, so its
-		// tree is killed and released here.
+		// A failed connect returns no connection to close, so release any state
+		// the attempt may hold in case a process was started.
 		if t.tree != nil {
 			t.tree.kill(t.cmd)
 			t.tree.release()
@@ -63,8 +63,10 @@ func (t *releaseTransport) Connect(ctx context.Context) (mcpsdk.Connection, erro
 	return &releaseConnection{Connection: conn, tree: t.tree}, nil
 }
 
-// releaseConnection releases the command's process tree after the SDK's Close
-// has waited for the direct server process.
+// releaseConnection releases the command's process tree after the SDK's Close.
+// The SDK normally waits for the direct process first, but its close can return
+// early on an I/O error; closing the job still terminates the server and its
+// descendants.
 type releaseConnection struct {
 	mcpsdk.Connection
 	tree processTreeHolder

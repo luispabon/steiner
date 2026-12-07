@@ -25,24 +25,24 @@ const (
 	treeHelperEnv       = "STEINER_MCP_TREE_HELPER"
 	treeHelperRecordEnv = "STEINER_MCP_TREE_RECORD"
 
-	treeHelperRoot       = "root"
-	treeHelperServer     = "server"
-	treeHelperStall      = "stall"
-	treeHelperGrandchild = "grandchild"
+	treeHelperRoot          = "root"
+	treeHelperServer        = "server"
+	treeHelperStall         = "stall"
+	treeHelperHandshakeFail = "handshake-fail"
+	treeHelperToolsFail     = "tools-fail"
+	treeHelperGrandchild    = "grandchild"
 )
 
 // TestMCPTreeHelperProcess is the re-exec target for the Windows process-tree
-// tests: root waits on stdin before spawning a grandchild, server is a minimal
-// MCP peer that spawns a grandchild after the transport attached the job, and
-// grandchild sleeps until the job kills it.
+// tests: root waits on stdin before spawning a grandchild, server modes are a
+// minimal MCP peer that spawns a grandchild after the transport attached the
+// job, and grandchild sleeps until the job kills it.
 func TestMCPTreeHelperProcess(t *testing.T) {
-	switch os.Getenv(treeHelperEnv) {
+	switch mode := os.Getenv(treeHelperEnv); mode {
 	case treeHelperRoot:
 		treeRootHelper()
-	case treeHelperServer:
-		treeServerHelper(false)
-	case treeHelperStall:
-		treeServerHelper(true)
+	case treeHelperServer, treeHelperStall, treeHelperHandshakeFail, treeHelperToolsFail:
+		treeServerHelper(mode)
 	case treeHelperGrandchild:
 		for {
 			time.Sleep(time.Hour)
@@ -70,8 +70,9 @@ func treeRootHelper() {
 // treeServerHelper speaks just enough JSON-RPC for ConnectSession. The
 // grandchild spawn is gated on the first request, which the client writes only
 // after releaseTransport.Connect attached the process to its Job Object.
-func treeServerHelper(stall bool) {
+func treeServerHelper(mode string) {
 	treeRecordPID("root", os.Getpid())
+	stall := mode == treeHelperStall
 	var spawnOnce sync.Once
 	spawn := func() { spawnOnce.Do(func() { _, _ = treeSpawnGrandchild() }) }
 
@@ -91,6 +92,9 @@ func treeServerHelper(stall bool) {
 		if stall && req.Method == "initialize" {
 			time.Sleep(time.Hour)
 		}
+		if mode == treeHelperHandshakeFail && req.Method == "initialize" {
+			os.Exit(1)
+		}
 		resp := map[string]any{"jsonrpc": "2.0", "id": req.ID}
 		switch req.Method {
 		case "server/discover":
@@ -106,11 +110,15 @@ func treeServerHelper(stall bool) {
 				"serverInfo":      map[string]any{"name": "tree-helper", "version": "0.0.1"},
 			}
 		case "tools/list":
-			resp["result"] = map[string]any{"tools": []map[string]any{{
-				"name":        "die",
-				"description": "exits the server",
-				"inputSchema": map[string]any{"type": "object"},
-			}}}
+			if mode == treeHelperToolsFail {
+				resp["error"] = map[string]any{"code": -32603, "message": "tools unavailable"}
+			} else {
+				resp["result"] = map[string]any{"tools": []map[string]any{{
+					"name":        "die",
+					"description": "exits the server",
+					"inputSchema": map[string]any{"type": "object"},
+				}}}
+			}
 		case "tools/call":
 			var params struct {
 				Name string `json:"name"`
@@ -325,6 +333,50 @@ func TestWindowsMCPProcessTree(t *testing.T) {
 	})
 }
 
+// TestWindowsMCPProcessTreeFailures covers the failed-connect paths that do not
+// wait out a timeout: the tree must be released after the SDK closes the
+// connection on a handshake or tool-list failure, and a start failure must not
+// panic or leave a process behind.
+func TestWindowsMCPProcessTreeFailures(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		mode string
+	}{
+		{"handshake failure", treeHelperHandshakeFail},
+		{"list tools failure", treeHelperToolsFail},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			record := filepath.Join(t.TempDir(), "pids.txt")
+			watched := map[int]windows.Handle{}
+			defer treeCloseHandles(watched)
+			done := make(chan error, 1)
+			go func() {
+				_, err := connectTreeSession(context.Background(), record, tc.mode)
+				done <- err
+			}()
+			// Cleanup can win the race with this watcher, so a pid that is
+			// already gone is accepted; a pid that escaped the job stays open.
+			treeWaitPIDs(t, record, 2, watched, true)
+			if err := <-done; err == nil {
+				t.Fatal("ConnectSession succeeded, want an error")
+			} else if tc.mode == treeHelperToolsFail && !strings.Contains(err.Error(), "list tools") {
+				t.Errorf("error %q does not name the failed tool list", err)
+			}
+			treeWaitWatchedExited(t, watched)
+		})
+	}
+
+	t.Run("failed start", func(t *testing.T) {
+		_, err := ConnectSession(context.Background(), ServerSpec{
+			Name:    "missing",
+			Command: filepath.Join(t.TempDir(), "missing-mcp-server.exe"),
+		}, nil, SessionOptions{Stderr: io.Discard, Timeout: 5 * time.Second})
+		if err == nil {
+			t.Fatal("ConnectSession with a missing command succeeded")
+		}
+	})
+}
+
 func connectTreeSession(ctx context.Context, record, mode string) (*Session, error) {
 	exe := os.Args[0]
 	if abs, err := os.Executable(); err == nil {
@@ -398,6 +450,18 @@ func treeCloseHandles(watched map[int]windows.Handle) {
 			_ = windows.CloseHandle(handle)
 		}
 	}
+}
+
+// processAlive reports whether a process with the given pid still exists. The
+// handle-based probe keeps the Windows reaping assertions honest.
+func processAlive(pid int) bool {
+	handle, err := windows.OpenProcess(windows.SYNCHRONIZE, false, uint32(pid))
+	if err != nil {
+		return false
+	}
+	defer windows.CloseHandle(handle)
+	result, err := windows.WaitForSingleObject(handle, 0)
+	return err == nil && result == uint32(windows.WAIT_TIMEOUT)
 }
 
 func treeTestExecutable(t *testing.T) string {

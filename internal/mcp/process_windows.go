@@ -13,8 +13,7 @@ import (
 
 // windowsProcessTree holds one stdio command's Job Object. Attach, kill, and
 // release share the mutex because the exec context watcher can call kill at any
-// time, including while Connect is attaching or the SDK is releasing after
-// Wait.
+// time, including while Connect is attaching or the SDK's close is releasing.
 type windowsProcessTree struct {
 	mu     sync.Mutex
 	tree   *proctree.Tree
@@ -36,7 +35,7 @@ func applyProcessGroup(cmd *exec.Cmd) processTreeHolder {
 // attach adds the started process to its Job Object. Attachment failure is
 // best-effort: kill falls back to the direct process. It must not race the
 // SDK's Wait (proctree.Attach's contract); attach runs before the connection is
-// handed to the handshake and release runs after the SDK's Wait.
+// handed to the handshake and release runs from the connection close.
 func (h *windowsProcessTree) attach(cmd *exec.Cmd) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -71,8 +70,10 @@ func (h *windowsProcessTree) kill(cmd *exec.Cmd) {
 	}
 }
 
-// release closes the Job Object, terminating descendants left after the direct
-// process exited. It is idempotent and must run after the SDK's Wait.
+// release closes the Job Object, terminating any process left after the SDK's
+// close path. It is idempotent and serialized with attach and kill. Closing the
+// job also terminates the direct process when the SDK close returned before it
+// exited.
 func (h *windowsProcessTree) release() {
 	h.mu.Lock()
 	defer h.mu.Unlock()
