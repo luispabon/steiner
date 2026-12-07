@@ -298,8 +298,9 @@ func validateWorkflowHandoffTargetSafetyFor(goos, raw string) error {
 			return fmt.Errorf("workflow_handoff: target contains traversal")
 		}
 		// Win32 drops trailing dots and spaces from a path component, so
-		// ".. ", "..." and "step-1." alias other names.
-		if goos == "windows" && strings.TrimRight(part, ". ") != part {
+		// ".. ", "..." and "step-1." alias other names. A lone "." is the
+		// current directory, not an alias, and filepath.Clean drops it.
+		if goos == "windows" && part != "." && strings.TrimRight(part, ". ") != part {
 			return errors.New("workflow_handoff: target contains a component ending in a dot or space")
 		}
 	}

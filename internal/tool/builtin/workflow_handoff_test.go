@@ -665,6 +665,12 @@ func TestWorkflowHandoffTargetSafetySeparators(t *testing.T) {
 		{name: "windows triple dot component rejected", goos: "windows", target: `.steiner\plans\... \escape`, wantErr: "ending in a dot or space"},
 		{name: "windows dot-dot trailing space is traversal", goos: "windows", target: `.steiner\plans\.. `, wantErr: "traversal"},
 		{name: "windows outer trailing space trimmed", goos: "windows", target: `.steiner\plans\step-1 `},
+		{name: "windows dot prefix accepted", goos: "windows", target: `.\.steiner\plans\step-1`},
+		{name: "windows forward slash dot prefix accepted", goos: "windows", target: "./.steiner/plans/step-1"},
+		{name: "windows middle dot component accepted", goos: "windows", target: `.steiner\.\plans\step-1`},
+		{name: "windows terminal dot component accepted", goos: "windows", target: `.steiner\plans\step-1\.`},
+		{name: "windows dot dot traversal rejected", goos: "windows", target: `.\..\escape`, wantErr: "traversal"},
+		{name: "windows isolated dot dot traversal rejected", goos: "windows", target: `.steiner\.\..\escape`, wantErr: "traversal"},
 		{name: "windows shell metacharacter rejected", goos: "windows", target: `.steiner\plans\step-1;x`, wantErr: "shell metacharacters"},
 		{name: "windows control characters rejected", goos: "windows", target: ".steiner\\plans\\step-1\nchild", wantErr: "control characters"},
 	}
@@ -707,6 +713,10 @@ func TestNormalizeWorkflowHandoffTargetWindowsSeparators(t *testing.T) {
 		{name: "slash separators", target: ".steiner/plans/step-1"},
 		{name: "mixed separators", target: `.steiner\plans/step-1`},
 		{name: "trailing backslash", target: `.steiner\plans\step-1\`},
+		{name: "dot backslash prefix", target: `.\.steiner\plans\step-1`},
+		{name: "dot forward slash prefix", target: "./.steiner/plans/step-1"},
+		{name: "middle dot component", target: `.steiner\.\plans\step-1`},
+		{name: "terminal dot component", target: `.steiner\plans\step-1\.`},
 		{name: "drive absolute rejected", target: `C:\plans\step-1`, wantErr: "relative"},
 		{name: "unc absolute rejected", target: `\\server\share\step-1`, wantErr: "relative"},
 		{name: "rooted slash rejected", target: `/plans/step-1`, wantErr: "must be under"},
@@ -742,6 +752,46 @@ func TestNormalizeWorkflowHandoffTargetWindowsSeparators(t *testing.T) {
 				t.Fatalf("absTarget = %q, want %q", absTarget, absStep)
 			}
 		})
+	}
+}
+
+func TestWorkflowHandoffToolAcceptsWindowsDotPrefixTarget(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("asserts Windows path separator handling")
+	}
+
+	env, events := workflowHandoffTestEnv(t, true, nil)
+	env.WorkflowHandoffResponder = workflowHandoffDecisionResponder{
+		response: tool.WorkflowHandoffResponse{Accepted: true},
+		onRequest: func(req tool.WorkflowHandoffRequest) {
+			env.EventSink.Emit(output.NewWorkflowHandoffRequestedEvent(req.Next, req.Target, req.Message, req.Submission))
+		},
+	}
+
+	resultI, err := NewWorkflowHandoffTool(env).Handler(context.Background(), map[string]any{
+		"next":   "implement",
+		"target": `.\.steiner\plans\step-1`,
+	})
+	if err != nil {
+		t.Fatalf("handler error = %v", err)
+	}
+
+	result, ok := resultI.(tool.WorkflowHandoffAccepted)
+	if !ok {
+		t.Fatalf("result type = %T, want tool.WorkflowHandoffAccepted", resultI)
+	}
+	if got, want := result.Transition.Target, ".steiner/plans/step-1"; got != want {
+		t.Fatalf("Transition.Target = %q, want %q", got, want)
+	}
+	if len(*events) != 1 {
+		t.Fatalf("events len = %d, want 1", len(*events))
+	}
+	payload, ok := (*events)[0].Payload.(output.WorkflowHandoffEvent)
+	if !ok {
+		t.Fatalf("event payload type = %T, want output.WorkflowHandoffEvent", (*events)[0].Payload)
+	}
+	if got, want := payload.Target, ".steiner/plans/step-1"; got != want {
+		t.Fatalf("event payload target = %q, want %q", got, want)
 	}
 }
 
