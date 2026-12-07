@@ -22,7 +22,6 @@ func openStreamFile(path string) (*os.File, error) {
 }
 
 // replaceStream replaces path with tmpPath. A Unix rename over a file another
-// process holds open already replaces it.
-func replaceStream(tmpPath, path string) error {
-	return os.Rename(tmpPath, path)
-}
+// process holds open already replaces it. Tests replace it to inject a failed
+// replacement.
+var replaceStream = os.Rename

@@ -2,8 +2,10 @@ package diagnostics
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -165,6 +167,35 @@ func TestRetentionReplacesStreamHeldByPeer(t *testing.T) {
 	}
 	if os.SameFile(held, active) {
 		t.Error("peer handle still names the active stream, want the replacement visible")
+	}
+}
+
+// TestRetentionRemovesTempFileWhenReplaceFails covers the error path: a failed
+// replacement returns the error, leaves the original file untouched and removes
+// the retained copy's temp file.
+func TestRetentionRemovesTempFileWhenReplaceFails(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "cache.jsonl")
+	seedStream(t, path, 40*24*time.Hour, 2*24*time.Hour)
+
+	orig := replaceStream
+	t.Cleanup(func() { replaceStream = orig })
+	replaceStream = func(string, string) error { return errors.New("boom") }
+
+	_, err := New(Options{Dir: dir, Streams: Streams{Cache: true}, RetentionDays: 30})
+	if err == nil || !strings.Contains(err.Error(), "replace diagnostics stream after retention: boom") {
+		t.Fatalf("New() error = %v, want the failed replacement", err)
+	}
+	temps, err := filepath.Glob(path + ".prune-*")
+	if err != nil {
+		t.Fatalf("glob temp files: %v", err)
+	}
+	if len(temps) != 0 {
+		t.Errorf("retention temp files = %v, want none after a failed replacement", temps)
+	}
+	records := readRecords(t, path)
+	if len(records) != 2 {
+		t.Errorf("records = %d, want the original file untouched at 2", len(records))
 	}
 }
 
