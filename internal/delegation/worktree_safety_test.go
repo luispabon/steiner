@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -97,9 +98,10 @@ func TestSpacedProjectRoot_ProvisionRefusesRegisteredWorktree(t *testing.T) {
 	}
 }
 
-// TestProvisionCodeWorktree_FailsClosedWhenRegisteredListFails forces the
-// listing to fail after git worktree prune succeeded. Provisioning must stop
-// before RemoveAll and leave the registered checkout intact.
+// TestProvisionCodeWorktree_FailsClosedWhenRegisteredListFails simulates Git
+// where both porcelain modes fail after git worktree prune succeeded.
+// Provisioning must stop before RemoveAll, surface both errors, and leave the
+// registered checkout intact.
 func TestProvisionCodeWorktree_FailsClosedWhenRegisteredListFails(t *testing.T) {
 	ctx := context.Background()
 	repo := setupTestRepo(t)
@@ -114,18 +116,23 @@ func TestProvisionCodeWorktree_FailsClosedWhenRegisteredListFails(t *testing.T) 
 		t.Fatalf("write sentinel file: %v", err)
 	}
 
-	original := listRegisteredWorktrees
-	t.Cleanup(func() { listRegisteredWorktrees = original })
-	listRegisteredWorktrees = func(context.Context, string, HostGitOptions) ([]CodeWorktree, error) {
-		return nil, errors.New("forced worktree list failure")
+	original := worktreeListGitOutput
+	t.Cleanup(func() { worktreeListGitOutput = original })
+	worktreeListGitOutput = func(_ context.Context, _ string, _ HostGitOptions, args ...string) (string, error) {
+		if slices.Contains(args, "-z") {
+			return "", errors.New("simulated git without -z")
+		}
+		return "", errors.New("simulated newline listing failure")
 	}
 
 	_, err = ProvisionCodeWorktree(ctx, repo, "guard-list")
 	if !errors.Is(err, ErrWorktreeProvisioning) {
 		t.Fatalf("provision error = %v, want ErrWorktreeProvisioning", err)
 	}
-	if !strings.Contains(err.Error(), "forced worktree list failure") {
-		t.Errorf("provision error = %v, want the listing failure surfaced", err)
+	for _, want := range []string{"list registered worktrees", "simulated git without -z", "simulated newline listing failure"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("provision error = %v, want %q surfaced", err, want)
+		}
 	}
 	if got, rerr := os.ReadFile(sentinel); rerr != nil || string(got) != "keep me" {
 		t.Fatalf("registered worktree data lost after listing failure: got %q, error %v", got, rerr)

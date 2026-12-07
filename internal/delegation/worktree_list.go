@@ -2,6 +2,7 @@ package delegation
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"runtime"
@@ -101,47 +102,130 @@ func listWorktreeEntries(ctx context.Context, projectRoot string) ([]CodeWorktre
 	return listWorktreeEntriesHost(ctx, projectRoot, HostGitOptions{})
 }
 
+// worktreeListGitOutput is a test seam for the two porcelain flavors so tests
+// can simulate Git versions without -z support.
+var worktreeListGitOutput = gitOutputHost
+
 func listWorktreeEntriesHost(ctx context.Context, projectRoot string, options HostGitOptions) ([]CodeWorktree, error) {
-	out, err := gitOutputHost(ctx, projectRoot, options, "worktree", "list", "--porcelain", "-z")
-	if err != nil {
-		return nil, err
+	zOut, zErr := worktreeListGitOutput(ctx, projectRoot, options, "worktree", "list", "--porcelain", "-z")
+	if zErr == nil {
+		entries, err := parseWorktreeListPorcelainZ(zOut)
+		if err == nil {
+			return entries, nil
+		}
+		zErr = err
 	}
 
-	return parseWorktreeListPorcelain(out), nil
+	// Git before 2.36 has no worktree list -z; fall back to newline porcelain.
+	out, err := worktreeListGitOutput(ctx, projectRoot, options, "worktree", "list", "--porcelain")
+	if err != nil {
+		return nil, fmt.Errorf("list worktrees: %w", errors.Join(zErr, err))
+	}
+	entries, err := parseWorktreeListPorcelainNewline(out)
+	if err != nil {
+		return nil, fmt.Errorf("list worktrees: %w", errors.Join(zErr, err))
+	}
+	return entries, nil
 }
 
-// parseWorktreeListPorcelain parses git worktree list --porcelain -z output.
-// The -z form keeps paths verbatim instead of quoting or splitting them, so a
-// path may contain spaces, quotes, or newlines. Fields are NUL-terminated and
-// records end with an empty field. Paths are stored cleaned and in the host's
-// native separator form because Git emits forward slashes on Windows.
-func parseWorktreeListPorcelain(out string) []CodeWorktree {
-	var worktrees []CodeWorktree
-	path := ""
-	branch := ""
-	flush := func() {
-		if path == "" {
-			return
-		}
-		worktrees = append(worktrees, CodeWorktree{Path: path, Branch: branch})
-		path = ""
-		branch = ""
-	}
+// worktreeRecord accumulates the attributes of one porcelain record.
+type worktreeRecord struct {
+	path   string
+	branch string
+	seen   bool
+}
 
+func (r *worktreeRecord) reset() {
+	r.path = ""
+	r.branch = ""
+	r.seen = false
+}
+
+// add consumes one porcelain attribute. A non-worktree attribute before the
+// worktree line, an empty path, and a duplicate worktree line are protocol
+// errors. Unknown attributes after the worktree line are ignored so newer Git
+// fields do not fail the listing.
+func (r *worktreeRecord) add(field string) error {
+	switch {
+	case strings.HasPrefix(field, "worktree "):
+		if r.seen {
+			return errors.New("duplicate worktree attribute")
+		}
+		path := strings.TrimPrefix(field, "worktree ")
+		if path == "" {
+			return errors.New("worktree attribute has an empty path")
+		}
+		r.seen = true
+		r.path = filepath.Clean(filepath.FromSlash(path))
+	case field == "worktree":
+		return errors.New("worktree attribute has an empty path")
+	case !r.seen:
+		return fmt.Errorf("attribute %q before worktree", field)
+	case strings.HasPrefix(field, "branch "):
+		ref := strings.TrimPrefix(field, "branch ")
+		r.branch = strings.TrimPrefix(ref, "refs/heads/")
+	}
+	return nil
+}
+
+func (r *worktreeRecord) entry() (CodeWorktree, bool) {
+	if !r.seen {
+		return CodeWorktree{}, false
+	}
+	return CodeWorktree{Path: r.path, Branch: r.branch}, true
+}
+
+// parseWorktreeListPorcelainZ parses git worktree list --porcelain -z output.
+// Fields are NUL-terminated and each record ends with an empty field, so
+// non-empty output must end in two NULs. The -z form keeps paths verbatim, so
+// a path may contain spaces, quotes, or newlines. Paths are stored cleaned and
+// in the host's native separator form because Git emits forward slashes on
+// Windows.
+func parseWorktreeListPorcelainZ(out string) ([]CodeWorktree, error) {
+	if out == "" {
+		return nil, nil
+	}
+	if !strings.HasSuffix(out, "\x00\x00") {
+		return nil, errors.New("worktree list output is missing its record terminator")
+	}
+	var worktrees []CodeWorktree
+	var record worktreeRecord
 	for _, field := range strings.Split(out, "\x00") {
 		if field == "" {
-			flush()
+			if entry, ok := record.entry(); ok {
+				worktrees = append(worktrees, entry)
+			}
+			record.reset()
 			continue
 		}
-		switch {
-		case strings.HasPrefix(field, "worktree "):
-			path = filepath.Clean(filepath.FromSlash(strings.TrimPrefix(field, "worktree ")))
-		case strings.HasPrefix(field, "branch "):
-			ref := strings.TrimPrefix(field, "branch ")
-			branch = strings.TrimPrefix(ref, "refs/heads/")
+		if err := record.add(field); err != nil {
+			return nil, err
 		}
 	}
-	flush()
+	return worktrees, nil
+}
 
-	return worktrees
+// parseWorktreeListPorcelainNewline parses git worktree list --porcelain
+// output. Records end at an empty line; EOF also ends the last record. This is
+// the fallback for Git older than 2.36, which lacks -z, so a path containing a
+// newline cannot be represented in this mode.
+func parseWorktreeListPorcelainNewline(out string) ([]CodeWorktree, error) {
+	var worktrees []CodeWorktree
+	var record worktreeRecord
+	for _, line := range strings.Split(out, "\n") {
+		if line == "" {
+			if entry, ok := record.entry(); ok {
+				worktrees = append(worktrees, entry)
+			}
+			record.reset()
+			continue
+		}
+		if err := record.add(line); err != nil {
+			return nil, err
+		}
+	}
+	if entry, ok := record.entry(); ok {
+		worktrees = append(worktrees, entry)
+	}
+	return worktrees, nil
 }
