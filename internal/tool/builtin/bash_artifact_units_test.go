@@ -24,7 +24,6 @@ func TestBashResultAlwaysEmitsExitCode(t *testing.T) {
 
 func TestBashArtifactReadBackLimitations(t *testing.T) {
 	t.Parallel()
-	skipUnlessUnix(t)
 	dir := t.TempDir()
 	policy := tool.NewPathPolicy(dir, config.PathsConfig{})
 	readDef := NewReadTool(Env{WorkDir: dir, PathPolicy: &policy})
@@ -65,7 +64,6 @@ func TestBashArtifactReadBackLimitations(t *testing.T) {
 
 func TestBashNoticeKeptWithinBudget(t *testing.T) {
 	t.Parallel()
-	skipUnlessUnix(t)
 	const budget = 400
 	res := runBashInDir(t, t.TempDir(), map[string]any{"command": "seq 1 5000; sleep 30", "timeout_seconds": 1, "max_output_bytes": budget})
 	if !res.TimedOut || len(res.Output) > budget {
@@ -78,7 +76,6 @@ func TestBashNoticeKeptWithinBudget(t *testing.T) {
 
 func TestBashMessageUnitsCleanVersusRaw(t *testing.T) {
 	t.Parallel()
-	skipUnlessUnix(t)
 	cmd := "yes x | head -c 5000000"
 	clean := runBashInDir(t, t.TempDir(), map[string]any{"command": cmd, "max_output_bytes": 500})
 	for _, want := range []string{"raw source bytes (rendered size unknown)", "capture gap", "rendered bytes"} {

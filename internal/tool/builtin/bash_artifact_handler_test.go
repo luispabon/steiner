@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 
@@ -22,13 +21,6 @@ func runBashInDir(t *testing.T, dir string, input map[string]any) *BashResult {
 		t.Fatalf("handler: %v", err)
 	}
 	return resI.(*BashResult)
-}
-
-func skipUnlessUnix(t *testing.T) {
-	t.Helper()
-	if runtime.GOOS == "windows" {
-		t.Skip("artifact store is unix only")
-	}
 }
 
 func TestBashHandlerNoArtifactUnderLimit(t *testing.T) {
@@ -52,7 +44,6 @@ func TestBashHandlerNoArtifactUnderLimit(t *testing.T) {
 
 func TestBashHandlerCompleteArtifact(t *testing.T) {
 	t.Parallel()
-	skipUnlessUnix(t)
 	for _, raw := range []bool{false, true} {
 		dir := t.TempDir()
 		res := runBashInDir(t, dir, map[string]any{"command": "seq 1 20000; echo oops >&2", "max_output_bytes": 300, "raw_output": raw})
@@ -82,7 +73,6 @@ func TestBashHandlerCompleteArtifact(t *testing.T) {
 
 func TestBashHandlerNonzeroExitStderrPriority(t *testing.T) {
 	t.Parallel()
-	skipUnlessUnix(t)
 	res := runBashInDir(t, t.TempDir(), map[string]any{"command": "seq 1 5000; echo FATAL >&2; (exit 4)", "max_output_bytes": 200})
 	if res.ExitCode != 4 || !strings.Contains(res.Output, "[stderr]\nFATAL\n") || len(res.Output) > 200 {
 		t.Errorf("exit=%d output=%q", res.ExitCode, res.Output)
@@ -91,7 +81,6 @@ func TestBashHandlerNonzeroExitStderrPriority(t *testing.T) {
 
 func TestBashHandlerCaptureLossIsPartial(t *testing.T) {
 	t.Parallel()
-	skipUnlessUnix(t)
 	dir := t.TempDir()
 	res := runBashInDir(t, dir, map[string]any{"command": "yes x | head -c 5000000; echo LAST", "max_output_bytes": 500})
 	if res.ArtifactStatus != "partial" || res.FilePath == "" || res.ExitCode != 0 {
@@ -108,7 +97,6 @@ func TestBashHandlerCaptureLossIsPartial(t *testing.T) {
 
 func TestBashHandlerArtifactCapHit(t *testing.T) {
 	t.Parallel()
-	skipUnlessUnix(t)
 	// 1.5 MiB is fully captured (head and tail cover it) but exceeds the 1 MiB artifact cap.
 	res := runBashInDir(t, t.TempDir(), map[string]any{"command": "yes x | head -c 1572864", "max_output_bytes": 500})
 	if res.ArtifactStatus != "partial" || !res.ArtifactLimitHit {
@@ -121,7 +109,6 @@ func TestBashHandlerArtifactCapHit(t *testing.T) {
 
 func TestBashHandlerTimeoutArtifactPartial(t *testing.T) {
 	t.Parallel()
-	skipUnlessUnix(t)
 	res := runBashInDir(t, t.TempDir(), map[string]any{"command": "seq 1 5000; sleep 30", "timeout_seconds": 1, "max_output_bytes": 300})
 	if !res.TimedOut || res.ExitCode == 0 || res.ArtifactStatus != "partial" || res.FilePath == "" || res.ArtifactLimitHit {
 		t.Errorf("%+v", res)
@@ -133,7 +120,6 @@ func TestBashHandlerTimeoutArtifactPartial(t *testing.T) {
 
 func TestBashHandlerSaveFailureKeepsOutcome(t *testing.T) {
 	t.Parallel()
-	skipUnlessUnix(t)
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, ".steiner"), []byte("x"), 0o600); err != nil {
 		t.Fatal(err)

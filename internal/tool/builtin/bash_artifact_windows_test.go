@@ -9,15 +9,11 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"strings"
-	"sync"
 	"syscall"
 	"testing"
 	"time"
 )
-
-var bashArtifactNameRE = regexp.MustCompile(`^\.steiner/tmp/bash-output/[0-9a-f]{32}\.log$`)
 
 // mustJunction creates a directory junction at link pointing at target.
 // Junctions need no Windows symlink privilege, unlike symbolic links.
@@ -387,42 +383,6 @@ func TestBashArtifactWindowsFileSwapDetected(t *testing.T) {
 				t.Errorf("entry should be gone: %v", err)
 			}
 		})
-	}
-}
-
-func TestBashArtifactWindowsConcurrentUnique(t *testing.T) {
-	dir := t.TempDir()
-	const n = 32
-	paths := make([]string, n)
-	errs := make([]error, n)
-	var wg sync.WaitGroup
-	for i := range n {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			paths[i], errs[i] = saveBashArtifact(dir, []byte{byte(i)})
-		}()
-	}
-	wg.Wait()
-	seen := map[string]bool{}
-	for i := range n {
-		if errs[i] != nil {
-			t.Fatalf("save %d: %v", i, errs[i])
-		}
-		if seen[paths[i]] {
-			t.Fatalf("duplicate path %q", paths[i])
-		}
-		seen[paths[i]] = true
-		got, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(paths[i])))
-		if err != nil || len(got) != 1 || got[0] != byte(i) {
-			t.Fatalf("path %q content = %v, %v", paths[i], got, err)
-		}
-	}
-}
-
-func TestBashArtifactWindowsMissingWorkDir(t *testing.T) {
-	if _, err := saveBashArtifact(filepath.Join(t.TempDir(), "missing"), []byte("x")); err == nil {
-		t.Fatal("expected error for missing workDir")
 	}
 }
 
