@@ -162,6 +162,29 @@ func TestRenderToolCallFrameCollapsesMultilineArgs(t *testing.T) {
 		})
 	}
 }
+func TestRenderToolCallGroupPrewrapIsVisualNoop(t *testing.T) {
+	t.Parallel()
+	buffer := &contentBuffer{styles: testStyles(theme.AccentAmber)}
+	const width = 40
+	innerWidth := toolCallInnerWidth(width)
+
+	for _, body := range []string{strings.Repeat("x", 100), "before\t" + strings.Repeat("y", 50)} {
+		tc := &toolCallSegment{tool: "bash", args: "echo", body: body, collapsed: false}
+		frame := buffer.renderToolCallFrame(tc, innerWidth)
+		want := buffer.renderToolCallBox(frame, "bash", width)
+		group := &toolCallGroupSegment{tool: "bash", entries: []*toolCallSegment{tc}}
+		got := buffer.renderToolCallGroup(group, width)
+		if got != want {
+			t.Fatalf("prewrapped group differs from raw frame rendering")
+		}
+		for _, line := range strings.Split(stripANSI(got), "\n") {
+			if lipgloss.Width(line) > width {
+				t.Fatalf("rendered line width %d exceeds box width %d: %q", lipgloss.Width(line), width, line)
+			}
+		}
+	}
+}
+
 func TestRenderToolCallGroupMixedUsesDefaultBorder(t *testing.T) {
 	t.Parallel()
 

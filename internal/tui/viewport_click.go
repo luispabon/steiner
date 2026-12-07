@@ -137,7 +137,7 @@ func (b *contentBuffer) toolCallGroupEntryAtRow(group *toolCallGroupSegment, row
 	}
 	row := rowInSegment - 1
 	for i, tc := range group.entries {
-		frameRows := b.toolCallFrameRowCount(tc, width)
+		frameRows := b.toolCallGroupEntryRows(tc, width)
 		if row < frameRows {
 			return i
 		}
@@ -150,6 +150,23 @@ func (b *contentBuffer) toolCallGroupEntryAtRow(group *toolCallGroupSegment, row
 		}
 	}
 	return -1
+}
+
+func (b *contentBuffer) toolCallGroupEntryTopRow(group *toolCallGroupSegment, idx, width int) (int, bool) {
+	if group == nil || idx < 0 || idx >= len(group.entries) {
+		return 0, false
+	}
+	row := 1
+	for i, tc := range group.entries {
+		if i == idx {
+			return row, true
+		}
+		row += b.toolCallGroupEntryRows(tc, width)
+		if i < len(group.entries)-1 {
+			row++
+		}
+	}
+	return 0, false
 }
 
 // delegationGroupEntryAtRow maps a rendered row of a delegation group segment to
@@ -176,11 +193,8 @@ func (b *contentBuffer) delegationGroupEntryAtRow(group *delegationGroupSegment,
 	return -1, -1
 }
 
-func (b *contentBuffer) toolCallFrameRowCount(tc *toolCallSegment, width int) int {
-	if tc == nil {
-		return 0
-	}
-	frame := b.renderToolCallFrame(tc, width)
+func (b *contentBuffer) toolCallGroupEntryRows(tc *toolCallSegment, width int) int {
+	frame := b.toolCallGroupEntryFrame(tc, toolCallInnerWidth(width))
 	if frame == "" {
 		return 0
 	}
