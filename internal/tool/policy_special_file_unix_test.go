@@ -13,9 +13,6 @@ import (
 	"github.com/luispabon/steiner/internal/config"
 )
 
-// TestPolicy_ResolveReadEntryPath_AllowsSpecialFilesButHonorsBlockedPaths
-// proves listing a special file is allowed while reading it is denied, and
-// that blocked paths still deny both.
 func TestPolicy_ResolveReadPath_RejectsSpecialFiles(t *testing.T) {
 	policy := NewPathPolicy(t.TempDir(), config.PathsConfig{})
 
@@ -89,6 +86,9 @@ func TestPolicy_ResolveReadPath_RejectsSpecialFiles(t *testing.T) {
 	}
 }
 
+// TestPolicy_ResolveReadEntryPath_AllowsSpecialFilesButHonorsBlockedPaths
+// proves listing a special file is allowed while reading it is denied, and
+// that blocked paths still deny both.
 func TestPolicy_ResolveReadEntryPath_AllowsSpecialFilesButHonorsBlockedPaths(t *testing.T) {
 	root := t.TempDir()
 	fifo := filepath.Join(root, "pipe")

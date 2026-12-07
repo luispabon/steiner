@@ -896,6 +896,43 @@ func TestPathPolicy_WithVirtualTmpRequest(t *testing.T) {
 	})
 }
 
+func TestPolicy_ResolveReadPath_AllowsRegularFilesDirectoriesAndMissingPaths(t *testing.T) {
+	policy := NewPathPolicy(t.TempDir(), config.PathsConfig{})
+
+	tests := []struct {
+		name  string
+		setup func(tmpdir string) string
+	}{
+		{
+			name: "allows regular file",
+			setup: func(tmpdir string) string {
+				regPath := filepath.Join(tmpdir, "regular.txt")
+				if err := os.WriteFile(regPath, []byte("data"), 0o644); err != nil {
+					t.Fatalf("create regular file: %v", err)
+				}
+				return regPath
+			},
+		},
+		{
+			name:  "allows directory",
+			setup: func(tmpdir string) string { return tmpdir },
+		},
+		{
+			name:  "allows non-existent path",
+			setup: func(tmpdir string) string { return filepath.Join(tmpdir, "nonexistent", "path.txt") },
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			path := tc.setup(policy.Root())
+			if _, err := policy.ResolveReadPath(path); err != nil {
+				t.Fatalf("ResolveReadPath(%q) error = %v, want nil", path, err)
+			}
+		})
+	}
+}
+
 func TestPolicy_RestrictWritesTo_AllowsWritesInAllowlist(t *testing.T) {
 	policy := NewPathPolicy("/project", config.PathsConfig{})
 	restricted := policy.RestrictWritesTo(filepath.Join(policy.Root(), ".steiner/plans"))
