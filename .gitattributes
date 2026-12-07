@@ -1,3 +1,6 @@
+# Keep golden-file comparisons byte-identical on Windows.
+* text=auto eol=lf
+
 # Keep the generated notice inventory byte-identical on every platform: the
 # -check mode compares bytes, and Git for Windows would otherwise check this
 # file out with CRLF line endings.
