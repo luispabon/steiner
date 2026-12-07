@@ -183,9 +183,17 @@ func TestIsBlockedBashPath(t *testing.T) {
 		{"stub with forward slashes", `C:/Windows/System32/bash.exe`, `C:\Windows`, true},
 		{"stub below System32", `C:\Windows\System32\wsl\bash.exe`, `C:\Windows`, true},
 		{"SystemRoot with trailing separator", `C:\Windows\System32\bash.exe`, `C:\Windows\`, true},
+		{"verbatim System32 path", `\\?\C:\Windows\System32\bash.exe`, `C:\Windows`, true},
+		{"device System32 path", `\??\C:\Windows\System32\bash.exe`, `C:\Windows`, true},
+		{"device drive System32 path", `\\.\C:\Windows\System32\bash.exe`, `C:\Windows`, true},
+		{"verbatim SystemRoot", `C:\Windows\System32\bash.exe`, `\\?\C:\Windows`, true},
+		{"verbatim path leaving System32", `\\?\C:\Windows\System32\..\Git\usr\bin\bash.exe`, `C:\Windows`, false},
+		{"verbatim safe Git path", `\\?\C:\Program Files\Git\usr\bin\bash.exe`, `C:\Windows`, false},
+		{"device safe Git path", `\\.\C:\Program Files\Git\usr\bin\bash.exe`, `C:\Windows`, false},
+		{"verbatim WindowsApps path", `\\?\C:\Program Files\WindowsApps\Vendor.App\bash.exe`, `C:\Windows`, true},
 		{"cleaned dot-dot leaves System32", `C:\Windows\System32\..\Git\usr\bin\bash.exe`, `C:\Windows`, false},
 		{"other drive System32 is not blocked", `D:\Tools\System32\bash.exe`, `C:\Windows`, false},
-		{"empty SystemRoot leaves no boundary", `C:\Windows\System32\bash.exe`, ``, false},
+		{"empty SystemRoot falls back to C:\\Windows", `C:\Windows\System32\bash.exe`, ``, true},
 		{"System32 prefix lookalike", `C:\Windows\System32x\bash.exe`, `C:\Windows`, false},
 		{"System322 lookalike", `C:\Tools\System322\bash.exe`, `C:\Windows`, false},
 		{"Windows directory without System32", `C:\Windows\bash.exe`, `C:\Windows`, false},
@@ -198,6 +206,39 @@ func TestIsBlockedBashPath(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			if got := isBlockedBashPath(tt.path, tt.systemRoot); got != tt.want {
 				t.Errorf("isBlockedBashPath(%q, %q) = %v, want %v", tt.path, tt.systemRoot, got, tt.want)
+			}
+		})
+	}
+}
+
+func TestWindowsSystemRootFallbacks(t *testing.T) {
+	tests := []struct {
+		name string
+		env  map[string]string
+		want string
+	}{
+		{
+			name: "SystemRoot wins over windir",
+			env:  map[string]string{"SystemRoot": `C:\Windows`, "windir": `D:\WinNT`},
+			want: `C:\Windows`,
+		},
+		{
+			name: "windir when SystemRoot is empty",
+			env:  map[string]string{"windir": `D:\WinNT`},
+			want: `D:\WinNT`,
+		},
+		{
+			name: "literal fallback when both are empty",
+			env:  map[string]string{},
+			want: `C:\Windows`,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			p := newFakeWindowsProbe()
+			p.env = tt.env
+			if got := windowsSystemRoot(p.probe()); got != tt.want {
+				t.Errorf("windowsSystemRoot = %q, want %q", got, tt.want)
 			}
 		})
 	}

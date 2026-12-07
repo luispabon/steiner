@@ -74,7 +74,7 @@ func resolvePlatformBashLaunch(override string, probe bashProbe) (bashLaunch, er
 // is an error; it never falls back to discovery.
 func resolveWindowsOverride(override string, probe bashProbe) (bashLaunch, error) {
 	notFound := fmt.Errorf("bash not found at %q (shell.bash_path)", override)
-	if isBlockedBashPath(override, probe.getenv("SystemRoot")) {
+	if isBlockedBashPath(override, windowsSystemRoot(probe)) {
 		return bashLaunch{}, notFound
 	}
 	// The configured path must exist itself; remapping a bin\ path to usr\bin
@@ -137,7 +137,7 @@ func pathAncestors(dir string) []string {
 // gitRootLaunch builds the launch for a Git install rooted at root, or reports
 // false when root is blocked or does not hold usr\bin\bash.exe.
 func gitRootLaunch(root string, probe bashProbe) (bashLaunch, bool) {
-	if root == "" || isBlockedBashPath(root, probe.getenv("SystemRoot")) {
+	if root == "" || isBlockedBashPath(root, windowsSystemRoot(probe)) {
 		return bashLaunch{}, false
 	}
 	bashPath := filepath.Join(root, "usr", "bin", "bash.exe")
@@ -165,22 +165,37 @@ func gitRootForBash(path string) (string, bool) {
 	return root, true
 }
 
+// defaultWindowsRoot is the conventional Windows directory used when neither
+// SystemRoot nor windir is set, so System32 stays blocked without them.
+const defaultWindowsRoot = `C:\Windows`
+
+// windowsSystemRoot returns the Windows directory that bounds System32:
+// SystemRoot, then windir, then defaultWindowsRoot.
+func windowsSystemRoot(probe bashProbe) string {
+	for _, key := range []string{"SystemRoot", "windir"} {
+		if root := probe.getenv(key); root != "" {
+			return root
+		}
+	}
+	return defaultWindowsRoot
+}
+
 // isBlockedBashPath reports whether path is a bash steiner cannot use: one
-// under %SystemRoot%\System32 (the WSL stub) or a Store alias with a
-// WindowsApps component. Checks are lexical on the cleaned path, so nearby
-// names such as System322 and MyWindowsApps stay usable. An empty systemRoot
-// leaves no System32 boundary to match.
+// under <SystemRoot>\System32 (the WSL stub) or a Store alias with a
+// WindowsApps component. Checks are lexical: device prefixes are stripped and
+// the path is cleaned, but UNC paths, symlinks, junctions and short names are
+// not resolved. Nearby names such as System32x and MyWindowsApps stay usable.
 func isBlockedBashPath(path, systemRoot string) bool {
-	components := windowsPathComponents(filepath.Clean(path))
+	if systemRoot == "" {
+		systemRoot = defaultWindowsRoot
+	}
+	components := windowsPathComponents(cleanWindowsPath(path))
 	for _, component := range components {
 		if strings.EqualFold(component, "WindowsApps") {
 			return true
 		}
 	}
-	if systemRoot == "" {
-		return false
-	}
-	rootComponents := windowsPathComponents(filepath.Clean(systemRoot))
+	rootComponents := windowsPathComponents(cleanWindowsPath(systemRoot))
 	if len(components) <= len(rootComponents) {
 		return false
 	}
@@ -190,6 +205,21 @@ func isBlockedBashPath(path, systemRoot string) bool {
 		}
 	}
 	return strings.EqualFold(components[len(rootComponents)], "System32")
+}
+
+// cleanWindowsPath strips verbatim and device prefixes and cleans the result,
+// so a prefixed path cannot hide a System32 or WindowsApps component.
+func cleanWindowsPath(path string) string {
+	for _, prefix := range []string{`\\?\`, `\??\`, `\\.\`} {
+		for {
+			rest, ok := strings.CutPrefix(path, prefix)
+			if !ok {
+				break
+			}
+			path = rest
+		}
+	}
+	return filepath.Clean(path)
 }
 
 // windowsPathComponents splits a path on either Windows separator.

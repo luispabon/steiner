@@ -230,6 +230,17 @@ func TestResolvePlatformBashLaunchWindowsSkipsUnsafeRoots(t *testing.T) {
 			env:      map[string]string{"SystemRoot": `c:\WINDOWS\`},
 		},
 		{
+			name:     "registry System32 root with windir fallback",
+			bash:     `C:\Windows\System32\usr\bin\bash.exe`,
+			registry: `C:\Windows\System32`,
+			env:      map[string]string{"windir": `C:\Windows`},
+		},
+		{
+			name:     "registry System32 root with literal fallback",
+			bash:     `C:\Windows\System32\usr\bin\bash.exe`,
+			registry: `C:\Windows\System32`,
+		},
+		{
 			name:   "PATH git under WindowsApps",
 			bash:   `C:\Program Files\WindowsApps\Vendor.App\usr\bin\bash.exe`,
 			gitExe: `C:\Program Files\WindowsApps\Vendor.App\cmd\git.exe`,
@@ -264,6 +275,19 @@ func TestResolvePlatformBashLaunchWindowsAllowsCleanedRootOutsideSystem32(t *tes
 		t.Fatalf("resolvePlatformBashLaunch: %v", err)
 	}
 	if launch.Path != `C:\Windows\Git\usr\bin\bash.exe` {
+		t.Errorf("Path = %q", launch.Path)
+	}
+}
+
+func TestResolvePlatformBashLaunchWindowsVerbatimGitRoot(t *testing.T) {
+	p := newFakeWindowsProbe(`\\?\C:\Git\usr\bin\bash.exe`)
+	p.registry[registryLocalMachine] = `\\?\C:\Git`
+
+	launch, err := resolvePlatformBashLaunch("", p.probe())
+	if err != nil {
+		t.Fatalf("resolvePlatformBashLaunch: %v", err)
+	}
+	if launch.Path != `\\?\C:\Git\usr\bin\bash.exe` {
 		t.Errorf("Path = %q", launch.Path)
 	}
 }
@@ -349,6 +373,11 @@ func TestResolvePlatformBashLaunchWindowsOverrideErrors(t *testing.T) {
 			name:     "System32 stub lowercase",
 			override: `c:\windows\system32\bash.exe`,
 			existing: []string{`c:\windows\system32\bash.exe`},
+		},
+		{
+			name:     "verbatim System32 stub",
+			override: `\\?\C:\Windows\System32\bash.exe`,
+			existing: []string{`\\?\C:\Windows\System32\bash.exe`},
 		},
 		{
 			name:     "WindowsApps alias",
