@@ -27,10 +27,23 @@ var bashArtifactDirs = []string{toolArtifactSteinerDir, toolArtifactTmpDir, bash
 // returned. Cleanup unlinks only a name that still refers to our own inode. The leaf directory is forced to mode 0700 (failing if
 // it is not owned by the current user); .steiner and .steiner/tmp keep their
 // existing permissions. Not guaranteed: if the directories are renamed away
-// and back, or workDir itself is swapped, the check cannot tell. On non-unix
-// platforms the function always fails: os.Root follows in-root symlinks and
-// Go exposes no portable no-follow directory open there, so no-redirection
-// cannot be guaranteed. Escalate if non-unix support is required.
+// and back, or workDir itself is swapped, the check cannot tell.
+//
+// Guarantees (windows): directories are opened with os.Root relative to
+// workDir, and every component is refused when Lstat reports a reparse point
+// (symlink or junction) or a plain file, even one staying inside workDir. The
+// opened directory must still be the object Lstat reported, and the leaf is
+// re-walked from the workDir root before the artifact is accepted, so a swap
+// after the open is detected. Cleanup deletes only the file whose identity
+// matches the one written. 0700 and 0600 are passed to Mkdir and OpenFile but
+// Windows applies ACL inheritance, so they do not give Unix-style privacy.
+// os.Root binds operations to the opened directory object: if that directory
+// is moved elsewhere after it is opened, the handle follows it there. The
+// guarantee is confinement to the opened directories, not to their future
+// paths under workDir.
+//
+// On other platforms the function always fails. Escalate if support is
+// required.
 func saveBashArtifact(workDir string, body []byte) (string, error) {
 	return (&bashArtifactStore{workDir: workDir}).save(body)
 }
