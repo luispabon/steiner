@@ -4,6 +4,7 @@ package proctree
 
 import (
 	"bufio"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -22,43 +23,74 @@ func TestProcessTreeLifecycle(t *testing.T) {
 		return
 	}
 
-	for _, closeOnly := range []bool{false, true} {
-		name := "kill"
-		if closeOnly {
-			name = "close"
-		}
-		t.Run(name, func(t *testing.T) {
+	var nilTree *Tree
+	if err := nilTree.Kill(); err != nil {
+		t.Fatalf("nil Kill: %v", err)
+	}
+	if err := nilTree.Close(); err != nil {
+		t.Fatalf("nil Close: %v", err)
+	}
+
+	for _, mode := range []string{"kill", "close", "concurrent"} {
+		t.Run(mode, func(t *testing.T) {
 			cmd, input, output := startTreeHelper(t)
 			tree, err := Attach(cmd)
 			if err != nil {
-				t.Fatal(err)
+				t.Fatalf("Attach: %v", err)
 			}
-			defer tree.Close()
+			t.Cleanup(func() {
+				if err := tree.Close(); err != nil {
+					t.Errorf("Close: %v", err)
+				}
+			})
 			if _, err := io.WriteString(input, "spawn\n"); err != nil {
 				t.Fatal(err)
 			}
-			grandchildPID, err := strconv.Atoi(strings.TrimSpace(readLine(t, output)))
+			line, err := readLineWithin(t, output, 5*time.Second)
+			if err != nil {
+				t.Fatal(err)
+			}
+			grandchildPID, err := strconv.Atoi(strings.TrimSpace(line))
 			if err != nil {
 				t.Fatalf("parse grandchild pid: %v", err)
 			}
 			rootHandle := openSyncProcess(t, uint32(cmd.Process.Pid))
-			defer windows.CloseHandle(rootHandle)
+			t.Cleanup(func() { _ = windows.CloseHandle(rootHandle) })
 			grandchildHandle := openSyncProcess(t, uint32(grandchildPID))
-			defer windows.CloseHandle(grandchildHandle)
-			if closeOnly {
+			t.Cleanup(func() { _ = windows.CloseHandle(grandchildHandle) })
+			switch mode {
+			case "kill":
+				if err := tree.Kill(); err != nil {
+					t.Fatal(err)
+				}
+				if err := tree.Kill(); err != nil {
+					t.Fatalf("repeated Kill: %v", err)
+				}
+			case "close":
 				if err := tree.Close(); err != nil {
 					t.Fatal(err)
 				}
-			} else if err := tree.Kill(); err != nil {
-				t.Fatal(err)
-			}
-			waitExited(t, rootHandle)
-			waitExited(t, grandchildHandle)
-			if closeOnly {
+				if err := tree.Close(); err != nil {
+					t.Fatalf("repeated Close: %v", err)
+				}
 				if err := tree.Kill(); err != nil {
 					t.Fatalf("Kill after Close: %v", err)
 				}
+			case "concurrent":
+				results := make(chan error, 2)
+				go func() { results <- tree.Kill() }()
+				go func() { results <- tree.Close() }()
+				for range 2 {
+					if err := <-results; err != nil {
+						t.Fatalf("concurrent Kill/Close: %v", err)
+					}
+				}
+				if err := tree.Close(); err != nil {
+					t.Fatalf("repeated concurrent Close: %v", err)
+				}
 			}
+			waitExited(t, rootHandle)
+			waitExited(t, grandchildHandle)
 		})
 	}
 }
@@ -86,11 +118,27 @@ func startTreeHelper(t *testing.T) (*exec.Cmd, io.WriteCloser, *bufio.Reader) {
 	}
 	outputPipe, err := cmd.StdoutPipe()
 	if err != nil {
+		_ = input.Close()
 		t.Fatal(err)
 	}
 	if err := cmd.Start(); err != nil {
+		_ = input.Close()
+		_ = outputPipe.Close()
 		t.Fatal(err)
 	}
+	t.Cleanup(func() {
+		_ = input.Close()
+		_ = outputPipe.Close()
+		if cmd.Process != nil {
+			_ = cmd.Process.Kill()
+		}
+		if err := cmd.Wait(); err != nil {
+			var exitErr *exec.ExitError
+			if !errors.As(err, &exitErr) {
+				t.Errorf("wait for helper: %v", err)
+			}
+		}
+	})
 	return cmd, input, bufio.NewReader(outputPipe)
 }
 
@@ -139,11 +187,23 @@ func waitExited(t *testing.T, handle windows.Handle) {
 	t.Fatal("process did not exit within 5 seconds")
 }
 
-func readLine(t *testing.T, reader *bufio.Reader) string {
+func readLineWithin(t *testing.T, reader *bufio.Reader, timeout time.Duration) (string, error) {
 	t.Helper()
-	line, err := reader.ReadString('\n')
-	if err != nil {
-		t.Fatalf("read helper output: %v", err)
+	result := make(chan struct {
+		line string
+		err  error
+	}, 1)
+	go func() {
+		line, err := reader.ReadString('\n')
+		result <- struct {
+			line string
+			err  error
+		}{line: line, err: err}
+	}()
+	select {
+	case line := <-result:
+		return line.line, line.err
+	case <-time.After(timeout):
+		return "", fmt.Errorf("timed out after %s waiting for helper handshake", timeout)
 	}
-	return line
 }
