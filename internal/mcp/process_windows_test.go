@@ -1,0 +1,459 @@
+//go:build windows
+
+package mcp
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"golang.org/x/sys/windows"
+)
+
+const (
+	treeHelperEnv       = "STEINER_MCP_TREE_HELPER"
+	treeHelperRecordEnv = "STEINER_MCP_TREE_RECORD"
+
+	treeHelperRoot       = "root"
+	treeHelperServer     = "server"
+	treeHelperStall      = "stall"
+	treeHelperGrandchild = "grandchild"
+)
+
+// TestMCPTreeHelperProcess is the re-exec target for the Windows process-tree
+// tests: root waits on stdin before spawning a grandchild, server is a minimal
+// MCP peer that spawns a grandchild after the transport attached the job, and
+// grandchild sleeps until the job kills it.
+func TestMCPTreeHelperProcess(t *testing.T) {
+	switch os.Getenv(treeHelperEnv) {
+	case treeHelperRoot:
+		treeRootHelper()
+	case treeHelperServer:
+		treeServerHelper(false)
+	case treeHelperStall:
+		treeServerHelper(true)
+	case treeHelperGrandchild:
+		for {
+			time.Sleep(time.Hour)
+		}
+	default:
+		t.Skip("helper process only")
+	}
+}
+
+func treeRootHelper() {
+	treeRecordPID("root", os.Getpid())
+	reader := bufio.NewReader(os.Stdin)
+	if _, err := reader.ReadString('\n'); err != nil {
+		os.Exit(2)
+	}
+	pid, err := treeSpawnGrandchild()
+	if err != nil {
+		os.Exit(3)
+	}
+	fmt.Println(pid)
+	_, _ = io.Copy(io.Discard, reader)
+	os.Exit(0)
+}
+
+// treeServerHelper speaks just enough JSON-RPC for ConnectSession. The
+// grandchild spawn is gated on the first request, which the client writes only
+// after releaseTransport.Connect attached the process to its Job Object.
+func treeServerHelper(stall bool) {
+	treeRecordPID("root", os.Getpid())
+	var spawnOnce sync.Once
+	spawn := func() { spawnOnce.Do(func() { _, _ = treeSpawnGrandchild() }) }
+
+	scanner := bufio.NewScanner(os.Stdin)
+	scanner.Buffer(make([]byte, 0, 64*1024), 1024*1024)
+	enc := json.NewEncoder(os.Stdout)
+	for scanner.Scan() {
+		var req struct {
+			ID     json.RawMessage `json:"id"`
+			Method string          `json:"method"`
+			Params json.RawMessage `json:"params"`
+		}
+		if err := json.Unmarshal(scanner.Bytes(), &req); err != nil || req.ID == nil {
+			continue
+		}
+		spawn()
+		if stall && req.Method == "initialize" {
+			time.Sleep(time.Hour)
+		}
+		resp := map[string]any{"jsonrpc": "2.0", "id": req.ID}
+		switch req.Method {
+		case "server/discover":
+			resp["error"] = map[string]any{"code": -32601, "message": "Method not found"}
+		case "initialize":
+			var params struct {
+				ProtocolVersion string `json:"protocolVersion"`
+			}
+			_ = json.Unmarshal(req.Params, &params)
+			resp["result"] = map[string]any{
+				"protocolVersion": params.ProtocolVersion,
+				"capabilities":    map[string]any{"tools": map[string]any{}},
+				"serverInfo":      map[string]any{"name": "tree-helper", "version": "0.0.1"},
+			}
+		case "tools/list":
+			resp["result"] = map[string]any{"tools": []map[string]any{{
+				"name":        "die",
+				"description": "exits the server",
+				"inputSchema": map[string]any{"type": "object"},
+			}}}
+		case "tools/call":
+			var params struct {
+				Name string `json:"name"`
+			}
+			_ = json.Unmarshal(req.Params, &params)
+			if params.Name == "die" {
+				os.Exit(0)
+			}
+			resp["result"] = map[string]any{"content": []map[string]any{{"type": "text", "text": "ok"}}}
+		case "ping":
+			resp["result"] = map[string]any{}
+		default:
+			resp["error"] = map[string]any{"code": -32601, "message": "Method not found"}
+		}
+		_ = enc.Encode(resp)
+	}
+	os.Exit(0)
+}
+
+// treeSpawnGrandchild starts a sleeping re-exec and records its pid.
+func treeSpawnGrandchild() (int, error) {
+	exe, err := os.Executable()
+	if err != nil {
+		return 0, err
+	}
+	cmd := exec.Command(exe, "-test.run=^TestMCPTreeHelperProcess$")
+	cmd.Env = append(os.Environ(), treeHelperEnv+"="+treeHelperGrandchild)
+	cmd.Stdin = strings.NewReader("")
+	if err := cmd.Start(); err != nil {
+		return 0, err
+	}
+	treeRecordPID("grandchild", cmd.Process.Pid)
+	// Intentionally not waited on: the job must kill the grandchild.
+	return cmd.Process.Pid, nil
+}
+
+func treeRecordPID(kind string, pid int) {
+	path := os.Getenv(treeHelperRecordEnv)
+	if path == "" {
+		return
+	}
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+	if err != nil {
+		return
+	}
+	defer f.Close()
+	_, _ = fmt.Fprintf(f, "%s=%d\n", kind, pid)
+}
+
+func TestWindowsBuildCommandInstallsTreeHolder(t *testing.T) {
+	cmd, _, holder, err := buildCommandTracked(context.Background(), ServerSpec{Command: "cmd.exe", Args: []string{"/c", "exit 0"}}, nil, io.Discard)
+	if err != nil {
+		t.Fatalf("buildCommandTracked: %v", err)
+	}
+	if holder == nil {
+		t.Fatal("applyProcessGroup returned no process tree holder")
+	}
+	if cmd.Cancel == nil {
+		t.Error("Cancel not set")
+	}
+	if cmd.WaitDelay != 5*time.Second {
+		t.Errorf("WaitDelay = %v, want 5s", cmd.WaitDelay)
+	}
+}
+
+// TestWindowsProcessTreeAttachAndKill proves an attached job kills a grandchild
+// that the server spawns after attachment, and that release is idempotent.
+func TestWindowsProcessTreeAttachAndKill(t *testing.T) {
+	spec := ServerSpec{
+		Command: treeTestExecutable(t),
+		Args:    []string{"-test.run=^TestMCPTreeHelperProcess$"},
+		Env:     map[string]string{treeHelperEnv: treeHelperRoot},
+	}
+	cmd, _, holder, err := buildCommandTracked(context.Background(), spec, nil, io.Discard)
+	if err != nil {
+		t.Fatalf("buildCommandTracked: %v", err)
+	}
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	holder.attach(cmd)
+	if _, err := io.WriteString(stdin, "spawn\n"); err != nil {
+		t.Fatal(err)
+	}
+	line := treeReadLine(t, stdout)
+	pid, err := strconv.Atoi(strings.TrimSpace(line))
+	if err != nil {
+		t.Fatalf("parse grandchild pid %q: %v", line, err)
+	}
+	handle := treeOpenHandle(t, pid)
+	defer windows.CloseHandle(handle)
+
+	holder.kill(cmd)
+	if err := cmd.Wait(); err != nil {
+		var exitErr *exec.ExitError
+		if !errors.As(err, &exitErr) {
+			t.Errorf("wait after tree kill: %v", err)
+		}
+	}
+	treeWaitExited(t, handle)
+	holder.release()
+	holder.release() // idempotent
+	holder.kill(cmd) // no-op after release
+	_ = stdin.Close()
+}
+
+// TestWindowsProcessTreeFallback covers the direct-process fallback when no job
+// was attached and the best-effort attach failure on an exited process.
+func TestWindowsProcessTreeFallback(t *testing.T) {
+	t.Run("no tree attached", func(t *testing.T) {
+		cmd := exec.Command(treeTestExecutable(t), "-test.run=^TestMCPTreeHelperProcess$")
+		cmd.Env = append(os.Environ(), treeHelperEnv+"="+treeHelperGrandchild)
+		if err := cmd.Start(); err != nil {
+			t.Fatal(err)
+		}
+		handle := treeOpenHandle(t, cmd.Process.Pid)
+		defer windows.CloseHandle(handle)
+		holder := &windowsProcessTree{}
+		holder.kill(cmd)
+		treeWaitExited(t, handle)
+		if err := cmd.Wait(); err != nil {
+			var exitErr *exec.ExitError
+			if !errors.As(err, &exitErr) {
+				t.Errorf("wait after direct kill: %v", err)
+			}
+		}
+		holder.release()
+	})
+
+	t.Run("attach fails on exited process", func(t *testing.T) {
+		cmd := exec.Command("cmd.exe", "/c", "exit 0")
+		if err := cmd.Start(); err != nil {
+			t.Fatal(err)
+		}
+		handle := treeOpenHandle(t, cmd.Process.Pid)
+		defer windows.CloseHandle(handle)
+		if err := cmd.Wait(); err != nil {
+			t.Fatalf("wait: %v", err)
+		}
+		treeWaitExited(t, handle)
+		holder := &windowsProcessTree{}
+		holder.attach(cmd)
+		if holder.tree != nil {
+			t.Fatal("attach on an exited process returned a tree")
+		}
+		holder.kill(cmd) // direct kill of an exited process is ignored
+		holder.release()
+	})
+}
+
+// TestWindowsMCPProcessTree covers the initial connect, a reconnect respawn,
+// and a failed connect: each server and its later grandchild must be gone.
+func TestWindowsMCPProcessTree(t *testing.T) {
+	t.Run("connect and close", func(t *testing.T) {
+		record := filepath.Join(t.TempDir(), "pids.txt")
+		sess, err := connectTreeSession(context.Background(), record, treeHelperServer)
+		if err != nil {
+			t.Fatalf("ConnectSession: %v", err)
+		}
+		watched := map[int]windows.Handle{}
+		defer treeCloseHandles(watched)
+		treeWaitPIDs(t, record, 2, watched, false)
+		if err := sess.Close(); err != nil {
+			t.Fatalf("Close: %v", err)
+		}
+		treeWaitWatchedExited(t, watched)
+	})
+
+	t.Run("reconnect", func(t *testing.T) {
+		record := filepath.Join(t.TempDir(), "pids.txt")
+		sess, err := connectTreeSession(context.Background(), record, treeHelperServer)
+		if err != nil {
+			t.Fatalf("ConnectSession: %v", err)
+		}
+		watched := map[int]windows.Handle{}
+		defer treeCloseHandles(watched)
+		treeWaitPIDs(t, record, 2, watched, false) // initial root and grandchild
+		if _, err := sess.Call(context.Background(), "die", nil); err == nil {
+			t.Fatal("die call returned nil error")
+		}
+		treeWaitPIDs(t, record, 4, watched, false) // reconnected root and grandchild
+		if err := sess.Close(); err != nil {
+			t.Fatalf("Close: %v", err)
+		}
+		treeWaitWatchedExited(t, watched)
+	})
+
+	t.Run("connect timeout", func(t *testing.T) {
+		record := filepath.Join(t.TempDir(), "pids.txt")
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		done := make(chan error, 1)
+		go func() {
+			_, err := connectTreeSession(ctx, record, treeHelperStall)
+			done <- err
+		}()
+		watched := map[int]windows.Handle{}
+		defer treeCloseHandles(watched)
+		treeWaitPIDs(t, record, 2, watched, true) // root and grandchild may already be killed
+		if err := <-done; err == nil {
+			t.Fatal("ConnectSession succeeded, want a handshake timeout")
+		}
+		treeWaitWatchedExited(t, watched)
+	})
+}
+
+func connectTreeSession(ctx context.Context, record, mode string) (*Session, error) {
+	exe := os.Args[0]
+	if abs, err := os.Executable(); err == nil {
+		exe = abs
+	}
+	return ConnectSession(ctx, ServerSpec{
+		Name:    "tree",
+		Command: exe,
+		Args:    []string{"-test.run=^TestMCPTreeHelperProcess$"},
+		Env: map[string]string{
+			treeHelperEnv:       mode,
+			treeHelperRecordEnv: record,
+		},
+	}, nil, SessionOptions{Stderr: io.Discard, Timeout: 10 * time.Second})
+}
+
+// treeWaitPIDs opens a wait handle for every pid recorded so far, until want
+// pids are known. Unless allowExited, a pid that cannot be opened fails the
+// test; otherwise it is recorded with a zero handle.
+func treeWaitPIDs(t *testing.T, path string, want int, watched map[int]windows.Handle, allowExited bool) {
+	t.Helper()
+	deadline := time.Now().Add(15 * time.Second)
+	for {
+		if data, err := os.ReadFile(path); err == nil {
+			for _, line := range strings.Split(string(data), "\n") {
+				_, pidStr, ok := strings.Cut(strings.TrimSpace(line), "=")
+				if !ok {
+					continue
+				}
+				pid, err := strconv.Atoi(pidStr)
+				if err != nil {
+					continue
+				}
+				if _, seen := watched[pid]; seen {
+					continue
+				}
+				handle, err := windows.OpenProcess(windows.SYNCHRONIZE, false, uint32(pid))
+				if err != nil {
+					if !allowExited {
+						t.Fatalf("open process %d: %v", pid, err)
+					}
+					handle = 0 // already exited
+				}
+				watched[pid] = handle
+			}
+		}
+		if len(watched) >= want {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("recorded %d pids, want at least %d", len(watched), want)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+func treeWaitWatchedExited(t *testing.T, watched map[int]windows.Handle) {
+	t.Helper()
+	for pid, handle := range watched {
+		if handle == 0 {
+			continue
+		}
+		treeWaitExited(t, handle)
+		t.Logf("process %d exited", pid)
+	}
+}
+
+func treeCloseHandles(watched map[int]windows.Handle) {
+	for _, handle := range watched {
+		if handle != 0 {
+			_ = windows.CloseHandle(handle)
+		}
+	}
+}
+
+func treeTestExecutable(t *testing.T) string {
+	t.Helper()
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatalf("resolve test executable: %v", err)
+	}
+	return exe
+}
+
+func treeOpenHandle(t *testing.T, pid int) windows.Handle {
+	t.Helper()
+	handle, err := windows.OpenProcess(windows.SYNCHRONIZE, false, uint32(pid))
+	if err != nil {
+		t.Fatalf("open process %d: %v", pid, err)
+	}
+	return handle
+}
+
+func treeWaitExited(t *testing.T, handle windows.Handle) {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for time.Now().Before(deadline) {
+		result, err := windows.WaitForSingleObject(handle, 50)
+		if err != nil {
+			t.Fatalf("wait for process exit: %v", err)
+		}
+		if result == uint32(windows.WAIT_OBJECT_0) {
+			return
+		}
+	}
+	t.Fatal("process did not exit within 10 seconds")
+}
+
+func treeReadLine(t *testing.T, r io.Reader) string {
+	t.Helper()
+	result := make(chan struct {
+		line string
+		err  error
+	}, 1)
+	go func() {
+		line, err := bufio.NewReader(r).ReadString('\n')
+		result <- struct {
+			line string
+			err  error
+		}{line, err}
+	}()
+	select {
+	case got := <-result:
+		if got.err != nil {
+			t.Fatalf("read helper line: %v", got.err)
+		}
+		return got.line
+	case <-time.After(10 * time.Second):
+		t.Fatal("timed out reading helper line")
+		return ""
+	}
+}

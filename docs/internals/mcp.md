@@ -24,6 +24,8 @@ Statuses: connecting, connected, failed, reconnecting, unavailable, disabled. To
 
 Stdio stderr goes to the session log with a `-mcp` suffix at mode `0o600` (`internal/mcp/server_log.go`). Without a log it is discarded for interactive runs and sent to `os.Stderr` otherwise. Stdio processes are wrapped with `sb.WrapCommandMode(c, true)` (`cmd/steiner/runtime_build_mcp.go`). `BuildMCPExposure` (`cmd/steiner/mcp_exposure.go`) maps `sub_agents` to MCP tool names; the default is closed.
 
+On Windows, `applyProcessGroup` (`internal/mcp/process_windows.go`) installs a Job Object holder as `cmd.Cancel` and a 5s `WaitDelay`. `releaseTransport.Connect` (`internal/mcp/transport_stdio.go`) attaches the started command immediately after the SDK's `CommandTransport.Connect`, before the handshake, so initial connects and reconnect respawns are both covered; a failed start kills and releases the tree at once. Attachment failure is best-effort and falls back to `cmd.Process.Kill`; descendants spawned before attachment can escape. `releaseConnection.Close` closes the Job Object after the SDK's connection close has waited for the direct process, killing descendants that outlive it. Unix process groups are unchanged.
+
 ## Tests
 
 MCP tests are hermetic and CI-safe: loopback HTTP and local subprocesses only, with no live services, credentials, or outbound network. Third-party servers and remote endpoints are not exercised.
@@ -34,3 +36,4 @@ MCP tests are hermetic and CI-safe: loopback HTTP and local subprocesses only, w
 - `TestLifecycle*` (`lifecycle_test.go`) cover stdio child reaping, reconnect and its cap, timeouts without reconnect, and close during reconnect.
 - `status_sequence_test.go` gates out-of-order status reports: an older `connected` cannot supersede a newer `unavailable`, and a `connected` or `reconnecting` report delivered after `Close` or after the `Connect` context is cancelled is dropped while the `unavailable` abort still publishes.
 - `TestLifecycleGatedStatusOrdering` (`lifecycle_test.go`) runs the same ordering through the real reconnect worker with a gated status callback.
+- `process_windows_test.go` guards the Windows Job Object holder and the initial-connect, reconnect, and failed-connect paths with a re-exec helper that spawns a gated grandchild.

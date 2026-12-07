@@ -32,11 +32,20 @@ import (
 // appears in spec.Env, since bwrap applies --unsetenv after receiving the
 // process environment.
 func buildCommand(ctx context.Context, spec ServerSpec, wrap WrapFn, stderr io.Writer) (*exec.Cmd, error) {
-	cmd, _, err := buildCommandTracked(ctx, spec, wrap, stderr)
+	cmd, _, _, err := buildCommandTracked(ctx, spec, wrap, stderr)
 	return cmd, err
 }
 
-func buildCommandTracked(ctx context.Context, spec ServerSpec, wrap WrapFn, stderr io.Writer) (*exec.Cmd, *exec.Cmd, error) {
+// processTreeHolder serializes the Windows Job Object lifecycle for one stdio
+// command: attach after Start, kill from cmd.Cancel, and release after Wait. It
+// is nil on platforms whose process handling needs no holder.
+type processTreeHolder interface {
+	attach(cmd *exec.Cmd)
+	kill(cmd *exec.Cmd)
+	release()
+}
+
+func buildCommandTracked(ctx context.Context, spec ServerSpec, wrap WrapFn, stderr io.Writer) (*exec.Cmd, *exec.Cmd, processTreeHolder, error) {
 	cmd := exec.CommandContext(ctx, spec.Command, spec.Args...)
 	wrapped := cmd
 
@@ -47,7 +56,7 @@ func buildCommandTracked(ctx context.Context, spec ServerSpec, wrap WrapFn, stde
 		var err error
 		cmd, err = wrap(cmd)
 		if err != nil {
-			return nil, nil, fmt.Errorf("wrap command: %w", err)
+			return nil, nil, nil, fmt.Errorf("wrap command: %w", err)
 		}
 		wrapped = cmd
 		// The sandbox wrapper returns a fresh exec.Cmd built from a struct
@@ -76,9 +85,9 @@ func buildCommandTracked(ctx context.Context, spec ServerSpec, wrap WrapFn, stde
 	// applyProcessGroup must run AFTER wrap: WrapCommandMode constructs a fresh
 	// exec.Cmd and discards SysProcAttr, Cancel, and WaitDelay, so reaping
 	// applied before the wrap would silently do nothing.
-	applyProcessGroup(cmd)
+	holder := applyProcessGroup(cmd)
 
-	return cmd, wrapped, nil
+	return cmd, wrapped, holder, nil
 }
 
 // sortedEnvPairs renders m as KEY=VALUE pairs in sorted key order, so the
