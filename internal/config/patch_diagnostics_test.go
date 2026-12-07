@@ -16,7 +16,7 @@ func TestDefaultConfigDiagnostics(t *testing.T) {
 	if cfg.Diagnostics.RetentionDays != 30 {
 		t.Errorf("Diagnostics.RetentionDays = %d, want 30", cfg.Diagnostics.RetentionDays)
 	}
-	want := filepath.Join("~", ".local", "state", "steiner", "diagnostics")
+	want := "~/.local/state/steiner/diagnostics"
 	if cfg.Diagnostics.Dir != want {
 		t.Errorf("Diagnostics.Dir = %q, want %q", cfg.Diagnostics.Dir, want)
 	}
@@ -39,12 +39,12 @@ func TestDefaultDiagnosticsDirHonoursXDGStateHome(t *testing.T) {
 		{
 			name: "with empty environment",
 			env:  map[string]string{},
-			want: filepath.Join("~", ".local", "state", "steiner", "diagnostics"),
+			want: "~/.local/state/steiner/diagnostics",
 		},
 		{
 			name: "with nil environment",
 			env:  nil,
-			want: filepath.Join("~", ".local", "state", "steiner", "diagnostics"),
+			want: "~/.local/state/steiner/diagnostics",
 		},
 	}
 	for _, tt := range tests {
@@ -53,6 +53,14 @@ func TestDefaultDiagnosticsDirHonoursXDGStateHome(t *testing.T) {
 				t.Errorf("defaultDiagnosticsDir(%v) = %q, want %q", tt.env, got, tt.want)
 			}
 		})
+	}
+}
+
+func TestDefaultDiagnosticsDirExpandsHome(t *testing.T) {
+	homeDir := t.TempDir()
+	want := filepath.Join(homeDir, ".local", "state", "steiner", "diagnostics")
+	if got := expandHomePath(defaultDiagnosticsDir(nil), homeDir); got != want {
+		t.Errorf("expandHomePath(defaultDiagnosticsDir(nil), %q) = %q, want %q", homeDir, got, want)
 	}
 }
 
