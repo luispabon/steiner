@@ -16,11 +16,16 @@ import (
 // session's copy would therefore be undone when the run's result is adopted.
 type seedingImageRecoveryRunner struct {
 	enter func()
+	// seeded receives the lineage each run starts from.
+	seeded chan agent.ConversationLineage
 }
 
 func (r *seedingImageRecoveryRunner) Run(ctx context.Context, in RunInput) (RunResult, error) {
 	if r.enter != nil {
 		r.enter()
+	}
+	if r.seeded != nil {
+		r.seeded <- in.Lineage
 	}
 	if err := ctx.Err(); err != nil {
 		return RunResult{}, err
@@ -268,5 +273,85 @@ func TestLoadSessionAfterRetirementOffersNoRetiredRecord(t *testing.T) {
 	}
 	if got := storedImageRecoveryIDs(t, store, "saved"); !slices.Equal(got, want) {
 		t.Fatalf("stored image recoveries = %q, want %q", got, want)
+	}
+}
+
+// TestRunSeedOmitsRetiredImageRecovery pins the driver run seed filter: a run
+// that started from a lineage still carrying a retired record would hand it
+// back through its result and could report it again. Removing the filter makes
+// the seed contain record-1 and fails this test.
+func TestRunSeedOmitsRetiredImageRecovery(t *testing.T) {
+	t.Parallel()
+	store := newMockSessionStore()
+	seeded := make(chan agent.ConversationLineage, 1)
+	s := testNewSession(t, Dependencies{SessionStore: store, Runner: &seedingImageRecoveryRunner{seeded: seeded}})
+	seedConversation(s, nil, agent.ConversationLineage{ImageRecoveries: imageRecoveryFixture()})
+
+	if err := s.Handle(context.Background(), SubmitPrompt{
+		Text:                    "resend",
+		Images:                  []agent.ImageBlock{{ID: "img-1"}},
+		RetiredImageRecoveryIDs: []string{"record-1"},
+	}); err != nil {
+		t.Fatalf("SubmitPrompt: %v", err)
+	}
+
+	seed := recv(t, seeded, "run seed")
+	if got, want := imageRecoveryIDs(seed.ImageRecoveries), []string{"record-2"}; !slices.Equal(got, want) {
+		t.Fatalf("run seed image recoveries = %q, want %q", got, want)
+	}
+	waitSettled(t, s)
+}
+
+// TestForkKeepsRecordRetiredByItsSourceSession covers retirement scoping: a
+// fork saved before its parent retired a record still carries that record ID,
+// and loading the fork in the same process must not strip it on the fork's
+// next save. The parent's own retirement stays in force.
+func TestForkKeepsRecordRetiredByItsSourceSession(t *testing.T) {
+	t.Parallel()
+	store := newMockSessionStore()
+	store.loadedSessions["parent"] = session.Session{
+		ID:      "parent",
+		Title:   "parent",
+		Lineage: agent.ConversationLineage{ImageRecoveries: imageRecoveryFixture()},
+	}
+	store.loadedSessions["fork"] = session.Session{
+		ID:      "fork",
+		Title:   "fork",
+		Lineage: agent.ConversationLineage{ImageRecoveries: imageRecoveryFixture()},
+	}
+	s := testNewSession(t, Dependencies{SessionStore: store, Runner: &seedingImageRecoveryRunner{}})
+
+	if err := s.Handle(context.Background(), LoadSession{SessionID: "parent"}); err != nil {
+		t.Fatalf("LoadSession parent: %v", err)
+	}
+	if err := s.Handle(context.Background(), SubmitPrompt{
+		Text:                    "resend",
+		Images:                  []agent.ImageBlock{{ID: "img-1"}},
+		RetiredImageRecoveryIDs: []string{"record-1"},
+	}); err != nil {
+		t.Fatalf("SubmitPrompt: %v", err)
+	}
+	waitSettled(t, s)
+	if got, want := storedImageRecoveryIDs(t, store, "parent"), []string{"record-2"}; !slices.Equal(got, want) {
+		t.Fatalf("stored parent image recoveries = %q, want %q", got, want)
+	}
+
+	if err := s.Handle(context.Background(), LoadSession{SessionID: "fork"}); err != nil {
+		t.Fatalf("LoadSession fork: %v", err)
+	}
+	if err := s.Handle(context.Background(), SubmitPrompt{Text: "fork prompt"}); err != nil {
+		t.Fatalf("SubmitPrompt in fork: %v", err)
+	}
+	waitSettled(t, s)
+
+	want := []string{"record-1", "record-2"}
+	if got := sessionImageRecoveryIDs(t, s); !slices.Equal(got, want) {
+		t.Fatalf("session image recoveries in fork = %q, want %q", got, want)
+	}
+	if got := storedImageRecoveryIDs(t, store, "fork"); !slices.Equal(got, want) {
+		t.Fatalf("stored fork image recoveries = %q, want %q", got, want)
+	}
+	if got, want := storedImageRecoveryIDs(t, store, "parent"), []string{"record-2"}; !slices.Equal(got, want) {
+		t.Fatalf("stored parent image recoveries after the fork save = %q, want %q", got, want)
 	}
 }

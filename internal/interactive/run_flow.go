@@ -54,41 +54,59 @@ func (s *Session) submitPrompt(ctx context.Context, text string, images []agent.
 	}
 }
 
-// retireImageRecoveriesLocked records ids as resubmitted and removes their
-// records from the session lineage. The caller must hold s.mu.
+// retireImageRecoveriesLocked records ids as resubmitted by the current session
+// identity and removes their records from the session lineage. A submission
+// that never reaches this point leaves the records offered. The caller must
+// hold s.mu.
 func (s *Session) retireImageRecoveriesLocked(ids []string) {
+	if len(ids) == 0 {
+		return
+	}
+	retired := s.retiredImageRecoveriesForLocked(s.sessionID)
 	for _, id := range ids {
 		if id == "" {
 			continue
 		}
-		if s.retiredImageRecoveries == nil {
-			s.retiredImageRecoveries = make(map[string]struct{}, len(ids))
-		}
-		s.retiredImageRecoveries[id] = struct{}{}
+		retired[id] = struct{}{}
 	}
-	s.lineage = s.withoutRetiredImageRecoveriesLocked(s.lineage)
+	s.lineage = s.withoutRetiredImageRecoveriesForLocked(s.sessionID, s.lineage)
 }
 
-// withoutRetiredImageRecoveries is withoutRetiredImageRecoveriesLocked for
-// callers that do not hold s.mu.
+// retiredImageRecoveriesForLocked returns the retired record-ID set of one
+// session identity, creating it on first use. The caller must hold s.mu.
+func (s *Session) retiredImageRecoveriesForLocked(sessionID string) map[string]struct{} {
+	if s.retiredImageRecoveries == nil {
+		s.retiredImageRecoveries = make(map[string]map[string]struct{})
+	}
+	retired := s.retiredImageRecoveries[sessionID]
+	if retired == nil {
+		retired = make(map[string]struct{})
+		s.retiredImageRecoveries[sessionID] = retired
+	}
+	return retired
+}
+
+// withoutRetiredImageRecoveries is withoutRetiredImageRecoveriesForLocked for
+// the live session identity and callers that do not hold s.mu.
 func (s *Session) withoutRetiredImageRecoveries(lineage agent.ConversationLineage) agent.ConversationLineage {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	return s.withoutRetiredImageRecoveriesLocked(lineage)
+	return s.withoutRetiredImageRecoveriesForLocked(s.sessionID, lineage)
 }
 
-// withoutRetiredImageRecoveriesLocked returns lineage without the image recovery
-// records this session has already resubmitted. A run reseeds its records from
-// the driver's lineage, so a snapshot or run seed can carry a retired record
-// back; it must never re-enter the session or reach disk again. Only the
-// recovery records change. The caller must hold s.mu.
-func (s *Session) withoutRetiredImageRecoveriesLocked(lineage agent.ConversationLineage) agent.ConversationLineage {
-	if len(s.retiredImageRecoveries) == 0 || len(lineage.ImageRecoveries) == 0 {
+// withoutRetiredImageRecoveriesForLocked returns lineage without the image
+// recovery records sessionID has already resubmitted. A run reseeds its records
+// from the driver's lineage, so a snapshot or run seed can carry a retired record
+// back; it must never re-enter that session or reach disk under it again. Only
+// the recovery records change. The caller must hold s.mu.
+func (s *Session) withoutRetiredImageRecoveriesForLocked(sessionID string, lineage agent.ConversationLineage) agent.ConversationLineage {
+	retired := s.retiredImageRecoveries[sessionID]
+	if len(retired) == 0 || len(lineage.ImageRecoveries) == 0 {
 		return lineage
 	}
 	kept := make([]agent.ImageRecoveryRecord, 0, len(lineage.ImageRecoveries))
 	for _, record := range lineage.ImageRecoveries {
-		if _, retired := s.retiredImageRecoveries[record.ID]; retired {
+		if _, ok := retired[record.ID]; ok {
 			continue
 		}
 		kept = append(kept, record)

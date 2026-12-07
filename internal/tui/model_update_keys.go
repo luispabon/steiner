@@ -575,11 +575,15 @@ func (m *Model) executeTakeBackSteersAction() tea.Model {
 	merged := agent.MergeSteers(all)
 
 	owned := m.historyOwnedImageIDs()
+	recoveries := m.imageRecoveryRecordIDsByImage()
 	markers := make([]imageMarker, 0, len(merged.Images))
 	for i := range merged.Images {
+		imageID := merged.Images[i].ID
 		label := m.markerLabel(&merged.Images[i])
-		_, historyOwned := owned[merged.Images[i].ID]
-		markers = append(markers, imageMarker{label: label, image: merged.Images[i], historyOwned: historyOwned})
+		_, historyOwned := owned[imageID]
+		// A taken-back steer, or the draft appended after it, keeps the record
+		// it came from so submitting it again retires that record.
+		markers = append(markers, imageMarker{label: label, image: merged.Images[i], historyOwned: historyOwned, recoveryID: recoveries[imageID]})
 	}
 
 	m.input.SetValue(merged.Content)

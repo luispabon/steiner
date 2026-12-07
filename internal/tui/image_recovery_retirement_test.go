@@ -178,3 +178,67 @@ func TestImageRetryDiscardWithoutSubmitSendsNothing(t *testing.T) {
 		t.Errorf("discarding a restored marker deleted its store file: %v", err)
 	}
 }
+
+// TestTakeBackThenSubmitRetiresRestoredRecord covers the take-back rebuild: the
+// restored marker lost its record ID when the steer was queued, so submitting
+// the taken-back prompt must still retire that record. A steer itself never
+// populates a retirement field.
+func TestTakeBackThenSubmitRetiresRestoredRecord(t *testing.T) {
+	t.Parallel()
+	store, write := newMarkerStore(t)
+	_, ref := write("a.png")
+	ctrl := &testController{}
+	queue := agent.NewSteerQueue()
+	m := newModel(Config{ImageStore: store, Controller: ctrl, SteerQueue: queue}, nil)
+	m.applyEvent(recoveryEvent(output.ImageDeliveryRecord{
+		ID:     "record-1",
+		Text:   "resend me",
+		Status: string(agent.ImageRecoveryFailed),
+		Images: []output.ImageDeliveryRef{recoveryRef(ref)},
+	}))
+
+	m.executeImageRetryAction("")
+	m.executeSteerAction()
+	if queue.Len() != 1 {
+		t.Fatalf("queued steers = %d, want the restored image steer", queue.Len())
+	}
+	if got := ctrl.countSubmitPrompt(); got != 0 {
+		t.Fatalf("SubmitPrompt calls = %d, want a steer to retire nothing", got)
+	}
+
+	m = m.executeTakeBackSteersAction().(*Model)
+	if len(m.imageMarkers) != 1 {
+		t.Fatalf("taken-back markers = %+v, want the restored image", m.imageMarkers)
+	}
+	if got := m.imageMarkers[0].recoveryID; got != "record-1" {
+		t.Fatalf("taken-back marker recovery ID = %q, want record-1", got)
+	}
+
+	m.handleEnter()
+	submits := ctrl.submitPrompts()
+	if len(submits) != 1 {
+		t.Fatalf("SubmitPrompt calls = %d, want the taken-back prompt submitted once", len(submits))
+	}
+	if got, want := submits[0].RetiredImageRecoveryIDs, []string{"record-1"}; !slices.Equal(got, want) {
+		t.Fatalf("retired recovery IDs = %q, want %q", got, want)
+	}
+}
+
+// TestRestoreImageRecoveryMarkersStampsExistingMarker covers the found branch:
+// an image already pending in the composer is marked history-owned and stamped
+// with the record instead of being duplicated.
+func TestRestoreImageRecoveryMarkersStampsExistingMarker(t *testing.T) {
+	t.Parallel()
+	image := agent.ImageBlock{ID: "img-1", MediaType: "image/png", Data: "data"}
+	m := &Model{imageMarkers: []imageMarker{{label: "[img-1]", image: image}}}
+
+	m.restoreImageRecoveryMarkers("record-1", []agent.ImageBlock{image})
+
+	if len(m.imageMarkers) != 1 {
+		t.Fatalf("markers = %+v, want the existing marker kept", m.imageMarkers)
+	}
+	marker := m.imageMarkers[0]
+	if !marker.historyOwned || marker.recoveryID != "record-1" {
+		t.Fatalf("marker = %+v, want history-owned with recovery ID record-1", marker)
+	}
+}

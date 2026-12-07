@@ -140,6 +140,29 @@ func (m *Model) markImageRecoveryRestored(recordID string) {
 	}
 }
 
+// imageRecoveryRecordIDsByImage maps each stored image ID to the recovery
+// record that owns it, so a taken-back steer or its draft keeps the record a
+// later submission must retire. A record still offered by /image-retry wins
+// over a restored one: resending a restored image can fail into a new record.
+func (m *Model) imageRecoveryRecordIDsByImage() map[string]string {
+	ids := make(map[string]string)
+	for _, batch := range m.imageRecoveries {
+		for _, record := range batch.records {
+			restored := batch.isRestored(record.ID)
+			for _, image := range record.Images {
+				if image.ID == "" {
+					continue
+				}
+				if _, ok := ids[image.ID]; ok && restored {
+					continue
+				}
+				ids[image.ID] = record.ID
+			}
+		}
+	}
+	return ids
+}
+
 // historyOwnedImageIDs collects every image ID whose store file history still
 // references: all recovery records plus markers already marked owned. A steer
 // take-back reapplies this so restored images are not treated as new pastes.
