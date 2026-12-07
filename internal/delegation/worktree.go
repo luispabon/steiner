@@ -179,11 +179,16 @@ func provisionCodeWorktreeHost(ctx context.Context, projectRoot, agentID string,
 
 	// Refuse to clobber a path that is still a registered worktree: kept
 	// worktrees may hold uncommitted or unmerged work needed by follow_up.
-	if registered, err := listWorktreeEntriesHost(ctx, projectRoot, options); err == nil {
-		for _, e := range registered {
-			if filepath.Clean(e.Path) == filepath.Clean(worktreePath) {
-				return CodeWorktree{}, fmt.Errorf("provision worktree: %w", errors.Join(ErrWorktreeProvisioning, fmt.Errorf("worktree %s already exists (branch %s); refusing to overwrite", worktreePath, e.Branch)))
-			}
+	// samePath folds case on Windows so a differently-cased projectRoot cannot
+	// slip past this check and delete the registered checkout. A listing error
+	// fails closed because the following RemoveAll could destroy that checkout.
+	registered, err := listWorktreeEntriesHost(ctx, projectRoot, options)
+	if err != nil {
+		return CodeWorktree{}, fmt.Errorf("provision worktree: %w", errors.Join(ErrWorktreeProvisioning, fmt.Errorf("list registered worktrees: %w", err)))
+	}
+	for _, e := range registered {
+		if samePath(e.Path, worktreePath) {
+			return CodeWorktree{}, fmt.Errorf("provision worktree: %w", errors.Join(ErrWorktreeProvisioning, fmt.Errorf("worktree %s already exists (branch %s); refusing to overwrite", worktreePath, e.Branch)))
 		}
 	}
 
