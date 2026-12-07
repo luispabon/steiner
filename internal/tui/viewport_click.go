@@ -18,8 +18,10 @@ func (m *Model) handleLeftClick(termX, termY int) bool {
 	}
 	memo := m.lastToggle
 	if memo.valid && time.Since(memo.at) <= 500*time.Millisecond && termY == memo.y && absInt(termX-memo.x) <= 1 && memo.structureGen == m.content.structureGen {
-		if _, ok := m.locateToggleTarget(memo.target); ok && m.toggleTargetEligible(memo.target) {
-			return m.performToggle(memo.target, termX, termY)
+		if !m.isPinPadLine(contentLine) {
+			if _, _, found := m.locateToggleTarget(memo.target); found && m.toggleTargetEligible(memo.target) {
+				return m.performToggle(memo.target, termX, termY)
+			}
 		}
 	}
 	target, ok := m.toggleTargetAt(contentLine)

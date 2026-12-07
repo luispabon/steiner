@@ -1,10 +1,7 @@
 package tui
 
 import (
-	"strings"
-
 	tea "charm.land/bubbletea/v2"
-	"charm.land/lipgloss/v2"
 )
 
 const delegationBodyOverhead = 9
@@ -36,6 +33,7 @@ func (m *Model) layoutContent(resize bool) tea.Cmd {
 	m.viewport.SetWidth(max(1, contentWidth-6))
 	if oldWidth != m.viewport.Width() {
 		m.lastToggle.valid = false
+		m.pin = viewPin{}
 	}
 	m.viewport.SetHeight(max(1, m.height-3-inputRows-activityRows-queuedRows))
 	// Set max delegation body lines: viewport height minus overhead for border/header/stats/hint.
@@ -132,26 +130,10 @@ func (m *Model) syncViewport() {
 	}
 
 	lines := m.bgFormat.lines
-	vw := m.viewport.Width()
-	pad := max(m.viewport.Height()-len(lines), 0)
-	m.contentTopPad = pad
-	if pad > 0 {
-		if m.padLineCacheWidth != vw || m.padLineCacheRendered == "" {
-			m.padLineCacheWidth = vw
-			m.padLineCacheRendered = lipgloss.NewStyle().
-				Background(lipgloss.Color(m.resolvedPalette().ContentBG)).
-				Render(strings.Repeat(" ", vw))
-		}
-		padded := make([]string, pad, pad+len(lines))
-		for i := range padded {
-			padded[i] = m.padLineCacheRendered
-		}
-		lines = append(padded, lines...)
+	if m.syncPinnedViewport(lines, widthChanged) {
+		return
 	}
-	m.setViewportLines(lines)
-	if m.autoScroll {
-		m.viewport.GotoBottom()
-	}
+	m.setNormalViewportLines(lines)
 }
 
 func (m *Model) scrollUp(lines int) {
@@ -160,13 +142,23 @@ func (m *Model) scrollUp(lines int) {
 		lines = 1
 	}
 	m.autoScroll = false
+	if m.pin.active {
+		m.pin.off += min(lines, m.viewport.YOffset())
+	}
 	m.viewport.ScrollUp(lines)
+	if m.pin.active {
+		m.syncViewport()
+	}
 }
 
 func (m *Model) scrollDown(lines int) {
 	m.lastToggle.valid = false
 	if lines < 1 {
 		lines = 1
+	}
+	if m.pin.active {
+		m.pin = viewPin{}
+		m.syncViewport()
 	}
 	m.viewport.ScrollDown(lines)
 	if m.viewport.AtBottom() {

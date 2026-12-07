@@ -310,12 +310,22 @@ func (m *Model) handleDragAutoScrollTick(msg dragAutoScrollTickMsg) (tea.Model, 
 			m.dragScrollTicking = false
 			return m, nil
 		}
-		m.viewport.ScrollUp(1)
+		if m.pin.active {
+			m.pin.off++
+			m.viewport.ScrollUp(1)
+			m.syncViewport()
+		} else {
+			m.viewport.ScrollUp(1)
+		}
 	} else {
 		if m.viewport.AtBottom() {
 			m.dragScrollDir = 0
 			m.dragScrollTicking = false
 			return m, nil
+		}
+		if m.pin.active {
+			m.pin = viewPin{}
+			m.syncViewport()
 		}
 		m.viewport.ScrollDown(1)
 	}

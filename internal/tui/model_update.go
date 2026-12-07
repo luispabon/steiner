@@ -362,6 +362,7 @@ func (m *Model) resetConversationUI() {
 // conversation.
 func (m *Model) resetConversationDisplay() {
 	m.lastToggle.valid = false
+	m.pin = viewPin{}
 	m.content.Clear()
 	m.imageRecoveries = nil
 	m.imageDeliveryWarningAttempt = ""

@@ -20,6 +20,15 @@ func (m *Model) extractViewportText() string {
 	lines := m.viewport.Lines()
 	start, end := m.selection.canonical()
 	var parts []string
+	if m.pin.active {
+		maxContentLine := len(m.bgFormat.lines) - 1
+		if start.line > maxContentLine {
+			start.line = maxContentLine
+		}
+		if end.line > maxContentLine {
+			end.line = maxContentLine
+		}
+	}
 	for i := start.line; i <= end.line; i++ {
 		idx := i + m.contentTopPad
 		if idx < 0 || idx >= len(lines) {

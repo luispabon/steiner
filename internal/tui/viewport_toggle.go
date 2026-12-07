@@ -130,28 +130,29 @@ func delegationToggleTarget(dd *delegationDisplayState, action int) (toggleTarge
 	return t, true
 }
 
-func (m *Model) locateToggleTarget(t toggleTarget) (int, bool) {
+func (m *Model) locateToggleTarget(t toggleTarget) (int, int, bool) {
 	for i := range m.content.segments {
 		if m.content.isSegmentHidden(i) {
 			continue
 		}
 		seg := &m.content.segments[i]
+		var row int
 		var ok bool
 		switch t.kind {
 		case toggleTool:
-			_, ok = m.locateToolTarget(seg, t.tool)
+			row, ok = m.locateToolTarget(seg, t.tool)
 		case toggleDelegation:
-			_, ok = m.locateDelegationTarget(seg, t.delegation)
+			row, ok = m.locateDelegationTarget(seg, t.delegation)
 		case toggleThinking:
 			ok = seg.thinkData != nil && seg.thinkData == t.thinking
 		case toggleCompaction:
 			ok = seg.compactionData != nil && seg.compactionData == t.compaction
 		}
 		if ok {
-			return i, true
+			return i, row, true
 		}
 	}
-	return 0, false
+	return 0, 0, false
 }
 
 func (m *Model) locateToolTarget(seg *contentSegment, target *toolCallSegment) (int, bool) {
@@ -186,12 +187,14 @@ func (m *Model) locateDelegationTarget(seg *contentSegment, target *delegationDi
 	if seg.kind != segmentDelegationGroup || seg.delegGroupData == nil {
 		return 0, false
 	}
-	row := 1
-	for _, entry := range seg.delegGroupData.entries {
+	for idx, entry := range seg.delegGroupData.entries {
 		if entry == target {
-			return row, true
+			row, ok := m.content.delegationGroupEntryFirstRow(seg.delegGroupData, idx, m.contentRenderWidth())
+			if ok && idx > 0 {
+				row--
+			}
+			return row, ok
 		}
-		row += len(m.content.delegationContentRows(entry, m.contentRenderWidth())) + 1
 	}
 	return 0, false
 }
@@ -236,11 +239,25 @@ func (m *Model) applyToggle(t toggleTarget, segIndex int) {
 }
 
 func (m *Model) performToggle(t toggleTarget, x, y int) bool {
-	segIndex, ok := m.locateToggleTarget(t)
+	segIndex, row, ok := m.locateToggleTarget(t)
 	if !ok {
 		return false
 	}
-	m.applyToggle(t, segIndex)
+	collapsing := m.toggleExpanded(t)
+	if collapsing {
+		first, found := m.content.contentLineForSegmentRow(segIndex, row)
+		if found {
+			// A toggle only changes rows at or after this row, so its line stays fixed while collapsing.
+			top := m.viewport.YOffset() - m.contentTopPad
+			off := max(0, first-top)
+			m.applyToggle(t, segIndex)
+			m.pin = viewPin{active: true, target: t, off: off, structureGen: m.content.structureGen}
+		} else {
+			m.applyToggle(t, segIndex)
+		}
+	} else {
+		m.applyToggle(t, segIndex)
+	}
 	m.syncViewport()
 	m.lastToggle = toggleMemo{target: t, x: x, y: y, at: time.Now(), structureGen: m.content.structureGen, valid: true}
 	return true

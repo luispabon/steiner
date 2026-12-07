@@ -108,6 +108,7 @@ type Model struct {
 	external      <-chan tea.Msg
 	autoScroll    bool
 	contentTopPad int
+	pin           viewPin
 	devLog        devLogState
 	devLogOverlay devLogOverlay
 
