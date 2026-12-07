@@ -86,6 +86,7 @@ func (b *contentBuffer) dirtyDelegationCard(dd *delegationDisplayState) {
 // disables follow-to-bottom, flashes its header, and arms the expand window.
 // It returns nil and changes nothing when the card cannot be resolved (D9).
 func (m *Model) jumpToDelegation(key occurrenceKey) tea.Cmd {
+	m.lastToggle.valid = false
 	seg, row, dd, ok := m.content.delegationTopRow(key, m.contentRenderWidth())
 	if !ok {
 		return nil

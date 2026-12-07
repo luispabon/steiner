@@ -800,8 +800,8 @@ func TestModelMouseClickTogglesDelegation(t *testing.T) {
 	m = updateModel(t, m, mouseClickMsg{x: 0, y: nonToggleY})
 	updateModel(t, m, mouseReleaseMsg{x: 0, y: nonToggleY})
 
-	if dd.collapsed {
-		t.Fatal("transcript/body click should not collapse delegation")
+	if !dd.collapsed {
+		t.Fatal("transcript/body click should collapse delegation")
 	}
 	if !dd.promptCollapsed {
 		t.Fatal("transcript/body click should not toggle prompt subsection")

@@ -1,25 +1,36 @@
 package tui
 
-import "strings"
+import (
+	"strings"
+	"time"
+)
 
-func (m *Model) handleLeftClick(termY int) {
+func (m *Model) handleLeftClick(termX, termY int) bool {
 	// The viewport content area starts below the status bar and input area.
 	// We need the content-area row. The viewport itself is positioned at
 	// some Y within the terminal — approximate by using termY directly
 	// adjusted for scroll offset.
 	// content line = termY + m.viewport.YOffset()
 	// (viewport renders from its YOffset in the scrollable content)
-	contentLine := termY + m.viewport.YOffset() - m.contentTopPad - m.viewportContentTopOffset()
-
+	contentLine := m.contentLineAtScreenY(termY)
 	if contentLine < 0 || len(m.content.segmentHeights) == 0 {
-		return
+		return false
 	}
+	memo := m.lastToggle
+	if memo.valid && time.Since(memo.at) <= 500*time.Millisecond && termY == memo.y && absInt(termX-memo.x) <= 1 && memo.structureGen == m.content.structureGen {
+		if _, _, ok := m.locateToggleTarget(memo.target); ok && m.toggleTargetEligible(memo.target) {
+			return m.performToggle(memo.target, termX, termY)
+		}
+	}
+	target, ok := m.toggleTargetAt(contentLine)
+	return ok && m.performToggle(target, termX, termY)
+}
 
-	segIndex, rowInSegment, ok := m.content.segmentAtContentLine(contentLine)
-	if !ok {
-		return
+func absInt(v int) int {
+	if v < 0 {
+		return -v
 	}
-	m.handleSegmentClick(&m.content.segments[segIndex], rowInSegment)
+	return v
 }
 
 func (m *Model) viewportContentTopOffset() int {
@@ -217,10 +228,8 @@ func (m *Model) delegationRowAction(dd *delegationDisplayState, contentRow int) 
 		return 0
 	case row.kind == delegationRowPromptHeader && !dd.collapsed && strings.TrimSpace(dd.promptText) != "":
 		return 1
-	case delegationRowIsInteractive(row.kind):
-		return -1
 	default:
-		return -1
+		return 0
 	}
 }
 
@@ -253,7 +262,7 @@ func (m *Model) delegationRowInSegment(dd *delegationDisplayState, rowInSegment 
 		return -1
 	}
 	row := rows[rowInSegment]
-	if row.kind == delegationRowBorderTop || row.kind == delegationRowHeader {
+	if row.kind == delegationRowBorderTop || row.kind == delegationRowBorderBottom || row.kind == delegationRowHeader {
 		return 0
 	}
 	return m.delegationRowAction(dd, rowInSegment-1)

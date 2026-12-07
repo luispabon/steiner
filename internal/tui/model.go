@@ -214,6 +214,7 @@ type Model struct {
 	mousePressX                  int
 	mousePressY                  int
 	pressDragged                 bool
+	lastToggle                   toggleMemo
 	sidebarPressX, sidebarPressY int  // sidebar press cell awaiting release; -1 when none
 	overlayPress                 bool // press inside the context overlay owns the next release
 	selection                    selectionState

@@ -151,6 +151,7 @@ func (m *Model) syncViewport() {
 }
 
 func (m *Model) scrollUp(lines int) {
+	m.lastToggle.valid = false
 	if lines < 1 {
 		lines = 1
 	}
@@ -159,6 +160,7 @@ func (m *Model) scrollUp(lines int) {
 }
 
 func (m *Model) scrollDown(lines int) {
+	m.lastToggle.valid = false
 	if lines < 1 {
 		lines = 1
 	}

@@ -180,6 +180,7 @@ func (m *Model) handleMouseMotionMsg(msg mouseMotionMsg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		m.pressDragged = true
+		m.lastToggle.valid = false
 		var cmd tea.Cmd
 		// A drag over new coordinates abandons any follow-to-bottom scrolling;
 		// the pointer position and selection define the view now.
@@ -264,7 +265,11 @@ func (m *Model) handleMouseReleaseMsg(msg mouseReleaseMsg) (tea.Model, tea.Cmd) 
 	} else {
 		m.selection = m.selection.clear()
 		if m.activeRegion == regionViewport && msg.y >= m.viewportContentTopRow() && msg.y <= m.viewportContentBottomRow() {
-			m.handleLeftClick(msg.y)
+			if m.handleLeftClick(msg.x, msg.y) {
+				m.clickCount = 0
+			}
+		} else {
+			m.lastToggle.valid = false
 		}
 	}
 	m.mousePressX = -1
