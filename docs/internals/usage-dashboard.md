@@ -4,7 +4,7 @@ User guide: [Subscription usage dashboard](../user/usage.md#usage-dashboard).
 
 ## Package and wiring
 
-`internal/quota` uses `internal/fsatomic` for store writes, `golang.org/x/sys/unix` for Unix locking, and `internal/filelock` for Windows locking. Callers pass in fetchers and observations. Provider fetchers are in `internal/provider/quota_*.go`, with `BuildQuotaAccounts` in `quota_registry.go`. The overlay is in `internal/tui/usage_overlay*.go`.
+`internal/quota` uses `internal/fsatomic` for store writes, `golang.org/x/sys/unix` for locking on supported Unix platforms, and `internal/filelock` for Windows locking. Callers pass in fetchers and observations. Provider fetchers are in `internal/provider/quota_*.go`, with `BuildQuotaAccounts` in `quota_registry.go`. The overlay is in `internal/tui/usage_overlay*.go`.
 
 In `cmd/steiner`, `runtime_build.go` builds the service and store, and `primeQuota` registers configured accounts at startup. `MarkUsed` is called from the provider factory closure (`runtime_build_provider.go`), so every route built through it marks its alias used.
 
@@ -26,7 +26,7 @@ In `cmd/steiner`, `runtime_build.go` builds the service and store, and `primeQuo
 
 ## Store
 
-- `Append` creates the directory with mode `0o700`, opens the stable sibling `<path>.lock` with mode `0o600`, and calls `Chmod(0o600)` on each append (`internal/quota/store.go`). These modes do not set a restrictive Windows ACL. `lockFile` takes a blocking exclusive `flock` on Unix or uses `internal/filelock` and `LockFileEx` on Windows (`internal/quota/lock_unix.go`, `lock_windows.go`).
+- `Append` creates the directory with mode `0o700`, opens the stable sibling `<path>.lock` with mode `0o600`, and calls `Chmod(0o600)` on each append (`internal/quota/store.go`). These modes do not set a restrictive Windows ACL. `lockFile` takes a blocking exclusive `flock` on supported Unix platforms or uses `internal/filelock` and `LockFileEx` on Windows (`internal/quota/lock_unix.go`, `lock_windows.go`).
 - Under the lock it reads the file, merges, prunes old snapshots, and writes through `fsatomic.WriteFile`: a synced temp file renamed over the data file. It skips the write when the newest stored snapshot for the account has the same state and was fetched less than an hour earlier, using the same `sameState` and `resetsAtTolerance` comparison as `commit`. Because every append re-reads the file, identical snapshots queued before the writer ran collapse into one stored entry.
 - `Latest` and the history read in `Views` take no lock. Each sees the old or the new file, never a partial one.
 - Unsupported locking or a lock acquisition error makes `Append` fail without writing the data file. Other non-Unix, non-Windows platforms return `errLockingUnsupported` (`internal/quota/lock_other.go`).
