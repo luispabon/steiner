@@ -1,6 +1,7 @@
 package modelcatalog
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -66,7 +67,7 @@ func (s *Store) Record(providerAlias, modelID string) error {
 	if err := os.MkdirAll(filepath.Dir(s.path), 0o700); err != nil {
 		return fmt.Errorf("create popularity store dir: %w", err)
 	}
-	release, err := acquireFileLock(s.path + ".lock")
+	release, err := acquireFileLock(context.Background(), s.path+".lock")
 	if err != nil {
 		return fmt.Errorf("acquire popularity store lock: %w", err)
 	}
@@ -99,7 +100,7 @@ func (s *Store) Snapshot() map[Key]int {
 	if err := os.MkdirAll(filepath.Dir(s.path), 0o700); err != nil {
 		return map[Key]int{}
 	}
-	release, err := acquireFileLock(s.path + ".lock")
+	release, err := acquireFileLock(context.Background(), s.path+".lock")
 	if err != nil {
 		return map[Key]int{}
 	}
