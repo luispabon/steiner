@@ -27,6 +27,10 @@ func setProcessGroup(cmd *exec.Cmd) {
 // in its own process group, which killProcess signals as a tree.
 func attachProcessTree(*exec.Cmd) processTree { return nil }
 
+// setWaitDelay is a no-op on unix: Wait keeps its existing pipe behavior and
+// the process group, not a pipe deadline, bounds cleanup.
+func setWaitDelay(*exec.Cmd) {}
+
 // killProcess terminates the process group with SIGTERM then SIGKILL.
 func killProcess(cmd *exec.Cmd, _ processTree) error {
 	if cmd.Process == nil {

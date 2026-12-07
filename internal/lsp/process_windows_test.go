@@ -4,6 +4,7 @@ package lsp
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -31,7 +32,10 @@ func TestLSPWindowsTreeHelper(t *testing.T) {
 		time.Sleep(time.Minute)
 		return
 	case "spawn":
-		runTreeRootHelper()
+		runTreeRootHelper(false)
+		return
+	case "spawn-inherit":
+		runTreeRootHelper(true)
 		return
 	case "spawn-silent":
 		runTreeSilentHelper()
@@ -44,12 +48,17 @@ func TestLSPWindowsTreeHelper(t *testing.T) {
 // runTreeRootHelper waits for a line on stdin before spawning a grandchild, so
 // the test's tree attachment always precedes the spawn. It then waits for stdin
 // EOF, which lets the test make the root exit while the grandchild lives on.
-func runTreeRootHelper() {
+// inheritStderr hands the root's stderr handle to the grandchild, which keeps a
+// non-file stderr writer's pipe open after the root exits.
+func runTreeRootHelper(inheritStderr bool) {
 	reader := bufio.NewReader(os.Stdin)
 	if _, err := reader.ReadString('\n'); err != nil {
 		os.Exit(2)
 	}
 	cmd := treeGrandchild()
+	if inheritStderr {
+		cmd.Stderr = os.Stderr
+	}
 	if err := cmd.Start(); err != nil {
 		os.Exit(3)
 	}
@@ -131,6 +140,54 @@ func TestExecProcessCloseTerminatesTreeAfterExit(t *testing.T) {
 	waitExited(t, rootHandle)
 	waitExited(t, grandchildHandle)
 	waitProcessExited(t, proc)
+}
+
+// TestExecProcessWaitBoundedWhenDescendantHoldsStderr pins the Windows WaitDelay
+// bound: stderr is a non-file writer, so os/exec copies it through a pipe, and
+// the grandchild inherits that pipe. Only the bound lets Wait return after the
+// root exits, so the tree close can reap the grandchild.
+func TestExecProcessWaitBoundedWhenDescendantHoldsStderr(t *testing.T) {
+	cmd, stdin, stdout := treeHelperCommand(t, "spawn-inherit")
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	setWaitDelay(cmd)
+	if err := cmd.Start(); err != nil {
+		t.Fatalf("start helper: %v", err)
+	}
+	proc := newExecProcess(cmd)
+	rootHandle := openSyncProcess(t, uint32(cmd.Process.Pid))
+	t.Cleanup(func() { _ = windows.CloseHandle(rootHandle) })
+
+	if _, err := io.WriteString(stdin, "spawn\n"); err != nil {
+		t.Fatalf("gate the helper: %v", err)
+	}
+	grandchild := readHelperPID(t, stdout)
+	grandchildHandle := openSyncProcess(t, uint32(grandchild))
+	t.Cleanup(func() { _ = windows.CloseHandle(grandchildHandle) })
+	t.Cleanup(func() { terminateHandle(grandchildHandle) })
+
+	closedAt := time.Now()
+	if err := stdin.Close(); err != nil {
+		t.Fatalf("close helper stdin: %v", err)
+	}
+	waitExited(t, rootHandle)
+	result, err := windows.WaitForSingleObject(grandchildHandle, 0)
+	if err != nil {
+		t.Fatalf("check grandchild liveness: %v", err)
+	}
+	if result == uint32(windows.WAIT_OBJECT_0) {
+		t.Fatal("grandchild exited with the root; the inherited stderr case was not exercised")
+	}
+
+	select {
+	case <-proc.Exited():
+	case <-time.After(waitDelayAfterExit + 10*time.Second):
+		t.Fatal("Exited did not close within the WaitDelay bound")
+	}
+	if elapsed := time.Since(closedAt); elapsed > waitDelayAfterExit+10*time.Second {
+		t.Fatalf("Wait took %v, want it bounded by WaitDelay", elapsed)
+	}
+	waitExited(t, grandchildHandle)
 }
 
 // TestNewTransportCancelTerminatesTree pins that cancelling the handshake
@@ -223,6 +280,30 @@ func TestAttachProcessTreeFailureUsesDirectKill(t *testing.T) {
 	}
 }
 
+// failingTree is a processTree whose kill always fails.
+type failingTree struct{}
+
+func (failingTree) Kill() error  { return errors.New("tree kill failed") }
+func (failingTree) Close() error { return nil }
+
+// TestKillProcessFallsBackWhenTreeKillFails pins the direct-process fallback
+// when the attached tree refuses the kill.
+func TestKillProcessFallsBackWhenTreeKillFails(t *testing.T) {
+	live := exec.Command(helperExecutable(t), "-test.run=^TestLSPWindowsTreeHelper$")
+	live.Env = append(os.Environ(), treeHelperEnv+"=sleep")
+	if err := live.Start(); err != nil {
+		t.Fatalf("start live helper: %v", err)
+	}
+	t.Cleanup(func() { _ = live.Process.Kill() })
+	if err := killProcess(live, failingTree{}); err != nil {
+		t.Fatalf("kill with a failing tree = %v, want the direct fallback", err)
+	}
+	var exitErr *exec.ExitError
+	if err := live.Wait(); !errors.As(err, &exitErr) {
+		t.Fatalf("wait for the killed helper = %v, want an exit error", err)
+	}
+}
+
 func helperExecutable(t *testing.T) string {
 	t.Helper()
 	exe, err := os.Executable()
@@ -232,7 +313,7 @@ func helperExecutable(t *testing.T) string {
 	return exe
 }
 
-func startTreeHelper(t *testing.T, mode string) (*exec.Cmd, io.WriteCloser, io.ReadCloser) {
+func treeHelperCommand(t *testing.T, mode string) (*exec.Cmd, io.WriteCloser, io.ReadCloser) {
 	t.Helper()
 	cmd := exec.Command(helperExecutable(t), "-test.run=^TestLSPWindowsTreeHelper$")
 	cmd.Env = append(os.Environ(), treeHelperEnv+"="+mode)
@@ -244,14 +325,22 @@ func startTreeHelper(t *testing.T, mode string) (*exec.Cmd, io.WriteCloser, io.R
 	if err != nil {
 		t.Fatalf("stdout pipe: %v", err)
 	}
-	if err := cmd.Start(); err != nil {
-		t.Fatalf("start helper: %v", err)
-	}
 	t.Cleanup(func() {
 		_ = stdin.Close()
 		_ = stdout.Close()
-		_ = cmd.Process.Kill()
+		if cmd.Process != nil {
+			_ = cmd.Process.Kill()
+		}
 	})
+	return cmd, stdin, stdout
+}
+
+func startTreeHelper(t *testing.T, mode string) (*exec.Cmd, io.WriteCloser, io.ReadCloser) {
+	t.Helper()
+	cmd, stdin, stdout := treeHelperCommand(t, mode)
+	if err := cmd.Start(); err != nil {
+		t.Fatalf("start helper: %v", err)
+	}
 	return cmd, stdin, stdout
 }
 

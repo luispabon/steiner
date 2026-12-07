@@ -70,6 +70,7 @@ func newTransport(handshakeCtx, processCtx context.Context, spec TransportSpec) 
 		cmd.Stderr = io.Discard
 	}
 	setProcessGroup(cmd)
+	setWaitDelay(cmd)
 
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
