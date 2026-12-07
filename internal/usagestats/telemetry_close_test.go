@@ -3,8 +3,10 @@ package usagestats
 import (
 	"bytes"
 	"context"
+	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -72,6 +74,43 @@ func TestTelemetryRecordAfterCloseWritesNothing(t *testing.T) {
 	}
 }
 
+// TestTelemetryRecordAfterCloseWarnsOnce covers the only signal a producer has
+// that its line was dropped: one warning per closed writer, and none at all
+// from disabled (nil) telemetry.
+func TestTelemetryRecordAfterCloseWarnsOnce(t *testing.T) {
+	path := telemetryPath(t)
+	var logs bytes.Buffer
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(prev) })
+
+	tel := newTelemetryFromEnv()
+	if tel == nil {
+		t.Fatal("telemetry disabled, want enabled")
+	}
+	tel.record(Observation{PromptTokens: 1}, time.Now(), 0, 0, false)
+	if err := tel.close(); err != nil {
+		t.Fatalf("close telemetry: %v", err)
+	}
+
+	for i := 0; i < 3; i++ {
+		tel.record(Observation{PromptTokens: 2}, time.Now(), 0, 0, false)
+	}
+	var nilTel *telemetry
+	nilTel.record(Observation{PromptTokens: 3}, time.Now(), 0, 0, false)
+
+	const warning = "drop usage telemetry record after close"
+	if got := strings.Count(logs.String(), warning); got != 1 {
+		t.Errorf("post-close warning count = %d, want 1; logs:\n%s", got, logs.String())
+	}
+	if lines := readTelemetryLines(t, path); len(lines) != 1 {
+		t.Errorf("telemetry lines = %d, want 1 (pre-close only)", len(lines))
+	}
+}
+
+// TestRecorderCloseReleasesTelemetryFile also proves on Linux that Close
+// stopped telemetry: a post-close Record appends nothing. Removing an open file
+// succeeds on Unix, so the removal check only covers the Windows handle.
 func TestRecorderCloseReleasesTelemetryFile(t *testing.T) {
 	path := telemetryPath(t)
 	rec := New(nil)
@@ -86,6 +125,14 @@ func TestRecorderCloseReleasesTelemetryFile(t *testing.T) {
 	rec.Close()
 	rec.Close() // Idempotent: the telemetry file is already closed.
 
+	if lines := readTelemetryLines(t, path); len(lines) != 1 {
+		t.Fatalf("telemetry lines after Close = %d, want 1", len(lines))
+	}
+	rec.Record(Observation{ProviderAlias: "p", PromptTokens: 20})
+	if lines := readTelemetryLines(t, path); len(lines) != 1 {
+		t.Errorf("post-close Record wrote telemetry: lines = %d, want 1", len(lines))
+	}
+
 	if err := os.Remove(path); err != nil {
 		t.Fatalf("remove telemetry file after Recorder.Close: %v", err)
 	}
@@ -97,10 +144,23 @@ func TestRecorderCloseTelemetryOnlyRecorder(t *testing.T) {
 	if tel == nil {
 		t.Fatal("telemetry disabled, want enabled")
 	}
+	tel.record(Observation{PromptTokens: 1}, time.Now(), 0, 0, false)
+
 	// A Recorder whose store writer was never created still closes telemetry.
 	rec := &Recorder{telemetry: tel}
 	rec.Close()
 	rec.Close()
+
+	tel.mu.Lock()
+	closed := tel.file == nil
+	tel.mu.Unlock()
+	if !closed {
+		t.Error("telemetry file still open after telemetry-only Recorder.Close")
+	}
+	tel.record(Observation{PromptTokens: 2}, time.Now(), 0, 0, false)
+	if lines := readTelemetryLines(t, path); len(lines) != 1 {
+		t.Errorf("telemetry lines after Close = %d, want 1", len(lines))
+	}
 
 	if err := os.Remove(path); err != nil {
 		t.Fatalf("remove telemetry file after telemetry-only Recorder.Close: %v", err)
@@ -113,12 +173,16 @@ func TestRecorderCloseNilRecorder(t *testing.T) {
 	rec.Close()
 }
 
+// TestTelemetryRecordAndCloseConcurrency seeds one line before the close so the
+// file can never be empty, then asserts the surviving lines keep their seq
+// order across the concurrent records and the in-flight close.
 func TestTelemetryRecordAndCloseConcurrency(t *testing.T) {
 	path := telemetryPath(t)
 	tel := newTelemetryFromEnv()
 	if tel == nil {
 		t.Fatal("telemetry disabled, want enabled")
 	}
+	tel.record(Observation{Source: SourceParent}, time.Now(), 0, 0, false)
 
 	const goroutines = 8
 	const perGoroutine = 50
@@ -139,9 +203,21 @@ func TestTelemetryRecordAndCloseConcurrency(t *testing.T) {
 	if err := tel.close(); err != nil {
 		t.Fatalf("repeated close: %v", err)
 	}
+	var nilTel *telemetry
+	if err := nilTel.close(); err != nil {
+		t.Fatalf("nil telemetry close: %v", err)
+	}
 
 	// Every line written before the close must still parse as complete JSON.
-	readTelemetryLines(t, path)
+	lines := readTelemetryLines(t, path)
+	if got, limit := len(lines), goroutines*perGoroutine+1; got < 1 || got > limit {
+		t.Fatalf("telemetry lines = %d, want 1 to %d", got, limit)
+	}
+	for i, line := range lines {
+		if line.Seq != int64(i+1) {
+			t.Fatalf("line %d has seq %d, want %d", i, line.Seq, i+1)
+		}
+	}
 	if err := os.Remove(path); err != nil {
 		t.Fatalf("remove telemetry file after concurrent close: %v", err)
 	}
