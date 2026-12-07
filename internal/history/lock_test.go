@@ -70,7 +70,23 @@ func useAcquireError(t *testing.T, acquireErr error) {
 	t.Cleanup(func() { acquireHistoryLock = original })
 }
 
-func TestWithLock_WaitsForAnotherWriter(t *testing.T) {
+// waitForGoroutines blocks until wg is done, so a failed assertion still lets
+// the lock-holding goroutine release before t.TempDir cleanup runs.
+func waitForGoroutines(t *testing.T, wg *sync.WaitGroup) {
+	t.Helper()
+	done := make(chan struct{})
+	go func() {
+		wg.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Error("lock goroutines did not finish after the holder was released")
+	}
+}
+
+func TestWithLock_TimesOutWhileAnotherWriterHoldsLock(t *testing.T) {
 	requireFileLocking(t)
 	path := filepath.Join(t.TempDir(), "history.log")
 	holder, err := NewWriter(path)
@@ -84,14 +100,23 @@ func TestWithLock_WaitsForAnotherWriter(t *testing.T) {
 
 	holding := make(chan struct{})
 	release := make(chan struct{})
+	var releaseOnce sync.Once
+	releaseHolder := func() { releaseOnce.Do(func() { close(release) }) }
 	holderDone := make(chan error, 1)
+	var wg sync.WaitGroup
+	wg.Add(1)
 	go func() {
+		defer wg.Done()
 		holderDone <- holder.withLock(func() error {
 			close(holding)
 			<-release
 			return nil
 		})
 	}()
+	t.Cleanup(func() {
+		releaseHolder()
+		waitForGoroutines(t, &wg)
+	})
 	<-holding
 
 	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
@@ -108,7 +133,7 @@ func TestWithLock_WaitsForAnotherWriter(t *testing.T) {
 		t.Error("second writer entered the critical section while the first held the lock")
 	}
 
-	close(release)
+	releaseHolder()
 	if err := <-holderDone; err != nil {
 		t.Errorf("holding writer error = %v", err)
 	}
@@ -128,44 +153,50 @@ func TestWithLock_EntersAfterHolderReleases(t *testing.T) {
 
 	holding := make(chan struct{})
 	release := make(chan struct{})
+	var releaseOnce sync.Once
+	releaseHolder := func() { releaseOnce.Do(func() { close(release) }) }
 	holderDone := make(chan error, 1)
+	waiterDone := make(chan error, 1)
+	started := make(chan struct{})
+	entered := make(chan struct{})
+	ctx, cancel := context.WithCancel(context.Background())
+	var wg sync.WaitGroup
+	wg.Add(2)
 	go func() {
+		defer wg.Done()
 		holderDone <- holder.withLock(func() error {
 			close(holding)
 			<-release
 			return nil
 		})
 	}()
+	t.Cleanup(func() {
+		cancel()
+		releaseHolder()
+		waitForGoroutines(t, &wg)
+	})
 	<-holding
 
-	// Signal the waiter's acquisition attempt so the release happens only once
-	// the waiter is known to be blocked on the holder's lock.
-	original := acquireHistoryLock
-	attempted := make(chan struct{})
-	var attemptOnce sync.Once
-	acquireHistoryLock = func(ctx context.Context, lockPath string) (historyLock, error) {
-		attemptOnce.Do(func() { close(attempted) })
-		return original(ctx, lockPath)
-	}
-	t.Cleanup(func() { acquireHistoryLock = original })
-
-	entered := make(chan struct{})
-	waiterDone := make(chan error, 1)
 	go func() {
-		waiterDone <- waiter.withLock(func() error {
+		defer wg.Done()
+		close(started)
+		waiterDone <- waiter.withLockContext(ctx, func() error {
 			close(entered)
 			return nil
 		})
 	}()
+	<-started
 
-	<-attempted
+	// Hold the lock across a bounded observation window. This shows the waiter
+	// did not enter while the holder owned the lock; it is not proof that the
+	// waiter had reached its kernel acquisition attempt.
 	select {
 	case <-entered:
 		t.Fatal("waiter entered the critical section while the holder still held the lock")
-	default:
+	case <-time.After(100 * time.Millisecond):
 	}
 
-	close(release)
+	releaseHolder()
 	if err := <-holderDone; err != nil {
 		t.Errorf("holding writer error = %v", err)
 	}
