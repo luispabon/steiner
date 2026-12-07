@@ -90,7 +90,10 @@ func (b *contentBuffer) renderToolCallGroup(group *toolCallGroupSegment, width i
 	parts := make([]string, 0, len(group.entries)*2-1)
 	innerWidth := toolCallInnerWidth(width)
 	for i, tc := range group.entries {
-		parts = append(parts, b.toolCallGroupEntryFrame(tc, innerWidth))
+		// The box wraps the joined frame itself, so pre-wrapping here would only
+		// repeat the wrap on every render; toolCallGroupEntryFrame serves the
+		// hit-test row count that must mirror that wrap.
+		parts = append(parts, b.renderToolCallFrame(tc, innerWidth))
 		if i < len(group.entries)-1 {
 			parts = append(parts, b.renderToolCallDivider(innerWidth))
 		}

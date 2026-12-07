@@ -162,7 +162,7 @@ func TestRenderToolCallFrameCollapsesMultilineArgs(t *testing.T) {
 		})
 	}
 }
-func TestRenderToolCallGroupPrewrapIsVisualNoop(t *testing.T) {
+func TestRenderToolCallGroupMatchesSingleFrameBox(t *testing.T) {
 	t.Parallel()
 	buffer := &contentBuffer{styles: testStyles(theme.AccentAmber)}
 	const width = 40
@@ -172,10 +172,15 @@ func TestRenderToolCallGroupPrewrapIsVisualNoop(t *testing.T) {
 		tc := &toolCallSegment{tool: "bash", args: "echo", body: body, collapsed: false}
 		frame := buffer.renderToolCallFrame(tc, innerWidth)
 		want := buffer.renderToolCallBox(frame, "bash", width)
+		// Hit-testing counts rows on the prewrapped frame, so the prewrap must
+		// stay visually identical to the box's own wrap.
+		if prewrapped := buffer.renderToolCallBox(buffer.toolCallGroupEntryFrame(tc, innerWidth), "bash", width); prewrapped != want {
+			t.Fatal("prewrapped frame differs from raw frame rendering")
+		}
 		group := &toolCallGroupSegment{tool: "bash", entries: []*toolCallSegment{tc}}
 		got := buffer.renderToolCallGroup(group, width)
 		if got != want {
-			t.Fatalf("prewrapped group differs from raw frame rendering")
+			t.Fatal("group render differs from single frame box")
 		}
 		for _, line := range strings.Split(stripANSI(got), "\n") {
 			if lipgloss.Width(line) > width {
