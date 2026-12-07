@@ -22,6 +22,10 @@ User guide: [LSP-backed code intelligence](../user/lsp.md).
 
 `awaitReadySession` gates navigation, hover, and symbol queries; diagnostics do not wait. It watches the session and readiness tracker the lease captured. Reading `entry.session` would observe a nil session a concurrent crashed-session retirement cleared, and reading `entry.readiness` would observe a later respawn's tracker. A completed `$/progress` begin-to-end cycle marks the session ready (`processReadinessProgress`), and a begin stops the grace timer. If `ready_grace_period` expires with no begin, the session is ready. If `ready_timeout` expires first, `awaitReadySession` returns `incomplete=true` with a nil error and the request proceeds.
 
+## Process tree
+
+`newExecProcess` (`internal/lsp/transport.go`) takes ownership of a started command before the only `cmd.Wait` goroutine exists. On Windows, `attachProcessTree` (`internal/lsp/process_windows.go`) places the server in a kill-on-close Job Object through `proctree.Attach`. Attachment happens before `newSession` sends `initialize`, so descendants spawned during the handshake are covered, and it is best-effort: a failure logs a warning, leaves the server on the direct-kill path, and never fails the spawn. `execProcess.Kill` terminates the tree first and falls back to `cmd.Process.Kill` when no tree is attached or the tree kill fails. The existing Wait goroutine closes the tree handle after `cmd.Wait` returns and before `Exited` closes; closing the job terminates descendants a server left behind. `proctree.Tree` serializes kill and close, so no extra goroutine is added, and the tree is per process rather than shared across sessions. Unix keeps its process-group handling unchanged: `setProcessGroup` and the SIGTERM-then-SIGKILL sequence in `killProcess` still signal the whole group, and `attachProcessTree` returns nil.
+
 ## Diagnostics and tools
 
 Diagnostics come from `publishDiagnostics` pushes after `didOpen`, not pull diagnostics. Post-mutate injection (`ReadyForFile`) uses only ready sessions, bounded by `maxMutateDiagnosticsFiles` and `maxMutateDiagnosticsLines` (`mutate_diagnostics.go`).

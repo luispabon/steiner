@@ -1,4 +1,4 @@
-//go:build !unix
+//go:build !unix && !windows
 
 package lsp
 
@@ -11,8 +11,11 @@ import (
 // the server in, and killProcess terminates the process directly.
 func setProcessGroup(cmd *exec.Cmd) {}
 
+// attachProcessTree is a no-op off unix and windows.
+func attachProcessTree(*exec.Cmd) processTree { return nil }
+
 // killProcess terminates the process.
-func killProcess(cmd *exec.Cmd) error {
+func killProcess(cmd *exec.Cmd, _ processTree) error {
 	if cmd.Process == nil {
 		return nil
 	}
