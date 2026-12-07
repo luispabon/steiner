@@ -117,6 +117,25 @@ func (s *Session) saveSession() error {
 	return s.deps.SessionStore.Save(sess)
 }
 
+// PersistRunLineage saves lineage into the stored snapshot of sessionID. It is
+// the boundary checkpoint for a pending image delivery drained while a run is in
+// flight: the driver has not published the run's lineage yet, so the stored
+// session is the only durable copy and it must carry the delivery before the
+// next provider attempt. The run lineage merges the way the driver merges a
+// finished run, so older generations survive. A missing record is an error
+// rather than a new session: a record built from the lineage alone would drop
+// the session's model and identity metadata.
+func PersistRunLineage(store sessionStore, sessionID string, lineage agent.ConversationLineage) error {
+	if store == nil || sessionID == "" || lineage.Empty() {
+		return nil
+	}
+	sess, err := store.Load(sessionID)
+	if err != nil {
+		return fmt.Errorf("load session %s: %w", sessionID, err)
+	}
+	return store.Save(sess.WithLineage(mergeRunLineage(sess.Lineage, lineage)))
+}
+
 // rotateSession assigns a fresh session identity and optionally updates the group.
 func (s *Session) rotateSession(group string, updateGroup bool) error {
 	s.mu.Lock()

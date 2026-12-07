@@ -11,6 +11,7 @@ import (
 	"github.com/luispabon/steiner/internal/config"
 	"github.com/luispabon/steiner/internal/delegation"
 	"github.com/luispabon/steiner/internal/diagnostics"
+	"github.com/luispabon/steiner/internal/interactive"
 	"github.com/luispabon/steiner/internal/output"
 	"github.com/luispabon/steiner/internal/prompt"
 	"github.com/luispabon/steiner/internal/provider"
@@ -436,6 +437,15 @@ func buildRunRequest(r cliRunner, setup runnerSetup, activeRegistry *tool.Regist
 	req.CompactionFallback = r.compactionFallback(setup, req.TransportSession, req.PromptCacheKey)
 	if r.runtime.usageRecorder != nil {
 		req.UsageRecorder = r.runtime.usageRecorder
+	}
+	// A between-turn drain is the only pending image delivery the driver has not
+	// saved, so the run checkpoints it against the session store before the next
+	// provider attempt. Without a store there is nothing to write to.
+	if hooks.drainInbox != nil && r.runtime.sessionStore != nil && r.sessionID() != "" {
+		store, sessionID := r.runtime.sessionStore, r.sessionID()
+		req.PersistPendingImageDelivery = func(lineage agent.ConversationLineage) error {
+			return interactive.PersistRunLineage(store, sessionID, lineage)
+		}
 	}
 	return req
 }

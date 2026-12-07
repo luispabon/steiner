@@ -176,6 +176,8 @@ func cloneImageRecoveryRecords(records []ImageRecoveryRecord) []ImageRecoveryRec
 // the latest generation's RawMessages, preserving the original timestamp.
 // rawIndex indexes ConversationGeneration.Messages, never SummaryPrefix.
 // Conversation is returned from the updated lineage's full latest view.
+// Records already present in lineage.ImageRecoveries are not appended again,
+// and the first recorded status wins, so a repeated quarantine is a no-op.
 func QuarantineImageDelivery(lineage ConversationLineage, rawIndex int, status ImageRecoveryStatus) ([]Message, ConversationLineage, bool) {
 	if len(lineage.Generations) == 0 {
 		return nil, lineage.Clone(), false
@@ -197,8 +199,28 @@ func QuarantineImageDelivery(lineage ConversationLineage, rawIndex int, status I
 	for i := range records {
 		records[i].Status = status
 	}
-	nextLineage.ImageRecoveries = append(nextLineage.ImageRecoveries, records...)
+	nextLineage.ImageRecoveries = appendNewImageRecoveries(nextLineage.ImageRecoveries, records)
 	return nextLineage.FullMessages(), nextLineage, true
+}
+
+// appendNewImageRecoveries appends records whose ID is not already recorded,
+// leaving the existing disposition of a repeated delivery in place.
+func appendNewImageRecoveries(existing, records []ImageRecoveryRecord) []ImageRecoveryRecord {
+	if len(records) == 0 {
+		return existing
+	}
+	seen := make(map[string]struct{}, len(existing)+len(records))
+	for _, record := range existing {
+		seen[record.ID] = struct{}{}
+	}
+	for _, record := range records {
+		if _, ok := seen[record.ID]; ok {
+			continue
+		}
+		seen[record.ID] = struct{}{}
+		existing = append(existing, record)
+	}
+	return existing
 }
 
 // ResolveImageDelivery clears the marker for the exact tagged message only.
