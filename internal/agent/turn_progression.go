@@ -357,21 +357,9 @@ func newTurnProgressor(req RunRequest, base prompt.AssemblyOptions, compactFn co
 // ReasoningEchoBack was not configured, it enables it on the progressor's
 // request so subsequent turns preserve reasoning.
 func (p *turnProgressor) advance(ctx context.Context, state RunState) turnOutcome {
-	// The bool is unused: handleImagesForVision rewrites state in place through the
-	// pointer, and the rest of the turn reads that state.
-	if _, err := p.handleImagesForVision(ctx, &state); err != nil {
-		return p.quarantineImageDelivery(ctx, state, err)
-	}
-	// Freeze each image's placeholder into the text the provider is about to
-	// receive, so cleanup after delivery removes only bytes.
-	state = p.freezeImagesBeforeDelivery(state)
-	// Stamp the run's applied compaction count so this turn's cache diagnostics
-	// records report which context generation they were issued against.
-	p.request.contextGeneration = p.compactionCount
-
-	state, deliveryIndex, err := p.permitImageDelivery(state)
-	if err != nil {
-		return p.quarantineImageDelivery(ctx, state, err)
+	state, deliveryIndex, stopped := p.prepareImageDelivery(ctx, state)
+	if stopped != nil {
+		return *stopped
 	}
 
 	assembly, chatRequest, fit, err := p.prepareTurn(ctx, state)
@@ -383,19 +371,67 @@ func (p *turnProgressor) advance(ctx context.Context, state RunState) turnOutcom
 		return p.handleError(ctx, state, err)
 	}
 
-	if p.compactionDue(fit) {
-		outcome := p.handleCompaction(ctx, state, fit)
-		if outcome.Error != nil {
-			return p.handleError(ctx, outcome.State, outcome.Error)
-		}
-		if outcome.Stop || outcome.Retry {
-			return outcome
-		}
-		// Nothing left to compact but the request still fits the hard limit:
-		// continue with the model call instead of aborting the run.
-		state = outcome.State
+	compacted, compactStop := p.compactIfDue(ctx, state, fit)
+	if compactStop != nil {
+		return *compactStop
+	}
+	state = compacted
+
+	modelOutcome, response := p.runModelCall(ctx, state, assembly, chatRequest, fit)
+	if modelOutcome.Error != nil || modelOutcome.Stop || modelOutcome.Retry {
+		return modelOutcome
 	}
 
+	return p.executeToolCalls(ctx, modelOutcome.State, *response)
+}
+
+// prepareImageDelivery routes the turn's images and permits the pending
+// delivery. It returns the state to continue with, the permitted delivery
+// index, or a non-nil outcome when the turn must stop.
+func (p *turnProgressor) prepareImageDelivery(ctx context.Context, state RunState) (RunState, int, *turnOutcome) {
+	// The bool is unused: handleImagesForVision rewrites state in place through the
+	// pointer, and the rest of the turn reads that state.
+	if _, err := p.handleImagesForVision(ctx, &state); err != nil {
+		outcome := p.quarantineImageDelivery(ctx, state, err)
+		return state, -1, &outcome
+	}
+	// Freeze each image's placeholder into the text the provider is about to
+	// receive, so cleanup after delivery removes only bytes.
+	state = p.freezeImagesBeforeDelivery(state)
+	// Stamp the run's applied compaction count so this turn's cache diagnostics
+	// records report which context generation they were issued against.
+	p.request.contextGeneration = p.compactionCount
+
+	next, index, err := p.permitImageDelivery(state)
+	if err != nil {
+		outcome := p.quarantineImageDelivery(ctx, next, err)
+		return next, -1, &outcome
+	}
+	return next, index, nil
+}
+
+// compactIfDue compacts the request when the fit demands it. It returns the
+// state to continue with, or a non-nil outcome to return from the turn.
+func (p *turnProgressor) compactIfDue(ctx context.Context, state RunState, fit prompt.RequestTokenBudget) (RunState, *turnOutcome) {
+	if !p.compactionDue(fit) {
+		return state, nil
+	}
+	outcome := p.handleCompaction(ctx, state, fit)
+	if outcome.Error != nil {
+		handled := p.handleError(ctx, outcome.State, outcome.Error)
+		return state, &handled
+	}
+	if outcome.Stop || outcome.Retry {
+		return state, &outcome
+	}
+	// Nothing left to compact but the request still fits the hard limit:
+	// continue with the model call instead of aborting the run.
+	return outcome.State, nil
+}
+
+// runModelCall performs the turn's model call under its timeout and clears the
+// delivery permit afterwards.
+func (p *turnProgressor) runModelCall(ctx context.Context, state RunState, assembly prompt.Assembly, chatRequest provider.ChatRequest, fit prompt.RequestTokenBudget) (turnOutcome, *provider.ChatResponse) {
 	modelCtx := ctx
 	if timeout := p.request.Limits.ModelCallTimeout; timeout > 0 {
 		var cancelModel context.CancelFunc
@@ -404,22 +440,21 @@ func (p *turnProgressor) advance(ctx context.Context, state RunState) turnOutcom
 	}
 	modelOutcome, response := p.executeModelCall(modelCtx, state, assembly, chatRequest, fit)
 	p.clearImageDeliveryPermit(&modelOutcome.State)
+	p.detectReasoningEchoBack(modelOutcome)
+	return modelOutcome, response
+}
 
-	// Auto-detect interleaved reasoning: if the model returned reasoning_content
-	// but ReasoningEchoBack was not configured, enable it on the progressor's
-	// request so subsequent turns preserve reasoning.
-	if !p.request.ResolvedModel.ReasoningEchoBack && modelOutcome.Error == nil {
-		msgs := modelOutcome.State.Conversation
-		if len(msgs) > 0 && msgs[len(msgs)-1].ReasoningContent != "" {
-			p.request.ResolvedModel.ReasoningEchoBack = true
-		}
+// detectReasoningEchoBack auto-detects interleaved reasoning: a response that
+// carries reasoning_content while ReasoningEchoBack was not configured enables
+// it on the progressor's request, so subsequent turns preserve reasoning.
+func (p *turnProgressor) detectReasoningEchoBack(outcome turnOutcome) {
+	if p.request.ResolvedModel.ReasoningEchoBack || outcome.Error != nil {
+		return
 	}
-
-	if modelOutcome.Error != nil || modelOutcome.Stop || modelOutcome.Retry {
-		return modelOutcome
+	msgs := outcome.State.Conversation
+	if len(msgs) > 0 && msgs[len(msgs)-1].ReasoningContent != "" {
+		p.request.ResolvedModel.ReasoningEchoBack = true
 	}
-
-	return p.executeToolCalls(ctx, modelOutcome.State, *response)
 }
 
 // handleError converts an error into a turnOutcome, checking for cancellation

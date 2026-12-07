@@ -211,82 +211,116 @@ func (m profilePickerOverlay) layout(contentWidth, terminalHeight, anchorOffset 
 	return layout
 }
 
+// profilePickerBodyBudget carries the row accounting one picker body
+// allocation shares between its minimum, chrome and growth stages.
+type profilePickerBodyBudget struct {
+	candidates int
+	listFloor  int
+	details    []string
+	preview    interactive.ProfilePreview
+	minPreview int
+	footerRows int
+	listNeed   int
+	coreNeed   int
+	extra      int
+	bodyRows   int
+	growth     int
+}
+
 // allocateBody reserves the core list and preview before adding frame chrome or
 // extra rows. The same row count bounds both panes in split mode.
 func (m profilePickerOverlay) allocateBody(layout *profilePickerLayout, budget int) {
-	candidates := len(m.candidates)
-	listFloor := min(3, maxDisplay, candidates)
-	details := m.previewRows(layout.detailWidth)
-	preview, _ := m.selectedPreview()
-	minPreview := 0
-	if len(details) > 0 {
-		minPreview = min(2, len(details))
-		if previewHasInherited(preview) {
-			minPreview++
-		}
-		if len(details) > 2 {
-			minPreview++
-		}
-	}
-	footerRows := 0
-	if candidates > listFloor {
-		footerRows = 1
-	}
-	listNeed := listFloor + footerRows
-	coreNeed := listNeed + minPreview
-	if layout.split {
-		coreNeed = max(listNeed, minPreview)
-	}
+	b := m.measureBodyBudget(*layout)
+	allocateBodyChrome(layout, &b, budget)
 
-	extra := max(0, budget-coreNeed)
-	chrome := min(1, extra)
+	listRows := min(b.listFloor, b.candidates, b.bodyRows)
+	// A missing preview (names-only picker) must not cap the list rows.
+	if layout.split && budget < b.coreNeed && b.minPreview > 0 {
+		listRows = min(listRows, b.minPreview)
+	}
+	if layout.split {
+		m.allocateSplitBody(layout, b, listRows)
+		return
+	}
+	m.allocateStackedBody(layout, b, listRows, budget)
+}
+
+// measureBodyBudget measures the fixed sections every body reserves: the list
+// floor, its footer row and the preview minimum.
+func (m profilePickerOverlay) measureBodyBudget(layout profilePickerLayout) profilePickerBodyBudget {
+	b := profilePickerBodyBudget{candidates: len(m.candidates)}
+	b.listFloor = min(3, maxDisplay, b.candidates)
+	b.details = m.previewRows(layout.detailWidth)
+	b.preview, _ = m.selectedPreview()
+	if len(b.details) > 0 {
+		b.minPreview = min(2, len(b.details))
+		if previewHasInherited(b.preview) {
+			b.minPreview++
+		}
+		if len(b.details) > 2 {
+			b.minPreview++
+		}
+	}
+	if b.candidates > b.listFloor {
+		b.footerRows = 1
+	}
+	b.listNeed = b.listFloor + b.footerRows
+	b.coreNeed = b.listNeed + b.minPreview
+	if layout.split {
+		b.coreNeed = max(b.listNeed, b.minPreview)
+	}
+	return b
+}
+
+// allocateBodyChrome spends the budget above the core need on the divider and
+// vertical padding, then records the body rows and growth left over.
+func allocateBodyChrome(layout *profilePickerLayout, b *profilePickerBodyBudget, budget int) {
+	b.extra = max(0, budget-b.coreNeed)
+	chrome := min(1, b.extra)
 	layout.showDivider = chrome > 0
-	if extra >= 3 {
+	if b.extra >= 3 {
 		layout.verticalPadding = 1
 		chrome = 3
 	}
-	bodyRows := budget - chrome
-	if extra == 2 {
+	b.bodyRows = budget - chrome
+	if b.extra == 2 {
 		// Keep one row idle so vertical padding at the next height costs one content row, not two.
-		bodyRows--
+		b.bodyRows--
 	}
-	growth := 0
-	if extra >= 3 {
-		growth = extra - 3
+	if b.extra >= 3 {
+		b.growth = b.extra - 3
 	}
+}
 
-	listRows := min(listFloor, candidates, bodyRows)
-	// A missing preview (names-only picker) must not cap the list rows.
-	if layout.split && budget < coreNeed && minPreview > 0 {
-		listRows = min(listRows, minPreview)
+// allocateSplitBody sizes the shared list and preview window in split mode.
+func (m profilePickerOverlay) allocateSplitBody(layout *profilePickerLayout, b profilePickerBodyBudget, listRows int) {
+	if b.growth > 0 {
+		listRows = min(maxDisplay, b.candidates, listRows+b.growth)
 	}
-	if layout.split {
-		if growth > 0 {
-			listRows = min(maxDisplay, candidates, listRows+growth)
-		}
-		layout.listRows = listRows
-		windowStart := m.listWindow(listRows)
-		layout.showMore = candidates > windowStart+listRows && bodyRows > listRows
-		if bodyRows >= minPreview {
-			m.applyPreview(layout, bodyRows, details, preview)
-		}
-		return
+	layout.listRows = listRows
+	windowStart := m.listWindow(listRows)
+	layout.showMore = b.candidates > windowStart+listRows && b.bodyRows > listRows
+	if b.bodyRows >= b.minPreview {
+		m.applyPreview(layout, b.bodyRows, b.details, b.preview)
 	}
+}
 
-	remaining := max(0, bodyRows-listRows-footerRows)
-	if budget >= coreNeed && growth > 0 {
-		listExtra := min(maxDisplay-listRows, candidates-listRows, growth, max(0, remaining-minPreview-footerRows))
+// allocateStackedBody sizes the list above the preview when the panes stack.
+func (m profilePickerOverlay) allocateStackedBody(layout *profilePickerLayout, b profilePickerBodyBudget, listRows, budget int) {
+	remaining := max(0, b.bodyRows-listRows-b.footerRows)
+	if budget >= b.coreNeed && b.growth > 0 {
+		listExtra := min(maxDisplay-listRows, b.candidates-listRows, b.growth, max(0, remaining-b.minPreview-b.footerRows))
 		listRows += listExtra
 		remaining -= listExtra
 	}
 	layout.listRows = listRows
 	windowStart := m.listWindow(listRows)
-	layout.showMore = candidates > windowStart+listRows && bodyRows-listRows > 0
+	layout.showMore = b.candidates > windowStart+listRows && b.bodyRows-listRows > 0
 	if layout.showMore {
 		remaining = max(0, remaining-1)
 	}
-	if remaining >= minPreview {
-		m.applyPreview(layout, remaining, details, preview)
+	if remaining >= b.minPreview {
+		m.applyPreview(layout, remaining, b.details, b.preview)
 	}
 }
 

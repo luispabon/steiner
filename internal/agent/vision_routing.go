@@ -37,14 +37,7 @@ func (p *turnProgressor) handleImagesForVision(ctx context.Context, state *RunSt
 		// Without a capability tracker the model's configured vision flag is the
 		// only route decision. A model configured to drop images cannot deliver a
 		// pending delivery at all.
-		index := pendingImageDeliveryIndex(currentMessages)
-		if index < 0 || !hasImageData(currentMessages[index]) {
-			return false, nil
-		}
-		if p.modelDeclinesImages() {
-			return false, p.imageDeliveryError(currentMessages[index], turn, "the model is configured without image support and no vision route is available")
-		}
-		return false, nil
+		return false, p.handleImagesWithoutTracker(currentMessages, turn)
 	}
 
 	alias := p.request.ResolvedModel.Alias
@@ -52,47 +45,79 @@ func (p *turnProgressor) handleImagesForVision(ctx context.Context, state *RunSt
 		return false, nil
 	}
 
-	if !p.conversationHasPastedImages(currentMessages) && !p.conversationHasDeferredReadImages(currentMessages) {
+	if !p.visionRoutingDue(currentMessages) {
 		return false, nil
 	}
-	if p.request.RequireImages {
-		// Leave the image in place so the model call fails closed instead of
-		// stripping it and letting the child answer without the image.
-		return false, nil
-	}
-
-	if vc.TakeNotify(alias) {
-		disposition := "routed"
-		if !vc.SubAgentConfigured() {
-			disposition = "stripped"
-		}
-		emitEvent(p.request.Events, output.NewProviderDiagnosticEvent(output.ProviderDiagnosticEvent{
-			Severity: "info",
-			Kind:     "vision_discovery",
-			Message:  fmt.Sprintf("model %s cannot view images; images will be %s", alias, disposition),
-		}))
-	}
+	p.notifyVisionDiscovery(vc, alias)
 
 	newMessages := cloneMessages(currentMessages)
 	originalMessages := cloneMessages(currentMessages)
-
-	for i := range newMessages {
-		if !eligibleVisionMessage(newMessages[i]) {
-			continue
-		}
-		if newMessages[i].PendingImageDelivery() != nil {
-			if err := p.processPendingImageMessage(ctx, &newMessages[i], visionTaskContent(originalMessages, i), vc.SubAgentConfigured()); err != nil {
-				return false, p.imageDeliveryError(originalMessages[i], turn, err.Error())
-			}
-			continue
-		}
-
-		p.processImagesInMessage(ctx, &newMessages[i], vc.SubAgentConfigured(), visionTaskContent(originalMessages, i))
+	if err := p.routeVisionMessages(ctx, newMessages, originalMessages, vc.SubAgentConfigured(), turn); err != nil {
+		return false, err
 	}
 	state.Lineage = state.Lineage.WithCurrentMessages(newMessages)
 	state.Conversation = state.Lineage.FullMessages()
 
 	return true, nil
+}
+
+// handleImagesWithoutTracker fails a pending image delivery that a model
+// configured to drop images cannot route.
+func (p *turnProgressor) handleImagesWithoutTracker(messages []Message, turn int) error {
+	index := pendingImageDeliveryIndex(messages)
+	if index < 0 || !hasImageData(messages[index]) {
+		return nil
+	}
+	if p.modelDeclinesImages() {
+		return p.imageDeliveryError(messages[index], turn, "the model is configured without image support and no vision route is available")
+	}
+	return nil
+}
+
+// visionRoutingDue reports whether this turn still needs its images routed or
+// stripped.
+func (p *turnProgressor) visionRoutingDue(messages []Message) bool {
+	if !p.conversationHasPastedImages(messages) && !p.conversationHasDeferredReadImages(messages) {
+		return false
+	}
+	// Leave the image in place so the model call fails closed instead of
+	// stripping it and letting the child answer without the image.
+	return !p.request.RequireImages
+}
+
+// notifyVisionDiscovery announces the routing decision once per model.
+func (p *turnProgressor) notifyVisionDiscovery(vc *VisionCapabilities, alias string) {
+	if !vc.TakeNotify(alias) {
+		return
+	}
+	disposition := "routed"
+	if !vc.SubAgentConfigured() {
+		disposition = "stripped"
+	}
+	emitEvent(p.request.Events, output.NewProviderDiagnosticEvent(output.ProviderDiagnosticEvent{
+		Severity: "info",
+		Kind:     "vision_discovery",
+		Message:  fmt.Sprintf("model %s cannot view images; images will be %s", alias, disposition),
+	}))
+}
+
+// routeVisionMessages routes or strips the images of every eligible message,
+// reporting the first pending-delivery failure against its original message.
+func (p *turnProgressor) routeVisionMessages(ctx context.Context, messages, original []Message, subAgentConfigured bool, turn int) error {
+	for i := range messages {
+		if !eligibleVisionMessage(messages[i]) {
+			continue
+		}
+		if messages[i].PendingImageDelivery() != nil {
+			if err := p.processPendingImageMessage(ctx, &messages[i], visionTaskContent(original, i), subAgentConfigured); err != nil {
+				return p.imageDeliveryError(original[i], turn, err.Error())
+			}
+			continue
+		}
+
+		p.processImagesInMessage(ctx, &messages[i], subAgentConfigured, visionTaskContent(original, i))
+	}
+	return nil
 }
 
 // modelDeclinesImages reports whether the resolved model is known to drop

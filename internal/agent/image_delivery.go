@@ -25,6 +25,8 @@ type ImageReference struct {
 // ImageRecoveryStatus is the disposition of a quarantined image delivery.
 type ImageRecoveryStatus string
 
+// ImageRecoveryFailed and ImageRecoveryDeliveryUnconfirmed are the recorded
+// dispositions of a quarantined image delivery.
 const (
 	ImageRecoveryFailed              ImageRecoveryStatus = "failed"
 	ImageRecoveryDeliveryUnconfirmed ImageRecoveryStatus = "delivery_unconfirmed"

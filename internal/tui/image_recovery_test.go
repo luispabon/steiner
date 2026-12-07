@@ -20,8 +20,8 @@ func recoveryRef(ref agent.ImageRef) output.ImageDeliveryRef {
 	}
 }
 
-func recoveryEvent(attempt string, records ...output.ImageDeliveryRecord) output.Event {
-	return output.NewImageDeliveryFailedEvent(attempt, "route failed", records)
+func recoveryEvent(records ...output.ImageDeliveryRecord) output.Event {
+	return output.NewImageDeliveryFailedEvent("attempt-1", "route failed", records)
 }
 
 func noticeTexts(m *Model) []string {
@@ -37,7 +37,7 @@ func noticeTexts(m *Model) []string {
 func TestImageDeliveryFailedEventStoresOneNoticeAndSuppressesRunWarning(t *testing.T) {
 	t.Parallel()
 	m := newModel(Config{}, nil)
-	event := recoveryEvent("attempt-1",
+	event := recoveryEvent(
 		output.ImageDeliveryRecord{ID: "record-1", Text: "first", Status: string(agent.ImageRecoveryFailed), Images: []output.ImageDeliveryRef{{ID: "img-1"}}},
 		output.ImageDeliveryRecord{ID: "record-2", Text: "second", Status: string(agent.ImageRecoveryDeliveryUnconfirmed), Images: []output.ImageDeliveryRef{{ID: "img-2"}}},
 	)
@@ -74,7 +74,7 @@ func TestImageRetryRestoresIntoEmptyComposer(t *testing.T) {
 	store, write := newMarkerStore(t)
 	path, ref := write("a.png")
 	m := newModel(Config{ImageStore: store}, nil)
-	m.applyEvent(recoveryEvent("attempt-1", output.ImageDeliveryRecord{
+	m.applyEvent(recoveryEvent(output.ImageDeliveryRecord{
 		ID:     "record-1",
 		Text:   "look at this",
 		Status: string(agent.ImageRecoveryFailed),
@@ -120,7 +120,7 @@ func TestImageRetryAppendsToPopulatedDraft(t *testing.T) {
 	m.input.SetValue("keep this draft")
 	existing := imageMarker{label: "[img-99]", image: agent.ImageBlock{ID: "img-99", Data: "keep"}}
 	m.imageMarkers = []imageMarker{existing}
-	m.applyEvent(recoveryEvent("attempt-1", output.ImageDeliveryRecord{
+	m.applyEvent(recoveryEvent(output.ImageDeliveryRecord{
 		ID:     "record-1",
 		Text:   "restore me",
 		Status: string(agent.ImageRecoveryFailed),
@@ -157,7 +157,7 @@ func TestImageRetryMissingFileIsAllOrNothing(t *testing.T) {
 	}
 	m := newModel(Config{ImageStore: store}, nil)
 	m.input.SetValue("keep me")
-	m.applyEvent(recoveryEvent("attempt-1", output.ImageDeliveryRecord{
+	m.applyEvent(recoveryEvent(output.ImageDeliveryRecord{
 		ID:     "record-1",
 		Text:   "restore me",
 		Status: string(agent.ImageRecoveryFailed),
@@ -185,7 +185,7 @@ func TestImageRetryWithoutStoreIsAllOrNothing(t *testing.T) {
 	t.Parallel()
 	m := newModel(Config{}, nil)
 	m.input.SetValue("keep me")
-	m.applyEvent(recoveryEvent("attempt-1", output.ImageDeliveryRecord{
+	m.applyEvent(recoveryEvent(output.ImageDeliveryRecord{
 		ID:     "record-1",
 		Text:   "restore me",
 		Status: string(agent.ImageRecoveryFailed),

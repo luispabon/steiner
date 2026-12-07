@@ -171,62 +171,82 @@ func (m *Model) resolveImageRecoveryImages(record output.ImageDeliveryRecord) ([
 	}
 	blocks := make([]agent.ImageBlock, 0, len(record.Images))
 	for _, image := range record.Images {
-		if image.ID == "" {
-			return nil, errors.New("recovery image has no ID")
-		}
-		stored, ok := m.imageStore.Get(image.ID)
-		if !ok {
-			return nil, fmt.Errorf("image %s is no longer in the session image store", image.ID)
-		}
-		path := stored.FilePath
-		if path == "" {
-			path = image.FilePath
-		}
-		if path == "" {
-			return nil, fmt.Errorf("image %s has no stored file", image.ID)
-		}
-		info, err := os.Stat(path)
+		block, err := m.resolveImageRecoveryImage(image)
 		if err != nil {
-			return nil, fmt.Errorf("read image %s: %w", image.ID, err)
+			return nil, err
 		}
-		if info.IsDir() {
-			return nil, fmt.Errorf("read image %s: %s is a directory", image.ID, path)
-		}
-		if info.Size() > clipboardMaxImageBytes {
-			return nil, fmt.Errorf("image %s exceeds the %d byte limit", image.ID, clipboardMaxImageBytes)
-		}
-		data, err := os.ReadFile(path)
-		if err != nil {
-			return nil, fmt.Errorf("read image %s: %w", image.ID, err)
-		}
-		if len(data) == 0 {
-			return nil, fmt.Errorf("image %s is empty", image.ID)
-		}
-		mediaType := stored.MediaType
-		if mediaType == "" {
-			mediaType = image.MediaType
-		}
-		if mediaType == "" {
-			mediaType = http.DetectContentType(data)
-		}
-		width, height := stored.Width, stored.Height
-		if width == 0 {
-			width = image.Width
-		}
-		if height == 0 {
-			height = image.Height
-		}
-		blocks = append(blocks, agent.ImageBlock{
-			ID:        stored.ID,
-			FilePath:  path,
-			MediaType: mediaType,
-			Data:      base64.StdEncoding.EncodeToString(data),
-			Width:     width,
-			Height:    height,
-			SizeBytes: len(data),
-		})
+		blocks = append(blocks, block)
 	}
 	return blocks, nil
+}
+
+// resolveImageRecoveryImage loads one referenced file from the session-bound
+// image store.
+func (m *Model) resolveImageRecoveryImage(image output.ImageDeliveryRef) (agent.ImageBlock, error) {
+	if image.ID == "" {
+		return agent.ImageBlock{}, errors.New("recovery image has no ID")
+	}
+	stored, ok := m.imageStore.Get(image.ID)
+	if !ok {
+		return agent.ImageBlock{}, fmt.Errorf("image %s is no longer in the session image store", image.ID)
+	}
+	path := stored.FilePath
+	if path == "" {
+		path = image.FilePath
+	}
+	if path == "" {
+		return agent.ImageBlock{}, fmt.Errorf("image %s has no stored file", image.ID)
+	}
+	data, err := readRecoveryImageFile(image.ID, path)
+	if err != nil {
+		return agent.ImageBlock{}, err
+	}
+	mediaType := stored.MediaType
+	if mediaType == "" {
+		mediaType = image.MediaType
+	}
+	if mediaType == "" {
+		mediaType = http.DetectContentType(data)
+	}
+	width, height := stored.Width, stored.Height
+	if width == 0 {
+		width = image.Width
+	}
+	if height == 0 {
+		height = image.Height
+	}
+	return agent.ImageBlock{
+		ID:        stored.ID,
+		FilePath:  path,
+		MediaType: mediaType,
+		Data:      base64.StdEncoding.EncodeToString(data),
+		Width:     width,
+		Height:    height,
+		SizeBytes: len(data),
+	}, nil
+}
+
+// readRecoveryImageFile reads one recovery image, rejecting directories, empty
+// files and files over the clipboard limit.
+func readRecoveryImageFile(imageID, path string) ([]byte, error) {
+	info, err := os.Stat(path)
+	if err != nil {
+		return nil, fmt.Errorf("read image %s: %w", imageID, err)
+	}
+	if info.IsDir() {
+		return nil, fmt.Errorf("read image %s: %s is a directory", imageID, path)
+	}
+	if info.Size() > clipboardMaxImageBytes {
+		return nil, fmt.Errorf("image %s exceeds the %d byte limit", imageID, clipboardMaxImageBytes)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, fmt.Errorf("read image %s: %w", imageID, err)
+	}
+	if len(data) == 0 {
+		return nil, fmt.Errorf("image %s is empty", imageID)
+	}
+	return data, nil
 }
 
 // imageRecoveryComposerText merges the recovered item into the draft without

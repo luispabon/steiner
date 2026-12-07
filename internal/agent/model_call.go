@@ -243,8 +243,8 @@ func requireImagesRejection(req RunRequest, err error) error {
 }
 
 func completeModelCallWithOptions(ctx context.Context, req RunRequest, turn int, chatRequest provider.ChatRequest, blocks []prompt.ContextBlock, budget prompt.ModelTokenBudget, skipNonStream *bool, opts chatExecOptions) (provider.ChatResponse, time.Time, error) {
-	if req.RequireImages && requestHasImages(chatRequest.Messages) && shouldStripImages(req.ResolvedModel.Vision, req.ResolvedModel.Alias, req.VisionCapabilities) {
-		return provider.ChatResponse{}, time.Time{}, fmt.Errorf("model %s cannot view images: %w", req.ResolvedModel.Alias, ErrImagesRequired)
+	if err := requiredImagesError(req, chatRequest.Messages); err != nil {
+		return provider.ChatResponse{}, time.Time{}, err
 	}
 	var imagesStripped bool
 	chatRequest.Messages, imagesStripped = stripImagesIfVisionDisabled(req.ResolvedModel.Vision, chatRequest.Messages, req.ResolvedModel.Alias, turn, req.Events, req.VisionCapabilities)
@@ -257,9 +257,7 @@ func completeModelCallWithOptions(ctx context.Context, req RunRequest, turn int,
 	opts.onSend = sendHook
 	response, firstChunkTime, err := executeChatRequestWithOptions(ctx, req.Provider, turn, chatRequest, budget, req.Events, blocks, false, req.StreamingPreferred, skipNonStream, opts, onIssue)
 	if err == nil {
-		recordModelUsage(req, response.Usage, usagestats.CallKindNormal)
-		emitCacheDiagnostic(req, response, "", turn, stats)
-		promoteRequestCacheStats(req, stats)
+		recordSuccessfulCall(req, response, turn, stats)
 		return response, firstChunkTime, nil
 	}
 	if !shouldRetryWithoutImages(err, chatRequest.Messages) {
@@ -268,35 +266,66 @@ func completeModelCallWithOptions(ctx context.Context, req RunRequest, turn int,
 	if requiredErr := requireImagesRejection(req, err); requiredErr != nil {
 		return provider.ChatResponse{}, time.Time{}, requiredErr
 	}
-	if req.VisionCapabilities != nil && req.VisionCapabilities.Get(req.ResolvedModel.Alias) != VisionIncapable {
-		if changed := req.VisionCapabilities.LatchIncapable(req.ResolvedModel.Alias); changed {
-			if req.VisionCapabilities.TakeNotify(req.ResolvedModel.Alias) {
-				disposition := "routed"
-				if !req.VisionCapabilities.SubAgentConfigured() {
-					disposition = "stripped"
-				}
-				emitEvent(req.Events, output.NewProviderDiagnosticEvent(output.ProviderDiagnosticEvent{Turn: turn, Severity: "info", Kind: "vision_discovery", Message: fmt.Sprintf("model %s cannot view images; images will be %s", req.ResolvedModel.Alias, disposition)}))
-			}
-			return provider.ChatResponse{}, time.Time{}, errRetryTurnForVision
-		}
+	if latchVisionIncapable(req, turn) {
+		return provider.ChatResponse{}, time.Time{}, errRetryTurnForVision
 	}
 	if req.imageDeliveryRequired {
 		// A user image delivery must not degrade to a text-only retry.
 		return provider.ChatResponse{}, time.Time{}, fmt.Errorf("model %s rejected required image attachments: %w", req.ResolvedModel.Alias, ErrImagesRequired)
 	}
-	stripped := provider.CloneMessages(chatRequest.Messages)
+	emitEvent(req.Events, output.NewProviderDiagnosticEvent(output.ProviderDiagnosticEvent{Turn: turn, Severity: "warning", Kind: "vision_fallback", Message: fmt.Sprintf("model %s rejected image attachments with HTTP 400; retrying once without images", req.ResolvedModel.Alias)}))
+	chatRequest.Messages = imagesWithoutData(chatRequest.Messages)
+	retryResp, retryFirst, retryErr := executeChatRequestWithOptions(ctx, req.Provider, turn, chatRequest, budget, req.Events, blocks, false, req.StreamingPreferred, skipNonStream, chatExecOptions{onSend: sendHook}, onIssue)
+	if retryErr == nil {
+		recordSuccessfulCall(req, retryResp, turn, stats)
+	}
+	return retryResp, retryFirst, retryErr
+}
+
+// requiredImagesError fails a run that requires images before it sends a model
+// that would drop them.
+func requiredImagesError(req RunRequest, messages []provider.Message) error {
+	if !req.RequireImages || !requestHasImages(messages) || !shouldStripImages(req.ResolvedModel.Vision, req.ResolvedModel.Alias, req.VisionCapabilities) {
+		return nil
+	}
+	return fmt.Errorf("model %s cannot view images: %w", req.ResolvedModel.Alias, ErrImagesRequired)
+}
+
+// latchVisionIncapable records an image rejection against the model and reports
+// whether the turn should retry with the new capability.
+func latchVisionIncapable(req RunRequest, turn int) bool {
+	if req.VisionCapabilities == nil || req.VisionCapabilities.Get(req.ResolvedModel.Alias) == VisionIncapable {
+		return false
+	}
+	if !req.VisionCapabilities.LatchIncapable(req.ResolvedModel.Alias) {
+		return false
+	}
+	if req.VisionCapabilities.TakeNotify(req.ResolvedModel.Alias) {
+		disposition := "routed"
+		if !req.VisionCapabilities.SubAgentConfigured() {
+			disposition = "stripped"
+		}
+		emitEvent(req.Events, output.NewProviderDiagnosticEvent(output.ProviderDiagnosticEvent{Turn: turn, Severity: "info", Kind: "vision_discovery", Message: fmt.Sprintf("model %s cannot view images; images will be %s", req.ResolvedModel.Alias, disposition)}))
+	}
+	return true
+}
+
+// recordSuccessfulCall records usage and cache diagnostics for a call that
+// reached the provider.
+func recordSuccessfulCall(req RunRequest, response provider.ChatResponse, turn int, stats requestCacheStats) {
+	recordModelUsage(req, response.Usage, usagestats.CallKindNormal)
+	emitCacheDiagnostic(req, response, "", turn, stats)
+	promoteRequestCacheStats(req, stats)
+}
+
+// imagesWithoutData clones messages without their image payloads for a
+// text-only retry.
+func imagesWithoutData(messages []provider.Message) []provider.Message {
+	stripped := provider.CloneMessages(messages)
 	for i := range stripped {
 		stripped[i].Images = nil
 	}
-	emitEvent(req.Events, output.NewProviderDiagnosticEvent(output.ProviderDiagnosticEvent{Turn: turn, Severity: "warning", Kind: "vision_fallback", Message: fmt.Sprintf("model %s rejected image attachments with HTTP 400; retrying once without images", req.ResolvedModel.Alias)}))
-	chatRequest.Messages = stripped
-	retryResp, retryFirst, retryErr := executeChatRequestWithOptions(ctx, req.Provider, turn, chatRequest, budget, req.Events, blocks, false, req.StreamingPreferred, skipNonStream, chatExecOptions{onSend: sendHook}, onIssue)
-	if retryErr == nil {
-		recordModelUsage(req, retryResp.Usage, usagestats.CallKindNormal)
-		emitCacheDiagnostic(req, retryResp, "", turn, stats)
-		promoteRequestCacheStats(req, stats)
-	}
-	return retryResp, retryFirst, retryErr
+	return stripped
 }
 
 func tokenCount(usage *provider.UsageStats) int {
