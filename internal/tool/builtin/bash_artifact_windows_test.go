@@ -167,30 +167,27 @@ func TestBashArtifactWindowsRejectsJunctions(t *testing.T) {
 	}
 }
 
-// swapLeafJunction renames the leaf directory away and puts a junction to
-// decoy in its place, simulating a race with the command that ran.
-func swapLeafJunction(t *testing.T, dir, decoy string) {
-	t.Helper()
+// TestBashArtifactWindowsSwapBeforeWriteDiscardsEmptyArtifact relocates the
+// opened leaf directory outside workDir and plants a junction at its old path
+// before the body is written. Observed on the Windows VM: that rename succeeds
+// while only the leaf directory handle is open, and is denied once the artifact
+// file handle exists. The pre-write verification must reject the moved path,
+// discard the still-empty file, and never write the body; the store does not
+// rely on the rename denial.
+func TestBashArtifactWindowsSwapBeforeWriteDiscardsEmptyArtifact(t *testing.T) {
+	dir, outside := t.TempDir(), t.TempDir()
 	leaf := filepath.Join(dir, ".steiner", "tmp", "bash-output")
-	if err := os.Rename(leaf, leaf+".orig"); err != nil {
-		t.Fatalf("rename leaf: %v", err)
-	}
-	mustJunction(t, decoy, leaf)
-}
-
-// On the Windows VM, renaming a directory fails while a handle is open below it,
-// including the Root.OpenFile artifact handle, so a before-verify directory
-// swap cannot be staged. The hook swap before creation is reachable; the
-// identity re-walk must then refuse the substituted path and clean up only its
-// own file. The store does not rely on the rename denial: the re-walk and leaf
-// identity checks are covered by the tests below.
-func TestBashArtifactWindowsSwapDuringSaveNeverWritesSubstitute(t *testing.T) {
-	dir := t.TempDir()
-	decoy := filepath.Join(dir, "decoy")
-	mustMkdir(t, decoy)
-	store := &bashArtifactStore{workDir: dir, hook: func(s, _ string) {
-		if s == "before-create" {
-			swapLeafJunction(t, dir, decoy)
+	moved := filepath.Join(outside, "bash-output")
+	var wrote bool
+	store := &bashArtifactStore{workDir: dir, hook: func(stage, _ string) {
+		switch stage {
+		case "before-create":
+			if err := os.Rename(leaf, moved); err != nil {
+				t.Fatalf("relocate leaf outside workDir: %v", err)
+			}
+			mustJunction(t, outside, leaf)
+		case "after-write":
+			wrote = true
 		}
 	}}
 
@@ -198,10 +195,21 @@ func TestBashArtifactWindowsSwapDuringSaveNeverWritesSubstitute(t *testing.T) {
 	if err == nil {
 		t.Fatalf("expected error after swap, got success %q", rel)
 	}
-	assertTreeEmpty(t, decoy)
-	orig := filepath.Join(dir, ".steiner", "tmp", "bash-output.orig")
-	if entries, rerr := os.ReadDir(orig); rerr != nil || len(entries) != 0 {
-		t.Fatalf("discarded artifact left behind: %v, %v", entries, rerr)
+	if wrote {
+		t.Error("body was written to the relocated directory")
+	}
+	if !strings.Contains(err.Error(), "verify bash artifact path") {
+		t.Errorf("err = %v, want pre-write verification failure", err)
+	}
+	entries, rerr := os.ReadDir(moved)
+	if rerr != nil || len(entries) != 0 {
+		t.Fatalf("relocated directory not cleaned up: %v, %v", entries, rerr)
+	}
+	if entries, rerr := os.ReadDir(outside); rerr != nil || len(entries) != 1 || entries[0].Name() != "bash-output" {
+		t.Fatalf("outside directory gained entries: %v, %v", entries, rerr)
+	}
+	if fi, err := os.Lstat(leaf); err != nil || fi.Mode()&(fs.ModeSymlink|fs.ModeIrregular) == 0 {
+		t.Fatalf("leaf path = %v, %v; want junction", fi, err)
 	}
 }
 
@@ -237,8 +245,9 @@ func TestBashArtifactWindowsRewalkRejectsJunctionSwap(t *testing.T) {
 }
 
 // TestBashArtifactWindowsDirectoryIdentityMismatchDiscardsArtifact exercises
-// the leaf identity comparison directly, since Windows sharing rules block a
-// real rename of the directory while the artifact file is open.
+// the pre-write leaf identity comparison directly. A real before-write rename
+// is covered by TestBashArtifactWindowsSwapBeforeWriteDiscardsEmptyArtifact;
+// once the artifact file exists, the Windows VM denies renaming its directory.
 func TestBashArtifactWindowsDirectoryIdentityMismatchDiscardsArtifact(t *testing.T) {
 	dir := t.TempDir()
 	root, err := os.OpenRoot(dir)
@@ -372,6 +381,38 @@ func TestBashArtifactWindowsConcurrentUnique(t *testing.T) {
 func TestBashArtifactWindowsMissingWorkDir(t *testing.T) {
 	if _, err := saveBashArtifact(filepath.Join(t.TempDir(), "missing"), []byte("x")); err == nil {
 		t.Fatal("expected error for missing workDir")
+	}
+}
+
+// TestBashArtifactWindowsStatFailureLeavesEntry checks that cleanup never
+// removes an entry whose identity could not be established.
+func TestBashArtifactWindowsStatFailureLeavesEntry(t *testing.T) {
+	dir := t.TempDir()
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close() //nolint:errcheck // read-only handle
+	leaf, leafInfo, err := openArtifactLeaf(root, true)
+	if err != nil {
+		t.Fatalf("open leaf: %v", err)
+	}
+	defer leaf.Close() //nolint:errcheck // read-only handle
+	name := strings.Repeat("cd", 16) + ".log"
+	f, err := leaf.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
+	_, err = (&bashArtifactStore{workDir: dir}).finishArtifact(leaf, leafInfo, f, name, []byte("secret"))
+	if err == nil || !strings.Contains(err.Error(), "stat bash artifact") {
+		t.Fatalf("err = %v, want stat failure", err)
+	}
+	fi, err := leaf.Lstat(name)
+	if err != nil || fi.Size() != 0 {
+		t.Fatalf("entry = %v, %v; want untouched empty file", fi, err)
 	}
 }
 

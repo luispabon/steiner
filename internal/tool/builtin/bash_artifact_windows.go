@@ -53,59 +53,77 @@ func (s *bashArtifactStore) savePlatform(body []byte) (string, error) {
 	return "", errors.New("create bash artifact: name collisions exhausted")
 }
 
-// finishArtifact writes body, then verifies that the name still refers to the
-// regular file we wrote and that a freshly opened workDir root still resolves,
-// without following reparse points, to the directory the file was created in.
-// The file handle stays open until verification so the file identity cannot be
-// recycled.
+// finishArtifact verifies the freshly created file, writes body, then verifies
+// again. The first check re-opens workDir and confirms that the path still
+// resolves, without following reparse points, to the directory the file was
+// created in, and that the name still identifies the file we opened; on
+// failure the still-empty file is discarded and body is never written. The
+// second check repeats both after the write. The file handle stays open until
+// verification so the file identity cannot be recycled.
 func (s *bashArtifactStore) finishArtifact(leaf *os.Root, leafInfo fs.FileInfo, f *os.File, name string, body []byte) (string, error) {
 	defer f.Close() //nolint:errcheck // handle released after verification; write errors are checked below
 
 	own, err := f.Stat()
 	if err != nil {
 		// Deleting by name cannot prove the entry is still ours, so leave it: a
-		// stray file is better than removing a substituted one.
+		// stray empty file is better than removing a substituted one.
 		return "", fmt.Errorf("stat bash artifact: %w", err)
 	}
 	// removeOwn removes name only while it still refers to our file. The
-	// Lstat/Remove window is inherent to name-based deletion: Remove never
-	// follows a reparse point, but a regular-file substitute renamed into place
-	// in that window could be unlinked.
+	// Lstat/Remove window is inherent to name-based deletion: Remove can unlink
+	// a directory or a junction link substituted at name in that window (never
+	// its target), and can unlink a regular-file substitute renamed into place.
 	removeOwn := func() {
 		if sameArtifactFile(leaf, name, own) {
 			_ = leaf.Remove(name) // best-effort cleanup of our own file
 		}
 	}
+
+	// Verify before writing so a swapped directory or file never receives body.
+	if err := s.verifyArtifactLocation(leaf, leafInfo, name, own, "before write"); err != nil {
+		removeOwn()
+		return "", err
+	}
 	if _, err := f.Write(body); err != nil {
 		removeOwn()
 		return "", fmt.Errorf("write bash artifact: %w", err)
 	}
+	s.runHook("after-write", name)
 
 	s.runHook("before-verify", name)
-	if !sameArtifactFile(leaf, name, own) {
-		return "", errors.New("bash artifact was replaced or removed during write; artifact discarded")
-	}
-	checkRoot, err := os.OpenRoot(s.workDir)
-	if err != nil {
+	if err := s.verifyArtifactLocation(leaf, leafInfo, name, own, "during write"); err != nil {
 		removeOwn()
-		return "", fmt.Errorf("verify bash artifact path: %w", err)
-	}
-	defer checkRoot.Close() //nolint:errcheck // read-only directory handle
-	check, checkInfo, err := openArtifactLeaf(checkRoot, false)
-	if err != nil {
-		removeOwn()
-		return "", fmt.Errorf("verify bash artifact path: %w", err)
-	}
-	defer check.Close() //nolint:errcheck // read-only directory handle
-	if !os.SameFile(leafInfo, checkInfo) {
-		removeOwn()
-		return "", errors.New("bash artifact directory was replaced during write; artifact discarded")
+		return "", err
 	}
 	if err := f.Close(); err != nil {
 		removeOwn()
 		return "", fmt.Errorf("close bash artifact: %w", err)
 	}
 	return path.Join(path.Join(bashArtifactDirs...), name), nil
+}
+
+// verifyArtifactLocation re-opens workDir and confirms that name in the leaf
+// directory still identifies own and that the leaf path, resolved without
+// following reparse points, reaches the directory the file was created in.
+// stage names the point of the check in errors.
+func (s *bashArtifactStore) verifyArtifactLocation(leaf *os.Root, leafInfo fs.FileInfo, name string, own fs.FileInfo, stage string) error {
+	if !sameArtifactFile(leaf, name, own) {
+		return fmt.Errorf("bash artifact was replaced or removed %s; artifact discarded", stage)
+	}
+	checkRoot, err := os.OpenRoot(s.workDir)
+	if err != nil {
+		return fmt.Errorf("verify bash artifact path: %w", err)
+	}
+	defer checkRoot.Close() //nolint:errcheck // read-only directory handle
+	check, checkInfo, err := openArtifactLeaf(checkRoot, false)
+	if err != nil {
+		return fmt.Errorf("verify bash artifact path: %w", err)
+	}
+	defer check.Close() //nolint:errcheck // read-only directory handle
+	if !os.SameFile(leafInfo, checkInfo) {
+		return fmt.Errorf("bash artifact directory was replaced %s; artifact discarded", stage)
+	}
+	return nil
 }
 
 // sameArtifactFile reports whether name in dir (not following reparse points)

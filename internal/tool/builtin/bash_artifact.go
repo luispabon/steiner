@@ -32,15 +32,18 @@ var bashArtifactDirs = []string{toolArtifactSteinerDir, toolArtifactTmpDir, bash
 // Guarantees (windows): directories are opened with os.Root relative to
 // workDir, and every component is refused when Lstat reports a reparse point
 // (symlink or junction) or a plain file, even one staying inside workDir. The
-// opened directory must still be the object Lstat reported, and the leaf is
-// re-walked from a freshly opened workDir root before the artifact is accepted,
-// so a swap after the open is detected. Cleanup deletes only the file whose identity
-// matches the one written. 0700 and 0600 are passed to Mkdir and OpenFile but
-// Windows applies ACL inheritance, so they do not give Unix-style privacy.
-// os.Root binds operations to the opened directory object: if that directory
-// is moved elsewhere after it is opened, the handle follows it there. The
-// guarantee is confinement to the opened directories, not to their future
-// paths under workDir.
+// workDir itself is opened with os.OpenRoot, which follows a link or junction
+// at workDir: that path is the caller-supplied trust anchor. The opened
+// directory must still be the object Lstat reported, and the leaf is re-walked
+// from a freshly opened workDir root before the artifact is accepted and again
+// after the write, so a swap of a checked path is detected. Cleanup deletes
+// only the file whose identity matches the one written. 0700 and 0600 are
+// passed to Mkdir and OpenFile but Windows applies ACL inheritance, so they do
+// not give Unix-style privacy. os.Root binds operations to the opened directory
+// object: if that directory is moved elsewhere after it is opened, the handle
+// follows it there. The guarantee is confinement to the opened directories, not
+// to their future paths under workDir, and no guarantee is made about where the
+// returned path points after verification returns.
 //
 // On other platforms the function always fails. Escalate if support is
 // required.
@@ -49,8 +52,9 @@ func saveBashArtifact(workDir string, body []byte) (string, error) {
 }
 
 // bashArtifactStore saves artifacts under workDir. hook is a test seam called
-// at named stages ("before-create", "before-verify") with the artifact file
-// name (empty before creation); it is nil in production.
+// at named stages ("before-create", "after-write" in the windows store, and
+// "before-verify") with the artifact file name (empty before creation); it is
+// nil in production.
 type bashArtifactStore struct {
 	workDir string
 	hook    func(stage, name string)
