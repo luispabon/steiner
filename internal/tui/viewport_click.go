@@ -262,7 +262,10 @@ func (m *Model) delegationRowInSegment(dd *delegationDisplayState, rowInSegment 
 		return -1
 	}
 	row := rows[rowInSegment]
-	if row.kind == delegationRowBorderTop || row.kind == delegationRowBorderBottom || row.kind == delegationRowHeader {
+	if row.kind == delegationRowBorderTop || row.kind == delegationRowBorderBottom {
+		return 0
+	}
+	if row.kind == delegationRowHeader {
 		return 0
 	}
 	return m.delegationRowAction(dd, rowInSegment-1)

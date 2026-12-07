@@ -32,7 +32,11 @@ func (m *Model) layoutContent(resize bool) tea.Cmd {
 	queuedRows := m.queuedSteerHeight(contentWidth)
 	maxInputRows := max(1, m.height-4-activityRows-queuedRows)
 	inputRows = min(inputRows, maxInputRows)
+	oldWidth := m.viewport.Width()
 	m.viewport.SetWidth(max(1, contentWidth-6))
+	if oldWidth != m.viewport.Width() {
+		m.lastToggle.valid = false
+	}
 	m.viewport.SetHeight(max(1, m.height-3-inputRows-activityRows-queuedRows))
 	// Set max delegation body lines: viewport height minus overhead for border/header/stats/hint.
 	// Overhead: lipgloss border (2) + blank after box (1) + hint+newline (2) + header (1) + separator (1) + stats (1) = 8.

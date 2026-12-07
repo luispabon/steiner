@@ -741,7 +741,7 @@ func TestModelCtrlXTogglesDelegationWhileConversationActive(t *testing.T) {
 func TestModelMouseClickTogglesDelegation(t *testing.T) {
 	t.Parallel()
 	m := newModel(Config{}, nil)
-	m = updateModel(t, m, tea.WindowSizeMsg{Width: 80, Height: 10})
+	m = updateModel(t, m, tea.WindowSizeMsg{Width: 80, Height: 30})
 	m = updateModel(t, m, runtimeEventMsg{Event: output.NewDelegationStartedEvent(agentOcc("child-1"), "task preview", "", "")})
 	m = updateModel(t, m, runtimeEventMsg{Event: output.WithAgentScope(output.NewAssistantChunkEventWithSource(1, "transcript body", output.ChunkSourceAssistant), "child-1")})
 
@@ -752,6 +752,7 @@ func TestModelMouseClickTogglesDelegation(t *testing.T) {
 	if !dd.collapsed {
 		t.Fatal("delegation should start collapsed")
 	}
+	dd.promptText = "a prompt to expand"
 
 	m.content.String(m.viewport.Width())
 	m.contentTopPad = 0
@@ -774,8 +775,18 @@ func TestModelMouseClickTogglesDelegation(t *testing.T) {
 	if promptHeaderY < 0 {
 		t.Fatal("expected prompt header row")
 	}
-	m = updateModel(t, m, mouseClickMsg{x: 0, y: promptHeaderY})
-	m = updateModel(t, m, mouseReleaseMsg{x: 0, y: promptHeaderY})
+	promptLine, ok := m.content.contentLineForSegmentRow(0, promptHeaderY)
+	if !ok {
+		t.Fatal("could not map prompt row to content line")
+	}
+	promptScreenY := m.screenYAtContentLine(promptLine)
+	m.lastToggle.valid = false
+	target, targetOK := m.toggleTargetAt(promptLine)
+	if !targetOK || target.action != toggleActionPrompt || target.delegation != dd {
+		t.Fatalf("prompt target = %#v, ok=%v, line=%d, prompt row=%d, collapsed=%v, prompt=%q", target, targetOK, promptLine, promptHeaderY, dd.collapsed, dd.promptText)
+	}
+	m = updateModel(t, m, mouseClickMsg{x: 0, y: promptScreenY})
+	m = updateModel(t, m, mouseReleaseMsg{x: 0, y: promptScreenY})
 
 	if dd.collapsed {
 		t.Fatal("delegation should stay expanded when prompt header toggles")
@@ -796,9 +807,14 @@ func TestModelMouseClickTogglesDelegation(t *testing.T) {
 	}
 
 	m.content.String(m.viewport.Width())
-	m.contentTopPad = 0
-	m = updateModel(t, m, mouseClickMsg{x: 0, y: nonToggleY})
-	updateModel(t, m, mouseReleaseMsg{x: 0, y: nonToggleY})
+	nonToggleLine, ok := m.content.contentLineForSegmentRow(0, nonToggleY)
+	if !ok {
+		t.Fatal("could not map delegation body row to content line")
+	}
+	nonToggleScreenY := m.screenYAtContentLine(nonToggleLine)
+	m.lastToggle.valid = false
+	m = updateModel(t, m, mouseClickMsg{x: 0, y: nonToggleScreenY})
+	updateModel(t, m, mouseReleaseMsg{x: 0, y: nonToggleScreenY})
 
 	if !dd.collapsed {
 		t.Fatal("transcript/body click should collapse delegation")
