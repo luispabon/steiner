@@ -1,6 +1,7 @@
 package modelcatalog
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -206,7 +207,7 @@ func (c *Cache) lock(alias string) (func(), error) {
 	if err := os.MkdirAll(c.Dir, 0o700); err != nil {
 		return nil, fmt.Errorf("create cache dir: %w", err)
 	}
-	release, err := acquireFileLock(c.lockPath(alias))
+	release, err := acquireFileLock(context.Background(), c.lockPath(alias))
 	if err != nil {
 		return nil, err
 	}
