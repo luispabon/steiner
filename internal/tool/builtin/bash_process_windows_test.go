@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 	"unsafe"
@@ -19,7 +20,11 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-const bashJobTestEnv = "STEINER_BASH_JOB_TEST"
+const (
+	bashJobTestEnv         = "STEINER_BASH_JOB_TEST"
+	bashTestJobDeadline    = 75 * time.Second
+	bashTestJobKillTimeout = 5 * time.Second
+)
 
 type bashChildProcess struct {
 	pid    uint32
@@ -60,17 +65,18 @@ func runInBashTestJob(t *testing.T, name string, test func(*testing.T)) {
 	if err != nil {
 		t.Fatalf("create child startup gate: %v", err)
 	}
-	var output bytes.Buffer
-	cmd.Stdout = &output
-	cmd.Stderr = &output
+	output := &lockedBuffer{}
+	cmd.Stdout = output
+	cmd.Stderr = output
 	if err := cmd.Start(); err != nil {
 		t.Fatalf("start supervised test child: %v", err)
 	}
-	tree, err := proctree.Attach(cmd)
-	if err != nil {
-		_ = cmd.Process.Kill()
-		_ = cmd.Wait()
-		t.Fatalf("attach supervised test to kill-on-close job: %v", err)
+	tree, treeErr := proctree.Attach(cmd)
+	// Attach forbids a concurrent Wait, so the wait starts once it returns.
+	waited := startBashTestWait(cmd)
+	if treeErr != nil {
+		exited, stopErr := stopBashTestJob(cmd, nil, waited)
+		t.Fatalf("attach supervised test to kill-on-close job: %v (termination exited=%t error=%v)", treeErr, exited, stopErr)
 	}
 	defer func() {
 		if err := tree.Close(); err != nil {
@@ -78,31 +84,71 @@ func runInBashTestJob(t *testing.T, name string, test func(*testing.T)) {
 		}
 	}()
 	if _, err := stdin.Write([]byte{1}); err != nil {
-		_ = tree.Kill()
-		_ = cmd.Wait()
-		t.Fatalf("release child startup gate: %v", err)
+		exited, stopErr := stopBashTestJob(cmd, tree, waited)
+		t.Fatalf("release child startup gate: %v (termination exited=%t error=%v)", err, exited, stopErr)
 	}
 	_ = stdin.Close()
 
-	waited := make(chan error, 1)
-	go func() { waited <- cmd.Wait() }()
 	select {
 	case err := <-waited:
 		if err != nil {
 			t.Fatalf("supervised test %s failed: %v\n%s", name, err, output.String())
 		}
-	case <-time.After(75 * time.Second):
-		killErr := tree.Kill()
-		select {
-		case waitErr := <-waited:
-			if waitErr == nil {
-				t.Fatalf("supervised test %s exceeded deadline but exited successfully", name)
-			}
-			t.Fatalf("supervised test %s exceeded deadline; job kill error=%v wait error=%v\n%s", name, killErr, waitErr, output.String())
-		case <-time.After(5 * time.Second):
-			t.Fatalf("supervised test %s exceeded deadline; job kill error=%v and subprocess did not exit\n%s", name, killErr, output.String())
-		}
+	case <-time.After(bashTestJobDeadline):
+		exited, stopErr := stopBashTestJob(cmd, tree, waited)
+		t.Fatalf("supervised test %s exceeded deadline (termination exited=%t error=%v)\n%s", name, exited, stopErr, output.String())
 	}
+}
+
+// lockedBuffer lets the harness read captured output while the exec copy
+// goroutines may still be writing it.
+type lockedBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *lockedBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *lockedBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
+// startBashTestWait runs the only Cmd.Wait for the supervised subprocess so
+// callers can bound the wait instead of blocking on a stuck child.
+func startBashTestWait(cmd *exec.Cmd) <-chan error {
+	waited := make(chan error, 1)
+	go func() { waited <- cmd.Wait() }()
+	return waited
+}
+
+// stopBashTestJob kills the supervised subprocess tree, waits for it with a
+// fixed bound, and reports kill and wait failures rather than blocking. A nil
+// tree falls back to killing the subprocess directly.
+func stopBashTestJob(cmd *exec.Cmd, tree *proctree.Tree, waited <-chan error) (exited bool, err error) {
+	var errs []error
+	if tree != nil {
+		if killErr := tree.Kill(); killErr != nil {
+			errs = append(errs, fmt.Errorf("kill supervised test tree: %w", killErr))
+		}
+	} else if killErr := cmd.Process.Kill(); killErr != nil {
+		errs = append(errs, fmt.Errorf("kill supervised test: %w", killErr))
+	}
+	select {
+	case waitErr := <-waited:
+		exited = true
+		if waitErr != nil {
+			errs = append(errs, fmt.Errorf("wait for supervised test: %w", waitErr))
+		}
+	case <-time.After(bashTestJobKillTimeout):
+		errs = append(errs, errors.New("supervised test did not exit after termination"))
+	}
+	return exited, errors.Join(errs...)
 }
 
 func testBashTimeoutKillsBackgroundChildren(t *testing.T) {
