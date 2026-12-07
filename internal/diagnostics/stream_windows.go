@@ -3,33 +3,32 @@
 package diagnostics
 
 import (
-	"errors"
 	"fmt"
-	"io/fs"
 	"os"
 	"path/filepath"
+	"syscall"
 )
 
-// openStreamFile opens the active stream for append through os.Root, which opens
-// with FILE_SHARE_DELETE. A plain os.OpenFile handle instead refuses every later
-// rotation or retention rename of the stream while a peer holds it open.
+// streamFileAccess is the access package syscall requests for
+// O_WRONLY|O_APPEND without O_TRUNC: append data plus the attribute and
+// synchronisation rights GENERIC_WRITE grants, except FILE_WRITE_DATA. Package
+// syscall does not export FILE_WRITE_EA, so its value is spelled out.
+const streamFileAccess = syscall.FILE_APPEND_DATA |
+	syscall.FILE_WRITE_ATTRIBUTES |
+	0x10 | // FILE_WRITE_EA
+	syscall.STANDARD_RIGHTS_WRITE |
+	syscall.SYNCHRONIZE
+
+// openStreamFile opens the active stream for append. CreateFile shares read,
+// write and delete, so a peer holding the stream open does not block a later
+// rotation or retention replacement of it, and it resolves symlinks in path in
+// the kernel, as os.OpenFile does.
 func openStreamFile(path string) (*os.File, error) {
-	target, err := streamOpenTarget(path)
+	handle, err := createStreamFile(path)
 	if err != nil {
 		return nil, fmt.Errorf("open diagnostics stream: %w", err)
 	}
-	root, err := os.OpenRoot(filepath.Dir(target))
-	if err != nil {
-		return nil, fmt.Errorf("open diagnostics stream: %w", err)
-	}
-	defer func() {
-		// Best-effort: the stream file holds its own handle.
-		_ = root.Close()
-	}()
-	file, err := root.OpenFile(filepath.Base(target), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
-	if err != nil {
-		return nil, fmt.Errorf("open diagnostics stream: %w", err)
-	}
+	file := os.NewFile(uintptr(handle), path)
 	if err := file.Chmod(0o600); err != nil {
 		_ = file.Close()
 		return nil, fmt.Errorf("secure diagnostics stream: %w", err)
@@ -37,35 +36,27 @@ func openStreamFile(path string) (*os.File, error) {
 	return file, nil
 }
 
-// streamOpenTarget returns the path to open through a root. os.Root refuses a
-// symlink whose target is absolute or leaves the root, while os.OpenFile
-// followed it, so an existing link is resolved first. A dangling link is
-// resolved from its own target so the open still creates it.
-func streamOpenTarget(path string) (string, error) {
-	if resolved, err := filepath.EvalSymlinks(path); err == nil {
-		return resolved, nil
-	} else if !errors.Is(err, fs.ErrNotExist) {
-		return "", err
-	}
-	// A path that does not exist has no link to follow; a dangling one does.
-	info, err := os.Lstat(path)
-	if errors.Is(err, fs.ErrNotExist) {
-		return path, nil
-	}
+// createStreamFile opens path for append, sharing read, write and delete. The
+// creation and attribute arguments match syscall.Open for
+// os.O_CREATE|os.O_WRONLY|os.O_APPEND.
+func createStreamFile(path string) (syscall.Handle, error) {
+	name, err := syscall.UTF16PtrFromString(path)
 	if err != nil {
-		return "", err
+		return syscall.InvalidHandle, &os.PathError{Op: "open", Path: path, Err: err}
 	}
-	if info.Mode()&os.ModeSymlink == 0 {
-		return path, nil
-	}
-	dest, err := os.Readlink(path)
+	handle, err := syscall.CreateFile(
+		name,
+		streamFileAccess,
+		syscall.FILE_SHARE_READ|syscall.FILE_SHARE_WRITE|syscall.FILE_SHARE_DELETE,
+		nil,
+		syscall.OPEN_ALWAYS,
+		syscall.FILE_ATTRIBUTE_NORMAL,
+		0,
+	)
 	if err != nil {
-		return "", err
+		return syscall.InvalidHandle, &os.PathError{Op: "open", Path: path, Err: err}
 	}
-	if !filepath.IsAbs(dest) {
-		dest = filepath.Join(filepath.Dir(path), dest)
-	}
-	return dest, nil
+	return handle, nil
 }
 
 // replaceStream replaces path with tmpPath using Root.Rename, which asks for
