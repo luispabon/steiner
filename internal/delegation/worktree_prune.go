@@ -79,9 +79,11 @@ func pruneCodeWorktreeLockedHost(ctx context.Context, projectRoot, relID string,
 		}
 	}
 
-	// Attempt to remove via git worktree remove.
+	// Attempt to remove via git worktree remove. A fallback entry passes
+	// verification only as a directory identity, not as a registered worktree,
+	// so any removal error there fails closed before cleanup.
 	err = runHostGit(ctx, projectRoot, options, "worktree", "remove", "--force", worktreePath)
-	if err != nil && !isGitWorktreeRemovalMissingPath(err) {
+	if err := removalError(foundEntry.newlineFallback, err); err != nil {
 		return false, err
 	}
 
@@ -104,6 +106,20 @@ func pruneCodeWorktreeLockedHost(ctx context.Context, projectRoot, relID string,
 	}
 
 	return true, errors.Join(cleanupErrs...)
+}
+
+// removalError reports the error that must stop the prune before checkout and
+// branch cleanup. Only a NUL-derived entry treats Git's missing-path error as
+// an idempotent no-op; a legacy fallback entry proves nothing was removed, so
+// every error fails closed.
+func removalError(newlineFallback bool, err error) error {
+	if err == nil {
+		return nil
+	}
+	if !newlineFallback && isGitWorktreeRemovalMissingPath(err) {
+		return nil
+	}
+	return err
 }
 
 // findWorktreeEntry returns the listed entry for worktreePath, or nil.

@@ -283,6 +283,63 @@ func TestPruneCodeWorktree_NewlineFallbackPhantomPathFailsClosed(t *testing.T) {
 	}
 }
 
+// TestPruneCodeWorktree_NewlineFallbackUnregisteredRepoFailsClosed covers a
+// phantom entry whose truncated path is a separate repository on the listed
+// delegate branch. Verification sees the right top level and branch, but Git
+// reports the path is not a working tree of the project; prune must stop
+// before RemoveAll and branch deletion.
+func TestPruneCodeWorktree_NewlineFallbackUnregisteredRepoFailsClosed(t *testing.T) {
+	ctx := context.Background()
+	repo := setupTestRepo(t)
+	t.Cleanup(resetProcessHashForTesting)
+
+	delegationBase := filepath.Join(repo, ".steiner", "worktrees")
+	phantomPath := filepath.Join(delegationBase, "phantom", "agent")
+	if err := os.MkdirAll(phantomPath, 0o755); err != nil {
+		t.Fatalf("create phantom repository: %v", err)
+	}
+	runCmd(t, phantomPath, "git", "init")
+	runCmd(t, phantomPath, "git", "config", "user.email", "test@example.com")
+	runCmd(t, phantomPath, "git", "config", "user.name", "Test User")
+	if err := os.WriteFile(filepath.Join(phantomPath, "base.txt"), []byte("base"), 0o644); err != nil {
+		t.Fatalf("write phantom base file: %v", err)
+	}
+	runCmd(t, phantomPath, "git", "add", "base.txt")
+	runCmd(t, phantomPath, "git", "commit", "-m", "phantom base")
+	const branch = "delegate/phantom/agent"
+	runCmd(t, phantomPath, "git", "checkout", "-b", branch)
+	sentinel := filepath.Join(phantomPath, "sentinel.txt")
+	if err := os.WriteFile(sentinel, []byte("keep me"), 0o644); err != nil {
+		t.Fatalf("write phantom sentinel: %v", err)
+	}
+	runCmd(t, repo, "git", "branch", branch, "HEAD")
+
+	head := strings.TrimSpace(runCmdOutput(t, repo, "git", "rev-parse", "HEAD"))
+	installNewlineFallbackListing(t, newlineWorktreeRecord(head, phantomPath, branch))
+
+	options := HostGitOptions{Env: os.Environ()}
+	relID, err := filepath.Rel(delegationBase, phantomPath)
+	if err != nil {
+		t.Fatalf("extract relID: %v", err)
+	}
+	removed, err := PruneCodeWorktreeWithHostGit(ctx, repo, relID, options)
+	if err == nil {
+		t.Fatal("prune accepted a fallback entry Git did not register as a worktree")
+	}
+	if !strings.Contains(err.Error(), "not a working tree") {
+		t.Errorf("prune error = %v, want git worktree remove failure", err)
+	}
+	if removed {
+		t.Error("prune reported removed=true after a failed git worktree remove")
+	}
+	if got, rerr := os.ReadFile(sentinel); rerr != nil || string(got) != "keep me" {
+		t.Fatalf("phantom repository data lost: got %q, error %v", got, rerr)
+	}
+	if out := runCmdOutput(t, repo, "git", "branch", "--list", branch); !strings.Contains(out, branch) {
+		t.Errorf("branch %q was deleted after a failed git worktree remove; git branch output %q", branch, out)
+	}
+}
+
 // TestProvisionCodeWorktree_FailsClosedWhenRegisteredListFails simulates Git
 // where -z is unsupported and the newline retry fails after git worktree prune
 // succeeded. Provisioning must stop before RemoveAll, surface both errors, and
