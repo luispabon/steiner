@@ -269,7 +269,7 @@ func TestPostMutateDiagnosticsCapsFileCount(t *testing.T) {
 	opened := make(map[string]bool)
 	fs.onDidOpen = func(_ context.Context, params *protocol.DidOpenTextDocumentParams) {
 		mu.Lock()
-		opened[uriToPath(params.TextDocument.URI)] = true
+		opened[pathCompareKey(params.TextDocument.URI.FsPath())] = true
 		mu.Unlock()
 		// No diagnostics published; we only care which files were opened.
 	}
@@ -281,12 +281,12 @@ func TestPostMutateDiagnosticsCapsFileCount(t *testing.T) {
 
 	for i, file := range files {
 		if i < maxMutateDiagnosticsFiles {
-			if !opened[file] {
+			if !opened[pathCompareKey(file)] {
 				t.Errorf("expected file %d (%s) within the cap to be queried", i, file)
 			}
 			continue
 		}
-		if opened[file] {
+		if opened[pathCompareKey(file)] {
 			t.Errorf("expected file %d (%s) beyond the cap to never be queried", i, file)
 		}
 	}
@@ -420,10 +420,10 @@ func TestPostMutateDiagnosticsSortsAcrossFiles(t *testing.T) {
 		// so the collection loop receives this without a fixed delay.
 		bgCtx := context.WithoutCancel(ctx)
 		var msg string
-		switch uriToPath(params.TextDocument.URI) {
-		case fileA:
+		switch pathCompareKey(params.TextDocument.URI.FsPath()) {
+		case pathCompareKey(fileA):
 			msg = "issue in a"
-		case fileB:
+		case pathCompareKey(fileB):
 			msg = "issue in b"
 		default:
 			return

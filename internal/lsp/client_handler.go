@@ -35,7 +35,7 @@ func (ch *clientHandler) Progress(_ context.Context, params *protocol.ProgressPa
 }
 
 func (ch *clientHandler) PublishDiagnostics(_ context.Context, params *protocol.PublishDiagnosticsParams) error {
-	file := uriToPath(params.URI)
+	file := params.URI.FsPath()
 
 	published := PublishedDiagnostics{
 		File:  file,
