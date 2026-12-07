@@ -51,10 +51,12 @@ type lockAttempt struct {
 	stopOnce sync.Once
 }
 
-// lockResult is one acquireFileLock outcome.
+// lockResult is one acquireFileLock outcome. acquired reports whether the call
+// took the lock; the release closure stays with the attempt goroutine, which is
+// its only caller.
 type lockResult struct {
-	release func()
-	err     error
+	acquired bool
+	err      error
 }
 
 // startLockAttempt runs one acquireFileLock call on its own goroutine. The
@@ -72,8 +74,10 @@ func startLockAttempt(ctx context.Context, t *testing.T, path string) *lockAttem
 	go func() {
 		close(a.started)
 		release, err := acquireFileLock(ctx, path)
+		// The attempt keeps the release closure: the test never receives it, so
+		// only the goroutine that acquired the lock can release it.
 		select {
-		case a.results <- lockResult{release: release, err: err}:
+		case a.results <- lockResult{acquired: release != nil, err: err}:
 		case <-a.done:
 			releaseLock(release)
 			return
@@ -94,10 +98,11 @@ func (a *lockAttempt) resultWithin(timeout time.Duration) (lockResult, bool) {
 	}
 }
 
-// stop releases the attempt's lock and lets a late result release itself. It
-// never waits on the acquire call: a lock call that ignores its context and
-// never returns still leaks that goroutine, and the test reports the timeout
-// instead of hanging.
+// stop tells the attempt its result is no longer needed. The release runs
+// asynchronously on the attempt goroutine once done closes, so stop never waits
+// on the acquire call: a lock call that ignores its context and never returns
+// still leaks that goroutine, and the test reports the timeout instead of
+// hanging.
 func (a *lockAttempt) stop() {
 	a.stopOnce.Do(func() { close(a.done) })
 }
@@ -121,8 +126,8 @@ func TestAcquireFileLockExcludesConcurrentAcquire(t *testing.T) {
 	if !errors.Is(got.err, context.DeadlineExceeded) {
 		t.Fatalf("acquireFileLock() error = %v, want context.DeadlineExceeded while another holder owns the lock", got.err)
 	}
-	if got.release != nil {
-		t.Error("acquireFileLock() returned a release closure along with an error")
+	if got.acquired {
+		t.Error("acquireFileLock() reported acquiring the lock along with an error")
 	}
 
 	if err := held.Release(); err != nil {
@@ -138,8 +143,8 @@ func TestAcquireFileLockExcludesConcurrentAcquire(t *testing.T) {
 	if firstResult.err != nil {
 		t.Fatalf("acquireFileLock() after release error = %v, want nil", firstResult.err)
 	}
-	if firstResult.release == nil {
-		t.Fatal("acquireFileLock() succeeded without a release closure")
+	if !firstResult.acquired {
+		t.Fatal("acquireFileLock() succeeded without acquiring the lock")
 	}
 	first.stop()
 
@@ -147,10 +152,10 @@ func TestAcquireFileLockExcludesConcurrentAcquire(t *testing.T) {
 	<-second.started
 	secondResult, ok := second.resultWithin(5 * time.Second)
 	if !ok {
-		t.Fatal("acquireFileLock() did not return after the first release closure ran")
+		t.Fatal("acquireFileLock() did not return after the first attempt stopped")
 	}
 	if secondResult.err != nil {
-		t.Fatalf("acquireFileLock() after the release closure error = %v, want nil", secondResult.err)
+		t.Fatalf("acquireFileLock() after the first attempt stopped error = %v, want nil", secondResult.err)
 	}
 }
 
@@ -171,8 +176,8 @@ func TestAcquireFileLockHonorsCancellation(t *testing.T) {
 	if !errors.Is(got.err, context.Canceled) {
 		t.Fatalf("acquireFileLock() error = %v, want context.Canceled", got.err)
 	}
-	if got.release != nil {
-		t.Error("acquireFileLock() returned a release closure along with an error")
+	if got.acquired {
+		t.Error("acquireFileLock() reported acquiring the lock along with an error")
 	}
 }
 
@@ -199,8 +204,8 @@ func TestAcquireFileLockHandsOffToWaiter(t *testing.T) {
 	if got.err != nil {
 		t.Fatalf("waiter acquire error after release = %v, want nil", got.err)
 	}
-	if got.release == nil {
-		t.Fatal("waiter acquired the lock without a release closure")
+	if !got.acquired {
+		t.Fatal("waiter succeeded without acquiring the lock")
 	}
 
 	probe := startLockAttempt(lockWaitContext(t, 100*time.Millisecond), t, path)
@@ -236,8 +241,8 @@ func TestAcquireFileLockCancelsWaiter(t *testing.T) {
 	if !errors.Is(got.err, context.Canceled) {
 		t.Fatalf("acquireFileLock() error = %v, want context.Canceled", got.err)
 	}
-	if got.release != nil {
-		t.Error("acquireFileLock() returned a release closure along with an error")
+	if got.acquired {
+		t.Error("acquireFileLock() reported acquiring the lock along with an error")
 	}
 }
 
