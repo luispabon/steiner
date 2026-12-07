@@ -3,15 +3,23 @@
 package builtin
 
 import (
+	"bytes"
 	"context"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 	"unsafe"
 
+	"github.com/luispabon/steiner/internal/proctree"
 	"golang.org/x/sys/windows"
 )
+
+const bashJobTestEnv = "STEINER_BASH_JOB_TEST"
 
 type bashChildProcess struct {
 	pid    uint32
@@ -24,13 +32,91 @@ type bashProcessInfo struct {
 }
 
 func TestBashSessionTimeoutKillsBackgroundChildren(t *testing.T) {
+	runInBashTestJob(t, "timeout", testBashTimeoutKillsBackgroundChildren)
+}
+
+func TestBashSessionCloseKillsBackgroundChildrenWindows(t *testing.T) {
+	runInBashTestJob(t, "close", testBashCloseKillsBackgroundChildren)
+}
+
+func TestBashSessionRestartKillsOldTreeAndAttachesReplacement(t *testing.T) {
+	runInBashTestJob(t, "restart", testBashRestartKillsOldTreeAndAttachesReplacement)
+}
+
+func runInBashTestJob(t *testing.T, name string, test func(*testing.T)) {
+	t.Helper()
+	if os.Getenv(bashJobTestEnv) == name {
+		gate, err := os.Stdin.Read(make([]byte, 1))
+		if err != nil || gate != 1 {
+			t.Fatalf("read startup gate: bytes=%d error=%v", gate, err)
+		}
+		test(t)
+		return
+	}
+
+	cmd := exec.Command(os.Args[0], "-test.run=^"+t.Name()+"$", "-test.timeout=90s")
+	cmd.Env = append(os.Environ(), bashJobTestEnv+"="+name)
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		t.Fatalf("create child startup gate: %v", err)
+	}
+	var output bytes.Buffer
+	cmd.Stdout = &output
+	cmd.Stderr = &output
+	if err := cmd.Start(); err != nil {
+		t.Fatalf("start supervised test child: %v", err)
+	}
+	tree, err := proctree.Attach(cmd)
+	if err != nil {
+		_ = cmd.Process.Kill()
+		_ = cmd.Wait()
+		t.Fatalf("attach supervised test to kill-on-close job: %v", err)
+	}
+	defer func() {
+		if err := tree.Close(); err != nil {
+			t.Errorf("close supervised test job: %v", err)
+		}
+	}()
+	if _, err := stdin.Write([]byte{1}); err != nil {
+		_ = tree.Kill()
+		_ = cmd.Wait()
+		t.Fatalf("release child startup gate: %v", err)
+	}
+	_ = stdin.Close()
+
+	waited := make(chan error, 1)
+	go func() { waited <- cmd.Wait() }()
+	select {
+	case err := <-waited:
+		if err != nil {
+			t.Fatalf("supervised test %s failed: %v\n%s", name, err, output.String())
+		}
+	case <-time.After(75 * time.Second):
+		killErr := tree.Kill()
+		select {
+		case waitErr := <-waited:
+			if waitErr == nil {
+				t.Fatalf("supervised test %s exceeded deadline but exited successfully", name)
+			}
+			t.Fatalf("supervised test %s exceeded deadline; job kill error=%v wait error=%v\n%s", name, killErr, waitErr, output.String())
+		case <-time.After(5 * time.Second):
+			t.Fatalf("supervised test %s exceeded deadline; job kill error=%v and subprocess did not exit\n%s", name, killErr, output.String())
+		}
+	}
+}
+
+func testBashTimeoutKillsBackgroundChildren(t *testing.T) {
 	s := newWindowsBashSession(t)
 	rootPID := uint32(s.cmd.Process.Pid)
 	if _, _, _, err := execSession(context.Background(), s, "sleep 300 &"); err != nil {
 		t.Fatalf("start background sleep: %v", err)
 	}
 	children := waitForBashChildren(t, rootPID)
-	defer closeBashChildren(children)
+	defer func() {
+		if err := cleanupBashChildren(children); err != nil {
+			t.Errorf("clean up child processes: %v", err)
+		}
+	}()
 	assertBashChildrenRunning(t, children)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -57,13 +143,17 @@ func TestBashSessionTimeoutKillsBackgroundChildren(t *testing.T) {
 	waitBashChildrenExit(t, children)
 }
 
-func TestBashSessionCloseKillsBackgroundChildrenWindows(t *testing.T) {
+func testBashCloseKillsBackgroundChildren(t *testing.T) {
 	s := newWindowsBashSession(t)
 	if _, _, _, err := execSession(context.Background(), s, "sleep 300 & echo $!"); err != nil {
 		t.Fatal(err)
 	}
 	children := waitForBashChildren(t, uint32(s.cmd.Process.Pid))
-	defer closeBashChildren(children)
+	defer func() {
+		if err := cleanupBashChildren(children); err != nil {
+			t.Errorf("clean up child processes: %v", err)
+		}
+	}()
 	assertBashChildrenRunning(t, children)
 	if err := s.Close(); err != nil {
 		t.Fatal(err)
@@ -71,13 +161,17 @@ func TestBashSessionCloseKillsBackgroundChildrenWindows(t *testing.T) {
 	waitBashChildrenExit(t, children)
 }
 
-func TestBashSessionRestartKillsOldTreeAndAttachesReplacement(t *testing.T) {
+func testBashRestartKillsOldTreeAndAttachesReplacement(t *testing.T) {
 	s := newWindowsBashSession(t)
 	if _, _, _, err := execSession(context.Background(), s, "sleep 300 & echo $!"); err != nil {
 		t.Fatal(err)
 	}
 	oldChildren := waitForBashChildren(t, uint32(s.cmd.Process.Pid))
-	defer closeBashChildren(oldChildren)
+	defer func() {
+		if err := cleanupBashChildren(oldChildren); err != nil {
+			t.Errorf("clean up old child processes: %v", err)
+		}
+	}()
 	assertBashChildrenRunning(t, oldChildren)
 
 	if err := s.Restart(context.Background()); err != nil {
@@ -92,7 +186,11 @@ func TestBashSessionRestartKillsOldTreeAndAttachesReplacement(t *testing.T) {
 		t.Fatal(err)
 	}
 	newChildren := waitForBashChildren(t, uint32(s.cmd.Process.Pid))
-	defer closeBashChildren(newChildren)
+	defer func() {
+		if err := cleanupBashChildren(newChildren); err != nil {
+			t.Errorf("clean up replacement child processes: %v", err)
+		}
+	}()
 	assertBashChildrenRunning(t, newChildren)
 	if err := s.Close(); err != nil {
 		t.Fatal(err)
@@ -162,9 +260,11 @@ func bashSleepChildren(root uint32) ([]bashChildProcess, error) {
 		if !strings.EqualFold(filepath.Base(info.name), "sleep.exe") || !isBashDescendant(processes, info.parent, root) {
 			continue
 		}
-		handle, err := windows.OpenProcess(windows.SYNCHRONIZE, false, pid)
+		handle, err := windows.OpenProcess(windows.PROCESS_TERMINATE|windows.SYNCHRONIZE, false, pid)
 		if err != nil {
-			closeBashChildren(children)
+			if cleanupErr := cleanupBashChildren(children); cleanupErr != nil {
+				return nil, errors.Join(err, cleanupErr)
+			}
 			return nil, err
 		}
 		children = append(children, bashChildProcess{pid: pid, handle: handle})
@@ -173,10 +273,15 @@ func bashSleepChildren(root uint32) ([]bashChildProcess, error) {
 }
 
 func isBashDescendant(parents map[uint32]bashProcessInfo, pid, root uint32) bool {
+	visited := make(map[uint32]struct{})
 	for pid != 0 {
 		if pid == root {
 			return true
 		}
+		if _, seen := visited[pid]; seen {
+			return false
+		}
+		visited[pid] = struct{}{}
 		process, ok := parents[pid]
 		if !ok {
 			return false
@@ -226,8 +331,26 @@ func waitBashChildrenExit(t *testing.T, children []bashChildProcess) {
 	t.Fatal("background sleep.exe child survived teardown")
 }
 
-func closeBashChildren(children []bashChildProcess) {
+func cleanupBashChildren(children []bashChildProcess) error {
+	var errs []error
 	for _, child := range children {
-		_ = windows.CloseHandle(child.handle)
+		status, err := windows.WaitForSingleObject(child.handle, 0)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("check child %d during cleanup: %w", child.pid, err))
+		} else if status == uint32(windows.WAIT_TIMEOUT) {
+			if err := windows.TerminateProcess(child.handle, 1); err != nil {
+				errs = append(errs, fmt.Errorf("terminate surviving child %d: %w", child.pid, err))
+			} else if status, err := windows.WaitForSingleObject(child.handle, uint32(5*time.Second/time.Millisecond)); err != nil {
+				errs = append(errs, fmt.Errorf("wait for terminated child %d: %w", child.pid, err))
+			} else if status != uint32(windows.WAIT_OBJECT_0) {
+				errs = append(errs, fmt.Errorf("child %d did not exit during cleanup, wait status %d", child.pid, status))
+			}
+		} else if status != uint32(windows.WAIT_OBJECT_0) {
+			errs = append(errs, fmt.Errorf("unexpected child %d cleanup wait status %d", child.pid, status))
+		}
+		if err := windows.CloseHandle(child.handle); err != nil {
+			errs = append(errs, fmt.Errorf("close child %d handle: %w", child.pid, err))
+		}
 	}
+	return errors.Join(errs...)
 }
