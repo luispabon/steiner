@@ -1,10 +1,25 @@
 package config
 
 import (
+	"fmt"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 )
+
+// nativeBashPath returns a native absolute path that need not exist, so tests
+// exercise the same config on every platform.
+func nativeBashPath(t *testing.T, name string) string {
+	t.Helper()
+	return filepath.Join(t.TempDir(), name)
+}
+
+// shellYAML renders a shell block with path quoted, keeping Windows
+// backslashes intact.
+func shellYAML(path string) string {
+	return fmt.Sprintf("shell:\n  bash_path: %s\n", strconv.Quote(path))
+}
 
 func TestApplyShellPatch(t *testing.T) {
 	tests := []struct {
@@ -30,31 +45,15 @@ func TestApplyShellPatch(t *testing.T) {
 
 func TestLoadShellBashPath(t *testing.T) {
 	tests := []struct {
-		name        string
-		globalYAML  string
-		projectYAML string
-		set         []string
-		want        string
+		name    string
+		global  bool
+		project bool
+		setFlag bool
 	}{
 		{name: "empty default"},
-		{
-			name:       "global file",
-			globalYAML: "shell:\n  bash_path: /usr/local/bin/bash\n",
-			want:       "/usr/local/bin/bash",
-		},
-		{
-			name:        "project overrides global",
-			globalYAML:  "shell:\n  bash_path: /usr/local/bin/bash\n",
-			projectYAML: "shell:\n  bash_path: /opt/git/bin/bash\n",
-			want:        "/opt/git/bin/bash",
-		},
-		{
-			name:        "set overrides project",
-			globalYAML:  "shell:\n  bash_path: /usr/local/bin/bash\n",
-			projectYAML: "shell:\n  bash_path: /opt/git/bin/bash\n",
-			set:         []string{"shell.bash_path=/bin/sh-bash"},
-			want:        "/bin/sh-bash",
-		},
+		{name: "global file", global: true},
+		{name: "project overrides global", global: true, project: true},
+		{name: "set overrides project", global: true, project: true, setFlag: true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -63,24 +62,36 @@ func TestLoadShellBashPath(t *testing.T) {
 			workDir := filepath.Join(tempDir, "work")
 			mustMkdirAll(t, filepath.Join(homeDir, ".config", "steiner"))
 			mustMkdirAll(t, filepath.Join(workDir, ".steiner"))
-			if tt.globalYAML != "" {
-				writeFile(t, filepath.Join(homeDir, ".config", "steiner", "config.yaml"), tt.globalYAML)
+
+			globalPath := filepath.Join(tempDir, "global", "bash")
+			projectPath := filepath.Join(tempDir, "project", "usr", "bin", "bash.exe")
+			setPath := filepath.Join(tempDir, "set", "bash")
+			want := ""
+			if tt.global {
+				writeFile(t, filepath.Join(homeDir, ".config", "steiner", "config.yaml"), shellYAML(globalPath))
+				want = globalPath
 			}
-			if tt.projectYAML != "" {
-				writeFile(t, filepath.Join(workDir, ".steiner", "config.yaml"), tt.projectYAML)
+			if tt.project {
+				writeFile(t, filepath.Join(workDir, ".steiner", "config.yaml"), shellYAML(projectPath))
+				want = projectPath
+			}
+			var set []string
+			if tt.setFlag {
+				set = []string{"shell.bash_path=" + setPath}
+				want = setPath
 			}
 
 			cfg, err := loadTrusted(LoadOptions{
 				HomeDir:    homeDir,
 				WorkingDir: workDir,
 				Env:        map[string]string{},
-				CLI:        CLIOverrides{Set: tt.set},
+				CLI:        CLIOverrides{Set: set},
 			})
 			if err != nil {
 				t.Fatalf("Load() error = %v", err)
 			}
-			if got := cfg.Shell.BashPath; got != tt.want {
-				t.Fatalf("shell.bash_path = %q, want %q", got, tt.want)
+			if got := cfg.Shell.BashPath; got != want {
+				t.Fatalf("shell.bash_path = %q, want %q", got, want)
 			}
 		})
 	}
@@ -93,7 +104,7 @@ func TestValidateShellConfig(t *testing.T) {
 		wantErr string
 	}{
 		{name: "empty uses platform default", path: ""},
-		{name: "absolute path accepted", path: "/usr/local/bin/bash"},
+		{name: "absolute path accepted", path: nativeBashPath(t, "bash")},
 		{name: "relative path rejected", path: "bin/bash", wantErr: "shell.bash_path must be an absolute path"},
 	}
 	for _, tt := range tests {
@@ -114,15 +125,40 @@ func TestValidateShellConfig(t *testing.T) {
 }
 
 func TestLoadRejectsRelativeShellBashPath(t *testing.T) {
-	tempDir := t.TempDir()
-	homeDir := filepath.Join(tempDir, "home")
-	workDir := filepath.Join(tempDir, "work")
-	mustMkdirAll(t, filepath.Join(homeDir, ".config", "steiner"))
-	writeFile(t, filepath.Join(homeDir, ".config", "steiner", "config.yaml"), "shell:\n  bash_path: bash\n")
+	tests := []struct {
+		name    string
+		global  string
+		project string
+		set     []string
+	}{
+		{name: "global file", global: "bin/bash"},
+		{name: "project file", project: "bin/bash"},
+		{name: "set assignment", set: []string{"shell.bash_path=bin/bash"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			tempDir := t.TempDir()
+			homeDir := filepath.Join(tempDir, "home")
+			workDir := filepath.Join(tempDir, "work")
+			mustMkdirAll(t, filepath.Join(homeDir, ".config", "steiner"))
+			mustMkdirAll(t, filepath.Join(workDir, ".steiner"))
+			if tt.global != "" {
+				writeFile(t, filepath.Join(homeDir, ".config", "steiner", "config.yaml"), shellYAML(tt.global))
+			}
+			if tt.project != "" {
+				writeFile(t, filepath.Join(workDir, ".steiner", "config.yaml"), shellYAML(tt.project))
+			}
 
-	_, err := loadTrusted(LoadOptions{HomeDir: homeDir, WorkingDir: workDir, Env: map[string]string{}})
-	if err == nil || !strings.Contains(err.Error(), "shell.bash_path must be an absolute path") {
-		t.Fatalf("Load() error = %v, want relative shell.bash_path rejection", err)
+			_, err := loadTrusted(LoadOptions{
+				HomeDir:    homeDir,
+				WorkingDir: workDir,
+				Env:        map[string]string{},
+				CLI:        CLIOverrides{Set: tt.set},
+			})
+			if err == nil || !strings.Contains(err.Error(), "shell.bash_path must be an absolute path") {
+				t.Fatalf("Load() error = %v, want relative shell.bash_path rejection", err)
+			}
+		})
 	}
 }
 

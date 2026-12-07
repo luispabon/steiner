@@ -468,9 +468,16 @@ The shell that runs `bash` tool commands.
 | --- | --- | --- | --- |
 | `shell.bash_path` | string | platform default | Absolute path to the bash executable. Empty selects the platform default. The value must be absolute; Steiner checks that the executable exists when it launches a command, not at load time. |
 
-On Unix the default is `/bin/bash`. On Windows Steiner looks for Git for Windows bash, in this order: `shell.bash_path`, the `InstallPath` value under `HKLM\SOFTWARE\GitForWindows` and then `HKCU\SOFTWARE\GitForWindows`, `git.exe` on `PATH` with `bash.exe` beside it, `%ProgramFiles%\Git\bin\bash.exe`, and `%LOCALAPPDATA%\Programs\Git\bin\bash.exe`. There is no PowerShell fallback: when no Git Bash is found, `bash` calls fail with an error.
+On Unix the default is `/bin/bash`. On Windows Steiner looks for Git for Windows bash in this order and launches the resolved `usr\bin\bash.exe`:
 
-A configured `shell.bash_path` is used as given. Steiner does not fall back to discovery when that path is missing or not executable; the `bash` call fails instead. `shell.bash_path` is security-relevant for [project trust](#project-trust), because a project layer could otherwise point tool commands at an arbitrary executable.
+1. `shell.bash_path` when set. A `<root>\bin\bash.exe` value is remapped to `<root>\usr\bin\bash.exe` when that file exists.
+2. The `InstallPath` value under `HKLM\SOFTWARE\GitForWindows`, then `HKCU\SOFTWARE\GitForWindows`.
+3. `git.exe` on `PATH`: Steiner walks up from its directory to the first ancestor containing `usr\bin\bash.exe`.
+4. `usr\bin\bash.exe` under `%ProgramFiles%\Git`, `%ProgramFiles(x86)%\Git`, then `%LOCALAPPDATA%\Programs\Git`.
+
+A `bash.exe` found under `%SystemRoot%\System32` or a WindowsApps directory is rejected: those are WSL or app-execution aliases, not Git Bash. Launching `usr\bin\bash.exe` uses the MSYS environment so Unix-style paths work. There is no PowerShell fallback: when no Git Bash is found, `bash` calls fail with an error.
+
+A configured `shell.bash_path` is used as given apart from the remap above. Steiner does not fall back to discovery when that path is missing or not executable; the `bash` call fails instead. `shell.bash_path` is security-relevant for [project trust](#project-trust), because a project layer could otherwise point tool commands at an arbitrary executable.
 
 ## `tui` block
 
