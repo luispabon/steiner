@@ -147,9 +147,6 @@ Sign in at https://opencode.ai and generate an API key. For OpenCode Go, one cus
 - Models: Request
 - Usage: Read
 - Budgets: Read
-- MCP servers: None
-- Skills and Instructions: None
-- Members: None
 
 Export the key:
 
