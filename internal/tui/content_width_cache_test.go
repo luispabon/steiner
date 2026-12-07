@@ -92,7 +92,16 @@ func clickNthBlockFromEnd(m *Model, k int) {
 			k--
 			continue
 		}
-		m.handleSegmentClick(seg, 0)
+		var target toggleTarget
+		switch seg.kind {
+		case segmentToolCall:
+			target = toggleTarget{kind: toggleTool, tool: seg.toolData}
+		case segmentThinkingBlock:
+			target = toggleTarget{kind: toggleThinking, thinking: seg.thinkData}
+		case segmentDelegation:
+			target = toggleTarget{kind: toggleDelegation, delegation: seg.delegData}
+		}
+		m.applyToggle(target, i)
 		return
 	}
 }
@@ -253,7 +262,25 @@ func freshTranscript(m *Model) (string, []int) {
 func TestWidthRenderCacheEvictsOnMutation(t *testing.T) {
 	stubBgFormatClock(t)
 	clickKind := func(kind contentSegmentKind) func(m *Model) {
-		return func(m *Model) { m.handleSegmentClick(lastSegmentOfKind(m, kind), 0) }
+		return func(m *Model) {
+			for i := range m.content.segments {
+				seg := &m.content.segments[i]
+				if seg.kind != kind {
+					continue
+				}
+				var target toggleTarget
+				switch kind {
+				case segmentToolCall:
+					target = toggleTarget{kind: toggleTool, tool: seg.toolData}
+				case segmentThinkingBlock:
+					target = toggleTarget{kind: toggleThinking, thinking: seg.thinkData}
+				case segmentDelegation:
+					target = toggleTarget{kind: toggleDelegation, delegation: seg.delegData}
+				}
+				m.applyToggle(target, i)
+				return
+			}
+		}
 	}
 	cases := []struct {
 		name    string

@@ -276,6 +276,15 @@ func benchIdleFrameInflight(b *testing.B, n int) {
 }
 
 // toolSegFromEnd returns the k-th tool call segment counting from the end.
+func findToolSegmentIndex(m *Model, target *contentSegment) int {
+	for i := range m.content.segments {
+		if &m.content.segments[i] == target {
+			return i
+		}
+	}
+	return -1
+}
+
 func toolSegFromEnd(m *Model, k int) *contentSegment {
 	for i := len(m.content.segments) - 1; i >= 0; i-- {
 		if m.content.segments[i].kind == segmentToolCall && m.content.segments[i].toolData != nil {
@@ -310,7 +319,7 @@ func benchToggleBlock(b *testing.B, n, k int) {
 	}
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		m.handleToolCallClick(seg)
+		m.applyToggle(toggleTarget{kind: toggleTool, tool: seg.toolData}, findToolSegmentIndex(m, seg))
 	}
 }
 

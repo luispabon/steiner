@@ -513,15 +513,17 @@ func TestCompactionExpansionPersistsAcrossUpdates(t *testing.T) {
 				FallbackStatus:       output.CompactionFallbackUsed,
 				FallbackReason:       "primary over budget",
 			})
-			m.handleSegmentClick(&m.content.segments[len(m.content.segments)-1], 0)
+			lastIndex := len(m.content.segments) - 1
+			seg := &m.content.segments[lastIndex]
+			m.applyToggle(toggleTarget{kind: toggleCompaction, compaction: seg.compactionData}, lastIndex)
 
-			if seg := lastCompactionBanner(m); seg == nil || !seg.compactionData.expanded {
+			if seg = lastCompactionBanner(m); seg == nil || !seg.compactionData.expanded {
 				t.Fatal("click did not expand the live banner")
 			}
 
 			tt.update(&m.content)
 
-			seg := lastCompactionBanner(m)
+			seg = lastCompactionBanner(m)
 			if seg == nil {
 				t.Fatal("compaction banner disappeared after the update")
 			}
@@ -630,11 +632,11 @@ func TestCompactionBannerClickTogglesExpanded(t *testing.T) {
 	if last().compactionData.expanded {
 		t.Fatal("compaction banner starts expanded, want collapsed")
 	}
-	m.handleSegmentClick(last(), 0)
+	m.applyToggle(toggleTarget{kind: toggleCompaction, compaction: last().compactionData}, len(m.content.segments)-1)
 	if !last().compactionData.expanded {
 		t.Error("click did not expand the compaction banner")
 	}
-	m.handleSegmentClick(last(), 0)
+	m.applyToggle(toggleTarget{kind: toggleCompaction, compaction: last().compactionData}, len(m.content.segments)-1)
 	if last().compactionData.expanded {
 		t.Error("second click did not collapse the compaction banner")
 	}
