@@ -15,6 +15,8 @@ These locks need a filesystem that supports kernel file locking. Linux, macOS an
 
 For the session index, trust store, history, metadata, model catalog, and OAuth, ordinary lock file open or acquisition errors fail the protected operation. This includes login token saves and token refresh on all platforms, including Windows. Some best-effort callers handle errors differently: a model popularity snapshot returns empty, and models.dev loading can fall back to cached data.
 
+Quota history and usage statistics also use stable sibling lock files. On Unix they use `flock`; on Windows they use `LockFileEx`. Unlike the stores above, they do not write data when locking is unsupported or acquisition fails. Quota history appends fail; usage statistics saves are retried once, then dropped and logged if the retry fails. See [What is stored](usage.md#what-is-stored).
+
 Diagnostics streams are locked per stream through a stable sibling lock file, `<kind>.jsonl.lock`, which coordinates cooperating processes. A writer that cannot take that lock within a short timeout, or that runs where file locking does not work, warns and drops records instead of writing unlocked. See the [`diagnostics` block](configuration.md#diagnostics-block).
 
 ## Download a release binary
