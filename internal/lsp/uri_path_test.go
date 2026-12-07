@@ -22,6 +22,34 @@ func driveCaseWant() string {
 	return "c:/work/a.go"
 }
 
+func TestURIToPath(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name    string
+		rawURI  string
+		posix   string
+		windows string
+	}{
+		{name: "lower drive letter", rawURI: "file:///c:/work/a.go", posix: "c:/work/a.go", windows: `C:\work\a.go`},
+		{name: "upper drive letter", rawURI: "file:///C:/work/a.go", posix: "c:/work/a.go", windows: `C:\work\a.go`},
+		{name: "Unix absolute", rawURI: "file:///home/user/a.go", posix: "/home/user/a.go", windows: `\home\user\a.go`},
+		{name: "UNC", rawURI: "file://server/share/a.go", posix: "//server/share/a.go", windows: `\\server\share\a.go`},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			want := tt.posix
+			if runtime.GOOS == "windows" {
+				want = tt.windows
+			}
+			if got := uriToPath(uri.MustParse(tt.rawURI)); got != want {
+				t.Errorf("uriToPath(%q) = %q, want %q", tt.rawURI, got, want)
+			}
+		})
+	}
+}
+
 func TestPublishDiagnosticsNormalizesDriveLetter(t *testing.T) {
 	t.Parallel()
 	ch := &clientHandler{diagnostics: make(chan PublishedDiagnostics, 1)}
