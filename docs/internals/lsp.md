@@ -40,7 +40,7 @@ Navigation, symbol, and diagnostics queries hold no result cache: each query run
 
 Stderr goes to `<session log minus extension>-lsp<ext>` when logging is configured (`ServerLogPath`, `internal/lsp/server_log.go`); `.log` is used when the session log has no extension. Otherwise `selectServerStderr` (`cmd/steiner/runtime_build_mcp.go`) discards it when `asyncMCP` is set and sends it to `os.Stderr` in other runs.
 
-`buildServerEnv` (`internal/lsp/manager.go`) inherits the steiner environment and applies `srv.Env`. Unless `srv.Env` sets them, `HOME` and `XDG_CACHE_HOME` point at the cache directory and `GOCACHE` at its `go` subdirectory. `cacheDirFor` (`internal/lsp/cache.go`) uses `<cache_dir or os.UserCacheDir()>/steiner/lsp/<16 hex of sha256(root)>`, mode 0o700. Non-test code never removes it.
+`buildServerEnv` (`internal/lsp/manager.go`) inherits the steiner environment and applies `srv.Env`. Unless `srv.Env` sets them, `HOME` and `XDG_CACHE_HOME` point at the cache directory and `GOCACHE` at its `go` subdirectory. `cacheDirFor` (`internal/lsp/cache.go`) uses `<cache_dir or os.UserCacheDir()>/steiner/lsp/<16 hex of sha256(root)>`, mode 0o700 on Unix. On Windows Steiner does not enforce the mode: the synthesized mode bits do not indicate ACL privacy, and access follows the directory's ACLs, which a new directory inherits from its parent. Stat errors surface on every platform. Non-test code never removes it.
 
 ## Calibration
 
