@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -466,6 +467,9 @@ func TestHistoryArchiveRecallPointerRequiresExactFile(t *testing.T) {
 			name: "wrong mode",
 			prepare: func(t *testing.T, store *Store, id string) {
 				t.Helper()
+				if runtime.GOOS == "windows" {
+					t.Skip("Windows mode bits do not reflect ACLs, so the archive earns the pointer")
+				}
 				seedRecallFileFor(t, store, id, entry, recallFileContent(name, entry), 0o644)
 			},
 			want: historyToolOmitted,

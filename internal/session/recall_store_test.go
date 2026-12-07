@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -89,6 +90,9 @@ func TestRecallFileCurrentRequiresExactFile(t *testing.T) {
 			name: "wrong mode",
 			prepare: func(t *testing.T, store *Store, id string, entry agent.RecallEntry) {
 				t.Helper()
+				if runtime.GOOS == "windows" {
+					t.Skip("Windows mode bits do not reflect ACLs, so the mode is not part of the check")
+				}
 				path := seedRecallFileFor(t, store, id, entry, recallFileContent(agent.RecallName(entry), entry), 0o644)
 				if got := store.recallFileCurrent(id, entry); got {
 					t.Fatalf("recallFileCurrent() = true for mode 644, want false")
@@ -257,14 +261,14 @@ func TestWriteRecallWritesExactLayoutAndModes(t *testing.T) {
 	if err != nil {
 		t.Fatalf("stat recall file: %v", err)
 	}
-	if got := fileInfo.Mode().Perm(); got != 0o600 {
+	if got := fileInfo.Mode().Perm(); runtime.GOOS != "windows" && got != 0o600 {
 		t.Errorf("recall file mode = %o, want 600", got)
 	}
 	dirInfo, err := os.Stat(dir)
 	if err != nil {
 		t.Fatalf("stat recall directory: %v", err)
 	}
-	if got := dirInfo.Mode().Perm(); got != 0o700 {
+	if got := dirInfo.Mode().Perm(); runtime.GOOS != "windows" && got != 0o700 {
 		t.Errorf("recall directory mode = %o, want 700", got)
 	}
 }
@@ -298,6 +302,9 @@ func TestWriteRecallIdenticalWriteIsIdempotent(t *testing.T) {
 }
 
 func TestWriteRecallRejectsIdenticalFileWithWrongMode(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows mode bits do not reflect ACLs, so WriteRecall accepts an identical file")
+	}
 	store := newRecallTestStore(t)
 	entry := recallTestEntry()
 	path, err := store.RecallPath("sess", agent.RecallName(entry))
