@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"unicode"
 
@@ -16,7 +17,20 @@ const (
 	workflowHandoffMessageMaxRunes = 512
 )
 
-const workflowHandoffTargetUnsafeChars = "!\"'$&()*;<>?[\\]`{|}"
+// workflowHandoffTargetBaseUnsafeChars are shell metacharacters rejected in
+// raw targets on every platform. Backslash separates path components on
+// Windows, so it is only rejected where it is not a separator.
+const (
+	workflowHandoffTargetBaseUnsafeChars = "!\"'$&()*;<>?[]`{|}"
+	workflowHandoffTargetUnixUnsafeChars = workflowHandoffTargetBaseUnsafeChars + `\`
+)
+
+func workflowHandoffTargetUnsafeChars(goos string) string {
+	if goos == "windows" {
+		return workflowHandoffTargetBaseUnsafeChars
+	}
+	return workflowHandoffTargetUnixUnsafeChars
+}
 
 // workflowTarget describes a registered workflow target with validation constraints.
 type workflowTarget struct {
@@ -201,7 +215,7 @@ func normalizeWorkflowHandoffTarget(workDir, raw string, prefix string) (string,
 	if raw == "" {
 		return "", "", fmt.Errorf("workflow_handoff: target is required")
 	}
-	if err := validateWorkflowHandoffTargetSafety(raw); err != nil {
+	if err := validateWorkflowHandoffTargetSafetyFor(runtime.GOOS, raw); err != nil {
 		return "", "", err
 	}
 
@@ -213,11 +227,15 @@ func normalizeWorkflowHandoffTarget(workDir, raw string, prefix string) (string,
 		return "", "", fmt.Errorf("workflow_handoff: target must be a relative %s/... directory", prefix)
 	}
 
-	cleaned := filepath.Clean(raw)
-	if cleaned == "." || cleaned == ".." || strings.HasPrefix(cleaned, ".."+string(filepath.Separator)) {
+	// Canonical targets use slash separators on every platform so handoff
+	// events and prompts carry the same relative path on Windows and Unix.
+	native := filepath.Clean(raw)
+	canonical := filepath.ToSlash(native)
+	prefix = filepath.ToSlash(filepath.Clean(prefix))
+	if canonical == "." || canonical == ".." || strings.HasPrefix(canonical, "../") {
 		return "", "", fmt.Errorf("workflow_handoff: target must stay under %s", prefix)
 	}
-	if cleaned != prefix && !strings.HasPrefix(cleaned, prefix+string(filepath.Separator)) {
+	if canonical != prefix && !strings.HasPrefix(canonical, prefix+"/") {
 		return "", "", fmt.Errorf("workflow_handoff: target must be under %s", prefix)
 	}
 
@@ -230,13 +248,13 @@ func normalizeWorkflowHandoffTarget(workDir, raw string, prefix string) (string,
 		}
 	}
 
-	absTarget := filepath.Clean(filepath.Join(baseDir, cleaned))
+	absTarget := filepath.Clean(filepath.Join(baseDir, native))
 
 	if err := validateWorkflowHandoffResolvedContainment(baseDir, prefix, absTarget); err != nil {
 		return "", "", err
 	}
 
-	return cleaned, absTarget, nil
+	return canonical, absTarget, nil
 }
 
 // validateWorkflowHandoffResolvedContainment ensures a target that resolves
@@ -263,8 +281,11 @@ func validateWorkflowHandoffResolvedContainment(baseDir, prefix, absTarget strin
 	return nil
 }
 
-func validateWorkflowHandoffTargetSafety(raw string) error {
-	for _, part := range strings.Split(raw, string(filepath.Separator)) {
+func validateWorkflowHandoffTargetSafetyFor(goos, raw string) error {
+	// Traversal is scanned on raw components split at both separators: a
+	// Windows target may mix "/" and "\\", and backslash is never part of a
+	// path component on Unix because it is rejected as a shell metacharacter.
+	for _, part := range strings.FieldsFunc(raw, func(r rune) bool { return r == '/' || r == '\\' }) {
 		if part == ".." {
 			return fmt.Errorf("workflow_handoff: target contains traversal")
 		}
@@ -275,7 +296,7 @@ func validateWorkflowHandoffTargetSafety(raw string) error {
 			return fmt.Errorf("workflow_handoff: target contains control characters")
 		}
 	}
-	if strings.ContainsAny(raw, workflowHandoffTargetUnsafeChars) {
+	if strings.ContainsAny(raw, workflowHandoffTargetUnsafeChars(goos)) {
 		return fmt.Errorf("workflow_handoff: target contains shell metacharacters")
 	}
 

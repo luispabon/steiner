@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -199,9 +200,11 @@ func TestWorkflowHandoffToolReturnsUnsupportedInNonInteractiveMode(t *testing.T)
 
 func TestWorkflowHandoffToolRejectsInvalidInputWithoutEvents(t *testing.T) {
 	tests := []struct {
-		name  string
-		input map[string]any
-		want  string
+		name        string
+		input       map[string]any
+		want        string
+		unixOnly    bool
+		windowsOnly bool
 	}{
 		{
 			name: "invalid next",
@@ -232,6 +235,30 @@ func TestWorkflowHandoffToolRejectsInvalidInputWithoutEvents(t *testing.T) {
 			input: map[string]any{
 				"next":   "review",
 				"target": ".steiner/plans/step-1/../step-1",
+			},
+			want: "traversal",
+		},
+		{
+			name: "target with slash traversal",
+			input: map[string]any{
+				"next":   "review",
+				"target": ".steiner/plans/../../escape",
+			},
+			want: "traversal",
+		},
+		{
+			name: "target with backslash traversal",
+			input: map[string]any{
+				"next":   "review",
+				"target": `.steiner\plans\..\..\escape`,
+			},
+			want: "traversal",
+		},
+		{
+			name: "target with mixed separator traversal",
+			input: map[string]any{
+				"next":   "review",
+				"target": `.steiner/plans\../..\escape`,
 			},
 			want: "traversal",
 		},
@@ -273,7 +300,8 @@ func TestWorkflowHandoffToolRejectsInvalidInputWithoutEvents(t *testing.T) {
 				"next":   "review",
 				"target": ".steiner/plans/step-1\\child",
 			},
-			want: "shell metacharacters",
+			want:     "shell metacharacters",
+			unixOnly: true,
 		},
 		{
 			name: "missing target directory",
@@ -282,6 +310,15 @@ func TestWorkflowHandoffToolRejectsInvalidInputWithoutEvents(t *testing.T) {
 				"target": ".steiner/plans/missing",
 			},
 			want: "does not exist",
+		},
+		{
+			name: "missing target directory with backslash separators",
+			input: map[string]any{
+				"next":   "review",
+				"target": `.steiner\plans\missing`,
+			},
+			want:        "does not exist",
+			windowsOnly: true,
 		},
 		{
 			name: "missing plan artifacts",
@@ -295,6 +332,12 @@ func TestWorkflowHandoffToolRejectsInvalidInputWithoutEvents(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			if tt.unixOnly && runtime.GOOS == "windows" {
+				t.Skip("case asserts Unix-only backslash rejection")
+			}
+			if tt.windowsOnly && runtime.GOOS != "windows" {
+				t.Skip("case requires Windows path separators")
+			}
 			env, events := workflowHandoffTestEnv(t, true, workflowHandoffDecisionResponder{
 				response: tool.WorkflowHandoffResponse{Accepted: false},
 			})
@@ -525,6 +568,156 @@ func TestNormalizeWorkflowHandoffTargetResolvesSymlinks(t *testing.T) {
 				t.Fatalf("absTarget = %q, want %q", absTarget, want)
 			}
 		})
+	}
+}
+
+func TestWorkflowHandoffTargetSafetySeparators(t *testing.T) {
+	if strings.Contains(workflowHandoffTargetUnsafeChars("windows"), `\`) {
+		t.Fatal("windows unsafe characters must allow backslash path separators")
+	}
+	if !strings.Contains(workflowHandoffTargetUnsafeChars("linux"), `\`) {
+		t.Fatal("unix unsafe characters must reject backslash")
+	}
+
+	tests := []struct {
+		name    string
+		goos    string
+		target  string
+		wantErr string
+	}{
+		{name: "windows backslash separators", goos: "windows", target: `.steiner\plans\step-1`},
+		{name: "windows mixed separators", goos: "windows", target: `.steiner\plans/step-1`},
+		{name: "unix backslash rejected", goos: "linux", target: `.steiner\plans\step-1`, wantErr: "shell metacharacters"},
+		{name: "windows slash traversal rejected", goos: "windows", target: ".steiner/plans/../step-1", wantErr: "traversal"},
+		{name: "windows backslash traversal rejected", goos: "windows", target: `.steiner\plans\..\step-1`, wantErr: "traversal"},
+		{name: "windows mixed traversal rejected", goos: "windows", target: `.steiner/plans\../step-1`, wantErr: "traversal"},
+		{name: "unix slash traversal rejected", goos: "linux", target: ".steiner/plans/../step-1", wantErr: "traversal"},
+		{name: "windows shell metacharacter rejected", goos: "windows", target: `.steiner\plans\step-1;x`, wantErr: "shell metacharacters"},
+		{name: "windows control characters rejected", goos: "windows", target: ".steiner\\plans\\step-1\nchild", wantErr: "control characters"},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			err := validateWorkflowHandoffTargetSafetyFor(tc.goos, tc.target)
+			if tc.wantErr == "" {
+				if err != nil {
+					t.Fatalf("validateWorkflowHandoffTargetSafetyFor(%q, %q) error = %v, want nil", tc.goos, tc.target, err)
+				}
+				return
+			}
+			if err == nil {
+				t.Fatalf("validateWorkflowHandoffTargetSafetyFor(%q, %q) = nil error, want substring %q", tc.goos, tc.target, tc.wantErr)
+			}
+			if !strings.Contains(err.Error(), tc.wantErr) {
+				t.Fatalf("error = %v, want substring %q", err, tc.wantErr)
+			}
+		})
+	}
+}
+
+func TestNormalizeWorkflowHandoffTargetWindowsSeparators(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("asserts Windows path separator handling")
+	}
+
+	const (
+		prefix        = ".steiner/plans"
+		wantCanonical = ".steiner/plans/step-1"
+	)
+
+	tests := []struct {
+		name    string
+		target  string
+		wantErr string
+	}{
+		{name: "backslash separators", target: `.steiner\plans\step-1`},
+		{name: "slash separators", target: ".steiner/plans/step-1"},
+		{name: "mixed separators", target: `.steiner\plans/step-1`},
+		{name: "trailing backslash", target: `.steiner\plans\step-1\`},
+		{name: "drive absolute rejected", target: `C:\plans\step-1`, wantErr: "relative"},
+		{name: "unc absolute rejected", target: `\\server\share\step-1`, wantErr: "relative"},
+		{name: "rooted slash rejected", target: `/plans/step-1`, wantErr: "must be under"},
+		{name: "backslash traversal rejected", target: `.steiner\plans\..\step-1`, wantErr: "traversal"},
+		{name: "mixed traversal rejected", target: `.steiner\plans/..\step-1`, wantErr: "traversal"},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			absStep := filepath.Join(root, ".steiner", "plans", "step-1")
+			if err := os.MkdirAll(absStep, 0o755); err != nil {
+				t.Fatalf("MkdirAll(%q) error = %v", absStep, err)
+			}
+
+			gotTarget, absTarget, err := normalizeWorkflowHandoffTarget(root, tc.target, prefix)
+			if tc.wantErr != "" {
+				if err == nil {
+					t.Fatalf("normalizeWorkflowHandoffTarget(%q) = nil error, want substring %q", tc.target, tc.wantErr)
+				}
+				if !strings.Contains(err.Error(), tc.wantErr) {
+					t.Fatalf("error = %v, want substring %q", err, tc.wantErr)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("unexpected error = %v", err)
+			}
+			if gotTarget != wantCanonical {
+				t.Fatalf("target = %q, want %q", gotTarget, wantCanonical)
+			}
+			if absTarget != absStep {
+				t.Fatalf("absTarget = %q, want %q", absTarget, absStep)
+			}
+		})
+	}
+}
+
+func TestBuildTargetSubmissionUsesSlashSeparators(t *testing.T) {
+	env, events := workflowHandoffTestEnv(t, true, nil)
+	submission := ""
+	env.WorkflowHandoffResponder = workflowHandoffDecisionResponder{
+		response: tool.WorkflowHandoffResponse{Accepted: true},
+		onRequest: func(req tool.WorkflowHandoffRequest) {
+			submission = req.Submission
+			env.EventSink.Emit(output.NewWorkflowHandoffRequestedEvent(req.Next, req.Target, req.Message, req.Submission))
+		},
+	}
+
+	target := ".steiner/plans/build-plan"
+	if runtime.GOOS == "windows" {
+		target = `.steiner\plans\build-plan`
+	}
+
+	resultI, err := NewWorkflowHandoffTool(env).Handler(context.Background(), map[string]any{
+		"next":   "build",
+		"target": target,
+	})
+	if err != nil {
+		t.Fatalf("handler error = %v", err)
+	}
+	if !strings.Contains(submission, ".steiner/plans/build-plan/plan.md") {
+		t.Fatalf("submission = %q, want slash-form plan path", submission)
+	}
+	if strings.Contains(submission, `\`) {
+		t.Fatalf("submission = %q, want slash separators only", submission)
+	}
+
+	result, ok := resultI.(tool.WorkflowHandoffAccepted)
+	if !ok {
+		t.Fatalf("result type = %T, want tool.WorkflowHandoffAccepted", resultI)
+	}
+	if got, want := result.Transition.Target, ".steiner/plans/build-plan"; got != want {
+		t.Fatalf("Transition.Target = %q, want %q", got, want)
+	}
+	if len(*events) != 1 {
+		t.Fatalf("events len = %d, want 1", len(*events))
+	}
+	payload, ok := (*events)[0].Payload.(output.WorkflowHandoffEvent)
+	if !ok {
+		t.Fatalf("event payload type = %T, want output.WorkflowHandoffEvent", (*events)[0].Payload)
+	}
+	if got, want := payload.Target, ".steiner/plans/build-plan"; got != want {
+		t.Fatalf("event payload target = %q, want %q", got, want)
 	}
 }
 
