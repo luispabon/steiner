@@ -46,12 +46,13 @@ var bashArtifactDirs = []string{toolArtifactSteinerDir, toolArtifactTmpDir, bash
 // between them can be removed (never the target a link points at). Unlike Unix,
 // Windows never checks directory ownership: 0700 and 0600 are passed to Mkdir
 // and OpenFile, but Windows applies ACL inheritance, so access follows the ACLs
-// inherited from workDir and those modes give no Unix-style privacy. os.Root
-// binds operations to the opened directory object: if that directory is moved
-// elsewhere after it is opened, the handle follows it there. The guarantee is
-// confinement to the opened directories, not to their future paths under
-// workDir, and no guarantee is made about where the returned path points after
-// verification returns.
+// inherited from each parent directory, or the creator's default DACL when the
+// parent has no inheritable entries, and those modes give no Unix-style
+// privacy. os.Root binds operations to the opened directory object: if that
+// directory is moved elsewhere after it is opened, the handle follows it there.
+// The guarantee is confinement to the opened directories, not to their future
+// paths under workDir, and no guarantee is made about where the returned path
+// points after verification returns.
 //
 // On other platforms saveBashArtifact always fails: savePlatform in
 // bash_artifact_other.go returns an error. Supporting another platform needs
