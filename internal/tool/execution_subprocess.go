@@ -30,7 +30,7 @@ func runSubprocess(ctx context.Context, def ToolDef, payload []byte, workDir str
 	if err != nil {
 		return nil, ExecutionMetadata{}, fmt.Errorf("wrap command: %w", err)
 	}
-	cmd = rebuildWithContext(ctx, tracked)
+	cmd, tree := rebuildWithContext(ctx, tracked)
 	cmd.Stdin = bytes.NewReader(payload)
 
 	stdoutCapture := newBoundedCapture(limit)
@@ -43,6 +43,12 @@ func runSubprocess(ctx context.Context, def ToolDef, payload []byte, workDir str
 	// returned, not the rebuilt one.
 	resolved.ReleaseCommandResources(tracked)
 	if err == nil {
+		// Attach and release stay on this goroutine because a process tree
+		// must not be attached or closed while Wait runs. Attachment failure
+		// never fails the command; cancellation falls back to the direct
+		// process kill.
+		tree.attach(cmd)
+		defer tree.release()
 		err = cmd.Wait()
 	}
 	metadata := ExecutionMetadata{
@@ -59,11 +65,12 @@ func runSubprocess(ctx context.Context, def ToolDef, payload []byte, workDir str
 
 // rebuildWithContext returns a command bound to ctx carrying wrapped's
 // program, arguments, environment, stdio, extra files and directory, with
-// process-group cancellation applied. Sandbox wrappers return a fresh
-// exec.Cmd literal that has no context, so cancellation and tool timeouts would
-// otherwise never kill the process. Process-group setup must come after the
-// rebuild because it would be discarded by a wrapper.
-func rebuildWithContext(ctx context.Context, wrapped *exec.Cmd) *exec.Cmd {
+// process-group cancellation applied, plus the holder that tracks its process
+// tree. Sandbox wrappers return a fresh exec.Cmd literal that has no context,
+// so cancellation and tool timeouts would otherwise never kill the process.
+// Process-group setup must come after the rebuild because it would be
+// discarded by a wrapper.
+func rebuildWithContext(ctx context.Context, wrapped *exec.Cmd) (*exec.Cmd, *subprocessTreeHolder) {
 	var args []string
 	if len(wrapped.Args) > 0 {
 		args = wrapped.Args[1:]
@@ -75,8 +82,7 @@ func rebuildWithContext(ctx context.Context, wrapped *exec.Cmd) *exec.Cmd {
 	cmd.Stderr = wrapped.Stderr
 	cmd.ExtraFiles = wrapped.ExtraFiles
 	cmd.Dir = wrapped.Dir
-	applySubprocessGroup(cmd)
-	return cmd
+	return cmd, applySubprocessGroup(cmd)
 }
 
 func exitCodeFromError(err error) int {
