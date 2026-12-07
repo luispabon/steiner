@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 
@@ -145,7 +146,8 @@ func TestTokenStoreSaveLockedCreatesParentDir(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Stat() error = %v", err)
 	}
-	if mode := info.Mode().Perm(); mode != 0o700 {
+	// Windows applies the inherited directory ACL and reports a synthesized mode.
+	if mode := info.Mode().Perm(); runtime.GOOS != "windows" && mode != 0o700 {
 		t.Errorf("token dir mode = %o, want 0o700", mode)
 	}
 	stored, err := store.Load()

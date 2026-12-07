@@ -1,7 +1,8 @@
-//go:build unix && !aix
+//go:build (unix && !aix) || windows
 
 package oauth
 
-// tokenLockSupported mirrors the build tags of token_lock_unix.go: tests that
-// need cross-process exclusion skip where acquireTokenLock is a no-op.
+// tokenLockSupported reports where internal/filelock provides a real
+// cross-process lock: tests that need exclusion skip where Acquire degrades to
+// an unsupported lock.
 const tokenLockSupported = true

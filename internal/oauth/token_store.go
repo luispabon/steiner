@@ -114,7 +114,7 @@ func (s *TokenStore) Save(token *oauth2.Token) error {
 //
 // An already-cancelled ctx, or one cancelled while waiting on a contended
 // lock, prevents the save. Cancellation racing ensureDir or the first
-// successful flock attempt is not checked, so that save may still be written.
+// successful lock attempt is not checked, so that save may still be written.
 //
 // Save itself takes no lock, because refresh calls it while already holding the
 // token lock; locking there would deadlock.

@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -35,10 +36,21 @@ func (c *testClock) Advance(d time.Duration) {
 	c.now = c.now.Add(d)
 }
 
+// skipIfChmodDoesNotBlockWrites skips a test that makes a directory read-only
+// to force a save failure. Windows os.Chmod only sets the read-only attribute,
+// which does not stop a file being created inside the directory.
+func skipIfChmodDoesNotBlockWrites(t *testing.T) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("os.Chmod does not make a directory unwritable on Windows")
+	}
+}
+
 // lockTokenFile creates the token lock file, then makes dir read-only so the
 // save of a rotated token fails while the lock can still be taken.
 func lockTokenFile(t *testing.T, dir, path string) {
 	t.Helper()
+	skipIfChmodDoesNotBlockWrites(t)
 	release, err := acquireTokenLock(context.Background(), path)
 	if err != nil {
 		t.Fatalf("acquireTokenLock() error = %v", err)
