@@ -133,6 +133,7 @@ func (m *Model) handleMouseClickMsg(msg mouseClickMsg) (tea.Model, tea.Cmd) {
 	// A press inside the context overlay belongs to it: it selects a sidebar
 	// agent row and never starts a transcript selection or drag.
 	if m.handleContextOverlayClick(msg.x, msg.y) {
+		m.lastToggle.valid = false
 		return m, nil
 	}
 
@@ -143,6 +144,9 @@ func (m *Model) handleMouseClickMsg(msg mouseClickMsg) (tea.Model, tea.Cmd) {
 	m.lastClickTime = clickTime
 	m.lastClickPos = clickPos
 	m.activeRegion = m.detectRegion(msg.x, msg.y)
+	if m.activeRegion != regionViewport {
+		m.lastToggle.valid = false
+	}
 
 	m.sidebarPressX, m.sidebarPressY = -1, -1
 	if m.activeRegion == regionSidebar {
