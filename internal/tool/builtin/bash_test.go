@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -145,15 +146,16 @@ func TestBashTool(t *testing.T) {
 // baked-in readOnlyProject value, and never needs a readOnlyProject bool of its
 // own to pass alongside it.
 func TestBashToolConfiguredPathReachesSessionWrapper(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("copying Git Bash without its install layout cannot reliably run on Windows")
+	}
 	policy := tool.NewPathPolicy(t.TempDir(), config.PathsConfig{})
 	defaultLaunch, err := resolveBashLaunch("")
 	if err != nil {
 		t.Skipf("bash unavailable: %v", err)
 	}
-	configuredPath := filepath.Join(t.TempDir(), "configured-bash.exe")
-	if err := os.WriteFile(configuredPath, nil, 0o600); err != nil {
-		t.Fatalf("write configured executable fixture: %v", err)
-	}
+	configuredPath := filepath.Join(t.TempDir(), "configured-bash")
+	copyExecutable(t, defaultLaunch.Path, configuredPath)
 	launch, err := resolveBashLaunch(configuredPath)
 	if err != nil {
 		t.Fatalf("resolve configured bash path: %v", err)
@@ -164,9 +166,6 @@ func TestBashToolConfiguredPathReachesSessionWrapper(t *testing.T) {
 	var got string
 	wrapper := commandWrapperFunc(func(cmd *exec.Cmd, _ bool) (*exec.Cmd, error) {
 		got = cmd.Path
-		// Record the selected command, then run the platform's actual bash.
-		cmd.Path = defaultLaunch.Path
-		cmd.Args[0] = defaultLaunch.Path
 		return cmd, nil
 	})
 	toolDef := NewBashTool(Env{PathPolicy: &policy, BashPath: configuredPath})

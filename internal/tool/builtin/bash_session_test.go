@@ -212,14 +212,15 @@ func TestBashSession(t *testing.T) {
 	})
 
 	t.Run("configured executable and launch environment reach wrapper on start and restart", func(t *testing.T) {
+		if runtime.GOOS == "windows" {
+			t.Skip("copying Git Bash without its install layout cannot reliably run on Windows")
+		}
 		defaultLaunch, err := resolveBashLaunch("")
 		if err != nil {
 			t.Skipf("bash unavailable: %v", err)
 		}
-		configuredPath := filepath.Join(t.TempDir(), "configured-bash.exe")
-		if err := os.WriteFile(configuredPath, nil, 0o600); err != nil {
-			t.Fatalf("write configured executable fixture: %v", err)
-		}
+		configuredPath := filepath.Join(t.TempDir(), "configured-bash")
+		copyExecutable(t, defaultLaunch.Path, configuredPath)
 		launch, err := resolveBashLaunch(configuredPath)
 		if err != nil {
 			t.Fatalf("resolve configured bash path: %v", err)
@@ -234,10 +235,6 @@ func TestBashSession(t *testing.T) {
 		s.CommandWrapper = func(cmd *exec.Cmd) (*exec.Cmd, error) {
 			paths = append(paths, cmd.Path)
 			envs = append(envs, cmd.Env)
-			// The fixture path is intentionally not executable. Redirect only after
-			// recording the resolver-selected command so the session can run.
-			cmd.Path = defaultLaunch.Path
-			cmd.Args[0] = defaultLaunch.Path
 			return cmd, nil
 		}
 		if err := s.Start(); err != nil {
@@ -253,7 +250,7 @@ func TestBashSession(t *testing.T) {
 			t.Fatalf("wrapper paths = %v, want resolver path %q twice", paths, launch.Path)
 		}
 		if len(envs) != 2 || !reflect.DeepEqual(envs[0], launch.Env) || !reflect.DeepEqual(envs[1], launch.Env) {
-			t.Fatalf("wrapper environments = %v, want resolver environment %v on start and restart", envs, launch.Env)
+			t.Fatal("wrapper environment did not match the resolver environment on start and restart")
 		}
 	})
 
