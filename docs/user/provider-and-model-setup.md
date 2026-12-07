@@ -142,7 +142,16 @@ Reference its models as `mistral/<model-id>`, for example `mistral/mistral-large
 
 #### OpenCode Go and Zen
 
-Sign in at https://opencode.ai, generate an API key, and export it:
+Sign in at https://opencode.ai and generate an API key. For OpenCode Go, one custom key configuration that allows model access and subscription usage is:
+
+- Models: Request
+- Usage: Read
+- Budgets: Read
+- MCP servers: None
+- Skills and Instructions: None
+- Members: None
+
+Export the key:
 
 ```bash
 export OPENCODE_API_KEY='your-opencode-key'
