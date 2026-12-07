@@ -68,6 +68,8 @@ Cost resolves once, at recording time. `Recorder.costFor` prefers a provider-rep
 
 `STEINER_USAGE_TELEMETRY` names a JSONL file for usage records, and `STEINER_USAGE_TELEMETRY_RUN` sets the run ID. `telemetry.record` (`internal/usagestats/telemetry.go`) writes each usage line synchronously under its writer mutex, without buffering or fsync. A slow filesystem can delay `Recorder.Record` and model turns. Each usage line carries `seq`, a per-recorder counter incremented under that mutex, so usage lines from the same recorder follow `seq` order. Sequence numbers can repeat between runs; distinct `run_id` values, when set, distinguish runs. Usage bucket persistence is separate and asynchronous.
 
+`telemetry.close` takes the same mutex, closes the file, and clears it, so a record in flight finishes before the close and later records write nothing; the first dropped record after close logs one `slog.Warn` naming the file, because it means a producer outlived `Recorder.Close`. A nil (disabled) telemetry writer stays silent. `Recorder.Close` closes the telemetry file independently of the store writer, so a recorder without a writer still releases its file; a close error is logged with `slog.Warn` and does not stop the store writer close. `Close` is idempotent and nil-safe, and so is the telemetry close.
+
 ## Cache diagnostics
 
 Each usage-bearing model response writes one `cache` record (`internal/agent/cache_diagnostics.go`) with model identity and token counts, plus:
