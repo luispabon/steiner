@@ -1,0 +1,163 @@
+package delegation
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+)
+
+// TestIsProtectedWorktree_CaseSemantics pins protected-path matching: exact on
+// Unix, case-folded on Windows where both spellings name one directory.
+func TestIsProtectedWorktree_CaseSemantics(t *testing.T) {
+	base := filepath.Join("repo", ".steiner", "worktrees", "hash", "branch", "agent")
+	mixed := strings.ToUpper(base)
+	if mixed == base {
+		t.Fatal("test invariant: mixed-case path equals base")
+	}
+
+	cases := []struct {
+		name      string
+		path      string
+		protected []string
+		want      bool
+	}{
+		{"exact", base, []string{base}, true},
+		{"unclean exact", base + string(filepath.Separator) + ".", []string{base}, true},
+		{"mixed case", mixed, []string{base}, runtime.GOOS == "windows"},
+		{"different path", filepath.Join("repo", ".steiner", "worktrees", "other"), []string{base}, false},
+		{"no protected paths", base, nil, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := isProtectedWorktree(tc.path, tc.protected); got != tc.want {
+				t.Errorf("isProtectedWorktree(%q, %v) = %v, want %v", tc.path, tc.protected, got, tc.want)
+			}
+		})
+	}
+}
+
+// TestPruneCodeWorktree_CaseVariantPath exercises the prune lookup with a
+// relID whose casing differs from the registered path. Windows removes the
+// worktree; Unix leaves it because the paths are distinct there.
+func TestPruneCodeWorktree_CaseVariantPath(t *testing.T) {
+	ctx := context.Background()
+	repo := setupTestRepo(t)
+	t.Cleanup(resetProcessHashForTesting)
+
+	wt, err := ProvisionCodeWorktree(ctx, repo, "case-prune")
+	if err != nil {
+		t.Fatalf("provision worktree: %v", err)
+	}
+	relID, err := filepath.Rel(filepath.Join(repo, ".steiner", "worktrees"), wt.Path)
+	if err != nil {
+		t.Fatalf("extract relID: %v", err)
+	}
+	upperRelID := strings.ToUpper(relID)
+	if upperRelID == relID {
+		t.Fatalf("test invariant: upper-cased relID %q equals original", relID)
+	}
+
+	removed, err := PruneCodeWorktreeWithHostGit(ctx, repo, upperRelID, HostGitOptions{Env: os.Environ()})
+	if runtime.GOOS == "windows" {
+		if err != nil {
+			t.Fatalf("prune with case-variant relID: %v", err)
+		}
+		if !removed {
+			t.Fatal("prune with case-variant relID reported removed=false")
+		}
+		if _, err := os.Stat(wt.Path); !os.IsNotExist(err) {
+			t.Errorf("worktree path still exists after case-variant prune: stat error = %v", err)
+		}
+		return
+	}
+
+	if err != nil {
+		t.Fatalf("prune with case-variant relID: %v", err)
+	}
+	if removed {
+		t.Fatal("prune matched a case-variant relID on a case-sensitive host")
+	}
+	if _, err := os.Stat(wt.Path); err != nil {
+		t.Errorf("case-variant relID removed the worktree on Unix: %v", err)
+	}
+}
+
+// TestWindowsCaseVariantProtectedWorktreeSurvivesPrune passes a protected path
+// with different casing than the listed worktree. The protected worktree must
+// survive while its sibling is pruned.
+func TestWindowsCaseVariantProtectedWorktreeSurvivesPrune(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("case-variant protected paths require a case-insensitive filesystem")
+	}
+	ctx := context.Background()
+	repo := setupTestRepo(t)
+	t.Cleanup(resetProcessHashForTesting)
+
+	kept, err := ProvisionCodeWorktree(ctx, repo, "case-kept")
+	if err != nil {
+		t.Fatalf("provision protected worktree: %v", err)
+	}
+	removed, err := ProvisionCodeWorktree(ctx, repo, "case-removed")
+	if err != nil {
+		t.Fatalf("provision removable worktree: %v", err)
+	}
+	protected := strings.ToUpper(kept.Path)
+	if protected == kept.Path {
+		t.Fatalf("test invariant: upper-cased protected path equals original %q", kept.Path)
+	}
+
+	count, err := PruneProcessCodeWorktreesWithHostGit(ctx, repo, HostGitOptions{Env: os.Environ()}, protected)
+	if err != nil {
+		t.Fatalf("prune process worktrees: %v", err)
+	}
+	if count != 1 {
+		t.Fatalf("removed count = %d, want 1", count)
+	}
+	if _, err := os.Stat(kept.Path); err != nil {
+		t.Errorf("case-variant protected worktree was removed: %v", err)
+	}
+	if _, err := os.Stat(removed.Path); !os.IsNotExist(err) {
+		t.Errorf("unprotected worktree remains after prune: stat error = %v", err)
+	}
+}
+
+// TestWindowsCaseVariantProvisionRefusesRegisteredWorktree provisions through
+// a projectRoot with different casing than the recorded worktree. Provisioning
+// must refuse before removing the registered checkout, losing its uncommitted
+// work.
+func TestWindowsCaseVariantProvisionRefusesRegisteredWorktree(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("case-variant project roots require a case-insensitive filesystem")
+	}
+	ctx := context.Background()
+	repo := setupTestRepo(t)
+	t.Cleanup(resetProcessHashForTesting)
+
+	first, err := ProvisionCodeWorktree(ctx, repo, "case-dup")
+	if err != nil {
+		t.Fatalf("first provision: %v", err)
+	}
+	dirty := filepath.Join(first.Path, "keep.txt")
+	if err := os.WriteFile(dirty, []byte("keep me"), 0o644); err != nil {
+		t.Fatalf("write dirty file: %v", err)
+	}
+	altRoot := strings.ToUpper(repo)
+	if altRoot == repo {
+		t.Fatalf("test invariant: upper-cased project root %q equals original", repo)
+	}
+
+	_, err = provisionCodeWorktreeHost(ctx, altRoot, "case-dup", HostGitOptions{Env: os.Environ()})
+	if !errors.Is(err, ErrWorktreeProvisioning) {
+		t.Fatalf("second provision error = %v, want ErrWorktreeProvisioning", err)
+	}
+	if !strings.Contains(err.Error(), "refusing to overwrite") {
+		t.Errorf("second provision error = %v, want registered-worktree refusal", err)
+	}
+	if got, rerr := os.ReadFile(dirty); rerr != nil || string(got) != "keep me" {
+		t.Fatalf("registered worktree was clobbered: got %q, error %v", got, rerr)
+	}
+}

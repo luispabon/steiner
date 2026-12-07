@@ -52,11 +52,12 @@ func pruneCodeWorktreeLockedHost(ctx context.Context, projectRoot, relID string,
 		return false, err
 	}
 
-	// Look for a matching worktree in the list.
+	// Look for a matching worktree in the list. Entry paths are normalized at
+	// parse time; samePath folds case on Windows so a differently-cased
+	// projectRoot resolves to the worktree git recorded.
 	var foundEntry *CodeWorktree
 	for i := range entries {
-		cleanEntryPath := filepath.Clean(entries[i].Path)
-		if cleanEntryPath == worktreePath {
+		if samePath(entries[i].Path, worktreePath) {
 			foundEntry = &entries[i]
 			break
 		}
@@ -100,6 +101,19 @@ func pruneCodeWorktreeLockedHost(ctx context.Context, projectRoot, relID string,
 	}
 
 	return true, errors.Join(cleanupErrs...)
+}
+
+// isProtectedWorktree reports whether path names one of the protected
+// worktrees. Windows folds case because the same directory can be spelled with
+// different casing across calls; other hosts compare exactly.
+func isProtectedWorktree(path string, protected []string) bool {
+	path = filepath.Clean(path)
+	for _, candidate := range protected {
+		if samePath(path, filepath.Clean(candidate)) {
+			return true
+		}
+	}
+	return false
 }
 
 // PruneAllCodeWorktrees prunes all delegation-owned worktrees under projectRoot/.steiner/worktrees,
@@ -168,12 +182,8 @@ func PruneProcessCodeWorktreesWithHostGit(ctx context.Context, projectRoot strin
 	delegationBase := filepath.Join(projectRoot, ".steiner", "worktrees")
 	var errs []error
 	removedCount := 0
-	skip := make(map[string]struct{}, len(protected))
-	for _, path := range protected {
-		skip[filepath.Clean(path)] = struct{}{}
-	}
 	for _, worktree := range processWorktrees {
-		if _, kept := skip[filepath.Clean(worktree.Path)]; kept {
+		if isProtectedWorktree(worktree.Path, protected) {
 			continue
 		}
 		relID, err := filepath.Rel(delegationBase, worktree.Path)
