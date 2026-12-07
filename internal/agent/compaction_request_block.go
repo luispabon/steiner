@@ -120,6 +120,27 @@ func capRequestBlock(request string, limit int) string {
 	return request[:cut] + fmt.Sprintf("\n[truncated: %d bytes omitted]", len(request)-cut)
 }
 
+// withoutPendingImageDeliveries replaces each pending image delivery with its
+// retained unrelated text, or removes it when the delivery carried only images.
+// Compaction sources use it so a pending delivery's text is never summarized
+// and its images never enter a summary request.
+func withoutPendingImageDeliveries(messages []Message) []Message {
+	out := cloneMessages(messages)
+	kept := out[:0]
+	for _, message := range out {
+		pending := message.PendingImageDelivery()
+		if pending == nil {
+			kept = append(kept, message)
+			continue
+		}
+		if pending.Retained.Role == "" && pending.Retained.Content == "" {
+			continue
+		}
+		kept = append(kept, Message{Role: pending.Retained.Role, Content: pending.Retained.Content, Source: pending.Retained.Source, RequestText: pending.Retained.RequestText, Timestamp: message.Timestamp})
+	}
+	return kept
+}
+
 // latestRequestBlock selects the request block for a compaction stage whose
 // source is sourceMessages: the newest real user message that still has text to
 // keep, else the block carried by the newest summary message in the source.
@@ -134,6 +155,9 @@ func latestRequestBlock(sourceMessages []Message, contextWindow int) (request, s
 	}
 	for i := len(sourceMessages) - 1; i >= 0; i-- {
 		message := sourceMessages[i]
+		if message.PendingImageDelivery() != nil {
+			continue
+		}
 		if !IsRealUserMessage(message) {
 			continue
 		}

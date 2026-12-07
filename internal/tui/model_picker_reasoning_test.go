@@ -1,13 +1,17 @@
 package tui
 
 import (
+	"image/color"
 	"strings"
 	"testing"
 
 	tea "charm.land/bubbletea/v2"
+	uv "github.com/charmbracelet/ultraviolet"
+	"github.com/charmbracelet/x/ansi"
 
 	"github.com/luispabon/steiner/internal/interactive"
 	"github.com/luispabon/steiner/internal/provider"
+	"github.com/luispabon/steiner/internal/tui/theme"
 )
 
 func TestModelPickerEntriesFilterDisplayAndRef(t *testing.T) {
@@ -589,4 +593,123 @@ func lastSwitchModelAction(t *testing.T, ctrl *testController) (interactive.Swit
 		}
 	}
 	return interactive.SwitchModel{}, false
+}
+
+func TestModelPickerAppliedCurrentStyle(t *testing.T) {
+	useTrueColor(t)
+	styles := testStyles("#ff0000")
+	m := newModelPickerOverlay(styles)
+	m = m.OpenEntries([]ModelEntry{
+		{Ref: "alpha", Display: "alpha"},
+		{Ref: "beta", Display: "beta"},
+	}, "alpha")
+	m.width, m.height = 80, 24
+	m, _ = m.Update(tea.KeyPressMsg{Text: "a"})
+
+	currentFg := styles.PaletteItemCurrent.GetForeground()
+	plainFg := styles.PaletteItem.GetForeground()
+
+	line := modelPickerRowLine(t, m.View(), "alpha")
+	assertModelPickerCell(t, "focused matched current", modelPickerCell(t, line, "alpha", 0), true, true, currentFg)
+	assertModelPickerCell(t, "focused unmatched current", modelPickerCell(t, line, "alpha", 1), true, false, currentFg)
+	assertModelPickerCursor(t, line, styles)
+
+	m, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyDown})
+	view := m.View()
+
+	line = modelPickerRowLine(t, view, "alpha")
+	assertModelPickerCell(t, "unfocused unmatched current", modelPickerCell(t, line, "alpha", 1), true, false, currentFg)
+
+	line = modelPickerRowLine(t, view, "beta")
+	assertModelPickerCell(t, "focused unmatched plain", modelPickerCell(t, line, "beta", 0), false, false, plainFg)
+	assertModelPickerCell(t, "focused matched plain", modelPickerCell(t, line, "beta", 3), true, true, currentFg)
+	assertModelPickerCursor(t, line, styles)
+}
+
+func TestModelPickerCommandModeCatalogCurrentIdentity(t *testing.T) {
+	useTrueColor(t)
+	styles := testStyles("#ff0000")
+	m := newModelPickerOverlay(styles)
+	m = m.OpenEntries([]ModelEntry{
+		{Ref: "catalog/model", Display: "catalog model", Current: true},
+		{Ref: "alias", Display: "alias model"},
+		{Ref: "other", Display: "other model"},
+	}, "alias")
+	m.width, m.height = 80, 24
+	view := m.View()
+
+	currentFg := styles.PaletteItemCurrent.GetForeground()
+	plainFg := styles.PaletteItem.GetForeground()
+
+	line := modelPickerRowLine(t, view, "catalog model")
+	assertModelPickerCell(t, "catalog current identity", modelPickerCell(t, line, "catalog model", 0), true, false, currentFg)
+
+	line = modelPickerRowLine(t, view, "alias model")
+	assertModelPickerCell(t, "ref current identity", modelPickerCell(t, line, "alias model", 0), true, false, currentFg)
+
+	line = modelPickerRowLine(t, view, "other model")
+	assertModelPickerCell(t, "plain model", modelPickerCell(t, line, "other model", 0), false, false, plainFg)
+}
+
+func modelPickerRowLine(t *testing.T, view, name string) string {
+	t.Helper()
+	for _, line := range strings.Split(view, "\n") {
+		plain := stripANSI(line)
+		if strings.Contains(plain, "> "+name) || strings.Contains(plain, "  "+name) {
+			return line
+		}
+	}
+	t.Fatalf("view has no picker row %q: %q", name, stripANSI(view))
+	return ""
+}
+
+func modelPickerCell(t *testing.T, line, name string, offset int) *uv.Cell {
+	t.Helper()
+	plain := stripANSI(line)
+	index := strings.Index(plain, name)
+	if index < 0 {
+		t.Fatalf("row %q does not contain %q", plain, name)
+	}
+	cells := cellGrid(line, ansi.StringWidth(plain))
+	pos := ansi.StringWidth(plain[:index]) + offset
+	if pos < 0 || pos >= len(cells) {
+		t.Fatalf("cell index %d outside row %q", pos, plain)
+	}
+	if cells[pos] == nil {
+		t.Fatalf("cell %d of row %q is nil", pos, plain)
+	}
+	return cells[pos]
+}
+
+func assertModelPickerCell(t *testing.T, label string, cell *uv.Cell, bold, underline bool, fg color.Color) {
+	t.Helper()
+	if got := cell.Style.Attrs&uv.AttrBold != 0; got != bold {
+		t.Errorf("%s bold = %v, want %v", label, got, bold)
+	}
+	if got := cell.Style.Underline != uv.UnderlineNone; got != underline {
+		t.Errorf("%s underline = %v, want %v", label, cell.Style.Underline, underline)
+	}
+	if !sameModelPickerColor(cell.Style.Fg, fg) {
+		t.Errorf("%s foreground = %v, want %v", label, cell.Style.Fg, fg)
+	}
+}
+
+func assertModelPickerCursor(t *testing.T, line string, styles *theme.Styles) {
+	t.Helper()
+	cell := modelPickerCell(t, line, ">", 0)
+	if !sameModelPickerColor(cell.Style.Bg, styles.PaletteItemActive.GetBackground()) {
+		t.Errorf("cursor background = %v, want %v", cell.Style.Bg, styles.PaletteItemActive.GetBackground())
+	}
+	if !sameModelPickerColor(cell.Style.Fg, styles.Accent.GetForeground()) {
+		t.Errorf("cursor foreground = %v, want %v", cell.Style.Fg, styles.Accent.GetForeground())
+	}
+}
+
+func sameModelPickerColor(a, b color.Color) bool {
+	if a == nil || b == nil {
+		return a == nil && b == nil
+	}
+	ar, ag, ab, aa := a.RGBA()
+	br, bg, bb, ba := b.RGBA()
+	return ar == br && ag == bg && ab == bb && aa == ba
 }

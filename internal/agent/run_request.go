@@ -104,6 +104,12 @@ type RunRequest struct {
 	// Nil disables capability-driven retry logic (tests, unwired paths preserve old behavior).
 	VisionCapabilities *VisionCapabilities
 
+	// RequireImages makes normal model calls send their images or fail with
+	// ErrImagesRequired. Set only for vision children carrying images. Compaction
+	// calls strip images and do not pass through the guard. When false,
+	// image-stripping and retry-without-images behavior is unchanged.
+	RequireImages bool
+
 	// ImageStore registers read-produced images for vision tools. Nil disables
 	// registration, but does not prevent the parent model from receiving image data.
 	ImageStore *ImageStore
@@ -192,6 +198,12 @@ type RunRequest struct {
 	// compaction. It carries no request semantics.
 	contextGeneration int
 
+	// imageDeliveryRequired marks a normal call whose request carries a live
+	// user image delivery. A recognized image-attachment rejection must then
+	// fail closed instead of retrying once without the images. It is set by the
+	// turn immediately before the call and cleared after it.
+	imageDeliveryRequired bool
+
 	// Diagnostics receives cache-stream records for this run; emission is added
 	// by stage 2 of the unified-diagnostics plan (issue #707). A nil writer is
 	// a no-op, so unwired paths and tests need no special handling.
@@ -212,6 +224,12 @@ type RunRequest struct {
 	// conversation at each crossed turn-budget threshold. Nil disables notices.
 	// The parent interactive run never sets this; only delegated children do.
 	TurnBudgetNotice func(turnsUsed, maxTurns int) string
+
+	// PersistPendingImageDelivery persists the runner's lineage synchronously
+	// when a between-turn delivery carries a pending image delivery, before the
+	// next turn can reach the provider. Nil disables the checkpoint (no session
+	// store), and ordinary saves keep their warn-and-continue behavior.
+	PersistPendingImageDelivery func(lineage ConversationLineage) error
 }
 
 // requestNow returns the request clock's time, or the real time when req has no

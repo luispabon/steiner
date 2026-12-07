@@ -121,3 +121,60 @@ func TestAccentPickerClose(t *testing.T) {
 		t.Fatal("expected picker to be closed after Close()")
 	}
 }
+
+// TestAccentPickerCurrentValueStyle checks the applied preset renders as bold
+// accent text independent of the focused row and of query matches.
+func TestAccentPickerCurrentValueStyle(t *testing.T) {
+	useTrueColor(t)
+	amber := strings.ToLower(theme.AccentPresets["amber"])
+	styles := testStyles(amber)
+
+	focused := newAccentPickerOverlay(styles).Open("amber")
+	line := pickerLineWith(t, focused.render(60), "█ amber")
+	cells, start, end := pickerCellsForRun(t, line, "amber")
+	assertPickerCellsBold(t, cells, start, end, true)
+	assertPickerCellsUnderlined(t, cells, start, end, false)
+	assertPickerCellsForeground(t, cells, start, end, amber)
+
+	// The cursor prefix keeps the focus background and stays unbolded.
+	if got := cells[2].Content; got != ">" {
+		t.Fatalf("cell 2 = %q, want the selection prefix", got)
+	}
+	assertPickerCellsBold(t, cells, 2, 4, false)
+	if got, want := theme.ColorHex(cells[2].Style.Bg), theme.ColorHex(styles.PaletteItemActive.GetBackground()); got != want {
+		t.Fatalf("focused prefix background = %q, want focus background %q", got, want)
+	}
+
+	// A non-current row keeps the plain foreground.
+	cells, start, end = pickerCellsForRun(t, pickerLineWith(t, focused.render(60), "█ gold"), "gold")
+	assertPickerCellsBold(t, cells, start, end, false)
+	assertPickerCellsForeground(t, cells, start, end, theme.Fg)
+
+	// The applied preset stays bold accent once the cursor leaves its row.
+	unfocused, _ := focused.Update(tea.KeyPressMsg{Code: tea.KeyDown})
+	if got := unfocused.SelectedName(); got == "amber" {
+		t.Fatal("cursor did not move off the current preset")
+	}
+	line = pickerLineWith(t, unfocused.render(60), "█ amber")
+	if strings.Contains(stripANSI(line), "> ") {
+		t.Fatalf("current row still holds the cursor: %q", stripANSI(line))
+	}
+	cells, start, end = pickerCellsForRun(t, line, "amber")
+	assertPickerCellsBold(t, cells, start, end, true)
+	assertPickerCellsForeground(t, cells, start, end, amber)
+
+	// Matched glyphs underline on top of the bold current style, unmatched
+	// glyphs stay bold without an underline.
+	matched, _ := newAccentPickerOverlay(styles).Open("amber").Update(tea.PasteMsg{Content: "am"})
+	line = pickerLineWith(t, matched.render(60), "█ amber")
+	cells, start, end = pickerCellsForRun(t, line, "amber")
+	assertPickerCellsBold(t, cells, start, end, true)
+	assertPickerCellsUnderlined(t, cells, start, start+2, true)
+	assertPickerCellsUnderlined(t, cells, start+2, end, false)
+
+	// The applied preset follows accent changes.
+	blue := strings.ToLower(theme.AccentPresets["blue"])
+	blueLine := pickerLineWith(t, newAccentPickerOverlay(testStyles(blue)).Open("blue").render(60), "█ blue")
+	cells, start, end = pickerCellsForRun(t, blueLine, "blue")
+	assertPickerCellsForeground(t, cells, start, end, blue)
+}

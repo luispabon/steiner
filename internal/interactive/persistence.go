@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"reflect"
 	"slices"
 	"strings"
 
@@ -116,6 +117,25 @@ func (s *Session) saveSession() error {
 	return s.deps.SessionStore.Save(sess)
 }
 
+// PersistRunLineage saves lineage into the stored snapshot of sessionID. It is
+// the boundary checkpoint for a pending image delivery drained while a run is in
+// flight: the driver has not published the run's lineage yet, so the stored
+// session is the only durable copy and it must carry the delivery before the
+// next provider attempt. The run lineage merges the way the driver merges a
+// finished run, so older generations survive. A missing record is an error
+// rather than a new session: a record built from the lineage alone would drop
+// the session's model and identity metadata.
+func PersistRunLineage(store sessionStore, sessionID string, lineage agent.ConversationLineage) error {
+	if store == nil || sessionID == "" || lineage.Empty() {
+		return nil
+	}
+	sess, err := store.Load(sessionID)
+	if err != nil {
+		return fmt.Errorf("load session %s: %w", sessionID, err)
+	}
+	return store.Save(sess.WithLineage(mergeRunLineage(sess.Lineage, lineage)))
+}
+
 // rotateSession assigns a fresh session identity and optionally updates the group.
 func (s *Session) rotateSession(group string, updateGroup bool) error {
 	s.mu.Lock()
@@ -224,6 +244,16 @@ func (s *Session) loadSessionPreflight(sessionID string) (session.Session, agent
 		return session.Session{}, agent.DelegationGroupLedger{}, "", err
 	}
 
+	// A persisted pending image delivery was never confirmed: quarantine it
+	// before the lineage can seed a run, and persist that so no later run
+	// projects the missing images.
+	if normalized := agent.NormalizePendingImageDeliveries(sess.Lineage); !reflect.DeepEqual(normalized, sess.Lineage) {
+		sess.Lineage = normalized
+		if err := s.deps.SessionStore.Save(sess); err != nil {
+			s.emitSaveWarning(err)
+		}
+	}
+
 	groupLedger, err := resolveDelegationGroups(sess.DelegationGroups, sess.Lineage)
 	if err != nil {
 		s.events.Emit(output.NewOverlayReportEvent("Context Report", fmt.Sprintf("load session failed: %v", err)))
@@ -295,11 +325,15 @@ func (s *Session) loadSession(ctx context.Context, sessionID string) error {
 			s.skills.Set(name, true)
 		}
 	})
+	effective := s.deps.Config.Models.Effective
 	listener := s.modeListener
 	msgs := append([]agent.Message(nil), s.conversation...)
 	drv := s.driver.drv
 	s.mu.Unlock()
 	s.retireDriver(old)
+	if restored.applied && s.deps.OnEffectiveAssignmentsChanged != nil {
+		s.deps.OnEffectiveAssignmentsChanged(effective)
+	}
 
 	// Reset display state before anything else the load emits: the image-store
 	// warning below and the replay must land on a clean transcript. Emitted only

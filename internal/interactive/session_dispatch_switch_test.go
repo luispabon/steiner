@@ -10,6 +10,37 @@ import (
 	"github.com/luispabon/steiner/internal/output"
 )
 
+func TestSwitchModelUpdatesEffectiveAssignmentsCallback(t *testing.T) {
+	var got []config.EffectiveModelAssignments
+	s := testNewSession(t, Dependencies{
+		OnEffectiveAssignmentsChanged: func(effective config.EffectiveModelAssignments) {
+			got = append(got, effective)
+		},
+		Config: config.Config{
+			Providers: map[string]config.ProviderConfig{"local": {Type: config.ProviderTypeOpenAICompat, BaseURL: "http://example/v1"}},
+			Models: config.ModelsConfig{
+				Effective: config.EffectiveModelAssignments{DefaultModel: "default", ActiveOrchestratorModel: "default"},
+				Definitions: map[string]config.ModelConfig{
+					"default": {Provider: "local", ID: "default-id"},
+					"other":   {Provider: "local", ID: "other-id"},
+				},
+			},
+		},
+	})
+	if err := s.Handle(context.Background(), SwitchModel{Name: "other"}); err != nil {
+		t.Fatalf("Handle(SwitchModel) error = %v", err)
+	}
+	if len(got) != 1 || got[0].ActiveOrchestratorModel != "other" {
+		t.Fatalf("callback assignments = %+v, want one update to other", got)
+	}
+	if err := s.Handle(context.Background(), SwitchModel{Name: "missing"}); err == nil {
+		t.Fatal("Handle(invalid SwitchModel) error = nil, want error")
+	}
+	if len(got) != 1 {
+		t.Fatalf("callback count after failed switch = %d, want 1", len(got))
+	}
+}
+
 func TestSwitchModelRecorderFailureWarnsAndSucceeds(t *testing.T) {
 	t.Parallel()
 	var events []output.Event

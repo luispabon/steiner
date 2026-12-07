@@ -46,6 +46,10 @@ func (c *testController) CurrentReasoningOverride() provider.ReasoningOverride {
 	return c.reasoningOverride
 }
 
+func (c *testController) CurrentModelAlias() string {
+	return c.config.Models.Effective.ActiveOrchestratorModel
+}
+
 func (c *testController) WaitRuns(context.Context) bool { return true }
 func (c *testController) Config() config.Config         { return c.config }
 
@@ -87,6 +91,18 @@ func (c *testController) submitPrompts() []interactive.SubmitPrompt {
 	var result []interactive.SubmitPrompt
 	for _, a := range c.actions {
 		if v, ok := a.(interactive.SubmitPrompt); ok {
+			result = append(result, v)
+		}
+	}
+	return result
+}
+
+func (c *testController) notifySteers() []interactive.NotifySteer {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	var result []interactive.NotifySteer
+	for _, a := range c.actions {
+		if v, ok := a.(interactive.NotifySteer); ok {
 			result = append(result, v)
 		}
 	}
@@ -5032,6 +5048,31 @@ func TestPasteGate_CapableModel_AllowsPaste(t *testing.T) {
 	}
 }
 
+func TestPasteGate_SwitchToConfigIncapableModelBlocksPaste(t *testing.T) {
+	vc := agent.NewVisionCapabilities(false)
+	vc.SetDerived("sighted", agent.VisionCapable)
+	vc.SetDerived("text-only", agent.VisionIncapable)
+	m := newModel(Config{
+		Model:              "sighted",
+		ModelNames:         []string{"sighted", "text-only"},
+		Controller:         &testController{},
+		VisionCapabilities: vc,
+	}, nil)
+	m.primaryModel = "sighted"
+	msg := tea.KeyPressMsg{Code: 'v', Mod: tea.ModCtrl}
+	if _, _, cmd := m.handleNavigationKeyMsg(msg); cmd == nil {
+		t.Fatal("paste for capable model returned nil command")
+	}
+	m.applyModelSelection("text-only", "")
+	_, nextModel, cmd := m.handleNavigationKeyMsg(msg)
+	if cmd != nil {
+		t.Fatal("paste for config-known incapable model returned a command")
+	}
+	if !strings.Contains(stripANSI(nextModel.(*Model).content.String(80)), "can't view images") {
+		t.Fatal("blocked paste did not show the image capability notice")
+	}
+}
+
 func TestPasteGate_UnknownModel_AllowsPaste(t *testing.T) {
 	t.Parallel()
 	vc := agent.NewVisionCapabilities(false)
@@ -5097,6 +5138,75 @@ func TestPasteGate_IncapableModelNoSubAgent_BlocksPaste(t *testing.T) {
 	}
 	if !strings.Contains(content, "vision") {
 		t.Fatalf("content = %q, want mention of vision sub-agent", content)
+	}
+	if !strings.Contains(content, "Enable sub-agent delegation") {
+		t.Fatalf("content = %q, want delegation-disabled advice", content)
+	}
+}
+
+func TestPasteGate_IncapableRouteWithSubAgents_BlocksPasteAdvisesVisionAssignment(t *testing.T) {
+	t.Parallel()
+	vc := agent.NewVisionCapabilities(false)
+	vc.LatchIncapable("deepseek")
+	vc.SetVisionRoute(true, "text-only-route")
+	vc.LatchIncapable("text-only-route")
+
+	m := newModel(Config{
+		Model:              "deepseek",
+		ModelNames:         []string{"deepseek"},
+		Controller:         &testController{},
+		SubAgentsEnabled:   true,
+		VisionCapabilities: vc,
+	}, nil)
+	m = updateModel(t, m, tea.WindowSizeMsg{Width: 80, Height: 24})
+	m.primaryModel = "deepseek"
+
+	msg := tea.KeyPressMsg{Code: 'v', Mod: tea.ModCtrl}
+	_, nextModel, cmd := m.handleNavigationKeyMsg(msg)
+	if cmd != nil {
+		t.Fatal("cmd is not nil, want nil (blocked)")
+	}
+	next := nextModel.(*Model)
+	content := stripANSI(next.content.String(80))
+	if !strings.Contains(content, "sub_agents.vision") {
+		t.Fatalf("content = %q, want advice to set sub_agents.vision", content)
+	}
+	if strings.Contains(content, "Enable sub-agent delegation") {
+		t.Fatalf("content = %q, want incapable-route advice, not delegation advice", content)
+	}
+}
+
+func TestPasteGate_RouteLatchAfterSyncBlocksPaste(t *testing.T) {
+	t.Parallel()
+	vc := agent.NewVisionCapabilities(false)
+	vc.LatchIncapable("deepseek")
+	vc.SetVisionRoute(true, "vision-route")
+
+	m := newModel(Config{
+		Model:              "deepseek",
+		ModelNames:         []string{"deepseek"},
+		Controller:         &testController{},
+		SubAgentsEnabled:   true,
+		VisionCapabilities: vc,
+	}, nil)
+	m = updateModel(t, m, tea.WindowSizeMsg{Width: 80, Height: 24})
+	m.primaryModel = "deepseek"
+
+	msg := tea.KeyPressMsg{Code: 'v', Mod: tea.ModCtrl}
+	_, nextModel, cmd := m.handleNavigationKeyMsg(msg)
+	if cmd == nil {
+		t.Fatal("cmd is nil before the route latch, want pasteImageCmd")
+	}
+
+	vc.LatchIncapable("vision-route")
+	next := nextModel.(*Model)
+	_, nextModel, cmd = next.handleNavigationKeyMsg(msg)
+	if cmd != nil {
+		t.Fatal("cmd is not nil after the route latch, want blocked paste")
+	}
+	content := stripANSI(nextModel.(*Model).content.String(80))
+	if !strings.Contains(content, "sub_agents.vision") {
+		t.Fatalf("content = %q, want advice to set sub_agents.vision", content)
 	}
 }
 

@@ -122,10 +122,28 @@ func TestBuildRunRequestDelegationParallelism(t *testing.T) {
 }
 
 func TestBuildRunRequestSnapshotsVisionCapabilities(t *testing.T) {
+	flag := func(v bool) *bool { return &v }
 	shared := agent.NewVisionCapabilities(false)
 	shared.SetDerived("known", agent.VisionCapable)
 	shared.LatchIncapable("latched")
-	r := cliRunner{runtime: cliRuntime{visionCapabilities: shared}}
+	live := config.EffectiveModelAssignments{DefaultModel: "known", ActiveOrchestratorModel: "known"}
+	r := cliRunner{
+		runtime: cliRuntime{
+			cfg: config.Config{
+				SubAgent: config.SubAgentConfig{Enabled: true},
+				Models: config.ModelsConfig{
+					Definitions: map[string]config.ModelConfig{
+						"known":     {Provider: "local", ID: "known-id", Vision: flag(true)},
+						"text-only": {Provider: "local", ID: "text-id", Vision: flag(false)},
+					},
+					Effective: live,
+				},
+			},
+			imageStore:         agent.NewImageStore(t.TempDir()),
+			visionCapabilities: shared,
+		},
+		currentEffective: func() config.EffectiveModelAssignments { return live },
+	}
 
 	first := buildRunRequest(r, runnerSetup{}, tool.NewRegistry(), nil, runHooks{})
 	if first.VisionCapabilities == nil {
@@ -133,6 +151,9 @@ func TestBuildRunRequestSnapshotsVisionCapabilities(t *testing.T) {
 	}
 	if first.VisionCapabilities == shared {
 		t.Fatal("first request shares vision capabilities with runtime")
+	}
+	if !first.VisionCapabilities.SubAgentConfigured() {
+		t.Fatal("first request vision routing = false, want live capable route")
 	}
 	if got := first.VisionCapabilities.Get("known"); got != agent.VisionCapable {
 		t.Fatalf("first request known capability = %v, want VisionCapable", got)
@@ -151,8 +172,8 @@ func TestBuildRunRequestSnapshotsVisionCapabilities(t *testing.T) {
 		t.Fatal("first request runtime latch = false, want true")
 	}
 
-	shared.SetSubAgentConfigured(true)
-	if first.VisionCapabilities.SubAgentConfigured() {
+	shared.SetVisionRoute(false, "")
+	if !first.VisionCapabilities.SubAgentConfigured() {
 		t.Fatal("first request vision capabilities changed after runtime update")
 	}
 
@@ -164,13 +185,26 @@ func TestBuildRunRequestSnapshotsVisionCapabilities(t *testing.T) {
 		t.Fatal("second request shares vision capabilities with runtime")
 	}
 	if !second.VisionCapabilities.SubAgentConfigured() {
-		t.Fatal("second request vision capabilities = false, want live runtime value")
+		t.Fatal("second request vision routing = false, want recomputed live capable route")
 	}
 	if got := second.VisionCapabilities.Get("runtime-latched"); got != agent.VisionIncapable {
 		t.Fatalf("second request runtime-latched capability = %v, want VisionIncapable", got)
 	}
 	if second.VisionCapabilities.TakeNotify("latched") {
 		t.Fatal("second request repeated notification from first request")
+	}
+
+	live = config.EffectiveModelAssignments{DefaultModel: "text-only", ActiveOrchestratorModel: "text-only"}
+	third := buildRunRequest(r, runnerSetup{}, tool.NewRegistry(), nil, runHooks{})
+	if third.VisionCapabilities.SubAgentConfigured() {
+		t.Fatal("third request vision routing = true, want false after switching to an incapable route")
+	}
+
+	shared.LatchIncapable("known")
+	live = config.EffectiveModelAssignments{DefaultModel: "known", ActiveOrchestratorModel: "known"}
+	fourth := buildRunRequest(r, runnerSetup{}, tool.NewRegistry(), nil, runHooks{})
+	if fourth.VisionCapabilities.SubAgentConfigured() {
+		t.Fatal("fourth request vision routing = true, want false for a latched incapable route")
 	}
 }
 

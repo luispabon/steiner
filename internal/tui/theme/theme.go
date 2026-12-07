@@ -171,6 +171,9 @@ type Styles struct {
 	PaletteInput      lipgloss.Style
 	PaletteItem       lipgloss.Style
 	PaletteItemActive lipgloss.Style
+	// PaletteItemCurrent marks the applied picker value: bold accent text
+	// without padding, width, background, or borders.
+	PaletteItemCurrent lipgloss.Style
 
 	// VDivider is the base style for the vertical divider between main column and sidebar.
 	// Height must be applied per-frame: styles.VDivider.Height(h).Render("").
@@ -353,9 +356,10 @@ func buildStylesInternal(accentHex, accentSoft, accentLine string, palette Palet
 			Background(lipgloss.Color(BgElev)).
 			Border(lipgloss.NormalBorder()).
 			BorderForeground(lipgloss.Color(Border)),
-		PaletteInput:      lipgloss.NewStyle().Foreground(lipgloss.Color(Fg)),
-		PaletteItem:       lipgloss.NewStyle().Foreground(lipgloss.Color(Fg)),
-		PaletteItemActive: lipgloss.NewStyle().Background(lipgloss.Color(accentSoft)),
+		PaletteInput:       lipgloss.NewStyle().Foreground(lipgloss.Color(Fg)),
+		PaletteItem:        lipgloss.NewStyle().Foreground(lipgloss.Color(Fg)),
+		PaletteItemActive:  lipgloss.NewStyle().Background(lipgloss.Color(accentSoft)),
+		PaletteItemCurrent: lipgloss.NewStyle().Foreground(lipgloss.Color(accentHex)).Bold(true),
 	}
 }
 

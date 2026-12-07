@@ -64,6 +64,9 @@ var eventRenderers = map[reflect.Type]func(Event) Segment{
 	// Replay boundaries are display-only and render no text.
 	reflect.TypeOf(ReplayStartedEvent{}):  func(Event) Segment { return Segment{} },
 	reflect.TypeOf(ReplayFinishedEvent{}): func(Event) Segment { return Segment{} },
+	// The failure record is consumed by the transcript lane that owns image
+	// delivery display; until that lane exists it renders no line.
+	reflect.TypeOf(ImageDeliveryFailedEvent{}): func(Event) Segment { return Segment{} },
 }
 
 func appendField(parts []string, key, value string) []string {

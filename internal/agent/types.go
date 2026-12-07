@@ -72,7 +72,8 @@ type MessageProviderMetadata struct {
 	// ImagePlaceholders lists the image placeholder tokens already appended to
 	// Content, in order. It lives here rather than on Message so the hot
 	// Message value keeps its size; ToProviderMessages omits it.
-	ImagePlaceholders []string `json:"image_placeholders,omitempty"`
+	ImagePlaceholders    []string              `json:"image_placeholders,omitempty"`
+	PendingImageDelivery *PendingImageDelivery `json:"pending_image_delivery,omitempty"`
 }
 
 // SteerMessage carries a between-turn steering message with attached images.

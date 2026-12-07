@@ -51,6 +51,8 @@ func TestSessionRunnerCompactWithLineageFallbackColdDecision(t *testing.T) {
 	tests := []struct {
 		name string
 		ref  string
+		// defaultModel overrides cfg.Models.Effective.DefaultModel when set.
+		defaultModel string
 		// change edits the matching warm seed. nil keeps it.
 		change       func(*agent.LastMainRequest)
 		wantFallback bool
@@ -69,9 +71,10 @@ func TestSessionRunnerCompactWithLineageFallbackColdDecision(t *testing.T) {
 			wantFallback: true,
 		},
 		{
-			name:   "empty compaction_fallback never selects fallback",
-			ref:    "",
-			change: func(s *agent.LastMainRequest) { s.At = time.Time{} },
+			name:         "unset fallback with different default stays on main",
+			ref:          "",
+			defaultModel: "fallback-model",
+			change:       func(s *agent.LastMainRequest) { s.At = time.Time{} },
 		},
 	}
 	for _, tc := range tests {
@@ -81,6 +84,9 @@ func TestSessionRunnerCompactWithLineageFallbackColdDecision(t *testing.T) {
 				fallbackModel: &fakeProvider{responses: []provider.ChatResponse{summary}},
 			}
 			r := compactFallbackTestRunner(t, tc.ref, providers)
+			if tc.defaultModel != "" {
+				r.runtime.cfg.Models.Effective.DefaultModel = tc.defaultModel
+			}
 			seed := lastMainRequestSeedFor(t, r, time.Now())
 			if tc.change != nil {
 				tc.change(&seed)

@@ -1425,31 +1425,70 @@ func TestSpecializedHandler_ProfileDefaultResolverError(t *testing.T) {
 	}
 }
 
-func TestResolveModel_VisionEmptyAliasDoesNotUseProfileDefault(t *testing.T) {
+func TestResolveModel_VisionEmptyAliasUsesProfileDefault(t *testing.T) {
 	t.Parallel()
-	resolverCalled := false
+	var resolved string
 	deps := minimalDeps(nil)
-	deps.ModelResolver = func(string) (provider.Provider, provider.ResolvedModel, error) {
-		resolverCalled = true
-		return nil, provider.ResolvedModel{}, fmt.Errorf("vision resolver should not be called")
+	deps.ModelResolver = func(alias string) (provider.Provider, provider.ResolvedModel, error) {
+		resolved = alias
+		return stubProvider{}, provider.ResolvedModel{Alias: alias, BackendModelID: "profile-model"}, nil
 	}
 	deps.DefaultModel = "profile-default"
 
-	gotProvider, gotModel, err := resolveModel(AgentTypeVision, deps)
+	_, gotModel, err := resolveModel(AgentTypeVision, deps)
 	if err != nil {
 		t.Fatalf("resolveModel() error = %v", err)
 	}
-	if resolverCalled {
-		t.Fatal("vision empty alias used profile default resolver")
+	if resolved != "profile-default" {
+		t.Fatalf("resolved alias = %q, want profile default", resolved)
 	}
-	if gotProvider != deps.Provider || gotModel.BackendModelID != deps.ResolvedModel.BackendModelID {
-		t.Fatalf("resolveModel() = provider %v, model %#v, want parent fallback", gotProvider, gotModel)
+	if gotModel.BackendModelID != "profile-model" {
+		t.Fatalf("resolved model = %#v, want profile default model", gotModel)
+	}
+}
+
+func TestResolveModel_VisionExplicitAliasWinsOverProfileDefault(t *testing.T) {
+	t.Parallel()
+	var resolved string
+	deps := minimalDeps(nil)
+	deps.ModelResolver = func(alias string) (provider.Provider, provider.ResolvedModel, error) {
+		resolved = alias
+		return stubProvider{}, provider.ResolvedModel{Alias: alias}, nil
+	}
+	deps.AgentModels = map[string]string{string(AgentTypeVision): "vision-model"}
+	deps.DefaultModel = "profile-default"
+
+	if _, _, err := resolveModel(AgentTypeVision, deps); err != nil {
+		t.Fatalf("resolveModel() error = %v", err)
+	}
+	if resolved != "vision-model" {
+		t.Fatalf("resolved alias = %q, want explicit vision assignment", resolved)
+	}
+}
+
+func TestResolveModel_VisionInheritedDefaultResolverError(t *testing.T) {
+	t.Parallel()
+	expectedErr := errors.New("vision model unavailable")
+	deps := minimalDeps(nil)
+	deps.ModelResolver = func(string) (provider.Provider, provider.ResolvedModel, error) {
+		return nil, provider.ResolvedModel{}, expectedErr
+	}
+	deps.DefaultModel = "missing-vision-default"
+
+	_, _, err := resolveModel(AgentTypeVision, deps)
+	if err == nil {
+		t.Fatal("expected inherited vision model resolution error")
+	}
+	for _, want := range []string{string(AgentTypeVision), "missing-vision-default", expectedErr.Error()} {
+		if !strings.Contains(err.Error(), want) {
+			t.Fatalf("error = %q, want %q", err, want)
+		}
 	}
 }
 
 func TestResolveModel_ReadsCurrentEffectiveAssignmentsPerCall(t *testing.T) {
 	t.Parallel()
-	for _, agentType := range []AgentType{AgentTypeCode, AgentTypeDocumentor} {
+	for _, agentType := range []AgentType{AgentTypeCode, AgentTypeDocumentor, AgentTypeVision} {
 		t.Run(string(agentType), func(t *testing.T) {
 			var resolved []string
 			deps := minimalDeps(nil)

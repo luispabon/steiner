@@ -253,3 +253,77 @@ func TestReasoningOverrideLabel(t *testing.T) {
 		})
 	}
 }
+
+// TestReasoningPickerCurrentValueStyle checks the applied effort renders as
+// bold accent text independent of the focused row and of query matches, and
+// leaves descriptions untouched.
+func TestReasoningPickerCurrentValueStyle(t *testing.T) {
+	useTrueColor(t)
+	amber := strings.ToLower(theme.AccentPresets["amber"])
+	styles := testStyles(amber)
+	caps := provider.ReasoningCapabilities{SupportedEfforts: []string{"low", "medium", "high"}}
+	current := provider.ReasoningOverride{Kind: provider.ReasoningOverrideEffort, Effort: "high"}
+
+	focused := newReasoningPickerOverlay(styles).Open("gpt-5", caps, current, "")
+	line := pickerLineWith(t, focused.render(60), "high")
+	cells, start, end := pickerCellsForRun(t, line, "high")
+	assertPickerCellsBold(t, cells, start, end, true)
+	assertPickerCellsUnderlined(t, cells, start, end, false)
+	assertPickerCellsForeground(t, cells, start, end, amber)
+
+	// The cursor prefix keeps the focus background and stays unbolded.
+	if got := cells[2].Content; got != ">" {
+		t.Fatalf("cell 2 = %q, want the selection prefix", got)
+	}
+	assertPickerCellsBold(t, cells, 2, 4, false)
+	if got, want := theme.ColorHex(cells[2].Style.Bg), theme.ColorHex(styles.PaletteItemActive.GetBackground()); got != want {
+		t.Fatalf("focused prefix background = %q, want focus background %q", got, want)
+	}
+
+	// A non-current row keeps the plain foreground.
+	cells, start, end = pickerCellsForRun(t, pickerLineWith(t, focused.render(60), "medium"), "medium")
+	assertPickerCellsBold(t, cells, start, end, false)
+	assertPickerCellsForeground(t, cells, start, end, theme.Fg)
+
+	// The applied effort stays bold accent once the cursor leaves its row.
+	unfocused, _ := focused.Update(tea.KeyPressMsg{Code: tea.KeyUp})
+	if opt, ok := unfocused.SelectedOption(); !ok || opt.Value == "high" {
+		t.Fatalf("selection = %+v, want cursor moved off the current effort", opt)
+	}
+	line = pickerLineWith(t, unfocused.render(60), "high")
+	if strings.Contains(stripANSI(line), "> ") {
+		t.Fatalf("current row still holds the cursor: %q", stripANSI(line))
+	}
+	cells, start, end = pickerCellsForRun(t, line, "high")
+	assertPickerCellsBold(t, cells, start, end, true)
+	assertPickerCellsForeground(t, cells, start, end, amber)
+
+	// Matched glyphs underline on top of the bold current style, unmatched
+	// glyphs stay bold without an underline.
+	matched, _ := newReasoningPickerOverlay(styles).Open("gpt-5", caps, current, "").Update(tea.PasteMsg{Content: "hi"})
+	line = pickerLineWith(t, matched.render(60), "high")
+	cells, start, end = pickerCellsForRun(t, line, "high")
+	assertPickerCellsBold(t, cells, start, end, true)
+	assertPickerCellsUnderlined(t, cells, start, start+2, true)
+	assertPickerCellsUnderlined(t, cells, start+2, end, false)
+
+	// The description keeps its muted, unbolded style.
+	defaultCaps := provider.ReasoningCapabilities{
+		SupportedEfforts:      []string{"low", "medium", "high"},
+		ProviderDefaultEffort: "medium",
+	}
+	defaultCurrent := provider.ReasoningOverride{Kind: provider.ReasoningOverrideProviderDefault}
+	line = pickerLineWith(t, newReasoningPickerOverlay(styles).Open("gpt-5", defaultCaps, defaultCurrent, "").render(60), "default (medium)")
+	cells, start, end = pickerCellsForRun(t, line, "default")
+	assertPickerCellsBold(t, cells, start, end, true)
+	assertPickerCellsForeground(t, cells, start, end, amber)
+	cells, start, end = pickerCellsForRun(t, line, "(medium)")
+	assertPickerCellsBold(t, cells, start, end, false)
+	assertPickerCellsForeground(t, cells, start, end, theme.FgMute)
+
+	// The applied effort follows accent changes.
+	blue := strings.ToLower(theme.AccentPresets["blue"])
+	blueLine := pickerLineWith(t, newReasoningPickerOverlay(testStyles(blue)).Open("gpt-5", caps, current, "").render(60), "high")
+	cells, start, end = pickerCellsForRun(t, blueLine, "high")
+	assertPickerCellsForeground(t, cells, start, end, blue)
+}

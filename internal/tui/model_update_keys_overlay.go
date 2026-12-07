@@ -169,6 +169,28 @@ func (m *Model) handleAccentPickerKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) 
 }
 
 func (m *Model) handleProfilePickerKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
+	contentWidth := m.contentWidth()
+	anchorOffset := m.overlayAnchorOffset(contentWidth)
+	layout := m.profilePicker.layout(contentWidth, m.height, anchorOffset)
+	if !layout.valid {
+		// The picker is not drawn. Esc can still dismiss it, but keys must not
+		// filter or activate entries the user cannot see.
+		if msg.Code == tea.KeyEsc {
+			m.profilePicker = m.profilePicker.Close()
+			m.settleComposerAfterPicker()
+		}
+		return m, nil
+	}
+	if msg.Mod&tea.ModShift != 0 {
+		switch msg.Code {
+		case tea.KeyUp:
+			m.profilePicker = m.profilePicker.scrollDetail(-1, contentWidth, m.height, anchorOffset)
+			return m, nil
+		case tea.KeyDown:
+			m.profilePicker = m.profilePicker.scrollDetail(1, contentWidth, m.height, anchorOffset)
+			return m, nil
+		}
+	}
 	switch msg.Code {
 	case tea.KeyEsc:
 		m.profilePicker = m.profilePicker.Close()
@@ -181,7 +203,7 @@ func (m *Model) handleProfilePickerKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd)
 		}
 	default:
 		var cmd tea.Cmd
-		m.profilePicker, cmd = m.profilePicker.Update(msg)
+		m.profilePicker, cmd = m.profilePicker.UpdateWithPageSize(msg, max(1, layout.listRows))
 		return m, cmd
 	}
 	return m, nil

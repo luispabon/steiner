@@ -589,25 +589,56 @@ func TestBuildDelegateRegistryAdvisorProfileDefaultResolverError(t *testing.T) {
 	}
 }
 
-func TestBuildDelegateRegistryExcludesVisionForEmptyAssignment(t *testing.T) {
+func TestBuildDelegateRegistryVisionRegistrationMatchesAvailability(t *testing.T) {
 	t.Parallel()
-	cfg := advisorTestConfig()
-	cfg.Models.Effective.DefaultModel = "advisor"
-	cfg.Models.Effective.SubAgents = map[string]string{string(AgentTypeVision): ""}
-	reg, err := BuildDelegateRegistry(DelegateDeps{
-		BaseRegistry: tool.NewRegistry(),
-		SubAgentCfg:  config.SubAgentConfig{Enabled: true, MaxFollowUps: 100},
-		Provider:     &fakeProvider{},
-		Events:       output.NoopSink{},
-		WorkDir:      "/tmp/work",
-		MaxTokens:    256,
-		Config:       cfg,
-	})
-	if err != nil {
-		t.Fatalf("BuildDelegateRegistry() error = %v", err)
+	store := agent.NewImageStore(t.TempDir())
+	tests := []struct {
+		name    string
+		enabled bool
+		store   *agent.ImageStore
+		want    bool
+	}{
+		{name: "delegation enabled and image store present", enabled: true, store: store, want: true},
+		{name: "delegation enabled without image store", enabled: true, want: false},
+		{name: "delegation disabled with image store", enabled: false, store: store, want: false},
 	}
-	if _, ok := reg.Get(string(AgentTypeVision)); ok {
-		t.Fatal("vision tool registered for empty vision assignment")
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			cfg := advisorTestConfig()
+			cfg.Models.Effective.DefaultModel = "advisor"
+			cfg.Models.Effective.SubAgents = map[string]string{string(AgentTypeVision): ""}
+			reg, err := BuildDelegateRegistry(DelegateDeps{
+				BaseRegistry: tool.NewRegistry(),
+				SubAgentCfg:  config.SubAgentConfig{Enabled: tt.enabled, MaxFollowUps: 100},
+				Provider:     &fakeProvider{},
+				Events:       output.NoopSink{},
+				WorkDir:      "/tmp/work",
+				MaxTokens:    256,
+				Config:       cfg,
+				ImageStore:   tt.store,
+			})
+			if err != nil {
+				t.Fatalf("BuildDelegateRegistry() error = %v", err)
+			}
+			registered := false
+			if def, ok := reg.Get(SubAgentToolName); ok {
+				props, _ := def.ParameterSchema["properties"].(map[string]any)
+				typeProp, _ := props["type"].(map[string]any)
+				enum, _ := typeProp["enum"].([]any)
+				for _, value := range enum {
+					if value == string(AgentTypeVision) {
+						registered = true
+					}
+				}
+			}
+			if registered != tt.want {
+				t.Fatalf("vision offered by sub_agent schema = %t, want %t", registered, tt.want)
+			}
+			if available := VisionSubAgentAvailable(tt.enabled, tt.store); available != registered {
+				t.Fatalf("VisionSubAgentAvailable() = %t, registration = %t", available, registered)
+			}
+		})
 	}
 }
 

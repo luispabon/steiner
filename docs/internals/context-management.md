@@ -10,6 +10,8 @@ Child turns stay out of the parent transcript, and the parent receives a bounded
 
 A `documentor` child selects `DelegatedDocumentorWorkflowMode`, so `sectionDocumentorChild` renders its duties and write-scope text into that child's memoized preamble. Prompt composition is in [Sub-agent delegation internals](sub-agent-delegation.md#canon-and-workflow); the write rules are in the [user guide](../user/sub-agent-delegation.md#documentor-type).
 
+A vision child carrying an image sets `RunRequest.RequireImages` (`BuildChildRun`). Normal model calls in that run must send the image or fail with `ErrImagesRequired`: a known-incapable model fails before any provider call, and an unknown model that returns an image-rejection 400 fails after the rejection with its child-run capability tracker latched. Compaction calls are excluded: they strip images before the request and do not pass through this guard. Other runs use the normal retry-without-images fallback except for pending user image deliveries, which fail closed; see [image delivery](sub-agent-delegation.md#vision-handler). A provider that returns success while silently discarding the image cannot be detected.
+
 ## Prompt assembly
 
 The source order is fixed in `internal/prompt/source_plan.go`. Static sources come first so the prefix stays stable for cache reuse.
@@ -149,7 +151,7 @@ Cache behaviour of the retries is in [prompt caching internals](prompt-caching.m
 
 ### Compaction fallback
 
-`RunRequest.CompactionFallback` names a second model for compaction summary calls. The zero value disables it. The CLI runner sets it per run request (`cliRunner.compactionFallback`, `cmd/steiner/runner_run.go`), and delegated children set it through `delegation.NewCompactionFallback` (`internal/delegation/compaction_fallback.go`, called from `internal/delegation/bootstrap.go`). Config fields are in the [configuration internals](configuration.md#compaction-fallback).
+`RunRequest.CompactionFallback` names a second model for compaction summary calls. The zero value disables it. The CLI runner sets it per run request (`cliRunner.compactionFallback`, `cmd/steiner/runner_run.go`), and delegated children set it through `delegation.NewCompactionFallback` (`internal/delegation/compaction_fallback.go`, called from `internal/delegation/bootstrap.go`). `NewCompactionFallback` uses the trimmed `EffectiveModelAssignments.CompactionFallback`; a blank reference disables the fallback, regardless of `DefaultModel`. Config fields are in the [configuration internals](configuration.md#compaction-fallback).
 
 Selection (`compactWithFallback`, `internal/agent/compaction_fallback.go`):
 

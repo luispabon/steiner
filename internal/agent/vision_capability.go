@@ -24,13 +24,20 @@ type visionNotificationState struct {
 	aliases map[string]bool
 }
 
+// visionRouteState is the immutable vision routing configuration: whether a
+// vision sub-agent is available and the model alias automatic routing targets.
+type visionRouteState struct {
+	available bool
+	alias     string
+}
+
 // VisionCapabilities tracks per-model vision capability for one session.
 type VisionCapabilities struct {
-	mu                 sync.RWMutex
-	byAlias            map[string]VisionState
-	notified           *visionNotificationState
-	subAgentConfigured atomic.Bool
-	session            *VisionCapabilities
+	mu       sync.RWMutex
+	byAlias  map[string]VisionState
+	notified *visionNotificationState
+	route    atomic.Pointer[visionRouteState]
+	session  *VisionCapabilities
 }
 
 // NewVisionCapabilities creates a new vision capabilities tracker for a session.
@@ -40,14 +47,15 @@ func NewVisionCapabilities(subAgentConfigured bool) *VisionCapabilities {
 		byAlias:  make(map[string]VisionState),
 		notified: &visionNotificationState{aliases: make(map[string]bool)},
 	}
-	capabilities.subAgentConfigured.Store(subAgentConfigured)
+	capabilities.SetVisionRoute(subAgentConfigured, "")
 	return capabilities
 }
 
 // SnapshotWithSubAgentConfigured creates an independent active-run tracker
-// with a frozen sub-agent configuration. Derived capability state is copied,
-// runtime incapability latches are propagated back to the session tracker, and
-// notification state remains shared for once-per-session diagnostics.
+// with frozen routing availability and the source's route alias. Derived
+// capability state is copied, so a latch recorded during the run changes the
+// snapshot's SubAgentConfigured result and propagates back to the session
+// tracker; notification state remains shared for once-per-session diagnostics.
 func (v *VisionCapabilities) SnapshotWithSubAgentConfigured(configured bool) *VisionCapabilities {
 	if v == nil {
 		return nil
@@ -61,6 +69,12 @@ func (v *VisionCapabilities) SnapshotWithSubAgentConfigured(configured bool) *Vi
 	notified := v.notified
 	v.mu.RUnlock()
 
+	route := v.route.Load()
+	alias := ""
+	if route != nil {
+		alias = route.alias
+	}
+
 	session := v
 	if v.session != nil {
 		session = v.session
@@ -70,7 +84,7 @@ func (v *VisionCapabilities) SnapshotWithSubAgentConfigured(configured bool) *Vi
 		notified: notified,
 		session:  session,
 	}
-	snapshot.subAgentConfigured.Store(configured)
+	snapshot.SetVisionRoute(configured, alias)
 	return snapshot
 }
 
@@ -126,14 +140,23 @@ func (v *VisionCapabilities) TakeNotify(alias string) bool {
 	return true
 }
 
-// SetSubAgentConfigured updates whether a sub-agent is configured to handle vision requests.
-func (v *VisionCapabilities) SetSubAgentConfigured(configured bool) {
-	v.subAgentConfigured.Store(configured)
+// SetVisionRoute records whether a vision sub-agent is available and which
+// model alias automatic routing targets. SubAgentConfigured combines this
+// state with the alias's current capability, so a runtime latch changes
+// availability without another sync.
+func (v *VisionCapabilities) SetVisionRoute(available bool, alias string) {
+	v.route.Store(&visionRouteState{available: available, alias: alias})
 }
 
-// SubAgentConfigured returns whether a sub-agent is configured to handle vision requests.
+// SubAgentConfigured reports whether automatic image routing is currently
+// usable. It requires an available sub-agent and, when a route alias is set, a
+// route that is not known to reject images.
 func (v *VisionCapabilities) SubAgentConfigured() bool {
-	return v.subAgentConfigured.Load()
+	route := v.route.Load()
+	if route == nil || !route.available {
+		return false
+	}
+	return route.alias == "" || v.Get(route.alias) != VisionIncapable
 }
 
 // VisionStateFromPtr is a helper that converts a *bool to VisionState.

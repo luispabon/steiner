@@ -13,6 +13,7 @@ import (
 // runs, so a start marks the fallback root turn until it finishes.
 func (m *Model) applyRunStartedEvent(payload output.RunStartedEvent) {
 	m.rootTurnActive = true
+	m.imageDeliveryWarningAttempt = ""
 	m.evaluateSessionWork()
 	m.interruptPending = false
 	m.setCompaction(compactionState{})
@@ -29,6 +30,12 @@ func (m *Model) applyRunStartedEvent(payload output.RunStartedEvent) {
 // arrive between chained runs.
 func (m *Model) applyRunFinishedEvent(payload output.RunFinishedEvent) {
 	m.rootTurnActive = false
+	if !m.oneshotRunning {
+		m.pendingVisionChangeDuringTurn = false
+	}
+	if !m.oneshotRunning && strings.TrimSpace(m.currentModelAlias) != "" {
+		m.ordinaryModelAlias = m.currentModelAlias
+	}
 	m.compactionRunActive = false
 	m.evaluateSessionWork()
 	m.status.mode = strings.TrimSpace(payload.Reason)
@@ -46,6 +53,12 @@ func (m *Model) applyRunFinishedEvent(payload output.RunFinishedEvent) {
 // waiting or idle.
 func (m *Model) applyStopReasonEvent(payload output.StopReasonEvent) {
 	m.rootTurnActive = false
+	if !m.oneshotRunning {
+		m.pendingVisionChangeDuringTurn = false
+	}
+	if !m.oneshotRunning && strings.TrimSpace(m.currentModelAlias) != "" {
+		m.ordinaryModelAlias = m.currentModelAlias
+	}
 	m.compactionRunActive = false
 	m.evaluateSessionWork()
 	m.status.mode = strings.TrimSpace(payload.Reason)
@@ -64,6 +77,9 @@ func (m *Model) applyStopReasonEvent(payload output.StopReasonEvent) {
 func (m *Model) applyConversationWarningEvent(payload output.ConversationWarningEvent) {
 	if payload.Kind != output.ConversationWarningKindRun {
 		m.content.AppendNotice(noticeWarn, payload.Message, "")
+		return
+	}
+	if m.consumeImageDeliveryRunWarning(payload.Message) {
 		return
 	}
 	if !m.stopErrorShown {

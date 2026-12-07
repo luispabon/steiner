@@ -9,6 +9,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
+	"github.com/luispabon/steiner/internal/agent"
 	"github.com/luispabon/steiner/internal/config"
 	"github.com/luispabon/steiner/internal/interactive"
 	"github.com/luispabon/steiner/internal/oneshot"
@@ -194,8 +195,8 @@ func (m *Model) executeModelAction(modelName string, reasoning *provider.Reasoni
 }
 
 func (m *Model) executeOpenProfilePickerAction() (tea.Model, tea.Cmd) {
-	m.profilePicker = m.profilePicker.Open(m.profileNames, m.sidebar.profile)
-	m.profilePicker.width = m.width
+	m.profilePicker = m.profilePicker.OpenWithPreviews(m.profileNames, m.sidebar.profile, m.profilePreviews)
+	m.profilePicker.width = m.contentWidth()
 	m.profilePicker.height = m.height
 	m.input.SetValue("/profile ")
 	m.input.CursorEnd()
@@ -208,6 +209,11 @@ func (m *Model) executeSwitchProfileAction(name string) (tea.Model, tea.Cmd) {
 		if err := m.controller.Handle(context.Background(), interactive.SwitchProfile{Name: name}); err != nil {
 			m.appendError(err)
 		} else {
+			if m.switchAppliesAfterTurn() {
+				m.pendingVisionChangeDuringTurn = true
+			} else if reader, ok := m.controller.(currentModelAliasProvider); ok {
+				m.ordinaryModelAlias = reader.CurrentModelAlias()
+			}
 			m.content.AppendLine(fmt.Sprintf("status: profile switched to %s", name))
 			m.sidebar.profile = name
 			// A profile switch changes the provider or model, so the previous
@@ -337,7 +343,28 @@ func (m *Model) executeForkSessionAction() (tea.Model, tea.Cmd) {
 	}
 	return m, nil
 }
+
+// refusePendingVisionChange reports and refuses an image-bearing submission
+// while a model or vision route change only applies to the next run. It always
+// explains the refusal, unlike blockImageSubmission, because the current model
+// may still accept the image but the next run will not.
+func (m *Model) refusePendingVisionChange(images []agent.ImageBlock) bool {
+	if !m.pendingVisionChangeDuringTurn || len(images) == 0 {
+		return false
+	}
+	m.content.AppendLine("  Image not sent: a model change applies to the next run; wait for this turn to finish. Attachments remain in the draft.")
+	m.syncViewport()
+	return true
+}
+
 func (m *Model) executeSubmitAction(submitText string, displayText string) (tea.Model, tea.Cmd) {
+	images := imageBlocksForText(submitText, m.imageMarkers)
+	if m.refusePendingVisionChange(images) {
+		return m, nil
+	}
+	if m.blockImageSubmission(images, false) {
+		return m, nil
+	}
 	m.stopErrorShown = false
 	var sessionCmd tea.Cmd
 	newSession := m.sessionStartedAt == nil
@@ -351,10 +378,12 @@ func (m *Model) executeSubmitAction(submitText string, displayText string) (tea.
 	previousTurnActive := m.rootTurnActive
 	m.rootTurnActive = true
 	m.evaluateSessionWork()
-	// Capture images before clearing
-	images := m.pendingImageBlocks()
 	if m.controller != nil {
-		if err := m.controller.Handle(context.Background(), interactive.SubmitPrompt{Text: submitText, Images: images}); err != nil {
+		if err := m.controller.Handle(context.Background(), interactive.SubmitPrompt{
+			Text:                    submitText,
+			Images:                  images,
+			RetiredImageRecoveryIDs: imageRecoveryIDsForText(submitText, m.imageMarkers),
+		}); err != nil {
 			m.rootTurnActive = previousTurnActive
 			m.evaluateSessionWork()
 			if newSession {
@@ -398,6 +427,17 @@ func skillExecutionMode(skillName string) (config.ExecutionMode, bool) {
 }
 
 func (m *Model) executeInvokeSkillAction(skillName, args string) (tea.Model, tea.Cmd) {
+	displayText := "/" + skillName
+	if args != "" {
+		displayText += " " + args
+	}
+	images := imageBlocksForText(displayText, m.imageMarkers)
+	if m.refusePendingVisionChange(images) {
+		return m, nil
+	}
+	if m.blockImageSubmission(images, false) {
+		return m, nil
+	}
 	m = m.updateSkillState(skillName, true)
 
 	if m.controller != nil {
@@ -412,9 +452,5 @@ func (m *Model) executeInvokeSkillAction(skillName, args string) (tea.Model, tea
 	// Submit the literal "/skillname [args]" text so the model sees an
 	// unambiguous invocation, matching each skill's "invoked by name" trigger
 	// instead of relying solely on the passive "Active Skills" framing.
-	displayText := "/" + skillName
-	if args != "" {
-		displayText += " " + args
-	}
 	return m.executeSubmitAction(displayText, displayText)
 }

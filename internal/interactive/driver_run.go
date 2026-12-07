@@ -13,6 +13,9 @@ import (
 // event here unless the runner already emitted one (agent.ReportedError), and
 // is not returned, so the driver does not warn a second time.
 func (s *Session) driverRun(ctx context.Context, in agent.DriverRunInput, scope string) (agent.DriverRunOutput, error) {
+	// The driver keeps its own lineage, so a retired recovery record is dropped
+	// from the run seed too and the run cannot hand it back through its result.
+	in.Lineage = s.withoutRetiredImageRecoveries(in.Lineage)
 	result, err := s.currentRunner().Run(ctx, RunInput{
 		Conversation:         in.Conversation,
 		Lineage:              in.Lineage,
@@ -92,7 +95,9 @@ func lineageFromMessages(messages []agent.Message) agent.ConversationLineage {
 // generation replaces the prior latest one and any generations it added by
 // compacting are appended. Earlier generations are kept untouched. The latest
 // generation's backend state is the run's, so a state the run cleared or
-// replaced is not resurrected from prior.
+// replaced is not resurrected from prior. The run's image recoveries replace the
+// prior set: the run seeds them and any quarantine it performed appends to that
+// same set.
 func mergeRunLineage(prior, run agent.ConversationLineage) agent.ConversationLineage {
 	if prior.Empty() {
 		return run.Clone()
@@ -102,6 +107,7 @@ func mergeRunLineage(prior, run agent.ConversationLineage) agent.ConversationLin
 	latest := &merged.Generations[len(merged.Generations)-1]
 	latest.SummaryPrefix = cloneMessages(prefix)
 	latest.Messages = cloneMessages(rest)
+	merged.ImageRecoveries = append([]agent.ImageRecoveryRecord(nil), run.ImageRecoveries...)
 	merged = merged.WithLatestBackendState(run.Generations[0].BackendState)
 	for _, generation := range run.Generations[1:] {
 		merged = merged.WithNewGenerationState(generation.SummaryPrefix, generation.Messages, generation.BackendState)

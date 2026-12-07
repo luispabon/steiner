@@ -178,6 +178,8 @@ func (m *Model) applyPayloadEvent(event output.Event) (tea.Cmd, bool) {
 		if payload.Kind == output.DiagnosticKindRetry && payload.Message != "" {
 			m.activity.retry = retryLabel(payload.Attempt, payload.MaxAttempts)
 		}
+	case output.ImageDeliveryFailedEvent:
+		m.applyImageDeliveryFailedEvent(payload)
 	case output.ConversationWarningEvent:
 		m.applyConversationWarningEvent(payload)
 	case output.AssistantChunkEvent, output.ThinkingChunkEvent:
@@ -194,9 +196,13 @@ func (m *Model) applyPayloadEvent(event output.Event) (tea.Cmd, bool) {
 		m.applyConversationReset()
 	case output.OneshotFinishedEvent:
 		m.oneshotRunning = false
+		if alias := strings.TrimSpace(m.ordinaryModelAlias); alias != "" {
+			m.applyModelSelection(alias, m.modelBaseURLs[alias])
+		}
 		m.oneshotPhase = ""
 		m.status.oneshotPhase = ""
 		m.sidebar.oneshotPhase = ""
+		m.pendingVisionChangeDuringTurn = false
 		m.clearPromptCacheEstimate(time.Now())
 		m.syncSidebar()
 		m.syncInputChrome()

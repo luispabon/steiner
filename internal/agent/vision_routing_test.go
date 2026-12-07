@@ -22,6 +22,12 @@ func (visionProjectionTestResult) ProjectToolResult() DelegationResultEnvelope {
 	}
 }
 
+type failedVisionProjectionTestResult struct{ reason string }
+
+func (r failedVisionProjectionTestResult) ProjectToolResult() DelegationResultEnvelope {
+	return DelegationResultEnvelope{Status: "failed", Reason: r.reason}
+}
+
 func TestHandleImagesForVision_NoCapabilityTracking(t *testing.T) {
 	state := RunState{
 		Conversation: []Message{
@@ -58,7 +64,10 @@ func TestHandleImagesForVision_NoCapabilityTracking(t *testing.T) {
 	}
 	p := newTurnProgressor(req, prompt.AssemblyOptions{}, nil)
 
-	mutated := p.handleImagesForVision(context.Background(), &state)
+	mutated, err := p.handleImagesForVision(context.Background(), &state)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if mutated {
 		t.Fatalf("mutated = true, want false (no capability tracking)")
 	}
@@ -107,7 +116,10 @@ func TestHandleImagesForVision_CapableModel(t *testing.T) {
 	}
 	p := newTurnProgressor(req, prompt.AssemblyOptions{}, nil)
 
-	mutated := p.handleImagesForVision(context.Background(), &state)
+	mutated, err := p.handleImagesForVision(context.Background(), &state)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if mutated {
 		t.Fatalf("mutated = true, want false (capable model)")
 	}
@@ -156,7 +168,10 @@ func TestHandleImagesForVision_NoImages(t *testing.T) {
 	}
 	p := newTurnProgressor(req, prompt.AssemblyOptions{}, nil)
 
-	mutated := p.handleImagesForVision(context.Background(), &state)
+	mutated, err := p.handleImagesForVision(context.Background(), &state)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if mutated {
 		t.Fatalf("mutated = true, want false (no pasted images)")
 	}
@@ -228,7 +243,10 @@ func TestHandleImagesForVision_WithSubAgent_RoutesSuccessfully(t *testing.T) {
 	}
 	p := newTurnProgressor(req, prompt.AssemblyOptions{}, nil)
 
-	mutated := p.handleImagesForVision(context.Background(), &state)
+	mutated, err := p.handleImagesForVision(context.Background(), &state)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if !mutated {
 		t.Fatalf("mutated = false, want true")
 	}
@@ -327,7 +345,10 @@ func TestHandleImagesForVision_ExecutorError_FallsBackToStripping(t *testing.T) 
 	}
 	p := newTurnProgressor(req, prompt.AssemblyOptions{}, nil)
 
-	mutated := p.handleImagesForVision(context.Background(), &state)
+	mutated, err := p.handleImagesForVision(context.Background(), &state)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if !mutated {
 		t.Fatalf("mutated = false, want true")
 	}
@@ -387,7 +408,10 @@ func TestHandleImagesForVision_ImageWithoutID_SkipsRouting(t *testing.T) {
 	}
 	p := newTurnProgressor(req, prompt.AssemblyOptions{}, nil)
 
-	mutated := p.handleImagesForVision(context.Background(), &state)
+	mutated, err := p.handleImagesForVision(context.Background(), &state)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if !mutated {
 		t.Fatalf("mutated = false, want true")
 	}
@@ -446,7 +470,10 @@ func TestHandleImagesForVision_NoSubAgent_StripDefensively(t *testing.T) {
 	}
 	p := newTurnProgressor(req, prompt.AssemblyOptions{}, nil)
 
-	mutated := p.handleImagesForVision(context.Background(), &state)
+	mutated, err := p.handleImagesForVision(context.Background(), &state)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if !mutated {
 		t.Fatalf("mutated = false, want true")
 	}
@@ -551,7 +578,10 @@ func TestHandleImagesForVision_MultipleMessages(t *testing.T) {
 	}
 	p := newTurnProgressor(req, prompt.AssemblyOptions{}, nil)
 
-	mutated := p.handleImagesForVision(context.Background(), &state)
+	mutated, err := p.handleImagesForVision(context.Background(), &state)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if !mutated {
 		t.Fatalf("mutated = false, want true")
 	}
@@ -672,7 +702,10 @@ func TestRouteImageToVision_EmitsDiagnosticEvent(t *testing.T) {
 	}
 	p := newTurnProgressor(req, prompt.AssemblyOptions{}, nil)
 
-	mutated := p.handleImagesForVision(context.Background(), &state)
+	mutated, err := p.handleImagesForVision(context.Background(), &state)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if !mutated {
 		t.Fatalf("mutated = false, want true")
 	}
@@ -776,7 +809,10 @@ func TestRouteImageToVision_EmitsToolCallEvents(t *testing.T) {
 	}
 	p := newTurnProgressor(req, prompt.AssemblyOptions{}, nil)
 
-	mutated := p.handleImagesForVision(context.Background(), &state)
+	mutated, err := p.handleImagesForVision(context.Background(), &state)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if !mutated {
 		t.Fatalf("mutated = false, want true")
 	}
@@ -891,7 +927,10 @@ func TestHandleImagesForVision_MultipleImagesInOnceMessage_UncontaminatedText(t 
 	}
 	p := newTurnProgressor(req, prompt.AssemblyOptions{}, nil)
 
-	mutated := p.handleImagesForVision(context.Background(), &state)
+	mutated, err := p.handleImagesForVision(context.Background(), &state)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if !mutated {
 		t.Fatalf("mutated = false, want true")
 	}
@@ -973,7 +1012,10 @@ func TestHandleImagesForVision_RoutingError_EmitsDiagnostic(t *testing.T) {
 	}
 	p := newTurnProgressor(req, prompt.AssemblyOptions{}, nil)
 
-	mutated := p.handleImagesForVision(context.Background(), &state)
+	mutated, err := p.handleImagesForVision(context.Background(), &state)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if !mutated {
 		t.Fatalf("mutated = false, want true")
 	}
@@ -1007,6 +1049,99 @@ func TestHandleImagesForVision_RoutingError_EmitsDiagnostic(t *testing.T) {
 
 	if !contains(foundEvent.Message, "vision call failed") {
 		t.Fatalf("message should contain error, got: %s", foundEvent.Message)
+	}
+}
+
+func TestHandleImagesForVision_FailedResultReasonEmitsDiagnostic(t *testing.T) {
+	vc := NewVisionCapabilities(true)
+	vc.LatchIncapable("test-model")
+
+	var capturedEvents []output.Event
+	eventSink := output.SinkFunc(func(event output.Event) {
+		capturedEvents = append(capturedEvents, event)
+	})
+
+	state := RunState{
+		Conversation: []Message{{
+			Role:    MessageRoleUser,
+			Content: "what is in this image?",
+			Images:  []ImageBlock{{ID: "img-1", FilePath: "/path/to/img.png", MediaType: "image/png", Data: "base64data"}},
+		}},
+		Lineage: newConversationLineage([]Message{{
+			Role:    MessageRoleUser,
+			Content: "what is in this image?",
+			Images:  []ImageBlock{{ID: "img-1", FilePath: "/path/to/img.png", MediaType: "image/png", Data: "base64data"}},
+		}}),
+	}
+
+	reason := "delegation failed: model test-model rejected image attachments: " + ErrImagesRequired.Error()
+	executor := &fakeExecutor{
+		execute: func(_ context.Context, _ string, _ map[string]any) (any, error) {
+			return tool.ExecutionResult{Value: failedVisionProjectionTestResult{reason: reason}}, nil
+		},
+	}
+
+	req := RunRequest{
+		ResolvedModel:      provider.ResolvedModel{BackendModelID: "test-model", Alias: "test-model"},
+		Executor:           executor,
+		VisionCapabilities: vc,
+		Events:             eventSink,
+	}
+	p := newTurnProgressor(req, prompt.AssemblyOptions{}, nil)
+
+	mutated, err := p.handleImagesForVision(context.Background(), &state)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !mutated {
+		t.Fatal("mutated = false, want true")
+	}
+	var foundEvent *output.ProviderDiagnosticEvent
+	for _, event := range capturedEvents {
+		if payload, ok := event.Payload.(output.ProviderDiagnosticEvent); ok && payload.Kind == "vision_routing_failed" {
+			foundEvent = &payload
+			break
+		}
+	}
+	if foundEvent == nil {
+		t.Fatalf("no vision_routing_failed diagnostic event found. captured events: %v", capturedEvents)
+	}
+	if !contains(foundEvent.Message, "image input is required") {
+		t.Fatalf("message should contain the failed result reason, got: %s", foundEvent.Message)
+	}
+}
+
+func TestHandleImagesForVision_RequireImagesLeavesImageForFailClosed(t *testing.T) {
+	vc := NewVisionCapabilities(false)
+	vc.LatchIncapable("test-model")
+	state := RunState{
+		Conversation: []Message{{
+			Role:    MessageRoleUser,
+			Content: "what is in this image?",
+			Images:  []ImageBlock{{ID: "img-1", FilePath: "/path/to/img.png", MediaType: "image/png", Data: "base64data"}},
+		}},
+		Lineage: newConversationLineage([]Message{{
+			Role:    MessageRoleUser,
+			Content: "what is in this image?",
+			Images:  []ImageBlock{{ID: "img-1", FilePath: "/path/to/img.png", MediaType: "image/png", Data: "base64data"}},
+		}}),
+	}
+	req := RunRequest{
+		ResolvedModel:      provider.ResolvedModel{BackendModelID: "test-model", Alias: "test-model"},
+		VisionCapabilities: vc,
+		RequireImages:      true,
+	}
+	p := newTurnProgressor(req, prompt.AssemblyOptions{}, nil)
+
+	mutated, err := p.handleImagesForVision(context.Background(), &state)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if mutated {
+		t.Fatal("handleImagesForVision mutated a RequireImages run; the model call must fail closed instead")
+	}
+	if len(state.Conversation[0].Images) != 1 {
+		t.Fatalf("images = %d, want 1 left for the fail-closed model call", len(state.Conversation[0].Images))
 	}
 }
 
@@ -1070,7 +1205,7 @@ func TestHandleImagesForVision_SummaryPrefixNotDuplicated(t *testing.T) {
 	}
 	p := newTurnProgressor(req, prompt.AssemblyOptions{}, nil)
 
-	if !p.handleImagesForVision(context.Background(), &state) {
+	if mutated, err := p.handleImagesForVision(context.Background(), &state); !mutated || err != nil {
 		t.Fatal("mutated = false, want true")
 	}
 
@@ -1148,7 +1283,7 @@ func TestHandleImagesForVision_DeferredReadImageUnderSummaryPrefix(t *testing.T)
 	}
 	p := newTurnProgressor(req, prompt.AssemblyOptions{}, nil)
 
-	if !p.handleImagesForVision(context.Background(), &state) {
+	if mutated, err := p.handleImagesForVision(context.Background(), &state); !mutated || err != nil {
 		t.Fatal("mutated = false, want true (deferred read image)")
 	}
 

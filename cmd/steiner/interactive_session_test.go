@@ -164,49 +164,144 @@ func TestBuildInteractiveSessionKeepsProfileDefaultSeparateFromActiveModel(t *te
 	}
 }
 
-func TestBuildInteractiveSessionUpdatesVisionCapabilitiesOnProfileSwitch(t *testing.T) {
-	vision := agent.NewVisionCapabilities(false)
-	rt := cliRuntime{
-		cfg: config.Config{
-			Providers: map[string]config.ProviderConfig{"local": {}},
-			Models: config.ModelsConfig{
-				Definitions: map[string]config.ModelConfig{
-					"base": {Provider: "local", ID: "base-id"},
-					"fast": {Provider: "local", ID: "fast-id"},
-				},
-				Profiles: map[string]config.ModelProfile{
-					"default": {DefaultModel: "base"},
-					"fast":    {DefaultModel: "fast", SubAgents: map[string]string{"vision": "fast"}},
-				},
-				Effective: config.EffectiveModelAssignments{ProfileName: "default", DefaultModel: "base"},
+func TestBuildInteractiveSessionVisionRouteFollowsProfileSwitch(t *testing.T) {
+	store := agent.NewImageStore(t.TempDir())
+	flag := func(v bool) *bool { return &v }
+	tests := []struct {
+		name        string
+		enabled     bool
+		store       *agent.ImageStore
+		definitions map[string]config.ModelConfig
+		profiles    map[string]config.ModelProfile
+		want        bool
+	}{
+		{
+			name:    "inherited default incapable",
+			enabled: true,
+			store:   store,
+			definitions: map[string]config.ModelConfig{
+				"capable":   {Provider: "local", ID: "capable-id", Vision: flag(true)},
+				"text-only": {Provider: "local", ID: "text-id", Vision: flag(false)},
 			},
+			profiles: map[string]config.ModelProfile{
+				"default": {DefaultModel: "capable"},
+				"target":  {DefaultModel: "text-only"},
+			},
+			want: false,
 		},
-		events:             output.NoopSink{},
-		workDir:            t.TempDir(),
-		homeDir:            t.TempDir(),
-		visionCapabilities: vision,
+		{
+			name:    "explicit capable vision assignment",
+			enabled: true,
+			store:   store,
+			definitions: map[string]config.ModelConfig{
+				"text-only": {Provider: "local", ID: "text-id", Vision: flag(false)},
+				"sighted":   {Provider: "local", ID: "sighted-id", Vision: flag(true)},
+			},
+			profiles: map[string]config.ModelProfile{
+				"default": {DefaultModel: "text-only"},
+				"target": {
+					DefaultModel: "text-only",
+					SubAgents:    map[string]string{"vision": "sighted"},
+				},
+			},
+			want: true,
+		},
+		{
+			name:    "explicit incapable vision assignment",
+			enabled: true,
+			store:   store,
+			definitions: map[string]config.ModelConfig{
+				"capable":   {Provider: "local", ID: "capable-id", Vision: flag(true)},
+				"text-only": {Provider: "local", ID: "text-id", Vision: flag(false)},
+			},
+			profiles: map[string]config.ModelProfile{
+				"default": {DefaultModel: "capable"},
+				"target": {
+					DefaultModel: "capable",
+					SubAgents:    map[string]string{"vision": "text-only"},
+				},
+			},
+			want: false,
+		},
+		{
+			name:    "unknown route stays usable",
+			enabled: true,
+			store:   store,
+			definitions: map[string]config.ModelConfig{
+				"mystery": {Provider: "local", ID: "mystery-id"},
+			},
+			profiles: map[string]config.ModelProfile{
+				"default": {DefaultModel: "mystery"},
+				"target":  {DefaultModel: "mystery"},
+			},
+			want: true,
+		},
+		{
+			name:    "delegation disabled",
+			enabled: false,
+			store:   store,
+			definitions: map[string]config.ModelConfig{
+				"sighted": {Provider: "local", ID: "sighted-id", Vision: flag(true)},
+			},
+			profiles: map[string]config.ModelProfile{
+				"default": {DefaultModel: "sighted"},
+				"target":  {DefaultModel: "sighted"},
+			},
+			want: false,
+		},
+		{
+			name:    "image store missing",
+			enabled: true,
+			store:   nil,
+			definitions: map[string]config.ModelConfig{
+				"sighted": {Provider: "local", ID: "sighted-id", Vision: flag(true)},
+			},
+			profiles: map[string]config.ModelProfile{
+				"default": {DefaultModel: "sighted"},
+				"target":  {DefaultModel: "sighted"},
+			},
+			want: false,
+		},
 	}
-	sess, err := buildInteractiveSession(rt)
-	if err != nil {
-		t.Fatalf("buildInteractiveSession() error = %v", err)
-	}
-	if err := sess.Handle(context.Background(), interactive.SwitchProfile{Name: "fast"}); err != nil {
-		t.Fatalf("Handle(fast) = %v, want nil", err)
-	}
-	if !vision.SubAgentConfigured() {
-		t.Fatal("vision capability remains disabled after switching to vision profile")
-	}
-	if err := sess.Handle(context.Background(), interactive.SwitchProfile{Name: "missing"}); err == nil {
-		t.Fatal("Handle(missing) = nil, want error")
-	}
-	if !vision.SubAgentConfigured() {
-		t.Fatal("failed profile switch disabled vision capability")
-	}
-	if err := sess.Handle(context.Background(), interactive.SwitchProfile{Name: "default"}); err != nil {
-		t.Fatalf("Handle(default) = %v, want nil", err)
-	}
-	if vision.SubAgentConfigured() {
-		t.Fatal("vision capability remains enabled after switching away from vision profile")
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			vision := agent.NewVisionCapabilities(true)
+			rt := cliRuntime{
+				cfg: config.Config{
+					Providers: map[string]config.ProviderConfig{"local": {}},
+					Models: config.ModelsConfig{
+						Definitions: tt.definitions,
+						Profiles:    tt.profiles,
+						Effective: config.EffectiveModelAssignments{
+							ProfileName:  "default",
+							DefaultModel: tt.profiles["default"].DefaultModel,
+						},
+					},
+					SubAgent: config.SubAgentConfig{Enabled: tt.enabled},
+				},
+				events:             output.NoopSink{},
+				workDir:            t.TempDir(),
+				homeDir:            t.TempDir(),
+				imageStore:         tt.store,
+				visionCapabilities: vision,
+			}
+			sess, err := buildInteractiveSession(rt)
+			if err != nil {
+				t.Fatalf("buildInteractiveSession() error = %v", err)
+			}
+			if err := sess.Handle(context.Background(), interactive.SwitchProfile{Name: "target"}); err != nil {
+				t.Fatalf("Handle(target) = %v, want nil", err)
+			}
+			if got := vision.SubAgentConfigured(); got != tt.want {
+				t.Fatalf("vision capability after successful profile switch = %t, want %t", got, tt.want)
+			}
+			if err := sess.Handle(context.Background(), interactive.SwitchProfile{Name: "missing"}); err == nil {
+				t.Fatal("Handle(missing) = nil, want error")
+			}
+			if got := vision.SubAgentConfigured(); got != tt.want {
+				t.Fatalf("vision capability after failed profile switch = %t, want %t", got, tt.want)
+			}
+		})
 	}
 }
 

@@ -183,6 +183,7 @@ func TestSteinerThemeLipGlossStylesMatchesBuildStyles(t *testing.T) {
 		{name: "tool border read", got: styleSnapshot(steiner.ToolBorderStyles["read"]), want: styleSnapshot(build.ToolBorderStyles["read"])},
 		{name: "delegate tag research", got: styleSnapshot(steiner.DelegateTagStyles["research"]), want: styleSnapshot(build.DelegateTagStyles["research"])},
 		{name: "delegate border plan", got: styleSnapshot(steiner.DelegateBorderStyles["plan"]), want: styleSnapshot(build.DelegateBorderStyles["plan"])},
+		{name: "palette item current", got: styleSnapshot(steiner.PaletteItemCurrent), want: styleSnapshot(build.PaletteItemCurrent)},
 	}
 
 	for _, tt := range tests {
@@ -191,5 +192,45 @@ func TestSteinerThemeLipGlossStylesMatchesBuildStyles(t *testing.T) {
 				t.Fatalf("steiner snapshot = %q, want %q", tt.got, tt.want)
 			}
 		})
+	}
+}
+
+func TestBuildStylesPaletteItemCurrent(t *testing.T) {
+	accents := []string{AccentAmber, AccentPresets["blue"], AccentPresets["purple"]}
+	foregrounds := make(map[string]string, len(accents))
+
+	for _, accent := range accents {
+		style := BuildStyles(accent).PaletteItemCurrent
+
+		fg := terminalColorSnapshot(style.GetForeground())
+		if want := strings.ToLower(accent); fg != want {
+			t.Errorf("BuildStyles(%q).PaletteItemCurrent foreground = %q, want %q", accent, fg, want)
+		}
+		if prev, ok := foregrounds[fg]; ok {
+			t.Errorf("BuildStyles(%q) and BuildStyles(%q) share foreground %q, want per-accent values", prev, accent, fg)
+		}
+		foregrounds[fg] = accent
+
+		if !style.GetBold() {
+			t.Errorf("BuildStyles(%q).PaletteItemCurrent bold = false, want true", accent)
+		}
+		if bg := terminalColorSnapshot(style.GetBackground()); bg != "" {
+			t.Errorf("BuildStyles(%q).PaletteItemCurrent background = %q, want none", accent, bg)
+		}
+		if top, right, bottom, left := style.GetPadding(); top|right|bottom|left != 0 {
+			t.Errorf("BuildStyles(%q).PaletteItemCurrent padding = %d,%d,%d,%d, want zero", accent, top, right, bottom, left)
+		}
+		if top, right, bottom, left := style.GetMargin(); top|right|bottom|left != 0 {
+			t.Errorf("BuildStyles(%q).PaletteItemCurrent margin = %d,%d,%d,%d, want zero", accent, top, right, bottom, left)
+		}
+		if width := style.GetWidth(); width != 0 {
+			t.Errorf("BuildStyles(%q).PaletteItemCurrent width = %d, want 0", accent, width)
+		}
+		if maxWidth := style.GetMaxWidth(); maxWidth != 0 {
+			t.Errorf("BuildStyles(%q).PaletteItemCurrent max width = %d, want 0", accent, maxWidth)
+		}
+		if style.GetBorderTop() || style.GetBorderRight() || style.GetBorderBottom() || style.GetBorderLeft() {
+			t.Errorf("BuildStyles(%q).PaletteItemCurrent has borders, want none", accent)
+		}
 	}
 }

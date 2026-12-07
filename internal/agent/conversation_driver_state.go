@@ -2,7 +2,6 @@ package agent
 
 import (
 	"context"
-	"slices"
 
 	"github.com/luispabon/steiner/internal/output"
 )
@@ -51,7 +50,7 @@ func (d *ConversationDriver) Snapshot() DriverSnapshot {
 }
 
 func (d *ConversationDriver) snapshotLocked() DriverSnapshot {
-	snap := DriverSnapshot{Conversation: slices.Clone(d.conv), Lineage: d.lineage.Clone(), LastMainRequest: d.lastMainRequest}
+	snap := DriverSnapshot{Conversation: cloneSnapshotMessages(d.conv), Lineage: d.lineage.Clone(), LastMainRequest: d.lastMainRequest}
 	if d.opts.Background != nil {
 		snap.Ledger = d.opts.Background.Ledger()
 	}

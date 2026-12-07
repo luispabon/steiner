@@ -1436,7 +1436,7 @@ func compactAndWait(t *testing.T, s *Session, steering string) {
 // run it and saved the result.
 func submitAndWait(t *testing.T, s *Session, text string, images []agent.ImageBlock) {
 	t.Helper()
-	s.submitPrompt(context.Background(), text, images)
+	s.submitPrompt(context.Background(), text, images, nil)
 	waitSettled(t, s)
 }
 

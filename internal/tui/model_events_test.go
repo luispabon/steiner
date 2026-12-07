@@ -127,6 +127,49 @@ func TestApplyEventOneshotFinishedClearsState(t *testing.T) {
 	}
 }
 
+func TestOneshotFinishedRestoresOrdinaryModelAfterPhase(t *testing.T) {
+	m := newModel(Config{Model: "ordinary", CurrentModelAlias: "ordinary", ModelNames: []string{"ordinary", "phase"}}, nil)
+	m.oneshotRunning = true
+	m.applyModelSelection("phase", "")
+	if m.primaryModel != "phase" {
+		t.Fatalf("phase model = %q, want phase", m.primaryModel)
+	}
+	_ = m.applyEvent(output.NewOneshotFinishedEvent("run-x", nil))
+	if m.primaryModel != "ordinary" || m.currentModelAlias != "ordinary" {
+		t.Fatalf("model after oneshot finish = (%q, %q), want ordinary", m.primaryModel, m.currentModelAlias)
+	}
+}
+
+func TestOneshotKeepsPendingVisionChangeUntilFinished(t *testing.T) {
+	m := newModel(Config{Model: "small", CurrentModelAlias: "small", ModelNames: []string{"small", "large"}}, nil)
+	m.oneshotRunning = true
+	m.commitModelSwitch("large", nil)
+	if !m.pendingVisionChangeDuringTurn {
+		t.Fatal("setup: pendingVisionChangeDuringTurn = false, want latched")
+	}
+
+	m.applyEvent(output.NewRunFinishedEvent(1, "complete", "", "", nil))
+	if !m.pendingVisionChangeDuringTurn {
+		t.Fatal("RunFinishedEvent cleared the image latch during a oneshot run")
+	}
+	if !m.oneshotRunning {
+		t.Fatal("RunFinishedEvent ended the oneshot run")
+	}
+	if got := m.ordinaryModelAlias; got != "large" {
+		t.Fatalf("ordinaryModelAlias after RunFinishedEvent = %q, want large", got)
+	}
+
+	m.applyEvent(output.NewStopReasonEvent(1, "complete", nil))
+	if !m.pendingVisionChangeDuringTurn {
+		t.Fatal("StopReasonEvent cleared the image latch during a oneshot run")
+	}
+
+	m.applyEvent(output.NewOneshotFinishedEvent("run-x", nil))
+	if m.pendingVisionChangeDuringTurn {
+		t.Fatal("OneshotFinishedEvent did not clear the image latch")
+	}
+}
+
 func TestApplyEventPromotesQueuedStandaloneApprovalPill(t *testing.T) {
 	t.Parallel()
 	first := &approvalPillData{tool: "bash", mode: "prompt", preview: `{"command":"pwd"}`}

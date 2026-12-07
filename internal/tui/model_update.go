@@ -190,6 +190,12 @@ func (m *Model) pasteToPickerQuery(msg tea.PasteMsg) (tea.Cmd, bool) {
 	case m.reasoningPicker.IsOpen():
 		m.reasoningPicker, cmd = m.reasoningPicker.Update(msg)
 	case m.profilePicker.IsOpen():
+		contentWidth := m.contentWidth()
+		if !m.profilePicker.layout(contentWidth, m.height, m.overlayAnchorOffset(contentWidth)).valid {
+			// The picker is not drawn; consume the paste so it cannot filter
+			// entries the user cannot see and does not reach the composer.
+			return nil, true
+		}
 		m.profilePicker, cmd = m.profilePicker.Update(msg)
 	default:
 		return nil, false
@@ -219,6 +225,7 @@ func (m *Model) handleControllerHandleFailedMsg(msg controllerHandleFailedMsg) (
 // model picker uses.
 func (m *Model) handleSessionLoadedMsg(msg sessionLoadedMsg) (tea.Model, tea.Cmd) {
 	if alias := strings.TrimSpace(msg.alias); alias != "" {
+		m.ordinaryModelAlias = alias
 		m.applyModelSelection(alias, m.modelBaseURLs[alias])
 	}
 	m.syncViewport()
@@ -355,6 +362,8 @@ func (m *Model) resetConversationUI() {
 // conversation.
 func (m *Model) resetConversationDisplay() {
 	m.content.Clear()
+	m.imageRecoveries = nil
+	m.imageDeliveryWarningAttempt = ""
 	m.jumpTarget = occurrenceKey{}
 	m.jumpAt = time.Time{}
 	m.jumpFlashLeft = 0

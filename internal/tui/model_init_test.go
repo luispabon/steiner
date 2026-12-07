@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/luispabon/steiner/internal/config"
+	"github.com/luispabon/steiner/internal/interactive"
 	"github.com/luispabon/steiner/internal/tui/theme"
 )
 
@@ -213,5 +214,87 @@ func TestResolveAccentPresetRandomDeterministic(t *testing.T) {
 
 	if callCount == 0 {
 		t.Error("randFn was not called")
+	}
+}
+
+func TestProfilePreviewsSeededFromConfig(t *testing.T) {
+	t.Parallel()
+	names := []string{"fast"}
+	previews := interactive.BuildProfilePreviews(map[string]config.ModelProfile{
+		"fast": {
+			DefaultModel: "gpt-fast",
+			Advisor:      "gpt-adv",
+			SubAgents:    map[string]string{"review": "gpt-review"},
+		},
+	})
+	tests := []struct {
+		name            string
+		previews        map[string]interactive.ProfilePreview
+		wantNames       []string
+		wantNilPreviews bool
+		wantDefault     string
+		wantAdvisor     interactive.ProfileAssignment
+	}{
+		{
+			name:        "configured profiles reach the model",
+			previews:    previews,
+			wantNames:   names,
+			wantDefault: "gpt-fast",
+			wantAdvisor: interactive.ProfileAssignment{Reference: "gpt-adv"},
+		},
+		{
+			name:            "nil previews keep names-only config",
+			wantNames:       names,
+			wantNilPreviews: true,
+		},
+		{
+			name:      "empty non-nil previews keep names-only config",
+			previews:  interactive.BuildProfilePreviews(nil),
+			wantNames: names,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			m := newModel(Config{ProfileNames: names, ProfilePreviews: tt.previews}, nil)
+
+			if len(m.profileNames) != len(tt.wantNames) || m.profileNames[0] != tt.wantNames[0] {
+				t.Errorf("profileNames = %v, want %v", m.profileNames, tt.wantNames)
+			}
+			if tt.wantNilPreviews {
+				if m.profilePreviews != nil {
+					t.Errorf("profilePreviews = %v, want nil", m.profilePreviews)
+				}
+				return
+			}
+			if m.profilePreviews == nil {
+				t.Fatal("profilePreviews = nil, want non-nil")
+			}
+			if len(tt.previews) == 0 {
+				if len(m.profilePreviews) != 0 {
+					t.Errorf("profilePreviews = %v, want empty", m.profilePreviews)
+				}
+				return
+			}
+			got, ok := m.profilePreviews["fast"]
+			if !ok {
+				t.Fatalf("profilePreviews missing %q: %v", "fast", m.profilePreviews)
+			}
+			if got.DefaultModel.Reference != tt.wantDefault {
+				t.Errorf("DefaultModel.Reference = %q, want %q", got.DefaultModel.Reference, tt.wantDefault)
+			}
+			if got.Advisor != tt.wantAdvisor {
+				t.Errorf("Advisor = %+v, want %+v", got.Advisor, tt.wantAdvisor)
+			}
+			var review interactive.ProfileAssignment
+			for _, role := range got.SubAgents {
+				if role.Key == "review" {
+					review = role.Assignment
+				}
+			}
+			if review.Reference != "gpt-review" {
+				t.Errorf("sub-agent review = %+v, want reference %q", review, "gpt-review")
+			}
+		})
 	}
 }

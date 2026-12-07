@@ -318,7 +318,11 @@ func TestToRequestProviderMessagesSegmentBoundary(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			got := cacheBoundaryIndexes(toRequestProviderMessages(tc.messages, true))
+			projected, err := toRequestProviderMessages(tc.messages, true)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := cacheBoundaryIndexes(projected)
 			if !reflect.DeepEqual(got, tc.wantMark) {
 				t.Fatalf("marked indexes = %v, want %v", got, tc.wantMark)
 			}
@@ -362,7 +366,10 @@ func TestToRequestProviderMessagesFlagOffIgnoresSegments(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			got := toRequestProviderMessages(tc.messages, false)
+			got, err := toRequestProviderMessages(tc.messages, false)
+			if err != nil {
+				t.Fatal(err)
+			}
 			if indexes := cacheBoundaryIndexes(got); len(indexes) != 0 {
 				t.Fatalf("marked indexes = %v, want none with the flag off", indexes)
 			}
@@ -388,7 +395,10 @@ func TestToRequestProviderMessagesPreservesSummaryWrapper(t *testing.T) {
 	}
 
 	wantContent := summaryContextPrefix + body + summaryContextSuffix + "\n\n" + requestContextPrefix + request + requestContextSuffix
-	marked := toRequestProviderMessages(messages, true)
+	marked, err := toRequestProviderMessages(messages, true)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if got := cacheBoundaryIndexes(marked); !reflect.DeepEqual(got, []int{0}) {
 		t.Fatalf("marked indexes = %v, want [0]", got)
 	}
@@ -417,10 +427,18 @@ func TestAssemblyOptionsSegmentMarkerOnlyOnRequestPath(t *testing.T) {
 	if got := cacheBoundaryIndexes(assemblyOptions(prompt.AssemblyOptions{}, state).Conversation); len(got) != 0 {
 		t.Fatalf("assemblyOptions marked indexes = %v, want none", got)
 	}
-	if got := cacheBoundaryIndexes(requestAssemblyOptions(prompt.AssemblyOptions{}, state, true).Conversation); !reflect.DeepEqual(got, []int{1}) {
+	options, err := requestAssemblyOptions(prompt.AssemblyOptions{}, state, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := cacheBoundaryIndexes(options.Conversation); !reflect.DeepEqual(got, []int{1}) {
 		t.Fatalf("requestAssemblyOptions marked indexes = %v, want [1]", got)
 	}
-	if got := cacheBoundaryIndexes(requestAssemblyOptions(prompt.AssemblyOptions{}, state, false).Conversation); len(got) != 0 {
+	options, err = requestAssemblyOptions(prompt.AssemblyOptions{}, state, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := cacheBoundaryIndexes(options.Conversation); len(got) != 0 {
 		t.Fatalf("requestAssemblyOptions with the flag off marked indexes = %v, want none", got)
 	}
 }

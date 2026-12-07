@@ -149,24 +149,51 @@ func (d *ConversationDriver) drainLocked(prefix DeliveryParts) InboxDrain {
 // drainItemsLocked is drainLocked that also returns the steers taken from the
 // queue, for hosts that must announce them.
 func (d *ConversationDriver) drainItemsLocked(prefix DeliveryParts) (InboxDrain, SteerMessage) {
-	items := d.users
-	blocks := d.userBlocks
-	d.users = nil
-	d.userBlocks = nil
-	steers := d.opts.Steers.Drain()
-	steers = d.processSteersLocked(steers)
-	items = append(items, steers...)
-	completions := d.completions
-	d.completions = nil
+	items, blocks, steers, completions := d.takeInboxLocked()
 	if len(items) == 0 && len(completions) == 0 {
 		return InboxDrain{}, SteerMessage{}
 	}
 
-	parts := prefix
+	parts, wake := d.deliveryPartsLocked(prefix, items, blocks, completions)
+	msg, ok := BuildDeliveryMessage(parts)
+	if !ok {
+		return InboxDrain{}, SteerMessage{}
+	}
+	if len(parts.Images) > 0 {
+		msg = withPendingImageDelivery(msg, pendingImageDeliveryFor(msg, items, parts))
+	}
+	d.disarmWindowLocked()
+	d.appendDeliveredCompletions(completions)
+	steer := mergedSteerMessage(steers)
+	// Images carries only the consumed steers, so the SteerReceived event the
+	// runner emits never renders a normal prompt's images. The delivery Message
+	// above still carries every image through parts.Images.
+	return InboxDrain{Message: &msg, Wake: wake, UserText: parts.UserText, Images: steer.Images}, steer
+}
+
+// takeInboxLocked removes every buffered prompt, steer and completion from the
+// driver, applying the host's steer rewrite to the taken steers. The caller
+// must hold d.mu.
+func (d *ConversationDriver) takeInboxLocked() (items []SteerMessage, blocks []string, steers []SteerMessage, completions []SubAgentCompletion) {
+	items = d.users
+	blocks = d.userBlocks
+	d.users = nil
+	d.userBlocks = nil
+	steers = d.processSteersLocked(d.opts.Steers.Drain())
+	items = append(items, steers...)
+	completions = d.completions
+	d.completions = nil
+	return items, blocks, steers, completions
+}
+
+// deliveryPartsLocked folds the drained inbox into one delivery and reports
+// whether it wakes the run. The caller must hold d.mu.
+func (d *ConversationDriver) deliveryPartsLocked(prefix DeliveryParts, items []SteerMessage, blocks []string, completions []SubAgentCompletion) (DeliveryParts, bool) {
 	wake := len(items) > 0
 	if !d.exhausted {
 		wake = wake || slices.ContainsFunc(completions, func(c SubAgentCompletion) bool { return !c.Quiet })
 	}
+	parts := prefix
 	if !wake {
 		// A quiet delivery settles without starting a sequence, so the prepared
 		// mode notice and skill blocks stay unused.
@@ -191,32 +218,59 @@ func (d *ConversationDriver) drainItemsLocked(prefix DeliveryParts) (InboxDrain,
 		parts.UserText = merged.Content
 		parts.Images = merged.Images
 	}
-	msg, ok := BuildDeliveryMessage(parts)
-	if !ok {
-		return InboxDrain{}, SteerMessage{}
-	}
-	d.disarmWindowLocked()
-	if len(completions) > 0 {
-		delivered := make([]output.DeliveredSubAgent, len(completions))
-		for i, c := range completions {
-			delivered[i] = output.DeliveredSubAgent{
-				AgentID:      c.AgentID,
-				AgentType:    c.AgentType,
-				Status:       c.Status,
-				ParentCallID: c.ParentCallID,
-				BatchID:      c.BatchID,
-				DurationMs:   c.Duration.Milliseconds(),
-			}
+	return parts, wake
+}
+
+// pendingImageDeliveryFor records the text a delivery keeps once its images are
+// quarantined, marking the marker fresh for this turn.
+func pendingImageDeliveryFor(message Message, items []SteerMessage, parts DeliveryParts) *PendingImageDelivery {
+	textItems := make([]SteerMessage, 0, len(items))
+	for _, item := range items {
+		if len(item.Images) == 0 {
+			textItems = append(textItems, item)
 		}
-		d.pendingEvents = append(d.pendingEvents, output.NewSubAgentsDeliveredEvent(delivered))
 	}
-	var steer SteerMessage
-	if len(steers) > 0 {
-		merged := MergeSteers(steers)
-		steer = SteerMessage{Text: merged.Content, Images: merged.Images}
+	retainedParts := parts
+	retainedParts.Images = nil
+	retainedParts.UserText = ""
+	if len(textItems) > 0 {
+		retainedParts.UserText = MergeSteers(textItems).Content
 	}
-	// Images carries only the consumed steers, so the SteerReceived event the
-	// runner emits never renders a normal prompt's images. The delivery Message
-	// above still carries every image through parts.Images.
-	return InboxDrain{Message: &msg, Wake: wake, UserText: parts.UserText, Images: steer.Images}, steer
+	retained, _ := BuildDeliveryMessage(retainedParts)
+	return &PendingImageDelivery{
+		Retained:  RetainedImageContext{Role: retained.Role, Content: retained.Content, Source: retained.Source, RequestText: retained.RequestText},
+		Records:   imageRecoveryRecords(items),
+		Timestamp: message.Timestamp,
+		AttemptID: newImageDeliveryAttemptID(),
+		Fresh:     true,
+	}
+}
+
+// appendDeliveredCompletions announces the completions this delivery consumed.
+func (d *ConversationDriver) appendDeliveredCompletions(completions []SubAgentCompletion) {
+	if len(completions) == 0 {
+		return
+	}
+	delivered := make([]output.DeliveredSubAgent, len(completions))
+	for i, c := range completions {
+		delivered[i] = output.DeliveredSubAgent{
+			AgentID:      c.AgentID,
+			AgentType:    c.AgentType,
+			Status:       c.Status,
+			ParentCallID: c.ParentCallID,
+			BatchID:      c.BatchID,
+			DurationMs:   c.Duration.Milliseconds(),
+		}
+	}
+	d.pendingEvents = append(d.pendingEvents, output.NewSubAgentsDeliveredEvent(delivered))
+}
+
+// mergedSteerMessage merges the steers this drain consumed for the
+// SteerReceived announcement.
+func mergedSteerMessage(steers []SteerMessage) SteerMessage {
+	if len(steers) == 0 {
+		return SteerMessage{}
+	}
+	merged := MergeSteers(steers)
+	return SteerMessage{Text: merged.Content, Images: merged.Images}
 }

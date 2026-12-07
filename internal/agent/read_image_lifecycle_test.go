@@ -319,7 +319,7 @@ func TestHandleImagesForVisionDoesNotProcessAssistantImages(t *testing.T) {
 		t.Fatal("assistant image was routed")
 		return nil, nil
 	}}}, prompt.AssemblyOptions{}, nil)
-	if p.handleImagesForVision(context.Background(), &state) {
+	if mutated, err := p.handleImagesForVision(context.Background(), &state); mutated || err != nil {
 		t.Fatal("assistant image changed state")
 	}
 	if state.Conversation[0].Images[0].Data != "assistant-image" {

@@ -719,7 +719,7 @@ func TestValidate(t *testing.T) {
 			wantErr: `models.profiles["default"].sub_agents["explore"] "missing-model" is not defined in models.definitions`,
 		},
 		{
-			name: "subagent empty alias accepted (disables agent)",
+			name: "subagent empty alias accepted (inherits profile default)",
 			cfg: func() Config {
 				c := validBase()
 				setDefaultSubAgents(&c, map[string]string{

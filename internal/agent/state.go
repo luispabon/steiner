@@ -53,11 +53,7 @@ type ConversationGeneration struct {
 }
 
 func newConversationGeneration(id int, summaryPrefix, messages []Message) ConversationGeneration {
-	return ConversationGeneration{
-		ID:            id,
-		SummaryPrefix: cloneMessages(summaryPrefix),
-		Messages:      cloneMessages(messages),
-	}
+	return ConversationGeneration{ID: id, SummaryPrefix: cloneMessages(summaryPrefix), Messages: cloneMessages(messages)}
 }
 
 // Clone returns a deep copy of the generation.
@@ -105,6 +101,7 @@ type ConversationCandidate struct {
 type ConversationLineage struct {
 	Generations      []ConversationGeneration `json:"generations"`
 	NextGenerationID int                      `json:"next_generation_id"`
+	ImageRecoveries  []ImageRecoveryRecord    `json:"image_recoveries,omitempty"`
 }
 
 func newConversationLineage(messages []Message) ConversationLineage {
@@ -117,11 +114,12 @@ func newConversationLineage(messages []Message) ConversationLineage {
 // Clone returns a deep copy of the lineage.
 func (l ConversationLineage) Clone() ConversationLineage {
 	if len(l.Generations) == 0 {
-		return ConversationLineage{NextGenerationID: l.NextGenerationID}
+		return ConversationLineage{NextGenerationID: l.NextGenerationID, ImageRecoveries: cloneImageRecoveryRecords(l.ImageRecoveries)}
 	}
 	out := ConversationLineage{
 		Generations:      make([]ConversationGeneration, len(l.Generations)),
 		NextGenerationID: l.NextGenerationID,
+		ImageRecoveries:  cloneImageRecoveryRecords(l.ImageRecoveries),
 	}
 	for i := range l.Generations {
 		out.Generations[i] = l.Generations[i].Clone()
@@ -145,7 +143,7 @@ func (l ConversationLineage) Latest() (ConversationGeneration, bool) {
 // OnlyLatest returns a deep copy of the lineage that keeps only the newest
 // generation. NextGenerationID is preserved.
 func (l ConversationLineage) OnlyLatest() ConversationLineage {
-	out := ConversationLineage{NextGenerationID: l.NextGenerationID}
+	out := ConversationLineage{NextGenerationID: l.NextGenerationID, ImageRecoveries: cloneImageRecoveryRecords(l.ImageRecoveries)}
 	if latest, ok := l.Latest(); ok {
 		out.Generations = []ConversationGeneration{latest}
 	}
@@ -197,7 +195,9 @@ func (l ConversationLineage) latestMessages() []Message {
 func (l ConversationLineage) WithCurrentMessages(messages []Message) ConversationLineage {
 	next := l.Clone()
 	if len(next.Generations) == 0 {
-		return newConversationLineage(messages)
+		created := newConversationLineage(messages)
+		created.ImageRecoveries = cloneImageRecoveryRecords(next.ImageRecoveries)
+		return created
 	}
 	next.Generations[len(next.Generations)-1].Messages = cloneMessages(messages)
 	return next
@@ -211,7 +211,9 @@ func (l ConversationLineage) WithAppendedMessages(messages []Message) Conversati
 	messages = stampMessageTimestamps(messages)
 	next := l.Clone()
 	if len(next.Generations) == 0 {
-		return newConversationLineage(messages)
+		created := newConversationLineage(messages)
+		created.ImageRecoveries = cloneImageRecoveryRecords(next.ImageRecoveries)
+		return created
 	}
 	current := &next.Generations[len(next.Generations)-1]
 	current.Messages = append(current.Messages, cloneMessages(messages)...)
@@ -393,6 +395,7 @@ func (s RunState) WithConversation(conversation []Message) RunState {
 	next := s.Clone()
 	next.Conversation = cloneMessages(conversation)
 	next.Lineage = newConversationLineage(conversation)
+	next.Lineage.ImageRecoveries = cloneImageRecoveryRecords(s.Lineage.ImageRecoveries)
 	return next
 }
 

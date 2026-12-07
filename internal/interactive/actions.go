@@ -25,12 +25,17 @@ type Controller interface {
 type SubmitPrompt struct {
 	Text   string
 	Images []agent.ImageBlock
+	// RetiredImageRecoveryIDs names lineage image recovery records this prompt
+	// resubmits. The session retires them once it accepts the prompt.
+	RetiredImageRecoveryIDs []string
 }
 
 func (SubmitPrompt) isInteractiveAction() {}
 
 // NotifySteer tells the session that text was added to the steer queue, so the
-// conversation driver delivers it even when no run is active.
+// conversation driver delivers it even when no run is active. A steer never
+// retires image recovery records: it may be taken back before delivery, and
+// the persisted record is then the only copy left.
 type NotifySteer struct{}
 
 func (NotifySteer) isInteractiveAction() {}

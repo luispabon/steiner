@@ -24,11 +24,20 @@ var (
 	searchPickerDownKeys = key.NewBinding(key.WithKeys("down", "ctrl+n"))
 )
 
-// updateSearchPicker routes msg for a search picker: esc closes it, enter is
-// handled by the caller, up/down and ctrl+p/ctrl+n move one entry, pgup/pgdown
-// move one page, and every other key or paste edits the query. A query edit
-// re-filters the candidates and resets the selection and scroll position.
+// updateSearchPicker routes msg for a search picker with the default
+// maxDisplay row viewport.
 func updateSearchPicker[T any](query *pickerQuery, selection *int, scrollOffset *int, candidates *[]T, allEntries []T, msg tea.Msg, filter func(query string, entries []T) []T) searchPickerUpdateResult {
+	return updateSearchPickerWithPageSize(query, selection, scrollOffset, candidates, allEntries, maxDisplay, msg, filter)
+}
+
+// updateSearchPickerWithPageSize routes msg for a search picker: esc closes it,
+// enter is handled by the caller, up/down and ctrl+p/ctrl+n move one entry,
+// pgup/pgdown move one pageSize page, and every other key or paste edits the
+// query. A query edit re-filters the candidates and resets the selection and
+// scroll position. A pageSize below one is treated as one row so movement and
+// offsets stay valid.
+func updateSearchPickerWithPageSize[T any](query *pickerQuery, selection *int, scrollOffset *int, candidates *[]T, allEntries []T, pageSize int, msg tea.Msg, filter func(query string, entries []T) []T) searchPickerUpdateResult {
+	pageSize = max(pageSize, 1)
 	switch msg := msg.(type) {
 	case tea.KeyPressMsg:
 		switch {
@@ -37,16 +46,16 @@ func updateSearchPicker[T any](query *pickerQuery, selection *int, scrollOffset 
 		case msg.Code == tea.KeyEnter:
 			return searchPickerHandled
 		case key.Matches(msg, searchPickerUpKeys):
-			moveSearchPickerSelection(selection, scrollOffset, len(*candidates), -1)
+			moveSearchPickerSelectionWithPageSize(selection, scrollOffset, len(*candidates), -1, pageSize)
 			return searchPickerHandled
 		case key.Matches(msg, searchPickerDownKeys):
-			moveSearchPickerSelection(selection, scrollOffset, len(*candidates), 1)
+			moveSearchPickerSelectionWithPageSize(selection, scrollOffset, len(*candidates), 1, pageSize)
 			return searchPickerHandled
 		case msg.Code == tea.KeyPgUp:
-			moveSearchPickerSelection(selection, scrollOffset, len(*candidates), -maxDisplay)
+			moveSearchPickerSelectionWithPageSize(selection, scrollOffset, len(*candidates), -pageSize, pageSize)
 			return searchPickerHandled
 		case msg.Code == tea.KeyPgDown:
-			moveSearchPickerSelection(selection, scrollOffset, len(*candidates), maxDisplay)
+			moveSearchPickerSelectionWithPageSize(selection, scrollOffset, len(*candidates), pageSize, pageSize)
 			return searchPickerHandled
 		}
 	case tea.PasteMsg:
@@ -66,18 +75,32 @@ func updateSearchPicker[T any](query *pickerQuery, selection *int, scrollOffset 
 }
 
 // moveSearchPickerSelection moves selection by delta, clamped to the candidate
-// range, and scrolls it into view.
+// range, and scrolls it into view in the default maxDisplay row viewport.
 func moveSearchPickerSelection(selection *int, scrollOffset *int, count int, delta int) {
+	moveSearchPickerSelectionWithPageSize(selection, scrollOffset, count, delta, maxDisplay)
+}
+
+// moveSearchPickerSelectionWithPageSize moves selection by delta, clamped to
+// the candidate range, and scrolls it into view in a pageSize row viewport.
+func moveSearchPickerSelectionWithPageSize(selection *int, scrollOffset *int, count int, delta int, pageSize int) {
 	if count <= 0 {
 		return
 	}
 	*selection = min(max(*selection+delta, 0), count-1)
-	scrollSearchPickerIntoView(selection, scrollOffset)
+	scrollSearchPickerIntoViewWithPageSize(selection, scrollOffset, pageSize)
 }
 
 func scrollSearchPickerIntoView(selection *int, scrollOffset *int) {
-	if *selection >= *scrollOffset+maxDisplay {
-		*scrollOffset = *selection - maxDisplay + 1
+	scrollSearchPickerIntoViewWithPageSize(selection, scrollOffset, maxDisplay)
+}
+
+// scrollSearchPickerIntoViewWithPageSize keeps selection inside the pageSize
+// row window and leaves scrollOffset non-negative. A pageSize below one is
+// treated as one row.
+func scrollSearchPickerIntoViewWithPageSize(selection *int, scrollOffset *int, pageSize int) {
+	pageSize = max(pageSize, 1)
+	if *selection >= *scrollOffset+pageSize {
+		*scrollOffset = *selection - pageSize + 1
 	}
 	if *selection < *scrollOffset {
 		*scrollOffset = *selection

@@ -198,17 +198,55 @@ func (m *Model) handleNavigationKeyMsg(msg tea.KeyPressMsg) (bool, tea.Model, te
 }
 
 // handlePasteKey handles Ctrl-V: blocks the paste with an inline notice when
-// the current model can't view images and no vision sub-agent is configured
-// to route them, otherwise proceeds with the normal clipboard paste.
+// the current model can't view images and images cannot be routed to a vision
+// sub-agent, otherwise proceeds with the normal clipboard paste.
+func imageAdmissionDisposition(paste bool) string {
+	if paste {
+		return "paste ignored"
+	}
+	return "message not sent; image attachments remain in the draft"
+}
+
+func (m *Model) admissionModelAlias() string {
+	if !m.oneshotRunning {
+		if m.rootTurnActive && strings.TrimSpace(m.ordinaryModelAlias) != "" {
+			return m.ordinaryModelAlias
+		}
+		if reader, ok := m.controller.(currentModelAliasProvider); ok {
+			if alias := strings.TrimSpace(reader.CurrentModelAlias()); alias != "" {
+				return alias
+			}
+		}
+		if alias := strings.TrimSpace(m.ordinaryModelAlias); alias != "" {
+			return alias
+		}
+	}
+	return m.primaryModel
+}
+
 func (m *Model) handlePasteKey() (tea.Model, tea.Cmd) {
-	if m.visionCapabilities != nil &&
-		m.visionCapabilities.Get(m.primaryModel) == agent.VisionIncapable &&
-		!m.visionCapabilities.SubAgentConfigured() {
-		m.content.AppendLine(fmt.Sprintf("  %s can't view images and no vision sub-agent is configured; paste ignored. Configure sub_agent model for the \"vision\" agent type to analyse images.", m.primaryModel))
-		m.syncViewport()
+	if m.blockImageSubmission(nil, true) {
 		return m, nil
 	}
 	return m, pasteImageCmd(m.imageStore)
+}
+
+func (m *Model) blockImageSubmission(images []agent.ImageBlock, paste bool) bool {
+	if (!paste && len(images) == 0) || m.visionCapabilities == nil ||
+		m.visionCapabilities.Get(m.admissionModelAlias()) != agent.VisionIncapable ||
+		m.visionCapabilities.SubAgentConfigured() {
+		return false
+	}
+	var notice string
+	alias := m.admissionModelAlias()
+	if m.subAgentsEnabled {
+		notice = fmt.Sprintf("  %s can't view images and the vision sub-agent's model can't accept them; %s. Set sub_agents.vision to a vision-capable model.", alias, imageAdmissionDisposition(paste))
+	} else {
+		notice = fmt.Sprintf("  %s can't view images and no vision sub-agent is available; %s. Enable sub-agent delegation to analyse images with the \"vision\" agent type.", alias, imageAdmissionDisposition(paste))
+	}
+	m.content.AppendLine(notice)
+	m.syncViewport()
+	return true
 }
 
 // handleSelectionEscKey clears an active selection when Esc is pressed.
@@ -434,12 +472,15 @@ func (m *Model) handleKeyUp(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	if m.fileHistoryIdx >= 0 && m.fileHistoryIdx < len(m.fileHistory)-1 {
 		m.fileHistoryIdx++
 		m.input.SetValue(m.fileHistory[m.fileHistoryIdx])
+		m.imageMarkers = nil
 		return m, nil
 	}
 	if len(m.fileHistory) > 0 && m.fileHistoryIdx < 0 {
 		m.historyDraft = m.input.Value()
+		m.historyDraftMarkers = append([]imageMarker(nil), m.imageMarkers...)
 		m.fileHistoryIdx = 0
 		m.input.SetValue(m.fileHistory[0])
+		m.imageMarkers = nil
 		return m, nil
 	}
 	m.fileHistoryIdx = -1
@@ -461,11 +502,14 @@ func (m *Model) handleKeyDown(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	if m.fileHistoryIdx > 0 {
 		m.fileHistoryIdx--
 		m.input.SetValue(m.fileHistory[m.fileHistoryIdx])
+		m.imageMarkers = nil
 		return m, nil
 	}
 	if m.fileHistoryIdx == 0 {
 		m.input.SetValue(m.historyDraft)
 		m.fileHistoryIdx = -1
+		m.imageMarkers = m.historyDraftMarkers
+		m.historyDraftMarkers = nil
 		return m, nil
 	}
 	m.fileHistoryIdx = -1
@@ -479,14 +523,24 @@ func (m *Model) executeSteerAction() tea.Model {
 	if text == "" {
 		return m
 	}
+	images := imageBlocksForText(text, m.imageMarkers)
+	if m.pendingVisionChangeDuringTurn && len(images) > 0 {
+		m.content.AppendLine("  Image steer not sent because the model or vision route changed for the next turn; attachments remain in the draft.")
+		m.syncViewport()
+		return m
+	}
+	if m.blockImageSubmission(images, false) {
+		return m
+	}
 	// A queued steer is submitted input, so a pending automatic release-notes
 	// display is skipped for this start.
 	m.releaseNotesSuppressed = true
-	images := m.pendingImageBlocks()
 	if m.steers != nil {
 		m.steers.Add(agent.SteerMessage{Text: text, Images: images})
 	}
 	if m.controller != nil {
+		// A steer never retires a restored recovery record: taking it back with
+		// ctrl+g must leave the record recoverable.
 		// The active driver drains the steer queue; the notice wakes it when
 		// its run has already passed its last boundary. During a oneshot run
 		// the session routes it to the running phase.
@@ -520,10 +574,16 @@ func (m *Model) executeTakeBackSteersAction() tea.Model {
 	}
 	merged := agent.MergeSteers(all)
 
+	owned := m.historyOwnedImageIDs()
+	recoveries := m.imageRecoveryRecordIDsByImage()
 	markers := make([]imageMarker, 0, len(merged.Images))
 	for i := range merged.Images {
+		imageID := merged.Images[i].ID
 		label := m.markerLabel(&merged.Images[i])
-		markers = append(markers, imageMarker{label: label, image: merged.Images[i]})
+		_, historyOwned := owned[imageID]
+		// A taken-back steer, or the draft appended after it, keeps the record
+		// it came from so submitting it again retires that record.
+		markers = append(markers, imageMarker{label: label, image: merged.Images[i], historyOwned: historyOwned, recoveryID: recoveries[imageID]})
 	}
 
 	m.input.SetValue(merged.Content)

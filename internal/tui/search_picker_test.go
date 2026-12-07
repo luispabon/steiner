@@ -134,6 +134,171 @@ func TestUpdateSearchPickerEscAndEnter(t *testing.T) {
 	}
 }
 
+func TestSearchPickerDefaultWrappersStayEightRows(t *testing.T) {
+	t.Parallel()
+	query, selection, scrollOffset, candidates, allEntries, filter := searchPickerFixture(maxDisplay * 2)
+	updateSearchPicker(&query, &selection, &scrollOffset, &candidates, allEntries, tea.KeyPressMsg{Code: tea.KeyPgDown}, filter)
+	if selection != maxDisplay || scrollOffset != 1 {
+		t.Fatalf("pgdown selection = %d, scrollOffset = %d, want %d, 1", selection, scrollOffset, maxDisplay)
+	}
+
+	selection, scrollOffset = maxDisplay-1, 0
+	moveSearchPickerSelection(&selection, &scrollOffset, len(candidates), 1)
+	if selection != maxDisplay || scrollOffset != 1 {
+		t.Fatalf("down selection = %d, scrollOffset = %d, want %d, 1", selection, scrollOffset, maxDisplay)
+	}
+
+	selection, scrollOffset = maxDisplay, 0
+	scrollSearchPickerIntoView(&selection, &scrollOffset)
+	if scrollOffset != 1 {
+		t.Fatalf("scrollOffset = %d, want 1", scrollOffset)
+	}
+}
+
+func TestUpdateSearchPickerWithPageSizeMatchesDefault(t *testing.T) {
+	t.Parallel()
+	msgs := []tea.Msg{
+		tea.KeyPressMsg{Code: tea.KeyDown},
+		tea.KeyPressMsg{Code: tea.KeyPgDown},
+		tea.KeyPressMsg{Code: tea.KeyPgDown},
+		tea.KeyPressMsg{Code: tea.KeyUp},
+		tea.KeyPressMsg{Code: tea.KeyPgUp},
+		tea.PasteMsg{Content: "c"},
+		tea.KeyPressMsg{Code: tea.KeyPgDown},
+		tea.KeyPressMsg{Code: 'a', Text: "a"},
+	}
+	wantQuery, wantSelection, wantScroll, wantCandidates, wantAll, wantFilter := searchPickerFixture(maxDisplay * 4)
+	gotQuery, gotSelection, gotScroll, gotCandidates, gotAll, gotFilter := searchPickerFixture(maxDisplay * 4)
+	for i, msg := range msgs {
+		wantResult := updateSearchPicker(&wantQuery, &wantSelection, &wantScroll, &wantCandidates, wantAll, msg, wantFilter)
+		gotResult := updateSearchPickerWithPageSize(&gotQuery, &gotSelection, &gotScroll, &gotCandidates, gotAll, maxDisplay, msg, gotFilter)
+		if wantResult != gotResult {
+			t.Fatalf("step %d (%T): result = %v, want %v", i, msg, gotResult, wantResult)
+		}
+		if wantQuery.Value() != gotQuery.Value() || wantSelection != gotSelection || wantScroll != gotScroll || !slices.Equal(wantCandidates, gotCandidates) {
+			t.Fatalf("step %d (%T): got query %q selection %d scroll %d candidates %v, want %q selection %d scroll %d candidates %v",
+				i, msg, gotQuery.Value(), gotSelection, gotScroll, gotCandidates, wantQuery.Value(), wantSelection, wantScroll, wantCandidates)
+		}
+	}
+}
+
+func TestUpdateSearchPickerWithPageSizeNavigation(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name              string
+		msg               tea.Msg
+		pageSize          int
+		startSelection    int
+		startScrollOffset int
+		wantSelection     int
+		wantScrollOffset  int
+	}{
+		{"pgdown moves one page", tea.KeyPressMsg{Code: tea.KeyPgDown}, 3, 0, 0, 3, 1},
+		{"pgdown again", tea.KeyPressMsg{Code: tea.KeyPgDown}, 3, 3, 1, 6, 4},
+		{"pgup scrolls back up", tea.KeyPressMsg{Code: tea.KeyPgUp}, 3, 6, 4, 3, 3},
+		{"down keeps focus inside the viewport", tea.KeyPressMsg{Code: tea.KeyDown}, 3, 2, 2, 3, 2},
+		{"down scrolls when focus leaves", tea.KeyPressMsg{Code: tea.KeyDown}, 3, 4, 2, 5, 3},
+		{"pgdown clamps at the end", tea.KeyPressMsg{Code: tea.KeyPgDown}, 3, 9, 7, 9, 7},
+		{"pgup clamps at the top", tea.KeyPressMsg{Code: tea.KeyPgUp}, 3, 1, 1, 0, 0},
+		{"one row page follows focus", tea.KeyPressMsg{Code: tea.KeyPgDown}, 1, 0, 0, 1, 1},
+		{"zero page moves one row", tea.KeyPressMsg{Code: tea.KeyPgDown}, 0, 0, 0, 1, 1},
+		{"negative page moves one row", tea.KeyPressMsg{Code: tea.KeyPgDown}, -4, 0, 0, 1, 1},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			query, _, _, candidates, allEntries, filter := searchPickerFixture(10)
+			selection, scrollOffset := tc.startSelection, tc.startScrollOffset
+			result := updateSearchPickerWithPageSize(&query, &selection, &scrollOffset, &candidates, allEntries, tc.pageSize, tc.msg, filter)
+			if result != searchPickerHandled {
+				t.Fatalf("result = %v, want searchPickerHandled", result)
+			}
+			if selection != tc.wantSelection || scrollOffset != tc.wantScrollOffset {
+				t.Fatalf("selection = %d, scrollOffset = %d, want %d, %d", selection, scrollOffset, tc.wantSelection, tc.wantScrollOffset)
+			}
+		})
+	}
+}
+
+func TestUpdateSearchPickerWithPageSizeQueryResetsScroll(t *testing.T) {
+	t.Parallel()
+	query, selection, scrollOffset, candidates, allEntries, filter := searchPickerFixture(10)
+	updateSearchPickerWithPageSize(&query, &selection, &scrollOffset, &candidates, allEntries, 3, tea.KeyPressMsg{Code: tea.KeyPgDown}, filter)
+	if selection == 0 || scrollOffset == 0 {
+		t.Fatalf("setup selection = %d, scrollOffset = %d, want moved", selection, scrollOffset)
+	}
+	result := updateSearchPickerWithPageSize(&query, &selection, &scrollOffset, &candidates, allEntries, 3, tea.KeyPressMsg{Code: 'd', Text: "d"}, filter)
+	if result != searchPickerHandled {
+		t.Fatalf("result = %v, want searchPickerHandled", result)
+	}
+	if selection != 0 || scrollOffset != 0 {
+		t.Fatalf("selection = %d, scrollOffset = %d, want both 0", selection, scrollOffset)
+	}
+	if !slices.Equal(candidates, []string{"d"}) {
+		t.Fatalf("candidates = %v, want [d]", candidates)
+	}
+}
+
+func TestUpdateSearchPickerWithPageSizeEscEnterAndIgnored(t *testing.T) {
+	t.Parallel()
+	query, selection, scrollOffset, candidates, allEntries, filter := searchPickerFixture(4)
+	if got := updateSearchPickerWithPageSize(&query, &selection, &scrollOffset, &candidates, allEntries, 3, tea.KeyPressMsg{Code: tea.KeyEsc}, filter); got != searchPickerClosed {
+		t.Fatalf("esc result = %v, want searchPickerClosed", got)
+	}
+	if got := updateSearchPickerWithPageSize(&query, &selection, &scrollOffset, &candidates, allEntries, 3, tea.KeyPressMsg{Code: tea.KeyEnter}, filter); got != searchPickerHandled {
+		t.Fatalf("enter result = %v, want searchPickerHandled", got)
+	}
+	if got := updateSearchPickerWithPageSize(&query, &selection, &scrollOffset, &candidates, allEntries, 3, tea.WindowSizeMsg{Width: 80, Height: 24}, filter); got != searchPickerIgnored {
+		t.Fatalf("window size result = %v, want searchPickerIgnored", got)
+	}
+}
+
+func TestScrollSearchPickerIntoViewWithPageSize(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name       string
+		selection  int
+		scroll     int
+		pageSize   int
+		wantScroll int
+	}{
+		{"focus below the window scrolls down", 5, 0, 3, 3},
+		{"focus at the window top stays", 3, 3, 3, 3},
+		{"focus above the window scrolls up", 2, 4, 3, 2},
+		{"negative offset is clamped", 0, -3, 3, 0},
+		{"zero page keeps focus visible", 4, 0, 0, 4},
+		{"negative page keeps focus visible", 4, 0, -2, 4},
+		{"out of range selection still yields a valid offset", 100, 0, 3, 98},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			selection, scrollOffset := tc.selection, tc.scroll
+			scrollSearchPickerIntoViewWithPageSize(&selection, &scrollOffset, tc.pageSize)
+			if scrollOffset != tc.wantScroll {
+				t.Fatalf("scrollOffset = %d, want %d", scrollOffset, tc.wantScroll)
+			}
+			if scrollOffset < 0 {
+				t.Fatalf("scrollOffset = %d, want non-negative", scrollOffset)
+			}
+		})
+	}
+}
+
+func TestMoveSearchPickerSelectionWithPageSizeZeroCount(t *testing.T) {
+	t.Parallel()
+	selection, scrollOffset := 2, 1
+	moveSearchPickerSelectionWithPageSize(&selection, &scrollOffset, 0, 3, 3)
+	if selection != 2 || scrollOffset != 1 {
+		t.Fatalf("selection = %d, scrollOffset = %d, want 2, 1", selection, scrollOffset)
+	}
+	selection, scrollOffset = 0, 0
+	moveSearchPickerSelectionWithPageSize(&selection, &scrollOffset, 10, -1, 0)
+	if selection != 0 || scrollOffset != 0 {
+		t.Fatalf("selection = %d, scrollOffset = %d, want 0, 0", selection, scrollOffset)
+	}
+}
+
 func TestClipMatchIndexes(t *testing.T) {
 	t.Parallel()
 	tests := []struct {

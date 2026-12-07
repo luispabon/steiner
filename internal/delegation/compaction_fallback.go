@@ -59,10 +59,12 @@ type CompactionFallbackParams struct {
 
 // NewCompactionFallback returns the lazy compaction fallback for p. It returns
 // the zero agent.CompactionFallback, which disables the fallback, when Config,
-// Targets, ResolveModel or ProviderFactory is nil, when the trimmed fallback ref
-// is empty, or when Config.CompactionFallbackAfter for p.Main's provider alias is
-// not positive. That covers an explicit zero delay and an unknown alias. The
-// main model's token threshold does not affect enablement. Otherwise the
+// Targets, ResolveModel or ProviderFactory is nil, when the resolved ref is
+// empty, or when Config.CompactionFallbackAfter for p.Main's provider alias is
+// not positive. That covers an explicit zero delay and an unknown alias. The ref
+// is the trimmed CompactionFallback, so an unset fallback stays disabled even
+// when DefaultModel is set. The main model's token threshold does not affect
+// enablement. Otherwise the
 // returned Resolve resolves the ref on every call and reuses or builds the
 // target for the resolved model. Nothing is resolved or built before Resolve
 // runs.

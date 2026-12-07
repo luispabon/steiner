@@ -80,6 +80,306 @@ func TestHandleEnterRoutesToSteerDuringOneshot(t *testing.T) {
 	}
 }
 
+func TestSteerDoesNotGateMarkerAbsentFromDraftText(t *testing.T) {
+	input := newModelInput()
+	input.SetValue("plain steer")
+	ctrl := &testController{}
+	q := agent.NewSteerQueue()
+	vc := agent.NewVisionCapabilities(false)
+	vc.SetDerived("text-only", agent.VisionIncapable)
+	styles := testStyles(theme.AccentAmber)
+	m := &Model{
+		controller:         ctrl,
+		steers:             q,
+		input:              input,
+		primaryModel:       "text-only",
+		visionCapabilities: vc,
+		imageMarkers:       []imageMarker{{label: "[img-1]", image: agent.ImageBlock{MediaType: "image/png", Data: "image-data"}}},
+		content:            contentBuffer{segments: make([]contentSegment, 0), collapseState: make(map[int]bool), styles: styles},
+		styles:             styles,
+	}
+	m.executeSteerAction()
+	if q.Len() != 1 || len(q.Snapshot()[0].Images) != 0 {
+		t.Fatalf("queued steer = %+v, want plain-text message without images", q.Snapshot())
+	}
+	if len(m.imageMarkers) != 0 || m.input.Value() != "" {
+		t.Fatalf("markers=%d input=%q after text-only steer, want cleared", len(m.imageMarkers), m.input.Value())
+	}
+}
+
+func TestHistoryRecallDoesNotReuseSameLabelPendingImage(t *testing.T) {
+	input := newModelInput()
+	ctrl := &testController{}
+	vc := agent.NewVisionCapabilities(false)
+	vc.SetDerived("text-only", agent.VisionIncapable)
+	styles := testStyles(theme.AccentAmber)
+	m := &Model{
+		controller:         ctrl,
+		input:              input,
+		primaryModel:       "text-only",
+		visionCapabilities: vc,
+		fileHistory:        []string{"look [img-1]"},
+		fileHistoryIdx:     -1,
+		imageMarkers:       []imageMarker{{label: "[img-1]", image: agent.ImageBlock{MediaType: "image/png", Data: "fresh-image"}}},
+		content:            contentBuffer{segments: make([]contentSegment, 0), collapseState: make(map[int]bool), styles: styles},
+		styles:             styles,
+	}
+	m.input.SetValue("draft [img-1]")
+	_, _ = m.handleKeyUp(tea.KeyPressMsg{Code: tea.KeyUp})
+	if len(m.imageMarkers) != 0 || len(m.historyDraftMarkers) != 1 {
+		t.Fatalf("markers recalled=%d saved draft markers=%d, want no history markers and one draft marker", len(m.imageMarkers), len(m.historyDraftMarkers))
+	}
+	updated, _ := m.handleEnter()
+	m = updated.(*Model)
+	if ctrl.countSubmitPrompt() != 1 || len(m.imageMarkers) != 0 {
+		t.Fatalf("history submit calls=%d remaining markers=%d", ctrl.countSubmitPrompt(), len(m.imageMarkers))
+	}
+	for _, action := range ctrl.actions {
+		if submit, ok := action.(interactive.SubmitPrompt); ok && len(submit.Images) != 0 {
+			t.Fatalf("history text attached a pending image: %+v", submit.Images)
+		}
+	}
+	if len(m.historyDraftMarkers) != 1 {
+		t.Fatalf("saved draft marker refs = %d, want 1 while recalled prompt is active", len(m.historyDraftMarkers))
+	}
+}
+
+func TestSubmitDoesNotGateMarkerAbsentFromSubmittedText(t *testing.T) {
+	input := newModelInput()
+	input.SetValue("plain text")
+	ctrl := &testController{}
+	vc := agent.NewVisionCapabilities(false)
+	vc.SetDerived("text-only", agent.VisionIncapable)
+	styles := testStyles(theme.AccentAmber)
+	m := &Model{
+		controller:         ctrl,
+		input:              input,
+		primaryModel:       "text-only",
+		visionCapabilities: vc,
+		imageMarkers:       []imageMarker{{label: "[img-1]", image: agent.ImageBlock{MediaType: "image/png", Data: "image-data"}}},
+		content:            contentBuffer{segments: make([]contentSegment, 0), collapseState: make(map[int]bool), styles: styles},
+		styles:             styles,
+	}
+	updated, _ := m.executeSubmitAction("plain text", "plain text")
+	m = updated.(*Model)
+	if len(m.imageMarkers) != 0 || m.input.Value() != "" {
+		t.Fatalf("markers=%d input=%q after plain-text submit, want cleared", len(m.imageMarkers), m.input.Value())
+	}
+	if got := ctrl.countSubmitPrompt(); got != 1 {
+		t.Fatalf("SubmitPrompt calls = %d, want 1", got)
+	}
+}
+
+func TestSkillImageAdmissionPrecedesSkillStateAndMode(t *testing.T) {
+	input := newModelInput()
+	input.SetValue("/plan [img-1]")
+	ctrl := &testController{}
+	vc := agent.NewVisionCapabilities(false)
+	vc.SetDerived("text-only", agent.VisionIncapable)
+	styles := testStyles(theme.AccentAmber)
+	m := &Model{
+		controller:         ctrl,
+		input:              input,
+		primaryModel:       "text-only",
+		visionCapabilities: vc,
+		skillNames:         []string{"plan"},
+		imageMarkers:       []imageMarker{{label: "[img-1]", image: agent.ImageBlock{MediaType: "image/png", Data: "image-data"}}},
+		content:            contentBuffer{segments: make([]contentSegment, 0), collapseState: make(map[int]bool), styles: styles},
+		styles:             styles,
+	}
+	updated, _ := m.handleEnter()
+	m = updated.(*Model)
+	if len(m.imageMarkers) != 1 || m.input.Value() != "/plan [img-1]" {
+		t.Fatalf("skill draft after denial: markers=%d input=%q", len(m.imageMarkers), m.input.Value())
+	}
+	if m.enabledSkills["plan"] || len(ctrl.actions) != 0 {
+		t.Fatalf("plan enabled=%v controller actions=%v, want no skill or mode changes", m.enabledSkills["plan"], ctrl.actions)
+	}
+}
+
+func TestInvokeSkillDuringPendingVisionChangeShowsNoticeAndKeepsDraft(t *testing.T) {
+	input := newModelInput()
+	input.SetValue("/plan [img-1]")
+	ctrl := &testController{}
+	vc := agent.NewVisionCapabilities(false)
+	vc.SetDerived("current", agent.VisionCapable)
+	styles := testStyles(theme.AccentAmber)
+	m := &Model{
+		controller:                    ctrl,
+		input:                         input,
+		primaryModel:                  "current",
+		pendingVisionChangeDuringTurn: true,
+		visionCapabilities:            vc,
+		skillNames:                    []string{"plan"},
+		imageMarkers:                  []imageMarker{{label: "[img-1]", image: agent.ImageBlock{MediaType: "image/png", Data: "image-data"}}},
+		content:                       contentBuffer{segments: make([]contentSegment, 0), collapseState: make(map[int]bool), styles: styles},
+		styles:                        styles,
+	}
+	updated, _ := m.executeInvokeSkillAction("plan", "[img-1]")
+	m = updated.(*Model)
+	if len(m.imageMarkers) != 1 || m.input.Value() != "/plan [img-1]" {
+		t.Fatalf("skill draft after pending-vision denial: markers=%d input=%q", len(m.imageMarkers), m.input.Value())
+	}
+	if m.enabledSkills["plan"] || len(ctrl.actions) != 0 {
+		t.Fatalf("plan enabled=%v controller actions=%v, want no skill or mode changes", m.enabledSkills["plan"], ctrl.actions)
+	}
+	if got := m.content.String(200); !strings.Contains(got, "Image not sent: a model change applies to the next run") {
+		t.Fatalf("content = %q, want a pending-vision refusal notice", got)
+	}
+}
+
+func TestActiveRunModelSwitchSetterLatchesImageSteer(t *testing.T) {
+	ctrl := &testController{}
+	vc := agent.NewVisionCapabilities(false)
+	vc.SetDerived("current", agent.VisionCapable)
+	vc.SetDerived("next", agent.VisionIncapable)
+	m := newModel(Config{Controller: ctrl, VisionCapabilities: vc, Model: "current", CurrentModelAlias: "current", ModelNames: []string{"current", "next"}}, nil)
+	m.applyEvent(output.NewRunStartedEvent("interactive", "current", "", 4, 256))
+	m.commitModelSwitch("next", nil)
+	if !m.pendingVisionChangeDuringTurn {
+		t.Fatal("model switch did not latch image-steer refusal for current turn")
+	}
+	input := newModelInput()
+	input.SetValue("look [img-1]")
+	m.input = input
+	m.imageMarkers = []imageMarker{{label: "[img-1]", image: agent.ImageBlock{MediaType: "image/png", Data: "image-data"}}}
+	m.steers = agent.NewSteerQueue()
+	m.executeSteerAction()
+	if m.steers.Len() != 0 || len(m.imageMarkers) != 1 || !strings.Contains(m.content.String(80), "Image steer not sent") {
+		t.Fatal("image steer was not visibly refused with draft intact")
+	}
+}
+
+func TestActiveRunProfileSwitchSetterLatchesImageSteer(t *testing.T) {
+	m := newSwitchTestModel(t, Config{Controller: &testController{}})
+	m.rootTurnActive = true
+	m.executeSwitchProfileAction("fast")
+	if !m.pendingVisionChangeDuringTurn {
+		t.Fatal("profile switch did not latch image-steer refusal for current turn")
+	}
+}
+
+func TestActiveRunRejectsImageSteerAfterModelSwitchUntilRunFinishes(t *testing.T) {
+	input := newModelInput()
+	input.SetValue("look [img-1]")
+	ctrl := &testController{config: config.Config{Models: config.ModelsConfig{Effective: config.EffectiveModelAssignments{ActiveOrchestratorModel: "sighted"}}}}
+	q := agent.NewSteerQueue()
+	vc := agent.NewVisionCapabilities(false)
+	vc.SetDerived("sighted", agent.VisionCapable)
+	vc.SetDerived("text-only", agent.VisionIncapable)
+	styles := testStyles(theme.AccentAmber)
+	m := &Model{
+		controller:                    ctrl,
+		steers:                        q,
+		input:                         input,
+		primaryModel:                  "text-only",
+		currentModelAlias:             "text-only",
+		ordinaryModelAlias:            "sighted",
+		rootTurnActive:                true,
+		pendingVisionChangeDuringTurn: true,
+		visionCapabilities:            vc,
+		imageMarkers:                  []imageMarker{{label: "[img-1]", image: agent.ImageBlock{MediaType: "image/png", Data: "image-data"}}},
+		content:                       contentBuffer{segments: make([]contentSegment, 0), collapseState: make(map[int]bool), styles: styles},
+		styles:                        styles,
+	}
+	m.executeSteerAction()
+	if q.Len() != 0 || len(ctrl.actions) != 0 || len(m.imageMarkers) != 1 {
+		t.Fatalf("steer queue=%d controller actions=%d markers=%d, want blocked draft intact", q.Len(), len(ctrl.actions), len(m.imageMarkers))
+	}
+	m.applyRunFinishedEvent(output.RunFinishedEvent{})
+	m.controller = nil
+	m.input.SetValue("look [img-1]")
+	if got := m.admissionModelAlias(); got != "text-only" {
+		t.Fatalf("admission alias after run finish = %q, want deferred model", got)
+	}
+}
+
+func TestSubmitBlocksKnownIncapableImageWithoutClearingDraft(t *testing.T) {
+	input := newModelInput()
+	input.SetValue("describe image [img-1]")
+	ctrl := &testController{}
+	styles := testStyles(theme.AccentAmber)
+	vc := agent.NewVisionCapabilities(false)
+	vc.SetDerived("text-only", agent.VisionIncapable)
+	m := &Model{
+		controller:         ctrl,
+		input:              input,
+		primaryModel:       "text-only",
+		visionCapabilities: vc,
+		imageMarkers:       []imageMarker{{label: "[img-1]", image: agent.ImageBlock{MediaType: "image/png", Data: "image-data"}}},
+		content:            contentBuffer{segments: make([]contentSegment, 0), collapseState: make(map[int]bool), styles: styles},
+		styles:             styles,
+	}
+	updated, _ := m.executeSubmitAction("describe image [img-1]", "describe image [img-1]")
+	m = updated.(*Model)
+	if len(m.imageMarkers) != 1 || m.input.Value() != "describe image [img-1]" {
+		t.Fatalf("pending draft after blocked submit: markers=%d input=%q", len(m.imageMarkers), m.input.Value())
+	}
+	if len(ctrl.actions) != 0 {
+		t.Fatalf("controller actions = %d, want none", len(ctrl.actions))
+	}
+}
+
+func TestSubmitDuringPendingVisionChangeShowsNoticeAndKeepsDraft(t *testing.T) {
+	input := newModelInput()
+	input.SetValue("describe image [img-1]")
+	ctrl := &testController{}
+	vc := agent.NewVisionCapabilities(false)
+	vc.SetDerived("current", agent.VisionCapable)
+	styles := testStyles(theme.AccentAmber)
+	m := &Model{
+		controller:                    ctrl,
+		input:                         input,
+		primaryModel:                  "current",
+		pendingVisionChangeDuringTurn: true,
+		visionCapabilities:            vc,
+		imageMarkers:                  []imageMarker{{label: "[img-1]", image: agent.ImageBlock{MediaType: "image/png", Data: "image-data"}}},
+		content:                       contentBuffer{segments: make([]contentSegment, 0), collapseState: make(map[int]bool), styles: styles},
+		styles:                        styles,
+	}
+	updated, _ := m.executeSubmitAction("describe image [img-1]", "describe image [img-1]")
+	m = updated.(*Model)
+	if len(m.imageMarkers) != 1 || m.input.Value() != "describe image [img-1]" {
+		t.Fatalf("draft after pending-vision denial: markers=%d input=%q", len(m.imageMarkers), m.input.Value())
+	}
+	if ctrl.countSubmitPrompt() != 0 {
+		t.Fatalf("SubmitPrompt calls = %d, want none", ctrl.countSubmitPrompt())
+	}
+	if !m.pendingVisionChangeDuringTurn {
+		t.Fatal("pendingVisionChangeDuringTurn = false after refusal, want preserved")
+	}
+	if got := m.content.String(200); !strings.Contains(got, "Image not sent: a model change applies to the next run") {
+		t.Fatalf("content = %q, want a pending-vision refusal notice", got)
+	}
+}
+
+func TestSteerSubmissionBlocksKnownIncapableImage(t *testing.T) {
+	input := newModelInput()
+	input.SetValue("describe image [img-1]")
+	ctrl := &testController{}
+	q := agent.NewSteerQueue()
+	styles := testStyles(theme.AccentAmber)
+	vc := agent.NewVisionCapabilities(false)
+	vc.SetDerived("text-only", agent.VisionIncapable)
+	m := &Model{
+		controller:         ctrl,
+		steers:             q,
+		input:              input,
+		primaryModel:       "text-only",
+		visionCapabilities: vc,
+		imageMarkers:       []imageMarker{{label: "[img-1]", image: agent.ImageBlock{MediaType: "image/png", Data: "image-data"}}},
+		content:            contentBuffer{segments: make([]contentSegment, 0), collapseState: make(map[int]bool), styles: styles},
+		styles:             styles,
+	}
+	m.executeSteerAction()
+	if len(m.imageMarkers) != 1 || m.input.Value() != "describe image [img-1]" {
+		t.Fatalf("pending draft after blocked steer: markers=%d input=%q", len(m.imageMarkers), m.input.Value())
+	}
+	if q.Len() != 0 || len(ctrl.actions) != 0 {
+		t.Fatalf("steer queue=%d controller actions=%d, want none", q.Len(), len(ctrl.actions))
+	}
+}
+
 func TestSteerActionCapturesImagesForOneshot(t *testing.T) {
 	t.Parallel()
 	input := newModelInput()

@@ -105,9 +105,13 @@ func (m *Model) commitModelSwitch(name string, reasoning *provider.ReasoningOver
 			return
 		}
 	}
+	if afterTurn && name != m.currentModelAlias {
+		m.pendingVisionChangeDuringTurn = true
+	}
 	if baseURL, ok := m.modelBaseURLs[name]; ok {
 		providerBaseURL = baseURL
 	}
+	m.ordinaryModelAlias = name
 	if reasoning != nil {
 		m.reasoningLabels[name] = reasoningOverrideLabel(*reasoning)
 	}

@@ -52,6 +52,8 @@ type inputAction struct {
 	openOrchestrationPicker    bool   // true for /orchestration with no argument
 	setOrchestrationLevel      string // "low" or "standard" for /orchestration <level>
 	invalidOrchestrationLevel  string // unrecognized /orchestration argument
+	imageRetry                 bool   // true for /image-retry [n]
+	imageRetryArg              string // optional 1-based recovery record index
 }
 
 func parseInput(value string) inputAction {
@@ -137,6 +139,7 @@ func parseArgumentCommand(trimmed string, enabledSkills map[string]bool) (inputA
 	}{
 		{"/accent ", handleAccent},
 		{"/compact ", handleCompact},
+		{"/image-retry ", handleImageRetry},
 		{"/ls ", handleListFiles},
 		{"/model ", handleModel},
 		{"/profile ", handleProfile},
@@ -170,6 +173,14 @@ func handleCompact(rest string, _ map[string]bool) (inputAction, bool) {
 		return entry.Build(rest), true
 	}
 	return inputAction{compaction: true, compactionSteering: rest}, true
+}
+
+func handleImageRetry(rest string, _ map[string]bool) (inputAction, bool) {
+	entry := lookupCommand("/image-retry")
+	if entry != nil {
+		return entry.Build(rest), true
+	}
+	return inputAction{imageRetry: true, imageRetryArg: rest}, true
 }
 
 func handleListFiles(rest string, _ map[string]bool) (inputAction, bool) {

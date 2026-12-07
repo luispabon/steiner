@@ -114,6 +114,9 @@ type Config struct {
 	ProfileName       string
 	// ProfileNames lists all configured profile names, used to seed the /profile picker.
 	ProfileNames []string
+	// ProfilePreviews projects each configured profile keyed by its name. Nil
+	// or empty means names-only, as for configs without profiles.
+	ProfilePreviews map[string]interactive.ProfilePreview
 	// InitialMode is the execution mode ("plan" or "build") active at startup,
 	// e.g. string(sess.Mode()). Seeds the footer badge and sidebar row before
 	// any mode_changed event arrives.

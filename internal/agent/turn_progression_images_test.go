@@ -335,6 +335,35 @@ func TestFreezeImagePlaceholdersStableAcrossStrip(t *testing.T) {
 	}
 }
 
+// TestFreezeImagePlaceholdersAppliesToPendingDelivery proves the live-request
+// freeze is unchanged for a message carrying a pending marker: the provider
+// still receives the established placeholder text, and only the persistence
+// sanitizer skips it.
+func TestFreezeImagePlaceholdersAppliesToPendingDelivery(t *testing.T) {
+	img := ImageBlock{ID: "img-1", FilePath: "/tmp/a.png", MediaType: "image/png", Data: "AAAA", Width: 10, Height: 20, SizeBytes: 2048}
+	msg := withPendingImageDelivery(Message{Role: MessageRoleUser, Content: "look", Images: []ImageBlock{img}}, &PendingImageDelivery{Retained: RetainedImageContext{Role: MessageRoleUser, Content: "look"}})
+	token := imageBlockPlaceholder(img, false)
+
+	frozen := freezeImagePlaceholders([]Message{msg}, false)
+	if want := "look\n" + token; frozen[0].Content != want {
+		t.Fatalf("frozen Content = %q, want %q", frozen[0].Content, want)
+	}
+	if len(frozen[0].imagePlaceholders()) != 1 || frozen[0].imagePlaceholders()[0] != token {
+		t.Fatalf("ImagePlaceholders = %v, want the frozen token", frozen[0].imagePlaceholders())
+	}
+	if frozen[0].PendingImageDelivery() == nil {
+		t.Fatal("freeze cleared the pending marker")
+	}
+
+	stripped := stripImagesFromMessages(frozen, false)
+	if stripped[0].Content != frozen[0].Content || stripped[0].Images != nil {
+		t.Fatalf("sanitizer content = %q images = %#v, want %q and none", stripped[0].Content, stripped[0].Images, frozen[0].Content)
+	}
+	if strings.Count(stripped[0].Content, token) != 1 {
+		t.Fatalf("sanitizer changed the frozen token text: %q", stripped[0].Content)
+	}
+}
+
 // TestFreezeImagePlaceholdersRecordsRequestBeforeTokens proves the freeze
 // records the user's own words before it appends model-facing tokens, and that
 // an image-only turn records no request text at all.

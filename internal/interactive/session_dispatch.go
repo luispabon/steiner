@@ -35,7 +35,7 @@ func (s *Session) handleImmediateAction(ctx context.Context, action Action) (boo
 	}
 	switch a := action.(type) {
 	case SubmitPrompt:
-		s.submitPrompt(ctx, a.Text, a.Images)
+		s.submitPrompt(ctx, a.Text, a.Images, a.RetiredImageRecoveryIDs)
 		return true, nil
 	case NotifySteer:
 		s.currentDriver().NotifySteer()
@@ -230,10 +230,14 @@ func (s *Session) handleSwitchModel(name string, reasoning *provider.ReasoningOv
 		return err
 	}
 	s.deps.Config.Models.Effective.ActiveOrchestratorModel = name
+	effective := s.deps.Config.Models.Effective
 	if reasoning != nil {
 		s.reasoningOverrides[name] = *reasoning
 	}
 	s.mu.Unlock()
+	if s.deps.OnEffectiveAssignmentsChanged != nil {
+		s.deps.OnEffectiveAssignmentsChanged(effective)
+	}
 
 	if s.deps.RecordModelSwitch != nil {
 		// Stats-write failure must never fail the model switch; warn instead.

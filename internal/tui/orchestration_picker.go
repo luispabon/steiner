@@ -94,14 +94,15 @@ func (m orchestrationPickerOverlay) render(innerW int) string {
 		if row.level == m.current {
 			radio = m.styles.Accent.Render("●")
 		}
-		name := nameStyle.Render(fmt.Sprintf("%-*s", nameColumns, string(row.level)))
+		labelStyle := nameStyle
+		if row.level == m.current {
+			labelStyle = m.styles.PaletteItemCurrent
+		}
+		name := labelStyle.Render(fmt.Sprintf("%-*s", nameColumns, string(row.level)))
 		text := radio + " " + name + " " + descStyle.Render(row.desc)
 
 		if i == m.selection {
-			lines = append(lines, m.styles.PaletteItemActive.
-				Width(innerW).
-				MaxWidth(innerW).
-				Render(m.styles.Accent.Render(selectionPrefix)+text))
+			lines = append(lines, renderFocusedPickerRow(m.styles.PaletteItemActive, m.styles.Accent.Render(selectionPrefix)+text, innerW))
 		} else {
 			lines = append(lines, lipgloss.NewStyle().
 				Width(innerW).

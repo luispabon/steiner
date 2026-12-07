@@ -16,17 +16,12 @@ import (
 // cannot view images, mutating state in place. It acts on the latest
 // generation's raw messages and leaves the summary prefix untouched. Returns
 // mutated=true if any change was made to state.Conversation/state.Lineage.
-func (p *turnProgressor) handleImagesForVision(ctx context.Context, state *RunState) bool {
-	vc := p.request.VisionCapabilities
-	if vc == nil {
-		return false
-	}
-
-	alias := p.request.ResolvedModel.Alias
-	if vc.Get(alias) != VisionIncapable {
-		return false
-	}
-
+//
+// A user delivery carrying a pending image marker is fail-closed: its images
+// must all reach either the model or the vision route. Any failure returns an
+// error after discarding that message's tentative routed descriptions, and the
+// caller quarantines the delivery instead of sending text without the images.
+func (p *turnProgressor) handleImagesForVision(ctx context.Context, state *RunState) (bool, error) {
 	// Image handling runs on the latest generation's raw messages only. The
 	// summary prefix is carried untouched by the lineage, so folding
 	// state.Conversation (prefix plus raw messages) into the generation's
@@ -35,37 +30,152 @@ func (p *turnProgressor) handleImagesForVision(ctx context.Context, state *RunSt
 	if state.Lineage.Empty() {
 		currentMessages = state.Conversation
 	}
+	turn := state.TurnCount + 1
 
-	if !p.conversationHasPastedImages(currentMessages) && !p.conversationHasDeferredReadImages(currentMessages) {
-		return false
+	vc := p.request.VisionCapabilities
+	if vc == nil {
+		// Without a capability tracker the model's configured vision flag is the
+		// only route decision. A model configured to drop images cannot deliver a
+		// pending delivery at all.
+		return false, p.handleImagesWithoutTracker(currentMessages, turn)
 	}
 
-	if vc.TakeNotify(alias) {
-		disposition := "routed"
-		if !vc.SubAgentConfigured() {
-			disposition = "stripped"
-		}
-		emitEvent(p.request.Events, output.NewProviderDiagnosticEvent(output.ProviderDiagnosticEvent{
-			Severity: "info",
-			Kind:     "vision_discovery",
-			Message:  fmt.Sprintf("model %s cannot view images; images will be %s", alias, disposition),
-		}))
+	alias := p.request.ResolvedModel.Alias
+	if vc.Get(alias) != VisionIncapable {
+		return false, nil
 	}
+
+	if !p.visionRoutingDue(currentMessages) {
+		return false, nil
+	}
+	p.notifyVisionDiscovery(vc, alias)
 
 	newMessages := cloneMessages(currentMessages)
 	originalMessages := cloneMessages(currentMessages)
-
-	for i := range newMessages {
-		if !eligibleVisionMessage(newMessages[i]) {
-			continue
-		}
-
-		p.processImagesInMessage(ctx, &newMessages[i], vc.SubAgentConfigured(), visionTaskContent(originalMessages, i))
+	if err := p.routeVisionMessages(ctx, newMessages, originalMessages, vc.SubAgentConfigured(), turn); err != nil {
+		return false, err
 	}
 	state.Lineage = state.Lineage.WithCurrentMessages(newMessages)
 	state.Conversation = state.Lineage.FullMessages()
 
-	return true
+	return true, nil
+}
+
+// handleImagesWithoutTracker fails a pending image delivery that a model
+// configured to drop images cannot route.
+func (p *turnProgressor) handleImagesWithoutTracker(messages []Message, turn int) error {
+	index := pendingImageDeliveryIndex(messages)
+	if index < 0 || !hasImageData(messages[index]) {
+		return nil
+	}
+	if p.modelDeclinesImages() {
+		return p.imageDeliveryError(messages[index], turn, "the model is configured without image support and no vision route is available")
+	}
+	return nil
+}
+
+// visionRoutingDue reports whether this turn still needs its images routed or
+// stripped.
+func (p *turnProgressor) visionRoutingDue(messages []Message) bool {
+	if !p.conversationHasPastedImages(messages) && !p.conversationHasDeferredReadImages(messages) {
+		return false
+	}
+	// Leave the image in place so the model call fails closed instead of
+	// stripping it and letting the child answer without the image.
+	return !p.request.RequireImages
+}
+
+// notifyVisionDiscovery announces the routing decision once per model.
+func (p *turnProgressor) notifyVisionDiscovery(vc *VisionCapabilities, alias string) {
+	if !vc.TakeNotify(alias) {
+		return
+	}
+	disposition := "routed"
+	if !vc.SubAgentConfigured() {
+		disposition = "stripped"
+	}
+	emitEvent(p.request.Events, output.NewProviderDiagnosticEvent(output.ProviderDiagnosticEvent{
+		Severity: "info",
+		Kind:     "vision_discovery",
+		Message:  fmt.Sprintf("model %s cannot view images; images will be %s", alias, disposition),
+	}))
+}
+
+// routeVisionMessages routes or strips the images of every eligible message,
+// reporting the first pending-delivery failure against its original message.
+func (p *turnProgressor) routeVisionMessages(ctx context.Context, messages, original []Message, subAgentConfigured bool, turn int) error {
+	for i := range messages {
+		if !eligibleVisionMessage(messages[i]) {
+			continue
+		}
+		if messages[i].PendingImageDelivery() != nil {
+			if err := p.processPendingImageMessage(ctx, &messages[i], visionTaskContent(original, i), subAgentConfigured); err != nil {
+				return p.imageDeliveryError(original[i], turn, err.Error())
+			}
+			continue
+		}
+
+		p.processImagesInMessage(ctx, &messages[i], subAgentConfigured, visionTaskContent(original, i))
+	}
+	return nil
+}
+
+// modelDeclinesImages reports whether the resolved model is known to drop
+// image input, judging by the capability tracker when present and the
+// configured vision flag otherwise.
+func (p *turnProgressor) modelDeclinesImages() bool {
+	if p.request.VisionCapabilities != nil {
+		return p.request.VisionCapabilities.Get(p.request.ResolvedModel.Alias) == VisionIncapable
+	}
+	vision := p.request.ResolvedModel.Vision
+	return vision != nil && !*vision
+}
+
+// pendingImageDeliveryIndex returns the index of the newest pending image
+// delivery in messages, or -1 when there is none.
+func pendingImageDeliveryIndex(messages []Message) int {
+	for i := len(messages) - 1; i >= 0; i-- {
+		if messages[i].PendingImageDelivery() != nil {
+			return i
+		}
+	}
+	return -1
+}
+
+// hasImageData reports whether msg still carries any image payload.
+func hasImageData(msg Message) bool {
+	for _, image := range msg.Images {
+		if image.Data != "" {
+			return true
+		}
+	}
+	return false
+}
+
+// processPendingImageMessage routes every image of a pending delivery to the
+// vision assistant. It is all-or-nothing: the first failure returns an error
+// and the caller discards the message copy, so no partial descriptions reach
+// the model.
+func (p *turnProgressor) processPendingImageMessage(ctx context.Context, msg *Message, taskContent string, subAgentConfigured bool) error {
+	if !subAgentConfigured {
+		return errors.New("no vision sub-agent is configured")
+	}
+	for i := range msg.Images {
+		if msg.Images[i].Data == "" {
+			continue
+		}
+		if err := p.routeImageToVision(ctx, msg, &msg.Images[i], taskContent); err != nil {
+			return err
+		}
+	}
+	msg.Images = nil
+	return nil
+}
+
+// imageDeliveryError builds the typed fail-closed error for a pending delivery.
+func (p *turnProgressor) imageDeliveryError(msg Message, turn int, cause string) error {
+	pending := msg.PendingImageDelivery()
+	return &ImageDeliveryError{AttemptID: ImageDeliveryAttemptID(pending, turn), ImageIDs: ImageDeliveryImageIDs(pending), Cause: cause}
 }
 
 // conversationHasPastedImages scans for user-role messages with unstripped images.
@@ -189,11 +299,21 @@ func (p *turnProgressor) routeImageToVision(ctx context.Context, msg *Message, i
 		Continuation *struct {
 			AgentID string `json:"agent_id"`
 		} `json:"continuation"`
+		Status string `json:"status"`
+		Reason string `json:"reason"`
 		Output string `json:"output"`
 	}
 	if err := json.Unmarshal([]byte(env.Content), &result); err != nil {
 		emitEvent(p.request.Events, output.NewToolCallFinishedEvent(0, "sub_agent", callID, "", err))
 		return fmt.Errorf("unmarshal vision result: %w", err)
+	}
+
+	if result.Status == "failed" {
+		reason := result.Reason
+		if reason == "" {
+			reason = "vision sub-agent failed"
+		}
+		return p.failVisionCall(callID, errors.New(reason))
 	}
 
 	if result.Output == "" {

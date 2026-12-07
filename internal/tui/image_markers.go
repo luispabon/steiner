@@ -27,6 +27,13 @@ func tuiFormatSize(sizeBytes int) string {
 type imageMarker struct {
 	label string
 	image agent.ImageBlock
+	// historyOwned marks a marker restored from a recovery record. Removing it
+	// from the composer must not delete the store file history still references.
+	historyOwned bool
+	// recoveryID names the /image-retry record that restored this marker; empty
+	// for a pasted image. Submitting the marker as a prompt retires that
+	// persisted record; a steer keeps it.
+	recoveryID string
 }
 
 var imageMarkerPattern = regexp.MustCompile(`\[img-\d+\]`)
@@ -43,6 +50,56 @@ func pendingImageBlocks(markers []imageMarker) []agent.ImageBlock {
 		out[i] = m.image
 	}
 	return out
+}
+
+// markersForText returns the pending markers whose labels appear as complete
+// tokens in text.
+func markersForText(text string, markers []imageMarker) []imageMarker {
+	if len(markers) == 0 {
+		return nil
+	}
+	present := make(map[string]struct{})
+	for _, label := range imageMarkerPattern.FindAllString(text, -1) {
+		present[label] = struct{}{}
+	}
+	included := make([]imageMarker, 0, len(markers))
+	for _, marker := range markers {
+		if _, ok := present[marker.label]; ok {
+			included = append(included, marker)
+		}
+	}
+	return included
+}
+
+func imageBlocksForText(text string, markers []imageMarker) []agent.ImageBlock {
+	included := markersForText(text, markers)
+	if len(included) == 0 {
+		return nil
+	}
+	blocks := make([]agent.ImageBlock, 0, len(included))
+	for _, marker := range included {
+		blocks = append(blocks, marker.image)
+	}
+	return blocks
+}
+
+// imageRecoveryIDsForText returns the unique /image-retry records behind the
+// markers included in text, so a submission retires exactly what it resends and
+// nothing else.
+func imageRecoveryIDsForText(text string, markers []imageMarker) []string {
+	var ids []string
+	seen := make(map[string]struct{})
+	for _, marker := range markersForText(text, markers) {
+		if marker.recoveryID == "" {
+			continue
+		}
+		if _, ok := seen[marker.recoveryID]; ok {
+			continue
+		}
+		seen[marker.recoveryID] = struct{}{}
+		ids = append(ids, marker.recoveryID)
+	}
+	return ids
 }
 
 // removeMarkerFromValue removes the first complete marker token whose label
@@ -207,7 +264,7 @@ func (m *Model) pendingImageBlocks() []agent.ImageBlock {
 // removeStoreImage forgets a marker's image in the store, tolerating no store
 // and empty IDs.
 func (m *Model) removeStoreImage(mk imageMarker) {
-	if m.imageStore != nil && mk.image.ID != "" {
+	if m.imageStore != nil && mk.image.ID != "" && !mk.historyOwned {
 		m.imageStore.Remove(mk.image.ID)
 	}
 }

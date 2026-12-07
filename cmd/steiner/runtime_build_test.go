@@ -14,6 +14,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/luispabon/steiner/internal/agent"
 	"github.com/luispabon/steiner/internal/config"
 	"github.com/luispabon/steiner/internal/lsp"
 	"github.com/luispabon/steiner/internal/mcp"
@@ -403,6 +404,96 @@ models:
 		t.Fatal("buildRuntimeWithRoots() claudeSubPool = nil, want non-nil")
 	}
 	closeRuntime(&rt)
+}
+
+// TestBuildRuntimeVisionCapabilitiesFollowAvailability pins that runtime vision
+// routing availability requires delegation registration and a route model that
+// is not known to reject images. An unknown route stays usable.
+func TestBuildRuntimeVisionCapabilitiesFollowAvailability(t *testing.T) {
+	tests := []struct {
+		name             string
+		profileExtra     string
+		baseVision       string
+		extraDefinitions string
+		topLevel         string
+		want             bool
+		wantStates       map[string]agent.VisionState
+	}{
+		{name: "delegation enabled inherits unknown default", want: true},
+		{name: "delegation disabled", topLevel: "sub_agent:\n  enabled: false\n", want: false},
+		{
+			name:             "seeds non-route alias when delegation disabled",
+			extraDefinitions: "    text-only:\n      provider: local\n      id: text-id\n      vision: false\n",
+			topLevel:         "sub_agent:\n  enabled: false\n",
+			want:             false,
+			wantStates: map[string]agent.VisionState{
+				"base":      agent.VisionUnknown,
+				"text-only": agent.VisionIncapable,
+			},
+		},
+		{
+			name:             "explicit capable vision assignment",
+			profileExtra:     "      sub_agents:\n        vision: sighted\n",
+			extraDefinitions: "    sighted:\n      provider: local\n      id: sighted-id\n      vision: true\n",
+			want:             true,
+		},
+		{
+			name:             "explicit incapable vision assignment",
+			profileExtra:     "      sub_agents:\n        vision: text-only\n",
+			extraDefinitions: "    text-only:\n      provider: local\n      id: text-id\n      vision: false\n",
+			want:             false,
+		},
+		{
+			name:       "inherited default incapable",
+			baseVision: "      vision: false\n",
+			want:       false,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			useSeededModelsDevCache(t)
+			projectRoot := t.TempDir()
+			configPath := filepath.Join(projectRoot, "config.yaml")
+			writeFile(t, configPath, `providers:
+  local:
+    type: openai_compat
+    base_url: http://localhost:11434/v1
+models:
+  profiles:
+    default:
+      default_model: base
+`+tt.profileExtra+`  definitions:
+    base:
+      provider: local
+      id: base-id
+`+tt.baseVision+tt.extraDefinitions+tt.topLevel)
+			cmd := &cobra.Command{}
+			cmd.SetIn(strings.NewReader(""))
+			cmd.SetOut(io.Discard)
+			cmd.SetErr(io.Discard)
+			flags := &cliFlags{configPath: configPath, trustProjectConfig: true, exec: true}
+
+			rt, err := buildRuntimeWithRoots(context.Background(), cmd, flags, projectRoot, projectRoot, "")
+			if err != nil {
+				t.Fatalf("buildRuntimeWithRoots() error = %v", err)
+			}
+			t.Cleanup(func() { closeRuntime(&rt) })
+			if rt.imageStore == nil {
+				t.Fatal("runtime image store = nil, want an image store")
+			}
+			if rt.visionCapabilities == nil {
+				t.Fatal("runtime vision capabilities = nil")
+			}
+			if got := rt.visionCapabilities.SubAgentConfigured(); got != tt.want {
+				t.Fatalf("vision SubAgentConfigured = %t, want %t", got, tt.want)
+			}
+			for alias, want := range tt.wantStates {
+				if got := rt.visionCapabilities.Get(alias); got != want {
+					t.Errorf("vision state for %q = %v, want %v", alias, got, want)
+				}
+			}
+		})
+	}
 }
 
 // TestBuildRuntimeWarmsModelsDevIndex pins that runtime construction starts the

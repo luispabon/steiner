@@ -336,12 +336,55 @@ func (d *ConversationDriver) step(ctx context.Context) bool {
 	}
 	snap := d.snapshotLocked()
 	d.unlockEmit()
-	d.save(ctx, d.withDelegationState(snap))
+	if drain.Message.PendingImageDelivery() != nil {
+		if err := d.saveRequiredImageDelivery(ctx, d.withDelegationState(snap)); err != nil {
+			cancel()
+			d.mu.Lock()
+			d.warnLocked(output.ConversationWarningKindSave, fmt.Sprintf("save conversation before image delivery: %v", err))
+			d.abortPendingImageDeliveryLocked(fmt.Errorf("save conversation before image delivery: %w", err))
+			d.settleLocked()
+			d.unlockEmit()
+			return false
+		}
+	} else {
+		d.save(ctx, d.withDelegationState(snap))
+	}
 
 	out, err := d.opts.Run(runCtx, in)
 	cancel()
 	d.finish(ctx, out, err)
 	return true
+}
+
+// saveRequiredImageDelivery persists the checkpoint a pending image delivery
+// needs before it reaches the provider. Unlike save, its failure stops the run.
+func (d *ConversationDriver) saveRequiredImageDelivery(ctx context.Context, snap DriverSnapshot) error {
+	if d.opts.Save == nil {
+		return nil
+	}
+	return d.opts.Save(ctx, snap)
+}
+
+// abortPendingImageDeliveryLocked quarantines the delivery that could not be
+// checkpointed, records its failure event once and leaves the conversation with
+// only its retained unrelated context.
+func (d *ConversationDriver) abortPendingImageDeliveryLocked(cause error) {
+	index := PendingImageDeliveryIndex(d.lineage)
+	if index < 0 {
+		return
+	}
+	pending := d.lineage.Generations[len(d.lineage.Generations)-1].Messages[index].PendingImageDelivery()
+	conversation, lineage, ok := QuarantineImageDelivery(d.lineage, index, ImageRecoveryFailed)
+	if !ok {
+		return
+	}
+	d.conv = conversation
+	d.lineage = lineage
+	records := cloneImageRecoveryRecords(pending.Records)
+	for i := range records {
+		records[i].Status = ImageRecoveryFailed
+	}
+	d.pendingEvents = append(d.pendingEvents, imageDeliveryFailedEvent(ImageDeliveryAttemptID(pending, 0), imageDeliveryCause(cause), records))
 }
 
 // notReadyLocked handles a step whose inbox may not start a run: mid-sequence

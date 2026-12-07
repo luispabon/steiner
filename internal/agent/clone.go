@@ -18,7 +18,7 @@ func cloneMessages(messages []Message) []Message {
 	}
 	out := make([]Message, len(messages))
 	for i := range messages {
-		out[i] = cloneMessage(messages[i])
+		out[i] = cloneMessageWithImageDelivery(cloneMessage(messages[i]))
 	}
 	return out
 }
@@ -114,5 +114,6 @@ func cloneMessageProviderMetadata(metadata *MessageProviderMetadata) *MessagePro
 		cloned.Codex = &codex
 	}
 	cloned.ImagePlaceholders = append([]string(nil), metadata.ImagePlaceholders...)
+	cloned.PendingImageDelivery = clonePendingImageDelivery(metadata.PendingImageDelivery)
 	return cloned
 }

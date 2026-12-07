@@ -50,6 +50,7 @@ func (s *ContextStateManager) PostIngestion(_ context.Context, state RunState) (
 		}
 	}
 	next.Lineage = newConversationLineage(next.Conversation)
+	next.Lineage.ImageRecoveries = cloneImageRecoveryRecords(state.Lineage.ImageRecoveries)
 	return next, nil
 }
 

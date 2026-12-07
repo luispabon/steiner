@@ -170,7 +170,7 @@ func (m reasoningPickerOverlay) render(innerW int) string {
 
 	nameStyle := lipgloss.NewStyle().Foreground(lipgloss.Color(theme.Fg))
 	descStyle := lipgloss.NewStyle().Foreground(lipgloss.Color(theme.FgMute))
-	currentStyle := m.styles.Accent
+	currentStyle := m.styles.PaletteItemCurrent
 
 	for i := m.scrollOffset; i < min(m.scrollOffset+maxDisplay, len(m.candidates)); i++ {
 		opt := m.candidates[i]
@@ -187,10 +187,7 @@ func (m reasoningPickerOverlay) render(innerW int) string {
 			row += " " + descStyle.Render(desc)
 		}
 		if i == m.selection {
-			lines = append(lines, m.styles.PaletteItemActive.
-				Width(innerW).
-				MaxWidth(innerW).
-				Render(m.styles.Accent.Render(selectionPrefix)+row))
+			lines = append(lines, renderFocusedPickerRow(m.styles.PaletteItemActive, m.styles.Accent.Render(selectionPrefix)+row, innerW))
 		} else {
 			lines = append(lines, lipgloss.NewStyle().
 				Width(innerW).

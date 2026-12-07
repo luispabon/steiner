@@ -34,7 +34,7 @@ type phaseDriverHost struct {
 	// images is the phase runtime's image store. Queued and submitted steer
 	// images are imported into it, because their markers name the launching
 	// session's store instead.
-	images *agent.ImageStore
+	images phaseImageStore
 	// canceller cancels sub-agents on the user's behalf.
 	canceller phaseCanceller
 }
@@ -52,7 +52,7 @@ type phaseCanceller interface {
 type phaseControl struct {
 	driver    *agent.ConversationDriver
 	canceller phaseCanceller
-	images    *agent.ImageStore
+	images    phaseImageStore
 	events    output.EventSink
 	gate      *phaseControlGate
 }
@@ -95,25 +95,35 @@ func (g *phaseControlGate) close() {
 }
 
 func (c *phaseControl) Submit(text string, images []agent.ImageBlock) {
+	var failure string
 	run := c.gate.enter(func() {
-		steer := importPhaseSteer(agent.SteerMessage{Text: text, Images: images}, c.images, c.warn)
+		steer, err := importPhaseSteer(agent.SteerMessage{Text: text, Images: images}, c.images)
+		if err != nil {
+			failure = phaseSteerImageFailure(err)
+			return
+		}
 		c.driver.Submit(steer.Text, steer.Images, agent.SubmitMeta{})
 	})
+	// Warnings are emitted after enter returns so a sink that calls back into
+	// control cannot deadlock on the gate. A failed import delivered nothing,
+	// so c.images and the caller's interactive image blocks are unchanged.
 	if !run {
-		// Only this closed-phase warning is emitted outside the gate; import
-		// warnings are emitted inside it by the import path. Emitting it after
-		// enter returns keeps a sink that calls back into control from
-		// deadlocking on the gate.
 		c.warn(phaseSteerClosedWarning)
+		return
+	}
+	if failure != "" {
+		c.warn(failure)
 	}
 }
 
-// warn emits a steer delivery warning to the launching session.
+// warn emits a steer delivery warning to the launching session. An unclassified
+// kind keeps the notice visible: the TUI hides run-kind warnings after a stop
+// error, which is exactly when a late steer fails.
 func (c *phaseControl) warn(message string) {
 	if c.events == nil {
 		return
 	}
-	c.events.Emit(output.NewConversationWarningEvent(output.ConversationWarningKindRun, message))
+	c.events.Emit(output.NewConversationWarningEvent("", message))
 }
 
 func (c *phaseControl) NotifySteer() { c.driver.NotifySteer() }

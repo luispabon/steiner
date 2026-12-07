@@ -80,6 +80,10 @@ const (
 	EventTypeConversationState = "conversation_state"
 	// EventTypeConversationWarning marks a non-fatal conversation driver failure.
 	EventTypeConversationWarning = "conversation_warning"
+	// EventTypeImageDeliveryFailed records one quarantined user image delivery:
+	// the turn stopped instead of sending text without the images. It carries no
+	// image bytes.
+	EventTypeImageDeliveryFailed = "image_delivery_failed"
 	// EventTypeDelegationComplete marks successful sub-agent completion.
 	EventTypeDelegationComplete = "delegation_complete"
 	// EventTypeDelegationFailed marks failed sub-agent completion.

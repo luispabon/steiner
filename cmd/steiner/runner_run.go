@@ -11,6 +11,7 @@ import (
 	"github.com/luispabon/steiner/internal/config"
 	"github.com/luispabon/steiner/internal/delegation"
 	"github.com/luispabon/steiner/internal/diagnostics"
+	"github.com/luispabon/steiner/internal/interactive"
 	"github.com/luispabon/steiner/internal/output"
 	"github.com/luispabon/steiner/internal/prompt"
 	"github.com/luispabon/steiner/internal/provider"
@@ -363,8 +364,10 @@ func buildRunRequest(r cliRunner, setup runnerSetup, activeRegistry *tool.Regist
 	if r.modeGetterFunc != nil {
 		executor = executor.WithModeGetter(r.modeGetterFunc)
 	}
+	cfg := r.liveConfig()
 	visionCapabilities := r.runtime.visionCapabilities
 	if visionCapabilities != nil {
+		syncVisionRouteAvailability(cfg, r.runtime.imageStore, visionCapabilities)
 		visionCapabilities = visionCapabilities.SnapshotWithSubAgentConfigured(visionCapabilities.SubAgentConfigured())
 	}
 	// A nil supervisor must stay a nil interface, not a typed-nil sealer.
@@ -372,7 +375,6 @@ func buildRunRequest(r cliRunner, setup runnerSetup, activeRegistry *tool.Regist
 	if r.runtime.delegationSupervisor != nil {
 		sealer = r.runtime.delegationSupervisor
 	}
-	cfg := r.liveConfig()
 	req := agent.RunRequest{
 		Provider:      setup.provider,
 		Executor:      executor,
@@ -435,6 +437,15 @@ func buildRunRequest(r cliRunner, setup runnerSetup, activeRegistry *tool.Regist
 	req.CompactionFallback = r.compactionFallback(setup, req.TransportSession, req.PromptCacheKey)
 	if r.runtime.usageRecorder != nil {
 		req.UsageRecorder = r.runtime.usageRecorder
+	}
+	// A between-turn drain is the only pending image delivery the driver has not
+	// saved, so the run checkpoints it against the session store before the next
+	// provider attempt. Without a store there is nothing to write to.
+	if hooks.drainInbox != nil && r.runtime.sessionStore != nil && r.sessionID() != "" {
+		store, sessionID := r.runtime.sessionStore, r.sessionID()
+		req.PersistPendingImageDelivery = func(lineage agent.ConversationLineage) error {
+			return interactive.PersistRunLineage(store, sessionID, lineage)
+		}
 	}
 	return req
 }
