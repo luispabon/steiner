@@ -2,6 +2,8 @@ package builtin
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -51,7 +53,10 @@ func TestBashSessionStdinIsDevNull(t *testing.T) {
 	}
 
 	t.Run("state persists after stdin reader", func(t *testing.T) {
-		dir := t.TempDir()
+		dir := filepath.Join(t.TempDir(), "dir with spaces")
+		if err := os.Mkdir(dir, 0o755); err != nil {
+			t.Fatalf("Mkdir %q: %v", dir, err)
+		}
 		run("cd " + shellQuote(bashPath(t, dir)))
 		out, _ := run("pwd")
 		want := bashPath(t, dir)

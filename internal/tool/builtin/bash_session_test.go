@@ -171,7 +171,11 @@ func TestBashSession(t *testing.T) {
 		defer func() { _ = s.Close() }()
 
 		ctx := context.Background()
-		outFile := filepath.Join(t.TempDir(), "heredoc.txt")
+		outDir := filepath.Join(t.TempDir(), "dir with spaces")
+		if err := os.Mkdir(outDir, 0o755); err != nil {
+			t.Fatalf("Mkdir %q: %v", outDir, err)
+		}
+		outFile := filepath.Join(outDir, "heredoc.txt")
 		cmd := fmt.Sprintf("cat > %s << 'EOF'\nline one\nline two\nEOF", shellQuote(bashPath(t, outFile)))
 
 		stdout, stderr, code, err := execSession(ctx, s, cmd)
