@@ -21,7 +21,7 @@ Opening the dashboard shows the stored values at once and refreshes every accoun
 | --- | --- | --- |
 | `codex` | ChatGPT usage and reset-credits endpoints, using your Codex sign-in, plus rate-limit information on normal Codex responses. | Rate-limit windows, the plan, credits, and the banked reset count and expiries. |
 | `claude_subscription` | The `claude` CLI's usage reply, plus the usage check Steiner makes before each turn. | Five-hour and weekly windows, extra weekly windows when reported, and the plan. |
-| `opencode_go` | OpenCode's usage endpoint. | Rolling, weekly, and monthly windows. |
+| `opencode_go` | OpenCode's usage endpoint. See [OpenCode Go key permissions](provider-and-model-setup.md#opencode-go-and-zen). | Rolling, weekly, and monthly windows. |
 | `openrouter` | OpenRouter's key endpoint. | Budgets or the key limit, and daily, weekly, and monthly spend. |
 | `litellm` | LiteLLM's key info endpoint. | The max budget, or spend alone when no max budget is set. |
 | `mistral` | Mistral's billing endpoints. These endpoints are in beta and undocumented. | The plan, and the API and Vibe budgets, each with the used amount, limit, and reset date. |

@@ -142,7 +142,13 @@ Reference its models as `mistral/<model-id>`, for example `mistral/mistral-large
 
 #### OpenCode Go and Zen
 
-Sign in at https://opencode.ai, generate an API key, and export it:
+Sign in at https://opencode.ai and generate an API key. For OpenCode Go, one custom key configuration that allows model access and subscription usage is:
+
+- Models: Request
+- Usage: Read
+- Budgets: Read
+
+Export the key:
 
 ```bash
 export OPENCODE_API_KEY='your-opencode-key'
@@ -155,7 +161,7 @@ providers:
     api_key_env: OPENCODE_API_KEY
 ```
 
-OpenCode Zen uses the same shape with `type: opencode_zen`, for example a provider key `opencode-zen`. Model IDs come from OpenCode: run `steiner models refresh`, then pick one with `/model`. Reference models as `opencode-go/<model-id>` or `opencode-zen/<model-id>`.
+OpenCode Zen uses the same provider configuration shape with `type: opencode_zen`, for example a provider key `opencode-zen`. Model IDs come from OpenCode: run `steiner models refresh`, then pick one with `/model`. Reference models as `opencode-go/<model-id>` or `opencode-zen/<model-id>`.
 
 #### Ollama
 
