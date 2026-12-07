@@ -332,6 +332,8 @@ Custom subprocess tools registered next to the built-ins. The map key is the too
 | `tools.<name>.parameters` | map[string]any | none | JSON Schema fragment for the tool's input. |
 | `tools.<name>.timeout` | duration | none | Required; greater than zero. |
 
+On Windows, each tool process is placed in a kill-on-close Job Object right after it starts, so when it exits normally, descendants still assigned to that job are terminated as the job closes. Other platforms do not clean up descendants after a normal exit, so background processes a tool leaves behind keep running. Attachment is best-effort and happens after the process starts, so a descendant spawned in that short window can escape the job and survive.
+
 ## `project_context` block
 
 Extra files added to the system prompt, under a byte budget. See [Context management](context-management.md).
