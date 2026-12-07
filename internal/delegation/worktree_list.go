@@ -2,8 +2,10 @@ package delegation
 
 import (
 	"context"
+	"encoding/hex"
 	"errors"
 	"fmt"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -109,14 +111,20 @@ var worktreeListGitOutput = gitOutputHost
 func listWorktreeEntriesHost(ctx context.Context, projectRoot string, options HostGitOptions) ([]CodeWorktree, error) {
 	zOut, zErr := worktreeListGitOutput(ctx, projectRoot, options, "worktree", "list", "--porcelain", "-z")
 	if zErr == nil {
+		// Malformed -z output is a protocol error, never a reason to fall back.
 		entries, err := parseWorktreeListPorcelainZ(zOut)
-		if err == nil {
-			return entries, nil
+		if err != nil {
+			return nil, fmt.Errorf("list worktrees: %w", err)
 		}
-		zErr = err
+		return entries, nil
 	}
-
-	// Git before 2.36 has no worktree list -z; fall back to newline porcelain.
+	// Only Git before 2.36, which does not know -z, may fall back.
+	if !isUnsupportedWorktreeListZ(zErr) {
+		return nil, fmt.Errorf("list worktrees: %w", zErr)
+	}
+	if strings.Contains(projectRoot, "\n") {
+		return nil, fmt.Errorf("list worktrees: %w", errors.Join(zErr, errors.New("project root contains a newline; the newline porcelain fallback cannot represent it")))
+	}
 	out, err := worktreeListGitOutput(ctx, projectRoot, options, "worktree", "list", "--porcelain")
 	if err != nil {
 		return nil, fmt.Errorf("list worktrees: %w", errors.Join(zErr, err))
@@ -126,6 +134,13 @@ func listWorktreeEntriesHost(ctx context.Context, projectRoot string, options Ho
 		return nil, fmt.Errorf("list worktrees: %w", errors.Join(zErr, err))
 	}
 	return entries, nil
+}
+
+// isUnsupportedWorktreeListZ reports whether err is Git rejecting the -z
+// option, which older Git reports as a usage error (exit status 129).
+func isUnsupportedWorktreeListZ(err error) bool {
+	var exitErr *exec.ExitError
+	return errors.As(err, &exitErr) && exitErr.ExitCode() == 129
 }
 
 // worktreeRecord accumulates the attributes of one porcelain record.
@@ -141,31 +156,81 @@ func (r *worktreeRecord) reset() {
 	r.seen = false
 }
 
-// add consumes one porcelain attribute. A non-worktree attribute before the
-// worktree line, an empty path, and a duplicate worktree line are protocol
-// errors. Unknown attributes after the worktree line are ignored so newer Git
-// fields do not fail the listing.
+// add consumes one NUL-mode porcelain attribute. A non-worktree attribute
+// before the worktree line, an empty path, and a duplicate worktree line are
+// protocol errors. Unknown attributes after the worktree line are ignored so
+// newer Git fields do not fail the listing.
 func (r *worktreeRecord) add(field string) error {
-	switch {
-	case strings.HasPrefix(field, "worktree "):
-		if r.seen {
-			return errors.New("duplicate worktree attribute")
-		}
-		path := strings.TrimPrefix(field, "worktree ")
-		if path == "" {
-			return errors.New("worktree attribute has an empty path")
-		}
-		r.seen = true
-		r.path = filepath.Clean(filepath.FromSlash(path))
-	case field == "worktree":
-		return errors.New("worktree attribute has an empty path")
-	case !r.seen:
+	handled, err := r.addWorktree(field)
+	if err != nil || handled {
+		return err
+	}
+	if !r.seen {
 		return fmt.Errorf("attribute %q before worktree", field)
-	case strings.HasPrefix(field, "branch "):
+	}
+	if strings.HasPrefix(field, "branch ") {
 		ref := strings.TrimPrefix(field, "branch ")
 		r.branch = strings.TrimPrefix(ref, "refs/heads/")
 	}
 	return nil
+}
+
+// addNewline consumes one newline-mode porcelain attribute. This mode is the
+// old-Git fallback, so it accepts only the attributes that older Git emits and
+// rejects anything else rather than misreading a continuation line.
+func (r *worktreeRecord) addNewline(field string) error {
+	handled, err := r.addWorktree(field)
+	if err != nil || handled {
+		return err
+	}
+	if !r.seen {
+		return fmt.Errorf("attribute %q before worktree", field)
+	}
+	switch {
+	case strings.HasPrefix(field, "branch "):
+		ref := strings.TrimPrefix(field, "branch ")
+		if !strings.HasPrefix(ref, "refs/") {
+			return fmt.Errorf("invalid branch attribute %q", field)
+		}
+		r.branch = strings.TrimPrefix(ref, "refs/heads/")
+	case strings.HasPrefix(field, "HEAD "):
+		if !isObjectID(strings.TrimPrefix(field, "HEAD ")) {
+			return fmt.Errorf("invalid HEAD attribute %q", field)
+		}
+	case field == "detached", field == "bare":
+	case field == "locked", strings.HasPrefix(field, "locked "):
+	case field == "prunable", strings.HasPrefix(field, "prunable "):
+	default:
+		return fmt.Errorf("unknown attribute %q after worktree", field)
+	}
+	return nil
+}
+
+func (r *worktreeRecord) addWorktree(field string) (bool, error) {
+	if field == "worktree" {
+		return false, errors.New("worktree attribute has an empty path")
+	}
+	if !strings.HasPrefix(field, "worktree ") {
+		return false, nil
+	}
+	if r.seen {
+		return false, errors.New("duplicate worktree attribute")
+	}
+	path := strings.TrimPrefix(field, "worktree ")
+	if path == "" {
+		return false, errors.New("worktree attribute has an empty path")
+	}
+	r.seen = true
+	r.path = filepath.Clean(filepath.FromSlash(path))
+	return true, nil
+}
+
+func isObjectID(value string) bool {
+	if len(value) != 40 && len(value) != 64 {
+		return false
+	}
+	_, err := hex.DecodeString(value)
+	return err == nil
 }
 
 func (r *worktreeRecord) entry() (CodeWorktree, bool) {
@@ -183,7 +248,7 @@ func (r *worktreeRecord) entry() (CodeWorktree, bool) {
 // Windows.
 func parseWorktreeListPorcelainZ(out string) ([]CodeWorktree, error) {
 	if out == "" {
-		return nil, nil
+		return nil, errors.New("worktree list output is empty")
 	}
 	if !strings.HasSuffix(out, "\x00\x00") {
 		return nil, errors.New("worktree list output is missing its record terminator")
@@ -206,26 +271,50 @@ func parseWorktreeListPorcelainZ(out string) ([]CodeWorktree, error) {
 }
 
 // parseWorktreeListPorcelainNewline parses git worktree list --porcelain
-// output. Records end at an empty line; EOF also ends the last record. This is
-// the fallback for Git older than 2.36, which lacks -z, so a path containing a
-// newline cannot be represented in this mode.
+// output. This is the fallback for Git older than 2.36, which lacks -z. Real
+// Git ends the listing with a blank line, so non-empty output must end in two
+// newlines. Only older-Git attributes are accepted, records are terminator
+// delimited, and duplicate paths are rejected because a path containing a
+// newline would otherwise be misread as a second entry.
 func parseWorktreeListPorcelainNewline(out string) ([]CodeWorktree, error) {
+	if out == "" {
+		return nil, errors.New("worktree list output is empty")
+	}
+	if !strings.HasSuffix(out, "\n\n") {
+		return nil, errors.New("worktree list output is missing its final blank record terminator")
+	}
 	var worktrees []CodeWorktree
 	var record worktreeRecord
+	flush := func() error {
+		entry, ok := record.entry()
+		record.reset()
+		if !ok {
+			return nil
+		}
+		for _, existing := range worktrees {
+			if samePath(existing.Path, entry.Path) {
+				return fmt.Errorf("duplicate worktree path %q", entry.Path)
+			}
+		}
+		worktrees = append(worktrees, entry)
+		return nil
+	}
 	for _, line := range strings.Split(out, "\n") {
 		if line == "" {
-			if entry, ok := record.entry(); ok {
-				worktrees = append(worktrees, entry)
+			if err := flush(); err != nil {
+				return nil, err
 			}
-			record.reset()
 			continue
 		}
-		if err := record.add(line); err != nil {
+		if err := record.addNewline(line); err != nil {
 			return nil, err
 		}
 	}
-	if entry, ok := record.entry(); ok {
-		worktrees = append(worktrees, entry)
+	if err := flush(); err != nil {
+		return nil, err
+	}
+	if len(worktrees) == 0 {
+		return nil, errors.New("worktree list output has no records")
 	}
 	return worktrees, nil
 }

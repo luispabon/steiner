@@ -99,9 +99,9 @@ func TestSpacedProjectRoot_ProvisionRefusesRegisteredWorktree(t *testing.T) {
 }
 
 // TestProvisionCodeWorktree_FailsClosedWhenRegisteredListFails simulates Git
-// where both porcelain modes fail after git worktree prune succeeded.
-// Provisioning must stop before RemoveAll, surface both errors, and leave the
-// registered checkout intact.
+// where -z is unsupported and the newline retry fails after git worktree prune
+// succeeded. Provisioning must stop before RemoveAll, surface both errors, and
+// leave the registered checkout intact.
 func TestProvisionCodeWorktree_FailsClosedWhenRegisteredListFails(t *testing.T) {
 	ctx := context.Background()
 	repo := setupTestRepo(t)
@@ -118,9 +118,9 @@ func TestProvisionCodeWorktree_FailsClosedWhenRegisteredListFails(t *testing.T) 
 
 	original := worktreeListGitOutput
 	t.Cleanup(func() { worktreeListGitOutput = original })
-	worktreeListGitOutput = func(_ context.Context, _ string, _ HostGitOptions, args ...string) (string, error) {
+	worktreeListGitOutput = func(ctx context.Context, _ string, _ HostGitOptions, args ...string) (string, error) {
 		if slices.Contains(args, "-z") {
-			return "", errors.New("simulated git without -z")
+			return "", gitExit129Error(ctx, t)
 		}
 		return "", errors.New("simulated newline listing failure")
 	}
@@ -129,12 +129,58 @@ func TestProvisionCodeWorktree_FailsClosedWhenRegisteredListFails(t *testing.T) 
 	if !errors.Is(err, ErrWorktreeProvisioning) {
 		t.Fatalf("provision error = %v, want ErrWorktreeProvisioning", err)
 	}
-	for _, want := range []string{"list registered worktrees", "simulated git without -z", "simulated newline listing failure"} {
+	for _, want := range []string{"list registered worktrees", "unknown switch `z'", "simulated newline listing failure"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("provision error = %v, want %q surfaced", err, want)
 		}
 	}
 	if got, rerr := os.ReadFile(sentinel); rerr != nil || string(got) != "keep me" {
 		t.Fatalf("registered worktree data lost after listing failure: got %q, error %v", got, rerr)
+	}
+}
+
+// TestProvisionCodeWorktree_Exit129FallbackRefusesRegisteredWorktree simulates
+// old Git (exit 129 for -z) whose newline listing reports the registered
+// worktree. Provisioning must refuse and preserve its uncommitted work.
+func TestProvisionCodeWorktree_Exit129FallbackRefusesRegisteredWorktree(t *testing.T) {
+	ctx := context.Background()
+	repo := setupTestRepo(t)
+	t.Cleanup(resetProcessHashForTesting)
+
+	first, err := ProvisionCodeWorktree(ctx, repo, "fallback-dup")
+	if err != nil {
+		t.Fatalf("first provision: %v", err)
+	}
+	sentinel := filepath.Join(first.Path, "sentinel.txt")
+	if err := os.WriteFile(sentinel, []byte("keep me"), 0o644); err != nil {
+		t.Fatalf("write sentinel file: %v", err)
+	}
+	head := strings.TrimSpace(runCmdOutput(t, repo, "git", "rev-parse", "HEAD"))
+	newlineOut := "worktree " + filepath.ToSlash(first.Path) + "\nHEAD " + head +
+		"\nbranch refs/heads/" + first.Branch + "\n\n"
+
+	original := worktreeListGitOutput
+	t.Cleanup(func() { worktreeListGitOutput = original })
+	calls := 0
+	worktreeListGitOutput = func(ctx context.Context, _ string, _ HostGitOptions, args ...string) (string, error) {
+		calls++
+		if slices.Contains(args, "-z") {
+			return "", gitExit129Error(ctx, t)
+		}
+		return newlineOut, nil
+	}
+
+	_, err = ProvisionCodeWorktree(ctx, repo, "fallback-dup")
+	if !errors.Is(err, ErrWorktreeProvisioning) {
+		t.Fatalf("provision error = %v, want ErrWorktreeProvisioning", err)
+	}
+	if !strings.Contains(err.Error(), "refusing to overwrite") {
+		t.Errorf("provision error = %v, want registered-worktree refusal", err)
+	}
+	if calls != 2 {
+		t.Errorf("git listing invoked %d times, want 2 (-z then newline)", calls)
+	}
+	if got, rerr := os.ReadFile(sentinel); rerr != nil || string(got) != "keep me" {
+		t.Fatalf("registered worktree data lost after fallback: got %q, error %v", got, rerr)
 	}
 }

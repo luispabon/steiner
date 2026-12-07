@@ -3,10 +3,13 @@ package delegation
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -98,34 +101,155 @@ func TestParseWorktreeListPorcelain_NormalizesAndFiltersPaths(t *testing.T) {
 	}
 }
 
-// TestParseWorktreeListPorcelainNewline_SpacesAndMissingFinalBlank checks the
-// pre-2.36 fallback parser keeps full paths with spaces and accepts EOF as the
-// end of the last record.
-func TestParseWorktreeListPorcelainNewline_SpacesAndMissingFinalBlank(t *testing.T) {
-	const pathRaw = "/repo/Parent Dir/.steiner/worktrees/h/b/agent with space"
-	cases := []struct {
-		name string
-		out  string
-	}{
-		{"blank line terminator", "worktree " + pathRaw + "\nHEAD 1\nbranch refs/heads/delegate/space\n\n"},
-		{"EOF without trailing newline", "worktree " + pathRaw + "\nHEAD 1\nbranch refs/heads/delegate/space"},
+const (
+	porcelainTestHEAD   = "1111111111111111111111111111111111111111"
+	porcelainTestHEAD64 = "1111111111111111111111111111111111111111111111111111111111111111"
+)
+
+// gitExit129Error obtains the same wrapped exit status older Git returns for
+// the unsupported -z option by running this test binary as a helper process.
+func gitExit129Error(ctx context.Context, t *testing.T) error {
+	t.Helper()
+	cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=TestExit129HelperProcess")
+	cmd.Env = append(os.Environ(), "STEINER_TEST_EXIT_CODE=129")
+	err := cmd.Run()
+	var exitErr *exec.ExitError
+	if !errors.As(err, &exitErr) || exitErr.ExitCode() != 129 {
+		t.Fatalf("setup: helper process error = %v, want exit code 129", err)
 	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			entries, err := parseWorktreeListPorcelainNewline(tc.out)
-			if err != nil {
-				t.Fatalf("parseWorktreeListPorcelainNewline: %v", err)
-			}
-			if len(entries) != 1 {
-				t.Fatalf("parsed %d entries, want 1", len(entries))
-			}
-			if want := filepath.Clean(filepath.FromSlash(pathRaw)); entries[0].Path != want {
-				t.Errorf("path = %q, want %q", entries[0].Path, want)
-			}
-			if entries[0].Branch != "delegate/space" {
-				t.Errorf("branch = %q, want delegate/space", entries[0].Branch)
+	return fmt.Errorf("git worktree list --porcelain -z: %w: unknown switch `z'", err)
+}
+
+// TestExit129HelperProcess exits with STEINER_TEST_EXIT_CODE when set by
+// gitExit129Error.
+func TestExit129HelperProcess(t *testing.T) {
+	value := os.Getenv("STEINER_TEST_EXIT_CODE")
+	if value == "" {
+		t.Skip("helper process only")
+	}
+	code, err := strconv.Atoi(value)
+	if err != nil {
+		os.Exit(2)
+	}
+	os.Exit(code)
+}
+
+// TestGitOutputHostPreservesExit129 verifies the real host Git wrapper keeps
+// the exec.ExitError reachable so the -z fallback can detect the usage status.
+func TestGitOutputHostPreservesExit129(t *testing.T) {
+	repo := setupTestRepo(t)
+	_, err := gitOutputHost(context.Background(), repo, HostGitOptions{Env: os.Environ()}, "worktree", "list", "--unsupported-option")
+	if err == nil {
+		t.Fatal("gitOutputHost accepted an unsupported worktree option")
+	}
+	if !isUnsupportedWorktreeListZ(err) {
+		t.Fatalf("gitOutputHost error = %v, want an exit-129 usage error", err)
+	}
+}
+
+// TestParseWorktreeListPorcelainNewline_Spaces checks the pre-2.36 fallback
+// parser keeps full paths with spaces and requires the final blank line real
+// Git emits.
+func TestParseWorktreeListPorcelainNewline_Spaces(t *testing.T) {
+	const pathRaw = "/repo/Parent Dir/.steiner/worktrees/h/b/agent with space"
+	out := "worktree " + pathRaw + "\nHEAD " + porcelainTestHEAD + "\nbranch refs/heads/delegate/space\n\n"
+	entries, err := parseWorktreeListPorcelainNewline(out)
+	if err != nil {
+		t.Fatalf("parseWorktreeListPorcelainNewline: %v", err)
+	}
+	if len(entries) != 1 {
+		t.Fatalf("parsed %d entries, want 1", len(entries))
+	}
+	if want := filepath.Clean(filepath.FromSlash(pathRaw)); entries[0].Path != want {
+		t.Errorf("path = %q, want %q", entries[0].Path, want)
+	}
+	if entries[0].Branch != "delegate/space" {
+		t.Errorf("branch = %q, want delegate/space", entries[0].Branch)
+	}
+}
+
+// TestParseWorktreeListPorcelainNewline_StrictAttributes accepts only the
+// attributes older Git emits and rejects everything else.
+func TestParseWorktreeListPorcelainNewline_StrictAttributes(t *testing.T) {
+	valid := []string{
+		"worktree /p/a\nHEAD " + porcelainTestHEAD + "\n\n",
+		"worktree /p/a\nHEAD " + porcelainTestHEAD64 + "\n\n",
+		"worktree /p/a\nHEAD " + porcelainTestHEAD + "\nbranch refs/heads/delegate/a\n\n",
+		"worktree /p/a\nHEAD " + porcelainTestHEAD + "\ndetached\n\n",
+		"worktree /p/a\nHEAD " + porcelainTestHEAD + "\nbare\n\n",
+		"worktree /p/a\nHEAD " + porcelainTestHEAD + "\nlocked\n\n",
+		"worktree /p/a\nHEAD " + porcelainTestHEAD + "\nlocked in use\n\n",
+		"worktree /p/a\nHEAD " + porcelainTestHEAD + "\nprunable\n\n",
+		"worktree /p/a\nHEAD " + porcelainTestHEAD + "\nprunable stale\n\n",
+	}
+	for i, out := range valid {
+		entries, err := parseWorktreeListPorcelainNewline(out)
+		if err != nil {
+			t.Errorf("valid output %d rejected: %v", i, err)
+			continue
+		}
+		if len(entries) != 1 {
+			t.Errorf("valid output %d parsed %d entries, want 1", i, len(entries))
+		}
+	}
+
+	invalid := []string{
+		"worktree /p/a\nHEAD 1\n\n",
+		"worktree /p/a\nHEAD " + porcelainTestHEAD[1:] + "\n\n",
+		"worktree /p/a\nHEAD 111111111111111111111111111111111111111g\n\n",
+		"worktree /p/a\nHEAD " + porcelainTestHEAD + "\nbranch main\n\n",
+		"worktree /p/a\nHEAD " + porcelainTestHEAD + "\nunknown attribute\n\n",
+	}
+	for i, out := range invalid {
+		if _, err := parseWorktreeListPorcelainNewline(out); err == nil {
+			t.Errorf("invalid output %d accepted: %q", i, out)
+		}
+	}
+}
+
+// TestParseWorktreeListPorcelainNewline_RequiresTerminatorAndRecords rejects
+// empty output, a listing with no records, and output missing the final blank
+// line.
+func TestParseWorktreeListPorcelainNewline_RequiresTerminatorAndRecords(t *testing.T) {
+	cases := map[string]string{
+		"empty":               "",
+		"no records":          "\n\n",
+		"missing final blank": "worktree /p\nHEAD " + porcelainTestHEAD + "\n",
+		"no trailing newline": "worktree /p\nHEAD " + porcelainTestHEAD,
+	}
+	for name, out := range cases {
+		t.Run(name, func(t *testing.T) {
+			if _, err := parseWorktreeListPorcelainNewline(out); err == nil {
+				t.Errorf("accepted newline output %q", out)
 			}
 		})
+	}
+}
+
+// TestParseWorktreeListPorcelainNewline_RejectsDuplicateAndContinuationPaths
+// rejects a repeated path under samePath and a newline inside a path, which
+// would otherwise appear as a continuation line and a phantom second record.
+func TestParseWorktreeListPorcelainNewline_RejectsDuplicateAndContinuationPaths(t *testing.T) {
+	exact := "worktree /p/.steiner/worktrees/h/a\nHEAD " + porcelainTestHEAD + "\nbranch refs/heads/delegate/a\n\n" +
+		"worktree /p/.steiner/worktrees/h/a\nHEAD " + porcelainTestHEAD + "\nbranch refs/heads/delegate/b\n\n"
+	if _, err := parseWorktreeListPorcelainNewline(exact); err == nil {
+		t.Error("duplicate worktree path accepted")
+	}
+
+	continuation := "worktree /p/.steiner/worktrees/h/a\nHEAD " + porcelainTestHEAD + "\nbranch refs/heads/delegate/a\n\n" +
+		"worktree /p/.steiner/worktrees/h/a\nb\nHEAD " + porcelainTestHEAD + "\nbranch refs/heads/delegate/b\n\n"
+	if _, err := parseWorktreeListPorcelainNewline(continuation); err == nil {
+		t.Error("newline continuation in a worktree path accepted")
+	}
+
+	mixed := "worktree " + strings.ToUpper("/p/.steiner/worktrees/h/a") + "\nHEAD " + porcelainTestHEAD + "\n\n" +
+		"worktree /p/.steiner/worktrees/h/a\nHEAD " + porcelainTestHEAD + "\n\n"
+	_, err := parseWorktreeListPorcelainNewline(mixed)
+	if runtime.GOOS == "windows" && err == nil {
+		t.Error("case-variant duplicate accepted on Windows")
+	}
+	if runtime.GOOS != "windows" && err != nil {
+		t.Errorf("case-variant paths rejected on Unix: %v", err)
 	}
 }
 
@@ -141,12 +265,12 @@ func TestParseWorktreeListPorcelain_MalformedInputFails(t *testing.T) {
 		{
 			name:  "attribute before worktree",
 			zOut:  "HEAD 1\x00branch refs/heads/delegate/ghost\x00\x00",
-			nlOut: "HEAD 1\nbranch refs/heads/delegate/ghost\n\n",
+			nlOut: "HEAD " + porcelainTestHEAD + "\nbranch refs/heads/delegate/ghost\n\n",
 		},
 		{
 			name:  "empty path",
 			zOut:  "worktree \x00HEAD 1\x00\x00",
-			nlOut: "worktree \nHEAD 1\n\n",
+			nlOut: "worktree \nHEAD " + porcelainTestHEAD + "\n\n",
 		},
 		{
 			name:  "duplicate worktree",
@@ -166,10 +290,11 @@ func TestParseWorktreeListPorcelain_MalformedInputFails(t *testing.T) {
 	}
 }
 
-// TestParseWorktreeListPorcelainZ_RequiresRecordTerminator rejects NUL output
-// that lacks the empty field closing the final record.
+// TestParseWorktreeListPorcelainZ_RequiresRecordTerminator rejects empty NUL
+// output and output that lacks the empty field closing the final record.
 func TestParseWorktreeListPorcelainZ_RequiresRecordTerminator(t *testing.T) {
 	for _, out := range []string{
+		"",
 		"worktree /p\x00HEAD 1",
 		"worktree /p\x00HEAD 1\x00",
 		"worktree /p\x00",
@@ -180,8 +305,9 @@ func TestParseWorktreeListPorcelainZ_RequiresRecordTerminator(t *testing.T) {
 	}
 }
 
-// TestParseWorktreeListPorcelain_UnknownAttributesAndReset allows unknown
-// attributes after the worktree line and clears record state between entries.
+// TestParseWorktreeListPorcelain_UnknownAttributesAndReset keeps NUL mode
+// tolerant of unknown attributes, resets record state between entries, and
+// accepts only known newline-mode attributes.
 func TestParseWorktreeListPorcelain_UnknownAttributesAndReset(t *testing.T) {
 	zOut := "worktree /p/.steiner/worktrees/h/a\x00HEAD 1\x00detached\x00locked in use\x00branch refs/heads/delegate/a\x00\x00" +
 		"worktree /p/.steiner/worktrees/h/b\x00HEAD 2\x00prunable stale\x00\x00"
@@ -196,8 +322,8 @@ func TestParseWorktreeListPorcelain_UnknownAttributesAndReset(t *testing.T) {
 		t.Errorf("NUL branches = %q, %q; want delegate/a then empty", zEntries[0].Branch, zEntries[1].Branch)
 	}
 
-	nlOut := "worktree /p/a\nHEAD 1\nlocked reason\nbranch refs/heads/delegate/a\n\n" +
-		"worktree /p/b\nHEAD 2\ndetached\n"
+	nlOut := "worktree /p/a\nHEAD " + porcelainTestHEAD + "\nlocked reason\nbranch refs/heads/delegate/a\n\n" +
+		"worktree /p/b\nHEAD " + porcelainTestHEAD + "\ndetached\n\n"
 	nlEntries, err := parseWorktreeListPorcelainNewline(nlOut)
 	if err != nil {
 		t.Fatalf("parseWorktreeListPorcelainNewline: %v", err)
@@ -210,53 +336,126 @@ func TestParseWorktreeListPorcelain_UnknownAttributesAndReset(t *testing.T) {
 	}
 }
 
-// TestListWorktreeEntriesHost_FallsBackToNewlinePorcelain simulates Git older
-// than 2.36 and a corrupt -z response; both must retry newline porcelain and
-// only use its parsed result.
+// TestGitWorktreePorcelainNewlineEndsWithBlankLine confirms the real Git
+// terminator the fallback parser requires.
+func TestGitWorktreePorcelainNewlineEndsWithBlankLine(t *testing.T) {
+	ctx := context.Background()
+	repo := setupTestRepo(t)
+	t.Cleanup(resetProcessHashForTesting)
+	if _, err := ProvisionCodeWorktree(ctx, repo, "porcelain-terminator"); err != nil {
+		t.Fatalf("provision worktree: %v", err)
+	}
+	out, err := gitOutputHost(ctx, repo, HostGitOptions{Env: os.Environ()}, "worktree", "list", "--porcelain")
+	if err != nil {
+		t.Fatalf("git worktree list --porcelain: %v", err)
+	}
+	if !strings.HasSuffix(out, "\n\n") {
+		t.Fatalf("porcelain output does not end with a blank line: %q", out[len(out)-16:])
+	}
+	entries, err := parseWorktreeListPorcelainNewline(out)
+	if err != nil {
+		t.Fatalf("parse real Git porcelain: %v", err)
+	}
+	if len(entries) < 2 {
+		t.Fatalf("parsed %d entries, want at least 2", len(entries))
+	}
+}
+
+// TestListWorktreeEntriesHost_FallsBackToNewlinePorcelain simulates the Git
+// usage error (exit 129) for -z and requires the newline retry.
 func TestListWorktreeEntriesHost_FallsBackToNewlinePorcelain(t *testing.T) {
 	const pathRaw = "/repo/Parent Dir/.steiner/worktrees/h/b/agent with space"
-	newlineOut := "worktree " + pathRaw + "\nHEAD 1\nbranch refs/heads/delegate/space\n\n"
-	cases := []struct {
-		name    string
-		zOutput string
-		zErr    error
-	}{
-		{"git without -z", "", errors.New("unknown switch `z'")},
-		{"malformed -z output", "worktree /repo/truncated", nil},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			original := worktreeListGitOutput
-			t.Cleanup(func() { worktreeListGitOutput = original })
-			var argsSeen [][]string
-			worktreeListGitOutput = func(_ context.Context, _ string, _ HostGitOptions, args ...string) (string, error) {
-				argsSeen = append(argsSeen, args)
-				if slices.Contains(args, "-z") {
-					return tc.zOutput, tc.zErr
-				}
-				return newlineOut, nil
-			}
+	newlineOut := "worktree " + pathRaw + "\nHEAD " + porcelainTestHEAD + "\nbranch refs/heads/delegate/space\n\n"
 
-			entries, err := listWorktreeEntriesHost(context.Background(), "/repo", HostGitOptions{})
-			if err != nil {
-				t.Fatalf("listWorktreeEntriesHost: %v", err)
-			}
-			if len(entries) != 1 {
-				t.Fatalf("parsed %d entries, want 1", len(entries))
-			}
-			if want := filepath.Clean(filepath.FromSlash(pathRaw)); entries[0].Path != want {
-				t.Errorf("path = %q, want %q", entries[0].Path, want)
-			}
-			if len(argsSeen) != 2 {
-				t.Fatalf("git invoked %d times, want 2: %v", len(argsSeen), argsSeen)
-			}
-			if !slices.Contains(argsSeen[0], "-z") {
-				t.Errorf("first invocation = %v, want -z porcelain", argsSeen[0])
-			}
-			if slices.Contains(argsSeen[1], "-z") {
-				t.Errorf("second invocation = %v, want newline porcelain", argsSeen[1])
-			}
-		})
+	original := worktreeListGitOutput
+	t.Cleanup(func() { worktreeListGitOutput = original })
+	var argsSeen [][]string
+	worktreeListGitOutput = func(ctx context.Context, _ string, _ HostGitOptions, args ...string) (string, error) {
+		argsSeen = append(argsSeen, args)
+		if slices.Contains(args, "-z") {
+			return "", gitExit129Error(ctx, t)
+		}
+		return newlineOut, nil
+	}
+
+	entries, err := listWorktreeEntriesHost(context.Background(), "/repo", HostGitOptions{})
+	if err != nil {
+		t.Fatalf("listWorktreeEntriesHost: %v", err)
+	}
+	if len(entries) != 1 {
+		t.Fatalf("parsed %d entries, want 1", len(entries))
+	}
+	if want := filepath.Clean(filepath.FromSlash(pathRaw)); entries[0].Path != want {
+		t.Errorf("path = %q, want %q", entries[0].Path, want)
+	}
+	if len(argsSeen) != 2 {
+		t.Fatalf("git invoked %d times, want 2: %v", len(argsSeen), argsSeen)
+	}
+	if !slices.Contains(argsSeen[0], "-z") {
+		t.Errorf("first invocation = %v, want -z porcelain", argsSeen[0])
+	}
+	if slices.Contains(argsSeen[1], "-z") {
+		t.Errorf("second invocation = %v, want newline porcelain", argsSeen[1])
+	}
+}
+
+// TestListWorktreeEntriesHost_MalformedZOutputDoesNotFallBack makes a
+// successful -z response malformed and requires a hard error without a retry.
+func TestListWorktreeEntriesHost_MalformedZOutputDoesNotFallBack(t *testing.T) {
+	original := worktreeListGitOutput
+	t.Cleanup(func() { worktreeListGitOutput = original })
+	calls := 0
+	worktreeListGitOutput = func(_ context.Context, _ string, _ HostGitOptions, _ ...string) (string, error) {
+		calls++
+		return "worktree /repo/truncated", nil
+	}
+
+	_, err := listWorktreeEntriesHost(context.Background(), "/repo", HostGitOptions{})
+	if err == nil {
+		t.Fatal("malformed -z output did not fail the listing")
+	}
+	if calls != 1 {
+		t.Errorf("git invoked %d times, want 1 with no fallback", calls)
+	}
+}
+
+// TestListWorktreeEntriesHost_NonUsageErrorDoesNotFallBack propagates errors
+// other than the exit-129 unsupported-option status.
+func TestListWorktreeEntriesHost_NonUsageErrorDoesNotFallBack(t *testing.T) {
+	original := worktreeListGitOutput
+	t.Cleanup(func() { worktreeListGitOutput = original })
+	calls := 0
+	worktreeListGitOutput = func(_ context.Context, _ string, _ HostGitOptions, _ ...string) (string, error) {
+		calls++
+		return "", errors.New("simulated repository failure")
+	}
+
+	_, err := listWorktreeEntriesHost(context.Background(), "/repo", HostGitOptions{})
+	if err == nil || !strings.Contains(err.Error(), "simulated repository failure") {
+		t.Fatalf("listing error = %v, want the simulated failure surfaced", err)
+	}
+	if calls != 1 {
+		t.Errorf("git invoked %d times, want 1 with no fallback", calls)
+	}
+}
+
+// TestListWorktreeEntriesHost_RejectsNewlineProjectRoot refuses the newline
+// fallback when the project root itself contains a newline.
+func TestListWorktreeEntriesHost_RejectsNewlineProjectRoot(t *testing.T) {
+	original := worktreeListGitOutput
+	t.Cleanup(func() { worktreeListGitOutput = original })
+	calls := 0
+	worktreeListGitOutput = func(ctx context.Context, _ string, _ HostGitOptions, _ ...string) (string, error) {
+		calls++
+		return "", gitExit129Error(ctx, t)
+	}
+
+	_, err := listWorktreeEntriesHost(context.Background(), "/repo\nroot", HostGitOptions{})
+	if err == nil || !strings.Contains(err.Error(), "newline") {
+		t.Fatalf("listing error = %v, want newline project root rejection", err)
+	}
+	if calls != 1 {
+		t.Errorf("git invoked %d times, want 1 with no fallback", calls)
 	}
 }
 
