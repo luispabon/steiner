@@ -100,9 +100,17 @@ func TestAttachExitedProcess(t *testing.T) {
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
-	if err := cmd.Wait(); err != nil {
-		t.Fatal(err)
-	}
+	t.Cleanup(func() {
+		if err := cmd.Wait(); err != nil {
+			var exitErr *exec.ExitError
+			if !errors.As(err, &exitErr) {
+				t.Errorf("wait for exited process: %v", err)
+			}
+		}
+	})
+	processHandle := openSyncProcess(t, uint32(cmd.Process.Pid))
+	defer windows.CloseHandle(processHandle)
+	waitExited(t, processHandle)
 	if _, err := Attach(cmd); err == nil {
 		t.Fatal("Attach on exited process succeeded")
 	}

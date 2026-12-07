@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os/exec"
+	"runtime"
 	"sync"
 	"unsafe"
 
@@ -20,6 +21,9 @@ type Tree struct {
 }
 
 // Attach adds a started command's process to a kill-on-close Job Object.
+// The caller must not call Wait or Release on cmd.Process until Attach returns,
+// and must not do so concurrently with Attach. Attachment is best-effort after
+// process start, so descendants may be created before the job assignment.
 func Attach(cmd *exec.Cmd) (*Tree, error) {
 	if cmd == nil || cmd.Process == nil {
 		return nil, errors.New("attach process tree: command has not been started")
@@ -40,6 +44,7 @@ func Attach(cmd *exec.Cmd) (*Tree, error) {
 		return nil, cleanup(fmt.Errorf("configure process tree job object: %w", err))
 	}
 	process, err := windows.OpenProcess(windows.PROCESS_SET_QUOTA|windows.PROCESS_TERMINATE, false, uint32(cmd.Process.Pid))
+	runtime.KeepAlive(cmd.Process)
 	if err != nil {
 		return nil, cleanup(fmt.Errorf("open process for tree attachment: %w", err))
 	}
