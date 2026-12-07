@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"sync"
 	"time"
@@ -255,8 +256,14 @@ func (l *claudeLedger) commit(attempts []claudeLedgerRecord) error {
 	return nil
 }
 
-// claudeLedgerSyncDir fsyncs dir so a rename inside it is durable.
+// claudeLedgerSyncDir fsyncs dir so a rename inside it is durable. Windows cannot
+// fsync a directory: FlushFileBuffers needs a writable handle and os.Open opens
+// read-only. NTFS journals metadata, so the rename still replays after a crash,
+// but that durability is weaker than a POSIX directory fsync.
 func claudeLedgerSyncDir(dir string) error {
+	if runtime.GOOS == "windows" {
+		return nil
+	}
 	d, err := os.Open(dir)
 	if err != nil {
 		return fmt.Errorf("open attempt ledger dir: %w", err)
