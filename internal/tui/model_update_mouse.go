@@ -241,6 +241,10 @@ func (m *Model) handleMouseReleaseMsg(msg mouseReleaseMsg) (tea.Model, tea.Cmd) 
 		return m, nil
 	}
 
+	return m.finishMouseRelease(msg)
+}
+
+func (m *Model) finishMouseRelease(msg mouseReleaseMsg) (tea.Model, tea.Cmd) {
 	clampedX, clampedY := m.clampToRegion(msg.x, msg.y, m.activeRegion)
 	m.selection.end = m.anchorPoint(clampedX, clampedY)
 	m.anchorViewportSelectionEnd()
@@ -251,22 +255,7 @@ func (m *Model) handleMouseReleaseMsg(msg mouseReleaseMsg) (tea.Model, tea.Cmd) 
 	if m.activeRegion == regionViewport {
 		isClick = !m.pressDragged && m.withinClickSlop(msg.x, msg.y)
 	}
-	if !isClick {
-		m.selection.active = false
-		var text string
-		if m.activeRegion == regionViewport {
-			text = m.extractViewportText()
-		} else {
-			left, right := m.selectionHighlightBounds()
-			m.flushScreenFrame()
-			text = extractText(m.screenLines, m.selection, left, right)
-		}
-		if text != "" {
-			m.mousePressX = -1
-			m.mousePressY = -1
-			cmd = copyToClipboard(text)
-		}
-	} else {
+	if isClick {
 		m.selection = m.selection.clear()
 		if m.activeRegion == regionViewport && msg.y >= m.viewportContentTopRow() && msg.y <= m.viewportContentBottomRow() {
 			if m.handleLeftClick(msg.x, msg.y) {
@@ -275,10 +264,27 @@ func (m *Model) handleMouseReleaseMsg(msg mouseReleaseMsg) (tea.Model, tea.Cmd) 
 		} else {
 			m.lastToggle.valid = false
 		}
+	} else {
+		cmd = m.finishMouseDragSelection()
 	}
-	m.mousePressX = -1
-	m.mousePressY = -1
+	m.mousePressX, m.mousePressY = -1, -1
 	return m, cmd
+}
+
+func (m *Model) finishMouseDragSelection() tea.Cmd {
+	m.selection.active = false
+	var text string
+	if m.activeRegion == regionViewport {
+		text = m.extractViewportText()
+	} else {
+		left, right := m.selectionHighlightBounds()
+		m.flushScreenFrame()
+		text = extractText(m.screenLines, m.selection, left, right)
+	}
+	if text != "" {
+		return copyToClipboard(text)
+	}
+	return nil
 }
 
 // handleDragAutoScrollTick scrolls one line per tick while the drag hovers

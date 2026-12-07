@@ -48,36 +48,65 @@ func (m *Model) toggleTargetAt(contentLine int) (toggleTarget, bool) {
 	case segmentToolCall:
 		return toolToggleTarget(seg.toolData)
 	case segmentToolCallGroup:
-		idx := m.content.toolCallGroupEntryAtRow(seg.toolGroupData, row, m.contentRenderWidth())
-		if idx < 0 || idx >= len(seg.toolGroupData.entries) {
-			return toggleTarget{}, false
-		}
-		return toolToggleTarget(seg.toolGroupData.entries[idx])
+		return m.toolGroupToggleTarget(seg, row)
 	case segmentDelegation:
-		if m.delegationRowInSegment(seg.delegData, row) < 0 {
-			return toggleTarget{}, false
-		}
-		return delegationToggleTarget(seg.delegData, m.delegationRowInSegment(seg.delegData, row))
+		return m.delegationSegmentToggleTarget(seg, row)
 	case segmentDelegationGroup:
-		idx, entryRow := m.content.delegationGroupEntryAtRow(seg.delegGroupData, row, m.contentRenderWidth())
-		if idx < 0 || idx >= len(seg.delegGroupData.entries) {
-			return toggleTarget{}, false
-		}
-		action := m.delegationRowAction(seg.delegGroupData.entries[idx], entryRow)
-		if action < 0 {
-			return toggleTarget{}, false
-		}
-		return delegationToggleTarget(seg.delegGroupData.entries[idx], action)
+		return m.delegationGroupToggleTarget(seg, row)
 	case segmentThinkingBlock:
-		if seg.thinkData != nil {
-			return toggleTarget{kind: toggleThinking, thinking: seg.thinkData}, true
-		}
+		return thinkingToggleTarget(seg.thinkData)
 	case segmentCompactionBanner:
-		if seg.compactionData != nil {
-			return toggleTarget{kind: toggleCompaction, compaction: seg.compactionData}, true
-		}
+		return compactionToggleTarget(seg.compactionData)
 	}
 	return toggleTarget{}, false
+}
+
+func (m *Model) toolGroupToggleTarget(seg *contentSegment, row int) (toggleTarget, bool) {
+	if seg.toolGroupData == nil {
+		return toggleTarget{}, false
+	}
+	idx := m.content.toolCallGroupEntryAtRow(seg.toolGroupData, row, m.contentRenderWidth())
+	if idx < 0 || idx >= len(seg.toolGroupData.entries) {
+		return toggleTarget{}, false
+	}
+	return toolToggleTarget(seg.toolGroupData.entries[idx])
+}
+
+func (m *Model) delegationSegmentToggleTarget(seg *contentSegment, row int) (toggleTarget, bool) {
+	action := m.delegationRowInSegment(seg.delegData, row)
+	if action < 0 {
+		return toggleTarget{}, false
+	}
+	return delegationToggleTarget(seg.delegData, action)
+}
+
+func (m *Model) delegationGroupToggleTarget(seg *contentSegment, row int) (toggleTarget, bool) {
+	if seg.delegGroupData == nil {
+		return toggleTarget{}, false
+	}
+	idx, entryRow := m.content.delegationGroupEntryAtRow(seg.delegGroupData, row, m.contentRenderWidth())
+	if idx < 0 || idx >= len(seg.delegGroupData.entries) {
+		return toggleTarget{}, false
+	}
+	action := m.delegationRowAction(seg.delegGroupData.entries[idx], entryRow)
+	if action < 0 {
+		return toggleTarget{}, false
+	}
+	return delegationToggleTarget(seg.delegGroupData.entries[idx], action)
+}
+
+func thinkingToggleTarget(data *thinkingBlockData) (toggleTarget, bool) {
+	if data == nil {
+		return toggleTarget{}, false
+	}
+	return toggleTarget{kind: toggleThinking, thinking: data}, true
+}
+
+func compactionToggleTarget(data *compactionBannerData) (toggleTarget, bool) {
+	if data == nil {
+		return toggleTarget{}, false
+	}
+	return toggleTarget{kind: toggleCompaction, compaction: data}, true
 }
 
 func toolToggleTarget(tc *toolCallSegment) (toggleTarget, bool) {
@@ -101,52 +130,70 @@ func delegationToggleTarget(dd *delegationDisplayState, action int) (toggleTarge
 	return t, true
 }
 
-func (m *Model) locateToggleTarget(t toggleTarget) (int, int, bool) {
+func (m *Model) locateToggleTarget(t toggleTarget) (int, bool) {
 	for i := range m.content.segments {
 		if m.content.isSegmentHidden(i) {
 			continue
 		}
 		seg := &m.content.segments[i]
+		var ok bool
 		switch t.kind {
 		case toggleTool:
-			if seg.toolData == t.tool && t.tool != nil && !t.tool.approvalPending || seg.kind == segmentToolCallGroup {
-				if seg.toolData == t.tool && t.tool != nil && !(t.tool.approvalPending && !t.tool.approvalResolved) {
-					return i, 0, true
-				}
-				if seg.toolGroupData != nil {
-					for idx, entry := range seg.toolGroupData.entries {
-						if entry == t.tool && !(entry.approvalPending && !entry.approvalResolved) {
-							row, ok := m.content.toolCallGroupEntryTopRow(seg.toolGroupData, idx, m.contentRenderWidth())
-							return i, row, ok
-						}
-					}
-				}
-			}
+			_, ok = m.locateToolTarget(seg, t.tool)
 		case toggleDelegation:
-			if seg.delegData == t.delegation && t.delegation != nil {
-				return i, 0, true
-			}
-			if seg.delegGroupData != nil {
-				row := 1
-				for idx, entry := range seg.delegGroupData.entries {
-					if entry == t.delegation {
-						return i, row, true
-					}
-					row += len(m.content.delegationContentRows(entry, m.contentRenderWidth())) + 1
-					_ = idx
-				}
-			}
+			_, ok = m.locateDelegationTarget(seg, t.delegation)
 		case toggleThinking:
-			if seg.thinkData == t.thinking && t.thinking != nil {
-				return i, 0, true
-			}
+			ok = seg.thinkData != nil && seg.thinkData == t.thinking
 		case toggleCompaction:
-			if seg.compactionData == t.compaction && t.compaction != nil {
-				return i, 0, true
-			}
+			ok = seg.compactionData != nil && seg.compactionData == t.compaction
+		}
+		if ok {
+			return i, true
 		}
 	}
-	return 0, 0, false
+	return 0, false
+}
+
+func (m *Model) locateToolTarget(seg *contentSegment, target *toolCallSegment) (int, bool) {
+	if target == nil {
+		return 0, false
+	}
+	if target.approvalPending && !target.approvalResolved {
+		return 0, false
+	}
+	if seg.kind == segmentToolCall && seg.toolData == target {
+		return 0, true
+	}
+	if seg.kind != segmentToolCallGroup || seg.toolGroupData == nil {
+		return 0, false
+	}
+	for idx, entry := range seg.toolGroupData.entries {
+		if entry == target {
+			row, ok := m.content.toolCallGroupEntryTopRow(seg.toolGroupData, idx, m.contentRenderWidth())
+			return row, ok
+		}
+	}
+	return 0, false
+}
+
+func (m *Model) locateDelegationTarget(seg *contentSegment, target *delegationDisplayState) (int, bool) {
+	if target == nil {
+		return 0, false
+	}
+	if seg.kind == segmentDelegation && seg.delegData == target {
+		return 0, true
+	}
+	if seg.kind != segmentDelegationGroup || seg.delegGroupData == nil {
+		return 0, false
+	}
+	row := 1
+	for _, entry := range seg.delegGroupData.entries {
+		if entry == target {
+			return row, true
+		}
+		row += len(m.content.delegationContentRows(entry, m.contentRenderWidth())) + 1
+	}
+	return 0, false
 }
 
 func (m *Model) toggleExpanded(t toggleTarget) bool {
@@ -189,7 +236,7 @@ func (m *Model) applyToggle(t toggleTarget, segIndex int) {
 }
 
 func (m *Model) performToggle(t toggleTarget, x, y int) bool {
-	segIndex, _, ok := m.locateToggleTarget(t)
+	segIndex, ok := m.locateToggleTarget(t)
 	if !ok {
 		return false
 	}
@@ -201,7 +248,7 @@ func (m *Model) performToggle(t toggleTarget, x, y int) bool {
 
 func (m *Model) toggleTargetEligible(t toggleTarget) bool {
 	if t.kind == toggleTool {
-		return t.tool != nil && !(t.tool.approvalPending && !t.tool.approvalResolved)
+		return t.tool != nil && (!t.tool.approvalPending || t.tool.approvalResolved)
 	}
 	if t.kind == toggleDelegation && t.action == toggleActionPrompt {
 		return t.delegation != nil && !t.delegation.collapsed && strings.TrimSpace(t.delegation.promptText) != ""

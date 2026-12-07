@@ -52,7 +52,7 @@ func TestModelMouseJitterMotionKeepsFollow(t *testing.T) {
 	if !m.autoScroll || m.dragScrollTicking {
 		t.Fatalf("after jitter: autoScroll=%v, dragScrollTicking=%v", m.autoScroll, m.dragScrollTicking)
 	}
-	m = updateModel(t, m, mouseReleaseMsg{x: x + 1, y: y})
+	updateModel(t, m, mouseReleaseMsg{x: x + 1, y: y})
 	if tool.collapsed {
 		t.Fatal("tool header did not toggle after jitter motion")
 	}
@@ -78,11 +78,10 @@ func TestModelMouseTwoColumnDragSelects(t *testing.T) {
 	x := left + 1
 	m = updateModel(t, m, mouseClickMsg{x: x, y: y})
 	m = updateModel(t, m, mouseMotionMsg{x: x + 2, y: y})
-	next, cmd := m.Update(mouseReleaseMsg{x: x + 2, y: y})
+	_, cmd := m.Update(mouseReleaseMsg{x: x + 2, y: y})
 	if cmd == nil {
 		t.Fatal("two-column drag returned no copy command")
 	}
-	m = next.(*Model)
 }
 
 func TestModelMouseDragAwayAndBackIsNotClick(t *testing.T) {
@@ -90,7 +89,7 @@ func TestModelMouseDragAwayAndBackIsNotClick(t *testing.T) {
 	m = updateModel(t, m, mouseClickMsg{x: x, y: y})
 	m = updateModel(t, m, mouseMotionMsg{x: x, y: y + 2})
 	m = updateModel(t, m, mouseMotionMsg{x: x, y: y})
-	m = updateModel(t, m, mouseReleaseMsg{x: x, y: y})
+	updateModel(t, m, mouseReleaseMsg{x: x, y: y})
 	if !tool.collapsed {
 		t.Fatal("tool header toggled after drag moved away and returned")
 	}

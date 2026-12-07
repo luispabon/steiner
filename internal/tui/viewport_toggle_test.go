@@ -6,6 +6,7 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
+
 	"github.com/luispabon/steiner/internal/output"
 )
 
@@ -109,7 +110,7 @@ func TestModelMouseQuickReclickRepeatsLastTarget(t *testing.T) {
 		t.Fatal("prompt click did not expand prompt while keeping card open")
 	}
 	m = updateModel(t, m, mouseClickMsg{x: x, y: y})
-	m = updateModel(t, m, mouseReleaseMsg{x: x, y: y})
+	updateModel(t, m, mouseReleaseMsg{x: x, y: y})
 	if !dd.promptCollapsed || dd.collapsed {
 		t.Fatal("repeat click did not undo prompt toggle")
 	}

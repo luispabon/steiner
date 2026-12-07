@@ -54,7 +54,7 @@ func TestModelMouseClickSecondGroupedEntryAfterLongOutput(t *testing.T) {
 	y := m.screenYAtContentLine(top)
 	m.lastClickTime = m.lastClickTime.Add(-600 * time.Millisecond)
 	m = updateModel(t, m, mouseClickMsg{x: l + 5, y: y})
-	m = updateModel(t, m, mouseReleaseMsg{x: l + 5, y: y})
+	updateModel(t, m, mouseReleaseMsg{x: l + 5, y: y})
 	if group.entries[0].collapsed {
 		t.Fatal("first grouped entry changed after second entry click")
 	}
