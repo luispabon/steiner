@@ -9,6 +9,7 @@ import (
 
 	"github.com/luispabon/steiner/internal/agent"
 	"github.com/luispabon/steiner/internal/interactive"
+	"github.com/luispabon/steiner/internal/output"
 	"github.com/luispabon/steiner/internal/provider"
 )
 
@@ -203,7 +204,9 @@ func TestRequestModelSwitchConfirmGate(t *testing.T) {
 			t.Parallel()
 			ctrl := &conversationTestController{conversation: tc.conversation}
 			m := newSwitchTestModel(t, Config{Controller: ctrl})
-			m.activity.spinning = tc.busy
+			if tc.busy {
+				m.applyEvent(output.NewRunStartedEvent("interactive", "small", "", 4, 256))
+			}
 
 			m.requestModelSwitch(tc.target, tc.reasoning)
 
@@ -274,7 +277,7 @@ func TestModelSwitchBusyConfirmReportsNextRun(t *testing.T) {
 	t.Parallel()
 	ctrl := &conversationTestController{conversation: []agent.Message{{Role: "user"}}}
 	m := newSwitchTestModel(t, Config{Controller: ctrl})
-	m.activity.spinning = true
+	m.applyEvent(output.NewRunStartedEvent("interactive", "small", "", 4, 256))
 
 	m.requestModelSwitch("large", nil)
 	m = pressKeys(t, m, keyRight, keyEnter)
@@ -551,4 +554,34 @@ func TestProfilePickerVisiblePasteFilters(t *testing.T) {
 		t.Fatalf("selected = %q (ok=%v), want %q after paste", name, ok, "fast")
 	}
 	assertDraftKept(t, m)
+}
+
+func TestOneshotModelSwitchRestoresNewOrdinaryAlias(t *testing.T) {
+	t.Parallel()
+	m := newSwitchTestModel(t, Config{Controller: &testController{}})
+	if got := m.ordinaryModelAlias; got != "small" {
+		t.Fatalf("setup: ordinaryModelAlias = %q, want small", got)
+	}
+	m.oneshotRunning = true
+
+	m.requestModelSwitch("large", nil)
+	if !m.modelSwitchConfirm.IsOpen() {
+		t.Fatal("confirm modal did not open for a oneshot model switch")
+	}
+	m = pressKeys(t, m, keyRight, keyEnter)
+
+	if got := m.ordinaryModelAlias; got != "large" {
+		t.Fatalf("ordinaryModelAlias = %q, want large after switch during oneshot", got)
+	}
+	if !m.pendingVisionChangeDuringTurn {
+		t.Fatal("pendingVisionChangeDuringTurn = false, want latched during oneshot")
+	}
+
+	m.applyEvent(output.NewOneshotFinishedEvent("run-x", nil))
+	if m.oneshotRunning {
+		t.Fatal("oneshotRunning = true after OneshotFinishedEvent")
+	}
+	if m.primaryModel != "large" || m.currentModelAlias != "large" {
+		t.Fatalf("model after oneshot finish = (%q, %q), want large", m.primaryModel, m.currentModelAlias)
+	}
 }

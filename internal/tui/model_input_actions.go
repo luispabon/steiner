@@ -9,6 +9,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
+	"github.com/luispabon/steiner/internal/agent"
 	"github.com/luispabon/steiner/internal/config"
 	"github.com/luispabon/steiner/internal/interactive"
 	"github.com/luispabon/steiner/internal/oneshot"
@@ -342,10 +343,23 @@ func (m *Model) executeForkSessionAction() (tea.Model, tea.Cmd) {
 	}
 	return m, nil
 }
+
+// refusePendingVisionChange reports and refuses an image-bearing submission
+// while a model or vision route change only applies to the next run. It always
+// explains the refusal, unlike blockImageSubmission, because the current model
+// may still accept the image but the next run will not.
+func (m *Model) refusePendingVisionChange(images []agent.ImageBlock) bool {
+	if !m.pendingVisionChangeDuringTurn || len(images) == 0 {
+		return false
+	}
+	m.content.AppendLine("  Image not sent: a model change applies to the next run; wait for this turn to finish. Attachments remain in the draft.")
+	m.syncViewport()
+	return true
+}
+
 func (m *Model) executeSubmitAction(submitText string, displayText string) (tea.Model, tea.Cmd) {
 	images := imageBlocksForText(submitText, m.imageMarkers)
-	if m.pendingVisionChangeDuringTurn && len(images) > 0 {
-		m.blockImageSubmission(images, false)
+	if m.refusePendingVisionChange(images) {
 		return m, nil
 	}
 	if m.blockImageSubmission(images, false) {
@@ -414,8 +428,7 @@ func (m *Model) executeInvokeSkillAction(skillName, args string) (tea.Model, tea
 		displayText += " " + args
 	}
 	images := imageBlocksForText(displayText, m.imageMarkers)
-	if m.pendingVisionChangeDuringTurn && len(images) > 0 {
-		m.blockImageSubmission(images, false)
+	if m.refusePendingVisionChange(images) {
 		return m, nil
 	}
 	if m.blockImageSubmission(images, false) {

@@ -197,13 +197,44 @@ func TestSkillImageAdmissionPrecedesSkillStateAndMode(t *testing.T) {
 	}
 }
 
+func TestInvokeSkillDuringPendingVisionChangeShowsNoticeAndKeepsDraft(t *testing.T) {
+	input := newModelInput()
+	input.SetValue("/plan [img-1]")
+	ctrl := &testController{}
+	vc := agent.NewVisionCapabilities(false)
+	vc.SetDerived("current", agent.VisionCapable)
+	styles := testStyles(theme.AccentAmber)
+	m := &Model{
+		controller:                    ctrl,
+		input:                         input,
+		primaryModel:                  "current",
+		pendingVisionChangeDuringTurn: true,
+		visionCapabilities:            vc,
+		skillNames:                    []string{"plan"},
+		imageMarkers:                  []imageMarker{{label: "[img-1]", image: agent.ImageBlock{MediaType: "image/png", Data: "image-data"}}},
+		content:                       contentBuffer{segments: make([]contentSegment, 0), collapseState: make(map[int]bool), styles: styles},
+		styles:                        styles,
+	}
+	updated, _ := m.executeInvokeSkillAction("plan", "[img-1]")
+	m = updated.(*Model)
+	if len(m.imageMarkers) != 1 || m.input.Value() != "/plan [img-1]" {
+		t.Fatalf("skill draft after pending-vision denial: markers=%d input=%q", len(m.imageMarkers), m.input.Value())
+	}
+	if m.enabledSkills["plan"] || len(ctrl.actions) != 0 {
+		t.Fatalf("plan enabled=%v controller actions=%v, want no skill or mode changes", m.enabledSkills["plan"], ctrl.actions)
+	}
+	if got := m.content.String(200); !strings.Contains(got, "Image not sent: a model change applies to the next run") {
+		t.Fatalf("content = %q, want a pending-vision refusal notice", got)
+	}
+}
+
 func TestActiveRunModelSwitchSetterLatchesImageSteer(t *testing.T) {
 	ctrl := &testController{}
 	vc := agent.NewVisionCapabilities(false)
 	vc.SetDerived("current", agent.VisionCapable)
 	vc.SetDerived("next", agent.VisionIncapable)
 	m := newModel(Config{Controller: ctrl, VisionCapabilities: vc, Model: "current", CurrentModelAlias: "current", ModelNames: []string{"current", "next"}}, nil)
-	m.rootTurnActive = true
+	m.applyEvent(output.NewRunStartedEvent("interactive", "current", "", 4, 256))
 	m.commitModelSwitch("next", nil)
 	if !m.pendingVisionChangeDuringTurn {
 		t.Fatal("model switch did not latch image-steer refusal for current turn")
@@ -286,6 +317,39 @@ func TestSubmitBlocksKnownIncapableImageWithoutClearingDraft(t *testing.T) {
 	}
 	if len(ctrl.actions) != 0 {
 		t.Fatalf("controller actions = %d, want none", len(ctrl.actions))
+	}
+}
+
+func TestSubmitDuringPendingVisionChangeShowsNoticeAndKeepsDraft(t *testing.T) {
+	input := newModelInput()
+	input.SetValue("describe image [img-1]")
+	ctrl := &testController{}
+	vc := agent.NewVisionCapabilities(false)
+	vc.SetDerived("current", agent.VisionCapable)
+	styles := testStyles(theme.AccentAmber)
+	m := &Model{
+		controller:                    ctrl,
+		input:                         input,
+		primaryModel:                  "current",
+		pendingVisionChangeDuringTurn: true,
+		visionCapabilities:            vc,
+		imageMarkers:                  []imageMarker{{label: "[img-1]", image: agent.ImageBlock{MediaType: "image/png", Data: "image-data"}}},
+		content:                       contentBuffer{segments: make([]contentSegment, 0), collapseState: make(map[int]bool), styles: styles},
+		styles:                        styles,
+	}
+	updated, _ := m.executeSubmitAction("describe image [img-1]", "describe image [img-1]")
+	m = updated.(*Model)
+	if len(m.imageMarkers) != 1 || m.input.Value() != "describe image [img-1]" {
+		t.Fatalf("draft after pending-vision denial: markers=%d input=%q", len(m.imageMarkers), m.input.Value())
+	}
+	if ctrl.countSubmitPrompt() != 0 {
+		t.Fatalf("SubmitPrompt calls = %d, want none", ctrl.countSubmitPrompt())
+	}
+	if !m.pendingVisionChangeDuringTurn {
+		t.Fatal("pendingVisionChangeDuringTurn = false after refusal, want preserved")
+	}
+	if got := m.content.String(200); !strings.Contains(got, "Image not sent: a model change applies to the next run") {
+		t.Fatalf("content = %q, want a pending-vision refusal notice", got)
 	}
 }
 

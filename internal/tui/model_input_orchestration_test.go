@@ -147,6 +147,7 @@ func TestRequestOrchestrationLevelConversationWaitKeepsNoAfterTurnText(t *testin
 	}
 
 	m.applyEvent(output.NewModelCallStartedEvent(1, "model", 1))
+	m.applyEvent(output.NewRunStartedEvent("interactive", "model", "", 4, 256))
 	m.syncInputChrome()
 	m.requestOrchestrationLevel(config.OrchestrationLevelLow)
 	if got, want := m.orchestrationConfirm.spec.Body, "Invalidates the prompt cache. Applies after this turn."; got != want {
@@ -239,7 +240,7 @@ func TestRequestOrchestrationLevelBusyAppendsAppliesAfterTurn(t *testing.T) {
 	t.Parallel()
 	ctrl := &conversationTestController{conversation: []agent.Message{{Role: "user"}}}
 	m := newModel(Config{Controller: ctrl, SubAgentsEnabled: true, OrchestrationLevel: "standard"}, nil)
-	m.activity.spinning = true
+	m.applyEvent(output.NewRunStartedEvent("interactive", "model", "", 4, 256))
 
 	m.requestOrchestrationLevel(config.OrchestrationLevelLow)
 
