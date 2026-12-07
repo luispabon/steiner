@@ -144,7 +144,7 @@ type Model struct {
 	// rather than mutating this one in place.
 	styles                       *theme.Styles
 	historyDraft                 string
-	historyDraftMarkers           []imageMarker
+	historyDraftMarkers          []imageMarker
 	fileHistory                  []string
 	fileHistoryIdx               int
 	completionCandidates         []string
