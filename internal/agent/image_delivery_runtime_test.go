@@ -142,6 +142,189 @@ func TestCompactionSourceExcludesPendingDeliveryText(t *testing.T) {
 	}
 }
 
+// imageDeliveryFailureEvents returns every image delivery failure payload in events.
+func imageDeliveryFailureEvents(events []output.Event) []output.ImageDeliveryFailedEvent {
+	var failed []output.ImageDeliveryFailedEvent
+	for _, event := range events {
+		if payload, ok := event.Payload.(output.ImageDeliveryFailedEvent); ok {
+			failed = append(failed, payload)
+		}
+	}
+	return failed
+}
+
+// TestRunnerDeliversPendingImageDeliveryAndResolves proves a permitted
+// delivery reaches the provider with its bytes, resolves on success, and leaves
+// the frozen placeholder text in the transcript.
+func TestRunnerDeliversPendingImageDeliveryAndResolves(t *testing.T) {
+	image := ImageBlock{ID: "img-1", FilePath: "/tmp/a.png", MediaType: "image/png", Data: imagePayloadFixture, Width: 4, Height: 5, SizeBytes: 2048}
+	delivery := withPendingImageDelivery(Message{Role: MessageRoleUser, Content: "look", Images: []ImageBlock{image}}, &PendingImageDelivery{
+		Retained:  RetainedImageContext{Role: MessageRoleUser, Content: "unrelated context"},
+		Records:   []ImageRecoveryRecord{{ID: "record-1", Text: "look", Images: []ImageReference{{ID: "img-1", FilePath: "/tmp/a.png"}}}},
+		AttemptID: "attempt-1",
+		Fresh:     true,
+	})
+	vision := true
+	prov := &fakeProvider{responses: []provider.ChatResponse{{
+		Message: provider.Message{Role: provider.MessageRoleAssistant, Content: "described"},
+	}}}
+	events := &capturingSink{}
+
+	state, err := NewRunner().Run(context.Background(), RunRequest{
+		Provider:           prov,
+		Executor:           &fakeExecutor{},
+		SourceConversation: []Message{delivery},
+		ResolvedModel:      provider.ResolvedModel{Alias: "parent", BackendModelID: "parent", Vision: &vision},
+		Limits:             Limits{MaxTurns: 2},
+		Events:             events,
+	})
+	if err != nil {
+		t.Fatalf("Run() error = %v", err)
+	}
+	if len(prov.requests) != 1 {
+		t.Fatalf("provider requests = %d, want 1", len(prov.requests))
+	}
+	sent := imageMessageInRequest(t, prov.requests[0].Messages)
+	wantContent := "look\n" + imageBlockPlaceholder(image, false)
+	if sent.Content != wantContent {
+		t.Fatalf("sent Content = %q, want the frozen placeholder %q", sent.Content, wantContent)
+	}
+	if len(sent.Images) != 1 || sent.Images[0].Data != imagePayloadFixture {
+		t.Fatalf("sent Images = %#v, want the delivered bytes", sent.Images)
+	}
+	if state.StopReason != StopReasonComplete {
+		t.Fatalf("StopReason = %q, want complete", state.StopReason)
+	}
+	if len(state.Lineage.ImageRecoveries) != 0 {
+		t.Fatalf("recoveries = %+v, want none after a successful delivery", state.Lineage.ImageRecoveries)
+	}
+	for _, message := range state.Lineage.FullMessages() {
+		if message.PendingImageDelivery() != nil {
+			t.Fatalf("resolved delivery kept its marker: %+v", message)
+		}
+	}
+	if stateHasImageData(state) {
+		t.Fatalf("state retained image data: %#v", state)
+	}
+	if state.Conversation[0].Content != wantContent {
+		t.Fatalf("transcript Content = %q, want the frozen placeholder kept", state.Conversation[0].Content)
+	}
+	if len(events.events) == 0 || len(imageDeliveryFailureEvents(events.events)) != 0 {
+		t.Fatalf("failure events = %+v, want none", imageDeliveryFailureEvents(events.events))
+	}
+}
+
+// TestRunnerRequiredImageDeliveryRejectionQuarantinesOnce proves a recognized
+// image rejection of a required delivery retries with the images, then fails
+// closed: one failure event, one failed recovery, and the provider cause kept.
+func TestRunnerRequiredImageDeliveryRejectionQuarantinesOnce(t *testing.T) {
+	rejection := &provider.HTTPError{StatusCode: 400, Status: "400 Bad Request", Body: "image input is not supported for this model"}
+	vision := true
+	var attempts []bool
+	prov := &fakeProvider{}
+	prov.chatFn = func(_ context.Context, req provider.ChatRequest) (provider.ChatResponse, error) {
+		attempts = append(attempts, requestHasImages(req.Messages))
+		return provider.ChatResponse{}, rejection
+	}
+	prov.streamFn = func(_ context.Context, req provider.ChatRequest) (<-chan provider.ChatChunk, error) {
+		attempts = append(attempts, requestHasImages(req.Messages))
+		return nil, rejection
+	}
+	delivery := pendingUserMessage("describe this")
+	delivery.PendingImageDelivery().AttemptID = "attempt-1"
+	delivery.PendingImageDelivery().Retained.Content = "unrelated context"
+	events := &capturingSink{}
+
+	state, err := NewRunner().Run(context.Background(), RunRequest{
+		Provider:           prov,
+		Executor:           &fakeExecutor{},
+		SourceConversation: []Message{delivery},
+		ResolvedModel:      provider.ResolvedModel{Alias: "parent", BackendModelID: "parent", Vision: &vision},
+		Limits:             Limits{MaxTurns: 2},
+		Events:             events,
+	})
+
+	var deliveryErr *ImageDeliveryError
+	if !errors.As(err, &deliveryErr) || !errors.Is(err, ErrImagesRequired) {
+		t.Fatalf("Run() error = %v, want a typed image delivery error", err)
+	}
+	if !strings.Contains(deliveryErr.Cause, "image input is not supported") {
+		t.Fatalf("recorded cause = %q, want the provider rejection kept", deliveryErr.Cause)
+	}
+	if len(attempts) < 2 {
+		t.Fatalf("provider attempts = %d, want the rejection retried with images", len(attempts))
+	}
+	for i, carried := range attempts {
+		if !carried {
+			t.Fatalf("provider attempt %d carried no images: %v", i+1, attempts)
+		}
+	}
+	if want := "image-delivery-attempt-1-turn-1"; deliveryErr.AttemptID != want {
+		t.Fatalf("attempt ID = %q, want %q", deliveryErr.AttemptID, want)
+	}
+	failed := imageDeliveryFailureEvents(events.events)
+	if len(failed) != 1 {
+		t.Fatalf("failure events = %+v, want exactly one", failed)
+	}
+	if failed[0].AttemptID != deliveryErr.AttemptID || len(failed[0].Records) != 1 || failed[0].Records[0].Status != string(ImageRecoveryFailed) {
+		t.Fatalf("failure event = %+v, want the failed delivery record", failed[0])
+	}
+	if len(state.Lineage.ImageRecoveries) != 1 || state.Lineage.ImageRecoveries[0].ID != "record-1" || state.Lineage.ImageRecoveries[0].Status != ImageRecoveryFailed {
+		t.Fatalf("recoveries = %+v, want one failed record", state.Lineage.ImageRecoveries)
+	}
+	for _, message := range state.Lineage.FullMessages() {
+		if message.PendingImageDelivery() != nil || len(message.Images) != 0 {
+			t.Fatalf("quarantined delivery survived: %+v", message)
+		}
+	}
+	if !strings.Contains(state.Conversation[0].Content, "unrelated context") {
+		t.Fatalf("retained context missing: %+v", state.Conversation)
+	}
+}
+
+// TestCompactionFailureQuarantinesPermittedDelivery proves a compaction error
+// with a live permitted delivery clears the permit, quarantines the delivery as
+// failed, emits one failure event, and still returns the compaction error.
+func TestCompactionFailureQuarantinesPermittedDelivery(t *testing.T) {
+	compactErr := errors.New("compaction model unavailable")
+	events := &capturingSink{}
+	p := newTurnProgressor(RunRequest{Events: events}, prompt.AssemblyOptions{}, func(context.Context, RunRequest, *RunState, int, *prompt.RequestTokenBudget, map[string]bool, *int) (bool, bool, string, error) {
+		return true, false, "", compactErr
+	})
+	state := RunState{Lineage: newConversationLineage([]Message{pendingUserMessage("see attached")})}
+	state, _, err := p.permitImageDelivery(state)
+	if err != nil || !p.request.imageDeliveryRequired {
+		t.Fatalf("permit err = %v, required = %v", err, p.request.imageDeliveryRequired)
+	}
+
+	_, stop := p.compactIfDue(context.Background(), state, prompt.RequestTokenBudget{ShouldCompact: true, Fits: true, ContextSize: 1000})
+
+	if stop == nil || !stop.Stop || !errors.Is(stop.Error, compactErr) {
+		t.Fatalf("outcome = %+v, want a stop with the compaction error", stop)
+	}
+	if p.request.imageDeliveryRequired || p.imageDeliveryIndex != -1 {
+		t.Fatalf("permit state survived: required = %v, index = %d", p.request.imageDeliveryRequired, p.imageDeliveryIndex)
+	}
+	if stop.State.StopReason != StopReasonError {
+		t.Fatalf("StopReason = %q, want error", stop.State.StopReason)
+	}
+	if len(stop.State.Lineage.ImageRecoveries) != 1 || stop.State.Lineage.ImageRecoveries[0].Status != ImageRecoveryFailed {
+		t.Fatalf("recoveries = %+v, want one failed record", stop.State.Lineage.ImageRecoveries)
+	}
+	for _, message := range stop.State.Lineage.FullMessages() {
+		if message.PendingImageDelivery() != nil {
+			t.Fatalf("failed delivery kept its marker: %+v", message)
+		}
+	}
+	if len(stop.State.Conversation) != 1 || stop.State.Conversation[0].Content != "see attached" {
+		t.Fatalf("retained conversation = %+v, want the delivery context", stop.State.Conversation)
+	}
+	failed := imageDeliveryFailureEvents(events.events)
+	if len(failed) != 1 || !strings.Contains(failed[0].Cause, compactErr.Error()) {
+		t.Fatalf("failure events = %+v, want one carrying the compaction cause", failed)
+	}
+}
+
 type failingToolExecutor struct{ err error }
 
 func (f *failingToolExecutor) Execute(context.Context, string, string, map[string]any) (any, error) {
@@ -176,5 +359,41 @@ func TestDriverAbortsBeforeRunWhenImageCheckpointFails(t *testing.T) {
 		if message.PendingImageDelivery() != nil || len(message.Images) != 0 {
 			t.Fatalf("aborted delivery kept its marker or images: %+v", message)
 		}
+	}
+}
+
+// nextImageDeliveryFailure waits for the driver's next image delivery failure
+// event.
+func (h *driverHarness) nextImageDeliveryFailure(t *testing.T) output.ImageDeliveryFailedEvent {
+	t.Helper()
+	deadline := time.After(2 * time.Second)
+	for {
+		select {
+		case event := <-h.events:
+			if failed, ok := event.Payload.(output.ImageDeliveryFailedEvent); ok {
+				return failed
+			}
+		case <-deadline:
+			t.Fatal("timed out waiting for an image delivery failure event")
+		}
+	}
+}
+
+// TestDriverDistinctFailedDeliveriesKeepDistinctAttemptIDs proves two aborted
+// deliveries reported from the same never-started turn carry distinct attempt
+// identities, so a UI that dedupes by attempt ID keeps both.
+func TestDriverDistinctFailedDeliveriesKeepDistinctAttemptIDs(t *testing.T) {
+	h := newDriverHarnessOpts(t, nil, nil, func(opts *DriverOptions) {
+		opts.Save = func(context.Context, DriverSnapshot) error { return errors.New("disk full") }
+	})
+	var attemptIDs []string
+	h.start()
+	for range 2 {
+		h.d.Submit("see attached", []ImageBlock{{ID: "img-1", FilePath: "/tmp/a.png", MediaType: "image/png", Data: imagePayloadFixture}}, SubmitMeta{})
+		attemptIDs = append(attemptIDs, h.nextImageDeliveryFailure(t).AttemptID)
+	}
+	h.closeDriver()
+	if len(attemptIDs) != 2 || attemptIDs[0] == "" || attemptIDs[0] == attemptIDs[1] {
+		t.Fatalf("attempt IDs = %v, want two distinct non-empty identities", attemptIDs)
 	}
 }

@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/luispabon/steiner/internal/output"
 	"github.com/luispabon/steiner/internal/prompt"
 	"github.com/luispabon/steiner/internal/provider"
 	"github.com/luispabon/steiner/internal/tool/builtin"
@@ -464,6 +465,142 @@ func TestRunnerRunExitStripsPastedImages(t *testing.T) {
 			}
 			if !messagesContainImagePlaceholder(state.Conversation) {
 				t.Fatalf("state conversation missing image placeholder: %#v", state.Conversation)
+			}
+		})
+	}
+}
+
+// TestRunnerRunExitQuarantinesUnattemptedDelivery proves a delivery drained at
+// a turn boundary behind a failing or cancelled turn is recorded as
+// delivery_unconfirmed with its retained context, so the next run neither
+// resends it nor fails it as a stripped delivery.
+func TestRunnerRunExitQuarantinesUnattemptedDelivery(t *testing.T) {
+	delivery := func() Message {
+		return withPendingImageDelivery(Message{
+			Role:    MessageRoleUser,
+			Content: "see this",
+			Images:  []ImageBlock{{ID: "img-1", FilePath: "/tmp/a.png", MediaType: "image/png", Data: "user-image-data", Width: 4, Height: 5}},
+		}, &PendingImageDelivery{
+			Retained:  RetainedImageContext{Role: MessageRoleUser, Content: "unrelated context"},
+			Records:   []ImageRecoveryRecord{{ID: "record-1", Text: "see this", Images: []ImageReference{{ID: "img-1"}}}},
+			AttemptID: "attempt-1",
+			Fresh:     true,
+		})
+	}
+	newRequest := func(p provider.Provider, events output.EventSink) RunRequest {
+		drained := false
+		return RunRequest{
+			Provider:      p,
+			Executor:      &fakeExecutor{},
+			ResolvedModel: provider.ResolvedModel{Alias: "parent", BackendModelID: "parent"},
+			Limits:        Limits{MaxTurns: 3},
+			Events:        events,
+			DrainInbox: func() InboxDrain {
+				if drained {
+					return InboxDrain{}
+				}
+				drained = true
+				message := delivery()
+				return InboxDrain{Message: &message, Wake: true}
+			},
+		}
+	}
+	tests := []struct {
+		name      string
+		run       func(events output.EventSink) (RunState, error)
+		wantStop  StopReason
+		wantError string
+	}{
+		{
+			name: "generic provider error",
+			run: func(events output.EventSink) (RunState, error) {
+				p := &fakeProvider{chatFn: func(context.Context, provider.ChatRequest) (provider.ChatResponse, error) {
+					return provider.ChatResponse{}, errors.New("model failed")
+				}}
+				return NewRunner().Run(context.Background(), newRequest(p, events))
+			},
+			wantStop:  StopReasonError,
+			wantError: "model failed",
+		},
+		{
+			name: "cancellation during model call",
+			run: func(events output.EventSink) (RunState, error) {
+				ctx, cancel := context.WithCancel(context.Background())
+				defer cancel()
+				p := &fakeProvider{chatFn: func(context.Context, provider.ChatRequest) (provider.ChatResponse, error) {
+					cancel()
+					return provider.ChatResponse{}, ctx.Err()
+				}}
+				return NewRunner().Run(ctx, newRequest(p, events))
+			},
+			wantStop: StopReasonCancelled,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			events := &capturingSink{}
+			state, err := tt.run(events)
+			if tt.wantError != "" {
+				if err == nil || err.Error() != tt.wantError {
+					t.Fatalf("Run() error = %v, want %q", err, tt.wantError)
+				}
+			} else if err != nil {
+				t.Fatalf("Run() error = %v, want nil", err)
+			}
+			if state.StopReason != tt.wantStop {
+				t.Fatalf("StopReason = %q, want %q", state.StopReason, tt.wantStop)
+			}
+			if stateHasImageData(state) {
+				t.Fatalf("state retained image data: %#v", state)
+			}
+			for _, message := range state.Lineage.FullMessages() {
+				if message.PendingImageDelivery() != nil {
+					t.Fatalf("unattempted delivery survived run exit: %+v", message)
+				}
+			}
+			if len(state.Lineage.ImageRecoveries) != 1 {
+				t.Fatalf("recoveries = %+v, want one record", state.Lineage.ImageRecoveries)
+			}
+			if recovery := state.Lineage.ImageRecoveries[0]; recovery.ID != "record-1" || recovery.Status != ImageRecoveryDeliveryUnconfirmed {
+				t.Fatalf("recovery = %+v, want record-1 recorded as unconfirmed", recovery)
+			}
+			if len(state.Conversation) != 1 || !strings.Contains(state.Conversation[0].Content, "unrelated context") {
+				t.Fatalf("retained conversation = %+v, want the unrelated context", state.Conversation)
+			}
+			if failed := imageDeliveryFailureEvents(events.events); len(failed) != 0 {
+				t.Fatalf("failure events = %+v, want none for an unattempted delivery", failed)
+			}
+
+			// The next run of the same session must not fail a stripped delivery.
+			nextEvents := &capturingSink{}
+			next := &fakeProvider{responses: []provider.ChatResponse{{
+				Message: provider.Message{Role: provider.MessageRoleAssistant, Content: "ok"},
+			}}}
+			nextState, nextErr := NewRunner().Run(context.Background(), RunRequest{
+				Provider:           next,
+				Executor:           &fakeExecutor{},
+				SourceConversation: state.Conversation,
+				SeedLineage:        state.Lineage,
+				ResolvedModel:      provider.ResolvedModel{Alias: "parent", BackendModelID: "parent"},
+				Limits:             Limits{MaxTurns: 2},
+				Events:             nextEvents,
+			})
+			if nextErr != nil {
+				t.Fatalf("next Run() error = %v, want nil", nextErr)
+			}
+			if nextState.StopReason != StopReasonComplete {
+				t.Fatalf("next StopReason = %q, want complete", nextState.StopReason)
+			}
+			if failed := imageDeliveryFailureEvents(nextEvents.events); len(failed) != 0 {
+				t.Fatalf("next run failure events = %+v, want none", failed)
+			}
+			for _, request := range next.requests {
+				if requestHasImages(request.Messages) {
+					t.Fatalf("next run resent images: %+v", request.Messages)
+				}
+			}
+			if len(nextState.Lineage.ImageRecoveries) != 1 || nextState.Lineage.ImageRecoveries[0].Status != ImageRecoveryDeliveryUnconfirmed {
+				t.Fatalf("next run recoveries = %+v, want the unconfirmed record kept", nextState.Lineage.ImageRecoveries)
 			}
 		})
 	}

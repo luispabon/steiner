@@ -38,6 +38,28 @@ func TestImageDeliveryRecordsAndQuarantine(t *testing.T) {
 	}
 }
 
+func TestImageDeliveryAttemptIDsStayDistinctWithinOneTurn(t *testing.T) {
+	images := []ImageBlock{{ID: "img-1", FilePath: "/tmp/a.png", MediaType: "image/png", Data: imagePayloadFixture}}
+	first := pendingImageDeliveryFor(Message{}, []SteerMessage{{Text: "first", Images: images}}, DeliveryParts{})
+	second := pendingImageDeliveryFor(Message{}, []SteerMessage{{Text: "second", Images: images}}, DeliveryParts{})
+	if first.AttemptID == "" || second.AttemptID == "" {
+		t.Fatalf("attempt ids missing: %q, %q", first.AttemptID, second.AttemptID)
+	}
+	if first.AttemptID == second.AttemptID {
+		t.Fatalf("two deliveries share attempt id %q", first.AttemptID)
+	}
+	if firstID, secondID := ImageDeliveryAttemptID(first, 1), ImageDeliveryAttemptID(second, 1); firstID == secondID {
+		t.Fatalf("attempt IDs collide in one turn: %q", firstID)
+	}
+	if ImageDeliveryAttemptID(nil, 1) == ImageDeliveryAttemptID(first, 1) {
+		t.Fatalf("marker-less attempt reused delivery identity %q", ImageDeliveryAttemptID(first, 1))
+	}
+	cloned := clonePendingImageDelivery(first)
+	if cloned.AttemptID != first.AttemptID || ImageDeliveryAttemptID(cloned, 1) != ImageDeliveryAttemptID(first, 1) {
+		t.Fatalf("clone changed attempt identity: %q, want %q", cloned.AttemptID, first.AttemptID)
+	}
+}
+
 func TestQuarantineRemovesEmptyMessageByRawIndexPreservingSummary(t *testing.T) {
 	prefix := []Message{{Role: MessageRoleSummary, Content: "summary"}, withPendingImageDelivery(Message{Role: MessageRoleUser, Content: "summary copy"}, &PendingImageDelivery{Retained: RetainedImageContext{Content: "must not survive"}, Records: []ImageRecoveryRecord{{ID: "summary", Text: "text"}}})}
 	raw := []Message{{Role: MessageRoleUser, Content: "before"}, withPendingImageDelivery(Message{Role: MessageRoleUser, Content: "pending"}, &PendingImageDelivery{Records: []ImageRecoveryRecord{{ID: "same", Text: "text", Images: []ImageReference{{ID: "ref"}}}}}), {Role: MessageRoleUser, Content: "after"}}

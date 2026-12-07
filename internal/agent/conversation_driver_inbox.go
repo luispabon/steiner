@@ -241,6 +241,7 @@ func pendingImageDeliveryFor(message Message, items []SteerMessage, parts Delive
 		Retained:  RetainedImageContext{Role: retained.Role, Content: retained.Content, Source: retained.Source, RequestText: retained.RequestText},
 		Records:   imageRecoveryRecords(items),
 		Timestamp: message.Timestamp,
+		AttemptID: newImageDeliveryAttemptID(),
 		Fresh:     true,
 	}
 }

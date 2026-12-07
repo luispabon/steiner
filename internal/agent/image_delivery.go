@@ -53,6 +53,10 @@ type PendingImageDelivery struct {
 	Retained  RetainedImageContext  `json:"retained"`
 	Records   []ImageRecoveryRecord `json:"records"`
 	Timestamp time.Time             `json:"timestamp,omitzero"`
+	// AttemptID identifies this delivery for every attempt that carries it. It
+	// is generated when the marker is created, so two deliveries attempted in
+	// the same turn never share an attempt identity.
+	AttemptID string `json:"attempt_id,omitempty"`
 	// Fresh marks a delivery drained into the live session and not yet
 	// attempted. A run seed keeps a fresh marker so the turn can deliver it;
 	// normalization for any persisted lineage quarantines it instead.
@@ -85,11 +89,13 @@ func (e *ImageDeliveryError) Error() string {
 func (e *ImageDeliveryError) Unwrap() error { return ErrImagesRequired }
 
 // ImageDeliveryAttemptID identifies one attempt to deliver a pending marker.
+// The marker's own AttemptID carries the identity, so the wall clock and the
+// turn number never have to be unique.
 func ImageDeliveryAttemptID(pending *PendingImageDelivery, turn int) string {
-	if pending == nil {
+	if pending == nil || pending.AttemptID == "" {
 		return fmt.Sprintf("image-delivery-turn-%d", turn)
 	}
-	return fmt.Sprintf("image-delivery-%d-turn-%d", pending.Timestamp.UnixNano(), turn)
+	return fmt.Sprintf("image-delivery-%s-turn-%d", pending.AttemptID, turn)
 }
 
 // ImageDeliveryImageIDs returns the image IDs recorded for a pending delivery.
@@ -140,6 +146,12 @@ func newImageRecoveryRecordID() string {
 	return "image_" + imageRecoveryNonce + "_" + strconv.FormatUint(imageRecoverySequence.Add(1), 10)
 }
 
+// newImageDeliveryAttemptID returns an identity unique to one pending delivery
+// within this process and distinguishable from another process's.
+func newImageDeliveryAttemptID() string {
+	return "image_delivery_" + imageRecoveryNonce + "_" + strconv.FormatUint(imageRecoverySequence.Add(1), 10)
+}
+
 func imageRecoveryRecords(items []SteerMessage) []ImageRecoveryRecord {
 	var records []ImageRecoveryRecord
 	for _, item := range items {
@@ -159,7 +171,7 @@ func clonePendingImageDelivery(pending *PendingImageDelivery) *PendingImageDeliv
 	if pending == nil {
 		return nil
 	}
-	return &PendingImageDelivery{Retained: pending.Retained, Records: cloneImageRecoveryRecords(pending.Records), Timestamp: pending.Timestamp, Fresh: pending.Fresh, Permitted: pending.Permitted}
+	return &PendingImageDelivery{Retained: pending.Retained, Records: cloneImageRecoveryRecords(pending.Records), Timestamp: pending.Timestamp, AttemptID: pending.AttemptID, Fresh: pending.Fresh, Permitted: pending.Permitted}
 }
 
 func cloneImageRecoveryRecords(records []ImageRecoveryRecord) []ImageRecoveryRecord {

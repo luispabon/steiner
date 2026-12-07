@@ -271,7 +271,7 @@ func completeModelCallWithOptions(ctx context.Context, req RunRequest, turn int,
 	}
 	if req.imageDeliveryRequired {
 		// A user image delivery must not degrade to a text-only retry.
-		return provider.ChatResponse{}, time.Time{}, fmt.Errorf("model %s rejected required image attachments: %w", req.ResolvedModel.Alias, ErrImagesRequired)
+		return provider.ChatResponse{}, time.Time{}, fmt.Errorf("model %s rejected required image attachments: %w: %w", req.ResolvedModel.Alias, err, ErrImagesRequired)
 	}
 	emitEvent(req.Events, output.NewProviderDiagnosticEvent(output.ProviderDiagnosticEvent{Turn: turn, Severity: "warning", Kind: "vision_fallback", Message: fmt.Sprintf("model %s rejected image attachments with HTTP 400; retrying once without images", req.ResolvedModel.Alias)}))
 	chatRequest.Messages = imagesWithoutData(chatRequest.Messages)
