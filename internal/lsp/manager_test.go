@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 	"sync"
@@ -1096,7 +1097,7 @@ func TestManagerCacheDirExistsAndPersists(t *testing.T) {
 	_, sess, err := m.entryFor(ctx, file)
 	requireSessionStarted(t, sess, err)
 
-	// Cache directory should exist with 0o700 permissions.
+	// Cache directory should exist with 0o700 permissions on Unix.
 	entries, err := os.ReadDir(filepath.Join(cacheDir, "steiner", "lsp"))
 	if err != nil {
 		t.Fatalf("read cache dir: %v", err)
@@ -1111,7 +1112,8 @@ func TestManagerCacheDirExistsAndPersists(t *testing.T) {
 		if err != nil {
 			t.Fatalf("entry info: %v", err)
 		}
-		if info.Mode().Perm() != 0o700 {
+		// Windows synthesizes mode bits; privacy comes from inherited ACLs.
+		if runtime.GOOS != "windows" && info.Mode().Perm() != 0o700 {
 			t.Errorf("cache dir perms = %o, want 0o700", info.Mode().Perm())
 		}
 	}

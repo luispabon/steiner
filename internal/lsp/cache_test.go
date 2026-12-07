@@ -3,6 +3,7 @@ package lsp
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -82,7 +83,8 @@ func TestCacheDirFor(t *testing.T) {
 				if err != nil {
 					t.Fatalf("cache dir stat for perms: %v", err)
 				}
-				if info.Mode().Perm() != 0o700 {
+				// Windows synthesizes mode bits; privacy comes from inherited ACLs.
+				if runtime.GOOS != "windows" && info.Mode().Perm() != 0o700 {
 					t.Errorf("cache dir perms = %o, want 0o700", info.Mode().Perm())
 				}
 			}
@@ -135,9 +137,38 @@ func TestCacheDirDifferentRootsAreDifferent(t *testing.T) {
 		if err != nil {
 			t.Fatalf("stat cache dir %q: %v", dir, err)
 		}
-		if info.Mode().Perm() != 0o700 {
+		// Windows synthesizes mode bits; privacy comes from inherited ACLs.
+		if runtime.GOOS != "windows" && info.Mode().Perm() != 0o700 {
 			t.Errorf("cache dir perms = %o, want 0o700", info.Mode().Perm())
 		}
+	}
+}
+
+func TestCacheDirForRestoresPermissions(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows synthesizes mode bits; the directory mode is not enforced there")
+	}
+	configDir := t.TempDir()
+	root := "/workspace/project"
+
+	dir, err := cacheDirFor(configDir, root)
+	if err != nil {
+		t.Fatalf("cacheDirFor: %v", err)
+	}
+	if err := os.Chmod(dir, 0o755); err != nil {
+		t.Fatalf("loosen cache dir perms: %v", err)
+	}
+
+	got, err := cacheDirFor(configDir, root)
+	if err != nil {
+		t.Fatalf("cacheDirFor after chmod: %v", err)
+	}
+	info, err := os.Stat(got)
+	if err != nil {
+		t.Fatalf("stat cache dir: %v", err)
+	}
+	if info.Mode().Perm() != 0o700 {
+		t.Errorf("cache dir perms = %o, want 0o700", info.Mode().Perm())
 	}
 }
 
