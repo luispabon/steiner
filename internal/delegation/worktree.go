@@ -68,6 +68,10 @@ var worktreeMu sync.Mutex
 // failures without affecting git worktree removal.
 var removeAll = os.RemoveAll
 
+// listRegisteredWorktrees is a test seam around listWorktreeEntriesHost so
+// tests can force the registered-worktree guard's fail-closed error path.
+var listRegisteredWorktrees = listWorktreeEntriesHost
+
 // CodeWorktree describes the provisioned checkout for a delegation run.
 type CodeWorktree struct {
 	Path   string
@@ -180,12 +184,15 @@ func provisionCodeWorktreeHost(ctx context.Context, projectRoot, agentID string,
 	// Refuse to clobber a path that is still a registered worktree: kept
 	// worktrees may hold uncommitted or unmerged work needed by follow_up.
 	// samePath folds case on Windows so a differently-cased projectRoot cannot
-	// slip past this check and delete the registered checkout.
-	if registered, err := listWorktreeEntriesHost(ctx, projectRoot, options); err == nil {
-		for _, e := range registered {
-			if samePath(e.Path, worktreePath) {
-				return CodeWorktree{}, fmt.Errorf("provision worktree: %w", errors.Join(ErrWorktreeProvisioning, fmt.Errorf("worktree %s already exists (branch %s); refusing to overwrite", worktreePath, e.Branch)))
-			}
+	// slip past this check and delete the registered checkout. A listing error
+	// fails closed because the following RemoveAll could destroy that checkout.
+	registered, err := listRegisteredWorktrees(ctx, projectRoot, options)
+	if err != nil {
+		return CodeWorktree{}, fmt.Errorf("provision worktree: %w", errors.Join(ErrWorktreeProvisioning, fmt.Errorf("list registered worktrees: %w", err)))
+	}
+	for _, e := range registered {
+		if samePath(e.Path, worktreePath) {
+			return CodeWorktree{}, fmt.Errorf("provision worktree: %w", errors.Join(ErrWorktreeProvisioning, fmt.Errorf("worktree %s already exists (branch %s); refusing to overwrite", worktreePath, e.Branch)))
 		}
 	}
 

@@ -9,16 +9,24 @@ import (
 	"testing"
 )
 
-// TestParseWorktreeListPorcelain_NormalizesAndFiltersPaths feeds the porcelain
-// form emitted by Git for Windows (forward slashes) and checks native path
-// normalization, sibling exclusion, the delegate/ branch filter, and
-// case-folded Windows matching. Unix keeps exact case comparison.
+// TestParseWorktreeListPorcelain_NormalizesAndFiltersPaths feeds NUL-delimited
+// porcelain (the form Git for Windows uses for forward-slash paths) and checks
+// verbatim path parsing, native normalization, sibling exclusion, the delegate/
+// branch filter, and case-folded Windows matching. Unix keeps exact comparison.
 func TestParseWorktreeListPorcelain_NormalizesAndFiltersPaths(t *testing.T) {
 	const delegationBaseRaw = "C:/work/repo/.steiner/worktrees"
 	out := strings.Join([]string{
 		"worktree C:/work/repo/.steiner/worktrees//./hash/branch/agent/",
 		"HEAD 1111111111111111111111111111111111111111",
 		"branch refs/heads/delegate/hash/branch/agent",
+		"",
+		"worktree C:/work/repo/.steiner/worktrees/hash/branch/agent with space",
+		"HEAD 1111111111111111111111111111111111111111",
+		"branch refs/heads/delegate/space",
+		"",
+		"worktree C:/work/repo/.steiner/worktrees/hash/branch/line\nbreak",
+		"HEAD 1111111111111111111111111111111111111111",
+		"branch refs/heads/delegate/newline",
 		"",
 		"worktree C:/work/repo/.steiner/worktrees-other/foo",
 		"HEAD 1111111111111111111111111111111111111111",
@@ -40,11 +48,11 @@ func TestParseWorktreeListPorcelain_NormalizesAndFiltersPaths(t *testing.T) {
 		"HEAD 1111111111111111111111111111111111111111",
 		"branch refs/heads/delegate/mixed",
 		"",
-	}, "\n")
+	}, "\x00")
 
 	entries := parseWorktreeListPorcelain(out)
-	if len(entries) != 6 {
-		t.Fatalf("parseWorktreeListPorcelain returned %d entries, want 6", len(entries))
+	if len(entries) != 8 {
+		t.Fatalf("parseWorktreeListPorcelain returned %d entries, want 8", len(entries))
 	}
 	for _, entry := range entries {
 		if want := filepath.Clean(filepath.FromSlash(entry.Path)); entry.Path != want {
@@ -57,13 +65,19 @@ func TestParseWorktreeListPorcelain_NormalizesAndFiltersPaths(t *testing.T) {
 	if entries[0].Branch != "delegate/hash/branch/agent" {
 		t.Errorf("first entry branch = %q, want delegate/hash/branch/agent", entries[0].Branch)
 	}
+	if !strings.HasSuffix(entries[1].Path, "agent with space") || entries[1].Branch != "delegate/space" {
+		t.Errorf("spaced path entry = %+v, want full path ending in \"agent with space\"", entries[1])
+	}
+	if !strings.HasSuffix(entries[2].Path, "line\nbreak") || entries[2].Branch != "delegate/newline" {
+		t.Errorf("newline path entry = %+v, want full path ending in a newline", entries[2])
+	}
 
 	delegationBase := filepath.Clean(filepath.FromSlash(delegationBaseRaw))
 	got := delegationWorktrees(entries, delegationBase)
-	wantCount := 1
+	wantCount := 3
 	if runtime.GOOS == "windows" {
 		// Mixed-case base matches only where the filesystem ignores case.
-		wantCount = 2
+		wantCount = 4
 	}
 	if len(got) != wantCount {
 		t.Fatalf("delegationWorktrees returned %d worktrees, want %d: %+v", len(got), wantCount, got)

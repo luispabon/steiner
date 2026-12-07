@@ -102,7 +102,7 @@ func listWorktreeEntries(ctx context.Context, projectRoot string) ([]CodeWorktre
 }
 
 func listWorktreeEntriesHost(ctx context.Context, projectRoot string, options HostGitOptions) ([]CodeWorktree, error) {
-	out, err := gitOutputHost(ctx, projectRoot, options, "worktree", "list", "--porcelain")
+	out, err := gitOutputHost(ctx, projectRoot, options, "worktree", "list", "--porcelain", "-z")
 	if err != nil {
 		return nil, err
 	}
@@ -110,59 +110,38 @@ func listWorktreeEntriesHost(ctx context.Context, projectRoot string, options Ho
 	return parseWorktreeListPorcelain(out), nil
 }
 
-// parseWorktreeListPorcelain parses git worktree list --porcelain output.
-// Git emits forward-slash paths on Windows, so entry paths are stored cleaned
-// and in the host's native separator form.
+// parseWorktreeListPorcelain parses git worktree list --porcelain -z output.
+// The -z form keeps paths verbatim instead of quoting or splitting them, so a
+// path may contain spaces, quotes, or newlines. Fields are NUL-terminated and
+// records end with an empty field. Paths are stored cleaned and in the host's
+// native separator form because Git emits forward slashes on Windows.
 func parseWorktreeListPorcelain(out string) []CodeWorktree {
 	var worktrees []CodeWorktree
-	lines := strings.Split(out, "\n")
-	i := 0
-
-	for i < len(lines) {
-		line := strings.TrimSpace(lines[i])
-		i++
-
-		if line == "" {
-			continue
+	path := ""
+	branch := ""
+	flush := func() {
+		if path == "" {
+			return
 		}
-
-		// Parse "worktree <path>" line format.
-		parts := strings.Fields(line)
-		if len(parts) < 2 || parts[0] != "worktree" {
-			continue
-		}
-
-		worktreePath := parts[1]
-
-		// Extract branch name from following lines (skip HEAD line, look for branch line).
-		branch := ""
-		for i < len(lines) {
-			nextLine := strings.TrimSpace(lines[i])
-			if nextLine == "" {
-				// End of this worktree entry.
-				i++
-				break
-			}
-			if strings.HasPrefix(nextLine, "branch ") {
-				// Extract the branch ref and get just the branch name.
-				ref := strings.TrimPrefix(nextLine, "branch ")
-				// ref is typically "refs/heads/branch-name", extract just the branch name.
-				if strings.HasPrefix(ref, "refs/heads/") {
-					branch = strings.TrimPrefix(ref, "refs/heads/")
-				} else {
-					branch = ref
-				}
-				i++
-				break
-			}
-			i++
-		}
-
-		worktrees = append(worktrees, CodeWorktree{
-			Path:   filepath.Clean(filepath.FromSlash(worktreePath)),
-			Branch: branch,
-		})
+		worktrees = append(worktrees, CodeWorktree{Path: path, Branch: branch})
+		path = ""
+		branch = ""
 	}
+
+	for _, field := range strings.Split(out, "\x00") {
+		if field == "" {
+			flush()
+			continue
+		}
+		switch {
+		case strings.HasPrefix(field, "worktree "):
+			path = filepath.Clean(filepath.FromSlash(strings.TrimPrefix(field, "worktree ")))
+		case strings.HasPrefix(field, "branch "):
+			ref := strings.TrimPrefix(field, "branch ")
+			branch = strings.TrimPrefix(ref, "refs/heads/")
+		}
+	}
+	flush()
 
 	return worktrees
 }
