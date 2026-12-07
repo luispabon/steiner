@@ -102,6 +102,7 @@ Type `/` in an empty composer to open the overlay of commands and skills. While 
 | `/errors` | Show the error log (same as `alt+e`) | [Error log](#error-log) |
 | `/exit` | Quit Steiner | |
 | `/fork` | Fork the current conversation into a new session | [Sessions](#sessions) |
+| `/image-retry [n]` | Restore a failed or unconfirmed image delivery into the composer | [Images](#images) |
 | `/implement` | Pick a plan from `.steiner/plans/` and run the `implement` skill on it | [Skills](skills.md) |
 | `/ls [path]` | List directory contents | |
 | `/lsp` | Show LSP server status | [LSP](lsp.md) |
@@ -144,7 +145,7 @@ When sub-agents are running, `esc`, `ctrl+c` and `ctrl+d` open the stop dialog i
 
 ## Steering a run
 
-While a run is active, type a message and press `enter` to queue it as a steer. Queued messages appear in a box above the composer. Steiner delivers all queued messages together, merged into one message, the next time the agent takes input. Pending images go with the steer.
+While a run is active, type a message and press `enter` to queue it as a steer. Queued messages appear in a box above the composer. Steiner delivers all queued messages together, merged into one message, the next time the agent takes input. Pending images go with the steer. While a model or profile change is waiting for the next run, an image steer is refused with a notice and stays in the draft, while text-only steers still queue (see [Images](#images)).
 
 Press `ctrl+g` to take queued steers back before delivery. They are merged with your current draft and placed in the composer for editing.
 
@@ -180,6 +181,11 @@ Press `ctrl+v` to paste an image. Steiner reads an image from the clipboard; if 
 - Maximum size: 5 MB per image. Images larger than 2048 px on the longest side are resized.
 - Each image appears in the composer as a marker such as `[img-3]`. You can paste several before sending. `Backspace` at the end of a marker or `Delete` at its start removes that image. Labels are not reused.
 - If the current model cannot view images and no vision sub-agent can accept them, the paste is ignored with a notice. Routing is unavailable when sub-agent delegation is disabled or when the selected vision model is known from config, or from an earlier rejection by the same model in the parent session, to reject images; a vision child's own rejection is not propagated to the parent session. In that case set `sub_agents.vision` to a vision-capable model. A route whose capability is not known yet still accepts the paste. That includes a route known to reject images only through provider metadata: the vision tool rejects it before the child starts instead of the paste being blocked. If the provider rejects an unknown route, the vision call fails closed with an error. See [Sub-agent delegation](sub-agent-delegation.md).
+- Submitting and steering apply the same check as pasting: when the active model is known not to accept images and no vision route can accept them, the message is not sent and its attachments stay in the draft.
+- A model or profile change made during a run applies to the next run. Until the current run finishes, an image steer is refused with a notice and its attachments stay in the draft, while text-only steers still queue.
+- A submitted image is fail-closed: it must reach the model or the configured vision route. If there is no route, the vision delegate fails, or its result cannot be used, the turn stops before the model answers, and the failure names the affected images. The failed items are kept as recovery records, and text-only steers, sub-agent results and other unrelated queued items in the same delivery stay in the conversation. Steiner does not retry the delivery automatically.
+- `/image-retry [n]` restores a failed delivery into the composer. With no argument it restores the most recent record; `n` picks one by its 1-based position. Every referenced file is checked before anything changes, so a missing or unreadable file leaves the composer and the records untouched. An existing draft is kept and the restored item is appended below it. Markers restored this way are history-owned, so removing one from the composer does not delete its stored file. Restoring is not a submission: nothing is sent and the record stays available.
+- A delivery whose request may have reached a provider without a confirmed answer, such as a stream or network failure, is recorded as unconfirmed rather than failed. Recovery records, including unconfirmed ones, also surface after you resume a saved session, and `/image-retry` restores them the same way.
 
 Image data is removed from the conversation once the model has responded. A text placeholder with the image ID and file path stays in the history, so the model can look at the image again later. Steiner writes the placeholder before the image is first sent, so removing the data later does not change the conversation text.
 
