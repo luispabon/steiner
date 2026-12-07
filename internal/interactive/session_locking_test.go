@@ -192,7 +192,7 @@ func TestSetRunnerConcurrentWithRunAndCompaction(t *testing.T) {
 		}()
 		go func() {
 			defer wg.Done()
-			s.submitPrompt(context.Background(), "prompt", nil)
+			s.submitPrompt(context.Background(), "prompt", nil, nil)
 		}()
 		go func() {
 			defer wg.Done()

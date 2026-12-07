@@ -379,7 +379,11 @@ func (m *Model) executeSubmitAction(submitText string, displayText string) (tea.
 	m.rootTurnActive = true
 	m.evaluateSessionWork()
 	if m.controller != nil {
-		if err := m.controller.Handle(context.Background(), interactive.SubmitPrompt{Text: submitText, Images: images}); err != nil {
+		if err := m.controller.Handle(context.Background(), interactive.SubmitPrompt{
+			Text:                    submitText,
+			Images:                  images,
+			RetiredImageRecoveryIDs: imageRecoveryIDsForText(submitText, m.imageMarkers),
+		}); err != nil {
 			m.rootTurnActive = previousTurnActive
 			m.evaluateSessionWork()
 			if newSession {

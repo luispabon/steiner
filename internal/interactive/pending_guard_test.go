@@ -177,7 +177,7 @@ func TestSubmitSelectedBeforeLoadCannotAdmitToRetiredDriver(t *testing.T) {
 
 	submitted := make(chan struct{})
 	go func() {
-		s.submitPrompt(context.Background(), "late prompt", nil)
+		s.submitPrompt(context.Background(), "late prompt", nil, nil)
 		close(submitted)
 	}()
 	<-selected
@@ -217,7 +217,7 @@ func TestSubmitAdmissionMakesConcurrentLoadRefuse(t *testing.T) {
 
 	submitted := make(chan struct{})
 	go func() {
-		s.submitPrompt(context.Background(), "prompt", nil)
+		s.submitPrompt(context.Background(), "prompt", nil, nil)
 		close(submitted)
 	}()
 	<-admitted
@@ -323,7 +323,7 @@ func TestSelectedPromptCannotReachReplacedDriver(t *testing.T) {
 			s.submitSelectionHook = func() { close(selected); <-release }
 			s.mu.Unlock()
 			submitted := make(chan struct{})
-			go func() { s.submitPrompt(context.Background(), "late prompt", nil); close(submitted) }()
+			go func() { s.submitPrompt(context.Background(), "late prompt", nil, nil); close(submitted) }()
 			<-selected
 			if tc.name == "set conversation" {
 				s.SetConversation([]agent.Message{userMsg("replacement")})
@@ -364,7 +364,7 @@ func TestAdmittedPromptBlocksDriverReplacement(t *testing.T) {
 			s.submitAdmissionHook = func() { close(admitted); <-release }
 			s.mu.Unlock()
 			submitted := make(chan struct{})
-			go func() { s.submitPrompt(context.Background(), "prompt", nil); close(submitted) }()
+			go func() { s.submitPrompt(context.Background(), "prompt", nil, nil); close(submitted) }()
 			<-admitted
 			if tc.name == "set conversation" {
 				s.SetConversation([]agent.Message{userMsg("replacement")})

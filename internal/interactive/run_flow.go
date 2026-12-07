@@ -14,7 +14,7 @@ import (
 // It records history, computes the skill blocks and, for a session's first
 // prompt, the title, then queues the prompt on the conversation driver, which
 // owns the conversation and starts the run.
-func (s *Session) submitPrompt(ctx context.Context, text string, images []agent.ImageBlock) {
+func (s *Session) submitPrompt(ctx context.Context, text string, images []agent.ImageBlock, retiredRecoveryIDs []string) {
 	s.recordHistory(text)
 
 	// Skill content is injected only into the newly appended user message;
@@ -34,6 +34,9 @@ func (s *Session) submitPrompt(ctx context.Context, text string, images []agent.
 		s.mu.Unlock()
 		return
 	}
+	// The driver took the prompt, so a restored item it resends is retired here.
+	// A refusal never reaches this point and leaves the record offered.
+	s.retireImageRecoveriesLocked(retiredRecoveryIDs)
 	if s.deps.SessionStore != nil && len(s.conversation) == 0 && s.sessionTitle == "" {
 		s.sessionTitle = session.TitleFromPrompt(text)
 	}
@@ -49,6 +52,60 @@ func (s *Session) submitPrompt(ctx context.Context, text string, images []agent.
 	if admissionHook != nil {
 		admissionHook()
 	}
+}
+
+// retireImageRecoveries records the image recovery records a queued steer
+// resubmits and drops them from the session lineage.
+func (s *Session) retireImageRecoveries(ids []string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.retireImageRecoveriesLocked(ids)
+}
+
+// retireImageRecoveriesLocked records ids as resubmitted and removes their
+// records from the session lineage. The caller must hold s.mu.
+func (s *Session) retireImageRecoveriesLocked(ids []string) {
+	for _, id := range ids {
+		if id == "" {
+			continue
+		}
+		if s.retiredImageRecoveries == nil {
+			s.retiredImageRecoveries = make(map[string]struct{}, len(ids))
+		}
+		s.retiredImageRecoveries[id] = struct{}{}
+	}
+	s.lineage = s.withoutRetiredImageRecoveriesLocked(s.lineage)
+}
+
+// withoutRetiredImageRecoveries is withoutRetiredImageRecoveriesLocked for
+// callers that do not hold s.mu.
+func (s *Session) withoutRetiredImageRecoveries(lineage agent.ConversationLineage) agent.ConversationLineage {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.withoutRetiredImageRecoveriesLocked(lineage)
+}
+
+// withoutRetiredImageRecoveriesLocked returns lineage without the image recovery
+// records this session has already resubmitted. A run reseeds its records from
+// the driver's lineage, so a snapshot or run seed can carry a retired record
+// back; it must never re-enter the session or reach disk again. Only the
+// recovery records change. The caller must hold s.mu.
+func (s *Session) withoutRetiredImageRecoveriesLocked(lineage agent.ConversationLineage) agent.ConversationLineage {
+	if len(s.retiredImageRecoveries) == 0 || len(lineage.ImageRecoveries) == 0 {
+		return lineage
+	}
+	kept := make([]agent.ImageRecoveryRecord, 0, len(lineage.ImageRecoveries))
+	for _, record := range lineage.ImageRecoveries {
+		if _, retired := s.retiredImageRecoveries[record.ID]; retired {
+			continue
+		}
+		kept = append(kept, record)
+	}
+	if len(kept) == len(lineage.ImageRecoveries) {
+		return lineage
+	}
+	lineage.ImageRecoveries = kept
+	return lineage
 }
 
 // runSessionMeta is the identity metadata of a session, captured when a driver

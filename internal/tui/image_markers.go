@@ -30,6 +30,9 @@ type imageMarker struct {
 	// historyOwned marks a marker restored from a recovery record. Removing it
 	// from the composer must not delete the store file history still references.
 	historyOwned bool
+	// recoveryID names the /image-retry record that restored this marker; empty
+	// for a pasted image. Submitting the marker retires that persisted record.
+	recoveryID string
 }
 
 var imageMarkerPattern = regexp.MustCompile(`\[img-\d+\]`)
@@ -48,7 +51,9 @@ func pendingImageBlocks(markers []imageMarker) []agent.ImageBlock {
 	return out
 }
 
-func imageBlocksForText(text string, markers []imageMarker) []agent.ImageBlock {
+// markersForText returns the pending markers whose labels appear as complete
+// tokens in text.
+func markersForText(text string, markers []imageMarker) []imageMarker {
 	if len(markers) == 0 {
 		return nil
 	}
@@ -56,13 +61,44 @@ func imageBlocksForText(text string, markers []imageMarker) []agent.ImageBlock {
 	for _, label := range imageMarkerPattern.FindAllString(text, -1) {
 		present[label] = struct{}{}
 	}
-	blocks := make([]agent.ImageBlock, 0, len(markers))
+	included := make([]imageMarker, 0, len(markers))
 	for _, marker := range markers {
 		if _, ok := present[marker.label]; ok {
-			blocks = append(blocks, marker.image)
+			included = append(included, marker)
 		}
 	}
+	return included
+}
+
+func imageBlocksForText(text string, markers []imageMarker) []agent.ImageBlock {
+	included := markersForText(text, markers)
+	if len(included) == 0 {
+		return nil
+	}
+	blocks := make([]agent.ImageBlock, 0, len(included))
+	for _, marker := range included {
+		blocks = append(blocks, marker.image)
+	}
 	return blocks
+}
+
+// imageRecoveryIDsForText returns the unique /image-retry records behind the
+// markers included in text, so a submission retires exactly what it resends and
+// nothing else.
+func imageRecoveryIDsForText(text string, markers []imageMarker) []string {
+	var ids []string
+	seen := make(map[string]struct{})
+	for _, marker := range markersForText(text, markers) {
+		if marker.recoveryID == "" {
+			continue
+		}
+		if _, ok := seen[marker.recoveryID]; ok {
+			continue
+		}
+		seen[marker.recoveryID] = struct{}{}
+		ids = append(ids, marker.recoveryID)
+	}
+	return ids
 }
 
 // removeMarkerFromValue removes the first complete marker token whose label

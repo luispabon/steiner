@@ -248,6 +248,9 @@ func (s *Session) driverSave(h *driverHandle) func(context.Context, agent.Driver
 		s.mu.Lock()
 		live := s.driver == h
 		retired := h.retired
+		// A retired record must not re-enter memory or disk through the
+		// driver's copy of the lineage.
+		snap.Lineage = s.withoutRetiredImageRecoveriesLocked(snap.Lineage)
 		if live {
 			s.conversation = snap.Conversation
 			s.lineage = snap.Lineage

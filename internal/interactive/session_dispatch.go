@@ -35,9 +35,10 @@ func (s *Session) handleImmediateAction(ctx context.Context, action Action) (boo
 	}
 	switch a := action.(type) {
 	case SubmitPrompt:
-		s.submitPrompt(ctx, a.Text, a.Images)
+		s.submitPrompt(ctx, a.Text, a.Images, a.RetiredImageRecoveryIDs)
 		return true, nil
 	case NotifySteer:
+		s.retireImageRecoveries(a.RetiredImageRecoveryIDs)
 		s.currentDriver().NotifySteer()
 		return true, nil
 	case RecordPromptHistory:

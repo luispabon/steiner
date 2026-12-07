@@ -13,6 +13,9 @@ import (
 // event here unless the runner already emitted one (agent.ReportedError), and
 // is not returned, so the driver does not warn a second time.
 func (s *Session) driverRun(ctx context.Context, in agent.DriverRunInput, scope string) (agent.DriverRunOutput, error) {
+	// The driver keeps its own lineage, so a retired recovery record is dropped
+	// from the run seed too and the run cannot hand it back through its result.
+	in.Lineage = s.withoutRetiredImageRecoveries(in.Lineage)
 	result, err := s.currentRunner().Run(ctx, RunInput{
 		Conversation:         in.Conversation,
 		Lineage:              in.Lineage,

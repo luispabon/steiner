@@ -97,6 +97,18 @@ func (c *testController) submitPrompts() []interactive.SubmitPrompt {
 	return result
 }
 
+func (c *testController) notifySteers() []interactive.NotifySteer {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	var result []interactive.NotifySteer
+	for _, a := range c.actions {
+		if v, ok := a.(interactive.NotifySteer); ok {
+			result = append(result, v)
+		}
+	}
+	return result
+}
+
 func (c *testController) countRequestContextReport() int {
 	return c.countByType(interactive.RequestContextReport{})
 }

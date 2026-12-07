@@ -101,6 +101,9 @@ func TestImageRetryRestoresIntoEmptyComposer(t *testing.T) {
 	if marker.label != label || marker.image.ID != ref.ID || !marker.historyOwned || marker.image.Data == "" {
 		t.Fatalf("marker = %+v, want resolved history-owned image %s", marker, ref.ID)
 	}
+	if marker.recoveryID != "record-1" {
+		t.Errorf("marker recovery ID = %q, want record-1", marker.recoveryID)
+	}
 	if marker.image.FilePath != path {
 		t.Errorf("marker file = %q, want %q", marker.image.FilePath, path)
 	}

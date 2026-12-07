@@ -198,7 +198,7 @@ func (m *Model) executeImageRetryAction(arg string) (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 
-	m.restoreImageRecoveryMarkers(images)
+	m.restoreImageRecoveryMarkers(record.ID, images)
 	m.markImageRecoveryRestored(record.ID)
 	m.input.SetValue(imageRecoveryComposerText(imageRetryDraft(m.input.Value()), record.Text, images))
 	m.input.CursorEnd()
@@ -352,15 +352,17 @@ func hasImageMarkerToken(text, label string) bool {
 	return false
 }
 
-// restoreImageRecoveryMarkers registers the resolved images as history-owned.
+// restoreImageRecoveryMarkers registers the resolved images as history-owned and
+// stamps the record they came from, so submitting them retires that record.
 // Removing one later must not delete a store file history still references.
-func (m *Model) restoreImageRecoveryMarkers(images []agent.ImageBlock) {
+func (m *Model) restoreImageRecoveryMarkers(recordID string, images []agent.ImageBlock) {
 	for _, image := range images {
 		label := "[" + image.ID + "]"
 		found := false
 		for i := range m.imageMarkers {
 			if m.imageMarkers[i].label == label {
 				m.imageMarkers[i].historyOwned = true
+				m.imageMarkers[i].recoveryID = recordID
 				found = true
 				break
 			}
@@ -368,6 +370,6 @@ func (m *Model) restoreImageRecoveryMarkers(images []agent.ImageBlock) {
 		if found {
 			continue
 		}
-		m.imageMarkers = append(m.imageMarkers, imageMarker{label: label, image: image, historyOwned: true})
+		m.imageMarkers = append(m.imageMarkers, imageMarker{label: label, image: image, historyOwned: true, recoveryID: recordID})
 	}
 }

@@ -392,7 +392,7 @@ func TestHandoffClearRotateStillSavesFinalTurnUnderOriginalSession(t *testing.T)
 		final := append(append([]agent.Message{}, conv...), agent.Message{Role: agent.MessageRoleAssistant, Content: "final plan turn"})
 		return RunResult{Conversation: final}, nil
 	}))
-	s.submitPrompt(context.Background(), handoffPrompt, nil)
+	s.submitPrompt(context.Background(), handoffPrompt, nil, nil)
 	<-started
 
 	// A busy handoff cannot clear or rotate before its result settles.
