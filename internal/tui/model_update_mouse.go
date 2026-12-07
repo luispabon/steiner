@@ -318,16 +318,18 @@ func (m *Model) handleDragAutoScrollTick(msg dragAutoScrollTickMsg) (tea.Model, 
 			m.viewport.ScrollUp(1)
 		}
 	} else {
-		if m.viewport.AtBottom() {
-			m.dragScrollDir = 0
-			m.dragScrollTicking = false
-			return m, nil
-		}
 		if m.pin.active {
 			m.pin = viewPin{}
 			m.syncViewport()
+			m.viewport.ScrollDown(1)
+		} else {
+			if m.viewport.AtBottom() {
+				m.dragScrollDir = 0
+				m.dragScrollTicking = false
+				return m, nil
+			}
+			m.viewport.ScrollDown(1)
 		}
-		m.viewport.ScrollDown(1)
 	}
 	m.autoScroll = false
 	clampedX, clampedY := m.clampToRegion(m.dragLastX, m.dragLastY, m.activeRegion)
