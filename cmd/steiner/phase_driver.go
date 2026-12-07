@@ -34,7 +34,7 @@ type phaseDriverHost struct {
 	// images is the phase runtime's image store. Queued and submitted steer
 	// images are imported into it, because their markers name the launching
 	// session's store instead.
-	images *agent.ImageStore
+	images phaseImageStore
 	// canceller cancels sub-agents on the user's behalf.
 	canceller phaseCanceller
 }
@@ -52,7 +52,7 @@ type phaseCanceller interface {
 type phaseControl struct {
 	driver    *agent.ConversationDriver
 	canceller phaseCanceller
-	images    *agent.ImageStore
+	images    phaseImageStore
 	events    output.EventSink
 	gate      *phaseControlGate
 }
@@ -116,12 +116,14 @@ func (c *phaseControl) Submit(text string, images []agent.ImageBlock) {
 	}
 }
 
-// warn emits a steer delivery warning to the launching session.
+// warn emits a steer delivery warning to the launching session. An unclassified
+// kind keeps the notice visible: the TUI hides run-kind warnings after a stop
+// error, which is exactly when a late steer fails.
 func (c *phaseControl) warn(message string) {
 	if c.events == nil {
 		return
 	}
-	c.events.Emit(output.NewConversationWarningEvent(output.ConversationWarningKindRun, message))
+	c.events.Emit(output.NewConversationWarningEvent("", message))
 }
 
 func (c *phaseControl) NotifySteer() { c.driver.NotifySteer() }

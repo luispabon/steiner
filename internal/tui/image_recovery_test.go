@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"errors"
 	"os"
 	"strings"
 	"testing"
@@ -104,11 +105,104 @@ func TestImageRetryRestoresIntoEmptyComposer(t *testing.T) {
 		t.Errorf("marker file = %q, want %q", marker.image.FilePath, path)
 	}
 	if len(m.imageRecoveries) != 1 {
-		t.Errorf("recovery record dropped after restore: %+v", m.imageRecoveries)
+		t.Errorf("recovery batch dropped after restore: %+v", m.imageRecoveries)
+	}
+	if got := len(m.imageRecoveryRecords()); got != 0 {
+		t.Errorf("offered recovery records = %d, want the restored record retired", got)
 	}
 	blocks := imageBlocksForText(value, m.imageMarkers)
 	if len(blocks) != 1 || blocks[0].ID != ref.ID || !strings.Contains(value, label) {
 		t.Fatalf("submission blocks = %+v for %q, want the restored image and marker", blocks, value)
+	}
+}
+
+func TestTakeBackKeepsHistoryOwnedImageFile(t *testing.T) {
+	t.Parallel()
+	store, write := newMarkerStore(t)
+	path, ref := write("a.png")
+	queue := agent.NewSteerQueue()
+	m := newModel(Config{ImageStore: store, SteerQueue: queue}, nil)
+	m.applyEvent(recoveryEvent(output.ImageDeliveryRecord{
+		ID:     "record-1",
+		Text:   "restore me",
+		Status: string(agent.ImageRecoveryFailed),
+		Images: []output.ImageDeliveryRef{recoveryRef(ref)},
+	}))
+
+	m.executeImageRetryAction("")
+	if len(m.imageMarkers) != 1 || !m.imageMarkers[0].historyOwned {
+		t.Fatalf("restored markers = %+v, want one history-owned marker", m.imageMarkers)
+	}
+	m.executeSteerAction()
+	if queue.Len() != 1 {
+		t.Fatalf("queued steers = %d, want the restored image steer", queue.Len())
+	}
+	if len(m.imageMarkers) != 0 {
+		t.Fatalf("markers after steer = %+v, want the composer cleared", m.imageMarkers)
+	}
+
+	m = m.executeTakeBackSteersAction().(*Model)
+	if len(m.imageMarkers) != 1 || !m.imageMarkers[0].historyOwned {
+		t.Fatalf("taken-back markers = %+v, want the image still history-owned", m.imageMarkers)
+	}
+	m.removeMarkerImage(0)
+	if _, err := os.Stat(path); err != nil {
+		t.Errorf("history-owned file removed after steer take-back: %v", err)
+	}
+	if _, ok := store.Get(ref.ID); !ok {
+		t.Errorf("store lost history-owned image %s after steer take-back", ref.ID)
+	}
+}
+
+func TestUnclassifiedWarningVisibleAfterStopError(t *testing.T) {
+	t.Parallel()
+	// A phase steer failure arrives after the stop error it is not reporting,
+	// so its warning must not use the suppressed run kind.
+	m := newModel(Config{}, nil)
+	m.applyEvent(output.NewStopReasonEvent(1, "error", errors.New("provider failed")))
+	m.applyEvent(output.NewConversationWarningEvent("", "oneshot steer was not delivered: the phase had already finished"))
+
+	notices := noticeTexts(m)
+	if len(notices) != 2 {
+		t.Fatalf("notices = %v, want the stop error and the steer warning", notices)
+	}
+	if !strings.Contains(notices[len(notices)-1], "oneshot steer was not delivered") {
+		t.Fatalf("last notice = %q, want the steer warning visible after a stop error", notices[len(notices)-1])
+	}
+}
+
+func TestImageRetryDoesNotOfferRestoredRecordAgain(t *testing.T) {
+	t.Parallel()
+	store, write := newMarkerStore(t)
+	path, ref := write("a.png")
+	m := newModel(Config{ImageStore: store}, nil)
+	m.applyEvent(recoveryEvent(output.ImageDeliveryRecord{
+		ID:     "record-1",
+		Text:   "restore me",
+		Status: string(agent.ImageRecoveryFailed),
+		Images: []output.ImageDeliveryRef{recoveryRef(ref)},
+	}))
+
+	m.executeImageRetryAction("")
+	value := m.input.Value()
+	if !strings.Contains(value, "restore me") || len(m.imageMarkers) != 1 {
+		t.Fatalf("restored composer = %q, markers = %+v", value, m.imageMarkers)
+	}
+
+	m.executeImageRetryAction("")
+
+	if got := m.input.Value(); got != value {
+		t.Fatalf("composer = %q, want the restored draft unchanged", got)
+	}
+	if len(m.imageMarkers) != 1 {
+		t.Fatalf("markers = %+v, want the restored marker kept", m.imageMarkers)
+	}
+	notices := noticeTexts(m)
+	if len(notices) == 0 || !strings.Contains(notices[len(notices)-1], "no failed image deliveries") {
+		t.Fatalf("notices = %v, want a second retry reported as unavailable", notices)
+	}
+	if _, err := os.Stat(path); err != nil {
+		t.Errorf("retiring the record deleted its store file: %v", err)
 	}
 }
 

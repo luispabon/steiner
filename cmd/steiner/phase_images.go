@@ -13,6 +13,13 @@ import (
 // into input text, such as [img-3].
 var phaseImageMarker = regexp.MustCompile(`\[img-(\d+)\]`)
 
+// phaseImageStore is the phase store's import/remove seam, satisfied by
+// *agent.ImageStore. Tests wrap it to inject a failed write mid-import.
+type phaseImageStore interface {
+	Import(data []byte, mediaType string, width, height int) (agent.ImageRef, error)
+	Remove(id string)
+}
+
 // importPhaseSteer copies every pasted image in steer into store and rewrites
 // each attachment marker to its new local ID. Import is atomic per steer: every
 // attachment is validated before any file is written, and a failed write
@@ -21,7 +28,7 @@ var phaseImageMarker = regexp.MustCompile(`\[img-(\d+)\]`)
 // references untouched. Text-only steers pass through unchanged. Any other
 // [img-N] reference is left alone: IDs are phase-local, so a reference the
 // phase cannot resolve fails its lookup. The source file path is never used.
-func importPhaseSteer(steer agent.SteerMessage, store *agent.ImageStore) (agent.SteerMessage, error) {
+func importPhaseSteer(steer agent.SteerMessage, store phaseImageStore) (agent.SteerMessage, error) {
 	if len(steer.Images) == 0 {
 		return steer, nil
 	}
@@ -104,7 +111,7 @@ func phaseSteerImageFailure(err error) string {
 // is oversized, so the write is bounded. Warnings come back to the driver
 // because the hook must not emit events or do work that waits on the user or
 // the network.
-func phaseSteerImporter(store *agent.ImageStore) func([]agent.SteerMessage) ([]agent.SteerMessage, []string) {
+func phaseSteerImporter(store phaseImageStore) func([]agent.SteerMessage) ([]agent.SteerMessage, []string) {
 	return func(steers []agent.SteerMessage) ([]agent.SteerMessage, []string) {
 		processed := make([]agent.SteerMessage, 0, len(steers))
 		var warnings []string

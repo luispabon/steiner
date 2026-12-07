@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/base64"
+	"errors"
 	"os"
 	"strings"
 	"sync"
@@ -565,6 +566,214 @@ func TestPhaseRouterReleaseWithUncomparableSink(t *testing.T) {
 	router.Submit("late", nil)
 	if got := target.submitCount(); got != 1 {
 		t.Fatalf("later target received %d submits, want 1", got)
+	}
+}
+
+// failingPhaseImageStore delegates to a real store and fails one Import call,
+// so a test can exercise the partial-copy rollback.
+type failingPhaseImageStore struct {
+	*agent.ImageStore
+	failAt   int
+	imports  int
+	imported []string
+	removed  []string
+}
+
+func (s *failingPhaseImageStore) Import(data []byte, mediaType string, width, height int) (agent.ImageRef, error) {
+	if s.imports == s.failAt {
+		return agent.ImageRef{}, errors.New("simulated write failure")
+	}
+	ref, err := s.ImageStore.Import(data, mediaType, width, height)
+	if err != nil {
+		return ref, err
+	}
+	s.imports++
+	s.imported = append(s.imported, ref.ID)
+	return ref, nil
+}
+
+func (s *failingPhaseImageStore) Remove(id string) {
+	s.removed = append(s.removed, id)
+	s.ImageStore.Remove(id)
+}
+
+func TestPhaseControlSubmitRollsBackPartialImport(t *testing.T) {
+	store := &failingPhaseImageStore{ImageStore: agent.NewImageStore(t.TempDir()), failAt: 1}
+
+	h := &phaseHarness{bg: &phaseBackground{}}
+	var runs atomic.Int32
+	started := make(chan struct{})
+	release := make(chan struct{})
+	host := h.host(func(_ context.Context, in agent.DriverRunInput) (agent.DriverRunOutput, error) {
+		if runs.Add(1) == 1 {
+			close(started)
+			<-release
+		}
+		return agent.DriverRunOutput{Conversation: assistantReply("done", in.Conversation)}, nil
+	})
+	host.images = store
+	warnings := make(chan string, 4)
+	host.events = output.SinkFunc(func(event output.Event) {
+		if payload, ok := event.Payload.(output.ConversationWarningEvent); ok {
+			warnings <- payload.Message
+		}
+	})
+
+	var control oneshot.PhaseControl
+	in := h.input()
+	in.RegisterControl = func(pc oneshot.PhaseControl) func() {
+		control = pc
+		return func() {}
+	}
+	done := make(chan error, 1)
+	go func() {
+		_, err := runPhaseOnDriver(context.Background(), in, host)
+		done <- err
+	}()
+	<-started
+	images := []agent.ImageBlock{
+		pastedImage("img-1", "/launch/one.png", "one bytes"),
+		pastedImage("img-2", "/launch/two.png", "two bytes"),
+	}
+	control.Submit("keep [img-1] and [img-2]", images)
+	close(release)
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("runPhaseOnDriver: %v", err)
+		}
+	case <-time.After(phaseDriverTestTimeout):
+		t.Fatal("phase did not finish")
+	}
+
+	if got := runs.Load(); got != 1 {
+		t.Fatalf("runs = %d, want only the phase prompt because no steer was delivered", got)
+	}
+	if len(store.imported) != 1 {
+		t.Fatalf("successful imports = %v, want one before the simulated failure", store.imported)
+	}
+	if len(store.removed) != 1 || store.removed[0] != store.imported[0] {
+		t.Fatalf("removed = %v, want the copied image %s rolled back", store.removed, store.imported[0])
+	}
+	if all := store.All(); len(all) != 0 {
+		t.Fatalf("store = %+v, want the partial import rolled back", all)
+	}
+	if images[0].ID != "img-1" || images[1].ID != "img-2" || images[0].FilePath != "/launch/one.png" {
+		t.Fatalf("source images = %+v, want the interactive references unchanged", images)
+	}
+	select {
+	case warning := <-warnings:
+		if !strings.Contains(warning, "not delivered") || !strings.Contains(warning, "img-2") {
+			t.Fatalf("warning = %q, want an undelivered steer naming img-2", warning)
+		}
+	default:
+		t.Fatal("no warning emitted for the rolled-back steer")
+	}
+}
+
+func TestPhaseDriverDeliversGoodSteerFromMixedBatch(t *testing.T) {
+	t.Parallel()
+	badImageSteer := func() agent.SteerMessage {
+		return agent.SteerMessage{
+			Text:   "bad [img-9]",
+			Images: []agent.ImageBlock{{ID: "img-9", FilePath: "/launch/missing.png", MediaType: "image/png"}},
+		}
+	}
+	tests := []struct {
+		name        string
+		queued      []agent.SteerMessage
+		wantContent string
+		wantImages  int
+		wantStore   int
+	}{
+		{
+			name: "bad image and good image",
+			queued: []agent.SteerMessage{
+				badImageSteer(),
+				{Text: "good [img-1]", Images: []agent.ImageBlock{pastedImage("img-1", "/launch/good.png", "good bytes")}},
+			},
+			wantContent: "good [img-1]",
+			wantImages:  1,
+			wantStore:   1,
+		},
+		{
+			name:        "text-only and bad image",
+			queued:      []agent.SteerMessage{{Text: "plain text"}, badImageSteer()},
+			wantContent: "plain text",
+			wantImages:  0,
+			wantStore:   0,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			store := agent.NewImageStore(t.TempDir())
+			queue := agent.NewSteerQueue()
+			for _, msg := range tt.queued {
+				queue.Add(msg)
+			}
+
+			h := &phaseHarness{bg: &phaseBackground{}}
+			delivered := make(chan agent.Message, 1)
+			host := h.host(func(_ context.Context, in agent.DriverRunInput) (agent.DriverRunOutput, error) {
+				delivered <- in.Conversation[len(in.Conversation)-1]
+				return agent.DriverRunOutput{Conversation: assistantReply("done", in.Conversation)}, nil
+			})
+			host.images = store
+			host.steers = queue
+			warnings := make(chan string, 4)
+			host.events = output.SinkFunc(func(event output.Event) {
+				if payload, ok := event.Payload.(output.ConversationWarningEvent); ok {
+					warnings <- payload.Message
+				}
+			})
+
+			if _, err := runPhaseOnDriver(context.Background(), h.input(), host); err != nil {
+				t.Fatalf("runPhaseOnDriver: %v", err)
+			}
+			msg := <-delivered
+			if !strings.Contains(msg.Content, tt.wantContent) || strings.Contains(msg.Content, "bad [img-9]") {
+				t.Fatalf("delivered content = %q, want it to carry %q without the dropped steer", msg.Content, tt.wantContent)
+			}
+			if len(msg.Images) != tt.wantImages {
+				t.Fatalf("delivered images = %+v, want %d", msg.Images, tt.wantImages)
+			}
+			if got := len(store.All()); got != tt.wantStore {
+				t.Fatalf("store images = %d, want %d", got, tt.wantStore)
+			}
+			select {
+			case warning := <-warnings:
+				if !strings.Contains(warning, "not delivered") || !strings.Contains(warning, "img-9") {
+					t.Fatalf("warning = %q, want an undelivered steer naming img-9", warning)
+				}
+			default:
+				t.Fatal("no warning emitted for the bad image steer")
+			}
+			select {
+			case warning := <-warnings:
+				t.Fatalf("unexpected extra warning: %q", warning)
+			default:
+			}
+		})
+	}
+}
+
+func TestPhaseControlWarningsStayVisibleAfterStopError(t *testing.T) {
+	t.Parallel()
+	var got []output.ConversationWarningEvent
+	c := &phaseControl{events: output.SinkFunc(func(event output.Event) {
+		if payload, ok := event.Payload.(output.ConversationWarningEvent); ok {
+			got = append(got, payload)
+		}
+	})}
+
+	c.warn(phaseSteerClosedWarning)
+
+	if len(got) != 1 || got[0].Message != phaseSteerClosedWarning {
+		t.Fatalf("warnings = %+v, want %q", got, phaseSteerClosedWarning)
+	}
+	if got[0].Kind == output.ConversationWarningKindRun {
+		t.Fatal("warning uses the run kind, which the TUI suppresses after a stop error")
 	}
 }
 

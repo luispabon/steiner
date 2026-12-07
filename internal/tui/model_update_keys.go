@@ -572,10 +572,12 @@ func (m *Model) executeTakeBackSteersAction() tea.Model {
 	}
 	merged := agent.MergeSteers(all)
 
+	owned := m.historyOwnedImageIDs()
 	markers := make([]imageMarker, 0, len(merged.Images))
 	for i := range merged.Images {
 		label := m.markerLabel(&merged.Images[i])
-		markers = append(markers, imageMarker{label: label, image: merged.Images[i]})
+		_, historyOwned := owned[merged.Images[i].ID]
+		markers = append(markers, imageMarker{label: label, image: merged.Images[i], historyOwned: historyOwned})
 	}
 
 	m.input.SetValue(merged.Content)

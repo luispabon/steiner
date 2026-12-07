@@ -16,11 +16,18 @@ import (
 )
 
 // imageRecoveryBatch keeps one quarantined delivery's attempt identity with the
-// records the user can restore.
+// records the user can restore. A restored record stays in the batch so its
+// image IDs keep their history-owned store files, but /image-retry no longer
+// offers it.
 type imageRecoveryBatch struct {
 	attemptID string
-	cause     string
 	records   []output.ImageDeliveryRecord
+	restored  map[string]struct{}
+}
+
+func (b imageRecoveryBatch) isRestored(recordID string) bool {
+	_, ok := b.restored[recordID]
+	return ok
 }
 
 // applyImageDeliveryFailedEvent stores the recoverable records and shows one
@@ -35,7 +42,6 @@ func (m *Model) applyImageDeliveryFailedEvent(payload output.ImageDeliveryFailed
 	}
 	m.imageRecoveries = append(m.imageRecoveries, imageRecoveryBatch{
 		attemptID: payload.AttemptID,
-		cause:     payload.Cause,
 		records:   records,
 	})
 	m.imageDeliveryWarningAttempt = payload.AttemptID
@@ -85,12 +91,69 @@ func imageRecoveryImageIDs(records []output.ImageDeliveryRecord) []string {
 	return ids
 }
 
+// imageRecoveryRecords returns the records /image-retry can still offer.
 func (m *Model) imageRecoveryRecords() []output.ImageDeliveryRecord {
+	var records []output.ImageDeliveryRecord
+	for _, batch := range m.imageRecoveries {
+		for _, record := range batch.records {
+			if batch.isRestored(record.ID) {
+				continue
+			}
+			records = append(records, record)
+		}
+	}
+	return records
+}
+
+// allImageRecoveryRecords returns every stored record, restored or not, for
+// image IDs whose store files history still references.
+func (m *Model) allImageRecoveryRecords() []output.ImageDeliveryRecord {
 	var records []output.ImageDeliveryRecord
 	for _, batch := range m.imageRecoveries {
 		records = append(records, batch.records...)
 	}
 	return records
+}
+
+// markImageRecoveryRestored retires a record from /image-retry. The record is
+// kept so ownership of its store files survives a steer take-back.
+func (m *Model) markImageRecoveryRestored(recordID string) {
+	if recordID == "" {
+		return
+	}
+	for i := range m.imageRecoveries {
+		batch := &m.imageRecoveries[i]
+		found := false
+		for _, record := range batch.records {
+			if record.ID == recordID {
+				found = true
+				break
+			}
+		}
+		if !found {
+			continue
+		}
+		if batch.restored == nil {
+			batch.restored = make(map[string]struct{})
+		}
+		batch.restored[recordID] = struct{}{}
+	}
+}
+
+// historyOwnedImageIDs collects every image ID whose store file history still
+// references: all recovery records plus markers already marked owned. A steer
+// take-back reapplies this so restored images are not treated as new pastes.
+func (m *Model) historyOwnedImageIDs() map[string]struct{} {
+	ids := make(map[string]struct{})
+	for _, id := range imageRecoveryImageIDs(m.allImageRecoveryRecords()) {
+		ids[id] = struct{}{}
+	}
+	for _, marker := range m.imageMarkers {
+		if marker.historyOwned && marker.image.ID != "" {
+			ids[marker.image.ID] = struct{}{}
+		}
+	}
+	return ids
 }
 
 // selectImageRecovery picks the 1-based record named by arg, defaulting to the
@@ -136,6 +199,7 @@ func (m *Model) executeImageRetryAction(arg string) (tea.Model, tea.Cmd) {
 	}
 
 	m.restoreImageRecoveryMarkers(images)
+	m.markImageRecoveryRestored(record.ID)
 	m.input.SetValue(imageRecoveryComposerText(imageRetryDraft(m.input.Value()), record.Text, images))
 	m.input.CursorEnd()
 	m.relayoutInput()
