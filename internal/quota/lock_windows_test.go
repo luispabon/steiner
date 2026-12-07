@@ -15,13 +15,10 @@ import (
 // unsupported, failing, and retained locks.
 type fakeStoreLock struct {
 	unsupported bool
-	warning     string
 	releases    int
 }
 
 func (f *fakeStoreLock) Unsupported() bool { return f.unsupported }
-
-func (f *fakeStoreLock) Warning() string { return f.warning }
 
 func (f *fakeStoreLock) Release() error {
 	f.releases++
@@ -45,7 +42,7 @@ func heldLockCount() int {
 
 func TestAppendFailsClosedWhenLockingUnsupported(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "quota-history.json")
-	lock := &fakeStoreLock{unsupported: true, warning: "LockFileEx not supported"}
+	lock := &fakeStoreLock{unsupported: true}
 	var lockedPath string
 	stubAcquireStoreLock(t, func(_ context.Context, p string) (storeFileLock, error) {
 		lockedPath = p
@@ -56,11 +53,14 @@ func TestAppendFailsClosedWhenLockingUnsupported(t *testing.T) {
 	if !errors.Is(err, errLockingUnsupported) {
 		t.Fatalf("Append error = %v, want errLockingUnsupported", err)
 	}
-	if !strings.Contains(err.Error(), lock.warning) {
-		t.Errorf("Append error = %v, want the unsupported warning", err)
-	}
 	if want := path + ".lock"; lockedPath != want {
 		t.Errorf("locked path = %q, want %q", lockedPath, want)
+	}
+	if want := lockedPath; !strings.Contains(err.Error(), want) {
+		t.Errorf("Append error = %v, want the lock path %q", err, want)
+	}
+	if strings.Contains(err.Error(), "continuing without") {
+		t.Errorf("Append error = %v, claims the append continued", err)
 	}
 	if lock.releases != 1 {
 		t.Errorf("unsupported lock released %d times, want 1", lock.releases)

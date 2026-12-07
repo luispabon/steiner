@@ -22,9 +22,10 @@ func requireFileLocking(t *testing.T) {
 	_ = unlockFile(f.Fd())
 }
 
-// TestAppendLocksSiblingFile pins the lock path: the store locks a sibling
-// .lock file, which survives the data file's rename on every write.
-func TestAppendLocksSiblingFile(t *testing.T) {
+// TestAppendCreatesSiblingLockFile pins that Append creates the sibling .lock
+// file. TestAppendWaitsForAnotherWriterAndMerges proves the lock lives there:
+// a writer holding path+".lock" blocks Append.
+func TestAppendCreatesSiblingLockFile(t *testing.T) {
 	requireFileLocking(t)
 	path := filepath.Join(t.TempDir(), "quota-history.json")
 	if err := NewStore(path).Append(sampleSnapshot("a", testBase, 10), testBase); err != nil {

@@ -15,7 +15,6 @@ import (
 // filesystem cannot force.
 type storeFileLock interface {
 	Unsupported() bool
-	Warning() string
 	Release() error
 }
 
@@ -48,9 +47,8 @@ func lockFile(fd uintptr, dataPath string) error {
 		return fmt.Errorf("lock %s: %w", lockPath, err)
 	}
 	if lock.Unsupported() {
-		warning := lock.Warning()
 		_ = lock.Release() // best-effort: there is no lock to keep either way
-		return fmt.Errorf("%w: %s", errLockingUnsupported, warning)
+		return fmt.Errorf("%w: %s", errLockingUnsupported, lockPath)
 	}
 	heldLocks.Lock()
 	defer heldLocks.Unlock()

@@ -88,7 +88,9 @@ func (s *Store) append(snap Snapshot, now time.Time) (written bool, matched Snap
 		return false, Snapshot{}, fmt.Errorf("lock quota store: %w", err)
 	}
 	defer func() {
-		_ = unlockFile(lock.Fd()) // Closing the handle also drops the lock.
+		// A Unix close would drop the flock anyway; on Windows the lock is a
+		// separate filelock handle, so release it before this one closes.
+		_ = unlockFile(lock.Fd())
 	}()
 
 	snaps, err := s.readAll()
