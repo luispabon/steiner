@@ -164,7 +164,7 @@ providers:
     api_key_env: OPENCODE_API_KEY
 ```
 
-OpenCode Zen uses the same shape with `type: opencode_zen`, for example a provider key `opencode-zen`. Model IDs come from OpenCode: run `steiner models refresh`, then pick one with `/model`. Reference models as `opencode-go/<model-id>` or `opencode-zen/<model-id>`.
+OpenCode Zen uses the same provider configuration shape with `type: opencode_zen`, for example a provider key `opencode-zen`. Model IDs come from OpenCode: run `steiner models refresh`, then pick one with `/model`. Reference models as `opencode-go/<model-id>` or `opencode-zen/<model-id>`.
 
 #### Ollama
 
