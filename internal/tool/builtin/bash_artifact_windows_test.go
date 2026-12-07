@@ -12,7 +12,9 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
+	"time"
 )
 
 var bashArtifactNameRE = regexp.MustCompile(`^\.steiner/tmp/bash-output/[0-9a-f]{32}\.log$`)
@@ -115,6 +117,12 @@ func TestBashArtifactWindowsRejectsJunctions(t *testing.T) {
 			mustJunction(t, real, filepath.Join(dir, ".steiner"))
 			return []string{real}
 		}},
+		{"steiner symlink inside", func(t *testing.T, dir, _ string) []string {
+			real := filepath.Join(dir, "real")
+			mustMkdir(t, real)
+			mustSymlink(t, real, filepath.Join(dir, ".steiner"))
+			return []string{real}
+		}},
 		{"tmp junction inside", func(t *testing.T, dir, _ string) []string {
 			mustMkdir(t, filepath.Join(dir, ".steiner"))
 			real := filepath.Join(dir, "real")
@@ -170,11 +178,12 @@ func swapLeafJunction(t *testing.T, dir, decoy string) {
 	mustJunction(t, decoy, leaf)
 }
 
-// Windows refuses to rename a directory while a handle is open inside it, so
-// swapping an ancestor after the leaf is opened is blocked by the OS itself.
-// The reachable hook swap replaces the leaf before the artifact is created; the
+// On the Windows VM, renaming a directory fails while a handle is open below it,
+// including the Root.OpenFile artifact handle, so a before-verify directory
+// swap cannot be staged. The hook swap before creation is reachable; the
 // identity re-walk must then refuse the substituted path and clean up only its
-// own file.
+// own file. The store does not rely on the rename denial: the re-walk and leaf
+// identity checks are covered by the tests below.
 func TestBashArtifactWindowsSwapDuringSaveNeverWritesSubstitute(t *testing.T) {
 	dir := t.TempDir()
 	decoy := filepath.Join(dir, "decoy")
@@ -259,7 +268,7 @@ func TestBashArtifactWindowsDirectoryIdentityMismatchDiscardsArtifact(t *testing
 	if err != nil {
 		t.Fatalf("create: %v", err)
 	}
-	_, err = (&bashArtifactStore{workDir: dir}).finishArtifact(root, leaf, otherInfo, f, name, []byte("secret"))
+	_, err = (&bashArtifactStore{workDir: dir}).finishArtifact(leaf, otherInfo, f, name, []byte("secret"))
 	if err == nil || !strings.Contains(err.Error(), "bash artifact directory was replaced") {
 		t.Fatalf("err = %v, want directory replaced", err)
 	}
@@ -363,5 +372,45 @@ func TestBashArtifactWindowsConcurrentUnique(t *testing.T) {
 func TestBashArtifactWindowsMissingWorkDir(t *testing.T) {
 	if _, err := saveBashArtifact(filepath.Join(t.TempDir(), "missing"), []byte("x")); err == nil {
 		t.Fatal("expected error for missing workDir")
+	}
+}
+
+// fakeFileInfo lets the reparse-attribute check be tested without creating a
+// non-surrogate reparse point, which needs a filter driver or privileged API.
+type fakeFileInfo struct {
+	mode fs.FileMode
+	sys  any
+}
+
+func (f fakeFileInfo) Name() string       { return "fake" }
+func (f fakeFileInfo) Size() int64        { return 0 }
+func (f fakeFileInfo) Mode() fs.FileMode  { return f.mode }
+func (f fakeFileInfo) ModTime() time.Time { return time.Time{} }
+func (f fakeFileInfo) IsDir() bool        { return f.mode.IsDir() }
+func (f fakeFileInfo) Sys() any           { return f.sys }
+
+func TestBashArtifactWindowsIsPlainDirectory(t *testing.T) {
+	attrs := func(a uint32) any { return &syscall.Win32FileAttributeData{FileAttributes: a} }
+	tests := []struct {
+		name string
+		info fs.FileInfo
+		want bool
+	}{
+		{"plain directory", fakeFileInfo{mode: fs.ModeDir, sys: attrs(0)}, true},
+		// Junctions and symlinks report these modes under default Go settings.
+		{"junction default mode", fakeFileInfo{mode: fs.ModeIrregular, sys: attrs(syscall.FILE_ATTRIBUTE_REPARSE_POINT)}, false},
+		{"symlink winsymlink=0 mode", fakeFileInfo{mode: fs.ModeSymlink | fs.ModeDir, sys: attrs(syscall.FILE_ATTRIBUTE_REPARSE_POINT)}, false},
+		// A non-surrogate reparse point reports as a plain directory under
+		// GODEBUG=winsymlink=0, so only the attribute bit rejects it.
+		{"non-surrogate reparse winsymlink=0", fakeFileInfo{mode: fs.ModeDir, sys: attrs(syscall.FILE_ATTRIBUTE_REPARSE_POINT)}, false},
+		{"plain file", fakeFileInfo{mode: 0, sys: attrs(0)}, false},
+		{"unknown FileInfo", fakeFileInfo{mode: fs.ModeDir, sys: nil}, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := isPlainDirectory(tt.info); got != tt.want {
+				t.Errorf("isPlainDirectory(%s) = %v, want %v", tt.name, got, tt.want)
+			}
+		})
 	}
 }

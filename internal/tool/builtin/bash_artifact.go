@@ -33,8 +33,8 @@ var bashArtifactDirs = []string{toolArtifactSteinerDir, toolArtifactTmpDir, bash
 // workDir, and every component is refused when Lstat reports a reparse point
 // (symlink or junction) or a plain file, even one staying inside workDir. The
 // opened directory must still be the object Lstat reported, and the leaf is
-// re-walked from the workDir root before the artifact is accepted, so a swap
-// after the open is detected. Cleanup deletes only the file whose identity
+// re-walked from a freshly opened workDir root before the artifact is accepted,
+// so a swap after the open is detected. Cleanup deletes only the file whose identity
 // matches the one written. 0700 and 0600 are passed to Mkdir and OpenFile but
 // Windows applies ACL inheritance, so they do not give Unix-style privacy.
 // os.Root binds operations to the opened directory object: if that directory
