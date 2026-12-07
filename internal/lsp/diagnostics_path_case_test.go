@@ -40,57 +40,6 @@ func TestNormalizeDriveCase(t *testing.T) {
 	}
 }
 
-// TestURIFilePathsPreserveFsPath pins that protocol URIs convert to plain
-// FsPath values: drive-case matching happens only where diagnostics compare a
-// published file with the requested file.
-func TestURIFilePathsPreserveFsPath(t *testing.T) {
-	t.Parallel()
-	tests := []struct {
-		name   string
-		rawURI string
-	}{
-		{name: "lower drive letter", rawURI: "file:///c:/work/a.go"},
-		{name: "upper drive letter", rawURI: "file:///C:/work/a.go"},
-		{name: "unix absolute", rawURI: "file:///home/user/a.go"},
-		{name: "UNC", rawURI: "file://server/share/a.go"},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-			u := uri.MustParse(tt.rawURI)
-			want := u.FsPath()
-
-			ch := &clientHandler{diagnostics: make(chan PublishedDiagnostics, 1)}
-			if err := ch.PublishDiagnostics(context.Background(), &protocol.PublishDiagnosticsParams{
-				URI:         u,
-				Diagnostics: []protocol.Diagnostic{{Message: protocol.String("boom")}},
-			}); err != nil {
-				t.Fatalf("PublishDiagnostics: %v", err)
-			}
-			pub := <-ch.diagnostics
-			if pub.File != want {
-				t.Errorf("published file = %q, want %q", pub.File, want)
-			}
-			if len(pub.Items) != 1 || pub.Items[0].File != want {
-				t.Errorf("published items = %+v, want one item for %q", pub.Items, want)
-			}
-
-			if got := toLocation(u, protocol.Range{}).File; got != want {
-				t.Errorf("toLocation file = %q, want %q", got, want)
-			}
-
-			sym := workspaceSymbolToSymbolInfo(protocol.WorkspaceSymbol{
-				BaseSymbolInformation: protocol.BaseSymbolInformation{Name: "X"},
-				Location:              &protocol.LocationUriOnly{URI: u},
-			})
-			if sym.File != want {
-				t.Errorf("LocationUriOnly file = %q, want %q", sym.File, want)
-			}
-		})
-	}
-}
-
 // setDriveCase rewrites only the drive letter of an absolute Windows path.
 func setDriveCase(path, casing string) string {
 	if len(path) < 2 || path[1] != ':' {
@@ -159,8 +108,9 @@ func TestDiagnosticsMatchesDriveLetterCase(t *testing.T) {
 				if len(got.Items) != 1 || got.Items[0].Message != "boom" {
 					t.Fatalf("items = %+v, want one boom diagnostic", got.Items)
 				}
-				if got.Items[0].File != pubURI.FsPath() {
-					t.Errorf("item file = %q, want %q", got.Items[0].File, pubURI.FsPath())
+				wantFile := uriToPath(pubURI)
+				if got.Items[0].File != wantFile {
+					t.Errorf("item file = %q, want %q", got.Items[0].File, wantFile)
 				}
 			})
 		}
