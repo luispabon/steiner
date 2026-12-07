@@ -55,13 +55,7 @@ func pruneCodeWorktreeLockedHost(ctx context.Context, projectRoot, relID string,
 	// Look for a matching worktree in the list. Entry paths are normalized at
 	// parse time; samePath folds case on Windows so a differently-cased
 	// projectRoot resolves to the worktree git recorded.
-	var foundEntry *CodeWorktree
-	for i := range entries {
-		if samePath(entries[i].Path, worktreePath) {
-			foundEntry = &entries[i]
-			break
-		}
-	}
+	foundEntry := findWorktreeEntry(entries, worktreePath)
 
 	// Only proceed with removal if the worktree is known to git AND delegation-owned.
 	if foundEntry == nil {
@@ -74,6 +68,15 @@ func pruneCodeWorktreeLockedHost(ctx context.Context, projectRoot, relID string,
 	if !strings.HasPrefix(foundEntry.Branch, "delegate/") {
 		return false, fmt.Errorf("prune worktree: %w: branch %q does not start with \"delegate/\"",
 			ErrWorktreeNotDelegation, foundEntry.Branch)
+	}
+
+	// Newline porcelain has no field delimiters, so a fallback-listed entry may
+	// be a phantom built from a path containing a newline. Confirm path and
+	// branch with Git itself before touching the worktree or its branch.
+	if foundEntry.newlineFallback {
+		if err := verifyFallbackWorktreeEntry(ctx, foundEntry.CodeWorktree, options); err != nil {
+			return false, err
+		}
 	}
 
 	// Attempt to remove via git worktree remove.
@@ -101,6 +104,40 @@ func pruneCodeWorktreeLockedHost(ctx context.Context, projectRoot, relID string,
 	}
 
 	return true, errors.Join(cleanupErrs...)
+}
+
+// findWorktreeEntry returns the listed entry for worktreePath, or nil.
+func findWorktreeEntry(entries []worktreeEntry, worktreePath string) *worktreeEntry {
+	for i := range entries {
+		if samePath(entries[i].Path, worktreePath) {
+			return &entries[i]
+		}
+	}
+	return nil
+}
+
+// verifyFallbackWorktreeEntry independently confirms a newline-porcelain
+// entry before any removal. Git does not delimit paths in that format, so a
+// path containing a newline can be misread as attributes; only Git asked from
+// the listed directory can confirm the path and its checked-out branch. A
+// missing directory cannot be verified and fails closed.
+func verifyFallbackWorktreeEntry(ctx context.Context, entry CodeWorktree, options HostGitOptions) error {
+	topLevel, err := gitOutputHost(ctx, entry.Path, options, "rev-parse", "--show-toplevel")
+	if err != nil {
+		return fmt.Errorf("prune worktree: verify legacy porcelain path %q: %w", entry.Path, err)
+	}
+	resolved := filepath.Clean(filepath.FromSlash(strings.TrimRight(topLevel, "\r\n")))
+	if !samePath(resolved, entry.Path) {
+		return fmt.Errorf("prune worktree: verify legacy porcelain path %q: Git reports top level %q", entry.Path, resolved)
+	}
+	branch, err := gitOutputHost(ctx, entry.Path, options, "symbolic-ref", "--short", "HEAD")
+	if err != nil {
+		return fmt.Errorf("prune worktree: verify legacy porcelain branch for %q: %w", entry.Path, err)
+	}
+	if got := strings.TrimRight(branch, "\r\n"); got != entry.Branch {
+		return fmt.Errorf("prune worktree: verify legacy porcelain branch for %q: Git reports %q, listing claimed %q", entry.Path, got, entry.Branch)
+	}
+	return nil
 }
 
 // isProtectedWorktree reports whether path names one of the protected

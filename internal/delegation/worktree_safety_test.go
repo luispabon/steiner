@@ -98,6 +98,191 @@ func TestSpacedProjectRoot_ProvisionRefusesRegisteredWorktree(t *testing.T) {
 	}
 }
 
+// installNewlineFallbackListing simulates Git older than 2.36, whose -z
+// attempt exits 129, and serves newlineOut for the retry.
+func installNewlineFallbackListing(t *testing.T, newlineOut string) {
+	t.Helper()
+	original := worktreeListGitOutput
+	t.Cleanup(func() { worktreeListGitOutput = original })
+	worktreeListGitOutput = func(ctx context.Context, _ string, _ HostGitOptions, args ...string) (string, error) {
+		if slices.Contains(args, "-z") {
+			return "", gitExit129Error(ctx, t)
+		}
+		return newlineOut, nil
+	}
+}
+
+// newlineWorktreeRecord builds one newline-porcelain record whose HEAD is
+// valid but unverified by prune; only path and branch are checked.
+func newlineWorktreeRecord(head, worktreePath, branch string) string {
+	return "worktree " + filepath.ToSlash(worktreePath) + "\nHEAD " + head +
+		"\nbranch refs/heads/" + branch + "\n\n"
+}
+
+// TestPruneCodeWorktree_NewlineFallbackRemovesRealWorktree proves a normal
+// worktree listed through the legacy newline fallback is still pruned after
+// path and branch verification.
+func TestPruneCodeWorktree_NewlineFallbackRemovesRealWorktree(t *testing.T) {
+	ctx := context.Background()
+	repo := setupTestRepo(t)
+	t.Cleanup(resetProcessHashForTesting)
+
+	wt, err := ProvisionCodeWorktree(ctx, repo, "fallback-real")
+	if err != nil {
+		t.Fatalf("provision worktree: %v", err)
+	}
+	options := HostGitOptions{Env: os.Environ()}
+	newlineOut, err := gitOutputHost(ctx, repo, options, "worktree", "list", "--porcelain")
+	if err != nil {
+		t.Fatalf("read newline porcelain: %v", err)
+	}
+	installNewlineFallbackListing(t, newlineOut)
+
+	relID, err := filepath.Rel(filepath.Join(repo, ".steiner", "worktrees"), wt.Path)
+	if err != nil {
+		t.Fatalf("extract relID: %v", err)
+	}
+	removed, err := PruneCodeWorktreeWithHostGit(ctx, repo, relID, options)
+	if err != nil {
+		t.Fatalf("prune through newline fallback: %v", err)
+	}
+	if !removed {
+		t.Fatal("prune through newline fallback reported removed=false")
+	}
+	if _, err := os.Stat(wt.Path); !os.IsNotExist(err) {
+		t.Errorf("worktree path still exists after fallback prune: stat error = %v", err)
+	}
+	if _, err := gitOutputHost(ctx, repo, options, "rev-parse", "--verify", "refs/heads/"+wt.Branch); err == nil {
+		t.Errorf("branch %q survived fallback prune", wt.Branch)
+	}
+}
+
+// TestPruneCodeWorktree_NewlineFallbackBranchMismatchFailsClosed makes the
+// fallback listing claim a delegate branch the worktree does not have. Prune
+// must verify the branch, fail, and leave the worktree, its uncommitted work,
+// and both branches untouched.
+func TestPruneCodeWorktree_NewlineFallbackBranchMismatchFailsClosed(t *testing.T) {
+	ctx := context.Background()
+	repo := setupTestRepo(t)
+	t.Cleanup(resetProcessHashForTesting)
+
+	wt, err := ProvisionCodeWorktree(ctx, repo, "fallback-mismatch")
+	if err != nil {
+		t.Fatalf("provision worktree: %v", err)
+	}
+	dirty := filepath.Join(wt.Path, "dirty.txt")
+	if err := os.WriteFile(dirty, []byte("keep me"), 0o644); err != nil {
+		t.Fatalf("write dirty file: %v", err)
+	}
+	const claimedBranch = "delegate/phantom/wrong"
+	runCmd(t, repo, "git", "branch", claimedBranch, "HEAD")
+	head := strings.TrimSpace(runCmdOutput(t, repo, "git", "rev-parse", "HEAD"))
+	installNewlineFallbackListing(t, newlineWorktreeRecord(head, wt.Path, claimedBranch))
+
+	options := HostGitOptions{Env: os.Environ()}
+	relID, err := filepath.Rel(filepath.Join(repo, ".steiner", "worktrees"), wt.Path)
+	if err != nil {
+		t.Fatalf("extract relID: %v", err)
+	}
+	removed, err := PruneCodeWorktreeWithHostGit(ctx, repo, relID, options)
+	if err == nil {
+		t.Fatal("prune accepted a fallback entry whose branch does not match")
+	}
+	if !strings.Contains(err.Error(), "verify legacy porcelain branch") {
+		t.Errorf("prune error = %v, want branch verification failure", err)
+	}
+	if removed {
+		t.Error("prune reported removed=true after failed verification")
+	}
+	if got, rerr := os.ReadFile(dirty); rerr != nil || string(got) != "keep me" {
+		t.Fatalf("uncommitted work lost after failed verification: got %q, error %v", got, rerr)
+	}
+	for _, branch := range []string{wt.Branch, claimedBranch} {
+		if out := runCmdOutput(t, repo, "git", "branch", "--list", branch); !strings.Contains(out, branch) {
+			t.Errorf("branch %q was deleted after failed verification; git branch output %q", branch, out)
+		}
+	}
+	if out, lerr := gitOutputHost(ctx, repo, options, "worktree", "list", "--porcelain"); lerr != nil || !strings.Contains(out, filepath.ToSlash(wt.Path)) {
+		t.Errorf("worktree no longer registered after failed verification: output %q, error %v", out, lerr)
+	}
+}
+
+// TestPruneCodeWorktree_NewlineFallbackPhantomPathFailsClosed injects
+// fallback records whose paths do not name a verifiable worktree root. Prune
+// must fail before removing anything, even when the record claims a delegate
+// branch.
+func TestPruneCodeWorktree_NewlineFallbackPhantomPathFailsClosed(t *testing.T) {
+	ctx := context.Background()
+	repo := setupTestRepo(t)
+	t.Cleanup(resetProcessHashForTesting)
+
+	bystander, err := ProvisionCodeWorktree(ctx, repo, "fallback-bystander")
+	if err != nil {
+		t.Fatalf("provision bystander worktree: %v", err)
+	}
+	dirty := filepath.Join(bystander.Path, "dirty.txt")
+	if err := os.WriteFile(dirty, []byte("keep me"), 0o644); err != nil {
+		t.Fatalf("write dirty file: %v", err)
+	}
+	delegationBase := filepath.Join(repo, ".steiner", "worktrees")
+	plainDir := filepath.Join(delegationBase, "plain", "not-a-worktree")
+	if err := os.MkdirAll(plainDir, 0o755); err != nil {
+		t.Fatalf("create plain directory: %v", err)
+	}
+	plainSentinel := filepath.Join(plainDir, "sentinel.txt")
+	if err := os.WriteFile(plainSentinel, []byte("keep me"), 0o644); err != nil {
+		t.Fatalf("write plain sentinel: %v", err)
+	}
+	subDir := filepath.Join(bystander.Path, "not-the-root")
+	if err := os.MkdirAll(subDir, 0o755); err != nil {
+		t.Fatalf("create subdirectory: %v", err)
+	}
+	head := strings.TrimSpace(runCmdOutput(t, repo, "git", "rev-parse", "HEAD"))
+
+	cases := []struct {
+		name string
+		path string
+		want string
+	}{
+		{"missing directory", filepath.Join(delegationBase, "ghost", "missing"), "verify legacy porcelain path"},
+		{"plain directory", plainDir, "Git reports top level"},
+		{"subdirectory of a worktree", subDir, "Git reports top level"},
+	}
+	options := HostGitOptions{Env: os.Environ()}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			installNewlineFallbackListing(t, newlineWorktreeRecord(head, tc.path, "delegate/phantom/agent"))
+			relID, err := filepath.Rel(delegationBase, tc.path)
+			if err != nil {
+				t.Fatalf("extract relID: %v", err)
+			}
+			removed, err := PruneCodeWorktreeWithHostGit(ctx, repo, relID, options)
+			if err == nil {
+				t.Fatalf("prune accepted phantom fallback path %q", tc.path)
+			}
+			if !strings.Contains(err.Error(), tc.want) {
+				t.Errorf("prune error = %v, want %q", err, tc.want)
+			}
+			if removed {
+				t.Error("prune reported removed=true for a phantom path")
+			}
+		})
+	}
+
+	if _, err := os.Stat(plainSentinel); err != nil {
+		t.Errorf("plain directory was deleted by phantom prune: %v", err)
+	}
+	if _, err := os.Stat(subDir); err != nil {
+		t.Errorf("subdirectory was deleted by phantom prune: %v", err)
+	}
+	if got, err := os.ReadFile(dirty); err != nil || string(got) != "keep me" {
+		t.Fatalf("bystander worktree data lost: got %q, error %v", got, err)
+	}
+	if _, err := gitOutputHost(ctx, repo, options, "rev-parse", "--verify", "refs/heads/"+bystander.Branch); err != nil {
+		t.Errorf("bystander branch %q lost after phantom prune: %v", bystander.Branch, err)
+	}
+}
+
 // TestProvisionCodeWorktree_FailsClosedWhenRegisteredListFails simulates Git
 // where -z is unsupported and the newline retry fails after git worktree prune
 // succeeded. Provisioning must stop before RemoveAll, surface both errors, and
