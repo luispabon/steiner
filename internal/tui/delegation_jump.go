@@ -101,9 +101,13 @@ func (b *contentBuffer) dirtyDelegationCard(dd *delegationDisplayState) {
 // It returns nil and changes nothing when the card cannot be resolved (D9).
 func (m *Model) jumpToDelegation(key occurrenceKey) tea.Cmd {
 	m.lastToggle.valid = false
+	wasPinned := m.pin.active
 	m.pin = viewPin{}
 	seg, row, dd, ok := m.content.delegationTopRow(key, m.contentRenderWidth())
 	if !ok {
+		if wasPinned {
+			m.syncViewport()
+		}
 		return nil
 	}
 	prevAuto, prevOffset := m.autoScroll, m.viewport.YOffset()

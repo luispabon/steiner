@@ -144,14 +144,11 @@ func TestToggleMemoInvalidation(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			m, tool, x, y := mouseToolHeader(t)
 			target := toggleTarget{kind: toggleTool, tool: tool}
+			initialCollapsed := tool.collapsed
 			m.lastToggle = toggleMemo{target: target, x: x, y: y, at: time.Now(), structureGen: m.content.structureGen, valid: true}
 			switch name {
 			case "expired":
-				m.lastToggle.at = time.Now().Add(-time.Second)
-			case "moved":
-				x += 2
-			case "different-row":
-				y++
+				m.lastToggle.at = m.lastToggle.at.Add(-time.Second)
 			case "scroll":
 				m.scrollUp(1)
 			case "drag":
@@ -162,8 +159,7 @@ func TestToggleMemoInvalidation(t *testing.T) {
 			case "resize":
 				m = updateModel(t, m, tea.WindowSizeMsg{Width: 120, Height: 12})
 			case "clear":
-				m.content.Clear()
-				m.lastToggle.valid = false
+				m.resetConversationUI()
 			case "regroup":
 				m.content.structureGen++
 			case "spinner":
@@ -186,20 +182,26 @@ func TestToggleMemoInvalidation(t *testing.T) {
 				return
 			}
 			if name == "expired" || name == "moved" || name == "different-row" {
-				m.lastToggle.x, m.lastToggle.y = x, y
+				if name == "expired" {
+					m = updateModel(t, m, mouseClickMsg{x: x, y: y})
+					m = updateModel(t, m, mouseReleaseMsg{x: x, y: y})
+					if tool.collapsed == initialCollapsed {
+						t.Fatal("expired memo did not toggle the pressed row target")
+					}
+				}
 				if name == "moved" {
-					x += 2
+					m = updateModel(t, m, mouseClickMsg{x: x, y: y})
+					m = updateModel(t, m, mouseReleaseMsg{x: x + 2, y: y})
+					if !tool.collapsed {
+						t.Fatal("two-column release repeated memo target")
+					}
 				}
 				if name == "different-row" {
-					y++
-				}
-				line := m.contentLineAtScreenY(y)
-				target, ok := m.toggleTargetAt(line)
-				if !ok || target.tool != tool {
-					t.Fatal("test click is not a tool toggle target")
-				}
-				if m.lastToggle.valid && time.Since(m.lastToggle.at) <= 500*time.Millisecond && y == m.lastToggle.y && absInt(x-m.lastToggle.x) <= 1 {
-					t.Fatal("memo unexpectedly eligible")
+					m = updateModel(t, m, mouseClickMsg{x: x, y: y})
+					updateModel(t, m, mouseReleaseMsg{x: x, y: y + 1})
+					if !tool.collapsed {
+						t.Fatal("different-row press repeated memo target")
+					}
 				}
 			}
 		})

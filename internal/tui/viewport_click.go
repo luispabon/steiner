@@ -5,6 +5,15 @@ import (
 	"time"
 )
 
+func (m *Model) pressOnToggleRow(_ int, y int) bool {
+	line := m.contentLineAtScreenY(y)
+	if line < 0 || m.isPinPadLine(line) {
+		return false
+	}
+	_, ok := m.toggleTargetAt(line)
+	return ok
+}
+
 func (m *Model) handleLeftClick(termX, termY int) bool {
 	// The viewport content area starts below the status bar and input area.
 	// We need the content-area row. The viewport itself is positioned at

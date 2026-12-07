@@ -248,9 +248,7 @@ func TestPinClearedOnWidthChangeClearJumpRegroup(t *testing.T) {
 				m.resetConversationDisplay()
 				m.syncViewport()
 			case "jump":
-				m.pin = viewPin{}
 				m.jumpToDelegation(occurrenceKey{})
-				m.syncViewport()
 			case "regroup":
 				m.content.structureGen++
 				m.syncViewport()
@@ -258,7 +256,6 @@ func TestPinClearedOnWidthChangeClearJumpRegroup(t *testing.T) {
 			if m.pin.active {
 				t.Fatal("pin survived invalidation")
 			}
-			m.syncViewport()
 			if got, want := len(m.viewport.Lines()), m.contentTopPad+len(m.bgFormat.lines); got != want {
 				t.Fatalf("viewport lines=%d want=%d", got, want)
 			}
@@ -285,25 +282,48 @@ func TestToggleLeavesRowsAboveUnchanged(t *testing.T) {
 func TestPinPadRowsInert(t *testing.T) {
 	f := newPinCase(t, "tool", 14)
 	m := f.m
-	line := pinFirstLine(t, f)
 	m.autoScroll = false
 	m.viewport.GotoBottom()
 	m.autoScroll = true
+	m.content.segments = append(m.content.segments, contentSegment{kind: segmentPlain, text: "final transcript text", renderDirty: true})
+	m.content.gen++
+	m.syncViewport()
+	line := pinFirstLine(t, f)
 	if !clickPinTarget(t, f, line) || !m.pin.active {
 		t.Fatal("collapse did not create a pin pad")
 	}
-	padLine := len(m.bgFormat.lines)
-	y := m.screenYAtContentLine(padLine)
 	left, _ := m.regionXBounds(regionViewport)
-	m.lastToggle = toggleMemo{target: f.target, x: left + 5, y: y, at: time.Now(), structureGen: m.content.structureGen, valid: true}
-	wasExpanded := m.toggleExpanded(f.target)
-	clicked := m.handleLeftClick(left+5, y)
-	if clicked || m.toggleExpanded(f.target) != wasExpanded {
-		t.Fatal("pad row clicked through toggle memo")
+	padY := m.screenYAtContentLine(len(m.bgFormat.lines))
+	lastLine := strings.TrimSpace(stripANSI(m.bgFormat.lines[len(m.bgFormat.lines)-1]))
+	contentY := m.screenYAtContentLine(len(m.bgFormat.lines) - 2)
+
+	m = updateModel(t, m, mouseClickMsg{x: left + 1, y: contentY})
+	m = updateModel(t, m, mouseMotionMsg{x: left + 35, y: padY})
+	next, cmd := m.Update(mouseReleaseMsg{x: left + 35, y: padY})
+	m = next.(*Model)
+	if cmd == nil {
+		t.Fatalf("content-to-pad drag returned no copy command, contentY=%d padY=%d selection=%#v", contentY, padY, m.selection)
 	}
-	m.activeRegion = regionViewport
-	m.selection = selectionState{start: selectionPoint{line: 0, col: 0}, end: selectionPoint{line: padLine, col: 10}}
-	if got := m.extractViewportText(); strings.Contains(got, stripANSI(m.padLineCacheRendered)) {
-		t.Fatal("copied text contains pin padding")
+	got := m.extractViewportText()
+	copiedLines := strings.Split(got, "\n")
+	if copiedLines[len(copiedLines)-1] != lastLine {
+		t.Fatalf("copied text last line %q, want %q", copiedLines[len(copiedLines)-1], lastLine)
+	}
+
+	m = updateModel(t, m, mouseClickMsg{x: left + 5, y: padY})
+	m = updateModel(t, m, mouseMotionMsg{x: left + 7, y: padY})
+	next, cmd = m.Update(mouseReleaseMsg{x: left + 7, y: padY})
+	m = next.(*Model)
+	if cmd != nil || m.selection.hasSelection() {
+		t.Fatal("pad-only drag selected or copied text")
+	}
+
+	m.lastToggle = toggleMemo{target: f.target, x: left + 5, y: padY, at: time.Now(), structureGen: m.content.structureGen, valid: true}
+	wasExpanded := m.toggleExpanded(f.target)
+	m = updateModel(t, m, mouseClickMsg{x: left + 5, y: padY})
+	next, cmd = m.Update(mouseReleaseMsg{x: left + 5, y: padY})
+	m = next.(*Model)
+	if cmd != nil || m.toggleExpanded(f.target) != wasExpanded {
+		t.Fatal("pad click toggled through memo")
 	}
 }

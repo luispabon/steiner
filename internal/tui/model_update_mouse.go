@@ -162,7 +162,11 @@ func (m *Model) handleMouseClickMsg(msg mouseClickMsg) (tea.Model, tea.Cmd) {
 	clampedX, clampedY := m.clampToRegion(msg.x, msg.y, m.activeRegion)
 
 	if m.activeRegion == regionViewport && (m.clickCount == 2 || m.clickCount == 3) {
-		return m.handleMultiClickSelection(clampedX, clampedY)
+		if m.pressOnToggleRow(msg.x, msg.y) {
+			m.clickCount = 1
+		} else {
+			return m.handleMultiClickSelection(clampedX, clampedY)
+		}
 	}
 
 	start := m.anchorPoint(clampedX, clampedY)
@@ -265,13 +269,17 @@ func (m *Model) finishMouseRelease(msg mouseReleaseMsg) (tea.Model, tea.Cmd) {
 			m.lastToggle.valid = false
 		}
 	} else {
-		cmd = m.finishMouseDragSelection()
+		cmd = m.finishMouseDragSelection(msg.y)
 	}
 	m.mousePressX, m.mousePressY = -1, -1
 	return m, cmd
 }
 
-func (m *Model) finishMouseDragSelection() tea.Cmd {
+func (m *Model) finishMouseDragSelection(endY int) tea.Cmd {
+	if m.activeRegion == regionViewport && m.isPinPadScreenRow(m.mousePressY) && m.isPinPadScreenRow(endY) {
+		m.selection = m.selection.clear()
+		return nil
+	}
 	m.selection.active = false
 	var text string
 	if m.activeRegion == regionViewport {
