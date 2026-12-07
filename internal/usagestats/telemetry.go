@@ -99,11 +99,14 @@ func (t *telemetry) record(obs Observation, at time.Time, costMicroUSD int64, re
 		CacheReported:     cacheReported,
 		CostMicroUSD:      costMicroUSD,
 	}
+	// Logging happens after mu is released, matching persistWriter.add: a slog
+	// handler must never run under the writer mutex.
 	t.mu.Lock()
-	defer t.mu.Unlock()
 	if t.file == nil {
-		if !t.warnedClosed {
-			t.warnedClosed = true
+		warn := !t.warnedClosed
+		t.warnedClosed = true
+		t.mu.Unlock()
+		if warn {
 			slog.Warn("drop usage telemetry record after close", "path", t.path)
 		}
 		return
@@ -112,11 +115,14 @@ func (t *telemetry) record(obs Observation, at time.Time, costMicroUSD int64, re
 	line.Seq = t.seq
 	encoded, err := json.Marshal(line)
 	if err != nil {
+		t.mu.Unlock()
 		slog.Warn("marshal usage telemetry line", "error", err)
 		return
 	}
-	if _, err := t.file.Write(append(encoded, '\n')); err != nil {
-		slog.Warn("write usage telemetry line", "error", err)
+	_, writeErr := t.file.Write(append(encoded, '\n'))
+	t.mu.Unlock()
+	if writeErr != nil {
+		slog.Warn("write usage telemetry line", "error", writeErr)
 	}
 }
 
