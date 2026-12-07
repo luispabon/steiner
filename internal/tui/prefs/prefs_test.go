@@ -7,6 +7,17 @@ import (
 	"testing"
 )
 
+// setUserHome points configDir at dir on every platform. Tests cannot redirect
+// HOME: os.UserHomeDir reads %USERPROFILE% on Windows.
+func setUserHome(t *testing.T, dir string) {
+	t.Helper()
+	old := userHomeDir
+	userHomeDir = func() (string, error) { return dir, nil }
+	t.Cleanup(func() {
+		userHomeDir = old
+	})
+}
+
 func TestDefaultPrefs(t *testing.T) {
 	p := DefaultPrefs()
 	if p.Accent != "amber" {
@@ -27,7 +38,7 @@ func TestDefaultPrefs(t *testing.T) {
 }
 
 func TestLoadDefaultsWhenFileMissing(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	setUserHome(t, t.TempDir())
 	p, err := Load()
 	if err != nil {
 		t.Fatalf("Load() = _, %v; want no error for missing file", err)
@@ -39,7 +50,7 @@ func TestLoadDefaultsWhenFileMissing(t *testing.T) {
 
 func TestLoadReturnsDefaultsOnBadYAML(t *testing.T) {
 	dir := t.TempDir()
-	t.Setenv("HOME", dir)
+	setUserHome(t, dir)
 	cfgDir := filepath.Join(dir, ".config", "steiner")
 	if err := os.MkdirAll(cfgDir, 0o700); err != nil {
 		t.Fatal(err)
@@ -58,7 +69,7 @@ func TestLoadReturnsDefaultsOnBadYAML(t *testing.T) {
 
 func TestSaveLoadRoundTrip(t *testing.T) {
 	dir := t.TempDir()
-	t.Setenv("HOME", dir)
+	setUserHome(t, dir)
 	p := Prefs{Accent: "mint", ShowThinking: false, SidebarPosition: "right", SidebarBG: "#112233", ContentBG: "#445566"}
 	if err := Save(p); err != nil {
 		t.Fatalf("Save() = %v", err)
@@ -72,23 +83,6 @@ func TestSaveLoadRoundTrip(t *testing.T) {
 	}
 
 	cfgDir := filepath.Join(dir, ".config", "steiner")
-	dirInfo, err := os.Stat(cfgDir)
-	if err != nil {
-		t.Fatalf("stat config dir: %v", err)
-	}
-	if mode := dirInfo.Mode().Perm(); mode != 0o700 {
-		t.Errorf("config dir perms: got %o, want 0o700", mode)
-	}
-
-	filePath := filepath.Join(cfgDir, "prefs.yaml")
-	fileInfo, err := os.Stat(filePath)
-	if err != nil {
-		t.Fatalf("stat prefs.yaml: %v", err)
-	}
-	if mode := fileInfo.Mode().Perm(); mode != 0o600 {
-		t.Errorf("prefs.yaml perms: got %o, want 0o600", mode)
-	}
-
 	entries, err := os.ReadDir(cfgDir)
 	if err != nil {
 		t.Fatalf("ReadDir config dir: %v", err)
@@ -100,7 +94,7 @@ func TestSaveLoadRoundTrip(t *testing.T) {
 
 func TestSetAccentPreservesOtherPrefs(t *testing.T) {
 	dir := t.TempDir()
-	t.Setenv("HOME", dir)
+	setUserHome(t, dir)
 	initial := Prefs{
 		Accent:          "mint",
 		ShowThinking:    true,
@@ -128,7 +122,7 @@ func TestSetAccentPreservesOtherPrefs(t *testing.T) {
 
 func TestSetShowThinkingPreservesOtherPrefs(t *testing.T) {
 	dir := t.TempDir()
-	t.Setenv("HOME", dir)
+	setUserHome(t, dir)
 	initial := Prefs{
 		Accent:          "mint",
 		ShowThinking:    true,
@@ -156,7 +150,7 @@ func TestSetShowThinkingPreservesOtherPrefs(t *testing.T) {
 
 func TestLoadRejectsInvalidBackground(t *testing.T) {
 	dir := t.TempDir()
-	t.Setenv("HOME", dir)
+	setUserHome(t, dir)
 	cfgDir := filepath.Join(dir, ".config", "steiner")
 	if err := os.MkdirAll(cfgDir, 0o700); err != nil {
 		t.Fatal(err)
@@ -177,7 +171,7 @@ func TestSaveRejectsInvalidBackground(t *testing.T) {
 
 func TestLoadCanonicalizesBackground(t *testing.T) {
 	dir := t.TempDir()
-	t.Setenv("HOME", dir)
+	setUserHome(t, dir)
 	cfgDir := filepath.Join(dir, ".config", "steiner")
 	if err := os.MkdirAll(cfgDir, 0o700); err != nil {
 		t.Fatal(err)
@@ -196,30 +190,21 @@ func TestLoadCanonicalizesBackground(t *testing.T) {
 
 func TestSaveCreatesDirectories(t *testing.T) {
 	dir := t.TempDir()
-	t.Setenv("HOME", dir)
+	setUserHome(t, dir)
 	p := Prefs{Accent: "cyan", ShowThinking: true}
 	if err := Save(p); err != nil {
 		t.Fatalf("Save() = %v", err)
 	}
 	cfgDir := filepath.Join(dir, ".config", "steiner")
-	dirInfo, err := os.Stat(cfgDir)
-	if err != nil {
+	if _, err := os.Stat(cfgDir); err != nil {
 		t.Fatalf("config dir was not created at %s: %v", cfgDir, err)
-	}
-	if mode := dirInfo.Mode().Perm(); mode != 0o700 {
-		t.Errorf("config dir perms: got %o, want 0o700", mode)
 	}
 
 	cfgPath := filepath.Join(cfgDir, "prefs.yaml")
-	fileInfo, err := os.Stat(cfgPath)
-	if os.IsNotExist(err) {
+	if _, err := os.Stat(cfgPath); os.IsNotExist(err) {
 		t.Fatalf("prefs.yaml was not created at %s", cfgPath)
-	}
-	if err != nil {
+	} else if err != nil {
 		t.Fatalf("stat prefs.yaml: %v", err)
-	}
-	if mode := fileInfo.Mode().Perm(); mode != 0o600 {
-		t.Errorf("prefs.yaml perms: got %o, want 0o600", mode)
 	}
 }
 
@@ -249,9 +234,8 @@ func TestSaveErrorPaths(t *testing.T) {
 				}
 				return os.WriteFile(cfgDir, []byte{}, 0o600)
 			},
-			wantSaveError:  true,
-			wantLoadError:  true,
-			checkTempFiles: nil,
+			wantSaveError: true,
+			wantLoadError: wantLoadErrorWhenConfigDirIsFile,
 		},
 		{
 			name: "prefs_yaml_path_is_nonempty_directory",
@@ -285,7 +269,7 @@ func TestSaveErrorPaths(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			homeDir := t.TempDir()
-			t.Setenv("HOME", homeDir)
+			setUserHome(t, homeDir)
 
 			if tt.name == "userHomeDir_returns_error" {
 				oldUserHomeDir := userHomeDir

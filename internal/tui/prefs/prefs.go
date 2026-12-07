@@ -153,15 +153,7 @@ func Save(p Prefs) error {
 		_ = os.Remove(tmp.Name())
 		return err
 	}
-	// Sync the directory so the rename is durable on ext4/XFS.
-	dirf, err := os.Open(dir)
-	if err != nil {
-		return err
-	}
-	defer func() {
-		_ = dirf.Close()
-	}()
-	return dirf.Sync()
+	return syncDir(dir)
 }
 
 func closeAndRemoveTempFile(tmp *os.File) {

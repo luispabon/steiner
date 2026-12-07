@@ -18,7 +18,7 @@ func setCacheHome(t *testing.T) (homeDir, cacheDir string) {
 	t.Helper()
 	homeDir = t.TempDir()
 	cacheDir = t.TempDir()
-	t.Setenv("HOME", homeDir)
+	setUserHome(t, homeDir)
 	t.Setenv("XDG_CACHE_HOME", cacheDir)
 	return homeDir, cacheDir
 }
@@ -168,20 +168,8 @@ func TestMarkReleaseNotesShown(t *testing.T) {
 	}
 
 	path := filepath.Join(cacheDir, "steiner", "release-notes.json")
-	info, err := os.Stat(path)
-	if err != nil {
-		t.Fatalf("stat state file: %v", err)
-	}
-	if mode := info.Mode().Perm(); mode != 0o600 {
-		t.Errorf("state file perms: got %o, want 0o600", mode)
-	}
-	dirInfo, err := os.Stat(filepath.Dir(path))
-	if err != nil {
-		t.Fatalf("stat cache dir: %v", err)
-	}
-	if mode := dirInfo.Mode().Perm(); mode != 0o700 {
-		t.Errorf("cache dir perms: got %o, want 0o700", mode)
-	}
+	assertPrivateMode(t, path, 0o600)
+	assertPrivateMode(t, filepath.Dir(path), 0o700)
 	data, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatalf("read state file: %v", err)
