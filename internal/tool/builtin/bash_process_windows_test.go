@@ -39,11 +39,6 @@ type bashChildProcess struct {
 	handle windows.Handle
 }
 
-type bashProcessInfo struct {
-	parent uint32
-	name   string
-}
-
 func TestBashSessionTimeoutKillsBackgroundChildren(t *testing.T) {
 	runInBashTestJob(t, "timeout", testBashTimeoutKillsBackgroundChildren)
 }
@@ -280,11 +275,10 @@ func captureBashKillWarnings(t *testing.T) func() string {
 
 func testBashTimeoutKillsBackgroundChildren(t *testing.T) {
 	s := newWindowsBashSession(t)
-	rootPID := uint32(s.cmd.Process.Pid)
-	if _, _, _, err := execSession(context.Background(), s, "sleep 300 &"); err != nil {
+	if _, _, _, err := execSession(context.Background(), s, "sleep 300 & echo $!"); err != nil {
 		t.Fatalf("start background sleep: %v", err)
 	}
-	children := waitForBashChildren(t, rootPID)
+	children := waitForBashChildren(t, nil)
 	defer func() {
 		if err := cleanupBashChildren(children); err != nil {
 			t.Errorf("clean up child processes: %v", err)
@@ -321,7 +315,7 @@ func testBashCloseKillsBackgroundChildren(t *testing.T) {
 	if _, _, _, err := execSession(context.Background(), s, "sleep 300 & echo $!"); err != nil {
 		t.Fatal(err)
 	}
-	children := waitForBashChildren(t, uint32(s.cmd.Process.Pid))
+	children := waitForBashChildren(t, nil)
 	defer func() {
 		if err := cleanupBashChildren(children); err != nil {
 			t.Errorf("clean up child processes: %v", err)
@@ -339,7 +333,7 @@ func testBashRestartKillsOldTreeAndAttachesReplacement(t *testing.T) {
 	if _, _, _, err := execSession(context.Background(), s, "sleep 300 & echo $!"); err != nil {
 		t.Fatal(err)
 	}
-	oldChildren := waitForBashChildren(t, uint32(s.cmd.Process.Pid))
+	oldChildren := waitForBashChildren(t, nil)
 	defer func() {
 		if err := cleanupBashChildren(oldChildren); err != nil {
 			t.Errorf("clean up old child processes: %v", err)
@@ -358,7 +352,7 @@ func testBashRestartKillsOldTreeAndAttachesReplacement(t *testing.T) {
 	if _, _, _, err := execSession(context.Background(), s, "sleep 300 & echo $!"); err != nil {
 		t.Fatal(err)
 	}
-	newChildren := waitForBashChildren(t, uint32(s.cmd.Process.Pid))
+	newChildren := waitForBashChildren(t, bashChildPIDs(oldChildren))
 	defer func() {
 		if err := cleanupBashChildren(newChildren); err != nil {
 			t.Errorf("clean up replacement child processes: %v", err)
@@ -390,123 +384,186 @@ func newWindowsBashSession(t *testing.T) *BashSession {
 	return s
 }
 
-func waitForBashChildren(t *testing.T, root uint32) []bashChildProcess {
+func waitForBashChildren(t *testing.T, exclude map[uint32]struct{}) []bashChildProcess {
 	t.Helper()
 	deadline := time.Now().Add(20 * time.Second)
 	for time.Now().Before(deadline) {
-		children, err := bashSleepChildren(root)
+		children, err := bashJobSleepChildren(exclude)
 		if err != nil {
 			t.Fatalf("discover sleep.exe child: %v", err)
 		}
-		if len(children) != 0 {
+		if len(children) == 1 {
 			return children
+		}
+		if len(children) > 1 {
+			closeErr := closeBashChildHandles(children)
+			t.Fatalf("discovered %d sleep.exe children, want 1 (close handles: %v)%s", len(children), closeErr, bashJobDiagnostics())
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
-	t.Fatal("sleep.exe child was not discovered before deadline" + bashProcessDiagnostics(root))
+	t.Fatal("sleep.exe child was not discovered before deadline" + bashJobDiagnostics())
 	return nil
 }
 
-// bashProcessDiagnostics reports the shell and sleep.exe entries visible at
-// discovery failure so a broken parent chain shows up in the test output.
-func bashProcessDiagnostics(root uint32) string {
-	snapshot, err := windows.CreateToolhelp32Snapshot(windows.TH32CS_SNAPPROCESS, 0)
-	if err != nil {
-		return fmt.Sprintf(": enumerate processes: %v", err)
+func bashChildPIDs(children []bashChildProcess) map[uint32]struct{} {
+	pids := make(map[uint32]struct{}, len(children))
+	for _, child := range children {
+		pids[child.pid] = struct{}{}
 	}
-	defer windows.CloseHandle(snapshot)
-	var entry windows.ProcessEntry32
-	entry.Size = uint32(unsafe.Sizeof(entry))
-	if err := windows.Process32First(snapshot, &entry); err != nil {
-		return fmt.Sprintf(": enumerate processes: %v", err)
-	}
-	processes := make(map[uint32]bashProcessInfo)
-	for {
-		processes[entry.ProcessID] = bashProcessInfo{parent: entry.ParentProcessID, name: windows.UTF16ToString(entry.ExeFile[:])}
-		if err := windows.Process32Next(snapshot, &entry); err != nil {
-			break
-		}
-	}
-	var lines []string
-	if shell, ok := processes[root]; ok {
-		lines = append(lines, fmt.Sprintf("shell %s pid=%d parent=%d", shell.name, root, shell.parent))
-	} else {
-		lines = append(lines, fmt.Sprintf("shell pid=%d missing from snapshot", root))
-	}
-	for pid, info := range processes {
-		if !strings.EqualFold(filepath.Base(info.name), "sleep.exe") {
-			continue
-		}
-		trace := []string{fmt.Sprintf("%s pid=%d parent=%d", info.name, pid, info.parent)}
-		for parent := info.parent; parent != 0; {
-			ancestor, ok := processes[parent]
-			if !ok {
-				trace = append(trace, fmt.Sprintf("pid=%d missing", parent))
-				break
-			}
-			trace = append(trace, fmt.Sprintf("%s pid=%d", ancestor.name, parent))
-			parent = ancestor.parent
-		}
-		lines = append(lines, strings.Join(trace, " -> "))
-	}
-	return fmt.Sprintf(" (root pid=%d): %s", root, strings.Join(lines, "; "))
+	return pids
 }
 
-func bashSleepChildren(root uint32) ([]bashChildProcess, error) {
-	snapshot, err := windows.CreateToolhelp32Snapshot(windows.TH32CS_SNAPPROCESS, 0)
+type bashJobProcessIDList struct {
+	assignedProcesses uint32
+	processIDsInList  uint32
+	processIDList     [1]uintptr
+}
+
+// bashJobProcessIDs lists the processes in the supervisor job. A zero job handle
+// means the caller's own job, which runInBashTestJob attached this test process
+// to, so only this test's shell and its descendants are listed regardless of
+// Windows parentage.
+func bashJobProcessIDs() ([]uint32, error) {
+	capacity := 64
+	// Bounded retries cover processes joining the job between the query and the copy.
+	for attempt := 0; attempt < 4; attempt++ {
+		size := uint32(unsafe.Offsetof(bashJobProcessIDList{}.processIDList)) + uint32(capacity)*uint32(unsafe.Sizeof(uintptr(0)))
+		raw := make([]uint64, (size+7)/8)
+		list := (*bashJobProcessIDList)(unsafe.Pointer(&raw[0]))
+		err := windows.QueryInformationJobObject(0, windows.JobObjectBasicProcessIdList, uintptr(unsafe.Pointer(list)), size, nil)
+		if err != nil && !errors.Is(err, windows.ERROR_MORE_DATA) {
+			return nil, fmt.Errorf("query supervisor job processes: %w", err)
+		}
+		if err != nil || list.assignedProcesses > uint32(capacity) {
+			capacity *= 2
+			continue
+		}
+		entries := unsafe.Slice(&list.processIDList[0], capacity)
+		ids := make([]uint32, 0, list.processIDsInList)
+		for i := 0; i < int(list.processIDsInList); i++ {
+			ids = append(ids, uint32(entries[i]))
+		}
+		return ids, nil
+	}
+	return nil, errors.New("query supervisor job processes: process list too large")
+}
+
+// bashJobSleepChildren returns the running sleep.exe processes in the supervisor
+// job that are not in exclude, keeping a handle open so a PID cannot be reused
+// before the handles are closed.
+func bashJobSleepChildren(exclude map[uint32]struct{}) ([]bashChildProcess, error) {
+	ids, err := bashJobProcessIDs()
 	if err != nil {
 		return nil, err
 	}
-	defer windows.CloseHandle(snapshot)
-	var entry windows.ProcessEntry32
-	entry.Size = uint32(unsafe.Sizeof(entry))
-	if err := windows.Process32First(snapshot, &entry); err != nil {
-		return nil, err
-	}
-	processes := make(map[uint32]bashProcessInfo)
-	for {
-		processes[entry.ProcessID] = bashProcessInfo{parent: entry.ParentProcessID, name: windows.UTF16ToString(entry.ExeFile[:])}
-		if err := windows.Process32Next(snapshot, &entry); err != nil {
-			if err == windows.ERROR_NO_MORE_FILES {
-				break
-			}
-			return nil, err
-		}
-	}
-	var children []bashChildProcess
-	for pid, info := range processes {
-		if !strings.EqualFold(filepath.Base(info.name), "sleep.exe") || !isBashDescendant(processes, info.parent, root) {
+	self := uint32(os.Getpid())
+	var candidates []bashChildProcess
+	for _, pid := range ids {
+		if pid == 0 || pid == self {
 			continue
 		}
-		handle, err := windows.OpenProcess(windows.PROCESS_TERMINATE|windows.SYNCHRONIZE, false, pid)
-		if err != nil {
-			if cleanupErr := cleanupBashChildren(children); cleanupErr != nil {
-				return nil, errors.Join(err, cleanupErr)
-			}
-			return nil, err
+		if _, skip := exclude[pid]; skip {
+			continue
 		}
-		children = append(children, bashChildProcess{pid: pid, handle: handle})
+		handle, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION|windows.PROCESS_TERMINATE|windows.SYNCHRONIZE, false, pid)
+		if err != nil {
+			if errors.Is(err, windows.ERROR_INVALID_PARAMETER) {
+				continue // exited between the job query and the open
+			}
+			return nil, errors.Join(fmt.Errorf("open job process %d: %w", pid, err), closeBashChildHandles(candidates))
+		}
+		name, err := bashProcessImageName(handle)
+		if err != nil {
+			_ = windows.CloseHandle(handle)
+			return nil, errors.Join(fmt.Errorf("query image name of job process %d: %w", pid, err), closeBashChildHandles(candidates))
+		}
+		if !strings.EqualFold(filepath.Base(name), "sleep.exe") {
+			_ = windows.CloseHandle(handle)
+			continue
+		}
+		status, err := windows.WaitForSingleObject(handle, 0)
+		if err != nil {
+			_ = windows.CloseHandle(handle)
+			return nil, errors.Join(fmt.Errorf("check job process %d: %w", pid, err), closeBashChildHandles(candidates))
+		}
+		if status != uint32(windows.WAIT_TIMEOUT) {
+			_ = windows.CloseHandle(handle)
+			continue
+		}
+		candidates = append(candidates, bashChildProcess{pid: pid, handle: handle})
+	}
+	if len(candidates) == 0 {
+		return nil, nil
+	}
+	// Recheck membership with the handles open: an open handle keeps the PID
+	// alive, so a match now proves the handle is the job member rather than a
+	// process that reused the PID after the first query.
+	current, err := bashJobProcessIDs()
+	if err != nil {
+		return nil, errors.Join(err, closeBashChildHandles(candidates))
+	}
+	member := make(map[uint32]struct{}, len(current))
+	for _, pid := range current {
+		member[pid] = struct{}{}
+	}
+	var children []bashChildProcess
+	for _, candidate := range candidates {
+		if _, ok := member[candidate.pid]; ok {
+			children = append(children, candidate)
+			continue
+		}
+		_ = windows.CloseHandle(candidate.handle)
 	}
 	return children, nil
 }
 
-func isBashDescendant(parents map[uint32]bashProcessInfo, pid, root uint32) bool {
-	visited := make(map[uint32]struct{})
-	for pid != 0 {
-		if pid == root {
-			return true
-		}
-		if _, seen := visited[pid]; seen {
-			return false
-		}
-		visited[pid] = struct{}{}
-		process, ok := parents[pid]
-		if !ok {
-			return false
-		}
-		pid = process.parent
+func bashProcessImageName(handle windows.Handle) (string, error) {
+	buffer := make([]uint16, windows.MAX_PATH)
+	size := uint32(len(buffer))
+	if err := windows.QueryFullProcessImageName(handle, 0, &buffer[0], &size); err != nil {
+		return "", err
 	}
-	return false
+	return windows.UTF16ToString(buffer[:size]), nil
+}
+
+func closeBashChildHandles(children []bashChildProcess) error {
+	var errs []error
+	for _, child := range children {
+		if err := windows.CloseHandle(child.handle); err != nil {
+			errs = append(errs, fmt.Errorf("close child %d handle: %w", child.pid, err))
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// bashJobDiagnostics lists the supervisor job's processes when child discovery
+// fails, so a missing or misnamed child is diagnosable without parent chains.
+func bashJobDiagnostics() string {
+	ids, err := bashJobProcessIDs()
+	if err != nil {
+		return fmt.Sprintf(" (list job processes: %v)", err)
+	}
+	self := uint32(os.Getpid())
+	entries := make([]string, 0, len(ids))
+	for _, pid := range ids {
+		if pid == self {
+			entries = append(entries, fmt.Sprintf("self pid=%d", pid))
+			continue
+		}
+		handle, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, pid)
+		if err != nil {
+			entries = append(entries, fmt.Sprintf("pid=%d open failed: %v", pid, err))
+			continue
+		}
+		name, nameErr := bashProcessImageName(handle)
+		_ = windows.CloseHandle(handle)
+		if nameErr != nil {
+			entries = append(entries, fmt.Sprintf("pid=%d name failed: %v", pid, nameErr))
+			continue
+		}
+		entries = append(entries, fmt.Sprintf("%s pid=%d", name, pid))
+	}
+	return fmt.Sprintf(" (job processes: %s)", strings.Join(entries, "; "))
 }
 
 func assertBashChildrenRunning(t *testing.T, children []bashChildProcess) {
@@ -557,7 +614,13 @@ func cleanupBashChildren(children []bashChildProcess) error {
 			errs = append(errs, fmt.Errorf("check child %d during cleanup: %w", child.pid, err))
 		} else if status == uint32(windows.WAIT_TIMEOUT) {
 			if err := windows.TerminateProcess(child.handle, 1); err != nil {
-				errs = append(errs, fmt.Errorf("terminate surviving child %d: %w", child.pid, err))
+				// A child that exits between the wait check and the terminate call
+				// reports access denied; only a still-running child is a failure.
+				if status, waitErr := windows.WaitForSingleObject(child.handle, 0); waitErr != nil {
+					errs = append(errs, fmt.Errorf("check child %d after terminate failure: %w", child.pid, waitErr))
+				} else if status != uint32(windows.WAIT_OBJECT_0) {
+					errs = append(errs, fmt.Errorf("terminate surviving child %d: %w", child.pid, err))
+				}
 			} else if status, err := windows.WaitForSingleObject(child.handle, uint32(5*time.Second/time.Millisecond)); err != nil {
 				errs = append(errs, fmt.Errorf("wait for terminated child %d: %w", child.pid, err))
 			} else if status != uint32(windows.WAIT_OBJECT_0) {
