@@ -100,9 +100,9 @@ func TestModelMouseMultiClickNonToggleRowSelects(t *testing.T) {
 }
 
 func TestModelMouseQuickReclickRepeatsLastTarget(t *testing.T) {
-	m, dd, x, y := delegationPromptTargetModel(t)
+	m, dd, x, _ := delegationPromptTargetModel(t)
 	line, _ := m.content.contentLineForSegmentRow(0, delegationPromptHeaderRow(t, m, dd))
-	y = m.screenYAtContentLine(line)
+	y := m.screenYAtContentLine(line)
 	m = updateModel(t, m, mouseClickMsg{x: x, y: y})
 	m = updateModel(t, m, mouseReleaseMsg{x: x, y: y})
 	if dd.promptCollapsed || dd.collapsed {
