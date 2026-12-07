@@ -84,7 +84,7 @@ func (s *Store) append(snap Snapshot, now time.Time) (written bool, matched Snap
 	if err := lock.Chmod(0o600); err != nil {
 		return false, Snapshot{}, fmt.Errorf("chmod quota store lock: %w", err)
 	}
-	if err := lockFile(lock.Fd()); err != nil {
+	if err := lockFile(lock.Fd(), s.path); err != nil {
 		return false, Snapshot{}, fmt.Errorf("lock quota store: %w", err)
 	}
 	defer func() {
