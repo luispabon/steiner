@@ -3,8 +3,8 @@
 package builtin
 
 import (
-	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -50,6 +50,13 @@ func TestGitBashEnv(t *testing.T) {
 			wantPATH:    `C:\Git\ucrt64\bin;C:\Git\usr\bin`,
 		},
 		{
+			name:        "last duplicate PATH wins",
+			dirs:        []string{`C:\Git\ucrt64`},
+			environ:     []string{`PATH=C:\First`, `Path=C:\Last`},
+			wantMSYSTEM: "UCRT64",
+			wantPATH:    `C:\Git\ucrt64\bin;C:\Git\usr\bin;C:\Last`,
+		},
+		{
 			name: "replaces existing keys case-insensitively",
 			dirs: []string{`C:\Git\ucrt64`},
 			environ: []string{
@@ -89,6 +96,14 @@ func TestGitBashEnv(t *testing.T) {
 			if got, _ := envLookup(env, "PATH"); got != tt.wantPATH {
 				t.Errorf("PATH = %q, want %q", got, tt.wantPATH)
 			}
+			if n := envKeyCount(env, "PATH"); n != 1 {
+				t.Errorf("PATH entries = %d, want 1: %q", n, env)
+			}
+			if tt.wantMSYSTEM != "" {
+				if n := envKeyCount(env, "MSYSTEM"); n != 1 {
+					t.Errorf("MSYSTEM entries = %d, want 1: %q", n, env)
+				}
+			}
 			if _, ok := envLookup(env, "BASH_ENV"); ok {
 				t.Errorf("BASH_ENV survived: %q", env)
 			}
@@ -99,6 +114,19 @@ func TestGitBashEnv(t *testing.T) {
 	}
 }
 
+// envKeyCount counts entries for key, matching environment names
+// case-insensitively.
+func envKeyCount(env []string, key string) int {
+	count := 0
+	for _, entry := range env {
+		name, _, found := strings.Cut(entry, "=")
+		if found && strings.EqualFold(name, key) {
+			count++
+		}
+	}
+	return count
+}
+
 func TestStripBashStartupVars(t *testing.T) {
 	tests := []struct {
 		name    string
@@ -106,11 +134,13 @@ func TestStripBashStartupVars(t *testing.T) {
 		want    []string
 	}{
 		{
-			name:    "nil when only hooks remain",
+			name:    "empty when only hooks remain",
 			environ: []string{`BASH_ENV=C:\hook.sh`, `ENV=C:\env.sh`},
+			want:    []string{},
 		},
 		{
-			name: "nil input",
+			name: "empty for nil input",
+			want: []string{},
 		},
 		{
 			name:    "keeps unrelated entries",
@@ -134,8 +164,8 @@ func TestStripBashStartupVars(t *testing.T) {
 			if !slices.Equal(got, tt.want) {
 				t.Fatalf("stripBashStartupVars = %q, want %q", got, tt.want)
 			}
-			if tt.want == nil && got != nil {
-				t.Fatalf("result = %q, want nil to inherit the environment", got)
+			if got == nil {
+				t.Fatal("result is nil, so bash would inherit the stripped startup vars")
 			}
 		})
 	}
@@ -143,23 +173,31 @@ func TestStripBashStartupVars(t *testing.T) {
 
 func TestIsBlockedBashPath(t *testing.T) {
 	tests := []struct {
-		path string
-		want bool
+		name       string
+		path       string
+		systemRoot string
+		want       bool
 	}{
-		{`C:\Windows\System32\bash.exe`, true},
-		{`c:\windows\system32\bash.exe`, true},
-		{`C:/Windows/System32/bash.exe`, true},
-		{`C:\Program Files\WindowsApps\Vendor.App\bash.exe`, true},
-		{`C:\Program Files\windowsapps\Vendor.App\bash.exe`, true},
-		{`C:\Tools\System322\bash.exe`, false},
-		{`C:\Tools\MyWindowsApps\bash.exe`, false},
-		{`C:\Windows\System32x\bash.exe`, false},
-		{`C:\Program Files\Git\usr\bin\bash.exe`, false},
+		{"stub under SystemRoot", `C:\Windows\System32\bash.exe`, `C:\Windows`, true},
+		{"stub matches SystemRoot case-insensitively", `c:\windows\system32\bash.exe`, `C:\WINDOWS`, true},
+		{"stub with forward slashes", `C:/Windows/System32/bash.exe`, `C:\Windows`, true},
+		{"stub below System32", `C:\Windows\System32\wsl\bash.exe`, `C:\Windows`, true},
+		{"SystemRoot with trailing separator", `C:\Windows\System32\bash.exe`, `C:\Windows\`, true},
+		{"cleaned dot-dot leaves System32", `C:\Windows\System32\..\Git\usr\bin\bash.exe`, `C:\Windows`, false},
+		{"other drive System32 is not blocked", `D:\Tools\System32\bash.exe`, `C:\Windows`, false},
+		{"empty SystemRoot leaves no boundary", `C:\Windows\System32\bash.exe`, ``, false},
+		{"System32 prefix lookalike", `C:\Windows\System32x\bash.exe`, `C:\Windows`, false},
+		{"System322 lookalike", `C:\Tools\System322\bash.exe`, `C:\Windows`, false},
+		{"Windows directory without System32", `C:\Windows\bash.exe`, `C:\Windows`, false},
+		{"WindowsApps component", `C:\Program Files\WindowsApps\Vendor.App\bash.exe`, `C:\Windows`, true},
+		{"WindowsApps without SystemRoot", `C:\Program Files\windowsapps\Vendor.App\bash.exe`, ``, true},
+		{"WindowsApps lookalike", `C:\Tools\MyWindowsApps\bash.exe`, `C:\Windows`, false},
+		{"Git install", `C:\Program Files\Git\usr\bin\bash.exe`, `C:\Windows`, false},
 	}
 	for _, tt := range tests {
-		t.Run(filepath.ToSlash(tt.path), func(t *testing.T) {
-			if got := isBlockedBashPath(tt.path); got != tt.want {
-				t.Errorf("isBlockedBashPath(%q) = %v, want %v", tt.path, got, tt.want)
+		t.Run(tt.name, func(t *testing.T) {
+			if got := isBlockedBashPath(tt.path, tt.systemRoot); got != tt.want {
+				t.Errorf("isBlockedBashPath(%q, %q) = %v, want %v", tt.path, tt.systemRoot, got, tt.want)
 			}
 		})
 	}

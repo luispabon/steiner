@@ -72,16 +72,17 @@ func (p *fakeWindowsProbe) probe() bashProbe {
 	}
 }
 
-// envLookup returns the value of key, matching environment names
-// case-insensitively.
+// envLookup returns the last value for key, the one os/exec keeps, matching
+// environment names case-insensitively.
 func envLookup(env []string, key string) (string, bool) {
+	value, found := "", false
 	for _, entry := range env {
-		name, value, found := strings.Cut(entry, "=")
-		if found && strings.EqualFold(name, key) {
-			return value, true
+		name, entryValue, hasEqual := strings.Cut(entry, "=")
+		if hasEqual && strings.EqualFold(name, key) {
+			value, found = entryValue, true
 		}
 	}
-	return "", false
+	return value, found
 }
 
 func TestResolvePlatformBashLaunchWindowsRegistry(t *testing.T) {
@@ -205,22 +206,65 @@ func TestResolvePlatformBashLaunchWindowsStandardLocations(t *testing.T) {
 
 func TestResolvePlatformBashLaunchWindowsSkipsUnsafeRoots(t *testing.T) {
 	tests := []struct {
-		name string
-		root string
+		name     string
+		bash     string
+		registry string
+		gitExe   string
+		env      map[string]string
 	}{
-		{"WindowsApps", `C:\Program Files\WindowsApps\Git`},
-		{"System32", `C:\Windows\System32`},
+		{
+			name:     "registry WindowsApps root",
+			bash:     `C:\Program Files\WindowsApps\Git\usr\bin\bash.exe`,
+			registry: `C:\Program Files\WindowsApps\Git`,
+		},
+		{
+			name:     "registry System32 root",
+			bash:     `C:\Windows\System32\usr\bin\bash.exe`,
+			registry: `C:\Windows\System32`,
+			env:      map[string]string{"SystemRoot": `C:\Windows`},
+		},
+		{
+			name:     "registry System32 root matches SystemRoot case-insensitively",
+			bash:     `C:\Windows\System32\usr\bin\bash.exe`,
+			registry: `C:\Windows\System32`,
+			env:      map[string]string{"SystemRoot": `c:\WINDOWS\`},
+		},
+		{
+			name:   "PATH git under WindowsApps",
+			bash:   `C:\Program Files\WindowsApps\Vendor.App\usr\bin\bash.exe`,
+			gitExe: `C:\Program Files\WindowsApps\Vendor.App\cmd\git.exe`,
+		},
+		{
+			name: "ProgramFiles WindowsApps root",
+			bash: `C:\Program Files\WindowsApps\Git\usr\bin\bash.exe`,
+			env:  map[string]string{"ProgramFiles": `C:\Program Files\WindowsApps`},
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			bash := tt.root + `\usr\bin\bash.exe`
-			p := newFakeWindowsProbe(bash)
-			p.registry[registryLocalMachine] = tt.root
+			p := newFakeWindowsProbe(tt.bash)
+			p.registry[registryLocalMachine] = tt.registry
+			p.gitExe = tt.gitExe
+			p.env = tt.env
 			_, err := resolvePlatformBashLaunch("", p.probe())
 			if !errors.Is(err, errBashNotFound) {
 				t.Fatalf("error = %v, want %v", err, errBashNotFound)
 			}
 		})
+	}
+}
+
+func TestResolvePlatformBashLaunchWindowsAllowsCleanedRootOutsideSystem32(t *testing.T) {
+	p := newFakeWindowsProbe(`C:\Windows\Git\usr\bin\bash.exe`)
+	p.registry[registryLocalMachine] = `C:\Windows\System32\..\Git`
+	p.env = map[string]string{"SystemRoot": `C:\Windows`}
+
+	launch, err := resolvePlatformBashLaunch("", p.probe())
+	if err != nil {
+		t.Fatalf("resolvePlatformBashLaunch: %v", err)
+	}
+	if launch.Path != `C:\Windows\Git\usr\bin\bash.exe` {
+		t.Errorf("Path = %q", launch.Path)
 	}
 }
 
@@ -318,6 +362,7 @@ func TestResolvePlatformBashLaunchWindowsOverrideErrors(t *testing.T) {
 			existing := append([]string{`C:\Git\usr\bin\bash.exe`}, tt.existing...)
 			p := newFakeWindowsProbe(existing...)
 			p.registry[registryLocalMachine] = `C:\Git`
+			p.env = map[string]string{"SystemRoot": `C:\Windows`}
 			_, err := resolvePlatformBashLaunch(tt.override, p.probe())
 			want := fmt.Sprintf("bash not found at %q (shell.bash_path)", tt.override)
 			if err == nil || err.Error() != want {
@@ -327,6 +372,49 @@ func TestResolvePlatformBashLaunchWindowsOverrideErrors(t *testing.T) {
 				t.Errorf("registry consulted on bad override: %v", p.registryCalls)
 			}
 		})
+	}
+}
+
+func TestResolvePlatformBashLaunchWindowsOverrideMissingBinPath(t *testing.T) {
+	// The usr\bin copy must never rescue a missing override.
+	p := newFakeWindowsProbe(`C:\Git\usr\bin\bash.exe`)
+
+	_, err := resolvePlatformBashLaunch(`C:\Git\bin\bash.exe`, p.probe())
+	want := fmt.Sprintf("bash not found at %q (shell.bash_path)", `C:\Git\bin\bash.exe`)
+	if err == nil || err.Error() != want {
+		t.Fatalf("error = %v, want %q", err, want)
+	}
+}
+
+func TestResolvePlatformBashLaunchWindowsOverrideKeepsEmptyEnvExplicit(t *testing.T) {
+	p := newFakeWindowsProbe(`C:\Tools\bash.exe`)
+	p.environ = []string{`BASH_ENV=C:\hook.sh`, `ENV=C:\env.sh`}
+
+	launch, err := resolvePlatformBashLaunch(`C:\Tools\bash.exe`, p.probe())
+	if err != nil {
+		t.Fatalf("resolvePlatformBashLaunch: %v", err)
+	}
+	if launch.Env == nil {
+		t.Fatal("Env is nil, so bash would inherit BASH_ENV and ENV")
+	}
+	if len(launch.Env) != 0 {
+		t.Errorf("Env = %q, want empty", launch.Env)
+	}
+}
+
+func TestResolvePlatformBashLaunchWindowsGitWalkUpFromMingw64(t *testing.T) {
+	p := newFakeWindowsProbe(`C:\Git\usr\bin\bash.exe`, `C:\Git\mingw64`)
+	p.gitExe = `C:\Git\mingw64\bin\git.exe`
+
+	launch, err := resolvePlatformBashLaunch("", p.probe())
+	if err != nil {
+		t.Fatalf("resolvePlatformBashLaunch: %v", err)
+	}
+	if launch.Path != `C:\Git\usr\bin\bash.exe` {
+		t.Errorf("Path = %q, want the Git root usr\\bin copy", launch.Path)
+	}
+	if got, _ := envLookup(launch.Env, "MSYSTEM"); got != "MINGW64" {
+		t.Errorf("MSYSTEM = %q, want MINGW64", got)
 	}
 }
 

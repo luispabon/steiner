@@ -74,16 +74,18 @@ func resolvePlatformBashLaunch(override string, probe bashProbe) (bashLaunch, er
 // is an error; it never falls back to discovery.
 func resolveWindowsOverride(override string, probe bashProbe) (bashLaunch, error) {
 	notFound := fmt.Errorf("bash not found at %q (shell.bash_path)", override)
-	if isBlockedBashPath(override) {
+	if isBlockedBashPath(override, probe.getenv("SystemRoot")) {
+		return bashLaunch{}, notFound
+	}
+	// The configured path must exist itself; remapping a bin\ path to usr\bin
+	// never rescues a missing override.
+	if err := probe.stat(override); err != nil {
 		return bashLaunch{}, notFound
 	}
 	if root, ok := gitRootForBash(override); ok {
 		if launch, ok := gitRootLaunch(root, probe); ok {
 			return launch, nil
 		}
-	}
-	if err := probe.stat(override); err != nil {
-		return bashLaunch{}, notFound
 	}
 	return bashLaunch{Path: override, Args: bashLaunchArgs, Env: stripBashStartupVars(probe.environ)}, nil
 }
@@ -95,12 +97,14 @@ func gitRootCandidates(probe bashProbe) []string {
 	if probe.registryRoot != nil {
 		for _, hive := range []registryHive{registryLocalMachine, registryCurrentUser} {
 			path, err := probe.registryRoot(hive)
+			// A missing or unreadable key just means this hive has nothing to offer.
 			if err == nil && path != "" {
 				roots = append(roots, path)
 			}
 		}
 	}
 	if probe.lookPath != nil {
+		// No git.exe on PATH leaves only the standard install locations.
 		if gitPath, err := probe.lookPath("git.exe"); err == nil {
 			roots = append(roots, pathAncestors(filepath.Dir(gitPath))...)
 		}
@@ -133,7 +137,7 @@ func pathAncestors(dir string) []string {
 // gitRootLaunch builds the launch for a Git install rooted at root, or reports
 // false when root is blocked or does not hold usr\bin\bash.exe.
 func gitRootLaunch(root string, probe bashProbe) (bashLaunch, bool) {
-	if root == "" || isBlockedBashPath(root) {
+	if root == "" || isBlockedBashPath(root, probe.getenv("SystemRoot")) {
 		return bashLaunch{}, false
 	}
 	bashPath := filepath.Join(root, "usr", "bin", "bash.exe")
@@ -161,17 +165,36 @@ func gitRootForBash(path string) (string, bool) {
 	return root, true
 }
 
-// isBlockedBashPath reports whether path holds a bash steiner cannot use: the
-// WSL stub in a System32 directory or a Store alias under WindowsApps. Both
-// checks compare whole path components, so nearby names such as System322 or
-// MyWindowsApps stay usable.
-func isBlockedBashPath(path string) bool {
-	for _, component := range strings.FieldsFunc(path, isWindowsPathSeparator) {
-		if strings.EqualFold(component, "System32") || strings.EqualFold(component, "WindowsApps") {
+// isBlockedBashPath reports whether path is a bash steiner cannot use: one
+// under %SystemRoot%\System32 (the WSL stub) or a Store alias with a
+// WindowsApps component. Checks are lexical on the cleaned path, so nearby
+// names such as System322 and MyWindowsApps stay usable. An empty systemRoot
+// leaves no System32 boundary to match.
+func isBlockedBashPath(path, systemRoot string) bool {
+	components := windowsPathComponents(filepath.Clean(path))
+	for _, component := range components {
+		if strings.EqualFold(component, "WindowsApps") {
 			return true
 		}
 	}
-	return false
+	if systemRoot == "" {
+		return false
+	}
+	rootComponents := windowsPathComponents(filepath.Clean(systemRoot))
+	if len(components) <= len(rootComponents) {
+		return false
+	}
+	for i, component := range rootComponents {
+		if !strings.EqualFold(components[i], component) {
+			return false
+		}
+	}
+	return strings.EqualFold(components[len(rootComponents)], "System32")
+}
+
+// windowsPathComponents splits a path on either Windows separator.
+func windowsPathComponents(path string) []string {
+	return strings.FieldsFunc(path, isWindowsPathSeparator)
 }
 
 func isWindowsPathSeparator(r rune) bool {
@@ -189,7 +212,7 @@ func windowsRegistryInstallPath(hive registryHive) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("open GitForWindows registry key: %w", err)
 	}
-	defer func() { _ = key.Close() }()
+	defer func() { _ = key.Close() }() // best-effort close after the lookup
 	value, _, err := key.GetStringValue("InstallPath")
 	if err != nil {
 		return "", fmt.Errorf("read GitForWindows InstallPath: %w", err)

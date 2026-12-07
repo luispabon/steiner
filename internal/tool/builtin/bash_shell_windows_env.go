@@ -14,6 +14,7 @@ func gitBashEnv(root string, probe bashProbe) []string {
 	env := withoutEnvKeys(stripBashStartupVars(probe.environ), "MSYSTEM", "PATH")
 	pathParts := make([]string, 0, 3)
 	for _, toolchain := range gitBashToolchains {
+		// A missing toolchain directory just means it is not installed.
 		if probe.stat(filepath.Join(root, toolchain)) != nil {
 			continue
 		}
@@ -30,13 +31,10 @@ func gitBashEnv(root string, probe bashProbe) []string {
 
 // stripBashStartupVars drops BASH_ENV and ENV. Bash sources both before its
 // regular startup files, so an inherited value would run host code in every
-// steiner shell.
+// steiner shell. The result stays non-nil even when everything is stripped:
+// nil means "inherit" and would bring the hooks back.
 func stripBashStartupVars(environ []string) []string {
-	stripped := withoutEnvKeys(environ, "BASH_ENV", "ENV")
-	if len(stripped) == 0 {
-		return nil
-	}
-	return stripped
+	return withoutEnvKeys(environ, "BASH_ENV", "ENV")
 }
 
 // withoutEnvKeys returns environ minus entries whose name matches keys.

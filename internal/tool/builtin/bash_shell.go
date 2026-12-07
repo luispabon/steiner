@@ -3,7 +3,8 @@ package builtin
 import "os"
 
 // bashLaunch describes how to start bash. Env replaces the inherited
-// environment when non-nil; nil inherits it unchanged.
+// environment when non-nil, and nil inherits it unchanged; Windows always sets
+// it so BASH_ENV and ENV cannot reach bash.
 type bashLaunch struct {
 	Path string
 	Args []string
