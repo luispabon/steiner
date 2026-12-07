@@ -7,6 +7,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
+	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -22,6 +24,7 @@ import (
 
 const (
 	bashJobTestEnv         = "STEINER_BASH_JOB_TEST"
+	bashKillHoldEnv        = "STEINER_BASH_KILL_TEST_HOLD"
 	bashTestJobDeadline    = 75 * time.Second
 	bashTestJobKillTimeout = 5 * time.Second
 )
@@ -139,16 +142,124 @@ func stopBashTestJob(cmd *exec.Cmd, tree *proctree.Tree, waited <-chan error) (e
 	} else if killErr := cmd.Process.Kill(); killErr != nil {
 		errs = append(errs, fmt.Errorf("kill supervised test: %w", killErr))
 	}
-	select {
-	case waitErr := <-waited:
-		exited = true
-		if waitErr != nil {
-			errs = append(errs, fmt.Errorf("wait for supervised test: %w", waitErr))
-		}
-	case <-time.After(bashTestJobKillTimeout):
-		errs = append(errs, errors.New("supervised test did not exit after termination"))
+	exited, waitErr := waitBashTestJob(waited)
+	if waitErr != nil {
+		errs = append(errs, fmt.Errorf("wait for supervised test: %w", waitErr))
 	}
 	return exited, errors.Join(errs...)
+}
+
+// waitBashTestJob reports whether a subprocess exited within the fixed wait
+// bound, so no test path blocks on a process that never terminates.
+func waitBashTestJob(waited <-chan error) (exited bool, err error) {
+	select {
+	case waitErr := <-waited:
+		return true, waitErr
+	case <-time.After(bashTestJobKillTimeout):
+		return false, errors.New("did not exit within the wait bound")
+	}
+}
+
+type failingKillBashTree struct{ kills int }
+
+func (t *failingKillBashTree) Kill() error {
+	t.kills++
+	return errors.New("injected process tree kill failure")
+}
+
+func (t *failingKillBashTree) Close() error { return nil }
+
+// TestBashKillHoldHelperProcess keeps a helper test process alive until stdin
+// closes, giving the kill tests a live child to verify through a retained handle.
+func TestBashKillHoldHelperProcess(t *testing.T) {
+	if os.Getenv(bashKillHoldEnv) != "1" {
+		t.Skip("helper process for bash kill tests")
+	}
+	_, _ = io.Copy(io.Discard, os.Stdin)
+}
+
+func TestKillBashProcessNilTreeKillsDirectly(t *testing.T) {
+	warnings := captureBashSessionWarnings(t)
+	cmd, children := startBashKillTestProcess(t)
+	assertBashChildrenRunning(t, children)
+
+	killBashProcess(cmd, nil)
+
+	exited, waitErr := waitBashTestJob(startBashTestWait(cmd))
+	if !exited {
+		t.Fatalf("helper process did not exit after direct kill: %v", waitErr)
+	}
+	waitBashChildrenExit(t, children)
+	if got := warnings(); got != "" {
+		t.Errorf("direct kill logged warnings: %q", got)
+	}
+}
+
+func TestKillBashProcessFallsBackToDirectKillWhenTreeKillFails(t *testing.T) {
+	warnings := captureBashSessionWarnings(t)
+	cmd, children := startBashKillTestProcess(t)
+	assertBashChildrenRunning(t, children)
+	tree := &failingKillBashTree{}
+
+	killBashProcess(cmd, tree)
+
+	if tree.kills != 1 {
+		t.Errorf("tree Kill calls = %d, want 1", tree.kills)
+	}
+	exited, waitErr := waitBashTestJob(startBashTestWait(cmd))
+	if !exited {
+		t.Fatalf("helper process did not exit after direct kill fallback: %v", waitErr)
+	}
+	if waitErr == nil {
+		t.Error("killed helper process exited without an error, want a non-zero exit")
+	}
+	waitBashChildrenExit(t, children)
+	got := warnings()
+	if !strings.Contains(got, "kill process tree failed, using direct process kill") {
+		t.Errorf("missing tree kill warning, got %q", got)
+	}
+	if strings.Contains(got, "direct process kill failed") {
+		t.Errorf("direct kill fallback failed, got %q", got)
+	}
+}
+
+// startBashKillTestProcess starts a live helper process and retains its handle
+// so kill behaviour is verified without PID reuse or unbounded waits.
+func startBashKillTestProcess(t *testing.T) (*exec.Cmd, []bashChildProcess) {
+	t.Helper()
+	cmd := exec.Command(os.Args[0], "-test.run=^TestBashKillHoldHelperProcess$", "-test.timeout=120s")
+	cmd.Env = append(os.Environ(), bashKillHoldEnv+"=1")
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		t.Fatalf("create helper process stdin: %v", err)
+	}
+	if err := cmd.Start(); err != nil {
+		t.Fatalf("start helper process: %v", err)
+	}
+	t.Cleanup(func() { _ = stdin.Close() })
+	handle, err := windows.OpenProcess(windows.PROCESS_TERMINATE|windows.SYNCHRONIZE, false, uint32(cmd.Process.Pid))
+	if err != nil {
+		exited, stopErr := stopBashTestJob(cmd, nil, startBashTestWait(cmd))
+		t.Fatalf("open helper process handle: %v (termination exited=%t error=%v)", err, exited, stopErr)
+	}
+	children := []bashChildProcess{{pid: uint32(cmd.Process.Pid), handle: handle}}
+	t.Cleanup(func() {
+		if err := cleanupBashChildren(children); err != nil {
+			t.Errorf("clean up helper process: %v", err)
+		}
+	})
+	return cmd, children
+}
+
+// captureBashSessionWarnings redirects the default logger so kill fallbacks can
+// assert their warnings, restoring it when the test ends.
+func captureBashSessionWarnings(t *testing.T) func() string {
+	t.Helper()
+	records := &lockedBuffer{}
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(records, &slog.HandlerOptions{Level: slog.LevelWarn})))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+	return records.String
 }
 
 func testBashTimeoutKillsBackgroundChildren(t *testing.T) {
