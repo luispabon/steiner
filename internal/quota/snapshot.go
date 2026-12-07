@@ -10,6 +10,8 @@ package quota
 
 import (
 	"context"
+	"slices"
+	"strings"
 	"time"
 )
 
@@ -42,16 +44,26 @@ type Budget struct {
 	ResetsAt *time.Time `json:"resets_at,omitempty"`
 }
 
+// ResetCredit is one banked rate-limit reset reported by a provider.
+type ResetCredit struct {
+	ResetType string    `json:"reset_type"`
+	ExpiresAt time.Time `json:"expires_at"`
+}
+
 // Snapshot is the quota state of one account observed at FetchedAt.
 type Snapshot struct {
-	AccountKey   string    `json:"account_key"`
-	ProviderType string    `json:"provider_type"`
-	Plan         string    `json:"plan"`
-	Windows      []Window  `json:"windows"`
-	Budgets      []Budget  `json:"budgets"`
-	Credits      string    `json:"credits"`
-	FetchedAt    time.Time `json:"fetched_at"`
-	Source       Source    `json:"source"`
+	AccountKey   string   `json:"account_key"`
+	ProviderType string   `json:"provider_type"`
+	Plan         string   `json:"plan"`
+	Windows      []Window `json:"windows"`
+	Budgets      []Budget `json:"budgets"`
+	Credits      string   `json:"credits"`
+	// ResetCreditsAvailable is how many banked rate-limit resets the provider
+	// reports. Nil means the provider reports no count.
+	ResetCreditsAvailable *int          `json:"reset_credits_available,omitempty"`
+	ResetCredits          []ResetCredit `json:"reset_credits,omitempty"`
+	FetchedAt             time.Time     `json:"fetched_at"`
+	Source                Source        `json:"source"`
 }
 
 // FetchOptions controls one Fetcher call.
@@ -102,6 +114,22 @@ func sameState(a, b Snapshot) bool {
 			return false
 		}
 	}
+	return sameResetCreditState(a, b)
+}
+
+// sameResetCreditState compares the optional banked-reset count and the
+// reported reset credits, including their exact expiry instants.
+func sameResetCreditState(a, b Snapshot) bool {
+	if !sameIntPtr(a.ResetCreditsAvailable, b.ResetCreditsAvailable) ||
+		len(a.ResetCredits) != len(b.ResetCredits) {
+		return false
+	}
+	for i := range a.ResetCredits {
+		ca, cb := a.ResetCredits[i], b.ResetCredits[i]
+		if ca.ResetType != cb.ResetType || !ca.ExpiresAt.Equal(cb.ExpiresAt) {
+			return false
+		}
+	}
 	return true
 }
 
@@ -112,6 +140,13 @@ func sameBudget(a, b Budget) bool {
 }
 
 func sameFloatPtr(a, b *float64) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return *a == *b
+}
+
+func sameIntPtr(a, b *int) bool {
 	if a == nil || b == nil {
 		return a == b
 	}
@@ -133,4 +168,34 @@ func sameResetTime(a, b time.Time) bool {
 		return a.IsZero() && b.IsZero()
 	}
 	return a.Sub(b).Abs() <= resetsAtTolerance
+}
+
+// UnexpiredResetCredits returns the credits that expire after now, with
+// duplicate reset type and expiry pairs removed and sorted by expiry and then
+// reset type. It keeps every unexpired credit; callers that display a subset cap
+// the result themselves. It returns nil when none remain.
+func UnexpiredResetCredits(credits []ResetCredit, now time.Time) []ResetCredit {
+	seen := make(map[ResetCredit]struct{}, len(credits))
+	out := make([]ResetCredit, 0, len(credits))
+	for _, c := range credits {
+		if c.ExpiresAt.IsZero() || !c.ExpiresAt.After(now) {
+			continue
+		}
+		credit := ResetCredit{ResetType: c.ResetType, ExpiresAt: c.ExpiresAt.UTC()}
+		if _, ok := seen[credit]; ok {
+			continue
+		}
+		seen[credit] = struct{}{}
+		out = append(out, credit)
+	}
+	slices.SortFunc(out, func(a, b ResetCredit) int {
+		if c := a.ExpiresAt.Compare(b.ExpiresAt); c != 0 {
+			return c
+		}
+		return strings.Compare(a.ResetType, b.ResetType)
+	})
+	if len(out) == 0 {
+		return nil
+	}
+	return out
 }

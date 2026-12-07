@@ -20,6 +20,14 @@ import (
 // windows and credits of the signed-in Codex account.
 const codexQuotaUsageURL = "https://chatgpt.com/backend-api/wham/usage"
 
+// codexQuotaResetCreditsURL is the ChatGPT backend endpoint that lists banked
+// rate-limit resets. Steiner only reads it; it never redeems a reset.
+const codexQuotaResetCreditsURL = "https://chatgpt.com/backend-api/wham/rate-limit-reset-credits"
+
+// codexQuotaResetCreditsTimeout bounds the detail request on its own, so a slow
+// reset-credits endpoint cannot hold the usage snapshot past this budget.
+const codexQuotaResetCreditsTimeout = 3 * time.Second
+
 // codexQuotaMaxBody bounds how much of a wham/usage response is read.
 const codexQuotaMaxBody = 1 << 20
 
@@ -40,6 +48,8 @@ func NewCodexQuotaFetcher(httpClient *http.Client) quota.Fetcher {
 
 type codexQuotaFetcher struct {
 	httpClient *http.Client
+	// resetCreditsTimeout overrides codexQuotaResetCreditsTimeout in tests.
+	resetCreditsTimeout time.Duration
 }
 
 // Fetch implements quota.Fetcher.
@@ -52,13 +62,10 @@ func (f *codexQuotaFetcher) Fetch(ctx context.Context, _ quota.FetchOptions) (qu
 		return quota.Snapshot{}, errors.New("codex token missing ChatGPT account metadata")
 	}
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, codexQuotaUsageURL, nil)
+	req, err := codexQuotaNewRequest(ctx, codexQuotaUsageURL, auth)
 	if err != nil {
 		return quota.Snapshot{}, fmt.Errorf("build wham/usage request: %w", err)
 	}
-	req.Header.Set("Authorization", "Bearer "+auth.AccessToken)
-	req.Header.Set("ChatGPT-Account-Id", auth.AccountID)
-	req.Header.Set("User-Agent", "codex-cli")
 
 	client := f.httpClient
 	if client == nil {
@@ -81,15 +88,27 @@ func (f *codexQuotaFetcher) Fetch(ctx context.Context, _ quota.FetchOptions) (qu
 		return quota.Snapshot{}, err
 	}
 	snap.Source = quota.SourceFetch
+	if available, credits, ok := f.fetchResetCredits(ctx, client, auth); ok {
+		if available != nil {
+			snap.ResetCreditsAvailable = available
+		}
+		snap.ResetCredits = credits
+	}
 	return snap, nil
 }
 
 // codexQuotaWhamUsage is the wham/usage response body.
 type codexQuotaWhamUsage struct {
-	PlanType             string                      `json:"plan_type"`
-	RateLimit            *codexQuotaRateLimit        `json:"rate_limit"`
-	Credits              codexQuotaCredits           `json:"credits"`
-	AdditionalRateLimits []codexQuotaAdditionalLimit `json:"additional_rate_limits"`
+	PlanType              string                      `json:"plan_type"`
+	RateLimit             *codexQuotaRateLimit        `json:"rate_limit"`
+	Credits               codexQuotaCredits           `json:"credits"`
+	RateLimitResetCredits *codexQuotaResetCreditCount `json:"rate_limit_reset_credits"`
+	AdditionalRateLimits  []codexQuotaAdditionalLimit `json:"additional_rate_limits"`
+}
+
+// codexQuotaResetCreditCount is the reset-credit block of the usage body.
+type codexQuotaResetCreditCount struct {
+	AvailableCount *int `json:"available_count"`
 }
 
 type codexQuotaAdditionalLimit struct {
@@ -130,6 +149,9 @@ func parseCodexUsageBody(body []byte, accountKey string) (quota.Snapshot, error)
 		snap.Windows = codexQuotaAppendWhamWindows(snap.Windows, extra.LimitName+" ", extra.RateLimit)
 	}
 	snap.Credits = codexQuotaCreditsText(usage.Credits)
+	if usage.RateLimitResetCredits != nil {
+		snap.ResetCreditsAvailable = usage.RateLimitResetCredits.AvailableCount
+	}
 	return snap, nil
 }
 
@@ -145,6 +167,97 @@ func codexQuotaAppendWhamWindows(windows []quota.Window, prefix string, limit *c
 		windows = append(windows, codexQuotaWindow(prefix+quota.WindowLabel(d), d, w.UsedPercent, w.ResetAt))
 	}
 	return windows
+}
+
+// codexQuotaResetCredits is the rate-limit-reset-credits response body.
+type codexQuotaResetCredits struct {
+	AvailableCount *int                    `json:"available_count"`
+	Credits        []codexQuotaResetCredit `json:"credits"`
+}
+
+type codexQuotaResetCredit struct {
+	ResetType string `json:"reset_type"`
+	ExpiresAt string `json:"expires_at"`
+	// Status is optional; an empty status is treated as available.
+	Status string `json:"status"`
+}
+
+// parseCodexResetCreditsBody decodes a reset-credits body into the count the
+// endpoint reports and the unexpired available credits to show. A credit with a
+// known status other than "available" is ignored, as are credits with a missing,
+// unparseable, or past expiry. A missing count stays nil.
+func parseCodexResetCreditsBody(body []byte, now time.Time) (*int, []quota.ResetCredit, error) {
+	var payload codexQuotaResetCredits
+	if err := json.Unmarshal(body, &payload); err != nil {
+		return nil, nil, fmt.Errorf("decode reset credits: %w", err)
+	}
+	credits := make([]quota.ResetCredit, 0, len(payload.Credits))
+	for _, c := range payload.Credits {
+		// An absent status keeps older payloads working; only credits the
+		// endpoint reports as available are shown.
+		if status := strings.TrimSpace(c.Status); status != "" && !strings.EqualFold(status, "available") {
+			continue
+		}
+		expiresAt, err := time.Parse(time.RFC3339, c.ExpiresAt)
+		if err != nil {
+			// A credit without a usable expiry cannot be shown.
+			continue
+		}
+		credits = append(credits, quota.ResetCredit{ResetType: c.ResetType, ExpiresAt: expiresAt})
+	}
+	return payload.AvailableCount, quota.UnexpiredResetCredits(credits, now), nil
+}
+
+// fetchResetCredits reads the banked reset-credits detail. It is best effort:
+// every failure below reports ok=false, leaving the usage snapshot and the count
+// from wham/usage in place rather than failing the whole fetch.
+func (f *codexQuotaFetcher) fetchResetCredits(ctx context.Context, client *http.Client, auth CodexAuth) (*int, []quota.ResetCredit, bool) {
+	detailCtx, cancel := context.WithTimeout(ctx, f.resetCreditsBudget())
+	defer cancel()
+	req, err := codexQuotaNewRequest(detailCtx, codexQuotaResetCreditsURL, auth)
+	if err != nil {
+		return nil, nil, false
+	}
+	// Every failure from here on is non-fatal: the caller keeps the usage
+	// snapshot and the count from wham/usage.
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil, nil, false
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode < 200 || resp.StatusCode > 299 {
+		return nil, nil, false
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, codexQuotaMaxBody))
+	if err != nil {
+		return nil, nil, false
+	}
+	available, credits, err := parseCodexResetCreditsBody(body, time.Now())
+	if err != nil {
+		return nil, nil, false
+	}
+	return available, credits, true
+}
+
+// resetCreditsBudget returns the detail request timeout, using the package
+// default unless a test overrides it.
+func (f *codexQuotaFetcher) resetCreditsBudget() time.Duration {
+	if f.resetCreditsTimeout > 0 {
+		return f.resetCreditsTimeout
+	}
+	return codexQuotaResetCreditsTimeout
+}
+
+// codexQuotaNewRequest builds a GET for url with the Codex request headers.
+func codexQuotaNewRequest(ctx context.Context, url string, auth CodexAuth) (*http.Request, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Authorization", "Bearer "+auth.AccessToken)
+	req.Header.Set("ChatGPT-Account-Id", auth.AccountID)
+	req.Header.Set("User-Agent", "codex-cli")
+	return req, nil
 }
 
 // parseCodexQuotaHeaders parses Codex rate-limit response headers. A header

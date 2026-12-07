@@ -473,6 +473,98 @@ func TestUsageSpendAndCreditsRows(t *testing.T) {
 	}
 }
 
+func TestUsageResetCreditRows(t *testing.T) {
+	t.Parallel()
+	available := 2
+	tests := []struct {
+		name   string
+		width  int
+		hidden bool
+	}{
+		{"full values at overlay width", 100, false},
+		{"hidden when window rows fill the width", 80, true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			f := usageTestFrame(t, quota.AccountView{
+				ProviderType:      "codex",
+				DisplayAlias:      "work",
+				WindowProjections: []quota.Projection{{OK: true}},
+				Latest: &quota.Snapshot{
+					Windows: []quota.Window{
+						{Label: "5h", Duration: 5 * time.Hour, UsedPercent: 69, ResetsAt: usageTestNow.Add(2 * time.Hour)},
+						{Label: "weekly", Duration: 7 * 24 * time.Hour, UsedPercent: 46, ResetsAt: usageTestNow.Add(4 * 24 * time.Hour)},
+					},
+					ResetCreditsAvailable: &available,
+					ResetCredits: []quota.ResetCredit{
+						{ResetType: "codex_rate_limits", ExpiresAt: time.Date(2026, 12, 13, 4, 11, 9, 0, time.UTC)},
+						{ResetType: "codex_rate_limits", ExpiresAt: time.Date(2026, 10, 1, 9, 0, 0, 0, time.UTC)},
+						{ResetType: "codex_rate_limits", ExpiresAt: time.Date(2026, 12, 12, 20, 32, 51, 524107000, time.UTC)},
+					},
+				},
+			})
+			f.width = tt.width
+			lines := usageStrippedLines(f)
+			joined := strings.Join(lines, "\n")
+			if tt.hidden {
+				if len(lines) != 4 {
+					t.Fatalf("got %d lines, want header, two window rows and a trend: %q", len(lines), lines)
+				}
+				if strings.Contains(joined, "Resets") || strings.Contains(joined, "12 Dec 20:32") {
+					t.Errorf("reset text %q appears without room", lines)
+				}
+				return
+			}
+			want := []string{
+				"Resets: 2 available",
+				"12 Dec 20:32 (59d8h)",
+				"13 Dec 04:11 (59d16h)",
+			}
+			if len(lines) != 4 || !strings.HasSuffix(lines[1], want[0]) ||
+				!strings.HasSuffix(lines[2], want[1]) || !strings.HasSuffix(lines[3], want[2]) {
+				t.Errorf("got %q, want right-aligned reset block %q", lines, want)
+			}
+			if !strings.Contains(lines[2], "trend") {
+				t.Errorf("reset entry did not share the trend row: %q", lines[2])
+			}
+			for _, line := range lines {
+				if w := lipgloss.Width(line); w > tt.width {
+					t.Errorf("row %q width %d exceeds %d", line, w, tt.width)
+				}
+			}
+		})
+	}
+}
+
+func TestUsageResetCreditRowsHiddenWithoutAvailableCount(t *testing.T) {
+	t.Parallel()
+	zero := 0
+	tests := []struct {
+		name      string
+		available *int
+	}{
+		{"nil count", nil},
+		{"zero count", &zero},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			f := usageTestFrame(t, quota.AccountView{
+				ProviderType: "codex",
+				DisplayAlias: "work",
+				Latest: &quota.Snapshot{
+					ResetCreditsAvailable: tt.available,
+					ResetCredits: []quota.ResetCredit{
+						{ResetType: "codex_rate_limits", ExpiresAt: usageTestNow.Add(48 * time.Hour)},
+					},
+				},
+			})
+			if lines := usageStrippedLines(f); len(lines) != 1 {
+				t.Errorf("got %q, want only the header row", lines)
+			}
+		})
+	}
+}
+
 func TestUsageSpendOnlyRowHasNoDuplicateLabel(t *testing.T) {
 	t.Parallel()
 	f := usageTestFrame(t, quota.AccountView{

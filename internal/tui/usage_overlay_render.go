@@ -14,13 +14,17 @@ import (
 )
 
 const (
-	usageBarCells     = 24
-	usageLabelWidth   = 13
-	usageWarnPercent  = 75
-	usageErrorPercent = 90
-	usageEmptyText    = "No configured providers report subscription usage."
-	usageDay          = 24 * time.Hour
-	usageWeek         = 7 * usageDay
+	usageBarCells   = 24
+	usageLabelWidth = 13
+	// usageResetCreditRows caps the banked reset expiries the overlay shows.
+	usageResetCreditRows = 2
+	// usageResetCreditMinRoom is the fewest cells worth aligning reset text into.
+	usageResetCreditMinRoom = 16
+	usageWarnPercent        = 75
+	usageErrorPercent       = 90
+	usageEmptyText          = "No configured providers report subscription usage."
+	usageDay                = 24 * time.Hour
+	usageWeek               = 7 * usageDay
 )
 
 // usageLevel classifies a usage percentage for styling.
@@ -92,7 +96,8 @@ func usageBodyLines(f usageFrame) []string {
 }
 
 // usageAccountLines renders one account: a header row, then its windows,
-// budgets, spend and credits when usage was read.
+// budgets, spend and credits when usage was read. Banked resets share the
+// right side of the window rows.
 func usageAccountLines(f usageFrame, v quota.AccountView) []string {
 	marker := "  "
 	if v.Active {
@@ -104,10 +109,13 @@ func usageAccountLines(f usageFrame, v quota.AccountView) []string {
 		return lines
 	}
 	snap := v.Latest
+	var windowRows []int
 	for i, w := range snap.Windows {
+		windowRows = append(windowRows, len(lines))
 		lines = append(lines, usageWindowLine(f, w))
 		lines = appendWindowTrend(lines, f, v.WindowProjections, i, w.UsedPercent)
 	}
+	lines = overlayResetCredits(lines, windowRows, f, snap)
 	var spend []string
 	for i, b := range snap.Budgets {
 		if b.Limit == nil {
@@ -126,6 +134,79 @@ func usageAccountLines(f usageFrame, v quota.AccountView) []string {
 	}
 	if snap.Credits != "" {
 		lines = append(lines, usageRow("credits", snap.Credits))
+	}
+	return lines
+}
+
+// resetCreditRightLines returns the right-side banked reset block: the available
+// count and up to usageResetCreditRows soonest unexpired expiries. It returns
+// nothing when the provider reports no available resets.
+func resetCreditRightLines(f usageFrame, snap *quota.Snapshot) []string {
+	if snap.ResetCreditsAvailable == nil || *snap.ResetCreditsAvailable <= 0 {
+		return nil
+	}
+	style := f.styles.FgDim
+	lines := []string{style.Bold(true).Render(fmt.Sprintf("Resets: %d available", *snap.ResetCreditsAvailable))}
+	credits := quota.UnexpiredResetCredits(snap.ResetCredits, f.now)
+	credits = credits[:min(len(credits), usageResetCreditRows)]
+	for _, credit := range credits {
+		when := credit.ExpiresAt.In(f.now.Location())
+		lines = append(lines, style.Render(fmt.Sprintf("%s (%s)", when.Format("2 Jan 15:04"), usageResetCreditDuration(credit.ExpiresAt.Sub(f.now)))))
+	}
+	return lines
+}
+
+// usageResetCreditDuration renders a reset credit's remaining time without
+// zero padding, such as 5d3h or 2h7m.
+func usageResetCreditDuration(d time.Duration) string {
+	days := int(d / (24 * time.Hour))
+	hours := int(d/time.Hour) % 24
+	if days > 0 {
+		return fmt.Sprintf("%dd%dh", days, hours)
+	}
+	if hours > 0 {
+		return fmt.Sprintf("%dh%dm", hours, int(d/time.Minute)%60)
+	}
+	if minutes := int(d / time.Minute); minutes > 0 {
+		return fmt.Sprintf("%dm", minutes)
+	}
+	return "<1m"
+}
+
+// overlayResetCredits aligns the reset block against consecutive rows starting
+// at the first window, so its lines stay together even when window trends add
+// rows. It keeps the whole block out of the body when a target row lacks room
+// for its widest line, so the bars keep readable widths at narrow terminals.
+// Without window rows it appends the block as its own rows.
+func overlayResetCredits(lines []string, windowRows []int, f usageFrame, snap *quota.Snapshot) []string {
+	right := resetCreditRightLines(f, snap)
+	if len(right) == 0 {
+		return lines
+	}
+	if len(windowRows) == 0 {
+		return append(lines, right...)
+	}
+	widest := 0
+	for _, row := range right {
+		widest = max(widest, lipgloss.Width(row))
+	}
+	start := windowRows[0]
+	for i := range right {
+		index := start + i
+		if index >= len(lines) {
+			break
+		}
+		if f.width-lipgloss.Width(lines[index])-1 < max(usageResetCreditMinRoom, widest) {
+			return lines
+		}
+	}
+	for i, row := range right {
+		index := start + i
+		if index >= len(lines) {
+			lines = append(lines, usageAlignRight("", row, f.width))
+			continue
+		}
+		lines[index] = usageAlignRight(lines[index], row, f.width)
 	}
 	return lines
 }

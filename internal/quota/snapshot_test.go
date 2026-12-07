@@ -1,6 +1,7 @@
 package quota
 
 import (
+	"slices"
 	"testing"
 	"time"
 )
@@ -34,6 +35,112 @@ func TestSameState(t *testing.T) {
 			tt.change(&candidate)
 			if got := sameState(base, candidate); got != tt.want {
 				t.Errorf("sameState = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestSameStateResetCredits(t *testing.T) {
+	base := sampleSnapshot("a", testBase, 10)
+	base.ResetCreditsAvailable = ptr(2)
+	base.ResetCredits = []ResetCredit{
+		{ResetType: "codex_rate_limits", ExpiresAt: testBase.Add(24 * time.Hour)},
+	}
+	tests := []struct {
+		name   string
+		change func(*Snapshot)
+		want   bool
+	}{
+		{"identical", func(*Snapshot) {}, true},
+		{"same expiry in another zone", func(s *Snapshot) {
+			s.ResetCredits[0].ExpiresAt = s.ResetCredits[0].ExpiresAt.In(time.FixedZone("plus2", 2*3600))
+		}, true},
+		{"count becomes nil", func(s *Snapshot) { s.ResetCreditsAvailable = nil }, false},
+		{"count differs", func(s *Snapshot) { s.ResetCreditsAvailable = ptr(3) }, false},
+		{"credit added", func(s *Snapshot) {
+			s.ResetCredits = append(s.ResetCredits, ResetCredit{ResetType: "codex_rate_limits", ExpiresAt: testBase.Add(48 * time.Hour)})
+		}, false},
+		{"reset type differs", func(s *Snapshot) { s.ResetCredits[0].ResetType = "other_limit" }, false},
+		{"expiry differs", func(s *Snapshot) { s.ResetCredits[0].ExpiresAt = testBase.Add(25 * time.Hour) }, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			candidate := sampleSnapshot("a", testBase, 10)
+			candidate.ResetCreditsAvailable = ptr(2)
+			candidate.ResetCredits = []ResetCredit{
+				{ResetType: "codex_rate_limits", ExpiresAt: testBase.Add(24 * time.Hour)},
+			}
+			tt.change(&candidate)
+			if got := sameState(base, candidate); got != tt.want {
+				t.Errorf("sameState = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestUnexpiredResetCredits(t *testing.T) {
+	early := testBase.Add(24 * time.Hour)
+	late := testBase.Add(48 * time.Hour)
+	third := testBase.Add(72 * time.Hour)
+	tests := []struct {
+		name    string
+		credits []ResetCredit
+		now     time.Time
+		want    []ResetCredit
+	}{
+		{
+			name: "drops zero and expired expiries",
+			credits: []ResetCredit{
+				{ResetType: "codex_rate_limits", ExpiresAt: time.Time{}},
+				{ResetType: "codex_rate_limits", ExpiresAt: testBase},
+				{ResetType: "codex_rate_limits", ExpiresAt: testBase.Add(-time.Second)},
+				{ResetType: "codex_rate_limits", ExpiresAt: early},
+			},
+			now:  testBase,
+			want: []ResetCredit{{ResetType: "codex_rate_limits", ExpiresAt: early}},
+		},
+		{
+			name: "dedupes type and expiry then sorts by expiry and type",
+			credits: []ResetCredit{
+				{ResetType: "other_limit", ExpiresAt: early},
+				{ResetType: "codex_rate_limits", ExpiresAt: early},
+				{ResetType: "codex_rate_limits", ExpiresAt: early},
+				{ResetType: "codex_rate_limits", ExpiresAt: early.In(time.FixedZone("plus2", 2*3600))},
+				{ResetType: "codex_rate_limits", ExpiresAt: late},
+			},
+			now: testBase,
+			want: []ResetCredit{
+				{ResetType: "codex_rate_limits", ExpiresAt: early},
+				{ResetType: "other_limit", ExpiresAt: early},
+				{ResetType: "codex_rate_limits", ExpiresAt: late},
+			},
+		},
+		{
+			name: "keeps every unexpired credit beyond the display cap",
+			credits: []ResetCredit{
+				{ResetType: "codex_rate_limits", ExpiresAt: late},
+				{ResetType: "codex_rate_limits", ExpiresAt: early},
+				{ResetType: "codex_rate_limits", ExpiresAt: third},
+			},
+			now: testBase,
+			want: []ResetCredit{
+				{ResetType: "codex_rate_limits", ExpiresAt: early},
+				{ResetType: "codex_rate_limits", ExpiresAt: late},
+				{ResetType: "codex_rate_limits", ExpiresAt: third},
+			},
+		},
+		{
+			name:    "no credits",
+			credits: nil,
+			now:     testBase,
+			want:    nil,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := UnexpiredResetCredits(tt.credits, tt.now)
+			if !slices.Equal(got, tt.want) {
+				t.Errorf("UnexpiredResetCredits() = %+v, want %+v", got, tt.want)
 			}
 		})
 	}

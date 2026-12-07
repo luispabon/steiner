@@ -20,8 +20,8 @@ In `cmd/steiner`, `runtime_build.go` builds the service and store, and `primeQuo
 
 ## Passive observations
 
-- `claudeSubQuotaObservedGetUsage` wraps the Claude usage call. `NewCodexQuotaFetcher` reads Codex usage from the wham/usage endpoint, and `parseCodexQuotaHeaders` derives snapshots from Codex HTTP response headers.
-- `Observe` stamps a zero `FetchedAt` with the service clock. `mergePassive` overwrites windows with the same label and keeps the others. It keeps the existing provider type, plan, and credits when the observation has none, and replaces budgets when it has any. It takes the observation's time and source.
+- `claudeSubQuotaObservedGetUsage` wraps the Claude usage call. `NewCodexQuotaFetcher` reads Codex usage from the wham/usage endpoint, then the read-only rate-limit-reset-credits endpoint, and `parseCodexQuotaHeaders` derives snapshots from Codex HTTP response headers. `parseCodexUsageBody` takes the reset count from `rate_limit_reset_credits.available_count`; a count in the detail response wins when present. Detail credits with a known `status` other than `available` are ignored, and the detail request has its own three-second timeout. A failed detail request or decode is ignored and the usage snapshot stands with the count from wham/usage; that snapshot carries no detail expiries, so the overlay omits the expiry values until the next successful read.
+- `Observe` stamps a zero `FetchedAt` with the service clock. `mergePassive` overwrites windows with the same label and keeps the others. It keeps the existing provider type, plan, and credits when the observation has none, and replaces budgets when it has any. Reset-credit expiries follow the same rule; a count without expiries also clears the stored expiries, so a new count is never shown with stale ones, and an observation that carries neither keeps both. It takes the observation's time and source.
 - A successful fetch replaces the latest snapshot and clears the error. A failed fetch keeps the snapshot and stores the error, truncated to 80 runes. Passive observations do not clear that error, so it can show beside newer data until the next successful fetch.
 
 ## Store
@@ -31,6 +31,7 @@ In `cmd/steiner`, `runtime_build.go` builds the service and store, and `primeQuo
 - `Latest` and the history read in `Views` take no lock. Each sees the old or the new file, never a partial one.
 - Locking is unix-only. Elsewhere `lockFile` returns an error, so `Append` writes nothing.
 - A file that fails to decode makes `Append` fail, so history is never overwritten. `Views` treats an unreadable history as empty and logs the error.
+- `Snapshot.ResetCreditsAvailable` is a pointer so nil can mean "no count reported", and it and `ResetCredits` carry `omitempty`; both are optional additions to store version 1. `UnexpiredResetCredits` drops zero or expired expiries, removes duplicate reset type and expiry pairs, sorts by expiry and then reset type, and keeps every unexpired entry. Fetchers and the overlay both call it; the overlay caps its own rows at two, so a stale head entry falls away without a fetch truncating the stored list.
 
 ## Projection
 
@@ -44,6 +45,8 @@ Otherwise the history path applies: `oldestMatch` finds the oldest stored sample
 
 `usageAccountLines` in `internal/tui/usage_overlay_render.go` renders a trend row under each window through `appendWindowTrend`. When `usageAtLimit` reports that the window's displayed whole percentage is 100 or more, the row reads `trend: limit reached` in the error style, whether or not a projection exists. `usageAtLimit` rounds half to even, the rounding the row's `%3.0f` text uses, so a window showing `100%` always reads as exhausted. Otherwise `appendWindowTrend` drops an `empty by` row whose `EmptyAt` is not after `usageFrame.now`, because a past time is not a forecast, and defers to `appendTrend` for the remaining rows. Budgets render through `appendTrend` alone.
 
+`resetCreditRightLines` builds the banked reset block for the right side of the window rows in the light gray `FgDim` style. It renders nothing when the count is nil or zero; otherwise its first line reads `Resets: N available` in bold, and each of up to `usageResetCreditRows` entries from `UnexpiredResetCredits` at `usageFrame.now` reads `12 Dec 20:32 (5d3h)` with a local expiry time and `usageResetCreditDuration`'s unpadded remaining time. `overlayResetCredits` aligns the block with `usageAlignRight` against consecutive rows beginning at the first window, so a window trend row keeps the block together instead of leaving a gap, and appends any extra lines after them. It omits the whole block when a window row has less than `usageResetCreditMinRoom` spare cells or less room than the block's widest line, so the bars keep readable widths. When an account has no window rows, the block follows the other rows as standalone lines. A credit that expires between views loads leaves the block, the same way an expired forecast drops a row.
+
 ## In-memory state
 
 `Service` loads the latest snapshot per account from the store once, on first use. Afterwards the displayed value changes only through this process's fetches and observations. Other processes' writes reach the overlay only through projection history, so a value can stay stale until this process fetches that account.
@@ -52,6 +55,6 @@ Otherwise the history path applies: `oldestMatch` finds the oldest stored sample
 
 - `openUsageOverlay` shows cached views and starts `RefreshAll` under a 30-second context. Views are read only in commands (`loadUsageViewsCmd`, `usageRunFinishedCmd`). `handleQuotaUpdateMsg` calls `Updates()`, a capacity-one channel whose notifications coalesce, and checks overlay state.
 - `needsTicking` includes `IsOpen() && refreshing()`. `handleTickMsg` advances the spinner only while open and refreshing. Closing keys start no ticker.
-- `withViews` caches `bodyCount` so scroll keys never render the body. `View` clamps the stored `scrollOffset` to the body it renders: an empty-by forecast that expires drops a row, so the cached count can exceed the body until the next views load.
+- `withViews` caches `bodyCount` so scroll keys never render the body. `View` clamps the stored `scrollOffset` to the body it renders: an empty-by forecast drops a row, and a banked reset expiry that passes drops an entry from the right-side block, so the cached count can exceed the body until the next views load.
 - `usageRunFinishedCmd` runs on run-finished events. It returns nil when there is no service or the interval is not positive. Otherwise it calls `RefreshUsed` with that interval as the minimum snapshot age. `RefreshUsed` fetches only accounts whose alias the run marked through `MarkUsed`, and skips those whose latest snapshot is newer than the interval (`internal/quota/service_fetch.go`).
 - `tui.quota_refresh_interval` (default `5m`) is validated by `validateTUIConfig`, which rejects negative values and accepts zero. `quotaTUIConfig` passes it to the TUI. Opening the dashboard and pressing `r` do not read it.
