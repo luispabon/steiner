@@ -13,7 +13,7 @@ Steiner coordinates cooperating processes with advisory locks on stable lock fil
 
 These locks need a filesystem that supports kernel file locking. Linux, macOS and other Unix systems except AIX use `flock`; Windows uses `LockFileEx`. On AIX, other non-Unix, non-Windows platforms, and filesystems that report locking as unsupported (some NFS and SMB mounts, for example), these stores continue without cross-process exclusion, so concurrent updates can be lost. The session and trust stores do not report degraded locks. History logs a warning once per writer; the metadata, model catalog, and OAuth packages each log one per process.
 
-For history, metadata, model catalog, and OAuth, ordinary lock file open or acquisition errors fail the protected operation. This includes login token saves and token refresh on all platforms, including Windows. Some best-effort callers handle errors differently: a model popularity snapshot returns empty, and models.dev loading can fall back to cached data.
+For the session index, trust store, history, metadata, model catalog, and OAuth, ordinary lock file open or acquisition errors fail the protected operation. This includes login token saves and token refresh on all platforms, including Windows. Some best-effort callers handle errors differently: a model popularity snapshot returns empty, and models.dev loading can fall back to cached data.
 
 Diagnostics streams are locked per stream through a stable sibling lock file, `<kind>.jsonl.lock`, which coordinates cooperating processes. A writer that cannot take that lock within a short timeout, or that runs where file locking does not work, warns and drops records instead of writing unlocked. See the [`diagnostics` block](configuration.md#diagnostics-block).
 
