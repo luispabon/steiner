@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -225,8 +226,9 @@ func TestClaudeSubProbeReportMode(t *testing.T) {
 	if err != nil {
 		t.Fatalf("stat report: %v", err)
 	}
-	if got := info.Mode().Perm(); got != 0o600 {
-		t.Fatalf("report mode = %o, want 600", got)
+	// Windows synthesizes mode bits from file attributes, so only Unix reports 0600.
+	if runtime.GOOS != "windows" && info.Mode().Perm() != 0o600 {
+		t.Fatalf("report mode = %o, want 600", info.Mode().Perm())
 	}
 }
 

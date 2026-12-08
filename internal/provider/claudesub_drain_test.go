@@ -60,6 +60,71 @@ func claudeSubCancelOnText(t *testing.T, pool *ClaudeSubscriptionPool, req ChatR
 	})
 }
 
+// claudeSubCancelWithResultQueued cancels req from its first text chunk, once
+// the turn's terminal result is queued. The consumer is blocked inside the emit,
+// so nothing can pop the result during the wait and the cancel always lands
+// after it. claudeSubCancelTurnAfter cancels on a sent line instead, where the
+// result may still be in flight and scheduling decides which wins.
+func claudeSubCancelWithResultQueued(t *testing.T, pool *ClaudeSubscriptionPool, req ChatRequest) error {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	key := claudeSubSessionKey(req)
+	cancelled := false
+	done := make(chan error, 1)
+	go func() {
+		done <- claudeSubTurn(ctx, pool, req, func(chunk ChatChunk) error {
+			if cancelled || chunk.Delta.Content == "" {
+				return nil
+			}
+			cancelled = true
+			if !claudeSubQueueHoldsResult(claudeSubLiveSession(pool, key), 2*time.Second) {
+				return errors.New("terminal result was not queued before the cancel")
+			}
+			cancel()
+			return nil
+		})
+	}()
+	select {
+	case err := <-done:
+		return err
+	case <-time.After(2 * time.Second):
+		t.Fatal("cancelled turn did not return")
+		return nil
+	}
+}
+
+// claudeSubQueueHoldsResult waits bounded for session's queue to hold a
+// terminal result event, taking queue.mu for each look so it sees the router's
+// push rather than the consumer's progress.
+func claudeSubQueueHoldsResult(session *claudeSubSession, timeout time.Duration) bool {
+	deadline := time.Now().Add(timeout)
+	for {
+		if claudeSubResultQueued(session) {
+			return true
+		}
+		if time.Now().After(deadline) {
+			return false
+		}
+		time.Sleep(time.Millisecond)
+	}
+}
+
+// claudeSubResultQueued reports whether the queue already holds a result event.
+func claudeSubResultQueued(session *claudeSubSession) bool {
+	if session == nil || session.queue == nil {
+		return false
+	}
+	session.queue.mu.Lock()
+	defer session.queue.mu.Unlock()
+	for _, ev := range session.queue.items {
+		if ev.Type == "result" {
+			return true
+		}
+	}
+	return false
+}
+
 // claudeSubDrainFollowUp runs the request that continues a drained sub-agent
 // turn with the real shape the agent keeps: the streamed partial plus its
 // interruption note, then a new user message.
@@ -1329,7 +1394,7 @@ func TestClaudeSubCancelWithQueuedResultKeepsProcess(t *testing.T) {
 	conn := spawner.call(t, 0).Conn
 	pool.release(seed)
 	req := claudeSubDrainRequest("child-1", model, claudeSubUserText("read notes"))
-	if err := claudeSubCancelTurnAfter(t, pool, conn, 2, true, req); err != nil {
+	if err := claudeSubCancelWithResultQueued(t, pool, req); err != nil {
 		t.Fatalf("turn error = %v, want none for an already-queued terminal result", err)
 	}
 	for _, line := range conn.sentLines() {
