@@ -144,7 +144,7 @@ func TestExecuteEmitsToolRecord_PolicyDenied(t *testing.T) {
 
 	_, err := executor.Execute(context.Background(), "mutate", "", map[string]any{
 		"operations": []any{
-			map[string]any{"type": "write", "path": "/etc/passwd", "content": "x"},
+			map[string]any{"type": "write", "path": policyVolumePath(t, "passwd"), "content": "x"},
 		},
 	})
 	if err == nil {

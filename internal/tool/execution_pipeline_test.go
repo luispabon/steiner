@@ -80,9 +80,10 @@ func TestRunPipelinePolicyDenied(t *testing.T) {
 		Handler: func(_ context.Context, _ map[string]any) (any, error) { return nil, nil },
 	})
 	executor := NewExecutor(reg, rootOnlyConfig(), nil, t.TempDir(), "", Unsandboxed{})
+	outside := policyVolumePath(t, "passwd")
 	_, err := executor.Execute(context.Background(), "mutate", "", map[string]any{
 		"operations": []any{
-			map[string]any{"type": "write", "path": "/etc/passwd", "content": "x"},
+			map[string]any{"type": "write", "path": outside, "content": "x"},
 		},
 	})
 	if err == nil {
@@ -98,7 +99,7 @@ func TestRunPipelinePolicyDenied(t *testing.T) {
 }
 
 func TestRunPipelineResolveAndNormalizeSuccess(t *testing.T) {
-	helper := mustBuildHelperBinary(t)
+	helper := toolHelperPath(t)
 	reg := NewRegistry(ToolDef{
 		Name:     "probe",
 		ExecPath: helper,
@@ -139,7 +140,7 @@ func TestExecuteToolHandlerSuccess(t *testing.T) {
 }
 
 func TestExecuteToolSubprocessSuccess(t *testing.T) {
-	helper := mustBuildHelperBinary(t)
+	helper := toolHelperPath(t)
 	reg := NewRegistry(ToolDef{
 		Name:     "probe",
 		ExecPath: helper,
@@ -159,7 +160,7 @@ func TestExecuteToolSubprocessSuccess(t *testing.T) {
 }
 
 func TestExecuteToolTimeout(t *testing.T) {
-	helper := mustBuildHelperBinary(t)
+	helper := toolHelperPath(t)
 	reg := NewRegistry(ToolDef{
 		Name:       "probe",
 		ExecPath:   helper,
@@ -294,7 +295,7 @@ func TestDecodeExecutionOutputNonzeroExit(t *testing.T) {
 }
 
 func TestExecuteToolBashCwdOverride(t *testing.T) {
-	helper := mustBuildHelperBinary(t)
+	helper := toolHelperPath(t)
 	reg := NewRegistry(ToolDef{
 		Name:     "bash",
 		ExecPath: helper,
@@ -340,8 +341,8 @@ func TestDecodeExecutionOutputInvalidJSON(t *testing.T) {
 func TestRunPipelineInvalidJSON(t *testing.T) {
 	reg := NewRegistry(ToolDef{
 		Name:       "echoer",
-		ExecPath:   "echo",
-		Subcommand: "not json",
+		ExecPath:   toolHelperPath(t),
+		Subcommand: "invalidjson",
 	})
 	executor := NewExecutor(reg, config.Config{}, nil, t.TempDir(), "", Unsandboxed{})
 	_, err := executor.Execute(context.Background(), "echoer", "", nil)
@@ -783,10 +784,14 @@ func rootOnlyConfig() config.Config {
 	return config.Config{Paths: config.PathsConfig{ProjectRootOnly: true}}
 }
 
-func mutateOutsideRoot(_ string) map[string]any {
-	return map[string]any{
+// mutateOutsideRoot returns a mutate batch that writes to a path outside every
+// temp root and outside the /tmp sandbox rewrite, plus that path.
+func mutateOutsideRoot(t *testing.T) (string, map[string]any) {
+	t.Helper()
+	outside := policyVolumePath(t, "passwd")
+	return outside, map[string]any{
 		"operations": []any{
-			map[string]any{"type": "write", "path": "/etc/passwd", "content": "x"},
+			map[string]any{"type": "write", "path": outside, "content": "x"},
 		},
 	}
 }
@@ -798,16 +803,17 @@ func TestNormalizeExecutionInput_PathViolation_ApproverCalled(t *testing.T) {
 		Handler: func(_ context.Context, _ map[string]any) (any, error) { return nil, nil },
 	})
 	workDir := t.TempDir()
+	outside, input := mutateOutsideRoot(t)
 	executor := NewExecutor(reg, rootOnlyConfig(), approver, workDir, "", &testSandbox{})
-	_, err := executor.Execute(context.Background(), "mutate", "", mutateOutsideRoot(workDir))
+	_, err := executor.Execute(context.Background(), "mutate", "", input)
 	if err == nil {
 		t.Fatal("Execute() error = nil, want policy_denied")
 	}
 	if !approver.called {
 		t.Fatal("approver.RequestApproval() was not called, want called")
 	}
-	if approver.lastReq.Path.DeniedPath != "/etc/passwd" {
-		t.Fatalf("req.DeniedPath = %q, want '/etc/passwd'", approver.lastReq.Path.DeniedPath)
+	if got, want := approver.lastReq.Path.DeniedPath, outside; got != want {
+		t.Fatalf("req.DeniedPath = %q, want %q", got, want)
 	}
 	// A path approval relaxes the project root only, so it may persist.
 	if approver.lastReq.NoPersist {
@@ -878,8 +884,9 @@ func TestNormalizeExecutionInput_NonPromptableViolationSkipsApproval(t *testing.
 			})
 			workDir := t.TempDir()
 			cfg := rootOnlyConfig()
+			outside := policyVolumePath(t, "passwd")
 			operations := []any{
-				map[string]any{"type": "create", "path": "/etc/passwd", "content": "x"},
+				map[string]any{"type": "create", "path": outside, "content": "x"},
 				map[string]any{"type": "create", "path": "blocked/secret.txt", "content": "x"},
 			}
 			if tt.blockedOutside {
@@ -916,6 +923,7 @@ func TestNormalizeExecutionInput_NonPromptableViolationSkipsApproval(t *testing.
 func TestNormalizeExecutionInput_PathViolation_Allow(t *testing.T) {
 	approver := &mockApprover{response: ApprovalResponse{Allow: true}}
 	workDir := t.TempDir()
+	outside, input := mutateOutsideRoot(t)
 	var handlerInput map[string]any
 	var handlerCalled bool
 	reg := NewRegistry(ToolDef{
@@ -927,7 +935,7 @@ func TestNormalizeExecutionInput_PathViolation_Allow(t *testing.T) {
 			if !ok || effectivePolicy == nil {
 				t.Fatal("handler: expected EffectivePolicyKey in context after approval")
 			}
-			_, err := effectivePolicy.ResolvePath("/tmp/test.txt", true)
+			_, err := effectivePolicy.ResolvePath(outside, true)
 			if err != nil {
 				t.Fatalf("handler: resolvePath with effective policy failed: %v", err)
 			}
@@ -935,7 +943,7 @@ func TestNormalizeExecutionInput_PathViolation_Allow(t *testing.T) {
 		},
 	})
 	executor := NewExecutor(reg, rootOnlyConfig(), approver, workDir, "", &testSandbox{})
-	result, err := executor.Execute(context.Background(), "mutate", "", mutateOutsideRoot(workDir))
+	result, err := executor.Execute(context.Background(), "mutate", "", input)
 	if err != nil {
 		t.Fatalf("Execute() error = %v, want nil on approval", err)
 	}
@@ -960,8 +968,9 @@ func TestNormalizeExecutionInput_PathViolation_Deny(t *testing.T) {
 		Handler: func(_ context.Context, _ map[string]any) (any, error) { return nil, nil },
 	})
 	workDir := t.TempDir()
+	_, input := mutateOutsideRoot(t)
 	executor := NewExecutor(reg, rootOnlyConfig(), approver, workDir, "", &testSandbox{})
-	_, err := executor.Execute(context.Background(), "mutate", "", mutateOutsideRoot(workDir))
+	_, err := executor.Execute(context.Background(), "mutate", "", input)
 	if err == nil {
 		t.Fatal("Execute() error = nil, want policy_denied after denial")
 	}
@@ -981,9 +990,10 @@ func TestNormalizeExecutionInput_PathViolation_ApprovalWithoutSandbox(t *testing
 		Handler: func(_ context.Context, _ map[string]any) (any, error) { return nil, nil },
 	})
 	workDir := t.TempDir()
+	_, input := mutateOutsideRoot(t)
 	// No sandbox — approval must still be requested.
 	executor := NewExecutor(reg, rootOnlyConfig(), approver, workDir, "", Unsandboxed{})
-	_, err := executor.Execute(context.Background(), "mutate", "", mutateOutsideRoot(workDir))
+	_, err := executor.Execute(context.Background(), "mutate", "", input)
 	if err == nil {
 		t.Fatal("Execute() error = nil, want policy_denied")
 	}
@@ -1258,7 +1268,7 @@ func TestRunPipeline_ModeGetter_PlanMode_AllowsConfigDirsDeniesOthers(t *testing
 // subprocess-backed tools must receive the same readOnlyProject decision from
 // a single resolution point, instead of computing it independently.
 func TestRunPipeline_PlanMode_BashAndSubprocessBothReadOnly(t *testing.T) {
-	helper := mustBuildHelperBinary(t)
+	helper := toolHelperPath(t)
 	var bashCtx context.Context
 	reg := NewRegistry(
 		ToolDef{
@@ -1315,7 +1325,7 @@ func TestExecuteToolSubprocess_MissingSandboxWrapperKey_FailsClosed(t *testing.T
 		},
 	}
 
-	helper := mustBuildHelperBinary(t)
+	helper := toolHelperPath(t)
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			executor := NewExecutor(NewRegistry(), config.Config{}, nil, t.TempDir(), "", Unsandboxed{})

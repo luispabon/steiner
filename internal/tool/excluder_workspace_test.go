@@ -1,6 +1,7 @@
 package tool
 
 import (
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -29,25 +30,29 @@ func runWorkspaceExcludeCases(t *testing.T, ex WorkspaceExcluder, cases []worksp
 }
 
 func TestWorkspaceExcluder_ExactPaths(t *testing.T) {
-	ex := newWorkspaceExcluder("/ws", []string{"secrets", "/ws/private", "./logs/"}, nil, nil, false)
+	ws := policyVolumePath(t, "ws")
+	other := policyVolumePath(t, "other")
+	ex := newWorkspaceExcluder(ws, []string{"secrets", filepath.Join(ws, "private"), "./logs/"}, nil, nil, false)
 	runWorkspaceExcludeCases(t, ex, []workspaceExcludeCase{
-		{path: "/ws/secrets", isDir: true, want: true},
-		{path: "/ws/secrets/key.txt", want: true},
-		{path: "/ws/secretary/notes.txt", want: false},
-		{path: "/ws/private/data", want: true},
-		{path: "/ws/logs/access.log", want: true},
-		{path: "/ws/src/main.go", want: false},
-		{path: "/other/secrets/key.txt", want: false},
+		{path: filepath.Join(ws, "secrets"), isDir: true, want: true},
+		{path: filepath.Join(ws, "secrets", "key.txt"), want: true},
+		{path: filepath.Join(ws, "secretary", "notes.txt"), want: false},
+		{path: filepath.Join(ws, "private", "data"), want: true},
+		{path: filepath.Join(ws, "logs", "access.log"), want: true},
+		{path: filepath.Join(ws, "src", "main.go"), want: false},
+		{path: filepath.Join(other, "secrets", "key.txt"), want: false},
 	})
 }
 
 func TestWorkspaceExcluder_AbsoluteExclusionsOutsideWorkspace(t *testing.T) {
-	ex := newWorkspaceExcluder("/ws", []string{"/var/tmp", "/ws/cache"}, nil, nil, false)
+	ws := policyVolumePath(t, "ws")
+	outside := policyVolumePath(t, "var-tmp")
+	ex := newWorkspaceExcluder(ws, []string{outside, filepath.Join(ws, "cache")}, nil, nil, false)
 	runWorkspaceExcludeCases(t, ex, []workspaceExcludeCase{
-		{path: "/var/tmp/build.log", want: true},
-		{path: "/var/tmpx/build.log", want: false},
-		{path: "/ws/cache/x", want: true},
-		{path: "/elsewhere/x", want: false},
+		{path: filepath.Join(outside, "build.log"), want: true},
+		{path: filepath.Join(policyVolumePath(t, "var-tmpx"), "build.log"), want: false},
+		{path: filepath.Join(ws, "cache", "x"), want: true},
+		{path: filepath.Join(policyVolumePath(t, "elsewhere"), "x"), want: false},
 	})
 }
 
@@ -118,9 +123,11 @@ func TestWorkspaceExcluder_ForceIncludes(t *testing.T) {
 }
 
 func TestWorkspaceExcluder_ForceIncludeNeverOverridesAbsoluteExclusion(t *testing.T) {
-	ex := NewWorkspaceExcluderWithIncludes("/ws", []string{"/var/tmp"}, nil, []string{"tmp"})
+	parent := policyVolumePath(t, "var")
+	excluded := filepath.Join(parent, "tmp")
+	ex := NewWorkspaceExcluderWithIncludes(policyVolumePath(t, "ws"), []string{excluded}, nil, []string{"tmp"})
 	runWorkspaceExcludeCases(t, ex, []workspaceExcludeCase{
-		{path: "/var/tmp/x", walkRoot: "/var", want: true},
+		{path: filepath.Join(excluded, "x"), walkRoot: parent, want: true},
 	})
 }
 
@@ -142,7 +149,10 @@ func TestWorkspaceExcluder_ZeroValue(t *testing.T) {
 	}
 }
 
+// TestWorkspaceExcluder_UnixBackslashFilenames pins that a backslash is an
+// ordinary filename character, which only holds where it is not a separator.
 func TestWorkspaceExcluder_UnixBackslashFilenames(t *testing.T) {
+	skipOnWindows(t, "backslash is a path separator")
 	ex := newWorkspaceExcluder("/ws", []string{"a\\b"}, []string{"name.txt"}, nil, false)
 	runWorkspaceExcludeCases(t, ex, []workspaceExcludeCase{
 		{path: "/ws/dir\\name.txt", want: false},
@@ -249,11 +259,14 @@ func TestWorkspaceExcluder_EscapedSlashPattern(t *testing.T) {
 }
 
 func TestWorkspaceExcluder_FilesystemRootExclusion(t *testing.T) {
-	ex := newWorkspaceExcluder("/ws", []string{"/"}, nil, nil, false)
+	ws := policyVolumePath(t, "ws")
+	fsRoot := filepath.VolumeName(ws) + string(filepath.Separator)
+	ex := newWorkspaceExcluder(ws, []string{fsRoot}, nil, nil, false)
+	elsewhere := policyVolumePath(t, "elsewhere")
 	runWorkspaceExcludeCases(t, ex, []workspaceExcludeCase{
-		{path: "/", isDir: true, want: true},
-		{path: "/ws/src/main.go", want: true},
-		{path: "/elsewhere/x", walkRoot: "/elsewhere", want: true},
+		{path: fsRoot, isDir: true, want: true},
+		{path: filepath.Join(ws, "src", "main.go"), want: true},
+		{path: filepath.Join(elsewhere, "x"), walkRoot: elsewhere, want: true},
 	})
 }
 

@@ -1,6 +1,7 @@
 package tool
 
 import (
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -54,17 +55,18 @@ func TestGlobApprovalPreview(t *testing.T) {
 func TestApprovalPreviewSanitizesWorkspaceRoots(t *testing.T) {
 	t.Parallel()
 
-	policy := NewPathPolicy("/repo", config.PathsConfig{ProjectRootOnly: true})
+	root := t.TempDir()
+	policy := NewPathPolicy(root, config.PathsConfig{ProjectRootOnly: true})
 	preview, err := policy.previewToolInput("bash", map[string]any{
-		"cwd":     "/repo/subdir",
-		"command": "cd /repo && go test ./internal/agent",
+		"cwd":     filepath.Join(root, "subdir"),
+		"command": "cd " + root + " && go test ./internal/agent",
 	})
 	if err != nil {
 		t.Fatalf("previewToolInput(bash) error = %v", err)
 	}
 
 	summary := preview.Summary()
-	if strings.Contains(summary, "/repo") {
+	if strings.Contains(summary, root) {
 		t.Fatalf("Summary() = %q, want no absolute workspace root", summary)
 	}
 	if !strings.Contains(summary, "workdir=.") {

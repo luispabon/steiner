@@ -8,53 +8,80 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
 	"github.com/luispabon/steiner/internal/config"
 )
 
+// toolHelperEnv marks a re-executed test binary as the subprocess helper for
+// these tests. The helper is this binary rather than a program built with `go
+// build`, because the Windows test VM has no Go toolchain.
+const toolHelperEnv = "STEINER_TOOL_HELPER_PROCESS"
+
 func TestMain(m *testing.M) {
-	code := m.Run()
-	if helperBinaryDir != "" {
-		if err := os.RemoveAll(helperBinaryDir); err != nil {
-			fmt.Fprintf(os.Stderr, "failed to remove helper binary dir: %v\n", err)
-		}
+	if mode, ok := toolHelperMode(); ok {
+		os.Exit(runToolHelper(mode))
 	}
-	os.Exit(code)
+	// Every subprocess the tests start inherits this process's environment, so
+	// setting the guard here is what lets a child recognise itself as the
+	// helper. The other tests also re-execute this binary, with -test.run
+	// arguments; those stay test runs.
+	if err := os.Setenv(toolHelperEnv, "1"); err != nil {
+		fmt.Fprintf(os.Stderr, "set %s: %v\n", toolHelperEnv, err)
+		os.Exit(1)
+	}
+	os.Exit(m.Run())
 }
 
-var helperBinaryDir string
-
-type builtHelperBinary struct {
-	path string
-	err  error
+// toolHelperMode reports whether this process was started as the subprocess
+// helper and, if so, the mode to run. The mode is the sole argument, matching
+// ToolDef.Subcommand.
+func toolHelperMode() (string, bool) {
+	if os.Getenv(toolHelperEnv) != "1" {
+		return "", false
+	}
+	if len(os.Args) < 2 {
+		return "stderr", true
+	}
+	if strings.HasPrefix(os.Args[1], "-") {
+		return "", false
+	}
+	return os.Args[1], true
 }
 
-var buildHelperBinaryOnce = sync.OnceValue(func() builtHelperBinary {
-	dir, err := os.MkdirTemp("", "steiner-tool-helper")
-	if err != nil {
-		return builtHelperBinary{err: fmt.Errorf("create helper binary dir: %w", err)}
+// runToolHelper executes one helper mode and returns the process exit code.
+func runToolHelper(mode string) int {
+	// A helper whose write fails still has to report the mode's exit code, so
+	// leaked write errors are ignored deliberately.
+	write := func(f *os.File, text string) { _, _ = fmt.Fprint(f, text) }
+	switch mode {
+	case "stderr":
+		write(os.Stdout, `{"ok":true,"result":{"status":"ok"}}`)
+		write(os.Stderr, strings.Repeat("e", 128))
+	case "binary":
+		_, _ = os.Stdout.Write([]byte{0x00, 0xff, 0x42})
+		_, _ = os.Stderr.Write([]byte{0x00, 0x01, 0x02})
+		return 1
+	case "sleep":
+		time.Sleep(10 * time.Second)
+		write(os.Stdout, `{"ok":true,"result":null}`)
+	case "fail":
+		write(os.Stdout, `{"ok":false,"error":{"kind":"tool_failed","message":"something went wrong"}}`)
+		return 1
+	case "invalidjson":
+		write(os.Stdout, "not json")
+		return 1
+	case "exit42":
+		return 42
+	default:
+		write(os.Stdout, `{"ok":true,"result":null}`)
 	}
-	helperBinaryDir = dir
-
-	source := filepath.Join(dir, "main.go")
-	if err := os.WriteFile(source, []byte(helperSource), 0o644); err != nil {
-		return builtHelperBinary{err: fmt.Errorf("write helper source: %w", err)}
-	}
-	bin := filepath.Join(dir, "helper")
-	cmd := exec.CommandContext(context.Background(), "go", "build", "-o", bin, source)
-	cmd.Env = append(os.Environ(), "CGO_ENABLED=0")
-	output, err := cmd.CombinedOutput()
-	if err != nil {
-		return builtHelperBinary{err: fmt.Errorf("build helper binary: %w: %s", err, strings.TrimSpace(string(output)))}
-	}
-	return builtHelperBinary{path: bin}
-})
+	return 0
+}
 
 func TestExecutorCapturesTruncatedOutputAndMetadata(t *testing.T) {
-	helper := mustBuildHelperBinary(t)
+	helper := toolHelperPath(t)
 	reg := NewRegistry(ToolDef{Name: "probe", ExecPath: helper, Subcommand: "stderr"})
 	cfg := config.Config{
 		Limits: config.LimitsConfig{
@@ -85,7 +112,7 @@ func TestExecutorCapturesTruncatedOutputAndMetadata(t *testing.T) {
 }
 
 func TestExecutorMarksBinaryOutputSafely(t *testing.T) {
-	helper := mustBuildHelperBinary(t)
+	helper := toolHelperPath(t)
 	reg := NewRegistry(ToolDef{Name: "probe", ExecPath: helper, Subcommand: "binary"})
 	cfg := config.Config{
 		Limits: config.LimitsConfig{
@@ -115,52 +142,20 @@ func TestExecutorMarksBinaryOutputSafely(t *testing.T) {
 	}
 }
 
-func mustBuildHelperBinary(t *testing.T) string {
+// toolHelperPath returns this binary's path. Tests use it as a tool's ExecPath:
+// the binary is re-executed as the subprocess helper.
+func toolHelperPath(t *testing.T) string {
 	t.Helper()
 
-	built := buildHelperBinaryOnce()
-	if built.err != nil {
-		t.Fatalf("%v", built.err)
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatalf("resolve test binary: %v", err)
 	}
-	return built.path
+	return exe
 }
-
-const helperSource = `package main
-
-import (
-	"fmt"
-	"os"
-	"strings"
-	"time"
-)
-
-func main() {
-	mode := "stderr"
-	if len(os.Args) > 1 {
-		mode = os.Args[1]
-	}
-	switch mode {
-	case "stderr":
-		fmt.Fprint(os.Stdout, "{\"ok\":true,\"result\":{\"status\":\"ok\"}}")
-		fmt.Fprint(os.Stderr, strings.Repeat("e", 128))
-	case "binary":
-		_, _ = os.Stdout.Write([]byte{0x00, 0xff, 0x42})
-		_, _ = os.Stderr.Write([]byte{0x00, 0x01, 0x02})
-		os.Exit(1)
-	case "sleep":
-		time.Sleep(10 * time.Second)
-		fmt.Fprint(os.Stdout, "{\"ok\":true,\"result\":null}")
-	case "fail":
-		fmt.Fprint(os.Stdout, "{\"ok\":false,\"error\":{\"kind\":\"tool_failed\",\"message\":\"something went wrong\"}}")
-		os.Exit(1)
-	default:
-		fmt.Fprint(os.Stdout, "{\"ok\":true,\"result\":null}")
-	}
-}
-`
 
 func TestExecutorContextCancellation(t *testing.T) {
-	helper := mustBuildHelperBinary(t)
+	helper := toolHelperPath(t)
 	reg := NewRegistry(ToolDef{
 		Name:       "probe",
 		ExecPath:   helper,
@@ -179,7 +174,7 @@ func TestExecutorContextCancellation(t *testing.T) {
 }
 
 func TestExecutorTimeoutExceeded(t *testing.T) {
-	helper := mustBuildHelperBinary(t)
+	helper := toolHelperPath(t)
 	reg := NewRegistry(ToolDef{
 		Name:       "probe",
 		ExecPath:   helper,
@@ -198,7 +193,7 @@ func TestExecutorTimeoutExceeded(t *testing.T) {
 }
 
 func TestExecutorNonZeroExitCode(t *testing.T) {
-	helper := mustBuildHelperBinary(t)
+	helper := toolHelperPath(t)
 	reg := NewRegistry(ToolDef{
 		Name:       "probe",
 		ExecPath:   helper,
@@ -230,7 +225,7 @@ func TestExitCodeFromError(t *testing.T) {
 		t.Fatalf("exitCodeFromError(errors.New) = %d, want 1", got)
 	}
 
-	err := exec.CommandContext(context.Background(), "sh", "-c", "exit 42").Run()
+	err := exec.CommandContext(context.Background(), toolHelperPath(t), "exit42").Run()
 	if got := exitCodeFromError(err); got != 42 {
 		t.Fatalf("exitCodeFromError(exit 42) = %d, want 42", got)
 	}
