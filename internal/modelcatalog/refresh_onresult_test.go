@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"path/filepath"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -20,7 +21,7 @@ func TestRefreshAllSerializesOnResultDelivery(t *testing.T) {
 			time.Sleep(time.Millisecond)
 			return EnumerationResult{Models: []DiscoveredModel{{ID: "model"}}}, nil
 		}}, nil
-	}, NewCache(t.TempDir()), NewStore(""), nil)
+	}, NewCache(t.TempDir()), NewStore(filepath.Join(t.TempDir(), "popularity.json")), nil)
 
 	endpoints := make([]Endpoint, endpointCount)
 	for i := range endpoints {

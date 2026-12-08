@@ -356,6 +356,8 @@ func TestDefaultStorePath(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Setenv("XDG_STATE_HOME", tt.xdg)
 			t.Setenv("HOME", home)
+			// USERPROFILE is what os.UserHomeDir reads on Windows.
+			t.Setenv("USERPROFILE", home)
 			got, err := DefaultStorePath()
 			if err != nil {
 				t.Fatalf("DefaultStorePath: %v", err)

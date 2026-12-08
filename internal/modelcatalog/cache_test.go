@@ -13,6 +13,14 @@ import (
 	"time"
 )
 
+// setUserHome points HOME and USERPROFILE at dir. HOME alone does not isolate
+// the profile on Windows, where os.UserHomeDir reads USERPROFILE.
+func setUserHome(t *testing.T, dir string) {
+	t.Helper()
+	t.Setenv("HOME", dir)
+	t.Setenv("USERPROFILE", dir)
+}
+
 func TestCacheRoundTripAndFilename(t *testing.T) {
 	cache := NewCache(t.TempDir())
 	now := time.Date(2026, time.January, 2, 3, 4, 5, 0, time.UTC)
@@ -175,7 +183,7 @@ func TestDefaultCacheDirHomeFallbacks(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Setenv("XDG_CACHE_HOME", "")
-			t.Setenv("HOME", tt.home)
+			setUserHome(t, tt.home)
 			want := tt.want
 			if want == "" {
 				want = filepath.Join(tt.home, ".cache", "steiner", "provider-models")
