@@ -164,14 +164,13 @@ func dedupeAgainstSnapshot(files []advisorFile, snapshot []provider.Message, wor
 // fails to decode and is treated as "not found" (fail safe: falls back to
 // sending content, never a false dedup).
 //
-// rr.Path is run through relDisplayPath(workDir, ...) before comparison
-// because read.go only relativizes its display path when the path policy's
+// rr.Path is run through readResultDisplayPath before comparison because
+// read.go only relativizes its display path when the path policy's
 // DisplayPath doesn't already start with "/" (in practice it always does),
 // while loadAdvisorFiles relativizes unconditionally. Both sides start from
-// the same policy.DisplayPath(absPath) value, so applying the same
-// relDisplayPath transform to rr.Path here restores comparability with
-// path (an advisorFile.DisplayPath, already relativized) without changing
-// read.go.
+// the same policy.DisplayPath(absPath) value, so applying the same transform
+// to rr.Path here restores comparability with path (an advisorFile.DisplayPath,
+// already relativized) without changing read.go.
 func findFullFileReadHash(snapshot []provider.Message, path, workDir string) (string, bool) {
 	for i := len(snapshot) - 1; i >= 0; i-- {
 		m := snapshot[i]
@@ -182,7 +181,7 @@ func findFullFileReadHash(snapshot []provider.Message, path, workDir string) (st
 		if err := json.Unmarshal([]byte(m.Content), &rr); err != nil {
 			continue
 		}
-		if relDisplayPath(workDir, rr.Path) != path || rr.TotalLines == 0 || rr.StartLine != 1 || rr.EndLine != rr.TotalLines {
+		if readResultDisplayPath(workDir, rr.Path) != path || rr.TotalLines == 0 || rr.StartLine != 1 || rr.EndLine != rr.TotalLines {
 			continue
 		}
 		if strings.Contains(rr.Output, builtin.LineTruncationMarker) {
@@ -193,6 +192,15 @@ func findFullFileReadHash(snapshot []provider.Message, path, workDir string) (st
 		return rr.FileHash, true
 	}
 	return "", false
+}
+
+// readResultDisplayPath maps a read result path to the native display path
+// advisorFile.DisplayPath holds for the same file. read.go writes result paths
+// with forward slashes, so they must be converted back to native separators
+// before relativization; without that a nested relative path on Windows fails
+// filepath.Rel and never matches.
+func readResultDisplayPath(workDir, p string) string {
+	return relDisplayPath(workDir, filepath.FromSlash(p))
 }
 
 // relDisplayPath returns p relative to workDir when possible. For paths

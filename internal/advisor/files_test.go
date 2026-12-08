@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -211,6 +212,31 @@ func TestFindFullFileReadHashNormalizesAbsoluteReadPathAgainstWorkDir(t *testing
 	hash, ok := findFullFileReadHash(snapshot, "plan.yaml", workDir)
 	if !ok {
 		t.Fatal("ok = false, want true (absolute read Path should normalize to match relative DisplayPath)")
+	}
+	if hash != rr.FileHash {
+		t.Fatalf("hash = %q, want %q", hash, rr.FileHash)
+	}
+}
+
+// TestFindFullFileReadHashNormalizesSlashSeparatedReadPathOnWindows pins the
+// nested-path regression: read.go writes result paths with forward slashes on
+// Windows while advisorFile.DisplayPath stays native, so a nested relative path
+// ("sub/note.txt" against the native "sub\note.txt") must be converted back to
+// native separators before the comparison.
+func TestFindFullFileReadHashNormalizesSlashSeparatedReadPathOnWindows(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("slash-separated read result paths are Windows-specific; filepath.FromSlash is a no-op elsewhere")
+	}
+	workDir := t.TempDir()
+	displayPath := filepath.Join("sub", "note.txt")
+	rr := builtin.ReadResult{
+		Path: filepath.ToSlash(displayPath), StartLine: 1, EndLine: 1, TotalLines: 1, FileHash: "ABCD1234", Output: "hello\n",
+	}
+	snapshot := []provider.Message{readToolMessage(t, "read", rr)}
+
+	hash, ok := findFullFileReadHash(snapshot, displayPath, workDir)
+	if !ok {
+		t.Fatal("ok = false, want true (nested slash read Path should match native DisplayPath)")
 	}
 	if hash != rr.FileHash {
 		t.Fatalf("hash = %q, want %q", hash, rr.FileHash)
