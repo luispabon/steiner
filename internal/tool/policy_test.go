@@ -1232,9 +1232,7 @@ func TestPolicy_ResolvePath_RejectsSymlinkEscape(t *testing.T) {
 		t.Fatalf("write outside file: %v", err)
 	}
 	link := filepath.Join(root, "escape")
-	if err := os.Symlink(outsideDir, link); err != nil {
-		t.Fatalf("symlink: %v", err)
-	}
+	mustSymlink(t, outsideDir, link)
 
 	policy := NewPathPolicy(root, config.PathsConfig{ProjectRootOnly: true})
 
@@ -1272,9 +1270,7 @@ func TestPolicy_ResolveReadPath_RejectsResolvedBlockedPaths(t *testing.T) {
 	if err := os.Mkdir(blocked, 0o755); err != nil {
 		t.Fatalf("mkdir blocked directory: %v", err)
 	}
-	if err := os.Symlink(blocked, filepath.Join(outside, "into-blocked")); err != nil {
-		t.Fatalf("create outside symlink: %v", err)
-	}
+	mustSymlink(t, blocked, filepath.Join(outside, "into-blocked"))
 	policy := NewPathPolicy(root, config.PathsConfig{BlockedPaths: []string{"secrets"}})
 	path := filepath.Join(outside, "into-blocked", "secret.txt")
 	if _, err := policy.ResolveReadPath(path); err == nil {
@@ -1289,12 +1285,8 @@ func TestPolicy_ResolvePath_RejectsWritableSymlinkEscape(t *testing.T) {
 	if err := os.Mkdir(writable, 0o755); err != nil {
 		t.Fatalf("mkdir writable directory: %v", err)
 	}
-	if err := os.Symlink(outside, filepath.Join(writable, "escape")); err != nil {
-		t.Fatalf("create writable symlink: %v", err)
-	}
-	if err := os.Symlink(writable, filepath.Join(root, "other")); err != nil {
-		t.Fatalf("create non-writable symlink: %v", err)
-	}
+	mustSymlink(t, outside, filepath.Join(writable, "escape"))
+	mustSymlink(t, writable, filepath.Join(root, "other"))
 
 	policy := NewPathPolicy(root, config.PathsConfig{WritablePaths: []string{"output"}})
 	for _, path := range []string{
@@ -1315,9 +1307,7 @@ func TestPolicy_ResolvePath_AllowsSymlinkWithinRoot(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(root, "real", "file.txt"), []byte("ok"), 0o600); err != nil {
 		t.Fatalf("write file: %v", err)
 	}
-	if err := os.Symlink(filepath.Join(root, "real"), filepath.Join(root, "link")); err != nil {
-		t.Fatalf("symlink: %v", err)
-	}
+	mustSymlink(t, filepath.Join(root, "real"), filepath.Join(root, "link"))
 
 	policy := NewPathPolicy(root, config.PathsConfig{ProjectRootOnly: true})
 	path := filepath.Join(root, "link", "file.txt")
@@ -1331,9 +1321,7 @@ func TestPolicy_RestrictWritesTo_DeniesSymlinkedAllowlistParent(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(root, "real", "plans"), 0o755); err != nil {
 		t.Fatalf("mkdir: %v", err)
 	}
-	if err := os.Symlink(filepath.Join(root, "real"), filepath.Join(root, ".steiner")); err != nil {
-		t.Fatalf("symlink: %v", err)
-	}
+	mustSymlink(t, filepath.Join(root, "real"), filepath.Join(root, ".steiner"))
 
 	policy := NewPathPolicy(root, config.PathsConfig{})
 	restricted := policy.RestrictWritesTo(filepath.Join(root, ".steiner", "plans"))
@@ -1356,9 +1344,7 @@ func TestPolicy_RestrictWritesTo_DeniesSymlinkedAllowlistLeaf(t *testing.T) {
 	if err := os.Mkdir(filepath.Join(root, "source"), 0o755); err != nil {
 		t.Fatalf("mkdir source: %v", err)
 	}
-	if err := os.Symlink(filepath.Join(root, "source"), filepath.Join(plans, "link")); err != nil {
-		t.Fatalf("symlink: %v", err)
-	}
+	mustSymlink(t, filepath.Join(root, "source"), filepath.Join(plans, "link"))
 
 	policy := NewPathPolicy(root, config.PathsConfig{})
 	restricted := policy.RestrictWritesTo(plans)
@@ -1379,9 +1365,7 @@ func TestPolicy_RestrictWritesTo_DeniesDanglingSymlinkLeaf(t *testing.T) {
 		t.Fatalf("mkdir plans: %v", err)
 	}
 	link := filepath.Join(plans, "dangling")
-	if err := os.Symlink(filepath.Join(root, "missing"), link); err != nil {
-		t.Fatalf("symlink: %v", err)
-	}
+	mustSymlink(t, filepath.Join(root, "missing"), link)
 
 	policy := NewPathPolicy(root, config.PathsConfig{})
 	restricted := policy.RestrictWritesTo(plans)
@@ -1402,9 +1386,7 @@ func TestPolicy_RestrictWritesTo_DeniesDanglingNestedSymlink(t *testing.T) {
 		t.Fatalf("mkdir plans: %v", err)
 	}
 	link := filepath.Join(plans, "nested")
-	if err := os.Symlink(filepath.Join(root, "missing"), link); err != nil {
-		t.Fatalf("symlink: %v", err)
-	}
+	mustSymlink(t, filepath.Join(root, "missing"), link)
 
 	policy := NewPathPolicy(root, config.PathsConfig{})
 	restricted := policy.RestrictWritesTo(plans)
@@ -1425,9 +1407,7 @@ func TestPolicy_RestrictWritesTo_DeniesExternalSymlinkRegardlessOfProjectRootOnl
 	if err := os.MkdirAll(plans, 0o755); err != nil {
 		t.Fatalf("mkdir plans: %v", err)
 	}
-	if err := os.Symlink(outside, filepath.Join(plans, "escape")); err != nil {
-		t.Fatalf("symlink: %v", err)
-	}
+	mustSymlink(t, outside, filepath.Join(plans, "escape"))
 
 	for _, projectRootOnly := range []bool{true, false} {
 		t.Run(fmt.Sprintf("project_root_only=%t", projectRootOnly), func(t *testing.T) {
@@ -1458,9 +1438,7 @@ func TestPolicy_RestrictWritesTo_AllowsMissingRootAndDirectories(t *testing.T) {
 func TestPolicy_RestrictWritesTo_AllowsSymlinkedRoot(t *testing.T) {
 	realRoot := t.TempDir()
 	root := filepath.Join(t.TempDir(), "project")
-	if err := os.Symlink(realRoot, root); err != nil {
-		t.Fatalf("symlink root: %v", err)
-	}
+	mustSymlink(t, realRoot, root)
 
 	policy := NewPathPolicy(root, config.PathsConfig{})
 	restricted := policy.RestrictWritesTo(filepath.Join(root, ".steiner", "plans"))
@@ -1481,9 +1459,7 @@ func TestPolicy_RestrictWritesTo_ReadsIgnoreSymlinkGate(t *testing.T) {
 		t.Fatalf("mkdir plans: %v", err)
 	}
 	link := filepath.Join(plans, "link")
-	if err := os.Symlink(outside, link); err != nil {
-		t.Fatalf("symlink: %v", err)
-	}
+	mustSymlink(t, outside, link)
 
 	policy := NewPathPolicy(root, config.PathsConfig{})
 	restricted := policy.RestrictWritesTo(plans)
