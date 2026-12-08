@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -57,12 +58,16 @@ func TestNewFileLogSinkCreatesDirectories(t *testing.T) {
 	if err != nil {
 		t.Fatalf("stat log directory: %v", err)
 	}
-	if info.Mode().Perm() != 0o700 {
+	// Windows synthesizes mode bits; privacy comes from the directory's ACLs.
+	if runtime.GOOS != "windows" && info.Mode().Perm() != 0o700 {
 		t.Errorf("log directory mode = %o, want 700", info.Mode().Perm())
 	}
 }
 
 func TestFileLogSinkUpgradesExistingFileWithoutChangingParent(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("file modes are synthesized from the read-only attribute on windows")
+	}
 	dir := t.TempDir()
 	path := filepath.Join(dir, "session.log")
 	if err := os.Chmod(dir, 0o755); err != nil {
@@ -695,6 +700,9 @@ func TestMultiSinkEmit(t *testing.T) {
 }
 
 func TestFileLogSinkPermissions(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("file modes are synthesized from the read-only attribute on windows")
+	}
 	// Nest under a directory that does not exist yet so MkdirAll's mode is
 	// actually exercised; t.TempDir() itself is already 0o700, which would
 	// make the directory assertion pass for the wrong reason.

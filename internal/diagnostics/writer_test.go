@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -194,6 +195,9 @@ func TestNewNoStreamsCreatesNothing(t *testing.T) {
 }
 
 func TestWriterPermissions(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("file modes are synthesized from the read-only attribute on windows")
+	}
 	dir := filepath.Join(t.TempDir(), "diagnostics")
 	w, err := New(Options{Dir: dir, Streams: allStreams()})
 	if err != nil {
@@ -221,6 +225,9 @@ func TestWriterPermissions(t *testing.T) {
 }
 
 func TestWriterUpgradesExistingPermissions(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("file modes are synthesized from the read-only attribute on windows")
+	}
 	dir := filepath.Join(t.TempDir(), "diagnostics")
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatalf("create dir: %v", err)
@@ -349,7 +356,8 @@ func TestWriterRotation(t *testing.T) {
 	if active.Size() >= maxStreamBytes {
 		t.Errorf("active size = %d, want a fresh file below the cap", active.Size())
 	}
-	if active.Mode().Perm() != 0o600 {
+	// Windows synthesizes mode bits; privacy comes from the file's ACLs.
+	if runtime.GOOS != "windows" && active.Mode().Perm() != 0o600 {
 		t.Errorf("active mode = %o, want 600", active.Mode().Perm())
 	}
 	// Every cooperating process must lock the same inode, so the lock file stays
@@ -715,7 +723,8 @@ func TestWriterOpensStreamUnderLockAfterStartupLockFailure(t *testing.T) {
 	if err != nil {
 		t.Fatalf("stat %s: %v", path, err)
 	}
-	if got := info.Mode().Perm(); got != 0o600 {
+	// Windows synthesizes mode bits; privacy comes from the file's ACLs.
+	if got := info.Mode().Perm(); runtime.GOOS != "windows" && got != 0o600 {
 		t.Errorf("mode = %v, want 0o600 for a file created under the lock", got)
 	}
 	if s := w.files[KindTool]; s.written != info.Size() {

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -12,6 +13,9 @@ import (
 )
 
 func TestWriteFileAppliesMode(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("file modes are synthesized from the read-only attribute on windows")
+	}
 	tests := []struct {
 		name string
 		mode os.FileMode
@@ -60,7 +64,8 @@ func TestWriteFileReplacesContentAndMode(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if info.Mode().Perm() != 0o644 {
+	// Windows synthesizes mode bits from the read-only attribute, which 0o644 does not set.
+	if runtime.GOOS != "windows" && info.Mode().Perm() != 0o644 {
 		t.Errorf("mode = %o, want 644", info.Mode().Perm())
 	}
 }
@@ -130,11 +135,12 @@ func TestSweepStaleTemps(t *testing.T) {
 	old := now.Add(-2 * time.Hour)
 	fresh := now.Add(-time.Minute)
 	tests := []struct {
-		name   string
-		target string
-		files  map[string]time.Time
-		dirs   map[string]time.Time
-		want   []string
+		name        string
+		target      string
+		files       map[string]time.Time
+		dirs        map[string]time.Time
+		want        []string
+		skipWindows string
 	}{
 		{
 			name:  "old orphan is removed",
@@ -169,10 +175,11 @@ func TestSweepStaleTemps(t *testing.T) {
 			want:   []string{".tmp-out-2-123456789"},
 		},
 		{
-			name:   "orphan for target base containing star is removed",
-			target: "a*b",
-			files:  map[string]time.Time{".tmp-a*b-123456789": old},
-			want:   []string{},
+			name:        "orphan for target base containing star is removed",
+			target:      "a*b",
+			files:       map[string]time.Time{".tmp-a*b-123456789": old},
+			want:        []string{},
+			skipWindows: "* is not a valid file name character",
 		},
 		{
 			name:  "target file itself is kept",
@@ -196,6 +203,9 @@ func TestSweepStaleTemps(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			if runtime.GOOS == "windows" && tt.skipWindows != "" {
+				t.Skip(tt.skipWindows + " on windows")
+			}
 			dir := t.TempDir()
 			for name, mtime := range tt.files {
 				path := filepath.Join(dir, name)
@@ -340,7 +350,8 @@ func TestWriteFileConcurrentSamePath(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if info.Mode().Perm() != mode {
+	// Windows synthesizes mode bits from the read-only attribute, which 0o640 does not set.
+	if runtime.GOOS != "windows" && info.Mode().Perm() != mode {
 		t.Errorf("mode = %o, want %o", info.Mode().Perm(), mode)
 	}
 	for _, name := range dirEntryNames(t, dir) {
@@ -355,17 +366,22 @@ func TestWriteFileConcurrentSamePath(t *testing.T) {
 func TestTempPrefixMatchesCreateTemp(t *testing.T) {
 	dir := t.TempDir()
 	for _, base := range []string{"out.json", "out-2", "a*b", "*"} {
-		tmp, err := os.CreateTemp(dir, tempPrefix(base)+"*")
-		if err != nil {
-			t.Fatal(err)
-		}
-		name := filepath.Base(tmp.Name())
-		if err := tmp.Close(); err != nil {
-			t.Fatal(err)
-		}
-		if !isTempName(name, base) {
-			t.Errorf("isTempName(%q, %q) = false, want true", name, base)
-		}
+		t.Run(base, func(t *testing.T) {
+			if runtime.GOOS == "windows" && strings.ContainsAny(base, "*") {
+				t.Skip("* is not a valid file name character on windows")
+			}
+			tmp, err := os.CreateTemp(dir, tempPrefix(base)+"*")
+			if err != nil {
+				t.Fatal(err)
+			}
+			name := filepath.Base(tmp.Name())
+			if err := tmp.Close(); err != nil {
+				t.Fatal(err)
+			}
+			if !isTempName(name, base) {
+				t.Errorf("isTempName(%q, %q) = false, want true", name, base)
+			}
+		})
 	}
 }
 
