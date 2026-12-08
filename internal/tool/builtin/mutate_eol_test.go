@@ -52,6 +52,9 @@ func checkLFViewOffsets(t *testing.T, content []byte) {
 	if !bytes.Equal(view, oracleView) {
 		t.Fatalf("lfView(%q) view = %q, oracle = %q", content, view, oracleView)
 	}
+	if replaced := bytes.ReplaceAll(content, []byte("\r\n"), []byte("\n")); !bytes.Equal(view, replaced) {
+		t.Fatalf("lfView(%q) view = %q, replace-all view = %q", content, view, replaced)
+	}
 	if want := bytes.Count(content, []byte("\r\n")); len(collapsed) != want {
 		t.Fatalf("lfView(%q) collapsed %d pairs, want %d", content, len(collapsed), want)
 	}
@@ -295,15 +298,24 @@ func FuzzMutateEOLViewOffsets(f *testing.F) {
 	})
 }
 
-// measureAllocatedBytes reports the bytes allocated while fn runs. It counts
-// cumulative allocation, so it does not depend on timing or garbage collection.
+// measureAllocatedBytes reports the bytes allocated by fn, returning the
+// smallest of several runs. runtime.MemStats.TotalAlloc is process-wide, so a
+// leaked background goroutine can only add noise; the minimum run is the
+// cleanest estimate. Bounds built on it keep wide margins and never depend on
+// timing.
 func measureAllocatedBytes(fn func()) uint64 {
-	var before, after runtime.MemStats
-	runtime.GC()
-	runtime.ReadMemStats(&before)
-	fn()
-	runtime.ReadMemStats(&after)
-	return after.TotalAlloc - before.TotalAlloc
+	best := ^uint64(0)
+	for range 5 {
+		var before, after runtime.MemStats
+		runtime.GC()
+		runtime.ReadMemStats(&before)
+		fn()
+		runtime.ReadMemStats(&after)
+		if delta := after.TotalAlloc - before.TotalAlloc; delta < best {
+			best = delta
+		}
+	}
+	return best
 }
 
 func TestMutateEOLViewAllocationSparseLines(t *testing.T) {
@@ -339,7 +351,8 @@ func TestMutateEOLViewAllocationSparseLines(t *testing.T) {
 
 	// One view copy plus one int per line. The per-byte offset table this
 	// replaced cost eight more bytes per input byte, so a 2x bound fails if it
-	// returns and passes without timing sensitivity on any machine.
+	// returns. The counter is process-wide, so this test stays sequential and
+	// the bound keeps a wide margin.
 	if limit := 2 * uint64(len(content)); allocated > limit {
 		t.Errorf("lfView allocated %d bytes for a %d byte sparse-CRLF file, want at most %d", allocated, len(content), limit)
 	}
@@ -363,5 +376,47 @@ func TestMutateEOLViewAllocationPlainText(t *testing.T) {
 	}
 	if len(collapsed) != 0 {
 		t.Errorf("lfView LF-only collapsed %d pairs, want 0", len(collapsed))
+	}
+}
+
+func TestMutateEOLViewAllocationDenseCRLF(t *testing.T) {
+	const pairs = 1 << 19
+	content := bytes.Repeat([]byte("\r\n"), pairs)
+	var view []byte
+	var collapsed []int
+	allocated := measureAllocatedBytes(func() {
+		view, collapsed = lfView(content)
+	})
+	if len(view) != pairs || len(collapsed) != pairs {
+		t.Fatalf("lfView dense lengths = view %d, collapsed %d, want %d", len(view), len(collapsed), pairs)
+	}
+	for i := 1; i < len(collapsed); i++ {
+		if collapsed[i] != collapsed[i-1]+1 {
+			t.Fatalf("lfView dense collapsed[%d] = %d, want %d", i, collapsed[i], collapsed[i-1]+1)
+		}
+	}
+	// The view copy plus exactly one int per pair. Growing collapsed by append
+	// would allocate about twice its final size in reallocations.
+	if limit := uint64(len(content)) + 8*uint64(pairs) + 1<<12; allocated > limit {
+		t.Errorf("lfView allocated %d bytes for %d dense CRLF pairs, want at most %d", allocated, pairs, limit)
+	}
+}
+
+func TestMutateEOLViewAssertionAllocation(t *testing.T) {
+	const pairs = 1 << 19
+	content := bytes.Repeat([]byte("\r\n"), pairs)
+
+	var matched int
+	allocated := measureAllocatedBytes(func() {
+		matched = countAssertionMatches(content, "x\n")
+	})
+	if matched != 0 {
+		t.Fatalf("countAssertionMatches matched %d, want 0", matched)
+	}
+	// The fallback builds only the collapsed view, about half this dense file.
+	// Building lfView's collapsed-offset map would add four more bytes per
+	// input byte, so a bound of the file size fails if that returns.
+	if limit := uint64(len(content)); allocated > limit {
+		t.Errorf("countAssertionMatches allocated %d bytes for a %d byte CRLF file, want at most %d (view copy only)", allocated, len(content), limit)
 	}
 }

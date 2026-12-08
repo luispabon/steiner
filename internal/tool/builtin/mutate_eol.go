@@ -14,12 +14,15 @@ type mutateMatch struct {
 // lfView collapses every "\r\n" in content to "\n" and reports the view
 // offset of each collapsed newline. collapsed is strictly increasing and costs
 // one entry per line instead of one entry per byte. Content without "\r\n" is
-// its own view with no collapsed entries, so ordinary text is not copied.
+// returned as its own view, with no collapsed entries and no copy, so callers
+// must not write to view; the other path always allocates a copy.
 func lfView(content []byte) (view []byte, collapsed []int) {
-	if !bytes.Contains(content, []byte("\r\n")) {
+	pairs := bytes.Count(content, []byte("\r\n"))
+	if pairs == 0 {
 		return content, nil
 	}
 	view = make([]byte, 0, len(content))
+	collapsed = make([]int, 0, pairs)
 	for i := 0; i < len(content); i++ {
 		if content[i] == '\r' && i+1 < len(content) && content[i+1] == '\n' {
 			collapsed = append(collapsed, len(view))
@@ -89,7 +92,12 @@ func countAssertionMatches(content []byte, text string) int {
 		return 0
 	}
 	normalized := bytes.ReplaceAll(textBytes, []byte("\r\n"), []byte("\n"))
-	view, _ := lfView(content)
+	// Only the collapsed bytes are counted here, so build that view directly;
+	// the mapping offsets lfView also returns are not needed.
+	view := content
+	if bytes.Contains(content, []byte("\r\n")) {
+		view = bytes.ReplaceAll(content, []byte("\r\n"), []byte("\n"))
+	}
 	return bytes.Count(view, normalized)
 }
 
