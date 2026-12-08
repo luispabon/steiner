@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -465,7 +466,8 @@ func TestClaudeSubMCPWriteConfig(t *testing.T) {
 	if err != nil {
 		t.Fatalf("stat config: %v", err)
 	}
-	if info.Mode().Perm() != 0o600 {
+	// Windows synthesizes mode bits from file attributes, so only Unix reports 0600.
+	if runtime.GOOS != "windows" && info.Mode().Perm() != 0o600 {
 		t.Errorf("config mode = %v, want 0o600", info.Mode().Perm())
 	}
 
@@ -831,7 +833,8 @@ func TestClaudeSubMCPWriteConfigReplacesPermissiveFile(t *testing.T) {
 	if err != nil {
 		t.Fatalf("stat config: %v", err)
 	}
-	if info.Mode().Perm() != 0o600 {
+	// Windows synthesizes mode bits from file attributes, so only Unix reports 0600.
+	if runtime.GOOS != "windows" && info.Mode().Perm() != 0o600 {
 		t.Errorf("config mode = %v, want 0o600", info.Mode().Perm())
 	}
 	data, err := os.ReadFile(path)

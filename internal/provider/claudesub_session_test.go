@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -75,18 +76,22 @@ func TestClaudeSubSessionStartWritesPrivateFilesAndArgs(t *testing.T) {
 	}
 	defer pool.release(s)
 
-	if info, err := os.Stat(s.dir); err != nil {
+	dirInfo, err := os.Stat(s.dir)
+	if err != nil {
 		t.Fatalf("stat session dir: %v", err)
-	} else if got := info.Mode().Perm(); got != 0o700 {
-		t.Errorf("session dir mode = %o, want 0700", got)
+	}
+	// Windows synthesizes mode bits from file attributes, so only Unix reports 0700.
+	if runtime.GOOS != "windows" && dirInfo.Mode().Perm() != 0o700 {
+		t.Errorf("session dir mode = %o, want 0700", dirInfo.Mode().Perm())
 	}
 	for _, name := range []string{"system.md", "mcp.json"} {
 		info, err := os.Stat(filepath.Join(s.dir, name))
 		if err != nil {
 			t.Fatalf("stat %s: %v", name, err)
 		}
-		if got := info.Mode().Perm(); got != 0o600 {
-			t.Errorf("%s mode = %o, want 0600", name, got)
+		// Windows synthesizes mode bits from file attributes, so only Unix reports 0600.
+		if runtime.GOOS != "windows" && info.Mode().Perm() != 0o600 {
+			t.Errorf("%s mode = %o, want 0600", name, info.Mode().Perm())
 		}
 	}
 

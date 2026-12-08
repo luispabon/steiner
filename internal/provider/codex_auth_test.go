@@ -13,9 +13,13 @@ import (
 
 // codexQuotaTestTokenPath points the user config dir at a fresh temp dir and
 // returns the Codex token path inside it, so tests never touch real credentials.
+// os.UserConfigDir reads XDG_CONFIG_HOME on Linux and APPDATA on Windows, so
+// both are redirected.
 func codexQuotaTestTokenPath(t *testing.T) string {
 	t.Helper()
-	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	dir := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", dir)
+	t.Setenv("APPDATA", dir)
 	path, err := oauth.DefaultTokenPath()
 	if err != nil {
 		t.Fatalf("DefaultTokenPath() error = %v", err)
