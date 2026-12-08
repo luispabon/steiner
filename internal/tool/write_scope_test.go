@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -87,9 +88,10 @@ func TestPathPolicyWriteScope(t *testing.T) {
 	policy := NewPathPolicy(root, config.PathsConfig{ProjectRootOnly: true}).WithWriteScope(testDocScope())
 
 	tests := []struct {
-		name      string
-		path      string
-		wantAllow bool
+		name        string
+		path        string
+		wantAllow   bool
+		skipWindows string
 	}{
 		{name: "root-level markdown", path: filepath.Join(root, "README.md"), wantAllow: true},
 		{name: "nested markdown missing leaf", path: filepath.Join(root, "docs", "a", "b.md"), wantAllow: true},
@@ -99,11 +101,14 @@ func TestPathPolicyWriteScope(t *testing.T) {
 		{name: "txt file", path: filepath.Join(root, "docs", "x.txt"), wantAllow: false},
 		{name: "go file under markdown-named directory", path: filepath.Join(root, "docs.md", "x.go"), wantAllow: false},
 		{name: "absolute path outside root", path: filepath.Join(outside, "a.md"), wantAllow: false},
-		{name: "tmp path outside root", path: "/tmp/notes.md", wantAllow: false},
+		{name: "tmp path outside root", path: "/tmp/notes.md", wantAllow: false, skipWindows: "/tmp is not an absolute path, so it resolves inside the root"},
 		{name: "parent traversal out of root", path: root + "/docs/../../x.md", wantAllow: false},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
+			if tc.skipWindows != "" {
+				skipOnWindows(t, tc.skipWindows)
+			}
 			got, err := policy.ResolvePath(tc.path, true)
 			if tc.wantAllow {
 				if err != nil {
@@ -120,6 +125,7 @@ func TestPathPolicyWriteScope(t *testing.T) {
 }
 
 func TestPathPolicyWriteScopeSandboxTmpRewriteDenied(t *testing.T) {
+	skipOnWindows(t, "/tmp is not an absolute path, so the sandbox rewrite cannot be exercised")
 	root := t.TempDir()
 	sandboxTmp := t.TempDir()
 	policy := NewPathPolicyWithSandbox(root, config.PathsConfig{}, sandboxTmp).WithWriteScope(testDocScope())
@@ -472,7 +478,7 @@ func TestPathPolicyWriteScopeDenialText(t *testing.T) {
 	if !strings.Contains(err.Error(), "writes are restricted by tool policy") {
 		t.Fatalf("error = %v, want fallback denial reason", err)
 	}
-	if !strings.Contains(err.Error(), denied) {
+	if !strings.Contains(err.Error(), strconv.Quote(denied)) {
 		t.Fatalf("error = %v, want the denied path %q in the message", err, denied)
 	}
 	var policyErr *PathPolicyError
@@ -492,7 +498,7 @@ func TestPathPolicyWriteScopeDenialText(t *testing.T) {
 	if !strings.Contains(err.Error(), testDocScope().Reason) {
 		t.Fatalf("error = %v, want configured reason %q", err, testDocScope().Reason)
 	}
-	if !strings.Contains(err.Error(), denied) {
+	if !strings.Contains(err.Error(), strconv.Quote(denied)) {
 		t.Fatalf("error = %v, want the denied path %q in the message", err, denied)
 	}
 }
@@ -628,6 +634,7 @@ func TestExecutorWithoutWriteScopeBehaviorUnchanged(t *testing.T) {
 }
 
 func TestExecutorWriteScopeTmpRewriteStillDenied(t *testing.T) {
+	skipOnWindows(t, "/tmp is not an absolute path, so the sandbox rewrite cannot be exercised")
 	root := t.TempDir()
 	sandboxTmp := t.TempDir()
 	executor, _ := newWriteScopeExecutor(t, root, sandboxTmp, "", nil)
