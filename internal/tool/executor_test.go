@@ -19,9 +19,43 @@ import (
 // build`, because the Windows test VM has no Go toolchain.
 const toolHelperEnv = "STEINER_TOOL_HELPER_PROCESS"
 
+// toolHelperDefaultMode is the mode a helper subprocess without an argument
+// runs, matching a ToolDef with no Subcommand.
+const toolHelperDefaultMode = "stderr"
+
+// toolHelperModes holds one entry per helper mode, returning the process exit
+// code. The accepted mode set and the mode behaviour come from this one map, so
+// they cannot drift apart and any other argument keeps the child a test run.
+var toolHelperModes = map[string]func() int{
+	"stderr": func() int {
+		writeToolHelperOutput(os.Stdout, `{"ok":true,"result":{"status":"ok"}}`)
+		writeToolHelperOutput(os.Stderr, strings.Repeat("e", 128))
+		return 0
+	},
+	"binary": func() int {
+		_, _ = os.Stdout.Write([]byte{0x00, 0xff, 0x42})
+		_, _ = os.Stderr.Write([]byte{0x00, 0x01, 0x02})
+		return 1
+	},
+	"sleep": func() int {
+		time.Sleep(10 * time.Second)
+		writeToolHelperOutput(os.Stdout, `{"ok":true,"result":null}`)
+		return 0
+	},
+	"fail": func() int {
+		writeToolHelperOutput(os.Stdout, `{"ok":false,"error":{"kind":"tool_failed","message":"something went wrong"}}`)
+		return 1
+	},
+	"invalidjson": func() int {
+		writeToolHelperOutput(os.Stdout, "not json")
+		return 1
+	},
+	"exit42": func() int { return 42 },
+}
+
 func TestMain(m *testing.M) {
 	if mode, ok := toolHelperMode(); ok {
-		os.Exit(runToolHelper(mode))
+		os.Exit(toolHelperModes[mode]())
 	}
 	// Every subprocess the tests start inherits this process's environment, so
 	// setting the guard here is what lets a child recognise itself as the
@@ -35,49 +69,26 @@ func TestMain(m *testing.M) {
 }
 
 // toolHelperMode reports whether this process was started as the subprocess
-// helper and, if so, the mode to run. The mode is the sole argument, matching
-// ToolDef.Subcommand.
+// helper and, if so, the mode to run: the sole argument, matching
+// ToolDef.Subcommand, and only when it names a known mode.
 func toolHelperMode() (string, bool) {
 	if os.Getenv(toolHelperEnv) != "1" {
 		return "", false
 	}
 	if len(os.Args) < 2 {
-		return "stderr", true
+		return toolHelperDefaultMode, true
 	}
-	if strings.HasPrefix(os.Args[1], "-") {
+	mode := os.Args[1]
+	if _, ok := toolHelperModes[mode]; !ok {
 		return "", false
 	}
-	return os.Args[1], true
+	return mode, true
 }
 
-// runToolHelper executes one helper mode and returns the process exit code.
-func runToolHelper(mode string) int {
-	// A helper whose write fails still has to report the mode's exit code, so
-	// leaked write errors are ignored deliberately.
-	write := func(f *os.File, text string) { _, _ = fmt.Fprint(f, text) }
-	switch mode {
-	case "stderr":
-		write(os.Stdout, `{"ok":true,"result":{"status":"ok"}}`)
-		write(os.Stderr, strings.Repeat("e", 128))
-	case "binary":
-		_, _ = os.Stdout.Write([]byte{0x00, 0xff, 0x42})
-		_, _ = os.Stderr.Write([]byte{0x00, 0x01, 0x02})
-		return 1
-	case "sleep":
-		time.Sleep(10 * time.Second)
-		write(os.Stdout, `{"ok":true,"result":null}`)
-	case "fail":
-		write(os.Stdout, `{"ok":false,"error":{"kind":"tool_failed","message":"something went wrong"}}`)
-		return 1
-	case "invalidjson":
-		write(os.Stdout, "not json")
-		return 1
-	case "exit42":
-		return 42
-	default:
-		write(os.Stdout, `{"ok":true,"result":null}`)
-	}
-	return 0
+// writeToolHelperOutput ignores write errors: the tests assert the helper's exit
+// code and captured output, so a short write is visible there already.
+func writeToolHelperOutput(f *os.File, text string) {
+	_, _ = fmt.Fprint(f, text)
 }
 
 func TestExecutorCapturesTruncatedOutputAndMetadata(t *testing.T) {

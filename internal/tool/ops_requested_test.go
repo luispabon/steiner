@@ -64,9 +64,9 @@ func assertOpsRequested(t *testing.T, got *opsRequested, want map[string]int) {
 // derived from raw input, so they survive denials and failures, and ops_total
 // keeps its existing meaning.
 func TestExecuteOpsRequested(t *testing.T) {
-	// The denial rows write outside the root each row creates, so the path is
+	// The denial row writes outside the root each row creates, so the path is
 	// resolved before the table.
-	outside := policyVolumePath(t, "passwd")
+	outside := posixPathOrVolume(t, "/etc/passwd", "passwd")
 	tests := []struct {
 		name         string
 		tool         string

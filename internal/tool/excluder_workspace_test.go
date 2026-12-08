@@ -46,11 +46,13 @@ func TestWorkspaceExcluder_ExactPaths(t *testing.T) {
 
 func TestWorkspaceExcluder_AbsoluteExclusionsOutsideWorkspace(t *testing.T) {
 	ws := policyVolumePath(t, "ws")
-	outside := policyVolumePath(t, "var-tmp")
+	// POSIX system paths stay literal where they are absolute; on Windows the
+	// helper supplies a volume-root equivalent.
+	outside := posixPathOrVolume(t, "/var/tmp", "var-tmp")
 	ex := newWorkspaceExcluder(ws, []string{outside, filepath.Join(ws, "cache")}, nil, nil, false)
 	runWorkspaceExcludeCases(t, ex, []workspaceExcludeCase{
 		{path: filepath.Join(outside, "build.log"), want: true},
-		{path: filepath.Join(policyVolumePath(t, "var-tmpx"), "build.log"), want: false},
+		{path: filepath.Join(posixPathOrVolume(t, "/var/tmpx", "var-tmpx"), "build.log"), want: false},
 		{path: filepath.Join(ws, "cache", "x"), want: true},
 		{path: filepath.Join(policyVolumePath(t, "elsewhere"), "x"), want: false},
 	})
@@ -123,7 +125,7 @@ func TestWorkspaceExcluder_ForceIncludes(t *testing.T) {
 }
 
 func TestWorkspaceExcluder_ForceIncludeNeverOverridesAbsoluteExclusion(t *testing.T) {
-	parent := policyVolumePath(t, "var")
+	parent := posixPathOrVolume(t, "/var", "var")
 	excluded := filepath.Join(parent, "tmp")
 	ex := NewWorkspaceExcluderWithIncludes(policyVolumePath(t, "ws"), []string{excluded}, nil, []string{"tmp"})
 	runWorkspaceExcludeCases(t, ex, []workspaceExcludeCase{

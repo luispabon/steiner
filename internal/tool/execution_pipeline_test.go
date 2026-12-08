@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -80,7 +81,7 @@ func TestRunPipelinePolicyDenied(t *testing.T) {
 		Handler: func(_ context.Context, _ map[string]any) (any, error) { return nil, nil },
 	})
 	executor := NewExecutor(reg, rootOnlyConfig(), nil, t.TempDir(), "", Unsandboxed{})
-	outside := policyVolumePath(t, "passwd")
+	outside := posixPathOrVolume(t, "/etc/passwd", "passwd")
 	_, err := executor.Execute(context.Background(), "mutate", "", map[string]any{
 		"operations": []any{
 			map[string]any{"type": "write", "path": outside, "content": "x"},
@@ -784,11 +785,22 @@ func rootOnlyConfig() config.Config {
 	return config.Config{Paths: config.PathsConfig{ProjectRootOnly: true}}
 }
 
-// mutateOutsideRoot returns a mutate batch that writes to a path outside every
-// temp root and outside the /tmp sandbox rewrite, plus that path.
+// posixPathOrVolume returns posix where it is an absolute system path and the
+// volume-root path named name on Windows, where a POSIX literal such as
+// /etc/passwd is relative and would resolve inside the workspace.
+func posixPathOrVolume(t *testing.T, posix, name string) string {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		return policyVolumePath(t, name)
+	}
+	return posix
+}
+
+// mutateOutsideRoot returns a mutate batch that writes to an absolute path
+// outside every temp root and outside the /tmp sandbox rewrite, plus that path.
 func mutateOutsideRoot(t *testing.T) (string, map[string]any) {
 	t.Helper()
-	outside := policyVolumePath(t, "passwd")
+	outside := posixPathOrVolume(t, "/etc/passwd", "passwd")
 	return outside, map[string]any{
 		"operations": []any{
 			map[string]any{"type": "write", "path": outside, "content": "x"},
@@ -884,7 +896,7 @@ func TestNormalizeExecutionInput_NonPromptableViolationSkipsApproval(t *testing.
 			})
 			workDir := t.TempDir()
 			cfg := rootOnlyConfig()
-			outside := policyVolumePath(t, "passwd")
+			outside := posixPathOrVolume(t, "/etc/passwd", "passwd")
 			operations := []any{
 				map[string]any{"type": "create", "path": outside, "content": "x"},
 				map[string]any{"type": "create", "path": "blocked/secret.txt", "content": "x"},
