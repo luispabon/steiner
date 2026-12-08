@@ -69,9 +69,7 @@ func TestScopeWritesTo_RejectsTamperedIdentity(t *testing.T) {
 				}
 			case "symlink":
 				path := scope.WorkTree + "-link"
-				if err := os.Symlink(scope.WorkTree, path); err != nil {
-					t.Fatal(err)
-				}
+				mustSymlink(t, scope.WorkTree, path)
 				scope.WorkTree = path
 			}
 			s := New(config.SandboxConfig{Enabled: true}, config.PermissionsConfig{}, root, root, "", "")

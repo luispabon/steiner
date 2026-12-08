@@ -125,9 +125,7 @@ func TestBuildArgs_CacheDirBindResolvesSymlink(t *testing.T) {
 	if err := os.Mkdir(target, 0o755); err != nil {
 		t.Fatalf("mkdir target cache dir: %v", err)
 	}
-	if err := os.Symlink(target, filepath.Join(home, ".cache")); err != nil {
-		t.Fatalf("symlink cache dir: %v", err)
-	}
+	mustSymlink(t, target, filepath.Join(home, ".cache"))
 
 	args := BuildArgs("/ws", "/ws", "/ws/.steiner/home", home, nil, nil, "/tmp/sandbox-tmp", false, config.PermissionsConfig{}, true)
 
@@ -222,12 +220,8 @@ func TestBuildArgs_ReadOnlyProject_SkipsSymlinkedPlanModeDirs(t *testing.T) {
 	if err := os.Mkdir(filepath.Join(root, ".steiner"), 0o755); err != nil {
 		t.Fatalf("mkdir .steiner: %v", err)
 	}
-	if err := os.Symlink(filepath.Join(external, "plans"), filepath.Join(root, ".steiner", "plans")); err != nil {
-		t.Fatalf("symlink plans: %v", err)
-	}
-	if err := os.Symlink(external, filepath.Join(root, ".steiner", "security")); err != nil {
-		t.Fatalf("symlink security: %v", err)
-	}
+	mustSymlink(t, filepath.Join(external, "plans"), filepath.Join(root, ".steiner", "plans"))
+	mustSymlink(t, external, filepath.Join(root, ".steiner", "security"))
 
 	args := BuildArgs(root, root, filepath.Join(root, ".steiner", "home"), "/home/user", nil, nil, "/tmp/sandbox-tmp", true, config.PermissionsConfig{}, false)
 
@@ -245,9 +239,7 @@ func TestBuildArgs_ReadOnlyProject_SkipsSymlinkedSteinerParent(t *testing.T) {
 	if err := os.Mkdir(filepath.Join(external, "plans"), 0o755); err != nil {
 		t.Fatalf("mkdir external plans: %v", err)
 	}
-	if err := os.Symlink(external, filepath.Join(root, ".steiner")); err != nil {
-		t.Fatalf("symlink .steiner: %v", err)
-	}
+	mustSymlink(t, external, filepath.Join(root, ".steiner"))
 
 	args := BuildArgs(root, root, filepath.Join(root, ".steiner", "home"), "/home/user", nil, nil, "/tmp/sandbox-tmp", true, config.PermissionsConfig{}, false)
 
@@ -259,9 +251,7 @@ func TestBuildArgs_ReadOnlyProject_SkipsSymlinkedSteinerParent(t *testing.T) {
 func TestBuildArgs_ReadOnlyProject_SkipsUnsafeSandboxHome(t *testing.T) {
 	root := t.TempDir()
 	external := t.TempDir()
-	if err := os.Symlink(external, filepath.Join(root, ".steiner")); err != nil {
-		t.Fatalf("symlink .steiner: %v", err)
-	}
+	mustSymlink(t, external, filepath.Join(root, ".steiner"))
 	sandboxHome := filepath.Join(root, ".steiner", "home")
 	args := BuildArgs(root, root, sandboxHome, "", nil, nil, "", true, config.PermissionsConfig{}, false)
 	if containsSeq(args, "--bind", sandboxHome, sandboxHome) {
@@ -275,9 +265,7 @@ func TestBuildArgs_ReadOnlyProject_SkipsUnsafeTmpBind(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(tmpDir), 0o755); err != nil {
 		t.Fatalf("mkdir tmp parent: %v", err)
 	}
-	if err := os.Symlink(t.TempDir(), tmpDir); err != nil {
-		t.Fatalf("symlink tmp dir: %v", err)
-	}
+	mustSymlink(t, t.TempDir(), tmpDir)
 	args := BuildArgs(root, root, filepath.Join(root, ".steiner", "home"), "", nil, nil, tmpDir, true, config.PermissionsConfig{}, false)
 	if containsSeq(args, "--bind", tmpDir, "/tmp") {
 		t.Fatalf("did not expect unsafe tmp bind: %v", args)
@@ -289,9 +277,7 @@ func TestBuildArgs_ReadOnlyProject_SkipsDanglingPlanModeDir(t *testing.T) {
 	if err := os.Mkdir(filepath.Join(root, ".steiner"), 0o755); err != nil {
 		t.Fatalf("mkdir .steiner: %v", err)
 	}
-	if err := os.Symlink(filepath.Join(root, "missing"), filepath.Join(root, ".steiner", "plans")); err != nil {
-		t.Fatalf("symlink plans: %v", err)
-	}
+	mustSymlink(t, filepath.Join(root, "missing"), filepath.Join(root, ".steiner", "plans"))
 	if err := os.Mkdir(filepath.Join(root, ".steiner", "security"), 0o755); err != nil {
 		t.Fatalf("mkdir security: %v", err)
 	}
@@ -436,9 +422,7 @@ func TestGitWritableBinds_SymlinkedGitDirRejected(t *testing.T) {
 	root := t.TempDir()
 	target := t.TempDir()
 
-	if err := os.Symlink(target, filepath.Join(root, ".git")); err != nil {
-		t.Fatalf("symlink .git: %v", err)
-	}
+	mustSymlink(t, target, filepath.Join(root, ".git"))
 
 	if binds := gitWritableBinds(root); binds != nil {
 		t.Errorf("expected nil binds when .git is a symlink, got %v", binds)
@@ -471,9 +455,7 @@ func TestGitWritableBinds_LinkedWorktreeThroughSymlinkResolves(t *testing.T) {
 	}
 
 	linkedGitDir := filepath.Join(t.TempDir(), "gitdir-link")
-	if err := os.Symlink(worktreeGitDir, linkedGitDir); err != nil {
-		t.Fatalf("symlink gitdir: %v", err)
-	}
+	mustSymlink(t, worktreeGitDir, linkedGitDir)
 	if err := os.WriteFile(filepath.Join(root, ".git"), []byte("gitdir: "+linkedGitDir+"\n"), 0o644); err != nil {
 		t.Fatalf("write .git pointer: %v", err)
 	}
@@ -498,9 +480,7 @@ func TestGitWritableBinds_PlainRepoThroughSymlinkedRootStillBinds(t *testing.T) 
 	}
 
 	linkedRoot := filepath.Join(t.TempDir(), "root-link")
-	if err := os.Symlink(realRoot, linkedRoot); err != nil {
-		t.Fatalf("symlink root: %v", err)
-	}
+	mustSymlink(t, realRoot, linkedRoot)
 
 	binds := gitWritableBinds(linkedRoot)
 	wantGitDir := filepath.Join(linkedRoot, ".git")
