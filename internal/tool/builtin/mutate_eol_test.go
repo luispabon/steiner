@@ -396,7 +396,8 @@ func TestMutateEOLViewAllocationDenseCRLF(t *testing.T) {
 		}
 	}
 	// The view copy plus exactly one int per pair. Growing collapsed by append
-	// would allocate about twice its final size in reallocations.
+	// allocates intermediate slices well beyond the final one, so this bound
+	// fails if presizing returns.
 	if limit := uint64(len(content)) + 8*uint64(pairs) + 1<<12; allocated > limit {
 		t.Errorf("lfView allocated %d bytes for %d dense CRLF pairs, want at most %d", allocated, pairs, limit)
 	}
@@ -408,14 +409,17 @@ func TestMutateEOLViewAssertionAllocation(t *testing.T) {
 
 	var matched int
 	allocated := measureAllocatedBytes(func() {
-		matched = countAssertionMatches(content, "x\n")
+		matched = countAssertionMatches(content, "\r\n\n")
 	})
-	if matched != 0 {
-		t.Fatalf("countAssertionMatches matched %d, want 0", matched)
+	// The text misses raw content but hits the collapsed view once per two
+	// adjacent newlines, which proves the fallback ran and counted rather than
+	// failing early.
+	if want := pairs / 2; matched != want {
+		t.Fatalf("countAssertionMatches matched %d, want %d", matched, want)
 	}
-	// The fallback builds only the collapsed view, about half this dense file.
-	// Building lfView's collapsed-offset map would add four more bytes per
-	// input byte, so a bound of the file size fails if that returns.
+	// The fallback builds only the LF view, half this dense file. It omits
+	// lfView's collapsed-offset map, which would add four bytes per input byte
+	// and exceed this bound.
 	if limit := uint64(len(content)); allocated > limit {
 		t.Errorf("countAssertionMatches allocated %d bytes for a %d byte CRLF file, want at most %d (view copy only)", allocated, len(content), limit)
 	}

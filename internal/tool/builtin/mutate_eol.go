@@ -92,8 +92,8 @@ func countAssertionMatches(content []byte, text string) int {
 		return 0
 	}
 	normalized := bytes.ReplaceAll(textBytes, []byte("\r\n"), []byte("\n"))
-	// Only the collapsed bytes are counted here, so build that view directly;
-	// the mapping offsets lfView also returns are not needed.
+	// The whole LF view is counted here; only the raw-offset mapping lfView
+	// also returns is omitted.
 	view := content
 	if bytes.Contains(content, []byte("\r\n")) {
 		view = bytes.ReplaceAll(content, []byte("\r\n"), []byte("\n"))
