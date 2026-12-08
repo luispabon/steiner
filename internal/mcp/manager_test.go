@@ -1164,7 +1164,8 @@ func TestFixtureWrapperHelperProcess(t *testing.T) {
 
 // TestFixtureWrapper exercises the fixtureserver wrapper's happy path from the
 // MCP test suite. The wrapper's edge-path tests live under testdata, which the
-// go tool skips in ./..., so those still need a direct run of that package.
+// go tool skips in ./..., so the Makefile test and test-race targets and the
+// Windows workflow Test step name that package explicitly.
 func TestFixtureWrapper(t *testing.T) {
 	dir := t.TempDir()
 	exe, err := os.Executable()

@@ -34,6 +34,7 @@ MCP tests are hermetic and CI-safe: loopback HTTP and local subprocesses only, w
 - `newTestMCPServer` (`http_test_support_test.go`) is the loopback HTTP server for HTTP tests.
 - `TestStdio` (`client_integration_test.go`) runs against `testdata/fixtureserver/main.go`, an SDK-free JSON-RPC peer.
 - `TestLifecycle*` (`lifecycle_test.go`) cover stdio child reaping, reconnect and its cap, timeouts without reconnect, and close during reconnect.
+- The `fixtureserver` wrapper edge-path tests (`testdata/fixtureserver/wrapper_unix_test.go`, `testdata/fixtureserver/wrapper_windows_test.go`) sit under `testdata`, which `./...` skips, so the `test` and `test-race` Makefile targets and the Windows workflow `Test` step name `./internal/mcp/testdata/fixtureserver` explicitly.
 - `status_sequence_test.go` gates out-of-order status reports: an older `connected` cannot supersede a newer `unavailable`, and a `connected` or `reconnecting` report delivered after `Close` or after the `Connect` context is cancelled is dropped while the `unavailable` abort still publishes.
 - `TestLifecycleGatedStatusOrdering` (`lifecycle_test.go`) runs the same ordering through the real reconnect worker with a gated status callback.
 - `process_windows_test.go` guards the Windows Job Object holder and the initial-connect, reconnect, and failed-connect paths with a re-exec helper that spawns a gated grandchild.

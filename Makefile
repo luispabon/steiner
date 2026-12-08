@@ -48,15 +48,16 @@ build-binaries-dev:
 	mkdir -p $(BIN_DIR)
 	$(CGO_BUILD_PREFIX)go build -ldflags="-X main.version=dev-$(SHA) -X main.commit=$(SHA) -X main.dirty=$(DIRTY) -X main.buildDate=$(BUILD_DATE) -X main.goVersion=$(GO_VERSION)" -o $(BIN_DIR)/steiner ./cmd/steiner
 
+# ./... skips testdata, so the wrapper fixture package is named explicitly.
 test:
-	go test ./...
+	go test ./... ./internal/mcp/testdata/fixtureserver
 
 # The default 1s race-runtime exit sleep adds ~1s to every test binary and
 # helper subprocess; 100ms (not 0) keeps a flush window so late race reports
 # still get out. Child processes inherit it via os.Environ(). Any GORACE options
 # the developer already set are preserved.
 test-race:
-	GORACE="$(GORACE) atexit_sleep_ms=100" go test -race ./...
+	GORACE="$(GORACE) atexit_sleep_ms=100" go test -race ./... ./internal/mcp/testdata/fixtureserver
 
 vet:
 	go vet ./...

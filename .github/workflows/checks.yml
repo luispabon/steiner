@@ -114,7 +114,7 @@ jobs:
 
       - name: Test
         if: ${{ !cancelled() }}
-        run: go test -timeout 20m ./...
+        run: go test -timeout 20m ./... ./internal/mcp/testdata/fixtureserver
 
       - name: Save Go caches
         if: github.ref == 'refs/heads/main' && !cancelled() && steps.go-cache-restore.outputs.cache-hit != 'true'
