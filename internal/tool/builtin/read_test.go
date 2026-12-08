@@ -620,7 +620,9 @@ func TestReadImageFile_OversizeStatCheck(t *testing.T) {
 }
 
 // TestReadResultPathUsesForwardSlashesOnWindows pins D9: result path fields use
-// forward slashes on Windows while error causes keep the native form.
+// forward slashes on Windows while error causes keep the native form. The result
+// path stays absolute, matching Linux, so the file tracker can resolve it
+// without the tool workdir.
 func TestReadResultPathUsesForwardSlashesOnWindows(t *testing.T) {
 	if runtime.GOOS != "windows" {
 		t.Skip("forward-slash result paths are Windows-specific; filepath.ToSlash is a no-op elsewhere")
@@ -644,8 +646,9 @@ func TestReadResultPathUsesForwardSlashesOnWindows(t *testing.T) {
 	if !ok {
 		t.Fatalf("result type = %T, want ReadResult", resultI)
 	}
-	if result.Path != "sub/note.txt" {
-		t.Errorf("Path = %q, want sub/note.txt", result.Path)
+	wantPath := filepath.ToSlash(filepath.Join(root, "sub", "note.txt"))
+	if result.Path != wantPath {
+		t.Errorf("Path = %q, want absolute slash path %q", result.Path, wantPath)
 	}
 
 	missingI, err := def.Handler(context.Background(), map[string]any{"path": `sub\missing.txt`})
