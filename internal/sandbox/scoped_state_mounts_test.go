@@ -37,9 +37,11 @@ func TestScopedStateMountsValidateSourcesAndDestinations(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	wantCacheSource := mustEvalSymlinks(t, filepath.Join(home, "cache"))
+	wantCacheDestination := mustEvalSymlinks(t, cache)
 	foundExternal := false
 	for _, mount := range mounts {
-		if mount.source == filepath.Join(home, "cache") && mount.destination == cache {
+		if mount.source == wantCacheSource && mount.destination == wantCacheDestination {
 			foundExternal = true
 		}
 	}
