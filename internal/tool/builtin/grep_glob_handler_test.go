@@ -176,15 +176,17 @@ func TestGrepGlobHandlerMalformedFileGlob(t *testing.T) {
 	toolDef := NewGrepTool(Env{WorkDir: root, PathPolicy: &policy})
 
 	tests := []struct {
-		name     string
-		glob     string
-		want     string
-		wantErr  bool
-		unixOnly bool
+		name        string
+		glob        string
+		want        string
+		wantErr     bool
+		unixOnly    bool
+		windowsOnly bool
 	}{
 		{name: "unterminated brace fails the call", glob: "aa{", wantErr: true},
 		{name: "empty group matches its prefix", glob: "aa{}", want: "aa"},
 		{name: "escaped brace matches a literal name", glob: `a\{b`, want: "a{b", unixOnly: true},
+		{name: "windows backslash before a brace is a separator", glob: `a\{b`, wantErr: true, windowsOnly: true},
 		{name: "brace in a class matches a literal name", glob: "[{]x", want: "{x"},
 	}
 
@@ -192,6 +194,9 @@ func TestGrepGlobHandlerMalformedFileGlob(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			if tt.unixOnly && runtime.GOOS == "windows" {
 				t.Skip("backslash is a path separator on windows, not an escape")
+			}
+			if tt.windowsOnly && runtime.GOOS != "windows" {
+				t.Skip("backslash is a separator only on windows")
 			}
 			input := map[string]any{
 				"pattern":     grepGlobHandlerNeedle,
@@ -205,6 +210,14 @@ func TestGrepGlobHandlerMalformedFileGlob(t *testing.T) {
 				}
 				if !strings.Contains(err.Error(), "invalid glob") {
 					t.Errorf("grep handler error = %q, want it to contain %q", err, "invalid glob")
+				}
+				msg := err.Error()
+				if runtime.GOOS == "windows" {
+					if !strings.Contains(msg, "[{]") || strings.Contains(msg, `\`) {
+						t.Errorf("grep handler error = %q, want character-class brace advice", msg)
+					}
+				} else if !strings.Contains(msg, `\{`) || strings.Contains(msg, "[{]") {
+					t.Errorf("grep handler error = %q, want backslash escape advice", msg)
 				}
 				return
 			}

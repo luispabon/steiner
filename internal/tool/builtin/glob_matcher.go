@@ -47,6 +47,27 @@ var errGlobPatternAbsolute = errors.New(`pattern must be relative to path; put t
 // a ".." segment.
 var errGlobPatternParent = errors.New(`pattern must not contain ".." segments; put the directory in path`)
 
+// windowsUnmatchedBraceError replaces the shared unmatched-brace advice on
+// Windows, where a backslash separates paths and cannot escape a brace. It
+// unwraps to globexpand.ErrUnmatchedBrace, so error identity is unchanged.
+type windowsUnmatchedBraceError struct{}
+
+func (windowsUnmatchedBraceError) Error() string {
+	return `unmatched brace in pattern; write a literal brace as [{] or [}]`
+}
+
+func (windowsUnmatchedBraceError) Unwrap() error { return globexpand.ErrUnmatchedBrace }
+
+// globExpandError substitutes the Windows unmatched-brace advice when windows
+// is true. Every other error, and the shared error on Unix, passes through
+// unchanged.
+func globExpandError(err error, windows bool) error {
+	if windows && errors.Is(err, globexpand.ErrUnmatchedBrace) {
+		return windowsUnmatchedBraceError{}
+	}
+	return err
+}
+
 func compileGlobMatcher(pattern string) (globMatcher, error) {
 	return compileGlobMatcherFor(pattern, runtime.GOOS == "windows")
 }
@@ -54,13 +75,15 @@ func compileGlobMatcher(pattern string) (globMatcher, error) {
 // compileGlobMatcherFor compiles pattern for the given separator convention.
 // Windows patterns treat a backslash as a path separator, so every backslash
 // becomes "/" before brace expansion and compilation; that leaves Windows
-// patterns without backslash escaping. Unix patterns keep escaping.
+// patterns without backslash escaping, and the unmatched-brace error names the
+// character-class form instead of a backslash escape. Unix patterns keep
+// escaping.
 func compileGlobMatcherFor(pattern string, windows bool) (globMatcher, error) {
 	pattern = normalizeGlobSeparators(pattern, windows)
 	pattern = normalizeGlobPattern(pattern)
 	forms, err := expandGlobForms(pattern)
 	if err != nil {
-		return globMatcher{}, err
+		return globMatcher{}, globExpandError(err, windows)
 	}
 	// "." segments are normalized per expanded form, so a brace alternative can
 	// carry its own dot segments instead of only a raw leading "./" being

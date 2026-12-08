@@ -24,7 +24,8 @@ import (
 // literal, and an unescaped brace with no counterpart is an error, so a literal
 // brace is written "\{" or "\}". On Windows a backslash separates path
 // segments instead, so it becomes "/" before expansion and Windows patterns
-// have no backslash escaping. An empty pattern yields a nil matcher.
+// have no backslash escaping; there the unmatched-brace error names the
+// character-class form "[{]" or "[}]". An empty pattern yields a nil matcher.
 func compileGrepFileGlob(fileGlob string) (glob.Glob, error) {
 	return compileGrepFileGlobFor(fileGlob, runtime.GOOS == "windows")
 }
@@ -38,7 +39,7 @@ func compileGrepFileGlobFor(fileGlob string, windows bool) (glob.Glob, error) {
 
 	forms, err := expandGrepGlobPatterns(fileGlob)
 	if err != nil {
-		return nil, fmt.Errorf("invalid glob: %w", err)
+		return nil, fmt.Errorf("invalid glob: %w", globExpandError(err, windows))
 	}
 
 	var matcher globSet

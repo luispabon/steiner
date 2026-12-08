@@ -38,9 +38,9 @@ Sub-agents get a per-type subset of these tools. MCP tools reach children only t
 
 ### Windows paths
 
-- `read`, `glob`, and `grep` accept an MSYS-style absolute path for `path`, such as `/c/Users/me/src`, and read it as `C:\Users\me\src` before policy and containment checks. `mutate` does the same for `path`, `from`, and `to`. Only a leading slash, one drive letter, and then a slash or the end of the path are translated (`/c` alone means `C:\`); patterns and bash commands are left alone.
+- `read`, `glob`, and `grep` accept an MSYS-style absolute path for `path`, such as `/c/Users/me/src`, and read it as `C:\Users\me\src` before policy and containment checks. `mutate` does the same for `path`, `from`, and `to`. Only a leading slash, one drive letter, and then a slash or the end of the path are translated (`/c` alone means `C:\`). `bash` is not translated: its `cwd` is resolved as a path inside the project root, so an MSYS-style `cwd` such as `/c/Users/me/src` names the project subdirectory `c/Users/me/src`; pass a native or project-relative path instead. Patterns and bash command text are left alone.
 - `read` and `mutate` result paths use `/`, matching `glob` and `grep` output: `read` returns a slash `path`, and `mutate` returns slash `paths`, `created`, `modified`, `deleted`, `moved`, and per-operation path fields. Path identity, comparisons, and error messages keep native separators.
-- In a `glob` `pattern` or grep `glob`, a backslash is a path separator, not an escape: `sub\deep\*.txt` means `sub/deep/*.txt`. Windows patterns therefore have no backslash escaping, so a literal brace is written as a character class, `[{]` or `[}]`, not `\{` or `\}`. A `glob` pattern that starts with a backslash is absolute and rejected like one starting with `/`; in grep it matches nothing.
+- In a `glob` `pattern` or grep `glob`, a backslash is a path separator, not an escape: `sub\deep\*.txt` means `sub/deep/*.txt`. Windows patterns therefore have no backslash escaping, so a literal brace is written as a character class, `[{]` or `[}]`, not `\{` or `\}`, and an unmatched-brace error names that form. A `glob` pattern that starts with a backslash is absolute and rejected like one starting with `/`; in grep it matches nothing.
 
 ## Glob patterns
 

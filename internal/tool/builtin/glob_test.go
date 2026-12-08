@@ -596,15 +596,17 @@ func TestGlobToolMalformedBraces(t *testing.T) {
 	toolDef := NewGlobTool(workspaceTestEnv(t, root, nil, nil))
 
 	tests := []struct {
-		name      string
-		pattern   string
-		want      string
-		wantErr   bool
-		unmatched bool
-		unixOnly  bool
+		name        string
+		pattern     string
+		want        string
+		wantErr     bool
+		unmatched   bool
+		unixOnly    bool
+		windowsOnly bool
 	}{
 		{name: "empty group matches its literal prefix", pattern: "aa{}", want: "aa"},
 		{name: "escaped open brace is literal", pattern: `a\{b`, want: "a{b", unixOnly: true},
+		{name: "windows backslash before a brace is a separator", pattern: `a\{b`, wantErr: true, unmatched: true, windowsOnly: true},
 		{name: "brace in a class is literal", pattern: "[{]x", want: "{x"},
 		{name: "trailing backslash matches nothing", pattern: `\`, want: "", unixOnly: true},
 		{name: "lone open brace", pattern: "{", wantErr: true, unmatched: true},
@@ -624,6 +626,9 @@ func TestGlobToolMalformedBraces(t *testing.T) {
 			if tt.unixOnly && runtime.GOOS == "windows" {
 				t.Skip("backslash is a path separator on windows, not an escape")
 			}
+			if tt.windowsOnly && runtime.GOOS != "windows" {
+				t.Skip("backslash is a separator only on windows")
+			}
 			resultI, err := toolDef.Handler(context.Background(), map[string]any{"pattern": tt.pattern})
 			if tt.wantErr {
 				if err == nil || !strings.Contains(err.Error(), "glob: ") {
@@ -631,6 +636,16 @@ func TestGlobToolMalformedBraces(t *testing.T) {
 				}
 				if got := errors.Is(err, globexpand.ErrUnmatchedBrace); got != tt.unmatched {
 					t.Errorf("Handler(%q) error = %v, errGlobUnmatchedBrace match = %v, want %v", tt.pattern, err, got, tt.unmatched)
+				}
+				if tt.unmatched {
+					msg := err.Error()
+					if runtime.GOOS == "windows" {
+						if !strings.Contains(msg, "[{]") || strings.Contains(msg, `\`) {
+							t.Errorf("Handler(%q) error = %q, want character-class brace advice", tt.pattern, msg)
+						}
+					} else if !strings.Contains(msg, `\{`) || strings.Contains(msg, "[{]") {
+						t.Errorf("Handler(%q) error = %q, want backslash escape advice", tt.pattern, msg)
+					}
 				}
 				return
 			}

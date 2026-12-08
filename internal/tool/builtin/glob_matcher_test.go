@@ -129,6 +129,40 @@ func TestGlobMatcherWindowsSeparators(t *testing.T) {
 	})
 }
 
+// TestGlobMatcherUnmatchedBraceAdvice pins the unmatched-brace guidance a
+// pattern receives. Unix keeps the shared backslash escape advice and its error
+// identity; a Windows pattern, where a backslash separates paths, is told to
+// write a literal brace as a character class, and still matches the shared
+// error through errors.Is.
+func TestGlobMatcherUnmatchedBraceAdvice(t *testing.T) {
+	t.Run("Unix keeps the shared error", func(t *testing.T) {
+		_, err := compileGlobMatcherFor(`a{b`, false)
+		if !errors.Is(err, globexpand.ErrUnmatchedBrace) {
+			t.Fatalf("compileGlobMatcherFor error = %v, want globexpand.ErrUnmatchedBrace", err)
+		}
+		if err != globexpand.ErrUnmatchedBrace {
+			t.Errorf("compileGlobMatcherFor error = %v, want the shared error unchanged", err)
+		}
+		if msg := err.Error(); !strings.Contains(msg, `\{`) || strings.Contains(msg, "[{]") {
+			t.Errorf("error = %q, want the shared backslash escape advice", msg)
+		}
+	})
+
+	t.Run("Windows names the character-class form", func(t *testing.T) {
+		_, err := compileGlobMatcherFor(`a\{b`, true)
+		if !errors.Is(err, globexpand.ErrUnmatchedBrace) {
+			t.Fatalf("compileGlobMatcherFor error = %v, want globexpand.ErrUnmatchedBrace", err)
+		}
+		msg := err.Error()
+		if !strings.Contains(msg, "[{]") || !strings.Contains(msg, "[}]") {
+			t.Errorf("error = %q, want the character-class literal-brace advice", msg)
+		}
+		if strings.Contains(msg, `\`) {
+			t.Errorf("error = %q, want no backslash escape advice on windows", msg)
+		}
+	})
+}
+
 // TestGlobMatcherPatternNormalization pins the pattern rules: "." segments are
 // dropped, including inside a brace alternative, an alternative left with
 // nothing matches nothing while an empty pattern, ".", or "./" means the

@@ -298,6 +298,16 @@ func TestCompileGrepFileGlobMalformedPatterns(t *testing.T) {
 				if got := errors.Is(err, globexpand.ErrUnmatchedBrace); got != tt.unmatched {
 					t.Errorf("compileGrepFileGlobFor(%q, %v) error = %v, errGlobUnmatchedBrace match = %v, want %v", tt.pattern, tt.windows, err, got, tt.unmatched)
 				}
+				if tt.unmatched {
+					msg := err.Error()
+					if tt.windows {
+						if !strings.Contains(msg, "[{]") || strings.Contains(msg, `\`) {
+							t.Errorf("compileGrepFileGlobFor(%q, windows) error = %q, want character-class brace advice", tt.pattern, msg)
+						}
+					} else if !strings.Contains(msg, `\{`) || strings.Contains(msg, "[{]") {
+						t.Errorf("compileGrepFileGlobFor(%q) error = %q, want backslash escape advice", tt.pattern, msg)
+					}
+				}
 				if matcher != nil {
 					t.Errorf("compileGrepFileGlobFor(%q, %v) matcher = %v, want nil", tt.pattern, tt.windows, matcher)
 				}
