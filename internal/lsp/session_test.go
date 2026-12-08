@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"path/filepath"
 	"slices"
 	"testing"
 	"time"
@@ -20,6 +21,10 @@ func targetRange() protocol.Range {
 	}
 }
 
+// hostPath renders a slash-separated fixture path the way uriToPath renders
+// paths in results: with the host's separator.
+func hostPath(p string) string { return filepath.FromSlash(p) }
+
 func TestSessionDefinitionRoundTrip(t *testing.T) {
 	t.Parallel()
 	target := uri.File("/src/target.go")
@@ -32,17 +37,17 @@ func TestSessionDefinitionRoundTrip(t *testing.T) {
 		{
 			name:   "single location",
 			result: &protocol.Location{URI: target, Range: targetRange()},
-			want:   []Location{{File: "/src/target.go", Line: 5, Column: 3, EndLine: 5, EndColumn: 10}},
+			want:   []Location{{File: hostPath("/src/target.go"), Line: 5, Column: 3, EndLine: 5, EndColumn: 10}},
 		},
 		{
 			name:   "location slice",
 			result: protocol.LocationSlice{{URI: target, Range: targetRange()}},
-			want:   []Location{{File: "/src/target.go", Line: 5, Column: 3, EndLine: 5, EndColumn: 10}},
+			want:   []Location{{File: hostPath("/src/target.go"), Line: 5, Column: 3, EndLine: 5, EndColumn: 10}},
 		},
 		{
 			name:   "definition links",
 			result: protocol.DefinitionLinkSlice{{TargetURI: target, TargetRange: targetRange(), TargetSelectionRange: targetRange()}},
-			want:   []Location{{File: "/src/target.go", Line: 5, Column: 3, EndLine: 5, EndColumn: 10}},
+			want:   []Location{{File: hostPath("/src/target.go"), Line: 5, Column: 3, EndLine: 5, EndColumn: 10}},
 		},
 		{
 			name:   "no result",
@@ -89,17 +94,17 @@ func TestSessionImplementationRoundTrip(t *testing.T) {
 		{
 			name:   "single location",
 			result: &protocol.Location{URI: target, Range: targetRange()},
-			want:   []Location{{File: "/src/target.go", Line: 5, Column: 3, EndLine: 5, EndColumn: 10}},
+			want:   []Location{{File: hostPath("/src/target.go"), Line: 5, Column: 3, EndLine: 5, EndColumn: 10}},
 		},
 		{
 			name:   "location slice",
 			result: protocol.LocationSlice{{URI: target, Range: targetRange()}},
-			want:   []Location{{File: "/src/target.go", Line: 5, Column: 3, EndLine: 5, EndColumn: 10}},
+			want:   []Location{{File: hostPath("/src/target.go"), Line: 5, Column: 3, EndLine: 5, EndColumn: 10}},
 		},
 		{
 			name:   "definition links",
 			result: protocol.DefinitionLinkSlice{{TargetURI: target, TargetRange: targetRange(), TargetSelectionRange: targetRange()}},
-			want:   []Location{{File: "/src/target.go", Line: 5, Column: 3, EndLine: 5, EndColumn: 10}},
+			want:   []Location{{File: hostPath("/src/target.go"), Line: 5, Column: 3, EndLine: 5, EndColumn: 10}},
 		},
 		{
 			name:   "no result",
@@ -146,17 +151,17 @@ func TestSessionTypeDefinitionRoundTrip(t *testing.T) {
 		{
 			name:   "single location",
 			result: &protocol.Location{URI: target, Range: targetRange()},
-			want:   []Location{{File: "/src/target.go", Line: 5, Column: 3, EndLine: 5, EndColumn: 10}},
+			want:   []Location{{File: hostPath("/src/target.go"), Line: 5, Column: 3, EndLine: 5, EndColumn: 10}},
 		},
 		{
 			name:   "location slice",
 			result: protocol.LocationSlice{{URI: target, Range: targetRange()}},
-			want:   []Location{{File: "/src/target.go", Line: 5, Column: 3, EndLine: 5, EndColumn: 10}},
+			want:   []Location{{File: hostPath("/src/target.go"), Line: 5, Column: 3, EndLine: 5, EndColumn: 10}},
 		},
 		{
 			name:   "definition links",
 			result: protocol.DefinitionLinkSlice{{TargetURI: target, TargetRange: targetRange(), TargetSelectionRange: targetRange()}},
-			want:   []Location{{File: "/src/target.go", Line: 5, Column: 3, EndLine: 5, EndColumn: 10}},
+			want:   []Location{{File: hostPath("/src/target.go"), Line: 5, Column: 3, EndLine: 5, EndColumn: 10}},
 		},
 		{
 			name:   "no result",
@@ -386,8 +391,8 @@ func TestSessionForwardsDiagnosticsAndProgress(t *testing.T) {
 	select {
 	case got := <-s.Diagnostics():
 		want := PublishedDiagnostics{
-			File:  "/src/broken.go",
-			Items: []Diagnostic{{File: "/src/broken.go", Line: 5, Column: 3, Severity: "warning", Source: "gopls", Message: "declared and not used: x", Code: "unusedvar"}},
+			File:  hostPath("/src/broken.go"),
+			Items: []Diagnostic{{File: hostPath("/src/broken.go"), Line: 5, Column: 3, Severity: "warning", Source: "gopls", Message: "declared and not used: x", Code: "unusedvar"}},
 		}
 		if got.File != want.File {
 			t.Errorf("file = %q, want %q", got.File, want.File)
@@ -643,7 +648,7 @@ func TestSessionWorkspaceSymbolFlat(t *testing.T) {
 		t.Fatalf("WorkspaceSymbol: got %d symbols, want 1", len(got))
 	}
 	want := SymbolInfo{
-		Location:  Location{File: "/src/target.go", Line: 5, Column: 3, EndLine: 5, EndColumn: 10},
+		Location:  Location{File: hostPath("/src/target.go"), Line: 5, Column: 3, EndLine: 5, EndColumn: 10},
 		Name:      "Foo",
 		Kind:      "function",
 		Container: "pkg",
@@ -724,7 +729,7 @@ func TestSessionWorkspaceSymbolLocationUriOnly(t *testing.T) {
 		t.Fatalf("WorkspaceSymbol: got %d symbols, want 1", len(got))
 	}
 	want := SymbolInfo{
-		Location: Location{File: "/src/target.go", Line: 1, Column: 1},
+		Location: Location{File: hostPath("/src/target.go"), Line: 1, Column: 1},
 		Name:     "Baz",
 		Kind:     "var",
 	}

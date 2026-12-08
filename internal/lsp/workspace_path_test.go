@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"sync"
 	"testing"
 	"time"
@@ -17,24 +18,36 @@ import (
 
 func TestAbsWorkspacePath(t *testing.T) {
 	t.Parallel()
+	root := t.TempDir()
+	outsideDir := t.TempDir()
+	outsideFile := filepath.Join(outsideDir, "main.go")
+	outsideUnclean := filepath.Join(outsideDir, "sub") + string(filepath.Separator) + ".." + string(filepath.Separator) + "main.go"
+
 	tests := []struct {
 		name      string
 		workspace string
 		file      string
 		want      string
 		wantErr   bool
+		posixOnly bool
 	}{
-		{name: "relative joins workspace", workspace: "/ws", file: "pkg/main.go", want: "/ws/pkg/main.go"},
-		{name: "relative is cleaned", workspace: "/ws", file: "./pkg/../main.go", want: "/ws/main.go"},
-		{name: "absolute is kept", workspace: "/ws", file: "/other/main.go", want: "/other/main.go"},
-		{name: "absolute is cleaned", workspace: "/ws", file: "/other/./sub/../main.go", want: "/other/main.go"},
+		{name: "relative joins workspace", workspace: "/ws", file: "pkg/main.go", want: filepath.FromSlash("/ws/pkg/main.go")},
+		{name: "relative is cleaned", workspace: "/ws", file: "./pkg/../main.go", want: filepath.FromSlash("/ws/main.go")},
+		{name: "native absolute is kept", workspace: root, file: outsideFile, want: outsideFile},
+		{name: "native absolute is cleaned", workspace: root, file: outsideUnclean, want: outsideFile},
+		{name: "native absolute without workspace is kept", workspace: "", file: outsideFile, want: outsideFile},
+		{name: "posix absolute is kept", workspace: "/ws", file: "/other/main.go", want: "/other/main.go", posixOnly: true},
+		{name: "posix absolute is cleaned", workspace: "/ws", file: "/other/./sub/../main.go", want: "/other/main.go", posixOnly: true},
 		{name: "empty file errors", workspace: "/ws", file: "  ", wantErr: true},
 		{name: "relative without workspace errors", workspace: "", file: "main.go", wantErr: true},
-		{name: "absolute without workspace is kept", workspace: "", file: "/main.go", want: "/main.go"},
+		{name: "posix absolute without workspace is kept", workspace: "", file: "/main.go", want: "/main.go", posixOnly: true},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			if tt.posixOnly && runtime.GOOS == "windows" {
+				t.Skip("POSIX-rooted paths are not absolute on windows")
+			}
 			got, err := absWorkspacePath(tt.workspace, tt.file)
 			if tt.wantErr {
 				if err == nil {
