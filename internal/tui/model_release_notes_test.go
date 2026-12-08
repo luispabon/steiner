@@ -636,7 +636,10 @@ func TestReleaseNotesHeldWaitingExemption(t *testing.T) {
 }
 
 func TestReleaseNotesTogglePreference(t *testing.T) {
+	// os.UserHomeDir reads USERPROFILE on Windows, so both are redirected to
+	// keep the prefs write out of the real profile.
 	t.Setenv("HOME", t.TempDir())
+	t.Setenv("USERPROFILE", t.TempDir())
 	m := releaseNotesTestModel(t, Config{Version: "1.2.3", FetchReleaseNotesFunc: func() (update.ReleaseNotes, error) {
 		return update.ReleaseNotes{}, nil
 	}})

@@ -32,10 +32,11 @@ func TestWalkDirEntries_FilePickerForceInclude(t *testing.T) {
 		}
 	}
 
-	entries, err := walkDirEntries(root)
+	walked, err := walkDirEntries(root)
 	if err != nil {
 		t.Fatalf("walkDirEntries: %v", err)
 	}
+	entries := slashEntries(walked)
 
 	for _, want := range []string{
 		".steiner/",

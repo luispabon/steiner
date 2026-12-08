@@ -8,9 +8,13 @@ import (
 
 func TestShortenAttachedImagePath(t *testing.T) {
 	t.Parallel()
-	testHomeDir := "/home/testuser"
+	// Fixture roots come from t.TempDir so they are absolute on every platform,
+	// which keeps the workspace-relative branch in play on Windows. Expectations
+	// use the native separators the renderer emits.
+	testHomeDir := t.TempDir()
 	workingDir := filepath.Join(testHomeDir, "project")
 	homeDir := testHomeDir
+	outsidePath := filepath.Join(t.TempDir(), "image.png")
 
 	tests := []struct {
 		name         string
@@ -27,7 +31,7 @@ func TestShortenAttachedImagePath(t *testing.T) {
 			workingDir:   workingDir,
 			homeDir:      homeDir,
 			maxWidth:     100,
-			want:         ".steiner/tmp/images/test.png",
+			want:         filepath.FromSlash(".steiner/tmp/images/test.png"),
 			wantEllipsis: false,
 		},
 		{
@@ -36,16 +40,16 @@ func TestShortenAttachedImagePath(t *testing.T) {
 			workingDir:   "",
 			homeDir:      homeDir,
 			maxWidth:     100,
-			want:         "~/other/place/image.png",
+			want:         filepath.Join("~", "other", "place", "image.png"),
 			wantEllipsis: false,
 		},
 		{
 			name:         "absolute path with no shortening",
-			filePath:     "/var/tmp/image.png",
+			filePath:     outsidePath,
 			workingDir:   workingDir,
 			homeDir:      homeDir,
 			maxWidth:     100,
-			want:         "/var/tmp/image.png",
+			want:         outsidePath,
 			wantEllipsis: false,
 		},
 		{
@@ -63,16 +67,16 @@ func TestShortenAttachedImagePath(t *testing.T) {
 			workingDir:   "",
 			homeDir:      homeDir,
 			maxWidth:     100,
-			want:         "~/photos/image.png",
+			want:         filepath.Join("~", "photos", "image.png"),
 			wantEllipsis: false,
 		},
 		{
 			name:         "relative working dir returns absolute path",
-			filePath:     "/absolute/path/image.png",
+			filePath:     outsidePath,
 			workingDir:   "relative/path",
 			homeDir:      homeDir,
 			maxWidth:     100,
-			want:         "/absolute/path/image.png",
+			want:         outsidePath,
 			wantEllipsis: false,
 		},
 	}
@@ -96,12 +100,12 @@ func TestShortenAttachedImagePath(t *testing.T) {
 
 func TestShortenAttachedImagePathWithRelativeCheck(t *testing.T) {
 	t.Parallel()
-	workingDir := "/home/user/project"
-	homeDir := "/home/user"
-	filePath := "/home/user/project/.steiner/tmp/images/test.png"
+	homeDir := t.TempDir()
+	workingDir := filepath.Join(homeDir, "project")
+	filePath := filepath.Join(workingDir, filepath.FromSlash(".steiner/tmp/images/test.png"))
 
 	got := shortenAttachedImagePath(filePath, workingDir, homeDir, 100)
-	want := ".steiner/tmp/images/test.png"
+	want := filepath.FromSlash(".steiner/tmp/images/test.png")
 	if got != want {
 		t.Errorf("shortenAttachedImagePath = %q, want %q", got, want)
 	}
@@ -109,10 +113,10 @@ func TestShortenAttachedImagePathWithRelativeCheck(t *testing.T) {
 
 func TestShortenAttachedImagePathEllipsis(t *testing.T) {
 	t.Parallel()
-	workingDir := "/home/user/project"
-	homeDir := "/home/user"
+	homeDir := t.TempDir()
+	workingDir := filepath.Join(homeDir, "project")
 	// Create a long path that will be shortened
-	filePath := "/home/user/project/.steiner/tmp/images/very_long_name_that_exceeds_limit.png"
+	filePath := filepath.Join(workingDir, filepath.FromSlash(".steiner/tmp/images/very_long_name_that_exceeds_limit.png"))
 
 	got := shortenAttachedImagePath(filePath, workingDir, homeDir, 15)
 	// Should contain middle-ellipsis
@@ -123,11 +127,11 @@ func TestShortenAttachedImagePathEllipsis(t *testing.T) {
 
 func TestShortenAttachedImagePathHomeRelative(t *testing.T) {
 	t.Parallel()
-	homeDir := "/home/user"
-	filePath := "/home/user/photos/image.png"
+	homeDir := t.TempDir()
+	filePath := filepath.Join(homeDir, "photos", "image.png")
 
 	got := shortenAttachedImagePath(filePath, "", homeDir, 100)
-	want := "~/photos/image.png"
+	want := filepath.Join("~", "photos", "image.png")
 	if got != want {
 		t.Errorf("shortenAttachedImagePath = %q, want %q", got, want)
 	}
