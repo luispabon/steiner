@@ -178,7 +178,7 @@ func TestPolicy_ResolvePath_BlocksOutsideRoot(t *testing.T) {
 	}{
 		{
 			name: "absolute path outside root",
-			path: outsidePolicyPath(t, "passwd"),
+			path: policyVolumePath(t, "passwd"),
 		},
 		{
 			name: "parent directory escape",
@@ -337,11 +337,11 @@ func TestPolicy_ResolvePath_ReadIgnoredWritableCheck(t *testing.T) {
 }
 
 func TestPolicy_EnsureAllowed_OutsideRoot(t *testing.T) {
-	policy := NewPathPolicy("/project", config.PathsConfig{ProjectRootOnly: true})
+	policy := NewPathPolicy(t.TempDir(), config.PathsConfig{ProjectRootOnly: true})
 
-	err := policy.ensureAllowed("/other/file.txt", false)
-	if err == nil {
-		t.Fatal("ensureAllowed(/other/file.txt) = nil, want error")
+	outside := policyVolumePath(t, "file.txt")
+	if err := policy.ensureAllowed(outside, false); err == nil {
+		t.Fatalf("ensureAllowed(%q) = nil, want error", outside)
 	}
 }
 
@@ -349,7 +349,7 @@ func TestPolicy_ResolvePath_SandboxTmpOutsideRoot(t *testing.T) {
 	root := t.TempDir()
 	// The sandbox tmp dir sits off /tmp so the rewrite cannot pull the outside
 	// paths into it on a POSIX host.
-	sandboxTmpDir := outsidePolicyPath(t, "sandbox-tmp")
+	sandboxTmpDir := policyVolumePath(t, "sandbox-tmp")
 
 	tests := []struct {
 		name          string
@@ -374,7 +374,7 @@ func TestPolicy_ResolvePath_SandboxTmpOutsideRoot(t *testing.T) {
 		},
 		{
 			name:          "path outside root and sandbox tmp is denied",
-			raw:           outsidePolicyPath(t, "passwd"),
+			raw:           policyVolumePath(t, "passwd"),
 			sandboxTmpDir: sandboxTmpDir,
 			wantErr:       true,
 		},
@@ -474,23 +474,30 @@ func TestPolicy_PreviewToolInput_Bash(t *testing.T) {
 }
 
 func TestPolicy_PreviewToolInput_ReadAllowsOutsideRoot(t *testing.T) {
-	policy := NewPathPolicy("/project", config.PathsConfig{ProjectRootOnly: true})
+	policy := NewPathPolicy(t.TempDir(), config.PathsConfig{ProjectRootOnly: true})
 
+	outside := policyVolumePath(t, "passwd")
 	preview, err := policy.previewToolInput("read", map[string]any{
-		"path": "/etc/passwd",
+		"path": outside,
 	})
 	if err != nil {
-		t.Fatalf("previewToolInput(read, /etc/passwd) error = %v, want nil", err)
+		t.Fatalf("previewToolInput(read, %q) error = %v, want nil", outside, err)
 	}
 	if preview.Tool != "read" {
 		t.Fatalf("Tool = %q, want 'read'", preview.Tool)
+	}
+	if len(preview.Fields) != 1 {
+		t.Fatalf("Fields len = %d, want 1", len(preview.Fields))
+	}
+	if got, want := preview.Fields[0].Value, outside; got != want {
+		t.Fatalf("Fields[0].Value = %q, want %q", got, want)
 	}
 }
 
 func TestPolicy_ResolveReadPath_AllowsOutsideRoot(t *testing.T) {
 	policy := NewPathPolicy(t.TempDir(), config.PathsConfig{ProjectRootOnly: true})
 
-	outside := outsidePolicyPath(t, "passwd")
+	outside := policyVolumePath(t, "passwd")
 	got, err := policy.ResolveReadPath(outside)
 	if err != nil {
 		t.Fatalf("ResolveReadPath(%q) error = %v, want nil", outside, err)
@@ -540,7 +547,7 @@ func TestPolicy_ResolveReadPath_NormalizesRelativePaths(t *testing.T) {
 func TestPolicy_ValidateToolInput_ReadAllowsOutsideRoot(t *testing.T) {
 	policy := NewPathPolicy(t.TempDir(), config.PathsConfig{ProjectRootOnly: true})
 
-	outside := outsidePolicyPath(t, "hostname")
+	outside := policyVolumePath(t, "hostname")
 	normalized, err := policy.ValidateToolInput("read", map[string]any{
 		"path": outside,
 	})
@@ -555,7 +562,7 @@ func TestPolicy_ValidateToolInput_ReadAllowsOutsideRoot(t *testing.T) {
 func TestPolicy_ValidateToolInput_MutateBlocksOutsideRoot(t *testing.T) {
 	policy := NewPathPolicy(t.TempDir(), config.PathsConfig{ProjectRootOnly: true})
 
-	outside := outsidePolicyPath(t, "passwd")
+	outside := policyVolumePath(t, "passwd")
 	_, err := policy.ValidateToolInput("mutate", map[string]any{
 		"operations": []any{
 			map[string]any{"type": "write", "path": outside, "content": "pwned"},
@@ -598,7 +605,7 @@ func TestPolicy_ValidateToolInput_MutateNormalizesOperationPaths(t *testing.T) {
 
 func TestPathPolicyError_Promptable_OutsideRoot(t *testing.T) {
 	policy := NewPathPolicy(t.TempDir(), config.PathsConfig{ProjectRootOnly: true})
-	outside := outsidePolicyPath(t, "passwd")
+	outside := policyVolumePath(t, "passwd")
 	_, err := policy.ResolvePath(outside, false)
 	if err == nil {
 		t.Fatalf("ResolvePath(%q) = nil, want error", outside)
@@ -664,7 +671,7 @@ func TestPathPolicy_WithoutRootContainment(t *testing.T) {
 		t.Fatalf("WithoutRootContainment().Root() = %q, want %q", relaxed.Root(), root)
 	}
 	// Root containment is off, so an outside absolute path is allowed.
-	outside := outsidePolicyPath(t, "passwd")
+	outside := policyVolumePath(t, "passwd")
 	if _, err := relaxed.ResolvePath(outside, false); err != nil {
 		t.Fatalf("relaxed.ResolvePath(%q) error = %v, want nil", outside, err)
 	}
@@ -741,40 +748,47 @@ func TestPathPolicy_WithoutRootContainment_KeepsPlanWriteLimits(t *testing.T) {
 }
 
 func TestPolicy_ResolvePath_RewritesTompPath(t *testing.T) {
-	skipOnWindows(t, "the /tmp sandbox rewrite needs an absolute /tmp")
 	sandboxTmpDir := "/var/tmp/steiner-session-123"
 	// Create policy with no root constraint so sandboxTmpDir can be written to
 	policy := NewPathPolicyWithSandbox("", config.PathsConfig{}, sandboxTmpDir)
+	unaffected := policyVolumePath(t, "file.txt")
 
 	tests := []struct {
-		name string
-		raw  string
-		want string
+		name        string
+		raw         string
+		want        string
+		skipWindows string
 	}{
 		{
-			name: "bare /tmp rewrites to sandboxTmpDir",
-			raw:  "/tmp",
-			want: sandboxTmpDir,
+			name:        "bare /tmp rewrites to sandboxTmpDir",
+			raw:         "/tmp",
+			want:        sandboxTmpDir,
+			skipWindows: "the /tmp sandbox rewrite needs an absolute /tmp",
 		},
 		{
-			name: "/tmp/file.txt rewrites to sandboxTmpDir/file.txt",
-			raw:  "/tmp/file.txt",
-			want: filepath.Join(sandboxTmpDir, "file.txt"),
+			name:        "/tmp/file.txt rewrites to sandboxTmpDir/file.txt",
+			raw:         "/tmp/file.txt",
+			want:        filepath.Join(sandboxTmpDir, "file.txt"),
+			skipWindows: "the /tmp sandbox rewrite needs an absolute /tmp",
 		},
 		{
-			name: "/tmp/subdir/file.txt rewrites to sandboxTmpDir/subdir/file.txt",
-			raw:  "/tmp/subdir/file.txt",
-			want: filepath.Join(sandboxTmpDir, "subdir/file.txt"),
+			name:        "/tmp/subdir/file.txt rewrites to sandboxTmpDir/subdir/file.txt",
+			raw:         "/tmp/subdir/file.txt",
+			want:        filepath.Join(sandboxTmpDir, "subdir/file.txt"),
+			skipWindows: "the /tmp sandbox rewrite needs an absolute /tmp",
 		},
 		{
 			name: "non-/tmp paths are unaffected",
-			raw:  "/project/file.txt",
-			want: "/project/file.txt",
+			raw:  unaffected,
+			want: unaffected,
 		},
 	}
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
+			if tc.skipWindows != "" {
+				skipOnWindows(t, tc.skipWindows)
+			}
 			got, err := policy.ResolvePath(tc.raw, false)
 			if err != nil {
 				t.Fatalf("ResolvePath(%q) error = %v", tc.raw, err)
@@ -790,19 +804,25 @@ func TestResolvePathTmpIdempotent(t *testing.T) {
 	tests := []struct {
 		name          string
 		sandboxTmpDir string
+		skipWindows   string
 	}{
 		{
 			name:          "sandboxTmpDir under /tmp",
 			sandboxTmpDir: t.TempDir(),
+			skipWindows:   "the /tmp sandbox rewrite needs an absolute /tmp",
 		},
 		{
 			name:          "sandboxTmpDir outside /tmp",
 			sandboxTmpDir: "/var/tmp/sandbox",
+			skipWindows:   "the /tmp sandbox rewrite needs an absolute /tmp",
 		},
 	}
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
+			if tc.skipWindows != "" {
+				skipOnWindows(t, tc.skipWindows)
+			}
 			policy := NewPathPolicyWithSandbox("", config.PathsConfig{}, tc.sandboxTmpDir)
 
 			first, err := policy.ResolvePath("/tmp/x", false)
@@ -824,34 +844,40 @@ func TestResolvePathTmpIdempotent(t *testing.T) {
 	}
 }
 func TestPolicy_ResolveReadPath_RewritesTompPath(t *testing.T) {
-	skipOnWindows(t, "the /tmp sandbox rewrite needs an absolute /tmp")
 	sandboxTmpDir := "/var/tmp/steiner-session-456"
 	policy := NewPathPolicyWithSandbox("/project", config.PathsConfig{}, sandboxTmpDir)
+	unaffected := policyVolumePath(t, "hostname")
 
 	tests := []struct {
-		name string
-		raw  string
-		want string
+		name        string
+		raw         string
+		want        string
+		skipWindows string
 	}{
 		{
-			name: "bare /tmp rewrites to sandboxTmpDir",
-			raw:  "/tmp",
-			want: sandboxTmpDir,
+			name:        "bare /tmp rewrites to sandboxTmpDir",
+			raw:         "/tmp",
+			want:        sandboxTmpDir,
+			skipWindows: "the /tmp sandbox rewrite needs an absolute /tmp",
 		},
 		{
-			name: "/tmp/file.txt rewrites to sandboxTmpDir/file.txt",
-			raw:  "/tmp/file.txt",
-			want: filepath.Join(sandboxTmpDir, "file.txt"),
+			name:        "/tmp/file.txt rewrites to sandboxTmpDir/file.txt",
+			raw:         "/tmp/file.txt",
+			want:        filepath.Join(sandboxTmpDir, "file.txt"),
+			skipWindows: "the /tmp sandbox rewrite needs an absolute /tmp",
 		},
 		{
 			name: "non-/tmp paths are unaffected",
-			raw:  "/etc/hostname",
-			want: "/etc/hostname",
+			raw:  unaffected,
+			want: unaffected,
 		},
 	}
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
+			if tc.skipWindows != "" {
+				skipOnWindows(t, tc.skipWindows)
+			}
 			got, err := policy.ResolveReadPath(tc.raw)
 			if err != nil {
 				t.Fatalf("ResolveReadPath(%q) error = %v", tc.raw, err)
@@ -864,7 +890,7 @@ func TestPolicy_ResolveReadPath_RewritesTompPath(t *testing.T) {
 }
 
 func TestPolicy_TmpPath_NoRewriteWhenSandboxTmpDirEmpty(t *testing.T) {
-	skipOnWindows(t, "/tmp is not an absolute path, so it resolves inside the policy root")
+	skipOnWindows(t, "an empty root only cleans /tmp, which changes its separators")
 	// Create policy with no root constraint to test /tmp paths when sandboxTmpDir is empty
 	policy := NewPathPolicy("", config.PathsConfig{})
 
@@ -893,24 +919,30 @@ func TestPolicy_TmpPath_NoRewriteWhenSandboxTmpDirEmpty(t *testing.T) {
 // survives the storage rewrite: a request for /tmp is recorded as virtual,
 // while a request naming the storage directory stays physical.
 func TestPathPolicy_WithVirtualTmpRequest(t *testing.T) {
-	skipOnWindows(t, "/tmp is not an absolute path, so the virtual /tmp tree is unreachable")
-	sandboxTmpDir := "/project/.steiner/tmp/sandbox-tmp/s1"
-	policy := NewPathPolicyWithSandbox("/project", config.PathsConfig{}, sandboxTmpDir)
+	// A temp-dir root would put every workspace path under /tmp on a POSIX host,
+	// where the rewrite prefix would match it, so the root sits off /tmp.
+	root := policyVolumePath(t, "root")
+	sandboxTmpDir := filepath.Join(root, ".steiner", "tmp", "sandbox-tmp", "s1")
+	policy := NewPathPolicyWithSandbox(root, config.PathsConfig{}, sandboxTmpDir)
 
 	tests := []struct {
-		name string
-		raw  string
-		want bool
+		name        string
+		raw         string
+		want        bool
+		skipWindows string
 	}{
-		{name: "bare /tmp is virtual", raw: "/tmp", want: true},
-		{name: "/tmp subpath is virtual", raw: "/tmp/sub/f.txt", want: true},
-		{name: "relative path into /tmp is virtual", raw: "../../tmp/f.txt", want: true},
-		{name: "relative storage path is physical", raw: ".steiner/tmp/sandbox-tmp/s1/f.txt"},
-		{name: "absolute storage path is physical", raw: sandboxTmpDir + "/f.txt"},
+		{name: "bare /tmp is virtual", raw: "/tmp", want: true, skipWindows: "the virtual /tmp tree needs an absolute /tmp"},
+		{name: "/tmp subpath is virtual", raw: "/tmp/sub/f.txt", want: true, skipWindows: "the virtual /tmp tree needs an absolute /tmp"},
+		{name: "relative path into /tmp is virtual", raw: "../../tmp/f.txt", want: true, skipWindows: "the virtual /tmp tree needs an absolute /tmp"},
+		{name: "relative storage path is physical", raw: filepath.Join(".steiner", "tmp", "sandbox-tmp", "s1", "f.txt")},
+		{name: "absolute storage path is physical", raw: filepath.Join(sandboxTmpDir, "f.txt")},
 		{name: "workspace path is physical", raw: "src/main.go"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
+			if tc.skipWindows != "" {
+				skipOnWindows(t, tc.skipWindows)
+			}
 			if got := policy.WithVirtualTmpRequest(tc.raw).VirtualTmpRequest(); got != tc.want {
 				t.Fatalf("WithVirtualTmpRequest(%q).VirtualTmpRequest() = %t, want %t", tc.raw, got, tc.want)
 			}
@@ -918,7 +950,7 @@ func TestPathPolicy_WithVirtualTmpRequest(t *testing.T) {
 	}
 
 	t.Run("policy without a sandbox tmp dir is never virtual", func(t *testing.T) {
-		plain := NewPathPolicy("/project", config.PathsConfig{})
+		plain := NewPathPolicy(root, config.PathsConfig{})
 		if plain.WithVirtualTmpRequest("/tmp").VirtualTmpRequest() {
 			t.Fatal("policy without a sandbox tmp dir reported a virtual /tmp request")
 		}

@@ -16,12 +16,15 @@ func skipOnWindows(t *testing.T, reason string) {
 	}
 }
 
-// outsidePolicyPath returns an absolute path under the filesystem root (the
-// drive root on Windows). That keeps it outside every t.TempDir policy root and
-// outside the /tmp sandbox rewrite on every platform, because a temp-dir sibling
-// would be rewritten into the sandbox when sandboxTmpDir is set. Nothing is
-// created on disk.
-func outsidePolicyPath(t *testing.T, name string) string {
+// policyVolumePath returns an absolute path under the filesystem root (the
+// drive root on Windows) joined with name. Such a path is outside every
+// t.TempDir root and outside the /tmp sandbox rewrite, which only matches paths
+// under /tmp: a temp-dir sibling would be rewritten into the sandbox when the
+// temp dir sits under /tmp. Tests use it for paths the policy must treat as
+// outside the project and, when the root itself must not sit under /tmp, as a
+// policy root. Nothing may be created or written at the returned path: on
+// Windows it sits at a volume root.
+func policyVolumePath(t *testing.T, name string) string {
 	t.Helper()
 	wd, err := os.Getwd()
 	if err != nil {
