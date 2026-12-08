@@ -18,5 +18,8 @@ func Attach(_ *exec.Cmd) (*Tree, error) {
 // Kill is a no-op on platforms without Job Object support.
 func (t *Tree) Kill() error { return nil }
 
+// Terminate is a no-op on platforms without Job Object support.
+func (t *Tree) Terminate(_ uint32) error { return nil }
+
 // Close is a no-op on platforms without Job Object support.
 func (t *Tree) Close() error { return nil }

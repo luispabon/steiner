@@ -63,8 +63,15 @@ func Attach(cmd *exec.Cmd) (*Tree, error) {
 	return &Tree{job: job}, nil
 }
 
-// Kill terminates every process in the tree. It is a no-op after Close.
+// Kill terminates every process in the tree with exit code 1.
+// It is a no-op after Close.
 func (t *Tree) Kill() error {
+	return t.Terminate(1)
+}
+
+// Terminate terminates every process in the tree, giving each the given exit
+// code. It is a no-op after Close.
+func (t *Tree) Terminate(exitCode uint32) error {
 	if t == nil {
 		return nil
 	}
@@ -73,7 +80,7 @@ func (t *Tree) Kill() error {
 	if t.closed {
 		return nil
 	}
-	if err := windows.TerminateJobObject(t.job, 1); err != nil {
+	if err := windows.TerminateJobObject(t.job, exitCode); err != nil {
 		return fmt.Errorf("terminate process tree: %w", err)
 	}
 	return nil

@@ -27,11 +27,14 @@ func TestProcessTreeLifecycle(t *testing.T) {
 	if err := nilTree.Kill(); err != nil {
 		t.Fatalf("nil Kill: %v", err)
 	}
+	if err := nilTree.Terminate(1); err != nil {
+		t.Fatalf("nil Terminate: %v", err)
+	}
 	if err := nilTree.Close(); err != nil {
 		t.Fatalf("nil Close: %v", err)
 	}
 
-	for _, mode := range []string{"kill", "close", "concurrent"} {
+	for _, mode := range []string{"kill", "terminate", "close", "concurrent"} {
 		t.Run(mode, func(t *testing.T) {
 			cmd, input, output := startTreeHelper(t)
 			tree, err := Attach(cmd)
@@ -54,9 +57,9 @@ func TestProcessTreeLifecycle(t *testing.T) {
 			if err != nil {
 				t.Fatalf("parse grandchild pid: %v", err)
 			}
-			rootHandle := openSyncProcess(t, uint32(cmd.Process.Pid))
+			rootHandle := openProcessHandle(t, uint32(cmd.Process.Pid))
 			t.Cleanup(func() { _ = windows.CloseHandle(rootHandle) })
-			grandchildHandle := openSyncProcess(t, uint32(grandchildPID))
+			grandchildHandle := openProcessHandle(t, uint32(grandchildPID))
 			t.Cleanup(func() { _ = windows.CloseHandle(grandchildHandle) })
 			switch mode {
 			case "kill":
@@ -65,6 +68,13 @@ func TestProcessTreeLifecycle(t *testing.T) {
 				}
 				if err := tree.Kill(); err != nil {
 					t.Fatalf("repeated Kill: %v", err)
+				}
+			case "terminate":
+				if err := tree.Terminate(terminateTestCode); err != nil {
+					t.Fatal(err)
+				}
+				if err := tree.Terminate(terminateTestCode); err != nil {
+					t.Fatalf("repeated Terminate: %v", err)
 				}
 			case "close":
 				if err := tree.Close(); err != nil {
@@ -76,22 +86,43 @@ func TestProcessTreeLifecycle(t *testing.T) {
 				if err := tree.Kill(); err != nil {
 					t.Fatalf("Kill after Close: %v", err)
 				}
+				if err := tree.Terminate(terminateTestCode); err != nil {
+					t.Fatalf("Terminate after Close: %v", err)
+				}
 			case "concurrent":
-				results := make(chan error, 2)
+				results := make(chan error, 3)
 				go func() { results <- tree.Kill() }()
+				go func() { results <- tree.Terminate(1) }()
 				go func() { results <- tree.Close() }()
-				for range 2 {
+				for range 3 {
 					if err := <-results; err != nil {
-						t.Fatalf("concurrent Kill/Close: %v", err)
+						t.Fatalf("concurrent Kill/Terminate/Close: %v", err)
 					}
 				}
 				if err := tree.Close(); err != nil {
 					t.Fatalf("repeated concurrent Close: %v", err)
 				}
 			}
-			waitExited(t, rootHandle)
-			waitExited(t, grandchildHandle)
+			// Closing the job does not promise an exit code; tree termination does.
+			switch mode {
+			case "kill":
+				waitExitCode(t, rootHandle, 1)
+				waitExitCode(t, grandchildHandle, 1)
+			case "terminate":
+				waitExitCode(t, rootHandle, terminateTestCode)
+				waitExitCode(t, grandchildHandle, terminateTestCode)
+			default:
+				waitExited(t, rootHandle)
+				waitExited(t, grandchildHandle)
+			}
 		})
+	}
+}
+
+func TestTerminateUnattachedTreeReportsError(t *testing.T) {
+	var tree Tree
+	if err := tree.Terminate(1); err == nil {
+		t.Fatal("Terminate on an unattached tree succeeded")
 	}
 }
 
@@ -108,7 +139,7 @@ func TestAttachExitedProcess(t *testing.T) {
 			}
 		}
 	})
-	processHandle := openSyncProcess(t, uint32(cmd.Process.Pid))
+	processHandle := openProcessHandle(t, uint32(cmd.Process.Pid))
 	defer windows.CloseHandle(processHandle)
 	waitExited(t, processHandle)
 	if _, err := Attach(cmd); err == nil {
@@ -171,13 +202,29 @@ func processTreeHelper() {
 	_ = cmd.Wait()
 }
 
-func openSyncProcess(t *testing.T, pid uint32) windows.Handle {
+// terminateTestCode is an exit code outside the ordinary 0 to 255 range and
+// outside the NTSTATUS crash range, so the assertion cannot pass by accident.
+const terminateTestCode uint32 = 0x53544D43
+
+func openProcessHandle(t *testing.T, pid uint32) windows.Handle {
 	t.Helper()
-	handle, err := windows.OpenProcess(windows.SYNCHRONIZE, false, pid)
+	handle, err := windows.OpenProcess(windows.SYNCHRONIZE|windows.PROCESS_QUERY_LIMITED_INFORMATION, false, pid)
 	if err != nil {
 		t.Fatalf("open process %d: %v", pid, err)
 	}
 	return handle
+}
+
+func waitExitCode(t *testing.T, handle windows.Handle, want uint32) {
+	t.Helper()
+	waitExited(t, handle)
+	var code uint32
+	if err := windows.GetExitCodeProcess(handle, &code); err != nil {
+		t.Fatalf("get exit code: %v", err)
+	}
+	if code != want {
+		t.Fatalf("exit code = %#x, want %#x", code, want)
+	}
 }
 
 func waitExited(t *testing.T, handle windows.Handle) {
