@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -45,18 +46,27 @@ func writeReexecWrapper(dir, name, envVar string) (string, []string, error) {
 	return fixtureserver.WriteWrapper(dir, name, envVar, exe)
 }
 
-// wrapperEnv parses the KEY=VALUE entries a wrapper returns into a map.
-func wrapperEnv(t *testing.T, env []string) map[string]string {
-	t.Helper()
+// parseWrapperEnv parses the KEY=VALUE entries a wrapper returns.
+func parseWrapperEnv(env []string) (map[string]string, error) {
 	out := make(map[string]string, len(env))
 	for _, entry := range env {
 		key, value, ok := strings.Cut(entry, "=")
 		if !ok {
-			t.Fatalf("wrapper env entry %q lacks '='", entry)
+			return nil, fmt.Errorf("wrapper env entry %q lacks '='", entry)
 		}
 		out[key] = value
 	}
-	return out
+	return out, nil
+}
+
+// wrapperEnv parses the KEY=VALUE entries a wrapper returns into a map.
+func wrapperEnv(t *testing.T, env []string) map[string]string {
+	t.Helper()
+	parsed, err := parseWrapperEnv(env)
+	if err != nil {
+		t.Fatalf("%v", err)
+	}
+	return parsed
 }
 
 // isolateHome returns a fresh temp directory to use as a helper's home, so a
@@ -67,9 +77,10 @@ func isolateHome(t *testing.T) string {
 }
 
 // mcpFixtureEnv returns the environment for a fixture server spec: a private
-// home plus the wrapper's env. extra is preserved, so fixture flags such as
-// STEINER_FIXTURE_STALL_HANDSHAKE still reach the server; the wrapper's own
-// entries win so a caller cannot stop the helper acting as the fixture server.
+// home plus the wrapper's env. Precedence is private home defaults, then extra
+// (so extra can override those defaults, for example to force a specific
+// HOME), then the wrapper's own entries, which win so a caller cannot stop the
+// helper acting as the fixture server. extra is never mutated.
 func mcpFixtureEnv(t *testing.T, extra map[string]string) map[string]string {
 	t.Helper()
 	built := buildMCPFixtureBinaryOnce()
@@ -90,6 +101,70 @@ func mcpFixtureEnv(t *testing.T, extra map[string]string) map[string]string {
 		env[key] = value
 	}
 	return env
+}
+
+func TestWrapperEnvParsesKeyValueEntries(t *testing.T) {
+	got := wrapperEnv(t, []string{"A=1", "B=x=y"})
+	want := map[string]string{"A": "1", "B": "x=y"}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("wrapperEnv = %v, want %v", got, want)
+	}
+	if got := wrapperEnv(t, nil); len(got) != 0 {
+		t.Errorf("wrapperEnv(nil) = %v, want empty", got)
+	}
+}
+
+func TestParseWrapperEnvRejectsEntryWithoutEquals(t *testing.T) {
+	if _, err := parseWrapperEnv([]string{"A=1", "BROKEN"}); err == nil {
+		t.Fatal("parseWrapperEnv accepted an entry without '='")
+	}
+}
+
+// TestMCPFixtureEnvMergePrecedence pins the order documented on mcpFixtureEnv:
+// private home defaults, then extra, then the wrapper's own env.
+func TestMCPFixtureEnvMergePrecedence(t *testing.T) {
+	env := mcpFixtureEnv(t, nil)
+	home := env["HOME"]
+	if home == "" {
+		t.Fatal("HOME = empty, want an isolated home")
+	}
+	for key, want := range map[string]string{
+		"USERPROFILE":  home,
+		"APPDATA":      filepath.Join(home, "AppData", "Roaming"),
+		"LOCALAPPDATA": filepath.Join(home, "AppData", "Local"),
+	} {
+		if got := env[key]; got != want {
+			t.Errorf("%s = %q, want %q", key, got, want)
+		}
+	}
+
+	callerHome := filepath.Join(t.TempDir(), "caller-home")
+	extra := map[string]string{
+		"STEINER_FIXTURE_STALL_HANDSHAKE": "1",
+		"HOME":                            callerHome,
+	}
+	env = mcpFixtureEnv(t, extra)
+	if got := env["HOME"]; got != callerHome {
+		t.Errorf("HOME = %q, want the extra override %q", got, callerHome)
+	}
+	if got := env["STEINER_FIXTURE_STALL_HANDSHAKE"]; got != "1" {
+		t.Errorf("fixture flag = %q, want 1", got)
+	}
+	wantExtra := map[string]string{
+		"STEINER_FIXTURE_STALL_HANDSHAKE": "1",
+		"HOME":                            callerHome,
+	}
+	if !reflect.DeepEqual(extra, wantExtra) {
+		t.Errorf("extra = %v, want the caller's map unchanged as %v", extra, wantExtra)
+	}
+
+	// The wrapper's entries exist only on Windows; there they must beat extra.
+	if runtime.GOOS == "windows" {
+		env = mcpFixtureEnv(t, map[string]string{fixtureserver.Env: "0"})
+		if got := env[fixtureserver.Env]; got != "1" {
+			t.Errorf("%s = %q, want the wrapper's 1 to win over extra", fixtureserver.Env, got)
+		}
+	}
 }
 
 // buildMCPFixture returns the path to the internal/mcp fixture server wrapper,

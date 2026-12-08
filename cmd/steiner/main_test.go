@@ -105,14 +105,27 @@ func TestMain(m *testing.M) {
 		}
 	}
 
-	oldHome := os.Getenv("HOME")
-	if err := os.Setenv("HOME", tmp); err != nil {
-		fmt.Fprintf(os.Stderr, "failed to set HOME for cmd tests: %v\n", err)
-		os.Exit(1)
+	// HOME alone does not isolate the profile on Windows, where the user config
+	// and cache directories come from USERPROFILE, APPDATA and LOCALAPPDATA.
+	// Point all of them at the temp dir so no test writes to the real profile.
+	profileEnv := map[string]string{
+		"HOME":         tmp,
+		"USERPROFILE":  tmp,
+		"APPDATA":      filepath.Join(tmp, "AppData", "Roaming"),
+		"LOCALAPPDATA": filepath.Join(tmp, "AppData", "Local"),
+	}
+	oldProfileEnv := make(map[string]string, len(profileEnv))
+	hadProfileEnv := make(map[string]bool, len(profileEnv))
+	for key, value := range profileEnv {
+		oldProfileEnv[key], hadProfileEnv[key] = os.LookupEnv(key)
+		if err := os.Setenv(key, value); err != nil {
+			fmt.Fprintf(os.Stderr, "failed to set %s for cmd tests: %v\n", key, err)
+			os.Exit(1)
+		}
 	}
 
-	// HOME above is a fresh temp dir with no trust store, and go test runs
-	// without a TTY, so every config.Load call would otherwise hit the
+	// The temp profile we set above is fresh with no trust store, and go test
+	// runs without a TTY, so every config.Load call would otherwise hit the
 	// project-trust hard error. Trust every project for the whole suite via
 	// the env escape hatch; project_trust_test.go clears it per-case with
 	// t.Setenv where it needs to exercise the untrusted path.
@@ -142,9 +155,11 @@ func TestMain(m *testing.M) {
 		fmt.Fprintf(os.Stderr, "failed to restore XDG_CACHE_HOME for cmd tests: %v\n", err)
 		os.Exit(1)
 	}
-	if err := os.Setenv("HOME", oldHome); err != nil {
-		fmt.Fprintf(os.Stderr, "failed to restore HOME for cmd tests: %v\n", err)
-		os.Exit(1)
+	for key, value := range oldProfileEnv {
+		if err := restoreEnv(key, value, hadProfileEnv[key]); err != nil {
+			fmt.Fprintf(os.Stderr, "failed to restore %s for cmd tests: %v\n", key, err)
+			os.Exit(1)
+		}
 	}
 	if err := os.Setenv("PATH", oldPath); err != nil {
 		fmt.Fprintf(os.Stderr, "failed to restore PATH for cmd tests: %v\n", err)
@@ -167,6 +182,26 @@ func TestMain(m *testing.M) {
 		}
 	}
 	os.Exit(code)
+}
+
+// TestTestMainIsolatesUserProfile proves the suite runs against the temp
+// profile rather than the developer's real one, which on Windows means
+// USERPROFILE, APPDATA and LOCALAPPDATA as well as HOME.
+func TestTestMainIsolatesUserProfile(t *testing.T) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		t.Fatalf("UserHomeDir: %v", err)
+	}
+	if !strings.Contains(home, "steiner-cmd-test") {
+		t.Errorf("UserHomeDir = %q, want the steiner-cmd-test temp profile", home)
+	}
+	if runtime.GOOS == "windows" {
+		for _, key := range []string{"APPDATA", "LOCALAPPDATA"} {
+			if dir := os.Getenv(key); !strings.HasPrefix(dir, home) {
+				t.Errorf("%s = %q, want it under %q", key, dir, home)
+			}
+		}
+	}
 }
 
 func TestVersionCommandPrintsVersion(t *testing.T) {
