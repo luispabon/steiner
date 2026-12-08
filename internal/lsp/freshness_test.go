@@ -89,7 +89,7 @@ func TestDefinitionsReachesServerAfterRelatedFileEdit(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Definitions (before edit): %v", err)
 	}
-	if len(first.Locations) != 1 || first.Locations[0].File != "/old_target.go" {
+	if len(first.Locations) != 1 || first.Locations[0].File != hostPath("/old_target.go") {
 		t.Fatalf("Definitions (before edit): got %+v, want the old target", first.Locations)
 	}
 
@@ -105,7 +105,7 @@ func TestDefinitionsReachesServerAfterRelatedFileEdit(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Definitions (after edit): %v", err)
 	}
-	if len(second.Locations) != 1 || second.Locations[0].File != "/new_target.go" {
+	if len(second.Locations) != 1 || second.Locations[0].File != hostPath("/new_target.go") {
 		t.Fatalf("Definitions (after edit): got %+v, want the new target", second.Locations)
 	}
 
@@ -149,7 +149,7 @@ func TestReferencesRepeatedCallReachesServer(t *testing.T) {
 			if err != nil {
 				t.Fatalf("References (includeDecl=%t, call %d): %v", includeDecl, call, err)
 			}
-			if len(res.Locations) != 1 || res.Locations[0].File != "/ref.go" {
+			if len(res.Locations) != 1 || res.Locations[0].File != hostPath("/ref.go") {
 				t.Fatalf("References (includeDecl=%t, call %d): got %+v, want the server answer", includeDecl, call, res.Locations)
 			}
 			wantCalls++
@@ -207,7 +207,7 @@ func TestDefinitionsNextQueryAfterEditDuringRequestIsFresh(t *testing.T) {
 	if first.err != nil {
 		t.Fatalf("Definitions (in flight): %v", first.err)
 	}
-	if len(first.result.Locations) != 1 || first.result.Locations[0].File != "/before.go" {
+	if len(first.result.Locations) != 1 || first.result.Locations[0].File != hostPath("/before.go") {
 		t.Fatalf("Definitions (in flight): got %+v, want the pre-edit answer", first.result.Locations)
 	}
 
@@ -218,7 +218,7 @@ func TestDefinitionsNextQueryAfterEditDuringRequestIsFresh(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Definitions (after edit): %v", err)
 	}
-	if len(second.Locations) != 1 || second.Locations[0].File != "/after.go" {
+	if len(second.Locations) != 1 || second.Locations[0].File != hostPath("/after.go") {
 		t.Fatalf("Definitions (after edit): got %+v, want the post-edit answer", second.Locations)
 	}
 
