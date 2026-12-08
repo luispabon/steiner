@@ -27,6 +27,9 @@ var builtinExcludeComponents = func() map[string]struct{} {
 // configured component pattern is still excluded.
 //
 // Paths are compared lexically: symlinks are neither followed nor resolved.
+// On Windows, 8.3 short names in the workspace root, configured exclusions and
+// walk entries are treated as aliases of their long form, so exclusions cannot
+// be bypassed by spelling a path through a short name.
 // Callers must pass absPath and walkRoot in the same form (lexically cleaned or
 // symlink-resolved) as workspaceRoot and the configured exclude paths.
 //
@@ -60,7 +63,9 @@ var builtinExcludeComponents = func() map[string]struct{} {
 // The zero value excludes nothing.
 type WorkspaceExcluder struct {
 	workspaceRoot       string
+	workspaceRootLong   string
 	excludePaths        []string
+	excludePathsLong    []string
 	slashPatterns       []workspacePattern
 	componentPatterns   []glob.Glob
 	forceInclude        map[string]struct{}
@@ -98,8 +103,10 @@ func newWorkspaceExcluder(workspaceRoot string, excludePaths, excludePatterns, i
 	}
 	if workspaceRoot != "" {
 		e.workspaceRoot = normalizeWorkspacePath(workspaceRoot, windows)
+		e.workspaceRootLong = normalizeWorkspacePath(expandShortNames(workspaceRoot), windows)
 	}
 	e.excludePaths = workspaceExcludePaths(e.workspaceRoot, excludePaths, windows)
+	e.excludePathsLong = expandWorkspaceExcludePaths(e.excludePaths, windows)
 	var invalid invalidExcludeReport
 	e.slashPatterns, e.componentPatterns, invalid = compileWorkspaceExcludePatterns(excludePatterns, windows)
 	e.invalidPatterns = invalid.entries
@@ -128,13 +135,23 @@ func (e WorkspaceExcluder) ExcludeEntry(walkRoot, absPath string, isDir bool) bo
 		return false
 	}
 	path := normalizeWorkspacePath(absPath, e.caseInsensitive)
-	for _, prefix := range e.excludePaths {
-		if exactPathMatch(path, prefix) {
-			return true
+	// The same entry reached through an 8.3 short name is the same exclusion, so
+	// match both spellings against both spellings of each rule.
+	var alias string
+	if e.caseInsensitive {
+		alias = normalizeWorkspacePath(expandShortNames(absPath), e.caseInsensitive)
+		if alias == path {
+			alias = ""
 		}
 	}
+	if exactExclusionMatch(path, e.excludePaths, e.excludePathsLong) {
+		return true
+	}
+	if alias != "" && exactExclusionMatch(alias, e.excludePaths, e.excludePathsLong) {
+		return true
+	}
 
-	workspaceRel, inWorkspace := e.workspaceRel(path)
+	workspaceRel, inWorkspace := e.workspaceRel(path, alias)
 	walkRel := e.walkRel(walkRoot, path, workspaceRel)
 
 	patternRel := walkRel
@@ -164,17 +181,45 @@ func (e WorkspaceExcluder) active() bool {
 	return e.builtins || e.workspaceRoot != "" || len(e.excludePaths) > 0 || len(e.slashPatterns) > 0 || len(e.componentPatterns) > 0
 }
 
-// workspaceRel returns path relative to the workspace root as a slash path.
-// The second result is false when path is not inside the workspace.
-func (e WorkspaceExcluder) workspaceRel(path string) (string, bool) {
-	if e.workspaceRoot == "" {
-		return "", false
+// workspaceRel returns path relative to the workspace root as a slash path. It
+// tries every spelling of the root against every spelling of the entry, so an
+// 8.3 short-name alias cannot hide an entry from the workspace rules. The
+// second result is false when path is not inside the workspace.
+func (e WorkspaceExcluder) workspaceRel(path, alias string) (string, bool) {
+	for _, root := range pathSpellings(e.workspaceRoot, e.workspaceRootLong) {
+		for _, candidate := range pathSpellings(path, alias) {
+			rel, err := filepath.Rel(root, candidate)
+			if err != nil {
+				continue
+			}
+			if slash, ok := relativeSlash(rel); ok {
+				return slash, true
+			}
+		}
 	}
-	rel, err := filepath.Rel(e.workspaceRoot, path)
-	if err != nil {
-		return "", false
+	return "", false
+}
+
+// pathSpellings returns the distinct non-empty spellings of a path.
+func pathSpellings(primary, alias string) []string {
+	if primary == "" {
+		return nil
 	}
-	return relativeSlash(rel)
+	if alias == "" || alias == primary {
+		return []string{primary}
+	}
+	return []string{primary, alias}
+}
+
+// exactExclusionMatch reports whether path matches any configured exclusion
+// path or its 8.3-expanded form.
+func exactExclusionMatch(path string, excludePaths, excludePathsLong []string) bool {
+	for i, prefix := range excludePaths {
+		if exactPathMatch(path, prefix) || exactPathMatch(path, excludePathsLong[i]) {
+			return true
+		}
+	}
+	return false
 }
 
 // walkRel returns path relative to the walk root as a slash path, falling back
@@ -313,6 +358,16 @@ func workspaceExcludePaths(workspaceRoot string, excludePaths []string, windows 
 		cleaned = append(cleaned, path)
 	}
 	return cleaned
+}
+
+// expandWorkspaceExcludePaths returns each normalised exclusion path with 8.3
+// short names expanded, in the same order, so matching can try both spellings.
+func expandWorkspaceExcludePaths(paths []string, windows bool) []string {
+	long := make([]string, len(paths))
+	for i, path := range paths {
+		long[i] = normalizeWorkspacePath(expandShortNames(path), windows)
+	}
+	return long
 }
 
 // workspacePathIsAbs reports whether path is absolute, including Windows drive
