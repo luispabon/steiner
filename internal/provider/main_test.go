@@ -9,6 +9,11 @@ import (
 	"time"
 )
 
+// claudeSubProbeModeEnv selects the opt-in live probe, which drives the
+// operator's real signed-in Claude CLI. It lives here, untagged, so TestMain
+// can exempt a probe run from the profile redirect.
+const claudeSubProbeModeEnv = "STEINER_CLAUDESUB_PROBE"
+
 func TestMain(m *testing.M) {
 	// A cancelled delivery drains the interrupted CLI turn; tests that exercise
 	// the fallback path would each wait out the full bound, so shorten it here.
@@ -36,10 +41,11 @@ func TestMain(m *testing.M) {
 	// usage-stats, quota and catalog stores read XDG_STATE_HOME. XDG_CACHE_HOME
 	// also roots the models.dev cache seeded below.
 	profileEnv := []struct {
-		name   string
-		target string
-		old    string
-		set    bool
+		name    string
+		target  string
+		old     string
+		set     bool
+		applied bool
 	}{
 		{name: "HOME", target: tmp},
 		{name: "USERPROFILE", target: tmp},
@@ -49,12 +55,17 @@ func TestMain(m *testing.M) {
 		{name: "XDG_STATE_HOME", target: filepath.Join(tmp, ".local", "state")},
 		{name: "XDG_CACHE_HOME", target: tmp},
 	}
-	for i := range profileEnv {
-		env := &profileEnv[i]
-		env.old, env.set = os.LookupEnv(env.name)
-		if err := os.Setenv(env.name, env.target); err != nil {
-			fmt.Fprintf(os.Stderr, "failed to set %s: %v\n", env.name, err)
-			os.Exit(1)
+	// Live probe runs need the operator's real Claude profile, so they keep the
+	// real profile dirs; only the cache above is redirected for them.
+	if os.Getenv(claudeSubProbeModeEnv) == "" {
+		for i := range profileEnv {
+			env := &profileEnv[i]
+			env.old, env.set = os.LookupEnv(env.name)
+			if err := os.Setenv(env.name, env.target); err != nil {
+				fmt.Fprintf(os.Stderr, "failed to set %s: %v\n", env.name, err)
+				os.Exit(1)
+			}
+			env.applied = true
 		}
 	}
 	if err := seedModelsDevCacheDir(tmp, "{}"); err != nil {
@@ -65,6 +76,9 @@ func TestMain(m *testing.M) {
 	code := m.Run()
 
 	for _, env := range profileEnv {
+		if !env.applied {
+			continue
+		}
 		if env.set {
 			err = os.Setenv(env.name, env.old)
 		} else {
@@ -85,6 +99,9 @@ func TestMain(m *testing.M) {
 // TestTestMainRedirectsProfileEnv proves the suite runs against the temp
 // profile rather than the developer's real one.
 func TestTestMainRedirectsProfileEnv(t *testing.T) {
+	if os.Getenv(claudeSubProbeModeEnv) != "" {
+		t.Skip("live probe run keeps the real profile")
+	}
 	home, err := os.UserHomeDir()
 	if err != nil {
 		t.Fatalf("UserHomeDir: %v", err)

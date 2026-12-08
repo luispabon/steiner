@@ -33,7 +33,6 @@ import (
 // Probe gating, defaults and bounds. The probe spends real subscription quota
 // only in run mode, and run mode is the only mode that starts a CLI process.
 const (
-	claudeSubProbeModeEnv            = "STEINER_CLAUDESUB_PROBE"
 	claudeSubProbeAckEnv             = "STEINER_CLAUDESUB_PROBE_ACK"
 	claudeSubProbeAckValue           = "i-accept-live-requests"
 	claudeSubProbeModelEnv           = "STEINER_CLAUDESUB_PROBE_MODEL"
