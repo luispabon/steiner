@@ -668,6 +668,13 @@ type emptyJoin struct{}
 func (emptyJoin) Error() string   { return "signal: killed" }
 func (emptyJoin) Unwrap() []error { return nil }
 
+// nilBranchJoin is a multi-error whose only branch is nil and whose text carries
+// a shutdown marker, so the filter must reject it on the branch.
+type nilBranchJoin struct{}
+
+func (nilBranchJoin) Error() string   { return "signal: killed" }
+func (nilBranchJoin) Unwrap() []error { return []error{nil} }
+
 // TestIsExpectedShutdownErr pins the shutdown filter: a chain with no join keeps
 // the pre-join checks (errors.Is across the chain, forced termination, and the
 // error text), while any join reachable through single Unwrap links must have
@@ -705,7 +712,14 @@ func TestIsExpectedShutdownErr(t *testing.T) {
 		{name: "nested expected join", err: errors.Join(io.EOF, fmt.Errorf("x: %w", errors.Join(context.Canceled, errors.New("no such process")))), want: true},
 		{name: "join of custom Is chains", err: errors.Join(isEOFWrapper{cause: boom}, io.EOF), want: true},
 		{name: "empty join", err: emptyJoin{}, want: false},
+		{name: "join with a nil branch", err: nilBranchJoin{}, want: false},
 		{name: "join with an unexpected branch", err: errors.Join(io.EOF, context.DeadlineExceeded), want: false},
+		// A simple chain keeps the pre-join whole-chain checks, so an existing
+		// expected marker still classifies a real exit status 1 as expected. This
+		// is the legacy limit; join branches are the only place a marker cannot
+		// win.
+		{name: "legacy: killed text over exit status 1", err: fmt.Errorf("signal: killed during close: %w", exit1), want: true},
+		{name: "legacy: custom Is over exit status 1", err: isEOFWrapper{cause: exit1}, want: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if got := isExpectedShutdownErr(tc.err); got != tc.want {

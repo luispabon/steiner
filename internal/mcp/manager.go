@@ -418,8 +418,9 @@ func (m *Manager) close() error {
 // These checks read the whole chain, so a chain with no join classifies exactly
 // as before. Any join reachable through single Unwrap links must also have every
 // branch accepted, so a real failure beside an expected outcome still surfaces
-// and a wrapper's own Is or text cannot approve the join. Anything else,
-// including any other exit status, is unexpected.
+// and a wrapper's own Is or text cannot approve the join. A bare exit status 1,
+// or any exit status that carries none of these markers, is unexpected; on a
+// simple chain a wrapper's own Is or text still decides, as it always has.
 func isExpectedShutdownErr(err error) bool {
 	if err == nil {
 		return true

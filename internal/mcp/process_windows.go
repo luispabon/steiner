@@ -20,8 +20,10 @@ import (
 // tell it from a real failure. It stays outside the ordinary 0-255 range,
 // avoids STILL_ACTIVE (259) and exit(-1) (0xFFFFFFFF), avoids the NTSTATUS
 // crash range (0xC0000000 and above), and stays below 0x80000000 so the code
-// reads the same on every GOARCH. Only a server that exits with this code on
-// its own is masked, and only at manager shutdown.
+// reads the same on every GOARCH. The code marks our own termination wherever
+// the holder produces it; only the shutdown filter in Manager.Close reads it as
+// an expected outcome, so a server that exits with it on its own is masked only
+// there.
 const forcedShutdownExitCode uint32 = 0x53544D43 // "STMC"
 
 // windowsProcessTree holds one stdio command's Job Object. Attach, kill, and

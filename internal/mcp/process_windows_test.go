@@ -332,6 +332,11 @@ func TestWindowsIsExpectedShutdownErr(t *testing.T) {
 		{name: "wrapped As adapter over the sentinel", err: fmt.Errorf("close: %w", exitAsAdapter{exit: sentinel()}), forced: true, expected: true},
 		{name: "As adapter over exit status 1", err: exitAsAdapter{exit: exitCodeErr(t, 1)}, forced: false, expected: false},
 		{name: "As adapter over a mixed join", err: exitAsAdapter{exit: sentinel(), cause: errors.Join(exitCodeErr(t, 1), errors.New("x"))}, forced: false, expected: false},
+		// A simple chain keeps the pre-join errors.As check on the whole chain,
+		// so an adapter that exposes the sentinel still classifies a real exit
+		// status 1 cause as expected. This is the legacy limit; a join branch is
+		// the only place the sentinel cannot win.
+		{name: "legacy: As adapter sentinel over exit status 1", err: exitAsAdapter{exit: sentinel(), cause: exitCodeErr(t, 1)}, forced: true, expected: true},
 		{name: "sentinel joined with a failure", err: errors.Join(sentinel(), errors.New("write failed")), forced: false, expected: false},
 		{name: "wrapped joined sentinel with a failure", err: fmt.Errorf("close session: %w", errors.Join(sentinel(), errors.New("write failed"))), forced: false, expected: false},
 		{name: "all sentinel join", err: errors.Join(sentinel(), sentinel()), forced: true, expected: true},
