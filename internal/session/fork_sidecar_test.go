@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -93,8 +94,11 @@ func assertFileMode(t *testing.T, path string, want os.FileMode) {
 	if err != nil {
 		t.Fatalf("stat %s: %v", path, err)
 	}
-	if mode := info.Mode().Perm(); mode != want {
-		t.Errorf("%s mode = %o, want %o", path, mode, want)
+	// Windows synthesizes mode bits from the read-only attribute.
+	if runtime.GOOS != "windows" {
+		if mode := info.Mode().Perm(); mode != want {
+			t.Errorf("%s mode = %o, want %o", path, mode, want)
+		}
 	}
 }
 
