@@ -652,6 +652,45 @@ func TestManagerConnect(t *testing.T) {
 	})
 }
 
+// TestIsExpectedShutdownErr keeps the shutdown filter narrow: outcomes the
+// shutdown itself causes stay filtered, while a real process failure, including
+// exit status 1, still surfaces from Close.
+func TestIsExpectedShutdownErr(t *testing.T) {
+	if !isExpectedShutdownErr(nil) {
+		t.Error("nil error is not treated as an expected shutdown")
+	}
+	for _, err := range []error{io.EOF, context.Canceled} {
+		if !isExpectedShutdownErr(err) {
+			t.Errorf("isExpectedShutdownErr(%v) = false, want true", err)
+		}
+	}
+	for _, text := range []string{"signal: killed", "no such process"} {
+		if !isExpectedShutdownErr(errors.New(text)) {
+			t.Errorf("isExpectedShutdownErr(%q) = false, want true", text)
+		}
+	}
+
+	t.Run("real exit status 1 is unexpected", func(t *testing.T) {
+		err := exitCodeErr(t, 1)
+		if isExpectedShutdownErr(err) {
+			t.Errorf("isExpectedShutdownErr(%v) = true, want false", err)
+		}
+		if isForcedTerminationErr(err) {
+			t.Errorf("isForcedTerminationErr(%v) = true, want false", err)
+		}
+	})
+
+	t.Run("exit status text alone is unexpected", func(t *testing.T) {
+		err := errors.New("exit status 1")
+		if isExpectedShutdownErr(err) {
+			t.Errorf("isExpectedShutdownErr(%v) = true, want false", err)
+		}
+		if isForcedTerminationErr(err) {
+			t.Errorf("isForcedTerminationErr(%v) = true, want false", err)
+		}
+	})
+}
+
 // TestManagerInertWithZeroServers proves an enabled-but-empty MCP config is
 // inert: no state is recorded, no callbacks fire, and WaitInit returns
 // immediately, so no exec/network is possible by construction.
@@ -1243,10 +1282,10 @@ func TestMain(m *testing.M) {
 }
 
 // helperChild reports whether this copy was launched to run an intentional
-// helper test: the wrapper negative control or a Windows process-tree helper.
-// Fixture children are recognized before this check.
+// helper test: the wrapper negative control, a Windows process-tree helper, or
+// an exit-status helper. Fixture children are recognized before this check.
 func helperChild() bool {
-	return os.Getenv(fixtureWrapperChildEnv) != "" || os.Getenv(treeHelperEnv) != ""
+	return os.Getenv(fixtureWrapperChildEnv) != "" || os.Getenv(treeHelperEnv) != "" || os.Getenv(exitHelperEnv) != ""
 }
 
 // buildFixture returns the fixture server wrapper written by TestMain.

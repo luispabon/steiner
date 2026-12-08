@@ -8,6 +8,11 @@ import (
 	"time"
 )
 
+// isForcedTerminationErr is always false on Unix: a forced shutdown surfaces as
+// "signal: killed" from reaping the process group, which isExpectedShutdownErr
+// already treats as expected.
+func isForcedTerminationErr(error) bool { return false }
+
 // applyProcessGroup makes the child a process-group leader and kills the whole
 // group on cancellation. The NEGATED pid targets the process group, not the
 // single child, so grandchildren spawned by the server do not outlive the

@@ -3,13 +3,24 @@
 package mcp
 
 import (
+	"errors"
 	"log/slog"
 	"os/exec"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/luispabon/steiner/internal/proctree"
 )
+
+// forcedShutdownExitCode is the exit status the holder gives a server's Job
+// Object when steiner terminates the tree at shutdown, so isExpectedShutdownErr
+// can tell our own termination from a real failure. It stays outside the
+// ordinary 0-255 range, avoids STILL_ACTIVE (259) and exit(-1) (0xFFFFFFFF),
+// avoids the NTSTATUS crash range (0xC0000000 and above), and stays below
+// 0x80000000 so the code reads the same on every GOARCH. Only a server that
+// exits with this code on its own is masked, and only at manager shutdown.
+const forcedShutdownExitCode uint32 = 0x53544D43 // "STMC"
 
 // windowsProcessTree holds one stdio command's Job Object. Attach, kill, and
 // release share the mutex because the exec context watcher can call kill at any
@@ -59,7 +70,7 @@ func (h *windowsProcessTree) kill(cmd *exec.Cmd) {
 		return
 	}
 	if h.tree != nil {
-		if err := h.tree.Kill(); err == nil {
+		if err := h.tree.Terminate(forcedShutdownExitCode); err == nil {
 			return
 		} else {
 			slog.Warn("mcp server: kill process tree failed, using direct process kill", "error", err)
@@ -68,6 +79,33 @@ func (h *windowsProcessTree) kill(cmd *exec.Cmd) {
 	if cmd != nil && cmd.Process != nil {
 		_ = cmd.Process.Kill() // may race a reap
 	}
+}
+
+// isForcedTerminationErr reports whether err is the exit status the holder's
+// Job Object termination gives a server, and nothing else. It matches the
+// process exit code through syscall.WaitStatus, never the error text, and a
+// joined error counts only when every branch is that sentinel, so an unrelated
+// failure beside it still surfaces. The direct Process.Kill fallback exits with
+// status 1 and is deliberately not matched.
+func isForcedTerminationErr(err error) bool {
+	if joined, ok := err.(interface{ Unwrap() []error }); ok {
+		children := joined.Unwrap()
+		if len(children) == 0 {
+			return false
+		}
+		for _, child := range children {
+			if !isForcedTerminationErr(child) {
+				return false
+			}
+		}
+		return true
+	}
+	var exitErr *exec.ExitError
+	if !errors.As(err, &exitErr) {
+		return false
+	}
+	status, ok := exitErr.Sys().(syscall.WaitStatus)
+	return ok && status.ExitCode == forcedShutdownExitCode
 }
 
 // release closes the Job Object, terminating any process left after the SDK's

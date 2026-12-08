@@ -4,6 +4,10 @@ package mcp
 
 import "os/exec"
 
+// isForcedTerminationErr is always false on platforms without a Job Object
+// forced-termination exit status.
+func isForcedTerminationErr(error) bool { return false }
+
 // applyProcessGroup is a no-op on platforms without process groups.
 func applyProcessGroup(cmd *exec.Cmd) processTreeHolder {
 	// Process groups are not available on this platform.

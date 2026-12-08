@@ -219,11 +219,16 @@ func TestWindowsProcessTreeAttachAndKill(t *testing.T) {
 	defer windows.CloseHandle(handle)
 
 	holder.kill(cmd)
-	if err := cmd.Wait(); err != nil {
-		var exitErr *exec.ExitError
-		if !errors.As(err, &exitErr) {
-			t.Errorf("wait after tree kill: %v", err)
-		}
+	err = cmd.Wait()
+	var exitErr *exec.ExitError
+	if !errors.As(err, &exitErr) {
+		t.Fatalf("wait after tree kill: %v, want an exit error", err)
+	}
+	if got := exitErr.ExitCode(); got != int(forcedShutdownExitCode) {
+		t.Errorf("exit code after tree kill = %d, want %d", got, forcedShutdownExitCode)
+	}
+	if !isExpectedShutdownErr(err) {
+		t.Errorf("tree kill exit %v is not treated as an expected shutdown", err)
 	}
 	treeWaitExited(t, handle)
 	holder.release()
@@ -246,11 +251,19 @@ func TestWindowsProcessTreeFallback(t *testing.T) {
 		holder := &windowsProcessTree{}
 		holder.kill(cmd)
 		treeWaitExited(t, handle)
-		if err := cmd.Wait(); err != nil {
-			var exitErr *exec.ExitError
-			if !errors.As(err, &exitErr) {
-				t.Errorf("wait after direct kill: %v", err)
-			}
+		waitErr := cmd.Wait()
+		var exitErr *exec.ExitError
+		if !errors.As(waitErr, &exitErr) {
+			t.Fatalf("wait after direct kill: %v, want an exit error", waitErr)
+		}
+		if got := exitErr.ExitCode(); got != 1 {
+			t.Errorf("direct kill exit code = %d, want 1", got)
+		}
+		if isForcedTerminationErr(waitErr) {
+			t.Errorf("direct kill exit %v matched the forced-termination sentinel", waitErr)
+		}
+		if isExpectedShutdownErr(waitErr) {
+			t.Errorf("direct kill exit %v is treated as an expected shutdown", waitErr)
 		}
 		holder.release()
 	})
@@ -274,6 +287,34 @@ func TestWindowsProcessTreeFallback(t *testing.T) {
 		holder.kill(cmd) // direct kill of an exited process is ignored
 		holder.release()
 	})
+}
+
+// TestWindowsIsExpectedShutdownErr pins the classifier against real process exit
+// statuses: only the holder's Job Object sentinel is an expected shutdown, so a
+// crashed server or the direct-kill fallback still surfaces from Close.
+func TestWindowsIsExpectedShutdownErr(t *testing.T) {
+	const crashStatus uint32 = 0xC0000005 // STATUS_ACCESS_VIOLATION
+	for _, tc := range []struct {
+		name string
+		err  error
+		want bool
+	}{
+		{"job termination sentinel", exitCodeErr(t, forcedShutdownExitCode), true},
+		{"wrapped sentinel", fmt.Errorf("close session: %w", exitCodeErr(t, forcedShutdownExitCode)), true},
+		{"exit status 1", exitCodeErr(t, 1), false},
+		{"crash status", exitCodeErr(t, crashStatus), false},
+		{"sentinel text only", fmt.Errorf("exit status %d", forcedShutdownExitCode), false},
+		{"sentinel joined with a failure", errors.Join(exitCodeErr(t, forcedShutdownExitCode), errors.New("write failed")), false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := isForcedTerminationErr(tc.err); got != tc.want {
+				t.Errorf("isForcedTerminationErr(%v) = %v, want %v", tc.err, got, tc.want)
+			}
+			if got := isExpectedShutdownErr(tc.err); got != tc.want {
+				t.Errorf("isExpectedShutdownErr(%v) = %v, want %v", tc.err, got, tc.want)
+			}
+		})
+	}
 }
 
 // TestWindowsMCPProcessTree covers the initial connect, a reconnect respawn,
