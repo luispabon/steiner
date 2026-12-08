@@ -128,11 +128,16 @@ func TestMutateLineEndingApplyMatches(t *testing.T) {
 		{name: "dominance lf", content: "a\nb\n", matches: []mutateMatch{{0, 1}}, replacement: "x\ny", want: "x\ny\nb\n"},
 		{name: "region lf beats dominant crlf", content: "w\r\nv\r\nz\n", matches: []mutateMatch{{6, 8}}, replacement: "p\nq", want: "w\r\nv\r\np\nq"},
 		{name: "lone cr retained", content: "a\r\nTAIL", matches: []mutateMatch{{0, 3}}, replacement: "p\r\r\nq", want: "p\r\r\nqTAIL"},
-		// Adjacent bytes keep their own values; only their pairing changes, as
-		// with a plain byte replace. These pin the expected seam output.
+		// Bytes outside the matches keep their own values. A normalised line
+		// ending can land against a retained lone CR and read as a CRLF, so
+		// these seams do not always match a plain byte replace.
 		{name: "seam pairing existing lone cr before inserted lf", content: "a\rb", matches: []mutateMatch{{2, 3}}, replacement: "\nX", want: "a\r\nX"},
 		{name: "seam pairing inserted lone cr before untouched lf", content: "a\nb", matches: []mutateMatch{{0, 1}}, replacement: "x\r", want: "x\r\nb"},
 		{name: "seam pairing after deleting a byte", content: "a\rX\nb", matches: []mutateMatch{{2, 3}}, replacement: "", want: "a\r\nb"},
+		// Literal normalisation wins: the replacement's CRLF becomes LF and the
+		// retained lone CR still reads as a CRLF against it.
+		{name: "replacement lone cr forms crlf with normalized ending", content: "a\nb", matches: []mutateMatch{{1, 2}}, replacement: "p\r\r\nq", want: "ap\r\nqb"},
+		{name: "untouched lone cr forms crlf with normalized ending", content: "a\rX", matches: []mutateMatch{{2, 3}}, replacement: "\r\nY", want: "a\r\nY"},
 		{name: "single line region gets multiline ending", content: "a\r\nb\r\n", matches: []mutateMatch{{0, 1}}, replacement: "1\n2\n3", want: "1\r\n2\r\n3\r\nb\r\n"},
 		{name: "empty replacement deletes region", content: "a\nb", matches: []mutateMatch{{0, 2}}, replacement: "", want: "b"},
 		{name: "trailing bytes untouched", content: "a\r\nb\nc", matches: []mutateMatch{{3, 4}}, replacement: "B", want: "a\r\nB\nc"},
