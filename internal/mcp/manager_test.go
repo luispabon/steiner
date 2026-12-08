@@ -8,9 +8,11 @@ import (
 	"io"
 	"maps"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -616,9 +618,6 @@ func TestManagerConnect(t *testing.T) {
 	})
 
 	t.Run("Close terminates every session", func(t *testing.T) {
-		if runtime.GOOS == "windows" {
-			t.Skip("Windows job-object termination makes the killed server exit with status 1, which Close reports instead of treating as an expected shutdown")
-		}
 		cfg := config.MCPConfig{
 			Enabled: true,
 			Servers: map[string]config.MCPServerConfig{
@@ -1040,13 +1039,46 @@ func TestFixtureEnv(t *testing.T) {
 	}
 }
 
+// TestFixtureWrapper exercises the fixtureserver wrapper from the MCP test
+// suite. The wrapper's own tests live under testdata, which the go tool skips
+// in ./..., so this test keeps the platform wrapper covered in normal runs.
+func TestFixtureWrapper(t *testing.T) {
+	dir := t.TempDir()
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatalf("resolve test executable: %v", err)
+	}
+	path, env, err := fixtureserver.WriteWrapper(dir, "fixtureserver", fixtureserver.Env, exe)
+	if err != nil {
+		t.Fatalf("WriteWrapper: %v", err)
+	}
+	if runtime.GOOS == "windows" {
+		if !strings.HasSuffix(path, ".exe") {
+			t.Errorf("wrapper path = %q, want an .exe copy", path)
+		}
+		if !slices.Equal(env, []string{fixtureserver.Env + "=1"}) {
+			t.Errorf("wrapper env = %v, want [%s=1]", env, fixtureserver.Env)
+		}
+	} else if env != nil {
+		t.Errorf("wrapper env = %v, want nil on Unix", env)
+	}
+
+	// The wrapper must re-exec this test binary as the fixture server, so a
+	// closed stdin makes it exit cleanly.
+	cmd := exec.Command(path)
+	cmd.Env = append(os.Environ(), env...)
+	cmd.Stderr = io.Discard
+	if err := cmd.Run(); err != nil {
+		t.Fatalf("run fixture wrapper: %v", err)
+	}
+}
+
 // TestMain serves as the fixture server when re-exec'd by the wrapper, and
 // otherwise writes that wrapper once per test process into a temporary
 // directory shared by every test in this package. It publishes the path in
-// STEINER_MCP_FIXTURE_BIN and the wrapper's required environment in
-// STEINER_MCP_FIXTURE_ENV for the external test package (package mcp_test):
-// the go tool allows only one TestMain per test binary, so the external package
-// reads the shared values instead of defining its own.
+// STEINER_MCP_FIXTURE_BIN for the external test package (package mcp_test): the
+// go tool allows only one TestMain per test binary, so the external package
+// reads the shared path instead of defining its own.
 func TestMain(m *testing.M) {
 	if os.Getenv(fixtureserver.Env) == "1" {
 		fixtureserver.Main()
@@ -1079,10 +1111,6 @@ func TestMain(m *testing.M) {
 	}
 	if err := os.Setenv("STEINER_MCP_FIXTURE_BIN", cachedFixtureBin); err != nil {
 		fmt.Fprintf(os.Stderr, "set STEINER_MCP_FIXTURE_BIN: %v\n", err)
-		os.Exit(1)
-	}
-	if err := os.Setenv("STEINER_MCP_FIXTURE_ENV", strings.Join(env, ",")); err != nil {
-		fmt.Fprintf(os.Stderr, "set STEINER_MCP_FIXTURE_ENV: %v\n", err)
 		os.Exit(1)
 	}
 	code := m.Run()

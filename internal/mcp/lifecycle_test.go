@@ -567,9 +567,6 @@ func TestLifecycleShutdownReapsChildren(t *testing.T) {
 // initialize, but cancelling the manager context kills its process group, so
 // Close returns within the shutdown grace instead of blocking on the stall.
 func TestLifecycleCloseCancelsInFlightConnect(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("Windows job-object termination makes the killed server exit with status 1, which Close reports instead of treating as an expected shutdown")
-	}
 	fixtureBin := buildFixture(t)
 
 	cfg := config.MCPConfig{
@@ -614,9 +611,6 @@ func TestLifecycleCloseCancelsInFlightConnect(t *testing.T) {
 // TestLifecycleCloseIdempotent proves Close can be called twice: the second
 // call returns the first call's (filtered) result without re-running shutdown.
 func TestLifecycleCloseIdempotent(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("Windows job-object termination makes the killed server exit with status 1, which Close reports instead of treating as an expected shutdown")
-	}
 	fixtureBin := buildFixture(t)
 	cfg := config.MCPConfig{
 		Enabled: true,
