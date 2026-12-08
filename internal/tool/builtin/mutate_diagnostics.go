@@ -24,9 +24,9 @@ func crlfFallbackAttempted(content []byte, oldText string) bool {
 }
 
 // crlfFallbackNote renders the no-match line-ending hint for a replace that
-// tried the LF fallback. The planned "file uses CRLF line endings" line is
-// kept for CRLF-dominant files; a mixed file gets a precise line instead so
-// the note never describes an LF-dominant file as CRLF.
+// tried the LF fallback. CRLF-dominant files get the "uses CRLF" line; mixed
+// files get a line that says so, so an LF-dominant file is never described as
+// CRLF.
 func crlfFallbackNote(prefix string, content []byte, oldText string) string {
 	if !crlfFallbackAttempted(content, oldText) {
 		return ""
@@ -412,7 +412,8 @@ func previewContext(content []byte, lineNum int, anchor string) []string {
 		lineText := strings.TrimRight(lines[i-1], "\r")
 		if i == lineNum && lineText == "" && anchor != "" {
 			// The anchor can be a raw multi-line match; keep one line so the
-			// context numbering is not broken by embedded newlines.
+			// context numbering is not broken by embedded newlines. A match
+			// starting on an empty line keeps that line blank in the preview.
 			lineText = strings.TrimRight(strings.SplitN(anchor, "\n", 2)[0], "\r")
 		}
 		prefix := "  "

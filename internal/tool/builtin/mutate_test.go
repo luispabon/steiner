@@ -792,8 +792,8 @@ func TestMutateReplaceLineEndings(t *testing.T) {
 }
 
 // TestMutateNoMatchCRLFDiagnostics pins the no-match line-ending note: the
-// planned CRLF line for CRLF-dominant files, a mixed-ending line for mixed
-// files, and nothing without a CRLF file or a multiline old_string.
+// CRLF line for CRLF-dominant files, a mixed-ending line for mixed files, and
+// nothing without a CRLF file or a multiline old_string.
 func TestMutateNoMatchCRLFDiagnostics(t *testing.T) {
 	const required = "file uses CRLF line endings; old_string was also compared with line endings normalised"
 	const mixed = "file mixes CRLF and LF line endings; old_string was also compared with line endings normalised"

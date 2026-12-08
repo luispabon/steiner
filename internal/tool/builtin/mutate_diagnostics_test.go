@@ -368,7 +368,7 @@ func TestBuildAmbiguousDiagnostics(t *testing.T) {
 		}
 	})
 
-	t.Run("multiline raw anchor on a blank line keeps preview numbering", func(t *testing.T) {
+	t.Run("multiline raw anchor on a blank line keeps numbering and the blank line", func(t *testing.T) {
 		content := []byte("p\r\n\r\nq\r\n\r\nq\r\n")
 		matches := findMutateMatches(content, "\nq")
 		if len(matches) != 2 {
@@ -378,6 +378,8 @@ func TestBuildAmbiguousDiagnostics(t *testing.T) {
 		if strings.Contains(out, "\r") {
 			t.Fatalf("output = %q, want no raw CR injected into the preview", out)
 		}
+		// The match starts on an empty line, so the highlighted line is truly
+		// blank; the raw CR/LF span must not leak into the numbered context.
 		if !strings.Contains(out, "edit: context:\n     1 | p\n>    2 | \n     3 | q\nedit: suggestion:") {
 			t.Fatalf("output = %q, want one numbered line per context line", out)
 		}
