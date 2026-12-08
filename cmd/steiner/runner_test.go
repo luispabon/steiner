@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -1268,6 +1269,9 @@ func exploreDelegationResponses() []provider.ChatResponse {
 // child mutate on /tmp lands under the sandbox tmp dir; in --unsafe mode (nil
 // sandbox) the same call is denied for lack of an approver.
 func TestRunnerDelegateDepsCarrySandboxTmpDir(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the sandbox /tmp remap is unix-only on windows")
+	}
 	t.Parallel()
 	workDir, _ := setupTestRepo(t)
 	sandboxTmpDir := filepath.Join(workDir, "sandbox-tmp")

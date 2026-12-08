@@ -336,7 +336,7 @@ func TestBuildModelCatalogServicePinsCodexEndpointToChatGPTBackend(t *testing.T)
 }
 
 func TestPrepareCodexCatalogEndpointKeepsChatGPTBackendWithExchangedAPIKey(t *testing.T) {
-	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	setUserConfigHome(t, t.TempDir())
 	writeCodexCatalogToken(t, `{"access_token":"oauth-token","refresh_token":"refresh-token","token_type":"Bearer","account_id":"acct-123","openai_api_key":"sk-exchanged"}`)
 
 	endpoint := modelcatalog.Endpoint{Alias: "codex", Type: string(config.ProviderTypeCodex), BaseURL: "https://api.openai.com/v1", APIKey: "sk-exchanged"}
@@ -350,14 +350,14 @@ func TestPrepareCodexCatalogEndpointKeepsChatGPTBackendWithExchangedAPIKey(t *te
 }
 
 func TestPrepareCodexCatalogEndpointSurfacesTokenErrors(t *testing.T) {
-	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	setUserConfigHome(t, t.TempDir())
 	if _, err := prepareCodexCatalogEndpoint(context.Background(), modelcatalog.Endpoint{Alias: "codex", Type: string(config.ProviderTypeCodex)}); err == nil {
 		t.Fatal("prepareCodexCatalogEndpoint() error = nil, want missing token error")
 	}
 }
 
 func TestCodexCatalogCredentialsUseOAuthTokenNotExchangedAPIKey(t *testing.T) {
-	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	setUserConfigHome(t, t.TempDir())
 	writeCodexCatalogToken(t, `{"access_token":"oauth-token","refresh_token":"refresh-token","token_type":"Bearer","account_id":"acct-123","openai_api_key":"sk-exchanged"}`)
 
 	accessToken, accountID, err := codexCatalogCredentials(context.Background())
@@ -376,7 +376,7 @@ func TestCodexCatalogCredentialsUseOAuthTokenNotExchangedAPIKey(t *testing.T) {
 // over a fake transport, then checks that a fresh catalog service finds the
 // cached models when its catalog-only config carries the ChatGPT backend URL.
 func TestModelCatalogCodexChoicesReadChatGPTBackendCache(t *testing.T) {
-	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	setUserConfigHome(t, t.TempDir())
 	t.Setenv("XDG_CACHE_HOME", t.TempDir())
 	writeCodexCatalogToken(t, codexCatalogOAuthToken)
 

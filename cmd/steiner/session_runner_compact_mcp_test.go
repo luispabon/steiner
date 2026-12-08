@@ -43,10 +43,10 @@ func TestSessionRunnerCompactWaitsForMCPInit(t *testing.T) {
 				Enabled:        true,
 				Command:        fixtureBin,
 				Args:           []string{"stall"},
-				Env:            map[string]string{"STEINER_FIXTURE_STALL_HANDSHAKE": "1"},
+				Env:            mcpFixtureEnv(t, map[string]string{"STEINER_FIXTURE_STALL_HANDSHAKE": "1"}),
 				ConnectTimeout: config.MustDuration("1s"),
 			},
-			"good": {Enabled: true, Command: fixtureBin},
+			"good": {Enabled: true, Command: fixtureBin, Env: mcpFixtureEnv(t, nil)},
 		},
 	}, config.LimitsConfig{}, wrap, mcp.ConnectOptions{WarnFn: func(string) {}, InfoFn: func(string) {}, Stderr: io.Discard})
 	defer mgr.Close() //nolint:errcheck

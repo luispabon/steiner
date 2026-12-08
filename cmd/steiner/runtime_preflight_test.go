@@ -20,7 +20,7 @@ import (
 func emptyModelFlags(t *testing.T) (*cobra.Command, *cliFlags) {
 	t.Helper()
 	t.Chdir(t.TempDir())
-	t.Setenv("HOME", t.TempDir())
+	setUserHome(t, t.TempDir())
 	t.Setenv("XDG_CACHE_HOME", t.TempDir())
 	configPath := filepath.Join(t.TempDir(), "config.yaml")
 	writeFile(t, configPath, "")

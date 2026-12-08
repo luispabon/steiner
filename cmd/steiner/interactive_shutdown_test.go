@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -111,6 +112,9 @@ func TestRunInteractiveSessionShutsDownSupervisorBeforePruneAndClose(t *testing.
 }
 
 func TestInteractiveWorktreeCleanupPlanUsesHostPolicyAndProtectedPaths(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the git stand-in on PATH is a POSIX shell script on windows")
+	}
 	repo, cleanupRepo := setupTestRepo(t)
 	defer cleanupRepo()
 	kept, err := delegation.ProvisionCodeWorktree(context.Background(), repo, "shutdown-kept")

@@ -165,7 +165,7 @@ func TestReleaseNotesTUIConfigGateMatrix(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			t.Setenv("HOME", t.TempDir())
+			setUserHome(t, t.TempDir())
 			t.Setenv("XDG_CACHE_HOME", t.TempDir())
 			if tt.setup != nil {
 				tt.setup(t)

@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -164,6 +165,9 @@ func TestPruneSandboxHomeCacheSkipsHostCacheMode(t *testing.T) {
 }
 
 func TestPruneSandboxHomeCacheLogsErrors(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("chmod cannot make a directory unreadable on windows")
+	}
 	if os.Geteuid() == 0 {
 		t.Skip("root bypasses directory permission checks")
 	}

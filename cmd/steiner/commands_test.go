@@ -154,7 +154,7 @@ models:
           max_output_tokens: 64
           context_window: 4096
 `)
-	t.Setenv("HOME", filepath.Join(tempDir, "home"))
+	setUserHome(t, filepath.Join(tempDir, "home"))
 
 	cmd := newRootCommand()
 	var stdout, stderr bytes.Buffer
@@ -205,7 +205,7 @@ models:
       provider: local
       id: test-model
 `)
-	t.Setenv("HOME", filepath.Join(tempDir, "home"))
+	setUserHome(t, filepath.Join(tempDir, "home"))
 
 	cmd := newRootCommand()
 	var stdout, stderr bytes.Buffer
@@ -336,7 +336,7 @@ func TestCommandsConfigCLISetFlagForms(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			t.Setenv("HOME", t.TempDir())
+			setUserHome(t, t.TempDir())
 			configPath := writeCLISetTestConfig(t)
 			args := append([]string{"--config", configPath}, tt.args...)
 			args = append(args, "config")
@@ -413,7 +413,7 @@ func TestCommandsConfigCLISetPreservesValuesAndOrder(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			t.Setenv("HOME", t.TempDir())
+			setUserHome(t, t.TempDir())
 			configPath := writeCLISetTestConfig(t)
 			args := append([]string{"--config", configPath}, tt.args...)
 			args = append(args, "config")
@@ -428,7 +428,7 @@ func TestCommandsConfigCLISetPreservesValuesAndOrder(t *testing.T) {
 }
 
 func TestCommandsConfigCLISetNestedExtraParamsTypes(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	setUserHome(t, t.TempDir())
 	configPath := filepath.Join(t.TempDir(), "config.yaml")
 	writeFile(t, configPath, `providers:
   local:
@@ -462,7 +462,7 @@ models:
 }
 
 func TestCommandsCLISetWithoutValueNamesFlag(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	setUserHome(t, t.TempDir())
 	configPath := writeCLISetTestConfig(t)
 
 	_, _, err := executeCLISetCommand(t, "--config", configPath, "config", "--set")
@@ -476,7 +476,7 @@ func TestCommandsCLISetWithoutValueNamesFlag(t *testing.T) {
 
 func TestCommandsConfigCLISetLeavesTrustUnchanged(t *testing.T) {
 	home := t.TempDir()
-	t.Setenv("HOME", home)
+	setUserHome(t, home)
 	t.Setenv(trustProjectConfigEnv, "")
 	oldInteractive := isInteractiveTerminal
 	oldTrustDialog := runTrustDialog
@@ -525,7 +525,7 @@ func TestCommandsConfigCLISetLeavesTrustUnchanged(t *testing.T) {
 }
 
 func TestCommandsConfigCLISetErrorsOmitRawArgument(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	setUserHome(t, t.TempDir())
 	configPath := writeCLISetTestConfig(t)
 	const secret = "sk-live-SECRET-1234"
 
@@ -567,7 +567,7 @@ func TestCommandsConfigCLISetErrorsOmitRawArgument(t *testing.T) {
 }
 
 func TestLoadRuntimeConfigCLISetWiring(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	setUserHome(t, t.TempDir())
 	t.Setenv(trustProjectConfigEnv, "")
 	configPath := writeCLISetTestConfig(t)
 
@@ -624,7 +624,7 @@ func TestLoadRuntimeConfigCLISetWiring(t *testing.T) {
 
 func TestLoadRuntimeConfigCLISetDoesNotBypassTrust(t *testing.T) {
 	home := t.TempDir()
-	t.Setenv("HOME", home)
+	setUserHome(t, home)
 	t.Setenv(trustProjectConfigEnv, "")
 	oldInteractive := isInteractiveTerminal
 	oldTrustDialog := runTrustDialog
@@ -848,7 +848,7 @@ func TestFormatRelativeTime(t *testing.T) {
 }
 
 func TestResumeBareListsSessions(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	setUserHome(t, t.TempDir())
 
 	cmd := newRootCommand()
 	var stdout, stderr bytes.Buffer
@@ -904,7 +904,7 @@ func TestResumeWithExecRejected(t *testing.T) {
 }
 
 func TestResumeBareDoesNotConsumeFollowingOption(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	setUserHome(t, t.TempDir())
 
 	cmd := newRootCommand()
 	var stdout bytes.Buffer

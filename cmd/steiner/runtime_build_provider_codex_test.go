@@ -58,7 +58,7 @@ func TestCodexProviderBindsAccountHeaderCaseInsensitively(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			configHome := t.TempDir()
-			t.Setenv("XDG_CONFIG_HOME", configHome)
+			setUserConfigHome(t, configHome)
 			tokenPath := filepath.Join(configHome, "steiner", "codex_auth.json")
 			if err := os.MkdirAll(filepath.Dir(tokenPath), 0o700); err != nil {
 				t.Fatalf("mkdir token dir: %v", err)

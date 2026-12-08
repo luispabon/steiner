@@ -314,7 +314,7 @@ func TestMCPTUIStateEnabledMix(t *testing.T) {
 			Enabled: true,
 			Servers: map[string]config.MCPServerConfig{
 				"bad":      {Enabled: true, Command: "/nonexistent/steiner-no-such-binary"},
-				"good":     {Enabled: true, Command: fixtureBin},
+				"good":     {Enabled: true, Command: fixtureBin, Env: mcpFixtureEnv(t, nil)},
 				"switched": {Enabled: false},
 			},
 		},
@@ -561,10 +561,10 @@ func TestConnectRuntimeMCPBlockingWaitsAndRegistersTools(t *testing.T) {
 				"stall": {
 					Enabled:        true,
 					Command:        fixtureBin,
-					Env:            map[string]string{"STEINER_FIXTURE_STALL_HANDSHAKE": "1"},
+					Env:            mcpFixtureEnv(t, map[string]string{"STEINER_FIXTURE_STALL_HANDSHAKE": "1"}),
 					ConnectTimeout: config.MustDuration("200ms"),
 				},
-				"good": {Enabled: true, Command: fixtureBin},
+				"good": {Enabled: true, Command: fixtureBin, Env: mcpFixtureEnv(t, nil)},
 			},
 		},
 	}
@@ -607,10 +607,10 @@ func TestConnectRuntimeMCPAsyncReturnsBeforeServersResolve(t *testing.T) {
 				"stall": {
 					Enabled:        true,
 					Command:        fixtureBin,
-					Env:            map[string]string{"STEINER_FIXTURE_STALL_HANDSHAKE": "1"},
+					Env:            mcpFixtureEnv(t, map[string]string{"STEINER_FIXTURE_STALL_HANDSHAKE": "1"}),
 					ConnectTimeout: config.MustDuration("30s"),
 				},
-				"good": {Enabled: true, Command: fixtureBin},
+				"good": {Enabled: true, Command: fixtureBin, Env: mcpFixtureEnv(t, nil)},
 			},
 		},
 	}
@@ -657,10 +657,10 @@ func TestSessionRunnerRunWaitsForMCPInitAndRegistersDefs(t *testing.T) {
 				Enabled:        true,
 				Command:        fixtureBin,
 				Args:           []string{"stall"},
-				Env:            map[string]string{"STEINER_FIXTURE_STALL_HANDSHAKE": "1"},
+				Env:            mcpFixtureEnv(t, map[string]string{"STEINER_FIXTURE_STALL_HANDSHAKE": "1"}),
 				ConnectTimeout: config.MustDuration("1s"),
 			},
-			"good": {Enabled: true, Command: fixtureBin},
+			"good": {Enabled: true, Command: fixtureBin, Env: mcpFixtureEnv(t, nil)},
 		},
 	}, config.LimitsConfig{}, wrap, mcp.ConnectOptions{WarnFn: func(string) {}, InfoFn: func(string) {}, Stderr: io.Discard})
 	defer mgr.Close() //nolint:errcheck
@@ -1164,10 +1164,10 @@ func TestMCPInitOnceConcurrentRunsShareOneAttempt(t *testing.T) {
 			"stall": {
 				Enabled:        true,
 				Command:        fixtureBin,
-				Env:            map[string]string{"STEINER_FIXTURE_STALL_HANDSHAKE": "1"},
+				Env:            mcpFixtureEnv(t, map[string]string{"STEINER_FIXTURE_STALL_HANDSHAKE": "1"}),
 				ConnectTimeout: config.MustDuration("10s"),
 			},
-			"good": {Enabled: true, Command: fixtureBin},
+			"good": {Enabled: true, Command: fixtureBin, Env: mcpFixtureEnv(t, nil)},
 		},
 	}, config.LimitsConfig{}, nil, mcp.ConnectOptions{WarnFn: func(string) {}, InfoFn: func(string) {}, Stderr: io.Discard})
 	defer mgr.Close() //nolint:errcheck
@@ -1365,8 +1365,21 @@ func TestSessionRunnerForwardsExactDelegationGroupScope(t *testing.T) {
 		step(toolCallsResponse(subAgentCall("call-group", "scope forwarding", "interactive-group"))),
 		step(textResponse("done")),
 	}
+	// internal/delegation leaves one tool-call trace writer open for this child
+	// (verified: one file handle survives the run), and Windows cannot delete an
+	// open file, so the work dir cannot be a t.TempDir(); drop it best effort
+	// instead.
+	workDir, err := os.MkdirTemp("", "steiner-group-scope")
+	if err != nil {
+		t.Fatalf("create work dir: %v", err)
+	}
+	t.Cleanup(func() {
+		if err := os.RemoveAll(workDir); err != nil {
+			t.Logf("work dir %s left in place: %v", workDir, err)
+		}
+	})
 	rt := cliRuntime{
-		cfg: cfg, provider: script, registry: tool.NewRegistry(), workDir: t.TempDir(), homeDir: t.TempDir(), events: output.NoopSink{},
+		cfg: cfg, provider: script, registry: tool.NewRegistry(), workDir: workDir, homeDir: t.TempDir(), events: output.NoopSink{},
 		delegationSupervisor:   supervisor,
 		providerFactory:        func(provider.ResolvedModel, string) (provider.Provider, error) { return script, nil },
 		delegationSessionStore: delegation.NewSessionStore(), delegationCacheKeyStore: delegation.NewCacheKeyStore(),

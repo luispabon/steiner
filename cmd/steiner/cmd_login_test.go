@@ -59,7 +59,7 @@ func TestCodexOAuthScopesMatchAllowedCodexScopes(t *testing.T) {
 
 func TestLoginCodexStatusNoToken(t *testing.T) {
 	dir := t.TempDir()
-	t.Setenv("XDG_CONFIG_HOME", dir)
+	setUserConfigHome(t, dir)
 
 	cmd := newLoginCodexStatusCommand()
 	var buf bytes.Buffer
@@ -77,7 +77,7 @@ func TestLoginCodexStatusNoToken(t *testing.T) {
 
 func TestLoginCodexStatusWithToken(t *testing.T) {
 	dir := t.TempDir()
-	t.Setenv("XDG_CONFIG_HOME", dir)
+	setUserConfigHome(t, dir)
 
 	tokenDir := filepath.Join(dir, "steiner")
 	if err := os.MkdirAll(tokenDir, 0o700); err != nil {
