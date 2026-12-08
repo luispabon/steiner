@@ -78,13 +78,23 @@ func TestBashTool(t *testing.T) {
 		if !ok {
 			t.Fatalf("result type = %T, want *BashResult", resultI)
 		}
+		// Production runs bash in the policy root as spelled, while EvalSymlinks
+		// returns the long form, so compare the two by file identity.
 		wantDir, err := filepath.EvalSymlinks(tmpDir)
 		if err != nil {
 			t.Fatalf("EvalSymlinks: %v", err)
 		}
 
 		pwdOut := strings.TrimSpace(result.Output)
-		if pwdOut != wantDir {
+		gotInfo, err := os.Stat(pwdOut)
+		if err != nil {
+			t.Fatalf("pwd output = %q, want %q: stat: %v", pwdOut, wantDir, err)
+		}
+		wantInfo, err := os.Stat(wantDir)
+		if err != nil {
+			t.Fatalf("stat %q: %v", wantDir, err)
+		}
+		if !os.SameFile(gotInfo, wantInfo) {
 			t.Fatalf("pwd output = %q, want %q", pwdOut, wantDir)
 		}
 	})

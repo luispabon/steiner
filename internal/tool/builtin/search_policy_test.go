@@ -179,6 +179,12 @@ func TestResolveSearchRoot_AppliesSandboxTmpRewrite(t *testing.T) {
 		t.Skipf("cannot create directory under /tmp: %v", err)
 	}
 	t.Cleanup(func() { _ = os.RemoveAll(realTmp) })
+	// Windows resolves a drive-less rooted /tmp against the current drive, so
+	// make it absolute; the sandbox rewrite only matches absolute paths.
+	realTmp, err = filepath.Abs(realTmp)
+	if err != nil {
+		t.Fatalf("make temp path absolute: %v", err)
+	}
 	mustWriteTree(t, realTmp, "leak.txt", "needle\n")
 
 	target, err := filepath.EvalSymlinks(realTmp)
@@ -247,6 +253,12 @@ func TestGrepSearch_FileRootAppliesSandboxTmpRewrite(t *testing.T) {
 		t.Skipf("cannot create directory under /tmp: %v", err)
 	}
 	t.Cleanup(func() { _ = os.RemoveAll(hostDir) })
+	// Windows resolves a drive-less rooted /tmp against the current drive, so
+	// make it absolute; the sandbox rewrite only matches absolute paths.
+	hostDir, err = filepath.Abs(hostDir)
+	if err != nil {
+		t.Fatalf("make temp path absolute: %v", err)
+	}
 	mustWriteTree(t, hostDir, "host.txt", "host-needle\n")
 
 	target, err := filepath.EvalSymlinks(filepath.Join(hostDir, "host.txt"))
