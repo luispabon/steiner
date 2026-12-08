@@ -47,6 +47,10 @@ func TestExpandShortNamesIdentityOutsideWindows(t *testing.T) {
 			if got := expandShortNames(tt.path); got != tt.path {
 				t.Errorf("expandShortNames(%q) = %q, want unchanged", tt.path, got)
 			}
+			got, err := expandShortNamesErr(tt.path)
+			if err != nil || got != tt.path {
+				t.Errorf("expandShortNamesErr(%q) = %q, %v; want unchanged and nil", tt.path, got, err)
+			}
 		})
 	}
 }

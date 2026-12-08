@@ -3,6 +3,7 @@
 package tool
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -72,6 +73,23 @@ func TestExpandShortNamesWindows(t *testing.T) {
 	unresolved := `C:\no-such-~dir\file.txt`
 	if got := expandShortNames(unresolved); got != unresolved {
 		t.Errorf("expandShortNames(%q) = %q, want unchanged on lookup failure", unresolved, got)
+	}
+}
+
+// TestResolvePathWithMissingSurfacesExpansionError proves a failed 8.3 lookup
+// reaches the caller instead of yielding an unexpanded path and a nil error.
+func TestResolvePathWithMissingSurfacesExpansionError(t *testing.T) {
+	path := filepath.Join(expandShortNames(t.TempDir()), "missing~1", "file.txt")
+	lookupErr := errors.New("get long path name: access denied")
+	original := longPathNameFn
+	longPathNameFn = func(string) (string, error) { return "", lookupErr }
+	t.Cleanup(func() { longPathNameFn = original })
+
+	if _, err := ResolvePathWithMissing(path); !errors.Is(err, lookupErr) {
+		t.Fatalf("ResolvePathWithMissing(%q) error = %v, want %v", path, err, lookupErr)
+	}
+	if got := expandShortNames(path); got != path {
+		t.Errorf("expandShortNames(%q) = %q, want unchanged on lookup failure", path, got)
 	}
 }
 

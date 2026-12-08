@@ -95,7 +95,8 @@ func NewWorkspaceExcluderWithIncludes(workspaceRoot string, excludePaths, exclud
 // newWorkspaceExcluder builds a WorkspaceExcluder. windows selects platform
 // path handling: separator normalisation and case-insensitive matching. It is
 // separated from the exported constructor so tests can exercise both
-// behaviours on any host.
+// behaviours on any host. A failed 8.3 expansion leaves workspaceRootLong equal
+// to the raw root spelling, so only that spelling is matched.
 func newWorkspaceExcluder(workspaceRoot string, excludePaths, excludePatterns, includeComponents []string, windows bool) WorkspaceExcluder {
 	e := WorkspaceExcluder{
 		builtins:        true,
@@ -224,7 +225,9 @@ func exactExclusionMatch(path string, excludePaths, excludePathsLong []string) b
 
 // walkRel returns path relative to the walk root as a slash path, falling back
 // to fallback when the walk root is unusable. Entries at or above the walk root
-// yield an empty relative path so no component rule matches them.
+// yield an empty relative path so no component rule matches them. Both arguments
+// are long-form (resolved walk roots and directory entry names), so no 8.3
+// alias expansion is needed here.
 func (e WorkspaceExcluder) walkRel(walkRoot, path, fallback string) string {
 	if walkRoot == "" {
 		return fallback
