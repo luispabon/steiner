@@ -54,7 +54,7 @@ This repository's `.gitattributes` requests LF checkouts for text files. Other r
 
 ## Paths
 
-The `read`, `glob`, and `grep` path fields and `mutate` path, from, and to fields accept Windows paths and MSYS drive paths such as `/c/Users/me/project/file.txt`. This conversion does not apply to patterns or bash commands. Normal path policy still applies.
+The `read`, `glob`, and `grep` path fields and `mutate` path, from, and to fields accept Windows paths and MSYS drive paths such as `/c/Users/me/project/file.txt`. This conversion does not apply to patterns or bash commands. Normal path policy still applies. A path spelled with an 8.3 short name, such as `C:\Users\RUNNER~1\...`, is treated as an alias of its long form when Steiner compares it with the project root and excluded paths.
 
 Result path fields for `read`, `mutate`, `glob`, and `grep`, and delegated `worktree_path` values use forward slashes. For in-project files, `read` returns an absolute path, as on Linux. LSP output remains native. In `glob` patterns and the `grep` glob filter, backslashes are treated as path separators, not escapes.
 
