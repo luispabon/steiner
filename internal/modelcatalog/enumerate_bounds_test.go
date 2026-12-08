@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -125,7 +126,8 @@ func TestCacheDirsAre0700(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := info.Mode().Perm(); got != 0o700 {
+	// Windows synthesizes mode bits, so only Unix reports the 0o700 production sets.
+	if got := info.Mode().Perm(); runtime.GOOS != "windows" && got != 0o700 {
 		t.Fatalf("dir perm = %o, want 700", got)
 	}
 }

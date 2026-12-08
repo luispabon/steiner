@@ -7,9 +7,18 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 )
+
+// setUserHome points HOME and USERPROFILE at dir. HOME alone does not isolate
+// the profile on Windows, where os.UserHomeDir reads USERPROFILE.
+func setUserHome(t *testing.T, dir string) {
+	t.Helper()
+	t.Setenv("HOME", dir)
+	t.Setenv("USERPROFILE", dir)
+}
 
 func newTestCache(t *testing.T) *Cache {
 	t.Helper()
@@ -320,6 +329,9 @@ func TestLoadBestEffort_RefreshErrorFallsBackToStaleCache(t *testing.T) {
 	if os.Getuid() == 0 {
 		t.Skip("skipping permission test: running as root")
 	}
+	if runtime.GOOS == "windows" {
+		t.Skip("os.Chmod does not make a directory read-only on windows")
+	}
 	staleData := []byte(`{"models":{"stale-model":{"context":4096,"maxOutputTokens":512}}}`)
 	freshData := []byte(`{"models":{"fresh":{"context":128000,"maxOutputTokens":16384}}}`)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -390,7 +402,7 @@ func TestDefaultCacheDir(t *testing.T) {
 	t.Run("falls back to home cache", func(t *testing.T) {
 		t.Setenv("XDG_CACHE_HOME", "")
 		home := filepath.Join(t.TempDir(), "home")
-		t.Setenv("HOME", home)
+		setUserHome(t, home)
 		if got := DefaultCacheDir(); got != filepath.Join(home, ".cache", "steiner", "model-metadata") {
 			t.Fatalf("DefaultCacheDir() = %q", got)
 		}

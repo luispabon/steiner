@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -461,7 +462,7 @@ func TestRecord_PreservesFileMode(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Stat: %v", err)
 	}
-	if mode := info.Mode(); mode.Perm() != 0o600 {
+	if mode := info.Mode(); runtime.GOOS != "windows" && mode.Perm() != 0o600 {
 		t.Errorf("file mode = %v, want 0600", mode.Perm())
 	}
 }
@@ -480,7 +481,7 @@ func TestNewWriter_CreatesFileWith0600(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Stat: %v", err)
 	}
-	if mode := info.Mode(); mode.Perm() != 0o600 {
+	if mode := info.Mode(); runtime.GOOS != "windows" && mode.Perm() != 0o600 {
 		t.Errorf("file mode = %v, want 0o600", mode.Perm())
 	}
 
@@ -489,7 +490,7 @@ func TestNewWriter_CreatesFileWith0600(t *testing.T) {
 		t.Fatalf("Stat dir: %v", err)
 	}
 	dirMode := dirInfo.Mode().Perm()
-	if dirMode&0o077 != 0 {
+	if runtime.GOOS != "windows" && dirMode&0o077 != 0 {
 		t.Errorf("dir mode = %o, should not be group/world readable (has unwanted bits 0o%o)", dirMode, dirMode&0o077)
 	}
 
@@ -507,7 +508,7 @@ func TestRecord_AppendMaintains0600(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Stat: %v", err)
 	}
-	if mode := info.Mode(); mode.Perm() != 0o600 {
+	if mode := info.Mode(); runtime.GOOS != "windows" && mode.Perm() != 0o600 {
 		t.Errorf("file mode after append = %v, want 0o600", mode.Perm())
 	}
 }
@@ -530,7 +531,7 @@ func TestNewWriter_Tightens0644To0600(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Stat: %v", err)
 	}
-	if mode := info.Mode(); mode.Perm() != 0o600 {
+	if mode := info.Mode(); runtime.GOOS != "windows" && mode.Perm() != 0o600 {
 		t.Errorf("file mode after NewWriter = %v, want 0o600 (should tighten from 0o644)", mode.Perm())
 	}
 

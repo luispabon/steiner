@@ -195,6 +195,8 @@ func TestDefaultCachePath(t *testing.T) {
 		t.Setenv("XDG_CACHE_HOME", "")
 		home := filepath.Join(t.TempDir(), "home")
 		t.Setenv("HOME", home)
+		// USERPROFILE is what os.UserHomeDir reads on Windows.
+		t.Setenv("USERPROFILE", home)
 		want := filepath.Join(home, ".cache", "steiner", "update-check.json")
 		if got := DefaultCachePath(); got != want {
 			t.Fatalf("DefaultCachePath() = %q, want %q", got, want)
