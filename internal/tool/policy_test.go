@@ -17,6 +17,7 @@ func homeDir() string {
 }
 
 func TestPolicy_NormalizePolicyPath(t *testing.T) {
+	projectRoot := t.TempDir()
 	tests := []struct {
 		name string
 		root string
@@ -37,9 +38,9 @@ func TestPolicy_NormalizePolicyPath(t *testing.T) {
 		},
 		{
 			name: "relative path with root",
-			root: "/project",
+			root: projectRoot,
 			raw:  "subdir/file.txt",
-			want: "/project/subdir/file.txt",
+			want: filepath.Join(projectRoot, "subdir", "file.txt"),
 		},
 		{
 			name: "relative path without root",
@@ -49,37 +50,37 @@ func TestPolicy_NormalizePolicyPath(t *testing.T) {
 		},
 		{
 			name: "absolute path is cleaned",
-			root: "/project",
-			raw:  "/other/../dir//file.txt",
-			want: "/dir/file.txt",
+			root: projectRoot,
+			raw:  projectRoot + "/other/../dir//file.txt",
+			want: filepath.Join(projectRoot, "dir", "file.txt"),
 		},
 		{
 			name: "already clean absolute path",
-			root: "/project",
-			raw:  "/project/file.txt",
-			want: "/project/file.txt",
+			root: projectRoot,
+			raw:  filepath.Join(projectRoot, "file.txt"),
+			want: filepath.Join(projectRoot, "file.txt"),
 		},
 		{
 			name: "dot prefix relative path",
-			root: "/project",
+			root: projectRoot,
 			raw:  "./file.txt",
-			want: "/project/file.txt",
+			want: filepath.Join(projectRoot, "file.txt"),
 		},
 		{
 			name: "trailing dotdot resolves above root",
-			root: "/project/subdir",
+			root: filepath.Join(projectRoot, "subdir"),
 			raw:  "../file.txt",
-			want: "/project/file.txt",
+			want: filepath.Join(projectRoot, "file.txt"),
 		},
 		{
 			name: "tilde expands to home directory",
-			root: "/project",
+			root: projectRoot,
 			raw:  "~/.ssh/authorized_keys",
-			want: homeDir() + "/.ssh/authorized_keys",
+			want: filepath.Join(homeDir(), ".ssh", "authorized_keys"),
 		},
 		{
 			name: "bare tilde expands to home directory",
-			root: "/project",
+			root: projectRoot,
 			raw:  "~",
 			want: homeDir(),
 		},
@@ -169,7 +170,7 @@ func TestPolicy_PathWithinRoot(t *testing.T) {
 }
 
 func TestPolicy_ResolvePath_BlocksOutsideRoot(t *testing.T) {
-	policy := NewPathPolicy("/project", config.PathsConfig{ProjectRootOnly: true})
+	policy := NewPathPolicy(t.TempDir(), config.PathsConfig{ProjectRootOnly: true})
 
 	tests := []struct {
 		name string
@@ -177,7 +178,7 @@ func TestPolicy_ResolvePath_BlocksOutsideRoot(t *testing.T) {
 	}{
 		{
 			name: "absolute path outside root",
-			path: "/etc/passwd",
+			path: outsidePolicyPath(t, "passwd"),
 		},
 		{
 			name: "parent directory escape",
@@ -200,13 +201,14 @@ func TestPolicy_ResolvePath_BlocksOutsideRoot(t *testing.T) {
 }
 
 func TestPolicy_ResolvePath_AllowsWithinRoot(t *testing.T) {
-	policy := NewPathPolicy("/project", config.PathsConfig{ProjectRootOnly: true})
+	root := t.TempDir()
+	policy := NewPathPolicy(root, config.PathsConfig{ProjectRootOnly: true})
 
 	got, err := policy.ResolvePath("subdir/file.txt", false)
 	if err != nil {
 		t.Fatalf("ResolvePath(subdir/file.txt) error = %v", err)
 	}
-	if want := "/project/subdir/file.txt"; got != want {
+	if want := filepath.Join(root, "subdir", "file.txt"); got != want {
 		t.Fatalf("ResolvePath() = %q, want %q", got, want)
 	}
 }
@@ -246,7 +248,8 @@ func TestPolicy_ResolvePath_BlockedPaths(t *testing.T) {
 }
 
 func TestPolicy_ResolvePath_AllowsNonBlockedPaths(t *testing.T) {
-	policy := NewPathPolicy("/project", config.PathsConfig{
+	root := t.TempDir()
+	policy := NewPathPolicy(root, config.PathsConfig{
 		ProjectRootOnly: true,
 		BlockedPaths:    []string{"secrets"},
 	})
@@ -255,13 +258,14 @@ func TestPolicy_ResolvePath_AllowsNonBlockedPaths(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ResolvePath(src/main.go) error = %v", err)
 	}
-	if want := "/project/src/main.go"; got != want {
+	if want := filepath.Join(root, "src", "main.go"); got != want {
 		t.Fatalf("ResolvePath() = %q, want %q", got, want)
 	}
 }
 
 func TestPolicy_ResolvePath_WritablePaths(t *testing.T) {
-	policy := NewPathPolicy("/project", config.PathsConfig{
+	root := t.TempDir()
+	policy := NewPathPolicy(root, config.PathsConfig{
 		ProjectRootOnly: true,
 		WritablePaths:   []string{"output"},
 	})
@@ -275,19 +279,19 @@ func TestPolicy_ResolvePath_WritablePaths(t *testing.T) {
 		{
 			name:    "path inside writable allowlist",
 			path:    "output/result.json",
-			want:    "/project/output/result.json",
+			want:    filepath.Join(root, "output", "result.json"),
 			wantErr: false,
 		},
 		{
 			name:    "exact writable path",
 			path:    "output",
-			want:    "/project/output",
+			want:    filepath.Join(root, "output"),
 			wantErr: false,
 		},
 		{
 			name:    "nested path in writable allowlist",
 			path:    "output/subdir/file.txt",
-			want:    "/project/output/subdir/file.txt",
+			want:    filepath.Join(root, "output", "subdir", "file.txt"),
 			wantErr: false,
 		},
 		{
@@ -317,7 +321,8 @@ func TestPolicy_ResolvePath_WritablePaths(t *testing.T) {
 }
 
 func TestPolicy_ResolvePath_ReadIgnoredWritableCheck(t *testing.T) {
-	policy := NewPathPolicy("/project", config.PathsConfig{
+	root := t.TempDir()
+	policy := NewPathPolicy(root, config.PathsConfig{
 		ProjectRootOnly: true,
 		WritablePaths:   []string{"output"},
 	})
@@ -326,7 +331,7 @@ func TestPolicy_ResolvePath_ReadIgnoredWritableCheck(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ResolvePath(src/main.go) with writable=false error = %v", err)
 	}
-	if want := "/project/src/main.go"; got != want {
+	if want := filepath.Join(root, "src", "main.go"); got != want {
 		t.Fatalf("ResolvePath() = %q, want %q", got, want)
 	}
 }
@@ -341,7 +346,10 @@ func TestPolicy_EnsureAllowed_OutsideRoot(t *testing.T) {
 }
 
 func TestPolicy_ResolvePath_SandboxTmpOutsideRoot(t *testing.T) {
-	sandboxTmpDir := "/var/tmp/steiner-session-789"
+	root := t.TempDir()
+	// The sandbox tmp dir sits off /tmp so the rewrite cannot pull the outside
+	// paths into it on a POSIX host.
+	sandboxTmpDir := outsidePolicyPath(t, "sandbox-tmp")
 
 	tests := []struct {
 		name          string
@@ -349,12 +357,14 @@ func TestPolicy_ResolvePath_SandboxTmpOutsideRoot(t *testing.T) {
 		sandboxTmpDir string
 		want          string
 		wantErr       bool
+		skipWindows   string
 	}{
 		{
 			name:          "rewritten path under sandbox tmp dir is allowed",
 			raw:           "/tmp/file.txt",
 			sandboxTmpDir: sandboxTmpDir,
 			want:          filepath.Join(sandboxTmpDir, "file.txt"),
+			skipWindows:   "the /tmp sandbox rewrite is a posix path convention",
 		},
 		{
 			name:          "sandbox tmp sibling prefix is denied",
@@ -364,20 +374,24 @@ func TestPolicy_ResolvePath_SandboxTmpOutsideRoot(t *testing.T) {
 		},
 		{
 			name:          "path outside root and sandbox tmp is denied",
-			raw:           "/etc/passwd",
+			raw:           outsidePolicyPath(t, "passwd"),
 			sandboxTmpDir: sandboxTmpDir,
 			wantErr:       true,
 		},
 		{
-			name:    "empty sandbox tmp dir does not exempt rewritten path",
-			raw:     "/tmp/file.txt",
-			wantErr: true,
+			name:        "empty sandbox tmp dir does not exempt rewritten path",
+			raw:         "/tmp/file.txt",
+			wantErr:     true,
+			skipWindows: "the /tmp sandbox rewrite is a posix path convention",
 		},
 	}
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			policy := NewPathPolicyWithSandbox("/project", config.PathsConfig{ProjectRootOnly: true}, tc.sandboxTmpDir)
+			if tc.skipWindows != "" {
+				skipOnWindows(t, tc.skipWindows)
+			}
+			policy := NewPathPolicyWithSandbox(root, config.PathsConfig{ProjectRootOnly: true}, tc.sandboxTmpDir)
 			got, err := policy.ResolvePath(tc.raw, true)
 			if tc.wantErr {
 				if err == nil {
@@ -405,7 +419,8 @@ func TestPolicy_EnsureAllowed_EmptyPath(t *testing.T) {
 }
 
 func TestPolicy_PreviewToolInput_Read(t *testing.T) {
-	policy := NewPathPolicy("/project", config.PathsConfig{ProjectRootOnly: true})
+	root := t.TempDir()
+	policy := NewPathPolicy(root, config.PathsConfig{ProjectRootOnly: true})
 
 	preview, err := policy.previewToolInput("read", map[string]any{
 		"path": "subdir/file.txt",
@@ -422,13 +437,14 @@ func TestPolicy_PreviewToolInput_Read(t *testing.T) {
 	if got, want := preview.Fields[0].Name, "path"; got != want {
 		t.Fatalf("Fields[0].Name = %q, want %q", got, want)
 	}
-	if got, want := preview.Fields[0].Value, "/project/subdir/file.txt"; got != want {
+	if got, want := preview.Fields[0].Value, filepath.Join(root, "subdir", "file.txt"); got != want {
 		t.Fatalf("Fields[0].Value = %q, want %q", got, want)
 	}
 }
 
 func TestPolicy_PreviewToolInput_Bash(t *testing.T) {
-	policy := NewPathPolicy("/project", config.PathsConfig{ProjectRootOnly: true})
+	root := t.TempDir()
+	policy := NewPathPolicy(root, config.PathsConfig{ProjectRootOnly: true})
 
 	preview, err := policy.previewToolInput("bash", map[string]any{
 		"command": "echo hello",
@@ -446,7 +462,7 @@ func TestPolicy_PreviewToolInput_Bash(t *testing.T) {
 	if got, want := preview.Fields[0].Name, "cwd"; got != want {
 		t.Fatalf("Fields[0].Name = %q, want %q", got, want)
 	}
-	if got, want := preview.Fields[0].Value, "/project/subdir"; got != want {
+	if got, want := preview.Fields[0].Value, filepath.Join(root, "subdir"); got != want {
 		t.Fatalf("Fields[0].Value = %q, want %q", got, want)
 	}
 	if got, want := preview.Fields[1].Name, "command"; got != want {
@@ -472,19 +488,21 @@ func TestPolicy_PreviewToolInput_ReadAllowsOutsideRoot(t *testing.T) {
 }
 
 func TestPolicy_ResolveReadPath_AllowsOutsideRoot(t *testing.T) {
-	policy := NewPathPolicy("/project", config.PathsConfig{ProjectRootOnly: true})
+	policy := NewPathPolicy(t.TempDir(), config.PathsConfig{ProjectRootOnly: true})
 
-	got, err := policy.ResolveReadPath("/etc/passwd")
+	outside := outsidePolicyPath(t, "passwd")
+	got, err := policy.ResolveReadPath(outside)
 	if err != nil {
-		t.Fatalf("ResolveReadPath(/etc/passwd) error = %v, want nil", err)
+		t.Fatalf("ResolveReadPath(%q) error = %v, want nil", outside, err)
 	}
-	if got != "/etc/passwd" {
-		t.Fatalf("ResolveReadPath() = %q, want '/etc/passwd'", got)
+	if got != outside {
+		t.Fatalf("ResolveReadPath() = %q, want %q", got, outside)
 	}
 }
 
 func TestPolicy_ResolveReadPath_BlocksBlockedPaths(t *testing.T) {
-	policy := NewPathPolicy("/project", config.PathsConfig{
+	root := t.TempDir()
+	policy := NewPathPolicy(root, config.PathsConfig{
 		BlockedPaths: []string{"secrets"},
 	})
 
@@ -492,8 +510,8 @@ func TestPolicy_ResolveReadPath_BlocksBlockedPaths(t *testing.T) {
 		name string
 		path string
 	}{
-		{name: "exact blocked path", path: "/project/secrets"},
-		{name: "nested blocked path", path: "/project/secrets/key.txt"},
+		{name: "exact blocked path", path: filepath.Join(root, "secrets")},
+		{name: "nested blocked path", path: filepath.Join(root, "secrets", "key.txt")},
 	}
 
 	for _, tc := range tests {
@@ -507,46 +525,50 @@ func TestPolicy_ResolveReadPath_BlocksBlockedPaths(t *testing.T) {
 }
 
 func TestPolicy_ResolveReadPath_NormalizesRelativePaths(t *testing.T) {
-	policy := NewPathPolicy("/project", config.PathsConfig{})
+	root := t.TempDir()
+	policy := NewPathPolicy(root, config.PathsConfig{})
 
 	got, err := policy.ResolveReadPath("subdir/file.txt")
 	if err != nil {
 		t.Fatalf("ResolveReadPath(subdir/file.txt) error = %v", err)
 	}
-	if want := "/project/subdir/file.txt"; got != want {
+	if want := filepath.Join(root, "subdir", "file.txt"); got != want {
 		t.Fatalf("ResolveReadPath() = %q, want %q", got, want)
 	}
 }
 
 func TestPolicy_ValidateToolInput_ReadAllowsOutsideRoot(t *testing.T) {
-	policy := NewPathPolicy("/project", config.PathsConfig{ProjectRootOnly: true})
+	policy := NewPathPolicy(t.TempDir(), config.PathsConfig{ProjectRootOnly: true})
 
+	outside := outsidePolicyPath(t, "hostname")
 	normalized, err := policy.ValidateToolInput("read", map[string]any{
-		"path": "/etc/hostname",
+		"path": outside,
 	})
 	if err != nil {
-		t.Fatalf("ValidateToolInput(read, /etc/hostname) error = %v, want nil", err)
+		t.Fatalf("ValidateToolInput(read, %q) error = %v, want nil", outside, err)
 	}
-	if got := normalized["path"]; got != "/etc/hostname" {
-		t.Fatalf("path = %v, want '/etc/hostname'", got)
+	if got := normalized["path"]; got != outside {
+		t.Fatalf("path = %v, want %q", got, outside)
 	}
 }
 
 func TestPolicy_ValidateToolInput_MutateBlocksOutsideRoot(t *testing.T) {
-	policy := NewPathPolicy("/project", config.PathsConfig{ProjectRootOnly: true})
+	policy := NewPathPolicy(t.TempDir(), config.PathsConfig{ProjectRootOnly: true})
 
+	outside := outsidePolicyPath(t, "passwd")
 	_, err := policy.ValidateToolInput("mutate", map[string]any{
 		"operations": []any{
-			map[string]any{"type": "write", "path": "/etc/passwd", "content": "pwned"},
+			map[string]any{"type": "write", "path": outside, "content": "pwned"},
 		},
 	})
 	if err == nil {
-		t.Fatal("ValidateToolInput(mutate, /etc/passwd) = nil, want error")
+		t.Fatalf("ValidateToolInput(mutate, %q) = nil, want error", outside)
 	}
 }
 
 func TestPolicy_ValidateToolInput_MutateNormalizesOperationPaths(t *testing.T) {
-	policy := NewPathPolicy("/project", config.PathsConfig{ProjectRootOnly: true})
+	root := t.TempDir()
+	policy := NewPathPolicy(root, config.PathsConfig{ProjectRootOnly: true})
 
 	normalized, err := policy.ValidateToolInput("mutate", map[string]any{
 		"operations": []any{
@@ -562,23 +584,24 @@ func TestPolicy_ValidateToolInput_MutateNormalizesOperationPaths(t *testing.T) {
 		t.Fatalf("operations = %#v, want two normalized operations", normalized["operations"])
 	}
 	first := ops[0].(map[string]any)
-	if got, want := first["path"], "/project/src/main.go"; got != want {
+	if got, want := first["path"], filepath.Join(root, "src", "main.go"); got != want {
 		t.Fatalf("first path = %v, want %q", got, want)
 	}
 	second := ops[1].(map[string]any)
-	if got, want := second["from"], "/project/src/main.go"; got != want {
+	if got, want := second["from"], filepath.Join(root, "src", "main.go"); got != want {
 		t.Fatalf("second from = %v, want %q", got, want)
 	}
-	if got, want := second["to"], "/project/cmd/main.go"; got != want {
+	if got, want := second["to"], filepath.Join(root, "cmd", "main.go"); got != want {
 		t.Fatalf("second to = %v, want %q", got, want)
 	}
 }
 
 func TestPathPolicyError_Promptable_OutsideRoot(t *testing.T) {
-	policy := NewPathPolicy("/project", config.PathsConfig{ProjectRootOnly: true})
-	_, err := policy.ResolvePath("/etc/passwd", false)
+	policy := NewPathPolicy(t.TempDir(), config.PathsConfig{ProjectRootOnly: true})
+	outside := outsidePolicyPath(t, "passwd")
+	_, err := policy.ResolvePath(outside, false)
 	if err == nil {
-		t.Fatal("ResolvePath(/etc/passwd) = nil, want error")
+		t.Fatalf("ResolvePath(%q) = nil, want error", outside)
 	}
 	var policyErr *PathPolicyError
 	if !errors.As(err, &policyErr) {
@@ -587,8 +610,8 @@ func TestPathPolicyError_Promptable_OutsideRoot(t *testing.T) {
 	if !policyErr.Promptable {
 		t.Fatal("Promptable = false, want true for outside-root violation")
 	}
-	if policyErr.Path != "/etc/passwd" {
-		t.Fatalf("Path = %q, want '/etc/passwd'", policyErr.Path)
+	if policyErr.Path != outside {
+		t.Fatalf("Path = %q, want %q", policyErr.Path, outside)
 	}
 	if !strings.Contains(policyErr.Error(), "tool path policy denied") {
 		t.Fatalf("Error() = %q, want 'tool path policy denied'", policyErr.Error())
@@ -632,23 +655,25 @@ func TestPathPolicyError_NotPromptable_WritableAllowlist(t *testing.T) {
 }
 
 func TestPathPolicy_WithoutRootContainment(t *testing.T) {
-	policy := NewPathPolicy("/project", config.PathsConfig{ProjectRootOnly: true})
+	root := t.TempDir()
+	policy := NewPathPolicy(root, config.PathsConfig{ProjectRootOnly: true})
 	relaxed := policy.WithoutRootContainment()
 	// The root stays set: approved calls still resolve relative paths against
 	// the project root instead of the process working directory.
-	if relaxed.Root() != "/project" {
-		t.Fatalf("WithoutRootContainment().Root() = %q, want '/project'", relaxed.Root())
+	if relaxed.Root() != root {
+		t.Fatalf("WithoutRootContainment().Root() = %q, want %q", relaxed.Root(), root)
 	}
 	// Root containment is off, so an outside absolute path is allowed.
-	if _, err := relaxed.ResolvePath("/etc/passwd", false); err != nil {
-		t.Fatalf("relaxed.ResolvePath(/etc/passwd) error = %v, want nil", err)
+	outside := outsidePolicyPath(t, "passwd")
+	if _, err := relaxed.ResolvePath(outside, false); err != nil {
+		t.Fatalf("relaxed.ResolvePath(%q) error = %v, want nil", outside, err)
 	}
 	// A relative path still resolves under the retained root.
 	resolved, err := relaxed.ResolvePath("sub/file.txt", false)
 	if err != nil {
 		t.Fatalf("relaxed.ResolvePath(sub/file.txt) error = %v, want nil", err)
 	}
-	if want := "/project/sub/file.txt"; resolved != want {
+	if want := filepath.Join(root, "sub", "file.txt"); resolved != want {
 		t.Fatalf("relaxed.ResolvePath(sub/file.txt) = %q, want %q", resolved, want)
 	}
 }
@@ -716,6 +741,7 @@ func TestPathPolicy_WithoutRootContainment_KeepsPlanWriteLimits(t *testing.T) {
 }
 
 func TestPolicy_ResolvePath_RewritesTompPath(t *testing.T) {
+	skipOnWindows(t, "the /tmp sandbox rewrite needs an absolute /tmp")
 	sandboxTmpDir := "/var/tmp/steiner-session-123"
 	// Create policy with no root constraint so sandboxTmpDir can be written to
 	policy := NewPathPolicyWithSandbox("", config.PathsConfig{}, sandboxTmpDir)
@@ -798,6 +824,7 @@ func TestResolvePathTmpIdempotent(t *testing.T) {
 	}
 }
 func TestPolicy_ResolveReadPath_RewritesTompPath(t *testing.T) {
+	skipOnWindows(t, "the /tmp sandbox rewrite needs an absolute /tmp")
 	sandboxTmpDir := "/var/tmp/steiner-session-456"
 	policy := NewPathPolicyWithSandbox("/project", config.PathsConfig{}, sandboxTmpDir)
 
@@ -837,6 +864,7 @@ func TestPolicy_ResolveReadPath_RewritesTompPath(t *testing.T) {
 }
 
 func TestPolicy_TmpPath_NoRewriteWhenSandboxTmpDirEmpty(t *testing.T) {
+	skipOnWindows(t, "/tmp is not an absolute path, so it resolves inside the policy root")
 	// Create policy with no root constraint to test /tmp paths when sandboxTmpDir is empty
 	policy := NewPathPolicy("", config.PathsConfig{})
 
@@ -865,6 +893,7 @@ func TestPolicy_TmpPath_NoRewriteWhenSandboxTmpDirEmpty(t *testing.T) {
 // survives the storage rewrite: a request for /tmp is recorded as virtual,
 // while a request naming the storage directory stays physical.
 func TestPathPolicy_WithVirtualTmpRequest(t *testing.T) {
+	skipOnWindows(t, "/tmp is not an absolute path, so the virtual /tmp tree is unreachable")
 	sandboxTmpDir := "/project/.steiner/tmp/sandbox-tmp/s1"
 	policy := NewPathPolicyWithSandbox("/project", config.PathsConfig{}, sandboxTmpDir)
 
@@ -934,7 +963,8 @@ func TestPolicy_ResolveReadPath_AllowsRegularFilesDirectoriesAndMissingPaths(t *
 }
 
 func TestPolicy_RestrictWritesTo_AllowsWritesInAllowlist(t *testing.T) {
-	policy := NewPathPolicy("/project", config.PathsConfig{})
+	root := t.TempDir()
+	policy := NewPathPolicy(root, config.PathsConfig{})
 	restricted := policy.RestrictWritesTo(filepath.Join(policy.Root(), ".steiner/plans"))
 
 	tests := []struct {
@@ -945,17 +975,17 @@ func TestPolicy_RestrictWritesTo_AllowsWritesInAllowlist(t *testing.T) {
 		{
 			name: "write under .steiner/plans succeeds",
 			path: ".steiner/plans/step1.md",
-			want: "/project/.steiner/plans/step1.md",
+			want: filepath.Join(root, ".steiner", "plans", "step1.md"),
 		},
 		{
 			name: "nested write under .steiner/plans succeeds",
 			path: ".steiner/plans/subdir/step2.md",
-			want: "/project/.steiner/plans/subdir/step2.md",
+			want: filepath.Join(root, ".steiner", "plans", "subdir", "step2.md"),
 		},
 		{
 			name: "write at .steiner/plans root succeeds",
 			path: ".steiner/plans",
-			want: "/project/.steiner/plans",
+			want: filepath.Join(root, ".steiner", "plans"),
 		},
 	}
 
@@ -1032,7 +1062,8 @@ func TestPolicy_RestrictWritesTo_DenialReasonListsConfigDirs(t *testing.T) {
 }
 
 func TestPolicy_RestrictWritesTo_AllowsRootSubtree(t *testing.T) {
-	policy := NewPathPolicy("/project", config.PathsConfig{})
+	root := t.TempDir()
+	policy := NewPathPolicy(root, config.PathsConfig{})
 	restricted := policy.RestrictWritesTo(filepath.Join(policy.Root(), ".steiner"))
 
 	tests := []struct {
@@ -1043,17 +1074,17 @@ func TestPolicy_RestrictWritesTo_AllowsRootSubtree(t *testing.T) {
 		{
 			name: "write at .steiner root succeeds",
 			path: ".steiner",
-			want: "/project/.steiner",
+			want: filepath.Join(root, ".steiner"),
 		},
 		{
 			name: "write to .steiner/home succeeds",
 			path: ".steiner/home/note.txt",
-			want: "/project/.steiner/home/note.txt",
+			want: filepath.Join(root, ".steiner", "home", "note.txt"),
 		},
 		{
 			name: "write to .steiner/plans succeeds",
 			path: ".steiner/plans/plan.md",
-			want: "/project/.steiner/plans/plan.md",
+			want: filepath.Join(root, ".steiner", "plans", "plan.md"),
 		},
 	}
 
@@ -1071,7 +1102,8 @@ func TestPolicy_RestrictWritesTo_AllowsRootSubtree(t *testing.T) {
 }
 
 func TestPolicy_RestrictWritesTo_ReadUnaffected(t *testing.T) {
-	policy := NewPathPolicy("/project", config.PathsConfig{})
+	root := t.TempDir()
+	policy := NewPathPolicy(root, config.PathsConfig{})
 	restricted := policy.RestrictWritesTo(filepath.Join(policy.Root(), ".steiner/plans"))
 
 	tests := []struct {
@@ -1082,12 +1114,12 @@ func TestPolicy_RestrictWritesTo_ReadUnaffected(t *testing.T) {
 		{
 			name: "read from src/main.go succeeds",
 			path: "src/main.go",
-			want: "/project/src/main.go",
+			want: filepath.Join(root, "src", "main.go"),
 		},
 		{
 			name: "read from README succeeds",
 			path: "README.md",
-			want: "/project/README.md",
+			want: filepath.Join(root, "README.md"),
 		},
 	}
 
@@ -1105,7 +1137,8 @@ func TestPolicy_RestrictWritesTo_ReadUnaffected(t *testing.T) {
 }
 
 func TestPolicy_RestrictWritesTo_BuildModeUnaffected(t *testing.T) {
-	policy := NewPathPolicy("/project", config.PathsConfig{})
+	root := t.TempDir()
+	policy := NewPathPolicy(root, config.PathsConfig{})
 	restricted := policy.RestrictWritesTo(filepath.Join(policy.Root(), ".steiner/plans"))
 
 	// Clear the write allowlist to simulate build mode behavior (no restriction)
@@ -1122,7 +1155,7 @@ func TestPolicy_RestrictWritesTo_BuildModeUnaffected(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ResolvePath with no writeAllowlist error = %v", err)
 	}
-	if want := "/project/src/main.go"; got != want {
+	if want := filepath.Join(root, "src", "main.go"); got != want {
 		t.Fatalf("ResolvePath() = %q, want %q", got, want)
 	}
 }

@@ -3,6 +3,7 @@ package tool
 import (
 	"errors"
 	"fmt"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -14,7 +15,13 @@ import (
 // reports every distinct outside path before the user is asked, including both
 // sides of a move and relative paths normalized against the policy root.
 func TestValidateToolInput_MutateCollectsEveryOutsidePath(t *testing.T) {
-	policy := NewPathPolicy("/project", config.PathsConfig{ProjectRootOnly: true})
+	root := t.TempDir()
+	policy := NewPathPolicy(root, config.PathsConfig{ProjectRootOnly: true})
+
+	outsidePasswd := outsidePolicyPath(t, "passwd")
+	outsideLog := outsidePolicyPath(t, "app.log")
+	outsideTmpLog := outsidePolicyPath(t, "tmp-app.log")
+	siblingPath := filepath.Join(filepath.Dir(root), "sibling", "file.txt")
 
 	tests := []struct {
 		name      string
@@ -26,10 +33,10 @@ func TestValidateToolInput_MutateCollectsEveryOutsidePath(t *testing.T) {
 			name: "every operation in the batch",
 			ops: []any{
 				map[string]any{"type": "create", "path": "notes.txt", "content": "x"},
-				map[string]any{"type": "write", "path": "/etc/passwd", "content": "x"},
-				map[string]any{"type": "move", "from": "/var/log/app.log", "to": "/tmp/app.log"},
+				map[string]any{"type": "write", "path": outsidePasswd, "content": "x"},
+				map[string]any{"type": "move", "from": outsideLog, "to": outsideTmpLog},
 			},
-			wantPaths: []string{"/etc/passwd", "/var/log/app.log", "/tmp/app.log"},
+			wantPaths: []string{outsidePasswd, outsideLog, outsideTmpLog},
 			wantCount: 3,
 		},
 		{
@@ -37,17 +44,17 @@ func TestValidateToolInput_MutateCollectsEveryOutsidePath(t *testing.T) {
 			ops: []any{
 				map[string]any{"type": "write", "path": "../sibling/file.txt", "content": "x"},
 			},
-			wantPaths: []string{"/sibling/file.txt"},
+			wantPaths: []string{siblingPath},
 			wantCount: 1,
 		},
 		{
 			name: "repeated path counts once",
 			ops: []any{
-				map[string]any{"type": "write", "path": "/etc/passwd", "content": "x"},
-				map[string]any{"type": "write", "path": "/etc/passwd", "content": "y"},
-				map[string]any{"type": "move", "from": "/etc/passwd", "to": "inside.txt"},
+				map[string]any{"type": "write", "path": outsidePasswd, "content": "x"},
+				map[string]any{"type": "write", "path": outsidePasswd, "content": "y"},
+				map[string]any{"type": "move", "from": outsidePasswd, "to": "inside.txt"},
 			},
-			wantPaths: []string{"/etc/passwd"},
+			wantPaths: []string{outsidePasswd},
 			wantCount: 1,
 		},
 	}
@@ -77,11 +84,11 @@ func TestValidateToolInput_MutateCollectsEveryOutsidePath(t *testing.T) {
 // TestValidateToolInput_MutateOutsidePathsAreBounded pins that a huge batch
 // keeps the prompt list bounded while still counting every outside path.
 func TestValidateToolInput_MutateOutsidePathsAreBounded(t *testing.T) {
-	policy := NewPathPolicy("/project", config.PathsConfig{ProjectRootOnly: true})
+	policy := NewPathPolicy(t.TempDir(), config.PathsConfig{ProjectRootOnly: true})
 
 	ops := make([]any, 0, maxCollectedOutsidePaths+5)
 	for i := range maxCollectedOutsidePaths + 5 {
-		ops = append(ops, map[string]any{"type": "write", "path": fmt.Sprintf("/outside/file-%02d.txt", i), "content": "x"})
+		ops = append(ops, map[string]any{"type": "write", "path": outsidePolicyPath(t, fmt.Sprintf("file-%02d.txt", i)), "content": "x"})
 	}
 
 	_, err := policy.ValidateToolInput("mutate", map[string]any{"operations": ops})
@@ -95,8 +102,8 @@ func TestValidateToolInput_MutateOutsidePathsAreBounded(t *testing.T) {
 	if want := maxCollectedOutsidePaths + 5; policyErr.PathCount != want {
 		t.Fatalf("PathCount = %d, want %d", policyErr.PathCount, want)
 	}
-	if got := policyErr.Paths[len(policyErr.Paths)-1]; got != "/outside/file-19.txt" {
-		t.Fatalf("last collected path = %q, want '/outside/file-19.txt'", got)
+	if got, want := policyErr.Paths[len(policyErr.Paths)-1], outsidePolicyPath(t, fmt.Sprintf("file-%02d.txt", maxCollectedOutsidePaths-1)); got != want {
+		t.Fatalf("last collected path = %q, want %q", got, want)
 	}
 }
 
@@ -149,11 +156,13 @@ func TestValidateToolInput_MutateOutsidePathHonoursNonPromptableRules(t *testing
 // TestValidateToolInput_MutateOutsidePathStillPrompts pins that closing the
 // prompt hole did not turn ordinary outside paths into denials.
 func TestValidateToolInput_MutateOutsidePathStillPrompts(t *testing.T) {
-	policy := NewPathPolicy("/project", config.PathsConfig{ProjectRootOnly: true, BlockedPaths: []string{"/project/blocked"}})
+	root := t.TempDir()
+	policy := NewPathPolicy(root, config.PathsConfig{ProjectRootOnly: true, BlockedPaths: []string{filepath.Join(root, "blocked")}})
 
+	outside := outsidePolicyPath(t, "passwd")
 	_, err := policy.ValidateToolInput("mutate", map[string]any{
 		"operations": []any{
-			map[string]any{"type": "write", "path": "/etc/passwd", "content": "x"},
+			map[string]any{"type": "write", "path": outside, "content": "x"},
 		},
 	})
 	var policyErr *PathPolicyError
@@ -163,7 +172,7 @@ func TestValidateToolInput_MutateOutsidePathStillPrompts(t *testing.T) {
 	if !policyErr.Promptable {
 		t.Fatalf("Promptable = false, want true for an outside path no other rule blocks: %v", policyErr)
 	}
-	if want := []string{"/etc/passwd"}; !slices.Equal(policyErr.Paths, want) {
+	if want := []string{outside}; !slices.Equal(policyErr.Paths, want) {
 		t.Fatalf("Paths = %v, want %v", policyErr.Paths, want)
 	}
 }
@@ -191,6 +200,7 @@ func TestValidateToolInput_MutatePlanWriteLimitOutsideRoot(t *testing.T) {
 // batch cannot buy a prompt with one outside path while another operation
 // breaks a rule the user cannot approve.
 func TestValidateToolInput_MutateNonPromptableViolationFailsClosed(t *testing.T) {
+	root := t.TempDir()
 	tests := []struct {
 		name   string
 		config config.PathsConfig
@@ -198,21 +208,21 @@ func TestValidateToolInput_MutateNonPromptableViolationFailsClosed(t *testing.T)
 	}{
 		{
 			name:   "blocked path after an outside path",
-			config: config.PathsConfig{ProjectRootOnly: true, BlockedPaths: []string{"/project/blocked"}},
+			config: config.PathsConfig{ProjectRootOnly: true, BlockedPaths: []string{filepath.Join(root, "blocked")}},
 			want:   "blocked by policy",
 		},
 		{
 			name:   "writable allowlist after an outside path",
-			config: config.PathsConfig{ProjectRootOnly: true, WritablePaths: []string{"/project/allowed"}},
+			config: config.PathsConfig{ProjectRootOnly: true, WritablePaths: []string{filepath.Join(root, "allowed")}},
 			want:   "not in the writable allowlist",
 		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			policy := NewPathPolicy("/project", tt.config)
+			policy := NewPathPolicy(root, tt.config)
 			_, err := policy.ValidateToolInput("mutate", map[string]any{
 				"operations": []any{
-					map[string]any{"type": "write", "path": "/etc/passwd", "content": "x"},
+					map[string]any{"type": "write", "path": outsidePolicyPath(t, "passwd"), "content": "x"},
 					map[string]any{"type": "write", "path": "blocked/secret.txt", "content": "x"},
 					map[string]any{"type": "write", "path": "elsewhere/other.txt", "content": "x"},
 				},
