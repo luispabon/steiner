@@ -92,7 +92,7 @@ func TestRetentionDropsStaleRecordsOnOpen(t *testing.T) {
 			if err != nil {
 				t.Fatalf("stat: %v", err)
 			}
-			// Windows synthesizes mode bits; privacy comes from the file's ACLs.
+			// Windows synthesizes mode bits from inherited ACLs.
 			if runtime.GOOS != "windows" && info.Mode().Perm() != 0o600 {
 				t.Errorf("mode after retention = %o, want 600", info.Mode().Perm())
 			}

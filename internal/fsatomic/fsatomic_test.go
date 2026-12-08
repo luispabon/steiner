@@ -13,9 +13,6 @@ import (
 )
 
 func TestWriteFileAppliesMode(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("file modes are synthesized from the read-only attribute on windows")
-	}
 	tests := []struct {
 		name string
 		mode os.FileMode
@@ -35,7 +32,8 @@ func TestWriteFileAppliesMode(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if info.Mode().Perm() != tt.mode {
+			// Windows synthesizes mode bits from inherited ACLs.
+			if runtime.GOOS != "windows" && info.Mode().Perm() != tt.mode {
 				t.Errorf("mode = %o, want %o", info.Mode().Perm(), tt.mode)
 			}
 		})

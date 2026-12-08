@@ -58,16 +58,13 @@ func TestNewFileLogSinkCreatesDirectories(t *testing.T) {
 	if err != nil {
 		t.Fatalf("stat log directory: %v", err)
 	}
-	// Windows synthesizes mode bits; privacy comes from the directory's ACLs.
+	// Windows synthesizes mode bits from inherited ACLs.
 	if runtime.GOOS != "windows" && info.Mode().Perm() != 0o700 {
 		t.Errorf("log directory mode = %o, want 700", info.Mode().Perm())
 	}
 }
 
 func TestFileLogSinkUpgradesExistingFileWithoutChangingParent(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("file modes are synthesized from the read-only attribute on windows")
-	}
 	dir := t.TempDir()
 	path := filepath.Join(dir, "session.log")
 	if err := os.Chmod(dir, 0o755); err != nil {
@@ -83,15 +80,24 @@ func TestFileLogSinkUpgradesExistingFileWithoutChangingParent(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = sink.Close() })
 
-	if info, err := os.Stat(path); err != nil {
+	// Windows synthesizes mode bits from inherited ACLs, so only Unix can check
+	// the tightened file mode and the untouched parent mode.
+	fileInfo, err := os.Stat(path)
+	if err != nil {
 		t.Fatalf("stat log file: %v", err)
-	} else if info.Mode().Perm() != 0o600 {
-		t.Errorf("file mode = %o, want 600", info.Mode().Perm())
 	}
-	if info, err := os.Stat(dir); err != nil {
+	if runtime.GOOS != "windows" && fileInfo.Mode().Perm() != 0o600 {
+		t.Errorf("file mode = %o, want 600", fileInfo.Mode().Perm())
+	}
+	parent, err := os.Stat(dir)
+	if err != nil {
 		t.Fatalf("stat parent: %v", err)
-	} else if info.Mode().Perm() != 0o755 {
-		t.Errorf("parent mode = %o, want unchanged 755", info.Mode().Perm())
+	}
+	if !parent.IsDir() {
+		t.Errorf("parent %s is no longer a directory", dir)
+	}
+	if runtime.GOOS != "windows" && parent.Mode().Perm() != 0o755 {
+		t.Errorf("parent mode = %o, want unchanged 755", parent.Mode().Perm())
 	}
 }
 
@@ -700,9 +706,6 @@ func TestMultiSinkEmit(t *testing.T) {
 }
 
 func TestFileLogSinkPermissions(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("file modes are synthesized from the read-only attribute on windows")
-	}
 	// Nest under a directory that does not exist yet so MkdirAll's mode is
 	// actually exercised; t.TempDir() itself is already 0o700, which would
 	// make the directory assertion pass for the wrong reason.
@@ -717,7 +720,8 @@ func TestFileLogSinkPermissions(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Stat() error = %v", err)
 	}
-	if info.Mode().Perm() != 0o600 {
+	// Windows synthesizes mode bits from inherited ACLs.
+	if runtime.GOOS != "windows" && info.Mode().Perm() != 0o600 {
 		t.Fatalf("file mode = %o, want 0o600", info.Mode().Perm())
 	}
 
@@ -725,7 +729,7 @@ func TestFileLogSinkPermissions(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Stat(dir) error = %v", err)
 	}
-	if dirInfo.Mode().Perm() != 0o700 {
+	if runtime.GOOS != "windows" && dirInfo.Mode().Perm() != 0o700 {
 		t.Fatalf("dir mode = %o, want 0o700", dirInfo.Mode().Perm())
 	}
 }

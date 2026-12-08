@@ -55,24 +55,28 @@ func TestWindowsLockHelper(t *testing.T) {
 // lock file handle. Windows refuses to delete a file whose open handle lacks
 // FILE_SHARE_DELETE, so a successful os.Remove is the behavioural probe.
 func TestWindowsUnsupportedLockClosesFile(t *testing.T) {
-	// Negative control: the probe must fail while the same kind of handle
-	// acquireWindows opens is still open, or a successful removal proves nothing.
-	t.Run("open handle blocks removal", func(t *testing.T) {
+	// Negative control: the probe must fail while a live Lock holds the file, or
+	// a successful removal proves nothing. It drives Acquire rather than opening
+	// its own handle so a share-delete change in the lock file open fails here.
+	t.Run("held lock blocks removal", func(t *testing.T) {
 		path := filepath.Join(t.TempDir(), "index.json.lock")
-		file, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
+		lock, err := Acquire(context.Background(), path)
 		if err != nil {
-			t.Fatalf("open lock file: %v", err)
+			t.Fatalf("Acquire() error = %v", err)
+		}
+		if lock.Unsupported() {
+			t.Fatal("Unsupported() = true, want a real lock for the control")
 		}
 		err = os.Remove(path)
-		closeErr := file.Close()
+		releaseErr := lock.Release()
 		if !errors.Is(err, windows.ERROR_SHARING_VIOLATION) {
-			t.Fatalf("os.Remove() with the handle open error = %v, want a sharing violation", err)
+			t.Fatalf("os.Remove() while the lock is held error = %v, want a sharing violation", err)
 		}
-		if closeErr != nil {
-			t.Fatalf("close lock file: %v", closeErr)
+		if releaseErr != nil {
+			t.Fatalf("Release() error = %v", releaseErr)
 		}
 		if err := os.Remove(path); err != nil {
-			t.Fatalf("os.Remove() after close error = %v, want the probe to pass once the handle is closed", err)
+			t.Fatalf("os.Remove() after Release() error = %v, want the probe to pass once the lock is released", err)
 		}
 	})
 
@@ -98,7 +102,9 @@ func TestWindowsUnsupportedLockClosesFile(t *testing.T) {
 
 func startWindowsHolder(t *testing.T, path string) (*exec.Cmd, io.WriteCloser, <-chan string, <-chan error) {
 	t.Helper()
-	cmd := exec.Command(os.Args[0], "-test.run=^TestWindowsLockHelper$")
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestWindowsLockHelper$")
 	cmd.Env = append(os.Environ(), helperEnv+"="+path)
 	stdout, stdoutWriter, err := os.Pipe()
 	if err != nil {

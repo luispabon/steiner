@@ -195,9 +195,6 @@ func TestNewNoStreamsCreatesNothing(t *testing.T) {
 }
 
 func TestWriterPermissions(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("file modes are synthesized from the read-only attribute on windows")
-	}
 	dir := filepath.Join(t.TempDir(), "diagnostics")
 	w, err := New(Options{Dir: dir, Streams: allStreams()})
 	if err != nil {
@@ -210,7 +207,8 @@ func TestWriterPermissions(t *testing.T) {
 	if err != nil {
 		t.Fatalf("stat dir: %v", err)
 	}
-	if info.Mode().Perm() != 0o700 {
+	// Windows synthesizes mode bits from inherited ACLs.
+	if runtime.GOOS != "windows" && info.Mode().Perm() != 0o700 {
 		t.Errorf("dir mode = %o, want 700", info.Mode().Perm())
 	}
 	for _, kind := range Kinds() {
@@ -218,16 +216,13 @@ func TestWriterPermissions(t *testing.T) {
 		if err != nil {
 			t.Fatalf("stat %s: %v", kind.fileName(), err)
 		}
-		if fi.Mode().Perm() != 0o600 {
+		if runtime.GOOS != "windows" && fi.Mode().Perm() != 0o600 {
 			t.Errorf("%s mode = %o, want 600", kind.fileName(), fi.Mode().Perm())
 		}
 	}
 }
 
 func TestWriterUpgradesExistingPermissions(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("file modes are synthesized from the read-only attribute on windows")
-	}
 	dir := filepath.Join(t.TempDir(), "diagnostics")
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatalf("create dir: %v", err)
@@ -248,9 +243,10 @@ func TestWriterUpgradesExistingPermissions(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = w.Close() })
 
+	// Windows synthesizes mode bits from inherited ACLs.
 	if info, err := os.Stat(dir); err != nil {
 		t.Fatalf("stat dir: %v", err)
-	} else if info.Mode().Perm() != 0o700 {
+	} else if runtime.GOOS != "windows" && info.Mode().Perm() != 0o700 {
 		t.Errorf("dir mode = %o, want 700", info.Mode().Perm())
 	}
 	for _, kind := range Kinds() {
@@ -259,7 +255,7 @@ func TestWriterUpgradesExistingPermissions(t *testing.T) {
 		if err != nil {
 			t.Fatalf("stat %s: %v", kind.fileName(), err)
 		}
-		if info.Mode().Perm() != 0o600 {
+		if runtime.GOOS != "windows" && info.Mode().Perm() != 0o600 {
 			t.Errorf("%s mode = %o, want 600", kind.fileName(), info.Mode().Perm())
 		}
 	}
@@ -356,7 +352,7 @@ func TestWriterRotation(t *testing.T) {
 	if active.Size() >= maxStreamBytes {
 		t.Errorf("active size = %d, want a fresh file below the cap", active.Size())
 	}
-	// Windows synthesizes mode bits; privacy comes from the file's ACLs.
+	// Windows synthesizes mode bits from inherited ACLs.
 	if runtime.GOOS != "windows" && active.Mode().Perm() != 0o600 {
 		t.Errorf("active mode = %o, want 600", active.Mode().Perm())
 	}
@@ -723,7 +719,7 @@ func TestWriterOpensStreamUnderLockAfterStartupLockFailure(t *testing.T) {
 	if err != nil {
 		t.Fatalf("stat %s: %v", path, err)
 	}
-	// Windows synthesizes mode bits; privacy comes from the file's ACLs.
+	// Windows synthesizes mode bits from inherited ACLs.
 	if got := info.Mode().Perm(); runtime.GOOS != "windows" && got != 0o600 {
 		t.Errorf("mode = %v, want 0o600 for a file created under the lock", got)
 	}
