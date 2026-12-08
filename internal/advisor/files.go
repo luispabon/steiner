@@ -164,13 +164,13 @@ func dedupeAgainstSnapshot(files []advisorFile, snapshot []provider.Message, wor
 // fails to decode and is treated as "not found" (fail safe: falls back to
 // sending content, never a false dedup).
 //
-// rr.Path is run through readResultDisplayPath before comparison because
-// read.go only relativizes its display path when the path policy's
-// DisplayPath doesn't already start with "/" (in practice it always does),
-// while loadAdvisorFiles relativizes unconditionally. Both sides start from
-// the same policy.DisplayPath(absPath) value, so applying the same transform
-// to rr.Path here restores comparability with path (an advisorFile.DisplayPath,
-// already relativized) without changing read.go.
+// rr.Path is run through readResultDisplayPath before comparison because read.go
+// writes slash-form display paths of policy.DisplayPath(absPath), which is an
+// absolute display path (the virtual /tmp form under the sandbox), while
+// loadAdvisorFiles relativizes unconditionally. Both sides start from the same
+// policy.DisplayPath(absPath) value, so applying the same transform to rr.Path
+// here restores comparability with path (an advisorFile.DisplayPath, already
+// relativized).
 func findFullFileReadHash(snapshot []provider.Message, path, workDir string) (string, bool) {
 	for i := len(snapshot) - 1; i >= 0; i-- {
 		m := snapshot[i]
@@ -196,9 +196,8 @@ func findFullFileReadHash(snapshot []provider.Message, path, workDir string) (st
 
 // readResultDisplayPath maps a read result path to the native display path
 // advisorFile.DisplayPath holds for the same file. read.go writes result paths
-// with forward slashes, so they must be converted back to native separators
-// before relativization; without that a nested relative path on Windows fails
-// filepath.Rel and never matches.
+// with forward slashes, so they are converted back to native separators before
+// relativization.
 func readResultDisplayPath(workDir, p string) string {
 	return relDisplayPath(workDir, filepath.FromSlash(p))
 }
