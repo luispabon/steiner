@@ -1126,34 +1126,34 @@ func TestFixtureWrapperMissingEnvFails(t *testing.T) {
 	}
 }
 
-// TestFixtureReentryWithoutEnvFails launches the copied fixture binary with the
+// TestFixtureReentryHelperProcess is the bounded target selected by
+// TestFixtureReentryWithoutEnvFails. It must stay harmless: a working sentinel
+// guard never runs it, and a regressed guard runs only this test instead of the
+// full suite.
+func TestFixtureReentryHelperProcess(t *testing.T) {
+	t.Skip("bounded re-entry target; the guard is asserted by TestFixtureReentryWithoutEnvFails")
+}
+
+// TestFixtureReentryWithoutEnvFails launches this test binary directly with the
 // parent sentinel inherited but without the fixture marker. TestMain must reject
-// it before m.Run, so the run stays bounded instead of starting the suite.
+// it before m.Run; the explicit -test.run bounds the run if the guard regresses.
 func TestFixtureReentryWithoutEnvFails(t *testing.T) {
-	if runtime.GOOS != "windows" {
-		t.Skip("the Unix wrapper script sets the fixture marker itself")
-	}
 	if os.Getenv(fixtureParentEnv) == "" {
 		t.Fatalf("parent sentinel %s is not set; TestMain did not run", fixtureParentEnv)
 	}
-	dir := t.TempDir()
 	exe, err := os.Executable()
 	if err != nil {
 		t.Fatalf("resolve test executable: %v", err)
-	}
-	path, _, err := fixtureserver.WriteWrapper(dir, "fixtureserver", fixtureserver.Env, exe)
-	if err != nil {
-		t.Fatalf("WriteWrapper: %v", err)
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), fixtureWrapperTimeout)
 	defer cancel()
 	// os.Environ carries the parent sentinel and deliberately no fixture marker.
-	cmd := exec.CommandContext(ctx, path)
+	cmd := exec.CommandContext(ctx, exe, "-test.run", "^TestFixtureReentryHelperProcess$")
 	cmd.Env = os.Environ()
 	out, err := cmd.CombinedOutput()
 	if err == nil {
-		t.Fatalf("copied fixture without %s exited 0, want the re-entry failure:\n%s", fixtureserver.Env, out)
+		t.Fatalf("test binary without %s exited 0, want the re-entry failure:\n%s", fixtureserver.Env, out)
 	}
 	if !strings.Contains(string(out), fixtureReentryMsg) {
 		t.Errorf("output does not report the missing fixture marker:\n%s", out)
