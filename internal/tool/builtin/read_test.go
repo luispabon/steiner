@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -615,5 +616,48 @@ func TestReadImageFile_OversizeStatCheck(t *testing.T) {
 	_, err = readImageFile(p, "huge.png")
 	if err == nil || !strings.Contains(err.Error(), "file too large (max 5MB") {
 		t.Fatalf("err = %v, want oversize error", err)
+	}
+}
+
+// TestReadResultPathUsesForwardSlashesOnWindows pins D9: result path fields use
+// forward slashes on Windows while error causes keep the native form.
+func TestReadResultPathUsesForwardSlashesOnWindows(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("forward-slash result paths are Windows-specific; filepath.ToSlash is a no-op elsewhere")
+	}
+	root := t.TempDir()
+	sub := filepath.Join(root, "sub")
+	if err := os.Mkdir(sub, 0o755); err != nil {
+		t.Fatalf("mkdir sub: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(sub, "note.txt"), []byte("hello\n"), 0o644); err != nil {
+		t.Fatalf("write note: %v", err)
+	}
+	policy := tool.NewPathPolicy(root, config.PathsConfig{})
+	def := NewReadTool(Env{WorkDir: root, PathPolicy: &policy})
+
+	resultI, err := def.Handler(context.Background(), map[string]any{"path": `sub\note.txt`})
+	if err != nil {
+		t.Fatalf("read: %v", err)
+	}
+	result, ok := resultI.(ReadResult)
+	if !ok {
+		t.Fatalf("result type = %T, want ReadResult", resultI)
+	}
+	if result.Path != "sub/note.txt" {
+		t.Errorf("Path = %q, want sub/note.txt", result.Path)
+	}
+
+	missingI, err := def.Handler(context.Background(), map[string]any{"path": `sub\missing.txt`})
+	if err != nil {
+		t.Fatalf("read missing: %v", err)
+	}
+	missing, ok := missingI.(*ReadResult)
+	if !ok {
+		t.Fatalf("missing result type = %T, want *ReadResult", missingI)
+	}
+	nativeMissing := filepath.Join(root, "sub", "missing.txt")
+	if !strings.Contains(missing.Output, nativeMissing) {
+		t.Errorf("error output %q does not contain native path %q", missing.Output, nativeMissing)
 	}
 }

@@ -86,7 +86,7 @@ func NewReadTool(env Env) tool.ToolDef {
 			}
 
 			result := ReadResult{
-				Path:       displayPath,
+				Path:       filepath.ToSlash(displayPath),
 				FileHash:   fileHash,
 				StartLine:  startLine,
 				EndLine:    endLine,
@@ -161,7 +161,7 @@ func readImageFile(absPath, displayPath string) (*ReadResult, error) {
 	}
 
 	return &ReadResult{
-		Path:   displayPath,
+		Path:   filepath.ToSlash(displayPath),
 		Output: summary,
 		Image: &ImageBlock{
 			FilePath:  absPath,

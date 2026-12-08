@@ -30,7 +30,7 @@ func (p *mutatePlanner) planCreate(index int, op MutateOperation) error {
 	state.isDir = false
 	state.content = []byte(op.Content)
 	state.touched = true
-	p.result.Created = appendUnique(p.result.Created, state.displayPath)
+	p.result.Created = appendUnique(p.result.Created, filepath.ToSlash(state.displayPath))
 	if err := p.recordTextOperation(index, op, state, 0, 1); err != nil {
 		return err
 	}
@@ -60,9 +60,9 @@ func (p *mutatePlanner) planWrite(index int, op MutateOperation) error {
 	state.content = []byte(op.Content)
 	state.touched = true
 	if wasExisting {
-		p.result.Modified = appendUnique(p.result.Modified, state.displayPath)
+		p.result.Modified = appendUnique(p.result.Modified, filepath.ToSlash(state.displayPath))
 	} else {
-		p.result.Created = appendUnique(p.result.Created, state.displayPath)
+		p.result.Created = appendUnique(p.result.Created, filepath.ToSlash(state.displayPath))
 	}
 	if err := p.recordTextOperation(index, op, state, 0, 1); err != nil {
 		return err
@@ -100,7 +100,7 @@ func (p *mutatePlanner) planReplace(index int, op MutateOperation) error {
 		state.content = bytes.Replace(state.content, oldBytes, []byte(op.NewString), 1)
 	}
 	state.touched = true
-	p.result.Modified = appendUnique(p.result.Modified, state.displayPath)
+	p.result.Modified = appendUnique(p.result.Modified, filepath.ToSlash(state.displayPath))
 	if err := p.recordTextOperation(index, op, state, matchCount, anchorLine); err != nil {
 		return err
 	}
@@ -124,7 +124,7 @@ func (p *mutatePlanner) planDelete(index int, op MutateOperation) error {
 	state.exists = false
 	state.content = nil
 	state.touched = true
-	p.result.Deleted = appendUnique(p.result.Deleted, state.displayPath)
+	p.result.Deleted = appendUnique(p.result.Deleted, filepath.ToSlash(state.displayPath))
 	return nil
 }
 
@@ -160,7 +160,7 @@ func (p *mutatePlanner) planMove(index int, op MutateOperation) error {
 	from.exists = false
 	from.content = nil
 	from.touched = true
-	p.result.Moved = append(p.result.Moved, MoveResult{From: from.displayPath, To: to.displayPath})
+	p.result.Moved = append(p.result.Moved, MoveResult{From: filepath.ToSlash(from.displayPath), To: filepath.ToSlash(to.displayPath)})
 	if err := p.recordMovedOperation(index, op, to); err != nil {
 		return err
 	}

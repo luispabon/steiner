@@ -7,6 +7,8 @@ import (
 	"image/color"
 	"image/png"
 	"os"
+	"path/filepath"
+	"runtime"
 	"testing"
 )
 
@@ -213,4 +215,37 @@ func containsString(s, substr string) bool {
 		}
 	}
 	return false
+}
+
+// TestReadImageResultPathUsesForwardSlashesOnWindows pins D9 for image reads:
+// ReadResult.Path is slash form while ImageBlock.FilePath stays native.
+func TestReadImageResultPathUsesForwardSlashesOnWindows(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("forward-slash result paths are Windows-specific; filepath.ToSlash is a no-op elsewhere")
+	}
+	path := filepath.Join(t.TempDir(), "pixel.png")
+	f, err := os.Create(path)
+	if err != nil {
+		t.Fatalf("create image: %v", err)
+	}
+	if err := png.Encode(f, image.NewRGBA(image.Rect(0, 0, 1, 1))); err != nil {
+		t.Fatalf("encode image: %v", err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatalf("close image: %v", err)
+	}
+
+	result, err := readImageFile(path, `images\pixel.png`)
+	if err != nil {
+		t.Fatalf("readImageFile: %v", err)
+	}
+	if result.Path != "images/pixel.png" {
+		t.Errorf("Path = %q, want images/pixel.png", result.Path)
+	}
+	if result.Image == nil {
+		t.Fatal("Image = nil, want image block")
+	}
+	if result.Image.FilePath != path {
+		t.Errorf("Image.FilePath = %q, want native %q", result.Image.FilePath, path)
+	}
 }

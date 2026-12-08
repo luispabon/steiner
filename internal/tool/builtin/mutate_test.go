@@ -6,6 +6,8 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
+	"slices"
 	"strings"
 	"testing"
 
@@ -2127,5 +2129,114 @@ func TestMutateMovePreservesFileMode(t *testing.T) {
 				t.Errorf("dst mode = %o, want %o", info.Mode().Perm(), tt.mode)
 			}
 		})
+	}
+}
+
+// TestMutateResultPathsUseForwardSlashesOnWindows pins D9: mutate result path
+// fields use forward slashes while error text keeps the native form.
+func TestMutateResultPathsUseForwardSlashesOnWindows(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("forward-slash result paths are Windows-specific; filepath.ToSlash is a no-op elsewhere")
+	}
+	root := t.TempDir()
+	sub := filepath.Join(root, "sub")
+	if err := os.Mkdir(sub, 0o755); err != nil {
+		t.Fatalf("mkdir sub: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(sub, "note.txt"), []byte("one\ntwo\n"), 0o644); err != nil {
+		t.Fatalf("write note: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(sub, "old.txt"), []byte("move\n"), 0o644); err != nil {
+		t.Fatalf("write old: %v", err)
+	}
+	toolDef := newMutateTestTool(t, root)
+
+	got := runMutate(t, toolDef, map[string]any{
+		"operations": []any{
+			map[string]any{"type": "create", "path": `sub\new.txt`, "content": "new\n"},
+			map[string]any{"type": "write", "path": `sub\written.txt`, "content": "written\n"},
+			map[string]any{"type": "replace", "path": `sub\note.txt`, "old_string": "one", "new_string": "ONE"},
+			map[string]any{"type": "delete_file", "path": `sub\written.txt`},
+			map[string]any{"type": "move", "from": `sub\old.txt`, "to": `sub\moved.txt`},
+		},
+	})
+	if got.OperationsFailed != 0 {
+		t.Fatalf("mutate failed: %#v", got)
+	}
+	if !slices.Equal(got.Created, []string{"sub/new.txt", "sub/written.txt"}) {
+		t.Errorf("Created = %v, want [sub/new.txt sub/written.txt]", got.Created)
+	}
+	if !slices.Equal(got.Modified, []string{"sub/note.txt"}) {
+		t.Errorf("Modified = %v, want [sub/note.txt]", got.Modified)
+	}
+	if !slices.Equal(got.Deleted, []string{"sub/written.txt"}) {
+		t.Errorf("Deleted = %v, want [sub/written.txt]", got.Deleted)
+	}
+	wantMoved := []MoveResult{{From: "sub/old.txt", To: "sub/moved.txt"}}
+	if !slices.Equal(got.Moved, wantMoved) {
+		t.Errorf("Moved = %v, want %v", got.Moved, wantMoved)
+	}
+	for _, key := range []string{"sub/new.txt", "sub/note.txt", "sub/moved.txt"} {
+		if got.FileHashes[key] == "" {
+			t.Errorf("FileHashes = %#v, want entry for %q", got.FileHashes, key)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(sub, "moved.txt")); err != nil {
+		t.Errorf("native move target missing: %v", err)
+	}
+
+	// A later failure keeps earlier operation results, whose path fields are
+	// slash form; the error text names the missing file natively.
+	failed := runMutate(t, toolDef, map[string]any{
+		"operations": []any{
+			map[string]any{"type": "create", "path": `sub\created2.txt`, "content": "x\n"},
+			map[string]any{"type": "move", "from": `sub\moved.txt`, "to": `sub\renamed.txt`},
+			map[string]any{"type": "replace", "path": `sub\missing.txt`, "old_string": "x", "new_string": "y"},
+		},
+	})
+	if failed.OperationsFailed != 1 {
+		t.Fatalf("mutate failure = %#v", failed)
+	}
+	if !strings.Contains(failed.Output, `sub\missing.txt`) {
+		t.Errorf("error output %q does not contain native path %q", failed.Output, `sub\missing.txt`)
+	}
+	if len(failed.OperationResults) != 2 {
+		t.Fatalf("OperationResults = %v, want 2 entries", failed.OperationResults)
+	}
+	for _, op := range failed.OperationResults {
+		for _, field := range []string{op.Path, op.ResolvedPath, op.From, op.To} {
+			if strings.Contains(field, `\`) {
+				t.Errorf("operation %d path field %q contains a backslash", op.Index, field)
+			}
+		}
+	}
+}
+
+// TestMutateGeneratedPathsUseForwardSlashesOnWindows pins D9 for Paths and
+// FileHashes, which a successful call trims from the envelope.
+func TestMutateGeneratedPathsUseForwardSlashesOnWindows(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("forward-slash result paths are Windows-specific; filepath.ToSlash is a no-op elsewhere")
+	}
+	root := t.TempDir()
+	nativePath := filepath.Join(root, "sub", "note.txt")
+	planner := &mutatePlanner{
+		env: Env{WorkDir: root},
+		states: map[string]*mutateFileState{
+			nativePath: {
+				path:        nativePath,
+				displayPath: `sub\note.txt`,
+				exists:      true,
+				content:     []byte("note\n"),
+				touched:     true,
+			},
+		},
+	}
+	planner.finalizeResult()
+	if !slices.Equal(planner.result.Paths, []string{"sub/note.txt"}) {
+		t.Errorf("Paths = %v, want [sub/note.txt]", planner.result.Paths)
+	}
+	if hash, ok := planner.result.FileHashes["sub/note.txt"]; !ok || hash != FileContentHash([]byte("note\n")) {
+		t.Errorf("FileHashes = %#v, want entry for sub/note.txt", planner.result.FileHashes)
 	}
 }
