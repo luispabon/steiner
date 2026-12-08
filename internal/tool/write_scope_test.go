@@ -161,9 +161,7 @@ func TestPathPolicyWriteScopeSymlinks(t *testing.T) {
 	linkPaths := make(map[string]string, len(links))
 	for _, link := range links {
 		path := filepath.Join(root, link.name)
-		if err := os.Symlink(link.target, path); err != nil {
-			t.Fatalf("symlink %s: %v", link.name, err)
-		}
+		mustSymlink(t, link.target, path)
 		linkPaths[link.name] = path
 	}
 
@@ -206,9 +204,7 @@ func TestPathPolicyWriteScopeSymlinkedRoot(t *testing.T) {
 	if err := os.Mkdir(realRoot, 0o755); err != nil {
 		t.Fatalf("mkdir real root: %v", err)
 	}
-	if err := os.Symlink(realRoot, linkedRoot); err != nil {
-		t.Fatalf("symlink root: %v", err)
-	}
+	mustSymlink(t, realRoot, linkedRoot)
 	realDoc := filepath.Join(realRoot, "real.md")
 	if err := os.WriteFile(realDoc, []byte("doc\n"), 0o600); err != nil {
 		t.Fatalf("write doc: %v", err)
@@ -240,9 +236,7 @@ func TestPathPolicyWriteScopeSymlinkedRoot(t *testing.T) {
 func TestPathPolicyWriteScopeDeniesDirectorySymlinkEscape(t *testing.T) {
 	root := t.TempDir()
 	outside := t.TempDir()
-	if err := os.Symlink(outside, filepath.Join(root, "linkout")); err != nil {
-		t.Fatalf("symlink: %v", err)
-	}
+	mustSymlink(t, outside, filepath.Join(root, "linkout"))
 	policy := NewPathPolicy(root, config.PathsConfig{ProjectRootOnly: true}).WithWriteScope(testDocScope())
 
 	missing := filepath.Join(root, "linkout", "new.md")
@@ -270,13 +264,9 @@ func TestPathPolicyWriteScopeDeniesLinkFromOutside(t *testing.T) {
 		t.Fatalf("write target: %v", err)
 	}
 	link := filepath.Join(outside, "link.md")
-	if err := os.Symlink(target, link); err != nil {
-		t.Fatalf("symlink link.md: %v", err)
-	}
+	mustSymlink(t, target, link)
 	dirLink := filepath.Join(outside, "dirlink")
-	if err := os.Symlink(filepath.Join(root, "docs"), dirLink); err != nil {
-		t.Fatalf("symlink dirlink: %v", err)
-	}
+	mustSymlink(t, filepath.Join(root, "docs"), dirLink)
 	policy := NewPathPolicy(root, config.PathsConfig{}).WithWriteScope(testDocScope())
 
 	tests := []struct {
@@ -313,9 +303,7 @@ func TestPathPolicyWriteScopeDeniesLinkFromOutside(t *testing.T) {
 func TestPathPolicyWriteScopeDeniesDanglingSymlink(t *testing.T) {
 	root := t.TempDir()
 	link := filepath.Join(root, "dangling.md")
-	if err := os.Symlink(filepath.Join(root, "nowhere.go"), link); err != nil {
-		t.Fatalf("symlink: %v", err)
-	}
+	mustSymlink(t, filepath.Join(root, "nowhere.go"), link)
 	policy := NewPathPolicy(root, config.PathsConfig{ProjectRootOnly: true}).WithWriteScope(testDocScope())
 
 	_, err := policy.ResolvePath(link, true)
@@ -346,9 +334,7 @@ func TestPathPolicyWriteScopeDeniesDirectories(t *testing.T) {
 	if err := os.Mkdir(filepath.Join(root, "README-target"), 0o755); err != nil {
 		t.Fatalf("mkdir: %v", err)
 	}
-	if err := os.Symlink(filepath.Join(root, "README-target"), filepath.Join(root, "README.md")); err != nil {
-		t.Fatalf("symlink: %v", err)
-	}
+	mustSymlink(t, filepath.Join(root, "README-target"), filepath.Join(root, "README.md"))
 	policy := NewPathPolicy(root, config.PathsConfig{ProjectRootOnly: true}).WithWriteScope(testDocScope())
 
 	for _, name := range []string{"docs.md", "README", "README.md"} {
