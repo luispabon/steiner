@@ -49,7 +49,8 @@ var errGlobPatternParent = errors.New(`pattern must not contain ".." segments; p
 
 // windowsUnmatchedBraceError replaces the shared unmatched-brace advice on
 // Windows, where a backslash separates paths and cannot escape a brace. It
-// unwraps to globexpand.ErrUnmatchedBrace, so error identity is unchanged.
+// unwraps to globexpand.ErrUnmatchedBrace, so errors.Is still reports the shared
+// error even though the value is no longer that sentinel itself.
 type windowsUnmatchedBraceError struct{}
 
 func (windowsUnmatchedBraceError) Error() string {

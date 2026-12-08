@@ -161,6 +161,19 @@ func TestGlobMatcherUnmatchedBraceAdvice(t *testing.T) {
 			t.Errorf("error = %q, want no backslash escape advice on windows", msg)
 		}
 	})
+
+	t.Run("Windows class matches a literal closing brace", func(t *testing.T) {
+		matcher, err := compileGlobMatcherFor(`a[}]b`, true)
+		if err != nil {
+			t.Fatalf("compileGlobMatcherFor: %v", err)
+		}
+		if _, ok := matcher.matchEntry("a}b", false); !ok {
+			t.Error(`pattern "a[}]b" did not match "a}b"`)
+		}
+		if _, ok := matcher.matchEntry("a{b", false); ok {
+			t.Error(`pattern "a[}]b" matched "a{b", want a literal closing brace`)
+		}
+	})
 }
 
 // TestGlobMatcherPatternNormalization pins the pattern rules: "." segments are
