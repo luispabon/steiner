@@ -371,7 +371,7 @@ func stageSandboxFixture(t *testing.T, sandboxTmp string) {
 		t.Fatalf("resolve test executable: %v", err)
 	}
 	copyFile(t, exe, filepath.Join(sandboxTmp, "mcp.test"))
-	if _, err := fixtureserver.WriteWrapper(sandboxTmp, "fixtureserver", fixtureserver.Env, "/tmp/mcp.test"); err != nil {
+	if _, _, err := fixtureserver.WriteWrapper(sandboxTmp, "fixtureserver", fixtureserver.Env, "/tmp/mcp.test"); err != nil {
 		t.Fatalf("write sandbox wrapper: %v", err)
 	}
 }

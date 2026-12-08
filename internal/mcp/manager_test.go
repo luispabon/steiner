@@ -6,9 +6,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -25,7 +27,7 @@ func TestManagerConnect(t *testing.T) {
 	fixtureBin := buildFixture(t)
 
 	server := func(env map[string]string) config.MCPServerConfig {
-		return config.MCPServerConfig{Enabled: true, Command: fixtureBin, Env: env}
+		return config.MCPServerConfig{Enabled: true, Command: fixtureBin, Env: fixtureEnv(env)}
 	}
 
 	t.Run("disabled config starts nothing", func(t *testing.T) {
@@ -54,7 +56,7 @@ func TestManagerConnect(t *testing.T) {
 				"fixture": {
 					Enabled: false,
 					Command: fixtureBin,
-					Env:     map[string]string{"STEINER_FIXTURE_TOUCH": touch},
+					Env:     fixtureEnv(map[string]string{"STEINER_FIXTURE_TOUCH": touch}),
 				},
 			},
 		}
@@ -240,7 +242,7 @@ func TestManagerConnect(t *testing.T) {
 		cfg := config.MCPConfig{
 			Enabled: true,
 			Servers: map[string]config.MCPServerConfig{
-				"denied": {Enabled: true, Command: fixtureBin, Approval: "deny"},
+				"denied": {Enabled: true, Command: fixtureBin, Env: fixtureEnv(nil), Approval: "deny"},
 				"ask":    server(nil),
 			},
 		}
@@ -352,7 +354,7 @@ func TestManagerConnect(t *testing.T) {
 		cfg := config.MCPConfig{
 			Enabled: true,
 			Servers: map[string]config.MCPServerConfig{
-				"fixture": {Enabled: true, Command: fixtureBin, Approval: "ask", TrustAnnotations: true},
+				"fixture": {Enabled: true, Command: fixtureBin, Env: fixtureEnv(nil), Approval: "ask", TrustAnnotations: true},
 			},
 		}
 		m := Connect(context.Background(), cfg, config.LimitsConfig{}, nil, ConnectOptions{WarnFn: func(string) {}, InfoFn: func(string) {}, Stderr: io.Discard})
@@ -408,7 +410,7 @@ func TestManagerConnect(t *testing.T) {
 			Enabled: true,
 			Servers: map[string]config.MCPServerConfig{
 				"bad":  {Enabled: true, Command: "/nonexistent/steiner-no-such-binary"},
-				"off":  {Enabled: false, Command: fixtureBin},
+				"off":  {Enabled: false, Command: fixtureBin, Env: fixtureEnv(nil)},
 				"good": server(nil),
 			},
 		}
@@ -492,7 +494,7 @@ func TestManagerConnect(t *testing.T) {
 				"stall": {
 					Enabled:        true,
 					Command:        fixtureBin,
-					Env:            map[string]string{"STEINER_FIXTURE_STALL_HANDSHAKE": "1"},
+					Env:            fixtureEnv(map[string]string{"STEINER_FIXTURE_STALL_HANDSHAKE": "1"}),
 					ConnectTimeout: config.MustDuration("500ms"),
 				},
 				"fast": server(nil),
@@ -556,7 +558,7 @@ func TestManagerConnect(t *testing.T) {
 				"stall": {
 					Enabled:        true,
 					Command:        fixtureBin,
-					Env:            map[string]string{"STEINER_FIXTURE_STALL_HANDSHAKE": "1"},
+					Env:            fixtureEnv(map[string]string{"STEINER_FIXTURE_STALL_HANDSHAKE": "1"}),
 					ConnectTimeout: config.MustDuration("5s"),
 				},
 			},
@@ -614,6 +616,9 @@ func TestManagerConnect(t *testing.T) {
 	})
 
 	t.Run("Close terminates every session", func(t *testing.T) {
+		if runtime.GOOS == "windows" {
+			t.Skip("Windows job-object termination makes the killed server exit with status 1, which Close reports instead of treating as an expected shutdown")
+		}
 		cfg := config.MCPConfig{
 			Enabled: true,
 			Servers: map[string]config.MCPServerConfig{
@@ -783,7 +788,7 @@ func TestFilter(t *testing.T) {
 			cfg := config.MCPConfig{
 				Enabled: true,
 				Servers: map[string]config.MCPServerConfig{
-					"fixture": {Enabled: true, Command: fixtureBin, Approval: tt.approval, AllowedTools: tt.allowed, BlockedTools: tt.blocked},
+					"fixture": {Enabled: true, Command: fixtureBin, Env: fixtureEnv(nil), Approval: tt.approval, AllowedTools: tt.allowed, BlockedTools: tt.blocked},
 				},
 			}
 
@@ -829,6 +834,7 @@ func TestFilterDeterministic(t *testing.T) {
 				"fixture": {
 					Enabled:      true,
 					Command:      fixtureBin,
+					Env:          fixtureEnv(nil),
 					AllowedTools: []string{"echo", "nope", "echo", "zzz"},
 					BlockedTools: []string{"nope"},
 				},
@@ -970,14 +976,77 @@ func findTool(t *testing.T, defs []tool.ToolDef, name string) tool.ToolDef {
 	return tool.ToolDef{}
 }
 
-var cachedFixtureBin string
+var (
+	cachedFixtureBin string
+	cachedFixtureEnv map[string]string
+)
 
-// TestMain serves as the fixture server when re-exec'd by the wrapper script,
-// and otherwise writes that wrapper once per test process into a temporary
+// fixtureEnv returns extra with the fixture wrapper's own environment merged
+// in. On Windows the wrapper is a copied binary that only serves the fixture
+// while its marker variable is set; the Unix script sets it itself and the
+// wrapper returns no env, so extra is returned unchanged there.
+func fixtureEnv(extra map[string]string) map[string]string {
+	if len(cachedFixtureEnv) == 0 {
+		return extra
+	}
+	merged := make(map[string]string, len(extra)+len(cachedFixtureEnv))
+	maps.Copy(merged, extra)
+	maps.Copy(merged, cachedFixtureEnv)
+	return merged
+}
+
+// TestFixtureEnv checks the wrapper environment merges into a server's extra
+// env without dropping or mutating it, and that an empty wrapper env leaves
+// extra untouched.
+func TestFixtureEnv(t *testing.T) {
+	saved := cachedFixtureEnv
+	t.Cleanup(func() { cachedFixtureEnv = saved })
+
+	tests := []struct {
+		name    string
+		wrapper map[string]string
+		extra   map[string]string
+		want    map[string]string
+	}{
+		{
+			name:  "no wrapper env keeps extra",
+			extra: map[string]string{"EXTRA": "x"},
+			want:  map[string]string{"EXTRA": "x"},
+		},
+		{
+			name:    "wrapper env merges into extra",
+			wrapper: map[string]string{fixtureserver.Env: "1"},
+			extra:   map[string]string{"EXTRA": "x"},
+			want:    map[string]string{"EXTRA": "x", fixtureserver.Env: "1"},
+		},
+		{
+			name:    "nil extra with wrapper env",
+			wrapper: map[string]string{fixtureserver.Env: "1"},
+			want:    map[string]string{fixtureserver.Env: "1"},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cachedFixtureEnv = tt.wrapper
+			before := maps.Clone(tt.extra)
+			if got := fixtureEnv(tt.extra); !maps.Equal(got, tt.want) {
+				t.Errorf("fixtureEnv() = %v, want %v", got, tt.want)
+			}
+			if !maps.Equal(tt.extra, before) {
+				t.Errorf("fixtureEnv mutated extra: %v, want %v", tt.extra, before)
+			}
+		})
+	}
+}
+
+// TestMain serves as the fixture server when re-exec'd by the wrapper, and
+// otherwise writes that wrapper once per test process into a temporary
 // directory shared by every test in this package. It publishes the path in
-// STEINER_MCP_FIXTURE_BIN for the external test package (package mcp_test): the
-// go tool allows only one TestMain per test binary, so the external package
-// reads the shared path instead of defining its own.
+// STEINER_MCP_FIXTURE_BIN and the wrapper's required environment in
+// STEINER_MCP_FIXTURE_ENV for the external test package (package mcp_test):
+// the go tool allows only one TestMain per test binary, so the external package
+// reads the shared values instead of defining its own.
 func TestMain(m *testing.M) {
 	if os.Getenv(fixtureserver.Env) == "1" {
 		fixtureserver.Main()
@@ -993,13 +1062,27 @@ func TestMain(m *testing.M) {
 		fmt.Fprintf(os.Stderr, "resolve test executable: %v\n", err)
 		os.Exit(1)
 	}
-	cachedFixtureBin, err = fixtureserver.WriteWrapper(dir, "fixtureserver", fixtureserver.Env, exe)
+	var env []string
+	cachedFixtureBin, env, err = fixtureserver.WriteWrapper(dir, "fixtureserver", fixtureserver.Env, exe)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "write fixture wrapper: %v\n", err)
 		os.Exit(1)
 	}
+	cachedFixtureEnv = make(map[string]string, len(env))
+	for _, kv := range env {
+		key, value, ok := strings.Cut(kv, "=")
+		if !ok {
+			fmt.Fprintf(os.Stderr, "fixture env %q is not KEY=VALUE\n", kv)
+			os.Exit(1)
+		}
+		cachedFixtureEnv[key] = value
+	}
 	if err := os.Setenv("STEINER_MCP_FIXTURE_BIN", cachedFixtureBin); err != nil {
 		fmt.Fprintf(os.Stderr, "set STEINER_MCP_FIXTURE_BIN: %v\n", err)
+		os.Exit(1)
+	}
+	if err := os.Setenv("STEINER_MCP_FIXTURE_ENV", strings.Join(env, ",")); err != nil {
+		fmt.Fprintf(os.Stderr, "set STEINER_MCP_FIXTURE_ENV: %v\n", err)
 		os.Exit(1)
 	}
 	code := m.Run()

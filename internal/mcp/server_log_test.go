@@ -3,6 +3,7 @@ package mcp
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 )
 
@@ -133,12 +134,16 @@ func TestNewServerLogWriter(t *testing.T) {
 		if _, statErr := os.Stat(path); statErr != nil {
 			t.Errorf("expected log file to exist in nested directory: %v", statErr)
 		}
-		info, statErr := os.Stat(filepath.Dir(path))
-		if statErr != nil {
-			t.Fatalf("stat log directory: %v", statErr)
-		}
-		if info.Mode().Perm() != 0o700 {
-			t.Errorf("log directory mode = 0o%o, want 0o700", info.Mode().Perm())
+		// Windows synthesizes permission bits from file attributes, so the
+		// requested mode cannot be observed there.
+		if runtime.GOOS != "windows" {
+			info, statErr := os.Stat(filepath.Dir(path))
+			if statErr != nil {
+				t.Fatalf("stat log directory: %v", statErr)
+			}
+			if info.Mode().Perm() != 0o700 {
+				t.Errorf("log directory mode = 0o%o, want 0o700", info.Mode().Perm())
+			}
 		}
 	})
 
@@ -155,7 +160,9 @@ func TestNewServerLogWriter(t *testing.T) {
 		if err != nil {
 			t.Fatalf("Stat error: %v", err)
 		}
-		if info.Mode().Perm() != 0o600 {
+		// Windows synthesizes permission bits from file attributes, so the
+		// requested mode cannot be observed there.
+		if runtime.GOOS != "windows" && info.Mode().Perm() != 0o600 {
 			t.Errorf("file mode = 0o%o, want 0o600", info.Mode().Perm())
 		}
 	})
@@ -178,7 +185,9 @@ func TestNewServerLogWriter(t *testing.T) {
 		if err != nil {
 			t.Fatalf("stat logs dir: %v", err)
 		}
-		if info.Mode().Perm() != 0o700 {
+		// Windows synthesizes permission bits from file attributes, so the
+		// requested modes cannot be observed there.
+		if runtime.GOOS != "windows" && info.Mode().Perm() != 0o700 {
 			t.Errorf("logs dir mode = 0o%o, want 0o700", info.Mode().Perm())
 		}
 
@@ -186,7 +195,7 @@ func TestNewServerLogWriter(t *testing.T) {
 		if err != nil {
 			t.Fatalf("stat file: %v", err)
 		}
-		if info.Mode().Perm() != 0o600 {
+		if runtime.GOOS != "windows" && info.Mode().Perm() != 0o600 {
 			t.Errorf("file mode = 0o%o, want 0o600", info.Mode().Perm())
 		}
 	})

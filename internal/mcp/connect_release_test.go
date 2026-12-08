@@ -17,7 +17,7 @@ func TestConnectReleaseHook(t *testing.T) {
 	cfg := config.MCPConfig{
 		Enabled: true,
 		Servers: map[string]config.MCPServerConfig{
-			"good": {Enabled: true, Command: fixtureBin},
+			"good": {Enabled: true, Command: fixtureBin, Env: fixtureEnv(nil)},
 		},
 	}
 

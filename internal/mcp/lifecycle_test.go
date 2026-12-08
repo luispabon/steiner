@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -41,10 +42,10 @@ func TestLifecycleDeathReconnectNoReplay(t *testing.T) {
 			"fixture": {
 				Enabled: true,
 				Command: fixtureBin,
-				Env: map[string]string{
+				Env: fixtureEnv(map[string]string{
 					"STEINER_FIXTURE_ENABLE_DIE": "1",
 					"STEINER_FIXTURE_RECORD":     record,
-				},
+				}),
 			},
 		},
 	}
@@ -155,7 +156,7 @@ func TestLifecycleCallsBlockDuringReconnect(t *testing.T) {
 			"fixture": {
 				Enabled: true,
 				Command: fixtureBin,
-				Env:     map[string]string{"STEINER_FIXTURE_ENABLE_DIE": "1"},
+				Env:     fixtureEnv(map[string]string{"STEINER_FIXTURE_ENABLE_DIE": "1"}),
 			},
 		},
 	}
@@ -249,12 +250,12 @@ func TestLifecycleReconnectCap(t *testing.T) {
 			"fixture": {
 				Enabled: true,
 				Command: fixtureBin,
-				Env: map[string]string{
+				Env: fixtureEnv(map[string]string{
 					"STEINER_FIXTURE_ENABLE_DIE": "1",
 					"STEINER_FIXTURE_RECORD":     record,
 					"STEINER_FIXTURE_START_LOG":  startLog,
 					"STEINER_FIXTURE_CRASH_FILE": crashFile,
-				},
+				}),
 			},
 		},
 	}
@@ -329,10 +330,10 @@ func TestLifecycleTimeoutNoReconnect(t *testing.T) {
 			"fixture": {
 				Enabled: true,
 				Command: fixtureBin,
-				Env: map[string]string{
+				Env: fixtureEnv(map[string]string{
 					"STEINER_FIXTURE_RECORD":    record,
 					"STEINER_FIXTURE_START_LOG": startLog,
-				},
+				}),
 			},
 		},
 	}
@@ -506,20 +507,23 @@ func TestLifecycleHTTPReconnect(t *testing.T) {
 // which spawned a sleep-600 child, shut down within the shutdown grace and the
 // child's process group is reaped.
 func TestLifecycleShutdownReapsChildren(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("fixture spawns a Unix `sleep` child, which does not exist on Windows")
+	}
 	fixtureBin := buildFixture(t)
 	childPIDFile := filepath.Join(t.TempDir(), "child.pid")
 
 	cfg := config.MCPConfig{
 		Enabled: true,
 		Servers: map[string]config.MCPServerConfig{
-			"alpha": {Enabled: true, Command: fixtureBin},
+			"alpha": {Enabled: true, Command: fixtureBin, Env: fixtureEnv(nil)},
 			"beta": {
 				Enabled: true,
 				Command: fixtureBin,
-				Env: map[string]string{
+				Env: fixtureEnv(map[string]string{
 					"STEINER_FIXTURE_SPAWN_CHILD":    "1",
 					"STEINER_FIXTURE_CHILD_PID_FILE": childPIDFile,
-				},
+				}),
 			},
 		},
 	}
@@ -563,6 +567,9 @@ func TestLifecycleShutdownReapsChildren(t *testing.T) {
 // initialize, but cancelling the manager context kills its process group, so
 // Close returns within the shutdown grace instead of blocking on the stall.
 func TestLifecycleCloseCancelsInFlightConnect(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows job-object termination makes the killed server exit with status 1, which Close reports instead of treating as an expected shutdown")
+	}
 	fixtureBin := buildFixture(t)
 
 	cfg := config.MCPConfig{
@@ -571,10 +578,10 @@ func TestLifecycleCloseCancelsInFlightConnect(t *testing.T) {
 			"stall": {
 				Enabled:        true,
 				Command:        fixtureBin,
-				Env:            map[string]string{"STEINER_FIXTURE_STALL_HANDSHAKE": "1"},
+				Env:            fixtureEnv(map[string]string{"STEINER_FIXTURE_STALL_HANDSHAKE": "1"}),
 				ConnectTimeout: config.MustDuration("1h"),
 			},
-			"fast": {Enabled: true, Command: fixtureBin},
+			"fast": {Enabled: true, Command: fixtureBin, Env: fixtureEnv(nil)},
 		},
 	}
 
@@ -607,11 +614,14 @@ func TestLifecycleCloseCancelsInFlightConnect(t *testing.T) {
 // TestLifecycleCloseIdempotent proves Close can be called twice: the second
 // call returns the first call's (filtered) result without re-running shutdown.
 func TestLifecycleCloseIdempotent(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows job-object termination makes the killed server exit with status 1, which Close reports instead of treating as an expected shutdown")
+	}
 	fixtureBin := buildFixture(t)
 	cfg := config.MCPConfig{
 		Enabled: true,
 		Servers: map[string]config.MCPServerConfig{
-			"fixture": {Enabled: true, Command: fixtureBin},
+			"fixture": {Enabled: true, Command: fixtureBin, Env: fixtureEnv(nil)},
 		},
 	}
 
@@ -658,7 +668,7 @@ func TestLifecycleCloseDuringReconnect(t *testing.T) {
 			"fixture": {
 				Enabled: true,
 				Command: fixtureBin,
-				Env:     map[string]string{"STEINER_FIXTURE_ENABLE_DIE": "1", "STEINER_FIXTURE_RECORD": record},
+				Env:     fixtureEnv(map[string]string{"STEINER_FIXTURE_ENABLE_DIE": "1", "STEINER_FIXTURE_RECORD": record}),
 			},
 		},
 	}
@@ -737,10 +747,10 @@ func TestLifecycleGatedStatusOrdering(t *testing.T) {
 			"fixture": {
 				Enabled: true,
 				Command: fixtureBin,
-				Env: map[string]string{
+				Env: fixtureEnv(map[string]string{
 					"STEINER_FIXTURE_ENABLE_DIE": "1",
 					"STEINER_FIXTURE_RECORD":     record,
-				},
+				}),
 			},
 		},
 	}

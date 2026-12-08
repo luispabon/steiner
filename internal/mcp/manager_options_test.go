@@ -18,7 +18,7 @@ func TestConnectOptionsZeroValueDefaults(t *testing.T) {
 		Enabled: true,
 		Servers: map[string]config.MCPServerConfig{
 			"bad":  {Enabled: true, Command: "/nonexistent/steiner-no-such-binary"},
-			"good": {Enabled: true, Command: fixtureBin},
+			"good": {Enabled: true, Command: fixtureBin, Env: fixtureEnv(nil)},
 		},
 	}
 	noop := func(string) {}
