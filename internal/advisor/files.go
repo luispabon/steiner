@@ -165,11 +165,12 @@ func dedupeAgainstSnapshot(files []advisorFile, snapshot []provider.Message, wor
 // sending content, never a false dedup).
 //
 // rr.Path is run through readResultDisplayPath before comparison because read.go
-// writes slash-form display paths of policy.DisplayPath(absPath), which is the
-// absolute path, while loadAdvisorFiles relativizes unconditionally. Both sides
-// start from the same policy.DisplayPath(absPath) value, so applying the same
-// transform to rr.Path here restores comparability with path (an
-// advisorFile.DisplayPath, already relativized).
+// writes slash-form display paths of policy.DisplayPath(absPath), which is an
+// absolute display path (the virtual /tmp form under the sandbox), while
+// loadAdvisorFiles relativizes unconditionally. Both sides start from the same
+// policy.DisplayPath(absPath) value, so applying the same transform to rr.Path
+// here restores comparability with path (an advisorFile.DisplayPath, already
+// relativized).
 func findFullFileReadHash(snapshot []provider.Message, path, workDir string) (string, bool) {
 	for i := len(snapshot) - 1; i >= 0; i-- {
 		m := snapshot[i]
