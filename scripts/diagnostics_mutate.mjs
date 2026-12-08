@@ -392,6 +392,12 @@ function featureSummary(rows) {
 		exact_prefix_lines: bucketed(rows, exactPrefixBucket),
 		rates: {
 			tabs_vs_spaces: rate(rows, (f) => f.match.tabs_vs_spaces === true),
+			// Descriptive only. The flag is not causal, and its definition depends
+			// on the producer: older producers set it on a CRLF presence mismatch
+			// between file and old_string, the updated producer when the LF fallback
+			// is attempted on CRLF-containing content. This rate pools rows from both
+			// definitions, so it is not comparable across producer versions, and it
+			// stays out of taxonomyBucket.
 			crlf_mismatch: rate(rows, (f) => f.match.crlf_mismatch === true),
 			unescape_matches: rate(rows, (f) => f.match.unescape_matches === true),
 			line_prefix: rate(rows, (f) => f.match.line_prefix === true),
@@ -419,6 +425,16 @@ export function featureReport(calls) {
 // taxonomyBucket assigns the first matching bucket, in the plan's order. It is
 // deliberately a script concern: the interpretation can change without a new
 // binary. Failures without a `match` block have no bucket.
+//
+// `crlf_mismatch` is not a bucket, because it is not a cause. Its definition
+// changed with the producer: older rows set it on a CRLF presence mismatch
+// between file and old_string, rows from the updated producer set it when the
+// LF fallback is attempted on CRLF-containing content. Neither definition
+// establishes why the bytes differ, and the line features already normalize
+// CRLF, so they classify these failures on their own; bucketing on the flag
+// only hid the escaped, wrong-file and wrong-sequence causes underneath it.
+// Reports produced before this change counted those rows as `encoding:crlf`,
+// so their per-bucket counts do not reproduce.
 export function taxonomyBucket(failure) {
 	const f = failure?.match;
 	if (!f) return null;
@@ -431,7 +447,6 @@ export function taxonomyBucket(failure) {
 	// Concrete differences outrank read state: a read-state bucket says when the
 	// model last saw the file, not why the bytes differ now.
 	if (f.ws_kind && f.ws_kind !== "none" && f.ws_kind !== "exact") return `whitespace:${f.ws_kind}`;
-	if (f.crlf_mismatch) return "encoding:crlf";
 	if (f.unescape_matches) return "encoding:escaped";
 	if (f.line_prefix) return "encoding:line_prefix";
 	if (f.read_state === "self_mutated") return "stale_after_own_edit";

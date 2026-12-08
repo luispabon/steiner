@@ -20,6 +20,7 @@ import {
 	groupMessagesLegacy,
 	opMixReport,
 	taxonomyBucket,
+	taxonomyRows,
 	windowMetrics,
 } from "./diagnostics_mutate.mjs";
 
@@ -185,12 +186,19 @@ test("taxonomyBucket assigns the first matching bucket", () => {
 		["never_read", failure({ read_state: "never_read" }), "never_read"],
 		// A concrete difference outranks the read state that also matches.
 		["self_mutated_whitespace", failure({ read_state: "self_mutated", ws_kind: "internal_spacing" }), "whitespace:internal_spacing"],
-		["self_mutated_crlf", failure({ read_state: "self_mutated", crlf_mismatch: true }), "encoding:crlf"],
+		// A CRLF flag is descriptive, not causal, so the read state decides.
+		["self_mutated_crlf", failure({ read_state: "self_mutated", crlf_mismatch: true }), "stale_after_own_edit"],
 		["self_mutated_escaped", failure({ read_state: "self_mutated", unescape_matches: true }), "encoding:escaped"],
 		["self_mutated_line_prefix", failure({ read_state: "self_mutated", line_prefix: true }), "encoding:line_prefix"],
 		["whitespace_over_crlf", failure({ ws_kind: "internal_spacing", crlf_mismatch: true }), "whitespace:internal_spacing"],
 		["whitespace", failure({ ws_kind: "internal_spacing" }), "whitespace:internal_spacing"],
-		["crlf", failure({ crlf_mismatch: true }), "encoding:crlf"],
+		// crlf_mismatch is descriptive, and its definition differs between
+		// producer versions. Each case keeps the flag and lands where its other
+		// features point.
+		["crlf_escaped", failure({ crlf_mismatch: true, unescape_matches: true }), "encoding:escaped"],
+		["crlf_fabricated", failure({ crlf_mismatch: true, lines_found: 0 }), "fabricated_or_wrong_file"],
+		["crlf_real_sequence", failure({ crlf_mismatch: true, lines_found: 2, nonblank_lines: 2 }), "lines_real_sequence_wrong"],
+		["crlf_partial_recall", failure({ crlf_mismatch: true }), "partial_recall"],
 		["escaped", failure({ unescape_matches: true }), "encoding:escaped"],
 		["line_prefix", failure({ line_prefix: true }), "encoding:line_prefix"],
 		["outside_read_range", failure({ in_read_range: "no" }), "outside_read_range"],
@@ -214,6 +222,19 @@ test("a guard-blocked stale read outranks whitespace", () => {
 		taxonomyBucket(failure({ ws_kind: "exact", match_count: 1 }, "stale_read")),
 		"guard_blocked_matching_edit",
 	);
+});
+
+test("a fixture row flagged crlf_mismatch buckets by its line feature", () => {
+	const { messages } = analyze({ toolRecords, providerRecords });
+	const rows = taxonomyRows(messages, (m) => m.model || "?");
+	const total = (bucket) =>
+		rows.filter((r) => r.key.split(" | ")[1] === bucket).reduce((n, r) => n + r.n, 0);
+	assert.equal(total("encoding:crlf"), 0);
+	// The seq 13 row carries the flag with every line found, so it is a real
+	// sequence error rather than an encoding cause.
+	assert.equal(total("lines_real_sequence_wrong"), 2);
+	// The row moved buckets; it did not disappear from the table.
+	assert.equal(rows.reduce((n, r) => n + r.n, 0), 14);
 });
 
 test("ws_kind exact is never a whitespace bucket", () => {
@@ -276,7 +297,17 @@ test("samples come from capture_bodies records and filter by cause", () => {
 	assert.equal(all.length, 1);
 	assert.equal(all[0].cause, "guard_blocked_matching_edit");
 	assert.equal(all[0].sample.path, "internal/tool/mutate.go");
-	assert.equal(collectSamples(messages, { cause: "encoding:crlf", limit: 10 }).length, 0);
+});
+
+// ------------------------------------------------------------- feature rates
+
+test("the descriptive crlf_mismatch rate survives on the featured subset", () => {
+	const { report } = analyze({ toolRecords, providerRecords });
+	const features = report.windows.featured.features;
+	assert.equal(features.total, 14);
+	// One of the ten no_match failures carries the flag. It stays visible as a
+	// rate even though it no longer selects a taxonomy bucket.
+	assert.equal(features.by_reason.no_match.rates.crlf_mismatch, 0.1);
 });
 
 // ------------------------------------------------------------------ op mix
