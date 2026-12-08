@@ -1039,9 +1039,25 @@ func TestFixtureEnv(t *testing.T) {
 	}
 }
 
-// TestFixtureWrapper exercises the fixtureserver wrapper from the MCP test
-// suite. The wrapper's own tests live under testdata, which the go tool skips
-// in ./..., so this test keeps the platform wrapper covered in normal runs.
+const (
+	fixtureWrapperChildEnv = "STEINER_MCP_FIXTURE_WRAPPER_CHILD"
+	fixtureWrapperTimeout  = 30 * time.Second
+)
+
+// TestFixtureWrapperHelperProcess is TestFixtureWrapper's re-entry target. A
+// working wrapper becomes the fixture server in TestMain and never runs tests;
+// reaching this with the child marker set means the wrapper ran the test binary
+// instead, so it fails rather than recursing into the full suite.
+func TestFixtureWrapperHelperProcess(t *testing.T) {
+	if os.Getenv(fixtureWrapperChildEnv) != "1" {
+		t.Skip("re-entry target for TestFixtureWrapper")
+	}
+	t.Error("fixture wrapper ran the test binary instead of the fixture server")
+}
+
+// TestFixtureWrapper exercises the fixtureserver wrapper's happy path from the
+// MCP test suite. The wrapper's edge-path tests live under testdata, which the
+// go tool skips in ./..., so those still need a direct run of that package.
 func TestFixtureWrapper(t *testing.T) {
 	dir := t.TempDir()
 	exe, err := os.Executable()
@@ -1063,13 +1079,47 @@ func TestFixtureWrapper(t *testing.T) {
 		t.Errorf("wrapper env = %v, want nil on Unix", env)
 	}
 
-	// The wrapper must re-exec this test binary as the fixture server, so a
-	// closed stdin makes it exit cleanly.
-	cmd := exec.Command(path)
+	// The wrapper must re-exec this test binary as the fixture server, which
+	// ignores the test flags, so a closed stdin makes it exit cleanly.
+	ctx, cancel := context.WithTimeout(context.Background(), fixtureWrapperTimeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, path, "-test.run", "^TestFixtureWrapperHelperProcess$")
 	cmd.Env = append(os.Environ(), env...)
-	cmd.Stderr = io.Discard
-	if err := cmd.Run(); err != nil {
-		t.Fatalf("run fixture wrapper: %v", err)
+	cmd.Env = append(cmd.Env, fixtureWrapperChildEnv+"=1")
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("run fixture wrapper: %v\n%s", err, out)
+	}
+}
+
+// TestFixtureWrapperMissingEnvFails proves the helper is a negative control:
+// without the wrapper env the child test binary fails fast instead of
+// launching the full suite.
+func TestFixtureWrapperMissingEnvFails(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("the Unix wrapper script sets the fixture env itself, so a caller cannot omit it")
+	}
+	dir := t.TempDir()
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatalf("resolve test executable: %v", err)
+	}
+	path, _, err := fixtureserver.WriteWrapper(dir, "fixtureserver", fixtureserver.Env, exe)
+	if err != nil {
+		t.Fatalf("WriteWrapper: %v", err)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), fixtureWrapperTimeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, path, "-test.run", "^TestFixtureWrapperHelperProcess$")
+	// Deliberately omit the returned fixture env.
+	cmd.Env = append(os.Environ(), fixtureWrapperChildEnv+"=1")
+	out, err := cmd.CombinedOutput()
+	if err == nil {
+		t.Fatalf("wrapper without the fixture env exited 0, want the helper failure:\n%s", out)
+	}
+	if !strings.Contains(string(out), "fixture wrapper ran the test binary instead of the fixture server") {
+		t.Errorf("output does not report the missing fixture env:\n%s", out)
 	}
 }
 
