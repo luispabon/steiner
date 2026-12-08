@@ -531,7 +531,7 @@ func TestListCodeWorktreesWithHostGit_NormalizedPathsPrune(t *testing.T) {
 		t.Errorf("listed path %q still uses forward slashes on Windows", listed.Path)
 	}
 
-	delegationBase := filepath.Join(repo, ".steiner", "worktrees")
+	delegationBase := delegationBaseForTest(t, repo)
 	relID, err := filepath.Rel(delegationBase, listed.Path)
 	if err != nil {
 		t.Fatalf("filepath.Rel(%q, %q): %v", delegationBase, listed.Path, err)

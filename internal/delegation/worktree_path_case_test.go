@@ -52,7 +52,7 @@ func TestPruneCodeWorktree_CaseVariantPath(t *testing.T) {
 	if err != nil {
 		t.Fatalf("provision worktree: %v", err)
 	}
-	relID, err := filepath.Rel(filepath.Join(repo, ".steiner", "worktrees"), wt.Path)
+	relID, err := filepath.Rel(delegationBaseForTest(t, repo), wt.Path)
 	if err != nil {
 		t.Fatalf("extract relID: %v", err)
 	}

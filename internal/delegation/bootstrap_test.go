@@ -1572,6 +1572,7 @@ func TestChildBashIsSandboxed(t *testing.T) {
 	if err != nil {
 		t.Fatalf("BuildChildRun() error = %v", err)
 	}
+	closeChildTraceWriter(t, spec.AgentID)
 
 	if _, err := req.Executor.Execute(context.Background(), "bash", "", map[string]any{"command": "echo hello"}); err != nil {
 		t.Fatalf("Execute(bash) error = %v", err)
@@ -1617,6 +1618,7 @@ func TestChildModeGetterAppliesReadOnlyProjectInPlanMode(t *testing.T) {
 	if err != nil {
 		t.Fatalf("BuildChildRun() error = %v", err)
 	}
+	closeChildTraceWriter(t, spec.AgentID)
 
 	if _, err := req.Executor.Execute(context.Background(), "bash", "", map[string]any{"command": "echo hello"}); err != nil {
 		t.Fatalf("Execute(bash) error = %v", err)

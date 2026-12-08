@@ -37,7 +37,11 @@ func pruneCodeWorktreeLocked(ctx context.Context, projectRoot, relID string) (bo
 }
 
 func pruneCodeWorktreeLockedHost(ctx context.Context, projectRoot, relID string, options HostGitOptions) (bool, error) {
-	delegationBase := filepath.Clean(filepath.Join(projectRoot, ".steiner", "worktrees"))
+	root, err := worktreeRoot(projectRoot)
+	if err != nil {
+		return false, err
+	}
+	delegationBase := filepath.Clean(filepath.Join(root, ".steiner", "worktrees"))
 	worktreePath := filepath.Clean(filepath.Join(delegationBase, relID))
 
 	// Verify the resolved path is contained within the delegation base directory.
@@ -47,7 +51,7 @@ func pruneCodeWorktreeLockedHost(ctx context.Context, projectRoot, relID string,
 	}
 
 	// Check if the worktree is known to git and what branch it has.
-	entries, err := listWorktreeEntriesHost(ctx, projectRoot, options)
+	entries, err := listWorktreeEntriesHost(ctx, root, options)
 	if err != nil {
 		return false, err
 	}
@@ -157,16 +161,28 @@ func verifyFallbackWorktreeEntry(ctx context.Context, entry CodeWorktree, option
 }
 
 // isProtectedWorktree reports whether path names one of the protected
-// worktrees. Windows folds case because the same directory can be spelled with
-// different casing across calls; other hosts compare exactly.
+// worktrees. Both sides are canonicalized like every other worktree root so a
+// short or aliased spelling of the same directory still matches; Windows also
+// folds case because the same directory can be spelled with different casing
+// across calls, while other hosts compare exactly.
 func isProtectedWorktree(path string, protected []string) bool {
-	path = filepath.Clean(path)
+	path = canonicalWorktreePath(path)
 	for _, candidate := range protected {
-		if samePath(path, filepath.Clean(candidate)) {
+		if samePath(path, canonicalWorktreePath(candidate)) {
 			return true
 		}
 	}
 	return false
+}
+
+// canonicalWorktreePath resolves path's aliases, falling back to its cleaned
+// spelling so an unresolvable protected path keeps the comparison it had before.
+func canonicalWorktreePath(path string) string {
+	resolved, err := worktreeRoot(path)
+	if err != nil {
+		return filepath.Clean(path)
+	}
+	return resolved
 }
 
 // PruneAllCodeWorktrees prunes all delegation-owned worktrees under projectRoot/.steiner/worktrees,
@@ -179,12 +195,17 @@ func PruneAllCodeWorktrees(ctx context.Context, projectRoot string) (int, error)
 	worktreeMu.Lock()
 	defer worktreeMu.Unlock()
 
-	worktrees, err := ListCodeWorktrees(ctx, projectRoot)
+	root, err := worktreeRoot(projectRoot)
 	if err != nil {
 		return 0, err
 	}
 
-	delegationBase := filepath.Join(projectRoot, ".steiner", "worktrees")
+	worktrees, err := ListCodeWorktrees(ctx, root)
+	if err != nil {
+		return 0, err
+	}
+
+	delegationBase := filepath.Join(root, ".steiner", "worktrees")
 	var errs []error
 	removedCount := 0
 	for _, wt := range worktrees {
@@ -194,7 +215,7 @@ func PruneAllCodeWorktrees(ctx context.Context, projectRoot string) (int, error)
 			errs = append(errs, fmt.Errorf("extract relative worktree ID: %w", err))
 			continue
 		}
-		removed, err := pruneCodeWorktreeLocked(ctx, projectRoot, relID)
+		removed, err := pruneCodeWorktreeLocked(ctx, root, relID)
 		if removed {
 			removedCount++
 		}
@@ -222,7 +243,12 @@ func PruneProcessCodeWorktreesWithHostGit(ctx context.Context, projectRoot strin
 	worktreeMu.Lock()
 	defer worktreeMu.Unlock()
 
-	worktrees, err := ListCodeWorktreesWithHostGit(ctx, projectRoot, options)
+	root, err := worktreeRoot(projectRoot)
+	if err != nil {
+		return 0, err
+	}
+
+	worktrees, err := ListCodeWorktreesWithHostGit(ctx, root, options)
 	if err != nil {
 		return 0, err
 	}
@@ -232,7 +258,7 @@ func PruneProcessCodeWorktreesWithHostGit(ctx context.Context, projectRoot strin
 		return 0, fmt.Errorf("get process hash: %w", err)
 	}
 
-	delegationBase := filepath.Join(projectRoot, ".steiner", "worktrees")
+	delegationBase := filepath.Join(root, ".steiner", "worktrees")
 	var errs []error
 	removedCount := 0
 	for _, worktree := range processWorktrees {
@@ -244,7 +270,7 @@ func PruneProcessCodeWorktreesWithHostGit(ctx context.Context, projectRoot strin
 			errs = append(errs, fmt.Errorf("extract relative worktree ID: %w", err))
 			continue
 		}
-		removed, err := pruneCodeWorktreeLockedHost(ctx, projectRoot, relID, options)
+		removed, err := pruneCodeWorktreeLockedHost(ctx, root, relID, options)
 		if removed {
 			removedCount++
 		}
