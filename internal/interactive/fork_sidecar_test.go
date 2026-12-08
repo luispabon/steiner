@@ -353,9 +353,7 @@ func TestHandleForkSessionSidecarCopyFailureWarnsAndKeepsParentPaths(t *testing.
 	if err := os.WriteFile(target, []byte("body"), 0o600); err != nil {
 		t.Fatalf("seed symlink target: %v", err)
 	}
-	if err := os.Symlink(target, recallFile); err != nil {
-		t.Fatalf("symlink recall file: %v", err)
-	}
+	mustSymlink(t, target, recallFile)
 
 	if err := s.handleForkSession(context.Background()); err != nil {
 		t.Fatalf("handleForkSession() = %v, want nil on a sidecar copy failure", err)

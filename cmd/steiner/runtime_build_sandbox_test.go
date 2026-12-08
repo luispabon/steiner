@@ -103,9 +103,7 @@ func TestCreateSandboxTmpDirRejectsSymlinkedGeneratedID(t *testing.T) {
 	}
 	target := t.TempDir()
 	linked := filepath.Join(parent, "0404040404040404")
-	if err := os.Symlink(target, linked); err != nil {
-		t.Fatalf("symlink generated id: %v", err)
-	}
+	mustSymlink(t, target, linked)
 
 	restore := stubSandboxTmpRand(t, [][]byte{bytes.Repeat([]byte{0x04}, 8)})
 	defer restore()
