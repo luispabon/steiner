@@ -399,7 +399,6 @@ func TestClaudeTokenLedgerUsageValidation(t *testing.T) {
 
 func TestClaudeTokenLedgerResumeKeepsCount(t *testing.T) {
 	t.Parallel()
-	skipOnWindows(t, "resume needs the ledger loader's exact 0600 mode check")
 	set := loadClaudeFixtureForTest(t)
 	const haiku = "claude-haiku-5-5"
 	dir, l := claudeLedgerCreateForTest(t)
@@ -449,7 +448,6 @@ func TestClaudeTokenLedgerResumeKeepsCount(t *testing.T) {
 // refuses every further attempt, including a duplicate.
 func TestClaudeTokenLedgerResumeAtCapKeepsEveryAttempt(t *testing.T) {
 	t.Parallel()
-	skipOnWindows(t, "resume needs the ledger loader's exact 0600 mode check")
 	set := loadClaudeFixtureForTest(t)
 	dir, l := claudeLedgerCreateForTest(t)
 	n := 0
@@ -505,7 +503,6 @@ func TestClaudeTokenLedgerResumeAtCapKeepsEveryAttempt(t *testing.T) {
 // the count is kept.
 func TestClaudeTokenLedgerResumeRefusesDuplicatesBelowCap(t *testing.T) {
 	t.Parallel()
-	skipOnWindows(t, "resume needs the ledger loader's exact 0600 mode check")
 	set := loadClaudeFixtureForTest(t)
 	const haiku = "claude-haiku-5-5"
 	dir, l := claudeLedgerCreateForTest(t)
@@ -646,12 +643,6 @@ func TestClaudeTokenLedgerRequestLimitUsesCompactForm(t *testing.T) {
 			if _, err := l.Reserve(in); (err == nil) != tt.ok || (!tt.ok && !errors.Is(err, errClaudeLedgerInput)) {
 				t.Errorf("reserve err = %v, want ok %t", err, tt.ok)
 			}
-			if runtime.GOOS == "windows" {
-				// Windows reports 0666 for every file, so the loader's exact 0600 check
-				// rejects the ledger before it measures the request; the reserve half
-				// above already applies the compact-form limit.
-				return
-			}
 			data := claudeLedgerEditRecord(t, valid, func(r *claudeLedgerRecord) { r.Request = indented })
 			resumed, err := claudeLedgerOpen(claudeLedgerDirWith(t, data))
 			if (err == nil) != tt.ok || (!tt.ok && !errors.Is(err, errClaudeLedgerCorrupt)) {
@@ -746,11 +737,6 @@ func TestClaudeTokenLedgerLockIsExclusive(t *testing.T) {
 	}
 	if _, err := l.Reserve(claudeLedgerTestInput(set, "claude-haiku-5-5", claudeLedgerSlotBaseline)); !errors.Is(err, errClaudeLedgerClosed) {
 		t.Errorf("reserve after close err = %v, want errClaudeLedgerClosed", err)
-	}
-	if runtime.GOOS == "windows" {
-		// Windows reports 0666 for every file, so the loader's exact 0600 check
-		// rejects a valid ledger and the reopen below cannot succeed.
-		return
 	}
 	resumed, err := claudeLedgerOpen(dir)
 	if err != nil {
