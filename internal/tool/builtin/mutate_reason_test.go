@@ -84,7 +84,11 @@ func mutateErrorCases() []mutateErrorCase {
 			name: "path_policy",
 			run: func(t *testing.T) *MutateResult {
 				root := t.TempDir()
-				outside := filepath.Join(t.TempDir(), "steiner-stage4-test-outside-root.txt")
+				outside := "/etc/steiner-stage4-test-outside-root.txt"
+				if runtime.GOOS == "windows" {
+					// /etc is a relative path on windows, so deny a sibling of the root instead.
+					outside = filepath.Join(t.TempDir(), "steiner-stage4-test-outside-root.txt")
+				}
 				toolDef := newMutateTestTool(t, root)
 				return runMutate(t, toolDef, map[string]any{
 					"operations": []any{

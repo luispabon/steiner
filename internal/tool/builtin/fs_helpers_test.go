@@ -2,7 +2,6 @@ package builtin
 
 import (
 	"os"
-	"runtime"
 	"testing"
 )
 
@@ -15,13 +14,13 @@ func mustMkdir(t *testing.T, dir string) {
 }
 
 // mustSymlink creates link pointing at target. Windows only grants symlink
-// creation with developer mode or elevation, so a refused link skips the
-// calling test there instead of failing it.
+// creation with developer mode or elevation, so a privilege refusal skips the
+// calling test there; every other error fails it.
 func mustSymlink(t *testing.T, target, link string) {
 	t.Helper()
 	if err := os.Symlink(target, link); err != nil {
-		if runtime.GOOS == "windows" {
-			t.Skipf("symlinks unsupported: %v", err)
+		if symlinkNeedsPrivilege(err) {
+			t.Skipf("symlinks need developer mode or elevation on windows: %v", err)
 		}
 		t.Fatal(err)
 	}

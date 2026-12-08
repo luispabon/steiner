@@ -139,34 +139,39 @@ func TestGlobWalkIgnoresDotSegments(t *testing.T) {
 // nothing, the same as an empty alternative, and a character class keeps its
 // dot because the class is never split into segments.
 func TestGlobWalkDotSegmentNormalization(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("windows strips trailing dots from file names, so the a. and dot. fixtures cannot exist")
-	}
 	root := t.TempDir()
 	mustWriteTree(t, root, "a/inner.txt", "inner")
 	mustWriteTree(t, root, "a/b/c.txt", "c")
-	mustWriteTree(t, root, "a.", "dot name")
-	mustWriteTree(t, root, "dot.", "dot file")
+	// Windows strips trailing dots from file names, so these fixtures only
+	// exist elsewhere; rows that expect them are marked needsTrailingDot.
+	if runtime.GOOS != "windows" {
+		mustWriteTree(t, root, "a.", "dot name")
+		mustWriteTree(t, root, "dot.", "dot file")
+	}
 	mustWriteTree(t, root, "top.txt", "top")
 	mustWriteTree(t, root, "x", "x")
 
 	tests := []struct {
-		name    string
-		pattern string
-		want    []string
+		name             string
+		pattern          string
+		want             []string
+		needsTrailingDot bool
 	}{
 		{name: "dot-only brace alternative matches nothing", pattern: "{.,a}", want: []string{"a/"}},
 		{name: "empty brace alternative matches the named directory", pattern: "{,a}", want: []string{"a/"}},
 		{name: "alternative that normalizes to the root matches nothing", pattern: "{./,zzz}"},
 		{name: "trailing dot segment keeps the directory slash", pattern: "a/./", want: []string{"a/"}},
-		{name: "class keeps its dot", pattern: "a[/./]", want: []string{"a."}},
+		{name: "class keeps its dot", pattern: "a[/./]", want: []string{"a."}, needsTrailingDot: true},
 		{name: "doublestar with a trailing dot segment lists directories only", pattern: "**/./", want: []string{"a/", "a/b/"}},
 		{name: "doublestar with a trailing slash lists directories only", pattern: "**/", want: []string{"a/", "a/b/"}},
-		{name: "repeated dot slash is the default", pattern: "./.", want: []string{"a/", "a.", "dot.", "top.txt", "x"}},
-		{name: "star lists one level", pattern: "*", want: []string{"a/", "a.", "dot.", "top.txt", "x"}},
+		{name: "repeated dot slash is the default", pattern: "./.", want: []string{"a/", "a.", "dot.", "top.txt", "x"}, needsTrailingDot: true},
+		{name: "star lists one level", pattern: "*", want: []string{"a/", "a.", "dot.", "top.txt", "x"}, needsTrailingDot: true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			if tt.needsTrailingDot && runtime.GOOS == "windows" {
+				t.Skip("the filesystem strips trailing dots from file names on windows")
+			}
 			result := runGlobWalk(t, globWalkParamsFor(t, root, tt.pattern, defaultGlobLimit, 0))
 			if got := outputRows(result.Output, ""); !slices.Equal(got, tt.want) {
 				t.Fatalf("entries = %v, want %v", got, tt.want)

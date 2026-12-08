@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -261,9 +262,11 @@ func TestMutateOpsInvalidToolStream(t *testing.T) {
 // denial, failure, and malformed input, and that no path or content reaches the
 // stream through ops_requested.
 func TestMutateOpsRequestedToolStream(t *testing.T) {
-	// Denial needs a path outside the workspace root on every platform, so the
-	// fixture is a second temp directory rather than a POSIX absolute path.
-	outside := filepath.Join(t.TempDir(), "steiner-ops-requested")
+	outside := "/etc/steiner-ops-requested"
+	if runtime.GOOS == "windows" {
+		// /etc is a relative path on windows, so deny a sibling of the root instead.
+		outside = filepath.Join(t.TempDir(), "steiner-ops-requested")
+	}
 	tests := []struct {
 		name         string
 		operations   any

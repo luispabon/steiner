@@ -76,9 +76,7 @@ func TestMutateThroughSymlink(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			root := t.TempDir()
 			mustWrite(t, filepath.Join(root, "real.txt"), "old")
-			if err := os.Symlink("real.txt", filepath.Join(root, "link.txt")); err != nil {
-				t.Fatal(err)
-			}
+			mustSymlink(t, "real.txt", filepath.Join(root, "link.txt"))
 			got := runMutate(t, newMutateTestTool(t, root), map[string]any{"operations": []any{tc.op}})
 			if got.OperationsFailed != 0 {
 				t.Fatalf("OperationsFailed = %d: %+v", got.OperationsFailed, got)
@@ -98,9 +96,7 @@ func TestMutateThroughSymlink(t *testing.T) {
 func TestMutateSymlinkRollbackOnLaterFailure(t *testing.T) {
 	root := t.TempDir()
 	mustWrite(t, filepath.Join(root, "real.txt"), "old")
-	if err := os.Symlink("real.txt", filepath.Join(root, "link.txt")); err != nil {
-		t.Fatal(err)
-	}
+	mustSymlink(t, "real.txt", filepath.Join(root, "link.txt"))
 	readOnlyDir(t, root, "zdir")
 
 	got := runMutate(t, newMutateTestTool(t, root), map[string]any{"operations": []any{
@@ -118,12 +114,8 @@ func TestMutateSymlinkRejected(t *testing.T) {
 	root := t.TempDir()
 	outside := t.TempDir()
 	mustWrite(t, filepath.Join(outside, "secret.txt"), "secret")
-	if err := os.Symlink(filepath.Join(outside, "secret.txt"), filepath.Join(root, "escape.txt")); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Symlink("missing.txt", filepath.Join(root, "dangling.txt")); err != nil {
-		t.Fatal(err)
-	}
+	mustSymlink(t, filepath.Join(outside, "secret.txt"), filepath.Join(root, "escape.txt"))
+	mustSymlink(t, "missing.txt", filepath.Join(root, "dangling.txt"))
 	tests := []struct {
 		name string
 		path string
@@ -154,9 +146,7 @@ func TestMutateDeleteSymlinkRemovesOnlyLink(t *testing.T) {
 	root := t.TempDir()
 	mustWrite(t, filepath.Join(root, "real.txt"), "keep")
 	link := filepath.Join(root, "link.txt")
-	if err := os.Symlink("real.txt", link); err != nil {
-		t.Fatal(err)
-	}
+	mustSymlink(t, "real.txt", link)
 	got := runMutate(t, newMutateTestTool(t, root), map[string]any{"operations": []any{
 		map[string]any{"type": "delete_file", "path": "link.txt"},
 	}})
@@ -172,9 +162,7 @@ func TestMutateDeleteSymlinkRemovesOnlyLink(t *testing.T) {
 func TestMutateDeleteSymlinkRollbackRestoresLink(t *testing.T) {
 	root := t.TempDir()
 	mustWrite(t, filepath.Join(root, "real.txt"), "keep")
-	if err := os.Symlink("real.txt", filepath.Join(root, "link.txt")); err != nil {
-		t.Fatal(err)
-	}
+	mustSymlink(t, "real.txt", filepath.Join(root, "link.txt"))
 	readOnlyDir(t, root, "zdir")
 	got := runMutate(t, newMutateTestTool(t, root), map[string]any{"operations": []any{
 		map[string]any{"type": "delete_file", "path": "link.txt"},

@@ -102,9 +102,6 @@ func TestSearchExclusions_ExplicitRootBelowBuiltinSymlink(t *testing.T) {
 // layout, .steiner/tmp/sandbox-tmp/<id>, so the storage directory sits inside
 // the workspace.
 func TestSearchExclusions_SandboxTmpProvenance(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("the virtual /tmp tree is POSIX-only; /tmp paths resolve inside the workspace on windows")
-	}
 	root := t.TempDir()
 	sandboxTmp := filepath.Join(root, ".steiner", "tmp", "sandbox-tmp", "s1")
 	mustWriteTree(t, sandboxTmp, "notes.go", "needle\n")
@@ -118,12 +115,14 @@ func TestSearchExclusions_SandboxTmpProvenance(t *testing.T) {
 		excludePatterns []string
 		searchPath      string
 		want            []string
+		virtualTmp      bool
 	}{
 		{
 			name:         "virtual tmp request bypasses storage directory exclusion",
 			excludePaths: []string{".steiner/tmp"},
 			searchPath:   "/tmp",
 			want:         []string{"notes.go"},
+			virtualTmp:   true,
 		},
 		{
 			name:         "physical storage request honors storage directory exclusion",
@@ -140,11 +139,13 @@ func TestSearchExclusions_SandboxTmpProvenance(t *testing.T) {
 			excludePaths: []string{storageAbsolute},
 			searchPath:   "/tmp",
 			want:         []string{"notes.go"},
+			virtualTmp:   true,
 		},
 		{
 			name:         "virtual tmp exclusion applies to a virtual tmp request",
 			excludePaths: []string{"/tmp"},
 			searchPath:   "/tmp",
+			virtualTmp:   true,
 		},
 		{
 			name:            "slashless tmp pattern skips the physical storage request",
@@ -156,6 +157,7 @@ func TestSearchExclusions_SandboxTmpProvenance(t *testing.T) {
 			excludePatterns: []string{"tmp"},
 			searchPath:      "/tmp",
 			want:            []string{"notes.go"},
+			virtualTmp:      true,
 		},
 		{
 			name:       "explicit physical storage root stays searchable",
@@ -165,6 +167,9 @@ func TestSearchExclusions_SandboxTmpProvenance(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			if tt.virtualTmp && runtime.GOOS == "windows" {
+				t.Skip("the virtual /tmp tree is POSIX-only; /tmp paths resolve inside the workspace on windows")
+			}
 			policy := tool.NewPathPolicyWithSandbox(root, config.PathsConfig{}, sandboxTmp)
 			excluder := tool.NewWorkspaceExcluder(root, tt.excludePaths, tt.excludePatterns)
 			env := Env{WorkDir: root, PathPolicy: &policy, Excluder: &excluder}
