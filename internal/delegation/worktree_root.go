@@ -1,7 +1,9 @@
 package delegation
 
 import (
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 
@@ -27,14 +29,22 @@ func worktreeRoot(projectRoot string) (string, error) {
 // sameWorktreeFile reports whether two differently spelled paths name the same
 // directory. String comparison cannot see junction, subst, mapped-drive or
 // symlink aliases, so the registered-worktree refusal also compares identity.
-func sameWorktreeFile(a, b string) bool {
+// Only a missing path is a definite non-match: every other stat error is
+// returned so the caller can fail closed before any destructive cleanup.
+func sameWorktreeFile(a, b string) (bool, error) {
 	statA, err := os.Stat(a)
 	if err != nil {
-		return false
+		if errors.Is(err, fs.ErrNotExist) {
+			return false, nil
+		}
+		return false, fmt.Errorf("stat worktree path: %w", err)
 	}
 	statB, err := os.Stat(b)
 	if err != nil {
-		return false
+		if errors.Is(err, fs.ErrNotExist) {
+			return false, nil
+		}
+		return false, fmt.Errorf("stat worktree path: %w", err)
 	}
-	return os.SameFile(statA, statB)
+	return os.SameFile(statA, statB), nil
 }
