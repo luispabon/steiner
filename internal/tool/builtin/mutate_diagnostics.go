@@ -23,11 +23,26 @@ func crlfFallbackAttempted(content []byte, oldText string) bool {
 	return len(rawExactMatches(content, []byte(oldText))) == 0
 }
 
+// crlfFallbackNote renders the no-match line-ending hint for a replace that
+// tried the LF fallback. The planned "file uses CRLF line endings" line is
+// kept for CRLF-dominant files; a mixed file gets a precise line instead so
+// the note never describes an LF-dominant file as CRLF.
+func crlfFallbackNote(prefix string, content []byte, oldText string) string {
+	if !crlfFallbackAttempted(content, oldText) {
+		return ""
+	}
+	crlf, lf := countLineEndings(content)
+	if lf >= crlf {
+		return fmt.Sprintf("%s: file mixes CRLF and LF line endings; old_string was also compared with line endings normalised", prefix)
+	}
+	return fmt.Sprintf("%s: file uses CRLF line endings; old_string was also compared with line endings normalised", prefix)
+}
+
 func buildNoMatchDiagnostics(prefix string, content []byte, oldText, absPath string) string {
 	var lines []string
 	lines = append(lines, fmt.Sprintf("%s: no match for old_string in %s", prefix, absPath))
-	if crlfFallbackAttempted(content, oldText) {
-		lines = append(lines, fmt.Sprintf("%s: file uses CRLF line endings; old_string was also compared with line endings normalised", prefix))
+	if note := crlfFallbackNote(prefix, content, oldText); note != "" {
+		lines = append(lines, note)
 	}
 	oldLines := strings.Split(oldText, "\n")
 	nonBlank, prefixed := linePrefixCounts(oldLines)
@@ -396,7 +411,9 @@ func previewContext(content []byte, lineNum int, anchor string) []string {
 	for i := start; i <= end; i++ {
 		lineText := strings.TrimRight(lines[i-1], "\r")
 		if i == lineNum && lineText == "" && anchor != "" {
-			lineText = anchor
+			// The anchor can be a raw multi-line match; keep one line so the
+			// context numbering is not broken by embedded newlines.
+			lineText = strings.TrimRight(strings.SplitN(anchor, "\n", 2)[0], "\r")
 		}
 		prefix := "  "
 		if i == lineNum {

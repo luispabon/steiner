@@ -32,11 +32,20 @@ When the `tool` stream is enabled, every `Executor.Execute` call writes one `kin
 
 - `tool`, `model`, `outcome` (`ok`, `denied`, or `error`), and `duration_ms`. `tool` is the registered name, or `unknown` when the call names no registered tool; the model-supplied name is never recorded.
 - `ops_total`, the number of operations the input carried (1 when it carries no `operations` array), and `ops_failed`, the number of failed operations.
-- `failures[]`: `op`, `reason`, `path_ext`, and, for failed mutate replaces under `capture_bodies`, the bounded `match` and `sample` evidence.
+- `failures[]`: `op`, `reason`, `path_ext`, and, for failed mutate replaces, the bounded scalar `match` block at `scalars` or `bodies` capture and the raw `sample` only at `bodies`.
 - `ops_requested`: requested operation types and their counts, keyed by the tool's fixed labels.
 - `ops_invalid`: counts of invalid operations by reason, present only when some operation was invalid.
 
 `failures[].op` is a mutate operation's fixed label: its valid type, or `invalid` for any other type. It is empty when the failure has no operation, such as a generic tool error or a mutate call with an empty `operations` array. `failures[].reason` is `unknown_tool` for a name that is not registered. `path_ext` is lowercased and kept only when it matches `^\.[a-z0-9]{1,10}$`; dotfiles and other shapes give an empty value.
+
+`failures[].match` on a failed mutate replace, present at `scalars` and `bodies` capture, is derived by `computeMatchFailure` in `internal/tool/builtin` from the attempted `old_string`, the planned content and the pre-batch content:
+
+- `match_count` is the number of matches the replace accepted: raw exact matches that do not split a `\r\n` pair when any survive, otherwise matches found by the LF-normalized fallback. It is never a raw byte count.
+- `crlf_mismatch` is true only when the file contains CRLF, `old_string` contains a newline, and no exact match survived, which is when the LF-normalized fallback was attempted. It does not assert that the endings caused the failure.
+- `matches_original` is true when an earlier operation in the call touched the file, `old_string` no longer matches the planned content, and it does match the pre-batch content through the same tiers.
+- `locus_line` is the 1-based raw line of the first kept match when one exists; otherwise it falls back to a normalized window, a longest-run alignment, or the nearest diagnostic anchor.
+
+The `sample` block, added only at `bodies` capture and within the per-call cap, carries the attempted `old_string` and a region around `locus_line`, both truncated and with truncation flags. It is evidence of what the replace targeted, not proof of what the model read.
 
 `ops_requested` is opt-in per tool through `ToolDef.OpsRequested` (mutate and bash supply one). The extractor reads the call's raw input after execution, so counts cover policy-denied and failed calls, and it runs only while the `tool` stream is enabled. Absent means the tool has no extractor or the input did not describe operations, such as mutate input whose `operations` value is not an array, including a double-encoded JSON string. A present `{}` means the input described zero operations. Counts never carry paths, arguments, file content, or other model-supplied text: mutate derives its labels from `allowedFields`, maps a missing, non-string, or unknown `type` to `invalid`, and trims the type as the planner does. The executor also bounds any extractor result to 16 labels of at most 24 lowercase identifier characters and drops labels outside that shape. The shape check does not limit words (a short model word such as `rename` passes it), so each producer must map labels to a fixed set, as mutate does. An extractor panic is swallowed and omits the field. `ops_total` is computed separately and does not change.
 

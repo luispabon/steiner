@@ -192,6 +192,15 @@ func TestComputeMatchFailure_Features(t *testing.T) {
 			},
 		},
 		{
+			name: "escaped newline matches a CRLF file",
+			in:   matchFeatureInput{old: `a\nb`, content: []byte("a\r\nb\r\n")},
+			check: func(t *testing.T, f tool.MatchFailure) {
+				if !f.UnescapeMatches {
+					t.Error("unescape_matches = false, want true through the LF fallback")
+				}
+			},
+		},
+		{
 			name: "grep prefixed lines",
 			in:   matchFeatureInput{old: "12: foo\n13: bar\n", content: []byte("unrelated\n")},
 			check: func(t *testing.T, f tool.MatchFailure) {

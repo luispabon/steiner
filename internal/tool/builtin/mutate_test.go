@@ -791,19 +791,25 @@ func TestMutateReplaceLineEndings(t *testing.T) {
 	}
 }
 
-// TestMutateNoMatchCRLFDiagnostics pins when the no-match text names the CRLF
-// normalisation: only for a CRLF file with a multiline old_string and no kept
-// exact match.
+// TestMutateNoMatchCRLFDiagnostics pins the no-match line-ending note: the
+// planned CRLF line for CRLF-dominant files, a mixed-ending line for mixed
+// files, and nothing without a CRLF file or a multiline old_string.
 func TestMutateNoMatchCRLFDiagnostics(t *testing.T) {
+	const required = "file uses CRLF line endings; old_string was also compared with line endings normalised"
+	const mixed = "file mixes CRLF and LF line endings; old_string was also compared with line endings normalised"
 	tests := []struct {
-		name    string
-		initial string
-		old     string
-		want    bool
+		name         string
+		initial      string
+		old          string
+		wantRequired bool
+		wantMixed    bool
 	}{
-		{name: "crlf file and lf old_string", initial: "alpha\r\nbeta\r\n", old: "alpha\nzzz\n", want: true},
-		{name: "crlf file and single-line old_string", initial: "alpha\r\nbeta\r\n", old: "zzz", want: false},
-		{name: "lf file and lf old_string", initial: "alpha\nbeta\n", old: "alpha\nzzz\n", want: false},
+		{name: "crlf file and lf old_string", initial: "alpha\r\nbeta\r\n", old: "alpha\nzzz\n", wantRequired: true},
+		{name: "crlf-dominant mixed file keeps the CRLF line", initial: "alpha\r\nbeta\r\nnote\n", old: "alpha\nzzz\n", wantRequired: true},
+		{name: "lf-dominant mixed file gets the mixed line", initial: "alpha\nbeta\ngamma\r\n", old: "alpha\nzzz\n", wantMixed: true},
+		{name: "crlf and lf tie gets the mixed line", initial: "alpha\r\nnote\n", old: "alpha\nzzz\n", wantMixed: true},
+		{name: "crlf file and single-line old_string", initial: "alpha\r\nbeta\r\n", old: "zzz"},
+		{name: "lf file and lf old_string", initial: "alpha\nbeta\n", old: "alpha\nzzz\n"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -818,9 +824,11 @@ func TestMutateNoMatchCRLFDiagnostics(t *testing.T) {
 			if got.OperationsFailed != 1 {
 				t.Fatalf("OperationsFailed = %d, want 1; output=%q", got.OperationsFailed, got.Output)
 			}
-			const note = "file uses CRLF line endings; old_string was also compared with line endings normalised"
-			if hasNote := strings.Contains(got.Output, note); hasNote != tt.want {
-				t.Fatalf("CRLF note = %v, want %v; output=%q", hasNote, tt.want, got.Output)
+			if hasNote := strings.Contains(got.Output, required); hasNote != tt.wantRequired {
+				t.Fatalf("CRLF note = %v, want %v; output=%q", hasNote, tt.wantRequired, got.Output)
+			}
+			if hasNote := strings.Contains(got.Output, mixed); hasNote != tt.wantMixed {
+				t.Fatalf("mixed note = %v, want %v; output=%q", hasNote, tt.wantMixed, got.Output)
 			}
 			assertFile(t, path, tt.initial)
 		})

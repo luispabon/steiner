@@ -1,7 +1,6 @@
 package builtin
 
 import (
-	"bytes"
 	"regexp"
 	"strings"
 
@@ -466,7 +465,7 @@ func unescapeMatches(content []byte, old string) bool {
 		return false
 	}
 	unescaped := unescapeReplacer.Replace(old)
-	return unescaped != "" && bytes.Contains(content, []byte(unescaped))
+	return unescaped != "" && len(findMutateMatches(content, unescaped)) > 0
 }
 
 var linePrefixPattern = regexp.MustCompile(`^\s*\d+(:|\t|\||│|→)`)
