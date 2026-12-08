@@ -116,11 +116,66 @@ func TestComputeMatchFailure_Features(t *testing.T) {
 			name: "crlf file with lf old_string",
 			in:   matchFeatureInput{old: "foo\nbar\n", content: []byte("foo\r\nbar\r\n")},
 			check: func(t *testing.T, f tool.MatchFailure) {
+				// The LF fallback matches, so the count is tiered and the CRLF
+				// signal reports the normalised comparison rather than a raw miss.
+				if f.MatchCount != 1 {
+					t.Errorf("match_count = %d, want 1 from the LF fallback", f.MatchCount)
+				}
 				if !f.CRLFMismatch {
 					t.Error("crlf_mismatch = false, want true")
 				}
-				if f.WhitespaceKind != "trailing" {
-					t.Errorf("ws_kind = %q, want trailing", f.WhitespaceKind)
+				if f.WhitespaceKind != "exact" {
+					t.Errorf("ws_kind = %q, want exact for a kept LF-tier match", f.WhitespaceKind)
+				}
+			},
+		},
+		{
+			name: "crlf file with an exact crlf old_string",
+			in:   matchFeatureInput{old: "foo\r\nbar\r\n", content: []byte("foo\r\nbar\r\n")},
+			check: func(t *testing.T, f tool.MatchFailure) {
+				if f.MatchCount != 1 {
+					t.Errorf("match_count = %d, want 1", f.MatchCount)
+				}
+				if f.CRLFMismatch {
+					t.Error("crlf_mismatch = true, want false when the exact tier kept a match")
+				}
+			},
+		},
+		{
+			name: "crlf file with a single-line old_string",
+			in:   matchFeatureInput{old: "zzz", content: []byte("alpha\r\nbeta\r\n")},
+			check: func(t *testing.T, f tool.MatchFailure) {
+				// Line endings cannot explain a single-line miss, so neither the
+				// fallback nor the CRLF signal applies.
+				if f.CRLFMismatch {
+					t.Error("crlf_mismatch = true, want false for a single-line old_string")
+				}
+				if f.MatchCount != 0 {
+					t.Errorf("match_count = %d, want 0", f.MatchCount)
+				}
+			},
+		},
+		{
+			name: "lf file with a crlf old_string",
+			in:   matchFeatureInput{old: "foo\r\nbar\n", content: []byte("foo\nbar\n")},
+			check: func(t *testing.T, f tool.MatchFailure) {
+				if f.MatchCount != 1 {
+					t.Errorf("match_count = %d, want 1 from the LF fallback", f.MatchCount)
+				}
+				if f.CRLFMismatch {
+					t.Error("crlf_mismatch = true, want false when the file has no CRLF")
+				}
+			},
+		},
+		{
+			name: "mixed file with a crlf old_string",
+			in:   matchFeatureInput{old: "a\r\nq\n", content: []byte("a\r\nb\n")},
+			check: func(t *testing.T, f tool.MatchFailure) {
+				if f.MatchCount != 0 {
+					t.Errorf("match_count = %d, want 0", f.MatchCount)
+				}
+				if !f.CRLFMismatch {
+					t.Error("crlf_mismatch = false, want true after the normalised comparison missed")
 				}
 			},
 		},
@@ -259,6 +314,15 @@ func TestComputeMatchFailure_Features(t *testing.T) {
 			check: func(t *testing.T, f tool.MatchFailure) {
 				if !f.MatchesOriginal {
 					t.Error("matches_original = false, want true")
+				}
+			},
+		},
+		{
+			name: "matches original through the LF fallback",
+			in:   matchFeatureInput{old: "alpha\nbeta", content: []byte("x\r\n"), original: []byte("alpha\r\nbeta\r\n"), touched: true},
+			check: func(t *testing.T, f tool.MatchFailure) {
+				if !f.MatchesOriginal {
+					t.Error("matches_original = false, want true when only the original matches through the LF fallback")
 				}
 			},
 		},
@@ -583,6 +647,66 @@ func TestMutatePlanner_MatchesOriginalAcrossOps(t *testing.T) {
 	}
 	if !failures[0].Match.MatchesOriginal {
 		t.Error("matches_original = false, want true when an earlier op changed the targeted text")
+	}
+}
+
+// TestMutatePlanner_MatchFeaturesUseLFView pins the failure telemetry for an
+// LF-tier ambiguous match: the kept count, the CRLF signal, the locus and the
+// reported closest occurrence all follow the raw span the tier mapped.
+func TestMutatePlanner_MatchFeaturesUseLFView(t *testing.T) {
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "a.txt"), []byte("one\r\ntwo\r\none\r\ntwo\r\n"), 0o644); err != nil {
+		t.Fatalf("write fixture: %v", err)
+	}
+	got := runMutateCapture(t, root, tool.DiagnosticsCaptureScalars, func(string) bool { return true }, map[string]any{
+		"operations": []any{
+			map[string]any{"type": "replace", "path": "a.txt", "old_string": "one\ntwo\n", "new_string": "x\n"},
+		},
+	})
+	failures := got.FailedOps()
+	if len(failures) != 1 || failures[0].Match == nil {
+		t.Fatalf("FailedOps() = %v, want one failure with Match", failures)
+	}
+	m := failures[0].Match
+	if m.MatchCount != 2 {
+		t.Errorf("match_count = %d, want 2 kept LF-tier matches", m.MatchCount)
+	}
+	if !m.CRLFMismatch {
+		t.Error("crlf_mismatch = false, want true for the normalised comparison")
+	}
+	if m.WhitespaceKind != "exact" {
+		t.Errorf("ws_kind = %q, want exact", m.WhitespaceKind)
+	}
+	if m.LocusLine != 1 {
+		t.Errorf("locus_line = %d, want 1 for the first kept raw span", m.LocusLine)
+	}
+	if !strings.Contains(got.Output, "(found 2 occurrences)") {
+		t.Errorf("Output = %q, want the tiered occurrence count", got.Output)
+	}
+	if !strings.Contains(got.Output, "closest occurrence at line 1, bytes 1-10") {
+		t.Errorf("Output = %q, want the first kept raw span", got.Output)
+	}
+}
+
+// TestMutatePlanner_MatchesOriginalThroughLFView pins that matches_original
+// follows the same LF fallback as the replace itself.
+func TestMutatePlanner_MatchesOriginalThroughLFView(t *testing.T) {
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "a.txt"), []byte("alpha\r\nbeta\r\n"), 0o644); err != nil {
+		t.Fatalf("write fixture: %v", err)
+	}
+	got := runMutateCapture(t, root, tool.DiagnosticsCaptureScalars, func(string) bool { return true }, map[string]any{
+		"operations": []any{
+			map[string]any{"type": "replace", "path": "a.txt", "old_string": "alpha\nbeta\n", "new_string": "x\n"},
+			map[string]any{"type": "replace", "path": "a.txt", "old_string": "alpha\nbeta\n", "new_string": "y\n"},
+		},
+	})
+	failures := got.FailedOps()
+	if len(failures) != 1 || failures[0].Match == nil {
+		t.Fatalf("FailedOps() = %v, want one failure with Match", failures)
+	}
+	if !failures[0].Match.MatchesOriginal {
+		t.Error("matches_original = false, want true when the pre-batch original matches through the LF fallback")
 	}
 }
 

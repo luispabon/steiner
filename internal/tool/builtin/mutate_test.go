@@ -791,6 +791,42 @@ func TestMutateReplaceLineEndings(t *testing.T) {
 	}
 }
 
+// TestMutateNoMatchCRLFDiagnostics pins when the no-match text names the CRLF
+// normalisation: only for a CRLF file with a multiline old_string and no kept
+// exact match.
+func TestMutateNoMatchCRLFDiagnostics(t *testing.T) {
+	tests := []struct {
+		name    string
+		initial string
+		old     string
+		want    bool
+	}{
+		{name: "crlf file and lf old_string", initial: "alpha\r\nbeta\r\n", old: "alpha\nzzz\n", want: true},
+		{name: "crlf file and single-line old_string", initial: "alpha\r\nbeta\r\n", old: "zzz", want: false},
+		{name: "lf file and lf old_string", initial: "alpha\nbeta\n", old: "alpha\nzzz\n", want: false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			root := t.TempDir()
+			path := filepath.Join(root, "note.txt")
+			if err := os.WriteFile(path, []byte(tt.initial), 0o644); err != nil {
+				t.Fatalf("write fixture: %v", err)
+			}
+			got := runMutate(t, newMutateTestTool(t, root), map[string]any{
+				"operations": []any{replaceOperation(tt.old, "x\n")},
+			})
+			if got.OperationsFailed != 1 {
+				t.Fatalf("OperationsFailed = %d, want 1; output=%q", got.OperationsFailed, got.Output)
+			}
+			const note = "file uses CRLF line endings; old_string was also compared with line endings normalised"
+			if hasNote := strings.Contains(got.Output, note); hasNote != tt.want {
+				t.Fatalf("CRLF note = %v, want %v; output=%q", hasNote, tt.want, got.Output)
+			}
+			assertFile(t, path, tt.initial)
+		})
+	}
+}
+
 // TestMutateWriteLineEndings covers line-ending preservation on write and
 // create: an existing CRLF-dominant file adopts CRLF for LF-only content,
 // explicit CR content is written verbatim, create is untouched, and dominance

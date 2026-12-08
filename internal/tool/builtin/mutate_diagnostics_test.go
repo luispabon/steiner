@@ -255,13 +255,48 @@ func TestBuildNoMatchDiagnostics(t *testing.T) {
 			t.Fatalf("output = %q, want retry suggestion", out)
 		}
 	})
+
+	t.Run("CRLF file with multiline old_string names the normalised comparison", func(t *testing.T) {
+		content := []byte("alpha\r\nbeta\r\n")
+		out := buildNoMatchDiagnostics("edit", content, "alpha\nzzz\n", absPath)
+		if !strings.Contains(out, "file uses CRLF line endings; old_string was also compared with line endings normalised") {
+			t.Fatalf("output = %q, want the CRLF fallback note", out)
+		}
+	})
+
+	t.Run("no CRLF note without a CRLF file or a line break in old_string", func(t *testing.T) {
+		for _, tc := range []struct {
+			name    string
+			content []byte
+			old     string
+		}{
+			{"CRLF file single-line old_string", []byte("alpha\r\nbeta\r\n"), "zzz"},
+			{"LF file multiline old_string", []byte("alpha\nbeta\n"), "alpha\nzzz\n"},
+			{"LF file single-line old_string", []byte("alpha\nbeta\n"), "zzz"},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				out := buildNoMatchDiagnostics("edit", tc.content, tc.old, absPath)
+				if strings.Contains(out, "file uses CRLF line endings") {
+					t.Fatalf("output = %q, want no CRLF fallback note", out)
+				}
+			})
+		}
+	})
+
+	t.Run("kept exact match is not reported as a normalised comparison", func(t *testing.T) {
+		content := []byte("alpha\r\nbeta\r\n")
+		out := buildNoMatchDiagnostics("edit", content, "alpha\r\nbeta", absPath)
+		if strings.Contains(out, "file uses CRLF line endings") {
+			t.Fatalf("output = %q, want no CRLF fallback note when an exact match was kept", out)
+		}
+	})
 }
 
 func TestBuildAmbiguousDiagnostics(t *testing.T) {
 	const absPath = "/tmp/work/note.txt"
 	t.Run("shows occurrence count and context", func(t *testing.T) {
 		content := []byte("hello\nworld\nhello\nworld\nhello\n")
-		out := buildAmbiguousDiagnostics("edit", content, "hello", 3, absPath)
+		out := buildAmbiguousDiagnostics("edit", content, findMutateMatches(content, "hello"), absPath)
 		if !strings.Contains(out, "ambiguous match") {
 			t.Fatalf("output = %q, want ambiguous match", out)
 		}
@@ -284,7 +319,7 @@ func TestBuildAmbiguousDiagnostics(t *testing.T) {
 
 	t.Run("two occurrences", func(t *testing.T) {
 		content := []byte("hello\nhello\nworld\n")
-		out := buildAmbiguousDiagnostics("edit", content, "hello", 2, absPath)
+		out := buildAmbiguousDiagnostics("edit", content, findMutateMatches(content, "hello"), absPath)
 		if !strings.Contains(out, "ambiguous match for old_string") {
 			t.Fatalf("output = %q, want ambiguous match message", out)
 		}
@@ -293,6 +328,24 @@ func TestBuildAmbiguousDiagnostics(t *testing.T) {
 		}
 		if !strings.Contains(out, "2 occurrences") {
 			t.Fatalf("output = %q, want occurrence count", out)
+		}
+	})
+
+	t.Run("LF-tier match reports the mapped raw span", func(t *testing.T) {
+		content := []byte("a\r\nb\r\na\r\nb\r\n")
+		matches := findMutateMatches(content, "a\nb\n")
+		if len(matches) != 2 {
+			t.Fatalf("matches = %v, want two LF-tier matches", matches)
+		}
+		out := buildAmbiguousDiagnostics("edit", content, matches, absPath)
+		if !strings.Contains(out, "found 2 occurrences") {
+			t.Fatalf("output = %q, want the tiered occurrence count", out)
+		}
+		if !strings.Contains(out, "closest occurrence at line 1, bytes 1-6") {
+			t.Fatalf("output = %q, want the first kept raw span", out)
+		}
+		if !strings.Contains(out, "context:") {
+			t.Fatalf("output = %q, want context preview", out)
 		}
 	})
 }

@@ -8,9 +8,27 @@ import (
 	"unicode/utf8"
 )
 
+// crlfFallbackAttempted reports whether oldText was compared a second time
+// through the LF view of a CRLF file, which is exactly when the line-ending
+// normalisation, not the text, is the likely reason a replace found nothing.
+// A file without CRLF is not flagged, and neither is an exact match that
+// survived the CRLF-pair check.
+func crlfFallbackAttempted(content []byte, oldText string) bool {
+	if oldText == "" || !bytes.Contains(content, []byte("\r\n")) {
+		return false
+	}
+	if !strings.Contains(oldText, "\n") {
+		return false
+	}
+	return len(rawExactMatches(content, []byte(oldText))) == 0
+}
+
 func buildNoMatchDiagnostics(prefix string, content []byte, oldText, absPath string) string {
 	var lines []string
 	lines = append(lines, fmt.Sprintf("%s: no match for old_string in %s", prefix, absPath))
+	if crlfFallbackAttempted(content, oldText) {
+		lines = append(lines, fmt.Sprintf("%s: file uses CRLF line endings; old_string was also compared with line endings normalised", prefix))
+	}
 	oldLines := strings.Split(oldText, "\n")
 	nonBlank, prefixed := linePrefixCounts(oldLines)
 	if nonBlank > 0 && nonBlank == prefixed {
@@ -50,14 +68,19 @@ func buildNoMatchDiagnostics(prefix string, content []byte, oldText, absPath str
 	return strings.Join(lines, "\n")
 }
 
-func buildAmbiguousDiagnostics(prefix string, content []byte, oldText string, matchCount int, absPath string) string {
+// buildAmbiguousDiagnostics renders the ambiguous-match failure for the
+// matches the tiered matcher returned, so the closest occurrence is a real raw
+// span even when the LF tier produced it.
+func buildAmbiguousDiagnostics(prefix string, content []byte, matches []mutateMatch, absPath string) string {
 	var lines []string
-	lines = append(lines, fmt.Sprintf("%s: ambiguous match for old_string in %s (found %d occurrences)", prefix, absPath, matchCount))
+	lines = append(lines, fmt.Sprintf("%s: ambiguous match for old_string in %s (found %d occurrences)", prefix, absPath, len(matches)))
 
-	if matchStart, matchEnd, lineNum, preview, ok := findExactMatchPreview(content, oldText); ok {
-		lines = append(lines, fmt.Sprintf("%s: closest occurrence at line %d, bytes %d-%d", prefix, lineNum, matchStart+1, matchEnd))
+	if len(matches) > 0 {
+		first := matches[0]
+		lineNum := lineNumberAt(content, first.start)
+		lines = append(lines, fmt.Sprintf("%s: closest occurrence at line %d, bytes %d-%d", prefix, lineNum, first.start+1, first.end))
 		lines = append(lines, fmt.Sprintf("%s: context:", prefix))
-		lines = append(lines, previewContext(content, lineNum, preview)...)
+		lines = append(lines, previewContext(content, lineNum, string(content[first.start:first.end]))...)
 	}
 
 	lines = append(lines, fmt.Sprintf("%s: suggestion: reread a slightly wider region around the target text", prefix))
@@ -340,14 +363,6 @@ func diagnosticAnchorCandidates(oldText string) []string {
 	}
 
 	return candidates
-}
-
-func findExactMatchPreview(content []byte, oldText string) (int, int, int, string, bool) {
-	idx := bytes.Index(content, []byte(oldText))
-	if idx < 0 {
-		return 0, 0, 0, "", false
-	}
-	return idx, idx + len(oldText), lineNumberAt(content, idx), oldText, true
 }
 
 func lineNumberAt(content []byte, offset int) int {

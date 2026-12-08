@@ -89,7 +89,7 @@ func (p *mutatePlanner) planReplace(index int, op MutateOperation) error {
 	case matchCount == 0:
 		return p.matchFailure(errors.New(buildNoMatchDiagnostics(fmt.Sprintf("mutate: operation %d replace", index), state.content, op.OldString, state.path)), state, op)
 	case matchCount > 1 && !op.ReplaceAll:
-		return p.matchFailure(errors.New(buildAmbiguousDiagnostics(fmt.Sprintf("mutate: operation %d replace", index), state.content, op.OldString, matchCount, state.path)), state, op)
+		return p.matchFailure(errors.New(buildAmbiguousDiagnostics(fmt.Sprintf("mutate: operation %d replace", index), state.content, matches, state.path)), state, op)
 	}
 	if !op.ReplaceAll {
 		matches = matches[:1]
