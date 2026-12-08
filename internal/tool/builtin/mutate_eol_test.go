@@ -70,6 +70,12 @@ func TestMutateEOLFindMatches(t *testing.T) {
 		{name: "exact match keeps whole crlf", content: "a\r\nb", old: "\r\n", want: "[1,3]"},
 		{name: "non overlapping exact", content: "aaaa", old: "aa", want: "[0,2] [2,4]"},
 		{name: "exact priority over lf view", content: "x\nx\r\n", old: "x\n", want: "[0,2]"},
+		// A discarded split candidate moves the cursor one byte, so the valid
+		// exact match overlapping it is still kept.
+		{name: "discard split keeps overlapping exact", content: "\r\n\n\n", old: "\n\n", want: "[2,4]"},
+		// Four lone LFs after a CRLF: the first candidate is discarded and the
+		// two remaining pairs are kept, so the count stays ambiguous.
+		{name: "repeated lone lf after crlf", content: "\r\n\n\n\n\n", old: "\n\n", want: "[2,4] [4,6]"},
 		// The raw match would start on the LF byte of a CRLF pair; the LF tier
 		// maps the match back over the whole "\r\n" instead.
 		{name: "discard match starting mid crlf", content: "a\r\nb", old: "\nb", want: "[1,4]"},
@@ -89,6 +95,17 @@ func TestMutateEOLFindMatches(t *testing.T) {
 			got := findMutateMatches([]byte(tt.content), tt.old)
 			if formatted := formatMutateMatches(got); formatted != tt.want {
 				t.Errorf("findMutateMatches(%q, %q) = %s, want %s", tt.content, tt.old, formatted, tt.want)
+			}
+			raw := []byte(tt.content)
+			prevEnd := 0
+			for _, match := range got {
+				if match.start < prevEnd || match.start >= match.end || match.end > len(raw) {
+					t.Fatalf("findMutateMatches(%q, %q) match [%d,%d] is unsorted, overlapping or out of range after end %d", tt.content, tt.old, match.start, match.end, prevEnd)
+				}
+				if splitsCRLFPair(raw, match.start, match.end) {
+					t.Fatalf("findMutateMatches(%q, %q) match [%d,%d] splits a CRLF pair", tt.content, tt.old, match.start, match.end)
+				}
+				prevEnd = match.end
 			}
 		})
 	}
@@ -111,6 +128,11 @@ func TestMutateLineEndingApplyMatches(t *testing.T) {
 		{name: "dominance lf", content: "a\nb\n", matches: []mutateMatch{{0, 1}}, replacement: "x\ny", want: "x\ny\nb\n"},
 		{name: "region lf beats dominant crlf", content: "w\r\nv\r\nz\n", matches: []mutateMatch{{6, 8}}, replacement: "p\nq", want: "w\r\nv\r\np\nq"},
 		{name: "lone cr retained", content: "a\r\nTAIL", matches: []mutateMatch{{0, 3}}, replacement: "p\r\r\nq", want: "p\r\r\nqTAIL"},
+		// Adjacent bytes keep their own values; only their pairing changes, as
+		// with a plain byte replace. These pin the expected seam output.
+		{name: "seam pairing existing lone cr before inserted lf", content: "a\rb", matches: []mutateMatch{{2, 3}}, replacement: "\nX", want: "a\r\nX"},
+		{name: "seam pairing inserted lone cr before untouched lf", content: "a\nb", matches: []mutateMatch{{0, 1}}, replacement: "x\r", want: "x\r\nb"},
+		{name: "seam pairing after deleting a byte", content: "a\rX\nb", matches: []mutateMatch{{2, 3}}, replacement: "", want: "a\r\nb"},
 		{name: "single line region gets multiline ending", content: "a\r\nb\r\n", matches: []mutateMatch{{0, 1}}, replacement: "1\n2\n3", want: "1\r\n2\r\n3\r\nb\r\n"},
 		{name: "empty replacement deletes region", content: "a\nb", matches: []mutateMatch{{0, 2}}, replacement: "", want: "b"},
 		{name: "trailing bytes untouched", content: "a\r\nb\nc", matches: []mutateMatch{{3, 4}}, replacement: "B", want: "a\r\nB\nc"},

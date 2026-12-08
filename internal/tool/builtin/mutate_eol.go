@@ -64,7 +64,8 @@ func findMutateMatches(content []byte, old string) []mutateMatch {
 
 // rawExactMatches finds non-overlapping exact matches in raw content and
 // drops those that begin on the LF byte of a CRLF pair or end on the CR byte
-// of one.
+// of one. A dropped candidate advances a single byte so a valid match
+// overlapping it is still found; a kept match advances past its end.
 func rawExactMatches(content, old []byte) []mutateMatch {
 	var matches []mutateMatch
 	for i := 0; i+len(old) <= len(content); {
@@ -74,9 +75,11 @@ func rawExactMatches(content, old []byte) []mutateMatch {
 		}
 		start := i + offset
 		end := start + len(old)
-		if !splitsCRLFPair(content, start, end) {
-			matches = append(matches, mutateMatch{start: start, end: end})
+		if splitsCRLFPair(content, start, end) {
+			i = start + 1
+			continue
 		}
+		matches = append(matches, mutateMatch{start: start, end: end})
 		i = end
 	}
 	return matches
@@ -90,16 +93,25 @@ func splitsCRLFPair(content []byte, start, end int) bool {
 }
 
 // applyMutateMatches replaces each raw match with replacement, leaving every
-// byte outside the matches untouched. Matches are raw coordinates into
-// content, so a single forward copy with a cursor reproduces last-to-first
-// splicing without shifting earlier offsets.
+// byte outside the matches untouched. Matches must be sorted and
+// non-overlapping, as findMutateMatches returns them. Matches are raw
+// coordinates into content, so a single forward copy with a cursor reproduces
+// last-to-first splicing without shifting earlier offsets.
 func applyMutateMatches(content []byte, matches []mutateMatch, replacement string) []byte {
 	if len(matches) == 0 {
 		return content
 	}
+	dominantEnding := ""
 	placements := make([][]byte, len(matches))
 	for i, match := range matches {
-		placements[i] = mutateReplacementBytes(content, match, replacement)
+		ending := matchedLineEnding(content, match)
+		if ending == "" {
+			if dominantEnding == "" {
+				dominantEnding = dominantLineEnding(content)
+			}
+			ending = dominantEnding
+		}
+		placements[i] = mutateReplacementBytes(ending, replacement)
 	}
 	out := make([]byte, 0, len(content))
 	prev := 0
@@ -113,16 +125,11 @@ func applyMutateMatches(content []byte, matches []mutateMatch, replacement strin
 }
 
 // mutateReplacementBytes normalises replacement to LF, keeping lone CR bytes,
-// then writes each newline with the ending of the first line break in the
-// matched region, or the content's dominant ending when the region has none.
-func mutateReplacementBytes(content []byte, match mutateMatch, replacement string) []byte {
+// then writes each newline with ending.
+func mutateReplacementBytes(ending, replacement string) []byte {
 	normalized := bytes.ReplaceAll([]byte(replacement), []byte("\r\n"), []byte("\n"))
 	if !bytes.Contains(normalized, []byte("\n")) {
 		return normalized
-	}
-	ending := matchedLineEnding(content, match)
-	if ending == "" {
-		ending = dominantLineEnding(content)
 	}
 	return bytes.ReplaceAll(normalized, []byte("\n"), []byte(ending))
 }
