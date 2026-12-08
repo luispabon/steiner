@@ -2,6 +2,8 @@ package main
 
 import (
 	"os"
+	"path/filepath"
+	"runtime"
 	"testing"
 )
 
@@ -15,11 +17,13 @@ func setUserHome(t *testing.T, dir string) {
 
 // setUserConfigHome points the user config directory at dir, which production
 // reads through os.UserConfigDir: XDG_CONFIG_HOME on Unix, %AppData% on
-// Windows.
+// Windows, and $HOME/Library/Application Support on macOS, so the home
+// variables move with it.
 func setUserConfigHome(t *testing.T, dir string) {
 	t.Helper()
 	t.Setenv("XDG_CONFIG_HOME", dir)
 	t.Setenv("APPDATA", dir)
+	setUserHome(t, dir)
 }
 
 // TestUserDirEnvHelpers pins that both helpers redirect the directories
@@ -33,7 +37,12 @@ func TestUserDirEnvHelpers(t *testing.T) {
 
 	configHome := t.TempDir()
 	setUserConfigHome(t, configHome)
-	if got, err := os.UserConfigDir(); err != nil || got != configHome {
-		t.Errorf("UserConfigDir() = %q, %v; want %q, nil", got, err, configHome)
+	wantConfig := configHome
+	if runtime.GOOS == "darwin" {
+		// macOS derives the config dir from $HOME and ignores XDG_CONFIG_HOME.
+		wantConfig = filepath.Join(configHome, "Library", "Application Support")
+	}
+	if got, err := os.UserConfigDir(); err != nil || got != wantConfig {
+		t.Errorf("UserConfigDir() = %q, %v; want %q, nil", got, err, wantConfig)
 	}
 }

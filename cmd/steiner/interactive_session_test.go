@@ -1349,9 +1349,7 @@ func TestSessionRunnerReturnsTokenCountAndStopReason(t *testing.T) {
 func TestSessionRunnerForwardsExactDelegationGroupScope(t *testing.T) {
 	t.Parallel()
 	supervisor := delegation.NewSupervisor(delegation.SupervisorOptions{MaxParallel: 1})
-	t.Cleanup(func() { supervisor.CancelAll(delegation.CancelCauseUser) })
 	explicit, releaseExplicit := supervisor.OpenGroupScope(agent.DelegationGroupLedger{Version: agent.DelegationGroupLedgerVersion})
-	t.Cleanup(releaseExplicit)
 	cfg := testRuntimeConfig("test-model")
 	cfg.SubAgent.Enabled = true
 	cfg.SubAgent.MaxParallel = 1
@@ -1365,26 +1363,25 @@ func TestSessionRunnerForwardsExactDelegationGroupScope(t *testing.T) {
 		step(toolCallsResponse(subAgentCall("call-group", "scope forwarding", "interactive-group"))),
 		step(textResponse("done")),
 	}
-	// internal/delegation leaves one tool-call trace writer open for this child
-	// (verified: one file handle survives the run), and Windows cannot delete an
-	// open file, so the work dir cannot be a t.TempDir(); drop it best effort
-	// instead.
-	workDir, err := os.MkdirTemp("", "steiner-group-scope")
-	if err != nil {
-		t.Fatalf("create work dir: %v", err)
-	}
-	t.Cleanup(func() {
-		if err := os.RemoveAll(workDir); err != nil {
-			t.Logf("work dir %s left in place: %v", workDir, err)
-		}
-	})
 	rt := cliRuntime{
-		cfg: cfg, provider: script, registry: tool.NewRegistry(), workDir: workDir, homeDir: t.TempDir(), events: output.NoopSink{},
+		cfg: cfg, provider: script, registry: tool.NewRegistry(), workDir: t.TempDir(), homeDir: t.TempDir(), events: output.NoopSink{},
 		delegationSupervisor:   supervisor,
 		providerFactory:        func(provider.ResolvedModel, string) (provider.Provider, error) { return script, nil },
 		delegationSessionStore: delegation.NewSessionStore(), delegationCacheKeyStore: delegation.NewCacheKeyStore(),
 		delegationActiveController: delegation.NewActiveController(),
 	}
+	// Registered after the temp dirs above so these run before their removal
+	// (cleanups are LIFO): the scripted child parks on its gate, and while it
+	// lives its tool-call trace file is open, which Windows cannot delete.
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if report := supervisor.Shutdown(ctx, delegation.CancelCauseUser); len(report.Unjoined) > 0 {
+			t.Errorf("children still running after shutdown: %+v", report.Unjoined)
+		}
+	})
+	t.Cleanup(func() { script.release("scope forwarding") })
+	t.Cleanup(releaseExplicit)
 	result, err := (sessionRunner{runner: cliRunner{runtime: rt, runMode: "interactive"}}).Run(context.Background(), interactive.RunInput{
 		Conversation: []agent.Message{{Role: agent.MessageRoleUser, Content: "dispatch"}}, DelegationGroupScope: explicit,
 	})

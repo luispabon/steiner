@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"io"
 	"os"
 	"os/exec"
@@ -112,9 +113,6 @@ func TestRunInteractiveSessionShutsDownSupervisorBeforePruneAndClose(t *testing.
 }
 
 func TestInteractiveWorktreeCleanupPlanUsesHostPolicyAndProtectedPaths(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("the git stand-in on PATH is a POSIX shell script on windows")
-	}
 	repo, cleanupRepo := setupTestRepo(t)
 	defer cleanupRepo()
 	kept, err := delegation.ProvisionCodeWorktree(context.Background(), repo, "shutdown-kept")
@@ -132,17 +130,24 @@ func TestInteractiveWorktreeCleanupPlanUsesHostPolicyAndProtectedPaths(t *testin
 	}
 	t.Setenv("GIT_CONFIG_PARAMETERS", "'core.hooksPath="+hookDir+"' 'core.fsmonitor=true'")
 
-	realGit, err := exec.LookPath("git")
-	if err != nil {
-		t.Fatalf("find real git: %v", err)
-	}
-	wrapperDir := t.TempDir()
 	logPath := filepath.Join(t.TempDir(), "git-invocations")
-	wrapper := "#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"" + logPath + "\"\nexec \"" + realGit + "\" \"$@\"\n"
-	if err := os.WriteFile(filepath.Join(wrapperDir, "git"), []byte(wrapper), 0o700); err != nil {
-		t.Fatalf("write git wrapper: %v", err)
+	if runtime.GOOS == "windows" {
+		// Go cannot launch a .bat/.cmd stand-in through exec.Command, so Windows
+		// records the invocations with Git's trace2 event log instead: every
+		// started git process writes its argv, including the -c flags.
+		t.Setenv("GIT_TRACE2_EVENT", logPath)
+	} else {
+		realGit, err := exec.LookPath("git")
+		if err != nil {
+			t.Fatalf("find real git: %v", err)
+		}
+		wrapperDir := t.TempDir()
+		wrapper := "#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"" + logPath + "\"\nexec \"" + realGit + "\" \"$@\"\n"
+		if err := os.WriteFile(filepath.Join(wrapperDir, "git"), []byte(wrapper), 0o700); err != nil {
+			t.Fatalf("write git wrapper: %v", err)
+		}
+		t.Setenv("PATH", wrapperDir+string(os.PathListSeparator)+os.Getenv("PATH"))
 	}
-	t.Setenv("PATH", wrapperDir+string(os.PathListSeparator)+os.Getenv("PATH"))
 
 	supervisor := delegation.NewSupervisor(delegation.SupervisorOptions{MaxParallel: 1, JoinTimeout: 10 * time.Millisecond})
 	release := make(chan struct{})
@@ -176,7 +181,7 @@ func TestInteractiveWorktreeCleanupPlanUsesHostPolicyAndProtectedPaths(t *testin
 	if err != nil {
 		t.Fatalf("read Git invocation log: %v", err)
 	}
-	lines := strings.Split(strings.TrimSpace(string(invocations)), string(rune(10)))
+	lines := gitInvocationLines(t, invocations)
 	listCount := 0
 	removeCount := 0
 	branchDeleteCount := 0
@@ -205,6 +210,31 @@ func TestInteractiveWorktreeCleanupPlanUsesHostPolicyAndProtectedPaths(t *testin
 	if branchDeleteCount != 1 {
 		t.Errorf("hardened branch deletions = %d, want 1; invocations: %s", branchDeleteCount, invocations)
 	}
+}
+
+// gitInvocationLines returns the git argument lists the invocation log recorded.
+// The shell stand-in appends one line per call; on Windows the trace2 event log
+// holds one JSON start event per git process.
+func gitInvocationLines(t *testing.T, raw []byte) []string {
+	t.Helper()
+	lines := strings.Split(strings.TrimSpace(string(raw)), "\n")
+	if runtime.GOOS != "windows" {
+		return lines
+	}
+	var args []string
+	for _, line := range lines {
+		var event struct {
+			Event string   `json:"event"`
+			Argv  []string `json:"argv"`
+		}
+		if err := json.Unmarshal([]byte(line), &event); err != nil {
+			t.Fatalf("decode trace2 event %q: %v", line, err)
+		}
+		if event.Event == "start" && len(event.Argv) > 1 {
+			args = append(args, strings.Join(event.Argv[1:], " "))
+		}
+	}
+	return args
 }
 
 func TestPruneWorktreesOnExitReportsProtectedWorktrees(t *testing.T) {
