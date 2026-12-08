@@ -99,7 +99,7 @@ Completions still reach the sink through `postList.deliver()` after the supervis
 For a worktree-isolated type (`UsesWorktree` in `agent_type.go`: `code` and `documentor`), the `Prepare` hook (`provisionCodePlan`, `specialized_worktree.go`) runs these steps at dequeue, before `BuildChildRun`:
 
 1. `DirtyPaths` (`worktree.go`) reports uncommitted and untracked parent changes, best effort. Found paths add a warning, because the worktree starts from parent HEAD and omits them.
-2. `ProvisionCodeWorktree` (`worktree.go`) creates a git worktree on a `delegate/` branch from parent HEAD, at `.steiner/worktrees/<processHash>/<sanitizedBranch>/<agentID>`. A failure fails the call and goes through `provisionWorktreeFailure` (`worktree.go`), which joins `ErrWorktreeProvisioning` with the underlying cause, so git's stderr reaches the caller; the cause is truncated to `provisioningErrorDetailLimit` characters because git output is unbounded.
+2. `ProvisionCodeWorktree` (`worktree.go`) creates a git worktree on a `delegate/` branch from parent HEAD, at `.steiner/worktrees/<processHash>/<sanitizedBranch>/<agentID>`. A failure fails the call and goes through `provisionWorktreeFailure` (`worktree.go`), which joins `ErrWorktreeProvisioning` with the underlying cause, so git's stderr reaches the caller; the cause keeps its last `provisioningErrorDetailLimit` characters behind an ellipsis, because git's fatal line comes last and git output is unbounded.
 3. `codeRemediationConfig` (`specialized_worktree.go`) sets post-run remediation for the worktree.
 4. `WorktreePath`, `WorktreeBranch`, and `Warnings` are host-only result fields. The model receives only the project-relative `worktree_path`, for worktree-isolated results and follow-ups (see Result and retention).
 

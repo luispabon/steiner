@@ -152,11 +152,25 @@ func worktreeIdentityHost(ctx context.Context, projectRoot string, options HostG
 // failure carries into the model-facing delegate error.
 const provisioningErrorDetailLimit = 400
 
+// truncateDetailTail keeps the last max runes of s behind an ellipsis. git's
+// diagnostic line comes last, while the echoed command line (long on Windows
+// worktree paths) comes first, so an over-long detail must drop its head.
+func truncateDetailTail(s string, max int) string {
+	runes := []rune(s)
+	if len(runes) <= max {
+		return s
+	}
+	if max < 3 {
+		return string(runes[len(runes)-max:])
+	}
+	return "..." + string(runes[len(runes)-(max-3):])
+}
+
 // provisionWorktreeFailure wraps a provisioning failure with
 // ErrWorktreeProvisioning while keeping the underlying cause, so git's stderr
 // (for example "fatal: '$GIT_DIR' too big") reaches the caller.
 func provisionWorktreeFailure(err error) error {
-	detail := errors.New(truncateTaskPreview(err.Error(), provisioningErrorDetailLimit))
+	detail := errors.New(truncateDetailTail(err.Error(), provisioningErrorDetailLimit))
 	return fmt.Errorf("provision worktree: %w", errors.Join(ErrWorktreeProvisioning, detail))
 }
 
