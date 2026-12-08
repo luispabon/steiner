@@ -1,6 +1,9 @@
 package builtin
 
-import "bytes"
+import (
+	"bytes"
+	"sort"
+)
 
 // mutateMatch is a half-open byte range [start, end) in raw file content.
 type mutateMatch struct {
@@ -8,25 +11,34 @@ type mutateMatch struct {
 	end   int
 }
 
-// lfView collapses every "\r\n" in content to "\n" and reports the raw
-// offset of each view byte. rawOffsets has one sentinel entry at index
-// len(view) holding len(content), so a view range [start, end) maps to the raw
-// range [rawOffsets[start], rawOffsets[end]) and a match ending on a collapsed
-// newline covers the whole preceding "\r\n".
-func lfView(content []byte) (view []byte, rawOffsets []int) {
+// lfView collapses every "\r\n" in content to "\n" and reports the view
+// offset of each collapsed newline. collapsed is strictly increasing and costs
+// one entry per line instead of one entry per byte. Content without "\r\n" is
+// its own view with no collapsed entries, so ordinary text is not copied.
+func lfView(content []byte) (view []byte, collapsed []int) {
+	if !bytes.Contains(content, []byte("\r\n")) {
+		return content, nil
+	}
 	view = make([]byte, 0, len(content))
-	rawOffsets = make([]int, 0, len(content)+1)
 	for i := 0; i < len(content); i++ {
-		rawOffsets = append(rawOffsets, i)
 		if content[i] == '\r' && i+1 < len(content) && content[i+1] == '\n' {
+			collapsed = append(collapsed, len(view))
 			view = append(view, '\n')
 			i++
 			continue
 		}
 		view = append(view, content[i])
 	}
-	rawOffsets = append(rawOffsets, len(content))
-	return view, rawOffsets
+	return view, collapsed
+}
+
+// rawLFOffset maps a view offset to the raw offset it came from: every
+// collapsed pair starting before it shifts the view one byte left, so adding
+// their count restores the raw position. A match ending on a collapsed newline
+// therefore covers the whole preceding "\r\n", and the view's end maps to
+// len(content).
+func rawLFOffset(collapsed []int, viewOffset int) int {
+	return viewOffset + sort.SearchInts(collapsed, viewOffset)
 }
 
 // findMutateMatches returns non-overlapping raw ranges of content that
@@ -48,7 +60,7 @@ func findMutateMatches(content []byte, old string) []mutateMatch {
 		return nil
 	}
 	normalized := bytes.ReplaceAll(oldBytes, []byte("\r\n"), []byte("\n"))
-	view, rawOffsets := lfView(content)
+	view, collapsed := lfView(content)
 	for i := 0; i+len(normalized) <= len(view); {
 		offset := bytes.Index(view[i:], normalized)
 		if offset < 0 {
@@ -56,7 +68,7 @@ func findMutateMatches(content []byte, old string) []mutateMatch {
 		}
 		start := i + offset
 		end := start + len(normalized)
-		matches = append(matches, mutateMatch{start: rawOffsets[start], end: rawOffsets[end]})
+		matches = append(matches, mutateMatch{start: rawLFOffset(collapsed, start), end: rawLFOffset(collapsed, end)})
 		i = end
 	}
 	return matches

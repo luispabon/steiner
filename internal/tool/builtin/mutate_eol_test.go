@@ -1,7 +1,10 @@
 package builtin
 
 import (
+	"bytes"
 	"fmt"
+	"math/rand"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -22,6 +25,48 @@ func formatOffsets(offsets []int) string {
 	return strings.Join(parts, " ")
 }
 
+// lfViewOracle is the per-byte reference implementation of the LF view that
+// the compact collapsed-position map must reproduce.
+func lfViewOracle(content []byte) (view []byte, rawOffsets []int) {
+	view = make([]byte, 0, len(content))
+	rawOffsets = make([]int, 0, len(content)+1)
+	for i := 0; i < len(content); i++ {
+		rawOffsets = append(rawOffsets, i)
+		if content[i] == '\r' && i+1 < len(content) && content[i+1] == '\n' {
+			view = append(view, '\n')
+			i++
+			continue
+		}
+		view = append(view, content[i])
+	}
+	rawOffsets = append(rawOffsets, len(content))
+	return view, rawOffsets
+}
+
+// checkLFViewOffsets asserts that lfView's compact map yields the same view
+// and every same raw offset as the per-byte oracle.
+func checkLFViewOffsets(t *testing.T, content []byte) {
+	t.Helper()
+	view, collapsed := lfView(content)
+	oracleView, oracleOffsets := lfViewOracle(content)
+	if !bytes.Equal(view, oracleView) {
+		t.Fatalf("lfView(%q) view = %q, oracle = %q", content, view, oracleView)
+	}
+	if want := bytes.Count(content, []byte("\r\n")); len(collapsed) != want {
+		t.Fatalf("lfView(%q) collapsed %d pairs, want %d", content, len(collapsed), want)
+	}
+	for i := 1; i < len(collapsed); i++ {
+		if collapsed[i] <= collapsed[i-1] {
+			t.Fatalf("lfView(%q) collapsed offsets are not strictly increasing at %d", content, i)
+		}
+	}
+	for offset := 0; offset <= len(view); offset++ {
+		if got := rawLFOffset(collapsed, offset); got != oracleOffsets[offset] {
+			t.Fatalf("lfView(%q) rawLFOffset(%d) = %d, oracle = %d", content, offset, got, oracleOffsets[offset])
+		}
+	}
+}
+
 func TestMutateEOLView(t *testing.T) {
 	tests := []struct {
 		name    string
@@ -39,19 +84,14 @@ func TestMutateEOLView(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			view, offsets := lfView([]byte(tt.content))
-			if string(view) != tt.view {
-				t.Errorf("lfView(%q) view = %q, want %q", tt.content, view, tt.view)
+			oracleView, oracleOffsets := lfViewOracle([]byte(tt.content))
+			if string(oracleView) != tt.view {
+				t.Fatalf("lfViewOracle(%q) view = %q, want %q", tt.content, oracleView, tt.view)
 			}
-			if len(offsets) != len(view)+1 {
-				t.Fatalf("lfView(%q) offsets length = %d, want %d including sentinel", tt.content, len(offsets), len(view)+1)
+			if got := formatOffsets(oracleOffsets); got != tt.offsets {
+				t.Fatalf("lfViewOracle(%q) offsets = %s, want %s", tt.content, got, tt.offsets)
 			}
-			if got := formatOffsets(offsets); got != tt.offsets {
-				t.Errorf("lfView(%q) offsets = %s, want %s", tt.content, got, tt.offsets)
-			}
-			if sentinel := offsets[len(offsets)-1]; sentinel != len(tt.content) {
-				t.Errorf("lfView(%q) sentinel = %d, want %d", tt.content, sentinel, len(tt.content))
-			}
+			checkLFViewOffsets(t, []byte(tt.content))
 		})
 	}
 }
@@ -210,5 +250,118 @@ func TestMutateEOLNormalizeWrite(t *testing.T) {
 				t.Errorf("normalizeMutateWrite(%q, %q) = %q, want %q", tt.content, tt.original, got, tt.want)
 			}
 		})
+	}
+}
+
+func TestMutateEOLViewMapsOracle(t *testing.T) {
+	tests := []struct {
+		name    string
+		content string
+	}{
+		{name: "empty", content: ""},
+		{name: "no crlf", content: strings.Repeat("plain line\n", 64)},
+		{name: "dense crlf worst case", content: strings.Repeat("\r\n", 4096)},
+		{name: "dense crlf around lone cr", content: strings.Repeat("\r\r\n", 1024)},
+		{name: "crlf at edges", content: "\r\nmiddle\r\n"},
+		{name: "lone cr at eof", content: "a\r\nb\r"},
+		{name: "mixed endings", content: "a\r\nb\nc\rd\r\n"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			checkLFViewOffsets(t, []byte(tt.content))
+		})
+	}
+}
+
+func TestMutateEOLViewRandom(t *testing.T) {
+	rng := rand.New(rand.NewSource(1))
+	alphabet := []byte("ab \r\n")
+	for range 500 {
+		content := make([]byte, rng.Intn(128))
+		for i := range content {
+			content[i] = alphabet[rng.Intn(len(alphabet))]
+		}
+		checkLFViewOffsets(t, content)
+	}
+}
+
+func FuzzMutateEOLViewOffsets(f *testing.F) {
+	f.Add([]byte(""))
+	f.Add([]byte("plain\ntext\n"))
+	f.Add([]byte("\r\n\r\n\r\n"))
+	f.Add([]byte("a\r\r\nb\r"))
+	f.Fuzz(func(t *testing.T, content []byte) {
+		checkLFViewOffsets(t, content)
+	})
+}
+
+// measureAllocatedBytes reports the bytes allocated while fn runs. It counts
+// cumulative allocation, so it does not depend on timing or garbage collection.
+func measureAllocatedBytes(fn func()) uint64 {
+	var before, after runtime.MemStats
+	runtime.GC()
+	runtime.ReadMemStats(&before)
+	fn()
+	runtime.ReadMemStats(&after)
+	return after.TotalAlloc - before.TotalAlloc
+}
+
+func TestMutateEOLViewAllocationSparseLines(t *testing.T) {
+	const size = 1 << 20
+	content := bytes.Repeat([]byte("a"), size)
+	step := 4096
+	pairs := 0
+	for i := 0; i+1 < len(content); i += step {
+		content[i], content[i+1] = '\r', '\n'
+		pairs++
+	}
+
+	var view []byte
+	var collapsed []int
+	allocated := measureAllocatedBytes(func() {
+		view, collapsed = lfView(content)
+	})
+	if want := len(content) - pairs; len(view) != want {
+		t.Fatalf("lfView view length = %d, want %d", len(view), want)
+	}
+	if len(collapsed) != pairs {
+		t.Fatalf("lfView collapsed %d pairs, want %d", len(collapsed), pairs)
+	}
+
+	var oracleView []byte
+	var oracleOffsets []int
+	oracleAllocated := measureAllocatedBytes(func() {
+		oracleView, oracleOffsets = lfViewOracle(content)
+	})
+	if !bytes.Equal(oracleView, view) || len(oracleOffsets) != len(view)+1 {
+		t.Fatalf("lfViewOracle disagrees with lfView on the sparse-CRLF file")
+	}
+
+	// One view copy plus one int per line. The per-byte offset table this
+	// replaced cost eight more bytes per input byte, so a 2x bound fails if it
+	// returns and passes without timing sensitivity on any machine.
+	if limit := 2 * uint64(len(content)); allocated > limit {
+		t.Errorf("lfView allocated %d bytes for a %d byte sparse-CRLF file, want at most %d", allocated, len(content), limit)
+	}
+	if allocated*4 >= oracleAllocated {
+		t.Errorf("lfView allocated %d bytes, per-byte oracle allocated %d; want at least a 4x reduction", allocated, oracleAllocated)
+	}
+}
+
+func TestMutateEOLViewAllocationPlainText(t *testing.T) {
+	content := bytes.Repeat([]byte("plain line\n"), 1<<13)
+	var view []byte
+	var collapsed []int
+	allocs := testing.AllocsPerRun(20, func() {
+		view, collapsed = lfView(content)
+	})
+	if allocs != 0 {
+		t.Errorf("lfView allocated %.1f times for LF-only text, want 0", allocs)
+	}
+	if !bytes.Equal(view, content) {
+		t.Error("lfView LF-only view differs from its content")
+	}
+	if len(collapsed) != 0 {
+		t.Errorf("lfView LF-only collapsed %d pairs, want 0", len(collapsed))
 	}
 }
