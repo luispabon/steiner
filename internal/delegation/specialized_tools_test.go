@@ -2542,7 +2542,7 @@ func TestSpecializedHandler_CodeCancelledBeforeDispatchRetainsPath(t *testing.T)
 	}
 
 	envelope := delegationResult.ProjectToolResult()
-	if !strings.HasPrefix(envelope.WorktreePath, ".steiner"+string(filepath.Separator)+"worktrees"+string(filepath.Separator)) {
+	if !strings.HasPrefix(envelope.WorktreePath, ".steiner/worktrees/") {
 		t.Fatalf("projected worktree_path = %q for cancelled-before-dispatch result, want to start with .steiner/worktrees/", envelope.WorktreePath)
 	}
 	if strings.Contains(envelope.WorktreePath, repo) {
@@ -2598,7 +2598,7 @@ func TestSpecializedHandler_CodeFailedRetainsPath(t *testing.T) {
 	if envelope.Status != "failed" {
 		t.Fatalf("envelope status = %q, want %q", envelope.Status, "failed")
 	}
-	if !strings.HasPrefix(envelope.WorktreePath, ".steiner"+string(filepath.Separator)+"worktrees"+string(filepath.Separator)) {
+	if !strings.HasPrefix(envelope.WorktreePath, ".steiner/worktrees/") {
 		t.Fatalf("projected worktree_path = %q for failed result, want to start with .steiner/worktrees/", envelope.WorktreePath)
 	}
 	if strings.Contains(envelope.WorktreePath, repo) {

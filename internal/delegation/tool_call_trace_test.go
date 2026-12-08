@@ -242,6 +242,40 @@ func TestToolCallTraceRegistry_RegisterAndTake(t *testing.T) {
 	}
 }
 
+// testAgentID suffixes base with the subtest name so parallel subtests never
+// share a tool-call trace registry key: the registry holds one writer per agent
+// ID, so a shared ID lets one subtest's writer replace and orphan another's.
+func testAgentID(t *testing.T, base string) string {
+	t.Helper()
+	suffix := strings.NewReplacer("/", "-", "_", "-", " ", "-").Replace(strings.ToLower(t.Name()))
+	return base + "-" + suffix
+}
+
+// closeChildTraceWriter closes the tool-call trace writer registered for
+// agentID once the test ends, holding the writer it captured instead of doing a
+// registry lookup, so a parallel test that reuses the agent ID cannot orphan
+// the handle. A test that only builds a child run never reaches the close
+// SpawnDelegate performs, and t.TempDir's RemoveAll cannot delete the still-open
+// JSONL file on Windows.
+func closeChildTraceWriter(t *testing.T, agentID string) {
+	t.Helper()
+	toolCallTraceRegistryMu.Lock()
+	w := toolCallTraceRegistry[agentID]
+	toolCallTraceRegistryMu.Unlock()
+	if w == nil {
+		return
+	}
+	t.Cleanup(func() {
+		toolCallTraceRegistryMu.Lock()
+		if toolCallTraceRegistry[agentID] == w {
+			delete(toolCallTraceRegistry, agentID)
+			delete(toolCallTraceRetained, agentID)
+		}
+		toolCallTraceRegistryMu.Unlock()
+		w.close()
+	})
+}
+
 func TestPruneOldToolCallTraces(t *testing.T) {
 	t.Parallel()
 	tracesDir := t.TempDir()

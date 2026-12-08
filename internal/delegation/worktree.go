@@ -23,9 +23,11 @@ var ErrWorktreeNotDelegation = errors.New("worktree is not delegation-owned")
 // ErrWorktreePathEscape indicates that the worktree path would escape the delegation directory.
 var ErrWorktreePathEscape = errors.New("worktree id escapes the delegation worktrees directory")
 
-// providerRelativeWorktreePath computes a project-relative path for a worktree to expose
-// in the provider result. It returns an empty string if the path cannot be safely resolved
-// as relative to the project root or if it doesn't fall under .steiner/worktrees/.
+// providerRelativeWorktreePath computes a project-relative, slash-separated
+// path for a worktree to expose in the provider result, so the model sees the
+// same form on every platform. It returns an empty string if the path cannot be
+// safely resolved as relative to the project root or if it doesn't fall under
+// .steiner/worktrees/.
 func providerRelativeWorktreePath(projectRoot, worktreePath string) string {
 	if projectRoot == "" || worktreePath == "" {
 		return ""
@@ -56,7 +58,7 @@ func providerRelativeWorktreePath(projectRoot, worktreePath string) string {
 		return ""
 	}
 
-	return rel
+	return filepath.ToSlash(rel)
 }
 
 // worktreeMu serializes git worktree mutations (add, remove, prune, branch
