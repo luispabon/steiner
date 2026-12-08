@@ -675,14 +675,34 @@ type nilBranchJoin struct{}
 func (nilBranchJoin) Error() string   { return "signal: killed" }
 func (nilBranchJoin) Unwrap() []error { return []error{nil} }
 
-// TestIsExpectedShutdownErr pins the shutdown filter: a chain with no join keeps
-// the pre-join checks (errors.Is across the chain, forced termination, and the
-// error text), while any join reachable through single Unwrap links must have
-// every branch accepted, so a real failure beside an expected outcome still
-// surfaces from Close.
+// exitAsAdapter exposes an exit error only through As and unwraps to cause, like
+// an error type that adapts a process failure.
+type exitAsAdapter struct {
+	exit  *exec.ExitError
+	cause error
+}
+
+func (a exitAsAdapter) Error() string { return "adapter" }
+
+func (a exitAsAdapter) Unwrap() error { return a.cause }
+
+func (a exitAsAdapter) As(target any) bool {
+	ptr, ok := target.(**exec.ExitError)
+	if !ok || a.exit == nil {
+		return false
+	}
+	*ptr = a.exit
+	return true
+}
+
+// TestIsExpectedShutdownErr pins the shutdown filter: a reachable process exit
+// decides first, so a wrapper's Is, As, or text cannot hide a real exit status;
+// the remaining whole-chain checks then apply, and any join reachable through
+// single Unwrap links must have every branch accepted too.
 func TestIsExpectedShutdownErr(t *testing.T) {
 	boom := errors.New("write failed")
 	exit1 := exitCodeErr(t, 1)
+	exit2 := exitCodeErr(t, 2)
 	for _, tc := range []struct {
 		name string
 		err  error
@@ -714,12 +734,15 @@ func TestIsExpectedShutdownErr(t *testing.T) {
 		{name: "empty join", err: emptyJoin{}, want: false},
 		{name: "join with a nil branch", err: nilBranchJoin{}, want: false},
 		{name: "join with an unexpected branch", err: errors.Join(io.EOF, context.DeadlineExceeded), want: false},
-		// A simple chain keeps the pre-join whole-chain checks, so an existing
-		// expected marker still classifies a real exit status 1 as expected. This
-		// is the legacy limit; join branches are the only place a marker cannot
-		// win.
-		{name: "legacy: killed text over exit status 1", err: fmt.Errorf("signal: killed during close: %w", exit1), want: true},
-		{name: "legacy: custom Is over exit status 1", err: isEOFWrapper{cause: exit1}, want: true},
+		// A reachable process exit is vetoed before any wrapper marker, so an
+		// existing text or Is marker cannot hide a real exit status.
+		{name: "killed text over exit status 1", err: fmt.Errorf("signal: killed during close: %w", exit1), want: false},
+		{name: "custom Is over exit status 1", err: isEOFWrapper{cause: exit1}, want: false},
+		{name: "custom Is over a wrapped exit status 1", err: isEOFWrapper{cause: fmt.Errorf("w: %w", exit1)}, want: false},
+		{name: "wrapped custom Is over exit status 1", err: fmt.Errorf("a: %w", isEOFWrapper{cause: exit1}), want: false},
+		{name: "killed text over exit status 2", err: fmt.Errorf("signal: killed: %w", exit2), want: false},
+		{name: "As adapter over exit status 1", err: exitAsAdapter{exit: exit1, cause: io.EOF}, want: false},
+		{name: "join with a custom Is over exit status 1", err: errors.Join(io.EOF, isEOFWrapper{cause: exit1}), want: false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if got := isExpectedShutdownErr(tc.err); got != tc.want {

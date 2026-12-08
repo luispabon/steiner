@@ -13,6 +13,13 @@ import (
 // already treats as expected.
 func isForcedTerminationErr(error) bool { return false }
 
+// isShutdownExitStatus reports whether an exit error is the SIGKILL that
+// shutdown sends to the server's process group.
+func isShutdownExitStatus(exitErr *exec.ExitError) bool {
+	status, ok := exitErr.Sys().(syscall.WaitStatus)
+	return ok && status.Signaled() && status.Signal() == syscall.SIGKILL
+}
+
 // applyProcessGroup makes the child a process-group leader and kills the whole
 // group on cancellation. The NEGATED pid targets the process group, not the
 // single child, so grandchildren spawned by the server do not outlive the

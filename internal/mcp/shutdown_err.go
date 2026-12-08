@@ -1,6 +1,40 @@
 package mcp
 
-import "errors"
+import (
+	"errors"
+	"os/exec"
+)
+
+// maxErrorChainWalk bounds chainExitErrsAll so a self-referencing Unwrap chain
+// is rejected instead of looping.
+const maxErrorChainWalk = 100
+
+// chainExitErrsAll reports whether every exit error that err exposes satisfies
+// accept. It inspects err directly, through the node's own As method, and
+// along single Unwrap links, stopping at the first join: join branches are
+// judged by joinBranchesAll and the classifier recursion. The walk is bounded
+// so a cyclic Unwrap chain cannot hang.
+func chainExitErrsAll(err error, accept func(*exec.ExitError) bool) bool {
+	for depth := 0; err != nil; depth++ {
+		if depth > maxErrorChainWalk {
+			return false
+		}
+		if exitErr, ok := err.(*exec.ExitError); ok && !accept(exitErr) { //nolint:errorlint // direct node check: errors.As would traverse the chain
+			return false
+		}
+		if adapter, ok := err.(interface{ As(any) bool }); ok {
+			var exitErr *exec.ExitError
+			if adapter.As(&exitErr) && exitErr != nil && !accept(exitErr) {
+				return false
+			}
+		}
+		if _, ok := err.(interface{ Unwrap() []error }); ok {
+			return true
+		}
+		err = errors.Unwrap(err)
+	}
+	return true
+}
 
 // reachableJoin follows single-error Unwrap links from err and reports the
 // branches of the first multi-error node it reaches.

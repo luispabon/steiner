@@ -289,31 +289,11 @@ func TestWindowsProcessTreeFallback(t *testing.T) {
 	})
 }
 
-// exitAsAdapter exposes an exit error only through As and unwraps to cause,
-// like an error type that adapts a process failure.
-type exitAsAdapter struct {
-	exit  *exec.ExitError
-	cause error
-}
-
-func (a exitAsAdapter) Error() string { return "adapter" }
-
-func (a exitAsAdapter) Unwrap() error { return a.cause }
-
-func (a exitAsAdapter) As(target any) bool {
-	ptr, ok := target.(**exec.ExitError)
-	if !ok || a.exit == nil {
-		return false
-	}
-	*ptr = a.exit
-	return true
-}
-
 // TestWindowsIsExpectedShutdownErr pins the classifier against real process exit
-// statuses, custom As adapters, and joined errors: only a tree whose branches are
-// all the holder's Job Object sentinel is a forced termination, and only a tree
-// whose branches are all expected outcomes is suppressed, so a crashed server or
-// the direct-kill fallback still surfaces from Close.
+// statuses, custom As adapters, and joined errors: a reachable exit status other
+// than the sentinel vetoes the error whatever a wrapper claims, only a tree whose
+// branches are all the holder's Job Object sentinel is a forced termination, and
+// only a tree whose branches are all expected outcomes is suppressed.
 func TestWindowsIsExpectedShutdownErr(t *testing.T) {
 	const crashStatus uint32 = 0xC0000005 // STATUS_ACCESS_VIOLATION
 	sentinel := func() *exec.ExitError { return exitCodeErr(t, forcedShutdownExitCode) }
@@ -332,11 +312,13 @@ func TestWindowsIsExpectedShutdownErr(t *testing.T) {
 		{name: "wrapped As adapter over the sentinel", err: fmt.Errorf("close: %w", exitAsAdapter{exit: sentinel()}), forced: true, expected: true},
 		{name: "As adapter over exit status 1", err: exitAsAdapter{exit: exitCodeErr(t, 1)}, forced: false, expected: false},
 		{name: "As adapter over a mixed join", err: exitAsAdapter{exit: sentinel(), cause: errors.Join(exitCodeErr(t, 1), errors.New("x"))}, forced: false, expected: false},
-		// A simple chain keeps the pre-join errors.As check on the whole chain,
-		// so an adapter that exposes the sentinel still classifies a real exit
-		// status 1 cause as expected. This is the legacy limit; a join branch is
-		// the only place the sentinel cannot win.
-		{name: "legacy: As adapter sentinel over exit status 1", err: exitAsAdapter{exit: sentinel(), cause: exitCodeErr(t, 1)}, forced: true, expected: true},
+		// A reachable exit status is vetoed before any wrapper or adapter can
+		// claim it, so a sentinel-adapting wrapper cannot hide a real status.
+		{name: "As adapter sentinel over exit status 1", err: exitAsAdapter{exit: sentinel(), cause: exitCodeErr(t, 1)}, forced: false, expected: false},
+		{name: "As adapter exit status 1 over the sentinel", err: exitAsAdapter{exit: exitCodeErr(t, 1), cause: sentinel()}, forced: false, expected: false},
+		{name: "As adapter sentinel over a wrapped crash status", err: exitAsAdapter{exit: sentinel(), cause: fmt.Errorf("w: %w", exitCodeErr(t, crashStatus))}, forced: false, expected: false},
+		{name: "custom Is over the sentinel", err: isEOFWrapper{cause: sentinel()}, forced: true, expected: true},
+		{name: "killed text over exit status 1", err: fmt.Errorf("signal: killed: %w", exitCodeErr(t, 1)), forced: false, expected: false},
 		{name: "sentinel joined with a failure", err: errors.Join(sentinel(), errors.New("write failed")), forced: false, expected: false},
 		{name: "wrapped joined sentinel with a failure", err: fmt.Errorf("close session: %w", errors.Join(sentinel(), errors.New("write failed"))), forced: false, expected: false},
 		{name: "all sentinel join", err: errors.Join(sentinel(), sentinel()), forced: true, expected: true},

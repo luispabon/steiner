@@ -85,23 +85,26 @@ func (h *windowsProcessTree) kill(cmd *exec.Cmd) {
 	}
 }
 
-// isForcedTerminationErr reports whether err is the exit status the holder's Job
-// Object termination gives a server. errors.As finds the exit error across the
-// whole chain, matching a custom As adapter as before, and the status is read
-// from syscall.WaitStatus, never from error text. Any join reachable through
-// single Unwrap links must also have every branch accepted, so a real failure
+// isForcedTerminationErr reports whether err carries the exit status the
+// holder's Job Object termination gives a server. errors.As finds the exit
+// error across the whole chain, matching a custom As adapter, and the status is
+// read from syscall.WaitStatus, never from error text. Every other exit error on
+// the chain and every join branch must also be that status, so a real failure
 // beside the sentinel surfaces. The direct Process.Kill fallback exits with
 // status 1 and is deliberately not matched.
 func isForcedTerminationErr(err error) bool {
 	var exitErr *exec.ExitError
-	if !errors.As(err, &exitErr) {
+	if !errors.As(err, &exitErr) || !isShutdownExitStatus(exitErr) {
 		return false
 	}
+	return chainExitErrsAll(err, isShutdownExitStatus) && joinBranchesAll(err, isForcedTerminationErr)
+}
+
+// isShutdownExitStatus reports whether an exit error carries the holder's
+// forced-termination exit status.
+func isShutdownExitStatus(exitErr *exec.ExitError) bool {
 	status, ok := exitErr.Sys().(syscall.WaitStatus)
-	if !ok || status.ExitCode != forcedShutdownExitCode {
-		return false
-	}
-	return joinBranchesAll(err, isForcedTerminationErr)
+	return ok && status.ExitCode == forcedShutdownExitCode
 }
 
 // release closes the Job Object, terminating any process left after the SDK's

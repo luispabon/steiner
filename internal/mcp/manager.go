@@ -415,15 +415,19 @@ func (m *Manager) close() error {
 // the shutdown SIGKILLed (exec.Cmd WaitError), os.ErrProcessDone / "no such
 // process" from exec.Cmd.Cancel racing a process that exited on its own during
 // concurrent shutdown, or the Windows Job Object forced-termination exit status.
-// These checks read the whole chain, so a chain with no join classifies exactly
-// as before. Any join reachable through single Unwrap links must also have every
-// branch accepted, so a real failure beside an expected outcome still surfaces
-// and a wrapper's own Is or text cannot approve the join. A bare exit status 1,
-// or any exit status that carries none of these markers, is unexpected; on a
-// simple chain a wrapper's own Is or text still decides, as it always has.
+// A process exit decides first: any exit error the error exposes, directly,
+// through its own As method, or along single Unwrap links, must itself be an
+// expected status (SIGKILL on Unix, the Job Object sentinel on Windows), so a
+// wrapper's Is, As, or text cannot hide a real exit status 1 or crash. The
+// remaining checks read the whole chain, and any join reachable through single
+// Unwrap links must have every branch accepted too. Non-process outcomes under
+// a marker wrapper keep that whole-chain classification.
 func isExpectedShutdownErr(err error) bool {
 	if err == nil {
 		return true
+	}
+	if !chainExitErrsAll(err, isShutdownExitStatus) {
+		return false
 	}
 	expected := errors.Is(err, io.EOF) || errors.Is(err, context.Canceled) || errors.Is(err, os.ErrProcessDone) ||
 		isForcedTerminationErr(err) ||
