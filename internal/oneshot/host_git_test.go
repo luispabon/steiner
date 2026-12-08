@@ -78,15 +78,25 @@ func TestResolveGitDirsIgnoresInheritedCommonDirPin(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ResolveWorktreeGitDirs: %v", err)
 	}
-	// git prints --git-common-dir with forward slashes on Windows even though
-	// the filesystem paths use backslashes, so compare in native form.
-	rootCommon = filepath.Clean(filepath.FromSlash(rootCommon))
-	commonDir = filepath.Clean(filepath.FromSlash(commonDir))
-	if rootCommon != actualCommon || commonDir != actualCommon {
-		t.Fatalf("common dirs = %q, %q, want %q (not pin %q)", rootCommon, commonDir, actualCommon, falsePin)
-	}
+	requireSamePath(t, "root common dir", rootCommon, actualCommon)
+	requireSamePath(t, "worktree common dir", commonDir, actualCommon)
 	if gitDir == commonDir {
 		t.Fatalf("worktree git dir %q unexpectedly equals common dir", gitDir)
+	}
+}
+
+// requireSamePath asserts got and want name the same filesystem entry. Git
+// reports realpaths, so a Windows TempDir in 8.3 short form (C:\Users\RUNNER~1)
+// never matches the short path as a string.
+func requireSamePath(t *testing.T, label, got, want string) {
+	t.Helper()
+	gotInfo, gotErr := os.Stat(got)
+	wantInfo, wantErr := os.Stat(want)
+	if gotErr != nil || wantErr != nil {
+		t.Fatalf("%s: stat %q: %v; stat %q: %v", label, got, gotErr, want, wantErr)
+	}
+	if !os.SameFile(gotInfo, wantInfo) {
+		t.Fatalf("%s = %q, want same filesystem entry as %q", label, got, want)
 	}
 }
 
