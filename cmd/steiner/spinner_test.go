@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"os"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -70,9 +71,12 @@ func TestSpinner_ImmediateStop_TTY(t *testing.T) {
 	t.Setenv("NO_COLOR", "")
 	t.Setenv("TERM", "xterm")
 
+	if runtime.GOOS == "windows" {
+		t.Skip("the character-device fixture is /dev/null, which is posix-only on windows")
+	}
 	f, err := os.Open("/dev/null")
 	if err != nil {
-		t.Skipf("cannot open /dev/null: %v", err)
+		t.Fatalf("open /dev/null: %v", err)
 	}
 	defer func() { _ = f.Close() }()
 
