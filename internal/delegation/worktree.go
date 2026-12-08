@@ -148,6 +148,18 @@ func worktreeIdentityHost(ctx context.Context, projectRoot string, options HostG
 	return sanitizeBranchName(parentBranch), processHash, nil
 }
 
+// provisioningErrorDetailLimit bounds how much of git's output a provisioning
+// failure carries into the model-facing delegate error.
+const provisioningErrorDetailLimit = 400
+
+// provisionWorktreeFailure wraps a provisioning failure with
+// ErrWorktreeProvisioning while keeping the underlying cause, so git's stderr
+// (for example "fatal: '$GIT_DIR' too big") reaches the caller.
+func provisionWorktreeFailure(err error) error {
+	detail := errors.New(truncateTaskPreview(err.Error(), provisioningErrorDetailLimit))
+	return fmt.Errorf("provision worktree: %w", errors.Join(ErrWorktreeProvisioning, detail))
+}
+
 // ProvisionCodeWorktree provisions a new worktree for the given agentID,
 // branching from the current HEAD. It holds worktreeMu for the entire
 // provisioning and verification critical section to serialize concurrent
@@ -181,7 +193,7 @@ func provisionCodeWorktreeHost(ctx context.Context, projectRoot, agentID string,
 
 	// Prune stale metadata and remove any existing path at this location.
 	if err := runHostGit(ctx, root, options, "worktree", "prune"); err != nil {
-		return CodeWorktree{}, fmt.Errorf("provision worktree: %w", ErrWorktreeProvisioning)
+		return CodeWorktree{}, provisionWorktreeFailure(err)
 	}
 
 	// Refuse to clobber a path that is still a registered worktree: kept
@@ -211,12 +223,12 @@ func provisionCodeWorktreeHost(ctx context.Context, projectRoot, agentID string,
 
 	// Remove any stale checkout path.
 	if err := os.RemoveAll(worktreePath); err != nil {
-		return CodeWorktree{}, fmt.Errorf("provision worktree: %w", ErrWorktreeProvisioning)
+		return CodeWorktree{}, provisionWorktreeFailure(err)
 	}
 
 	// Ensure parent directory exists.
 	if err := os.MkdirAll(filepath.Dir(worktreePath), 0o755); err != nil {
-		return CodeWorktree{}, fmt.Errorf("provision worktree: %w", ErrWorktreeProvisioning)
+		return CodeWorktree{}, provisionWorktreeFailure(err)
 	}
 
 	// Create the worktree, branching from current HEAD.
@@ -224,7 +236,7 @@ func provisionCodeWorktreeHost(ctx context.Context, projectRoot, agentID string,
 		// Best-effort cleanup on failure.
 		_ = runHostGit(ctx, root, options, "worktree", "prune")
 		_ = os.RemoveAll(worktreePath)
-		return CodeWorktree{}, fmt.Errorf("provision worktree: %w", ErrWorktreeProvisioning)
+		return CodeWorktree{}, provisionWorktreeFailure(err)
 	}
 
 	// Verify the worktree was created correctly.
@@ -232,7 +244,7 @@ func provisionCodeWorktreeHost(ctx context.Context, projectRoot, agentID string,
 		// Best-effort cleanup on failure.
 		_ = runHostGit(ctx, root, options, "worktree", "prune")
 		_ = os.RemoveAll(worktreePath)
-		return CodeWorktree{}, fmt.Errorf("provision worktree: %w", ErrWorktreeProvisioning)
+		return CodeWorktree{}, provisionWorktreeFailure(err)
 	}
 
 	return CodeWorktree{

@@ -2576,7 +2576,7 @@ func TestSpecializedHandler_CodeWorktreeWorkDirResolvesSymlinkedRoot(t *testing.
 // carries a provider-visible worktree_path — the worktree exists on disk and
 // remains inspectable even though the child never ran.
 func TestSpecializedHandler_CodeCancelledBeforeDispatchRetainsPath(t *testing.T) {
-	const agentID = "child-code-cancelled-before-dispatch"
+	const agentID = "child-cbd"
 	originalIDGen := idGen
 	idGen = func() string { return agentID }
 	t.Cleanup(func() { idGen = originalIDGen })
