@@ -55,12 +55,14 @@ func TestBuildChildRunThreadsSegmentedCompaction(t *testing.T) {
 	for _, tt := range segmentedPolicyCases() {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
+			workDir := t.TempDir()
+			closeChildTraceWritersUnder(t, workDir)
 			deps := SubAgentHandlerDeps{
 				Provider:            stubProvider{},
 				ResolvedModel:       provider.ResolvedModel{BackendModelID: "child-model"},
 				ParentReg:           tool.NewRegistry(tool.ToolDef{Name: "read"}),
 				Sandbox:             tool.Unsandboxed{},
-				WorkDir:             t.TempDir(),
+				WorkDir:             workDir,
 				SegmentedCompaction: tt.policy,
 			}
 			override := ChildBootstrapOverrides{

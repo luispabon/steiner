@@ -7,8 +7,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"slices"
-	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -893,6 +893,7 @@ func TestBuildChildRunUsesProvidedWorkDir(t *testing.T) {
 	)
 
 	workDir := t.TempDir()
+	closeChildTraceWritersUnder(t, workDir)
 
 	deps := SubAgentHandlerDeps{
 		ParentReg:   parent,
@@ -973,24 +974,13 @@ func TestBuildChildRunThreadsMaxParallelTools(t *testing.T) {
 	}
 }
 
-// writeExecutableScript writes a shell script to dir that prints a minimal
-// valid JSON envelope to stdout and n 'x' bytes to stderr, and returns its
-// path. Output truncation is exercised via stderr so stdout stays valid JSON
-// regardless of the configured output byte cap.
-func writeExecutableScript(t *testing.T, dir string, n int) string {
-	t.Helper()
-	path := filepath.Join(dir, "probe.sh")
-	script := "#!/bin/sh\nprintf '{\"ok\":true}'\nprintf '%0" + strconv.Itoa(n) + "d' 0 | tr '0' 'x' 1>&2\n"
-	if err := os.WriteFile(path, []byte(script), 0o755); err != nil {
-		t.Fatalf("write script: %v", err)
-	}
-	return path
-}
+// probeStderrBytes is the child probe's stderr payload: above the 48-byte cap
+// the truncation test configures, below the 65536-byte default.
+const probeStderrBytes = 2000
 
 func TestBuildChildRunThreadsToolOutputMaxBytes(t *testing.T) {
 	t.Parallel()
-	scriptPath := writeExecutableScript(t, t.TempDir(), 2000)
-	parent := tool.NewRegistry(tool.ToolDef{Name: "probe", ExecPath: "/bin/sh", Subcommand: scriptPath})
+	parent := tool.NewRegistry(childProbeTool(t))
 
 	deps := SubAgentHandlerDeps{
 		ParentReg:      parent,
@@ -1022,8 +1012,7 @@ func TestBuildChildRunThreadsToolOutputMaxBytes(t *testing.T) {
 
 func TestBuildChildRunDefaultToolOutputMaxBytesWhenUnset(t *testing.T) {
 	t.Parallel()
-	scriptPath := writeExecutableScript(t, t.TempDir(), 2000)
-	parent := tool.NewRegistry(tool.ToolDef{Name: "probe", ExecPath: "/bin/sh", Subcommand: scriptPath})
+	parent := tool.NewRegistry(childProbeTool(t))
 
 	deps := SubAgentHandlerDeps{
 		ParentReg:   parent,
@@ -1059,6 +1048,7 @@ func TestBuildChildRunThreadsPathsBlockedPaths(t *testing.T) {
 		Handler: func(_ context.Context, _ map[string]any) (any, error) { return nil, nil },
 	})
 	workDir := t.TempDir()
+	closeChildTraceWritersUnder(t, workDir)
 
 	deps := SubAgentHandlerDeps{
 		ParentReg:      parent,
@@ -1854,6 +1844,9 @@ func TestMCPChildRegistryRetainsHandlersAndProvenance(t *testing.T) {
 // SandboxTmpDir the same mutation is denied because /tmp is outside the
 // project root and the child has no approver.
 func TestBuildChildRunSandboxTmpDir(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("/tmp path rewriting has POSIX path semantics on windows")
+	}
 	t.Parallel()
 	workDir := t.TempDir()
 	sandboxTmpDir := filepath.Join(workDir, "sandbox-tmp")

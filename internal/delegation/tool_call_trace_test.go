@@ -242,6 +242,31 @@ func TestToolCallTraceRegistry_RegisterAndTake(t *testing.T) {
 	}
 }
 
+// closeChildTraceWritersUnder closes every registered tool-call trace writer
+// whose file lives under root once the test ends. A test that only builds a
+// child run never reaches the close SpawnDelegate performs, and t.TempDir's
+// RemoveAll cannot delete the still-open JSONL file on Windows.
+func closeChildTraceWritersUnder(t *testing.T, root string) {
+	t.Helper()
+	prefix := filepath.Clean(root) + string(filepath.Separator)
+	t.Cleanup(func() {
+		toolCallTraceRegistryMu.Lock()
+		var writers []*toolCallTraceWriter
+		for id, w := range toolCallTraceRegistry {
+			if w == nil || !strings.HasPrefix(w.path, prefix) {
+				continue
+			}
+			writers = append(writers, w)
+			delete(toolCallTraceRegistry, id)
+			delete(toolCallTraceRetained, id)
+		}
+		toolCallTraceRegistryMu.Unlock()
+		for _, w := range writers {
+			w.close()
+		}
+	})
+}
+
 func TestPruneOldToolCallTraces(t *testing.T) {
 	t.Parallel()
 	tracesDir := t.TempDir()

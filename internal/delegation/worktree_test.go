@@ -31,7 +31,9 @@ func TestInteractiveHostGitDisablesHooksAndOverridesConfigParameters(t *testing.
 	hookDir := t.TempDir()
 	hookPath := filepath.Join(hookDir, "post-checkout")
 	marker := filepath.Join(t.TempDir(), "hook-ran")
-	if err := os.WriteFile(hookPath, []byte("#!/bin/sh\nprintf ran > "+marker+"\n"), 0o700); err != nil {
+	// The hook runs under sh, which reads a Windows path's backslashes as
+	// escapes, so the script gets a forward-slash path.
+	if err := os.WriteFile(hookPath, []byte("#!/bin/sh\nprintf ran > '"+filepath.ToSlash(marker)+"'\n"), 0o700); err != nil {
 		t.Fatalf("write post-checkout hook: %v", err)
 	}
 	if err := runHostGit(context.Background(), repo, HostGitOptions{}, "config", "core.hooksPath", hookDir); err != nil {
@@ -53,7 +55,7 @@ func TestInteractiveHostGitDisablesHooksAndOverridesConfigParameters(t *testing.
 	if err != nil {
 		t.Fatalf("read common dir with hardened options: %v", err)
 	}
-	if filepath.Clean(strings.TrimSpace(gotCommonDir)) != commonDir {
+	if filepath.Clean(filepath.FromSlash(strings.TrimSpace(gotCommonDir))) != commonDir {
 		t.Fatalf("GIT_COMMON_DIR = %q, want %q", strings.TrimSpace(gotCommonDir), commonDir)
 	}
 	effectiveFSMonitor, err := gitOutputHost(context.Background(), repo, HostGitOptions{Env: env, DisableHooksAndFSMonitor: true}, "config", "--get", "core.fsmonitor")
@@ -760,7 +762,8 @@ func TestPruneAllCodeWorktrees_RemovesAll(t *testing.T) {
 	if len(remainingPaths) != 1 {
 		t.Fatalf("remaining worktree paths = %v, want exactly [%s]", remainingPaths, repo)
 	}
-	if remainingPaths[0] != repo {
+	// git reports worktree paths with forward slashes on every platform.
+	if filepath.FromSlash(remainingPaths[0]) != repo {
 		t.Errorf("remaining worktree path = %q, want %q", remainingPaths[0], repo)
 	}
 }
