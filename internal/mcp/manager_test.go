@@ -985,12 +985,18 @@ var (
 // while its marker variable is set; the Unix script sets it itself and the
 // wrapper returns no env, so extra is returned unchanged there.
 func fixtureEnv(extra map[string]string) map[string]string {
-	if len(cachedFixtureEnv) == 0 {
+	return mergeFixtureEnv(extra, cachedFixtureEnv)
+}
+
+// mergeFixtureEnv returns extra with wrapper merged over it, or extra itself
+// when wrapper is empty. It never mutates either input.
+func mergeFixtureEnv(extra, wrapper map[string]string) map[string]string {
+	if len(wrapper) == 0 {
 		return extra
 	}
-	merged := make(map[string]string, len(extra)+len(cachedFixtureEnv))
+	merged := make(map[string]string, len(extra)+len(wrapper))
 	maps.Copy(merged, extra)
-	maps.Copy(merged, cachedFixtureEnv)
+	maps.Copy(merged, wrapper)
 	return merged
 }
 
@@ -998,9 +1004,6 @@ func fixtureEnv(extra map[string]string) map[string]string {
 // env without dropping or mutating it, and that an empty wrapper env leaves
 // extra untouched.
 func TestFixtureEnv(t *testing.T) {
-	saved := cachedFixtureEnv
-	t.Cleanup(func() { cachedFixtureEnv = saved })
-
 	tests := []struct {
 		name    string
 		wrapper map[string]string
@@ -1027,10 +1030,9 @@ func TestFixtureEnv(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			cachedFixtureEnv = tt.wrapper
 			before := maps.Clone(tt.extra)
-			if got := fixtureEnv(tt.extra); !maps.Equal(got, tt.want) {
-				t.Errorf("fixtureEnv() = %v, want %v", got, tt.want)
+			if got := mergeFixtureEnv(tt.extra, tt.wrapper); !maps.Equal(got, tt.want) {
+				t.Errorf("mergeFixtureEnv() = %v, want %v", got, tt.want)
 			}
 			if !maps.Equal(tt.extra, before) {
 				t.Errorf("fixtureEnv mutated extra: %v, want %v", tt.extra, before)
@@ -1042,6 +1044,7 @@ func TestFixtureEnv(t *testing.T) {
 const (
 	fixtureWrapperChildEnv = "STEINER_MCP_FIXTURE_WRAPPER_CHILD"
 	fixtureWrapperTimeout  = 30 * time.Second
+	fixtureWrapperLostMsg  = "fixture wrapper ran the test binary instead of the fixture server"
 )
 
 // TestFixtureWrapperHelperProcess is TestFixtureWrapper's re-entry target. A
@@ -1052,7 +1055,7 @@ func TestFixtureWrapperHelperProcess(t *testing.T) {
 	if os.Getenv(fixtureWrapperChildEnv) != "1" {
 		t.Skip("re-entry target for TestFixtureWrapper")
 	}
-	t.Error("fixture wrapper ran the test binary instead of the fixture server")
+	t.Error(fixtureWrapperLostMsg)
 }
 
 // TestFixtureWrapper exercises the fixtureserver wrapper's happy path from the
@@ -1118,8 +1121,26 @@ func TestFixtureWrapperMissingEnvFails(t *testing.T) {
 	if err == nil {
 		t.Fatalf("wrapper without the fixture env exited 0, want the helper failure:\n%s", out)
 	}
-	if !strings.Contains(string(out), "fixture wrapper ran the test binary instead of the fixture server") {
+	if !strings.Contains(string(out), fixtureWrapperLostMsg) {
 		t.Errorf("output does not report the missing fixture env:\n%s", out)
+	}
+}
+
+// TestCachedFixtureEnvReachesServer proves TestMain's cached env is what
+// launches the fixture: the session connects only when the wrapper marker
+// survives buildFixture and fixtureEnv, with no test-side injection.
+func TestCachedFixtureEnvReachesServer(t *testing.T) {
+	launchEnv := fixtureEnv(nil)
+	if runtime.GOOS == "windows" && launchEnv[fixtureserver.Env] != "1" {
+		t.Fatalf("fixtureEnv(nil) missing %s=1: %v", fixtureserver.Env, launchEnv)
+	}
+	sess, err := ConnectSession(context.Background(), ServerSpec{Name: "fixture", Command: buildFixture(t), Env: launchEnv}, nil, SessionOptions{Stderr: io.Discard})
+	if err != nil {
+		t.Fatalf("connect fixture: %v", err)
+	}
+	defer sess.Close() //nolint:errcheck
+	if got := len(sess.Tools()); got != 6 {
+		t.Errorf("Tools() has %d tools, want 6", got)
 	}
 }
 
@@ -1171,7 +1192,12 @@ func TestMain(m *testing.M) {
 }
 
 // buildFixture returns the fixture server wrapper written by TestMain.
+// A missing Windows marker would make each spawned fixture run the full test
+// binary, so fail here, before any server launches.
 func buildFixture(t *testing.T) string {
 	t.Helper()
+	if runtime.GOOS == "windows" && cachedFixtureEnv[fixtureserver.Env] != "1" {
+		t.Fatalf("fixture wrapper env missing %s=1: %v", fixtureserver.Env, cachedFixtureEnv)
+	}
 	return cachedFixtureBin
 }
