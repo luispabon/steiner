@@ -907,6 +907,7 @@ func TestFollowUpHandler_CodeSessionProjectsWorktreePath(t *testing.T) {
 	if err != nil {
 		t.Fatalf("filepath.Rel() error = %v", err)
 	}
+	wantRel = filepath.ToSlash(wantRel)
 	if envelope.WorktreePath != wantRel {
 		t.Fatalf("projected worktree_path = %q, want %q", envelope.WorktreePath, wantRel)
 	}
@@ -1042,6 +1043,7 @@ func TestFollowUpHandler_CodeSessionPartialRetainsPath(t *testing.T) {
 	if err != nil {
 		t.Fatalf("filepath.Rel() error = %v", err)
 	}
+	wantRel = filepath.ToSlash(wantRel)
 	if envelope.WorktreePath != wantRel {
 		t.Fatalf("projected worktree_path = %q for partial result, want %q", envelope.WorktreePath, wantRel)
 	}
@@ -1123,6 +1125,7 @@ func TestFollowUpHandler_CodeSessionCancelledRetainsPath(t *testing.T) {
 	if err != nil {
 		t.Fatalf("filepath.Rel() error = %v", err)
 	}
+	wantRel = filepath.ToSlash(wantRel)
 	if envelope.WorktreePath != wantRel {
 		t.Fatalf("projected worktree_path = %q for cancelled result, want %q", envelope.WorktreePath, wantRel)
 	}

@@ -242,28 +242,28 @@ func TestToolCallTraceRegistry_RegisterAndTake(t *testing.T) {
 	}
 }
 
-// closeChildTraceWritersUnder closes every registered tool-call trace writer
-// whose file lives under root once the test ends. A test that only builds a
-// child run never reaches the close SpawnDelegate performs, and t.TempDir's
-// RemoveAll cannot delete the still-open JSONL file on Windows.
-func closeChildTraceWritersUnder(t *testing.T, root string) {
+// closeChildTraceWriter closes the tool-call trace writer registered for
+// agentID once the test ends, holding the writer it captured instead of doing a
+// registry lookup, so a parallel test that reuses the agent ID cannot orphan
+// the handle. A test that only builds a child run never reaches the close
+// SpawnDelegate performs, and t.TempDir's RemoveAll cannot delete the still-open
+// JSONL file on Windows.
+func closeChildTraceWriter(t *testing.T, agentID string) {
 	t.Helper()
-	prefix := filepath.Clean(root) + string(filepath.Separator)
+	toolCallTraceRegistryMu.Lock()
+	w := toolCallTraceRegistry[agentID]
+	toolCallTraceRegistryMu.Unlock()
+	if w == nil {
+		return
+	}
 	t.Cleanup(func() {
 		toolCallTraceRegistryMu.Lock()
-		var writers []*toolCallTraceWriter
-		for id, w := range toolCallTraceRegistry {
-			if w == nil || !strings.HasPrefix(w.path, prefix) {
-				continue
-			}
-			writers = append(writers, w)
-			delete(toolCallTraceRegistry, id)
-			delete(toolCallTraceRetained, id)
+		if toolCallTraceRegistry[agentID] == w {
+			delete(toolCallTraceRegistry, agentID)
+			delete(toolCallTraceRetained, agentID)
 		}
 		toolCallTraceRegistryMu.Unlock()
-		for _, w := range writers {
-			w.close()
-		}
+		w.close()
 	})
 }
 

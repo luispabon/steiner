@@ -791,7 +791,6 @@ func TestParallelDelegationCodeAgentsReceiveDistinctWorktrees(t *testing.T) {
 		}
 		if path, ok := parsed["worktree_path"].(string); ok && path != "" {
 			worktreePaths = append(worktreePaths, path)
-			// Windows keeps native separators in worktree_path today.
 			if !strings.HasPrefix(filepath.ToSlash(path), ".steiner/worktrees/") {
 				t.Errorf("worktree_path %q does not start with .steiner/worktrees/", path)
 			}

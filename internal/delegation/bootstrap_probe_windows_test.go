@@ -5,15 +5,11 @@ package delegation
 import (
 	"fmt"
 	"os"
-	"slices"
 	"strings"
 	"testing"
 
 	"github.com/luispabon/steiner/internal/tool"
 )
-
-// childProbeRunArg selects TestChildProbeProcess in the re-executed child.
-const childProbeRunArg = "-test.run=^TestChildProbeProcess$"
 
 // childProbeTool returns the child probe tool: this test binary re-executed as
 // TestChildProbeProcess, because Windows has no /bin/sh to run a script probe.
@@ -31,7 +27,7 @@ func childProbeTool(t *testing.T) tool.ToolDef {
 // framework prints its own lines to stdout, which the pipeline decodes as the
 // JSON envelope.
 func TestChildProbeProcess(t *testing.T) {
-	if !slices.Contains(os.Args[1:], childProbeRunArg) {
+	if !isChildProbeArgv(os.Args) {
 		t.Skip("runs as a re-executed child probe only")
 	}
 	fmt.Print(`{"ok":true}`)

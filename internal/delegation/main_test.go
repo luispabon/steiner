@@ -26,7 +26,24 @@ func seedModelsDevCacheDir() error {
 	return nil
 }
 
+// childProbeRunArg selects TestChildProbeProcess when the test binary is
+// re-executed as the child probe, which is how the Windows child-probe tests
+// get a subprocess without a shell.
+const childProbeRunArg = "-test.run=^TestChildProbeProcess$"
+
+// isChildProbeArgv reports whether argv is exactly the re-executed probe
+// child's: the probe gets only the binary plus its one argument, while a normal
+// run also carries -test flags of its own.
+func isChildProbeArgv(argv []string) bool {
+	return len(argv) == 2 && argv[1] == childProbeRunArg
+}
+
 func TestMain(m *testing.M) {
+	// The probe child writes its payload and exits inside the test, so it must
+	// not create or seed a temp cache dir it would leave behind.
+	if isChildProbeArgv(os.Args) {
+		os.Exit(m.Run())
+	}
 	tmp, err := os.MkdirTemp("", "steiner-delegation-test")
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "failed to create temp dir: %v\n", err)

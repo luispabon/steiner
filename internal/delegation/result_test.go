@@ -2,7 +2,6 @@ package delegation
 
 import (
 	"context"
-	"runtime"
 	"strings"
 	"testing"
 
@@ -443,13 +442,6 @@ func TestAppendAdvisorSummaryLine(t *testing.T) {
 	}
 }
 
-// providerWorktreePathSeparatorSkip is the Windows skip for cases asserting
-// the exact model-facing worktree_path. providerRelativeWorktreePath returns
-// filepath.Rel output, so Windows agents receive backslashes where the other
-// model-facing paths in the repo are slash-normalized; suspected production
-// defect, so the expectation is not weakened to match.
-const providerWorktreePathSeparatorSkip = "providerRelativeWorktreePath returns native separators on Windows; the model-facing worktree_path is not slash-normalized (suspected production defect)"
-
 func TestProviderRelativeWorktreePath(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
@@ -458,9 +450,6 @@ func TestProviderRelativeWorktreePath(t *testing.T) {
 		worktreePath string
 		wantPath     string
 		wantOmitted  bool
-		// windowsSkip names why a case cannot assert its exact result on
-		// Windows.
-		windowsSkip string
 	}{
 		{
 			name:         "empty project root yields omitted",
@@ -491,22 +480,17 @@ func TestProviderRelativeWorktreePath(t *testing.T) {
 			projectRoot:  "/home/x/proj",
 			worktreePath: "/home/x/proj/.steiner/worktrees/abc/main/agent-1",
 			wantPath:     ".steiner/worktrees/abc/main/agent-1",
-			windowsSkip:  providerWorktreePathSeparatorSkip,
 		},
 		{
 			name:         "valid with trailing slashes normalizes",
 			projectRoot:  "/home/x/proj/",
 			worktreePath: "/home/x/proj/.steiner/worktrees/abc/main/agent-1/",
 			wantPath:     ".steiner/worktrees/abc/main/agent-1",
-			windowsSkip:  providerWorktreePathSeparatorSkip,
 		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if tt.windowsSkip != "" && runtime.GOOS == "windows" {
-				t.Skip(tt.windowsSkip)
-			}
 			got := providerRelativeWorktreePath(tt.projectRoot, tt.worktreePath)
 			if tt.wantOmitted {
 				if got != "" {

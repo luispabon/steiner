@@ -893,7 +893,6 @@ func TestBuildChildRunUsesProvidedWorkDir(t *testing.T) {
 	)
 
 	workDir := t.TempDir()
-	closeChildTraceWritersUnder(t, workDir)
 
 	deps := SubAgentHandlerDeps{
 		ParentReg:   parent,
@@ -913,6 +912,7 @@ func TestBuildChildRunUsesProvidedWorkDir(t *testing.T) {
 	if err != nil {
 		t.Fatalf("BuildChildRun() error = %v", err)
 	}
+	closeChildTraceWriter(t, spec.AgentID)
 
 	if req.Executor == nil {
 		t.Fatal("BuildChildRun() produced a nil Executor - executor should be non-nil")
@@ -1048,7 +1048,6 @@ func TestBuildChildRunThreadsPathsBlockedPaths(t *testing.T) {
 		Handler: func(_ context.Context, _ map[string]any) (any, error) { return nil, nil },
 	})
 	workDir := t.TempDir()
-	closeChildTraceWritersUnder(t, workDir)
 
 	deps := SubAgentHandlerDeps{
 		ParentReg:      parent,
@@ -1064,6 +1063,7 @@ func TestBuildChildRunThreadsPathsBlockedPaths(t *testing.T) {
 	if err != nil {
 		t.Fatalf("BuildChildRun() error = %v", err)
 	}
+	closeChildTraceWriter(t, spec.AgentID)
 	_, err = req.Executor.Execute(context.Background(), "read", "", map[string]any{"path": workDir + "/secrets/key.txt"})
 	if err == nil {
 		t.Fatal("Execute() error = nil, want policy_denied — configured paths.blocked_paths did not reach the child executor")
@@ -1844,8 +1844,10 @@ func TestMCPChildRegistryRetainsHandlersAndProvenance(t *testing.T) {
 // SandboxTmpDir the same mutation is denied because /tmp is outside the
 // project root and the child has no approver.
 func TestBuildChildRunSandboxTmpDir(t *testing.T) {
+	// Normalization joins /tmp to the project root on Windows, where a leading
+	// slash is not absolute, so neither row's premise holds there.
 	if runtime.GOOS == "windows" {
-		t.Skip("/tmp path rewriting has POSIX path semantics on windows")
+		t.Skip("/tmp is only an absolute path on POSIX, so /tmp rewriting and /tmp denial are unix-only on windows")
 	}
 	t.Parallel()
 	workDir := t.TempDir()
