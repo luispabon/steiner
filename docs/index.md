@@ -3,6 +3,7 @@
 ## Get started
 
 - [Installation](user/installation.md)
+- [Windows](user/windows.md)
 - [Quickstart](user/quickstart.md)
 - [Provider and model setup](user/provider-and-model-setup.md)
 - [Claude subscription](user/claude-subscription.md)
