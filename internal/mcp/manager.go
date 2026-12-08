@@ -415,13 +415,15 @@ func (m *Manager) close() error {
 // the shutdown SIGKILLed (exec.Cmd WaitError), os.ErrProcessDone / "no such
 // process" from exec.Cmd.Cancel racing a process that exited on its own during
 // concurrent shutdown, or the Windows Job Object forced-termination exit status.
-// A process exit decides first: any exit error the error exposes, directly,
-// through its own As method, or along single Unwrap links, must itself be an
-// expected status (SIGKILL on Unix, the Job Object sentinel on Windows), so a
-// wrapper's Is, As, or text cannot hide a real exit status 1 or crash. The
-// remaining checks read the whole chain, and any join reachable through single
-// Unwrap links must have every branch accepted too. Non-process outcomes under
-// a marker wrapper keep that whole-chain classification.
+// A reachable typed process exit decides first: any *exec.ExitError the error
+// exposes, directly, through its own As method, or along single Unwrap links,
+// must itself be an expected status (SIGKILL on Unix, the Job Object sentinel
+// on Windows), so a wrapper's Is, As, or text cannot hide a reachable exit
+// status 1 or crash. The remaining checks read the whole chain, and any join
+// reachable through single Unwrap links must have every branch accepted too.
+// An exit error that is not reachable (held privately, or kept only as text
+// through a %v verb) is invisible to the veto, and a non-process outcome under
+// a marker wrapper keeps that whole-chain classification.
 func isExpectedShutdownErr(err error) bool {
 	if err == nil {
 		return true

@@ -94,7 +94,7 @@ func (h *windowsProcessTree) kill(cmd *exec.Cmd) {
 // status 1 and is deliberately not matched.
 func isForcedTerminationErr(err error) bool {
 	var exitErr *exec.ExitError
-	if !errors.As(err, &exitErr) || !isShutdownExitStatus(exitErr) {
+	if !errors.As(err, &exitErr) || exitErr == nil || !isShutdownExitStatus(exitErr) {
 		return false
 	}
 	return chainExitErrsAll(err, isShutdownExitStatus) && joinBranchesAll(err, isForcedTerminationErr)

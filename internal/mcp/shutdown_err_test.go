@@ -32,6 +32,7 @@ func TestChainExitErrsAll(t *testing.T) {
 		{name: "exit error two wrappers deep", err: fmt.Errorf("a: %w", fmt.Errorf("b: %w", exitErr)), accept: reject, want: false},
 		{name: "exit error through As", err: exitAsAdapter{exit: exitErr, cause: io.EOF}, accept: reject, want: false},
 		{name: "walk stops at a join", err: errors.Join(exitErr), accept: reject, want: true},
+		{name: "typed-nil exit error", err: (*exec.ExitError)(nil), accept: accept, want: false},
 		{name: "cyclic unwrap chain", err: cycleErr{}, accept: reject, want: false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

@@ -743,6 +743,7 @@ func TestIsExpectedShutdownErr(t *testing.T) {
 		{name: "killed text over exit status 2", err: fmt.Errorf("signal: killed: %w", exit2), want: false},
 		{name: "As adapter over exit status 1", err: exitAsAdapter{exit: exit1, cause: io.EOF}, want: false},
 		{name: "join with a custom Is over exit status 1", err: errors.Join(io.EOF, isEOFWrapper{cause: exit1}), want: false},
+		{name: "typed-nil exit error", err: (*exec.ExitError)(nil), want: false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if got := isExpectedShutdownErr(tc.err); got != tc.want {

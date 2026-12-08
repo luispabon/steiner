@@ -12,15 +12,18 @@ const maxErrorChainWalk = 100
 // chainExitErrsAll reports whether every exit error that err exposes satisfies
 // accept. It inspects err directly, through the node's own As method, and
 // along single Unwrap links, stopping at the first join: join branches are
-// judged by joinBranchesAll and the classifier recursion. The walk is bounded
+// judged by joinBranchesAll and the classifier recursion. A nil or typed-nil
+// exit error is rejected, since it has no status to accept. The walk is bounded
 // so a cyclic Unwrap chain cannot hang.
 func chainExitErrsAll(err error, accept func(*exec.ExitError) bool) bool {
 	for depth := 0; err != nil; depth++ {
 		if depth > maxErrorChainWalk {
 			return false
 		}
-		if exitErr, ok := err.(*exec.ExitError); ok && !accept(exitErr) { //nolint:errorlint // direct node check: errors.As would traverse the chain
-			return false
+		if exitErr, ok := err.(*exec.ExitError); ok { //nolint:errorlint // direct node check: errors.As would traverse the chain
+			if exitErr == nil || !accept(exitErr) {
+				return false
+			}
 		}
 		if adapter, ok := err.(interface{ As(any) bool }); ok {
 			var exitErr *exec.ExitError

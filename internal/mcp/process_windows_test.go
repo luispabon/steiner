@@ -319,6 +319,7 @@ func TestWindowsIsExpectedShutdownErr(t *testing.T) {
 		{name: "As adapter sentinel over a wrapped crash status", err: exitAsAdapter{exit: sentinel(), cause: fmt.Errorf("w: %w", exitCodeErr(t, crashStatus))}, forced: false, expected: false},
 		{name: "custom Is over the sentinel", err: isEOFWrapper{cause: sentinel()}, forced: true, expected: true},
 		{name: "killed text over exit status 1", err: fmt.Errorf("signal: killed: %w", exitCodeErr(t, 1)), forced: false, expected: false},
+		{name: "typed-nil exit error", err: (*exec.ExitError)(nil), forced: false, expected: false},
 		{name: "sentinel joined with a failure", err: errors.Join(sentinel(), errors.New("write failed")), forced: false, expected: false},
 		{name: "wrapped joined sentinel with a failure", err: fmt.Errorf("close session: %w", errors.Join(sentinel(), errors.New("write failed"))), forced: false, expected: false},
 		{name: "all sentinel join", err: errors.Join(sentinel(), sentinel()), forced: true, expected: true},
