@@ -114,8 +114,9 @@ func TestBuildArgs_CacheDirBind(t *testing.T) {
 
 	args := BuildArgs("/ws", "/ws", "/ws/.steiner/home", home, nil, nil, "/tmp/sandbox-tmp", false, config.PermissionsConfig{}, true)
 
-	if !containsSeq(args, "--bind", cacheDir, cacheDir) {
-		t.Errorf("expected --bind %s %s in args: %v", cacheDir, cacheDir, args)
+	wantCacheDir := mustEvalSymlinks(t, cacheDir)
+	if !containsSeq(args, "--bind", wantCacheDir, wantCacheDir) {
+		t.Errorf("expected --bind %s %s in args: %v", wantCacheDir, wantCacheDir, args)
 	}
 }
 
@@ -129,8 +130,9 @@ func TestBuildArgs_CacheDirBindResolvesSymlink(t *testing.T) {
 
 	args := BuildArgs("/ws", "/ws", "/ws/.steiner/home", home, nil, nil, "/tmp/sandbox-tmp", false, config.PermissionsConfig{}, true)
 
-	if !containsSeq(args, "--bind", target, target) {
-		t.Errorf("expected resolved cache bind %s %s in args: %v", target, target, args)
+	wantTarget := mustEvalSymlinks(t, target)
+	if !containsSeq(args, "--bind", wantTarget, wantTarget) {
+		t.Errorf("expected resolved cache bind %s %s in args: %v", wantTarget, wantTarget, args)
 	}
 	if containsSeq(args, "--bind", filepath.Join(home, ".cache"), filepath.Join(home, ".cache")) {
 		t.Errorf("expected symlink cache path not to be used as bind destination: %v", args)
@@ -396,14 +398,16 @@ func TestGitWritableBinds_LinkedWorktree(t *testing.T) {
 
 	binds := gitWritableBinds(root)
 	wantGitFile := filepath.Join(root, ".git")
+	wantWorktreeGitDir := mustEvalSymlinks(t, worktreeGitDir)
+	wantCommonDir := mustEvalSymlinks(t, commonDir)
 	if !slices.Contains(binds, wantGitFile) {
 		t.Errorf("expected binds to include .git pointer file %s: %v", wantGitFile, binds)
 	}
-	if !slices.Contains(binds, worktreeGitDir) {
-		t.Errorf("expected binds to include worktree gitdir %s: %v", worktreeGitDir, binds)
+	if !slices.Contains(binds, wantWorktreeGitDir) {
+		t.Errorf("expected binds to include worktree gitdir %s: %v", wantWorktreeGitDir, binds)
 	}
-	if !slices.Contains(binds, commonDir) {
-		t.Errorf("expected binds to include common dir %s: %v", commonDir, binds)
+	if !slices.Contains(binds, wantCommonDir) {
+		t.Errorf("expected binds to include common dir %s: %v", wantCommonDir, binds)
 	}
 }
 
@@ -461,14 +465,16 @@ func TestGitWritableBinds_LinkedWorktreeThroughSymlinkResolves(t *testing.T) {
 	}
 
 	binds := gitWritableBinds(root)
+	wantWorktreeGitDir := mustEvalSymlinks(t, worktreeGitDir)
+	wantCommonDir := mustEvalSymlinks(t, commonDir)
 	if slices.Contains(binds, linkedGitDir) {
 		t.Errorf("expected the symlink path itself not to be used as a bind source: %v", binds)
 	}
-	if !slices.Contains(binds, worktreeGitDir) {
-		t.Errorf("expected binds to include resolved worktree gitdir %s: %v", worktreeGitDir, binds)
+	if !slices.Contains(binds, wantWorktreeGitDir) {
+		t.Errorf("expected binds to include resolved worktree gitdir %s: %v", wantWorktreeGitDir, binds)
 	}
-	if !slices.Contains(binds, commonDir) {
-		t.Errorf("expected binds to include resolved common dir %s: %v", commonDir, binds)
+	if !slices.Contains(binds, wantCommonDir) {
+		t.Errorf("expected binds to include resolved common dir %s: %v", wantCommonDir, binds)
 	}
 }
 
@@ -487,6 +493,18 @@ func TestGitWritableBinds_PlainRepoThroughSymlinkedRootStillBinds(t *testing.T) 
 	if !slices.Contains(binds, wantGitDir) || len(binds) != 1 {
 		t.Errorf("expected binds=[%s] when only the root's parent is symlinked, got %v", wantGitDir, binds)
 	}
+}
+
+// mustEvalSymlinks resolves path the way sandbox production code does, so
+// expectations match when a temp directory is reached through an 8.3 short
+// name (Windows CI) or a symlinked parent.
+func mustEvalSymlinks(t *testing.T, path string) string {
+	t.Helper()
+	resolved, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		t.Fatalf("resolve %s: %v", path, err)
+	}
+	return resolved
 }
 
 // indexOfSeq returns the index of the first occurrence of needle as a

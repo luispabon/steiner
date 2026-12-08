@@ -42,8 +42,9 @@ func TestScopeWritesTo_ValidatesIdentityAndWritableMounts(t *testing.T) {
 	if err := s.ScopeWritesTo(scope); err != nil {
 		t.Fatalf("scope valid worktree: %v", err)
 	}
-	if s.writeRoot != scope.WorkTree {
-		t.Fatalf("write root = %q, want %q", s.writeRoot, scope.WorkTree)
+	wantWriteRoot := mustEvalSymlinks(t, scope.WorkTree)
+	if s.writeRoot != wantWriteRoot {
+		t.Fatalf("write root = %q, want %q", s.writeRoot, wantWriteRoot)
 	}
 	for _, mountPath := range []string{root, scope.CommonDir, filepath.Join(scope.CommonDir, "refs")} {
 		cfg := config.SandboxConfig{Enabled: true, HostMounts: []config.HostMount{{Path: mountPath, Mode: "rw"}}}
