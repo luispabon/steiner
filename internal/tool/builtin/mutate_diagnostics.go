@@ -95,7 +95,7 @@ func buildAmbiguousDiagnostics(prefix string, content []byte, matches []mutateMa
 		lineNum := lineNumberAt(content, first.start)
 		lines = append(lines, fmt.Sprintf("%s: closest occurrence at line %d, bytes %d-%d", prefix, lineNum, first.start+1, first.end))
 		lines = append(lines, fmt.Sprintf("%s: context:", prefix))
-		lines = append(lines, previewContext(content, lineNum, string(content[first.start:first.end]))...)
+		lines = append(lines, previewContext(content, lineNum, "")...)
 	}
 
 	lines = append(lines, fmt.Sprintf("%s: suggestion: reread a slightly wider region around the target text", prefix))
