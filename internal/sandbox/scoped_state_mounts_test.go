@@ -48,9 +48,7 @@ func TestScopedStateMountsValidateSourcesAndDestinations(t *testing.T) {
 	}
 
 	aliasHome := filepath.Join(root, ".steiner", "home-link")
-	if err := os.Symlink(scope.CommonDir, aliasHome); err != nil {
-		t.Fatal(err)
-	}
+	mustSymlink(t, scope.CommonDir, aliasHome)
 	if _, err := scopedStateMounts(root, aliasHome, "", "", false, false, scope); err == nil {
 		t.Fatal("accepted symlinked private home source")
 	}

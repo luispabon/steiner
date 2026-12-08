@@ -60,9 +60,7 @@ func TestDockerDenyArgs_SymlinkedParentResolves(t *testing.T) {
 	}
 
 	linkDir := filepath.Join(t.TempDir(), "run-link")
-	if err := os.Symlink(realDir, linkDir); err != nil {
-		t.Fatalf("symlink parent dir: %v", err)
-	}
+	mustSymlink(t, realDir, linkDir)
 	candidate := filepath.Join(linkDir, "docker.sock")
 
 	args := dockerDenyArgs([]string{candidate})
@@ -106,9 +104,7 @@ func TestDockerDenyArgs_CandidatesConvergingThroughSymlinkedParentCollapse(t *te
 	}
 
 	linkDir := filepath.Join(t.TempDir(), "var-run-link")
-	if err := os.Symlink(realDir, linkDir); err != nil {
-		t.Fatalf("symlink parent dir: %v", err)
-	}
+	mustSymlink(t, realDir, linkDir)
 	aliasedCandidate := filepath.Join(linkDir, "docker.sock")
 
 	args := dockerDenyArgs([]string{sock, aliasedCandidate})

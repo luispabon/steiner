@@ -44,9 +44,7 @@ func TestCleanupOrphans(t *testing.T) {
 func TestCleanupOrphans_SymlinkBaseDir(t *testing.T) {
 	target := t.TempDir()
 	link := filepath.Join(t.TempDir(), "sandbox-tmp")
-	if err := os.Symlink(target, link); err != nil {
-		t.Fatalf("symlink base dir: %v", err)
-	}
+	mustSymlink(t, target, link)
 	if count := CleanupOrphans(link, time.Hour); count != 0 {
 		t.Fatalf("count = %d, want 0", count)
 	}

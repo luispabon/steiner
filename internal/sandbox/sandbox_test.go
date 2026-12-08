@@ -131,9 +131,7 @@ func TestWrapCommandMode_True_CreatesSteinerdDir(t *testing.T) {
 func TestEnsurePlanModeDirs_DoesNotFollowSymlinkedSteiner(t *testing.T) {
 	root := t.TempDir()
 	external := t.TempDir()
-	if err := os.Symlink(external, filepath.Join(root, ".steiner")); err != nil {
-		t.Fatalf("symlink .steiner: %v", err)
-	}
+	mustSymlink(t, external, filepath.Join(root, ".steiner"))
 
 	ensurePlanModeDirs(root)
 
@@ -151,9 +149,7 @@ func TestEnsurePlanModeDirs_DoesNotFollowSymlinkedLeaf(t *testing.T) {
 		t.Fatalf("mkdir .steiner: %v", err)
 	}
 	external := t.TempDir()
-	if err := os.Symlink(external, filepath.Join(root, ".steiner", "plans")); err != nil {
-		t.Fatalf("symlink plans: %v", err)
-	}
+	mustSymlink(t, external, filepath.Join(root, ".steiner", "plans"))
 
 	ensurePlanModeDirs(root)
 
@@ -171,9 +167,7 @@ func TestEnsurePlanModeDirs_DoesNotFollowSymlinkedLeaf(t *testing.T) {
 func TestEnsureDirectoryPath_DoesNotFollowSymlink(t *testing.T) {
 	root := t.TempDir()
 	external := t.TempDir()
-	if err := os.Symlink(external, filepath.Join(root, ".steiner")); err != nil {
-		t.Fatalf("symlink .steiner: %v", err)
-	}
+	mustSymlink(t, external, filepath.Join(root, ".steiner"))
 	if err := EnsureDirectoryPath(root, filepath.Join(root, ".steiner", "home")); err == nil {
 		t.Fatal("expected symlinked .steiner to be rejected")
 	}
