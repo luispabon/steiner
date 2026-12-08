@@ -172,6 +172,8 @@ func TestParseGitStatusV2(t *testing.T) {
 
 func TestParseGitNumstatZ(t *testing.T) {
 	t.Parallel()
+	// Counts are keyed by OS-native paths, matching the status paths they are
+	// joined against, so fixtures with directories expect the native separator.
 	tests := []struct {
 		name  string
 		input string
@@ -185,7 +187,7 @@ func TestParseGitNumstatZ(t *testing.T) {
 		{
 			name:  "rename keyed by destination",
 			input: "5\t2\t\x00src/old/big\x00src/new/big\x001\t0\ta.go\x00",
-			want:  map[string]gitCounts{"src/new/big": {5, 2}, "a.go": {1, 0}},
+			want:  map[string]gitCounts{filepath.FromSlash("src/new/big"): {5, 2}, "a.go": {1, 0}},
 		},
 		{
 			name:  "truncated rename and junk",

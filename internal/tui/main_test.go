@@ -26,10 +26,17 @@ func TestMain(m *testing.M) {
 		fmt.Fprintf(os.Stderr, "failed to create temp dir for tui tests: %v\n", err)
 		os.Exit(1)
 	}
-	oldHome := os.Getenv("HOME")
-	if err := os.Setenv("HOME", tmp); err != nil {
-		fmt.Fprintf(os.Stderr, "failed to set HOME for tui tests: %v\n", err)
-		os.Exit(1)
+	// os.UserHomeDir reads HOME on Unix and USERPROFILE on Windows; redirect
+	// both so prefs, release-notes state and usage stats never reach the real
+	// profile.
+	homeKeys := []string{"HOME", "USERPROFILE"}
+	oldHome := make(map[string]string, len(homeKeys))
+	for _, key := range homeKeys {
+		oldHome[key] = os.Getenv(key)
+		if err := os.Setenv(key, tmp); err != nil {
+			fmt.Fprintf(os.Stderr, "failed to set %s for tui tests: %v\n", key, err)
+			os.Exit(1)
+		}
 	}
 	// Models built without an explicit WorkingDir fall back to getWorkingDir
 	// and run git against it. The package dir sits inside the steiner checkout,
@@ -40,9 +47,11 @@ func TestMain(m *testing.M) {
 	// The package renders the same blocks thousands of times; serve keyed renders from a memo.
 	markdownMemo = testMarkdownMemo.render
 	code := m.Run()
-	if err := os.Setenv("HOME", oldHome); err != nil {
-		fmt.Fprintf(os.Stderr, "failed to restore HOME for tui tests: %v\n", err)
-		os.Exit(1)
+	for _, key := range homeKeys {
+		if err := os.Setenv(key, oldHome[key]); err != nil {
+			fmt.Fprintf(os.Stderr, "failed to restore %s for tui tests: %v\n", key, err)
+			os.Exit(1)
+		}
 	}
 	if err := os.RemoveAll(tmp); err != nil {
 		fmt.Fprintf(os.Stderr, "failed to remove temp dir for tui tests: %v\n", err)
