@@ -58,7 +58,7 @@ func TestFormatLocationsSingle(t *testing.T) {
 	if !strings.Contains(output, wantRel) {
 		t.Errorf("formatLocations single: expected %s in %q", wantRel, output)
 	}
-	if strings.Contains(output, "workspace") {
+	if strings.Contains(output, string(filepath.Separator)+"workspace"+string(filepath.Separator)) {
 		t.Errorf("formatLocations single: path should be relative, got %q", output)
 	}
 }
@@ -435,7 +435,7 @@ func TestFormatSymbolsSingle(t *testing.T) {
 	if !strings.Contains(output, wantRel) || !strings.Contains(output, "function") || !strings.Contains(output, "Foo") {
 		t.Errorf("formatSymbols single: unexpected output %q", output)
 	}
-	if strings.Contains(output, "workspace") {
+	if strings.Contains(output, string(filepath.Separator)+"workspace"+string(filepath.Separator)) {
 		t.Errorf("formatSymbols single: path should be relative, got %q", output)
 	}
 }
