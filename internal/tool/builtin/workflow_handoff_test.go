@@ -565,9 +565,7 @@ func TestNormalizeWorkflowHandoffTargetResolvesSymlinks(t *testing.T) {
 					t.Fatalf("MkdirAll(%q) error = %v", realDir, err)
 				}
 				link := filepath.Join(prefixDir, "linked-step")
-				if err := os.Symlink(realDir, link); err != nil {
-					t.Fatalf("Symlink error = %v", err)
-				}
+				mustSymlink(t, realDir, link)
 				return ".steiner/plans/linked-step"
 			},
 			wantAbsFor: func(root string) string {
@@ -591,9 +589,7 @@ func TestNormalizeWorkflowHandoffTargetResolvesSymlinks(t *testing.T) {
 				}
 
 				link := filepath.Join(prefixDir, "escape")
-				if err := os.Symlink(outside, link); err != nil {
-					t.Fatalf("Symlink error = %v", err)
-				}
+				mustSymlink(t, outside, link)
 
 				// Prove the escape is real: without resolved containment,
 				// artifact validation through the symlink would succeed and
@@ -830,9 +826,7 @@ func TestNormalizeWorkflowHandoffTargetWindowsSymlinkContainment(t *testing.T) {
 				if err := os.MkdirAll(realDir, 0o755); err != nil {
 					t.Fatalf("MkdirAll(%q) error = %v", realDir, err)
 				}
-				if err := os.Symlink(realDir, filepath.Join(prefixDir, "linked-step")); err != nil {
-					t.Fatalf("Symlink error = %v", err)
-				}
+				mustSymlink(t, realDir, filepath.Join(prefixDir, "linked-step"))
 				return `.steiner\plans\linked-step`
 			},
 			wantTarget: ".steiner/plans/linked-step",
@@ -886,9 +880,7 @@ func writeWorkflowHandoffEscapeLink(t *testing.T, root string) {
 	}
 
 	link := filepath.Join(prefixDir, "escape")
-	if err := os.Symlink(outside, link); err != nil {
-		t.Fatalf("Symlink error = %v", err)
-	}
+	mustSymlink(t, outside, link)
 	if err := validateWorkflowHandoffArtifacts(link, []string{"overview.md", "plan.yaml"}); err != nil {
 		t.Fatalf("artifact validation through symlink = %v, want nil (setup must be otherwise valid)", err)
 	}

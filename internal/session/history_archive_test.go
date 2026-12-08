@@ -416,9 +416,7 @@ func TestHistoryArchiveAppendTreatsSymlinkedRecallFileAsMissing(t *testing.T) {
 	if err := os.WriteFile(target, recallFileContent(agent.RecallName(entries[0]), entries[0]), 0o600); err != nil {
 		t.Fatalf("WriteFile failed: %v", err)
 	}
-	if err := os.Symlink(target, path); err != nil {
-		t.Fatalf("Symlink failed: %v", err)
-	}
+	mustSymlink(t, target, path)
 
 	if err := archive.Append(context.Background(), source); err != nil {
 		t.Fatalf("Append failed: %v", err)
@@ -489,9 +487,7 @@ func TestHistoryArchiveRecallPointerRequiresExactFile(t *testing.T) {
 				if err := os.WriteFile(body, recallFileContent(name, entry), 0o600); err != nil {
 					t.Fatalf("seed outside recall file: %v", err)
 				}
-				if err := os.Symlink(outside, filepath.Join(sessionDir, recallDirName)); err != nil {
-					t.Fatalf("Symlink failed: %v", err)
-				}
+				mustSymlink(t, outside, filepath.Join(sessionDir, recallDirName))
 			},
 			want: historyToolOmitted,
 		},

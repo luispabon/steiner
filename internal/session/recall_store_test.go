@@ -128,9 +128,7 @@ func TestRecallFileCurrentRequiresExactFile(t *testing.T) {
 				if err := os.WriteFile(target, recallFileContent(agent.RecallName(entry), entry), 0o600); err != nil {
 					t.Fatalf("seed symlink target: %v", err)
 				}
-				if err := os.Symlink(target, path); err != nil {
-					t.Fatalf("Symlink failed: %v", err)
-				}
+				mustSymlink(t, target, path)
 			},
 		},
 		{
@@ -146,9 +144,7 @@ func TestRecallFileCurrentRequiresExactFile(t *testing.T) {
 				if err := os.WriteFile(body, recallFileContent(agent.RecallName(entry), entry), 0o600); err != nil {
 					t.Fatalf("seed outside recall file: %v", err)
 				}
-				if err := os.Symlink(outside, filepath.Join(sessionDir, recallDirName)); err != nil {
-					t.Fatalf("Symlink failed: %v", err)
-				}
+				mustSymlink(t, outside, filepath.Join(sessionDir, recallDirName))
 			},
 		},
 		{
@@ -164,9 +160,7 @@ func TestRecallFileCurrentRequiresExactFile(t *testing.T) {
 				if err := os.WriteFile(body, recallFileContent(agent.RecallName(entry), entry), 0o600); err != nil {
 					t.Fatalf("seed outside recall file: %v", err)
 				}
-				if err := os.Symlink(outside, filepath.Join(store.dir, id)); err != nil {
-					t.Fatalf("Symlink failed: %v", err)
-				}
+				mustSymlink(t, outside, filepath.Join(store.dir, id))
 			},
 		},
 		{
@@ -451,7 +445,7 @@ func TestWriteRecallRejectsExistingPath(t *testing.T) {
 				if err := os.WriteFile(target, []byte("target"), 0o600); err != nil {
 					t.Fatalf("seed target: %v", err)
 				}
-				requireSymlink(t, target, path)
+				mustSymlink(t, target, path)
 			},
 			wantErr: "is a symlink",
 			check: func(t *testing.T, path string, _ string) {
@@ -562,7 +556,7 @@ func TestWriteRecallRejectsSymlinkedDirectories(t *testing.T) {
 			prepare: func(t *testing.T, sessionDir string) string {
 				t.Helper()
 				outside := t.TempDir()
-				requireSymlink(t, outside, sessionDir)
+				mustSymlink(t, outside, sessionDir)
 				return outside
 			},
 			wantErr: "is a symlink",
@@ -575,7 +569,7 @@ func TestWriteRecallRejectsSymlinkedDirectories(t *testing.T) {
 					t.Fatalf("create session directory: %v", err)
 				}
 				outside := t.TempDir()
-				requireSymlink(t, outside, filepath.Join(sessionDir, recallDirName))
+				mustSymlink(t, outside, filepath.Join(sessionDir, recallDirName))
 				return outside
 			},
 			wantErr: "is a symlink",
