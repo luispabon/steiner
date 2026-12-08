@@ -13,6 +13,7 @@ func TestGlobMatcherDepthPruning(t *testing.T) {
 	tests := []struct {
 		name    string
 		pattern string
+		windows bool
 		want    int
 	}{
 		{name: "single segment", pattern: "*.go", want: 1},
@@ -29,20 +30,103 @@ func TestGlobMatcherDepthPruning(t *testing.T) {
 		{name: "brace alternative with a doublestar", pattern: "{a,**/b}", want: 0},
 		{name: "brace alternative with a class", pattern: "{a,[/]b}", want: 0},
 		{name: "escape", pattern: `a\*.go`, want: 0},
+		{name: "windows separators count as segments", pattern: `sub\deep\*.txt`, windows: true, want: 3},
 		{name: "class spanning a separator", pattern: "a[!x]b", want: 0},
 		{name: "class in a later segment", pattern: "src[!x]lib/*.go", want: 0},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			matcher, err := compileGlobMatcher(tt.pattern)
+			matcher, err := compileGlobMatcherFor(tt.pattern, tt.windows)
 			if err != nil {
-				t.Fatalf("compileGlobMatcher(%q): %v", tt.pattern, err)
+				t.Fatalf("compileGlobMatcherFor(%q, %v): %v", tt.pattern, tt.windows, err)
 			}
 			if matcher.pruneDepth != tt.want {
 				t.Errorf("pruneDepth = %d, want %d", matcher.pruneDepth, tt.want)
 			}
 		})
 	}
+}
+
+// TestGlobMatcherWindowsSeparators pins the Windows pattern rule: a backslash
+// separates path segments, so it becomes "/" before brace expansion, dot
+// normalization and compilation. Unix patterns keep backslash escaping.
+func TestGlobMatcherWindowsSeparators(t *testing.T) {
+	t.Run("backslashes separate segments", func(t *testing.T) {
+		matcher, err := compileGlobMatcherFor(`sub\deep\*.txt`, true)
+		if err != nil {
+			t.Fatalf("compileGlobMatcherFor: %v", err)
+		}
+		if _, ok := matcher.matchEntry("sub/deep/note.txt", false); !ok {
+			t.Error(`pattern "sub\deep\*.txt" did not match "sub/deep/note.txt"`)
+		}
+		for _, miss := range []string{"note.txt", "deep/note.txt", "sub/deep/note.md"} {
+			if _, ok := matcher.matchEntry(miss, false); ok {
+				t.Errorf("pattern %q matched %q", `sub\deep\*.txt`, miss)
+			}
+		}
+		if _, ok := matcher.matchEntry(`sub\deep\note.txt`, false); ok {
+			t.Error(`pattern "sub\deep\*.txt" matched a backslash-literal path, want separators only`)
+		}
+	})
+
+	t.Run("separators convert before brace expansion", func(t *testing.T) {
+		matcher, err := compileGlobMatcherFor(`a\{b,c}\*.go`, true)
+		if err != nil {
+			t.Fatalf("compileGlobMatcherFor: %v", err)
+		}
+		for _, want := range []string{"a/b/x.go", "a/c/x.go"} {
+			if _, ok := matcher.matchEntry(want, false); !ok {
+				t.Errorf("pattern %q did not match %q", `a\{b,c}\*.go`, want)
+			}
+		}
+	})
+
+	t.Run("separators convert before zero-directory expansion", func(t *testing.T) {
+		matcher, err := compileGlobMatcherFor(`sub\**\*.go`, true)
+		if err != nil {
+			t.Fatalf("compileGlobMatcherFor: %v", err)
+		}
+		for _, want := range []string{"sub/x.go", "sub/deep/x.go"} {
+			if _, ok := matcher.matchEntry(want, false); !ok {
+				t.Errorf("pattern %q did not match %q", `sub\**\*.go`, want)
+			}
+		}
+	})
+
+	t.Run("separators convert before dot segments are dropped", func(t *testing.T) {
+		matcher, err := compileGlobMatcherFor(`.\sub\*.go`, true)
+		if err != nil {
+			t.Fatalf("compileGlobMatcherFor: %v", err)
+		}
+		if _, ok := matcher.matchEntry("sub/x.go", false); !ok {
+			t.Error(`pattern ".\sub\*.go" did not match "sub/x.go"`)
+		}
+	})
+
+	t.Run("leading backslash is absolute", func(t *testing.T) {
+		if _, err := compileGlobMatcherFor(`\abs`, true); !errors.Is(err, errGlobPatternAbsolute) {
+			t.Fatalf("compileGlobMatcherFor error = %v, want errGlobPatternAbsolute", err)
+		}
+	})
+
+	t.Run("backslash parent segment is rejected", func(t *testing.T) {
+		if _, err := compileGlobMatcherFor(`..\x`, true); !errors.Is(err, errGlobPatternParent) {
+			t.Fatalf("compileGlobMatcherFor error = %v, want errGlobPatternParent", err)
+		}
+	})
+
+	t.Run("Unix keeps backslash escaping", func(t *testing.T) {
+		matcher, err := compileGlobMatcherFor(`a\*.go`, false)
+		if err != nil {
+			t.Fatalf("compileGlobMatcherFor: %v", err)
+		}
+		if _, ok := matcher.matchEntry("a*.go", false); !ok {
+			t.Error(`Unix pattern "a\*.go" did not match literal "a*.go"`)
+		}
+		if _, ok := matcher.matchEntry("a/x.go", false); ok {
+			t.Error(`Unix pattern "a\*.go" matched "a/x.go", want a literal asterisk`)
+		}
+	})
 }
 
 // TestGlobMatcherPatternNormalization pins the pattern rules: "." segments are

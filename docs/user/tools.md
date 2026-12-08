@@ -36,6 +36,12 @@ Sub-agents get a per-type subset of these tools. MCP tools reach children only t
 - `grep` follows a nested symlink only when its target is a regular file inside the search root or workspace that also passes `paths.blocked_paths` and the exclusions. Nested directory symlinks are not followed. Results show the link name, not the target.
 - `glob` lists entry names and never follows or opens an entry. Every nested symlink and every special file such as a device, pipe, or socket that passes `paths.blocked_paths` is listed; exclusions apply to each entry's own path, so a link whose target is excluded is still listed by name. A symlink is shown without a trailing `/`, so `*/` does not match a directory link, and only a link whose target is blocked is hidden. When `paths.blocked_paths` is set, a link whose target cannot be resolved, such as a dangling link, is hidden as well. Passing a symlink as `path` lists its target.
 
+### Windows paths
+
+- `read`, `glob`, and `grep` accept an MSYS-style absolute path for `path`, such as `/c/Users/me/src`, and read it as `C:\Users\me\src` before policy and containment checks. `mutate` does the same for `path`, `from`, and `to`. Only a leading slash, one drive letter, and then a slash or the end of the path are translated (`/c` alone means `C:\`); patterns and bash commands are left alone.
+- `read` and `mutate` result paths use `/`, matching `glob` and `grep` output: `read` returns a slash `path`, and `mutate` returns slash `paths`, `created`, `modified`, `deleted`, `moved`, and per-operation path fields. Path identity, comparisons, and error messages keep native separators.
+- In a `glob` `pattern` or grep `glob`, a backslash is a path separator, not an escape: `sub\deep\*.txt` means `sub/deep/*.txt`. Windows patterns therefore have no backslash escaping, so a literal brace is written as a character class, `[{]` or `[}]`, not `\{` or `\}`. A `glob` pattern that starts with a backslash is absolute and rejected like one starting with `/`; in grep it matches nothing.
+
 ## Glob patterns
 
 - `pattern` is a glob relative to `path`, which defaults to the current directory. The pattern defaults to `*`, which lists one level.
@@ -45,7 +51,7 @@ Sub-agents get a per-type subset of these tools. MCP tools reach children only t
 - A result page holds 200 entries by default and at most 1000. Pass the `next_offset` value as `offset` to continue.
 - Results are in directory walk order: depth-first, each directory's entries in lexical order. They are not globally sorted.
 - Treating each `**/` as matching zero directories multiplies a pattern into several forms. The call fails when that expansion exceeds 256 forms.
-- Braces form alternations: `{a,b}` matches `a` or `b`. An unescaped brace with no counterpart is an error, so a literal brace is written `\{` or `\}`, and a brace inside a character class such as `[{]` is literal.
+- Braces form alternations: `{a,b}` matches `a` or `b`. An unescaped brace with no counterpart is an error, so a literal brace is written `\{` or `\}`, and a brace inside a character class such as `[{]` is literal. On Windows a backslash is a separator and not an escape, so write a literal brace as a class there (see [Windows paths](#windows-paths)).
 
 ## File reading and editing
 
@@ -64,7 +70,7 @@ Sub-agents get a per-type subset of these tools. MCP tools reach children only t
 - A `content` page renders at most 200 lines, including context lines and headers, so it can hold fewer results than `head_limit`.
 - `next_offset` is the offset of the next page. Pass it as `offset` to continue. It is omitted on the last page.
 - Rendered lines are capped at 400 characters around the match.
-- `glob` filters by path relative to the search root. A pattern without a slash matches a basename at any depth (`*.go`); a pattern with a slash matches the root-relative path (`src/*.go`); a leading `./` anchors to the root. Braces form alternations, an unescaped brace with no counterpart is an error, and a literal brace is written `\{` or `\}`.
+- `glob` filters by path relative to the search root. A pattern without a slash matches a basename at any depth (`*.go`); a pattern with a slash matches the root-relative path (`src/*.go`); a leading `./` anchors to the root. Braces form alternations, an unescaped brace with no counterpart is an error, and a literal brace is written `\{` or `\}`. On Windows a backslash is a separator and not an escape, so write a literal brace as a class there (see [Windows paths](#windows-paths)).
 - `type` filters by extension. Accepted values: `c`, `cpp`, `css`, `go` (alias `golang`), `html`, `java`, `js`, `json`, `kotlin`, `md`, `php`, `py`, `rb`, `rust`, `scala`, `sh`, `sql`, `swift`, `ts`, `xml`, `yaml`.
 - `multiline: true` lets `.` match newlines and `^`/`$` match line boundaries.
 - `grep` enforces `limits.tool_timeouts.grep` (30s by default) cooperatively. When the deadline expires, the search stops at its next check and returns an error instead of partial results. Checks happen between directory entries and before each file is scanned, so CPU-bound regex matching on one file or a blocking filesystem operation can run past the deadline. Sub-agent `grep` calls use the same deadline.

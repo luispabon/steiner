@@ -3,6 +3,7 @@ package builtin
 import (
 	"errors"
 	"fmt"
+	"runtime"
 	"strings"
 
 	"github.com/gobwas/glob"
@@ -47,6 +48,15 @@ var errGlobPatternAbsolute = errors.New(`pattern must be relative to path; put t
 var errGlobPatternParent = errors.New(`pattern must not contain ".." segments; put the directory in path`)
 
 func compileGlobMatcher(pattern string) (globMatcher, error) {
+	return compileGlobMatcherFor(pattern, runtime.GOOS == "windows")
+}
+
+// compileGlobMatcherFor compiles pattern for the given separator convention.
+// Windows patterns treat a backslash as a path separator, so every backslash
+// becomes "/" before brace expansion and compilation; that leaves Windows
+// patterns without backslash escaping. Unix patterns keep escaping.
+func compileGlobMatcherFor(pattern string, windows bool) (globMatcher, error) {
+	pattern = normalizeGlobSeparators(pattern, windows)
 	pattern = normalizeGlobPattern(pattern)
 	forms, err := expandGlobForms(pattern)
 	if err != nil {
@@ -85,6 +95,17 @@ func compileGlobMatcher(pattern string) (globMatcher, error) {
 		matcher.pruneDepth = depth
 	}
 	return matcher, nil
+}
+
+// normalizeGlobSeparators converts backslashes in a glob pattern to "/" on
+// Windows, where a backslash separates path segments. It runs before brace
+// expansion and compilation, because the shared expanders read a backslash as
+// an escape character.
+func normalizeGlobSeparators(pattern string, windows bool) string {
+	if !windows {
+		return pattern
+	}
+	return strings.ReplaceAll(pattern, `\`, "/")
 }
 
 // normalizeGlobPattern strips the leading "./" segments a caller may write in

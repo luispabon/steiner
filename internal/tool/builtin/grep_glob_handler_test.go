@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -163,7 +164,9 @@ func TestGrepGlobHandlerExplicitFiles(t *testing.T) {
 // TestGrepGlobHandlerMalformedFileGlob pins the handler's answer to malformed
 // file_glob braces: an unescaped brace with no counterpart fails the call, while
 // an escaped brace or a brace inside a character class matches a literal brace
-// name and an empty group expands away.
+// name and an empty group expands away. Backslash escaping is a Unix rule; on
+// Windows a backslash is a path separator, so the escaped-brace row is skipped
+// there.
 func TestGrepGlobHandlerMalformedFileGlob(t *testing.T) {
 	root := t.TempDir()
 	mustWriteTree(t, root, "aa", grepGlobHandlerNeedle+"\n")
@@ -173,19 +176,23 @@ func TestGrepGlobHandlerMalformedFileGlob(t *testing.T) {
 	toolDef := NewGrepTool(Env{WorkDir: root, PathPolicy: &policy})
 
 	tests := []struct {
-		name    string
-		glob    string
-		want    string
-		wantErr bool
+		name     string
+		glob     string
+		want     string
+		wantErr  bool
+		unixOnly bool
 	}{
 		{name: "unterminated brace fails the call", glob: "aa{", wantErr: true},
 		{name: "empty group matches its prefix", glob: "aa{}", want: "aa"},
-		{name: "escaped brace matches a literal name", glob: `a\{b`, want: "a{b"},
+		{name: "escaped brace matches a literal name", glob: `a\{b`, want: "a{b", unixOnly: true},
 		{name: "brace in a class matches a literal name", glob: "[{]x", want: "{x"},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			if tt.unixOnly && runtime.GOOS == "windows" {
+				t.Skip("backslash is a path separator on windows, not an escape")
+			}
 			input := map[string]any{
 				"pattern":     grepGlobHandlerNeedle,
 				"output_mode": "files_with_matches",

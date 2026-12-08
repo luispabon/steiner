@@ -533,8 +533,10 @@ func TestGlobWalkRootErrors(t *testing.T) {
 // TestGlobToolMalformedBraces pins the brace rule for the glob tool: an
 // unescaped brace with no counterpart fails the call, a brace inside a character
 // class or written with a backslash is literal, and a matched empty group
-// expands away. gobwas must never compile an unmatched brace, because its
-// matcher panics on a path shorter than the pattern text.
+// expands away. Backslash escaping is a Unix rule; on Windows a backslash is a
+// path separator instead, so those rows are skipped there. gobwas must never
+// compile an unmatched brace, because its matcher panics on a path shorter than
+// the pattern text.
 func TestGlobToolMalformedBraces(t *testing.T) {
 	root := t.TempDir()
 	mustWriteTree(t, root, "aa", "aa")
@@ -548,11 +550,12 @@ func TestGlobToolMalformedBraces(t *testing.T) {
 		want      string
 		wantErr   bool
 		unmatched bool
+		unixOnly  bool
 	}{
 		{name: "empty group matches its literal prefix", pattern: "aa{}", want: "aa"},
-		{name: "escaped open brace is literal", pattern: `a\{b`, want: "a{b"},
+		{name: "escaped open brace is literal", pattern: `a\{b`, want: "a{b", unixOnly: true},
 		{name: "brace in a class is literal", pattern: "[{]x", want: "{x"},
-		{name: "trailing backslash matches nothing", pattern: `\`, want: ""},
+		{name: "trailing backslash matches nothing", pattern: `\`, want: "", unixOnly: true},
 		{name: "lone open brace", pattern: "{", wantErr: true, unmatched: true},
 		{name: "lone close brace", pattern: "}", wantErr: true, unmatched: true},
 		{name: "close brace between literals", pattern: "a}b", wantErr: true, unmatched: true},
@@ -567,6 +570,9 @@ func TestGlobToolMalformedBraces(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			if tt.unixOnly && runtime.GOOS == "windows" {
+				t.Skip("backslash is a path separator on windows, not an escape")
+			}
 			resultI, err := toolDef.Handler(context.Background(), map[string]any{"pattern": tt.pattern})
 			if tt.wantErr {
 				if err == nil || !strings.Contains(err.Error(), "glob: ") {

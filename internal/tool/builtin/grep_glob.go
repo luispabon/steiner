@@ -2,6 +2,7 @@ package builtin
 
 import (
 	"fmt"
+	"runtime"
 	"strings"
 
 	"github.com/gobwas/glob"
@@ -21,8 +22,16 @@ import (
 // Braces, escapes, and character classes keep gobwas/glob syntax: a matched
 // group such as "{a,b}" is expanded, a brace inside a character class is
 // literal, and an unescaped brace with no counterpart is an error, so a literal
-// brace is written "\{" or "\}". An empty pattern yields a nil matcher.
+// brace is written "\{" or "\}". On Windows a backslash separates path
+// segments instead, so it becomes "/" before expansion and Windows patterns
+// have no backslash escaping. An empty pattern yields a nil matcher.
 func compileGrepFileGlob(fileGlob string) (glob.Glob, error) {
+	return compileGrepFileGlobFor(fileGlob, runtime.GOOS == "windows")
+}
+
+// compileGrepFileGlobFor compiles fileGlob for the given separator convention.
+func compileGrepFileGlobFor(fileGlob string, windows bool) (glob.Glob, error) {
+	fileGlob = normalizeGlobSeparators(fileGlob, windows)
 	if fileGlob == "" {
 		return nil, nil
 	}
