@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -180,6 +181,7 @@ func TestCloseoutSkipsWhenAutoPRDisabled(t *testing.T) {
 }
 
 func TestCloseoutCreatesGitHubPr(t *testing.T) {
+	requireCloseoutShellFakes(t)
 	logPath := filepath.Join(t.TempDir(), "closeout.log")
 	binDir := writeCloseoutScripts(t, logPath, closeoutScriptConfig{
 		Branch:    "feature",
@@ -255,6 +257,7 @@ func TestCloseoutCreatesGitHubPr(t *testing.T) {
 }
 
 func TestCloseoutGitHubDuplicatePrFallsBackToView(t *testing.T) {
+	requireCloseoutShellFakes(t)
 	logPath := filepath.Join(t.TempDir(), "closeout.log")
 	binDir := writeCloseoutScripts(t, logPath, closeoutScriptConfig{
 		Branch:           "feature",
@@ -304,6 +307,7 @@ func TestCloseoutGitHubDuplicatePrFallsBackToView(t *testing.T) {
 }
 
 func TestCloseoutGitHubOtherCreateFailureIsFatal(t *testing.T) {
+	requireCloseoutShellFakes(t)
 	logPath := filepath.Join(t.TempDir(), "closeout.log")
 	binDir := writeCloseoutScripts(t, logPath, closeoutScriptConfig{
 		Branch:           "feature",
@@ -350,6 +354,7 @@ func TestCloseoutGitHubOtherCreateFailureIsFatal(t *testing.T) {
 // when the model-authored overview/review body happens to contain the
 // literal phrase "already exists".
 func TestCloseoutGitHubBodyContainingAlreadyExistsIsNotMisclassified(t *testing.T) {
+	requireCloseoutShellFakes(t)
 	logPath := filepath.Join(t.TempDir(), "closeout.log")
 	binDir := writeCloseoutScripts(t, logPath, closeoutScriptConfig{
 		Branch:           "feature",
@@ -390,6 +395,7 @@ func TestCloseoutGitHubBodyContainingAlreadyExistsIsNotMisclassified(t *testing.
 }
 
 func TestCloseoutUsesGitLabPushOptions(t *testing.T) {
+	requireCloseoutShellFakes(t)
 	logPath := filepath.Join(t.TempDir(), "closeout.log")
 	binDir := writeCloseoutScripts(t, logPath, closeoutScriptConfig{
 		Branch:    "feature",
@@ -442,6 +448,7 @@ func TestCloseoutUsesGitLabPushOptions(t *testing.T) {
 }
 
 func TestCloseoutCreatesAzurePr(t *testing.T) {
+	requireCloseoutShellFakes(t)
 	logPath := filepath.Join(t.TempDir(), "closeout.log")
 	binDir := writeCloseoutScripts(t, logPath, closeoutScriptConfig{
 		Branch:    "feature",
@@ -495,6 +502,7 @@ func TestCloseoutCreatesAzurePr(t *testing.T) {
 }
 
 func TestCloseoutReportsUnsupportedProvider(t *testing.T) {
+	requireCloseoutShellFakes(t)
 	logPath := filepath.Join(t.TempDir(), "closeout.log")
 	binDir := writeCloseoutScripts(t, logPath, closeoutScriptConfig{
 		Branch:    "feature",
@@ -542,6 +550,16 @@ type closeoutScriptConfig struct {
 	PRURL            string
 	GHPRCreateStatus string
 	GHPRCreateStderr string
+}
+
+// requireCloseoutShellFakes skips tests that run the fake git/gh/az shims:
+// Windows exec.LookPath only resolves PATHEXT executables such as git.exe, so
+// the extension-less shell scripts are never invoked there.
+func requireCloseoutShellFakes(t *testing.T) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("fake git/gh/az shell scripts cannot run on windows")
+	}
 }
 
 func writeCloseoutScripts(t *testing.T, logPath string, cfg closeoutScriptConfig) string {

@@ -206,6 +206,7 @@ func TestEnsurePlanModeDirs_CreatesNormalDirs(t *testing.T) {
 }
 
 func TestWrapCommand_Enabled_WrapsCommand(t *testing.T) {
+	requireLinuxSandbox(t)
 	restore := stubSandboxHooks(t, func(string) (string, error) {
 		return "/usr/bin/bwrap", nil
 	}, func(string, int) (*sshOverlay, error) {
@@ -373,6 +374,7 @@ func TestWrapCommand_AppendsSSHOverlayFiles(t *testing.T) {
 }
 
 func TestWrapCommand_OverlayFailureFallsBack(t *testing.T) {
+	requireLinuxSandbox(t)
 	memfd, err := os.CreateTemp(t.TempDir(), "overlay-*")
 	if err != nil {
 		t.Fatalf("create temp overlay file: %v", err)
@@ -406,6 +408,7 @@ func TestWrapCommand_OverlayFailureFallsBack(t *testing.T) {
 }
 
 func TestWrapCommandMode_NilEnv_DoesNotInheritUnfiltered(t *testing.T) {
+	requireLinuxSandbox(t)
 	restore := stubSandboxHooks(t, func(string) (string, error) {
 		return "/usr/bin/bwrap", nil
 	}, func(string, int) (*sshOverlay, error) {
@@ -832,6 +835,7 @@ func TestWrapCommandMode_FailsClosedWhenBwrapUnresolvable(t *testing.T) {
 }
 
 func TestWrapCommandMode_LookupFailingAfterConstructionNeverUnwrapped(t *testing.T) {
+	requireLinuxSandbox(t)
 	calls := 0
 	restore := stubSandboxHooks(t, func(string) (string, error) {
 		calls++

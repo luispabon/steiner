@@ -14,6 +14,9 @@ import (
 
 func TestRunnerResetsTurnTimeoutEachTurn(t *testing.T) {
 	const turnTimeout = time.Minute
+	// Turn 1 is held this long so the per-turn deadline visibly moves; coarse
+	// Windows timers otherwise report the same instant for both turns.
+	const turn1Hold = 20 * time.Millisecond
 
 	var deadlines [2]time.Time
 	providerStub := &fakeProvider{}
@@ -27,6 +30,13 @@ func TestRunnerResetsTurnTimeoutEachTurn(t *testing.T) {
 			return provider.ChatResponse{}, fmt.Errorf("unexpected request %d", callNum)
 		}
 		deadlines[callNum-1] = deadline
+
+		if callNum == 1 {
+			started := time.Now()
+			for time.Since(started) < turn1Hold {
+				time.Sleep(time.Millisecond)
+			}
+		}
 
 		switch callNum {
 		case 1:
@@ -80,8 +90,8 @@ func TestRunnerResetsTurnTimeoutEachTurn(t *testing.T) {
 	if got, want := len(providerStub.requests), 2; got != want {
 		t.Fatalf("provider requests = %d, want %d", got, want)
 	}
-	if !deadlines[1].After(deadlines[0]) {
-		t.Fatalf("second turn deadline = %v, want after first turn deadline %v", deadlines[1], deadlines[0])
+	if delta := deadlines[1].Sub(deadlines[0]); delta < turn1Hold {
+		t.Fatalf("turn deadlines = %v then %v (advanced %v), want the second turn to move ahead by at least %v", deadlines[0], deadlines[1], delta, turn1Hold)
 	}
 }
 
