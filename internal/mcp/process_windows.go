@@ -15,12 +15,13 @@ import (
 
 // forcedShutdownExitCode is the exit status the holder gives a server's Job
 // Object whenever steiner terminates the tree: manager-context cancellation
-// (including shutdown) and a failed connect. It marks our own termination, so
-// isExpectedShutdownErr can tell it from a real failure. It stays outside the
-// ordinary 0-255 range, avoids STILL_ACTIVE (259) and exit(-1) (0xFFFFFFFF),
-// avoids the NTSTATUS crash range (0xC0000000 and above), and stays below
-// 0x80000000 so the code reads the same on every GOARCH. Only a server that
-// exits with this code on its own is masked, and only at manager shutdown.
+// (including shutdown), a connect deadline that discards the command, and a
+// failed connect. It marks our own termination, so isExpectedShutdownErr can
+// tell it from a real failure. It stays outside the ordinary 0-255 range,
+// avoids STILL_ACTIVE (259) and exit(-1) (0xFFFFFFFF), avoids the NTSTATUS
+// crash range (0xC0000000 and above), and stays below 0x80000000 so the code
+// reads the same on every GOARCH. Only a server that exits with this code on
+// its own is masked, and only at manager shutdown.
 const forcedShutdownExitCode uint32 = 0x53544D43 // "STMC"
 
 // windowsProcessTree holds one stdio command's Job Object. Attach, kill, and
@@ -82,34 +83,23 @@ func (h *windowsProcessTree) kill(cmd *exec.Cmd) {
 	}
 }
 
-// isForcedTerminationErr reports whether the unwrap tree of err holds nothing
-// but the exit status the holder's Job Object termination gives a server. It
-// walks one unwrap level at a time so a join behind a wrapper is inspected
-// branch by branch rather than traversed by errors.As, compares the process
-// exit code through syscall.WaitStatus, and never matches error text. The direct
-// Process.Kill fallback exits with status 1 and is deliberately not matched.
+// isForcedTerminationErr reports whether err is the exit status the holder's Job
+// Object termination gives a server. errors.As finds the exit error across the
+// whole chain, matching a custom As adapter as before, and the status is read
+// from syscall.WaitStatus, never from error text. Any join reachable through
+// single Unwrap links must also have every branch accepted, so a real failure
+// beside the sentinel surfaces. The direct Process.Kill fallback exits with
+// status 1 and is deliberately not matched.
 func isForcedTerminationErr(err error) bool {
-	if joined, ok := err.(interface{ Unwrap() []error }); ok {
-		children := joined.Unwrap()
-		if len(children) == 0 {
-			return false
-		}
-		for _, child := range children {
-			if !isForcedTerminationErr(child) {
-				return false
-			}
-		}
-		return true
-	}
-	if cause := errors.Unwrap(err); cause != nil {
-		return isForcedTerminationErr(cause)
-	}
-	exitErr, ok := err.(*exec.ExitError)
-	if !ok {
+	var exitErr *exec.ExitError
+	if !errors.As(err, &exitErr) {
 		return false
 	}
 	status, ok := exitErr.Sys().(syscall.WaitStatus)
-	return ok && status.ExitCode == forcedShutdownExitCode
+	if !ok || status.ExitCode != forcedShutdownExitCode {
+		return false
+	}
+	return joinBranchesAll(err, isForcedTerminationErr)
 }
 
 // release closes the Job Object, terminating any process left after the SDK's

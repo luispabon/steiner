@@ -652,62 +652,70 @@ func TestManagerConnect(t *testing.T) {
 	})
 }
 
-// TestIsExpectedShutdownErr keeps the shutdown filter narrow: outcomes the
-// shutdown itself causes stay filtered, while a real process failure, including
-// exit status 1, still surfaces from Close even when it is joined with an
-// expected outcome.
+// isEOFWrapper is a single wrapper whose Is claims io.EOF and whose Unwrap
+// exposes a cause.
+type isEOFWrapper struct{ cause error }
+
+func (w isEOFWrapper) Error() string { return "wrapped: " + w.cause.Error() }
+
+func (w isEOFWrapper) Unwrap() error { return w.cause }
+
+func (isEOFWrapper) Is(target error) bool { return target == io.EOF }
+
+// emptyJoin is a multi-error with no branches and shutdown-like text.
+type emptyJoin struct{}
+
+func (emptyJoin) Error() string   { return "signal: killed" }
+func (emptyJoin) Unwrap() []error { return nil }
+
+// TestIsExpectedShutdownErr pins the shutdown filter: a chain with no join keeps
+// the pre-join checks (errors.Is across the chain, forced termination, and the
+// error text), while any join reachable through single Unwrap links must have
+// every branch accepted, so a real failure beside an expected outcome still
+// surfaces from Close.
 func TestIsExpectedShutdownErr(t *testing.T) {
-	if !isExpectedShutdownErr(nil) {
-		t.Error("nil error is not treated as an expected shutdown")
-	}
-	for _, err := range []error{io.EOF, context.Canceled, fmt.Errorf("read: %w", io.EOF)} {
-		if !isExpectedShutdownErr(err) {
-			t.Errorf("isExpectedShutdownErr(%v) = false, want true", err)
-		}
-	}
-	for _, text := range []string{"signal: killed", "no such process"} {
-		if !isExpectedShutdownErr(errors.New(text)) {
-			t.Errorf("isExpectedShutdownErr(%q) = false, want true", text)
-		}
-	}
-	for _, err := range []error{errors.Join(io.EOF, context.Canceled), fmt.Errorf("close: %w", errors.Join(io.EOF, context.Canceled))} {
-		if !isExpectedShutdownErr(err) {
-			t.Errorf("isExpectedShutdownErr(%v) = false, want true", err)
-		}
-	}
-
-	t.Run("real exit status 1 is unexpected", func(t *testing.T) {
-		err := exitCodeErr(t, 1)
-		if isExpectedShutdownErr(err) {
-			t.Errorf("isExpectedShutdownErr(%v) = true, want false", err)
-		}
-		if isForcedTerminationErr(err) {
-			t.Errorf("isForcedTerminationErr(%v) = true, want false", err)
-		}
-	})
-
-	t.Run("exit status 1 joined with an expected outcome is unexpected", func(t *testing.T) {
-		exitErr := exitCodeErr(t, 1)
-		for _, err := range []error{
-			errors.Join(exitErr, io.EOF),
-			errors.Join(exitErr, context.Canceled),
-			fmt.Errorf("close: %w", errors.Join(exitErr, io.EOF)),
-		} {
-			if isExpectedShutdownErr(err) {
-				t.Errorf("isExpectedShutdownErr(%v) = true, want false", err)
+	boom := errors.New("write failed")
+	exit1 := exitCodeErr(t, 1)
+	for _, tc := range []struct {
+		name string
+		err  error
+		want bool
+	}{
+		{name: "nil", err: nil, want: true},
+		{name: "EOF", err: io.EOF, want: true},
+		{name: "canceled", err: context.Canceled, want: true},
+		{name: "wrapped EOF", err: fmt.Errorf("read: %w", io.EOF), want: true},
+		{name: "killed text", err: errors.New("signal: killed"), want: true},
+		{name: "no such process text", err: errors.New("no such process"), want: true},
+		{name: "custom Is over an unrelated cause", err: isEOFWrapper{cause: boom}, want: true},
+		{name: "killed text over an unrelated cause", err: fmt.Errorf("signal: killed during close: %w", boom), want: true},
+		{name: "nested wrappers", err: fmt.Errorf("a: %w", fmt.Errorf("b: %w", io.EOF)), want: true},
+		{name: "all expected join", err: errors.Join(io.EOF, context.Canceled), want: true},
+		{name: "wrapped all expected join", err: fmt.Errorf("close: %w", errors.Join(io.EOF, context.Canceled)), want: true},
+		{name: "custom Is over a mixed join", err: isEOFWrapper{cause: errors.Join(boom, io.EOF)}, want: false},
+		{name: "custom Is over a wrapped mixed join", err: isEOFWrapper{cause: fmt.Errorf("w: %w", errors.Join(boom, io.EOF))}, want: false},
+		{name: "killed text over a mixed join", err: fmt.Errorf("signal: killed: %w", errors.Join(boom, io.EOF)), want: false},
+		{name: "mixed text join", err: errors.Join(boom, errors.New("signal: killed")), want: false},
+		{name: "exit status 1", err: exit1, want: false},
+		{name: "exit status text alone", err: errors.New("exit status 1"), want: false},
+		{name: "exit status 1 joined with EOF", err: fmt.Errorf("%w; %w", exit1, io.EOF), want: false},
+		{name: "exit status 1 joined with canceled", err: errors.Join(exit1, context.Canceled), want: false},
+		{name: "wrapped join of exit status 1 and EOF", err: fmt.Errorf("close: %w", errors.Join(exit1, io.EOF)), want: false},
+		{name: "nested mixed join", err: errors.Join(io.EOF, errors.Join(context.Canceled, fmt.Errorf("x: %w", errors.Join(io.EOF, boom)))), want: false},
+		{name: "nested expected join", err: errors.Join(io.EOF, fmt.Errorf("x: %w", errors.Join(context.Canceled, errors.New("no such process")))), want: true},
+		{name: "join of custom Is chains", err: errors.Join(isEOFWrapper{cause: boom}, io.EOF), want: true},
+		{name: "empty join", err: emptyJoin{}, want: false},
+		{name: "join with an unexpected branch", err: errors.Join(io.EOF, context.DeadlineExceeded), want: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := isExpectedShutdownErr(tc.err); got != tc.want {
+				t.Errorf("isExpectedShutdownErr(%v) = %v, want %v", tc.err, got, tc.want)
 			}
-		}
-	})
-
-	t.Run("exit status text alone is unexpected", func(t *testing.T) {
-		err := errors.New("exit status 1")
-		if isExpectedShutdownErr(err) {
-			t.Errorf("isExpectedShutdownErr(%v) = true, want false", err)
-		}
-		if isForcedTerminationErr(err) {
-			t.Errorf("isForcedTerminationErr(%v) = true, want false", err)
-		}
-	})
+			if !tc.want && isForcedTerminationErr(tc.err) {
+				t.Errorf("isForcedTerminationErr(%v) = true, want false", tc.err)
+			}
+		})
+	}
 }
 
 // TestManagerInertWithZeroServers proves an enabled-but-empty MCP config is
