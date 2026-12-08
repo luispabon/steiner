@@ -123,7 +123,7 @@ func assertUnsupportedPlatform(t *testing.T) {
 func requireLinuxSandbox(t *testing.T) {
 	t.Helper()
 	if runtime.GOOS != "linux" {
-		t.Skip("sandbox wrapping and mounts are linux-only")
+		t.Skipf("sandbox wrapping and mounts are linux-only, current OS is %s", runtime.GOOS)
 	}
 }
 

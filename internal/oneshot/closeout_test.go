@@ -159,11 +159,9 @@ func TestAssembleCloseoutBodyNoH1LeavesFencedBlockIntact(t *testing.T) {
 
 func TestCloseoutSkipsWhenAutoPRDisabled(t *testing.T) {
 	projectRoot := t.TempDir()
-	logPath := filepath.Join(t.TempDir(), "closeout.log")
-	binDir := writeCloseoutScripts(t, logPath, closeoutScriptConfig{
-		RemoteURL: "git@github.com:owner/repo.git",
-	})
-	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	// An empty PATH makes any git or gh lookup fail on every platform, so a
+	// regression that shells out surfaces as an error rather than a skip.
+	t.Setenv("PATH", t.TempDir())
 
 	result, err := Closeout(context.Background(), config.Config{}, CloseoutInput{
 		Manifest: Manifest{WorktreePath: filepath.Join(projectRoot, "worktree"), Branch: "feature"},
@@ -174,9 +172,6 @@ func TestCloseoutSkipsWhenAutoPRDisabled(t *testing.T) {
 	}
 	if got, want := result.State, closeoutStateSkipped; got != want {
 		t.Fatalf("state = %q, want %q", got, want)
-	}
-	if _, err := os.Stat(logPath); !os.IsNotExist(err) {
-		t.Fatalf("expected no command execution, log status = %v", err)
 	}
 }
 
