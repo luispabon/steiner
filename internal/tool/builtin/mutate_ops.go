@@ -57,7 +57,7 @@ func (p *mutatePlanner) planWrite(index int, op MutateOperation) error {
 	wasExisting := state.exists
 	state.exists = true
 	state.isDir = false
-	state.content = []byte(op.Content)
+	state.content = normalizeMutateWrite([]byte(op.Content), state.original)
 	state.touched = true
 	if wasExisting {
 		p.result.Modified = appendUnique(p.result.Modified, filepath.ToSlash(state.displayPath))
@@ -84,21 +84,19 @@ func (p *mutatePlanner) planReplace(index int, op MutateOperation) error {
 	if op.OldString == "" {
 		return fmt.Errorf("mutate: operation %d replace: old_string is empty", index)
 	}
-	oldBytes := []byte(op.OldString)
-	matchCount := bytes.Count(state.content, oldBytes)
+	matches := findMutateMatches(state.content, op.OldString)
+	matchCount := len(matches)
 	switch {
 	case matchCount == 0:
 		return p.matchFailure(errors.New(buildNoMatchDiagnostics(fmt.Sprintf("mutate: operation %d replace", index), state.content, op.OldString, state.path)), state, op)
 	case matchCount > 1 && !op.ReplaceAll:
 		return p.matchFailure(errors.New(buildAmbiguousDiagnostics(fmt.Sprintf("mutate: operation %d replace", index), state.content, op.OldString, matchCount, state.path)), state, op)
 	}
-	firstMatch := bytes.Index(state.content, oldBytes)
-	anchorLine := lineNumberAt(state.content, firstMatch)
-	if op.ReplaceAll {
-		state.content = bytes.ReplaceAll(state.content, oldBytes, []byte(op.NewString))
-	} else {
-		state.content = bytes.Replace(state.content, oldBytes, []byte(op.NewString), 1)
+	if !op.ReplaceAll {
+		matches = matches[:1]
 	}
+	anchorLine := lineNumberAt(state.content, matches[0].start)
+	state.content = applyMutateMatches(state.content, matches, op.NewString)
 	state.touched = true
 	p.result.Modified = appendUnique(p.result.Modified, filepath.ToSlash(state.displayPath))
 	if err := p.recordTextOperation(index, op, state, matchCount, anchorLine); err != nil {
