@@ -20,14 +20,14 @@ import (
 // the destination is an error rather than being overwritten. If the copy or its
 // close fails, the partial file is removed; a removal failure is joined into
 // the returned error. Unlike the Unix script, the race runtime's exit sleep is
-// left alone: Windows test runs do not use the race detector.
+// left alone: the Windows CI job does not run the race detector.
 func WriteWrapper(dir, name, envVar, exe string) (string, []string, error) {
 	src, err := os.Open(exe)
 	if err != nil {
 		return "", nil, fmt.Errorf("open executable: %w", err)
 	}
-	// Read-only source: its close error cannot change what was copied, and it
-	// would mask the copy or destination close error reported below.
+	// Close error intentionally ignored: the source handle is read-only, so a
+	// failure cannot change the bytes already copied.
 	defer func() { _ = src.Close() }()
 
 	path := filepath.Join(dir, name+".exe")
@@ -50,7 +50,9 @@ func WriteWrapper(dir, name, envVar, exe string) (string, []string, error) {
 func discardPartialWrapper(path string, file *os.File, cause error) error {
 	errs := []error{cause}
 	if file != nil {
-		errs = append(errs, file.Close())
+		if err := file.Close(); err != nil {
+			errs = append(errs, fmt.Errorf("close partial wrapper: %w", err))
+		}
 	}
 	if err := os.Remove(path); err != nil {
 		errs = append(errs, fmt.Errorf("remove partial wrapper: %w", err))

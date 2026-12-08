@@ -86,3 +86,26 @@ func TestWriteWrapperUnixErrors(t *testing.T) {
 		t.Errorf("path = %q, env = %q; want empty path and nil env", path, env)
 	}
 }
+
+func TestWriteWrapperUnixOverwritesExisting(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "fixtureserver")
+	if err := os.WriteFile(path, []byte("stale"), 0o600); err != nil {
+		t.Fatalf("write stale wrapper: %v", err)
+	}
+
+	got, _, err := WriteWrapper(dir, "fixtureserver", Env, "/tmp/mcp.test")
+	if err != nil {
+		t.Fatalf("WriteWrapper: %v", err)
+	}
+	if got != path {
+		t.Errorf("path = %q, want %q", got, path)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read wrapper: %v", err)
+	}
+	if !strings.HasPrefix(string(data), "#!/bin/sh\n") {
+		t.Errorf("wrapper content = %q, want script starting with shebang", data)
+	}
+}

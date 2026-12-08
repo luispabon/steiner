@@ -17,7 +17,8 @@ import (
 // reports worth waiting for and would otherwise add ~100ms to every spawn.
 //
 // The returned env is nil: the script sets envVar itself, so callers must not
-// add it. An existing file at the wrapper path is overwritten.
+// add it. An existing file at the wrapper path is overwritten in place, so it
+// keeps its current permissions.
 func WriteWrapper(dir, name, envVar, exe string) (string, []string, error) {
 	quoted := "'" + strings.ReplaceAll(exe, "'", `'\''`) + "'"
 	path := filepath.Join(dir, name)
