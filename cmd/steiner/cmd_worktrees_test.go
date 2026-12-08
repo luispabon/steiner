@@ -405,21 +405,70 @@ func TestWorktreesListSingleWorktree(t *testing.T) {
 	}
 }
 
+// TestWorktreeIDBaseResolvesSymlinkedRoot proves worktree IDs stay relative
+// when the project root is reached through a symlink: Git reports worktree
+// paths as realpaths, so an unresolved base would print IDs containing "..".
+func TestWorktreeIDBaseResolvesSymlinkedRoot(t *testing.T) {
+	parent := t.TempDir()
+	repo := filepath.Join(parent, "repo")
+	if err := os.Mkdir(repo, 0o755); err != nil {
+		t.Fatalf("mkdir %s: %v", repo, err)
+	}
+	link := filepath.Join(parent, "link")
+	if err := os.Symlink(repo, link); err != nil {
+		t.Skipf("symlink unsupported: %v", err)
+	}
+	initRepoAt(t, link)
+
+	if _, err := delegation.ProvisionCodeWorktree(context.Background(), link, "linked-root-agent"); err != nil {
+		t.Fatalf("provision worktree: %v", err)
+	}
+
+	// The base must match the spelling Git reports for the worktree.
+	gitPath := worktreeListingPath(t, link)
+	base, err := worktreeIDBase(link)
+	if err != nil {
+		t.Fatalf("worktreeIDBase(%q) error = %v", link, err)
+	}
+	resolvedBase, err := filepath.EvalSymlinks(base)
+	if err != nil {
+		t.Fatalf("eval symlinks %s: %v", base, err)
+	}
+	if resolvedBase != base {
+		t.Errorf("worktreeIDBase(%q) = %q, want the resolved spelling %q", link, base, resolvedBase)
+	}
+
+	id, err := filepath.Rel(base, gitPath)
+	if err != nil {
+		t.Fatalf("relative ID for %q: %v", gitPath, err)
+	}
+	if id == ".." || strings.HasPrefix(id, ".."+string(filepath.Separator)) {
+		t.Errorf("worktree ID %q for %q is not relative to the project root", id, gitPath)
+	}
+}
+
+// worktreeListingPath returns the path Git lists for the single provisioned
+// worktree, in Git's own spelling.
+func worktreeListingPath(t *testing.T, projectRoot string) string {
+	t.Helper()
+	out := runCmdOutput(t, projectRoot, "git", "worktree", "list", "--porcelain")
+	var paths []string
+	for _, line := range strings.Split(out, "\n") {
+		if path, ok := strings.CutPrefix(line, "worktree "); ok {
+			paths = append(paths, path)
+		}
+	}
+	if len(paths) != 2 {
+		t.Fatalf("git lists %d worktrees (%q), want the repository and one delegation worktree", len(paths), paths)
+	}
+	return paths[1]
+}
+
 // Helper functions.
 
 func setupTestRepo(t *testing.T) (string, func()) {
 	tmpDir := t.TempDir()
-	runCmd(t, tmpDir, "git", "init")
-	runCmd(t, tmpDir, "git", "config", "user.email", "test@example.com")
-	runCmd(t, tmpDir, "git", "config", "user.name", "Test User")
-
-	// Create an initial commit.
-	initialFile := filepath.Join(tmpDir, "initial.txt")
-	if err := os.WriteFile(initialFile, []byte("initial"), 0o644); err != nil {
-		t.Fatalf("write initial file: %v", err)
-	}
-	runCmd(t, tmpDir, "git", "add", "initial.txt")
-	runCmd(t, tmpDir, "git", "commit", "-m", "initial commit")
+	initRepoAt(t, tmpDir)
 
 	cleanup := func() {
 		// Cleanup is automatic with t.TempDir().
@@ -427,12 +476,35 @@ func setupTestRepo(t *testing.T) (string, func()) {
 	return tmpDir, cleanup
 }
 
+// initRepoAt turns dir into a repository with one commit.
+func initRepoAt(t *testing.T, dir string) {
+	t.Helper()
+	runCmd(t, dir, "git", "init")
+	runCmd(t, dir, "git", "config", "user.email", "test@example.com")
+	runCmd(t, dir, "git", "config", "user.name", "Test User")
+
+	initialFile := filepath.Join(dir, "initial.txt")
+	if err := os.WriteFile(initialFile, []byte("initial"), 0o644); err != nil {
+		t.Fatalf("write initial file: %v", err)
+	}
+	runCmd(t, dir, "git", "add", "initial.txt")
+	runCmd(t, dir, "git", "commit", "-m", "initial commit")
+}
+
 func runCmd(t *testing.T, workDir string, args ...string) {
+	t.Helper()
+	runCmdOutput(t, workDir, args...)
+}
+
+func runCmdOutput(t *testing.T, workDir string, args ...string) string {
+	t.Helper()
 	cmd := exec.CommandContext(context.Background(), args[0], args[1:]...)
 	cmd.Dir = workDir
-	var stderr strings.Builder
+	var stdout, stderr strings.Builder
+	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {
 		t.Fatalf("command %v failed: %v\nstderr: %s", args, err, stderr.String())
 	}
+	return stdout.String()
 }
