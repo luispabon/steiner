@@ -230,3 +230,54 @@ func TestGrepGlobHandlerInvalidPattern(t *testing.T) {
 		t.Errorf("grep handler error = %q, want it to contain %q", err, "invalid glob")
 	}
 }
+
+// TestGrepGlobHandlerWindowsSeparatorPatterns runs the Windows separator rule
+// through the grep handler, which dispatches on the host OS, rather than
+// through the parameterized matcher core.
+func TestGrepGlobHandlerWindowsSeparatorPatterns(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("windows path separators")
+	}
+	root := t.TempDir()
+	mustWriteTree(t, root, "sub/deep/a.txt", grepGlobHandlerNeedle+"\n")
+	mustWriteTree(t, root, "sub/b/x.txt", grepGlobHandlerNeedle+"\n")
+	mustWriteTree(t, root, "sub/b.txt", grepGlobHandlerNeedle+"\n")
+	mustWriteTree(t, root, "top.txt", grepGlobHandlerNeedle+"\n")
+	policy := tool.NewPathPolicy(root, config.PathsConfig{})
+	toolDef := NewGrepTool(Env{WorkDir: root, PathPolicy: &policy})
+
+	tests := []struct {
+		name    string
+		glob    string
+		wants   []string
+		rejects []string
+	}{
+		{
+			name:    "separators name path segments",
+			glob:    `sub\deep\*.txt`,
+			wants:   []string{"sub/deep/a.txt"},
+			rejects: []string{"sub/b.txt", "sub/b/x.txt", "top.txt"},
+		},
+		{
+			name:    "separators convert before brace expansion",
+			glob:    `sub\{deep,b}\*.txt`,
+			wants:   []string{"sub/b/x.txt", "sub/deep/a.txt"},
+			rejects: []string{"top.txt"},
+		},
+		{
+			name:    "backslash is not an escape",
+			glob:    `\*.txt`,
+			rejects: []string{"sub/b.txt", "sub/b/x.txt", "sub/deep/a.txt", "top.txt"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			result := runGrepGlobHandler(t, toolDef, map[string]any{
+				"pattern":     grepGlobHandlerNeedle,
+				"output_mode": "files_with_matches",
+				"glob":        tt.glob,
+			})
+			assertGrepOutputContains(t, result.Output, tt.wants, tt.rejects)
+		})
+	}
+}
