@@ -33,17 +33,15 @@ func providerRelativeWorktreePath(projectRoot, worktreePath string) string {
 		return ""
 	}
 
-	absRoot, err := filepath.Abs(projectRoot)
+	absRoot, err := worktreeRoot(projectRoot)
 	if err != nil {
 		return ""
 	}
-	absRoot = filepath.Clean(absRoot)
 
-	absWorktree, err := filepath.Abs(worktreePath)
+	absWorktree, err := worktreeRoot(worktreePath)
 	if err != nil {
 		return ""
 	}
-	absWorktree = filepath.Clean(absWorktree)
 
 	rel, err := filepath.Rel(absRoot, absWorktree)
 	if err != nil {
@@ -164,32 +162,41 @@ func provisionCodeWorktreeHost(ctx context.Context, projectRoot, agentID string,
 	worktreeMu.Lock()
 	defer worktreeMu.Unlock()
 
-	sanitizedBranch, processHash, err := worktreeIdentityHost(ctx, projectRoot, options)
+	// A root that cannot be canonicalized cannot be matched against Git's
+	// worktree paths, so provisioning fails closed rather than clobbering one.
+	root, err := worktreeRoot(projectRoot)
+	if err != nil {
+		return CodeWorktree{}, fmt.Errorf("provision worktree: %w", errors.Join(ErrWorktreeProvisioning, err))
+	}
+
+	sanitizedBranch, processHash, err := worktreeIdentityHost(ctx, root, options)
 	if err != nil {
 		return CodeWorktree{}, err
 	}
 
 	// Construct the nested worktree path and branch name.
 	relID := filepath.Join(processHash, sanitizedBranch, agentID)
-	worktreePath := filepath.Join(projectRoot, ".steiner", "worktrees", relID)
+	worktreePath := filepath.Join(root, ".steiner", "worktrees", relID)
 	branchName := "delegate/" + strings.ReplaceAll(relID, string(filepath.Separator), "/")
 
 	// Prune stale metadata and remove any existing path at this location.
-	if err := runHostGit(ctx, projectRoot, options, "worktree", "prune"); err != nil {
+	if err := runHostGit(ctx, root, options, "worktree", "prune"); err != nil {
 		return CodeWorktree{}, fmt.Errorf("provision worktree: %w", ErrWorktreeProvisioning)
 	}
 
 	// Refuse to clobber a path that is still a registered worktree: kept
 	// worktrees may hold uncommitted or unmerged work needed by follow_up.
 	// samePath folds case on Windows so a differently-cased projectRoot cannot
-	// slip past this check and delete the registered checkout. A listing error
-	// fails closed because the following RemoveAll could destroy that checkout.
-	registered, err := listWorktreeEntriesHost(ctx, projectRoot, options)
+	// slip past this check and delete the registered checkout, and
+	// sameWorktreeFile catches alias spellings of the same directory. A
+	// listing error fails closed because the following RemoveAll could destroy
+	// that checkout.
+	registered, err := listWorktreeEntriesHost(ctx, root, options)
 	if err != nil {
 		return CodeWorktree{}, fmt.Errorf("provision worktree: %w", errors.Join(ErrWorktreeProvisioning, fmt.Errorf("list registered worktrees: %w", err)))
 	}
 	for _, e := range registered {
-		if samePath(e.Path, worktreePath) {
+		if samePath(e.Path, worktreePath) || sameWorktreeFile(e.Path, worktreePath) {
 			return CodeWorktree{}, fmt.Errorf("provision worktree: %w", errors.Join(ErrWorktreeProvisioning, fmt.Errorf("worktree %s already exists (branch %s); refusing to overwrite", worktreePath, e.Branch)))
 		}
 	}
@@ -205,9 +212,9 @@ func provisionCodeWorktreeHost(ctx context.Context, projectRoot, agentID string,
 	}
 
 	// Create the worktree, branching from current HEAD.
-	if err := runHostGit(ctx, projectRoot, options, "worktree", "add", "-b", branchName, worktreePath, "HEAD"); err != nil {
+	if err := runHostGit(ctx, root, options, "worktree", "add", "-b", branchName, worktreePath, "HEAD"); err != nil {
 		// Best-effort cleanup on failure.
-		_ = runHostGit(ctx, projectRoot, options, "worktree", "prune")
+		_ = runHostGit(ctx, root, options, "worktree", "prune")
 		_ = os.RemoveAll(worktreePath)
 		return CodeWorktree{}, fmt.Errorf("provision worktree: %w", ErrWorktreeProvisioning)
 	}
@@ -215,7 +222,7 @@ func provisionCodeWorktreeHost(ctx context.Context, projectRoot, agentID string,
 	// Verify the worktree was created correctly.
 	if err := verifyCodeWorktreeHost(ctx, worktreePath, branchName, options); err != nil {
 		// Best-effort cleanup on failure.
-		_ = runHostGit(ctx, projectRoot, options, "worktree", "prune")
+		_ = runHostGit(ctx, root, options, "worktree", "prune")
 		_ = os.RemoveAll(worktreePath)
 		return CodeWorktree{}, fmt.Errorf("provision worktree: %w", ErrWorktreeProvisioning)
 	}

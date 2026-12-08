@@ -65,3 +65,4 @@ Result path fields for `read`, `mutate`, `glob`, and `grep`, and delegated `work
 - Atomic file replacement does not sync the parent directory after rename, so a rename may not survive a power loss.
 - There is no PowerShell tool. See [issue #1141](https://github.com/luispabon/steiner/issues/1141).
 - For file tools, `/tmp/x` resolves under the project root on Windows, not to a system temporary directory. Use an explicit Windows path when you need a different location, subject to path policy.
+- A project root reached through a junction, a `subst` drive, or a mapped drive may not match the paths Git reports for worktree list and prune, so delegation worktrees there may be left behind instead of pruned. This fails safe: worktrees are never removed while still registered.

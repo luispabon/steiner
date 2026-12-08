@@ -21,12 +21,16 @@ func ListCodeWorktrees(ctx context.Context, projectRoot string) ([]CodeWorktree,
 
 // ListCodeWorktreesWithHostGit lists delegation-owned worktrees using the supplied host Git options.
 func ListCodeWorktreesWithHostGit(ctx context.Context, projectRoot string, options HostGitOptions) ([]CodeWorktree, error) {
-	entries, err := listWorktreeEntriesHost(ctx, projectRoot, options)
+	root, err := worktreeRoot(projectRoot)
+	if err != nil {
+		return nil, err
+	}
+	entries, err := listWorktreeEntriesHost(ctx, root, options)
 	if err != nil {
 		return nil, err
 	}
 
-	return delegationWorktrees(codeWorktrees(entries), filepath.Clean(filepath.Join(projectRoot, ".steiner", "worktrees"))), nil
+	return delegationWorktrees(codeWorktrees(entries), filepath.Clean(filepath.Join(root, ".steiner", "worktrees"))), nil
 }
 
 // delegationWorktrees keeps entries under delegationPath with a delegate/
@@ -81,6 +85,23 @@ func wrapWorktreeEntries(entries []CodeWorktree, newlineFallback bool) []worktre
 		wrapped[i] = worktreeEntry{CodeWorktree: entry, newlineFallback: newlineFallback}
 	}
 	return wrapped
+}
+
+// canonicalWorktreeEntries resolves each listed path the way worktreeRoot
+// resolves the project root. Git echoes the spelling a worktree was registered
+// with, so an 8.3 short or aliased path would otherwise match neither the root
+// nor the candidate prune path. A path that cannot be resolved keeps its raw
+// spelling; it is then still refused by sameWorktreeFile before any removal.
+func canonicalWorktreeEntries(entries []worktreeEntry) []worktreeEntry {
+	for i := range entries {
+		if !filepath.IsAbs(entries[i].Path) {
+			continue
+		}
+		if resolved, err := worktreeRoot(entries[i].Path); err == nil {
+			entries[i].Path = resolved
+		}
+	}
+	return entries
 }
 
 func codeWorktrees(entries []worktreeEntry) []CodeWorktree {
@@ -144,7 +165,7 @@ func listWorktreeEntriesHost(ctx context.Context, projectRoot string, options Ho
 		if err != nil {
 			return nil, fmt.Errorf("list worktrees: %w", err)
 		}
-		return wrapWorktreeEntries(entries, false), nil
+		return canonicalWorktreeEntries(wrapWorktreeEntries(entries, false)), nil
 	}
 	// Only Git before 2.36, which does not know -z, may fall back.
 	if !isUnsupportedWorktreeListZ(zErr) {
@@ -161,7 +182,7 @@ func listWorktreeEntriesHost(ctx context.Context, projectRoot string, options Ho
 	if err != nil {
 		return nil, fmt.Errorf("list worktrees: %w", errors.Join(zErr, err))
 	}
-	return wrapWorktreeEntries(entries, true), nil
+	return canonicalWorktreeEntries(wrapWorktreeEntries(entries, true)), nil
 }
 
 // isUnsupportedWorktreeListZ reports whether err is Git rejecting the -z

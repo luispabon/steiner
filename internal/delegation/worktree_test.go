@@ -763,8 +763,12 @@ func TestPruneAllCodeWorktrees_RemovesAll(t *testing.T) {
 		t.Fatalf("remaining worktree paths = %v, want exactly [%s]", remainingPaths, repo)
 	}
 	// git reports worktree paths with forward slashes on every platform.
-	if filepath.FromSlash(remainingPaths[0]) != repo {
-		t.Errorf("remaining worktree path = %q, want %q", remainingPaths[0], repo)
+	root, err := worktreeRoot(repo)
+	if err != nil {
+		t.Fatalf("resolve worktree root: %v", err)
+	}
+	if filepath.FromSlash(remainingPaths[0]) != root {
+		t.Errorf("remaining worktree path = %q, want %q", remainingPaths[0], root)
 	}
 }
 
@@ -844,8 +848,9 @@ func TestPruneAllCodeWorktrees_SkipsForeignWorktreeInDelegationPath(t *testing.T
 	}
 	delegationCount := 0
 	foreignFound := false
+	delegationBase := delegationBaseForTest(t, repo)
 	for _, entry := range beforeList {
-		if strings.HasPrefix(entry.Path, filepath.Join(repo, ".steiner", "worktrees")) {
+		if strings.HasPrefix(entry.Path, delegationBase) {
 			if strings.HasPrefix(entry.Branch, "delegate/") {
 				delegationCount++
 			} else if strings.Contains(entry.Path, "foreign-oneshot") {
@@ -1137,7 +1142,7 @@ func TestProvisionCodeWorktree_DetachedHead(t *testing.T) {
 
 	// Verify the worktree's path contains "detached" as the branch-name segment.
 	// Path format: <root>/.steiner/worktrees/<hash>/detached/<agentID>
-	rel, err := filepath.Rel(filepath.Join(repo, ".steiner", "worktrees"), wt.Path)
+	rel, err := filepath.Rel(delegationBaseForTest(t, repo), wt.Path)
 	if err != nil {
 		t.Fatalf("extract relative path: %v", err)
 	}
@@ -1326,6 +1331,19 @@ func TestPruneCodeWorktree_DeletesBranchDespiteCleanupFailure(t *testing.T) {
 }
 
 // Helper functions.
+
+// delegationBaseForTest returns the canonical .steiner/worktrees directory for
+// repo, the spelling Git reports for registered worktrees. Tests that derive a
+// worktree ID must use it rather than repo's own spelling, which may be an 8.3
+// short or aliased form.
+func delegationBaseForTest(t *testing.T, repo string) string {
+	t.Helper()
+	root, err := worktreeRoot(repo)
+	if err != nil {
+		t.Fatalf("resolve worktree root: %v", err)
+	}
+	return filepath.Join(root, ".steiner", "worktrees")
+}
 
 func setupTestRepo(t *testing.T) string {
 	tmpDir := t.TempDir()
