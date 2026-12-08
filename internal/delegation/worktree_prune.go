@@ -86,7 +86,7 @@ func pruneCodeWorktreeLockedHost(ctx context.Context, projectRoot, relID string,
 	// Attempt to remove via git worktree remove. A fallback entry passes
 	// verification only as a directory identity, not as a registered worktree,
 	// so any removal error there fails closed before cleanup.
-	err = runHostGit(ctx, projectRoot, options, "worktree", "remove", "--force", worktreePath)
+	err = runHostGit(ctx, root, options, "worktree", "remove", "--force", worktreePath)
 	if err := removalError(foundEntry.newlineFallback, err); err != nil {
 		return false, err
 	}
@@ -104,7 +104,7 @@ func pruneCodeWorktreeLockedHost(ctx context.Context, projectRoot, relID string,
 
 	// Delete the branch ref if it exists and is non-empty.
 	if foundEntry.Branch != "" {
-		if err := runHostGit(ctx, projectRoot, options, "branch", "-D", foundEntry.Branch); err != nil && !isGitBranchNotFound(err) {
+		if err := runHostGit(ctx, root, options, "branch", "-D", foundEntry.Branch); err != nil && !isGitBranchNotFound(err) {
 			cleanupErrs = append(cleanupErrs, err)
 		}
 	}
@@ -164,11 +164,23 @@ func verifyFallbackWorktreeEntry(ctx context.Context, entry CodeWorktree, option
 // worktrees. Both sides are canonicalized like every other worktree root so a
 // short or aliased spelling of the same directory still matches; Windows also
 // folds case because the same directory can be spelled with different casing
-// across calls, while other hosts compare exactly.
+// across calls, while other hosts compare exactly. A path that cannot be
+// resolved may still name a protected worktree, so it counts as protected:
+// skipping a prune is recoverable, removing kept work is not.
 func isProtectedWorktree(path string, protected []string) bool {
-	path = canonicalWorktreePath(path)
+	if len(protected) == 0 {
+		return false
+	}
+	resolvedPath, err := worktreeRoot(path)
+	if err != nil {
+		return true
+	}
 	for _, candidate := range protected {
-		if samePath(path, canonicalWorktreePath(candidate)) {
+		resolvedCandidate, err := worktreeRoot(candidate)
+		if err != nil {
+			return true
+		}
+		if samePath(resolvedPath, resolvedCandidate) {
 			return true
 		}
 	}
@@ -176,7 +188,8 @@ func isProtectedWorktree(path string, protected []string) bool {
 }
 
 // canonicalWorktreePath resolves path's aliases, falling back to its cleaned
-// spelling so an unresolvable protected path keeps the comparison it had before.
+// spelling so callers that only need a comparable path keep the spelling they
+// had. Callers that must fail closed resolve through worktreeRoot instead.
 func canonicalWorktreePath(path string) string {
 	resolved, err := worktreeRoot(path)
 	if err != nil {

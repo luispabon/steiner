@@ -196,7 +196,15 @@ func provisionCodeWorktreeHost(ctx context.Context, projectRoot, agentID string,
 		return CodeWorktree{}, fmt.Errorf("provision worktree: %w", errors.Join(ErrWorktreeProvisioning, fmt.Errorf("list registered worktrees: %w", err)))
 	}
 	for _, e := range registered {
-		if samePath(e.Path, worktreePath) || sameWorktreeFile(e.Path, worktreePath) {
+		same := samePath(e.Path, worktreePath)
+		if !same {
+			var statErr error
+			same, statErr = sameWorktreeFile(e.Path, worktreePath)
+			if statErr != nil {
+				return CodeWorktree{}, fmt.Errorf("provision worktree: %w", errors.Join(ErrWorktreeProvisioning, fmt.Errorf("compare worktree identity: %w", statErr)))
+			}
+		}
+		if same {
 			return CodeWorktree{}, fmt.Errorf("provision worktree: %w", errors.Join(ErrWorktreeProvisioning, fmt.Errorf("worktree %s already exists (branch %s); refusing to overwrite", worktreePath, e.Branch)))
 		}
 	}

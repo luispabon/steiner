@@ -1335,14 +1335,19 @@ func TestPruneCodeWorktree_DeletesBranchDespiteCleanupFailure(t *testing.T) {
 // delegationBaseForTest returns the canonical .steiner/worktrees directory for
 // repo, the spelling Git reports for registered worktrees. Tests that derive a
 // worktree ID must use it rather than repo's own spelling, which may be an 8.3
-// short or aliased form.
+// short or aliased form. It resolves symlinks independently of production
+// worktreeRoot so these tests do not compare production code with itself.
 func delegationBaseForTest(t *testing.T, repo string) string {
 	t.Helper()
-	root, err := worktreeRoot(repo)
+	abs, err := filepath.Abs(repo)
 	if err != nil {
 		t.Fatalf("resolve worktree root: %v", err)
 	}
-	return filepath.Join(root, ".steiner", "worktrees")
+	resolved, err := filepath.EvalSymlinks(abs)
+	if err != nil {
+		t.Fatalf("resolve worktree root symlinks: %v", err)
+	}
+	return filepath.Join(resolved, ".steiner", "worktrees")
 }
 
 func setupTestRepo(t *testing.T) string {

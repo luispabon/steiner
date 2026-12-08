@@ -40,6 +40,23 @@ func TestIsProtectedWorktree_CaseSemantics(t *testing.T) {
 	}
 }
 
+// TestIsProtectedWorktree_FailsClosedOnUnresolvablePath proves an unresolvable
+// protected entry or candidate counts as protected: it may still name the kept
+// worktree, and skipping a prune is recoverable while removing kept work is not.
+func TestIsProtectedWorktree_FailsClosedOnUnresolvablePath(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "agent")
+	unresolvable := "bad\x00path"
+	if _, err := worktreeRoot(unresolvable); err == nil {
+		t.Fatalf("test invariant: %q resolves on this host", unresolvable)
+	}
+	if !isProtectedWorktree(path, []string{unresolvable}) {
+		t.Error("unresolvable protected entry must count as protected")
+	}
+	if !isProtectedWorktree(unresolvable, []string{path}) {
+		t.Error("unresolvable candidate path must count as protected")
+	}
+}
+
 // TestPruneCodeWorktree_CaseVariantPath exercises the prune lookup with a
 // relID whose casing differs from the registered path. Windows removes the
 // worktree; Unix leaves it because the paths are distinct there.
