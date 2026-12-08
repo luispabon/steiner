@@ -290,28 +290,40 @@ func TestWindowsProcessTreeFallback(t *testing.T) {
 }
 
 // TestWindowsIsExpectedShutdownErr pins the classifier against real process exit
-// statuses: only the holder's Job Object sentinel is an expected shutdown, so a
-// crashed server or the direct-kill fallback still surfaces from Close.
+// statuses and joined errors: only a tree whose branches are all the holder's Job
+// Object sentinel is a forced termination, and only a tree whose branches are all
+// expected outcomes is suppressed, so a crashed server or the direct-kill
+// fallback still surfaces from Close.
 func TestWindowsIsExpectedShutdownErr(t *testing.T) {
 	const crashStatus uint32 = 0xC0000005 // STATUS_ACCESS_VIOLATION
+	sentinel := func() error { return exitCodeErr(t, forcedShutdownExitCode) }
 	for _, tc := range []struct {
-		name string
-		err  error
-		want bool
+		name     string
+		err      error
+		forced   bool
+		expected bool
 	}{
-		{"job termination sentinel", exitCodeErr(t, forcedShutdownExitCode), true},
-		{"wrapped sentinel", fmt.Errorf("close session: %w", exitCodeErr(t, forcedShutdownExitCode)), true},
-		{"exit status 1", exitCodeErr(t, 1), false},
-		{"crash status", exitCodeErr(t, crashStatus), false},
-		{"sentinel text only", fmt.Errorf("exit status %d", forcedShutdownExitCode), false},
-		{"sentinel joined with a failure", errors.Join(exitCodeErr(t, forcedShutdownExitCode), errors.New("write failed")), false},
+		{name: "job termination sentinel", err: sentinel(), forced: true, expected: true},
+		{name: "wrapped sentinel", err: fmt.Errorf("close session: %w", sentinel()), forced: true, expected: true},
+		{name: "exit status 1", err: exitCodeErr(t, 1), forced: false, expected: false},
+		{name: "crash status", err: exitCodeErr(t, crashStatus), forced: false, expected: false},
+		{name: "sentinel text only", err: fmt.Errorf("exit status %d", forcedShutdownExitCode), forced: false, expected: false},
+		{name: "sentinel joined with a failure", err: errors.Join(sentinel(), errors.New("write failed")), forced: false, expected: false},
+		{name: "wrapped joined sentinel with a failure", err: fmt.Errorf("close session: %w", errors.Join(sentinel(), errors.New("write failed"))), forced: false, expected: false},
+		{name: "all sentinel join", err: errors.Join(sentinel(), sentinel()), forced: true, expected: true},
+		{name: "wrapped all sentinel join", err: fmt.Errorf("close session: %w", errors.Join(sentinel(), sentinel())), forced: true, expected: true},
+		{name: "exit status 1 joined with EOF", err: errors.Join(exitCodeErr(t, 1), io.EOF), forced: false, expected: false},
+		{name: "exit status 1 joined with canceled", err: errors.Join(exitCodeErr(t, 1), context.Canceled), forced: false, expected: false},
+		{name: "wrapped exit status 1 joined with EOF", err: fmt.Errorf("close: %w", errors.Join(exitCodeErr(t, 1), io.EOF)), forced: false, expected: false},
+		{name: "all expected join", err: errors.Join(io.EOF, context.Canceled), forced: false, expected: true},
+		{name: "wrapped all expected join", err: fmt.Errorf("close: %w", errors.Join(io.EOF, sentinel())), forced: false, expected: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := isForcedTerminationErr(tc.err); got != tc.want {
-				t.Errorf("isForcedTerminationErr(%v) = %v, want %v", tc.err, got, tc.want)
+			if got := isForcedTerminationErr(tc.err); got != tc.forced {
+				t.Errorf("isForcedTerminationErr(%v) = %v, want %v", tc.err, got, tc.forced)
 			}
-			if got := isExpectedShutdownErr(tc.err); got != tc.want {
-				t.Errorf("isExpectedShutdownErr(%v) = %v, want %v", tc.err, got, tc.want)
+			if got := isExpectedShutdownErr(tc.err); got != tc.expected {
+				t.Errorf("isExpectedShutdownErr(%v) = %v, want %v", tc.err, got, tc.expected)
 			}
 		})
 	}

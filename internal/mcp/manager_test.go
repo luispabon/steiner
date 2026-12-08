@@ -654,12 +654,13 @@ func TestManagerConnect(t *testing.T) {
 
 // TestIsExpectedShutdownErr keeps the shutdown filter narrow: outcomes the
 // shutdown itself causes stay filtered, while a real process failure, including
-// exit status 1, still surfaces from Close.
+// exit status 1, still surfaces from Close even when it is joined with an
+// expected outcome.
 func TestIsExpectedShutdownErr(t *testing.T) {
 	if !isExpectedShutdownErr(nil) {
 		t.Error("nil error is not treated as an expected shutdown")
 	}
-	for _, err := range []error{io.EOF, context.Canceled} {
+	for _, err := range []error{io.EOF, context.Canceled, fmt.Errorf("read: %w", io.EOF)} {
 		if !isExpectedShutdownErr(err) {
 			t.Errorf("isExpectedShutdownErr(%v) = false, want true", err)
 		}
@@ -667,6 +668,11 @@ func TestIsExpectedShutdownErr(t *testing.T) {
 	for _, text := range []string{"signal: killed", "no such process"} {
 		if !isExpectedShutdownErr(errors.New(text)) {
 			t.Errorf("isExpectedShutdownErr(%q) = false, want true", text)
+		}
+	}
+	for _, err := range []error{errors.Join(io.EOF, context.Canceled), fmt.Errorf("close: %w", errors.Join(io.EOF, context.Canceled))} {
+		if !isExpectedShutdownErr(err) {
+			t.Errorf("isExpectedShutdownErr(%v) = false, want true", err)
 		}
 	}
 
@@ -677,6 +683,19 @@ func TestIsExpectedShutdownErr(t *testing.T) {
 		}
 		if isForcedTerminationErr(err) {
 			t.Errorf("isForcedTerminationErr(%v) = true, want false", err)
+		}
+	})
+
+	t.Run("exit status 1 joined with an expected outcome is unexpected", func(t *testing.T) {
+		exitErr := exitCodeErr(t, 1)
+		for _, err := range []error{
+			errors.Join(exitErr, io.EOF),
+			errors.Join(exitErr, context.Canceled),
+			fmt.Errorf("close: %w", errors.Join(exitErr, io.EOF)),
+		} {
+			if isExpectedShutdownErr(err) {
+				t.Errorf("isExpectedShutdownErr(%v) = true, want false", err)
+			}
 		}
 	})
 

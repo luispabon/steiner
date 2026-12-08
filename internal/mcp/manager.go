@@ -409,17 +409,34 @@ func (m *Manager) close() error {
 	}
 }
 
-// isExpectedShutdownErr reports whether err is a normal shutdown outcome:
-// io.EOF from a server that exited on stdin close, context.Canceled from the
-// cancelled manager context, "signal: killed" from reaping a process group
-// the shutdown SIGKILLed (exec.Cmd WaitError), os.ErrProcessDone / "no such
-// process" from exec.Cmd.Cancel racing a process that exited on its own during
-// concurrent shutdown, or the Windows Job Object forced-termination exit status.
-// Anything else, including any other exit status, is unexpected and must
-// surface.
+// isExpectedShutdownErr reports whether err, and every branch of every error it
+// unwraps or joins, is a normal shutdown outcome: io.EOF from a server that
+// exited on stdin close, context.Canceled from the cancelled manager context,
+// "signal: killed" from reaping a process group the shutdown SIGKILLed
+// (exec.Cmd WaitError), os.ErrProcessDone / "no such process" from
+// exec.Cmd.Cancel racing a process that exited on its own during concurrent
+// shutdown, or the Windows Job Object forced-termination exit status. A joined
+// error is expected only when all of its branches are, so a real failure beside
+// an expected outcome still surfaces. Anything else, including any other exit
+// status, is unexpected.
 func isExpectedShutdownErr(err error) bool {
 	if err == nil {
 		return true
+	}
+	if joined, ok := err.(interface{ Unwrap() []error }); ok {
+		children := joined.Unwrap()
+		if len(children) == 0 {
+			return false
+		}
+		for _, child := range children {
+			if !isExpectedShutdownErr(child) {
+				return false
+			}
+		}
+		return true
+	}
+	if cause := errors.Unwrap(err); cause != nil {
+		return isExpectedShutdownErr(cause)
 	}
 	if errors.Is(err, io.EOF) || errors.Is(err, context.Canceled) || errors.Is(err, os.ErrProcessDone) {
 		return true
