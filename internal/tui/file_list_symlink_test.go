@@ -48,8 +48,11 @@ func symlinkTestRoot(t *testing.T, rels []string) string {
 	return linkRoot
 }
 
-// slashEntries converts walk entries to slash form, so assertions compare path
-// structure rather than the OS-native separator walkDirEntries emits.
+// slashEntries converts walk entries to slash form. walkDirEntries emits native
+// separators for files but a literal "/" for directories, so its Windows output
+// is mixed (src\.steiner/); comparing in slash form hides that mix. Assert exact
+// strings and drop this helper once walkDirEntries returns filepath.ToSlash(rel)
+// for both branches.
 func slashEntries(entries []string) []string {
 	out := make([]string, len(entries))
 	for i, entry := range entries {
