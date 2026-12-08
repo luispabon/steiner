@@ -95,8 +95,8 @@ func TestWorktreeIDBaseShortRoot(t *testing.T) {
 	}
 }
 
-// TestWorktreesListShortRootIDs lists worktrees with the project root spelled
-// as an 8.3 short name, the form Windows CI starts from.
+// TestWorktreesListShortRootIDs lists and prunes worktrees with the project
+// root spelled as an 8.3 short name, the form Windows CI starts from.
 func TestWorktreesListShortRootIDs(t *testing.T) {
 	longDir, shortDir := shortRootFixture(t)
 	initRepoAt(t, longDir)
@@ -106,22 +106,7 @@ func TestWorktreesListShortRootIDs(t *testing.T) {
 		t.Fatalf("provision worktree: %v", err)
 	}
 
-	cmd := newWorktreesCommand(&cliFlags{})
-	cmd.SetContext(context.Background())
-	var out bytes.Buffer
-	cmd.SetOut(&out)
-	if err := runWorktreesList(cmd, shortDir); err != nil {
-		t.Fatalf("list worktrees: %v", err)
-	}
-
-	if strings.Contains(out.String(), "no worktrees provisioned") {
-		// internal/delegation still matches Git's realpath listing against the
-		// short root (T2 of step-17.8); with no row listed there is no ID to
-		// check here.
-		t.Skip("needs the pending T2 delegation project-root canonicalization")
-	}
-
-	ids := worktreeListIDs(t, out.String())
+	ids := listShortRootIDs(t, shortDir)
 	if len(ids) != 1 {
 		t.Fatalf("listed %d worktree IDs (%q), want 1", len(ids), ids)
 	}
@@ -131,6 +116,41 @@ func TestWorktreesListShortRootIDs(t *testing.T) {
 	if !strings.HasSuffix(filepath.Clean(wt.Path), ids[0]) {
 		t.Errorf("worktree ID %q does not name %q", ids[0], wt.Path)
 	}
+
+	// The ID printed from the short root must prune the worktree it names.
+	cmd := newWorktreesCommand(&cliFlags{})
+	cmd.SetContext(context.Background())
+	var out bytes.Buffer
+	cmd.SetOut(&out)
+	if err := runWorktreesPrune(cmd, shortDir, ids[0]); err != nil {
+		t.Fatalf("prune worktree %q: %v", ids[0], err)
+	}
+	if want := "removed worktree: " + ids[0]; !strings.Contains(out.String(), want) {
+		t.Errorf("prune output = %q, want it to contain %q", out.String(), want)
+	}
+	if _, err := os.Stat(wt.Path); !os.IsNotExist(err) {
+		t.Errorf("worktree path %q still exists after prune (stat error = %v)", wt.Path, err)
+	}
+	if ids = listShortRootIDs(t, shortDir); len(ids) != 0 {
+		t.Errorf("listed %d worktree IDs (%q) after prune, want 0", len(ids), ids)
+	}
+}
+
+// listShortRootIDs returns the IDs a worktrees listing prints with the project
+// root spelled as an 8.3 short name.
+func listShortRootIDs(t *testing.T, projectRoot string) []string {
+	t.Helper()
+	cmd := newWorktreesCommand(&cliFlags{})
+	cmd.SetContext(context.Background())
+	var out bytes.Buffer
+	cmd.SetOut(&out)
+	if err := runWorktreesList(cmd, projectRoot); err != nil {
+		t.Fatalf("list worktrees: %v", err)
+	}
+	if strings.Contains(out.String(), "no worktrees provisioned") {
+		return nil
+	}
+	return worktreeListIDs(t, out.String())
 }
 
 // worktreeListIDs returns the ID column of a worktrees listing.
