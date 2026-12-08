@@ -10,12 +10,14 @@ import (
 )
 
 // WriteWrapper writes an executable shell script named name into dir that
-// re-execs the binary at exe with envVar=1 and returns its path and nil env.
-// Callers use os.Executable() for exe, or a path valid inside a sandbox. exec
-// keeps the PID, so process-reaping tests see the helper itself rather than a
-// shell. The race runtime's exit sleep is disabled for the helper: it has no
-// late race reports worth waiting for and would otherwise add ~100ms to every
-// spawn. The script sets envVar itself, so callers must not add it.
+// re-execs the binary at exe with envVar=1 and returns its path. Callers use
+// os.Executable() for exe, or a path valid inside a sandbox. exec keeps the
+// PID, so process-reaping tests see the helper itself rather than a shell. The
+// race runtime's exit sleep is disabled for the helper: it has no late race
+// reports worth waiting for and would otherwise add ~100ms to every spawn.
+//
+// The returned env is nil: the script sets envVar itself, so callers must not
+// add it. An existing file at the wrapper path is overwritten.
 func WriteWrapper(dir, name, envVar, exe string) (string, []string, error) {
 	quoted := "'" + strings.ReplaceAll(exe, "'", `'\''`) + "'"
 	path := filepath.Join(dir, name)

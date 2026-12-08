@@ -4,8 +4,10 @@ package fixtureserver
 
 import (
 	"bytes"
+	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -98,14 +100,65 @@ func TestWriteWrapperWindowsCopyFailureLeavesNoArtifact(t *testing.T) {
 		t.Fatalf("create source dir: %v", err)
 	}
 
+	// Windows opens directories as files, so the destination is created and the
+	// copy, not the open, fails; the assertion below pins that branch.
 	path, env, err := WriteWrapper(dir, "fixtureserver", Env, src)
 	if err == nil {
 		t.Fatal("WriteWrapper from directory: want error, got nil")
+	}
+	if !strings.Contains(err.Error(), "copy wrapper") {
+		t.Fatalf("error = %v, want copy wrapper failure", err)
 	}
 	if path != "" || env != nil {
 		t.Errorf("path = %q, env = %q; want empty path and nil env", path, env)
 	}
 	assertNoArtifact(t, dir)
+}
+
+func TestDiscardPartialWrapperRemovesFile(t *testing.T) {
+	dir := t.TempDir()
+	artifact := filepath.Join(dir, "fixtureserver.exe")
+	if err := os.WriteFile(artifact, []byte("partial"), 0o644); err != nil {
+		t.Fatalf("write artifact: %v", err)
+	}
+	cause := errors.New("copy wrapper: boom")
+
+	err := discardPartialWrapper(artifact, nil, cause)
+	if !errors.Is(err, cause) {
+		t.Errorf("error = %v, want %v", err, cause)
+	}
+	assertNoArtifact(t, dir)
+}
+
+func TestDiscardPartialWrapperJoinsCleanupErrors(t *testing.T) {
+	dir := t.TempDir()
+	artifact := filepath.Join(dir, "fixtureserver.exe")
+	if err := os.Mkdir(artifact, 0o755); err != nil {
+		t.Fatalf("create artifact dir: %v", err)
+	}
+	// Non-empty directories cannot be removed, forcing the removal error.
+	if err := os.WriteFile(filepath.Join(artifact, "inner"), []byte("x"), 0o644); err != nil {
+		t.Fatalf("write inner file: %v", err)
+	}
+	closed, err := os.CreateTemp(dir, "closed")
+	if err != nil {
+		t.Fatalf("create temp file: %v", err)
+	}
+	if err := closed.Close(); err != nil {
+		t.Fatalf("close temp file: %v", err)
+	}
+	cause := errors.New("copy wrapper: boom")
+
+	err = discardPartialWrapper(artifact, closed, cause)
+	if !errors.Is(err, cause) {
+		t.Errorf("error = %v, want it to wrap %v", err, cause)
+	}
+	if !errors.Is(err, os.ErrClosed) {
+		t.Errorf("error = %v, want it to join the close error %v", err, os.ErrClosed)
+	}
+	if !strings.Contains(err.Error(), "remove partial wrapper") {
+		t.Errorf("error = %v, want it to report the removal failure", err)
+	}
 }
 
 func assertNoArtifact(t *testing.T, dir string) {

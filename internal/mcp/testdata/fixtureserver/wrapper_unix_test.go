@@ -48,26 +48,13 @@ func TestWriteWrapperUnix(t *testing.T) {
 	}
 }
 
-func TestWriteWrapperUnixQuotesExePath(t *testing.T) {
+func TestWriteWrapperUnixExecsQuotedPath(t *testing.T) {
 	dir := t.TempDir()
-	exe := filepath.Join(dir, "it's a test binary")
-	path, _, err := WriteWrapper(dir, "fixtureserver", Env, exe)
-	if err != nil {
-		t.Fatalf("WriteWrapper: %v", err)
+	targetDir := filepath.Join(dir, "it's a dir")
+	if err := os.Mkdir(targetDir, 0o755); err != nil {
+		t.Fatalf("create target dir: %v", err)
 	}
-	data, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatalf("read wrapper: %v", err)
-	}
-	quoted := `it'\''s a test binary'`
-	if !strings.Contains(string(data), quoted) {
-		t.Errorf("script %q does not contain quoted exe suffix %q", data, quoted)
-	}
-}
-
-func TestWriteWrapperUnixExecsInPlace(t *testing.T) {
-	dir := t.TempDir()
-	target := filepath.Join(dir, "target")
+	target := filepath.Join(targetDir, "target")
 	script := "#!/bin/sh\nprintf '%s\\n' \"${STEINER_MCP_FIXTURE_SERVER:-unset}\" \"$@\"\n"
 	if err := os.WriteFile(target, []byte(script), 0o755); err != nil {
 		t.Fatalf("write target: %v", err)
