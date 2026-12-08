@@ -22,7 +22,6 @@ import (
 )
 
 const (
-	treeHelperEnv       = "STEINER_MCP_TREE_HELPER"
 	treeHelperRecordEnv = "STEINER_MCP_TREE_RECORD"
 
 	treeHelperRoot          = "root"

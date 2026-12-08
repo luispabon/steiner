@@ -1042,9 +1042,9 @@ func TestFixtureEnv(t *testing.T) {
 }
 
 const (
-	fixtureWrapperChildEnv = "STEINER_MCP_FIXTURE_WRAPPER_CHILD"
-	fixtureWrapperTimeout  = 30 * time.Second
-	fixtureWrapperLostMsg  = "fixture wrapper ran the test binary instead of the fixture server"
+	fixtureWrapperTimeout = 30 * time.Second
+	fixtureWrapperLostMsg = "fixture wrapper ran the test binary instead of the fixture server"
+	fixtureReentryMsg     = "fixture test binary re-entered without the fixture marker"
 )
 
 // TestFixtureWrapperHelperProcess is TestFixtureWrapper's re-entry target. A
@@ -1126,6 +1126,40 @@ func TestFixtureWrapperMissingEnvFails(t *testing.T) {
 	}
 }
 
+// TestFixtureReentryWithoutEnvFails launches the copied fixture binary with the
+// parent sentinel inherited but without the fixture marker. TestMain must reject
+// it before m.Run, so the run stays bounded instead of starting the suite.
+func TestFixtureReentryWithoutEnvFails(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("the Unix wrapper script sets the fixture marker itself")
+	}
+	if os.Getenv(fixtureParentEnv) == "" {
+		t.Fatalf("parent sentinel %s is not set; TestMain did not run", fixtureParentEnv)
+	}
+	dir := t.TempDir()
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatalf("resolve test executable: %v", err)
+	}
+	path, _, err := fixtureserver.WriteWrapper(dir, "fixtureserver", fixtureserver.Env, exe)
+	if err != nil {
+		t.Fatalf("WriteWrapper: %v", err)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), fixtureWrapperTimeout)
+	defer cancel()
+	// os.Environ carries the parent sentinel and deliberately no fixture marker.
+	cmd := exec.CommandContext(ctx, path)
+	cmd.Env = os.Environ()
+	out, err := cmd.CombinedOutput()
+	if err == nil {
+		t.Fatalf("copied fixture without %s exited 0, want the re-entry failure:\n%s", fixtureserver.Env, out)
+	}
+	if !strings.Contains(string(out), fixtureReentryMsg) {
+		t.Errorf("output does not report the missing fixture marker:\n%s", out)
+	}
+}
+
 // TestCachedFixtureEnvReachesServer proves TestMain's cached env is what
 // launches the fixture: the session connects only when the wrapper marker
 // survives buildFixture and fixtureEnv, with no test-side injection.
@@ -1151,9 +1185,26 @@ func TestCachedFixtureEnvReachesServer(t *testing.T) {
 // go tool allows only one TestMain per test binary, so the external package
 // reads the shared path instead of defining its own.
 func TestMain(m *testing.M) {
+	// A correctly spawned fixture (Unix script or Windows copy with the marker
+	// env) becomes the server here, before the re-entry sentinel is consulted.
 	if os.Getenv(fixtureserver.Env) == "1" {
 		fixtureserver.Main()
 		os.Exit(0)
+	}
+	// Intentional helper children carry their own marker and run one selected
+	// test; they inherit the parent sentinel and must not be rejected.
+	if helperChild() {
+		os.Exit(m.Run())
+	}
+	// Any other copy that inherited the sentinel started in test mode without
+	// the fixture marker, so it would run the suite recursively. Fail first.
+	if os.Getenv(fixtureParentEnv) != "" {
+		fmt.Fprintf(os.Stderr, "%s: %s is not set\n", fixtureReentryMsg, fixtureserver.Env)
+		os.Exit(1)
+	}
+	if err := os.Setenv(fixtureParentEnv, "1"); err != nil {
+		fmt.Fprintf(os.Stderr, "set %s: %v\n", fixtureParentEnv, err)
+		os.Exit(1)
 	}
 	dir, err := os.MkdirTemp("", "steiner-mcp-fixture")
 	if err != nil {
@@ -1189,6 +1240,13 @@ func TestMain(m *testing.M) {
 		fmt.Fprintln(os.Stderr, err)
 	}
 	os.Exit(code)
+}
+
+// helperChild reports whether this copy was launched to run an intentional
+// helper test: the wrapper negative control or a Windows process-tree helper.
+// Fixture children are recognized before this check.
+func helperChild() bool {
+	return os.Getenv(fixtureWrapperChildEnv) != "" || os.Getenv(treeHelperEnv) != ""
 }
 
 // buildFixture returns the fixture server wrapper written by TestMain.
