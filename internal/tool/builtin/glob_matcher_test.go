@@ -140,7 +140,9 @@ func TestGlobMatcherUnmatchedBraceAdvice(t *testing.T) {
 		if !errors.Is(err, globexpand.ErrUnmatchedBrace) {
 			t.Fatalf("compileGlobMatcherFor error = %v, want globexpand.ErrUnmatchedBrace", err)
 		}
-		if err != globexpand.ErrUnmatchedBrace {
+		// With errors.Is above, a nil Unwrap pins the sentinel itself; errorlint
+		// rejects comparing it with !=.
+		if unwrapped := errors.Unwrap(err); unwrapped != nil {
 			t.Errorf("compileGlobMatcherFor error = %v, want the shared error unchanged", err)
 		}
 		if msg := err.Error(); !strings.Contains(msg, `\{`) || strings.Contains(msg, "[{]") {
