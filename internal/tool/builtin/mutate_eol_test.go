@@ -154,6 +154,37 @@ func TestMutateLineEndingApplyMatches(t *testing.T) {
 	}
 }
 
+func TestMutateEOLAssertionMatches(t *testing.T) {
+	tests := []struct {
+		name    string
+		content string
+		text    string
+		want    int
+	}{
+		{name: "raw exact match", content: "a\nb", text: "a\nb", want: 1},
+		{name: "raw multiple matches", content: "x\nx\n", text: "x\n", want: 2},
+		{name: "raw exact tier wins over the view", content: "x\nx\r\n", text: "x\n", want: 1},
+		{name: "raw split crlf pair is retained", content: "x\r\n", text: "x\r", want: 1},
+		{name: "raw split lf pair is retained", content: "x\r\n", text: "\n", want: 1},
+		{name: "raw whole crlf pair", content: "x\r\n", text: "\r\n", want: 1},
+		{name: "no match without lf", content: "a\nb", text: "zz", want: 0},
+		{name: "no normalized match", content: "a\r\nb", text: "zz\n", want: 0},
+		{name: "lf text matches crlf file", content: "a\r\nb\r\n", text: "a\nb", want: 1},
+		{name: "lf text matches all crlf occurrences", content: "a\r\nb\r\na\r\nb\r\n", text: "a\nb\n", want: 2},
+		{name: "crlf text matches lf file", content: "a\nb\n", text: "a\r\nb", want: 1},
+		{name: "empty text keeps bytes count on content", content: "abc", text: "", want: 4},
+		{name: "empty text keeps bytes count on empty content", content: "", text: "", want: 1},
+		{name: "lf text uses raw non-overlapping count", content: "a\n\n\nb", text: "\n\n", want: 1},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := countAssertionMatches([]byte(tt.content), tt.text); got != tt.want {
+				t.Errorf("countAssertionMatches(%q, %q) = %d, want %d", tt.content, tt.text, got, tt.want)
+			}
+		})
+	}
+}
+
 func TestMutateEOLNormalizeWrite(t *testing.T) {
 	tests := []struct {
 		name     string

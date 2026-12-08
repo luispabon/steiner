@@ -603,6 +603,16 @@ func createOperation(content string) map[string]any {
 	return map[string]any{"type": "create", "path": "note.txt", "content": content}
 }
 
+func withAssertPresent(op map[string]any, text string) map[string]any {
+	op["assert_present"] = []any{text}
+	return op
+}
+
+func withAssertAbsent(op map[string]any, text string) map[string]any {
+	op["assert_absent"] = []any{text}
+	return op
+}
+
 // TestMutateReplaceLineEndings covers the CRLF tiers: exact raw matches first,
 // LF-normalised matching only when none survive, and normalised replacement
 // text that adopts the matched region's or the file's line ending.
@@ -721,9 +731,10 @@ func TestMutateReplaceLineEndings(t *testing.T) {
 		},
 		{
 			name:       "replace_all counts only kept exact matches",
-			initial:    "x\r\n\n\n",
+			initial:    "x\r\n\n\n\n\n",
 			operations: []any{replaceAllOperation("\n\n", "N")},
-			want:       "x\r\nN",
+			want:       "x\r\nNN",
+			wantMatch:  2,
 		},
 		{
 			name:       "ambiguous LF tier reports the tiered count",
@@ -791,6 +802,7 @@ func TestMutateWriteLineEndings(t *testing.T) {
 		seeded     bool
 		operations []any
 		want       string
+		wantPath   string // defaults to note.txt
 	}{
 		{
 			name:       "write LF content over CRLF-dominant file gives CRLF",
@@ -841,8 +853,28 @@ func TestMutateWriteLineEndings(t *testing.T) {
 		},
 		{
 			name:       "write after write in one batch uses the original",
-			operations: []any{writeOperation("a\nb\n"), writeOperation("c\nd\n")},
+			initial:    "one\ntwo\n",
+			seeded:     true,
+			operations: []any{writeOperation("r\r\nq\r\n"), writeOperation("c\nd\n")},
 			want:       "c\nd\n",
+		},
+		{
+			name:       "delete then write keeps the original path dominance",
+			initial:    "one\r\ntwo\r\n",
+			seeded:     true,
+			operations: []any{map[string]any{"type": "delete_file", "path": "note.txt"}, writeOperation("a\nb\n")},
+			want:       "a\r\nb\r\n",
+		},
+		{
+			name:    "move then write sees no destination original",
+			initial: "one\r\ntwo\r\n",
+			seeded:  true,
+			operations: []any{
+				map[string]any{"type": "move", "from": "note.txt", "to": "moved.txt"},
+				map[string]any{"type": "write", "path": "moved.txt", "content": "a\nb\n"},
+			},
+			want:     "a\nb\n",
+			wantPath: "moved.txt",
 		},
 		{
 			name:       "replace after write uses current content dominance",
@@ -873,6 +905,114 @@ func TestMutateWriteLineEndings(t *testing.T) {
 				}
 			}
 			got := runMutate(t, newMutateTestTool(t, root), map[string]any{"operations": tt.operations})
+			if got.OperationsFailed != 0 {
+				t.Fatalf("mutate failed: %#v", got)
+			}
+			wantPath := "note.txt"
+			if tt.wantPath != "" {
+				wantPath = tt.wantPath
+			}
+			assertFile(t, filepath.Join(root, wantPath), tt.want)
+		})
+	}
+}
+
+// TestMutateAssertionLineEndings covers the assertion LF fallback: raw bytes
+// are counted first, so guards that catch a bare CR stay strict, and LF text
+// that only exists in the LF view still counts.
+func TestMutateAssertionLineEndings(t *testing.T) {
+	tests := []struct {
+		name       string
+		initial    string
+		seeded     bool
+		operations []any
+		want       string
+		wantError  string
+		wantAlso   string
+	}{
+		{
+			name:       "assert_present LF text after write normalization",
+			initial:    "one\r\ntwo\r\n",
+			seeded:     true,
+			operations: []any{withAssertPresent(writeOperation("a\nb\n"), "a\nb")},
+			want:       "a\r\nb\r\n",
+		},
+		{
+			name:       "assert_present LF text after replace normalization",
+			initial:    "a\r\nb\r\n",
+			seeded:     true,
+			operations: []any{withAssertPresent(replaceOperation("a", "X\nY"), "X\nY")},
+			want:       "X\r\nY\r\nb\r\n",
+		},
+		{
+			name:       "assert_absent LF text fails on the CRLF form",
+			initial:    "a\r\nb\r\n",
+			seeded:     true,
+			operations: []any{withAssertAbsent(writeOperation("a\r\nb\r\n"), "a\nb")},
+			wantError:  "assert_absent failed",
+			wantAlso:   "found 1 matches",
+		},
+		{
+			name:       "assert_absent keeps the raw split CR guard",
+			initial:    "x\r\n",
+			seeded:     true,
+			operations: []any{withAssertAbsent(writeOperation("x\r\n"), "x\r")},
+			wantError:  "assert_absent failed",
+			wantAlso:   "found 1 matches",
+		},
+		{
+			name:       "assert_present CRLF text matches an LF file",
+			initial:    "a\nb\n",
+			seeded:     true,
+			operations: []any{withAssertPresent(writeOperation("a\nb\n"), "a\r\nb")},
+			want:       "a\nb\n",
+		},
+		{
+			name:       "LF file assertions unchanged",
+			initial:    "a\nb\n",
+			seeded:     true,
+			operations: []any{withAssertPresent(withAssertAbsent(replaceOperation("a", "A"), "zzz"), "A\nb")},
+			want:       "A\nb\n",
+		},
+		{
+			name:       "empty assert_present still passes",
+			initial:    "a\n",
+			seeded:     true,
+			operations: []any{withAssertPresent(writeOperation("a\n"), "")},
+			want:       "a\n",
+		},
+		{
+			name:       "empty assert_absent still fails",
+			initial:    "a\n",
+			seeded:     true,
+			operations: []any{withAssertAbsent(writeOperation("a\n"), "")},
+			wantError:  "assert_absent failed",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			root := t.TempDir()
+			path := filepath.Join(root, "note.txt")
+			if tt.seeded {
+				if err := os.WriteFile(path, []byte(tt.initial), 0o644); err != nil {
+					t.Fatalf("write fixture: %v", err)
+				}
+			}
+			got := runMutate(t, newMutateTestTool(t, root), map[string]any{"operations": tt.operations})
+			if tt.wantError != "" {
+				if got.OperationsFailed != 1 {
+					t.Fatalf("OperationsFailed = %d, want 1; output=%q", got.OperationsFailed, got.Output)
+				}
+				if !strings.Contains(got.Output, tt.wantError) {
+					t.Fatalf("Output = %q, want substring %q", got.Output, tt.wantError)
+				}
+				if tt.wantAlso != "" && !strings.Contains(got.Output, tt.wantAlso) {
+					t.Fatalf("Output = %q, want substring %q", got.Output, tt.wantAlso)
+				}
+				assertFile(t, path, tt.initial)
+				return
+			}
 			if got.OperationsFailed != 0 {
 				t.Fatalf("mutate failed: %#v", got)
 			}

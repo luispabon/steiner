@@ -1,7 +1,6 @@
 package builtin
 
 import (
-	"bytes"
 	"errors"
 	"fmt"
 	"os"
@@ -191,14 +190,14 @@ func verifyParentDirExists(path string, isSandboxTmpPath bool, state *mutateFile
 func verifyAssertions(index int, op MutateOperation, state *mutateFileState) ([]MutateAssertionResult, error) {
 	assertions := make([]MutateAssertionResult, 0, len(op.AssertPresent)+len(op.AssertAbsent))
 	for _, text := range op.AssertPresent {
-		matches := bytes.Count(state.content, []byte(text))
+		matches := countAssertionMatches(state.content, text)
 		if matches == 0 {
 			return nil, fmt.Errorf("mutate: operation %d %s: assert_present failed on %s for %q", index, op.Type, state.displayPath, text)
 		}
 		assertions = append(assertions, MutateAssertionResult{Kind: "present", Text: text, Matches: matches})
 	}
 	for _, text := range op.AssertAbsent {
-		matches := bytes.Count(state.content, []byte(text))
+		matches := countAssertionMatches(state.content, text)
 		if matches != 0 {
 			return nil, fmt.Errorf("mutate: operation %d %s: assert_absent failed on %s for %q; found %d matches", index, op.Type, state.displayPath, text, matches)
 		}

@@ -62,6 +62,25 @@ func findMutateMatches(content []byte, old string) []mutateMatch {
 	return matches
 }
 
+// countAssertionMatches counts assertion matches. Raw bytes are counted first,
+// including text that splits a CRLF pair, so an assert_absent guard keeps its
+// raw strength and empty text keeps bytes.Count's rune-boundary result. When no
+// raw match exists and text contains "\n", text is normalised to LF and
+// counted in the LF view, so assertions written for an LF file also see a CRLF
+// file.
+func countAssertionMatches(content []byte, text string) int {
+	textBytes := []byte(text)
+	if raw := bytes.Count(content, textBytes); raw > 0 {
+		return raw
+	}
+	if !bytes.Contains(textBytes, []byte("\n")) {
+		return 0
+	}
+	normalized := bytes.ReplaceAll(textBytes, []byte("\r\n"), []byte("\n"))
+	view, _ := lfView(content)
+	return bytes.Count(view, normalized)
+}
+
 // rawExactMatches finds non-overlapping exact matches in raw content and
 // drops those that begin on the LF byte of a CRLF pair or end on the CR byte
 // of one. A dropped candidate advances a single byte so a valid match
