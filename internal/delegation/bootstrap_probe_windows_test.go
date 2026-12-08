@@ -28,7 +28,7 @@ func childProbeTool(t *testing.T) tool.ToolDef {
 // JSON envelope.
 func TestChildProbeProcess(t *testing.T) {
 	if !isChildProbeArgv(os.Args) {
-		t.Skip("runs as a re-executed child probe only")
+		t.Skip("runs as a re-executed child probe only on windows")
 	}
 	fmt.Print(`{"ok":true}`)
 	fmt.Fprint(os.Stderr, strings.Repeat("x", probeStderrBytes))

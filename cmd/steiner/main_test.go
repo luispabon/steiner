@@ -105,14 +105,18 @@ func TestMain(m *testing.M) {
 		}
 	}
 
-	// HOME alone does not isolate the profile on Windows, where the user config
-	// and cache directories come from USERPROFILE, APPDATA and LOCALAPPDATA.
-	// Point all of them at the temp dir so no test writes to the real profile.
+	// HOME alone does not isolate the profile: os.UserConfigDir reads
+	// XDG_CONFIG_HOME on Unix and APPDATA on Windows, os.UserHomeDir and the
+	// cache dir read USERPROFILE and LOCALAPPDATA there too, and the usage-stats
+	// and quota stores read XDG_STATE_HOME. Point all of them at the temp dir so
+	// no test writes to the real profile; XDG_CACHE_HOME follows below.
 	profileEnv := map[string]string{
-		"HOME":         tmp,
-		"USERPROFILE":  tmp,
-		"APPDATA":      filepath.Join(tmp, "AppData", "Roaming"),
-		"LOCALAPPDATA": filepath.Join(tmp, "AppData", "Local"),
+		"HOME":            tmp,
+		"USERPROFILE":     tmp,
+		"APPDATA":         filepath.Join(tmp, "AppData", "Roaming"),
+		"LOCALAPPDATA":    filepath.Join(tmp, "AppData", "Local"),
+		"XDG_CONFIG_HOME": filepath.Join(tmp, ".config"),
+		"XDG_STATE_HOME":  filepath.Join(tmp, ".local", "state"),
 	}
 	oldProfileEnv := make(map[string]string, len(profileEnv))
 	hadProfileEnv := make(map[string]bool, len(profileEnv))
@@ -186,7 +190,8 @@ func TestMain(m *testing.M) {
 
 // TestTestMainIsolatesUserProfile proves the suite runs against the temp
 // profile rather than the developer's real one, which on Windows means
-// USERPROFILE, APPDATA and LOCALAPPDATA as well as HOME.
+// USERPROFILE, APPDATA and LOCALAPPDATA as well as HOME, and keeps the XDG
+// config and state dirs under the same root.
 func TestTestMainIsolatesUserProfile(t *testing.T) {
 	home, err := os.UserHomeDir()
 	if err != nil {
@@ -200,6 +205,11 @@ func TestTestMainIsolatesUserProfile(t *testing.T) {
 			if dir := os.Getenv(key); !strings.HasPrefix(dir, home) {
 				t.Errorf("%s = %q, want it under %q", key, dir, home)
 			}
+		}
+	}
+	for _, key := range []string{"XDG_CONFIG_HOME", "XDG_STATE_HOME"} {
+		if dir := os.Getenv(key); !strings.HasPrefix(dir, home) {
+			t.Errorf("%s = %q, want it under %q", key, dir, home)
 		}
 	}
 }
