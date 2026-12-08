@@ -76,7 +76,7 @@ func TestSpinner_ImmediateStop_TTY(t *testing.T) {
 	}
 	f, err := os.Open("/dev/null")
 	if err != nil {
-		t.Skipf("cannot open /dev/null: %v", err)
+		t.Fatalf("open /dev/null: %v", err)
 	}
 	defer func() { _ = f.Close() }()
 

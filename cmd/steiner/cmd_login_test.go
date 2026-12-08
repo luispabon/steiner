@@ -76,11 +76,10 @@ func TestLoginCodexStatusNoToken(t *testing.T) {
 }
 
 func TestLoginCodexStatusWithToken(t *testing.T) {
-	dir := t.TempDir()
-	setUserConfigHome(t, dir)
+	setUserConfigHome(t, t.TempDir())
 
-	tokenDir := filepath.Join(dir, "steiner")
-	if err := os.MkdirAll(tokenDir, 0o700); err != nil {
+	tokenPath := codexTokenPath(t)
+	if err := os.MkdirAll(filepath.Dir(tokenPath), 0o700); err != nil {
 		t.Fatalf("mkdir: %v", err)
 	}
 
@@ -94,7 +93,6 @@ func TestLoginCodexStatusWithToken(t *testing.T) {
 	if err != nil {
 		t.Fatalf("marshal: %v", err)
 	}
-	tokenPath := filepath.Join(tokenDir, "codex_auth.json")
 	if err := os.WriteFile(tokenPath, data, 0o600); err != nil {
 		t.Fatalf("write token: %v", err)
 	}

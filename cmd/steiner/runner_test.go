@@ -1277,6 +1277,15 @@ func TestRunnerDelegateDepsCarrySandboxTmpDir(t *testing.T) {
 	pp := tool.NewPathPolicy(workDir, config.PathsConfig{})
 	baseRegistry := tool.NewRegistry(builtin.NewMutateTool(builtin.Env{WorkDir: workDir, PathPolicy: &pp}))
 
+	// The unsafe case needs a path outside the project root that the remap cannot
+	// rewrite: /tmp on Unix, so a composition-root bug that still passed a sandbox
+	// tmp dir would land the file under sandboxTmpDir; an absolute temp path on
+	// Windows, where /tmp has no volume and resolves inside the project instead.
+	unsafePath := "/tmp/test-file"
+	if runtime.GOOS == "windows" {
+		unsafePath = filepath.Join(t.TempDir(), "test-file")
+	}
+
 	tests := []struct {
 		name       string
 		sandboxCfg config.SandboxConfig
@@ -1300,7 +1309,7 @@ func TestRunnerDelegateDepsCarrySandboxTmpDir(t *testing.T) {
 			name:       "unsafe mode passes no tmp dir",
 			sandboxCfg: config.SandboxConfig{Enabled: false},
 			sb:         nil,
-			path:       filepath.Join(t.TempDir(), "test-file"),
+			path:       unsafePath,
 			wantLanded: false,
 		},
 	}
@@ -1378,7 +1387,7 @@ func TestRunnerDelegateDepsCarrySandboxTmpDir(t *testing.T) {
 				t.Fatalf("Execute(mutate %s) error = %v, want *tool.ToolExecutionError policy_denied", tt.path, err)
 			}
 			if execErr.Kind != "policy_denied" {
-				t.Fatalf("Execute(mutate /tmp) error kind = %q, want %q", execErr.Kind, "policy_denied")
+				t.Fatalf("Execute(mutate %s) error kind = %q, want %q", tt.path, execErr.Kind, "policy_denied")
 			}
 		})
 	}

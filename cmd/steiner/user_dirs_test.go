@@ -26,6 +26,18 @@ func setUserConfigHome(t *testing.T, dir string) {
 	setUserHome(t, dir)
 }
 
+// codexTokenPath returns the Codex token path production reads through
+// os.UserConfigDir after setUserConfigHome. That directory differs by platform:
+// macOS derives it from $HOME rather than XDG_CONFIG_HOME.
+func codexTokenPath(t *testing.T) string {
+	t.Helper()
+	dir, err := os.UserConfigDir()
+	if err != nil {
+		t.Fatalf("UserConfigDir: %v", err)
+	}
+	return filepath.Join(dir, "steiner", "codex_auth.json")
+}
+
 // TestUserDirEnvHelpers pins that both helpers redirect the directories
 // production resolves, whose platform rules differ.
 func TestUserDirEnvHelpers(t *testing.T) {

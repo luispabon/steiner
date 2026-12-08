@@ -192,7 +192,7 @@ const codexCatalogOAuthToken = `{"access_token":"oauth-token","refresh_token":"r
 
 func writeCodexCatalogToken(t *testing.T, contents string) {
 	t.Helper()
-	tokenPath := filepath.Join(os.Getenv("XDG_CONFIG_HOME"), "steiner", "codex_auth.json")
+	tokenPath := codexTokenPath(t)
 	if err := os.MkdirAll(filepath.Dir(tokenPath), 0o700); err != nil {
 		t.Fatalf("mkdir token dir: %v", err)
 	}

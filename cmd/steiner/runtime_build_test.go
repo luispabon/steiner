@@ -305,7 +305,7 @@ func TestBuildRuntimeProviderFactoryDispatchesByResolvedProviderType(t *testing.
 
 	configHome := t.TempDir()
 	setUserConfigHome(t, configHome)
-	tokenPath := filepath.Join(configHome, "steiner", "codex_auth.json")
+	tokenPath := codexTokenPath(t)
 	if err := os.MkdirAll(filepath.Dir(tokenPath), 0o700); err != nil {
 		t.Fatalf("mkdir token dir: %v", err)
 	}
@@ -569,7 +569,7 @@ func TestBuildRuntimeProviderFactoryClaudeSubscriptionDispatchesAndRequiresPool(
 func TestBuildRuntimeProviderFactoryCodexUsesChatGPTBackendWithoutExchangedAPIKey(t *testing.T) {
 	configHome := t.TempDir()
 	setUserConfigHome(t, configHome)
-	tokenPath := filepath.Join(configHome, "steiner", "codex_auth.json")
+	tokenPath := codexTokenPath(t)
 	if err := os.MkdirAll(filepath.Dir(tokenPath), 0o700); err != nil {
 		t.Fatalf("mkdir token dir: %v", err)
 	}
@@ -610,7 +610,7 @@ func TestBuildRuntimeProviderFactoryCodexUsesChatGPTBackendWithoutExchangedAPIKe
 func TestBuildRuntimeProviderFactoryCodexMissingAccountMetadata(t *testing.T) {
 	configHome := t.TempDir()
 	setUserConfigHome(t, configHome)
-	tokenPath := filepath.Join(configHome, "steiner", "codex_auth.json")
+	tokenPath := codexTokenPath(t)
 	if err := os.MkdirAll(filepath.Dir(tokenPath), 0o700); err != nil {
 		t.Fatalf("mkdir token dir: %v", err)
 	}
