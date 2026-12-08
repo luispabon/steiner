@@ -91,11 +91,11 @@ func TestBashTool(t *testing.T) {
 
 	t.Run("truncates output", func(t *testing.T) {
 		resultI, err := toolDef.Handler(ctx, map[string]any{
-			"command":          "python3 -c \"print('x'*50000)\"",
+			"command":          "head -c 50000 /dev/zero | tr '\\0' x",
 			"max_output_bytes": 100,
 		})
 		if err != nil {
-			t.Skipf("python3 not available or error: %v", err)
+			t.Fatalf("unexpected error: %v", err)
 		}
 		result, ok := resultI.(*BashResult)
 		if !ok {

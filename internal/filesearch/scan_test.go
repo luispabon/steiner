@@ -288,13 +288,9 @@ func TestIndexSymlinkedRoot(t *testing.T) {
 
 	outside := t.TempDir()
 	writeIndexTree(t, outside, "secret.txt")
-	if err := os.Symlink(outside, filepath.Join(realRoot, "linked")); err != nil {
-		t.Fatalf("symlink nested dir: %v", err)
-	}
+	mustSymlink(t, outside, filepath.Join(realRoot, "linked"))
 	linkRoot := filepath.Join(t.TempDir(), "root-link")
-	if err := os.Symlink(realRoot, linkRoot); err != nil {
-		t.Fatalf("symlink root: %v", err)
-	}
+	mustSymlink(t, realRoot, linkRoot)
 
 	idx := NewIndex(linkRoot)
 	t.Cleanup(idx.Close)
