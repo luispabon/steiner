@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -340,6 +341,9 @@ func TestMutateExecutorWriteScopeMoveEndpoints(t *testing.T) {
 }
 
 func TestMutateExecutorWriteScopeTmpPathDenied(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the virtual /tmp tree is POSIX-only; /tmp paths resolve inside the workspace on windows")
+	}
 	root := t.TempDir()
 	sandboxTmp := t.TempDir()
 	policy := tool.NewPathPolicyWithSandbox(root, config.PathsConfig{ProjectRootOnly: true}, sandboxTmp)

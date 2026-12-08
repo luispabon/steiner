@@ -139,6 +139,9 @@ func TestGlobWalkIgnoresDotSegments(t *testing.T) {
 // nothing, the same as an empty alternative, and a character class keeps its
 // dot because the class is never split into segments.
 func TestGlobWalkDotSegmentNormalization(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("windows strips trailing dots from file names, so the a. and dot. fixtures cannot exist")
+	}
 	root := t.TempDir()
 	mustWriteTree(t, root, "a/inner.txt", "inner")
 	mustWriteTree(t, root, "a/b/c.txt", "c")

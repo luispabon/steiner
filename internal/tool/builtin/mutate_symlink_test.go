@@ -3,6 +3,7 @@ package builtin
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 )
 
@@ -43,6 +44,9 @@ func assertContent(t *testing.T, path, want string) {
 // into it fails at commit time, exercising rollback.
 func readOnlyDir(t *testing.T, root, name string) {
 	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("directory permissions are not enforced on windows")
+	}
 	if os.Geteuid() == 0 {
 		t.Skip("test requires non-root")
 	}
@@ -81,6 +85,9 @@ func TestMutateThroughSymlink(t *testing.T) {
 			}
 			assertLink(t, filepath.Join(root, "link.txt"), "real.txt")
 			assertContent(t, filepath.Join(root, "real.txt"), "new")
+			if runtime.GOOS == "windows" {
+				t.Skip("file modes are synthesized from the read-only attribute on windows")
+			}
 			if fi, err := os.Stat(filepath.Join(root, "real.txt")); err != nil || fi.Mode().Perm() != 0o640 {
 				t.Errorf("target mode = %v, %v; want 0640", fi, err)
 			}

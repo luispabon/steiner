@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	"github.com/luispabon/steiner/internal/config"
@@ -101,6 +102,9 @@ func TestSearchExclusions_ExplicitRootBelowBuiltinSymlink(t *testing.T) {
 // layout, .steiner/tmp/sandbox-tmp/<id>, so the storage directory sits inside
 // the workspace.
 func TestSearchExclusions_SandboxTmpProvenance(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the virtual /tmp tree is POSIX-only; /tmp paths resolve inside the workspace on windows")
+	}
 	root := t.TempDir()
 	sandboxTmp := filepath.Join(root, ".steiner", "tmp", "sandbox-tmp", "s1")
 	mustWriteTree(t, sandboxTmp, "notes.go", "needle\n")

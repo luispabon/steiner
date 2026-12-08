@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -83,10 +84,11 @@ func mutateErrorCases() []mutateErrorCase {
 			name: "path_policy",
 			run: func(t *testing.T) *MutateResult {
 				root := t.TempDir()
+				outside := filepath.Join(t.TempDir(), "steiner-stage4-test-outside-root.txt")
 				toolDef := newMutateTestTool(t, root)
 				return runMutate(t, toolDef, map[string]any{
 					"operations": []any{
-						map[string]any{"type": "create", "path": "/etc/steiner-stage4-test-outside-root.txt", "content": "x"},
+						map[string]any{"type": "create", "path": outside, "content": "x"},
 					},
 				})
 			},
@@ -112,6 +114,9 @@ func mutateErrorCases() []mutateErrorCase {
 		{
 			name: "io_error",
 			run: func(t *testing.T) *MutateResult {
+				if runtime.GOOS == "windows" {
+					t.Skip("directory permissions are not enforced on windows")
+				}
 				if os.Geteuid() == 0 {
 					t.Skip("test requires non-root")
 				}

@@ -14,6 +14,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -1875,6 +1876,9 @@ func TestSaveFetchedImage(t *testing.T) {
 	info, err := os.Stat(filepath.Join(workDir, result.FilePath))
 	if err != nil {
 		t.Fatalf("stat saved image: %v", err)
+	}
+	if runtime.GOOS == "windows" {
+		t.Skip("file modes are synthesized from the read-only attribute on windows")
 	}
 	if info.Mode().Perm() != 0o600 {
 		t.Errorf("saved image mode = %o, want 0o600", info.Mode().Perm())
