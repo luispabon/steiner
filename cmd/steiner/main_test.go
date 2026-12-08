@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -90,15 +91,18 @@ func TestMain(m *testing.M) {
 		os.Exit(1)
 	}
 
-	fakeBwrap := filepath.Join(tmp, "bwrap")
-	if err := os.WriteFile(fakeBwrap, []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
-		fmt.Fprintf(os.Stderr, "failed to write fake bwrap: %v\n", err)
-		os.Exit(1)
-	}
 	oldPath := os.Getenv("PATH")
-	if err := os.Setenv("PATH", tmp+string(os.PathListSeparator)+oldPath); err != nil {
-		fmt.Fprintf(os.Stderr, "failed to set PATH for cmd tests: %v\n", err)
-		os.Exit(1)
+	if runtime.GOOS != "windows" {
+		// The sandbox stand-in is a #!/bin/sh script, so only Unix has one.
+		fakeBwrap := filepath.Join(tmp, "bwrap")
+		if err := os.WriteFile(fakeBwrap, []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+			fmt.Fprintf(os.Stderr, "failed to write fake bwrap: %v\n", err)
+			os.Exit(1)
+		}
+		if err := os.Setenv("PATH", tmp+string(os.PathListSeparator)+oldPath); err != nil {
+			fmt.Fprintf(os.Stderr, "failed to set PATH for cmd tests: %v\n", err)
+			os.Exit(1)
+		}
 	}
 
 	oldHome := os.Getenv("HOME")
@@ -1717,6 +1721,7 @@ func writeFile(t *testing.T, path, contents string) {
 
 type builtCLIHelperBinary struct {
 	path string
+	env  []string
 	err  error
 }
 
@@ -1727,11 +1732,11 @@ var buildCLIHelperBinaryOnce = sync.OnceValue(func() builtCLIHelperBinary {
 	}
 	cliHelperBinaryDir = dir
 
-	bin, err := writeReexecWrapper(dir, "helper", cliHelperEnv)
+	bin, env, err := writeReexecWrapper(dir, "helper", cliHelperEnv)
 	if err != nil {
 		return builtCLIHelperBinary{err: fmt.Errorf("write helper wrapper: %w", err)}
 	}
-	return builtCLIHelperBinary{path: bin}
+	return builtCLIHelperBinary{path: bin, env: env}
 })
 
 var cliHelperBinaryDir string
@@ -1742,6 +1747,11 @@ func mustBuildCLIHelperBinary(t *testing.T) string {
 	built := buildCLIHelperBinaryOnce()
 	if built.err != nil {
 		t.Fatalf("%v", built.err)
+	}
+	// The subprocess inherits this process's environment; on Windows the wrapper
+	// is a copy of the binary and only cliHelperEnv makes it act as the helper.
+	for key, value := range wrapperEnv(t, built.env) {
+		t.Setenv(key, value)
 	}
 	return built.path
 }

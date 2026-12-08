@@ -31,15 +31,65 @@ import (
 // cliHelperEnv makes the test binary act as the CLI helper (see cliHelperMain).
 const cliHelperEnv = "STEINER_CLI_TEST_HELPER"
 
-// writeReexecWrapper writes a wrapper script into dir that re-execs this test
-// binary with envVar=1. This replaces compiling helpers with go build at test
-// time, which is a non-race stdlib build that is cold in CI.
-func writeReexecWrapper(dir, name, envVar string) (string, error) {
+// writeReexecWrapper writes a wrapper into dir that re-execs this test binary
+// with envVar=1 and returns its path plus the environment the wrapper's
+// subprocess needs. The env is nil on Unix, where the script sets envVar
+// itself, and carries envVar=1 on Windows, where the wrapper is a copy of the
+// binary. This replaces compiling helpers with go build at test time, which is
+// a non-race stdlib build that is cold in CI.
+func writeReexecWrapper(dir, name, envVar string) (string, []string, error) {
 	exe, err := os.Executable()
 	if err != nil {
-		return "", fmt.Errorf("resolve test executable: %w", err)
+		return "", nil, fmt.Errorf("resolve test executable: %w", err)
 	}
 	return fixtureserver.WriteWrapper(dir, name, envVar, exe)
+}
+
+// wrapperEnv parses the KEY=VALUE entries a wrapper returns into a map.
+func wrapperEnv(t *testing.T, env []string) map[string]string {
+	t.Helper()
+	out := make(map[string]string, len(env))
+	for _, entry := range env {
+		key, value, ok := strings.Cut(entry, "=")
+		if !ok {
+			t.Fatalf("wrapper env entry %q lacks '='", entry)
+		}
+		out[key] = value
+	}
+	return out
+}
+
+// isolateHome returns a fresh temp directory to use as a helper's home, so a
+// spawned helper cannot read or write the developer's real user profile.
+func isolateHome(t *testing.T) string {
+	t.Helper()
+	return t.TempDir()
+}
+
+// mcpFixtureEnv returns the environment for a fixture server spec: a private
+// home plus the wrapper's env. extra is preserved, so fixture flags such as
+// STEINER_FIXTURE_STALL_HANDSHAKE still reach the server; the wrapper's own
+// entries win so a caller cannot stop the helper acting as the fixture server.
+func mcpFixtureEnv(t *testing.T, extra map[string]string) map[string]string {
+	t.Helper()
+	built := buildMCPFixtureBinaryOnce()
+	if built.err != nil {
+		t.Fatalf("%v", built.err)
+	}
+	home := isolateHome(t)
+	env := map[string]string{
+		"HOME":         home,
+		"USERPROFILE":  home,
+		"APPDATA":      filepath.Join(home, "AppData", "Roaming"),
+		"LOCALAPPDATA": filepath.Join(home, "AppData", "Local"),
+	}
+	for key, value := range extra {
+		env[key] = value
+	}
+	for key, value := range wrapperEnv(t, built.env) {
+		env[key] = value
+	}
+	return env
 }
 
 // buildMCPFixture returns the path to the internal/mcp fixture server wrapper,
@@ -55,6 +105,7 @@ func buildMCPFixture(t *testing.T) string {
 
 type builtMCPFixtureBinary struct {
 	path string
+	env  []string
 	err  error
 }
 
@@ -65,11 +116,11 @@ var buildMCPFixtureBinaryOnce = sync.OnceValue(func() builtMCPFixtureBinary {
 	}
 	mcpFixtureBinaryDir = dir
 
-	bin, err := writeReexecWrapper(dir, "fixtureserver", fixtureserver.Env)
+	bin, env, err := writeReexecWrapper(dir, "fixtureserver", fixtureserver.Env)
 	if err != nil {
 		return builtMCPFixtureBinary{err: fmt.Errorf("write fixture wrapper: %w", err)}
 	}
-	return builtMCPFixtureBinary{path: bin}
+	return builtMCPFixtureBinary{path: bin, env: env}
 })
 
 var mcpFixtureBinaryDir string
@@ -80,7 +131,7 @@ func mcpFixtureManager(t *testing.T) *mcp.Manager {
 	mgr := mcp.Connect(context.Background(), config.MCPConfig{
 		Enabled: true,
 		Servers: map[string]config.MCPServerConfig{
-			"fixture": {Enabled: true, Command: buildMCPFixture(t)},
+			"fixture": {Enabled: true, Command: buildMCPFixture(t), Env: mcpFixtureEnv(t, nil)},
 		},
 	}, config.LimitsConfig{}, nil, mcp.ConnectOptions{WarnFn: func(string) {}, InfoFn: func(string) {}, Stderr: io.Discard})
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -489,6 +540,7 @@ func mcpFixtureManagerWithCfg(t *testing.T, srv config.MCPServerConfig) *mcp.Man
 	if srv.Command == "" {
 		srv.Command = buildMCPFixture(t)
 	}
+	srv.Env = mcpFixtureEnv(t, srv.Env)
 	mgr := mcp.Connect(context.Background(), config.MCPConfig{
 		Enabled: true,
 		Servers: map[string]config.MCPServerConfig{"fixture": srv},
