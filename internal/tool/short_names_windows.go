@@ -15,17 +15,32 @@ import (
 // and never resolves symlinks or junctions. Any failure returns path unchanged
 // so callers keep failing closed.
 func expandShortNames(path string) string {
-	// Generated 8.3 names always contain "~N", and a long name containing "~"
-	// costs only one wasted call below.
-	if !strings.Contains(path, "~") {
-		return path
-	}
-	expanded, err := resolveExistingAncestor(path, longPathName)
+	expanded, err := expandShortNamesErr(path)
 	if err != nil {
 		return path
 	}
-	return filepath.Clean(expanded)
+	return expanded
 }
+
+// expandShortNamesErr is expandShortNames with lookup failures reported. A
+// missing path component is not an error; a failed lookup is, so callers that
+// must not silently treat an alias as a separate path can fail.
+func expandShortNamesErr(path string) (string, error) {
+	// Generated 8.3 names always contain "~N", and a long name containing "~"
+	// costs only one wasted call below.
+	if !strings.Contains(path, "~") {
+		return path, nil
+	}
+	expanded, err := resolveExistingAncestor(path, longPathNameFn)
+	if err != nil {
+		return "", err
+	}
+	return filepath.Clean(expanded), nil
+}
+
+// longPathNameFn resolves an existing path to its long form. Tests replace it
+// to force a lookup failure.
+var longPathNameFn = longPathName
 
 // longPathName returns path with 8.3 short names expanded. It never resolves
 // symlinks or junctions.

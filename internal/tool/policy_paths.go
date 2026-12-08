@@ -40,14 +40,18 @@ func PathWithinRoot(root, path string) bool {
 
 // ResolvePathWithMissing resolves path by resolving symlinks in its nearest
 // existing ancestor and re-appending any missing suffix. On Windows it also
-// expands 8.3 short names to their long form. It fails on errors other than a
-// missing path component.
+// expands 8.3 short names to their long form. A missing path component is not
+// an error; any other resolution or expansion failure is returned.
 func ResolvePathWithMissing(path string) (string, error) {
 	resolved, err := resolvePathWithMissing(path)
 	if err != nil {
 		return "", err
 	}
-	return expandShortNames(resolved), nil
+	expanded, err := expandShortNamesErr(resolved)
+	if err != nil {
+		return "", fmt.Errorf("expand short names: %w", err)
+	}
+	return expanded, nil
 }
 
 // canonicalWritePathWithin reports whether path resolves under the lexical
