@@ -3,6 +3,7 @@ package builtin
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -40,7 +41,10 @@ func TestCommitAtomicWrite_FailureDoesNotCorruptFirstFile(t *testing.T) {
 		}
 	})
 
-	// Skip test if running as root (root ignores directory permissions).
+	// Skip test when directory permissions are not enforced.
+	if runtime.GOOS == "windows" {
+		t.Skip("directory permissions are not enforced on windows")
+	}
 	if os.Geteuid() == 0 {
 		t.Skip("test requires non-root")
 	}
@@ -148,6 +152,9 @@ func TestCommitNoLeftoverTempFiles(t *testing.T) {
 func TestCommitRollbackFailureReportsAffectedPaths(t *testing.T) {
 	root := t.TempDir()
 
+	if runtime.GOOS == "windows" {
+		t.Skip("directory permissions are not enforced on windows")
+	}
 	if os.Geteuid() == 0 {
 		t.Skip("test requires non-root")
 	}
@@ -217,6 +224,9 @@ func TestCommitRollbackFailureReportsAffectedPaths(t *testing.T) {
 }
 
 func TestCommitCreatesParentDirInSandbox(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the virtual /tmp tree is POSIX-only; /tmp paths resolve inside the workspace on windows")
+	}
 	root := t.TempDir()
 	sandboxTmpDir := filepath.Join(root, "sandbox_tmp")
 	if err := os.Mkdir(sandboxTmpDir, 0o755); err != nil {

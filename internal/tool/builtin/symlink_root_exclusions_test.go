@@ -84,9 +84,11 @@ func TestSearchLexicalPath(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := searchLexicalPath(tt.walkRoot, tt.lexicalRoot, tt.path)
-			if got != tt.want {
-				t.Fatalf("searchLexicalPath(%q, %q, %q) = %q, want %q", tt.walkRoot, tt.lexicalRoot, tt.path, got, tt.want)
+			// The mapping is lexical over native paths, so the slash-form table
+			// entries are converted before the call and on the result.
+			got := searchLexicalPath(filepath.FromSlash(tt.walkRoot), filepath.FromSlash(tt.lexicalRoot), filepath.FromSlash(tt.path))
+			if want := filepath.FromSlash(tt.want); got != want {
+				t.Fatalf("searchLexicalPath(%q, %q, %q) = %q, want %q", tt.walkRoot, tt.lexicalRoot, tt.path, got, want)
 			}
 		})
 	}

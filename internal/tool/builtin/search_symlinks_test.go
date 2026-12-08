@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -184,6 +185,9 @@ func TestGrepSymlinkReadsResolvedTarget(t *testing.T) {
 // workspace that itself lives under /tmp would be rewritten before the walk
 // starts, which is unrelated to nested-link handling.
 func TestGrepNestedSymlinkUsesSandboxTmpRewrite(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the virtual /tmp tree is POSIX-only; /tmp is a relative path on windows")
+	}
 	hostDir, err := os.MkdirTemp("/tmp", "steiner-975-nested-link-")
 	if err != nil {
 		t.Skipf("cannot create directory under /tmp: %v", err)

@@ -106,7 +106,8 @@ func TestRecallGrepToolMatchesBody(t *testing.T) {
 	if result.Shown != 1 || result.FilesSearched != 1 {
 		t.Fatalf("grep Shown=%d FilesSearched=%d, want 1 and 1; output: %q", result.Shown, result.FilesSearched, result.Output)
 	}
-	if !strings.Contains(result.Output, "## "+recallPath) {
+	// Grep result headers render paths in slash form.
+	if !strings.Contains(result.Output, "## "+filepath.ToSlash(recallPath)) {
 		t.Fatalf("grep output = %q, want the recall path header", result.Output)
 	}
 	if !strings.Contains(result.Output, "recall needle ALPHA-7") {

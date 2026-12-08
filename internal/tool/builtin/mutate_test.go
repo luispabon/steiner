@@ -2219,6 +2219,9 @@ func TestMutatePlanPhaseFailureAccounting(t *testing.T) {
 }
 
 func TestMutateCommitPhaseFailureAccounting(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("directory permissions are not enforced on windows")
+	}
 	if os.Geteuid() == 0 {
 		t.Skip("test requires non-root")
 	}
@@ -2604,6 +2607,9 @@ func TestMutateMovePreservesFileMode(t *testing.T) {
 			info, err := os.Stat(filepath.Join(root, "dst.sh"))
 			if err != nil {
 				t.Fatalf("stat dst: %v", err)
+			}
+			if runtime.GOOS == "windows" {
+				t.Skip("file modes are synthesized from the read-only attribute on windows")
 			}
 			if info.Mode().Perm() != tt.mode {
 				t.Errorf("dst mode = %o, want %o", info.Mode().Perm(), tt.mode)

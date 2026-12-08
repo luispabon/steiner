@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -261,6 +262,11 @@ func TestMutateOpsInvalidToolStream(t *testing.T) {
 // denial, failure, and malformed input, and that no path or content reaches the
 // stream through ops_requested.
 func TestMutateOpsRequestedToolStream(t *testing.T) {
+	outside := "/etc/steiner-ops-requested"
+	if runtime.GOOS == "windows" {
+		// /etc is a relative path on windows, so deny a sibling of the root instead.
+		outside = filepath.Join(t.TempDir(), "steiner-ops-requested")
+	}
 	tests := []struct {
 		name         string
 		operations   any
@@ -295,12 +301,12 @@ func TestMutateOpsRequestedToolStream(t *testing.T) {
 		},
 		{
 			name:         "policy denial",
-			operations:   []any{map[string]any{"type": "write", "path": "/etc/steiner-ops-requested", "content": "secret-body"}},
+			operations:   []any{map[string]any{"type": "write", "path": outside, "content": "secret-body"}},
 			wantOutcome:  "denied",
 			wantErr:      true,
 			wantOpsTotal: 1,
 			wantCounts:   map[string]any{"write": float64(1)},
-			secrets:      []string{"/etc/steiner-ops-requested", "secret-body"},
+			secrets:      []string{outside, "secret-body"},
 		},
 		{
 			name: "mixed valid and invalid types",

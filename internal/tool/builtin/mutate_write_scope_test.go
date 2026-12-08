@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -109,12 +110,8 @@ func TestMutateExecutorWriteScopeSymlinkedRoot(t *testing.T) {
 		t.Fatalf("mkdir real root: %v", err)
 	}
 	mustWrite(t, filepath.Join(realRoot, "real.md"), "doc\n")
-	if err := os.Symlink("real.md", filepath.Join(realRoot, "alias.md")); err != nil {
-		t.Fatalf("symlink alias: %v", err)
-	}
-	if err := os.Symlink(realRoot, linkedRoot); err != nil {
-		t.Fatalf("symlink root: %v", err)
-	}
+	mustSymlink(t, "real.md", filepath.Join(realRoot, "alias.md"))
+	mustSymlink(t, realRoot, linkedRoot)
 
 	// projectRootOnly stays off so the scope, not the lexical root, decides:
 	// the canonical target of alias.md lives outside the linked root's spelling.
@@ -158,12 +155,8 @@ func TestMutateExecutorWriteScopeDeniesLinkFromOutside(t *testing.T) {
 			target := filepath.Join(root, "docs", "a.md")
 			mustWrite(t, target, "doc\n")
 			link := filepath.Join(outside, "link.md")
-			if err := os.Symlink(target, link); err != nil {
-				t.Fatalf("symlink link.md: %v", err)
-			}
-			if err := os.Symlink(filepath.Join(root, "docs"), filepath.Join(outside, "dirlink")); err != nil {
-				t.Fatalf("symlink dirlink: %v", err)
-			}
+			mustSymlink(t, target, link)
+			mustSymlink(t, filepath.Join(root, "docs"), filepath.Join(outside, "dirlink"))
 			executor := newScopedMutateExecutorWithPaths(t, root, config.PathsConfig{})
 
 			path := filepath.Join(outside, filepath.FromSlash(tc.source))
@@ -210,9 +203,7 @@ func TestMutateExecutorWriteScopeDeniesOutOfScopeOperations(t *testing.T) {
 			setup: func(t *testing.T, root string) {
 				t.Helper()
 				mustWrite(t, filepath.Join(root, "core.go"), "package main\n")
-				if err := os.Symlink(filepath.Join(root, "core.go"), filepath.Join(root, "guide.md")); err != nil {
-					t.Fatalf("symlink: %v", err)
-				}
+				mustSymlink(t, filepath.Join(root, "core.go"), filepath.Join(root, "guide.md"))
 			},
 		},
 		{
@@ -222,9 +213,7 @@ func TestMutateExecutorWriteScopeDeniesOutOfScopeOperations(t *testing.T) {
 				t.Helper()
 				outside := t.TempDir()
 				mustWrite(t, filepath.Join(outside, "outside.md"), "doc\n")
-				if err := os.Symlink(filepath.Join(outside, "outside.md"), filepath.Join(root, "escape.md")); err != nil {
-					t.Fatalf("symlink: %v", err)
-				}
+				mustSymlink(t, filepath.Join(outside, "outside.md"), filepath.Join(root, "escape.md"))
 			},
 		},
 	}
@@ -352,14 +341,29 @@ func TestMutateExecutorWriteScopeTmpPathDenied(t *testing.T) {
 		Paths: config.PathsConfig{ProjectRootOnly: true},
 	}, nil, root, sandboxTmp, tool.Unsandboxed{}).WithWriteScope(documentationWriteScope())
 
-	_, err := executeMutate(t, executor, map[string]any{
-		"operations": []any{
-			map[string]any{"type": "create", "path": "/tmp/notes.md", "content": "doc\n"},
-		},
-	})
-	assertPolicyDenied(t, err)
-	if _, statErr := os.Stat(filepath.Join(sandboxTmp, "notes.md")); !os.IsNotExist(statErr) {
-		t.Fatalf("sandbox tmp file created after denial, stat err = %v", statErr)
+	tests := []struct {
+		name      string
+		path      string
+		posixOnly bool
+	}{
+		{name: "virtual tmp path", path: "/tmp/notes.md", posixOnly: true},
+		{name: "physical sandbox tmp path", path: filepath.Join(sandboxTmp, "notes.md")},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if tt.posixOnly && runtime.GOOS == "windows" {
+				t.Skip("the virtual /tmp tree is POSIX-only; /tmp paths resolve inside the workspace on windows")
+			}
+			_, err := executeMutate(t, executor, map[string]any{
+				"operations": []any{
+					map[string]any{"type": "create", "path": tt.path, "content": "doc\n"},
+				},
+			})
+			assertPolicyDenied(t, err)
+			if _, statErr := os.Stat(filepath.Join(sandboxTmp, "notes.md")); !os.IsNotExist(statErr) {
+				t.Fatalf("sandbox tmp file created after denial, stat err = %v", statErr)
+			}
+		})
 	}
 }
 
@@ -370,9 +374,7 @@ func TestMutateExecutorWriteScopeTmpPathDenied(t *testing.T) {
 func TestMutateHandlerWriteScopeRecheck(t *testing.T) {
 	root := t.TempDir()
 	mustWrite(t, filepath.Join(root, "core.go"), "package main\n")
-	if err := os.Symlink(filepath.Join(root, "core.go"), filepath.Join(root, "guide.md")); err != nil {
-		t.Fatalf("symlink: %v", err)
-	}
+	mustSymlink(t, filepath.Join(root, "core.go"), filepath.Join(root, "guide.md"))
 
 	policy := tool.NewPathPolicy(root, config.PathsConfig{ProjectRootOnly: true}).
 		WithWriteScope(documentationWriteScope())
