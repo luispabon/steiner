@@ -837,9 +837,22 @@ func TestNewStopReasonEventUsageLimit(t *testing.T) {
 		name       string
 		err        error
 		wantAction string
+		wantText   []string
+		wantReset  bool
 	}{
-		{"with reset", &provider.UsageLimitError{Kind: provider.UsageLimitKindUsage, Provider: "codex", Message: "slow down", ResetsAt: time.Now().Add(time.Hour)}, usageLimitActionReset},
-		{"without reset", &provider.UsageLimitError{Kind: provider.UsageLimitKindQuota, Provider: "openai", Message: "no credit"}, usageLimitActionUnknown},
+		{
+			name:       "with reset",
+			err:        &provider.UsageLimitError{Kind: provider.UsageLimitKindUsage, Provider: "codex", Message: "slow down", ResetsAt: time.Now().Add(time.Hour)},
+			wantAction: usageLimitActionReset,
+			wantText:   []string{"provider usage limit reached (codex)", "slow down"},
+			wantReset:  true,
+		},
+		{
+			name:       "without reset",
+			err:        &provider.UsageLimitError{Kind: provider.UsageLimitKindQuota, Provider: "openai", Message: "no credit"},
+			wantAction: usageLimitActionUnknown,
+			wantText:   []string{"provider quota exhausted (openai)", "no credit", "no reset time reported"},
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -858,8 +871,20 @@ func TestNewStopReasonEventUsageLimit(t *testing.T) {
 			if seg.Channel != ChannelError {
 				t.Errorf("Channel = %v, want ChannelError", seg.Channel)
 			}
-			if !strings.Contains(seg.Text, tt.err.Error()) {
-				t.Errorf("text %q missing error message", seg.Text)
+			// The reset tail renders the remaining time from the clock, so a second
+			// Error() call can differ from the rendered one across a minute
+			// boundary; assert the stable parts and the tail's shape instead.
+			for _, want := range tt.wantText {
+				if !strings.Contains(seg.Text, want) {
+					t.Errorf("text %q missing %q", seg.Text, want)
+				}
+			}
+			if tt.wantReset {
+				if !strings.Contains(seg.Text, "resets ") || !strings.Contains(seg.Text, " local (in ") {
+					t.Errorf("text %q missing a reset tail", seg.Text)
+				}
+			} else if !strings.Contains(seg.Text, "no reset time reported") {
+				t.Errorf("text %q missing the no-reset tail", seg.Text)
 			}
 		})
 	}

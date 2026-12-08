@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -91,7 +92,8 @@ func TestRetentionDropsStaleRecordsOnOpen(t *testing.T) {
 			if err != nil {
 				t.Fatalf("stat: %v", err)
 			}
-			if info.Mode().Perm() != 0o600 {
+			// Windows synthesizes mode bits from inherited ACLs.
+			if runtime.GOOS != "windows" && info.Mode().Perm() != 0o600 {
 				t.Errorf("mode after retention = %o, want 600", info.Mode().Perm())
 			}
 		})
