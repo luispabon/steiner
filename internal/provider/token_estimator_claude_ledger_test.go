@@ -307,7 +307,10 @@ func claudeLedgerLoad(dir string) ([]claudeLedgerRecord, error) {
 	if err != nil {
 		return nil, fmt.Errorf("stat attempt ledger: %w", err)
 	}
-	if !info.Mode().IsRegular() || info.Mode().Perm() != 0o600 {
+	// Windows synthesizes mode bits from file attributes, so the exact mode holds
+	// only on Unix.
+	modeOK := runtime.GOOS == "windows" || info.Mode().Perm() == 0o600
+	if !info.Mode().IsRegular() || !modeOK {
 		return nil, fmt.Errorf("%w: want a regular file with mode 600, got %v", errClaudeLedgerCorrupt, info.Mode())
 	}
 	data, err := os.ReadFile(path)
