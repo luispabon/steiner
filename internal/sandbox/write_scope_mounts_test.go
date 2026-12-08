@@ -10,6 +10,7 @@ import (
 )
 
 func TestBuildScopedArgs_AllowlistedBinds(t *testing.T) {
+	requireLinuxSandbox(t)
 	root, scope := scopedFixture(t)
 	tmp := filepath.Join(root, ".steiner", "tmp", "session")
 	if err := EnsureDirectoryPath(root, tmp); err != nil {

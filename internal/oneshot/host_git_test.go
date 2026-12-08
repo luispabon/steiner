@@ -78,6 +78,10 @@ func TestResolveGitDirsIgnoresInheritedCommonDirPin(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ResolveWorktreeGitDirs: %v", err)
 	}
+	// git prints --git-common-dir with forward slashes on Windows even though
+	// the filesystem paths use backslashes, so compare in native form.
+	rootCommon = filepath.Clean(filepath.FromSlash(rootCommon))
+	commonDir = filepath.Clean(filepath.FromSlash(commonDir))
 	if rootCommon != actualCommon || commonDir != actualCommon {
 		t.Fatalf("common dirs = %q, %q, want %q (not pin %q)", rootCommon, commonDir, actualCommon, falsePin)
 	}

@@ -9,6 +9,10 @@ import (
 )
 
 func TestPrereqCheck_WhenBwrapInstalled(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		assertUnsupportedPlatform(t)
+		return
+	}
 	prevLookup := lookupBwrap
 	lookupBwrap = func(_ string) (string, error) {
 		return "/usr/bin/bwrap", nil
@@ -26,6 +30,10 @@ func TestPrereqCheck_WhenBwrapInstalled(t *testing.T) {
 }
 
 func TestPrereqCheck_BwrapExistsButUnusable(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		assertUnsupportedPlatform(t)
+		return
+	}
 	prevLookup := lookupBwrap
 	lookupBwrap = func(_ string) (string, error) {
 		return "/usr/bin/bwrap", nil
@@ -49,6 +57,10 @@ func TestPrereqCheck_BwrapExistsButUnusable(t *testing.T) {
 }
 
 func TestPrereqCheck_BwrapUsable(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		assertUnsupportedPlatform(t)
+		return
+	}
 	prevLookup := lookupBwrap
 	lookupBwrap = func(_ string) (string, error) {
 		return "/usr/bin/bwrap", nil
@@ -66,6 +78,10 @@ func TestPrereqCheck_BwrapUsable(t *testing.T) {
 }
 
 func TestPrereqCheck_ErrorMessage(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		assertUnsupportedPlatform(t)
+		return
+	}
 	prevLookup := lookupBwrap
 	lookupBwrap = func(_ string) (string, error) {
 		return "", exec.ErrNotFound
@@ -89,6 +105,25 @@ func TestPrereqCheck_ErrorMessage(t *testing.T) {
 	}
 	if !strings.Contains(msg, "dnf install bubblewrap") {
 		t.Errorf("error message missing 'dnf install bubblewrap': %q", msg)
+	}
+}
+
+// assertUnsupportedPlatform checks the branch PrereqCheck takes off Linux,
+// where it rejects the host before consulting the bwrap lookup and probe.
+func assertUnsupportedPlatform(t *testing.T) {
+	t.Helper()
+	want := fmt.Sprintf("unsupported platform: bubblewrap requires Linux, current OS is %s", runtime.GOOS)
+	if err := PrereqCheck(); err == nil || err.Error() != want {
+		t.Fatalf("PrereqCheck() = %v, want %q", err, want)
+	}
+}
+
+// requireLinuxSandbox skips tests that assert Linux sandbox wrapping and
+// mount behaviour, which no other platform provides.
+func requireLinuxSandbox(t *testing.T) {
+	t.Helper()
+	if runtime.GOOS != "linux" {
+		t.Skipf("sandbox wrapping and mounts are linux-only, current OS is %s", runtime.GOOS)
 	}
 }
 
