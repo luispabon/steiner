@@ -611,8 +611,7 @@ func TestWriteRecallRejectsSymlinkedDirectories(t *testing.T) {
 
 			if path, err := store.WriteRecall(context.Background(), "sess", recallTestEntry()); err == nil {
 				t.Fatalf("WriteRecall() = %q, want error", path)
-			} else if !strings.Contains(err.Error(), tt.wantErr) &&
-				(runtime.GOOS != "windows" || !strings.Contains(err.Error(), tt.wantErrWindows)) {
+			} else if !errMentions(err, tt.wantErr, tt.wantErrWindows) {
 				t.Errorf("WriteRecall error = %v, want it to mention %q (windows: %q)", err, tt.wantErr, tt.wantErrWindows)
 			}
 			if outside != "" {

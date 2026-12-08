@@ -1226,9 +1226,6 @@ func TestStorePermissionsAreOwnerOnly(t *testing.T) {
 }
 
 func TestNewStoreTightensExistingPermissions(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("windows synthesizes mode bits from the read-only attribute, so tightened modes are not observable")
-	}
 	dir := t.TempDir()
 	if err := os.Chmod(dir, 0o755); err != nil {
 		t.Fatal(err)
@@ -1253,7 +1250,8 @@ func TestNewStoreTightensExistingPermissions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if st.Mode().Perm() != 0o700 {
+	// Windows synthesizes mode bits from the read-only attribute.
+	if runtime.GOOS != "windows" && st.Mode().Perm() != 0o700 {
 		t.Errorf("dir mode = %o, want 700", st.Mode().Perm())
 	}
 	for _, f := range files {
@@ -1261,16 +1259,13 @@ func TestNewStoreTightensExistingPermissions(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if st.Mode().Perm() != 0o600 {
+		if runtime.GOOS != "windows" && st.Mode().Perm() != 0o600 {
 			t.Errorf("%s mode = %o, want 600", f, st.Mode().Perm())
 		}
 	}
 }
 
 func TestSaveTightensStaleTmpFile(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("windows synthesizes mode bits from the read-only attribute, so tightened modes are not observable")
-	}
 	dir := t.TempDir()
 	store, err := NewStore(dir)
 	if err != nil {
@@ -1290,7 +1285,8 @@ func TestSaveTightensStaleTmpFile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if st.Mode().Perm() != 0o600 {
+	// Windows synthesizes mode bits from the read-only attribute.
+	if runtime.GOOS != "windows" && st.Mode().Perm() != 0o600 {
 		t.Errorf("mode = %o, want 600", st.Mode().Perm())
 	}
 }
@@ -1434,9 +1430,6 @@ func TestAppendHistoryWritesHeaderOnceInOrder(t *testing.T) {
 }
 
 func TestAppendHistoryPermissions(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("windows synthesizes mode bits from the read-only attribute, so owner-only modes are not observable")
-	}
 	store, err := NewStore(t.TempDir())
 	if err != nil {
 		t.Fatalf("NewStore failed: %v", err)
@@ -1450,14 +1443,15 @@ func TestAppendHistoryPermissions(t *testing.T) {
 	if err != nil {
 		t.Fatalf("stat session dir: %v", err)
 	}
-	if dirInfo.Mode().Perm() != 0o700 {
+	// Windows synthesizes mode bits from the read-only attribute.
+	if runtime.GOOS != "windows" && dirInfo.Mode().Perm() != 0o700 {
 		t.Errorf("session dir mode = %o, want 700", dirInfo.Mode().Perm())
 	}
 	fileInfo, err := os.Stat(path)
 	if err != nil {
 		t.Fatalf("stat history file: %v", err)
 	}
-	if fileInfo.Mode().Perm() != 0o600 {
+	if runtime.GOOS != "windows" && fileInfo.Mode().Perm() != 0o600 {
 		t.Errorf("history file mode = %o, want 600", fileInfo.Mode().Perm())
 	}
 }

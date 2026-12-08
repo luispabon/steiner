@@ -18,6 +18,16 @@ func requireSymlink(t *testing.T, target, link string) {
 	}
 }
 
+// errMentions reports whether err carries the row's expected message. On Windows
+// a row may name its own message for the same rejection; a row without one keeps
+// the Unix check, so an empty alternative never matches everything.
+func errMentions(err error, wantErr, wantErrWindows string) bool {
+	if strings.Contains(err.Error(), wantErr) {
+		return true
+	}
+	return runtime.GOOS == "windows" && wantErrWindows != "" && strings.Contains(err.Error(), wantErrWindows)
+}
+
 func TestEnsureSteinerProjectDir(t *testing.T) {
 	tests := []struct {
 		name string
@@ -178,12 +188,20 @@ func TestEnsureSteinerProjectDirRejectsUnsafePaths(t *testing.T) {
 			// Windows reports the exclusive create failing on a directory instead.
 			wantErrWindows: "is a directory",
 			check: func(t *testing.T, dir, _ string) {
-				info, err := os.Lstat(filepath.Join(dir, ".steiner", ".gitignore"))
+				gitignore := filepath.Join(dir, ".steiner", ".gitignore")
+				info, err := os.Lstat(gitignore)
 				if err != nil {
 					t.Fatalf("lstat .gitignore: %v", err)
 				}
 				if !info.IsDir() {
 					t.Fatalf(".gitignore mode = %v, want the untouched directory", info.Mode())
+				}
+				entries, err := os.ReadDir(gitignore)
+				if err != nil {
+					t.Fatalf("read .gitignore directory: %v", err)
+				}
+				if len(entries) != 0 {
+					t.Fatalf(".gitignore directory gained %d entries, want none", len(entries))
 				}
 			},
 		},
@@ -199,8 +217,7 @@ func TestEnsureSteinerProjectDirRejectsUnsafePaths(t *testing.T) {
 			if err == nil {
 				t.Fatalf("expected error, got nil")
 			}
-			if !strings.Contains(err.Error(), tt.wantErr) &&
-				(runtime.GOOS != "windows" || !strings.Contains(err.Error(), tt.wantErrWindows)) {
+			if !errMentions(err, tt.wantErr, tt.wantErrWindows) {
 				t.Fatalf("error = %q, want it to mention %q (windows: %q)", err, tt.wantErr, tt.wantErrWindows)
 			}
 			if !strings.Contains(err.Error(), tempDir) {

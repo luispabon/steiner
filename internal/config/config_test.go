@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -1200,6 +1201,7 @@ models:
 		t.Fatal(err)
 	}
 	t.Setenv("HOME", homeDir)
+	t.Setenv("USERPROFILE", homeDir)
 
 	cfg, err := loadTrusted(LoadOptions{
 		HomeDir: homeDir,
@@ -1211,10 +1213,14 @@ models:
 		t.Fatalf("Load() error = %v", err)
 	}
 
-	// Expansion keeps the separator from the config text, so compare cleaned
-	// paths: "$HOME/steiner.log" yields a mixed-separator path on Windows.
-	want := filepath.Clean(filepath.Join(homeDir, "steiner.log"))
-	if got := filepath.Clean(cfg.Logging.File); got != want {
+	// Expansion keeps the separator from the config text, so a Windows value can
+	// mix separators; Unix keeps the exact compare.
+	got := cfg.Logging.File
+	want := filepath.Join(homeDir, "steiner.log")
+	if runtime.GOOS == "windows" {
+		got, want = filepath.Clean(got), filepath.Clean(want)
+	}
+	if got != want {
 		t.Fatalf("logging.file = %q, want %q", cfg.Logging.File, want)
 	}
 }
