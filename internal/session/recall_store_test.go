@@ -551,9 +551,11 @@ func TestRecallFileCurrentRejectsSameLengthCorruption(t *testing.T) {
 
 func TestWriteRecallRejectsSymlinkedDirectories(t *testing.T) {
 	tests := []struct {
-		name    string
-		prepare func(t *testing.T, sessionDir string) (outside string)
-		wantErr string
+		name           string
+		prepare        func(t *testing.T, sessionDir string) (outside string)
+		wantErr        string
+		wantErrWindows string
+		check          func(t *testing.T, sessionDir string)
 	}{
 		{
 			name: "session directory is a symlink",
@@ -588,6 +590,17 @@ func TestWriteRecallRejectsSymlinkedDirectories(t *testing.T) {
 				return ""
 			},
 			wantErr: "not a directory",
+			// Windows fails the session directory mkdir instead.
+			wantErrWindows: "cannot find the path",
+			check: func(t *testing.T, sessionDir string) {
+				got, err := os.ReadFile(sessionDir)
+				if err != nil {
+					t.Fatalf("read session path: %v", err)
+				}
+				if string(got) != "not a directory" {
+					t.Fatalf("session path content = %q, want the seeded file untouched", got)
+				}
+			},
 		},
 	}
 	for _, tt := range tests {
@@ -598,13 +611,17 @@ func TestWriteRecallRejectsSymlinkedDirectories(t *testing.T) {
 
 			if path, err := store.WriteRecall(context.Background(), "sess", recallTestEntry()); err == nil {
 				t.Fatalf("WriteRecall() = %q, want error", path)
-			} else if !strings.Contains(err.Error(), tt.wantErr) {
-				t.Errorf("WriteRecall error = %v, want it to mention %q", err, tt.wantErr)
+			} else if !strings.Contains(err.Error(), tt.wantErr) &&
+				(runtime.GOOS != "windows" || !strings.Contains(err.Error(), tt.wantErrWindows)) {
+				t.Errorf("WriteRecall error = %v, want it to mention %q (windows: %q)", err, tt.wantErr, tt.wantErrWindows)
 			}
 			if outside != "" {
 				if got := recallFileEntryCount(t, outside); got != 0 {
 					t.Errorf("symlink target gained %d files, want none", got)
 				}
+			}
+			if tt.check != nil {
+				tt.check(t, sessionDir)
 			}
 		})
 	}

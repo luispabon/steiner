@@ -1211,9 +1211,11 @@ models:
 		t.Fatalf("Load() error = %v", err)
 	}
 
-	want := filepath.Join(homeDir, "steiner.log")
-	if got := cfg.Logging.File; got != want {
-		t.Fatalf("logging.file = %q, want %q", got, want)
+	// Expansion keeps the separator from the config text, so compare cleaned
+	// paths: "$HOME/steiner.log" yields a mixed-separator path on Windows.
+	want := filepath.Clean(filepath.Join(homeDir, "steiner.log"))
+	if got := filepath.Clean(cfg.Logging.File); got != want {
+		t.Fatalf("logging.file = %q, want %q", cfg.Logging.File, want)
 	}
 }
 

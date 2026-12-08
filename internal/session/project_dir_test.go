@@ -85,10 +85,11 @@ func TestEnsureSteinerProjectDir(t *testing.T) {
 
 func TestEnsureSteinerProjectDirRejectsUnsafePaths(t *testing.T) {
 	tests := []struct {
-		name    string
-		prep    func(t *testing.T, dir, outside string)
-		wantErr string
-		check   func(t *testing.T, outside string)
+		name           string
+		prep           func(t *testing.T, dir, outside string)
+		wantErr        string
+		wantErrWindows string
+		check          func(t *testing.T, dir, outside string)
 	}{
 		{
 			name: "steiner directory is a symlink",
@@ -96,7 +97,7 @@ func TestEnsureSteinerProjectDirRejectsUnsafePaths(t *testing.T) {
 				requireSymlink(t, outside, filepath.Join(dir, ".steiner"))
 			},
 			wantErr: "is a symlink",
-			check: func(t *testing.T, outside string) {
+			check: func(t *testing.T, _ string, outside string) {
 				if _, err := os.Stat(filepath.Join(outside, ".gitignore")); !os.IsNotExist(err) {
 					t.Fatalf(".gitignore created outside the project: %v", err)
 				}
@@ -108,7 +109,7 @@ func TestEnsureSteinerProjectDirRejectsUnsafePaths(t *testing.T) {
 				requireSymlink(t, filepath.Join(outside, "missing"), filepath.Join(dir, ".steiner"))
 			},
 			wantErr: "is a symlink",
-			check: func(t *testing.T, outside string) {
+			check: func(t *testing.T, _ string, outside string) {
 				if _, err := os.Stat(filepath.Join(outside, "missing", ".gitignore")); !os.IsNotExist(err) {
 					t.Fatalf(".gitignore created outside the project: %v", err)
 				}
@@ -122,7 +123,7 @@ func TestEnsureSteinerProjectDirRejectsUnsafePaths(t *testing.T) {
 				}
 			},
 			wantErr: "is not a directory",
-			check:   func(*testing.T, string) {},
+			check:   func(*testing.T, string, string) {},
 		},
 		{
 			name: "gitignore is a dangling symlink",
@@ -135,7 +136,7 @@ func TestEnsureSteinerProjectDirRejectsUnsafePaths(t *testing.T) {
 				requireSymlink(t, target, filepath.Join(steinerDir, ".gitignore"))
 			},
 			wantErr: "is a symlink",
-			check: func(t *testing.T, outside string) {
+			check: func(t *testing.T, _ string, outside string) {
 				if _, err := os.Stat(filepath.Join(outside, "escaped")); !os.IsNotExist(err) {
 					t.Fatalf("gitignore symlink target created outside the project: %v", err)
 				}
@@ -155,7 +156,7 @@ func TestEnsureSteinerProjectDirRejectsUnsafePaths(t *testing.T) {
 				requireSymlink(t, target, filepath.Join(steinerDir, ".gitignore"))
 			},
 			wantErr: "is a symlink",
-			check: func(t *testing.T, outside string) {
+			check: func(t *testing.T, _ string, outside string) {
 				got, err := os.ReadFile(filepath.Join(outside, "kept"))
 				if err != nil {
 					t.Fatalf("read outside file: %v", err)
@@ -174,7 +175,17 @@ func TestEnsureSteinerProjectDirRejectsUnsafePaths(t *testing.T) {
 				}
 			},
 			wantErr: "is not a regular file",
-			check:   func(*testing.T, string) {},
+			// Windows reports the exclusive create failing on a directory instead.
+			wantErrWindows: "is a directory",
+			check: func(t *testing.T, dir, _ string) {
+				info, err := os.Lstat(filepath.Join(dir, ".steiner", ".gitignore"))
+				if err != nil {
+					t.Fatalf("lstat .gitignore: %v", err)
+				}
+				if !info.IsDir() {
+					t.Fatalf(".gitignore mode = %v, want the untouched directory", info.Mode())
+				}
+			},
 		},
 	}
 
@@ -188,10 +199,14 @@ func TestEnsureSteinerProjectDirRejectsUnsafePaths(t *testing.T) {
 			if err == nil {
 				t.Fatalf("expected error, got nil")
 			}
-			if !strings.Contains(err.Error(), tt.wantErr) {
-				t.Fatalf("error = %q, want it to mention %q", err, tt.wantErr)
+			if !strings.Contains(err.Error(), tt.wantErr) &&
+				(runtime.GOOS != "windows" || !strings.Contains(err.Error(), tt.wantErrWindows)) {
+				t.Fatalf("error = %q, want it to mention %q (windows: %q)", err, tt.wantErr, tt.wantErrWindows)
 			}
-			tt.check(t, outside)
+			if !strings.Contains(err.Error(), tempDir) {
+				t.Errorf("error = %q, want it to name the project path %q", err, tempDir)
+			}
+			tt.check(t, tempDir, outside)
 		})
 	}
 }

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 
@@ -65,7 +66,8 @@ func TestTokenStoreSaveLoad(t *testing.T) {
 			if err != nil {
 				t.Fatalf("Stat() error = %v", err)
 			}
-			if fi.Mode()&0o077 != 0 {
+			// Windows synthesizes mode bits from the read-only attribute.
+			if runtime.GOOS != "windows" && fi.Mode()&0o077 != 0 {
 				t.Errorf("file permissions = %o, want 0o600", fi.Mode().Perm())
 			}
 

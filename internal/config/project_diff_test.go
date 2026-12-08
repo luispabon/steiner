@@ -264,7 +264,8 @@ func TestInspectProjectExplicitConfigPathMissing(t *testing.T) {
 	if err == nil {
 		t.Fatal("InspectProject: got nil error, want config-path-missing error")
 	}
-	want := `config path "` + missing + `" does not exist`
+	// Quote the path the way the error does, so Windows backslashes match.
+	want := "config path " + strconv.Quote(missing) + " does not exist"
 	if err.Error() != want {
 		t.Fatalf("err = %q, want %q", err.Error(), want)
 	}
