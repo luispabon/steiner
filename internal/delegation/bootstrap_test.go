@@ -1844,11 +1844,6 @@ func TestMCPChildRegistryRetainsHandlersAndProvenance(t *testing.T) {
 // SandboxTmpDir the same mutation is denied because /tmp is outside the
 // project root and the child has no approver.
 func TestBuildChildRunSandboxTmpDir(t *testing.T) {
-	// Normalization joins /tmp to the project root on Windows, where a leading
-	// slash is not absolute, so neither row's premise holds there.
-	if runtime.GOOS == "windows" {
-		t.Skip("/tmp is only an absolute path on POSIX, so /tmp rewriting and /tmp denial are unix-only on windows")
-	}
 	t.Parallel()
 	workDir := t.TempDir()
 	sandboxTmpDir := filepath.Join(workDir, "sandbox-tmp")
@@ -1865,17 +1860,36 @@ func TestBuildChildRunSandboxTmpDir(t *testing.T) {
 		Limits:  Limits{MaxTurns: 1},
 	}
 
+	// The deny row needs a path outside workDir. /tmp is absolute only on
+	// POSIX, so Windows uses a native sibling path instead.
+	outsidePath := "/tmp/test-file"
+	if runtime.GOOS == "windows" {
+		outsidePath = filepath.Join(t.TempDir(), "test-file")
+	}
+
 	tests := []struct {
 		name          string
 		sandboxTmpDir string
+		targetPath    string
 		wantLanded    bool
+		// windowsSkip names why a row cannot run on Windows.
+		windowsSkip string
 	}{
-		{name: "sandbox tmpdir set rewrites /tmp into it", sandboxTmpDir: sandboxTmpDir, wantLanded: true},
-		{name: "empty sandbox tmpdir denies /tmp", sandboxTmpDir: "", wantLanded: false},
+		{
+			name:          "sandbox tmpdir set rewrites /tmp into it",
+			sandboxTmpDir: sandboxTmpDir,
+			targetPath:    "/tmp/test-file",
+			wantLanded:    true,
+			windowsSkip:   "/tmp is not an absolute path on windows, so there is nothing to rewrite",
+		},
+		{name: "empty sandbox tmpdir denies /tmp", sandboxTmpDir: "", targetPath: outsidePath, wantLanded: false},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			if tt.windowsSkip != "" && runtime.GOOS == "windows" {
+				t.Skip(tt.windowsSkip)
+			}
 			deps := SubAgentHandlerDeps{
 				ParentReg:      parent,
 				SubAgentCfg:    config.SubAgentConfig{MaxFollowUps: 100},
@@ -1889,10 +1903,11 @@ func TestBuildChildRunSandboxTmpDir(t *testing.T) {
 			if err != nil {
 				t.Fatalf("BuildChildRun() error = %v", err)
 			}
+			closeChildTraceWriter(t, spec.AgentID)
 
 			_, err = req.Executor.Execute(context.Background(), "mutate", "", map[string]any{
 				"operations": []any{
-					map[string]any{"type": "create", "path": "/tmp/test-file", "content": "hello\n"},
+					map[string]any{"type": "create", "path": tt.targetPath, "content": "hello\n"},
 				},
 			})
 			if !tt.wantLanded {

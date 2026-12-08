@@ -242,6 +242,15 @@ func TestToolCallTraceRegistry_RegisterAndTake(t *testing.T) {
 	}
 }
 
+// testAgentID suffixes base with the subtest name so parallel subtests never
+// share a tool-call trace registry key: the registry holds one writer per agent
+// ID, so a shared ID lets one subtest's writer replace and orphan another's.
+func testAgentID(t *testing.T, base string) string {
+	t.Helper()
+	suffix := strings.NewReplacer("/", "-", "_", "-", " ", "-").Replace(strings.ToLower(t.Name()))
+	return base + "-" + suffix
+}
+
 // closeChildTraceWriter closes the tool-call trace writer registered for
 // agentID once the test ends, holding the writer it captured instead of doing a
 // registry lookup, so a parallel test that reuses the agent ID cannot orphan
