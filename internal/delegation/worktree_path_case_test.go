@@ -57,6 +57,39 @@ func TestIsProtectedWorktree_FailsClosedOnUnresolvablePath(t *testing.T) {
 	}
 }
 
+// TestFindWorktreeEntry_PrefersExactSpelling pins the lookup preference: with
+// two entries that differ only by case, an exact spelling wins so a query for
+// one cannot select the other. Only Windows folds case.
+func TestFindWorktreeEntry_PrefersExactSpelling(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("case folding requires a case-insensitive filesystem")
+	}
+	dir := filepath.Join("repo", ".steiner", "worktrees", "hash")
+	entries := []worktreeEntry{
+		{CodeWorktree: CodeWorktree{Path: filepath.Join(dir, "Agent"), Branch: "delegate/upper"}},
+		{CodeWorktree: CodeWorktree{Path: filepath.Join(dir, "agent"), Branch: "delegate/lower"}},
+	}
+	cases := []struct {
+		name  string
+		query string
+		want  string
+	}{
+		{"lower", filepath.Join(dir, "agent"), "delegate/lower"},
+		{"upper", filepath.Join(dir, "Agent"), "delegate/upper"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := findWorktreeEntry(entries, tc.query)
+			if got == nil {
+				t.Fatalf("findWorktreeEntry(%q) = nil", tc.query)
+			}
+			if got.Branch != tc.want {
+				t.Errorf("findWorktreeEntry(%q) branch = %q, want %q", tc.query, got.Branch, tc.want)
+			}
+		})
+	}
+}
+
 // TestPruneCodeWorktree_CaseVariantPath exercises the prune lookup with a
 // relID whose casing differs from the registered path. Windows removes the
 // worktree; Unix leaves it because the paths are distinct there.

@@ -44,9 +44,15 @@ func pruneCodeWorktreeLockedHost(ctx context.Context, projectRoot, relID string,
 	delegationBase := filepath.Clean(filepath.Join(root, ".steiner", "worktrees"))
 	worktreePath := filepath.Clean(filepath.Join(delegationBase, relID))
 
-	// Verify the resolved path is contained within the delegation base directory.
+	// The delegation base is never a worktree of its own. Removing it would take
+	// every sibling checkout, and their uncommitted work, with it.
+	if samePath(worktreePath, delegationBase) {
+		return false, fmt.Errorf("prune worktree: %w: %q is the delegation base", ErrWorktreePathEscape, relID)
+	}
+
+	// Verify the resolved path is strictly inside the delegation base directory.
 	// Reject path traversal attempts (e.g., relID containing ".." segments).
-	if worktreePath != delegationBase && !strings.HasPrefix(worktreePath, delegationBase+string(filepath.Separator)) {
+	if !hasPathPrefix(worktreePath, delegationBase+string(filepath.Separator)) {
 		return false, fmt.Errorf("prune worktree: %w", ErrWorktreePathEscape)
 	}
 
@@ -126,8 +132,15 @@ func removalError(newlineFallback bool, err error) error {
 	return err
 }
 
-// findWorktreeEntry returns the listed entry for worktreePath, or nil.
+// findWorktreeEntry returns the listed entry for worktreePath, or nil. An exact
+// spelling wins over the case-folded comparison so a query for one of two
+// entries that differ only by case selects the one it names.
 func findWorktreeEntry(entries []worktreeEntry, worktreePath string) *worktreeEntry {
+	for i := range entries {
+		if entries[i].Path == worktreePath {
+			return &entries[i]
+		}
+	}
 	for i := range entries {
 		if samePath(entries[i].Path, worktreePath) {
 			return &entries[i]
@@ -228,6 +241,9 @@ func PruneAllCodeWorktrees(ctx context.Context, projectRoot string) (int, error)
 			errs = append(errs, fmt.Errorf("extract relative worktree ID: %w", err))
 			continue
 		}
+		if relID == "." {
+			continue
+		}
 		removed, err := pruneCodeWorktreeLocked(ctx, root, relID)
 		if removed {
 			removedCount++
@@ -281,6 +297,9 @@ func PruneProcessCodeWorktreesWithHostGit(ctx context.Context, projectRoot strin
 		relID, err := filepath.Rel(delegationBase, worktree.Path)
 		if err != nil {
 			errs = append(errs, fmt.Errorf("extract relative worktree ID: %w", err))
+			continue
+		}
+		if relID == "." {
 			continue
 		}
 		removed, err := pruneCodeWorktreeLockedHost(ctx, root, relID, options)
