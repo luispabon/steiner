@@ -280,14 +280,7 @@ func TestPruneCodeWorktree_NewlineFallbackUnregisteredRepoFailsClosed(t *testing
 	if err := os.MkdirAll(phantomPath, 0o755); err != nil {
 		t.Fatalf("create phantom repository: %v", err)
 	}
-	runCmd(t, phantomPath, "git", "init")
-	runCmd(t, phantomPath, "git", "config", "user.email", "test@example.com")
-	runCmd(t, phantomPath, "git", "config", "user.name", "Test User")
-	if err := os.WriteFile(filepath.Join(phantomPath, "base.txt"), []byte("base"), 0o644); err != nil {
-		t.Fatalf("write phantom base file: %v", err)
-	}
-	runCmd(t, phantomPath, "git", "add", "base.txt")
-	runCmd(t, phantomPath, "git", "commit", "-m", "phantom base")
+	setupTestRepoIn(t, phantomPath)
 	const branch = "delegate/phantom/agent"
 	runCmd(t, phantomPath, "git", "checkout", "-b", branch)
 	sentinel := filepath.Join(phantomPath, "sentinel.txt")
