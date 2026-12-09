@@ -45,6 +45,29 @@ func TestIsExpectedShutdownErrSignalKilled(t *testing.T) {
 	}
 }
 
+// TestIsExpectedShutdownErrNoSuchProcess pins the Unix-only "no such process"
+// match: exec reports a Cancel that lost the race to the reap through this text,
+// so the shutdown filter accepts it unless another join branch fails.
+func TestIsExpectedShutdownErrNoSuchProcess(t *testing.T) {
+	noSuchProcess := errors.New("no such process")
+	for _, tc := range []struct {
+		name string
+		err  error
+		want bool
+	}{
+		{name: "ESRCH", err: syscall.ESRCH, want: true},
+		{name: "text", err: noSuchProcess, want: true},
+		{name: "wrapped text", err: fmt.Errorf("exec: canceling Cmd: %w", noSuchProcess), want: true},
+		{name: "text joined with a failure", err: errors.Join(noSuchProcess, errors.New("write failed")), want: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := isExpectedShutdownErr(tc.err); got != tc.want {
+				t.Errorf("isExpectedShutdownErr(%v) = %v, want %v", tc.err, got, tc.want)
+			}
+		})
+	}
+}
+
 // signalExitErr starts a sleeping child, signals it, and returns its exit error.
 func signalExitErr(t *testing.T, sig syscall.Signal) *exec.ExitError {
 	t.Helper()

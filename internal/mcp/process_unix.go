@@ -4,6 +4,7 @@ package mcp
 
 import (
 	"os/exec"
+	"strings"
 	"syscall"
 	"time"
 )
@@ -12,6 +13,15 @@ import (
 // "signal: killed" from reaping the process group, which isExpectedShutdownErr
 // already treats as expected.
 func isForcedTerminationErr(error) bool { return false }
+
+// isNoSuchProcessErr matches the text exec reports when c.Cancel races a
+// process that exited on its own. exec wraps the Cancel error with Unwrap, but
+// the select race that calls Cancel after a reap has no deterministic test, so
+// Unix keeps the text match instead of matching syscall.ESRCH alone. A server's
+// own message can only suppress on Unix, where the same text is a real outcome.
+func isNoSuchProcessErr(err error) bool {
+	return strings.Contains(err.Error(), "no such process")
+}
 
 // isShutdownExitStatus reports whether an exit error is the SIGKILL that
 // shutdown sends to the server's process group.

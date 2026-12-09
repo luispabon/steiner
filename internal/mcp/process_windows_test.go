@@ -237,8 +237,10 @@ func TestWindowsProcessTreeAttachAndKill(t *testing.T) {
 	_ = stdin.Close()
 }
 
-// TestWindowsProcessTreeFallback covers the direct-process fallback when no job
-// was attached and the best-effort attach failure on an exited process.
+// TestWindowsProcessTreeFallback covers the direct-process path when no job was
+// attached and the best-effort attach failure on an exited process: with the
+// holder's own handle the direct process exits with the sentinel code, release
+// terminates it without a job, and release on an exited process is a no-op.
 func TestWindowsProcessTreeFallback(t *testing.T) {
 	t.Run("no tree attached", func(t *testing.T) {
 		cmd := exec.Command(treeTestExecutable(t), "-test.run=^TestMCPTreeHelperProcess$")
@@ -287,6 +289,70 @@ func TestWindowsProcessTreeFallback(t *testing.T) {
 		holder.kill(cmd) // direct kill of an exited process is ignored
 		holder.release()
 	})
+
+	t.Run("failed attach kill uses the sentinel code", func(t *testing.T) {
+		cmd := exec.CommandContext(context.Background(), treeTestExecutable(t), "-test.run=^TestMCPTreeHelperProcess$")
+		cmd.Env = append(os.Environ(), treeHelperEnv+"="+treeHelperGrandchild)
+		if err := cmd.Start(); err != nil {
+			t.Fatal(err)
+		}
+		handle := treeOpenHandle(t, cmd.Process.Pid)
+		defer func() { _ = windows.CloseHandle(handle) }()
+		// holdProcess alone is the state attach leaves when the job attach fails.
+		holder := &windowsProcessTree{}
+		holder.holdProcess(cmd)
+		holder.kill(cmd)
+		treeWaitExited(t, handle)
+		waitErr := cmd.Wait()
+		var exitErr *exec.ExitError
+		if !errors.As(waitErr, &exitErr) {
+			t.Fatalf("wait after direct handle kill: %v, want an exit error", waitErr)
+		}
+		if got := exitErr.ExitCode(); got != int(forcedShutdownExitCode) {
+			t.Errorf("direct handle kill exit code = %d, want %d", got, forcedShutdownExitCode)
+		}
+		if !isExpectedShutdownErr(waitErr) {
+			t.Errorf("direct handle kill exit %v is not treated as an expected shutdown", waitErr)
+		}
+		holder.release()
+	})
+
+	t.Run("release without a job ends the process", func(t *testing.T) {
+		cmd := exec.CommandContext(context.Background(), treeTestExecutable(t), "-test.run=^TestMCPTreeHelperProcess$")
+		cmd.Env = append(os.Environ(), treeHelperEnv+"="+treeHelperGrandchild)
+		if err := cmd.Start(); err != nil {
+			t.Fatal(err)
+		}
+		handle := treeOpenHandle(t, cmd.Process.Pid)
+		defer func() { _ = windows.CloseHandle(handle) }()
+		holder := &windowsProcessTree{}
+		holder.holdProcess(cmd)
+		holder.release()
+		holder.release() // idempotent
+		treeWaitExited(t, handle)
+		waitErr := cmd.Wait()
+		var exitErr *exec.ExitError
+		if !errors.As(waitErr, &exitErr) {
+			t.Fatalf("wait after release: %v, want an exit error", waitErr)
+		}
+		if got := exitErr.ExitCode(); got != int(forcedShutdownExitCode) {
+			t.Errorf("release exit code = %d, want %d", got, forcedShutdownExitCode)
+		}
+	})
+
+	t.Run("release on an exited process is a no-op", func(t *testing.T) {
+		cmd := exec.CommandContext(context.Background(), "cmd.exe", "/c", "exit 0")
+		if err := cmd.Start(); err != nil {
+			t.Fatal(err)
+		}
+		holder := &windowsProcessTree{}
+		holder.holdProcess(cmd)
+		if err := cmd.Wait(); err != nil {
+			t.Fatalf("wait: %v", err)
+		}
+		holder.release() // TerminateProcess on the exited process is ignored
+		holder.release()
+	})
 }
 
 // TestWindowsIsExpectedShutdownErr pins the classifier against real process exit
@@ -306,6 +372,8 @@ func TestWindowsIsExpectedShutdownErr(t *testing.T) {
 		{name: "job termination sentinel", err: sentinel(), forced: true, expected: true},
 		{name: "wrapped sentinel", err: fmt.Errorf("close session: %w", sentinel()), forced: true, expected: true},
 		{name: "exit status 1", err: exitCodeErr(t, 1), forced: false, expected: false},
+		{name: "no such process text", err: errors.New("no such process"), forced: false, expected: false},
+		{name: "no such process text joined with EOF", err: errors.Join(errors.New("no such process"), io.EOF), forced: false, expected: false},
 		{name: "crash status", err: exitCodeErr(t, crashStatus), forced: false, expected: false},
 		{name: "sentinel text only", err: fmt.Errorf("exit status %d", forcedShutdownExitCode), forced: false, expected: false},
 		{name: "As adapter over the sentinel", err: exitAsAdapter{exit: sentinel()}, forced: true, expected: true},
