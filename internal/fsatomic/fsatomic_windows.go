@@ -51,6 +51,12 @@ func renameWithRetry(src, dst string, onTransient func(error)) error {
 		if err == nil || !isTransientRenameError(err) {
 			return err
 		}
+		// A rename over a directory reports ERROR_ACCESS_DENIED, which is
+		// otherwise transient, but it can never succeed; return at once instead
+		// of sleeping out the budget.
+		if info, statErr := os.Stat(dst); statErr == nil && info.IsDir() {
+			return err
+		}
 		if onTransient != nil {
 			onTransient(err)
 		}

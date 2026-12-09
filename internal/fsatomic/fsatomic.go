@@ -14,7 +14,8 @@
 // returns that error, and the target file is left unchanged.
 //
 // On Windows the final rename retries transient sharing errors for a bounded
-// time (see fsatomic_windows.go); elsewhere it is a single os.Rename call.
+// time, except when the destination is a directory, where it fails at once (see
+// fsatomic_windows.go); elsewhere it is a single os.Rename call.
 package fsatomic
 
 import (
