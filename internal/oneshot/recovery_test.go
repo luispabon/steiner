@@ -617,6 +617,7 @@ func TestResumeRefusesCompletedRunWithoutRetryableCloseout(t *testing.T) {
 
 func TestFinalizeRunSkipsCloseoutWhenFinalReportWriteFails(t *testing.T) {
 	projectRoot := setupGitRepo(t)
+	shortenRenameRetries(t)
 	identity := RunIdentity{ID: "n0report", Slug: "no-report"}
 	manifest, store, _, orch := setupResumeTestFixture(t, projectRoot, identity)
 	manifest.PhaseStatuses = allPhasesDone()
@@ -710,6 +711,7 @@ func TestFinalizeRunCloseoutSurvivesManifestWriteFailure(t *testing.T) {
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			projectRoot := setupGitRepo(t)
+			shortenRenameRetries(t)
 			identity := RunIdentity{ID: "writeloss", Slug: "write-loss"}
 			manifest, store, _, orch := setupResumeTestFixture(t, projectRoot, identity)
 			manifest.PhaseStatuses = allPhasesDone()
@@ -838,6 +840,7 @@ func TestFinalizeRunPersistsReportBeforeCloseout(t *testing.T) {
 
 func TestFinalizeRunDoesNotCallCloseoutWhenManifestWriteFails(t *testing.T) {
 	projectRoot := setupGitRepo(t)
+	shortenRenameRetries(t)
 	identity := RunIdentity{ID: "n0write", Slug: "no-write"}
 	manifest, store, _, orch := setupResumeTestFixture(t, projectRoot, identity)
 	manifest.PhaseStatuses = allPhasesDone()
@@ -930,6 +933,7 @@ func TestFinalizeRunUnknownOutcomeIsNotRetried(t *testing.T) {
 
 func TestFinalizeRunKeepsFinalReportOnResultWriteFailure(t *testing.T) {
 	projectRoot := setupGitRepo(t)
+	shortenRenameRetries(t)
 	identity := RunIdentity{ID: "keeprep0rt", Slug: "keep-report"}
 	manifest, store, _, orch := setupResumeTestFixture(t, projectRoot, identity)
 	manifest.PhaseStatuses = allPhasesDone()
@@ -997,6 +1001,7 @@ func TestFinalizeRunKeepsFinalReportOnResultWriteFailure(t *testing.T) {
 
 func TestResumeAfterSuccessfulCloseoutWithLostResultCallsCloseoutOnce(t *testing.T) {
 	projectRoot := setupGitRepo(t)
+	shortenRenameRetries(t)
 	identity := RunIdentity{ID: "onelc0se", Slug: "one-closeout"}
 	manifest, store, _, orch := setupResumeTestFixture(t, projectRoot, identity)
 	manifest.PhaseStatuses = allPhasesDone()
@@ -1189,6 +1194,7 @@ func (r hookedPhaseRunner) RunPhase(ctx context.Context, in PhaseRunInput) (RunR
 
 func TestResumeRecoversPhaseWhoseFinalStatusWriteFailed(t *testing.T) {
 	projectRoot := setupGitRepo(t)
+	shortenRenameRetries(t)
 	identity := RunIdentity{ID: "stuckrun", Slug: "stuck-run"}
 	manifest, store, _, orch := setupResumeTestFixture(t, projectRoot, identity)
 	manifest.PhaseStatuses = map[Phase]PhaseStatus{

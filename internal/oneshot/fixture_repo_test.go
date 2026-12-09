@@ -12,11 +12,21 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/luispabon/steiner/internal/fsatomic"
 )
 
 // testGitTimeout bounds every git command the oneshot tests run, so a hung git
 // cannot stall the package.
 const testGitTimeout = 60 * time.Second
+
+// shortenRenameRetries removes the Windows rename retry budget for a test that
+// induces a failed atomic write, so the failure returns at once instead of
+// waiting out the real budget on every blocked write.
+func shortenRenameRetries(t *testing.T) {
+	t.Helper()
+	t.Cleanup(fsatomic.SetRenameRetryBudgetForTest(0))
+}
 
 // fixtureGitDates pins the template commits' dates so every test process seeds
 // a byte-identical repository.
