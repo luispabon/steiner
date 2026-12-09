@@ -345,14 +345,14 @@ func TestBashSessionLaunchFailuresKeepDistinctErrors(t *testing.T) {
 		},
 		{
 			name:        "first launch start failure releases once",
-			wrapper:     func(*exec.Cmd) (*exec.Cmd, error) { return exec.Command(missing), nil },
+			wrapper:     func(*exec.Cmd) (*exec.Cmd, error) { return exec.CommandContext(context.Background(), missing), nil },
 			wantError:   "bash session: start:",
 			wantRelease: 1,
 		},
 		{
 			name:        "restart start failure releases once",
 			restart:     true,
-			wrapper:     func(*exec.Cmd) (*exec.Cmd, error) { return exec.Command(missing), nil },
+			wrapper:     func(*exec.Cmd) (*exec.Cmd, error) { return exec.CommandContext(context.Background(), missing), nil },
 			wantError:   "bash session: restart start:",
 			wantRelease: 1,
 		},
