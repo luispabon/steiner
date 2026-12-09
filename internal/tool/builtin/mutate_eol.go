@@ -140,9 +140,23 @@ func applyMutateMatches(content []byte, matches []mutateMatch, replacement strin
 	if len(matches) == 0 {
 		return content
 	}
+	// Endings are only "\n" and "\r\n", so two slots cover every match and
+	// keep a many-match mixed-ending edit at two replacement builds.
+	var variants [2][]byte // LF, then CRLF
+	replacementFor := func(ending string) []byte {
+		slot := 0
+		if ending == "\r\n" {
+			slot = 1
+		}
+		if variants[slot] == nil {
+			variants[slot] = mutateReplacementBytes(ending, replacement)
+		}
+		return variants[slot]
+	}
 	dominantEnding := ""
-	placements := make([][]byte, len(matches))
-	for i, match := range matches {
+	out := make([]byte, 0, len(content))
+	prev := 0
+	for _, match := range matches {
 		ending := matchedLineEnding(content, match)
 		if ending == "" {
 			if dominantEnding == "" {
@@ -150,13 +164,8 @@ func applyMutateMatches(content []byte, matches []mutateMatch, replacement strin
 			}
 			ending = dominantEnding
 		}
-		placements[i] = mutateReplacementBytes(ending, replacement)
-	}
-	out := make([]byte, 0, len(content))
-	prev := 0
-	for i, match := range matches {
 		out = append(out, content[prev:match.start]...)
-		out = append(out, placements[i]...)
+		out = append(out, replacementFor(ending)...)
 		prev = match.end
 	}
 	out = append(out, content[prev:]...)
