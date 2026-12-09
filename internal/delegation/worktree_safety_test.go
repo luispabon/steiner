@@ -27,14 +27,8 @@ func TestSpacedProjectRoot_ListAndProtectedPrune(t *testing.T) {
 	repo := setupSpacedRepo(t)
 	t.Cleanup(resetProcessHashForTesting)
 
-	kept, err := ProvisionCodeWorktree(ctx, repo, "spaced-kept")
-	if err != nil {
-		t.Fatalf("provision protected worktree: %v", err)
-	}
-	removed, err := ProvisionCodeWorktree(ctx, repo, "spaced-removed")
-	if err != nil {
-		t.Fatalf("provision removable worktree: %v", err)
-	}
+	kept := plantWorktree(t, repo, "spaced-kept")
+	removed := plantWorktree(t, repo, "spaced-removed")
 	dirty := filepath.Join(kept.Path, "dirty.txt")
 	if err := os.WriteFile(dirty, []byte("keep me"), 0o644); err != nil {
 		t.Fatalf("write dirty file: %v", err)
@@ -77,16 +71,13 @@ func TestSpacedProjectRoot_ProvisionRefusesRegisteredWorktree(t *testing.T) {
 	repo := setupSpacedRepo(t)
 	t.Cleanup(resetProcessHashForTesting)
 
-	first, err := ProvisionCodeWorktree(ctx, repo, "spaced-dup")
-	if err != nil {
-		t.Fatalf("first provision: %v", err)
-	}
+	first := plantProvisionTarget(t, repo, "spaced-dup")
 	dirty := filepath.Join(first.Path, "dirty.txt")
 	if err := os.WriteFile(dirty, []byte("keep me"), 0o644); err != nil {
 		t.Fatalf("write dirty file: %v", err)
 	}
 
-	_, err = ProvisionCodeWorktree(ctx, repo, "spaced-dup")
+	_, err := ProvisionCodeWorktree(ctx, repo, "spaced-dup")
 	if !errors.Is(err, ErrWorktreeProvisioning) {
 		t.Fatalf("second provision error = %v, want ErrWorktreeProvisioning", err)
 	}
@@ -127,10 +118,7 @@ func TestPruneCodeWorktree_NewlineFallbackRemovesRealWorktree(t *testing.T) {
 	repo := setupTestRepo(t)
 	t.Cleanup(resetProcessHashForTesting)
 
-	wt, err := ProvisionCodeWorktree(ctx, repo, "fallback-real")
-	if err != nil {
-		t.Fatalf("provision worktree: %v", err)
-	}
+	wt := plantWorktree(t, repo, "fallback-real")
 	options := HostGitOptions{Env: os.Environ()}
 	newlineOut, err := gitOutputHost(ctx, repo, options, "worktree", "list", "--porcelain")
 	if err != nil {
@@ -166,10 +154,7 @@ func TestPruneCodeWorktree_NewlineFallbackBranchMismatchFailsClosed(t *testing.T
 	repo := setupTestRepo(t)
 	t.Cleanup(resetProcessHashForTesting)
 
-	wt, err := ProvisionCodeWorktree(ctx, repo, "fallback-mismatch")
-	if err != nil {
-		t.Fatalf("provision worktree: %v", err)
-	}
+	wt := plantWorktree(t, repo, "fallback-mismatch")
 	dirty := filepath.Join(wt.Path, "dirty.txt")
 	if err := os.WriteFile(dirty, []byte("keep me"), 0o644); err != nil {
 		t.Fatalf("write dirty file: %v", err)
@@ -216,10 +201,7 @@ func TestPruneCodeWorktree_NewlineFallbackPhantomPathFailsClosed(t *testing.T) {
 	repo := setupTestRepo(t)
 	t.Cleanup(resetProcessHashForTesting)
 
-	bystander, err := ProvisionCodeWorktree(ctx, repo, "fallback-bystander")
-	if err != nil {
-		t.Fatalf("provision bystander worktree: %v", err)
-	}
+	bystander := plantWorktree(t, repo, "fallback-bystander")
 	dirty := filepath.Join(bystander.Path, "dirty.txt")
 	if err := os.WriteFile(dirty, []byte("keep me"), 0o644); err != nil {
 		t.Fatalf("write dirty file: %v", err)
@@ -352,10 +334,7 @@ func setupPruneBaseRepo(t *testing.T) (repo, base, sibling, baseDirty, siblingDi
 	}
 	runCmd(t, repo, "git", "worktree", "add", "-b", "delegate/base/agent", base, "HEAD")
 
-	siblingWorktree, err := ProvisionCodeWorktree(context.Background(), repo, "prune-base-sibling")
-	if err != nil {
-		t.Fatalf("provision sibling worktree: %v", err)
-	}
+	siblingWorktree := plantWorktree(t, repo, "prune-base-sibling")
 	baseDirty = filepath.Join(base, "base-uncommitted.txt")
 	siblingDirty = filepath.Join(siblingWorktree.Path, "sibling-uncommitted.txt")
 	for _, path := range []string{baseDirty, siblingDirty} {
@@ -454,10 +433,7 @@ func TestProvisionCodeWorktree_FailsClosedWhenRegisteredListFails(t *testing.T) 
 	repo := setupTestRepo(t)
 	t.Cleanup(resetProcessHashForTesting)
 
-	first, err := ProvisionCodeWorktree(ctx, repo, "guard-list")
-	if err != nil {
-		t.Fatalf("first provision: %v", err)
-	}
+	first := plantProvisionTarget(t, repo, "guard-list")
 	sentinel := filepath.Join(first.Path, "sentinel.txt")
 	if err := os.WriteFile(sentinel, []byte("keep me"), 0o644); err != nil {
 		t.Fatalf("write sentinel file: %v", err)
@@ -472,7 +448,7 @@ func TestProvisionCodeWorktree_FailsClosedWhenRegisteredListFails(t *testing.T) 
 		return "", errors.New("simulated newline listing failure")
 	}
 
-	_, err = ProvisionCodeWorktree(ctx, repo, "guard-list")
+	_, err := ProvisionCodeWorktree(ctx, repo, "guard-list")
 	if !errors.Is(err, ErrWorktreeProvisioning) {
 		t.Fatalf("provision error = %v, want ErrWorktreeProvisioning", err)
 	}
@@ -494,10 +470,7 @@ func TestProvisionCodeWorktree_Exit129FallbackRefusesRegisteredWorktree(t *testi
 	repo := setupTestRepo(t)
 	t.Cleanup(resetProcessHashForTesting)
 
-	first, err := ProvisionCodeWorktree(ctx, repo, "fallback-dup")
-	if err != nil {
-		t.Fatalf("first provision: %v", err)
-	}
+	first := plantProvisionTarget(t, repo, "fallback-dup")
 	sentinel := filepath.Join(first.Path, "sentinel.txt")
 	if err := os.WriteFile(sentinel, []byte("keep me"), 0o644); err != nil {
 		t.Fatalf("write sentinel file: %v", err)
@@ -517,7 +490,7 @@ func TestProvisionCodeWorktree_Exit129FallbackRefusesRegisteredWorktree(t *testi
 		return newlineOut, nil
 	}
 
-	_, err = ProvisionCodeWorktree(ctx, repo, "fallback-dup")
+	_, err := ProvisionCodeWorktree(ctx, repo, "fallback-dup")
 	if !errors.Is(err, ErrWorktreeProvisioning) {
 		t.Fatalf("provision error = %v, want ErrWorktreeProvisioning", err)
 	}

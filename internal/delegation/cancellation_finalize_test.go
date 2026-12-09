@@ -26,10 +26,7 @@ func finalizationTestStructuredTask(objective string) map[string]any {
 
 func TestFinalizeDelegateCancellationKeepsSessionAndWorktree(t *testing.T) {
 	repo := setupTestRepo(t)
-	wt, err := ProvisionCodeWorktree(context.Background(), repo, "keep-child")
-	if err != nil {
-		t.Fatalf("ProvisionCodeWorktree: %v", err)
-	}
+	wt := plantWorktree(t, repo, "keep-child")
 	controller := NewActiveController()
 	if _, err := registerChild(controller, "keep-child", context.Background(), AgentTypeCode, wt); err != nil {
 		t.Fatalf("Register: %v", err)
@@ -57,14 +54,8 @@ func TestFinalizeDelegateCancellationKeepsSessionAndWorktree(t *testing.T) {
 
 func TestFinalizeDelegateCancellationDiscardsSelectedWorktree(t *testing.T) {
 	repo := setupTestRepo(t)
-	selected, err := ProvisionCodeWorktree(context.Background(), repo, "discard-child")
-	if err != nil {
-		t.Fatalf("Provision selected worktree: %v", err)
-	}
-	sibling, err := ProvisionCodeWorktree(context.Background(), repo, "sibling-child")
-	if err != nil {
-		t.Fatalf("Provision sibling worktree: %v", err)
-	}
+	selected := plantWorktree(t, repo, "discard-child")
+	sibling := plantWorktree(t, repo, "sibling-child")
 	controller := NewActiveController()
 	if _, err := registerChild(controller, "discard-child", context.Background(), AgentTypeCode, selected); err != nil {
 		t.Fatalf("Register selected: %v", err)
@@ -127,10 +118,7 @@ func TestFinalizeDelegateCancellationDiscardsSelectedWorktree(t *testing.T) {
 
 func TestFinalizeDelegateCancellationRetainsLateDiscardOutcome(t *testing.T) {
 	repo := setupTestRepo(t)
-	wt, err := ProvisionCodeWorktree(context.Background(), repo, "complete-child")
-	if err != nil {
-		t.Fatalf("ProvisionCodeWorktree: %v", err)
-	}
+	wt := plantWorktree(t, repo, "complete-child")
 	controller := NewActiveController()
 	if _, err := registerChild(controller, "complete-child", context.Background(), AgentTypeCode, wt); err != nil {
 		t.Fatalf("Register: %v", err)

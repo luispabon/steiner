@@ -126,10 +126,7 @@ func TestPruneCodeWorktree_CaseVariantPath(t *testing.T) {
 	repo := setupTestRepo(t)
 	t.Cleanup(resetProcessHashForTesting)
 
-	wt, err := ProvisionCodeWorktree(ctx, repo, "case-prune")
-	if err != nil {
-		t.Fatalf("provision worktree: %v", err)
-	}
+	wt := plantWorktree(t, repo, "case-prune")
 	relID, err := filepath.Rel(delegationBaseForTest(t, repo), wt.Path)
 	if err != nil {
 		t.Fatalf("extract relID: %v", err)
@@ -175,14 +172,8 @@ func TestWindowsCaseVariantProtectedWorktreeSurvivesPrune(t *testing.T) {
 	repo := setupTestRepo(t)
 	t.Cleanup(resetProcessHashForTesting)
 
-	kept, err := ProvisionCodeWorktree(ctx, repo, "case-kept")
-	if err != nil {
-		t.Fatalf("provision protected worktree: %v", err)
-	}
-	removed, err := ProvisionCodeWorktree(ctx, repo, "case-removed")
-	if err != nil {
-		t.Fatalf("provision removable worktree: %v", err)
-	}
+	kept := plantWorktree(t, repo, "case-kept")
+	removed := plantWorktree(t, repo, "case-removed")
 	protected := strings.ToUpper(kept.Path)
 	if protected == kept.Path {
 		t.Fatalf("test invariant: upper-cased protected path equals original %q", kept.Path)
@@ -215,10 +206,7 @@ func TestWindowsCaseVariantProvisionRefusesRegisteredWorktree(t *testing.T) {
 	repo := setupTestRepo(t)
 	t.Cleanup(resetProcessHashForTesting)
 
-	first, err := ProvisionCodeWorktree(ctx, repo, "case-dup")
-	if err != nil {
-		t.Fatalf("first provision: %v", err)
-	}
+	first := plantProvisionTarget(t, repo, "case-dup")
 	dirty := filepath.Join(first.Path, "keep.txt")
 	if err := os.WriteFile(dirty, []byte("keep me"), 0o644); err != nil {
 		t.Fatalf("write dirty file: %v", err)
@@ -228,7 +216,7 @@ func TestWindowsCaseVariantProvisionRefusesRegisteredWorktree(t *testing.T) {
 		t.Fatalf("test invariant: upper-cased project root %q equals original", repo)
 	}
 
-	_, err = provisionCodeWorktreeHost(ctx, altRoot, "case-dup", HostGitOptions{Env: os.Environ()})
+	_, err := provisionCodeWorktreeHost(ctx, altRoot, "case-dup", HostGitOptions{Env: os.Environ()})
 	if !errors.Is(err, ErrWorktreeProvisioning) {
 		t.Fatalf("second provision error = %v, want ErrWorktreeProvisioning", err)
 	}

@@ -139,10 +139,7 @@ func TestProvisionCodeWorktree_RefusesRegisteredViaSameFileOnly(t *testing.T) {
 	repo := setupTestRepo(t)
 	t.Cleanup(resetProcessHashForTesting)
 
-	first, err := ProvisionCodeWorktree(ctx, repo, "samefile-only-dup")
-	if err != nil {
-		t.Fatalf("first provision: %v", err)
-	}
+	first := plantProvisionTarget(t, repo, "samefile-only-dup")
 	keep := filepath.Join(first.Path, "keep.txt")
 	if err := os.WriteFile(keep, []byte("keep me"), 0o644); err != nil {
 		t.Fatalf("write keep.txt: %v", err)
@@ -181,10 +178,7 @@ func TestProvisionCodeWorktree_RefusesOnStatError(t *testing.T) {
 	repo := setupTestRepo(t)
 	t.Cleanup(resetProcessHashForTesting)
 
-	first, err := ProvisionCodeWorktree(ctx, repo, "stat-error-dup")
-	if err != nil {
-		t.Fatalf("first provision: %v", err)
-	}
+	first := plantProvisionTarget(t, repo, "stat-error-dup")
 	keep := filepath.Join(first.Path, "keep.txt")
 	if err := os.WriteFile(keep, []byte("keep me"), 0o644); err != nil {
 		t.Fatalf("write keep.txt: %v", err)
@@ -198,7 +192,7 @@ func TestProvisionCodeWorktree_RefusesOnStatError(t *testing.T) {
 
 	installZWorktreeList(t, rawPath, first.Branch)
 
-	_, err = ProvisionCodeWorktree(ctx, repo, "stat-error-dup")
+	_, err := ProvisionCodeWorktree(ctx, repo, "stat-error-dup")
 	if !errors.Is(err, ErrWorktreeProvisioning) {
 		t.Fatalf("second provision error = %v, want ErrWorktreeProvisioning", err)
 	}
@@ -218,10 +212,7 @@ func TestProvisionCodeWorktree_RefusesRegisteredViaSameFile(t *testing.T) {
 	repo := setupTestRepo(t)
 	t.Cleanup(resetProcessHashForTesting)
 
-	first, err := ProvisionCodeWorktree(ctx, repo, "samefile-dup")
-	if err != nil {
-		t.Fatalf("first provision: %v", err)
-	}
+	first := plantProvisionTarget(t, repo, "samefile-dup")
 	keep := filepath.Join(first.Path, "keep.txt")
 	if err := os.WriteFile(keep, []byte("keep me"), 0o644); err != nil {
 		t.Fatalf("write keep.txt: %v", err)
@@ -229,7 +220,7 @@ func TestProvisionCodeWorktree_RefusesRegisteredViaSameFile(t *testing.T) {
 
 	installZWorktreeList(t, aliasWorktreePath(t, repo, first.Path), first.Branch)
 
-	_, err = ProvisionCodeWorktree(ctx, repo, "samefile-dup")
+	_, err := ProvisionCodeWorktree(ctx, repo, "samefile-dup")
 	if !errors.Is(err, ErrWorktreeProvisioning) {
 		t.Fatalf("second provision error = %v, want ErrWorktreeProvisioning", err)
 	}
@@ -249,10 +240,7 @@ func TestProvisionCodeWorktree_RefusesRegisteredViaAliasedRoot(t *testing.T) {
 	repo := setupTestRepo(t)
 	t.Cleanup(resetProcessHashForTesting)
 
-	first, err := ProvisionCodeWorktree(ctx, repo, "alias-root-dup")
-	if err != nil {
-		t.Fatalf("first provision: %v", err)
-	}
+	first := plantProvisionTarget(t, repo, "alias-root-dup")
 	keep := filepath.Join(first.Path, "keep.txt")
 	if err := os.WriteFile(keep, []byte("keep me"), 0o644); err != nil {
 		t.Fatalf("write keep.txt: %v", err)
@@ -260,7 +248,7 @@ func TestProvisionCodeWorktree_RefusesRegisteredViaAliasedRoot(t *testing.T) {
 	alias := filepath.Join(t.TempDir(), "repo-alias")
 	mustWorktreeSymlink(t, repo, alias)
 
-	_, err = ProvisionCodeWorktree(ctx, alias, "alias-root-dup")
+	_, err := ProvisionCodeWorktree(ctx, alias, "alias-root-dup")
 	if !errors.Is(err, ErrWorktreeProvisioning) {
 		t.Fatalf("second provision error = %v, want ErrWorktreeProvisioning", err)
 	}
