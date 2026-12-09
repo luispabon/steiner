@@ -69,6 +69,29 @@ func (s *BashSession) Start() error {
 	if s.started {
 		return fmt.Errorf("bash session: already started")
 	}
+	return s.launchLocked(bashLaunchFirst)
+}
+
+// bashLaunchMode selects the differences between a first launch and a restart:
+// a restart prefixes launch failures with "restart" and, when Start fails,
+// releases the wrapper's resources before closing the pipes, while a first
+// launch releases them in the deferred close order.
+type bashLaunchMode int
+
+const (
+	bashLaunchFirst bashLaunchMode = iota
+	bashLaunchRestart
+)
+
+// launchLocked resolves the launch, applies the wrapper, starts the process and
+// installs its pipes and process tree on the session. The lock must be held. A
+// failed launch leaves the session fields untouched.
+func (s *BashSession) launchLocked(mode bashLaunchMode) error {
+	restart := mode == bashLaunchRestart
+	prefix := "bash session: "
+	if restart {
+		prefix = "bash session: restart "
+	}
 
 	launch, err := resolveBashLaunch(s.BashPath)
 	if err != nil {
@@ -82,7 +105,7 @@ func (s *BashSession) Start() error {
 	if s.CommandWrapper != nil {
 		wrapped, err := s.CommandWrapper(cmd)
 		if err != nil {
-			return fmt.Errorf("bash session: wrap command: %w", err)
+			return fmt.Errorf("%swrap command: %w", prefix, err)
 		}
 		cmd = wrapped
 	}
@@ -92,28 +115,31 @@ func (s *BashSession) Start() error {
 
 	stdinPipe, err := cmd.StdinPipe()
 	if err != nil {
-		return fmt.Errorf("bash session: stdin pipe: %w", err)
+		return fmt.Errorf("%sstdin pipe: %w", prefix, err)
 	}
 
 	stdoutPipe, err := cmd.StdoutPipe()
 	if err != nil {
 		_ = stdinPipe.Close()
-		return fmt.Errorf("bash session: stdout pipe: %w", err)
+		return fmt.Errorf("%sstdout pipe: %w", prefix, err)
 	}
 
 	stderrPipe, err := cmd.StderrPipe()
 	if err != nil {
 		_ = stdinPipe.Close()
 		_ = stdoutPipe.Close()
-		return fmt.Errorf("bash session: stderr pipe: %w", err)
+		return fmt.Errorf("%sstderr pipe: %w", prefix, err)
 	}
 
 	startErr := cmd.Start()
 	if startErr != nil {
+		if restart {
+			release()
+		}
 		_ = stdinPipe.Close()
 		_ = stdoutPipe.Close()
 		_ = stderrPipe.Close()
-		return fmt.Errorf("bash session: start: %w", startErr)
+		return fmt.Errorf("%sstart: %w", prefix, startErr)
 	}
 
 	s.tree = attachBashTree(cmd)
@@ -386,56 +412,7 @@ func (s *BashSession) restartLocked(_ context.Context) error {
 	s.stderrR = nil
 	s.started = false
 
-	launch, err := resolveBashLaunch(s.BashPath)
-	if err != nil {
-		return fmt.Errorf("bash session: %w", err)
-	}
-	cmd := exec.Command(launch.Path, launch.Args...) //nolint:noctx // persistent session process, not tied to a single request context
-	cmd.Env = launch.Env
-	cmd.Dir = s.WorkDir
-	if s.CommandWrapper != nil {
-		wrapped, err := s.CommandWrapper(cmd)
-		if err != nil {
-			return fmt.Errorf("bash session: restart wrap command: %w", err)
-		}
-		cmd = wrapped
-	}
-	setBashProcessGroup(cmd)
-	release := onceRelease(s.ReleaseCommandResources, cmd)
-	defer release()
-
-	stdinPipe, err := cmd.StdinPipe()
-	if err != nil {
-		return fmt.Errorf("bash session: restart stdin pipe: %w", err)
-	}
-	stdoutPipe, err := cmd.StdoutPipe()
-	if err != nil {
-		_ = stdinPipe.Close()
-		return fmt.Errorf("bash session: restart stdout pipe: %w", err)
-	}
-	stderrPipe, err := cmd.StderrPipe()
-	if err != nil {
-		_ = stdinPipe.Close()
-		_ = stdoutPipe.Close()
-		return fmt.Errorf("bash session: restart stderr pipe: %w", err)
-	}
-	startErr := cmd.Start()
-	if startErr != nil {
-		release()
-		_ = stdinPipe.Close()
-		_ = stdoutPipe.Close()
-		_ = stderrPipe.Close()
-		return fmt.Errorf("bash session: restart start: %w", startErr)
-	}
-
-	s.tree = attachBashTree(cmd)
-	release()
-	s.cmd = cmd
-	s.stdin = stdinPipe
-	s.stdoutR = bufio.NewReader(stdoutPipe)
-	s.stderrR = bufio.NewReader(stderrPipe)
-	s.started = true
-	return nil
+	return s.launchLocked(bashLaunchRestart)
 }
 
 // Close shuts down the bash process.
