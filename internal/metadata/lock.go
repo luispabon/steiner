@@ -9,18 +9,9 @@ import (
 	"github.com/luispabon/steiner/internal/filelock"
 )
 
-// cacheLock is the part of filelock.Lock this package uses. A test replaces
-// acquireLock to present the degraded lock filelock returns only when the
-// platform or filesystem cannot lock.
-type cacheLock interface {
-	Unsupported() bool
-	Warning() string
-	Release() error
-}
-
 // acquireLock takes the cache lock. Tests replace it to exercise degraded
 // locking, which a real filesystem cannot force.
-var acquireLock = func(ctx context.Context, path string) (cacheLock, error) {
+var acquireLock = func(ctx context.Context, path string) (filelock.Handle, error) {
 	lock, err := filelock.Acquire(ctx, path)
 	if lock == nil {
 		return nil, err
@@ -46,14 +37,9 @@ func acquireFileLock(ctx context.Context, path string) (func(), error) {
 	if lock == nil {
 		return nil, errors.New("lock cache: no lock returned")
 	}
-	if lock.Unsupported() {
+	return filelock.ReleaseFunc(lock, func(warning string) {
 		unsupportedLockWarnOnce.Do(func() {
-			slog.Warn("models.dev cache lock degraded", "warning", lock.Warning())
+			slog.Warn("models.dev cache lock degraded", "warning", warning)
 		})
-	}
-	return func() {
-		// A close failure only leaks the descriptor until exit, and the kernel
-		// releases the lock with it.
-		_ = lock.Release()
-	}, nil
+	}), nil
 }

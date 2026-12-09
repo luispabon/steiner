@@ -53,7 +53,7 @@ func (l *stubHistoryLock) Release() error {
 func useStubLock(t *testing.T, lock *stubHistoryLock) {
 	t.Helper()
 	original := acquireHistoryLock
-	acquireHistoryLock = func(context.Context, string) (historyLock, error) {
+	acquireHistoryLock = func(context.Context, string) (filelock.Handle, error) {
 		return lock, nil
 	}
 	t.Cleanup(func() { acquireHistoryLock = original })
@@ -64,7 +64,7 @@ func useStubLock(t *testing.T, lock *stubHistoryLock) {
 func useAcquireError(t *testing.T, acquireErr error) {
 	t.Helper()
 	original := acquireHistoryLock
-	acquireHistoryLock = func(context.Context, string) (historyLock, error) {
+	acquireHistoryLock = func(context.Context, string) (filelock.Handle, error) {
 		return nil, acquireErr
 	}
 	t.Cleanup(func() { acquireHistoryLock = original })

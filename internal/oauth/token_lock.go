@@ -9,21 +9,9 @@ import (
 	"github.com/luispabon/steiner/internal/filelock"
 )
 
-// tokenFileLock is the part of filelock.Lock acquireTokenLock uses. It is an
-// interface so a test can present the degraded lock filelock returns only when
-// the platform or filesystem cannot lock.
-type tokenFileLock interface {
-	// Release drops the lock. It is a no-op after the first call.
-	Release() error
-	// Unsupported reports whether the lock excludes other processes.
-	Unsupported() bool
-	// Warning describes why an unsupported lock excludes nothing.
-	Warning() string
-}
-
 // acquireTokenFileLock takes the token's sibling lock file. Tests replace it to
 // present a degraded or failed lock on platforms where locking works.
-var acquireTokenFileLock = func(ctx context.Context, path string) (tokenFileLock, error) {
+var acquireTokenFileLock = func(ctx context.Context, path string) (filelock.Handle, error) {
 	lock, err := filelock.Acquire(ctx, path)
 	if lock == nil {
 		return nil, err
@@ -52,15 +40,9 @@ func acquireTokenLock(ctx context.Context, path string) (func(), error) {
 	if err != nil {
 		return nil, fmt.Errorf("lock token file: %w", err)
 	}
-	if lock.Unsupported() {
-		warning := lock.Warning()
+	return filelock.ReleaseFunc(lock, func(warning string) {
 		tokenLockWarnOnce.Do(func() {
 			slog.Warn("token lock unavailable; concurrent token refreshes are not excluded across processes", "warning", warning)
 		})
-	}
-	return func() {
-		// The release func has no error return, so a close or unlock failure has
-		// nowhere to go.
-		_ = lock.Release()
-	}, nil
+	}), nil
 }

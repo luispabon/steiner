@@ -12,6 +12,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/luispabon/steiner/internal/filelock"
 )
 
 // fakeTokenFileLock stands in for the degraded lock filelock returns when the
@@ -96,7 +98,7 @@ func TestAcquireTokenLockWarnsOnceWhenUnsupported(t *testing.T) {
 	logs := captureSlogTokens(t)
 
 	var locks []*fakeTokenFileLock
-	acquireTokenFileLock = func(context.Context, string) (tokenFileLock, error) {
+	acquireTokenFileLock = func(context.Context, string) (filelock.Handle, error) {
 		lock := &fakeTokenFileLock{unsupported: true, warning: "file lock unavailable in test"}
 		locks = append(locks, lock)
 		return lock, nil
@@ -123,7 +125,7 @@ func TestAcquireTokenLockWarnsOnceWhenUnsupported(t *testing.T) {
 func TestAcquireTokenLockReportsLockFailure(t *testing.T) {
 	restoreAcquire := acquireTokenFileLock
 	t.Cleanup(func() { acquireTokenFileLock = restoreAcquire })
-	acquireTokenFileLock = func(context.Context, string) (tokenFileLock, error) {
+	acquireTokenFileLock = func(context.Context, string) (filelock.Handle, error) {
 		return nil, errors.New("open lock file: permission denied")
 	}
 
