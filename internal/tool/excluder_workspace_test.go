@@ -183,6 +183,46 @@ func TestWorkspaceExcluder_WindowsSemantics(t *testing.T) {
 	})
 }
 
+// TestWorkspaceExcluder_WindowsExpandedExclusionAlias pins that a configured
+// exclusion matches both its original and its expanded 8.3 spelling. It covers
+// the exclusion-side alias only: entry- and root-spelled aliases need a real
+// 8.3 volume and are covered by TestWorkspaceExcluderShortNameAlias on Windows,
+// while this test stands in a differing long spelling so every host runs it.
+func TestWorkspaceExcluder_WindowsExpandedExclusionAlias(t *testing.T) {
+	ex := newWorkspaceExcluder(`C:\Work\Proj`, []string{`C:\Work\Proj\Private`}, nil, nil, true)
+	// Expanding needs a volume that stores 8.3 names, so stand in a differing
+	// long spelling.
+	ex.excludePathsLong[0] = `c:/work/proj/private~1`
+	runWorkspaceExcludeCases(t, ex, []workspaceExcludeCase{
+		{path: `C:\Work\Proj\Private\secret.txt`, want: true},
+		{path: `C:\Work\Proj\PRIVATE~1\secret.txt`, want: true},
+		{path: `C:\Work\Proj\Public\secret.txt`, want: false},
+	})
+}
+
+// TestExactExclusionMatch_EqualSpellings pins that an exclusion whose expanded
+// spelling equals the original still matches itself and its descendants only.
+func TestExactExclusionMatch_EqualSpellings(t *testing.T) {
+	prefix := filepath.Join(string(filepath.Separator), "ws", "private")
+	tests := []struct {
+		name string
+		path string
+		want bool
+	}{
+		{name: "self", path: prefix, want: true},
+		{name: "descendant", path: filepath.Join(prefix, "key.txt"), want: true},
+		{name: "sibling prefix", path: prefix + "er", want: false},
+		{name: "parent", path: filepath.Join(string(filepath.Separator), "ws"), want: false},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := exactExclusionMatch(tc.path, []string{prefix}, []string{prefix}); got != tc.want {
+				t.Fatalf("exactExclusionMatch(%q) = %v, want %v", tc.path, got, tc.want)
+			}
+		})
+	}
+}
+
 func TestWorkspaceExcluder_InvalidPatternIgnored(t *testing.T) {
 	ex := NewWorkspaceExcluder("/ws", nil, []string{"[abc", "*.bak"})
 	if !ex.ExcludeEntry("/ws", "/ws/x.bak", false) {

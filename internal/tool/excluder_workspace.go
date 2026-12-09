@@ -138,9 +138,13 @@ func (e WorkspaceExcluder) ExcludeEntry(walkRoot, absPath string, isDir bool) bo
 	path := normalizeWorkspacePath(absPath, e.caseInsensitive)
 	// The same entry reached through an 8.3 short name is the same exclusion, so
 	// match both spellings against both spellings of each rule.
+	// expandShortNames skips the lookup for paths without "~", so most entries
+	// expand to their own spelling and need no normalisation or second match.
 	var alias string
 	if e.caseInsensitive {
-		alias = normalizeWorkspacePath(expandShortNames(absPath), e.caseInsensitive)
+		if expanded := expandShortNames(absPath); expanded != absPath {
+			alias = normalizeWorkspacePath(expanded, e.caseInsensitive)
+		}
 		if alias == path {
 			alias = ""
 		}
@@ -216,7 +220,12 @@ func pathSpellings(primary, alias string) []string {
 // path or its 8.3-expanded form.
 func exactExclusionMatch(path string, excludePaths, excludePathsLong []string) bool {
 	for i, prefix := range excludePaths {
-		if exactPathMatch(path, prefix) || exactPathMatch(path, excludePathsLong[i]) {
+		if exactPathMatch(path, prefix) {
+			return true
+		}
+		// An exclusion without a short-name spelling expands to itself; matching
+		// the same prefix twice cannot change the outcome.
+		if long := excludePathsLong[i]; long != prefix && exactPathMatch(path, long) {
 			return true
 		}
 	}
