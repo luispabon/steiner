@@ -93,9 +93,12 @@ type SkillStateEvent struct {
 	State string `json:"state"`
 }
 
-// ConversationResetEvent is the payload for EventTypeConversationReset. It
-// carries no fields: the event itself is the signal.
-type ConversationResetEvent struct{}
+// ConversationResetEvent carries the effective mode and enabled skills for a
+// loaded session before its transcript is replayed.
+type ConversationResetEvent struct {
+	Mode   string   `json:"mode"`
+	Skills []string `json:"skills"`
+}
 
 // ReplayStartedEvent is the payload for EventTypeReplayStarted. It carries no
 // fields: the event itself marks the start of a saved transcript replay.
@@ -188,7 +191,10 @@ func NewSkillStateEvent(name, state string) Event {
 
 // NewConversationResetEvent creates the conversation_reset event that tells
 // display consumers a loaded session is about to be replayed over the previous
-// conversation.
-func NewConversationResetEvent() Event {
-	return newEvent(EventTypeConversationReset, ConversationResetEvent{})
+// conversation, with its effective mode and enabled skills.
+func NewConversationResetEvent(mode string, skills []string) Event {
+	return newEvent(EventTypeConversationReset, ConversationResetEvent{
+		Mode:   mode,
+		Skills: append([]string{}, skills...),
+	})
 }

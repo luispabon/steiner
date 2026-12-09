@@ -249,7 +249,7 @@ func TestConversationResetClearsPromptCacheDeadline(t *testing.T) {
 	m.status.promptCacheExpired = true
 	m.sidebar.cachePhase = promptCacheExpired
 
-	m.applyConversationReset()
+	m.applyConversationReset(output.ConversationResetEvent{Mode: "build", Skills: []string{}})
 
 	if !m.promptCacheColdAt.IsZero() {
 		t.Errorf("promptCacheColdAt = %v, want zero after a conversation reset", m.promptCacheColdAt)

@@ -3,6 +3,7 @@ package interactive
 import (
 	"context"
 	"errors"
+	"reflect"
 	"testing"
 
 	"github.com/luispabon/steiner/internal/agent"
@@ -48,8 +49,12 @@ func TestLoadSessionEmitsConversationResetBeforeReplay(t *testing.T) {
 			t.Parallel()
 			var events []output.Event
 			store := newMockSessionStore()
-			store.loadedSessions["old"] = savedUserSession("old", "previous message")
+			saved := savedUserSession("old", "previous message")
+			saved.Mode = "plan"
+			saved.Skills = []string{"review"}
+			store.loadedSessions["old"] = saved
 			s := testNewSession(t, Dependencies{
+				SkillNames:   []string{"review", "optimize"},
 				BaseEvents:   output.SinkFunc(func(event output.Event) { events = append(events, event) }),
 				SessionStore: store,
 			})
@@ -66,8 +71,13 @@ func TestLoadSessionEmitsConversationResetBeforeReplay(t *testing.T) {
 			if reset > replayed {
 				t.Errorf("conversation_reset at %d after first replayed user_input at %d", reset, replayed)
 			}
-			if got := len(eventsOfType(events, output.EventTypeConversationReset)); got != 1 {
-				t.Errorf("conversation_reset count = %d, want 1", got)
+			resets := eventsOfType(events, output.EventTypeConversationReset)
+			if len(resets) != 1 {
+				t.Fatalf("conversation_reset count = %d, want 1", len(resets))
+			}
+			payload, ok := resets[0].Payload.(output.ConversationResetEvent)
+			if !ok || payload.Mode != "plan" || !reflect.DeepEqual(payload.Skills, []string{"review"}) {
+				t.Errorf("conversation_reset payload = %#v, want plan and [review]", resets[0].Payload)
 			}
 		})
 	}

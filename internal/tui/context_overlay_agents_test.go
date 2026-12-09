@@ -235,7 +235,7 @@ func TestContextOverlayRefreshesOnConversationReset(t *testing.T) {
 		t.Fatalf("selected agent before the reset = %q, want agent-2", got)
 	}
 
-	m = updateModel(t, m, runtimeEventMsg{Event: output.NewConversationResetEvent()})
+	m = updateModel(t, m, runtimeEventMsg{Event: output.NewConversationResetEvent("build", nil)})
 
 	if !m.contextOverlay.IsOpen() {
 		t.Fatal("context overlay closed on conversation reset, want it kept open")

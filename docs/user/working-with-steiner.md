@@ -27,7 +27,7 @@ To switch modes:
 - Invoke **`/plan`** to switch to plan mode. Invoking any other skill, including a custom skill, switches to build mode, except `/security-audit`, which leaves the mode unchanged. See [Skills](skills.md).
 - Accept a [workflow handoff](#structured-workflow) to switch to build mode.
 
-The footer badge and sidebar show the current mode, and a status line confirms switches. Restored sessions keep their saved mode. Set the startup mode with [`modes.default`](configuration.md#modes-block), which defaults to `build`.
+The footer badge and sidebar show the current mode, and a status line confirms switches. Restored sessions keep their saved mode and enabled skills; the sidebar shows the active restored skill. Set the startup mode with [`modes.default`](configuration.md#modes-block), which defaults to `build`.
 
 ### What each mode allows
 

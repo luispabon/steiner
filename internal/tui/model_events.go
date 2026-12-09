@@ -193,7 +193,7 @@ func (m *Model) applyPayloadEvent(event output.Event) (tea.Cmd, bool) {
 	case output.MCPStatusEvent:
 		m.applyMCPStatusEvent(payload)
 	case output.ConversationResetEvent:
-		m.applyConversationReset()
+		m.applyConversationReset(payload)
 	case output.OneshotFinishedEvent:
 		m.oneshotRunning = false
 		if alias := strings.TrimSpace(m.ordinaryModelAlias); alias != "" {

@@ -21,3 +21,5 @@ Delegated child workflow modes omit the execution-modes section. `sectionExecuti
 ## Persistence and restoration
 
 `internal/interactive/persistence.go` saves `sess.Mode`. An empty saved mode falls back to `Config.Modes.Default`, which is build by default (`internal/config/load.go`). Restore accepts only `plan` and `build`. Any other value fails with `load session: unknown mode "<mode>"`, reported as `load session failed: %v`.
+
+A successful session load emits one `conversation_reset` event before replay, carrying the effective mode and the complete enabled skill set. The TUI clears its previous conversation display, then silently replaces its mode and known enabled skills from this snapshot before refreshing the sidebar. Replayed skill state events remain transcript history and do not change the active set.

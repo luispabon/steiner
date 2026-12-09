@@ -339,7 +339,7 @@ func (s *Session) loadSession(ctx context.Context, sessionID string) error {
 	// warning below and the replay must land on a clean transcript. Emitted only
 	// here, after preflight and the guard passed, so a refused load leaves the
 	// existing transcript untouched.
-	s.events.Emit(output.NewConversationResetEvent())
+	s.events.Emit(output.NewConversationResetEvent(string(s.Mode()), s.Skills()))
 	s.warnDroppedSubAgentOutputs(sess.SubAgentOutputs)
 	s.warnMalformedSubAgentOutputs(malformedOutputNotes)
 

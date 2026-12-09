@@ -33,17 +33,34 @@ func resolveAccentPreset(preset string, randIntn func(int) int) string {
 	return theme.AccentPresets[preset]
 }
 
+func setEnabledSkills(enabled map[string]bool, names []string) {
+	for name := range enabled {
+		enabled[name] = false
+	}
+	for _, name := range names {
+		if _, ok := enabled[name]; ok {
+			enabled[name] = true
+		}
+	}
+}
+
+func (m *Model) setEnabledSkills(names []string) {
+	if m.enabledSkills == nil {
+		m.enabledSkills = make(map[string]bool, len(m.skillNames))
+		for _, name := range m.skillNames {
+			m.enabledSkills[name] = false
+		}
+	}
+	setEnabledSkills(m.enabledSkills, names)
+}
+
 func newModel(cfg Config, external <-chan tea.Msg) *Model {
 	input := newModelInput()
 	enabledSkills := make(map[string]bool, len(cfg.SkillNames))
 	for _, name := range cfg.SkillNames {
 		enabledSkills[name] = false
 	}
-	for _, name := range cfg.InitialEnabledSkills {
-		if _, ok := enabledSkills[name]; ok {
-			enabledSkills[name] = true
-		}
-	}
+	setEnabledSkills(enabledSkills, cfg.InitialEnabledSkills)
 
 	accentHex := resolveAccentPreset(cfg.AccentPreset, rand.Intn)
 	if accentHex == "" {

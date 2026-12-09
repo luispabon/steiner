@@ -19,7 +19,7 @@ func TestConversationResetReplacesTranscript(t *testing.T) {
 	m.applyEvent(output.NewUserInputEvent("alpha session", "resume", nil))
 
 	// Resume A, then B: only B may remain visible.
-	m.applyEvent(output.NewConversationResetEvent())
+	m.applyEvent(output.NewConversationResetEvent("build", nil))
 	m.applyEvent(output.NewUserInputEvent("bravo session", "resume", nil))
 
 	got := stripANSI(m.content.String(80))
@@ -31,6 +31,38 @@ func TestConversationResetReplacesTranscript(t *testing.T) {
 	}
 }
 
+func TestConversationResetRestoresModeAndSkills(t *testing.T) {
+	t.Parallel()
+	for _, skills := range [][]string{{"review"}, {"review", "unknown-skill"}, {}} {
+		t.Run(strings.Join(skills, ","), func(t *testing.T) {
+			m := newModel(Config{SkillNames: []string{"review", "optimize"}}, nil)
+			m.enabledSkills["optimize"] = true
+			m.applyEvent(output.NewSkillStateEvent("optimize", output.SkillStateEnabled))
+			m.applyEvent(output.NewConversationResetEvent("plan", skills))
+			m.applyEvent(output.NewSkillStateEvent("optimize", output.SkillStateEnabled))
+
+			if m.mode != "plan" || m.sidebar.execMode != "plan" || m.status.execMode != "plan" {
+				t.Errorf("mode model/sidebar/footer = %q/%q/%q, want plan", m.mode, m.sidebar.execMode, m.status.execMode)
+			}
+			wantReview := len(skills) != 0
+			if m.enabledSkills["review"] != wantReview || m.enabledSkills["optimize"] {
+				t.Errorf("enabled skills = %#v, want review=%v and optimize=false", m.enabledSkills, wantReview)
+			}
+			if _, exists := m.enabledSkills["unknown-skill"]; exists {
+				t.Errorf("unknown skill was added to enabled map: %#v", m.enabledSkills)
+			}
+			wantSidebar := ""
+			if wantReview {
+				wantSidebar = "review"
+			}
+			if m.sidebar.activeSkill != wantSidebar {
+				t.Errorf("sidebar active skill = %q, want %q", m.sidebar.activeSkill, wantSidebar)
+			}
+
+		})
+	}
+}
+
 func TestConversationResetKeepsLoadChrome(t *testing.T) {
 	t.Parallel()
 	m := newModel(Config{}, nil)
@@ -39,7 +71,7 @@ func TestConversationResetKeepsLoadChrome(t *testing.T) {
 	cleanups := 0
 	m.sessionResetCleanup = func() { cleanups++ }
 
-	m.applyEvent(output.NewConversationResetEvent())
+	m.applyEvent(output.NewConversationResetEvent("build", nil))
 
 	if m.status.mode != "plan" {
 		t.Errorf("status.mode = %q, want %q: the mode listener owns it on load", m.status.mode, "plan")
@@ -61,7 +93,7 @@ func TestConversationResetDropsPreviousSessionState(t *testing.T) {
 	m.sidebar.promptUsed = 500
 	m.activity = m.activity.waiting("running", "model")
 
-	m.applyEvent(output.NewConversationResetEvent())
+	m.applyEvent(output.NewConversationResetEvent("build", nil))
 
 	if got := len(m.roster.entries); got != 0 {
 		t.Errorf("roster entries = %d, want 0", got)
@@ -70,7 +102,7 @@ func TestConversationResetDropsPreviousSessionState(t *testing.T) {
 		t.Errorf("strandedResults = %d, want 0", m.strandedResults)
 	}
 	if m.enabledSkills["review"] {
-		t.Error("skill review still enabled, want replay to re-enable it")
+		t.Error("skill review still enabled after reset")
 	}
 	if m.sidebar.promptUsed != 0 {
 		t.Errorf("sidebar.promptUsed = %d, want 0", m.sidebar.promptUsed)
@@ -105,7 +137,7 @@ func TestConversationResetLeavesLoadedSessionImages(t *testing.T) {
 		t.Fatalf("loaded image ID = %q, want collision with %q", loadedRef.ID, oldRef.ID)
 	}
 
-	m.applyEvent(output.NewConversationResetEvent())
+	m.applyEvent(output.NewConversationResetEvent("build", nil))
 
 	if _, ok := store.Get(loadedRef.ID); !ok {
 		t.Error("reset deleted the loaded session's image from the store")
