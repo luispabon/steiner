@@ -842,9 +842,9 @@ func TestPruneAllCodeWorktrees_SkipsForeignWorktreeInDelegationPath(t *testing.T
 	runCmd(t, repo, "git", "worktree", "add", "-b", "oneshot-run-1", foreignPath, "HEAD")
 
 	// Verify we have 2 delegation + 1 foreign in the list initially.
-	beforeList, err := listWorktreeEntries(context.Background(), repo)
+	beforeList, err := listWorktreeEntriesHost(context.Background(), repo, HostGitOptions{})
 	if err != nil {
-		t.Fatalf("listWorktreeEntries failed: %v", err)
+		t.Fatalf("list git worktree entries: %v", err)
 	}
 	delegationCount := 0
 	foreignFound := false
@@ -889,9 +889,9 @@ func TestPruneAllCodeWorktrees_SkipsForeignWorktreeInDelegationPath(t *testing.T
 	}
 
 	// Verify the foreign worktree is still in git list (albeit not in ListCodeWorktrees).
-	stillInGit, err := listWorktreeEntries(context.Background(), repo)
+	stillInGit, err := listWorktreeEntriesHost(context.Background(), repo, HostGitOptions{})
 	if err != nil {
-		t.Fatalf("listWorktreeEntries after prune failed: %v", err)
+		t.Fatalf("list git worktree entries after prune: %v", err)
 	}
 	foreignStillExists := false
 	for _, entry := range stillInGit {
@@ -1327,6 +1327,28 @@ func TestPruneCodeWorktree_DeletesBranchDespiteCleanupFailure(t *testing.T) {
 	branchListOutput := runCmdOutput(t, repo, "git", "branch", "--list", branchName)
 	if strings.TrimSpace(branchListOutput) != "" {
 		t.Errorf("branch %q should be deleted despite cleanup failure, got: %q", branchName, branchListOutput)
+	}
+}
+
+// TestWorktreeBaseReportsBareResolutionError pins the contract the worktrees
+// CLI relies on: WorktreeBase returns the resolution failure unwrapped, so the
+// caller reports it in its own terms instead of nesting a second
+// "resolve worktree root" prefix, while worktreeRoot keeps that context.
+func TestWorktreeBaseReportsBareResolutionError(t *testing.T) {
+	loop := filepath.Join(t.TempDir(), "loop")
+	mustWorktreeSymlink(t, loop, loop)
+
+	_, err := WorktreeBase(loop)
+	if err == nil {
+		t.Fatal("WorktreeBase on a symlink loop returned no error")
+	}
+	if strings.Contains(err.Error(), "resolve worktree root") {
+		t.Errorf("WorktreeBase error = %v, want the unwrapped resolution failure", err)
+	}
+
+	_, err = worktreeRoot(loop)
+	if err == nil || !strings.Contains(err.Error(), "resolve worktree root") {
+		t.Errorf("worktreeRoot error = %v, want the resolve worktree root context", err)
 	}
 }
 

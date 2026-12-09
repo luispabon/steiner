@@ -41,7 +41,7 @@ func pruneCodeWorktreeLockedHost(ctx context.Context, projectRoot, relID string,
 	if err != nil {
 		return false, err
 	}
-	delegationBase := delegationWorktreeBase(root)
+	delegationBase := canonicalDelegationWorktreeBase(root)
 	worktreePath := filepath.Clean(filepath.Join(delegationBase, relID))
 
 	// The delegation base is never a worktree of its own. Removing it would take
@@ -231,7 +231,7 @@ func PruneAllCodeWorktrees(ctx context.Context, projectRoot string) (int, error)
 		return 0, err
 	}
 
-	delegationBase := delegationWorktreeBase(root)
+	delegationBase := canonicalDelegationWorktreeBase(root)
 	var errs []error
 	removedCount := 0
 	for _, wt := range worktrees {
@@ -287,7 +287,7 @@ func PruneProcessCodeWorktreesWithHostGit(ctx context.Context, projectRoot strin
 		return 0, fmt.Errorf("get process hash: %w", err)
 	}
 
-	delegationBase := delegationWorktreeBase(root)
+	delegationBase := canonicalDelegationWorktreeBase(root)
 	var errs []error
 	removedCount := 0
 	for _, worktree := range processWorktrees {

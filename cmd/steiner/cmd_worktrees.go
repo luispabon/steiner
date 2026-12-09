@@ -77,7 +77,7 @@ func runWorktreesList(cmd *cobra.Command, projectRoot string) error {
 
 	delegationBase, err := delegation.WorktreeBase(projectRoot)
 	if err != nil {
-		return err
+		return fmt.Errorf("resolve project root: %w", err)
 	}
 
 	stream.Printf("%-50s %-30s %s\n", "ID", "Branch", "Path")

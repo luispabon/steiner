@@ -202,7 +202,7 @@ func provisionCodeWorktreeHost(ctx context.Context, projectRoot, agentID string,
 
 	// Construct the nested worktree path and branch name.
 	relID := filepath.Join(processHash, sanitizedBranch, agentID)
-	worktreePath := filepath.Join(root, ".steiner", "worktrees", relID)
+	worktreePath := filepath.Join(canonicalDelegationWorktreeBase(root), relID)
 	branchName := "delegate/" + strings.ReplaceAll(relID, string(filepath.Separator), "/")
 
 	// Prune stale metadata and remove any existing path at this location.

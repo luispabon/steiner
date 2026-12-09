@@ -15,33 +15,41 @@ import (
 // raw root against Git's paths silently misses registered worktrees, which
 // makes provisioning clobber them, so callers must treat an error as fatal.
 func worktreeRoot(projectRoot string) (string, error) {
-	abs, err := filepath.Abs(projectRoot)
-	if err != nil {
-		return "", fmt.Errorf("resolve worktree root: %w", err)
-	}
-	resolved, err := tool.ResolvePathWithMissing(abs)
+	resolved, err := resolveWorktreeRoot(projectRoot)
 	if err != nil {
 		return "", fmt.Errorf("resolve worktree root: %w", err)
 	}
 	return resolved, nil
 }
 
-// delegationWorktreeBase returns the directory delegation worktree IDs are
-// relative to under an already canonical worktree root.
-func delegationWorktreeBase(root string) string {
+// resolveWorktreeRoot canonicalizes projectRoot and returns the failure
+// unwrapped, so a caller that reports its own context does not nest a second
+// "resolve worktree root" prefix.
+func resolveWorktreeRoot(projectRoot string) (string, error) {
+	abs, err := filepath.Abs(projectRoot)
+	if err != nil {
+		return "", err
+	}
+	return tool.ResolvePathWithMissing(abs)
+}
+
+// canonicalDelegationWorktreeBase returns the directory delegation worktree
+// IDs are relative to under an already canonical worktree root.
+func canonicalDelegationWorktreeBase(root string) string {
 	return filepath.Join(root, ".steiner", "worktrees")
 }
 
 // WorktreeBase returns the canonical delegation worktree base for projectRoot,
-// in the form Git reports worktree paths. Callers that print or look up
-// worktree IDs must treat an error as fatal: an unresolved base yields IDs that
-// do not match Git's listing.
+// in the form Git reports worktree paths. A resolution failure is returned
+// unwrapped so the caller can report it in its own terms; callers must still
+// treat it as fatal, because an unresolved base yields IDs that do not match
+// Git's listing.
 func WorktreeBase(projectRoot string) (string, error) {
-	root, err := worktreeRoot(projectRoot)
+	root, err := resolveWorktreeRoot(projectRoot)
 	if err != nil {
 		return "", err
 	}
-	return delegationWorktreeBase(root), nil
+	return canonicalDelegationWorktreeBase(root), nil
 }
 
 // sameWorktreeFile reports whether two differently spelled paths name the same

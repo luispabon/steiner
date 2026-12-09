@@ -22,7 +22,7 @@ func pruneCodeWorktreeWithHostGit(projectRoot string, worktree CodeWorktree, opt
 	if err != nil {
 		return false, err
 	}
-	delegationBase := filepath.Join(root, ".steiner", "worktrees")
+	delegationBase := canonicalDelegationWorktreeBase(root)
 	relID, err := filepath.Rel(delegationBase, canonicalWorktreePath(worktree.Path))
 	if err != nil {
 		return false, err

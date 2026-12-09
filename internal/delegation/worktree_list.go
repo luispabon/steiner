@@ -31,7 +31,7 @@ func ListCodeWorktreesWithHostGit(ctx context.Context, projectRoot string, optio
 		return nil, err
 	}
 
-	return delegationWorktrees(entries, delegationWorktreeBase(root)), nil
+	return delegationWorktrees(entries, canonicalDelegationWorktreeBase(root)), nil
 }
 
 // delegationWorktrees keeps entries strictly inside delegationPath with a
@@ -137,12 +137,6 @@ func filterProcessCodeWorktrees(worktrees []CodeWorktree) ([]CodeWorktree, error
 		}
 	}
 	return filtered, nil
-}
-
-// listWorktreeEntries parses git worktree list --porcelain and returns all entries.
-// Branch may be empty for detached-HEAD worktrees.
-func listWorktreeEntries(ctx context.Context, projectRoot string) ([]CodeWorktree, error) {
-	return listWorktreeEntriesHost(ctx, projectRoot, HostGitOptions{})
 }
 
 // worktreeListGitOutput is a test seam for the two porcelain flavors so tests
