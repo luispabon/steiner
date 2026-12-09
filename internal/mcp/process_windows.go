@@ -73,10 +73,14 @@ func (h *windowsProcessTree) attach(cmd *exec.Cmd) {
 	h.tree = tree
 }
 
-// holdProcess records cmd and opens the holder's own process handle. PID reuse
-// cannot name another process here: the child is not waited yet and os.Process
-// holds its own handle until it is.
+// holdProcess records cmd and opens the holder's own process handle. A second
+// hold keeps the handle already open: replacing it would leak the first, which
+// nothing else closes. PID reuse cannot name another process here: the child is
+// not waited yet and os.Process holds its own handle until it is.
 func (h *windowsProcessTree) holdProcess(cmd *exec.Cmd) {
+	if h.handle != 0 {
+		return
+	}
 	h.cmd = cmd
 	handle, err := windows.OpenProcess(windows.PROCESS_TERMINATE|windows.SYNCHRONIZE, false, uint32(cmd.Process.Pid))
 	if err != nil {

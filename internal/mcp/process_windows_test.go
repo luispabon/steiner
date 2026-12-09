@@ -143,7 +143,7 @@ func treeSpawnGrandchild() (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	cmd := exec.Command(exe, "-test.run=^TestMCPTreeHelperProcess$")
+	cmd := exec.CommandContext(context.Background(), exe, "-test.run=^TestMCPTreeHelperProcess$")
 	cmd.Env = append(os.Environ(), treeHelperEnv+"="+treeHelperGrandchild)
 	cmd.Stdin = strings.NewReader("")
 	if err := cmd.Start(); err != nil {
@@ -163,7 +163,7 @@ func treeRecordPID(kind string, pid int) {
 	if err != nil {
 		return
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	_, _ = fmt.Fprintf(f, "%s=%d\n", kind, pid)
 }
 
@@ -216,7 +216,7 @@ func TestWindowsProcessTreeAttachAndKill(t *testing.T) {
 		t.Fatalf("parse grandchild pid %q: %v", line, err)
 	}
 	handle := treeOpenHandle(t, pid)
-	defer windows.CloseHandle(handle)
+	defer func() { _ = windows.CloseHandle(handle) }()
 
 	holder.kill(cmd)
 	err = cmd.Wait()
@@ -243,13 +243,13 @@ func TestWindowsProcessTreeAttachAndKill(t *testing.T) {
 // terminates it without a job, and release on an exited process is a no-op.
 func TestWindowsProcessTreeFallback(t *testing.T) {
 	t.Run("no tree attached", func(t *testing.T) {
-		cmd := exec.Command(treeTestExecutable(t), "-test.run=^TestMCPTreeHelperProcess$")
+		cmd := exec.CommandContext(context.Background(), treeTestExecutable(t), "-test.run=^TestMCPTreeHelperProcess$")
 		cmd.Env = append(os.Environ(), treeHelperEnv+"="+treeHelperGrandchild)
 		if err := cmd.Start(); err != nil {
 			t.Fatal(err)
 		}
 		handle := treeOpenHandle(t, cmd.Process.Pid)
-		defer windows.CloseHandle(handle)
+		defer func() { _ = windows.CloseHandle(handle) }()
 		holder := &windowsProcessTree{}
 		holder.kill(cmd)
 		treeWaitExited(t, handle)
@@ -270,13 +270,40 @@ func TestWindowsProcessTreeFallback(t *testing.T) {
 		holder.release()
 	})
 
-	t.Run("attach fails on exited process", func(t *testing.T) {
-		cmd := exec.Command("cmd.exe", "/c", "exit 0")
+	// A repeated hold must not open a second handle: the first would leak, and
+	// attach is guarded only by tree, closed, and the command.
+	t.Run("second hold keeps the open handle", func(t *testing.T) {
+		cmd := exec.CommandContext(context.Background(), treeTestExecutable(t), "-test.run=^TestMCPTreeHelperProcess$")
+		cmd.Env = append(os.Environ(), treeHelperEnv+"="+treeHelperGrandchild)
 		if err := cmd.Start(); err != nil {
 			t.Fatal(err)
 		}
 		handle := treeOpenHandle(t, cmd.Process.Pid)
-		defer windows.CloseHandle(handle)
+		defer func() { _ = windows.CloseHandle(handle) }()
+		holder := &windowsProcessTree{}
+		holder.holdProcess(cmd)
+		first := holder.handle
+		if first == 0 {
+			t.Fatal("first hold kept no direct process handle")
+		}
+		holder.holdProcess(cmd)
+		if holder.handle != first {
+			t.Errorf("second hold replaced the open handle %d with %d", first, holder.handle)
+		}
+		holder.release()
+		treeWaitExited(t, handle)
+		if err := cmd.Wait(); err == nil {
+			t.Error("wait after release = nil, want the termination exit status")
+		}
+	})
+
+	t.Run("attach fails on exited process", func(t *testing.T) {
+		cmd := exec.CommandContext(context.Background(), "cmd.exe", "/c", "exit 0")
+		if err := cmd.Start(); err != nil {
+			t.Fatal(err)
+		}
+		handle := treeOpenHandle(t, cmd.Process.Pid)
+		defer func() { _ = windows.CloseHandle(handle) }()
 		if err := cmd.Wait(); err != nil {
 			t.Fatalf("wait: %v", err)
 		}
@@ -594,7 +621,7 @@ func processAlive(pid int) bool {
 	if err != nil {
 		return false
 	}
-	defer windows.CloseHandle(handle)
+	defer func() { _ = windows.CloseHandle(handle) }()
 	result, err := windows.WaitForSingleObject(handle, 0)
 	return err == nil && result == uint32(windows.WAIT_TIMEOUT)
 }

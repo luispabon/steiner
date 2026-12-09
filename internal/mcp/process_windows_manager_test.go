@@ -47,7 +47,7 @@ func TestWindowsManagerCloseSentinelIsExpected(t *testing.T) {
 		t.Fatal("session holds no started server process")
 	}
 	handle := treeOpenHandle(t, cmd.Process.Pid)
-	defer windows.CloseHandle(handle)
+	defer func() { _ = windows.CloseHandle(handle) }()
 
 	if err := m.Close(); err != nil {
 		t.Fatalf("Close: %v", err)
