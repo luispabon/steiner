@@ -31,10 +31,10 @@ func (f *fakeCatalogLock) Unsupported() bool { return f.unsupported }
 func (f *fakeCatalogLock) Warning() string   { return f.warning }
 
 // useFakeLock replaces the lock acquisition for the test and restores it after.
-func useFakeLock(t *testing.T, acquire func() (catalogLock, error)) {
+func useFakeLock(t *testing.T, acquire func() (filelock.Handle, error)) {
 	t.Helper()
 	restore := acquireLockFile
-	acquireLockFile = func(context.Context, string) (catalogLock, error) { return acquire() }
+	acquireLockFile = func(context.Context, string) (filelock.Handle, error) { return acquire() }
 	t.Cleanup(func() { acquireLockFile = restore })
 }
 
@@ -59,7 +59,7 @@ func holdFileLock(t *testing.T, path string) *filelock.Lock {
 
 func TestAcquireFileLockReturnsAcquireError(t *testing.T) {
 	wantErr := errors.New("open lock file: permission denied")
-	useFakeLock(t, func() (catalogLock, error) { return nil, wantErr })
+	useFakeLock(t, func() (filelock.Handle, error) { return nil, wantErr })
 
 	release, err := acquireFileLock(context.Background(), filepath.Join(t.TempDir(), "x.lock"))
 	if release != nil {
@@ -67,6 +67,18 @@ func TestAcquireFileLockReturnsAcquireError(t *testing.T) {
 	}
 	if !errors.Is(err, wantErr) {
 		t.Fatalf("error = %v, want %v", err, wantErr)
+	}
+}
+
+// TestAcquireLockFileReturnsNilHandleOnFailure keeps the seam from handing back
+// a typed nil *Lock, which reads as acquired to a nil interface check.
+func TestAcquireLockFileReturnsNilHandleOnFailure(t *testing.T) {
+	lock, err := acquireLockFile(context.Background(), filepath.Join(t.TempDir(), "missing", "x.lock"))
+	if err == nil {
+		t.Fatal("acquireLockFile error = nil, want the open failure")
+	}
+	if lock != nil {
+		t.Errorf("acquireLockFile lock = %#v, want a nil Handle on failure", lock)
 	}
 }
 
@@ -214,7 +226,7 @@ func TestAcquireFileLockWarnsOnceWhenUnsupported(t *testing.T) {
 	// Tests share the process-wide once, so start each run from a clean state.
 	unsupportedLockWarned = sync.Once{}
 	lock := &fakeCatalogLock{unsupported: true, warning: "file lock /tmp/x.lock unavailable: no locks available"}
-	useFakeLock(t, func() (catalogLock, error) { return lock, nil })
+	useFakeLock(t, func() (filelock.Handle, error) { return lock, nil })
 
 	for range 3 {
 		release, err := acquireFileLock(context.Background(), "/tmp/x.lock")

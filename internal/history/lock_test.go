@@ -53,7 +53,7 @@ func (l *stubHistoryLock) Release() error {
 func useStubLock(t *testing.T, lock *stubHistoryLock) {
 	t.Helper()
 	original := acquireHistoryLock
-	acquireHistoryLock = func(context.Context, string) (historyLock, error) {
+	acquireHistoryLock = func(context.Context, string) (filelock.Handle, error) {
 		return lock, nil
 	}
 	t.Cleanup(func() { acquireHistoryLock = original })
@@ -64,7 +64,7 @@ func useStubLock(t *testing.T, lock *stubHistoryLock) {
 func useAcquireError(t *testing.T, acquireErr error) {
 	t.Helper()
 	original := acquireHistoryLock
-	acquireHistoryLock = func(context.Context, string) (historyLock, error) {
+	acquireHistoryLock = func(context.Context, string) (filelock.Handle, error) {
 		return nil, acquireErr
 	}
 	t.Cleanup(func() { acquireHistoryLock = original })
@@ -311,5 +311,17 @@ func TestWithLock_JoinsReleaseError(t *testing.T) {
 	}
 	if !errors.Is(err, lock.releaseErr) {
 		t.Errorf("withLock error = %v, want it to wrap the release error", err)
+	}
+}
+
+// TestAcquireHistoryLockReturnsNilHandleOnFailure keeps the seam from handing
+// back a typed nil *Lock, which reads as acquired to a nil interface check.
+func TestAcquireHistoryLockReturnsNilHandleOnFailure(t *testing.T) {
+	lock, err := acquireHistoryLock(context.Background(), filepath.Join(t.TempDir(), "missing", "history.log.lock"))
+	if err == nil {
+		t.Fatal("acquireHistoryLock error = nil, want the open failure")
+	}
+	if lock != nil {
+		t.Errorf("acquireHistoryLock lock = %#v, want a nil Handle on failure", lock)
 	}
 }

@@ -8,22 +8,14 @@ import (
 	"github.com/luispabon/steiner/internal/filelock"
 )
 
-// catalogLock is the part of a file lock acquireFileLock uses. It is an
-// interface so a test can present the degraded lock filelock returns only when
-// the platform or filesystem cannot lock.
-type catalogLock interface {
-	// Release drops the lock. It is a no-op after the first call.
-	Release() error
-	// Unsupported reports whether the lock excludes other processes.
-	Unsupported() bool
-	// Warning describes why an unsupported lock excludes nothing.
-	Warning() string
-}
-
 // acquireLockFile takes a store's stable sibling lock file. Tests replace it to
 // exercise lock failures and degraded locks.
-var acquireLockFile = func(ctx context.Context, path string) (catalogLock, error) {
-	return filelock.Acquire(ctx, path)
+var acquireLockFile = func(ctx context.Context, path string) (filelock.Handle, error) {
+	lock, err := filelock.Acquire(ctx, path)
+	if lock == nil {
+		return nil, err
+	}
+	return lock, nil
 }
 
 // unsupportedLockWarned bounds the degraded-lock warning to one per process:
@@ -42,14 +34,9 @@ func acquireFileLock(ctx context.Context, path string) (func(), error) {
 	if err != nil {
 		return nil, err
 	}
-	if lock.Unsupported() {
+	return filelock.ReleaseFunc(lock, func(warning string) {
 		unsupportedLockWarned.Do(func() {
-			slog.Warn("model catalog file lock unavailable; continuing without cross-process exclusion", "warning", lock.Warning())
+			slog.Warn("model catalog file lock unavailable; continuing without cross-process exclusion", "warning", warning)
 		})
-	}
-	return func() {
-		// Release has no error return here, so a close failure has nowhere to go;
-		// the kernel drops the lock with the leaked descriptor at process exit.
-		_ = lock.Release()
-	}, nil
+	}), nil
 }

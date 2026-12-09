@@ -249,7 +249,7 @@ func TestAcquireFileLockCancelsWaiter(t *testing.T) {
 func TestWriteLockedWarnsOnceAndProceedsWhenLockUnsupported(t *testing.T) {
 	logs := captureLockLogs(t)
 	lock := &fakeCacheLock{unsupported: true, warning: "platform has no flock"}
-	restoreAcquire, restoreOnce := stubAcquireLock(t, func(context.Context, string) (cacheLock, error) {
+	restoreAcquire, restoreOnce := stubAcquireLock(t, func(context.Context, string) (filelock.Handle, error) {
 		return lock, nil
 	})
 	defer restoreAcquire()
@@ -295,13 +295,13 @@ func TestWriteLockedFailsWhenLockUnavailable(t *testing.T) {
 	errAcquire := errors.New("flock failed")
 	tests := []struct {
 		name    string
-		acquire func(context.Context, string) (cacheLock, error)
+		acquire func(context.Context, string) (filelock.Handle, error)
 		want    string
 		wantErr error
 	}{
 		{
 			name: "acquire error",
-			acquire: func(context.Context, string) (cacheLock, error) {
+			acquire: func(context.Context, string) (filelock.Handle, error) {
 				return nil, errAcquire
 			},
 			want:    "lock cache: flock failed",
@@ -309,7 +309,7 @@ func TestWriteLockedFailsWhenLockUnavailable(t *testing.T) {
 		},
 		{
 			name: "no lock returned",
-			acquire: func(context.Context, string) (cacheLock, error) {
+			acquire: func(context.Context, string) (filelock.Handle, error) {
 				return nil, nil
 			},
 			want: "no lock returned",
@@ -399,7 +399,7 @@ func (f *fakeCacheLock) Release() error {
 
 // stubAcquireLock replaces the lock seam and clears the once-only warning state
 // the test asserts on. Both restores must run when the test ends.
-func stubAcquireLock(t *testing.T, acquire func(context.Context, string) (cacheLock, error)) (restoreAcquire, restoreOnce func()) {
+func stubAcquireLock(t *testing.T, acquire func(context.Context, string) (filelock.Handle, error)) (restoreAcquire, restoreOnce func()) {
 	t.Helper()
 	origAcquire := acquireLock
 	acquireLock = acquire
