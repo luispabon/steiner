@@ -204,6 +204,54 @@ func TestMutateLineEndingApplyMatches(t *testing.T) {
 	}
 }
 
+func TestMutateEOLApplyMatchesAllocationsFlat(t *testing.T) {
+	const replacement = "p\nq"
+	const smallUnits, largeUnits = 2, 512
+	smallContent, smallMatches := mutateMixedEndingInput(smallUnits)
+	largeContent, largeMatches := mutateMixedEndingInput(largeUnits)
+
+	var out []byte
+	measure := func(content []byte, matches []mutateMatch) float64 {
+		return testing.AllocsPerRun(20, func() {
+			out = applyMutateMatches(content, matches, replacement)
+		})
+	}
+	smallAllocs := measure(smallContent, smallMatches)
+	largeAllocs := measure(largeContent, largeMatches)
+
+	// Both endings must reach the output, otherwise the edit builds one
+	// variant and the comparison says nothing about caching the other.
+	if got := bytes.Count(out, []byte("p\r\nq")); got != largeUnits {
+		t.Fatalf("applyMutateMatches CRLF edits = %d, want %d", got, largeUnits)
+	}
+	if got := bytes.Count(out, []byte("p\nq")); got != largeUnits {
+		t.Fatalf("applyMutateMatches LF edits = %d, want %d", got, largeUnits)
+	}
+
+	// Each variant is built once per ending, so many more matches may only add
+	// the output buffer's growth. Rebuilding per match adds allocations by the
+	// match, far past this allowance.
+	const allowance = 4
+	if largeAllocs > smallAllocs+allowance {
+		t.Errorf("applyMutateMatches allocated %.1f times for %d matches against %.1f for %d, want at most %.1f: replacement bytes are built per match", largeAllocs, len(largeMatches), smallAllocs, len(smallMatches), smallAllocs+allowance)
+	}
+}
+
+// mutateMixedEndingInput builds units copies of "a\r\nb\n" with one match per
+// line, so an edit over it uses both line endings.
+func mutateMixedEndingInput(units int) ([]byte, []mutateMatch) {
+	content := make([]byte, 0, units*len("a\r\nb\n"))
+	matches := make([]mutateMatch, 0, units*2)
+	for range units {
+		for _, line := range []string{"a\r\n", "b\n"} {
+			start := len(content)
+			content = append(content, line...)
+			matches = append(matches, mutateMatch{start: start, end: len(content)})
+		}
+	}
+	return content, matches
+}
+
 func TestMutateEOLAssertionMatches(t *testing.T) {
 	tests := []struct {
 		name    string
