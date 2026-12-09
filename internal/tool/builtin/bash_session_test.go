@@ -320,6 +320,69 @@ func TestBashSession(t *testing.T) {
 	})
 }
 
+// TestBashSessionLaunchFailuresKeepDistinctErrors pins the first-launch and
+// restart launch paths to their own error prefixes and to a single release of
+// the wrapper's command resources on a failed Start.
+func TestBashSessionLaunchFailuresKeepDistinctErrors(t *testing.T) {
+	missing := filepath.Join(t.TempDir(), "missing-bash")
+	tests := []struct {
+		name        string
+		restart     bool
+		wrapper     func(*exec.Cmd) (*exec.Cmd, error)
+		wantError   string
+		wantRelease int
+	}{
+		{
+			name:      "first launch wrapper failure",
+			wrapper:   func(*exec.Cmd) (*exec.Cmd, error) { return nil, errors.New("wrapper refused") },
+			wantError: "bash session: wrap command: wrapper refused",
+		},
+		{
+			name:      "restart wrapper failure",
+			restart:   true,
+			wrapper:   func(*exec.Cmd) (*exec.Cmd, error) { return nil, errors.New("wrapper refused") },
+			wantError: "bash session: restart wrap command: wrapper refused",
+		},
+		{
+			name:        "first launch start failure releases once",
+			wrapper:     func(*exec.Cmd) (*exec.Cmd, error) { return exec.Command(missing), nil },
+			wantError:   "bash session: start:",
+			wantRelease: 1,
+		},
+		{
+			name:        "restart start failure releases once",
+			restart:     true,
+			wrapper:     func(*exec.Cmd) (*exec.Cmd, error) { return exec.Command(missing), nil },
+			wantError:   "bash session: restart start:",
+			wantRelease: 1,
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			s := NewBashSession()
+			s.CommandWrapper = tc.wrapper
+			releases := 0
+			s.ReleaseCommandResources = func(*exec.Cmd) { releases++ }
+
+			var err error
+			if tc.restart {
+				err = s.Restart(context.Background())
+			} else {
+				err = s.Start()
+			}
+			if err == nil || !strings.Contains(err.Error(), tc.wantError) {
+				t.Fatalf("launch error = %v, want to contain %q", err, tc.wantError)
+			}
+			if releases != tc.wantRelease {
+				t.Fatalf("release count = %d, want %d", releases, tc.wantRelease)
+			}
+			if s.started || s.cmd != nil || s.stdin != nil || s.stdoutR != nil || s.stderrR != nil {
+				t.Fatal("failed launch installed session state")
+			}
+		})
+	}
+}
+
 func TestBashSession_CommandWrapperFiltersEnv(t *testing.T) {
 	t.Setenv("STEINER_TEST_FAKE_TOKEN", "x")
 
