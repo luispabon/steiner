@@ -170,6 +170,9 @@ func TestMutateLineEndingApplyMatches(t *testing.T) {
 		{name: "mixed region endings with single line replacement", content: "a\r\nb\nc", matches: []mutateMatch{{0, 3}, {3, 5}}, replacement: "Z", want: "ZZc"},
 		{name: "dominant crlf reused across matches", content: "w\r\nv\r\nx\r\n", matches: []mutateMatch{{0, 1}, {3, 4}, {6, 7}}, replacement: "1\n2", want: "1\r\n2\r\n1\r\n2\r\n1\r\n2\r\n"},
 		{name: "dominant lf reused across matches", content: "w\nv\nx\n", matches: []mutateMatch{{0, 1}, {2, 3}, {4, 5}}, replacement: "1\r\n2", want: "1\n2\n1\n2\n1\n2\n"},
+		// One edit drawing on the dominant ending and on both literal region
+		// endings, so mixed files keep every match's own style.
+		{name: "dominant and literal endings in one edit", content: "x\ny\r\nz\r\n", matches: []mutateMatch{{0, 1}, {1, 2}, {3, 5}, {5, 6}}, replacement: "1\n2", want: "1\r\n21\n2y1\r\n21\r\n2\r\n"},
 		{name: "dominance crlf fallback", content: "a\r\nb\r\n", matches: []mutateMatch{{0, 1}}, replacement: "x\ny", want: "x\r\ny\r\nb\r\n"},
 		{name: "dominance tie means lf", content: "a\r\nb\n", matches: []mutateMatch{{0, 1}}, replacement: "x\ny", want: "x\ny\r\nb\n"},
 		{name: "dominance lf", content: "a\nb\n", matches: []mutateMatch{{0, 1}}, replacement: "x\ny", want: "x\ny\nb\n"},
@@ -198,26 +201,6 @@ func TestMutateLineEndingApplyMatches(t *testing.T) {
 				t.Errorf("applyMutateMatches(%q, %s, %q) = %q, want %q", tt.content, formatMutateMatches(tt.matches), tt.replacement, got, tt.want)
 			}
 		})
-	}
-}
-
-func TestMutateEOLReplacementVariants(t *testing.T) {
-	variants := mutateEndingVariants{replacement: "1\r\n2"}
-	lf := variants.bytes("\n")
-	crlf := variants.bytes("\r\n")
-	if string(lf) != "1\n2" {
-		t.Errorf("LF variant = %q, want %q", lf, "1\n2")
-	}
-	if string(crlf) != "1\r\n2" {
-		t.Errorf("CRLF variant = %q, want %q", crlf, "1\r\n2")
-	}
-	// The returned variants stay live, so a rebuild would have to land at a
-	// different address.
-	if again := variants.bytes("\n"); &again[0] != &lf[0] {
-		t.Error("LF variant was rebuilt instead of cached")
-	}
-	if again := variants.bytes("\r\n"); &again[0] != &crlf[0] {
-		t.Error("CRLF variant was rebuilt instead of cached")
 	}
 }
 

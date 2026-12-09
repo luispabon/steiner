@@ -135,14 +135,24 @@ func splitsCRLFPair(content []byte, start, end int) bool {
 // byte outside the matches untouched. Matches must be sorted and
 // non-overlapping, as findMutateMatches returns them. Matches are raw
 // coordinates into content, so a single forward copy with a cursor reproduces
-// last-to-first splicing without shifting earlier offsets. Only two line
-// endings occur, so the variants cache keeps a many-match mixed-ending file
-// at two replacement builds however many matches it has.
+// last-to-first splicing without shifting earlier offsets.
 func applyMutateMatches(content []byte, matches []mutateMatch, replacement string) []byte {
 	if len(matches) == 0 {
 		return content
 	}
-	variants := mutateEndingVariants{replacement: replacement}
+	// Endings are only "\n" and "\r\n", so two slots cover every match and
+	// keep a many-match mixed-ending edit at two replacement builds.
+	var variants [2][]byte // LF, then CRLF
+	replacementFor := func(ending string) []byte {
+		slot := 0
+		if ending == "\r\n" {
+			slot = 1
+		}
+		if variants[slot] == nil {
+			variants[slot] = mutateReplacementBytes(ending, replacement)
+		}
+		return variants[slot]
+	}
 	dominantEnding := ""
 	out := make([]byte, 0, len(content))
 	prev := 0
@@ -155,34 +165,11 @@ func applyMutateMatches(content []byte, matches []mutateMatch, replacement strin
 			ending = dominantEnding
 		}
 		out = append(out, content[prev:match.start]...)
-		out = append(out, variants.bytes(ending)...)
+		out = append(out, replacementFor(ending)...)
 		prev = match.end
 	}
 	out = append(out, content[prev:]...)
 	return out
-}
-
-// mutateEndingVariants builds replacement once per line ending, so matches
-// sharing an ending reuse the same bytes.
-type mutateEndingVariants struct {
-	replacement string
-	lf, crlf    []byte
-}
-
-// bytes reports replacement with every newline written as ending, building
-// that variant on first use. Endings are only "\n" or "\r\n", and both
-// variants are immutable, so a variant may be appended to repeatedly.
-func (v *mutateEndingVariants) bytes(ending string) []byte {
-	if ending == "\r\n" {
-		if v.crlf == nil {
-			v.crlf = mutateReplacementBytes(ending, v.replacement)
-		}
-		return v.crlf
-	}
-	if v.lf == nil {
-		v.lf = mutateReplacementBytes(ending, v.replacement)
-	}
-	return v.lf
 }
 
 // mutateReplacementBytes normalises replacement to LF, keeping lone CR bytes,
