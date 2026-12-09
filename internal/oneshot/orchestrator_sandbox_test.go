@@ -2,6 +2,8 @@ package oneshot
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -31,6 +33,51 @@ func TestPhaseRuntimeContextRejectsInvalidActiveScope(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "resolve worktree git directories") {
 		t.Fatalf("error = %v, want worktree scope validation error", err)
+	}
+}
+
+func TestPhaseRuntimeContextComparesCommonDirByIdentity(t *testing.T) {
+	projectRoot := setupLocalGitRepo(t)
+	identity := RunIdentity{ID: "common-identity", Slug: "common-identity"}
+	worktree, err := ProvisionWorktree(context.Background(), projectRoot, identity)
+	if err != nil {
+		t.Fatalf("ProvisionWorktree: %v", err)
+	}
+	t.Cleanup(func() {
+		_ = CleanupWorktree(context.Background(), projectRoot, identity)
+	})
+	actualCommon := filepath.Join(projectRoot, ".git")
+	link := filepath.Join(t.TempDir(), "git-common")
+	linkErr := os.Symlink(actualCommon, link)
+	orch := &Orchestrator{deps: Dependencies{ProjectRoot: projectRoot, RunnerFactory: contextPhaseRunnerFactoryStub{}}}
+
+	t.Run("accepts a symlinked spelling of the host common dir", func(t *testing.T) {
+		if linkErr != nil {
+			t.Skipf("create symlink: %v", linkErr)
+		}
+		runtime, err := orch.phaseRuntimeContext(context.Background(), worktree.Path, link, nil, "active", "")
+		if err != nil {
+			t.Fatalf("phaseRuntimeContext with symlinked host common dir: %v", err)
+		}
+		if runtime.SandboxWriteScope.CommonDir == link {
+			t.Fatalf("sandbox common dir = %q, want the worktree's git spelling", runtime.SandboxWriteScope.CommonDir)
+		}
+		requireSamePath(t, "sandbox common dir", runtime.SandboxWriteScope.CommonDir, actualCommon)
+	})
+
+	for _, tt := range []struct {
+		name   string
+		common string
+	}{
+		{name: "rejects a different directory", common: t.TempDir()},
+		{name: "rejects an unstatable directory", common: filepath.Join(t.TempDir(), "missing")},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := orch.phaseRuntimeContext(context.Background(), worktree.Path, tt.common, nil, "active", "")
+			if err == nil || !strings.Contains(err.Error(), "does not match host repository") {
+				t.Fatalf("phaseRuntimeContext() error = %v, want common dir mismatch", err)
+			}
+		})
 	}
 }
 

@@ -85,6 +85,39 @@ func TestResolveGitDirsIgnoresInheritedCommonDirPin(t *testing.T) {
 	}
 }
 
+func TestSameGitDir(t *testing.T) {
+	dir := t.TempDir()
+	other := t.TempDir()
+	tests := []struct {
+		name string
+		a    string
+		b    string
+		want bool
+	}{
+		{name: "equal strings", a: dir, b: dir, want: true},
+		{name: "different directories", a: dir, b: other, want: false},
+		{name: "one missing path", a: dir, b: filepath.Join(dir, "missing"), want: false},
+		{name: "both missing paths", a: filepath.Join(dir, "missing"), b: filepath.Join(other, "missing"), want: false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := sameGitDir(tt.a, tt.b); got != tt.want {
+				t.Fatalf("sameGitDir(%q, %q) = %t, want %t", tt.a, tt.b, got, tt.want)
+			}
+		})
+	}
+
+	t.Run("symlinked spelling", func(t *testing.T) {
+		link := filepath.Join(t.TempDir(), "link")
+		if err := os.Symlink(dir, link); err != nil {
+			t.Skipf("create symlink: %v", err)
+		}
+		if !sameGitDir(dir, link) {
+			t.Fatalf("sameGitDir(%q, %q) = false, want true", dir, link)
+		}
+	})
+}
+
 // requireSamePath asserts got and want name the same filesystem entry. Git
 // reports realpaths, so a Windows TempDir in 8.3 short form (C:\Users\RUNNER~1)
 // never matches the short path as a string.
