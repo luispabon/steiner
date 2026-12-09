@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"unicode/utf8"
 )
 
 // ListCodeWorktrees lists all provisioned worktrees owned by delegation (both
@@ -64,12 +65,21 @@ func samePath(a, b string) bool {
 }
 
 // hasPathPrefix reports whether path starts with prefix. Callers pass a prefix
-// ending in a separator; Windows compares case-folded like samePath.
+// ending in a separator; Windows compares case-folded like samePath, rune by
+// rune so a fold never meets a half-decoded rune.
 func hasPathPrefix(path, prefix string) bool {
-	if runtime.GOOS == "windows" {
-		return strings.HasPrefix(strings.ToLower(path), strings.ToLower(prefix))
+	if runtime.GOOS != "windows" {
+		return strings.HasPrefix(path, prefix)
 	}
-	return strings.HasPrefix(path, prefix)
+	rest := path
+	for _, want := range prefix {
+		got, size := utf8.DecodeRuneInString(rest)
+		if size == 0 || !strings.EqualFold(string(got), string(want)) {
+			return false
+		}
+		rest = rest[size:]
+	}
+	return true
 }
 
 // worktreeEntry is one listed worktree plus its provenance. The newline

@@ -18,6 +18,8 @@ import (
 // workspace, an absolute link, dangling and directory links, a special file, a
 // blocked target, an excluded target, a target outside the workspace, and a
 // target that only escapes containment when its parent symlink is resolved.
+//
+//nolint:unparam // excludePaths reaches the workspace excluder below mustMkfifo, which skips on hosts without named pipes, so unparam cannot see the use there.
 func symlinkSearchFixture(t *testing.T, excludePaths, excludePatterns, blockedPaths []string) Env {
 	t.Helper()
 	root := t.TempDir()

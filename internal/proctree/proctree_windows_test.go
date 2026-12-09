@@ -4,6 +4,7 @@ package proctree
 
 import (
 	"bufio"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -127,7 +128,7 @@ func TestTerminateUnattachedTreeReportsError(t *testing.T) {
 }
 
 func TestAttachExitedProcess(t *testing.T) {
-	cmd := exec.Command("cmd.exe", "/c", "exit 0")
+	cmd := exec.CommandContext(context.Background(), "cmd.exe", "/c", "exit 0")
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
@@ -140,7 +141,7 @@ func TestAttachExitedProcess(t *testing.T) {
 		}
 	})
 	processHandle := openProcessHandle(t, uint32(cmd.Process.Pid))
-	defer windows.CloseHandle(processHandle)
+	defer func() { _ = windows.CloseHandle(processHandle) }()
 	waitExited(t, processHandle)
 	if _, err := Attach(cmd); err == nil {
 		t.Fatal("Attach on exited process succeeded")
@@ -149,7 +150,7 @@ func TestAttachExitedProcess(t *testing.T) {
 
 func startTreeHelper(t *testing.T) (*exec.Cmd, io.WriteCloser, *bufio.Reader) {
 	t.Helper()
-	cmd := exec.Command(os.Args[0], "-test.run=^TestProcessTreeLifecycle$")
+	cmd := exec.CommandContext(context.Background(), os.Args[0], "-test.run=^TestProcessTreeLifecycle$")
 	cmd.Env = append(os.Environ(), "PROCTREE_HELPER=root")
 	input, err := cmd.StdinPipe()
 	if err != nil {
@@ -191,7 +192,7 @@ func processTreeHelper() {
 	if _, err := reader.ReadString('\n'); err != nil {
 		os.Exit(2)
 	}
-	cmd := exec.Command(os.Args[0], "-test.run=^TestProcessTreeLifecycle$")
+	cmd := exec.CommandContext(context.Background(), os.Args[0], "-test.run=^TestProcessTreeLifecycle$")
 	cmd.Env = append(os.Environ(), "PROCTREE_HELPER=grandchild")
 	cmd.Stdin = strings.NewReader("")
 	if err := cmd.Start(); err != nil {

@@ -18,8 +18,9 @@ import (
 	"time"
 	"unsafe"
 
-	"github.com/luispabon/steiner/internal/proctree"
 	"golang.org/x/sys/windows"
+
+	"github.com/luispabon/steiner/internal/proctree"
 )
 
 const (
@@ -62,7 +63,7 @@ func runInBashTestJob(t *testing.T, name string, test func(*testing.T)) {
 		return
 	}
 
-	cmd := exec.Command(os.Args[0], "-test.run=^"+t.Name()+"$", "-test.timeout=90s")
+	cmd := exec.CommandContext(context.Background(), os.Args[0], "-test.run=^"+t.Name()+"$", "-test.timeout=90s")
 	cmd.Env = append(os.Environ(), bashJobTestEnv+"="+name)
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
@@ -229,7 +230,7 @@ func TestKillBashProcessFallsBackToDirectKillWhenTreeKillFails(t *testing.T) {
 // so kill behaviour is verified without PID reuse or unbounded waits.
 func startBashKillTestProcess(t *testing.T) (*exec.Cmd, []bashChildProcess) {
 	t.Helper()
-	cmd := exec.Command(os.Args[0], "-test.run=^TestBashKillHoldHelperProcess$", "-test.timeout=120s")
+	cmd := exec.CommandContext(context.Background(), os.Args[0], "-test.run=^TestBashKillHoldHelperProcess$", "-test.timeout=120s")
 	cmd.Env = append(os.Environ(), bashKillHoldEnv+"=1")
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
@@ -631,9 +632,10 @@ func cleanupBashChildren(children []bashChildProcess) error {
 	var errs []error
 	for _, child := range children {
 		status, err := windows.WaitForSingleObject(child.handle, 0)
-		if err != nil {
+		switch {
+		case err != nil:
 			errs = append(errs, fmt.Errorf("check child %d during cleanup: %w", child.pid, err))
-		} else if status == uint32(windows.WAIT_TIMEOUT) {
+		case status == uint32(windows.WAIT_TIMEOUT):
 			if err := windows.TerminateProcess(child.handle, 1); err != nil {
 				// A child that exits between the wait check and the terminate call
 				// reports access denied; only a still-running child is a failure.
@@ -647,7 +649,7 @@ func cleanupBashChildren(children []bashChildProcess) error {
 			} else if status != uint32(windows.WAIT_OBJECT_0) {
 				errs = append(errs, fmt.Errorf("child %d did not exit during cleanup, wait status %d", child.pid, status))
 			}
-		} else if status != uint32(windows.WAIT_OBJECT_0) {
+		case status != uint32(windows.WAIT_OBJECT_0):
 			errs = append(errs, fmt.Errorf("unexpected child %d cleanup wait status %d", child.pid, status))
 		}
 		if err := windows.CloseHandle(child.handle); err != nil {

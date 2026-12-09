@@ -64,7 +64,7 @@ func TestSubprocessChildTreeExit(t *testing.T) {
 func spawnAttachedGrandchild(t *testing.T, output io.Writer) {
 	t.Helper()
 	waitAttachedJob(t)
-	grandchild := exec.Command(subprocessTestExecutable(t), "-test.run=^TestSubprocessChildIdle$")
+	grandchild := exec.CommandContext(context.Background(), subprocessTestExecutable(t), "-test.run=^TestSubprocessChildIdle$")
 	grandchild.Stdout = output
 	grandchild.Stderr = output
 	if err := grandchild.Start(); err != nil {
@@ -205,7 +205,7 @@ func TestSubprocessTreeCancellationKillsGrandchild(t *testing.T) {
 func TestSubprocessTreeAttachFailureLeavesNoTree(t *testing.T) {
 	t.Setenv(subprocessChildEnv, "1")
 	warnings := captureSubprocessWarnings(t)
-	cmd := exec.Command(subprocessTestExecutable(t), "-test.run=^TestSubprocessChildExit$")
+	cmd := exec.CommandContext(context.Background(), subprocessTestExecutable(t), "-test.run=^TestSubprocessChildExit$")
 	cmd.Stdout = io.Discard
 	cmd.Stderr = io.Discard
 	if err := cmd.Start(); err != nil {

@@ -3,6 +3,7 @@
 package diagnostics
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -66,7 +67,7 @@ func createStreamFile(path string) (syscall.Handle, error) {
 		// CreateFile reports access denied for a directory opened for writing;
 		// syscall.Open maps that to EISDIR, and the converted name inspects the
 		// same file CreateFile tried.
-		if err == syscall.ERROR_ACCESS_DENIED {
+		if errors.Is(err, syscall.ERROR_ACCESS_DENIED) {
 			if attrs, attrErr := syscall.GetFileAttributes(namep); attrErr == nil && attrs&syscall.FILE_ATTRIBUTE_DIRECTORY != 0 {
 				err = syscall.EISDIR
 			}

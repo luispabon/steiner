@@ -57,6 +57,34 @@ func TestIsProtectedWorktree_FailsClosedOnUnresolvablePath(t *testing.T) {
 	}
 }
 
+// TestHasPathPrefix_CaseSemantics pins prefix matching: exact on Unix,
+// case-folded on Windows exactly like samePath. Folding walks runes, so a fold
+// that changes byte length (U+212A folds to "k") still matches the prefix.
+func TestHasPathPrefix_CaseSemantics(t *testing.T) {
+	sep := string(filepath.Separator)
+	prefix := filepath.Join("repo", ".steiner", "worktrees") + sep
+	cases := []struct {
+		name   string
+		path   string
+		prefix string
+		want   bool
+	}{
+		{"exact", prefix + "hash" + sep + "branch", prefix, true},
+		{"case variant", strings.ToUpper(prefix) + "hash", prefix, runtime.GOOS == "windows"},
+		{"sibling directory", filepath.Join("repo", ".steiner", "worktrees-other") + sep, prefix, false},
+		{"path without the separator", strings.TrimSuffix(prefix, sep), prefix, false},
+		{"empty prefix", prefix + "hash", "", true},
+		{"fold of another byte length", "k" + sep + "hash", "\u212a" + sep, runtime.GOOS == "windows"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := hasPathPrefix(tc.path, tc.prefix); got != tc.want {
+				t.Errorf("hasPathPrefix(%q, %q) = %v, want %v", tc.path, tc.prefix, got, tc.want)
+			}
+		})
+	}
+}
+
 // TestFindWorktreeEntry_PrefersExactSpelling pins the lookup preference: with
 // two entries that differ only by case, an exact spelling wins so a query for
 // one cannot select the other. Only Windows folds case.
