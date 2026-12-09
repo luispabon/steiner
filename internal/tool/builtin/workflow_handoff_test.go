@@ -319,6 +319,15 @@ func TestWorkflowHandoffToolRejectsInvalidInputWithoutEvents(t *testing.T) {
 			windowsOnly: true,
 		},
 		{
+			name: "target with NTFS stream colon",
+			input: map[string]any{
+				"next":   "review",
+				"target": `.steiner\plans\x:y`,
+			},
+			want:        "NTFS alternate data stream",
+			windowsOnly: true,
+		},
+		{
 			name: "forward slash UNC target",
 			input: map[string]any{
 				"next":   "review",
@@ -682,6 +691,41 @@ func TestWorkflowHandoffTargetSafetySeparators(t *testing.T) {
 			}
 			if err == nil {
 				t.Fatalf("validateWorkflowHandoffTargetSafetyFor(%q, %q) = nil error, want substring %q", tc.goos, tc.target, tc.wantErr)
+			}
+			if !strings.Contains(err.Error(), tc.wantErr) {
+				t.Fatalf("error = %v, want substring %q", err, tc.wantErr)
+			}
+		})
+	}
+}
+
+func TestValidateWorkflowHandoffTargetColonFor(t *testing.T) {
+	tests := []struct {
+		name    string
+		goos    string
+		target  string
+		wantErr string
+	}{
+		{name: "windows colon in target component", goos: "windows", target: ".steiner/plans/x:y", wantErr: "NTFS alternate data stream"},
+		{name: "windows colon in default stream component", goos: "windows", target: `.steiner\plans\x::$DATA`, wantErr: "NTFS alternate data stream"},
+		{name: "windows colon in unqualified component", goos: "windows", target: "step-1:stream", wantErr: "NTFS alternate data stream"},
+		{name: "windows colon in middle component", goos: "windows", target: ".steiner/x:y/plans/step-1", wantErr: "NTFS alternate data stream"},
+		{name: "windows target without colon", goos: "windows", target: `.steiner\plans\step-1`},
+		{name: "unix colon accepted", goos: "linux", target: ".steiner/plans/x:y"},
+		{name: "unix default stream component accepted", goos: "linux", target: ".steiner/plans/x::$DATA"},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			err := validateWorkflowHandoffTargetColonFor(tc.goos, tc.target)
+			if tc.wantErr == "" {
+				if err != nil {
+					t.Fatalf("validateWorkflowHandoffTargetColonFor(%q, %q) error = %v, want nil", tc.goos, tc.target, err)
+				}
+				return
+			}
+			if err == nil {
+				t.Fatalf("validateWorkflowHandoffTargetColonFor(%q, %q) = nil error, want substring %q", tc.goos, tc.target, tc.wantErr)
 			}
 			if !strings.Contains(err.Error(), tc.wantErr) {
 				t.Fatalf("error = %v, want substring %q", err, tc.wantErr)
