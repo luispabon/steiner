@@ -85,6 +85,12 @@ func TestMain(m *testing.M) {
 		os.Exit(0)
 	}
 
+	// cobra's Windows pre-exec hook asks mousetrap whether explorer.exe started
+	// the process, which enumerates the whole process table on every Execute.
+	// Nothing in the suite is double-clicked, and the walk costs about 100ms per
+	// command execution, so the hook is disabled for the run.
+	cobra.MousetrapHelpText = ""
+
 	tmp, err := os.MkdirTemp("", "steiner-cmd-test")
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "failed to create temp dir for cmd tests: %v\n", err)
@@ -184,6 +190,10 @@ func TestMain(m *testing.M) {
 			fmt.Fprintf(os.Stderr, "failed to remove fixture binary dir: %v\n", err)
 			os.Exit(1)
 		}
+	}
+	if err := releaseFixtureRepo(); err != nil {
+		fmt.Fprintf(os.Stderr, "%v\n", err)
+		os.Exit(1)
 	}
 	os.Exit(code)
 }
