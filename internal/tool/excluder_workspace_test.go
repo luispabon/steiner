@@ -187,12 +187,13 @@ func TestWorkspaceExcluder_WindowsSemantics(t *testing.T) {
 // exclusion matches both its original and its expanded 8.3 spelling. It covers
 // the exclusion-side alias only: entry- and root-spelled aliases need a real
 // 8.3 volume and are covered by TestWorkspaceExcluderShortNameAlias on Windows,
-// while this test stands in a differing long spelling so every host runs it.
+// while this test stands in an alternate 8.3-style spelling so every host runs
+// it.
 func TestWorkspaceExcluder_WindowsExpandedExclusionAlias(t *testing.T) {
 	ex := newWorkspaceExcluder(`C:\Work\Proj`, []string{`C:\Work\Proj\Private`}, nil, nil, true)
-	// Expanding needs a volume that stores 8.3 names, so stand in a differing
-	// long spelling.
-	ex.excludePathsLong[0] = `c:/work/proj/private~1`
+	// Expanding needs a volume that stores 8.3 names, so stand in an alternate
+	// 8.3-style spelling, normalised the way production builds the alias.
+	ex.excludePathsLong[0] = normalizeWorkspacePath(`C:\Work\Proj\PRIVATE~1`, true)
 	runWorkspaceExcludeCases(t, ex, []workspaceExcludeCase{
 		{path: `C:\Work\Proj\Private\secret.txt`, want: true},
 		{path: `C:\Work\Proj\PRIVATE~1\secret.txt`, want: true},
