@@ -44,7 +44,7 @@ func TestSessionRunnerCompactWaitsForMCPInit(t *testing.T) {
 				Command:        fixtureBin,
 				Args:           []string{"stall"},
 				Env:            mcpFixtureEnv(t, map[string]string{"STEINER_FIXTURE_STALL_HANDSHAKE": "1"}),
-				ConnectTimeout: config.MustDuration("1s"),
+				ConnectTimeout: config.MustDuration("300ms"),
 			},
 			"good": {Enabled: true, Command: fixtureBin, Env: mcpFixtureEnv(t, nil)},
 		},
@@ -85,7 +85,7 @@ func TestSessionRunnerCompactWaitsForMCPInit(t *testing.T) {
 	select {
 	case err := <-done:
 		t.Fatalf("CompactWithLineage returned %v before MCP init finished", err)
-	case <-time.After(100 * time.Millisecond):
+	case <-time.After(50 * time.Millisecond):
 	}
 
 	openGate()

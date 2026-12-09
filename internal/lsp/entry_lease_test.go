@@ -678,7 +678,10 @@ func waitForLeases(t *testing.T, ent *entry, want int) {
 }
 
 // waitForLastUsedAfter waits until ent's LastUsed advances past before, which is
-// how a lookup that finds the entry records its arrival.
+// how a lookup that finds the entry records its arrival. Callers backdate before
+// instead of snapshotting LastUsed: Windows time.Now only advances on clock
+// ticks, so a refresh in the same tick as a snapshot stores an equal value and
+// would never compare as later.
 func waitForLastUsedAfter(t *testing.T, ent *entry, before time.Time) {
 	t.Helper()
 	deadline := time.Now().Add(managerTestTimeout)
@@ -796,18 +799,20 @@ func TestStartingWaiterLeasesPublishedSession(t *testing.T) {
 		t.Fatal("timeout waiting for the spawn to start")
 	}
 
-	// Snapshot LastUsed before the second caller runs: lookupEntry refreshes it,
-	// so that refresh observes the waiter has entered the lookup and is about to
-	// wait on the entry's ready channel. Publication is still gated, so the entry
-	// is Starting for it.
+	// lookupEntry refreshes LastUsed, so that refresh observes the waiter has
+	// entered the lookup and is about to wait on the entry's ready channel.
+	// Publication is still gated, so the entry is Starting for it. LastUsed is
+	// backdated rather than snapshotted so a refresh inside the same Windows
+	// clock tick still lands later than the marker.
 	m.mu.Lock()
 	ent := m.sessions[sessionKey{server: "go", root: tmpdir}]
 	m.mu.Unlock()
 	if ent == nil {
 		t.Fatal("no entry recorded for the in-flight spawn")
 	}
+	marker := time.Now().Add(-time.Hour)
 	ent.mu.Lock()
-	before := ent.state.LastUsed
+	ent.state.LastUsed = marker
 	ent.mu.Unlock()
 
 	second := make(chan acquired, 1)
@@ -815,7 +820,7 @@ func TestStartingWaiterLeasesPublishedSession(t *testing.T) {
 		_, sess, lease, err := m.acquireEntry(context.Background(), file)
 		second <- acquired{sess: sess, lease: lease, err: err}
 	}()
-	waitForLastUsedAfter(t, ent, before)
+	waitForLastUsedAfter(t, ent, marker)
 
 	close(spawnGate)
 

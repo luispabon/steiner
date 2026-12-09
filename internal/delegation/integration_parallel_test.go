@@ -5,8 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -753,16 +751,7 @@ func TestParallelDelegationEndToEndCancellation(t *testing.T) {
 func TestParallelDelegationCodeAgentsReceiveDistinctWorktrees(t *testing.T) {
 	t.Parallel()
 	// Setup a real git repository for the harness to use.
-	tmpRepo := t.TempDir()
-	runGitCmd(t, tmpRepo, "git", "init")
-	runGitCmd(t, tmpRepo, "git", "config", "user.email", "test@example.com")
-	runGitCmd(t, tmpRepo, "git", "config", "user.name", "Test User")
-	initialFile := filepath.Join(tmpRepo, "initial.txt")
-	if err := os.WriteFile(initialFile, []byte("initial"), 0o644); err != nil {
-		t.Fatalf("write initial file: %v", err)
-	}
-	runGitCmd(t, tmpRepo, "git", "add", "initial.txt")
-	runGitCmd(t, tmpRepo, "git", "commit", "-m", "initial commit")
+	tmpRepo := setupTestRepo(t)
 
 	// Create a harness with two parallel code agents.
 	h := newParallelHarness(delegationParentResponse("code", "code"), 2)
@@ -806,17 +795,5 @@ func TestParallelDelegationCodeAgentsReceiveDistinctWorktrees(t *testing.T) {
 
 	if worktreePaths[0] == worktreePaths[1] {
 		t.Fatalf("parallel code agents should have distinct worktrees, both got %q", worktreePaths[0])
-	}
-}
-
-// runGitCmd is a helper for running git commands in tests.
-func runGitCmd(t *testing.T, workDir string, args ...string) {
-	t.Helper()
-	cmd := exec.CommandContext(context.Background(), args[0], args[1:]...)
-	cmd.Dir = workDir
-	var stderr strings.Builder
-	cmd.Stderr = &stderr
-	if err := cmd.Run(); err != nil {
-		t.Fatalf("command %v failed: %v\nstderr: %s", args, err, stderr.String())
 	}
 }

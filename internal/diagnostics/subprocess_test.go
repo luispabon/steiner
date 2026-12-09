@@ -171,8 +171,11 @@ func TestSeparateProcessesAppendWithoutCorruption(t *testing.T) {
 	dir := t.TempDir()
 	skipUnlessStreamLocksSupported(t, dir, KindTool)
 
+	// Each append re-reads the stream, which costs a scan of the whole file on a
+	// platform whose scanner inspects a modified file, so the counts stay small
+	// enough to keep the interleaving cheap while still racing the two writers.
 	const (
-		perProcess   = 150
+		perProcess   = 40
 		payloadBytes = 1024
 	)
 	first := startSubprocessHelper(t, dir, "run-a", perProcess, payloadBytes)
@@ -215,9 +218,12 @@ func TestSeparateProcessesRotateWithoutCorruption(t *testing.T) {
 	dir := t.TempDir()
 	skipUnlessStreamLocksSupported(t, dir, KindTool)
 
+	// Large records cross the rotation cap in a few appends per process, so the
+	// rotations still overlap without paying the per-append re-read thousands of
+	// times.
 	const (
-		perProcess   = 400
-		payloadBytes = 64 * 1024
+		perProcess   = 20
+		payloadBytes = 1 << 20
 	)
 	first := startSubprocessHelper(t, dir, "run-a", perProcess, payloadBytes)
 	second := startSubprocessHelper(t, dir, "run-b", perProcess, payloadBytes)

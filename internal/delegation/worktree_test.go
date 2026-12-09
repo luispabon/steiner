@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -84,14 +83,8 @@ func TestPruneProcessCodeWorktreesWithHostGitDisablesHooksAndPreservesOwnership(
 	ctx := context.Background()
 	repo := setupTestRepo(t)
 	t.Cleanup(resetProcessHashForTesting)
-	kept, err := ProvisionCodeWorktree(ctx, repo, "interactive-kept")
-	if err != nil {
-		t.Fatalf("provision protected worktree: %v", err)
-	}
-	removed, err := ProvisionCodeWorktree(ctx, repo, "interactive-removed")
-	if err != nil {
-		t.Fatalf("provision removable worktree: %v", err)
-	}
+	kept := plantWorktree(t, repo, "interactive-kept")
+	removed := plantWorktree(t, repo, "interactive-removed")
 	foreignPath := filepath.Join(repo, "foreign-worktree")
 	runCmd(t, repo, "git", "worktree", "add", "-b", "foreign", foreignPath)
 	hookDir := t.TempDir()
@@ -357,15 +350,11 @@ func TestListCodeWorktrees_Empty(t *testing.T) {
 }
 
 func TestListCodeWorktrees_FiltersDelegationPathAndBranch(t *testing.T) {
-	ctx := context.Background()
 	repo := setupTestRepo(t)
 
-	// Provision two delegation worktrees.
-	_, err1 := ProvisionCodeWorktree(ctx, repo, "agent-1")
-	_, err2 := ProvisionCodeWorktree(ctx, repo, "agent-2")
-	if err1 != nil || err2 != nil {
-		t.Fatalf("ProvisionCodeWorktree failed: %v, %v", err1, err2)
-	}
+	// Register two delegation worktrees; listing, not provisioning, is the subject.
+	plantWorktree(t, repo, "agent-1")
+	plantWorktree(t, repo, "agent-2")
 
 	// Create a worktree outside the delegation path for comparison.
 	otherPath := filepath.Join(repo, "other-worktree")
@@ -417,15 +406,9 @@ func TestListProcessCodeWorktrees_FiltersForeignProcess(t *testing.T) {
 	repo := setupTestRepo(t)
 	t.Cleanup(resetProcessHashForTesting)
 
-	foreign, err := ProvisionCodeWorktree(ctx, repo, "foreign-agent")
-	if err != nil {
-		t.Fatalf("ProvisionCodeWorktree foreign failed: %v", err)
-	}
+	foreign := plantWorktree(t, repo, "foreign-agent")
 	resetProcessHashForTesting()
-	current, err := ProvisionCodeWorktree(ctx, repo, "current-agent")
-	if err != nil {
-		t.Fatalf("ProvisionCodeWorktree current failed: %v", err)
-	}
+	current := plantWorktree(t, repo, "current-agent")
 
 	worktrees, err := ListProcessCodeWorktrees(ctx, repo)
 	if err != nil {
@@ -468,19 +451,10 @@ func TestPruneProcessCodeWorktrees_LeavesForeignProcess(t *testing.T) {
 	repo := setupTestRepo(t)
 	t.Cleanup(resetProcessHashForTesting)
 
-	foreign, err := ProvisionCodeWorktree(ctx, repo, "foreign-agent")
-	if err != nil {
-		t.Fatalf("ProvisionCodeWorktree foreign failed: %v", err)
-	}
+	foreign := plantWorktree(t, repo, "foreign-agent")
 	resetProcessHashForTesting()
-	currentOne, err := ProvisionCodeWorktree(ctx, repo, "current-agent-1")
-	if err != nil {
-		t.Fatalf("ProvisionCodeWorktree current one failed: %v", err)
-	}
-	currentTwo, err := ProvisionCodeWorktree(ctx, repo, "current-agent-2")
-	if err != nil {
-		t.Fatalf("ProvisionCodeWorktree current two failed: %v", err)
-	}
+	currentOne := plantWorktree(t, repo, "current-agent-1")
+	currentTwo := plantWorktree(t, repo, "current-agent-2")
 
 	removedCount, err := PruneProcessCodeWorktrees(ctx, repo)
 	if err != nil {
@@ -529,14 +503,8 @@ func TestPruneProcessCodeWorktrees_SkipsProtected(t *testing.T) {
 	repo := setupTestRepo(t)
 	t.Cleanup(resetProcessHashForTesting)
 
-	kept, err := ProvisionCodeWorktree(ctx, repo, "kept-agent")
-	if err != nil {
-		t.Fatalf("ProvisionCodeWorktree kept failed: %v", err)
-	}
-	pruned, err := ProvisionCodeWorktree(ctx, repo, "pruned-agent")
-	if err != nil {
-		t.Fatalf("ProvisionCodeWorktree pruned failed: %v", err)
-	}
+	kept := plantWorktree(t, repo, "kept-agent")
+	pruned := plantWorktree(t, repo, "pruned-agent")
 
 	removedCount, err := PruneProcessCodeWorktrees(ctx, repo, kept.Path)
 	if err != nil {
@@ -558,10 +526,7 @@ func TestPruneProcessCodeWorktrees_ContinuesAfterPruneError(t *testing.T) {
 	repo := setupTestRepo(t)
 	t.Cleanup(resetProcessHashForTesting)
 
-	first, err := ProvisionCodeWorktree(ctx, repo, "first")
-	if err != nil {
-		t.Fatalf("ProvisionCodeWorktree first failed: %v", err)
-	}
+	first := plantWorktree(t, repo, "first")
 
 	// Put a second worktree on the first worktree's branch. Pruning the first
 	// removes it, but branch deletion fails while the second worktree uses it.
@@ -606,11 +571,8 @@ func TestPruneCodeWorktree_RemovesWorktree(t *testing.T) {
 	ctx := context.Background()
 	repo := setupTestRepo(t)
 
-	// Provision a worktree.
-	wt, err := ProvisionCodeWorktree(ctx, repo, "prune-test")
-	if err != nil {
-		t.Fatalf("ProvisionCodeWorktree failed: %v", err)
-	}
+	// Register a worktree; pruning, not provisioning, is the subject.
+	wt := plantWorktree(t, repo, "prune-test")
 
 	// Verify it's in the list.
 	list, err := ListCodeWorktrees(context.Background(), repo)
@@ -712,14 +674,10 @@ func TestPruneAllCodeWorktrees_RemovesAll(t *testing.T) {
 	ctx := context.Background()
 	repo := setupTestRepo(t)
 
-	// Provision three worktrees.
+	// Register three worktrees; prune-all, not provisioning, is the subject.
 	const n = 3
 	for i := 0; i < n; i++ {
-		agentID := fmt.Sprintf("prune-all-agent-%d", i)
-		_, err := ProvisionCodeWorktree(ctx, repo, agentID)
-		if err != nil {
-			t.Fatalf("ProvisionCodeWorktree failed: %v", err)
-		}
+		plantWorktree(t, repo, fmt.Sprintf("prune-all-agent-%d", i))
 	}
 
 	// Verify they all exist.
@@ -778,12 +736,9 @@ func TestPruneAllCodeWorktrees_WithForeignWorktreePresent(t *testing.T) {
 	ctx := context.Background()
 	repo := setupTestRepo(t)
 
-	// Provision two delegation worktrees.
-	_, err1 := ProvisionCodeWorktree(ctx, repo, "delegate-1")
-	_, err2 := ProvisionCodeWorktree(ctx, repo, "delegate-2")
-	if err1 != nil || err2 != nil {
-		t.Fatalf("ProvisionCodeWorktree failed: %v, %v", err1, err2)
-	}
+	// Register two delegation worktrees.
+	plantWorktree(t, repo, "delegate-1")
+	plantWorktree(t, repo, "delegate-2")
 
 	// Create a foreign worktree under .steiner/worktrees.
 	foreignPath := filepath.Join(repo, ".steiner", "worktrees", "oneshot-run-foreign")
@@ -829,12 +784,9 @@ func TestPruneAllCodeWorktrees_SkipsForeignWorktreeInDelegationPath(t *testing.T
 	ctx := context.Background()
 	repo := setupTestRepo(t)
 
-	// Provision two delegation worktrees.
-	_, err1 := ProvisionCodeWorktree(ctx, repo, "good-agent-1")
-	_, err2 := ProvisionCodeWorktree(ctx, repo, "good-agent-2")
-	if err1 != nil || err2 != nil {
-		t.Fatalf("ProvisionCodeWorktree failed: %v, %v", err1, err2)
-	}
+	// Register two delegation worktrees.
+	plantWorktree(t, repo, "good-agent-1")
+	plantWorktree(t, repo, "good-agent-2")
 
 	// Create a foreign (non-delegation) worktree under .steiner/worktrees.
 	foreignPath := filepath.Join(repo, ".steiner", "worktrees", "foreign-oneshot")
@@ -1255,11 +1207,8 @@ func TestPruneCodeWorktree_DeletesBranch(t *testing.T) {
 	ctx := context.Background()
 	repo := setupTestRepo(t)
 
-	// Provision a worktree.
-	wt, err := ProvisionCodeWorktree(ctx, repo, "branch-deletion-test")
-	if err != nil {
-		t.Fatalf("ProvisionCodeWorktree failed: %v", err)
-	}
+	// Register a worktree; pruning, not provisioning, is the subject.
+	wt := plantWorktree(t, repo, "branch-deletion-test")
 
 	// Extract the relID and branch name for verification.
 	delegationBase := filepath.Join(repo, ".steiner", "worktrees")
@@ -1295,11 +1244,8 @@ func TestPruneCodeWorktree_DeletesBranchDespiteCleanupFailure(t *testing.T) {
 	ctx := context.Background()
 	repo := setupTestRepo(t)
 
-	// Provision a worktree.
-	wt, err := ProvisionCodeWorktree(ctx, repo, "cleanup-failure-test")
-	if err != nil {
-		t.Fatalf("ProvisionCodeWorktree failed: %v", err)
-	}
+	// Register a worktree; pruning, not provisioning, is the subject.
+	wt := plantWorktree(t, repo, "cleanup-failure-test")
 
 	// Extract the relID and branch name for verification.
 	delegationBase := filepath.Join(repo, ".steiner", "worktrees")
@@ -1400,43 +1346,29 @@ func delegationBaseForTest(t *testing.T, repo string) string {
 	return filepath.Join(resolved, ".steiner", "worktrees")
 }
 
+// setupTestRepo returns a fresh copy of the seeded fixture repository, which
+// spares every test the git init/config/add/commit process cost.
 func setupTestRepo(t *testing.T) string {
+	t.Helper()
 	tmpDir := t.TempDir()
-	runCmd(t, tmpDir, "git", "init")
-	runCmd(t, tmpDir, "git", "config", "user.email", "test@example.com")
-	runCmd(t, tmpDir, "git", "config", "user.name", "Test User")
-
-	// Create an initial commit.
-	initialFile := filepath.Join(tmpDir, "initial.txt")
-	if err := os.WriteFile(initialFile, []byte("initial"), 0o644); err != nil {
-		t.Fatalf("write initial file: %v", err)
-	}
-	runCmd(t, tmpDir, "git", "add", "initial.txt")
-	runCmd(t, tmpDir, "git", "commit", "-m", "initial commit")
-
+	copyFixtureRepo(t, tmpDir)
 	return tmpDir
 }
 
 func runCmd(t *testing.T, workDir string, args ...string) {
-	cmd := exec.CommandContext(context.Background(), args[0], args[1:]...)
-	cmd.Dir = workDir
-	var stderr strings.Builder
-	cmd.Stderr = &stderr
-	if err := cmd.Run(); err != nil {
-		t.Fatalf("command %v failed: %v\nstderr: %s", args, err, stderr.String())
+	t.Helper()
+	if _, stderr, err := runTestCommand(workDir, nil, args...); err != nil {
+		t.Fatalf("command %v failed: %v\nstderr: %s", args, err, stderr)
 	}
 }
 
 func runCmdOutput(t *testing.T, workDir string, args ...string) string {
-	cmd := exec.CommandContext(context.Background(), args[0], args[1:]...)
-	cmd.Dir = workDir
-	var stdout, stderr strings.Builder
-	cmd.Stdout = &stdout
-	cmd.Stderr = &stderr
-	if err := cmd.Run(); err != nil {
-		t.Fatalf("command %v failed: %v\nstderr: %s", args, err, stderr.String())
+	t.Helper()
+	stdout, stderr, err := runTestCommand(workDir, nil, args...)
+	if err != nil {
+		t.Fatalf("command %v failed: %v\nstderr: %s", args, err, stderr)
 	}
-	return stdout.String()
+	return stdout
 }
 
 func TestProvisionCodeWorktree_SurvivesConversationReset(t *testing.T) {
@@ -1471,18 +1403,15 @@ func TestProvisionCodeWorktree_RefusesRegisteredExistingWorktree(t *testing.T) {
 	ctx := context.Background()
 	repo := setupTestRepo(t)
 
-	first, err := ProvisionCodeWorktree(ctx, repo, "dup-agent")
-	if err != nil {
-		t.Fatalf("first provision: %v", err)
-	}
+	first := plantProvisionTarget(t, repo, "dup-agent")
 	dirty := filepath.Join(first.Path, "work.txt")
 	if err := os.WriteFile(dirty, []byte("keep me"), 0o644); err != nil {
 		t.Fatalf("write dirty file: %v", err)
 	}
 
-	_, err = ProvisionCodeWorktree(ctx, repo, "dup-agent")
+	_, err := ProvisionCodeWorktree(ctx, repo, "dup-agent")
 	if !errors.Is(err, ErrWorktreeProvisioning) {
-		t.Fatalf("second provision error = %v, want ErrWorktreeProvisioning", err)
+		t.Fatalf("provision over a registered worktree error = %v, want ErrWorktreeProvisioning", err)
 	}
 	if got, rerr := os.ReadFile(dirty); rerr != nil || string(got) != "keep me" {
 		t.Fatalf("existing worktree was clobbered: %q, %v", got, rerr)

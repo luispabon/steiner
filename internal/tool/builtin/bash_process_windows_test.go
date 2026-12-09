@@ -287,7 +287,9 @@ func testBashTimeoutKillsBackgroundChildren(t *testing.T) {
 	}()
 	assertBashChildrenRunning(t, children)
 
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	// The deadline starts only once the sleep child is observed, so Git Bash
+	// startup latency cannot consume the window the kill assertion needs.
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
 	done := make(chan struct {
 		timedOut bool
@@ -452,7 +454,10 @@ func bashJobProcessIDs() ([]uint32, error) {
 
 // bashJobSleepChildren returns the running sleep.exe processes in the supervisor
 // job that are not in exclude, keeping a handle open so a PID cannot be reused
-// before the handles are closed.
+// before the handles are closed. A job process that cannot be opened or named is
+// skipped: PIDs from the job list exit, or are reused by a process this user
+// cannot query, between the list query and the per-process calls. Discovery of a
+// missing sleep.exe child still fails at the caller's deadline.
 func bashJobSleepChildren(exclude map[uint32]struct{}) ([]bashChildProcess, error) {
 	ids, err := bashJobProcessIDs()
 	if err != nil {
@@ -469,15 +474,12 @@ func bashJobSleepChildren(exclude map[uint32]struct{}) ([]bashChildProcess, erro
 		}
 		handle, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION|windows.PROCESS_TERMINATE|windows.SYNCHRONIZE, false, pid)
 		if err != nil {
-			if errors.Is(err, windows.ERROR_INVALID_PARAMETER) {
-				continue // exited between the job query and the open
-			}
-			return nil, errors.Join(fmt.Errorf("open job process %d: %w", pid, err), closeBashChildHandles(candidates))
+			continue // exited or reused by another process since the job query
 		}
 		name, err := bashProcessImageName(handle)
 		if err != nil {
 			releaseBashHandle(handle)
-			return nil, errors.Join(fmt.Errorf("query image name of job process %d: %w", pid, err), closeBashChildHandles(candidates))
+			continue // exiting, or a reused PID this user may not query
 		}
 		if !strings.EqualFold(filepath.Base(name), "sleep.exe") {
 			releaseBashHandle(handle)
@@ -486,7 +488,7 @@ func bashJobSleepChildren(exclude map[uint32]struct{}) ([]bashChildProcess, erro
 		status, err := windows.WaitForSingleObject(handle, 0)
 		if err != nil {
 			releaseBashHandle(handle)
-			return nil, errors.Join(fmt.Errorf("check job process %d: %w", pid, err), closeBashChildHandles(candidates))
+			continue
 		}
 		if status != uint32(windows.WAIT_TIMEOUT) {
 			releaseBashHandle(handle)

@@ -658,7 +658,7 @@ func TestSessionRunnerRunWaitsForMCPInitAndRegistersDefs(t *testing.T) {
 				Command:        fixtureBin,
 				Args:           []string{"stall"},
 				Env:            mcpFixtureEnv(t, map[string]string{"STEINER_FIXTURE_STALL_HANDSHAKE": "1"}),
-				ConnectTimeout: config.MustDuration("1s"),
+				ConnectTimeout: config.MustDuration("300ms"),
 			},
 			"good": {Enabled: true, Command: fixtureBin, Env: mcpFixtureEnv(t, nil)},
 		},
@@ -725,7 +725,7 @@ func TestSessionRunnerRunWaitsForMCPInitAndRegistersDefs(t *testing.T) {
 	defer cancel()
 
 	// The good server is connected, so start the stall server and time Run from
-	// just before the release: the stall server's 1s connect timeout begins at
+	// just before the release: the stall server's 300ms connect timeout begins at
 	// the release, so a Run that skipped the wait would return almost
 	// immediately. Sampling the clock before the release means preemption in
 	// between only lengthens the measurement, never shortens it.
@@ -734,8 +734,8 @@ func TestSessionRunnerRunWaitsForMCPInitAndRegistersDefs(t *testing.T) {
 	if _, err := sr.Run(ctx, interactive.RunInput{}); err == nil {
 		t.Fatal("Run() error = nil, want fast failure after MCP init")
 	}
-	if elapsed := time.Since(runStart); elapsed < 900*time.Millisecond {
-		t.Fatalf("Run() returned %v after the gate release, want it to wait for the stalling server (1s connect timeout)", elapsed)
+	if elapsed := time.Since(runStart); elapsed < 240*time.Millisecond {
+		t.Fatalf("Run() returned %v after the gate release, want it to wait for the stalling server (300ms connect timeout)", elapsed)
 	}
 
 	// Both servers resolved: stall failed, good connected.

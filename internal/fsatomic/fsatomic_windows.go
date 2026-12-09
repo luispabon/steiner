@@ -16,10 +16,22 @@ import (
 // destination open without FILE_SHARE_DELETE, and a scanner or indexer holding
 // the temp file can fail it too. Both are transient, so retry briefly, as
 // cmd/internal/robustio in the Go tree does.
-const (
-	renameRetryMin    = time.Millisecond
-	renameRetryBudget = 2 * time.Second
-)
+const renameRetryMin = time.Millisecond
+
+// renameRetryBudget bounds the retry loop. It is a variable only so tests in
+// other packages can shorten the wait: they induce a failed atomic write to
+// probe its caller, and waiting out the real budget costs seconds per test.
+var renameRetryBudget = 2 * time.Second
+
+// SetRenameRetryBudgetForTest replaces the rename retry budget and returns a
+// function restoring the previous value. Tests in other packages that induce a
+// failed atomic write call it so they do not wait out the real budget;
+// production code never calls it.
+func SetRenameRetryBudgetForTest(budget time.Duration) (restore func()) {
+	previous := renameRetryBudget
+	renameRetryBudget = budget
+	return func() { renameRetryBudget = previous }
+}
 
 // renameReplace renames src over dst, retrying transient Windows sharing
 // errors with jittered exponential backoff for at most renameRetryBudget. It
@@ -37,6 +49,12 @@ func renameWithRetry(src, dst string, onTransient func(error)) error {
 	for {
 		err := os.Rename(src, dst)
 		if err == nil || !isTransientRenameError(err) {
+			return err
+		}
+		// A rename over a directory reports ERROR_ACCESS_DENIED, which is
+		// otherwise transient, but it can never succeed; return at once instead
+		// of sleeping out the budget.
+		if info, statErr := os.Stat(dst); statErr == nil && info.IsDir() {
 			return err
 		}
 		if onTransient != nil {

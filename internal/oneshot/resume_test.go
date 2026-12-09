@@ -20,13 +20,7 @@ import (
 func TestOrchestratorResumeSkipsCompletedPhasesAndReclaimsStaleLock(t *testing.T) {
 	projectRoot := setupGitRepo(t)
 	identity := RunIdentity{ID: "abc123", Slug: "build-parser"}
-	worktree, err := ProvisionWorktree(context.Background(), projectRoot, identity)
-	if err != nil {
-		t.Fatalf("ProvisionWorktree failed: %v", err)
-	}
-	t.Cleanup(func() {
-		_ = CleanupWorktree(context.Background(), projectRoot, identity)
-	})
+	worktree := provisionFixtureWorktree(t, projectRoot, identity)
 
 	planningPath := identity.PlanningPath(worktree.Path)
 	if err := os.MkdirAll(planningPath, 0o755); err != nil {
@@ -314,13 +308,7 @@ func TestOrchestratorResumeLegacyManifestReprovisionsMissingWorktreeFromProjectC
 
 func setupResumeTestFixture(t *testing.T, projectRoot string, identity RunIdentity) (Manifest, *ManifestStore, *recordingSessionStore, *Orchestrator) {
 	t.Helper()
-	worktree, err := ProvisionWorktree(context.Background(), projectRoot, identity)
-	if err != nil {
-		t.Fatalf("ProvisionWorktree failed: %v", err)
-	}
-	t.Cleanup(func() {
-		_ = CleanupWorktree(context.Background(), projectRoot, identity)
-	})
+	worktree := provisionFixtureWorktree(t, projectRoot, identity)
 	planningPath := identity.PlanningPath(worktree.Path)
 	if err := os.MkdirAll(planningPath, 0o755); err != nil {
 		t.Fatalf("MkdirAll planning path failed: %v", err)
@@ -381,13 +369,7 @@ func setupResumeTestFixture(t *testing.T, projectRoot string, identity RunIdenti
 func TestOrchestratorResumeRefusesLiveLock(t *testing.T) {
 	projectRoot := setupGitRepo(t)
 	identity := RunIdentity{ID: "abc123", Slug: "build-parser"}
-	worktree, err := ProvisionWorktree(context.Background(), projectRoot, identity)
-	if err != nil {
-		t.Fatalf("ProvisionWorktree failed: %v", err)
-	}
-	t.Cleanup(func() {
-		_ = CleanupWorktree(context.Background(), projectRoot, identity)
-	})
+	worktree := provisionFixtureWorktree(t, projectRoot, identity)
 
 	planningPath := identity.PlanningPath(worktree.Path)
 	if err := os.MkdirAll(planningPath, 0o755); err != nil {

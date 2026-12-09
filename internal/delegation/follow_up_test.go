@@ -1171,18 +1171,8 @@ func TestChildHasMutateTool(t *testing.T) {
 }
 
 func setupTestRepoIn(t *testing.T, dir string) string {
-	runCmd(t, dir, "git", "init")
-	runCmd(t, dir, "git", "config", "user.email", "test@example.com")
-	runCmd(t, dir, "git", "config", "user.name", "Test User")
-
-	// Create an initial commit.
-	initialFile := filepath.Join(dir, "initial.txt")
-	if err := os.WriteFile(initialFile, []byte("initial"), 0o644); err != nil {
-		t.Fatalf("write initial file: %v", err)
-	}
-	runCmd(t, dir, "git", "add", "initial.txt")
-	runCmd(t, dir, "git", "commit", "-m", "initial commit")
-
+	t.Helper()
+	copyFixtureRepo(t, dir)
 	return dir
 }
 

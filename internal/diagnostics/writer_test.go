@@ -286,7 +286,7 @@ func TestWriterConcurrentWrites(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = w.Close() })
 
-	const writers, perWriter = 8, 25
+	const writers, perWriter = 8, 6
 	var wg sync.WaitGroup
 	for i := 0; i < writers; i++ {
 		wg.Add(1)
@@ -332,7 +332,7 @@ func TestWriterRotation(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = w.Close() })
 
-	payload := strings.Repeat("x", 64*1024)
+	payload := strings.Repeat("x", largeRecordPayloadBytes)
 	for i := 0; i < (maxStreamBytes/len(payload))+2; i++ {
 		w.Write(Record{Kind: KindTool, Payload: payload})
 	}

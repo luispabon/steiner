@@ -20,10 +20,7 @@ func TestPruneCodeWorktreeConcurrentCallsSerialize(t *testing.T) {
 	delegationBase := filepath.Join(repo, ".steiner", "worktrees")
 	var relIDs []string
 	for i := 0; i < 3; i++ {
-		wt, err := ProvisionCodeWorktree(ctx, repo, fmt.Sprintf("agent-%d", i))
-		if err != nil {
-			t.Fatalf("provision worktree %d: %v", i, err)
-		}
+		wt := plantWorktree(t, repo, fmt.Sprintf("agent-%d", i))
 		rel, err := filepath.Rel(delegationBase, wt.Path)
 		if err != nil {
 			t.Fatalf("relative worktree path: %v", err)

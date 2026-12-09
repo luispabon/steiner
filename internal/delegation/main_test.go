@@ -61,6 +61,11 @@ func TestMain(m *testing.M) {
 
 	code := m.Run()
 
+	if err := releaseFixtureRepo(); err != nil {
+		fmt.Fprintf(os.Stderr, "%v\n", err)
+		os.Exit(1)
+	}
+
 	if had {
 		err = os.Setenv("XDG_CACHE_HOME", old)
 	} else {

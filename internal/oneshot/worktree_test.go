@@ -3,7 +3,6 @@ package oneshot
 import (
 	"context"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -160,53 +159,40 @@ func setupLocalGitRepo(t *testing.T) string {
 	t.Helper()
 
 	projectRoot := t.TempDir()
-	runGitTest(t, projectRoot, "init", "-b", "main")
-	runGitTest(t, projectRoot, "config", "user.name", "Steiner Test")
-	runGitTest(t, projectRoot, "config", "user.email", "steiner@example.com")
-	// Isolate the temp repo from user-level signing config, which would spawn a
-	// signer on every test commit and push.
-	runGitTest(t, projectRoot, "config", "commit.gpgsign", "false")
-	runGitTest(t, projectRoot, "config", "push.gpgSign", "false")
-	if err := os.WriteFile(filepath.Join(projectRoot, "README.md"), []byte("base\n"), 0o644); err != nil {
-		t.Fatalf("write README: %v", err)
-	}
-	runGitTest(t, projectRoot, "add", "README.md")
-	runGitTest(t, projectRoot, "commit", "-m", "initial")
-
+	copyGitTemplate(t, filepath.Join(gitTemplateBase(t), "local"), projectRoot)
 	return projectRoot
 }
 
 func setupGitRepo(t *testing.T) string {
 	t.Helper()
 
-	projectRoot := setupLocalGitRepo(t)
+	base := gitTemplateBase(t)
+	projectRoot := t.TempDir()
+	copyGitTemplate(t, filepath.Join(base, "remote", "project"), projectRoot)
 	bareRemote := filepath.Join(t.TempDir(), "origin.git")
-	if err := os.MkdirAll(bareRemote, 0o755); err != nil {
-		t.Fatalf("create bare remote dir: %v", err)
+	copyGitTemplate(t, filepath.Join(base, "remote", "origin.git"), bareRemote)
+	// The template's origin names the template's bare repo, so point it at this
+	// test's copy; the branch.main upstream config and refs/remotes/origin/main
+	// come with the copy.
+	if err := setOriginURL(projectRoot, filepath.Join(base, "remote", "origin.git"), bareRemote); err != nil {
+		t.Fatalf("point fixture origin at its bare copy: %v", err)
 	}
-	runGitTest(t, bareRemote, "init", "--bare")
-	runGitTest(t, projectRoot, "remote", "add", "origin", bareRemote)
-
-	runGitTest(t, projectRoot, "push", "-u", "origin", "main")
 
 	return projectRoot
 }
 
 func mustGitOutput(t *testing.T, workDir string, args ...string) string {
 	t.Helper()
-	cmd := exec.Command("git", append([]string{"-C", workDir}, args...)...) //nolint:noctx
-	out, err := cmd.CombinedOutput()
+	stdout, stderr, err := execTestGit(workDir, nil, args...)
 	if err != nil {
-		t.Fatalf("git %s failed: %v\n%s", strings.Join(args, " "), err, out)
+		t.Fatalf("git %s failed: %v\n%s%s", strings.Join(args, " "), err, stdout, stderr)
 	}
-	return string(out)
+	return stdout + stderr
 }
 
 func runGitTest(t *testing.T, workDir string, args ...string) {
 	t.Helper()
-	cmd := exec.Command("git", append([]string{"-C", workDir}, args...)...) //nolint:noctx
-	out, err := cmd.CombinedOutput()
-	if err != nil {
-		t.Fatalf("git %s failed: %v\n%s", strings.Join(args, " "), err, out)
+	if err := runGitIn(workDir, nil, args...); err != nil {
+		t.Fatal(err)
 	}
 }

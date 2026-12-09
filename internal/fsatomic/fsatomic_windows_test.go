@@ -185,6 +185,65 @@ func TestRenameReplaceSurfacesNonTransientError(t *testing.T) {
 	}
 }
 
+// TestRenameOverDirectoryFailsFast checks that a rename onto an existing
+// directory, which Windows reports as the transient ERROR_ACCESS_DENIED, is
+// returned at once instead of spending the retry budget.
+func TestRenameOverDirectoryFailsFast(t *testing.T) {
+	dir := t.TempDir()
+	src := filepath.Join(dir, "src")
+	dst := filepath.Join(dir, "dst")
+	if err := os.WriteFile(src, []byte("new"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(dst, 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	start := time.Now()
+	err := renameReplace(src, dst)
+	elapsed := time.Since(start)
+
+	if err == nil {
+		t.Fatal("renameReplace over a directory: err = nil, want failure")
+	}
+	if !isTransientRenameError(err) {
+		t.Errorf("err = %v, want the transient access-denied error the retry loop sees", err)
+	}
+	if elapsed > 500*time.Millisecond {
+		t.Errorf("elapsed = %v, want a return well under the %v retry budget", elapsed, renameRetryBudget)
+	}
+	if _, statErr := os.Lstat(src); statErr != nil {
+		t.Errorf("src removed: %v", statErr)
+	}
+}
+
+// TestWriteFileOverDirectoryFailsFast covers the same failure through WriteFile,
+// which must wrap it like any other rename failure and clean up its temp file.
+func TestWriteFileOverDirectoryFailsFast(t *testing.T) {
+	dir := t.TempDir()
+	dst := filepath.Join(dir, "dst")
+	if err := os.Mkdir(dst, 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	start := time.Now()
+	err := WriteFile(dst, []byte("new"), 0o600)
+	elapsed := time.Since(start)
+
+	if err == nil {
+		t.Fatal("WriteFile over a directory: err = nil, want failure")
+	}
+	if !strings.HasPrefix(err.Error(), "rename temp file") {
+		t.Errorf("err = %q, want prefix %q", err, "rename temp file")
+	}
+	if elapsed > 500*time.Millisecond {
+		t.Errorf("elapsed = %v, want a return well under the %v retry budget", elapsed, renameRetryBudget)
+	}
+	if got := dirEntryNames(t, dir); !slices.Equal(got, []string{"dst"}) {
+		t.Errorf("dir entries = %v, want [dst] left by the caller", got)
+	}
+}
+
 // heldTarget is an exclusive handle on path that can be released at most once
 // from any goroutine.
 type heldTarget struct {

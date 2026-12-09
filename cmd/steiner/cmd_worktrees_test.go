@@ -569,7 +569,10 @@ func worktreeListingPath(t *testing.T, projectRoot string) string {
 
 // Helper functions.
 
+// setupTestRepo returns a private copy of the shared template repository, so a
+// test gets the one-commit fixture without starting git six times.
 func setupTestRepo(t *testing.T) (string, func()) {
+	t.Helper()
 	tmpDir := t.TempDir()
 	initRepoAt(t, tmpDir)
 
@@ -579,24 +582,10 @@ func setupTestRepo(t *testing.T) (string, func()) {
 	return tmpDir, cleanup
 }
 
-// initRepoAt turns dir into a repository with one commit.
+// initRepoAt turns dir, which must be empty, into a repository with one commit.
 func initRepoAt(t *testing.T, dir string) {
 	t.Helper()
-	runCmd(t, dir, "git", "init")
-	runCmd(t, dir, "git", "config", "user.email", "test@example.com")
-	runCmd(t, dir, "git", "config", "user.name", "Test User")
-
-	initialFile := filepath.Join(dir, "initial.txt")
-	if err := os.WriteFile(initialFile, []byte("initial"), 0o644); err != nil {
-		t.Fatalf("write initial file: %v", err)
-	}
-	runCmd(t, dir, "git", "add", "initial.txt")
-	runCmd(t, dir, "git", "commit", "-m", "initial commit")
-}
-
-func runCmd(t *testing.T, workDir string, args ...string) {
-	t.Helper()
-	runCmdOutput(t, workDir, args...)
+	copyFixtureRepo(t, dir)
 }
 
 func runCmdOutput(t *testing.T, workDir string, args ...string) string {

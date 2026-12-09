@@ -545,10 +545,7 @@ func TestListCodeWorktreesWithHostGit_NormalizedPathsPrune(t *testing.T) {
 	repo := setupTestRepo(t)
 	t.Cleanup(resetProcessHashForTesting)
 
-	provisioned, err := ProvisionCodeWorktree(ctx, repo, "list-normalize")
-	if err != nil {
-		t.Fatalf("provision worktree: %v", err)
-	}
+	provisioned := plantWorktreeAt(t, repo, filepath.Join("normalized", "list-normalize"))
 	options := HostGitOptions{Env: os.Environ()}
 
 	list, err := ListCodeWorktreesWithHostGit(ctx, repo, options)

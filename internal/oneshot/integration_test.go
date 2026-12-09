@@ -109,8 +109,6 @@ func TestOneshotEndToEndHappyPathProducesReport(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewRunIdentity: %v", err)
 	}
-	t.Cleanup(func() { _ = CleanupWorktree(context.Background(), projectRoot, identity) })
-
 	overview, plan := loadPlanFixtures(t)
 	planningPath := identity.PlanningPath(identity.WorktreePath(projectRoot))
 	sessionStore := &recordingSessionStore{}
@@ -181,8 +179,6 @@ func TestOneshotBoundaryFailureStopsCleanly(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewRunIdentity: %v", err)
 	}
-	t.Cleanup(func() { _ = CleanupWorktree(context.Background(), projectRoot, identity) })
-
 	planningPath := identity.PlanningPath(identity.WorktreePath(projectRoot))
 	orch, err := NewOrchestrator(Dependencies{
 		ProjectRoot:   projectRoot,
@@ -238,8 +234,6 @@ func TestOneshotInterruptThenResumeCompletes(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewRunIdentity: %v", err)
 	}
-	t.Cleanup(func() { _ = CleanupWorktree(context.Background(), projectRoot, identity) })
-
 	overview, plan := loadPlanFixtures(t)
 	planningPath := identity.PlanningPath(identity.WorktreePath(projectRoot))
 	manifestStore := NewManifestStore(identity.ManifestPath(projectRoot))
@@ -353,12 +347,7 @@ func TestOneshotWorktreeCommitSucceeds(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewRunIdentity: %v", err)
 	}
-	t.Cleanup(func() { _ = CleanupWorktree(context.Background(), projectRoot, identity) })
-
-	worktree, err := ProvisionWorktree(context.Background(), projectRoot, identity)
-	if err != nil {
-		t.Fatalf("ProvisionWorktree: %v", err)
-	}
+	worktree := provisionFixtureWorktree(t, projectRoot, identity)
 
 	before := strings.TrimSpace(mustGitOutput(t, worktree.Path, "rev-parse", "HEAD"))
 	if err := os.WriteFile(filepath.Join(worktree.Path, "feature.txt"), []byte("work\n"), 0o644); err != nil {

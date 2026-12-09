@@ -43,9 +43,6 @@ func TestPhaseRuntimeContextComparesCommonDirByIdentity(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ProvisionWorktree: %v", err)
 	}
-	t.Cleanup(func() {
-		_ = CleanupWorktree(context.Background(), projectRoot, identity)
-	})
 	actualCommon := filepath.Join(projectRoot, ".git")
 	link := filepath.Join(t.TempDir(), "git-common")
 	linkErr := os.Symlink(actualCommon, link)
@@ -142,9 +139,6 @@ func TestEmitSandboxStatusSkipsActiveSandbox(t *testing.T) {
 func TestOrchestratorRunEmitsCLISetSandboxBypassMessage(t *testing.T) {
 	projectRoot := setupGitRepo(t)
 	identity := RunIdentity{ID: "cli-set-run", Slug: "cli-set-run"}
-	t.Cleanup(func() {
-		_ = CleanupWorktree(context.Background(), projectRoot, identity)
-	})
 
 	planningPath := identity.PlanningPath(identity.WorktreePath(projectRoot))
 	runnerFactory := &recordingRunnerFactory{

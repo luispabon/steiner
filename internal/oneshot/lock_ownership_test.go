@@ -244,6 +244,7 @@ func TestRunPhaseAbortsWhenLockLost(t *testing.T) {
 
 func TestRunPhaseFinalManifestWriteFailureEmitsFailureEvents(t *testing.T) {
 	projectRoot := setupGitRepo(t)
+	shortenRenameRetries(t)
 	identity := RunIdentity{ID: "abc123", Slug: "build-parser"}
 	planningPath := identity.PlanningPath(projectRoot)
 	manifestPath := filepath.Join(t.TempDir(), "manifest.json")

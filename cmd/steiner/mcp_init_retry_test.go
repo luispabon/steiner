@@ -44,7 +44,7 @@ func TestMCPInitRetriesAfterCancelledCompaction(t *testing.T) {
 				Command:        fixtureBin,
 				Args:           []string{"stall"},
 				Env:            mcpFixtureEnv(t, map[string]string{"STEINER_FIXTURE_STALL_HANDSHAKE": "1"}),
-				ConnectTimeout: config.MustDuration("1s"),
+				ConnectTimeout: config.MustDuration("300ms"),
 			},
 			"good": {Enabled: true, Command: fixtureBin, Env: mcpFixtureEnv(t, nil)},
 		},
