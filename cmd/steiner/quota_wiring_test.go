@@ -39,7 +39,7 @@ func registerQuotaCountingAccount(svc *quota.Service, alias string) *quotaCounti
 func isolateQuotaState(t *testing.T) {
 	t.Helper()
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
-	t.Setenv("HOME", t.TempDir())
+	setUserHome(t, t.TempDir())
 }
 
 // assertQuotaObserved fails unless svc holds an observed snapshot for key.
@@ -176,7 +176,7 @@ models:
 // every quota-capable provider and skips the rest.
 func TestPrimeQuotaRegistersConfiguredAccounts(t *testing.T) {
 	isolateQuotaState(t)
-	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	setUserConfigHome(t, t.TempDir())
 	svc := quota.NewService(quota.ServiceOptions{})
 	rt := cliRuntime{
 		cfg: config.Config{Providers: map[string]config.ProviderConfig{
@@ -256,7 +256,7 @@ func TestQuotaTUIConfigCarriesServiceAndInterval(t *testing.T) {
 // TestBuildRuntimeQuotaServiceFallsBackToMemory pins that an unresolvable store
 // path yields a working in-memory service instead of failing the build.
 func TestBuildRuntimeQuotaServiceFallsBackToMemory(t *testing.T) {
-	t.Setenv("HOME", "")
+	setUserHome(t, "")
 	t.Setenv("XDG_STATE_HOME", "")
 	svc := buildRuntimeQuotaService()
 	if svc == nil {

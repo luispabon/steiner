@@ -11,6 +11,8 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/luispabon/steiner/internal/tool"
 )
 
 func TestProvisionCodeWorktree_UsesHostGitEnvironment(t *testing.T) {
@@ -31,7 +33,9 @@ func TestInteractiveHostGitDisablesHooksAndOverridesConfigParameters(t *testing.
 	hookDir := t.TempDir()
 	hookPath := filepath.Join(hookDir, "post-checkout")
 	marker := filepath.Join(t.TempDir(), "hook-ran")
-	if err := os.WriteFile(hookPath, []byte("#!/bin/sh\nprintf ran > "+marker+"\n"), 0o700); err != nil {
+	// The hook runs under sh, which reads a Windows path's backslashes as
+	// escapes, so the script gets a forward-slash path.
+	if err := os.WriteFile(hookPath, []byte("#!/bin/sh\nprintf ran > '"+filepath.ToSlash(marker)+"'\n"), 0o700); err != nil {
 		t.Fatalf("write post-checkout hook: %v", err)
 	}
 	if err := runHostGit(context.Background(), repo, HostGitOptions{}, "config", "core.hooksPath", hookDir); err != nil {
@@ -53,7 +57,7 @@ func TestInteractiveHostGitDisablesHooksAndOverridesConfigParameters(t *testing.
 	if err != nil {
 		t.Fatalf("read common dir with hardened options: %v", err)
 	}
-	if filepath.Clean(strings.TrimSpace(gotCommonDir)) != commonDir {
+	if filepath.Clean(filepath.FromSlash(strings.TrimSpace(gotCommonDir))) != commonDir {
 		t.Fatalf("GIT_COMMON_DIR = %q, want %q", strings.TrimSpace(gotCommonDir), commonDir)
 	}
 	effectiveFSMonitor, err := gitOutputHost(context.Background(), repo, HostGitOptions{Env: env, DisableHooksAndFSMonitor: true}, "config", "--get", "core.fsmonitor")
@@ -760,8 +764,13 @@ func TestPruneAllCodeWorktrees_RemovesAll(t *testing.T) {
 	if len(remainingPaths) != 1 {
 		t.Fatalf("remaining worktree paths = %v, want exactly [%s]", remainingPaths, repo)
 	}
-	if remainingPaths[0] != repo {
-		t.Errorf("remaining worktree path = %q, want %q", remainingPaths[0], repo)
+	// git reports worktree paths with forward slashes on every platform.
+	root, err := worktreeRoot(repo)
+	if err != nil {
+		t.Fatalf("resolve worktree root: %v", err)
+	}
+	if filepath.FromSlash(remainingPaths[0]) != root {
+		t.Errorf("remaining worktree path = %q, want %q", remainingPaths[0], root)
 	}
 }
 
@@ -835,14 +844,15 @@ func TestPruneAllCodeWorktrees_SkipsForeignWorktreeInDelegationPath(t *testing.T
 	runCmd(t, repo, "git", "worktree", "add", "-b", "oneshot-run-1", foreignPath, "HEAD")
 
 	// Verify we have 2 delegation + 1 foreign in the list initially.
-	beforeList, err := listWorktreeEntries(context.Background(), repo)
+	beforeList, err := listWorktreeEntriesHost(context.Background(), repo, HostGitOptions{})
 	if err != nil {
-		t.Fatalf("listWorktreeEntries failed: %v", err)
+		t.Fatalf("list git worktree entries: %v", err)
 	}
 	delegationCount := 0
 	foreignFound := false
+	delegationBase := delegationBaseForTest(t, repo)
 	for _, entry := range beforeList {
-		if strings.HasPrefix(entry.Path, filepath.Join(repo, ".steiner", "worktrees")) {
+		if strings.HasPrefix(entry.Path, delegationBase) {
 			if strings.HasPrefix(entry.Branch, "delegate/") {
 				delegationCount++
 			} else if strings.Contains(entry.Path, "foreign-oneshot") {
@@ -881,9 +891,9 @@ func TestPruneAllCodeWorktrees_SkipsForeignWorktreeInDelegationPath(t *testing.T
 	}
 
 	// Verify the foreign worktree is still in git list (albeit not in ListCodeWorktrees).
-	stillInGit, err := listWorktreeEntries(context.Background(), repo)
+	stillInGit, err := listWorktreeEntriesHost(context.Background(), repo, HostGitOptions{})
 	if err != nil {
-		t.Fatalf("listWorktreeEntries after prune failed: %v", err)
+		t.Fatalf("list git worktree entries after prune: %v", err)
 	}
 	foreignStillExists := false
 	for _, entry := range stillInGit {
@@ -1134,7 +1144,7 @@ func TestProvisionCodeWorktree_DetachedHead(t *testing.T) {
 
 	// Verify the worktree's path contains "detached" as the branch-name segment.
 	// Path format: <root>/.steiner/worktrees/<hash>/detached/<agentID>
-	rel, err := filepath.Rel(filepath.Join(repo, ".steiner", "worktrees"), wt.Path)
+	rel, err := filepath.Rel(delegationBaseForTest(t, repo), wt.Path)
 	if err != nil {
 		t.Fatalf("extract relative path: %v", err)
 	}
@@ -1322,7 +1332,73 @@ func TestPruneCodeWorktree_DeletesBranchDespiteCleanupFailure(t *testing.T) {
 	}
 }
 
+// TestWorktreeBaseReportsBareResolutionError pins the contract the worktrees
+// CLI relies on: WorktreeBase returns the resolution failure unwrapped, so the
+// caller reports it in its own terms instead of nesting a second
+// "resolve worktree root" prefix, while worktreeRoot keeps that prefix around
+// the same failure.
+func TestWorktreeBaseReportsBareResolutionError(t *testing.T) {
+	loop := filepath.Join(t.TempDir(), "loop")
+	mustWorktreeSymlink(t, loop, loop)
+
+	// Resolve the expected cause independently. Each call wraps a fresh
+	// filesystem failure in a new error value, so compare messages rather than
+	// error identity.
+	_, cause := tool.ResolvePathWithMissing(loop)
+	if cause == nil {
+		t.Fatal("ResolvePathWithMissing on a symlink loop returned no error")
+	}
+
+	base, err := WorktreeBase(loop)
+	if err == nil {
+		t.Fatal("WorktreeBase on a symlink loop returned no error")
+	}
+	if base != "" {
+		t.Errorf("WorktreeBase base = %q alongside an error, want empty", base)
+	}
+	if got, want := err.Error(), cause.Error(); got != want {
+		t.Errorf("WorktreeBase error = %q, want the bare cause %q", got, want)
+	}
+
+	const prefix = "resolve worktree root: "
+	root, err := worktreeRoot(loop)
+	if err == nil {
+		t.Fatal("worktreeRoot on a symlink loop returned no error")
+	}
+	if root != "" {
+		t.Errorf("worktreeRoot = %q alongside an error, want empty", root)
+	}
+	if got, want := err.Error(), prefix+cause.Error(); got != want {
+		t.Errorf("worktreeRoot error = %q, want %q", got, want)
+	}
+	wrapped := errors.Unwrap(err)
+	if wrapped == nil {
+		t.Fatal("worktreeRoot error wraps no cause")
+	}
+	if got, want := wrapped.Error(), cause.Error(); got != want {
+		t.Errorf("worktreeRoot wrapped cause = %q, want %q", got, want)
+	}
+}
+
 // Helper functions.
+
+// delegationBaseForTest returns the canonical .steiner/worktrees directory for
+// repo, the spelling Git reports for registered worktrees. Tests that derive a
+// worktree ID must use it rather than repo's own spelling, which may be an 8.3
+// short or aliased form. It resolves symlinks independently of production
+// worktreeRoot so these tests do not compare production code with itself.
+func delegationBaseForTest(t *testing.T, repo string) string {
+	t.Helper()
+	abs, err := filepath.Abs(repo)
+	if err != nil {
+		t.Fatalf("resolve worktree root: %v", err)
+	}
+	resolved, err := filepath.EvalSymlinks(abs)
+	if err != nil {
+		t.Fatalf("resolve worktree root symlinks: %v", err)
+	}
+	return filepath.Join(resolved, ".steiner", "worktrees")
+}
 
 func setupTestRepo(t *testing.T) string {
 	tmpDir := t.TempDir()

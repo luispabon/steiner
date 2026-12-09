@@ -1,6 +1,7 @@
 package lsp
 
 import (
+	"path/filepath"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -53,10 +54,11 @@ func TestFormatLocationsSingle(t *testing.T) {
 	}
 
 	output := formatLocations("/workspace", res, cfg)
-	if !strings.Contains(output, "src/main.go:10:5") {
-		t.Errorf("formatLocations single: expected src/main.go:10:5 in %q", output)
+	wantRel := filepath.Join("src", "main.go") + ":10:5"
+	if !strings.Contains(output, wantRel) {
+		t.Errorf("formatLocations single: expected %s in %q", wantRel, output)
 	}
-	if strings.Contains(output, "/workspace/") {
+	if strings.Contains(output, string(filepath.Separator)+"workspace"+string(filepath.Separator)) {
 		t.Errorf("formatLocations single: path should be relative, got %q", output)
 	}
 }
@@ -429,10 +431,11 @@ func TestFormatSymbolsSingle(t *testing.T) {
 	}
 
 	output := formatSymbols("/workspace", res, cfg)
-	if !strings.Contains(output, "src/main.go:10:5") || !strings.Contains(output, "function") || !strings.Contains(output, "Foo") {
+	wantRel := filepath.Join("src", "main.go") + ":10:5"
+	if !strings.Contains(output, wantRel) || !strings.Contains(output, "function") || !strings.Contains(output, "Foo") {
 		t.Errorf("formatSymbols single: unexpected output %q", output)
 	}
-	if strings.Contains(output, "/workspace/") {
+	if strings.Contains(output, string(filepath.Separator)+"workspace"+string(filepath.Separator)) {
 		t.Errorf("formatSymbols single: path should be relative, got %q", output)
 	}
 }
@@ -487,7 +490,7 @@ func TestMakeRelative(t *testing.T) {
 			name:    "nested path",
 			root:    "/workspace",
 			absPath: "/workspace/src/pkg/main.go",
-			want:    "src/pkg/main.go",
+			want:    filepath.Join("src", "pkg", "main.go"),
 		},
 		{
 			name:    "outside root",

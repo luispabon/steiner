@@ -23,6 +23,19 @@ import (
 	"os"
 )
 
+// Handle is the lock behaviour a caller depends on: release the lock, ask
+// whether it excludes other processes, and read why it does not. *Lock
+// implements it; callers that swap an acquisition for a test fake implement it
+// to stand in for the degraded Lock a platform or filesystem returns.
+type Handle interface {
+	// Release drops the lock. It is a no-op after the first call.
+	Release() error
+	// Unsupported reports whether the lock excludes other processes.
+	Unsupported() bool
+	// Warning describes why an unsupported lock excludes nothing.
+	Warning() string
+}
+
 // Lock is an exclusive cross-process lock, or a placeholder reported through
 // Unsupported when the platform or filesystem could not provide one. Release it
 // when the protected work finishes.
@@ -77,6 +90,22 @@ func (l *Lock) Release() error {
 		return fmt.Errorf("unlock lock file: %w", unlockErr)
 	}
 	return nil
+}
+
+// ReleaseFunc returns the closure that releases handle, for a caller that hands
+// out a release function instead of holding the lock itself. The closure
+// discards the release error: a failed close only leaks the descriptor until
+// process exit, and the kernel drops the lock with it.
+//
+// warn receives handle.Warning() when handle excludes nothing, so callers route
+// it to their own warning sink. ReleaseFunc calls warn on every unsupported
+// lock; a caller that wants one warning per process guards warn with its own
+// sync.Once.
+func ReleaseFunc(handle Handle, warn func(warning string)) func() {
+	if handle.Unsupported() {
+		warn(handle.Warning())
+	}
+	return func() { _ = handle.Release() }
 }
 
 // unsupportedLock builds the placeholder Acquire returns when locking is

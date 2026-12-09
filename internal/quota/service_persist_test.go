@@ -133,7 +133,7 @@ func holdStoreLock(t *testing.T, path string) (release func()) {
 	if err != nil {
 		t.Fatalf("open store lock: %v", err)
 	}
-	if err := lockFile(lock.Fd()); err != nil {
+	if err := lockFile(lock.Fd(), path); err != nil {
 		t.Fatalf("lock store: %v", err)
 	}
 	released := false

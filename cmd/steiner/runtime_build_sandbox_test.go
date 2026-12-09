@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -102,9 +103,7 @@ func TestCreateSandboxTmpDirRejectsSymlinkedGeneratedID(t *testing.T) {
 	}
 	target := t.TempDir()
 	linked := filepath.Join(parent, "0404040404040404")
-	if err := os.Symlink(target, linked); err != nil {
-		t.Fatalf("symlink generated id: %v", err)
-	}
+	mustSymlink(t, target, linked)
 
 	restore := stubSandboxTmpRand(t, [][]byte{bytes.Repeat([]byte{0x04}, 8)})
 	defer restore()
@@ -164,6 +163,9 @@ func TestPruneSandboxHomeCacheSkipsHostCacheMode(t *testing.T) {
 }
 
 func TestPruneSandboxHomeCacheLogsErrors(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("chmod cannot make a directory unreadable on windows")
+	}
 	if os.Geteuid() == 0 {
 		t.Skip("root bypasses directory permission checks")
 	}

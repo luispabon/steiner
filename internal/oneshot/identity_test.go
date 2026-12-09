@@ -1,6 +1,7 @@
 package oneshot
 
 import (
+	"path/filepath"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -37,6 +38,8 @@ func TestSlugFromTask(t *testing.T) {
 	}
 }
 
+// TestRunIdentityPaths compares the run layout after filepath.ToSlash because
+// the helpers join with the host separator.
 func TestRunIdentityPaths(t *testing.T) {
 	identity := RunIdentity{ID: "abc123", Slug: "build-parser"}
 	root := "/project"
@@ -45,19 +48,19 @@ func TestRunIdentityPaths(t *testing.T) {
 	if got, want := identity.BranchName(), "oneshot/build-parser-abc123"; got != want {
 		t.Fatalf("BranchName() = %q, want %q", got, want)
 	}
-	if got, want := identity.WorktreePath(root), worktree; got != want {
+	if got, want := filepath.ToSlash(identity.WorktreePath(root)), worktree; got != want {
 		t.Fatalf("WorktreePath() = %q, want %q", got, want)
 	}
-	if got, want := identity.PlanningPath(worktree), "/project/.steiner/worktrees/oneshot-abc123/.steiner/plans/oneshot-abc123"; got != want {
+	if got, want := filepath.ToSlash(identity.PlanningPath(worktree)), "/project/.steiner/worktrees/oneshot-abc123/.steiner/plans/oneshot-abc123"; got != want {
 		t.Fatalf("PlanningPath() = %q, want %q", got, want)
 	}
-	if got, want := identity.StateDir(root), "/project/.steiner/oneshot/abc123"; got != want {
+	if got, want := filepath.ToSlash(identity.StateDir(root)), "/project/.steiner/oneshot/abc123"; got != want {
 		t.Fatalf("StateDir() = %q, want %q", got, want)
 	}
-	if got, want := identity.ManifestPath(root), "/project/.steiner/oneshot/abc123/run.json"; got != want {
+	if got, want := filepath.ToSlash(identity.ManifestPath(root)), "/project/.steiner/oneshot/abc123/run.json"; got != want {
 		t.Fatalf("ManifestPath() = %q, want %q", got, want)
 	}
-	if got, want := identity.LockPath(root), "/project/.steiner/oneshot/abc123/run.lock"; got != want {
+	if got, want := filepath.ToSlash(identity.LockPath(root)), "/project/.steiner/oneshot/abc123/run.lock"; got != want {
 		t.Fatalf("LockPath() = %q, want %q", got, want)
 	}
 }

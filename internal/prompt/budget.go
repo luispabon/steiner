@@ -5,7 +5,7 @@ import "fmt"
 const (
 	// defaultSkillBudgetBytes must hold the framing block plus every bundled
 	// skill body.
-	defaultSkillBudgetBytes = 107 * 1024
+	defaultSkillBudgetBytes = 108 * 1024
 )
 
 // DefaultAssemblyPolicy returns the default prompt assembly policy.

@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -31,15 +32,139 @@ import (
 // cliHelperEnv makes the test binary act as the CLI helper (see cliHelperMain).
 const cliHelperEnv = "STEINER_CLI_TEST_HELPER"
 
-// writeReexecWrapper writes a wrapper script into dir that re-execs this test
-// binary with envVar=1. This replaces compiling helpers with go build at test
-// time, which is a non-race stdlib build that is cold in CI.
-func writeReexecWrapper(dir, name, envVar string) (string, error) {
+// writeReexecWrapper writes a wrapper into dir that re-execs this test binary
+// with envVar=1 and returns its path plus the environment the wrapper's
+// subprocess needs. The env is nil on Unix, where the script sets envVar
+// itself, and carries envVar=1 on Windows, where the wrapper is a copy of the
+// binary. This replaces compiling helpers with go build at test time, which is
+// a non-race stdlib build that is cold in CI.
+func writeReexecWrapper(dir, name, envVar string) (string, []string, error) {
 	exe, err := os.Executable()
 	if err != nil {
-		return "", fmt.Errorf("resolve test executable: %w", err)
+		return "", nil, fmt.Errorf("resolve test executable: %w", err)
 	}
 	return fixtureserver.WriteWrapper(dir, name, envVar, exe)
+}
+
+// parseWrapperEnv parses the KEY=VALUE entries a wrapper returns.
+func parseWrapperEnv(env []string) (map[string]string, error) {
+	out := make(map[string]string, len(env))
+	for _, entry := range env {
+		key, value, ok := strings.Cut(entry, "=")
+		if !ok {
+			return nil, fmt.Errorf("wrapper env entry %q lacks '='", entry)
+		}
+		out[key] = value
+	}
+	return out, nil
+}
+
+// wrapperEnv parses the KEY=VALUE entries a wrapper returns into a map.
+func wrapperEnv(t *testing.T, env []string) map[string]string {
+	t.Helper()
+	parsed, err := parseWrapperEnv(env)
+	if err != nil {
+		t.Fatalf("%v", err)
+	}
+	return parsed
+}
+
+// isolateHome returns a fresh temp directory to use as a helper's home, so a
+// spawned helper cannot read or write the developer's real user profile.
+func isolateHome(t *testing.T) string {
+	t.Helper()
+	return t.TempDir()
+}
+
+// mcpFixtureEnv returns the environment for a fixture server spec: a private
+// home plus the wrapper's env. Precedence is private home defaults, then extra
+// (so extra can override those defaults, for example to force a specific
+// HOME), then the wrapper's own entries, which win so a caller cannot stop the
+// helper acting as the fixture server. extra is never mutated.
+func mcpFixtureEnv(t *testing.T, extra map[string]string) map[string]string {
+	t.Helper()
+	built := buildMCPFixtureBinaryOnce()
+	if built.err != nil {
+		t.Fatalf("%v", built.err)
+	}
+	home := isolateHome(t)
+	env := map[string]string{
+		"HOME":         home,
+		"USERPROFILE":  home,
+		"APPDATA":      filepath.Join(home, "AppData", "Roaming"),
+		"LOCALAPPDATA": filepath.Join(home, "AppData", "Local"),
+	}
+	for key, value := range extra {
+		env[key] = value
+	}
+	for key, value := range wrapperEnv(t, built.env) {
+		env[key] = value
+	}
+	return env
+}
+
+func TestWrapperEnvParsesKeyValueEntries(t *testing.T) {
+	got := wrapperEnv(t, []string{"A=1", "B=x=y"})
+	want := map[string]string{"A": "1", "B": "x=y"}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("wrapperEnv = %v, want %v", got, want)
+	}
+	if got := wrapperEnv(t, nil); len(got) != 0 {
+		t.Errorf("wrapperEnv(nil) = %v, want empty", got)
+	}
+}
+
+func TestParseWrapperEnvRejectsEntryWithoutEquals(t *testing.T) {
+	if _, err := parseWrapperEnv([]string{"A=1", "BROKEN"}); err == nil {
+		t.Fatal("parseWrapperEnv accepted an entry without '='")
+	}
+}
+
+// TestMCPFixtureEnvMergePrecedence pins the order documented on mcpFixtureEnv:
+// private home defaults, then extra, then the wrapper's own env.
+func TestMCPFixtureEnvMergePrecedence(t *testing.T) {
+	env := mcpFixtureEnv(t, nil)
+	home := env["HOME"]
+	if home == "" {
+		t.Fatal("HOME = empty, want an isolated home")
+	}
+	for key, want := range map[string]string{
+		"USERPROFILE":  home,
+		"APPDATA":      filepath.Join(home, "AppData", "Roaming"),
+		"LOCALAPPDATA": filepath.Join(home, "AppData", "Local"),
+	} {
+		if got := env[key]; got != want {
+			t.Errorf("%s = %q, want %q", key, got, want)
+		}
+	}
+
+	callerHome := filepath.Join(t.TempDir(), "caller-home")
+	extra := map[string]string{
+		"STEINER_FIXTURE_STALL_HANDSHAKE": "1",
+		"HOME":                            callerHome,
+	}
+	env = mcpFixtureEnv(t, extra)
+	if got := env["HOME"]; got != callerHome {
+		t.Errorf("HOME = %q, want the extra override %q", got, callerHome)
+	}
+	if got := env["STEINER_FIXTURE_STALL_HANDSHAKE"]; got != "1" {
+		t.Errorf("fixture flag = %q, want 1", got)
+	}
+	wantExtra := map[string]string{
+		"STEINER_FIXTURE_STALL_HANDSHAKE": "1",
+		"HOME":                            callerHome,
+	}
+	if !reflect.DeepEqual(extra, wantExtra) {
+		t.Errorf("extra = %v, want the caller's map unchanged as %v", extra, wantExtra)
+	}
+
+	// The wrapper's entries exist only on Windows; there they must beat extra.
+	if runtime.GOOS == "windows" {
+		env = mcpFixtureEnv(t, map[string]string{fixtureserver.Env: "0"})
+		if got := env[fixtureserver.Env]; got != "1" {
+			t.Errorf("%s = %q, want the wrapper's 1 to win over extra", fixtureserver.Env, got)
+		}
+	}
 }
 
 // buildMCPFixture returns the path to the internal/mcp fixture server wrapper,
@@ -55,6 +180,7 @@ func buildMCPFixture(t *testing.T) string {
 
 type builtMCPFixtureBinary struct {
 	path string
+	env  []string
 	err  error
 }
 
@@ -65,11 +191,11 @@ var buildMCPFixtureBinaryOnce = sync.OnceValue(func() builtMCPFixtureBinary {
 	}
 	mcpFixtureBinaryDir = dir
 
-	bin, err := writeReexecWrapper(dir, "fixtureserver", fixtureserver.Env)
+	bin, env, err := writeReexecWrapper(dir, "fixtureserver", fixtureserver.Env)
 	if err != nil {
 		return builtMCPFixtureBinary{err: fmt.Errorf("write fixture wrapper: %w", err)}
 	}
-	return builtMCPFixtureBinary{path: bin}
+	return builtMCPFixtureBinary{path: bin, env: env}
 })
 
 var mcpFixtureBinaryDir string
@@ -80,7 +206,7 @@ func mcpFixtureManager(t *testing.T) *mcp.Manager {
 	mgr := mcp.Connect(context.Background(), config.MCPConfig{
 		Enabled: true,
 		Servers: map[string]config.MCPServerConfig{
-			"fixture": {Enabled: true, Command: buildMCPFixture(t)},
+			"fixture": {Enabled: true, Command: buildMCPFixture(t), Env: mcpFixtureEnv(t, nil)},
 		},
 	}, config.LimitsConfig{}, nil, mcp.ConnectOptions{WarnFn: func(string) {}, InfoFn: func(string) {}, Stderr: io.Discard})
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -208,6 +334,20 @@ func TestBashToolTimeoutCapWiredFromConfig(t *testing.T) {
 // limits.tool_timeouts["grep"] into builtin.Env. Registry.Subset, which builds
 // delegated sub-agent registries, copies the same ToolDef, so delegated grep
 // runs this handler and inherits the configured deadline.
+func TestBashPathWiredFromConfig(t *testing.T) {
+	cfg := registryTestConfig()
+	cfg.Shell.BashPath = "/opt/git/bin/bash"
+
+	var got string
+	registry := runtimeRegistryWithSinkAndMode(cfg, t.TempDir(), nil, false, nil, nil, nil, nil, func(env *builtin.Env) { got = env.BashPath })
+	if got != cfg.Shell.BashPath {
+		t.Errorf("Env.BashPath = %q, want %q", got, cfg.Shell.BashPath)
+	}
+	if _, ok := registry.Get("bash"); !ok {
+		t.Fatal("registry missing bash")
+	}
+}
+
 func TestGrepTimeoutWiredFromConfig(t *testing.T) {
 	cfg := registryTestConfig()
 	cfg.Limits.ToolTimeouts = map[string]config.Duration{"grep": config.MustDuration("45s")}
@@ -475,6 +615,7 @@ func mcpFixtureManagerWithCfg(t *testing.T, srv config.MCPServerConfig) *mcp.Man
 	if srv.Command == "" {
 		srv.Command = buildMCPFixture(t)
 	}
+	srv.Env = mcpFixtureEnv(t, srv.Env)
 	mgr := mcp.Connect(context.Background(), config.MCPConfig{
 		Enabled: true,
 		Servers: map[string]config.MCPServerConfig{"fixture": srv},

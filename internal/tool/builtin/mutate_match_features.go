@@ -1,7 +1,6 @@
 package builtin
 
 import (
-	"bytes"
 	"regexp"
 	"strings"
 
@@ -85,18 +84,20 @@ func (p *mutatePlanner) matchFailure(err error, state *mutateFileState, op Mutat
 // file text to the agent.
 func computeMatchFailure(in matchFeatureInput) tool.MatchFailure {
 	allOldLines := splitFeatureLines(in.old)
-	// bytes.Count treats an empty needle as every rune boundary plus one, so an
-	// empty old_string would report a spurious match count instead of none.
-	matchCount := 0
-	if in.old != "" {
-		matchCount = bytes.Count(in.content, []byte(in.old))
-	}
+	// Match counts and presence follow the same tiers as planReplace: exact
+	// matches that survive the CRLF-pair check first, then the LF fallback,
+	// never a raw bytes.Count.
+	matches := findMutateMatches(in.content, in.old)
+	matchCount := len(matches)
 	f := tool.MatchFailure{
-		OldBytes:         len(in.old),
-		OldLines:         len(allOldLines),
-		NonBlankLines:    countNonBlankLines(allOldLines),
-		MatchCount:       matchCount,
-		CRLFMismatch:     bytes.Contains(in.content, []byte("\r\n")) != strings.Contains(in.old, "\r\n"),
+		OldBytes:      len(in.old),
+		OldLines:      len(allOldLines),
+		NonBlankLines: countNonBlankLines(allOldLines),
+		MatchCount:    matchCount,
+		// True only when the failed replace was compared again through the LF
+		// view of a CRLF file, so a single-line old_string or an LF file is not
+		// reported as a CRLF mismatch.
+		CRLFMismatch:     crlfFallbackAttempted(in.content, in.old),
 		FileHashSupplied: in.fileHashSupplied,
 	}
 	f.ReadState, f.TurnsSinceRead = readStateFeatures(in.read)
@@ -142,10 +143,11 @@ func computeMatchFailure(in matchFeatureInput) tool.MatchFailure {
 	matchedRegion, matchedLine, haveRegion := extractNormalizedMatch(in.content, in.old)
 	f.WhitespaceKind, f.IndentDeltaMax = whitespaceFeatures(in.content, in.old, matchedRegion, haveRegion)
 	if f.MatchCount > 0 {
-		// An exact occurrence outranks any whitespace classification: an
+		// A kept occurrence outranks any whitespace classification: an
 		// ambiguous_match or stale_read edit whose old_string is present in the
-		// file is not a whitespace problem, so neither the whitespace kind nor
-		// the indent delta derived from it applies.
+		// file, exactly or through the LF fallback, is not a whitespace problem,
+		// so neither the whitespace kind nor the indent delta derived from it
+		// applies.
 		f.WhitespaceKind = "exact"
 		f.IndentDeltaMax = 0
 	}
@@ -159,9 +161,9 @@ func computeMatchFailure(in matchFeatureInput) tool.MatchFailure {
 	f.UnescapeMatches = unescapeMatches(in.content, in.old)
 	f.LinePrefix = linePrefixDominant(oldLines)
 
-	f.MatchesOriginal = in.touched && bytes.Contains(in.original, []byte(in.old)) && !bytes.Contains(in.content, []byte(in.old))
+	f.MatchesOriginal = in.touched && matchCount == 0 && len(findMutateMatches(in.original, in.old)) > 0
 
-	locus := locusLine(in, f.MatchCount, haveRegion, matchedLine, run, startNB, fileNBLines)
+	locus := locusLine(in, matches, haveRegion, matchedLine, run, startNB, fileNBLines)
 	f.LocusLine = locus
 	f.InReadRange = inReadRange(locus, in.read)
 
@@ -205,15 +207,15 @@ func linePrefixDominant(oldLines []string) bool {
 	return prefixed > 0 && prefixed*2 >= nonBlank
 }
 
-// locusLine picks the 1-based locus line for a failed replace: the first exact
+// locusLine picks the 1-based locus line for a failed replace: the first kept
 // occurrence wins when the text is present at all (ambiguous_match, or
-// stale_read whose edit would have matched); otherwise it falls back to the
-// normalized window, the longest-run alignment, then the nearest diagnostic
-// anchor.
-func locusLine(in matchFeatureInput, matchCount int, haveRegion bool, matchedLine, run, startNB int, fileNBLines []int) int {
+// stale_read whose edit would have matched), using its raw start so an LF-tier
+// match reports the mapped location; otherwise it falls back to the normalized
+// window, the longest-run alignment, then the nearest diagnostic anchor.
+func locusLine(in matchFeatureInput, matches []mutateMatch, haveRegion bool, matchedLine, run, startNB int, fileNBLines []int) int {
 	switch {
-	case matchCount > 0:
-		return lineNumberAt(in.content, bytes.Index(in.content, []byte(in.old)))
+	case len(matches) > 0:
+		return lineNumberAt(in.content, matches[0].start)
 	case haveRegion:
 		return matchedLine
 	case run > 0 && startNB >= 0 && startNB < len(fileNBLines):
@@ -230,9 +232,10 @@ func locusLine(in matchFeatureInput, matchCount int, haveRegion bool, matchedLin
 // failed replace under capture_bodies: the attempted old_string and a small
 // file region, both truncated to maxMatchSampleBytes. Only the last read range
 // is tracked, so the region is evidence, not proof of what the model saw. When
-// matchCount > 0 the old_string occurs exactly, so the region is built around
-// locus (that exact occurrence) rather than an earlier normalized near-match,
-// keeping the sample region and locus_line pointed at the same target.
+// matchCount > 0 the old_string occurs in the file, exactly or through the LF
+// fallback, so the region is built around locus (that kept occurrence) rather
+// than an earlier normalized near-match, keeping the sample region and
+// locus_line pointed at the same target.
 func buildMatchSample(displayPath, old string, content []byte, matchCount, locus int) *tool.MatchSample {
 	sample := &tool.MatchSample{Path: displayPath}
 
@@ -462,7 +465,7 @@ func unescapeMatches(content []byte, old string) bool {
 		return false
 	}
 	unescaped := unescapeReplacer.Replace(old)
-	return unescaped != "" && bytes.Contains(content, []byte(unescaped))
+	return unescaped != "" && len(findMutateMatches(content, unescaped)) > 0
 }
 
 var linePrefixPattern = regexp.MustCompile(`^\s*\d+(:|\t|\||│|→)`)

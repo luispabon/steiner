@@ -18,7 +18,7 @@ func planModeFixture(t *testing.T) *Manager {
 	cfg := config.MCPConfig{
 		Enabled: true,
 		Servers: map[string]config.MCPServerConfig{
-			"fixture": {Enabled: true, Command: buildFixture(t), Approval: "allow"},
+			"fixture": {Enabled: true, Command: buildFixture(t), Env: fixtureEnv(nil), Approval: "allow"},
 		},
 	}
 	m := Connect(context.Background(), cfg, config.LimitsConfig{}, nil, ConnectOptions{WarnFn: func(string) {}, InfoFn: func(string) {}, Stderr: io.Discard})

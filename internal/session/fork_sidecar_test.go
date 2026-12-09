@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -93,8 +94,11 @@ func assertFileMode(t *testing.T, path string, want os.FileMode) {
 	if err != nil {
 		t.Fatalf("stat %s: %v", path, err)
 	}
-	if mode := info.Mode().Perm(); mode != want {
-		t.Errorf("%s mode = %o, want %o", path, mode, want)
+	// Windows synthesizes mode bits from the read-only attribute.
+	if runtime.GOOS != "windows" {
+		if mode := info.Mode().Perm(); mode != want {
+			t.Errorf("%s mode = %o, want %o", path, mode, want)
+		}
 	}
 }
 
@@ -405,9 +409,7 @@ func TestForkSidecarsCopyFailureLeavesReferencesUnchanged(t *testing.T) {
 				if err := os.WriteFile(target, []byte("archive"), 0o600); err != nil {
 					t.Fatalf("seed symlink target: %v", err)
 				}
-				if err := os.Symlink(target, path); err != nil {
-					t.Fatalf("symlink history: %v", err)
-				}
+				mustSymlink(t, target, path)
 			},
 		},
 		{
@@ -437,9 +439,7 @@ func TestForkSidecarsCopyFailureLeavesReferencesUnchanged(t *testing.T) {
 				if err := os.Remove(path); err != nil {
 					t.Fatalf("remove recall file: %v", err)
 				}
-				if err := os.Symlink(filepath.Join(t.TempDir(), "elsewhere.txt"), path); err != nil {
-					t.Fatalf("symlink recall file: %v", err)
-				}
+				mustSymlink(t, filepath.Join(t.TempDir(), "elsewhere.txt"), path)
 			},
 		},
 		{
@@ -454,9 +454,7 @@ func TestForkSidecarsCopyFailureLeavesReferencesUnchanged(t *testing.T) {
 				if err := os.Rename(dir, aside); err != nil {
 					t.Fatalf("move recall directory: %v", err)
 				}
-				if err := os.Symlink(aside, dir); err != nil {
-					t.Fatalf("symlink recall directory: %v", err)
-				}
+				mustSymlink(t, aside, dir)
 			},
 		},
 	}
@@ -577,9 +575,7 @@ func TestForkSidecarsRejectsSymlinkedParentSessionDir(t *testing.T) {
 	if err := os.Rename(parentDir, aside); err != nil {
 		t.Fatalf("move parent session directory: %v", err)
 	}
-	if err := os.Symlink(aside, parentDir); err != nil {
-		t.Fatalf("symlink parent session directory: %v", err)
-	}
+	mustSymlink(t, aside, parentDir)
 	forked, err := Fork(parent)
 	if err != nil {
 		t.Fatalf("Fork failed: %v", err)
@@ -609,9 +605,7 @@ func TestForkSidecarsRejectsSymlinkedForkSessionDirWithRecallOnly(t *testing.T) 
 		t.Fatalf("Fork failed: %v", err)
 	}
 	target := t.TempDir()
-	if err := os.Symlink(target, filepath.Join(store.dir, forked.ID)); err != nil {
-		t.Fatalf("symlink fork session directory: %v", err)
-	}
+	mustSymlink(t, target, filepath.Join(store.dir, forked.ID))
 	before := forked.Lineage.FullMessages()
 
 	got, err := store.ForkSidecars(parent.ID, forked)
@@ -638,9 +632,7 @@ func TestForkSidecarsRejectsSymlinkedForkSessionDir(t *testing.T) {
 		t.Fatalf("Fork failed: %v", err)
 	}
 	target := t.TempDir()
-	if err := os.Symlink(target, filepath.Join(store.dir, forked.ID)); err != nil {
-		t.Fatalf("symlink fork session directory: %v", err)
-	}
+	mustSymlink(t, target, filepath.Join(store.dir, forked.ID))
 	before := forked.Lineage.FullMessages()
 
 	got, err := store.ForkSidecars(parent.ID, forked)

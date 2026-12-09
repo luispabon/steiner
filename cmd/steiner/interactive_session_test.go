@@ -314,7 +314,7 @@ func TestMCPTUIStateEnabledMix(t *testing.T) {
 			Enabled: true,
 			Servers: map[string]config.MCPServerConfig{
 				"bad":      {Enabled: true, Command: "/nonexistent/steiner-no-such-binary"},
-				"good":     {Enabled: true, Command: fixtureBin},
+				"good":     {Enabled: true, Command: fixtureBin, Env: mcpFixtureEnv(t, nil)},
 				"switched": {Enabled: false},
 			},
 		},
@@ -561,10 +561,10 @@ func TestConnectRuntimeMCPBlockingWaitsAndRegistersTools(t *testing.T) {
 				"stall": {
 					Enabled:        true,
 					Command:        fixtureBin,
-					Env:            map[string]string{"STEINER_FIXTURE_STALL_HANDSHAKE": "1"},
+					Env:            mcpFixtureEnv(t, map[string]string{"STEINER_FIXTURE_STALL_HANDSHAKE": "1"}),
 					ConnectTimeout: config.MustDuration("200ms"),
 				},
-				"good": {Enabled: true, Command: fixtureBin},
+				"good": {Enabled: true, Command: fixtureBin, Env: mcpFixtureEnv(t, nil)},
 			},
 		},
 	}
@@ -607,10 +607,10 @@ func TestConnectRuntimeMCPAsyncReturnsBeforeServersResolve(t *testing.T) {
 				"stall": {
 					Enabled:        true,
 					Command:        fixtureBin,
-					Env:            map[string]string{"STEINER_FIXTURE_STALL_HANDSHAKE": "1"},
+					Env:            mcpFixtureEnv(t, map[string]string{"STEINER_FIXTURE_STALL_HANDSHAKE": "1"}),
 					ConnectTimeout: config.MustDuration("30s"),
 				},
-				"good": {Enabled: true, Command: fixtureBin},
+				"good": {Enabled: true, Command: fixtureBin, Env: mcpFixtureEnv(t, nil)},
 			},
 		},
 	}
@@ -657,10 +657,10 @@ func TestSessionRunnerRunWaitsForMCPInitAndRegistersDefs(t *testing.T) {
 				Enabled:        true,
 				Command:        fixtureBin,
 				Args:           []string{"stall"},
-				Env:            map[string]string{"STEINER_FIXTURE_STALL_HANDSHAKE": "1"},
+				Env:            mcpFixtureEnv(t, map[string]string{"STEINER_FIXTURE_STALL_HANDSHAKE": "1"}),
 				ConnectTimeout: config.MustDuration("1s"),
 			},
-			"good": {Enabled: true, Command: fixtureBin},
+			"good": {Enabled: true, Command: fixtureBin, Env: mcpFixtureEnv(t, nil)},
 		},
 	}, config.LimitsConfig{}, wrap, mcp.ConnectOptions{WarnFn: func(string) {}, InfoFn: func(string) {}, Stderr: io.Discard})
 	defer mgr.Close() //nolint:errcheck
@@ -1164,10 +1164,10 @@ func TestMCPInitOnceConcurrentRunsShareOneAttempt(t *testing.T) {
 			"stall": {
 				Enabled:        true,
 				Command:        fixtureBin,
-				Env:            map[string]string{"STEINER_FIXTURE_STALL_HANDSHAKE": "1"},
+				Env:            mcpFixtureEnv(t, map[string]string{"STEINER_FIXTURE_STALL_HANDSHAKE": "1"}),
 				ConnectTimeout: config.MustDuration("10s"),
 			},
-			"good": {Enabled: true, Command: fixtureBin},
+			"good": {Enabled: true, Command: fixtureBin, Env: mcpFixtureEnv(t, nil)},
 		},
 	}, config.LimitsConfig{}, nil, mcp.ConnectOptions{WarnFn: func(string) {}, InfoFn: func(string) {}, Stderr: io.Discard})
 	defer mgr.Close() //nolint:errcheck
@@ -1349,9 +1349,7 @@ func TestSessionRunnerReturnsTokenCountAndStopReason(t *testing.T) {
 func TestSessionRunnerForwardsExactDelegationGroupScope(t *testing.T) {
 	t.Parallel()
 	supervisor := delegation.NewSupervisor(delegation.SupervisorOptions{MaxParallel: 1})
-	t.Cleanup(func() { supervisor.CancelAll(delegation.CancelCauseUser) })
 	explicit, releaseExplicit := supervisor.OpenGroupScope(agent.DelegationGroupLedger{Version: agent.DelegationGroupLedgerVersion})
-	t.Cleanup(releaseExplicit)
 	cfg := testRuntimeConfig("test-model")
 	cfg.SubAgent.Enabled = true
 	cfg.SubAgent.MaxParallel = 1
@@ -1372,6 +1370,18 @@ func TestSessionRunnerForwardsExactDelegationGroupScope(t *testing.T) {
 		delegationSessionStore: delegation.NewSessionStore(), delegationCacheKeyStore: delegation.NewCacheKeyStore(),
 		delegationActiveController: delegation.NewActiveController(),
 	}
+	// Registered after the temp dirs above so these run before their removal
+	// (cleanups are LIFO): the scripted child parks on its gate, and while it
+	// lives its tool-call trace file is open, which Windows cannot delete.
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if report := supervisor.Shutdown(ctx, delegation.CancelCauseUser); len(report.Unjoined) > 0 {
+			t.Errorf("children still running after shutdown: %+v", report.Unjoined)
+		}
+	})
+	t.Cleanup(func() { script.release("scope forwarding") })
+	t.Cleanup(releaseExplicit)
 	result, err := (sessionRunner{runner: cliRunner{runtime: rt, runMode: "interactive"}}).Run(context.Background(), interactive.RunInput{
 		Conversation: []agent.Message{{Role: agent.MessageRoleUser, Content: "dispatch"}}, DelegationGroupScope: explicit,
 	})

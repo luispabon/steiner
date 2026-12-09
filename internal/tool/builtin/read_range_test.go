@@ -7,10 +7,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"syscall"
 	"testing"
 	"testing/iotest"
-	"time"
 
 	"github.com/luispabon/steiner/internal/config"
 	"github.com/luispabon/steiner/internal/tool"
@@ -243,22 +241,5 @@ func TestReadImageRouteAndSpecialFileProtection(t *testing.T) {
 	}
 	if result, ok := got.(*ReadResult); !ok || result.Image == nil {
 		t.Fatalf("image route result = %#v", got)
-	}
-	fifo := filepath.Join(dir, "pipe.txt")
-	if err := syscall.Mkfifo(fifo, 0o600); err != nil {
-		t.Skipf("Mkfifo unsupported: %v", err)
-	}
-	done := make(chan error, 1)
-	go func() {
-		_, err := def.Handler(context.Background(), map[string]any{"path": "pipe.txt", "offset": 2})
-		done <- err
-	}()
-	select {
-	case err := <-done:
-		if err == nil {
-			t.Fatal("special file accepted")
-		}
-	case <-time.After(2 * time.Second):
-		t.Fatal("special file read blocked")
 	}
 }

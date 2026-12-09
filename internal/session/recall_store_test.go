@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -89,6 +90,9 @@ func TestRecallFileCurrentRequiresExactFile(t *testing.T) {
 			name: "wrong mode",
 			prepare: func(t *testing.T, store *Store, id string, entry agent.RecallEntry) {
 				t.Helper()
+				if runtime.GOOS == "windows" {
+					t.Skip("Windows mode bits do not reflect ACLs, so the mode is not part of the check")
+				}
 				path := seedRecallFileFor(t, store, id, entry, recallFileContent(agent.RecallName(entry), entry), 0o644)
 				if got := store.recallFileCurrent(id, entry); got {
 					t.Fatalf("recallFileCurrent() = true for mode 644, want false")
@@ -124,9 +128,7 @@ func TestRecallFileCurrentRequiresExactFile(t *testing.T) {
 				if err := os.WriteFile(target, recallFileContent(agent.RecallName(entry), entry), 0o600); err != nil {
 					t.Fatalf("seed symlink target: %v", err)
 				}
-				if err := os.Symlink(target, path); err != nil {
-					t.Fatalf("Symlink failed: %v", err)
-				}
+				mustSymlink(t, target, path)
 			},
 		},
 		{
@@ -142,9 +144,7 @@ func TestRecallFileCurrentRequiresExactFile(t *testing.T) {
 				if err := os.WriteFile(body, recallFileContent(agent.RecallName(entry), entry), 0o600); err != nil {
 					t.Fatalf("seed outside recall file: %v", err)
 				}
-				if err := os.Symlink(outside, filepath.Join(sessionDir, recallDirName)); err != nil {
-					t.Fatalf("Symlink failed: %v", err)
-				}
+				mustSymlink(t, outside, filepath.Join(sessionDir, recallDirName))
 			},
 		},
 		{
@@ -160,9 +160,7 @@ func TestRecallFileCurrentRequiresExactFile(t *testing.T) {
 				if err := os.WriteFile(body, recallFileContent(agent.RecallName(entry), entry), 0o600); err != nil {
 					t.Fatalf("seed outside recall file: %v", err)
 				}
-				if err := os.Symlink(outside, filepath.Join(store.dir, id)); err != nil {
-					t.Fatalf("Symlink failed: %v", err)
-				}
+				mustSymlink(t, outside, filepath.Join(store.dir, id))
 			},
 		},
 		{
@@ -257,14 +255,14 @@ func TestWriteRecallWritesExactLayoutAndModes(t *testing.T) {
 	if err != nil {
 		t.Fatalf("stat recall file: %v", err)
 	}
-	if got := fileInfo.Mode().Perm(); got != 0o600 {
+	if got := fileInfo.Mode().Perm(); runtime.GOOS != "windows" && got != 0o600 {
 		t.Errorf("recall file mode = %o, want 600", got)
 	}
 	dirInfo, err := os.Stat(dir)
 	if err != nil {
 		t.Fatalf("stat recall directory: %v", err)
 	}
-	if got := dirInfo.Mode().Perm(); got != 0o700 {
+	if got := dirInfo.Mode().Perm(); runtime.GOOS != "windows" && got != 0o700 {
 		t.Errorf("recall directory mode = %o, want 700", got)
 	}
 }
@@ -298,6 +296,9 @@ func TestWriteRecallIdenticalWriteIsIdempotent(t *testing.T) {
 }
 
 func TestWriteRecallRejectsIdenticalFileWithWrongMode(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows mode bits do not reflect ACLs, so WriteRecall accepts an identical file")
+	}
 	store := newRecallTestStore(t)
 	entry := recallTestEntry()
 	path, err := store.RecallPath("sess", agent.RecallName(entry))
@@ -444,7 +445,7 @@ func TestWriteRecallRejectsExistingPath(t *testing.T) {
 				if err := os.WriteFile(target, []byte("target"), 0o600); err != nil {
 					t.Fatalf("seed target: %v", err)
 				}
-				requireSymlink(t, target, path)
+				mustSymlink(t, target, path)
 			},
 			wantErr: "is a symlink",
 			check: func(t *testing.T, path string, _ string) {
@@ -544,16 +545,18 @@ func TestRecallFileCurrentRejectsSameLengthCorruption(t *testing.T) {
 
 func TestWriteRecallRejectsSymlinkedDirectories(t *testing.T) {
 	tests := []struct {
-		name    string
-		prepare func(t *testing.T, sessionDir string) (outside string)
-		wantErr string
+		name           string
+		prepare        func(t *testing.T, sessionDir string) (outside string)
+		wantErr        string
+		wantErrWindows string
+		check          func(t *testing.T, sessionDir string)
 	}{
 		{
 			name: "session directory is a symlink",
 			prepare: func(t *testing.T, sessionDir string) string {
 				t.Helper()
 				outside := t.TempDir()
-				requireSymlink(t, outside, sessionDir)
+				mustSymlink(t, outside, sessionDir)
 				return outside
 			},
 			wantErr: "is a symlink",
@@ -566,7 +569,7 @@ func TestWriteRecallRejectsSymlinkedDirectories(t *testing.T) {
 					t.Fatalf("create session directory: %v", err)
 				}
 				outside := t.TempDir()
-				requireSymlink(t, outside, filepath.Join(sessionDir, recallDirName))
+				mustSymlink(t, outside, filepath.Join(sessionDir, recallDirName))
 				return outside
 			},
 			wantErr: "is a symlink",
@@ -581,6 +584,17 @@ func TestWriteRecallRejectsSymlinkedDirectories(t *testing.T) {
 				return ""
 			},
 			wantErr: "not a directory",
+			// Windows fails the session directory mkdir instead.
+			wantErrWindows: "cannot find the path",
+			check: func(t *testing.T, sessionDir string) {
+				got, err := os.ReadFile(sessionDir)
+				if err != nil {
+					t.Fatalf("read session path: %v", err)
+				}
+				if string(got) != "not a directory" {
+					t.Fatalf("session path content = %q, want the seeded file untouched", got)
+				}
+			},
 		},
 	}
 	for _, tt := range tests {
@@ -591,13 +605,16 @@ func TestWriteRecallRejectsSymlinkedDirectories(t *testing.T) {
 
 			if path, err := store.WriteRecall(context.Background(), "sess", recallTestEntry()); err == nil {
 				t.Fatalf("WriteRecall() = %q, want error", path)
-			} else if !strings.Contains(err.Error(), tt.wantErr) {
-				t.Errorf("WriteRecall error = %v, want it to mention %q", err, tt.wantErr)
+			} else if !errMentions(err, tt.wantErr, tt.wantErrWindows) {
+				t.Errorf("WriteRecall error = %v, want it to mention %q (windows: %q)", err, tt.wantErr, tt.wantErrWindows)
 			}
 			if outside != "" {
 				if got := recallFileEntryCount(t, outside); got != 0 {
 					t.Errorf("symlink target gained %d files, want none", got)
 				}
+			}
+			if tt.check != nil {
+				tt.check(t, sessionDir)
 			}
 		})
 	}

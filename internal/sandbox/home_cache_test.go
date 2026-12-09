@@ -165,9 +165,7 @@ func TestPruneHomeCache_SymlinkedCacheDir(t *testing.T) {
 	outsideFile := filepath.Join(outside, "go-build", "ab", cacheShardName("a", "-a"))
 	writeCacheFile(t, outsideFile, 64, now.Add(-72*time.Hour))
 	cacheDir := filepath.Join(homeDir, "cache")
-	if err := os.Symlink(outside, cacheDir); err != nil {
-		t.Fatalf("symlink cache: %v", err)
-	}
+	mustSymlink(t, outside, cacheDir)
 
 	removed, freed, err := pruneHomeCache(root, now)
 	if err != nil {
@@ -191,9 +189,7 @@ func TestPruneHomeCache_SymlinkedTargetDir(t *testing.T) {
 	outsideFile := filepath.Join(outside, "ab", cacheShardName("a", "-a"))
 	writeCacheFile(t, outsideFile, 64, now.Add(-72*time.Hour))
 	target := filepath.Join(cacheDir, "go-build")
-	if err := os.Symlink(outside, target); err != nil {
-		t.Fatalf("symlink target: %v", err)
-	}
+	mustSymlink(t, outside, target)
 
 	removed, freed, err := pruneHomeCache(root, now)
 	if err != nil {
@@ -217,9 +213,7 @@ func TestPruneHomeCache_SymlinkedFileEntry(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(link), 0o755); err != nil {
 		t.Fatalf("mkdir shard: %v", err)
 	}
-	if err := os.Symlink(payload, link); err != nil {
-		t.Fatalf("symlink entry: %v", err)
-	}
+	mustSymlink(t, payload, link)
 
 	removed, freed, err := pruneHomeCache(root, now)
 	if err != nil {
@@ -243,9 +237,7 @@ func TestPruneHomeCache_SymlinkedShardDir(t *testing.T) {
 	outsideFile := filepath.Join(outside, cacheShardName("a", "-a"))
 	writeCacheFile(t, outsideFile, 64, now.Add(-72*time.Hour))
 	shard := filepath.Join(cacheDir, "go-build", "ab")
-	if err := os.Symlink(outside, shard); err != nil {
-		t.Fatalf("symlink shard: %v", err)
-	}
+	mustSymlink(t, outside, shard)
 
 	removed, freed, err := pruneHomeCache(root, now)
 	if err != nil {

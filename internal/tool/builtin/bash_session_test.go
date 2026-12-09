@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"strings"
 	"sync"
@@ -170,8 +171,12 @@ func TestBashSession(t *testing.T) {
 		defer func() { _ = s.Close() }()
 
 		ctx := context.Background()
-		outFile := filepath.Join(t.TempDir(), "heredoc.txt")
-		cmd := fmt.Sprintf("cat > %s << 'EOF'\nline one\nline two\nEOF", outFile)
+		outDir := filepath.Join(t.TempDir(), "dir with spaces")
+		if err := os.Mkdir(outDir, 0o755); err != nil {
+			t.Fatalf("Mkdir %q: %v", outDir, err)
+		}
+		outFile := filepath.Join(outDir, "heredoc.txt")
+		cmd := fmt.Sprintf("cat > %s << 'EOF'\nline one\nline two\nEOF", shellQuote(bashPath(t, outFile)))
 
 		stdout, stderr, code, err := execSession(ctx, s, cmd)
 		if err != nil {
@@ -207,6 +212,73 @@ func TestBashSession(t *testing.T) {
 		}
 		if !strings.Contains(stdout, "hi") {
 			t.Errorf("stdout = %q, want to contain %q", stdout, "hi")
+		}
+	})
+
+	t.Run("configured executable and launch environment reach wrapper on start and restart", func(t *testing.T) {
+		if runtime.GOOS == "windows" {
+			t.Skip("copied Git Bash execution is covered on Unix; Windows uses the installed executable")
+		}
+		defaultLaunch, err := resolveBashLaunch("")
+		if err != nil {
+			t.Skipf("bash unavailable: %v", err)
+		}
+		configuredPath := filepath.Join(t.TempDir(), "configured-bash")
+		copyExecutable(t, defaultLaunch.Path, configuredPath)
+		launch, err := resolveBashLaunch(configuredPath)
+		if err != nil {
+			t.Fatalf("resolve configured bash path: %v", err)
+		}
+		if launch.Path == defaultLaunch.Path {
+			t.Fatalf("resolver path = %q, want configured path distinct from default %q", launch.Path, defaultLaunch.Path)
+		}
+		s := NewBashSession()
+		s.BashPath = configuredPath
+		var paths []string
+		var envs [][]string
+		s.CommandWrapper = func(cmd *exec.Cmd) (*exec.Cmd, error) {
+			paths = append(paths, cmd.Path)
+			envs = append(envs, cmd.Env)
+			return cmd, nil
+		}
+		if err := s.Start(); err != nil {
+			t.Fatalf("Start: %v", err)
+		}
+		if err := s.Restart(context.Background()); err != nil {
+			t.Fatalf("Restart: %v", err)
+		}
+		if err := s.Close(); err != nil {
+			t.Fatalf("Close: %v", err)
+		}
+		if len(paths) != 2 || paths[0] != launch.Path || paths[1] != launch.Path {
+			t.Fatalf("wrapper paths = %v, want resolver path %q twice", paths, launch.Path)
+		}
+		if len(envs) != 2 || !reflect.DeepEqual(envs[0], launch.Env) || !reflect.DeepEqual(envs[1], launch.Env) {
+			t.Fatal("wrapper environment did not match the resolver environment on start and restart")
+		}
+	})
+
+	t.Run("missing executable errors leave session retryable", func(t *testing.T) {
+		missing := filepath.Join(t.TempDir(), "missing-bash")
+		s := NewBashSession()
+		s.BashPath = missing
+		if err := s.Start(); err == nil || !strings.Contains(err.Error(), "bash session:") {
+			t.Fatalf("Start error = %v, want bash session error", err)
+		}
+		defaultLaunch, err := resolveBashLaunch("")
+		if err != nil {
+			t.Skipf("bash unavailable: %v", err)
+		}
+		s.BashPath = defaultLaunch.Path
+		if err := s.Start(); err != nil {
+			t.Fatalf("Start retry: %v", err)
+		}
+		s.BashPath = missing
+		if err := s.Restart(context.Background()); err == nil || !strings.Contains(err.Error(), "bash session:") {
+			t.Fatalf("Restart error = %v, want bash session error", err)
+		}
+		if s.started || s.cmd != nil {
+			t.Fatal("failed restart left session running")
 		}
 	})
 
@@ -246,6 +318,69 @@ func TestBashSession(t *testing.T) {
 			t.Errorf("stdout = %q, want to contain %q", stdout, "wrapped")
 		}
 	})
+}
+
+// TestBashSessionLaunchFailuresKeepDistinctErrors pins the first-launch and
+// restart launch paths to their own error prefixes and to a single release of
+// the wrapper's command resources on a failed Start.
+func TestBashSessionLaunchFailuresKeepDistinctErrors(t *testing.T) {
+	missing := filepath.Join(t.TempDir(), "missing-bash")
+	tests := []struct {
+		name        string
+		restart     bool
+		wrapper     func(*exec.Cmd) (*exec.Cmd, error)
+		wantError   string
+		wantRelease int
+	}{
+		{
+			name:      "first launch wrapper failure",
+			wrapper:   func(*exec.Cmd) (*exec.Cmd, error) { return nil, errors.New("wrapper refused") },
+			wantError: "bash session: wrap command: wrapper refused",
+		},
+		{
+			name:      "restart wrapper failure",
+			restart:   true,
+			wrapper:   func(*exec.Cmd) (*exec.Cmd, error) { return nil, errors.New("wrapper refused") },
+			wantError: "bash session: restart wrap command: wrapper refused",
+		},
+		{
+			name:        "first launch start failure releases once",
+			wrapper:     func(*exec.Cmd) (*exec.Cmd, error) { return exec.CommandContext(context.Background(), missing), nil },
+			wantError:   "bash session: start:",
+			wantRelease: 1,
+		},
+		{
+			name:        "restart start failure releases once",
+			restart:     true,
+			wrapper:     func(*exec.Cmd) (*exec.Cmd, error) { return exec.CommandContext(context.Background(), missing), nil },
+			wantError:   "bash session: restart start:",
+			wantRelease: 1,
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			s := NewBashSession()
+			s.CommandWrapper = tc.wrapper
+			releases := 0
+			s.ReleaseCommandResources = func(*exec.Cmd) { releases++ }
+
+			var err error
+			if tc.restart {
+				err = s.Restart(context.Background())
+			} else {
+				err = s.Start()
+			}
+			if err == nil || !strings.Contains(err.Error(), tc.wantError) {
+				t.Fatalf("launch error = %v, want to contain %q", err, tc.wantError)
+			}
+			if releases != tc.wantRelease {
+				t.Fatalf("release count = %d, want %d", releases, tc.wantRelease)
+			}
+			if s.started || s.cmd != nil || s.stdin != nil || s.stdoutR != nil || s.stderrR != nil {
+				t.Fatal("failed launch installed session state")
+			}
+		})
+	}
 }
 
 func TestBashSession_CommandWrapperFiltersEnv(t *testing.T) {

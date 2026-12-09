@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -348,7 +349,8 @@ func TestStoreWritePermissions(t *testing.T) {
 		t.Fatalf("stat: %v", err)
 	}
 
-	if info.Mode().Perm() != 0o600 {
+	// Windows synthesizes mode bits, so only Unix reports the 0o600 production sets.
+	if runtime.GOOS != "windows" && info.Mode().Perm() != 0o600 {
 		t.Errorf("file perms: got %o, want 0o600", info.Mode().Perm())
 	}
 }

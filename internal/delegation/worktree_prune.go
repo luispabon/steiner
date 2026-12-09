@@ -37,30 +37,35 @@ func pruneCodeWorktreeLocked(ctx context.Context, projectRoot, relID string) (bo
 }
 
 func pruneCodeWorktreeLockedHost(ctx context.Context, projectRoot, relID string, options HostGitOptions) (bool, error) {
-	delegationBase := filepath.Clean(filepath.Join(projectRoot, ".steiner", "worktrees"))
+	root, err := worktreeRoot(projectRoot)
+	if err != nil {
+		return false, err
+	}
+	delegationBase := canonicalDelegationWorktreeBase(root)
 	worktreePath := filepath.Clean(filepath.Join(delegationBase, relID))
 
-	// Verify the resolved path is contained within the delegation base directory.
+	// The delegation base is never a worktree of its own. Removing it would take
+	// every sibling checkout, and their uncommitted work, with it.
+	if samePath(worktreePath, delegationBase) {
+		return false, fmt.Errorf("prune worktree: %w: %q is the delegation base", ErrWorktreePathEscape, relID)
+	}
+
+	// Verify the resolved path is strictly inside the delegation base directory.
 	// Reject path traversal attempts (e.g., relID containing ".." segments).
-	if worktreePath != delegationBase && !strings.HasPrefix(worktreePath, delegationBase+string(filepath.Separator)) {
+	if !hasPathPrefix(worktreePath, delegationBase+string(filepath.Separator)) {
 		return false, fmt.Errorf("prune worktree: %w", ErrWorktreePathEscape)
 	}
 
 	// Check if the worktree is known to git and what branch it has.
-	entries, err := listWorktreeEntriesHost(ctx, projectRoot, options)
+	listing, err := listWorktreeListingHost(ctx, root, options)
 	if err != nil {
 		return false, err
 	}
 
-	// Look for a matching worktree in the list.
-	var foundEntry *CodeWorktree
-	for i := range entries {
-		cleanEntryPath := filepath.Clean(entries[i].Path)
-		if cleanEntryPath == worktreePath {
-			foundEntry = &entries[i]
-			break
-		}
-	}
+	// Look for a matching worktree in the list. Entry paths are normalized at
+	// parse time; samePath folds case on Windows so a differently-cased
+	// projectRoot resolves to the worktree git recorded.
+	foundEntry := findWorktreeEntry(listing.entries, worktreePath)
 
 	// Only proceed with removal if the worktree is known to git AND delegation-owned.
 	if foundEntry == nil {
@@ -75,9 +80,20 @@ func pruneCodeWorktreeLockedHost(ctx context.Context, projectRoot, relID string,
 			ErrWorktreeNotDelegation, foundEntry.Branch)
 	}
 
-	// Attempt to remove via git worktree remove.
-	err = runHostGit(ctx, projectRoot, options, "worktree", "remove", "--force", worktreePath)
-	if err != nil && !isGitWorktreeRemovalMissingPath(err) {
+	// Newline porcelain has no field delimiters, so a fallback listing may hold
+	// a phantom entry built from a path containing a newline. Confirm path and
+	// branch with Git itself before touching the worktree or its branch.
+	if listing.newlineFallback {
+		if err := verifyFallbackWorktreeEntry(ctx, *foundEntry, options); err != nil {
+			return false, err
+		}
+	}
+
+	// Attempt to remove via git worktree remove. A fallback entry passes
+	// verification only as a directory identity, not as a registered worktree,
+	// so any removal error there fails closed before cleanup.
+	err = runHostGit(ctx, root, options, "worktree", "remove", "--force", worktreePath)
+	if err := removalError(listing.newlineFallback, err); err != nil {
 		return false, err
 	}
 
@@ -94,12 +110,105 @@ func pruneCodeWorktreeLockedHost(ctx context.Context, projectRoot, relID string,
 
 	// Delete the branch ref if it exists and is non-empty.
 	if foundEntry.Branch != "" {
-		if err := runHostGit(ctx, projectRoot, options, "branch", "-D", foundEntry.Branch); err != nil && !isGitBranchNotFound(err) {
+		if err := runHostGit(ctx, root, options, "branch", "-D", foundEntry.Branch); err != nil && !isGitBranchNotFound(err) {
 			cleanupErrs = append(cleanupErrs, err)
 		}
 	}
 
 	return true, errors.Join(cleanupErrs...)
+}
+
+// removalError reports the error that must stop the prune before checkout and
+// branch cleanup. Only an entry from NUL porcelain treats Git's missing-path
+// error as an idempotent no-op; a legacy fallback listing proves nothing was
+// removed, so every error fails closed.
+func removalError(newlineFallback bool, err error) error {
+	if err == nil {
+		return nil
+	}
+	if !newlineFallback && isGitWorktreeRemovalMissingPath(err) {
+		return nil
+	}
+	return err
+}
+
+// findWorktreeEntry returns the listed entry for worktreePath, or nil. An exact
+// spelling wins over the case-folded comparison so a query for one of two
+// entries that differ only by case selects the one it names.
+func findWorktreeEntry(entries []CodeWorktree, worktreePath string) *CodeWorktree {
+	for i := range entries {
+		if entries[i].Path == worktreePath {
+			return &entries[i]
+		}
+	}
+	for i := range entries {
+		if samePath(entries[i].Path, worktreePath) {
+			return &entries[i]
+		}
+	}
+	return nil
+}
+
+// verifyFallbackWorktreeEntry independently confirms a newline-porcelain
+// entry before any removal. Git does not delimit paths in that format, so a
+// path containing a newline can be misread as attributes; only Git asked from
+// the listed directory can confirm the path and its checked-out branch. A
+// missing directory cannot be verified and fails closed.
+func verifyFallbackWorktreeEntry(ctx context.Context, entry CodeWorktree, options HostGitOptions) error {
+	topLevel, err := gitOutputHost(ctx, entry.Path, options, "rev-parse", "--show-toplevel")
+	if err != nil {
+		return fmt.Errorf("prune worktree: verify legacy porcelain path %q: %w", entry.Path, err)
+	}
+	resolved := filepath.Clean(filepath.FromSlash(strings.TrimRight(topLevel, "\r\n")))
+	if !samePath(resolved, entry.Path) {
+		return fmt.Errorf("prune worktree: verify legacy porcelain path %q: Git reports top level %q", entry.Path, resolved)
+	}
+	branch, err := gitOutputHost(ctx, entry.Path, options, "symbolic-ref", "--short", "HEAD")
+	if err != nil {
+		return fmt.Errorf("prune worktree: verify legacy porcelain branch for %q: %w", entry.Path, err)
+	}
+	if got := strings.TrimRight(branch, "\r\n"); got != entry.Branch {
+		return fmt.Errorf("prune worktree: verify legacy porcelain branch for %q: Git reports %q, listing claimed %q", entry.Path, got, entry.Branch)
+	}
+	return nil
+}
+
+// isProtectedWorktree reports whether path names one of the protected
+// worktrees. Both sides are canonicalized like every other worktree root so a
+// short or aliased spelling of the same directory still matches; Windows also
+// folds case because the same directory can be spelled with different casing
+// across calls, while other hosts compare exactly. A path that cannot be
+// resolved may still name a protected worktree, so it counts as protected:
+// skipping a prune is recoverable, removing kept work is not.
+func isProtectedWorktree(path string, protected []string) bool {
+	if len(protected) == 0 {
+		return false
+	}
+	resolvedPath, err := worktreeRoot(path)
+	if err != nil {
+		return true
+	}
+	for _, candidate := range protected {
+		resolvedCandidate, err := worktreeRoot(candidate)
+		if err != nil {
+			return true
+		}
+		if samePath(resolvedPath, resolvedCandidate) {
+			return true
+		}
+	}
+	return false
+}
+
+// canonicalWorktreePath resolves path's aliases, falling back to its cleaned
+// spelling so callers that only need a comparable path keep the spelling they
+// had. Callers that must fail closed resolve through worktreeRoot instead.
+func canonicalWorktreePath(path string) string {
+	resolved, err := worktreeRoot(path)
+	if err != nil {
+		return filepath.Clean(path)
+	}
+	return resolved
 }
 
 // PruneAllCodeWorktrees prunes all delegation-owned worktrees under projectRoot/.steiner/worktrees,
@@ -112,12 +221,17 @@ func PruneAllCodeWorktrees(ctx context.Context, projectRoot string) (int, error)
 	worktreeMu.Lock()
 	defer worktreeMu.Unlock()
 
-	worktrees, err := ListCodeWorktrees(ctx, projectRoot)
+	root, err := worktreeRoot(projectRoot)
 	if err != nil {
 		return 0, err
 	}
 
-	delegationBase := filepath.Join(projectRoot, ".steiner", "worktrees")
+	worktrees, err := ListCodeWorktrees(ctx, root)
+	if err != nil {
+		return 0, err
+	}
+
+	delegationBase := canonicalDelegationWorktreeBase(root)
 	var errs []error
 	removedCount := 0
 	for _, wt := range worktrees {
@@ -127,7 +241,10 @@ func PruneAllCodeWorktrees(ctx context.Context, projectRoot string) (int, error)
 			errs = append(errs, fmt.Errorf("extract relative worktree ID: %w", err))
 			continue
 		}
-		removed, err := pruneCodeWorktreeLocked(ctx, projectRoot, relID)
+		if relID == "." {
+			continue
+		}
+		removed, err := pruneCodeWorktreeLocked(ctx, root, relID)
 		if removed {
 			removedCount++
 		}
@@ -155,7 +272,12 @@ func PruneProcessCodeWorktreesWithHostGit(ctx context.Context, projectRoot strin
 	worktreeMu.Lock()
 	defer worktreeMu.Unlock()
 
-	worktrees, err := ListCodeWorktreesWithHostGit(ctx, projectRoot, options)
+	root, err := worktreeRoot(projectRoot)
+	if err != nil {
+		return 0, err
+	}
+
+	worktrees, err := ListCodeWorktreesWithHostGit(ctx, root, options)
 	if err != nil {
 		return 0, err
 	}
@@ -165,15 +287,11 @@ func PruneProcessCodeWorktreesWithHostGit(ctx context.Context, projectRoot strin
 		return 0, fmt.Errorf("get process hash: %w", err)
 	}
 
-	delegationBase := filepath.Join(projectRoot, ".steiner", "worktrees")
+	delegationBase := canonicalDelegationWorktreeBase(root)
 	var errs []error
 	removedCount := 0
-	skip := make(map[string]struct{}, len(protected))
-	for _, path := range protected {
-		skip[filepath.Clean(path)] = struct{}{}
-	}
 	for _, worktree := range processWorktrees {
-		if _, kept := skip[filepath.Clean(worktree.Path)]; kept {
+		if isProtectedWorktree(worktree.Path, protected) {
 			continue
 		}
 		relID, err := filepath.Rel(delegationBase, worktree.Path)
@@ -181,7 +299,10 @@ func PruneProcessCodeWorktreesWithHostGit(ctx context.Context, projectRoot strin
 			errs = append(errs, fmt.Errorf("extract relative worktree ID: %w", err))
 			continue
 		}
-		removed, err := pruneCodeWorktreeLockedHost(ctx, projectRoot, relID, options)
+		if relID == "." {
+			continue
+		}
+		removed, err := pruneCodeWorktreeLockedHost(ctx, root, relID, options)
 		if removed {
 			removedCount++
 		}

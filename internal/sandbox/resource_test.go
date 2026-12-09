@@ -12,6 +12,7 @@ import (
 )
 
 func TestWrapCommand_OverlayResourcesReleaseAfterStart(t *testing.T) {
+	requireLinuxSandbox(t)
 	bwrap := filepath.Join(t.TempDir(), "bwrap")
 	if err := os.WriteFile(bwrap, []byte("#!/bin/sh\nwhile [ \"$1\" != \"--\" ]; do shift; done\nshift\nexec \"$@\"\n"), 0o755); err != nil {
 		t.Fatalf("write bwrap stub: %v", err)

@@ -1,6 +1,7 @@
 package tool
 
 import (
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -29,25 +30,31 @@ func runWorkspaceExcludeCases(t *testing.T, ex WorkspaceExcluder, cases []worksp
 }
 
 func TestWorkspaceExcluder_ExactPaths(t *testing.T) {
-	ex := newWorkspaceExcluder("/ws", []string{"secrets", "/ws/private", "./logs/"}, nil, nil, false)
+	ws := policyVolumePath(t, "ws")
+	other := policyVolumePath(t, "other")
+	ex := newWorkspaceExcluder(ws, []string{"secrets", filepath.Join(ws, "private"), "./logs/"}, nil, nil, false)
 	runWorkspaceExcludeCases(t, ex, []workspaceExcludeCase{
-		{path: "/ws/secrets", isDir: true, want: true},
-		{path: "/ws/secrets/key.txt", want: true},
-		{path: "/ws/secretary/notes.txt", want: false},
-		{path: "/ws/private/data", want: true},
-		{path: "/ws/logs/access.log", want: true},
-		{path: "/ws/src/main.go", want: false},
-		{path: "/other/secrets/key.txt", want: false},
+		{path: filepath.Join(ws, "secrets"), isDir: true, want: true},
+		{path: filepath.Join(ws, "secrets", "key.txt"), want: true},
+		{path: filepath.Join(ws, "secretary", "notes.txt"), want: false},
+		{path: filepath.Join(ws, "private", "data"), want: true},
+		{path: filepath.Join(ws, "logs", "access.log"), want: true},
+		{path: filepath.Join(ws, "src", "main.go"), want: false},
+		{path: filepath.Join(other, "secrets", "key.txt"), want: false},
 	})
 }
 
 func TestWorkspaceExcluder_AbsoluteExclusionsOutsideWorkspace(t *testing.T) {
-	ex := newWorkspaceExcluder("/ws", []string{"/var/tmp", "/ws/cache"}, nil, nil, false)
+	ws := policyVolumePath(t, "ws")
+	// POSIX system paths stay literal where they are absolute; on Windows the
+	// helper supplies a volume-root equivalent.
+	outside := posixPathOrVolume(t, "/var/tmp", "var-tmp")
+	ex := newWorkspaceExcluder(ws, []string{outside, filepath.Join(ws, "cache")}, nil, nil, false)
 	runWorkspaceExcludeCases(t, ex, []workspaceExcludeCase{
-		{path: "/var/tmp/build.log", want: true},
-		{path: "/var/tmpx/build.log", want: false},
-		{path: "/ws/cache/x", want: true},
-		{path: "/elsewhere/x", want: false},
+		{path: filepath.Join(outside, "build.log"), want: true},
+		{path: filepath.Join(posixPathOrVolume(t, "/var/tmpx", "var-tmpx"), "build.log"), want: false},
+		{path: filepath.Join(ws, "cache", "x"), want: true},
+		{path: filepath.Join(policyVolumePath(t, "elsewhere"), "x"), want: false},
 	})
 }
 
@@ -118,9 +125,11 @@ func TestWorkspaceExcluder_ForceIncludes(t *testing.T) {
 }
 
 func TestWorkspaceExcluder_ForceIncludeNeverOverridesAbsoluteExclusion(t *testing.T) {
-	ex := NewWorkspaceExcluderWithIncludes("/ws", []string{"/var/tmp"}, nil, []string{"tmp"})
+	parent := posixPathOrVolume(t, "/var", "var")
+	excluded := filepath.Join(parent, "tmp")
+	ex := NewWorkspaceExcluderWithIncludes(policyVolumePath(t, "ws"), []string{excluded}, nil, []string{"tmp"})
 	runWorkspaceExcludeCases(t, ex, []workspaceExcludeCase{
-		{path: "/var/tmp/x", walkRoot: "/var", want: true},
+		{path: filepath.Join(excluded, "x"), walkRoot: parent, want: true},
 	})
 }
 
@@ -142,7 +151,10 @@ func TestWorkspaceExcluder_ZeroValue(t *testing.T) {
 	}
 }
 
+// TestWorkspaceExcluder_UnixBackslashFilenames pins that a backslash is an
+// ordinary filename character, which only holds where it is not a separator.
 func TestWorkspaceExcluder_UnixBackslashFilenames(t *testing.T) {
+	skipOnWindows(t, "backslash is a path separator")
 	ex := newWorkspaceExcluder("/ws", []string{"a\\b"}, []string{"name.txt"}, nil, false)
 	runWorkspaceExcludeCases(t, ex, []workspaceExcludeCase{
 		{path: "/ws/dir\\name.txt", want: false},
@@ -169,6 +181,47 @@ func TestWorkspaceExcluder_WindowsSemantics(t *testing.T) {
 		{path: `C:\Work\Proj\src\Main.go`, want: false},
 		{path: `C:\Other\secrets\Key.txt`, walkRoot: `C:\Other`, want: false},
 	})
+}
+
+// TestWorkspaceExcluder_WindowsExpandedExclusionAlias pins that a configured
+// exclusion matches both its original and its expanded 8.3 spelling. It covers
+// the exclusion-side alias only: entry- and root-spelled aliases need a real
+// 8.3 volume and are covered by TestWorkspaceExcluderShortNameAlias on Windows,
+// while this test stands in an alternate 8.3-style spelling so every host runs
+// it.
+func TestWorkspaceExcluder_WindowsExpandedExclusionAlias(t *testing.T) {
+	ex := newWorkspaceExcluder(`C:\Work\Proj`, []string{`C:\Work\Proj\Private`}, nil, nil, true)
+	// Expanding needs a volume that stores 8.3 names, so stand in an alternate
+	// 8.3-style spelling, normalised the way production builds the alias.
+	ex.excludePathsLong[0] = normalizeWorkspacePath(`C:\Work\Proj\PRIVATE~1`, true)
+	runWorkspaceExcludeCases(t, ex, []workspaceExcludeCase{
+		{path: `C:\Work\Proj\Private\secret.txt`, want: true},
+		{path: `C:\Work\Proj\PRIVATE~1\secret.txt`, want: true},
+		{path: `C:\Work\Proj\Public\secret.txt`, want: false},
+	})
+}
+
+// TestExactExclusionMatch_EqualSpellings pins that an exclusion whose expanded
+// spelling equals the original still matches itself and its descendants only.
+func TestExactExclusionMatch_EqualSpellings(t *testing.T) {
+	prefix := filepath.Join(string(filepath.Separator), "ws", "private")
+	tests := []struct {
+		name string
+		path string
+		want bool
+	}{
+		{name: "self", path: prefix, want: true},
+		{name: "descendant", path: filepath.Join(prefix, "key.txt"), want: true},
+		{name: "sibling prefix", path: prefix + "er", want: false},
+		{name: "parent", path: filepath.Join(string(filepath.Separator), "ws"), want: false},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := exactExclusionMatch(tc.path, []string{prefix}, []string{prefix}); got != tc.want {
+				t.Fatalf("exactExclusionMatch(%q) = %v, want %v", tc.path, got, tc.want)
+			}
+		})
+	}
 }
 
 func TestWorkspaceExcluder_InvalidPatternIgnored(t *testing.T) {
@@ -249,11 +302,14 @@ func TestWorkspaceExcluder_EscapedSlashPattern(t *testing.T) {
 }
 
 func TestWorkspaceExcluder_FilesystemRootExclusion(t *testing.T) {
-	ex := newWorkspaceExcluder("/ws", []string{"/"}, nil, nil, false)
+	ws := policyVolumePath(t, "ws")
+	fsRoot := filepath.VolumeName(ws) + string(filepath.Separator)
+	ex := newWorkspaceExcluder(ws, []string{fsRoot}, nil, nil, false)
+	elsewhere := policyVolumePath(t, "elsewhere")
 	runWorkspaceExcludeCases(t, ex, []workspaceExcludeCase{
-		{path: "/", isDir: true, want: true},
-		{path: "/ws/src/main.go", want: true},
-		{path: "/elsewhere/x", walkRoot: "/elsewhere", want: true},
+		{path: fsRoot, isDir: true, want: true},
+		{path: filepath.Join(ws, "src", "main.go"), want: true},
+		{path: filepath.Join(elsewhere, "x"), walkRoot: elsewhere, want: true},
 	})
 }
 

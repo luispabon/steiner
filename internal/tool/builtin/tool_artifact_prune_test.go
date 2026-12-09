@@ -196,18 +196,12 @@ func TestPruneToolArtifacts_SymlinksNotFollowed(t *testing.T) {
 	fetchedDir := filepath.Join(root, ".steiner", "tmp", "fetched")
 	writePrunableFile(t, filepath.Join(fetchedDir, "keep.txt"), 1, now)
 	link := filepath.Join(fetchedDir, "link.txt")
-	if err := os.Symlink(outsideFile, link); err != nil {
-		t.Fatalf("symlink: %v", err)
-	}
+	mustSymlink(t, outsideFile, link)
 	// Directory symlink inside fetched pointing outside.
-	if err := os.Symlink(outside, filepath.Join(fetchedDir, "dirlink")); err != nil {
-		t.Fatalf("symlink: %v", err)
-	}
+	mustSymlink(t, outside, filepath.Join(fetchedDir, "dirlink"))
 	// bash-output itself a symlink to an outside dir.
 	bashDir := filepath.Join(root, ".steiner", "tmp", "bash-output")
-	if err := os.Symlink(outside, bashDir); err != nil {
-		t.Fatalf("symlink: %v", err)
-	}
+	mustSymlink(t, outside, bashDir)
 
 	removed, err := pruneToolArtifacts([]string{root}, now, 1)
 	if err != nil {
@@ -268,9 +262,7 @@ func TestPruneToolArtifacts_SwapAfterCollectDoesNotRedirectDeletion(t *testing.T
 	if err := os.Rename(fetchedDir, moved); err != nil {
 		t.Fatalf("rename: %v", err)
 	}
-	if err := os.Symlink(outside, fetchedDir); err != nil {
-		t.Fatalf("symlink: %v", err)
-	}
+	mustSymlink(t, outside, fetchedDir)
 
 	removed, evictErrs := evictArtifacts(files, now, toolArtifactBudgetBytes)
 	if len(evictErrs) != 0 {
@@ -296,9 +288,7 @@ func TestPruneToolArtifacts_SymlinkedIntermediateSkippedOtherRootsPruned(t *test
 	if err := os.MkdirAll(filepath.Join(bad, ".steiner"), 0o755); err != nil {
 		t.Fatalf("mkdir: %v", err)
 	}
-	if err := os.Symlink(outside, filepath.Join(bad, ".steiner", "tmp")); err != nil {
-		t.Fatalf("symlink: %v", err)
-	}
+	mustSymlink(t, outside, filepath.Join(bad, ".steiner", "tmp"))
 	goodFile := filepath.Join(good, ".steiner", "tmp", "fetched", "old.txt")
 	writePrunableFile(t, goodFile, 10, old)
 

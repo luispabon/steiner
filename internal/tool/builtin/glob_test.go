@@ -142,28 +142,36 @@ func TestGlobWalkDotSegmentNormalization(t *testing.T) {
 	root := t.TempDir()
 	mustWriteTree(t, root, "a/inner.txt", "inner")
 	mustWriteTree(t, root, "a/b/c.txt", "c")
-	mustWriteTree(t, root, "a.", "dot name")
-	mustWriteTree(t, root, "dot.", "dot file")
+	// Windows strips trailing dots from file names, so these fixtures only
+	// exist elsewhere; rows that expect them are marked needsTrailingDot.
+	if runtime.GOOS != "windows" {
+		mustWriteTree(t, root, "a.", "dot name")
+		mustWriteTree(t, root, "dot.", "dot file")
+	}
 	mustWriteTree(t, root, "top.txt", "top")
 	mustWriteTree(t, root, "x", "x")
 
 	tests := []struct {
-		name    string
-		pattern string
-		want    []string
+		name             string
+		pattern          string
+		want             []string
+		needsTrailingDot bool
 	}{
 		{name: "dot-only brace alternative matches nothing", pattern: "{.,a}", want: []string{"a/"}},
 		{name: "empty brace alternative matches the named directory", pattern: "{,a}", want: []string{"a/"}},
 		{name: "alternative that normalizes to the root matches nothing", pattern: "{./,zzz}"},
 		{name: "trailing dot segment keeps the directory slash", pattern: "a/./", want: []string{"a/"}},
-		{name: "class keeps its dot", pattern: "a[/./]", want: []string{"a."}},
+		{name: "class keeps its dot", pattern: "a[/./]", want: []string{"a."}, needsTrailingDot: true},
 		{name: "doublestar with a trailing dot segment lists directories only", pattern: "**/./", want: []string{"a/", "a/b/"}},
 		{name: "doublestar with a trailing slash lists directories only", pattern: "**/", want: []string{"a/", "a/b/"}},
-		{name: "repeated dot slash is the default", pattern: "./.", want: []string{"a/", "a.", "dot.", "top.txt", "x"}},
-		{name: "star lists one level", pattern: "*", want: []string{"a/", "a.", "dot.", "top.txt", "x"}},
+		{name: "repeated dot slash is the default", pattern: "./.", want: []string{"a/", "a.", "dot.", "top.txt", "x"}, needsTrailingDot: true},
+		{name: "star lists one level", pattern: "*", want: []string{"a/", "a.", "dot.", "top.txt", "x"}, needsTrailingDot: true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			if tt.needsTrailingDot && runtime.GOOS == "windows" {
+				t.Skip("the filesystem strips trailing dots from file names on windows")
+			}
 			result := runGlobWalk(t, globWalkParamsFor(t, root, tt.pattern, defaultGlobLimit, 0))
 			if got := outputRows(result.Output, ""); !slices.Equal(got, tt.want) {
 				t.Fatalf("entries = %v, want %v", got, tt.want)
@@ -395,7 +403,9 @@ func globWalkWithoutPruning(t *testing.T, p globWalkParams) []string {
 
 // TestGlobWalkPruningMatchesExhaustiveWalk proves depth pruning only skips
 // directories no expanded form can match: over one fixed tree, every pattern
-// returns the same rows with pruning enabled and with it forced off.
+// returns the same rows with pruning enabled and with it forced off. Windows
+// cannot create a file named "*", and a backslash there is a path separator,
+// so the fixture omits that file and the escape patterns skip.
 func TestGlobWalkPruningMatchesExhaustiveWalk(t *testing.T) {
 	root := t.TempDir()
 	for _, rel := range []string{
@@ -415,43 +425,92 @@ func TestGlobWalkPruningMatchesExhaustiveWalk(t *testing.T) {
 		"y.txt",
 		"z.md",
 	} {
+		if rel == "*" && runtime.GOOS == "windows" {
+			continue
+		}
 		mustWriteTree(t, root, rel, rel)
 	}
 
-	patterns := []string{
-		"*",
-		"*/*",
-		"*.{go,txt}",
-		"{a,b/c}",
-		"{a/b,c}/*",
-		"{a,ax}?",
-		"{**/c.txt,*.md}",
-		"{.,a}",
-		"**/./",
-		"*/",
-		"a/*/",
-		"a/**",
-		"**/",
-		"**/*.go",
-		"**/b/*",
-		`\*`,
-		`\{x\}`,
-		"./*/*",
-		"[ab]/*",
-		"[/]",
-		"a?b",
-		"?/*",
-		"*.md",
+	patterns := []struct {
+		pattern  string
+		unixOnly bool
+	}{
+		{pattern: "*"},
+		{pattern: "*/*"},
+		{pattern: "*.{go,txt}"},
+		{pattern: "{a,b/c}"},
+		{pattern: "{a/b,c}/*"},
+		{pattern: "{a,ax}?"},
+		{pattern: "{**/c.txt,*.md}"},
+		{pattern: "{.,a}"},
+		{pattern: "**/./"},
+		{pattern: "*/"},
+		{pattern: "a/*/"},
+		{pattern: "a/**"},
+		{pattern: "**/"},
+		{pattern: "**/*.go"},
+		{pattern: "**/b/*"},
+		{pattern: `\*`, unixOnly: true},
+		{pattern: `\{x\}`, unixOnly: true},
+		{pattern: "./*/*"},
+		{pattern: "[ab]/*"},
+		{pattern: "[/]"},
+		{pattern: "a?b"},
+		{pattern: "?/*"},
+		{pattern: "*.md"},
 	}
-	for _, pattern := range patterns {
-		t.Run(pattern, func(t *testing.T) {
-			params := globWalkParamsFor(t, root, pattern, defaultGlobLimit, 0)
+	for _, tt := range patterns {
+		t.Run(tt.pattern, func(t *testing.T) {
+			if tt.unixOnly && runtime.GOOS == "windows" {
+				t.Skip("backslash is a path separator on windows, not an escape")
+			}
+			params := globWalkParamsFor(t, root, tt.pattern, defaultGlobLimit, 0)
 			pruned := outputRows(runGlobWalk(t, params).Output, "")
 			if exhaustive := globWalkWithoutPruning(t, params); !slices.Equal(pruned, exhaustive) {
 				t.Fatalf("pruned rows = %v, exhaustive rows = %v", pruned, exhaustive)
 			}
 		})
 	}
+}
+
+// TestGlobToolWindowsSeparatorPatterns runs the Windows separator rule through
+// the glob handler, which dispatches on the host OS, rather than through the
+// parameterized matcher core.
+func TestGlobToolWindowsSeparatorPatterns(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("windows path separators")
+	}
+	root := t.TempDir()
+	mustWriteTree(t, root, "sub/deep/a.txt", "a")
+	mustWriteTree(t, root, "sub/b/x.txt", "x")
+	mustWriteTree(t, root, "sub/b.txt", "b")
+	mustWriteTree(t, root, "top.txt", "t")
+	toolDef := NewGlobTool(workspaceTestEnv(t, root, nil, nil))
+
+	tests := []struct {
+		name    string
+		pattern string
+		want    string
+	}{
+		{name: "separators name path segments", pattern: `sub\deep\*.txt`, want: "sub/deep/a.txt"},
+		{name: "separators convert before brace expansion", pattern: `sub\{deep,b}\*.txt`, want: "sub/b/x.txt\nsub/deep/a.txt"},
+		{name: "separators convert before the leading dot slash", pattern: `.\sub\*.txt`, want: "sub/b.txt"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			result := runGlobTool(t, toolDef, map[string]any{"pattern": tt.pattern})
+			if result.Output != tt.want {
+				t.Fatalf("Output = %q, want %q", result.Output, tt.want)
+			}
+		})
+	}
+
+	t.Run("leading backslash is absolute", func(t *testing.T) {
+		_, err := toolDef.Handler(context.Background(), map[string]any{"pattern": `\sub`})
+		if !errors.Is(err, errGlobPatternAbsolute) {
+			t.Fatalf("Handler error = %v, want errGlobPatternAbsolute", err)
+		}
+	})
 }
 
 func TestGlobWalkCancellation(t *testing.T) {
@@ -533,8 +592,10 @@ func TestGlobWalkRootErrors(t *testing.T) {
 // TestGlobToolMalformedBraces pins the brace rule for the glob tool: an
 // unescaped brace with no counterpart fails the call, a brace inside a character
 // class or written with a backslash is literal, and a matched empty group
-// expands away. gobwas must never compile an unmatched brace, because its
-// matcher panics on a path shorter than the pattern text.
+// expands away. Backslash escaping is a Unix rule; on Windows a backslash is a
+// path separator instead, so those rows are skipped there. gobwas must never
+// compile an unmatched brace, because its matcher panics on a path shorter than
+// the pattern text.
 func TestGlobToolMalformedBraces(t *testing.T) {
 	root := t.TempDir()
 	mustWriteTree(t, root, "aa", "aa")
@@ -543,16 +604,19 @@ func TestGlobToolMalformedBraces(t *testing.T) {
 	toolDef := NewGlobTool(workspaceTestEnv(t, root, nil, nil))
 
 	tests := []struct {
-		name      string
-		pattern   string
-		want      string
-		wantErr   bool
-		unmatched bool
+		name        string
+		pattern     string
+		want        string
+		wantErr     bool
+		unmatched   bool
+		unixOnly    bool
+		windowsOnly bool
 	}{
 		{name: "empty group matches its literal prefix", pattern: "aa{}", want: "aa"},
-		{name: "escaped open brace is literal", pattern: `a\{b`, want: "a{b"},
+		{name: "escaped open brace is literal", pattern: `a\{b`, want: "a{b", unixOnly: true},
+		{name: "windows backslash before a brace is a separator", pattern: `a\{b`, wantErr: true, unmatched: true, windowsOnly: true},
 		{name: "brace in a class is literal", pattern: "[{]x", want: "{x"},
-		{name: "trailing backslash matches nothing", pattern: `\`, want: ""},
+		{name: "trailing backslash matches nothing", pattern: `\`, want: "", unixOnly: true},
 		{name: "lone open brace", pattern: "{", wantErr: true, unmatched: true},
 		{name: "lone close brace", pattern: "}", wantErr: true, unmatched: true},
 		{name: "close brace between literals", pattern: "a}b", wantErr: true, unmatched: true},
@@ -567,6 +631,12 @@ func TestGlobToolMalformedBraces(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			if tt.unixOnly && runtime.GOOS == "windows" {
+				t.Skip("backslash is a path separator on windows, not an escape")
+			}
+			if tt.windowsOnly && runtime.GOOS != "windows" {
+				t.Skip("backslash is a separator only on windows")
+			}
 			resultI, err := toolDef.Handler(context.Background(), map[string]any{"pattern": tt.pattern})
 			if tt.wantErr {
 				if err == nil || !strings.Contains(err.Error(), "glob: ") {
@@ -574,6 +644,16 @@ func TestGlobToolMalformedBraces(t *testing.T) {
 				}
 				if got := errors.Is(err, globexpand.ErrUnmatchedBrace); got != tt.unmatched {
 					t.Errorf("Handler(%q) error = %v, errGlobUnmatchedBrace match = %v, want %v", tt.pattern, err, got, tt.unmatched)
+				}
+				if tt.unmatched {
+					msg := err.Error()
+					if runtime.GOOS == "windows" {
+						if !strings.Contains(msg, "[{]") || strings.Contains(msg, `\`) {
+							t.Errorf("Handler(%q) error = %q, want character-class brace advice", tt.pattern, msg)
+						}
+					} else if !strings.Contains(msg, `\{`) || strings.Contains(msg, "[{]") {
+						t.Errorf("Handler(%q) error = %q, want backslash escape advice", tt.pattern, msg)
+					}
 				}
 				return
 			}

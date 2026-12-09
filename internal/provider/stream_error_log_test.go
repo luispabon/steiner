@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 )
@@ -138,16 +139,19 @@ func TestNewStreamErrorLogger(t *testing.T) {
 		if err != nil {
 			t.Fatalf("stat file: %v", err)
 		}
-		if info.Mode().Perm() != 0o600 {
-			t.Errorf("file mode = %o, want 0o600", info.Mode().Perm())
-		}
+		// Windows synthesizes mode bits from file attributes, so only Unix reports 0600 and 0700.
+		if runtime.GOOS != "windows" {
+			if info.Mode().Perm() != 0o600 {
+				t.Errorf("file mode = %o, want 0o600", info.Mode().Perm())
+			}
 
-		dirInfo, err := os.Stat(filepath.Dir(path))
-		if err != nil {
-			t.Fatalf("stat dir: %v", err)
-		}
-		if dirInfo.Mode().Perm() != 0o700 {
-			t.Errorf("dir mode = %o, want 0o700", dirInfo.Mode().Perm())
+			dirInfo, err := os.Stat(filepath.Dir(path))
+			if err != nil {
+				t.Fatalf("stat dir: %v", err)
+			}
+			if dirInfo.Mode().Perm() != 0o700 {
+				t.Errorf("dir mode = %o, want 0o700", dirInfo.Mode().Perm())
+			}
 		}
 	})
 }
@@ -168,15 +172,18 @@ func TestStreamErrorLoggerUpgradesExistingFileWithoutChangingParent(t *testing.T
 	}
 	t.Cleanup(func() { _ = logger.Close() })
 
-	if info, err := os.Stat(path); err != nil {
-		t.Fatalf("stat log file: %v", err)
-	} else if info.Mode().Perm() != 0o600 {
-		t.Errorf("file mode = %o, want 600", info.Mode().Perm())
-	}
-	if info, err := os.Stat(dir); err != nil {
-		t.Fatalf("stat parent: %v", err)
-	} else if info.Mode().Perm() != 0o755 {
-		t.Errorf("parent mode = %o, want unchanged 755", info.Mode().Perm())
+	// Windows synthesizes mode bits from file attributes, so only Unix reports 0600 and 0755.
+	if runtime.GOOS != "windows" {
+		if info, err := os.Stat(path); err != nil {
+			t.Fatalf("stat log file: %v", err)
+		} else if info.Mode().Perm() != 0o600 {
+			t.Errorf("file mode = %o, want 600", info.Mode().Perm())
+		}
+		if info, err := os.Stat(dir); err != nil {
+			t.Fatalf("stat parent: %v", err)
+		} else if info.Mode().Perm() != 0o755 {
+			t.Errorf("parent mode = %o, want unchanged 755", info.Mode().Perm())
+		}
 	}
 }
 

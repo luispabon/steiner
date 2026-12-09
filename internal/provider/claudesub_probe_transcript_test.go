@@ -24,7 +24,8 @@ func claudeSubProbeSessionIDValid(id string) bool {
 }
 
 // claudeSubProbeConfigDir is the CLI's config root: CLAUDE_CONFIG_DIR when set,
-// otherwise ~/.claude.
+// otherwise ~/.claude. This reads the operator's real profile on purpose: the
+// probe is build-tagged and opt-in, so it inspects the CLI's actual state.
 func claudeSubProbeConfigDir() string {
 	if dir := strings.TrimSpace(os.Getenv("CLAUDE_CONFIG_DIR")); dir != "" {
 		return dir

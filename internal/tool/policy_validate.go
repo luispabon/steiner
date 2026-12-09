@@ -1,6 +1,9 @@
 package tool
 
-import "errors"
+import (
+	"errors"
+	"runtime"
+)
 
 // maxCollectedOutsidePaths bounds how many distinct outside paths one approval
 // carries. The total distinct count is reported separately, so a large batch
@@ -10,6 +13,7 @@ const maxCollectedOutsidePaths = 20
 // ValidateToolInput normalizes path-bearing tool arguments.
 func (p PathPolicy) ValidateToolInput(toolName string, input map[string]any) (map[string]any, error) {
 	normalized := CloneJSONMap(input)
+	translateMSYSToolInput(toolName, normalized, runtime.GOOS == "windows")
 	switch toolName {
 	case "read", "glob", "grep":
 		return p.validateReadOnlyToolInput(normalized)

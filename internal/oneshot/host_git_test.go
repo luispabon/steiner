@@ -78,11 +78,58 @@ func TestResolveGitDirsIgnoresInheritedCommonDirPin(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ResolveWorktreeGitDirs: %v", err)
 	}
-	if rootCommon != actualCommon || commonDir != actualCommon {
-		t.Fatalf("common dirs = %q, %q, want %q (not pin %q)", rootCommon, commonDir, actualCommon, falsePin)
-	}
+	requireSamePath(t, "root common dir", rootCommon, actualCommon)
+	requireSamePath(t, "worktree common dir", commonDir, actualCommon)
 	if gitDir == commonDir {
 		t.Fatalf("worktree git dir %q unexpectedly equals common dir", gitDir)
+	}
+}
+
+func TestSameGitDir(t *testing.T) {
+	dir := t.TempDir()
+	other := t.TempDir()
+	tests := []struct {
+		name string
+		a    string
+		b    string
+		want bool
+	}{
+		{name: "equal strings", a: dir, b: dir, want: true},
+		{name: "different directories", a: dir, b: other, want: false},
+		{name: "one missing path", a: dir, b: filepath.Join(dir, "missing"), want: false},
+		{name: "both missing paths", a: filepath.Join(dir, "missing"), b: filepath.Join(other, "missing"), want: false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := sameGitDir(tt.a, tt.b); got != tt.want {
+				t.Fatalf("sameGitDir(%q, %q) = %t, want %t", tt.a, tt.b, got, tt.want)
+			}
+		})
+	}
+
+	t.Run("symlinked spelling", func(t *testing.T) {
+		link := filepath.Join(t.TempDir(), "link")
+		if err := os.Symlink(dir, link); err != nil {
+			t.Skipf("create symlink: %v", err)
+		}
+		if !sameGitDir(dir, link) {
+			t.Fatalf("sameGitDir(%q, %q) = false, want true", dir, link)
+		}
+	})
+}
+
+// requireSamePath asserts got and want name the same filesystem entry. Git
+// reports realpaths, so a Windows TempDir in 8.3 short form (C:\Users\RUNNER~1)
+// never matches the short path as a string.
+func requireSamePath(t *testing.T, label, got, want string) {
+	t.Helper()
+	gotInfo, gotErr := os.Stat(got)
+	wantInfo, wantErr := os.Stat(want)
+	if gotErr != nil || wantErr != nil {
+		t.Fatalf("%s: stat %q: %v; stat %q: %v", label, got, gotErr, want, wantErr)
+	}
+	if !os.SameFile(gotInfo, wantInfo) {
+		t.Fatalf("%s = %q, want same filesystem entry as %q", label, got, want)
 	}
 }
 

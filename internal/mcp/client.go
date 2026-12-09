@@ -169,10 +169,9 @@ func connectSession(ctx context.Context, spec ServerSpec, wrap WrapFn, opts Sess
 	// server we killed (if the deadline fired in that window, ListTools under
 	// the done ctx fails and the session is discarded). cmd.Cancel is set on
 	// every platform: CommandContext installs a Process.Kill fallback, and
-	// applyProcessGroup upgrades it to a process-group kill on unix. The
-	// wrapper therefore applies to stdio on every platform, killing the group
-	// on unix and the single process elsewhere; the HTTP transport has no
-	// command to kill.
+	// applyProcessGroup upgrades it to a process-group kill on unix and a Job
+	// Object tree kill on Windows. The wrapper therefore applies to stdio on
+	// every platform; the HTTP transport has no command to kill.
 	var killDone chan struct{}
 	if cmd != nil && cmd.Cancel != nil {
 		killDone = make(chan struct{})
@@ -281,10 +280,11 @@ func (t *killOnTimeoutTransport) Connect(ctx context.Context) (mcpsdk.Connection
 	return conn, nil
 }
 
-// killDiscardedCommand kills a discarded stdio command's process group so
-// teardown of a session that will never be used is instant instead of waiting
-// out the SDK's terminate grace. It is a no-op when the command was never
-// started; errors are ignored because the kill may race a reap. It must only
+// killDiscardedCommand kills a discarded stdio command's process tree (its
+// process group on unix, its Job Object on Windows) so teardown of a session
+// that will never be used is instant instead of waiting out the SDK's terminate
+// grace. It is a no-op when the command was never started; errors are ignored
+// because the kill may race a reap. It must only
 // be called after the SDK's Start has run, and must not read cmd.ProcessState:
 // that field is written by the SDK's Wait without synchronization.
 func killDiscardedCommand(cmd *exec.Cmd) {
@@ -507,7 +507,8 @@ func isTransportError(err error) bool {
 }
 
 // Close shuts the current SDK session down. For stdio transport, it reaps the
-// server process. Safe to call concurrently with Call and reconnect swaps.
+// server process and, on Windows, releases its process tree once the SDK's close
+// returns. Safe to call concurrently with Call and reconnect swaps.
 func (s *Session) Close() error {
 	s.mu.Lock()
 	s.closed = true

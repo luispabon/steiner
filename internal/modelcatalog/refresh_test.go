@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"os"
+	"path/filepath"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -22,7 +23,7 @@ func TestServiceRefreshUsesClaudeSubscriptionDiscoveryTimeout(t *testing.T) {
 			remaining = time.Until(deadline)
 			return EnumerationResult{Models: []DiscoveredModel{{ID: "model"}}}, nil
 		}}, nil
-	}, NewCache(t.TempDir()), NewStore(""), nil)
+	}, NewCache(t.TempDir()), NewStore(filepath.Join(t.TempDir(), "popularity.json")), nil)
 	got := service.RefreshAll(context.Background(), []Endpoint{{Alias: "claude", Type: string(config.ProviderTypeClaudeSubscription)}}, RefreshOptions{Force: true})
 	if got.Results[0].Err != nil {
 		t.Fatalf("Claude subscription refresh error = %v, want nil", got.Results[0].Err)
@@ -55,7 +56,7 @@ func TestServiceRefreshPrepareFailureUsesFreshCache(t *testing.T) {
 		prepared = true
 		return endpoint, errors.New("refresh failed")
 	}
-	service := NewService(func(_ string, _ *http.Client) (Enumerator, error) { t.Fatal("enumerator called"); return nil, nil }, cache, NewStore(""), nil)
+	service := NewService(func(_ string, _ *http.Client) (Enumerator, error) { t.Fatal("enumerator called"); return nil, nil }, cache, NewStore(filepath.Join(t.TempDir(), "popularity.json")), nil)
 	got := service.RefreshAll(context.Background(), []Endpoint{endpoint}, RefreshOptions{})
 	if got.Results[0].Status != RefreshStatusFreshSkipped || got.Results[0].Err != nil || prepared {
 		t.Fatalf("refresh: report=%+v prepared=%v", got, prepared)
@@ -80,7 +81,7 @@ func TestServiceRefreshFallsThroughOnCacheStatusError(t *testing.T) {
 			called = true
 			return EnumerationResult{Models: []DiscoveredModel{{ID: "fresh"}}}, nil
 		}}, nil
-	}, cache, NewStore(""), nil)
+	}, cache, NewStore(filepath.Join(t.TempDir(), "popularity.json")), nil)
 	got := service.RefreshAll(context.Background(), []Endpoint{{Alias: "local", Type: "openai_compat", BaseURL: "current"}}, RefreshOptions{})
 	if !called || got.Results[0].Status == RefreshStatusFreshSkipped {
 		t.Fatalf("refresh: called=%v report=%+v", called, got)
@@ -95,7 +96,7 @@ func TestServiceRefreshPreparesEndpointBeforeEnumeration(t *testing.T) {
 			sawBase = endpoint.BaseURL
 			return EnumerationResult{Models: []DiscoveredModel{{ID: "model"}}}, nil
 		}}, nil
-	}, NewCache(t.TempDir()), NewStore(""), nil)
+	}, NewCache(t.TempDir()), NewStore(filepath.Join(t.TempDir(), "popularity.json")), nil)
 	endpoint := Endpoint{Alias: "codex", Type: "codex", BaseURL: "stale", Prepare: func(context.Context) (Endpoint, error) {
 		prepared.Store(true)
 		return Endpoint{Alias: "codex", Type: "codex", BaseURL: "current"}, nil

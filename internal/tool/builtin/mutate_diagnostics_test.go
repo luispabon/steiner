@@ -1,6 +1,7 @@
 package builtin
 
 import (
+	"errors"
 	"strings"
 	"testing"
 )
@@ -255,13 +256,110 @@ func TestBuildNoMatchDiagnostics(t *testing.T) {
 			t.Fatalf("output = %q, want retry suggestion", out)
 		}
 	})
+
+	t.Run("line-ending note follows the dominant ending", func(t *testing.T) {
+		const required = "file uses CRLF line endings; old_string was also compared with line endings normalised"
+		const mixed = "file mixes CRLF and LF line endings; old_string was also compared with line endings normalised"
+		for _, tc := range []struct {
+			name         string
+			content      string
+			wantRequired bool
+		}{
+			{"pure CRLF file", "alpha\r\nbeta\r\n", true},
+			{"CRLF-dominant mixed file", "alpha\r\nbeta\r\nnote\n", true},
+			{"CRLF and LF tie is mixed", "alpha\r\nnote\n", false},
+			{"LF-dominant mixed file", "alpha\nbeta\ngamma\r\n", false},
+			{"LF-only file", "alpha\nbeta\n", false},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				out := buildNoMatchDiagnostics("edit", []byte(tc.content), "alpha\nzzz\n", absPath)
+				if has := strings.Contains(out, required); has != tc.wantRequired {
+					t.Fatalf("required CRLF note = %v, want %v; output=%q", has, tc.wantRequired, out)
+				}
+				wantMixed := !tc.wantRequired && strings.Contains(tc.content, "\r\n")
+				if has := strings.Contains(out, mixed); has != wantMixed {
+					t.Fatalf("mixed note = %v, want %v; output=%q", has, wantMixed, out)
+				}
+			})
+		}
+	})
+
+	t.Run("no line-ending note without a CRLF file or a line break in old_string", func(t *testing.T) {
+		for _, tc := range []struct {
+			name    string
+			content []byte
+			old     string
+		}{
+			{"CRLF file single-line old_string", []byte("alpha\r\nbeta\r\n"), "zzz"},
+			{"LF file multiline old_string", []byte("alpha\nbeta\n"), "alpha\nzzz\n"},
+			{"LF file single-line old_string", []byte("alpha\nbeta\n"), "zzz"},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				out := buildNoMatchDiagnostics("edit", tc.content, tc.old, absPath)
+				if strings.Contains(out, "file uses CRLF line endings") || strings.Contains(out, "file mixes CRLF and LF line endings") {
+					t.Fatalf("output = %q, want no line-ending fallback note", out)
+				}
+			})
+		}
+	})
+
+	t.Run("kept exact match is not reported as a normalised comparison", func(t *testing.T) {
+		content := []byte("alpha\r\nbeta\r\n")
+		out := buildNoMatchDiagnostics("edit", content, "alpha\r\nbeta", absPath)
+		if strings.Contains(out, "file uses CRLF line endings") {
+			t.Fatalf("output = %q, want no CRLF fallback note when an exact match was kept", out)
+		}
+	})
+
+	t.Run("trailing CR hint only when every occurrence splits a CRLF pair", func(t *testing.T) {
+		const hint = "old_string ends with \\r that is part of a \\r\\n line ending in the file; include the \\n or drop the \\r"
+		for _, tc := range []struct {
+			name    string
+			content string
+			old     string
+			want    bool
+		}{
+			{"CRLF file", "a\r\nb", "a\r", true},
+			{"mixed file where every occurrence precedes a newline", "a\r\nb\na\r\n", "a\r", true},
+			{"an occurrence without a following newline survives the exact tier", "a\rb", "a\r", false},
+			{"old_string does not end with CR", "a\r\nb", "a", false},
+			{"no CRLF in the file", "alpha\nbeta\n", "alpha\r", false},
+			{"lone CR file", "a\rb\rc", "b\r", false},
+			{"old_string never occurs raw", "x\r\ny\r\n", "x\ny\r", false},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				content := []byte(tc.content)
+				if got := crlfSplitNote("edit", content, tc.old) != ""; got != tc.want {
+					t.Fatalf("crlfSplitNote(%q, %q) = %v, want %v", tc.content, tc.old, got, tc.want)
+				}
+				out := buildNoMatchDiagnostics("edit", content, tc.old, absPath)
+				if got := strings.Contains(out, hint); got != tc.want {
+					t.Fatalf("output contains trailing CR hint = %v, want %v; output=%q", got, tc.want, out)
+				}
+			})
+		}
+	})
+
+	t.Run("trailing CR hint leaves the reason and the crlf flag alone", func(t *testing.T) {
+		content := []byte("a\r\nb")
+		if crlfFallbackAttempted(content, "a\r") {
+			t.Fatal("crlfFallbackAttempted = true for a trailing-CR old_string, want false")
+		}
+		out := buildNoMatchDiagnostics("edit", content, "a\r", absPath)
+		if strings.Contains(out, "line endings normalised") {
+			t.Fatalf("output = %q, want no CRLF fallback note without a newline in old_string", out)
+		}
+		if got := classifyMutateError(errors.New(out)); got != ReasonNoMatch {
+			t.Fatalf("classifyMutateError = %q, want %q; output=%q", got, ReasonNoMatch, out)
+		}
+	})
 }
 
 func TestBuildAmbiguousDiagnostics(t *testing.T) {
 	const absPath = "/tmp/work/note.txt"
 	t.Run("shows occurrence count and context", func(t *testing.T) {
 		content := []byte("hello\nworld\nhello\nworld\nhello\n")
-		out := buildAmbiguousDiagnostics("edit", content, "hello", 3, absPath)
+		out := buildAmbiguousDiagnostics("edit", content, findMutateMatches(content, "hello"), absPath)
 		if !strings.Contains(out, "ambiguous match") {
 			t.Fatalf("output = %q, want ambiguous match", out)
 		}
@@ -284,7 +382,7 @@ func TestBuildAmbiguousDiagnostics(t *testing.T) {
 
 	t.Run("two occurrences", func(t *testing.T) {
 		content := []byte("hello\nhello\nworld\n")
-		out := buildAmbiguousDiagnostics("edit", content, "hello", 2, absPath)
+		out := buildAmbiguousDiagnostics("edit", content, findMutateMatches(content, "hello"), absPath)
 		if !strings.Contains(out, "ambiguous match for old_string") {
 			t.Fatalf("output = %q, want ambiguous match message", out)
 		}
@@ -293,6 +391,41 @@ func TestBuildAmbiguousDiagnostics(t *testing.T) {
 		}
 		if !strings.Contains(out, "2 occurrences") {
 			t.Fatalf("output = %q, want occurrence count", out)
+		}
+	})
+
+	t.Run("LF-tier match reports the mapped raw span", func(t *testing.T) {
+		content := []byte("a\r\nb\r\na\r\nb\r\n")
+		matches := findMutateMatches(content, "a\nb\n")
+		if len(matches) != 2 {
+			t.Fatalf("matches = %v, want two LF-tier matches", matches)
+		}
+		out := buildAmbiguousDiagnostics("edit", content, matches, absPath)
+		if !strings.Contains(out, "found 2 occurrences") {
+			t.Fatalf("output = %q, want the tiered occurrence count", out)
+		}
+		if !strings.Contains(out, "closest occurrence at line 1, bytes 1-6") {
+			t.Fatalf("output = %q, want the first kept raw span", out)
+		}
+		if !strings.Contains(out, "context:") {
+			t.Fatalf("output = %q, want context preview", out)
+		}
+	})
+
+	t.Run("multiline raw anchor on a blank line keeps numbering and the blank line", func(t *testing.T) {
+		content := []byte("p\r\n\r\nq\r\n\r\nq\r\n")
+		matches := findMutateMatches(content, "\nq")
+		if len(matches) != 2 {
+			t.Fatalf("matches = %v, want two LF-tier matches", matches)
+		}
+		out := buildAmbiguousDiagnostics("edit", content, matches, absPath)
+		if strings.Contains(out, "\r") {
+			t.Fatalf("output = %q, want no raw CR injected into the preview", out)
+		}
+		// The match starts on an empty line, so the highlighted line is truly
+		// blank; the raw CR/LF span must not leak into the numbered context.
+		if !strings.Contains(out, "edit: context:\n     1 | p\n>    2 | \n     3 | q\nedit: suggestion:") {
+			t.Fatalf("output = %q, want one numbered line per context line", out)
 		}
 	})
 }

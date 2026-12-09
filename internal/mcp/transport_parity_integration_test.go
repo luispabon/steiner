@@ -42,7 +42,7 @@ func TestMCPTransportParity(t *testing.T) {
 			transport:  "stdio",
 			echoTool:   "mcp__fixture__echo",
 			errorTool:  "mcp__fixture__boom",
-			connect:    config.MCPServerConfig{Enabled: true, Command: fixtureBin},
+			connect:    config.MCPServerConfig{Enabled: true, Command: fixtureBin, Env: fixtureEnv(nil)},
 			fail:       config.MCPServerConfig{Enabled: true, Command: "/nonexistent/steiner-no-such-binary"},
 		},
 		{

@@ -113,7 +113,7 @@ func TestServiceChoicesAliasNameSuppressesDiscoveredRow(t *testing.T) {
 		}},
 	}
 
-	service := NewService(nil, cache, nil, nil)
+	service := NewService(nil, cache, NewStore(filepath.Join(t.TempDir(), "popularity.json")), nil)
 	choices := service.Choices(cfg, "")
 	got := make(map[string]bool, len(choices))
 	for _, choice := range choices {
@@ -176,7 +176,7 @@ func TestServiceChoicesAliasCurrentRequiresExactRawReference(t *testing.T) {
 		}},
 	}
 
-	service := NewService(nil, cache, nil, nil)
+	service := NewService(nil, cache, NewStore(filepath.Join(t.TempDir(), "popularity.json")), nil)
 	for _, tt := range []struct {
 		activeRef   string
 		wantCurrent []string

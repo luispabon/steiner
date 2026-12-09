@@ -13,7 +13,9 @@ func defaultDiagnosticsDir(env map[string]string) string {
 	if xdg := env["XDG_STATE_HOME"]; xdg != "" {
 		return filepath.Join(xdg, "steiner", "diagnostics")
 	}
-	return filepath.Join("~", ".local", "state", "steiner", "diagnostics")
+	// Literal "~/" prefix: filepath.Join would insert a backslash on Windows,
+	// which expandHomePath does not recognize.
+	return "~/.local/state/steiner/diagnostics"
 }
 
 var (

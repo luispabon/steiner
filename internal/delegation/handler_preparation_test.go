@@ -33,6 +33,9 @@ func TestSpecializedPreparationRunsAfterAcceptedEvent(t *testing.T) {
 			deps.AsyncSubAgents = true
 			deps.Events = acceptedBarrierSink(root, accepted, release, t)
 			deps.Supervisor = NewSupervisor(SupervisorOptions{MaxParallel: 1})
+			// Shutdown waits for the child's goroutine, whose finalizers close the
+			// trace writer before this subtest's TempDir is removed.
+			t.Cleanup(func() { deps.Supervisor.Shutdown(context.Background(), CancelCauseSystem) })
 			input := subAgentTask(tt.typ, "inspect")
 			if tt.typ == AgentTypeVision {
 				imagePath := filepath.Join(root, "stored-image.png")

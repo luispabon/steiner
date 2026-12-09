@@ -3,6 +3,7 @@ package lsp
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 )
 
@@ -90,7 +91,8 @@ func TestNewLSPServerLogWriter(t *testing.T) {
 		if err != nil {
 			t.Fatalf("stat logs dir: %v", err)
 		}
-		if info.Mode().Perm() != 0o700 {
+		// Windows synthesizes mode bits; privacy comes from the directory's ACLs.
+		if runtime.GOOS != "windows" && info.Mode().Perm() != 0o700 {
 			t.Errorf("logs dir mode = 0o%o, want 0o700", info.Mode().Perm())
 		}
 
@@ -98,7 +100,8 @@ func TestNewLSPServerLogWriter(t *testing.T) {
 		if err != nil {
 			t.Fatalf("stat file: %v", err)
 		}
-		if info.Mode().Perm() != 0o600 {
+		// Windows synthesizes mode bits; privacy comes from the file's ACLs.
+		if runtime.GOOS != "windows" && info.Mode().Perm() != 0o600 {
 			t.Errorf("file mode = 0o%o, want 0o600", info.Mode().Perm())
 		}
 	})
@@ -116,7 +119,8 @@ func TestNewLSPServerLogWriter(t *testing.T) {
 		if err != nil {
 			t.Fatalf("stat file: %v", err)
 		}
-		if info.Mode().Perm() != 0o600 {
+		// Windows synthesizes mode bits; privacy comes from the file's ACLs.
+		if runtime.GOOS != "windows" && info.Mode().Perm() != 0o600 {
 			t.Errorf("file mode = 0o%o, want 0o600", info.Mode().Perm())
 		}
 
@@ -124,7 +128,8 @@ func TestNewLSPServerLogWriter(t *testing.T) {
 		if err != nil {
 			t.Fatalf("stat dir: %v", err)
 		}
-		if dirInfo.Mode().Perm() != 0o700 {
+		// Windows synthesizes mode bits; privacy comes from the directory's ACLs.
+		if runtime.GOOS != "windows" && dirInfo.Mode().Perm() != 0o700 {
 			t.Errorf("dir mode = 0o%o, want 0o700", dirInfo.Mode().Perm())
 		}
 	})

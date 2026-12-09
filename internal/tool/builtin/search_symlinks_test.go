@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -17,6 +18,8 @@ import (
 // workspace, an absolute link, dangling and directory links, a special file, a
 // blocked target, an excluded target, a target outside the workspace, and a
 // target that only escapes containment when its parent symlink is resolved.
+//
+//nolint:unparam // excludePaths reaches the workspace excluder below mustMkfifo, which skips on hosts without named pipes, so unparam cannot see the use there.
 func symlinkSearchFixture(t *testing.T, excludePaths, excludePatterns, blockedPaths []string) Env {
 	t.Helper()
 	root := t.TempDir()
@@ -184,6 +187,9 @@ func TestGrepSymlinkReadsResolvedTarget(t *testing.T) {
 // workspace that itself lives under /tmp would be rewritten before the walk
 // starts, which is unrelated to nested-link handling.
 func TestGrepNestedSymlinkUsesSandboxTmpRewrite(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the virtual /tmp tree is POSIX-only; /tmp is a relative path on windows")
+	}
 	hostDir, err := os.MkdirTemp("/tmp", "steiner-975-nested-link-")
 	if err != nil {
 		t.Skipf("cannot create directory under /tmp: %v", err)

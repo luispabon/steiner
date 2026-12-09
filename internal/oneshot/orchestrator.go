@@ -133,7 +133,7 @@ func (o *Orchestrator) phaseRuntimeContext(ctx context.Context, worktreePath, ho
 	if err != nil {
 		return PhaseRuntimeContext{}, fmt.Errorf("resolve worktree git directories: %w", err)
 	}
-	if status == "active" && commonDir != hostCommonDir {
+	if status == "active" && !sameGitDir(commonDir, hostCommonDir) {
 		return PhaseRuntimeContext{}, fmt.Errorf("worktree git common directory %q does not match host repository %q", commonDir, hostCommonDir)
 	}
 	var branchCollector *delegatedBranchCollector

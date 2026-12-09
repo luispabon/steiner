@@ -51,30 +51,155 @@ func TestWindowsLockHelper(t *testing.T) {
 	}
 }
 
+// TestWindowsUnsupportedLockClosesFile checks the unsupported path releases the
+// lock file handle. Windows refuses to delete a file whose open handle lacks
+// FILE_SHARE_DELETE, so a successful os.Remove is the behavioural probe.
 func TestWindowsUnsupportedLockClosesFile(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "index.json.lock")
-	var handle windows.Handle
-	lock, err := acquireWindows(context.Background(), path, func(h windows.Handle, _, _, _, _ uint32, _ *windows.Overlapped) error {
-		handle = h
-		return windows.ERROR_NOT_SUPPORTED
+	// Negative control: the probe must fail while a live Lock holds the file, or
+	// a successful removal proves nothing. It drives Acquire rather than opening
+	// its own handle so a share-delete change in the lock file open fails here.
+	t.Run("held lock blocks removal", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "index.json.lock")
+		lock, err := Acquire(context.Background(), path)
+		if err != nil {
+			t.Fatalf("Acquire() error = %v", err)
+		}
+		if lock.Unsupported() {
+			t.Fatal("Unsupported() = true, want a real lock for the control")
+		}
+		err = os.Remove(path)
+		releaseErr := lock.Release()
+		if !errors.Is(err, windows.ERROR_SHARING_VIOLATION) {
+			t.Fatalf("os.Remove() while the lock is held error = %v, want a sharing violation", err)
+		}
+		if releaseErr != nil {
+			t.Fatalf("Release() error = %v", releaseErr)
+		}
+		if err := os.Remove(path); err != nil {
+			t.Fatalf("os.Remove() after Release() error = %v, want the probe to pass once the lock is released", err)
+		}
 	})
+
+	t.Run("unsupported result releases the file", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "index.json.lock")
+		lock, err := acquireWindows(context.Background(), path, func(windows.Handle, uint32, uint32, uint32, uint32, *windows.Overlapped) error {
+			return windows.ERROR_NOT_SUPPORTED
+		})
+		if err != nil {
+			t.Fatalf("acquireWindows() error = %v", err)
+		}
+		if !lock.Unsupported() {
+			t.Fatal("Unsupported() = false")
+		}
+		if !strings.Contains(lock.Warning(), path) || !strings.Contains(lock.Warning(), windows.ERROR_NOT_SUPPORTED.Error()) {
+			t.Errorf("Warning() = %q, want path and unsupported cause", lock.Warning())
+		}
+		if err := os.Remove(path); err != nil {
+			t.Errorf("os.Remove() after unsupported result error = %v, want the lock file handle closed", err)
+		}
+	})
+}
+
+// TestWindowsAcquireExpiredContext checks ctx bounds only the wait for a
+// contended lock: an already-cancelled ctx still takes a free lock.
+func TestWindowsAcquireExpiredContext(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "index.json.lock")
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	lock, err := Acquire(ctx, path)
 	if err != nil {
-		t.Fatalf("acquireWindows() error = %v", err)
+		t.Fatalf("Acquire() with expired ctx error = %v", err)
 	}
-	if !lock.Unsupported() {
-		t.Fatal("Unsupported() = false")
+	if lock.Unsupported() {
+		t.Fatal("Unsupported() = true, want a real lock")
 	}
-	if !strings.Contains(lock.Warning(), path) || !strings.Contains(lock.Warning(), windows.ERROR_NOT_SUPPORTED.Error()) {
-		t.Errorf("Warning() = %q, want path and unsupported cause", lock.Warning())
+	if err := lock.Release(); err != nil {
+		t.Fatalf("Release() error = %v", err)
 	}
-	if _, err := windows.GetFileType(handle); !errors.Is(err, windows.ERROR_INVALID_HANDLE) {
-		t.Errorf("handle remains open after unsupported result: GetFileType() error = %v", err)
+}
+
+// TestWindowsAcquireLockErrorMapping pins the per-attempt ordering: the lock
+// attempt runs before ctx is consulted, unsupported error codes degrade to an
+// unsupported Lock, and every other failure closes the file and stays an error.
+func TestWindowsAcquireLockErrorMapping(t *testing.T) {
+	genericErr := errors.New("lock attempt failed")
+	tests := []struct {
+		name            string
+		expiredContext  bool
+		lockErr         error
+		wantUnsupported bool
+		wantErrIs       error
+		wantErrPrefix   string
+	}{
+		{name: "expired context takes a free lock"},
+		{name: "not supported", lockErr: windows.ERROR_NOT_SUPPORTED, wantUnsupported: true},
+		{name: "call not implemented", lockErr: windows.ERROR_CALL_NOT_IMPLEMENTED, wantUnsupported: true},
+		{name: "contention with expired context", expiredContext: true, lockErr: windows.ERROR_LOCK_VIOLATION, wantErrIs: context.Canceled, wantErrPrefix: "wait for lock file: "},
+		{name: "invalid function stays an error", lockErr: windows.ERROR_INVALID_FUNCTION, wantErrIs: windows.ERROR_INVALID_FUNCTION, wantErrPrefix: "lock file: "},
+		{name: "generic failure stays an error", lockErr: genericErr, wantErrIs: genericErr, wantErrPrefix: "lock file: "},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "index.json.lock")
+			ctx := context.Background()
+			if test.expiredContext {
+				expired, cancel := context.WithCancel(ctx)
+				cancel()
+				ctx = expired
+			}
+			calls := 0
+			lock, err := acquireWindows(ctx, path, func(h windows.Handle, flags, reserved, low, high uint32, overlapped *windows.Overlapped) error {
+				calls++
+				if test.lockErr != nil {
+					return test.lockErr
+				}
+				return windows.LockFileEx(h, flags, reserved, low, high, overlapped)
+			})
+			if calls != 1 {
+				t.Errorf("lockFileEx calls = %d, want 1", calls)
+			}
+			switch {
+			case test.wantUnsupported:
+				if err != nil {
+					t.Fatalf("acquireWindows() error = %v", err)
+				}
+				if lock == nil || !lock.Unsupported() {
+					t.Fatal("lock is nil or supported, want an unsupported lock")
+				}
+			case test.wantErrIs != nil:
+				if err == nil || !errors.Is(err, test.wantErrIs) {
+					t.Fatalf("acquireWindows() error = %v, want %v", err, test.wantErrIs)
+				}
+				if !strings.HasPrefix(err.Error(), test.wantErrPrefix) {
+					t.Errorf("acquireWindows() error = %v, want the %q prefix", err, test.wantErrPrefix)
+				}
+			default:
+				if err != nil {
+					t.Fatalf("acquireWindows() error = %v", err)
+				}
+				if lock == nil || lock.Unsupported() {
+					t.Fatal("lock is nil or unsupported, want a real lock")
+				}
+			}
+			if lock != nil {
+				if err := lock.Release(); err != nil {
+					t.Fatalf("Release() error = %v", err)
+				}
+			}
+			// An open handle without FILE_SHARE_DELETE blocks removal, so a
+			// successful os.Remove proves the failure paths closed the file.
+			if err := os.Remove(path); err != nil {
+				t.Errorf("os.Remove() after acquireWindows() error = %v, want the lock file handle closed", err)
+			}
+		})
 	}
 }
 
 func startWindowsHolder(t *testing.T, path string) (*exec.Cmd, io.WriteCloser, <-chan string, <-chan error) {
 	t.Helper()
-	cmd := exec.Command(os.Args[0], "-test.run=^TestWindowsLockHelper$")
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestWindowsLockHelper$")
 	cmd.Env = append(os.Environ(), helperEnv+"="+path)
 	stdout, stdoutWriter, err := os.Pipe()
 	if err != nil {

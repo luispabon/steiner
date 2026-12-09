@@ -183,7 +183,7 @@ func textPosition(file string, line, col int) protocol.TextDocumentPositionParam
 // toLocation converts a 0-based protocol range into a 1-based Location.
 func toLocation(u uri.URI, r protocol.Range) Location {
 	return Location{
-		File:      u.FsPath(),
+		File:      uriToPath(u),
 		Line:      int(r.Start.Line) + 1,
 		Column:    int(r.Start.Character) + 1,
 		EndLine:   int(r.End.Line) + 1,

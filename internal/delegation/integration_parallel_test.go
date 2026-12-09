@@ -791,7 +791,7 @@ func TestParallelDelegationCodeAgentsReceiveDistinctWorktrees(t *testing.T) {
 		}
 		if path, ok := parsed["worktree_path"].(string); ok && path != "" {
 			worktreePaths = append(worktreePaths, path)
-			if !strings.HasPrefix(path, ".steiner/worktrees/") {
+			if !strings.HasPrefix(filepath.ToSlash(path), ".steiner/worktrees/") {
 				t.Errorf("worktree_path %q does not start with .steiner/worktrees/", path)
 			}
 			if strings.Contains(path, tmpRepo) {

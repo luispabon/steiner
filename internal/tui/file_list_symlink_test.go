@@ -24,6 +24,19 @@ func writeSymlinkTestTree(t *testing.T, root string, rels []string) {
 	}
 }
 
+// mustSymlink creates link pointing at target. Windows only grants symlink
+// creation with developer mode or elevation, so a privilege refusal skips the
+// calling test there; every other error fails it.
+func mustSymlink(t *testing.T, target, link string) {
+	t.Helper()
+	if err := os.Symlink(target, link); err != nil {
+		if symlinkNeedsPrivilege(err) {
+			t.Skipf("symlinks need developer mode or elevation on windows: %v", err)
+		}
+		t.Fatalf("symlink %s: %v", link, err)
+	}
+}
+
 // symlinkTestRoot creates a real directory holding rels and returns a symlink
 // that points at it.
 func symlinkTestRoot(t *testing.T, rels []string) string {
@@ -31,10 +44,21 @@ func symlinkTestRoot(t *testing.T, rels []string) string {
 	realRoot := t.TempDir()
 	writeSymlinkTestTree(t, realRoot, rels)
 	linkRoot := filepath.Join(t.TempDir(), "root-link")
-	if err := os.Symlink(realRoot, linkRoot); err != nil {
-		t.Fatalf("symlink root: %v", err)
-	}
+	mustSymlink(t, realRoot, linkRoot)
 	return linkRoot
+}
+
+// slashEntries converts walk entries to slash form. walkDirEntries emits native
+// separators for files but a literal "/" for directories, so its Windows output
+// is mixed (src\.steiner/); comparing in slash form hides that mix. Assert exact
+// strings and drop this helper once walkDirEntries returns filepath.ToSlash(rel)
+// for both branches.
+func slashEntries(entries []string) []string {
+	out := make([]string, len(entries))
+	for i, entry := range entries {
+		out[i] = filepath.ToSlash(entry)
+	}
+	return out
 }
 
 // TestWalkDirEntries_SymlinkRoot proves a symlinked root is walked and that
@@ -43,10 +67,11 @@ func TestWalkDirEntries_SymlinkRoot(t *testing.T) {
 	t.Parallel()
 	linkRoot := symlinkTestRoot(t, []string{"README.md", "src/main.go"})
 
-	entries, err := walkDirEntries(linkRoot)
+	walked, err := walkDirEntries(linkRoot)
 	if err != nil {
 		t.Fatalf("walkDirEntries: %v", err)
 	}
+	entries := slashEntries(walked)
 
 	want := []string{"README.md", "src/", "src/main.go"}
 	slices.Sort(entries)
@@ -74,9 +99,7 @@ func TestWalkDirEntries_SymlinkRootDoesNotFollowNestedDirSymlinks(t *testing.T) 
 	if err != nil {
 		t.Fatalf("resolve link root: %v", err)
 	}
-	if err := os.Symlink(outside, filepath.Join(resolvedLinkRoot, "linked")); err != nil {
-		t.Fatalf("symlink nested dir: %v", err)
-	}
+	mustSymlink(t, outside, filepath.Join(resolvedLinkRoot, "linked"))
 
 	entries, err := walkDirEntries(linkRoot)
 	if err != nil {
@@ -108,10 +131,11 @@ func TestWalkDirEntries_SymlinkRootKeepsPickerExclusions(t *testing.T) {
 		"node_modules/pkg/index.js",
 	})
 
-	entries, err := walkDirEntries(linkRoot)
+	walked, err := walkDirEntries(linkRoot)
 	if err != nil {
 		t.Fatalf("walkDirEntries: %v", err)
 	}
+	entries := slashEntries(walked)
 
 	for _, want := range []string{
 		".steiner/",

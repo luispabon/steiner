@@ -40,11 +40,17 @@ type telemetryLine struct {
 }
 
 // telemetry appends JSON lines to a file. A nil *telemetry writes nothing, so
-// callers need no enabled check.
+// callers need no enabled check. A closed writer drops records and warns once,
+// since a record arriving after Recorder.Close means shutdown outlived a
+// producer and its line is lost.
 type telemetry struct {
 	mu    sync.Mutex
 	file  *os.File
+	path  string
 	runID string
+	// warnedClosed is guarded by mu: the warning for records arriving after
+	// close fires once per writer, not once per dropped line.
+	warnedClosed bool
 	// seq is guarded by mu: the increment and the append it orders must happen
 	// in the same critical section, otherwise a later-recorded line can win the
 	// race to disk and the file's seq order stops matching its line order.
@@ -65,14 +71,14 @@ func newTelemetryFromEnv() *telemetry {
 		slog.Warn("open usage telemetry file", "path", path, "error", err)
 		return nil
 	}
-	return &telemetry{file: f, runID: os.Getenv(TelemetryRunEnvVar)}
+	return &telemetry{file: f, path: path, runID: os.Getenv(TelemetryRunEnvVar)}
 }
 
 // record appends one observation. costMicroUSD is the cost the recorder
 // resolved for it, so a provider-reported and an estimated cost both appear.
 // reasoningTokens and cacheReported are the values Record normalized, so the
 // line agrees with the bucket the same observation lands in. Safe on a nil
-// receiver.
+// receiver; a closed writer drops the observation and warns once.
 func (t *telemetry) record(obs Observation, at time.Time, costMicroUSD int64, reasoningTokens int, cacheReported bool) {
 	if t == nil {
 		return
@@ -93,18 +99,49 @@ func (t *telemetry) record(obs Observation, at time.Time, costMicroUSD int64, re
 		CacheReported:     cacheReported,
 		CostMicroUSD:      costMicroUSD,
 	}
+	// Logging happens after mu is released, matching persistWriter.add: a slog
+	// handler must never run under the writer mutex.
 	t.mu.Lock()
-	defer t.mu.Unlock()
+	if t.file == nil {
+		warn := !t.warnedClosed
+		t.warnedClosed = true
+		t.mu.Unlock()
+		if warn {
+			slog.Warn("drop usage telemetry record after close", "path", t.path)
+		}
+		return
+	}
 	t.seq++
 	line.Seq = t.seq
 	encoded, err := json.Marshal(line)
 	if err != nil {
+		t.mu.Unlock()
 		slog.Warn("marshal usage telemetry line", "error", err)
 		return
 	}
-	if _, err := t.file.Write(append(encoded, '\n')); err != nil {
-		slog.Warn("write usage telemetry line", "error", err)
+	_, writeErr := t.file.Write(append(encoded, '\n'))
+	t.mu.Unlock()
+	if writeErr != nil {
+		slog.Warn("write usage telemetry line", "error", writeErr)
 	}
+}
+
+// close releases the telemetry file and marks the writer closed, so later
+// records write nothing. It runs under mu, so a record in flight either
+// completes before the file is closed or observes the closed writer. Safe on a
+// nil receiver; repeated calls are no-ops returning nil.
+func (t *telemetry) close() error {
+	if t == nil {
+		return nil
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.file == nil {
+		return nil
+	}
+	err := t.file.Close()
+	t.file = nil
+	return err
 }
 
 func sourceName(s Source) string {

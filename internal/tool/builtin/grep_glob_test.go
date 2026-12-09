@@ -12,6 +12,7 @@ func TestCompileGrepFileGlobMatches(t *testing.T) {
 	tests := []struct {
 		name    string
 		pattern string
+		windows bool
 		matches []string
 		misses  []string
 	}{
@@ -158,16 +159,50 @@ func TestCompileGrepFileGlobMatches(t *testing.T) {
 			pattern: "*",
 			matches: []string{"root.go", "pkg/main.go", "pkg/deep/main.go"},
 		},
+		{
+			name:    "windows backslashes separate segments",
+			pattern: `sub\deep\*.go`,
+			windows: true,
+			matches: []string{"sub/deep/x.go"},
+			misses:  []string{"deep/x.go", "sub/deep/x.md", `sub\deep\x.go`},
+		},
+		{
+			name:    "windows separators convert before brace expansion",
+			pattern: `a\{b,c}\*.go`,
+			windows: true,
+			matches: []string{"a/b/x.go", "a/c/x.go"},
+			misses:  []string{"a/x.go"},
+		},
+		{
+			name:    "windows separators convert before zero-directory expansion",
+			pattern: `sub\**\*.go`,
+			windows: true,
+			matches: []string{"sub/x.go", "sub/deep/x.go"},
+			misses:  []string{"x.go", "other/sub/x.go"},
+		},
+		{
+			name:    "windows separators convert before the root marker is read",
+			pattern: `.\src\*.go`,
+			windows: true,
+			matches: []string{"src/main.go"},
+			misses:  []string{"pkg/src/main.go", "src/deep/main.go"},
+		},
+		{
+			name:    "windows backslash is not an escape",
+			pattern: `\*.go`,
+			windows: true,
+			misses:  []string{"*.go", "pkg/*.go", "main.go", "pkg/main.go"},
+		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			matcher, err := compileGrepFileGlob(tt.pattern)
+			matcher, err := compileGrepFileGlobFor(tt.pattern, tt.windows)
 			if err != nil {
-				t.Fatalf("compileGrepFileGlob(%q) error: %v", tt.pattern, err)
+				t.Fatalf("compileGrepFileGlobFor(%q, %v) error: %v", tt.pattern, tt.windows, err)
 			}
 			if matcher == nil {
-				t.Fatalf("compileGrepFileGlob(%q) returned nil matcher", tt.pattern)
+				t.Fatalf("compileGrepFileGlobFor(%q, %v) returned nil matcher", tt.pattern, tt.windows)
 			}
 			for _, path := range tt.matches {
 				if !matcher.Match(path) {
@@ -228,6 +263,7 @@ func TestCompileGrepFileGlobMalformedPatterns(t *testing.T) {
 	tests := []struct {
 		name      string
 		pattern   string
+		windows   bool
 		wantErr   bool
 		unmatched bool
 		matches   []string
@@ -248,25 +284,37 @@ func TestCompileGrepFileGlobMalformedPatterns(t *testing.T) {
 		{name: "closed inner group after an open outer", pattern: "{a{b,c}", wantErr: true, unmatched: true},
 		{name: "lone open bracket is a compile error", pattern: "[", wantErr: true},
 		{name: "open bracket after a prefix is a compile error", pattern: "a[b", wantErr: true},
+		{name: "windows backslash before a brace is a separator", pattern: `a\{b`, windows: true, wantErr: true, unmatched: true},
+		{name: "windows separators expand braces", pattern: `a\{b,c}`, windows: true, matches: []string{"a/b", "a/c"}, misses: []string{"a{b"}},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			matcher, err := compileGrepFileGlob(tt.pattern)
+			matcher, err := compileGrepFileGlobFor(tt.pattern, tt.windows)
 			if tt.wantErr {
 				if err == nil || !strings.Contains(err.Error(), "invalid glob") {
-					t.Fatalf("compileGrepFileGlob(%q) error = %v, want invalid glob error", tt.pattern, err)
+					t.Fatalf("compileGrepFileGlobFor(%q, %v) error = %v, want invalid glob error", tt.pattern, tt.windows, err)
 				}
 				if got := errors.Is(err, globexpand.ErrUnmatchedBrace); got != tt.unmatched {
-					t.Errorf("compileGrepFileGlob(%q) error = %v, errGlobUnmatchedBrace match = %v, want %v", tt.pattern, err, got, tt.unmatched)
+					t.Errorf("compileGrepFileGlobFor(%q, %v) error = %v, errGlobUnmatchedBrace match = %v, want %v", tt.pattern, tt.windows, err, got, tt.unmatched)
+				}
+				if tt.unmatched {
+					msg := err.Error()
+					if tt.windows {
+						if !strings.Contains(msg, "[{]") || strings.Contains(msg, `\`) {
+							t.Errorf("compileGrepFileGlobFor(%q, windows) error = %q, want character-class brace advice", tt.pattern, msg)
+						}
+					} else if !strings.Contains(msg, `\{`) || strings.Contains(msg, "[{]") {
+						t.Errorf("compileGrepFileGlobFor(%q) error = %q, want backslash escape advice", tt.pattern, msg)
+					}
 				}
 				if matcher != nil {
-					t.Errorf("compileGrepFileGlob(%q) matcher = %v, want nil", tt.pattern, matcher)
+					t.Errorf("compileGrepFileGlobFor(%q, %v) matcher = %v, want nil", tt.pattern, tt.windows, matcher)
 				}
 				return
 			}
 			if err != nil {
-				t.Fatalf("compileGrepFileGlob(%q) error: %v", tt.pattern, err)
+				t.Fatalf("compileGrepFileGlobFor(%q, %v) error: %v", tt.pattern, tt.windows, err)
 			}
 			for _, path := range tt.matches {
 				if !matcher.Match(path) {

@@ -27,6 +27,13 @@ func applyCoreConfigPatch(cfg *Config, patch configPatch) {
 	if patch.Modes != nil {
 		applyModesPatch(&cfg.Modes, patch.Modes)
 	}
+	if patch.Shell != nil {
+		applyShellPatch(&cfg.Shell, patch.Shell)
+	}
+}
+
+func applyShellPatch(cfg *ShellConfig, patch *shellPatch) {
+	setIfPresent(&cfg.BashPath, patch.BashPath)
 }
 
 func applyModelsPatch(cfg *Config, patch *modelsPatch) {

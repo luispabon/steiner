@@ -37,6 +37,7 @@ func compactionWiringDeps(t *testing.T, resolves, builds *atomic.Int32) SubAgent
 // main model is compactionFallbackTestMain.
 func buildCompactionWiringChild(t *testing.T, deps SubAgentHandlerDeps, agentType AgentType, agentID string) agent.RunRequest {
 	t.Helper()
+	agentID = testAgentID(t, agentID)
 	req, _, err := BuildChildRun(context.Background(), deps, ChildBootstrapOverrides{
 		AgentType:     agentType,
 		AllowedTools:  []string{"read"},
@@ -46,6 +47,7 @@ func buildCompactionWiringChild(t *testing.T, deps SubAgentHandlerDeps, agentTyp
 	if err != nil {
 		t.Fatalf("BuildChildRun() error = %v", err)
 	}
+	closeChildTraceWriter(t, agentID)
 	return req
 }
 
@@ -312,6 +314,7 @@ func buildCompactionWiringRegistry(t *testing.T, deps DelegateDeps) (*tool.Regis
 // reserved on the context and returns the request saved for that child.
 func spawnCompactionWiringChild(t *testing.T, reg *tool.Registry, store *SessionStore, input map[string]any, agentID string) agent.RunRequest {
 	t.Helper()
+	agentID = testAgentID(t, agentID)
 	def, ok := reg.Get(SubAgentToolName)
 	if !ok {
 		t.Fatalf("%s tool not registered", SubAgentToolName)

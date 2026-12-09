@@ -23,6 +23,7 @@ type configPatch struct {
 	MCP                  *mcpPatch                  `yaml:"mcp"`
 	LSP                  *lspPatch                  `yaml:"lsp"`
 	Modes                *modesPatch                `yaml:"modes"`
+	Shell                *shellPatch                `yaml:"shell"`
 }
 
 type modelsPatch struct {
@@ -271,4 +272,8 @@ type lspServerPatch struct {
 
 type modesPatch struct {
 	Default *ExecutionMode `yaml:"default"`
+}
+
+type shellPatch struct {
+	BashPath *string `yaml:"bash_path"`
 }

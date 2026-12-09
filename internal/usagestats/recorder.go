@@ -2,6 +2,7 @@ package usagestats
 
 import (
 	"context"
+	"log/slog"
 	"math"
 	"sync"
 	"sync/atomic"
@@ -325,16 +326,24 @@ func (r *Recorder) Drain(ctx context.Context) error {
 	return r.writer.drain(ctx)
 }
 
-// Close stops the store writer goroutine. Call it after Drain on the paths that
-// own the Recorder. A write already in flight still finishes, or stays blocked
-// on the store lock until the lock is released or the process exits; deltas
-// still pending are dropped and logged. Idempotent, and a nil Recorder is a
-// no-op.
+// Close stops the store writer goroutine and closes the telemetry file. Call it
+// after Drain on the paths that own the Recorder. A store write already in
+// flight still finishes, or stays blocked on the store lock until the lock is
+// released or the process exits; deltas still pending are dropped and logged.
+// The store writer and the telemetry file are closed independently, so a
+// Recorder without either still closes what it has. A telemetry close failure
+// is logged and does not skip the store writer. Idempotent, and a nil Recorder
+// is a no-op.
 func (r *Recorder) Close() {
-	if r == nil || r.writer == nil {
+	if r == nil {
 		return
 	}
-	r.writer.close()
+	if r.writer != nil {
+		r.writer.close()
+	}
+	if err := r.telemetry.close(); err != nil {
+		slog.Warn("close usage telemetry file", "error", err)
+	}
 }
 
 // ResetSession clears in-memory session counters while preserving persisted

@@ -2,7 +2,6 @@ package agent
 
 import (
 	"context"
-	"runtime"
 	"strings"
 	"testing"
 
@@ -17,9 +16,6 @@ import (
 // TestBashArtifactCapResultReachesModelMessage runs the real bash handler past
 // the artifact cap and feeds its result through executeToolCalls.
 func TestBashArtifactCapResultReachesModelMessage(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("artifact store is unix only")
-	}
 	dir := t.TempDir()
 	policy := tool.NewPathPolicy(dir, config.PathsConfig{})
 	bash := builtin.NewBashTool(builtin.Env{WorkDir: dir, PathPolicy: &policy})

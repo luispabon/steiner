@@ -14,7 +14,10 @@ const quotaRegistryTestKeyEnv = "STEINER_QUOTA_REGISTRY_TEST_KEY"
 // at fresh temp dirs so tests never read or write real credentials.
 func quotaRegistryTestIsolate(t *testing.T) string {
 	t.Helper()
-	t.Setenv("HOME", t.TempDir())
+	dir := t.TempDir()
+	t.Setenv("HOME", dir)
+	// os.UserHomeDir reads USERPROFILE on Windows.
+	t.Setenv("USERPROFILE", dir)
 	return codexQuotaTestTokenPath(t)
 }
 

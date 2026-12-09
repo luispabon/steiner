@@ -44,7 +44,9 @@ func codexProbePrefix(t *testing.T) string {
 // live Codex probe. A token carrying an OpenAI API key sends that key to the
 // public OpenAI API base URL; a ChatGPT token sends the access token to the
 // ChatGPT backend URL with the account ID header. The model comes from
-// STEINER_CODEX_PROBE_MODEL, defaulting to gpt-5.6-luna.
+// STEINER_CODEX_PROBE_MODEL, defaulting to gpt-5.6-luna. Unlike the automated
+// tests this resolves the operator's real stored token on purpose: the pacing
+// probes are opt-in and gated by their own environment variable.
 func codexTestClientConfig(t *testing.T) ClientConfig {
 	t.Helper()
 

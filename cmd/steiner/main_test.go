@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -90,25 +91,45 @@ func TestMain(m *testing.M) {
 		os.Exit(1)
 	}
 
-	fakeBwrap := filepath.Join(tmp, "bwrap")
-	if err := os.WriteFile(fakeBwrap, []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
-		fmt.Fprintf(os.Stderr, "failed to write fake bwrap: %v\n", err)
-		os.Exit(1)
-	}
 	oldPath := os.Getenv("PATH")
-	if err := os.Setenv("PATH", tmp+string(os.PathListSeparator)+oldPath); err != nil {
-		fmt.Fprintf(os.Stderr, "failed to set PATH for cmd tests: %v\n", err)
-		os.Exit(1)
+	if runtime.GOOS != "windows" {
+		// The sandbox stand-in is a #!/bin/sh script, so only Unix has one.
+		fakeBwrap := filepath.Join(tmp, "bwrap")
+		if err := os.WriteFile(fakeBwrap, []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+			fmt.Fprintf(os.Stderr, "failed to write fake bwrap: %v\n", err)
+			os.Exit(1)
+		}
+		if err := os.Setenv("PATH", tmp+string(os.PathListSeparator)+oldPath); err != nil {
+			fmt.Fprintf(os.Stderr, "failed to set PATH for cmd tests: %v\n", err)
+			os.Exit(1)
+		}
 	}
 
-	oldHome := os.Getenv("HOME")
-	if err := os.Setenv("HOME", tmp); err != nil {
-		fmt.Fprintf(os.Stderr, "failed to set HOME for cmd tests: %v\n", err)
-		os.Exit(1)
+	// HOME alone does not isolate the profile: os.UserConfigDir reads
+	// XDG_CONFIG_HOME on Unix and APPDATA on Windows, os.UserHomeDir and the
+	// cache dir read USERPROFILE and LOCALAPPDATA there too, and the usage-stats
+	// and quota stores read XDG_STATE_HOME. Point all of them at the temp dir so
+	// no test writes to the real profile; XDG_CACHE_HOME follows below.
+	profileEnv := map[string]string{
+		"HOME":            tmp,
+		"USERPROFILE":     tmp,
+		"APPDATA":         filepath.Join(tmp, "AppData", "Roaming"),
+		"LOCALAPPDATA":    filepath.Join(tmp, "AppData", "Local"),
+		"XDG_CONFIG_HOME": filepath.Join(tmp, ".config"),
+		"XDG_STATE_HOME":  filepath.Join(tmp, ".local", "state"),
+	}
+	oldProfileEnv := make(map[string]string, len(profileEnv))
+	hadProfileEnv := make(map[string]bool, len(profileEnv))
+	for key, value := range profileEnv {
+		oldProfileEnv[key], hadProfileEnv[key] = os.LookupEnv(key)
+		if err := os.Setenv(key, value); err != nil {
+			fmt.Fprintf(os.Stderr, "failed to set %s for cmd tests: %v\n", key, err)
+			os.Exit(1)
+		}
 	}
 
-	// HOME above is a fresh temp dir with no trust store, and go test runs
-	// without a TTY, so every config.Load call would otherwise hit the
+	// The temp profile we set above is fresh with no trust store, and go test
+	// runs without a TTY, so every config.Load call would otherwise hit the
 	// project-trust hard error. Trust every project for the whole suite via
 	// the env escape hatch; project_trust_test.go clears it per-case with
 	// t.Setenv where it needs to exercise the untrusted path.
@@ -138,9 +159,11 @@ func TestMain(m *testing.M) {
 		fmt.Fprintf(os.Stderr, "failed to restore XDG_CACHE_HOME for cmd tests: %v\n", err)
 		os.Exit(1)
 	}
-	if err := os.Setenv("HOME", oldHome); err != nil {
-		fmt.Fprintf(os.Stderr, "failed to restore HOME for cmd tests: %v\n", err)
-		os.Exit(1)
+	for key, value := range oldProfileEnv {
+		if err := restoreEnv(key, value, hadProfileEnv[key]); err != nil {
+			fmt.Fprintf(os.Stderr, "failed to restore %s for cmd tests: %v\n", key, err)
+			os.Exit(1)
+		}
 	}
 	if err := os.Setenv("PATH", oldPath); err != nil {
 		fmt.Fprintf(os.Stderr, "failed to restore PATH for cmd tests: %v\n", err)
@@ -163,6 +186,32 @@ func TestMain(m *testing.M) {
 		}
 	}
 	os.Exit(code)
+}
+
+// TestTestMainIsolatesUserProfile proves the suite runs against the temp
+// profile rather than the developer's real one, which on Windows means
+// USERPROFILE, APPDATA and LOCALAPPDATA as well as HOME, and keeps the XDG
+// config and state dirs under the same root.
+func TestTestMainIsolatesUserProfile(t *testing.T) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		t.Fatalf("UserHomeDir: %v", err)
+	}
+	if !strings.Contains(home, "steiner-cmd-test") {
+		t.Errorf("UserHomeDir = %q, want the steiner-cmd-test temp profile", home)
+	}
+	if runtime.GOOS == "windows" {
+		for _, key := range []string{"APPDATA", "LOCALAPPDATA"} {
+			if dir := os.Getenv(key); !strings.HasPrefix(dir, home) {
+				t.Errorf("%s = %q, want it under %q", key, dir, home)
+			}
+		}
+	}
+	for _, key := range []string{"XDG_CONFIG_HOME", "XDG_STATE_HOME"} {
+		if dir := os.Getenv(key); !strings.HasPrefix(dir, home) {
+			t.Errorf("%s = %q, want it under %q", key, dir, home)
+		}
+	}
 }
 
 func TestVersionCommandPrintsVersion(t *testing.T) {
@@ -1717,6 +1766,7 @@ func writeFile(t *testing.T, path, contents string) {
 
 type builtCLIHelperBinary struct {
 	path string
+	env  []string
 	err  error
 }
 
@@ -1727,11 +1777,11 @@ var buildCLIHelperBinaryOnce = sync.OnceValue(func() builtCLIHelperBinary {
 	}
 	cliHelperBinaryDir = dir
 
-	bin, err := writeReexecWrapper(dir, "helper", cliHelperEnv)
+	bin, env, err := writeReexecWrapper(dir, "helper", cliHelperEnv)
 	if err != nil {
 		return builtCLIHelperBinary{err: fmt.Errorf("write helper wrapper: %w", err)}
 	}
-	return builtCLIHelperBinary{path: bin}
+	return builtCLIHelperBinary{path: bin, env: env}
 })
 
 var cliHelperBinaryDir string
@@ -1742,6 +1792,11 @@ func mustBuildCLIHelperBinary(t *testing.T) string {
 	built := buildCLIHelperBinaryOnce()
 	if built.err != nil {
 		t.Fatalf("%v", built.err)
+	}
+	// The subprocess inherits this process's environment; on Windows the wrapper
+	// is a copy of the binary and only cliHelperEnv makes it act as the helper.
+	for key, value := range wrapperEnv(t, built.env) {
+		t.Setenv(key, value)
 	}
 	return built.path
 }

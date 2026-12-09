@@ -61,7 +61,9 @@ func TestResolveRoot(t *testing.T) {
 				file := filepath.Join(subdir, "file.go")
 				return file, tmpdir, tmpdir
 			},
-			markers: []string{"go.mod"},
+			// A marker that cannot exist keeps the case independent of marker files
+			// above the temp directory, which the upward walk would find.
+			markers: []string{"steiner-resolve-root-absent.marker"},
 		},
 		{
 			name: "checks multiple markers in order",

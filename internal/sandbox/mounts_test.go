@@ -114,8 +114,9 @@ func TestBuildArgs_CacheDirBind(t *testing.T) {
 
 	args := BuildArgs("/ws", "/ws", "/ws/.steiner/home", home, nil, nil, "/tmp/sandbox-tmp", false, config.PermissionsConfig{}, true)
 
-	if !containsSeq(args, "--bind", cacheDir, cacheDir) {
-		t.Errorf("expected --bind %s %s in args: %v", cacheDir, cacheDir, args)
+	wantCacheDir := mustEvalSymlinks(t, cacheDir)
+	if !containsSeq(args, "--bind", wantCacheDir, wantCacheDir) {
+		t.Errorf("expected --bind %s %s in args: %v", wantCacheDir, wantCacheDir, args)
 	}
 }
 
@@ -125,14 +126,13 @@ func TestBuildArgs_CacheDirBindResolvesSymlink(t *testing.T) {
 	if err := os.Mkdir(target, 0o755); err != nil {
 		t.Fatalf("mkdir target cache dir: %v", err)
 	}
-	if err := os.Symlink(target, filepath.Join(home, ".cache")); err != nil {
-		t.Fatalf("symlink cache dir: %v", err)
-	}
+	mustSymlink(t, target, filepath.Join(home, ".cache"))
 
 	args := BuildArgs("/ws", "/ws", "/ws/.steiner/home", home, nil, nil, "/tmp/sandbox-tmp", false, config.PermissionsConfig{}, true)
 
-	if !containsSeq(args, "--bind", target, target) {
-		t.Errorf("expected resolved cache bind %s %s in args: %v", target, target, args)
+	wantTarget := mustEvalSymlinks(t, target)
+	if !containsSeq(args, "--bind", wantTarget, wantTarget) {
+		t.Errorf("expected resolved cache bind %s %s in args: %v", wantTarget, wantTarget, args)
 	}
 	if containsSeq(args, "--bind", filepath.Join(home, ".cache"), filepath.Join(home, ".cache")) {
 		t.Errorf("expected symlink cache path not to be used as bind destination: %v", args)
@@ -222,12 +222,8 @@ func TestBuildArgs_ReadOnlyProject_SkipsSymlinkedPlanModeDirs(t *testing.T) {
 	if err := os.Mkdir(filepath.Join(root, ".steiner"), 0o755); err != nil {
 		t.Fatalf("mkdir .steiner: %v", err)
 	}
-	if err := os.Symlink(filepath.Join(external, "plans"), filepath.Join(root, ".steiner", "plans")); err != nil {
-		t.Fatalf("symlink plans: %v", err)
-	}
-	if err := os.Symlink(external, filepath.Join(root, ".steiner", "security")); err != nil {
-		t.Fatalf("symlink security: %v", err)
-	}
+	mustSymlink(t, filepath.Join(external, "plans"), filepath.Join(root, ".steiner", "plans"))
+	mustSymlink(t, external, filepath.Join(root, ".steiner", "security"))
 
 	args := BuildArgs(root, root, filepath.Join(root, ".steiner", "home"), "/home/user", nil, nil, "/tmp/sandbox-tmp", true, config.PermissionsConfig{}, false)
 
@@ -245,9 +241,7 @@ func TestBuildArgs_ReadOnlyProject_SkipsSymlinkedSteinerParent(t *testing.T) {
 	if err := os.Mkdir(filepath.Join(external, "plans"), 0o755); err != nil {
 		t.Fatalf("mkdir external plans: %v", err)
 	}
-	if err := os.Symlink(external, filepath.Join(root, ".steiner")); err != nil {
-		t.Fatalf("symlink .steiner: %v", err)
-	}
+	mustSymlink(t, external, filepath.Join(root, ".steiner"))
 
 	args := BuildArgs(root, root, filepath.Join(root, ".steiner", "home"), "/home/user", nil, nil, "/tmp/sandbox-tmp", true, config.PermissionsConfig{}, false)
 
@@ -259,9 +253,7 @@ func TestBuildArgs_ReadOnlyProject_SkipsSymlinkedSteinerParent(t *testing.T) {
 func TestBuildArgs_ReadOnlyProject_SkipsUnsafeSandboxHome(t *testing.T) {
 	root := t.TempDir()
 	external := t.TempDir()
-	if err := os.Symlink(external, filepath.Join(root, ".steiner")); err != nil {
-		t.Fatalf("symlink .steiner: %v", err)
-	}
+	mustSymlink(t, external, filepath.Join(root, ".steiner"))
 	sandboxHome := filepath.Join(root, ".steiner", "home")
 	args := BuildArgs(root, root, sandboxHome, "", nil, nil, "", true, config.PermissionsConfig{}, false)
 	if containsSeq(args, "--bind", sandboxHome, sandboxHome) {
@@ -275,9 +267,7 @@ func TestBuildArgs_ReadOnlyProject_SkipsUnsafeTmpBind(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(tmpDir), 0o755); err != nil {
 		t.Fatalf("mkdir tmp parent: %v", err)
 	}
-	if err := os.Symlink(t.TempDir(), tmpDir); err != nil {
-		t.Fatalf("symlink tmp dir: %v", err)
-	}
+	mustSymlink(t, t.TempDir(), tmpDir)
 	args := BuildArgs(root, root, filepath.Join(root, ".steiner", "home"), "", nil, nil, tmpDir, true, config.PermissionsConfig{}, false)
 	if containsSeq(args, "--bind", tmpDir, "/tmp") {
 		t.Fatalf("did not expect unsafe tmp bind: %v", args)
@@ -289,9 +279,7 @@ func TestBuildArgs_ReadOnlyProject_SkipsDanglingPlanModeDir(t *testing.T) {
 	if err := os.Mkdir(filepath.Join(root, ".steiner"), 0o755); err != nil {
 		t.Fatalf("mkdir .steiner: %v", err)
 	}
-	if err := os.Symlink(filepath.Join(root, "missing"), filepath.Join(root, ".steiner", "plans")); err != nil {
-		t.Fatalf("symlink plans: %v", err)
-	}
+	mustSymlink(t, filepath.Join(root, "missing"), filepath.Join(root, ".steiner", "plans"))
 	if err := os.Mkdir(filepath.Join(root, ".steiner", "security"), 0o755); err != nil {
 		t.Fatalf("mkdir security: %v", err)
 	}
@@ -410,14 +398,16 @@ func TestGitWritableBinds_LinkedWorktree(t *testing.T) {
 
 	binds := gitWritableBinds(root)
 	wantGitFile := filepath.Join(root, ".git")
+	wantWorktreeGitDir := mustEvalSymlinks(t, worktreeGitDir)
+	wantCommonDir := mustEvalSymlinks(t, commonDir)
 	if !slices.Contains(binds, wantGitFile) {
 		t.Errorf("expected binds to include .git pointer file %s: %v", wantGitFile, binds)
 	}
-	if !slices.Contains(binds, worktreeGitDir) {
-		t.Errorf("expected binds to include worktree gitdir %s: %v", worktreeGitDir, binds)
+	if !slices.Contains(binds, wantWorktreeGitDir) {
+		t.Errorf("expected binds to include worktree gitdir %s: %v", wantWorktreeGitDir, binds)
 	}
-	if !slices.Contains(binds, commonDir) {
-		t.Errorf("expected binds to include common dir %s: %v", commonDir, binds)
+	if !slices.Contains(binds, wantCommonDir) {
+		t.Errorf("expected binds to include common dir %s: %v", wantCommonDir, binds)
 	}
 }
 
@@ -436,9 +426,7 @@ func TestGitWritableBinds_SymlinkedGitDirRejected(t *testing.T) {
 	root := t.TempDir()
 	target := t.TempDir()
 
-	if err := os.Symlink(target, filepath.Join(root, ".git")); err != nil {
-		t.Fatalf("symlink .git: %v", err)
-	}
+	mustSymlink(t, target, filepath.Join(root, ".git"))
 
 	if binds := gitWritableBinds(root); binds != nil {
 		t.Errorf("expected nil binds when .git is a symlink, got %v", binds)
@@ -471,22 +459,22 @@ func TestGitWritableBinds_LinkedWorktreeThroughSymlinkResolves(t *testing.T) {
 	}
 
 	linkedGitDir := filepath.Join(t.TempDir(), "gitdir-link")
-	if err := os.Symlink(worktreeGitDir, linkedGitDir); err != nil {
-		t.Fatalf("symlink gitdir: %v", err)
-	}
+	mustSymlink(t, worktreeGitDir, linkedGitDir)
 	if err := os.WriteFile(filepath.Join(root, ".git"), []byte("gitdir: "+linkedGitDir+"\n"), 0o644); err != nil {
 		t.Fatalf("write .git pointer: %v", err)
 	}
 
 	binds := gitWritableBinds(root)
+	wantWorktreeGitDir := mustEvalSymlinks(t, worktreeGitDir)
+	wantCommonDir := mustEvalSymlinks(t, commonDir)
 	if slices.Contains(binds, linkedGitDir) {
 		t.Errorf("expected the symlink path itself not to be used as a bind source: %v", binds)
 	}
-	if !slices.Contains(binds, worktreeGitDir) {
-		t.Errorf("expected binds to include resolved worktree gitdir %s: %v", worktreeGitDir, binds)
+	if !slices.Contains(binds, wantWorktreeGitDir) {
+		t.Errorf("expected binds to include resolved worktree gitdir %s: %v", wantWorktreeGitDir, binds)
 	}
-	if !slices.Contains(binds, commonDir) {
-		t.Errorf("expected binds to include resolved common dir %s: %v", commonDir, binds)
+	if !slices.Contains(binds, wantCommonDir) {
+		t.Errorf("expected binds to include resolved common dir %s: %v", wantCommonDir, binds)
 	}
 }
 
@@ -498,15 +486,25 @@ func TestGitWritableBinds_PlainRepoThroughSymlinkedRootStillBinds(t *testing.T) 
 	}
 
 	linkedRoot := filepath.Join(t.TempDir(), "root-link")
-	if err := os.Symlink(realRoot, linkedRoot); err != nil {
-		t.Fatalf("symlink root: %v", err)
-	}
+	mustSymlink(t, realRoot, linkedRoot)
 
 	binds := gitWritableBinds(linkedRoot)
 	wantGitDir := filepath.Join(linkedRoot, ".git")
 	if !slices.Contains(binds, wantGitDir) || len(binds) != 1 {
 		t.Errorf("expected binds=[%s] when only the root's parent is symlinked, got %v", wantGitDir, binds)
 	}
+}
+
+// mustEvalSymlinks resolves path the way sandbox production code does, so
+// expectations match when a temp directory is reached through an 8.3 short
+// name (Windows CI) or a symlinked parent.
+func mustEvalSymlinks(t *testing.T, path string) string {
+	t.Helper()
+	resolved, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		t.Fatalf("resolve %s: %v", path, err)
+	}
+	return resolved
 }
 
 // indexOfSeq returns the index of the first occurrence of needle as a

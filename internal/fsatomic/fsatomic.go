@@ -12,6 +12,9 @@
 // stalled for longer than an hour (for example, a laptop suspended mid-write)
 // can lose its temp file to a sweep. Its chmod or rename then fails, WriteFile
 // returns that error, and the target file is left unchanged.
+//
+// On Windows the final rename retries transient sharing errors for a bounded
+// time (see fsatomic_windows.go); elsewhere it is a single os.Rename call.
 package fsatomic
 
 import (
@@ -133,7 +136,7 @@ func WriteFile(path string, data []byte, mode os.FileMode) (err error) {
 	if err := os.Chmod(tmpName, mode); err != nil {
 		return fmt.Errorf("chmod temp file: %w", err)
 	}
-	if err := os.Rename(tmpName, path); err != nil {
+	if err := renameReplace(tmpName, path); err != nil {
 		return fmt.Errorf("rename temp file: %w", err)
 	}
 	return nil

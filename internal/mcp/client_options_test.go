@@ -15,7 +15,7 @@ import (
 // reuse both.
 func TestConnectSessionZeroValueOptions(t *testing.T) {
 	fixtureBin := buildFixture(t)
-	spec := ServerSpec{Name: "fixture", Command: fixtureBin}
+	spec := ServerSpec{Name: "fixture", Command: fixtureBin, Env: fixtureEnv(nil)}
 
 	var stderr bytes.Buffer
 	var releaseCalls int

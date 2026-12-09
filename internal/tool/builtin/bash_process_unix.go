@@ -4,6 +4,7 @@ package builtin
 
 import (
 	"errors"
+	"log/slog"
 	"os/exec"
 	"syscall"
 )
@@ -18,12 +19,16 @@ func setBashProcessGroup(cmd *exec.Cmd) {
 	cmd.SysProcAttr.Setpgid = true
 }
 
+func attachBashTree(_ *exec.Cmd) bashTree { return nil }
+
 // killBashProcess SIGKILLs the shell's whole process group.
-func killBashProcess(cmd *exec.Cmd) {
+func killBashProcess(cmd *exec.Cmd, _ bashTree) {
 	if cmd.Process == nil {
 		return
 	}
 	if err := syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL); err != nil && !errors.Is(err, syscall.ESRCH) {
-		_ = cmd.Process.Kill() // group kill failed; fall back to the shell itself
+		if killErr := cmd.Process.Kill(); killErr != nil {
+			slog.Warn("bash session: direct process kill failed", "error", killErr)
+		}
 	}
 }

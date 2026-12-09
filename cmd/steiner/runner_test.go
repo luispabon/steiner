@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -1266,7 +1267,7 @@ func exploreDelegationResponses() []provider.ChatResponse {
 // the runtime sandbox tmp dir into DelegateDeps so child executors (here the
 // code sub-agent) can rewrite /tmp paths for mutate. With an active sandbox a
 // child mutate on /tmp lands under the sandbox tmp dir; in --unsafe mode (nil
-// sandbox) the same call is denied for lack of an approver.
+// sandbox) a mutate outside the project root is denied for lack of an approver.
 func TestRunnerDelegateDepsCarrySandboxTmpDir(t *testing.T) {
 	t.Parallel()
 	workDir, _ := setupTestRepo(t)
@@ -1276,28 +1277,48 @@ func TestRunnerDelegateDepsCarrySandboxTmpDir(t *testing.T) {
 	pp := tool.NewPathPolicy(workDir, config.PathsConfig{})
 	baseRegistry := tool.NewRegistry(builtin.NewMutateTool(builtin.Env{WorkDir: workDir, PathPolicy: &pp}))
 
+	// The unsafe case needs a path outside the project root that the remap cannot
+	// rewrite: /tmp on Unix, so a composition-root bug that still passed a sandbox
+	// tmp dir would land the file under sandboxTmpDir; an absolute temp path on
+	// Windows, where /tmp has no volume and resolves inside the project instead.
+	unsafePath := "/tmp/test-file"
+	if runtime.GOOS == "windows" {
+		unsafePath = filepath.Join(t.TempDir(), "test-file")
+	}
+
 	tests := []struct {
 		name       string
 		sandboxCfg config.SandboxConfig
 		sb         *sandbox.Sandbox
-		wantLanded bool
+		path       string
+		// skipWindows names the POSIX dependency of this case, if any.
+		skipWindows string
+		wantLanded  bool
 	}{
 		{
 			name:       "active sandbox passes tmp dir to child executor",
 			sandboxCfg: config.SandboxConfig{Enabled: true},
 			sb:         sandbox.New(config.SandboxConfig{Enabled: true}, config.PermissionsConfig{}, workDir, workDir, t.TempDir(), sandboxTmpDir),
-			wantLanded: true,
+			path:       "/tmp/test-file",
+			// On Windows /tmp/test-file has no volume, so mutate resolves it inside
+			// the project: the remap never applies and the write misses sandboxTmpDir.
+			skipWindows: "the /tmp sandbox remap needs an absolute /tmp on windows",
+			wantLanded:  true,
 		},
 		{
 			name:       "unsafe mode passes no tmp dir",
 			sandboxCfg: config.SandboxConfig{Enabled: false},
 			sb:         nil,
+			path:       unsafePath,
 			wantLanded: false,
 		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			if tt.skipWindows != "" && runtime.GOOS == "windows" {
+				t.Skip(tt.skipWindows)
+			}
 			var agentID string
 			events := output.SinkFunc(func(event output.Event) {
 				if event.Type != output.EventTypeDelegationStarted {
@@ -1345,12 +1366,12 @@ func TestRunnerDelegateDepsCarrySandboxTmpDir(t *testing.T) {
 
 			_, err := session.Request.Executor.Execute(context.Background(), "mutate", "", map[string]any{
 				"operations": []any{
-					map[string]any{"type": "create", "path": "/tmp/test-file", "content": "hello\n"},
+					map[string]any{"type": "create", "path": tt.path, "content": "hello\n"},
 				},
 			})
 			if tt.wantLanded {
 				if err != nil {
-					t.Fatalf("Execute(mutate /tmp) error = %v", err)
+					t.Fatalf("Execute(mutate %s) error = %v", tt.path, err)
 				}
 				got, err := os.ReadFile(filepath.Join(sandboxTmpDir, "test-file"))
 				if err != nil {
@@ -1363,10 +1384,10 @@ func TestRunnerDelegateDepsCarrySandboxTmpDir(t *testing.T) {
 			}
 			var execErr *tool.ToolExecutionError
 			if !errors.As(err, &execErr) {
-				t.Fatalf("Execute(mutate /tmp) error = %v, want *tool.ToolExecutionError policy_denied", err)
+				t.Fatalf("Execute(mutate %s) error = %v, want *tool.ToolExecutionError policy_denied", tt.path, err)
 			}
 			if execErr.Kind != "policy_denied" {
-				t.Fatalf("Execute(mutate /tmp) error kind = %q, want %q", execErr.Kind, "policy_denied")
+				t.Fatalf("Execute(mutate %s) error kind = %q, want %q", tt.path, execErr.Kind, "policy_denied")
 			}
 		})
 	}

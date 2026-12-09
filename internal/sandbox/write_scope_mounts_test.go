@@ -10,6 +10,7 @@ import (
 )
 
 func TestBuildScopedArgs_AllowlistedBinds(t *testing.T) {
+	requireLinuxSandbox(t)
 	root, scope := scopedFixture(t)
 	tmp := filepath.Join(root, ".steiner", "tmp", "session")
 	if err := EnsureDirectoryPath(root, tmp); err != nil {
@@ -113,9 +114,7 @@ func countSeq(args []string, seq ...string) int {
 func TestScopeWritesTo_RejectsRwAliases(t *testing.T) {
 	root, scope := scopedFixture(t)
 	alias := filepath.Join(t.TempDir(), "alias")
-	if err := os.Symlink(scope.CommonDir, alias); err != nil {
-		t.Fatal(err)
-	}
+	mustSymlink(t, scope.CommonDir, alias)
 	for _, path := range []string{scope.CommonDir, filepath.Join(scope.CommonDir, "refs"), alias} {
 		s := New(config.SandboxConfig{Enabled: true, HostMounts: []config.HostMount{{Path: path, Mode: "rw"}}}, config.PermissionsConfig{}, root, root, "", "")
 		if err := s.ScopeWritesTo(scope); err == nil {

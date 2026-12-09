@@ -6,9 +6,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
+	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -25,7 +29,7 @@ func TestManagerConnect(t *testing.T) {
 	fixtureBin := buildFixture(t)
 
 	server := func(env map[string]string) config.MCPServerConfig {
-		return config.MCPServerConfig{Enabled: true, Command: fixtureBin, Env: env}
+		return config.MCPServerConfig{Enabled: true, Command: fixtureBin, Env: fixtureEnv(env)}
 	}
 
 	t.Run("disabled config starts nothing", func(t *testing.T) {
@@ -54,7 +58,7 @@ func TestManagerConnect(t *testing.T) {
 				"fixture": {
 					Enabled: false,
 					Command: fixtureBin,
-					Env:     map[string]string{"STEINER_FIXTURE_TOUCH": touch},
+					Env:     fixtureEnv(map[string]string{"STEINER_FIXTURE_TOUCH": touch}),
 				},
 			},
 		}
@@ -240,7 +244,7 @@ func TestManagerConnect(t *testing.T) {
 		cfg := config.MCPConfig{
 			Enabled: true,
 			Servers: map[string]config.MCPServerConfig{
-				"denied": {Enabled: true, Command: fixtureBin, Approval: "deny"},
+				"denied": {Enabled: true, Command: fixtureBin, Env: fixtureEnv(nil), Approval: "deny"},
 				"ask":    server(nil),
 			},
 		}
@@ -352,7 +356,7 @@ func TestManagerConnect(t *testing.T) {
 		cfg := config.MCPConfig{
 			Enabled: true,
 			Servers: map[string]config.MCPServerConfig{
-				"fixture": {Enabled: true, Command: fixtureBin, Approval: "ask", TrustAnnotations: true},
+				"fixture": {Enabled: true, Command: fixtureBin, Env: fixtureEnv(nil), Approval: "ask", TrustAnnotations: true},
 			},
 		}
 		m := Connect(context.Background(), cfg, config.LimitsConfig{}, nil, ConnectOptions{WarnFn: func(string) {}, InfoFn: func(string) {}, Stderr: io.Discard})
@@ -408,7 +412,7 @@ func TestManagerConnect(t *testing.T) {
 			Enabled: true,
 			Servers: map[string]config.MCPServerConfig{
 				"bad":  {Enabled: true, Command: "/nonexistent/steiner-no-such-binary"},
-				"off":  {Enabled: false, Command: fixtureBin},
+				"off":  {Enabled: false, Command: fixtureBin, Env: fixtureEnv(nil)},
 				"good": server(nil),
 			},
 		}
@@ -492,7 +496,7 @@ func TestManagerConnect(t *testing.T) {
 				"stall": {
 					Enabled:        true,
 					Command:        fixtureBin,
-					Env:            map[string]string{"STEINER_FIXTURE_STALL_HANDSHAKE": "1"},
+					Env:            fixtureEnv(map[string]string{"STEINER_FIXTURE_STALL_HANDSHAKE": "1"}),
 					ConnectTimeout: config.MustDuration("500ms"),
 				},
 				"fast": server(nil),
@@ -556,7 +560,7 @@ func TestManagerConnect(t *testing.T) {
 				"stall": {
 					Enabled:        true,
 					Command:        fixtureBin,
-					Env:            map[string]string{"STEINER_FIXTURE_STALL_HANDSHAKE": "1"},
+					Env:            fixtureEnv(map[string]string{"STEINER_FIXTURE_STALL_HANDSHAKE": "1"}),
 					ConnectTimeout: config.MustDuration("5s"),
 				},
 			},
@@ -646,6 +650,109 @@ func TestManagerConnect(t *testing.T) {
 			}
 		}
 	})
+}
+
+// isEOFWrapper is a single wrapper whose Is claims io.EOF and whose Unwrap
+// exposes a cause.
+type isEOFWrapper struct{ cause error }
+
+func (w isEOFWrapper) Error() string { return "wrapped: " + w.cause.Error() }
+
+func (w isEOFWrapper) Unwrap() error { return w.cause }
+
+func (isEOFWrapper) Is(target error) bool { return target == io.EOF }
+
+// emptyJoin is a multi-error with no branches and shutdown-like text.
+type emptyJoin struct{}
+
+func (emptyJoin) Error() string   { return "signal: killed" }
+func (emptyJoin) Unwrap() []error { return nil }
+
+// nilBranchJoin is a multi-error whose only branch is nil and whose text carries
+// a shutdown marker, so the filter must reject it on the branch.
+type nilBranchJoin struct{}
+
+func (nilBranchJoin) Error() string   { return "signal: killed" }
+func (nilBranchJoin) Unwrap() []error { return []error{nil} }
+
+// exitAsAdapter exposes an exit error only through As and unwraps to cause, like
+// an error type that adapts a process failure.
+type exitAsAdapter struct {
+	exit  *exec.ExitError
+	cause error
+}
+
+func (a exitAsAdapter) Error() string { return "adapter" }
+
+func (a exitAsAdapter) Unwrap() error { return a.cause }
+
+func (a exitAsAdapter) As(target any) bool {
+	ptr, ok := target.(**exec.ExitError)
+	if !ok || a.exit == nil {
+		return false
+	}
+	*ptr = a.exit
+	return true
+}
+
+// TestIsExpectedShutdownErr pins the shutdown filter: a reachable process exit
+// decides first, so a wrapper's Is, As, or text cannot hide a real exit status;
+// the remaining whole-chain checks then apply, and any join reachable through
+// single Unwrap links must have every branch accepted too.
+func TestIsExpectedShutdownErr(t *testing.T) {
+	boom := errors.New("write failed")
+	exit1 := exitCodeErr(t, 1)
+	exit2 := exitCodeErr(t, 2)
+	for _, tc := range []struct {
+		name string
+		err  error
+		want bool
+	}{
+		{name: "nil", err: nil, want: true},
+		{name: "EOF", err: io.EOF, want: true},
+		{name: "canceled", err: context.Canceled, want: true},
+		{name: "wrapped EOF", err: fmt.Errorf("read: %w", io.EOF), want: true},
+		{name: "killed text", err: errors.New("signal: killed"), want: true},
+		{name: "custom Is over an unrelated cause", err: isEOFWrapper{cause: boom}, want: true},
+		{name: "killed text over an unrelated cause", err: fmt.Errorf("signal: killed during close: %w", boom), want: true},
+		{name: "nested wrappers", err: fmt.Errorf("a: %w", fmt.Errorf("b: %w", io.EOF)), want: true},
+		{name: "all expected join", err: errors.Join(io.EOF, context.Canceled), want: true},
+		{name: "wrapped all expected join", err: fmt.Errorf("close: %w", errors.Join(io.EOF, context.Canceled)), want: true},
+		{name: "custom Is over a mixed join", err: isEOFWrapper{cause: errors.Join(boom, io.EOF)}, want: false},
+		{name: "custom Is over a wrapped mixed join", err: isEOFWrapper{cause: fmt.Errorf("w: %w", errors.Join(boom, io.EOF))}, want: false},
+		{name: "killed text over a mixed join", err: fmt.Errorf("signal: killed: %w", errors.Join(boom, io.EOF)), want: false},
+		{name: "mixed text join", err: errors.Join(boom, errors.New("signal: killed")), want: false},
+		{name: "exit status 1", err: exit1, want: false},
+		{name: "exit status text alone", err: errors.New("exit status 1"), want: false},
+		{name: "exit status 1 joined with EOF", err: fmt.Errorf("%w; %w", exit1, io.EOF), want: false},
+		{name: "exit status 1 joined with canceled", err: errors.Join(exit1, context.Canceled), want: false},
+		{name: "wrapped join of exit status 1 and EOF", err: fmt.Errorf("close: %w", errors.Join(exit1, io.EOF)), want: false},
+		{name: "nested mixed join", err: errors.Join(io.EOF, errors.Join(context.Canceled, fmt.Errorf("x: %w", errors.Join(io.EOF, boom)))), want: false},
+		{name: "nested expected join", err: errors.Join(io.EOF, fmt.Errorf("x: %w", errors.Join(context.Canceled, io.EOF))), want: true},
+		{name: "join of custom Is chains", err: errors.Join(isEOFWrapper{cause: boom}, io.EOF), want: true},
+		{name: "empty join", err: emptyJoin{}, want: false},
+		{name: "join with a nil branch", err: nilBranchJoin{}, want: false},
+		{name: "join with an unexpected branch", err: errors.Join(io.EOF, context.DeadlineExceeded), want: false},
+		// A reachable process exit is vetoed before any wrapper marker, so an
+		// existing text or Is marker cannot hide a real exit status.
+		{name: "killed text over exit status 1", err: fmt.Errorf("signal: killed during close: %w", exit1), want: false},
+		{name: "custom Is over exit status 1", err: isEOFWrapper{cause: exit1}, want: false},
+		{name: "custom Is over a wrapped exit status 1", err: isEOFWrapper{cause: fmt.Errorf("w: %w", exit1)}, want: false},
+		{name: "wrapped custom Is over exit status 1", err: fmt.Errorf("a: %w", isEOFWrapper{cause: exit1}), want: false},
+		{name: "killed text over exit status 2", err: fmt.Errorf("signal: killed: %w", exit2), want: false},
+		{name: "As adapter over exit status 1", err: exitAsAdapter{exit: exit1, cause: io.EOF}, want: false},
+		{name: "join with a custom Is over exit status 1", err: errors.Join(io.EOF, isEOFWrapper{cause: exit1}), want: false},
+		{name: "typed-nil exit error", err: (*exec.ExitError)(nil), want: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := isExpectedShutdownErr(tc.err); got != tc.want {
+				t.Errorf("isExpectedShutdownErr(%v) = %v, want %v", tc.err, got, tc.want)
+			}
+			if !tc.want && isForcedTerminationErr(tc.err) {
+				t.Errorf("isForcedTerminationErr(%v) = true, want false", tc.err)
+			}
+		})
+	}
 }
 
 // TestManagerInertWithZeroServers proves an enabled-but-empty MCP config is
@@ -783,7 +890,7 @@ func TestFilter(t *testing.T) {
 			cfg := config.MCPConfig{
 				Enabled: true,
 				Servers: map[string]config.MCPServerConfig{
-					"fixture": {Enabled: true, Command: fixtureBin, Approval: tt.approval, AllowedTools: tt.allowed, BlockedTools: tt.blocked},
+					"fixture": {Enabled: true, Command: fixtureBin, Env: fixtureEnv(nil), Approval: tt.approval, AllowedTools: tt.allowed, BlockedTools: tt.blocked},
 				},
 			}
 
@@ -829,6 +936,7 @@ func TestFilterDeterministic(t *testing.T) {
 				"fixture": {
 					Enabled:      true,
 					Command:      fixtureBin,
+					Env:          fixtureEnv(nil),
 					AllowedTools: []string{"echo", "nope", "echo", "zzz"},
 					BlockedTools: []string{"nope"},
 				},
@@ -970,18 +1078,237 @@ func findTool(t *testing.T, defs []tool.ToolDef, name string) tool.ToolDef {
 	return tool.ToolDef{}
 }
 
-var cachedFixtureBin string
+var (
+	cachedFixtureBin string
+	cachedFixtureEnv map[string]string
+)
 
-// TestMain serves as the fixture server when re-exec'd by the wrapper script,
-// and otherwise writes that wrapper once per test process into a temporary
+// fixtureEnv returns extra with the fixture wrapper's own environment merged
+// in. On Windows the wrapper is a copied binary that only serves the fixture
+// while its marker variable is set; the Unix script sets it itself and the
+// wrapper returns no env, so extra is returned unchanged there.
+func fixtureEnv(extra map[string]string) map[string]string {
+	return mergeFixtureEnv(extra, cachedFixtureEnv)
+}
+
+// mergeFixtureEnv returns extra with wrapper merged over it, or extra itself
+// when wrapper is empty. It never mutates either input.
+func mergeFixtureEnv(extra, wrapper map[string]string) map[string]string {
+	if len(wrapper) == 0 {
+		return extra
+	}
+	merged := make(map[string]string, len(extra)+len(wrapper))
+	maps.Copy(merged, extra)
+	maps.Copy(merged, wrapper)
+	return merged
+}
+
+// TestFixtureEnv checks the wrapper environment merges into a server's extra
+// env without dropping or mutating it, and that an empty wrapper env leaves
+// extra untouched.
+func TestFixtureEnv(t *testing.T) {
+	tests := []struct {
+		name    string
+		wrapper map[string]string
+		extra   map[string]string
+		want    map[string]string
+	}{
+		{
+			name:  "no wrapper env keeps extra",
+			extra: map[string]string{"EXTRA": "x"},
+			want:  map[string]string{"EXTRA": "x"},
+		},
+		{
+			name:    "wrapper env merges into extra",
+			wrapper: map[string]string{fixtureserver.Env: "1"},
+			extra:   map[string]string{"EXTRA": "x"},
+			want:    map[string]string{"EXTRA": "x", fixtureserver.Env: "1"},
+		},
+		{
+			name:    "nil extra with wrapper env",
+			wrapper: map[string]string{fixtureserver.Env: "1"},
+			want:    map[string]string{fixtureserver.Env: "1"},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			before := maps.Clone(tt.extra)
+			if got := mergeFixtureEnv(tt.extra, tt.wrapper); !maps.Equal(got, tt.want) {
+				t.Errorf("mergeFixtureEnv() = %v, want %v", got, tt.want)
+			}
+			if !maps.Equal(tt.extra, before) {
+				t.Errorf("fixtureEnv mutated extra: %v, want %v", tt.extra, before)
+			}
+		})
+	}
+}
+
+const (
+	fixtureWrapperTimeout = 30 * time.Second
+	fixtureWrapperLostMsg = "fixture wrapper ran the test binary instead of the fixture server"
+	fixtureReentryMsg     = "fixture test binary re-entered without the fixture marker"
+)
+
+// TestFixtureWrapperHelperProcess is TestFixtureWrapper's re-entry target. A
+// working wrapper becomes the fixture server in TestMain and never runs tests;
+// reaching this with the child marker set means the wrapper ran the test binary
+// instead, so it fails rather than recursing into the full suite.
+func TestFixtureWrapperHelperProcess(t *testing.T) {
+	if os.Getenv(fixtureWrapperChildEnv) != "1" {
+		t.Skip("re-entry target for TestFixtureWrapper")
+	}
+	t.Error(fixtureWrapperLostMsg)
+}
+
+// TestFixtureWrapper exercises the fixtureserver wrapper's happy path from the
+// MCP test suite. The wrapper's edge-path tests live under testdata, which the
+// go tool skips in ./..., so the Makefile test and test-race targets and the
+// Windows workflow Test step name that package explicitly.
+func TestFixtureWrapper(t *testing.T) {
+	dir := t.TempDir()
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatalf("resolve test executable: %v", err)
+	}
+	path, env, err := fixtureserver.WriteWrapper(dir, "fixtureserver", fixtureserver.Env, exe)
+	if err != nil {
+		t.Fatalf("WriteWrapper: %v", err)
+	}
+	if runtime.GOOS == "windows" {
+		if !strings.HasSuffix(path, ".exe") {
+			t.Errorf("wrapper path = %q, want an .exe copy", path)
+		}
+		if !slices.Equal(env, []string{fixtureserver.Env + "=1"}) {
+			t.Errorf("wrapper env = %v, want [%s=1]", env, fixtureserver.Env)
+		}
+	} else if env != nil {
+		t.Errorf("wrapper env = %v, want nil on Unix", env)
+	}
+
+	// The wrapper must re-exec this test binary as the fixture server, which
+	// ignores the test flags, so a closed stdin makes it exit cleanly.
+	ctx, cancel := context.WithTimeout(context.Background(), fixtureWrapperTimeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, path, "-test.run", "^TestFixtureWrapperHelperProcess$")
+	cmd.Env = append(os.Environ(), env...)
+	cmd.Env = append(cmd.Env, fixtureWrapperChildEnv+"=1")
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("run fixture wrapper: %v\n%s", err, out)
+	}
+}
+
+// TestFixtureWrapperMissingEnvFails proves the helper is a negative control:
+// without the wrapper env the child test binary fails fast instead of
+// launching the full suite.
+func TestFixtureWrapperMissingEnvFails(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("the Unix wrapper script sets the fixture env itself, so a caller cannot omit it")
+	}
+	dir := t.TempDir()
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatalf("resolve test executable: %v", err)
+	}
+	path, _, err := fixtureserver.WriteWrapper(dir, "fixtureserver", fixtureserver.Env, exe)
+	if err != nil {
+		t.Fatalf("WriteWrapper: %v", err)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), fixtureWrapperTimeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, path, "-test.run", "^TestFixtureWrapperHelperProcess$")
+	// Deliberately omit the returned fixture env.
+	cmd.Env = append(os.Environ(), fixtureWrapperChildEnv+"=1")
+	out, err := cmd.CombinedOutput()
+	if err == nil {
+		t.Fatalf("wrapper without the fixture env exited 0, want the helper failure:\n%s", out)
+	}
+	if !strings.Contains(string(out), fixtureWrapperLostMsg) {
+		t.Errorf("output does not report the missing fixture env:\n%s", out)
+	}
+}
+
+// TestFixtureReentryHelperProcess is the bounded target selected by
+// TestFixtureReentryWithoutEnvFails. It must stay harmless: a working sentinel
+// guard never runs it, and a regressed guard runs only this test instead of the
+// full suite.
+func TestFixtureReentryHelperProcess(t *testing.T) {
+	t.Skip("bounded re-entry target; the guard is asserted by TestFixtureReentryWithoutEnvFails")
+}
+
+// TestFixtureReentryWithoutEnvFails launches this test binary directly with the
+// parent sentinel inherited but without the fixture marker. TestMain must reject
+// it before m.Run; the explicit -test.run bounds the run if the guard regresses.
+func TestFixtureReentryWithoutEnvFails(t *testing.T) {
+	if os.Getenv(fixtureParentEnv) == "" {
+		t.Fatalf("parent sentinel %s is not set; TestMain did not run", fixtureParentEnv)
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatalf("resolve test executable: %v", err)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), fixtureWrapperTimeout)
+	defer cancel()
+	// os.Environ carries the parent sentinel and deliberately no fixture marker.
+	cmd := exec.CommandContext(ctx, exe, "-test.run", "^TestFixtureReentryHelperProcess$")
+	cmd.Env = os.Environ()
+	out, err := cmd.CombinedOutput()
+	if err == nil {
+		t.Fatalf("test binary without %s exited 0, want the re-entry failure:\n%s", fixtureserver.Env, out)
+	}
+	if !strings.Contains(string(out), fixtureReentryMsg) {
+		t.Errorf("output does not report the missing fixture marker:\n%s", out)
+	}
+}
+
+// TestCachedFixtureEnvReachesServer proves TestMain's cached env is what
+// launches the fixture: the session connects only when the wrapper marker
+// survives buildFixture and fixtureEnv, with no test-side injection.
+func TestCachedFixtureEnvReachesServer(t *testing.T) {
+	launchEnv := fixtureEnv(nil)
+	if runtime.GOOS == "windows" && launchEnv[fixtureserver.Env] != "1" {
+		t.Fatalf("fixtureEnv(nil) missing %s=1: %v", fixtureserver.Env, launchEnv)
+	}
+	sess, err := ConnectSession(context.Background(), ServerSpec{Name: "fixture", Command: buildFixture(t), Env: launchEnv}, nil, SessionOptions{Stderr: io.Discard})
+	if err != nil {
+		t.Fatalf("connect fixture: %v", err)
+	}
+	defer sess.Close() //nolint:errcheck
+	if got := len(sess.Tools()); got != 6 {
+		t.Errorf("Tools() has %d tools, want 6", got)
+	}
+}
+
+// TestMain serves as the fixture server when re-exec'd by the wrapper, and
+// otherwise writes that wrapper once per test process into a temporary
 // directory shared by every test in this package. It publishes the path in
 // STEINER_MCP_FIXTURE_BIN for the external test package (package mcp_test): the
 // go tool allows only one TestMain per test binary, so the external package
 // reads the shared path instead of defining its own.
 func TestMain(m *testing.M) {
+	// A correctly spawned fixture (Unix script or Windows copy with the marker
+	// env) becomes the server here, before the re-entry sentinel is consulted.
 	if os.Getenv(fixtureserver.Env) == "1" {
 		fixtureserver.Main()
 		os.Exit(0)
+	}
+	// Intentional helper children carry their own marker and run one selected
+	// test; they inherit the parent sentinel and must not be rejected.
+	if helperChild() {
+		os.Exit(m.Run())
+	}
+	// Any other copy that inherited the sentinel started in test mode without
+	// the fixture marker, so it would run the suite recursively. Fail first.
+	if os.Getenv(fixtureParentEnv) != "" {
+		fmt.Fprintf(os.Stderr, "%s: %s is not set\n", fixtureReentryMsg, fixtureserver.Env)
+		os.Exit(1)
+	}
+	if err := os.Setenv(fixtureParentEnv, "1"); err != nil {
+		fmt.Fprintf(os.Stderr, "set %s: %v\n", fixtureParentEnv, err)
+		os.Exit(1)
 	}
 	dir, err := os.MkdirTemp("", "steiner-mcp-fixture")
 	if err != nil {
@@ -993,10 +1320,20 @@ func TestMain(m *testing.M) {
 		fmt.Fprintf(os.Stderr, "resolve test executable: %v\n", err)
 		os.Exit(1)
 	}
-	cachedFixtureBin, err = fixtureserver.WriteWrapper(dir, "fixtureserver", fixtureserver.Env, exe)
+	var env []string
+	cachedFixtureBin, env, err = fixtureserver.WriteWrapper(dir, "fixtureserver", fixtureserver.Env, exe)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "write fixture wrapper: %v\n", err)
 		os.Exit(1)
+	}
+	cachedFixtureEnv = make(map[string]string, len(env))
+	for _, kv := range env {
+		key, value, ok := strings.Cut(kv, "=")
+		if !ok {
+			fmt.Fprintf(os.Stderr, "fixture env %q is not KEY=VALUE\n", kv)
+			os.Exit(1)
+		}
+		cachedFixtureEnv[key] = value
 	}
 	if err := os.Setenv("STEINER_MCP_FIXTURE_BIN", cachedFixtureBin); err != nil {
 		fmt.Fprintf(os.Stderr, "set STEINER_MCP_FIXTURE_BIN: %v\n", err)
@@ -1009,8 +1346,20 @@ func TestMain(m *testing.M) {
 	os.Exit(code)
 }
 
+// helperChild reports whether this copy was launched to run an intentional
+// helper test: the wrapper negative control, a Windows process-tree helper, or
+// an exit-status helper. Fixture children are recognized before this check.
+func helperChild() bool {
+	return os.Getenv(fixtureWrapperChildEnv) != "" || os.Getenv(treeHelperEnv) != "" || os.Getenv(exitHelperEnv) != ""
+}
+
 // buildFixture returns the fixture server wrapper written by TestMain.
+// A missing Windows marker would make each spawned fixture run the full test
+// binary, so fail here, before any server launches.
 func buildFixture(t *testing.T) string {
 	t.Helper()
+	if runtime.GOOS == "windows" && cachedFixtureEnv[fixtureserver.Env] != "1" {
+		t.Fatalf("fixture wrapper env missing %s=1: %v", fixtureserver.Env, cachedFixtureEnv)
+	}
 	return cachedFixtureBin
 }

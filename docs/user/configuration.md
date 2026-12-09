@@ -109,7 +109,7 @@ providers:
 
 The first time Steiner runs in a directory it has not seen, it asks whether to trust that project before applying `.steiner/config.yaml`. The prompt appears whether or not the project has a config file. The trust key is the symlink-resolved absolute working directory, not a discovered git root, so a subdirectory of a trusted project prompts again.
 
-When the project has a config, the dialog lists each leaf setting it overrides, compared against your global config (or the compiled defaults where the global file does not set it). Security-relevant fields are flagged with a leading `!`: `sandbox`, `permissions`, `paths.writable_paths`, `paths.blocked_paths`, `paths.project_root_only`, `mcp.servers.<name>.transport`, `command`, `args`, `env`, `url`, `headers`, `approval` and `trust_annotations`, `lsp.servers.<name>.command`, `args` and `env`, `tools.<name>.exec` and `subcommand`, and `providers.<name>.base_url`, `headers`, `api_key` and `api_key_env`. Existing values of `api_key` fields and anything under `headers` or `env` are shown as `(set)`. Project values are shown unexpanded, so `${VAR}` shows which variable would be used. If the project YAML fails to parse, the dialog shows the parse error instead of the diff.
+When the project has a config, the dialog lists each leaf setting it overrides, compared against your global config (or the compiled defaults where the global file does not set it). Security-relevant fields are flagged with a leading `!`: `sandbox`, `permissions`, `shell.bash_path`, `paths.writable_paths`, `paths.blocked_paths`, `paths.project_root_only`, `mcp.servers.<name>.transport`, `command`, `args`, `env`, `url`, `headers`, `approval` and `trust_annotations`, `lsp.servers.<name>.command`, `args` and `env`, `tools.<name>.exec` and `subcommand`, and `providers.<name>.base_url`, `headers`, `api_key` and `api_key_env`. Existing values of `api_key` fields and anything under `headers` or `env` are shown as `(set)`. Project values are shown unexpanded, so `${VAR}` shows which variable would be used. If the project YAML fails to parse, the dialog shows the parse error instead of the diff.
 
 Choices:
 
@@ -151,6 +151,7 @@ The dialog needs an interactive terminal. With `--exec` or without a TTY, an unt
 | `mcp` | block | enabled | MCP servers. See [`mcp` block](#mcp-block). |
 | `lsp` | block | disabled | Language servers. See [`lsp` block](#lsp-block). |
 | `modes` | block | see section | Execution mode default. See [`modes` block](#modes-block). |
+| `shell` | block | platform default | Shell used by the `bash` tool. See [`shell` block](#shell-block). |
 | `tui` | block | see section | Interactive UI settings. See [`tui` block](#tui-block). |
 
 TUI appearance preferences (accent, sidebar, backgrounds) are not config keys; they live in `~/.config/steiner/prefs.yaml`. See [Interactive mode](interactive.md).
@@ -331,6 +332,8 @@ Custom subprocess tools registered next to the built-ins. The map key is the too
 | `tools.<name>.parameters` | map[string]any | none | JSON Schema fragment for the tool's input. |
 | `tools.<name>.timeout` | duration | none | Required; greater than zero. |
 
+On Windows, each tool process is placed in a kill-on-close Job Object right after it starts, so when it exits normally, descendants still assigned to that job are terminated as the job closes. Other platforms do not clean up descendants after a normal exit, so background processes a tool leaves behind keep running. Attachment is best-effort and happens after the process starts, so a descendant spawned in that short window can escape the job and survive.
+
 ## `project_context` block
 
 Extra files added to the system prompt, under a byte budget. See [Context management](context-management.md).
@@ -383,11 +386,11 @@ Structured JSONL capture for measuring cache hit rates, provider calls, tool run
 | `diagnostics.streams.internal` | bool | `false` | TUI developer error entries (`internal.jsonl`); sanitised and capped, but may still carry prompt or tool content. |
 | `diagnostics.capture_bodies` | bool | `false` | Capture full message, tool and block content instead of bounded fields. Expensive, and captures prompts. |
 
-Several processes can write the same directory: the parent run, its sub-agents and a second terminal. Cooperating processes coordinate through a per-stream lock file kept beside each stream, `<kind>.jsonl.lock`; it is created once and left in place. A writer that cannot take the lock within a short timeout, or that runs where file locking does not work, warns and drops records instead of writing without the lock, so contention can lose records but does not corrupt the stream.
+Several processes can write the same directory: the parent run, its sub-agents and a second terminal. Cooperating processes coordinate through a per-stream lock file kept beside each stream, `<kind>.jsonl.lock`; it is created once and left in place. A writer that cannot take the lock within 100ms (5s on Windows, where peers hold the lock across a whole append), or that runs where file locking does not work, warns and drops records instead of writing without the lock, so contention can lose records but does not corrupt the stream. Each record waits synchronously for up to that bound before it is dropped, and opening the writer takes the lock once per enabled stream, so startup can wait up to the bound for each enabled stream.
 
 Rotation is restartable. A crash during rotation leaves `<kind>.jsonl.rotate.json` and `.rot` stage files beside the stream only while the transaction is pending, and the next write finishes the rotation before appending. A crash during a record leaves an unterminated last line, which is trimmed back to the previous newline before the next record is written. Retention runs under the same lock. A rotation that fails keeps appending past the cap for at most one more cap worth of records; if the next attempt fails too, it drops records and retries every few seconds, so a stuck rotation cannot grow a stream file without bound.
 
-Limits remain. Only writers that take the lock exclude each other, so another program touching the files can still lose or interleave records, and power loss can lose the most recent records. On Windows, a stream that another process keeps open cannot be rotated until that process closes or exits, so the writer keeps appending until a retry can rotate it, or drops records once that retry stalls. A failed rotation, write, lock or tail repair logs `diagnostics writer degraded` once per writer, to the `.slog` file beside the log file (`--log-file`, or `logging.file` when logging is enabled); without a log file the warning is discarded.
+Limits remain. Only writers that take the lock exclude each other, so another program touching the files can still lose or interleave records, and power loss can lose the most recent records. On Windows, steiner writers open their streams so another steiner process can rotate and prune them while they stay open; a program that opens a stream without sharing deletes can still block rotation and retention until it closes. A blocked rotation keeps appending until a retry can rotate it, or drops records once that retry stalls. Retention is not retried: it runs only when the writer opens, so a blocked prune there fails the writer's construction and the run does not start until the blocking handle is gone. A failed rotation, write, lock or tail repair logs `diagnostics writer degraded` once per writer, to the `.slog` file beside the log file (`--log-file`, or `logging.file` when logging is enabled); without a log file the warning is discarded.
 
 ## `context_management` block
 
@@ -458,6 +461,25 @@ Execution mode at startup. Mode behaviour and switching are in [Execution modes]
 | Path | Type | Default | Description |
 | --- | --- | --- | --- |
 | `modes.default` | string | `build` | `plan` or `build`. `plan` limits project edits to `.steiner/plans` and `.steiner/security`. |
+
+## `shell` block
+
+The shell that runs `bash` tool commands.
+
+| Path | Type | Default | Description |
+| --- | --- | --- | --- |
+| `shell.bash_path` | string | platform default | Absolute path to the bash executable. Empty selects the platform default. The value must be absolute; Steiner checks that the executable exists when it launches a command, not at load time. |
+
+On Unix the default is `/bin/bash`. On Windows Steiner looks for Git for Windows bash in this order and launches the resolved `usr\bin\bash.exe`:
+
+1. `shell.bash_path` when set. A `<root>\bin\bash.exe` value is remapped to `<root>\usr\bin\bash.exe` when that file exists.
+2. The `InstallPath` value under `HKLM\SOFTWARE\GitForWindows`, then `HKCU\SOFTWARE\GitForWindows`.
+3. `git.exe` on `PATH`: Steiner walks up from its directory to the first ancestor containing `usr\bin\bash.exe`.
+4. `usr\bin\bash.exe` under `%ProgramFiles%\Git`, `%ProgramFiles(x86)%\Git`, then `%LOCALAPPDATA%\Programs\Git`.
+
+A `bash.exe` found under `%SystemRoot%\System32` or a WindowsApps directory is rejected: those are WSL or app-execution aliases, not Git Bash. Launching `usr\bin\bash.exe` uses the MSYS environment so Unix-style paths work. There is no PowerShell fallback: when no Git Bash is found, `bash` calls fail with an error.
+
+A configured `shell.bash_path` is used as given apart from the remap above. Steiner does not fall back to discovery when that path is missing, is a directory, or (on Windows) is rejected: the `bash` call fails instead, and the error names `shell.bash_path`. Unix performs no executable-bit check. `shell.bash_path` is security-relevant for [project trust](#project-trust), because a project layer could otherwise point tool commands at an arbitrary executable.
 
 ## `tui` block
 

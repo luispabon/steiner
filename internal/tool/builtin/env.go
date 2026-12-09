@@ -11,6 +11,7 @@ import (
 // Env holds the environment for built-in tool execution.
 type Env struct {
 	WorkDir    string
+	BashPath   string
 	PathPolicy *tool.PathPolicy
 	// Excluder holds workspace-anchored entry exclusions (built-in directory
 	// names plus configured paths and patterns) applied by grep and glob.

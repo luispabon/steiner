@@ -6,6 +6,8 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
+	"slices"
 	"strings"
 	"testing"
 
@@ -579,6 +581,487 @@ func TestMutateReplaceEdgeCases(t *testing.T) {
 			if _, err := os.Stat(filepath.Join(root, "created.txt")); err == nil {
 				assertFile(t, filepath.Join(root, "created.txt"), "hello steiner\n")
 			}
+		})
+	}
+}
+
+func replaceOperation(oldString, newString string) map[string]any {
+	return map[string]any{"type": "replace", "path": "note.txt", "old_string": oldString, "new_string": newString}
+}
+
+func replaceAllOperation(oldString, newString string) map[string]any {
+	op := replaceOperation(oldString, newString)
+	op["replace_all"] = true
+	return op
+}
+
+func writeOperation(content string) map[string]any {
+	return map[string]any{"type": "write", "path": "note.txt", "content": content}
+}
+
+func createOperation(content string) map[string]any {
+	return map[string]any{"type": "create", "path": "note.txt", "content": content}
+}
+
+func withAssertPresent(op map[string]any, text string) map[string]any {
+	op["assert_present"] = []any{text}
+	return op
+}
+
+func withAssertAbsent(op map[string]any, text string) map[string]any {
+	op["assert_absent"] = []any{text}
+	return op
+}
+
+// TestMutateReplaceLineEndings covers the CRLF tiers: exact raw matches first,
+// LF-normalised matching only when none survive, and normalised replacement
+// text that adopts the matched region's or the file's line ending.
+func TestMutateReplaceLineEndings(t *testing.T) {
+	tests := []struct {
+		name       string
+		initial    string
+		operations []any
+		want       string
+		wantMatch  int // when nonzero, the single reported operation's match_count
+		wantError  string
+		wantAlso   string
+	}{
+		{
+			name:       "LF old_string matches CRLF file and output stays CRLF",
+			initial:    "alpha\r\nbeta\r\ngamma\r\n",
+			operations: []any{replaceOperation("alpha\nbeta\n", "ALPHA\nBETA\n")},
+			want:       "ALPHA\r\nBETA\r\ngamma\r\n",
+		},
+		{
+			name:       "exact match wins over LF-tier duplicate",
+			initial:    "x\nx\r\n",
+			operations: []any{replaceOperation("x\n", "X\n")},
+			want:       "X\nx\r\n",
+		},
+		{
+			name:       "replace_all in the LF tier",
+			initial:    "a\r\nb\r\na\r\nb\r\n",
+			operations: []any{replaceAllOperation("a\nb\n", "c\n")},
+			want:       "c\r\nc\r\n",
+			wantMatch:  2,
+		},
+		{
+			name:       "bare LF old_string never strands CR",
+			initial:    "x\r\n",
+			operations: []any{replaceOperation("\n", "Y")},
+			want:       "xY",
+		},
+		{
+			name:       "x LF old_string consumes the whole CRLF pair",
+			initial:    "x\r\n",
+			operations: []any{replaceOperation("x\n", "z\n")},
+			want:       "z\r\n",
+		},
+		{
+			name:       "old_string ending in CR is discarded from the exact tier",
+			initial:    "a\r\n",
+			operations: []any{replaceOperation("a\r", "b")},
+			wantError:  "no match for old_string",
+			wantAlso:   "old_string ends with \\r that is part of a \\r\\n line ending in the file; include the \\n or drop the \\r",
+		},
+		{
+			name:       "split candidate discarded keeps a safe exact match",
+			initial:    "a\rx\na\r\n",
+			operations: []any{replaceOperation("a\r", "b")},
+			want:       "bx\na\r\n",
+		},
+		{
+			name:       "mixed file keeps untouched lines byte-identical",
+			initial:    "one\r\ntwo\r\nthree\n",
+			operations: []any{replaceOperation("one\ntwo\n", "1\n2\n")},
+			want:       "1\r\n2\r\nthree\n",
+		},
+		{
+			name:       "inserted lines take the region ending",
+			initial:    "one\ntwo\r\nthree\r\n",
+			operations: []any{replaceOperation("one\ntwo\n", "1\n2\n")},
+			want:       "1\n2\nthree\r\n",
+		},
+		{
+			name:       "single-line match takes the file CRLF ending",
+			initial:    "a\r\nb\r\n",
+			operations: []any{replaceOperation("b", "x\ny")},
+			want:       "a\r\nx\r\ny\r\n",
+		},
+		{
+			name:       "trailing newline untouched when not matched",
+			initial:    "a\r\nb\r\n",
+			operations: []any{replaceOperation("a", "A")},
+			want:       "A\r\nb\r\n",
+		},
+		{
+			name:       "matched trailing newline is replaced",
+			initial:    "a\r\nb\r\n",
+			operations: []any{replaceOperation("b\r\n", "B")},
+			want:       "a\r\nB",
+		},
+		{
+			name:       "file without trailing newline maps the end sentinel",
+			initial:    "a\r\nb",
+			operations: []any{replaceOperation("a\nb", "x\ny")},
+			want:       "x\r\ny",
+		},
+		{
+			name:       "CRLF old_string matches an LF-only file",
+			initial:    "alpha\nbeta\n",
+			operations: []any{replaceOperation("alpha\r\nbeta\r\n", "ALPHA\r\nBETA\r\n")},
+			want:       "ALPHA\nBETA\n",
+		},
+		{
+			name:       "CRLF new_string normalizes to LF on an LF-only file",
+			initial:    "alpha\nbeta\n",
+			operations: []any{replaceOperation("alpha", "A\r\nB")},
+			want:       "A\nB\nbeta\n",
+		},
+		{
+			name:       "LF-only file is byte-identical",
+			initial:    "a\nb\n",
+			operations: []any{replaceOperation("a\nb\n", "x\ny\n")},
+			want:       "x\ny\n",
+		},
+		{
+			name:       "exact CRLF old_string matches the pair",
+			initial:    "a\r\nb\r\n",
+			operations: []any{replaceOperation("a\r\n", "A")},
+			want:       "Ab\r\n",
+		},
+		{
+			name:       "replace_all counts only kept exact matches",
+			initial:    "x\r\n\n\n\n\n",
+			operations: []any{replaceAllOperation("\n\n", "N")},
+			want:       "x\r\nNN",
+			wantMatch:  2,
+		},
+		{
+			name:       "ambiguous LF tier reports the tiered count",
+			initial:    "a\r\nb\r\na\r\nb\r\n",
+			operations: []any{replaceOperation("a\nb\n", "c\n")},
+			wantError:  "ambiguous match for old_string",
+			wantAlso:   "(found 2 occurrences)",
+		},
+		{
+			name:       "no match in either tier reports the no-match diagnostic",
+			initial:    "a\r\n",
+			operations: []any{replaceOperation("zzz", "y")},
+			wantError:  "no match for old_string",
+		},
+		{
+			name:       "empty old_string is rejected",
+			initial:    "a\n",
+			operations: []any{replaceOperation("", "b")},
+			wantError:  "old_string is empty",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			root := t.TempDir()
+			path := filepath.Join(root, "note.txt")
+			if err := os.WriteFile(path, []byte(tt.initial), 0o644); err != nil {
+				t.Fatalf("write fixture: %v", err)
+			}
+			got := runMutate(t, newMutateTestTool(t, root), map[string]any{"operations": tt.operations})
+			if tt.wantError != "" {
+				if got.OperationsFailed != 1 {
+					t.Fatalf("OperationsFailed = %d, want 1; output=%q", got.OperationsFailed, got.Output)
+				}
+				if !strings.Contains(got.Output, tt.wantError) {
+					t.Fatalf("Output = %q, want substring %q", got.Output, tt.wantError)
+				}
+				if tt.wantAlso != "" && !strings.Contains(got.Output, tt.wantAlso) {
+					t.Fatalf("Output = %q, want substring %q", got.Output, tt.wantAlso)
+				}
+				assertFile(t, path, tt.initial)
+				return
+			}
+			if got.OperationsFailed != 0 {
+				t.Fatalf("mutate failed: %#v", got)
+			}
+			assertFile(t, path, tt.want)
+			if tt.wantMatch > 0 {
+				if len(got.OperationResults) != 1 || got.OperationResults[0].MatchCount != tt.wantMatch {
+					t.Fatalf("OperationResults = %#v, want one with MatchCount %d", got.OperationResults, tt.wantMatch)
+				}
+			}
+		})
+	}
+}
+
+// TestMutateNoMatchCRLFDiagnostics pins the no-match line-ending note: the
+// CRLF line for CRLF-dominant files, a mixed-ending line for mixed files, and
+// nothing without a CRLF file or a multiline old_string.
+func TestMutateNoMatchCRLFDiagnostics(t *testing.T) {
+	const required = "file uses CRLF line endings; old_string was also compared with line endings normalised"
+	const mixed = "file mixes CRLF and LF line endings; old_string was also compared with line endings normalised"
+	tests := []struct {
+		name         string
+		initial      string
+		old          string
+		wantRequired bool
+		wantMixed    bool
+	}{
+		{name: "crlf file and lf old_string", initial: "alpha\r\nbeta\r\n", old: "alpha\nzzz\n", wantRequired: true},
+		{name: "crlf-dominant mixed file keeps the CRLF line", initial: "alpha\r\nbeta\r\nnote\n", old: "alpha\nzzz\n", wantRequired: true},
+		{name: "lf-dominant mixed file gets the mixed line", initial: "alpha\nbeta\ngamma\r\n", old: "alpha\nzzz\n", wantMixed: true},
+		{name: "crlf and lf tie gets the mixed line", initial: "alpha\r\nnote\n", old: "alpha\nzzz\n", wantMixed: true},
+		{name: "crlf file and single-line old_string", initial: "alpha\r\nbeta\r\n", old: "zzz"},
+		{name: "lf file and lf old_string", initial: "alpha\nbeta\n", old: "alpha\nzzz\n"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			root := t.TempDir()
+			path := filepath.Join(root, "note.txt")
+			if err := os.WriteFile(path, []byte(tt.initial), 0o644); err != nil {
+				t.Fatalf("write fixture: %v", err)
+			}
+			got := runMutate(t, newMutateTestTool(t, root), map[string]any{
+				"operations": []any{replaceOperation(tt.old, "x\n")},
+			})
+			if got.OperationsFailed != 1 {
+				t.Fatalf("OperationsFailed = %d, want 1; output=%q", got.OperationsFailed, got.Output)
+			}
+			if hasNote := strings.Contains(got.Output, required); hasNote != tt.wantRequired {
+				t.Fatalf("CRLF note = %v, want %v; output=%q", hasNote, tt.wantRequired, got.Output)
+			}
+			if hasNote := strings.Contains(got.Output, mixed); hasNote != tt.wantMixed {
+				t.Fatalf("mixed note = %v, want %v; output=%q", hasNote, tt.wantMixed, got.Output)
+			}
+			assertFile(t, path, tt.initial)
+		})
+	}
+}
+
+// TestMutateWriteLineEndings covers line-ending preservation on write and
+// create: an existing CRLF-dominant file adopts CRLF for LF-only content,
+// explicit CR content is written verbatim, create is untouched, and dominance
+// follows each file's on-disk original while replace sees current content.
+func TestMutateWriteLineEndings(t *testing.T) {
+	tests := []struct {
+		name       string
+		initial    string
+		seeded     bool
+		operations []any
+		want       string
+		wantPath   string // defaults to note.txt
+	}{
+		{
+			name:       "write LF content over CRLF-dominant file gives CRLF",
+			initial:    "one\r\ntwo\r\n",
+			seeded:     true,
+			operations: []any{writeOperation("three\nfour\n")},
+			want:       "three\r\nfour\r\n",
+		},
+		{
+			name:       "write explicit CRLF content is written as given",
+			initial:    "one\r\ntwo\r\n",
+			seeded:     true,
+			operations: []any{writeOperation("three\r\nfour\r\n")},
+			want:       "three\r\nfour\r\n",
+		},
+		{
+			name:       "write explicit lone CR content is written as given",
+			initial:    "one\r\ntwo\r\n",
+			seeded:     true,
+			operations: []any{writeOperation("three\rfour\n")},
+			want:       "three\rfour\n",
+		},
+		{
+			name:       "write LF content over LF file stays LF",
+			initial:    "one\ntwo\n",
+			seeded:     true,
+			operations: []any{writeOperation("three\nfour\n")},
+			want:       "three\nfour\n",
+		},
+		{
+			name:       "write new file keeps LF",
+			operations: []any{writeOperation("a\nb\n")},
+			want:       "a\nb\n",
+		},
+		{
+			name:       "write over CRLF-dominant file without trailing newline converts",
+			initial:    "one\r\ntwo",
+			seeded:     true,
+			operations: []any{writeOperation("a\nb")},
+			want:       "a\r\nb",
+		},
+		{
+			name:       "write over tied file keeps LF",
+			initial:    "one\r\ntwo\n",
+			seeded:     true,
+			operations: []any{writeOperation("a\nb\n")},
+			want:       "a\nb\n",
+		},
+		{
+			name:       "write after write in one batch uses the original",
+			initial:    "one\ntwo\n",
+			seeded:     true,
+			operations: []any{writeOperation("r\r\nq\r\n"), writeOperation("c\nd\n")},
+			want:       "c\nd\n",
+		},
+		{
+			name:       "delete then write keeps the original path dominance",
+			initial:    "one\r\ntwo\r\n",
+			seeded:     true,
+			operations: []any{map[string]any{"type": "delete_file", "path": "note.txt"}, writeOperation("a\nb\n")},
+			want:       "a\r\nb\r\n",
+		},
+		{
+			name:    "move then write sees no destination original",
+			initial: "one\r\ntwo\r\n",
+			seeded:  true,
+			operations: []any{
+				map[string]any{"type": "move", "from": "note.txt", "to": "moved.txt"},
+				map[string]any{"type": "write", "path": "moved.txt", "content": "a\nb\n"},
+			},
+			want:     "a\nb\n",
+			wantPath: "moved.txt",
+		},
+		{
+			name:       "replace after write uses current content dominance",
+			initial:    "x\n",
+			seeded:     true,
+			operations: []any{writeOperation("r\r\n"), replaceOperation("r", "p\nq")},
+			want:       "p\r\nq\r\n",
+		},
+		{
+			name:       "create keeps LF",
+			operations: []any{createOperation("a\nb\n")},
+			want:       "a\nb\n",
+		},
+		{
+			name:       "create keeps CRLF",
+			operations: []any{createOperation("a\r\nb\r\n")},
+			want:       "a\r\nb\r\n",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			root := t.TempDir()
+			path := filepath.Join(root, "note.txt")
+			if tt.seeded {
+				if err := os.WriteFile(path, []byte(tt.initial), 0o644); err != nil {
+					t.Fatalf("write fixture: %v", err)
+				}
+			}
+			got := runMutate(t, newMutateTestTool(t, root), map[string]any{"operations": tt.operations})
+			if got.OperationsFailed != 0 {
+				t.Fatalf("mutate failed: %#v", got)
+			}
+			wantPath := "note.txt"
+			if tt.wantPath != "" {
+				wantPath = tt.wantPath
+			}
+			assertFile(t, filepath.Join(root, wantPath), tt.want)
+		})
+	}
+}
+
+// TestMutateAssertionLineEndings covers the assertion LF fallback: raw bytes
+// are counted first, so guards that catch a bare CR stay strict, and LF text
+// that only exists in the LF view still counts.
+func TestMutateAssertionLineEndings(t *testing.T) {
+	tests := []struct {
+		name       string
+		initial    string
+		seeded     bool
+		operations []any
+		want       string
+		wantError  string
+		wantAlso   string
+	}{
+		{
+			name:       "assert_present LF text after write normalization",
+			initial:    "one\r\ntwo\r\n",
+			seeded:     true,
+			operations: []any{withAssertPresent(writeOperation("a\nb\n"), "a\nb")},
+			want:       "a\r\nb\r\n",
+		},
+		{
+			name:       "assert_present LF text after replace normalization",
+			initial:    "a\r\nb\r\n",
+			seeded:     true,
+			operations: []any{withAssertPresent(replaceOperation("a", "X\nY"), "X\nY")},
+			want:       "X\r\nY\r\nb\r\n",
+		},
+		{
+			name:       "assert_absent LF text fails on the CRLF form",
+			initial:    "a\r\nb\r\n",
+			seeded:     true,
+			operations: []any{withAssertAbsent(writeOperation("a\r\nb\r\n"), "a\nb")},
+			wantError:  "assert_absent failed",
+			wantAlso:   "found 1 matches",
+		},
+		{
+			name:       "assert_absent keeps the raw split CR guard",
+			initial:    "x\r\n",
+			seeded:     true,
+			operations: []any{withAssertAbsent(writeOperation("x\r\n"), "x\r")},
+			wantError:  "assert_absent failed",
+			wantAlso:   "found 1 matches",
+		},
+		{
+			name:       "assert_present CRLF text matches an LF file",
+			initial:    "a\nb\n",
+			seeded:     true,
+			operations: []any{withAssertPresent(writeOperation("a\nb\n"), "a\r\nb")},
+			want:       "a\nb\n",
+		},
+		{
+			name:       "LF file assertions unchanged",
+			initial:    "a\nb\n",
+			seeded:     true,
+			operations: []any{withAssertPresent(withAssertAbsent(replaceOperation("a", "A"), "zzz"), "A\nb")},
+			want:       "A\nb\n",
+		},
+		{
+			name:       "empty assert_present still passes",
+			initial:    "a\n",
+			seeded:     true,
+			operations: []any{withAssertPresent(writeOperation("a\n"), "")},
+			want:       "a\n",
+		},
+		{
+			name:       "empty assert_absent still fails",
+			initial:    "a\n",
+			seeded:     true,
+			operations: []any{withAssertAbsent(writeOperation("a\n"), "")},
+			wantError:  "assert_absent failed",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			root := t.TempDir()
+			path := filepath.Join(root, "note.txt")
+			if tt.seeded {
+				if err := os.WriteFile(path, []byte(tt.initial), 0o644); err != nil {
+					t.Fatalf("write fixture: %v", err)
+				}
+			}
+			got := runMutate(t, newMutateTestTool(t, root), map[string]any{"operations": tt.operations})
+			if tt.wantError != "" {
+				if got.OperationsFailed != 1 {
+					t.Fatalf("OperationsFailed = %d, want 1; output=%q", got.OperationsFailed, got.Output)
+				}
+				if !strings.Contains(got.Output, tt.wantError) {
+					t.Fatalf("Output = %q, want substring %q", got.Output, tt.wantError)
+				}
+				if tt.wantAlso != "" && !strings.Contains(got.Output, tt.wantAlso) {
+					t.Fatalf("Output = %q, want substring %q", got.Output, tt.wantAlso)
+				}
+				assertFile(t, path, tt.initial)
+				return
+			}
+			if got.OperationsFailed != 0 {
+				t.Fatalf("mutate failed: %#v", got)
+			}
+			assertFile(t, path, tt.want)
 		})
 	}
 }
@@ -1737,6 +2220,9 @@ func TestMutatePlanPhaseFailureAccounting(t *testing.T) {
 }
 
 func TestMutateCommitPhaseFailureAccounting(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("directory permissions are not enforced on windows")
+	}
 	if os.Geteuid() == 0 {
 		t.Skip("test requires non-root")
 	}
@@ -2123,9 +2609,121 @@ func TestMutateMovePreservesFileMode(t *testing.T) {
 			if err != nil {
 				t.Fatalf("stat dst: %v", err)
 			}
+			if runtime.GOOS == "windows" {
+				t.Skip("file modes are synthesized from the read-only attribute on windows")
+			}
 			if info.Mode().Perm() != tt.mode {
 				t.Errorf("dst mode = %o, want %o", info.Mode().Perm(), tt.mode)
 			}
 		})
+	}
+}
+
+// TestMutateResultPathsUseForwardSlashesOnWindows pins D9: mutate result path
+// fields use forward slashes while error text keeps the native form.
+func TestMutateResultPathsUseForwardSlashesOnWindows(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("forward-slash result paths are Windows-specific; filepath.ToSlash is a no-op elsewhere")
+	}
+	root := t.TempDir()
+	sub := filepath.Join(root, "sub")
+	if err := os.Mkdir(sub, 0o755); err != nil {
+		t.Fatalf("mkdir sub: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(sub, "note.txt"), []byte("one\ntwo\n"), 0o644); err != nil {
+		t.Fatalf("write note: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(sub, "old.txt"), []byte("move\n"), 0o644); err != nil {
+		t.Fatalf("write old: %v", err)
+	}
+	toolDef := newMutateTestTool(t, root)
+
+	got := runMutate(t, toolDef, map[string]any{
+		"operations": []any{
+			map[string]any{"type": "create", "path": `sub\new.txt`, "content": "new\n"},
+			map[string]any{"type": "write", "path": `sub\written.txt`, "content": "written\n"},
+			map[string]any{"type": "replace", "path": `sub\note.txt`, "old_string": "one", "new_string": "ONE"},
+			map[string]any{"type": "delete_file", "path": `sub\written.txt`},
+			map[string]any{"type": "move", "from": `sub\old.txt`, "to": `sub\moved.txt`},
+		},
+	})
+	if got.OperationsFailed != 0 {
+		t.Fatalf("mutate failed: %#v", got)
+	}
+	if !slices.Equal(got.Created, []string{"sub/new.txt", "sub/written.txt"}) {
+		t.Errorf("Created = %v, want [sub/new.txt sub/written.txt]", got.Created)
+	}
+	if !slices.Equal(got.Modified, []string{"sub/note.txt"}) {
+		t.Errorf("Modified = %v, want [sub/note.txt]", got.Modified)
+	}
+	if !slices.Equal(got.Deleted, []string{"sub/written.txt"}) {
+		t.Errorf("Deleted = %v, want [sub/written.txt]", got.Deleted)
+	}
+	wantMoved := []MoveResult{{From: "sub/old.txt", To: "sub/moved.txt"}}
+	if !slices.Equal(got.Moved, wantMoved) {
+		t.Errorf("Moved = %v, want %v", got.Moved, wantMoved)
+	}
+	for _, key := range []string{"sub/new.txt", "sub/note.txt", "sub/moved.txt"} {
+		if got.FileHashes[key] == "" {
+			t.Errorf("FileHashes = %#v, want entry for %q", got.FileHashes, key)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(sub, "moved.txt")); err != nil {
+		t.Errorf("native move target missing: %v", err)
+	}
+
+	// A later failure keeps earlier operation results, whose path fields are
+	// slash form; the error text names the missing file natively.
+	failed := runMutate(t, toolDef, map[string]any{
+		"operations": []any{
+			map[string]any{"type": "create", "path": `sub\created2.txt`, "content": "x\n"},
+			map[string]any{"type": "move", "from": `sub\moved.txt`, "to": `sub\renamed.txt`},
+			map[string]any{"type": "replace", "path": `sub\missing.txt`, "old_string": "x", "new_string": "y"},
+		},
+	})
+	if failed.OperationsFailed != 1 {
+		t.Fatalf("mutate failure = %#v", failed)
+	}
+	if !strings.Contains(failed.Output, `sub\missing.txt`) {
+		t.Errorf("error output %q does not contain native path %q", failed.Output, `sub\missing.txt`)
+	}
+	if len(failed.OperationResults) != 2 {
+		t.Fatalf("OperationResults = %v, want 2 entries", failed.OperationResults)
+	}
+	for _, op := range failed.OperationResults {
+		for _, field := range []string{op.Path, op.ResolvedPath, op.From, op.To} {
+			if strings.Contains(field, `\`) {
+				t.Errorf("operation %d path field %q contains a backslash", op.Index, field)
+			}
+		}
+	}
+}
+
+// TestMutateGeneratedPathsUseForwardSlashesOnWindows pins D9 for Paths and
+// FileHashes, which a successful call trims from the envelope.
+func TestMutateGeneratedPathsUseForwardSlashesOnWindows(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("forward-slash result paths are Windows-specific; filepath.ToSlash is a no-op elsewhere")
+	}
+	root := t.TempDir()
+	nativePath := filepath.Join(root, "sub", "note.txt")
+	planner := &mutatePlanner{
+		env: Env{WorkDir: root},
+		states: map[string]*mutateFileState{
+			nativePath: {
+				path:        nativePath,
+				displayPath: `sub\note.txt`,
+				exists:      true,
+				content:     []byte("note\n"),
+				touched:     true,
+			},
+		},
+	}
+	planner.finalizeResult()
+	if !slices.Equal(planner.result.Paths, []string{"sub/note.txt"}) {
+		t.Errorf("Paths = %v, want [sub/note.txt]", planner.result.Paths)
+	}
+	if hash, ok := planner.result.FileHashes["sub/note.txt"]; !ok || hash != FileContentHash([]byte("note\n")) {
+		t.Errorf("FileHashes = %#v, want entry for sub/note.txt", planner.result.FileHashes)
 	}
 }

@@ -257,6 +257,7 @@ func TestAuthResolverKeepsRefreshedTokenWhenSaveFails(t *testing.T) {
 	if os.Geteuid() == 0 {
 		t.Skip("file permissions do not restrict root")
 	}
+	skipIfChmodDoesNotBlockWrites(t)
 
 	dir := t.TempDir()
 	path := filepath.Join(dir, "token.json")
@@ -369,6 +370,7 @@ func TestAuthResolverUsesRetainedTokenAfterFailedSave(t *testing.T) {
 	if os.Geteuid() == 0 {
 		t.Skip("file permissions do not restrict root")
 	}
+	skipIfChmodDoesNotBlockWrites(t)
 
 	dir := t.TempDir()
 	path := filepath.Join(dir, "token.json")
@@ -543,6 +545,7 @@ func TestAuthResolverTransientStatErrorKeepsRetainedToken(t *testing.T) {
 	if os.Geteuid() == 0 {
 		t.Skip("file permissions do not restrict root")
 	}
+	skipIfChmodDoesNotBlockWrites(t)
 
 	dir := t.TempDir()
 	path := filepath.Join(dir, "token.json")

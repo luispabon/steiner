@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -155,6 +156,44 @@ func TestDedupeAttachmentsMatchesEarlierReadsAndDuplicatePaths(t *testing.T) {
 			}
 		}
 	})
+}
+
+// TestDedupeAttachmentsNormalizesSlashSeparatedReadPathOnWindows pins the
+// nested-path regression: the transcript read result carries a slash-separated
+// path on Windows while attachmentCandidates keys by native DisplayPath, so
+// without converting back to native separators the duplicate attachment stays.
+// read.go emits an absolute slash path; the relative case stays covered because
+// a Windows transcript recorded before that fix still holds the old form.
+func TestDedupeAttachmentsNormalizesSlashSeparatedReadPathOnWindows(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("slash-separated read result paths are Windows-specific; filepath.FromSlash is a no-op elsewhere")
+	}
+	workDir := t.TempDir()
+	content := "package main\n"
+	displayPath := filepath.Join("sub", "note.txt")
+	tests := []struct {
+		name     string
+		readPath string
+	}{
+		{name: "absolute slash path", readPath: filepath.ToSlash(filepath.Join(workDir, displayPath))},
+		{name: "pre-fix relative slash path", readPath: filepath.ToSlash(displayPath)},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			files := []advisorFile{{DisplayPath: displayPath, Content: content, TotalBytes: len(content)}}
+			message := attachmentReadMessage(t, "r1", content, func(r *builtin.ReadResult) {
+				r.Path = tc.readPath
+			})
+
+			got := dedupeAttachments(files, []provider.Message{message}, nil, workDir)
+			if !got[0].Deduped {
+				t.Fatal("slash read Path did not dedupe the matching attachment")
+			}
+			if got[0].Content != "" {
+				t.Fatalf("content = %q, want cleared", got[0].Content)
+			}
+		})
+	}
 }
 
 func TestAdvisorFilesRenderedLenMatchesRender(t *testing.T) {

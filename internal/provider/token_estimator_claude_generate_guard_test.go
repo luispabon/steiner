@@ -124,9 +124,7 @@ func TestClaudeTokenCaptureGenerateDirWithin(t *testing.T) {
 		{"dangling-link", filepath.Join(fixture, "missing")},
 	}
 	for _, l := range links {
-		if err := os.Symlink(l.target, filepath.Join(base, l.name)); err != nil {
-			t.Fatalf("symlink %s: %v", l.name, err)
-		}
+		mustSymlink(t, l.target, filepath.Join(base, l.name))
 	}
 	tests := []struct {
 		name    string
@@ -236,9 +234,7 @@ func TestClaudeTokenGenerateDestinations(t *testing.T) {
 				t.Fatalf("create output: %v", err)
 			}
 			for name, target := range tc.links {
-				if err := os.Symlink(target, filepath.Join(tc.out, name)); err != nil {
-					t.Fatalf("symlink %s: %v", name, err)
-				}
+				mustSymlink(t, target, filepath.Join(tc.out, name))
 			}
 			before := claudeTreeSnapshot(t, base)
 			err := claudeGenerateCheckDests(tc.out, fixture, files)

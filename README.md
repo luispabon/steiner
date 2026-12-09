@@ -67,5 +67,6 @@ See [sandboxing and approvals](docs/user/sandboxing.md).
 ## Documentation
 
 - [Quickstart](docs/user/quickstart.md)
+- [Windows](docs/user/windows.md)
 - [User manual](docs/index.md)
 - [Internals](docs/internals/index.md)

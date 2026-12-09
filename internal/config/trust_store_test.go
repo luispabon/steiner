@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -98,6 +99,9 @@ func TestReadTrustStore(t *testing.T) {
 	})
 
 	t.Run("unreadable file is a hard error", func(t *testing.T) {
+		if runtime.GOOS == "windows" {
+			t.Skip("chmod does not deny reads on windows; mode bits come from the read-only attribute")
+		}
 		if os.Geteuid() == 0 {
 			t.Skip("running as root bypasses permission bits")
 		}
@@ -133,16 +137,18 @@ func TestWriteTrustStorePermissions(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Stat(nested): %v", err)
 	}
-	if mode := dirInfo.Mode().Perm(); mode != 0o700 {
-		t.Errorf("dir perm = %o, want %o", mode, 0o700)
-	}
-
 	fileInfo, err := os.Stat(path)
 	if err != nil {
 		t.Fatalf("Stat(path): %v", err)
 	}
-	if mode := fileInfo.Mode().Perm(); mode != 0o600 {
-		t.Errorf("file perm = %o, want %o", mode, 0o600)
+	// Windows synthesizes permission bits from the read-only attribute.
+	if runtime.GOOS != "windows" {
+		if mode := dirInfo.Mode().Perm(); mode != 0o700 {
+			t.Errorf("dir perm = %o, want %o", mode, 0o700)
+		}
+		if mode := fileInfo.Mode().Perm(); mode != 0o600 {
+			t.Errorf("file perm = %o, want %o", mode, 0o600)
+		}
 	}
 }
 

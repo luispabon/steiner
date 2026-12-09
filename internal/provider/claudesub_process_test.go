@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -656,11 +657,14 @@ func TestClaudeSubStdoutRecorder(t *testing.T) {
 	if string(got) != want {
 		t.Errorf("recorded bytes = %q, want %q", got, want)
 	}
-	if info, err := os.Stat(path); err != nil || info.Mode().Perm() != 0o600 {
-		t.Fatalf("recording file mode = %v, want 0600", err)
-	}
-	if info, err := os.Stat(root); err != nil || info.Mode().Perm() != 0o700 {
-		t.Fatalf("recording directory mode = %v, want 0700", err)
+	// Windows synthesizes mode bits from file attributes, so only Unix reports 0600 and 0700.
+	if runtime.GOOS != "windows" {
+		if info, err := os.Stat(path); err != nil || info.Mode().Perm() != 0o600 {
+			t.Fatalf("recording file mode = %v, want 0600", err)
+		}
+		if info, err := os.Stat(root); err != nil || info.Mode().Perm() != 0o700 {
+			t.Fatalf("recording directory mode = %v, want 0700", err)
+		}
 	}
 	entries, err := os.ReadDir(filepath.Dir(root))
 	if err != nil {

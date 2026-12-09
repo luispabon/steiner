@@ -30,6 +30,7 @@ func coreToolDefinitions(cfg config.Config, workDir string, displaySink output.E
 	excluder := tool.NewWorkspaceExcluder(workDir, cfg.Paths.ExcludePaths, cfg.Paths.ExcludePatterns)
 	env := builtin.Env{
 		WorkDir:                  workDir,
+		BashPath:                 cfg.Shell.BashPath,
 		PathPolicy:               &pp,
 		Excluder:                 &excluder,
 		BashTimeoutCap:           time.Duration(cfg.Limits.ToolTimeouts["bash"].Duration()),

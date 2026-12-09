@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -67,7 +68,7 @@ func TestBashTool(t *testing.T) {
 
 	t.Run("respects cwd", func(t *testing.T) {
 		resultI, err := toolDef.Handler(ctx, map[string]any{
-			"command": "pwd",
+			"command": bashPwdCommand(),
 			"cwd":     ".",
 		})
 		if err != nil {
@@ -77,23 +78,34 @@ func TestBashTool(t *testing.T) {
 		if !ok {
 			t.Fatalf("result type = %T, want *BashResult", resultI)
 		}
+		// Production runs bash in the policy root as spelled, while EvalSymlinks
+		// returns the long form, so compare the two by file identity.
 		wantDir, err := filepath.EvalSymlinks(tmpDir)
 		if err != nil {
 			t.Fatalf("EvalSymlinks: %v", err)
 		}
+
 		pwdOut := strings.TrimSpace(result.Output)
-		if pwdOut != wantDir {
+		gotInfo, err := os.Stat(pwdOut)
+		if err != nil {
+			t.Fatalf("pwd output = %q, want %q: stat: %v", pwdOut, wantDir, err)
+		}
+		wantInfo, err := os.Stat(wantDir)
+		if err != nil {
+			t.Fatalf("stat %q: %v", wantDir, err)
+		}
+		if !os.SameFile(gotInfo, wantInfo) {
 			t.Fatalf("pwd output = %q, want %q", pwdOut, wantDir)
 		}
 	})
 
 	t.Run("truncates output", func(t *testing.T) {
 		resultI, err := toolDef.Handler(ctx, map[string]any{
-			"command":          "python3 -c \"print('x'*50000)\"",
+			"command":          "head -c 50000 /dev/zero | tr '\\0' x",
 			"max_output_bytes": 100,
 		})
 		if err != nil {
-			t.Skipf("python3 not available or error: %v", err)
+			t.Fatalf("unexpected error: %v", err)
 		}
 		result, ok := resultI.(*BashResult)
 		if !ok {
@@ -144,6 +156,50 @@ func TestBashTool(t *testing.T) {
 // ResolvedSandbox decision found in context: it calls WrapCommandMode with the
 // baked-in readOnlyProject value, and never needs a readOnlyProject bool of its
 // own to pass alongside it.
+func TestBashToolConfiguredPathReachesSessionWrapper(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("copying Git Bash without its install layout cannot reliably run on Windows")
+	}
+	policy := tool.NewPathPolicy(t.TempDir(), config.PathsConfig{})
+	defaultLaunch, err := resolveBashLaunch("")
+	if err != nil {
+		t.Skipf("bash unavailable: %v", err)
+	}
+	configuredPath := filepath.Join(t.TempDir(), "configured-bash")
+	copyExecutable(t, defaultLaunch.Path, configuredPath)
+	launch, err := resolveBashLaunch(configuredPath)
+	if err != nil {
+		t.Fatalf("resolve configured bash path: %v", err)
+	}
+	if launch.Path == defaultLaunch.Path {
+		t.Fatalf("resolver path = %q, want configured path distinct from default %q", launch.Path, defaultLaunch.Path)
+	}
+	var got string
+	wrapper := commandWrapperFunc(func(cmd *exec.Cmd, _ bool) (*exec.Cmd, error) {
+		got = cmd.Path
+		return cmd, nil
+	})
+	toolDef := NewBashTool(Env{PathPolicy: &policy, BashPath: configuredPath})
+	ctx := context.WithValue(context.Background(), tool.SandboxWrapperKey{}, tool.ResolvedSandbox{Wrapper: wrapper})
+	if _, err := toolDef.Handler(ctx, map[string]any{"command": "true"}); err != nil {
+		t.Fatalf("Handler: %v", err)
+	}
+	if got == "" {
+		t.Fatal("command wrapper was not called")
+	}
+	if got != launch.Path {
+		t.Errorf("wrapper command path = %q, want resolver path %q", got, launch.Path)
+	}
+}
+
+type commandWrapperFunc func(*exec.Cmd, bool) (*exec.Cmd, error)
+
+func (f commandWrapperFunc) Enabled() bool { return true }
+
+func (f commandWrapperFunc) WrapCommandMode(cmd *exec.Cmd, readOnlyProject bool) (*exec.Cmd, error) {
+	return f(cmd, readOnlyProject)
+}
+
 func TestBashToolUsesResolvedSandboxWrapper(t *testing.T) {
 	policy := tool.NewPathPolicy(t.TempDir(), config.PathsConfig{})
 

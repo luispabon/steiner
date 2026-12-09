@@ -5,15 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
-	"time"
 
 	"github.com/luispabon/steiner/internal/filelock"
 )
-
-// streamLockTimeout bounds how long a protected mutation waits for another
-// process's stream lock. Diagnostics is best effort, so a skipped record costs
-// less than an append parked behind a peer that holds the lock.
-const streamLockTimeout = 100 * time.Millisecond
 
 // streamLock is the part of a stream file lock the writer uses. It is an
 // interface so a test can present the degraded lock filelock returns only when

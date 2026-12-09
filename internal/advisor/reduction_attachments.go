@@ -69,7 +69,7 @@ func dedupeAttachments(files []advisorFile, transcript []provider.Message, stage
 		if !ok {
 			continue
 		}
-		pending -= dedupeMatchingFiles(cloned, byPath[relDisplayPath(workDir, key.path)], key.output)
+		pending -= dedupeMatchingFiles(cloned, byPath[readResultDisplayPath(workDir, key.path)], key.output)
 	}
 	return cloned
 }

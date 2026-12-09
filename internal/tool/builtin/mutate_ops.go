@@ -1,7 +1,6 @@
 package builtin
 
 import (
-	"bytes"
 	"errors"
 	"fmt"
 	"os"
@@ -30,7 +29,7 @@ func (p *mutatePlanner) planCreate(index int, op MutateOperation) error {
 	state.isDir = false
 	state.content = []byte(op.Content)
 	state.touched = true
-	p.result.Created = appendUnique(p.result.Created, state.displayPath)
+	p.result.Created = appendUnique(p.result.Created, filepath.ToSlash(state.displayPath))
 	if err := p.recordTextOperation(index, op, state, 0, 1); err != nil {
 		return err
 	}
@@ -57,12 +56,12 @@ func (p *mutatePlanner) planWrite(index int, op MutateOperation) error {
 	wasExisting := state.exists
 	state.exists = true
 	state.isDir = false
-	state.content = []byte(op.Content)
+	state.content = normalizeMutateWrite([]byte(op.Content), state.original)
 	state.touched = true
 	if wasExisting {
-		p.result.Modified = appendUnique(p.result.Modified, state.displayPath)
+		p.result.Modified = appendUnique(p.result.Modified, filepath.ToSlash(state.displayPath))
 	} else {
-		p.result.Created = appendUnique(p.result.Created, state.displayPath)
+		p.result.Created = appendUnique(p.result.Created, filepath.ToSlash(state.displayPath))
 	}
 	if err := p.recordTextOperation(index, op, state, 0, 1); err != nil {
 		return err
@@ -84,23 +83,21 @@ func (p *mutatePlanner) planReplace(index int, op MutateOperation) error {
 	if op.OldString == "" {
 		return fmt.Errorf("mutate: operation %d replace: old_string is empty", index)
 	}
-	oldBytes := []byte(op.OldString)
-	matchCount := bytes.Count(state.content, oldBytes)
+	matches := findMutateMatches(state.content, op.OldString)
+	matchCount := len(matches)
 	switch {
 	case matchCount == 0:
 		return p.matchFailure(errors.New(buildNoMatchDiagnostics(fmt.Sprintf("mutate: operation %d replace", index), state.content, op.OldString, state.path)), state, op)
 	case matchCount > 1 && !op.ReplaceAll:
-		return p.matchFailure(errors.New(buildAmbiguousDiagnostics(fmt.Sprintf("mutate: operation %d replace", index), state.content, op.OldString, matchCount, state.path)), state, op)
+		return p.matchFailure(errors.New(buildAmbiguousDiagnostics(fmt.Sprintf("mutate: operation %d replace", index), state.content, matches, state.path)), state, op)
 	}
-	firstMatch := bytes.Index(state.content, oldBytes)
-	anchorLine := lineNumberAt(state.content, firstMatch)
-	if op.ReplaceAll {
-		state.content = bytes.ReplaceAll(state.content, oldBytes, []byte(op.NewString))
-	} else {
-		state.content = bytes.Replace(state.content, oldBytes, []byte(op.NewString), 1)
+	if !op.ReplaceAll {
+		matches = matches[:1]
 	}
+	anchorLine := lineNumberAt(state.content, matches[0].start)
+	state.content = applyMutateMatches(state.content, matches, op.NewString)
 	state.touched = true
-	p.result.Modified = appendUnique(p.result.Modified, state.displayPath)
+	p.result.Modified = appendUnique(p.result.Modified, filepath.ToSlash(state.displayPath))
 	if err := p.recordTextOperation(index, op, state, matchCount, anchorLine); err != nil {
 		return err
 	}
@@ -124,7 +121,7 @@ func (p *mutatePlanner) planDelete(index int, op MutateOperation) error {
 	state.exists = false
 	state.content = nil
 	state.touched = true
-	p.result.Deleted = appendUnique(p.result.Deleted, state.displayPath)
+	p.result.Deleted = appendUnique(p.result.Deleted, filepath.ToSlash(state.displayPath))
 	return nil
 }
 
@@ -160,7 +157,7 @@ func (p *mutatePlanner) planMove(index int, op MutateOperation) error {
 	from.exists = false
 	from.content = nil
 	from.touched = true
-	p.result.Moved = append(p.result.Moved, MoveResult{From: from.displayPath, To: to.displayPath})
+	p.result.Moved = append(p.result.Moved, MoveResult{From: filepath.ToSlash(from.displayPath), To: filepath.ToSlash(to.displayPath)})
 	if err := p.recordMovedOperation(index, op, to); err != nil {
 		return err
 	}
@@ -193,14 +190,14 @@ func verifyParentDirExists(path string, isSandboxTmpPath bool, state *mutateFile
 func verifyAssertions(index int, op MutateOperation, state *mutateFileState) ([]MutateAssertionResult, error) {
 	assertions := make([]MutateAssertionResult, 0, len(op.AssertPresent)+len(op.AssertAbsent))
 	for _, text := range op.AssertPresent {
-		matches := bytes.Count(state.content, []byte(text))
+		matches := countAssertionMatches(state.content, text)
 		if matches == 0 {
 			return nil, fmt.Errorf("mutate: operation %d %s: assert_present failed on %s for %q", index, op.Type, state.displayPath, text)
 		}
 		assertions = append(assertions, MutateAssertionResult{Kind: "present", Text: text, Matches: matches})
 	}
 	for _, text := range op.AssertAbsent {
-		matches := bytes.Count(state.content, []byte(text))
+		matches := countAssertionMatches(state.content, text)
 		if matches != 0 {
 			return nil, fmt.Errorf("mutate: operation %d %s: assert_absent failed on %s for %q; found %d matches", index, op.Type, state.displayPath, text, matches)
 		}

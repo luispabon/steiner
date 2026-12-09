@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -130,7 +131,7 @@ func TestBashToolStartsInWorkDir(t *testing.T) {
 	policy := tool.NewPathPolicy(workDir, config.PathsConfig{})
 	toolDef := NewBashTool(Env{WorkDir: workDir, PathPolicy: &policy})
 	resultI, err := toolDef.Handler(withUnsandboxedWrapper(context.Background()), map[string]any{
-		"command": "pwd",
+		"command": bashPwdCommand(),
 	})
 	if err != nil {
 		t.Fatalf("Handler() error = %v", err)
@@ -142,8 +143,8 @@ func TestBashToolStartsInWorkDir(t *testing.T) {
 	if result.ExitCode != 0 {
 		t.Fatalf("ExitCode = %d, output = %q", result.ExitCode, result.Output)
 	}
-	if want := workDir + "\n"; result.Output != want {
-		t.Errorf("Output = %q, want %q", result.Output, want)
+	if got, want := strings.TrimSpace(result.Output), workDir; got != want {
+		t.Errorf("Output = %q, want %q", got, want)
 	}
 }
 
@@ -179,7 +180,8 @@ func TestBashToolCWDIsLiteral(t *testing.T) {
 		{name: "single quotes", dir: "dir 'single' quotes"},
 		{name: "double quotes", dir: `dir "double" quotes`},
 		{name: "backslash", dir: `dir back\slash`},
-		{name: "glob metacharacters", dir: "dir * ? [abc] ~root"},
+		{name: "glob metacharacters", dir: "dir [abc] ~root"},
+		{name: "wildcard characters", dir: "dir * ?"},
 		{name: "shell operators", dir: "dir; touch " + marker + " & true"},
 		{name: "newline", dir: "dir\nnewline"},
 		{name: "tab", dir: "dir\ttab"},
@@ -191,6 +193,9 @@ func TestBashToolCWDIsLiteral(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			if runtime.GOOS == "windows" && (tt.name == "double quotes" || tt.name == "backslash" || tt.name == "wildcard characters" || tt.name == "newline" || tt.name == "tab") {
+				t.Skipf("Windows does not allow characters in the %s file name", tt.name)
+			}
 			wantDir := filepath.Join(root, tt.dir)
 			if err := os.MkdirAll(wantDir, 0o755); err != nil {
 				t.Fatalf("mkdir %q: %v", wantDir, err)
@@ -200,7 +205,7 @@ func TestBashToolCWDIsLiteral(t *testing.T) {
 			t.Cleanup(clearMarkers)
 
 			resultI, err := toolDef.Handler(ctx, map[string]any{
-				"command": `printf 'CWD=<%s>' "$PWD"`,
+				"command": bashPwdCommand(),
 				"cwd":     wantDir,
 			})
 			if err != nil {
@@ -218,7 +223,7 @@ func TestBashToolCWDIsLiteral(t *testing.T) {
 					t.Errorf("cwd was shell-expanded: %q exists", injected)
 				}
 			}
-			if want := "CWD=<" + wantDir + ">"; result.Output != want {
+			if got, want := strings.TrimSpace(result.Output), wantDir; got != want {
 				t.Errorf("Output = %q, want %q", result.Output, want)
 			}
 		})

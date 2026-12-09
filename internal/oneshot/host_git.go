@@ -104,6 +104,25 @@ func gitCommandEnv(ctx context.Context) []string {
 	return os.Environ()
 }
 
+// sameGitDir reports whether a and b name the same directory. Git spells an
+// absolute path from different working directories inconsistently (case, 8.3
+// short names, symlinked parents), so callers compare identity, not bytes. A
+// stat failure returns false, which leaves callers failing closed.
+func sameGitDir(a, b string) bool {
+	if a == b {
+		return true
+	}
+	aInfo, err := os.Stat(a)
+	if err != nil {
+		return false
+	}
+	bInfo, err := os.Stat(b)
+	if err != nil {
+		return false
+	}
+	return os.SameFile(aInfo, bInfo)
+}
+
 // ResolveCommonDir resolves the repository's common Git directory without
 // honoring an inherited GIT_COMMON_DIR pin.
 func ResolveCommonDir(ctx context.Context, root string) (string, error) {

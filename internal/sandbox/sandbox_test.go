@@ -131,9 +131,7 @@ func TestWrapCommandMode_True_CreatesSteinerdDir(t *testing.T) {
 func TestEnsurePlanModeDirs_DoesNotFollowSymlinkedSteiner(t *testing.T) {
 	root := t.TempDir()
 	external := t.TempDir()
-	if err := os.Symlink(external, filepath.Join(root, ".steiner")); err != nil {
-		t.Fatalf("symlink .steiner: %v", err)
-	}
+	mustSymlink(t, external, filepath.Join(root, ".steiner"))
 
 	ensurePlanModeDirs(root)
 
@@ -151,9 +149,7 @@ func TestEnsurePlanModeDirs_DoesNotFollowSymlinkedLeaf(t *testing.T) {
 		t.Fatalf("mkdir .steiner: %v", err)
 	}
 	external := t.TempDir()
-	if err := os.Symlink(external, filepath.Join(root, ".steiner", "plans")); err != nil {
-		t.Fatalf("symlink plans: %v", err)
-	}
+	mustSymlink(t, external, filepath.Join(root, ".steiner", "plans"))
 
 	ensurePlanModeDirs(root)
 
@@ -171,9 +167,7 @@ func TestEnsurePlanModeDirs_DoesNotFollowSymlinkedLeaf(t *testing.T) {
 func TestEnsureDirectoryPath_DoesNotFollowSymlink(t *testing.T) {
 	root := t.TempDir()
 	external := t.TempDir()
-	if err := os.Symlink(external, filepath.Join(root, ".steiner")); err != nil {
-		t.Fatalf("symlink .steiner: %v", err)
-	}
+	mustSymlink(t, external, filepath.Join(root, ".steiner"))
 	if err := EnsureDirectoryPath(root, filepath.Join(root, ".steiner", "home")); err == nil {
 		t.Fatal("expected symlinked .steiner to be rejected")
 	}
@@ -206,6 +200,7 @@ func TestEnsurePlanModeDirs_CreatesNormalDirs(t *testing.T) {
 }
 
 func TestWrapCommand_Enabled_WrapsCommand(t *testing.T) {
+	requireLinuxSandbox(t)
 	restore := stubSandboxHooks(t, func(string) (string, error) {
 		return "/usr/bin/bwrap", nil
 	}, func(string, int) (*sshOverlay, error) {
@@ -400,7 +395,9 @@ func TestWrapCommand_OverlayFailureFallsBack(t *testing.T) {
 	if len(wrapped.ExtraFiles) != 0 {
 		t.Fatalf("expected no overlay files after failure, got %d", len(wrapped.ExtraFiles))
 	}
-	if err := memfd.Close(); err == nil {
+	// ssh_overlay_other.go's Close is a no-op, so only Linux releases the memfd.
+	closeErr := memfd.Close()
+	if runtime.GOOS == "linux" && closeErr == nil {
 		t.Fatal("expected failed overlay memfd to be closed")
 	}
 }
@@ -432,15 +429,19 @@ func TestWrapCommandMode_NilEnv_DoesNotInheritUnfiltered(t *testing.T) {
 			t.Fatalf("wrapped.Env leaked unfiltered host var: %v", wrapped.Env)
 		}
 	}
-	found := false
-	for _, kv := range wrapped.Env {
-		if strings.HasPrefix(kv, "PATH=") {
-			found = true
-			break
+	// Windows spells the variable Path and sandboxEnv matches keys exactly, so
+	// only Linux hosts carry an allowlisted PATH= entry to assert.
+	if runtime.GOOS == "linux" {
+		found := false
+		for _, kv := range wrapped.Env {
+			if strings.HasPrefix(kv, "PATH=") {
+				found = true
+				break
+			}
 		}
-	}
-	if !found {
-		t.Errorf("expected an allowlisted PATH= entry in wrapped.Env, got %v", wrapped.Env)
+		if !found {
+			t.Errorf("expected an allowlisted PATH= entry in wrapped.Env, got %v", wrapped.Env)
+		}
 	}
 }
 
@@ -832,19 +833,20 @@ func TestWrapCommandMode_FailsClosedWhenBwrapUnresolvable(t *testing.T) {
 }
 
 func TestWrapCommandMode_LookupFailingAfterConstructionNeverUnwrapped(t *testing.T) {
+	bwrapPath := filepath.Join(t.TempDir(), "bwrap")
 	calls := 0
 	restore := stubSandboxHooks(t, func(string) (string, error) {
 		calls++
 		if calls > 1 {
 			return "", exec.ErrNotFound
 		}
-		return "/usr/bin/bwrap", nil
+		return bwrapPath, nil
 	}, func(string, int) (*sshOverlay, error) {
 		return nil, nil
 	})
 	defer restore()
 
-	s := New(config.SandboxConfig{Enabled: true}, config.PermissionsConfig{}, "/tmp/workspace", "/tmp/workspace", "/home/user", t.TempDir())
+	s := New(config.SandboxConfig{Enabled: true}, config.PermissionsConfig{}, t.TempDir(), t.TempDir(), t.TempDir(), t.TempDir())
 
 	original := exec.CommandContext(context.Background(), "echo", "hello")
 	wrapped, err := s.WrapCommand(original)
@@ -854,8 +856,8 @@ func TestWrapCommandMode_LookupFailingAfterConstructionNeverUnwrapped(t *testing
 	if wrapped == original {
 		t.Fatal("command returned unwrapped after later lookup failure")
 	}
-	if wrapped.Path != "/usr/bin/bwrap" {
-		t.Errorf("Path = %q, want resolved /usr/bin/bwrap", wrapped.Path)
+	if wrapped.Path != bwrapPath {
+		t.Errorf("Path = %q, want resolved %q", wrapped.Path, bwrapPath)
 	}
 	if calls != 1 {
 		t.Errorf("bwrap lookup calls = %d, want 1 (resolved once at construction)", calls)

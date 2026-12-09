@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -415,9 +416,7 @@ func TestHistoryArchiveAppendTreatsSymlinkedRecallFileAsMissing(t *testing.T) {
 	if err := os.WriteFile(target, recallFileContent(agent.RecallName(entries[0]), entries[0]), 0o600); err != nil {
 		t.Fatalf("WriteFile failed: %v", err)
 	}
-	if err := os.Symlink(target, path); err != nil {
-		t.Fatalf("Symlink failed: %v", err)
-	}
+	mustSymlink(t, target, path)
 
 	if err := archive.Append(context.Background(), source); err != nil {
 		t.Fatalf("Append failed: %v", err)
@@ -435,6 +434,8 @@ func TestHistoryArchiveAppendTreatsSymlinkedRecallFileAsMissing(t *testing.T) {
 // TestHistoryArchiveRecallPointerRequiresExactFile checks the archive earns a
 // pointer only for the exact file WriteRecall would accept. Corrupt content,
 // wrong mode, and a symlinked recall directory keep the plain omitted marker.
+// Windows, which does not check modes, is covered by
+// TestHistoryArchiveRecallPointerAcceptsIdenticalFileOnWindows.
 func TestHistoryArchiveRecallPointerRequiresExactFile(t *testing.T) {
 	entry := agent.RecallEntry{Kind: "tool", Tool: "bash", CallID: "c1", Body: `{"ok":true}`}
 	name := agent.RecallName(entry)
@@ -466,6 +467,9 @@ func TestHistoryArchiveRecallPointerRequiresExactFile(t *testing.T) {
 			name: "wrong mode",
 			prepare: func(t *testing.T, store *Store, id string) {
 				t.Helper()
+				if runtime.GOOS == "windows" {
+					t.Skip("Windows does not check recall file modes; TestHistoryArchiveRecallPointerAcceptsIdenticalFileOnWindows covers acceptance there")
+				}
 				seedRecallFileFor(t, store, id, entry, recallFileContent(name, entry), 0o644)
 			},
 			want: historyToolOmitted,
@@ -483,9 +487,7 @@ func TestHistoryArchiveRecallPointerRequiresExactFile(t *testing.T) {
 				if err := os.WriteFile(body, recallFileContent(name, entry), 0o600); err != nil {
 					t.Fatalf("seed outside recall file: %v", err)
 				}
-				if err := os.Symlink(outside, filepath.Join(sessionDir, recallDirName)); err != nil {
-					t.Fatalf("Symlink failed: %v", err)
-				}
+				mustSymlink(t, outside, filepath.Join(sessionDir, recallDirName))
 			},
 			want: historyToolOmitted,
 		},
@@ -504,6 +506,52 @@ func TestHistoryArchiveRecallPointerRequiresExactFile(t *testing.T) {
 				t.Fatalf("ReadHistory failed: %v", err)
 			}
 			if want := archiveTestHeader + tt.want + "\n\n"; got != want {
+				t.Errorf("archive = %q, want %q", got, want)
+			}
+		})
+	}
+}
+
+// TestHistoryArchiveRecallPointerAcceptsIdenticalFileOnWindows checks the archive
+// earns the pointer for an identical existing file whatever mode Go synthesizes
+// there from the read-only attribute. Unix rejects the same file in the wrong
+// mode case of TestHistoryArchiveRecallPointerRequiresExactFile.
+func TestHistoryArchiveRecallPointerAcceptsIdenticalFileOnWindows(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("Windows synthesizes mode bits, so only Windows can show they are ignored")
+	}
+	entry := agent.RecallEntry{Kind: "tool", Tool: "bash", CallID: "c1", Body: `{"ok":true}`}
+	name := agent.RecallName(entry)
+	source := []agent.Message{{Role: agent.MessageRoleTool, Turn: 1, ToolCallID: "c1", Name: "bash", Content: entry.Body}}
+	tests := []struct {
+		name string
+		mode os.FileMode
+	}{
+		{name: "writable file", mode: 0o600},
+		{name: "read-only file", mode: 0o444},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			store := newArchiveTestStore(t)
+			const id = "sess"
+			path := seedRecallFileFor(t, store, id, entry, recallFileContent(name, entry), tt.mode)
+			info, err := os.Stat(path)
+			if err != nil {
+				t.Fatalf("stat recall file: %v", err)
+			}
+			if got := info.Mode().Perm(); got == fileMode {
+				t.Fatalf("synthesized mode %o equals fileMode, so this file cannot show the mode is ignored", got)
+			}
+
+			archive := NewHistoryArchive(store, func() string { return id })
+			if err := archive.Append(context.Background(), source); err != nil {
+				t.Fatalf("Append failed: %v", err)
+			}
+			got, err := store.ReadHistory(id)
+			if err != nil {
+				t.Fatalf("ReadHistory failed: %v", err)
+			}
+			if want := archiveTestHeader + "[tool result omitted: recall " + name + "]\n\n"; got != want {
 				t.Errorf("archive = %q, want %q", got, want)
 			}
 		})

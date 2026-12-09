@@ -8,6 +8,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -161,8 +162,11 @@ func TestClaudeTokenLedgerReservesBeforeLaunch(t *testing.T) {
 	if rec.Usage == nil || rec.Usage.PromptTotal != 3 {
 		t.Errorf("usage = %+v, want prompt total 3", rec.Usage)
 	}
-	if got := claudeLedgerModeOf(t, claudeLedgerPath(dir)); got != 0o600 {
-		t.Errorf("ledger mode = %o, want 600", got)
+	// Windows synthesizes mode bits from file attributes, so only Unix reports 0600.
+	if runtime.GOOS != "windows" {
+		if got := claudeLedgerModeOf(t, claudeLedgerPath(dir)); got != 0o600 {
+			t.Errorf("ledger mode = %o, want 600", got)
+		}
 	}
 	onDisk := claudeLedgerOnDisk(t, dir)
 	if len(onDisk) != 1 || onDisk[0].Status != claudeLedgerStatusSucceeded {
@@ -673,23 +677,27 @@ func TestClaudeTokenLedgerOpenFailsClosed(t *testing.T) {
 		return func(b []byte) []byte { return []byte(strings.Replace(string(b), from, to, 1)) }
 	}
 	tests := []struct {
-		name   string
-		mode   fs.FileMode
-		tamper func([]byte) []byte
+		name        string
+		mode        fs.FileMode
+		tamper      func([]byte) []byte
+		skipWindows string
 	}{
-		{"truncated", 0o600, func(b []byte) []byte { return b[:len(b)/2] }},
-		{"trailing data", 0o600, func(b []byte) []byte { return append(slices.Clone(b), "{}"...) }},
-		{"unknown field", 0o600, swap(`"schema_version": 1`, `"schema_version": 1, "extra": true`)},
-		{"schema version 2", 0o600, swap(`"schema_version": 1`, `"schema_version": 2`)},
-		{"duplicate top-level key", 0o600, swap(`"schema_version": 1`, `"schema_version": 2, "schema_version": 1`)},
-		{"attempt id gap", 0o600, swap(`"attempt_id": 1`, `"attempt_id": 2`)},
-		{"duplicate attempt key", 0o600, swap(`"attempt_id": 1`, `"attempt_id": 9, "attempt_id": 1`)},
-		{"duplicate request key", 0o600, swap(`"model": "claude-haiku-5-5"`, `"model": "claude-opus-5-5", "model": "claude-haiku-5-5"`)},
-		{"unknown status", 0o600, swap(`"status": "succeeded"`, `"status": "bogus"`)},
-		{"mode 644", 0o644, func(b []byte) []byte { return b }},
+		{"truncated", 0o600, func(b []byte) []byte { return b[:len(b)/2] }, ""},
+		{"trailing data", 0o600, func(b []byte) []byte { return append(slices.Clone(b), "{}"...) }, ""},
+		{"unknown field", 0o600, swap(`"schema_version": 1`, `"schema_version": 1, "extra": true`), ""},
+		{"schema version 2", 0o600, swap(`"schema_version": 1`, `"schema_version": 2`), ""},
+		{"duplicate top-level key", 0o600, swap(`"schema_version": 1`, `"schema_version": 2, "schema_version": 1`), ""},
+		{"attempt id gap", 0o600, swap(`"attempt_id": 1`, `"attempt_id": 2`), ""},
+		{"duplicate attempt key", 0o600, swap(`"attempt_id": 1`, `"attempt_id": 9, "attempt_id": 1`), ""},
+		{"duplicate request key", 0o600, swap(`"model": "claude-haiku-5-5"`, `"model": "claude-opus-5-5", "model": "claude-haiku-5-5"`), ""},
+		{"unknown status", 0o600, swap(`"status": "succeeded"`, `"status": "bogus"`), ""},
+		{"mode 644", 0o644, func(b []byte) []byte { return b }, "the mode 644 row needs exact POSIX permission bits"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			if tt.skipWindows != "" {
+				skipOnWindows(t, tt.skipWindows)
+			}
 			dir := t.TempDir()
 			path := claudeLedgerPath(dir)
 			data := tt.tamper(valid)

@@ -23,25 +23,25 @@ var ErrWorktreeNotDelegation = errors.New("worktree is not delegation-owned")
 // ErrWorktreePathEscape indicates that the worktree path would escape the delegation directory.
 var ErrWorktreePathEscape = errors.New("worktree id escapes the delegation worktrees directory")
 
-// providerRelativeWorktreePath computes a project-relative path for a worktree to expose
-// in the provider result. It returns an empty string if the path cannot be safely resolved
-// as relative to the project root or if it doesn't fall under .steiner/worktrees/.
+// providerRelativeWorktreePath computes a project-relative, slash-separated
+// path for a worktree to expose in the provider result, so the model sees the
+// same form on every platform. It returns an empty string if the path cannot be
+// safely resolved as relative to the project root or if it doesn't fall under
+// .steiner/worktrees/.
 func providerRelativeWorktreePath(projectRoot, worktreePath string) string {
 	if projectRoot == "" || worktreePath == "" {
 		return ""
 	}
 
-	absRoot, err := filepath.Abs(projectRoot)
+	absRoot, err := worktreeRoot(projectRoot)
 	if err != nil {
 		return ""
 	}
-	absRoot = filepath.Clean(absRoot)
 
-	absWorktree, err := filepath.Abs(worktreePath)
+	absWorktree, err := worktreeRoot(worktreePath)
 	if err != nil {
 		return ""
 	}
-	absWorktree = filepath.Clean(absWorktree)
 
 	rel, err := filepath.Rel(absRoot, absWorktree)
 	if err != nil {
@@ -56,7 +56,7 @@ func providerRelativeWorktreePath(projectRoot, worktreePath string) string {
 		return ""
 	}
 
-	return rel
+	return filepath.ToSlash(rel)
 }
 
 // worktreeMu serializes git worktree mutations (add, remove, prune, branch
@@ -148,6 +148,32 @@ func worktreeIdentityHost(ctx context.Context, projectRoot string, options HostG
 	return sanitizeBranchName(parentBranch), processHash, nil
 }
 
+// provisioningErrorDetailLimit bounds how much of git's output a provisioning
+// failure carries into the model-facing delegate error.
+const provisioningErrorDetailLimit = 400
+
+// truncateDetailTail keeps the last max runes of s behind an ellipsis. git's
+// diagnostic line comes last, while the echoed command line (long on Windows
+// worktree paths) comes first, so an over-long detail must drop its head.
+func truncateDetailTail(s string, max int) string {
+	runes := []rune(s)
+	if len(runes) <= max {
+		return s
+	}
+	if max < 3 {
+		return string(runes[len(runes)-max:])
+	}
+	return "..." + string(runes[len(runes)-(max-3):])
+}
+
+// provisionWorktreeFailure wraps a provisioning failure with
+// ErrWorktreeProvisioning while keeping the underlying cause, so git's stderr
+// (for example "fatal: '$GIT_DIR' too big") reaches the caller.
+func provisionWorktreeFailure(err error) error {
+	detail := errors.New(truncateDetailTail(err.Error(), provisioningErrorDetailLimit))
+	return fmt.Errorf("provision worktree: %w", errors.Join(ErrWorktreeProvisioning, detail))
+}
+
 // ProvisionCodeWorktree provisions a new worktree for the given agentID,
 // branching from the current HEAD. It holds worktreeMu for the entire
 // provisioning and verification critical section to serialize concurrent
@@ -162,55 +188,77 @@ func provisionCodeWorktreeHost(ctx context.Context, projectRoot, agentID string,
 	worktreeMu.Lock()
 	defer worktreeMu.Unlock()
 
-	sanitizedBranch, processHash, err := worktreeIdentityHost(ctx, projectRoot, options)
+	// A root that cannot be canonicalized cannot be matched against Git's
+	// worktree paths, so provisioning fails closed rather than clobbering one.
+	root, err := worktreeRoot(projectRoot)
+	if err != nil {
+		return CodeWorktree{}, fmt.Errorf("provision worktree: %w", errors.Join(ErrWorktreeProvisioning, err))
+	}
+
+	sanitizedBranch, processHash, err := worktreeIdentityHost(ctx, root, options)
 	if err != nil {
 		return CodeWorktree{}, err
 	}
 
 	// Construct the nested worktree path and branch name.
 	relID := filepath.Join(processHash, sanitizedBranch, agentID)
-	worktreePath := filepath.Join(projectRoot, ".steiner", "worktrees", relID)
+	worktreePath := filepath.Join(canonicalDelegationWorktreeBase(root), relID)
 	branchName := "delegate/" + strings.ReplaceAll(relID, string(filepath.Separator), "/")
 
 	// Prune stale metadata and remove any existing path at this location.
-	if err := runHostGit(ctx, projectRoot, options, "worktree", "prune"); err != nil {
-		return CodeWorktree{}, fmt.Errorf("provision worktree: %w", ErrWorktreeProvisioning)
+	if err := runHostGit(ctx, root, options, "worktree", "prune"); err != nil {
+		return CodeWorktree{}, provisionWorktreeFailure(err)
 	}
 
 	// Refuse to clobber a path that is still a registered worktree: kept
 	// worktrees may hold uncommitted or unmerged work needed by follow_up.
-	if registered, err := listWorktreeEntriesHost(ctx, projectRoot, options); err == nil {
-		for _, e := range registered {
-			if filepath.Clean(e.Path) == filepath.Clean(worktreePath) {
-				return CodeWorktree{}, fmt.Errorf("provision worktree: %w", errors.Join(ErrWorktreeProvisioning, fmt.Errorf("worktree %s already exists (branch %s); refusing to overwrite", worktreePath, e.Branch)))
+	// samePath folds case on Windows so a differently-cased projectRoot cannot
+	// slip past this check and delete the registered checkout, and
+	// sameWorktreeFile catches alias spellings of the same directory. A
+	// listing error fails closed because the following RemoveAll could destroy
+	// that checkout.
+	registered, err := listWorktreeEntriesHost(ctx, root, options)
+	if err != nil {
+		return CodeWorktree{}, fmt.Errorf("provision worktree: %w", errors.Join(ErrWorktreeProvisioning, fmt.Errorf("list registered worktrees: %w", err)))
+	}
+	for _, e := range registered {
+		same := samePath(e.Path, worktreePath)
+		if !same {
+			var statErr error
+			same, statErr = sameWorktreeFile(e.Path, worktreePath)
+			if statErr != nil {
+				return CodeWorktree{}, fmt.Errorf("provision worktree: %w", errors.Join(ErrWorktreeProvisioning, fmt.Errorf("compare worktree identity: %w", statErr)))
 			}
+		}
+		if same {
+			return CodeWorktree{}, fmt.Errorf("provision worktree: %w", errors.Join(ErrWorktreeProvisioning, fmt.Errorf("worktree %s already exists (branch %s); refusing to overwrite", worktreePath, e.Branch)))
 		}
 	}
 
 	// Remove any stale checkout path.
 	if err := os.RemoveAll(worktreePath); err != nil {
-		return CodeWorktree{}, fmt.Errorf("provision worktree: %w", ErrWorktreeProvisioning)
+		return CodeWorktree{}, provisionWorktreeFailure(err)
 	}
 
 	// Ensure parent directory exists.
 	if err := os.MkdirAll(filepath.Dir(worktreePath), 0o755); err != nil {
-		return CodeWorktree{}, fmt.Errorf("provision worktree: %w", ErrWorktreeProvisioning)
+		return CodeWorktree{}, provisionWorktreeFailure(err)
 	}
 
 	// Create the worktree, branching from current HEAD.
-	if err := runHostGit(ctx, projectRoot, options, "worktree", "add", "-b", branchName, worktreePath, "HEAD"); err != nil {
+	if err := runHostGit(ctx, root, options, "worktree", "add", "-b", branchName, worktreePath, "HEAD"); err != nil {
 		// Best-effort cleanup on failure.
-		_ = runHostGit(ctx, projectRoot, options, "worktree", "prune")
+		_ = runHostGit(ctx, root, options, "worktree", "prune")
 		_ = os.RemoveAll(worktreePath)
-		return CodeWorktree{}, fmt.Errorf("provision worktree: %w", ErrWorktreeProvisioning)
+		return CodeWorktree{}, provisionWorktreeFailure(err)
 	}
 
 	// Verify the worktree was created correctly.
 	if err := verifyCodeWorktreeHost(ctx, worktreePath, branchName, options); err != nil {
 		// Best-effort cleanup on failure.
-		_ = runHostGit(ctx, projectRoot, options, "worktree", "prune")
+		_ = runHostGit(ctx, root, options, "worktree", "prune")
 		_ = os.RemoveAll(worktreePath)
-		return CodeWorktree{}, fmt.Errorf("provision worktree: %w", ErrWorktreeProvisioning)
+		return CodeWorktree{}, provisionWorktreeFailure(err)
 	}
 
 	return CodeWorktree{

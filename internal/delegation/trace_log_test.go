@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -155,6 +156,9 @@ func TestTraceLogger_CreatesParentDirs(t *testing.T) {
 }
 
 func TestTraceLogger_ExistingFilePermissions(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX file modes are not enforced on Windows")
+	}
 	t.Parallel()
 	dir := t.TempDir()
 	path := filepath.Join(dir, "delegation.log")
@@ -188,6 +192,9 @@ func TestTraceLogger_ExistingFilePermissions(t *testing.T) {
 }
 
 func TestTraceLogger_ExactPermissions(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX file modes are not enforced on Windows")
+	}
 	t.Parallel()
 	dir := t.TempDir()
 	path := filepath.Join(dir, "nested", "delegation.log")

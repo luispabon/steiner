@@ -98,6 +98,7 @@ Steiner builds the server environment from its own environment and the server's 
 - Each request is bounded by `lsp.request_timeout`.
 - A server that crashes is started again on the next call. A server that fails to start is retried after 30 seconds.
 - Closing steiner shuts down running servers. A server still starting when shutdown begins is shut down instead of being kept, and a server that stops responding is terminated instead of waited on for a graceful reply. Shutdown is not a hard time limit: when a server's transport stalls outright, closing it can still take longer than the shutdown deadline.
+- On Windows, stopping a server also terminates the child processes it started, including child processes left behind by a server that exited on its own. Steiner waits at most five seconds for the server's output pipes to close before it terminates those children. If Windows refuses that attachment, steiner still starts the server but can terminate only the server process itself.
 - `/lsp` in the TUI lists running and configured servers. The sidebar shows an LSP row once a server is active: green when ready, a spinner while starting, red after a failure.
 
 ## Diagnostics after edits

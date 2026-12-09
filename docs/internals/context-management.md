@@ -21,7 +21,7 @@ The source order is fixed in `internal/prompt/source_plan.go`. Static sources co
 | 1 | `preamble` | none | Memoized per session |
 | 2 | `global_agents_md`, `project_agents_md` | none | Never truncated |
 | 3 | `project_context` | 8000 bytes (`fallbackProjectContextBudgetBytes`) | Truncated when over |
-| 4 | `skill` | 109568 bytes (`defaultSkillBudgetBytes`) | Exec and oneshot only |
+| 4 | `skill` | 110592 bytes (`defaultSkillBudgetBytes`) | Exec and oneshot only |
 | 5 | `phase_prompt` | none | Oneshot phases |
 | 6 | `session_date` | none | See [Session date assembly](#session-date-assembly) |
 | 7 | `conversation` | none | Pass-through |
@@ -53,7 +53,7 @@ Interactive sessions keep skills out of the static prefix, so toggling a skill n
 - On submit, `skillDeltaBlocks` diffs the enabled set against `EffectiveSkills`. Deactivations come first, then activations for newly enabled skills. Existing messages are never rewritten.
 - `EffectiveSkills` folds envelopes across user messages in order. An activation replaces that skill's block and moves it to the end. A deactivation removes it.
 - `SplitSkillBlocks` (`internal/prompt/skill_blocks.go`) reads an optional leading mode notice and then envelopes. It stops at the first malformed envelope and keeps the rest of the text as is.
-- A body over `prompt.SkillContentCapBytes` is cut on a UTF-8 rune boundary and ends with `[truncated: skill exceeded the 109568-byte cap]`. The cap applies to the skill body; the `## Active Skill:` heading, the framing text, and the envelope tags are added outside it. Loading such a skill emits `skill_truncated` with the original size and the cap.
+- A body over `prompt.SkillContentCapBytes` is cut on a UTF-8 rune boundary and ends with `[truncated: skill exceeded the 110592-byte cap]`. The cap applies to the skill body; the `## Active Skill:` heading, the framing text, and the envelope tags are added outside it. Loading such a skill emits `skill_truncated` with the original size and the cap.
 - On resume, replayed envelopes emit `skill_state` events (`internal/interactive/replay.go`).
 
 ## Request event snapshots
@@ -255,7 +255,7 @@ Forks copy these sidecars. `Store.ForkSidecars` (`internal/session/fork_sidecar.
 
 ### Result recall and retained-output elision
 
-`agent.RecallArchive` and `RecallEntry` (`internal/agent/recall_archive.go`) store tool result text and sub-agent envelope inner text. `RecallName` hashes the length-prefixed kind, tool or agent type, original call ID, and body with full SHA-256; its readable name segments are sanitized. `Store.WriteRecall` (`internal/session/recall_store.go`) writes a per-session `recall/<name>.txt` file. An existing file is accepted only if it is a non-symlink regular file with the exact expected size, bytes and 0600 mode. The header identifies the body as untrusted evidence and escapes backslashes, C0 controls and DEL in metadata; the body is unchanged.
+`agent.RecallArchive` and `RecallEntry` (`internal/agent/recall_archive.go`) store tool result text and sub-agent envelope inner text. `RecallName` hashes the length-prefixed kind, tool or agent type, original call ID, and body with full SHA-256; its readable name segments are sanitized. `Store.WriteRecall` (`internal/session/recall_store.go`) writes a per-session `recall/<name>.txt` file. An existing file is accepted only if it is a non-symlink regular file with the exact expected size and bytes and, on Unix, the exact 0600 mode; Windows mode bits do not set a restrictive ACL, so there the mode is not checked and an accepted file keeps its existing ACL. The header identifies the body as untrusted evidence and escapes backslashes, C0 controls and DEL in metadata; the body is unchanged.
 
 `archiveRecallEntries` (`internal/agent/recall_collect.go`) writes removed result bodies before `compactConversationForBudgetWithSteering` adopts the outcome (`internal/agent/compaction.go`). A failed write warns and does not stop other entries or adoption. `HistoryArchive.Append` renders a recall pointer only when `recallFileCurrent` confirms the exact file; otherwise the history line reports omission. `Note` runs before those writes, names the recall directory when source messages contain results, and does not guarantee files exist. `Append` may fail after that note is included in the adopted summary.
 

@@ -43,7 +43,9 @@ func NewReadTool(env Env) tool.ToolDef {
 			displayPath := relDisplayPath(env.WorkDir, absPath)
 			if env.PathPolicy != nil {
 				displayPath = env.PathPolicy.DisplayPath(absPath)
-				if !strings.HasPrefix(displayPath, "/") {
+				// A Windows absolute path starts with a drive letter, so a
+				// leading-slash test would relativize it against WorkDir.
+				if !filepath.IsAbs(displayPath) && !strings.HasPrefix(displayPath, "/") {
 					displayPath = relDisplayPath(env.WorkDir, displayPath)
 				}
 			}
@@ -86,7 +88,7 @@ func NewReadTool(env Env) tool.ToolDef {
 			}
 
 			result := ReadResult{
-				Path:       displayPath,
+				Path:       filepath.ToSlash(displayPath),
 				FileHash:   fileHash,
 				StartLine:  startLine,
 				EndLine:    endLine,
@@ -161,7 +163,7 @@ func readImageFile(absPath, displayPath string) (*ReadResult, error) {
 	}
 
 	return &ReadResult{
-		Path:   displayPath,
+		Path:   filepath.ToSlash(displayPath),
 		Output: summary,
 		Image: &ImageBlock{
 			FilePath:  absPath,

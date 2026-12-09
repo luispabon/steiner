@@ -29,10 +29,16 @@ const (
 	bashSessionCaptureJoinTimeout = 2 * time.Second
 )
 
+type bashTree interface {
+	Kill() error
+	Close() error
+}
+
 // BashSession is a persistent bash process with marker-based output capture.
 // Attribution: forked and adapted from github.com/deepnoodle-ai/dive
 type BashSession struct {
-	WorkDir string
+	WorkDir  string
+	BashPath string
 
 	// CommandWrapper is called before starting the bash process. If non-nil,
 	// the returned *exec.Cmd replaces the original. Set this to wrap the process
@@ -42,6 +48,7 @@ type BashSession struct {
 
 	mu      sync.Mutex
 	cmd     *exec.Cmd
+	tree    bashTree
 	stdin   io.WriteCloser
 	stdoutR *bufio.Reader
 	stderrR *bufio.Reader
@@ -62,15 +69,44 @@ func (s *BashSession) Start() error {
 	if s.started {
 		return fmt.Errorf("bash session: already started")
 	}
+	return s.launchLocked(bashLaunchFirst)
+}
 
-	cmd := exec.Command("/bin/bash", "--norc", "--noprofile") //nolint:noctx // persistent session process, not tied to a single request context
+// bashLaunchMode selects the differences between a first launch and a restart:
+// a restart prefixes wrapper, pipe and start failures with "restart" (resolve
+// failures keep the plain prefix) and, when cmd.Start fails, releases the
+// wrapper's resources before closing the pipes; on that same cmd.Start failure,
+// a first launch defers its release until after the pipes are closed.
+type bashLaunchMode int
+
+const (
+	bashLaunchFirst bashLaunchMode = iota
+	bashLaunchRestart
+)
+
+// launchLocked resolves the launch, applies the wrapper, starts the process and
+// installs its pipes and process tree on the session. The lock must be held. A
+// failed launch leaves the session fields untouched.
+func (s *BashSession) launchLocked(mode bashLaunchMode) error {
+	restart := mode == bashLaunchRestart
+	prefix := "bash session: "
+	if restart {
+		prefix = "bash session: restart "
+	}
+
+	launch, err := resolveBashLaunch(s.BashPath)
+	if err != nil {
+		return fmt.Errorf("bash session: %w", err)
+	}
+	cmd := exec.Command(launch.Path, launch.Args...) //nolint:noctx // persistent session process, not tied to a single request context
+	cmd.Env = launch.Env
 	cmd.Dir = s.WorkDir
 
 	// Apply the wrapper (for sandbox integration) before starting.
 	if s.CommandWrapper != nil {
 		wrapped, err := s.CommandWrapper(cmd)
 		if err != nil {
-			return fmt.Errorf("bash session: wrap command: %w", err)
+			return fmt.Errorf("%swrap command: %w", prefix, err)
 		}
 		cmd = wrapped
 	}
@@ -80,31 +116,35 @@ func (s *BashSession) Start() error {
 
 	stdinPipe, err := cmd.StdinPipe()
 	if err != nil {
-		return fmt.Errorf("bash session: stdin pipe: %w", err)
+		return fmt.Errorf("%sstdin pipe: %w", prefix, err)
 	}
 
 	stdoutPipe, err := cmd.StdoutPipe()
 	if err != nil {
 		_ = stdinPipe.Close()
-		return fmt.Errorf("bash session: stdout pipe: %w", err)
+		return fmt.Errorf("%sstdout pipe: %w", prefix, err)
 	}
 
 	stderrPipe, err := cmd.StderrPipe()
 	if err != nil {
 		_ = stdinPipe.Close()
 		_ = stdoutPipe.Close()
-		return fmt.Errorf("bash session: stderr pipe: %w", err)
+		return fmt.Errorf("%sstderr pipe: %w", prefix, err)
 	}
 
 	startErr := cmd.Start()
-	release()
 	if startErr != nil {
+		if restart {
+			release()
+		}
 		_ = stdinPipe.Close()
 		_ = stdoutPipe.Close()
 		_ = stderrPipe.Close()
-		return fmt.Errorf("bash session: start: %w", startErr)
+		return fmt.Errorf("%sstart: %w", prefix, startErr)
 	}
 
+	s.tree = attachBashTree(cmd)
+	release()
 	s.cmd = cmd
 	s.stdin = stdinPipe
 	s.stdoutR = bufio.NewReader(stdoutPipe)
@@ -283,7 +323,7 @@ func takeCaptureResult(ch chan bashCaptureResult) bashCaptureResult {
 func (s *BashSession) cancelInFlight(captures *sync.WaitGroup) {
 	if s.cmd != nil {
 		_ = s.stdin.Close()
-		killBashProcess(s.cmd)
+		killBashProcess(s.cmd, s.tree)
 	}
 	joined := joinCaptureGoroutines(captures, bashSessionCaptureJoinTimeout)
 	s.restartAfterCancel(context.Background())
@@ -361,8 +401,11 @@ func (s *BashSession) restartAfterCancel(ctx context.Context) {
 func (s *BashSession) restartLocked(_ context.Context) error {
 	if s.cmd != nil {
 		_ = s.stdin.Close()
-		killBashProcess(s.cmd)
+		killBashProcess(s.cmd, s.tree)
 		_ = s.cmd.Wait()
+		if err := s.closeBashTree(); err != nil {
+			slog.Warn("bash session: close process tree", "error", err)
+		}
 	}
 	s.cmd = nil
 	s.stdin = nil
@@ -370,49 +413,7 @@ func (s *BashSession) restartLocked(_ context.Context) error {
 	s.stderrR = nil
 	s.started = false
 
-	cmd := exec.Command("/bin/bash", "--norc", "--noprofile") //nolint:noctx // persistent session process, not tied to a single request context
-	cmd.Dir = s.WorkDir
-	if s.CommandWrapper != nil {
-		wrapped, err := s.CommandWrapper(cmd)
-		if err != nil {
-			return fmt.Errorf("bash session: restart wrap command: %w", err)
-		}
-		cmd = wrapped
-	}
-	setBashProcessGroup(cmd)
-	release := onceRelease(s.ReleaseCommandResources, cmd)
-	defer release()
-
-	stdinPipe, err := cmd.StdinPipe()
-	if err != nil {
-		return fmt.Errorf("bash session: restart stdin pipe: %w", err)
-	}
-	stdoutPipe, err := cmd.StdoutPipe()
-	if err != nil {
-		_ = stdinPipe.Close()
-		return fmt.Errorf("bash session: restart stdout pipe: %w", err)
-	}
-	stderrPipe, err := cmd.StderrPipe()
-	if err != nil {
-		_ = stdinPipe.Close()
-		_ = stdoutPipe.Close()
-		return fmt.Errorf("bash session: restart stderr pipe: %w", err)
-	}
-	startErr := cmd.Start()
-	release()
-	if startErr != nil {
-		_ = stdinPipe.Close()
-		_ = stdoutPipe.Close()
-		_ = stderrPipe.Close()
-		return fmt.Errorf("bash session: restart start: %w", startErr)
-	}
-
-	s.cmd = cmd
-	s.stdin = stdinPipe
-	s.stdoutR = bufio.NewReader(stdoutPipe)
-	s.stderrR = bufio.NewReader(stderrPipe)
-	s.started = true
-	return nil
+	return s.launchLocked(bashLaunchRestart)
 }
 
 // Close shuts down the bash process.
@@ -421,19 +422,23 @@ func (s *BashSession) Close() error {
 	defer s.mu.Unlock()
 
 	if !s.started || s.cmd == nil {
-		return nil
+		return s.closeBashTree()
 	}
 
 	_ = s.stdin.Close()
-	killBashProcess(s.cmd)
+	killBashProcess(s.cmd, s.tree)
 	err := s.cmd.Wait()
+	treeErr := s.closeBashTree()
 	s.started = false
 	s.cmd = nil
 	s.stdin = nil
 	s.stdoutR = nil
 	s.stderrR = nil
 
-	// Ignore "signal: killed" — that is expected from our Kill call.
+	if treeErr != nil {
+		return fmt.Errorf("bash session: close process tree: %w", treeErr)
+	}
+	// Ignore "signal: killed" because it is expected from our Kill call.
 	if err != nil {
 		var exitErr *exec.ExitError
 		if errors.As(err, &exitErr) {
@@ -442,6 +447,15 @@ func (s *BashSession) Close() error {
 		return fmt.Errorf("bash session: close: %w", err)
 	}
 	return nil
+}
+
+func (s *BashSession) closeBashTree() error {
+	if s.tree == nil {
+		return nil
+	}
+	err := s.tree.Close()
+	s.tree = nil
+	return err
 }
 
 // parseBashExitLine parses the exit code from a bash session exit marker line.

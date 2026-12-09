@@ -7,8 +7,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"slices"
-	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -912,6 +912,7 @@ func TestBuildChildRunUsesProvidedWorkDir(t *testing.T) {
 	if err != nil {
 		t.Fatalf("BuildChildRun() error = %v", err)
 	}
+	closeChildTraceWriter(t, spec.AgentID)
 
 	if req.Executor == nil {
 		t.Fatal("BuildChildRun() produced a nil Executor - executor should be non-nil")
@@ -973,24 +974,13 @@ func TestBuildChildRunThreadsMaxParallelTools(t *testing.T) {
 	}
 }
 
-// writeExecutableScript writes a shell script to dir that prints a minimal
-// valid JSON envelope to stdout and n 'x' bytes to stderr, and returns its
-// path. Output truncation is exercised via stderr so stdout stays valid JSON
-// regardless of the configured output byte cap.
-func writeExecutableScript(t *testing.T, dir string, n int) string {
-	t.Helper()
-	path := filepath.Join(dir, "probe.sh")
-	script := "#!/bin/sh\nprintf '{\"ok\":true}'\nprintf '%0" + strconv.Itoa(n) + "d' 0 | tr '0' 'x' 1>&2\n"
-	if err := os.WriteFile(path, []byte(script), 0o755); err != nil {
-		t.Fatalf("write script: %v", err)
-	}
-	return path
-}
+// probeStderrBytes is the child probe's stderr payload: above the 48-byte cap
+// the truncation test configures, below the 65536-byte default.
+const probeStderrBytes = 2000
 
 func TestBuildChildRunThreadsToolOutputMaxBytes(t *testing.T) {
 	t.Parallel()
-	scriptPath := writeExecutableScript(t, t.TempDir(), 2000)
-	parent := tool.NewRegistry(tool.ToolDef{Name: "probe", ExecPath: "/bin/sh", Subcommand: scriptPath})
+	parent := tool.NewRegistry(childProbeTool(t))
 
 	deps := SubAgentHandlerDeps{
 		ParentReg:      parent,
@@ -1022,8 +1012,7 @@ func TestBuildChildRunThreadsToolOutputMaxBytes(t *testing.T) {
 
 func TestBuildChildRunDefaultToolOutputMaxBytesWhenUnset(t *testing.T) {
 	t.Parallel()
-	scriptPath := writeExecutableScript(t, t.TempDir(), 2000)
-	parent := tool.NewRegistry(tool.ToolDef{Name: "probe", ExecPath: "/bin/sh", Subcommand: scriptPath})
+	parent := tool.NewRegistry(childProbeTool(t))
 
 	deps := SubAgentHandlerDeps{
 		ParentReg:   parent,
@@ -1074,6 +1063,7 @@ func TestBuildChildRunThreadsPathsBlockedPaths(t *testing.T) {
 	if err != nil {
 		t.Fatalf("BuildChildRun() error = %v", err)
 	}
+	closeChildTraceWriter(t, spec.AgentID)
 	_, err = req.Executor.Execute(context.Background(), "read", "", map[string]any{"path": workDir + "/secrets/key.txt"})
 	if err == nil {
 		t.Fatal("Execute() error = nil, want policy_denied — configured paths.blocked_paths did not reach the child executor")
@@ -1582,6 +1572,7 @@ func TestChildBashIsSandboxed(t *testing.T) {
 	if err != nil {
 		t.Fatalf("BuildChildRun() error = %v", err)
 	}
+	closeChildTraceWriter(t, spec.AgentID)
 
 	if _, err := req.Executor.Execute(context.Background(), "bash", "", map[string]any{"command": "echo hello"}); err != nil {
 		t.Fatalf("Execute(bash) error = %v", err)
@@ -1627,6 +1618,7 @@ func TestChildModeGetterAppliesReadOnlyProjectInPlanMode(t *testing.T) {
 	if err != nil {
 		t.Fatalf("BuildChildRun() error = %v", err)
 	}
+	closeChildTraceWriter(t, spec.AgentID)
 
 	if _, err := req.Executor.Execute(context.Background(), "bash", "", map[string]any{"command": "echo hello"}); err != nil {
 		t.Fatalf("Execute(bash) error = %v", err)
@@ -1870,17 +1862,36 @@ func TestBuildChildRunSandboxTmpDir(t *testing.T) {
 		Limits:  Limits{MaxTurns: 1},
 	}
 
+	// The deny row needs a path outside workDir. /tmp is absolute only on
+	// POSIX, so Windows uses a native sibling path instead.
+	outsidePath := "/tmp/test-file"
+	if runtime.GOOS == "windows" {
+		outsidePath = filepath.Join(t.TempDir(), "test-file")
+	}
+
 	tests := []struct {
 		name          string
 		sandboxTmpDir string
+		targetPath    string
 		wantLanded    bool
+		// windowsSkip names why a row cannot run on Windows.
+		windowsSkip string
 	}{
-		{name: "sandbox tmpdir set rewrites /tmp into it", sandboxTmpDir: sandboxTmpDir, wantLanded: true},
-		{name: "empty sandbox tmpdir denies /tmp", sandboxTmpDir: "", wantLanded: false},
+		{
+			name:          "sandbox tmpdir set rewrites /tmp into it",
+			sandboxTmpDir: sandboxTmpDir,
+			targetPath:    "/tmp/test-file",
+			wantLanded:    true,
+			windowsSkip:   "/tmp is not an absolute path on windows, so there is nothing to rewrite",
+		},
+		{name: "empty sandbox tmpdir denies /tmp", sandboxTmpDir: "", targetPath: outsidePath, wantLanded: false},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			if tt.windowsSkip != "" && runtime.GOOS == "windows" {
+				t.Skip(tt.windowsSkip)
+			}
 			deps := SubAgentHandlerDeps{
 				ParentReg:      parent,
 				SubAgentCfg:    config.SubAgentConfig{MaxFollowUps: 100},
@@ -1894,10 +1905,11 @@ func TestBuildChildRunSandboxTmpDir(t *testing.T) {
 			if err != nil {
 				t.Fatalf("BuildChildRun() error = %v", err)
 			}
+			closeChildTraceWriter(t, spec.AgentID)
 
 			_, err = req.Executor.Execute(context.Background(), "mutate", "", map[string]any{
 				"operations": []any{
-					map[string]any{"type": "create", "path": "/tmp/test-file", "content": "hello\n"},
+					map[string]any{"type": "create", "path": tt.targetPath, "content": "hello\n"},
 				},
 			})
 			if !tt.wantLanded {

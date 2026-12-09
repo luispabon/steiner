@@ -2494,12 +2494,89 @@ func TestSpecializedHandler_CodeProvisionsWorktree(t *testing.T) {
 	}
 }
 
+// TestSpecializedHandler_CodeWorktreeWorkDirResolvesSymlinkedRoot proves a code
+// child provisioned from a symlinked project root gets the canonical worktree
+// path as its working root, the spelling Git reports and the one worktree
+// comparisons use.
+func TestSpecializedHandler_CodeWorktreeWorkDirResolvesSymlinkedRoot(t *testing.T) {
+	ctx := context.Background()
+	repo := setupTestRepo(t)
+	alias := filepath.Join(t.TempDir(), "repo-alias")
+	mustWorktreeSymlink(t, repo, alias)
+
+	var capturedReq agent.RunRequest
+	runCount := 0
+	runner := &mockRunner{runFunc: func(_ context.Context, req agent.RunRequest) (agent.RunState, error) {
+		if runCount == 0 {
+			capturedReq = req
+		}
+		runCount++
+		return successRunState(), nil
+	}}
+
+	deps := SpecializedToolDeps{
+		SubAgentHandlerDeps: SubAgentHandlerDeps{
+			SubAgentCfg: config.SubAgentConfig{MaxFollowUps: 100},
+			Provider:    stubProvider{},
+			ParentReg:   tool.NewRegistry(),
+			Runner:      runner,
+			Events:      noopEventSink{},
+			WorkDir:     alias,
+		},
+	}
+
+	def := SubAgentToolDef(deps, nil)
+	raw, err := def.Handler(ctx, subAgentTask(AgentTypeCode, "implement a feature"))
+	if err != nil {
+		t.Fatalf("handler error: %v", err)
+	}
+	result, ok := raw.(tool.ExecutionResult)
+	if !ok {
+		t.Fatalf("result type = %T, want tool.ExecutionResult", raw)
+	}
+	delegationResult, ok := result.Value.(Result)
+	if !ok {
+		t.Fatalf("result.Value type = %T, want Result", result.Value)
+	}
+
+	wantWorkDir, err := filepath.EvalSymlinks(delegationResult.WorktreePath)
+	if err != nil {
+		t.Fatalf("resolve worktree path %q: %v", delegationResult.WorktreePath, err)
+	}
+	resolvedRepo, err := filepath.EvalSymlinks(repo)
+	if err != nil {
+		t.Fatalf("resolve project root %q: %v", repo, err)
+	}
+	rel, err := filepath.Rel(resolvedRepo, wantWorkDir)
+	if err != nil {
+		t.Fatalf("worktree %q is not under project root %q: %v", wantWorkDir, resolvedRepo, err)
+	}
+	if aliased := filepath.Join(alias, rel); samePath(aliased, wantWorkDir) {
+		t.Fatalf("test invariant: symlinked spelling %q equals the canonical path", aliased)
+	}
+
+	if capturedReq.Prompt.ProjectRoot != wantWorkDir {
+		t.Errorf("child ProjectRoot = %q, want canonical worktree %q", capturedReq.Prompt.ProjectRoot, wantWorkDir)
+	}
+	scopedExec, ok := capturedReq.Executor.(scopedToolExecutor)
+	if !ok {
+		t.Fatalf("executor type = %T, want scopedToolExecutor", capturedReq.Executor)
+	}
+	execInner, ok := scopedExec.inner.(*tool.Executor)
+	if !ok {
+		t.Fatalf("scoped executor inner type = %T, want *tool.Executor", scopedExec.inner)
+	}
+	if execWorkDir := execInner.WorkDir(); execWorkDir != wantWorkDir {
+		t.Errorf("child executor WorkDir = %q, want canonical worktree %q", execWorkDir, wantWorkDir)
+	}
+}
+
 // TestSpecializedHandler_CodeCancelledBeforeDispatchRetainsPath verifies that
 // a code agent cancelled before dispatch (worktree already provisioned) still
 // carries a provider-visible worktree_path — the worktree exists on disk and
 // remains inspectable even though the child never ran.
 func TestSpecializedHandler_CodeCancelledBeforeDispatchRetainsPath(t *testing.T) {
-	const agentID = "child-code-cancelled-before-dispatch"
+	const agentID = "child-cbd"
 	originalIDGen := idGen
 	idGen = func() string { return agentID }
 	t.Cleanup(func() { idGen = originalIDGen })
@@ -2542,7 +2619,7 @@ func TestSpecializedHandler_CodeCancelledBeforeDispatchRetainsPath(t *testing.T)
 	}
 
 	envelope := delegationResult.ProjectToolResult()
-	if !strings.HasPrefix(envelope.WorktreePath, ".steiner"+string(filepath.Separator)+"worktrees"+string(filepath.Separator)) {
+	if !strings.HasPrefix(envelope.WorktreePath, ".steiner/worktrees/") {
 		t.Fatalf("projected worktree_path = %q for cancelled-before-dispatch result, want to start with .steiner/worktrees/", envelope.WorktreePath)
 	}
 	if strings.Contains(envelope.WorktreePath, repo) {
@@ -2598,7 +2675,7 @@ func TestSpecializedHandler_CodeFailedRetainsPath(t *testing.T) {
 	if envelope.Status != "failed" {
 		t.Fatalf("envelope status = %q, want %q", envelope.Status, "failed")
 	}
-	if !strings.HasPrefix(envelope.WorktreePath, ".steiner"+string(filepath.Separator)+"worktrees"+string(filepath.Separator)) {
+	if !strings.HasPrefix(envelope.WorktreePath, ".steiner/worktrees/") {
 		t.Fatalf("projected worktree_path = %q for failed result, want to start with .steiner/worktrees/", envelope.WorktreePath)
 	}
 	if strings.Contains(envelope.WorktreePath, repo) {

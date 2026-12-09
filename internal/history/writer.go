@@ -2,6 +2,7 @@
 package history
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -17,18 +18,12 @@ import (
 // maxEntries is the number of most recent prompts retained on disk.
 const maxEntries = 50
 
-// fileLocker abstracts platform-specific file locking.
-type fileLocker interface {
-	lock(fd uintptr) error
-	unlock(fd uintptr) error
-}
-
 // Writer persists prompt history to a local file shared by concurrent
 // steiner processes.
 type Writer struct {
-	mu     sync.Mutex // serialises calls within this process
-	path   string
-	locker fileLocker
+	mu              sync.Mutex // serialises calls within this process
+	path            string
+	warnUnsupported sync.Once // reports a degraded lock once per writer
 }
 
 // NewWriter opens or creates a history file at the given path.
@@ -47,45 +42,43 @@ func NewWriter(path string) (*Writer, error) {
 	if err := os.Chmod(path, 0o600); err != nil {
 		slog.Warn("history: cannot tighten file permissions", "file", path, "error", err)
 	}
-	return &Writer{path: path, locker: newFileLocker()}, nil
+	return &Writer{path: path}, nil
 }
 
 // lockPath returns the path of the stable sibling file used for locking.
-// flock binds to the inode at open time, and the data file's inode changes
-// on every rename (see trim), so the lock must live on a stable sibling file
-// rather than the data file itself.
+// The lock binds to the file opened at acquisition time, and the data file is
+// replaced on every rename (see trim), so the lock must live on a stable
+// sibling file rather than the data file itself.
 func (w *Writer) lockPath() string {
 	return w.path + ".lock"
 }
 
 // withLock serialises fn against this process (via mu) and against other
-// processes (via a cross-process flock on the stable sibling lock file).
+// processes (via a cross-process lock on the stable sibling lock file).
 func (w *Writer) withLock(fn func() error) error {
+	return w.withLockContext(context.Background(), fn)
+}
+
+// withLockContext is withLock with a caller-supplied context that bounds how
+// long it waits for another process's lock.
+func (w *Writer) withLockContext(ctx context.Context, fn func() error) error {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 
-	f, err := os.OpenFile(w.lockPath(), os.O_RDWR|os.O_CREATE, 0o600)
+	lock, err := acquireHistoryLock(ctx, w.lockPath())
 	if err != nil {
-		return fmt.Errorf("open history lock file: %w", err)
-	}
-
-	if err := w.locker.lock(f.Fd()); err != nil {
-		_ = f.Close() //nolint:errcheck // best-effort close on lock failure
 		return fmt.Errorf("lock history: %w", err)
 	}
+	w.warnUnsupportedLock(lock)
 
 	fnErr := fn()
 
-	var unlockErr error
-	if err := w.locker.unlock(f.Fd()); err != nil {
-		unlockErr = fmt.Errorf("unlock history: %w", err)
-	}
-	var closeErr error
-	if err := f.Close(); err != nil {
-		closeErr = fmt.Errorf("close history lock file: %w", err)
+	var releaseErr error
+	if err := lock.Release(); err != nil {
+		releaseErr = fmt.Errorf("release history lock: %w", err)
 	}
 
-	return errors.Join(fnErr, unlockErr, closeErr)
+	return errors.Join(fnErr, releaseErr)
 }
 
 // Record appends a prompt to the history file and trims the file to the

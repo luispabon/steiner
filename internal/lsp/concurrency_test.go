@@ -183,8 +183,8 @@ func TestClientHandlerPublishDiagnosticsDropsOldestWhenFull(t *testing.T) {
 	for range notifyBuffer - 1 {
 		last = <-ch.diagnostics
 	}
-	if last.File != "/latest.go" {
-		t.Errorf("newest queued diagnostics = %q, want %q", last.File, "/latest.go")
+	if last.File != hostPath("/latest.go") {
+		t.Errorf("newest queued diagnostics = %q, want %q", last.File, hostPath("/latest.go"))
 	}
 	if len(last.Items) != 1 || last.Items[0].Message != "latest" {
 		t.Errorf("newest queued diagnostics items = %+v, want the latest publication", last.Items)

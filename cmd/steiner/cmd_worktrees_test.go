@@ -405,21 +405,173 @@ func TestWorktreesListSingleWorktree(t *testing.T) {
 	}
 }
 
+// TestWorktreeBaseResolvesSymlinkedRoot proves delegation worktree IDs stay
+// relative when the project root is reached through a symlink: Git reports
+// worktree paths as realpaths, so an unresolved base prints IDs containing "..".
+func TestWorktreeBaseResolvesSymlinkedRoot(t *testing.T) {
+	parent := t.TempDir()
+	repo := filepath.Join(parent, "repo")
+	if err := os.Mkdir(repo, 0o755); err != nil {
+		t.Fatalf("mkdir %s: %v", repo, err)
+	}
+	link := filepath.Join(parent, "link")
+	if err := os.Symlink(repo, link); err != nil {
+		t.Skipf("symlink unsupported: %v", err)
+	}
+	initRepoAt(t, link)
+
+	if _, err := delegation.ProvisionCodeWorktree(context.Background(), link, "linked-root-agent"); err != nil {
+		t.Fatalf("provision worktree: %v", err)
+	}
+
+	// The base must match the spelling Git reports for the worktree.
+	gitPath := worktreeListingPath(t, link)
+	base, err := delegation.WorktreeBase(link)
+	if err != nil {
+		t.Fatalf("WorktreeBase(%q) error = %v", link, err)
+	}
+	resolvedBase, err := filepath.EvalSymlinks(base)
+	if err != nil {
+		t.Fatalf("eval symlinks %s: %v", base, err)
+	}
+	if resolvedBase != base {
+		t.Errorf("WorktreeBase(%q) = %q, want the resolved spelling %q", link, base, resolvedBase)
+	}
+
+	id, err := filepath.Rel(base, gitPath)
+	if err != nil {
+		t.Fatalf("relative ID for %q: %v", gitPath, err)
+	}
+	if id == ".." || strings.HasPrefix(id, ".."+string(filepath.Separator)) {
+		t.Errorf("worktree ID %q for %q is not relative to the project root", id, gitPath)
+	}
+}
+
+// TestWorktreesSymlinkedRootRoundTrip lists worktrees from a symlinked project
+// root, then prunes each printed ID from the alias and the real root.
+func TestWorktreesSymlinkedRootRoundTrip(t *testing.T) {
+	parent := t.TempDir()
+	repo := filepath.Join(parent, "repo")
+	if err := os.Mkdir(repo, 0o755); err != nil {
+		t.Fatalf("mkdir %s: %v", repo, err)
+	}
+	alias := filepath.Join(parent, "alias")
+	mustSymlink(t, repo, alias)
+	initRepoAt(t, repo)
+
+	ctx := context.Background()
+	wt1, err := delegation.ProvisionCodeWorktree(ctx, repo, "alias-agent-1")
+	if err != nil {
+		t.Fatalf("provision first worktree: %v", err)
+	}
+	wt2, err := delegation.ProvisionCodeWorktree(ctx, repo, "alias-agent-2")
+	if err != nil {
+		t.Fatalf("provision second worktree: %v", err)
+	}
+
+	// IDs printed from the alias must stay relative: Git reports worktree paths
+	// as realpaths, so the ID base has to be resolved too.
+	ids := listWorktreeIDsFromRoot(t, alias)
+	if len(ids) != 2 {
+		t.Fatalf("listed %d worktree IDs (%q) from the alias root, want 2", len(ids), ids)
+	}
+	idByPath := make(map[string]string, len(ids))
+	for _, id := range ids {
+		if strings.Contains(id, "..") {
+			t.Errorf("worktree ID %q is not relative to the project root", id)
+		}
+		matched := false
+		for _, wt := range []delegation.CodeWorktree{wt1, wt2} {
+			if strings.HasSuffix(filepath.Clean(wt.Path), id) {
+				idByPath[wt.Path] = id
+				matched = true
+			}
+		}
+		if !matched {
+			t.Errorf("worktree ID %q names neither provisioned worktree", id)
+		}
+	}
+	if len(idByPath) != 2 {
+		t.Fatalf("listed IDs %q do not name both provisioned worktrees", ids)
+	}
+
+	pruneWorktree(t, alias, wt1.Path, idByPath[wt1.Path])
+	pruneWorktree(t, repo, wt2.Path, idByPath[wt2.Path])
+
+	if ids = listWorktreeIDsFromRoot(t, alias); len(ids) != 0 {
+		t.Errorf("listed %d worktree IDs (%q) after pruning, want 0", len(ids), ids)
+	}
+}
+
+// listWorktreeIDsFromRoot runs a worktrees listing with projectRoot as the
+// project directory and returns the printed IDs.
+func listWorktreeIDsFromRoot(t *testing.T, projectRoot string) []string {
+	t.Helper()
+	cmd := newWorktreesCommand(&cliFlags{})
+	cmd.SetContext(context.Background())
+	var out bytes.Buffer
+	cmd.SetOut(&out)
+	if err := runWorktreesList(cmd, projectRoot); err != nil {
+		t.Fatalf("list worktrees from %q: %v", projectRoot, err)
+	}
+	if strings.Contains(out.String(), "no worktrees provisioned") {
+		return nil
+	}
+	var ids []string
+	for _, line := range strings.Split(strings.TrimSpace(out.String()), "\n") {
+		fields := strings.Fields(line)
+		if len(fields) < 2 {
+			t.Fatalf("unexpected worktrees line %q", line)
+		}
+		if fields[0] == "ID" {
+			continue
+		}
+		ids = append(ids, fields[0])
+	}
+	return ids
+}
+
+// pruneWorktree prunes worktreePath by id from projectRoot and asserts the
+// reported removal and the deleted directory.
+func pruneWorktree(t *testing.T, projectRoot, worktreePath, id string) {
+	t.Helper()
+	cmd := newWorktreesCommand(&cliFlags{})
+	cmd.SetContext(context.Background())
+	var out bytes.Buffer
+	cmd.SetOut(&out)
+	if err := runWorktreesPrune(cmd, projectRoot, id); err != nil {
+		t.Fatalf("prune worktree %q from %q: %v", id, projectRoot, err)
+	}
+	if want := "removed worktree: " + id; strings.TrimSpace(out.String()) != want {
+		t.Errorf("prune output = %q, want %q", out.String(), want)
+	}
+	if _, err := os.Stat(worktreePath); !os.IsNotExist(err) {
+		t.Errorf("worktree path %q still exists after prune (stat error = %v)", worktreePath, err)
+	}
+}
+
+// worktreeListingPath returns the path Git lists for the single provisioned
+// worktree, in Git's own spelling.
+func worktreeListingPath(t *testing.T, projectRoot string) string {
+	t.Helper()
+	out := runCmdOutput(t, projectRoot, "git", "worktree", "list", "--porcelain")
+	var paths []string
+	for _, line := range strings.Split(out, "\n") {
+		if path, ok := strings.CutPrefix(line, "worktree "); ok {
+			paths = append(paths, path)
+		}
+	}
+	if len(paths) != 2 {
+		t.Fatalf("git lists %d worktrees (%q), want the repository and one delegation worktree", len(paths), paths)
+	}
+	return paths[1]
+}
+
 // Helper functions.
 
 func setupTestRepo(t *testing.T) (string, func()) {
 	tmpDir := t.TempDir()
-	runCmd(t, tmpDir, "git", "init")
-	runCmd(t, tmpDir, "git", "config", "user.email", "test@example.com")
-	runCmd(t, tmpDir, "git", "config", "user.name", "Test User")
-
-	// Create an initial commit.
-	initialFile := filepath.Join(tmpDir, "initial.txt")
-	if err := os.WriteFile(initialFile, []byte("initial"), 0o644); err != nil {
-		t.Fatalf("write initial file: %v", err)
-	}
-	runCmd(t, tmpDir, "git", "add", "initial.txt")
-	runCmd(t, tmpDir, "git", "commit", "-m", "initial commit")
+	initRepoAt(t, tmpDir)
 
 	cleanup := func() {
 		// Cleanup is automatic with t.TempDir().
@@ -427,12 +579,35 @@ func setupTestRepo(t *testing.T) (string, func()) {
 	return tmpDir, cleanup
 }
 
+// initRepoAt turns dir into a repository with one commit.
+func initRepoAt(t *testing.T, dir string) {
+	t.Helper()
+	runCmd(t, dir, "git", "init")
+	runCmd(t, dir, "git", "config", "user.email", "test@example.com")
+	runCmd(t, dir, "git", "config", "user.name", "Test User")
+
+	initialFile := filepath.Join(dir, "initial.txt")
+	if err := os.WriteFile(initialFile, []byte("initial"), 0o644); err != nil {
+		t.Fatalf("write initial file: %v", err)
+	}
+	runCmd(t, dir, "git", "add", "initial.txt")
+	runCmd(t, dir, "git", "commit", "-m", "initial commit")
+}
+
 func runCmd(t *testing.T, workDir string, args ...string) {
+	t.Helper()
+	runCmdOutput(t, workDir, args...)
+}
+
+func runCmdOutput(t *testing.T, workDir string, args ...string) string {
+	t.Helper()
 	cmd := exec.CommandContext(context.Background(), args[0], args[1:]...)
 	cmd.Dir = workDir
-	var stderr strings.Builder
+	var stdout, stderr strings.Builder
+	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {
 		t.Fatalf("command %v failed: %v\nstderr: %s", args, err, stderr.String())
 	}
+	return stdout.String()
 }

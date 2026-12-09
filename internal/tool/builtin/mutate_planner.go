@@ -102,8 +102,12 @@ func (p *mutatePlanner) run(in MutateInput) *MutateResult {
 		}
 		reason := classifyMutateError(err)
 		if len(dirtyPaths) > 0 {
-			p.result.Paths = dirtyPaths
-			p.result.Modified = dirtyPaths
+			slashDirty := make([]string, len(dirtyPaths))
+			for i, dp := range dirtyPaths {
+				slashDirty[i] = filepath.ToSlash(dp)
+			}
+			p.result.Paths = slashDirty
+			p.result.Modified = slashDirty
 			p.result.Output = fmt.Sprintf("mutate: commit failed with rollback failure: %v — the following files are in an inconsistent state: %s", err, strings.Join(dirtyPaths, ", "))
 			for _, dp := range dirtyPaths {
 				p.recordFailureDetail(commitFailure.op, dp, reason)
@@ -414,12 +418,13 @@ func (p *mutatePlanner) isSandboxTmpPath(path string) bool {
 func (p *mutatePlanner) finalizeResult() {
 	for _, state := range p.states {
 		if state.touched {
-			p.result.Paths = appendUnique(p.result.Paths, state.displayPath)
+			displayPath := filepath.ToSlash(state.displayPath)
+			p.result.Paths = appendUnique(p.result.Paths, displayPath)
 			if state.exists && !state.isDir {
 				if p.result.FileHashes == nil {
 					p.result.FileHashes = make(map[string]string)
 				}
-				p.result.FileHashes[state.displayPath] = FileContentHash(state.content)
+				p.result.FileHashes[displayPath] = FileContentHash(state.content)
 			}
 		}
 	}
@@ -437,8 +442,8 @@ func (p *mutatePlanner) recordTextOperation(index int, op MutateOperation, state
 	p.result.OperationResults = append(p.result.OperationResults, MutateOperationResult{
 		Index:        index,
 		Type:         op.Type,
-		Path:         state.displayPath,
-		ResolvedPath: p.resolvedDisplayPath(state.path),
+		Path:         filepath.ToSlash(state.displayPath),
+		ResolvedPath: filepath.ToSlash(p.resolvedDisplayPath(state.path)),
 		MatchCount:   matchCount,
 		FileHash:     FileContentHash(state.content),
 		Assertions:   assertions,
@@ -455,10 +460,10 @@ func (p *mutatePlanner) recordMovedOperation(index int, op MutateOperation, stat
 	p.result.OperationResults = append(p.result.OperationResults, MutateOperationResult{
 		Index:        index,
 		Type:         op.Type,
-		From:         op.From,
-		To:           op.To,
-		Path:         state.displayPath,
-		ResolvedPath: p.resolvedDisplayPath(state.path),
+		From:         filepath.ToSlash(op.From),
+		To:           filepath.ToSlash(op.To),
+		Path:         filepath.ToSlash(state.displayPath),
+		ResolvedPath: filepath.ToSlash(p.resolvedDisplayPath(state.path)),
 		FileHash:     FileContentHash(state.content),
 		Assertions:   assertions,
 		Context:      buildMutateContext(state.content, 1),

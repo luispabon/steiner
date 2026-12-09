@@ -60,15 +60,14 @@ func TestDockerDenyArgs_SymlinkedParentResolves(t *testing.T) {
 	}
 
 	linkDir := filepath.Join(t.TempDir(), "run-link")
-	if err := os.Symlink(realDir, linkDir); err != nil {
-		t.Fatalf("symlink parent dir: %v", err)
-	}
+	mustSymlink(t, realDir, linkDir)
 	candidate := filepath.Join(linkDir, "docker.sock")
+	resolvedSock := mustEvalSymlinks(t, sock)
 
 	args := dockerDenyArgs([]string{candidate})
 
-	if !containsSeq(args, "--bind", "/dev/null", sock) {
-		t.Errorf("expected mask resolved to real path %s in args: %v", sock, args)
+	if !containsSeq(args, "--bind", "/dev/null", resolvedSock) {
+		t.Errorf("expected mask resolved to real path %s in args: %v", resolvedSock, args)
 	}
 	if containsSeq(args, "--bind", "/dev/null", candidate) {
 		t.Errorf("did not expect mask to use the symlinked candidate path directly: %v", args)
@@ -106,10 +105,9 @@ func TestDockerDenyArgs_CandidatesConvergingThroughSymlinkedParentCollapse(t *te
 	}
 
 	linkDir := filepath.Join(t.TempDir(), "var-run-link")
-	if err := os.Symlink(realDir, linkDir); err != nil {
-		t.Fatalf("symlink parent dir: %v", err)
-	}
+	mustSymlink(t, realDir, linkDir)
 	aliasedCandidate := filepath.Join(linkDir, "docker.sock")
+	resolvedSock := mustEvalSymlinks(t, sock)
 
 	args := dockerDenyArgs([]string{sock, aliasedCandidate})
 
@@ -122,8 +120,8 @@ func TestDockerDenyArgs_CandidatesConvergingThroughSymlinkedParentCollapse(t *te
 	if count != 1 {
 		t.Errorf("expected exactly one mask for candidates converging through a symlinked parent, got %d: %v", count, args)
 	}
-	if !containsSeq(args, "--bind", "/dev/null", sock) {
-		t.Errorf("expected mask resolved to real path %s in args: %v", sock, args)
+	if !containsSeq(args, "--bind", "/dev/null", resolvedSock) {
+		t.Errorf("expected mask resolved to real path %s in args: %v", resolvedSock, args)
 	}
 }
 
@@ -137,7 +135,7 @@ func TestBuildArgs_Docker_DeniedMasksExistingSocket(t *testing.T) {
 
 	args := BuildArgs("/ws", "/ws", "/ws/.steiner/home", "/home/user", nil, nil, "/tmp/sandbox-tmp", false, config.PermissionsConfig{Docker: false}, false)
 
-	if !containsSeq(args, "--bind", "/dev/null", sock) {
+	if !containsSeq(args, "--bind", "/dev/null", mustEvalSymlinks(t, sock)) {
 		t.Errorf("expected docker socket mask in args: %v", args)
 	}
 	if !containsSeq(args, "--unsetenv", "DOCKER_HOST") {

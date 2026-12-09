@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 
@@ -26,9 +27,7 @@ func TestCreateSandboxTmpDirRejectsSymlinkedParent(t *testing.T) {
 	root := t.TempDir()
 	external := t.TempDir()
 	steiner := filepath.Join(root, ".steiner")
-	if err := os.Symlink(external, steiner); err != nil {
-		t.Fatalf("symlink .steiner: %v", err)
-	}
+	mustSymlink(t, external, steiner)
 
 	if _, err := createSandboxTmpDir(filepath.Join(steiner, "tmp", "sandbox-tmp")); err == nil {
 		t.Fatal("expected symlinked sandbox tmp parent to be rejected")
@@ -45,9 +44,7 @@ func TestCreateSandboxTmpDirRejectsSymlinkedSandboxTmpParent(t *testing.T) {
 		t.Fatalf("mkdir parent: %v", err)
 	}
 	// The random name is not controllable, so verify an unsafe parent instead.
-	if err := os.Symlink(t.TempDir(), filepath.Join(root, ".steiner", "tmp", "sandbox-tmp-link")); err != nil {
-		t.Fatalf("symlink tmp path: %v", err)
-	}
+	mustSymlink(t, t.TempDir(), filepath.Join(root, ".steiner", "tmp", "sandbox-tmp-link"))
 	if _, err := createSandboxTmpDir(filepath.Join(root, ".steiner", "tmp", "sandbox-tmp-link")); err == nil {
 		t.Fatal("expected symlinked tmp path to be rejected")
 	}
@@ -79,14 +76,16 @@ func TestRuntimeSlogWriterExistingFilePermissions(t *testing.T) {
 	if err != nil {
 		t.Fatalf("stat slog file: %v", err)
 	}
-	if info.Mode().Perm() != 0o600 {
+	// Windows reports synthesized mode bits, so the POSIX mode assertions run
+	// only on Unix.
+	if runtime.GOOS != "windows" && info.Mode().Perm() != 0o600 {
 		t.Errorf("file mode = %o, want 0o600", info.Mode().Perm())
 	}
 	parentInfo, err := os.Stat(dir)
 	if err != nil {
 		t.Fatalf("stat parent: %v", err)
 	}
-	if parentInfo.Mode().Perm() != 0o755 {
+	if runtime.GOOS != "windows" && parentInfo.Mode().Perm() != 0o755 {
 		t.Errorf("parent mode = %o, want 0o755", parentInfo.Mode().Perm())
 	}
 }
@@ -301,8 +300,8 @@ func TestBuildRuntimeProviderFactoryDispatchesByResolvedProviderType(t *testing.
 	}
 
 	configHome := t.TempDir()
-	t.Setenv("XDG_CONFIG_HOME", configHome)
-	tokenPath := filepath.Join(configHome, "steiner", "codex_auth.json")
+	setUserConfigHome(t, configHome)
+	tokenPath := codexTokenPath(t)
 	if err := os.MkdirAll(filepath.Dir(tokenPath), 0o700); err != nil {
 		t.Fatalf("mkdir token dir: %v", err)
 	}
@@ -565,8 +564,8 @@ func TestBuildRuntimeProviderFactoryClaudeSubscriptionDispatchesAndRequiresPool(
 
 func TestBuildRuntimeProviderFactoryCodexUsesChatGPTBackendWithoutExchangedAPIKey(t *testing.T) {
 	configHome := t.TempDir()
-	t.Setenv("XDG_CONFIG_HOME", configHome)
-	tokenPath := filepath.Join(configHome, "steiner", "codex_auth.json")
+	setUserConfigHome(t, configHome)
+	tokenPath := codexTokenPath(t)
 	if err := os.MkdirAll(filepath.Dir(tokenPath), 0o700); err != nil {
 		t.Fatalf("mkdir token dir: %v", err)
 	}
@@ -606,8 +605,8 @@ func TestBuildRuntimeProviderFactoryCodexUsesChatGPTBackendWithoutExchangedAPIKe
 
 func TestBuildRuntimeProviderFactoryCodexMissingAccountMetadata(t *testing.T) {
 	configHome := t.TempDir()
-	t.Setenv("XDG_CONFIG_HOME", configHome)
-	tokenPath := filepath.Join(configHome, "steiner", "codex_auth.json")
+	setUserConfigHome(t, configHome)
+	tokenPath := codexTokenPath(t)
 	if err := os.MkdirAll(filepath.Dir(tokenPath), 0o700); err != nil {
 		t.Fatalf("mkdir token dir: %v", err)
 	}
@@ -634,7 +633,7 @@ func TestBuildRuntimeProviderFactoryCodexMissingAccountMetadata(t *testing.T) {
 }
 
 func TestBuildRuntimeProviderFactoryCodexMissingToken(t *testing.T) {
-	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	setUserConfigHome(t, t.TempDir())
 
 	factory := buildRuntimeProviderFactory(&http.Client{}, nil, nil, nil)
 
@@ -1130,7 +1129,7 @@ func TestRuntimeSlogWriterUsesSiblingFile(t *testing.T) {
 	if err != nil {
 		t.Fatalf("stat: %v", err)
 	}
-	if info.Mode().Perm() != 0o600 {
+	if runtime.GOOS != "windows" && info.Mode().Perm() != 0o600 {
 		t.Fatalf("slog file mode = %o, want 0o600", info.Mode().Perm())
 	}
 }

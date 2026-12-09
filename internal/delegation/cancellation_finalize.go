@@ -18,15 +18,19 @@ const (
 )
 
 func pruneCodeWorktreeWithHostGit(projectRoot string, worktree CodeWorktree, options HostGitOptions) (bool, error) {
-	delegationBase := filepath.Join(projectRoot, ".steiner", "worktrees")
-	relID, err := filepath.Rel(delegationBase, worktree.Path)
+	root, err := worktreeRoot(projectRoot)
+	if err != nil {
+		return false, err
+	}
+	delegationBase := canonicalDelegationWorktreeBase(root)
+	relID, err := filepath.Rel(delegationBase, canonicalWorktreePath(worktree.Path))
 	if err != nil {
 		return false, err
 	}
 
 	cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), cancellationCleanupTimeout)
 	defer cleanupCancel()
-	return PruneCodeWorktreeWithHostGit(cleanupCtx, projectRoot, relID, options)
+	return PruneCodeWorktreeWithHostGit(cleanupCtx, root, relID, options)
 }
 
 func applyFinalizeCancellationHost(events output.EventSink, store *SessionStore, controller *ActiveController, projectRoot, agentID string, result *tool.ExecutionResult, options HostGitOptions) {

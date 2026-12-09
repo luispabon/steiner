@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"log/slog"
 	"os/exec"
 	"sync"
 
@@ -42,6 +43,14 @@ type childProcess interface {
 	Kill()
 }
 
+// processTree is the platform process-tree handle attached to a started server.
+type processTree interface {
+	// Kill terminates every process in the tree.
+	Kill() error
+	// Close releases the handle, terminating processes the server left behind.
+	Close() error
+}
+
 // newTransport spawns a language server process and completes the handshake.
 func newTransport(handshakeCtx, processCtx context.Context, spec TransportSpec) (session, error) {
 	cmd := exec.CommandContext(processCtx, spec.Command, spec.Args...)
@@ -61,6 +70,7 @@ func newTransport(handshakeCtx, processCtx context.Context, spec TransportSpec) 
 		cmd.Stderr = io.Discard
 	}
 	setProcessGroup(cmd)
+	setWaitDelay(cmd)
 
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
@@ -103,20 +113,36 @@ func onceRelease(releaseFn ReleaseFn, cmd *exec.Cmd) func() {
 // execProcess is the childProcess backed by a spawned command.
 type execProcess struct {
 	cmd    *exec.Cmd
+	tree   processTree
 	exited chan struct{}
 	once   sync.Once
 }
 
-// newExecProcess starts reaping cmd; cmd must already have been started.
+// newExecProcess takes ownership of cmd's process tree and starts reaping cmd;
+// cmd must already have been started. The tree is attached before the Wait
+// goroutine exists, as Attach forbids a concurrent Wait, and the only Wait
+// goroutine closes it once the process has exited.
 func newExecProcess(cmd *exec.Cmd) *execProcess {
-	p := &execProcess{cmd: cmd, exited: make(chan struct{})}
+	p := &execProcess{cmd: cmd, tree: attachProcessTree(cmd), exited: make(chan struct{})}
 	go func() {
 		// Only the fact of the exit matters here: a server that dies reports its
 		// reason on stderr, which the caller wires up through TransportSpec.
 		_ = cmd.Wait()
+		closeProcessTree(p.tree)
 		p.markExited()
 	}()
 	return p
+}
+
+// closeProcessTree releases the platform tree handle after Wait; closing a
+// kill-on-close tree terminates descendants the server left behind.
+func closeProcessTree(tree processTree) {
+	if tree == nil {
+		return
+	}
+	if err := tree.Close(); err != nil {
+		slog.Warn("lsp: close process tree", "error", err)
+	}
 }
 
 func (p *execProcess) Exited() <-chan struct{} {
@@ -126,7 +152,7 @@ func (p *execProcess) Exited() <-chan struct{} {
 func (p *execProcess) Kill() {
 	// Best-effort: the process may already be gone, and there is no fallback
 	// beyond signalling it once the graceful sequence has failed.
-	_ = killProcess(p.cmd)
+	_ = killProcess(p.cmd, p.tree)
 }
 
 func (p *execProcess) markExited() {

@@ -75,7 +75,11 @@ func runWorktreesList(cmd *cobra.Command, projectRoot string) error {
 		return nil
 	}
 
-	delegationBase := filepath.Join(projectRoot, ".steiner", "worktrees")
+	delegationBase, err := delegation.WorktreeBase(projectRoot)
+	if err != nil {
+		return fmt.Errorf("resolve project root: %w", err)
+	}
+
 	stream.Printf("%-50s %-30s %s\n", "ID", "Branch", "Path")
 	for _, wt := range worktrees {
 		relID, err := filepath.Rel(delegationBase, wt.Path)

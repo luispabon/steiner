@@ -8,9 +8,60 @@ import (
 	"unicode/utf8"
 )
 
+// crlfFallbackAttempted reports whether oldText was compared a second time
+// through the LF view of a CRLF file, which is exactly when the line-ending
+// normalisation, not the text, is the likely reason a replace found nothing.
+// A file without CRLF is not flagged, and neither is an exact match that
+// survived the CRLF-pair check.
+func crlfFallbackAttempted(content []byte, oldText string) bool {
+	if oldText == "" || !bytes.Contains(content, []byte("\r\n")) {
+		return false
+	}
+	if !strings.Contains(oldText, "\n") {
+		return false
+	}
+	return len(rawExactMatches(content, []byte(oldText))) == 0
+}
+
+// crlfFallbackNote renders the no-match line-ending hint for a replace that
+// tried the LF fallback. CRLF-dominant files get the "uses CRLF" line; mixed
+// files get a line that says so, so an LF-dominant file is never described as
+// CRLF.
+func crlfFallbackNote(prefix string, content []byte, oldText string) string {
+	if !crlfFallbackAttempted(content, oldText) {
+		return ""
+	}
+	crlf, lf := countLineEndings(content)
+	if lf >= crlf {
+		return fmt.Sprintf("%s: file mixes CRLF and LF line endings; old_string was also compared with line endings normalised", prefix)
+	}
+	return fmt.Sprintf("%s: file uses CRLF line endings; old_string was also compared with line endings normalised", prefix)
+}
+
+// crlfSplitNote renders the hint for an old_string ending in "\r" whose only
+// raw occurrences end on the CR byte of a CRLF pair, which the exact tier
+// discards; without a newline the LF fallback never runs, so the caller sees a
+// bare no-match. A match that survives, or text that never occurs raw, gets no
+// note: there the endings are not the reason.
+func crlfSplitNote(prefix string, content []byte, oldText string) string {
+	if !strings.HasSuffix(oldText, "\r") || !bytes.Contains(content, []byte(oldText)) {
+		return ""
+	}
+	if len(rawExactMatches(content, []byte(oldText))) > 0 {
+		return ""
+	}
+	return fmt.Sprintf("%s: old_string ends with \\r that is part of a \\r\\n line ending in the file; include the \\n or drop the \\r", prefix)
+}
+
 func buildNoMatchDiagnostics(prefix string, content []byte, oldText, absPath string) string {
 	var lines []string
 	lines = append(lines, fmt.Sprintf("%s: no match for old_string in %s", prefix, absPath))
+	if note := crlfFallbackNote(prefix, content, oldText); note != "" {
+		lines = append(lines, note)
+	}
+	if note := crlfSplitNote(prefix, content, oldText); note != "" {
+		lines = append(lines, note)
+	}
 	oldLines := strings.Split(oldText, "\n")
 	nonBlank, prefixed := linePrefixCounts(oldLines)
 	if nonBlank > 0 && nonBlank == prefixed {
@@ -50,14 +101,19 @@ func buildNoMatchDiagnostics(prefix string, content []byte, oldText, absPath str
 	return strings.Join(lines, "\n")
 }
 
-func buildAmbiguousDiagnostics(prefix string, content []byte, oldText string, matchCount int, absPath string) string {
+// buildAmbiguousDiagnostics renders the ambiguous-match failure for the
+// matches the tiered matcher returned, so the closest occurrence is a real raw
+// span even when the LF tier produced it.
+func buildAmbiguousDiagnostics(prefix string, content []byte, matches []mutateMatch, absPath string) string {
 	var lines []string
-	lines = append(lines, fmt.Sprintf("%s: ambiguous match for old_string in %s (found %d occurrences)", prefix, absPath, matchCount))
+	lines = append(lines, fmt.Sprintf("%s: ambiguous match for old_string in %s (found %d occurrences)", prefix, absPath, len(matches)))
 
-	if matchStart, matchEnd, lineNum, preview, ok := findExactMatchPreview(content, oldText); ok {
-		lines = append(lines, fmt.Sprintf("%s: closest occurrence at line %d, bytes %d-%d", prefix, lineNum, matchStart+1, matchEnd))
+	if len(matches) > 0 {
+		first := matches[0]
+		lineNum := lineNumberAt(content, first.start)
+		lines = append(lines, fmt.Sprintf("%s: closest occurrence at line %d, bytes %d-%d", prefix, lineNum, first.start+1, first.end))
 		lines = append(lines, fmt.Sprintf("%s: context:", prefix))
-		lines = append(lines, previewContext(content, lineNum, preview)...)
+		lines = append(lines, previewContext(content, lineNum, "")...)
 	}
 
 	lines = append(lines, fmt.Sprintf("%s: suggestion: reread a slightly wider region around the target text", prefix))
@@ -342,14 +398,6 @@ func diagnosticAnchorCandidates(oldText string) []string {
 	return candidates
 }
 
-func findExactMatchPreview(content []byte, oldText string) (int, int, int, string, bool) {
-	idx := bytes.Index(content, []byte(oldText))
-	if idx < 0 {
-		return 0, 0, 0, "", false
-	}
-	return idx, idx + len(oldText), lineNumberAt(content, idx), oldText, true
-}
-
 func lineNumberAt(content []byte, offset int) int {
 	if offset < 0 {
 		offset = 0
@@ -381,7 +429,10 @@ func previewContext(content []byte, lineNum int, anchor string) []string {
 	for i := start; i <= end; i++ {
 		lineText := strings.TrimRight(lines[i-1], "\r")
 		if i == lineNum && lineText == "" && anchor != "" {
-			lineText = anchor
+			// The anchor can be a raw multi-line match; keep one line so the
+			// context numbering is not broken by embedded newlines. A match
+			// starting on an empty line keeps that line blank in the preview.
+			lineText = strings.TrimRight(strings.SplitN(anchor, "\n", 2)[0], "\r")
 		}
 		prefix := "  "
 		if i == lineNum {

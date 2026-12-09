@@ -70,10 +70,12 @@ func TestBuildChildRunThreadsSegmentedCompaction(t *testing.T) {
 				ResolvedModel: provider.ResolvedModel{BackendModelID: "child-model"},
 			}
 
-			req, _, err := BuildChildRun(context.Background(), deps, override, Spec{Task: "t", AgentID: "a", Limits: Limits{MaxTurns: 1}})
+			agentID := testAgentID(t, "a")
+			req, _, err := BuildChildRun(context.Background(), deps, override, Spec{Task: "t", AgentID: agentID, Limits: Limits{MaxTurns: 1}})
 			if err != nil {
 				t.Fatalf("BuildChildRun() error = %v", err)
 			}
+			closeChildTraceWriter(t, agentID)
 			if req.SegmentedCompaction != tt.policy {
 				t.Fatalf("child SegmentedCompaction = %+v, want %+v", req.SegmentedCompaction, tt.policy)
 			}

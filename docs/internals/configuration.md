@@ -72,6 +72,8 @@ Warnings are derived once from final facts (`model_warnings.go`). Only two cases
 
 `provider.Resolver` is created per interactive session or CLI run. It memoizes successful resolutions by reference plus a fingerprint of the resolved model and provider config, so an edited alias resolves again. Concurrent identical calls share one resolution. Failures are not memoized. `Invalidate` drops memoized entries and keeps the loaded models.dev index, which is parsed once (`ParseIndex`) and loaded at most once via `sync.Once`. The same index carries each model's `ModelPrice` (`internal/metadata/price.go`), which `(*Resolver).ModelPrice` serves to the usage recorder's cost estimates ([prompt caching](prompt-caching.md#usage-statistics-storage)).
 
+`metadata.Cache.Refresh` (`internal/metadata/cache.go`) fetches before taking the stable `models.dev.lock` for cache writes. Its context has an 8-second default timeout spanning the fetch and lock wait; a successful fetch can be discarded if the deadline expires while waiting. Lock acquisition errors fail the refresh, while `LoadBestEffortWithStatus` can still load cached data. Reads and `Clear` do not take this lock.
+
 ## Compaction fallback
 
 Runtime behaviour is in [context management internals](context-management.md#compaction-fallback).

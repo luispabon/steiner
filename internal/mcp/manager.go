@@ -332,9 +332,10 @@ func (m *Manager) UpdatePlanMode(planMode bool) {
 // cancels the manager context first so connect goroutines, reconnect workers,
 // and their bound stdio process groups observe the shutdown, then closes each
 // session concurrently bounded by shutdownGrace. Expected shutdown errors
-// (io.EOF, context.Canceled, reaped "signal: killed" processes) are filtered;
-// unexpected ones are joined. Close is idempotent and safe to call on a nil
-// Manager.
+// (io.EOF, context.Canceled, reaped "signal: killed" processes, the Windows
+// forced-termination exit status) are filtered; unexpected ones, including a
+// server that exited with any other status, are joined. Close is idempotent and
+// safe to call on a nil Manager.
 func (m *Manager) Close() error {
 	if m == nil {
 		return nil
@@ -349,7 +350,8 @@ func (m *Manager) Close() error {
 // mutex before anything else, so a status report already in flight cannot claim
 // a live session once shutdown has started; the manager context is then
 // cancelled before any session is closed, so every stdio process group bound to
-// it is SIGKILLed immediately and a server that ignores SIGTERM cannot stall the
+// it is SIGKILLed immediately (on Windows, its Job Object is terminated with
+// forcedShutdownExitCode) and a server that ignores SIGTERM cannot stall the
 // shutdown. A connect goroutine whose dial completed concurrently is rejected by
 // the generation guard in connectServer.
 func (m *Manager) close() error {
@@ -410,15 +412,28 @@ func (m *Manager) close() error {
 // isExpectedShutdownErr reports whether err is a normal shutdown outcome:
 // io.EOF from a server that exited on stdin close, context.Canceled from the
 // cancelled manager context, "signal: killed" from reaping a process group
-// the shutdown SIGKILLed (exec.Cmd WaitError), or os.ErrProcessDone / "no such
-// process" from exec.Cmd.Cancel racing a process that exited on its own during
-// concurrent shutdown. Anything else is unexpected and must surface.
+// the shutdown SIGKILLed (exec.Cmd WaitError), os.ErrProcessDone / a Unix
+// "no such process" from exec.Cmd.Cancel racing a process that exited on its
+// own during concurrent shutdown, or the Windows Job Object forced-termination
+// exit status.
+// A reachable typed process exit decides first: any *exec.ExitError the error
+// exposes, directly, through its own As method, or along single Unwrap links,
+// must itself be an expected status (SIGKILL on Unix, the Job Object sentinel
+// on Windows), so a wrapper's Is, As, or text cannot hide a reachable exit
+// status 1 or crash. The remaining checks read the whole chain, and any join
+// reachable through single Unwrap links must have every branch accepted too.
+// An exit error that is not reachable (held privately, or kept only as text
+// through a %v verb) is invisible to the veto, and a non-process outcome under
+// a marker wrapper keeps that whole-chain classification.
 func isExpectedShutdownErr(err error) bool {
 	if err == nil {
 		return true
 	}
-	if errors.Is(err, io.EOF) || errors.Is(err, context.Canceled) || errors.Is(err, os.ErrProcessDone) {
-		return true
+	if !chainExitErrsAll(err, isShutdownExitStatus) {
+		return false
 	}
-	return strings.Contains(err.Error(), "signal: killed") || strings.Contains(err.Error(), "no such process")
+	expected := errors.Is(err, io.EOF) || errors.Is(err, context.Canceled) || errors.Is(err, os.ErrProcessDone) ||
+		isForcedTerminationErr(err) ||
+		strings.Contains(err.Error(), "signal: killed") || isNoSuchProcessErr(err)
+	return expected && joinBranchesAll(err, isExpectedShutdownErr)
 }

@@ -38,7 +38,7 @@ func workspaceSymbolToSymbolInfo(ws protocol.WorkspaceSymbol) SymbolInfo {
 		}
 	case *protocol.LocationUriOnly:
 		if l != nil {
-			loc = Location{File: l.URI.FsPath(), Line: 1, Column: 1}
+			loc = Location{File: uriToPath(l.URI), Line: 1, Column: 1}
 		}
 	}
 

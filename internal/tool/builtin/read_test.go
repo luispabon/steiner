@@ -6,10 +6,9 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
-	"syscall"
 	"testing"
-	"time"
 
 	"github.com/luispabon/steiner/internal/config"
 	"github.com/luispabon/steiner/internal/tool"
@@ -602,37 +601,6 @@ func TestReadResult_JSONShape(t *testing.T) {
 	})
 }
 
-// TestReadTool_RejectsSpecialFile guards against the terminal-hijack class of
-// bug: reading a non-regular file (here a FIFO, standing in for /dev/stdin)
-// must fail fast via path policy rather than block on a read of the device.
-func TestReadTool_RejectsSpecialFile(t *testing.T) {
-	tmpDir := t.TempDir()
-	fifoPath := filepath.Join(tmpDir, "fifo")
-	if err := syscall.Mkfifo(fifoPath, 0o600); err != nil {
-		t.Skip("Mkfifo unsupported on this platform")
-	}
-
-	policy := tool.NewPathPolicy(tmpDir, config.PathsConfig{})
-	env := Env{WorkDir: tmpDir, PathPolicy: &policy}
-	toolDef := NewReadTool(env)
-
-	type outcome struct{ err error }
-	done := make(chan outcome, 1)
-	go func() {
-		_, err := toolDef.Handler(context.Background(), map[string]any{"path": "fifo"})
-		done <- outcome{err: err}
-	}()
-
-	select {
-	case res := <-done:
-		if res.err == nil {
-			t.Fatal("read of FIFO returned nil error, want rejection")
-		}
-	case <-time.After(2 * time.Second):
-		t.Fatal("read of FIFO blocked instead of being rejected by policy")
-	}
-}
-
 func TestReadImageFile_OversizeStatCheck(t *testing.T) {
 	p := filepath.Join(t.TempDir(), "huge.png")
 	f, err := os.Create(p)
@@ -648,5 +616,51 @@ func TestReadImageFile_OversizeStatCheck(t *testing.T) {
 	_, err = readImageFile(p, "huge.png")
 	if err == nil || !strings.Contains(err.Error(), "file too large (max 5MB") {
 		t.Fatalf("err = %v, want oversize error", err)
+	}
+}
+
+// TestReadResultPathUsesForwardSlashesOnWindows pins D9: result path fields use
+// forward slashes on Windows while error causes keep the native form. The result
+// path stays absolute, matching Linux, so the file tracker can resolve it
+// without the tool workdir.
+func TestReadResultPathUsesForwardSlashesOnWindows(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("forward-slash result paths are Windows-specific; filepath.ToSlash is a no-op elsewhere")
+	}
+	root := t.TempDir()
+	sub := filepath.Join(root, "sub")
+	if err := os.Mkdir(sub, 0o755); err != nil {
+		t.Fatalf("mkdir sub: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(sub, "note.txt"), []byte("hello\n"), 0o644); err != nil {
+		t.Fatalf("write note: %v", err)
+	}
+	policy := tool.NewPathPolicy(root, config.PathsConfig{})
+	def := NewReadTool(Env{WorkDir: root, PathPolicy: &policy})
+
+	resultI, err := def.Handler(context.Background(), map[string]any{"path": `sub\note.txt`})
+	if err != nil {
+		t.Fatalf("read: %v", err)
+	}
+	result, ok := resultI.(ReadResult)
+	if !ok {
+		t.Fatalf("result type = %T, want ReadResult", resultI)
+	}
+	wantPath := filepath.ToSlash(filepath.Join(root, "sub", "note.txt"))
+	if result.Path != wantPath {
+		t.Errorf("Path = %q, want absolute slash path %q", result.Path, wantPath)
+	}
+
+	missingI, err := def.Handler(context.Background(), map[string]any{"path": `sub\missing.txt`})
+	if err != nil {
+		t.Fatalf("read missing: %v", err)
+	}
+	missing, ok := missingI.(*ReadResult)
+	if !ok {
+		t.Fatalf("missing result type = %T, want *ReadResult", missingI)
+	}
+	nativeMissing := filepath.Join(root, "sub", "missing.txt")
+	if !strings.Contains(missing.Output, nativeMissing) {
+		t.Errorf("error output %q does not contain native path %q", missing.Output, nativeMissing)
 	}
 }
