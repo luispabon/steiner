@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -1400,43 +1399,29 @@ func delegationBaseForTest(t *testing.T, repo string) string {
 	return filepath.Join(resolved, ".steiner", "worktrees")
 }
 
+// setupTestRepo returns a fresh copy of the seeded fixture repository, which
+// spares every test the git init/config/add/commit process cost.
 func setupTestRepo(t *testing.T) string {
+	t.Helper()
 	tmpDir := t.TempDir()
-	runCmd(t, tmpDir, "git", "init")
-	runCmd(t, tmpDir, "git", "config", "user.email", "test@example.com")
-	runCmd(t, tmpDir, "git", "config", "user.name", "Test User")
-
-	// Create an initial commit.
-	initialFile := filepath.Join(tmpDir, "initial.txt")
-	if err := os.WriteFile(initialFile, []byte("initial"), 0o644); err != nil {
-		t.Fatalf("write initial file: %v", err)
-	}
-	runCmd(t, tmpDir, "git", "add", "initial.txt")
-	runCmd(t, tmpDir, "git", "commit", "-m", "initial commit")
-
+	copyFixtureRepo(t, tmpDir)
 	return tmpDir
 }
 
 func runCmd(t *testing.T, workDir string, args ...string) {
-	cmd := exec.CommandContext(context.Background(), args[0], args[1:]...)
-	cmd.Dir = workDir
-	var stderr strings.Builder
-	cmd.Stderr = &stderr
-	if err := cmd.Run(); err != nil {
-		t.Fatalf("command %v failed: %v\nstderr: %s", args, err, stderr.String())
+	t.Helper()
+	if _, stderr, err := runTestCommand(workDir, nil, args...); err != nil {
+		t.Fatalf("command %v failed: %v\nstderr: %s", args, err, stderr)
 	}
 }
 
 func runCmdOutput(t *testing.T, workDir string, args ...string) string {
-	cmd := exec.CommandContext(context.Background(), args[0], args[1:]...)
-	cmd.Dir = workDir
-	var stdout, stderr strings.Builder
-	cmd.Stdout = &stdout
-	cmd.Stderr = &stderr
-	if err := cmd.Run(); err != nil {
-		t.Fatalf("command %v failed: %v\nstderr: %s", args, err, stderr.String())
+	t.Helper()
+	stdout, stderr, err := runTestCommand(workDir, nil, args...)
+	if err != nil {
+		t.Fatalf("command %v failed: %v\nstderr: %s", args, err, stderr)
 	}
-	return stdout.String()
+	return stdout
 }
 
 func TestProvisionCodeWorktree_SurvivesConversationReset(t *testing.T) {

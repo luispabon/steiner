@@ -3,7 +3,6 @@ package delegation
 import (
 	"context"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
@@ -286,7 +285,8 @@ func disposalEvents(events []output.Event) []output.Event {
 
 func branchExists(t *testing.T, repo, branch string) bool {
 	t.Helper()
-	return exec.CommandContext(context.Background(), "git", "-C", repo, "show-ref", "--verify", "--quiet", "refs/heads/"+branch).Run() == nil
+	_, _, err := runTestCommand(repo, nil, "git", "show-ref", "--verify", "--quiet", "refs/heads/"+branch)
+	return err == nil
 }
 
 var _ output.EventSink = (*recordingEventSink)(nil)
