@@ -146,7 +146,7 @@ A code change updates its matching docs in the same commit. Doc paths (`user/`, 
 | `internal/lsp`: server types, config, tools, server lifecycle | both `lsp.md` (user page holds server setup examples); config fields also `user/configuration.md`; tool availability also `user/sub-agent-delegation.md` allowlists |
 | `internal/diagnostics`: envelope, streams, writer/rotation/retention | `user/configuration.md` "`diagnostics` block"; `internals/diagnostics.md`; `skills/configure/SKILL.md` |
 | `internal/filelock`: lock file layout, acquisition, platform degradation | the docs page of the store that adopts it; internals pages that describe on-disk locking |
-| `internal/proctree`: process-tree attachment and lifecycle | `internals/architecture.md`; `user/tools.md` for bash cleanup behaviour |
+| `internal/proctree`: process-tree attachment and lifecycle | `internals/architecture.md`; `user/tools.md` for bash cleanup behaviour; `internals/mcp.md` and `user/mcp.md` for stdio server cleanup; `internals/lsp.md` for language server cleanup; `user/configuration.md` where it describes tool subprocess cleanup |
 | `internal/filesearch`: index sources, exclusions, caching | `internals/file-search.md` |
 | `internal/fuzzymatch`: scheme, query preparation, positions; `internal/tui` `fuzzyRank` ordering rules | `internals/fuzzy-matching.md` |
 | `internal/notify`: platform driver or Service behaviour | both `desktop-notifications.md` (internals if driver interface, extension points, lifecycle, or error handling changed) |

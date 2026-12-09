@@ -110,7 +110,7 @@ jobs:
 
       - name: Vet
         if: ${{ !cancelled() }}
-        run: go vet ./...
+        run: go vet ./... ./internal/mcp/testdata/fixtureserver
 
       - name: Test
         if: ${{ !cancelled() }}

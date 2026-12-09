@@ -59,8 +59,9 @@ test:
 test-race:
 	GORACE="$(GORACE) atexit_sleep_ms=100" go test -race ./... ./internal/mcp/testdata/fixtureserver
 
+# ./... skips testdata, so the wrapper fixture package is named explicitly.
 vet:
-	go vet ./...
+	go vet ./... ./internal/mcp/testdata/fixtureserver
 
 fmt:
 	gofmt -w $(GO_FILES)
