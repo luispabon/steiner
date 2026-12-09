@@ -82,6 +82,29 @@ func padToCap(t *testing.T, path string) {
 	}
 }
 
+// largeRecordPayloadBytes sizes the records the rotation tests append past the
+// cap. Append re-reads the stream under the lock, and a scanner that inspects a
+// modified file charges for the whole file on every append, so the tests cross
+// each cap-wide window with a handful of large records instead of hundreds of
+// small ones.
+const largeRecordPayloadBytes = 4 << 20
+
+// writePastCap appends payload records until done reports the state the test
+// waits for, failing when the window closes first. The deferral window and the
+// stalled retry are each one cap wide, so the bound covers a cap of appends plus
+// the records that straddle it.
+func writePastCap(t *testing.T, w *Writer, payload string, done func() bool) {
+	t.Helper()
+	bounded := maxStreamBytes/len(payload) + 2
+	for i := 0; i < bounded; i++ {
+		w.Write(Record{Kind: KindTool, Payload: payload})
+		if done() {
+			return
+		}
+	}
+	t.Fatalf("wrote %d records of %d bytes, want the rotation state within one cap", bounded, len(payload))
+}
+
 // fakeClock is a fixed clock the stall retry tests advance by hand.
 type fakeClock struct{ t time.Time }
 
@@ -295,10 +318,11 @@ func TestWriterRecoversFromFailedRotation(t *testing.T) {
 
 	// The suppression is bounded: after another cap worth of appends the
 	// deferred rotation runs.
-	payload := strings.Repeat("x", 64*1024)
-	for i := 0; i < maxStreamBytes/len(payload)+40; i++ {
-		w.Write(Record{Kind: KindTool, Payload: payload})
-	}
+	payload := strings.Repeat("x", largeRecordPayloadBytes)
+	writePastCap(t, w, payload, func() bool {
+		_, err := os.Stat(generationPath(path, 1))
+		return err == nil
+	})
 
 	generation, err := os.Stat(path + ".1")
 	if err != nil {
@@ -330,16 +354,14 @@ func TestStalledRotationRetriesAfterInterval(t *testing.T) {
 
 	blockRotation(t, path)
 	padToCap(t, path)
-	payload := strings.Repeat("x", 64*1024)
+	payload := strings.Repeat("x", largeRecordPayloadBytes)
 
 	// The first failure allows one more cap worth of appends.
 	w.Write(Record{Kind: KindTool, AgentID: "past-cap"})
 	if s := w.files[KindTool]; s.rotateStalled {
 		t.Fatal("stream stalled after the first failed rotation, want one cap of grace")
 	}
-	for i := 0; i < maxStreamBytes/len(payload)+40; i++ {
-		w.Write(Record{Kind: KindTool, Payload: payload})
-	}
+	writePastCap(t, w, payload, func() bool { return w.files[KindTool].rotateStalled })
 
 	if s := w.files[KindTool]; !s.rotateStalled {
 		t.Fatal("stream not stalled after the deferred retry failed")
@@ -392,11 +414,9 @@ func TestReplacementClearsRotationDeferral(t *testing.T) {
 
 	blockRotation(t, path)
 	padToCap(t, path)
-	payload := strings.Repeat("x", 64*1024)
+	payload := strings.Repeat("x", largeRecordPayloadBytes)
 	w.Write(Record{Kind: KindTool, AgentID: "past-cap"})
-	for i := 0; i < maxStreamBytes/len(payload)+40; i++ {
-		w.Write(Record{Kind: KindTool, Payload: payload})
-	}
+	writePastCap(t, w, payload, func() bool { return w.files[KindTool].rotateStalled })
 	if s := w.files[KindTool]; !s.rotateStalled {
 		t.Fatal("setup: stream not stalled after the deferred retry failed")
 	}
@@ -435,11 +455,9 @@ func TestWriterRecoveredRotationDoesNotRotateAgain(t *testing.T) {
 	// Two failed rotations stall the stream until the retry interval.
 	blockRotation(t, path)
 	padToCap(t, path)
-	payload := strings.Repeat("x", 64*1024)
+	payload := strings.Repeat("x", largeRecordPayloadBytes)
 	w.Write(Record{Kind: KindTool, AgentID: "past-cap"})
-	for i := 0; i < maxStreamBytes/len(payload)+40; i++ {
-		w.Write(Record{Kind: KindTool, Payload: payload})
-	}
+	writePastCap(t, w, payload, func() bool { return w.files[KindTool].rotateStalled })
 	if s := w.files[KindTool]; !s.rotateStalled {
 		t.Fatal("setup: stream not stalled after the deferred retry failed")
 	}
