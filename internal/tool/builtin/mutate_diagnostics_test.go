@@ -1,6 +1,7 @@
 package builtin
 
 import (
+	"errors"
 	"strings"
 	"testing"
 )
@@ -307,6 +308,49 @@ func TestBuildNoMatchDiagnostics(t *testing.T) {
 		out := buildNoMatchDiagnostics("edit", content, "alpha\r\nbeta", absPath)
 		if strings.Contains(out, "file uses CRLF line endings") {
 			t.Fatalf("output = %q, want no CRLF fallback note when an exact match was kept", out)
+		}
+	})
+
+	t.Run("trailing CR hint only when every occurrence splits a CRLF pair", func(t *testing.T) {
+		const hint = "old_string ends with \\r that is part of a \\r\\n line ending in the file; include the \\n or drop the \\r"
+		for _, tc := range []struct {
+			name    string
+			content string
+			old     string
+			want    bool
+		}{
+			{"CRLF file", "a\r\nb", "a\r", true},
+			{"mixed file where every occurrence precedes a newline", "a\r\nb\na\r\n", "a\r", true},
+			{"an occurrence without a following newline survives the exact tier", "a\rb", "a\r", false},
+			{"old_string does not end with CR", "a\r\nb", "a", false},
+			{"no CRLF in the file", "alpha\nbeta\n", "alpha\r", false},
+			{"lone CR file", "a\rb\rc", "b\r", false},
+			{"old_string never occurs raw", "x\r\ny\r\n", "x\ny\r", false},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				content := []byte(tc.content)
+				if got := crlfSplitNote("edit", content, tc.old) != ""; got != tc.want {
+					t.Fatalf("crlfSplitNote(%q, %q) = %v, want %v", tc.content, tc.old, got, tc.want)
+				}
+				out := buildNoMatchDiagnostics("edit", content, tc.old, absPath)
+				if got := strings.Contains(out, hint); got != tc.want {
+					t.Fatalf("output contains trailing CR hint = %v, want %v; output=%q", got, tc.want, out)
+				}
+			})
+		}
+	})
+
+	t.Run("trailing CR hint leaves the reason and the crlf flag alone", func(t *testing.T) {
+		content := []byte("a\r\nb")
+		if crlfFallbackAttempted(content, "a\r") {
+			t.Fatal("crlfFallbackAttempted = true for a trailing-CR old_string, want false")
+		}
+		out := buildNoMatchDiagnostics("edit", content, "a\r", absPath)
+		if strings.Contains(out, "line endings normalised") {
+			t.Fatalf("output = %q, want no CRLF fallback note without a newline in old_string", out)
+		}
+		if got := classifyMutateError(errors.New(out)); got != ReasonNoMatch {
+			t.Fatalf("classifyMutateError = %q, want %q; output=%q", got, ReasonNoMatch, out)
 		}
 	})
 }

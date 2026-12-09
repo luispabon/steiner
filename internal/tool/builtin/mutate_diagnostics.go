@@ -38,10 +38,28 @@ func crlfFallbackNote(prefix string, content []byte, oldText string) string {
 	return fmt.Sprintf("%s: file uses CRLF line endings; old_string was also compared with line endings normalised", prefix)
 }
 
+// crlfSplitNote renders the hint for an old_string ending in "\r" whose only
+// raw occurrences end on the CR byte of a CRLF pair, which the exact tier
+// discards; without a newline the LF fallback never runs, so the caller sees a
+// bare no-match. A match that survives, or text that never occurs raw, gets no
+// note: there the endings are not the reason.
+func crlfSplitNote(prefix string, content []byte, oldText string) string {
+	if !strings.HasSuffix(oldText, "\r") || !bytes.Contains(content, []byte(oldText)) {
+		return ""
+	}
+	if len(rawExactMatches(content, []byte(oldText))) > 0 {
+		return ""
+	}
+	return fmt.Sprintf("%s: old_string ends with \\r that is part of a \\r\\n line ending in the file; include the \\n or drop the \\r", prefix)
+}
+
 func buildNoMatchDiagnostics(prefix string, content []byte, oldText, absPath string) string {
 	var lines []string
 	lines = append(lines, fmt.Sprintf("%s: no match for old_string in %s", prefix, absPath))
 	if note := crlfFallbackNote(prefix, content, oldText); note != "" {
+		lines = append(lines, note)
+	}
+	if note := crlfSplitNote(prefix, content, oldText); note != "" {
 		lines = append(lines, note)
 	}
 	oldLines := strings.Split(oldText, "\n")

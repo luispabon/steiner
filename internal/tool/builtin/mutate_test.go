@@ -662,6 +662,7 @@ func TestMutateReplaceLineEndings(t *testing.T) {
 			initial:    "a\r\n",
 			operations: []any{replaceOperation("a\r", "b")},
 			wantError:  "no match for old_string",
+			wantAlso:   "old_string ends with \\r that is part of a \\r\\n line ending in the file; include the \\n or drop the \\r",
 		},
 		{
 			name:       "split candidate discarded keeps a safe exact match",

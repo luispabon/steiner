@@ -48,7 +48,7 @@ The sandbox is not available on Windows. Subprocesses run directly on the host; 
 
 ## Line endings
 
-On all platforms, `mutate` replacement tries exact matches first, excluding matches that split a CRLF pair. If none remain and the search text contains a newline, it also tries matching with CRLF normalized to LF. Replacement line endings follow the matched region's first line ending, or the file's dominant ending if the region has none. Untouched bytes are preserved. A whole-file write converts LF to CRLF when the original is CRLF-dominant and the new content contains no CR.
+On all platforms, `mutate` replacement tries exact matches first, excluding matches that split a CRLF pair. An `old_string` that ends in a lone `\r` which is the first half of a `\r\n` in the file is not matched, and the error says to include the `\n` or drop the `\r`. If none remain and the search text contains a newline, it also tries matching with CRLF normalized to LF. Replacement line endings follow the matched region's first line ending, or the file's dominant ending if the region has none. Untouched bytes are preserved. A whole-file write converts LF to CRLF when the original is CRLF-dominant and the new content contains no CR.
 
 This repository's `.gitattributes` requests LF checkouts for text files. Other repositories can set their own line-ending rules.
 
