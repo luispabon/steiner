@@ -405,10 +405,10 @@ func TestWorktreesListSingleWorktree(t *testing.T) {
 	}
 }
 
-// TestWorktreeIDBaseResolvesSymlinkedRoot proves worktree IDs stay relative
-// when the project root is reached through a symlink: Git reports worktree
-// paths as realpaths, so an unresolved base would print IDs containing "..".
-func TestWorktreeIDBaseResolvesSymlinkedRoot(t *testing.T) {
+// TestWorktreeBaseResolvesSymlinkedRoot proves delegation worktree IDs stay
+// relative when the project root is reached through a symlink: Git reports
+// worktree paths as realpaths, so an unresolved base prints IDs containing "..".
+func TestWorktreeBaseResolvesSymlinkedRoot(t *testing.T) {
 	parent := t.TempDir()
 	repo := filepath.Join(parent, "repo")
 	if err := os.Mkdir(repo, 0o755); err != nil {
@@ -426,16 +426,16 @@ func TestWorktreeIDBaseResolvesSymlinkedRoot(t *testing.T) {
 
 	// The base must match the spelling Git reports for the worktree.
 	gitPath := worktreeListingPath(t, link)
-	base, err := worktreeIDBase(link)
+	base, err := delegation.WorktreeBase(link)
 	if err != nil {
-		t.Fatalf("worktreeIDBase(%q) error = %v", link, err)
+		t.Fatalf("WorktreeBase(%q) error = %v", link, err)
 	}
 	resolvedBase, err := filepath.EvalSymlinks(base)
 	if err != nil {
 		t.Fatalf("eval symlinks %s: %v", base, err)
 	}
 	if resolvedBase != base {
-		t.Errorf("worktreeIDBase(%q) = %q, want the resolved spelling %q", link, base, resolvedBase)
+		t.Errorf("WorktreeBase(%q) = %q, want the resolved spelling %q", link, base, resolvedBase)
 	}
 
 	id, err := filepath.Rel(base, gitPath)

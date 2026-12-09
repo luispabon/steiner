@@ -41,7 +41,7 @@ func pruneCodeWorktreeLockedHost(ctx context.Context, projectRoot, relID string,
 	if err != nil {
 		return false, err
 	}
-	delegationBase := filepath.Clean(filepath.Join(root, ".steiner", "worktrees"))
+	delegationBase := delegationWorktreeBase(root)
 	worktreePath := filepath.Clean(filepath.Join(delegationBase, relID))
 
 	// The delegation base is never a worktree of its own. Removing it would take
@@ -57,7 +57,7 @@ func pruneCodeWorktreeLockedHost(ctx context.Context, projectRoot, relID string,
 	}
 
 	// Check if the worktree is known to git and what branch it has.
-	entries, err := listWorktreeEntriesHost(ctx, root, options)
+	listing, err := listWorktreeListingHost(ctx, root, options)
 	if err != nil {
 		return false, err
 	}
@@ -65,7 +65,7 @@ func pruneCodeWorktreeLockedHost(ctx context.Context, projectRoot, relID string,
 	// Look for a matching worktree in the list. Entry paths are normalized at
 	// parse time; samePath folds case on Windows so a differently-cased
 	// projectRoot resolves to the worktree git recorded.
-	foundEntry := findWorktreeEntry(entries, worktreePath)
+	foundEntry := findWorktreeEntry(listing.entries, worktreePath)
 
 	// Only proceed with removal if the worktree is known to git AND delegation-owned.
 	if foundEntry == nil {
@@ -80,11 +80,11 @@ func pruneCodeWorktreeLockedHost(ctx context.Context, projectRoot, relID string,
 			ErrWorktreeNotDelegation, foundEntry.Branch)
 	}
 
-	// Newline porcelain has no field delimiters, so a fallback-listed entry may
-	// be a phantom built from a path containing a newline. Confirm path and
+	// Newline porcelain has no field delimiters, so a fallback listing may hold
+	// a phantom entry built from a path containing a newline. Confirm path and
 	// branch with Git itself before touching the worktree or its branch.
-	if foundEntry.newlineFallback {
-		if err := verifyFallbackWorktreeEntry(ctx, foundEntry.CodeWorktree, options); err != nil {
+	if listing.newlineFallback {
+		if err := verifyFallbackWorktreeEntry(ctx, *foundEntry, options); err != nil {
 			return false, err
 		}
 	}
@@ -93,7 +93,7 @@ func pruneCodeWorktreeLockedHost(ctx context.Context, projectRoot, relID string,
 	// verification only as a directory identity, not as a registered worktree,
 	// so any removal error there fails closed before cleanup.
 	err = runHostGit(ctx, root, options, "worktree", "remove", "--force", worktreePath)
-	if err := removalError(foundEntry.newlineFallback, err); err != nil {
+	if err := removalError(listing.newlineFallback, err); err != nil {
 		return false, err
 	}
 
@@ -119,9 +119,9 @@ func pruneCodeWorktreeLockedHost(ctx context.Context, projectRoot, relID string,
 }
 
 // removalError reports the error that must stop the prune before checkout and
-// branch cleanup. Only a NUL-derived entry treats Git's missing-path error as
-// an idempotent no-op; a legacy fallback entry proves nothing was removed, so
-// every error fails closed.
+// branch cleanup. Only an entry from NUL porcelain treats Git's missing-path
+// error as an idempotent no-op; a legacy fallback listing proves nothing was
+// removed, so every error fails closed.
 func removalError(newlineFallback bool, err error) error {
 	if err == nil {
 		return nil
@@ -135,7 +135,7 @@ func removalError(newlineFallback bool, err error) error {
 // findWorktreeEntry returns the listed entry for worktreePath, or nil. An exact
 // spelling wins over the case-folded comparison so a query for one of two
 // entries that differ only by case selects the one it names.
-func findWorktreeEntry(entries []worktreeEntry, worktreePath string) *worktreeEntry {
+func findWorktreeEntry(entries []CodeWorktree, worktreePath string) *CodeWorktree {
 	for i := range entries {
 		if entries[i].Path == worktreePath {
 			return &entries[i]
@@ -231,7 +231,7 @@ func PruneAllCodeWorktrees(ctx context.Context, projectRoot string) (int, error)
 		return 0, err
 	}
 
-	delegationBase := filepath.Join(root, ".steiner", "worktrees")
+	delegationBase := delegationWorktreeBase(root)
 	var errs []error
 	removedCount := 0
 	for _, wt := range worktrees {
@@ -287,7 +287,7 @@ func PruneProcessCodeWorktreesWithHostGit(ctx context.Context, projectRoot strin
 		return 0, fmt.Errorf("get process hash: %w", err)
 	}
 
-	delegationBase := filepath.Join(root, ".steiner", "worktrees")
+	delegationBase := delegationWorktreeBase(root)
 	var errs []error
 	removedCount := 0
 	for _, worktree := range processWorktrees {

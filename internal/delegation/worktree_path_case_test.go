@@ -93,9 +93,9 @@ func TestFindWorktreeEntry_PrefersExactSpelling(t *testing.T) {
 		t.Skip("case folding requires a case-insensitive filesystem")
 	}
 	dir := filepath.Join("repo", ".steiner", "worktrees", "hash")
-	entries := []worktreeEntry{
-		{CodeWorktree: CodeWorktree{Path: filepath.Join(dir, "Agent"), Branch: "delegate/upper"}},
-		{CodeWorktree: CodeWorktree{Path: filepath.Join(dir, "agent"), Branch: "delegate/lower"}},
+	entries := []CodeWorktree{
+		{Path: filepath.Join(dir, "Agent"), Branch: "delegate/upper"},
+		{Path: filepath.Join(dir, "agent"), Branch: "delegate/lower"},
 	}
 	cases := []struct {
 		name  string

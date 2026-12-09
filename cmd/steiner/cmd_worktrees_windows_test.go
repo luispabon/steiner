@@ -65,9 +65,9 @@ func shortRootFixture(t *testing.T) (longDir, shortDir string) {
 	return longDir, shortDir
 }
 
-// TestWorktreeIDBaseShortRoot proves the ID base is the long spelling, so IDs
-// computed against Git's realpath worktree paths contain no "..".
-func TestWorktreeIDBaseShortRoot(t *testing.T) {
+// TestWorktreeBaseShortRoot proves the worktree base is the long spelling, so
+// IDs computed against Git's realpath worktree paths contain no "..".
+func TestWorktreeBaseShortRoot(t *testing.T) {
 	longDir, shortDir := shortRootFixture(t)
 	worktreePath := filepath.Join(longDir, ".steiner", "worktrees", "hash", "branch", "agent")
 	if err := os.MkdirAll(worktreePath, 0o755); err != nil {
@@ -78,12 +78,12 @@ func TestWorktreeIDBaseShortRoot(t *testing.T) {
 	want := longPathName(t, filepath.Join(longDir, ".steiner", "worktrees"))
 	worktreePath = filepath.Join(want, "hash", "branch", "agent")
 
-	base, err := worktreeIDBase(shortDir)
+	base, err := delegation.WorktreeBase(shortDir)
 	if err != nil {
-		t.Fatalf("worktreeIDBase(%q) error = %v", shortDir, err)
+		t.Fatalf("WorktreeBase(%q) error = %v", shortDir, err)
 	}
 	if !strings.EqualFold(base, want) {
-		t.Errorf("worktreeIDBase(%q) = %q, want %q", shortDir, base, want)
+		t.Errorf("WorktreeBase(%q) = %q, want %q", shortDir, base, want)
 	}
 
 	id, err := filepath.Rel(base, worktreePath)

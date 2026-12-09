@@ -31,7 +31,7 @@ func ListCodeWorktreesWithHostGit(ctx context.Context, projectRoot string, optio
 		return nil, err
 	}
 
-	return delegationWorktrees(codeWorktrees(entries), filepath.Clean(filepath.Join(root, ".steiner", "worktrees"))), nil
+	return delegationWorktrees(entries, delegationWorktreeBase(root)), nil
 }
 
 // delegationWorktrees keeps entries strictly inside delegationPath with a
@@ -82,20 +82,13 @@ func hasPathPrefix(path, prefix string) bool {
 	return true
 }
 
-// worktreeEntry is one listed worktree plus its provenance. The newline
-// porcelain fallback cannot delimit paths, so entries parsed from it are
-// ambiguous and need independent verification before any destructive use.
-type worktreeEntry struct {
-	CodeWorktree
+// worktreeListing is one parsed git worktree list plus the porcelain format it
+// came from. A listing always comes from exactly one format. The newline
+// fallback cannot delimit paths, so a listing parsed from it is ambiguous and
+// needs independent verification before any destructive use.
+type worktreeListing struct {
+	entries         []CodeWorktree
 	newlineFallback bool
-}
-
-func wrapWorktreeEntries(entries []CodeWorktree, newlineFallback bool) []worktreeEntry {
-	wrapped := make([]worktreeEntry, len(entries))
-	for i, entry := range entries {
-		wrapped[i] = worktreeEntry{CodeWorktree: entry, newlineFallback: newlineFallback}
-	}
-	return wrapped
 }
 
 // canonicalWorktreeEntries resolves each listed path the way worktreeRoot
@@ -103,7 +96,7 @@ func wrapWorktreeEntries(entries []CodeWorktree, newlineFallback bool) []worktre
 // with, so an 8.3 short or aliased path would otherwise match neither the root
 // nor the candidate prune path. A path that cannot be resolved keeps its raw
 // spelling; it is then still refused by sameWorktreeFile before any removal.
-func canonicalWorktreeEntries(entries []worktreeEntry) []worktreeEntry {
+func canonicalWorktreeEntries(entries []CodeWorktree) []CodeWorktree {
 	for i := range entries {
 		if !filepath.IsAbs(entries[i].Path) {
 			continue
@@ -113,14 +106,6 @@ func canonicalWorktreeEntries(entries []worktreeEntry) []worktreeEntry {
 		}
 	}
 	return entries
-}
-
-func codeWorktrees(entries []worktreeEntry) []CodeWorktree {
-	worktrees := make([]CodeWorktree, len(entries))
-	for i, entry := range entries {
-		worktrees[i] = entry.CodeWorktree
-	}
-	return worktrees
 }
 
 // ListProcessCodeWorktrees lists delegation-owned worktrees (code and
@@ -157,43 +142,52 @@ func filterProcessCodeWorktrees(worktrees []CodeWorktree) ([]CodeWorktree, error
 // listWorktreeEntries parses git worktree list --porcelain and returns all entries.
 // Branch may be empty for detached-HEAD worktrees.
 func listWorktreeEntries(ctx context.Context, projectRoot string) ([]CodeWorktree, error) {
-	entries, err := listWorktreeEntriesHost(ctx, projectRoot, HostGitOptions{})
-	if err != nil {
-		return nil, err
-	}
-	return codeWorktrees(entries), nil
+	return listWorktreeEntriesHost(ctx, projectRoot, HostGitOptions{})
 }
 
 // worktreeListGitOutput is a test seam for the two porcelain flavors so tests
 // can simulate Git versions without -z support.
 var worktreeListGitOutput = gitOutputHost
 
-func listWorktreeEntriesHost(ctx context.Context, projectRoot string, options HostGitOptions) ([]worktreeEntry, error) {
+// listWorktreeEntriesHost returns every listed worktree with canonicalized
+// paths, for callers that do not need the porcelain format behind the listing.
+func listWorktreeEntriesHost(ctx context.Context, projectRoot string, options HostGitOptions) ([]CodeWorktree, error) {
+	listing, err := listWorktreeListingHost(ctx, projectRoot, options)
+	if err != nil {
+		return nil, err
+	}
+	return listing.entries, nil
+}
+
+// listWorktreeListingHost parses git worktree list into entries plus the format
+// they came from, so provenance is recorded once per listing rather than per
+// entry.
+func listWorktreeListingHost(ctx context.Context, projectRoot string, options HostGitOptions) (worktreeListing, error) {
 	zOut, zErr := worktreeListGitOutput(ctx, projectRoot, options, "worktree", "list", "--porcelain", "-z")
 	if zErr == nil {
 		// Malformed -z output is a protocol error, never a reason to fall back.
 		entries, err := parseWorktreeListPorcelainZ(zOut)
 		if err != nil {
-			return nil, fmt.Errorf("list worktrees: %w", err)
+			return worktreeListing{}, fmt.Errorf("list worktrees: %w", err)
 		}
-		return canonicalWorktreeEntries(wrapWorktreeEntries(entries, false)), nil
+		return worktreeListing{entries: canonicalWorktreeEntries(entries)}, nil
 	}
 	// Only Git before 2.36, which does not know -z, may fall back.
 	if !isUnsupportedWorktreeListZ(zErr) {
-		return nil, fmt.Errorf("list worktrees: %w", zErr)
+		return worktreeListing{}, fmt.Errorf("list worktrees: %w", zErr)
 	}
 	if strings.Contains(projectRoot, "\n") {
-		return nil, fmt.Errorf("list worktrees: %w", errors.Join(zErr, errors.New("project root contains a newline; the newline porcelain fallback cannot represent it")))
+		return worktreeListing{}, fmt.Errorf("list worktrees: %w", errors.Join(zErr, errors.New("project root contains a newline; the newline porcelain fallback cannot represent it")))
 	}
 	out, err := worktreeListGitOutput(ctx, projectRoot, options, "worktree", "list", "--porcelain")
 	if err != nil {
-		return nil, fmt.Errorf("list worktrees: %w", errors.Join(zErr, err))
+		return worktreeListing{}, fmt.Errorf("list worktrees: %w", errors.Join(zErr, err))
 	}
 	entries, err := parseWorktreeListPorcelainNewline(out)
 	if err != nil {
-		return nil, fmt.Errorf("list worktrees: %w", errors.Join(zErr, err))
+		return worktreeListing{}, fmt.Errorf("list worktrees: %w", errors.Join(zErr, err))
 	}
-	return canonicalWorktreeEntries(wrapWorktreeEntries(entries, true)), nil
+	return worktreeListing{entries: canonicalWorktreeEntries(entries), newlineFallback: true}, nil
 }
 
 // isUnsupportedWorktreeListZ reports whether err is Git rejecting the -z

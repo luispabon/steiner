@@ -10,7 +10,6 @@ import (
 
 	"github.com/luispabon/steiner/internal/delegation"
 	"github.com/luispabon/steiner/internal/output"
-	"github.com/luispabon/steiner/internal/tool"
 )
 
 func newWorktreesCommand(_ *cliFlags) *cobra.Command {
@@ -76,7 +75,7 @@ func runWorktreesList(cmd *cobra.Command, projectRoot string) error {
 		return nil
 	}
 
-	delegationBase, err := worktreeIDBase(projectRoot)
+	delegationBase, err := delegation.WorktreeBase(projectRoot)
 	if err != nil {
 		return err
 	}
@@ -91,18 +90,6 @@ func runWorktreesList(cmd *cobra.Command, projectRoot string) error {
 	}
 
 	return nil
-}
-
-// worktreeIDBase returns the canonical directory worktree IDs are relative to.
-// Git reports worktree paths as realpaths, so the base is resolved as well;
-// otherwise a project root reached through a Windows 8.3 short name or a
-// symlink prints IDs containing "..".
-func worktreeIDBase(projectRoot string) (string, error) {
-	root, err := tool.ResolvePathWithMissing(projectRoot)
-	if err != nil {
-		return "", fmt.Errorf("resolve project root: %w", err)
-	}
-	return filepath.Join(root, ".steiner", "worktrees"), nil
 }
 
 func runWorktreesPrune(cmd *cobra.Command, projectRoot, relID string) error {

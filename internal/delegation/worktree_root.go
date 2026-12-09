@@ -26,6 +26,24 @@ func worktreeRoot(projectRoot string) (string, error) {
 	return resolved, nil
 }
 
+// delegationWorktreeBase returns the directory delegation worktree IDs are
+// relative to under an already canonical worktree root.
+func delegationWorktreeBase(root string) string {
+	return filepath.Join(root, ".steiner", "worktrees")
+}
+
+// WorktreeBase returns the canonical delegation worktree base for projectRoot,
+// in the form Git reports worktree paths. Callers that print or look up
+// worktree IDs must treat an error as fatal: an unresolved base yields IDs that
+// do not match Git's listing.
+func WorktreeBase(projectRoot string) (string, error) {
+	root, err := worktreeRoot(projectRoot)
+	if err != nil {
+		return "", err
+	}
+	return delegationWorktreeBase(root), nil
+}
+
 // sameWorktreeFile reports whether two differently spelled paths name the same
 // directory. String comparison cannot see junction, subst, mapped-drive or
 // symlink aliases, so the registered-worktree refusal also compares identity.

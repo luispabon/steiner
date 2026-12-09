@@ -378,18 +378,18 @@ func TestListWorktreeEntriesHost_FallsBackToNewlinePorcelain(t *testing.T) {
 		return newlineOut, nil
 	}
 
-	entries, err := listWorktreeEntriesHost(context.Background(), "/repo", HostGitOptions{})
+	listing, err := listWorktreeListingHost(context.Background(), "/repo", HostGitOptions{})
 	if err != nil {
-		t.Fatalf("listWorktreeEntriesHost: %v", err)
+		t.Fatalf("listWorktreeListingHost: %v", err)
 	}
-	if len(entries) != 1 {
-		t.Fatalf("parsed %d entries, want 1", len(entries))
+	if len(listing.entries) != 1 {
+		t.Fatalf("parsed %d entries, want 1", len(listing.entries))
 	}
-	if want := filepath.Clean(filepath.FromSlash(pathRaw)); entries[0].Path != want {
-		t.Errorf("path = %q, want %q", entries[0].Path, want)
+	if want := filepath.Clean(filepath.FromSlash(pathRaw)); listing.entries[0].Path != want {
+		t.Errorf("path = %q, want %q", listing.entries[0].Path, want)
 	}
-	if !entries[0].newlineFallback {
-		t.Error("newline fallback entry was not marked as fallback-derived")
+	if !listing.newlineFallback {
+		t.Error("newline fallback listing was not marked as fallback-derived")
 	}
 	if len(argsSeen) != 2 {
 		t.Fatalf("git invoked %d times, want 2: %v", len(argsSeen), argsSeen)
@@ -402,8 +402,8 @@ func TestListWorktreeEntriesHost_FallsBackToNewlinePorcelain(t *testing.T) {
 	}
 }
 
-// TestListWorktreeEntriesHost_ZEntriesAreNotFallback pins the provenance flag:
-// entries parsed from NUL-delimited porcelain are not fallback-derived.
+// TestListWorktreeEntriesHost_ZEntriesAreNotFallback pins the listing-level
+// provenance flag: entries from NUL-delimited porcelain are not fallback-derived.
 func TestListWorktreeEntriesHost_ZEntriesAreNotFallback(t *testing.T) {
 	zOut := "worktree /repo/.steiner/worktrees/h/b/a\x00HEAD " + porcelainTestHEAD +
 		"\x00branch refs/heads/delegate/a\x00\x00"
@@ -413,15 +413,15 @@ func TestListWorktreeEntriesHost_ZEntriesAreNotFallback(t *testing.T) {
 		return zOut, nil
 	}
 
-	entries, err := listWorktreeEntriesHost(context.Background(), "/repo", HostGitOptions{})
+	listing, err := listWorktreeListingHost(context.Background(), "/repo", HostGitOptions{})
 	if err != nil {
-		t.Fatalf("listWorktreeEntriesHost: %v", err)
+		t.Fatalf("listWorktreeListingHost: %v", err)
 	}
-	if len(entries) != 1 {
-		t.Fatalf("parsed %d entries, want 1", len(entries))
+	if len(listing.entries) != 1 {
+		t.Fatalf("parsed %d entries, want 1", len(listing.entries))
 	}
-	if entries[0].newlineFallback {
-		t.Error("NUL porcelain entry was marked as fallback-derived")
+	if listing.newlineFallback {
+		t.Error("NUL porcelain listing was marked as fallback-derived")
 	}
 }
 
