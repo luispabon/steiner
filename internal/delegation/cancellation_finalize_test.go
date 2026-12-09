@@ -236,9 +236,14 @@ func TestSpecializedCodeDiscardWaitsForRunner(t *testing.T) {
 		resultCh <- err
 	}()
 
+	// Provisioning a real worktree runs git worktree add, which is slow on
+	// Windows; wait generously and report a handler failure as such rather
+	// than as a runner that never started.
 	select {
 	case <-entered:
-	case <-time.After(time.Second):
+	case err := <-resultCh:
+		t.Fatalf("handler finished before the runner started (err = %v)", err)
+	case <-time.After(10 * time.Second):
 		t.Fatal("runner did not start")
 	}
 	if got := controller.CancelAgentWithDiscard("ordered-child", true); got != CancelAccepted {
@@ -258,7 +263,7 @@ func TestSpecializedCodeDiscardWaitsForRunner(t *testing.T) {
 		if err != nil {
 			t.Fatalf("handler returned error: %v", err)
 		}
-	case <-time.After(5 * time.Second):
+	case <-time.After(10 * time.Second):
 		t.Fatal("timed out waiting for handler")
 	}
 	if runCalls.Load() != 1 {
