@@ -11,6 +11,8 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/luispabon/steiner/internal/tool"
 )
 
 func TestProvisionCodeWorktree_UsesHostGitEnvironment(t *testing.T) {
@@ -1333,22 +1335,48 @@ func TestPruneCodeWorktree_DeletesBranchDespiteCleanupFailure(t *testing.T) {
 // TestWorktreeBaseReportsBareResolutionError pins the contract the worktrees
 // CLI relies on: WorktreeBase returns the resolution failure unwrapped, so the
 // caller reports it in its own terms instead of nesting a second
-// "resolve worktree root" prefix, while worktreeRoot keeps that context.
+// "resolve worktree root" prefix, while worktreeRoot keeps that prefix around
+// the same failure.
 func TestWorktreeBaseReportsBareResolutionError(t *testing.T) {
 	loop := filepath.Join(t.TempDir(), "loop")
 	mustWorktreeSymlink(t, loop, loop)
 
-	_, err := WorktreeBase(loop)
+	// Resolve the expected cause independently. Each call wraps a fresh
+	// filesystem failure in a new error value, so compare messages rather than
+	// error identity.
+	_, cause := tool.ResolvePathWithMissing(loop)
+	if cause == nil {
+		t.Fatal("ResolvePathWithMissing on a symlink loop returned no error")
+	}
+
+	base, err := WorktreeBase(loop)
 	if err == nil {
 		t.Fatal("WorktreeBase on a symlink loop returned no error")
 	}
-	if strings.Contains(err.Error(), "resolve worktree root") {
-		t.Errorf("WorktreeBase error = %v, want the unwrapped resolution failure", err)
+	if base != "" {
+		t.Errorf("WorktreeBase base = %q alongside an error, want empty", base)
+	}
+	if got, want := err.Error(), cause.Error(); got != want {
+		t.Errorf("WorktreeBase error = %q, want the bare cause %q", got, want)
 	}
 
-	_, err = worktreeRoot(loop)
-	if err == nil || !strings.Contains(err.Error(), "resolve worktree root") {
-		t.Errorf("worktreeRoot error = %v, want the resolve worktree root context", err)
+	const prefix = "resolve worktree root: "
+	root, err := worktreeRoot(loop)
+	if err == nil {
+		t.Fatal("worktreeRoot on a symlink loop returned no error")
+	}
+	if root != "" {
+		t.Errorf("worktreeRoot = %q alongside an error, want empty", root)
+	}
+	if got, want := err.Error(), prefix+cause.Error(); got != want {
+		t.Errorf("worktreeRoot error = %q, want %q", got, want)
+	}
+	wrapped := errors.Unwrap(err)
+	if wrapped == nil {
+		t.Fatal("worktreeRoot error wraps no cause")
+	}
+	if got, want := wrapped.Error(), cause.Error(); got != want {
+		t.Errorf("worktreeRoot wrapped cause = %q, want %q", got, want)
 	}
 }
 
