@@ -31,17 +31,17 @@ func acquireWindows(ctx context.Context, path string, lockFileEx lockFileExFunc)
 	}
 	overlapped := &windows.Overlapped{}
 	for {
-		if err := ctx.Err(); err != nil {
-			_ = file.Close() // best-effort close after cancellation
-			return nil, fmt.Errorf("wait for lock file: %w", err)
-		}
 		err := lockFileEx(windows.Handle(file.Fd()), windows.LOCKFILE_EXCLUSIVE_LOCK|windows.LOCKFILE_FAIL_IMMEDIATELY, 0, 1, 0, overlapped)
 		if err == nil {
 			return &Lock{file: file, unlock: func() error {
 				return windows.UnlockFileEx(windows.Handle(file.Fd()), 0, 1, 0, overlapped)
 			}}, nil
 		}
-		if errors.Is(err, windows.ERROR_NOT_SUPPORTED) {
+		// ERROR_CALL_NOT_IMPLEMENTED means "not supported on this system", the
+		// same degradation as ERROR_NOT_SUPPORTED, though LockFileEx has not been
+		// observed returning it. ERROR_INVALID_FUNCTION stays unmapped: a generic
+		// failure is not evidence that the filesystem can never lock.
+		if errors.Is(err, windows.ERROR_NOT_SUPPORTED) || errors.Is(err, windows.ERROR_CALL_NOT_IMPLEMENTED) {
 			_ = file.Close() // best-effort close when locking is unsupported
 			return unsupportedLock(path, err), nil
 		}
