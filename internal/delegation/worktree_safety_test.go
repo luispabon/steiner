@@ -445,6 +445,7 @@ func TestPruneBase_PruneAllLeavesDelegationBase(t *testing.T) {
 	}
 }
 
+// TestProvisionCodeWorktree_FailsClosedWhenRegisteredListFails simulates Git
 // where -z is unsupported and the newline retry fails after git worktree prune
 // succeeded. Provisioning must stop before RemoveAll, surface both errors, and
 // leave the registered checkout intact.
