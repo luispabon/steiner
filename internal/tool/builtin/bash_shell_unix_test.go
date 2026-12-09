@@ -3,6 +3,7 @@
 package builtin
 
 import (
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -94,5 +95,14 @@ func TestResolveBashLaunchUnixReadsRealFilesystem(t *testing.T) {
 	missing := filepath.Join(t.TempDir(), "absent-bash")
 	if _, err := resolveBashLaunch(missing); err == nil {
 		t.Fatal("resolveBashLaunch of a missing override succeeded")
+	}
+}
+
+func TestResolveBashLaunchUnixRejectsDirectoryOverride(t *testing.T) {
+	dir := t.TempDir()
+	_, err := resolveBashLaunch(dir)
+	want := fmt.Sprintf("bash not found at %q (shell.bash_path): is a directory", dir)
+	if err == nil || err.Error() != want {
+		t.Fatalf("error = %v, want %q", err, want)
 	}
 }

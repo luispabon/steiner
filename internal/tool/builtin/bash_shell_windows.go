@@ -33,8 +33,10 @@ const (
 // their own so resolution never depends on the real filesystem, PATH or
 // registry.
 type bashProbe struct {
-	// stat returns the error from stating path; nil means the path exists.
+	// stat returns nil when path exists and is not a directory.
 	stat func(path string) error
+	// statExists returns nil when path exists, directory or not.
+	statExists func(path string) error
 	// lookPath resolves an executable name on PATH.
 	lookPath func(file string) (string, error)
 	// registryRoot reads InstallPath under SOFTWARE\GitForWindows from hive.
@@ -49,6 +51,7 @@ type bashProbe struct {
 func hostBashProbe() bashProbe {
 	return bashProbe{
 		stat:         statPath,
+		statExists:   statExists,
 		lookPath:     exec.LookPath,
 		registryRoot: windowsRegistryInstallPath,
 		getenv:       os.Getenv,
@@ -73,14 +76,13 @@ func resolvePlatformBashLaunch(override string, probe bashProbe) (bashLaunch, er
 // resolveWindowsOverride resolves a user-supplied shell.bash_path. A bad value
 // is an error; it never falls back to discovery.
 func resolveWindowsOverride(override string, probe bashProbe) (bashLaunch, error) {
-	notFound := fmt.Errorf("bash not found at %q (shell.bash_path)", override)
 	if isBlockedBashPath(override, windowsSystemRoot(probe)) {
-		return bashLaunch{}, notFound
+		return bashLaunch{}, fmt.Errorf("shell.bash_path %q is under System32 or WindowsApps (WSL launcher and Store aliases live there), not Git Bash; install Git for Windows (https://git-scm.com/download/win) and point shell.bash_path at its bash.exe", override)
 	}
 	// The configured path must exist itself; remapping a bin\ path to usr\bin
 	// never rescues a missing override.
 	if err := probe.stat(override); err != nil {
-		return bashLaunch{}, notFound
+		return bashLaunch{}, bashPathNotFound(override, err)
 	}
 	if root, ok := gitRootForBash(override); ok {
 		if launch, ok := gitRootLaunch(root, probe); ok {
@@ -132,6 +134,13 @@ func pathAncestors(dir string) []string {
 		ancestors = append(ancestors, parent)
 		dir = parent
 	}
+}
+
+// statExists returns the error from stating path; nil means it exists,
+// directory or not.
+func statExists(path string) error {
+	_, err := os.Stat(path)
+	return err
 }
 
 // gitRootLaunch builds the launch for a Git install rooted at root, or reports

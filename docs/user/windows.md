@@ -8,7 +8,7 @@ Install [Git for Windows](https://git-scm.com/download/win) for Git and the `bas
 
 On Windows, Steiner searches in this order:
 
-1. `shell.bash_path`, if set. A missing or rejected configured path is an error; Steiner does not fall back to discovery.
+1. `shell.bash_path`, if set. A configured path that is missing, is a directory, or is rejected is an error; Steiner does not fall back to discovery.
 2. The `InstallPath` value under `SOFTWARE\GitForWindows` in the registry, first in `HKEY_LOCAL_MACHINE`, then in `HKEY_CURRENT_USER`.
 3. The directory containing `git.exe` on `PATH` and its ancestors.
 4. `%ProgramFiles%\Git`, `%ProgramFiles(x86)%\Git`, and `%LOCALAPPDATA%\Programs\Git`.
@@ -24,7 +24,7 @@ shell:
   bash_path: 'C:\Program Files\Git\bin\bash.exe'
 ```
 
-The configured file must exist. When its name is `bin\bash.exe` and the same root contains `usr\bin\bash.exe`, Steiner uses the latter. A `git-bash.exe` path is not remapped, so prefer `bin\bash.exe` or `usr\bin\bash.exe`.
+The configured file must exist and must not be a directory. A path under `%SystemRoot%\System32` or with a `WindowsApps` component is rejected with a message saying it is a WSL launcher or Store alias, not Git Bash. When its name is `bin\bash.exe` and the same root contains `usr\bin\bash.exe`, Steiner uses the latter. A `git-bash.exe` path is not remapped, so prefer `bin\bash.exe` or `usr\bin\bash.exe`.
 
 For an MSYS2 installation, adjust the path to your install:
 
