@@ -287,7 +287,9 @@ func testBashTimeoutKillsBackgroundChildren(t *testing.T) {
 	}()
 	assertBashChildrenRunning(t, children)
 
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	// The deadline starts only once the sleep child is observed, so Git Bash
+	// startup latency cannot consume the window the kill assertion needs.
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
 	done := make(chan struct {
 		timedOut bool
