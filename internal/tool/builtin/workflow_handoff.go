@@ -240,6 +240,10 @@ func normalizeWorkflowHandoffTarget(workDir, raw string, prefix string) (string,
 		return "", "", fmt.Errorf("workflow_handoff: target must be under %s", prefix)
 	}
 
+	if err := validateWorkflowHandoffTargetColonFor(runtime.GOOS, canonical); err != nil {
+		return "", "", err
+	}
+
 	baseDir := strings.TrimSpace(workDir)
 	if baseDir == "" {
 		var err error
@@ -314,6 +318,24 @@ func validateWorkflowHandoffTargetSafetyFor(goos, raw string) error {
 		return fmt.Errorf("workflow_handoff: target contains shell metacharacters")
 	}
 
+	return nil
+}
+
+// validateWorkflowHandoffTargetColonFor rejects ':' inside a target path
+// component on Windows, where the remainder of the component names an NTFS
+// alternate data stream instead of a directory. It runs after the absolute and
+// allowed-prefix checks so a drive-qualified target still reports those clearer
+// errors, and ':' stays a legal filename character on Unix.
+func validateWorkflowHandoffTargetColonFor(goos, target string) error {
+	if goos != "windows" {
+		return nil
+	}
+	isSeparator := func(r rune) bool { return r == '/' || r == '\\' }
+	for _, part := range strings.FieldsFunc(target, isSeparator) {
+		if strings.ContainsRune(part, ':') {
+			return errors.New("workflow_handoff: target contains ':' (NTFS alternate data stream)")
+		}
+	}
 	return nil
 }
 
