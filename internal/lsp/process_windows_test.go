@@ -90,7 +90,7 @@ func treeGrandchild() *exec.Cmd {
 	if err != nil {
 		os.Exit(4)
 	}
-	cmd := exec.Command(exe, "-test.run=^TestLSPWindowsTreeHelper$")
+	cmd := exec.CommandContext(context.Background(), exe, "-test.run=^TestLSPWindowsTreeHelper$")
 	cmd.Env = append(os.Environ(), treeHelperEnv+"=child")
 	return cmd
 }
@@ -251,12 +251,12 @@ func TestNewTransportCancelTerminatesTree(t *testing.T) {
 // un-attachable process never fails the caller, and a missing tree still
 // yields a direct kill.
 func TestAttachProcessTreeFailureUsesDirectKill(t *testing.T) {
-	exited := exec.Command("cmd.exe", "/c", "exit 0")
+	exited := exec.CommandContext(context.Background(), "cmd.exe", "/c", "exit 0")
 	if err := exited.Start(); err != nil {
 		t.Fatalf("start exited helper: %v", err)
 	}
 	handle := openSyncProcess(t, uint32(exited.Process.Pid))
-	defer windows.CloseHandle(handle)
+	defer func() { _ = windows.CloseHandle(handle) }()
 	waitExited(t, handle)
 	if tree := attachProcessTree(exited); tree != nil {
 		t.Fatal("attaching an exited process unexpectedly succeeded")
@@ -265,7 +265,7 @@ func TestAttachProcessTreeFailureUsesDirectKill(t *testing.T) {
 		t.Fatalf("wait for exited helper: %v", err)
 	}
 
-	live := exec.Command(helperExecutable(t), "-test.run=^TestLSPWindowsTreeHelper$")
+	live := exec.CommandContext(context.Background(), helperExecutable(t), "-test.run=^TestLSPWindowsTreeHelper$")
 	live.Env = append(os.Environ(), treeHelperEnv+"=sleep")
 	if err := live.Start(); err != nil {
 		t.Fatalf("start live helper: %v", err)
@@ -289,7 +289,7 @@ func (failingTree) Close() error { return nil }
 // TestKillProcessFallsBackWhenTreeKillFails pins the direct-process fallback
 // when the attached tree refuses the kill.
 func TestKillProcessFallsBackWhenTreeKillFails(t *testing.T) {
-	live := exec.Command(helperExecutable(t), "-test.run=^TestLSPWindowsTreeHelper$")
+	live := exec.CommandContext(context.Background(), helperExecutable(t), "-test.run=^TestLSPWindowsTreeHelper$")
 	live.Env = append(os.Environ(), treeHelperEnv+"=sleep")
 	if err := live.Start(); err != nil {
 		t.Fatalf("start live helper: %v", err)
@@ -315,7 +315,7 @@ func helperExecutable(t *testing.T) string {
 
 func treeHelperCommand(t *testing.T, mode string) (*exec.Cmd, io.WriteCloser, io.ReadCloser) {
 	t.Helper()
-	cmd := exec.Command(helperExecutable(t), "-test.run=^TestLSPWindowsTreeHelper$")
+	cmd := exec.CommandContext(context.Background(), helperExecutable(t), "-test.run=^TestLSPWindowsTreeHelper$")
 	cmd.Env = append(os.Environ(), treeHelperEnv+"="+mode)
 	stdin, err := cmd.StdinPipe()
 	if err != nil {

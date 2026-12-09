@@ -4,6 +4,7 @@ package builtin
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"io/fs"
 	"os"
@@ -19,7 +20,7 @@ import (
 // Junctions need no Windows symlink privilege, unlike symbolic links.
 func mustJunction(t *testing.T, target, link string) {
 	t.Helper()
-	if out, err := exec.Command("cmd", "/c", "mklink", "/J", link, target).CombinedOutput(); err != nil {
+	if out, err := exec.CommandContext(context.Background(), "cmd", "/c", "mklink", "/J", link, target).CombinedOutput(); err != nil {
 		t.Fatalf("mklink /J %s %s: %v: %s", link, target, err, out)
 	}
 	t.Cleanup(func() {

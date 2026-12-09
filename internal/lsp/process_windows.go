@@ -18,7 +18,7 @@ const waitDelayAfterExit = 5 * time.Second
 
 // setProcessGroup is a no-op: Windows terminates the server's tree through a
 // Job Object instead of a process group.
-func setProcessGroup(cmd *exec.Cmd) {}
+func setProcessGroup(*exec.Cmd) {}
 
 // setWaitDelay bounds Wait after the server exits, so an inherited stderr pipe
 // cannot hold the Wait goroutine and the tree close indefinitely.
