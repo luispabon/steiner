@@ -313,3 +313,15 @@ func TestWithLock_JoinsReleaseError(t *testing.T) {
 		t.Errorf("withLock error = %v, want it to wrap the release error", err)
 	}
 }
+
+// TestAcquireHistoryLockReturnsNilHandleOnFailure keeps the seam from handing
+// back a typed nil *Lock, which reads as acquired to a nil interface check.
+func TestAcquireHistoryLockReturnsNilHandleOnFailure(t *testing.T) {
+	lock, err := acquireHistoryLock(context.Background(), filepath.Join(t.TempDir(), "missing", "history.log.lock"))
+	if err == nil {
+		t.Fatal("acquireHistoryLock error = nil, want the open failure")
+	}
+	if lock != nil {
+		t.Errorf("acquireHistoryLock lock = %#v, want a nil Handle on failure", lock)
+	}
+}

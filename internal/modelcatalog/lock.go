@@ -11,7 +11,11 @@ import (
 // acquireLockFile takes a store's stable sibling lock file. Tests replace it to
 // exercise lock failures and degraded locks.
 var acquireLockFile = func(ctx context.Context, path string) (filelock.Handle, error) {
-	return filelock.Acquire(ctx, path)
+	lock, err := filelock.Acquire(ctx, path)
+	if lock == nil {
+		return nil, err
+	}
+	return lock, nil
 }
 
 // unsupportedLockWarned bounds the degraded-lock warning to one per process:

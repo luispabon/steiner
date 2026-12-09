@@ -10,7 +10,11 @@ import (
 // acquireHistoryLock takes the writer's stable sibling lock file. Tests replace
 // it to exercise lock failures and degraded locks.
 var acquireHistoryLock = func(ctx context.Context, path string) (filelock.Handle, error) {
-	return filelock.Acquire(ctx, path)
+	lock, err := filelock.Acquire(ctx, path)
+	if lock == nil {
+		return nil, err
+	}
+	return lock, nil
 }
 
 // warnUnsupportedLock reports a lock that excludes nothing once per writer, so

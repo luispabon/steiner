@@ -1,6 +1,9 @@
 package filelock
 
-import "testing"
+import (
+	"errors"
+	"testing"
+)
 
 // *Lock is the production Handle, so ReleaseFunc accepts a real lock.
 var _ Handle = (*Lock)(nil)
@@ -10,6 +13,7 @@ var _ Handle = (*Lock)(nil)
 type fakeHandle struct {
 	unsupported bool
 	warning     string
+	releaseErr  error
 	releases    int
 }
 
@@ -18,7 +22,7 @@ func (f *fakeHandle) Warning() string   { return f.warning }
 
 func (f *fakeHandle) Release() error {
 	f.releases++
-	return nil
+	return f.releaseErr
 }
 
 func TestReleaseFuncReleasesOnCallAndStaysSilentForExclusiveLock(t *testing.T) {
@@ -35,6 +39,19 @@ func TestReleaseFuncReleasesOnCallAndStaysSilentForExclusiveLock(t *testing.T) {
 	}
 	if len(warnings) != 0 {
 		t.Errorf("warnings = %v, want none for an exclusive lock", warnings)
+	}
+}
+
+// TestReleaseFuncDiscardsReleaseError pins the policy that a release failure is
+// dropped rather than returned or logged: the closure has no error return, and a
+// close failure only leaks the descriptor until process exit.
+func TestReleaseFuncDiscardsReleaseError(t *testing.T) {
+	handle := &fakeHandle{releaseErr: errors.New("close lock file: input/output error")}
+
+	ReleaseFunc(handle, func(string) {})()
+
+	if handle.releases != 1 {
+		t.Errorf("releases = %d, want 1: the closure must still attempt the release", handle.releases)
 	}
 }
 

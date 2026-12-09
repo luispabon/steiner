@@ -70,6 +70,18 @@ func TestAcquireFileLockReturnsAcquireError(t *testing.T) {
 	}
 }
 
+// TestAcquireLockFileReturnsNilHandleOnFailure keeps the seam from handing back
+// a typed nil *Lock, which reads as acquired to a nil interface check.
+func TestAcquireLockFileReturnsNilHandleOnFailure(t *testing.T) {
+	lock, err := acquireLockFile(context.Background(), filepath.Join(t.TempDir(), "missing", "x.lock"))
+	if err == nil {
+		t.Fatal("acquireLockFile error = nil, want the open failure")
+	}
+	if lock != nil {
+		t.Errorf("acquireLockFile lock = %#v, want a nil Handle on failure", lock)
+	}
+}
+
 func TestAcquireFileLockExcludesOtherHandles(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "cache.lock")
 	holder := holdFileLock(t, path)
