@@ -479,7 +479,7 @@ On Unix the default is `/bin/bash`. On Windows Steiner looks for Git for Windows
 
 A `bash.exe` found under `%SystemRoot%\System32` or a WindowsApps directory is rejected: those are WSL or app-execution aliases, not Git Bash. Launching `usr\bin\bash.exe` uses the MSYS environment so Unix-style paths work. There is no PowerShell fallback: when no Git Bash is found, `bash` calls fail with an error.
 
-A configured `shell.bash_path` is used as given apart from the remap above. Steiner does not fall back to discovery when that path is missing or not executable; the `bash` call fails instead. `shell.bash_path` is security-relevant for [project trust](#project-trust), because a project layer could otherwise point tool commands at an arbitrary executable.
+A configured `shell.bash_path` is used as given apart from the remap above. Steiner does not fall back to discovery when that path is missing, is a directory, or (on Windows) is rejected: the `bash` call fails instead, and the error names `shell.bash_path`. Unix performs no executable-bit check. `shell.bash_path` is security-relevant for [project trust](#project-trust), because a project layer could otherwise point tool commands at an arbitrary executable.
 
 ## `tui` block
 

@@ -2,12 +2,10 @@
 
 package builtin
 
-import "fmt"
-
 // bashProbe holds the Unix host lookups the resolver needs. Tests inject their
 // own so resolution never depends on the real filesystem.
 type bashProbe struct {
-	// stat returns the error from stating path; nil means the path exists.
+	// stat returns nil when path exists and is not a directory.
 	stat func(path string) error
 }
 
@@ -17,13 +15,13 @@ func hostBashProbe() bashProbe {
 }
 
 // resolvePlatformBashLaunch resolves bash on Unix: /bin/bash unless
-// shell.bash_path names an existing executable.
+// shell.bash_path names an existing file.
 func resolvePlatformBashLaunch(override string, probe bashProbe) (bashLaunch, error) {
 	if override == "" {
 		return bashLaunch{Path: "/bin/bash", Args: bashLaunchArgs}, nil
 	}
 	if err := probe.stat(override); err != nil {
-		return bashLaunch{}, fmt.Errorf("bash not found at %q (shell.bash_path)", override)
+		return bashLaunch{}, bashPathNotFound(override, err)
 	}
 	return bashLaunch{Path: override, Args: bashLaunchArgs}, nil
 }

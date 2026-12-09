@@ -17,6 +17,7 @@ import (
 // resolver performs.
 type fakeWindowsProbe struct {
 	existing      map[string]bool
+	dirs          map[string]bool
 	gitExe        string
 	env           map[string]string
 	environ       []string
@@ -28,6 +29,7 @@ type fakeWindowsProbe struct {
 func newFakeWindowsProbe(existing ...string) *fakeWindowsProbe {
 	p := &fakeWindowsProbe{
 		existing:    make(map[string]bool, len(existing)),
+		dirs:        map[string]bool{},
 		env:         map[string]string{},
 		registry:    map[registryHive]string{},
 		registryErr: map[registryHive]error{},
@@ -45,7 +47,16 @@ func (p *fakeWindowsProbe) add(paths ...string) {
 func (p *fakeWindowsProbe) probe() bashProbe {
 	return bashProbe{
 		stat: func(path string) error {
+			if p.dirs[path] {
+				return errBashPathDirectory
+			}
 			if p.existing[path] {
+				return nil
+			}
+			return fs.ErrNotExist
+		},
+		statExists: func(path string) error {
+			if p.existing[path] || p.dirs[path] {
 				return nil
 			}
 			return fs.ErrNotExist
@@ -389,61 +400,79 @@ func TestResolvePlatformBashLaunchWindowsOverrideRecognizesUsrBin(t *testing.T) 
 	}
 }
 
-func TestResolvePlatformBashLaunchWindowsOverrideErrors(t *testing.T) {
+func TestResolvePlatformBashLaunchWindowsOverrideMissing(t *testing.T) {
+	p := newFakeWindowsProbe(`C:\Git\usr\bin\bash.exe`)
+	p.registry[registryLocalMachine] = `C:\Git`
+
+	_, err := resolvePlatformBashLaunch(`C:\nope\bash.exe`, p.probe())
+	want := fmt.Sprintf("bash not found at %q (shell.bash_path)", `C:\nope\bash.exe`)
+	if err == nil || err.Error() != want {
+		t.Fatalf("error = %v, want %q", err, want)
+	}
+}
+
+func TestResolvePlatformBashLaunchWindowsOverrideDirectory(t *testing.T) {
+	override := `C:\Tools\bash.exe`
+	p := newFakeWindowsProbe()
+	p.dirs[override] = true
+
+	_, err := resolvePlatformBashLaunch(override, p.probe())
+	want := fmt.Sprintf("bash not found at %q (shell.bash_path): is a directory", override)
+	if err == nil || err.Error() != want {
+		t.Fatalf("error = %v, want %q", err, want)
+	}
+}
+
+func TestResolvePlatformBashLaunchWindowsOverrideBlocked(t *testing.T) {
 	tests := []struct {
 		name     string
 		override string
-		existing []string
 	}{
-		{
-			name:     "missing file",
-			override: `C:\nope\bash.exe`,
-		},
 		{
 			name:     "System32 stub",
 			override: `C:\Windows\System32\bash.exe`,
-			existing: []string{`C:\Windows\System32\bash.exe`},
 		},
 		{
 			name:     "System32 stub lowercase",
 			override: `c:\windows\system32\bash.exe`,
-			existing: []string{`c:\windows\system32\bash.exe`},
 		},
 		{
 			name:     "verbatim System32 stub",
 			override: `\\?\C:\Windows\System32\bash.exe`,
-			existing: []string{`\\?\C:\Windows\System32\bash.exe`},
 		},
 		{
 			name:     "WindowsApps alias",
 			override: `C:\Users\me\AppData\Local\Microsoft\WindowsApps\bash.exe`,
-			existing: []string{`C:\Users\me\AppData\Local\Microsoft\WindowsApps\bash.exe`},
 		},
 		{
 			name:     "forward slash prefixed System32 stub",
 			override: `//?/C:/Windows/System32/bash.exe`,
-			existing: []string{`//?/C:/Windows/System32/bash.exe`},
 		},
 		{
 			name:     "nested prefixed System32 stub",
 			override: `\??\\\?\C:\Windows\System32\bash.exe`,
-			existing: []string{`\??\\\?\C:\Windows\System32\bash.exe`},
 		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			// A discoverable Git install proves a bad override never falls back.
-			existing := append([]string{`C:\Git\usr\bin\bash.exe`}, tt.existing...)
-			p := newFakeWindowsProbe(existing...)
+			// A discoverable Git install proves a rejected override never falls back.
+			p := newFakeWindowsProbe(`C:\Git\usr\bin\bash.exe`, tt.override)
 			p.registry[registryLocalMachine] = `C:\Git`
 			p.env = map[string]string{"SystemRoot": `C:\Windows`}
 			_, err := resolvePlatformBashLaunch(tt.override, p.probe())
-			want := fmt.Sprintf("bash not found at %q (shell.bash_path)", tt.override)
-			if err == nil || err.Error() != want {
-				t.Fatalf("error = %v, want %q", err, want)
+			if err == nil {
+				t.Fatal("resolvePlatformBashLaunch succeeded, want a rejection")
+			}
+			for _, want := range []string{fmt.Sprintf("%q", tt.override), "System32 or WindowsApps", "Git for Windows"} {
+				if !strings.Contains(err.Error(), want) {
+					t.Errorf("error = %q, want it to contain %q", err, want)
+				}
+			}
+			if strings.Contains(err.Error(), "not found") {
+				t.Errorf("error = %q, want no \"not found\" for a rejected path", err)
 			}
 			if len(p.registryCalls) != 0 {
-				t.Errorf("registry consulted on bad override: %v", p.registryCalls)
+				t.Errorf("registry consulted on blocked override: %v", p.registryCalls)
 			}
 		})
 	}

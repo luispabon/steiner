@@ -15,7 +15,7 @@ func gitBashEnv(root string, probe bashProbe) []string {
 	pathParts := make([]string, 0, 3)
 	for _, toolchain := range gitBashToolchains {
 		// A missing toolchain directory just means it is not installed.
-		if probe.stat(filepath.Join(root, toolchain)) != nil {
+		if probe.statExists(filepath.Join(root, toolchain)) != nil {
 			continue
 		}
 		env = append(env, "MSYSTEM="+strings.ToUpper(toolchain))
