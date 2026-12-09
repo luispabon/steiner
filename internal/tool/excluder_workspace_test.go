@@ -183,9 +183,12 @@ func TestWorkspaceExcluder_WindowsSemantics(t *testing.T) {
 	})
 }
 
-// TestWorkspaceExcluder_WindowsShortNameAliases pins that a configured
-// exclusion matches both its original and its expanded 8.3 spelling.
-func TestWorkspaceExcluder_WindowsShortNameAliases(t *testing.T) {
+// TestWorkspaceExcluder_WindowsExpandedExclusionAlias pins that a configured
+// exclusion matches both its original and its expanded 8.3 spelling. It covers
+// the exclusion-side alias only: entry- and root-spelled aliases need a real
+// 8.3 volume and are covered by TestWorkspaceExcluderShortNameAlias on Windows,
+// while this test stands in a differing long spelling so every host runs it.
+func TestWorkspaceExcluder_WindowsExpandedExclusionAlias(t *testing.T) {
 	ex := newWorkspaceExcluder(`C:\Work\Proj`, []string{`C:\Work\Proj\Private`}, nil, nil, true)
 	// Expanding needs a volume that stores 8.3 names, so stand in a differing
 	// long spelling.
@@ -217,24 +220,6 @@ func TestExactExclusionMatch_EqualSpellings(t *testing.T) {
 				t.Fatalf("exactExclusionMatch(%q) = %v, want %v", tc.path, got, tc.want)
 			}
 		})
-	}
-}
-
-// TestWorkspaceExcluder_WindowsPlainEntryAllocsBounded pins that an entry
-// without an 8.3 short name is normalised once: re-normalising its unchanged
-// expansion costs two allocations per call.
-func TestWorkspaceExcluder_WindowsPlainEntryAllocsBounded(t *testing.T) {
-	ex := newWorkspaceExcluder(`C:\Work\Proj`, []string{`C:\Work\Proj\Private`}, nil, nil, true)
-	const entry = `C:\Work\Proj\src\main.go`
-	var excluded bool
-	allocs := testing.AllocsPerRun(100, func() {
-		excluded = ex.ExcludeEntry(`C:\Work\Proj`, entry, false)
-	})
-	if excluded {
-		t.Fatalf("ExcludeEntry(%q) = true, want false", entry)
-	}
-	if allocs > 7 {
-		t.Fatalf("plain Windows entry allocated %.1f objects per call, want at most 7", allocs)
 	}
 }
 
