@@ -8,6 +8,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
+	"github.com/luispabon/steiner/internal/fsatomic"
 	"github.com/luispabon/steiner/internal/tui/theme"
 )
 
@@ -113,9 +114,11 @@ func SetHideReleaseNotes(hide bool) error {
 	})
 }
 
-// Save writes prefs to ~/.config/steiner/prefs.yaml atomically.
-// Creates the config dir if absent. Uses a temp file + rename to
-// prevent concurrent Load calls from reading a partial or empty file.
+// Save writes prefs to ~/.config/steiner/prefs.yaml atomically and creates the
+// config dir if absent. The write goes through fsatomic.WriteFile, so a
+// concurrent Load sees either the old or the new file and a Windows rename that
+// hits a transient sharing conflict is retried. The parent directory is fsynced
+// afterwards, which fsatomic leaves to the caller.
 func Save(p Prefs) error {
 	if _, err := theme.ResolvePalette(p.SidebarBG, p.ContentBG); err != nil {
 		return fmt.Errorf("validate TUI preferences: %w", err)
@@ -132,37 +135,8 @@ func Save(p Prefs) error {
 	if err != nil {
 		return err
 	}
-	// Write to a temp file in the same directory, then rename atomically.
-	tmp, err := os.CreateTemp(dir, "prefs.yaml.*")
-	if err != nil {
-		return err
-	}
-	if _, err := tmp.Write(data); err != nil {
-		closeAndRemoveTempFile(tmp)
-		return err
-	}
-	if err := tmp.Sync(); err != nil {
-		closeAndRemoveTempFile(tmp)
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		_ = os.Remove(tmp.Name())
-		return err
-	}
-	if err := os.Rename(tmp.Name(), path); err != nil {
-		_ = os.Remove(tmp.Name())
-		return err
+	if err := fsatomic.WriteFile(path, data, 0o600); err != nil {
+		return fmt.Errorf("write prefs %q: %w", path, err)
 	}
 	return syncDir(dir)
-}
-
-func closeAndRemoveTempFile(tmp *os.File) {
-	if tmp == nil {
-		return
-	}
-	name := tmp.Name()
-	// Best-effort cleanup on an already-failing save; the caller returns the
-	// original error.
-	_ = tmp.Close()
-	_ = os.Remove(name)
 }
