@@ -174,7 +174,9 @@ func setupGitRepo(t *testing.T) string {
 	// The template's origin names the template's bare repo, so point it at this
 	// test's copy; the branch.main upstream config and refs/remotes/origin/main
 	// come with the copy.
-	runGitTest(t, projectRoot, "remote", "set-url", "origin", bareRemote)
+	if err := setOriginURL(projectRoot, filepath.Join(base, "remote", "origin.git"), bareRemote); err != nil {
+		t.Fatalf("point fixture origin at its bare copy: %v", err)
+	}
 
 	return projectRoot
 }

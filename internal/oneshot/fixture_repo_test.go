@@ -44,6 +44,23 @@ var gitTemplates struct {
 	err  error
 }
 
+// fixtureProvisionIdentity is the run the shared provisioned template is built
+// for. provisionFixtureWorktree rewrites the copied metadata for the caller's
+// identity, so tests keep their own run ids and branch names.
+var fixtureProvisionIdentity = RunIdentity{ID: "fixture0", Slug: "fixture"}
+
+// provisionedTemplate holds a worktree provisioned once per test process and
+// split into the pieces a fixture copies: the repository with the fixture
+// branch, the checkout itself, and the worktree admin directory. Copying them
+// replaces a worktree add plus prune, branch and common-dir lookups, which cost
+// far more than a directory copy on Windows.
+var provisionedTemplate struct {
+	once       sync.Once
+	base       string
+	startPoint string
+	err        error
+}
+
 // TestMain removes the seeded git templates once the package's tests finish.
 func TestMain(m *testing.M) {
 	code := m.Run()
@@ -98,23 +115,167 @@ func seedGitTemplates() error {
 	if err := runGitIn(bare, nil, "init", "--bare", "-b", "main"); err != nil {
 		return err
 	}
+	trimTemplateHooks(bare)
 	if err := runGitIn(project, nil, "remote", "add", "origin", bare); err != nil {
 		return err
 	}
 	return runGitIn(project, fixtureGitDates, "push", "-u", "origin", "main")
 }
 
+// trimTemplateHooks drops the sample hooks git init writes. Every fixture copy
+// pays for each template file, and no test runs a hook.
+func trimTemplateHooks(gitDir string) {
+	_ = os.RemoveAll(filepath.Join(gitDir, "hooks"))
+}
+
 // releaseGitTemplates removes the templates. TestMain calls it once the test
 // run finishes.
 func releaseGitTemplates() error {
-	if gitTemplates.base == "" {
-		return nil
-	}
-	if err := os.RemoveAll(gitTemplates.base); err != nil {
-		return fmt.Errorf("remove git fixture templates: %w", err)
+	for _, dir := range []string{gitTemplates.base, provisionedTemplate.base} {
+		if dir == "" {
+			continue
+		}
+		if err := os.RemoveAll(dir); err != nil {
+			return fmt.Errorf("remove git fixture templates: %w", err)
+		}
 	}
 	gitTemplates.base = ""
+	provisionedTemplate.base = ""
 	return nil
+}
+
+// provisionedFixtureBase returns the provisioned template root and the commit
+// its worktree starts from, seeding it once per test process.
+func provisionedFixtureBase(tb testing.TB) (base, startPoint string) {
+	tb.Helper()
+	gitTemplateBase(tb)
+	provisionedTemplate.once.Do(func() { provisionedTemplate.err = seedProvisionedTemplate() })
+	if provisionedTemplate.err != nil {
+		tb.Fatalf("seed provisioned git fixture: %v", provisionedTemplate.err)
+	}
+	return provisionedTemplate.base, provisionedTemplate.startPoint
+}
+
+// seedProvisionedTemplate provisions one worktree with git and splits it into
+// copyable pieces. The template keeps the fixture branch but no live worktree.
+func seedProvisionedTemplate() error {
+	base, err := os.MkdirTemp("", "steiner-oneshot-provisioned-template")
+	if err != nil {
+		return fmt.Errorf("create provisioned template dir: %w", err)
+	}
+	provisionedTemplate.base = base
+
+	project := filepath.Join(base, "project")
+	if err := os.MkdirAll(project, 0o755); err != nil {
+		return fmt.Errorf("create project template dir: %w", err)
+	}
+	if err := copyTree(filepath.Join(gitTemplates.base, "remote", "project"), project); err != nil {
+		return fmt.Errorf("copy project template: %w", err)
+	}
+	bare := filepath.Join(base, "origin.git")
+	if err := os.MkdirAll(bare, 0o755); err != nil {
+		return fmt.Errorf("create bare template dir: %w", err)
+	}
+	if err := copyTree(filepath.Join(gitTemplates.base, "remote", "origin.git"), bare); err != nil {
+		return fmt.Errorf("copy bare template: %w", err)
+	}
+	if err := setOriginURL(project, filepath.Join(gitTemplates.base, "remote", "origin.git"), bare); err != nil {
+		return fmt.Errorf("point template origin at its bare copy: %w", err)
+	}
+	worktree, err := ProvisionWorktree(context.Background(), project, fixtureProvisionIdentity)
+	if err != nil {
+		return fmt.Errorf("provision template worktree: %w", err)
+	}
+	provisionedTemplate.startPoint = worktree.StartPoint
+
+	admin := filepath.Join(project, ".git", "worktrees", "oneshot-"+fixtureProvisionIdentity.ID)
+	worktreeTemplate := filepath.Join(base, "worktree")
+	if err := os.MkdirAll(worktreeTemplate, 0o755); err != nil {
+		return fmt.Errorf("create worktree template dir: %w", err)
+	}
+	if err := copyTree(worktree.Path, worktreeTemplate); err != nil {
+		return fmt.Errorf("copy template worktree: %w", err)
+	}
+	adminTemplate := filepath.Join(base, "admin")
+	if err := os.MkdirAll(adminTemplate, 0o755); err != nil {
+		return fmt.Errorf("create worktree admin template dir: %w", err)
+	}
+	if err := copyTree(admin, adminTemplate); err != nil {
+		return fmt.Errorf("copy template worktree admin dir: %w", err)
+	}
+	// Every fixture starts from the same provisioned state, so the live worktree
+	// and its admin dir are dropped from the template itself.
+	if err := os.RemoveAll(worktree.Path); err != nil {
+		return fmt.Errorf("remove template worktree: %w", err)
+	}
+	if err := os.RemoveAll(admin); err != nil {
+		return fmt.Errorf("remove template worktree admin dir: %w", err)
+	}
+	return nil
+}
+
+// provisionFixtureWorktree installs the seeded provisioned worktree into
+// projectRoot for identity without running git. Only the branch name and the
+// absolute gitdir pointers differ from the template, so they are rewritten.
+func provisionFixtureWorktree(t *testing.T, projectRoot string, identity RunIdentity) Worktree {
+	t.Helper()
+
+	tpl, startPoint := provisionedFixtureBase(t)
+	worktreePath := identity.WorktreePath(projectRoot)
+	adminDir := filepath.Join(projectRoot, ".git", "worktrees", "oneshot-"+identity.ID)
+	copyGitTemplate(t, filepath.Join(tpl, "worktree"), worktreePath)
+	copyGitTemplate(t, filepath.Join(tpl, "admin"), adminDir)
+
+	branch := identity.BranchName()
+	writeFixtureFile(t, filepath.Join(projectRoot, ".git", "refs", "heads", branch), startPoint+"\n")
+	writeFixtureFile(t, filepath.Join(adminDir, "HEAD"), "ref: refs/heads/"+branch+"\n")
+	writeFixtureFile(t, filepath.Join(worktreePath, ".git"), "gitdir: "+filepath.ToSlash(adminDir)+"\n")
+	writeFixtureFile(t, filepath.Join(adminDir, "gitdir"), filepath.ToSlash(worktreePath)+"\n")
+	// The copied reflogs and ORIG_HEAD name the template branch, so they are
+	// dropped rather than rewritten.
+	for _, path := range []string{filepath.Join(adminDir, "logs"), filepath.Join(adminDir, "ORIG_HEAD")} {
+		if err := os.RemoveAll(path); err != nil {
+			t.Fatalf("remove copied worktree metadata %q: %v", path, err)
+		}
+	}
+
+	return Worktree{Path: worktreePath, BranchName: branch, StartPoint: startPoint}
+}
+
+func writeFixtureFile(t *testing.T, path, content string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatalf("create fixture dir %q: %v", filepath.Dir(path), err)
+	}
+	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+		t.Fatalf("write fixture file %q: %v", path, err)
+	}
+}
+
+// setOriginURL points projectRoot's origin at bare. The repository config holds
+// the template's remote URL verbatim, so rewriting that one value skips a git
+// subprocess per fixture; a config that does not name the template remote fails
+// the fixture instead of silently keeping the wrong origin.
+func setOriginURL(projectRoot, from, to string) error {
+	configPath := filepath.Join(projectRoot, ".git", "config")
+	data, err := os.ReadFile(configPath)
+	if err != nil {
+		return fmt.Errorf("read fixture config: %w", err)
+	}
+	updated := strings.Replace(string(data), gitConfigPath(from), gitConfigPath(to), 1)
+	if updated == string(data) {
+		return fmt.Errorf("fixture config %q does not name %q", configPath, from)
+	}
+	if err := os.WriteFile(configPath, []byte(updated), 0o644); err != nil {
+		return fmt.Errorf("write fixture config: %w", err)
+	}
+	return nil
+}
+
+// gitConfigPath renders path as git writes it in a config value, with backslashes
+// escaped.
+func gitConfigPath(path string) string {
+	return strings.ReplaceAll(path, `\`, `\\`)
 }
 
 // initOneshotTestRepo builds the repository setupLocalGitRepo used to create
@@ -141,7 +302,11 @@ func initOneshotTestRepo(dir string) error {
 	if err := runGitIn(dir, nil, "add", "README.md"); err != nil {
 		return err
 	}
-	return runGitIn(dir, fixtureGitDates, "commit", "-m", "initial")
+	if err := runGitIn(dir, fixtureGitDates, "commit", "-m", "initial"); err != nil {
+		return err
+	}
+	trimTemplateHooks(filepath.Join(dir, ".git"))
+	return nil
 }
 
 // copyGitTemplate copies the template repository at src into dst, which must be

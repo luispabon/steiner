@@ -105,13 +105,7 @@ func TestAssembleAndWriteFinalReportSuccess(t *testing.T) {
 func TestGenerateFinalReportFailureShape(t *testing.T) {
 	projectRoot := setupGitRepo(t)
 	identity := RunIdentity{ID: "abc123", Slug: "build-parser"}
-	worktree, err := ProvisionWorktree(context.Background(), projectRoot, identity)
-	if err != nil {
-		t.Fatalf("ProvisionWorktree failed: %v", err)
-	}
-	t.Cleanup(func() {
-		_ = CleanupWorktree(context.Background(), projectRoot, identity)
-	})
+	worktree := provisionFixtureWorktree(t, projectRoot, identity)
 
 	if err := os.WriteFile(filepath.Join(worktree.Path, "local.txt"), []byte("dirty\n"), 0o644); err != nil {
 		t.Fatalf("write dirty file: %v", err)
@@ -175,9 +169,6 @@ func TestGenerateFinalReportUsesBaseInLocalOnlyRepo(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ProvisionWorktree failed: %v", err)
 	}
-	t.Cleanup(func() {
-		_ = CleanupWorktree(context.Background(), projectRoot, identity)
-	})
 
 	if err := os.WriteFile(filepath.Join(worktree.Path, "feature.txt"), []byte("feature\n"), 0o644); err != nil {
 		t.Fatalf("write feature file: %v", err)

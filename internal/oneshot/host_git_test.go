@@ -64,9 +64,6 @@ func TestResolveGitDirsIgnoresInheritedCommonDirPin(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ProvisionWorktree: %v", err)
 	}
-	t.Cleanup(func() {
-		_ = CleanupWorktree(context.Background(), root, RunIdentity{ID: "resolve123", Slug: "resolve"})
-	})
 	actualCommon := filepath.Join(root, ".git")
 	falsePin := filepath.Join(t.TempDir(), "unrelated-common")
 	ctx := WithHostGitEnv(context.Background(), HostGitEnv(falsePin, os.Environ()))

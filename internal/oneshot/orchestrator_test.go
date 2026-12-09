@@ -196,9 +196,6 @@ func (f *recordingRunnerFactory) NewPhaseRunner(_ context.Context, phase Phase, 
 func TestOrchestratorRunsAllPhasesAndPersistsSessions(t *testing.T) {
 	projectRoot := setupGitRepo(t)
 	identity := RunIdentity{ID: "abc123", Slug: "build-parser"}
-	t.Cleanup(func() {
-		_ = CleanupWorktree(context.Background(), projectRoot, identity)
-	})
 
 	planningPath := identity.PlanningPath(identity.WorktreePath(projectRoot))
 	sessionStore := &recordingSessionStore{}
@@ -362,7 +359,6 @@ func TestOrchestratorRunReturnsLockReleaseError(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			projectRoot := setupGitRepo(t)
 			identity := RunIdentity{ID: "release-run", Slug: "release-test"}
-			t.Cleanup(func() { _ = CleanupWorktree(context.Background(), projectRoot, identity) })
 			runners := map[Phase]*phaseRunnerStub{PhasePlan: {writePlan: tt.writePlan}}
 			if tt.writePlan {
 				runners[PhaseImplement] = &phaseRunnerStub{writePlan: true}
@@ -407,9 +403,6 @@ func TestOrchestratorRunReturnsLockReleaseError(t *testing.T) {
 func TestOrchestratorStopsOnBoundaryFailure(t *testing.T) {
 	projectRoot := setupGitRepo(t)
 	identity := RunIdentity{ID: "abc123", Slug: "build-parser"}
-	t.Cleanup(func() {
-		_ = CleanupWorktree(context.Background(), projectRoot, identity)
-	})
 
 	sessionStore := &recordingSessionStore{}
 	runnerFactory := &recordingRunnerFactory{
@@ -454,9 +447,6 @@ func TestOrchestratorStopsOnBoundaryFailure(t *testing.T) {
 func TestOrchestratorRunPersistsVersionedPendingReportBeforeFirstPhase(t *testing.T) {
 	projectRoot := setupGitRepo(t)
 	identity := RunIdentity{ID: "abc123", Slug: "build-parser"}
-	t.Cleanup(func() {
-		_ = CleanupWorktree(context.Background(), projectRoot, identity)
-	})
 
 	store := NewManifestStore(identity.ManifestPath(projectRoot))
 	runnerFactory := &recordingRunnerFactory{
@@ -512,9 +502,6 @@ func TestOrchestratorRunPersistsVersionedPendingReportBeforeFirstPhase(t *testin
 func TestOrchestratorCancelsAndReleasesLock(t *testing.T) {
 	projectRoot := setupGitRepo(t)
 	identity := RunIdentity{ID: "abc123", Slug: "build-parser"}
-	t.Cleanup(func() {
-		_ = CleanupWorktree(context.Background(), projectRoot, identity)
-	})
 
 	started := make(chan struct{}, 1)
 	var signalCancel context.CancelFunc
@@ -583,10 +570,6 @@ func TestOrchestratorConcurrentRunsGetDistinctWorktrees(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewRunIdentity: %v", err)
 	}
-	t.Cleanup(func() {
-		_ = CleanupWorktree(context.Background(), projectRoot, id1)
-		_ = CleanupWorktree(context.Background(), projectRoot, id2)
-	})
 
 	type result struct {
 		manifest Manifest
