@@ -73,9 +73,9 @@ func (s *BashSession) Start() error {
 }
 
 // bashLaunchMode selects the differences between a first launch and a restart:
-// a restart prefixes launch failures with "restart" and, when Start fails,
-// releases the wrapper's resources before closing the pipes, while a first
-// launch releases them in the deferred close order.
+// a restart prefixes launch failures with "restart" and, when cmd.Start fails,
+// releases the wrapper's resources before closing the pipes; a first launch
+// defers that release until after the pipes are closed.
 type bashLaunchMode int
 
 const (
