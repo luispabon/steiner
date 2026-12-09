@@ -499,6 +499,44 @@ func TestDelegationWorktrees_ExactCaseOnUnix(t *testing.T) {
 	}
 }
 
+// TestDelegationWorktrees_ExcludesDelegationBase proves an entry registered at
+// the base directory itself is never listed: its ID would be ".", and pruning
+// that ID would take every sibling worktree with it.
+func TestDelegationWorktrees_ExcludesDelegationBase(t *testing.T) {
+	base := filepath.Clean(filepath.FromSlash("C:/work/repo/.steiner/worktrees"))
+	nested := filepath.Join(base, "hash", "branch", "agent")
+	cases := []struct {
+		name    string
+		entries []CodeWorktree
+		want    []string
+	}{
+		{
+			name:    "base entry only",
+			entries: []CodeWorktree{{Path: base, Branch: "delegate/base/agent"}},
+		},
+		{
+			name: "base entry alongside nested worktree",
+			entries: []CodeWorktree{
+				{Path: base, Branch: "delegate/base/agent"},
+				{Path: nested, Branch: "delegate/hash/branch/agent"},
+			},
+			want: []string{nested},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := delegationWorktrees(tc.entries, base)
+			paths := make([]string, len(got))
+			for i, worktree := range got {
+				paths[i] = worktree.Path
+			}
+			if !slices.Equal(paths, tc.want) {
+				t.Errorf("delegationWorktrees paths = %v, want %v", paths, tc.want)
+			}
+		})
+	}
+}
+
 // TestListCodeWorktreesWithHostGit_NormalizedPathsPrune uses the host git seam
 // with an explicitly replaced environment, then prunes through the cancellation
 // helper that derives its relID from the listed native path.

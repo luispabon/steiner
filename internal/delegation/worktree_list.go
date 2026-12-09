@@ -33,14 +33,15 @@ func ListCodeWorktreesWithHostGit(ctx context.Context, projectRoot string, optio
 	return delegationWorktrees(codeWorktrees(entries), filepath.Clean(filepath.Join(root, ".steiner", "worktrees"))), nil
 }
 
-// delegationWorktrees keeps entries under delegationPath with a delegate/
-// branch. The trailing separator guards against sibling directories that
-// merely share the string prefix (e.g. .steiner/worktrees-other).
+// delegationWorktrees keeps entries strictly inside delegationPath with a
+// delegate/ branch. The base itself is never a delegation worktree, and the
+// trailing separator guards against sibling directories that merely share the
+// string prefix (e.g. .steiner/worktrees-other).
 func delegationWorktrees(entries []CodeWorktree, delegationPath string) []CodeWorktree {
 	delegationPathPrefix := delegationPath + string(filepath.Separator)
 	worktrees := make([]CodeWorktree, 0, len(entries))
 	for _, entry := range entries {
-		if !samePath(entry.Path, delegationPath) && !hasPathPrefix(entry.Path, delegationPathPrefix) {
+		if !hasPathPrefix(entry.Path, delegationPathPrefix) {
 			continue
 		}
 		if !strings.HasPrefix(entry.Branch, "delegate/") {

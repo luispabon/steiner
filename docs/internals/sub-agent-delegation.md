@@ -107,7 +107,7 @@ The child's `WorkDir` is the canonical, symlink-resolved worktree path: `special
 
 Other types skip provisioning. `denyFollowUpOnDeadCodeWorktree` (`follow_up.go`) runs before the child is registered and rejects a worktree-isolated follow-up whose worktree is missing or invalid.
 
-`steiner worktrees` (`cmd/steiner/cmd_worktrees.go`) supports `--list`, `--prune <id>`, and `--prune-all`. Pruning (`worktree_prune.go`) removes only git-reported worktrees on `delegate/` branches. A directory that git does not track, such as one left by a crash during provisioning, must be removed by hand.
+`steiner worktrees` (`cmd/steiner/cmd_worktrees.go`) supports `--list`, `--prune <id>`, and `--prune-all`. Pruning (`worktree_prune.go`) removes only git-reported worktrees on `delegate/` branches. An ID that resolves outside `.steiner/worktrees`, or to that directory itself, is refused with `ErrWorktreePathEscape`, and listing never includes the base. A directory that git does not track, such as one left by a crash during provisioning, must be removed by hand.
 
 ## Bootstrapping a child run
 

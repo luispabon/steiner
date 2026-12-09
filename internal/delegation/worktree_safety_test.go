@@ -340,7 +340,111 @@ func TestPruneCodeWorktree_NewlineFallbackUnregisteredRepoFailsClosed(t *testing
 	}
 }
 
-// TestProvisionCodeWorktree_FailsClosedWhenRegisteredListFails simulates Git
+// setupPruneBaseRepo registers a delegate/ worktree at the delegation base
+// directory itself and provisions a nested sibling worktree. Both checkouts
+// get an uncommitted file, so a prune that targets the base is detectable.
+func setupPruneBaseRepo(t *testing.T) (repo, base, sibling, baseDirty, siblingDirty string) {
+	t.Helper()
+	repo = setupTestRepo(t)
+	base = delegationBaseForTest(t, repo)
+	if err := os.MkdirAll(base, 0o755); err != nil {
+		t.Fatalf("create delegation base: %v", err)
+	}
+	runCmd(t, repo, "git", "worktree", "add", "-b", "delegate/base/agent", base, "HEAD")
+
+	siblingWorktree, err := ProvisionCodeWorktree(context.Background(), repo, "prune-base-sibling")
+	if err != nil {
+		t.Fatalf("provision sibling worktree: %v", err)
+	}
+	baseDirty = filepath.Join(base, "base-uncommitted.txt")
+	siblingDirty = filepath.Join(siblingWorktree.Path, "sibling-uncommitted.txt")
+	for _, path := range []string{baseDirty, siblingDirty} {
+		if err := os.WriteFile(path, []byte("keep me"), 0o644); err != nil {
+			t.Fatalf("write %s: %v", path, err)
+		}
+	}
+	return repo, base, siblingWorktree.Path, baseDirty, siblingDirty
+}
+
+// TestPruneBase_RefusesDelegationBase proves an ID that resolves to the
+// delegation base itself is refused, whatever spelling produced it, so the
+// sibling worktree and its uncommitted file survive.
+func TestPruneBase_RefusesDelegationBase(t *testing.T) {
+	ctx := context.Background()
+	repo, base, sibling, _, siblingDirty := setupPruneBaseRepo(t)
+	t.Cleanup(resetProcessHashForTesting)
+
+	cases := []struct {
+		name  string
+		relID string
+		want  string
+	}{
+		{"dot", ".", "is the delegation base"},
+		{"parent worktrees", ".." + string(filepath.Separator) + "worktrees", "is the delegation base"},
+		{"escape", ".." + string(filepath.Separator) + "..", "escapes the delegation worktrees directory"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			removed, err := PruneCodeWorktree(ctx, repo, tc.relID)
+			if !errors.Is(err, ErrWorktreePathEscape) {
+				t.Fatalf("prune %q error = %v, want ErrWorktreePathEscape", tc.relID, err)
+			}
+			if !strings.Contains(err.Error(), tc.want) {
+				t.Errorf("prune %q error = %v, want %q", tc.relID, err, tc.want)
+			}
+			if removed {
+				t.Errorf("prune %q reported removed=true", tc.relID)
+			}
+			if _, err := os.Stat(base); err != nil {
+				t.Errorf("delegation base lost after prune %q: %v", tc.relID, err)
+			}
+			if _, err := os.Stat(sibling); err != nil {
+				t.Errorf("sibling worktree lost after prune %q: %v", tc.relID, err)
+			}
+			if got, err := os.ReadFile(siblingDirty); err != nil || string(got) != "keep me" {
+				t.Errorf("sibling uncommitted file lost after prune %q: got %q, error %v", tc.relID, got, err)
+			}
+		})
+	}
+
+	if out := runCmdOutput(t, repo, "git", "branch", "--list", "delegate/base/agent"); !strings.Contains(out, "delegate/base/agent") {
+		t.Errorf("base branch was deleted: git branch output %q", out)
+	}
+}
+
+// TestPruneBase_PruneAllLeavesDelegationBase proves the prune-all sweep neither
+// lists nor removes a worktree registered at the delegation base, while still
+// pruning its siblings.
+func TestPruneBase_PruneAllLeavesDelegationBase(t *testing.T) {
+	ctx := context.Background()
+	repo, base, sibling, baseDirty, _ := setupPruneBaseRepo(t)
+	t.Cleanup(resetProcessHashForTesting)
+
+	listed, err := ListCodeWorktrees(ctx, repo)
+	if err != nil {
+		t.Fatalf("list worktrees: %v", err)
+	}
+	for _, worktree := range listed {
+		if samePath(worktree.Path, base) {
+			t.Errorf("ListCodeWorktrees listed the delegation base %q", base)
+		}
+	}
+
+	count, err := PruneAllCodeWorktrees(ctx, repo)
+	if err != nil {
+		t.Fatalf("prune all worktrees: %v", err)
+	}
+	if count != 1 {
+		t.Errorf("removed count = %d, want 1", count)
+	}
+	if _, err := os.Stat(sibling); !os.IsNotExist(err) {
+		t.Errorf("sibling worktree remains after prune-all: stat error = %v", err)
+	}
+	if got, err := os.ReadFile(baseDirty); err != nil || string(got) != "keep me" {
+		t.Errorf("base worktree uncommitted file lost: got %q, error %v", got, err)
+	}
+}
+
 // where -z is unsupported and the newline retry fails after git worktree prune
 // succeeded. Provisioning must stop before RemoveAll, surface both errors, and
 // leave the registered checkout intact.
