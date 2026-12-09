@@ -412,9 +412,10 @@ func (m *Manager) close() error {
 // isExpectedShutdownErr reports whether err is a normal shutdown outcome:
 // io.EOF from a server that exited on stdin close, context.Canceled from the
 // cancelled manager context, "signal: killed" from reaping a process group
-// the shutdown SIGKILLed (exec.Cmd WaitError), os.ErrProcessDone / "no such
-// process" from exec.Cmd.Cancel racing a process that exited on its own during
-// concurrent shutdown, or the Windows Job Object forced-termination exit status.
+// the shutdown SIGKILLed (exec.Cmd WaitError), os.ErrProcessDone / a Unix
+// "no such process" from exec.Cmd.Cancel racing a process that exited on its
+// own during concurrent shutdown, or the Windows Job Object forced-termination
+// exit status.
 // A reachable typed process exit decides first: any *exec.ExitError the error
 // exposes, directly, through its own As method, or along single Unwrap links,
 // must itself be an expected status (SIGKILL on Unix, the Job Object sentinel
@@ -433,6 +434,6 @@ func isExpectedShutdownErr(err error) bool {
 	}
 	expected := errors.Is(err, io.EOF) || errors.Is(err, context.Canceled) || errors.Is(err, os.ErrProcessDone) ||
 		isForcedTerminationErr(err) ||
-		strings.Contains(err.Error(), "signal: killed") || strings.Contains(err.Error(), "no such process")
+		strings.Contains(err.Error(), "signal: killed") || isNoSuchProcessErr(err)
 	return expected && joinBranchesAll(err, isExpectedShutdownErr)
 }

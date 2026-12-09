@@ -33,6 +33,7 @@ func Main() {
 	dieEnabled := os.Getenv("STEINER_FIXTURE_ENABLE_DIE") == "1"
 	startLogPath := os.Getenv("STEINER_FIXTURE_START_LOG")
 	crashFile := os.Getenv("STEINER_FIXTURE_CRASH_FILE")
+	hangOnEOF := os.Getenv("STEINER_FIXTURE_HANG_ON_EOF") == "1"
 
 	appendStartupLog(startLogPath)
 
@@ -104,6 +105,11 @@ func Main() {
 	}
 	if err := scanner.Err(); err != nil {
 		log.Printf("read stdin: %v", err)
+	}
+	if hangOnEOF {
+		// Ignore stdin EOF so only a shutdown kill ends the process. A bare
+		// select{} would trip the runtime deadlock detector and crash.
+		time.Sleep(time.Hour)
 	}
 	// Exit cleanly (code 0) on stdin EOF.
 }
