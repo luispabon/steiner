@@ -1429,3 +1429,68 @@ func TestMXCLauncherStagingLockFileIsStable(t *testing.T) {
 	}
 	fixture.assertAllHoldsClosed()
 }
+
+func TestMXCLauncherInitialDualSentinelErrorPreventsWrite(t *testing.T) {
+	fixture := newLauncherFixture(t)
+	fixture.embedded = fixture.launcherData
+	launcherPath := fixture.launcherPath()
+	baseOpen := fixture.deps.OpenHeld
+	dual := errors.Join(ErrSandboxIntegrity, fs.ErrNotExist)
+	fixture.deps.OpenHeld = func(path string) (heldReadableFile, error) {
+		if path == launcherPath {
+			return nil, dual
+		}
+		return baseOpen(path)
+	}
+	fixture.events = nil
+
+	_, err := fixture.resolve("", fixture.deps)
+	if !errors.Is(err, ErrSandboxIntegrity) {
+		t.Fatalf("resolve error = %v, want ErrSandboxIntegrity", err)
+	}
+	if fixture.eventIndex("write "+launcherPath) >= 0 {
+		t.Error("dual-sentinel open error was treated as a missing cache entry and written")
+	}
+	fixture.assertAllHoldsClosed()
+}
+
+func TestMXCLauncherRetryDualSentinelPreservesCauses(t *testing.T) {
+	fixture := newLauncherFixture(t)
+	fixture.embedded = fixture.launcherData
+	launcherPath := fixture.launcherPath()
+	writeErr := errors.New("write failed")
+	retryErr := errors.Join(ErrSandboxIntegrity, fs.ErrNotExist, errors.New("retry failed"))
+	baseOpen := fixture.deps.OpenHeld
+	calls := 0
+	fixture.deps.OpenHeld = func(path string) (heldReadableFile, error) {
+		if path != launcherPath {
+			return baseOpen(path)
+		}
+		calls++
+		if calls == 1 {
+			return nil, fs.ErrNotExist
+		}
+		return nil, retryErr
+	}
+	fixture.writeFile = func(path string, data []byte, mode os.FileMode) error {
+		if path == launcherPath {
+			return writeErr
+		}
+		return fsatomic.WriteFile(path, data, mode)
+	}
+
+	_, err := fixture.resolve("", fixture.deps)
+	if !errors.Is(err, ErrSandboxIntegrity) {
+		t.Fatalf("resolve error = %v, want ErrSandboxIntegrity", err)
+	}
+	if !errors.Is(err, writeErr) {
+		t.Errorf("resolve error = %v, want the write failure preserved", err)
+	}
+	if !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("resolve error = %v, want the retry's fs.ErrNotExist preserved", err)
+	}
+	if calls != 2 {
+		t.Errorf("OpenHeld calls for %s = %d, want 2", launcherPath, calls)
+	}
+	fixture.assertAllHoldsClosed()
+}

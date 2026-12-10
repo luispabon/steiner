@@ -255,6 +255,10 @@ func (s *mxcStager) stageVerified(path string, data []byte, verify func(heldRead
 			return nil, verifyErr
 		}
 		return s.repairStaged(path, data, verify, verifyErr)
+	case errors.Is(err, ErrSandboxIntegrity):
+		// Integrity classification wins over a simultaneous fs.ErrNotExist so a
+		// refused or malformed handle is never treated as a missing cache entry.
+		return nil, fmt.Errorf("open protected file %s: %w", path, err)
 	case errors.Is(err, fs.ErrNotExist):
 		info, statErr := os.Lstat(path)
 		if statErr == nil && info.Mode()&fs.ModeSymlink != 0 {
@@ -267,6 +271,9 @@ func (s *mxcStager) stageVerified(path string, data []byte, verify func(heldRead
 			retryHeld, retryErr := s.openAndVerify(path, verify)
 			if retryErr == nil {
 				return retryHeld, nil
+			}
+			if errors.Is(retryErr, ErrSandboxIntegrity) {
+				return nil, errors.Join(fmt.Errorf("stage %s: %w", path, writeErr), retryErr)
 			}
 			if errors.Is(retryErr, fs.ErrNotExist) {
 				return nil, fmt.Errorf("stage %s: %w", path, writeErr)
