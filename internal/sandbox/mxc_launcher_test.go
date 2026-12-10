@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/luispabon/steiner/internal/filelock"
 	"github.com/luispabon/steiner/internal/fsatomic"
 )
 
@@ -40,15 +41,19 @@ func (h *testHeldFile) closeCount() int {
 }
 
 type testHeldReadable struct {
-	file   *os.File
-	path   string
-	size   int64
-	closed int
+	file    *os.File
+	path    string
+	size    int64
+	closed  int
+	readErr error
 }
 
 func (h *testHeldReadable) Path() string { return h.path }
 
 func (h *testHeldReadable) ReadAt(p []byte, off int64) (int, error) {
+	if h.readErr != nil {
+		return 0, h.readErr
+	}
 	return h.file.ReadAt(p, off)
 }
 
@@ -83,6 +88,7 @@ type launcherFixture struct {
 	signatureErr   error
 	holdErr        map[string]error
 	openErr        map[string]error
+	readErr        map[string]error
 	renameErr      map[string]error
 	writeFile      func(string, []byte, os.FileMode) error
 	embeddedCalled int
@@ -100,6 +106,7 @@ func newLauncherFixture(t *testing.T) *launcherFixture {
 		launcherData: []byte("pinned wxc-exec launcher payload"),
 		holdErr:      map[string]error{},
 		openErr:      map[string]error{},
+		readErr:      map[string]error{},
 		renameErr:    map[string]error{},
 	}
 	if err := os.MkdirAll(fixture.cache, 0o700); err != nil {
@@ -136,6 +143,44 @@ func newLauncherFixture(t *testing.T) *launcherFixture {
 func pinsFor(data []byte) mxcLaunchPins {
 	sum := sha256.Sum256(data)
 	return mxcLaunchPins{Version: "1.2.0", SHA256: hex.EncodeToString(sum[:]), Size: int64(len(data))}
+}
+
+type testStagingLock struct {
+	mu          sync.Mutex
+	released    bool
+	onRelease   func()
+	releaseErr  error
+	unsupported bool
+	warning     string
+}
+
+func (l *testStagingLock) Release() error {
+	l.mu.Lock()
+	if l.released {
+		l.mu.Unlock()
+		return nil
+	}
+	l.released = true
+	onRelease, releaseErr := l.onRelease, l.releaseErr
+	l.mu.Unlock()
+	if onRelease != nil {
+		onRelease()
+	}
+	return releaseErr
+}
+
+func (l *testStagingLock) Unsupported() bool { return l.unsupported }
+func (l *testStagingLock) Warning() string   { return l.warning }
+
+func serialLockAcquirer(sem chan struct{}) func(context.Context, string) (filelock.Handle, error) {
+	return func(ctx context.Context, _ string) (filelock.Handle, error) {
+		select {
+		case sem <- struct{}{}:
+			return &testStagingLock{onRelease: func() { <-sem }}, nil
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
 }
 
 func (f *launcherFixture) addEvent(event string) {
@@ -182,7 +227,7 @@ func (f *launcherFixture) openHeld(path string) (heldReadableFile, error) {
 	if err != nil {
 		return nil, err
 	}
-	held := &testHeldReadable{file: file, path: path, size: info.Size()}
+	held := &testHeldReadable{file: file, path: path, size: info.Size(), readErr: f.readErr[path]}
 	f.mu.Lock()
 	f.fileHolds = append(f.fileHolds, held)
 	f.mu.Unlock()
@@ -968,4 +1013,419 @@ func TestMXCLauncherAdoptsSimultaneousCreator(t *testing.T) {
 	defer closeLaunchFiles(t, files)
 	assertFileContent(t, files.Launcher.Path(), fixture.launcherData)
 	assertFileContent(t, files.Helper.Path(), fixture.exeData)
+}
+
+func waitLauncherSignal(t *testing.T, ch <-chan struct{}, name string) {
+	t.Helper()
+	select {
+	case <-ch:
+	case <-time.After(5 * time.Second):
+		t.Fatalf("timed out waiting for %s", name)
+	}
+}
+
+func TestMXCLauncherStagingLockSerializesSessions(t *testing.T) {
+	fixture := newLauncherFixture(t)
+	fixture.embedded = fixture.launcherData
+	sem := make(chan struct{}, 1)
+	var mu sync.Mutex
+	calls := 0
+	bAttempting := make(chan struct{})
+	fixture.deps.AcquireLock = func(ctx context.Context, path string) (filelock.Handle, error) {
+		mu.Lock()
+		calls++
+		current := calls
+		mu.Unlock()
+		if current == 2 {
+			close(bAttempting)
+		}
+		return serialLockAcquirer(sem)(ctx, path)
+	}
+
+	created := make(chan struct{})
+	proceed := make(chan struct{})
+	versionDir := filepath.Join(fixture.protectedDir(), versionDirName(fixture.pins))
+	fixture.deps.AfterCreate = func(path string) {
+		if path == versionDir {
+			close(created)
+			<-proceed
+		}
+	}
+
+	aDone := make(chan error, 1)
+	bDone := make(chan error, 1)
+	go func() {
+		files, err := fixture.resolve("", fixture.deps)
+		if err == nil {
+			err = files.Close()
+		}
+		aDone <- err
+	}()
+	waitLauncherSignal(t, created, "first session creation")
+	go func() {
+		files, err := fixture.resolve("", fixture.deps)
+		if err == nil {
+			err = files.Close()
+		}
+		bDone <- err
+	}()
+	waitLauncherSignal(t, bAttempting, "second session lock attempt")
+	select {
+	case err := <-bDone:
+		t.Fatalf("second session finished before the first released the lock: %v", err)
+	default:
+	}
+	close(proceed)
+	if err := <-aDone; err != nil {
+		t.Fatalf("first session: %v", err)
+	}
+	if err := <-bDone; err != nil {
+		t.Fatalf("second session: %v", err)
+	}
+	fixture.assertAllHoldsClosed()
+}
+
+func TestMXCLauncherStagingLockFailures(t *testing.T) {
+	tests := []struct {
+		name    string
+		acquire func(context.Context, string) (filelock.Handle, error)
+		want    string
+	}{
+		{
+			name: "unsupported",
+			acquire: func(context.Context, string) (filelock.Handle, error) {
+				return &testStagingLock{unsupported: true, warning: "locking unavailable"}, nil
+			},
+			want: "locking unavailable",
+		},
+		{
+			name: "acquire timeout",
+			acquire: func(context.Context, string) (filelock.Handle, error) {
+				return nil, context.DeadlineExceeded
+			},
+			want: "deadline exceeded",
+		},
+		{
+			name: "release failure",
+			acquire: func(context.Context, string) (filelock.Handle, error) {
+				return &testStagingLock{releaseErr: errors.New("release failed")}, nil
+			},
+			want: "release failed",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			fixture := newLauncherFixture(t)
+			fixture.embedded = fixture.launcherData
+			fixture.deps.AcquireLock = tt.acquire
+
+			if _, err := fixture.resolve("", fixture.deps); err == nil || !strings.Contains(err.Error(), tt.want) {
+				t.Fatalf("resolve error = %v, want %q", err, tt.want)
+			}
+			fixture.assertAllHoldsClosed()
+			if tt.name != "release failure" {
+				versionDir := filepath.Join(fixture.protectedDir(), versionDirName(fixture.pins))
+				if _, err := os.Stat(versionDir); !errors.Is(err, fs.ErrNotExist) {
+					t.Errorf("staging created %s before a usable lock: %v", versionDir, err)
+				}
+			}
+		})
+	}
+}
+
+func TestMXCLauncherRepairsStaleCachedDigest(t *testing.T) {
+	fixture := newLauncherFixture(t)
+	fixture.embedded = fixture.launcherData
+	first, err := fixture.resolve("", fixture.deps)
+	if err != nil {
+		t.Fatalf("prime cache: %v", err)
+	}
+	launcherPath := first.Launcher.Path()
+	helperPath := first.Helper.Path()
+	if err := first.Close(); err != nil {
+		t.Fatalf("close primed context: %v", err)
+	}
+	if err := os.WriteFile(launcherPath, []byte("stale launcher"), 0o700); err != nil {
+		t.Fatalf("corrupt launcher: %v", err)
+	}
+	if err := os.WriteFile(helperPath, []byte("stale helper"), 0o700); err != nil {
+		t.Fatalf("corrupt helper: %v", err)
+	}
+	fixture.events = nil
+
+	files, err := fixture.resolve("", fixture.deps)
+	if err != nil {
+		t.Fatalf("resolve: %v", err)
+	}
+	defer closeLaunchFiles(t, files)
+	assertFileContent(t, launcherPath, fixture.launcherData)
+	assertFileContent(t, helperPath, fixture.exeData)
+	if fixture.eventIndex("write "+launcherPath) < 0 {
+		t.Errorf("stale launcher was not repaired")
+	}
+	if fixture.eventIndex("write "+helperPath) < 0 {
+		t.Errorf("stale helper was not repaired")
+	}
+}
+
+func TestMXCLauncherCachedDigestRepairFailureKeepsIntegrity(t *testing.T) {
+	fixture := newLauncherFixture(t)
+	fixture.embedded = fixture.launcherData
+	first, err := fixture.resolve("", fixture.deps)
+	if err != nil {
+		t.Fatalf("prime cache: %v", err)
+	}
+	launcherPath := first.Launcher.Path()
+	if err := first.Close(); err != nil {
+		t.Fatalf("close primed context: %v", err)
+	}
+	if err := os.WriteFile(launcherPath, []byte("stale launcher"), 0o700); err != nil {
+		t.Fatalf("corrupt launcher: %v", err)
+	}
+	fixture.writeFile = func(path string, data []byte, mode os.FileMode) error {
+		if path == launcherPath {
+			return errors.New("disk full")
+		}
+		return fsatomic.WriteFile(path, data, mode)
+	}
+
+	_, err = fixture.resolve("", fixture.deps)
+	if !errors.Is(err, ErrSandboxIntegrity) {
+		t.Fatalf("resolve error = %v, want ErrSandboxIntegrity", err)
+	}
+	if !strings.Contains(err.Error(), "repair staged file") || !strings.Contains(err.Error(), "disk full") {
+		t.Errorf("repair error %q lost the integrity cause or repair failure", err)
+	}
+	fixture.assertAllHoldsClosed()
+}
+
+func TestMXCLauncherPostWriteRetryKeepsIntegrity(t *testing.T) {
+	fixture := newLauncherFixture(t)
+	fixture.embedded = fixture.launcherData
+	fixture.writeFile = func(path string, data []byte, mode os.FileMode) error {
+		if filepath.Base(path) == mxcHelperName {
+			if err := fsatomic.WriteFile(path, []byte("corrupt helper"), mode); err != nil {
+				return err
+			}
+			return errors.New("lost the rename race")
+		}
+		return fsatomic.WriteFile(path, data, mode)
+	}
+
+	_, err := fixture.resolve("", fixture.deps)
+	if !errors.Is(err, ErrSandboxIntegrity) {
+		t.Fatalf("resolve error = %v, want ErrSandboxIntegrity", err)
+	}
+	if !strings.Contains(err.Error(), "lost the rename race") {
+		t.Errorf("error %q lost the write failure", err)
+	}
+	fixture.assertAllHoldsClosed()
+}
+
+func TestMXCLauncherCachedFailuresAreTerminal(t *testing.T) {
+	tests := []struct {
+		name  string
+		setup func(*launcherFixture, string)
+	}{
+		{
+			name: "signature",
+			setup: func(f *launcherFixture, _ string) {
+				f.signatureErr = errors.New("untrusted signature")
+			},
+		},
+		{
+			name: "held read",
+			setup: func(f *launcherFixture, path string) {
+				f.readErr[path] = errors.New("read failed")
+			},
+		},
+		{
+			name: "refused handle",
+			setup: func(f *launcherFixture, path string) {
+				f.openErr[path] = fmt.Errorf("%w: unexpected hard link", ErrSandboxIntegrity)
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			fixture := newLauncherFixture(t)
+			fixture.embedded = fixture.launcherData
+			first, err := fixture.resolve("", fixture.deps)
+			if err != nil {
+				t.Fatalf("prime cache: %v", err)
+			}
+			launcherPath := first.Launcher.Path()
+			if err := first.Close(); err != nil {
+				t.Fatalf("close primed context: %v", err)
+			}
+			tt.setup(fixture, launcherPath)
+			fixture.events = nil
+
+			_, err = fixture.resolve("", fixture.deps)
+			if !errors.Is(err, ErrSandboxIntegrity) {
+				t.Fatalf("resolve error = %v, want ErrSandboxIntegrity", err)
+			}
+			if fixture.eventIndex("write "+launcherPath) >= 0 {
+				t.Errorf("terminal failure was treated as a repairable cache miss")
+			}
+			fixture.assertAllHoldsClosed()
+		})
+	}
+}
+
+func TestMXCLauncherEmptyEmbeddedPayloadIsInvalid(t *testing.T) {
+	fixture := newLauncherFixture(t)
+	fixture.embedded = []byte{}
+	fixture.writeLauncherBesideExecutable(fixture.launcherData)
+
+	_, err := fixture.resolve("", fixture.deps)
+	if !errors.Is(err, ErrSandboxIntegrity) {
+		t.Fatalf("resolve error = %v, want ErrSandboxIntegrity", err)
+	}
+	if !strings.Contains(err.Error(), "embedded launcher payload is empty") {
+		t.Errorf("error %q does not identify the empty embedded payload", err)
+	}
+	fixture.assertAllHoldsClosed()
+}
+
+func TestMXCLauncherDanglingSourcesAreErrors(t *testing.T) {
+	t.Run("adjacent", func(t *testing.T) {
+		fixture := newLauncherFixture(t)
+		configPath := filepath.Join(fixture.root, "configured", mxcLauncherName)
+		if err := os.MkdirAll(filepath.Dir(configPath), 0o700); err != nil {
+			t.Fatalf("mkdir configured: %v", err)
+		}
+		if err := os.WriteFile(configPath, fixture.launcherData, 0o700); err != nil {
+			t.Fatalf("write configured launcher: %v", err)
+		}
+		mustSymlink(t, filepath.Join(fixture.root, "missing-target"), filepath.Join(filepath.Dir(fixture.exe), mxcLauncherName))
+
+		_, err := fixture.resolve(configPath, fixture.deps)
+		if !errors.Is(err, ErrSandboxIntegrity) {
+			t.Fatalf("resolve error = %v, want ErrSandboxIntegrity", err)
+		}
+		fixture.assertAllHoldsClosed()
+	})
+
+	t.Run("configured leaf", func(t *testing.T) {
+		fixture := newLauncherFixture(t)
+		configPath := filepath.Join(fixture.root, "configured", mxcLauncherName)
+		if err := os.MkdirAll(filepath.Dir(configPath), 0o700); err != nil {
+			t.Fatalf("mkdir configured: %v", err)
+		}
+		mustSymlink(t, filepath.Join(fixture.root, "missing-target"), configPath)
+
+		_, err := fixture.resolve(configPath, fixture.deps)
+		if !errors.Is(err, ErrSandboxIntegrity) {
+			t.Fatalf("resolve error = %v, want ErrSandboxIntegrity", err)
+		}
+		fixture.assertAllHoldsClosed()
+	})
+
+	t.Run("configured dangling ancestor", func(t *testing.T) {
+		fixture := newLauncherFixture(t)
+		link := filepath.Join(fixture.root, "dangling-dir")
+		mustSymlink(t, filepath.Join(fixture.root, "missing-dir"), link)
+
+		_, err := fixture.resolve(filepath.Join(link, mxcLauncherName), fixture.deps)
+		if !errors.Is(err, ErrSandboxIntegrity) {
+			t.Fatalf("resolve error = %v, want ErrSandboxIntegrity", err)
+		}
+		fixture.assertAllHoldsClosed()
+	})
+
+	t.Run("genuine absence through valid symlink", func(t *testing.T) {
+		fixture := newLauncherFixture(t)
+		realDir := filepath.Join(fixture.root, "real")
+		if err := os.Mkdir(realDir, 0o700); err != nil {
+			t.Fatalf("mkdir real: %v", err)
+		}
+		link := filepath.Join(fixture.root, "real-link")
+		mustSymlink(t, realDir, link)
+
+		_, err := fixture.resolve(filepath.Join(link, mxcLauncherName), fixture.deps)
+		if !errors.Is(err, errMXCLauncherNotFound) {
+			t.Fatalf("resolve error = %v, want errMXCLauncherNotFound", err)
+		}
+		fixture.assertAllHoldsClosed()
+	})
+}
+
+func TestMXCLauncherPrunesPriorVersions(t *testing.T) {
+	fixture := newLauncherFixture(t)
+	fixture.embedded = fixture.launcherData
+	dir := fixture.protectedDir()
+	prior := filepath.Join(dir, "1.1.0-aaaaaaaaaaaa")
+	custom := filepath.Join(dir, "custom-bbbbbbbbbbbb")
+	unrelated := filepath.Join(dir, "notes-cccccccccccc")
+	for _, path := range []string{prior, custom, unrelated} {
+		if err := os.MkdirAll(path, 0o700); err != nil {
+			t.Fatalf("mkdir %s: %v", path, err)
+		}
+	}
+
+	files, err := fixture.resolve("", fixture.deps)
+	if err != nil {
+		t.Fatalf("resolve: %v", err)
+	}
+	defer closeLaunchFiles(t, files)
+	for _, path := range []string{prior, custom} {
+		if _, err := os.Stat(path); !errors.Is(err, fs.ErrNotExist) {
+			t.Errorf("version directory %s was not pruned: %v", path, err)
+		}
+	}
+	assertDirExists(t, unrelated)
+}
+
+func TestMXCLauncherRunDirIsNotRecreated(t *testing.T) {
+	fixture := newLauncherFixture(t)
+	fixture.embedded = fixture.launcherData
+	runParent := filepath.Join(fixture.protectedDir(), "run")
+	var removed string
+	fixture.deps.AfterCreate = func(path string) {
+		if filepath.Dir(path) == runParent {
+			removed = path
+			_ = os.Remove(path)
+		}
+	}
+
+	if _, err := fixture.resolve("", fixture.deps); err == nil {
+		t.Fatal("resolve succeeded after the run directory disappeared before its hold")
+	}
+	if removed == "" {
+		t.Fatal("run directory creation seam was not reached")
+	}
+	if _, err := os.Stat(removed); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("run directory %s was recreated instead of failing the hold: %v", removed, err)
+	}
+	fixture.assertAllHoldsClosed()
+}
+
+func TestMXCLauncherStagingLockFileIsStable(t *testing.T) {
+	fixture := newLauncherFixture(t)
+	fixture.embedded = fixture.launcherData
+	lockPath := filepath.Join(fixture.protectedDir(), mxcStagingLockName)
+
+	first, err := fixture.resolve("", fixture.deps)
+	if err != nil {
+		t.Fatalf("first resolve: %v", err)
+	}
+	if err := first.Close(); err != nil {
+		t.Fatalf("close first context: %v", err)
+	}
+	if _, err := os.Stat(lockPath); err != nil {
+		t.Fatalf("staging lock file %s: %v", lockPath, err)
+	}
+
+	second, err := fixture.resolve("", fixture.deps)
+	if err != nil {
+		t.Fatalf("second resolve: %v", err)
+	}
+	if err := second.Close(); err != nil {
+		t.Fatalf("close second context: %v", err)
+	}
+	if _, err := os.Stat(lockPath); err != nil {
+		t.Fatalf("staging lock file %s was pruned: %v", lockPath, err)
+	}
+	fixture.assertAllHoldsClosed()
 }
