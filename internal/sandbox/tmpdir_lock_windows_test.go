@@ -23,6 +23,12 @@ import (
 const (
 	testTmpDirName      = "0123456789abcdef"
 	testOtherTmpDirName = "fedcba9876543210"
+
+	// windowsUntrustedMountPoint is ERROR_UNTRUSTED_MOUNT_POINT (4250, 0x109A),
+	// which shares its code with ERROR_NOT_APPCONTAINER, the only name x/sys
+	// gives it. Opening a path below a reparse point the system does not trust,
+	// such as a junction on some volumes, fails with it.
+	windowsUntrustedMountPoint = windows.ERROR_NOT_APPCONTAINER
 )
 
 // fakeTmpLockHandle is a filelock.Handle whose support the test chooses,
@@ -53,6 +59,12 @@ func stubTmpLockProbe(t *testing.T, fn func(string) (filelock.Handle, error)) {
 	prev := tmpLockProbe
 	tmpLockProbe = fn
 	t.Cleanup(func() { tmpLockProbe = prev })
+}
+
+// errHandleClosed reports whether err is a stat on a closed file handle. Windows
+// reports a closed handle as an invalid handle, not as os.ErrClosed.
+func errHandleClosed(err error) bool {
+	return errors.Is(err, os.ErrClosed) || errors.Is(err, windows.ERROR_INVALID_HANDLE)
 }
 
 // tmpLivenessLockFor returns the liveness lock path the protocol uses for name.
@@ -541,43 +553,112 @@ func TestRecoverTmpDir_ParentLockFailureKeepsHeldOwnership(t *testing.T) {
 // TestRecoverTmpDir_ReplacementFailureClearsStaleOwnership checks that a
 // recovery which released the previous hold and then failed to take the
 // replacement leaves the sandbox holding nothing, rather than closed handles it
-// would report as a live hold.
+// would report as a live hold, and that the next ensure re-adopts the directory
+// with both holds before it binds.
 func TestRecoverTmpDir_ReplacementFailureClearsStaleOwnership(t *testing.T) {
-	parent, locksDir := t.TempDir(), t.TempDir()
-	s, dir, owner := sandboxWithAdoptedTmpDir(t, parent, locksDir)
-	livenessLock := tmpLivenessLockFor(t, locksDir, parent, testTmpDirName)
+	t.Run("released handles are not stored", func(t *testing.T) {
+		parent, locksDir := t.TempDir(), t.TempDir()
+		s, dir, owner := sandboxWithAdoptedTmpDir(t, parent, locksDir)
+		livenessLock := tmpLivenessLockFor(t, locksDir, parent, testTmpDirName)
 
-	lockErr := errors.New("liveness lock denied")
-	calls := 0
-	restore := stubTmpLockAcquire(t, func(ctx context.Context, path string) (filelock.Handle, error) {
-		calls++
-		if calls == 1 {
-			return filelock.Acquire(ctx, path)
+		lockErr := errors.New("liveness lock denied")
+		calls := 0
+		restore := stubTmpLockAcquire(t, func(ctx context.Context, path string) (filelock.Handle, error) {
+			calls++
+			if calls == 1 {
+				return filelock.Acquire(ctx, path)
+			}
+			return nil, lockErr
+		})
+		if err := s.adoptTmpDirLockLocked(); !errors.Is(err, lockErr) {
+			t.Fatalf("re-lock with a denied liveness lock error = %v, want %v", err, lockErr)
 		}
-		return nil, lockErr
+		restore()
+
+		if s.tmpLock != nil || s.tmpLiveness != nil {
+			t.Fatal("a failed replacement left released handles stored in the sandbox")
+		}
+		if _, err := owner.Stat(); !errHandleClosed(err) {
+			t.Errorf("previous owner handle still open after a failed replacement, Stat error = %v", err)
+		}
+		probe, err := filelock.TryAcquireExisting(livenessLock)
+		if err != nil {
+			t.Fatalf("previous liveness lock survived a failed replacement: %v", err)
+		}
+		_ = probe.Release()
+
+		if err := s.Cleanup(); err != nil {
+			t.Fatalf("Cleanup: %v", err)
+		}
+		if err := os.RemoveAll(dir); err != nil {
+			t.Errorf("remove the tmp dir the sandbox no longer holds: %v", err)
+		}
 	})
-	if err := s.adoptTmpDirLockLocked(); !errors.Is(err, lockErr) {
-		t.Fatalf("re-lock with a denied liveness lock error = %v, want %v", err, lockErr)
-	}
-	restore()
 
-	if s.tmpLock != nil || s.tmpLiveness != nil {
-		t.Fatal("a failed replacement left released handles stored in the sandbox")
-	}
-	if _, err := owner.Stat(); !errors.Is(err, os.ErrClosed) {
-		t.Errorf("previous owner handle still open after a failed replacement, Stat error = %v", err)
-	}
-	probe, err := filelock.TryAcquireExisting(livenessLock)
+	t.Run("retry binds only with both holds", func(t *testing.T) {
+		parent, locksDir := t.TempDir(), t.TempDir()
+		dir, owner, liveness := createTestLockedTmpDir(t, parent, locksDir, testTmpDirName)
+		// A crashed session leaves its directory behind with a free lock.
+		_ = owner.Close()
+		_ = liveness.Release()
+		s := New(config.SandboxConfig{}, config.PermissionsConfig{}, parent, parent, "", dir)
+		s.tmpLocksDir = locksDir
+
+		lockErr := errors.New("liveness lock denied")
+		calls := 0
+		restore := stubTmpLockAcquire(t, func(ctx context.Context, path string) (filelock.Handle, error) {
+			calls++
+			if calls%2 == 1 {
+				return filelock.Acquire(ctx, path)
+			}
+			return nil, lockErr
+		})
+		if bindable, err := s.ensureTmpDir(); !errors.Is(err, lockErr) || bindable {
+			t.Fatalf("ensure with a denied liveness lock = (%v, %v), want no bind and %v", bindable, err, lockErr)
+		}
+		restore()
+		if s.tmpLock != nil || s.tmpLiveness != nil {
+			t.Fatal("a failed adoption left handles stored in the sandbox")
+		}
+
+		bindable, err := s.ensureTmpDir()
+		if err != nil || !bindable {
+			t.Fatalf("ensure after the failure = (%v, %v), want (true, nil)", bindable, err)
+		}
+		if s.tmpLock == nil || s.tmpLiveness == nil {
+			t.Fatal("ensure bound the tmp dir without both holds")
+		}
+		if _, err := filelock.TryAcquireExisting(tmpLivenessLockFor(t, locksDir, parent, testTmpDirName)); !errors.Is(err, filelock.ErrLocked) {
+			t.Errorf("re-adopted tmp dir is not locked, probe error = %v", err)
+		}
+		if err := s.Cleanup(); err != nil {
+			t.Fatalf("Cleanup: %v", err)
+		}
+	})
+}
+
+// TestAcquireTmpDirOwnershipWindows_FailedAdoptionKeepsLivenessFile checks that
+// an adoption which cannot open the owner handle leaves the directory's existing
+// liveness lock file alone, so the orphan sweep still recognizes the directory.
+func TestAcquireTmpDirOwnershipWindows_FailedAdoptionKeepsLivenessFile(t *testing.T) {
+	parent, locksDir := t.TempDir(), t.TempDir()
+	dir := filepath.Join(parent, testTmpDirName)
+	livenessPath := tmpLivenessLockFor(t, locksDir, parent, testTmpDirName)
+	// A crashed session leaves its liveness lock file behind without a directory
+	// at the path, so opening the owner handle fails.
+	lock, err := filelock.Acquire(context.Background(), livenessPath)
 	if err != nil {
-		t.Fatalf("previous liveness lock survived a failed replacement: %v", err)
+		t.Fatalf("create the existing liveness lock file: %v", err)
 	}
-	_ = probe.Release()
+	if err := lock.Release(); err != nil {
+		t.Fatalf("release the existing liveness lock file: %v", err)
+	}
 
-	if err := s.Cleanup(); err != nil {
-		t.Fatalf("Cleanup: %v", err)
+	if _, err := acquireTmpDirOwnershipWindows(dir, locksDir, tmpDirOwnership{}); err == nil {
+		t.Fatal("expected adoption of a missing tmp dir to fail")
 	}
-	if err := os.RemoveAll(dir); err != nil {
-		t.Errorf("remove the tmp dir the sandbox no longer holds: %v", err)
+	if _, err := os.Lstat(livenessPath); err != nil {
+		t.Errorf("a failed adoption removed the existing liveness lock file: %v", err)
 	}
 }
 
@@ -762,7 +843,7 @@ func TestCleanupWindows_FailsClosedWhenParentLockUnavailable(t *testing.T) {
 	if _, err := os.Lstat(livenessLock); err != nil {
 		t.Errorf("teardown that could not lock the parent removed the liveness lock file: %v", err)
 	}
-	if _, err := owner.Stat(); !errors.Is(err, os.ErrClosed) {
+	if _, err := owner.Stat(); !errHandleClosed(err) {
 		t.Errorf("owner handle still open after a failed teardown: Stat error = %v", err)
 	}
 	probe, err := filelock.TryAcquireExisting(livenessLock)
@@ -832,6 +913,9 @@ func TestResolveTmpDirParentPath_UnifiesAliases(t *testing.T) {
 			t.Skipf("mklink /J unavailable: %v (%s)", err, strings.TrimSpace(string(out)))
 		}
 		linked, err := resolveTmpDirParentPath(link)
+		if errors.Is(err, windowsUntrustedMountPoint) {
+			t.Skipf("junction traversal is rejected on this Windows configuration: %v", err)
+		}
 		if err != nil {
 			t.Fatalf("resolve junction alias: %v", err)
 		}

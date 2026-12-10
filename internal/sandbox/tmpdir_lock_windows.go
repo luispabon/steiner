@@ -70,9 +70,10 @@ const tmpDirOwnerAccess = windows.FILE_LIST_DIRECTORY | windows.FILE_READ_ATTRIB
 // the caller picks a new name. A filesystem that cannot lock the parent lock or
 // the liveness lock file returns an error wrapping ErrTmpDirLockUnsupported, and
 // startup reports that as sandbox unavailability. A failed creation removes the
-// directory and liveness lock file it created while it still holds the parent
-// lock, but a process that dies mid-create can still leave artifacts behind: the
-// orphan sweep leaves a directory without a liveness lock file alone.
+// directory it created and, when this attempt created the liveness lock file,
+// that file too; a liveness lock file that already existed is left in place. A
+// process that dies mid-create can still leave artifacts behind, and the orphan
+// sweep leaves a directory without a liveness lock file alone.
 //
 // The caller owns the returned handles until it hands them to
 // AdoptLockedTmpDir or releases them through RemoveLockedTmpDir.
@@ -102,13 +103,20 @@ func createTmpDirLocked(ctx context.Context, tmpDir string, dirLock func(string)
 		}
 		return tmpDirOwnership{}, fmt.Errorf("create sandbox tmp dir: %w", err)
 	}
-	ownership, err := lockTmpDirOwnership(ctx, tmpDir, dirLock(filepath.Base(tmpDir)))
+	livenessPath := dirLock(filepath.Base(tmpDir))
+	// A lock file that already existed may belong to another session, so only one
+	// this create operation can prove it made is removed below.
+	_, statErr := os.Lstat(livenessPath)
+	ownership, err := lockTmpDirOwnership(ctx, tmpDir, livenessPath)
 	if err != nil {
-		// The directory was created here and is still empty; remove it so a
-		// failed create leaves nothing behind.
+		// The directory was created here and is still empty; remove it, and the
+		// liveness lock file only when this attempt can prove it created that
+		// file.
 		var removeErr error
 		if err := os.Remove(tmpDir); err != nil {
 			removeErr = fmt.Errorf("remove created sandbox tmp dir: %w", err)
+		} else if os.IsNotExist(statErr) {
+			removeErr = removeTmpLivenessLock(livenessPath)
 		}
 		return tmpDirOwnership{}, errors.Join(err, removeErr)
 	}
@@ -403,10 +411,10 @@ func lockTmpDirOwnership(ctx context.Context, dir, livenessPath string) (tmpDirO
 	}
 	owner, err := openTmpDirOwner(dir)
 	if err != nil {
-		// The liveness lock was established here and the caller holds the parent
-		// lock, so the file cannot belong to a peer: remove it rather than leave
-		// an artifact of a creation that never established ownership.
-		return tmpDirOwnership{}, errors.Join(err, releaseTmpDirLock(liveness), removeTmpLivenessLock(livenessPath))
+		// The caller decides whether the liveness file may be removed: this may
+		// be an adoption of an existing directory, whose file must survive a
+		// failed open.
+		return tmpDirOwnership{}, errors.Join(err, releaseTmpDirLock(liveness))
 	}
 	return tmpDirOwnership{owner: owner, liveness: liveness}, nil
 }
