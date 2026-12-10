@@ -745,6 +745,18 @@ func TestApplySandboxPatch(t *testing.T) {
 			want:    SandboxConfig{EnvPassthrough: []string{"MYAPP_*"}, EnvPassthroughAll: true},
 		},
 		{
+			name:    "sets windows launcher path",
+			initial: SandboxConfig{},
+			patch:   sandboxPatch{WindowsLauncherPath: stringPtr(`C:\tools\mxc\wxc-exec.exe`)},
+			want:    SandboxConfig{WindowsLauncherPath: `C:\tools\mxc\wxc-exec.exe`},
+		},
+		{
+			name:    "explicit empty windows launcher path clears an earlier layer",
+			initial: SandboxConfig{WindowsLauncherPath: `C:\tools\mxc\wxc-exec.exe`},
+			patch:   sandboxPatch{WindowsLauncherPath: stringPtr("")},
+			want:    SandboxConfig{},
+		},
+		{
 			name:    "nil fields leave values untouched",
 			initial: SandboxConfig{Enabled: true, EnvPassthrough: []string{"FOO"}, EnvPassthroughAll: true},
 			patch:   sandboxPatch{},

@@ -80,6 +80,7 @@ Compact canonical reference for safe configuration edits.
 |`sandbox.bind_host_cache`|bool|`false`|Bind real `~/.cache` read-write.|
 |`sandbox.host_mounts.<index>.path`|string|unset|Host path; `~` expands.|
 |`sandbox.host_mounts.<index>.mode`|string|unset|`ro` or `rw`; default is read-only.|
+|`sandbox.windows_launcher_path`|string|unset|Absolute Windows MXC launcher path; `~` expands; relative rejected; ignored off Windows. Must still match the pinned build.|
 |`permissions.docker`|bool|`false`|Allow Docker socket access.|
 |`sub_agent.enabled`|bool|`true`|Enable child agents.|
 |`sub_agent.orchestration_level`|string|`standard`|`low` or `standard`.|

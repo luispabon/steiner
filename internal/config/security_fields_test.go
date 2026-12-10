@@ -48,6 +48,7 @@ func TestIsSecurityPath(t *testing.T) {
 	}{
 		{"sandbox.enabled", true},
 		{"sandbox.host_mounts", true},
+		{"sandbox.windows_launcher_path", true},
 		{"paths.exclude_paths", false},
 		{"mcp.servers.x.command", true},
 		{"mcp.servers.x.enabled", false},

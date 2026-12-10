@@ -19,7 +19,7 @@ Both files are optional and neither is created for you. `--config <path>` replac
 
 Maps generally merge by key across files (providers, model definitions, profiles, tools, MCP and LSP servers, `limits.tool_timeouts`, and many string maps inside them). Scalars and lists are replaced by the later file. Provider `headers`, model `params` and `extra_params`, and custom tool `parameters` are replacement maps; see [Command-line overrides](#command-line-overrides).
 
-Unknown structured configuration fields are rejected. Map entries have their own validation rules. Durations are Go duration strings such as `250ms`, `30s`, `5m` or `1h`. A leading `~/` is expanded to your home directory in these path fields: `logging.file`, `logging.compaction_log_file`, `diagnostics.dir`, `lsp.cache_dir`, `paths.writable_paths`, `paths.blocked_paths`, `paths.exclude_paths`, `sandbox.host_mounts.<index>.path`, `tools.<name>.exec`, `project_context.extra_files` and `project_context.ignore_files`.
+Unknown structured configuration fields are rejected. Map entries have their own validation rules. Durations are Go duration strings such as `250ms`, `30s`, `5m` or `1h`. A leading `~/` is expanded to your home directory in these path fields: `logging.file`, `logging.compaction_log_file`, `diagnostics.dir`, `lsp.cache_dir`, `paths.writable_paths`, `paths.blocked_paths`, `paths.exclude_paths`, `sandbox.host_mounts.<index>.path`, `sandbox.windows_launcher_path`, `tools.<name>.exec`, `project_context.extra_files` and `project_context.ignore_files`.
 
 `steiner config` prints the resolved configuration. It includes secrets in the output, so redact before sharing.
 
@@ -259,6 +259,7 @@ Bubblewrap sandbox for `bash` and subprocess tools. What the sandbox isolates, h
 | `sandbox.bind_host_cache` | bool | `false` | Bind the real `~/.cache` read-write instead of a sandbox-private cache directory. |
 | `sandbox.host_mounts.<index>.path` | string | none | Host path to mount; `~/` expands. |
 | `sandbox.host_mounts.<index>.mode` | string | read-only | `rw` for writable access; anything else mounts read-only. |
+| `sandbox.windows_launcher_path` | string | none | Absolute path to a Windows MXC launcher (`wxc-exec.exe`); `~/` expands and relative paths are rejected. Ignored on other platforms. It only locates a file: an embedded launcher and a `wxc-exec.exe` beside the Steiner executable are looked up first, and the located launcher must still match the pinned version's SHA-256 and signature. |
 
 ## `permissions` block
 
