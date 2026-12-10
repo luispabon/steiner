@@ -2,6 +2,7 @@ package sandbox
 
 import (
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -179,5 +180,261 @@ func TestFilterEnv_PassthroughAll(t *testing.T) {
 	result[0] = "MUTATED=1"
 	if input[0] != "ANTHROPIC_API_KEY=sk-xxx" {
 		t.Error("FilterEnv must not alias the caller's slice under PassthroughAll")
+	}
+}
+
+const (
+	testWindowsTmpDir = `C:\Users\me\AppData\Local\Temp\steiner`
+	testWindowsCache  = `C:\ws\.steiner\home\cache`
+)
+
+// lookupEnvFold returns the value of the last entry matching name
+// case-insensitively, plus the number of matching entries.
+func lookupEnvFold(env []string, name string) (string, int) {
+	value, count := "", 0
+	for _, kv := range env {
+		if key, v, ok := strings.Cut(kv, "="); ok && strings.EqualFold(key, name) {
+			value = v
+			count++
+		}
+	}
+	return value, count
+}
+
+func TestFilterEnv_WindowsRuntimeVars(t *testing.T) {
+	input := []string{
+		`SYSTEMROOT=C:\Windows`,
+		`SystemDrive=C:`,
+		`windir=C:\Windows`,
+		`COMSPEC=C:\Windows\system32\cmd.exe`,
+		`PATHEXT=.COM;.EXE;.BAT`,
+		`ProgramFiles=C:\Program Files`,
+		`ProgramFiles(x86)=C:\Program Files (x86)`,
+		`CommonProgramFiles=C:\Program Files\Common Files`,
+		`ProgramData=C:\ProgramData`,
+		`ALLUSERSPROFILE=C:\ProgramData`,
+		`PUBLIC=C:\Users\Public`,
+		`APPDATA=C:\Users\me\AppData\Roaming`,
+		`LOCALAPPDATA=C:\Users\me\AppData\Local`,
+		`USERPROFILE=C:\Users\me`,
+		`USERNAME=me`,
+		`USERDOMAIN=HOST`,
+		`COMPUTERNAME=HOST`,
+		`HOMEDRIVE=C:`,
+		`HOMEPATH=\Users\me`,
+		`NUMBER_OF_PROCESSORS=8`,
+		`PROCESSOR_ARCHITECTURE=AMD64`,
+		`PROCESSOR_IDENTIFIER=Intel64 Family 6`,
+		`OS=Windows_NT`,
+		`MSYSTEM=MINGW64`,
+	}
+
+	windows := filterEnvFor("windows", input, EnvPolicy{})
+	for _, want := range input {
+		if !slices.Contains(windows, want) {
+			t.Errorf("windows filter dropped %q, got %v", want, windows)
+		}
+	}
+	if linux := filterEnvFor("linux", input, EnvPolicy{}); len(linux) != 0 {
+		t.Errorf("linux filter passed Windows runtime vars: %v", linux)
+	}
+}
+
+func TestFilterEnv_WindowsCaseInsensitiveNames(t *testing.T) {
+	input := []string{
+		`PATH=C:\bin;C:\Windows`,
+		`Path=C:\other`,
+		`home=C:\Users\me`,
+		`HTTP_PROXY=http://proxy`,
+		`http_proxy=http://proxy-lower`,
+	}
+
+	windows := filterEnvFor("windows", input, EnvPolicy{})
+	if !slices.Equal(windows, input) {
+		t.Errorf("windows filter changed order or spelling: got %v, want %v", windows, input)
+	}
+
+	wantLinux := []string{
+		`PATH=C:\bin;C:\Windows`,
+		`HTTP_PROXY=http://proxy`,
+		`http_proxy=http://proxy-lower`,
+	}
+	if linux := filterEnvFor("linux", input, EnvPolicy{}); !slices.Equal(linux, wantLinux) {
+		t.Errorf("linux filter = %v, want %v", linux, wantLinux)
+	}
+}
+
+func TestFilterEnv_WindowsPolicyPatterns(t *testing.T) {
+	tests := []struct {
+		name        string
+		extra       []string
+		input       string
+		wantWindows bool
+		wantLinux   bool
+	}{
+		{
+			name:        "exact rule folds case on windows",
+			extra:       []string{"My_Custom"},
+			input:       "MY_CUSTOM=1",
+			wantWindows: true,
+			wantLinux:   false,
+		},
+		{
+			name:        "wildcard rule folds case on windows",
+			extra:       []string{"Sccache_*"},
+			input:       "SCCACHE_DIR=dir",
+			wantWindows: true,
+			wantLinux:   false,
+		},
+		{
+			name:        "exact rule exact case on linux",
+			extra:       []string{"MY_CUSTOM_VAR"},
+			input:       "MY_CUSTOM_VAR=v",
+			wantWindows: true,
+			wantLinux:   true,
+		},
+		{
+			name:        "wildcard rule exact case on linux",
+			extra:       []string{"MYAPP_*"},
+			input:       "MYAPP_FOO=1",
+			wantWindows: true,
+			wantLinux:   true,
+		},
+		{
+			name:        "unmatched rule stays blocked",
+			extra:       []string{"MYAPP_*"},
+			input:       "OTHER_FOO=1",
+			wantWindows: false,
+			wantLinux:   false,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			windows := filterEnvFor("windows", []string{tt.input}, EnvPolicy{Extra: tt.extra})
+			if got := len(windows) == 1; got != tt.wantWindows {
+				t.Errorf("windows filter kept %q = %v, want %v", tt.input, got, tt.wantWindows)
+			}
+			linux := filterEnvFor("linux", []string{tt.input}, EnvPolicy{Extra: tt.extra})
+			if got := len(linux) == 1; got != tt.wantLinux {
+				t.Errorf("linux filter kept %q = %v, want %v", tt.input, got, tt.wantLinux)
+			}
+		})
+	}
+}
+
+func TestFilterEnv_WindowsNilAndPassthrough(t *testing.T) {
+	if got := filterEnvFor("windows", nil, EnvPolicy{}); got != nil {
+		t.Errorf("expected nil for nil input, got %v", got)
+	}
+
+	input := []string{"GH_TOKEN=ghp_xxx", `SYSTEMROOT=C:\Windows`}
+	if got := filterEnvFor("windows", input, EnvPolicy{PassthroughAll: true}); !slices.Equal(got, input) {
+		t.Errorf("passthrough = %v, want %v", got, input)
+	}
+	filtered := filterEnvFor("windows", input, EnvPolicy{})
+	if len(filtered) != 1 || filtered[0] != `SYSTEMROOT=C:\Windows` {
+		t.Errorf("filtered = %v, want only SYSTEMROOT", filtered)
+	}
+}
+
+func TestWindowsSandboxEnv_TempOverrides(t *testing.T) {
+	input := []string{
+		`TEMP=C:\host\temp`,
+		`temp=C:\host\temp2`,
+		`Tmp=C:\host\tmp`,
+		`Path=C:\bin`,
+		`HOME=C:\Users\me`,
+	}
+
+	got := windowsSandboxEnv(input, testWindowsTmpDir, testWindowsCache, true)
+	for _, name := range []string{"TEMP", "TMP"} {
+		value, count := lookupEnvFold(got, name)
+		if count != 1 {
+			t.Fatalf("%s occurrences = %d, want 1 in %v", name, count, got)
+		}
+		if value != testWindowsTmpDir {
+			t.Errorf("%s = %q, want %q", name, value, testWindowsTmpDir)
+		}
+	}
+	for _, want := range []string{`Path=C:\bin`, `HOME=C:\Users\me`} {
+		if !slices.Contains(got, want) {
+			t.Errorf("expected %q to survive, got %v", want, got)
+		}
+	}
+	if input[0] != `TEMP=C:\host\temp` {
+		t.Error("windowsSandboxEnv must not mutate the caller's env")
+	}
+}
+
+func TestWindowsSandboxEnv_CacheDefaults(t *testing.T) {
+	tests := []struct {
+		name          string
+		input         []string
+		bindHostCache bool
+		wantXDG       string
+		wantGoCache   string
+	}{
+		{
+			name:        "defaults when absent",
+			wantXDG:     testWindowsCache + `\xdg`,
+			wantGoCache: testWindowsCache + `\go-build`,
+		},
+		{
+			name:        "existing lower-case entries win",
+			input:       []string{`xdg_cache_home=C:\host\xdg`, `gocache=C:\host\go-build`},
+			wantXDG:     `C:\host\xdg`,
+			wantGoCache: `C:\host\go-build`,
+		},
+		{
+			name:          "bind host cache leaves cache env alone",
+			bindHostCache: true,
+		},
+		{
+			name:          "bind host cache keeps existing entries",
+			input:         []string{`GOCACHE=C:\host\go-build`},
+			bindHostCache: true,
+			wantGoCache:   `C:\host\go-build`,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := windowsSandboxEnv(tt.input, testWindowsTmpDir, testWindowsCache, tt.bindHostCache)
+			for _, want := range []struct{ name, value string }{
+				{"XDG_CACHE_HOME", tt.wantXDG},
+				{"GOCACHE", tt.wantGoCache},
+			} {
+				value, count := lookupEnvFold(got, want.name)
+				if want.value == "" {
+					if count != 0 {
+						t.Errorf("%s occurrences = %d, want 0 in %v", want.name, count, got)
+					}
+					continue
+				}
+				if count != 1 || value != want.value {
+					t.Errorf("%s = %q (count %d), want %q in %v", want.name, value, count, want.value, got)
+				}
+			}
+		})
+	}
+}
+
+func TestWindowsSandboxEnv_ForcesGitPrompts(t *testing.T) {
+	input := []string{
+		`git_terminal_prompt=1`,
+		`GCM_INTERACTIVE=always`,
+		`GIT_TERMINAL_PROMPT=1`,
+	}
+
+	got := windowsSandboxEnv(input, testWindowsTmpDir, testWindowsCache, false)
+	for _, want := range []struct{ name, value string }{
+		{"GIT_TERMINAL_PROMPT", "0"},
+		{"GCM_INTERACTIVE", "never"},
+	} {
+		value, count := lookupEnvFold(got, want.name)
+		if count != 1 || value != want.value {
+			t.Errorf("%s = %q (count %d), want %q in %v", want.name, value, count, want.value, got)
+		}
 	}
 }
