@@ -195,10 +195,17 @@ func (s *Sandbox) tmpDirStateLocked() (tmpDirState, error) {
 	if !tmpDirIsRealDirectory(pathInfo) {
 		return tmpDirUnsafe, nil
 	}
-	if s.tmpLock == nil {
-		// Without a lock there is no inode to compare against: an unprotected
-		// or hand-built Sandbox owns any real directory at its tmpDir path.
-		return tmpDirOwned, nil
+	if s.tmpLock == nil || (s.tmpLocksDir != "" && s.tmpLiveness == nil) {
+		if s.tmpLocksDir == "" {
+			// Without a lock there is no inode to compare against: an
+			// unprotected or hand-built Sandbox owns any real directory at its
+			// tmpDir path.
+			return tmpDirOwned, nil
+		}
+		// A configured lock protocol holding less than both its handles does not
+		// protect the directory, so it is re-adopted rather than treated as
+		// owned and bound unprotected.
+		return tmpDirReplaced, nil
 	}
 	lockedInfo, err := s.tmpLock.Stat()
 	// Inode-number reuse after the original directory was deleted is a
