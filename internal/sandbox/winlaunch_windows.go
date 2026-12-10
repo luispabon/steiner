@@ -3,24 +3,22 @@
 package sandbox
 
 import (
-	"errors"
 	"fmt"
 	"io"
 	"os"
+	"runtime"
 	"strings"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
 )
 
-// errLaunchPrivateStation reports a helper request for the private-station
-// route, which step 6 adds. The desktop route never falls back to it.
-var errLaunchPrivateStation = errors.New("private-station launch is not implemented")
-
 // RunLaunchHelper runs the sandbox-launch helper: the process Steiner
-// re-executes to start wxc-exec on the named Steiner desktop with only
+// re-executes to start wxc-exec on a verified Windows desktop with only
 // inheritable copies of its standard handles, inside its own kill-on-close job,
-// tied to a verified parent.
+// tied to a verified parent. The --desktop route launches on the session
+// desktop; the --private-station route creates a private station in a net-only
+// logon session and launches there.
 //
 // It performs one launch and returns the payload's own exit status. Every setup
 // failure prints exactly one line "steiner sandbox-launch: <error>" to stderr
@@ -46,13 +44,110 @@ func runLaunchHelper(args []string, stderr io.Writer, pins mxcLaunchPins) int {
 		return reportLaunchHelperError(stderr, err)
 	}
 	if a.PrivateStation {
-		return reportLaunchHelperError(stderr, errLaunchPrivateStation)
+		if a.Inner {
+			return runPrivateStationInner(a, stderr, pins)
+		}
+		return runPrivateStationOuter(a, stderr)
 	}
 	code, err := launchOnDesktop(a, pins)
 	if err != nil {
 		return reportLaunchHelperError(stderr, err)
 	}
 	return code
+}
+
+// runPrivateStationOuter runs the --private-station route's outer hop: it joins
+// its own kill-on-close job, verifies Steiner as its parent, and re-executes
+// itself as the inner helper in a net-only logon session. The inner is contained
+// in this job and reports through the same exit relay.
+func runPrivateStationOuter(a launchArgs, stderr io.Writer) int {
+	job, err := createLaunchJob()
+	if err != nil {
+		return reportLaunchHelperError(stderr, err)
+	}
+	// The job handle stays open for the desktop route's reason: this helper is a
+	// member of its own kill-on-close job, and process exit releases the handle
+	// after the status is returned.
+	parent, err := openVerifiedParent(a.ParentPID, a.ParentCreated)
+	if err != nil {
+		return reportLaunchHelperError(stderr, err)
+	}
+	defer closeLaunchHandle(parent)
+	code, err := launchPrivateStationOuter(a, job, parent)
+	if err != nil {
+		return reportLaunchHelperError(stderr, err)
+	}
+	return code
+}
+
+// runPrivateStationInner runs the --private-station --inner route: the inner
+// helper the outer started in a net-only logon session. It adopts the standard
+// handles the outer passed by value, then creates its private window station and
+// desktop on a locked OS thread and runs the same verified launch there.
+//
+// The adopted stderr becomes the diagnostic writer, so every later refusal is
+// reported on the caller's stream. This function owns all three adopted handles
+// and closes each exactly once.
+func runPrivateStationInner(a launchArgs, stderr io.Writer, pins mxcLaunchPins) int {
+	handles, err := adoptPrivateStationStdHandles(a)
+	if err != nil {
+		return reportLaunchHelperError(stderr, err)
+	}
+	// os.NewFile takes the stderr duplicate, and its Close releases the handle
+	// once, without a second CloseHandle. stdin and stdout are only sources for
+	// the child's inheritable copies.
+	stderrFile := os.NewFile(uintptr(handles[2]), "steiner sandbox-launch stderr")
+	defer func() { _ = stderrFile.Close() }()
+	defer closeLaunchHandle(handles[0])
+	defer closeLaunchHandle(handles[1])
+
+	code, err := launchPrivateStationChild(a, handles, pins)
+	if err != nil {
+		return reportLaunchHelperError(stderrFile, err)
+	}
+	return code
+}
+
+// launchPrivateStationChild runs the inner hop: its own job and the verified
+// outer as parent, then the private station and desktop on the locked OS thread,
+// then the launch shared with the desktop route. The thread stays locked through
+// the launch, the wait and the station closer, because SetThreadDesktop binds it.
+func launchPrivateStationChild(a launchArgs, handles [3]windows.Handle, pins mxcLaunchPins) (int, error) {
+	if err := validateLaunchPins(pins); err != nil {
+		return 0, err
+	}
+	job, err := createLaunchJob()
+	if err != nil {
+		return 0, err
+	}
+	// The inner is a member of the outer's job, so its own job is nested inside
+	// it (Windows 8 or later). The handle stays open until process exit for the
+	// desktop route's reason.
+	parent, err := openVerifiedParent(a.ParentPID, a.ParentCreated)
+	if err != nil {
+		return 0, err
+	}
+	defer closeLaunchHandle(parent)
+
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	desktop, closer, err := createPrivateStationDesktop()
+	if err != nil {
+		return 0, err
+	}
+	// The deferred closes run before the unlock, so the desktop is released while
+	// this thread is still the one bound to it.
+	defer func() { _ = closer.Close() }()
+	return launchVerifiedChild(a, pins, job, parent, desktop, handles)
+}
+
+// validateLaunchPins refuses a helper invocation whose compiled-in pins are
+// malformed, before any handle or process work.
+func validateLaunchPins(pins mxcLaunchPins) error {
+	if pins.Size <= 0 || len(pins.SHA256) != launchSHA256HexLen {
+		return fmt.Errorf("launcher pins size %d and sha256 %q are malformed", pins.Size, pins.SHA256)
+	}
+	return nil
 }
 
 // reportLaunchHelperError writes the single setup-failure line and returns the
@@ -66,8 +161,8 @@ func reportLaunchHelperError(stderr io.Writer, err error) int {
 // launch runs before the child is created; the handles it verifies and the
 // desktop it launches on stay open until the child has exited.
 func launchOnDesktop(a launchArgs, pins mxcLaunchPins) (int, error) {
-	if pins.Size <= 0 || len(pins.SHA256) != launchSHA256HexLen {
-		return 0, fmt.Errorf("launcher pins size %d and sha256 %q are malformed", pins.Size, pins.SHA256)
+	if err := validateLaunchPins(pins); err != nil {
+		return 0, err
 	}
 	job, err := createLaunchJob()
 	if err != nil {
@@ -83,14 +178,28 @@ func launchOnDesktop(a launchArgs, pins mxcLaunchPins) (int, error) {
 	}
 	defer closeLaunchHandle(parent)
 
-	// The desktop, launcher and policy holds outlive the child. A close failure
-	// cannot change a status the child already produced.
+	// The desktop hold outlives the child. A close failure cannot change a status
+	// the child already produced.
 	desktop, err := openMXCLaunchDesktop(a.Desktop)
 	if err != nil {
 		return 0, err
 	}
 	defer func() { _ = desktop.Close() }()
 
+	sources, err := stdHandleSources()
+	if err != nil {
+		return 0, err
+	}
+	return launchVerifiedChild(a, pins, job, parent, a.Desktop, sources)
+}
+
+// launchVerifiedChild performs the checks and the launch both routes share: the
+// pinned launcher and sealed policy are verified through held handles, the
+// suspended child starts from sources on desktop, a dead parent is refused
+// before anything resumes, and the child's own status is relayed with the
+// parent-first wait. job and parent belong to the caller and outlive the child.
+func launchVerifiedChild(a launchArgs, pins mxcLaunchPins, job, parent windows.Handle, desktop string, sources [3]windows.Handle) (int, error) {
+	// The launcher and policy holds outlive the child, like the desktop hold.
 	launcher, err := openVerifiedLauncher(a.Argv[0], pins)
 	if err != nil {
 		return 0, err
@@ -103,7 +212,7 @@ func launchOnDesktop(a launchArgs, pins mxcLaunchPins) (int, error) {
 	}
 	defer func() { _ = policy.Close() }()
 
-	child, err := createLaunchChild(a.Argv, a.Desktop)
+	child, err := createLaunchChild(a.Argv, desktop, sources)
 	if err != nil {
 		return 0, err
 	}

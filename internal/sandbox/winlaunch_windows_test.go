@@ -33,13 +33,14 @@ func TestLaunchHelperProcess(t *testing.T) {
 	if os.Getenv(launchHelperTestEnv) != "1" {
 		t.Skipf("only runs as the sandbox-launch helper subprocess (%s=1)", launchHelperTestEnv)
 	}
-	os.Exit(launchHelperProcessExitCode())
+	os.Exit(launchHelperProcessExitCode(t))
 }
 
 // launchHelperProcessExitCode runs the helper for the subprocess, refusing a
 // missing or malformed pin value with its own code so a harness mistake is not
 // reported as a helper refusal.
-func launchHelperProcessExitCode() int {
+func launchHelperProcessExitCode(t *testing.T) int {
+	t.Helper()
 	raw := os.Getenv(launchHelperTestPinsEnv)
 	sizeText, digest, ok := strings.Cut(raw, ":")
 	size, err := strconv.ParseInt(sizeText, 10, 64)
@@ -47,7 +48,8 @@ func launchHelperProcessExitCode() int {
 		_, _ = fmt.Fprintf(os.Stderr, "test helper: %s=%q is not <size>:<sha256>\n", launchHelperTestPinsEnv, raw)
 		return 2
 	}
-	return runLaunchHelper(launchHelperProcessArgs(), os.Stderr, mxcLaunchPins{Size: size, SHA256: digest})
+	args := resolveSelfLaunchArgs(t, launchHelperProcessArgs())
+	return runLaunchHelper(args, os.Stderr, mxcLaunchPins{Size: size, SHA256: digest})
 }
 
 // launchHelperProcessArgs returns the helper arguments after the "--" the test
@@ -59,6 +61,36 @@ func launchHelperProcessArgs() []string {
 		}
 	}
 	return nil
+}
+
+// selfLaunchPlaceholder stands in for the --std and --parent values that only the
+// helper subprocess itself can know. The harness needs no knowledge of its PID or
+// handle values when the inner route adopts those handles from the process named
+// by --parent.
+const selfLaunchPlaceholder = "self"
+
+// resolveSelfLaunchArgs replaces the selfLaunchPlaceholder values in the metadata
+// region with the helper subprocess's own handle values and process identity.
+func resolveSelfLaunchArgs(t *testing.T, args []string) []string {
+	t.Helper()
+	resolved := append([]string(nil), args...)
+	for i := 0; i < len(resolved) && resolved[i] != launchSeparator; i++ {
+		if i+1 >= len(resolved) || resolved[i+1] != selfLaunchPlaceholder {
+			continue
+		}
+		switch resolved[i] {
+		case launchFlagStd:
+			sources, err := stdHandleSources()
+			if err != nil {
+				t.Fatalf("read this helper's standard handles: %v", err)
+			}
+			resolved[i+1] = formatLaunchStdHandles([3]uintptr{uintptr(sources[0]), uintptr(sources[1]), uintptr(sources[2])})
+		case launchFlagParent:
+			pid, created := currentLaunchParentIdentity(t)
+			resolved[i+1] = fmt.Sprintf("%d:%d", pid, created)
+		}
+	}
+	return resolved
 }
 
 // runLaunchHelperSubprocess re-executes the test binary as the helper and
@@ -75,7 +107,12 @@ func runLaunchHelperSubprocess(t *testing.T, pins mxcLaunchPins, args []string) 
 		launchHelperTestEnv+"=1",
 		launchHelperTestPinsEnv+"="+strconv.FormatInt(pins.Size, 10)+":"+pins.SHA256,
 	)
+	var stdout bytes.Buffer
 	var stderr bytes.Buffer
+	// All three standard handles are set so the private-station inner route can
+	// adopt them; stdin is empty because no helper test feeds input.
+	command.Stdin = strings.NewReader("")
+	command.Stdout = &stdout
 	command.Stderr = &stderr
 	err = command.Run()
 	var exitErr *exec.ExitError
@@ -166,29 +203,74 @@ func TestRunLaunchHelperRejectsMalformedArgs(t *testing.T) {
 	}
 }
 
-// TestRunLaunchHelperRejectsPrivateStation pins the step-5 contract for the
-// routes step 6 owns: a private-station or inner request is refused before any
-// handle work, so it exits with the setup code instead of launching anything.
-func TestRunLaunchHelperRejectsPrivateStation(t *testing.T) {
+// TestRunLaunchHelperRejectsUnverifiedPrivateStationParent runs the private
+// station outer hop with a parent creation time that cannot match. The parent
+// check runs before the net-only re-exec, so the helper exits with the setup code
+// and nothing is launched.
+func TestRunLaunchHelperRejectsUnverifiedPrivateStationParent(t *testing.T) {
+	pid, created := currentLaunchParentIdentity(t)
+	launcher := writeLaunchFixture(t, "wxc-exec.exe", "not the pinned launcher")
+	policy := writeLaunchFixture(t, "policy.json", `{"version":"1.0"}`)
+	a := launchArgs{
+		PrivateStation: true,
+		ParentPID:      pid,
+		ParentCreated:  created + 1,
+		PolicySHA256:   launchTestSHA256,
+		Argv:           []string{launcher, policy, launchSeparator, "cmd.exe"},
+	}
+	exit, stderr := runLaunchHelperSubprocess(t, mxcLaunchPins{Size: 1, SHA256: launchTestSHA256}, formatLaunchArgs(a))
+	if exit != helperSetupExitCode {
+		t.Fatalf("exit = %d, want %d; stderr:\n%s", exit, helperSetupExitCode, stderr)
+	}
+	assertLaunchHelperRefusal(t, stderr, "was created at")
+}
+
+// TestRunLaunchHelperRejectsUnknownPrivateStationOuter runs the inner hop with a
+// parent creation time that cannot match the process it names. Adoption refuses
+// before any standard handle is duplicated, so no job or station is touched and
+// the helper exits with the setup code.
+func TestRunLaunchHelperRejectsUnknownPrivateStationOuter(t *testing.T) {
+	pid, created := currentLaunchParentIdentity(t)
+	launcher := writeLaunchFixture(t, "wxc-exec.exe", "not the pinned launcher")
+	policy := writeLaunchFixture(t, "policy.json", `{"version":"1.0"}`)
 	a := launchArgs{
 		PrivateStation: true,
 		Inner:          true,
 		StdHandles:     [3]uintptr{4, 8, 12},
-		ParentPID:      1,
-		ParentCreated:  2,
+		ParentPID:      pid,
+		ParentCreated:  created + 1,
 		PolicySHA256:   launchTestSHA256,
-		Argv: []string{
-			`C:\Program Files\Steiner\wxc-exec.exe`,
-			`C:\ProgramData\Steiner\policy.json`,
-			launchSeparator,
-			"cmd.exe",
-		},
+		Argv:           []string{launcher, policy, launchSeparator, "cmd.exe"},
 	}
-	var stderr bytes.Buffer
-	if got := runLaunchHelper(formatLaunchArgs(a), &stderr, mxcLaunchPins{}); got != helperSetupExitCode {
-		t.Fatalf("exit = %d, want %d; stderr:\n%s", got, helperSetupExitCode, stderr.String())
+	exit, stderr := runLaunchHelperSubprocess(t, mxcLaunchPins{Size: 1, SHA256: launchTestSHA256}, formatLaunchArgs(a))
+	if exit != helperSetupExitCode {
+		t.Fatalf("exit = %d, want %d; stderr:\n%s", exit, helperSetupExitCode, stderr)
 	}
-	assertLaunchHelperRefusal(t, stderr.String(), "private-station")
+	assertLaunchHelperRefusal(t, stderr, "was created at")
+}
+
+// TestRunLaunchHelperPrivateStationInnerReportsOnAdoptedStderr pins the inner
+// route's ownership contract: the adopted stderr becomes the diagnostic writer,
+// so a refusal after adoption still prints exactly one setup line, and the
+// helper exits with the setup code. The helper subprocess adopts its own
+// standard handles and refuses on malformed pins before creating a job, so no
+// station or process is touched.
+func TestRunLaunchHelperPrivateStationInnerReportsOnAdoptedStderr(t *testing.T) {
+	launcher := writeLaunchFixture(t, "wxc-exec.exe", "not the pinned launcher")
+	policy := writeLaunchFixture(t, "policy.json", `{"version":"1.0"}`)
+	args := []string{
+		launchFlagPrivateStation,
+		launchFlagInner,
+		launchFlagStd, selfLaunchPlaceholder,
+		launchFlagParent, selfLaunchPlaceholder,
+		launchFlagPolicySHA256, launchTestSHA256,
+		launchSeparator, launcher, policy, launchSeparator, "cmd.exe",
+	}
+	exit, stderr := runLaunchHelperSubprocess(t, mxcLaunchPins{SHA256: launchTestSHA256}, args)
+	if exit != helperSetupExitCode {
+		t.Fatalf("exit = %d, want %d; stderr:\n%s", exit, helperSetupExitCode, stderr)
+	}
+	assertLaunchHelperRefusal(t, stderr, "launcher pins")
 }
 
 // TestRunLaunchHelperRejectsUnverifiedParent passes a creation time that does not
@@ -330,10 +412,36 @@ func TestMXCEnvBlockUTF16(t *testing.T) {
 	}
 }
 
-func TestDuplicateInheritableStdHandles(t *testing.T) {
-	handles, err := duplicateInheritableStdHandles()
+// TestDuplicateInheritableHandles pins the private route's handle step:
+// non-inheritable adopted sources are copied as three distinct inheritable
+// handles, and nothing process-global changes.
+func TestDuplicateInheritableHandles(t *testing.T) {
+	sources, err := stdHandleSources()
 	if err != nil {
-		t.Fatalf("duplicate the standard handles: %v", err)
+		t.Fatalf("read the standard handle sources: %v", err)
+	}
+	original := sources
+	// Adoption duplicates non-inheritable copies, as the inner helper's
+	// adoptPrivateStationStdHandles does; these stand in for the adopted handles.
+	var adopted [3]windows.Handle
+	for i, source := range sources {
+		if err := windows.DuplicateHandle(windows.CurrentProcess(), source, windows.CurrentProcess(), &adopted[i], 0, false, windows.DUPLICATE_SAME_ACCESS); err != nil {
+			t.Fatalf("adopt standard handle %d: %v", i, err)
+		}
+	}
+	defer closeLaunchHandles(adopted[:])
+	for i, handle := range adopted {
+		if handle == 0 || handle == windows.InvalidHandle {
+			t.Fatalf("adopted standard handle %d = %#x, want a real handle", i, handle)
+		}
+		if handleIsInheritable(t, handle) {
+			t.Fatalf("adopted standard handle %d = %#x is inheritable, want a non-inheritable copy", i, handle)
+		}
+	}
+
+	handles, err := duplicateInheritableHandles(adopted)
+	if err != nil {
+		t.Fatalf("duplicate the adopted handles: %v", err)
 	}
 	defer closeLaunchHandles(handles[:])
 	seen := make(map[windows.Handle]bool, len(handles))
@@ -347,6 +455,39 @@ func TestDuplicateInheritableStdHandles(t *testing.T) {
 		seen[handle] = true
 		if !handleIsInheritable(t, handle) {
 			t.Errorf("standard handle %d = %#x is not inheritable", i, handle)
+		}
+	}
+	after, err := stdHandleSources()
+	if err != nil {
+		t.Fatalf("read the standard handle sources again: %v", err)
+	}
+	if !reflect.DeepEqual(after, original) {
+		t.Errorf("standard handles changed to %v, want %v", after, original)
+	}
+}
+
+// TestCreateLaunchChildClosesOnlyItsCopies proves the child startup path copies
+// exactly the supplied handles and leaves the caller's sources open: a bogus
+// third handle refuses the launch before any process exists, and the caller's
+// first two handles must still be valid afterwards.
+func TestCreateLaunchChildClosesOnlyItsCopies(t *testing.T) {
+	systemDir, err := windows.GetSystemDirectory()
+	if err != nil {
+		t.Fatalf("read the system directory: %v", err)
+	}
+	sources, err := stdHandleSources()
+	if err != nil {
+		t.Fatalf("read the standard handle sources: %v", err)
+	}
+	sources[2] = windows.InvalidHandle
+	argv := []string{filepath.Join(systemDir, "cmd.exe"), "/c", "exit", "0"}
+	_, err = createLaunchChild(argv, "", sources)
+	if err == nil || !strings.Contains(err.Error(), "duplicate standard handle 2") {
+		t.Fatalf("createLaunchChild with a bogus stderr handle = %v, want duplicate standard handle 2", err)
+	}
+	for i := 0; i < 2; i++ {
+		if !stationHandleOpen(t, sources[i]) {
+			t.Errorf("caller's standard handle %d = %#x was closed by createLaunchChild", i, sources[i])
 		}
 	}
 }

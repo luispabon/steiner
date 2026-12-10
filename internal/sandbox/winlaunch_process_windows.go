@@ -66,20 +66,31 @@ func mxcEnvBlockUTF16(env []string) ([]uint16, error) {
 	return append(block, 0), nil
 }
 
-// duplicateInheritableStdHandles makes inheritable copies of this process's
-// standard handles. They are the only handles the child inherits, because
-// CreateProcess passes exactly this list through
-// PROC_THREAD_ATTRIBUTE_HANDLE_LIST, so an inheritable handle the helper happens
-// to hold never reaches the child.
-func duplicateInheritableStdHandles() ([3]windows.Handle, error) {
-	var duplicates [3]windows.Handle
-	process := windows.CurrentProcess()
+// stdHandleSources reads this process's standard handles. The --desktop route
+// makes its inheritable copies from these values; the --private-station inner
+// route supplies the handles it adopted from the outer helper instead.
+func stdHandleSources() ([3]windows.Handle, error) {
+	var sources [3]windows.Handle
 	for i, which := range [launchStdHandleCount]uint32{windows.STD_INPUT_HANDLE, windows.STD_OUTPUT_HANDLE, windows.STD_ERROR_HANDLE} {
-		source, err := windows.GetStdHandle(which)
+		handle, err := windows.GetStdHandle(which)
 		if err != nil {
-			closeLaunchHandles(duplicates[:i])
 			return [3]windows.Handle{}, fmt.Errorf("read standard handle %d: %w", i, err)
 		}
+		sources[i] = handle
+	}
+	return sources, nil
+}
+
+// duplicateInheritableHandles makes inheritable copies of exactly the three
+// supplied standard handles and changes nothing process-global. They are the
+// only handles the child inherits, because CreateProcess passes exactly this
+// list through PROC_THREAD_ATTRIBUTE_HANDLE_LIST, so an inheritable handle the
+// helper happens to hold never reaches the child. The caller owns the result and
+// must close it; the sources stay open.
+func duplicateInheritableHandles(sources [3]windows.Handle) ([3]windows.Handle, error) {
+	var duplicates [3]windows.Handle
+	process := windows.CurrentProcess()
+	for i, source := range sources {
 		var duplicate windows.Handle
 		if err := windows.DuplicateHandle(process, source, process, &duplicate, 0, true, windows.DUPLICATE_SAME_ACCESS); err != nil {
 			closeLaunchHandles(duplicates[:i])
@@ -108,10 +119,10 @@ func closeLaunchHandle(handle windows.Handle) {
 }
 
 // createLaunchChild starts the payload on the named desktop, suspended, with the
-// fixed system environment and only the inheritable standard-handle copies. The
-// helper already belongs to the launch job, so the child is created inside it
-// and no job handle is passed on.
-func createLaunchChild(argv []string, desktop string) (windows.ProcessInformation, error) {
+// fixed system environment and only inheritable copies of sources as its
+// standard handles. The helper already belongs to the launch job, so the child
+// is created inside it and no job handle is passed on.
+func createLaunchChild(argv []string, desktop string, sources [3]windows.Handle) (windows.ProcessInformation, error) {
 	env, err := mxcSystemEnv()
 	if err != nil {
 		return windows.ProcessInformation{}, err
@@ -120,7 +131,7 @@ func createLaunchChild(argv []string, desktop string) (windows.ProcessInformatio
 	if err != nil {
 		return windows.ProcessInformation{}, err
 	}
-	stdHandles, err := duplicateInheritableStdHandles()
+	stdHandles, err := duplicateInheritableHandles(sources)
 	if err != nil {
 		return windows.ProcessInformation{}, err
 	}
