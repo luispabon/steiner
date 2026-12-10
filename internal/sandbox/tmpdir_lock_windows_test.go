@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -24,11 +25,10 @@ const (
 	testTmpDirName      = "0123456789abcdef"
 	testOtherTmpDirName = "fedcba9876543210"
 
-	// windowsUntrustedMountPoint is ERROR_UNTRUSTED_MOUNT_POINT (4250, 0x109A),
-	// which shares its code with ERROR_NOT_APPCONTAINER, the only name x/sys
-	// gives it. Opening a path below a reparse point the system does not trust,
-	// such as a junction on some volumes, fails with it.
-	windowsUntrustedMountPoint = windows.ERROR_NOT_APPCONTAINER
+	// windowsUntrustedMountPoint is ERROR_UNTRUSTED_MOUNT_POINT (448, 0x1C0),
+	// which x/sys does not name. Opening a path below a reparse point the system
+	// does not trust, such as a junction on some volumes, fails with it.
+	windowsUntrustedMountPoint = syscall.Errno(448)
 )
 
 // fakeTmpLockHandle is a filelock.Handle whose support the test chooses,
@@ -516,6 +516,41 @@ func TestResetTmp_RecreatesMissingTmpDirWithoutLocksDir(t *testing.T) {
 	}
 	if _, err := os.Stat(tmpDir); !os.IsNotExist(err) {
 		t.Errorf("expected Cleanup to remove the unprotected tmp dir, stat err=%v", err)
+	}
+}
+
+// TestEnsureTmpDir_ConfiguredUnsupportedLockFailsClosed proves that a session
+// wired to the Windows lock protocol never degrades to the pre-protocol
+// unprotected directory: when the filesystem cannot lock, the acquisition error
+// propagates and the tmp dir is not bound.
+func TestEnsureTmpDir_ConfiguredUnsupportedLockFailsClosed(t *testing.T) {
+	parent, locksDir := t.TempDir(), t.TempDir()
+	tmpDir := filepath.Join(parent, testTmpDirName)
+	if err := os.Mkdir(tmpDir, 0o755); err != nil {
+		t.Fatalf("mkdir tmp dir: %v", err)
+	}
+	s := New(config.SandboxConfig{}, config.PermissionsConfig{}, parent, parent, "", tmpDir)
+	s.tmpLocksDir = locksDir
+	stubTmpLockAcquire(t, func(context.Context, string) (filelock.Handle, error) {
+		return &fakeTmpLockHandle{unsupported: true}, nil
+	})
+
+	bindable, err := s.ensureTmpDir()
+	if !errors.Is(err, ErrTmpDirLockUnsupported) {
+		t.Fatalf("ensureTmpDir with an unsupported configured lock = (%v, %v), want ErrTmpDirLockUnsupported", bindable, err)
+	}
+	if bindable {
+		t.Error("a configured session reported an unlocked tmp dir bindable")
+	}
+	if s.tmpLockUnsupported {
+		t.Error("a configured session recorded the lock failure as the unwired unsupported state")
+	}
+	if s.tmpLock != nil || s.tmpLiveness != nil {
+		t.Errorf("a failed configured lock left ownership stored: lock=%v liveness=%v", s.tmpLock, s.tmpLiveness)
+	}
+	bound, err := s.commandTmpDir(false)
+	if !errors.Is(err, ErrTmpDirLockUnsupported) || bound != "" {
+		t.Errorf("commandTmpDir = (%q, %v), want no tmp dir bind and ErrTmpDirLockUnsupported", bound, err)
 	}
 }
 

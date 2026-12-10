@@ -145,11 +145,17 @@ func (s *Sandbox) tmpDirOwnershipLocked() tmpDirOwnership {
 	return tmpDirOwnership{owner: s.tmpLock, liveness: s.tmpLiveness}
 }
 
-// tmpDirLockErrorLocked handles a failed tmp dir lock acquisition: a platform
-// that cannot lock degrades to an unprotected directory, and any other error is
+// tmpDirLockErrorLocked handles a failed tmp dir lock acquisition. A platform
+// that cannot lock degrades to an unprotected directory only while the lock
+// protocol is unwired; a configured session, which only the Windows protocol
+// sets through AdoptLockedTmpDir, returns the original error so the caller never
+// binds a tmp dir whose liveness cannot be determined. Any other error is
 // returned. The caller must hold tmpMu.
 func (s *Sandbox) tmpDirLockErrorLocked(err error) error {
 	if errors.Is(err, errTmpDirLockUnsupported) {
+		if s.tmpLocksDir != "" {
+			return err
+		}
 		s.tmpLockUnsupported = true
 		slog.Warn("sandbox tmp dir locking unsupported; running without orphan-cleanup protection", "path", s.tmpDir, "error", err)
 		return nil
