@@ -69,8 +69,10 @@ const tmpDirOwnerAccess = windows.FILE_LIST_DIRECTORY | windows.FILE_READ_ATTRIB
 // directory. An existing path returns ErrTmpDirExists without touching it, so
 // the caller picks a new name. A filesystem that cannot lock the parent lock or
 // the liveness lock file returns an error wrapping ErrTmpDirLockUnsupported, and
-// startup reports that as sandbox unavailability; a failed creation leaves
-// nothing behind.
+// startup reports that as sandbox unavailability. A failed creation removes the
+// directory and liveness lock file it created while it still holds the parent
+// lock, but a process that dies mid-create can still leave artifacts behind: the
+// orphan sweep leaves a directory without a liveness lock file alone.
 //
 // The caller owns the returned handles until it hands them to
 // AdoptLockedTmpDir or releases them through RemoveLockedTmpDir.
@@ -79,28 +81,38 @@ func CreateLockedTmpDir(ctx context.Context, tmpDir, locksDir string) (*os.File,
 	if err != nil {
 		return nil, nil, err
 	}
-	if err := os.Mkdir(tmpDir, 0o700); err != nil {
-		releaseErr := releaseTmpDirLock(parent)
-		if errors.Is(err, fs.ErrExist) {
-			return nil, nil, errors.Join(fmt.Errorf("%w: %s", ErrTmpDirExists, tmpDir), releaseErr)
-		}
-		return nil, nil, errors.Join(fmt.Errorf("create sandbox tmp dir: %w", err), releaseErr)
+	ownership, err := createTmpDirLocked(ctx, tmpDir, dirLock)
+	if err != nil {
+		return nil, nil, errors.Join(err, releaseTmpDirLock(parent))
 	}
-	ownership, lockErr := lockTmpDirOwnership(ctx, tmpDir, dirLock(filepath.Base(tmpDir)))
-	if lockErr != nil {
+	locked, err := releaseTmpParentLock(parent, ownership)
+	if err != nil {
+		return nil, nil, err
+	}
+	return locked.owner, locked.liveness, nil
+}
+
+// createTmpDirLocked creates exactly tmpDir and takes its ownership. The caller
+// must hold the parent lock for filepath.Dir(tmpDir), so the new directory is
+// never visible to an orphan sweep without its liveness lock.
+func createTmpDirLocked(ctx context.Context, tmpDir string, dirLock func(string) string) (tmpDirOwnership, error) {
+	if err := os.Mkdir(tmpDir, 0o700); err != nil {
+		if errors.Is(err, fs.ErrExist) {
+			return tmpDirOwnership{}, fmt.Errorf("%w: %s", ErrTmpDirExists, tmpDir)
+		}
+		return tmpDirOwnership{}, fmt.Errorf("create sandbox tmp dir: %w", err)
+	}
+	ownership, err := lockTmpDirOwnership(ctx, tmpDir, dirLock(filepath.Base(tmpDir)))
+	if err != nil {
 		// The directory was created here and is still empty; remove it so a
 		// failed create leaves nothing behind.
 		var removeErr error
 		if err := os.Remove(tmpDir); err != nil {
 			removeErr = fmt.Errorf("remove created sandbox tmp dir: %w", err)
 		}
-		return nil, nil, errors.Join(lockErr, removeErr, releaseTmpDirLock(parent))
+		return tmpDirOwnership{}, errors.Join(err, removeErr)
 	}
-	locked, releaseErr := releaseTmpParentLock(parent, ownership)
-	if releaseErr != nil {
-		return nil, nil, releaseErr
-	}
-	return locked.owner, locked.liveness, nil
+	return ownership, nil
 }
 
 // RemoveLockedTmpDir tears down a session tmp directory created by
@@ -169,7 +181,9 @@ func CleanupLockedTmpOrphans(parentDir, locksDir string, maxAge time.Duration) i
 	if err != nil || !tmpDirIsRealDirectory(info) {
 		return 0
 	}
-	parent, dirLock, err := lockTmpParent(context.Background(), locksDir, parentDir)
+	ctx, cancel := tmpLockWaitContext()
+	defer cancel()
+	parent, dirLock, err := lockTmpParent(ctx, locksDir, parentDir)
 	if err != nil {
 		return 0
 	}
@@ -253,7 +267,12 @@ func removeTmpDirTree(path string) error {
 }
 
 // acquireTmpDirOwnershipWindows takes the ownership of dir through the
-// lock-file protocol. It releases previous first because Windows cannot lock one
+// lock-file protocol and reports the ownership that remains when it fails: the
+// previous hold when the parent lock cannot be taken, and nothing once the
+// previous holds were released for a replacement that then failed.
+//
+// The parent lock comes first, so a failure there leaves the session's existing
+// hold in place. Only then is previous released, because Windows cannot lock one
 // liveness lock file twice from one process; adoption only happens after the
 // previously locked directory was lost or replaced, so the previous holds
 // protect nothing.
@@ -261,14 +280,16 @@ func acquireTmpDirOwnershipWindows(dir, locksDir string, previous tmpDirOwnershi
 	if locksDir == "" {
 		// The protocol is not wired, so the directory runs unprotected exactly as
 		// Windows sandboxing did before the tmp-dir lock existed.
-		return tmpDirOwnership{}, errTmpDirLockUnsupported
+		return previous, errTmpDirLockUnsupported
+	}
+	ctx, cancel := tmpLockWaitContext()
+	defer cancel()
+	parent, dirLock, err := lockTmpParent(ctx, locksDir, filepath.Dir(dir))
+	if err != nil {
+		return previous, err
 	}
 	previous.release()
-	parent, dirLock, err := lockTmpParent(context.Background(), locksDir, filepath.Dir(dir))
-	if err != nil {
-		return tmpDirOwnership{}, err
-	}
-	ownership, lockErr := lockTmpDirOwnership(context.Background(), dir, dirLock(filepath.Base(dir)))
+	ownership, lockErr := lockTmpDirOwnership(ctx, dir, dirLock(filepath.Base(dir)))
 	if lockErr != nil {
 		return tmpDirOwnership{}, errors.Join(lockErr, releaseTmpDirLock(parent))
 	}
@@ -276,15 +297,31 @@ func acquireTmpDirOwnershipWindows(dir, locksDir string, previous tmpDirOwnershi
 }
 
 // recreateTmpDirWindows creates a missing tmp directory and takes ownership of
-// it in one parent-locked step. root is unused: the lock-file protocol creates
-// only the leaf under the parent startup already validated.
-func recreateTmpDirWindows(_ string, dir, locksDir string, previous tmpDirOwnership) (tmpDirOwnership, error) {
-	previous.release()
-	owner, liveness, err := CreateLockedTmpDir(context.Background(), dir, locksDir)
-	if err != nil {
-		return tmpDirOwnership{}, err
+// it in one parent-locked step, reporting the ownership that remains on failure
+// on the same terms as acquireTmpDirOwnershipWindows. The parent lock is taken
+// before any previous hold is released, and the directory is created while it is
+// held, so a sweep never sees the new directory without its liveness lock.
+//
+// With locksDir empty the protocol is unwired, so it recreates through the
+// shared default path and leaves the directory unprotected, exactly as Windows
+// did before the protocol. root is otherwise unused: the protocol creates only
+// the leaf under the parent startup already validated.
+func recreateTmpDirWindows(root, dir, locksDir string, previous tmpDirOwnership) (tmpDirOwnership, error) {
+	if locksDir == "" {
+		return recreateTmpDirDefault(root, dir, locksDir, previous)
 	}
-	return tmpDirOwnership{owner: owner, liveness: liveness}, nil
+	ctx, cancel := tmpLockWaitContext()
+	defer cancel()
+	parent, dirLock, err := lockTmpParent(ctx, locksDir, filepath.Dir(dir))
+	if err != nil {
+		return previous, fmt.Errorf("recreate sandbox tmp dir: %w", err)
+	}
+	previous.release()
+	ownership, createErr := createTmpDirLocked(ctx, dir, dirLock)
+	if createErr != nil {
+		return tmpDirOwnership{}, errors.Join(createErr, releaseTmpDirLock(parent))
+	}
+	return releaseTmpParentLock(parent, ownership)
 }
 
 // releaseTmpDirOwnershipWindows closes the holds and, when owned, removes dir
@@ -302,7 +339,9 @@ func releaseTmpDirOwnershipWindows(o tmpDirOwnership, dir, locksDir string, owne
 		// The protocol is not wired; keep the pre-protocol teardown.
 		return releaseTmpDirOwnershipDefault(o, dir, locksDir, true)
 	}
-	parent, dirLock, err := lockTmpParent(context.Background(), locksDir, filepath.Dir(dir))
+	ctx, cancel := tmpLockWaitContext()
+	defer cancel()
+	parent, dirLock, err := lockTmpParent(ctx, locksDir, filepath.Dir(dir))
 	if err != nil {
 		o.release()
 		return fmt.Errorf("remove sandbox tmp dir: %w", err)
@@ -319,10 +358,24 @@ func releaseTmpDirOwnershipWindows(o tmpDirOwnership, dir, locksDir string, owne
 	var cleanupErr error
 	if err := os.RemoveAll(dir); err != nil {
 		cleanupErr = fmt.Errorf("remove sandbox tmp dir: %w", err)
-	} else if err := os.Remove(dirLock(filepath.Base(dir))); err != nil && !errors.Is(err, fs.ErrNotExist) {
-		cleanupErr = fmt.Errorf("remove sandbox tmp dir lock: %w", err)
+	} else {
+		cleanupErr = removeTmpLivenessLock(dirLock(filepath.Base(dir)))
 	}
 	return errors.Join(cleanupErr, releaseTmpDirLock(parent))
+}
+
+// tmpLockWaitTimeout bounds how long an internal coordination lock acquisition
+// may wait. Windows lock acquisition polls until its context ends, and these
+// paths run under tmpMu with no caller deadline, so the bound keeps a stalled
+// peer from hanging the session. Tests shorten it.
+var tmpLockWaitTimeout = 5 * time.Second
+
+// tmpLockWaitContext returns the bounded context those internal acquisitions
+// share, so a parent lock and the liveness lock it guards run against one
+// deadline. Callers that supply their own context, such as CreateLockedTmpDir,
+// do not use it.
+func tmpLockWaitContext() (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.Background(), tmpLockWaitTimeout)
 }
 
 // lockTmpParent takes the parent lock for sandboxTmpParent and returns it with
@@ -344,13 +397,28 @@ func lockTmpParent(ctx context.Context, locksDir, sandboxTmpParent string) (file
 func lockTmpDirOwnership(ctx context.Context, dir, livenessPath string) (tmpDirOwnership, error) {
 	liveness, err := requireTmpDirLock(ctx, livenessPath)
 	if err != nil {
+		// Ownership was never established, so a lock file this attempt created is
+		// not this call's to remove: a peer that holds the lock has one too.
 		return tmpDirOwnership{}, err
 	}
 	owner, err := openTmpDirOwner(dir)
 	if err != nil {
-		return tmpDirOwnership{}, errors.Join(err, releaseTmpDirLock(liveness))
+		// The liveness lock was established here and the caller holds the parent
+		// lock, so the file cannot belong to a peer: remove it rather than leave
+		// an artifact of a creation that never established ownership.
+		return tmpDirOwnership{}, errors.Join(err, releaseTmpDirLock(liveness), removeTmpLivenessLock(livenessPath))
 	}
 	return tmpDirOwnership{owner: owner, liveness: liveness}, nil
+}
+
+// removeTmpLivenessLock deletes a liveness lock file this process no longer
+// holds. The caller must hold the parent lock, which excludes every other
+// creator, adopter and sweeper of that file.
+func removeTmpLivenessLock(path string) error {
+	if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("remove sandbox tmp dir lock: %w", err)
+	}
+	return nil
 }
 
 // openTmpDirOwner opens dir itself, not a file inside it, with backup semantics

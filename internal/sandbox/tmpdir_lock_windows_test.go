@@ -36,12 +36,15 @@ func (f *fakeTmpLockHandle) Release() error    { f.released = true; return nil }
 func (f *fakeTmpLockHandle) Unsupported() bool { return f.unsupported }
 func (f *fakeTmpLockHandle) Warning() string   { return "fake lock unavailable" }
 
-// stubTmpLockAcquire swaps the coordination lock acquisition seam.
-func stubTmpLockAcquire(t *testing.T, fn func(context.Context, string) (filelock.Handle, error)) {
+// stubTmpLockAcquire swaps the coordination lock acquisition seam and returns
+// the restore function for tests that must acquire again before the test ends.
+func stubTmpLockAcquire(t *testing.T, fn func(context.Context, string) (filelock.Handle, error)) (restore func()) {
 	t.Helper()
 	prev := tmpLockAcquire
 	tmpLockAcquire = fn
-	t.Cleanup(func() { tmpLockAcquire = prev })
+	restore = func() { tmpLockAcquire = prev }
+	t.Cleanup(restore)
+	return restore
 }
 
 // stubTmpLockProbe swaps the orphan sweep's liveness probe seam.
@@ -475,6 +478,155 @@ func TestResetTmp_RecreatesMissingTmpDir(t *testing.T) {
 	}
 }
 
+// TestResetTmp_RecreatesMissingTmpDirWithoutLocksDir keeps the pre-protocol
+// Windows behaviour while the lock protocol is unwired: a lost tmp directory is
+// recreated, together with any missing parent directories, and the session
+// carries on unprotected instead of failing.
+func TestResetTmp_RecreatesMissingTmpDirWithoutLocksDir(t *testing.T) {
+	root := t.TempDir()
+	tmpDir := filepath.Join(root, ".steiner", "tmp", "sandbox-tmp", testTmpDirName)
+	s := New(config.SandboxConfig{}, config.PermissionsConfig{}, root, root, "", tmpDir)
+
+	if bindable, err := s.ensureTmpDir(); err != nil || !bindable {
+		t.Fatalf("ensureTmpDir on a missing tmp dir = (%v, %v), want (true, nil)", bindable, err)
+	}
+	if info, err := os.Lstat(tmpDir); err != nil || !info.IsDir() {
+		t.Fatalf("expected the tmp dir to be recreated, info=%v err=%v", info, err)
+	}
+	if !s.tmpLockUnsupported || s.tmpLock != nil || s.tmpLiveness != nil {
+		t.Fatalf("expected an unprotected recreated dir, unsupported=%v lock=%v liveness=%v", s.tmpLockUnsupported, s.tmpLock, s.tmpLiveness)
+	}
+	if err := s.ResetTmp(); err != nil {
+		t.Fatalf("ResetTmp: %v", err)
+	}
+	if err := s.Cleanup(); err != nil {
+		t.Fatalf("Cleanup: %v", err)
+	}
+	if _, err := os.Stat(tmpDir); !os.IsNotExist(err) {
+		t.Errorf("expected Cleanup to remove the unprotected tmp dir, stat err=%v", err)
+	}
+}
+
+// TestRecoverTmpDir_ParentLockFailureKeepsHeldOwnership checks that a recovery
+// which cannot take the parent lock leaves the session's existing ownership in
+// place instead of dropping handles it never released.
+func TestRecoverTmpDir_ParentLockFailureKeepsHeldOwnership(t *testing.T) {
+	parent, locksDir := t.TempDir(), t.TempDir()
+	s, _, owner := sandboxWithAdoptedTmpDir(t, parent, locksDir)
+	liveness := s.tmpLiveness
+
+	lockErr := errors.New("parent lock denied")
+	restore := stubTmpLockAcquire(t, func(context.Context, string) (filelock.Handle, error) {
+		return nil, lockErr
+	})
+	if err := s.adoptTmpDirLockLocked(); !errors.Is(err, lockErr) {
+		t.Fatalf("re-lock with a denied parent lock error = %v, want %v", err, lockErr)
+	}
+	restore()
+
+	if s.tmpLock != owner || s.tmpLiveness != liveness {
+		t.Fatal("a failed parent lock dropped the session's held ownership")
+	}
+	if _, err := owner.Stat(); err != nil {
+		t.Errorf("owner handle was released by a failed re-lock: %v", err)
+	}
+	if _, err := filelock.TryAcquireExisting(tmpLivenessLockFor(t, locksDir, parent, testTmpDirName)); !errors.Is(err, filelock.ErrLocked) {
+		t.Errorf("liveness lock was lost to a failed re-lock, probe error = %v", err)
+	}
+	if err := s.Cleanup(); err != nil {
+		t.Fatalf("Cleanup: %v", err)
+	}
+}
+
+// TestRecoverTmpDir_ReplacementFailureClearsStaleOwnership checks that a
+// recovery which released the previous hold and then failed to take the
+// replacement leaves the sandbox holding nothing, rather than closed handles it
+// would report as a live hold.
+func TestRecoverTmpDir_ReplacementFailureClearsStaleOwnership(t *testing.T) {
+	parent, locksDir := t.TempDir(), t.TempDir()
+	s, dir, owner := sandboxWithAdoptedTmpDir(t, parent, locksDir)
+	livenessLock := tmpLivenessLockFor(t, locksDir, parent, testTmpDirName)
+
+	lockErr := errors.New("liveness lock denied")
+	calls := 0
+	restore := stubTmpLockAcquire(t, func(ctx context.Context, path string) (filelock.Handle, error) {
+		calls++
+		if calls == 1 {
+			return filelock.Acquire(ctx, path)
+		}
+		return nil, lockErr
+	})
+	if err := s.adoptTmpDirLockLocked(); !errors.Is(err, lockErr) {
+		t.Fatalf("re-lock with a denied liveness lock error = %v, want %v", err, lockErr)
+	}
+	restore()
+
+	if s.tmpLock != nil || s.tmpLiveness != nil {
+		t.Fatal("a failed replacement left released handles stored in the sandbox")
+	}
+	if _, err := owner.Stat(); !errors.Is(err, os.ErrClosed) {
+		t.Errorf("previous owner handle still open after a failed replacement, Stat error = %v", err)
+	}
+	probe, err := filelock.TryAcquireExisting(livenessLock)
+	if err != nil {
+		t.Fatalf("previous liveness lock survived a failed replacement: %v", err)
+	}
+	_ = probe.Release()
+
+	if err := s.Cleanup(); err != nil {
+		t.Fatalf("Cleanup: %v", err)
+	}
+	if err := os.RemoveAll(dir); err != nil {
+		t.Errorf("remove the tmp dir the sandbox no longer holds: %v", err)
+	}
+}
+
+// TestTmpDirLockAcquire_UsesOneBoundedWait checks that internal recovery
+// acquisitions run against one short deadline instead of waiting without bound,
+// without making the suite wait for the real timeout.
+func TestTmpDirLockAcquire_UsesOneBoundedWait(t *testing.T) {
+	parent, locksDir := t.TempDir(), t.TempDir()
+	configured := tmpLockWaitTimeout
+	tmpLockWaitTimeout = 20 * time.Millisecond
+	t.Cleanup(func() { tmpLockWaitTimeout = configured })
+
+	var contexts []context.Context
+	stubTmpLockAcquire(t, func(ctx context.Context, path string) (filelock.Handle, error) {
+		contexts = append(contexts, ctx)
+		if len(contexts) == 1 {
+			return filelock.Acquire(ctx, path)
+		}
+		<-ctx.Done()
+		return nil, fmt.Errorf("wait for lock file: %w", ctx.Err())
+	})
+
+	tmpDir := filepath.Join(parent, testTmpDirName)
+	s := New(config.SandboxConfig{}, config.PermissionsConfig{}, parent, parent, "", tmpDir)
+	s.tmpLocksDir = locksDir
+	start := time.Now()
+	err := s.ResetTmp()
+	elapsed := time.Since(start)
+
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("ResetTmp with a held parent lock error = %v, want a deadline", err)
+	}
+	if elapsed > 10*time.Second {
+		t.Errorf("bounded lock wait took %v, want it to end at the configured deadline", elapsed)
+	}
+	if len(contexts) != 2 {
+		t.Fatalf("lock acquisitions = %d, want the parent lock and the liveness lock", len(contexts))
+	}
+	if contexts[0] != contexts[1] {
+		t.Error("parent and liveness acquisitions did not share one bounded context")
+	}
+	if _, ok := contexts[0].Deadline(); !ok {
+		t.Error("internal lock acquisition ran without a deadline")
+	}
+	if _, err := os.Stat(tmpDir); !os.IsNotExist(err) {
+		t.Errorf("a failed recovery left its half-created tmp dir behind, stat err=%v", err)
+	}
+}
+
 func TestAdoptLockedTmpDir_RejectsMismatchedOwner(t *testing.T) {
 	parent, locksDir := t.TempDir(), t.TempDir()
 	tmpDir, owner, liveness := createTestLockedTmpDir(t, parent, locksDir, testTmpDirName)
@@ -557,9 +709,9 @@ func TestTmpDirStateLocked_RejectsJunction(t *testing.T) {
 
 // sandboxWithAdoptedTmpDir creates a locked tmp directory and adopts it, so a
 // test can drive teardown through the Sandbox path.
-func sandboxWithAdoptedTmpDir(t *testing.T, parent, locksDir, name string) (*Sandbox, string, *os.File) {
+func sandboxWithAdoptedTmpDir(t *testing.T, parent, locksDir string) (*Sandbox, string, *os.File) {
 	t.Helper()
-	dir, owner, liveness := createTestLockedTmpDir(t, parent, locksDir, name)
+	dir, owner, liveness := createTestLockedTmpDir(t, parent, locksDir, testTmpDirName)
 	s := New(config.SandboxConfig{}, config.PermissionsConfig{}, parent, parent, "", dir)
 	if err := s.AdoptLockedTmpDir(owner, liveness, locksDir); err != nil {
 		t.Fatalf("AdoptLockedTmpDir: %v", err)
@@ -569,7 +721,7 @@ func sandboxWithAdoptedTmpDir(t *testing.T, parent, locksDir, name string) (*San
 
 func TestCleanupWindows_TakesParentLockBeforeClosingHandles(t *testing.T) {
 	parent, locksDir := t.TempDir(), t.TempDir()
-	s, dir, owner := sandboxWithAdoptedTmpDir(t, parent, locksDir, testTmpDirName)
+	s, dir, owner := sandboxWithAdoptedTmpDir(t, parent, locksDir)
 
 	parentLockCalls := 0
 	stubTmpLockAcquire(t, func(ctx context.Context, path string) (filelock.Handle, error) {
@@ -593,7 +745,7 @@ func TestCleanupWindows_TakesParentLockBeforeClosingHandles(t *testing.T) {
 
 func TestCleanupWindows_FailsClosedWhenParentLockUnavailable(t *testing.T) {
 	parent, locksDir := t.TempDir(), t.TempDir()
-	s, dir, owner := sandboxWithAdoptedTmpDir(t, parent, locksDir, testTmpDirName)
+	s, dir, owner := sandboxWithAdoptedTmpDir(t, parent, locksDir)
 	livenessLock := tmpLivenessLockFor(t, locksDir, parent, testTmpDirName)
 
 	lockErr := errors.New("parent lock denied")
