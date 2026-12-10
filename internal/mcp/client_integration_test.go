@@ -42,7 +42,9 @@ func TestStdio(t *testing.T) {
 		stageSandboxFixture(t, sandboxTmp)
 
 		s := newSandbox(t, repoRoot, sandboxTmp)
-		wrap := func(c *exec.Cmd) (*exec.Cmd, error) { return s.WrapCommandMode(c, true) }
+		wrap := func(c *exec.Cmd, extraEnv []string) (*exec.Cmd, error) {
+			return s.WrapCommandModeEnv(c, true, extraEnv)
+		}
 
 		var stderr bytes.Buffer
 		sess, err := mcp.ConnectSession(context.Background(), mcp.ServerSpec{
@@ -102,8 +104,8 @@ func TestStdio(t *testing.T) {
 		recordPath := filepath.Join(sandboxTmp, "record.txt")
 
 		s := newSandbox(t, repoRoot, sandboxTmp)
-		wrap := func(c *exec.Cmd) (*exec.Cmd, error) {
-			w, err := s.WrapCommandMode(c, true)
+		wrap := func(c *exec.Cmd, extraEnv []string) (*exec.Cmd, error) {
+			w, err := s.WrapCommandModeEnv(c, true, extraEnv)
 			if err != nil {
 				return nil, err
 			}

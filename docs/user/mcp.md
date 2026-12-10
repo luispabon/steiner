@@ -21,7 +21,7 @@ mcp:
       url: https://learn.microsoft.com/api/mcp
 ```
 
-The transport defaults to `stdio` and approval to `ask`. The `env` map is passed to a stdio server as given, without the sandbox environment filter, so use it for the server's API keys. HTTP servers take `headers` instead.
+The transport defaults to `stdio` and approval to `ask`. The `env` map is passed to a stdio server as declared, not as inherited host state: the sandbox environment filter never strips it, its entries reach the server once, and they are placed after the sandbox's own variables, so an `env` entry wins over a variable of the same name. Use it for the server's API keys. HTTP servers take `headers` instead.
 
 Tools register as `mcp__<server>__<tool>`. Use `steiner tools` or `/mcp` to inspect available tools.
 

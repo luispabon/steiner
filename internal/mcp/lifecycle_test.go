@@ -141,11 +141,12 @@ func TestLifecycleCallsBlockDuringReconnect(t *testing.T) {
 	var startedOnce sync.Once
 	var releaseOnce sync.Once
 	releaseFn := func() { releaseOnce.Do(func() { close(release) }) }
-	wrap := func(c *exec.Cmd) (*exec.Cmd, error) {
+	wrap := func(c *exec.Cmd, extraEnv []string) (*exec.Cmd, error) {
 		if spawns.Add(1) > 1 {
 			startedOnce.Do(func() { close(started) })
 			<-release
 		}
+		c.Env = append(c.Env, extraEnv...)
 		return c, nil
 	}
 	defer releaseFn()
@@ -647,11 +648,12 @@ func TestLifecycleCloseDuringReconnect(t *testing.T) {
 	var startedOnce sync.Once
 	var releaseOnce sync.Once
 	releaseFn := func() { releaseOnce.Do(func() { close(release) }) }
-	wrap := func(c *exec.Cmd) (*exec.Cmd, error) {
+	wrap := func(c *exec.Cmd, extraEnv []string) (*exec.Cmd, error) {
 		if spawns.Add(1) > 1 {
 			startedOnce.Do(func() { close(started) })
 			<-release
 		}
+		c.Env = append(c.Env, extraEnv...)
 		return c, nil
 	}
 	defer releaseFn()
@@ -728,10 +730,11 @@ func TestLifecycleGatedStatusOrdering(t *testing.T) {
 	// Spawns: 1 initial connect, 2 the successful reconnect. Every later
 	// respawn fails, so the second attempt burns through the retry cap.
 	var spawns atomic.Int32
-	wrap := func(c *exec.Cmd) (*exec.Cmd, error) {
+	wrap := func(c *exec.Cmd, extraEnv []string) (*exec.Cmd, error) {
 		if spawns.Add(1) > 2 {
 			return nil, errors.New("reconnect spawn blocked")
 		}
+		c.Env = append(c.Env, extraEnv...)
 		return c, nil
 	}
 

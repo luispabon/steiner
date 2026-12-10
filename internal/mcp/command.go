@@ -24,10 +24,12 @@ import (
 //     silently does nothing.
 //
 // spec.Env is declared config, not inherited host state, so it must not go
-// through wrap's allowlist filtering: it is appended after the wrap, onto
-// whatever env the wrapper produced from the host environment. The one
-// exception is a sandbox control that removes a variable by name regardless
-// of source (currently only DOCKER_HOST, via bwrap's --unsetenv in
+// through wrap's allowlist filtering: the sorted pairs travel to the wrapper as
+// WrapFn's extraEnv argument, and the wrapper places them in the child itself
+// (the sandbox appends them last). The env of the command the wrap returns is
+// authoritative and is used verbatim, so the pairs are applied exactly once.
+// The one exception is a sandbox control that removes a variable by name
+// regardless of source (currently only DOCKER_HOST, via bwrap's --unsetenv in
 // internal/sandbox/docker.go) — such a var is still removed even if it also
 // appears in spec.Env, since bwrap applies --unsetenv after receiving the
 // process environment.
@@ -51,10 +53,11 @@ func buildCommandTracked(ctx context.Context, spec ServerSpec, wrap WrapFn, stde
 
 	cmd.Env = os.Environ()
 	cmd.Stderr = stderr
+	serverEnv := sortedEnvPairs(spec.Env)
 
 	if wrap != nil {
 		var err error
-		cmd, err = wrap(cmd)
+		cmd, err = wrap(cmd, serverEnv)
 		if err != nil {
 			return nil, nil, nil, fmt.Errorf("wrap command: %w", err)
 		}
@@ -64,23 +67,21 @@ func buildCommandTracked(ctx context.Context, spec ServerSpec, wrap WrapFn, stde
 		// such a command ("exec: command with a non-nil Cancel was not created
 		// with CommandContext"), so rebuild it with CommandContext and copy the
 		// wrapper's fields back onto the result.
-		wrapped := cmd
 		args := wrapped.Args
 		if len(args) > 0 {
 			args = args[1:]
 		}
 		cmd = exec.CommandContext(ctx, wrapped.Path, args...)
-		env := make([]string, 0, len(wrapped.Env)+len(spec.Env))
-		env = append(env, wrapped.Env...)
-		env = append(env, sortedEnvPairs(spec.Env)...)
-		cmd.Env = env
+		// The wrapper received spec.Env and owns the child environment, so its
+		// Env is used as-is: appending the pairs again would duplicate them.
+		cmd.Env = wrapped.Env
 		cmd.Stdin = wrapped.Stdin
 		cmd.Stdout = wrapped.Stdout
 		cmd.Stderr = wrapped.Stderr
 		cmd.ExtraFiles = wrapped.ExtraFiles
 		cmd.Dir = wrapped.Dir
 	} else {
-		cmd.Env = append(cmd.Env, sortedEnvPairs(spec.Env)...)
+		cmd.Env = append(cmd.Env, serverEnv...)
 	}
 	// applyProcessGroup must run AFTER wrap: WrapCommandMode constructs a fresh
 	// exec.Cmd and discards SysProcAttr, Cancel, and WaitDelay, so reaping

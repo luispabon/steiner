@@ -33,7 +33,7 @@ func TestBuildCommand_AppliesProcessGroupAfterWrap(t *testing.T) {
 	// Mirror sandbox.WrapCommandMode: the wrapper returns a fresh exec.Cmd that
 	// copies only Path/Args/Stdin/Stdout/Stderr/Env and drops SysProcAttr,
 	// Cancel, and WaitDelay.
-	wrap := func(c *exec.Cmd) (*exec.Cmd, error) {
+	wrap := func(c *exec.Cmd, _ []string) (*exec.Cmd, error) {
 		if c.SysProcAttr != nil {
 			t.Error("applyProcessGroup ran before wrap")
 		}

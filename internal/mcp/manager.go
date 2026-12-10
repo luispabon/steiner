@@ -18,7 +18,14 @@ import (
 )
 
 // WrapFn wraps a server command before launch, e.g. inside the sandbox.
-type WrapFn func(*exec.Cmd) (*exec.Cmd, error)
+//
+// extraEnv carries the server's configured env entries as KEY=VALUE pairs in
+// sorted key order. It is a separate argument because a wrapper that owns the
+// child environment (the sandbox) places it itself, after its own filtering;
+// the Env of the command the wrapper returns is then authoritative and is used
+// verbatim. A wrapper that leaves extraEnv out of the returned Env drops those
+// entries from the child.
+type WrapFn func(cmd *exec.Cmd, extraEnv []string) (*exec.Cmd, error)
 
 // ReleaseFn releases resources owned by a wrapped server command.
 type ReleaseFn func(*exec.Cmd)

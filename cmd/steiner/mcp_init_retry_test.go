@@ -28,11 +28,12 @@ func TestMCPInitRetriesAfterCancelledCompaction(t *testing.T) {
 	stallGate := make(chan struct{})
 	var atGateOnce, openOnce sync.Once
 	openGate := func() { openOnce.Do(func() { close(stallGate) }) }
-	wrap := func(cmd *exec.Cmd) (*exec.Cmd, error) {
+	wrap := func(cmd *exec.Cmd, extraEnv []string) (*exec.Cmd, error) {
 		if len(cmd.Args) > 1 && cmd.Args[1] == "stall" {
 			atGateOnce.Do(func() { close(stallAtGate) })
 			<-stallGate
 		}
+		cmd.Env = append(cmd.Env, extraEnv...)
 		return cmd, nil
 	}
 

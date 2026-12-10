@@ -44,9 +44,13 @@ func (r *releaseRecorder) keys() []*exec.Cmd {
 	return append([]*exec.Cmd(nil), r.cmds...)
 }
 
-// identityWrap is the smallest wrapper: it returns the command unchanged, which
-// is what pairs with a release callback to select the Windows process owner.
-func identityWrap(c *exec.Cmd) (*exec.Cmd, error) { return c, nil }
+// identityWrap is the smallest wrapper: it passes the server's env through and
+// returns the command unchanged, which is what pairs with a release callback to
+// select the Windows process owner.
+func identityWrap(c *exec.Cmd, extraEnv []string) (*exec.Cmd, error) {
+	c.Env = append(c.Env, extraEnv...)
+	return c, nil
+}
 
 // windowsStdioSpec returns a tree-helper spec that records the pids it spawns
 // into record.
@@ -152,10 +156,10 @@ func TestWindowsStdioTransportFailedStartReleasesOnce(t *testing.T) {
 	t.Run("stdin pipe failure", func(t *testing.T) {
 		var wrapped *exec.Cmd
 		var releases releaseRecorder
-		wrap := func(c *exec.Cmd) (*exec.Cmd, error) {
+		wrap := func(c *exec.Cmd, extraEnv []string) (*exec.Cmd, error) {
 			// StdinPipe rejects a command whose Stdin is already set, which is the
 			// first pipe the owner can fail to acquire.
-			wrapped = &exec.Cmd{Path: c.Path, Args: c.Args, Env: c.Env, Stderr: c.Stderr, Stdin: strings.NewReader("")}
+			wrapped = &exec.Cmd{Path: c.Path, Args: c.Args, Env: append(c.Env, extraEnv...), Stderr: c.Stderr, Stdin: strings.NewReader("")}
 			return wrapped, nil
 		}
 		transport, cmd, releaseCommand, err := newStdioTransport(context.Background(), ServerSpec{Command: "cmd.exe", Args: []string{"/c", "exit 0"}}, wrap, releases.record, io.Discard)
@@ -187,8 +191,8 @@ func TestWindowsStdioTransportFailedStartReleasesOnce(t *testing.T) {
 		missing := filepath.Join(t.TempDir(), "missing-mcp-server.exe")
 		var wrapped *exec.Cmd
 		var releases releaseRecorder
-		wrap := func(c *exec.Cmd) (*exec.Cmd, error) {
-			wrapped = &exec.Cmd{Path: missing, Args: []string{missing}, Env: c.Env, Stderr: c.Stderr}
+		wrap := func(c *exec.Cmd, extraEnv []string) (*exec.Cmd, error) {
+			wrapped = &exec.Cmd{Path: missing, Args: []string{missing}, Env: append(c.Env, extraEnv...), Stderr: c.Stderr}
 			return wrapped, nil
 		}
 		transport, cmd, releaseCommand, err := newStdioTransport(context.Background(), ServerSpec{Command: "cmd.exe"}, wrap, releases.record, io.Discard)
