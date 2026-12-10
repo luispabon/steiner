@@ -32,12 +32,14 @@ type Module struct {
 	Licenses []string
 }
 
-// Report is the result of a scan: the Go toolchain license files and every
-// third-party module with its license files and detected license names.
+// Report is the result of a scan: the Go toolchain license files, every
+// third-party module with its license files and detected license names, and the
+// bundled non-Go components with their license text.
 type Report struct {
 	GoVersion string
 	GoFiles   []LicenseFile
 	Modules   []Module
+	Bundles   []Bundle
 }
 
 // moduleAccum gathers one module across platforms: its version and directory
@@ -78,7 +80,11 @@ func Scan(ctx context.Context, moduleDir string, platforms []Platform) (*Report,
 	if err != nil {
 		return nil, err
 	}
-	report := &Report{GoVersion: goVersion, GoFiles: goFiles}
+	bundles, err := collectBundles(moduleDir, BundledComponents)
+	if err != nil {
+		return nil, err
+	}
+	report := &Report{GoVersion: goVersion, GoFiles: goFiles, Bundles: bundles}
 	paths := make([]string, 0, len(accums))
 	for path := range accums {
 		paths = append(paths, path)
