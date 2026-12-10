@@ -28,14 +28,20 @@ type mxcGrantInput struct {
 }
 
 // mxcGrants is the writable/read-only split of one MXC policy plus the
-// provenance the canonical validator needs: NamedRWInRO and NamedROInRW are
-// the only paths allowed to nest across the two lists, and the remaining
-// fields say why a path was granted so later checks can tighten a rule (an RW
-// path is never allowed inside GitRoot or an RO host mount, and volume roots
-// are excluded from nesting checks).
+// provenance the canonical validator needs: NamedRWInRO and NamedROInRW name
+// the grants allowed to nest across the two lists, and the remaining fields
+// say why a path was granted so later checks can tighten a rule (an RW path is
+// never allowed inside GitRoot or an RO host mount, and volume roots are
+// excluded from nesting checks).
 type mxcGrants struct {
 	RW, RO                   []string
 	NamedRWInRO, NamedROInRW []string
+
+	// ROProject and ROWorktree hold the read-only project root (unscoped
+	// read-only mode) and read-only worktree (scoped read-only mode). They
+	// scope the nesting exemption for plan, git metadata and tool-state
+	// grants; a named RW grant inside any other RO path is still an error.
+	ROProject, ROWorktree string
 
 	GitRoot                    string
 	RWHostMounts, ROHostMounts []string
@@ -113,6 +119,9 @@ func (b *mxcGrantBuilder) addUnscoped(in mxcGrantInput) {
 		return
 	}
 	b.add("project root", in.Root, false, false)
+	if b.err == nil {
+		b.grants.ROProject = cleanWindowsPath(in.Root)
+	}
 	for _, dir := range in.PlanDirs {
 		b.add("plan writable dir", dir, true, true)
 	}
@@ -124,6 +133,9 @@ func (b *mxcGrantBuilder) addUnscoped(in mxcGrantInput) {
 func (b *mxcGrantBuilder) addScoped(in mxcGrantInput) {
 	b.add("write root", in.WriteRoot, !in.ReadOnlyProject, false)
 	if in.ReadOnlyProject {
+		if b.err == nil {
+			b.grants.ROWorktree = cleanWindowsPath(in.WriteRoot)
+		}
 		for _, dir := range in.PlanDirs {
 			b.add("plan writable dir", dir, true, true)
 		}
