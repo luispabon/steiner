@@ -1,0 +1,264 @@
+//go:build windows
+
+package sandbox
+
+import (
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"strings"
+	"unsafe"
+
+	"golang.org/x/sys/windows"
+)
+
+// errLaunchPrivateStation reports a helper request for the private-station
+// route, which step 6 adds. The desktop route never falls back to it.
+var errLaunchPrivateStation = errors.New("private-station launch is not implemented")
+
+// RunLaunchHelper runs the sandbox-launch helper: the process Steiner
+// re-executes to start wxc-exec on the named Steiner desktop with only
+// inheritable copies of its standard handles, inside its own kill-on-close job,
+// tied to a verified parent.
+//
+// It performs one launch and returns the payload's own exit status. Every setup
+// failure prints exactly one line "steiner sandbox-launch: <error>" to stderr
+// and returns helperSetupExitCode before any child exists, so a caller can tell
+// a refusal from the payload's status. The caller is the process boundary and
+// must exit with the returned code immediately: the helper is a member of a
+// kill-on-close job whose handle stays open until process exit.
+func RunLaunchHelper(args []string) int {
+	return runLaunchHelper(args, os.Stderr, launchPins())
+}
+
+// launchPins returns the compiled-in launcher pins the helper enforces.
+func launchPins() mxcLaunchPins {
+	return mxcLaunchPins{Version: mxcVersion, SHA256: mxcLauncherSHA256, Size: mxcLauncherSize}
+}
+
+// runLaunchHelper is RunLaunchHelper with the error stream and the launcher pins
+// as parameters, so a test can pin a small fixture and capture the failure line
+// without redirecting the process's own stderr.
+func runLaunchHelper(args []string, stderr io.Writer, pins mxcLaunchPins) int {
+	a, err := parseLaunchArgs(args)
+	if err != nil {
+		return reportLaunchHelperError(stderr, err)
+	}
+	if a.PrivateStation {
+		return reportLaunchHelperError(stderr, errLaunchPrivateStation)
+	}
+	code, err := launchOnDesktop(a, pins)
+	if err != nil {
+		return reportLaunchHelperError(stderr, err)
+	}
+	return code
+}
+
+// reportLaunchHelperError writes the single setup-failure line and returns the
+// helper's setup exit code.
+func reportLaunchHelperError(stderr io.Writer, err error) int {
+	_, _ = fmt.Fprintf(stderr, "steiner sandbox-launch: %v\n", err)
+	return helperSetupExitCode
+}
+
+// launchOnDesktop runs the --desktop route. Every check that can refuse the
+// launch runs before the child is created; the handles it verifies and the
+// desktop it launches on stay open until the child has exited.
+func launchOnDesktop(a launchArgs, pins mxcLaunchPins) (int, error) {
+	if pins.Size <= 0 || len(pins.SHA256) != launchSHA256HexLen {
+		return 0, fmt.Errorf("launcher pins size %d and sha256 %q are malformed", pins.Size, pins.SHA256)
+	}
+	job, err := createLaunchJob()
+	if err != nil {
+		return 0, err
+	}
+	// The job handle is deliberately never closed: the helper is a member of a
+	// kill-on-close job, so the last close would terminate the helper and take
+	// the child's exit status with it. Process exit releases the handle once
+	// RunLaunchHelper has handed the status to main.
+	parent, err := openVerifiedParent(a.ParentPID, a.ParentCreated)
+	if err != nil {
+		return 0, err
+	}
+	defer closeLaunchHandle(parent)
+
+	// The desktop, launcher and policy holds outlive the child. A close failure
+	// cannot change a status the child already produced.
+	desktop, err := openMXCLaunchDesktop(a.Desktop)
+	if err != nil {
+		return 0, err
+	}
+	defer func() { _ = desktop.Close() }()
+
+	launcher, err := openVerifiedLauncher(a.Argv[0], pins)
+	if err != nil {
+		return 0, err
+	}
+	defer func() { _ = launcher.Close() }()
+
+	policy, err := openVerifiedPolicy(a.Argv[1], a.PolicySHA256)
+	if err != nil {
+		return 0, err
+	}
+	defer func() { _ = policy.Close() }()
+
+	child, err := createLaunchChild(a.Argv, a.Desktop)
+	if err != nil {
+		return 0, err
+	}
+	// The child is still suspended: a parent that is already gone must never be
+	// given a resumed child, and the job takes the suspended one down with it.
+	exited, err := parentHasExited(parent)
+	if err != nil {
+		terminateLaunchChild(child)
+		return 0, err
+	}
+	if exited {
+		return terminateLaunchJob(job)
+	}
+	if err := resumeLaunchChild(child); err != nil {
+		return 0, err
+	}
+	return waitLaunchChild(job, parent, child)
+}
+
+// createLaunchJob creates the non-inheritable kill-on-close job and puts this
+// helper in it before anything else exists, so the child is born inside the job
+// and no launch can happen outside it. The nested job under Steiner's own
+// process-tree job needs Windows 8 or later.
+func createLaunchJob() (windows.Handle, error) {
+	job, err := windows.CreateJobObject(nil, nil)
+	if err != nil {
+		return 0, fmt.Errorf("create the sandbox launch job: %w", err)
+	}
+	limit := windows.JOBOBJECT_EXTENDED_LIMIT_INFORMATION{}
+	limit.BasicLimitInformation.LimitFlags = windows.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+	if _, err := windows.SetInformationJobObject(job, windows.JobObjectExtendedLimitInformation,
+		uintptr(unsafe.Pointer(&limit)), uint32(unsafe.Sizeof(limit))); err != nil {
+		closeLaunchHandle(job)
+		return 0, fmt.Errorf("set the sandbox launch job kill-on-close limit: %w", err)
+	}
+	if err := windows.AssignProcessToJobObject(job, windows.CurrentProcess()); err != nil {
+		closeLaunchHandle(job)
+		return 0, fmt.Errorf("assign the helper to the sandbox launch job: %w", err)
+	}
+	return job, nil
+}
+
+// openVerifiedParent opens the process Steiner claims as this helper's parent
+// and requires its creation time to match exactly, so a recycled PID cannot
+// stand in for it. The handle is held for the child's lifetime because it is
+// what the wait watches.
+func openVerifiedParent(pid uint32, created uint64) (windows.Handle, error) {
+	parent, err := windows.OpenProcess(windows.SYNCHRONIZE|windows.PROCESS_QUERY_LIMITED_INFORMATION, false, pid)
+	if err != nil {
+		return 0, fmt.Errorf("open parent process %d: %w", pid, err)
+	}
+	var creation, exitTime, kernel, user windows.Filetime
+	if err := windows.GetProcessTimes(parent, &creation, &exitTime, &kernel, &user); err != nil {
+		closeLaunchHandle(parent)
+		return 0, fmt.Errorf("read parent process %d creation time: %w", pid, err)
+	}
+	if got := filetimeValue(creation); got != created {
+		closeLaunchHandle(parent)
+		return 0, fmt.Errorf("parent process %d was created at %d, not %d", pid, got, created)
+	}
+	return parent, nil
+}
+
+// filetimeValue returns the 64-bit FILETIME value the helper arguments carry.
+func filetimeValue(t windows.Filetime) uint64 {
+	return uint64(t.HighDateTime)<<32 | uint64(t.LowDateTime)
+}
+
+// openVerifiedLauncher opens the launcher through the protected-file hold and
+// checks the pinned size and digest with reads on that handle, so the file the
+// child is started from is the file that was verified.
+func openVerifiedLauncher(path string, pins mxcLaunchPins) (heldReadableFile, error) {
+	held, err := openMXCHeldFile(path)
+	if err != nil {
+		return nil, err
+	}
+	if got := held.Size(); got != pins.Size {
+		_ = held.Close()
+		return nil, fmt.Errorf("%w: launcher %s size %d, want %d", ErrSandboxIntegrity, path, got, pins.Size)
+	}
+	sum, err := hashHeldFile(held, held.Size())
+	if err != nil {
+		_ = held.Close()
+		return nil, fmt.Errorf("%w: launcher %s: %w", ErrSandboxIntegrity, path, err)
+	}
+	if !strings.EqualFold(sum, pins.SHA256) {
+		_ = held.Close()
+		return nil, fmt.Errorf("%w: launcher %s sha256 %s, want %s", ErrSandboxIntegrity, path, sum, pins.SHA256)
+	}
+	return held, nil
+}
+
+// openVerifiedPolicy opens the sealed policy through the protected-file hold and
+// requires its digest to equal the value the caller passed in --policy-sha256.
+func openVerifiedPolicy(path, want string) (heldReadableFile, error) {
+	held, err := openMXCHeldFile(path)
+	if err != nil {
+		return nil, err
+	}
+	sum, err := hashHeldFile(held, held.Size())
+	if err != nil {
+		_ = held.Close()
+		return nil, fmt.Errorf("%w: policy %s: %w", ErrSandboxIntegrity, path, err)
+	}
+	if !strings.EqualFold(sum, want) {
+		_ = held.Close()
+		return nil, fmt.Errorf("%w: policy %s sha256 %s, want %s", ErrSandboxIntegrity, path, sum, want)
+	}
+	return held, nil
+}
+
+// parentHasExited reports whether the verified parent has exited, without
+// waiting for it.
+func parentHasExited(parent windows.Handle) (bool, error) {
+	signaled, err := windows.WaitForSingleObject(parent, 0)
+	if err != nil {
+		return false, fmt.Errorf("check the parent process: %w", err)
+	}
+	return signaled == windows.WAIT_OBJECT_0, nil
+}
+
+// terminateLaunchJob terminates every process in the launch job because the
+// verified parent is gone. The job is also the helper's own, so the termination
+// sets this helper's exit status to 1, which is the desktop route's contract for
+// a parent exit.
+func terminateLaunchJob(job windows.Handle) (int, error) {
+	if err := windows.TerminateJobObject(job, 1); err != nil {
+		return 0, fmt.Errorf("terminate the launch job after the parent exited: %w", err)
+	}
+	return 1, nil
+}
+
+// waitLaunchChild waits for the verified parent and the child, then reports the
+// child's own exit status. There is no retry: whatever the child returned is the
+// route's status.
+func waitLaunchChild(job, parent windows.Handle, child windows.ProcessInformation) (int, error) {
+	defer closeLaunchHandle(child.Thread)
+	defer closeLaunchHandle(child.Process)
+	// The parent is first in the array, so it wins when both handles are
+	// signaled: nothing the child started may outlive the parent whose handles
+	// it writes to.
+	signaled, err := windows.WaitForMultipleObjects([]windows.Handle{parent, child.Process}, false, windows.INFINITE)
+	if err != nil {
+		return 0, fmt.Errorf("wait for the sandboxed child: %w", err)
+	}
+	switch signaled {
+	case windows.WAIT_OBJECT_0:
+		return terminateLaunchJob(job)
+	case windows.WAIT_OBJECT_0 + 1:
+		var code uint32
+		if err := windows.GetExitCodeProcess(child.Process, &code); err != nil {
+			return 0, fmt.Errorf("read the sandboxed child's exit status: %w", err)
+		}
+		return int(code), nil
+	default:
+		return 0, fmt.Errorf("wait for the sandboxed child: unexpected wait result %#x", signaled)
+	}
+}

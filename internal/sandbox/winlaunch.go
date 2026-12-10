@@ -11,7 +11,7 @@ import (
 // helperSetupExitCode is the exit status of a sandbox-launch setup failure. The
 // helper reports every refusal before a child exists with this code, so a caller
 // can tell a setup failure from the payload's own exit status.
-const helperSetupExitCode = 125 //nolint:unused // returned by the sandbox-launch entry points once they are wired.
+const helperSetupExitCode = 125
 
 // Launch helper flags and the separator that closes the metadata region.
 const (
