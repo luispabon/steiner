@@ -64,6 +64,8 @@ func TestCollectBundles(t *testing.T) {
 		{name: "empty path", path: "", wantErr: "must be relative to the scan root"},
 		{name: "absolute path", path: "/etc/LICENSE", wantErr: "must be relative to the scan root"},
 		{name: "escaping path", path: "../LICENSE", wantErr: "must be relative to the scan root"},
+		{name: "nested escaping path", path: "third_party/../../../LICENSE", wantErr: "must be relative to the scan root"},
+		{name: "escaping path after subdirectory", path: "third_party/../../LICENSE", wantErr: "must be relative to the scan root"},
 		{name: "absent file", path: "third_party/absent/LICENSE.md", wantErr: "read third_party/absent/LICENSE.md"},
 	}
 	for _, tt := range tests {

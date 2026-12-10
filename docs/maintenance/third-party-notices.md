@@ -63,9 +63,9 @@ License names are matched heuristically against the file text, yielding MIT, MIT
 
 ## Bundled components
 
-The Go dependency scan sees only Go modules, so files a release binary embeds are listed explicitly in `BundledComponents` in `internal/licensescan/bundled.go`. Each entry names the component, its upstream version, the source URL for that version, and the license file vendored in the repository. The generator reads that file relative to the repository root, fails when it is missing, and reproduces it verbatim in the component's subsection. Detected license names use the same heuristic as modules.
+The Go dependency scan sees only Go modules, so files a release binary embeds are listed explicitly in `BundledComponents` in `internal/licensescan/bundled.go`. Each entry names the component, its upstream version, the source URL for that version, and the license file vendored in the repository. The generator reads that file relative to the repository root, fails when it is missing, and reproduces it verbatim in the component's subsection. The path is checked lexically, so a relative path that would escape the repository root is rejected; symlinks are not resolved. Detected license names use the same heuristic as modules.
 
-The windows release embeds the pinned Microsoft eXecution Container launcher (`wxc-exec.exe`). `make mxc-launcher` vendors the pinned release, and the launcher is compiled into the binary only under the `mxcembed` build tag, which the windows release build sets. `third_party/mxc/LICENSE.md` holds the upstream license file for the same version.
+The windows release embeds the pinned Microsoft eXecution Container launcher (`wxc-exec.exe`). `make mxc-launcher` stages the pinned release launcher at `internal/sandbox/mxcbin/wxc-exec.exe`, which is git-ignored, and the launcher is compiled into the binary only under the `mxcembed` build tag, which the windows release build sets. `third_party/mxc/LICENSE.md` holds the upstream license file for the same version.
 
 ### Adding a component
 

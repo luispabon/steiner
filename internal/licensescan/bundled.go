@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
 )
 
 // BundledComponent is a non-Go third-party component embedded in a Steiner
@@ -63,10 +62,12 @@ func collectBundles(root string, components []BundledComponent) ([]Bundle, error
 }
 
 // readBundledLicense reads the component license at path relative to root. A
-// path that is empty, absolute or escapes root is rejected.
+// path that is empty, absolute or lexically escapes root is rejected, including
+// escapes hidden behind interior parent references. Paths are not resolved
+// against symlinks: BundledComponents paths are developer-maintained constants.
 func readBundledLicense(root, path string) (string, error) {
 	slashPath := filepath.ToSlash(path)
-	if slashPath == "" || filepath.IsAbs(path) || slashPath == ".." || strings.HasPrefix(slashPath, "../") {
+	if !filepath.IsLocal(path) {
 		return "", fmt.Errorf("license path %q must be relative to the scan root", path)
 	}
 	data, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(slashPath)))
