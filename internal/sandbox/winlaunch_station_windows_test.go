@@ -207,7 +207,7 @@ func TestDuplicateStationStdHandlesReleasesPartial(t *testing.T) {
 // accesses, the creation-time gate, DUPLICATE_SAME_ACCESS and inherit false
 // without creating a station or replacing a standard handle.
 func TestAdoptPrivateStationStdHandlesFromSelf(t *testing.T) {
-	sources, ok := currentStdHandleValues(t)
+	sources, ok := stationTestStdHandleValues(t)
 	if !ok {
 		t.Skip("not every standard handle is open in this test process")
 	}
@@ -257,9 +257,9 @@ func TestAdoptPrivateStationStdHandlesRejectsUnknownOuter(t *testing.T) {
 	}
 }
 
-// currentStdHandleValues returns this process's standard handle values and
+// stationTestStdHandleValues returns this process's standard handle values and
 // reports whether every one is open.
-func currentStdHandleValues(t *testing.T) ([3]uintptr, bool) {
+func stationTestStdHandleValues(t *testing.T) ([3]uintptr, bool) {
 	t.Helper()
 	var values [3]uintptr
 	for i, which := range [3]uint32{windows.STD_INPUT_HANDLE, windows.STD_OUTPUT_HANDLE, windows.STD_ERROR_HANDLE} {
