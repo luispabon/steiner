@@ -34,8 +34,13 @@ type Sandbox struct {
 	bwrapPath string // absolute bwrap path resolved at construction
 	bwrapErr  error  // non-nil when bwrap could not be resolved
 
-	resourceMu       sync.Mutex
-	commandResources map[*exec.Cmd]*sshOverlay
+	// mxc is the verified Windows launch context. It is nil until startup
+	// attaches one, so the unwired backend keeps the legacy behaviour.
+	mxc *mxcRuntime
+
+	resourceMu        sync.Mutex
+	commandResources  map[*exec.Cmd]*sshOverlay
+	mxcPolicyReleases map[*exec.Cmd]func() error
 
 	tmpMu                 sync.Mutex
 	tmpLock               *os.File        // held dir lock: flock on Linux, owner handle on Windows
@@ -232,10 +237,22 @@ func (s *Sandbox) commandArgs(tmpDir string, readOnlyProject bool, overlay *sshO
 	return BuildArgs(s.root, s.workDir, sandboxHome, s.userHome, s.cfg.HostMounts, overlayArgs, tmpDir, readOnlyProject, s.perms, s.cfg.BindHostCache), nil
 }
 
-// WrapCommandMode wraps cmd with bubblewrap, optionally with project read-only mode.
-// Returns cmd unchanged when sandbox is disabled. When enabled but bwrap could
-// not be resolved, it fails closed with an error instead of returning cmd.
+// WrapCommandMode wraps cmd with the active sandbox backend, optionally with
+// project read-only mode. Returns cmd unchanged when sandbox is disabled. When
+// enabled but the backend could not be resolved, it fails closed with an error
+// instead of returning cmd.
 func (s *Sandbox) WrapCommandMode(cmd *exec.Cmd, readOnlyProject bool) (*exec.Cmd, error) {
+	return s.WrapCommandModeEnv(cmd, readOnlyProject, nil)
+}
+
+// WrapCommandModeEnv is WrapCommandMode with caller-supplied environment
+// entries that bypass the allowlist and are appended last. An attached MXC
+// runtime routes the call to the Windows wrapper; it never falls back to the
+// Linux backend or to running unsandboxed.
+func (s *Sandbox) WrapCommandModeEnv(cmd *exec.Cmd, readOnlyProject bool, extraEnv []string) (*exec.Cmd, error) {
+	if s.mxc != nil {
+		return s.wrapMXC(cmd, readOnlyProject, extraEnv)
+	}
 	if err := s.validateWrap(readOnlyProject); err != nil {
 		return nil, err
 	}
@@ -276,7 +293,7 @@ func (s *Sandbox) WrapCommandMode(cmd *exec.Cmd, readOnlyProject bool) (*exec.Cm
 		Stdin:  cmd.Stdin,
 		Stdout: cmd.Stdout,
 		Stderr: cmd.Stderr,
-		Env:    sandboxEnv(FilterEnv(inherited, s.envPolicy), inherited, s.scope != nil),
+		Env:    append(sandboxEnv(FilterEnv(inherited, s.envPolicy), inherited, s.scope != nil), extraEnv...),
 	}
 	if len(cmd.ExtraFiles) > 0 {
 		wrapped.ExtraFiles = append(wrapped.ExtraFiles, cmd.ExtraFiles...)
@@ -292,7 +309,9 @@ func (s *Sandbox) validateWrap(readOnlyProject bool) error {
 	if !s.cfg.Enabled {
 		return nil
 	}
-	if s.bwrapErr != nil {
+	// An attached MXC runtime owns the Windows backend, where bwrap is never
+	// resolved. Any other state keeps the Linux fail-closed check.
+	if s.mxc == nil && s.bwrapErr != nil {
 		return fmt.Errorf("sandbox enabled but unavailable: %w", s.bwrapErr)
 	}
 	if s.scope != nil {
@@ -349,7 +368,9 @@ func (s *Sandbox) trackCommandResources(cmd *exec.Cmd, overlay *sshOverlay) {
 	s.commandResources[cmd] = overlay
 }
 
-// ReleaseCommandResources closes files owned by a wrapped command.
+// ReleaseCommandResources closes files owned by a wrapped command. The wrapped
+// command is the tracking key, so callers must pass it rather than a rebuilt
+// copy. Each resource is released once; later calls are no-ops.
 func (s *Sandbox) ReleaseCommandResources(cmd *exec.Cmd) {
 	if cmd == nil {
 		return
@@ -357,13 +378,31 @@ func (s *Sandbox) ReleaseCommandResources(cmd *exec.Cmd) {
 	s.resourceMu.Lock()
 	overlay := s.commandResources[cmd]
 	delete(s.commandResources, cmd)
+	release := s.mxcPolicyReleases[cmd]
+	delete(s.mxcPolicyReleases, cmd)
 	s.resourceMu.Unlock()
 	if overlay != nil {
 		_ = overlay.Close()
 	}
+	if release != nil {
+		_ = release()
+	}
 }
 
-// WrapCommand wraps cmd with bubblewrap. Returns cmd unchanged when sandbox disabled.
+func (s *Sandbox) trackMXCRelease(cmd *exec.Cmd, release func() error) {
+	if release == nil {
+		return
+	}
+	s.resourceMu.Lock()
+	defer s.resourceMu.Unlock()
+	if s.mxcPolicyReleases == nil {
+		s.mxcPolicyReleases = make(map[*exec.Cmd]func() error)
+	}
+	s.mxcPolicyReleases[cmd] = release
+}
+
+// WrapCommand wraps cmd with the active sandbox backend. Returns cmd unchanged
+// when sandbox disabled.
 func (s *Sandbox) WrapCommand(cmd *exec.Cmd) (*exec.Cmd, error) {
 	return s.WrapCommandMode(cmd, false)
 }

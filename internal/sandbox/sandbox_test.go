@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 
@@ -473,6 +474,41 @@ func TestWrapCommandMode_NilEnv_PassthroughAll(t *testing.T) {
 	}
 	if !found {
 		t.Errorf("expected EnvPassthroughAll to keep STEINER_TEST_FAKE_TOKEN, got %v", wrapped.Env)
+	}
+}
+
+func TestWrapCommandModeEnv_AppendsExtraEnvLast(t *testing.T) {
+	restore := stubSandboxHooks(t, func(string) (string, error) {
+		return "/usr/bin/bwrap", nil
+	}, func(string, int) (*sshOverlay, error) {
+		return nil, nil
+	})
+	defer restore()
+
+	s := testSandbox(t, config.SandboxConfig{Enabled: true})
+	cmd := exec.CommandContext(context.Background(), "echo", "hello")
+	cmd.Env = []string{"PATH=/bin", "STEINER_TEST_SECRET=host", "EXTRA=host"}
+	extraEnv := []string{"MCP_SERVER_TOKEN=server", "EXTRA=server"}
+	wrapped, err := s.WrapCommandModeEnv(cmd, false, extraEnv)
+	if err != nil {
+		t.Fatalf("wrap command: %v", err)
+	}
+	for _, kv := range wrapped.Env {
+		if kv == "STEINER_TEST_SECRET=host" {
+			t.Fatalf("wrapped.Env leaked a filtered host var: %v", wrapped.Env)
+		}
+	}
+	if got := wrapped.Env[len(wrapped.Env)-len(extraEnv):]; !slices.Equal(got, extraEnv) {
+		t.Errorf("caller entries are not last: %q, want %q", got, extraEnv)
+	}
+}
+
+func TestWrapCommandModeEnv_DisabledReturnsOriginal(t *testing.T) {
+	s := New(config.SandboxConfig{}, config.PermissionsConfig{}, "/w", "/w", "/h", "/t")
+	cmd := exec.CommandContext(context.Background(), "echo")
+	got, err := s.WrapCommandModeEnv(cmd, false, []string{"X=1"})
+	if err != nil || got != cmd {
+		t.Errorf("disabled sandbox: got (%v, %v), want the original command and nil error", got, err)
 	}
 }
 

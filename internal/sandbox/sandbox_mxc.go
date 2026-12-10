@@ -1,0 +1,307 @@
+package sandbox
+
+import (
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"os/exec"
+	"path/filepath"
+)
+
+// mxcHelperCommand is the hidden subcommand that performs one verified MXC
+// launch. The helper owns its argument grammar; this package only names it.
+const mxcHelperCommand = "sandbox-launch"
+
+var (
+	errMXCRuntimeMissing = errors.New("mxc wrap: no verified runtime is attached")
+	errMXCIncompleteDeps = errors.New("mxc wrap: platform dependencies are incomplete")
+)
+
+// mxcRuntime is the one verified Windows launch context for a session. Startup
+// stages and verifies the launch files, creates the session desktop and records
+// Steiner's identity; every later wrap reads its paths and identity from here
+// and never from a caller.
+type mxcRuntime struct {
+	files          mxcLaunchFiles
+	desktop        string
+	privateStation bool
+	//nolint:unused // the startup cleanup path closes the session desktop
+	desktopCloser io.Closer
+	gitRoot       string
+	parentPID     uint32
+	parentCreated uint64
+}
+
+// mxcWrapDeps are the platform operations and test seams of the wrapper core.
+// The platform selection lives in mxcPlatformDeps, so the core runs and is
+// testable on every host while production uses the Windows implementations.
+type mxcWrapDeps struct {
+	Resolve   func(string) (string, error)
+	Seal      func(runDir string, policy []byte) (path, digest string, release func() error, err error)
+	SystemEnv func() ([]string, error)
+
+	PlanDirs        func(root string) []string
+	GitWritable     func(root string) []string
+	ScopeCommonDirs func(scope WriteScope) ([]string, error)
+	HostCacheDirs   func(userHome string) ([]string, error)
+
+	Prepare   func(*Sandbox, bool) error
+	EnsureTmp func(*Sandbox) (bool, error)
+}
+
+func (d mxcWrapDeps) grantsComplete() bool {
+	return d.Resolve != nil && d.PlanDirs != nil && d.GitWritable != nil &&
+		d.ScopeCommonDirs != nil && d.HostCacheDirs != nil
+}
+
+func (d mxcWrapDeps) wrapComplete() bool {
+	return d.grantsComplete() && d.Seal != nil && d.SystemEnv != nil &&
+		d.Prepare != nil && d.EnsureTmp != nil
+}
+
+// mxcGrantsFor computes and validates the MXC grants for one wrap. It needs no
+// attached runtime: startup validation calls it before staging to validate the
+// policies this session will use, and wrapMXC calls it with the runtime's held
+// protected directory and Git root. It creates nothing on disk.
+//
+//nolint:unused // startup validation calls it before attaching the runtime
+func (s *Sandbox) mxcGrantsFor(readOnly bool, protectedDir, gitRoot string) (mxcGrants, error) {
+	return s.mxcGrantsForWith(readOnly, protectedDir, gitRoot, mxcPlatformDeps())
+}
+
+// mxcGrantsForWith is mxcGrantsFor with injected path operations.
+func (s *Sandbox) mxcGrantsForWith(readOnly bool, protectedDir, gitRoot string, d mxcWrapDeps) (mxcGrants, error) {
+	if !d.grantsComplete() {
+		return mxcGrants{}, errMXCIncompleteDeps
+	}
+	sandboxHome := filepath.Join(s.root, ".steiner", "home")
+	in := mxcGrantInput{
+		Root:            s.root,
+		WriteRoot:       s.writeRoot,
+		Scope:           s.scope,
+		ReadOnlyProject: readOnly,
+		TmpDir:          s.tmpDir,
+		HomeDir:         sandboxHome,
+		PrivateCacheDir: privateCacheDir(sandboxHome),
+		BindHostCache:   s.cfg.BindHostCache,
+		HostMounts:      s.cfg.HostMounts,
+		GitRoot:         gitRoot,
+	}
+	if s.scope != nil {
+		if readOnly {
+			in.PlanDirs = d.PlanDirs(s.writeRoot)
+		}
+		commonDirs, err := d.ScopeCommonDirs(*s.scope)
+		if err != nil {
+			return mxcGrants{}, err
+		}
+		in.ScopeCommonDirs = commonDirs
+	} else if readOnly {
+		in.PlanDirs = d.PlanDirs(s.root)
+		in.GitWritable = d.GitWritable(s.root)
+	}
+	if s.cfg.BindHostCache {
+		hostCaches, err := d.HostCacheDirs(s.userHome)
+		if err != nil {
+			return mxcGrants{}, err
+		}
+		in.HostCacheDirs = hostCaches
+	}
+	grants, err := computeMXCGrants(in)
+	if err != nil {
+		return mxcGrants{}, err
+	}
+	var scopeProtected []string
+	if s.scope != nil {
+		scopeProtected = scopedProtectedPaths(s.root, *s.scope)
+	}
+	return validateCanonicalGrants(grants, protectedDir, s.scope != nil, scopeProtected, d.Resolve)
+}
+
+// wrapMXC rewrites cmd to the verified MXC helper chain under the attached
+// runtime. Every error is returned; once a runtime is attached there is no
+// unwrapped or Linux fallback.
+func (s *Sandbox) wrapMXC(cmd *exec.Cmd, readOnlyProject bool, extraEnv []string) (*exec.Cmd, error) {
+	d := mxcPlatformDeps()
+	d.Prepare = (*Sandbox).validateWrap
+	d.EnsureTmp = (*Sandbox).ensureTmpDir
+	return s.wrapMXCWith(cmd, readOnlyProject, extraEnv, d)
+}
+
+// wrapMXCWith is wrapMXC with injected operations.
+func (s *Sandbox) wrapMXCWith(cmd *exec.Cmd, readOnlyProject bool, extraEnv []string, d mxcWrapDeps) (*exec.Cmd, error) {
+	if !d.wrapComplete() {
+		return nil, errMXCIncompleteDeps
+	}
+	if !s.cfg.Enabled {
+		return nil, errors.New("mxc wrap: sandbox is disabled")
+	}
+	rt, err := s.mxcWrapRuntime(cmd)
+	if err != nil {
+		return nil, err
+	}
+	if err := d.Prepare(s, readOnlyProject); err != nil {
+		return nil, err
+	}
+	bindable, err := d.EnsureTmp(s)
+	if err != nil {
+		return nil, err
+	}
+	if !bindable {
+		return nil, fmt.Errorf("sandbox tmp dir %s: %w", s.tmpDir, errTmpDirNotOwned)
+	}
+	grants, err := s.mxcGrantsForWith(readOnlyProject, rt.files.Dir, rt.gitRoot, d)
+	if err != nil {
+		return nil, err
+	}
+	policy, err := buildMXCPolicy(mxcPolicyInput{
+		Cwd:       s.workDir,
+		Env:       s.mxcPolicyEnv(cmd.Env, extraEnv),
+		ReadWrite: grants.RW,
+		ReadOnly:  grants.RO,
+	})
+	if err != nil {
+		return nil, err
+	}
+	policyPath, digest, release, err := d.Seal(rt.files.RunDir, policy)
+	if err != nil {
+		return nil, err
+	}
+	if release == nil {
+		return nil, errors.New("mxc wrap: sealed policy has no release")
+	}
+	helperEnv, err := d.SystemEnv()
+	if err != nil {
+		_ = release()
+		return nil, err
+	}
+	if len(helperEnv) == 0 {
+		_ = release()
+		return nil, errors.New("mxc wrap: helper environment is empty")
+	}
+	wrapped := mxcLaunchCommand(rt, cmd, policyPath, digest, helperEnv)
+	s.trackMXCRelease(wrapped, release)
+	return wrapped, nil
+}
+
+// mxcWrapRuntime returns the attached runtime after checking that the call can
+// use it. Every failure here happens before any policy is written.
+func (s *Sandbox) mxcWrapRuntime(cmd *exec.Cmd) (*mxcRuntime, error) {
+	rt := s.mxc
+	if rt == nil {
+		return nil, errMXCRuntimeMissing
+	}
+	if cmd == nil {
+		return nil, errors.New("mxc wrap: command is nil")
+	}
+	if len(cmd.ExtraFiles) > 0 {
+		return nil, errors.New("mxc wrap: extra files are not supported")
+	}
+	if rt.files.Helper == nil || rt.files.Launcher == nil {
+		return nil, errors.New("mxc wrap: runtime has no verified launch files")
+	}
+	if rt.files.Dir == "" || rt.files.RunDir == "" {
+		return nil, errors.New("mxc wrap: runtime launch directories are empty")
+	}
+	if s.tmpDir == "" {
+		return nil, errors.New("mxc wrap: session tmp dir is not configured")
+	}
+	if !rt.privateStation {
+		if _, err := parseLaunchDesktop(rt.desktop); err != nil {
+			return nil, fmt.Errorf("mxc wrap: %w", err)
+		}
+	}
+	return rt, nil
+}
+
+// mxcPolicyEnv builds the child environment for the policy: the Windows
+// allowlist filter, scoped Git additions, the Windows TEMP/TMP/cache overrides,
+// then the caller's entries last so they win.
+func (s *Sandbox) mxcPolicyEnv(inherited, extraEnv []string) []string {
+	if inherited == nil {
+		inherited = os.Environ()
+	}
+	sandboxHome := filepath.Join(s.root, ".steiner", "home")
+	filtered := filterEnvFor("windows", inherited, s.envPolicy)
+	scoped := sandboxEnv(filtered, inherited, s.scope != nil)
+	env := windowsSandboxEnv(scoped, s.tmpDir, privateCacheDir(sandboxHome), s.cfg.BindHostCache)
+	return append(env, extraEnv...)
+}
+
+// mxcLaunchCommand builds the helper command that starts the launcher with the
+// sealed policy and the original payload. The helper environment is the fixed
+// system block, the directory is the held protected directory and no caller
+// handles are inherited.
+func mxcLaunchCommand(rt *mxcRuntime, cmd *exec.Cmd, policyPath, digest string, helperEnv []string) *exec.Cmd {
+	payload := make([]string, 0, len(cmd.Args))
+	payload = append(payload, cmd.Path)
+	if len(cmd.Args) > 1 {
+		payload = append(payload, cmd.Args[1:]...)
+	}
+	argv := make([]string, 0, 3+len(payload))
+	argv = append(argv, rt.files.Launcher.Path(), policyPath, launchSeparator)
+	argv = append(argv, payload...)
+	helper := rt.files.Helper.Path()
+	args := make([]string, 0, 10+len(argv))
+	args = append(args, helper, mxcHelperCommand)
+	args = append(args, formatLaunchArgs(launchArgs{
+		Desktop:        rt.desktop,
+		PrivateStation: rt.privateStation,
+		ParentPID:      rt.parentPID,
+		ParentCreated:  rt.parentCreated,
+		PolicySHA256:   digest,
+		Argv:           argv,
+	})...)
+	return &exec.Cmd{
+		Path:   helper,
+		Args:   args,
+		Dir:    rt.files.Dir,
+		Env:    helperEnv,
+		Stdin:  cmd.Stdin,
+		Stdout: cmd.Stdout,
+		Stderr: cmd.Stderr,
+	}
+}
+
+// mxcScopeCommonDirs lists the Git common directories granted writable in a
+// scoped session: the existing real objects, refs, logs and reftable entries.
+// Worktrees are deliberately excluded so only this worktree's admin directory
+// is writable.
+func mxcScopeCommonDirs(scope WriteScope) ([]string, error) {
+	var dirs []string
+	for _, name := range []string{"objects", "refs", "logs", "reftable"} {
+		path := filepath.Join(scope.CommonDir, name)
+		info, err := os.Lstat(path)
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return nil, fmt.Errorf("inspect git common dir %q: %w", path, err)
+		}
+		if !info.IsDir() || info.Mode()&fs.ModeSymlink != 0 {
+			return nil, fmt.Errorf("git common dir %q is not a real directory", path)
+		}
+		dirs = append(dirs, path)
+	}
+	return dirs, nil
+}
+
+// mxcHostCacheDirs lists the host caches granted writable when
+// sandbox.bind_host_cache is set: the host ~/.cache when it exists and the Go
+// build cache under the user cache directory.
+func mxcHostCacheDirs(userHome string) ([]string, error) {
+	if userHome == "" {
+		return nil, nil
+	}
+	var dirs []string
+	if cacheDir := cacheMountPath(userHome); cacheDir != "" {
+		dirs = append(dirs, cacheDir)
+	}
+	cacheRoot, err := os.UserCacheDir()
+	if err != nil {
+		return nil, fmt.Errorf("resolve user cache directory: %w", err)
+	}
+	return append(dirs, filepath.Join(cacheRoot, "go-build")), nil
+}
