@@ -109,46 +109,57 @@ func (s *Sandbox) ensureTmpDirLocked() (bindable, recovered bool, err error) {
 // reprovisionTmpDirLocked recreates a missing tmp directory and takes a fresh
 // lock on it. Previous contents are not restored. The caller must hold tmpMu.
 func (s *Sandbox) reprovisionTmpDirLocked() error {
-	if err := EnsureDirectoryPath(s.root, s.tmpDir); err != nil {
-		return fmt.Errorf("recreate sandbox tmp dir: %w", err)
+	previous := s.tmpDirOwnershipLocked()
+	next, err := tmpDirRecreate(s.root, s.tmpDir, s.tmpLocksDir, previous)
+	if err != nil {
+		return s.tmpDirLockErrorLocked(err)
 	}
-	if err := s.adoptTmpDirLockLocked(); err != nil {
-		return fmt.Errorf("lock recreated sandbox tmp dir: %w", err)
-	}
-	return nil
+	return s.installTmpDirOwnershipLocked(next, previous)
 }
 
-// adoptTmpDirLockLocked locks s.tmpDir, verifies the lock still names the path,
-// and replaces any held lock. A platform without advisory directory locks is
-// recorded as unprotected rather than rejected. The caller must hold tmpMu.
+// adoptTmpDirLockLocked takes ownership of s.tmpDir, verifies the hold still
+// names the path, and replaces any previous hold. A platform without a usable
+// tmp dir lock is recorded as unprotected rather than rejected. The caller must
+// hold tmpMu.
 func (s *Sandbox) adoptTmpDirLockLocked() error {
-	lock, err := tmpDirLockAcquire(s.tmpDir)
+	previous := s.tmpDirOwnershipLocked()
+	next, err := tmpDirOwnershipAcquire(s.tmpDir, s.tmpLocksDir, previous)
 	if err != nil {
-		if errors.Is(err, errTmpDirLockUnsupported) {
-			s.tmpLockUnsupported = true
-			slog.Warn("sandbox tmp dir locking unsupported; running without orphan-cleanup protection", "path", s.tmpDir, "error", err)
-			return nil
-		}
-		return err
+		return s.tmpDirLockErrorLocked(err)
 	}
-	pathInfo, pathErr := os.Lstat(s.tmpDir)
-	lockedInfo, statErr := lock.Stat()
-	// os.SameFile compares device and inode. Reuse of an inode number after the
-	// original path was deleted is a theoretical ambiguity; the lock just taken
-	// on the path is the primary ownership signal, and this check only rejects a
-	// path swapped between the open and the Lstat.
-	if pathErr != nil || statErr != nil || pathInfo.Mode()&os.ModeSymlink != 0 || !pathInfo.IsDir() || !os.SameFile(lockedInfo, pathInfo) {
-		// The path is a symlink, not a directory, or a different inode than the
-		// one just locked, so the lock protects nothing worth adopting.
-		_ = lock.Close()
+	return s.installTmpDirOwnershipLocked(next, previous)
+}
+
+// tmpDirOwnershipLocked returns the holds the Sandbox currently has on its tmp
+// directory. The caller must hold tmpMu.
+func (s *Sandbox) tmpDirOwnershipLocked() tmpDirOwnership {
+	return tmpDirOwnership{owner: s.tmpLock, liveness: s.tmpLiveness}
+}
+
+// tmpDirLockErrorLocked handles a failed tmp dir lock acquisition: a platform
+// that cannot lock degrades to an unprotected directory, and any other error is
+// returned. The caller must hold tmpMu.
+func (s *Sandbox) tmpDirLockErrorLocked(err error) error {
+	if errors.Is(err, errTmpDirLockUnsupported) {
+		s.tmpLockUnsupported = true
+		slog.Warn("sandbox tmp dir locking unsupported; running without orphan-cleanup protection", "path", s.tmpDir, "error", err)
+		return nil
+	}
+	return err
+}
+
+// installTmpDirOwnershipLocked verifies that next names s.tmpDir, adopts it and
+// releases previous. A path that is a symlink or junction, is not a directory,
+// or is a different directory than the one held is refused, because such a hold
+// protects nothing worth adopting. The caller must hold tmpMu.
+func (s *Sandbox) installTmpDirOwnershipLocked(next, previous tmpDirOwnership) error {
+	if !tmpDirOwnerNamesPath(next.owner, s.tmpDir) {
+		next.release()
 		return errTmpDirNotOwned
 	}
-	if s.tmpLock != nil {
-		// The previously locked directory is gone; closing its fd releases the
-		// stale lock.
-		_ = s.tmpLock.Close()
-	}
-	s.tmpLock = lock
+	previous.release()
+	s.tmpLock = next.owner
+	s.tmpLiveness = next.liveness
 	return nil
 }
 
@@ -172,7 +183,7 @@ func (s *Sandbox) tmpDirStateLocked() (tmpDirState, error) {
 		}
 		return tmpDirUnsafe, fmt.Errorf("inspect sandbox tmp dir: %w", err)
 	}
-	if pathInfo.Mode()&os.ModeSymlink != 0 || !pathInfo.IsDir() {
+	if !tmpDirIsRealDirectory(pathInfo) {
 		return tmpDirUnsafe, nil
 	}
 	if s.tmpLock == nil {
@@ -194,7 +205,10 @@ func (s *Sandbox) tmpDirStateLocked() (tmpDirState, error) {
 // lock. It is idempotent, and after it runs WrapCommandMode and ResetTmp return
 // errSandboxClosed. The directory is only removed when it is a real directory
 // still owned by this Sandbox, so a replacement created after the original
-// disappeared is left untouched unless it was adopted first. No-op when tmpDir
+// disappeared is left untouched unless it was adopted first. Windows performs
+// the teardown under the parent lock and deletes the tmp dir's liveness lock
+// file; when that lock cannot be taken the teardown releases only its handles
+// and reports the error instead of removing anything unlocked. No-op when tmpDir
 // is empty.
 func (s *Sandbox) Cleanup() error {
 	s.tmpMu.Lock()
@@ -203,24 +217,14 @@ func (s *Sandbox) Cleanup() error {
 		return nil
 	}
 	s.tmpClosed = true
-	lock := s.tmpLock
 	owned := false
 	if s.tmpDir != "" && (s.root == "" || safeDirectoryPath(s.root, s.tmpDir) == nil) {
 		state, err := s.tmpDirStateLocked()
 		owned = err == nil && state == tmpDirOwned
 	}
-	s.tmpLock = nil
-	if lock != nil {
-		// Closing the descriptor releases the flock even when removal is skipped.
-		defer func() { _ = lock.Close() }()
-	}
-	if !owned {
-		return nil
-	}
-	if err := os.RemoveAll(s.tmpDir); err != nil {
-		return fmt.Errorf("remove sandbox tmp dir: %w", err)
-	}
-	return nil
+	ownership := s.tmpDirOwnershipLocked()
+	s.tmpLock, s.tmpLiveness = nil, nil
+	return tmpDirOwnershipRelease(ownership, s.tmpDir, s.tmpLocksDir, owned)
 }
 
 // ResetTmp removes all entries inside tmpDir but keeps the directory and its

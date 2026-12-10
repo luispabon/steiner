@@ -11,6 +11,7 @@ import (
 	"sync"
 
 	"github.com/luispabon/steiner/internal/config"
+	"github.com/luispabon/steiner/internal/filelock"
 )
 
 var (
@@ -37,10 +38,12 @@ type Sandbox struct {
 	commandResources map[*exec.Cmd]*sshOverlay
 
 	tmpMu                 sync.Mutex
-	tmpLock               *os.File // held flock on the tmp dir inode, nil when unprotected
-	tmpLockUnsupported    bool     // platform has no advisory directory lock
-	tmpClosed             bool     // Cleanup already ran
-	tmpWarned             bool     // reprovision handler already fired
+	tmpLock               *os.File        // held dir lock: flock on Linux, owner handle on Windows
+	tmpLiveness           filelock.Handle // separate liveness lock file on Windows, nil elsewhere
+	tmpLocksDir           string          // protected dir holding the Windows lock files, empty when unwired
+	tmpLockUnsupported    bool            // platform has no advisory directory lock
+	tmpClosed             bool            // Cleanup already ran
+	tmpWarned             bool            // reprovision handler already fired
 	tmpReprovisionHandler func(string)
 }
 
