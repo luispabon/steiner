@@ -381,9 +381,11 @@ func TestMXCLauncherWindowsDepsUsePlatformDefaults(t *testing.T) {
 	}
 }
 
-// TestMXCLauncherWindowsPinnedAuthenticodeFixture verifies the pinned launcher
-// through its held handle. The fixture is supplied out of band, so ordinary
-// tests never depend on a signed binary:
+// TestMXCLauncherWindowsPinnedAuthenticodeFixture proves the packaged launcher
+// verifies: it checks the pinned size and digest through the held handle first,
+// so a passing signature refers to the exact pinned payload instead of any
+// signed file. The fixture is supplied out of band, so ordinary tests never
+// depend on a signed binary:
 //
 //	STEINER_MXC_AUTHENTICODE_FIXTURE=C:\winsbx-x7\mxc\wxc-exec.exe go test ./internal/sandbox -run PinnedAuthenticodeFixture
 func TestMXCLauncherWindowsPinnedAuthenticodeFixture(t *testing.T) {
@@ -399,18 +401,17 @@ func TestMXCLauncherWindowsPinnedAuthenticodeFixture(t *testing.T) {
 		t.Fatalf("open pinned launcher fixture %s: %v", path, err)
 	}
 	defer func() { _ = held.Close() }()
-	t.Logf("fixture %s: size %d, sha12 %s", path, held.Size(), heldSHA12(held))
+	if got := held.Size(); got != mxcLauncherSize {
+		t.Fatalf("pinned launcher fixture %s: size %d, pinned launcher size %d", path, got, mxcLauncherSize)
+	}
+	sum, err := hashHeldFile(held, held.Size())
+	if err != nil {
+		t.Fatalf("hash pinned launcher fixture %s: %v", path, err)
+	}
+	if !strings.EqualFold(sum, mxcLauncherSHA256) {
+		t.Fatalf("pinned launcher fixture %s: sha256 %s, pinned launcher sha256 %s", path, sum, mxcLauncherSHA256)
+	}
 	if err := mxcLauncherDeps().VerifySignature(held); err != nil {
 		t.Fatalf("pinned launcher fixture %s did not verify: %v", path, err)
 	}
-}
-
-// heldSHA12 hashes a held file and returns the first 12 hex characters, so a
-// failing fixture matches a build by digest instead of by path alone.
-func heldSHA12(held heldReadableFile) string {
-	sum, err := hashHeldFile(held, held.Size())
-	if err != nil {
-		return "unreadable: " + err.Error()
-	}
-	return sha12(sum)
 }

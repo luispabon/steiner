@@ -200,11 +200,14 @@ func verifyMXCAuthenticode(held heldReadableFile) error {
 }
 
 // mxcVerifyAuthenticode runs the generic Authenticode policy over an open file
-// handle: no UI, and WTD_REVOKE_NONE so startup never depends on network access
-// to a revocation endpoint. A signature failure, an unsigned file, or an
-// unsupported platform policy is returned as an error; verification is never
-// skipped or downgraded. WinVerifyTrust allocates state for the verify action,
-// so the close state action always runs to release it.
+// handle: no UI, WTD_REVOKE_NONE so no revocation endpoint is consulted, and
+// WTD_CACHE_ONLY_URL_RETRIEVAL so any chain or CTL retrieval is served from the
+// local cache. Together they make startup verification offline: it never needs
+// network access, and it never falls back to publishing a URL. A signature
+// failure, an unsigned file, or an unsupported platform policy is returned as
+// an error; verification is never skipped or downgraded. WinVerifyTrust
+// allocates state for the verify action, so the close state action always runs
+// to release it.
 func mxcVerifyAuthenticode(handle windows.Handle, path string) error {
 	pathp, err := windows.UTF16PtrFromString(path)
 	if err != nil {
@@ -219,6 +222,7 @@ func mxcVerifyAuthenticode(handle windows.Handle, path string) error {
 		Size:                            uint32(unsafe.Sizeof(windows.WinTrustData{})),
 		UIChoice:                        windows.WTD_UI_NONE,
 		RevocationChecks:                windows.WTD_REVOKE_NONE,
+		ProvFlags:                       windows.WTD_CACHE_ONLY_URL_RETRIEVAL,
 		UnionChoice:                     windows.WTD_CHOICE_FILE,
 		FileOrCatalogOrBlobOrSgnrOrCert: unsafe.Pointer(&fileInfo),
 		StateAction:                     windows.WTD_STATEACTION_VERIFY,
