@@ -53,11 +53,14 @@ func (h *mxcWindowsHeldDir) Close() error {
 // session. FILE_FLAG_OPEN_REPARSE_POINT opens the object the caller spelled
 // instead of following it, so a junction or symlink is refused rather than
 // impersonating the protected directory, and FILE_FLAG_BACKUP_SEMANTICS is
-// what lets a directory be opened at all. The handle grants read-attribute
-// access and shares read and write only: withholding DELETE is what keeps the
-// directory from being renamed or removed under a running session.
+// what lets a directory be opened at all. The handle shares read and write but
+// not DELETE, which is what keeps the directory from being renamed or removed
+// under a running session. It asks for list-directory access as well as
+// read-attribute access because Windows only applies data-access share checks,
+// so the delete sharing violation would never be raised for an
+// attribute-only handle.
 func holdMXCWindowsDir(path string) (heldFile, error) {
-	handle, err := mxcOpenHeldHandle(path, windows.FILE_READ_ATTRIBUTES,
+	handle, err := mxcOpenHeldHandle(path, windows.FILE_READ_ATTRIBUTES|windows.FILE_LIST_DIRECTORY,
 		windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE,
 		windows.FILE_FLAG_BACKUP_SEMANTICS|windows.FILE_FLAG_OPEN_REPARSE_POINT)
 	if err != nil {
