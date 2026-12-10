@@ -59,7 +59,7 @@ Enabled servers connect in parallel, each bounded by `connect_timeout`. A server
 
 If a stdio server exits or an HTTP session is lost, Steiner reconnects on the next call. It never replays the call that failed. A server that keeps failing to reconnect becomes unavailable until you restart Steiner.
 
-On Windows, a stdio server runs in a Job Object when Steiner can attach one, so processes it spawns are cleaned up when the server stops; processes spawned before attachment can escape. Unix systems use process groups.
+On Windows, a stdio server runs in a Job Object when Steiner can attach one, so processes it spawns are cleaned up when the server stops; processes spawned before attachment can escape. Steiner also starts and reaps the Windows server process itself, so resources held for its wrapped command are released only after the process has exited, and a failed start releases them at once. Closing a server closes its stdin, waits a short grace for it to exit, and then terminates it with its process tree. Unix systems use process groups.
 
 Each call uses `limits.tool_timeout_default`, or a `limits.tool_timeouts` entry keyed by the full `mcp__<server>__<tool>` name. Text output is capped by `limits.tool_output_max_bytes`; non-text content is named but not passed through. See the [`limits` block](configuration.md#limits-block).
 

@@ -28,6 +28,8 @@ const (
 	treeHelperServer        = "server"
 	treeHelperStall         = "stall"
 	treeHelperHandshakeFail = "handshake-fail"
+	treeHelperHandshakeOnce = "handshake-once"
+	treeHelperProtoMismatch = "proto-mismatch"
 	treeHelperToolsFail     = "tools-fail"
 	treeHelperGrandchild    = "grandchild"
 )
@@ -40,7 +42,7 @@ func TestMCPTreeHelperProcess(t *testing.T) {
 	switch mode := os.Getenv(treeHelperEnv); mode {
 	case treeHelperRoot:
 		treeRootHelper()
-	case treeHelperServer, treeHelperStall, treeHelperHandshakeFail, treeHelperToolsFail:
+	case treeHelperServer, treeHelperStall, treeHelperHandshakeFail, treeHelperHandshakeOnce, treeHelperProtoMismatch, treeHelperToolsFail:
 		treeServerHelper(mode)
 	case treeHelperGrandchild:
 		for {
@@ -68,7 +70,7 @@ func treeRootHelper() {
 
 // treeServerHelper speaks just enough JSON-RPC for ConnectSession. The
 // grandchild spawn is gated on the first request, which the client writes only
-// after releaseTransport.Connect attached the process to its Job Object.
+// after windowsStdioTransport.Connect attached the process to its Job Object.
 func treeServerHelper(mode string) {
 	treeRecordPID("root", os.Getpid())
 	stall := mode == treeHelperStall
@@ -103,8 +105,15 @@ func treeServerHelper(mode string) {
 				ProtocolVersion string `json:"protocolVersion"`
 			}
 			_ = json.Unmarshal(req.Params, &params)
+			if mode == treeHelperHandshakeOnce && !treeTakeOnceMarker() {
+				os.Exit(1)
+			}
+			version := params.ProtocolVersion
+			if mode == treeHelperProtoMismatch {
+				version = "1999-01-01"
+			}
 			resp["result"] = map[string]any{
-				"protocolVersion": params.ProtocolVersion,
+				"protocolVersion": version,
 				"capabilities":    map[string]any{"tools": map[string]any{}},
 				"serverInfo":      map[string]any{"name": "tree-helper", "version": "0.0.1"},
 			}
@@ -135,6 +144,16 @@ func treeServerHelper(mode string) {
 		_ = enc.Encode(resp)
 	}
 	os.Exit(0)
+}
+
+// treeTakeOnceMarker claims a one-shot marker file beside the pid record: the
+// first server process creates it, and later processes find it taken.
+func treeTakeOnceMarker() bool {
+	marker := os.Getenv(treeHelperRecordEnv) + ".once"
+	if _, err := os.Stat(marker); err == nil {
+		return false
+	}
+	return os.WriteFile(marker, []byte("1"), 0o600) == nil
 }
 
 // treeSpawnGrandchild starts a sleeping re-exec and records its pid.

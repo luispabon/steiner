@@ -172,6 +172,9 @@ func connectSession(ctx context.Context, spec ServerSpec, wrap WrapFn, opts Sess
 	// applyProcessGroup upgrades it to a process-group kill on unix and a Job
 	// Object tree kill on Windows. The wrapper therefore applies to stdio on
 	// every platform; the HTTP transport has no command to kill.
+	// base is the transport before the kill watcher wraps it: the abandon path
+	// below closes the connection that transport acquired, not the wrapper.
+	base := transport
 	var killDone chan struct{}
 	if cmd != nil && cmd.Cancel != nil {
 		killDone = make(chan struct{})
@@ -183,6 +186,10 @@ func connectSession(ctx context.Context, spec ServerSpec, wrap WrapFn, opts Sess
 		close(killDone)
 	}
 	if err != nil {
+		// The SDK does not close the connection on every connect error (an
+		// unsupported protocol version returns without closing it), so a
+		// transport that owns its server process closes it here.
+		abandonAcquiredConnection(base)
 		return nil, fmt.Errorf("connect mcp server %q: %w", spec.Name, err)
 	}
 
@@ -507,8 +514,9 @@ func isTransportError(err error) bool {
 }
 
 // Close shuts the current SDK session down. For stdio transport, it reaps the
-// server process and, on Windows, releases its process tree once the SDK's close
-// returns. Safe to call concurrently with Call and reconnect swaps.
+// server process and, on Windows, releases its process tree and the command's
+// resources only once that reap completes. Safe to call concurrently with Call
+// and reconnect swaps.
 func (s *Session) Close() error {
 	s.mu.Lock()
 	s.closed = true
