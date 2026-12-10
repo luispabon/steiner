@@ -22,7 +22,7 @@ install-check-tools:
 	go install golang.org/x/vuln/cmd/govulncheck@$(GOVULNCHECK_VERSION)
 	go install golang.org/x/tools/cmd/goimports@$(GOIMPORTS_VERSION)
 
-.PHONY: build build-binaries build-binaries-slim build-binaries-dev test test-race vet fmt fmt-check imports imports-check tidy-check lint vuln bench bench-tui bench-compare test-perf check test-scripts notices notices-check
+.PHONY: build build-binaries build-binaries-slim build-binaries-dev mxc-launcher test test-race vet fmt fmt-check imports imports-check tidy-check lint vuln bench bench-tui bench-compare test-perf check test-scripts notices notices-check
 
 build: build-binaries
 
@@ -47,6 +47,52 @@ SHA := $(shell git rev-parse --short HEAD)
 build-binaries-dev:
 	mkdir -p $(BIN_DIR)
 	$(CGO_BUILD_PREFIX)go build -ldflags="-X main.version=dev-$(SHA) -X main.commit=$(SHA) -X main.dirty=$(DIRTY) -X main.buildDate=$(BUILD_DATE) -X main.goVersion=$(GO_VERSION)" -o $(BIN_DIR)/steiner ./cmd/steiner
+
+# mxc-launcher extracts the pinned MXC x64 launcher for `-tags mxcembed`
+# Windows builds. It is not part of `check`: it downloads a ~545 MB release zip.
+# MXC_CACHE_ZIP names a cached copy of that zip; it is reused only when its
+# digest matches, and written after a validated fresh download so CI can keep it
+# with actions/cache.
+MXC_VERSION ?= 1.2.0
+MXC_ZIP_URL ?= https://github.com/microsoft/mxc/releases/download/v$(MXC_VERSION)/mxc-release-binaries.zip
+MXC_ZIP_SHA256 ?= 0b90248f8bcf84e955ca411dd63b23892a114d5b8819d8c1506caebafa78c79f
+MXC_EXE_SHA256 ?= 9c2b91cee2a44e11b0b34a625effdbdfc241352385f720f2b309309289425f81
+MXC_LAUNCHER_DEST := internal/sandbox/mxcbin/wxc-exec.exe
+
+mxc-launcher:
+	@set -eu; \
+	scratch="$$(mktemp -d)"; \
+	trap 'rm -rf "$$scratch"' EXIT INT TERM; \
+	zip="$$scratch/mxc-release-binaries.zip"; \
+	cache="$(MXC_CACHE_ZIP)"; \
+	check_zip() { printf '%s  %s\n' "$(MXC_ZIP_SHA256)" "$$1" | sha256sum -c - >/dev/null 2>&1; }; \
+	if [ -n "$$cache" ] && [ -f "$$cache" ] && check_zip "$$cache"; then \
+		echo "mxc-launcher: reusing cached zip $$cache"; \
+		cp "$$cache" "$$zip"; \
+	else \
+		echo "mxc-launcher: downloading $(MXC_ZIP_URL)"; \
+		curl -fL --retry 3 --retry-delay 2 -o "$$zip" "$(MXC_ZIP_URL)"; \
+		if ! check_zip "$$zip"; then \
+			echo "mxc-launcher: zip sha256 mismatch for $(MXC_ZIP_URL)" >&2; \
+			exit 1; \
+		fi; \
+		if [ -n "$$cache" ]; then \
+			mkdir -p "$$(dirname "$$cache")"; \
+			cp "$$zip" "$$cache"; \
+		fi; \
+	fi; \
+	unzip -l "$$zip" | grep -q '[[:space:]]x64/wxc-exec\.exe$$' || { \
+		echo "mxc-launcher: x64/wxc-exec.exe not found in zip" >&2; \
+		exit 1; \
+	}; \
+	unzip -q -j "$$zip" x64/wxc-exec.exe -d "$$scratch/extracted"; \
+	printf '%s  %s\n' "$(MXC_EXE_SHA256)" "$$scratch/extracted/wxc-exec.exe" | sha256sum -c - || { \
+		echo "mxc-launcher: launcher sha256 mismatch" >&2; \
+		exit 1; \
+	}; \
+	mkdir -p "$$(dirname $(MXC_LAUNCHER_DEST))"; \
+	cp "$$scratch/extracted/wxc-exec.exe" $(MXC_LAUNCHER_DEST); \
+	echo "mxc-launcher: wrote $(MXC_LAUNCHER_DEST)"
 
 # ./... skips testdata, so the wrapper fixture package is named explicitly.
 test:
