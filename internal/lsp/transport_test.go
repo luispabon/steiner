@@ -6,7 +6,10 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
+	"runtime"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -162,4 +165,254 @@ func TestNewTransportRejectsProcessesThatDoNotSpeakLSP(t *testing.T) {
 			}
 		})
 	}
+}
+
+// releaseRecorder stands in for a wrapper release callback: it records every
+// call, the command each call was keyed to, and signals the first call.
+type releaseRecorder struct {
+	mu       sync.Mutex
+	calls    int
+	wrongKey int
+	released chan struct{}
+}
+
+func newReleaseRecorder() *releaseRecorder {
+	return &releaseRecorder{released: make(chan struct{}, 1)}
+}
+
+// record counts one release of key, noting when the released command is not the
+// wrapped one the release is keyed to.
+func (r *releaseRecorder) record(key, got *exec.Cmd) {
+	r.mu.Lock()
+	r.calls++
+	if got != key {
+		r.wrongKey++
+	}
+	r.mu.Unlock()
+	select {
+	case r.released <- struct{}{}:
+	default:
+	}
+}
+
+func (r *releaseRecorder) state() (calls, wrongKey int) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.calls, r.wrongKey
+}
+
+// await blocks until the wrapper has been released, failing the test if that
+// never happens.
+func (r *releaseRecorder) await(t *testing.T) {
+	t.Helper()
+	select {
+	case <-r.released:
+	case <-time.After(testTimeout):
+		t.Fatal("wrapper resources were never released")
+	}
+}
+
+// checkRelease fails unless the wrapper was released exactly once, keyed to the
+// wrapped command rather than the command it was built from.
+func (r *releaseRecorder) checkRelease(t *testing.T) {
+	t.Helper()
+	calls, wrongKey := r.state()
+	if calls != 1 || wrongKey != 0 {
+		t.Fatalf("wrapper releases = %d (keyed to the wrong command: %d), want exactly 1 keyed to the wrapped command", calls, wrongKey)
+	}
+}
+
+// newFakeWrapper returns a WrapFn that rebuilds the command the way a sandbox
+// wrapper does, and a ReleaseFn keyed to the wrapped command. A non-empty
+// launchPath replaces the wrapped command's path, so Start fails.
+func newFakeWrapper(rec *releaseRecorder, launchPath string) (WrapFn, ReleaseFn) {
+	var mu sync.Mutex
+	var wrapped *exec.Cmd
+	wrap := func(cmd *exec.Cmd) (*exec.Cmd, error) {
+		// Mirror sandbox.WrapCommandMode: a fresh command that copies only
+		// Path/Args/Stdin/Stdout/Stderr/Env.
+		rebuilt := &exec.Cmd{
+			Path:   cmd.Path,
+			Args:   cmd.Args,
+			Stdin:  cmd.Stdin,
+			Stdout: cmd.Stdout,
+			Stderr: cmd.Stderr,
+			Env:    cmd.Env,
+		}
+		if launchPath != "" {
+			rebuilt.Path = launchPath
+		}
+		mu.Lock()
+		wrapped = rebuilt
+		mu.Unlock()
+		return rebuilt, nil
+	}
+	release := func(cmd *exec.Cmd) {
+		mu.Lock()
+		key := wrapped
+		mu.Unlock()
+		rec.record(key, cmd)
+	}
+	return wrap, release
+}
+
+// TestNewTransportWrapperReleaseTiming pins when a wrapper's resources are
+// released while the server is still running: at Start everywhere except
+// Windows, which keeps them for the server and hands them to the Wait owner.
+func TestNewTransportWrapperReleaseTiming(t *testing.T) {
+	t.Parallel()
+
+	rec := newReleaseRecorder()
+	wrap, release := newFakeWrapper(rec, "")
+
+	handshakeCtx, cancelHandshake := context.WithCancel(context.Background())
+	defer cancelHandshake()
+	processCtx, stopProcess := context.WithCancel(context.Background())
+	t.Cleanup(stopProcess)
+
+	done := make(chan error, 1)
+	go func() {
+		// The silent helper never answers initialize, so the transport stays
+		// blocked in the handshake with the server alive.
+		_, err := newTransport(handshakeCtx, processCtx, TransportSpec{
+			Command: os.Args[0],
+			Args:    []string{"-test.run=TestLSPHelperProcess"},
+			Env:     append(os.Environ(), helperEnv+"=silent"),
+			Wrap:    wrap,
+			Release: release,
+		})
+		done <- err
+	}()
+
+	if runtime.GOOS == "windows" {
+		// Nothing may be released while the server runs: its wrapper resources
+		// belong to it until it exits.
+		select {
+		case <-rec.released:
+			cancelHandshake()
+			<-done
+			t.Fatal("wrapper resources were released while the server was still running")
+		case <-time.After(200 * time.Millisecond):
+		}
+	} else {
+		// Everywhere else the release is Start's, so it lands while the server is
+		// still alive and blocked in the handshake.
+		rec.await(t)
+	}
+
+	cancelHandshake()
+	if err := <-done; !errors.Is(err, context.Canceled) {
+		t.Fatalf("newTransport error = %v, want the cancelled handshake", err)
+	}
+	if runtime.GOOS == "windows" {
+		rec.await(t)
+	}
+	rec.checkRelease(t)
+}
+
+// TestNewTransportReleasesWrapperOnStartFailure pins immediate release when the
+// wrapped server cannot be started: no process exists for a Wait owner to reap.
+func TestNewTransportReleasesWrapperOnStartFailure(t *testing.T) {
+	t.Parallel()
+
+	rec := newReleaseRecorder()
+	wrap, release := newFakeWrapper(rec, filepath.Join(t.TempDir(), "missing-lsp-server"))
+
+	ctx, cancel := context.WithTimeout(context.Background(), testTimeout)
+	defer cancel()
+
+	_, err := newTransport(ctx, ctx, TransportSpec{
+		Command: os.Args[0],
+		Args:    []string{"-test.run=TestLSPHelperProcess"},
+		Wrap:    wrap,
+		Release: release,
+	})
+	if err == nil {
+		t.Fatal("newTransport succeeded with a server path that does not exist")
+	}
+	rec.checkRelease(t)
+}
+
+// TestNewTransportReleasesWrapperOnHandshakeFailure pins one release when the
+// server never completes the handshake, across both a server that exits during
+// initialize and one that has to be killed at the deadline.
+func TestNewTransportReleasesWrapperOnHandshakeFailure(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name    string
+		mode    string
+		timeout time.Duration
+	}{
+		{name: "server exits before initialize", mode: "exit", timeout: testTimeout},
+		{name: "server never answers initialize", mode: "silent", timeout: 300 * time.Millisecond},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			rec := newReleaseRecorder()
+			wrap, release := newFakeWrapper(rec, "")
+
+			ctx, cancel := context.WithTimeout(context.Background(), tt.timeout)
+			defer cancel()
+
+			_, err := newTransport(ctx, ctx, TransportSpec{
+				Command:  os.Args[0],
+				Args:     []string{"-test.run=TestLSPHelperProcess"},
+				Env:      append(os.Environ(), helperEnv+"="+tt.mode),
+				RootPath: t.TempDir(),
+				Wrap:     wrap,
+				Release:  release,
+			})
+			if err == nil {
+				t.Fatal("expected the handshake to fail")
+			}
+
+			rec.await(t)
+			rec.checkRelease(t)
+		})
+	}
+}
+
+// TestNewTransportReleasesWrapperOnClose pins the release over a session's whole
+// life: already done at Start off Windows, deferred to the Wait owner on Windows,
+// and exactly once either way by the time Close returns.
+func TestNewTransportReleasesWrapperOnClose(t *testing.T) {
+	t.Parallel()
+
+	rec := newReleaseRecorder()
+	wrap, release := newFakeWrapper(rec, "")
+
+	ctx, cancel := context.WithTimeout(context.Background(), testTimeout)
+	defer cancel()
+
+	s, err := newTransport(ctx, ctx, TransportSpec{
+		Command:  os.Args[0],
+		Args:     []string{"-test.run=TestLSPHelperProcess"},
+		Env:      append(os.Environ(), helperEnv+"=lsp"),
+		RootPath: t.TempDir(),
+		Wrap:     wrap,
+		Release:  release,
+	})
+	if err != nil {
+		t.Fatalf("newTransport: %v", err)
+	}
+
+	wantBeforeClose := 1
+	if runtime.GOOS == "windows" {
+		wantBeforeClose = 0
+	}
+	if calls, wrongKey := rec.state(); calls != wantBeforeClose || wrongKey != 0 {
+		t.Fatalf("wrapper releases before shutdown = %d (keyed to the wrong command: %d), want %d", calls, wrongKey, wantBeforeClose)
+	}
+
+	closeCtx, cancelClose := context.WithTimeout(context.Background(), testTimeout)
+	defer cancelClose()
+	if err := s.Close(closeCtx); err != nil {
+		t.Fatalf("close session: %v", err)
+	}
+	// Close returns once the server has exited, and the Wait owner releases the
+	// wrapper before it publishes that exit.
+	rec.checkRelease(t)
 }
