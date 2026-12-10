@@ -243,7 +243,7 @@ func TestFilterEnv_WindowsRuntimeVars(t *testing.T) {
 func TestFilterEnv_WindowsCaseInsensitiveNames(t *testing.T) {
 	input := []string{
 		`PATH=C:\bin;C:\Windows`,
-		`Path=C:\other`,
+		`Path=C:\alternate`,
 		`home=C:\Users\me`,
 		`HTTP_PROXY=http://proxy`,
 		`http_proxy=http://proxy-lower`,
