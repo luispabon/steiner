@@ -63,6 +63,12 @@ jobs:
       - name: Vet (darwin cross-compile)
         run: GOOS=darwin go vet ./...
 
+      # Windows-gated files (e.g. internal/sandbox/mxc_embed_stub.go) only
+      # compile under GOOS=windows; the informational windows job runs them but
+      # is not required.
+      - name: Vet (windows cross-compile)
+        run: GOOS=windows go vet ./...
+
       - name: Save Go caches
         if: github.ref == 'refs/heads/main' && !cancelled() && steps.go-cache-restore.outputs.cache-hit != 'true'
         uses: actions/cache/save@v5
