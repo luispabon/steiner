@@ -11,7 +11,10 @@ import (
 
 // TestConnectReleaseHook checks that ConnectOptions.Release reaches the stdio
 // transport: connecting a stdio server invokes it exactly once with the started
-// server command, and a nil Release is tolerated.
+// server command, and a nil Release is tolerated. This server path has no
+// wrapper, so it keeps the SDK's release point on every platform, Windows
+// included; only a wrapper paired with a release callback defers the release
+// until the server process has been reaped (transport_stdio_windows_test.go).
 func TestConnectReleaseHook(t *testing.T) {
 	fixtureBin := buildFixture(t)
 	cfg := config.MCPConfig{
