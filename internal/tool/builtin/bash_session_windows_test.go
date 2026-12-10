@@ -60,3 +60,37 @@ func TestBashSessionDiscoveredGitEnvironmentReachesWrapperOnStartAndRestart(t *t
 		}
 	}
 }
+
+// TestBashSessionHoldsWrapperResourcesUntilWaitOnWindows pins the Windows
+// resource contract on the real platform: a session takes ownership of the
+// wrapper's release at a successful Start and runs it once the shell has been
+// reaped by Wait.
+func TestBashSessionHoldsWrapperResourcesUntilWaitOnWindows(t *testing.T) {
+	launch, err := resolveBashLaunch("")
+	if err != nil {
+		t.Skipf("Git Bash unavailable: %v", err)
+	}
+	session := NewBashSession()
+	session.BashPath = launch.Path
+	releases := 0
+	session.ReleaseCommandResources = func(*exec.Cmd) { releases++ }
+	if !session.holdCommandResources {
+		t.Fatal("Windows session does not hold wrapped command resources until Wait")
+	}
+	if err := session.Start(); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	if releases != 0 {
+		_ = session.Close()
+		t.Fatalf("release count after Start = %d, want the release held until Wait", releases)
+	}
+	if err := session.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	if releases != 1 {
+		t.Fatalf("release count after Close = %d, want 1", releases)
+	}
+	if session.releaseAfterWait != nil {
+		t.Fatal("Close left the wrapper release installed")
+	}
+}

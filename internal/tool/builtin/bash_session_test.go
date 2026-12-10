@@ -383,6 +383,175 @@ func TestBashSessionLaunchFailuresKeepDistinctErrors(t *testing.T) {
 	}
 }
 
+// newReleaseTrackingSession returns a session whose wrapper release is counted.
+func newReleaseTrackingSession(hold bool, wrapper func(*exec.Cmd) (*exec.Cmd, error), releases *int) *BashSession {
+	s := NewBashSession()
+	s.holdCommandResources = hold
+	if wrapper != nil {
+		s.CommandWrapper = wrapper
+	}
+	s.ReleaseCommandResources = func(*exec.Cmd) { *releases++ }
+	return s
+}
+
+// TestBashSessionCommandResourceLifetime pins when a wrapped command's resources
+// are released. Windows wrappers own mounts and containers the running shell
+// keeps using, so their release is held past a successful Start and invoked
+// only after Wait in restartLocked and Close. Other platforms release as soon
+// as Start returns. Failed setup and Start never reach Wait, so they release in
+// the launching code on both platforms.
+func TestBashSessionCommandResourceLifetime(t *testing.T) {
+	missing := filepath.Join(t.TempDir(), "missing-bash")
+
+	t.Run("non-Windows releases at successful start", func(t *testing.T) {
+		releases := 0
+		s := newReleaseTrackingSession(false, nil, &releases)
+		if err := s.Start(); err != nil {
+			t.Fatalf("Start: %v", err)
+		}
+		defer func() { _ = s.Close() }()
+		if releases != 1 {
+			t.Fatalf("release count after Start = %d, want 1", releases)
+		}
+		if s.releaseAfterWait != nil {
+			t.Fatal("non-Windows session held its wrapper release for the shell's exit")
+		}
+		if err := s.Close(); err != nil {
+			t.Fatalf("Close: %v", err)
+		}
+		if releases != 1 {
+			t.Fatalf("release count after Close = %d, want 1", releases)
+		}
+	})
+
+	t.Run("Windows holds the release past a successful start until Close", func(t *testing.T) {
+		releases := 0
+		s := newReleaseTrackingSession(true, nil, &releases)
+		if err := s.Start(); err != nil {
+			t.Fatalf("Start: %v", err)
+		}
+		if releases != 0 {
+			_ = s.Close()
+			t.Fatalf("release count after Start = %d, want the release held until Wait", releases)
+		}
+		if s.releaseAfterWait == nil {
+			_ = s.Close()
+			t.Fatal("session did not take ownership of the wrapper release")
+		}
+		if err := s.Close(); err != nil {
+			t.Fatalf("Close: %v", err)
+		}
+		if releases != 1 {
+			t.Fatalf("release count after Close = %d, want 1", releases)
+		}
+		if s.releaseAfterWait != nil {
+			t.Fatal("Close left the wrapper release installed")
+		}
+	})
+
+	t.Run("Windows releases the old shell at restart", func(t *testing.T) {
+		releases := 0
+		s := newReleaseTrackingSession(true, nil, &releases)
+		if err := s.Start(); err != nil {
+			t.Fatalf("Start: %v", err)
+		}
+		defer func() { _ = s.Close() }()
+		if err := s.Restart(context.Background()); err != nil {
+			t.Fatalf("Restart: %v", err)
+		}
+		if releases != 1 {
+			t.Fatalf("release count after Restart = %d, want 1 for the reaped shell", releases)
+		}
+		if s.releaseAfterWait == nil {
+			t.Fatal("restarted shell did not take ownership of its wrapper release")
+		}
+		if err := s.Close(); err != nil {
+			t.Fatalf("Close: %v", err)
+		}
+		if releases != 2 {
+			t.Fatalf("release count after Close = %d, want 2", releases)
+		}
+	})
+
+	t.Run("Windows releases the cancelled shell and holds the replacement", func(t *testing.T) {
+		releases := 0
+		s := newReleaseTrackingSession(true, nil, &releases)
+		if err := s.Start(); err != nil {
+			t.Fatalf("Start: %v", err)
+		}
+		defer func() { _ = s.Close() }()
+
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		done := make(chan error, 1)
+		go func() {
+			_, _, _, err := execSession(ctx, s, "sleep 30")
+			done <- err
+		}()
+		time.Sleep(100 * time.Millisecond)
+		cancel()
+		select {
+		case err := <-done:
+			if !errors.Is(err, context.Canceled) {
+				t.Fatalf("Execute error = %v, want context.Canceled", err)
+			}
+		case <-time.After(bashSessionCaptureJoinTimeout + 5*time.Second):
+			t.Fatal("Execute did not return after cancellation")
+		}
+		if releases != 1 {
+			t.Fatalf("release count after cancellation = %d, want 1 for the killed shell", releases)
+		}
+		if s.releaseAfterWait == nil {
+			t.Fatal("replacement shell did not take ownership of its wrapper release")
+		}
+		if err := s.Close(); err != nil {
+			t.Fatalf("Close: %v", err)
+		}
+		if releases != 2 {
+			t.Fatalf("release count after Close = %d, want 2", releases)
+		}
+	})
+
+	t.Run("Windows failed start releases once without a wait", func(t *testing.T) {
+		releases := 0
+		s := newReleaseTrackingSession(true, func(*exec.Cmd) (*exec.Cmd, error) {
+			return exec.CommandContext(context.Background(), missing), nil
+		}, &releases)
+		if err := s.Start(); err == nil || !strings.Contains(err.Error(), "bash session: start:") {
+			t.Fatalf("Start error = %v, want bash session start error", err)
+		}
+		if releases != 1 {
+			t.Fatalf("release count = %d, want 1", releases)
+		}
+		if s.releaseAfterWait != nil {
+			t.Fatal("failed start installed a wrapper release")
+		}
+		if s.started || s.cmd != nil {
+			t.Fatal("failed start left the session running")
+		}
+	})
+
+	t.Run("Windows pipe setup failure releases once without a wait", func(t *testing.T) {
+		releases := 0
+		s := newReleaseTrackingSession(true, func(cmd *exec.Cmd) (*exec.Cmd, error) {
+			cmd.Stdin = strings.NewReader("")
+			return cmd, nil
+		}, &releases)
+		if err := s.Start(); err == nil || !strings.Contains(err.Error(), "bash session: stdin pipe:") {
+			t.Fatalf("Start error = %v, want bash session stdin pipe error", err)
+		}
+		if releases != 1 {
+			t.Fatalf("release count = %d, want 1", releases)
+		}
+		if s.releaseAfterWait != nil {
+			t.Fatal("failed pipe setup installed a wrapper release")
+		}
+		if s.started || s.cmd != nil {
+			t.Fatal("failed pipe setup left the session running")
+		}
+	})
+}
+
 func TestBashSession_CommandWrapperFiltersEnv(t *testing.T) {
 	t.Setenv("STEINER_TEST_FAKE_TOKEN", "x")
 

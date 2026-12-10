@@ -11,6 +11,7 @@ import (
 	"io"
 	"log/slog"
 	"os/exec"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -53,12 +54,21 @@ type BashSession struct {
 	stdoutR *bufio.Reader
 	stderrR *bufio.Reader
 
+	// holdCommandResources keeps the wrapped command's resources alive until
+	// the shell process has been reaped. Windows wrappers own mounts and
+	// containers the running shell still uses, so releasing before Wait can
+	// pull them out from under it; other platforms release right after Start.
+	holdCommandResources bool
+	// releaseAfterWait is the once-only wrapper release transferred by
+	// launchLocked. restartLocked and Close invoke it once Wait has returned.
+	releaseAfterWait func()
+
 	started bool
 }
 
 // NewBashSession creates a new BashSession. Call Start before execute.
 func NewBashSession() *BashSession {
-	return &BashSession{}
+	return &BashSession{holdCommandResources: runtime.GOOS == "windows"}
 }
 
 // Start starts the bash process. Calls CommandWrapper if set.
@@ -112,7 +122,14 @@ func (s *BashSession) launchLocked(mode bashLaunchMode) error {
 	}
 	setBashProcessGroup(cmd)
 	release := onceRelease(s.ReleaseCommandResources, cmd)
-	defer release()
+	// handedOff records that release is already invoked or owned by the
+	// session; only the failure returns below still release on return.
+	handedOff := false
+	defer func() {
+		if !handedOff {
+			release()
+		}
+	}()
 
 	stdinPipe, err := cmd.StdinPipe()
 	if err != nil {
@@ -144,7 +161,12 @@ func (s *BashSession) launchLocked(mode bashLaunchMode) error {
 	}
 
 	s.tree = attachBashTree(cmd)
-	release()
+	if s.holdCommandResources {
+		s.releaseAfterWait = release
+	} else {
+		release()
+	}
+	handedOff = true
 	s.cmd = cmd
 	s.stdin = stdinPipe
 	s.stdoutR = bufio.NewReader(stdoutPipe)
@@ -403,6 +425,7 @@ func (s *BashSession) restartLocked(_ context.Context) error {
 		_ = s.stdin.Close()
 		killBashProcess(s.cmd, s.tree)
 		_ = s.cmd.Wait()
+		s.releaseHeldCommandResources()
 		if err := s.closeBashTree(); err != nil {
 			slog.Warn("bash session: close process tree", "error", err)
 		}
@@ -428,6 +451,7 @@ func (s *BashSession) Close() error {
 	_ = s.stdin.Close()
 	killBashProcess(s.cmd, s.tree)
 	err := s.cmd.Wait()
+	s.releaseHeldCommandResources()
 	treeErr := s.closeBashTree()
 	s.started = false
 	s.cmd = nil
@@ -447,6 +471,16 @@ func (s *BashSession) Close() error {
 		return fmt.Errorf("bash session: close: %w", err)
 	}
 	return nil
+}
+
+// releaseHeldCommandResources invokes the release transferred at start, once
+// the shell process has been reaped. The lock must be held.
+func (s *BashSession) releaseHeldCommandResources() {
+	release := s.releaseAfterWait
+	s.releaseAfterWait = nil
+	if release != nil {
+		release()
+	}
 }
 
 func (s *BashSession) closeBashTree() error {
