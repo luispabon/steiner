@@ -21,10 +21,14 @@ func (m *Model) applySteerReceivedEvent(payload output.SteerReceivedEvent) {
 // applyModeChangedEvent updates the execution mode shown in the sidebar,
 // status bar, and transcript.
 func (m *Model) applyModeChangedEvent(payload output.ModeChangedEvent) {
-	m.mode = strings.TrimSpace(payload.Mode)
+	m.setExecMode(payload.Mode)
+	m.content.AppendLine(fmt.Sprintf("status: mode → %s", m.mode))
+}
+
+func (m *Model) setExecMode(mode string) {
+	m.mode = strings.TrimSpace(mode)
 	m.sidebar.execMode = m.mode
 	m.status.execMode = m.mode
-	m.content.AppendLine(fmt.Sprintf("status: mode → %s", m.mode))
 }
 
 // applyOrchestrationLevelChangedEvent updates the orchestration level and
