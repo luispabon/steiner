@@ -4,6 +4,7 @@ package mcp
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -210,6 +211,11 @@ func (p *windowsStdioProcess) close() error {
 // released only when it exits.
 func (p *windowsStdioProcess) shutdown() error {
 	stdinErr := p.stdin.Close()
+	// exec closes the StdinPipe handle once Wait observes the exit, so this Close
+	// of the same handle reports it as already closed; the server saw EOF already.
+	if errors.Is(stdinErr, os.ErrClosed) {
+		stdinErr = nil
+	}
 	if p.sdk != nil {
 		_ = p.sdk.Close()
 	}
