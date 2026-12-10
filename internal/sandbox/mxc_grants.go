@@ -150,14 +150,30 @@ func (b *mxcGrantBuilder) addState(in mxcGrantInput) {
 	b.add("private cache dir", in.PrivateCacheDir, true, true)
 }
 
+// addHostMounts grants the configured host mounts. A mount with an empty path
+// is a configuration error: recording it would claim provenance for a path
+// that was never granted, and skipping it would drop the mount silently.
 func (b *mxcGrantBuilder) addHostMounts(mounts []config.HostMount) {
+	if b.err != nil {
+		return
+	}
 	for _, mount := range mounts {
+		if mount.Path == "" {
+			b.err = errors.New("mxc grants: sandbox.host_mounts path is empty")
+			return
+		}
 		if mount.Mode == "rw" {
 			b.add("rw host mount", mount.Path, true, true)
+			if b.err != nil {
+				return
+			}
 			b.grants.RWHostMounts = append(b.grants.RWHostMounts, mount.Path)
 			continue
 		}
 		b.add("ro host mount", mount.Path, false, true)
+		if b.err != nil {
+			return
+		}
 		b.grants.ROHostMounts = append(b.grants.ROHostMounts, mount.Path)
 	}
 }

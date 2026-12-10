@@ -1,7 +1,9 @@
 package sandbox
 
 import (
+	"encoding/json"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -272,6 +274,11 @@ func TestComputeMXCGrantsErrors(t *testing.T) {
 		{"relative scope common dir", mxcGrantInput{Root: grantProj, WriteRoot: grantWorkTree, Scope: mxcGrantTestScope(), ScopeCommonDirs: []string{`objects`}}, "mxc grants git common dir"},
 		{"relative host mount", mxcGrantInput{Root: grantProj, HostMounts: []config.HostMount{{Path: `tools`, Mode: "ro"}}}, "mxc grants ro host mount"},
 		{"relative git root", mxcGrantInput{Root: grantProj, GitRoot: `git`}, "mxc grants git root"},
+		{"dot dot root", mxcGrantInput{Root: `C:\work\..\proj`}, `has a ".." path component`},
+		{"empty host mount path", mxcGrantInput{Root: grantProj, HostMounts: []config.HostMount{{Path: "", Mode: "rw"}}}, "sandbox.host_mounts"},
+		{"relative extended host mount", mxcGrantInput{Root: grantProj, HostMounts: []config.HostMount{{Path: `\\?\proj`, Mode: "rw"}}}, "mxc grants rw host mount"},
+		{"dot dot host mount", mxcGrantInput{Root: grantProj, HostMounts: []config.HostMount{{Path: `C:\shared\..\etc`, Mode: "ro"}}}, "mxc grants ro host mount"},
+		{"device namespace host mount", mxcGrantInput{Root: grantProj, HostMounts: []config.HostMount{{Path: `\\.\pipe\x`, Mode: "ro"}}}, "mxc grants ro host mount"},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -284,4 +291,138 @@ func TestComputeMXCGrantsErrors(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestComputeMXCGrantsEmptyOptionalInputs(t *testing.T) {
+	grants, err := computeMXCGrants(mxcGrantInput{Root: grantProj})
+	if err != nil {
+		t.Fatalf("computeMXCGrants: %v", err)
+	}
+	if want := []string{grantProj}; !slices.Equal(grants.RW, want) {
+		t.Errorf("RW = %#v, want %#v", grants.RW, want)
+	}
+	if want := []string{grantVolume}; !slices.Equal(grants.RO, want) {
+		t.Errorf("RO = %#v, want %#v", grants.RO, want)
+	}
+	if len(grants.RWHostMounts) != 0 || len(grants.ROHostMounts) != 0 {
+		t.Errorf("host mount provenance = %#v/%#v, want none", grants.RWHostMounts, grants.ROHostMounts)
+	}
+}
+
+func TestComputeMXCGrantsHostMountAliasesAndPolicy(t *testing.T) {
+	in := mxcGrantTestInput()
+	in.HostMounts = []config.HostMount{
+		{Path: `\\?\C:\shared`, Mode: "ro"},
+		{Path: `C:\tools`, Mode: "rw"},
+	}
+	grants, err := computeMXCGrants(in)
+	if err != nil {
+		t.Fatalf("computeMXCGrants: %v", err)
+	}
+	// Provenance keeps the configured spelling and names only granted paths.
+	if want := []string{`C:\tools`}; !slices.Equal(grants.RWHostMounts, want) {
+		t.Errorf("RWHostMounts = %#v, want %#v", grants.RWHostMounts, want)
+	}
+	if want := []string{`\\?\C:\shared`}; !slices.Equal(grants.ROHostMounts, want) {
+		t.Errorf("ROHostMounts = %#v, want %#v", grants.ROHostMounts, want)
+	}
+	policy, err := buildMXCPolicy(mxcPolicyInput{Cwd: in.Root, ReadWrite: grants.RW, ReadOnly: grants.RO})
+	if err != nil {
+		t.Fatalf("buildMXCPolicy: %v", err)
+	}
+	var decoded mxcPolicy
+	if err := json.Unmarshal(policy, &decoded); err != nil {
+		t.Fatalf("decode policy: %v", err)
+	}
+	for _, test := range []struct {
+		name  string
+		paths []string
+		path  string
+		want  bool
+	}{
+		{"rw mount is writable", decoded.Filesystem.ReadWrite, `C:\tools`, true},
+		{"rw mount is not read-only", decoded.Filesystem.ReadOnly, `C:\tools`, false},
+		{"extended ro mount is read-only", decoded.Filesystem.ReadOnly, `\\?\C:\shared`, true},
+		{"extended ro mount is not writable", decoded.Filesystem.ReadWrite, `\\?\C:\shared`, false},
+	} {
+		if got := containsWindowsPath(test.paths, test.path); got != test.want {
+			t.Errorf("%s: contains %q = %v, want %v", test.name, test.path, got, test.want)
+		}
+	}
+}
+
+func TestComputeMXCGrantsHostMountAliasConflictReachesPolicy(t *testing.T) {
+	in := mxcGrantTestInput()
+	in.Scope = nil
+	in.HostMounts = []config.HostMount{
+		{Path: `C:\shared`, Mode: "rw"},
+		{Path: `\\?\C:\shared`, Mode: "ro"},
+	}
+	grants, err := computeMXCGrants(in)
+	if err != nil {
+		t.Fatalf("computeMXCGrants: %v", err)
+	}
+	_, err = buildMXCPolicy(mxcPolicyInput{Cwd: in.Root, ReadWrite: grants.RW, ReadOnly: grants.RO})
+	if err == nil || !strings.Contains(err.Error(), "is both readwrite and readonly") {
+		t.Fatalf("policy error = %v, want an explicit both-lists rejection", err)
+	}
+}
+
+func TestComputeMXCGrantsVolumeRootRootFailsPolicyExplicitly(t *testing.T) {
+	grants, err := computeMXCGrants(mxcGrantInput{Root: `C:\`})
+	if err != nil {
+		t.Fatalf("computeMXCGrants: %v", err)
+	}
+	// D7/D16 keep the read-only volume root entry, so a writable grant of the
+	// same volume root is a contradiction that the policy build must reject.
+	if want := []string{grantVolume}; !slices.Equal(grants.RW, want) {
+		t.Fatalf("RW = %#v, want %#v", grants.RW, want)
+	}
+	if want := []string{grantVolume}; !slices.Equal(grants.RO, want) {
+		t.Fatalf("RO = %#v, want %#v", grants.RO, want)
+	}
+	_, err = buildMXCPolicy(mxcPolicyInput{Cwd: grantVolume, ReadWrite: grants.RW, ReadOnly: grants.RO})
+	if err == nil || !strings.Contains(err.Error(), "is both readwrite and readonly") {
+		t.Fatalf("policy error = %v, want an explicit both-lists rejection", err)
+	}
+}
+
+func TestMXCGrantsBuildPolicy(t *testing.T) {
+	tests := []struct {
+		name   string
+		mutate func(*mxcGrantInput)
+	}{
+		{"scoped readwrite", nil},
+		{"scoped readonly", func(in *mxcGrantInput) { in.ReadOnlyProject = true }},
+		{"unscoped readwrite", func(in *mxcGrantInput) { in.Scope = nil }},
+		{"unscoped readonly", func(in *mxcGrantInput) {
+			in.Scope = nil
+			in.ReadOnlyProject = true
+		}},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			in := mxcGrantTestInput()
+			if test.mutate != nil {
+				test.mutate(&in)
+			}
+			grants, err := computeMXCGrants(in)
+			if err != nil {
+				t.Fatalf("computeMXCGrants: %v", err)
+			}
+			if _, err := buildMXCPolicy(mxcPolicyInput{Cwd: in.Root, ReadWrite: grants.RW, ReadOnly: grants.RO}); err != nil {
+				t.Fatalf("buildMXCPolicy: %v", err)
+			}
+		})
+	}
+}
+
+func containsWindowsPath(paths []string, want string) bool {
+	key := windowsPathKey(want)
+	for _, path := range paths {
+		if windowsPathKey(path) == key {
+			return true
+		}
+	}
+	return false
 }
