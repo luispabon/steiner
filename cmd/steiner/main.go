@@ -50,7 +50,9 @@ func normalizeRootResumeArgsForCommand(args []string, cmd *cobra.Command) []stri
 	pendingValue := false
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
-		if arg == "--" || arg == "oneshot" {
+		// oneshot and the sandbox helpers parse their own arguments, so a
+		// --resume after them belongs to the subcommand.
+		if arg == "--" || arg == "oneshot" || arg == sandboxLaunchCommandName || arg == sandboxSelfTestCommandName {
 			normalized = append(normalized, args[i:]...)
 			break
 		}

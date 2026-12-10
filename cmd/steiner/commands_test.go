@@ -955,6 +955,21 @@ func TestNormalizeRootResumeArgs(t *testing.T) {
 			args: []string{"oneshot", "--resume", "run-id"},
 			want: []string{"oneshot", "--resume", "run-id"},
 		},
+		{
+			name: "sandbox launch arguments unchanged",
+			args: []string{"sandbox-launch", "--desktop", `WinSta0\steiner`, "--resume", "run-id"},
+			want: []string{"sandbox-launch", "--desktop", `WinSta0\steiner`, "--resume", "run-id"},
+		},
+		{
+			name: "sandbox self test arguments unchanged",
+			args: []string{"sandbox-selftest", "write", "", "--resume"},
+			want: []string{"sandbox-selftest", "write", "", "--resume"},
+		},
+		{
+			name: "root resume normalized before sandbox launch",
+			args: []string{"--resume", "session-id", "sandbox-launch", "--resume", "run-id"},
+			want: []string{"--resume=session-id", "sandbox-launch", "--resume", "run-id"},
+		},
 	}
 
 	for _, tt := range tests {

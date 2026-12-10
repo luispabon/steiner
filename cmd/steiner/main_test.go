@@ -1818,6 +1818,14 @@ func cliHelperMain() {
 		fmt.Fprint(os.Stdout, "{\"ok\":true,\"result\":{\"status\":\"ok\"}}")
 		return
 	}
+	// Sandbox helpers run through the real CLI entry point, so the caller
+	// observes the exit status the process boundary produces.
+	if len(os.Args) > 1 && (os.Args[1] == sandboxLaunchCommandName || os.Args[1] == sandboxSelfTestCommandName) {
+		if err := executeRootCommand(os.Args[1:]); err != nil {
+			os.Exit(1)
+		}
+		return
+	}
 	fmt.Fprint(os.Stdout, "{\"ok\":true,\"result\":null}")
 }
 
