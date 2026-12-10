@@ -172,7 +172,7 @@ func TestResolveMXCWindowsPathAliases(t *testing.T) {
 
 	t.Run("junction", func(t *testing.T) {
 		link := filepath.Join(root, "link")
-		out, err := exec.Command("cmd", "/c", "mklink", "/J", link, target).CombinedOutput()
+		out, err := exec.CommandContext(t.Context(), "cmd", "/c", "mklink", "/J", link, target).CombinedOutput()
 		if err != nil {
 			t.Skipf("mklink /J unavailable: %v (%s)", err, strings.TrimSpace(string(out)))
 		}
