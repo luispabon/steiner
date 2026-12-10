@@ -2,6 +2,7 @@ package sandbox
 
 import (
 	"encoding/json"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -105,6 +106,11 @@ func TestBuildMXCPolicyErrors(t *testing.T) {
 		{"relative readonly", mxcPolicyInput{Cwd: `C:\work`, ReadOnly: []string{`sub`}}, "mxc policy readonly path"},
 		{"same path both lists", mxcPolicyInput{Cwd: `C:\work`, ReadWrite: []string{`C:\work`}, ReadOnly: []string{`C:\work`}}, "is both readwrite and readonly"},
 		{"case and separator variant in both lists", mxcPolicyInput{Cwd: `C:\work`, ReadWrite: []string{`C:\work\proj`}, ReadOnly: []string{`c:/WORK/proj/`}}, "is both readwrite and readonly"},
+		{"extended alias of readwrite path", mxcPolicyInput{Cwd: `C:\work`, ReadWrite: []string{`C:\work\proj`}, ReadOnly: []string{`\\?\C:\work\proj`}}, "is both readwrite and readonly"},
+		{"plain alias of extended readwrite path", mxcPolicyInput{Cwd: `C:\work`, ReadWrite: []string{`\\?\C:\work\proj`}, ReadOnly: []string{`C:\Work\Proj\`}}, "is both readwrite and readonly"},
+		{"extended UNC alias of readwrite share path", mxcPolicyInput{Cwd: `C:\work`, ReadWrite: []string{`\\server\share\proj`}, ReadOnly: []string{`\\?\UNC\server\share\proj`}}, "is both readwrite and readonly"},
+		{"dot dot readwrite path", mxcPolicyInput{Cwd: `C:\work`, ReadWrite: []string{`C:\work\..\proj`}}, `has a ".." path component`},
+		{"device namespace readonly path", mxcPolicyInput{Cwd: `C:\work`, ReadOnly: []string{`\\.\pipe\mxc`}}, "mxc policy readonly path"},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -135,7 +141,11 @@ func TestWindowsVolumeRoot(t *testing.T) {
 		{`\\server\share`, `\\server\share\`, true},
 		{`\\server\share\`, `\\server\share\`, true},
 		{`\\?\C:\work`, `\\?\C:\`, true},
+		{`\\?\UNC\server\share`, `\\?\UNC\server\share\`, true},
 		{`\\?\UNC\server\share\x`, `\\?\UNC\server\share\`, true},
+		{`\\.\pipe\x`, "", false},
+		{`\\.\PhysicalDrive0`, "", false},
+		{`\\.\C:\x`, "", false},
 		{`\\server`, "", false},
 		{`\\`, "", false},
 		{`C:`, "", false},
@@ -149,5 +159,78 @@ func TestWindowsVolumeRoot(t *testing.T) {
 		if ok != test.ok || got != test.want {
 			t.Errorf("windowsVolumeRoot(%q) = %q, %v; want %q, %v", test.path, got, ok, test.want, test.ok)
 		}
+	}
+}
+
+func TestValidateWindowsAbsPath(t *testing.T) {
+	tests := []struct {
+		path string
+		want string // empty means the path is valid
+	}{
+		{`C:\work\proj`, ""},
+		{`C:\`, ""},
+		{`c:/work/`, ""},
+		{`C:\work\proj\`, ""},
+		{`\\server\share`, ""},
+		{`\\server\share\dir\`, ""},
+		{`\\?\C:\work`, ""},
+		{`\\?\C:\`, ""},
+		{`\\?\UNC\server\share\dir`, ""},
+		{"", "path is empty"},
+		{`work\proj`, "is not an absolute drive or UNC path"},
+		{`C:proj`, "is not an absolute drive or UNC path"},
+		{`\\server`, "is not an absolute drive or UNC path"},
+		{`\\.\pipe\mxc`, "is not an absolute drive or UNC path"},
+		{`\\.\PhysicalDrive0`, "is not an absolute drive or UNC path"},
+		{`\\.\C:\work`, "is not an absolute drive or UNC path"},
+		{`\\?\Volume{4c1b02c1}\work`, "is not an absolute drive or UNC path"},
+		{`\\?\GLOBALROOT\Device\C`, "is not an absolute drive or UNC path"},
+		{`C:\work\..\x`, `has a ".." path component`},
+		{`C:\work\.\x`, `has a "." path component`},
+		{`\\?\C:\work\..\x`, `has a ".." path component`},
+		{`\\?\UNC\server\share\..\x`, `has a ".." path component`},
+		{`C:\work\\x`, "has an empty path component"},
+		{`C:\\`, "has an empty path component"},
+		{`\\server\share\\x`, "has an empty path component"},
+	}
+	for _, test := range tests {
+		err := validateWindowsAbsPath(test.path)
+		switch {
+		case test.want == "" && err != nil:
+			t.Errorf("validateWindowsAbsPath(%q) = %v, want nil", test.path, err)
+		case test.want != "" && err == nil:
+			t.Errorf("validateWindowsAbsPath(%q) = nil, want an error containing %q", test.path, test.want)
+		case test.want != "" && !strings.Contains(err.Error(), test.want):
+			t.Errorf("validateWindowsAbsPath(%q) = %v, want an error containing %q", test.path, err, test.want)
+		}
+	}
+}
+
+func TestBuildMXCPolicyExtendedAliasIsOneTarget(t *testing.T) {
+	got, err := buildMXCPolicy(mxcPolicyInput{
+		Cwd:       `\\?\C:\work`,
+		ReadWrite: []string{`\\?\C:\work\proj`, `C:\work\proj`},
+		ReadOnly:  []string{`\\?\UNC\server\share\proj`, `\\server\share\proj`},
+	})
+	if err != nil {
+		t.Fatalf("buildMXCPolicy: %v", err)
+	}
+	var decoded mxcPolicy
+	if err := json.Unmarshal(got, &decoded); err != nil {
+		t.Fatalf("decode policy: %v", err)
+	}
+	if len(decoded.Filesystem.ReadWrite) != 1 || windowsPathKey(decoded.Filesystem.ReadWrite[0]) != windowsPathKey(`C:\work\proj`) {
+		t.Errorf("readwritePaths = %#v, want one entry for C:\\work\\proj", decoded.Filesystem.ReadWrite)
+	}
+	if len(decoded.Filesystem.ReadOnly) != 1 || windowsPathKey(decoded.Filesystem.ReadOnly[0]) != windowsPathKey(`\\server\share\proj`) {
+		t.Errorf("readonlyPaths = %#v, want one entry for \\\\server\\share\\proj", decoded.Filesystem.ReadOnly)
+	}
+	// The extended prefix is stripped for comparison only, so policy entries
+	// keep the spelling they were granted with.
+	if want := []string{`\\?\C:\work\proj`}; !reflect.DeepEqual(decoded.Filesystem.ReadWrite, want) {
+		t.Errorf("readwritePaths = %#v, want %#v", decoded.Filesystem.ReadWrite, want)
+	}
+	if decoded.Process.Cwd != `\\?\C:\work` {
+		t.Errorf("cwd = %q, want the granted spelling", decoded.Process.Cwd)
 	}
 }

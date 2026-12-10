@@ -149,22 +149,49 @@ func checkDistinctGrants(readWrite, readOnly []string) error {
 }
 
 // validateWindowsAbsPath reports whether p is an absolute Windows path: a
-// drive path (C:\...) or a UNC share (\\server\share...). Extended-length
-// (\\?\) forms are accepted because final paths from
-// GetFinalPathNameByHandle use them.
+// drive path (C:\...) or a UNC share (\\server\share...), plus the
+// extended-length drive and UNC forms (\\?\C:\..., \\?\UNC\...) that
+// final paths from GetFinalPathNameByHandle use. Win32 device namespaces
+// (\\.\..., and \\?\ forms that are not drive or UNC), "." and ".."
+// components, and empty interior components are rejected so one target cannot
+// be spelled two ways. It checks syntax only and never touches the filesystem.
 func validateWindowsAbsPath(p string) error {
 	if p == "" {
 		return errors.New("path is empty")
 	}
-	if _, ok := windowsVolumeRoot(p); !ok {
+	normalized := strings.ReplaceAll(p, "/", `\`)
+	root, ok := windowsVolumeRoot(normalized)
+	if !ok {
 		return fmt.Errorf("path %q is not an absolute drive or UNC path", p)
+	}
+	tail := ""
+	if len(normalized) > len(root) {
+		tail = normalized[len(root):]
+	}
+	if tail == "" {
+		// The volume root itself, with or without its trailing separator.
+		return nil
+	}
+	// One trailing separator terminates a directory path.
+	tail = strings.TrimSuffix(tail, `\`)
+	if tail == "" {
+		return fmt.Errorf("path %q has an empty path component", p)
+	}
+	for _, part := range strings.Split(tail, `\`) {
+		switch part {
+		case "":
+			return fmt.Errorf("path %q has an empty path component", p)
+		case ".", "..":
+			return fmt.Errorf("path %q has a %q path component", p, part)
+		}
 	}
 	return nil
 }
 
 // windowsVolumeRoot returns the volume root of an absolute Windows path: "C:\"
 // for drive paths and "\\server\share\" for UNC shares, keeping any
-// extended-length prefix. ok is false for relative or incomplete paths.
+// extended-length prefix. ok is false for relative or incomplete paths and for
+// Win32 device namespaces such as `\\.\pipe\x`.
 func windowsVolumeRoot(p string) (string, bool) {
 	normalized := strings.ReplaceAll(p, "/", `\`)
 	prefix := ""
@@ -174,11 +201,8 @@ func windowsVolumeRoot(p string) (string, bool) {
 	case strings.HasPrefix(normalized, `\\?\`):
 		prefix, normalized = `\\?\`, normalized[len(`\\?\`):]
 	}
-	if len(normalized) >= 2 && isWindowsDriveLetter(normalized[0]) && normalized[1] == ':' {
-		if len(normalized) < 3 || normalized[2] != '\\' {
-			return "", false
-		}
-		return prefix + string(normalized[0]) + `:\`, true
+	if root, ok := windowsDriveRoot(normalized); ok {
+		return prefix + root, true
 	}
 	if prefix == `\\?\` {
 		return "", false
@@ -193,7 +217,20 @@ func windowsVolumeRoot(p string) (string, bool) {
 	if len(parts) < 2 || parts[0] == "" || parts[1] == "" {
 		return "", false
 	}
+	// "." and "?" open Win32 device namespaces (\\.\pipe\x), not UNC shares.
+	if parts[0] == "." || parts[0] == "?" {
+		return "", false
+	}
 	return prefix + parts[0] + `\` + parts[1] + `\`, true
+}
+
+// windowsDriveRoot returns "C:\" for a path body that starts with a drive
+// designator followed by a separator.
+func windowsDriveRoot(p string) (string, bool) {
+	if len(p) < 3 || !isWindowsDriveLetter(p[0]) || p[1] != ':' || p[2] != '\\' {
+		return "", false
+	}
+	return string(p[0]) + `:\`, true
 }
 
 func isWindowsDriveLetter(c byte) bool {
@@ -216,9 +253,25 @@ func cleanWindowsPath(p string) string {
 	return root + strings.Trim(cleaned[len(root):], `\`)
 }
 
-// windowsPathKey is the comparison form for dedupe and overlap checks.
+// windowsPathKey is the comparison form for dedupe and overlap checks: case
+// folded, separators and root spelling normalized, with a recognized
+// extended-length prefix stripped so a path and its \\?\ alias compare equal.
+// The strip applies to this key only; policy and grant lists keep the spelling
+// they were given.
 func windowsPathKey(p string) string {
-	return strings.ToLower(cleanWindowsPath(p))
+	return strings.ToLower(plainWindowsPath(cleanWindowsPath(p)))
+}
+
+// plainWindowsPath strips a recognized extended-length prefix: \\?\C:\x
+// becomes C:\x and \\?\UNC\server\share\x becomes \\server\share\x.
+func plainWindowsPath(p string) string {
+	switch {
+	case strings.HasPrefix(p, `\\?\UNC\`):
+		return `\\` + p[len(`\\?\UNC\`):]
+	case strings.HasPrefix(p, `\\?\`):
+		return p[len(`\\?\`):]
+	}
+	return p
 }
 
 // dedupeWindowsPaths cleans, case-insensitively de-duplicates and sorts paths
@@ -231,7 +284,7 @@ func dedupeWindowsPaths(paths []string) []string {
 	out := make([]string, 0, len(paths))
 	for _, path := range paths {
 		cleaned := cleanWindowsPath(path)
-		key := strings.ToLower(cleaned)
+		key := windowsPathKey(cleaned)
 		if _, ok := seen[key]; ok {
 			continue
 		}
