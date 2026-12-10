@@ -25,7 +25,7 @@ is authoritative.
 | --- | --- | --- |
 | Microsoft eXecution Container launcher (wxc-exec.exe) | 1.2.0 | MIT |
 
-## Go standard library and runtime (go1.26.11)
+## Go standard library and runtime (go1.26.12)
 
 ### LICENSE
 
