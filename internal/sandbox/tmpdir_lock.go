@@ -127,9 +127,14 @@ func (o tmpDirOwnership) release() {
 // tmpDirOwnershipAcquire takes the platform ownership of dir, replacing
 // previous. locksDir is the protected directory holding coordination lock files
 // and is empty where the directory lock itself is the liveness signal. The
-// implementation releases previous once the new ownership is in place, and
-// earlier when the platform cannot hold both: Windows cannot lock one liveness
-// lock file twice, so it releases previous first. The caller releases previous
+// returned ownership is what the caller holds once the call returns, whether or
+// not it succeeded: the new hold on success, previous while the platform left it
+// in place, and the zero ownership once previous was released and no replacement
+// could be taken, so a failed replacement never leaves released handles stored
+// as if they still protected the directory. The implementation releases
+// previous once the new ownership is in place, and earlier when the platform
+// cannot hold both: Windows cannot lock one liveness lock file twice, so it
+// releases previous after taking the parent lock. The caller releases previous
 // again after verifying the new ownership, which is a no-op for holds that are
 // already closed.
 //
@@ -138,10 +143,10 @@ func (o tmpDirOwnership) release() {
 // protocol.
 var tmpDirOwnershipAcquire = acquireTmpDirOwnershipDefault
 
-func acquireTmpDirOwnershipDefault(dir, _ string, _ tmpDirOwnership) (tmpDirOwnership, error) {
+func acquireTmpDirOwnershipDefault(dir, _ string, previous tmpDirOwnership) (tmpDirOwnership, error) {
 	owner, err := tmpDirLockAcquire(dir)
 	if err != nil {
-		return tmpDirOwnership{}, err
+		return previous, err
 	}
 	return tmpDirOwnership{owner: owner}, nil
 }
@@ -149,16 +154,17 @@ func acquireTmpDirOwnershipDefault(dir, _ string, _ tmpDirOwnership) (tmpDirOwne
 // tmpDirRecreate recreates a missing session tmp directory and takes ownership
 // of it. Platforms that serialise creation through a parent lock do both in one
 // critical section, so a concurrent orphan sweep never sees the directory
-// without its liveness lock.
+// without its liveness lock. A failure reports the ownership that remains on the
+// same terms as tmpDirOwnershipAcquire.
 var tmpDirRecreate = recreateTmpDirDefault
 
 func recreateTmpDirDefault(root, dir, locksDir string, previous tmpDirOwnership) (tmpDirOwnership, error) {
 	if err := EnsureDirectoryPath(root, dir); err != nil {
-		return tmpDirOwnership{}, fmt.Errorf("recreate sandbox tmp dir: %w", err)
+		return previous, fmt.Errorf("recreate sandbox tmp dir: %w", err)
 	}
 	ownership, err := tmpDirOwnershipAcquire(dir, locksDir, previous)
 	if err != nil {
-		return tmpDirOwnership{}, fmt.Errorf("lock recreated sandbox tmp dir: %w", err)
+		return ownership, fmt.Errorf("lock recreated sandbox tmp dir: %w", err)
 	}
 	return ownership, nil
 }

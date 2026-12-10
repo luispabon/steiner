@@ -112,6 +112,7 @@ func (s *Sandbox) reprovisionTmpDirLocked() error {
 	previous := s.tmpDirOwnershipLocked()
 	next, err := tmpDirRecreate(s.root, s.tmpDir, s.tmpLocksDir, previous)
 	if err != nil {
+		s.restoreTmpDirOwnershipLocked(next)
 		return s.tmpDirLockErrorLocked(err)
 	}
 	return s.installTmpDirOwnershipLocked(next, previous)
@@ -125,9 +126,17 @@ func (s *Sandbox) adoptTmpDirLockLocked() error {
 	previous := s.tmpDirOwnershipLocked()
 	next, err := tmpDirOwnershipAcquire(s.tmpDir, s.tmpLocksDir, previous)
 	if err != nil {
+		s.restoreTmpDirOwnershipLocked(next)
 		return s.tmpDirLockErrorLocked(err)
 	}
 	return s.installTmpDirOwnershipLocked(next, previous)
+}
+
+// restoreTmpDirOwnershipLocked records the hold that remains after a failed
+// acquisition, so a hold the platform already released is not stored as if it
+// still protected the directory. The caller must hold tmpMu.
+func (s *Sandbox) restoreTmpDirOwnershipLocked(remaining tmpDirOwnership) {
+	s.tmpLock, s.tmpLiveness = remaining.owner, remaining.liveness
 }
 
 // tmpDirOwnershipLocked returns the holds the Sandbox currently has on its tmp
