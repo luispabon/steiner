@@ -51,8 +51,9 @@ func normalizeRootResumeArgsForCommand(args []string, cmd *cobra.Command) []stri
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
 		// oneshot and the sandbox helpers parse their own arguments, so a
-		// --resume after them belongs to the subcommand.
-		if arg == "--" || arg == "oneshot" || arg == sandboxLaunchCommandName || arg == sandboxSelfTestCommandName {
+		// --resume after them belongs to the subcommand. A helper name consumed
+		// as a root flag's value is a value, not a command boundary.
+		if arg == "--" || arg == "oneshot" || (!pendingValue && (arg == sandboxLaunchCommandName || arg == sandboxSelfTestCommandName)) {
 			normalized = append(normalized, args[i:]...)
 			break
 		}
