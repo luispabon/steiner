@@ -12,6 +12,11 @@ on:
         required: false
         default: ""
         type: string
+      embed_mxc:
+        description: "Embed the pinned MXC launcher and build Windows with -tags mxcembed"
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: read
@@ -85,25 +90,25 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y upx-ucl
 
-      # The Windows binary embeds the pinned MXC launcher, which is not in the
-      # repo. The release zip is large and immutable, so cache it at a fixed
-      # runner path under its pinned digest; no fallback keys, a stale archive
-      # must not be reused.
+      # Release Windows binaries embed the pinned MXC launcher, which is not in
+      # the repo; dev builds leave it out. The release zip is large and
+      # immutable, so cache it at a fixed runner path under its pinned digest;
+      # no fallback keys, a stale archive must not be reused.
       - name: Restore MXC release zip
-        if: matrix.os == 'windows'
+        if: matrix.os == 'windows' && inputs.embed_mxc
         uses: actions/cache@v5
         with:
           path: ${{ runner.temp }}/mxc-release-binaries.zip
           key: mxc-release-binaries-0b90248f8bcf84e955ca411dd63b23892a114d5b8819d8c1506caebafa78c79f
 
       - name: Stage MXC launcher
-        if: matrix.os == 'windows'
+        if: matrix.os == 'windows' && inputs.embed_mxc
         env:
           MXC_ZIP: ${{ runner.temp }}/mxc-release-binaries.zip
         run: make mxc-launcher MXC_CACHE_ZIP="${MXC_ZIP}"
 
       - name: Vet (windows, mxcembed)
-        if: matrix.os == 'windows'
+        if: matrix.os == 'windows' && inputs.embed_mxc
         run: GOOS=windows GOARCH=amd64 go vet -tags mxcembed ./internal/sandbox/
 
       - name: Build
@@ -116,7 +121,7 @@ jobs:
           VERSION="${VERSION#v}"
           if [ "${{ matrix.os }}" = "linux" ]; then
             CGO_ENABLED=${{ matrix.cgo_enabled }} GOOS=${{ matrix.os }} GOARCH=${{ matrix.arch }} go build -ldflags="-s -w -X main.version=${VERSION}" -trimpath -o "dist/${BINARY}" ./cmd/steiner
-          elif [ "${{ matrix.os }}" = "windows" ]; then
+          elif [ "${{ matrix.os }}" = "windows" ] && [ "${{ inputs.embed_mxc }}" = "true" ]; then
             GOOS=${{ matrix.os }} GOARCH=${{ matrix.arch }} go build -tags mxcembed -ldflags="-s -w -X main.version=${VERSION}" -trimpath -o "dist/${BINARY}" ./cmd/steiner
           else
             GOOS=${{ matrix.os }} GOARCH=${{ matrix.arch }} go build -ldflags="-s -w -X main.version=${VERSION}" -trimpath -o "dist/${BINARY}" ./cmd/steiner

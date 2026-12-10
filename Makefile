@@ -53,10 +53,10 @@ build-binaries-dev:
 # MXC_CACHE_ZIP names a cached copy of that zip; it is reused only when its
 # digest matches, and written after a validated fresh download so CI can keep it
 # with actions/cache.
-MXC_VERSION ?= 1.2.0
-MXC_ZIP_URL ?= https://github.com/microsoft/mxc/releases/download/v$(MXC_VERSION)/mxc-release-binaries.zip
-MXC_ZIP_SHA256 ?= 0b90248f8bcf84e955ca411dd63b23892a114d5b8819d8c1506caebafa78c79f
-MXC_EXE_SHA256 ?= 9c2b91cee2a44e11b0b34a625effdbdfc241352385f720f2b309309289425f81
+MXC_VERSION := 1.2.0
+MXC_ZIP_URL := https://github.com/microsoft/mxc/releases/download/v$(MXC_VERSION)/mxc-release-binaries.zip
+MXC_ZIP_SHA256 := 0b90248f8bcf84e955ca411dd63b23892a114d5b8819d8c1506caebafa78c79f
+MXC_EXE_SHA256 := 9c2b91cee2a44e11b0b34a625effdbdfc241352385f720f2b309309289425f81
 MXC_LAUNCHER_DEST := internal/sandbox/mxcbin/wxc-exec.exe
 
 mxc-launcher:
