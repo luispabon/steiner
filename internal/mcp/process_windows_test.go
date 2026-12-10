@@ -31,19 +31,23 @@ const (
 	treeHelperHandshakeOnce = "handshake-once"
 	treeHelperProtoMismatch = "proto-mismatch"
 	treeHelperToolsFail     = "tools-fail"
+	treeHelperFinalLine     = "final-line"
 	treeHelperGrandchild    = "grandchild"
 )
 
 // TestMCPTreeHelperProcess is the re-exec target for the Windows process-tree
 // tests: root waits on stdin before spawning a grandchild, server modes are a
 // minimal MCP peer that spawns a grandchild after the transport attached the
-// job, and grandchild sleeps until the job kills it.
+// job, the final-line mode writes one line and exits, and grandchild sleeps
+// until the job kills it.
 func TestMCPTreeHelperProcess(t *testing.T) {
 	switch mode := os.Getenv(treeHelperEnv); mode {
 	case treeHelperRoot:
 		treeRootHelper()
 	case treeHelperServer, treeHelperStall, treeHelperHandshakeFail, treeHelperHandshakeOnce, treeHelperProtoMismatch, treeHelperToolsFail:
 		treeServerHelper(mode)
+	case treeHelperFinalLine:
+		treeFinalLineHelper()
 	case treeHelperGrandchild:
 		for {
 			time.Sleep(time.Hour)
@@ -51,6 +55,14 @@ func TestMCPTreeHelperProcess(t *testing.T) {
 	default:
 		t.Skip("helper process only")
 	}
+}
+
+// treeFinalLineHelper writes one NDJSON line and exits without reading stdin, so
+// the line is still readable after the process owner's sole Wait returns.
+func treeFinalLineHelper() {
+	treeRecordPID("root", os.Getpid())
+	fmt.Println(`{"jsonrpc":"2.0","method":"notifications/final","params":{}}`)
+	os.Exit(0)
 }
 
 func treeRootHelper() {
