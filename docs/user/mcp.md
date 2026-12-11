@@ -21,7 +21,7 @@ mcp:
       url: https://learn.microsoft.com/api/mcp
 ```
 
-The transport defaults to `stdio` and approval to `ask`. The `env` map is passed to a stdio server as declared, not as inherited host state: the sandbox environment filter never strips it, its entries reach the server once, and they are placed after the sandbox's own variables, so an `env` entry wins over a variable of the same name. Use it for the server's API keys. HTTP servers take `headers` instead.
+The transport defaults to `stdio` and approval to `ask`. On Linux and Windows, the sandbox environment filter does not strip the stdio server's configured `env` entries: they are applied after the sandbox's own variables, so a configured entry wins over a variable of the same name. On Linux, the Docker restriction can still unset `DOCKER_HOST`. Use `env` for the server's API keys. HTTP servers take `headers` instead.
 
 Tools register as `mcp__<server>__<tool>`. Use `steiner tools` or `/mcp` to inspect available tools.
 
@@ -51,7 +51,7 @@ In `--exec`, calls that need approval prompt through the terminal or stdin. [One
 
 ## Sandboxing
 
-When the sandbox is active, stdio servers run inside it with network access, a read-only project, and the read-only host filesystem. Remote HTTP servers run elsewhere and are not sandboxed. See [Sandboxing](sandboxing.md).
+When the sandbox is active, stdio servers run inside it with network access, a read-only project, and the read-only host filesystem. Remote HTTP servers run elsewhere and are not sandboxed. See [Sandboxing](sandboxing.md), including the [Windows sandbox](sandboxing.md#windows).
 
 ## Startup and failures
 
