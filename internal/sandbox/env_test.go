@@ -2,6 +2,7 @@ package sandbox
 
 import (
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -415,6 +416,215 @@ func TestWindowsSandboxEnv_CacheDefaults(t *testing.T) {
 				if count != 1 || value != want.value {
 					t.Errorf("%s = %q (count %d), want %q in %v", want.name, value, count, want.value, got)
 				}
+			}
+		})
+	}
+}
+
+// envFoldCounts returns how many entries set each case-insensitive env name.
+func envFoldCounts(env []string) map[string]int {
+	counts := make(map[string]int, len(env))
+	for _, kv := range env {
+		if name, _, ok := strings.Cut(kv, "="); ok {
+			counts[strings.ToUpper(name)]++
+		}
+	}
+	return counts
+}
+
+func TestSandboxEnvFor_ScopedGitConfigCase(t *testing.T) {
+	gitDefaults := func(first int) []string {
+		return []string{
+			"GIT_CONFIG_COUNT=" + strconv.Itoa(first+2),
+			"GIT_CONFIG_KEY_" + strconv.Itoa(first) + "=gc.auto",
+			"GIT_CONFIG_VALUE_" + strconv.Itoa(first) + "=0",
+			"GIT_CONFIG_KEY_" + strconv.Itoa(first+1) + "=maintenance.auto",
+			"GIT_CONFIG_VALUE_" + strconv.Itoa(first+1) + "=false",
+		}
+	}
+	tests := []struct {
+		name      string
+		foldCase  bool
+		env       []string
+		inherited []string
+		want      []string
+	}{
+		{
+			// The default filter drops every Git config entry, so Windows must
+			// restore them by case-insensitive name and read the count the same way.
+			name:     "windows restores mixed-case entries above the folded count",
+			foldCase: true,
+			env:      []string{`PATH=C:\bin`},
+			inherited: []string{
+				`PATH=C:\bin`,
+				`Git_Config_Count=1`,
+				`git_config_key_0=user.name`,
+				`Git_Config_Value_0=me`,
+			},
+			want: append([]string{
+				`PATH=C:\bin`,
+				`Git_Config_Count=1`,
+				`git_config_key_0=user.name`,
+				`Git_Config_Value_0=me`,
+			}, gitDefaults(1)...),
+		},
+		{
+			// Pass-through keeps the mixed-case entries; the generated indices
+			// must still start above the count they declare.
+			name:     "windows passthrough counts every spelling",
+			foldCase: true,
+			env: []string{
+				`git_config_count=2`,
+				`GIT_CONFIG_KEY_0=core.pager`,
+				`GIT_CONFIG_VALUE_0=less`,
+				`git_config_key_1=user.name`,
+				`GIT_CONFIG_VALUE_1=me`,
+			},
+			inherited: []string{
+				`git_config_count=2`,
+				`GIT_CONFIG_KEY_0=core.pager`,
+				`GIT_CONFIG_VALUE_0=less`,
+				`git_config_key_1=user.name`,
+				`GIT_CONFIG_VALUE_1=me`,
+			},
+			want: append([]string{
+				`git_config_count=2`,
+				`GIT_CONFIG_KEY_0=core.pager`,
+				`GIT_CONFIG_VALUE_0=less`,
+				`git_config_key_1=user.name`,
+				`GIT_CONFIG_VALUE_1=me`,
+			}, gitDefaults(2)...),
+		},
+		{
+			name:      "windows explicit entry wins over another spelling",
+			foldCase:  true,
+			env:       []string{`GIT_CONFIG_COUNT=1`, `PATH=C:\bin`},
+			inherited: []string{`git_config_count=9`, `Git_Config_Key_0=user.name`},
+			want: append([]string{
+				`GIT_CONFIG_COUNT=1`,
+				`PATH=C:\bin`,
+				`Git_Config_Key_0=user.name`,
+			}, gitDefaults(1)...),
+		},
+		{
+			// Restoring every inherited spelling lets the policy-env
+			// normalization keep the last one, as Windows resolves the name.
+			name:      "windows restores every inherited spelling",
+			foldCase:  true,
+			env:       []string{},
+			inherited: []string{`GIT_CONFIG_COUNT=1`, `git_config_count=2`},
+			want:      append([]string{`GIT_CONFIG_COUNT=1`, `git_config_count=2`}, gitDefaults(2)...),
+		},
+		{
+			name:     "linux stays case-sensitive",
+			foldCase: false,
+			env:      []string{`PATH=/bin`},
+			inherited: []string{
+				`PATH=/bin`,
+				`Git_Config_Count=4`,
+				`git_config_key_0=user.name`,
+				`GIT_CONFIG_COUNT=1`,
+			},
+			want: append([]string{`PATH=/bin`, `GIT_CONFIG_COUNT=1`}, gitDefaults(1)...),
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := sandboxEnvFor(tt.foldCase, tt.env, tt.inherited, true); !slices.Equal(got, tt.want) {
+				t.Errorf("sandboxEnvFor = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestSandboxEnvFor_UnscopedIgnoresGitConfig(t *testing.T) {
+	env := []string{`PATH=C:\bin`}
+	inherited := []string{`Git_Config_Count=1`, `git_config_key_0=user.name`}
+	for _, foldCase := range []bool{false, true} {
+		if got := sandboxEnvFor(foldCase, env, inherited, false); !slices.Equal(got, env) {
+			t.Errorf("unscoped sandboxEnvFor(foldCase=%v) = %q, want %q", foldCase, got, env)
+		}
+	}
+}
+
+// TestSandboxEnvFor_WindowsAllowlistedGitConfig drives the mixed-case entries
+// through the Windows filter first, so both the explicit allowlist and
+// pass-through reach the scoped additions the same way they do in production.
+func TestSandboxEnvFor_WindowsAllowlistedGitConfig(t *testing.T) {
+	inherited := []string{
+		`PATH=C:\bin`,
+		`Git_Config_Count=2`,
+		`git_config_key_0=core.pager`,
+		`GIT_CONFIG_VALUE_0=less`,
+		`git_config_key_1=user.name`,
+		`Git_Config_Value_1=me`,
+	}
+	allowed := filterEnvFor("windows", inherited, EnvPolicy{Extra: []string{"GIT_CONFIG_*"}})
+	if len(allowed) != len(inherited) {
+		t.Fatalf("explicit allowlist dropped entries: %q", allowed)
+	}
+	env := normalizeWindowsEnv(sandboxEnvFor(true, allowed, inherited, true))
+	value, count := lookupEnvFold(env, "GIT_CONFIG_COUNT")
+	if count != 1 || value != "4" {
+		t.Errorf("GIT_CONFIG_COUNT = %q (count %d), want 4 once in %q", value, count, env)
+	}
+	for name, want := range map[string]string{
+		"GIT_CONFIG_KEY_0":   "core.pager",
+		"GIT_CONFIG_VALUE_0": "less",
+		"GIT_CONFIG_KEY_1":   "user.name",
+		"GIT_CONFIG_VALUE_1": "me",
+		"GIT_CONFIG_KEY_2":   "gc.auto",
+		"GIT_CONFIG_VALUE_2": "0",
+		"GIT_CONFIG_KEY_3":   "maintenance.auto",
+		"GIT_CONFIG_VALUE_3": "false",
+	} {
+		if got, n := lookupEnvFold(env, name); n != 1 || got != want {
+			t.Errorf("%s = %q (count %d), want %q once in %q", name, got, n, want, env)
+		}
+	}
+}
+
+func TestNormalizeWindowsEnv(t *testing.T) {
+	tests := []struct {
+		name string
+		env  []string
+		want []string
+	}{
+		{
+			name: "last value wins and keeps its spelling",
+			env:  []string{`Path=C:\bin`, `PATH=C:\Windows`, `Path=C:\final`},
+			want: []string{`Path=C:\final`},
+		},
+		{
+			name: "surviving entries keep their order",
+			env:  []string{`A=1`, `b=2`, `a=3`, `C=4`},
+			want: []string{`b=2`, `a=3`, `C=4`},
+		},
+		{
+			name: "special names are compared literally",
+			env:  []string{`GIT_CONFIG_KEY_1=one`, `GIT_CONFIG_KEY_01=two`, `git_config_key_1=three`},
+			want: []string{`GIT_CONFIG_KEY_01=two`, `git_config_key_1=three`},
+		},
+		{
+			name: "value text is preserved",
+			env:  []string{`TEMP=C:\x y\z`, `temp=C:\x y\z `},
+			want: []string{`temp=C:\x y\z `},
+		},
+		{
+			name: "entries without a name are kept",
+			env:  []string{`NOEQUALS`, `NOEQUALS`, `A=1`},
+			want: []string{`NOEQUALS`, `NOEQUALS`, `A=1`},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			input := slices.Clone(tt.env)
+			got := normalizeWindowsEnv(tt.env)
+			if !slices.Equal(got, tt.want) {
+				t.Errorf("normalizeWindowsEnv = %q, want %q", got, tt.want)
+			}
+			if !slices.Equal(tt.env, input) {
+				t.Errorf("normalizeWindowsEnv mutated its input: %q, want %q", tt.env, input)
 			}
 		})
 	}

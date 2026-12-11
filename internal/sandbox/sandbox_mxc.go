@@ -296,17 +296,20 @@ func validateMXCRuntime(rt *mxcRuntime, tmpDir string, cmd *exec.Cmd) error {
 }
 
 // mxcPolicyEnv builds the child environment for the policy: the Windows
-// allowlist filter, scoped Git additions, the Windows TEMP/TMP/cache overrides,
-// then the caller's entries last so they win.
+// allowlist filter, scoped Git additions with case-insensitive names, the
+// Windows TEMP/TMP/cache overrides, then the caller's entries last so they
+// win. The result is normalized to one entry per case-insensitive name, which
+// is how Windows resolves the environment, so the caller's spelling wins over
+// a default or recovered entry of the same name.
 func (s *Sandbox) mxcPolicyEnv(inherited, extraEnv []string) []string {
 	if inherited == nil {
 		inherited = os.Environ()
 	}
 	sandboxHome := filepath.Join(s.root, ".steiner", "home")
 	filtered := filterEnvFor("windows", inherited, s.envPolicy)
-	scoped := sandboxEnv(filtered, inherited, s.scope != nil)
+	scoped := sandboxEnvFor(true, filtered, inherited, s.scope != nil)
 	env := windowsSandboxEnv(scoped, s.tmpDir, privateCacheDir(sandboxHome), s.cfg.BindHostCache)
-	return append(env, extraEnv...)
+	return normalizeWindowsEnv(append(env, extraEnv...))
 }
 
 // mxcLaunchCommand builds the helper command that starts the launcher with the
