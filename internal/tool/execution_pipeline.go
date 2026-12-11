@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 
 	"github.com/luispabon/steiner/internal/config"
@@ -220,7 +221,7 @@ func (e *Executor) executeTool(ctx context.Context, ec *executionContext) (any, 
 		if err != nil {
 			return result, err
 		}
-		if e.approver != nil && e.sandbox.Enabled() {
+		if e.denialHandlingEnabled(runtime.GOOS) {
 			return e.handleBashDenial(ctx, ec, result)
 		}
 		return result, nil

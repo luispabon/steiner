@@ -69,8 +69,47 @@ func TestIsSandboxDenial(t *testing.T) {
 	}
 }
 
+func TestSandboxDenialGuidanceMessage(t *testing.T) {
+	tests := []struct {
+		goos string
+		want string
+	}{
+		{goos: "windows", want: "\nAdd a sandbox.host_mounts entry in .steiner/config.yaml or re-run with --unsafe"},
+		{goos: "linux", want: "\nAdd a sandbox.host_mount in .steiner/config.yaml or re-run with --unsafe"},
+	}
+	for _, tc := range tests {
+		if got := sandboxDenialGuidanceMessage(tc.goos); got != tc.want {
+			t.Errorf("sandboxDenialGuidanceMessage(%q) = %q, want %q", tc.goos, got, tc.want)
+		}
+	}
+}
+
+func TestDenialHandlingEnabled(t *testing.T) {
+	tests := []struct {
+		name     string
+		goos     string
+		approver ApprovalResponder
+		sandbox  SandboxWrapper
+		want     bool
+	}{
+		{name: "linux approver with sandbox", goos: "linux", approver: &mockApprover{}, sandbox: &testSandbox{}, want: true},
+		{name: "windows guidance without approver", goos: "windows", sandbox: &testSandbox{}, want: true},
+		{name: "linux without approver", goos: "linux", sandbox: &testSandbox{}, want: false},
+		{name: "windows unsandboxed without approver", goos: "windows", sandbox: Unsandboxed{}, want: false},
+		{name: "linux unsandboxed with approver", goos: "linux", approver: &mockApprover{}, sandbox: Unsandboxed{}, want: false},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			executor := NewExecutor(nil, config.Config{}, tc.approver, t.TempDir(), "", tc.sandbox)
+			if got := executor.denialHandlingEnabled(tc.goos); got != tc.want {
+				t.Fatalf("denialHandlingEnabled(%q) = %v, want %v", tc.goos, got, tc.want)
+			}
+		})
+	}
+}
+
 func TestHandleBashDenialForOS_WindowsAppendsGuidanceOnly(t *testing.T) {
-	const denialGuidance = "\nAdd a sandbox.host_mount in .steiner/config.yaml or re-run with --unsafe"
+	const denialGuidance = "\nAdd a sandbox.host_mounts entry in .steiner/config.yaml or re-run with --unsafe"
 	const sshGuidance = "\nSSH failed because OpenSSH rejected config ownership inside the sandbox.\nThe command was not rerun outside the sandbox."
 	tests := []struct {
 		name     string
@@ -131,7 +170,7 @@ func TestHandleBashDenialForOS_WindowsReadOnlyAppendsGuidanceOnly(t *testing.T) 
 	if !ok {
 		t.Fatalf("result type = %T, want *mockBashResult", result)
 	}
-	if want := output + "\nAdd a sandbox.host_mount in .steiner/config.yaml or re-run with --unsafe"; br.output != want {
+	if want := output + "\nAdd a sandbox.host_mounts entry in .steiner/config.yaml or re-run with --unsafe"; br.output != want {
 		t.Fatalf("output = %q, want %q", br.output, want)
 	}
 }

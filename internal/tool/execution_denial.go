@@ -24,6 +24,16 @@ func sandboxDenialGuidanceOnly(goos string) bool {
 	return goos == "windows"
 }
 
+// sandboxDenialGuidanceMessage returns the guidance appended for goos. A
+// Windows sandbox takes the host_mounts list, so the Windows text names it;
+// the Linux text is unchanged.
+func sandboxDenialGuidanceMessage(goos string) string {
+	if sandboxDenialGuidanceOnly(goos) {
+		return "\nAdd a sandbox.host_mounts entry in .steiner/config.yaml or re-run with --unsafe"
+	}
+	return "\nAdd a sandbox.host_mount in .steiner/config.yaml or re-run with --unsafe"
+}
+
 // isSSHConfigOwnershipDenial reports whether OpenSSH rejected a config file
 // because the ownership or permissions were not acceptable.
 func isSSHConfigOwnershipDenial(output string) bool {
@@ -45,6 +55,13 @@ func extractDeniedPath(output string) string {
 		}
 	}
 	return ""
+}
+
+// denialHandlingEnabled reports whether a bash handler result should be checked
+// for a sandbox denial. Sandboxing must be active, and either an approver can
+// gate the rerun or the platform answers with guidance only.
+func (e *Executor) denialHandlingEnabled(goos string) bool {
+	return e.sandbox.Enabled() && (e.approver != nil || sandboxDenialGuidanceOnly(goos))
 }
 
 // handleBashDenial checks whether a bash handler result represents a sandbox
@@ -77,7 +94,7 @@ func (e *Executor) handleBashDenialForOS(ctx context.Context, ec *executionConte
 			Output:            output,
 			Reason:            "command blocked by sandbox",
 			GrantInstructions: "Add a sandbox.host_mount in .steiner/config.yaml or re-run with --unsafe",
-			DenialMessage:     "\nAdd a sandbox.host_mount in .steiner/config.yaml or re-run with --unsafe",
+			DenialMessage:     sandboxDenialGuidanceMessage(goos),
 		}
 	case isSSHConfigOwnershipDenial(output):
 		// The SSH ownership rejection is stderr-based too, so Windows answers it
