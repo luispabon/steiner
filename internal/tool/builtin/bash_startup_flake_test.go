@@ -60,16 +60,17 @@ func TestBashSessionFailureNotice(t *testing.T) {
 	}
 }
 
-// startFixtureSession starts a session whose shell launch is replaced by a
-// benign bash script, so a test controls the streams and the exit status.
-func startFixtureSession(t *testing.T, script string, ownStreams bool, launches *atomic.Int32) *BashSession {
+// startFixtureSession starts an owned-stream session whose shell launch is
+// replaced by a benign bash script, so a test controls the streams and the exit
+// status.
+func startFixtureSession(t *testing.T, script string, launches *atomic.Int32) *BashSession {
 	t.Helper()
 	launch, err := resolveBashLaunch("")
 	if err != nil {
 		t.Skipf("bash unavailable: %v", err)
 	}
 	s := NewBashSession()
-	s.ownStreams = ownStreams
+	s.ownStreams = true
 	s.CommandWrapper = func(*exec.Cmd) (*exec.Cmd, error) {
 		launches.Add(1)
 		return exec.CommandContext(context.Background(), launch.Path, "-c", script), nil
@@ -85,7 +86,7 @@ func startFixtureSession(t *testing.T, script string, ownStreams bool, launches 
 // natural status is collected.
 func TestBashSessionKeepsNaturalExitAfterStreamEOF(t *testing.T) {
 	var launches atomic.Int32
-	s := startFixtureSession(t, "exec 1>&- 2>&-; sleep 0.05; exit 7", true, &launches)
+	s := startFixtureSession(t, "exec 1>&- 2>&-; sleep 0.05; exit 7", &launches)
 
 	if _, _, _, _, err := s.execute(context.Background(), "echo hi"); err == nil {
 		t.Fatal("execute returned no error for a shell that closed its streams")
@@ -145,7 +146,7 @@ func TestBashSessionObservesStdoutMarkerDespiteStderrFailure(t *testing.T) {
 // for the descendant.
 func TestBashSessionHeldStreamKeepsNaturalStatus(t *testing.T) {
 	var launches atomic.Int32
-	s := startFixtureSession(t, "sleep 3 & exec 1>&- 2>&-; exit 3", true, &launches)
+	s := startFixtureSession(t, "sleep 3 & exec 1>&- 2>&-; exit 3", &launches)
 
 	start := time.Now()
 	if _, _, _, _, err := s.execute(context.Background(), "echo hi"); err == nil {
@@ -174,7 +175,7 @@ func TestBashSessionHeldStreamKeepsNaturalStatus(t *testing.T) {
 // replacement shell.
 func TestBashSessionCancellationWithHeldStreamLaunchesOnce(t *testing.T) {
 	var launches atomic.Int32
-	s := startFixtureSession(t, "sleep 3 & exec 1>&- 2>&-; sleep 3", true, &launches)
+	s := startFixtureSession(t, "sleep 3 & exec 1>&- 2>&-; sleep 3", &launches)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 150*time.Millisecond)
 	defer cancel()
@@ -201,6 +202,96 @@ func TestBashSessionCancellationWithHeldStreamLaunchesOnce(t *testing.T) {
 	}
 	if _, _, _, _, err := s.execute(context.Background(), "echo again"); err == nil {
 		t.Error("execute after cancellation returned no error, want a stopped session")
+	}
+}
+
+// waitForShellExit waits until the session's Wait owner has published the
+// shell's status, so fixtures do not depend on fixed sleeps.
+func waitForShellExit(t *testing.T, s *BashSession) {
+	t.Helper()
+	if s.waitOwner == nil {
+		t.Fatal("session has no Wait owner")
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for !s.waitOwner.finished() {
+		if time.Now().After(deadline) {
+			t.Fatal("shell process did not exit")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+// TestBashSessionEarlyStderrEOFWithLiveHelperIsBounded covers a helper that
+// closes stderr while stdout stays open and the process stays alive: the call
+// must end on the bounded failure window, not on the tool timeout, and its
+// expired window must not leave a sentinel-looking result.
+func TestBashSessionEarlyStderrEOFWithLiveHelperIsBounded(t *testing.T) {
+	var launches atomic.Int32
+	s := startFixtureSession(t, "exec 2>&-; sleep 5", &launches)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+
+	start := time.Now()
+	_, _, _, timedOut, err := s.execute(ctx, "echo hi")
+	elapsed := time.Since(start)
+	if err == nil {
+		t.Fatal("execute returned no error for a helper that closed stderr with stdout held open")
+	}
+	if timedOut {
+		t.Error("timedOut = true, want a bounded generic error")
+	}
+	if elapsed > 2*time.Second {
+		t.Errorf("execute took %v, want the bounded failure window", elapsed)
+	}
+
+	if err := s.Close(); err != nil {
+		t.Errorf("Close: %v", err)
+	}
+	_, naturalExit, _ := s.failureFacts()
+	if naturalExit {
+		t.Error("natural exit = true, want false for a shell killed after the window expired")
+	}
+	if got := launches.Load(); got != 1 {
+		t.Errorf("launches = %d, want 1", got)
+	}
+}
+
+// TestBashSessionCancellationWinsOverLaterNaturalStatus covers a cancellation
+// that lands during the bounded failure window while the helper is still alive:
+// the call reports cancellation, and the shell's later natural status (7 here)
+// is collected only for the record, never as startup guidance.
+func TestBashSessionCancellationWinsOverLaterNaturalStatus(t *testing.T) {
+	var launches atomic.Int32
+	s := startFixtureSession(t, "exec 1>&- 2>&-; sleep 0.4; exit 7", &launches)
+
+	// Cancel well before the bounded window expires so the cancellation, not
+	// the window, is what ends the call.
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+
+	_, _, _, timedOut, err := s.execute(ctx, "echo hi")
+	if err != nil {
+		t.Fatalf("execute error = %v, want the cancellation result", err)
+	}
+	if !timedOut {
+		t.Fatal("timedOut = false, want the cancellation to win over the pending grace")
+	}
+
+	// The helper outlives the cancellation and exits on its own afterwards.
+	waitForShellExit(t, s)
+	if err := s.Close(); err != nil {
+		t.Errorf("Close: %v", err)
+	}
+	markerSeen, naturalExit, status := s.failureFacts()
+	if markerSeen {
+		t.Error("stdout marker reported, want none")
+	}
+	if !naturalExit || status != 7 {
+		t.Errorf("natural exit = %v, status = %d, want the shell's own exit 7", naturalExit, status)
+	}
+	if got := launches.Load(); got != 1 {
+		t.Errorf("launches = %d, want 1", got)
 	}
 }
 

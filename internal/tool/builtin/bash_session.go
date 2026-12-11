@@ -82,11 +82,13 @@ type BashSession struct {
 
 	// shellStatus is the shell's own process exit code collected from Wait and
 	// shellNatural records that it exited without a forced kill. exitMarkerSeen
-	// records whether the last call's stdout marker was captured.
+	// records whether the last call's stdout marker was captured, and
+	// exitGraceExpired that the call's bounded window ended before Wait did.
 	shellStatus      int
 	shellStatusKnown bool
 	shellNatural     bool
 	exitMarkerSeen   bool
+	exitGraceExpired bool
 
 	started bool
 }
@@ -184,6 +186,7 @@ func (s *BashSession) launchLocked(mode bashLaunchMode) error {
 	s.stderrR = bufio.NewReader(streams.stderr)
 	s.stdoutFile, s.stderrFile = streams.stdoutFile, streams.stderrFile
 	s.shellStatus, s.shellStatusKnown, s.shellNatural, s.exitMarkerSeen = 0, false, false, false
+	s.exitGraceExpired = false
 	if s.ownStreams {
 		s.waitOwner = startBashWait(cmd)
 	}
@@ -373,6 +376,11 @@ func (s *BashSession) execute(ctx context.Context, command string) (stdout, stde
 	)
 	if _, err := io.WriteString(s.stdin, script); err != nil {
 		s.awaitNaturalExit(ctx)
+		if ctx.Err() != nil {
+			// A cancelled call reports as cancelled, whatever the shell's
+			// status turns out to be afterwards.
+			return stdout, stderr, -1, true, nil
+		}
 		return stdout, stderr, -1, false, fmt.Errorf("bash session: write command: %w", err)
 	}
 
@@ -389,7 +397,6 @@ func (s *BashSession) execute(ctx context.Context, command string) (stdout, stde
 		err := bashStreamReadError(
 			string(stdoutRes.capture.Head)+string(stdoutRes.capture.Tail), stdoutRes.err,
 			string(stderrRes.capture.Head)+string(stderrRes.capture.Tail), stderrRes.err)
-		s.awaitNaturalExit(ctx)
 		return stdoutRes.capture, stderrRes.capture, -1, false, err
 	}
 
@@ -400,21 +407,15 @@ func (s *BashSession) execute(ctx context.Context, command string) (stdout, stde
 	return stdoutRes.capture, stderrRes.capture, code, false, nil
 }
 
-// awaitCaptures waits for both capture goroutines. It also watches the shell
-// process itself, which can end while a descendant still holds its inherited
-// streams: the captures then drain briefly and the read ends this session owns
-// are closed to unblock them. When ctx ends first the shell is cancelled and the
-// partial captures are returned with timedOut set.
+// awaitCaptures waits for both capture goroutines and returns their results,
+// with timedOut set when ctx ended first. A session that owns its streams gets
+// the bounded failure handling in awaitOwnedCaptures.
 func (s *BashSession) awaitCaptures(ctx context.Context, stdoutCh, stderrCh chan bashCaptureResult, captures *sync.WaitGroup) (stdoutRes, stderrRes bashCaptureResult, timedOut bool) {
-	var stdoutDone, stderrDone bool
-
-	// waitDone reports the shell process ending; nil when exec owns the streams.
-	var waitDone <-chan struct{}
 	if s.waitOwner != nil {
-		waitDone = s.waitOwner.done
+		return s.awaitOwnedCaptures(ctx, stdoutCh, stderrCh, captures)
 	}
-	var drain <-chan time.Time
 
+	var stdoutDone, stderrDone bool
 	for !stdoutDone || !stderrDone {
 		select {
 		case <-ctx.Done():
@@ -428,12 +429,6 @@ func (s *BashSession) awaitCaptures(ctx context.Context, stdoutCh, stderrCh chan
 				stderrRes = takeCaptureResult(stderrCh)
 			}
 			return stdoutRes, stderrRes, true
-		case <-waitDone:
-			waitDone = nil
-			drain = time.After(bashProcessGrace)
-		case <-drain:
-			drain = nil
-			s.closeStreamsLocked()
 		case stdoutRes = <-stdoutCh:
 			stdoutDone = true
 		case stderrRes = <-stderrCh:
@@ -443,9 +438,114 @@ func (s *BashSession) awaitCaptures(ctx context.Context, stdoutCh, stderrCh chan
 	return stdoutRes, stderrRes, false
 }
 
+// awaitOwnedCaptures waits for the captures of a session that owns its streams.
+// One bounded deadline starts at the first sign of failure, either a capture
+// returning an error or the shell's Wait completing, and it covers everything
+// after that: draining the other stream for real marker evidence, and the
+// remaining natural-exit observation when both streams finished with an error.
+// A deadline that expires stops the wait, unblocks the captures still draining
+// and leaves a live shell for teardown to kill.
+func (s *BashSession) awaitOwnedCaptures(ctx context.Context, stdoutCh, stderrCh chan bashCaptureResult, captures *sync.WaitGroup) (stdoutRes, stderrRes bashCaptureResult, timedOut bool) {
+	var stdoutDone, stderrDone bool
+	partials := func() {
+		if !stdoutDone {
+			stdoutRes = takeCaptureResult(stdoutCh)
+			stdoutDone = true
+		}
+		if !stderrDone {
+			stderrRes = takeCaptureResult(stderrCh)
+			stderrDone = true
+		}
+	}
+
+	waitDone := s.waitOwner.done
+	var deadline <-chan time.Time
+	arm := func() {
+		if deadline == nil {
+			deadline = time.After(bashProcessGrace)
+		}
+	}
+
+	for !stdoutDone || !stderrDone {
+		select {
+		case <-ctx.Done():
+			s.cancelInFlight(captures)
+			partials()
+			return stdoutRes, stderrRes, true
+		case stdoutRes = <-stdoutCh:
+			stdoutDone = true
+			if stdoutRes.err != nil {
+				arm()
+			}
+		case stderrRes = <-stderrCh:
+			stderrDone = true
+			if stderrRes.err != nil {
+				arm()
+			}
+		case <-waitDone:
+			waitDone = nil
+			arm()
+		case <-deadline:
+			s.expireOwnedCapturesLocked(captures)
+			partials()
+			return s.captureOutcome(ctx, stdoutRes, stderrRes)
+		}
+	}
+
+	// Both streams finished. A failure with the shell still running gets only
+	// what remains of the same deadline, never a fresh grace.
+	if stdoutRes.err != nil || stderrRes.err != nil {
+		s.awaitRemainder(ctx, deadline)
+	}
+	return s.captureOutcome(ctx, stdoutRes, stderrRes)
+}
+
+// awaitRemainder waits out what is left of the bounded window for a shell that
+// has not exited yet, so a natural status can still be collected. It never
+// starts a new window; an expired one is recorded for teardown.
+func (s *BashSession) awaitRemainder(ctx context.Context, deadline <-chan time.Time) {
+	if s.waitOwner.finished() {
+		return
+	}
+	select {
+	case <-s.waitOwner.done:
+	case <-ctx.Done():
+	case <-deadline:
+		s.expireWaitLocked()
+	}
+}
+
+// expireOwnedCapturesLocked stops the bounded failure window: the shell's Wait
+// is snapshotted, the read ends this session owns are closed and the captures
+// still draining are joined. The lock must be held.
+func (s *BashSession) expireOwnedCapturesLocked(captures *sync.WaitGroup) {
+	s.expireWaitLocked()
+	s.closeStreamsLocked()
+	joinCaptureGoroutines(captures, bashProcessGrace)
+}
+
+// expireWaitLocked records that the bounded window ended before the shell's
+// Wait did, so teardown does not read a later natural exit as the call's own
+// evidence. The lock must be held.
+func (s *BashSession) expireWaitLocked() {
+	if !s.waitOwner.finished() {
+		s.exitGraceExpired = true
+	}
+}
+
+// captureOutcome makes ctx authoritative: a cancellation that raced a captured
+// result still reports as the call's timeout, never as a failure whose status
+// could be read as a startup exit.
+func (s *BashSession) captureOutcome(ctx context.Context, stdoutRes, stderrRes bashCaptureResult) (bashCaptureResult, bashCaptureResult, bool) {
+	if ctx.Err() != nil {
+		return stdoutRes, stderrRes, true
+	}
+	return stdoutRes, stderrRes, false
+}
+
 // awaitNaturalExit gives the shell a short bounded grace to exit on its own
-// after a failed call, so teardown collects its natural status instead of
-// killing it. A context that is already done returns at once.
+// after a failed initial write, so teardown collects its natural status instead
+// of killing it. A context that is already done returns at once.
 func (s *BashSession) awaitNaturalExit(ctx context.Context) {
 	owner := s.waitOwner
 	if owner == nil || owner.finished() {
@@ -457,6 +557,7 @@ func (s *BashSession) awaitNaturalExit(ctx context.Context) {
 	case <-owner.done:
 	case <-ctx.Done():
 	case <-timer.C:
+		s.expireWaitLocked()
 	}
 }
 
@@ -626,10 +727,14 @@ func (s *BashSession) stopLocked() error {
 		return s.cmd.Wait()
 	}
 	s.waitOwner = nil
-	if owner.finished() {
+	// A natural status only counts when the call's bounded window was still
+	// observing it; an expired window is not evidence of a startup exit.
+	if owner.finished() && !s.exitGraceExpired {
 		s.shellNatural = true
 	} else {
-		killBashProcess(s.cmd, s.tree)
+		if !owner.finished() {
+			killBashProcess(s.cmd, s.tree)
+		}
 		s.shellNatural = false
 	}
 	<-owner.done
