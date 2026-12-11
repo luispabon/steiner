@@ -17,9 +17,41 @@ jobs:
       version: ${{ github.ref_name }}
       embed_mxc: true
 
+  # Starts the exact post-UPX bytes the release publishes, so a Windows binary
+  # that cannot boot on Windows blocks the release instead of shipping.
+  windows-smoke:
+    name: Windows startup smoke
+    needs: build
+    runs-on: windows-latest
+    timeout-minutes: 5
+
+    steps:
+      - name: Download windows artifact
+        uses: actions/download-artifact@v8
+        with:
+          name: steiner-windows-amd64
+          path: dist/windows
+
+      - name: Run version smoke
+        shell: pwsh
+        env:
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          $exe = "dist/windows/steiner-windows-amd64.exe"
+          $lines = @(& $exe version --short)
+          if ($LASTEXITCODE -ne 0) {
+            throw "$exe version --short exited with $LASTEXITCODE"
+          }
+          # build-binaries.yml strips one leading "v" from the tag via ldflags.
+          $expected = $env:REF_NAME -creplace '^v', ''
+          if ($lines.Count -ne 1 -or $lines[0] -cne $expected) {
+            $actual = $lines -join "`n"
+            throw "$exe version --short printed '$actual', want '$expected'"
+          }
+
   release:
     name: Create release
-    needs: build
+    needs: [build, windows-smoke]
     runs-on: ubuntu-latest
     permissions:
       contents: write
