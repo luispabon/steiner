@@ -61,7 +61,8 @@ type BashSession struct {
 	// pull them out from under it; other platforms release right after Start.
 	holdCommandResources bool
 	// releaseAfterWait is the once-only wrapper release transferred by
-	// launchLocked. restartLocked and Close invoke it once Wait has returned.
+	// launchLocked. restartLocked and Close invoke it once Wait has returned
+	// and the process-tree close has been attempted.
 	releaseAfterWait func()
 
 	// ownStreams makes the session create the shell's stdout and stderr pipes
@@ -383,7 +384,13 @@ func (s *BashSession) execute(ctx context.Context, command string) (stdout, stde
 		"{\n%s\n} </dev/null ; __exit__=$? ; echo %s ; echo %s >&2 ; echo %s:$__exit__ ; unset __exit__\n",
 		command, m.stdout, m.stderr, m.exit,
 	)
-	if _, err := io.WriteString(s.stdin, script); err != nil {
+	n, err := io.WriteString(s.stdin, script)
+	if err != nil {
+		// A failed write that still delivered bytes may have reached the
+		// marker, so the call cannot claim the marker was absent.
+		if n > 0 {
+			s.markerEvidence = bashMarkerUnknown
+		}
 		s.awaitNaturalExit(ctx)
 		if ctx.Err() != nil {
 			// A cancelled call reports as cancelled, whatever the shell's
@@ -671,11 +678,11 @@ func (s *BashSession) restartAfterCancel(ctx context.Context) {
 func (s *BashSession) restartLocked(_ context.Context) error {
 	if s.cmd != nil {
 		_ = s.stopLocked()
-		s.releaseHeldCommandResources()
-		s.closeStreamsLocked()
 		if err := s.closeBashTree(); err != nil {
 			slog.Warn("bash session: close process tree", "error", err)
 		}
+		s.releaseHeldCommandResources()
+		s.closeStreamsLocked()
 	}
 	s.cmd = nil
 	s.stdin = nil
@@ -701,8 +708,8 @@ func (s *BashSession) Close() error {
 	}
 
 	err := s.stopLocked()
-	s.releaseHeldCommandResources()
 	treeErr := s.closeBashTree()
+	s.releaseHeldCommandResources()
 	s.closeStreamsLocked()
 	s.started = false
 	s.cmd = nil

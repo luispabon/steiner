@@ -552,6 +552,96 @@ func TestBashSessionCommandResourceLifetime(t *testing.T) {
 	})
 }
 
+// failingScriptWriter is a session stdin double whose Write fails after
+// accepting accept bytes.
+type failingScriptWriter struct{ accept int }
+
+func (w *failingScriptWriter) Write([]byte) (int, error) { return w.accept, errors.New("broken pipe") }
+
+func (w *failingScriptWriter) Close() error { return nil }
+
+// recordingBashTree records the process-tree close alongside the held release,
+// so a test can assert teardown order.
+type recordingBashTree struct {
+	events   *[]string
+	closeErr error
+}
+
+func (t *recordingBashTree) Kill() error { return nil }
+
+func (t *recordingBashTree) Close() error {
+	*t.events = append(*t.events, "tree-close")
+	return t.closeErr
+}
+
+// newTeardownOrderSession returns a started session whose shell has already
+// been reaped, with its command release and process tree instrumented.
+func newTeardownOrderSession(events *[]string, treeErr error) *BashSession {
+	done := make(chan struct{})
+	close(done)
+	s := NewBashSession()
+	s.started = true
+	s.cmd = &exec.Cmd{}
+	s.stdin = &failingScriptWriter{}
+	s.waitOwner = &bashWaitResult{done: done, known: true}
+	s.tree = &recordingBashTree{events: events, closeErr: treeErr}
+	s.releaseAfterWait = func() { *events = append(*events, "release") }
+	return s
+}
+
+// TestBashSessionTeardownClosesTreeBeforeRelease pins the defensive teardown
+// order: after the sole Wait is collected, the process tree is closed before the
+// kernel resources the wrapper owns are released, and the release still runs
+// when the tree close fails. This order does not guarantee every descendant has
+// exited; it only keeps wrapper-owned mounts and containers from being pulled
+// out from under a tree that is still being closed.
+func TestBashSessionTeardownClosesTreeBeforeRelease(t *testing.T) {
+	closeErr := errors.New("tree close failed")
+	tests := []struct {
+		name      string
+		close     bool
+		treeErr   error
+		wantError string
+	}{
+		{name: "restart closes the tree then releases"},
+		{name: "restart releases after a failed tree close", treeErr: closeErr},
+		{name: "close closes the tree then releases", close: true},
+		{name: "close releases after a failed tree close", close: true, treeErr: closeErr, wantError: "tree close failed"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			var events []string
+			s := newTeardownOrderSession(&events, tc.treeErr)
+			// A restart of an owned-stream session tears down only; it never
+			// launches a replacement shell.
+			s.ownStreams = true
+
+			var err error
+			if tc.close {
+				err = s.Close()
+			} else {
+				err = s.Restart(context.Background())
+			}
+			if tc.wantError != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.wantError) {
+					t.Fatalf("teardown error = %v, want to contain %q", err, tc.wantError)
+				}
+			} else if err != nil {
+				t.Fatalf("teardown error = %v, want nil", err)
+			}
+			if want := []string{"tree-close", "release"}; !reflect.DeepEqual(events, want) {
+				t.Fatalf("teardown order = %v, want %v", events, want)
+			}
+			if s.releaseAfterWait != nil {
+				t.Error("teardown left the wrapper release installed")
+			}
+			if s.tree != nil || s.started || s.cmd != nil {
+				t.Error("teardown left the session running")
+			}
+		})
+	}
+}
+
 func TestBashSession_CommandWrapperFiltersEnv(t *testing.T) {
 	t.Setenv("STEINER_TEST_FAKE_TOKEN", "x")
 

@@ -2,6 +2,7 @@ package builtin
 
 import (
 	"context"
+	"fmt"
 	"os/exec"
 	"strings"
 	"sync/atomic"
@@ -351,6 +352,95 @@ func TestBashSessionCancellationWinsOverLaterNaturalStatus(t *testing.T) {
 	}
 	if got := launches.Load(); got != 1 {
 		t.Errorf("launches = %d, want 1", got)
+	}
+}
+
+// newWriteFailureSession returns a started session whose shell has already
+// exited with status and whose next stdin write fails after accepting accept
+// bytes, so the call fails before any capture starts.
+func newWriteFailureSession(t *testing.T, accept, status int) *BashSession {
+	t.Helper()
+	done := make(chan struct{})
+	close(done)
+	s := NewBashSession()
+	s.started = true
+	s.cmd = &exec.Cmd{}
+	s.stdin = &failingScriptWriter{accept: accept}
+	s.waitOwner = &bashWaitResult{done: done, status: status, known: true}
+	return s
+}
+
+// TestBashSessionWriteFailureEvidence covers the marker evidence a failed
+// initial script write leaves behind. Zero bytes accepted means the shell never
+// received the call, so its natural sentinel status still names the startup
+// flake; bytes accepted before the failure could have carried the marker, so the
+// marker stays unknown and the notice stays generic.
+func TestBashSessionWriteFailureEvidence(t *testing.T) {
+	sentinel := uint32(bashStartupFlakeExit)
+	tests := []struct {
+		name      string
+		accept    int
+		want      bashMarkerEvidence
+		wantFlake bool
+	}{
+		{name: "zero bytes accepted keeps the marker absent", accept: 0, want: bashMarkerAbsent, wantFlake: true},
+		{name: "bytes accepted leaves the marker unknown", accept: 8, want: bashMarkerUnknown, wantFlake: false},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			s := newWriteFailureSession(t, tc.accept, int(sentinel))
+
+			_, _, code, timedOut, err := s.execute(context.Background(), "echo hi")
+			if err == nil || !strings.Contains(err.Error(), "bash session: write command: broken pipe") {
+				t.Fatalf("execute error = %v, want the write failure", err)
+			}
+			if timedOut || code != -1 {
+				t.Errorf("timedOut = %v, code = %d; want false, -1", timedOut, code)
+			}
+			if got := s.markerEvidenceState(); got != tc.want {
+				t.Fatalf("marker evidence after the failed write = %v, want %v", got, tc.want)
+			}
+
+			if err := s.Close(); err != nil {
+				t.Fatalf("Close: %v", err)
+			}
+			markerSeen, naturalExit, status := s.failureFacts()
+			if markerSeen {
+				t.Error("stdout marker reported, want none")
+			}
+			if !naturalExit || uint32(status) != sentinel {
+				t.Fatalf("natural exit = %v, status = %#x; want the shell's own sentinel status", naturalExit, uint32(status))
+			}
+			notice := bashSessionFailureNotice("windows", true, bashMarkerSeenOrUnknown(s.markerEvidenceState()), naturalExit, status, "bash session: write command: broken pipe")
+			if flake := notice == "["+bashStartupFlakeMessage+"]"; flake != tc.wantFlake {
+				t.Errorf("notice = %q, names the flake = %v, want %v", notice, flake, tc.wantFlake)
+			}
+		})
+	}
+}
+
+// TestBashSessionWriteFailureYieldsToCancellation proves a cancelled call still
+// reports as cancelled, whatever its failed script write accepted.
+func TestBashSessionWriteFailureYieldsToCancellation(t *testing.T) {
+	sentinel := uint32(bashStartupFlakeExit)
+	for _, accept := range []int{0, 8} {
+		t.Run(fmt.Sprintf("accept=%d", accept), func(t *testing.T) {
+			s := newWriteFailureSession(t, accept, int(sentinel))
+			ctx, cancel := context.WithCancel(context.Background())
+			cancel()
+
+			_, _, code, timedOut, err := s.execute(ctx, "echo hi")
+			if err != nil {
+				t.Fatalf("execute error = %v, want the cancellation result", err)
+			}
+			if !timedOut || code != -1 {
+				t.Errorf("timedOut = %v, code = %d; want true, -1", timedOut, code)
+			}
+			if err := s.Close(); err != nil {
+				t.Errorf("Close: %v", err)
+			}
+		})
 	}
 }
 
