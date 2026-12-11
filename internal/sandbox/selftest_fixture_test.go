@@ -46,15 +46,23 @@ func parseSelfTestLine(t *testing.T, out string) selftestResult {
 	return selftestResult{created: created, errCode: errCode}
 }
 
+// runFixture runs the fixture with empty stdin and a separate stderr capture.
+func runFixture(args []string, out, errOut *bytes.Buffer, open selftestOpener) int {
+	return runSelfTestFixture(args, out, errOut, strings.NewReader(""), open)
+}
+
 func TestRunSelfTestFixture_Success(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "probe")
-	var out bytes.Buffer
+	var out, errOut bytes.Buffer
 
-	if code := runSelfTestFixture([]string{"write", path}, &out, os.OpenFile); code != 0 {
+	if code := runFixture([]string{"write", path}, &out, &errOut, os.OpenFile); code != 0 {
 		t.Fatalf("exit = %d, want 0", code)
 	}
 	if got := parseSelfTestLine(t, out.String()); got != (selftestResult{created: 1, errCode: 0}) {
 		t.Fatalf("result = %+v, want created=1 err=0", got)
+	}
+	if errOut.Len() != 0 {
+		t.Fatalf("stderr = %q, want empty for the plain invocation", errOut.String())
 	}
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -79,9 +87,9 @@ func TestRunSelfTestFixture_PreexistingEntry(t *testing.T) {
 	if err := os.WriteFile(path, []byte("keep"), 0o600); err != nil {
 		t.Fatalf("seed preexisting file: %v", err)
 	}
-	var out bytes.Buffer
+	var out, errOut bytes.Buffer
 
-	if code := runSelfTestFixture([]string{"write", path}, &out, os.OpenFile); code != 0 {
+	if code := runFixture([]string{"write", path}, &out, &errOut, os.OpenFile); code != 0 {
 		t.Fatalf("exit = %d, want 0", code)
 	}
 	got := parseSelfTestLine(t, out.String())
@@ -103,7 +111,7 @@ func TestRunSelfTestFixture_PreexistingEntry(t *testing.T) {
 
 func TestRunSelfTestFixture_DeniedOpen(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "probe")
-	var out bytes.Buffer
+	var out, errOut bytes.Buffer
 	var gotPath string
 	var gotFlag int
 	var gotPerm os.FileMode
@@ -112,7 +120,7 @@ func TestRunSelfTestFixture_DeniedOpen(t *testing.T) {
 		return nil, &os.PathError{Op: "open", Path: name, Err: syscall.EACCES}
 	}
 
-	if code := runSelfTestFixture([]string{"write", path}, &out, open); code != 0 {
+	if code := runFixture([]string{"write", path}, &out, &errOut, open); code != 0 {
 		t.Fatalf("exit = %d, want 0", code)
 	}
 	if got := parseSelfTestLine(t, out.String()); got != (selftestResult{created: 0, errCode: int(syscall.EACCES)}) {
@@ -126,6 +134,9 @@ func TestRunSelfTestFixture_DeniedOpen(t *testing.T) {
 	}
 	if gotPerm != 0o600 {
 		t.Errorf("perm = %#o, want 0o600", gotPerm)
+	}
+	if errOut.Len() != 0 {
+		t.Errorf("stderr = %q, want no handshake attempt for a denied plain create", errOut.String())
 	}
 	if _, err := os.Lstat(path); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("fixture path exists after denied open: %v", err)
@@ -141,12 +152,12 @@ func TestRunSelfTestFixture_WriteFailureKeepsCreated(t *testing.T) {
 	if err := closed.Close(); err != nil {
 		t.Fatalf("close handle: %v", err)
 	}
-	var out bytes.Buffer
+	var out, errOut bytes.Buffer
 	open := func(string, int, os.FileMode) (*os.File, error) {
 		return closed, nil
 	}
 
-	if code := runSelfTestFixture([]string{"write", filepath.Join(dir, "probe")}, &out, open); code != 0 {
+	if code := runFixture([]string{"write", filepath.Join(dir, "probe")}, &out, &errOut, open); code != 0 {
 		t.Fatalf("exit = %d, want 0", code)
 	}
 	got := parseSelfTestLine(t, out.String())
@@ -161,9 +172,9 @@ func TestRunSelfTestFixture_WriteFailureKeepsCreated(t *testing.T) {
 func TestRunSelfTestFixture_MissingParentNotCreated(t *testing.T) {
 	parent := filepath.Join(t.TempDir(), "missing")
 	path := filepath.Join(parent, "probe")
-	var out bytes.Buffer
+	var out, errOut bytes.Buffer
 
-	if code := runSelfTestFixture([]string{"write", path}, &out, os.OpenFile); code != 0 {
+	if code := runFixture([]string{"write", path}, &out, &errOut, os.OpenFile); code != 0 {
 		t.Fatalf("exit = %d, want 0", code)
 	}
 	got := parseSelfTestLine(t, out.String())
@@ -178,6 +189,47 @@ func TestRunSelfTestFixture_MissingParentNotCreated(t *testing.T) {
 	}
 }
 
+func TestSelftestFixtureArgs(t *testing.T) {
+	token := enforcementTestToken
+	tests := []struct {
+		name         string
+		args         []string
+		wantPath     string
+		wantToken    string
+		wantAttested bool
+		wantOK       bool
+	}{
+		{name: "plain", args: []string{"write", "p"}, wantPath: "p", wantOK: true},
+		{name: "attested", args: []string{"write", "p", selftestAttestArg + token}, wantPath: "p", wantToken: token, wantAttested: true, wantOK: selftestFixturesAttest()},
+		{name: "no args", args: nil},
+		{name: "missing path", args: []string{"write"}},
+		{name: "empty path", args: []string{"write", ""}},
+		{name: "unknown subcommand", args: []string{"read", "p"}},
+		{name: "extra arg", args: []string{"write", "p", "extra"}},
+		{name: "bare path", args: []string{"p"}},
+		{name: "short token", args: []string{"write", "p", selftestAttestArg + "abc"}},
+		{name: "non-hex token", args: []string{"write", "p", selftestAttestArg + strings.Repeat("z", selftestTokenLength)}},
+		{name: "missing attestation prefix", args: []string{"write", "p", token}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			path, gotToken, attested, ok := selftestFixtureArgs(tc.args)
+			if ok != tc.wantOK {
+				t.Fatalf("selftestFixtureArgs(%q) ok = %v, want %v", tc.args, ok, tc.wantOK)
+			}
+			if !ok {
+				if path != "" || gotToken != "" || attested {
+					t.Fatalf("rejected args returned %q, %q, %v", path, gotToken, attested)
+				}
+				return
+			}
+			if path != tc.wantPath || gotToken != tc.wantToken || attested != tc.wantAttested {
+				t.Fatalf("selftestFixtureArgs(%q) = %q, %q, %v; want %q, %q, %v", tc.args, path, gotToken, attested, tc.wantPath, tc.wantToken, tc.wantAttested)
+			}
+		})
+	}
+}
+
 func TestRunSelfTestFixture_RejectsBadArgs(t *testing.T) {
 	tests := []struct {
 		name string
@@ -189,30 +241,30 @@ func TestRunSelfTestFixture_RejectsBadArgs(t *testing.T) {
 		{name: "unknown subcommand", args: []string{"read", "/tmp/probe"}},
 		{name: "extra arg", args: []string{"write", "/tmp/probe", "extra"}},
 		{name: "bare path", args: []string{"/tmp/probe"}},
+		{name: "malformed token", args: []string{"write", "/tmp/probe", selftestAttestArg + "nope"}},
 	}
-
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			var out bytes.Buffer
+			var out, errOut bytes.Buffer
 			open := func(name string, _ int, _ os.FileMode) (*os.File, error) {
 				t.Fatalf("opened %q for malformed args", name)
 				return nil, fmt.Errorf("unreachable")
 			}
-			if code := runSelfTestFixture(tc.args, &out, open); code != 2 {
-				t.Fatalf("exit = %d, want 2", code)
+			if code := runFixture(tc.args, &out, &errOut, open); code != selftestFixtureBadArgs {
+				t.Fatalf("exit = %d, want %d", code, selftestFixtureBadArgs)
 			}
-			if out.Len() != 0 {
-				t.Fatalf("stdout = %q, want empty", out.String())
+			if out.Len() != 0 || errOut.Len() != 0 {
+				t.Fatalf("output = %q/%q, want nothing", out.String(), errOut.String())
 			}
 		})
 	}
 }
 
 func TestRunSelfTestFixture_ExportedFunctionRejectsBadArgs(t *testing.T) {
-	if code := RunSelfTestFixture(nil); code != 2 {
-		t.Fatalf("RunSelfTestFixture(nil) = %d, want 2", code)
+	if code := RunSelfTestFixture(nil); code != selftestFixtureBadArgs {
+		t.Fatalf("RunSelfTestFixture(nil) = %d, want %d", code, selftestFixtureBadArgs)
 	}
-	if code := RunSelfTestFixture([]string{"write", ""}); code != 2 {
-		t.Fatalf("RunSelfTestFixture(empty path) = %d, want 2", code)
+	if code := RunSelfTestFixture([]string{"write", ""}); code != selftestFixtureBadArgs {
+		t.Fatalf("RunSelfTestFixture(empty path) = %d, want %d", code, selftestFixtureBadArgs)
 	}
 }

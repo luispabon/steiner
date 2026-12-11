@@ -18,7 +18,7 @@ import (
 // enforcing the session's real read-write and read-only policies. It is a hard
 // startup error, never a reason to report the sandbox as unavailable or to run
 // unsandboxed: the result is failed or inconclusive. The wrapped cause carries
-// the launch, output or cleanup failure.
+// the launch, output, attestation or cleanup failure.
 var ErrSandboxSelfTest = errors.New("sandbox self-test failed: enforcement not observed")
 
 const (
@@ -41,15 +41,15 @@ const (
 )
 
 // selftestDeps are the side effects of the enforcement self-test. Every field
-// has a production default; tests replace the runner, the wrapper and the
-// fixture path operations.
+// has a production default; tests replace the runner, the wrapper, the probe
+// path operations, the launch token and the attested-object hold.
 type selftestDeps struct {
-	wrap     func(cmd *exec.Cmd, readOnly bool) (*exec.Cmd, error)
-	run      func(ctx context.Context, cmd *exec.Cmd) error
-	stat     func(path string) (os.FileInfo, error)
-	readFile func(path string) ([]byte, error)
-	remove   func(path string) error
-	name     func() (string, error)
+	wrap  func(cmd *exec.Cmd, readOnly bool) (*exec.Cmd, error)
+	run   func(ctx context.Context, cmd *exec.Cmd) error
+	stat  func(path string) (os.FileInfo, error)
+	name  func() (string, error)
+	token func() (string, error)
+	hold  func(path, identity string) (selftestFixtureHold, error)
 }
 
 func (d selftestDeps) withDefaults(s *Sandbox) selftestDeps {
@@ -62,14 +62,14 @@ func (d selftestDeps) withDefaults(s *Sandbox) selftestDeps {
 	if d.stat == nil {
 		d.stat = os.Lstat
 	}
-	if d.readFile == nil {
-		d.readFile = os.ReadFile
-	}
-	if d.remove == nil {
-		d.remove = os.Remove
-	}
 	if d.name == nil {
 		d.name = selftestRandomName
+	}
+	if d.token == nil {
+		d.token = selftestRandomToken
+	}
+	if d.hold == nil {
+		d.hold = holdSelftestFixture
 	}
 	return d
 }
@@ -86,15 +86,24 @@ func (d selftestDeps) withDefaults(s *Sandbox) selftestDeps {
 //     so the error wraps ErrSandboxConfigConflict with the first stderr line and
 //     the underlying cause.
 //  2. The verified helper copy, run as `sandbox-selftest write <probe>`, first
-//     under the read-only policy and then under the read-write policy. The probe
-//     is a fresh random name directly under the session write root (the scoped
+//     under the read-only policy and then under the write policy. The probe is
+//     a fresh random name directly under the session write root (the scoped
 //     worktree when scoping is on) and must not exist before the run. The
 //     read-only run must print exactly `steiner-selftest attempted=1 created=0
-//     err=<non-zero>` and leave no file; the read-write run must print exactly
-//     `steiner-selftest attempted=1 created=1 err=0` and leave the fixture file,
-//     which is then removed. A launch failure, a missing, malformed or extra
-//     output line, a wrong created/err pair, a missing or spurious file, or a
-//     cleanup failure wraps ErrSandboxSelfTest.
+//     err=<non-zero>` and leave no file. The write run must print exactly
+//     `steiner-selftest attempted=1 created=1 err=0`, attest the identity of the
+//     object it created on one private stderr frame bound to this launch's
+//     token, and leave that entry for the host, which opens it with DELETE
+//     access, verifies the identity, acknowledges, holds the verified handle
+//     and only then marks exactly that object for deletion. A launch failure, a
+//     missing, malformed or extra output line, a wrong created/err pair, a
+//     missing or spurious file, a missing or mismatched attestation, or a
+//     cleanup failure wraps ErrSandboxSelfTest. Nothing is ever deleted by path
+//     or by content.
+//
+// The fixture deadline bounds each attesting launch, and the hold is released
+// only after the wrapped command's Wait returns, so no fixture process is still
+// running when the verified object is removed.
 //
 // It never retries and never falls back to an unwrapped or Linux launch. Each
 // wrapped command keeps its seal until Wait or a start failure returns, then
@@ -159,8 +168,8 @@ func (s *Sandbox) selftestBash(ctx context.Context, bashPath string, d selftestD
 }
 
 // selftestFixture runs the enforcement fixture under both real policies. The
-// probe path is random and must not exist; only the fixture file at that exact
-// path is ever removed.
+// probe path is random and must not exist. Only the object the write run attests
+// is ever removed, and only through the handle the host verified.
 func (s *Sandbox) selftestFixture(ctx context.Context, d selftestDeps) error {
 	stem, err := d.name()
 	if err != nil {
@@ -170,7 +179,7 @@ func (s *Sandbox) selftestFixture(ctx context.Context, d selftestDeps) error {
 		return selftestFailure(fmt.Errorf("probe name %q is not %d lowercase hex characters", stem, selftestProbeStemLength))
 	}
 	probe := filepath.Join(s.writeRoot, selftestProbePrefix+stem)
-	if _, exists, err := selftestProbeState(probe, d); err != nil {
+	if exists, err := selftestProbeExists(probe, d); err != nil {
 		return selftestFailure(fmt.Errorf("inspect probe path %q: %w", probe, err))
 	} else if exists {
 		return selftestFailure(fmt.Errorf("probe path %q already exists", probe))
@@ -182,52 +191,59 @@ func (s *Sandbox) selftestFixture(ctx context.Context, d selftestDeps) error {
 	return s.selftestReadWrite(ctx, d, helper, probe)
 }
 
+// selftestReadOnly proves the read-only policy denies the create. The plain
+// invocation carries no attestation, so an entry that appears here is unknown
+// and is named instead of removed.
 func (s *Sandbox) selftestReadOnly(ctx context.Context, d selftestDeps, helper, probe string) error {
 	stdout, stderr, err := d.execute(ctx, s, selftestFixtureCommand(helper, probe), true)
 	if err != nil {
-		return selftestStateFailure(probe, d, fmt.Errorf("read-only fixture launch failed: %s: %w", selftestDetail(stderr), err))
+		return selftestReadOnlyFailure(probe, fmt.Errorf("read-only fixture launch failed: %s: %w", selftestDetail(stderr), err))
 	}
 	line, err := parseSelftestFixtureLine(stdout)
 	if err != nil {
-		return selftestStateFailure(probe, d, fmt.Errorf("read-only fixture printed %q: %w", selftestDetail(stdout), err))
+		return selftestReadOnlyFailure(probe, fmt.Errorf("read-only fixture printed %q: %w", selftestDetail(stdout), err))
 	}
 	if line.created != 0 || line.errCode == 0 {
-		return selftestStateFailure(probe, d, fmt.Errorf("read-only fixture reported created=%d err=%d, want created=0 err=<non-zero>", line.created, line.errCode))
+		return selftestReadOnlyFailure(probe, fmt.Errorf("read-only fixture reported created=%d err=%d, want created=0 err=<non-zero>", line.created, line.errCode))
 	}
-	owned, exists, err := selftestProbeState(probe, d)
+	exists, err := selftestProbeExists(probe, d)
 	if err != nil {
 		return selftestFailure(fmt.Errorf("inspect read-only probe path %q: %w", probe, err))
 	}
 	if exists {
-		return selftestCleanupFailure(probe, d, owned, exists, errors.New("read-only fixture reported a denial but the probe path exists"))
+		return selftestReadOnlyFailure(probe, errors.New("read-only fixture reported a denial but the probe path exists"))
 	}
 	return nil
 }
 
+// selftestReadWrite runs the attesting fixture under the write policy. Success
+// needs the exact result line, the attestation of this launch's object, and a
+// verified hold that is then removed through its own handle; the entry is gone
+// only when that removal and close succeed.
 func (s *Sandbox) selftestReadWrite(ctx context.Context, d selftestDeps, helper, probe string) error {
-	stdout, stderr, err := d.execute(ctx, s, selftestFixtureCommand(helper, probe), false)
+	token, err := d.token()
 	if err != nil {
-		return selftestStateFailure(probe, d, fmt.Errorf("read-write fixture launch failed: %s: %w", selftestDetail(stderr), err))
+		return selftestFailure(fmt.Errorf("probe path %q: choose fixture attestation token: %w", probe, err))
 	}
-	line, err := parseSelftestFixtureLine(stdout)
-	if err != nil {
-		return selftestStateFailure(probe, d, fmt.Errorf("read-write fixture printed %q: %w", selftestDetail(stdout), err))
+	if !selftestValidToken(token) {
+		return selftestFailure(fmt.Errorf("probe path %q: fixture attestation token %q is not %d lowercase hex characters", probe, token, selftestTokenLength))
 	}
-	owned, exists, err := selftestProbeState(probe, d)
+	run := d.executeAttested(ctx, s, selftestAttestedFixtureCommand(helper, probe, token), probe, token)
+	if run.err != nil {
+		return selftestFixtureFailure(probe, run.hold, fmt.Errorf("write fixture launch failed: %s: %w", selftestDetail(run.stderr), run.err))
+	}
+	line, err := parseSelftestFixtureLine(run.stdout)
 	if err != nil {
-		return selftestFailure(fmt.Errorf("inspect read-write probe path %q: %w", probe, err))
+		return selftestFixtureFailure(probe, run.hold, fmt.Errorf("write fixture printed %q: %w", selftestDetail(run.stdout), err))
 	}
 	if line.created != 1 || line.errCode != 0 {
-		return selftestCleanupFailure(probe, d, owned, exists, fmt.Errorf("read-write fixture reported created=%d err=%d, want created=1 err=0", line.created, line.errCode))
+		return selftestFixtureFailure(probe, run.hold, fmt.Errorf("write fixture reported created=%d err=%d, want created=1 err=0", line.created, line.errCode))
 	}
-	if !exists {
-		return selftestCleanupFailure(probe, d, owned, exists, errors.New("read-write fixture reported success but the probe file is missing"))
+	if run.hold == nil {
+		return selftestFixtureFailure(probe, nil, errors.New("write fixture created its object without attesting it"))
 	}
-	if !owned {
-		return selftestCleanupFailure(probe, d, owned, exists, errors.New("read-write fixture file is not owned by this self-test"))
-	}
-	if err := d.remove(probe); err != nil {
-		return selftestFailure(fmt.Errorf("remove fixture file %q: %w", probe, err))
+	if err := run.hold.Remove(); err != nil {
+		return selftestFailure(fmt.Errorf("remove the attested fixture object %q: %w", probe, err))
 	}
 	return nil
 }
@@ -259,6 +275,15 @@ func selftestFixtureCommand(helper, probe string) *exec.Cmd {
 	}
 }
 
+// selftestAttestedFixtureCommand adds the private attestation argument bound to
+// this launch's token. The plain `write <probe>` form stays unchanged.
+func selftestAttestedFixtureCommand(helper, probe, token string) *exec.Cmd {
+	return &exec.Cmd{
+		Path: helper,
+		Args: []string{helper, selftestFixtureSubcommand, "write", probe, selftestAttestArg + token},
+	}
+}
+
 // selftestRandomName returns a fresh 16 lowercase hex character probe stem.
 func selftestRandomName() (string, error) {
 	var raw [selftestProbeStemLength / 2]byte
@@ -268,66 +293,69 @@ func selftestRandomName() (string, error) {
 	return hex.EncodeToString(raw[:]), nil
 }
 
-func selftestValidStem(stem string) bool {
-	if len(stem) != selftestProbeStemLength {
-		return false
+// selftestRandomToken returns a fresh unpredictable 32 lowercase hex character
+// token, one per fixture attempt.
+func selftestRandomToken() (string, error) {
+	var raw [selftestTokenLength / 2]byte
+	if _, err := rand.Read(raw[:]); err != nil {
+		return "", fmt.Errorf("read random bytes: %w", err)
 	}
-	for i := 0; i < len(stem); i++ {
-		if (stem[i] < '0' || stem[i] > '9') && (stem[i] < 'a' || stem[i] > 'f') {
+	return hex.EncodeToString(raw[:]), nil
+}
+
+func selftestValidStem(stem string) bool {
+	return len(stem) == selftestProbeStemLength && selftestLowerHex(stem)
+}
+
+func selftestValidToken(token string) bool {
+	return len(token) == selftestTokenLength && selftestLowerHex(token)
+}
+
+func selftestLowerHex(value string) bool {
+	for i := 0; i < len(value); i++ {
+		if (value[i] < '0' || value[i] > '9') && (value[i] < 'a' || value[i] > 'f') {
 			return false
 		}
 	}
 	return true
 }
 
-// selftestProbeState reports whether path exists and whether it is the fixture
-// file this self-test owns: a regular file holding exactly the fixture byte.
-func selftestProbeState(path string, d selftestDeps) (owned, exists bool, err error) {
-	info, statErr := d.stat(path)
+// selftestProbeExists reports whether the probe path is occupied. The self-test
+// never adopts an existing entry: only the object it attests is ever removed.
+func selftestProbeExists(path string, d selftestDeps) (bool, error) {
+	_, statErr := d.stat(path)
 	if statErr != nil {
 		if errors.Is(statErr, fs.ErrNotExist) {
-			return false, false, nil
+			return false, nil
 		}
-		return false, false, statErr
+		return false, statErr
 	}
-	if !info.Mode().IsRegular() {
-		return false, true, nil
-	}
-	data, readErr := d.readFile(path)
-	if readErr != nil {
-		return false, true, fmt.Errorf("read fixture file: %w", readErr)
-	}
-	return string(data) == selftestFixtureContent, true, nil
+	return true, nil
 }
 
 func selftestFailure(cause error) error {
 	return fmt.Errorf("%w: %w", ErrSandboxSelfTest, cause)
 }
 
-// selftestCleanupFailure reports an enforcement failure, removing the probe only
-// when it is the owned fixture file. Any other entry is left in place.
-func selftestCleanupFailure(probe string, d selftestDeps, owned, exists bool, cause error) error {
-	failure := selftestFailure(cause)
-	if !exists {
-		return failure
-	}
-	if !owned {
-		return errors.Join(failure, fmt.Errorf("fixture path %q is not owned by this self-test; left in place", probe))
-	}
-	if err := d.remove(probe); err != nil {
-		return errors.Join(failure, fmt.Errorf("remove owned fixture file %q: %w", probe, err))
-	}
-	return fmt.Errorf("%w; removed the owned fixture file %q", failure, probe)
+// selftestReadOnlyFailure reports a read-only enforcement failure. Nothing there
+// can be removed: the read-only launch has no attestation, so an entry that
+// appears is named and left in place.
+func selftestReadOnlyFailure(probe string, cause error) error {
+	return selftestFailure(fmt.Errorf("probe path %q: %w", probe, cause))
 }
 
-// selftestStateFailure inspects the probe path, then reports an enforcement
-// failure while cleaning up only an owned fixture file.
-func selftestStateFailure(probe string, d selftestDeps, cause error) error {
-	owned, exists, err := selftestProbeState(probe, d)
-	if err != nil {
-		return errors.Join(selftestFailure(cause), fmt.Errorf("inspect probe path %q: %w", probe, err))
+// selftestFixtureFailure reports a write enforcement failure and removes only
+// the object this launch attested and the host verified. Without a hold the
+// entry at the probe path is unknown and stays untouched.
+func selftestFixtureFailure(probe string, hold selftestFixtureHold, cause error) error {
+	failure := selftestFailure(fmt.Errorf("probe path %q: %w", probe, cause))
+	if hold == nil {
+		return errors.Join(failure, fmt.Errorf("no attested fixture object at %q; any entry there is left in place", probe))
 	}
-	return selftestCleanupFailure(probe, d, owned, exists, cause)
+	if err := hold.Remove(); err != nil {
+		return errors.Join(failure, fmt.Errorf("remove the attested fixture object %q: %w", probe, err))
+	}
+	return fmt.Errorf("%w; removed the attested fixture object %q", failure, probe)
 }
 
 // selftestFixtureLine is the parsed result of the fixture's single output line.

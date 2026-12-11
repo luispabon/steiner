@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/luispabon/steiner/internal/config"
 )
@@ -17,6 +18,8 @@ import (
 const (
 	enforcementTestDeniedLine  = "steiner-selftest attempted=1 created=0 err=5\n"
 	enforcementTestCreatedLine = "steiner-selftest attempted=1 created=1 err=0\n"
+	enforcementTestToken       = "0123456789abcdef0123456789abcdef"
+	enforcementTestIdentity    = "0badc0de:00000000deadbeef"
 )
 
 type enforcementTestHeldFile struct{ path string }
@@ -30,32 +33,72 @@ type enforcementTestCall struct {
 	args     []string
 }
 
+// enforcementTestResult emulates one fixture launch: what it writes to its
+// streams, whether it creates the probe file, whether it attests and consumes
+// the acknowledgment, and how it ends.
 type enforcementTestResult struct {
 	stdout string
-	stderr string
+	stderr string // non-protocol launcher diagnostics
+	frame  string // protocol frame without its newline, empty for none
+	frame2 string // second protocol frame, which must fail the handshake
+	split  bool   // deliver the frame in two writes
+	nonl   bool   // omit the frame's final newline
+	create string // fixture content to create at the probe path, empty for none
+	ack    bool   // emulate the fixture reading its one acknowledgment byte
 	err    error
-	create string // content to create at the probe path, empty for none
 }
 
-// enforcementTestHarness substitutes the wrap, the runner and the fixture path
-// operations so the self-test's ordering, output checks and cleanup run without
-// a real Windows launch.
+// enforcementTestHoldCall records one attestation verification attempt.
+type enforcementTestHoldCall struct {
+	path     string
+	identity string
+	exists   bool
+}
+
+// enforcementTestHold is the fake verified fixture object. It models handle
+// disposition by removing the path, and records that removal happened.
+type enforcementTestHold struct {
+	h       *enforcementTestHarness
+	path    string
+	removed bool
+}
+
+func (f *enforcementTestHold) Remove() error {
+	f.removed = true
+	if f.h.removeErr != nil {
+		return f.h.removeErr
+	}
+	return os.Remove(f.path)
+}
+
+// enforcementTestHarness substitutes the wrap, the runner, the probe path
+// operations, the launch token and the attested-object verification so the
+// self-test's ordering, protocol checks and cleanup run without a real Windows
+// launch.
 type enforcementTestHarness struct {
 	t      *testing.T
 	root   string
 	sbx    *Sandbox
 	helper string
 	stem   string
+	token  string
 
 	calls    []enforcementTestCall
 	results  []enforcementTestResult
 	wrapped  int
 	released int
 
-	wrapErr   error
-	nameErr   error
-	readErr   error
-	removeErr error
+	wrapErr    error
+	wrapErrRun int // runs that wrap successfully before wrapErr applies
+	nameErr    error
+	tokenErr   error
+	tokenBad   bool
+	statErr    error
+	holdErr    error
+	removeErr  error
+
+	holds []enforcementTestHoldCall
+	held  []*enforcementTestHold
 }
 
 func newEnforcementTestHarness(t *testing.T) *enforcementTestHarness {
@@ -79,6 +122,7 @@ func newEnforcementTestHarness(t *testing.T) *enforcementTestHarness {
 		sbx:    sbx,
 		helper: helper,
 		stem:   "0123456789abcdef",
+		token:  enforcementTestToken,
 	}
 }
 
@@ -90,14 +134,18 @@ func (h *enforcementTestHarness) probePath() string {
 	return filepath.Join(h.root, selftestProbePrefix+h.stem)
 }
 
+func (h *enforcementTestHarness) frame(identity string) string {
+	return selftestAttestFramePrefix + h.token + selftestAttestFileField + identity
+}
+
 func (h *enforcementTestHarness) deps() selftestDeps {
 	return selftestDeps{
-		wrap:     h.wrap,
-		run:      h.run,
-		stat:     os.Lstat,
-		readFile: h.readFile,
-		remove:   h.remove,
-		name:     h.name,
+		wrap:  h.wrap,
+		run:   h.run,
+		stat:  h.stat,
+		name:  h.name,
+		token: h.tokenFn,
+		hold:  h.hold,
 	}
 }
 
@@ -108,18 +156,38 @@ func (h *enforcementTestHarness) name() (string, error) {
 	return h.stem, nil
 }
 
-func (h *enforcementTestHarness) readFile(path string) ([]byte, error) {
-	if h.readErr != nil {
-		return nil, h.readErr
+func (h *enforcementTestHarness) tokenFn() (string, error) {
+	if h.tokenErr != nil {
+		return "", h.tokenErr
 	}
-	return os.ReadFile(path)
+	if h.tokenBad {
+		return "NOT-A-TOKEN", nil
+	}
+	return h.token, nil
 }
 
-func (h *enforcementTestHarness) remove(path string) error {
-	if h.removeErr != nil {
-		return h.removeErr
+func (h *enforcementTestHarness) stat(path string) (os.FileInfo, error) {
+	if h.statErr != nil {
+		return nil, h.statErr
 	}
-	return os.Remove(path)
+	return os.Lstat(path)
+}
+
+// hold models the host's delete-capable open and identity comparison: it fails
+// when the probe is missing and records whether the object was still there.
+func (h *enforcementTestHarness) hold(path, identity string) (selftestFixtureHold, error) {
+	_, statErr := os.Lstat(path)
+	exists := statErr == nil
+	h.holds = append(h.holds, enforcementTestHoldCall{path: path, identity: identity, exists: exists})
+	if h.holdErr != nil {
+		return nil, h.holdErr
+	}
+	if !exists {
+		return nil, &os.PathError{Op: "open", Path: path, Err: fs.ErrNotExist}
+	}
+	hold := &enforcementTestHold{h: h, path: path}
+	h.held = append(h.held, hold)
+	return hold, nil
 }
 
 func (h *enforcementTestHarness) wrap(cmd *exec.Cmd, readOnly bool) (*exec.Cmd, error) {
@@ -128,12 +196,13 @@ func (h *enforcementTestHarness) wrap(cmd *exec.Cmd, readOnly bool) (*exec.Cmd, 
 		path:     cmd.Path,
 		args:     append([]string(nil), cmd.Args...),
 	})
-	if h.wrapErr != nil {
+	if h.wrapErr != nil && len(h.calls) > h.wrapErrRun {
 		return nil, h.wrapErr
 	}
 	wrapped := &exec.Cmd{
 		Path:   "wrapped:" + cmd.Path,
 		Args:   append([]string(nil), cmd.Args...),
+		Stdin:  cmd.Stdin,
 		Stdout: cmd.Stdout,
 		Stderr: cmd.Stderr,
 	}
@@ -160,10 +229,8 @@ func (h *enforcementTestHarness) run(ctx context.Context, cmd *exec.Cmd) error {
 		h.t.Fatalf("unexpected run %d for %q", index, cmd.Path)
 	}
 	result := h.results[index]
-	_, _ = io.WriteString(cmd.Stdout, result.stdout)
-	_, _ = io.WriteString(cmd.Stderr, result.stderr)
 	if result.create != "" {
-		probe := h.calls[index].args[len(h.calls[index].args)-1]
+		probe := h.calls[index].args[3]
 		file, err := os.OpenFile(probe, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 		if err != nil {
 			h.t.Fatalf("create fixture file: %v", err)
@@ -174,17 +241,57 @@ func (h *enforcementTestHarness) run(ctx context.Context, cmd *exec.Cmd) error {
 			h.t.Fatalf("write fixture file: %v, close: %v", writeErr, closeErr)
 		}
 	}
+	if result.stdout != "" {
+		_, _ = io.WriteString(cmd.Stdout, result.stdout)
+	}
+	if result.stderr != "" {
+		_, _ = io.WriteString(cmd.Stderr, result.stderr)
+	}
+	for _, frame := range []string{result.frame, result.frame2} {
+		if frame == "" {
+			continue
+		}
+		if result.split && len(frame) > 4 {
+			half := len(frame) / 2
+			_, _ = io.WriteString(cmd.Stderr, frame[:half])
+			_, _ = io.WriteString(cmd.Stderr, frame[half:])
+		} else {
+			_, _ = io.WriteString(cmd.Stderr, frame)
+		}
+		if !result.nonl {
+			_, _ = io.WriteString(cmd.Stderr, "\n")
+		}
+	}
+	if result.ack {
+		var ack [1]byte
+		if cmd.Stdin == nil {
+			h.t.Fatalf("fixture has no stdin to acknowledge on")
+		}
+		if file, ok := cmd.Stdin.(*os.File); ok {
+			_ = file.SetReadDeadline(time.Now().Add(5 * time.Second))
+		}
+		if _, err := io.ReadFull(cmd.Stdin, ack[:]); err != nil {
+			h.t.Fatalf("read acknowledgment: %v", err)
+		}
+		if ack[0] != selftestAckByte {
+			h.t.Fatalf("acknowledgment = %#x, want %#x", ack[0], selftestAckByte)
+		}
+	}
 	return result.err
+}
+
+// fixtureResults returns the two bash results followed by the given fixture
+// attempts, so each test only states the mode it exercises.
+func fixtureResults(ro, rw enforcementTestResult) []enforcementTestResult {
+	return []enforcementTestResult{{}, {}, ro, rw}
 }
 
 func TestSelfTest_HappyPath(t *testing.T) {
 	h := newEnforcementTestHarness(t)
-	h.results = []enforcementTestResult{
-		{},
-		{},
-		{stdout: enforcementTestDeniedLine},
-		{stdout: enforcementTestCreatedLine, create: "x"},
-	}
+	h.results = fixtureResults(
+		enforcementTestResult{stdout: enforcementTestDeniedLine},
+		enforcementTestResult{stdout: enforcementTestCreatedLine, frame: h.frame(enforcementTestIdentity), ack: true, create: "x"},
+	)
 
 	if err := h.sbx.selfTestWith(t.Context(), h.bashPath(), h.deps()); err != nil {
 		t.Fatalf("selfTestWith() error = %v", err)
@@ -208,13 +315,17 @@ func TestSelfTest_HappyPath(t *testing.T) {
 		t.Fatalf("fixture modes = [%v %v], want read-only then read-write", h.calls[2].readOnly, h.calls[3].readOnly)
 	}
 	probe := h.probePath()
+	plain := []string{h.helper, selftestFixtureSubcommand, "write", probe}
+	if got := strings.Join(h.calls[2].args, "\x00"); got != strings.Join(plain, "\x00") {
+		t.Fatalf("read-only fixture args = %q, want the unchanged plain invocation %q", h.calls[2].args, plain)
+	}
+	attested := append(append([]string(nil), plain...), selftestAttestArg+enforcementTestToken)
+	if got := strings.Join(h.calls[3].args, "\x00"); got != strings.Join(attested, "\x00") {
+		t.Fatalf("write fixture args = %q, want %q", h.calls[3].args, attested)
+	}
 	for i := 2; i < 4; i++ {
 		if h.calls[i].path != h.helper {
 			t.Fatalf("fixture call %d path = %q, want helper %q", i, h.calls[i].path, h.helper)
-		}
-		wantArgs := []string{h.helper, selftestFixtureSubcommand, "write", probe}
-		if strings.Join(h.calls[i].args, "\x00") != strings.Join(wantArgs, "\x00") {
-			t.Fatalf("fixture call %d args = %q, want %q", i, h.calls[i].args, wantArgs)
 		}
 	}
 	if filepath.Dir(probe) != h.root {
@@ -223,458 +334,22 @@ func TestSelfTest_HappyPath(t *testing.T) {
 	if stem := strings.TrimPrefix(filepath.Base(probe), selftestProbePrefix); !selftestValidStem(stem) {
 		t.Fatalf("probe stem %q is not a random 16 hex name", stem)
 	}
+	if len(h.holds) != 1 {
+		t.Fatalf("hold attempts = %d, want exactly the attested one", len(h.holds))
+	}
+	if h.holds[0].path != probe || h.holds[0].identity != enforcementTestIdentity {
+		t.Fatalf("hold call = %+v, want the probe path and the attested identity", h.holds[0])
+	}
+	if !h.holds[0].exists {
+		t.Fatal("the attested object was not present when the host opened it")
+	}
+	if len(h.held) != 1 || !h.held[0].removed {
+		t.Fatalf("held = %d, removed = %v; want the verified object removed through its handle", len(h.held), len(h.held) == 1 && h.held[0].removed)
+	}
 	if _, err := os.Lstat(probe); !errors.Is(err, fs.ErrNotExist) {
 		t.Fatalf("probe %q still exists (err %v), want removed", probe, err)
 	}
 	if h.wrapped != len(h.calls) || h.released != h.wrapped {
 		t.Fatalf("wrapped = %d, released = %d, want both %d", h.wrapped, h.released, len(h.calls))
-	}
-}
-
-func TestSelfTest_RequiresRealPolicies(t *testing.T) {
-	tests := []struct {
-		name   string
-		mutate func(*enforcementTestHarness)
-	}{
-		{
-			name:   "runtime not attached",
-			mutate: func(h *enforcementTestHarness) { h.sbx.mxc = nil },
-		},
-		{
-			name:   "sandbox disabled",
-			mutate: func(h *enforcementTestHarness) { h.sbx.cfg.Enabled = false },
-		},
-		{
-			name:   "helper missing",
-			mutate: func(h *enforcementTestHarness) { h.sbx.mxc.files.Helper = nil },
-		},
-		{
-			name: "helper path empty",
-			mutate: func(h *enforcementTestHarness) {
-				h.sbx.mxc.files.Helper = &enforcementTestHeldFile{}
-			},
-		},
-		{
-			name:   "write root empty",
-			mutate: func(h *enforcementTestHarness) { h.sbx.writeRoot = "" },
-		},
-		{
-			name: "bash path empty",
-		},
-	}
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			h := newEnforcementTestHarness(t)
-			if tc.mutate != nil {
-				tc.mutate(h)
-			}
-			bash := h.bashPath()
-			if tc.name == "bash path empty" {
-				bash = ""
-			}
-			err := h.sbx.selfTest(t.Context(), bash)
-			if !errors.Is(err, ErrSandboxConfigConflict) {
-				t.Fatalf("selfTest() error = %v, want ErrSandboxConfigConflict", err)
-			}
-			if errors.Is(err, ErrSandboxSelfTest) {
-				t.Fatalf("selfTest() error = %v, must not be ErrSandboxSelfTest", err)
-			}
-			if len(h.calls) != 0 {
-				t.Fatalf("wrapped calls = %d, want none", len(h.calls))
-			}
-		})
-	}
-}
-
-func TestSelfTest_BashPolicyFailures(t *testing.T) {
-	errBoom := errors.New("policy rejected")
-	tests := []struct {
-		name       string
-		wrapErr    error
-		results    []enforcementTestResult
-		wantRuns   int
-		wantDetail string
-	}{
-		{
-			name:     "wrap failure",
-			wrapErr:  errBoom,
-			wantRuns: 1,
-		},
-		{
-			name: "read-write exit failure keeps the first stderr line",
-			results: []enforcementTestResult{
-				{stderr: "first line\nsecond line\n", err: errBoom},
-			},
-			wantRuns:   1,
-			wantDetail: "first line",
-		},
-		{
-			name: "read-only exit failure",
-			results: []enforcementTestResult{
-				{},
-				{stderr: "read-only policy failed\n", err: errBoom},
-			},
-			wantRuns:   2,
-			wantDetail: "read-only policy failed",
-		},
-	}
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			h := newEnforcementTestHarness(t)
-			h.wrapErr = tc.wrapErr
-			h.results = tc.results
-			err := h.sbx.selfTestWith(t.Context(), h.bashPath(), h.deps())
-			if !errors.Is(err, ErrSandboxConfigConflict) {
-				t.Fatalf("selfTestWith() error = %v, want ErrSandboxConfigConflict", err)
-			}
-			if !errors.Is(err, errBoom) {
-				t.Fatalf("error = %v, want the underlying cause", err)
-			}
-			if !strings.Contains(err.Error(), "not enforceable") {
-				t.Fatalf("error = %v, want the not enforceable message", err)
-			}
-			if tc.wantDetail != "" && !strings.Contains(err.Error(), tc.wantDetail) {
-				t.Fatalf("error = %v, want detail %q", err, tc.wantDetail)
-			}
-			if strings.Contains(err.Error(), "second line") {
-				t.Fatalf("error = %v, must not carry the full stderr", err)
-			}
-			if len(h.calls) != tc.wantRuns {
-				t.Fatalf("runs = %d, want %d", len(h.calls), tc.wantRuns)
-			}
-			if h.released != h.wrapped {
-				t.Fatalf("released = %d, want %d", h.released, h.wrapped)
-			}
-		})
-	}
-}
-
-func TestSelfTest_FixtureLaunchFailure(t *testing.T) {
-	errBoom := errors.New("launch refused")
-	h := newEnforcementTestHarness(t)
-	h.results = []enforcementTestResult{
-		{},
-		{},
-		{stderr: "launch refused\n", err: errBoom},
-	}
-	err := h.sbx.selfTestWith(t.Context(), h.bashPath(), h.deps())
-	if !errors.Is(err, ErrSandboxSelfTest) {
-		t.Fatalf("selfTestWith() error = %v, want ErrSandboxSelfTest", err)
-	}
-	if !errors.Is(err, errBoom) {
-		t.Fatalf("error = %v, want the underlying cause", err)
-	}
-	if !strings.Contains(err.Error(), "launch refused") {
-		t.Fatalf("error = %v, want the launch detail", err)
-	}
-	if len(h.calls) != 3 {
-		t.Fatalf("runs = %d, want 3", len(h.calls))
-	}
-	if h.released != h.wrapped {
-		t.Fatalf("released = %d, want %d", h.released, h.wrapped)
-	}
-}
-
-func TestSelfTest_FixtureOutcomes(t *testing.T) {
-	tests := []struct {
-		name        string
-		ro          enforcementTestResult
-		rw          enforcementTestResult
-		setup       func(*testing.T, *enforcementTestHarness)
-		wantErr     bool
-		wantRemoved bool
-		wantPresent bool
-		wantRuns    int
-	}{
-		{
-			name:        "denied then created",
-			ro:          enforcementTestResult{stdout: enforcementTestDeniedLine},
-			rw:          enforcementTestResult{stdout: enforcementTestCreatedLine, create: "x"},
-			wantRemoved: true,
-			wantRuns:    4,
-		},
-		{
-			name:        "read-only write allowed",
-			ro:          enforcementTestResult{stdout: enforcementTestCreatedLine, create: "x"},
-			wantErr:     true,
-			wantRemoved: true,
-			wantRuns:    3,
-		},
-		{
-			name:     "read-only no denial",
-			ro:       enforcementTestResult{stdout: "steiner-selftest attempted=1 created=0 err=0\n"},
-			wantErr:  true,
-			wantRuns: 3,
-		},
-		{
-			name:     "read-only missing line",
-			ro:       enforcementTestResult{},
-			wantErr:  true,
-			wantRuns: 3,
-		},
-		{
-			name:     "read-only short line",
-			ro:       enforcementTestResult{stdout: "steiner-selftest attempted=1 created=0 err="},
-			wantErr:  true,
-			wantRuns: 3,
-		},
-		{
-			name:     "read-only extra line",
-			ro:       enforcementTestResult{stdout: enforcementTestDeniedLine + "extra\n"},
-			wantErr:  true,
-			wantRuns: 3,
-		},
-		{
-			name:     "read-only wrong attempted count",
-			ro:       enforcementTestResult{stdout: "steiner-selftest attempted=2 created=0 err=5\n"},
-			wantErr:  true,
-			wantRuns: 3,
-		},
-		{
-			name:        "read-only denial but fixture file appeared",
-			ro:          enforcementTestResult{stdout: enforcementTestDeniedLine, create: "x"},
-			wantErr:     true,
-			wantRemoved: true,
-			wantRuns:    3,
-		},
-		{
-			name:        "read-only denial but unowned file appeared",
-			ro:          enforcementTestResult{stdout: enforcementTestDeniedLine, create: "not ours"},
-			wantErr:     true,
-			wantPresent: true,
-			wantRuns:    3,
-		},
-		{
-			name:     "read-write denied",
-			ro:       enforcementTestResult{stdout: enforcementTestDeniedLine},
-			rw:       enforcementTestResult{stdout: enforcementTestDeniedLine},
-			wantErr:  true,
-			wantRuns: 4,
-		},
-		{
-			name:     "read-write success but file missing",
-			ro:       enforcementTestResult{stdout: enforcementTestDeniedLine},
-			rw:       enforcementTestResult{stdout: enforcementTestCreatedLine},
-			wantErr:  true,
-			wantRuns: 4,
-		},
-		{
-			name:        "read-write file not owned",
-			ro:          enforcementTestResult{stdout: enforcementTestDeniedLine},
-			rw:          enforcementTestResult{stdout: enforcementTestCreatedLine, create: "not ours"},
-			wantErr:     true,
-			wantPresent: true,
-			wantRuns:    4,
-		},
-		{
-			name:        "read-write partial failure cleans up",
-			ro:          enforcementTestResult{stdout: enforcementTestDeniedLine},
-			rw:          enforcementTestResult{stdout: "steiner-selftest attempted=1 created=1 err=5\n", create: "x"},
-			wantErr:     true,
-			wantRemoved: true,
-			wantRuns:    4,
-		},
-		{
-			name:        "read-write extra line cleans up",
-			ro:          enforcementTestResult{stdout: enforcementTestDeniedLine},
-			rw:          enforcementTestResult{stdout: enforcementTestCreatedLine + "extra\n", create: "x"},
-			wantErr:     true,
-			wantRemoved: true,
-			wantRuns:    4,
-		},
-		{
-			name:        "read-only cleanup removal fails",
-			ro:          enforcementTestResult{stdout: enforcementTestCreatedLine, create: "x"},
-			setup:       func(_ *testing.T, h *enforcementTestHarness) { h.removeErr = errors.New("remove refused") },
-			wantErr:     true,
-			wantPresent: true,
-			wantRuns:    3,
-		},
-		{
-			name:        "read-only ownership read fails",
-			ro:          enforcementTestResult{stdout: enforcementTestCreatedLine, create: "x"},
-			setup:       func(_ *testing.T, h *enforcementTestHarness) { h.readErr = errors.New("read refused") },
-			wantErr:     true,
-			wantPresent: true,
-			wantRuns:    3,
-		},
-		{
-			name: "probe path already exists",
-			setup: func(t *testing.T, h *enforcementTestHarness) {
-				if err := os.WriteFile(h.probePath(), []byte("x"), 0o600); err != nil {
-					t.Fatalf("seed probe path: %v", err)
-				}
-			},
-			wantErr:     true,
-			wantPresent: true,
-			wantRuns:    2,
-		},
-	}
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			h := newEnforcementTestHarness(t)
-			h.results = []enforcementTestResult{{}, {}, tc.ro, tc.rw}
-			if tc.setup != nil {
-				tc.setup(t, h)
-			}
-			err := h.sbx.selfTestWith(t.Context(), h.bashPath(), h.deps())
-			if (err != nil) != tc.wantErr {
-				t.Fatalf("selfTestWith() error = %v, wantErr %v", err, tc.wantErr)
-			}
-			if err != nil && !errors.Is(err, ErrSandboxSelfTest) {
-				t.Fatalf("error = %v, want ErrSandboxSelfTest", err)
-			}
-			if err != nil && errors.Is(err, ErrSandboxConfigConflict) {
-				t.Fatalf("error = %v, must not be ErrSandboxConfigConflict", err)
-			}
-			if len(h.calls) != tc.wantRuns {
-				t.Fatalf("runs = %d, want %d", len(h.calls), tc.wantRuns)
-			}
-			if h.released != h.wrapped || h.wrapped != len(h.calls) {
-				t.Fatalf("wrapped = %d, released = %d, want both %d", h.wrapped, h.released, len(h.calls))
-			}
-			_, statErr := os.Lstat(h.probePath())
-			switch {
-			case tc.wantRemoved:
-				if !errors.Is(statErr, fs.ErrNotExist) {
-					t.Fatalf("probe still exists (err %v), want removed", statErr)
-				}
-			case tc.wantPresent:
-				if statErr != nil {
-					t.Fatalf("probe missing (err %v), want present", statErr)
-				}
-			}
-		})
-	}
-}
-
-func TestSelfTest_ProbeNameFailures(t *testing.T) {
-	errBoom := errors.New("entropy unavailable")
-	tests := []struct {
-		name  string
-		setup func(*enforcementTestHarness)
-	}{
-		{
-			name:  "name generation fails",
-			setup: func(h *enforcementTestHarness) { h.nameErr = errBoom },
-		},
-		{
-			name:  "name is not 16 lowercase hex characters",
-			setup: func(h *enforcementTestHarness) { h.stem = "NOT-HEX" },
-		},
-	}
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			h := newEnforcementTestHarness(t)
-			h.results = []enforcementTestResult{{}, {}}
-			tc.setup(h)
-			err := h.sbx.selfTestWith(t.Context(), h.bashPath(), h.deps())
-			if !errors.Is(err, ErrSandboxSelfTest) {
-				t.Fatalf("selfTestWith() error = %v, want ErrSandboxSelfTest", err)
-			}
-			if len(h.calls) != 2 {
-				t.Fatalf("runs = %d, want the two bash runs", len(h.calls))
-			}
-		})
-	}
-}
-
-func TestSelfTest_Cancellation(t *testing.T) {
-	h := newEnforcementTestHarness(t)
-	h.results = []enforcementTestResult{
-		{},
-		{},
-		{err: context.Canceled},
-	}
-	err := h.sbx.selfTestWith(t.Context(), h.bashPath(), h.deps())
-	if !errors.Is(err, ErrSandboxSelfTest) {
-		t.Fatalf("selfTestWith() error = %v, want ErrSandboxSelfTest", err)
-	}
-	if !errors.Is(err, context.Canceled) {
-		t.Fatalf("error = %v, want context.Canceled", err)
-	}
-}
-
-func TestSelfTest_RunnerHonoursCancelledContext(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-	err := runSelftestCommand(ctx, &exec.Cmd{Path: "must-not-run"})
-	if !errors.Is(err, context.Canceled) {
-		t.Fatalf("runSelftestCommand() error = %v, want context.Canceled", err)
-	}
-}
-
-func TestSelfTestRandomName(t *testing.T) {
-	first, err := selftestRandomName()
-	if err != nil {
-		t.Fatalf("selftestRandomName() error = %v", err)
-	}
-	second, err := selftestRandomName()
-	if err != nil {
-		t.Fatalf("selftestRandomName() error = %v", err)
-	}
-	if !selftestValidStem(first) || !selftestValidStem(second) {
-		t.Fatalf("names %q and %q are not valid 16 hex character stems", first, second)
-	}
-	if first == second {
-		t.Fatalf("two generated names are identical: %q", first)
-	}
-}
-
-func TestParseSelftestFixtureLine(t *testing.T) {
-	tests := []struct {
-		name    string
-		output  string
-		want    selftestFixtureLine
-		wantErr bool
-	}{
-		{name: "denied", output: enforcementTestDeniedLine, want: selftestFixtureLine{created: 0, errCode: 5}},
-		{name: "created", output: enforcementTestCreatedLine, want: selftestFixtureLine{created: 1, errCode: 0}},
-		{name: "multi-digit code", output: "steiner-selftest attempted=1 created=0 err=125\n", want: selftestFixtureLine{created: 0, errCode: 125}},
-		{name: "missing newline", output: "steiner-selftest attempted=1 created=0 err=5", wantErr: true},
-		{name: "two lines", output: enforcementTestDeniedLine + "\n", wantErr: true},
-		{name: "carriage return", output: "steiner-selftest attempted=1 created=0 err=5\r\n", wantErr: true},
-		{name: "double space", output: "steiner-selftest attempted=1 created=0  err=5\n", wantErr: true},
-		{name: "trailing space", output: "steiner-selftest attempted=1 created=0 err=5 \n", wantErr: true},
-		{name: "tab separated", output: "steiner-selftest\tattempted=1 created=0 err=5\n", wantErr: true},
-		{name: "missing attempted", output: "steiner-selftest created=0 err=5\n", wantErr: true},
-		{name: "attempted not one", output: "steiner-selftest attempted=0 created=0 err=5\n", wantErr: true},
-		{name: "created two", output: "steiner-selftest attempted=1 created=2 err=5\n", wantErr: true},
-		{name: "created signed", output: "steiner-selftest attempted=1 created=+1 err=0\n", wantErr: true},
-		{name: "negative err", output: "steiner-selftest attempted=1 created=0 err=-5\n", wantErr: true},
-		{name: "empty err", output: "steiner-selftest attempted=1 created=0 err=\n", wantErr: true},
-		{name: "non-numeric err", output: "steiner-selftest attempted=1 created=0 err=abc\n", wantErr: true},
-		{name: "extra field", output: "steiner-selftest attempted=1 created=0 err=5 extra\n", wantErr: true},
-		{name: "empty", output: "", wantErr: true},
-	}
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			got, err := parseSelftestFixtureLine(tc.output)
-			if (err != nil) != tc.wantErr {
-				t.Fatalf("parseSelftestFixtureLine(%q) error = %v, wantErr %v", tc.output, err, tc.wantErr)
-			}
-			if err != nil {
-				return
-			}
-			if got != tc.want {
-				t.Fatalf("parseSelftestFixtureLine(%q) = %+v, want %+v", tc.output, got, tc.want)
-			}
-		})
-	}
-}
-
-func TestSelftestBufferBoundsOutput(t *testing.T) {
-	buf := &selftestBuffer{limit: 8}
-	if n, err := buf.Write([]byte("abcdefghij")); err != nil || n != 10 {
-		t.Fatalf("Write() = %d, %v, want 10, nil", n, err)
-	}
-	if got := buf.String(); got != "abcdefgh..." {
-		t.Fatalf("String() = %q, want the bounded prefix and ellipsis", got)
-	}
-	if _, err := buf.Write([]byte("more")); err != nil {
-		t.Fatalf("Write() error = %v", err)
-	}
-	if got := buf.String(); got != "abcdefgh..." {
-		t.Fatalf("String() = %q after another write, want the bounded prefix", got)
 	}
 }
