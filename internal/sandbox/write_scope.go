@@ -18,11 +18,18 @@ type WriteScope struct {
 }
 
 // ScopeWritesTo restricts sandbox writes to a worktree and its approved Git metadata directories.
+// It keeps the previously recorded scope when preparation fails, so a caller
+// that handles the error observes no change in write scope.
 func (s *Sandbox) ScopeWritesTo(scope WriteScope) error {
+	prevScope, prevWriteRoot := s.scope, s.writeRoot
 	if err := s.stageScope(scope); err != nil {
 		return err
 	}
-	return s.prepareScopeLogs()
+	if err := s.prepareScopeLogs(); err != nil {
+		s.scope, s.writeRoot = prevScope, prevWriteRoot
+		return err
+	}
+	return nil
 }
 
 // stageScope validates the scope and records its canonical paths on the
