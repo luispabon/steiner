@@ -56,14 +56,20 @@ type processTree interface {
 func newTransport(handshakeCtx, processCtx context.Context, spec TransportSpec) (session, error) {
 	cmd := exec.CommandContext(processCtx, spec.Command, spec.Args...)
 	cmd.Env = spec.Env
+	releaseKey := cmd
 	if spec.Wrap != nil {
 		wrapped, err := spec.Wrap(cmd)
 		if err != nil {
 			return nil, fmt.Errorf("wrap server command: %w", err)
 		}
-		cmd = wrapped
+		// The wrapper's command stays the release key even when a replacement is
+		// started, and a replacement must keep processCtx's cancellation.
+		releaseKey = wrapped
+		if wrapped != cmd {
+			cmd = bindProcessContext(processCtx, wrapped)
+		}
 	}
-	release := onceRelease(spec.Release, cmd)
+	release := onceRelease(spec.Release, releaseKey)
 	if spec.Stderr != nil {
 		cmd.Stderr = spec.Stderr
 	} else {
