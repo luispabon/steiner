@@ -163,64 +163,101 @@ func sandboxEnvFor(foldCase bool, env, inherited []string, scoped bool) []string
 	if !scoped {
 		return env
 	}
-	gitConfigName := func(key string) bool {
-		if foldCase {
-			key = strings.ToUpper(key)
-		}
-		return key == "GIT_CONFIG_COUNT" || strings.HasPrefix(key, "GIT_CONFIG_KEY_") || strings.HasPrefix(key, "GIT_CONFIG_VALUE_")
-	}
-	hasName := func(entries []string, name string) bool {
-		for _, entry := range entries {
-			key, _, ok := strings.Cut(entry, "=")
-			if ok && (key == name || (foldCase && strings.EqualFold(key, name))) {
-				return true
-			}
-		}
-		return false
-	}
+	env = restoreGitConfigEntries(foldCase, env, inherited)
+	count := gitConfigCount(foldCase, env)
+	entries := []string{"GIT_CONFIG_COUNT=" + strconv.Itoa(count+2), "GIT_CONFIG_KEY_" + strconv.Itoa(count) + "=gc.auto", "GIT_CONFIG_VALUE_" + strconv.Itoa(count) + "=0", "GIT_CONFIG_KEY_" + strconv.Itoa(count+1) + "=maintenance.auto", "GIT_CONFIG_VALUE_" + strconv.Itoa(count+1) + "=false"}
+	return append(env, entries...)
+}
+
+// restoreGitConfigEntries appends the inherited Git config entries that the
+// filtered environment dropped. A name the filtered environment already sets
+// is left alone, so explicit entries win. Folding case restores every inherited
+// spelling and compares against the filtered environment only, while exact
+// matching restores the first inherited occurrence of a name.
+func restoreGitConfigEntries(foldCase bool, env, inherited []string) []string {
 	explicit := env
 	for _, entry := range inherited {
 		key, _, ok := strings.Cut(entry, "=")
-		if !ok || !gitConfigName(key) {
+		if !ok || !isGitConfigName(foldCase, key) {
 			continue
 		}
 		if foldCase {
 			// Every spelling joins the environment so the last inherited value
 			// wins, matching how Windows resolves a duplicated name.
-			if !hasName(explicit, key) {
+			if !hasEnvName(explicit, key, true) {
 				env = append(env, entry)
 			}
 			continue
 		}
-		if !hasName(env, key) {
+		if !hasEnvName(env, key, false) {
 			env = append(env, entry)
 		}
 	}
+	return env
+}
+
+// isGitConfigName reports whether key names a Git config count, key, or value
+// entry, folding case for Windows.
+func isGitConfigName(foldCase bool, key string) bool {
+	if foldCase {
+		key = strings.ToUpper(key)
+	}
+	return key == "GIT_CONFIG_COUNT" || strings.HasPrefix(key, "GIT_CONFIG_KEY_") || strings.HasPrefix(key, "GIT_CONFIG_VALUE_")
+}
+
+// hasEnvName reports whether entries sets name, folding case when asked.
+func hasEnvName(entries []string, name string, foldCase bool) bool {
+	for _, entry := range entries {
+		key, _, ok := strings.Cut(entry, "=")
+		if ok && (key == name || (foldCase && strings.EqualFold(key, name))) {
+			return true
+		}
+	}
+	return false
+}
+
+// gitConfigCount returns the index the generated defaults start at: the last
+// effective count on Windows, the highest count elsewhere.
+func gitConfigCount(foldCase bool, env []string) int {
+	if foldCase {
+		return lastGitConfigCount(env)
+	}
+	return maxGitConfigCount(env)
+}
+
+// lastGitConfigCount returns the last GIT_CONFIG_COUNT value by
+// case-insensitive name, which is the value a Windows process resolves. An
+// unusable or nonpositive last value falls back to zero rather than to an
+// earlier declaration the process would not resolve.
+func lastGitConfigCount(env []string) int {
 	count := 0
 	for _, entry := range env {
 		key, value, ok := strings.Cut(entry, "=")
-		if !ok {
+		if !ok || !strings.EqualFold(key, "GIT_CONFIG_COUNT") {
 			continue
 		}
-		if foldCase {
-			// An unusable last value falls back to zero, never to an earlier
-			// declaration the process would not resolve.
-			if strings.EqualFold(key, "GIT_CONFIG_COUNT") {
-				count = 0
-				if n, err := strconv.Atoi(value); err == nil && n > 0 {
-					count = n
-				}
-			}
-			continue
-		}
-		if key == "GIT_CONFIG_COUNT" {
-			if n, err := strconv.Atoi(value); err == nil && n > count {
-				count = n
-			}
+		count = 0
+		if n, err := strconv.Atoi(value); err == nil && n > 0 {
+			count = n
 		}
 	}
-	entries := []string{"GIT_CONFIG_COUNT=" + strconv.Itoa(count+2), "GIT_CONFIG_KEY_" + strconv.Itoa(count) + "=gc.auto", "GIT_CONFIG_VALUE_" + strconv.Itoa(count) + "=0", "GIT_CONFIG_KEY_" + strconv.Itoa(count+1) + "=maintenance.auto", "GIT_CONFIG_VALUE_" + strconv.Itoa(count+1) + "=false"}
-	return append(env, entries...)
+	return count
+}
+
+// maxGitConfigCount returns the highest positive exact-case GIT_CONFIG_COUNT
+// value.
+func maxGitConfigCount(env []string) int {
+	count := 0
+	for _, entry := range env {
+		key, value, ok := strings.Cut(entry, "=")
+		if !ok || key != "GIT_CONFIG_COUNT" {
+			continue
+		}
+		if n, err := strconv.Atoi(value); err == nil && n > count {
+			count = n
+		}
+	}
+	return count
 }
 
 // FilterEnv filters os.Environ()-style KEY=VALUE pairs through the allowlist
