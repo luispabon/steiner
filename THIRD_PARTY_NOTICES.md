@@ -2,7 +2,7 @@
 
 Steiner is licensed under the [Apache License 2.0](LICENSE). Its release
 binaries statically link the Go modules and the Go standard library listed
-below, and embed the bundled components listed under
+below, and some of them embed the bundled components listed under
 [Bundled components](#bundled-components). Each entry reproduces the
 upstream license and notice files that ship with that code.
 
