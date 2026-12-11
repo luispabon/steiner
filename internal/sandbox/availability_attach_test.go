@@ -484,6 +484,9 @@ func TestCleanupKeepsLiveSealAndStaysTerminal(t *testing.T) {
 	}
 	cmd := exec.CommandContext(context.Background(), "true")
 	released := 0
+	if _, err := s.admitMXC(); err != nil {
+		t.Fatalf("admitMXC: %v", err)
+	}
 	s.trackMXCRelease(cmd, func() error { released++; return nil })
 
 	err := s.Cleanup()
@@ -493,8 +496,8 @@ func TestCleanupKeepsLiveSealAndStaysTerminal(t *testing.T) {
 	if !errors.Is(err, ErrSandboxCleanup) {
 		t.Errorf("Cleanup error %v is not a hard cleanup failure", err)
 	}
-	if !strings.Contains(err.Error(), "1 wrapped command") {
-		t.Errorf("Cleanup error %q does not name the unresolved release", err)
+	if !strings.Contains(err.Error(), "1 MXC owner") {
+		t.Errorf("Cleanup error %q does not name the unresolved owner", err)
 	}
 	files.assertCloses(t, 0)
 	if released != 0 {
@@ -503,13 +506,17 @@ func TestCleanupKeepsLiveSealAndStaysTerminal(t *testing.T) {
 	if s.mxc != rt {
 		t.Error("Cleanup dropped the attached runtime instead of staying on the MXC route")
 	}
-	if _, statErr := os.Lstat(tmpDir); !os.IsNotExist(statErr) {
-		t.Errorf("Cleanup did not release the owned tmp dir first, stat error = %v", statErr)
+	if _, statErr := os.Lstat(tmpDir); statErr != nil {
+		t.Errorf("Cleanup removed the tmp dir a live command still needs: %v", statErr)
 	}
 
 	s.ReleaseCommandResources(cmd)
 	if released != 1 {
 		t.Errorf("policy releases after the command wait = %d, want 1", released)
+	}
+	files.assertCloses(t, 1)
+	if _, statErr := os.Lstat(tmpDir); !os.IsNotExist(statErr) {
+		t.Errorf("the last owner did not remove the tmp dir, stat error = %v", statErr)
 	}
 	wrapped, wrapErr := s.WrapCommandModeEnv(exec.CommandContext(context.Background(), "true"), false, nil)
 	if wrapErr == nil || wrapped != nil {
@@ -518,5 +525,8 @@ func TestCleanupKeepsLiveSealAndStaysTerminal(t *testing.T) {
 	if !errors.Is(wrapErr, errSandboxClosed) {
 		t.Errorf("wrap after Cleanup error = %v, want errSandboxClosed", wrapErr)
 	}
-	files.assertCloses(t, 0)
+	if err := s.Cleanup(); err != nil {
+		t.Errorf("Cleanup after the recorded teardown = %v, want the recorded nil", err)
+	}
+	files.assertCloses(t, 1)
 }

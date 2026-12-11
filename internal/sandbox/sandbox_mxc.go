@@ -147,8 +147,66 @@ func (s *Sandbox) wrapMXCWith(cmd *exec.Cmd, readOnlyProject bool, extraEnv []st
 	if !s.cfg.Enabled {
 		return nil, errors.New("mxc wrap: sandbox is disabled")
 	}
-	rt, err := s.mxcWrapRuntime(cmd)
+	rt, err := s.admitMXC()
 	if err != nil {
+		return nil, err
+	}
+	wrapped, err := s.wrapAdmittedMXC(rt, cmd, readOnlyProject, extraEnv, d)
+	if err != nil {
+		if teardownErr := s.mxcOwnerFinished(); teardownErr != nil {
+			err = errors.Join(err, teardownErr)
+		}
+		return nil, err
+	}
+	return wrapped, nil
+}
+
+// admitMXC reserves one MXC owner before any wrap work starts. Cleanup closes
+// admission first, so an admitted wrap keeps the runtime and tmp dir alive
+// until the policy it seals is released, and a wrap that starts after cleanup
+// fails closed instead of sealing against a released runtime. The caller must
+// transfer the owner to a registered policy or finish it.
+func (s *Sandbox) admitMXC() (*mxcRuntime, error) {
+	s.tmpMu.Lock()
+	defer s.tmpMu.Unlock()
+	if s.tmpClosed {
+		return nil, errSandboxClosed
+	}
+	rt := s.mxc
+	if rt == nil {
+		return nil, errMXCRuntimeMissing
+	}
+	s.mxcOwners++
+	return rt, nil
+}
+
+// mxcOwnerFinished drops one MXC owner and performs the deferred teardown when
+// it was the last owner after Cleanup. A successful wrap transfers its owner to
+// the registered policy instead, so the count never reaches zero in between.
+func (s *Sandbox) mxcOwnerFinished() error {
+	s.tmpMu.Lock()
+	if s.mxcOwners > 0 {
+		s.mxcOwners--
+	}
+	claim := s.mxcOwners == 0 && s.mxcTeardown == mxcTeardownPending
+	var plan mxcTeardown
+	if claim {
+		plan = s.claimTeardownLocked()
+	}
+	s.tmpMu.Unlock()
+	if !claim {
+		return nil
+	}
+	err := s.runTeardown(plan)
+	s.completeTeardown(err)
+	return err
+}
+
+// wrapAdmittedMXC runs the wrap work of one admitted owner. A failure keeps the
+// owner until the sealed policy it may have written is released; the caller
+// finishes the owner afterwards.
+func (s *Sandbox) wrapAdmittedMXC(rt *mxcRuntime, cmd *exec.Cmd, readOnlyProject bool, extraEnv []string, d mxcWrapDeps) (*exec.Cmd, error) {
+	if err := validateMXCRuntime(rt, s.tmpDir, cmd); err != nil {
 		return nil, err
 	}
 	if err := d.Prepare(s, readOnlyProject); err != nil {
@@ -183,46 +241,63 @@ func (s *Sandbox) wrapMXCWith(cmd *exec.Cmd, readOnlyProject bool, extraEnv []st
 	}
 	helperEnv, err := d.SystemEnv()
 	if err != nil {
-		_ = release()
-		return nil, err
+		return nil, joinMXCRelease(err, release())
 	}
 	if len(helperEnv) == 0 {
-		_ = release()
-		return nil, errors.New("mxc wrap: helper environment is empty")
+		return nil, joinMXCRelease(errors.New("mxc wrap: helper environment is empty"), release())
 	}
 	wrapped := mxcLaunchCommand(rt, cmd, policyPath, digest, helperEnv)
 	s.trackMXCRelease(wrapped, release)
 	return wrapped, nil
 }
 
+// joinMXCRelease joins a failed wrap with the error from releasing the sealed
+// policy it opened, so neither failure is hidden. A nil release error leaves
+// the cause unchanged.
+func joinMXCRelease(cause, releaseErr error) error {
+	if releaseErr == nil {
+		return cause
+	}
+	return errors.Join(cause, fmt.Errorf("mxc wrap: release sealed policy: %w", releaseErr))
+}
+
 // mxcWrapRuntime returns the attached runtime after checking that the call can
-// use it. Every failure here happens before any policy is written.
+// use it. It is the synchronous startup probe path, which owns no MXC slot.
 func (s *Sandbox) mxcWrapRuntime(cmd *exec.Cmd) (*mxcRuntime, error) {
-	rt := s.mxc
+	rt := s.attachedRuntime()
+	if err := validateMXCRuntime(rt, s.tmpDir, cmd); err != nil {
+		return nil, err
+	}
+	return rt, nil
+}
+
+// validateMXCRuntime checks one runtime and command before any policy is
+// written. A nil runtime means no verified runtime is attached.
+func validateMXCRuntime(rt *mxcRuntime, tmpDir string, cmd *exec.Cmd) error {
 	if rt == nil {
-		return nil, errMXCRuntimeMissing
+		return errMXCRuntimeMissing
 	}
 	if cmd == nil {
-		return nil, errors.New("mxc wrap: command is nil")
+		return errors.New("mxc wrap: command is nil")
 	}
 	if len(cmd.ExtraFiles) > 0 {
-		return nil, errors.New("mxc wrap: extra files are not supported")
+		return errors.New("mxc wrap: extra files are not supported")
 	}
 	if rt.files.Helper == nil || rt.files.Launcher == nil {
-		return nil, errors.New("mxc wrap: runtime has no verified launch files")
+		return errors.New("mxc wrap: runtime has no verified launch files")
 	}
 	if rt.files.Dir == "" || rt.files.RunDir == "" {
-		return nil, errors.New("mxc wrap: runtime launch directories are empty")
+		return errors.New("mxc wrap: runtime launch directories are empty")
 	}
-	if s.tmpDir == "" {
-		return nil, errors.New("mxc wrap: session tmp dir is not configured")
+	if tmpDir == "" {
+		return errors.New("mxc wrap: session tmp dir is not configured")
 	}
 	if !rt.privateStation {
 		if _, err := parseLaunchDesktop(rt.desktop); err != nil {
-			return nil, fmt.Errorf("mxc wrap: %w", err)
+			return fmt.Errorf("mxc wrap: %w", err)
 		}
 	}
-	return rt, nil
+	return nil
 }
 
 // mxcPolicyEnv builds the child environment for the policy: the Windows

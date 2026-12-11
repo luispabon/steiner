@@ -160,34 +160,11 @@ func (rt *mxcRuntime) closeLaunchResources() error {
 	return errors.Join(errs...)
 }
 
-// closeAttachedRuntime closes the attached runtime after Cleanup released the
-// session tmp directory. The caller must hold tmpMu, which serialises attach
-// against cleanup.
-//
-// A wrapped command that has not released its sealed policy may still be
-// running against it, so the protected holds and that live seal stay open and
-// the cleanup reports a hard failure instead of removing a seal in use. The
-// runtime stays attached either way, so a later wrap stays on the MXC route and
-// fails on the closed sandbox instead of falling back to an unsandboxed one.
-func (s *Sandbox) closeAttachedRuntime() error {
-	rt := s.mxc
-	if rt == nil {
-		return nil
-	}
-	if outstanding := s.outstandingMXCReleases(); outstanding > 0 {
-		return fmt.Errorf("%w: %d wrapped command(s) have not released their sealed policy", ErrSandboxCleanup, outstanding)
-	}
-	if err := rt.close(); err != nil {
-		return errors.Join(ErrSandboxCleanup, err)
-	}
-	return nil
-}
-
-// outstandingMXCReleases counts the wrapped commands whose sealed policy has
-// not been released yet, which is how Cleanup sees a command still in its
-// started wait.
-func (s *Sandbox) outstandingMXCReleases() int {
-	s.resourceMu.Lock()
-	defer s.resourceMu.Unlock()
-	return len(s.mxcPolicyReleases)
+// attachedRuntime returns the attached MXC runtime under tmpMu, which
+// serialises attach against cleanup. The pointer stays attached after cleanup,
+// so a later wrap keeps the MXC route and fails closed.
+func (s *Sandbox) attachedRuntime() *mxcRuntime {
+	s.tmpMu.Lock()
+	defer s.tmpMu.Unlock()
+	return s.mxc
 }

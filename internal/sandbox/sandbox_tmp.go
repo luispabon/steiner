@@ -223,36 +223,123 @@ func (s *Sandbox) tmpDirStateLocked() (tmpDirState, error) {
 	return tmpDirOwned, nil
 }
 
-// Cleanup removes the session-scoped tmp directory and releases its liveness
-// lock, then closes the attached MXC runtime's protected holds and session
-// desktop. It is idempotent, and after it runs WrapCommandMode and ResetTmp
-// return errSandboxClosed. The directory is only removed when it is a real
-// directory still owned by this Sandbox, so a replacement created after the
-// original disappeared is left untouched unless it was adopted first. Windows
-// performs the teardown under the parent lock and deletes the tmp dir's
+// mxcTeardownState tracks the one final MXC teardown that Cleanup starts. Its
+// zero value means Cleanup has not run.
+type mxcTeardownState int
+
+const (
+	// mxcTeardownPending means Cleanup closed admission and waits for the last
+	// MXC owner before the deferred teardown.
+	mxcTeardownPending mxcTeardownState = iota + 1
+	// mxcTeardownRunning means one goroutine claimed the teardown and is
+	// performing it.
+	mxcTeardownRunning
+	// mxcTeardownDone means the teardown completed and its error is recorded.
+	mxcTeardownDone
+)
+
+// mxcTeardown holds the resources one final teardown releases, captured when it
+// is claimed so the work itself runs without tmpMu.
+type mxcTeardown struct {
+	tmpDir    string
+	locksDir  string
+	ownership tmpDirOwnership
+	owned     bool
+	runtime   *mxcRuntime
+}
+
+// Cleanup closes MXC admission and tears the session down. It removes the
+// session-scoped tmp directory and releases its locks first, then closes the
+// attached runtime's protected holds and session desktop. It is terminal: after
+// it runs, WrapCommandMode, AttachAvailability, ResetTmp and LockTmpDir return
+// errSandboxClosed.
+//
+// Admission closes before the owner count is tested. While an admitted wrap, a
+// registered policy or a release in progress still owns the runtime, cleanup
+// retains the tmp dir and every runtime hold and returns ErrSandboxCleanup; the
+// last owner performs the same teardown once when it finishes. Repeated Cleanup
+// on an attached runtime returns the recorded teardown error once complete and
+// ErrSandboxCleanup while teardown is still in progress; a sandbox with no
+// attached runtime keeps returning nil. The directory is only removed when it
+// is a real directory still owned by this Sandbox, so a replacement created
+// after the original disappeared is left untouched unless it was adopted first.
+// Windows performs the teardown under the parent lock and deletes the tmp dir's
 // liveness lock file; when that lock cannot be taken the teardown releases only
 // its handles and reports the error instead of removing anything unlocked. The
-// tmp directory and its locks go first, then the launch files and the desktop;
-// a command still holding a sealed policy keeps them open and the cleanup
-// reports ErrSandboxCleanup. Cleanup is terminal for an attached runtime, so
-// later wraps fail instead of running unsandboxed. The tmp dir step is a no-op
-// when tmpDir is empty. Every failure is joined.
+// tmp dir step is a no-op when tmpDir is empty. Every failure is joined.
 func (s *Sandbox) Cleanup() error {
 	s.tmpMu.Lock()
-	defer s.tmpMu.Unlock()
 	if s.tmpClosed {
-		return nil
+		err := s.repeatedCleanupLocked()
+		s.tmpMu.Unlock()
+		return err
 	}
 	s.tmpClosed = true
-	owned := false
+	if owners := s.mxcOwners; owners > 0 {
+		s.mxcTeardown = mxcTeardownPending
+		s.tmpMu.Unlock()
+		return fmt.Errorf("%w: %d MXC owner(s) have not finished", ErrSandboxCleanup, owners)
+	}
+	plan := s.claimTeardownLocked()
+	s.tmpMu.Unlock()
+	err := s.runTeardown(plan)
+	s.completeTeardown(err)
+	return err
+}
+
+// repeatedCleanupLocked answers a Cleanup after the first one. An attached
+// runtime is terminal, so a completed teardown returns its recorded result and
+// one still pending or running reports the hard busy failure. A sandbox with no
+// attached runtime keeps the legacy nil. The caller must hold tmpMu.
+func (s *Sandbox) repeatedCleanupLocked() error {
+	if s.mxc == nil {
+		return nil
+	}
+	if s.mxcTeardown == mxcTeardownDone {
+		return s.mxcTeardownErr
+	}
+	return fmt.Errorf("%w: sandbox teardown is still in progress", ErrSandboxCleanup)
+}
+
+// claimTeardownLocked captures the resources the final teardown releases and
+// marks it running. The caller must hold tmpMu and have verified there are no
+// MXC owners.
+func (s *Sandbox) claimTeardownLocked() mxcTeardown {
+	plan := mxcTeardown{
+		tmpDir:    s.tmpDir,
+		locksDir:  s.tmpLocksDir,
+		ownership: s.tmpDirOwnershipLocked(),
+		runtime:   s.mxc,
+	}
 	if s.tmpDir != "" && (s.root == "" || safeDirectoryPath(s.root, s.tmpDir) == nil) {
 		state, err := s.tmpDirStateLocked()
-		owned = err == nil && state == tmpDirOwned
+		plan.owned = err == nil && state == tmpDirOwned
 	}
-	ownership := s.tmpDirOwnershipLocked()
 	s.tmpLock, s.tmpLiveness = nil, nil
-	releaseErr := tmpDirOwnershipRelease(ownership, s.tmpDir, s.tmpLocksDir, owned)
-	return errors.Join(releaseErr, s.closeAttachedRuntime())
+	s.mxcTeardown = mxcTeardownRunning
+	return plan
+}
+
+// runTeardown releases the captured tmp directory and then the runtime, so the
+// launch files and desktop outlive the tmp dir. Both steps are attempted and
+// every failure is joined. It runs outside tmpMu.
+func (s *Sandbox) runTeardown(plan mxcTeardown) error {
+	err := tmpDirOwnershipRelease(plan.ownership, plan.tmpDir, plan.locksDir, plan.owned)
+	if plan.runtime == nil {
+		return err
+	}
+	if closeErr := plan.runtime.close(); closeErr != nil {
+		err = errors.Join(err, ErrSandboxCleanup, closeErr)
+	}
+	return err
+}
+
+// completeTeardown records the final teardown result and marks it done.
+func (s *Sandbox) completeTeardown(err error) {
+	s.tmpMu.Lock()
+	s.mxcTeardownErr = err
+	s.mxcTeardown = mxcTeardownDone
+	s.tmpMu.Unlock()
 }
 
 // ResetTmp removes all entries inside tmpDir but keeps the directory and its
