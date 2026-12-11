@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -419,6 +420,208 @@ func TestWindowsStdioTransportClose(t *testing.T) {
 		}
 		treeWaitExited(t, handle)
 	})
+}
+
+// gatedProcessWait is a process's sole Wait that reports when it started and
+// blocks until the test lets it finish, standing in for a server that ignores
+// termination.
+type gatedProcessWait struct {
+	mu      sync.Mutex
+	calls   int
+	started chan struct{}
+	finish  chan struct{}
+	once    sync.Once
+}
+
+func newGatedProcessWait() *gatedProcessWait {
+	return &gatedProcessWait{started: make(chan struct{}), finish: make(chan struct{})}
+}
+
+func (w *gatedProcessWait) wait() error {
+	w.mu.Lock()
+	w.calls++
+	w.mu.Unlock()
+	w.once.Do(func() { close(w.started) })
+	<-w.finish
+	return errors.New("fake server exit")
+}
+
+func (w *gatedProcessWait) count() int {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.calls
+}
+
+// recordingTreeHolder records the tree lifecycle and stamps its kill time
+// without terminating anything: the gated Wait ignores the kill so both grace
+// periods have to expire.
+type recordingTreeHolder struct {
+	mu       sync.Mutex
+	kills    int
+	killAt   time.Time
+	releases int
+}
+
+func (h *recordingTreeHolder) attach(*exec.Cmd) {}
+
+func (h *recordingTreeHolder) kill(*exec.Cmd) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.kills++
+	h.killAt = time.Now()
+}
+
+func (h *recordingTreeHolder) release() {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.releases++
+}
+
+func (h *recordingTreeHolder) counts() (kills, releases int) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.kills, h.releases
+}
+
+func (h *recordingTreeHolder) killedAt() time.Time {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.killAt
+}
+
+// countingPipe is a fake process pipe that records its Close calls.
+type countingPipe struct {
+	mu     sync.Mutex
+	closes int
+}
+
+func (*countingPipe) Read([]byte) (int, error)    { return 0, io.EOF }
+func (*countingPipe) Write(b []byte) (int, error) { return len(b), nil }
+
+func (p *countingPipe) Close() error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.closes++
+	return nil
+}
+
+func (p *countingPipe) closeCount() int {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.closes
+}
+
+// TestWindowsStdioProcessCloseTimeoutKeepsWait proves a Close that expires both
+// grace periods returns the timeout and closes stdout, while the process tree
+// and the command's release stay with the sole Wait: they run only once the
+// gated Wait completes, and the caller's deferred release is already a no-op.
+func TestWindowsStdioProcessCloseTimeoutKeepsWait(t *testing.T) {
+	const grace = 20 * time.Millisecond
+	shortenStdioShutdownGrace(t, grace)
+
+	stdin := &countingPipe{}
+	stdout := &countingPipe{}
+	tree := &recordingTreeHolder{}
+	var released atomic.Int32
+	wrapped := &exec.Cmd{Path: `C:\fake\mcp-server.exe`}
+	release := newCommandRelease(func(*exec.Cmd) { released.Add(1) }, wrapped)
+	// Connect claims the release for the process owner, so the caller's deferred
+	// call must not release the command while the server is live.
+	release.claim()
+	release.release()
+	if got := released.Load(); got != 0 {
+		t.Fatalf("the caller's deferred release ran %d times after the claim, want 0", got)
+	}
+
+	wait := newGatedProcessWait()
+	proc := &windowsStdioProcess{
+		cmd:         wrapped,
+		stdin:       stdin,
+		stdout:      stdout,
+		tree:        tree,
+		release:     release,
+		done:        make(chan struct{}),
+		waitProcess: wait.wait,
+	}
+	conn := &windowsStdioConnection{proc: proc}
+	go proc.wait()
+	select {
+	case <-wait.started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the sole Wait never started")
+	}
+
+	// begin is taken before Close is entered, so both elapsed checks below are
+	// conservative lower bounds; no upper bound can flake on a loaded host.
+	begin := time.Now()
+	closed := make(chan error, 1)
+	go func() { closed <- conn.Close() }()
+	var closeErr error
+	select {
+	case closeErr = <-closed:
+	case <-time.After(5 * time.Second):
+		t.Fatalf("Close did not return after both %s grace periods", grace)
+	}
+	closedAt := time.Now()
+	if closeErr == nil {
+		t.Fatal("Close of a process that ignores termination returned nil")
+	}
+	if want := "did not exit within"; !strings.Contains(closeErr.Error(), want) {
+		t.Errorf("Close error %q does not report the %q timeout", closeErr, want)
+	}
+	if got := stdout.closeCount(); got != 1 {
+		t.Errorf("stdout closed %d times after the timeout, want 1", got)
+	}
+	if kills, releasesCount := tree.counts(); kills != 1 || releasesCount != 0 {
+		t.Errorf("tree killed %d and released %d times after the timeout, want 1 and 0", kills, releasesCount)
+	}
+	killAt := tree.killedAt()
+	if killAt.IsZero() {
+		t.Fatal("the tree holder never recorded a kill time")
+	}
+	// A skipped first grace would kill early; a skipped second grace would time
+	// out early. Both minimums use monotonic time from the fake's own stamp.
+	if elapsed := killAt.Sub(begin); elapsed < grace {
+		t.Errorf("tree killed after %v, want at least the first %s grace", elapsed, grace)
+	}
+	if elapsed := closedAt.Sub(killAt); elapsed < grace {
+		t.Errorf("Close gave up %v after the tree kill, want at least the second %s grace", elapsed, grace)
+	}
+	if got := released.Load(); got != 0 {
+		t.Errorf("release ran %d times before the sole Wait completed, want 0", got)
+	}
+
+	close(wait.finish)
+	select {
+	case <-proc.done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the sole Wait did not finish after the test released it")
+	}
+	if got := wait.count(); got != 1 {
+		t.Errorf("Wait ran %d times, want 1", got)
+	}
+	if kills, releasesCount := tree.counts(); kills != 1 || releasesCount != 1 {
+		t.Errorf("tree killed %d and released %d times after the Wait, want 1 and 1", kills, releasesCount)
+	}
+	if got := released.Load(); got != 1 {
+		t.Errorf("release ran %d times after the Wait, want 1", got)
+	}
+
+	if again := conn.Close(); again != closeErr {
+		t.Errorf("repeated Close returned %v, want the first result %v", again, closeErr)
+	}
+	if got := wait.count(); got != 1 {
+		t.Errorf("Wait ran %d times after a repeated Close, want 1", got)
+	}
+	if kills, releasesCount := tree.counts(); kills != 1 || releasesCount != 1 {
+		t.Errorf("tree killed %d and released %d times after a repeated Close, want 1 and 1", kills, releasesCount)
+	}
+	if got := released.Load(); got != 1 {
+		t.Errorf("release ran %d times after a repeated Close, want 1", got)
+	}
+	if got := stdout.closeCount(); got != 1 {
+		t.Errorf("stdout closed %d times after a repeated Close, want 1", got)
+	}
 }
 
 // TestWindowsStdioConnectFailuresReapAndRelease covers the connect errors after
