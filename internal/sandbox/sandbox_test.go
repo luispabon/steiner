@@ -512,6 +512,104 @@ func TestWrapCommandModeEnv_DisabledReturnsOriginal(t *testing.T) {
 	}
 }
 
+func TestWrapCommandModeEnv_DisabledAppendsExtrasLast(t *testing.T) {
+	t.Setenv("STEINER_TEST_INHERITED", "host")
+	s := New(config.SandboxConfig{}, config.PermissionsConfig{}, "/w", "/w", "/h", "/t")
+
+	t.Run("nil env inherits os.Environ", func(t *testing.T) {
+		cmd := exec.CommandContext(context.Background(), "echo")
+		extras := []string{"MCP_TOKEN=server", "STEINER_TEST_INHERITED=server"}
+		got, err := s.WrapCommandModeEnv(cmd, false, extras)
+		if err != nil {
+			t.Fatalf("wrap command: %v", err)
+		}
+		if got != cmd {
+			t.Error("disabled sandbox must return the original command")
+		}
+		inherited := os.Environ()
+		if len(got.Env) != len(inherited)+len(extras) {
+			t.Fatalf("Env length = %d, want %d", len(got.Env), len(inherited)+len(extras))
+		}
+		if !slices.Equal(got.Env[:len(inherited)], inherited) {
+			t.Error("Env does not start with the inherited environment")
+		}
+		if tail := got.Env[len(inherited):]; !slices.Equal(tail, extras) {
+			t.Errorf("caller entries are not last: %q, want %q", tail, extras)
+		}
+	})
+
+	t.Run("explicit empty env holds extras only", func(t *testing.T) {
+		cmd := exec.CommandContext(context.Background(), "echo")
+		cmd.Env = []string{}
+		extras := []string{"MCP_TOKEN=server"}
+		got, err := s.WrapCommandModeEnv(cmd, false, extras)
+		if err != nil {
+			t.Fatalf("wrap command: %v", err)
+		}
+		if got != cmd {
+			t.Error("disabled sandbox must return the original command")
+		}
+		if !slices.Equal(got.Env, extras) {
+			t.Errorf("Env = %q, want the caller entries only %q", got.Env, extras)
+		}
+	})
+
+	t.Run("populated env kept unfiltered", func(t *testing.T) {
+		base := []string{"PATH=/bin", "STEINER_TEST_SECRET=host", "EXTRA=host"}
+		extras := []string{"MCP_TOKEN=server", "EXTRA=server"}
+		cmd := exec.CommandContext(context.Background(), "echo")
+		cmd.Env = slices.Clone(base)
+		got, err := s.WrapCommandModeEnv(cmd, false, extras)
+		if err != nil {
+			t.Fatalf("wrap command: %v", err)
+		}
+		want := append(slices.Clone(base), extras...)
+		if !slices.Equal(got.Env, want) {
+			t.Errorf("Env = %q, want unfiltered base with caller entries last %q", got.Env, want)
+		}
+	})
+}
+
+func TestWrapCommandModeEnv_DisabledNoExtrasLeavesEnvAlone(t *testing.T) {
+	s := New(config.SandboxConfig{}, config.PermissionsConfig{}, "/w", "/w", "/h", "/t")
+	envs := []struct {
+		name string
+		env  []string
+	}{
+		{name: "nil env", env: nil},
+		{name: "explicit empty env", env: []string{}},
+		{name: "populated env", env: []string{"PATH=/bin", "STEINER_TEST_SECRET=host"}},
+	}
+	extras := []struct {
+		name     string
+		extraEnv []string
+	}{
+		{name: "nil extras", extraEnv: nil},
+		{name: "empty extras", extraEnv: []string{}},
+	}
+	for _, env := range envs {
+		for _, extra := range extras {
+			t.Run(env.name+"/"+extra.name, func(t *testing.T) {
+				cmd := exec.CommandContext(context.Background(), "echo")
+				cmd.Env = env.env
+				got, err := s.WrapCommandModeEnv(cmd, false, extra.extraEnv)
+				if err != nil {
+					t.Fatalf("wrap command: %v", err)
+				}
+				if got != cmd {
+					t.Error("disabled sandbox must return the original command")
+				}
+				if (got.Env == nil) != (env.env == nil) {
+					t.Errorf("Env nilness changed: got %v, want %v", got.Env, env.env)
+				}
+				if !slices.Equal(got.Env, env.env) {
+					t.Errorf("Env = %q, want %q", got.Env, env.env)
+				}
+			})
+		}
+	}
+}
+
 // bwrap integration tests must be run from an unsandboxed host shell
 // (sandbox.enabled: false or plain terminal) to exercise real namespace creation.
 func TestWrapCommand_NilEnv_Integration_HostVarNotVisibleInSandbox(t *testing.T) {
