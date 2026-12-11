@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"runtime"
 	"strings"
 	"time"
 
@@ -103,6 +104,11 @@ func NewBashTool(env Env) tool.ToolDef {
 			defer func() { _ = session.Close() }()
 
 			stdoutCap, stderrCap, exitCode, timedOut, execErr := session.execute(execCtx, command)
+			// Close here as well as in the deferred call: only Wait records the
+			// shell's own exit code, and that code names a Windows MXC startup
+			// failure. A second Close has nothing left to do.
+			_ = session.Close()
+			shellExit, _ := session.shellExitCode()
 
 			// A timeout or session error is a partial result: keep whatever
 			// output was captured and say why it is incomplete.
@@ -110,7 +116,9 @@ func NewBashTool(env Env) tool.ToolDef {
 			switch {
 			case execErr != nil:
 				exitCode = -1
-				notice = fmt.Sprintf("[bash session error: %s; output above is partial]", bashErrorCause(execErr))
+				// The call printed no exit marker, so the shell's own exit code is
+				// all that can tell a failed start from a failed command.
+				notice = bashSessionFailureNotice(runtime.GOOS, resolved.Wrapper.Enabled(), false, shellExit, bashErrorCause(execErr))
 			case timedOut:
 				notice = fmt.Sprintf("[bash session: %v; output above is partial]", cmp.Or(execCtx.Err(), context.Canceled))
 			}

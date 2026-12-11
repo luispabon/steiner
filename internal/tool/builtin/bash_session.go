@@ -63,6 +63,12 @@ type BashSession struct {
 	// launchLocked. restartLocked and Close invoke it once Wait has returned.
 	releaseAfterWait func()
 
+	// exitCode is the shell's own process exit code, recorded by the Wait in
+	// restartLocked or Close; exitKnown is false until that Wait has run. A
+	// shell that died before running anything reports it only here.
+	exitCode  int
+	exitKnown bool
+
 	started bool
 }
 
@@ -424,7 +430,7 @@ func (s *BashSession) restartLocked(_ context.Context) error {
 	if s.cmd != nil {
 		_ = s.stdin.Close()
 		killBashProcess(s.cmd, s.tree)
-		_ = s.cmd.Wait()
+		_ = s.reapLocked()
 		s.releaseHeldCommandResources()
 		if err := s.closeBashTree(); err != nil {
 			slog.Warn("bash session: close process tree", "error", err)
@@ -439,7 +445,7 @@ func (s *BashSession) restartLocked(_ context.Context) error {
 	return s.launchLocked(bashLaunchRestart)
 }
 
-// Close shuts down the bash process.
+// Close shuts down the bash process. Later calls have nothing left to close.
 func (s *BashSession) Close() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -450,7 +456,7 @@ func (s *BashSession) Close() error {
 
 	_ = s.stdin.Close()
 	killBashProcess(s.cmd, s.tree)
-	err := s.cmd.Wait()
+	err := s.reapLocked()
 	s.releaseHeldCommandResources()
 	treeErr := s.closeBashTree()
 	s.started = false
@@ -473,6 +479,25 @@ func (s *BashSession) Close() error {
 	return nil
 }
 
+// reapLocked waits for the shell process and records its own exit code, which
+// is the only evidence of a shell that died before the command's markers were
+// written. The lock must be held.
+func (s *BashSession) reapLocked() error {
+	err := s.cmd.Wait()
+	s.exitCode, s.exitKnown = 0, false
+	if s.cmd.ProcessState != nil {
+		s.exitCode, s.exitKnown = s.cmd.ProcessState.ExitCode(), true
+	}
+	return err
+}
+
+// shellExitCode reports the exit code recorded by the last reap.
+func (s *BashSession) shellExitCode() (int, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.exitCode, s.exitKnown
+}
+
 // releaseHeldCommandResources invokes the release transferred at start, once
 // the shell process has been reaped. The lock must be held.
 func (s *BashSession) releaseHeldCommandResources() {
@@ -490,6 +515,30 @@ func (s *BashSession) closeBashTree() error {
 	err := s.tree.Close()
 	s.tree = nil
 	return err
+}
+
+const (
+	// bashStartupFlakeExit is the NTSTATUS exit code Git for Windows bash
+	// reports when the MXC sandboxed shell fails DLL initialisation at startup.
+	bashStartupFlakeExit = 0xC0000142
+
+	// bashStartupFlakeMessage is the guidance for that failure. The call is
+	// never retried or relaunched; a later command starts a fresh shell.
+	bashStartupFlakeMessage = "sandboxed bash failed to start (0xC0000142, a known intermittent Git for Windows startup failure under MXC); re-run the command"
+)
+
+// bashSessionFailureNotice formats the notice for a failed call. It names the
+// Windows MXC startup flake when the active sandbox could not start the shell:
+// the command never ran, so no command output exists and the shell's own
+// process exit code (read after Close reaped it) is the only signal. Windows
+// reports a process exit code as a uint32, which Go widens into a positive int
+// on 64-bit builds and narrows into a negative one on 32-bit, so the sentinel
+// comparison goes through uint32 to match either representation.
+func bashSessionFailureNotice(goos string, sandboxed, exitMarkerSeen bool, exitCode int, cause string) string {
+	if !exitMarkerSeen && sandboxed && goos == "windows" && uint32(exitCode) == bashStartupFlakeExit {
+		return "[" + bashStartupFlakeMessage + "]"
+	}
+	return fmt.Sprintf("[bash session error: %s; output above is partial]", cause)
 }
 
 // parseBashExitLine parses the exit code from a bash session exit marker line.
