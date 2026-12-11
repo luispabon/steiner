@@ -268,7 +268,8 @@ func (s *Sandbox) WrapCommandModeEnv(cmd *exec.Cmd, readOnlyProject bool, extraE
 		if len(extraEnv) > 0 {
 			base := cmd.Env
 			if base == nil {
-				base = os.Environ()
+				// cmd.Environ keeps os/exec's Dir-derived PWD for a nil Env.
+				base = cmd.Environ()
 			}
 			// Copy so the caller's Env backing array is untouched; extras stay
 			// unfiltered and last, and os/exec's env dedupe lets them win.

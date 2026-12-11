@@ -570,6 +570,53 @@ func TestWrapCommandModeEnv_DisabledAppendsExtrasLast(t *testing.T) {
 	})
 }
 
+// TestWrapCommandModeEnv_DisabledNilEnvFollowsCmdDir pins the nil-Env base: it
+// must be cmd.Environ(), so a set Dir still gets os/exec's PWD adjustment on
+// POSIX, while Windows and Plan 9 pass the inherited PWD through untouched.
+func TestWrapCommandModeEnv_DisabledNilEnvFollowsCmdDir(t *testing.T) {
+	t.Setenv("PWD", "/inherited-pwd")
+	dir := t.TempDir()
+	s := New(config.SandboxConfig{}, config.PermissionsConfig{}, "/w", "/w", "/h", "/t")
+	cmd := exec.CommandContext(context.Background(), "echo")
+	cmd.Dir = dir
+	extras := []string{"MCP_TOKEN=server"}
+	want := append(cmd.Environ(), extras...)
+
+	got, err := s.WrapCommandModeEnv(cmd, false, extras)
+	if err != nil {
+		t.Fatalf("wrap command: %v", err)
+	}
+	if got != cmd {
+		t.Error("disabled sandbox must return the original command")
+	}
+	if !slices.Equal(got.Env, want) {
+		t.Errorf("Env = %q, want cmd.Environ() with caller entries last %q", got.Env, want)
+	}
+	if runtime.GOOS == "windows" || runtime.GOOS == "plan9" {
+		if !slices.Contains(got.Env, "PWD=/inherited-pwd") {
+			t.Errorf("Env = %q, want the inherited PWD entry unchanged", got.Env)
+		}
+		return
+	}
+	absDir, err := filepath.Abs(dir)
+	if err != nil {
+		t.Fatalf("abs dir: %v", err)
+	}
+	wantPWD := "PWD=" + absDir
+	if slices.Contains(got.Env, "PWD=/inherited-pwd") {
+		t.Errorf("Env kept the inherited PWD, want it replaced by %q: %q", wantPWD, got.Env)
+	}
+	count := 0
+	for _, kv := range got.Env {
+		if kv == wantPWD {
+			count++
+		}
+	}
+	if count != 1 {
+		t.Errorf("%q appears %d times, want once: %q", wantPWD, count, got.Env)
+	}
+}
+
 func TestWrapCommandModeEnv_DisabledNoExtrasLeavesEnvAlone(t *testing.T) {
 	s := New(config.SandboxConfig{}, config.PermissionsConfig{}, "/w", "/w", "/h", "/t")
 	envs := []struct {
