@@ -4,9 +4,11 @@ package sandbox
 
 import (
 	"errors"
+	"fmt"
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -254,6 +256,175 @@ func TestAdoptPrivateStationStdHandlesRejectsUnknownOuter(t *testing.T) {
 	}
 	if handles != ([3]windows.Handle{}) {
 		t.Errorf("adoption returned handles %v after a failed open, want none", handles)
+	}
+}
+
+// errStationTestStep is the failure an injected private-station step reports.
+var errStationTestStep = errors.New("station step refused by the test")
+
+// stationTestRun is one injected private-station creation: the named step that
+// fails, if any, and the close calls the implementation makes.
+type stationTestRun struct {
+	fail   string
+	closes []string
+}
+
+const (
+	stationTestStationHandle = windows.Handle(0x51)
+	stationTestDesktopHandle = windows.Handle(0x52)
+)
+
+// step reports the injected failure when name is the step under test.
+func (r *stationTestRun) step(name string) error {
+	if r.fail == name {
+		return errStationTestStep
+	}
+	return nil
+}
+
+// calls returns the injected USER calls, with fixed object handles.
+func (r *stationTestRun) calls() privateStationCalls {
+	return privateStationCalls{
+		touchStation: func() error { return r.step("touch") },
+		securityAttributes: func() (*windows.SecurityAttributes, error) {
+			if err := r.step("attributes"); err != nil {
+				return nil, err
+			}
+			return &windows.SecurityAttributes{}, nil
+		},
+		createStation: func(*windows.SecurityAttributes) (windows.Handle, error) {
+			if err := r.step("create station"); err != nil {
+				return 0, err
+			}
+			return stationTestStationHandle, nil
+		},
+		stationName: func(windows.Handle) (string, error) {
+			if err := r.step("station name"); err != nil {
+				return "", err
+			}
+			return "steiner-sbx-station", nil
+		},
+		assignProcess: func(windows.Handle) error { return r.step("assign process") },
+		createDesktop: func(string, *windows.SecurityAttributes) (windows.Handle, error) {
+			if err := r.step("create desktop"); err != nil {
+				return 0, err
+			}
+			return stationTestDesktopHandle, nil
+		},
+		assignThread: func(windows.Handle) error { return r.step("assign thread") },
+		closeStation: func(windows.Handle) error { r.closes = append(r.closes, "station"); return nil },
+		closeDesktop: func(windows.Handle) error { r.closes = append(r.closes, "desktop"); return nil },
+	}
+}
+
+// TestCreatePrivateStationDesktopReleasesOnlyUnassociatedObjects pins the station
+// lifetime ownership point by point: an object the process or thread is already
+// bound to is left for process exit, and only a station or desktop that never got
+// associated is closed again. The real creation needs a net-only logon session,
+// so the USER calls are injected.
+func TestCreatePrivateStationDesktopReleasesOnlyUnassociatedObjects(t *testing.T) {
+	tests := []struct {
+		fail   string
+		closes []string
+	}{
+		{fail: "touch"},
+		{fail: "attributes"},
+		{fail: "create station"},
+		{fail: "station name", closes: []string{"station"}},
+		{fail: "assign process", closes: []string{"station"}},
+		{fail: "create desktop"},
+		{fail: "assign thread", closes: []string{"desktop"}},
+		{},
+	}
+	for _, tc := range tests {
+		name := tc.fail
+		if name == "" {
+			name = "success"
+		}
+		t.Run(name, func(t *testing.T) {
+			run := &stationTestRun{fail: tc.fail}
+			desktop, err := createPrivateStationDesktopWith(run.calls())
+			if tc.fail == "" {
+				if err != nil {
+					t.Fatalf("create the private station: %v", err)
+				}
+				want := fmt.Sprintf(`steiner-sbx-station\steiner-sbx-%d`, windows.GetCurrentProcessId())
+				if desktop != want {
+					t.Errorf("desktop = %q, want %q", desktop, want)
+				}
+			} else {
+				if !errors.Is(err, errStationTestStep) {
+					t.Fatalf("error = %v, want the refused %s step", err, tc.fail)
+				}
+				if desktop != "" {
+					t.Errorf("desktop = %q after a failure, want none", desktop)
+				}
+			}
+			if !reflect.DeepEqual(run.closes, tc.closes) {
+				t.Errorf("closed %v after the %q step, want %v", run.closes, name, tc.closes)
+			}
+		})
+	}
+}
+
+// TestRunPrivateStationThreadPropagatesResult pins the station thread contract:
+// the operation's result reaches the caller unchanged, and the thread that ran it
+// stays locked and held afterwards instead of being unlocked and returned.
+func TestRunPrivateStationThreadPropagatesResult(t *testing.T) {
+	tests := []struct {
+		name string
+		code int
+		err  error
+	}{
+		{name: "child status", code: 7},
+		{name: "refusal", err: errStationTestStep},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			ran := make(chan uint32, 1)
+			held := make(chan uint32, 1)
+			code, err := runPrivateStationThread(func() (int, error) {
+				ran <- windows.GetCurrentThreadId()
+				return tc.code, tc.err
+			}, func() { held <- windows.GetCurrentThreadId() })
+			if code != tc.code {
+				t.Errorf("code = %d, want %d", code, tc.code)
+			}
+			if !errors.Is(err, tc.err) {
+				t.Errorf("error = %v, want %v", err, tc.err)
+			}
+			if ranThread, heldThread := <-ran, <-held; heldThread != ranThread {
+				t.Errorf("held on OS thread %d after running on %d, want the locked thread the station is bound to", heldThread, ranThread)
+			}
+		})
+	}
+}
+
+// TestRunPrivateStationThreadReturnsBeforeHold proves the caller gets the result
+// while the thread is still held, so the route can return to the process boundary
+// without releasing the station association first.
+func TestRunPrivateStationThreadReturnsBeforeHold(t *testing.T) {
+	release := make(chan struct{})
+	defer close(release)
+	code, err := runPrivateStationThread(func() (int, error) { return 3, nil }, func() { <-release })
+	if code != 3 || err != nil {
+		t.Fatalf("run = (%d, %v), want (3, nil) with the thread still held", code, err)
+	}
+}
+
+// TestHoldPrivateStationThreadParks pins the production hold: it must not return,
+// because a locked goroutine that returns ends its OS thread. The goroutine this
+// test starts stays parked for the rest of the binary, which is the contract.
+func TestHoldPrivateStationThreadParks(t *testing.T) {
+	done := make(chan struct{})
+	go func() {
+		holdPrivateStationThread()
+		close(done)
+	}()
+	select {
+	case <-done:
+		t.Fatal("holdPrivateStationThread returned, want it parked until process exit")
+	case <-time.After(50 * time.Millisecond):
 	}
 }
 

@@ -8,10 +8,7 @@ package sandbox
 // private-station dispatcher that calls it is wired in separately.
 
 import (
-	"errors"
 	"fmt"
-	"io"
-	"sync"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -138,18 +135,18 @@ func duplicateStationHandle(sourceProcess, source windows.Handle) (windows.Handl
 // createPrivateStationDesktop creates a window station owned by this process and
 // a hidden desktop on it, then makes them the process window station and the
 // calling thread's desktop. It returns the station-qualified desktop value
-// (`<station>\<desktop>`) the child is launched on and a closer for the two USER
-// handles.
+// (`<station>\<desktop>`) the child is launched on.
 //
-// The caller must call runtime.LockOSThread before this function and keep that
-// thread locked until the closer has run on it: SetThreadDesktop binds the
-// calling thread, and the desktop may only be released while the thread still
-// points at it as the last user32 work that thread does. The process stays on
-// the private station for the rest of its life; there is no switch back. After
-// SetProcessWindowStation succeeds the process is assigned to the station, so a
-// later failure leaves the station handle open until process exit instead of
-// closing it, as the reference route does. The function therefore belongs to the
-// inner helper, which launches one child and exits.
+// The caller must run this on the locked OS thread runPrivateStationThread owns:
+// SetThreadDesktop binds the calling thread and SetProcessWindowStation binds the
+// process, and Windows refuses to release either object while that association is
+// live. The station, its desktop and that thread are therefore owned until the
+// helper exits, which is what the inner helper does after its one launch. Only an
+// object that never got associated is released here: a station whose
+// SetProcessWindowStation failed is closed, while after that call succeeds the
+// station handle belongs to process exit and no later failure closes it. A
+// desktop whose SetThreadDesktop failed is closed too, because no thread is bound
+// to it.
 //
 // The route runs in the net-only logon session the outer created, where the
 // unnamed station is derived from that session. The first window station touch
@@ -160,47 +157,87 @@ func duplicateStationHandle(sourceProcess, source windows.Handle) (windows.Handl
 // new station, the desktop carries no interactive or visible flag, and nothing
 // switches or enables a desktop, so no other user's interactive desktop is
 // touched.
-func createPrivateStationDesktop() (name string, closer io.Closer, err error) {
-	if _, err := currentWindowStationName(); err != nil {
-		return "", nil, fmt.Errorf("touch the session window station: %w", err)
+func createPrivateStationDesktop() (string, error) {
+	return createPrivateStationDesktopWith(privateStationCalls{
+		touchStation: func() error {
+			_, err := currentWindowStationName()
+			return err
+		},
+		securityAttributes: desktopSecurityAttributes,
+		createStation:      createPrivateWin32Station,
+		stationName:        userObjectName,
+		assignProcess:      setProcessWindowStation,
+		createDesktop:      createWin32Desktop,
+		assignThread:       setThreadDesktop,
+		closeStation:       closeWin32Station,
+		closeDesktop:       closeWin32Desktop,
+	})
+}
+
+// privateStationCalls is the USER object work createPrivateStationDesktop does.
+// Tests inject it to prove which failures still release an unassociated object,
+// because a station cannot be created in the test process.
+type privateStationCalls struct {
+	touchStation       func() error
+	securityAttributes func() (*windows.SecurityAttributes, error)
+	createStation      func(*windows.SecurityAttributes) (windows.Handle, error)
+	stationName        func(windows.Handle) (string, error)
+	assignProcess      func(windows.Handle) error
+	createDesktop      func(string, *windows.SecurityAttributes) (windows.Handle, error)
+	assignThread       func(windows.Handle) error
+	closeStation       func(windows.Handle) error
+	closeDesktop       func(windows.Handle) error
+}
+
+// createPrivateStationDesktopWith is createPrivateStationDesktop with the USER
+// calls injected.
+func createPrivateStationDesktopWith(calls privateStationCalls) (string, error) {
+	if err := calls.touchStation(); err != nil {
+		return "", fmt.Errorf("touch the session window station: %w", err)
 	}
 	// The station and the desktop share the desktop route's attributes: the
 	// owner, SYSTEM and ALL APPLICATION PACKAGES get access and the objects are
 	// low integrity, so an MXC container child can use them.
-	sa, err := desktopSecurityAttributes()
+	sa, err := calls.securityAttributes()
 	if err != nil {
-		return "", nil, err
+		return "", err
 	}
-	station, err := createPrivateWin32Station(sa)
+	station, err := calls.createStation(sa)
 	if err != nil {
-		return "", nil, err
+		return "", err
 	}
-	stationName, err := userObjectName(station)
+	stationName, err := calls.stationName(station)
 	if err != nil {
-		_ = closeWin32Station(station)
-		return "", nil, err
+		// Neither the process nor the thread is associated with the new station
+		// yet, so it can still be released.
+		_ = calls.closeStation(station)
+		return "", err
 	}
-	if err := setProcessWindowStation(station); err != nil {
-		_ = closeWin32Station(station)
-		return "", nil, err
+	if err := calls.assignProcess(station); err != nil {
+		_ = calls.closeStation(station)
+		return "", err
 	}
+	// The process is assigned to the station now, so the station handle stays
+	// open: CloseWindowStation would fail and process exit releases it.
 	// The station is new and private to this logon session, so the desktop name
 	// only has to be stable and readable in a diagnostic.
 	desktopName := fmt.Sprintf("steiner-sbx-%d", windows.GetCurrentProcessId())
-	desktop, err := createWin32Desktop(desktopName, sa)
+	desktop, err := calls.createDesktop(desktopName, sa)
 	if err != nil {
-		return "", nil, err
+		return "", err
 	}
-	if err := setThreadDesktop(desktop); err != nil {
-		_ = closeWin32Desktop(desktop)
-		return "", nil, err
+	if err := calls.assignThread(desktop); err != nil {
+		// No thread is bound to the desktop, so it is not exit-owned.
+		_ = calls.closeDesktop(desktop)
+		return "", err
 	}
-	return stationName + `\` + desktopName, &privateStationCloser{desktop: desktop, station: station}, nil
+	return stationName + `\` + desktopName, nil
 }
 
 // createPrivateWin32Station creates the unnamed station of the calling process's
-// logon session with the supplied security attributes. The caller owns the
-// handle and must release it with closeWin32Station.
+// logon session with the supplied security attributes. The caller owns the handle
+// and releases it with closeWin32Station while the station is not yet this
+// process's station; after assignment the handle belongs to process exit.
 func createPrivateWin32Station(sa *windows.SecurityAttributes) (windows.Handle, error) {
 	h, _, callErr := procCreateWindowStationW.Call(0, cwfCreateOnly, winStaAllAccess, uintptr(unsafe.Pointer(sa)))
 	if h == 0 {
@@ -232,22 +269,4 @@ func closeWin32Station(station windows.Handle) error {
 		return fmt.Errorf("CloseWindowStation: %w", callErr)
 	}
 	return nil
-}
-
-// privateStationCloser releases the private desktop and station handles once.
-type privateStationCloser struct {
-	once    sync.Once
-	desktop windows.Handle
-	station windows.Handle
-	err     error
-}
-
-// Close releases the desktop before the station that owns it. It is idempotent
-// and must run on the locked OS thread that created the pair, so the thread's
-// desktop association is released while the desktop still exists.
-func (c *privateStationCloser) Close() error {
-	c.once.Do(func() {
-		c.err = errors.Join(closeWin32Desktop(c.desktop), closeWin32Station(c.station))
-	})
-	return c.err
 }
