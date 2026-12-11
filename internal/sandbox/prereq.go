@@ -5,17 +5,18 @@ import (
 	"runtime"
 )
 
-// IsSupportedPlatform returns true when the host OS is Linux, which is the only
-// platform bubblewrap supports.
+// IsSupportedPlatform returns true when the host OS has a sandbox backend:
+// Linux through bubblewrap and Windows through MXC.
 func IsSupportedPlatform() bool {
-	return runtime.GOOS == "linux"
+	return runtime.GOOS == "linux" || runtime.GOOS == "windows"
 }
 
 // PrereqCheck returns nil if the platform is supported and bwrap is found on
 // PATH and can create a namespace, or a descriptive error with install
-// instructions.
+// instructions. It checks the bubblewrap backend, so it only succeeds on Linux;
+// the Windows backend has its own availability checks (CheckPlatform).
 func PrereqCheck() error {
-	if !IsSupportedPlatform() {
+	if runtime.GOOS != "linux" {
 		return fmt.Errorf(
 			"unsupported platform: bubblewrap requires Linux, current OS is %s",
 			runtime.GOOS,
