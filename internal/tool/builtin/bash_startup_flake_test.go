@@ -35,26 +35,77 @@ func TestBashSessionFailureNotice(t *testing.T) {
 		name        string
 		goos        string
 		sandboxed   bool
-		markerSeen  bool
+		marker      bashMarkerEvidence
 		naturalExit bool
 		exitCode    int
 		want        string
 	}{
-		{name: "windows sandboxed startup flake", goos: "windows", sandboxed: true, naturalExit: true, exitCode: flakeWide, want: flake},
-		{name: "windows 32-bit negative exit code", goos: "windows", sandboxed: true, naturalExit: true, exitCode: flakeNarrow, want: flake},
-		{name: "linux keeps the session error", goos: "linux", sandboxed: true, naturalExit: true, exitCode: flakeWide, want: generic},
-		{name: "unsandboxed windows keeps the session error", goos: "windows", sandboxed: false, naturalExit: true, exitCode: flakeWide, want: generic},
-		{name: "stdout marker seen keeps the session error", goos: "windows", sandboxed: true, markerSeen: true, naturalExit: true, exitCode: flakeWide, want: generic},
-		{name: "forced kill keeps the session error", goos: "windows", sandboxed: true, naturalExit: false, exitCode: flakeWide, want: generic},
-		{name: "other exit code keeps the session error", goos: "windows", sandboxed: true, naturalExit: true, exitCode: flakeWide + 1, want: generic},
-		{name: "ordinary command failure keeps the session error", goos: "windows", sandboxed: true, naturalExit: true, exitCode: 1, want: generic},
+		{name: "windows sandboxed startup flake", goos: "windows", sandboxed: true, marker: bashMarkerAbsent, naturalExit: true, exitCode: flakeWide, want: flake},
+		{name: "windows 32-bit negative exit code", goos: "windows", sandboxed: true, marker: bashMarkerAbsent, naturalExit: true, exitCode: flakeNarrow, want: flake},
+		{name: "linux keeps the session error", goos: "linux", sandboxed: true, marker: bashMarkerAbsent, naturalExit: true, exitCode: flakeWide, want: generic},
+		{name: "unsandboxed windows keeps the session error", goos: "windows", sandboxed: false, marker: bashMarkerAbsent, naturalExit: true, exitCode: flakeWide, want: generic},
+		{name: "stdout marker seen keeps the session error", goos: "windows", sandboxed: true, marker: bashMarkerPresent, naturalExit: true, exitCode: flakeWide, want: generic},
+		{name: "unknown marker keeps the session error", goos: "windows", sandboxed: true, marker: bashMarkerUnknown, naturalExit: true, exitCode: flakeWide, want: generic},
+		{name: "forced kill keeps the session error", goos: "windows", sandboxed: true, marker: bashMarkerAbsent, naturalExit: false, exitCode: flakeWide, want: generic},
+		{name: "other exit code keeps the session error", goos: "windows", sandboxed: true, marker: bashMarkerAbsent, naturalExit: true, exitCode: flakeWide + 1, want: generic},
+		{name: "ordinary command failure keeps the session error", goos: "windows", sandboxed: true, marker: bashMarkerAbsent, naturalExit: true, exitCode: 1, want: generic},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := bashSessionFailureNotice(tt.goos, tt.sandboxed, tt.markerSeen, tt.naturalExit, tt.exitCode, cause)
+			got := bashSessionFailureNotice(tt.goos, tt.sandboxed, bashMarkerSeenOrUnknown(tt.marker), tt.naturalExit, tt.exitCode, cause)
 			if got != tt.want {
 				t.Errorf("bashSessionFailureNotice() = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
+// TestBashSessionMarkerEvidenceFromCaptureResult covers the marker tri-state
+// through the nonblocking receive the deadline path uses: an unpublished result
+// is unknown, which keeps the generic notice even for a natural sentinel, while
+// a published result decides presence or absence.
+func TestBashSessionMarkerEvidenceFromCaptureResult(t *testing.T) {
+	const cause = "bash session: read stdout: EOF"
+	sentinel := uint32(bashStartupFlakeExit)
+
+	cases := []struct {
+		name      string
+		load      func(chan bashCaptureResult)
+		want      bashMarkerEvidence
+		wantFlake bool
+	}{
+		{
+			name:      "no result available",
+			load:      func(chan bashCaptureResult) {},
+			want:      bashMarkerUnknown,
+			wantFlake: false,
+		},
+		{
+			name:      "published without marker",
+			load:      func(ch chan bashCaptureResult) { ch <- bashCaptureResult{published: true} },
+			want:      bashMarkerAbsent,
+			wantFlake: true,
+		},
+		{
+			name:      "published with marker",
+			load:      func(ch chan bashCaptureResult) { ch <- bashCaptureResult{published: true, markerSeen: true} },
+			want:      bashMarkerPresent,
+			wantFlake: false,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			ch := make(chan bashCaptureResult, 1)
+			tc.load(ch)
+			evidence := bashMarkerEvidenceFrom(takeCaptureResult(ch))
+			if evidence != tc.want {
+				t.Fatalf("evidence = %v, want %v", evidence, tc.want)
+			}
+			got := bashSessionFailureNotice("windows", true, bashMarkerSeenOrUnknown(evidence), true, int(sentinel), cause)
+			if flake := got == "["+bashStartupFlakeMessage+"]"; flake != tc.wantFlake {
+				t.Errorf("notice flake = %v, want %v (notice %q)", flake, tc.wantFlake, got)
 			}
 		})
 	}
@@ -97,6 +148,9 @@ func TestBashSessionKeepsNaturalExitAfterStreamEOF(t *testing.T) {
 	markerSeen, naturalExit, status := s.failureFacts()
 	if markerSeen {
 		t.Error("exit marker reported, want none")
+	}
+	if got := s.markerEvidenceState(); got != bashMarkerAbsent {
+		t.Errorf("marker evidence = %v, want a positively absent marker", got)
 	}
 	if !naturalExit {
 		t.Error("natural exit = false, want the shell's own status")

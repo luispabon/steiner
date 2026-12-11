@@ -109,7 +109,8 @@ func NewBashTool(env Env) tool.ToolDef {
 			// shell's own exit code, and that code names a Windows MXC startup
 			// failure. A second Close has nothing left to do.
 			_ = session.Close()
-			markerSeen, naturalExit, shellStatus := session.failureFacts()
+			markerEvidence := session.markerEvidenceState()
+			_, naturalExit, shellStatus := session.failureFacts()
 
 			// A timeout or session error is a partial result: keep whatever
 			// output was captured and say why it is incomplete.
@@ -118,8 +119,9 @@ func NewBashTool(env Env) tool.ToolDef {
 			case execErr != nil:
 				exitCode = -1
 				// Only a marker-less call whose shell exited on its own has a status
-				// worth naming; a killed shell's status says nothing about startup.
-				notice = bashSessionFailureNotice(runtime.GOOS, resolved.Wrapper.Enabled(), markerSeen, naturalExit, shellStatus, bashErrorCause(execErr))
+				// worth naming; a killed shell's status says nothing about startup, and
+				// an unavailable marker result is not evidence of absence.
+				notice = bashSessionFailureNotice(runtime.GOOS, resolved.Wrapper.Enabled(), bashMarkerSeenOrUnknown(markerEvidence), naturalExit, shellStatus, bashErrorCause(execErr))
 			case timedOut:
 				notice = fmt.Sprintf("[bash session: %v; output above is partial]", cmp.Or(execCtx.Err(), context.Canceled))
 			}

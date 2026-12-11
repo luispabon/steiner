@@ -81,13 +81,13 @@ type BashSession struct {
 	stdoutFile, stderrFile *os.File
 
 	// shellStatus is the shell's own process exit code collected from Wait and
-	// shellNatural records that it exited without a forced kill. exitMarkerSeen
-	// records whether the last call's stdout marker was captured, and
+	// shellNatural records that it exited without a forced kill. markerEvidence
+	// records what the last call established about its stdout marker, and
 	// exitGraceExpired that the call's bounded window ended before Wait did.
 	shellStatus      int
 	shellStatusKnown bool
 	shellNatural     bool
-	exitMarkerSeen   bool
+	markerEvidence   bashMarkerEvidence
 	exitGraceExpired bool
 
 	started bool
@@ -185,7 +185,8 @@ func (s *BashSession) launchLocked(mode bashLaunchMode) error {
 	s.stdoutR = bufio.NewReader(streams.stdout)
 	s.stderrR = bufio.NewReader(streams.stderr)
 	s.stdoutFile, s.stderrFile = streams.stdoutFile, streams.stderrFile
-	s.shellStatus, s.shellStatusKnown, s.shellNatural, s.exitMarkerSeen = 0, false, false, false
+	s.shellStatus, s.shellStatusKnown, s.shellNatural = 0, false, false
+	s.markerEvidence = bashMarkerUnknown
 	s.exitGraceExpired = false
 	if s.ownStreams {
 		s.waitOwner = startBashWait(cmd)
@@ -287,7 +288,11 @@ type bashCaptureResult struct {
 	// markerSeen records that the call's marker was captured, which holds even
 	// when a later read of this stream fails.
 	markerSeen bool
-	err        error
+	// published records that the capture goroutine reported a result at all. A
+	// nonblocking receive with nothing available returns the zero value, which
+	// says nothing about the marker.
+	published bool
+	err       error
 }
 
 // bashMarkers are the per-call protocol markers.
@@ -326,6 +331,7 @@ func (s *BashSession) startCaptures(m bashMarkers) (stdoutCh, stderrCh chan bash
 		res := bashCaptureResult{}
 		res.capture, res.err = captureUntilMarker(stdoutR, m.stdout, bashSessionCaptureLimit, bashSessionCaptureLimit)
 		res.markerSeen = res.err == nil
+		res.published = true
 		if res.err == nil {
 			if _, res.err = stdoutR.ReadString('\n'); res.err == nil {
 				res.exitLine, res.err = stdoutR.ReadString('\n')
@@ -341,6 +347,7 @@ func (s *BashSession) startCaptures(m bashMarkers) (stdoutCh, stderrCh chan bash
 		defer wg.Done()
 		res := bashCaptureResult{}
 		res.capture, res.err = captureUntilMarker(stderrR, m.stderr, bashSessionCaptureLimit, bashSessionCaptureLimit)
+		res.published = true
 		if res.err == nil {
 			_, res.err = stderrR.ReadString('\n')
 		}
@@ -360,7 +367,9 @@ func (s *BashSession) execute(ctx context.Context, command string) (stdout, stde
 	if !s.started {
 		return stdout, stderr, -1, false, errors.New("bash session: not started")
 	}
-	s.exitMarkerSeen = false
+	// No capture has started, so this call cannot have observed its marker; any
+	// later status still describes a start failure.
+	s.markerEvidence = bashMarkerAbsent
 	m, err := newBashMarkers()
 	if err != nil {
 		return stdout, stderr, -1, false, fmt.Errorf("bash session: %w", err)
@@ -392,7 +401,7 @@ func (s *BashSession) execute(ctx context.Context, command string) (stdout, stde
 
 	// The stdout marker is the call's own evidence that it ran; an exit code
 	// relayed afterwards is not enough on its own.
-	s.exitMarkerSeen = stdoutRes.markerSeen
+	s.markerEvidence = bashMarkerEvidenceFrom(stdoutRes)
 	if stdoutRes.err != nil || stderrRes.err != nil {
 		err := bashStreamReadError(
 			string(stdoutRes.capture.Head)+string(stdoutRes.capture.Tail), stdoutRes.err,
@@ -756,16 +765,55 @@ func (s *BashSession) closeStreamsLocked() {
 	}
 }
 
+// bashMarkerEvidence records what a failed call established about its stdout
+// marker. Only bashMarkerAbsent comes from a published capture result that did
+// not reach the marker; bashMarkerUnknown means no result was available, which
+// is not evidence of absence.
+type bashMarkerEvidence int
+
+const (
+	bashMarkerUnknown bashMarkerEvidence = iota
+	bashMarkerAbsent
+	bashMarkerPresent
+)
+
+// bashMarkerEvidenceFrom classifies a stdout capture result. A result the
+// capture goroutine never published leaves the marker unknown.
+func bashMarkerEvidenceFrom(stdoutRes bashCaptureResult) bashMarkerEvidence {
+	if !stdoutRes.published {
+		return bashMarkerUnknown
+	}
+	if stdoutRes.markerSeen {
+		return bashMarkerPresent
+	}
+	return bashMarkerAbsent
+}
+
+// bashMarkerSeenOrUnknown reports whether the notice must treat the marker as
+// possibly seen: anything other than a positively absent marker keeps the
+// generic notice.
+func bashMarkerSeenOrUnknown(evidence bashMarkerEvidence) bool {
+	return evidence != bashMarkerAbsent
+}
+
 // failureFacts reports what the last call and the last reap established about
 // an unsuccessful call: whether its stdout marker was captured, whether the
 // shell exited on its own, and its then-recorded status.
 func (s *BashSession) failureFacts() (exitMarkerSeen, naturalExit bool, status int) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	markerSeen := s.markerEvidence == bashMarkerPresent
 	if !s.shellStatusKnown {
-		return s.exitMarkerSeen, false, 0
+		return markerSeen, false, 0
 	}
-	return s.exitMarkerSeen, s.shellNatural, s.shellStatus
+	return markerSeen, s.shellNatural, s.shellStatus
+}
+
+// markerEvidence reports the marker tri-state the last call established.
+func (s *BashSession) markerEvidenceState() bashMarkerEvidence {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.markerEvidence
 }
 
 // bashWaitResult is the outcome of the session's single Wait owner. The fields
@@ -838,12 +886,14 @@ const (
 
 // bashSessionFailureNotice formats the notice for a failed call. It names the
 // Windows MXC startup flake when the active sandbox captured no stdout marker
-// and the shell helper exited on its own with the DLL-init status. Windows
-// reports a process exit code as a uint32, which Go widens into a positive int
-// on 64-bit builds and narrows into a negative one on 32-bit, so the sentinel
-// comparison goes through uint32 to match either representation.
-func bashSessionFailureNotice(goos string, sandboxed, exitMarkerSeen, naturalExit bool, exitCode int, cause string) string {
-	if !exitMarkerSeen && naturalExit && sandboxed && goos == "windows" && uint32(exitCode) == bashStartupFlakeExit {
+// and the shell helper exited on its own with the DLL-init status.
+// markerSeenOrUnknown keeps the generic notice for a known or unknown marker, so
+// only a positively absent marker qualifies. Windows reports a process exit code
+// as a uint32, which Go widens into a positive int on 64-bit builds and narrows
+// into a negative one on 32-bit, so the sentinel comparison goes through uint32
+// to match either representation.
+func bashSessionFailureNotice(goos string, sandboxed, markerSeenOrUnknown, naturalExit bool, exitCode int, cause string) string {
+	if !markerSeenOrUnknown && naturalExit && sandboxed && goos == "windows" && uint32(exitCode) == bashStartupFlakeExit {
 		return "[" + bashStartupFlakeMessage + "]"
 	}
 	return fmt.Sprintf("[bash session error: %s; output above is partial]", cause)
