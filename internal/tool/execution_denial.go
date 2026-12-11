@@ -2,13 +2,26 @@ package tool
 
 import (
 	"context"
+	"runtime"
 	"strings"
 )
 
-// isBashDenial reports whether output contains sandbox denial signals.
-func isBashDenial(output string) bool {
-	return strings.Contains(output, "Permission denied") ||
-		strings.Contains(output, "Operation not permitted")
+// isSandboxDenial reports whether output contains sandbox denial signals for
+// goos. Windows access checks report a Win32 error string instead of errno
+// text, so "Access is denied" only counts there.
+func isSandboxDenial(goos, output string) bool {
+	if strings.Contains(output, "Permission denied") ||
+		strings.Contains(output, "Operation not permitted") {
+		return true
+	}
+	return goos == "windows" && strings.Contains(output, "Access is denied")
+}
+
+// sandboxDenialGuidanceOnly reports whether goos must answer a sandbox denial
+// with the guidance text only. An active Windows sandbox never reruns a denied
+// call unsandboxed, so it does not offer the approval-gated rerun.
+func sandboxDenialGuidanceOnly(goos string) bool {
+	return goos == "windows"
 }
 
 // isSSHConfigOwnershipDenial reports whether OpenSSH rejected a config file
@@ -35,9 +48,15 @@ func extractDeniedPath(output string) string {
 }
 
 // handleBashDenial checks whether a bash handler result represents a sandbox
-// denial and, if so, prompts the user for approval and optionally retries
-// without the sandbox wrapper. Returns the (possibly updated) result.
+// denial and, if so, applies the platform's recovery. Returns the (possibly
+// updated) result.
 func (e *Executor) handleBashDenial(ctx context.Context, ec *executionContext, result any) (any, error) {
+	return e.handleBashDenialForOS(ctx, ec, result, runtime.GOOS)
+}
+
+// handleBashDenialForOS is handleBashDenial with the platform injected so tests
+// can cover both OS choices.
+func (e *Executor) handleBashDenialForOS(ctx context.Context, ec *executionContext, result any, goos string) (any, error) {
 	br, ok := result.(BashDenialResult)
 	if !ok || br.BashExitCode() == 0 {
 		return result, nil
@@ -51,25 +70,32 @@ func (e *Executor) handleBashDenial(ctx context.Context, ec *executionContext, r
 	}
 
 	output := br.BashOutput()
-	if isBashDenial(output) {
-		return e.handleSandboxDenial(ctx, ec, br, sandboxDenialParams{
+	var params sandboxDenialParams
+	switch {
+	case isSandboxDenial(goos, output):
+		params = sandboxDenialParams{
 			Output:            output,
 			Reason:            "command blocked by sandbox",
 			GrantInstructions: "Add a sandbox.host_mount in .steiner/config.yaml or re-run with --unsafe",
 			DenialMessage:     "\nAdd a sandbox.host_mount in .steiner/config.yaml or re-run with --unsafe",
-		})
-	}
-
-	if isSSHConfigOwnershipDenial(output) {
-		return e.handleSandboxDenial(ctx, ec, br, sandboxDenialParams{
+		}
+	case isSSHConfigOwnershipDenial(output):
+		// The SSH ownership rejection is stderr-based too, so Windows answers it
+		// with guidance only, like any other denial.
+		params = sandboxDenialParams{
 			Output:            output,
 			Reason:            "SSH config rejected inside sandbox",
 			GrantInstructions: "Re-run outside the sandbox with --unsafe",
 			DenialMessage:     "\nSSH failed because OpenSSH rejected config ownership inside the sandbox.\nThe command was not rerun outside the sandbox.",
-		})
+		}
+	default:
+		return result, nil
 	}
 
-	return result, nil
+	if sandboxDenialGuidanceOnly(goos) {
+		return appendSandboxDenialGuidance(br, params), nil
+	}
+	return e.handleSandboxDenial(ctx, ec, br, params)
 }
 
 // sandboxDenialParams holds the localized guidance shown to the user when a
@@ -79,6 +105,13 @@ type sandboxDenialParams struct {
 	Reason            string
 	GrantInstructions string
 	DenialMessage     string
+}
+
+// appendSandboxDenialGuidance appends the localized denial guidance to br and
+// returns it otherwise unchanged. It is the shared no-rerun path.
+func appendSandboxDenialGuidance(br BashDenialResult, params sandboxDenialParams) BashDenialResult {
+	br.AppendOutput(params.DenialMessage)
+	return br
 }
 
 func (e *Executor) handleSandboxDenial(ctx context.Context, ec *executionContext, br BashDenialResult, params sandboxDenialParams) (any, error) {
@@ -119,7 +152,6 @@ func (e *Executor) handleSandboxDenial(ctx context.Context, ec *executionContext
 			return ec.Def.Handler(retryCtx, ec.NormalizedInput)
 		}
 	}
-	// Denied or approval error — append the localized denial guidance and return original.
-	br.AppendOutput(params.DenialMessage)
-	return br, nil
+	// Denied or approval error: append the localized denial guidance and return original.
+	return appendSandboxDenialGuidance(br, params), nil
 }
