@@ -225,6 +225,31 @@ func bashProbeTestAssertTmpEmpty(t *testing.T, s *Sandbox) {
 	}
 }
 
+// bashProbeTestOversizedStderr is one stderr line far beyond the capture bound,
+// followed by a marker line, so a test can see whether anything past the bound
+// reaches the startup reason.
+func bashProbeTestOversizedStderr() string {
+	return strings.Repeat("E", 4*selftestOutputLimit) + "TAIL\npast the capture bound\n"
+}
+
+// bashProbeTestAssertBoundedDetail checks that an oversized capture is reported
+// as one bounded first-line prefix.
+func bashProbeTestAssertBoundedDetail(t *testing.T, err error) {
+	t.Helper()
+	text := err.Error()
+	if !strings.Contains(text, strings.Repeat("E", mxcProbeDetailLimit)+"...") {
+		t.Error("error does not carry the bounded first-line prefix")
+	}
+	if strings.Contains(text, strings.Repeat("E", mxcProbeDetailLimit+1)) {
+		t.Errorf("error carries more than %d captured characters", mxcProbeDetailLimit)
+	}
+	for _, absent := range []string{"TAIL", "past the capture bound"} {
+		if strings.Contains(text, absent) {
+			t.Errorf("error carries %q, output past the capture bound", absent)
+		}
+	}
+}
+
 func TestBashProbePolicyIsMinimalAndCanonical(t *testing.T) {
 	s := bashProbeTestSandbox(t)
 	d := bashProbeTestDepsFor(s)
@@ -394,6 +419,45 @@ func TestBashProbeOtherExitStatusIsNotRetried(t *testing.T) {
 	}
 }
 
+func TestBashProbeLaunchBoundsAndDrainsStderr(t *testing.T) {
+	output := bashProbeTestOversizedStderr()
+	stderr := &selftestBuffer{limit: selftestOutputLimit}
+	cmd := bashProbePayload(bashProbeTestBash, []string{bashProbeShellFlag, bashProbeShellExpr}, io.Discard, stderr)
+	var written int
+	launch := func(context.Context, *exec.Cmd) error {
+		n, err := io.WriteString(stderr, output)
+		if err != nil {
+			t.Errorf("write payload stderr: %v", err)
+		}
+		written = n
+		return bashProbeTestExitError{code: 5}
+	}
+	result := runBashProbeLaunch(context.Background(), launch, cmd, stderr)
+	if written != len(output) {
+		t.Fatalf("capture accepted %d of %d bytes, want every byte so the stream drains", written, len(output))
+	}
+	if result.err != nil || result.timedOut || result.code != 5 {
+		t.Fatalf("result = %+v, want exit status 5", result)
+	}
+	if want := strings.Repeat("E", mxcProbeDetailLimit) + "..."; result.detail != want {
+		t.Errorf("detail = %d bytes, want the %d-byte bounded first-line prefix", len(result.detail), len(want))
+	}
+}
+
+func TestBashProbeBashStderrIsBounded(t *testing.T) {
+	s := bashProbeTestSandbox(t)
+	d := bashProbeTestDepsFor(s)
+	d.results = []bashProbeTestLaunch{{code: 5, stderr: bashProbeTestOversizedStderr()}}
+	err := s.probeBashWith(context.Background(), bashProbeTestBash, d.deps())
+	if !errors.Is(err, ErrSandboxPlatformUnavailable) {
+		t.Fatalf("error = %v, want platform absence", err)
+	}
+	bashProbeTestAssertBoundedDetail(t, err)
+	if len(d.launches) != 2 {
+		t.Fatalf("launches = %d, want one bash attempt and one Git diagnosis", len(d.launches))
+	}
+}
+
 func TestBashProbeGitDiagnosisUsesSamePolicy(t *testing.T) {
 	s := bashProbeTestSandbox(t)
 	d := bashProbeTestDepsFor(s)
@@ -422,6 +486,20 @@ func TestBashProbeGitDiagnosisUsesSamePolicy(t *testing.T) {
 		t.Errorf("seal releases = %d, want 1", d.releaseCalls)
 	}
 	bashProbeTestAssertTmpEmpty(t, s)
+}
+
+func TestBashProbeGitDiagnosisStderrIsBounded(t *testing.T) {
+	s := bashProbeTestSandbox(t)
+	d := bashProbeTestDepsFor(s)
+	d.results = []bashProbeTestLaunch{{code: 7}, {code: 1, stderr: bashProbeTestOversizedStderr()}}
+	err := s.probeBashWith(context.Background(), bashProbeTestBash, d.deps())
+	if !errors.Is(err, ErrSandboxPlatformUnavailable) {
+		t.Fatalf("error = %v, want platform absence", err)
+	}
+	bashProbeTestAssertBoundedDetail(t, err)
+	if !strings.Contains(err.Error(), "also failed") {
+		t.Errorf("error = %v, want the diagnosis failure named", err)
+	}
 }
 
 func TestBashProbeMissingCapabilityInputsIsAbsence(t *testing.T) {
