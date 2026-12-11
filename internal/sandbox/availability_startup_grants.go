@@ -72,23 +72,26 @@ func prospectivePlanModeWritableBinds(root string) []string {
 	var binds []string
 	for _, dir := range config.PlanModeWritableDirs() {
 		path := filepath.Join(root, filepath.FromSlash(dir))
-		info, err := os.Lstat(path)
-		switch {
-		case os.IsNotExist(err):
-			if filepath.Dir(path) == steinerPath {
-				binds = append(binds, path)
-			}
-			continue
-		case err != nil:
-			continue
-		case info.Mode()&os.ModeSymlink != 0 || !info.IsDir():
-			continue
+		if prospectivePlanLeafGranted(resolvedRoot, steinerPath, path) {
+			binds = append(binds, path)
 		}
-		resolvedPath, err := filepath.EvalSymlinks(path)
-		if err != nil || !pathWithin(resolvedRoot, resolvedPath) {
-			continue
-		}
-		binds = append(binds, path)
 	}
 	return binds
+}
+
+// prospectivePlanLeafGranted reports whether one plan-mode leaf is a projected
+// grant: an existing real directory resolving inside the root, or a missing
+// directory directly under .steiner that ensurePlanModeDirs creates.
+func prospectivePlanLeafGranted(resolvedRoot, steinerPath, path string) bool {
+	info, err := os.Lstat(path)
+	switch {
+	case os.IsNotExist(err):
+		return filepath.Dir(path) == steinerPath
+	case err != nil:
+		return false
+	case info.Mode()&os.ModeSymlink != 0 || !info.IsDir():
+		return false
+	}
+	resolvedPath, err := filepath.EvalSymlinks(path)
+	return err == nil && pathWithin(resolvedRoot, resolvedPath)
 }
