@@ -3,6 +3,7 @@
 package sandbox
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -88,10 +89,13 @@ func runPrivateStationOuter(a launchArgs, stderr io.Writer) int {
 // The adopted stderr becomes the diagnostic writer, so every later refusal is
 // reported on the caller's stream. This function owns all three adopted handles
 // and closes each exactly once.
+//
+// Adoption takes stderr first, so a stdin or stdout failure is already reported
+// on that verified stream; reportAdoptionFailure must not repeat it locally.
 func runPrivateStationInner(a launchArgs, stderr io.Writer, pins mxcLaunchPins) int {
 	handles, err := adoptPrivateStationStdHandles(a)
 	if err != nil {
-		return reportLaunchHelperError(stderr, err)
+		return reportAdoptionFailure(stderr, err)
 	}
 	// os.NewFile takes the stderr duplicate, and its Close releases the handle
 	// once, without a second CloseHandle. stdin and stdout are only sources for
@@ -180,6 +184,19 @@ func validateLaunchPins(pins mxcLaunchPins) error {
 		return fmt.Errorf("launcher pins size %d and sha256 %q are malformed", pins.Size, pins.SHA256)
 	}
 	return nil
+}
+
+// reportAdoptionFailure returns the setup exit code for a failed standard-handle
+// adoption. A stdin or stdout failure after stderr adoption was already written
+// once on that verified stream and is not written again. Every other failure has
+// no verified stream, so it keeps the local stderr best effort, which the
+// net-only inner may not be able to deliver because it inherits no handles.
+func reportAdoptionFailure(stderr io.Writer, err error) int {
+	var reported *reportedAdoptionError
+	if errors.As(err, &reported) {
+		return helperSetupExitCode
+	}
+	return reportLaunchHelperError(stderr, err)
 }
 
 // reportLaunchHelperError writes the single setup-failure line and returns the

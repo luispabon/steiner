@@ -139,6 +139,32 @@ func assertLaunchHelperRefusal(t *testing.T, stderr string, want string) {
 	}
 }
 
+// TestReportAdoptionFailureKeepsOneLine pins the reporter choice: an adoption
+// failure already written to the verified stderr is not written again, while a
+// failure with no verified stream keeps the local best effort.
+func TestReportAdoptionFailureKeepsOneLine(t *testing.T) {
+	original := errors.New("duplicate standard handle 0: refused")
+	tests := []struct {
+		name      string
+		err       error
+		wantLocal string
+	}{
+		{name: "reported on verified stderr", err: &reportedAdoptionError{err: original}},
+		{name: "no verified stderr", err: original, wantLocal: "steiner sandbox-launch: duplicate standard handle 0: refused\n"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			var local bytes.Buffer
+			if code := reportAdoptionFailure(&local, tc.err); code != helperSetupExitCode {
+				t.Errorf("exit = %d, want %d", code, helperSetupExitCode)
+			}
+			if local.String() != tc.wantLocal {
+				t.Errorf("local stderr = %q, want %q", local.String(), tc.wantLocal)
+			}
+		})
+	}
+}
+
 func TestRunLaunchHelperRejectsMalformedArgs(t *testing.T) {
 	const (
 		launcher = `C:\Program Files\Steiner\wxc-exec.exe`
