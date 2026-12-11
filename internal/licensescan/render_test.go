@@ -116,6 +116,13 @@ func TestRenderBundledComponents(t *testing.T) {
 
 	out := string(Render(report))
 
+	if !strings.Contains(out, "and some of them embed the bundled components listed under") {
+		t.Error("intro does not scope embedded components to some release binaries")
+	}
+	if strings.Contains(out, "and embed the bundled components") {
+		t.Error("intro implies every release binary embeds the bundled components")
+	}
+
 	// The Go and module sections must not change when components are added. The
 	// Summary table itself gains the bundled rows, so compare after it.
 	withoutBundles := &Report{GoVersion: report.GoVersion, GoFiles: report.GoFiles, Modules: report.Modules}
@@ -164,6 +171,9 @@ func TestRenderBundledComponents(t *testing.T) {
 	}
 
 	section := out[bundledSection:]
+	if !strings.Contains(section, "Some Steiner release binaries embed the non-Go components below.") {
+		t.Error("bundled section does not scope components to some release binaries")
+	}
 	for _, want := range []string{
 		"### Alpha tool 1.0.0\n\nSource: https://example.com/alpha/tree/v1.0.0\n\nLicenses detected: MIT\n\n#### third_party/alpha/LICENSE.md\n\n```text\nAlpha license\n```\n",
 		"### Zeta tool 2.0.0\n\nSource: https://example.com/zeta/tree/v2.0.0\n\nLicenses detected: Apache-2.0\n\n#### third_party/zeta/LICENSE.md\n\n```text\nZeta license\n```\n",
