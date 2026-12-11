@@ -374,6 +374,10 @@ func TestRunPipelineNilRegistry(t *testing.T) {
 
 // --- Sandbox denial detection tests ---
 
+// windowsDenialGuidance is the guidance a Windows sandbox appends to a denied
+// bash result. The exact per-OS text is pinned in execution_denial_test.go.
+const windowsDenialGuidance = "\nAdd a sandbox.host_mounts entry in .steiner/config.yaml or re-run with --unsafe"
+
 func TestExecuteTool_BashDenialDetection_ApproverCalled(t *testing.T) {
 	approver := &mockApprover{response: ApprovalResponse{Allow: false}}
 	var handlerCallCount int
@@ -391,6 +395,25 @@ func TestExecuteTool_BashDenialDetection_ApproverCalled(t *testing.T) {
 	result, err := executor.Execute(context.Background(), "bash", "", map[string]any{"command": "cat /host/path"})
 	if err != nil {
 		t.Fatalf("Execute() error = %v, want nil", err)
+	}
+	if runtime.GOOS == "windows" {
+		// D9: a Windows sandbox answers a denial with guidance only, even when
+		// an approver is wired.
+		if approver.called {
+			t.Fatal("approver.RequestApproval() was called, want no approval request on Windows")
+		}
+		br, ok := result.(*mockBashResult)
+		if !ok {
+			t.Fatalf("result type = %T, want *mockBashResult", result)
+		}
+		want := "Permission denied /host/path" + windowsDenialGuidance
+		if br.exitCode != 1 || br.output != want {
+			t.Fatalf("result = %+v, want exitCode=1 output=%q", br, want)
+		}
+		if handlerCallCount != 1 {
+			t.Fatalf("handler call count = %d, want 1 (no retry)", handlerCallCount)
+		}
+		return
 	}
 	if !approver.called {
 		t.Fatal("approver.RequestApproval() was not called, want called")
@@ -435,6 +458,25 @@ func TestExecuteTool_BashDenialRetry_AllowRetries(t *testing.T) {
 	result, err := executor.Execute(context.Background(), "bash", "", map[string]any{"command": "cat /host/path"})
 	if err != nil {
 		t.Fatalf("Execute() error = %v, want nil", err)
+	}
+	if runtime.GOOS == "windows" {
+		// D9: no approval-gated rerun on Windows; the denial keeps the first
+		// result plus guidance.
+		if len(callContexts) != 1 {
+			t.Fatalf("handler call count = %d, want 1: Windows must not rerun", len(callContexts))
+		}
+		if approver.called {
+			t.Fatal("approver.RequestApproval() was called, want no approval request on Windows")
+		}
+		br, ok := result.(*mockBashResult)
+		if !ok {
+			t.Fatalf("result type = %T, want *mockBashResult", result)
+		}
+		want := "Permission denied /host/path" + windowsDenialGuidance
+		if br.exitCode != 1 || br.output != want {
+			t.Fatalf("result = %+v, want exitCode=1 output=%q", br, want)
+		}
+		return
 	}
 	if len(callContexts) != 2 {
 		t.Fatalf("handler call count = %d, want 2 (initial + retry)", len(callContexts))
@@ -527,6 +569,14 @@ func TestExecuteTool_BashNoDenialPrompt_ApproverNil(t *testing.T) {
 	if handlerCalls != 1 {
 		t.Fatalf("handler call count = %d, want 1: a nil approver must not grant a retry", handlerCalls)
 	}
+	if runtime.GOOS == "windows" {
+		// D9: Windows appends guidance even without an approver, exactly once.
+		want := "Permission denied /host/path" + windowsDenialGuidance
+		if br.output != want {
+			t.Fatalf("output = %q, want %q", br.output, want)
+		}
+		return
+	}
 	if strings.Contains(br.output, "host_mount") {
 		t.Fatalf("output = %q, want no grant instructions when approver nil", br.output)
 	}
@@ -549,6 +599,26 @@ func TestExecuteTool_BashSSHConfigDenial_AllowRetriesOutsideSandbox(t *testing.T
 	result, err := executor.Execute(context.Background(), "bash", "", map[string]any{"command": "ssh -G github.com"})
 	if err != nil {
 		t.Fatalf("Execute() error = %v, want nil", err)
+	}
+	if runtime.GOOS == "windows" {
+		// D9: a stderr-based SSH denial is guidance-only on Windows.
+		if approver.called {
+			t.Fatal("approver.RequestApproval() was called, want no approval request on Windows")
+		}
+		if len(callContexts) != 1 {
+			t.Fatalf("handler call count = %d, want 1: Windows must not rerun", len(callContexts))
+		}
+		br, ok := result.(*mockBashResult)
+		if !ok {
+			t.Fatalf("result type = %T, want *mockBashResult", result)
+		}
+		if br.exitCode != 1 {
+			t.Fatalf("exit code = %d, want the original 1", br.exitCode)
+		}
+		if !strings.Contains(br.output, "The command was not rerun outside the sandbox.") {
+			t.Fatalf("output = %q, want the SSH guidance appended", br.output)
+		}
+		return
 	}
 	if !approver.called {
 		t.Fatal("approver.RequestApproval() was not called, want called")
@@ -597,9 +667,32 @@ func TestExecuteTool_BashDenialRetry_ReadOnlyProjectWinsOverEscapeHatch(t *testi
 	})
 	executor := NewExecutor(reg, config.Config{}, approver, t.TempDir(), "", &testSandbox{})
 	ctx := WithReadOnlyProjectBash(context.Background(), true)
-	_, err := executor.Execute(ctx, "bash", "", map[string]any{"command": "cat /host/path"})
+	result, err := executor.Execute(ctx, "bash", "", map[string]any{"command": "cat /host/path"})
 	if err != nil {
 		t.Fatalf("Execute() error = %v, want nil", err)
+	}
+	if runtime.GOOS == "windows" {
+		// D9: no rerun, so there is no escape hatch to keep read-only; the
+		// single call stays read-only and the denial gets guidance.
+		if approver.called {
+			t.Fatal("approver.RequestApproval() was called, want no approval request on Windows")
+		}
+		if len(callContexts) != 1 {
+			t.Fatalf("handler call count = %d, want 1: Windows must not rerun", len(callContexts))
+		}
+		resolved, ok := callContexts[0].Value(SandboxWrapperKey{}).(ResolvedSandbox)
+		if !ok || !resolved.ReadOnlyProject {
+			t.Fatalf("initial call sandbox = %+v (ok=%v), want the read-only project wrapper", resolved, ok)
+		}
+		br, ok := result.(*mockBashResult)
+		if !ok {
+			t.Fatalf("result type = %T, want *mockBashResult", result)
+		}
+		want := "Permission denied /host/path" + windowsDenialGuidance
+		if br.exitCode != 1 || br.output != want {
+			t.Fatalf("result = %+v, want exitCode=1 output=%q", br, want)
+		}
+		return
 	}
 	if len(callContexts) != 2 {
 		t.Fatalf("handler call count = %d, want 2 (initial + retry)", len(callContexts))
@@ -763,6 +856,25 @@ func TestExecuteTool_BashDenialStillPrompts_NotTimedOut(t *testing.T) {
 	result, err := executor.Execute(context.Background(), "bash", "", map[string]any{"command": "cat /host/path"})
 	if err != nil {
 		t.Fatalf("Execute() error = %v, want nil", err)
+	}
+	if runtime.GOOS == "windows" {
+		// The timeout guard does not disable handling; on Windows that handling
+		// is guidance only.
+		if approver.called {
+			t.Fatal("approver.RequestApproval() was called, want no approval request on Windows")
+		}
+		if handlerCalls != 1 {
+			t.Fatalf("handler call count = %d, want 1: Windows must not rerun", handlerCalls)
+		}
+		br, ok := result.(*mockBashResult)
+		if !ok {
+			t.Fatalf("result type = %T, want *mockBashResult", result)
+		}
+		want := "Permission denied /host/path" + windowsDenialGuidance
+		if br.exitCode != 1 || br.output != want {
+			t.Fatalf("result = %+v, want exitCode=1 output=%q", br, want)
+		}
+		return
 	}
 	if !approver.called {
 		t.Fatal("approver.RequestApproval() was not called, want prompt for a non-timed-out denial")
@@ -1419,8 +1531,32 @@ func TestExecuteTool_BashDenialRetry_PlanModeKeepsReadOnlySandbox(t *testing.T) 
 	sb := &testSandbox{}
 	executor := NewExecutor(reg, config.Config{}, approver, t.TempDir(), "", sb)
 	executor.modeGetter = func() config.ExecutionMode { return config.ExecutionModePlan }
-	if _, err := executor.Execute(context.Background(), "bash", "", map[string]any{"command": "cat /host/path"}); err != nil {
+	result, err := executor.Execute(context.Background(), "bash", "", map[string]any{"command": "cat /host/path"})
+	if err != nil {
 		t.Fatalf("Execute() error = %v, want nil", err)
+	}
+	if runtime.GOOS == "windows" {
+		// D9: plan mode keeps the read-only wrapper but offers no rerun on
+		// Windows, so the denial is answered with guidance only.
+		if approver.called {
+			t.Fatal("approver.RequestApproval() was called, want no approval request on Windows")
+		}
+		if len(callContexts) != 1 {
+			t.Fatalf("handler call count = %d, want 1: Windows must not rerun", len(callContexts))
+		}
+		resolved, ok := ResolvedSandboxFrom(callContexts[0])
+		if !ok || resolved.Wrapper != SandboxWrapper(sb) || !resolved.ReadOnlyProject {
+			t.Fatalf("call 0 sandbox = %+v (ok=%v), want read-only project sandbox wrapper", resolved, ok)
+		}
+		br, ok := result.(*mockBashResult)
+		if !ok {
+			t.Fatalf("result type = %T, want *mockBashResult", result)
+		}
+		want := "Permission denied /host/path" + windowsDenialGuidance
+		if br.exitCode != 1 || br.output != want {
+			t.Fatalf("result = %+v, want exitCode=1 output=%q", br, want)
+		}
+		return
 	}
 	if len(callContexts) != 2 {
 		t.Fatalf("handler call count = %d, want 2", len(callContexts))
