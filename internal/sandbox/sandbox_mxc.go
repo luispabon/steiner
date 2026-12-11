@@ -72,15 +72,10 @@ func (d mxcWrapDeps) wrapComplete() bool {
 		d.Prepare != nil && d.EnsureTmp != nil
 }
 
-// mxcGrantsFor computes and validates the MXC grants for one wrap. It needs no
-// attached runtime: startup validation calls it before staging to validate the
-// policies this session will use, and wrapMXC calls it with the runtime's held
-// protected directory and Git root. It creates nothing on disk.
-func (s *Sandbox) mxcGrantsFor(readOnly bool, protectedDir, gitRoot string) (mxcGrants, error) {
-	return s.mxcGrantsForWith(readOnly, protectedDir, gitRoot, mxcPlatformDeps())
-}
-
-// mxcGrantsForWith is mxcGrantsFor with injected path operations.
+// mxcGrantsForWith computes and validates the MXC grants for one wrap with
+// injected path operations. It needs no attached runtime: startup validation
+// projects the same grants before staging, and wrapMXC calls it with the
+// runtime's held protected directory and Git root. It creates nothing on disk.
 func (s *Sandbox) mxcGrantsForWith(readOnly bool, protectedDir, gitRoot string, d mxcWrapDeps) (mxcGrants, error) {
 	if !d.grantsComplete() {
 		return mxcGrants{}, errMXCIncompleteDeps
@@ -354,11 +349,21 @@ func mxcLaunchCommand(rt *mxcRuntime, cmd *exec.Cmd, policyPath, digest string, 
 // Worktrees are deliberately excluded so only this worktree's admin directory
 // is writable.
 func mxcScopeCommonDirs(scope WriteScope) ([]string, error) {
+	return scopeGitCommonDirs(scope, false)
+}
+
+// scopeGitCommonDirs lists the writable Git common entries. prepareLogs adds a
+// missing logs directory to the list, so startup can validate the grant
+// ScopeWritesTo prepares before it creates anything.
+func scopeGitCommonDirs(scope WriteScope, prepareLogs bool) ([]string, error) {
 	var dirs []string
 	for _, name := range []string{"objects", "refs", "logs", "reftable"} {
 		path := filepath.Join(scope.CommonDir, name)
 		info, err := os.Lstat(path)
 		if errors.Is(err, fs.ErrNotExist) {
+			if prepareLogs && name == "logs" {
+				dirs = append(dirs, path)
+			}
 			continue
 		}
 		if err != nil {

@@ -238,6 +238,15 @@ func (r *startupTestRun) validate(sb *Sandbox, _, _ string) error {
 	return r.validateErr
 }
 
+// validateWith replaces the policy preflight with check while keeping it in the
+// recorded call order.
+func (r *startupTestRun) validateWith(check func(*Sandbox, string, string) error) {
+	r.deps.Validate = func(sb *Sandbox, protectedDir, gitRoot string) error {
+		r.calls = append(r.calls, "validate")
+		return check(sb, protectedDir, gitRoot)
+	}
+}
+
 func (r *startupTestRun) start() (*Sandbox, error) {
 	r.t.Helper()
 	return startWindows(r.t.Context(), r.opts, r.deps)
@@ -368,6 +377,10 @@ func TestStartWindowsValidationRunsBeforeStaging(t *testing.T) {
 
 func TestStartWindowsScopeRunsBeforeValidation(t *testing.T) {
 	root, scope := scopedFixture(t)
+	logs := filepath.Join(scope.CommonDir, "logs")
+	if err := os.RemoveAll(logs); err != nil {
+		t.Fatalf("remove fixture git logs: %v", err)
+	}
 	r := startupTestNew(t)
 	r.opts.ProjectRoot = root
 	r.opts.WorkDir = root
@@ -377,11 +390,168 @@ func TestStartWindowsScopeRunsBeforeValidation(t *testing.T) {
 		if sb.writeRoot != wantWriteRoot {
 			t.Errorf("write root at validation = %q, want %q", sb.writeRoot, wantWriteRoot)
 		}
+		if sb.scope == nil || sb.scope.CommonDir != mustEvalSymlinks(t, scope.CommonDir) {
+			t.Errorf("staged scope at validation = %+v, want canonical common dir", sb.scope)
+		}
 	}
 	if _, err := r.start(); err != nil {
 		t.Fatalf("start windows sandbox: %v", err)
 	}
-	r.assertCalls(t, "validate", "check", "create", "adopt", "attach", "probe", "selftest", "sweep")
+	// The scoped refresh revalidates the staged scope after the platform check
+	// and before the logs directory is prepared.
+	r.assertCalls(t, "validate", "check", "validate", "create", "adopt", "attach", "probe", "selftest", "sweep")
+	if !realDirectory(logs) {
+		t.Errorf("startup did not prepare %s", logs)
+	}
+	if _, err := os.Lstat(filepath.Join(root, ".steiner", "plans")); !os.IsNotExist(err) {
+		t.Errorf("scoped startup created a plan directory: %v", err)
+	}
+}
+
+// startupConflictValidate runs the real policy wrapper over a grants function
+// that reports the protected-path overlap a conflicting projection produces.
+func startupConflictValidate(sb *Sandbox, protectedDir, gitRoot string) error {
+	return sb.validateWindowsPolicies(protectedDir, gitRoot, func(bool, string, string) (mxcGrants, error) {
+		return mxcGrants{}, errors.New("readwrite path equals or contains the protected directory")
+	})
+}
+
+func TestStartWindowsPreflightConflictLeavesNoSideEffects(t *testing.T) {
+	for _, validateOnly := range []bool{false, true} {
+		t.Run(fmt.Sprintf("validate-only=%t", validateOnly), func(t *testing.T) {
+			root, scope := scopedFixture(t)
+			logs := filepath.Join(scope.CommonDir, "logs")
+			if err := os.RemoveAll(logs); err != nil {
+				t.Fatalf("remove fixture git logs: %v", err)
+			}
+			r := startupTestNew(t)
+			r.opts.ProjectRoot = root
+			r.opts.WorkDir = root
+			r.opts.Scope = &scope
+			r.opts.ValidateOnly = validateOnly
+			r.validateWith(startupConflictValidate)
+			sb, err := r.start()
+			if sb != nil || !errors.Is(err, ErrSandboxConfigConflict) {
+				t.Fatalf("conflicting startup = (%v, %v), want ErrSandboxConfigConflict", sb, err)
+			}
+			r.assertCalls(t, "validate")
+			if _, statErr := os.Lstat(logs); !os.IsNotExist(statErr) {
+				t.Errorf("preflight created the scoped git logs directory: %v", statErr)
+			}
+			r.assertParentExists(t, false)
+		})
+	}
+}
+
+func TestStartWindowsValidateOnlyScopedCreatesNothing(t *testing.T) {
+	root, scope := scopedFixture(t)
+	logs := filepath.Join(scope.CommonDir, "logs")
+	if err := os.RemoveAll(logs); err != nil {
+		t.Fatalf("remove fixture git logs: %v", err)
+	}
+	r := startupTestNew(t)
+	r.opts.ProjectRoot = root
+	r.opts.WorkDir = root
+	r.opts.Scope = &scope
+	r.opts.ValidateOnly = true
+	wantWriteRoot := mustEvalSymlinks(t, scope.WorkTree)
+	r.onValidate = func(sb *Sandbox) {
+		if sb.writeRoot != wantWriteRoot {
+			t.Errorf("write root at validation = %q, want %q", sb.writeRoot, wantWriteRoot)
+		}
+	}
+	sb, err := r.start()
+	if sb != nil || err != nil {
+		t.Fatalf("scoped validate-only startup = (%v, %v), want (nil, nil)", sb, err)
+	}
+	r.assertCalls(t, "validate")
+	if _, statErr := os.Lstat(logs); !os.IsNotExist(statErr) {
+		t.Errorf("validate-only startup created the scoped git logs directory: %v", statErr)
+	}
+	r.assertParentExists(t, false)
+}
+
+func TestStartWindowsRefreshPrecedesScopeLogs(t *testing.T) {
+	root, scope := scopedFixture(t)
+	logs := filepath.Join(scope.CommonDir, "logs")
+	if err := os.RemoveAll(logs); err != nil {
+		t.Fatalf("remove fixture git logs: %v", err)
+	}
+	r := startupTestNew(t)
+	r.opts.ProjectRoot = root
+	r.opts.WorkDir = root
+	r.opts.Scope = &scope
+	validations := 0
+	r.validateWith(func(_ *Sandbox, _ string, _ string) error {
+		validations++
+		if _, statErr := os.Lstat(logs); !os.IsNotExist(statErr) {
+			t.Errorf("validation %d ran after the logs directory was prepared: %v", validations, statErr)
+		}
+		return nil
+	})
+	if _, err := r.start(); err != nil {
+		t.Fatalf("start windows sandbox: %v", err)
+	}
+	if validations != 2 {
+		t.Errorf("validations = %d, want a preflight and a refresh", validations)
+	}
+	r.assertCalls(t, "validate", "check", "validate", "create", "adopt", "attach", "probe", "selftest", "sweep")
+	if !realDirectory(logs) {
+		t.Errorf("startup did not prepare %s", logs)
+	}
+}
+
+func TestStartWindowsRefreshFailureReleasesAvailability(t *testing.T) {
+	root, scope := scopedFixture(t)
+	logs := filepath.Join(scope.CommonDir, "logs")
+	if err := os.RemoveAll(logs); err != nil {
+		t.Fatalf("remove fixture git logs: %v", err)
+	}
+	r := startupTestNew(t)
+	r.opts.ProjectRoot = root
+	r.opts.WorkDir = root
+	r.opts.Scope = &scope
+	validations := 0
+	r.validateWith(func(*Sandbox, string, string) error {
+		validations++
+		if validations == 2 {
+			return fmt.Errorf("%w: refresh conflict", ErrSandboxConfigConflict)
+		}
+		return nil
+	})
+	sb, err := r.start()
+	if sb != nil || !errors.Is(err, ErrSandboxConfigConflict) {
+		t.Fatalf("refresh failure = (%v, %v), want ErrSandboxConfigConflict", sb, err)
+	}
+	r.assertCalls(t, "validate", "check", "validate")
+	r.assertCloserCloses(t, 1)
+	if _, statErr := os.Lstat(logs); !os.IsNotExist(statErr) {
+		t.Errorf("failed refresh prepared the scoped git logs directory: %v", statErr)
+	}
+	r.assertParentExists(t, false)
+}
+
+func TestStartWindowsRefreshRejectsScopeChangedAfterPreflight(t *testing.T) {
+	root, scope := scopedFixture(t)
+	r := startupTestNew(t)
+	r.opts.ProjectRoot = root
+	r.opts.WorkDir = root
+	r.opts.Scope = &scope
+	r.onCheck = func() {
+		if err := os.WriteFile(filepath.Join(scope.WorkTree, ".git"), []byte("gitdir: /tmp/not-the-gitdir\n"), 0o600); err != nil {
+			t.Fatalf("tamper with the worktree pointer: %v", err)
+		}
+	}
+	sb, err := r.start()
+	if sb != nil || err == nil {
+		t.Fatalf("changed scope startup = (%v, %v), want a hard error", sb, err)
+	}
+	if !strings.Contains(err.Error(), "worktree .git pointer") {
+		t.Errorf("error = %v, want the changed pointer", err)
+	}
+	r.assertCalls(t, "validate", "check")
+	r.assertCloserCloses(t, 1)
+	r.assertParentExists(t, false)
 }
 
 func TestStartWindowsCollisionRetriesFreshNameAndValidation(t *testing.T) {
