@@ -105,6 +105,18 @@ func TestSelftestAttestWriter(t *testing.T) {
 			wantErr:    "more than one",
 		},
 		{
+			name:       "overlong diagnostic with a frame-shaped suffix is not accepted",
+			writes:     []string{strings.Repeat("d", selftestAttestLineLimit) + frame[:10], frame[10:] + "\n", frame + "\n"},
+			wantFrames: []string{frame},
+			wantDiag:   strings.Repeat("d", selftestAttestLineLimit) + frame + "\n",
+		},
+		{
+			name:       "frame on the next actual line after an overlong diagnostic",
+			writes:     []string{strings.Repeat("d", selftestAttestLineLimit+5) + "\n", frame + "\n"},
+			wantFrames: []string{frame},
+			wantDiag:   strings.Repeat("d", selftestAttestLineLimit+5) + "\n",
+		},
+		{
 			name:     "overlong line is drained as diagnostics",
 			writes:   []string{strings.Repeat("d", selftestAttestLineLimit+40) + "\n"},
 			wantDiag: strings.Repeat("d", selftestAttestLineLimit+40) + "\n",
@@ -143,6 +155,37 @@ func TestSelftestAttestWriter(t *testing.T) {
 				t.Fatalf("writer error = %v, want none", writer.err)
 			}
 		})
+	}
+}
+
+func TestSelftestAttestWriter_RepeatedFramesRecordOnce(t *testing.T) {
+	frame := enforcementTestFrame(enforcementTestToken)
+	diag := &selftestBuffer{limit: 1024}
+	frames := 0
+	writer := &selftestAttestWriter{diag: diag, accept: func(string) error {
+		frames++
+		return nil
+	}}
+	for range 100 {
+		if _, err := writer.Write([]byte(frame + "\n")); err != nil {
+			t.Fatalf("Write() error = %v", err)
+		}
+	}
+	if frames != 1 {
+		t.Fatalf("accepted frames = %d, want exactly the first", frames)
+	}
+	if writer.err == nil || strings.Count(writer.err.Error(), "more than one") != 1 {
+		t.Fatalf("error = %v, want the duplicate frame recorded once", writer.err)
+	}
+	first := writer.err.Error()
+	if _, err := writer.Write([]byte(frame + "\n")); err != nil {
+		t.Fatalf("Write() error = %v", err)
+	}
+	if writer.err.Error() != first {
+		t.Fatalf("error = %v after another frame, want the same record %q", writer.err, first)
+	}
+	if diag.String() != "" {
+		t.Fatalf("diagnostics = %q, want protocol lines excluded", diag.String())
 	}
 }
 
