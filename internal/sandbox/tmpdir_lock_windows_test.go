@@ -31,16 +31,98 @@ const (
 	windowsUntrustedMountPoint = syscall.Errno(448)
 )
 
-// fakeTmpLockHandle is a filelock.Handle whose support the test chooses,
-// standing in for a filesystem that cannot lock.
+// fakeTmpLockHandle is a filelock.Handle whose support and release result the
+// test chooses, standing in for a filesystem that cannot lock.
 type fakeTmpLockHandle struct {
 	unsupported bool
 	released    bool
+	releaseErr  error
 }
 
-func (f *fakeTmpLockHandle) Release() error    { f.released = true; return nil }
+func (f *fakeTmpLockHandle) Release() error    { f.released = true; return f.releaseErr }
 func (f *fakeTmpLockHandle) Unsupported() bool { return f.unsupported }
 func (f *fakeTmpLockHandle) Warning() string   { return "fake lock unavailable" }
+
+// failingTmpLockHandle is a filelock.Handle whose release reports err and counts
+// attempts, standing in for a held handle that cannot be released.
+type failingTmpLockHandle struct {
+	releaseErr error
+	releases   int
+}
+
+func (f *failingTmpLockHandle) Release() error {
+	f.releases++
+	return f.releaseErr
+}
+func (f *failingTmpLockHandle) Unsupported() bool { return false }
+func (f *failingTmpLockHandle) Warning() string   { return "" }
+
+// releasingTmpLockHandle releases the wrapped handle and then reports err, so a
+// test can fail a release that still happens.
+type releasingTmpLockHandle struct {
+	filelock.Handle
+	releaseErr error
+}
+
+func (h *releasingTmpLockHandle) Release() error {
+	if err := h.Handle.Release(); err != nil {
+		return err
+	}
+	return h.releaseErr
+}
+
+// countingTmpLockHandle counts releases while releasing the wrapped handle.
+type countingTmpLockHandle struct {
+	filelock.Handle
+	releases int
+}
+
+func (h *countingTmpLockHandle) Release() error {
+	h.releases++
+	return h.Handle.Release()
+}
+
+// creatingFailTmpLockHandle creates its lock file on release and reports err,
+// so a degraded handle's failed release leaves a real artifact behind.
+type creatingFailTmpLockHandle struct {
+	path       string
+	releaseErr error
+}
+
+func (h *creatingFailTmpLockHandle) Release() error {
+	if err := os.WriteFile(h.path, nil, 0o600); err != nil {
+		return err
+	}
+	return h.releaseErr
+}
+func (h *creatingFailTmpLockHandle) Unsupported() bool { return true }
+func (h *creatingFailTmpLockHandle) Warning() string   { return "fake lock unavailable" }
+
+// stubTmpOwnerClose swaps the owner-close seam, still closing the real handle,
+// and returns a function reporting the attempt count. err replaces the real
+// close result for every handle, so a test can inject the failure Windows rarely
+// reports.
+func stubTmpOwnerClose(t *testing.T, err error) func() int {
+	return stubTmpOwnerCloseMatching(t, err, func(*os.File) bool { return true })
+}
+
+// stubTmpOwnerCloseMatching is stubTmpOwnerClose for a test that injects the
+// error only on selected handles. match decides which close receives err.
+func stubTmpOwnerCloseMatching(t *testing.T, err error, match func(*os.File) bool) func() int {
+	t.Helper()
+	prev := tmpOwnerClose
+	calls := 0
+	tmpOwnerClose = func(owner *os.File) error {
+		calls++
+		closeErr := owner.Close()
+		if match(owner) && err != nil {
+			return err
+		}
+		return closeErr
+	}
+	t.Cleanup(func() { tmpOwnerClose = prev })
+	return func() int { return calls }
+}
 
 // stubTmpLockAcquire swaps the coordination lock acquisition seam and returns
 // the restore function for tests that must acquire again before the test ends.
@@ -918,6 +1000,302 @@ func windowsShortPath(t *testing.T, path string) string {
 	return short
 }
 
+func TestReleaseTmpDirOwnershipChecked_AttemptsBothReleases(t *testing.T) {
+	ownerErr := errors.New("close owner denied")
+	livenessErr := errors.New("release liveness denied")
+	cases := []struct {
+		name        string
+		ownerErr    error
+		livenessErr error
+	}{
+		{name: "clean"},
+		{name: "owner", ownerErr: ownerErr},
+		{name: "liveness", livenessErr: livenessErr},
+		{name: "both", ownerErr: ownerErr, livenessErr: livenessErr},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			calls := stubTmpOwnerClose(t, tc.ownerErr)
+			owner, err := os.CreateTemp(t.TempDir(), "owner")
+			if err != nil {
+				t.Fatalf("create owner handle: %v", err)
+			}
+			liveness := &failingTmpLockHandle{releaseErr: tc.livenessErr}
+
+			err = releaseTmpDirOwnershipChecked(tmpDirOwnership{owner: owner, liveness: liveness})
+
+			if got := calls(); got != 1 {
+				t.Errorf("owner close attempts = %d, want 1", got)
+			}
+			if liveness.releases != 1 {
+				t.Errorf("liveness release attempts = %d, want 1", liveness.releases)
+			}
+			if tc.ownerErr != nil {
+				if !errors.Is(err, tc.ownerErr) {
+					t.Errorf("error = %v, want the owner close error", err)
+				}
+				if !strings.Contains(err.Error(), "close sandbox tmp dir owner") {
+					t.Errorf("error = %v, want it to name the owner close", err)
+				}
+			}
+			if tc.livenessErr != nil {
+				if !errors.Is(err, tc.livenessErr) {
+					t.Errorf("error = %v, want the liveness release error", err)
+				}
+				if !strings.Contains(err.Error(), "release sandbox tmp dir liveness lock") {
+					t.Errorf("error = %v, want it to name the liveness release", err)
+				}
+			}
+			if tc.ownerErr == nil && tc.livenessErr == nil && err != nil {
+				t.Errorf("clean release error = %v, want nil", err)
+			}
+		})
+	}
+}
+
+// TestAcquireTmpDirOwnershipWindows_PreviousReleaseFailureClearsOwnership
+// proves a failed previous release is attempted once, clears both stored holds
+// and skips the replacement, because the released handles are uncertain.
+func TestAcquireTmpDirOwnershipWindows_PreviousReleaseFailureClearsOwnership(t *testing.T) {
+	parent, locksDir := t.TempDir(), t.TempDir()
+	s, dir, owner := sandboxWithAdoptedTmpDir(t, parent, locksDir)
+	realLiveness := s.tmpLiveness
+	t.Cleanup(func() { _ = realLiveness.Release() })
+	livenessErr := errors.New("liveness release denied")
+	liveness := &failingTmpLockHandle{releaseErr: livenessErr}
+	s.tmpLiveness = liveness
+	parentErr := errors.New("parent release denied")
+
+	calls := 0
+	restore := stubTmpLockAcquire(t, func(ctx context.Context, path string) (filelock.Handle, error) {
+		calls++
+		lock, err := filelock.Acquire(ctx, path)
+		if err != nil {
+			return nil, err
+		}
+		return &releasingTmpLockHandle{Handle: lock, releaseErr: parentErr}, nil
+	})
+	err := s.adoptTmpDirLockLocked()
+	restore()
+
+	if calls != 1 {
+		t.Errorf("lock acquisitions = %d, want only the parent lock", calls)
+	}
+	for _, want := range []error{livenessErr, parentErr, ErrSandboxCleanup} {
+		if !errors.Is(err, want) {
+			t.Errorf("error = %v, want %v", err, want)
+		}
+	}
+	if liveness.releases != 1 {
+		t.Errorf("previous liveness release attempts = %d, want 1", liveness.releases)
+	}
+	if _, statErr := owner.Stat(); !errHandleClosed(statErr) {
+		t.Errorf("previous owner handle still open, Stat error = %v", statErr)
+	}
+	if s.tmpLock != nil || s.tmpLiveness != nil {
+		t.Fatal("a failed previous release left ownership stored in the sandbox")
+	}
+	if err := s.Cleanup(); err != nil {
+		t.Fatalf("Cleanup: %v", err)
+	}
+	if err := os.RemoveAll(dir); err != nil {
+		t.Errorf("remove the tmp dir the sandbox no longer holds: %v", err)
+	}
+}
+
+// TestAcquireTmpDirOwnershipWindows_ReplacementFailureJoinsParentRelease proves
+// the replacement failure and the parent release failure survive together and
+// that a later ensure reacquires both holds before binding.
+func TestAcquireTmpDirOwnershipWindows_ReplacementFailureJoinsParentRelease(t *testing.T) {
+	parent, locksDir := t.TempDir(), t.TempDir()
+	s, _, _ := sandboxWithAdoptedTmpDir(t, parent, locksDir)
+	lockErr := errors.New("liveness lock denied")
+	parentErr := errors.New("parent release denied")
+
+	calls := 0
+	restore := stubTmpLockAcquire(t, func(ctx context.Context, path string) (filelock.Handle, error) {
+		calls++
+		if calls == 1 {
+			lock, err := filelock.Acquire(ctx, path)
+			if err != nil {
+				return nil, err
+			}
+			return &releasingTmpLockHandle{Handle: lock, releaseErr: parentErr}, nil
+		}
+		return nil, lockErr
+	})
+	err := s.adoptTmpDirLockLocked()
+	restore()
+
+	if calls != 2 {
+		t.Errorf("lock acquisitions = %d, want the parent and the rejected liveness locks", calls)
+	}
+	for _, want := range []error{lockErr, parentErr, ErrSandboxCleanup} {
+		if !errors.Is(err, want) {
+			t.Errorf("error = %v, want %v", err, want)
+		}
+	}
+	if s.tmpLock != nil || s.tmpLiveness != nil {
+		t.Fatal("a failed replacement left handles stored in the sandbox")
+	}
+	if errors.Is(err, errTmpOwnershipUncertain) {
+		t.Fatalf("a replacement parent release failure is not terminal: %v", err)
+	}
+	if s.tmpReleaseErr != nil {
+		t.Fatalf("a replacement parent release failure recorded a terminal error: %v", s.tmpReleaseErr)
+	}
+
+	bindable, err := s.ensureTmpDir()
+	if err != nil || !bindable {
+		t.Fatalf("ensure after the failure = (%v, %v), want (true, nil)", bindable, err)
+	}
+	if s.tmpLock == nil || s.tmpLiveness == nil {
+		t.Fatal("ensure bound the tmp dir without both holds")
+	}
+	if err := s.Cleanup(); err != nil {
+		t.Fatalf("Cleanup: %v", err)
+	}
+}
+
+// TestInstallTmpDirOwnershipWindows_RejectsPathAndReleasesNext proves a rejected
+// final identity releases the already-acquired handles once, keeps nothing and
+// deletes nothing, including when the parent lock cannot be reacquired.
+func TestInstallTmpDirOwnershipWindows_RejectsPathAndReleasesNext(t *testing.T) {
+	t.Run("parent lock unavailable", func(t *testing.T) {
+		parent, locksDir := t.TempDir(), t.TempDir()
+		dir := filepath.Join(parent, testTmpDirName)
+		if err := os.Mkdir(dir, 0o700); err != nil {
+			t.Fatalf("mkdir tmp dir: %v", err)
+		}
+		owner, err := openTmpDirOwner(dir)
+		if err != nil {
+			t.Fatalf("open owner handle: %v", err)
+		}
+		lockErr := errors.New("parent lock denied")
+		restore := stubTmpLockAcquire(t, func(context.Context, string) (filelock.Handle, error) {
+			return nil, lockErr
+		})
+
+		remaining, err := installTmpDirOwnershipWindows(t.TempDir(), locksDir, tmpDirOwnership{owner: owner, liveness: &failingTmpLockHandle{}}, tmpDirOwnership{})
+		restore()
+
+		if !errors.Is(err, errTmpDirNotOwned) || !errors.Is(err, lockErr) {
+			t.Fatalf("error = %v, want errTmpDirNotOwned and the parent lock failure", err)
+		}
+		if errors.Is(err, ErrSandboxCleanup) {
+			t.Errorf("error = %v, a parent lock failure alone is not an uncertain release", err)
+		}
+		if errors.Is(err, errTmpOwnershipUncertain) {
+			t.Errorf("error = %v, a parent lock failure alone is not an uncertain ownership release", err)
+		}
+		if remaining.owner != nil || remaining.liveness != nil {
+			t.Error("a rejected ownership was stored")
+		}
+		if _, statErr := owner.Stat(); !errHandleClosed(statErr) {
+			t.Errorf("rejected owner handle still open, Stat error = %v", statErr)
+		}
+		if _, statErr := os.Lstat(dir); statErr != nil {
+			t.Errorf("a rejected ownership deleted the path it never proved: %v", statErr)
+		}
+	})
+
+	t.Run("parent lock reacquired", func(t *testing.T) {
+		parent, locksDir := t.TempDir(), t.TempDir()
+		dir := filepath.Join(parent, testTmpDirName)
+		if err := os.Mkdir(dir, 0o700); err != nil {
+			t.Fatalf("mkdir tmp dir: %v", err)
+		}
+		owner, err := openTmpDirOwner(dir)
+		if err != nil {
+			t.Fatalf("open owner handle: %v", err)
+		}
+		ownerErr := errors.New("close owner denied")
+		calls := stubTmpOwnerClose(t, ownerErr)
+
+		remaining, err := installTmpDirOwnershipWindows(t.TempDir(), locksDir, tmpDirOwnership{owner: owner, liveness: &failingTmpLockHandle{}}, tmpDirOwnership{})
+
+		if !errors.Is(err, errTmpDirNotOwned) || !errors.Is(err, ownerErr) {
+			t.Fatalf("error = %v, want errTmpDirNotOwned and the owner close error", err)
+		}
+		if !errors.Is(err, ErrSandboxCleanup) {
+			t.Errorf("error = %v, want the rejected release marked as cleanup", err)
+		}
+		if !errors.Is(err, errTmpOwnershipUncertain) {
+			t.Errorf("error = %v, want the rejected ownership marked as an uncertain release", err)
+		}
+		if remaining.owner != nil || remaining.liveness != nil {
+			t.Error("a rejected ownership was stored")
+		}
+		if got := calls(); got != 1 {
+			t.Errorf("owner close attempts = %d, want 1", got)
+		}
+		if _, statErr := os.Lstat(dir); statErr != nil {
+			t.Errorf("a rejected ownership deleted the path it never proved: %v", statErr)
+		}
+	})
+
+	t.Run("unsupported parent lock joined with a failed release", func(t *testing.T) {
+		parent, locksDir := t.TempDir(), t.TempDir()
+		dir := filepath.Join(parent, testTmpDirName)
+		if err := os.Mkdir(dir, 0o700); err != nil {
+			t.Fatalf("mkdir tmp dir: %v", err)
+		}
+		owner, err := openTmpDirOwner(dir)
+		if err != nil {
+			t.Fatalf("open owner handle: %v", err)
+		}
+		ownerErr := errors.New("close owner denied")
+		stubTmpOwnerClose(t, ownerErr)
+		unsupported := fmt.Errorf("file locking is not supported: %w", ErrTmpDirLockUnsupported)
+		restore := stubTmpLockAcquire(t, func(context.Context, string) (filelock.Handle, error) {
+			return nil, unsupported
+		})
+
+		remaining, err := installTmpDirOwnershipWindows(t.TempDir(), locksDir, tmpDirOwnership{owner: owner, liveness: &failingTmpLockHandle{}}, tmpDirOwnership{})
+		restore()
+
+		if remaining.owner != nil || remaining.liveness != nil {
+			t.Error("a rejected ownership was stored")
+		}
+		for _, want := range []error{errTmpDirNotOwned, ErrTmpDirLockUnsupported, ErrSandboxCleanup, errTmpOwnershipUncertain, ownerErr} {
+			if !errors.Is(err, want) {
+				t.Errorf("error = %v, want %v", err, want)
+			}
+		}
+		s := New(config.SandboxConfig{}, config.PermissionsConfig{}, parent, parent, "", dir)
+		s.tmpLocksDir = locksDir
+		if got := s.tmpDirLockErrorLocked(err); got == nil || s.tmpLockUnsupported {
+			t.Errorf("joined error handling = (%v, unsupported=%v), want a hard error without the fallback", got, s.tmpLockUnsupported)
+		}
+	})
+}
+
+// TestInstallTmpDirOwnershipWindows_DoesNotReleasePreviousAgain proves a
+// successful adoption releases the previous liveness hold exactly once, during
+// acquisition, and never again while installing the replacement.
+func TestInstallTmpDirOwnershipWindows_DoesNotReleasePreviousAgain(t *testing.T) {
+	parent, locksDir := t.TempDir(), t.TempDir()
+	s, _, _ := sandboxWithAdoptedTmpDir(t, parent, locksDir)
+	previous := &countingTmpLockHandle{Handle: s.tmpLiveness}
+	s.tmpLiveness = previous
+
+	if err := s.adoptTmpDirLockLocked(); err != nil {
+		t.Fatalf("re-adopt: %v", err)
+	}
+	if previous.releases != 1 {
+		t.Errorf("previous liveness releases = %d, want 1", previous.releases)
+	}
+	if s.tmpLiveness == filelock.Handle(previous) {
+		t.Error("the replacement installed the released previous hold")
+	}
+	if s.tmpLock == nil || s.tmpLiveness == nil {
+		t.Fatal("a successful adoption did not store both holds")
+	}
+	if err := s.Cleanup(); err != nil {
+		t.Fatalf("Cleanup: %v", err)
+	}
+}
+
 func TestResolveTmpDirParentPath_UnifiesAliases(t *testing.T) {
 	parent := t.TempDir()
 	locksDir := t.TempDir()
@@ -972,4 +1350,530 @@ func TestResolveTmpDirParentPath_UnifiesAliases(t *testing.T) {
 			t.Errorf("8.3 alias resolved to %q, want %q", resolved, want)
 		}
 	})
+}
+
+// TestReleaseTmpDirOwnershipWindows_UncertainReleaseKeepsPath proves a teardown
+// that cannot prove both releases keeps the directory and its liveness lock
+// file, even though both release attempts ran.
+func TestReleaseTmpDirOwnershipWindows_UncertainReleaseKeepsPath(t *testing.T) {
+	parent, locksDir := t.TempDir(), t.TempDir()
+	dir, owner, liveness := createTestLockedTmpDir(t, parent, locksDir, testTmpDirName)
+	realLiveness := liveness
+	t.Cleanup(func() { _ = realLiveness.Release() })
+	ownerErr := errors.New("close owner denied")
+	livenessErr := errors.New("release liveness denied")
+	calls := stubTmpOwnerClose(t, ownerErr)
+	fake := &failingTmpLockHandle{releaseErr: livenessErr}
+	livenessPath := tmpLivenessLockFor(t, locksDir, parent, testTmpDirName)
+
+	err := releaseTmpDirOwnershipWindows(tmpDirOwnership{owner: owner, liveness: fake}, dir, locksDir, true)
+
+	for _, want := range []error{ownerErr, livenessErr, ErrSandboxCleanup, errTmpOwnershipUncertain} {
+		if !errors.Is(err, want) {
+			t.Errorf("error = %v, want %v", err, want)
+		}
+	}
+	if got := calls(); got != 1 {
+		t.Errorf("owner close attempts = %d, want 1", got)
+	}
+	if fake.releases != 1 {
+		t.Errorf("liveness release attempts = %d, want 1", fake.releases)
+	}
+	if _, statErr := os.Lstat(dir); statErr != nil {
+		t.Errorf("an uncertain release removed the tmp dir: %v", statErr)
+	}
+	if _, statErr := os.Lstat(livenessPath); statErr != nil {
+		t.Errorf("an uncertain release removed the liveness lock file: %v", statErr)
+	}
+	if _, statErr := owner.Stat(); !errHandleClosed(statErr) {
+		t.Errorf("owner handle still open after the checked release, Stat error = %v", statErr)
+	}
+}
+
+// TestReleaseTmpDirOwnershipWindows_IdentityMismatchKeepsPath proves a teardown
+// of a path this session does not own releases the local handles and leaves the
+// path and its liveness lock file in place.
+func TestReleaseTmpDirOwnershipWindows_IdentityMismatchKeepsPath(t *testing.T) {
+	parent, locksDir := t.TempDir(), t.TempDir()
+	dir, owner, liveness := createTestLockedTmpDir(t, parent, locksDir, testTmpDirName)
+	t.Cleanup(func() { _ = owner.Close() })
+	otherOwner, err := openTmpDirOwner(t.TempDir())
+	if err != nil {
+		t.Fatalf("open owner of another dir: %v", err)
+	}
+	livenessPath := tmpLivenessLockFor(t, locksDir, parent, testTmpDirName)
+
+	if err := releaseTmpDirOwnershipWindows(tmpDirOwnership{owner: otherOwner, liveness: liveness}, dir, locksDir, true); err != nil {
+		t.Fatalf("release with a mismatched owner: %v", err)
+	}
+
+	if _, statErr := otherOwner.Stat(); !errHandleClosed(statErr) {
+		t.Errorf("mismatched owner handle still open, Stat error = %v", statErr)
+	}
+	if _, statErr := os.Lstat(dir); statErr != nil {
+		t.Errorf("a mismatched teardown removed the tmp dir: %v", statErr)
+	}
+	if _, statErr := os.Lstat(livenessPath); statErr != nil {
+		t.Errorf("a mismatched teardown removed the liveness lock file: %v", statErr)
+	}
+	probe, err := filelock.TryAcquireExisting(livenessPath)
+	if err != nil {
+		t.Fatalf("liveness lock was not released: %v", err)
+	}
+	_ = probe.Release()
+}
+
+// TestReleaseTmpDirOwnershipWindows_ParentReleaseFailureStillRemovesPath proves
+// a clean handle release still removes the path, and a failed parent release is
+// reported after it.
+func TestReleaseTmpDirOwnershipWindows_ParentReleaseFailureStillRemovesPath(t *testing.T) {
+	parent, locksDir := t.TempDir(), t.TempDir()
+	dir, owner, liveness := createTestLockedTmpDir(t, parent, locksDir, testTmpDirName)
+	parentErr := errors.New("parent release denied")
+	stubTmpLockAcquire(t, func(ctx context.Context, path string) (filelock.Handle, error) {
+		lock, err := filelock.Acquire(ctx, path)
+		if err != nil {
+			return nil, err
+		}
+		return &releasingTmpLockHandle{Handle: lock, releaseErr: parentErr}, nil
+	})
+
+	err := releaseTmpDirOwnershipWindows(tmpDirOwnership{owner: owner, liveness: liveness}, dir, locksDir, true)
+
+	if !errors.Is(err, parentErr) || !errors.Is(err, ErrSandboxCleanup) {
+		t.Fatalf("error = %v, want the parent release failure marked as cleanup", err)
+	}
+	if errors.Is(err, errTmpOwnershipUncertain) {
+		t.Errorf("error = %v, a parent release failure alone is not an uncertain ownership release", err)
+	}
+	if _, statErr := os.Lstat(dir); !os.IsNotExist(statErr) {
+		t.Errorf("a clean release did not remove the tmp dir, stat error = %v", statErr)
+	}
+	if _, statErr := os.Lstat(tmpLivenessLockFor(t, locksDir, parent, testTmpDirName)); !os.IsNotExist(statErr) {
+		t.Errorf("a clean release did not remove the liveness lock file, stat error = %v", statErr)
+	}
+}
+
+// TestReleaseTmpDirOwnershipWindows_RemovalFailureKeepsLivenessFile proves a
+// failed directory removal keeps the liveness lock file, so the sweep can still
+// recognize the directory.
+func TestReleaseTmpDirOwnershipWindows_RemovalFailureKeepsLivenessFile(t *testing.T) {
+	parent, locksDir := t.TempDir(), t.TempDir()
+	dir, owner, liveness := createTestLockedTmpDir(t, parent, locksDir, testTmpDirName)
+	blocker := filepath.Join(dir, "blocker.txt")
+	if err := os.WriteFile(blocker, []byte("held"), 0o600); err != nil {
+		t.Fatalf("write blocker file: %v", err)
+	}
+	pathp, err := windows.UTF16PtrFromString(blocker)
+	if err != nil {
+		t.Fatalf("encode blocker path: %v", err)
+	}
+	handle, err := windows.CreateFile(pathp, windows.GENERIC_READ, 0, nil, windows.OPEN_EXISTING, windows.FILE_ATTRIBUTE_NORMAL, 0)
+	if err != nil {
+		t.Fatalf("open blocker without sharing: %v", err)
+	}
+	defer func() { _ = windows.CloseHandle(handle) }()
+
+	err = releaseTmpDirOwnershipWindows(tmpDirOwnership{owner: owner, liveness: liveness}, dir, locksDir, true)
+
+	if err == nil {
+		t.Fatal("expected removal to fail while a file is open without sharing")
+	}
+	if _, statErr := os.Lstat(dir); statErr != nil {
+		t.Errorf("a failed removal removed the directory: %v", statErr)
+	}
+	if _, statErr := os.Lstat(tmpLivenessLockFor(t, locksDir, parent, testTmpDirName)); statErr != nil {
+		t.Errorf("a failed removal deleted the liveness lock file: %v", statErr)
+	}
+}
+
+// TestCleanupWindows_UncertainReleaseKeepsTmpDir proves the Sandbox records no
+// ownership after an uncertain release, marks it as cleanup, and a later attempt
+// neither acquires nor recreates.
+func TestCleanupWindows_UncertainReleaseKeepsTmpDir(t *testing.T) {
+	parent, locksDir := t.TempDir(), t.TempDir()
+	s, dir, _ := sandboxWithAdoptedTmpDir(t, parent, locksDir)
+	ownerErr := errors.New("close owner denied")
+	stubTmpOwnerClose(t, ownerErr)
+	acquires := 0
+	stubTmpLockAcquire(t, func(ctx context.Context, path string) (filelock.Handle, error) {
+		acquires++
+		return filelock.Acquire(ctx, path)
+	})
+
+	err := s.Cleanup()
+	if !errors.Is(err, ownerErr) || !errors.Is(err, ErrSandboxCleanup) || !errors.Is(err, errTmpOwnershipUncertain) {
+		t.Fatalf("Cleanup error = %v, want the owner close failure marked as an uncertain cleanup", err)
+	}
+	if s.tmpLock != nil || s.tmpLiveness != nil {
+		t.Error("Cleanup left ownership stored after an uncertain release")
+	}
+	if _, statErr := os.Lstat(dir); statErr != nil {
+		t.Errorf("Cleanup deleted a tmp dir whose release failed: %v", statErr)
+	}
+	teardownAcquires := acquires
+	if bindable, err := s.ensureTmpDir(); !errors.Is(err, errSandboxClosed) || bindable {
+		t.Errorf("ensure after a terminal cleanup = (%v, %v), want (false, errSandboxClosed)", bindable, err)
+	}
+	if err := s.ResetTmp(); !errors.Is(err, errSandboxClosed) {
+		t.Errorf("reset after a terminal cleanup = %v, want errSandboxClosed", err)
+	}
+	if acquires != teardownAcquires {
+		t.Errorf("a later attempt acquired %d tmp locks, want none", acquires-teardownAcquires)
+	}
+}
+
+// TestCreateLockedTmpDir_ParentReleaseFailureJoinsOwnershipRelease proves a
+// failed parent release still releases the new ownership once and joins both
+// failures.
+func TestCreateLockedTmpDir_ParentReleaseFailureJoinsOwnershipRelease(t *testing.T) {
+	parent, locksDir := t.TempDir(), t.TempDir()
+	parentErr := errors.New("parent release denied")
+	livenessErr := errors.New("liveness release denied")
+	calls := 0
+	stubTmpLockAcquire(t, func(ctx context.Context, path string) (filelock.Handle, error) {
+		calls++
+		if calls == 1 {
+			lock, err := filelock.Acquire(ctx, path)
+			if err != nil {
+				return nil, err
+			}
+			return &releasingTmpLockHandle{Handle: lock, releaseErr: parentErr}, nil
+		}
+		return &failingTmpLockHandle{releaseErr: livenessErr}, nil
+	})
+	tmpDir := filepath.Join(parent, testTmpDirName)
+
+	owner, liveness, err := CreateLockedTmpDir(context.Background(), tmpDir, locksDir)
+
+	if owner != nil || liveness != nil {
+		t.Fatal("a failed create returned ownership")
+	}
+	for _, want := range []error{parentErr, livenessErr, ErrSandboxCleanup, errTmpOwnershipUncertain} {
+		if !errors.Is(err, want) {
+			t.Errorf("error = %v, want %v", err, want)
+		}
+	}
+	if _, statErr := os.Lstat(tmpDir); statErr != nil {
+		t.Errorf("a failed unwind deleted a directory whose handles it could not prove released: %v", statErr)
+	}
+}
+
+// TestCreateLockedTmpDir_UnsupportedLivenessJoinsReleaseError proves a degraded
+// liveness handle whose release fails is an uncertain ownership release: the
+// created directory and the lock file the failed release created are preserved.
+func TestCreateLockedTmpDir_UnsupportedLivenessJoinsReleaseError(t *testing.T) {
+	parent, locksDir := t.TempDir(), t.TempDir()
+	releaseErr := errors.New("release unsupported lock denied")
+	livenessPath := tmpLivenessLockFor(t, locksDir, parent, testTmpDirName)
+	calls := 0
+	stubTmpLockAcquire(t, func(ctx context.Context, path string) (filelock.Handle, error) {
+		calls++
+		if calls == 1 {
+			return filelock.Acquire(ctx, path)
+		}
+		return &creatingFailTmpLockHandle{path: livenessPath, releaseErr: releaseErr}, nil
+	})
+	tmpDir := filepath.Join(parent, testTmpDirName)
+
+	owner, liveness, err := CreateLockedTmpDir(context.Background(), tmpDir, locksDir)
+
+	if owner != nil || liveness != nil {
+		t.Fatal("a failed create returned ownership")
+	}
+	for _, want := range []error{ErrTmpDirLockUnsupported, releaseErr, ErrSandboxCleanup, errTmpOwnershipUncertain} {
+		if !errors.Is(err, want) {
+			t.Errorf("error = %v, want %v", err, want)
+		}
+	}
+	if _, statErr := os.Lstat(tmpDir); statErr != nil {
+		t.Errorf("an uncertain ownership release removed the created directory: %v", statErr)
+	}
+	if _, statErr := os.Lstat(livenessPath); statErr != nil {
+		t.Errorf("an uncertain ownership release removed the created liveness lock file: %v", statErr)
+	}
+}
+
+// TestCreateLockedTmpDir_UnsupportedParentReleaseIsCleanupOnly proves a degraded
+// parent coordination handle's failed release stays cleanup-only and does not
+// poison ownership recovery.
+func TestCreateLockedTmpDir_UnsupportedParentReleaseIsCleanupOnly(t *testing.T) {
+	parent, locksDir := t.TempDir(), t.TempDir()
+	releaseErr := errors.New("release unsupported parent lock denied")
+	stubTmpLockAcquire(t, func(context.Context, string) (filelock.Handle, error) {
+		return &fakeTmpLockHandle{unsupported: true, releaseErr: releaseErr}, nil
+	})
+	tmpDir := filepath.Join(parent, testTmpDirName)
+
+	owner, liveness, err := CreateLockedTmpDir(context.Background(), tmpDir, locksDir)
+
+	if owner != nil || liveness != nil {
+		t.Fatal("a failed create returned ownership")
+	}
+	for _, want := range []error{ErrTmpDirLockUnsupported, releaseErr, ErrSandboxCleanup} {
+		if !errors.Is(err, want) {
+			t.Errorf("error = %v, want %v", err, want)
+		}
+	}
+	if errors.Is(err, errTmpOwnershipUncertain) {
+		t.Errorf("error = %v, a parent coordination release alone is not an uncertain ownership release", err)
+	}
+	if _, statErr := os.Lstat(tmpDir); !os.IsNotExist(statErr) {
+		t.Errorf("a failed parent lock created its directory: %v", statErr)
+	}
+	s := New(config.SandboxConfig{}, config.PermissionsConfig{}, parent, parent, "", tmpDir)
+	s.tmpLocksDir = locksDir
+	if got := s.tmpDirLockErrorLocked(err); got == nil || s.tmpReleaseErr != nil {
+		t.Errorf("parent-only release classification = (%v, terminal=%v), want hard and recoverable", got, s.tmpReleaseErr)
+	}
+}
+
+// TestLockTmpDirOwnership_OwnerOpenFailureJoinsRelease proves an owner-open
+// failure keeps the liveness release failure and reports it as cleanup.
+func TestLockTmpDirOwnership_OwnerOpenFailureJoinsRelease(t *testing.T) {
+	locksDir := t.TempDir()
+	releaseErr := errors.New("liveness release denied")
+	fake := &fakeTmpLockHandle{releaseErr: releaseErr}
+	stubTmpLockAcquire(t, func(context.Context, string) (filelock.Handle, error) {
+		return fake, nil
+	})
+	missing := filepath.Join(t.TempDir(), "missing")
+
+	if _, err := lockTmpDirOwnership(context.Background(), missing, filepath.Join(locksDir, "missing.lock")); !errors.Is(err, releaseErr) || !errors.Is(err, ErrSandboxCleanup) || !errors.Is(err, errTmpOwnershipUncertain) {
+		t.Fatalf("error = %v, want the liveness release failure marked as an uncertain cleanup", err)
+	}
+	if !fake.released {
+		t.Error("the unusable liveness lock was not released")
+	}
+}
+
+// TestReleaseTmpDirOwnershipWindows_UnownedReleaseFailureMarksCleanup proves the
+// early unowned teardown path still marks a failed checked release as cleanup
+// and leaves the path alone.
+func TestReleaseTmpDirOwnershipWindows_UnownedReleaseFailureMarksCleanup(t *testing.T) {
+	parent, locksDir := t.TempDir(), t.TempDir()
+	dir := filepath.Join(parent, testTmpDirName)
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatalf("mkdir tmp dir: %v", err)
+	}
+	owner, err := openTmpDirOwner(dir)
+	if err != nil {
+		t.Fatalf("open owner handle: %v", err)
+	}
+	ownerErr := errors.New("close owner denied")
+	stubTmpOwnerClose(t, ownerErr)
+
+	err = releaseTmpDirOwnershipWindows(tmpDirOwnership{owner: owner}, dir, locksDir, false)
+
+	if !errors.Is(err, ownerErr) || !errors.Is(err, ErrSandboxCleanup) || !errors.Is(err, errTmpOwnershipUncertain) {
+		t.Fatalf("error = %v, want the owner close failure marked as an uncertain cleanup", err)
+	}
+	if _, statErr := os.Lstat(dir); statErr != nil {
+		t.Errorf("an unowned teardown removed a path it never deleted: %v", statErr)
+	}
+}
+
+// TestRecoverTmpDir_UncertainReleaseIsTerminal proves a failed previous release
+// is terminal for the configured session: later ensure and reset attempts return
+// it without acquiring, recreating or binding.
+func TestRecoverTmpDir_UncertainReleaseIsTerminal(t *testing.T) {
+	parent, locksDir := t.TempDir(), t.TempDir()
+	s, dir, _ := sandboxWithAdoptedTmpDir(t, parent, locksDir)
+	realLiveness := s.tmpLiveness
+	t.Cleanup(func() { _ = realLiveness.Release() })
+	livenessErr := errors.New("liveness release denied")
+	s.tmpLiveness = &failingTmpLockHandle{releaseErr: livenessErr}
+	acquires := 0
+	stubTmpLockAcquire(t, func(ctx context.Context, path string) (filelock.Handle, error) {
+		acquires++
+		return filelock.Acquire(ctx, path)
+	})
+
+	if err := s.adoptTmpDirLockLocked(); !errors.Is(err, livenessErr) || !errors.Is(err, ErrSandboxCleanup) || !errors.Is(err, errTmpOwnershipUncertain) {
+		t.Fatalf("uncertain release error = %v, want the liveness failure marked as an uncertain cleanup", err)
+	}
+	if s.tmpReleaseErr == nil {
+		t.Fatal("an uncertain release did not record a terminal recovery error")
+	}
+	if s.tmpLock != nil || s.tmpLiveness != nil {
+		t.Fatal("an uncertain release reinstalled ownership")
+	}
+	failedAcquires := acquires
+
+	if err := s.LockTmpDir(); !errors.Is(err, s.tmpReleaseErr) {
+		t.Errorf("LockTmpDir after an uncertain release = %v, want the terminal error", err)
+	}
+	if acquires != failedAcquires {
+		t.Errorf("LockTmpDir acquired a lock after an uncertain release")
+	}
+
+	if bindable, err := s.ensureTmpDir(); !errors.Is(err, s.tmpReleaseErr) || bindable {
+		t.Errorf("ensure after an uncertain release = (%v, %v), want (false, terminal error)", bindable, err)
+	}
+	if err := s.ResetTmp(); !errors.Is(err, s.tmpReleaseErr) {
+		t.Errorf("reset after an uncertain release = %v, want the terminal error", err)
+	}
+	if acquires != failedAcquires {
+		t.Errorf("a later attempt acquired %d tmp locks, want none", acquires-failedAcquires)
+	}
+	if s.tmpLock != nil || s.tmpLiveness != nil {
+		t.Error("a later attempt rebound ownership after an uncertain release")
+	}
+	if _, statErr := os.Lstat(dir); statErr != nil {
+		t.Errorf("a later attempt removed the retained tmp dir: %v", statErr)
+	}
+	if err := s.Cleanup(); err != nil {
+		t.Fatalf("Cleanup: %v", err)
+	}
+	if err := os.RemoveAll(dir); err != nil {
+		t.Errorf("remove the retained tmp dir: %v", err)
+	}
+}
+
+// TestRecoverTmpDir_ParentLockFailureIsNotTerminal proves a parent acquisition
+// failure retains the held ownership and still allows later recovery.
+func TestRecoverTmpDir_ParentLockFailureIsNotTerminal(t *testing.T) {
+	parent, locksDir := t.TempDir(), t.TempDir()
+	s, _, _ := sandboxWithAdoptedTmpDir(t, parent, locksDir)
+	parentErr := errors.New("parent lock denied")
+	restore := stubTmpLockAcquire(t, func(context.Context, string) (filelock.Handle, error) {
+		return nil, parentErr
+	})
+
+	if err := s.adoptTmpDirLockLocked(); !errors.Is(err, parentErr) {
+		t.Fatalf("parent lock failure error = %v, want %v", err, parentErr)
+	}
+	if s.tmpReleaseErr != nil {
+		t.Fatalf("a parent lock failure recorded a terminal recovery error: %v", s.tmpReleaseErr)
+	}
+	if s.tmpLock == nil || s.tmpLiveness == nil {
+		t.Fatal("a parent lock failure dropped the held ownership")
+	}
+	restore()
+
+	if bindable, err := s.ensureTmpDir(); err != nil || !bindable {
+		t.Fatalf("ensure after a parent lock failure = (%v, %v), want (true, nil)", bindable, err)
+	}
+	if err := s.Cleanup(); err != nil {
+		t.Fatalf("Cleanup: %v", err)
+	}
+}
+
+// TestCreateTmpDirLocked_UncertainOwnershipReleaseKeepsNewArtifacts proves the
+// creation unwind retains the directory and a liveness lock file it just
+// created when the owner open failure could not release that new liveness lock.
+func TestCreateTmpDirLocked_UncertainOwnershipReleaseKeepsNewArtifacts(t *testing.T) {
+	parent, locksDir := t.TempDir(), t.TempDir()
+	ownerErr := errors.New("open owner denied")
+	livenessErr := errors.New("release liveness denied")
+	livenessPath := tmpLivenessLockFor(t, locksDir, parent, testTmpDirName)
+	if _, statErr := os.Lstat(livenessPath); !os.IsNotExist(statErr) {
+		t.Fatalf("the liveness lock file already exists: %v", statErr)
+	}
+	prevOpen := tmpOwnerOpen
+	tmpOwnerOpen = func(string) (*os.File, error) { return nil, ownerErr }
+	t.Cleanup(func() { tmpOwnerOpen = prevOpen })
+	stubTmpLockAcquire(t, func(ctx context.Context, path string) (filelock.Handle, error) {
+		lock, err := filelock.Acquire(ctx, path)
+		if err != nil {
+			return nil, err
+		}
+		return &releasingTmpLockHandle{Handle: lock, releaseErr: livenessErr}, nil
+	})
+	_, dirLock, err := tmpLockPaths(locksDir, parent, resolveTmpDirParentPath)
+	if err != nil {
+		t.Fatalf("tmpLockPaths: %v", err)
+	}
+	tmpDir := filepath.Join(parent, testTmpDirName)
+
+	_, err = createTmpDirLocked(context.Background(), tmpDir, dirLock)
+
+	for _, want := range []error{ownerErr, livenessErr, ErrSandboxCleanup, errTmpOwnershipUncertain} {
+		if !errors.Is(err, want) {
+			t.Errorf("error = %v, want %v", err, want)
+		}
+	}
+	if _, statErr := os.Lstat(tmpDir); statErr != nil {
+		t.Errorf("an uncertain ownership release removed the created directory: %v", statErr)
+	}
+	if _, statErr := os.Lstat(livenessPath); statErr != nil {
+		t.Errorf("an uncertain ownership release removed the newly created liveness lock file: %v", statErr)
+	}
+}
+
+// TestAdoptTmpDirLockLocked_RejectedInstallIsTerminal drives the real rejection
+// path: acquisition succeeds, final identity validation rejects it, and the
+// rejected release fails. It proves the joined identities are kept, the state is
+// terminal, and every later adoption entry point is refused without acquiring.
+func TestAdoptTmpDirLockLocked_RejectedInstallIsTerminal(t *testing.T) {
+	parent, locksDir := t.TempDir(), t.TempDir()
+	s, dir, priorOwner := sandboxWithAdoptedTmpDir(t, parent, locksDir)
+	other := t.TempDir()
+	var candidate *os.File
+	prevOpen := tmpOwnerOpen
+	tmpOwnerOpen = func(string) (*os.File, error) {
+		owner, err := openTmpDirOwner(other)
+		if err != nil {
+			return nil, err
+		}
+		candidate = owner
+		return owner, nil
+	}
+	t.Cleanup(func() { tmpOwnerOpen = prevOpen })
+	candidateErr := errors.New("close rejected candidate denied")
+	candidateCloses := 0
+	stubTmpOwnerCloseMatching(t, candidateErr, func(owner *os.File) bool {
+		if owner == candidate {
+			candidateCloses++
+			return true
+		}
+		return false
+	})
+	acquires := 0
+	stubTmpLockAcquire(t, func(ctx context.Context, path string) (filelock.Handle, error) {
+		acquires++
+		return filelock.Acquire(ctx, path)
+	})
+
+	err := s.adoptTmpDirLockLocked()
+
+	if _, statErr := priorOwner.Stat(); !errHandleClosed(statErr) {
+		t.Fatalf("the prior owner release did not succeed, Stat error = %v", statErr)
+	}
+	if candidate == nil || candidateCloses != 1 {
+		t.Fatalf("the rejected candidate was not closed exactly once: candidate=%v closes=%d", candidate, candidateCloses)
+	}
+	for _, want := range []error{errTmpDirNotOwned, candidateErr, ErrSandboxCleanup, errTmpOwnershipUncertain} {
+		if !errors.Is(err, want) {
+			t.Errorf("error = %v, want %v", err, want)
+		}
+	}
+	if s.tmpReleaseErr == nil {
+		t.Fatal("a rejected install with a failed release did not record a terminal error")
+	}
+	if s.tmpLock != nil || s.tmpLiveness != nil {
+		t.Fatal("a rejected install left ownership stored")
+	}
+	failedAcquires := acquires
+	if err := s.LockTmpDir(); !errors.Is(err, s.tmpReleaseErr) {
+		t.Errorf("LockTmpDir after a rejected install = %v, want the terminal error", err)
+	}
+	if bindable, err := s.ensureTmpDir(); bindable || !errors.Is(err, s.tmpReleaseErr) {
+		t.Errorf("ensure after a rejected install = (%v, %v), want the terminal error", bindable, err)
+	}
+	if err := s.ResetTmp(); !errors.Is(err, s.tmpReleaseErr) {
+		t.Errorf("reset after a rejected install = %v, want the terminal error", err)
+	}
+	if acquires != failedAcquires {
+		t.Errorf("a later attempt acquired %d tmp locks, want none", acquires-failedAcquires)
+	}
+	if _, statErr := os.Lstat(dir); statErr != nil {
+		t.Errorf("a later attempt removed the retained tmp dir: %v", statErr)
+	}
+	if err := s.Cleanup(); err != nil {
+		t.Fatalf("Cleanup: %v", err)
+	}
+	if err := os.RemoveAll(dir); err != nil {
+		t.Errorf("remove the retained tmp dir: %v", err)
+	}
 }

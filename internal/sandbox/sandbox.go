@@ -51,6 +51,7 @@ type Sandbox struct {
 	tmpLiveness           filelock.Handle // separate liveness lock file on Windows, nil elsewhere
 	tmpLocksDir           string          // protected dir holding the Windows lock files, empty when unwired
 	tmpLockUnsupported    bool            // platform has no advisory directory lock
+	tmpReleaseErr         error           // terminal recovery error after an uncertain tmp ownership release
 	tmpClosed             bool            // Cleanup closed admission
 	tmpWarned             bool            // reprovision handler already fired
 	tmpReprovisionHandler func(string)

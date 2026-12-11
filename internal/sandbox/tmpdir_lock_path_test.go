@@ -4,8 +4,11 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
+
+	"github.com/luispabon/steiner/internal/config"
 )
 
 const testTmpLockWindowsParent = `C:\Projects\demo\.steiner\tmp\sandbox-tmp`
@@ -155,6 +158,68 @@ func TestTmpLockPaths_RejectsEmptyInputs(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			if _, _, err := tmpLockPaths(tt.locksDir, tt.parentDir, resolveTo(testTmpLockWindowsParent, nil)); err == nil {
 				t.Fatal("tmpLockPaths accepted empty input")
+			}
+		})
+	}
+}
+
+// TestTmpDirLockError_CleanupOutranksUnsupportedFallback proves a cleanup
+// failure stays a hard error even when the joined error also reports an
+// unsupported lock, and that only an uncertain ownership release is terminal for
+// recovery.
+func TestTmpDirLockError_CleanupOutranksUnsupportedFallback(t *testing.T) {
+	unsupported := fmt.Errorf("file locking is not supported for %s: %w", `C:\locks\x.lock`, ErrTmpDirLockUnsupported)
+	cases := []struct {
+		name         string
+		err          error
+		wantFallback bool
+		wantTerminal bool
+	}{
+		{name: "unsupported alone", err: unsupported, wantFallback: true},
+		{name: "cleanup joined", err: errors.Join(unsupported, ErrSandboxCleanup, errors.New("close lock file: access denied"))},
+		{name: "ownership uncertain joined", err: errors.Join(unsupported, ErrSandboxCleanup, errTmpOwnershipUncertain, errors.New("close lock file: access denied")), wantTerminal: true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			s := New(config.SandboxConfig{}, config.PermissionsConfig{}, "", "", "", `C:\tmp\x`)
+			got := s.tmpDirLockErrorLocked(tc.err)
+			if tc.wantFallback {
+				if got != nil || !s.tmpLockUnsupported {
+					t.Fatalf("unsupported lock = (%v, unsupported=%v), want the unprotected fallback", got, s.tmpLockUnsupported)
+				}
+				if s.tmpReleaseErr != nil {
+					t.Errorf("a fallback case must not record a terminal recovery error: %v", s.tmpReleaseErr)
+				}
+				return
+			}
+			if got == nil {
+				t.Fatal("a joined cleanup failure was swallowed by the unsupported fallback")
+			}
+			for _, want := range []error{ErrTmpDirLockUnsupported, ErrSandboxCleanup} {
+				if !errors.Is(got, want) {
+					t.Errorf("error = %v, want %v", got, want)
+				}
+			}
+			if s.tmpLockUnsupported {
+				t.Error("a cleanup failure recorded the unwired unsupported state")
+			}
+			if !tc.wantTerminal {
+				if s.tmpReleaseErr != nil {
+					t.Errorf("a cleanup-only failure recorded a terminal recovery error: %v", s.tmpReleaseErr)
+				}
+				return
+			}
+			if s.tmpReleaseErr == nil {
+				t.Fatal("an uncertain ownership release did not record a terminal recovery error")
+			}
+			if bindable, err := s.ensureTmpDir(); bindable || !errors.Is(err, s.tmpReleaseErr) {
+				t.Errorf("ensure after an uncertain release = (%v, %v), want the terminal recovery error", bindable, err)
+			}
+			if err := s.ResetTmp(); !errors.Is(err, s.tmpReleaseErr) {
+				t.Errorf("reset after an uncertain release = %v, want the terminal recovery error", err)
+			}
+			if s.tmpLock != nil || s.tmpLiveness != nil {
+				t.Error("a later attempt rebound ownership after an uncertain release")
 			}
 		})
 	}
