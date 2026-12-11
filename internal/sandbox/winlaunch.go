@@ -125,7 +125,9 @@ func parseLaunchArgs(args []string) (launchArgs, error) {
 }
 
 // validateLaunchFlags checks the flag presence and combinations the loop over
-// the metadata region cannot decide on its own.
+// the metadata region cannot decide on its own. Every route carries --parent and
+// --policy-sha256: the helper's later stages need both, and a route that omits
+// either must fail before it creates a child.
 func validateLaunchFlags(seen map[string]bool) error {
 	seenDesktop := seen[launchFlagDesktop]
 	seenPrivate := seen[launchFlagPrivateStation]
@@ -142,6 +144,12 @@ func validateLaunchFlags(seen map[string]bool) error {
 	}
 	if seenInner && !seenPrivate {
 		return fmt.Errorf("%s requires %s", launchFlagInner, launchFlagPrivateStation)
+	}
+	if !seen[launchFlagParent] {
+		return fmt.Errorf("missing %s", launchFlagParent)
+	}
+	if !seen[launchFlagPolicySHA256] {
+		return fmt.Errorf("missing %s", launchFlagPolicySHA256)
 	}
 	return nil
 }
