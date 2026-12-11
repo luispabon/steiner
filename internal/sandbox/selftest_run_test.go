@@ -144,6 +144,79 @@ func TestSelftestRunCancellationKillsAndWaitsOnce(t *testing.T) {
 	}
 }
 
+// TestSelftestExecuteHoldsResultBehindBlockedRelease proves a completed run is
+// not published while its policy release is blocked: the caller still returns on
+// the deadline plus grace, the buffers stay private, and a later release
+// finishes exactly once.
+func TestSelftestExecuteHoldsResultBehindBlockedRelease(t *testing.T) {
+	h := newEnforcementTestHarness(t)
+	deps := h.deps()
+	deps.runTimeout = 20 * time.Millisecond
+	deps.runDrain = 30 * time.Millisecond
+	deps = deps.withDefaults(h.sbx)
+	deps.run = func(_ context.Context, cmd *exec.Cmd) error {
+		_, _ = io.WriteString(cmd.Stdout, "done\n")
+		return nil
+	}
+	releaseBlock := make(chan struct{})
+	releaseEntered := make(chan struct{})
+	releaseDone := make(chan struct{})
+	released := 0
+	var wrapped *exec.Cmd
+	base := h.wrap
+	deps.wrap = func(cmd *exec.Cmd, readOnly bool) (*exec.Cmd, error) {
+		result, err := base(cmd, readOnly)
+		if err != nil {
+			return nil, err
+		}
+		wrapped = result
+		h.sbx.trackMXCRelease(result, func() error {
+			close(releaseEntered)
+			<-releaseBlock
+			released++
+			close(releaseDone)
+			return nil
+		})
+		return result, nil
+	}
+
+	start := time.Now()
+	stdout, stderr, err := deps.execute(t.Context(), h.sbx, selftestBashCommand(h.bashPath()), false)
+	if elapsed := time.Since(start); elapsed > 2*time.Second {
+		t.Fatalf("execute() took %s, want the deadline plus grace", elapsed)
+	}
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("execute() error = %v, want context.DeadlineExceeded", err)
+	}
+	if stdout != "" || stderr != "" {
+		t.Fatalf("execute() returned %q/%q, want the result held behind the release", stdout, stderr)
+	}
+	select {
+	case <-releaseEntered:
+	default:
+		t.Fatal("execute() returned before the owner entered the blocked release")
+	}
+	select {
+	case <-releaseDone:
+		t.Fatal("the release finished before the test unblocked it")
+	default:
+	}
+
+	close(releaseBlock)
+	select {
+	case <-releaseDone:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the owner never finished the blocked release")
+	}
+	if released != 1 {
+		t.Fatalf("released = %d after the release finished, want 1", released)
+	}
+	h.sbx.ReleaseCommandResources(wrapped)
+	if released != 1 {
+		t.Fatalf("released = %d after a repeated release, want exactly 1", released)
+	}
+}
+
 func helperCommand(role string) *exec.Cmd {
 	cmd := exec.CommandContext(context.Background(), os.Args[0], "-test.run=^TestSelftestRunHelperProcess$")
 	cmd.Env = append(os.Environ(), "SANDBOX_SELFTEST_RUN_HELPER="+role)
