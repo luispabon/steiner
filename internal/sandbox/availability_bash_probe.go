@@ -18,8 +18,9 @@ const (
 	bashProbeShellExpr = ":"
 	bashProbeGitFlag   = "--version"
 	// bashProbeDLLInitFailed is STATUS_DLL_INIT_FAILED, which the first launch
-	// in a fresh session desktop can report. Only this exact status gets one
-	// identical retry; every other failure is final.
+	// in a fresh session desktop can report. The startup probe and the
+	// self-test's bash launches each retry only this exact status, once; every
+	// other failure is final.
 	bashProbeDLLInitFailed = 0xC0000142
 	bashProbeMaxAttempts   = 2
 )
@@ -28,6 +29,13 @@ const (
 // settles cannot hold startup. Tests shorten it to check the timeout
 // classification without waiting.
 var bashProbeDeadline = 20 * time.Second
+
+// bashDLLInitFailedExit reports whether err is a payload that ran and exited
+// with STATUS_DLL_INIT_FAILED, the only retryable startup failure.
+func bashDLLInitFailedExit(err error) bool {
+	var exited interface{ ExitCode() int }
+	return errors.As(err, &exited) && uint32(exited.ExitCode()) == bashProbeDLLInitFailed
+}
 
 // errBashProbeIncompleteDeps reports a partial dependency seam. It is a wiring
 // bug, never platform absence.

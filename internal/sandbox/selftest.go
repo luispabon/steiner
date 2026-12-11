@@ -105,10 +105,12 @@ func (d selftestDeps) withDefaults(s *Sandbox) selftestDeps {
 // only after the wrapped command's Wait returns, so no fixture process is still
 // running when the verified object is removed.
 //
-// It never retries and never falls back to an unwrapped or Linux launch. Each
-// wrapped command keeps its seal until Wait or a start failure returns, then
-// releases it exactly once. Startup exposes this as SelfTest(ctx) once the
-// runtime is attached and the bash path is known.
+// Each `bash -c :` launch retries once when it exits with STATUS_DLL_INIT_FAILED,
+// exactly as the startup probe does; an enforcement failure is never retried.
+// It never falls back to an unwrapped or Linux launch. Each wrapped command
+// keeps its seal until Wait or a start failure returns, then releases it exactly
+// once. Startup exposes this as SelfTest(ctx) once the runtime is attached and
+// the bash path is known.
 func (s *Sandbox) selfTest(ctx context.Context, bashPath string) error {
 	return s.selfTestWith(ctx, bashPath, selftestDeps{})
 }
@@ -143,26 +145,6 @@ func (s *Sandbox) selftestPreconditions(bashPath string) error {
 	}
 	if s.writeRoot == "" {
 		return fmt.Errorf("%w: sandbox write root is empty", ErrSandboxConfigConflict)
-	}
-	return nil
-}
-
-// selftestBash proves that both real session policies can launch the shell the
-// session will use. It runs read-write first, then read-only.
-func (s *Sandbox) selftestBash(ctx context.Context, bashPath string, d selftestDeps) error {
-	modes := []struct {
-		name     string
-		readOnly bool
-	}{
-		{name: "read-write"},
-		{name: "read-only", readOnly: true},
-	}
-	for _, mode := range modes {
-		_, stderr, err := d.execute(ctx, s, selftestBashCommand(bashPath), mode.readOnly)
-		if err != nil {
-			return fmt.Errorf("%w: sandbox policy for this project is not enforceable (%s bash): %s: %w",
-				ErrSandboxConfigConflict, mode.name, selftestDetail(stderr), err)
-		}
 	}
 	return nil
 }
@@ -262,10 +244,6 @@ func (d selftestDeps) execute(ctx context.Context, s *Sandbox, cmd *exec.Cmd, re
 	defer s.ReleaseCommandResources(wrapped)
 	runErr := d.run(ctx, wrapped)
 	return stdout.String(), stderr.String(), runErr
-}
-
-func selftestBashCommand(bashPath string) *exec.Cmd {
-	return &exec.Cmd{Path: bashPath, Args: []string{"bash", "-c", ":"}}
 }
 
 func selftestFixtureCommand(helper, probe string) *exec.Cmd {

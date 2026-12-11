@@ -57,7 +57,7 @@ Each call starts a launcher and adds overhead. In the validation session, median
 [sandboxed bash failed to start (0xC0000142, a known intermittent Git for Windows startup failure under MXC); re-run the command]
 ```
 
-The startup Bash probe retries this status once. The enforcement self-test does not retry, so startup can occasionally abort with the same status; rerun Steiner. On denial-looking output, Windows appends `Add a sandbox.host_mounts entry in .steiner/config.yaml or re-run with --unsafe`. It does not offer an approval prompt or rerun the call unsandboxed.
+The startup Bash probe and the enforcement self-test each retry a launch once on this status; tool calls never retry. On denial-looking output, Windows appends `Add a sandbox.host_mounts entry in .steiner/config.yaml or re-run with --unsafe`. It does not offer an approval prompt or rerun the call unsandboxed.
 
 MXC 1.2.0 is distributed under the MIT license. See [Third-party notices](../../THIRD_PARTY_NOTICES.md).
 
