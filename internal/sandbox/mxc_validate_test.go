@@ -407,11 +407,11 @@ func TestValidateCanonicalGrantsRejected(t *testing.T) {
 	}
 }
 
-// mxcTestMappedDriveResolver simulates a mapped or subst drive: every path on
-// the root drive resolves below target, and every other path keeps its cleaned
-// spelling. A target equal to the root is the identity.
-func mxcTestMappedDriveResolver(root, target string) func(string) (string, error) {
-	root = cleanWindowsPath(root)
+// mxcTestMappedDriveResolver simulates a drive mapped or substituted onto Z:\:
+// every path on that drive resolves below target, and every other path keeps its
+// cleaned spelling. A target of Z:\ is the identity.
+func mxcTestMappedDriveResolver(target string) func(string) (string, error) {
+	const root = `Z:\`
 	target = cleanWindowsPath(target)
 	return func(path string) (string, error) {
 		cleaned := cleanWindowsPath(path)
@@ -447,7 +447,7 @@ func TestValidateCanonicalGrantsVolumeRootRole(t *testing.T) {
 				RO:          []string{`Z:\`},
 				VolumeRoots: []string{`Z:\`},
 			},
-			resolve: mxcTestMappedDriveResolver(`Z:\`, mapped),
+			resolve: mxcTestMappedDriveResolver(mapped),
 			wantErr: []string{"is inside readonly path", fmt.Sprintf("%q", mapped)},
 		},
 		{
@@ -457,17 +457,17 @@ func TestValidateCanonicalGrantsVolumeRootRole(t *testing.T) {
 				RO:          []string{`Z:\`},
 				VolumeRoots: []string{`Z:\`},
 			},
-			resolve: mxcTestMappedDriveResolver(`Z:\`, mapped),
+			resolve: mxcTestMappedDriveResolver(mapped),
 			wantErr: []string{"is inside readwrite path", fmt.Sprintf("%q", mapped)},
 		},
 		{
 			name: "mapped drive root keeps its readonly grant when nothing overlaps",
 			grants: mxcGrants{
-				RW:          []string{`D:\other\proj`},
+				RW:          []string{`D:\unrelated\proj`},
 				RO:          []string{`Z:\`},
 				VolumeRoots: []string{`Z:\`},
 			},
-			resolve: mxcTestMappedDriveResolver(`Z:\`, mapped),
+			resolve: mxcTestMappedDriveResolver(mapped),
 			wantRO:  []string{mapped},
 		},
 		{
@@ -477,7 +477,7 @@ func TestValidateCanonicalGrantsVolumeRootRole(t *testing.T) {
 				RO:          []string{`Z:\`},
 				VolumeRoots: []string{`Z:\`},
 			},
-			resolve: mxcTestMappedDriveResolver(`Z:\`, `Z:\`),
+			resolve: mxcTestMappedDriveResolver(`Z:\`),
 			wantRO:  []string{`Z:\`},
 		},
 		{
