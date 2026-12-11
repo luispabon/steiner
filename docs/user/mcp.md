@@ -51,7 +51,7 @@ In `--exec`, calls that need approval prompt through the terminal or stdin. [One
 
 ## Sandboxing
 
-When the sandbox is active, stdio servers run inside it with network access, a read-only project, and the read-only host filesystem. Remote HTTP servers run elsewhere and are not sandboxed. See [Sandboxing](sandboxing.md), including the [Windows sandbox](sandboxing.md#windows).
+When the sandbox is active, stdio servers run inside it with network access and read-only project mode. Writable exceptions apply; see [Sandboxing](sandboxing.md), including the [Windows sandbox](sandboxing.md#windows). Remote HTTP servers run elsewhere and are not sandboxed.
 
 ## Startup and failures
 
