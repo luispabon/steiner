@@ -200,18 +200,18 @@ func TestRunSelfTestFixture_AttestedHandshake(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create acknowledgment pipe: %v", err)
 	}
-	defer ackR.Close()
-	defer ackW.Close()
+	defer func() { _ = ackR.Close() }()
+	defer func() { _ = ackW.Close() }()
 	stderrR, stderrW, err := os.Pipe()
 	if err != nil {
 		t.Fatalf("create stderr pipe: %v", err)
 	}
-	defer stderrR.Close()
+	defer func() { _ = stderrR.Close() }()
 
 	var stdout bytes.Buffer
 	done := make(chan int, 1)
 	go func() {
-		defer stderrW.Close()
+		defer func() { _ = stderrW.Close() }()
 		done <- runSelfTestFixture([]string{"write", path, selftestAttestArg + token}, &stdout, stderrW, ackR, os.OpenFile)
 	}()
 
