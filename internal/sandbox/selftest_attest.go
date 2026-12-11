@@ -126,28 +126,43 @@ func (d selftestDeps) executeAttested(ctx context.Context, s *Sandbox, cmd *exec
 // single attestation line. It accepts every byte, so the child's stream always
 // drains, and it tolerates launcher diagnostics, split writes and a missing
 // final newline. Only the first protocol-prefixed line is handed to accept; a
-// second one is a protocol error that fails the handshake rather than
-// acknowledging either object.
+// second one fails the handshake once, with the duplicate recorded a single
+// time. A line past its bound is diagnostics until its actual newline, so no
+// frame-shaped suffix of a longer line can ever be acknowledged.
 type selftestAttestWriter struct {
 	diag   *selftestBuffer
 	accept func(frame string) error
 
-	line   []byte
-	framed bool
-	err    error
+	line      []byte
+	discard   bool
+	framed    bool
+	duplicate bool
+	err       error
 }
 
 func (w *selftestAttestWriter) Write(p []byte) (int, error) {
 	for _, b := range p {
+		if w.discard {
+			if b == '\n' {
+				w.discard = false
+				_, _ = w.diag.Write([]byte("\n"))
+				continue
+			}
+			_, _ = w.diag.Write([]byte{b})
+			continue
+		}
 		if b == '\n' {
 			w.lineDone()
 			continue
 		}
 		if len(w.line) >= selftestAttestLineLimit {
-			// Too long for the framed line: it is diagnostics, and only the first
-			// bounded slice of it is kept.
+			// Past the protocol line length the rest of this line can never be
+			// the frame, so it stays diagnostics until the actual newline.
 			_, _ = w.diag.Write(w.line)
 			w.line = w.line[:0]
+			w.discard = true
+			_, _ = w.diag.Write([]byte{b})
+			continue
 		}
 		w.line = append(w.line, b)
 	}
@@ -162,7 +177,10 @@ func (w *selftestAttestWriter) lineDone() {
 		return
 	}
 	if w.framed {
-		w.err = errors.Join(w.err, errors.New("the fixture attested more than one object"))
+		if !w.duplicate {
+			w.duplicate = true
+			w.err = errors.Join(w.err, errors.New("the fixture attested more than one object"))
+		}
 		return
 	}
 	w.framed = true
