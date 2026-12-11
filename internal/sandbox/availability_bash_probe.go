@@ -52,8 +52,6 @@ func (d bashProbeDeps) complete() bool {
 // the minimal probe policy, so a broken Bash is reported at startup instead of
 // failing the first tool call. bashPath is the path the caller already resolved
 // and validated; the probe never discovers one itself.
-//
-//nolint:unused // startup wiring calls it through ProbeBash once the runtime carries the bash path
 func (s *Sandbox) probeBash(ctx context.Context, bashPath string) error {
 	d := mxcPlatformDeps()
 	return s.probeBashWith(ctx, bashPath, bashProbeDeps{
@@ -236,8 +234,6 @@ func bashProbePayload(path string, args []string, stdout, stderr io.Writer) *exe
 // execBashProbeLaunch runs one prepared helper command under the launch bound.
 // The template carries the helper path, its arguments and the fixed helper
 // environment; the context kills the helper when the bound expires.
-//
-//nolint:unused // selected by probeBash, which startup wiring calls through ProbeBash
 func execBashProbeLaunch(ctx context.Context, template *exec.Cmd) error {
 	args := template.Args
 	if len(args) > 0 {

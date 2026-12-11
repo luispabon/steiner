@@ -1,0 +1,322 @@
+package sandbox
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"time"
+
+	"github.com/luispabon/steiner/internal/config"
+	"github.com/luispabon/steiner/internal/filelock"
+)
+
+// windowsStartupMaxAttempts bounds the startup attempts: one, plus two retries
+// after a tmp dir name collision.
+const windowsStartupMaxAttempts = 3
+
+// windowsStartupOrphanMaxAge is the age after which the startup sweep removes a
+// stale sandbox tmp directory. It matches the age the runtime build sweeps
+// with, so both routes prune on one policy;
+// WindowsStartupOptions.OrphanMaxAge overrides it.
+const windowsStartupOrphanMaxAge = 48 * time.Hour
+
+// errWindowsStartupIncompleteDeps reports a platform selection that is missing
+// a startup step. It is a wiring bug, never platform absence.
+var errWindowsStartupIncompleteDeps = errors.New("start windows sandbox: platform dependencies are incomplete")
+
+// WindowsStartupOptions are the caller-resolved inputs of the Windows startup.
+// The caller owns discovery: it passes the resolved Git Bash path and the Git
+// for Windows root, so startup never guesses either. Paths that name this
+// project must be absolute.
+type WindowsStartupOptions struct {
+	Sandbox     config.SandboxConfig
+	Permissions config.PermissionsConfig
+	// ProjectRoot is the absolute project root the sandbox binds and the
+	// session tmp directory lives under.
+	ProjectRoot string
+	// WorkDir is the absolute working directory the policies use.
+	WorkDir string
+	// UserHome is the host user home, or empty.
+	UserHome string
+	// Scope restricts writes to a worktree and its Git metadata directories. It
+	// is authoritative for the write root; ScopeWritesTo ensures the Git common
+	// logs directory a scoped session needs, as it does for every scoped
+	// sandbox.
+	Scope *WriteScope
+	// BashPath is the resolved Git Bash launch path, or empty when default
+	// discovery found nothing. The probe reports an empty path as platform
+	// absence.
+	BashPath string
+	// GitRoot is the resolved Git for Windows root, or empty.
+	GitRoot string
+	// ValidateOnly runs the policy validation of both modes and stops before any
+	// platform step, returning (nil, nil) on success. It is the enabled
+	// forwarded-unavailable phase: nothing is staged, created, locked, probed or
+	// swept.
+	ValidateOnly bool
+	// OrphanMaxAge overrides the age after which the successful-startup sweep
+	// removes stale sandbox tmp directories. Zero selects
+	// windowsStartupOrphanMaxAge.
+	OrphanMaxAge time.Duration
+}
+
+// windowsStartupDeps are the ordered side effects of the startup sequence. The
+// core runs and is tested on every host; availability_startup_windows.go
+// supplies the Windows implementations of the platform steps and the untagged
+// defaults cover the rest.
+type windowsStartupDeps struct {
+	// Unsupported is set by a platform without the verified Windows startup, so
+	// StartWindows fails closed instead of falling back to the Linux backend.
+	Unsupported error
+
+	CacheDir      func() (string, error)
+	CheckPlatform func(context.Context, AvailabilityOptions) (Availability, error)
+	CreateTmpDir  func(context.Context, string, string) (*os.File, filelock.Handle, error)
+	AdoptTmpDir   func(*Sandbox, *os.File, filelock.Handle, string) error
+	RemoveTmpDir  func(*os.File, filelock.Handle, string, string) error
+	SweepOrphans  func(parentDir, locksDir string, maxAge time.Duration) int
+
+	RandHex   func() (string, error)
+	Validate  func(*Sandbox, string, string) error
+	Attach    func(*Sandbox, Availability) error
+	Cleanup   func(*Sandbox) error
+	ProbeBash func(context.Context, *Sandbox) error
+	SelfTest  func(context.Context, *Sandbox) error
+}
+
+// complete reports whether the platform selection supplied every step startup
+// cannot default: the cache directory and the platform-only operations.
+func (d windowsStartupDeps) complete() bool {
+	return d.CacheDir != nil && d.CheckPlatform != nil && d.CreateTmpDir != nil &&
+		d.AdoptTmpDir != nil && d.RemoveTmpDir != nil && d.SweepOrphans != nil
+}
+
+// withDefaults fills the platform-independent steps, so a test replaces only
+// the steps it observes.
+func (d windowsStartupDeps) withDefaults() windowsStartupDeps {
+	if d.RandHex == nil {
+		d.RandHex = func() (string, error) { return randomHex(8) }
+	}
+	if d.Validate == nil {
+		d.Validate = (*Sandbox).ValidateWindowsPolicies
+	}
+	if d.Attach == nil {
+		d.Attach = (*Sandbox).AttachAvailability
+	}
+	if d.Cleanup == nil {
+		d.Cleanup = (*Sandbox).Cleanup
+	}
+	if d.ProbeBash == nil {
+		d.ProbeBash = func(ctx context.Context, s *Sandbox) error { return s.ProbeBash(ctx) }
+	}
+	if d.SelfTest == nil {
+		d.SelfTest = func(ctx context.Context, s *Sandbox) error { return s.SelfTest(ctx) }
+	}
+	return d
+}
+
+// StartWindows prepares the Windows sandbox for one session. The caller keeps
+// discovery and status interpretation; this function only composes the steps in
+// the order the ownership contracts require and preserves every error
+// classification it receives.
+//
+// It runs, in order:
+//
+//  1. resolve the protected launch directory as mxcProtectedDir of the user
+//     cache directory, and propose
+//     `<ProjectRoot>/.steiner/tmp/sandbox-tmp/<16 hex>` without creating it;
+//  2. build the Sandbox, apply Scope, and validate the read-write and read-only
+//     policies. ValidateOnly stops here with (nil, nil);
+//  3. CheckPlatform with the exact protected directory and the configured
+//     launcher path;
+//  4. create the sandbox tmp parent, then CreateLockedTmpDir for exactly the
+//     validated path under the verified lock directory it must use;
+//  5. AdoptLockedTmpDir and AttachAvailability;
+//  6. ProbeBash and SelfTest through the attached runtime;
+//  7. sweep old protected tmp orphans under the held lock directory.
+//
+// Only a tmp dir name collision retries: that attempt closes its untransferred
+// launch context and the next of three total attempts re-validates a fresh name
+// from a fresh Sandbox. Every other failure is final. Cleanup distinguishes the
+// pre-adoption owner handles from the adopted lock and the untransferred launch
+// context from the attached runtime, and reports ErrSandboxCleanup when the
+// release also failed, so a leaked hold can never be read as platform absence.
+func StartWindows(ctx context.Context, opts WindowsStartupOptions) (*Sandbox, error) {
+	return startWindows(ctx, opts, newWindowsStartupDeps())
+}
+
+// startWindows is StartWindows with the platform selection injected.
+func startWindows(ctx context.Context, opts WindowsStartupOptions, platform windowsStartupDeps) (*Sandbox, error) {
+	if platform.Unsupported != nil {
+		return nil, platform.Unsupported
+	}
+	d := platform.withDefaults()
+	if !d.complete() {
+		return nil, errWindowsStartupIncompleteDeps
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, fmt.Errorf("start windows sandbox: %w", err)
+	}
+	if !filepath.IsAbs(opts.ProjectRoot) {
+		return nil, fmt.Errorf("start windows sandbox: project root %q is not absolute", opts.ProjectRoot)
+	}
+	cacheDir, err := d.CacheDir()
+	if err != nil {
+		return nil, fmt.Errorf("start windows sandbox: %w", err)
+	}
+	if !filepath.IsAbs(cacheDir) {
+		return nil, fmt.Errorf("start windows sandbox: user cache directory %q is not absolute", cacheDir)
+	}
+	protectedDir := mxcProtectedDir(filepath.Clean(cacheDir))
+	parentDir := filepath.Join(opts.ProjectRoot, ".steiner", "tmp", "sandbox-tmp")
+	maxAge := opts.OrphanMaxAge
+	if maxAge <= 0 {
+		maxAge = windowsStartupOrphanMaxAge
+	}
+	for attempt := 1; ; attempt++ {
+		sb, retry, err := d.windowsStartupAttempt(ctx, opts, parentDir, protectedDir, maxAge)
+		if err == nil {
+			return sb, nil
+		}
+		if !retry || attempt == windowsStartupMaxAttempts {
+			return nil, err
+		}
+	}
+}
+
+// windowsStartupAttempt runs one attempt: validation, then the platform steps.
+// retry reports the one retryable failure, a tmp dir name collision whose launch
+// context was released cleanly.
+func (d windowsStartupDeps) windowsStartupAttempt(ctx context.Context, opts WindowsStartupOptions, parentDir, protectedDir string, maxAge time.Duration) (*Sandbox, bool, error) {
+	sb, tmpDir, err := d.validatedSandbox(opts, parentDir, protectedDir)
+	if err != nil {
+		return nil, false, err
+	}
+	if sb == nil {
+		return nil, false, nil
+	}
+	av, err := d.CheckPlatform(ctx, AvailabilityOptions{
+		BashPath:           opts.BashPath,
+		GitRoot:            opts.GitRoot,
+		LauncherConfigPath: opts.Sandbox.WindowsLauncherPath,
+		ProtectedDir:       protectedDir,
+	})
+	if err != nil {
+		return nil, false, fmt.Errorf("start windows sandbox: %w", err)
+	}
+	locksDir, err := startupLocksDir(av)
+	if err != nil {
+		return nil, false, fmt.Errorf("start windows sandbox: %w", startupCleanupError(err, av.Close()))
+	}
+	if err := EnsureDirectoryPath(opts.ProjectRoot, parentDir); err != nil {
+		cause := fmt.Errorf("prepare sandbox tmp parent: %w", err)
+		return nil, false, fmt.Errorf("start windows sandbox: %w", startupCleanupError(cause, av.Close()))
+	}
+	owner, liveness, err := d.CreateTmpDir(ctx, tmpDir, locksDir)
+	if err != nil {
+		cleanupErr := av.Close()
+		retry := errors.Is(err, ErrTmpDirExists) && cleanupErr == nil
+		return nil, retry, fmt.Errorf("start windows sandbox: %w", startupCleanupError(err, cleanupErr))
+	}
+	if err := d.AdoptTmpDir(sb, owner, liveness, locksDir); err != nil {
+		cleanupErr := d.RemoveTmpDir(owner, liveness, tmpDir, locksDir)
+		cleanupErr = errors.Join(cleanupErr, av.Close())
+		return nil, false, fmt.Errorf("start windows sandbox: %w", startupCleanupError(err, cleanupErr))
+	}
+	if err := d.Attach(sb, av); err != nil {
+		cleanupErr := d.Cleanup(sb)
+		cleanupErr = errors.Join(cleanupErr, av.Close())
+		return nil, false, fmt.Errorf("start windows sandbox: %w", startupCleanupError(err, cleanupErr))
+	}
+	if err := d.ProbeBash(ctx, sb); err != nil {
+		return nil, false, fmt.Errorf("start windows sandbox: %w", startupCleanupError(err, d.Cleanup(sb)))
+	}
+	if err := d.SelfTest(ctx, sb); err != nil {
+		return nil, false, fmt.Errorf("start windows sandbox: %w", startupCleanupError(err, d.Cleanup(sb)))
+	}
+	d.SweepOrphans(parentDir, locksDir, maxAge)
+	return sb, false, nil
+}
+
+// validatedSandbox builds the Sandbox for one proposed tmp dir, applies the
+// write scope and validates both policies. All of it runs before any platform
+// step, so an invalid configuration never stages, creates or sweeps anything. A
+// nil Sandbox reports a validate-only run that must stop here.
+func (d windowsStartupDeps) validatedSandbox(opts WindowsStartupOptions, parentDir, protectedDir string) (*Sandbox, string, error) {
+	name, err := d.RandHex()
+	if err != nil {
+		return nil, "", fmt.Errorf("start windows sandbox: %w", err)
+	}
+	tmpDir := filepath.Join(parentDir, name)
+	sb := New(opts.Sandbox, opts.Permissions, opts.ProjectRoot, opts.WorkDir, opts.UserHome, tmpDir)
+	if opts.Scope != nil {
+		if err := sb.ScopeWritesTo(*opts.Scope); err != nil {
+			return nil, "", fmt.Errorf("start windows sandbox: %w", err)
+		}
+	}
+	if err := d.Validate(sb, protectedDir, opts.GitRoot); err != nil {
+		return nil, "", fmt.Errorf("start windows sandbox: %w", err)
+	}
+	if opts.ValidateOnly {
+		return nil, "", nil
+	}
+	return sb, tmpDir, nil
+}
+
+// startupLocksDir returns the held lock directory the verified launch files use
+// for tmp dir coordination. Startup adopts the same directory so the attach
+// contract, cleanup and the orphan sweep agree on a session's lock files.
+func startupLocksDir(av Availability) (string, error) {
+	if av.rt == nil {
+		return "", errors.New("platform check returned an empty availability")
+	}
+	if av.rt.files.LocksDir == "" {
+		return "", errors.New("verified launch files have no lock directory")
+	}
+	return av.rt.files.LocksDir, nil
+}
+
+// startupCleanupError pairs a failed startup step with a failed release. The
+// cause keeps its diagnostics and every classification it carries, ErrSandboxCleanup
+// is reported, and platform absence is dropped: a consumer must surface a hard
+// error while a hold or the session desktop may still be open.
+func startupCleanupError(cause, cleanup error) error {
+	switch {
+	case cleanup == nil:
+		return cause
+	case cause == nil:
+		return fmt.Errorf("%w: %w", ErrSandboxCleanup, cleanup)
+	default:
+		return &availabilityCleanupError{cause: cause, cleanup: cleanup}
+	}
+}
+
+// ProbeBash runs the startup sandboxed Bash probe against the launch path the
+// attached runtime carries. A hard failure keeps its own classification; a Bash
+// that cannot run, or an undiscovered launch path, is reported as
+// ErrSandboxPlatformUnavailable.
+func (s *Sandbox) ProbeBash(ctx context.Context) error {
+	return s.probeBash(ctx, s.attachedBashPath())
+}
+
+// SelfTest runs the startup enforcement self-test through the attached runtime,
+// with the launch path it carries. It must run after ProbeBash, because it
+// exercises the real read-write and read-only session policies.
+func (s *Sandbox) SelfTest(ctx context.Context) error {
+	return s.selfTest(ctx, s.attachedBashPath())
+}
+
+// attachedBashPath returns the launch path the attached runtime carries. An
+// empty path means default discovery found nothing or no runtime is attached;
+// the caller's checks decide which of those applies.
+func (s *Sandbox) attachedBashPath() string {
+	rt := s.mxc
+	if rt == nil {
+		return ""
+	}
+	rt.mu.Lock()
+	defer rt.mu.Unlock()
+	return rt.bashPath
+}
