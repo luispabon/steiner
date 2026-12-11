@@ -49,9 +49,11 @@ func stageMXCLaunchFiles(ctx context.Context, opts AvailabilityOptions) (mxcLaun
 }
 
 // probeMXCLauncher runs the held verified launcher's --probe from the held
-// launcher version directory with the fixed system environment. A probe that
-// cannot run or reports a failure is platform absence; its stdout is returned
-// for the tier check.
+// launcher version directory with the fixed system environment. Its stdout is
+// returned for the tier check. runMXCProbe classifies the failure at the run
+// boundary: a probe that ran and exited non-zero or exceeded its bound is
+// platform absence, while a probe that could not start, a refused working
+// directory or a broken pipe stays a hard error.
 func probeMXCLauncher(ctx context.Context, files mxcLaunchFiles) ([]byte, error) {
 	if files.Launcher == nil {
 		return nil, errors.New("check sandbox platform: staged launch files have no verified launcher")
@@ -69,7 +71,7 @@ func probeMXCLauncher(ctx context.Context, files mxcLaunchFiles) ([]byte, error)
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return nil, fmt.Errorf("check sandbox platform: %w", ctxErr)
 		}
-		return nil, unavailableReason(err)
+		return nil, err
 	}
 	return stdout, nil
 }

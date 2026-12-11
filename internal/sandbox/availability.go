@@ -17,9 +17,12 @@ import (
 const (
 	mxcProbeFlag         = "--probe"
 	mxcProbeRequiredTier = "base-container"
-	mxcProbeTimeout      = 20 * time.Second
 	mxcProbeDetailLimit  = 200
 )
+
+// mxcProbeDeadline bounds one launcher --probe run. Tests shorten it to check
+// the timeout classification without waiting.
+var mxcProbeDeadline = 20 * time.Second
 
 // MXC needs session isolation and in-container listeners from the Windows
 // servicing builds 26100.9278 (24H2) and 26200.9278 (25H2). A build newer than
@@ -39,8 +42,15 @@ const (
 // It is never a hard startup error and never a verification failure. Integrity
 // errors (ErrSandboxIntegrity), configuration errors, and staging write, lock
 // or storage failures are returned unchanged, and callers must not turn any of
-// them into platform absence.
+// them into platform absence. A failure that also leaves launch resources open
+// is reported as ErrSandboxCleanup instead.
 var ErrSandboxPlatformUnavailable = errors.New("sandbox is unavailable on this platform")
+
+// ErrSandboxCleanup reports that the availability check failed and releasing
+// the resources it had already opened also failed. It is always a hard startup
+// error: the coordinator must not report the sandbox as unavailable while a
+// staged hold or the session desktop may still be open.
+var ErrSandboxCleanup = errors.New("releasing sandbox launch resources failed")
 
 // errIncompleteAvailabilityDeps reports a platform that supplied a partial
 // availability step set. It is a wiring bug, never platform absence.
@@ -181,10 +191,43 @@ func (a Availability) checkContext(ctx context.Context) error {
 	return nil
 }
 
-// abandon closes the resources of an availability that will not be returned,
-// keeping the original failure first.
+// abandon closes the resources of an availability that will not be returned.
+// The original failure stays the primary diagnostic; a failed teardown upgrades
+// the result to ErrSandboxCleanup so it can never read as a clean absence.
 func (a Availability) abandon(cause error) error {
-	return errors.Join(cause, a.Close())
+	cleanupErr := a.Close()
+	if cleanupErr == nil {
+		return cause
+	}
+	return &availabilityCleanupError{cause: cause, cleanup: cleanupErr}
+}
+
+// availabilityCleanupError pairs a failed availability check with a failed
+// teardown. It keeps both diagnostics and every non-absence classification of
+// the cause, but never reports platform absence: the coordinator must surface a
+// hard error while launch resources may still be open.
+type availabilityCleanupError struct {
+	cause   error
+	cleanup error
+}
+
+func (e *availabilityCleanupError) Error() string {
+	return fmt.Sprintf("%v; releasing sandbox launch resources also failed: %v", e.cause, e.cleanup)
+}
+
+// Unwrap exposes the cleanup failure to the error chain.
+func (e *availabilityCleanupError) Unwrap() []error { return []error{e.cleanup} }
+
+// Is drops the platform-absence classification of the cause and re-exposes
+// every other one, so integrity and cancellation keep their identity.
+func (e *availabilityCleanupError) Is(target error) bool {
+	switch target {
+	case ErrSandboxPlatformUnavailable:
+		return false
+	case ErrSandboxCleanup:
+		return true
+	}
+	return errors.Is(e.cause, target)
 }
 
 // unavailableReason labels cause as platform absence. An integrity failure is
@@ -258,28 +301,40 @@ func newMXCProbeCommand(ctx context.Context, launcherPath, dir string, env []str
 }
 
 // runMXCProbe runs the launcher --probe within a bounded context and returns its
-// stdout. A caller cancellation is returned as is; a failed probe carries the
-// exit status and the first stderr line, never the full output.
+// stdout. Failure classification happens here, at the real run boundary:
+//
+//   - caller cancellation is returned as is;
+//   - an expired probe deadline is platform absence: the launcher did not
+//     report within the bound;
+//   - a launcher that ran and exited non-zero is platform absence, carrying the
+//     exit status and the first stderr line, never the full output;
+//   - a probe that never started, a refused working directory, or a broken
+//     stdout pipe is an unexpected failure of this host, so it stays hard with
+//     its underlying error identity.
 func runMXCProbe(ctx context.Context, launcherPath, dir string, env []string) ([]byte, error) {
-	probeCtx, cancel := context.WithTimeout(ctx, mxcProbeTimeout)
+	probeCtx, cancel := context.WithTimeout(ctx, mxcProbeDeadline)
 	defer cancel()
 	var stderr bytes.Buffer
 	cmd := newMXCProbeCommand(probeCtx, launcherPath, dir, env)
 	cmd.Stderr = &stderr
 	stdout, err := cmd.Output()
-	switch {
-	case err == nil:
+	if err == nil {
 		return stdout, nil
-	case ctx.Err() != nil:
-		return nil, ctx.Err()
-	case probeCtx.Err() != nil:
-		return nil, fmt.Errorf("launcher --probe timed out after %s", mxcProbeTimeout)
-	default:
-		if detail := mxcProbeDetail(stderr.Bytes()); detail != "" {
-			return nil, fmt.Errorf("launcher --probe failed: %w: %s", err, detail)
-		}
-		return nil, fmt.Errorf("launcher --probe failed: %w", err)
 	}
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return nil, ctxErr
+	}
+	if probeCtx.Err() != nil {
+		return nil, unavailableReason(fmt.Errorf("launcher --probe timed out after %s", mxcProbeDeadline))
+	}
+	var exitErr *exec.ExitError
+	if errors.As(err, &exitErr) {
+		if detail := mxcProbeDetail(stderr.Bytes()); detail != "" {
+			return nil, unavailableReason(fmt.Errorf("launcher --probe failed: %w: %s", err, detail))
+		}
+		return nil, unavailableReason(fmt.Errorf("launcher --probe failed: %w", err))
+	}
+	return nil, fmt.Errorf("launcher --probe could not run: %w", err)
 }
 
 // mxcProbeDetail renders the first stderr line a probe failure reported, bounded

@@ -5,7 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -596,11 +598,18 @@ func TestRunMXCProbe(t *testing.T) {
 		}
 	})
 
-	t.Run("failure keeps the first stderr line", func(t *testing.T) {
+	t.Run("exit status is platform absence", func(t *testing.T) {
 		launcher := writeScript("failing", "echo 'first failure' >&2\necho 'second line' >&2\nexit 3\n")
 		_, err := runMXCProbe(context.Background(), launcher, workDir, []string{"PATH=/usr/bin:/bin"})
 		if err == nil {
 			t.Fatal("runMXCProbe() returned no error")
+		}
+		if !errors.Is(err, ErrSandboxPlatformUnavailable) {
+			t.Errorf("error %v is not platform absence", err)
+		}
+		var exitErr *exec.ExitError
+		if !errors.As(err, &exitErr) {
+			t.Errorf("error %v does not preserve the launcher exit status", err)
 		}
 		for _, want := range []string{"launcher --probe failed", "exit status 3", "first failure"} {
 			if !strings.Contains(err.Error(), want) {
@@ -612,6 +621,20 @@ func TestRunMXCProbe(t *testing.T) {
 		}
 	})
 
+	t.Run("internal deadline is platform absence", func(t *testing.T) {
+		launcher := writeScript("deadline", "exec /bin/sleep 30\n")
+		previous := mxcProbeDeadline
+		mxcProbeDeadline = 100 * time.Millisecond
+		t.Cleanup(func() { mxcProbeDeadline = previous })
+		_, err := runMXCProbe(context.Background(), launcher, workDir, []string{"PATH=/usr/bin:/bin"})
+		if !errors.Is(err, ErrSandboxPlatformUnavailable) {
+			t.Fatalf("runMXCProbe() error = %v, want platform absence", err)
+		}
+		if !strings.Contains(err.Error(), "timed out") {
+			t.Errorf("error %q does not name the probe deadline", err)
+		}
+	})
+
 	t.Run("caller cancellation propagates", func(t *testing.T) {
 		launcher := writeScript("slow", "exec /bin/sleep 30\n")
 		ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
@@ -619,6 +642,119 @@ func TestRunMXCProbe(t *testing.T) {
 		_, err := runMXCProbe(ctx, launcher, workDir, []string{"PATH=/usr/bin:/bin"})
 		if !errors.Is(err, context.DeadlineExceeded) {
 			t.Fatalf("runMXCProbe() error = %v, want context.DeadlineExceeded", err)
+		}
+		if errors.Is(err, ErrSandboxPlatformUnavailable) {
+			t.Errorf("caller cancellation %v was classified as platform absence", err)
+		}
+	})
+
+	t.Run("failed start is hard", func(t *testing.T) {
+		missing := filepath.Join(dir, "missing-launcher")
+		_, err := runMXCProbe(context.Background(), missing, workDir, []string{"PATH=/usr/bin:/bin"})
+		if err == nil {
+			t.Fatal("runMXCProbe() returned no error for a missing launcher")
+		}
+		if errors.Is(err, ErrSandboxPlatformUnavailable) {
+			t.Errorf("start failure %v was classified as platform absence", err)
+		}
+		if !errors.Is(err, fs.ErrNotExist) {
+			t.Errorf("start failure %v does not preserve the missing-executable identity", err)
+		}
+	})
+
+	t.Run("unusable working directory is hard", func(t *testing.T) {
+		launcher := writeScript("launcher-cwd", "exit 0\n")
+		missingDir := filepath.Join(dir, "missing-dir")
+		_, err := runMXCProbe(context.Background(), launcher, missingDir, []string{"PATH=/usr/bin:/bin"})
+		if err == nil {
+			t.Fatal("runMXCProbe() returned no error for a missing working directory")
+		}
+		if errors.Is(err, ErrSandboxPlatformUnavailable) {
+			t.Errorf("setup failure %v was classified as platform absence", err)
+		}
+		if !errors.Is(err, fs.ErrNotExist) {
+			t.Errorf("setup failure %v does not preserve the missing-directory identity", err)
+		}
+	})
+
+	t.Run("refused executable is hard", func(t *testing.T) {
+		if os.Geteuid() == 0 {
+			t.Skip("root may execute a file without the execute bit")
+		}
+		launcher := filepath.Join(dir, "not-executable")
+		if err := os.WriteFile(launcher, []byte("#!/bin/sh\nexit 0\n"), 0o600); err != nil {
+			t.Fatalf("write launcher: %v", err)
+		}
+		_, err := runMXCProbe(context.Background(), launcher, workDir, []string{"PATH=/usr/bin:/bin"})
+		if err == nil {
+			t.Fatal("runMXCProbe() returned no error for a non-executable launcher")
+		}
+		if errors.Is(err, ErrSandboxPlatformUnavailable) {
+			t.Errorf("access failure %v was classified as platform absence", err)
+		}
+		if !errors.Is(err, fs.ErrPermission) {
+			t.Errorf("access failure %v does not preserve the permission identity", err)
+		}
+	})
+}
+
+func TestCheckPlatformCleanupFailureIsHard(t *testing.T) {
+	t.Run("absence cause with a failed teardown", func(t *testing.T) {
+		fakes := newAvailabilityFakes()
+		fakes.desktopErr = unavailableReason(errors.New("create session desktop: CreateDesktop denied"))
+		fakes.launcher.closeErr = errors.New("handle busy")
+		_, err := checkPlatform(context.Background(), availabilityTestOptions(), fakes.deps())
+		if err == nil {
+			t.Fatal("checkPlatform() returned no error")
+		}
+		if !errors.Is(err, ErrSandboxCleanup) {
+			t.Errorf("error %v is not the hard cleanup classification", err)
+		}
+		if errors.Is(err, ErrSandboxPlatformUnavailable) {
+			t.Errorf("error %v still reads as a clean absence", err)
+		}
+		for _, want := range []string{"CreateDesktop denied", "handle busy"} {
+			if !strings.Contains(err.Error(), want) {
+				t.Errorf("error %q lost the diagnostic %q", err, want)
+			}
+		}
+		if fakes.launcher.closes != 1 || fakes.helper.closes != 1 {
+			t.Errorf("staged closes = launcher %d, helper %d; want 1 each", fakes.launcher.closes, fakes.helper.closes)
+		}
+	})
+
+	t.Run("cancellation with a failed teardown stays hard", func(t *testing.T) {
+		fakes := newAvailabilityFakes()
+		fakes.helper.closeErr = errors.New("handle busy")
+		ctx, cancel := context.WithCancel(context.Background())
+		fakes.probeOnce = cancel
+		_, err := checkPlatform(ctx, availabilityTestOptions(), fakes.deps())
+		if !errors.Is(err, ErrSandboxCleanup) {
+			t.Fatalf("error %v is not the hard cleanup classification", err)
+		}
+		if !errors.Is(err, context.Canceled) {
+			t.Errorf("error %v lost the caller cancellation", err)
+		}
+		if errors.Is(err, ErrSandboxPlatformUnavailable) {
+			t.Errorf("error %v was classified as platform absence", err)
+		}
+	})
+
+	t.Run("integrity identity survives", func(t *testing.T) {
+		err := &availabilityCleanupError{
+			cause:   fmt.Errorf("%w: launcher digest mismatch", ErrSandboxIntegrity),
+			cleanup: errors.New("handle busy"),
+		}
+		if !errors.Is(err, ErrSandboxCleanup) || !errors.Is(err, ErrSandboxIntegrity) {
+			t.Errorf("error %v lost the cleanup or integrity classification", err)
+		}
+		if errors.Is(err, ErrSandboxPlatformUnavailable) {
+			t.Errorf("error %v was classified as platform absence", err)
+		}
+		for _, want := range []string{"launcher digest mismatch", "handle busy"} {
+			if !strings.Contains(err.Error(), want) {
+				t.Errorf("error %q lost the diagnostic %q", err, want)
+			}
 		}
 	})
 }

@@ -3,7 +3,9 @@
 package sandbox
 
 import (
+	"context"
 	"errors"
+	"path/filepath"
 	"testing"
 
 	"golang.org/x/sys/windows"
@@ -59,5 +61,26 @@ func TestMXCOwningProcessIdentity(t *testing.T) {
 	}
 	if created == 0 {
 		t.Error("creation FILETIME is zero")
+	}
+}
+
+// TestProbeMXCLauncherStartFailureIsHard keeps a launcher that never starts out
+// of the platform-absence classification: a missing executable is a setup
+// failure, not a host that cannot run the sandbox.
+func TestProbeMXCLauncherStartFailureIsHard(t *testing.T) {
+	dir := t.TempDir()
+	files := mxcLaunchFiles{
+		Dir:      dir,
+		Launcher: &availabilityTestHeldFile{path: filepath.Join(dir, "wxc-exec.exe")},
+	}
+	_, err := probeMXCLauncher(context.Background(), files)
+	if err == nil {
+		t.Fatal("probeMXCLauncher() returned no error for a missing launcher")
+	}
+	if errors.Is(err, ErrSandboxPlatformUnavailable) {
+		t.Errorf("start failure %v was classified as platform absence", err)
+	}
+	if errors.Is(err, ErrSandboxCleanup) {
+		t.Errorf("start failure %v was classified as a cleanup failure", err)
 	}
 }

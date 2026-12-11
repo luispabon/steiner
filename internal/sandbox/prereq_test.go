@@ -128,11 +128,18 @@ func requireLinuxSandbox(t *testing.T) {
 }
 
 func TestIsSupportedPlatform(t *testing.T) {
-	result := IsSupportedPlatform()
-	if result && runtime.GOOS != "linux" {
-		t.Errorf("IsSupportedPlatform() = true on non-Linux OS %q", runtime.GOOS)
+	supported := runtime.GOOS == "linux" || runtime.GOOS == "windows"
+	got := IsSupportedPlatform()
+	if got != supported {
+		t.Errorf("IsSupportedPlatform() = %v on %s, want %v", got, runtime.GOOS, supported)
 	}
-	if !result && runtime.GOOS == "linux" {
-		t.Errorf("IsSupportedPlatform() = false on Linux")
+}
+
+// TestPrereqCheckStaysBubblewrapOnly checks that the platform predicate widening
+// did not change the bubblewrap prerequisite: only Linux can pass it.
+func TestPrereqCheckStaysBubblewrapOnly(t *testing.T) {
+	if runtime.GOOS == "linux" {
+		t.Skip("Linux runs the bwrap lookup and probe")
 	}
+	assertUnsupportedPlatform(t)
 }
