@@ -224,7 +224,10 @@ func (d windowsStartupDeps) windowsStartupAttempt(ctx context.Context, opts Wind
 	owner, liveness, err := d.CreateTmpDir(ctx, tmpDir, locksDir)
 	if err != nil {
 		cleanupErr := av.Close()
-		retry := errors.Is(err, ErrTmpDirExists) && cleanupErr == nil
+		// Cleanup uncertainty outranks the collision: a failed release may have
+		// left handles open, so the attempt is final even when the collision is
+		// still joined into the error.
+		retry := errors.Is(err, ErrTmpDirExists) && !errors.Is(err, ErrSandboxCleanup) && cleanupErr == nil
 		return nil, retry, fmt.Errorf("start windows sandbox: %w", startupCleanupError(err, cleanupErr))
 	}
 	if err := d.AdoptTmpDir(sb, owner, liveness, locksDir); err != nil {

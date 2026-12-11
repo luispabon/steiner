@@ -39,6 +39,9 @@ func (s *Sandbox) LockTmpDir() error {
 	if s.tmpClosed {
 		return errSandboxClosed
 	}
+	if s.tmpReleaseErr != nil {
+		return s.tmpReleaseErr
+	}
 	if s.tmpDir == "" || s.tmpLock != nil || s.tmpLockUnsupported {
 		return nil
 	}
@@ -73,10 +76,15 @@ func (s *Sandbox) ensureTmpDir() (bindable bool, err error) {
 
 // ensureTmpDirLocked recovers a lost tmp directory and reports whether the
 // directory may be bound. recovered is true when a fresh directory was adopted,
-// which means previously written files are gone. The caller must hold tmpMu.
+// which means previously written files are gone. After an uncertain ownership
+// release it returns the terminal release error instead of acquiring, recreating
+// or binding. The caller must hold tmpMu.
 func (s *Sandbox) ensureTmpDirLocked() (bindable, recovered bool, err error) {
 	if s.tmpClosed {
 		return false, false, errSandboxClosed
+	}
+	if s.tmpReleaseErr != nil {
+		return false, false, s.tmpReleaseErr
 	}
 	if s.tmpDir == "" {
 		return true, false, nil
@@ -109,6 +117,9 @@ func (s *Sandbox) ensureTmpDirLocked() (bindable, recovered bool, err error) {
 // reprovisionTmpDirLocked recreates a missing tmp directory and takes a fresh
 // lock on it. Previous contents are not restored. The caller must hold tmpMu.
 func (s *Sandbox) reprovisionTmpDirLocked() error {
+	if s.tmpReleaseErr != nil {
+		return s.tmpReleaseErr
+	}
 	previous := s.tmpDirOwnershipLocked()
 	next, err := tmpDirRecreate(s.root, s.tmpDir, s.tmpLocksDir, previous)
 	if err != nil {
@@ -123,6 +134,9 @@ func (s *Sandbox) reprovisionTmpDirLocked() error {
 // tmp dir lock is recorded as unprotected rather than rejected. The caller must
 // hold tmpMu.
 func (s *Sandbox) adoptTmpDirLockLocked() error {
+	if s.tmpReleaseErr != nil {
+		return s.tmpReleaseErr
+	}
 	previous := s.tmpDirOwnershipLocked()
 	next, err := tmpDirOwnershipAcquire(s.tmpDir, s.tmpLocksDir, previous)
 	if err != nil {
@@ -130,6 +144,16 @@ func (s *Sandbox) adoptTmpDirLockLocked() error {
 		return s.tmpDirLockErrorLocked(err)
 	}
 	return s.installTmpDirOwnershipLocked(next, previous)
+}
+
+// recordTmpRecoveryFailureLocked retains the first uncertain ownership release
+// as the session's terminal recovery error. A cleanup failure that did not touch
+// ownership stays hard but recoverable. The caller must hold tmpMu.
+func (s *Sandbox) recordTmpRecoveryFailureLocked(err error) error {
+	if s.tmpReleaseErr == nil && errors.Is(err, errTmpOwnershipUncertain) {
+		s.tmpReleaseErr = err
+	}
+	return err
 }
 
 // restoreTmpDirOwnershipLocked records the hold that remains after a failed
@@ -145,13 +169,21 @@ func (s *Sandbox) tmpDirOwnershipLocked() tmpDirOwnership {
 	return tmpDirOwnership{owner: s.tmpLock, liveness: s.tmpLiveness}
 }
 
-// tmpDirLockErrorLocked handles a failed tmp dir lock acquisition. A platform
-// that cannot lock degrades to an unprotected directory only while the lock
-// protocol is unwired; a configured session, which only the Windows protocol
-// sets through AdoptLockedTmpDir, returns the original error so the caller never
-// binds a tmp dir whose liveness cannot be determined. Any other error is
-// returned. The caller must hold tmpMu.
+// tmpDirLockErrorLocked handles a failed tmp dir lock acquisition. A failed
+// ownership release outranks the degraded-lock fallback and is retained as
+// terminal: the handle it touched may still be open, so the caller must never
+// continue unprotected and later recovery must not reacquire or replace it.
+// Other cleanup failures stay hard without stopping recovery. A platform that
+// cannot lock degrades to an unprotected directory only while the lock protocol
+// is unwired; a configured session, which only the Windows protocol sets through
+// AdoptLockedTmpDir, returns the original error so the caller never binds a tmp
+// dir whose liveness cannot be determined. Any other error is returned. The
+// caller must hold tmpMu.
 func (s *Sandbox) tmpDirLockErrorLocked(err error) error {
+	err = s.recordTmpRecoveryFailureLocked(err)
+	if errors.Is(err, ErrSandboxCleanup) {
+		return err
+	}
 	if errors.Is(err, errTmpDirLockUnsupported) {
 		if s.tmpLocksDir != "" {
 			return err
@@ -164,18 +196,14 @@ func (s *Sandbox) tmpDirLockErrorLocked(err error) error {
 }
 
 // installTmpDirOwnershipLocked verifies that next names s.tmpDir, adopts it and
-// releases previous. A path that is a symlink or junction, is not a directory,
-// or is a different directory than the one held is refused, because such a hold
-// protects nothing worth adopting. The caller must hold tmpMu.
+// records the ownership the platform says remains. A path that is a symlink or
+// junction, is not a directory, or is a different directory than the one held is
+// refused, because such a hold protects nothing worth adopting. The caller must
+// hold tmpMu.
 func (s *Sandbox) installTmpDirOwnershipLocked(next, previous tmpDirOwnership) error {
-	if !tmpDirOwnerNamesPath(next.owner, s.tmpDir) {
-		next.release()
-		return errTmpDirNotOwned
-	}
-	previous.release()
-	s.tmpLock = next.owner
-	s.tmpLiveness = next.liveness
-	return nil
+	remaining, err := tmpDirOwnershipInstall(s.tmpDir, s.tmpLocksDir, next, previous)
+	s.tmpLock, s.tmpLiveness = remaining.owner, remaining.liveness
+	return s.recordTmpRecoveryFailureLocked(err)
 }
 
 // tmpDirState describes what the held lock says about s.tmpDir.
@@ -345,12 +373,16 @@ func (s *Sandbox) completeTeardown(err error) {
 // ResetTmp removes all entries inside tmpDir but keeps the directory and its
 // liveness lock. A missing tmpDir is re-provisioned silently and an unlocked
 // replacement is adopted first; a path this Sandbox cannot use is left
-// untouched. No-op when tmpDir is empty.
+// untouched. After an uncertain ownership release it returns the terminal
+// release error without acquiring or recreating. No-op when tmpDir is empty.
 func (s *Sandbox) ResetTmp() error {
 	s.tmpMu.Lock()
 	defer s.tmpMu.Unlock()
 	if s.tmpClosed {
 		return errSandboxClosed
+	}
+	if s.tmpReleaseErr != nil {
+		return s.tmpReleaseErr
 	}
 	if s.tmpDir == "" {
 		return nil

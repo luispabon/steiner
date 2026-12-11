@@ -15,6 +15,12 @@ import (
 // for a sandbox tmp directory, so its liveness cannot be determined.
 var errTmpDirLockUnsupported = errors.New("sandbox tmp dir locking is unsupported on this platform")
 
+// errTmpOwnershipUncertain reports that an attempted release of the session tmp
+// directory's owner handle or liveness lock failed, so the handle may still be
+// open. Unlike the broader cleanup markers it is terminal for recovery: the
+// configured Windows session must not acquire or recreate ownership afterwards.
+var errTmpOwnershipUncertain = errors.New("sandbox tmp dir ownership release is uncertain")
+
 // ErrTmpDirLockUnsupported reports that the platform or filesystem cannot lock
 // the sandbox tmp directory's coordination files. Callers report it as sandbox
 // unavailability rather than as a generic startup failure.
@@ -134,9 +140,8 @@ func (o tmpDirOwnership) release() {
 // as if they still protected the directory. The implementation releases
 // previous once the new ownership is in place, and earlier when the platform
 // cannot hold both: Windows cannot lock one liveness lock file twice, so it
-// releases previous after taking the parent lock. The caller releases previous
-// again after verifying the new ownership, which is a no-op for holds that are
-// already closed.
+// releases previous after taking the parent lock. The install seam below decides
+// whether previous is released again once next is verified.
 //
 // The default is the directory-inode lock; tmpdir_lock_windows.go replaces it,
 // and the other seams below, with the parent-lock and liveness-lock-file
@@ -149,6 +154,23 @@ func acquireTmpDirOwnershipDefault(dir, _ string, previous tmpDirOwnership) (tmp
 		return previous, err
 	}
 	return tmpDirOwnership{owner: owner}, nil
+}
+
+// tmpDirOwnershipInstall verifies a freshly acquired ownership against dir and
+// returns the ownership to keep stored plus the error to report. The default
+// releases a rejected next and keeps previous, which it releases only after
+// validation. Windows releases previous during acquisition, so it releases a
+// rejected next under the parent lock and keeps nothing: the handles were
+// touched, so they cannot be stored as a hold.
+var tmpDirOwnershipInstall = installTmpDirOwnershipDefault
+
+func installTmpDirOwnershipDefault(dir, _ string, next, previous tmpDirOwnership) (tmpDirOwnership, error) {
+	if !tmpDirOwnerNamesPath(next.owner, dir) {
+		next.release()
+		return previous, errTmpDirNotOwned
+	}
+	previous.release()
+	return next, nil
 }
 
 // tmpDirRecreate recreates a missing session tmp directory and takes ownership

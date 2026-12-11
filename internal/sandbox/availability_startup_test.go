@@ -776,6 +776,50 @@ func TestStartWindowsCollisionCleanupFailureIsFinal(t *testing.T) {
 	}
 }
 
+func TestStartWindowsCollisionWithCleanupFailureIsFinal(t *testing.T) {
+	r := startupTestNew(t)
+	releaseErr := errors.New("release sandbox tmp dir lock: access denied")
+	r.createErr = func(int) error {
+		return errors.Join(fmt.Errorf("%w: taken", ErrTmpDirExists), ErrSandboxCleanup, releaseErr)
+	}
+	sb, err := r.start()
+	if sb != nil || err == nil {
+		t.Fatalf("collision with a cleanup failure = (%v, %v), want a hard error", sb, err)
+	}
+	for _, want := range []error{ErrTmpDirExists, ErrSandboxCleanup, releaseErr} {
+		if !errors.Is(err, want) {
+			t.Errorf("error = %v, want %v", err, want)
+		}
+	}
+	if len(r.names) != 1 {
+		t.Errorf("attempts = %d, want no retry after a cleanup failure", len(r.names))
+	}
+	r.assertCloserCloses(t, 1)
+}
+
+// TestStartWindowsAdoptionCleanupFailureKeepsBothCauses proves a failed
+// pre-adoption release stays a hard cleanup error while keeping the adoption
+// failure that triggered it.
+func TestStartWindowsAdoptionCleanupFailureKeepsBothCauses(t *testing.T) {
+	r := startupTestNew(t)
+	adoptErr := errors.New("adoption refused")
+	releaseErr := errors.New("release sandbox tmp dir owner: access denied")
+	r.adoptErr = adoptErr
+	r.deps.RemoveTmpDir = func(*os.File, filelock.Handle, string, string) error {
+		r.calls = append(r.calls, "remove")
+		return releaseErr
+	}
+	sb, err := r.start()
+	if sb != nil || err == nil {
+		t.Fatalf("adoption with a failed release = (%v, %v), want a hard error", sb, err)
+	}
+	for _, want := range []error{adoptErr, releaseErr, ErrSandboxCleanup} {
+		if !errors.Is(err, want) {
+			t.Errorf("error = %v, want %v", err, want)
+		}
+	}
+}
+
 func TestStartWindowsOrphanMaxAgeOverride(t *testing.T) {
 	r := startupTestNew(t)
 	r.opts.OrphanMaxAge = 2 * time.Hour
