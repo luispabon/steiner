@@ -22,10 +22,11 @@ var (
 // The availability is consumed only on success: an empty, already attached, or
 // closed availability is refused, as is one whose launch fields are incomplete
 // or whose lock directory is not the one this Sandbox adopted, and a Sandbox
-// that already attached a runtime refuses a second one. A refused availability
-// stays with the caller, which releases it through Availability.Close. Once
-// attached, Sandbox.Cleanup owns the teardown and Availability.Close releases
-// nothing.
+// that already attached a runtime refuses a second one. An empty bash path is
+// accepted and stored as it is: default Git Bash discovery may find nothing,
+// and the startup probe runs after the attach. A refused availability stays
+// with the caller, which releases it through Availability.Close. Once attached,
+// Sandbox.Cleanup owns the teardown and Availability.Close releases nothing.
 func (s *Sandbox) AttachAvailability(a Availability) error {
 	if a.rt == nil {
 		return errors.New("attach sandbox availability: availability is empty")
@@ -77,7 +78,7 @@ func (rt *mxcRuntime) attach(bashPath string) error {
 	case rt.closed:
 		return errMXCAvailabilityClosed
 	}
-	if err := rt.checkComplete(bashPath); err != nil {
+	if err := rt.checkComplete(); err != nil {
 		return err
 	}
 	rt.bashPath = bashPath
@@ -87,8 +88,10 @@ func (rt *mxcRuntime) attach(bashPath string) error {
 
 // checkComplete refuses a runtime that does not carry everything a launch
 // needs. Such a runtime would fail at wrap time, after the session already
-// committed to the Windows route. The caller must hold rt.mu.
-func (rt *mxcRuntime) checkComplete(bashPath string) error {
+// committed to the Windows route. The bash path is not checked: default Git
+// Bash discovery may legitimately find nothing, and startup probes what it
+// found only after the runtime is attached. The caller must hold rt.mu.
+func (rt *mxcRuntime) checkComplete() error {
 	switch {
 	case rt.files.Dir == "" || rt.files.RunDir == "" || rt.files.LocksDir == "":
 		return errors.New("runtime launch directories are incomplete")
@@ -98,8 +101,6 @@ func (rt *mxcRuntime) checkComplete(bashPath string) error {
 		return errors.New("runtime session desktop is not held")
 	case rt.parentPID == 0 || rt.parentCreated == 0:
 		return errors.New("runtime process identity is incomplete")
-	case bashPath == "":
-		return errors.New("runtime bash path is empty")
 	case rt.privateStation && rt.desktop != "":
 		return errors.New("runtime names a desktop on the private station path")
 	}

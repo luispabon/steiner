@@ -151,6 +151,37 @@ func TestAttachAvailabilityFromCheckPlatform(t *testing.T) {
 	}
 }
 
+func TestAttachAvailabilityAcceptsEmptyBashPath(t *testing.T) {
+	s, liveness, tmpDir := attachTestSession(t)
+	rt, files := attachTestRuntime()
+	a := Availability{rt: rt}
+
+	if err := s.AttachAvailability(a); err != nil {
+		t.Fatalf("AttachAvailability with an undiscovered bash path: %v", err)
+	}
+	if s.mxc != rt {
+		t.Fatalf("attached runtime = %p, want %p", s.mxc, rt)
+	}
+	if rt.bashPath != "" {
+		t.Errorf("runtime bash path = %q, want it stored empty", rt.bashPath)
+	}
+	if err := a.Close(); err != nil {
+		t.Fatalf("Availability.Close after the transfer = %v, want the no-op", err)
+	}
+	files.assertCloses(t, 0)
+
+	if err := s.Cleanup(); err != nil {
+		t.Fatalf("Cleanup: %v", err)
+	}
+	files.assertCloses(t, 1)
+	if liveness.released != 1 {
+		t.Errorf("liveness releases = %d, want 1", liveness.released)
+	}
+	if _, err := os.Lstat(tmpDir); !os.IsNotExist(err) {
+		t.Errorf("session tmp dir survived Cleanup, stat error = %v", err)
+	}
+}
+
 func TestAttachAvailabilityTakesOwnershipOnce(t *testing.T) {
 	s, liveness, tmpDir := attachTestSession(t)
 	rt, files := attachTestRuntime()
@@ -244,11 +275,6 @@ func TestAttachAvailabilityRefusals(t *testing.T) {
 			name:   "missing process identity",
 			mutate: func(_ *Sandbox, rt *mxcRuntime, _ *Availability) { rt.parentCreated = 0 },
 			want:   "process identity is incomplete",
-		},
-		{
-			name:   "missing bash path",
-			mutate: func(_ *Sandbox, _ *mxcRuntime, a *Availability) { a.bashPath = "" },
-			want:   "bash path is empty",
 		},
 		{
 			name:   "desktop outside WinSta0",
