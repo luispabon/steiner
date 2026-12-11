@@ -254,9 +254,9 @@ func (s *Sandbox) WrapCommandMode(cmd *exec.Cmd, readOnlyProject bool) (*exec.Cm
 }
 
 // WrapCommandModeEnv is WrapCommandMode with caller-supplied environment
-// entries that bypass the allowlist and are appended last. An attached MXC
-// runtime routes the call to the Windows wrapper; it never falls back to the
-// Linux backend or to running unsandboxed.
+// entries that bypass the allowlist and are appended last, including when the
+// sandbox is disabled. An attached MXC runtime routes the call to the Windows
+// wrapper; it never falls back to the Linux backend or to running unsandboxed.
 func (s *Sandbox) WrapCommandModeEnv(cmd *exec.Cmd, readOnlyProject bool, extraEnv []string) (*exec.Cmd, error) {
 	if s.attachedRuntime() != nil {
 		return s.wrapMXC(cmd, readOnlyProject, extraEnv)
@@ -265,6 +265,16 @@ func (s *Sandbox) WrapCommandModeEnv(cmd *exec.Cmd, readOnlyProject bool, extraE
 		return nil, err
 	}
 	if !s.cfg.Enabled {
+		if len(extraEnv) > 0 {
+			base := cmd.Env
+			if base == nil {
+				// cmd.Environ keeps os/exec's Dir-derived PWD for a nil Env.
+				base = cmd.Environ()
+			}
+			// Copy so the caller's Env backing array is untouched; extras stay
+			// unfiltered and last, and os/exec's env dedupe lets them win.
+			cmd.Env = append(append(make([]string, 0, len(base)+len(extraEnv)), base...), extraEnv...)
+		}
 		return cmd, nil
 	}
 	tmpDir, err := s.commandTmpDir(readOnlyProject)

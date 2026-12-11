@@ -8,6 +8,9 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/luispabon/steiner/internal/config"
+	"github.com/luispabon/steiner/internal/sandbox"
 )
 
 func TestBuildCommand_Basic(t *testing.T) {
@@ -205,6 +208,50 @@ func TestBuildCommand_SpecEnvOrderIsDeterministic(t *testing.T) {
 	want := []string{"ALPHA=2", "MID=3", "ZETA=1"}
 	if !slices.Equal(firstTail, want) {
 		t.Fatalf("spec.Env not in sorted-key order: got %v, want %v", firstTail, want)
+	}
+}
+
+// TestBuildCommand_DisabledSandboxKeepsServerEnv pins the disabled-sandbox
+// contract with the real wrapper: the server's configured pairs reach the child
+// exactly once and, appended last, override an inherited variable of the same
+// name.
+func TestBuildCommand_DisabledSandboxKeepsServerEnv(t *testing.T) {
+	t.Setenv("MCP_INHERITED", "host")
+	root := t.TempDir()
+	sb := sandbox.New(config.SandboxConfig{}, config.PermissionsConfig{}, root, root, root, root)
+	wrap := func(c *exec.Cmd, extraEnv []string) (*exec.Cmd, error) {
+		return sb.WrapCommandModeEnv(c, true, extraEnv)
+	}
+
+	spec := ServerSpec{
+		Command: "/bin/true",
+		Env:     map[string]string{"MCP_INHERITED": "server", "MCP_TOKEN": "secret"},
+	}
+
+	got := mustBuildCommand(context.Background(), t, spec, wrap, io.Discard)
+
+	counts := map[string]int{}
+	lastInherited := ""
+	for _, kv := range got.Env {
+		counts[kv]++
+		if strings.HasPrefix(kv, "MCP_INHERITED=") {
+			lastInherited = kv
+		}
+	}
+	if counts["MCP_TOKEN=secret"] != 1 {
+		t.Errorf("configured pair appears %d times, want exactly 1: %q", counts["MCP_TOKEN=secret"], got.Env)
+	}
+	if counts["MCP_INHERITED=server"] != 1 {
+		t.Errorf("overriding pair appears %d times, want exactly 1: %q", counts["MCP_INHERITED=server"], got.Env)
+	}
+	if lastInherited != "MCP_INHERITED=server" {
+		t.Errorf("last MCP_INHERITED entry = %q, want the configured value", lastInherited)
+	}
+	if !slices.Contains(got.Env, "MCP_INHERITED=host") {
+		t.Errorf("inherited environment was not the base: %q", got.Env)
+	}
+	if want := []string{"MCP_INHERITED=server", "MCP_TOKEN=secret"}; !slices.Equal(got.Env[len(got.Env)-len(want):], want) {
+		t.Errorf("configured pairs are not last: got %q, want %q", got.Env[len(got.Env)-len(want):], want)
 	}
 }
 
