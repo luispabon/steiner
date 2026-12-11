@@ -134,7 +134,7 @@ The dialog needs an interactive terminal. With `--exec` or without a TTY, an unt
 | `providers` | map | empty | Model API connections. See [`providers` block](#providers-block). |
 | `models` | block | see section | Model definitions, discovery and profiles. See [`models` block](#models-block). |
 | `limits` | block | see section | Turn, token, timeout and concurrency limits. See [`limits` block](#limits-block). |
-| `sandbox` | block | enabled | Bubblewrap sandbox. See [`sandbox` block](#sandbox-block). |
+| `sandbox` | block | enabled | Subprocess sandbox. See [`sandbox` block](#sandbox-block). |
 | `permissions` | block | see section | Host capabilities granted to the sandbox. See [`permissions` block](#permissions-block). |
 | `sub_agent` | block | enabled | Delegated child agents. See [`sub_agent` block](#sub_agent-block). |
 | `advisor` | block | disabled | Stronger-model advisor. See [`advisor` block](#advisor-block). |
@@ -248,7 +248,7 @@ Runtime limits for turns, tokens, timeouts and tool concurrency. The caps apply 
 
 ## `sandbox` block
 
-Bubblewrap sandbox for `bash` and subprocess tools. What the sandbox isolates, how approvals interact with it and platform limits are in [Sandboxing](sandboxing.md).
+Sandbox for `bash` and subprocess tools, using Bubblewrap on Linux and MXC on Windows. What the sandbox isolates, how approvals interact with it and platform limits are in [Sandboxing](sandboxing.md).
 
 | Path | Type | Default | Description |
 | --- | --- | --- | --- |
@@ -267,7 +267,7 @@ Opt-in host capabilities for the sandbox. See [Sandboxing](sandboxing.md).
 
 | Path | Type | Default | Description |
 | --- | --- | --- | --- |
-| `permissions.docker` | bool | `false` | `true` leaves the Docker socket reachable inside the sandbox. `false` masks it and unsets `DOCKER_HOST`. |
+| `permissions.docker` | bool | `false` | On Linux, `false` masks existing known Docker socket paths and unsets `DOCKER_HOST`; `true` skips those restrictions. Windows MXC does not enforce or verify Docker isolation. |
 
 ## `sub_agent` block
 
