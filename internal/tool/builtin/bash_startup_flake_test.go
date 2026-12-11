@@ -124,7 +124,12 @@ func startFixtureSession(t *testing.T, script string, launches *atomic.Int32) *B
 	s.ownStreams = true
 	s.CommandWrapper = func(*exec.Cmd) (*exec.Cmd, error) {
 		launches.Add(1)
-		return exec.CommandContext(context.Background(), launch.Path, "-c", script), nil
+		cmd := exec.CommandContext(context.Background(), launch.Path, "-c", script)
+		// Same env the session launch applies: nil inherits off Windows, while
+		// Windows replaces it so the script's external commands (sleep) resolve
+		// without the host PATH already carrying Git's usr\bin.
+		cmd.Env = launch.Env
+		return cmd, nil
 	}
 	if err := s.Start(); err != nil {
 		t.Fatalf("Start: %v", err)
