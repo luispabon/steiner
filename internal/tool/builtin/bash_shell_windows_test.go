@@ -537,3 +537,101 @@ func TestResolveBashLaunchWindowsReadsRealFilesystem(t *testing.T) {
 		t.Error("Env is nil, want the host environment minus startup hooks")
 	}
 }
+
+// writeFakeGitBash lays out root\usr\bin\bash.exe under a temp dir and returns
+// the root and the bash path.
+func writeFakeGitBash(t *testing.T) (root, bashPath string) {
+	t.Helper()
+	root = t.TempDir()
+	bashPath = filepath.Join(root, "usr", "bin", "bash.exe")
+	if err := os.MkdirAll(filepath.Dir(bashPath), 0o700); err != nil {
+		t.Fatalf("create usr\\bin: %v", err)
+	}
+	if err := os.WriteFile(bashPath, nil, 0o600); err != nil {
+		t.Fatalf("write fake bash: %v", err)
+	}
+	return root, bashPath
+}
+
+func TestResolveBashLaunchInfoWindowsGitRoot(t *testing.T) {
+	root, bashPath := writeFakeGitBash(t)
+
+	info, err := ResolveBashLaunchInfo(bashPath)
+	if err != nil {
+		t.Fatalf("ResolveBashLaunchInfo: %v", err)
+	}
+	if info.Path != bashPath {
+		t.Errorf("Path = %q, want %q", info.Path, bashPath)
+	}
+	if info.GitRoot != root {
+		t.Errorf("GitRoot = %q, want %q", info.GitRoot, root)
+	}
+}
+
+func TestResolveBashLaunchInfoWindowsRemapsBinToUsrBin(t *testing.T) {
+	root, usrBin := writeFakeGitBash(t)
+	binPath := filepath.Join(root, "bin", "bash.exe")
+	if err := os.MkdirAll(filepath.Dir(binPath), 0o700); err != nil {
+		t.Fatalf("create bin: %v", err)
+	}
+	if err := os.WriteFile(binPath, nil, 0o600); err != nil {
+		t.Fatalf("write fake bin bash: %v", err)
+	}
+
+	info, err := ResolveBashLaunchInfo(binPath)
+	if err != nil {
+		t.Fatalf("ResolveBashLaunchInfo: %v", err)
+	}
+	if info.Path != usrBin {
+		t.Errorf("Path = %q, want the remapped %q", info.Path, usrBin)
+	}
+	if info.GitRoot != root {
+		t.Errorf("GitRoot = %q, want %q", info.GitRoot, root)
+	}
+}
+
+func TestResolveBashLaunchInfoWindowsNoGitRoot(t *testing.T) {
+	bashPath := filepath.Join(t.TempDir(), "tools", "bash.exe")
+	if err := os.MkdirAll(filepath.Dir(bashPath), 0o700); err != nil {
+		t.Fatalf("create tools dir: %v", err)
+	}
+	if err := os.WriteFile(bashPath, nil, 0o600); err != nil {
+		t.Fatalf("write fake bash: %v", err)
+	}
+
+	info, err := ResolveBashLaunchInfo(bashPath)
+	if err != nil {
+		t.Fatalf("ResolveBashLaunchInfo: %v", err)
+	}
+	if info.Path != bashPath {
+		t.Errorf("Path = %q, want %q", info.Path, bashPath)
+	}
+	if info.GitRoot != "" {
+		t.Errorf("GitRoot = %q, want empty without a Git layout", info.GitRoot)
+	}
+}
+
+func TestResolveBashLaunchInfoWindowsInvalidOverrideIsNotAbsence(t *testing.T) {
+	missing := filepath.Join(t.TempDir(), "absent", "bash.exe")
+
+	info, err := ResolveBashLaunchInfo(missing)
+	if err == nil {
+		t.Fatal("ResolveBashLaunchInfo of a missing override succeeded")
+	}
+	if errors.Is(err, errBashNotFound) {
+		t.Fatalf("error = %v, want a shell.bash_path error, not absence", err)
+	}
+	if want := fmt.Sprintf("bash not found at %q (shell.bash_path)", missing); err.Error() != want {
+		t.Errorf("error = %v, want %q", err, want)
+	}
+	if info != (BashLaunchInfo{}) {
+		t.Errorf("info = %+v, want zero on error", info)
+	}
+}
+
+func TestResolveBashLaunchInfoWindowsDirectoryOverrideIdentity(t *testing.T) {
+	_, err := ResolveBashLaunchInfo(t.TempDir())
+	if !errors.Is(err, errBashPathDirectory) {
+		t.Fatalf("error = %v, want errBashPathDirectory identity", err)
+	}
+}
