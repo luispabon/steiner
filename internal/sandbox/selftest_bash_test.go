@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"strings"
 	"testing"
+	"time"
 )
 
 // enforcementTestExitStatus models a payload that ran and exited with a
@@ -130,8 +131,51 @@ func TestSelfTest_BashDLLInitRetryStopsOnCancellation(t *testing.T) {
 	if !errors.Is(err, ErrSandboxConfigConflict) {
 		t.Fatalf("selfTestWith() error = %v, want ErrSandboxConfigConflict", err)
 	}
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("error = %v, want context.Canceled", err)
+	}
 	if strings.Contains(err.Error(), "after one retry") {
 		t.Fatalf("error = %v, want no retry note after cancellation", err)
+	}
+	if h.released != h.wrapped {
+		t.Fatalf("released = %d, want %d", h.released, h.wrapped)
+	}
+}
+
+func TestSelfTest_BashDeadlineStopsRetryEvenOnLateSentinel(t *testing.T) {
+	h := newEnforcementTestHarness(t)
+	deps := h.deps()
+	deps.runTimeout = 20 * time.Millisecond
+	deps.runDrain = 20 * time.Millisecond
+	launches := 0
+	deps.run = func(ctx context.Context, _ *exec.Cmd) error {
+		launches++
+		<-ctx.Done()
+		// A process that exits late with the retryable status is not a
+		// completed natural launch.
+		return enforcementTestExitStatus{code: bashProbeDLLInitFailed}
+	}
+	err := h.sbx.selfTestWith(t.Context(), h.bashPath(), deps)
+	if launches != 1 || bashSelfTestLaunches(h) != 1 {
+		t.Fatalf("bash launches = %d/%d, want 1: a deadline must not retry", launches, bashSelfTestLaunches(h))
+	}
+	if !errors.Is(err, ErrSandboxConfigConflict) || !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("selfTestWith() error = %v, want ErrSandboxConfigConflict wrapping context.DeadlineExceeded", err)
+	}
+	if strings.Contains(err.Error(), "after one retry") {
+		t.Fatalf("error = %v, want no retry note after a deadline", err)
+	}
+}
+
+func TestSelfTest_BashDrainFailureIsFinal(t *testing.T) {
+	h := newEnforcementTestHarness(t)
+	h.results = []enforcementTestResult{{err: exec.ErrWaitDelay}}
+	err := h.sbx.selfTestWith(t.Context(), h.bashPath(), h.deps())
+	if got := bashSelfTestLaunches(h); got != 1 {
+		t.Fatalf("bash launches = %d, want 1: a drain failure is final", got)
+	}
+	if !errors.Is(err, ErrSandboxConfigConflict) || !errors.Is(err, exec.ErrWaitDelay) {
+		t.Fatalf("selfTestWith() error = %v, want ErrSandboxConfigConflict wrapping exec.ErrWaitDelay", err)
 	}
 	if h.released != h.wrapped {
 		t.Fatalf("released = %d, want %d", h.released, h.wrapped)
