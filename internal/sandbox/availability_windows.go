@@ -113,7 +113,7 @@ func mxcWindowsUBR() (uint32, error) {
 		return 0, fmt.Errorf("read Windows build revision: %w", err)
 	}
 	if value > math.MaxUint32 {
-		return 0, fmt.Errorf("Windows build revision %d is out of range", value)
+		return 0, fmt.Errorf("windows build revision %d is out of range", value)
 	}
 	return uint32(value), nil
 }

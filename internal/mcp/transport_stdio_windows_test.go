@@ -607,7 +607,7 @@ func TestWindowsStdioProcessCloseTimeoutKeepsWait(t *testing.T) {
 		t.Errorf("release ran %d times after the Wait, want 1", got)
 	}
 
-	if again := conn.Close(); again != closeErr {
+	if again := conn.Close(); !errors.Is(again, closeErr) {
 		t.Errorf("repeated Close returned %v, want the first result %v", again, closeErr)
 	}
 	if got := wait.count(); got != 1 {
