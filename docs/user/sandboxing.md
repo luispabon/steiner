@@ -31,7 +31,9 @@ Treat it as protection against mistakes, not against deliberately malicious code
 
 The sandbox works on Linux with `bwrap` on `PATH`. For oneshot status and warnings, see [Sandbox and Git limits](oneshot.md#sandbox-and-git-limits). Install it with `sudo apt-get install bubblewrap`, `sudo dnf install bubblewrap`, or `apk add bubblewrap`.
 
-**If the sandbox is unavailable, Steiner does not refuse to run.** On macOS or Windows, or on Linux when `bwrap` is missing or cannot create a namespace, Steiner starts with the sandbox unavailable and runs `bash`, custom tools, MCP stdio servers, and language servers directly on the host. It shows a warning that tools run unsandboxed. Setting `sandbox.warning_on_unsupported_platform: false` suppresses the `--exec` warning on stdout, but not the interactive startup notice. Oneshot always warns before phases. On Windows, use WSL2 or a Linux VM to get the sandbox.
+On Windows, Steiner uses the native MXC backend when the host supports it. Startup discovers Git Bash, validates the sandbox configuration, checks the Windows build and launcher, runs a sandboxed Bash probe, and runs an enforcement self-test. A configuration conflict, a launcher integrity failure, a failed self-test, or a cleanup failure stops startup instead of running unsandboxed. If the host does not meet the MXC requirements, the sandbox is reported unavailable with the reason.
+
+**If the sandbox is unavailable, Steiner does not refuse to run.** On macOS, on Windows when the native backend is unavailable, or on Linux when `bwrap` is missing or cannot create a namespace, Steiner starts with the sandbox unavailable and runs `bash`, custom tools, MCP stdio servers, and language servers directly on the host. It shows a warning that tools run unsandboxed. Setting `sandbox.warning_on_unsupported_platform: false` suppresses the `--exec` warning on stdout, but not the interactive startup notice. Oneshot always warns before phases. WSL2 or a Linux VM still provides the sandbox when the native backend is unavailable.
 
 Path policy for the built-in file tools, plan-mode `mutate` limits, and MCP approval still apply without the sandbox.
 

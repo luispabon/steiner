@@ -1,18 +1,21 @@
 package main
 
 import (
+	"context"
 	"crypto/rand"
 	"errors"
 	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 
 	"github.com/luispabon/steiner/internal/config"
 	"github.com/luispabon/steiner/internal/output"
 	"github.com/luispabon/steiner/internal/sandbox"
+	"github.com/luispabon/steiner/internal/tool/builtin"
 )
 
 // sandboxTmpMaxAttempts bounds createSandboxTmpDir ID collision retries.
@@ -155,12 +158,177 @@ func createSandboxTmpDirAttempt(parentDir string) (string, error) {
 	return tmpDir, nil
 }
 
+// windowsSandboxStartupSeam is the platform seam of the Windows startup. Tests
+// replace it to decide the CLI's Windows sandbox state without MXC.
+type windowsSandboxStartupSeam struct {
+	ResolveBashLaunchInfo func(override string) (builtin.BashLaunchInfo, error)
+	StartWindows          func(context.Context, sandbox.WindowsStartupOptions) (*sandbox.Sandbox, error)
+}
+
+// windowsSandboxStartup is the production Windows seam: the shared Bash
+// resolver and the MXC-owned startup sequence.
+var windowsSandboxStartup = windowsSandboxStartupSeam{
+	ResolveBashLaunchInfo: builtin.ResolveBashLaunchInfo,
+	StartWindows:          sandbox.StartWindows,
+}
+
+// windowsSandboxHost reports whether this build must use the Windows startup.
+// Tests replace it to exercise that branch on any host.
+var windowsSandboxHost = func() bool { return runtime.GOOS == "windows" }
+
+// windowsSandboxDecision is the Windows sandbox state the runtime build applies.
+// A hard error produces no decision.
+type windowsSandboxDecision struct {
+	Sandbox *sandbox.Sandbox
+	Status  string
+	Detail  string
+	// BashPath is the Git Bash the active sandbox validated. It is empty for a
+	// bypassed or unavailable decision.
+	BashPath string
+}
+
+// buildRuntimeSandboxWindows decides the sandbox state on Windows. Forwarded
+// oneshot statuses keep the launching phase's explicit bypass, still validate
+// the policies for a forwarded unavailable phase, and can never turn a
+// forwarded active phase into an unsandboxed run.
+func buildRuntimeSandboxWindows(ctx context.Context, cfg *config.Config, projectRoot, workDir, userHome string, options runtimeBuildOptions, startup windowsSandboxStartupSeam) (windowsSandboxDecision, error) {
+	switch options.SandboxStatus {
+	case "bypassed":
+		return windowsSandboxDecision{Status: "bypassed", Detail: options.SandboxDetail}, nil
+	case "unavailable":
+		if !cfg.Sandbox.Enabled {
+			return windowsSandboxDecision{Status: "unavailable", Detail: options.SandboxDetail}, nil
+		}
+		decision, err := startWindowsRuntimeSandbox(ctx, cfg, projectRoot, workDir, userHome, options.SandboxScope, true, startup)
+		if err != nil {
+			return windowsSandboxDecision{}, err
+		}
+		// The validated phase keeps the launching phase's reason.
+		decision.Detail = options.SandboxDetail
+		return decision, nil
+	case "active":
+		if !cfg.Sandbox.Enabled {
+			return windowsSandboxDecision{}, forwardedActiveError(cfg, nil)
+		}
+		decision, err := startWindowsRuntimeSandbox(ctx, cfg, projectRoot, workDir, userHome, options.SandboxScope, false, startup)
+		if err != nil {
+			return windowsSandboxDecision{}, forwardedActiveError(cfg, err)
+		}
+		if decision.Status != "active" {
+			return windowsSandboxDecision{}, forwardedActiveError(cfg, errors.New(decision.Detail))
+		}
+		return decision, nil
+	default:
+		if !cfg.Sandbox.Enabled {
+			return windowsSandboxDecision{Status: "bypassed", Detail: cfg.Sandbox.DisabledBy}, nil
+		}
+		return startWindowsRuntimeSandbox(ctx, cfg, projectRoot, workDir, userHome, options.SandboxScope, false, startup)
+	}
+}
+
+// startWindowsRuntimeSandbox resolves the Git Bash the startup will use and
+// runs Sandbox.StartWindows. A failed default discovery passes an empty path and
+// Git root so policy validation and platform verification still run; a failed
+// configured override is a hard shell.bash_path error.
+func startWindowsRuntimeSandbox(ctx context.Context, cfg *config.Config, projectRoot, workDir, userHome string, scope *sandbox.WriteScope, validateOnly bool, startup windowsSandboxStartupSeam) (windowsSandboxDecision, error) {
+	bash, err := startup.ResolveBashLaunchInfo(cfg.Shell.BashPath)
+	if err != nil {
+		if cfg.Shell.BashPath != "" {
+			return windowsSandboxDecision{}, fmt.Errorf("shell.bash_path: %w", err)
+		}
+		bash = builtin.BashLaunchInfo{}
+	}
+	sb, err := startup.StartWindows(ctx, sandbox.WindowsStartupOptions{
+		Sandbox:      cfg.Sandbox,
+		Permissions:  cfg.Permissions,
+		ProjectRoot:  projectRoot,
+		WorkDir:      workDir,
+		UserHome:     userHome,
+		Scope:        scope,
+		BashPath:     bash.Path,
+		GitRoot:      bash.GitRoot,
+		ValidateOnly: validateOnly,
+	})
+	if err != nil {
+		if windowsStartupUnavailable(ctx, err) {
+			return windowsSandboxDecision{Status: "unavailable", Detail: err.Error()}, nil
+		}
+		return windowsSandboxDecision{}, err
+	}
+	if validateOnly {
+		return windowsSandboxDecision{Status: "unavailable"}, nil
+	}
+	if sb == nil {
+		return windowsSandboxDecision{}, errors.New("start windows sandbox: no sandbox was constructed")
+	}
+	// MXC grants the sandbox home, so it must exist before the first wrap, as on
+	// Linux.
+	if err := sb.EnsureHome(); err != nil {
+		_ = sb.Cleanup()
+		return windowsSandboxDecision{}, fmt.Errorf("sandbox setup: %w", err)
+	}
+	return windowsSandboxDecision{Sandbox: sb, Status: "active", BashPath: bash.Path}, nil
+}
+
+// windowsStartupUnavailable reports whether a StartWindows failure is platform
+// absence. A hard sentinel or caller cancellation takes precedence, so a
+// failure that also holds launch resources or invalidated configuration never
+// reads as absence.
+func windowsStartupUnavailable(ctx context.Context, err error) bool {
+	switch {
+	case ctx.Err() != nil:
+		return false
+	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
+		return false
+	case errors.Is(err, sandbox.ErrSandboxCleanup):
+		return false
+	case errors.Is(err, sandbox.ErrSandboxIntegrity):
+		return false
+	case errors.Is(err, sandbox.ErrSandboxConfigConflict):
+		return false
+	case errors.Is(err, sandbox.ErrSandboxSelfTest):
+		return false
+	default:
+		return errors.Is(err, sandbox.ErrSandboxPlatformUnavailable) || errors.Is(err, sandbox.ErrTmpDirLockUnsupported)
+	}
+}
+
+// forwardedActiveError keeps a phase that launched with an active sandbox from
+// silently running unsandboxed when its own startup cannot reproduce it.
+func forwardedActiveError(cfg *config.Config, cause error) error {
+	const prefix = "sandbox was active for this run but is not available in this phase"
+	if cause != nil {
+		return fmt.Errorf("%s: %w", prefix, cause)
+	}
+	reason := cfg.Sandbox.DisabledBy
+	if reason == "" {
+		reason = "sandbox.enabled=false"
+	}
+	return fmt.Errorf("%s: sandbox disabled by %s", prefix, reason)
+}
+
 // buildRuntimeSandbox creates a Sandbox when sandboxing is enabled. Returns nil
 // when cfg.Sandbox.Enabled is false (e.g. --unsafe flag was set). Returns nil
-// when bwrap is unavailable (unsupported platform or missing binary). The
-// returned status is "bypassed", "unavailable", or "active" respectively. sl
-// receives the cache cleanup progress lines.
+// when the platform sandbox is unavailable. The returned status is "bypassed",
+// "unavailable", or "active" respectively. sl receives the Linux cache cleanup
+// progress lines; Windows startup owns its own tmp lifecycle and cleanup.
 func buildRuntimeSandbox(cfg *config.Config, projectRoot, workDir, userHome string, sl *startupLogger, options runtimeBuildOptions) (*sandbox.Sandbox, string, string, error) {
+	ctx := options.ctx
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if windowsSandboxHost() {
+		decision, err := buildRuntimeSandboxWindows(ctx, cfg, projectRoot, workDir, userHome, options, windowsSandboxStartup)
+		if err != nil {
+			return nil, "", "", err
+		}
+		// The built-in bash tool launches the path the active sandbox proved.
+		// This is the runtime's configuration copy, never a persisted write.
+		if decision.Status == "active" && decision.BashPath != "" {
+			cfg.Shell.BashPath = decision.BashPath
+		}
+		return decision.Sandbox, decision.Status, decision.Detail, nil
+	}
 	if options.SandboxStatus == "bypassed" || options.SandboxStatus == "unavailable" {
 		return nil, options.SandboxStatus, options.SandboxDetail, nil
 	}
