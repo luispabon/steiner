@@ -109,9 +109,13 @@ func runPrivateStationInner(a launchArgs, stderr io.Writer, pins mxcLaunchPins) 
 }
 
 // launchPrivateStationChild runs the inner hop: its own job and the verified
-// outer as parent, then the private station and desktop on the locked OS thread,
-// then the launch shared with the desktop route. The thread stays locked through
-// the launch, the wait and the station closer, because SetThreadDesktop binds it.
+// outer as parent, then the private station and desktop, then the launch shared
+// with the desktop route.
+//
+// The station work runs on the dedicated thread runPrivateStationThread owns,
+// which stays locked and parked with the station and desktop it is bound to until
+// the process exits, because Windows will not release either object while that
+// association is live and this helper launches one child and exits.
 func launchPrivateStationChild(a launchArgs, handles [3]windows.Handle, pins mxcLaunchPins) (int, error) {
 	if err := validateLaunchPins(pins); err != nil {
 		return 0, err
@@ -129,17 +133,45 @@ func launchPrivateStationChild(a launchArgs, handles [3]windows.Handle, pins mxc
 	}
 	defer closeLaunchHandle(parent)
 
-	runtime.LockOSThread()
-	defer runtime.UnlockOSThread()
-	desktop, closer, err := createPrivateStationDesktop()
-	if err != nil {
-		return 0, err
-	}
-	// The deferred closes run before the unlock, so the desktop is released while
-	// this thread is still the one bound to it.
-	defer func() { _ = closer.Close() }()
-	return launchVerifiedChild(a, pins, job, parent, desktop, handles)
+	return runPrivateStationThread(func() (int, error) {
+		desktop, err := createPrivateStationDesktop()
+		if err != nil {
+			return 0, err
+		}
+		return launchVerifiedChild(a, pins, job, parent, desktop, handles)
+	}, holdPrivateStationThread)
 }
+
+// privateStationRun is the one result the station thread hands to its caller.
+type privateStationRun struct {
+	code int
+	err  error
+}
+
+// runPrivateStationThread runs op on a dedicated OS thread locked to it and
+// returns op's result. After sending the result the thread stays locked and calls
+// hold instead of unlocking, so the private station, its desktop and that thread
+// keep their association until the process exits, and no other goroutine can run
+// on the bound thread.
+//
+// hold never returns in production; the caller is the process boundary and exits
+// immediately after RunLaunchHelper returns. Tests pass a hold that returns,
+// which ends the goroutine and with it the locked OS thread it pinned.
+func runPrivateStationThread(op func() (int, error), hold func()) (int, error) {
+	results := make(chan privateStationRun, 1)
+	go func() {
+		runtime.LockOSThread()
+		code, err := op()
+		results <- privateStationRun{code: code, err: err}
+		hold()
+	}()
+	result := <-results
+	return result.code, result.err
+}
+
+// holdPrivateStationThread parks the station thread for the rest of the process,
+// which is how long its station and desktop association lasts.
+func holdPrivateStationThread() { select {} }
 
 // validateLaunchPins refuses a helper invocation whose compiled-in pins are
 // malformed, before any handle or process work.
