@@ -1,0 +1,73 @@
+//go:build windows
+
+package builtin
+
+import (
+	"context"
+	"os"
+	"os/exec"
+	"runtime"
+	"sync/atomic"
+	"testing"
+	"time"
+)
+
+// TestWindowsBashStartupFlakeRelayHelper is the fixture child: it closes its
+// standard streams, waits, then exits with the sentinel status, the way an
+// outer helper relays a failed shell start.
+func TestWindowsBashStartupFlakeRelayHelper(t *testing.T) {
+	if os.Getenv("STEINER_BASH_FLAKE_HELPER") != "1" {
+		t.Skip("relay fixture child only")
+	}
+	_ = os.Stdout.Close()
+	_ = os.Stderr.Close()
+	time.Sleep(20 * time.Millisecond)
+	status := uint32(bashStartupFlakeExit)
+	os.Exit(int(status))
+}
+
+// TestWindowsBashSessionPreservesSentinelStatus covers the local
+// helper-process semantics the MXC relay relies on: an owned-stream session
+// collects a sentinel status that arrives after stream EOF, without killing the
+// helper, and the notice names the startup flake. The opaque launcher hop is
+// left to the sandbox end-to-end run.
+func TestWindowsBashSessionPreservesSentinelStatus(t *testing.T) {
+	var launches atomic.Int32
+	s := NewBashSession()
+	s.ownStreams = true
+	s.CommandWrapper = func(*exec.Cmd) (*exec.Cmd, error) {
+		launches.Add(1)
+		helper := exec.CommandContext(context.Background(), os.Args[0], "-test.run=^TestWindowsBashStartupFlakeRelayHelper$")
+		helper.Env = append(os.Environ(), "STEINER_BASH_FLAKE_HELPER=1")
+		return helper, nil
+	}
+	if err := s.Start(); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+
+	if _, _, _, _, err := s.execute(context.Background(), "echo hi"); err == nil {
+		t.Fatal("execute returned no error for a helper that closed its streams")
+	}
+	if err := s.Close(); err != nil {
+		t.Errorf("Close: %v", err)
+	}
+
+	markerSeen, naturalExit, status := s.failureFacts()
+	if markerSeen {
+		t.Error("stdout marker reported, want none")
+	}
+	if !naturalExit {
+		t.Error("natural exit = false, want the helper's own status")
+	}
+	if uint32(status) != bashStartupFlakeExit {
+		t.Errorf("status = 0x%X, want 0x%X", uint32(status), uint32(bashStartupFlakeExit))
+	}
+	if got := launches.Load(); got != 1 {
+		t.Errorf("launches = %d, want 1", got)
+	}
+
+	want := "[" + bashStartupFlakeMessage + "]"
+	if got := bashSessionFailureNotice(runtime.GOOS, true, markerSeen, naturalExit, status, "cause"); got != want {
+		t.Errorf("notice = %q, want %q", got, want)
+	}
+}

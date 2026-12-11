@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"os"
 	"os/exec"
 	"runtime"
 	"strconv"
@@ -63,11 +64,29 @@ type BashSession struct {
 	// launchLocked. restartLocked and Close invoke it once Wait has returned.
 	releaseAfterWait func()
 
-	// exitCode is the shell's own process exit code, recorded by the Wait in
-	// restartLocked or Close; exitKnown is false until that Wait has run. A
-	// shell that died before running anything reports it only here.
-	exitCode  int
-	exitKnown bool
+	// ownStreams makes the session create the shell's stdout and stderr pipes
+	// itself and own a single asynchronous Wait. Set for active Windows
+	// sandboxed calls, where the outer helper relays the shell's status: Wait
+	// must not close the capture pipes, and teardown must collect the helper's
+	// natural status instead of replacing it with a forced kill. Such a
+	// session never launches a replacement shell.
+	ownStreams bool
+
+	// waitOwner is the session's single Wait for the shell process; nil when a
+	// later cmd.Wait collects it inline.
+	waitOwner *bashWaitResult
+
+	// stdoutFile and stderrFile are the read ends the session owns; nil when
+	// exec owns them.
+	stdoutFile, stderrFile *os.File
+
+	// shellStatus is the shell's own process exit code collected from Wait and
+	// shellNatural records that it exited without a forced kill. exitMarkerSeen
+	// records whether the last call's stdout marker was captured.
+	shellStatus      int
+	shellStatusKnown bool
+	shellNatural     bool
+	exitMarkerSeen   bool
 
 	started bool
 }
@@ -137,22 +156,9 @@ func (s *BashSession) launchLocked(mode bashLaunchMode) error {
 		}
 	}()
 
-	stdinPipe, err := cmd.StdinPipe()
+	streams, err := attachShellStreams(cmd, s.ownStreams)
 	if err != nil {
-		return fmt.Errorf("%sstdin pipe: %w", prefix, err)
-	}
-
-	stdoutPipe, err := cmd.StdoutPipe()
-	if err != nil {
-		_ = stdinPipe.Close()
-		return fmt.Errorf("%sstdout pipe: %w", prefix, err)
-	}
-
-	stderrPipe, err := cmd.StderrPipe()
-	if err != nil {
-		_ = stdinPipe.Close()
-		_ = stdoutPipe.Close()
-		return fmt.Errorf("%sstderr pipe: %w", prefix, err)
+		return fmt.Errorf("%s%w", prefix, err)
 	}
 
 	startErr := cmd.Start()
@@ -160,11 +166,10 @@ func (s *BashSession) launchLocked(mode bashLaunchMode) error {
 		if restart {
 			release()
 		}
-		_ = stdinPipe.Close()
-		_ = stdoutPipe.Close()
-		_ = stderrPipe.Close()
+		streams.abort()
 		return fmt.Errorf("%sstart: %w", prefix, startErr)
 	}
+	streams.closeWrite()
 
 	s.tree = attachBashTree(cmd)
 	if s.holdCommandResources {
@@ -174,11 +179,81 @@ func (s *BashSession) launchLocked(mode bashLaunchMode) error {
 	}
 	handedOff = true
 	s.cmd = cmd
-	s.stdin = stdinPipe
-	s.stdoutR = bufio.NewReader(stdoutPipe)
-	s.stderrR = bufio.NewReader(stderrPipe)
+	s.stdin = streams.stdin
+	s.stdoutR = bufio.NewReader(streams.stdout)
+	s.stderrR = bufio.NewReader(streams.stderr)
+	s.stdoutFile, s.stderrFile = streams.stdoutFile, streams.stderrFile
+	s.shellStatus, s.shellStatusKnown, s.shellNatural, s.exitMarkerSeen = 0, false, false, false
+	if s.ownStreams {
+		s.waitOwner = startBashWait(cmd)
+	}
 	s.started = true
 	return nil
+}
+
+// shellStreams holds the shell's standard streams. A session that owns them
+// creates the pipes itself, so cmd.Wait neither closes nor drains them.
+type shellStreams struct {
+	stdin          io.WriteCloser
+	stdout, stderr io.ReadCloser
+	stdoutFile     *os.File
+	stderrFile     *os.File
+	closeWrite     func()
+}
+
+// attachShellStreams installs the shell's standard streams on cmd. Without
+// ownStreams the default exec pipes are used and Wait keeps closing them.
+func attachShellStreams(cmd *exec.Cmd, ownStreams bool) (*shellStreams, error) {
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		return nil, fmt.Errorf("stdin pipe: %w", err)
+	}
+	if !ownStreams {
+		stdout, err := cmd.StdoutPipe()
+		if err != nil {
+			_ = stdin.Close()
+			return nil, fmt.Errorf("stdout pipe: %w", err)
+		}
+		stderr, err := cmd.StderrPipe()
+		if err != nil {
+			_ = stdin.Close()
+			_ = stdout.Close()
+			return nil, fmt.Errorf("stderr pipe: %w", err)
+		}
+		return &shellStreams{stdin: stdin, stdout: stdout, stderr: stderr, closeWrite: func() {}}, nil
+	}
+
+	stdoutFile, stdoutW, err := os.Pipe()
+	if err != nil {
+		_ = stdin.Close()
+		return nil, fmt.Errorf("stdout pipe: %w", err)
+	}
+	stderrFile, stderrW, err := os.Pipe()
+	if err != nil {
+		_ = stdin.Close()
+		_ = stdoutFile.Close()
+		_ = stdoutW.Close()
+		return nil, fmt.Errorf("stderr pipe: %w", err)
+	}
+	cmd.Stdout, cmd.Stderr = stdoutW, stderrW
+	return &shellStreams{
+		stdin:      stdin,
+		stdout:     stdoutFile,
+		stderr:     stderrFile,
+		stdoutFile: stdoutFile,
+		stderrFile: stderrFile,
+		// The child holds its own copies after Start; the parent's write ends
+		// must close for the reads to end when the shell and its descendants do.
+		closeWrite: func() { _ = stdoutW.Close(); _ = stderrW.Close() },
+	}, nil
+}
+
+// abort closes every stream after a failed start.
+func (st *shellStreams) abort() {
+	_ = st.stdin.Close()
+	_ = st.stdout.Close()
+	_ = st.stderr.Close()
+	st.closeWrite()
 }
 
 func onceRelease(releaseFn func(*exec.Cmd), cmd *exec.Cmd) func() {
@@ -206,7 +281,10 @@ func newBashMarker(kind string) (string, error) {
 type bashCaptureResult struct {
 	capture  streamCapture
 	exitLine string
-	err      error
+	// markerSeen records that the call's marker was captured, which holds even
+	// when a later read of this stream fails.
+	markerSeen bool
+	err        error
 }
 
 // bashMarkers are the per-call protocol markers.
@@ -244,6 +322,7 @@ func (s *BashSession) startCaptures(m bashMarkers) (stdoutCh, stderrCh chan bash
 		defer wg.Done()
 		res := bashCaptureResult{}
 		res.capture, res.err = captureUntilMarker(stdoutR, m.stdout, bashSessionCaptureLimit, bashSessionCaptureLimit)
+		res.markerSeen = res.err == nil
 		if res.err == nil {
 			if _, res.err = stdoutR.ReadString('\n'); res.err == nil {
 				res.exitLine, res.err = stdoutR.ReadString('\n')
@@ -268,8 +347,9 @@ func (s *BashSession) startCaptures(m bashMarkers) (stdoutCh, stderrCh chan bash
 }
 
 // execute runs command and returns bounded captures of both streams. When ctx
-// ends first, the shell is killed and restarted, the partial captures are
-// returned with timedOut set and a nil error.
+// ends first, the shell is killed, the partial captures are returned with
+// timedOut set and a nil error, and a session that owns its streams is left
+// stopped rather than relaunched.
 func (s *BashSession) execute(ctx context.Context, command string) (stdout, stderr streamCapture, exitCode int, timedOut bool, err error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -277,6 +357,7 @@ func (s *BashSession) execute(ctx context.Context, command string) (stdout, stde
 	if !s.started {
 		return stdout, stderr, -1, false, errors.New("bash session: not started")
 	}
+	s.exitMarkerSeen = false
 	m, err := newBashMarkers()
 	if err != nil {
 		return stdout, stderr, -1, false, fmt.Errorf("bash session: %w", err)
@@ -291,14 +372,49 @@ func (s *BashSession) execute(ctx context.Context, command string) (stdout, stde
 		command, m.stdout, m.stderr, m.exit,
 	)
 	if _, err := io.WriteString(s.stdin, script); err != nil {
+		s.awaitNaturalExit(ctx)
 		return stdout, stderr, -1, false, fmt.Errorf("bash session: write command: %w", err)
 	}
 
 	stdoutCh, stderrCh, captures := s.startCaptures(m)
-	var stdoutRes, stderrRes bashCaptureResult
+	stdoutRes, stderrRes, timedOut := s.awaitCaptures(ctx, stdoutCh, stderrCh, captures)
+	if timedOut {
+		return stdoutRes.capture, stderrRes.capture, -1, true, nil
+	}
+
+	// The stdout marker is the call's own evidence that it ran; an exit code
+	// relayed afterwards is not enough on its own.
+	s.exitMarkerSeen = stdoutRes.markerSeen
+	if stdoutRes.err != nil || stderrRes.err != nil {
+		err := bashStreamReadError(
+			string(stdoutRes.capture.Head)+string(stdoutRes.capture.Tail), stdoutRes.err,
+			string(stderrRes.capture.Head)+string(stderrRes.capture.Tail), stderrRes.err)
+		s.awaitNaturalExit(ctx)
+		return stdoutRes.capture, stderrRes.capture, -1, false, err
+	}
+
+	code, parseErr := parseBashExitLine(strings.TrimSpace(stdoutRes.exitLine), m.exit)
+	if parseErr != nil {
+		return stdoutRes.capture, stderrRes.capture, -1, false, fmt.Errorf("bash session: %w", parseErr)
+	}
+	return stdoutRes.capture, stderrRes.capture, code, false, nil
+}
+
+// awaitCaptures waits for both capture goroutines. It also watches the shell
+// process itself, which can end while a descendant still holds its inherited
+// streams: the captures then drain briefly and the read ends this session owns
+// are closed to unblock them. When ctx ends first the shell is cancelled and the
+// partial captures are returned with timedOut set.
+func (s *BashSession) awaitCaptures(ctx context.Context, stdoutCh, stderrCh chan bashCaptureResult, captures *sync.WaitGroup) (stdoutRes, stderrRes bashCaptureResult, timedOut bool) {
 	var stdoutDone, stderrDone bool
 
-	// Wait for both streams, respecting ctx cancellation.
+	// waitDone reports the shell process ending; nil when exec owns the streams.
+	var waitDone <-chan struct{}
+	if s.waitOwner != nil {
+		waitDone = s.waitOwner.done
+	}
+	var drain <-chan time.Time
+
 	for !stdoutDone || !stderrDone {
 		select {
 		case <-ctx.Done():
@@ -311,25 +427,37 @@ func (s *BashSession) execute(ctx context.Context, command string) (stdout, stde
 			if !stderrDone {
 				stderrRes = takeCaptureResult(stderrCh)
 			}
-			return stdoutRes.capture, stderrRes.capture, -1, true, nil
+			return stdoutRes, stderrRes, true
+		case <-waitDone:
+			waitDone = nil
+			drain = time.After(bashProcessGrace)
+		case <-drain:
+			drain = nil
+			s.closeStreamsLocked()
 		case stdoutRes = <-stdoutCh:
 			stdoutDone = true
 		case stderrRes = <-stderrCh:
 			stderrDone = true
 		}
 	}
+	return stdoutRes, stderrRes, false
+}
 
-	if stdoutRes.err != nil || stderrRes.err != nil {
-		return stdoutRes.capture, stderrRes.capture, -1, false, bashStreamReadError(
-			string(stdoutRes.capture.Head)+string(stdoutRes.capture.Tail), stdoutRes.err,
-			string(stderrRes.capture.Head)+string(stderrRes.capture.Tail), stderrRes.err)
+// awaitNaturalExit gives the shell a short bounded grace to exit on its own
+// after a failed call, so teardown collects its natural status instead of
+// killing it. A context that is already done returns at once.
+func (s *BashSession) awaitNaturalExit(ctx context.Context) {
+	owner := s.waitOwner
+	if owner == nil || owner.finished() {
+		return
 	}
-
-	code, parseErr := parseBashExitLine(strings.TrimSpace(stdoutRes.exitLine), m.exit)
-	if parseErr != nil {
-		return stdoutRes.capture, stderrRes.capture, -1, false, fmt.Errorf("bash session: %w", parseErr)
+	timer := time.NewTimer(bashProcessGrace)
+	defer timer.Stop()
+	select {
+	case <-owner.done:
+	case <-ctx.Done():
+	case <-timer.C:
 	}
-	return stdoutRes.capture, stderrRes.capture, code, false, nil
 }
 
 // takeCaptureResult returns a finished goroutine's result, or the zero value
@@ -345,13 +473,17 @@ func takeCaptureResult(ch chan bashCaptureResult) bashCaptureResult {
 
 // cancelInFlight kills the shell after ctx cancelled an in-flight command and
 // joins that generation's capture goroutines (bounded) so their partial
-// captures can be collected, then restarts the session. Killing the shell's
-// process group closes the pipes, and the restart closes the read ends, so
-// background descendants holding the descriptors cannot hang the caller.
+// captures can be collected. Killing the shell's process group closes the
+// pipes, closing the read ends a session owns does the same for descendants
+// holding them, and the restart closes the rest. A session that owns its
+// streams is left stopped instead of relaunched.
 func (s *BashSession) cancelInFlight(captures *sync.WaitGroup) {
 	if s.cmd != nil {
 		_ = s.stdin.Close()
 		killBashProcess(s.cmd, s.tree)
+	}
+	if s.waitOwner != nil {
+		s.closeStreamsLocked()
 	}
 	joined := joinCaptureGoroutines(captures, bashSessionCaptureJoinTimeout)
 	s.restartAfterCancel(context.Background())
@@ -428,10 +560,9 @@ func (s *BashSession) restartAfterCancel(ctx context.Context) {
 // restartLocked performs the restart with the lock already held.
 func (s *BashSession) restartLocked(_ context.Context) error {
 	if s.cmd != nil {
-		_ = s.stdin.Close()
-		killBashProcess(s.cmd, s.tree)
-		_ = s.reapLocked()
+		_ = s.stopLocked()
 		s.releaseHeldCommandResources()
+		s.closeStreamsLocked()
 		if err := s.closeBashTree(); err != nil {
 			slog.Warn("bash session: close process tree", "error", err)
 		}
@@ -442,6 +573,11 @@ func (s *BashSession) restartLocked(_ context.Context) error {
 	s.stderrR = nil
 	s.started = false
 
+	if s.ownStreams {
+		// A Windows sandboxed call never launches a replacement shell; the
+		// call ends and the next one starts a fresh session.
+		return nil
+	}
 	return s.launchLocked(bashLaunchRestart)
 }
 
@@ -454,11 +590,10 @@ func (s *BashSession) Close() error {
 		return s.closeBashTree()
 	}
 
-	_ = s.stdin.Close()
-	killBashProcess(s.cmd, s.tree)
-	err := s.reapLocked()
+	err := s.stopLocked()
 	s.releaseHeldCommandResources()
 	treeErr := s.closeBashTree()
+	s.closeStreamsLocked()
 	s.started = false
 	s.cmd = nil
 	s.stdin = nil
@@ -479,23 +614,87 @@ func (s *BashSession) Close() error {
 	return nil
 }
 
-// reapLocked waits for the shell process and records its own exit code, which
-// is the only evidence of a shell that died before the command's markers were
-// written. The lock must be held.
-func (s *BashSession) reapLocked() error {
-	err := s.cmd.Wait()
-	s.exitCode, s.exitKnown = 0, false
-	if s.cmd.ProcessState != nil {
-		s.exitCode, s.exitKnown = s.cmd.ProcessState.ExitCode(), true
+// stopLocked stops the shell and returns Wait's error. A session that owns its
+// streams collects the single Wait owner rather than waiting twice, and leaves
+// a shell that already exited alone so its natural status survives. The lock
+// must be held.
+func (s *BashSession) stopLocked() error {
+	_ = s.stdin.Close()
+	owner := s.waitOwner
+	if owner == nil {
+		killBashProcess(s.cmd, s.tree)
+		return s.cmd.Wait()
 	}
-	return err
+	s.waitOwner = nil
+	if owner.finished() {
+		s.shellNatural = true
+	} else {
+		killBashProcess(s.cmd, s.tree)
+		s.shellNatural = false
+	}
+	<-owner.done
+	s.shellStatus, s.shellStatusKnown = owner.status, owner.known
+	return owner.err
 }
 
-// shellExitCode reports the exit code recorded by the last reap.
-func (s *BashSession) shellExitCode() (int, bool) {
+// closeStreamsLocked closes the read ends the session owns. Closing them
+// unblocks captures whose writers are descendants that outlive the shell. The
+// lock must be held.
+func (s *BashSession) closeStreamsLocked() {
+	if s.stdoutFile != nil {
+		_ = s.stdoutFile.Close()
+		s.stdoutFile = nil
+	}
+	if s.stderrFile != nil {
+		_ = s.stderrFile.Close()
+		s.stderrFile = nil
+	}
+}
+
+// failureFacts reports what the last call and the last reap established about
+// an unsuccessful call: whether its stdout marker was captured, whether the
+// shell exited on its own, and its then-recorded status.
+func (s *BashSession) failureFacts() (exitMarkerSeen, naturalExit bool, status int) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.exitCode, s.exitKnown
+	if !s.shellStatusKnown {
+		return s.exitMarkerSeen, false, 0
+	}
+	return s.exitMarkerSeen, s.shellNatural, s.shellStatus
+}
+
+// bashWaitResult is the outcome of the session's single Wait owner. The fields
+// are written before done closes and read only after it, so no lock is needed.
+type bashWaitResult struct {
+	done   chan struct{}
+	err    error
+	status int
+	known  bool
+}
+
+// finished reports whether the owner has published its result.
+func (w *bashWaitResult) finished() bool {
+	select {
+	case <-w.done:
+		return true
+	default:
+		return false
+	}
+}
+
+// startBashWait reaps cmd asynchronously so the shell's exit status is observed
+// independently of its streams, and teardown collects that same result instead
+// of waiting again.
+func startBashWait(cmd *exec.Cmd) *bashWaitResult {
+	w := &bashWaitResult{done: make(chan struct{})}
+	go func() {
+		w.err = cmd.Wait()
+		if cmd.ProcessState != nil {
+			w.status, w.known = cmd.ProcessState.ExitCode(), true
+		}
+		close(w.done)
+	}()
+	return w
 }
 
 // releaseHeldCommandResources invokes the release transferred at start, once
@@ -525,17 +724,21 @@ const (
 	// bashStartupFlakeMessage is the guidance for that failure. The call is
 	// never retried or relaunched; a later command starts a fresh shell.
 	bashStartupFlakeMessage = "sandboxed bash failed to start (0xC0000142, a known intermittent Git for Windows startup failure under MXC); re-run the command"
+
+	// bashProcessGrace bounds how long a failed call waits for the shell to exit
+	// on its own, and how long a capture may drain after the shell exits while
+	// descendants still hold its streams.
+	bashProcessGrace = 100 * time.Millisecond
 )
 
 // bashSessionFailureNotice formats the notice for a failed call. It names the
-// Windows MXC startup flake when the active sandbox could not start the shell:
-// the command never ran, so no command output exists and the shell's own
-// process exit code (read after Close reaped it) is the only signal. Windows
+// Windows MXC startup flake when the active sandbox captured no stdout marker
+// and the shell helper exited on its own with the DLL-init status. Windows
 // reports a process exit code as a uint32, which Go widens into a positive int
 // on 64-bit builds and narrows into a negative one on 32-bit, so the sentinel
 // comparison goes through uint32 to match either representation.
-func bashSessionFailureNotice(goos string, sandboxed, exitMarkerSeen bool, exitCode int, cause string) string {
-	if !exitMarkerSeen && sandboxed && goos == "windows" && uint32(exitCode) == bashStartupFlakeExit {
+func bashSessionFailureNotice(goos string, sandboxed, exitMarkerSeen, naturalExit bool, exitCode int, cause string) string {
+	if !exitMarkerSeen && naturalExit && sandboxed && goos == "windows" && uint32(exitCode) == bashStartupFlakeExit {
 		return "[" + bashStartupFlakeMessage + "]"
 	}
 	return fmt.Sprintf("[bash session error: %s; output above is partial]", cause)
