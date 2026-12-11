@@ -163,13 +163,18 @@ func createSandboxTmpDirAttempt(parentDir string) (string, error) {
 type windowsSandboxStartupSeam struct {
 	ResolveBashLaunchInfo func(override string) (builtin.BashLaunchInfo, error)
 	StartWindows          func(context.Context, sandbox.WindowsStartupOptions) (*sandbox.Sandbox, error)
+	EnsureHome            func(*sandbox.Sandbox) error
+	Cleanup               func(*sandbox.Sandbox) error
 }
 
 // windowsSandboxStartup is the production Windows seam: the shared Bash
-// resolver and the MXC-owned startup sequence.
+// resolver, the MXC-owned startup sequence, and the post-start home and
+// teardown steps the CLI still owns.
 var windowsSandboxStartup = windowsSandboxStartupSeam{
 	ResolveBashLaunchInfo: builtin.ResolveBashLaunchInfo,
 	StartWindows:          sandbox.StartWindows,
+	EnsureHome:            (*sandbox.Sandbox).EnsureHome,
+	Cleanup:               (*sandbox.Sandbox).Cleanup,
 }
 
 // windowsSandboxHost reports whether this build must use the Windows startup.
@@ -263,9 +268,18 @@ func startWindowsRuntimeSandbox(ctx context.Context, cfg *config.Config, project
 	}
 	// MXC grants the sandbox home, so it must exist before the first wrap, as on
 	// Linux.
-	if err := sb.EnsureHome(); err != nil {
-		_ = sb.Cleanup()
-		return windowsSandboxDecision{}, fmt.Errorf("sandbox setup: %w", err)
+	if err := startup.EnsureHome(sb); err != nil {
+		setupErr := fmt.Errorf("sandbox setup: %w", err)
+		cleanupErr := startup.Cleanup(sb)
+		if cleanupErr == nil {
+			return windowsSandboxDecision{}, setupErr
+		}
+		// A failed release is hard even when Cleanup did not classify it, so it
+		// can never pass for a clean teardown of the started sandbox.
+		if !errors.Is(cleanupErr, sandbox.ErrSandboxCleanup) {
+			cleanupErr = fmt.Errorf("%w: %w", sandbox.ErrSandboxCleanup, cleanupErr)
+		}
+		return windowsSandboxDecision{}, errors.Join(setupErr, cleanupErr)
 	}
 	return windowsSandboxDecision{Sandbox: sb, Status: "active", BashPath: bash.Path}, nil
 }

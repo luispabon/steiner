@@ -16,13 +16,17 @@ import (
 
 // fakeWindowsStartup records the CLI's Windows startup seam calls.
 type fakeWindowsStartup struct {
-	bashInfo    builtin.BashLaunchInfo
-	bashErr     error
-	override    string
-	startCalls  int
-	lastOptions sandbox.WindowsStartupOptions
-	sandbox     *sandbox.Sandbox
-	startErr    error
+	bashInfo      builtin.BashLaunchInfo
+	bashErr       error
+	override      string
+	startCalls    int
+	lastOptions   sandbox.WindowsStartupOptions
+	sandbox       *sandbox.Sandbox
+	startErr      error
+	ensureHomeErr error
+	cleanupErr    error
+	homeCalls     int
+	cleanupCalls  int
 }
 
 func (f *fakeWindowsStartup) seam() windowsSandboxStartupSeam {
@@ -35,6 +39,20 @@ func (f *fakeWindowsStartup) seam() windowsSandboxStartupSeam {
 			f.startCalls++
 			f.lastOptions = opts
 			return f.sandbox, f.startErr
+		},
+		EnsureHome: func(sb *sandbox.Sandbox) error {
+			f.homeCalls++
+			if f.ensureHomeErr != nil {
+				return f.ensureHomeErr
+			}
+			return sb.EnsureHome()
+		},
+		Cleanup: func(sb *sandbox.Sandbox) error {
+			f.cleanupCalls++
+			if f.cleanupErr != nil {
+				return f.cleanupErr
+			}
+			return sb.Cleanup()
 		},
 	}
 }
@@ -401,5 +419,91 @@ func TestApplySandboxBuildOptionsLinuxKeepsForwardingAndScope(t *testing.T) {
 	sb := sandbox.New(config.SandboxConfig{Enabled: true}, config.PermissionsConfig{}, root, root, "", "")
 	if _, _, err := applySandboxBuildOptions(sb, "active", "", runtimeBuildOptions{SandboxScope: &sandbox.WriteScope{}}); err == nil {
 		t.Fatal("expected the Linux path to reapply the scope")
+	}
+}
+
+func TestStartWindowsRuntimeSandboxFailedHomeKeepsCleanup(t *testing.T) {
+	setupErr := errors.New("create sandbox home dir: access denied")
+	plainCleanupErr := errors.New("remove sandbox tmp dir: directory busy")
+	markedCleanupErr := fmt.Errorf("%w: %w", sandbox.ErrSandboxCleanup, errors.New("release launch holds"))
+	tests := []struct {
+		name            string
+		cleanupErr      error
+		wantCleanup     error
+		wantCleanupMark bool
+	}{
+		{name: "unclassified cleanup failure is classified", cleanupErr: plainCleanupErr, wantCleanup: plainCleanupErr, wantCleanupMark: true},
+		{name: "classified cleanup failure keeps its marker", cleanupErr: markedCleanupErr, wantCleanup: markedCleanupErr, wantCleanupMark: true},
+		{name: "successful rollback keeps the setup error alone"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			root := t.TempDir()
+			fake := &fakeWindowsStartup{
+				bashInfo:      builtin.BashLaunchInfo{Path: `C:\Git\usr\bin\bash.exe`},
+				sandbox:       windowsTestSandbox(t, root),
+				ensureHomeErr: setupErr,
+				cleanupErr:    tt.cleanupErr,
+			}
+			cfg := config.Config{Sandbox: config.SandboxConfig{Enabled: true}}
+
+			decision, err := startWindowsRuntimeSandbox(context.Background(), &cfg, root, root, t.TempDir(), nil, false, fake.seam())
+			if err == nil {
+				t.Fatal("startWindowsRuntimeSandbox() error = nil, want a hard setup error")
+			}
+			if decision != (windowsSandboxDecision{}) {
+				t.Errorf("decision = %#v, want none on a failed sandbox home", decision)
+			}
+			if !errors.Is(err, setupErr) {
+				t.Errorf("error = %v, want it to carry the setup failure", err)
+			}
+			if !strings.Contains(err.Error(), "sandbox setup") {
+				t.Errorf("error = %v, want the sandbox setup wording", err)
+			}
+			if got := errors.Is(err, sandbox.ErrSandboxCleanup); got != tt.wantCleanupMark {
+				t.Errorf("errors.Is(error, ErrSandboxCleanup) = %t, want %t", got, tt.wantCleanupMark)
+			}
+			if tt.wantCleanup != nil && !errors.Is(err, tt.wantCleanup) {
+				t.Errorf("error = %v, want it to carry the cleanup failure", err)
+			}
+			if fake.homeCalls != 1 {
+				t.Errorf("EnsureHome calls = %d, want one", fake.homeCalls)
+			}
+			if fake.cleanupCalls != 1 {
+				t.Errorf("Cleanup calls = %d, want one after a failed home", fake.cleanupCalls)
+			}
+		})
+	}
+}
+
+func TestBuildRuntimeSandboxWindowsFailedHomeCannotDegrade(t *testing.T) {
+	root := t.TempDir()
+	setupErr := errors.New("create sandbox home dir: access denied")
+	cleanupErr := errors.New("release session desktop")
+	fake := &fakeWindowsStartup{
+		bashInfo:      builtin.BashLaunchInfo{Path: `C:\Git\usr\bin\bash.exe`},
+		sandbox:       windowsTestSandbox(t, root),
+		ensureHomeErr: setupErr,
+		cleanupErr:    cleanupErr,
+	}
+	cfg := config.Config{Sandbox: config.SandboxConfig{Enabled: true}}
+
+	decision, err := buildRuntimeSandboxWindows(context.Background(), &cfg, root, root, t.TempDir(), runtimeBuildOptions{
+		SandboxStatus: "active",
+	}, fake.seam())
+	if err == nil {
+		t.Fatal("expected a hard error after a failed sandbox home")
+	}
+	if decision != (windowsSandboxDecision{}) {
+		t.Errorf("decision = %#v, want none", decision)
+	}
+	if !strings.Contains(err.Error(), "sandbox was active for this run but is not available in this phase") {
+		t.Errorf("error = %v, want the forwarded-active wording", err)
+	}
+	if !errors.Is(err, setupErr) || !errors.Is(err, cleanupErr) {
+		t.Errorf("error = %v, want both the setup and cleanup failures", err)
+	}
+	if !errors.Is(err, sandbox.ErrSandboxCleanup) {
+		t.Errorf("error = %v, want ErrSandboxCleanup", err)
 	}
 }
