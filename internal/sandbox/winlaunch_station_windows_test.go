@@ -5,6 +5,8 @@ package sandbox
 import (
 	"errors"
 	"fmt"
+	"io"
+	"os"
 	"reflect"
 	"strings"
 	"testing"
@@ -49,9 +51,9 @@ func stationHandleOpen(t *testing.T, handle windows.Handle) bool {
 }
 
 // stationTestAdoption returns adoption fakes over outer, a real handle the
-// implementation must close, with a fixed creation time and the duplicate
-// behaviour under test.
-func stationTestAdoption(t *testing.T, outer windows.Handle, created uint64, duplicate stationHandleDuplicate) stationAdoption {
+// implementation must close, with a fixed creation time, the duplicate behaviour
+// under test and the reporter that observes a verified-stream failure.
+func stationTestAdoption(t *testing.T, outer windows.Handle, created uint64, duplicate stationHandleDuplicate, report stationFailureReporter) stationAdoption {
 	t.Helper()
 	return stationAdoption{
 		open: func(_ uint32) (windows.Handle, error) { return outer, nil },
@@ -62,22 +64,25 @@ func stationTestAdoption(t *testing.T, outer windows.Handle, created uint64, dup
 			return created, nil
 		},
 		duplicate: duplicate,
+		report:    report,
 	}
 }
 
 func TestAdoptStationStdHandles(t *testing.T) {
 	outer := stationTestEvent(t)
 	sources := [3]uintptr{0x2c, 0x30, 0x34}
-	var made [3]windows.Handle
 	var asked []windows.Handle
+	made := make(map[windows.Handle]windows.Handle, len(sources))
 	adoption := stationTestAdoption(t, outer, 42, func(sourceProcess, source windows.Handle) (windows.Handle, error) {
 		if sourceProcess != outer {
 			t.Errorf("duplicate from process %#x, want the opened outer %#x", sourceProcess, outer)
 		}
 		asked = append(asked, source)
 		handle := stationTestEvent(t)
-		made[len(asked)-1] = handle
+		made[source] = handle
 		return handle, nil
+	}, func(windows.Handle, error) {
+		t.Error("reported a failure during a successful adoption")
 	})
 	handles, err := adoptStationStdHandles(
 		launchArgs{ParentPID: 4321, ParentCreated: 42, StdHandles: sources}, adoption)
@@ -85,11 +90,15 @@ func TestAdoptStationStdHandles(t *testing.T) {
 		t.Fatalf("adopt the outer standard handles: %v", err)
 	}
 	defer closeLaunchHandles(handles[:])
-	if want := []windows.Handle{windows.Handle(sources[0]), windows.Handle(sources[1]), windows.Handle(sources[2])}; !reflect.DeepEqual(asked, want) {
-		t.Errorf("duplicated outer handles %v, want the supplied values %v", asked, want)
+	// stderr is taken first, so a later failure has a verified stream to report
+	// on; the result still fills stdin, stdout, stderr.
+	if want := []windows.Handle{windows.Handle(sources[2]), windows.Handle(sources[0]), windows.Handle(sources[1])}; !reflect.DeepEqual(asked, want) {
+		t.Errorf("duplicated outer handles in order %v, want stderr first %v", asked, want)
 	}
-	if handles != made {
-		t.Errorf("adopted handles %v, want the duplicates %v", handles, made)
+	for i, source := range sources {
+		if want := made[windows.Handle(source)]; handles[i] != want {
+			t.Errorf("adopted handle %d = %#x, want the duplicate %#x of outer handle %#x", i, handles[i], want, source)
+		}
 	}
 	for i, handle := range handles {
 		if !stationHandleOpen(t, handle) {
@@ -107,6 +116,8 @@ func TestAdoptStationStdHandlesRejectsRecycledPID(t *testing.T) {
 	adoption := stationTestAdoption(t, outer, 99, func(_, _ windows.Handle) (windows.Handle, error) {
 		duplicated = true
 		return 0, errStationTestDuplicate
+	}, func(windows.Handle, error) {
+		t.Error("reported on a stream from an outer whose identity was not verified")
 	})
 	handles, err := adoptStationStdHandles(
 		launchArgs{ParentPID: 4321, ParentCreated: 42, StdHandles: [3]uintptr{4, 8, 12}}, adoption)
@@ -153,6 +164,8 @@ func TestAdoptStationStdHandlesClosesOuterOnFailure(t *testing.T) {
 		adoption := stationTestAdoption(t, outer, 42, func(_, _ windows.Handle) (windows.Handle, error) {
 			t.Fatal("duplicated a handle before the outer was identified")
 			return 0, nil
+		}, func(windows.Handle, error) {
+			t.Fatal("reported on a stream from an outer that was never identified")
 		})
 		adoption.created = func(windows.Handle) (uint64, error) { return 0, windows.ERROR_ACCESS_DENIED }
 		handles, err := adoptStationStdHandles(launchArgs{ParentPID: 4321}, adoption)
@@ -168,39 +181,106 @@ func TestAdoptStationStdHandlesClosesOuterOnFailure(t *testing.T) {
 	})
 }
 
+// TestDuplicateStationStdHandlesReleasesPartial pins the adoption order and the
+// partial-failure report: stderr is duplicated first, so a later stdin or stdout
+// failure is written once to that verified duplicate and every duplicate obtained
+// up to the failure is closed. A stderr failure has no verified stream and
+// reports nothing.
 func TestDuplicateStationStdHandlesReleasesPartial(t *testing.T) {
 	outer := stationTestEvent(t)
-	var made []windows.Handle
-	calls := 0
-	duplicate := func(sourceProcess, _ windows.Handle) (windows.Handle, error) {
-		if sourceProcess != outer {
-			t.Errorf("duplicate from process %#x, want %#x", sourceProcess, outer)
-		}
-		calls++
-		if calls == 3 {
-			return 0, errStationTestDuplicate
-		}
-		handle := stationTestEvent(t)
-		made = append(made, handle)
-		return handle, nil
+	tests := []struct {
+		name         string
+		failAt       int
+		wantIndex    int
+		wantReported bool
+	}{
+		{name: "stderr", failAt: 0, wantIndex: 2},
+		{name: "stdin after stderr", failAt: 1, wantIndex: 0, wantReported: true},
+		{name: "stdout after stdin", failAt: 2, wantIndex: 1, wantReported: true},
 	}
-	handles, err := duplicateStationStdHandles(outer, [3]uintptr{4, 8, 12}, duplicate)
-	if !errors.Is(err, errStationTestDuplicate) {
-		t.Fatalf("error = %v, want the refused third duplicate", err)
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			var made []windows.Handle
+			calls := 0
+			duplicate := func(sourceProcess, _ windows.Handle) (windows.Handle, error) {
+				if sourceProcess != outer {
+					t.Errorf("duplicate from process %#x, want %#x", sourceProcess, outer)
+				}
+				if calls == tc.failAt {
+					return 0, errStationTestDuplicate
+				}
+				calls++
+				handle := stationTestEvent(t)
+				made = append(made, handle)
+				return handle, nil
+			}
+			var reports []error
+			var reportedTo windows.Handle
+			report := func(stderr windows.Handle, err error) {
+				reports = append(reports, err)
+				reportedTo = stderr
+			}
+			handles, err := duplicateStationStdHandles(outer, [3]uintptr{4, 8, 12}, duplicate, report)
+			if !errors.Is(err, errStationTestDuplicate) {
+				t.Fatalf("error = %v, want the refused duplicate", err)
+			}
+			if want := fmt.Sprintf("duplicate standard handle %d", tc.wantIndex); !strings.Contains(err.Error(), want) {
+				t.Errorf("error = %v, want it to name %q", err, want)
+			}
+			if handles != ([3]windows.Handle{}) {
+				t.Errorf("partial failure returned handles %v, want the zero array", handles)
+			}
+			var reported *reportedAdoptionError
+			if got := errors.As(err, &reported); got != tc.wantReported {
+				t.Errorf("reported marker = %v, want %v", got, tc.wantReported)
+			}
+			wantReports := 0
+			if tc.wantReported {
+				wantReports = 1
+			}
+			if len(reports) != wantReports {
+				t.Fatalf("reported %v, want %d report(s)", reports, wantReports)
+			}
+			if tc.wantReported {
+				if !errors.Is(reports[0], errStationTestDuplicate) {
+					t.Errorf("reported %v, want the original duplicate failure", reports[0])
+				}
+				if reportedTo != made[0] {
+					t.Errorf("reported on %#x, want the verified stderr duplicate %#x", reportedTo, made[0])
+				}
+			}
+			for i, handle := range made {
+				if stationHandleOpen(t, handle) {
+					t.Errorf("duplicate %d = %#x survived the partial failure", i, handle)
+				}
+			}
+		})
 	}
-	if !strings.Contains(err.Error(), "duplicate standard handle 2") {
-		t.Errorf("error = %v, want it to name the failing handle", err)
+}
+
+// TestReportStationFailureWritesOneLine pins the verified-stream report: the one
+// documented line, on the given handle, with the handle left open for adoption
+// to close.
+func TestReportStationFailureWritesOneLine(t *testing.T) {
+	read, write, err := os.Pipe()
+	if err != nil {
+		t.Fatalf("create a pipe: %v", err)
 	}
-	if handles != ([3]windows.Handle{}) {
-		t.Errorf("partial failure returned handles %v, want the zero array", handles)
+	defer func() { _ = read.Close() }()
+	handle := windows.Handle(write.Fd())
+	reportStationFailure(handle, errStationTestDuplicate)
+	if !stationHandleOpen(t, handle) {
+		t.Error("the reporter closed the verified stderr handle, want adoption to own the close")
 	}
-	if len(made) != 2 {
-		t.Fatalf("duplicated %d handles before the failure, want 2", len(made))
+	if err := write.Close(); err != nil {
+		t.Fatalf("close the pipe writer: %v", err)
 	}
-	for i, handle := range made {
-		if stationHandleOpen(t, handle) {
-			t.Errorf("duplicate %d = %#x survived the partial failure", i, handle)
-		}
+	got, err := io.ReadAll(read)
+	if err != nil {
+		t.Fatalf("read the reported line: %v", err)
+	}
+	if want := "steiner sandbox-launch: duplicate refused by the test\n"; string(got) != want {
+		t.Errorf("reported %q, want exactly %q", got, want)
 	}
 }
 

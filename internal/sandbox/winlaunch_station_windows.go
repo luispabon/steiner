@@ -37,13 +37,21 @@ const (
 // substitute it to drive the duplicate and partial-cleanup paths.
 type stationHandleDuplicate func(sourceProcess, source windows.Handle) (windows.Handle, error)
 
+// stationFailureReporter writes the single setup-failure line to a stderr
+// duplicate whose identity the verified outer already established. It must not
+// close the handle: adoption releases every duplicate it obtained, exactly once.
+// Tests substitute it to observe the report target and count without a real
+// outer process.
+type stationFailureReporter func(stderr windows.Handle, err error)
+
 // stationAdoption is the handle-table work adoption performs, so a test can
-// supply fakes and prove the parent gate and the cleanup without an outer
-// process.
+// supply fakes and prove the parent gate, the partial-failure reporting and the
+// cleanup without an outer process.
 type stationAdoption struct {
 	open      func(pid uint32) (windows.Handle, error)
 	created   func(process windows.Handle) (uint64, error)
 	duplicate stationHandleDuplicate
+	report    stationFailureReporter
 }
 
 // adoptPrivateStationStdHandles duplicates the three standard handles the outer
@@ -56,18 +64,23 @@ type stationAdoption struct {
 // PROCESS_QUERY_LIMITED_INFORMATION to read the creation FILETIME, which must
 // equal --parent's, so a recycled PID cannot stand in for the outer. Each value
 // is duplicated non-inheritable with DUPLICATE_SAME_ACCESS; the outer keeps and
-// closes its own originals when it exits.
+// closes its own originals when it exits. stderr is duplicated first, so a later
+// stdin or stdout failure is written once to that verified stream before every
+// duplicate obtained so far is closed.
 //
 // The function performs no process-global mutation: it installs no standard
 // handle, so the caller owns the returned handles and must both use them and
 // close them. On any failure it closes every handle it obtained, returns the
 // zero array and leaves neither a duplicate nor the outer handle open, so a
-// refused adoption happens before anything is launched.
+// refused adoption happens before anything is launched. A failure after stderr
+// adoption also writes its one error line to that duplicate and returns a
+// reportedAdoptionError, which tells the caller not to report it a second time.
 func adoptPrivateStationStdHandles(a launchArgs) ([3]windows.Handle, error) {
 	return adoptStationStdHandles(a, stationAdoption{
 		open:      openStationOuter,
 		created:   stationProcessCreated,
 		duplicate: duplicateStationHandle,
+		report:    reportStationFailure,
 	})
 }
 
@@ -86,23 +99,65 @@ func adoptStationStdHandles(a launchArgs, adoption stationAdoption) ([3]windows.
 	if created != a.ParentCreated {
 		return [3]windows.Handle{}, fmt.Errorf("outer process %d was created at %d, not %d", a.ParentPID, created, a.ParentCreated)
 	}
-	return duplicateStationStdHandles(outer, a.StdHandles, adoption.duplicate)
+	return duplicateStationStdHandles(outer, a.StdHandles, adoption.duplicate, adoption.report)
 }
 
-// duplicateStationStdHandles duplicates the handle values the outer passed. A
-// failure closes the duplicates already obtained and reports the zero array, so
-// a partial adoption leaves nothing open.
-func duplicateStationStdHandles(sourceProcess windows.Handle, sources [3]uintptr, duplicate stationHandleDuplicate) ([3]windows.Handle, error) {
+// reportedAdoptionError marks an adoption failure already written once to the
+// verified stderr duplicate, so the caller returns the setup code without
+// writing the line again.
+type reportedAdoptionError struct {
+	err error
+}
+
+func (e *reportedAdoptionError) Error() string { return e.err.Error() }
+
+func (e *reportedAdoptionError) Unwrap() error { return e.err }
+
+// duplicateStationStdHandles duplicates the handle values the outer passed,
+// taking stderr first and filling the result in stdin, stdout and stderr order.
+// stderr goes first because it is the only stream whose identity the outer check
+// already verified: a later stdin or stdout failure is reported once on it
+// before every duplicate obtained so far is closed. The caller is the only owner
+// of the result.
+//
+// A failure returns the zero array and leaves nothing open. A failure before
+// stderr exists (its own duplication) has no verified stream, so it returns a
+// plain error for the caller's best-effort local report; a later failure returns
+// a reportedAdoptionError because the report already happened here.
+func duplicateStationStdHandles(sourceProcess windows.Handle, sources [3]uintptr, duplicate stationHandleDuplicate, report stationFailureReporter) ([3]windows.Handle, error) {
 	var handles [3]windows.Handle
-	for i, source := range sources {
-		handle, err := duplicate(sourceProcess, windows.Handle(source))
+	stderr, err := duplicate(sourceProcess, windows.Handle(sources[2]))
+	if err != nil {
+		return [3]windows.Handle{}, fmt.Errorf("duplicate standard handle %d: %w", 2, err)
+	}
+	handles[2] = stderr
+	for _, i := range [2]int{0, 1} {
+		handle, err := duplicate(sourceProcess, windows.Handle(sources[i]))
 		if err != nil {
-			closeLaunchHandles(handles[:i])
-			return [3]windows.Handle{}, fmt.Errorf("duplicate standard handle %d: %w", i, err)
+			failure := fmt.Errorf("duplicate standard handle %d: %w", i, err)
+			report(stderr, failure)
+			closeLaunchHandles(handles[:])
+			return [3]windows.Handle{}, &reportedAdoptionError{err: failure}
 		}
 		handles[i] = handle
 	}
 	return handles, nil
+}
+
+// reportStationFailure writes the single setup-failure line to the verified
+// stderr duplicate. The handle stays owned by adoption, so this uses
+// windows.WriteFile rather than an os.File that would close it. A refused or
+// empty write is dropped: there is no second verified stream to fall back to,
+// and the caller reports nothing further.
+func reportStationFailure(stderr windows.Handle, err error) {
+	data := fmt.Appendf(nil, "steiner sandbox-launch: %v\n", err)
+	for len(data) > 0 {
+		var written uint32
+		if writeErr := windows.WriteFile(stderr, data, &written, nil); writeErr != nil || written == 0 {
+			return
+		}
+		data = data[written:]
+	}
 }
 
 // openStationOuter opens the outer helper with the two accesses adoption needs:
