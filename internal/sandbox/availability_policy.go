@@ -16,13 +16,16 @@ var ErrSandboxConfigConflict = errors.New("sandbox configuration conflict")
 // session would use and reports the first configuration error. It resolves and
 // validates every grant with the canonical Windows resolver, then renders the
 // real policy for each mode from the sandbox work directory and policy
-// environment. It never creates, mutates or locks a path, chooses a temporary
-// directory, starts a process or attaches the launch runtime, so startup can
-// run it before staging. An empty protectedDir or session tmp directory is
-// refused; gitRoot may be empty when platform discovery has not run yet, so
-// configuration validation still runs first.
+// environment. The grants include the paths a wrap prepares before it runs
+// (the scoped Git logs directory and the unscoped plan-mode directories), so a
+// conflict in a grant that preparation would create cannot be masked by an
+// unavailable platform. It never creates, mutates or locks a path, chooses a
+// temporary directory, starts a process or attaches the launch runtime, so
+// startup can run it before staging. An empty protectedDir or session tmp
+// directory is refused; gitRoot may be empty when platform discovery has not
+// run yet, so configuration validation still runs first.
 func (s *Sandbox) ValidateWindowsPolicies(protectedDir, gitRoot string) error {
-	return s.validateWindowsPolicies(protectedDir, gitRoot, s.mxcGrantsFor)
+	return s.validateWindowsPolicies(protectedDir, gitRoot, s.prospectiveMXCGrants)
 }
 
 // validateWindowsPolicies is ValidateWindowsPolicies with an injected grant

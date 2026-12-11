@@ -41,9 +41,9 @@ type WindowsStartupOptions struct {
 	// UserHome is the host user home, or empty.
 	UserHome string
 	// Scope restricts writes to a worktree and its Git metadata directories. It
-	// is authoritative for the write root; ScopeWritesTo ensures the Git common
-	// logs directory a scoped session needs, as it does for every scoped
-	// sandbox.
+	// is authoritative for the write root. Startup stages it in memory for the
+	// policy preflight and prepares the Git common logs directory a scoped
+	// session needs once the platform is available, as every scoped sandbox does.
 	Scope *WriteScope
 	// BashPath is the resolved Git Bash launch path, or empty when default
 	// discovery found nothing. The probe reports an empty path as platform
@@ -53,8 +53,7 @@ type WindowsStartupOptions struct {
 	GitRoot string
 	// ValidateOnly runs the policy validation of both modes and stops before any
 	// platform step, returning (nil, nil) on success. It is the enabled
-	// forwarded-unavailable phase: nothing is staged, created, locked, probed or
-	// swept.
+	// forwarded-unavailable phase: nothing is created, locked, probed or swept.
 	ValidateOnly bool
 	// OrphanMaxAge overrides the age after which the successful-startup sweep
 	// removes stale sandbox tmp directories. Zero selects
@@ -127,15 +126,20 @@ func (d windowsStartupDeps) withDefaults() windowsStartupDeps {
 //  1. resolve the protected launch directory as mxcProtectedDir of the user
 //     cache directory, and propose
 //     `<ProjectRoot>/.steiner/tmp/sandbox-tmp/<16 hex>` without creating it;
-//  2. build the Sandbox, apply Scope, and validate the read-write and read-only
-//     policies. ValidateOnly stops here with (nil, nil);
+//  2. build the Sandbox, stage Scope in memory, and validate the read-write and
+//     read-only policies, including the grants startup and a read-only wrap
+//     would prepare. ValidateOnly stops here with (nil, nil) and no directory
+//     creation;
 //  3. CheckPlatform with the exact protected directory and the configured
 //     launcher path;
-//  4. create the sandbox tmp parent, then CreateLockedTmpDir for exactly the
+//  4. refresh the staged scope, revalidate both policies, and prepare the
+//     scoped Git logs directory, so a change while the platform was checked
+//     fails closed with the platform assets released;
+//  5. create the sandbox tmp parent, then CreateLockedTmpDir for exactly the
 //     validated path under the verified lock directory it must use;
-//  5. AdoptLockedTmpDir and AttachAvailability;
-//  6. ProbeBash and SelfTest through the attached runtime;
-//  7. sweep old protected tmp orphans under the held lock directory.
+//  6. AdoptLockedTmpDir and AttachAvailability;
+//  7. ProbeBash and SelfTest through the attached runtime;
+//  8. sweep old protected tmp orphans under the held lock directory.
 //
 // Only a tmp dir name collision retries: that attempt closes its untransferred
 // launch context and the next of three total attempts re-validates a fresh name
@@ -210,6 +214,9 @@ func (d windowsStartupDeps) windowsStartupAttempt(ctx context.Context, opts Wind
 	if err != nil {
 		return nil, false, fmt.Errorf("start windows sandbox: %w", startupCleanupError(err, av.Close()))
 	}
+	if err := d.refreshScope(sb, opts, protectedDir); err != nil {
+		return nil, false, fmt.Errorf("start windows sandbox: %w", startupCleanupError(err, av.Close()))
+	}
 	if err := EnsureDirectoryPath(opts.ProjectRoot, parentDir); err != nil {
 		cause := fmt.Errorf("prepare sandbox tmp parent: %w", err)
 		return nil, false, fmt.Errorf("start windows sandbox: %w", startupCleanupError(cause, av.Close()))
@@ -240,10 +247,10 @@ func (d windowsStartupDeps) windowsStartupAttempt(ctx context.Context, opts Wind
 	return sb, false, nil
 }
 
-// validatedSandbox builds the Sandbox for one proposed tmp dir, applies the
-// write scope and validates both policies. All of it runs before any platform
-// step, so an invalid configuration never stages, creates or sweeps anything. A
-// nil Sandbox reports a validate-only run that must stop here.
+// validatedSandbox builds the Sandbox for one proposed tmp dir, stages the
+// write scope in memory and validates both policies. All of it runs before any
+// platform step, so an invalid configuration never creates or sweeps anything.
+// A nil Sandbox reports a validate-only run that must stop here.
 func (d windowsStartupDeps) validatedSandbox(opts WindowsStartupOptions, parentDir, protectedDir string) (*Sandbox, string, error) {
 	name, err := d.RandHex()
 	if err != nil {
@@ -252,7 +259,7 @@ func (d windowsStartupDeps) validatedSandbox(opts WindowsStartupOptions, parentD
 	tmpDir := filepath.Join(parentDir, name)
 	sb := New(opts.Sandbox, opts.Permissions, opts.ProjectRoot, opts.WorkDir, opts.UserHome, tmpDir)
 	if opts.Scope != nil {
-		if err := sb.ScopeWritesTo(*opts.Scope); err != nil {
+		if err := sb.stageScope(*opts.Scope); err != nil {
 			return nil, "", fmt.Errorf("start windows sandbox: %w", err)
 		}
 	}
@@ -263,6 +270,25 @@ func (d windowsStartupDeps) validatedSandbox(opts WindowsStartupOptions, parentD
 		return nil, "", nil
 	}
 	return sb, tmpDir, nil
+}
+
+// refreshScope re-stages the write scope and revalidates both policies against
+// the platform availability that is now held, then prepares the Git logs
+// directory a scoped session needs. The preflight ran before the platform check,
+// so a scope or grant that changed in between fails closed here, with the
+// availability released by the caller. An unscoped session creates nothing at
+// startup, so there is nothing to refresh.
+func (d windowsStartupDeps) refreshScope(sb *Sandbox, opts WindowsStartupOptions, protectedDir string) error {
+	if opts.Scope == nil {
+		return nil
+	}
+	if err := sb.stageScope(*opts.Scope); err != nil {
+		return err
+	}
+	if err := d.Validate(sb, protectedDir, opts.GitRoot); err != nil {
+		return err
+	}
+	return sb.prepareScopeLogs()
 }
 
 // startupLocksDir returns the held lock directory the verified launch files use
