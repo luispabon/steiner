@@ -98,12 +98,13 @@ func (t *windowsStdioTransport) Connect(ctx context.Context) (mcpsdk.Connection,
 		t.tree.attach(t.cmd)
 	}
 	proc := &windowsStdioProcess{
-		cmd:     t.cmd,
-		stdin:   stdin,
-		stdout:  stdout,
-		tree:    t.tree,
-		release: t.release,
-		done:    make(chan struct{}),
+		cmd:         t.cmd,
+		stdin:       stdin,
+		stdout:      stdout,
+		tree:        t.tree,
+		release:     t.release,
+		done:        make(chan struct{}),
+		waitProcess: t.cmd.Wait,
 	}
 	// Start the sole Wait before the SDK can close anything over these pipes.
 	go proc.wait()
@@ -174,6 +175,9 @@ type windowsStdioProcess struct {
 	// sdk is the SDK connection over the pipes; shutdown closes it first so a
 	// pending protocol read unblocks even when the server ignores stdin EOF.
 	sdk mcpsdk.Connection
+	// waitProcess is the process's sole Wait, cmd.Wait in production. It is a
+	// field so shutdown sequencing can be tested without a real process.
+	waitProcess func() error
 
 	// done closes only after the Wait returned and the release ran, so a Close
 	// that observed it cannot return before the seal is released. waitErr is
@@ -189,7 +193,7 @@ type windowsStdioProcess struct {
 // command's resources; it never closes stdout, so the SDK can still decode the
 // server's last line after the exit.
 func (p *windowsStdioProcess) wait() {
-	p.waitErr = p.cmd.Wait()
+	p.waitErr = p.waitProcess()
 	if p.tree != nil {
 		p.tree.release()
 	}
