@@ -2,6 +2,7 @@ package lsp
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -61,6 +62,11 @@ func newTransport(handshakeCtx, processCtx context.Context, spec TransportSpec) 
 		wrapped, err := spec.Wrap(cmd)
 		if err != nil {
 			return nil, fmt.Errorf("wrap server command: %w", err)
+		}
+		if wrapped == nil {
+			// A nil result has no command to start and no admitted resources to
+			// release, so fail the spawn rather than start the original.
+			return nil, errors.New("wrap server command: wrapper returned no command")
 		}
 		// The wrapper's command stays the release key even when a replacement is
 		// started, and a replacement must keep processCtx's cancellation.

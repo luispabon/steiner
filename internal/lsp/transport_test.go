@@ -310,6 +310,38 @@ func TestNewTransportWrapperReleaseTiming(t *testing.T) {
 	rec.checkRelease(t)
 }
 
+// TestNewTransportFailsClosedOnNilWrapperResult pins that a wrapper returning no
+// command fails the spawn: the nil result is never dereferenced, never replaced
+// by the original command, and never released.
+func TestNewTransportFailsClosedOnNilWrapperResult(t *testing.T) {
+	t.Parallel()
+
+	wrap := func(*exec.Cmd) (*exec.Cmd, error) { return nil, nil }
+	releaseCalls := 0
+	release := func(*exec.Cmd) { releaseCalls++ }
+
+	ctx, cancel := context.WithTimeout(context.Background(), testTimeout)
+	defer cancel()
+
+	// The command does not exist, so reaching Start would report a start error;
+	// the wrapper error proves no process was created.
+	s, err := newTransport(ctx, ctx, TransportSpec{
+		Command: filepath.Join(t.TempDir(), "missing-lsp-server"),
+		Wrap:    wrap,
+		Release: release,
+	})
+	if err == nil {
+		_ = s.Close(ctx)
+		t.Fatal("newTransport started a server from a wrapper that returned no command")
+	}
+	if !strings.Contains(err.Error(), "wrapper returned no command") {
+		t.Fatalf("newTransport error = %v, want the nil wrapper result", err)
+	}
+	if releaseCalls != 0 {
+		t.Fatalf("wrapper releases = %d, want none without a wrapped command", releaseCalls)
+	}
+}
+
 // TestNewTransportReleasesWrapperOnStartFailure pins immediate release when the
 // wrapped server cannot be started: no process exists for a Wait owner to reap.
 func TestNewTransportReleasesWrapperOnStartFailure(t *testing.T) {
