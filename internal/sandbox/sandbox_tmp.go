@@ -224,14 +224,19 @@ func (s *Sandbox) tmpDirStateLocked() (tmpDirState, error) {
 }
 
 // Cleanup removes the session-scoped tmp directory and releases its liveness
-// lock. It is idempotent, and after it runs WrapCommandMode and ResetTmp return
-// errSandboxClosed. The directory is only removed when it is a real directory
-// still owned by this Sandbox, so a replacement created after the original
-// disappeared is left untouched unless it was adopted first. Windows performs
-// the teardown under the parent lock and deletes the tmp dir's liveness lock
-// file; when that lock cannot be taken the teardown releases only its handles
-// and reports the error instead of removing anything unlocked. No-op when tmpDir
-// is empty.
+// lock, then closes the attached MXC runtime's protected holds and session
+// desktop. It is idempotent, and after it runs WrapCommandMode and ResetTmp
+// return errSandboxClosed. The directory is only removed when it is a real
+// directory still owned by this Sandbox, so a replacement created after the
+// original disappeared is left untouched unless it was adopted first. Windows
+// performs the teardown under the parent lock and deletes the tmp dir's
+// liveness lock file; when that lock cannot be taken the teardown releases only
+// its handles and reports the error instead of removing anything unlocked. The
+// tmp directory and its locks go first, then the launch files and the desktop;
+// a command still holding a sealed policy keeps them open and the cleanup
+// reports ErrSandboxCleanup. Cleanup is terminal for an attached runtime, so
+// later wraps fail instead of running unsandboxed. The tmp dir step is a no-op
+// when tmpDir is empty. Every failure is joined.
 func (s *Sandbox) Cleanup() error {
 	s.tmpMu.Lock()
 	defer s.tmpMu.Unlock()
@@ -246,7 +251,8 @@ func (s *Sandbox) Cleanup() error {
 	}
 	ownership := s.tmpDirOwnershipLocked()
 	s.tmpLock, s.tmpLiveness = nil, nil
-	return tmpDirOwnershipRelease(ownership, s.tmpDir, s.tmpLocksDir, owned)
+	releaseErr := tmpDirOwnershipRelease(ownership, s.tmpDir, s.tmpLocksDir, owned)
+	return errors.Join(releaseErr, s.closeAttachedRuntime())
 }
 
 // ResetTmp removes all entries inside tmpDir but keeps the directory and its

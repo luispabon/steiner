@@ -73,34 +73,27 @@ type AvailabilityOptions struct {
 
 // Availability is the verified launch context of one session: the staged and
 // held launch files plus the hidden session desktop. It owns those resources
-// until a startup attaches the runtime to a Sandbox, which takes the ownership
-// over. Close releases resources that were not transferred; it must not be
-// called once the runtime is attached.
+// until a startup attaches the runtime to a Sandbox through
+// AttachAvailability, which takes the ownership over. Close releases the
+// resources of an availability no Sandbox took over and is a no-op afterwards.
 type Availability struct {
 	rt *mxcRuntime
-	// bashPath is retained for the attached runtime. It moves into mxcRuntime
-	// when the runtime carries the sandboxed bash launch path.
+	// bashPath is retained for the attached runtime. AttachAvailability moves
+	// it into mxcRuntime when the runtime carries the sandboxed bash launch
+	// path.
 	bashPath string
 }
 
 // Close releases the staged launch files and the session desktop. It is
-// idempotent and safe to call through a copy: the underlying ownership is
-// shared, so each resource closes exactly once and every call reports the same
-// close error.
+// idempotent and safe to call through a copy: the runtime is shared, so each
+// resource closes exactly once and every call reports the same close error.
+// Once a Sandbox attached the runtime, the Sandbox owns the teardown and Close
+// releases nothing.
 func (a Availability) Close() error {
 	if a.rt == nil {
 		return nil
 	}
-	var errs []error
-	if err := a.rt.files.Close(); err != nil {
-		errs = append(errs, err)
-	}
-	if a.rt.desktopCloser != nil {
-		if err := a.rt.desktopCloser.Close(); err != nil {
-			errs = append(errs, fmt.Errorf("close session desktop %q: %w", a.rt.desktop, err))
-		}
-	}
-	return errors.Join(errs...)
+	return a.rt.closeUntransferred()
 }
 
 // availabilityDeps are the ordered platform steps CheckPlatform runs. The core

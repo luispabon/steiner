@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sync"
 )
 
 // mxcHelperCommand is the hidden subcommand that performs one verified MXC
@@ -27,11 +28,21 @@ type mxcRuntime struct {
 	files          mxcLaunchFiles
 	desktop        string
 	privateStation bool
-	//nolint:unused // the startup cleanup path closes the session desktop
-	desktopCloser io.Closer
-	gitRoot       string
-	parentPID     uint32
-	parentCreated uint64
+	desktopCloser  io.Closer
+	gitRoot        string
+	parentPID      uint32
+	parentCreated  uint64
+	// bashPath is the sandboxed Git Bash launch path the startup probe runs
+	// once the runtime is attached.
+	bashPath string
+
+	// mu guards the ownership state below, which copies of one runtime share
+	// so the held resources close exactly once and a consumed runtime never
+	// closes twice.
+	mu       sync.Mutex
+	attached bool  // a Sandbox took the runtime over
+	closed   bool  // the protected holds and desktop were released
+	closeErr error // outcome every later close reports
 }
 
 // mxcWrapDeps are the platform operations and test seams of the wrapper core.
@@ -65,8 +76,6 @@ func (d mxcWrapDeps) wrapComplete() bool {
 // attached runtime: startup validation calls it before staging to validate the
 // policies this session will use, and wrapMXC calls it with the runtime's held
 // protected directory and Git root. It creates nothing on disk.
-//
-//nolint:unused // startup validation calls it before attaching the runtime
 func (s *Sandbox) mxcGrantsFor(readOnly bool, protectedDir, gitRoot string) (mxcGrants, error) {
 	return s.mxcGrantsForWith(readOnly, protectedDir, gitRoot, mxcPlatformDeps())
 }
