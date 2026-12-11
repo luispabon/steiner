@@ -503,6 +503,32 @@ func TestMXCPolicyEnv_ScopedGitConfigWindows(t *testing.T) {
 	}
 }
 
+func TestMXCPolicyEnv_UsesLastEffectiveCount(t *testing.T) {
+	s := mxcTestSandbox()
+	scope := mxcTestScope()
+	s.scope = &scope
+	inherited := []string{`PATH=C:\Windows`, `GIT_CONFIG_COUNT=5`, `git_config_count=1`}
+	env := s.mxcPolicyEnv(inherited, nil)
+	if got, count := lookupEnvFold(env, "GIT_CONFIG_COUNT"); count != 1 || got != "3" {
+		t.Fatalf("GIT_CONFIG_COUNT = %q (count %d), want 3 once in %q", got, count, env)
+	}
+	for name, want := range map[string]string{
+		"GIT_CONFIG_KEY_1":   "gc.auto",
+		"GIT_CONFIG_VALUE_1": "0",
+		"GIT_CONFIG_KEY_2":   "maintenance.auto",
+		"GIT_CONFIG_VALUE_2": "false",
+	} {
+		if got, count := lookupEnvFold(env, name); count != 1 || got != want {
+			t.Errorf("%s = %q (count %d), want %q in %q", name, got, count, want, env)
+		}
+	}
+	for _, name := range []string{"GIT_CONFIG_KEY_5", "GIT_CONFIG_VALUE_5", "GIT_CONFIG_KEY_6", "GIT_CONFIG_VALUE_6"} {
+		if _, count := lookupEnvFold(env, name); count != 0 {
+			t.Errorf("stale %s survived in %q", name, env)
+		}
+	}
+}
+
 func TestMXCPolicyEnv_UnscopedNormalizesCase(t *testing.T) {
 	s := mxcTestSandbox()
 	inherited := []string{`Path=C:\bin`, `PATH=C:\Windows`, `TEMP=C:\host\temp`, `temp=C:\host\temp2`}

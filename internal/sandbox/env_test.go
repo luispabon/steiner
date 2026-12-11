@@ -516,6 +516,50 @@ func TestSandboxEnvFor_ScopedGitConfigCase(t *testing.T) {
 			want:      append([]string{`GIT_CONFIG_COUNT=1`, `git_config_count=2`}, gitDefaults(2)...),
 		},
 		{
+			// The environment already holds both spellings, so nothing is
+			// restored; the generated indices follow the last value, not the
+			// highest, so a stale high count cannot leave a gap.
+			name:      "windows uses the last effective count when it decreases",
+			foldCase:  true,
+			env:       []string{`GIT_CONFIG_COUNT=5`, `git_config_count=1`},
+			inherited: []string{`GIT_CONFIG_COUNT=5`, `git_config_count=1`},
+			want:      append([]string{`GIT_CONFIG_COUNT=5`, `git_config_count=1`}, gitDefaults(1)...),
+		},
+		{
+			name:      "windows recovers decreasing duplicates and uses the last count",
+			foldCase:  true,
+			env:       []string{`PATH=C:\bin`},
+			inherited: []string{`PATH=C:\bin`, `GIT_CONFIG_COUNT=5`, `git_config_count=1`},
+			want: append([]string{
+				`PATH=C:\bin`,
+				`GIT_CONFIG_COUNT=5`,
+				`git_config_count=1`,
+			}, gitDefaults(1)...),
+		},
+		{
+			name:      "windows falls back to zero for an unusable last count",
+			foldCase:  true,
+			env:       []string{},
+			inherited: []string{`GIT_CONFIG_COUNT=5`, `git_config_count=oops`},
+			want:      append([]string{`GIT_CONFIG_COUNT=5`, `git_config_count=oops`}, gitDefaults(0)...),
+		},
+		{
+			name:      "windows falls back to zero for a nonpositive last count",
+			foldCase:  true,
+			env:       []string{},
+			inherited: []string{`GIT_CONFIG_COUNT=5`, `git_config_count=0`},
+			want:      append([]string{`GIT_CONFIG_COUNT=5`, `git_config_count=0`}, gitDefaults(0)...),
+		},
+		{
+			// Linux keeps exact matching and the highest declared count, and
+			// restores only the first inherited occurrence of an exact name.
+			name:      "linux keeps the highest exact count",
+			foldCase:  false,
+			env:       []string{},
+			inherited: []string{`GIT_CONFIG_COUNT=5`, `GIT_CONFIG_COUNT=1`},
+			want:      append([]string{`GIT_CONFIG_COUNT=5`}, gitDefaults(5)...),
+		},
+		{
 			name:     "linux stays case-sensitive",
 			foldCase: false,
 			env:      []string{`PATH=/bin`},
@@ -581,6 +625,41 @@ func TestSandboxEnvFor_WindowsAllowlistedGitConfig(t *testing.T) {
 		if got, n := lookupEnvFold(env, name); n != 1 || got != want {
 			t.Errorf("%s = %q (count %d), want %q once in %q", name, got, n, want, env)
 		}
+	}
+}
+
+func TestSandboxEnvFor_WindowsEffectiveCount(t *testing.T) {
+	// A later lower count must win over an earlier higher one, whether the
+	// duplicates arrive through the filter or are recovered from the host.
+	inherited := []string{`GIT_CONFIG_COUNT=5`, `git_config_count=1`}
+	for _, tt := range []struct {
+		name     string
+		filtered []string
+	}{
+		{name: "passed through", filtered: slices.Clone(inherited)},
+		{name: "recovered", filtered: []string{`PATH=C:\bin`}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			env := normalizeWindowsEnv(sandboxEnvFor(true, tt.filtered, inherited, true))
+			if got, count := lookupEnvFold(env, "GIT_CONFIG_COUNT"); count != 1 || got != "3" {
+				t.Fatalf("GIT_CONFIG_COUNT = %q (count %d), want 3 once in %q", got, count, env)
+			}
+			for name, want := range map[string]string{
+				"GIT_CONFIG_KEY_1":   "gc.auto",
+				"GIT_CONFIG_VALUE_1": "0",
+				"GIT_CONFIG_KEY_2":   "maintenance.auto",
+				"GIT_CONFIG_VALUE_2": "false",
+			} {
+				if got, count := lookupEnvFold(env, name); count != 1 || got != want {
+					t.Errorf("%s = %q (count %d), want %q in %q", name, got, count, want, env)
+				}
+			}
+			for _, name := range []string{"GIT_CONFIG_KEY_5", "GIT_CONFIG_VALUE_5", "GIT_CONFIG_KEY_6", "GIT_CONFIG_VALUE_6"} {
+				if _, count := lookupEnvFold(env, name); count != 0 {
+					t.Errorf("stale %s survived in %q", name, env)
+				}
+			}
+		})
 	}
 }
 

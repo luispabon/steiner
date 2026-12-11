@@ -146,7 +146,7 @@ func newEnvPolicy(passthroughAll bool, extra []string) EnvPolicy {
 // Inherited GIT_CONFIG_COUNT/GIT_CONFIG_KEY_*/GIT_CONFIG_VALUE_* entries that
 // the allowlist dropped are restored unless the filtered environment already
 // sets the same name, so explicit entries win, and the two sandbox defaults are
-// appended at indices above every declared count.
+// appended above the existing count.
 func sandboxEnv(env, inherited []string, scoped bool) []string {
 	return sandboxEnvFor(false, env, inherited, scoped)
 }
@@ -155,9 +155,10 @@ func sandboxEnv(env, inherited []string, scoped bool) []string {
 // Windows MXC policy environment passes true because Windows env names are
 // case-insensitive: a mixed-case inherited Git config entry is restored, an
 // explicit entry wins whatever its spelling, and the generated indices start
-// above every declared count however that count is spelled. One case-insensitive
-// name can still hold several restored entries; the Windows policy environment
-// normalization collapses them so the last value wins.
+// above the effective count, which for a duplicated name is the last value.
+// One case-insensitive name can still hold several restored entries; the
+// Windows policy environment normalization collapses them so the last value
+// wins.
 func sandboxEnvFor(foldCase bool, env, inherited []string, scoped bool) []string {
 	if !scoped {
 		return env
@@ -201,11 +202,21 @@ func sandboxEnvFor(foldCase bool, env, inherited []string, scoped bool) []string
 		if !ok {
 			continue
 		}
-		if key != "GIT_CONFIG_COUNT" && !(foldCase && strings.EqualFold(key, "GIT_CONFIG_COUNT")) {
+		if foldCase {
+			// An unusable last value falls back to zero, never to an earlier
+			// declaration the process would not resolve.
+			if strings.EqualFold(key, "GIT_CONFIG_COUNT") {
+				count = 0
+				if n, err := strconv.Atoi(value); err == nil && n > 0 {
+					count = n
+				}
+			}
 			continue
 		}
-		if n, err := strconv.Atoi(value); err == nil && n > count {
-			count = n
+		if key == "GIT_CONFIG_COUNT" {
+			if n, err := strconv.Atoi(value); err == nil && n > count {
+				count = n
+			}
 		}
 	}
 	entries := []string{"GIT_CONFIG_COUNT=" + strconv.Itoa(count+2), "GIT_CONFIG_KEY_" + strconv.Itoa(count) + "=gc.auto", "GIT_CONFIG_VALUE_" + strconv.Itoa(count) + "=0", "GIT_CONFIG_KEY_" + strconv.Itoa(count+1) + "=maintenance.auto", "GIT_CONFIG_VALUE_" + strconv.Itoa(count+1) + "=false"}
