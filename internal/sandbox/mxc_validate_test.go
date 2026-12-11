@@ -407,6 +407,152 @@ func TestValidateCanonicalGrantsRejected(t *testing.T) {
 	}
 }
 
+// mxcTestMappedDriveResolver simulates a mapped or subst drive: every path on
+// the root drive resolves below target, and every other path keeps its cleaned
+// spelling. A target equal to the root is the identity.
+func mxcTestMappedDriveResolver(root, target string) func(string) (string, error) {
+	root = cleanWindowsPath(root)
+	target = cleanWindowsPath(target)
+	return func(path string) (string, error) {
+		cleaned := cleanWindowsPath(path)
+		if len(cleaned) >= len(root) && strings.EqualFold(cleaned[:len(root)], root) {
+			tail := strings.TrimPrefix(cleaned[len(root):], `\`)
+			if tail == "" {
+				return target, nil
+			}
+			return target + `\` + tail, nil
+		}
+		return cleaned, nil
+	}
+}
+
+// TestValidateCanonicalGrantsVolumeRootRole proves the D16 volume-root
+// exemption belongs to the resolved path, not to the role the computed grants
+// assigned it: a drive root that resolves to an ordinary directory is a
+// read-only path like any other, while a root that still resolves to itself
+// keeps the non-cascading exemption.
+func TestValidateCanonicalGrantsVolumeRootRole(t *testing.T) {
+	const mapped = `D:\dev\z`
+	tests := []struct {
+		name    string
+		grants  mxcGrants
+		resolve func(string) (string, error)
+		wantErr []string
+		wantRO  []string
+	}{
+		{
+			name: "mapped drive root that resolves to a directory is a nesting parent",
+			grants: mxcGrants{
+				RW:          []string{`Z:\proj`},
+				RO:          []string{`Z:\`},
+				VolumeRoots: []string{`Z:\`},
+			},
+			resolve: mxcTestMappedDriveResolver(`Z:\`, mapped),
+			wantErr: []string{"is inside readonly path", fmt.Sprintf("%q", mapped)},
+		},
+		{
+			name: "mapped drive root that resolves inside a writable path is rejected",
+			grants: mxcGrants{
+				RW:          []string{`D:\dev`},
+				RO:          []string{`Z:\`},
+				VolumeRoots: []string{`Z:\`},
+			},
+			resolve: mxcTestMappedDriveResolver(`Z:\`, mapped),
+			wantErr: []string{"is inside readwrite path", fmt.Sprintf("%q", mapped)},
+		},
+		{
+			name: "mapped drive root keeps its readonly grant when nothing overlaps",
+			grants: mxcGrants{
+				RW:          []string{`D:\other\proj`},
+				RO:          []string{`Z:\`},
+				VolumeRoots: []string{`Z:\`},
+			},
+			resolve: mxcTestMappedDriveResolver(`Z:\`, mapped),
+			wantRO:  []string{mapped},
+		},
+		{
+			name: "drive root that resolves to itself stays non-cascading",
+			grants: mxcGrants{
+				RW:          []string{`Z:\proj`},
+				RO:          []string{`Z:\`},
+				VolumeRoots: []string{`Z:\`},
+			},
+			resolve: mxcTestMappedDriveResolver(`Z:\`, `Z:\`),
+			wantRO:  []string{`Z:\`},
+		},
+		{
+			name: "unc share root stays non-cascading",
+			grants: mxcGrants{
+				RW:          []string{`\\server\share\proj`},
+				RO:          []string{`\\server\share\`},
+				VolumeRoots: []string{`\\server\share\`},
+			},
+			resolve: mxcTestResolver(),
+			wantRO:  []string{`\\server\share\`},
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			got, err := validateCanonicalGrants(test.grants, mxcTestProtected, false, nil, test.resolve)
+			if len(test.wantErr) > 0 {
+				if err == nil {
+					t.Fatalf("expected an error")
+				}
+				for _, want := range test.wantErr {
+					if !strings.Contains(err.Error(), want) {
+						t.Errorf("error %q does not contain %q", err, want)
+					}
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("validateCanonicalGrants: %v", err)
+			}
+			if !slices.Equal(got.RO, test.wantRO) {
+				t.Errorf("RO = %#v, want %#v", got.RO, test.wantRO)
+			}
+		})
+	}
+}
+
+// TestMXCGrantIndexVolumeRootRole pins the invariant the D16 exemptions read:
+// only a canonical path that is still a volume root enters the index.
+func TestMXCGrantIndexVolumeRootRole(t *testing.T) {
+	index := newMXCGrantKeyIndex(mxcGrants{VolumeRoots: []string{`C:\`, `\\server\share\`, `D:\dev\z`}})
+	if _, ok := index.volumeRoots[windowsPathKey(`C:\`)]; !ok {
+		t.Errorf("drive root is missing from the volume-root index")
+	}
+	if _, ok := index.volumeRoots[windowsPathKey(`\\server\share\`)]; !ok {
+		t.Errorf("UNC root is missing from the volume-root index")
+	}
+	if _, ok := index.volumeRoots[windowsPathKey(`D:\dev\z`)]; ok {
+		t.Errorf("ordinary directory kept the volume-root role in the index")
+	}
+}
+
+func TestMXCIsVolumeRootPath(t *testing.T) {
+	tests := []struct {
+		path string
+		want bool
+	}{
+		{`C:\`, true},
+		{`c:/`, true},
+		{`\\?\C:\`, true},
+		{`\\server\share\`, true},
+		{`\\server\share`, true},
+		{`\\?\UNC\server\share\`, true},
+		{`C:\work`, false},
+		{`\\server\share\proj`, false},
+		{`work`, false},
+		{`\\.\pipe\x`, false},
+	}
+	for _, test := range tests {
+		if got := mxcIsVolumeRootPath(test.path); got != test.want {
+			t.Errorf("mxcIsVolumeRootPath(%q) = %v, want %v", test.path, got, test.want)
+		}
+	}
+}
+
 func TestValidateCanonicalGrantsRequiresResolverAndProtectedDir(t *testing.T) {
 	if _, err := validateCanonicalGrants(mxcGrants{}, mxcTestProtected, false, nil, nil); err == nil {
 		t.Fatal("expected an error for a nil resolver")

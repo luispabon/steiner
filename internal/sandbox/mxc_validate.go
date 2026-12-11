@@ -158,12 +158,25 @@ func newMXCGrantKeyIndex(g mxcGrants) mxcGrantKeyIndex {
 		index.roHostMounts[windowsPathKey(path)] = struct{}{}
 	}
 	for _, path := range g.VolumeRoots {
+		// A mapped or subst drive root can resolve to an ordinary directory, so
+		// the D16 exemption belongs to a resolved volume root only.
+		if !mxcIsVolumeRootPath(path) {
+			continue
+		}
 		index.volumeRoots[windowsPathKey(path)] = struct{}{}
 	}
 	index.roProject = windowsPathKey(g.ROProject)
 	index.roWorktree = windowsPathKey(g.ROWorktree)
 	index.gitRoot = windowsPathKey(g.GitRoot)
 	return index
+}
+
+// mxcIsVolumeRootPath reports whether a canonical grant path is still a volume
+// root: a drive root or UNC share root, with or without an extended-length
+// prefix, and nothing below it.
+func mxcIsVolumeRootPath(path string) bool {
+	root, ok := windowsVolumeRoot(path)
+	return ok && windowsPathKey(root) == windowsPathKey(path)
 }
 
 // checkMXCGrantConflicts applies every D16 rule to the canonical grants.
@@ -256,9 +269,9 @@ func checkMXCRWInsideRO(g mxcGrants, index mxcGrantKeyIndex, scoped bool) error 
 	for _, roPath := range g.RO {
 		roKey := windowsPathKey(roPath)
 		if _, ok := index.volumeRoots[roKey]; ok {
-			// The volume root is read-only and non-cascading, so it never
-			// counts as a nesting parent; its own role conflicts still fail
-			// through the distinct-grant and host-mount checks.
+			// A resolved volume root is read-only and non-cascading, so it
+			// never counts as a nesting parent; its own role conflicts still
+			// fail through the distinct-grant and host-mount checks.
 			continue
 		}
 		for _, rwPath := range g.RW {
