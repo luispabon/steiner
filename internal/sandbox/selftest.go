@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // ErrSandboxSelfTest reports that startup could not observe the sandbox
@@ -50,6 +51,11 @@ type selftestDeps struct {
 	name  func() (string, error)
 	token func() (string, error)
 	hold  func(path, identity string) (selftestFixtureHold, error)
+	// runTimeout bounds one plain launch and runDrain is the caller's grace for
+	// an owner that is still settling it. Zero uses the production constants;
+	// tests shorten them per harness instead of mutating package state.
+	runTimeout time.Duration
+	runDrain   time.Duration
 }
 
 func (d selftestDeps) withDefaults(s *Sandbox) selftestDeps {
@@ -70,6 +76,12 @@ func (d selftestDeps) withDefaults(s *Sandbox) selftestDeps {
 	}
 	if d.hold == nil {
 		d.hold = holdSelftestFixture
+	}
+	if d.runTimeout <= 0 {
+		d.runTimeout = selftestRunDeadline
+	}
+	if d.runDrain <= 0 {
+		d.runDrain = selftestRunDrainDelay
 	}
 	return d
 }
@@ -103,14 +115,18 @@ func (d selftestDeps) withDefaults(s *Sandbox) selftestDeps {
 //
 // The fixture deadline bounds each attesting launch, and the hold is released
 // only after the wrapped command's Wait returns, so no fixture process is still
-// running when the verified object is removed.
+// running when the verified object is removed. Each plain launch (both bash
+// modes and the plain read-only fixture) also runs under selftestRunDeadline;
+// one owner goroutine holds its run, buffers, Wait and policy release, and
+// startup waits for that owner only up to the deadline plus selftestRunDrainDelay.
 //
 // Each `bash -c :` launch retries once when it exits with STATUS_DLL_INIT_FAILED,
-// exactly as the startup probe does; an enforcement failure is never retried.
-// It never falls back to an unwrapped or Linux launch. Each wrapped command
-// keeps its seal until Wait or a start failure returns, then releases it exactly
-// once. Startup exposes this as SelfTest(ctx) once the runtime is attached and
-// the bash path is known.
+// exactly as the startup probe does; an enforcement failure is never retried,
+// and a timed-out, cancelled or drain-failed attempt never qualifies. It never
+// falls back to an unwrapped or Linux launch. Each wrapped command keeps its
+// seal until Wait or a start failure returns, then releases it exactly once.
+// Startup exposes this as SelfTest(ctx) once the runtime is attached and the
+// bash path is known.
 func (s *Sandbox) selfTest(ctx context.Context, bashPath string) error {
 	return s.selfTestWith(ctx, bashPath, selftestDeps{})
 }
@@ -228,22 +244,6 @@ func (s *Sandbox) selftestReadWrite(ctx context.Context, d selftestDeps, helper,
 		return selftestFailure(fmt.Errorf("remove the attested fixture object %q: %w", probe, err))
 	}
 	return nil
-}
-
-// execute wraps cmd for one policy mode, runs it to Wait, and releases the
-// wrapped command's sealed resources exactly once.
-func (d selftestDeps) execute(ctx context.Context, s *Sandbox, cmd *exec.Cmd, readOnly bool) (string, string, error) {
-	stdout := &selftestBuffer{limit: selftestOutputLimit}
-	stderr := &selftestBuffer{limit: selftestOutputLimit}
-	cmd.Stdout = stdout
-	cmd.Stderr = stderr
-	wrapped, err := d.wrap(cmd, readOnly)
-	if err != nil {
-		return stdout.String(), stderr.String(), err
-	}
-	defer s.ReleaseCommandResources(wrapped)
-	runErr := d.run(ctx, wrapped)
-	return stdout.String(), stderr.String(), runErr
 }
 
 func selftestFixtureCommand(helper, probe string) *exec.Cmd {
@@ -429,27 +429,4 @@ func (b *selftestBuffer) String() string {
 		text += "..."
 	}
 	return text
-}
-
-// runSelftestCommand starts cmd and waits for it, killing it when ctx ends. The
-// context bounds the run; no other timeout applies.
-func runSelftestCommand(ctx context.Context, cmd *exec.Cmd) error {
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	if err := cmd.Start(); err != nil {
-		return fmt.Errorf("start self-test command: %w", err)
-	}
-	done := make(chan error, 1)
-	go func() { done <- cmd.Wait() }()
-	select {
-	case err := <-done:
-		return err
-	case <-ctx.Done():
-		if cmd.Process != nil {
-			_ = cmd.Process.Kill()
-		}
-		<-done
-		return ctx.Err()
-	}
 }

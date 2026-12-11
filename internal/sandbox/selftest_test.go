@@ -88,6 +88,7 @@ type enforcementTestHarness struct {
 	wrapped  int
 	released int
 
+	releaseCh  chan struct{} // optional: signaled after each policy release
 	wrapErr    error
 	wrapErrRun int // runs that wrap successfully before wrapErr applies
 	nameErr    error
@@ -208,6 +209,12 @@ func (h *enforcementTestHarness) wrap(cmd *exec.Cmd, readOnly bool) (*exec.Cmd, 
 	}
 	h.sbx.trackMXCRelease(wrapped, func() error {
 		h.released++
+		if h.releaseCh != nil {
+			select {
+			case h.releaseCh <- struct{}{}:
+			default:
+			}
+		}
 		return nil
 	})
 	h.wrapped++
@@ -219,26 +226,29 @@ func (h *enforcementTestHarness) run(ctx context.Context, cmd *exec.Cmd) error {
 	_, held := h.sbx.mxcPolicyReleases[cmd]
 	h.sbx.tmpMu.Unlock()
 	if !held {
-		h.t.Fatalf("seal for %q was released before Wait", cmd.Path)
+		h.t.Errorf("seal for %q was released before Wait", cmd.Path)
 	}
 	if err := ctx.Err(); err != nil {
 		return err
 	}
 	index := len(h.calls) - 1
 	if index < 0 || index >= len(h.results) {
-		h.t.Fatalf("unexpected run %d for %q", index, cmd.Path)
+		h.t.Errorf("unexpected run %d for %q", index, cmd.Path)
+		return errors.New("harness: unexpected self-test run")
 	}
 	result := h.results[index]
 	if result.create != "" {
 		probe := h.calls[index].args[3]
 		file, err := os.OpenFile(probe, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 		if err != nil {
-			h.t.Fatalf("create fixture file: %v", err)
+			h.t.Errorf("create fixture file: %v", err)
+			return errors.New("harness: create fixture file")
 		}
 		_, writeErr := file.WriteString(result.create)
 		closeErr := file.Close()
 		if writeErr != nil || closeErr != nil {
-			h.t.Fatalf("write fixture file: %v, close: %v", writeErr, closeErr)
+			h.t.Errorf("write fixture file: %v, close: %v", writeErr, closeErr)
+			return errors.New("harness: write fixture file")
 		}
 	}
 	if result.stdout != "" {
@@ -265,16 +275,19 @@ func (h *enforcementTestHarness) run(ctx context.Context, cmd *exec.Cmd) error {
 	if result.ack {
 		var ack [1]byte
 		if cmd.Stdin == nil {
-			h.t.Fatalf("fixture has no stdin to acknowledge on")
+			h.t.Errorf("fixture has no stdin to acknowledge on")
+			return errors.New("harness: fixture has no stdin")
 		}
 		if file, ok := cmd.Stdin.(*os.File); ok {
 			_ = file.SetReadDeadline(time.Now().Add(5 * time.Second))
 		}
 		if _, err := io.ReadFull(cmd.Stdin, ack[:]); err != nil {
-			h.t.Fatalf("read acknowledgment: %v", err)
+			h.t.Errorf("read acknowledgment: %v", err)
+			return errors.New("harness: read acknowledgment")
 		}
 		if ack[0] != selftestAckByte {
-			h.t.Fatalf("acknowledgment = %#x, want %#x", ack[0], selftestAckByte)
+			h.t.Errorf("acknowledgment = %#x, want %#x", ack[0], selftestAckByte)
+			return errors.New("harness: wrong acknowledgment")
 		}
 	}
 	return result.err
