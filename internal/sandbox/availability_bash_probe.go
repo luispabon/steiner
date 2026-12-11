@@ -1,7 +1,6 @@
 package sandbox
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -185,7 +184,10 @@ func (s *Sandbox) runBashProbeAttempts(ctx context.Context, rt *mxcRuntime, bash
 	var result bashProbeResult
 	for attempts < bashProbeMaxAttempts {
 		attempts++
-		stderr := &bytes.Buffer{}
+		// Only the first line is reported, so the capture keeps a bounded
+		// prefix; selftestBuffer still accepts every byte, which keeps the
+		// helper's stderr draining to EOF instead of wedging the attempt.
+		stderr := &selftestBuffer{limit: selftestOutputLimit}
 		payload := bashProbePayload(bashPath, []string{bashProbeShellFlag, bashProbeShellExpr}, io.Discard, stderr)
 		result = runBashProbeLaunch(ctx, launch, mxcLaunchCommand(rt, payload, policyPath, digest, helperEnv), stderr)
 		if result.err != nil || result.timedOut || result.code != bashProbeDLLInitFailed {
@@ -210,7 +212,7 @@ func (s *Sandbox) runBashProbeAttempts(ctx context.Context, rt *mxcRuntime, bash
 // payload chain is broken. It never runs anything outside the sandbox.
 func (s *Sandbox) bashProbeGitDiagnosis(ctx context.Context, rt *mxcRuntime, policyPath, digest string, helperEnv []string, launch func(context.Context, *exec.Cmd) error, reason error) error {
 	gitPath := filepath.Join(rt.gitRoot, "cmd", "git.exe")
-	stderr := &bytes.Buffer{}
+	stderr := &selftestBuffer{limit: selftestOutputLimit}
 	payload := bashProbePayload(gitPath, []string{bashProbeGitFlag}, io.Discard, stderr)
 	result := runBashProbeLaunch(ctx, launch, mxcLaunchCommand(rt, payload, policyPath, digest, helperEnv), stderr)
 	if result.err != nil {
@@ -259,10 +261,11 @@ type bashProbeResult struct {
 }
 
 // runBashProbeLaunch runs one launch under its own bound and classifies how it
-// ended. Caller cancellation is returned as is; an expired bound and a payload
-// that ran and exited non-zero are capability failures; a helper that never
-// started stays a hard error.
-func runBashProbeLaunch(ctx context.Context, launch func(context.Context, *exec.Cmd) error, template *exec.Cmd, stderr *bytes.Buffer) bashProbeResult {
+// ended. stderr is the bounded capture of the payload's stderr. Caller
+// cancellation is returned as is; an expired bound and a payload that ran and
+// exited non-zero are capability failures; a helper that never started stays a
+// hard error.
+func runBashProbeLaunch(ctx context.Context, launch func(context.Context, *exec.Cmd) error, template *exec.Cmd, stderr *selftestBuffer) bashProbeResult {
 	runCtx, cancel := context.WithTimeout(ctx, bashProbeDeadline)
 	defer cancel()
 	err := launch(runCtx, template)
@@ -272,7 +275,7 @@ func runBashProbeLaunch(ctx context.Context, launch func(context.Context, *exec.
 	if ctxErr := ctx.Err(); ctxErr != nil {
 		return bashProbeResult{err: ctxErr}
 	}
-	detail := mxcProbeDetail(stderr.Bytes())
+	detail := mxcProbeDetail([]byte(stderr.String()))
 	if runCtx.Err() != nil {
 		return bashProbeResult{timedOut: true, detail: detail}
 	}
