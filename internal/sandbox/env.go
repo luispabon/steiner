@@ -142,36 +142,78 @@ func newEnvPolicy(passthroughAll bool, extra []string) EnvPolicy {
 	return EnvPolicy{PassthroughAll: passthroughAll, Extra: trimmed}
 }
 
-// FilterEnv filters os.Environ()-style KEY=VALUE pairs through the allowlist,
-// as extended by policy. HOME passes through unchanged.
-//
-// A nil env means "no environment" and is returned as nil unchanged — this is
-// not "inherit the host environment". Callers that want host inheritance must
-// pass os.Environ() explicitly; conflating the two is what let the sandbox's
-// allowlist go unenforced for every built-in tool before this was fixed.
+// sandboxEnv adds the scoped Git settings to an already filtered environment.
+// Inherited GIT_CONFIG_COUNT/GIT_CONFIG_KEY_*/GIT_CONFIG_VALUE_* entries that
+// the allowlist dropped are restored unless the filtered environment already
+// sets the same name, so explicit entries win, and the two sandbox defaults are
+// appended above the existing count.
 func sandboxEnv(env, inherited []string, scoped bool) []string {
+	return sandboxEnvFor(false, env, inherited, scoped)
+}
+
+// sandboxEnvFor is sandboxEnv with the name comparison chosen by foldCase. The
+// Windows MXC policy environment passes true because Windows env names are
+// case-insensitive: a mixed-case inherited Git config entry is restored, an
+// explicit entry wins whatever its spelling, and the generated indices start
+// above the effective count, which for a duplicated name is the last value.
+// One case-insensitive name can still hold several restored entries; the
+// Windows policy environment normalization collapses them so the last value
+// wins.
+func sandboxEnvFor(foldCase bool, env, inherited []string, scoped bool) []string {
 	if !scoped {
 		return env
 	}
-	for _, entry := range inherited {
-		key, _, ok := strings.Cut(entry, "=")
-		if !ok || (key != "GIT_CONFIG_COUNT" && !strings.HasPrefix(key, "GIT_CONFIG_KEY_") && !strings.HasPrefix(key, "GIT_CONFIG_VALUE_")) {
-			continue
+	gitConfigName := func(key string) bool {
+		if foldCase {
+			key = strings.ToUpper(key)
 		}
-		present := false
-		for _, filtered := range env {
-			if strings.HasPrefix(filtered, key+"=") {
-				present = true
-				break
+		return key == "GIT_CONFIG_COUNT" || strings.HasPrefix(key, "GIT_CONFIG_KEY_") || strings.HasPrefix(key, "GIT_CONFIG_VALUE_")
+	}
+	hasName := func(entries []string, name string) bool {
+		for _, entry := range entries {
+			key, _, ok := strings.Cut(entry, "=")
+			if ok && (key == name || (foldCase && strings.EqualFold(key, name))) {
+				return true
 			}
 		}
-		if !present {
+		return false
+	}
+	explicit := env
+	for _, entry := range inherited {
+		key, _, ok := strings.Cut(entry, "=")
+		if !ok || !gitConfigName(key) {
+			continue
+		}
+		if foldCase {
+			// Every spelling joins the environment so the last inherited value
+			// wins, matching how Windows resolves a duplicated name.
+			if !hasName(explicit, key) {
+				env = append(env, entry)
+			}
+			continue
+		}
+		if !hasName(env, key) {
 			env = append(env, entry)
 		}
 	}
 	count := 0
 	for _, entry := range env {
-		if key, value, ok := strings.Cut(entry, "="); ok && key == "GIT_CONFIG_COUNT" {
+		key, value, ok := strings.Cut(entry, "=")
+		if !ok {
+			continue
+		}
+		if foldCase {
+			// An unusable last value falls back to zero, never to an earlier
+			// declaration the process would not resolve.
+			if strings.EqualFold(key, "GIT_CONFIG_COUNT") {
+				count = 0
+				if n, err := strconv.Atoi(value); err == nil && n > 0 {
+					count = n
+				}
+			}
+			continue
+		}
+		if key == "GIT_CONFIG_COUNT" {
 			if n, err := strconv.Atoi(value); err == nil && n > count {
 				count = n
 			}
@@ -183,7 +225,13 @@ func sandboxEnv(env, inherited []string, scoped bool) []string {
 
 // FilterEnv filters os.Environ()-style KEY=VALUE pairs through the allowlist
 // for the current platform. Windows matches names and policy rules
-// case-insensitively; other platforms match exactly.
+// case-insensitively; other platforms match exactly. HOME passes through
+// unchanged.
+//
+// A nil env means "no environment" and is returned as nil unchanged — this is
+// not "inherit the host environment". Callers that want host inheritance must
+// pass os.Environ() explicitly; conflating the two is what let the sandbox's
+// allowlist go unenforced for every built-in tool before this was fixed.
 func FilterEnv(env []string, policy EnvPolicy) []string {
 	return filterEnvFor(runtime.GOOS, env, policy)
 }
@@ -257,6 +305,28 @@ func hasEnvFold(env []string, name string) bool {
 		}
 	}
 	return false
+}
+
+// normalizeWindowsEnv keeps one entry per case-insensitive name, the last one,
+// because that is the value a Windows child process resolves. The surviving
+// entry keeps its spelling and value text byte for byte. Only literal names are
+// compared: GIT_CONFIG_KEY_1 and GIT_CONFIG_KEY_01 are different variables and
+// both survive, and entries without '=' name no variable and are kept as is.
+func normalizeWindowsEnv(env []string) []string {
+	last := make(map[string]int, len(env))
+	for i, entry := range env {
+		if name, _, ok := strings.Cut(entry, "="); ok {
+			last[strings.ToUpper(name)] = i
+		}
+	}
+	out := make([]string, 0, len(env))
+	for i, entry := range env {
+		name, _, ok := strings.Cut(entry, "=")
+		if !ok || last[strings.ToUpper(name)] == i {
+			out = append(out, entry)
+		}
+	}
+	return out
 }
 
 // isAllowedName reports whether the env var key should be passed through,

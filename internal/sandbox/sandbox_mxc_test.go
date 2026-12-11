@@ -453,6 +453,110 @@ func TestWrapMXCEnv(t *testing.T) {
 	}
 }
 
+func TestMXCPolicyEnv_ScopedGitConfigWindows(t *testing.T) {
+	s := mxcTestSandbox()
+	scope := mxcTestScope()
+	s.scope = &scope
+	inherited := []string{
+		`PATH=C:\Windows`,
+		`Git_Config_Count=1`,
+		`git_config_key_0=user.name`,
+		`Git_Config_Value_0=me`,
+	}
+	extra := []string{
+		`GIT_CONFIG_COUNT=2`,
+		`GIT_CONFIG_KEY_0=alias.name`,
+		`git_config_value_1=checkout`,
+		`GIT_CONFIG_KEY_1=alias.co`,
+	}
+	env := s.mxcPolicyEnv(inherited, extra)
+	privateCache := privateCacheDir(filepath.Join(s.root, ".steiner", "home"))
+	for name, count := range envFoldCounts(env) {
+		if count != 1 {
+			t.Errorf("%s is set %d times, want 1 in %q", name, count, env)
+		}
+	}
+	for name, want := range map[string]string{
+		// The caller's later entry wins the case-insensitive name over both the
+		// recovered count and the generated one.
+		"GIT_CONFIG_COUNT": "2",
+		"GIT_CONFIG_KEY_0": "alias.name",
+		// A recovered value keeps its inherited spelling and text.
+		"GIT_CONFIG_VALUE_0": "me",
+		// The caller's later value overrides the generated default at the same
+		// index, and the generated defaults start above the recovered count.
+		"GIT_CONFIG_KEY_1":   "alias.co",
+		"GIT_CONFIG_VALUE_1": "checkout",
+		"GIT_CONFIG_KEY_2":   "maintenance.auto",
+		"GIT_CONFIG_VALUE_2": "false",
+		"TEMP":               mxcWrapTestTmpDir,
+		"TMP":                mxcWrapTestTmpDir,
+		"XDG_CACHE_HOME":     privateCache + `\xdg`,
+		"GOCACHE":            privateCache + `\go-build`,
+	} {
+		if got, count := lookupEnvFold(env, name); count != 1 || got != want {
+			t.Errorf("%s = %q (count %d), want %q in %q", name, got, count, want, env)
+		}
+	}
+	if got := env[len(env)-len(extra):]; !slices.Equal(got, extra) {
+		t.Errorf("caller entries are not last: %q, want %q", got, extra)
+	}
+}
+
+func TestMXCPolicyEnv_UsesLastEffectiveCount(t *testing.T) {
+	s := mxcTestSandbox()
+	scope := mxcTestScope()
+	s.scope = &scope
+	inherited := []string{`PATH=C:\Windows`, `GIT_CONFIG_COUNT=5`, `git_config_count=1`}
+	env := s.mxcPolicyEnv(inherited, nil)
+	if got, count := lookupEnvFold(env, "GIT_CONFIG_COUNT"); count != 1 || got != "3" {
+		t.Fatalf("GIT_CONFIG_COUNT = %q (count %d), want 3 once in %q", got, count, env)
+	}
+	for name, want := range map[string]string{
+		"GIT_CONFIG_KEY_1":   "gc.auto",
+		"GIT_CONFIG_VALUE_1": "0",
+		"GIT_CONFIG_KEY_2":   "maintenance.auto",
+		"GIT_CONFIG_VALUE_2": "false",
+	} {
+		if got, count := lookupEnvFold(env, name); count != 1 || got != want {
+			t.Errorf("%s = %q (count %d), want %q in %q", name, got, count, want, env)
+		}
+	}
+	for _, name := range []string{"GIT_CONFIG_KEY_5", "GIT_CONFIG_VALUE_5", "GIT_CONFIG_KEY_6", "GIT_CONFIG_VALUE_6"} {
+		if _, count := lookupEnvFold(env, name); count != 0 {
+			t.Errorf("stale %s survived in %q", name, env)
+		}
+	}
+}
+
+func TestMXCPolicyEnv_UnscopedNormalizesCase(t *testing.T) {
+	s := mxcTestSandbox()
+	inherited := []string{`Path=C:\bin`, `PATH=C:\Windows`, `TEMP=C:\host\temp`, `temp=C:\host\temp2`}
+	extra := []string{`GIT_TERMINAL_PROMPT=1`, `git_terminal_prompt=0`}
+	env := s.mxcPolicyEnv(inherited, extra)
+	for name, count := range envFoldCounts(env) {
+		if count != 1 {
+			t.Errorf("%s is set %d times, want 1 in %q", name, count, env)
+		}
+	}
+	if _, count := lookupEnvFold(env, "GIT_CONFIG_COUNT"); count != 0 {
+		t.Errorf("unscoped environment gained Git config entries: %q", env)
+	}
+	for name, want := range map[string]string{
+		"PATH":                `C:\Windows`,
+		"GIT_TERMINAL_PROMPT": "0",
+		"TEMP":                mxcWrapTestTmpDir,
+		"TMP":                 mxcWrapTestTmpDir,
+	} {
+		if got, count := lookupEnvFold(env, name); count != 1 || got != want {
+			t.Errorf("%s = %q (count %d), want %q in %q", name, got, count, want, env)
+		}
+	}
+	if slices.Contains(env, `GIT_TERMINAL_PROMPT=1`) {
+		t.Errorf("the earlier caller entry survived normalization: %q", env)
+	}
+}
+
 func TestWrapMXCNilEnvDoesNotInheritUnfiltered(t *testing.T) {
 	t.Setenv("MXC_TEST_SECRET", "leak")
 	s := mxcTestSandbox()
