@@ -287,13 +287,14 @@ func runOneshotTask(cmd *cobra.Command, flags *cliFlags, task string) error {
 
 	sessionDate := prompt.NewSessionDate(time.Now())
 	orch, err := newOneshotOrchestrator(oneshot.Dependencies{
-		ProjectRoot:   rt.projectRoot,
-		Identity:      identity,
-		Task:          task,
-		Config:        rt.cfg,
-		SessionStore:  rt.sessionStore,
-		SandboxStatus: rt.sandboxStatus,
-		SandboxDetail: rt.sandboxDetail,
+		ProjectRoot:         rt.projectRoot,
+		Identity:            identity,
+		Task:                task,
+		Config:              rt.cfg,
+		SessionStore:        rt.sessionStore,
+		SandboxStatus:       rt.sandboxStatus,
+		SandboxDetail:       rt.sandboxDetail,
+		SandboxActiveNotice: activeSandboxNotice(rt.cfg, rt.sandboxStatus),
 		RunnerFactory: phaseRunnerFactory{
 			sandboxStatus: rt.sandboxStatus,
 			sandboxDetail: detail,
@@ -346,14 +347,15 @@ func runOneshotResume(cmd *cobra.Command, flags *cliFlags, resumeID string) erro
 	identity := oneshot.RunIdentity{ID: manifest.RunID, Slug: manifest.Slug}
 	sessionDate := prompt.NewSessionDate(time.Now())
 	orch, err := newOneshotOrchestrator(oneshot.Dependencies{
-		ProjectRoot:   rt.projectRoot,
-		Identity:      identity,
-		Task:          manifest.Task,
-		Config:        rt.cfg,
-		ManifestStore: store,
-		SessionStore:  rt.sessionStore,
-		SandboxStatus: rt.sandboxStatus,
-		SandboxDetail: rt.sandboxDetail,
+		ProjectRoot:         rt.projectRoot,
+		Identity:            identity,
+		Task:                manifest.Task,
+		Config:              rt.cfg,
+		ManifestStore:       store,
+		SessionStore:        rt.sessionStore,
+		SandboxStatus:       rt.sandboxStatus,
+		SandboxDetail:       rt.sandboxDetail,
+		SandboxActiveNotice: activeSandboxNotice(rt.cfg, rt.sandboxStatus),
 		RunnerFactory: phaseRunnerFactory{
 			sandboxStatus: rt.sandboxStatus,
 			sandboxDetail: detail,

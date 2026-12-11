@@ -409,12 +409,28 @@ func emitSandboxEnvWarning(cfg config.Config, status string, events output.Event
 	}
 }
 
-// emitSandboxWarning emits a SandboxStatusEvent when sandbox is not active and
+// activeSandboxNotice resolves the notice for a decided status. Only an active
+// sandbox discloses anything, and only on Windows.
+func activeSandboxNotice(cfg config.Config, status string) string {
+	if status != "active" {
+		return ""
+	}
+	return sandbox.ActiveNotice(runtime.GOOS, cfg.Permissions.Docker)
+}
+
+// emitSandboxWarning emits a SandboxStatusEvent when an active sandbox has a
+// notice to disclose, when the sandbox is not active and
 // WarningOnUnsupportedPlatform is enabled, and independently when the sandbox
 // is active but env_passthrough_all disables the credential barrier.
-func emitSandboxWarning(cfg config.Config, status, detail string, events output.EventSink) {
+func emitSandboxWarning(cfg config.Config, status, detail, activeNotice string, events output.EventSink) {
 	emitSandboxEnvWarning(cfg, status, events)
-	if status == "active" || !cfg.Sandbox.WarningOnUnsupportedPlatform {
+	if status == "active" {
+		if activeNotice != "" {
+			events.Emit(output.NewSandboxStatusEvent(status, activeNotice))
+		}
+		return
+	}
+	if !cfg.Sandbox.WarningOnUnsupportedPlatform {
 		return
 	}
 	var msg string

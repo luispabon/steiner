@@ -18,7 +18,7 @@ func IsSupportedPlatform() bool {
 func PrereqCheck() error {
 	if runtime.GOOS != "linux" {
 		return fmt.Errorf(
-			"unsupported platform: bubblewrap requires Linux, current OS is %s",
+			"unsupported platform: the sandbox supports Linux (bubblewrap) and Windows (MXC), current OS is %s",
 			runtime.GOOS,
 		)
 	}

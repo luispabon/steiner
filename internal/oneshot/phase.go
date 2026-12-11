@@ -59,20 +59,24 @@ type InterruptFactory func(parent context.Context) (context.Context, context.Can
 
 // Dependencies captures the orchestrator inputs for an autonomous run.
 type Dependencies struct {
-	ProjectRoot      string
-	SandboxStatus    string
-	SandboxDetail    string
-	HostGitEnv       []string
-	Identity         RunIdentity
-	Task             string
-	Config           config.Config
-	ManifestStore    *ManifestStore
-	SessionStore     SessionStore
-	RunnerFactory    PhaseRunnerFactory
-	Events           output.EventSink
-	RegisterControl  func(PhaseControl) (release func())
-	InterruptFactory InterruptFactory
-	RunLockFactory   func(projectRoot string, identity RunIdentity) (*RunLock, error)
+	ProjectRoot   string
+	SandboxStatus string
+	SandboxDetail string
+	// SandboxActiveNotice is the resolved active-sandbox disclosure emitted
+	// once before the phases; SandboxDetail stays the reason for a non-active
+	// status.
+	SandboxActiveNotice string
+	HostGitEnv          []string
+	Identity            RunIdentity
+	Task                string
+	Config              config.Config
+	ManifestStore       *ManifestStore
+	SessionStore        SessionStore
+	RunnerFactory       PhaseRunnerFactory
+	Events              output.EventSink
+	RegisterControl     func(PhaseControl) (release func())
+	InterruptFactory    InterruptFactory
+	RunLockFactory      func(projectRoot string, identity RunIdentity) (*RunLock, error)
 }
 
 // Orchestrator owns the outer oneshot phase loop.

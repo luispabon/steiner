@@ -25,7 +25,7 @@ All flags except `--resume` are accepted by every subcommand, though most only a
 | `--exec` | Run a single request and exit. See [Single-request mode](#single-request-mode). |
 | `--max-turns <n>` | Maximum agent turns in `--exec` mode. `0` (the default) uses `limits.max_turns` from the [`limits` block](configuration.md#limits-block). |
 | `--enable-streaming` | Stream responses in `--exec` mode. Without it, Steiner waits for each complete response. |
-| `--unsafe` | Disable the sandbox for tool execution. See [Sandboxing](sandboxing.md). |
+| `--unsafe` | Disable the tool sandbox. See [Sandboxing](sandboxing.md). |
 | `--trust-project-config` | Trust this project's config for this run without prompting. Trust is not saved. |
 | `--verbose` | Set the log level to `debug`. |
 | `--log-file <path>` | Write full session logs to this file, plus related log files next to it. Overrides the [`logging` block](configuration.md#logging-block). The logs may contain prompts, file contents and tool output; treat them as sensitive. |

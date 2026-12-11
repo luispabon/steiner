@@ -37,6 +37,12 @@ On Windows, Steiner uses the native MXC backend when the host supports it. Start
 
 Path policy for the built-in file tools, plan-mode `mutate` limits, and MCP approval still apply without the sandbox.
 
+## Windows
+
+When the Windows sandbox is active, startup prints `sandbox active (Microsoft MXC)`. Microsoft documents four required diagnostic event types per execution (start, end, error and process exit) that exclude commands, paths, environment and output, with no opt-out short of disabling the sandbox; Steiner shows that disclosure in the notice, and network transmission was not verified. The startup sequence and unavailable reasons are described under [Platform support and fallback](#platform-support-and-fallback).
+
+With the default `permissions.docker: false`, the notice adds `Docker access is not restricted on Windows.` The setting is neither enforced nor verified on Windows, and Steiner adds no Docker-specific grant or block, so Docker access from the sandbox is unrestricted. Run Steiner under Linux or WSL2, where `bubblewrap` masks Docker sockets, when Docker isolation matters.
+
 ## Turning the sandbox off
 
 ```bash

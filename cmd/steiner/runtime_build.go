@@ -240,7 +240,7 @@ func buildRuntimeWithOptions(ctx context.Context, cmd *cobra.Command, flags *cli
 		if flags.modelRequirement == requireOneshotModels {
 			emitSandboxEnvWarning(cfg, status, events)
 		} else {
-			emitSandboxWarning(cfg, status, detail, events)
+			emitSandboxWarning(cfg, status, detail, activeSandboxNotice(cfg, status), events)
 		}
 	}
 	emitProjectContextDeprecationWarning(cfg, events)

@@ -112,7 +112,7 @@ func TestPrereqCheck_ErrorMessage(t *testing.T) {
 // where it rejects the host before consulting the bwrap lookup and probe.
 func assertUnsupportedPlatform(t *testing.T) {
 	t.Helper()
-	want := fmt.Sprintf("unsupported platform: bubblewrap requires Linux, current OS is %s", runtime.GOOS)
+	want := fmt.Sprintf("unsupported platform: the sandbox supports Linux (bubblewrap) and Windows (MXC), current OS is %s", runtime.GOOS)
 	if err := PrereqCheck(); err == nil || err.Error() != want {
 		t.Fatalf("PrereqCheck() = %v, want %q", err, want)
 	}

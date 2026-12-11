@@ -154,6 +154,12 @@ func (o *Orchestrator) phaseRuntimeContext(ctx context.Context, worktreePath, ho
 }
 
 func (o *Orchestrator) emitSandboxStatus(status, detail string) {
+	if status == "active" {
+		if notice := o.deps.SandboxActiveNotice; notice != "" && o.deps.Events != nil {
+			o.deps.Events.Emit(output.NewSandboxStatusEvent(status, notice))
+		}
+		return
+	}
 	if status != "bypassed" && status != "unavailable" {
 		return
 	}
