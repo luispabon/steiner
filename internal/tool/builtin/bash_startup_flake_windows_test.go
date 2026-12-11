@@ -32,12 +32,21 @@ func TestWindowsBashStartupFlakeRelayHelper(t *testing.T) {
 // helper, and the notice names the startup flake. The opaque launcher hop is
 // left to the sandbox end-to-end run.
 func TestWindowsBashSessionPreservesSentinelStatus(t *testing.T) {
+	// The session resolves its launch before the wrapper replaces the command,
+	// so point the explicit path override at this test executable: resolution
+	// then needs no Git for Windows install, and a non-bash.exe name skips the
+	// Git-root remap.
+	helperPath, err := os.Executable()
+	if err != nil {
+		t.Fatalf("test executable: %v", err)
+	}
 	var launches atomic.Int32
 	s := NewBashSession()
+	s.BashPath = helperPath
 	s.ownStreams = true
 	s.CommandWrapper = func(*exec.Cmd) (*exec.Cmd, error) {
 		launches.Add(1)
-		helper := exec.CommandContext(context.Background(), os.Args[0], "-test.run=^TestWindowsBashStartupFlakeRelayHelper$")
+		helper := exec.CommandContext(context.Background(), helperPath, "-test.run=^TestWindowsBashStartupFlakeRelayHelper$")
 		helper.Env = append(os.Environ(), "STEINER_BASH_FLAKE_HELPER=1")
 		return helper, nil
 	}
@@ -56,6 +65,10 @@ func TestWindowsBashSessionPreservesSentinelStatus(t *testing.T) {
 	if markerSeen {
 		t.Error("stdout marker reported, want none")
 	}
+	evidence := s.markerEvidenceState()
+	if evidence != bashMarkerAbsent {
+		t.Errorf("marker evidence = %v, want a positively absent marker", evidence)
+	}
 	if !naturalExit {
 		t.Error("natural exit = false, want the helper's own status")
 	}
@@ -67,7 +80,7 @@ func TestWindowsBashSessionPreservesSentinelStatus(t *testing.T) {
 	}
 
 	want := "[" + bashStartupFlakeMessage + "]"
-	if got := bashSessionFailureNotice(runtime.GOOS, true, markerSeen, naturalExit, status, "cause"); got != want {
+	if got := bashSessionFailureNotice(runtime.GOOS, true, bashMarkerSeenOrUnknown(evidence), naturalExit, status, "cause"); got != want {
 		t.Errorf("notice = %q, want %q", got, want)
 	}
 }
