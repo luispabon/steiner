@@ -35,21 +35,29 @@ type Sandbox struct {
 	bwrapErr  error  // non-nil when bwrap could not be resolved
 
 	// mxc is the verified Windows launch context. It is nil until startup
-	// attaches one, so the unwired backend keeps the legacy behaviour.
+	// attaches one, so the unwired backend keeps the legacy behaviour. tmpMu
+	// guards the pointer; it stays attached after Cleanup so a later wrap keeps
+	// the MXC route and fails closed.
 	mxc *mxcRuntime
 
-	resourceMu        sync.Mutex
-	commandResources  map[*exec.Cmd]*sshOverlay
-	mxcPolicyReleases map[*exec.Cmd]func() error
+	resourceMu       sync.Mutex
+	commandResources map[*exec.Cmd]*sshOverlay
 
+	// tmpMu owns the session tmp dir and the MXC lifecycle: admission, the
+	// registered policy releases, the MXC owner count and the one final
+	// teardown. No wrap, release, hook or teardown work runs with it held.
 	tmpMu                 sync.Mutex
 	tmpLock               *os.File        // held dir lock: flock on Linux, owner handle on Windows
 	tmpLiveness           filelock.Handle // separate liveness lock file on Windows, nil elsewhere
 	tmpLocksDir           string          // protected dir holding the Windows lock files, empty when unwired
 	tmpLockUnsupported    bool            // platform has no advisory directory lock
-	tmpClosed             bool            // Cleanup already ran
+	tmpClosed             bool            // Cleanup closed admission
 	tmpWarned             bool            // reprovision handler already fired
 	tmpReprovisionHandler func(string)
+	mxcPolicyReleases     map[*exec.Cmd]func() error // releases a wrapped command still owns
+	mxcOwners             int                        // admitted wraps, registered policies and releases in progress
+	mxcTeardown           mxcTeardownState           // final teardown progress
+	mxcTeardownErr        error                      // result of the completed final teardown
 }
 
 // New creates a Sandbox. rootDir, workDir, userHome, and tmpDir must be absolute paths.
@@ -250,7 +258,7 @@ func (s *Sandbox) WrapCommandMode(cmd *exec.Cmd, readOnlyProject bool) (*exec.Cm
 // runtime routes the call to the Windows wrapper; it never falls back to the
 // Linux backend or to running unsandboxed.
 func (s *Sandbox) WrapCommandModeEnv(cmd *exec.Cmd, readOnlyProject bool, extraEnv []string) (*exec.Cmd, error) {
-	if s.mxc != nil {
+	if s.attachedRuntime() != nil {
 		return s.wrapMXC(cmd, readOnlyProject, extraEnv)
 	}
 	if err := s.validateWrap(readOnlyProject); err != nil {
@@ -311,7 +319,7 @@ func (s *Sandbox) validateWrap(readOnlyProject bool) error {
 	}
 	// An attached MXC runtime owns the Windows backend, where bwrap is never
 	// resolved. Any other state keeps the Linux fail-closed check.
-	if s.mxc == nil && s.bwrapErr != nil {
+	if s.attachedRuntime() == nil && s.bwrapErr != nil {
 		return fmt.Errorf("sandbox enabled but unavailable: %w", s.bwrapErr)
 	}
 	if s.scope != nil {
@@ -370,7 +378,11 @@ func (s *Sandbox) trackCommandResources(cmd *exec.Cmd, overlay *sshOverlay) {
 
 // ReleaseCommandResources closes files owned by a wrapped command. The wrapped
 // command is the tracking key, so callers must pass it rather than a rebuilt
-// copy. Each resource is released once; later calls are no-ops.
+// copy. Each resource is released once; later calls are no-ops. An MXC policy
+// release keeps its owner counted until it returns, so cleanup cannot tear the
+// held runtime down under it; the last owner after cleanup performs the
+// deferred teardown, and its failures are logged because this call cannot
+// return them.
 func (s *Sandbox) ReleaseCommandResources(cmd *exec.Cmd) {
 	if cmd == nil {
 		return
@@ -378,23 +390,36 @@ func (s *Sandbox) ReleaseCommandResources(cmd *exec.Cmd) {
 	s.resourceMu.Lock()
 	overlay := s.commandResources[cmd]
 	delete(s.commandResources, cmd)
+	s.resourceMu.Unlock()
+
+	s.tmpMu.Lock()
 	release := s.mxcPolicyReleases[cmd]
 	delete(s.mxcPolicyReleases, cmd)
-	s.resourceMu.Unlock()
+	s.tmpMu.Unlock()
+
 	if overlay != nil {
 		_ = overlay.Close()
 	}
-	if release != nil {
-		_ = release()
+	if release == nil {
+		return
+	}
+	if err := release(); err != nil {
+		slog.Warn("sandbox: release sealed mxc policy failed", "error", err)
+	}
+	if err := s.mxcOwnerFinished(); err != nil {
+		slog.Warn("sandbox: deferred mxc teardown failed", "error", err)
 	}
 }
 
+// trackMXCRelease records the release function of an admitted wrap. The caller
+// transfers the MXC owner it already holds to the registered policy, so the
+// owner count does not change here.
 func (s *Sandbox) trackMXCRelease(cmd *exec.Cmd, release func() error) {
 	if release == nil {
 		return
 	}
-	s.resourceMu.Lock()
-	defer s.resourceMu.Unlock()
+	s.tmpMu.Lock()
+	defer s.tmpMu.Unlock()
 	if s.mxcPolicyReleases == nil {
 		s.mxcPolicyReleases = make(map[*exec.Cmd]func() error)
 	}

@@ -146,9 +146,9 @@ func (h *enforcementTestHarness) wrap(cmd *exec.Cmd, readOnly bool) (*exec.Cmd, 
 }
 
 func (h *enforcementTestHarness) run(ctx context.Context, cmd *exec.Cmd) error {
-	h.sbx.resourceMu.Lock()
+	h.sbx.tmpMu.Lock()
 	_, held := h.sbx.mxcPolicyReleases[cmd]
-	h.sbx.resourceMu.Unlock()
+	h.sbx.tmpMu.Unlock()
 	if !held {
 		h.t.Fatalf("seal for %q was released before Wait", cmd.Path)
 	}
