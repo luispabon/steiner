@@ -90,21 +90,55 @@ func TestRenderDelegationTranscriptMatchesLegacyRandomized(t *testing.T) {
 	// three. The race build runs the first three transcripts of the normal
 	// sequence at all three widths.
 	const (
-		transcripts       = 60
-		transcriptsInRace = 3
+		transcripts           = 60
+		transcriptsInRace     = 3
+		transcriptTestBatches = 4
 	)
-	for iter := range transcriptsInRace * int(raceSeeds(transcripts/transcriptsInRace)) {
-		entries := randomDelegationTranscript(rng)
-		maxBodyLines := transcriptTestCaps[rng.IntN(len(transcriptTestCaps))]
-		b := newTranscriptTestBuffer(maxBodyLines)
-		dd := &delegationDisplayState{entries: entries}
+	type transcriptCase struct {
+		iter         int
+		entries      []delegationTranscriptEntry
+		maxBodyLines int
+	}
+	total := transcriptsInRace * int(raceSeeds(transcripts/transcriptsInRace))
+	cases := make([]transcriptCase, 0, total)
+	for iter := range total {
+		cases = append(cases, transcriptCase{
+			iter:         iter,
+			entries:      randomDelegationTranscript(rng),
+			maxBodyLines: transcriptTestCaps[rng.IntN(len(transcriptTestCaps))],
+		})
+	}
+
+	checkCase := func(t *testing.T, tc transcriptCase) {
+		t.Helper()
+		b := newTranscriptTestBuffer(tc.maxBodyLines)
+		dd := &delegationDisplayState{entries: tc.entries}
 		for _, width := range transcriptTestWidths {
 			got := b.renderDelegationTranscript(dd, width)
 			want := b.legacyRenderDelegationTranscript(dd, width)
 			if !reflect.DeepEqual(got, want) {
-				t.Fatalf("iter %d (entries=%d width=%d cap=%d):\ngot  %q\nwant %q", iter, len(entries), width, maxBodyLines, got, want)
+				t.Fatalf("iter %d (entries=%d width=%d cap=%d):\ngot  %q\nwant %q", tc.iter, len(tc.entries), width, tc.maxBodyLines, got, want)
 			}
 		}
+	}
+
+	// Race builds keep their three cases serial so race reports stay ordered;
+	// normal builds spread the cases over fixed interleaved batches.
+	if raceEnabled {
+		for _, tc := range cases {
+			checkCase(t, tc)
+		}
+		return
+	}
+	for batch := range transcriptTestBatches {
+		t.Run("batch"+strconv.Itoa(batch), func(t *testing.T) {
+			t.Parallel()
+			for _, tc := range cases {
+				if tc.iter%transcriptTestBatches == batch {
+					checkCase(t, tc)
+				}
+			}
+		})
 	}
 }
 
