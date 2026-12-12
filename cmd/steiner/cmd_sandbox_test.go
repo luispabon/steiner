@@ -4,9 +4,11 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -54,7 +56,7 @@ func stubSandboxCheckSteps(t *testing.T, stubs *sandboxCheckStubs) {
 		stubs.order = append(stubs.order, "build")
 		return stubs.sandbox, stubs.status, stubs.detail, stubs.buildErr
 	}
-	sandboxCheckLaunch = func(context.Context, *sandbox.Sandbox) error {
+	sandboxCheckLaunch = func(context.Context, *sandbox.Sandbox, io.Writer) error {
 		stubs.launchCalls++
 		stubs.order = append(stubs.order, "launch")
 		return stubs.launchErr
@@ -156,7 +158,7 @@ func TestReportSandboxCheckStatuses(t *testing.T) {
 			stubSandboxCheckSteps(t, stubs)
 
 			var out bytes.Buffer
-			err := reportSandboxCheck(context.Background(), &out, tc.sandbox, tc.status, tc.detail)
+			err := reportSandboxCheck(context.Background(), &out, io.Discard, tc.sandbox, tc.status, tc.detail)
 
 			if tc.wantExit == 0 {
 				if err != nil {
@@ -210,7 +212,7 @@ func TestReportSandboxCheckLaunchesBeforeReleasing(t *testing.T) {
 			stubSandboxCheckSteps(t, stubs)
 
 			var out bytes.Buffer
-			err := reportSandboxCheck(context.Background(), &out, stubs.sandbox, "active", "")
+			err := reportSandboxCheck(context.Background(), &out, io.Discard, stubs.sandbox, "active", "")
 
 			if !slices.Equal(stubs.order, []string{"launch", "cleanup"}) {
 				t.Fatalf("step order = %v, want the launch before the release", stubs.order)
@@ -455,47 +457,50 @@ func runSandboxCheckProcess(t *testing.T, dir string, env []string, args ...stri
 	return stdout.String(), stderr.String(), exitErr.ExitCode()
 }
 
-// sandboxCheckChildEnv builds the environment for a subprocess: the host
-// environment without the profile, temporary-directory and trust variables the
-// suite overrides, plus a temp profile under home and extra entries last.
+// sandboxCheckChildEnv builds a subprocess environment from an explicit
+// allowlist instead of inheriting the host's: a temp profile with its config,
+// cache, state and tmp dirs inside home, the entries the platform needs to
+// start a process, and the entries the test requests. Nothing else crosses over,
+// so no host credential or Steiner setting reaches the child.
 func sandboxCheckChildEnv(t *testing.T, home string, extra ...string) []string {
 	t.Helper()
-	skip := map[string]bool{
-		"HOME":                true,
-		"USERPROFILE":         true,
-		"APPDATA":             true,
-		"LOCALAPPDATA":        true,
-		"XDG_CONFIG_HOME":     true,
-		"XDG_STATE_HOME":      true,
-		"XDG_CACHE_HOME":      true,
-		"TMPDIR":              true,
-		"TMP":                 true,
-		"TEMP":                true,
-		trustProjectConfigEnv: true,
-		sandboxCheckHelperEnv: true,
-	}
-	env := make([]string, 0, len(os.Environ())+8)
-	for _, entry := range os.Environ() {
-		key, _, ok := strings.Cut(entry, "=")
-		if ok && skip[strings.ToUpper(key)] {
-			continue
-		}
-		env = append(env, entry)
-	}
 	tmpDir := filepath.Join(home, "tmp")
-	for _, dir := range []string{tmpDir, filepath.Join(home, ".config"), filepath.Join(home, ".local", "state"), filepath.Join(home, ".cache")} {
+	dirs := []string{
+		tmpDir,
+		filepath.Join(home, ".config"),
+		filepath.Join(home, ".local", "state"),
+		filepath.Join(home, ".cache"),
+	}
+	if runtime.GOOS == "windows" {
+		dirs = append(dirs, filepath.Join(home, "AppData", "Roaming"), filepath.Join(home, "AppData", "Local"))
+	}
+	for _, dir := range dirs {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			t.Fatalf("MkdirAll(%q) error = %v", dir, err)
 		}
 	}
-	env = append(env,
-		"HOME="+home,
-		"USERPROFILE="+home,
-		"XDG_CONFIG_HOME="+filepath.Join(home, ".config"),
-		"XDG_STATE_HOME="+filepath.Join(home, ".local", "state"),
-		"XDG_CACHE_HOME="+filepath.Join(home, ".cache"),
-		"TMPDIR="+tmpDir,
-	)
+
+	env := []string{
+		"HOME=" + home,
+		"XDG_CONFIG_HOME=" + filepath.Join(home, ".config"),
+		"XDG_STATE_HOME=" + filepath.Join(home, ".local", "state"),
+		"XDG_CACHE_HOME=" + filepath.Join(home, ".cache"),
+		"TMPDIR=" + tmpDir,
+	}
+	if runtime.GOOS == "windows" {
+		env = append(env,
+			"USERPROFILE="+home,
+			"APPDATA="+filepath.Join(home, "AppData", "Roaming"),
+			"LOCALAPPDATA="+filepath.Join(home, "AppData", "Local"),
+			"TEMP="+tmpDir,
+			"TMP="+tmpDir,
+		)
+		for _, name := range []string{"SystemRoot", "WINDIR"} {
+			if value, ok := os.LookupEnv(name); ok {
+				env = append(env, name+"="+value)
+			}
+		}
+	}
 	return append(env, extra...)
 }
 

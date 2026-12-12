@@ -3,7 +3,9 @@
 package main
 
 import (
+	"bytes"
 	"context"
+	"errors"
 	"io"
 	"os"
 	"os/exec"
@@ -11,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/luispabon/steiner/internal/config"
 	"github.com/luispabon/steiner/internal/sandbox"
@@ -47,6 +50,37 @@ func writeFakeBwrap(t *testing.T, recordPath string, breakLaunch bool) string {
 		t.Fatalf("write fake bwrap: %v", err)
 	}
 	return dir
+}
+
+// writeBlockingFakeBwrap writes a bwrap stand-in that records that it started
+// and then becomes one predictable long-lived command through a direct exec, so
+// the launch test cancels a started process without a grandchild or an inherited
+// pipe.
+func writeBlockingFakeBwrap(t *testing.T, markerPath string) string {
+	t.Helper()
+	dir := t.TempDir()
+	script := "#!/bin/sh\n" +
+		"printf 'started\\n' > " + shellQuote(markerPath) + "\n" +
+		"exec sleep 30\n"
+	if err := os.WriteFile(filepath.Join(dir, "bwrap"), []byte(script), 0o755); err != nil {
+		t.Fatalf("write blocking fake bwrap: %v", err)
+	}
+	return dir
+}
+
+// waitForStartedMarker waits until the stand-in's marker exists.
+func waitForStartedMarker(t *testing.T, markerPath string) {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		if _, err := os.Stat(markerPath); err == nil {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out waiting for the launch to start (%q)", markerPath)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
 }
 
 // shellQuote single-quotes value for a POSIX shell.
@@ -108,7 +142,7 @@ func TestLaunchSandboxCheckRunsThroughConfiguredSandbox(t *testing.T) {
 	t.Setenv("PATH", pathWithDir(writeFakeBwrap(t, record, false)))
 	root, sb := newLaunchTestSandbox(t, true)
 
-	if err := launchSandboxCheck(context.Background(), sb); err != nil {
+	if err := launchSandboxCheck(context.Background(), sb, io.Discard); err != nil {
 		t.Fatalf("launchSandboxCheck() error = %v", err)
 	}
 
@@ -131,15 +165,69 @@ func TestLaunchSandboxCheckReportsProbeFailure(t *testing.T) {
 	t.Setenv("PATH", pathWithDir(writeFakeBwrap(t, "", true)))
 	_, sb := newLaunchTestSandbox(t, true)
 
-	err := launchSandboxCheck(context.Background(), sb)
+	var stderr bytes.Buffer
+	err := launchSandboxCheck(context.Background(), sb, &stderr)
 
 	if err == nil {
 		t.Fatal("launchSandboxCheck() error = nil, want the failed launch")
 	}
-	for _, want := range []string{"run launch probe", "exit status 1", "simulated configured launch failure"} {
-		if !strings.Contains(err.Error(), want) {
-			t.Errorf("launchSandboxCheck() error = %v, want it to contain %q", err, want)
-		}
+	if !strings.Contains(err.Error(), "exit status 1") {
+		t.Errorf("launchSandboxCheck() error = %v, want the failed exit status", err)
+	}
+	if !strings.Contains(stderr.String(), "simulated configured launch failure") {
+		t.Errorf("stderr = %q, want bwrap's own diagnostic passed through", stderr.String())
+	}
+}
+
+// TestLaunchSandboxCheckCancelsStartedProbe cancels a running launch, then
+// asserts the context error and that the sandbox is still releasable.
+func TestLaunchSandboxCheckCancelsStartedProbe(t *testing.T) {
+	marker := filepath.Join(t.TempDir(), "started")
+	t.Setenv("PATH", pathWithDir(writeBlockingFakeBwrap(t, marker)))
+	_, sb := newLaunchTestSandbox(t, true)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	var stderr bytes.Buffer
+	done := make(chan error, 1)
+	go func() { done <- launchSandboxCheck(ctx, sb, &stderr) }()
+
+	waitForStartedMarker(t, marker)
+	cancel()
+
+	var err error
+	select {
+	case err = <-done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("launchSandboxCheck() did not return after cancellation")
+	}
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("launchSandboxCheck() error = %v, want context.Canceled", err)
+	}
+	if err := sb.Cleanup(); err != nil {
+		t.Fatalf("Cleanup() after a cancelled launch error = %v", err)
+	}
+}
+
+// TestLaunchSandboxCheckRespectsPreCancelledContext proves a context that is
+// already done starts nothing and returns the context error.
+func TestLaunchSandboxCheckRespectsPreCancelledContext(t *testing.T) {
+	marker := filepath.Join(t.TempDir(), "started")
+	t.Setenv("PATH", pathWithDir(writeBlockingFakeBwrap(t, marker)))
+	_, sb := newLaunchTestSandbox(t, true)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	err := launchSandboxCheck(ctx, sb, io.Discard)
+
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("launchSandboxCheck() error = %v, want context.Canceled", err)
+	}
+	if _, statErr := os.Stat(marker); !os.IsNotExist(statErr) {
+		t.Fatalf("stat(%q) = %v, want the cancelled launch to start nothing", marker, statErr)
+	}
+	if err := sb.Cleanup(); err != nil {
+		t.Fatalf("Cleanup() after a cancelled launch error = %v", err)
 	}
 }
 
@@ -147,7 +235,7 @@ func TestLaunchSandboxCheckFailsClosedWithoutBwrap(t *testing.T) {
 	t.Setenv("PATH", t.TempDir())
 	_, sb := newLaunchTestSandbox(t, true)
 
-	err := launchSandboxCheck(context.Background(), sb)
+	err := launchSandboxCheck(context.Background(), sb, io.Discard)
 
 	if err == nil || !strings.Contains(err.Error(), "sandbox enabled but unavailable") {
 		t.Fatalf("launchSandboxCheck() error = %v, want the fail-closed wrap error", err)
@@ -159,27 +247,13 @@ func TestLaunchSandboxCheckRefusesDisabledSandbox(t *testing.T) {
 	t.Setenv("PATH", pathWithDir(writeFakeBwrap(t, record, false)))
 	_, sb := newLaunchTestSandbox(t, false)
 
-	err := launchSandboxCheck(context.Background(), sb)
+	err := launchSandboxCheck(context.Background(), sb, io.Discard)
 
 	if err == nil || !strings.Contains(err.Error(), "is not enabled") {
 		t.Fatalf("launchSandboxCheck() error = %v, want a refusal instead of an unsandboxed run", err)
 	}
 	if invocations := readBwrapInvocations(t, record); len(invocations) != 0 {
 		t.Fatalf("bwrap invocations = %q, want none", invocations)
-	}
-}
-
-func TestLaunchSandboxCheckLeavesWindowsStartupAlone(t *testing.T) {
-	t.Cleanup(stubWindowsSandboxHost(t, true))
-	record := filepath.Join(t.TempDir(), "bwrap-calls")
-	t.Setenv("PATH", pathWithDir(writeFakeBwrap(t, record, false)))
-	_, sb := newLaunchTestSandbox(t, true)
-
-	if err := launchSandboxCheck(context.Background(), sb); err != nil {
-		t.Fatalf("launchSandboxCheck() error = %v, want nil on Windows", err)
-	}
-	if invocations := readBwrapInvocations(t, record); len(invocations) != 0 {
-		t.Fatalf("bwrap invocations = %q, want none: Windows startup owns its probes", invocations)
 	}
 }
 
@@ -243,7 +317,7 @@ func TestSandboxCheckFailsWhenConfiguredLaunchFails(t *testing.T) {
 	if strings.Contains(stdout, "sandbox active") {
 		t.Fatalf("stdout = %q, want no success output", stdout)
 	}
-	for _, want := range []string{"run launch probe", "simulated configured launch failure"} {
+	for _, want := range []string{"start sandbox:", "simulated configured launch failure"} {
 		if !strings.Contains(stderr, want) {
 			t.Fatalf("stderr = %q, want it to contain %q", stderr, want)
 		}

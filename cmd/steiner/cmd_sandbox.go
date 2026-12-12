@@ -1,14 +1,11 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
-	"strings"
 
 	"github.com/spf13/cobra"
 
@@ -22,7 +19,9 @@ import (
 const sandboxCheckUnavailableExit = 2
 
 // sandboxCheckBuild, sandboxCheckLaunch and sandboxCheckCleanup are the steps
-// the check drives; tests replace them.
+// the check drives; tests replace them. sandboxCheckLaunch is platform-specific:
+// Linux launches the configured sandbox, other platforms leave the launch to
+// startup.
 var (
 	sandboxCheckBuild   = buildRuntimeSandbox
 	sandboxCheckLaunch  = launchSandboxCheck
@@ -82,48 +81,22 @@ func runSandboxCheck(cmd *cobra.Command, flags *cliFlags) error {
 	if err != nil {
 		return fmt.Errorf("start sandbox: %w", err)
 	}
-	return reportSandboxCheck(ctx, cmd.OutOrStdout(), sb, status, detail)
-}
-
-// launchSandboxCheck runs one harmless command through the built sandbox so an
-// active Linux result covers the configured launch, not only construction.
-// Windows startup already runs its own launcher probe and enforcement self-test.
-func launchSandboxCheck(ctx context.Context, sb *sandbox.Sandbox) error {
-	if windowsSandboxHost() {
-		return nil
-	}
-	// WrapCommandMode returns the command unchanged for a disabled sandbox, so
-	// refuse before a launch could prove success by running unsandboxed.
-	if !sb.Enabled() {
-		return errors.New("start sandbox: the constructed sandbox is not enabled")
-	}
-	wrapped, err := sb.WrapCommandMode(exec.CommandContext(ctx, "true"), false)
-	if err != nil {
-		return fmt.Errorf("start sandbox: wrap launch probe: %w", err)
-	}
-	var stderr bytes.Buffer
-	wrapped.Stderr = &stderr
-	if err := wrapped.Run(); err != nil {
-		if msg := strings.TrimSpace(stderr.String()); msg != "" {
-			return fmt.Errorf("start sandbox: run launch probe: %w: %s", err, msg)
-		}
-		return fmt.Errorf("start sandbox: run launch probe: %w", err)
-	}
-	return nil
+	return reportSandboxCheck(ctx, cmd.OutOrStdout(), cmd.ErrOrStderr(), sb, status, detail)
 }
 
 // reportSandboxCheck prints the check result and returns the error the command
 // exits with: nil for an active sandbox, an unavailable status when the host or
 // configuration cannot sandbox, and a plain error for a broken or unreleased
 // sandbox. An active sandbox is launched and then released on every path, and
-// success is only reported once both steps returned.
-func reportSandboxCheck(ctx context.Context, w io.Writer, sb *sandbox.Sandbox, status, detail string) error {
+// success is only reported once both steps returned. The launch's own
+// diagnostics go to stderr.
+func reportSandboxCheck(ctx context.Context, stdout, stderr io.Writer, sb *sandbox.Sandbox, status, detail string) error {
 	switch status {
 	case "active":
 		if sb == nil {
 			return errors.New("check sandbox: no sandbox was constructed")
 		}
-		launchErr := sandboxCheckLaunch(ctx, sb)
+		launchErr := sandboxCheckLaunch(ctx, sb, stderr)
 		cleanupErr := sandboxCheckCleanup(sb)
 		if cleanupErr != nil {
 			cleanupErr = fmt.Errorf("release sandbox: %w", cleanupErr)
@@ -131,7 +104,7 @@ func reportSandboxCheck(ctx context.Context, w io.Writer, sb *sandbox.Sandbox, s
 		if err := errors.Join(launchErr, cleanupErr); err != nil {
 			return err
 		}
-		if _, err := fmt.Fprintln(w, "sandbox active"); err != nil {
+		if _, err := fmt.Fprintln(stdout, "sandbox active"); err != nil {
 			return fmt.Errorf("write sandbox status: %w", err)
 		}
 		return nil
