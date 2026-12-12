@@ -3,8 +3,6 @@ package session
 import (
 	"encoding/json"
 	"fmt"
-	"os"
-	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -623,12 +621,10 @@ func TestSubAgentOutputsJSONRoundTrip(t *testing.T) {
 }
 
 func TestSubAgentOutputsLegacyJSONStaysAbsent(t *testing.T) {
-	data, err := os.ReadFile(filepath.Join("testdata", "legacy_session_saved.json"))
-	if err != nil {
-		t.Fatalf("read legacy session: %v", err)
-	}
+	// A session file saved before the sub-agent output ledger existed.
+	const legacyJSON = `{"id":"legacy-golden-session","created_at":"2026-01-02T03:04:05Z","updated_at":"2026-01-02T04:04:05Z","title":"Legacy session","model":"claude-3-5-sonnet-20241022","model_ref":"claude/sonnet","model_provider":"anthropic","mode":"build","skills":["review"],"lineage":{"generations":[{"id":1,"summary_prefix":null,"messages":[{"role":"user","content":"old question"},{"role":"summary","content":"old summary"},{"role":"assistant","content":"old answer"}]}],"next_generation_id":2}}`
 	var legacy Session
-	if err := json.Unmarshal(data, &legacy); err != nil {
+	if err := json.Unmarshal([]byte(legacyJSON), &legacy); err != nil {
 		t.Fatalf("unmarshal legacy session: %v", err)
 	}
 	if legacy.SubAgentOutputs != nil {
