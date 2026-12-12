@@ -131,6 +131,38 @@ func openFilePickerForTest(t *testing.T, m *Model) *Model {
 	return settleFileIndex(t, m)
 }
 
+// openFilePickerAwaitIndex presses @ and delivers the completed index snapshot
+// and its first search without the pump's per-command deadline, which drops a
+// slow command's result instead of reporting it.
+func openFilePickerAwaitIndex(t *testing.T, m *Model) *Model {
+	t.Helper()
+	m, _ = updateModelCmds(t, m, tea.KeyPressMsg{Code: '@', Text: "@"})
+	if m.fileIndex == nil {
+		t.Fatal("no file index to settle")
+	}
+	timeout := time.After(30 * time.Second)
+	for m.fileIndex.Snapshot().Scanning {
+		select {
+		case <-m.fileIndex.Updates():
+		case <-timeout:
+			t.Fatal("index scan did not finish")
+		}
+	}
+	if snap := m.fileIndex.Snapshot(); snap.Err != nil {
+		t.Fatalf("index scan of %q failed: %v", m.fileIndex.Root(), snap.Err)
+	}
+	m = updateModel(t, m, fileIndexUpdatedMsg{idx: m.fileIndex, ok: true})
+	cmd := m.startFileSearch(m.filePicker.query)
+	if cmd == nil {
+		t.Fatal("expected a file search command once the index settled")
+	}
+	msg := cmd()
+	if msg == nil {
+		t.Fatal("expected a file search result once the index settled")
+	}
+	return updateModel(t, m, msg)
+}
+
 // filePickerSearchFixture writes a small tree with a nested directory, a file
 // name containing a space and a matching pair of Go files.
 func filePickerSearchFixture(t *testing.T) string {

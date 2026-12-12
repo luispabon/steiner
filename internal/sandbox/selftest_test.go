@@ -3,6 +3,7 @@ package sandbox
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"os"
@@ -133,6 +134,13 @@ func (h *enforcementTestHarness) bashPath() string {
 
 func (h *enforcementTestHarness) probePath() string {
 	return filepath.Join(h.root, selftestProbePrefix+h.stem)
+}
+
+// probePathQuoted returns the probe path the way the self-test quotes it with
+// %q, so assertions hold on every platform: Windows backslashes appear escaped
+// in the quoted form.
+func (h *enforcementTestHarness) probePathQuoted() string {
+	return fmt.Sprintf("%q", h.probePath())
 }
 
 func (h *enforcementTestHarness) frame(identity string) string {

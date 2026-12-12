@@ -3780,12 +3780,12 @@ func TestModelFilePicker_TabInsertsPath(t *testing.T) {
 	m = updateModel(t, m, tea.WindowSizeMsg{Width: 80, Height: 24})
 	t.Cleanup(m.closeFileIndex)
 
-	m = openFilePickerForTest(t, m)
+	m = openFilePickerAwaitIndex(t, m)
 	if !m.filePicker.IsOpen() {
 		t.Fatal("expected file picker to open")
 	}
-	if len(m.filePicker.candidates) == 0 {
-		t.Fatal("expected file picker candidates from fixture directory")
+	if got := m.filePicker.candidates; len(got) != 1 || got[0] != "fixture.txt" {
+		t.Fatalf("candidates = %v, want [fixture.txt] from %s", got, dir)
 	}
 
 	selected := m.filePicker.candidates[m.filePicker.selection]

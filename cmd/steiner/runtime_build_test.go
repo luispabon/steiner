@@ -735,7 +735,7 @@ func TestBuildRuntimeSandbox_Unavailable(t *testing.T) {
 		Sandbox: config.SandboxConfig{Enabled: true},
 	}
 
-	sb, status, _, err := buildRuntimeSandbox(&cfg, "/tmp", "/tmp", "/tmp", nil, runtimeBuildOptions{})
+	sb, status, _, err := buildRuntimeSandbox(&cfg, t.TempDir(), t.TempDir(), t.TempDir(), nil, runtimeBuildOptions{})
 	if err != nil {
 		t.Fatalf("expected nil error, got: %v", err)
 	}
