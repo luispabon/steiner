@@ -2,10 +2,12 @@ package lsp
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
 	"os/exec"
+	"runtime"
 	"sync"
 
 	"go.lsp.dev/jsonrpc2"
@@ -55,15 +57,25 @@ type processTree interface {
 func newTransport(handshakeCtx, processCtx context.Context, spec TransportSpec) (session, error) {
 	cmd := exec.CommandContext(processCtx, spec.Command, spec.Args...)
 	cmd.Env = spec.Env
+	releaseKey := cmd
 	if spec.Wrap != nil {
 		wrapped, err := spec.Wrap(cmd)
 		if err != nil {
 			return nil, fmt.Errorf("wrap server command: %w", err)
 		}
-		cmd = wrapped
+		if wrapped == nil {
+			// A nil result has no command to start and no admitted resources to
+			// release, so fail the spawn rather than start the original.
+			return nil, errors.New("wrap server command: wrapper returned no command")
+		}
+		// The wrapper's command stays the release key even when a replacement is
+		// started, and a replacement must keep processCtx's cancellation.
+		releaseKey = wrapped
+		if wrapped != cmd {
+			cmd = bindProcessContext(processCtx, wrapped)
+		}
 	}
-	release := onceRelease(spec.Release, cmd)
-	defer release()
+	release := onceRelease(spec.Release, releaseKey)
 	if spec.Stderr != nil {
 		cmd.Stderr = spec.Stderr
 	} else {
@@ -74,19 +86,31 @@ func newTransport(handshakeCtx, processCtx context.Context, spec TransportSpec) 
 
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
+		release()
 		return nil, fmt.Errorf("stdin pipe: %w", err)
 	}
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
+		// No process exists to inherit the write end taken above.
+		_ = stdin.Close()
+		release()
 		return nil, fmt.Errorf("stdout pipe: %w", err)
 	}
 
-	startErr := cmd.Start()
-	release()
-	if startErr != nil {
+	if startErr := cmd.Start(); startErr != nil {
+		release()
 		return nil, fmt.Errorf("start server: %w", startErr)
 	}
-	proc := newExecProcess(cmd)
+
+	// A release handed to the Wait owner runs once the server is gone;
+	// otherwise it runs at Start, before the handshake.
+	var proc *execProcess
+	if wrapperReleaseAfterWait() {
+		proc = reapExecProcess(cmd, release)
+	} else {
+		release()
+		proc = newExecProcess(cmd)
+	}
 
 	stream := jsonrpc2.NewStream(&readWriteCloser{r: stdout, w: stdin})
 
@@ -97,6 +121,15 @@ func newTransport(handshakeCtx, processCtx context.Context, spec TransportSpec) 
 		return nil, err
 	}
 	return s, nil
+}
+
+// wrapperReleaseAfterWait reports whether a wrapped server command's release is
+// owned by the process Wait owner instead of Start. A Windows wrapper's release
+// removes launch state that the helper it starts still reads, so it must run
+// only after the server exits; portable wrappers close file descriptors, which
+// must close at Start so the server alone holds them.
+func wrapperReleaseAfterWait() bool {
+	return runtime.GOOS == "windows"
 }
 
 func onceRelease(releaseFn ReleaseFn, cmd *exec.Cmd) func() {
@@ -119,16 +152,25 @@ type execProcess struct {
 }
 
 // newExecProcess takes ownership of cmd's process tree and starts reaping cmd;
-// cmd must already have been started. The tree is attached before the Wait
-// goroutine exists, as Attach forbids a concurrent Wait, and the only Wait
-// goroutine closes it once the process has exited.
+// cmd must already have been started.
 func newExecProcess(cmd *exec.Cmd) *execProcess {
+	return reapExecProcess(cmd, nil)
+}
+
+// reapExecProcess starts the only cmd.Wait goroutine for a started command and
+// runs afterWait, when non-nil, once Wait returns and before Exited closes. The
+// tree is attached before that goroutine exists, as Attach forbids a concurrent
+// Wait, and the goroutine closes it once the process has exited.
+func reapExecProcess(cmd *exec.Cmd, afterWait func()) *execProcess {
 	p := &execProcess{cmd: cmd, tree: attachProcessTree(cmd), exited: make(chan struct{})}
 	go func() {
 		// Only the fact of the exit matters here: a server that dies reports its
 		// reason on stderr, which the caller wires up through TransportSpec.
 		_ = cmd.Wait()
 		closeProcessTree(p.tree)
+		if afterWait != nil {
+			afterWait()
+		}
 		p.markExited()
 	}()
 	return p

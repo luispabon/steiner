@@ -156,24 +156,6 @@ func gitRootLaunch(root string, probe bashProbe) (bashLaunch, bool) {
 	return bashLaunch{Path: bashPath, Args: bashLaunchArgs, Env: gitBashEnv(root, probe)}, true
 }
 
-// gitRootForBash reports the Git install root when path is root\usr\bin\bash.exe
-// or root\bin\bash.exe. The caller remaps root\bin to root\usr\bin when the
-// latter exists.
-func gitRootForBash(path string) (string, bool) {
-	if !strings.EqualFold(filepath.Base(path), "bash.exe") {
-		return "", false
-	}
-	binDir := filepath.Dir(path)
-	if !strings.EqualFold(filepath.Base(binDir), "bin") {
-		return "", false
-	}
-	root := filepath.Dir(binDir)
-	if strings.EqualFold(filepath.Base(root), "usr") {
-		root = filepath.Dir(root)
-	}
-	return root, true
-}
-
 // defaultWindowsRoot is the conventional Windows directory used when neither
 // SystemRoot nor windir is set, so System32 stays blocked without them.
 const defaultWindowsRoot = `C:\Windows`

@@ -131,6 +131,76 @@ func openFilePickerForTest(t *testing.T, m *Model) *Model {
 	return settleFileIndex(t, m)
 }
 
+// openFilePickerAwaitIndex presses @ and delivers the completed index snapshot
+// and its first search without the pump's per-command deadline, which drops a
+// slow command's result instead of reporting it.
+func openFilePickerAwaitIndex(t *testing.T, m *Model) *Model {
+	t.Helper()
+	m, _ = updateModelCmds(t, m, tea.KeyPressMsg{Code: '@', Text: "@"})
+	if m.fileIndex == nil {
+		t.Fatal("no file index to settle")
+	}
+	timeout := time.After(30 * time.Second)
+	for m.fileIndex.Snapshot().Scanning {
+		select {
+		case <-m.fileIndex.Updates():
+		case <-timeout:
+			t.Fatal("index scan did not finish")
+		}
+	}
+	if snap := m.fileIndex.Snapshot(); snap.Err != nil {
+		t.Fatalf("index scan of %q failed: %v", m.fileIndex.Root(), snap.Err)
+	}
+	var cmd tea.Cmd
+	m, cmd = updateModelCmds(t, m, fileIndexUpdatedMsg{idx: m.fileIndex, ok: true})
+	if cmd == nil {
+		t.Fatal("expected the index update to start a search")
+	}
+	return updateModel(t, m, awaitFileSearchResult(t, cmd))
+}
+
+// fileSearchResultWait bounds the wait for the index update's search result. It
+// is generous because a busy host can delay a search that normally returns in
+// microseconds.
+const fileSearchResultWait = 30 * time.Second
+
+// awaitFileSearchResult runs the commands the index update handler returned and
+// returns the file search result it schedules. The handler batches one search
+// with the re-armed index wait, which blocks until the index closes, so every
+// command runs in its own goroutine and teardown's closeFileIndex releases the
+// wait instead of this helper waiting on it.
+func awaitFileSearchResult(t *testing.T, cmd tea.Cmd) tea.Msg {
+	t.Helper()
+	// Room for a late index wait message after the search result returns.
+	done := make(chan tea.Msg, 4)
+	run := func(c tea.Cmd) {
+		go func() { done <- c() }()
+	}
+	pending := 1
+	run(cmd)
+	timeout := time.After(fileSearchResultWait)
+	for pending > 0 {
+		select {
+		case msg := <-done:
+			pending--
+			if batch, ok := msg.(tea.BatchMsg); ok {
+				for _, c := range batch {
+					run(c)
+				}
+				pending += len(batch)
+				continue
+			}
+			if result, ok := msg.(fileSearchResultMsg); ok {
+				return result
+			}
+		case <-timeout:
+			t.Fatal("index update returned no file search result")
+		}
+	}
+	t.Fatal("index update returned no file search result")
+	return nil
+}
+
 // filePickerSearchFixture writes a small tree with a nested directory, a file
 // name containing a space and a matching pair of Go files.
 func filePickerSearchFixture(t *testing.T) string {

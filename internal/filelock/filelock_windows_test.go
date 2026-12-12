@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -192,6 +193,205 @@ func TestWindowsAcquireLockErrorMapping(t *testing.T) {
 				t.Errorf("os.Remove() after acquireWindows() error = %v, want the lock file handle closed", err)
 			}
 		})
+	}
+}
+
+func TestWindowsTryAcquireExistingDoesNotCreateMissingLockFile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "index.json.lock")
+	lock, err := TryAcquireExisting(path)
+	if err == nil {
+		_ = lock.Release()
+		t.Fatal("TryAcquireExisting() error = nil, want fs.ErrNotExist for a missing lock file")
+	}
+	if !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("TryAcquireExisting() error = %v, want fs.ErrNotExist", err)
+	}
+	if lock != nil {
+		t.Errorf("TryAcquireExisting() lock = %v, want nil on error", lock)
+	}
+	if _, err := os.Stat(path); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("stat after TryAcquireExisting() error = %v, want the lock file still missing", err)
+	}
+}
+
+// TestWindowsTryAcquireExistingAcquiresFreeLock also covers non-reentrancy and
+// that the persistent lock file survives Release, so a later probe finds it
+// again.
+func TestWindowsTryAcquireExistingAcquiresFreeLock(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "index.json.lock")
+	setup, err := Acquire(context.Background(), path)
+	if err != nil {
+		t.Fatalf("Acquire() error = %v", err)
+	}
+	if setup.Unsupported() {
+		t.Skip("platform cannot lock files")
+	}
+	if err := setup.Release(); err != nil {
+		t.Fatalf("Release() error = %v", err)
+	}
+
+	lock, err := TryAcquireExisting(path)
+	if err != nil {
+		t.Fatalf("TryAcquireExisting() error = %v", err)
+	}
+	if lock.Unsupported() {
+		t.Fatal("TryAcquireExisting() reported an unsupported lock for a free lock file")
+	}
+	if got := lock.Warning(); got != "" {
+		t.Errorf("Warning() = %q, want empty for a held lock", got)
+	}
+	if contender, err := TryAcquireExisting(path); !errors.Is(err, ErrLocked) {
+		if contender != nil {
+			_ = contender.Release()
+		}
+		t.Errorf("TryAcquireExisting() while held error = %v, want ErrLocked", err)
+	}
+	if err := lock.Release(); err != nil {
+		t.Fatalf("Release() error = %v", err)
+	}
+	if _, err := os.Stat(path); err != nil {
+		t.Fatalf("lock file removed by Release: %v", err)
+	}
+	after, err := TryAcquireExisting(path)
+	if err != nil {
+		t.Fatalf("TryAcquireExisting() after Release() error = %v", err)
+	}
+	if err := after.Release(); err != nil {
+		t.Fatalf("Release() error = %v", err)
+	}
+}
+
+// TestWindowsTryAcquireExistingLockErrorMapping pins the per-attempt ordering:
+// one attempt runs before nothing else, contention becomes ErrLocked,
+// unsupported error codes degrade to an unsupported Lock, every other failure
+// stays an error, and every failed path closes the file.
+func TestWindowsTryAcquireExistingLockErrorMapping(t *testing.T) {
+	genericErr := errors.New("lock attempt failed")
+	tests := []struct {
+		name            string
+		lockErr         error
+		wantUnsupported bool
+		wantErrIs       error
+		wantErrPrefix   string
+	}{
+		{name: "free", lockErr: nil},
+		{name: "contention", lockErr: windows.ERROR_LOCK_VIOLATION, wantErrIs: ErrLocked, wantErrPrefix: "lock file "},
+		{name: "not supported", lockErr: windows.ERROR_NOT_SUPPORTED, wantUnsupported: true},
+		{name: "call not implemented", lockErr: windows.ERROR_CALL_NOT_IMPLEMENTED, wantUnsupported: true},
+		{name: "invalid function stays an error", lockErr: windows.ERROR_INVALID_FUNCTION, wantErrIs: windows.ERROR_INVALID_FUNCTION, wantErrPrefix: "lock file: "},
+		{name: "generic failure stays an error", lockErr: genericErr, wantErrIs: genericErr, wantErrPrefix: "lock file: "},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "index.json.lock")
+			if err := os.WriteFile(path, nil, 0o600); err != nil {
+				t.Fatalf("write lock file: %v", err)
+			}
+			calls := 0
+			lock, err := tryAcquireExistingWindows(path, func(h windows.Handle, flags, reserved, low, high uint32, overlapped *windows.Overlapped) error {
+				calls++
+				if test.lockErr != nil {
+					return test.lockErr
+				}
+				return windows.LockFileEx(h, flags, reserved, low, high, overlapped)
+			})
+			if calls != 1 {
+				t.Errorf("lockFileEx calls = %d, want exactly 1 non-blocking attempt", calls)
+			}
+			switch {
+			case test.wantUnsupported:
+				if err != nil {
+					t.Fatalf("tryAcquireExistingWindows() error = %v", err)
+				}
+				if lock == nil || !lock.Unsupported() {
+					t.Fatal("lock is nil or supported, want an unsupported lock")
+				}
+				if !strings.Contains(lock.Warning(), path) {
+					t.Errorf("Warning() = %q, want it to name %q", lock.Warning(), path)
+				}
+			case test.wantErrIs != nil:
+				if err == nil || !errors.Is(err, test.wantErrIs) {
+					t.Fatalf("tryAcquireExistingWindows() error = %v, want %v", err, test.wantErrIs)
+				}
+				if !strings.HasPrefix(err.Error(), test.wantErrPrefix) {
+					t.Errorf("tryAcquireExistingWindows() error = %v, want the %q prefix", err, test.wantErrPrefix)
+				}
+				if lock != nil {
+					t.Errorf("lock = %v, want nil on error", lock)
+				}
+			default:
+				if err != nil {
+					t.Fatalf("tryAcquireExistingWindows() error = %v", err)
+				}
+				if lock == nil || lock.Unsupported() {
+					t.Fatal("lock is nil or unsupported, want a real lock")
+				}
+			}
+			if lock != nil {
+				if err := lock.Release(); err != nil {
+					t.Fatalf("Release() error = %v", err)
+				}
+			}
+			// An open handle without FILE_SHARE_DELETE blocks removal, so a
+			// successful os.Remove proves the failure paths closed the file.
+			if err := os.Remove(path); err != nil {
+				t.Errorf("os.Remove() after tryAcquireExistingWindows() error = %v, want the lock file handle closed", err)
+			}
+		})
+	}
+}
+
+// TestWindowsTryAcquireExistingSeesSubprocessHolder proves the probe excludes a
+// lock another process holds, then takes it once that process releases.
+func TestWindowsTryAcquireExistingSeesSubprocessHolder(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "index.json.lock")
+	_, stdin, lines, done := startWindowsHolder(t, path)
+
+	lock, err := TryAcquireExisting(path)
+	if !errors.Is(err, ErrLocked) {
+		if lock != nil {
+			_ = lock.Release()
+		}
+		t.Fatalf("TryAcquireExisting() while a subprocess holds the lock error = %v, want ErrLocked", err)
+	}
+	if lock != nil {
+		t.Errorf("TryAcquireExisting() lock = %v, want nil on contention", lock)
+	}
+
+	if _, err := io.WriteString(stdin, "release\n"); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case line := <-lines:
+		if strings.TrimSpace(line) != "released" {
+			t.Fatalf("holder output = %q", line)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("holder did not release lock")
+	}
+
+	lock, err = TryAcquireExisting(path)
+	if err != nil {
+		t.Fatalf("TryAcquireExisting() after the holder released error = %v", err)
+	}
+	if lock.Unsupported() {
+		t.Fatal("Unsupported() = true, want a real lock")
+	}
+	if err := lock.Release(); err != nil {
+		t.Fatalf("Release() error = %v", err)
+	}
+
+	if _, err := io.WriteString(stdin, "exit\n"); err != nil {
+		t.Fatal(err)
+	}
+	_ = stdin.Close()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("holder exit: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("holder process did not finish")
 	}
 }
 

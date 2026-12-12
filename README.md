@@ -60,7 +60,9 @@ steiner
 
 Steiner's model is not to stop the coding agent from doing any work. You will very rarely see tool approval dialogs, dialogs we all know nobody reads after the third or fourth one, and that you've already disabled by day 5.
 
-Our approach is different: by default, a sandbox is enabled (currently Linux-only) where your filesystem is available read-only, and the workspace is read-write. Most of the environment is also masked from Steiner, so API keys and the like aren't passed through.
+Our approach is different: by default, a sandbox is enabled on supported Linux and Windows systems where your filesystem is available read-only, and the workspace is read-write. Most of the environment is also masked from Steiner, so API keys and the like aren't passed through.
+
+The [Windows sandbox](docs/user/sandboxing.md#windows) uses Microsoft MXC. Microsoft documents required MXC diagnostic events that exclude commands, paths and output.
 
 See [sandboxing and approvals](docs/user/sandboxing.md).
 

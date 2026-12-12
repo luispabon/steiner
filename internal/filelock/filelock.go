@@ -12,6 +12,9 @@
 // unlocked Lock instead of failing, and the caller inspects Lock.Unsupported to
 // decide whether continuing without cross-process exclusion is acceptable.
 //
+// TryAcquireExisting probes an existing lock file without creating it and
+// without waiting, so a caller can ask whether the lock is held right now.
+//
 // The package never writes warnings itself. Lock.Warning carries the message
 // for every unsupported Lock, not once per process, so a caller that cannot
 // surface it does not consume it for later callers; deduplicating repeated
@@ -19,8 +22,27 @@
 package filelock
 
 import (
+	"errors"
 	"fmt"
 	"os"
+)
+
+// ErrLocked reports that TryAcquireExisting found the lock held by another
+// process. Acquire never returns it, because Acquire waits for the lock
+// instead of reporting the contention.
+var ErrLocked = errors.New("lock is held by another process")
+
+// lockOutcome classifies one non-blocking lock attempt. Each platform file maps
+// its own error codes onto it, so Acquire and TryAcquireExisting agree on what
+// counts as contention, as a filesystem that cannot lock, and as a real
+// failure.
+type lockOutcome int
+
+const (
+	lockAcquired    lockOutcome = iota
+	lockBusy                    // another process holds the lock
+	lockUnavailable             // the platform or filesystem cannot lock at all
+	lockFailed                  // any other lock error
 )
 
 // Handle is the lock behaviour a caller depends on: release the lock, ask
@@ -106,6 +128,39 @@ func ReleaseFunc(handle Handle, warn func(warning string)) func() {
 		warn(handle.Warning())
 	}
 	return func() { _ = handle.Release() }
+}
+
+// openExistingLockFile opens an existing lock file without creating it, so a
+// missing lock file stays an fs.ErrNotExist error.
+func openExistingLockFile(path string) (*os.File, error) {
+	file, err := os.OpenFile(path, os.O_RDWR, 0)
+	if err != nil {
+		return nil, fmt.Errorf("open lock file: %w", err)
+	}
+	return file, nil
+}
+
+// tryLockOnce opens an existing lock file and makes one non-blocking attempt on
+// it. It never creates the file and never retries, and it closes the file on
+// every path that returns no Lock.
+func tryLockOnce(path string, attempt func(*os.File) (lockOutcome, func() error, error)) (*Lock, error) {
+	file, err := openExistingLockFile(path)
+	if err != nil {
+		return nil, err
+	}
+	outcome, unlock, lockErr := attempt(file)
+	switch outcome {
+	case lockAcquired:
+		return &Lock{file: file, unlock: unlock}, nil
+	case lockUnavailable:
+		_ = file.Close() // best-effort close when locking is unsupported
+		return unsupportedLock(path, lockErr), nil
+	case lockBusy:
+		_ = file.Close() // best-effort close on contention
+		return nil, fmt.Errorf("lock file %s: %w", path, ErrLocked)
+	}
+	_ = file.Close() // best-effort close after lock failure
+	return nil, fmt.Errorf("lock file: %w", lockErr)
 }
 
 // unsupportedLock builds the placeholder Acquire returns when locking is

@@ -19,7 +19,7 @@ Both files are optional and neither is created for you. `--config <path>` replac
 
 Maps generally merge by key across files (providers, model definitions, profiles, tools, MCP and LSP servers, `limits.tool_timeouts`, and many string maps inside them). Scalars and lists are replaced by the later file. Provider `headers`, model `params` and `extra_params`, and custom tool `parameters` are replacement maps; see [Command-line overrides](#command-line-overrides).
 
-Unknown structured configuration fields are rejected. Map entries have their own validation rules. Durations are Go duration strings such as `250ms`, `30s`, `5m` or `1h`. A leading `~/` is expanded to your home directory in these path fields: `logging.file`, `logging.compaction_log_file`, `diagnostics.dir`, `lsp.cache_dir`, `paths.writable_paths`, `paths.blocked_paths`, `paths.exclude_paths`, `sandbox.host_mounts.<index>.path`, `tools.<name>.exec`, `project_context.extra_files` and `project_context.ignore_files`.
+Unknown structured configuration fields are rejected. Map entries have their own validation rules. Durations are Go duration strings such as `250ms`, `30s`, `5m` or `1h`. A leading `~/` is expanded to your home directory in these path fields: `logging.file`, `logging.compaction_log_file`, `diagnostics.dir`, `lsp.cache_dir`, `paths.writable_paths`, `paths.blocked_paths`, `paths.exclude_paths`, `sandbox.host_mounts.<index>.path`, `sandbox.windows_launcher_path`, `tools.<name>.exec`, `project_context.extra_files` and `project_context.ignore_files`.
 
 `steiner config` prints the resolved configuration. It includes secrets in the output, so redact before sharing.
 
@@ -134,7 +134,7 @@ The dialog needs an interactive terminal. With `--exec` or without a TTY, an unt
 | `providers` | map | empty | Model API connections. See [`providers` block](#providers-block). |
 | `models` | block | see section | Model definitions, discovery and profiles. See [`models` block](#models-block). |
 | `limits` | block | see section | Turn, token, timeout and concurrency limits. See [`limits` block](#limits-block). |
-| `sandbox` | block | enabled | Bubblewrap sandbox. See [`sandbox` block](#sandbox-block). |
+| `sandbox` | block | enabled | Subprocess sandbox. See [`sandbox` block](#sandbox-block). |
 | `permissions` | block | see section | Host capabilities granted to the sandbox. See [`permissions` block](#permissions-block). |
 | `sub_agent` | block | enabled | Delegated child agents. See [`sub_agent` block](#sub_agent-block). |
 | `advisor` | block | disabled | Stronger-model advisor. See [`advisor` block](#advisor-block). |
@@ -248,7 +248,7 @@ Runtime limits for turns, tokens, timeouts and tool concurrency. The caps apply 
 
 ## `sandbox` block
 
-Bubblewrap sandbox for `bash` and subprocess tools. What the sandbox isolates, how approvals interact with it and platform limits are in [Sandboxing](sandboxing.md).
+Sandbox for `bash` and subprocess tools, using Bubblewrap on Linux and MXC on Windows. What the sandbox isolates, how approvals interact with it and platform limits are in [Sandboxing](sandboxing.md).
 
 | Path | Type | Default | Description |
 | --- | --- | --- | --- |
@@ -259,6 +259,7 @@ Bubblewrap sandbox for `bash` and subprocess tools. What the sandbox isolates, h
 | `sandbox.bind_host_cache` | bool | `false` | Bind the real `~/.cache` read-write instead of a sandbox-private cache directory. |
 | `sandbox.host_mounts.<index>.path` | string | none | Host path to mount; `~/` expands. |
 | `sandbox.host_mounts.<index>.mode` | string | read-only | `rw` for writable access; anything else mounts read-only. |
+| `sandbox.windows_launcher_path` | string | none | Absolute path to a Windows MXC launcher (`wxc-exec.exe`); `~/` expands and relative paths are rejected. Ignored on other platforms. It only locates a file: an embedded launcher and a `wxc-exec.exe` beside the Steiner executable are looked up first, and the located launcher must still match the pinned version's SHA-256 and signature. |
 
 ## `permissions` block
 
@@ -266,7 +267,7 @@ Opt-in host capabilities for the sandbox. See [Sandboxing](sandboxing.md).
 
 | Path | Type | Default | Description |
 | --- | --- | --- | --- |
-| `permissions.docker` | bool | `false` | `true` leaves the Docker socket reachable inside the sandbox. `false` masks it and unsets `DOCKER_HOST`. |
+| `permissions.docker` | bool | `false` | On Linux, `false` masks existing known Docker socket paths and unsets `DOCKER_HOST`; `true` skips those restrictions. Windows MXC does not enforce or verify Docker isolation. |
 
 ## `sub_agent` block
 

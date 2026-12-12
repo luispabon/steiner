@@ -735,7 +735,7 @@ func TestBuildRuntimeSandbox_Unavailable(t *testing.T) {
 		Sandbox: config.SandboxConfig{Enabled: true},
 	}
 
-	sb, status, _, err := buildRuntimeSandbox(&cfg, "/tmp", "/tmp", "/tmp", nil, runtimeBuildOptions{})
+	sb, status, _, err := buildRuntimeSandbox(&cfg, t.TempDir(), t.TempDir(), t.TempDir(), nil, runtimeBuildOptions{})
 	if err != nil {
 		t.Fatalf("expected nil error, got: %v", err)
 	}
@@ -776,7 +776,7 @@ func TestEmitSandboxWarning_EnvPassthroughAll(t *testing.T) {
 			var emitted []output.Event
 			sink := output.SinkFunc(func(e output.Event) { emitted = append(emitted, e) })
 
-			emitSandboxWarning(tt.cfg, "active", "", sink)
+			emitSandboxWarning(tt.cfg, "active", "", "", sink)
 
 			if !tt.wantEmitted {
 				if len(emitted) != 0 {
@@ -839,7 +839,7 @@ func TestEmitSandboxWarning_BypassedMessageByDisabledBy(t *testing.T) {
 			var emitted []output.Event
 			sink := output.SinkFunc(func(e output.Event) { emitted = append(emitted, e) })
 
-			emitSandboxWarning(cfg, "bypassed", cfg.Sandbox.DisabledBy, sink)
+			emitSandboxWarning(cfg, "bypassed", cfg.Sandbox.DisabledBy, "", sink)
 
 			if len(emitted) == 0 {
 				t.Fatal("expected a SandboxStatusEvent, got none")
@@ -851,6 +851,73 @@ func TestEmitSandboxWarning_BypassedMessageByDisabledBy(t *testing.T) {
 			for _, want := range tt.wantSubstrings {
 				if !strings.Contains(payload.Message, want) {
 					t.Fatalf("message = %q, want substring %q", payload.Message, want)
+				}
+			}
+		})
+	}
+}
+
+func TestEmitSandboxWarning_ActiveNotice(t *testing.T) {
+	const notice = "sandbox active (Microsoft MXC). MXC documents required diagnostic events that exclude commands, paths and output; see docs/user/sandboxing.md#windows Docker access is not restricted on Windows."
+	tests := []struct {
+		name         string
+		cfg          config.Config
+		status       string
+		notice       string
+		wantMessages []string
+	}{
+		{
+			name:         "active Windows notice is emitted once",
+			cfg:          config.Config{Sandbox: config.SandboxConfig{Enabled: true}},
+			status:       "active",
+			notice:       notice,
+			wantMessages: []string{notice},
+		},
+		{
+			name:         "active notice ignores the unsupported-platform warning setting",
+			cfg:          config.Config{Sandbox: config.SandboxConfig{Enabled: true, WarningOnUnsupportedPlatform: false}},
+			status:       "active",
+			notice:       notice,
+			wantMessages: []string{notice},
+		},
+		{
+			name:   "active Linux sandbox emits nothing",
+			cfg:    config.Config{Sandbox: config.SandboxConfig{Enabled: true}},
+			status: "active",
+		},
+		{
+			name:         "bypassed ignores the active notice",
+			cfg:          config.Config{Sandbox: config.SandboxConfig{WarningOnUnsupportedPlatform: true, DisabledBy: config.SandboxDisabledByCLIUnsafe}},
+			status:       "bypassed",
+			notice:       notice,
+			wantMessages: []string{"sandbox bypassed by --unsafe. Bash and subprocess tools run unsandboxed."},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var emitted []output.Event
+			sink := output.SinkFunc(func(e output.Event) { emitted = append(emitted, e) })
+
+			emitSandboxWarning(tt.cfg, tt.status, tt.cfg.Sandbox.DisabledBy, tt.notice, sink)
+
+			var messages []string
+			for _, event := range emitted {
+				if event.Type != output.EventTypeSandboxStatus {
+					continue
+				}
+				payload, ok := event.Payload.(output.SandboxStatusEvent)
+				if !ok {
+					t.Fatalf("payload type = %T, want output.SandboxStatusEvent", event.Payload)
+				}
+				messages = append(messages, payload.Message)
+			}
+			if len(messages) != len(tt.wantMessages) {
+				t.Fatalf("sandbox status messages = %q, want %q", messages, tt.wantMessages)
+			}
+			for i, want := range tt.wantMessages {
+				if messages[i] != want {
+					t.Fatalf("sandbox status message %d = %q, want %q", i, messages[i], want)
 				}
 			}
 		})

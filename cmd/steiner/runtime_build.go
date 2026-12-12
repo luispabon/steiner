@@ -106,6 +106,33 @@ type runtimeBuildOptions struct {
 	SandboxStatus    string
 	SandboxDetail    string
 	SandboxWarning   bool
+	// ctx carries the run's cancellation into the Windows startup. A nil value
+	// means no caller context, so buildRuntimeSandbox uses context.Background().
+	ctx context.Context
+}
+
+// applySandboxBuildOptions keeps the Linux decision path: a forwarded oneshot
+// status replaces the computed status and an active runtime applies the scope
+// after construction. The Windows startup already applied both before it
+// returns, so it owns its decision on that host.
+func applySandboxBuildOptions(sb *sandbox.Sandbox, status, detail string, options runtimeBuildOptions) (string, string, error) {
+	if windowsSandboxHost() {
+		return status, detail, nil
+	}
+	if options.SandboxStatus != "" {
+		status = options.SandboxStatus
+		detail = options.SandboxDetail
+	}
+	if status == "active" && options.SandboxScope != nil {
+		if sb == nil {
+			return "", "", fmt.Errorf("scope oneshot sandbox writes: active sandbox was not constructed")
+		}
+		if err := sb.ScopeWritesTo(*options.SandboxScope); err != nil {
+			_ = sb.Cleanup()
+			return "", "", fmt.Errorf("scope oneshot sandbox writes: %w", err)
+		}
+	}
+	return status, detail, nil
 }
 
 func buildRuntimeWithRoots(ctx context.Context, cmd *cobra.Command, flags *cliFlags, projectRoot, workDir, modelAlias string) (cliRuntime, error) {
@@ -113,6 +140,7 @@ func buildRuntimeWithRoots(ctx context.Context, cmd *cobra.Command, flags *cliFl
 }
 
 func buildRuntimeWithOptions(ctx context.Context, cmd *cobra.Command, flags *cliFlags, projectRoot, workDir, modelAlias string, options runtimeBuildOptions) (cliRuntime, error) {
+	options.ctx = ctx
 	// Parse the experimental segmented compaction policy before any resource
 	// is created, so a bad value fails startup instead of the first compaction.
 	segmentedCompaction, err := config.ParseSegmentedCompactionPolicy(os.LookupEnv)
@@ -199,20 +227,10 @@ func buildRuntimeWithOptions(ctx context.Context, cmd *cobra.Command, flags *cli
 		closeRuntime(&rt)
 		return cliRuntime{}, err
 	}
-	if options.SandboxStatus != "" {
-		status = options.SandboxStatus
-		detail = options.SandboxDetail
-	}
-	if status == "active" && options.SandboxScope != nil {
-		if sb == nil {
-			closeRuntime(&rt)
-			return cliRuntime{}, fmt.Errorf("scope oneshot sandbox writes: active sandbox was not constructed")
-		}
-		if err := sb.ScopeWritesTo(*options.SandboxScope); err != nil {
-			_ = sb.Cleanup()
-			closeRuntime(&rt)
-			return cliRuntime{}, fmt.Errorf("scope oneshot sandbox writes: %w", err)
-		}
+	status, detail, err = applySandboxBuildOptions(sb, status, detail, options)
+	if err != nil {
+		closeRuntime(&rt)
+		return cliRuntime{}, err
 	}
 	rt.sandbox = sb
 	sl.step("Sandbox", status)
@@ -222,7 +240,7 @@ func buildRuntimeWithOptions(ctx context.Context, cmd *cobra.Command, flags *cli
 		if flags.modelRequirement == requireOneshotModels {
 			emitSandboxEnvWarning(cfg, status, events)
 		} else {
-			emitSandboxWarning(cfg, status, detail, events)
+			emitSandboxWarning(cfg, status, detail, activeSandboxNotice(cfg, status), events)
 		}
 	}
 	emitProjectContextDeprecationWarning(cfg, events)

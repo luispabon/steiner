@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"runtime"
 	"strings"
 	"time"
 
@@ -97,12 +98,19 @@ func NewBashTool(env Env) tool.ToolDef {
 			session.BashPath = env.BashPath
 			session.CommandWrapper = resolved.Wrap
 			session.ReleaseCommandResources = resolved.ReleaseCommandResources
+			session.ownStreams = sessionOwnsStreams(resolved)
 			if err := session.Start(); err != nil {
 				return nil, fmt.Errorf("bash: start session: %w", err)
 			}
 			defer func() { _ = session.Close() }()
 
 			stdoutCap, stderrCap, exitCode, timedOut, execErr := session.execute(execCtx, command)
+			// Close here as well as in the deferred call: only Wait records the
+			// shell's own exit code, and that code names a Windows MXC startup
+			// failure. A second Close has nothing left to do.
+			_ = session.Close()
+			markerEvidence := session.markerEvidenceState()
+			_, naturalExit, shellStatus := session.failureFacts()
 
 			// A timeout or session error is a partial result: keep whatever
 			// output was captured and say why it is incomplete.
@@ -110,7 +118,10 @@ func NewBashTool(env Env) tool.ToolDef {
 			switch {
 			case execErr != nil:
 				exitCode = -1
-				notice = fmt.Sprintf("[bash session error: %s; output above is partial]", bashErrorCause(execErr))
+				// Only a marker-less call whose shell exited on its own has a status
+				// worth naming; a killed shell's status says nothing about startup, and
+				// an unavailable marker result is not evidence of absence.
+				notice = bashSessionFailureNotice(runtime.GOOS, resolved.Wrapper.Enabled(), bashMarkerSeenOrUnknown(markerEvidence), naturalExit, shellStatus, bashErrorCause(execErr))
 			case timedOut:
 				notice = fmt.Sprintf("[bash session: %v; output above is partial]", cmp.Or(execCtx.Err(), context.Canceled))
 			}
@@ -157,6 +168,14 @@ func NewBashTool(env Env) tool.ToolDef {
 			return res, nil
 		},
 	}
+}
+
+// sessionOwnsStreams reports whether this call's session must create and own
+// the shell's streams: only an active Windows sandbox relays the shell's status
+// through a helper, where Wait must not close the captures and teardown must not
+// replace the helper's natural status with a kill.
+func sessionOwnsStreams(resolved tool.ResolvedSandbox) bool {
+	return runtime.GOOS == "windows" && resolved.Wrapper.Enabled()
 }
 
 // shellQuote returns s as a single POSIX shell word. Wrapping s in single

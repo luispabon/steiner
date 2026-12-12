@@ -42,9 +42,9 @@ Typical defaults on Windows are:
 - `%USERPROFILE%\.local\state\steiner`: usage and quota history, model popularity, and diagnostics. `XDG_STATE_HOME` changes their base.
 - `%APPDATA%\steiner\codex_auth.json`: Codex OAuth tokens.
 
-## No sandbox
+## Sandbox
 
-The sandbox is not available on Windows. Subprocesses run directly on the host; built-in file tool path policy still applies. Use WSL2 or a Linux VM for the sandbox. See [Sandboxing and approvals](sandboxing.md) and [issue #372](https://github.com/luispabon/steiner/issues/372).
+Windows release builds include the native Microsoft MXC sandbox. It requires a supported Windows build and Git for Windows with a bash that runs under MXC; a startup probe checks availability. Use `--unsafe` to bypass the sandbox. Microsoft documents required MXC diagnostic events that exclude commands, paths and output. See [Windows sandboxing](sandboxing.md#windows) for requirements and limits.
 
 ## Line endings
 

@@ -59,6 +59,7 @@ func applySandboxPatch(cfg *SandboxConfig, patch *sandboxPatch) {
 	if patch.HostMounts != nil {
 		cfg.HostMounts = *patch.HostMounts
 	}
+	setIfPresent(&cfg.WindowsLauncherPath, patch.WindowsLauncherPath)
 }
 
 func applyPermissionsPatch(cfg *PermissionsConfig, patch *permissionsPatch) {

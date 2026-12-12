@@ -130,14 +130,18 @@ func TestConfigureModelStateSandboxNoticeNamesDisablingSource(t *testing.T) {
 	const (
 		genericBypassed = "sandbox bypassed: running with --unsafe or sandbox.enabled=false. Bash and subprocess tools run unsandboxed."
 		cliSetBypassed  = "sandbox bypassed by --set sandbox.enabled=false. Bash and subprocess tools run unsandboxed."
-		unavailable     = "sandbox unavailable: bubblewrap is not supported on this platform. Bash and subprocess tools run unsandboxed."
+		unavailable     = "sandbox unavailable: bwrap not found on PATH: install bubblewrap. Bash and subprocess tools run unsandboxed."
+		activeNotice    = "sandbox active (Microsoft MXC). MXC documents required diagnostic events that exclude commands, paths and output; see docs/user/sandboxing.md#windows Docker access is not restricted on Windows."
 	)
 	tests := []struct {
-		name       string
-		status     string
-		disabledBy string
-		want       string
-		absent     string
+		name        string
+		status      string
+		disabledBy  string
+		detail      string
+		notice      string
+		want        string
+		wantExactly int
+		absent      string
 	}{
 		{
 			name:       "cli set names --set",
@@ -167,17 +171,36 @@ func TestConfigureModelStateSandboxNoticeNamesDisablingSource(t *testing.T) {
 			absent: "by --set",
 		},
 		{
-			name:       "unavailable notice unchanged",
+			name:       "unavailable notice uses the real reason",
 			status:     "unavailable",
 			disabledBy: config.SandboxDisabledByCLISet,
+			detail:     "bwrap not found on PATH: install bubblewrap",
 			want:       unavailable,
-			absent:     "by --set",
+			absent:     "bubblewrap is not supported on this platform",
+		},
+		{
+			name:        "active Windows notice shown once",
+			status:      "active",
+			notice:      activeNotice,
+			want:        activeNotice,
+			wantExactly: 1,
+			absent:      "bubblewrap",
+		},
+		{
+			name:   "active Linux sandbox stays silent",
+			status: "active",
+			absent: "sandbox active",
 		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			m := newModel(Config{SandboxStatus: tt.status, SandboxDisabledBy: tt.disabledBy}, nil)
+			m := newModel(Config{
+				SandboxStatus:       tt.status,
+				SandboxDisabledBy:   tt.disabledBy,
+				SandboxDetail:       tt.detail,
+				SandboxActiveNotice: tt.notice,
+			}, nil)
 			var lines []string
 			for _, seg := range m.content.segments {
 				if seg.kind == segmentStatus {
@@ -185,10 +208,13 @@ func TestConfigureModelStateSandboxNoticeNamesDisablingSource(t *testing.T) {
 				}
 			}
 			joined := strings.Join(lines, "\n")
-			if !strings.Contains(joined, tt.want) {
+			if tt.want != "" && !strings.Contains(joined, tt.want) {
 				t.Errorf("sandbox status segments = %q, want to contain %q", joined, tt.want)
 			}
-			if strings.Contains(joined, tt.absent) {
+			if tt.wantExactly > 0 && strings.Count(joined, tt.want) != tt.wantExactly {
+				t.Errorf("sandbox status segments = %q, want %q exactly %d times", joined, tt.want, tt.wantExactly)
+			}
+			if tt.absent != "" && strings.Contains(joined, tt.absent) {
 				t.Errorf("sandbox status segments = %q, must not contain %q", joined, tt.absent)
 			}
 		})

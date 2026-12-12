@@ -21,7 +21,7 @@ mcp:
       url: https://learn.microsoft.com/api/mcp
 ```
 
-The transport defaults to `stdio` and approval to `ask`. The `env` map is passed to a stdio server as given, without the sandbox environment filter, so use it for the server's API keys. HTTP servers take `headers` instead.
+The transport defaults to `stdio` and approval to `ask`. On Linux and Windows, the sandbox environment filter does not strip the stdio server's configured `env` entries: they are applied after the sandbox's own variables, so a configured entry wins over a variable of the same name. On Linux, the Docker restriction can still unset `DOCKER_HOST`. Use `env` for the server's API keys. HTTP servers take `headers` instead.
 
 Tools register as `mcp__<server>__<tool>`. Use `steiner tools` or `/mcp` to inspect available tools.
 
@@ -51,7 +51,7 @@ In `--exec`, calls that need approval prompt through the terminal or stdin. [One
 
 ## Sandboxing
 
-When the sandbox is active, stdio servers run inside it with network access, a read-only project, and the read-only host filesystem. Remote HTTP servers run elsewhere and are not sandboxed. See [Sandboxing](sandboxing.md).
+When the sandbox is active, stdio servers run inside it with network access and read-only project mode. Writable exceptions apply; see [Sandboxing](sandboxing.md), including the [Windows sandbox](sandboxing.md#windows). Remote HTTP servers run elsewhere and are not sandboxed.
 
 ## Startup and failures
 
@@ -59,7 +59,7 @@ Enabled servers connect in parallel, each bounded by `connect_timeout`. A server
 
 If a stdio server exits or an HTTP session is lost, Steiner reconnects on the next call. It never replays the call that failed. A server that keeps failing to reconnect becomes unavailable until you restart Steiner.
 
-On Windows, a stdio server runs in a Job Object when Steiner can attach one, so processes it spawns are cleaned up when the server stops; processes spawned before attachment can escape. Unix systems use process groups.
+On Windows, a stdio server runs in a Job Object when Steiner can attach one, so processes it spawns are cleaned up when the server stops; processes spawned before attachment can escape. When a server's command is wrapped and has resources to release, Steiner also starts and reaps that Windows process itself, so the resources are released only after it has exited, and a failed start releases them at once. Those resources are not held back for an unwrapped server, which keeps the SDK's own shutdown. Closing a server closes its stdin, waits a short grace for it to exit, and then terminates it with its process tree. Unix systems use process groups.
 
 Each call uses `limits.tool_timeout_default`, or a `limits.tool_timeouts` entry keyed by the full `mcp__<server>__<tool>` name. Text output is capped by `limits.tool_output_max_bytes`; non-text content is named but not passed through. See the [`limits` block](configuration.md#limits-block).
 

@@ -45,6 +45,17 @@ func TestScanCurrentRepo(t *testing.T) {
 			t.Errorf("module %s has no detected license", module.Path)
 		}
 	}
+	if len(report.Bundles) != len(BundledComponents) {
+		t.Errorf("report has %d bundled components, want %d", len(report.Bundles), len(BundledComponents))
+	}
+	for _, bundle := range report.Bundles {
+		if bundle.Text == "" {
+			t.Errorf("bundled component %s has no license text", bundle.Name)
+		}
+		if len(bundle.Licenses) == 0 {
+			t.Errorf("bundled component %s has no detected license", bundle.Name)
+		}
+	}
 }
 
 func TestAddDeps(t *testing.T) {

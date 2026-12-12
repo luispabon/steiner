@@ -72,15 +72,16 @@ Compact canonical reference for safe configuration edits.
 |`limits.tool_timeouts.<tool>`|duration|per tool|Per-tool override; positive. `bash` default `600s`, no fixed maximum; `grep` `30s` (cooperative); `read` ignored.|
 |`limits.tool_output_max_bytes`|int|`65536`|Captured output per tool call; at least 1.|
 |`limits.max_parallel_tools`|int|`4`|Parallel-safe built-in, LSP, and MCP read-only-hint tools; at least 1.|
-|`sandbox`|block|see fields|Bubblewrap settings.|
-|`sandbox.enabled`|bool|`true`|Enable bubblewrap; `--set sandbox.enabled=false` or `--unsafe` disables it.|
+|`sandbox`|block|see fields|Linux: Bubblewrap; Windows: MXC.|
+|`sandbox.enabled`|bool|`true`|Off: `--set sandbox.enabled=false` or `--unsafe`.|
 |`sandbox.warning_on_unsupported_platform`|bool|`true`|Control `--exec` warning, not TUI or oneshot notices.|
 |`sandbox.env_passthrough`|[]string|`[]`|Extra env names; trailing `*` is a prefix.|
 |`sandbox.env_passthrough_all`|bool|`false`|Pass all host env, including credentials; always warns.|
 |`sandbox.bind_host_cache`|bool|`false`|Bind real `~/.cache` read-write.|
 |`sandbox.host_mounts.<index>.path`|string|unset|Host path; `~` expands.|
 |`sandbox.host_mounts.<index>.mode`|string|unset|`ro` or `rw`; default is read-only.|
-|`permissions.docker`|bool|`false`|Allow Docker socket access.|
+|`sandbox.windows_launcher_path`|string|unset|Absolute Windows MXC launcher path; `~` expands; relative rejected; ignored off Windows. Must still match the pinned build.|
+|`permissions.docker`|bool|`false`|Linux `false`: mask existing known Docker sockets, unset `DOCKER_HOST`; `true`: neither. Windows: Docker isolation not enforced or verified.|
 |`sub_agent.enabled`|bool|`true`|Enable child agents.|
 |`sub_agent.orchestration_level`|string|`standard`|`low` or `standard`.|
 |`sub_agent.max_turns`|int|`120`|Child turn cap; at least 15 when enabled.|

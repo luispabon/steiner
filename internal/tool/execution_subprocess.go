@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os/exec"
+	"runtime"
 )
 
 func runSubprocess(ctx context.Context, def ToolDef, payload []byte, workDir string, limit int, resolved ResolvedSandbox) ([]byte, ExecutionMetadata, error) {
@@ -40,8 +41,18 @@ func runSubprocess(ctx context.Context, def ToolDef, payload []byte, workDir str
 
 	err = cmd.Start()
 	// The sandbox tracks per-command resources against the command it
-	// returned, not the rebuilt one.
-	resolved.ReleaseCommandResources(tracked)
+	// returned, not the rebuilt one. On Windows the launched helper opens the
+	// sealed policy after Start returns, so those resources must outlive the
+	// process and are released only once Wait has finished, including
+	// cancellation and kill. Other platforms need them only across Start.
+	releaseAtStart := err != nil || runtime.GOOS != "windows"
+	if releaseAtStart {
+		resolved.ReleaseCommandResources(tracked)
+	} else {
+		// Deferred before the process tree release below, so the tree closes
+		// first and no descendant outlives the resources.
+		defer resolved.ReleaseCommandResources(tracked)
+	}
 	if err == nil {
 		// Attach and release stay on this goroutine because a process tree
 		// must not be attached or closed while Wait runs. Attachment failure

@@ -18,7 +18,24 @@ type WriteScope struct {
 }
 
 // ScopeWritesTo restricts sandbox writes to a worktree and its approved Git metadata directories.
+// It keeps the previously recorded scope when preparation fails, so a caller
+// that handles the error observes no change in write scope.
 func (s *Sandbox) ScopeWritesTo(scope WriteScope) error {
+	prevScope, prevWriteRoot := s.scope, s.writeRoot
+	if err := s.stageScope(scope); err != nil {
+		return err
+	}
+	if err := s.prepareScopeLogs(); err != nil {
+		s.scope, s.writeRoot = prevScope, prevWriteRoot
+		return err
+	}
+	return nil
+}
+
+// stageScope validates the scope and records its canonical paths on the
+// sandbox without touching the filesystem, so startup can validate the grants a
+// scoped session will use before it creates the Git logs directory.
+func (s *Sandbox) stageScope(scope WriteScope) error {
 	if !s.cfg.Enabled {
 		return errors.New("cannot scope writes when sandbox is disabled")
 	}
@@ -29,16 +46,21 @@ func (s *Sandbox) ScopeWritesTo(scope WriteScope) error {
 	if err != nil {
 		return fmt.Errorf("canonicalize sandbox write scope: %w", err)
 	}
-	scope = canonical
-	if err := validateWritableMounts(s.root, scope, s.cfg.HostMounts); err != nil {
+	if err := validateWritableMounts(s.root, canonical, s.cfg.HostMounts); err != nil {
 		return err
 	}
-	logs := filepath.Join(scope.CommonDir, "logs")
-	if err := EnsureDirectoryPath(scope.CommonDir, logs); err != nil {
+	s.scope = &canonical
+	s.writeRoot = canonical.WorkTree
+	return nil
+}
+
+// prepareScopeLogs creates the Git logs directory every scoped session needs.
+// It runs after stageScope, which validated the common directory it sits under.
+func (s *Sandbox) prepareScopeLogs() error {
+	logs := filepath.Join(s.scope.CommonDir, "logs")
+	if err := EnsureDirectoryPath(s.scope.CommonDir, logs); err != nil {
 		return fmt.Errorf("create git logs directory: %w", err)
 	}
-	s.scope = &scope
-	s.writeRoot = scope.WorkTree
 	return nil
 }
 

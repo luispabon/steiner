@@ -410,11 +410,15 @@ func (m *Model) configureModelState(cfg Config, accentHex string) {
 	} else {
 		m.sidebar.orchestrationLevel = ""
 	}
-	if cfg.SandboxStatus != "" && cfg.SandboxStatus != "active" {
+	if cfg.SandboxStatus == "active" {
+		if notice := strings.TrimSpace(cfg.SandboxActiveNotice); notice != "" {
+			m.content.AppendLine(fmt.Sprintf("status: %s", notice))
+		}
+	} else if cfg.SandboxStatus != "" {
 		var msg string
 		switch cfg.SandboxStatus {
 		case "unavailable":
-			msg = "sandbox unavailable: bubblewrap is not supported on this platform. Bash and subprocess tools run unsandboxed."
+			msg = fmt.Sprintf("sandbox unavailable: %s. Bash and subprocess tools run unsandboxed.", cfg.SandboxDetail)
 		case "bypassed":
 			msg = "sandbox bypassed: running with --unsafe or sandbox.enabled=false. Bash and subprocess tools run unsandboxed."
 			if cfg.SandboxDisabledBy == config.SandboxDisabledByCLISet {

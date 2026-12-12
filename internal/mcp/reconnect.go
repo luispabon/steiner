@@ -78,6 +78,8 @@ func (s *Session) reconnectOnce() (*mcpsdk.ClientSession, *exec.Cmd, error) {
 		if err != nil {
 			return nil, nil, fmt.Errorf("reconnect to mcp server %q: %w", s.name, err)
 		}
+		// A transport that takes the process over claims this release, so the
+		// deferred call is a no-op for it and the release point elsewhere.
 		defer releaseCommand()
 	default:
 		return nil, nil, fmt.Errorf("reconnect to mcp server %q: unsupported transport %q", s.name, s.spec.Transport)
@@ -88,6 +90,9 @@ func (s *Session) reconnectOnce() (*mcpsdk.ClientSession, *exec.Cmd, error) {
 	client := mcpsdk.NewClient(&mcpsdk.Implementation{Name: "steiner", Version: clientVersion}, nil)
 	sdk, err := client.Connect(connectCtx, transport, nil)
 	if err != nil {
+		// See connectSession: the SDK leaves the connection open on some
+		// connect errors, and an owning transport must reap its process.
+		abandonAcquiredConnection(transport)
 		return nil, cmd, fmt.Errorf("reconnect to mcp server %q: %w", s.name, err)
 	}
 	return sdk, cmd, nil

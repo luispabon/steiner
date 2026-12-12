@@ -74,6 +74,7 @@ type sandboxPatch struct {
 	EnvPassthroughAll            *bool        `yaml:"env_passthrough_all"`
 	BindHostCache                *bool        `yaml:"bind_host_cache"`
 	HostMounts                   *[]HostMount `yaml:"host_mounts"`
+	WindowsLauncherPath          *string      `yaml:"windows_launcher_path"`
 }
 
 // permissionsPatch holds permissions config fields that can be patched from YAML.

@@ -162,6 +162,12 @@ type Config struct {
 	WorktreeCleanup *WorktreeCleanupPlan
 	// SandboxStatus seeds the initial sandbox status at startup.
 	SandboxStatus string
+	// SandboxDetail is the sandbox's unavailable reason, so the startup notice
+	// names the real cause instead of a platform guess.
+	SandboxDetail string
+	// SandboxActiveNotice is the resolved notice for an active sandbox; empty
+	// when there is nothing to disclose.
+	SandboxActiveNotice string
 	// SandboxDisabledBy names the config layer that disabled the sandbox
 	// (a config.SandboxDisabledBy* value), so the startup notice can name it.
 	SandboxDisabledBy string

@@ -3,6 +3,7 @@ package config
 import (
 	"fmt"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 )
@@ -147,7 +148,45 @@ func validateShellConfig(problems *validationProblems, cfg ShellConfig) {
 	problems.add("shell.bash_path must be an absolute path")
 }
 
+// isLauncherAbsPath reports whether path is a fully qualified path that a
+// Windows host can launch from. sandbox.windows_launcher_path targets Windows,
+// so a config loaded on another host must still accept the drive and UNC forms
+// a Windows host uses, and native absolute paths stay valid off Windows.
+func isLauncherAbsPath(path string) bool {
+	if isWindowsAbsPath(path) {
+		return true
+	}
+	// On Windows filepath.IsAbs is not enough: it accepts UNC spellings with
+	// no share and other forms that cannot name a launcher.
+	return runtime.GOOS != "windows" && filepath.IsAbs(path)
+}
+
+// isWindowsAbsPath reports whether path is a drive-qualified or UNC absolute
+// path: a letter drive followed by a separator, or two separators, a server
+// and a non-empty share.
+func isWindowsAbsPath(path string) bool {
+	if len(path) >= 3 && isASCIILetter(path[0]) && path[1] == ':' {
+		return path[2] == '\\' || path[2] == '/'
+	}
+	if len(path) < 2 || !isWindowsSeparator(path[0]) || !isWindowsSeparator(path[1]) {
+		return false
+	}
+	parts := strings.FieldsFunc(path[2:], func(r rune) bool { return r == '\\' || r == '/' })
+	return len(parts) >= 2
+}
+
+func isWindowsSeparator(b byte) bool {
+	return b == '\\' || b == '/'
+}
+
+func isASCIILetter(b byte) bool {
+	return 'a' <= b && b <= 'z' || 'A' <= b && b <= 'Z'
+}
+
 func validateSandboxConfig(problems *validationProblems, cfg SandboxConfig) {
+	if cfg.WindowsLauncherPath != "" && !isLauncherAbsPath(cfg.WindowsLauncherPath) {
+		problems.add("sandbox.windows_launcher_path must be an absolute path")
+	}
 	for i, entry := range cfg.EnvPassthrough {
 		trimmed := strings.TrimSpace(entry)
 		if trimmed == "" {

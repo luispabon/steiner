@@ -125,7 +125,7 @@ func TestHTTPIntegration(t *testing.T) {
 		}
 
 		wrapCalled := false
-		wrap := func(cmd *exec.Cmd) (*exec.Cmd, error) {
+		wrap := func(cmd *exec.Cmd, _ []string) (*exec.Cmd, error) {
 			wrapCalled = true
 			t.Fatal("wrap func called for http server, want never called")
 			return cmd, nil

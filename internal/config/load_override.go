@@ -55,6 +55,7 @@ func normalizePaths(cfg *Config, homeDir string) {
 	for i := range cfg.Sandbox.HostMounts {
 		cfg.Sandbox.HostMounts[i].Path = expandHomePath(cfg.Sandbox.HostMounts[i].Path, homeDir)
 	}
+	cfg.Sandbox.WindowsLauncherPath = expandHomePath(cfg.Sandbox.WindowsLauncherPath, homeDir)
 	cfg.LSP.CacheDir = expandHomePath(cfg.LSP.CacheDir, homeDir)
 }
 

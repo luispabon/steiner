@@ -15,10 +15,81 @@ jobs:
     uses: ./.github/workflows/build-binaries.yml
     with:
       version: ${{ github.ref_name }}
+      embed_mxc: true
+
+  # Starts the exact post-UPX bytes the release publishes, so a Windows binary
+  # that cannot boot on Windows, or whose embedded MXC launcher cannot be
+  # verified, staged, probed or started, blocks the release instead of shipping.
+  windows-smoke:
+    name: Windows startup smoke
+    needs: build
+    runs-on: windows-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Download windows artifact
+        uses: actions/download-artifact@v8
+        with:
+          name: steiner-windows-amd64
+          path: dist/windows
+
+      - name: Run version smoke
+        shell: pwsh
+        env:
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          $exe = "dist/windows/steiner-windows-amd64.exe"
+          $lines = @(& $exe version --short)
+          if ($LASTEXITCODE -ne 0) {
+            throw "$exe version --short exited with $LASTEXITCODE"
+          }
+          # build-binaries.yml strips one leading "v" from the tag via ldflags.
+          $expected = $env:REF_NAME -creplace '^v', ''
+          if ($lines.Count -ne 1 -or $lines[0] -cne $expected) {
+            $actual = $lines -join "`n"
+            throw "$exe version --short printed '$actual', want '$expected'"
+          }
+
+      # Starts the sandbox from the downloaded binary, so a pin, signature,
+      # staging, launcher --probe, session desktop, sandboxed Bash probe or
+      # enforcement self-test regression fails the release. `sandbox check`
+      # exits 2 when the host cannot sandbox or the sandbox is disabled, and 1
+      # when the embedded launcher failed verification or staging or the
+      # started sandbox could not be released.
+      - name: Check embedded MXC sandbox
+        shell: pwsh
+        env:
+          EXE: dist/windows/steiner-windows-amd64.exe
+        run: |
+          # windows-latest satisfies the Windows build floor and ships Git for
+          # Windows, but hosted images can trail the MXC servicing baseline
+          # (26100.9278) or offer a Bash that MXC cannot start. Such a runner
+          # also fails this step: the release must prove the sandbox works from
+          # the published bytes, so a host that cannot sandbox has to be
+          # replaced by one that can, not skipped.
+          $exe = (Resolve-Path $env:EXE).Path
+          # The scratch directory has no project config; --trust-project-config
+          # only covers the tree this job creates.
+          $scratch = Join-Path $env:RUNNER_TEMP "sandbox-smoke"
+          New-Item -ItemType Directory -Force -Path $scratch | Out-Null
+          Push-Location $scratch
+          try {
+            $output = & $exe --trust-project-config sandbox check
+            $code = $LASTEXITCODE
+          } finally {
+            Pop-Location
+          }
+          $output | ForEach-Object { Write-Host $_ }
+          if ($code -eq 2) {
+            throw "$exe sandbox check exited 2: this runner cannot run the sandbox (Windows build below the MXC servicing floor, no MXC base-container tier, no Bash that runs under MXC, or the sandbox is disabled). Run this job on a Windows host that meets docs/user/sandboxing.md#windows."
+          }
+          if ($code -ne 0) {
+            throw "$exe sandbox check exited with $code: the embedded MXC launcher failed verification, staging or startup, or the sandbox could not be released"
+          }
 
   release:
     name: Create release
-    needs: build
+    needs: [build, windows-smoke]
     runs-on: ubuntu-latest
     permissions:
       contents: write

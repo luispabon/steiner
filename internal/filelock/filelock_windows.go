@@ -31,30 +31,75 @@ func acquireWindows(ctx context.Context, path string, lockFileEx lockFileExFunc)
 	}
 	overlapped := &windows.Overlapped{}
 	for {
-		err := lockFileEx(windows.Handle(file.Fd()), windows.LOCKFILE_EXCLUSIVE_LOCK|windows.LOCKFILE_FAIL_IMMEDIATELY, 0, 1, 0, overlapped)
-		if err == nil {
-			return &Lock{file: file, unlock: func() error {
-				return windows.UnlockFileEx(windows.Handle(file.Fd()), 0, 1, 0, overlapped)
-			}}, nil
-		}
-		// ERROR_CALL_NOT_IMPLEMENTED means "not supported on this system", the
-		// same degradation as ERROR_NOT_SUPPORTED, though LockFileEx has not been
-		// observed returning it. ERROR_INVALID_FUNCTION stays unmapped: a generic
-		// failure is not evidence that the filesystem can never lock.
-		if errors.Is(err, windows.ERROR_NOT_SUPPORTED) || errors.Is(err, windows.ERROR_CALL_NOT_IMPLEMENTED) {
+		outcome, lockErr := attemptLockWindows(file, overlapped, lockFileEx)
+		switch outcome {
+		case lockAcquired:
+			return &Lock{file: file, unlock: unlockFunc(file, overlapped)}, nil
+		case lockUnavailable:
 			_ = file.Close() // best-effort close when locking is unsupported
-			return unsupportedLock(path, err), nil
+			return unsupportedLock(path, lockErr), nil
+		case lockFailed:
+			_ = file.Close() // best-effort close after lock failure
+			return nil, fmt.Errorf("lock file: %w", lockErr)
 		}
-		if errors.Is(err, windows.ERROR_LOCK_VIOLATION) {
-			select {
-			case <-ctx.Done():
-				_ = file.Close() // best-effort close after cancellation
-				return nil, fmt.Errorf("wait for lock file: %w", ctx.Err())
-			case <-time.After(retryInterval):
-			}
-			continue
+		// ERROR_LOCK_VIOLATION: another handle holds the lock; retry until ctx
+		// says stop.
+		select {
+		case <-ctx.Done():
+			_ = file.Close() // best-effort close after cancellation
+			return nil, fmt.Errorf("wait for lock file: %w", ctx.Err())
+		case <-time.After(retryInterval):
 		}
-		_ = file.Close() // best-effort close after lock failure
-		return nil, fmt.Errorf("lock file: %w", err)
 	}
+}
+
+// TryAcquireExisting takes an exclusive LockFileEx lock on the fixed first byte
+// of path only when the lock file already exists and is free right now. It opens
+// path without creating it and makes a single non-blocking attempt, so it never
+// waits for a peer.
+//
+// A missing path returns an error satisfying errors.Is(err, fs.ErrNotExist), and
+// a lock another handle holds returns an error satisfying
+// errors.Is(err, ErrLocked). Locking the platform or filesystem cannot do at all
+// returns an unsupported Lock and no error, exactly as Acquire does. The Lock
+// holds the lock file descriptor until Release.
+func TryAcquireExisting(path string) (*Lock, error) {
+	return tryAcquireExistingWindows(path, windows.LockFileEx)
+}
+
+func tryAcquireExistingWindows(path string, lockFileEx lockFileExFunc) (*Lock, error) {
+	return tryLockOnce(path, func(file *os.File) (lockOutcome, func() error, error) {
+		overlapped := &windows.Overlapped{}
+		outcome, err := attemptLockWindows(file, overlapped, lockFileEx)
+		if outcome != lockAcquired {
+			return outcome, nil, err
+		}
+		return outcome, unlockFunc(file, overlapped), nil
+	})
+}
+
+// unlockFunc releases the first-byte LockFileEx lock held through file.
+func unlockFunc(file *os.File, overlapped *windows.Overlapped) func() error {
+	return func() error {
+		return windows.UnlockFileEx(windows.Handle(file.Fd()), 0, 1, 0, overlapped)
+	}
+}
+
+// attemptLockWindows makes one exclusive non-blocking LockFileEx attempt on the
+// fixed first byte of file and classifies the result.
+func attemptLockWindows(file *os.File, overlapped *windows.Overlapped, lockFileEx lockFileExFunc) (lockOutcome, error) {
+	err := lockFileEx(windows.Handle(file.Fd()), windows.LOCKFILE_EXCLUSIVE_LOCK|windows.LOCKFILE_FAIL_IMMEDIATELY, 0, 1, 0, overlapped)
+	switch {
+	case err == nil:
+		return lockAcquired, nil
+	case errors.Is(err, windows.ERROR_LOCK_VIOLATION):
+		return lockBusy, nil
+	// ERROR_CALL_NOT_IMPLEMENTED means "not supported on this system", the
+	// same degradation as ERROR_NOT_SUPPORTED, though LockFileEx has not been
+	// observed returning it. ERROR_INVALID_FUNCTION stays unmapped: a generic
+	// failure is not evidence that the filesystem can never lock.
+	case errors.Is(err, windows.ERROR_NOT_SUPPORTED), errors.Is(err, windows.ERROR_CALL_NOT_IMPLEMENTED):
+		return lockUnavailable, err
+	}
+	return lockFailed, err
 }

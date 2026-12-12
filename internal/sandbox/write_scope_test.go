@@ -86,6 +86,61 @@ func TestScopeWritesTo_RejectsTamperedIdentity(t *testing.T) {
 	}
 }
 
+func addScopedWorktree(t *testing.T, root, name string) WriteScope {
+	t.Helper()
+	wt := filepath.Join(root, ".steiner", "worktrees", name)
+	if err := os.MkdirAll(filepath.Dir(wt), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	runGitTest(t, root, "worktree", "add", "-b", "oneshot/"+name, wt)
+	gitDir := strings.TrimSpace(runGitTest(t, wt, "rev-parse", "--path-format=absolute", "--git-dir"))
+	commonDir := strings.TrimSpace(runGitTest(t, wt, "rev-parse", "--path-format=absolute", "--git-common-dir"))
+	return WriteScope{WorkTree: wt, GitDir: gitDir, CommonDir: commonDir}
+}
+
+func TestScopeWritesTo_PreservesScopeWhenLogsPreparationFails(t *testing.T) {
+	for _, existing := range []bool{false, true} {
+		name := "initially unscoped"
+		if existing {
+			name = "already scoped"
+		}
+		t.Run(name, func(t *testing.T) {
+			root, first := scopedFixture(t)
+			second := addScopedWorktree(t, root, "second")
+			s := New(config.SandboxConfig{Enabled: true}, config.PermissionsConfig{}, root, root, "", "")
+			if existing {
+				if err := s.ScopeWritesTo(first); err != nil {
+					t.Fatalf("scope first worktree: %v", err)
+				}
+			}
+			prevScope, prevWriteRoot := s.scope, s.writeRoot
+			if !existing && (prevScope != nil || prevWriteRoot != root) {
+				t.Fatalf("new sandbox scope = %v, write root = %q; want nil and %q", prevScope, prevWriteRoot, root)
+			}
+			logs := filepath.Join(first.CommonDir, "logs")
+			if err := os.RemoveAll(logs); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(logs, []byte("not a directory"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			err := s.ScopeWritesTo(second)
+			if err == nil || !strings.Contains(err.Error(), "create git logs directory") {
+				t.Fatalf("scope with regular file at logs path: %v", err)
+			}
+			if s.scope != prevScope {
+				t.Fatalf("scope = %+v after preparation failure, want previous %+v", s.scope, prevScope)
+			}
+			if s.writeRoot != prevWriteRoot {
+				t.Fatalf("write root = %q after preparation failure, want %q", s.writeRoot, prevWriteRoot)
+			}
+			if prevScope != nil && *s.scope != *prevScope {
+				t.Fatalf("scope = %+v after preparation failure, want %+v", *s.scope, *prevScope)
+			}
+		})
+	}
+}
+
 func TestWrapCommand_ScopedOneshotWorktree(t *testing.T) {
 	if testing.Short() {
 		t.Skip("live bwrap test")

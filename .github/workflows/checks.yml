@@ -63,6 +63,13 @@ jobs:
       - name: Vet (darwin cross-compile)
         run: GOOS=darwin go vet ./...
 
+      # Windows-only code such as internal/sandbox/tmpdir_lock_windows.go only
+      # compiles under GOOS=windows; the informational windows job runs it but
+      # is not required. internal/sandbox/mxc_embed_stub.go is not Windows-only:
+      # its constraint is !(windows && mxcembed), so this pass builds it too.
+      - name: Vet (windows cross-compile)
+        run: GOOS=windows go vet ./...
+
       - name: Save Go caches
         if: github.ref == 'refs/heads/main' && !cancelled() && steps.go-cache-restore.outputs.cache-hit != 'true'
         uses: actions/cache/save@v5
@@ -425,11 +432,12 @@ jobs:
       - name: Probe unprivileged bubblewrap
         run: bwrap --ro-bind / / true
 
-      - name: Test scoped oneshot worktree bubblewrap
+      - name: Test bubblewrap sandbox launches
         shell: bash
         run: |
           set -euo pipefail
           test_cases=(
+            'cmd/steiner:TestSandboxCheckLiveBubblewrap'
             'internal/sandbox:TestWrapCommand_ScopedOneshotWorktree'
             'internal/oneshot:TestOneshotWorktreeCommitSucceeds'
           )

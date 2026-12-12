@@ -215,6 +215,11 @@ type SandboxConfig struct {
 	EnvPassthroughAll            bool        `yaml:"env_passthrough_all"`
 	BindHostCache                bool        `yaml:"bind_host_cache"`
 	HostMounts                   []HostMount `yaml:"host_mounts"`
+	// WindowsLauncherPath locates the MXC launcher for the Windows sandbox.
+	// It only selects a file to verify: the located launcher must still match
+	// the pinned size, SHA-256 and signature. Empty means the embedded
+	// launcher, then wxc-exec.exe beside the executable. Ignored off Windows.
+	WindowsLauncherPath string `yaml:"windows_launcher_path"`
 
 	// DisabledBy names the layer that last set Enabled=false: one of the
 	// SandboxDisabledBy* constants, or "" when the sandbox is enabled.

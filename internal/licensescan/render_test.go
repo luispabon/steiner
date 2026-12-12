@@ -77,3 +77,112 @@ func TestRenderDeterministic(t *testing.T) {
 		t.Error("license files are not sorted by path")
 	}
 }
+
+func TestRenderBundledComponents(t *testing.T) {
+	module := Module{
+		Path:     "example.com/a",
+		Version:  "v0.1.0",
+		Licenses: []string{"MIT"},
+		Files:    []LicenseFile{{Path: "LICENSE", Text: "Module license\n"}},
+	}
+	bundles := []Bundle{
+		{
+			BundledComponent: BundledComponent{
+				Name:        "Zeta tool",
+				Version:     "2.0.0",
+				SourceURL:   "https://example.com/zeta/tree/v2.0.0",
+				LicensePath: "third_party/zeta/LICENSE.md",
+			},
+			Text:     "Zeta license\n",
+			Licenses: []string{"Apache-2.0"},
+		},
+		{
+			BundledComponent: BundledComponent{
+				Name:        "Alpha tool",
+				Version:     "1.0.0",
+				SourceURL:   "https://example.com/alpha/tree/v1.0.0",
+				LicensePath: "third_party/alpha/LICENSE.md",
+			},
+			Text:     "Alpha license\n",
+			Licenses: []string{"MIT"},
+		},
+	}
+	report := &Report{
+		GoVersion: "go1.26.11",
+		GoFiles:   []LicenseFile{{Path: "LICENSE", Text: "Go license\n"}},
+		Modules:   []Module{module},
+		Bundles:   bundles,
+	}
+
+	out := string(Render(report))
+
+	if !strings.Contains(out, "and some of them embed the bundled components listed under") {
+		t.Error("intro does not scope embedded components to some release binaries")
+	}
+	if strings.Contains(out, "and embed the bundled components") {
+		t.Error("intro implies every release binary embeds the bundled components")
+	}
+
+	// The Go and module sections must not change when components are added. The
+	// Summary table itself gains the bundled rows, so compare after it.
+	withoutBundles := &Report{GoVersion: report.GoVersion, GoFiles: report.GoFiles, Modules: report.Modules}
+	const goSection = "## Go standard library and runtime (go1.26.11)"
+	plain := string(Render(withoutBundles))
+	summary, outTail, ok := strings.Cut(out, goSection)
+	if !ok {
+		t.Fatalf("output is missing %q", goSection)
+	}
+	_, plainTail, ok := strings.Cut(plain, goSection)
+	if !ok {
+		t.Fatalf("output without bundled components is missing %q", goSection)
+	}
+	if !strings.HasPrefix(outTail, plainTail) {
+		t.Error("module sections changed when bundled components were rendered")
+	}
+
+	reordered := &Report{
+		GoVersion: report.GoVersion,
+		GoFiles:   report.GoFiles,
+		Modules:   report.Modules,
+		Bundles:   []Bundle{bundles[1], bundles[0]},
+	}
+	if second := Render(reordered); !bytes.Equal(second, []byte(out)) {
+		t.Error("Render output depends on bundle input order")
+	}
+	if !strings.HasSuffix(out, "\n") || strings.HasSuffix(out, "\n\n") {
+		t.Errorf("output must end with exactly one newline, got suffix %q", out[len(out)-10:])
+	}
+
+	bundledSection := strings.Index(out, "## Bundled components")
+	if bundledSection < 0 {
+		t.Fatal("output is missing the bundled components section")
+	}
+	if bundledSection < strings.Index(out, "## example.com/a v0.1.0") {
+		t.Error("bundled components section is not after the module sections")
+	}
+
+	for _, row := range []string{"| Bundled component | Version | License |", "| Alpha tool | 1.0.0 | MIT |", "| Zeta tool | 2.0.0 | Apache-2.0 |"} {
+		if !strings.Contains(summary, row) {
+			t.Errorf("summary is missing row %q", row)
+		}
+	}
+	if strings.Index(summary, "| Alpha tool |") > strings.Index(summary, "| Zeta tool |") {
+		t.Error("summary rows are not sorted by component name")
+	}
+
+	section := out[bundledSection:]
+	if !strings.Contains(section, "Some Steiner release binaries embed the non-Go components below.") {
+		t.Error("bundled section does not scope components to some release binaries")
+	}
+	for _, want := range []string{
+		"### Alpha tool 1.0.0\n\nSource: https://example.com/alpha/tree/v1.0.0\n\nLicenses detected: MIT\n\n#### third_party/alpha/LICENSE.md\n\n```text\nAlpha license\n```\n",
+		"### Zeta tool 2.0.0\n\nSource: https://example.com/zeta/tree/v2.0.0\n\nLicenses detected: Apache-2.0\n\n#### third_party/zeta/LICENSE.md\n\n```text\nZeta license\n```\n",
+	} {
+		if !strings.Contains(section, want) {
+			t.Errorf("bundled section is missing %q", want)
+		}
+	}
+	if strings.Index(section, "### Alpha tool") > strings.Index(section, "### Zeta tool") {
+		t.Error("bundled subsections are not sorted by component name")
+	}
+}

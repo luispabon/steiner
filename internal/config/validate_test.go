@@ -2,6 +2,7 @@ package config
 
 import (
 	"fmt"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -1629,6 +1630,53 @@ func TestSandboxConfigValidation(t *testing.T) {
 		{
 			name: "empty config is valid",
 			cfg:  SandboxConfig{},
+		},
+		{
+			name: "windows launcher native absolute path accepted",
+			cfg:  SandboxConfig{WindowsLauncherPath: filepath.Join(t.TempDir(), "wxc-exec.exe")},
+		},
+		{
+			name: "windows launcher drive path accepted",
+			cfg:  SandboxConfig{WindowsLauncherPath: `C:\tools\mxc\wxc-exec.exe`},
+		},
+		{
+			name: "windows launcher UNC path accepted",
+			cfg:  SandboxConfig{WindowsLauncherPath: `\\server\share\wxc-exec.exe`},
+		},
+		{
+			name:    "windows launcher relative path rejected",
+			cfg:     SandboxConfig{WindowsLauncherPath: "tools/wxc-exec.exe"},
+			wantErr: "sandbox.windows_launcher_path must be an absolute path",
+		},
+		{
+			name:    "windows launcher drive-relative path rejected",
+			cfg:     SandboxConfig{WindowsLauncherPath: `C:wxc-exec.exe`},
+			wantErr: "sandbox.windows_launcher_path must be an absolute path",
+		},
+		{
+			name:    "windows launcher non-letter drive rejected",
+			cfg:     SandboxConfig{WindowsLauncherPath: `1:\tools\wxc-exec.exe`},
+			wantErr: "sandbox.windows_launcher_path must be an absolute path",
+		},
+		{
+			name:    "windows launcher bare UNC introducer rejected",
+			cfg:     SandboxConfig{WindowsLauncherPath: `\\`},
+			wantErr: "sandbox.windows_launcher_path must be an absolute path",
+		},
+		{
+			name:    "windows launcher UNC server without share rejected",
+			cfg:     SandboxConfig{WindowsLauncherPath: `\\server`},
+			wantErr: "sandbox.windows_launcher_path must be an absolute path",
+		},
+		{
+			name:    "windows launcher UNC empty share rejected",
+			cfg:     SandboxConfig{WindowsLauncherPath: `\\server\`},
+			wantErr: "sandbox.windows_launcher_path must be an absolute path",
+		},
+		{
+			name:    "windows launcher rooted path without drive rejected",
+			cfg:     SandboxConfig{WindowsLauncherPath: `\tools\wxc-exec.exe`},
+			wantErr: "sandbox.windows_launcher_path must be an absolute path",
 		},
 		{
 			name: "exact name is valid",

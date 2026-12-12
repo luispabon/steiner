@@ -3,9 +3,10 @@
 ## Prerequisites
 
 - On Linux, the sandbox needs `bubblewrap` (`bwrap`) on `PATH`. Without it, tools run unsandboxed and the sandbox is reported as `unavailable`. See [Sandboxing](sandboxing.md).
+- On Windows, the sandbox needs a supported Windows build and Git for Windows with a bash that runs under MXC. See [Windows sandboxing](sandboxing.md#windows).
 - `git` is needed for sub-agent delegation worktrees and oneshot runs.
 
-The sandbox is Linux-only. On macOS and Windows, tools run without it. The release binary has no other dependencies.
+On macOS, tools run without the sandbox.
 
 ## Cross-process locking
 

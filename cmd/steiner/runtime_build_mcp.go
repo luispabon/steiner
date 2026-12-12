@@ -27,7 +27,11 @@ func connectRuntimeMCP(ctx context.Context, cfg config.Config, sb *sandbox.Sandb
 	var wrap mcp.WrapFn
 	var release func(*exec.Cmd)
 	if sb != nil {
-		wrap = func(c *exec.Cmd) (*exec.Cmd, error) { return sb.WrapCommandMode(c, true) }
+		// The server's configured env goes through the wrapper, which owns the
+		// child environment (the sandbox appends it after its own filtering).
+		wrap = func(c *exec.Cmd, extraEnv []string) (*exec.Cmd, error) {
+			return sb.WrapCommandModeEnv(c, true, extraEnv)
+		}
 		release = sb.ReleaseCommandResources
 	}
 	diagnose := func(severity string) func(string) {
