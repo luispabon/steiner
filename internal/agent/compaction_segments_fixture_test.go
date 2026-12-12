@@ -533,7 +533,7 @@ func fixtureJSON(t *testing.T, value any) []byte {
 	return data
 }
 
-// fixtureAssertSegmented checks the flag-on invariants: decision sequence,
+// fixtureAssertSegmented checks the segmented invariants: decision sequence,
 // segment byte identity, cache boundary placement, rebase shape, and tail
 // ownership of the history note and request block.
 func fixtureAssertSegmented(t *testing.T, result fixtureResult) {

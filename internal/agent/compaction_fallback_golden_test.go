@@ -15,7 +15,7 @@ import (
 // the same conversation, budgets, system prompt, tools, params and extra params
 // as newFallbackOperationRun. The first request compacts the original
 // conversation; the second compacts an existing user-role summary, so its
-// summary message and source count reflect that projection.
+// segment plus tail and source count reflect that projection.
 const fallbackGoldenPath = "testdata/fallback_main_golden.json"
 
 // fallbackGoldenRequest is the part of a provider.ChatRequest that the fixture

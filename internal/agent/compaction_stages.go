@@ -16,8 +16,8 @@ type summarizeCompactionStageParams struct {
 	mode             prompt.CompactionMode
 	maxTokens        int
 	steering         string
-	// segment is the decided segmented shape of the stage. Nil with the
-	// segmented policy off.
+	// segment is the decided segmented shape of the stage. Nil until
+	// prepareSegmentPlan decides it.
 	segment *segmentStage
 	// summaryReq is the request the summary call runs on. Nil means main.
 	summaryReq *RunRequest

@@ -274,9 +274,9 @@ func TestToRequestProviderMessagesSegmentBoundary(t *testing.T) {
 			wantMark: []int{1},
 		},
 		{
-			name: "leaves a legacy summary unmarked",
+			name: "leaves a plain summary unmarked",
 			messages: []Message{
-				{Role: MessageRoleSummary, Content: "legacy summary"},
+				{Role: MessageRoleSummary, Content: "plain summary"},
 				{Role: MessageRoleUser, Content: "current request"},
 			},
 		},

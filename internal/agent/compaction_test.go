@@ -938,9 +938,9 @@ func TestSummarizeCompactorReturnsTailTooLargeWhenNewestUnitOverflows(t *testing
 	}
 }
 
-// TestSummarizeCompactorUsesEmergencyStageWhenNoNormalTailFits covers D10: when no
-// normal tail fits with the normal summary reserve, compaction falls through to the
-// emergency stage, which fits with its smaller reserve, instead of failing.
+// TestSummarizeCompactorUsesEmergencyStageWhenNoNormalTailFits proves the
+// fall-through: when no normal tail fits with the normal summary reserve, the
+// emergency stage still fits with its smaller reserve, so compaction does not fail.
 func TestSummarizeCompactorUsesEmergencyStageWhenNoNormalTailFits(t *testing.T) {
 	providerStub := &fakeProvider{
 		responses: []provider.ChatResponse{{

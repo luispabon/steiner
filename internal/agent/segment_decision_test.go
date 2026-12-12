@@ -132,7 +132,7 @@ func TestDecideSegmentAction(t *testing.T) {
 			want: rebaseDecision(segmentReasonChainStart, 900, 3000, 8000),
 		},
 		{
-			name: "legacy plain summary starts a chain",
+			name: "plain summary starts a chain",
 			input: func() segmentDecisionInput {
 				in := base()
 				in.Chain = scanSegmentChain([]Message{{Role: MessageRoleSummary, Content: "plain"}})
