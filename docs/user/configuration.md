@@ -64,7 +64,7 @@ When final validation fails with `--set`, some errors with fixed field text appe
 
 ## Environment variables
 
-Only the variables below override configuration; there is no generic `STEINER_` prefix mapping. Integer variables that do not parse make config loading fail unless a `--set` assignment overrides the same field. Steiner reads a few other variables outside config loading: `STEINER_GITHUB_TOKEN` for update checks (see [Installation](installation.md)), `STEINER_USAGE_TELEMETRY` and `STEINER_USAGE_TELEMETRY_RUN` for usage telemetry (see [Usage and cache statistics](usage.md)), `STEINER_EXPERIMENT_SEGMENTED_COMPACTION`, `STEINER_EXPERIMENT_SEGMENT_MAX_COUNT`, `STEINER_EXPERIMENT_SEGMENT_MAX_CHAIN_PERCENT`, and `STEINER_EXPERIMENT_SEGMENT_MAX_POST_PERCENT` for [experimental summary segments](context-management.md#immutable-summary-segments-experimental), the variable named by `providers.<name>.api_key_env`, and any variable referenced by `${VAR}` expansion below.
+Only the variables below override configuration; there is no generic `STEINER_` prefix mapping. Integer variables that do not parse make config loading fail unless a `--set` assignment overrides the same field. Steiner reads a few other variables outside config loading: `STEINER_GITHUB_TOKEN` for update checks (see [Installation](installation.md)), `STEINER_USAGE_TELEMETRY` and `STEINER_USAGE_TELEMETRY_RUN` for usage telemetry (see [Usage and cache statistics](usage.md)), the variable named by `providers.<name>.api_key_env`, and any variable referenced by `${VAR}` expansion below.
 
 | Variable | Effect |
 | --- | --- |
@@ -400,6 +400,19 @@ Baseline context management. Applies to the parent and to each sub-agent. See [C
 | Path | Type | Default | Description |
 | --- | --- | --- | --- |
 | `context_management.read_annotations` | bool | `true` | Annotate a read when an identical full read (same `file_hash` and range) is already in the carried conversation. `false` keeps full read results. |
+| `context_management.compaction_segments.max_count` | int | `8` | Maximum segment count, from 1 to 64. |
+| `context_management.compaction_segments.max_chain_percent` | float | `12.5` | Maximum chain size as a percentage of the compaction budget, greater than 0 and at most 100. |
+| `context_management.compaction_segments.max_post_compaction_percent` | float | `50` | Maximum projected post-compaction size as a percentage of the compaction budget, greater than 0 and at most 100. |
+
+Segment settings merge field by field across config layers and are validated when config loads. Percentages use each model's compaction budget, the smaller of its context window and effective compaction threshold.
+
+Other compaction settings:
+
+- `models.definitions.<alias>.advanced.limits.compaction_threshold_tokens`: model trigger.
+- `models.profiles.<profile>.compaction_fallback`: fallback model.
+- `providers.<name>.compaction_fallback_after`: cold-cache delay for fallback selection.
+- `models.definitions.<alias>.prompts.compaction`: model compaction prompt.
+- `logging.compaction_log_file`: compaction event log.
 
 ## `search` block
 

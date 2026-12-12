@@ -19,20 +19,20 @@ Use this skill when a user asks to understand or change Steiner configuration. A
 
 Compact canonical reference for safe configuration edits.
 
-**Targets/precedence.** Project: `.steiner/config.yaml` or `--config <path>`; global: `~/.config/steiner/config.yaml`. Precedence: defaults, global, project, env, `--set`, dedicated CLI flags; later wins; project needs trust. `--profile <name>` selects a profile; `STEINER_MODEL` overrides `--set` profile `default_model`; `--model <ref>` wins; `--verbose` enables verbose logging; `--unsafe` disables `sandbox.enabled`. Expansion: `${VAR}`, `${VAR:-default}`, `$VAR`, `$$`; undefined fails except `${VAR:-}`.
+**Targets/precedence.** Project: `.steiner/config.yaml` or `--config <path>`; global: `~/.config/steiner/config.yaml`. Order: defaults, global, project, env, `--set`, dedicated flags; later wins; project needs trust. `--profile <name>` selects a profile; `STEINER_MODEL` overrides `--set` profile `default_model`; `--model <ref>` wins; `--verbose` enables verbose logging; `--unsafe` disables `sandbox.enabled`. Expansion: `${VAR}`, `${VAR:-default}`, `$VAR`, `$$`; undefined fails except `${VAR:-}`.
 
-**Environment.** `STEINER_MODEL` -> model; `STEINER_SUB_AGENTS_MAX_PARALLEL` -> `sub_agent.max_parallel`; `STEINER_TUI_FPS` -> `tui.fps`; `STEINER_MAX_TURNS`, `STEINER_MAX_TOKENS`, `STEINER_TOOL_OUTPUT_MAX_BYTES`, `STEINER_MAX_PARALLEL_TOOLS` -> `limits`; `STEINER_LOG_LEVEL`, `STEINER_LOG_FILE`, `STEINER_COMPACTION_LOG_FILE` -> `logging`. Search keys `KAGI_API_KEY`, `BRAVE_API_KEY` fill empty fields. Integer overrides parse.
+**Environment.** `STEINER_MODEL` -> model; `STEINER_SUB_AGENTS_MAX_PARALLEL` -> `sub_agent.max_parallel`; `STEINER_TUI_FPS` -> `tui.fps`; `STEINER_MAX_TURNS`, `STEINER_MAX_TOKENS`, `STEINER_TOOL_OUTPUT_MAX_BYTES`, `STEINER_MAX_PARALLEL_TOOLS` -> `limits`; `STEINER_LOG_LEVEL`, `STEINER_LOG_FILE`, `STEINER_COMPACTION_LOG_FILE` -> `logging`. `KAGI_API_KEY`, `BRAVE_API_KEY` fill empty search fields. Integer overrides parse.
 
 **Path notation.** `<name>` is a map key; `<index>` is a list index. `unset` means no value.
 
 |Path|Type|Default|Semantics|
 |-|-|-|-|
 |`providers.<name>.type`|string|unset|Required. `openai_compat`, `ollama`, `lmstudio`, `openrouter`, `openai`, `anthropic`, `gemini`, `litellm`, `codex`, `opencode_go`, `opencode_zen`, `mistral`, `claude_subscription`; `gemini` validates but is unsupported at runtime.|
-|`providers.<name>.base_url`|string|per type|Required for `openai_compat`, `ollama`, `lmstudio`, and `litellm`. Defaults exist for `openai`, `anthropic`, `openrouter`, `opencode_go`, `opencode_zen`, and `mistral`.|
-|`providers.<name>.api_key`|string|unset|Credential; prefer `api_key_env`. Required for providers that need credentials.|
+|`providers.<name>.base_url`|string|per type|Required: `openai_compat`, `ollama`, `lmstudio`, `litellm`. Defaults: `openai`, `anthropic`, `openrouter`, `opencode_go`, `opencode_zen`, `mistral`.|
+|`providers.<name>.api_key`|string|unset|Credential; prefer `api_key_env`. Required when provider needs credentials.|
 |`providers.<name>.api_key_env`|string|unset|Environment variable containing the credential.|
 |`providers.<name>.headers.<key>`|string|unset|One extra header value.|
-|`providers.<name>.timeout`|duration|unset|Overall request timeout; unset has no overall limit. The default transport has a separate 30s response-header timeout.|
+|`providers.<name>.timeout`|duration|unset|Overall timeout; unset has no limit. Default transport has a separate 30s response-header timeout.|
 |`providers.<name>.prompt_cache_ttl`|duration|type default|Cache expiry estimate; `0` disables.|
 |`providers.<name>.compaction_fallback_after`|duration|unset, uses `prompt_cache_ttl`|Cold-cache compaction delay; `0` disables.|
 |`providers.<name>.codex.min_request_interval`|duration|`0s`|Positive values pace Codex requests.|
@@ -51,17 +51,17 @@ Compact canonical reference for safe configuration edits.
 |`models.definitions.<alias>.prompts.system_suffix`|string|unset|Appends to the default system prompt.|
 |`models.definitions.<alias>.prompts.compaction`|string|unset|Replaces the compaction prompt.|
 |`models.definitions.<alias>.advanced.limits.context_window`|int|metadata|Context window; explicit value wins.|
-|`models.definitions.<alias>.advanced.limits.compaction_threshold_tokens`|int|70% of context window|Compaction trigger; positive and below the resolved window.|
+|`models.definitions.<alias>.advanced.limits.compaction_threshold_tokens`|int|70% of context window|Trigger; positive and below resolved window.|
 |`models.definitions.<alias>.advanced.codex.use_max_context_window`|bool|`false`|Codex only; use catalog max context when positive.|
 |`models.definitions.<alias>.advanced.limits.max_output_tokens`|int|metadata|Output-token ceiling.|
 |`models.definitions.<alias>.advanced.reasoning_echo_back`|bool or null|unset|Provider reasoning echo control.|
 |`models.definitions.<alias>.advanced.transport`|string|`auto`|`auto`, `openai_compat`, or `anthropic`.|
 |`models.definitions.<alias>.advanced.reasoning.effort`|string|unset|Native reasoning effort.|
-|`models.definitions.<alias>.advanced.reasoning.supported_efforts`|[]string|unset|Native efforts for validation and selection.|
+|`models.definitions.<alias>.advanced.reasoning.supported_efforts`|[]string|unset|Efforts for validation and selection.|
 |`models.definitions.<alias>.vision`|bool or null|null|Null assumes vision; false removes images.|
 |`models.profiles.<profile>.default_model`|string|unset|Required in every declared profile.|
 |`models.profiles.<profile>.advisor`|string|unset|Advisor model.|
-|`models.profiles.<profile>.compaction_fallback`|string|unset|Cold-cache compaction model; unset disables fallback; positive delay required.|
+|`models.profiles.<profile>.compaction_fallback`|string|unset|Cold-cache model; unset disables fallback; positive delay required.|
 |`models.profiles.<profile>.sub_agents.<key>`|string|unset|Model by supported sub-agent type.|
 |`models.profiles.<profile>.oneshot.<key>`|string|unset|Model by `plan`, `implement`, or `review`.|
 |`models.profiles.<profile>.workflow_handoff.<key>`|string|unset|Model by `implement`, `review`, or `build`.|
@@ -69,19 +69,19 @@ Compact canonical reference for safe configuration edits.
 |`limits.max_tokens`|int|`500000`|Output (completion) tokens only; at least 1.|
 |`limits.model_call_timeout`|duration|`10m`|Single model-call limit; `0` disables it.|
 |`limits.tool_timeout_default`|duration|`30s`|MCP fallback for tools without a `tool_timeouts` entry; positive.|
-|`limits.tool_timeouts.<tool>`|duration|per tool|Per-tool override; positive. `bash` default `600s`, no fixed maximum; `grep` `30s` (cooperative); `read` ignored.|
+|`limits.tool_timeouts.<tool>`|duration|per tool|Positive override. `bash`: `600s`, no fixed max; `grep`: `30s` (cooperative); `read`: ignored.|
 |`limits.tool_output_max_bytes`|int|`65536`|Captured output per tool call; at least 1.|
-|`limits.max_parallel_tools`|int|`4`|Parallel-safe built-in, LSP, and MCP read-only-hint tools; at least 1.|
+|`limits.max_parallel_tools`|int|`4`|Parallel-safe built-in, LSP, MCP read-only-hint tools; at least 1.|
 |`sandbox`|block|see fields|Linux: Bubblewrap; Windows: MXC.|
 |`sandbox.enabled`|bool|`true`|Off: `--set sandbox.enabled=false` or `--unsafe`.|
-|`sandbox.warning_on_unsupported_platform`|bool|`true`|Control `--exec` warning, not TUI or oneshot notices.|
+|`sandbox.warning_on_unsupported_platform`|bool|`true`|Controls `--exec` warning, not TUI or oneshot.|
 |`sandbox.env_passthrough`|[]string|`[]`|Extra env names; trailing `*` is a prefix.|
 |`sandbox.env_passthrough_all`|bool|`false`|Pass all host env, including credentials; always warns.|
 |`sandbox.bind_host_cache`|bool|`false`|Bind real `~/.cache` read-write.|
 |`sandbox.host_mounts.<index>.path`|string|unset|Host path; `~` expands.|
 |`sandbox.host_mounts.<index>.mode`|string|unset|`ro` or `rw`; default is read-only.|
-|`sandbox.windows_launcher_path`|string|unset|Absolute Windows MXC launcher path; `~` expands; relative rejected; ignored off Windows. Must still match the pinned build.|
-|`permissions.docker`|bool|`false`|Linux `false`: mask existing known Docker sockets, unset `DOCKER_HOST`; `true`: neither. Windows: Docker isolation not enforced or verified.|
+|`sandbox.windows_launcher_path`|string|unset|Absolute MXC launcher path; `~` expands; ignored off Windows; must match pinned build.|
+|`permissions.docker`|bool|`false`|Linux `false`: mask known Docker sockets, unset `DOCKER_HOST`; `true`: neither. Windows: isolation not enforced or verified.|
 |`sub_agent.enabled`|bool|`true`|Enable child agents.|
 |`sub_agent.orchestration_level`|string|`standard`|`low` or `standard`.|
 |`sub_agent.max_turns`|int|`120`|Child turn cap; at least 15 when enabled.|
@@ -92,10 +92,10 @@ Compact canonical reference for safe configuration edits.
 |`advisor.max_uses_per_run`|int|`3`|Run cap; at least 1 when enabled.|
 |`advisor.max_uses_per_sub_agent`|int|`1`|Child cap; at least 1 when enabled.|
 |`advisor.max_tokens`|int or null|nil|Optional positive output-token ceiling.|
-|`advisor.context_reduction_threshold_tokens`|int|`64000`|Soft input threshold for trimming older tool output; `0` disables, otherwise at least `48000`; model context window can lower the effective trigger.|
+|`advisor.context_reduction_threshold_tokens`|int|`64000`|Input threshold to trim older tool output; `0` disables, else at least `48000`; model context may lower it.|
 |`advisor.timeout`|duration or null|`180s`|Optional positive HTTP timeout.|
 |`oneshot.auto_pr`|bool|`false`|Allow closeout to push and open a PR or MR.|
-|`desktop_notifications.enabled`|bool|`false`|Interactive TUI only. Notifications are for approval required and workflow handoff requested.|
+|`desktop_notifications.enabled`|bool|`false`|TUI only; approval and workflow handoff notices.|
 |`desktop_notifications.duration`|int|`0`|0 persists; positive auto-dismisses; negative invalid.|
 |`update_check.enabled`|bool|`true`|Interactive TUI startup check only.|
 |`update_check.interval_hours`|int|`6`|Hours between checks; non-negative.|
@@ -103,11 +103,11 @@ Compact canonical reference for safe configuration edits.
 |`tools.<tool>.subcommand`|string|unset|First executable argument.|
 |`tools.<tool>.description`|string|unset|Description shown to the model.|
 |`tools.<tool>.parameters`|map[string]any|unset|JSON Schema input data.|
-|`tools.<tool>.timeout`|duration|unset|Required custom-tool timeout; positive; bounds each call, and `limits` timeouts do not apply. Script contract: [Tools](../../docs/user/tools.md).|
+|`tools.<tool>.timeout`|duration|unset|Required positive per-call timeout; `limits` timeouts do not apply. [Tools](../../docs/user/tools.md).|
 |`project_context.max_bytes`|int|`8000`|Extra-context byte budget; at least 1.|
 |`project_context.max_tokens`|int|unset|Deprecated alias; converts to bytes when max_bytes is unset.|
-|`project_context.extra_files`|[]string|unset|Root-relative context files; directories are skipped; `~` expands.|
-|`project_context.ignore_files`|[]string|unset|Exact path, basename, or path-suffix match; directories do not match; `~` expands.|
+|`project_context.extra_files`|[]string|unset|Root-relative files; skip directories; `~` expands.|
+|`project_context.ignore_files`|[]string|unset|Exact path, basename, or suffix; not directories; `~` expands.|
 |`paths.project_root_only`|bool|`true`|Confine tool paths to the project root.|
 |`paths.writable_paths`|[]string|`[]`|Extra writable paths, inside or outside root; `~` expands.|
 |`paths.blocked_paths`|[]string|`[]`|Always-denied paths; `~` expands.|
@@ -129,6 +129,9 @@ Compact canonical reference for safe configuration edits.
 |`diagnostics.streams.internal`|bool|`false`|TUI internal error stream.|
 |`diagnostics.capture_bodies`|bool|`false`|Capture full message, tool, block, and prompt content.|
 |`context_management.read_annotations`|bool|`true`|Annotate identical full reads in carried context.|
+|`context_management.compaction_segments.max_count`|int|`8`|Maximum segment count, 1 to 64.|
+|`context_management.compaction_segments.max_chain_percent`|float|`12.5`|Chain size, % of budget; >0 to 100.|
+|`context_management.compaction_segments.max_post_compaction_percent`|float|`50`|Projected post-compaction size, % of budget; >0 to 100.|
 |`search.backend`|string|unset|`searxng`, `kagi`, or `brave`.|
 |`search.searxng_url`|string|unset|Required for `searxng`.|
 |`search.kagi_api_key`|string|unset|Required for `kagi`; prefer env storage.|

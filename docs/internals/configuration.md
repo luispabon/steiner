@@ -25,7 +25,7 @@ Env expansion runs per file before decoding. `readConfigPatch` returns the first
 
 `--config` sets `allowMissing` to false on the project layer, so a missing file fails.
 
-`buildRuntimeWithRoots` (`cmd/steiner/runtime_build.go`) calls `config.ParseSegmentedCompactionPolicy` (`internal/config/segmented_compaction.go`) with `os.LookupEnv` before creating resources. The experimental segment environment variables are parsed outside `config.Load` and are not config-file fields. Invalid values fail runtime startup. See [experimental summary segments](../user/context-management.md#immutable-summary-segments-experimental).
+`applyContextManagementPatch` (`internal/config/patch_context.go`) merges segment thresholds field by field. `validateCompactionSegmentsConfig` (`internal/config/validate_compaction_segments.go`) checks them during config validation. See [segment settings](../user/configuration.md#context_management-block).
 
 ## Project trust
 
