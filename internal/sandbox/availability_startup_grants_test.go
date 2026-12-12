@@ -75,6 +75,7 @@ func TestProspectiveScopeCommonDirsMatchesPreparedGrants(t *testing.T) {
 }
 
 func TestProspectivePlanModeWritableBindsMatchesPreparation(t *testing.T) {
+	t.Parallel()
 	planPaths := func(root string, names ...string) []string {
 		paths := make([]string, len(names))
 		for i, name := range names {
@@ -133,6 +134,7 @@ func TestProspectivePlanModeWritableBindsMatchesPreparation(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			root := t.TempDir()
 			tc.setup(t, root)
 			before := availabilityPolicyEntries(t, root)

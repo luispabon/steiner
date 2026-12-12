@@ -420,8 +420,10 @@ func startupConflictValidate(sb *Sandbox, protectedDir, gitRoot string) error {
 }
 
 func TestStartWindowsPreflightConflictLeavesNoSideEffects(t *testing.T) {
+	t.Parallel()
 	for _, validateOnly := range []bool{false, true} {
 		t.Run(fmt.Sprintf("validate-only=%t", validateOnly), func(t *testing.T) {
+			t.Parallel()
 			root, scope := scopedFixture(t)
 			logs := filepath.Join(scope.CommonDir, "logs")
 			if err := os.RemoveAll(logs); err != nil {

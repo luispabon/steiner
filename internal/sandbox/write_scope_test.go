@@ -56,8 +56,10 @@ func TestScopeWritesTo_ValidatesIdentityAndWritableMounts(t *testing.T) {
 }
 
 func TestScopeWritesTo_RejectsTamperedIdentity(t *testing.T) {
+	t.Parallel()
 	for _, change := range []string{"pointer", "commondir", "symlink"} {
 		t.Run(change, func(t *testing.T) {
+			t.Parallel()
 			root, scope := scopedFixture(t)
 			switch change {
 			case "pointer":
@@ -99,12 +101,14 @@ func addScopedWorktree(t *testing.T, root, name string) WriteScope {
 }
 
 func TestScopeWritesTo_PreservesScopeWhenLogsPreparationFails(t *testing.T) {
+	t.Parallel()
 	for _, existing := range []bool{false, true} {
 		name := "initially unscoped"
 		if existing {
 			name = "already scoped"
 		}
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			root, first := scopedFixture(t)
 			second := addScopedWorktree(t, root, "second")
 			s := New(config.SandboxConfig{Enabled: true}, config.PermissionsConfig{}, root, root, "", "")
