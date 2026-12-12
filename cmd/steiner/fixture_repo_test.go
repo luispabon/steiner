@@ -93,7 +93,10 @@ func initFixtureRepo(dir string) error {
 	if _, err := runFixtureGit(dir, nil, "add", "initial.txt"); err != nil {
 		return err
 	}
-	_, err := runFixtureGit(dir, fixtureGitDates, "commit", "-m", "initial commit")
+	// Git may run maintenance in the background after the commit and race with
+	// the template copies, so disable it for this command only: gc.auto covers
+	// the legacy auto-gc path. Persistent config would change the copies.
+	_, err := runFixtureGit(dir, fixtureGitDates, "-c", "maintenance.auto=false", "-c", "gc.auto=0", "commit", "-m", "initial commit")
 	return err
 }
 

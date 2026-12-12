@@ -169,7 +169,9 @@ func startFixtureSession(t *testing.T, script string, launches *atomic.Int32) *B
 // natural status is collected.
 func TestBashSessionKeepsNaturalExitAfterStreamEOF(t *testing.T) {
 	var launches atomic.Int32
-	s := startFixtureSession(t, "exec 1>&- 2>&-; sleep 0.05; exit 7", &launches)
+	// Close both streams with builtins only: an external command after EOF can
+	// outrun the process grace and turn the teardown into a kill.
+	s := startFixtureSession(t, "exec 1>&- 2>&-; exit 7", &launches)
 
 	if _, _, _, _, err := s.execute(context.Background(), "echo hi"); err == nil {
 		t.Fatal("execute returned no error for a shell that closed its streams")
