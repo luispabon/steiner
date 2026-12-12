@@ -151,14 +151,27 @@ func openFilePickerAwaitIndex(t *testing.T, m *Model) *Model {
 	if snap := m.fileIndex.Snapshot(); snap.Err != nil {
 		t.Fatalf("index scan of %q failed: %v", m.fileIndex.Root(), snap.Err)
 	}
-	m = updateModel(t, m, fileIndexUpdatedMsg{idx: m.fileIndex, ok: true})
-	cmd := m.startFileSearch(m.filePicker.query)
+	var cmd tea.Cmd
+	m, cmd = updateModelCmds(t, m, fileIndexUpdatedMsg{idx: m.fileIndex, ok: true})
 	if cmd == nil {
-		t.Fatal("expected a file search command once the index settled")
+		t.Fatal("expected the index update to re-arm the wait and start a search")
 	}
-	msg := cmd()
-	if msg == nil {
-		t.Fatal("expected a file search result once the index settled")
+	// The handler batches the re-armed index wait first and the search second.
+	// The wait blocks until the next scan, so run only the search command.
+	msg, ok := runPickerCmd(cmd)
+	if !ok {
+		t.Fatal("expected the index update to return a batched search command")
+	}
+	batch, ok := msg.(tea.BatchMsg)
+	if !ok || len(batch) != 2 {
+		t.Fatalf("index update returned %#v, want a batch of the index wait and a search", msg)
+	}
+	msg, ok = runPickerCmd(batch[1])
+	if !ok {
+		t.Fatal("expected the batched search command to return a result")
+	}
+	if _, ok := msg.(fileSearchResultMsg); !ok {
+		t.Fatalf("batched search returned %T, want a fileSearchResultMsg", msg)
 	}
 	return updateModel(t, m, msg)
 }
