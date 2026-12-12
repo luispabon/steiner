@@ -78,6 +78,7 @@ func newRootCommand() *cobra.Command {
 	rootCmd.AddCommand(newModelsCommand(flags))
 	rootCmd.AddCommand(newCacheCommand(flags))
 	rootCmd.AddCommand(newOneshotCommand(flags))
+	rootCmd.AddCommand(newSandboxCommand(flags))
 	rootCmd.AddCommand(newSandboxLaunchCommand())
 	rootCmd.AddCommand(newSandboxSelfTestCommand())
 	rootCmd.AddCommand(newWorktreesCommand(flags))

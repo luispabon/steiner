@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"os"
 	"runtime"
 	"strings"
@@ -32,8 +33,29 @@ var newCodexResponses = func(cfg provider.ClientConfig) (provider.Provider, erro
 
 func main() {
 	if err := executeRootCommand(os.Args[1:]); err != nil {
-		os.Exit(1)
+		os.Exit(exitStatus(err))
 	}
+}
+
+// exitCodeError carries the process status a command needs instead of the
+// default failure status.
+type exitCodeError struct {
+	code int
+	err  error
+}
+
+func (e *exitCodeError) Error() string { return e.err.Error() }
+func (e *exitCodeError) Unwrap() error { return e.err }
+func (e *exitCodeError) ExitCode() int { return e.code }
+
+// exitStatus maps a root command error to a process status: the status the
+// error carries when it has one, otherwise the default failure status.
+func exitStatus(err error) int {
+	var coded interface{ ExitCode() int }
+	if errors.As(err, &coded) {
+		return coded.ExitCode()
+	}
+	return 1
 }
 
 func executeRootCommand(args []string) error {
