@@ -15,73 +15,31 @@ function durationText(value) {
 	return `${(value / 1000).toFixed(1)} s`;
 }
 
-function cacheNote(off, on, family, probeOk) {
-	if (!isNum(off.costPerTurn) || !isNum(on.costPerTurn)) return "cost proxy not judged: no cache reporting on one side";
-	if (family === "anthropic" && probeOk !== true) return "cost proxy not judged: anthropic probe did not confirm cache control";
-	return "cost proxy not judged";
+function cacheNote(family, probeOk) {
+	if (family === "anthropic" && probeOk !== true) return "cache not reported: the anthropic probe did not confirm cache control";
+	return "cache not reported: some calls report no cache counters";
 }
 
-// Null when both sides are judgeable, else the reasons that make the pair INVALID.
-function invalidReasons(off, on) {
-	if (off.valid && on.valid && !off.recallInvalid && !on.recallInvalid && off.exact !== 0) return null;
-	const reasons = [];
-	if (!off.valid) reasons.push(`off: ${off.invalidReason ?? "run invalid"}`);
-	if (!on.valid) reasons.push(`on: ${on.invalidReason ?? "run invalid"}`);
-	if (off.recallInvalid) reasons.push("off: a fixture file was read again after a compaction");
-	if (on.recallInvalid) reasons.push("on: a fixture file was read again after a compaction");
-	// Continuity is relative, so 0/N on both sides would otherwise pass.
-	if (off.exact === 0) reasons.push("off mode recalled nothing");
-	return reasons;
-}
-
-// Null when the compaction counts are close enough to compare, else the reason.
-function comparabilityReason(off, on) {
-	if (Math.abs(off.compactions - on.compactions) <= 1) return null;
-	return `compaction counts differ: off ${off.compactions} vs on ${on.compactions}`;
-}
-
-function continuityReason(off, on, tolerance) {
-	if (on.exact >= off.exact * (1 - tolerance / 100)) return null;
-	return `continuity: on exact ${on.exact} below off ${off.exact} by more than ${tolerance}%`;
-}
-
-function costReason(off, on, tolerance, cacheChecked) {
-	if (!cacheChecked) return null;
-	if (on.costPerTurn <= off.costPerTurn * (1 + tolerance / 100)) return null;
-	return `cost proxy: on ${numText(on.costPerTurn)} above off ${numText(off.costPerTurn)} by more than ${tolerance}%`;
-}
-
-/** Compare the two mode aggregates into a verdict label, cache state and reasons. */
-export function verdict({ off, on, tolerance, informational, probeOk, family }) {
-	const cacheChecked = isNum(off.costPerTurn) && isNum(on.costPerTurn) && !(family === "anthropic" && probeOk !== true);
+/** Judge one alias's aggregate into a verdict label, cache state and reasons. */
+export function verdict({ summary, informational, probeOk, family }) {
+	const cacheChecked = isNum(summary.costPerTurn) && !(family === "anthropic" && probeOk !== true);
 	const cache = cacheChecked ? "checked" : "no cache verdict";
 
-	const invalid = invalidReasons(off, on);
-	if (invalid) return { label: "INVALID", cache, reasons: invalid };
-
-	const incomparable = comparabilityReason(off, on);
-	if (incomparable) return { label: "INCOMPARABLE", cache, reasons: [incomparable] };
+	if (!summary.valid) return { label: "INVALID", cache, reasons: [summary.invalidReason ?? "run invalid"] };
+	if (summary.recallInvalid) return { label: "INVALID", cache, reasons: ["a fixture file was read again after a compaction"] };
+	// A 0/N recall measures nothing about continuity, so it is not a usable run.
+	if (!isNum(summary.exact) || summary.exact === 0) return { label: "INVALID", cache, reasons: ["recalled nothing"] };
 
 	if (informational) {
 		return { label: "INFORMATIONAL", cache, reasons: ["informational alias: no pass or fail verdict"] };
 	}
 
 	const reasons = [];
-	if (!cacheChecked) reasons.push(cacheNote(off, on, family, probeOk));
-
+	if (!cacheChecked) reasons.push(cacheNote(family, probeOk));
 	// A max-turn stop stays scored, so name it here rather than invalidating the run.
-	const maxTurnsRuns = (off.maxTurnsHitRuns ?? 0) + (on.maxTurnsHitRuns ?? 0);
+	const maxTurnsRuns = summary.maxTurnsHitRuns ?? 0;
 	if (maxTurnsRuns > 0) reasons.push(`max turns hit in ${maxTurnsRuns} run(s)`);
-
-	const continuity = continuityReason(off, on, tolerance);
-	if (continuity) reasons.push(continuity);
-	const cost = costReason(off, on, tolerance, cacheChecked);
-	if (cost) reasons.push(cost);
-	if (continuity || cost) return { label: "FAIL", cache, reasons };
-
-	if (!cacheChecked) return { label: "CONTINUITY_ONLY", cache, reasons };
-	reasons.push("continuity and cost proxy within tolerance");
-	return { label: "PASS", cache, reasons };
+	return { label: "MEASURED", cache, reasons };
 }
 
 const COST_LABELS = {
@@ -94,10 +52,6 @@ function continuityCell(agg) {
 	const base = `${agg.exact}/${agg.total}`;
 	const lostAt = Array.isArray(agg.lostAt) ? agg.lostAt : [];
 	return lostAt.length > 0 ? `${base} (lost: ${lostAt.join(", ")})` : base;
-}
-
-function cell(agg, format) {
-	return agg ? format(agg) : "not run";
 }
 
 function probeLine(result) {
@@ -136,14 +90,13 @@ const METRIC_ROWS = [
 ];
 
 function renderAlias(result) {
-	const off = result.off;
-	const on = result.on;
+	const summary = result.summary;
 	const lines = [
 		`### ${result.alias} (${result.family})`,
 		"",
-		"| metric | off | on |",
-		"| --- | --- | --- |",
-		...METRIC_ROWS.map((row) => `| ${row.label(result)} | ${cell(off, row.value)} | ${cell(on, row.value)} |`),
+		"| metric | value |",
+		"| --- | --- |",
+		...METRIC_ROWS.map((row) => `| ${row.label(result)} | ${row.value(summary)} |`),
 		"",
 		`Verdict: ${result.verdict.label} (cache: ${result.verdict.cache})`,
 		...result.verdict.reasons.map((reason) => `- ${reason}`),
@@ -159,7 +112,7 @@ export function renderTable(results) {
 }
 
 /** Render the full results.md text for one bench run. */
-export function renderResults({ opts, experiment, results, sandbox, timestamp }) {
+export function renderResults({ opts, results, sandbox, timestamp }) {
 	return [
 		"# Compaction bench",
 		"",
@@ -172,9 +125,6 @@ export function renderResults({ opts, experiment, results, sandbox, timestamp })
 		`- padTokens: ${opts.padTokens}`,
 		`- maxTurns: ${opts.maxTurns}`,
 		`- repeat: ${opts.repeat}`,
-		`- tolerance: ${opts.tolerance}%`,
-		`- modes: ${opts.modes.join(", ")}`,
-		`- env: ${Object.entries(experiment).map(([key, value]) => `${key}=${value}`).join(", ")} (on mode)`,
 		`- sandbox: ${sandbox}`,
 		"",
 		renderTable(results),
