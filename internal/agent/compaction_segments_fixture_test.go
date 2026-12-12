@@ -753,11 +753,9 @@ func segmentStageConversation() []Message {
 	}
 }
 
-// segmentedCompactionPolicy is the default experiment policy, enabled.
+// segmentedCompactionPolicy is the default policy.
 func segmentedCompactionPolicy() config.SegmentedCompactionPolicy {
-	policy := config.SegmentedCompactionPolicy{MaxSegments: 8, MaxChainPercent: 12.5, MaxPostCompactionPercent: 50}
-	policy.Enabled = true
-	return policy
+	return config.SegmentedCompactionPolicy{MaxSegments: 8, MaxChainPercent: 12.5, MaxPostCompactionPercent: 50}
 }
 
 // segmentedCompactionRequest builds a compaction request for the fixture
