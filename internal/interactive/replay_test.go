@@ -1,6 +1,7 @@
 package interactive
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 
@@ -83,9 +84,9 @@ func TestReplaySessionMessagesSummaryRole(t *testing.T) {
 }
 
 // TestReplaySessionMessagesSegmentChainEmitsOneCompactionEvent proves a resumed
-// segmented session reports its whole leading summary run as one compaction
-// result, the way a live session shows one result per compaction, with the
-// stored segment headers dropped because live events report the summary body.
+// segmented session reports its leading summary run as one compaction result,
+// the way a live session shows one result per compaction, carrying only the last
+// segment body plus the mutable tail.
 func TestReplaySessionMessagesSegmentChainEmitsOneCompactionEvent(t *testing.T) {
 	t.Parallel()
 	var events []output.Event
@@ -94,8 +95,8 @@ func TestReplaySessionMessagesSegmentChainEmitsOneCompactionEvent(t *testing.T) 
 	})
 
 	msgs := []agent.Message{
-		{Role: agent.MessageRoleSummary, Content: "Segment 1. Later segments override earlier conflicting state.\n\nfirst span", Segment: &agent.SummarySegment{Sequence: 1, SourceMessageCount: 2}},
-		{Role: agent.MessageRoleSummary, Content: "Segment 2. Later segments override earlier conflicting state.\n\nsecond span", Segment: &agent.SummarySegment{Sequence: 2, SourceMessageCount: 3}},
+		{Role: agent.MessageRoleSummary, Content: agent.SegmentHeader(1) + "first span", Segment: &agent.SummarySegment{Sequence: 1, SourceMessageCount: 2}},
+		{Role: agent.MessageRoleSummary, Content: agent.SegmentHeader(2) + "second span", Segment: &agent.SummarySegment{Sequence: 2, SourceMessageCount: 3}},
 		{Role: agent.MessageRoleSummary, Content: "mutable tail note"},
 		{Role: agent.MessageRoleUser, Content: "hello"},
 	}
@@ -110,8 +111,113 @@ func TestReplaySessionMessagesSegmentChainEmitsOneCompactionEvent(t *testing.T) 
 	if len(texts) != 1 {
 		t.Fatalf("compaction events = %d %q, want 1 for the whole leading summary run", len(texts), texts)
 	}
-	if want := "first span\n\nsecond span\n\nmutable tail note"; texts[0] != want {
+	if want := "second span\n\nmutable tail note"; texts[0] != want {
 		t.Fatalf("compaction SummaryText = %q, want %q", texts[0], want)
+	}
+}
+
+// TestReplayCompactionText proves the replayed banner matches the live
+// compaction event: the last segment body then the tail, never the whole chain,
+// with a block-only tail still parseable by the agent's request-block parser.
+func TestReplayCompactionText(t *testing.T) {
+	t.Parallel()
+	const request = "hello there"
+	block := "\n\n[steiner:latest-request bytes=" + fmt.Sprint(len(request)) + "]\n" + request
+	segment := func(seq int, body string) agent.Message {
+		return agent.Message{
+			Role:    agent.MessageRoleSummary,
+			Content: agent.SegmentHeader(seq) + body,
+			Segment: &agent.SummarySegment{Sequence: seq, SourceMessageCount: seq + 1},
+		}
+	}
+	tail := func(text string) agent.Message {
+		return agent.Message{Role: agent.MessageRoleSummary, Content: text}
+	}
+
+	tests := []struct {
+		name     string
+		run      []agent.Message
+		want     string
+		wantBody string
+		wantReq  string
+	}{
+		{
+			name: "two segments and a note tail keep only the last body",
+			run:  []agent.Message{segment(1, "first span"), segment(2, "second span"), tail("mutable tail note")},
+			want: "second span\n\nmutable tail note",
+		},
+		{
+			name: "single segment and a note tail",
+			run:  []agent.Message{segment(1, "only span"), tail("mutable tail note")},
+			want: "only span\n\nmutable tail note",
+		},
+		{
+			name:     "segment and a block-only tail keep the block parseable",
+			run:      []agent.Message{segment(2, "second span"), tail(block)},
+			want:     "second span" + block,
+			wantBody: "second span",
+			wantReq:  request,
+		},
+		{
+			name:     "segment and a note plus block tail",
+			run:      []agent.Message{segment(1, "only span"), tail("archived note" + block)},
+			want:     "only span\n\narchived note" + block,
+			wantBody: "only span\n\narchived note",
+			wantReq:  request,
+		},
+		{
+			// The dropped empty body leaves the tail's own blank line first, so
+			// trimming it would hide the header SplitRequestBlock looks for.
+			name:    "empty segment body leaves the block-only tail leading",
+			run:     []agent.Message{segment(1, ""), tail(block)},
+			want:    block,
+			wantReq: request,
+		},
+		{
+			name:     "unsegmented summary is reported as stored",
+			run:      []agent.Message{tail("plain summary" + block)},
+			want:     "plain summary" + block,
+			wantBody: "plain summary",
+			wantReq:  request,
+		},
+		{
+			name:    "block-only tail run is reported as stored",
+			run:     []agent.Message{tail(block)},
+			want:    block,
+			wantReq: request,
+		},
+		{
+			name: "segments without a tail report the last body alone",
+			run:  []agent.Message{segment(1, "first span"), segment(2, "second span")},
+			want: "second span",
+		},
+		{
+			name: "whitespace-only tail is dropped",
+			run:  []agent.Message{segment(1, "only span"), tail("\n\n")},
+			want: "only span",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			got := replayCompactionText(tt.run)
+			if got != tt.want {
+				t.Fatalf("replayCompactionText() = %q, want %q", got, tt.want)
+			}
+			if strings.Contains(got, "Segment ") {
+				t.Fatalf("replayCompactionText() = %q, want no segment header", got)
+			}
+			if tt.wantReq == "" {
+				return
+			}
+			body, gotReq, ok := agent.SplitRequestBlock(got)
+			if !ok {
+				t.Fatalf("SplitRequestBlock(%q) reported no block", got)
+			}
+			if body != tt.wantBody || gotReq != tt.wantReq {
+				t.Fatalf("SplitRequestBlock() = (%q, %q), want (%q, %q)", body, gotReq, tt.wantBody, tt.wantReq)
+			}
+		})
 	}
 }
 
