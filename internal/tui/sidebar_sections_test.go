@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -554,26 +555,153 @@ func TestPerformanceSection(t *testing.T) {
 	}
 }
 
-func TestSidebarRendersOneshotSection(t *testing.T) {
-	t.Parallel()
-	s := sidebarState{oneshotPhase: "plan", styles: testStyles(theme.AccentAmber)}
-	lines := s.staticLines(32)
-	joined := strings.Join(lines, "\n")
-	if !strings.Contains(joined, "ONESHOT") {
-		t.Errorf("staticLines missing 'ONESHOT' in %q", joined)
+// modeDividerIndex returns the index of the execution-mode divider row in
+// lines, or -1 when absent.
+func modeDividerIndex(lines []string) int {
+	for i, line := range lines {
+		if strings.Contains(stripANSI(line), " build ") {
+			return i
+		}
 	}
-	if !strings.Contains(joined, "PLAN") {
-		t.Errorf("staticLines missing 'PLAN' in %q", joined)
+	return -1
+}
+
+func TestSidebarOneshotPhaseBelowModeDivider(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		phase string
+		want  string
+	}{
+		{"plan", "ONESHOT  ▸  PLAN"},
+		{"implement", "ONESHOT  ▸  IMPLEMENT"},
+		{"review", "ONESHOT  ▸  REVIEW"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.phase, func(t *testing.T) {
+			t.Parallel()
+			s := sidebarState{oneshotPhase: tc.phase, execMode: "build", styles: testStyles(theme.AccentAmber)}
+			lines := s.staticLines(32)
+			dividx := modeDividerIndex(lines)
+			if dividx < 0 {
+				t.Fatalf("staticLines missing build divider in %q", strings.Join(lines, "\n"))
+			}
+			if got := stripANSI(lines[dividx+1]); got != tc.want {
+				t.Errorf("line after divider = %q, want %q", got, tc.want)
+			}
+			if got := stripANSI(lines[dividx+2]); got != "" {
+				t.Errorf("line after phase = %q, want the model section's blank row", got)
+			}
+			if got := stripANSI(lines[dividx+3]); got != "MODEL" {
+				t.Errorf("line after model blank = %q, want MODEL", got)
+			}
+			rows := 0
+			for _, line := range lines {
+				if strings.Contains(stripANSI(line), "ONESHOT") {
+					rows++
+				}
+			}
+			if rows != 1 {
+				t.Errorf("ONESHOT rows = %d, want exactly one in %q", rows, strings.Join(lines, "\n"))
+			}
+		})
 	}
 }
 
-func TestSidebarOmitsOneshotSectionWhenEmpty(t *testing.T) {
+func TestSidebarOneshotPhaseStyling(t *testing.T) {
 	t.Parallel()
-	s := sidebarState{oneshotPhase: "", styles: testStyles(theme.AccentAmber)}
+	useTrueColor(t)
+	styles := testStyles(theme.AccentAmber)
+	s := sidebarState{oneshotPhase: "implement", styles: styles}
+	bg := lipgloss.Color(styles.Palette.SidebarBG)
+	want := styles.FgMute.Background(bg).Render("ONESHOT  ▸  ") +
+		lipgloss.NewStyle().Foreground(lipgloss.Color(theme.Fg)).Bold(true).Background(bg).Render("IMPLEMENT")
+	if got := s.oneshotPhaseLine(32); got != want {
+		t.Errorf("oneshotPhaseLine(32) = %q, want %q", got, want)
+	}
+}
+
+func TestSidebarOneshotPhaseLineDoesNotWrap(t *testing.T) {
+	t.Parallel()
+	for _, phase := range []string{"implement", "a-phase-name-longer-than-the-sidebar"} {
+		s := sidebarState{oneshotPhase: phase, styles: testStyles(theme.AccentAmber)}
+		line := s.oneshotPhaseLine(32)
+		if strings.Contains(line, "\n") {
+			t.Errorf("oneshotPhaseLine(%q) wraps: %q", phase, line)
+		}
+		if got := lipgloss.Width(line); got > 32 {
+			t.Errorf("oneshotPhaseLine(%q) width = %d, want <= 32", phase, got)
+		}
+	}
+}
+
+func TestSidebarOmitsOneshotPhaseWhenEmpty(t *testing.T) {
+	t.Parallel()
+	s := sidebarState{oneshotPhase: "", execMode: "build", styles: testStyles(theme.AccentAmber)}
 	lines := s.staticLines(32)
 	joined := strings.Join(lines, "\n")
-	if strings.Contains(joined, "ONESHOT") {
+	if strings.Contains(stripANSI(joined), "ONESHOT") {
 		t.Errorf("staticLines should not contain 'ONESHOT', got %q", joined)
+	}
+	dividx := modeDividerIndex(lines)
+	if dividx < 0 {
+		t.Fatalf("staticLines missing build divider in %q", joined)
+	}
+	if got := stripANSI(lines[dividx+1]); got != "" {
+		t.Errorf("line after divider = %q, want the model section's blank row", got)
+	}
+	if got := stripANSI(lines[dividx+2]); got != "MODEL" {
+		t.Errorf("line after model blank = %q, want MODEL", got)
+	}
+}
+
+func TestSidebarRosterHitTestingIncludesOneshotPhaseRow(t *testing.T) {
+	t.Parallel()
+	w := sidebarWidth - 2*sidebarPadH
+	m := newModel(Config{}, nil)
+	m.sidebar = sidebarState{
+		execMode: "build",
+		styles:   testStyles(theme.AccentAmber),
+		subAgents: []rosterEntry{
+			{agentID: "child-a", agentType: "code", status: rosterRunning, admitted: true},
+		},
+	}
+	warm := m.cachedRosterLayout()
+	if len(warm.targets) == 0 {
+		t.Fatal("no roster targets")
+	}
+
+	m.sidebar.oneshotPhase = "implement"
+	withPhase := m.cachedRosterLayout()
+	if withPhase.prefix != warm.prefix+1 {
+		t.Fatalf("cached roster prefix with phase = %d, want %d", withPhase.prefix, warm.prefix+1)
+	}
+	if fresh := m.sidebar.rosterLayout(); withPhase.prefix != fresh.prefix || !slices.Equal(withPhase.targets, fresh.targets) {
+		t.Errorf("cached layout %+v != fresh %+v", withPhase, fresh)
+	}
+	clickable := 0
+	for i, want := range withPhase.targets {
+		if got := withPhase.targetAt(70, withPhase.prefix+i); got != want {
+			t.Errorf("roster row %d: target %q, want %q", i, got, want)
+		}
+		if want != "" {
+			clickable++
+		}
+	}
+	if clickable == 0 {
+		t.Error("no clickable roster rows")
+	}
+	if got := withPhase.targetAt(70, withPhase.prefix-1); got != "" {
+		t.Errorf("row above the roster = %q, want none", got)
+	}
+	prefixLines := m.sidebar.staticPrefixLines(w)
+	if dividx := modeDividerIndex(prefixLines); dividx < 0 || strings.TrimSpace(stripANSI(prefixLines[dividx+1])) != "ONESHOT  ▸  IMPLEMENT" {
+		t.Errorf("phase row missing directly below the divider in %q", strings.Join(prefixLines, "\n"))
+	}
+
+	m.sidebar.oneshotPhase = ""
+	restored := m.cachedRosterLayout()
+	if restored.prefix != warm.prefix || !slices.Equal(restored.targets, warm.targets) {
+		t.Errorf("cached layout after clearing phase = %+v, want %+v", restored, warm)
 	}
 }
 
