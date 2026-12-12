@@ -75,6 +75,11 @@ func buildInteractiveSession(rt cliRuntime) (*interactive.Session, error) {
 		ResolveModel:        rt.resolveModel,
 		MaxTokensPerEpisode: sessionCfg.Limits.MaxTokens,
 	}
+	if rt.advisorState != nil {
+		// Same instance runner.go hands to BuildDelegateRegistry, so a session
+		// boundary clears the budget of the handlers the runner actually uses.
+		sessDeps.ResetAdvisorUses = rt.advisorState.ResetUses
+	}
 	sessDeps.OnEffectiveAssignmentsChanged = func(effective config.EffectiveModelAssignments) {
 		cfg := rt.cfg
 		cfg.Models.Effective = effective

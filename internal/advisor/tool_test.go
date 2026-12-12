@@ -6,11 +6,14 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/luispabon/steiner/internal/agent"
 	"github.com/luispabon/steiner/internal/config"
+	"github.com/luispabon/steiner/internal/diagnostics"
 	"github.com/luispabon/steiner/internal/output"
 	"github.com/luispabon/steiner/internal/provider"
 	"github.com/luispabon/steiner/internal/tool"
@@ -24,6 +27,32 @@ type toolSink struct {
 
 func (s *toolSink) Emit(event output.Event) {
 	s.events = append(s.events, event)
+}
+
+// countingProvider serves concurrent advisor calls and counts them, so tests
+// can assert how many uses were admitted without racing on provider state.
+type countingProvider struct {
+	mu    sync.Mutex
+	calls int
+}
+
+func (p *countingProvider) ChatCompletion(context.Context, provider.ChatRequest) (provider.ChatResponse, error) {
+	p.mu.Lock()
+	p.calls++
+	p.mu.Unlock()
+	return provider.ChatResponse{Message: provider.Message{Role: provider.MessageRoleAssistant, Content: "note"}}, nil
+}
+
+func (p *countingProvider) StreamChatCompletion(context.Context, provider.ChatRequest) (<-chan provider.ChatChunk, error) {
+	return nil, errors.New("unexpected streaming call")
+}
+
+func (p *countingProvider) SupportsUsageStats() bool { return false }
+
+func (p *countingProvider) callsServed() int {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.calls
 }
 
 func TestToolDefMinimalSchema(t *testing.T) {
@@ -186,6 +215,176 @@ func TestNewHandlerSharesBudgetAcrossHandlersViaSharedState(t *testing.T) {
 	}
 	if len(prov.requests) != 1 {
 		t.Fatalf("provider calls = %d, want 1", len(prov.requests))
+	}
+}
+
+func TestSharedStateResetUsesRestoresAllowance(t *testing.T) {
+	t.Parallel()
+
+	prov := &fakeProvider{
+		response: provider.ChatResponse{
+			Message: provider.Message{Role: provider.MessageRoleAssistant, Content: "first"},
+		},
+	}
+	sink := &toolSink{}
+	shared := NewSharedState()
+	deps := HandlerDeps{
+		Provider:    prov,
+		Model:       provider.ResolvedModel{BackendModelID: "advisor-model"},
+		Events:      sink,
+		Config:      Config{MaxUsesPerRun: 1},
+		SharedState: shared,
+	}
+	ctx := agent.WithConversationSnapshot(context.Background(), []provider.Message{
+		{Role: provider.MessageRoleUser, Content: "fix it"},
+	})
+
+	if _, err := NewHandler(deps)(ctx, nil); err != nil {
+		t.Fatalf("first handler() error = %v", err)
+	}
+	got, err := NewHandler(deps)(ctx, nil)
+	if err != nil {
+		t.Fatalf("second handler() error = %v", err)
+	}
+	if want := BudgetExhaustedMessage(1, 1); got != want {
+		t.Fatalf("pre-reset handler() = %#v, want %q", got, want)
+	}
+
+	shared.ResetUses()
+
+	// A handler built after the reset, as the next session boundary would, gets
+	// the full allowance again and numbers its use from one.
+	if _, err := NewHandler(deps)(ctx, nil); err != nil {
+		t.Fatalf("post-reset handler() error = %v", err)
+	}
+	if len(prov.requests) != 2 {
+		t.Fatalf("provider calls = %d, want 2", len(prov.requests))
+	}
+	if len(sink.events) != 5 {
+		t.Fatalf("events = %d, want 5", len(sink.events))
+	}
+	started, ok := sink.events[3].Payload.(output.AdvisorStartedEvent)
+	if !ok {
+		t.Fatalf("event[3] payload = %T, want AdvisorStartedEvent", sink.events[3].Payload)
+	}
+	if started.UseNumber != 1 || started.MaxUses != 1 {
+		t.Fatalf("post-reset started payload = %#v, want use 1/1", started)
+	}
+}
+
+func TestSharedStateResetUsesPreservesCacheAndReductionState(t *testing.T) {
+	t.Parallel()
+
+	writer, err := diagnostics.New(diagnostics.Options{Dir: t.TempDir(), Streams: diagnostics.Streams{Cache: true}})
+	if err != nil {
+		t.Fatalf("diagnostics.New() error = %v", err)
+	}
+	t.Cleanup(func() { _ = writer.Close() })
+
+	prov := &fakeProvider{
+		response: provider.ChatResponse{
+			Message: provider.Message{Role: provider.MessageRoleAssistant, Content: "first"},
+		},
+	}
+	shared := NewSharedState()
+	handler := NewHandler(HandlerDeps{
+		Provider:    prov,
+		Model:       provider.ResolvedModel{BackendModelID: "advisor-model"},
+		Config:      Config{MaxUsesPerRun: 2},
+		SharedState: shared,
+		Diagnostics: writer,
+	})
+	ctx := agent.WithConversationSnapshot(context.Background(), []provider.Message{
+		{Role: provider.MessageRoleUser, Content: "fix it"},
+	})
+	for i := 0; i < 2; i++ {
+		if _, err := handler(ctx, nil); err != nil {
+			t.Fatalf("handler() call %d error = %v", i, err)
+		}
+	}
+
+	shared.cacheMu.Lock()
+	cachedPrefix := append([]string(nil), shared.previousPrefix...)
+	shared.cacheMu.Unlock()
+	if len(cachedPrefix) == 0 {
+		t.Fatal("cache prefix was not recorded, want a committed advisor cache prefix")
+	}
+	if !shared.storeReductionLedger("conversation", 0, reductionLedgerState{entries: []reductionLedgerEntry{{sourceHash: "hash"}}}) {
+		t.Fatal("storeReductionLedger() = false, want the first store to commit")
+	}
+
+	shared.ResetUses()
+
+	shared.mu.Lock()
+	uses := shared.uses
+	shared.mu.Unlock()
+	if uses != 0 {
+		t.Fatalf("uses after ResetUses = %d, want 0", uses)
+	}
+
+	shared.cacheMu.Lock()
+	afterPrefix := append([]string(nil), shared.previousPrefix...)
+	shared.cacheMu.Unlock()
+	if !slices.Equal(cachedPrefix, afterPrefix) {
+		t.Fatalf("cache prefix after ResetUses = %v, want %v preserved", afterPrefix, cachedPrefix)
+	}
+
+	ledger := shared.reductionLedger("conversation")
+	if ledger.epoch != 1 || len(ledger.entries) != 1 || ledger.entries[0].sourceHash != "hash" {
+		t.Fatalf("reduction ledger after ResetUses = %#v, want the committed epoch-1 entry preserved", ledger)
+	}
+}
+
+func TestSharedStateResetUsesConcurrentAdmissions(t *testing.T) {
+	t.Parallel()
+
+	const callers, resetters, rounds = 8, 4, 20
+	prov := &countingProvider{}
+	shared := NewSharedState()
+	// The cap covers every reservation, so no call is refused wherever a reset
+	// lands; a missing provider call would mean a reset lost an admission.
+	handler := NewHandler(HandlerDeps{
+		Provider:    prov,
+		Model:       provider.ResolvedModel{BackendModelID: "advisor-model"},
+		Config:      Config{MaxUsesPerRun: callers * rounds},
+		SharedState: shared,
+	})
+	ctx := agent.WithConversationSnapshot(context.Background(), []provider.Message{
+		{Role: provider.MessageRoleUser, Content: "fix it"},
+	})
+
+	var wg sync.WaitGroup
+	for i := 0; i < callers; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for j := 0; j < rounds; j++ {
+				if _, err := handler(ctx, nil); err != nil {
+					t.Errorf("handler() error = %v", err)
+				}
+			}
+		}()
+	}
+	for i := 0; i < resetters; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for j := 0; j < rounds; j++ {
+				shared.ResetUses()
+			}
+		}()
+	}
+	wg.Wait()
+
+	if got, want := prov.callsServed(), callers*rounds; got != want {
+		t.Fatalf("provider calls = %d, want %d", got, want)
+	}
+	shared.ResetUses()
+	shared.mu.Lock()
+	uses := shared.uses
+	shared.mu.Unlock()
+	if uses != 0 {
+		t.Fatalf("uses after final ResetUses = %d, want 0", uses)
 	}
 }
 

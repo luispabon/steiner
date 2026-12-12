@@ -142,6 +142,26 @@ func (s *Session) handleStateAction(ctx context.Context, action Action) (bool, e
 	return false, nil
 }
 
+// resetAdvisorUsesLocked resets the runtime advisor budget for a new
+// conversation identity. The caller must hold s.mu after passing the
+// replacement guard: the replaced driver is idle and admits no work, so no
+// parent advisor handler can reserve a use across the reset.
+func (s *Session) resetAdvisorUsesLocked() {
+	if s.deps.ResetAdvisorUses != nil {
+		s.deps.ResetAdvisorUses()
+	}
+}
+
+// resetAdvisorUsesForIdentityLocked resets the advisor budget only when an
+// accepted replacement moves the session to a different identity. A same-ID
+// load stays in the same conversation, so it keeps the current budget.
+func (s *Session) resetAdvisorUsesForIdentityLocked(previousID, newID string) {
+	if previousID == newID {
+		return
+	}
+	s.resetAdvisorUsesLocked()
+}
+
 func (s *Session) clearConversation() error {
 	const action = "clear conversation"
 	s.mu.Lock()
@@ -161,6 +181,7 @@ func (s *Session) clearConversation() error {
 	apply := func() {
 		s.resetConversationLocked()
 		s.skills.Reset()
+		s.resetAdvisorUsesLocked()
 		if s.phase == nil {
 			// The interactive driver owns the shared steer queue. Oneshot
 			// phases own it while active, so leave their steers alone.

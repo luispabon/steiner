@@ -49,8 +49,8 @@ Known limitation: children have turn and token caps but no default wall-clock li
 
 ## Usage caps
 
-- `advisor.max_uses_per_run` caps calls by the main agent across the whole session (default `3`).
-- `advisor.max_uses_per_sub_agent` caps calls by each sub-agent over its lifetime, including after `follow_up` (default `1`).
+- `advisor.max_uses_per_run` caps calls by the main agent for the current conversation (default `3`). The count is process-local and is never saved: restarting steiner starts a fresh count, even when resuming a saved session. A successful clear starts a new count, as does loading a different saved session, including a fork. A workflow handoff that clears the conversation resets it too. Reloading the same session ID, rotating a session, and ordinary turns keep the current count.
+- `advisor.max_uses_per_sub_agent` caps calls by each sub-agent over its lifetime, including after `follow_up` (default `1`). Each sub-agent has its own count, separate from the main agent's, and those counts are not saved either.
 
 Once a cap is reached, further calls do not reach the model. The agent gets:
 

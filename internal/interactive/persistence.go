@@ -299,6 +299,7 @@ func (s *Session) loadSession(ctx context.Context, sessionID string) error {
 	if !hasStoredDate {
 		sessionDate = prompt.NewSessionDate(s.now())
 	}
+	previousID := s.sessionID
 	old := s.swapDriverLocked(func() {
 		s.lineage = sess.Lineage
 		s.conversation = sess.Lineage.FullMessages()
@@ -324,6 +325,7 @@ func (s *Session) loadSession(ctx context.Context, sessionID string) error {
 		for _, name := range sess.Skills {
 			s.skills.Set(name, true)
 		}
+		s.resetAdvisorUsesForIdentityLocked(previousID, sess.ID)
 	})
 	effective := s.deps.Config.Models.Effective
 	listener := s.modeListener
