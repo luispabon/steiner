@@ -1136,7 +1136,9 @@ func TestSpecializedHandler_UsesTypeAllowedTools(t *testing.T) {
 	t.Parallel()
 	// Verify that the handler restricts child registries to the per-type allowlist.
 	// We register all allowed tools in the parent registry and confirm that
-	// only the expected tools reach the child.
+	// only the expected tools reach the child. For the worktree types this run
+	// also pins the prompt-context flags, so TestSpecializedHandlerSkipProjectContext
+	// does not provision a second worktree for them.
 	for _, agentType := range AllAgentTypes() {
 		agentType := agentType
 		t.Run(string(agentType), func(t *testing.T) {
@@ -1201,6 +1203,18 @@ func TestSpecializedHandler_UsesTypeAllowedTools(t *testing.T) {
 			for name := range gotNames {
 				if !wantNames[name] {
 					t.Errorf("child tools contain unexpected tool %q", name)
+				}
+			}
+
+			// Code and documentor are the only types that provision a real
+			// worktree, so this single handler run also covers their full
+			// project context flags.
+			if UsesWorktree(agentType) {
+				if capturedReq.Prompt.SkipProjectContext {
+					t.Errorf("%s: SkipProjectContext = true, want false", agentType)
+				}
+				if capturedReq.Prompt.SkipAgents {
+					t.Errorf("%s: SkipAgents = true, want false", agentType)
 				}
 			}
 		})
@@ -2085,8 +2099,11 @@ func TestSpecializedHandlerSkipProjectContext(t *testing.T) {
 	// Agents that should skip project context.
 	skipTypes := []AgentType{AgentTypeExplore, AgentTypeResearch, AgentTypeSanityCheck}
 	// Vision is excluded because it uses newVisionHandler which requires image_id.
-	// Agents that should receive full project context.
-	keepTypes := []AgentType{AgentTypeCode, AgentTypeDocumentor, AgentTypeReview, AgentTypeEvaluate}
+	// Agents that should receive full project context. The worktree types
+	// (code, documentor) assert these flags in
+	// TestSpecializedHandler_UsesTypeAllowedTools, which already runs their
+	// real handler and worktree provisioning.
+	keepTypes := []AgentType{AgentTypeReview, AgentTypeEvaluate}
 
 	t.Run("lean agents skip project context", func(t *testing.T) {
 		for _, agentType := range skipTypes {
@@ -2123,10 +2140,6 @@ func TestSpecializedHandlerSkipProjectContext(t *testing.T) {
 					return successRunState(), nil
 				}}
 				deps := minimalDeps(runner)
-				if UsesWorktree(agentType) {
-					repo := setupTestRepo(t)
-					deps.WorkDir = repo
-				}
 				def := SubAgentToolDef(deps, nil)
 
 				_, err := def.Handler(context.Background(), subAgentTask(agentType, "test task"))
