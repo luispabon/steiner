@@ -3,28 +3,28 @@ package oneshot
 import (
 	"context"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 )
 
 func TestDeleteMergedDelegatedBranch(t *testing.T) {
 	root := setupLocalGitRepo(t)
-	branches := []string{
-		"delegate/test/merged",
-		"delegate/test/unmerged",
-		"delegate/test/attached",
-		"delegate/test/unrecorded",
-	}
-	for _, branch := range branches {
-		runGitTest(t, root, "branch", branch, "main")
-	}
-	runGitTest(t, root, "checkout", "-b", "unmerged")
+	// The three same-commit branches are created in one ref transaction; only
+	// the unmerged branch needs a commit of its own.
+	updateRefsFromStdin(t, root, strings.Join([]string{
+		"create refs/heads/delegate/test/merged refs/heads/main",
+		"create refs/heads/delegate/test/attached refs/heads/main",
+		"create refs/heads/delegate/test/unrecorded refs/heads/main",
+	}, "\n")+"\n")
+	runGitTest(t, root, "checkout", "-b", "delegate/test/unmerged")
 	if err := os.WriteFile(filepath.Join(root, "unmerged.txt"), []byte("unmerged\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	runGitTest(t, root, "add", "unmerged.txt")
 	runGitTest(t, root, "commit", "-m", "unmerged")
-	runGitTest(t, root, "branch", "-f", "delegate/test/unmerged", "unmerged")
 	runGitTest(t, root, "checkout", "main")
 	attachedPath := filepath.Join(t.TempDir(), "attached")
 	runGitTest(t, root, "worktree", "add", attachedPath, "delegate/test/attached")
@@ -35,12 +35,32 @@ func TestDeleteMergedDelegatedBranch(t *testing.T) {
 	}
 	o := &Orchestrator{deps: Dependencies{SandboxStatus: "active"}}
 	o.cleanupMergedDelegatedBranches(context.Background(), collector, root, "main")
-	for _, branch := range []string{"delegate/test/merged", "delegate/test/unmerged", "delegate/test/attached", "delegate/test/unrecorded"} {
-		_, err := runGitOutputEnv(context.Background(), nil, root, "show-ref", "--verify", "--hash", "refs/heads/"+branch)
-		wantPresent := branch != "delegate/test/merged"
-		if (err == nil) != wantPresent {
-			t.Errorf("branch %s present=%t, want %t", branch, err == nil, wantPresent)
-		}
+
+	// One exact listing proves the merged branch is gone and the other three,
+	// including the unrecorded one, survive with no similarly named leftover.
+	refs := strings.Fields(mustGitOutput(t, root, "for-each-ref", "--format=%(refname)", "refs/heads/delegate/test/"))
+	wantRefs := []string{
+		"refs/heads/delegate/test/attached",
+		"refs/heads/delegate/test/unmerged",
+		"refs/heads/delegate/test/unrecorded",
+	}
+	if !slices.Equal(refs, wantRefs) {
+		t.Errorf("delegate refs after cleanup = %v, want %v", refs, wantRefs)
+	}
+}
+
+// updateRefsFromStdin applies a ref transaction. execTestGit has no stdin, so
+// this runs git directly with the same isolated environment and timeout.
+func updateRefsFromStdin(t *testing.T, root, input string) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), testGitTimeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "git", "update-ref", "--stdin")
+	cmd.Dir = root
+	cmd.Env = testGitEnv()
+	cmd.Stdin = strings.NewReader(input)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("git update-ref --stdin failed: %v\n%s", err, out)
 	}
 }
 
