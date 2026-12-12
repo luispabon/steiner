@@ -495,7 +495,9 @@ func TestDuplicateInheritableHandles(t *testing.T) {
 // TestCreateLaunchChildClosesOnlyItsCopies proves the child startup path copies
 // exactly the supplied handles and leaves the caller's sources open: a refused
 // stderr copy aborts the launch before any process exists, the copies made
-// before it are released, and every source stays valid.
+// before it are released, and every source stays valid. The close seam records
+// the handles the unwind really closes; a closed handle value is not evidence,
+// because Windows may hand that value to an unrelated handle.
 func TestCreateLaunchChildClosesOnlyItsCopies(t *testing.T) {
 	systemDir, err := windows.GetSystemDirectory()
 	if err != nil {
@@ -508,37 +510,58 @@ func TestCreateLaunchChildClosesOnlyItsCopies(t *testing.T) {
 	// The stderr copy is refused through the duplicate seam: a closed handle
 	// value cannot force the failure, because the OS reuses the lowest free
 	// index and DuplicateHandle then copies whatever handle took the slot.
-	previous := launchDuplicateHandle
-	t.Cleanup(func() { launchDuplicateHandle = previous })
+	previousDuplicate := launchDuplicateHandle
+	t.Cleanup(func() { launchDuplicateHandle = previousDuplicate })
+	previousClose := launchCloseHandle
+	t.Cleanup(func() { launchCloseHandle = previousClose })
 	var copies [3]windows.Handle
-	calls := 0
+	duplicateCalls := 0
 	launchDuplicateHandle = func(source windows.Handle) (windows.Handle, error) {
-		index := calls
-		calls++
+		index := duplicateCalls
+		duplicateCalls++
 		if index == 2 {
 			return 0, windows.ERROR_INVALID_HANDLE
 		}
-		duplicate, err := previous(source)
+		duplicate, err := previousDuplicate(source)
 		if err != nil {
 			return 0, err
 		}
 		copies[index] = duplicate
 		return duplicate, nil
 	}
+	var closed []windows.Handle
+	var closeErrs []error
+	launchCloseHandle = func(handle windows.Handle) error {
+		closed = append(closed, handle)
+		closeErr := previousClose(handle)
+		closeErrs = append(closeErrs, closeErr)
+		return closeErr
+	}
 	argv := []string{filepath.Join(systemDir, "cmd.exe"), "/c", "exit", "0"}
 	_, err = createLaunchChild(argv, "", sources)
 	if err == nil || !strings.Contains(err.Error(), "duplicate standard handle 2") {
 		t.Fatalf("createLaunchChild with a refused stderr copy = %v, want duplicate standard handle 2", err)
 	}
-	if calls != 3 {
-		t.Errorf("the launch path made %d standard-handle copies, want 3", calls)
+	if duplicateCalls != 3 {
+		t.Errorf("the launch path made %d standard-handle copies, want 3", duplicateCalls)
 	}
-	for i := 0; i < 2; i++ {
+	if len(closed) != 2 {
+		t.Fatalf("createLaunchChild closed %d handles, want the 2 copies made before the refusal", len(closed))
+	}
+	for i, handle := range closed {
 		if copies[i] == 0 || copies[i] == windows.InvalidHandle {
 			t.Fatalf("the seam produced no copy of standard handle %d", i)
 		}
-		if stationHandleOpen(t, copies[i]) {
-			t.Errorf("createLaunchChild left its copy %#x of standard handle %d open", copies[i], i)
+		if handle != copies[i] {
+			t.Errorf("createLaunchChild closed %#x, want its copy %#x of standard handle %d", handle, copies[i], i)
+		}
+		if closeErrs[i] != nil {
+			t.Errorf("closing the copy %#x of standard handle %d: %v", handle, i, closeErrs[i])
+		}
+		for j, source := range sources {
+			if handle == source {
+				t.Errorf("createLaunchChild closed the caller's standard handle %d = %#x", j, source)
+			}
 		}
 	}
 	for i, source := range sources {

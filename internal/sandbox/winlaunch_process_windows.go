@@ -122,11 +122,18 @@ func closeLaunchHandles(handles []windows.Handle) {
 	}
 }
 
-// closeLaunchHandle releases one kernel handle, deliberately ignoring the
-// outcome for the reason closeLaunchHandles documents.
+// launchCloseHandle releases one kernel handle. Tests replace it to observe the
+// copies a failed launch really closes: a closed handle value is not evidence,
+// because Windows may hand that value to an unrelated handle.
+//
+// closeLaunchHandle ignores the outcome for the reason closeLaunchHandles
+// documents.
+var launchCloseHandle = windows.CloseHandle
+
+// closeLaunchHandle releases one kernel handle.
 func closeLaunchHandle(handle windows.Handle) {
 	if handle != 0 && handle != windows.InvalidHandle {
-		_ = windows.CloseHandle(handle)
+		_ = launchCloseHandle(handle)
 	}
 }
 
