@@ -82,6 +82,39 @@ func TestReplaySessionMessagesSummaryRole(t *testing.T) {
 	}
 }
 
+// TestReplaySessionMessagesSegmentChainEmitsOneCompactionEvent proves a resumed
+// segmented session reports its whole leading summary run as one compaction
+// result, the way a live session shows one result per compaction, with the
+// stored segment headers dropped because live events report the summary body.
+func TestReplaySessionMessagesSegmentChainEmitsOneCompactionEvent(t *testing.T) {
+	t.Parallel()
+	var events []output.Event
+	s := testNewSession(t, Dependencies{
+		BaseEvents: output.SinkFunc(func(e output.Event) { events = append(events, e) }),
+	})
+
+	msgs := []agent.Message{
+		{Role: agent.MessageRoleSummary, Content: "Segment 1. Later segments override earlier conflicting state.\n\nfirst span", Segment: &agent.SummarySegment{Sequence: 1, SourceMessageCount: 2}},
+		{Role: agent.MessageRoleSummary, Content: "Segment 2. Later segments override earlier conflicting state.\n\nsecond span", Segment: &agent.SummarySegment{Sequence: 2, SourceMessageCount: 3}},
+		{Role: agent.MessageRoleSummary, Content: "mutable tail note"},
+		{Role: agent.MessageRoleUser, Content: "hello"},
+	}
+	s.replaySessionMessages(msgs, nil)
+
+	var texts []string
+	for _, e := range events {
+		if compaction, ok := output.AsContextCompactionEvent(e.Payload); ok {
+			texts = append(texts, compaction.SummaryText)
+		}
+	}
+	if len(texts) != 1 {
+		t.Fatalf("compaction events = %d %q, want 1 for the whole leading summary run", len(texts), texts)
+	}
+	if want := "first span\n\nsecond span\n\nmutable tail note"; texts[0] != want {
+		t.Fatalf("compaction SummaryText = %q, want %q", texts[0], want)
+	}
+}
+
 func TestReplaySessionMessagesAllRoles(t *testing.T) {
 	t.Parallel()
 	var events []output.Event

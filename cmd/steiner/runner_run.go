@@ -390,7 +390,7 @@ func buildRunRequest(r cliRunner, setup runnerSetup, activeRegistry *tool.Regist
 		},
 		Diagnostics:         r.runtime.diagnostics,
 		Events:              events,
-		ContextManager:      agent.NewContextStateManager(r.runtime.cfg.ContextManagement),
+		ContextManager:      agent.NewContextStateManager(cfg.ContextManagement),
 		StreamingPreferred:  r.streamingPreferred,
 		CompactionLogPath:   r.runtime.compactionLogFile,
 		SegmentedCompaction: cfg.ContextManagement.CompactionSegments,

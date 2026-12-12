@@ -28,13 +28,19 @@ func requireCompactionSegmentsPolicy(t *testing.T, label string, got config.Segm
 // management carries the non-default segment policy.
 func compactionSegmentsChildDeps(t *testing.T) SubAgentHandlerDeps {
 	t.Helper()
+	return compactionSegmentsChildDepsWith(t, config.ContextManagementConfig{CompactionSegments: compactionSegmentsPolicy()})
+}
+
+// compactionSegmentsChildDepsWith returns handler deps forwarding cm.
+func compactionSegmentsChildDepsWith(t *testing.T, cm config.ContextManagementConfig) SubAgentHandlerDeps {
+	t.Helper()
 	return SubAgentHandlerDeps{
 		Provider:          stubProvider{},
 		ResolvedModel:     provider.ResolvedModel{BackendModelID: "child-model"},
 		ParentReg:         tool.NewRegistry(tool.ToolDef{Name: "read"}),
 		Sandbox:           tool.Unsandboxed{},
 		WorkDir:           t.TempDir(),
-		ContextManagement: config.ContextManagementConfig{CompactionSegments: compactionSegmentsPolicy()},
+		ContextManagement: cm,
 	}
 }
 
@@ -58,11 +64,14 @@ func TestBuildChildRunCarriesConfiguredCompactionSegments(t *testing.T) {
 }
 
 // TestFollowUpRunCarriesConfiguredCompactionSegments proves a follow-up run
-// continues with the segment policy its stored child request was built with.
+// reads the segment policy from the handler deps of the follow-up call, not
+// from the policy the session's stored request was built with.
 func TestFollowUpRunCarriesConfiguredCompactionSegments(t *testing.T) {
 	t.Parallel()
 	agentID := testAgentID(t, "follow-up")
-	req, _, err := BuildChildRun(context.Background(), compactionSegmentsChildDeps(t), ChildBootstrapOverrides{
+	// The spawn forwards no policy, so a follow-up that reuses the stored
+	// request instead of reading its own deps fails this test.
+	req, _, err := BuildChildRun(context.Background(), compactionSegmentsChildDepsWith(t, config.ContextManagementConfig{}), ChildBootstrapOverrides{
 		AgentType:     AgentTypeExplore,
 		AllowedTools:  []string{"read"},
 		Provider:      stubProvider{},
@@ -72,6 +81,9 @@ func TestFollowUpRunCarriesConfiguredCompactionSegments(t *testing.T) {
 		t.Fatalf("BuildChildRun() error = %v", err)
 	}
 	closeChildTraceWriter(t, agentID)
+	if req.SegmentedCompaction != (config.SegmentedCompactionPolicy{}) {
+		t.Fatalf("spawned request SegmentedCompaction = %+v, want the unconfigured policy", req.SegmentedCompaction)
+	}
 
 	store := NewSessionStore()
 	store.Save(&ChildSession{
@@ -82,15 +94,15 @@ func TestFollowUpRunCarriesConfiguredCompactionSegments(t *testing.T) {
 	})
 
 	var captured agent.RunRequest
-	handler := NewFollowUpHandler(SubAgentHandlerDeps{
-		SubAgentCfg:  config.SubAgentConfig{MaxTurns: 5, MaxTokens: 100, MaxFollowUps: 3},
-		Events:       noopEventSink{},
-		SessionStore: store,
-		Runner: &mockRunner{runFunc: func(_ context.Context, req agent.RunRequest) (agent.RunState, error) {
-			captured = req
-			return successRunState(), nil
-		}},
-	})
+	deps := compactionSegmentsChildDeps(t)
+	deps.SubAgentCfg = config.SubAgentConfig{MaxTurns: 5, MaxTokens: 100, MaxFollowUps: 3}
+	deps.Events = noopEventSink{}
+	deps.SessionStore = store
+	deps.Runner = &mockRunner{runFunc: func(_ context.Context, req agent.RunRequest) (agent.RunState, error) {
+		captured = req
+		return successRunState(), nil
+	}}
+	handler := NewFollowUpHandler(deps)
 	if _, err := handler(context.Background(), map[string]any{"agent_id": agentID, "message": "continue"}); err != nil {
 		t.Fatalf("follow_up handler() error = %v", err)
 	}
