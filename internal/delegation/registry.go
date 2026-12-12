@@ -150,11 +150,12 @@ type DelegateDeps struct {
 	// baseline entry via its distinct agent ID. Nil disables child baseline
 	// tracking.
 	CacheBaseline *agent.CacheBaselineStore
-	// AdvisorState is the singleton advisor use-counter shared across the
-	// process, so advisor.Config.MaxUsesPerRun is enforced for the whole
-	// session instead of resetting every time BuildDelegateRegistry runs
-	// (once per turn). Nil means no reuse: each call gets a private counter,
-	// so the cap is enforced per BuildDelegateRegistry call only.
+	// AdvisorState is the runtime's singleton advisor use counter. Handlers are
+	// rebuilt each turn, so sharing it keeps MaxUsesPerRun from resetting every
+	// turn. The interactive session resets it on a new conversation identity
+	// (clear or a different-ID load); child agents use AdvisorBudgetStore
+	// instead. Nil means no reuse: each call gets a private counter, so the cap
+	// applies per BuildDelegateRegistry call only.
 	AdvisorState *advisor.SharedState
 	// AdvisorBudgetStore provides per-child advisor budgets, keyed by agent ID.
 	// When non-nil and advisor is enabled, each code/documentor/review/evaluate child gets
