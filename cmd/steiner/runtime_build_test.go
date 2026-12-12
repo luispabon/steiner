@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"sync"
 	"testing"
 	"time"
 
@@ -497,15 +498,34 @@ models:
 
 // TestBuildRuntimeWarmsModelsDevIndex pins that runtime construction starts the
 // models.dev warm-up for the pricer's resolver and that closing the runtime
-// cancels it.
+// cancels it and waits for the load to finish.
 func TestBuildRuntimeWarmsModelsDevIndex(t *testing.T) {
 	useSeededModelsDevCache(t)
 	var warmResolver *provider.Resolver
 	var warmCtx context.Context
+	warmStarted := make(chan struct{})
+	warmRelease := make(chan struct{})
+	releaseWarm := sync.OnceFunc(func() { close(warmRelease) })
+	var closeDone chan struct{}
 	oldWarm := warmModelsDevIndex
 	t.Cleanup(func() { warmModelsDevIndex = oldWarm })
-	warmModelsDevIndex = func(resolver *provider.Resolver, ctx context.Context) {
+	t.Cleanup(func() {
+		// A failed assertion must not strand the closer on the gate, and the
+		// replaced hook stays installed until the runtime has finished closing.
+		releaseWarm()
+		if closeDone != nil {
+			<-closeDone
+		}
+	})
+	warmModelsDevIndex = func(resolver *provider.Resolver, ctx context.Context) <-chan struct{} {
 		warmResolver, warmCtx = resolver, ctx
+		warmDone := make(chan struct{})
+		go func() {
+			defer close(warmDone)
+			close(warmStarted)
+			<-warmRelease
+		}()
+		return warmDone
 	}
 
 	projectRoot := t.TempDir()
@@ -540,9 +560,30 @@ models:
 		t.Fatalf("warm-up context = %v, want a live context", warmCtx)
 	}
 
-	closeRuntime(&rt)
-	if warmCtx.Err() == nil {
-		t.Fatal("warm-up context still live after closeRuntime, want cancelled")
+	<-warmStarted
+	closeDone = make(chan struct{})
+	go func() {
+		defer close(closeDone)
+		closeRuntime(&rt)
+	}()
+
+	select {
+	case <-warmCtx.Done():
+	case <-time.After(5 * time.Second):
+		t.Fatal("closeRuntime did not cancel the warm-up")
+	}
+	// The warm-up is still gated, so a close path that only cancels returns
+	// here; the close must instead block until the load has finished.
+	select {
+	case <-closeDone:
+		t.Fatal("closeRuntime returned before the warm-up finished")
+	case <-time.After(100 * time.Millisecond):
+	}
+	releaseWarm()
+	select {
+	case <-closeDone:
+	case <-time.After(5 * time.Second):
+		t.Fatal("closeRuntime did not return after the warm-up finished")
 	}
 }
 

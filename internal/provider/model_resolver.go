@@ -117,12 +117,20 @@ func (r *Resolver) Resolve(ctx context.Context, cfg config.Config, reference str
 // WarmModelsDev loads the models.dev index in the background so the first
 // ModelPrice call finds it loaded. ModelPrice never starts a load itself
 // because it runs on the usage recorder's goroutine. The load stops when ctx
-// ends; a nil Resolver is a no-op.
-func (r *Resolver) WarmModelsDev(ctx context.Context) {
+// ends. The returned channel is never nil: it closes once the background load
+// has returned, so a shutdown can wait for the work to stop. It is already
+// closed when the Resolver is nil or has no loader.
+func (r *Resolver) WarmModelsDev(ctx context.Context) <-chan struct{} {
+	done := make(chan struct{})
 	if r == nil || r.mdLoader == nil {
-		return
+		close(done)
+		return done
 	}
-	go r.mdLoader.loadWarm(ctx)
+	go func() {
+		defer close(done)
+		r.mdLoader.loadWarm(ctx)
+	}()
+	return done
 }
 
 // Invalidate drops all memoized resolutions (e.g. after a config or catalog

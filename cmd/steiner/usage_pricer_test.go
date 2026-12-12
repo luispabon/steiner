@@ -4,7 +4,6 @@ import (
 	"context"
 	"reflect"
 	"testing"
-	"time"
 
 	"github.com/luispabon/steiner/internal/config"
 	"github.com/luispabon/steiner/internal/metadata"
@@ -180,8 +179,7 @@ func TestUsagePricerUsesConfiguredProviderType(t *testing.T) {
 	resolver := provider.NewResolver(provider.ResolverOptions{ModelsDev: func(context.Context) metadata.LoadResult {
 		return metadata.LoadResult{Data: []byte(pricingFixture)}
 	}})
-	resolver.WarmModelsDev(context.Background())
-	awaitPriceIndex(t, resolver)
+	<-resolver.WarmModelsDev(context.Background())
 	pricer := newUsagePricer(resolver)
 
 	tests := []struct {
@@ -216,18 +214,4 @@ func TestUsagePricerUsesConfiguredProviderType(t *testing.T) {
 			}
 		})
 	}
-}
-
-// awaitPriceIndex waits for the background models.dev warm-up, since ModelPrice
-// never loads the index itself.
-func awaitPriceIndex(t *testing.T, resolver *provider.Resolver) {
-	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
-	for time.Now().Before(deadline) {
-		if _, available := resolver.ModelPrice("openrouter", config.ProviderTypeOpenRouter, "anthropic/claude-sonnet-5-5"); available {
-			return
-		}
-		time.Sleep(time.Millisecond)
-	}
-	t.Fatal("models.dev index did not load from the warm-up within 5s")
 }

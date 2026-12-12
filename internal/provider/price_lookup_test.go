@@ -5,7 +5,6 @@ import (
 	"reflect"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	"github.com/luispabon/steiner/internal/config"
 	"github.com/luispabon/steiner/internal/metadata"
@@ -180,10 +179,7 @@ func TestResolverModelPriceAvailability(t *testing.T) {
 		resolver := NewResolver(ResolverOptions{ModelsDev: func(context.Context) metadata.LoadResult {
 			return metadata.LoadResult{Data: []byte(priceLookupFixture)}
 		}})
-		resolver.WarmModelsDev(context.Background())
-		if !awaitPriceAvailable(t, resolver, "openai", config.ProviderTypeOpenAI, "gpt-6-luna") {
-			t.Fatal("available = false after warm-up, want true for a loaded index")
-		}
+		<-resolver.WarmModelsDev(context.Background())
 		price, available := resolver.ModelPrice("openai", config.ProviderTypeOpenAI, "gpt-6-luna")
 		if !available {
 			t.Fatal("available = false, want true for a loaded index")
@@ -215,19 +211,24 @@ func TestResolverModelPriceAvailability(t *testing.T) {
 
 	t.Run("warm-up load stops with its context", func(t *testing.T) {
 		started := make(chan struct{})
-		finished := make(chan struct{})
 		resolver := NewResolver(ResolverOptions{ModelsDev: func(ctx context.Context) metadata.LoadResult {
 			close(started)
 			<-ctx.Done()
-			close(finished)
 			return metadata.LoadResult{}
 		}})
 		ctx, cancel := context.WithCancel(context.Background())
 		defer cancel()
-		resolver.WarmModelsDev(ctx)
+		done := resolver.WarmModelsDev(ctx)
 		<-started
+		// Completion tracks the load, not the cancellation: it stays open while
+		// the loader is still running.
+		select {
+		case <-done:
+			t.Fatal("warm-up completion closed while its load was still running")
+		default:
+		}
 		cancel()
-		<-finished
+		<-done
 		if price, available := resolver.ModelPrice("openai", config.ProviderTypeOpenAI, "gpt-6-luna"); price != nil || available {
 			t.Fatalf("cancelled warm-up = (%#v, %t), want (nil, false)", price, available)
 		}
@@ -238,20 +239,21 @@ func TestResolverModelPriceAvailability(t *testing.T) {
 		if price, available := resolver.ModelPrice("openai", config.ProviderTypeOpenAI, "gpt-6-luna"); price != nil || available {
 			t.Fatalf("nil resolver = (%#v, %t), want (nil, false)", price, available)
 		}
-		resolver.WarmModelsDev(context.Background())
+		requireClosedWarmUp(t, "nil resolver", resolver.WarmModelsDev(context.Background()))
+		requireClosedWarmUp(t, "resolver without a loader", (&Resolver{}).WarmModelsDev(context.Background()))
 	})
 }
 
-// awaitPriceAvailable polls ModelPrice until the background warm-up publishes
-// the index, since ModelPrice itself never waits for a load.
-func awaitPriceAvailable(t *testing.T, resolver *Resolver, providerAlias string, providerType config.ProviderType, modelID string) bool {
+// requireClosedWarmUp asserts that a warm-up completion signal exists and is
+// already closed, so no shutdown can block waiting on it.
+func requireClosedWarmUp(t *testing.T, name string, done <-chan struct{}) {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
-	for time.Now().Before(deadline) {
-		if _, available := resolver.ModelPrice(providerAlias, providerType, modelID); available {
-			return true
-		}
-		time.Sleep(time.Millisecond)
+	if done == nil {
+		t.Fatalf("%s warm-up completion = nil, want a closed channel", name)
 	}
-	return false
+	select {
+	case <-done:
+	default:
+		t.Fatalf("%s warm-up completion is open, want closed", name)
+	}
 }
