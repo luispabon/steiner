@@ -881,9 +881,11 @@ const (
 	// reports when the MXC sandboxed shell fails DLL initialisation at startup.
 	bashStartupFlakeExit = 0xC0000142
 
-	// bashStartupFlakeMessage is the guidance for that failure. The call is
+	// bashStartupFlakeMessage is the guidance for that failure. A missing exit
+	// marker does not prove the command never ran, so the notice reports the
+	// ambiguity and requires a state check instead of a bare re-run. The call is
 	// never retried or relaunched; a later command starts a fresh shell.
-	bashStartupFlakeMessage = "sandboxed bash failed to start (0xC0000142, a known intermittent Git for Windows startup failure under MXC); re-run the command"
+	bashStartupFlakeMessage = "sandboxed bash failed to start or exited with 0xC0000142 (a known intermittent Git for Windows startup failure under MXC); the command may have run partly or not at all, so check the workspace before re-running, and re-run only if repeating it is safe"
 
 	// bashProcessGrace bounds how long a failed call waits for the shell to exit
 	// on its own, and how long a capture may drain after the shell exits while
@@ -893,7 +895,8 @@ const (
 
 // bashSessionFailureNotice formats the notice for a failed call. It names the
 // Windows MXC startup flake when the active sandbox captured no stdout marker
-// and the shell helper exited on its own with the DLL-init status.
+// and the shell helper exited on its own with the DLL-init status, and says the
+// command may or may not have run because an absent marker is not proof.
 // markerSeenOrUnknown keeps the generic notice for a known or unknown marker, so
 // only a positively absent marker qualifies. Windows reports a process exit code
 // as a uint32, which Go widens into a positive int on 64-bit builds and narrows

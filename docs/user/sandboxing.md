@@ -54,8 +54,10 @@ The protected launch directory is `%LocalAppData%\steiner\mxc`. Writable host mo
 Each call starts a launcher and adds overhead. In the validation session, median trivial Bash calls took about 216 ms sandboxed and 23 ms with `--unsafe`, about 190 ms extra. About 1 in 200 sandboxed Bash calls failed to start with 0xC0000142. The tool does not retry and returns:
 
 ```text
-[sandboxed bash failed to start (0xC0000142, a known intermittent Git for Windows startup failure under MXC); re-run the command]
+[sandboxed bash failed to start or exited with 0xC0000142 (a known intermittent Git for Windows startup failure under MXC); the command may have run partly or not at all, so check the workspace before re-running, and re-run only if repeating it is safe]
 ```
+
+No exit marker arrived, but that is not proof the command did nothing: it may have made changes and then `exec`ed a process that exited with 0xC0000142 before the marker printed. Check the workspace state before repeating a command, and repeat it only when running it twice is safe.
 
 The startup Bash probe and the enforcement self-test each retry a launch once on this status; tool calls never retry. On denial-looking output, Windows appends `Add a sandbox.host_mounts entry in .steiner/config.yaml or re-run with --unsafe`. It does not offer an approval prompt or rerun the call unsandboxed.
 
