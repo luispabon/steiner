@@ -675,6 +675,172 @@ func TestValidateCanonicalGrantsCanonicalizesComputedGrants(t *testing.T) {
 	}
 }
 
+// mxcTestShortHome is the 8.3 spelling of mxcTestLongHome, the form a host with
+// short names reaches the user profile with (a CI runner's C:\Users\RUNNER~1).
+const (
+	mxcTestShortHome = `C:\Users\RUNNER~1`
+	mxcTestLongHome  = `C:\Users\runneradmin`
+)
+
+// mxcTestLongPathExpander models the Windows long-name expander without touching
+// the filesystem: the short profile component expands to its long spelling, and
+// failPath, when set, reports the lookup failure an existing path can raise. It
+// keeps the short-versus-long rule and its fail-closed behaviour testable on
+// every host.
+func mxcTestLongPathExpander(failPath string) func(string) (string, error) {
+	return func(path string) (string, error) {
+		cleaned := cleanWindowsPath(path)
+		if failPath != "" && strings.EqualFold(cleaned, failPath) {
+			return "", fmt.Errorf("injected expansion failure for %q", path)
+		}
+		if len(cleaned) >= len(mxcTestShortHome) && strings.EqualFold(cleaned[:len(mxcTestShortHome)], mxcTestShortHome) {
+			tail := cleaned[len(mxcTestShortHome):]
+			if tail == "" || strings.HasPrefix(tail, `\`) {
+				return mxcTestLongHome + tail, nil
+			}
+		}
+		return cleaned, nil
+	}
+}
+
+func TestValidateCanonicalGrantsShortSpellingOfProtectedDir(t *testing.T) {
+	shortProtected := mxcTestShortHome + `\AppData\Local\steiner\mxc`
+	longProtected := mxcTestLongHome + `\AppData\Local\steiner\mxc`
+	tests := []struct {
+		name, grant, protected, want string
+	}{
+		{
+			name:      "long grant, short protected directory",
+			grant:     longProtected,
+			protected: shortProtected,
+			want:      "equals or contains the protected directory",
+		},
+		{
+			name:      "short grant, long protected directory",
+			grant:     shortProtected,
+			protected: longProtected,
+			want:      "equals or contains the protected directory",
+		},
+		{
+			name:      "short ancestor grant",
+			grant:     mxcTestShortHome + `\AppData\Local\steiner`,
+			protected: longProtected,
+			want:      "equals or contains the protected directory",
+		},
+		{
+			name:      "short grant below the protected directory",
+			grant:     shortProtected + `\locks`,
+			protected: longProtected,
+			want:      "protected directory contains readwrite path",
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			_, err := validateCanonicalGrantsWith(mxcGrants{RW: []string{test.grant}}, test.protected, false, nil,
+				mxcTestResolver(), mxcTestLongPathExpander(""))
+			if err == nil {
+				t.Fatalf("expected a conflict for grant %q against %q", test.grant, test.protected)
+			}
+			if !strings.Contains(err.Error(), test.want) {
+				t.Errorf("error %q does not contain %q", err, test.want)
+			}
+		})
+	}
+}
+
+// TestValidateCanonicalGrantsShortSpellingSiblingAllowed guards the other
+// direction: a short-spelled grant that names a different directory is not a
+// protected-directory conflict.
+func TestValidateCanonicalGrantsShortSpellingSiblingAllowed(t *testing.T) {
+	grant := mxcTestShortHome + `\AppData\Local\steiner\mxc-other`
+	if _, err := validateCanonicalGrantsWith(mxcGrants{RW: []string{grant}}, mxcTestLongHome+`\AppData\Local\steiner\mxc`, false, nil,
+		mxcTestResolver(), mxcTestLongPathExpander("")); err != nil {
+		t.Fatalf("validateCanonicalGrantsWith: %v", err)
+	}
+}
+
+func TestValidateCanonicalGrantsShortSpellingOfScopePath(t *testing.T) {
+	longScope := mxcTestLongHome + `\AppData\Local\steiner\mxc\run`
+	grants := mxcGrants{
+		RW:           []string{longScope},
+		RWHostMounts: []string{longScope},
+	}
+	_, err := validateCanonicalGrantsWith(grants, mxcTestProtected, true,
+		[]string{mxcTestShortHome + `\AppData\Local\steiner\mxc\run`}, mxcTestResolver(), mxcTestLongPathExpander(""))
+	if err == nil {
+		t.Fatal("expected the short-spelled scope path to overlap the readwrite host mount")
+	}
+	if !strings.Contains(err.Error(), "overlaps sandbox scope path") {
+		t.Errorf("error = %v, want a scope overlap", err)
+	}
+}
+
+func TestValidateCanonicalGrantsLongPathFailuresFailClosed(t *testing.T) {
+	shortProtected := mxcTestShortHome + `\AppData\Local\steiner\mxc`
+	shortGrant := mxcTestShortHome + `\AppData\Local\steiner\mxc\run`
+	tests := []struct {
+		name      string
+		grants    mxcGrants
+		protected string
+		longPath  func(string) (string, error)
+		want      []string
+	}{
+		{
+			name:      "protected directory expansion fails",
+			grants:    mxcGrants{RW: []string{mxcTestProject}},
+			protected: shortProtected,
+			longPath:  mxcTestLongPathExpander(shortProtected),
+			want:      []string{"protected directory", "expand long path"},
+		},
+		{
+			name:      "grant expansion fails",
+			grants:    mxcGrants{RW: []string{shortGrant}},
+			protected: mxcTestProtected,
+			longPath:  mxcTestLongPathExpander(shortGrant),
+			want:      []string{"readwrite", "expand long path"},
+		},
+		{
+			name:      "scope path expansion fails",
+			grants:    mxcGrants{RW: []string{mxcTestProject}},
+			protected: mxcTestProtected,
+			longPath:  mxcTestLongPathExpander(shortGrant),
+			want:      []string{"scope protected", "expand long path"},
+		},
+		{
+			name:      "expander returns no path",
+			grants:    mxcGrants{RW: []string{mxcTestProject}},
+			protected: mxcTestProtected,
+			longPath:  func(string) (string, error) { return "", nil },
+			want:      []string{"expander returned an empty path"},
+		},
+		{
+			name:      "no expander",
+			grants:    mxcGrants{RW: []string{mxcTestProject}},
+			protected: mxcTestProtected,
+			want:      []string{"no long-path expander"},
+		},
+	}
+	// The scope expansion case needs a scoped session with one protected path.
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			scoped := test.name == "scope path expansion fails"
+			var scopeProtected []string
+			if scoped {
+				scopeProtected = []string{shortGrant}
+			}
+			_, err := validateCanonicalGrantsWith(test.grants, test.protected, scoped, scopeProtected, mxcTestResolver(), test.longPath)
+			if err == nil {
+				t.Fatalf("expected a fail-closed error")
+			}
+			for _, want := range test.want {
+				if !strings.Contains(err.Error(), want) {
+					t.Errorf("error %q does not contain %q", err, want)
+				}
+			}
+		})
+	}
+}
+
 func TestWindowsKeyNesting(t *testing.T) {
 	tests := []struct {
 		child, parent string

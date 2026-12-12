@@ -10,28 +10,42 @@ import (
 // validateCanonicalGrants is the single grant validator used at startup and on
 // every MXC wrap. It resolves every grant path, the grant metadata, the
 // protected launch directory and the scoped protected paths to their final
-// paths with the injected resolver, de-duplicates them on the boundary-aware
-// Windows key, and enforces D16: no write grant may equal or contain the
-// protected directory, and the writable and read-only lists may nest only
-// where mxcGrants records the purpose that allows it. Any resolution failure
-// is an error, never a pass. resolve is injected because only the Windows
-// resolver touches the filesystem.
+// paths with the injected resolver, expands their 8.3 short names, de-duplicates
+// them on the boundary-aware Windows key, and enforces D16: no write grant may
+// equal or contain the protected directory, and the writable and read-only
+// lists may nest only where mxcGrants records the purpose that allows it. Any
+// resolution or expansion failure is an error, never a pass. The resolver and
+// the long-name expander are injected because only the Windows implementations
+// touch the filesystem.
 func validateCanonicalGrants(g mxcGrants, protectedDir string, scoped bool, scopeProtected []string, resolve func(string) (string, error)) (mxcGrants, error) {
+	return validateCanonicalGrantsWith(g, protectedDir, scoped, scopeProtected, resolve, mxcExpandLongPath)
+}
+
+// validateCanonicalGrantsWith is validateCanonicalGrants with the long-name
+// expander injected, so portable tests can prove a short spelling and the long
+// spelling of one path still conflict.
+func validateCanonicalGrantsWith(g mxcGrants, protectedDir string, scoped bool, scopeProtected []string, resolve, longPath func(string) (string, error)) (mxcGrants, error) {
 	if resolve == nil {
 		return mxcGrants{}, errors.New("mxc grants: no final-path resolver")
+	}
+	if longPath == nil {
+		return mxcGrants{}, errors.New("mxc grants: no long-path expander")
 	}
 	if protectedDir == "" {
 		return mxcGrants{}, errors.New("mxc grants: protected directory is empty")
 	}
-	canonical, err := canonicalizeMXCGrants(g, resolve)
+	final := func(label, path string) (string, error) {
+		return finalMXCPath(label, path, resolve, longPath)
+	}
+	canonical, err := canonicalizeMXCGrants(g, final)
 	if err != nil {
 		return mxcGrants{}, err
 	}
-	protected, err := resolveMXCFinalPath("protected directory", protectedDir, resolve)
+	protected, err := final("protected directory", protectedDir)
 	if err != nil {
 		return mxcGrants{}, err
 	}
-	scope, err := resolveMXCFinalPaths("scope protected", scopeProtected, resolve)
+	scope, err := mxcFinalPaths("scope protected", scopeProtected, final)
 	if err != nil {
 		return mxcGrants{}, err
 	}
@@ -41,9 +55,33 @@ func validateCanonicalGrants(g mxcGrants, protectedDir string, scoped bool, scop
 	return canonical, nil
 }
 
+// finalMXCPath resolves one labelled path and expands its 8.3 short names, so
+// every conflict check compares one spelling per object: the resolver reports
+// long names on Windows, and the expander covers any resolver that does not. It
+// runs on both sides of each comparison, so a write grant that names the
+// protected directory through its short spelling still conflicts.
+func finalMXCPath(label, path string, resolve, longPath func(string) (string, error)) (string, error) {
+	resolved, err := resolveMXCFinalPath(label, path, resolve)
+	if err != nil {
+		return "", err
+	}
+	long, err := longPath(resolved)
+	if err != nil {
+		return "", fmt.Errorf("mxc grants %s: expand long path %q: %w", label, resolved, err)
+	}
+	if long == "" {
+		return "", fmt.Errorf("mxc grants %s: expand long path %q: expander returned an empty path", label, resolved)
+	}
+	return long, nil
+}
+
+// mxcFinalPathFunc resolves one labelled path to the single spelling every
+// later comparison uses.
+type mxcFinalPathFunc func(label, path string) (string, error)
+
 // canonicalizeMXCGrants resolves and de-duplicates every grant list and the
 // provenance metadata, so later checks compare final paths only.
-func canonicalizeMXCGrants(g mxcGrants, resolve func(string) (string, error)) (mxcGrants, error) {
+func canonicalizeMXCGrants(g mxcGrants, final mxcFinalPathFunc) (mxcGrants, error) {
 	lists := []struct {
 		label string
 		src   []string
@@ -58,7 +96,7 @@ func canonicalizeMXCGrants(g mxcGrants, resolve func(string) (string, error)) (m
 		{"volume root", g.VolumeRoots, &g.VolumeRoots},
 	}
 	for _, list := range lists {
-		canonical, err := resolveMXCFinalPaths(list.label, list.src, resolve)
+		canonical, err := mxcFinalPaths(list.label, list.src, final)
 		if err != nil {
 			return mxcGrants{}, err
 		}
@@ -78,7 +116,7 @@ func canonicalizeMXCGrants(g mxcGrants, resolve func(string) (string, error)) (m
 			*field.dst = ""
 			continue
 		}
-		canonical, err := resolveMXCFinalPath(field.label, field.src, resolve)
+		canonical, err := final(field.label, field.src)
 		if err != nil {
 			return mxcGrants{}, err
 		}
@@ -100,25 +138,33 @@ func resolveMXCFinalPath(label, path string, resolve func(string) (string, error
 	return final, nil
 }
 
-// resolveMXCFinalPaths resolves, de-duplicates on the final-path key and sorts
-// one list so every later check and the returned grants are deterministic.
-func resolveMXCFinalPaths(label string, paths []string, resolve func(string) (string, error)) ([]string, error) {
+// mxcFinalPaths resolves, de-duplicates on the final-path key and sorts one list
+// so every later check and the returned grants are deterministic.
+func mxcFinalPaths(label string, paths []string, final mxcFinalPathFunc) ([]string, error) {
 	var out []string
 	seen := make(map[string]struct{}, len(paths))
 	for _, path := range paths {
-		final, err := resolveMXCFinalPath(label, path, resolve)
+		resolved, err := final(label, path)
 		if err != nil {
 			return nil, err
 		}
-		key := windowsPathKey(final)
+		key := windowsPathKey(resolved)
 		if _, ok := seen[key]; ok {
 			continue
 		}
 		seen[key] = struct{}{}
-		out = append(out, final)
+		out = append(out, resolved)
 	}
 	sort.Slice(out, func(i, j int) bool { return windowsPathKey(out[i]) < windowsPathKey(out[j]) })
 	return out, nil
+}
+
+// resolveMXCFinalPaths is mxcFinalPaths for callers that resolve without
+// expanding long names.
+func resolveMXCFinalPaths(label string, paths []string, resolve func(string) (string, error)) ([]string, error) {
+	return mxcFinalPaths(label, paths, func(label, path string) (string, error) {
+		return resolveMXCFinalPath(label, path, resolve)
+	})
 }
 
 // mxcGrantKeyIndex is the final-path view of the canonical grants: path keys
