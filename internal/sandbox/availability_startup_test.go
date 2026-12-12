@@ -17,7 +17,6 @@ import (
 )
 
 const (
-	startupTestLocksDir = `C:\Users\me\AppData\Local\steiner\mxc\locks`
 	startupTestRoot     = `C:\Users\me\AppData\Local\steiner\mxc`
 	startupTestLauncher = `C:\tools\mxc\wxc-exec.exe`
 )
@@ -60,6 +59,10 @@ type startupTestRun struct {
 	opts WindowsStartupOptions
 	deps windowsStartupDeps
 
+	// locksDir is a real temporary directory: the Windows teardown locks a
+	// coordination file there, so a nonexistent path would fail it.
+	locksDir string
+
 	calls       []string
 	names       []string
 	tmpDirs     []string
@@ -87,7 +90,7 @@ type startupTestRun struct {
 func startupTestNew(t *testing.T) *startupTestRun {
 	t.Helper()
 	root := t.TempDir()
-	r := &startupTestRun{t: t}
+	r := &startupTestRun{t: t, locksDir: t.TempDir()}
 	r.opts = WindowsStartupOptions{
 		Sandbox:     config.SandboxConfig{Enabled: true, WindowsLauncherPath: startupTestLauncher},
 		ProjectRoot: root,
@@ -135,7 +138,7 @@ func (r *startupTestRun) checkPlatform(_ context.Context, o AvailabilityOptions)
 	files := mxcLaunchFiles{
 		Dir:      startupTestRoot,
 		RunDir:   startupTestRoot + `\run\0123456789abcdef`,
-		LocksDir: startupTestLocksDir,
+		LocksDir: r.locksDir,
 		Launcher: &startupTestHeldFile{path: startupTestRoot + `\1.2.0\wxc-exec.exe`},
 		Helper:   &startupTestHeldFile{path: startupTestRoot + `\helper\0123456789ab\steiner.exe`},
 	}
@@ -323,13 +326,13 @@ func TestStartWindowsComposesOrderedStartup(t *testing.T) {
 	if len(r.platform) != 1 || r.platform[0] != wantPlatform {
 		t.Errorf("platform options = %+v, want %+v", r.platform, wantPlatform)
 	}
-	if r.createLocks[0] != startupTestLocksDir || r.adoptLocks[0] != startupTestLocksDir {
-		t.Errorf("tmp lock dirs = create %v, adopt %v; want %s", r.createLocks, r.adoptLocks, startupTestLocksDir)
+	if r.createLocks[0] != r.locksDir || r.adoptLocks[0] != r.locksDir {
+		t.Errorf("tmp lock dirs = create %v, adopt %v; want %s", r.createLocks, r.adoptLocks, r.locksDir)
 	}
 	if len(r.probed) != 1 || r.probed[0] != sb || len(r.selfTested) != 1 || r.selfTested[0] != sb {
 		t.Errorf("probe and self-test sandboxes = %v, %v; want the returned sandbox", r.probed, r.selfTested)
 	}
-	wantSweep := startupTestSweep{parentDir: r.parentDir(), locksDir: startupTestLocksDir, maxAge: windowsStartupOrphanMaxAge}
+	wantSweep := startupTestSweep{parentDir: r.parentDir(), locksDir: r.locksDir, maxAge: windowsStartupOrphanMaxAge}
 	if len(r.sweeps) != 1 || r.sweeps[0] != wantSweep {
 		t.Errorf("sweeps = %+v, want %+v", r.sweeps, wantSweep)
 	}

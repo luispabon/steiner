@@ -14,7 +14,6 @@ import (
 )
 
 const (
-	attachTestLocksDir = `C:\Users\me\AppData\Local\steiner\mxc\locks`
 	attachTestBashPath = `C:\Program Files\Git\bin\bash.exe`
 	attachTestRoot     = `C:\Users\me\AppData\Local\steiner\mxc`
 	attachTestRunDir   = attachTestRoot + `\run\0123456789abcdef`
@@ -77,7 +76,9 @@ func (f attachTestFiles) assertCloses(t *testing.T, want int) {
 }
 
 // attachTestSession creates a session whose tmp dir exists and holds the
-// complete tmp lock ownership startup adopts before the attach.
+// complete tmp lock ownership startup adopts before the attach. Its lock
+// directory is a real temporary directory: the Windows teardown locks a
+// coordination file there, so a nonexistent path would fail it.
 func attachTestSession(t *testing.T) (*Sandbox, *attachTestLiveness, string) {
 	t.Helper()
 	root := t.TempDir()
@@ -94,13 +95,13 @@ func attachTestSession(t *testing.T) (*Sandbox, *attachTestLiveness, string) {
 	liveness := &attachTestLiveness{}
 	s.tmpLock = owner
 	s.tmpLiveness = liveness
-	s.tmpLocksDir = attachTestLocksDir
+	s.tmpLocksDir = t.TempDir()
 	return s, liveness, tmpDir
 }
 
 // attachTestRuntime builds a complete runtime whose coordination locks live in
-// the adopted lock directory.
-func attachTestRuntime() (*mxcRuntime, attachTestFiles) {
+// locksDir, the real lock directory its Sandbox adopted.
+func attachTestRuntime(locksDir string) (*mxcRuntime, attachTestFiles) {
 	files := attachTestFiles{
 		launcher: &attachTestHeldFile{path: attachTestRoot + `\1.2.0\wxc-exec.exe`},
 		helper:   &attachTestHeldFile{path: attachTestRoot + `\helper\0123456789ab\steiner.exe`},
@@ -110,7 +111,7 @@ func attachTestRuntime() (*mxcRuntime, attachTestFiles) {
 		files: mxcLaunchFiles{
 			Dir:      attachTestRoot,
 			RunDir:   attachTestRunDir,
-			LocksDir: attachTestLocksDir,
+			LocksDir: locksDir,
 			Launcher: files.launcher,
 			Helper:   files.helper,
 			own:      &launchOwnership{files: []heldFile{files.launcher, files.helper}},
@@ -125,13 +126,14 @@ func attachTestRuntime() (*mxcRuntime, attachTestFiles) {
 }
 
 func TestAttachAvailabilityFromCheckPlatform(t *testing.T) {
+	s, _, _ := attachTestSession(t)
 	fakes := newAvailabilityFakes()
+	fakes.staged.LocksDir = s.tmpLocksDir
 	opts := availabilityTestOptions()
 	a, err := checkPlatform(context.Background(), opts, fakes.deps())
 	if err != nil {
 		t.Fatalf("checkPlatform: %v", err)
 	}
-	s, _, _ := attachTestSession(t)
 
 	if err := s.AttachAvailability(a); err != nil {
 		t.Fatalf("AttachAvailability: %v", err)
@@ -153,7 +155,7 @@ func TestAttachAvailabilityFromCheckPlatform(t *testing.T) {
 
 func TestAttachAvailabilityAcceptsEmptyBashPath(t *testing.T) {
 	s, liveness, tmpDir := attachTestSession(t)
-	rt, files := attachTestRuntime()
+	rt, files := attachTestRuntime(s.tmpLocksDir)
 	a := Availability{rt: rt}
 
 	if err := s.AttachAvailability(a); err != nil {
@@ -184,7 +186,7 @@ func TestAttachAvailabilityAcceptsEmptyBashPath(t *testing.T) {
 
 func TestAttachAvailabilityTakesOwnershipOnce(t *testing.T) {
 	s, liveness, tmpDir := attachTestSession(t)
-	rt, files := attachTestRuntime()
+	rt, files := attachTestRuntime(s.tmpLocksDir)
 	a := Availability{rt: rt, bashPath: attachTestBashPath}
 
 	if err := s.AttachAvailability(a); err != nil {
@@ -292,7 +294,7 @@ func TestAttachAvailabilityRefusals(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			s, _, _ := attachTestSession(t)
-			rt, files := attachTestRuntime()
+			rt, files := attachTestRuntime(s.tmpLocksDir)
 			a := Availability{rt: rt, bashPath: attachTestBashPath}
 			tc.mutate(s, rt, &a)
 
@@ -329,11 +331,11 @@ func TestAttachAvailabilityRefusals(t *testing.T) {
 
 func TestAttachAvailabilityRefusesSecondRuntime(t *testing.T) {
 	s, _, _ := attachTestSession(t)
-	rt, files := attachTestRuntime()
+	rt, files := attachTestRuntime(s.tmpLocksDir)
 	if err := s.AttachAvailability(Availability{rt: rt, bashPath: attachTestBashPath}); err != nil {
 		t.Fatalf("AttachAvailability: %v", err)
 	}
-	other, otherFiles := attachTestRuntime()
+	other, otherFiles := attachTestRuntime(s.tmpLocksDir)
 	otherAvailability := Availability{rt: other, bashPath: attachTestBashPath}
 
 	err := s.AttachAvailability(otherAvailability)
@@ -354,7 +356,10 @@ func TestAttachAvailabilityRefusesSecondRuntime(t *testing.T) {
 func TestAttachAvailabilityRefusesConsumedAvailability(t *testing.T) {
 	first, _, _ := attachTestSession(t)
 	second, _, _ := attachTestSession(t)
-	rt, files := attachTestRuntime()
+	// Both sessions adopt one lock directory, so the refusal comes from the
+	// consumed availability rather than from a lock directory mismatch.
+	second.tmpLocksDir = first.tmpLocksDir
+	rt, files := attachTestRuntime(first.tmpLocksDir)
 	a := Availability{rt: rt, bashPath: attachTestBashPath}
 	if err := first.AttachAvailability(a); err != nil {
 		t.Fatalf("first AttachAvailability: %v", err)
@@ -375,7 +380,7 @@ func TestAttachAvailabilityRefusesConsumedAvailability(t *testing.T) {
 
 func TestAttachAvailabilityRefusesClosedAvailability(t *testing.T) {
 	s, _, _ := attachTestSession(t)
-	rt, files := attachTestRuntime()
+	rt, files := attachTestRuntime(s.tmpLocksDir)
 	a := Availability{rt: rt, bashPath: attachTestBashPath}
 	if err := a.Close(); err != nil {
 		t.Fatalf("Availability.Close: %v", err)
@@ -392,7 +397,7 @@ func TestAttachAvailabilityRefusesClosedAvailability(t *testing.T) {
 
 func TestAttachAvailabilityStaleCopyCloseIsNoOp(t *testing.T) {
 	s, liveness, tmpDir := attachTestSession(t)
-	rt, files := attachTestRuntime()
+	rt, files := attachTestRuntime(s.tmpLocksDir)
 	a := Availability{rt: rt, bashPath: attachTestBashPath}
 	if err := s.AttachAvailability(a); err != nil {
 		t.Fatalf("AttachAvailability: %v", err)
@@ -421,7 +426,7 @@ func TestAttachAvailabilityStaleCopyCloseIsNoOp(t *testing.T) {
 
 func TestCleanupClosesLaunchFilesAfterTmpDir(t *testing.T) {
 	s, _, tmpDir := attachTestSession(t)
-	rt, files := attachTestRuntime()
+	rt, files := attachTestRuntime(s.tmpLocksDir)
 	var events []string
 	tmpSeen := map[string]bool{}
 	record := func(name string) {
@@ -451,7 +456,7 @@ func TestCleanupClosesLaunchFilesAfterTmpDir(t *testing.T) {
 
 func TestCleanupJoinsLaunchCloseFailures(t *testing.T) {
 	s, _, tmpDir := attachTestSession(t)
-	rt, files := attachTestRuntime()
+	rt, files := attachTestRuntime(s.tmpLocksDir)
 	files.launcher.err = errors.New("launcher handle busy")
 	files.desktop.err = errors.New("desktop handle busy")
 	if err := s.AttachAvailability(Availability{rt: rt, bashPath: attachTestBashPath}); err != nil {
@@ -478,7 +483,7 @@ func TestCleanupJoinsLaunchCloseFailures(t *testing.T) {
 
 func TestCleanupKeepsLiveSealAndStaysTerminal(t *testing.T) {
 	s, _, tmpDir := attachTestSession(t)
-	rt, files := attachTestRuntime()
+	rt, files := attachTestRuntime(s.tmpLocksDir)
 	if err := s.AttachAvailability(Availability{rt: rt, bashPath: attachTestBashPath}); err != nil {
 		t.Fatalf("AttachAvailability: %v", err)
 	}
