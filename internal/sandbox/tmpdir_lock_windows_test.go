@@ -427,7 +427,7 @@ func TestCleanupLockedTmpOrphans_SkipsUnsupportedLocks(t *testing.T) {
 	}
 
 	fake := &fakeTmpLockHandle{unsupported: true}
-	stubTmpLockAcquire(t, func(context.Context, string) (filelock.Handle, error) {
+	restoreAcquire := stubTmpLockAcquire(t, func(context.Context, string) (filelock.Handle, error) {
 		return fake, nil
 	})
 	if removed := CleanupLockedTmpOrphans(parent, locksDir, time.Hour); removed != 0 {
@@ -436,6 +436,9 @@ func TestCleanupLockedTmpOrphans_SkipsUnsupportedLocks(t *testing.T) {
 	if _, err := os.Stat(tmpDir); err != nil {
 		t.Errorf("unsupported parent lock removed the tmp dir: %v", err)
 	}
+	// The injection covers only the sweep: the teardown below takes the real
+	// parent lock, which an unsupported fake would refuse.
+	restoreAcquire()
 
 	if err := RemoveLockedTmpDir(owner, liveness, tmpDir, locksDir); err != nil {
 		t.Fatalf("RemoveLockedTmpDir: %v", err)

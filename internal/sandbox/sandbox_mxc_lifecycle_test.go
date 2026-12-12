@@ -14,7 +14,7 @@ import (
 func mxcLifecycleSession(t *testing.T) (*Sandbox, attachTestFiles, string) {
 	t.Helper()
 	s, _, tmpDir := attachTestSession(t)
-	rt, files := attachTestRuntime()
+	rt, files := attachTestRuntime(s.tmpLocksDir)
 	if err := s.AttachAvailability(Availability{rt: rt, bashPath: attachTestBashPath}); err != nil {
 		t.Fatalf("AttachAvailability: %v", err)
 	}
@@ -76,7 +76,7 @@ func TestMXCWrapPausedAfterEnsureTmpBlocksCleanup(t *testing.T) {
 
 func TestMXCAdmittedWrapSurvivesCleanupUntilRelease(t *testing.T) {
 	s := mxcTestSandbox()
-	rt, files := attachTestRuntime()
+	rt, files := attachTestRuntime(t.TempDir())
 	s.mxc = rt
 	entered := make(chan struct{})
 	resume := make(chan struct{})
@@ -190,7 +190,7 @@ func TestMXCReentrantCleanupFromWrapHookDefersTeardown(t *testing.T) {
 
 func TestMXCCleanupRecordsTeardownErrorForRepeat(t *testing.T) {
 	s, _, _ := attachTestSession(t)
-	rt, files := attachTestRuntime()
+	rt, files := attachTestRuntime(s.tmpLocksDir)
 	files.launcher.err = errors.New("launcher handle busy")
 	if err := s.AttachAvailability(Availability{rt: rt, bashPath: attachTestBashPath}); err != nil {
 		t.Fatalf("AttachAvailability: %v", err)
@@ -212,7 +212,7 @@ func TestMXCCleanupRecordsTeardownErrorForRepeat(t *testing.T) {
 
 func TestMXCCleanupWhileTeardownClaimedIsBusy(t *testing.T) {
 	s, _, _ := attachTestSession(t)
-	rt, files := attachTestRuntime()
+	rt, files := attachTestRuntime(s.tmpLocksDir)
 	if err := s.AttachAvailability(Availability{rt: rt, bashPath: attachTestBashPath}); err != nil {
 		t.Fatalf("AttachAvailability: %v", err)
 	}
