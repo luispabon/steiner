@@ -238,12 +238,11 @@ func TestFollowUpRepeatedFailureExhaustedBudgetHint(t *testing.T) {
 // handler with a session store that rejects the save, so the persisted gate
 // suppresses both hint variants.
 func TestSpecializedHandlerUnsavedRepeatedFailureHasNoHint(t *testing.T) {
-	originalIDGen := idGen
-	idGen = func() string { return "unsaved-child" }
-	t.Cleanup(func() { idGen = originalIDGen })
-
 	store := NewSessionStore()
-	store.Invalidate("unsaved-child")
+	// The child mints child-1 from this runtime's supervisor; failing that ID's
+	// save keeps the test's unsaved-session premise without a global ID override.
+	store.Invalidate("child-1")
+	sup := NewSupervisor(SupervisorOptions{MaxParallel: 1})
 
 	prov := &followUpBudgetProvider{}
 	base := tool.NewRegistry(tool.ToolDef{
@@ -261,6 +260,7 @@ func TestSpecializedHandlerUnsavedRepeatedFailureHasNoHint(t *testing.T) {
 		WorkDir:      t.TempDir(),
 		Events:       output.NoopSink{},
 		SessionStore: store,
+		Supervisor:   sup,
 	})
 	if err != nil {
 		t.Fatalf("BuildDelegateRegistry() error = %v", err)

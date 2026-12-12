@@ -34,6 +34,9 @@ type traceCollector struct {
 	agentID string
 	task    string
 	entries []TraceEntry
+	// traces is the runtime epoch's trace store, attached by SpawnDelegate so
+	// the failure path reads counters from the registry bootstrap wrote to.
+	traces *toolCallTraceStore
 }
 
 func newTraceCollector(agentID, task string) *traceCollector {

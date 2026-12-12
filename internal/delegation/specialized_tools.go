@@ -364,7 +364,7 @@ func newSpecializedHandler(agentType AgentType, deps SpecializedToolDeps) func(c
 
 		agentID := agent.DelegationAgentIDFrom(ctx)
 		if agentID == "" {
-			agentID, err = generateAgentID()
+			agentID, err = deps.Supervisor.mintAgentID()
 			if err != nil {
 				return nil, childSetupError(err)
 			}

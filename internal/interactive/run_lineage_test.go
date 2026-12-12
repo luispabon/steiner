@@ -140,7 +140,7 @@ func TestDriverRunKeepsBackendStateOnRunError(t *testing.T) {
 	out, err := s.driverRun(context.Background(), agent.DriverRunInput{
 		Conversation: conversation,
 		Lineage:      lineageWithStates(lineageFromMessages(conversation), `{"s":"loaded"}`),
-	}, "")
+	}, "", nil)
 	if err != nil {
 		t.Fatalf("driverRun() error = %v", err)
 	}
@@ -182,7 +182,7 @@ func TestDriverRunBackendStateSeedAndAdoption(t *testing.T) {
 				return RunResult{Conversation: in.Conversation, Lineage: result}, nil
 			}})
 
-			out, err := s.driverRun(context.Background(), agent.DriverRunInput{Conversation: conversation, Lineage: tt.seed}, "")
+			out, err := s.driverRun(context.Background(), agent.DriverRunInput{Conversation: conversation, Lineage: tt.seed}, "", nil)
 			if err != nil {
 				t.Fatalf("driverRun() error = %v", err)
 			}

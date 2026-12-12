@@ -223,13 +223,16 @@ func TestNewToolCallTraceWriter_EmptyWorkDirOrAgentID(t *testing.T) {
 	}
 }
 
-func TestToolCallTraceRegistry_RegisterAndTake(t *testing.T) {
+func TestToolCallTraceStore_RegisterAndTake(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
-	w := newToolCallTraceWriter(dir, "agent-registry", "")
-	registerToolCallTraceWriter("agent-registry", w)
+	st := newToolCallTraceStore("epoch-registry")
+	w := st.newWriter(dir, "agent-registry", "")
+	if w == nil {
+		t.Fatal("newWriter returned nil")
+	}
 
-	fields := toolCallTraceFields("agent-registry")
+	fields := st.fields("agent-registry")
 	if fields == nil {
 		t.Fatal("toolCallTraceFields returned nil, want populated fields")
 	}
@@ -237,8 +240,73 @@ func TestToolCallTraceRegistry_RegisterAndTake(t *testing.T) {
 		t.Error("missing trace_file field")
 	}
 
-	if got := toolCallTraceFields("agent-registry"); got != nil {
+	if got := st.fields("agent-registry"); got != nil {
 		t.Error("second lookup should return nil; the writer was already taken")
+	}
+}
+
+// TestToolCallTraceStore_SupervisorsCannotSeeEachOtherWriter verifies two
+// runtime epochs keep separate registries and separate files even when they
+// write the same child ID in the same session directory.
+func TestToolCallTraceStore_SupervisorsCannotSeeEachOtherWriter(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	const sessionID = "sess-shared"
+	const agentID = "child-1"
+
+	first := newToolCallTraceStore("epoch-a")
+	second := newToolCallTraceStore("epoch-b")
+	firstWriter := first.newWriter(dir, agentID, sessionID)
+	secondWriter := second.newWriter(dir, agentID, sessionID)
+	if firstWriter == nil || secondWriter == nil {
+		t.Fatal("newWriter returned nil")
+	}
+	if firstWriter.path == secondWriter.path {
+		t.Fatalf("both epochs write %q, want distinct files", firstWriter.path)
+	}
+	wantPath := filepath.Join(dir, ".steiner", "traces", sessionID, "epoch-a", agentID+".jsonl")
+	if firstWriter.path != wantPath {
+		t.Errorf("trace path = %q, want %q", firstWriter.path, wantPath)
+	}
+
+	if got := second.fields(agentID); got == nil {
+		t.Fatal("second epoch lost its own writer after the first epoch registered one")
+	}
+	if got := first.fields(agentID); got == nil {
+		t.Fatal("first epoch lost its own writer after the second epoch collected its own")
+	}
+}
+
+// TestToolCallTraceStore_ReopenAppendsWithinEpoch verifies a follow-up run of
+// the same child in one epoch appends to the same file.
+func TestToolCallTraceStore_ReopenAppendsWithinEpoch(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	st := newToolCallTraceStore("epoch-reopen")
+	const agentID = "child-reopen"
+	w := st.newWriter(dir, agentID, "sess-reopen")
+	if w == nil {
+		t.Fatal("newWriter returned nil")
+	}
+	ts := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	w.started(ts, 0, "read", "call-1", nil)
+	w.finished(ts, 0, "read", "call-1", "ok", "")
+	if got := st.fields(agentID); got == nil {
+		t.Fatal("fields returned nil for a registered writer")
+	}
+
+	if err := st.reactivate(agentID); err != nil {
+		t.Fatalf("reactivate() error = %v", err)
+	}
+	w.started(ts, 1, "read", "call-2", nil)
+	w.finished(ts, 1, "read", "call-2", "ok", "")
+	if got := st.fields(agentID); got == nil {
+		t.Fatal("fields returned nil after the follow-up run")
+	}
+
+	lines := readJSONLLines(t, w.path)
+	if len(lines) != 2 {
+		t.Fatalf("trace file has %d lines, want 2 appended by both runs", len(lines))
 	}
 }
 
@@ -251,29 +319,12 @@ func testAgentID(t *testing.T, base string) string {
 	return base + "-" + suffix
 }
 
-// closeChildTraceWriter closes the tool-call trace writer registered for
-// agentID once the test ends, holding the writer it captured instead of doing a
-// registry lookup, so a parallel test that reuses the agent ID cannot orphan
-// the handle. A test that only builds a child run never reaches the close
-// SpawnDelegate performs, and t.TempDir's RemoveAll cannot delete the still-open
-// JSONL file on Windows.
+// closeChildTraceWriter is retained for fixtures that build a child run and then
+// release its trace handle. Bootstrap registers a writer only on a runtime
+// epoch's trace store, so those ownerless fixtures create no writer to close.
 func closeChildTraceWriter(t *testing.T, agentID string) {
 	t.Helper()
-	toolCallTraceRegistryMu.Lock()
-	w := toolCallTraceRegistry[agentID]
-	toolCallTraceRegistryMu.Unlock()
-	if w == nil {
-		return
-	}
-	t.Cleanup(func() {
-		toolCallTraceRegistryMu.Lock()
-		if toolCallTraceRegistry[agentID] == w {
-			delete(toolCallTraceRegistry, agentID)
-			delete(toolCallTraceRetained, agentID)
-		}
-		toolCallTraceRegistryMu.Unlock()
-		w.close()
-	})
+	_ = agentID
 }
 
 func TestPruneOldToolCallTraces(t *testing.T) {
@@ -300,13 +351,71 @@ func TestPruneOldToolCallTraces(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	pruneOldToolCallTraces(tracesDir)
+	pruneOldToolCallTraces(tracesDir, "")
 
 	if _, err := os.Stat(staleDir); !os.IsNotExist(err) {
 		t.Errorf("stale session dir still exists: %v", err)
 	}
 	if _, err := os.Stat(freshDir); err != nil {
 		t.Errorf("fresh session dir was removed: %v", err)
+	}
+}
+
+// TestNewToolCallTraceWriter_ProtectsActiveSessionFromPruning verifies a writer
+// opened in a session whose directory predates the retention window keeps that
+// session, refreshes its retention clock and still writes, while an unrelated
+// stale session is pruned.
+func TestNewToolCallTraceWriter_ProtectsActiveSessionFromPruning(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	tracesDir := filepath.Join(dir, ".steiner", "traces")
+	const sessionID = "sess-long-lived"
+
+	activeEpoch := filepath.Join(tracesDir, sessionID, "epoch-old")
+	if err := os.MkdirAll(activeEpoch, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(activeEpoch, "child-1.jsonl"), []byte("{}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	staleDir := filepath.Join(tracesDir, "stale-session")
+	if err := os.MkdirAll(staleDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	old := time.Now().Add(-10 * 24 * time.Hour)
+	activeSessionDir := filepath.Join(tracesDir, sessionID)
+	for _, path := range []string{activeSessionDir, staleDir} {
+		if err := os.Chtimes(path, old, old); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	w := newToolCallTraceWriterInEpoch(dir, "child-3", sessionID, "epoch-old")
+	if w == nil {
+		t.Fatal("newToolCallTraceWriterInEpoch returned nil for a long-lived session")
+	}
+	defer w.close()
+
+	if _, err := os.Stat(activeSessionDir); err != nil {
+		t.Fatalf("active session directory was pruned: %v", err)
+	}
+	info, err := os.Stat(activeSessionDir)
+	if err != nil {
+		t.Fatalf("stat active session directory: %v", err)
+	}
+	if info.ModTime().Before(time.Now().Add(-time.Hour)) {
+		t.Errorf("active session mtime = %v, want it refreshed for the retention clock", info.ModTime())
+	}
+	ts := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	w.started(ts, 0, "read", "call-1", nil)
+	w.finished(ts, 0, "read", "call-1", "ok", "")
+	if lines := readJSONLLines(t, w.path); len(lines) != 1 {
+		t.Fatalf("trace file has %d lines, want 1 in the surviving session", len(lines))
+	}
+
+	if _, err := os.Stat(staleDir); !os.IsNotExist(err) {
+		t.Errorf("unrelated stale session dir still exists: %v", err)
 	}
 }
 

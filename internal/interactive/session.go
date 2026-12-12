@@ -63,7 +63,11 @@ type Session struct {
 	// and it is persisted with the session.
 	subAgentOutputs  *agent.SubAgentOutputLedger
 	delegationGroups *agent.DelegationGroupLedger
-	driver           *driverHandle
+	// delegation is the live delegation epoch. Each driver handle captures the
+	// epoch it was built with, and an accepted clear installs a fresh one for
+	// the replacement driver; every other replacement keeps the current epoch.
+	delegation *DelegationRuntime
+	driver     *driverHandle
 	// driverEpoch is the last epoch handed to a driver handle and liveEpoch is
 	// the epoch of the handle in driver. State events carry the epoch of the
 	// driver that produced them, so a consumer can drop one from a driver the
@@ -158,6 +162,7 @@ func NewSession(deps Dependencies) (*Session, error) {
 		promptCacheKey:      sessionID,
 		lineage:             agent.ConversationLineage{},
 		delegationGroups:    newEmptyDelegationGroupLedger(),
+		delegation:          deps.Delegation,
 		startupModel:        startupModel,
 		startupModelSource:  startupModelSource,
 		reasoningOverrides:  make(map[string]provider.ReasoningOverride),

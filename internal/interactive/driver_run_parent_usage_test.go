@@ -36,7 +36,7 @@ func TestDriverRunCarriesParentUsage(t *testing.T) {
 			out, err := s.driverRun(context.Background(), agent.DriverRunInput{
 				Conversation: []agent.Message{{Role: agent.MessageRoleUser, Content: "hi"}},
 				ParentUsage:  seed,
-			}, "")
+			}, "", nil)
 			if err != nil {
 				t.Fatalf("driverRun() error = %v", err)
 			}

@@ -138,17 +138,14 @@ func TestSpecializedHandlerCacheWaitingCancellationReturnsCancelled(t *testing.T
 	deps.CacheKeyStore = store
 	deps.Events = events
 
-	originalIDGen := idGen
-	idGen = func() string { return "cancelled-child" }
-	defer func() { idGen = originalIDGen }()
-
 	type handlerResult struct {
 		value any
 		err   error
 	}
 	resultCh := make(chan handlerResult, 1)
 	go func() {
-		value, err := newSpecializedHandler(AgentTypeExplore, deps)(context.Background(), lifecycleTestStructuredTask("wait"))
+		ctx := agent.WithDelegationAgentID(context.Background(), "cancelled-child")
+		value, err := newSpecializedHandler(AgentTypeExplore, deps)(ctx, lifecycleTestStructuredTask("wait"))
 		resultCh <- handlerResult{value: value, err: err}
 	}()
 
@@ -260,13 +257,10 @@ func TestSpecializedHandlerDequeuedCancellationRecordsStartedRun(t *testing.T) {
 	scope := newOutputScope(deps.Supervisor)
 	deps.GroupScope = scope
 
-	originalIDGen := idGen
-	idGen = func() string { return "dequeued-child" }
-	defer func() { idGen = originalIDGen }()
-
 	errs := make(chan error, 1)
 	go func() {
-		_, err := newSpecializedHandler(AgentTypeExplore, deps)(context.Background(), lifecycleTestStructuredTask("wait"))
+		ctx := agent.WithDelegationAgentID(context.Background(), "dequeued-child")
+		_, err := newSpecializedHandler(AgentTypeExplore, deps)(ctx, lifecycleTestStructuredTask("wait"))
 		errs <- err
 	}()
 
@@ -350,12 +344,9 @@ func TestQueuedSpecializedCancellationEmitsTerminalComplete(t *testing.T) {
 	deps.Supervisor = sup
 	deps.Events = events
 
-	originalIDGen := idGen
-	idGen = func() string { return "queued-child" }
-	defer func() { idGen = originalIDGen }()
-
 	batch := testBatchID(9)
 	ctx := context.WithValue(agent.WithToolBatchID(context.Background(), batch), tool.ExecutionCallIDKey{}, "call-queued")
+	ctx = agent.WithDelegationAgentID(ctx, "queued-child")
 	got, err := newSpecializedHandler(AgentTypeExplore, deps)(ctx, lifecycleTestStructuredTask("queued"))
 	if err != nil {
 		t.Fatalf("handler returned error: %v", err)
@@ -407,12 +398,9 @@ func TestQueuedShutdownCancellationEmitsTerminalComplete(t *testing.T) {
 	deps.Supervisor = sup
 	deps.Events = events
 
-	originalIDGen := idGen
-	idGen = func() string { return "shutdown-child" }
-	defer func() { idGen = originalIDGen }()
-
 	batch := testBatchID(11)
 	ctx := context.WithValue(agent.WithToolBatchID(context.Background(), batch), tool.ExecutionCallIDKey{}, "call-shutdown")
+	ctx = agent.WithDelegationAgentID(ctx, "shutdown-child")
 	got, err := newSpecializedHandler(AgentTypeExplore, deps)(ctx, lifecycleTestStructuredTask("shutdown"))
 	if err != nil {
 		t.Fatalf("handler returned error: %v", err)
@@ -472,13 +460,11 @@ func TestSpecializedCodeCacheWaitingCancellationDiscardsAfterCompletion(t *testi
 	deps.WorkDir = repo
 
 	const agentID = "cache-waiting-code"
-	originalIDGen := idGen
-	idGen = func() string { return agentID }
-	defer func() { idGen = originalIDGen }()
 
 	resultCh := make(chan error, 1)
 	go func() {
-		_, err := newSpecializedHandler(AgentTypeCode, deps)(context.Background(), lifecycleTestStructuredTask("wait"))
+		ctx := agent.WithDelegationAgentID(context.Background(), agentID)
+		_, err := newSpecializedHandler(AgentTypeCode, deps)(ctx, lifecycleTestStructuredTask("wait"))
 		resultCh <- err
 	}()
 

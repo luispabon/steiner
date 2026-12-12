@@ -16,8 +16,8 @@ import (
 // long-root case mimics a deep TEMP directory, where the echoed git command
 // line fills the detail budget before git's fatal line.
 func TestProvisionCodeWorktree_FailureKeepsGitOutput(t *testing.T) {
-	t.Parallel()
-
+	// Serial: the fixture predicts the next worktree sequence, so a parallel
+	// test that provisions could take it first.
 	type testCase struct {
 		name string
 		repo string
@@ -50,15 +50,18 @@ func assertBranchCollisionKeepsGitOutput(t *testing.T, repo string) {
 	ctx := context.Background()
 
 	agentID := "branch-collision"
-	sanitizedBranch, processHash, err := worktreeIdentityHost(ctx, repo, HostGitOptions{})
-	if err != nil {
-		t.Fatalf("worktree identity: %v", err)
-	}
-	relID := filepath.Join(processHash, sanitizedBranch, agentID)
-	branchName := "delegate/" + strings.ReplaceAll(relID, string(filepath.Separator), "/")
-	runCmd(t, repo, "git", "branch", branchName)
+	// Pre-create the branch the next provisioning will allocate. Holding the
+	// worktree lock across prediction and creation keeps that sequence valid
+	// until provisioning takes it.
+	var branchName string
+	func() {
+		worktreeMu.Lock()
+		defer worktreeMu.Unlock()
+		_, branchName = nextProvisionTarget(t, repo, agentID)
+		runCmd(t, repo, "git", "branch", branchName)
+	}()
 
-	_, err = ProvisionCodeWorktree(ctx, repo, agentID)
+	_, err := ProvisionCodeWorktree(ctx, repo, agentID)
 	if !errors.Is(err, ErrWorktreeProvisioning) {
 		t.Fatalf("provision error = %v, want ErrWorktreeProvisioning", err)
 	}

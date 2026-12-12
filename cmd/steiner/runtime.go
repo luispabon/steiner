@@ -126,10 +126,14 @@ type cliRuntime struct {
 	delegationActiveController   *delegation.ActiveController
 	delegationSupervisor         *delegation.Supervisor
 	delegationAdvisorBudgetStore *delegation.AdvisorBudgetStore
-	advisorState                 *advisor.SharedState
-	delegationLogger             *delegation.TraceLogger
-	streamErrorLog               *provider.StreamErrorLogger
-	claudeSubPool                *provider.ClaudeSubscriptionPool
+	// delegationCurrent resolves the live delegation supervisor of an
+	// interactive session, whose epoch an accepted clear replaces. Nil keeps
+	// the startup supervisor.
+	delegationCurrent func() *delegation.Supervisor
+	advisorState      *advisor.SharedState
+	delegationLogger  *delegation.TraceLogger
+	streamErrorLog    *provider.StreamErrorLogger
+	claudeSubPool     *provider.ClaudeSubscriptionPool
 	// quotaService is the process-wide subscription usage service. Nil
 	// disables passive quota observation and MarkUsed.
 	quotaService      *quota.Service
@@ -169,6 +173,16 @@ func (rt cliRuntime) resolveModel(alias string) (provider.ResolvedModel, error) 
 		})
 	}
 	return resolver.Resolve(context.Background(), rt.cfg, alias)
+}
+
+// currentDelegationSupervisor returns the supervisor the runtime's live
+// delegation epoch uses: the interactive session's after an accepted clear,
+// else the startup binding.
+func (rt *cliRuntime) currentDelegationSupervisor() *delegation.Supervisor {
+	if rt.delegationCurrent != nil {
+		return rt.delegationCurrent()
+	}
+	return rt.delegationSupervisor
 }
 
 var buildRuntime = defaultBuildRuntime

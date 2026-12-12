@@ -156,7 +156,7 @@ func TestDriverRunEmitsUnansweredResultsOnError(t *testing.T) {
 				{Role: agent.MessageRoleAssistant, Content: "ok"},
 				{Role: agent.MessageRoleUser, Content: envelopeFor("a")},
 			}}
-			if _, err := s.driverRun(context.Background(), in, ""); err != nil {
+			if _, err := s.driverRun(context.Background(), in, "", nil); err != nil {
 				t.Fatalf("driverRun: %v", err)
 			}
 			got := eventsOfType(events, output.EventTypeSubAgentResultsUnanswered)
@@ -196,7 +196,7 @@ func TestDriverRunNamesInterruptedResponseInUnansweredResults(t *testing.T) {
 	in := agent.DriverRunInput{Conversation: []agent.Message{
 		{Role: agent.MessageRoleAssistant, Content: "ok"},
 	}}
-	if _, err := s.driverRun(context.Background(), in, ""); err != nil {
+	if _, err := s.driverRun(context.Background(), in, "", nil); err != nil {
 		t.Fatalf("driverRun: %v", err)
 	}
 	got := eventsOfType(events, output.EventTypeSubAgentResultsUnanswered)

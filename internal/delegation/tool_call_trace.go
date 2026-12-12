@@ -1,6 +1,7 @@
 package delegation
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
@@ -87,18 +88,36 @@ func traceSessionID(sessionID string) string {
 	return processTraceSession()
 }
 
-// newToolCallTraceWriter creates a trace writer for agentID under workDir.
-// Returns nil when the trace file cannot be created; tracing is best-effort
-// instrumentation and must never break delegation.
+// newToolCallTraceWriter creates a trace writer for agentID under workDir. It
+// is the epoch-free form, used by fixtures that exercise the writer alone.
+// Delegated children go through toolCallTraceStore.newWriter, which adds the
+// runtime epoch segment. Returns nil when the trace file cannot be created;
+// tracing is best-effort instrumentation and must never break delegation.
 func newToolCallTraceWriter(workDir, agentID, sessionID string) *toolCallTraceWriter {
+	return newToolCallTraceWriterInEpoch(workDir, agentID, sessionID, "")
+}
+
+// newToolCallTraceWriterInEpoch writes to
+// .steiner/traces/<session-id>/<epoch>/<agent-id>.jsonl. The epoch keeps the
+// file apart from another runtime that reuses the same child ID in the same
+// session directory. An empty epoch writes directly under the session directory.
+func newToolCallTraceWriterInEpoch(workDir, agentID, sessionID, epoch string) *toolCallTraceWriter {
 	if workDir == "" || agentID == "" {
 		return nil
 	}
-	dir := filepath.Join(workDir, ".steiner", "traces", traceSessionID(sessionID))
+	tracesDir := filepath.Join(workDir, ".steiner", "traces")
+	sessionDir := filepath.Join(tracesDir, traceSessionID(sessionID))
+	dir := filepath.Join(sessionDir, epoch)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return nil
 	}
-	pruneOldToolCallTraces(filepath.Dir(dir))
+	// Writes land in the epoch directory, which leaves the session directory's
+	// modification time alone, so refresh the retention clock here; then prune
+	// with this session protected. Best-effort like pruning: a failed timestamp
+	// must not break execution.
+	now := time.Now()
+	_ = os.Chtimes(sessionDir, now, now)
+	pruneOldToolCallTraces(tracesDir, sessionDir)
 
 	path := filepath.Join(dir, agentID+".jsonl")
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
@@ -115,21 +134,26 @@ func newToolCallTraceWriter(workDir, agentID, sessionID string) *toolCallTraceWr
 }
 
 // pruneOldToolCallTraces removes session directories under tracesDir whose
-// modification time is older than the retention window. Best-effort; a
-// pruning error must not break execution.
-func pruneOldToolCallTraces(tracesDir string) {
+// modification time is older than the retention window, never the keepDir
+// session a writer is about to use. Best-effort; a pruning error must not break
+// execution.
+func pruneOldToolCallTraces(tracesDir, keepDir string) {
 	entries, err := os.ReadDir(tracesDir)
 	if err != nil {
 		return
 	}
 	cutoff := time.Now().Add(-toolCallTraceRetention)
 	for _, entry := range entries {
+		sessionDir := filepath.Join(tracesDir, entry.Name())
+		if keepDir != "" && sessionDir == keepDir {
+			continue
+		}
 		info, err := entry.Info()
 		if err != nil {
 			continue
 		}
 		if info.ModTime().Before(cutoff) {
-			_ = os.RemoveAll(filepath.Join(tracesDir, entry.Name()))
+			_ = os.RemoveAll(sessionDir)
 		}
 	}
 }
@@ -254,43 +278,6 @@ func (w *toolCallTraceWriter) snapshot() (path string, total, failed int, counts
 	return w.path, w.toolCallsTotal, w.toolCallsFailed, countsCopy
 }
 
-// clearRetainedToolCallTraceWriters drops every retained writer. Called on
-// conversation reset, when sessions are discarded and follow_up can no longer
-// reference them.
-func clearRetainedToolCallTraceWriters() {
-	toolCallTraceRegistryMu.Lock()
-	defer toolCallTraceRegistryMu.Unlock()
-	clear(toolCallTraceRetained)
-}
-
-func removeAndCloseToolCallTraceWriter(agentID string) {
-	w := takeToolCallTraceWriter(agentID)
-	if w != nil {
-		w.close()
-	}
-	toolCallTraceRegistryMu.Lock()
-	delete(toolCallTraceRetained, agentID)
-	toolCallTraceRegistryMu.Unlock()
-}
-
-// reactivateToolCallTraceWriter reopens the retained trace writer for agentID
-// (closed when its previous run finished) and registers it again so the next
-// run's tool calls are traced and the file is closed at run end. No-op when
-// no writer was retained (tracing disabled or never created).
-func reactivateToolCallTraceWriter(agentID string) error {
-	toolCallTraceRegistryMu.Lock()
-	w := toolCallTraceRetained[agentID]
-	toolCallTraceRegistryMu.Unlock()
-	if w == nil {
-		return nil
-	}
-	if err := w.reopen(); err != nil {
-		return err
-	}
-	registerToolCallTraceWriter(agentID, w)
-	return nil
-}
-
 func (w *toolCallTraceWriter) close() {
 	if w == nil {
 		return
@@ -353,38 +340,123 @@ func classifyMutateFailure(text string) string {
 	return "other"
 }
 
-// toolCallTraceRegistry maps agent ID to its trace writer for the lifetime of
-// a delegation, so SpawnDelegate (in task.go) can read counters built up
-// during the child run without threading a new value through agent.RunRequest.
-var (
-	toolCallTraceRegistryMu sync.Mutex
-	toolCallTraceRegistry   = make(map[string]*toolCallTraceWriter)
-	// toolCallTraceRetained keeps each agent's writer (file closed between
-	// runs) so follow_up can reopen it.
-	toolCallTraceRetained = make(map[string]*toolCallTraceWriter)
-)
-
-// registerToolCallTraceWriter registers w for agentID so SpawnDelegate can
-// later retrieve it via toolCallTraceFields.
-func registerToolCallTraceWriter(agentID string, w *toolCallTraceWriter) {
-	if w == nil || agentID == "" {
-		return
-	}
-	toolCallTraceRegistryMu.Lock()
-	defer toolCallTraceRegistryMu.Unlock()
-	toolCallTraceRegistry[agentID] = w
-	toolCallTraceRetained[agentID] = w
+// toolCallTraceStore owns one runtime epoch's tool-call trace writers: the
+// active map holds writers for runs in flight, and the retained map keeps each
+// agent's writer (file closed between runs) so follow_up can reopen it. The
+// epoch names the directory under the session directory, so two runtimes that
+// reuse a child ID in the same session write separate files instead of
+// appending to one. SpawnDelegate (in task.go) reads a run's counters back from
+// the store that registered its writer, without threading a new value through
+// agent.RunRequest.
+type toolCallTraceStore struct {
+	mu       sync.Mutex
+	epoch    string
+	active   map[string]*toolCallTraceWriter
+	retained map[string]*toolCallTraceWriter
 }
 
-// takeToolCallTraceWriter removes and returns the trace writer registered for
-// agentID, if any. Calling this closes the caller's responsibility to also
-// call close() on the returned writer.
-func takeToolCallTraceWriter(agentID string) *toolCallTraceWriter {
-	toolCallTraceRegistryMu.Lock()
-	defer toolCallTraceRegistryMu.Unlock()
-	w := toolCallTraceRegistry[agentID]
-	delete(toolCallTraceRegistry, agentID)
+// newToolCallTraceStore returns an empty store whose files live under the
+// session directory's epoch directory.
+func newToolCallTraceStore(epoch string) *toolCallTraceStore {
+	return &toolCallTraceStore{
+		epoch:    epoch,
+		active:   make(map[string]*toolCallTraceWriter),
+		retained: make(map[string]*toolCallTraceWriter),
+	}
+}
+
+// newWriter creates the trace writer for agentID under workDir and registers
+// it. It returns nil when no writer could be created or the receiver has no
+// store, so an ownerless bootstrap simply traces nothing.
+func (st *toolCallTraceStore) newWriter(workDir, agentID, sessionID string) *toolCallTraceWriter {
+	if st == nil {
+		return nil
+	}
+	w := newToolCallTraceWriterInEpoch(workDir, agentID, sessionID, st.epoch)
+	st.register(agentID, w)
 	return w
+}
+
+// register registers w for agentID so SpawnDelegate can later retrieve it via
+// fields and follow_up can reopen it.
+func (st *toolCallTraceStore) register(agentID string, w *toolCallTraceWriter) {
+	if st == nil || w == nil || agentID == "" {
+		return
+	}
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	st.active[agentID] = w
+	st.retained[agentID] = w
+}
+
+// take removes and returns the active trace writer registered for agentID, if
+// any. Calling this closes the caller's responsibility to also call close() on
+// the returned writer.
+func (st *toolCallTraceStore) take(agentID string) *toolCallTraceWriter {
+	if st == nil {
+		return nil
+	}
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	w := st.active[agentID]
+	delete(st.active, agentID)
+	return w
+}
+
+// removeAndClose drops agentID's writer from both maps, closing the file a
+// registered-but-never-run child left open.
+func (st *toolCallTraceStore) removeAndClose(agentID string) {
+	if st == nil {
+		return
+	}
+	if w := st.take(agentID); w != nil {
+		w.close()
+	}
+	st.mu.Lock()
+	delete(st.retained, agentID)
+	st.mu.Unlock()
+}
+
+// reactivate reopens the retained trace writer for agentID (closed when its
+// previous run finished) and registers it again so the next run's tool calls
+// are traced and the file is closed at run end. No-op when no writer was
+// retained (tracing disabled or never created).
+func (st *toolCallTraceStore) reactivate(agentID string) error {
+	if st == nil {
+		return nil
+	}
+	st.mu.Lock()
+	w := st.retained[agentID]
+	st.mu.Unlock()
+	if w == nil {
+		return nil
+	}
+	if err := w.reopen(); err != nil {
+		return err
+	}
+	st.register(agentID, w)
+	return nil
+}
+
+// toolCallTraceStoreKey carries the runtime trace store that registered a
+// child's writer, so SpawnDelegate reads the counters from the same registry
+// bootstrap wrote to.
+type toolCallTraceStoreKey struct{}
+
+// withToolCallTraceStore marks ctx with the trace store that owns this child
+// run's writer. A nil store leaves ctx unchanged.
+func withToolCallTraceStore(ctx context.Context, st *toolCallTraceStore) context.Context {
+	if st == nil {
+		return ctx
+	}
+	return context.WithValue(ctx, toolCallTraceStoreKey{}, st)
+}
+
+// toolCallTraceStoreFrom returns the trace store carried by ctx, or nil when
+// the run was not bootstrapped on a runtime epoch.
+func toolCallTraceStoreFrom(ctx context.Context) *toolCallTraceStore {
+	st, _ := ctx.Value(toolCallTraceStoreKey{}).(*toolCallTraceStore)
+	return st
 }
 
 // scopedToolCallTraceSink decorates an EventSink, feeding tool-call started
@@ -415,11 +487,11 @@ func (s scopedToolCallTraceSink) Emit(event output.Event) {
 	}
 }
 
-// toolCallTraceFields builds the host-side (never model-facing) trace-log
-// fields describing this child's tool-call activity, for the debug log
-// entry appended by SpawnDelegate/failedDelegateExecution.
-func toolCallTraceFields(agentID string) map[string]any {
-	w := takeToolCallTraceWriter(agentID)
+// fields builds the host-side (never model-facing) trace-log fields describing
+// this child's tool-call activity, for the debug log entry appended by
+// SpawnDelegate/failedDelegateExecution.
+func (st *toolCallTraceStore) fields(agentID string) map[string]any {
+	w := st.take(agentID)
 	if w == nil {
 		return nil
 	}

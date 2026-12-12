@@ -51,7 +51,7 @@ func TestDriverRunCarriesLastMainRequest(t *testing.T) {
 			out, err := s.driverRun(context.Background(), agent.DriverRunInput{
 				Conversation:    []agent.Message{{Role: agent.MessageRoleUser, Content: "hi"}},
 				LastMainRequest: seed,
-			}, "")
+			}, "", nil)
 			if err != nil {
 				t.Fatalf("driverRun() error = %v", err)
 			}

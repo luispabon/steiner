@@ -4,11 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
 	"sync"
+	"sync/atomic"
 )
 
 // ErrWorktreeProvisioning is a sentinel error for worktree provisioning failures.
@@ -67,6 +69,38 @@ var worktreeMu sync.Mutex
 // removeAll wraps os.RemoveAll so tests can inject stale-checkout cleanup
 // failures without affecting git worktree removal.
 var removeAll = os.RemoveAll
+
+// worktreeSeq is a process-local monotonic sequence minted at provisioning and
+// kept out of the child ID sequence. It makes the worktree leaf unique even
+// when two conversations mint the same public agent ID, and it never resets: a
+// kept worktree owns its leaf until it is pruned.
+var worktreeSeq atomic.Uint64
+
+// errWorktreeSequenceExhausted reports that the worktree leaf space is spent.
+// Allocation must fail instead of wrapping, because a wrapped value would
+// reuse a kept worktree's leaf and branch.
+var errWorktreeSequenceExhausted = errors.New("worktree sequence space exhausted")
+
+// nextWorktreeSeq mints the sequence inserted into the worktree leaf. It
+// returns an error once the counter reaches MaxUint64, so the last valid leaf
+// uses MaxUint64 and no earlier leaf is ever reissued.
+func nextWorktreeSeq() (uint64, error) {
+	for {
+		current := worktreeSeq.Load()
+		if current == math.MaxUint64 {
+			return 0, errWorktreeSequenceExhausted
+		}
+		if worktreeSeq.CompareAndSwap(current, current+1) {
+			return current + 1, nil
+		}
+	}
+}
+
+// worktreeLeaf names a worktree directory: the agent ID the model sees plus
+// the provisioning sequence that keeps repeated public IDs distinct.
+func worktreeLeaf(agentID string, sequence uint64) string {
+	return fmt.Sprintf("%s-wt-%d", agentID, sequence)
+}
 
 // CodeWorktree describes the provisioned checkout for a delegation run.
 type CodeWorktree struct {
@@ -178,8 +212,8 @@ func provisionWorktreeFailure(err error) error {
 // branching from the current HEAD. It holds worktreeMu for the entire
 // provisioning and verification critical section to serialize concurrent
 // git worktree add calls. The worktree path and branch are derived from the
-// process hash, parent branch name, and agentID to ensure collision-free
-// isolation across process restarts.
+// process hash, parent branch name, agentID, and a process-local sequence, so
+// distinct provisioning events stay isolated even when they share an agent ID.
 func ProvisionCodeWorktree(ctx context.Context, projectRoot, agentID string) (CodeWorktree, error) {
 	return provisionCodeWorktreeHost(ctx, projectRoot, agentID, HostGitOptions{})
 }
@@ -200,8 +234,15 @@ func provisionCodeWorktreeHost(ctx context.Context, projectRoot, agentID string,
 		return CodeWorktree{}, err
 	}
 
-	// Construct the nested worktree path and branch name.
-	relID := filepath.Join(processHash, sanitizedBranch, agentID)
+	// Construct the nested worktree path and branch name. The sequence is
+	// allocated inside worktreeMu so no concurrent provisioning can take this
+	// value between prediction and use; exhaustion fails the call rather than
+	// reusing a leaf.
+	sequence, err := nextWorktreeSeq()
+	if err != nil {
+		return CodeWorktree{}, fmt.Errorf("provision worktree: %w", errors.Join(ErrWorktreeProvisioning, err))
+	}
+	relID := filepath.Join(processHash, sanitizedBranch, worktreeLeaf(agentID, sequence))
 	worktreePath := filepath.Join(canonicalDelegationWorktreeBase(root), relID)
 	branchName := "delegate/" + strings.ReplaceAll(relID, string(filepath.Separator), "/")
 

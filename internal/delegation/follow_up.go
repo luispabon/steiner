@@ -189,14 +189,15 @@ func runFollowUp(ctx context.Context, input map[string]any, deps SubAgentHandler
 // executeFollowUp resumes the child on the supervisor-owned goroutine.
 func executeFollowUp(childCtx context.Context, deps SubAgentHandlerDeps, spec Spec, req agent.RunRequest, session *ChildSession, usesWorktree bool) (tool.ExecutionResult, error) {
 	agentID := spec.AgentID
-	reopenFollowUpTrace(agentID)
+	traces := deps.traceStore()
+	reopenFollowUpTrace(traces, agentID)
 	emitDelegateStarted(deps.Events, spec, req.ResolvedModel.Alias, spec.AgentType)
 
 	var opts []spawnOption
 	if usesWorktree {
 		opts = append(opts, WithRemediation(session.Remediation))
 	}
-	result, state, runUsage, err := SpawnDelegate(childCtx, spec, req, deps.Runner, deps.Events, deps.TraceLogger, opts...)
+	result, state, runUsage, err := SpawnDelegate(withToolCallTraceStore(childCtx, traces), spec, req, deps.Runner, deps.Events, deps.TraceLogger, opts...)
 	if err == nil {
 		updatedOK := deps.SessionStore.Update(agentID, SessionUpdateParams{
 			Conversation:    state.Conversation,
@@ -336,8 +337,8 @@ func childHasAdvisorTool(req agent.RunRequest) bool {
 // reopenFollowUpTrace re-registers the agent's trace writer for a follow-up
 // run. Best-effort: tracing must not block the follow-up, so failures are
 // logged rather than returned.
-func reopenFollowUpTrace(agentID string) {
-	if err := reactivateToolCallTraceWriter(agentID); err != nil {
+func reopenFollowUpTrace(traces *toolCallTraceStore, agentID string) {
+	if err := traces.reactivate(agentID); err != nil {
 		slog.Warn("follow_up: cannot reopen tool call trace", "agent", agentID, "error", err)
 	}
 }

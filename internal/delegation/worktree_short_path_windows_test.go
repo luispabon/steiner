@@ -111,20 +111,19 @@ func TestWorktreeShortPathRoot_RefusesRegistered(t *testing.T) {
 	longRoot, shortRoot := shortRootTestRepo(t)
 	t.Cleanup(resetProcessHashForTesting)
 
-	first, err := ProvisionCodeWorktree(ctx, shortRoot, "short-dup")
-	if err != nil {
-		t.Fatalf("first provision under short root: %v", err)
-	}
-	keep := filepath.Join(first.Path, "keep.txt")
-	if err := os.WriteFile(keep, []byte("keep me"), 0o644); err != nil {
-		t.Fatalf("write keep.txt: %v", err)
-	}
-
 	for _, spell := range []string{"short", "long"} {
 		projectRoot := shortRoot
 		if spell == "long" {
 			projectRoot = longRoot
 		}
+		// Plant the worktree provisioning would target next, so the registered
+		// path guard is what refuses instead of a distinct leaf.
+		first := plantProvisionTarget(t, projectRoot, "short-dup")
+		keep := filepath.Join(first.Path, "keep.txt")
+		if err := os.WriteFile(keep, []byte("keep me"), 0o644); err != nil {
+			t.Fatalf("write keep.txt via %s root: %v", spell, err)
+		}
+
 		_, err := ProvisionCodeWorktree(ctx, projectRoot, "short-dup")
 		if !errors.Is(err, ErrWorktreeProvisioning) {
 			t.Fatalf("second provision via %s root error = %v, want ErrWorktreeProvisioning", spell, err)

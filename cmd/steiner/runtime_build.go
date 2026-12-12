@@ -204,9 +204,8 @@ func buildRuntimeWithOptions(ctx context.Context, cmd *cobra.Command, flags *cli
 	}
 	rt.streamErrorLog = streamErrorLog
 	compactionLogFile := runtimeCompactionLogFile(cfg, flags)
-	delegationActiveController := delegation.NewActiveController()
-	delegationSupervisor := delegation.NewSupervisor(delegation.SupervisorOptions{MaxParallel: max(cfg.SubAgent.MaxParallel, 1), Controller: delegationActiveController})
-	workDir, registry := buildRuntimeRegistry(cfg, nil, workDir, delegationSupervisor)
+	delegationRuntime := newDelegationRuntime(cfg)
+	workDir, registry := buildRuntimeRegistry(cfg, nil, workDir, delegationRuntime.Supervisor)
 	quotaService := buildRuntimeQuotaService()
 	claudeSubPool := newClaudeSubscriptionPool(provider.ClaudeSubscriptionPoolOptions{
 		ToolOutputMaxBytes: cfg.Limits.ToolOutputMaxBytes,
@@ -290,7 +289,7 @@ func buildRuntimeWithOptions(ctx context.Context, cmd *cobra.Command, flags *cli
 
 	// Rebuild registry with sandbox, MCP and LSP tools now that workDir and homeDir are known.
 	if sb != nil || mcpMgr != nil || lspMgr != nil {
-		registry = buildRuntimeRegistryWithSandbox(cfg, workDir, sb, mcpMgr, lspMgr, delegationSupervisor)
+		registry = buildRuntimeRegistryWithSandbox(cfg, workDir, sb, mcpMgr, lspMgr, delegationRuntime.Supervisor)
 	}
 	historyWriter, sessionStore, err := buildRuntimeSessionStores(homeDir)
 	if err != nil {
@@ -354,11 +353,11 @@ func buildRuntimeWithOptions(ctx context.Context, cmd *cobra.Command, flags *cli
 		claudeSubPool:                claudeSubPool,
 		quotaService:                 quotaService,
 		diagnostics:                  diagnosticsWriter,
-		delegationSessionStore:       delegation.NewSessionStore(),
-		delegationCacheKeyStore:      delegation.NewCacheKeyStore(),
-		delegationActiveController:   delegationActiveController,
-		delegationSupervisor:         delegationSupervisor,
-		delegationAdvisorBudgetStore: delegation.NewAdvisorBudgetStore(),
+		delegationSessionStore:       delegationRuntime.SessionStore,
+		delegationCacheKeyStore:      delegationRuntime.CacheKeyStore,
+		delegationActiveController:   delegationRuntime.ActiveController,
+		delegationSupervisor:         delegationRuntime.Supervisor,
+		delegationAdvisorBudgetStore: delegationRuntime.AdvisorBudgetStore,
 		advisorState:                 advisor.NewSharedState(),
 		compactionLogFile:            compactionLogFile,
 		segmentedCompaction:          segmentedCompaction,

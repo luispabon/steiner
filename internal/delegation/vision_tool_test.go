@@ -167,6 +167,8 @@ func TestVisionHandler_CancelledBeforeDispatchCleansTraceWriter(t *testing.T) {
 	deps.WorkDir = dir
 	deps.ImageStore = store
 	deps.ActiveController = controller
+	sup := NewSupervisor(SupervisorOptions{MaxParallel: 1, Controller: controller})
+	deps.Supervisor = sup
 	deps.Events = output.SinkFunc(func(event output.Event) {
 		if event.Type == output.EventTypeDelegationStarted {
 			startedAgentID = event.Scope.AgentID
@@ -192,8 +194,8 @@ func TestVisionHandler_CancelledBeforeDispatchCleansTraceWriter(t *testing.T) {
 	if got := runCount.Load(); got != 0 {
 		t.Fatalf("runner called %d times, want 0", got)
 	}
-	if got := toolCallTraceFields(startedAgentID); got != nil {
-		t.Fatalf("toolCallTraceFields(%q) = %v, want nil", startedAgentID, got)
+	if got := sup.traceStore().fields(startedAgentID); got != nil {
+		t.Fatalf("trace fields(%q) = %v, want nil", startedAgentID, got)
 	}
 }
 

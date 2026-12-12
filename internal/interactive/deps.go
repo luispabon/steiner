@@ -5,6 +5,7 @@ import (
 
 	"github.com/luispabon/steiner/internal/agent"
 	"github.com/luispabon/steiner/internal/config"
+	"github.com/luispabon/steiner/internal/delegation"
 	"github.com/luispabon/steiner/internal/output"
 	"github.com/luispabon/steiner/internal/provider"
 	"github.com/luispabon/steiner/internal/session"
@@ -43,6 +44,11 @@ type RunInput struct {
 	MaxTokens int
 	// DelegationGroupScope identifies the run's delegation group-name ledger.
 	DelegationGroupScope string
+	// Delegation is the delegation epoch of the driver that started the run. A
+	// run binds its sub-agent handlers, stores and ordered ID reservation to it,
+	// so a run of a replaced driver never touches the epoch that replaced it.
+	// Nil keeps the executor's own delegation binding.
+	Delegation *DelegationRuntime
 	// ParentUsage seeds the run's stateful compaction trigger; nil starts without one.
 	ParentUsage *agent.ParentUsage
 	// LastMainRequest seeds the run's last main request; zero starts without one.
@@ -109,6 +115,28 @@ type imageSessionStore interface {
 	CopySession(fromID, toID string) error
 }
 
+// DelegationRuntime is one delegation epoch: the supervisor that tracks a
+// conversation's sub-agents together with the child stores and controller it
+// uses. An accepted clear installs a fresh set, so the cleared conversation
+// numbers and tracks its children independently of the conversation before it.
+// Loading a ledger from an earlier epoch restores its records and numbering
+// floor, never its live child handles.
+type DelegationRuntime struct {
+	Supervisor         *delegation.Supervisor
+	SessionStore       *delegation.SessionStore
+	CacheKeyStore      *delegation.CacheKeyStore
+	ActiveController   *delegation.ActiveController
+	AdvisorBudgetStore *delegation.AdvisorBudgetStore
+}
+
+// supervisor returns the epoch's supervisor, or nil when the epoch has none.
+func (rt *DelegationRuntime) supervisor() *delegation.Supervisor {
+	if rt == nil {
+		return nil
+	}
+	return rt.Supervisor
+}
+
 // DelegateCanceller cancels active delegated agents.
 type DelegateCanceller interface {
 	CancelAgent(agentID string, discard bool) error
@@ -146,6 +174,15 @@ type Dependencies struct {
 	// handler can reserve a use across the reset. Nil skips the reset.
 	ResetAdvisorUses  func()
 	DelegateCanceller DelegateCanceller
+	// Delegation is the session's initial delegation epoch. When set, every
+	// driver of the session binds its supervisor for the background, group
+	// scope, output snapshot and completion-sink hooks instead of the
+	// individual delegation fields below. Nil keeps those fields.
+	Delegation *DelegationRuntime
+	// NewDelegation builds the epoch an accepted clear installs. The session
+	// calls it once, under its mutex and after the replacement guard passed, and
+	// binds the replacement driver to the result. Nil keeps the current epoch.
+	NewDelegation func() *DelegationRuntime
 	// ImageStore scopes image registrations to the active conversation. cmd/steiner
 	// wires it; nil disables session-scoped image storage.
 	ImageStore imageSessionStore

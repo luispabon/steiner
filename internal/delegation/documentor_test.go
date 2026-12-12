@@ -389,9 +389,6 @@ func TestCodeChildHasNoWriteScope(t *testing.T) {
 
 func TestDocumentorFollowUpRetainsWriteScope(t *testing.T) {
 	const agentID = "documentor-followup-scope"
-	originalIDGen := idGen
-	idGen = func() string { return agentID }
-	t.Cleanup(func() { idGen = originalIDGen })
 
 	repo := setupTestRepo(t)
 	store := NewSessionStore()
@@ -399,7 +396,8 @@ func TestDocumentorFollowUpRetainsWriteScope(t *testing.T) {
 		return successRunState(), nil
 	}}, repo, store)
 
-	if _, err := newSpecializedHandler(AgentTypeDocumentor, deps)(context.Background(), validStructuredTask("write docs")); err != nil {
+	ctx := agent.WithDelegationAgentID(context.Background(), agentID)
+	if _, err := newSpecializedHandler(AgentTypeDocumentor, deps)(ctx, validStructuredTask("write docs")); err != nil {
 		t.Fatalf("initial delegation error: %v", err)
 	}
 

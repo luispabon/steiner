@@ -46,7 +46,7 @@ func TestDriverParentUsageFollowsMergedLineageGeneration(t *testing.T) {
 			conv := []agent.Message{{Role: agent.MessageRoleUser, Content: "earlier"}}
 			d := agent.NewConversationDriver(agent.DriverOptions{
 				Run: func(ctx context.Context, in agent.DriverRunInput) (agent.DriverRunOutput, error) {
-					return s.driverRun(ctx, in, "")
+					return s.driverRun(ctx, in, "", nil)
 				},
 			}, conv, lineageFromMessages(conv))
 			ctx, cancel := context.WithCancel(context.Background())

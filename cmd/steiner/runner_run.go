@@ -411,10 +411,13 @@ func buildRunRequest(r cliRunner, setup runnerSetup, activeRegistry *tool.Regist
 		SeedParentUsage:     hooks.parentUsage,
 		SeedLastMainRequest: hooks.lastMainRequest,
 		HistoryCompacted:    hooks.historyCompacted,
-		// Reserve child agent IDs in parent call-emission order so concurrent
-		// specialized and vision handlers bind to their own call's ID instead of
-		// racing the ID generator.
-		ReserveDelegationAgentID: delegation.ReserveDelegationAgentID,
+	}
+	// Reserve child agent IDs from the run's delegation epoch in parent
+	// call-emission order so concurrent specialized and vision handlers bind to
+	// their own call's ID instead of racing the ID generator. A nil supervisor
+	// leaves the handler fallback.
+	if sup := r.runtime.delegationSupervisor; sup != nil {
+		req.ReserveDelegationAgentID = sup.ReserveAgentID
 	}
 	// delegation.IsDelegationTool matching a name has no effect when
 	// delegation is disabled: BuildDelegateRegistry never registers

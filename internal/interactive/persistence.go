@@ -208,10 +208,31 @@ func (s *Session) reportReplacementGuardError(action string, err error) error {
 }
 
 func (s *Session) pendingRefusalLocked(action string) error {
-	if s.deps.Background == nil {
+	return pendingRefusal(s.pendingBackgroundLocked(), action)
+}
+
+// pendingBackground returns the sub-agent supervisor pending checks consult: the
+// live delegation epoch of an interactive session, so the check follows an
+// accepted clear instead of the process's startup supervisor.
+func (s *Session) pendingBackground() agent.BackgroundAgents {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.pendingBackgroundLocked()
+}
+
+// pendingBackgroundLocked is pendingBackground for callers that hold s.mu.
+func (s *Session) pendingBackgroundLocked() agent.BackgroundAgents {
+	if sup := s.delegation.supervisor(); sup != nil {
+		return sup
+	}
+	return s.deps.Background
+}
+
+func pendingRefusal(bg agent.BackgroundAgents, action string) error {
+	if bg == nil {
 		return nil
 	}
-	pending := s.deps.Background.Pending()
+	pending := bg.Pending()
 	if len(pending) == 0 {
 		return nil
 	}
@@ -220,7 +241,7 @@ func (s *Session) pendingRefusalLocked(action string) error {
 }
 
 func (s *Session) refuseWhilePending(action string) error {
-	err := s.pendingRefusalLocked(action)
+	err := pendingRefusal(s.pendingBackground(), action)
 	if err != nil {
 		s.events.Emit(output.NewOverlayReportEvent("Context Report", err.Error()))
 	}

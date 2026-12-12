@@ -17,6 +17,10 @@ type driverHandle struct {
 	drv          *agent.ConversationDriver
 	groupScope   string
 	releaseScope func()
+	// delegation is the delegation epoch this handle was built with. Its run
+	// closure, group scope, output snapshot and completion sink all belong to
+	// it, so a retired driver never touches the epoch that replaced it.
+	delegation *DelegationRuntime
 	// epoch is the session epoch this handle was created with. Every state
 	// event the handle's sink forwards carries it.
 	epoch uint64
@@ -65,6 +69,49 @@ func (s driverEventSink) Emit(event output.Event) {
 	s.sink.Emit(event)
 }
 
+// delegationEpochHooks are the supervisor operations one driver binds. They
+// resolve to the driver's epoch supervisor when the composition supplies one;
+// otherwise they keep the individual dependency hooks.
+type delegationEpochHooks struct {
+	background          agent.BackgroundAgents
+	openGroupScope      func(agent.DelegationGroupLedger) (string, func())
+	snapshotGroupLedger func(string) agent.DelegationGroupLedger
+	seedSubAgentOutputs func(string, agent.SubAgentOutputLedger)
+	snapshotOutputs     func(string) (agent.SubAgentOutputLedger, bool)
+	setCompletionSink   func(agent.CompletionSink)
+}
+
+// epochHooks resolves the supervisor operations for one delegation epoch.
+func (s *Session) epochHooks(epoch *DelegationRuntime) delegationEpochHooks {
+	if sup := epoch.supervisor(); sup != nil {
+		return delegationEpochHooks{
+			background:          sup,
+			openGroupScope:      sup.OpenGroupScope,
+			snapshotGroupLedger: sup.SnapshotGroupLedger,
+			seedSubAgentOutputs: sup.SeedSubAgentOutputs,
+			snapshotOutputs:     sup.SnapshotSubAgentOutputs,
+			setCompletionSink:   sup.SetCompletionSink,
+		}
+	}
+	return delegationEpochHooks{
+		background:          s.deps.Background,
+		openGroupScope:      s.deps.OpenGroupScope,
+		snapshotGroupLedger: s.deps.SnapshotGroupLedger,
+		seedSubAgentOutputs: s.deps.SeedSubAgentOutputs,
+		snapshotOutputs:     s.deps.SnapshotSubAgentOutputs,
+		setCompletionSink:   s.deps.SetCompletionSink,
+	}
+}
+
+// clearFinishedHook is the clear hook bound to one delegation epoch: the
+// epoch's supervisor, or the dependency hook when no epoch is bound.
+func clearFinishedHook(epoch *DelegationRuntime, legacy func(string) int) func(string) int {
+	if sup := epoch.supervisor(); sup != nil {
+		return sup.ClearFinishedSubAgents
+	}
+	return legacy
+}
+
 // newDriverLocked builds and starts a driver over conv and lineage. It assigns
 // the handle its session epoch under s.mu and publishes it as the live epoch
 // before the driver starts, so a state event can never overtake the epoch a
@@ -72,28 +119,30 @@ func (s driverEventSink) Emit(event output.Event) {
 func (s *Session) newDriverLocked(conv []agent.Message, lineage agent.ConversationLineage) *driverHandle {
 	s.driverEpoch++
 	epoch := s.driverEpoch
+	epochDelegation := s.delegation
+	hooks := s.epochHooks(epochDelegation)
 	groupLedger := agent.DelegationGroupLedger{Version: agent.DelegationGroupLedgerVersion}
 	if s.delegationGroups != nil {
 		groupLedger = s.delegationGroups.Clone()
 	}
 	scope, release := "", func() {}
-	if s.deps.OpenGroupScope != nil {
-		scope, release = s.deps.OpenGroupScope(groupLedger.Clone())
+	if hooks.openGroupScope != nil {
+		scope, release = hooks.openGroupScope(groupLedger.Clone())
 	}
-	if s.deps.SeedSubAgentOutputs != nil && scope != "" && s.subAgentOutputs != nil {
-		s.deps.SeedSubAgentOutputs(scope, s.subAgentOutputs.Clone())
+	if hooks.seedSubAgentOutputs != nil && scope != "" && s.subAgentOutputs != nil {
+		hooks.seedSubAgentOutputs(scope, s.subAgentOutputs.Clone())
 	}
 	seedOutputs := agent.SubAgentOutputLedger{}
 	if s.subAgentOutputs != nil {
 		seedOutputs = s.subAgentOutputs.Clone()
 	}
-	h := &driverHandle{epoch: epoch, groupScope: scope, releaseScope: release, lastSaved: &agent.DriverSnapshot{Conversation: conv, Lineage: lineage, Ledger: slices.Clone(s.ledger), GroupLedger: groupLedger.Clone(), OutputLedger: seedOutputs.Clone(), LastMainRequest: s.lastMainRequest}}
+	h := &driverHandle{epoch: epoch, delegation: epochDelegation, groupScope: scope, releaseScope: release, lastSaved: &agent.DriverSnapshot{Conversation: conv, Lineage: lineage, Ledger: slices.Clone(s.ledger), GroupLedger: groupLedger.Clone(), OutputLedger: seedOutputs.Clone(), LastMainRequest: s.lastMainRequest}}
 	options := agent.DriverOptions{
 		GroupLedger: groupLedger,
 		Run: func(ctx context.Context, in agent.DriverRunInput) (agent.DriverRunOutput, error) {
-			return s.driverRun(ctx, in, scope)
+			return s.driverRun(ctx, in, scope, epochDelegation)
 		},
-		Background:          s.deps.Background,
+		Background:          hooks.background,
 		OutputLedger:        agent.CloneSubAgentOutputLedger(s.subAgentOutputs),
 		Steers:              s.steersForNewDriverLocked(),
 		Save:                s.driverSave(h),
@@ -103,19 +152,21 @@ func (s *Session) newDriverLocked(conv []agent.Message, lineage agent.Conversati
 		MaxTokensPerEpisode: s.deps.MaxTokensPerEpisode,
 		LastMainRequest:     s.lastMainRequest,
 	}
-	if s.deps.SnapshotGroupLedger != nil && scope != "" {
-		options.SnapshotDelegationGroups = func() agent.DelegationGroupLedger { return s.deps.SnapshotGroupLedger(scope) }
+	if hooks.snapshotGroupLedger != nil && scope != "" {
+		options.SnapshotDelegationGroups = func() agent.DelegationGroupLedger {
+			return hooks.snapshotGroupLedger(scope)
+		}
 	}
 	// The closure only reads the supervisor: the driver calls it under outputMu,
 	// so taking the session lock here would invert the lock order.
-	if s.deps.SnapshotSubAgentOutputs != nil && scope != "" {
+	if hooks.snapshotOutputs != nil && scope != "" {
 		options.SnapshotSubAgentOutputs = func() (agent.SubAgentOutputLedger, bool) {
-			return s.deps.SnapshotSubAgentOutputs(scope)
+			return hooks.snapshotOutputs(scope)
 		}
 	}
 	h.drv = agent.NewConversationDriver(options, conv, lineage)
-	if s.deps.SetCompletionSink != nil {
-		s.deps.SetCompletionSink(h.drv)
+	if hooks.setCompletionSink != nil {
+		hooks.setCompletionSink(h.drv)
 	}
 	s.liveEpoch.Store(epoch)
 	h.drv.Start(context.Background())
@@ -142,15 +193,18 @@ func (s *Session) swapDriverLocked(apply func()) *driverHandle {
 func (s *Session) swapDetachedDriverLocked(old *driverHandle, apply func()) *driverHandle {
 	old.stale.Store(true)
 	meta := s.sessionMetaLocked()
-	if s.deps.SnapshotGroupLedger != nil && old.groupScope != "" {
-		ledger := s.deps.SnapshotGroupLedger(old.groupScope)
+	// Snapshot through the old driver's epoch: it is the binding that produced
+	// this scope, and an accepted clear installs a different one.
+	hooks := s.epochHooks(old.delegation)
+	if hooks.snapshotGroupLedger != nil && old.groupScope != "" {
+		ledger := hooks.snapshotGroupLedger(old.groupScope)
 		s.delegationGroups = &ledger
 	}
 	// Capture the old scope's records before apply moves the session. A scope
 	// that is already released reports ok=false: the session keeps its last
 	// known ledger and the driver falls back to its last successful snapshot.
-	if s.deps.SnapshotSubAgentOutputs != nil && old.groupScope != "" {
-		if outputs, ok := s.deps.SnapshotSubAgentOutputs(old.groupScope); ok {
+	if hooks.snapshotOutputs != nil && old.groupScope != "" {
+		if outputs, ok := hooks.snapshotOutputs(old.groupScope); ok {
 			s.subAgentOutputs = outputLedgerSnapshot(outputs)
 		}
 	}
@@ -214,6 +268,17 @@ func (s *Session) retireDriverAsync(old *driverHandle) {
 // session has already replaced.
 func (s *Session) ConversationEpoch() uint64 {
 	return s.liveEpoch.Load()
+}
+
+// CurrentDelegation returns the session's live delegation epoch. Callers that
+// resolve the supervisor for pending checks, cancellation or shutdown consult
+// it so they follow an accepted clear instead of the epoch the process started
+// with. An epoch is immutable once built, so the value stays valid after the
+// session moves to another one.
+func (s *Session) CurrentDelegation() *DelegationRuntime {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.delegation
 }
 
 // currentDriver returns the live driver. Callers invoke its methods without

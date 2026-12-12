@@ -86,20 +86,23 @@ func claudeSubCrashingPool(t *testing.T, crashSpawns int, scripts ...*claudeSubS
 	return pool, spawner
 }
 
-// claudeSubRunCollectedAfterThinking runs one request and calls crash once the
-// turn emitted a thinking chunk, so a simulated process exit always follows
-// visible output. Both waits are bounded.
-func claudeSubRunCollectedAfterThinking(t *testing.T, pool *ClaudeSubscriptionPool, req ChatRequest, crash func()) claudeSubCollected {
+// claudeSubRunCollectedAfterChunk runs one request and calls crash once the
+// turn emitted a chunk matching want, so a simulated process exit always
+// follows the output want selects. Both waits are bounded, and a timeout
+// cancels the turn so it cannot outlive the test.
+func claudeSubRunCollectedAfterChunk(t *testing.T, pool *ClaudeSubscriptionPool, req ChatRequest, want func(ChatChunk) bool, crash func()) claudeSubCollected {
 	t.Helper()
-	sawThinking := make(chan struct{}, 1)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	sawChunk := make(chan struct{}, 1)
 	done := make(chan claudeSubCollected, 1)
 	go func() {
 		var got claudeSubCollected
-		got.err = claudeSubTurn(context.Background(), pool, req, func(chunk ChatChunk) error {
+		got.err = claudeSubTurn(ctx, pool, req, func(chunk ChatChunk) error {
 			got.chunks = append(got.chunks, chunk)
-			if chunk.Thinking != "" {
+			if want(chunk) {
 				select {
-				case sawThinking <- struct{}{}:
+				case sawChunk <- struct{}{}:
 				default:
 				}
 			}
@@ -107,16 +110,27 @@ func claudeSubRunCollectedAfterThinking(t *testing.T, pool *ClaudeSubscriptionPo
 		})
 		done <- got
 	}()
+	// abandon cancels the turn and waits for it to return, so a timed-out wait
+	// cannot leave the goroutine running for the rest of the test.
+	abandon := func() {
+		cancel()
+		select {
+		case <-done:
+		case <-time.After(2 * time.Second):
+		}
+	}
 	select {
-	case <-sawThinking:
+	case <-sawChunk:
 	case <-time.After(2 * time.Second):
-		t.Fatal("turn emitted no thinking chunk before the crash")
+		abandon()
+		t.Fatal("turn emitted no chunk matching want before the crash")
 	}
 	crash()
 	select {
 	case got := <-done:
 		return got
 	case <-time.After(2 * time.Second):
+		abandon()
 		t.Fatal("turn did not return after the crash")
 		return claudeSubCollected{}
 	}
@@ -792,18 +806,29 @@ func TestClaudeSubFailAfterVisibleCrashResumesNextTurn(t *testing.T) {
 	model := claudeSubTestSpec().Model
 	assistant, st := claudeSubOpeningTurn(t)
 	partial := &claudeSubScript{batches: [][]claudeSubEvent{claudeSubStreamedTextBatch(t)}}
-	pool, spawner := claudeSubCrashingPool(t, 1, partial, claudeSubTextTurns(t, 1))
-	got := claudeSubRunMeasuredCollected(t, pool, ChatRequest{
+	pool, spawner := claudeSubPoolWithScripts(t, partial, claudeSubTextTurns(t, 1))
+	// The connection closes only once the turn emitted its text chunk, so the
+	// crash certainly follows visible output rather than preceding it.
+	got := claudeSubRunCollectedAfterChunk(t, pool, ChatRequest{
 		TransportSession: "parent",
 		Model:            model,
 		Messages:         []Message{claudeSubUserText("read notes"), assistant, claudeSubUserText("more")},
 		BackendState:     claudeSubEncodeState(t, st),
+	}, func(chunk ChatChunk) bool {
+		return chunk.Delta.Content != ""
+	}, func() {
+		if err := spawner.call(t, 0).Conn.Close(context.Background()); err != nil {
+			t.Errorf("close fake connection: %v", err)
+		}
 	})
 	if got.err == nil || !strings.Contains(got.err.Error(), "claude CLI connection closed") {
 		t.Fatalf("turn error = %v, want the connection-closed failure", got.err)
 	}
 	if n := spawner.callCount(); n != 1 {
 		t.Fatalf("spawn count = %d, want 1 (no attempt follows visible output)", n)
+	}
+	if !spawner.call(t, 0).Conn.isClosed() {
+		t.Error("first connection is still open, want it closed by the crash")
 	}
 	var streamed strings.Builder
 	for _, chunk := range got.chunks {
@@ -960,11 +985,13 @@ func TestClaudeSubFailThinkingOnlyReturnsError(t *testing.T) {
 	pool, spawner := claudeSubPoolWithScripts(t, thinking, claudeSubTextTurns(t, 1))
 	// The connection closes only once the turn emitted its thinking chunk, so the
 	// failure is certainly raised after visible output, not before it.
-	got := claudeSubRunCollectedAfterThinking(t, pool, ChatRequest{
+	got := claudeSubRunCollectedAfterChunk(t, pool, ChatRequest{
 		TransportSession: "parent",
 		Model:            claudeSubTestSpec().Model,
 		Messages:         []Message{claudeSubUserText("read notes"), assistant, claudeSubUserText("more")},
 		BackendState:     claudeSubEncodeState(t, st),
+	}, func(chunk ChatChunk) bool {
+		return chunk.Thinking != ""
 	}, func() {
 		if err := spawner.call(t, 0).Conn.Close(context.Background()); err != nil {
 			t.Errorf("close fake connection: %v", err)

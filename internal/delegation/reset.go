@@ -1,9 +1,10 @@
 package delegation
 
 // ResetForNewConversation resets all conversation-scoped delegation state:
-// child-session bookkeeping and advisor budgets. The agent ID counter is
-// deliberately NOT reset: IDs derive kept worktree paths and branches, so they
-// must stay unique process-wide.
+// child-session bookkeeping and advisor budgets. Child ID sequences and
+// tool-call trace writers are not process state: each runtime epoch's
+// Supervisor owns them, so replacing that runtime releases them. Replacing the
+// runtime is the caller's job; this helper only resets the stores it is given.
 // Call on conversation boundaries that discard the prior conversation
 // (currently: /clear). Do NOT call on fork or session-picker load — those
 // preserve or restore child continuity, and resetting there can collide
@@ -15,5 +16,4 @@ func ResetForNewConversation(sessions *SessionStore, budgets *AdvisorBudgetStore
 	if budgets != nil {
 		budgets.Reset()
 	}
-	clearRetainedToolCallTraceWriters()
 }

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/luispabon/steiner/internal/agent"
+	"github.com/luispabon/steiner/internal/delegation"
 	"github.com/luispabon/steiner/internal/output"
 )
 
@@ -719,6 +720,125 @@ func TestClearConversationReturnsWhileRetiredSinkBlocked(t *testing.T) {
 	}
 	if state, held := s.currentDriver().State(); state != agent.DriverIdle || held {
 		t.Fatalf("live driver state = %q held=%v, want idle", state, held)
+	}
+}
+
+func TestClearConversationInstallsFreshDelegationEpoch(t *testing.T) {
+	first := &DelegationRuntime{Supervisor: delegation.NewSupervisor(delegation.SupervisorOptions{MaxParallel: 1})}
+	second := &DelegationRuntime{Supervisor: delegation.NewSupervisor(delegation.SupervisorOptions{MaxParallel: 1})}
+	epochs, legacyHook, legacyScope := 0, 0, 0
+	s := testNewSession(t, Dependencies{
+		SessionStore: newMockSessionStore(),
+		Config:       guardTestConfig(),
+		Runner: newRunExecutorFunc(func(_ context.Context, conv []agent.Message) (RunResult, error) {
+			return RunResult{Conversation: append(conv, agent.Message{Role: agent.MessageRoleAssistant, Content: "ok"})}, nil
+		}),
+		Delegation: first,
+		NewDelegation: func() *DelegationRuntime {
+			epochs++
+			return second
+		},
+		ClearFinishedSubAgents: func(string) int { legacyHook++; return 0 },
+		OpenGroupScope: func(agent.DelegationGroupLedger) (string, func()) {
+			legacyScope++
+			return "legacy-scope", func() {}
+		},
+	})
+	if got := s.CurrentDelegation(); got != first {
+		t.Fatalf("initial epoch = %p, want the dependency binding %p", got, first)
+	}
+	// A run settles the driver into idle; an idle driver takes the shared
+	// pending guard, so a real supervisor with no jobs leaves the clear allowed.
+	submitAndWait(t, s, "hi", nil)
+	old := s.driver
+
+	if err := s.Handle(context.Background(), ClearConversation{}); err != nil {
+		t.Fatalf("ClearConversation: %v", err)
+	}
+	if epochs != 1 {
+		t.Fatalf("epoch constructions = %d, want 1", epochs)
+	}
+	if got := s.CurrentDelegation(); got != second {
+		t.Fatalf("epoch after clear = %p, want the replacement %p", got, second)
+	}
+	if got := s.driver.delegation; got != second {
+		t.Fatalf("replacement driver epoch = %p, want %p", got, second)
+	}
+	if got := old.delegation; got != first {
+		t.Fatalf("retired driver epoch = %p, want the epoch it was built with %p", got, first)
+	}
+	if legacyHook != 0 || legacyScope != 0 {
+		t.Fatalf("legacy hooks ran (clear %d, scope %d) for a session with an epoch", legacyHook, legacyScope)
+	}
+
+	// The replacement driver's run carries the replacement epoch, which is what
+	// lets the CLI bind child handlers and ID reservation to it.
+	var seen []*DelegationRuntime
+	s.SetRunner(&inputRunner{run: func(_ context.Context, in RunInput) (RunResult, error) {
+		seen = append(seen, in.Delegation)
+		return RunResult{Conversation: in.Conversation}, nil
+	}})
+	submitAndWait(t, s, "hi", nil)
+	if len(seen) == 0 || seen[0] != second {
+		t.Fatalf("run delegation epochs = %v, want the replacement epoch", seen)
+	}
+}
+
+func TestDelegationEpochSurvivesRotationAndRefusedClear(t *testing.T) {
+	first := &DelegationRuntime{Supervisor: delegation.NewSupervisor(delegation.SupervisorOptions{MaxParallel: 1})}
+	second := &DelegationRuntime{Supervisor: delegation.NewSupervisor(delegation.SupervisorOptions{MaxParallel: 1})}
+	epochs := 0
+	s := testNewSession(t, Dependencies{
+		SessionStore: newMockSessionStore(),
+		Config:       guardTestConfig(),
+		Runner: newRunExecutorFunc(func(_ context.Context, conv []agent.Message) (RunResult, error) {
+			return RunResult{Conversation: conv}, nil
+		}),
+		Delegation:    first,
+		NewDelegation: func() *DelegationRuntime { epochs++; return second },
+	})
+
+	if err := s.Handle(context.Background(), RotateSession{}); err != nil {
+		t.Fatalf("RotateSession: %v", err)
+	}
+	if s.CurrentDelegation() != first || epochs != 0 {
+		t.Fatalf("rotation changed the epoch (epochs = %d)", epochs)
+	}
+
+	started, release := make(chan struct{}), make(chan struct{})
+	s.SetRunner(newRunExecutorFunc(func(ctx context.Context, conv []agent.Message) (RunResult, error) {
+		close(started)
+		<-release
+		return RunResult{Conversation: conv}, ctx.Err()
+	}))
+	if err := s.Handle(context.Background(), SubmitPrompt{Text: "hi"}); err != nil {
+		t.Fatalf("SubmitPrompt: %v", err)
+	}
+	<-started
+	if err := s.Handle(context.Background(), ClearConversation{}); !errors.Is(err, errRunInProgress) {
+		t.Fatalf("ClearConversation during a run = %v, want errRunInProgress", err)
+	}
+	if s.CurrentDelegation() != first || epochs != 0 {
+		t.Fatal("refused clear changed the epoch")
+	}
+	close(release)
+	waitSettled(t, s)
+
+	if err := s.Handle(context.Background(), ClearConversation{}); err != nil {
+		t.Fatalf("ClearConversation: %v", err)
+	}
+	if s.CurrentDelegation() != second || epochs != 1 {
+		t.Fatalf("accepted clear epochs = %d, want the replacement installed once", epochs)
+	}
+}
+
+func TestPendingRefusalFollowsDelegationEpoch(t *testing.T) {
+	stub := &stubBackground{}
+	first := &DelegationRuntime{Supervisor: delegation.NewSupervisor(delegation.SupervisorOptions{MaxParallel: 1})}
+	s := testNewSession(t, Dependencies{SessionStore: newMockSessionStore(), Config: guardTestConfig(), Delegation: first, Background: stub})
+	stub.setPending("stale")
+	if err := s.refuseWhilePending("fork session"); err != nil {
+		t.Fatalf("refuseWhilePending() = %v, want the bound epoch's empty pending set to allow it", err)
 	}
 }
 

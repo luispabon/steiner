@@ -17,14 +17,14 @@ func interactiveHostGitOptions() delegation.HostGitOptions {
 	return delegation.HostGitOptions{Env: os.Environ(), DisableHooksAndFSMonitor: true}
 }
 
-func interactiveWorktreeCleanupPlan(projectRoot string, supervisor *delegation.Supervisor) *tui.WorktreeCleanupPlan {
+func interactiveWorktreeCleanupPlan(projectRoot string, current func() *delegation.Supervisor) *tui.WorktreeCleanupPlan {
 	return tui.NewWorktreeCleanupPlan(
 		func(ctx context.Context) (int, error) {
 			worktrees, err := delegation.ListProcessCodeWorktreesWithHostGit(ctx, projectRoot, interactiveHostGitOptions())
 			return len(worktrees), err
 		},
 		func(ctx context.Context) (int, error) {
-			return delegation.PruneProcessCodeWorktreesWithHostGit(ctx, projectRoot, interactiveHostGitOptions(), protectedWorktrees(supervisor)...)
+			return delegation.PruneProcessCodeWorktreesWithHostGit(ctx, projectRoot, interactiveHostGitOptions(), protectedWorktrees(current())...)
 		},
 	)
 }
@@ -85,7 +85,7 @@ func runInteractiveMode(cmd *cobra.Command, flags *cliFlags) error {
 	}
 	flags.startupLog.step("Session created", sess.SessionID())
 	rt = buildInteractiveRuntime(rt, sess)
-	rt.worktreeCleanup = interactiveWorktreeCleanupPlan(rt.projectRoot, rt.delegationSupervisor)
+	rt.worktreeCleanup = interactiveWorktreeCleanupPlan(rt.projectRoot, rt.currentDelegationSupervisor)
 	tuiApp, err := buildInteractiveApp(cmd, flags, rt, sess)
 	if err != nil {
 		closeRuntime(&rt)
