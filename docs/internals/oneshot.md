@@ -203,7 +203,7 @@ Interactive runs use `routeControlToOneshot`:
 - Phase events are multiplexed onto the session sink (`output.NewMultiSink`).
 - Phase divider: `Phase: <name>` in the scrollback, with no timestamp.
 - Status bar: `phase · <name>` while the run is active.
-- Sidebar: `ONESHOT  ▸  <phase>` on the row directly below the execution-mode divider while the run is active. The label and marker are muted, the uppercase phase is bold, and the phase is truncated to the sidebar width.
+- Sidebar: while the run is active, a centered `ONESHOT  ▸  <phase>` row sits one blank row below the execution-mode divider, followed by the usual blank row before MODEL. `ONESHOT` uses the bold card-label accent, the marker the normal-weight accent, and the uppercase phase bold white; the phase is truncated to the sidebar width.
 - Indicator states emitted by the engine (`events.go`): `starting`, `boundary`, `completed`, `cancelled`, `orphaned`. `phaseIndicatorRunning` is defined but nothing emits it.
 - Control routing: one `interactive.PhaseRouter` per run is set with `Session.SetActivePhaseControl` and passed to the orchestrator as `RegisterControl` (`router.Register`). While it is set, the session driver is detached from the steer queue (`DetachSteers`). Release reattaches it (`AttachSteers`). Between phases the router has no target: steers wait in the queue, and cancel requests report that no phase is active.
 - The orchestrator runs under `Session.RunBackground`, and `CancelBackground` cancels it. On quit, `runQuitSequence` cancels background runs first, which takes the cancellation path above. `awaitRuns` then joins them.
