@@ -30,6 +30,10 @@ func barrierDeps(f func(*Sandbox) (bool, error)) *mxcTestDeps {
 	return d
 }
 
+// TestMXCWrapPausedAfterEnsureTmpBlocksCleanup proves that a Cleanup which
+// starts while an admitted wrap is paused past its tmp check refuses, keeps the
+// tmp dir and the runtime holds, and rejects new wraps; only the paused wrap's
+// own failure may then perform the single deferred teardown.
 func TestMXCWrapPausedAfterEnsureTmpBlocksCleanup(t *testing.T) {
 	s, files, tmpDir := mxcLifecycleSession(t)
 	entered := make(chan struct{})
@@ -39,9 +43,20 @@ func TestMXCWrapPausedAfterEnsureTmpBlocksCleanup(t *testing.T) {
 		<-resume
 		return true, nil
 	})
+	// A read-only wrap reads the plan dirs after the pause and before it grants
+	// anything, so the hook below observes the resumed wrap where a grant failure
+	// happens and records that the tmp dir survived until then. Grant syntax is
+	// Windows absolute paths, so a plan dir that is not one fails the wrap on
+	// every host rather than only where the session root is not a Windows path.
+	tmpDirAtGrants := false
+	d.deps.PlanDirs = func(string) []string {
+		_, statErr := os.Lstat(tmpDir)
+		tmpDirAtGrants = statErr == nil
+		return []string{"relative-plan-dir"}
+	}
 	done := make(chan error, 1)
 	go func() {
-		_, err := s.wrapMXCWith(exec.CommandContext(context.Background(), "bash"), false, nil, d.deps)
+		_, err := s.wrapMXCWith(exec.CommandContext(context.Background(), "bash"), true, nil, d.deps)
 		done <- err
 	}()
 	<-entered
@@ -59,8 +74,18 @@ func TestMXCWrapPausedAfterEnsureTmpBlocksCleanup(t *testing.T) {
 	}
 
 	close(resume)
-	if err := <-done; err == nil {
+	resumedErr := <-done
+	if resumedErr == nil {
 		t.Fatal("the resumed wrap succeeded, want its grant failure")
+	}
+	if !strings.Contains(resumedErr.Error(), "mxc grants") {
+		t.Errorf("the resumed wrap failed with %v, want its grant failure", resumedErr)
+	}
+	if !tmpDirAtGrants {
+		t.Error("the resumed wrap reached its grants after the tmp dir it was admitted for was gone")
+	}
+	if d.sealCalls != 0 {
+		t.Errorf("the failed resumed wrap sealed %d policies, want none", d.sealCalls)
 	}
 	files.assertCloses(t, 1)
 	if _, statErr := os.Lstat(tmpDir); !os.IsNotExist(statErr) {
