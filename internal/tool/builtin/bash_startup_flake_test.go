@@ -2,7 +2,9 @@ package builtin
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io"
 	"os/exec"
 	"strings"
 	"sync/atomic"
@@ -278,30 +280,15 @@ func TestBashSessionCancellationWithHeldStreamLaunchesOnce(t *testing.T) {
 	if !timedOut {
 		t.Error("timedOut = false, want true")
 	}
-	if err := s.Close(); err != nil {
-		t.Errorf("Close: %v", err)
-	}
 	if got := launches.Load(); got != 1 {
 		t.Errorf("launches = %d, want 1 (cancellation must not relaunch)", got)
 	}
 	if _, _, _, _, err := s.execute(context.Background(), "echo again"); err == nil {
 		t.Error("execute after cancellation returned no error, want a stopped session")
 	}
-}
-
-// waitForShellExit waits until the session's Wait owner has published the
-// shell's status, so fixtures do not depend on fixed sleeps.
-func waitForShellExit(t *testing.T, s *BashSession) {
-	t.Helper()
-	if s.waitOwner == nil {
-		t.Fatal("session has no Wait owner")
-	}
-	deadline := time.Now().Add(5 * time.Second)
-	for !s.waitOwner.finished() {
-		if time.Now().After(deadline) {
-			t.Fatal("shell process did not exit")
-		}
-		time.Sleep(5 * time.Millisecond)
+	// Close comes last so it cannot mask a session that stayed active.
+	if err := s.Close(); err != nil {
+		t.Errorf("Close: %v", err)
 	}
 }
 
@@ -341,41 +328,32 @@ func TestBashSessionEarlyStderrEOFWithLiveHelperIsBounded(t *testing.T) {
 	}
 }
 
-// TestBashSessionCancellationWinsOverLaterNaturalStatus covers a cancellation
-// that lands during the bounded failure window while the helper is still alive:
-// the call reports cancellation, and the shell's later natural status (7 here)
-// is collected only for the record, never as startup guidance.
-func TestBashSessionCancellationWinsOverLaterNaturalStatus(t *testing.T) {
-	var launches atomic.Int32
-	s := startFixtureSession(t, "exec 1>&- 2>&-; sleep 0.4; exit 7", &launches)
+// TestBashSessionCancellationWinsOverCaptureFailure covers the tie-break after
+// both captures finished with a failure: a live context keeps that failure, and
+// a cancelled one reports the call as a timeout. No shell runs here because
+// captureOutcome is the explicit tie-break, not a process-timing observation.
+func TestBashSessionCancellationWinsOverCaptureFailure(t *testing.T) {
+	s := NewBashSession()
+	stdoutRes := bashCaptureResult{capture: streamCapture{Head: []byte("hi"), TotalBytes: 2}, exitLine: "7", published: true, err: io.EOF}
+	stderrRes := bashCaptureResult{markerSeen: true, published: true, err: io.EOF}
 
-	// Cancel well before the bounded window expires so the cancellation, not
-	// the window, is what ends the call.
-	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
-	defer cancel()
+	ctx, cancel := context.WithCancel(context.Background())
 
-	_, _, _, timedOut, err := s.execute(ctx, "echo hi")
-	if err != nil {
-		t.Fatalf("execute error = %v, want the cancellation result", err)
+	gotStdout, gotStderr, timedOut := s.captureOutcome(ctx, stdoutRes, stderrRes)
+	if timedOut {
+		t.Error("timedOut = true with a live context, want the captured failure")
 	}
+	if gotStdout.exitLine != "7" || gotStdout.capture.TotalBytes != 2 || !errors.Is(gotStdout.err, io.EOF) {
+		t.Errorf("stdout result = %+v, want the published capture failure", gotStdout)
+	}
+	if !gotStderr.markerSeen || !errors.Is(gotStderr.err, io.EOF) {
+		t.Errorf("stderr result = %+v, want the published capture failure", gotStderr)
+	}
+
+	cancel()
+	_, _, timedOut = s.captureOutcome(ctx, stdoutRes, stderrRes)
 	if !timedOut {
-		t.Fatal("timedOut = false, want the cancellation to win over the pending grace")
-	}
-
-	// The helper outlives the cancellation and exits on its own afterwards.
-	waitForShellExit(t, s)
-	if err := s.Close(); err != nil {
-		t.Errorf("Close: %v", err)
-	}
-	markerSeen, naturalExit, status := s.failureFacts()
-	if markerSeen {
-		t.Error("stdout marker reported, want none")
-	}
-	if !naturalExit || status != 7 {
-		t.Errorf("natural exit = %v, status = %d, want the shell's own exit 7", naturalExit, status)
-	}
-	if got := launches.Load(); got != 1 {
-		t.Errorf("launches = %d, want 1", got)
+		t.Error("timedOut = false after cancellation, want the cancellation to win over the capture failure")
 	}
 }
 
