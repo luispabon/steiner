@@ -557,6 +557,7 @@ func TestClaudeTokenGateEvidenceLoadRejects(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			path := filepath.Join(t.TempDir(), claudeGateEvidenceName)
 			if err := os.WriteFile(path, []byte(tt.doc), 0o600); err != nil {
 				t.Fatalf("write evidence: %v", err)
