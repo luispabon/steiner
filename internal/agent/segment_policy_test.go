@@ -22,8 +22,8 @@ func TestSegmentPolicyFillsUnsetFields(t *testing.T) {
 		},
 		{
 			name:   "explicit fields are kept",
-			policy: config.SegmentedCompactionPolicy{Enabled: true, MaxSegments: 3, MaxChainPercent: 20, MaxPostCompactionPercent: 60},
-			want:   config.SegmentedCompactionPolicy{Enabled: true, MaxSegments: 3, MaxChainPercent: 20, MaxPostCompactionPercent: 60},
+			policy: config.SegmentedCompactionPolicy{MaxSegments: 3, MaxChainPercent: 20, MaxPostCompactionPercent: 60},
+			want:   config.SegmentedCompactionPolicy{MaxSegments: 3, MaxChainPercent: 20, MaxPostCompactionPercent: 60},
 		},
 		{
 			name:   "partial policy keeps its explicit field",

@@ -290,7 +290,7 @@ func TestCompactionParallelToolResultsKeepPairsUnderStepDown(t *testing.T) {
 	}{
 		{
 			name:            "normal tail keeps the whole parallel unit",
-			contextSize:     5380,
+			contextSize:     5450,
 			wantMode:        prompt.CompactionModeNormal,
 			wantStages:      1,
 			wantRetained:    11,
@@ -298,7 +298,7 @@ func TestCompactionParallelToolResultsKeepPairsUnderStepDown(t *testing.T) {
 		},
 		{
 			name:            "emergency tail cuts the parallel unit",
-			contextSize:     4250,
+			contextSize:     4400,
 			wantMode:        prompt.CompactionModeEmergency,
 			wantStages:      2,
 			wantRetained:    2,
@@ -341,7 +341,7 @@ func TestCompactionSubAgentResultKeepsItsPairUnderStepDown(t *testing.T) {
 	}{
 		{
 			name:               "normal tail keeps the call with its sub-agent result",
-			contextSize:        3460,
+			contextSize:        3560,
 			wantMode:           prompt.CompactionModeNormal,
 			wantStages:         1,
 			wantRetained:       7,
@@ -349,7 +349,7 @@ func TestCompactionSubAgentResultKeepsItsPairUnderStepDown(t *testing.T) {
 		},
 		{
 			name:               "emergency tail summarizes the call and its sub-agent result",
-			contextSize:        2900,
+			contextSize:        3000,
 			wantMode:           prompt.CompactionModeEmergency,
 			wantStages:         2,
 			wantRetained:       2,
@@ -396,7 +396,7 @@ func TestCompactionShrinkingTailMovesNewestUserIntoSource(t *testing.T) {
 		contextSize int
 		wantRequest string
 	}{
-		{name: "three-unit tail leaves turn 1 as the newest source request", contextSize: 7440, wantRequest: "turn 1 user"},
+		{name: "three-unit tail leaves turn 1 as the newest source request", contextSize: 7500, wantRequest: "turn 1 user"},
 		{name: "two-unit tail moves turn 2 into the source", contextSize: 4930, wantRequest: "turn 2 user"},
 	}
 	for _, tt := range tests {

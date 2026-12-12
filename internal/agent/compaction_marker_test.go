@@ -50,9 +50,8 @@ func TestCompactionSummaryTruncatedMarker(t *testing.T) {
 	if outcome.SummaryCondensed {
 		t.Error("SummaryCondensed = true, want false: the draft was adopted, not the condense rewrite")
 	}
-	stored := outcome.State.Conversation[0]
-	body, request, ok := SplitRequestBlock(stored.Content)
-	if stored.Role != MessageRoleSummary || !ok || request == "" {
+	body, request, ok := storedSummary(outcome.State.Conversation)
+	if outcome.State.Conversation[0].Role != MessageRoleSummary || !ok || request == "" {
 		t.Fatalf("stored summary = (%q, %q, %t), want a summary with a request block", body, request, ok)
 	}
 	if !strings.HasSuffix(body, summaryTruncatedMarker) {
@@ -90,12 +89,12 @@ func TestCompactionSummaryTruncatedMarkerSurvivesRequestBlockDrop(t *testing.T) 
 	if !dropped.SummaryTruncated {
 		t.Error("SummaryTruncated = false, want the flag kept after the drop")
 	}
-	stored := dropped.State.Conversation[0].Content
-	if strings.Contains(stored, requestBlockHeaderPrefix) {
-		t.Errorf("stored summary = %q, want the request block gone", stored)
+	prefix := strings.Join(summaryPrefixContents(dropped.State.Conversation), "")
+	if strings.Contains(prefix, requestBlockHeaderPrefix) {
+		t.Errorf("stored summary = %q, want the request block gone", prefix)
 	}
-	if !strings.HasSuffix(stored, summaryTruncatedMarker) {
-		t.Errorf("stored summary = %q, want it to still end with the truncation marker", stored)
+	if body, _, _ := storedSummary(dropped.State.Conversation); !strings.HasSuffix(body, summaryTruncatedMarker) {
+		t.Errorf("stored summary = %q, want it to still end with the truncation marker", body)
 	}
 	if !strings.HasSuffix(dropped.SummaryText, summaryTruncatedMarker) {
 		t.Errorf("SummaryText = %q, want it to still end with the truncation marker", dropped.SummaryText)
@@ -120,7 +119,7 @@ func TestCompactionSummaryCondensedNoMarker(t *testing.T) {
 	if outcome.SummaryTruncated {
 		t.Error("SummaryTruncated = true, want false for the clean rewrite")
 	}
-	body, request, ok := SplitRequestBlock(outcome.State.Conversation[0].Content)
+	body, request, ok := storedSummary(outcome.State.Conversation)
 	if !ok || request == "" {
 		t.Fatalf("stored summary = (%q, %q, %t), want a summary with a request block", body, request, ok)
 	}
@@ -251,7 +250,7 @@ func TestCompactionEmergencyStageSummaryFlagsWin(t *testing.T) {
 			if event.SummaryCondensed != tt.wantCondensed {
 				t.Errorf("event SummaryCondensed = %t, want %t", event.SummaryCondensed, tt.wantCondensed)
 			}
-			body, _, _ := SplitRequestBlock(outcome.State.Conversation[0].Content)
+			body, _, _ := storedSummary(outcome.State.Conversation)
 			if !strings.Contains(body, "emergency handoff summary") {
 				t.Errorf("summary body = %q, want the adopted emergency summary", body)
 			}

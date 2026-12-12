@@ -335,51 +335,6 @@ func TestToRequestProviderMessagesSegmentBoundary(t *testing.T) {
 	}
 }
 
-// TestToRequestProviderMessagesFlagOffIgnoresSegments pins D18: with segmented
-// compaction disabled the request projection never carries the marker, so a
-// conversation that still holds segment metadata produces exactly the
-// unmarked bytes.
-func TestToRequestProviderMessagesFlagOffIgnoresSegments(t *testing.T) {
-	segment := func(sequence int) *SummarySegment {
-		return &SummarySegment{Sequence: sequence, SourceMessageCount: sequence}
-	}
-	tests := []struct {
-		name     string
-		messages []Message
-	}{
-		{
-			name: "valid chain",
-			messages: []Message{
-				{Role: MessageRoleSummary, Content: "first segment", Segment: segment(1)},
-				{Role: MessageRoleSummary, Content: "second segment", Segment: segment(2)},
-				{Role: MessageRoleSummary, Content: "mutable tail summary"},
-				{Role: MessageRoleUser, Content: "current request"},
-			},
-		},
-		{
-			name: "malformed chain",
-			messages: []Message{
-				{Role: MessageRoleSummary, Content: "first segment", Segment: segment(2)},
-				{Role: MessageRoleUser, Content: "current request"},
-			},
-		},
-	}
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			got, err := toRequestProviderMessages(tc.messages)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if indexes := cacheBoundaryIndexes(got); len(indexes) != 0 {
-				t.Fatalf("marked indexes = %v, want none with the flag off", indexes)
-			}
-			if want := ToReplaySafeProviderMessages(tc.messages); !reflect.DeepEqual(got, want) {
-				t.Fatalf("flag-off projection differs from the unmarked projection:\n got %#v\nwant %#v", got, want)
-			}
-		})
-	}
-}
-
 func TestToRequestProviderMessagesPreservesSummaryWrapper(t *testing.T) {
 	const (
 		body     = "second segment body"
@@ -433,13 +388,6 @@ func TestAssemblyOptionsSegmentMarkerOnlyOnRequestPath(t *testing.T) {
 	}
 	if got := cacheBoundaryIndexes(options.Conversation); !reflect.DeepEqual(got, []int{1}) {
 		t.Fatalf("requestAssemblyOptions marked indexes = %v, want [1]", got)
-	}
-	options, err = requestAssemblyOptions(prompt.AssemblyOptions{}, state)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := cacheBoundaryIndexes(options.Conversation); len(got) != 0 {
-		t.Fatalf("requestAssemblyOptions with the flag off marked indexes = %v, want none", got)
 	}
 }
 

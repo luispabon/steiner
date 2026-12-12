@@ -81,7 +81,7 @@ func TestCompactionAppliesWhenRequestBlockBreaksSummaryFit(t *testing.T) {
 	if got, want := len(prov.requests), 1; got != want {
 		t.Fatalf("provider requests = %d, want %d", got, want)
 	}
-	body, request, ok := SplitRequestBlock(outcome.State.Conversation[0].Content)
+	body, request, ok := storedSummary(outcome.State.Conversation)
 	if !ok || body != "second summary" {
 		t.Fatalf("stored summary = (%q, %t), want the second summary body with a block", body, ok)
 	}

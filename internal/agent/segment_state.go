@@ -106,7 +106,7 @@ func segmentBody(summary string) string {
 // returns the summary text reported for it. noted is the summary body with its
 // history note, computed by stageHistoryNote for the source the stage replaces;
 // note is that note alone. With no segment stage, or a plain segmented decision,
-// the stored summary keeps the flag-off shape with the note and request block
+// the stored summary keeps the unsegmented shape with the note and request block
 // inline. A segmented stage stores the summarizer body as the immutable segment
 // and moves the note and request block to the mutable tail. marker is the
 // truncation marker, which follows the history note and precedes the request

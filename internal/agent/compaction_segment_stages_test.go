@@ -9,7 +9,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/luispabon/steiner/internal/config"
 	"github.com/luispabon/steiner/internal/output"
 	"github.com/luispabon/steiner/internal/prompt"
 	"github.com/luispabon/steiner/internal/provider"
@@ -164,40 +163,6 @@ func TestSegmentedCompactionPlainFallbackThenChainStart(t *testing.T) {
 	}
 	if want := "segment_decision action=rebase reason=chain-start sequence=1"; !strings.HasPrefix(lines[1], want) {
 		t.Fatalf("second decision line = %q, want prefix %q", lines[1], want)
-	}
-}
-
-func TestSegmentedCompactionFlagOffStoresPlainSummary(t *testing.T) {
-	full := segmentStageConversation()
-	providerStub := oneSummaryProvider("flag off facts")
-	req := segmentedCompactionRequest(providerStub, config.SegmentedCompactionPolicy{})
-	req.CompactionLogPath = filepath.Join(t.TempDir(), "compaction.log")
-	state := stateFromMessages(full)
-
-	applied, ok, _, err := (&Runner{}).compactConversationForBudgetWithSteering(context.Background(), req, &state, 1, nil, map[string]bool{}, new(int), "")
-	if err != nil || !applied || !ok {
-		t.Fatalf("compaction applied=%t ok=%t err=%v, want an applied compaction", applied, ok, err)
-	}
-	request := providerStub.requests[0]
-	instruction := request.Messages[len(request.Messages)-1]
-	if want := prompt.RenderConversationCompactionInstruction("", prompt.CompactionModeNormal, ""); instruction.Content != want {
-		t.Fatalf("instruction = %q, want the ordinary instruction", instruction.Content)
-	}
-	if boundaries := cacheBoundaryIndexes(request.Messages); len(boundaries) != 0 {
-		t.Fatalf("flag-off request cache boundaries = %v, want none", boundaries)
-	}
-	latest := state.Lineage.Generations[len(state.Lineage.Generations)-1]
-	if got, want := len(latest.SummaryPrefix), 1; got != want {
-		t.Fatalf("summary prefix len = %d, want %d plain summary", got, want)
-	}
-	if latest.SummaryPrefix[0].Segment != nil {
-		t.Fatalf("flag-off compaction wrote segment metadata: %+v", latest.SummaryPrefix[0].Segment)
-	}
-	if got, want := latest.SummaryPrefix[0].Content, "flag off facts"+withRequestBlock("", "span request"); got != want {
-		t.Fatalf("plain summary = %q, want %q", got, want)
-	}
-	if lines := segmentDecisionLines(t, req.CompactionLogPath); len(lines) != 0 {
-		t.Fatalf("segment_decision lines = %v, want none with the flag off", lines)
 	}
 }
 
@@ -536,9 +501,7 @@ func plainFallbackState() RunState {
 }
 
 // TestSegmentedCompactionHistoryNoteTiming checks that the archive note is
-// rendered once, after the summarizer succeeded, and that the plain fallback
-// stores the same bytes as the flag-off path for a present, empty and failed
-// note.
+// rendered once, after the summarizer succeeded, for the plain fallback path.
 func TestSegmentedCompactionHistoryNoteTiming(t *testing.T) {
 	tests := []struct {
 		name    string
@@ -551,42 +514,30 @@ func TestSegmentedCompactionHistoryNoteTiming(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			stored := map[bool]string{}
-			for _, enabled := range []bool{false, true} {
-				archive := &fakeHistoryArchive{note: tt.note, noteErr: tt.noteErr}
-				policy := config.SegmentedCompactionPolicy{}
-				if enabled {
-					policy = segmentedCompactionPolicy()
-				}
-				req := segmentedCompactionRequest(oneSummaryProvider("plain fallback facts"), policy)
-				req.HistoryArchive = archive
-				state := plainFallbackState()
-				candidate, ok := selectCompactionCandidate(state.Lineage, nil)
-				if !ok {
-					t.Fatal("selectCompactionCandidate() ok = false, want true")
-				}
-				outcome, err := summarizeCompactor{}.Compact(context.Background(), req, state, 1, candidate, "")
-				if err != nil {
-					t.Fatalf("enabled=%t Compact() error = %v", enabled, err)
-				}
-				if got, want := len(archive.notes), 1; got != want {
-					t.Fatalf("enabled=%t history notes = %d, want %d", enabled, got, want)
-				}
-				wantPending := 0
-				if tt.noteErr == nil && tt.note != "" {
-					wantPending = 1
-				}
-				if got := len(outcome.pendingArchive); got != wantPending {
-					t.Fatalf("enabled=%t pending archive = %d, want %d", enabled, got, wantPending)
-				}
-				if len(outcome.pendingArchive) == 1 && !sameMessages(outcome.pendingArchive[0], stripRequestBlocks(outcome.pendingRecall)) {
-					t.Fatalf("enabled=%t archive source = %#v, want the summarized source", enabled, outcome.pendingArchive[0])
-				}
-				newest := outcome.State.Lineage.Generations[len(outcome.State.Lineage.Generations)-1]
-				stored[enabled] = newest.SummaryPrefix[0].Content
+			archive := &fakeHistoryArchive{note: tt.note, noteErr: tt.noteErr}
+			req := segmentedCompactionRequest(oneSummaryProvider("plain fallback facts"), segmentedCompactionPolicy())
+			req.HistoryArchive = archive
+			state := plainFallbackState()
+			candidate, ok := selectCompactionCandidate(state.Lineage, nil)
+			if !ok {
+				t.Fatal("selectCompactionCandidate() ok = false, want true")
 			}
-			if stored[false] != stored[true] {
-				t.Fatalf("flag-off summary = %q, flag-on = %q, want identical bytes", stored[false], stored[true])
+			outcome, err := summarizeCompactor{}.Compact(context.Background(), req, state, 1, candidate, "")
+			if err != nil {
+				t.Fatalf("Compact() error = %v", err)
+			}
+			if got, want := len(archive.notes), 1; got != want {
+				t.Fatalf("history notes = %d, want %d", got, want)
+			}
+			wantPending := 0
+			if tt.noteErr == nil && tt.note != "" {
+				wantPending = 1
+			}
+			if got := len(outcome.pendingArchive); got != wantPending {
+				t.Fatalf("pending archive = %d, want %d", got, wantPending)
+			}
+			if len(outcome.pendingArchive) == 1 && !sameMessages(outcome.pendingArchive[0], stripRequestBlocks(outcome.pendingRecall)) {
+				t.Fatalf("archive source = %#v, want the summarized source", outcome.pendingArchive[0])
 			}
 		})
 	}

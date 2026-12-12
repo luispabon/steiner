@@ -29,6 +29,8 @@ const (
 	// request shares, so a preamble change rewrites one small file instead of
 	// every golden.
 	fixtureSystemPreambleFile = "system_preamble.txt"
+	// fixtureCapturedFile holds the captured provider requests the fixture pins.
+	fixtureCapturedFile = "captured_on.json"
 	// fixtureSystemPreamblePlaceholder stands in for the system message content
 	// in the goldens.
 	fixtureSystemPreamblePlaceholder = "<<system_preamble.txt>>"
@@ -151,25 +153,18 @@ func (a *fixtureHistoryArchive) Append(context.Context, []Message) error {
 	return nil
 }
 
-// fixturePolicy is the segmented compaction policy the fixture exercises. A
-// disabled policy is the zero value; the enabled one caps the chain at four
-// segments with the production chain and post-compaction defaults, so only
-// max-segments rebases.
-func fixturePolicy(enabled bool) config.SegmentedCompactionPolicy {
-	if !enabled {
-		return config.SegmentedCompactionPolicy{}
-	}
-	return config.SegmentedCompactionPolicy{
-		Enabled:                  true,
-		MaxSegments:              fixtureMaxSegments,
-		MaxChainPercent:          12.5,
-		MaxPostCompactionPercent: 50,
-	}
+// fixturePolicy is the segmented compaction policy the fixture exercises: the
+// documented defaults, with the chain capped at four segments so max-segments
+// is the only threshold that rebases.
+func fixturePolicy() config.SegmentedCompactionPolicy {
+	policy := config.DefaultSegmentedCompactionPolicy()
+	policy.MaxSegments = fixtureMaxSegments
+	return policy
 }
 
 // fixtureExpectedDecisions is the append-or-rebase sequence the scripted
-// conversation must produce with the flag on: a chain-start rebase, three
-// appends, a max-segments rebase, then one more append.
+// conversation must produce: a chain-start rebase, three appends, a
+// max-segments rebase, then one more append.
 func fixtureExpectedDecisions() []fixtureDecision {
 	return []fixtureDecision{
 		{Action: "rebase", Reason: segmentReasonChainStart, Sequence: 1},
@@ -179,25 +174,6 @@ func fixtureExpectedDecisions() []fixtureDecision {
 		{Action: "rebase", Reason: segmentReasonMaxSegments, Sequence: 1},
 		{Action: "append", Reason: segmentReasonAppend, Sequence: 2},
 	}
-}
-
-// fixturePlainSummaries derives the flag-off summarizer response of every
-// compaction: equal information content in both modes, so the comparison
-// isolates cache layout; real rewrite summaries may compress more. Each
-// response is the blank-line joined concatenation of the on-mode segment
-// bodies in the chain after that compaction, so a rebase starts a new chain.
-func fixturePlainSummaries(decisions []fixtureDecision, summaries []string) []string {
-	out := make([]string, len(decisions))
-	var chain []string
-	for i, decision := range decisions {
-		if decision.Action == "rebase" {
-			chain = []string{summaries[i]}
-		} else {
-			chain = append(chain, summaries[i])
-		}
-		out[i] = strings.Join(chain, "\n\n")
-	}
-	return out
 }
 
 func fixtureReadJSON(t *testing.T, name string, into any) {
@@ -226,9 +202,6 @@ func fixtureRunConversation(t *testing.T, policy config.SegmentedCompactionPolic
 	}
 
 	summaryTexts := summaries.Summaries
-	if !policy.Enabled {
-		summaryTexts = fixturePlainSummaries(fixtureExpectedDecisions(), summaries.Summaries)
-	}
 	script := &fixtureScript{turns: turns.Turns, summaries: summaryTexts}
 	providerStub := &fakeProvider{chatFn: script.chat}
 	archive := &fixtureHistoryArchive{}
@@ -405,32 +378,13 @@ func fixtureEncodeGoldens(t *testing.T, captures []fixtureCapture) []byte {
 	return append(data, '\n')
 }
 
-// fixtureWrittenPreamble holds the system preamble the first update-mode mode
-// wrote, so a later mode cannot silently overwrite it with different text.
-var fixtureWrittenPreamble string
-
-// fixtureCheckPreambleStable reports the update-mode conflict where a later mode
-// renders a system preamble that differs from the one already written. The two
-// modes share one preamble file, so the last writer would otherwise win.
-func fixtureCheckPreambleStable(written, preamble string) error {
-	if written != "" && written != preamble {
-		return errors.New("system preamble differs from the one an earlier mode wrote")
-	}
-	return nil
-}
-
 // fixtureCheckGolden compares encoded with the stored golden and its shared
 // system preamble, or rewrites both when -update-segment-goldens is set.
-func fixtureCheckGolden(t *testing.T, mode, preamble string, encoded []byte) {
+func fixtureCheckGolden(t *testing.T, preamble string, encoded []byte) {
 	t.Helper()
 	preamblePath := filepath.Join(fixtureGoldenDir, fixtureSystemPreambleFile)
-	name := "captured_" + mode + ".json"
-	path := filepath.Join(fixtureGoldenDir, name)
+	path := filepath.Join(fixtureGoldenDir, fixtureCapturedFile)
 	if *fixtureUpdateGoldens {
-		if err := fixtureCheckPreambleStable(fixtureWrittenPreamble, preamble); err != nil {
-			t.Fatalf("mode %s: %v", mode, err)
-		}
-		fixtureWrittenPreamble = preamble
 		if err := os.MkdirAll(fixtureGoldenDir, 0o755); err != nil {
 			t.Fatalf("create golden dir: %v", err)
 		}
@@ -454,29 +408,6 @@ func fixtureCheckGolden(t *testing.T, mode, preamble string, encoded []byte) {
 	}
 	if !bytes.Equal(stored, encoded) {
 		t.Fatalf("captured requests drifted from %s\nregenerate with:\n  go test ./internal/agent -run SegmentsFixture -update-segment-goldens", path)
-	}
-}
-
-// TestFixtureCheckPreambleStable pins the guard that keeps a later update mode
-// from overwriting the shared system preamble with different text.
-func TestFixtureCheckPreambleStable(t *testing.T) {
-	tests := []struct {
-		name     string
-		written  string
-		preamble string
-		wantErr  bool
-	}{
-		{name: "first write", preamble: "preamble a"},
-		{name: "same preamble", written: "preamble a", preamble: "preamble a"},
-		{name: "different preamble", written: "preamble a", preamble: "preamble b", wantErr: true},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			err := fixtureCheckPreambleStable(tt.written, tt.preamble)
-			if got := err != nil; got != tt.wantErr {
-				t.Fatalf("fixtureCheckPreambleStable(%q, %q) error = %v, want error %t", tt.written, tt.preamble, err, tt.wantErr)
-			}
-		})
 	}
 }
 
@@ -717,71 +648,6 @@ func fixtureAssertSegmented(t *testing.T, result fixtureResult) {
 	}
 }
 
-// fixtureAssertPlain checks the flag-off invariants: one summary message per
-// generation, no segment metadata, no cache boundary, and no decisions logged.
-func fixtureAssertPlain(t *testing.T, result fixtureResult) {
-	t.Helper()
-	if len(result.Decisions) != 0 {
-		t.Fatalf("flag-off segment decisions = %v, want none", result.Decisions)
-	}
-	if result.SummaryCalls < 6 {
-		t.Fatalf("flag-off compactions = %d, want at least 6", result.SummaryCalls)
-	}
-	for i, request := range result.Requests {
-		if boundaries := cacheBoundaryIndexes(request.Messages); len(boundaries) != 0 {
-			t.Fatalf("flag-off request %d cache boundaries = %v, want none", i, boundaries)
-		}
-	}
-
-	summary := result.State.Lineage.FullMessages()
-	leading := 0
-	for leading < len(summary) && summary[leading].Role == MessageRoleSummary {
-		if summary[leading].Segment != nil {
-			t.Fatalf("flag-off summary message carries segment metadata: %+v", summary[leading].Segment)
-		}
-		leading++
-	}
-	if leading != 1 {
-		t.Fatalf("flag-off final conversation has %d summary messages, want exactly 1", leading)
-	}
-	for _, message := range summary {
-		if message.Segment != nil {
-			t.Fatalf("flag-off conversation carries segment metadata: %+v", message.Segment)
-		}
-	}
-
-	var summaries fixtureSummariesFile
-	fixtureReadJSON(t, "summaries.json", &summaries)
-	plain := fixturePlainSummaries(fixtureExpectedDecisions(), summaries.Summaries)
-	final := result.State.Lineage.FullMessages()[0]
-	want := plain[result.SummaryCalls-1]
-	if !strings.Contains(final.Content, want) {
-		t.Fatalf("flag-off final summary = %q, want the concatenated segment bodies %q", final.Content, want)
-	}
-
-	// Each main request after the first compaction carries exactly one leading
-	// summary message.
-	applied := 0
-	for i, request := range result.Requests {
-		if request.CompactionSummary {
-			continue
-		}
-		applied = fixtureAppliedBefore(result.Requests, i)
-		start := fixtureConversationStart(t, request)
-		count := 0
-		for start+count < len(request.Messages) && strings.HasPrefix(request.Messages[start+count].Content, fixtureSummaryOpen) {
-			count++
-		}
-		want := 0
-		if applied > 0 {
-			want = 1
-		}
-		if count != want {
-			t.Fatalf("flag-off main request %d leading summaries = %d, want %d after %d compactions", i, count, want, applied)
-		}
-	}
-}
-
 // fixtureAppliedBefore counts the summary calls captured before request index.
 func fixtureAppliedBefore(requests []provider.ChatRequest, index int) int {
 	applied := 0
@@ -834,27 +700,14 @@ func fixtureAppliedEpisode(decisions []fixtureDecision, applied int) int {
 }
 
 // TestSegmentsFixture runs the scripted conversation through the real turn and
-// compaction flow once per mode and pins the captured requests.
+// compaction flow and pins the captured requests.
 func TestSegmentsFixture(t *testing.T) {
-	// Each run starts with no recorded preamble, so a repeated test process does
-	// not compare against a preamble from a previous run.
-	fixtureWrittenPreamble = ""
-	t.Run("Off", func(t *testing.T) {
-		result := fixtureRunConversation(t, fixturePolicy(false))
-		captures, preamble := fixtureGoldenCaptures(t, result.Goldens)
-		encoded := fixtureEncodeGoldens(t, captures)
-		fixtureCheckGolden(t, "off", preamble, encoded)
-		fixtureAssertRoundTrip(t, preamble, encoded, result.Requests)
-		fixtureAssertPlain(t, result)
-	})
-	t.Run("On", func(t *testing.T) {
-		result := fixtureRunConversation(t, fixturePolicy(true))
-		captures, preamble := fixtureGoldenCaptures(t, result.Goldens)
-		encoded := fixtureEncodeGoldens(t, captures)
-		fixtureCheckGolden(t, "on", preamble, encoded)
-		fixtureAssertRoundTrip(t, preamble, encoded, result.Requests)
-		fixtureAssertSegmented(t, result)
-	})
+	result := fixtureRunConversation(t, fixturePolicy())
+	captures, preamble := fixtureGoldenCaptures(t, result.Goldens)
+	encoded := fixtureEncodeGoldens(t, captures)
+	fixtureCheckGolden(t, preamble, encoded)
+	fixtureAssertRoundTrip(t, preamble, encoded, result.Requests)
+	fixtureAssertSegmented(t, result)
 }
 
 // segmentCompactionMessages builds two immutable segments, a mutable tail with

@@ -6,7 +6,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/luispabon/steiner/internal/config"
 	"github.com/luispabon/steiner/internal/prompt"
 	"github.com/luispabon/steiner/internal/provider"
 )
@@ -72,38 +71,6 @@ func TestSegmentedAppendRetryRebuildsAndAdoptsRebase(t *testing.T) {
 	}
 	if got := len(segmentDecisionLines(t, req.CompactionLogPath)); got != 1 {
 		t.Fatalf("logged segment decisions = %d, want one final adopted retry decision", got)
-	}
-}
-
-func TestSegmentedRetryFlagOffKeepsOriginalRequestShape(t *testing.T) {
-	state := stateFromMessages(segmentStageConversation())
-	candidate, ok := selectCompactionCandidate(state.Lineage, nil)
-	if !ok {
-		t.Fatal("selectCompactionCandidate() ok = false, want true")
-	}
-	providerStub := &fakeProvider{responses: []provider.ChatResponse{retryEmptyReply(), summaryResponse("ordinary retry")}}
-	req := segmentedCompactionRequest(providerStub, config.SegmentedCompactionPolicy{})
-	outcome, err := summarizeCompactor{}.Compact(context.Background(), req, state, 1, candidate, "")
-	if err != nil {
-		t.Fatalf("Compact() error = %v", err)
-	}
-	if len(providerStub.requests) != 2 {
-		t.Fatalf("summary calls = %d, want 2", len(providerStub.requests))
-	}
-	first, retry := providerStub.requests[0], providerStub.requests[1]
-	if len(first.Messages) != len(retry.Messages) {
-		t.Fatalf("retry messages = %d, first messages = %d", len(retry.Messages), len(first.Messages))
-	}
-	for i := 0; i < len(first.Messages)-1; i++ {
-		if first.Messages[i].Content != retry.Messages[i].Content || first.Messages[i].Role != retry.Messages[i].Role {
-			t.Fatalf("retry message %d differs from flag-off first request", i)
-		}
-	}
-	if !strings.HasPrefix(retry.Messages[len(retry.Messages)-1].Content, first.Messages[len(first.Messages)-1].Content+"\n\n") {
-		t.Fatal("flag-off retry changed content outside its final steering")
-	}
-	if outcome.segmentDecision != nil {
-		t.Fatalf("flag-off outcome carries segment decision %+v", outcome.segmentDecision)
 	}
 }
 

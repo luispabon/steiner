@@ -52,8 +52,8 @@ func TestCompactionSummarizerReplaysMainProjection(t *testing.T) {
 	state := RunState{Conversation: conv, Lineage: newConversationLineage(conv)}
 
 	first := compactRequestBlockOnce(t, req, state, 1)
-	stored := first.State.Conversation[0]
-	if body, request, ok := SplitRequestBlock(stored.Content); !ok || request != "request 3" {
+	stored := first.State.Conversation
+	if body, request, ok := storedSegmentSummary(stored); !ok || request != "request 3" {
 		t.Fatalf("first stored summary = (%q, %q, %t), want request 3", body, request, ok)
 	}
 
@@ -61,16 +61,20 @@ func TestCompactionSummarizerReplaysMainProjection(t *testing.T) {
 	if len(prov.requests) != 2 {
 		t.Fatalf("provider requests = %d, want one per compaction", len(prov.requests))
 	}
-	want := toProviderMessage(stored).Content
-	if !strings.Contains(want, requestContextPrefix) {
-		t.Fatalf("main projection = %q, want the request block", want)
+	want := toProviderMessage(stored[0]).Content
+	prefix := ""
+	for _, message := range stored[:summaryPrefixLen(stored)] {
+		prefix += toProviderMessage(message).Content
+	}
+	if !strings.Contains(prefix, requestContextPrefix) {
+		t.Fatalf("main projection = %q, want the request block in the summary prefix", prefix)
 	}
 	got := firstConversationMessage(t, prov.requests[1].Messages).Content
 	if got != want {
 		t.Fatalf("summarizer first message = %q, want main's projection %q", got, want)
 	}
 
-	body, request, ok := SplitRequestBlock(second.State.Conversation[0].Content)
+	body, request, ok := storedSegmentSummary(second.State.Conversation)
 	if !ok || request != "request 3" {
 		t.Fatalf("second stored summary = (%q, %q, %t), want the carried request", body, request, ok)
 	}
@@ -97,7 +101,7 @@ func TestCompactionSummarizerEchoedInputIsNotARawHeader(t *testing.T) {
 
 	first := compactRequestBlockOnce(t, req, state, 1)
 	second := compactRequestBlockOnce(t, req, first.State, 2)
-	body, request, ok := SplitRequestBlock(second.State.Conversation[0].Content)
+	body, request, ok := storedSegmentSummary(second.State.Conversation)
 	if !ok || request != "request 3" {
 		t.Fatalf("stored summary = (%q, %q, %t), want the carried request", body, request, ok)
 	}
