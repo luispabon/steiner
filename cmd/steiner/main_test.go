@@ -128,6 +128,14 @@ func TestMain(m *testing.M) {
 	hadProfileEnv := make(map[string]bool, len(profileEnv))
 	for key, value := range profileEnv {
 		oldProfileEnv[key], hadProfileEnv[key] = os.LookupEnv(key)
+		// The Windows sandbox holds every existing component of the protected
+		// launch directory below the volume root and creates only the cache
+		// directory's own components, so the directories above it must exist. A
+		// real Windows profile always has them; a fresh temp profile does not.
+		if err := os.MkdirAll(value, 0o755); err != nil {
+			fmt.Fprintf(os.Stderr, "failed to create %s for cmd tests: %v\n", key, err)
+			os.Exit(1)
+		}
 		if err := os.Setenv(key, value); err != nil {
 			fmt.Fprintf(os.Stderr, "failed to set %s for cmd tests: %v\n", key, err)
 			os.Exit(1)
@@ -212,8 +220,16 @@ func TestTestMainIsolatesUserProfile(t *testing.T) {
 	}
 	if runtime.GOOS == "windows" {
 		for _, key := range []string{"APPDATA", "LOCALAPPDATA"} {
-			if dir := os.Getenv(key); !strings.HasPrefix(dir, home) {
+			dir := os.Getenv(key)
+			if !strings.HasPrefix(dir, home) {
 				t.Errorf("%s = %q, want it under %q", key, dir, home)
+			}
+			// The sandbox holds every component of its protected launch directory
+			// below the volume root and creates only the user cache directory's
+			// own, so a profile directory the suite points at must exist before a
+			// runtime build starts one.
+			if info, err := os.Stat(dir); err != nil || !info.IsDir() {
+				t.Errorf("%s = %q is not an existing directory: %v", key, dir, err)
 			}
 		}
 	}

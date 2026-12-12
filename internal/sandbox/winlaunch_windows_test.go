@@ -493,9 +493,9 @@ func TestDuplicateInheritableHandles(t *testing.T) {
 }
 
 // TestCreateLaunchChildClosesOnlyItsCopies proves the child startup path copies
-// exactly the supplied handles and leaves the caller's sources open: a closed
-// stderr source refuses the launch before any process exists, and the caller's
-// first two handles must still be valid afterwards.
+// exactly the supplied handles and leaves the caller's sources open: a refused
+// stderr copy aborts the launch before any process exists, the copies made
+// before it are released, and every source stays valid.
 func TestCreateLaunchChildClosesOnlyItsCopies(t *testing.T) {
 	systemDir, err := windows.GetSystemDirectory()
 	if err != nil {
@@ -505,35 +505,47 @@ func TestCreateLaunchChildClosesOnlyItsCopies(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read the standard handle sources: %v", err)
 	}
-	sources[2] = closedHandle(t)
+	// The stderr copy is refused through the duplicate seam: a closed handle
+	// value cannot force the failure, because the OS reuses the lowest free
+	// index and DuplicateHandle then copies whatever handle took the slot.
+	previous := launchDuplicateHandle
+	t.Cleanup(func() { launchDuplicateHandle = previous })
+	var copies [3]windows.Handle
+	calls := 0
+	launchDuplicateHandle = func(source windows.Handle) (windows.Handle, error) {
+		index := calls
+		calls++
+		if index == 2 {
+			return 0, windows.ERROR_INVALID_HANDLE
+		}
+		duplicate, err := previous(source)
+		if err != nil {
+			return 0, err
+		}
+		copies[index] = duplicate
+		return duplicate, nil
+	}
 	argv := []string{filepath.Join(systemDir, "cmd.exe"), "/c", "exit", "0"}
 	_, err = createLaunchChild(argv, "", sources)
 	if err == nil || !strings.Contains(err.Error(), "duplicate standard handle 2") {
-		t.Fatalf("createLaunchChild with a closed stderr handle = %v, want duplicate standard handle 2", err)
+		t.Fatalf("createLaunchChild with a refused stderr copy = %v, want duplicate standard handle 2", err)
+	}
+	if calls != 3 {
+		t.Errorf("the launch path made %d standard-handle copies, want 3", calls)
 	}
 	for i := 0; i < 2; i++ {
-		if !stationHandleOpen(t, sources[i]) {
-			t.Errorf("caller's standard handle %d = %#x was closed by createLaunchChild", i, sources[i])
+		if copies[i] == 0 || copies[i] == windows.InvalidHandle {
+			t.Fatalf("the seam produced no copy of standard handle %d", i)
+		}
+		if stationHandleOpen(t, copies[i]) {
+			t.Errorf("createLaunchChild left its copy %#x of standard handle %d open", copies[i], i)
 		}
 	}
-}
-
-// closedHandle returns a handle value that was valid and is now closed.
-// windows.InvalidHandle is the current process's pseudo handle, which
-// DuplicateHandle accepts, so the bogus value has to be a real handle that no
-// longer exists. Windows hands out the lowest free index, so the caller uses the
-// value before opening anything else.
-func closedHandle(t *testing.T) windows.Handle {
-	t.Helper()
-	file, err := os.CreateTemp(t.TempDir(), "closed-handle")
-	if err != nil {
-		t.Fatalf("create the closed-handle fixture: %v", err)
+	for i, source := range sources {
+		if !stationHandleOpen(t, source) {
+			t.Errorf("caller's standard handle %d = %#x was closed by createLaunchChild", i, source)
+		}
 	}
-	handle := windows.Handle(file.Fd())
-	if err := file.Close(); err != nil {
-		t.Fatalf("close the closed-handle fixture: %v", err)
-	}
-	return handle
 }
 
 // procGetHandleInformation reads a handle's flags. x/sys exposes only the setter,

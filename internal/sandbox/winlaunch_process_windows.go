@@ -81,6 +81,19 @@ func stdHandleSources() ([3]windows.Handle, error) {
 	return sources, nil
 }
 
+// launchDuplicateHandle makes one inheritable copy of a standard handle in this
+// process. Tests replace it to drive the partial-copy cleanup path: a handle
+// value that was closed is not a fixture, because Windows reuses the lowest free
+// index and DuplicateHandle then copies an unrelated handle instead of failing.
+var launchDuplicateHandle = func(source windows.Handle) (windows.Handle, error) {
+	var duplicate windows.Handle
+	process := windows.CurrentProcess()
+	if err := windows.DuplicateHandle(process, source, process, &duplicate, 0, true, windows.DUPLICATE_SAME_ACCESS); err != nil {
+		return 0, err
+	}
+	return duplicate, nil
+}
+
 // duplicateInheritableHandles makes inheritable copies of exactly the three
 // supplied standard handles and changes nothing process-global. They are the
 // only handles the child inherits, because CreateProcess passes exactly this
@@ -89,10 +102,9 @@ func stdHandleSources() ([3]windows.Handle, error) {
 // must close it; the sources stay open.
 func duplicateInheritableHandles(sources [3]windows.Handle) ([3]windows.Handle, error) {
 	var duplicates [3]windows.Handle
-	process := windows.CurrentProcess()
 	for i, source := range sources {
-		var duplicate windows.Handle
-		if err := windows.DuplicateHandle(process, source, process, &duplicate, 0, true, windows.DUPLICATE_SAME_ACCESS); err != nil {
+		duplicate, err := launchDuplicateHandle(source)
+		if err != nil {
 			closeLaunchHandles(duplicates[:i])
 			return [3]windows.Handle{}, fmt.Errorf("duplicate standard handle %d: %w", i, err)
 		}
