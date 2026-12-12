@@ -66,6 +66,7 @@ Project config trust is never prompted in `--exec` mode. If the project has an u
 | `models refresh` | Re-fetch the model lists of configured providers. |
 | `models status` | Show whether each provider's model list cache is fresh, stale or missing. |
 | `cache refresh` | Run `model-metadata refresh` and `models refresh` together. |
+| `sandbox check` | Start the tool sandbox once, then tear it down, and report whether it works. See [Sandbox check](#sandbox-check). |
 | `oneshot <task>` | Run an autonomous oneshot task headlessly. See [Oneshot](oneshot.md). |
 | `oneshot --list` | List resumable oneshot runs. |
 | `oneshot --resume <id>` | Resume a oneshot run. |
@@ -80,8 +81,20 @@ Project config trust is never prompted in `--exec` mode. If the project has an u
 
 `worktrees` needs exactly one of `--list`, `--prune` or `--prune-all`. `oneshot` needs a task, `--list` or `--resume`, and `--list` and `--resume` cannot be combined with a task or with each other.
 
-Commands that load configuration (`tools`, `skills`, `model inspect`, `models`, `cache refresh`, `oneshot`) check project trust. In an interactive terminal they show the trust prompt; otherwise they need `--trust-project-config` or `STEINER_TRUST_PROJECT_CONFIG=1`.
+Commands that load configuration (`tools`, `skills`, `model inspect`, `models`, `cache refresh`, `oneshot`, `sandbox check`) check project trust. In an interactive terminal they show the trust prompt; otherwise they need `--trust-project-config` or `STEINER_TRUST_PROJECT_CONFIG=1`.
 
-Interactive mode and `--exec` stop with a `no model configured` error until a model can be resolved from a profile `default_model`, `--model` or `STEINER_MODEL`. `oneshot` additionally needs models for its phases and the advisor. `config`, `tools` and `skills` run without a model.
+Interactive mode and `--exec` stop with a `no model configured` error until a model can be resolved from a profile `default_model`, `--model` or `STEINER_MODEL`. `oneshot` additionally needs models for its phases and the advisor. `config`, `tools`, `skills` and `sandbox check` run without a model.
+
+## Sandbox check
+
+`steiner sandbox check` starts the sandbox the way a session does and reports whether it works. On Windows it verifies and stages the MXC launcher, runs launcher `--probe`, creates the session desktop, runs the sandboxed Bash probe and the enforcement self-test, then releases everything. On Linux it checks that `bwrap` is installed and can create a namespace, and that the sandbox constructs.
+
+| Exit status | Meaning |
+|-------------|---------|
+| `0` | The sandbox started and was released. |
+| `2` | The sandbox is unavailable on this host, or disabled for this run (`--unsafe`, `sandbox.enabled: false`). The message carries the reason. |
+| `1` | Any other failure: a launcher integrity failure, a staging or startup failure, or a started sandbox that could not be released. |
+
+The requirements are the ones in [Sandboxing](sandboxing.md#windows), so a host below the MXC Windows build floor reports the sandbox unavailable. Run it with `--trust-project-config` in a non-interactive script.
 
 For the environment variables Steiner reads, see [Configuration](configuration.md).
