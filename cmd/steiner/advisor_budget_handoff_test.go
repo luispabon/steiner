@@ -3,15 +3,18 @@ package main
 import (
 	"context"
 	"fmt"
+	"io"
 	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	tea "charm.land/bubbletea/v2"
+	"github.com/spf13/cobra"
+
 	"github.com/luispabon/steiner/internal/advisor"
 	"github.com/luispabon/steiner/internal/config"
-	"github.com/luispabon/steiner/internal/interactive"
 	"github.com/luispabon/steiner/internal/output"
 	"github.com/luispabon/steiner/internal/provider"
 	"github.com/luispabon/steiner/internal/session"
@@ -63,10 +66,11 @@ func requestHasTool(req provider.ChatRequest, name string) bool {
 }
 
 // TestCLIAdvisorBudgetResetsOnAcceptedWorkflowHandoff drives the interactive
-// session built by the CLI seams with the runtime advisor state that
+// session and TUI built by the CLI seams with the runtime advisor state that
 // BuildDelegateRegistry receives. It exhausts the parent budget, proves a
-// later same-session turn is refused, accepts a workflow handoff, and proves
-// the first advisor call after the handoff settlement clear reaches the model.
+// later same-session turn is refused, accepts a workflow handoff through the
+// real TUI modal, and proves the TUI's settlement clears the conversation and
+// starts the next phase with a fresh advisor budget.
 func TestCLIAdvisorBudgetResetsOnAcceptedWorkflowHandoff(t *testing.T) {
 	prov := &advisorBudgetProvider{mainSteps: []func(provider.ChatRequest) provider.ChatResponse{
 		step(toolCallsResponse(provider.ToolCall{ID: "advisor-1", Name: advisor.ToolName, Arguments: map[string]any{}})),
@@ -96,6 +100,7 @@ func TestCLIAdvisorBudgetResetsOnAcceptedWorkflowHandoff(t *testing.T) {
 	cfg.Advisor = config.AdvisorConfig{Enabled: true, MaxUsesPerRun: 1}
 
 	requested := make(chan struct{}, 1)
+	accepted := make(chan struct{}, 1)
 	store, err := session.NewStore(t.TempDir())
 	if err != nil {
 		t.Fatalf("session.NewStore() error = %v", err)
@@ -107,11 +112,11 @@ func TestCLIAdvisorBudgetResetsOnAcceptedWorkflowHandoff(t *testing.T) {
 		homeDir:      t.TempDir(),
 		sessionStore: store,
 		events: output.SinkFunc(func(event output.Event) {
-			if event.Type == output.EventTypeWorkflowHandoffRequested {
-				select {
-				case requested <- struct{}{}:
-				default:
-				}
+			switch event.Type {
+			case output.EventTypeWorkflowHandoffRequested:
+				signalOnce(requested)
+			case output.EventTypeWorkflowHandoffAccepted:
+				signalOnce(accepted)
 			}
 		}),
 		advisorState: advisor.NewSharedState(),
@@ -128,6 +133,36 @@ func TestCLIAdvisorBudgetResetsOnAcceptedWorkflowHandoff(t *testing.T) {
 		sess.Close(ctx)
 	})
 
+	cmd := &cobra.Command{}
+	cmd.SetContext(context.Background())
+	app, err := buildInteractiveApp(cmd, &cliFlags{}, rt, sess)
+	if err != nil {
+		t.Fatalf("buildInteractiveApp() error = %v", err)
+	}
+	sess.DisplaySink().Set(app.EventSink())
+	prog := app.NewProgram(
+		tea.WithInput(strings.NewReader("")),
+		tea.WithOutput(io.Discard),
+		tea.WithoutRenderer(),
+		tea.WithoutSignalHandler(),
+		tea.WithWindowSize(120, 40),
+	)
+	done := make(chan struct{}, 1)
+	go func() {
+		_, _ = prog.Run()
+		done <- struct{}{}
+	}()
+	t.Cleanup(func() {
+		prog.Quit()
+		select {
+		case <-done:
+		case <-time.After(5 * time.Second):
+		}
+	})
+	// Send is a barrier: it returns once the loop has taken the message, so the
+	// model has its window size before runtime events arrive.
+	prog.Send(tea.WindowSizeMsg{Width: 120, Height: 40})
+
 	submit(t, sess, "first turn")
 	waitRuns(t, sess)
 	if got := toolResultInConversation(sess.Conversation(), "advisor-1"); !strings.Contains(got, "advisor guidance 1") {
@@ -136,9 +171,13 @@ func TestCLIAdvisorBudgetResetsOnAcceptedWorkflowHandoff(t *testing.T) {
 	if got := prov.advisorCallCount(); got != 1 {
 		t.Fatalf("advisor model calls after first turn = %d, want 1", got)
 	}
+	sessionBeforeHandoff := sess.SessionID()
 
 	submit(t, sess, "second turn")
 	waitRuns(t, sess)
+	if got := sess.SessionID(); got != sessionBeforeHandoff {
+		t.Fatalf("session id after the refused turn = %q, want the same session %q", got, sessionBeforeHandoff)
+	}
 	if got := toolResultInConversation(sess.Conversation(), "advisor-2"); !strings.Contains(got, advisor.BudgetExhaustedMessagePrefix) {
 		t.Fatalf("second same-session advisor result = %q, want the budget-exhausted refusal", got)
 	}
@@ -152,20 +191,36 @@ func TestCLIAdvisorBudgetResetsOnAcceptedWorkflowHandoff(t *testing.T) {
 	case <-time.After(10 * time.Second):
 		t.Fatal("workflow handoff request was not emitted")
 	}
-	if err := sess.Handle(context.Background(), interactive.SubmitWorkflowHandoff{Decision: "accept"}); err != nil {
-		t.Fatalf("accept workflow handoff: %v", err)
+
+	// Drive the real TUI. Until the model consumes the requested event the
+	// composer is empty, so a stray Enter is a no-op; once the modal owns the
+	// keyboard the same Enter accepts the handoff. Retrying keeps the test
+	// independent of how many messages the event loop processes first.
+	acceptDeadline := time.After(10 * time.Second)
+	enterTicker := time.NewTicker(5 * time.Millisecond)
+	defer enterTicker.Stop()
+accept:
+	for {
+		select {
+		case <-accepted:
+			break accept
+		case <-acceptDeadline:
+			t.Fatal("TUI did not accept the workflow handoff")
+		case <-enterTicker.C:
+			prog.Send(tea.KeyPressMsg{Code: tea.KeyEnter})
+		}
 	}
+
+	// The TUI settles the accepted handoff by waiting for the run, clearing
+	// the conversation and launching the next phase. The launched phase's
+	// first advisor call proves the settlement reset the budget.
+	waitForCondition(t, 20*time.Second, "post-handoff advisor call", func() bool {
+		return prov.advisorCallCount() >= 2
+	})
 	waitRuns(t, sess)
 
-	// The accepted handoff settlement clears the conversation before starting
-	// the next phase; these are the same session actions it issues.
-	if err := sess.Handle(context.Background(), interactive.ClearConversation{}); err != nil {
-		t.Fatalf("handoff settlement clear: %v", err)
-	}
-	submit(t, sess, "after handoff")
-	waitRuns(t, sess)
-
-	got := toolResultInConversation(sess.Conversation(), "advisor-3")
+	conv := sess.Conversation()
+	got := toolResultInConversation(conv, "advisor-3")
 	if strings.Contains(got, advisor.BudgetExhaustedMessagePrefix) {
 		t.Fatalf("post-handoff advisor result = %q, want a fresh budget", got)
 	}
@@ -175,4 +230,37 @@ func TestCLIAdvisorBudgetResetsOnAcceptedWorkflowHandoff(t *testing.T) {
 	if got := prov.advisorCallCount(); got != 2 {
 		t.Fatalf("advisor model calls after the handoff = %d, want 2", got)
 	}
+	if got := sess.SessionID(); got == sessionBeforeHandoff {
+		t.Fatalf("session id after the handoff = %q, want the settlement clear to start a new session", got)
+	}
+	var transcript strings.Builder
+	for _, msg := range conv {
+		transcript.WriteString(msg.Content)
+		transcript.WriteString("\n")
+	}
+	if got := transcript.String(); !strings.Contains(got, "/implement .steiner/plans/step-2") {
+		t.Fatalf("post-handoff transcript does not carry the launched workflow prompt:\n%s", got)
+	}
+	if got := transcript.String(); strings.Contains(got, "second turn") {
+		t.Fatalf("post-handoff transcript still carries the pre-handoff conversation:\n%s", got)
+	}
+}
+
+func signalOnce(ch chan struct{}) {
+	select {
+	case ch <- struct{}{}:
+	default:
+	}
+}
+
+func waitForCondition(t *testing.T, timeout time.Duration, what string, cond func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(timeout)
+	for time.Now().Before(deadline) {
+		if cond() {
+			return
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	t.Fatalf("timed out waiting for %s", what)
 }
