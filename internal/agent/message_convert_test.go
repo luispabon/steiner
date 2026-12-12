@@ -318,7 +318,7 @@ func TestToRequestProviderMessagesSegmentBoundary(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			projected, err := toRequestProviderMessages(tc.messages, true)
+			projected, err := toRequestProviderMessages(tc.messages)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -366,7 +366,7 @@ func TestToRequestProviderMessagesFlagOffIgnoresSegments(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			got, err := toRequestProviderMessages(tc.messages, false)
+			got, err := toRequestProviderMessages(tc.messages)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -395,7 +395,7 @@ func TestToRequestProviderMessagesPreservesSummaryWrapper(t *testing.T) {
 	}
 
 	wantContent := summaryContextPrefix + body + summaryContextSuffix + "\n\n" + requestContextPrefix + request + requestContextSuffix
-	marked, err := toRequestProviderMessages(messages, true)
+	marked, err := toRequestProviderMessages(messages)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -427,14 +427,14 @@ func TestAssemblyOptionsSegmentMarkerOnlyOnRequestPath(t *testing.T) {
 	if got := cacheBoundaryIndexes(assemblyOptions(prompt.AssemblyOptions{}, state).Conversation); len(got) != 0 {
 		t.Fatalf("assemblyOptions marked indexes = %v, want none", got)
 	}
-	options, err := requestAssemblyOptions(prompt.AssemblyOptions{}, state, true)
+	options, err := requestAssemblyOptions(prompt.AssemblyOptions{}, state)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if got := cacheBoundaryIndexes(options.Conversation); !reflect.DeepEqual(got, []int{1}) {
 		t.Fatalf("requestAssemblyOptions marked indexes = %v, want [1]", got)
 	}
-	options, err = requestAssemblyOptions(prompt.AssemblyOptions{}, state, false)
+	options, err = requestAssemblyOptions(prompt.AssemblyOptions{}, state)
 	if err != nil {
 		t.Fatal(err)
 	}

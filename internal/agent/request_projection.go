@@ -7,20 +7,15 @@ import (
 
 // toRequestProviderMessages is the replay-safe conversion for a provider
 // request. A pending image delivery without the live attempt's permit fails
-// closed. With segmented compaction enabled it additionally marks the last
-// immutable summary segment, so the wire can place a cache breakpoint on the
-// prefix that no longer changes. Estimation, diagnostics and snapshot callers
-// stay on ToReplaySafeProviderMessages and never see the marker. With the flag
-// off the projection is byte-identical to that unmarked conversion, even for a
-// conversation that still carries segment metadata.
-func toRequestProviderMessages(messages []Message, segmentedCompaction bool) ([]provider.Message, error) {
+// closed. It also marks the last immutable summary segment, so the wire can
+// place a cache breakpoint on the prefix that no longer changes. Estimation,
+// diagnostics and snapshot callers stay on ToReplaySafeProviderMessages and
+// never see the marker.
+func toRequestProviderMessages(messages []Message) ([]provider.Message, error) {
 	replay := ReplaySafeConversation(messages)
 	out, err := toProviderMessagesChecked(replay)
 	if err != nil {
 		return nil, err
-	}
-	if !segmentedCompaction {
-		return out, nil
 	}
 	segments, _, status := scanSegmentChainShape(replay)
 	// Only a validated chain earns the boundary: a legacy or malformed chain
@@ -33,11 +28,11 @@ func toRequestProviderMessages(messages []Message, segmentedCompaction bool) ([]
 }
 
 // requestAssemblyOptions builds prompt assembly options for a provider request,
-// so the projection marks the immutable segment boundary when segmented
-// compaction is enabled for that request. A conversation holding a pending
-// delivery without a live permit returns an error instead of projecting it.
-func requestAssemblyOptions(base prompt.AssemblyOptions, state RunState, segmentedCompaction bool) (prompt.AssemblyOptions, error) {
-	conversation, err := toRequestProviderMessages(conversationForProjection(state), segmentedCompaction)
+// so the projection marks the immutable segment boundary for that request. A
+// conversation holding a pending delivery without a live permit returns an
+// error instead of projecting it.
+func requestAssemblyOptions(base prompt.AssemblyOptions, state RunState) (prompt.AssemblyOptions, error) {
+	conversation, err := toRequestProviderMessages(conversationForProjection(state))
 	if err != nil {
 		return prompt.AssemblyOptions{}, err
 	}

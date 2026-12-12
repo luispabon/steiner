@@ -696,7 +696,7 @@ func (p *turnProgressor) prepareTurn(ctx context.Context, state RunState) (promp
 		return prompt.Assembly{}, provider.ChatRequest{}, prompt.RequestTokenBudget{}, fmt.Errorf("pre assembly: %w", err)
 	}
 
-	options, err := requestAssemblyOptions(p.basePrompt, state, p.request.SegmentedCompaction.Enabled)
+	options, err := requestAssemblyOptions(p.basePrompt, state)
 	if err != nil {
 		return prompt.Assembly{}, provider.ChatRequest{}, prompt.RequestTokenBudget{}, err
 	}
