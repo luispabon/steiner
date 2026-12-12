@@ -272,9 +272,9 @@ func TestInteractiveRunResolvesRestoredEpochNotCollidedChild(t *testing.T) {
 // TestInteractiveClearStartsIndependentDelegationEpoch proves the real CLI
 // composition keeps one delegation epoch across ordinary driver recreation and
 // installs an independent one on an accepted clear: the new epoch numbers its
-// children from child-1, owns its own child stores, and a ledger restored from
-// before the clear only restores numbering and records, never an old live
-// child handle.
+// children from child-1, owns its own child stores, and a saved output record
+// restored from before the clear only restores numbering and records, never an
+// old live child handle.
 func TestInteractiveClearStartsIndependentDelegationEpoch(t *testing.T) {
 	store, err := session.NewStore(t.TempDir())
 	if err != nil {
@@ -288,7 +288,6 @@ func TestInteractiveClearStartsIndependentDelegationEpoch(t *testing.T) {
 			Generations:      []agent.ConversationGeneration{{ID: 1, Messages: []agent.Message{{Role: agent.MessageRoleUser, Content: "hi"}}}},
 			NextGenerationID: 2,
 		},
-		SubAgentLedger: []agent.SubAgentLedgerEntry{{AgentID: "child-5", AgentType: "code"}},
 		SubAgentOutputs: &agent.SubAgentOutputLedger{
 			Version:      agent.SubAgentOutputLedgerVersion,
 			LastAgentSeq: 5,
@@ -348,8 +347,8 @@ func TestInteractiveClearStartsIndependentDelegationEpoch(t *testing.T) {
 		t.Fatalf("reserved id after clear = %q, want child-1 in the new epoch", got)
 	}
 
-	// Restoring the pre-clear ledger seeds the post-clear epoch's floor without
-	// reviving the old epoch's live handle.
+	// Restoring the pre-clear output record seeds the post-clear epoch's floor
+	// without reviving the old epoch's live handle.
 	if err := sess.Handle(context.Background(), interactive.LoadSession{SessionID: savedID}); err != nil {
 		t.Fatalf("load pre-clear session error = %v", err)
 	}
