@@ -18,7 +18,7 @@ func toRequestProviderMessages(messages []Message) ([]provider.Message, error) {
 		return nil, err
 	}
 	segments, _, status := scanSegmentChainShape(replay)
-	// Only a validated chain earns the boundary: a legacy or malformed chain
+	// Only a validated chain earns the boundary: a missing or malformed chain
 	// leaves the request unmarked.
 	if status != chainValid {
 		return out, nil

@@ -610,7 +610,7 @@ func hasMarker(messages []Message) bool {
 	return false
 }
 
-// TestCompactionElisionStatefulMainSkipsButArchives is the D8 case: a stateful
+// TestCompactionElisionStatefulMainSkipsButArchives proves a stateful
 // main provider with a non-stateful fallback keeps full bodies yet still
 // archives the results compaction removes.
 func TestCompactionElisionStatefulMainSkipsButArchives(t *testing.T) {

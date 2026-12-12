@@ -2,6 +2,7 @@ package config
 
 import (
 	"fmt"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -79,6 +80,31 @@ func TestCompactionSegmentsProjectLayerFieldMerge(t *testing.T) {
 				t.Fatalf("context_management.compaction_segments = %+v, want %+v", got, tt.want)
 			}
 		})
+	}
+}
+
+// TestCompactionSegmentsLayeredMerge proves the global and project layers merge
+// per field: each layer overrides only the threshold it sets, and an untouched
+// threshold keeps its default.
+func TestCompactionSegmentsLayeredMerge(t *testing.T) {
+	dir := t.TempDir()
+	globalDir := filepath.Join(dir, ".config", "steiner")
+	mustMkdirAll(t, globalDir)
+	writeFile(t, filepath.Join(globalDir, "config.yaml"), "context_management:\n  compaction_segments:\n    max_count: 4\n")
+	writeProjectConfig(t, dir, "context_management:\n  compaction_segments:\n    max_chain_percent: 25\n")
+
+	cfg, err := Load(LoadOptions{
+		WorkingDir:   dir,
+		HomeDir:      dir,
+		Env:          map[string]string{},
+		ProjectTrust: ProjectTrustTrusted,
+	})
+	if err != nil {
+		t.Fatalf("Load() error = %v, want nil", err)
+	}
+	want := SegmentedCompactionPolicy{MaxSegments: 4, MaxChainPercent: 25, MaxPostCompactionPercent: 50}
+	if got := cfg.ContextManagement.CompactionSegments; got != want {
+		t.Fatalf("context_management.compaction_segments = %+v, want %+v", got, want)
 	}
 }
 

@@ -13,8 +13,8 @@ const (
 // DefaultSegmentedCompactionPolicy.
 type SegmentedCompactionPolicy struct {
 	MaxSegments              int     `yaml:"max_count"`                   // default 8, valid 1..64
-	MaxChainPercent          float64 `yaml:"max_chain_percent"`           // default 12.5, valid (0,100]; percent of the compaction budget (D15)
-	MaxPostCompactionPercent float64 `yaml:"max_post_compaction_percent"` // default 50, valid (0,100]; percent of the compaction budget (D15)
+	MaxChainPercent          float64 `yaml:"max_chain_percent"`           // default 12.5, valid (0,100]; percent of the compaction budget
+	MaxPostCompactionPercent float64 `yaml:"max_post_compaction_percent"` // default 50, valid (0,100]; percent of the compaction budget
 }
 
 // DefaultSegmentedCompactionPolicy returns the thresholds that apply when the

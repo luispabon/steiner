@@ -112,8 +112,8 @@ type segmentPlanPrep struct {
 }
 
 // prepareSegmentPlan decides the segmented shape of a stage and builds its
-// execution plan. A stage and its summarizer retry differ only in the retry
-// flag, so both adopt the same shape rules and request.
+// execution plan. A stage and its summarizer retry differ only in the Retry
+// input, so both adopt the same shape rules and request.
 func prepareSegmentPlan(ctx context.Context, req RunRequest, state RunState, in segmentPlanInput) (segmentPlanPrep, error) {
 	segment, err := segmentStageFor(ctx, req, state, in.Candidate, in.RetainedFit, in.Skills, in.Params, in.RequestBlock, in.Retry)
 	if err != nil {
