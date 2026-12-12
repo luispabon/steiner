@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"runtime"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -82,5 +83,13 @@ func TestWindowsBashSessionPreservesSentinelStatus(t *testing.T) {
 	want := "[" + bashStartupFlakeMessage + "]"
 	if got := bashSessionFailureNotice(runtime.GOOS, true, bashMarkerSeenOrUnknown(evidence), naturalExit, status, "cause"); got != want {
 		t.Errorf("notice = %q, want %q", got, want)
+	}
+	// The shell never printed the marker, so the command may still have run; the
+	// notice must not read as a harmless rerun instruction.
+	if !strings.Contains(want, "may have run partly or not at all") {
+		t.Errorf("notice = %q, must report that the command may have run", want)
+	}
+	if strings.Contains(want, "; re-run the command]") {
+		t.Errorf("notice = %q, must not instruct a blind rerun", want)
 	}
 }

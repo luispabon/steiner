@@ -18,7 +18,7 @@ import (
 // stdout marker and whose shell helper exited on its own with 0xC0000142 is
 // reclassified. Everything else keeps the generic session error.
 func TestBashSessionFailureNotice(t *testing.T) {
-	const wantMessage = "sandboxed bash failed to start (0xC0000142, a known intermittent Git for Windows startup failure under MXC); re-run the command"
+	const wantMessage = "sandboxed bash failed to start or exited with 0xC0000142 (a known intermittent Git for Windows startup failure under MXC); the command may have run partly or not at all, so check the workspace before re-running, and re-run only if repeating it is safe"
 	if bashStartupFlakeMessage != wantMessage {
 		t.Errorf("bashStartupFlakeMessage = %q, want %q", bashStartupFlakeMessage, wantMessage)
 	}
@@ -59,6 +59,30 @@ func TestBashSessionFailureNotice(t *testing.T) {
 				t.Errorf("bashSessionFailureNotice() = %q, want %q", got, tt.want)
 			}
 		})
+	}
+}
+
+// TestBashStartupFlakeNoticeDoesNotInstructBlindRerun pins the notice's honesty:
+// an absent marker leaves the command's outcome unknown, so the notice must
+// report that and require a state check rather than a bare re-run instruction.
+func TestBashStartupFlakeNoticeDoesNotInstructBlindRerun(t *testing.T) {
+	sentinel := uint32(bashStartupFlakeExit)
+	notice := bashSessionFailureNotice("windows", true, false, true, int(sentinel), "bash session: read stdout: EOF")
+
+	for _, want := range []string{
+		"failed to start or exited with 0xC0000142",
+		"may have run partly or not at all",
+		"check the workspace before re-running",
+		"re-run only if repeating it is safe",
+	} {
+		if !strings.Contains(notice, want) {
+			t.Errorf("notice = %q, missing %q", notice, want)
+		}
+	}
+	for _, unwanted := range []string{"retry", "; re-run the command]"} {
+		if strings.Contains(notice, unwanted) {
+			t.Errorf("notice = %q, must not contain %q", notice, unwanted)
+		}
 	}
 }
 
