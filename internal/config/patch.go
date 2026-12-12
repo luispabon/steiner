@@ -58,7 +58,14 @@ type codexPatch struct {
 }
 
 type contextManagementPatch struct {
-	ReadAnnotations *bool `yaml:"read_annotations"`
+	ReadAnnotations    *bool                    `yaml:"read_annotations"`
+	CompactionSegments *compactionSegmentsPatch `yaml:"compaction_segments"`
+}
+
+type compactionSegmentsPatch struct {
+	MaxSegments              *int     `yaml:"max_count"`
+	MaxChainPercent          *float64 `yaml:"max_chain_percent"`
+	MaxPostCompactionPercent *float64 `yaml:"max_post_compaction_percent"`
 }
 
 type tuiPatch struct {

@@ -80,7 +80,8 @@ func validBase() Config {
 			File:  "steiner.log",
 		},
 		ContextManagement: ContextManagementConfig{
-			ReadAnnotations: true,
+			ReadAnnotations:    true,
+			CompactionSegments: DefaultSegmentedCompactionPolicy(),
 		},
 		Modes: ModesConfig{
 			Default: ExecutionModeBuild,
@@ -1208,7 +1209,8 @@ func TestSearchConfigValidation(t *testing.T) {
 					File:  "steiner.log",
 				},
 				ContextManagement: ContextManagementConfig{
-					ReadAnnotations: true,
+					ReadAnnotations:    true,
+					CompactionSegments: DefaultSegmentedCompactionPolicy(),
 				},
 				Search: SearchConfig{
 					Backend:     tt.backend,

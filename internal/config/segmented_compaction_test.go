@@ -14,8 +14,8 @@ func TestSegmentedCompactionPolicyDefaults(t *testing.T) {
 		MaxChainPercent:          12.5,
 		MaxPostCompactionPercent: 50,
 	}
-	if got := defaultSegmentedCompactionPolicy(); got != want {
-		t.Fatalf("defaultSegmentedCompactionPolicy() = %+v, want %+v", got, want)
+	if got := DefaultSegmentedCompactionPolicy(); got != want {
+		t.Fatalf("DefaultSegmentedCompactionPolicy() = %+v, want %+v", got, want)
 	}
 
 	var zero SegmentedCompactionPolicy
@@ -41,7 +41,7 @@ func TestSegmentedCompactionPolicyParsing(t *testing.T) {
 	}{
 		{
 			name: "unset keeps defaults",
-			want: defaultSegmentedCompactionPolicy(),
+			want: DefaultSegmentedCompactionPolicy(),
 		},
 		{
 			name: "blank values keep defaults",
@@ -51,13 +51,13 @@ func TestSegmentedCompactionPolicyParsing(t *testing.T) {
 				SegmentMaxChainPercentEnv: " ",
 				SegmentMaxPostPercentEnv:  "",
 			},
-			want: defaultSegmentedCompactionPolicy(),
+			want: DefaultSegmentedCompactionPolicy(),
 		},
 		{
 			name: "enabled true",
 			env:  map[string]string{SegmentedCompactionEnv: "true"},
 			want: func() SegmentedCompactionPolicy {
-				p := defaultSegmentedCompactionPolicy()
+				p := DefaultSegmentedCompactionPolicy()
 				p.Enabled = true
 				return p
 			}(),
@@ -66,7 +66,7 @@ func TestSegmentedCompactionPolicyParsing(t *testing.T) {
 			name: "enabled 1 with surrounding space",
 			env:  map[string]string{SegmentedCompactionEnv: " 1 "},
 			want: func() SegmentedCompactionPolicy {
-				p := defaultSegmentedCompactionPolicy()
+				p := DefaultSegmentedCompactionPolicy()
 				p.Enabled = true
 				return p
 			}(),
@@ -74,7 +74,7 @@ func TestSegmentedCompactionPolicyParsing(t *testing.T) {
 		{
 			name: "enabled 0",
 			env:  map[string]string{SegmentedCompactionEnv: "0"},
-			want: defaultSegmentedCompactionPolicy(),
+			want: DefaultSegmentedCompactionPolicy(),
 		},
 		{
 			name: "all thresholds overridden",
@@ -95,7 +95,7 @@ func TestSegmentedCompactionPolicyParsing(t *testing.T) {
 			name: "lower count bound",
 			env:  map[string]string{SegmentMaxCountEnv: "1"},
 			want: func() SegmentedCompactionPolicy {
-				p := defaultSegmentedCompactionPolicy()
+				p := DefaultSegmentedCompactionPolicy()
 				p.MaxSegments = 1
 				return p
 			}(),
@@ -104,7 +104,7 @@ func TestSegmentedCompactionPolicyParsing(t *testing.T) {
 			name: "upper count bound",
 			env:  map[string]string{SegmentMaxCountEnv: "64"},
 			want: func() SegmentedCompactionPolicy {
-				p := defaultSegmentedCompactionPolicy()
+				p := DefaultSegmentedCompactionPolicy()
 				p.MaxSegments = 64
 				return p
 			}(),
@@ -113,7 +113,7 @@ func TestSegmentedCompactionPolicyParsing(t *testing.T) {
 			name: "upper percent bound",
 			env:  map[string]string{SegmentMaxChainPercentEnv: "100", SegmentMaxPostPercentEnv: "100"},
 			want: func() SegmentedCompactionPolicy {
-				p := defaultSegmentedCompactionPolicy()
+				p := DefaultSegmentedCompactionPolicy()
 				p.MaxChainPercent = 100
 				p.MaxPostCompactionPercent = 100
 				return p
@@ -123,7 +123,7 @@ func TestSegmentedCompactionPolicyParsing(t *testing.T) {
 			name: "tiny positive percent",
 			env:  map[string]string{SegmentMaxChainPercentEnv: "0.01", SegmentMaxPostPercentEnv: "1e-09"},
 			want: func() SegmentedCompactionPolicy {
-				p := defaultSegmentedCompactionPolicy()
+				p := DefaultSegmentedCompactionPolicy()
 				p.MaxChainPercent = 0.01
 				p.MaxPostCompactionPercent = 1e-09
 				return p
@@ -289,7 +289,7 @@ func TestSegmentedCompactionEnvDistListsPolicyEnvNames(t *testing.T) {
 	if err != nil {
 		t.Fatalf("parse .env.dist values: %v", err)
 	}
-	if want := defaultSegmentedCompactionPolicy(); got != want {
+	if want := DefaultSegmentedCompactionPolicy(); got != want {
 		t.Fatalf(".env.dist defaults parse to %+v, want %+v", got, want)
 	}
 }

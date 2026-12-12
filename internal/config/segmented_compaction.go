@@ -29,19 +29,21 @@ const (
 )
 
 // SegmentedCompactionPolicy configures the experimental immutable summary
-// segment compaction (#1042). The zero value disables it. The fields are read
-// from the environment only, through ParseSegmentedCompactionPolicy, so they
-// are not part of the configuration file surface.
+// segment compaction (#1042). The zero value disables it. Config files set the
+// thresholds through context_management.compaction_segments; Enabled is
+// environment-only (ParseSegmentedCompactionPolicy), so a config file cannot
+// turn the feature on by itself.
 type SegmentedCompactionPolicy struct {
-	Enabled                  bool
-	MaxSegments              int     // default 8, valid 1..64
-	MaxChainPercent          float64 // default 12.5, valid (0,100]; percent of the compaction budget (D15)
-	MaxPostCompactionPercent float64 // default 50, valid (0,100]; percent of the compaction budget (D15)
+	Enabled                  bool    `yaml:"-"`
+	MaxSegments              int     `yaml:"max_count"`                   // default 8, valid 1..64
+	MaxChainPercent          float64 `yaml:"max_chain_percent"`           // default 12.5, valid (0,100]; percent of the compaction budget (D15)
+	MaxPostCompactionPercent float64 `yaml:"max_post_compaction_percent"` // default 50, valid (0,100]; percent of the compaction budget (D15)
 }
 
-// defaultSegmentedCompactionPolicy returns the policy that applies when no
-// environment overrides are set: disabled, with the documented thresholds.
-func defaultSegmentedCompactionPolicy() SegmentedCompactionPolicy {
+// DefaultSegmentedCompactionPolicy returns the policy that applies when no
+// environment or config overrides are set: disabled, with the documented
+// thresholds.
+func DefaultSegmentedCompactionPolicy() SegmentedCompactionPolicy {
 	return SegmentedCompactionPolicy{
 		MaxSegments:              defaultSegmentMaxCount,
 		MaxChainPercent:          defaultSegmentMaxChainPercent,
@@ -54,7 +56,7 @@ func defaultSegmentedCompactionPolicy() SegmentedCompactionPolicy {
 // even when Enabled is false, so a bad value fails startup rather than the first
 // compaction.
 func ParseSegmentedCompactionPolicy(lookup func(string) (string, bool)) (SegmentedCompactionPolicy, error) {
-	policy := defaultSegmentedCompactionPolicy()
+	policy := DefaultSegmentedCompactionPolicy()
 
 	if v, ok := envValue(lookup, SegmentedCompactionEnv); ok {
 		enabled, err := strconv.ParseBool(v)
