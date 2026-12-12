@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -452,7 +453,8 @@ func TestMXCProtectedResolveCreatesMissingCacheDir(t *testing.T) {
 	if err != nil {
 		t.Fatalf("stat created cache dir: %v", err)
 	}
-	if info.Mode().Perm() != 0o700 {
+	// Windows has no Unix permission bits to assert.
+	if runtime.GOOS != "windows" && info.Mode().Perm() != 0o700 {
 		t.Errorf("cache dir mode = %o, want 700", info.Mode().Perm())
 	}
 }

@@ -46,8 +46,8 @@ func runSelftestOutcome(t *testing.T, tc selftestOutcome) {
 		if errors.Is(err, ErrSandboxConfigConflict) {
 			t.Fatalf("error = %v, must not be ErrSandboxConfigConflict", err)
 		}
-		if !strings.Contains(err.Error(), h.probePath()) {
-			t.Fatalf("error = %v, want the probe path %q", err, h.probePath())
+		if !strings.Contains(err.Error(), h.probePathQuoted()) {
+			t.Fatalf("error = %v, want the quoted probe path %s", err, h.probePathQuoted())
 		}
 		if tc.wantIs != nil && !errors.Is(err, tc.wantIs) {
 			t.Fatalf("error = %v, want it to wrap %v", err, tc.wantIs)

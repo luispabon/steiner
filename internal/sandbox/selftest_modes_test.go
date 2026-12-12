@@ -160,8 +160,8 @@ func TestSelfTest_WriteWrapFailure(t *testing.T) {
 	if !errors.Is(err, ErrSandboxSelfTest) || !errors.Is(err, errBoom) {
 		t.Fatalf("selfTestWith() error = %v, want ErrSandboxSelfTest wrapping the wrap failure", err)
 	}
-	if !strings.Contains(err.Error(), h.probePath()) {
-		t.Fatalf("error = %v, want the probe path", err)
+	if !strings.Contains(err.Error(), h.probePathQuoted()) {
+		t.Fatalf("error = %v, want the quoted probe path %s", err, h.probePathQuoted())
 	}
 	if len(h.holds) != 0 || len(h.held) != 0 {
 		t.Fatalf("holds = %d/%d, want none for a launch that never attested", len(h.holds), len(h.held))
