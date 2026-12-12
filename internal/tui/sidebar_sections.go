@@ -38,6 +38,9 @@ func (s sidebarState) staticPrefixLines(width int) []string {
 	lines := append([]string{}, s.brandLines(width)...)
 	lines = append(lines, lipgloss.NewStyle().Background(lipgloss.Color(s.styles.Palette.SidebarBG)).Render(""))
 	lines = append(lines, s.separatorLine(width))
+	if s.oneshotPhase != "" {
+		lines = append(lines, "", s.oneshotPhaseLine(width))
+	}
 	lines = append(lines, s.modelSection(width)...)
 	lines = append(lines, s.contextSection(width)...)
 	lines = append(lines, s.statusSection(width)...)
@@ -78,9 +81,6 @@ func (s sidebarState) staticLines(width int) []string {
 	lines := s.staticPrefixLines(width)
 	lines = append(lines, s.subAgentsSection(width)...)
 	lines = append(lines, s.performanceSection(width)...)
-	if s.oneshotPhase != "" {
-		lines = append(lines, s.oneshotSection(width)...)
-	}
 	lines = append(lines, s.repositorySection(width)...)
 	lines = append(lines, "", cardLabel(fmt.Sprintf("modified files · %d", len(s.modifiedFiles)), s.styles))
 	return lines
@@ -372,11 +372,23 @@ func formatTPS(tps float64) string {
 
 }
 
-// oneshotSection renders the oneshot phase in the sidebar.
-func (s sidebarState) oneshotSection(_ int) []string {
-	title := fmt.Sprintf("Oneshot - %s", s.oneshotPhase)
-	return []string{
-		"",
-		cardLabel(title, s.styles),
-	}
+// oneshotPhaseLine renders the centered oneshot phase indicator that sits
+// below the mode separator and its blank row: the bold accent ONESHOT label,
+// the normal-weight accent marker, then the bold white uppercase stage. The
+// line is left-padded by half its remaining width to center it, and the stage
+// is cell-truncated to the row width, so the line never wraps.
+func (s sidebarState) oneshotPhaseLine(width int) string {
+	const label, marker = "ONESHOT", "  ▸  "
+	bg := lipgloss.Color(s.styles.Palette.SidebarBG)
+	phase := truncateRunes(strings.ToUpper(strings.TrimSpace(s.oneshotPhase)), width-lipgloss.Width(label+marker))
+	contentWidth := lipgloss.Width(label + marker + phase)
+	pad := lipgloss.NewStyle().Background(bg).Render(strings.Repeat(" ", max(0, (width-contentWidth)/2)))
+	return pad +
+		s.styles.CardLabel.Background(bg).Render(label) +
+		s.styles.Accent.Background(bg).Render(marker) +
+		lipgloss.NewStyle().
+			Foreground(lipgloss.Color(theme.Fg)).
+			Bold(true).
+			Background(bg).
+			Render(phase)
 }
