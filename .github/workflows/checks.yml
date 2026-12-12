@@ -432,11 +432,12 @@ jobs:
       - name: Probe unprivileged bubblewrap
         run: bwrap --ro-bind / / true
 
-      - name: Test scoped oneshot worktree bubblewrap
+      - name: Test bubblewrap sandbox launches
         shell: bash
         run: |
           set -euo pipefail
           test_cases=(
+            'cmd/steiner:TestSandboxCheckLiveBubblewrap'
             'internal/sandbox:TestWrapCommand_ScopedOneshotWorktree'
             'internal/oneshot:TestOneshotWorktreeCommitSucceeds'
           )
