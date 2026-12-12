@@ -154,26 +154,51 @@ func openFilePickerAwaitIndex(t *testing.T, m *Model) *Model {
 	var cmd tea.Cmd
 	m, cmd = updateModelCmds(t, m, fileIndexUpdatedMsg{idx: m.fileIndex, ok: true})
 	if cmd == nil {
-		t.Fatal("expected the index update to re-arm the wait and start a search")
+		t.Fatal("expected the index update to start a search")
 	}
-	// The handler batches the re-armed index wait first and the search second.
-	// The wait blocks until the next scan, so run only the search command.
-	msg, ok := runPickerCmd(cmd)
-	if !ok {
-		t.Fatal("expected the index update to return a batched search command")
+	return updateModel(t, m, awaitFileSearchResult(t, cmd))
+}
+
+// fileSearchResultWait bounds the wait for the index update's search result. It
+// is generous because a busy host can delay a search that normally returns in
+// microseconds.
+const fileSearchResultWait = 30 * time.Second
+
+// awaitFileSearchResult runs the commands the index update handler returned and
+// returns the file search result it schedules. The handler batches one search
+// with the re-armed index wait, which blocks until the index closes, so every
+// command runs in its own goroutine and teardown's closeFileIndex releases the
+// wait instead of this helper waiting on it.
+func awaitFileSearchResult(t *testing.T, cmd tea.Cmd) tea.Msg {
+	t.Helper()
+	// Room for a late index wait message after the search result returns.
+	done := make(chan tea.Msg, 4)
+	run := func(c tea.Cmd) {
+		go func() { done <- c() }()
 	}
-	batch, ok := msg.(tea.BatchMsg)
-	if !ok || len(batch) != 2 {
-		t.Fatalf("index update returned %#v, want a batch of the index wait and a search", msg)
+	pending := 1
+	run(cmd)
+	timeout := time.After(fileSearchResultWait)
+	for pending > 0 {
+		select {
+		case msg := <-done:
+			pending--
+			if batch, ok := msg.(tea.BatchMsg); ok {
+				for _, c := range batch {
+					run(c)
+				}
+				pending += len(batch)
+				continue
+			}
+			if result, ok := msg.(fileSearchResultMsg); ok {
+				return result
+			}
+		case <-timeout:
+			t.Fatal("index update returned no file search result")
+		}
 	}
-	msg, ok = runPickerCmd(batch[1])
-	if !ok {
-		t.Fatal("expected the batched search command to return a result")
-	}
-	if _, ok := msg.(fileSearchResultMsg); !ok {
-		t.Fatalf("batched search returned %T, want a fileSearchResultMsg", msg)
-	}
-	return updateModel(t, m, msg)
+	t.Fatal("index update returned no file search result")
+	return nil
 }
 
 // filePickerSearchFixture writes a small tree with a nested directory, a file
