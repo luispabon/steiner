@@ -11,6 +11,7 @@ import (
 )
 
 func TestDeleteMergedDelegatedBranch(t *testing.T) {
+	t.Parallel()
 	root := setupLocalGitRepo(t)
 	// The three same-commit branches are created in one ref transaction; only
 	// the unmerged branch needs a commit of its own.
@@ -65,6 +66,7 @@ func updateRefsFromStdin(t *testing.T, root, input string) {
 }
 
 func TestDeleteMergedDelegatedBranchGuardsTargetAndMissingRefs(t *testing.T) {
+	t.Parallel()
 	root := setupLocalGitRepo(t)
 	runGitTest(t, root, "branch", "delegate/test/merged", "main")
 	targetOID, err := resolveGitRef(context.Background(), root, "refs/heads/main")
@@ -95,6 +97,7 @@ func TestDeleteMergedDelegatedBranchGuardsTargetAndMissingRefs(t *testing.T) {
 }
 
 func TestDeleteMergedDelegatedBranchRejectsSymbolicRefs(t *testing.T) {
+	t.Parallel()
 	root := setupLocalGitRepo(t)
 	runGitTest(t, root, "branch", "delegate/test/merged", "main")
 	runGitTest(t, root, "symbolic-ref", "refs/heads/target-alias", "refs/heads/main")
@@ -129,6 +132,7 @@ func TestDeleteMergedDelegatedBranchRejectsSymbolicRefs(t *testing.T) {
 }
 
 func TestDeleteMergedDelegatedBranchPausedAttachedWorktree(t *testing.T) {
+	t.Parallel()
 	root := setupLocalGitRepo(t)
 	runGitTest(t, root, "branch", "delegate/test/merged", "main")
 	runGitTest(t, root, "branch", "other", "main")
@@ -147,6 +151,7 @@ func TestDeleteMergedDelegatedBranchPausedAttachedWorktree(t *testing.T) {
 }
 
 func TestDeleteMergedDelegatedBranchPausedDetachedWorktree(t *testing.T) {
+	t.Parallel()
 	root := setupLocalGitRepo(t)
 	runGitTest(t, root, "branch", "delegate/test/merged", "main")
 	worktree := filepath.Join(t.TempDir(), "detached")
@@ -164,6 +169,7 @@ func TestDeleteMergedDelegatedBranchPausedDetachedWorktree(t *testing.T) {
 }
 
 func TestDelegatedBranchCleanupScopeGuard(t *testing.T) {
+	t.Parallel()
 	root := setupLocalGitRepo(t)
 	runGitTest(t, root, "branch", "delegate/test/merged", "main")
 	collector := newDelegatedBranchCollector()
