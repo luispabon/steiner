@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"os/exec"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -38,18 +39,29 @@ func TestMXCWrapPausedAfterEnsureTmpBlocksCleanup(t *testing.T) {
 	s, files, tmpDir := mxcLifecycleSession(t)
 	entered := make(chan struct{})
 	resume := make(chan struct{})
+	realRoot := s.root
+	// MXC grants are Windows paths, so grant construction rejects a POSIX
+	// session root before it reaches any grant entry. Only the grant step sees
+	// the fixture root; the real root comes back before validation so the
+	// deferred teardown still owns and removes the real tmp dir.
+	grantRoot := realRoot
+	if runtime.GOOS != "windows" {
+		grantRoot = mxcWrapTestRoot
+	}
 	d := barrierDeps(func(*Sandbox) (bool, error) {
 		close(entered)
 		<-resume
+		s.root = grantRoot
 		return true, nil
 	})
-	// A read-only wrap reads the plan dirs after the pause and before it grants
-	// anything, so the hook below observes the resumed wrap where a grant failure
-	// happens and records that the tmp dir survived until then. Grant syntax is
-	// Windows absolute paths, so a plan dir that is not one fails the wrap on
-	// every host rather than only where the session root is not a Windows path.
+	// A read-only wrap reads the plan dirs after the pause and after it captures
+	// the project root, so the hook below observes the resumed wrap at its grant
+	// step, records that the tmp dir survived until then, restores the real root
+	// for the rest of the wrap, and returns a plan dir that is not a Windows
+	// absolute path, which fails that grant step the same way on every host.
 	tmpDirAtGrants := false
 	d.deps.PlanDirs = func(string) []string {
+		s.root = realRoot
 		_, statErr := os.Lstat(tmpDir)
 		tmpDirAtGrants = statErr == nil
 		return []string{"relative-plan-dir"}
@@ -78,8 +90,8 @@ func TestMXCWrapPausedAfterEnsureTmpBlocksCleanup(t *testing.T) {
 	if resumedErr == nil {
 		t.Fatal("the resumed wrap succeeded, want its grant failure")
 	}
-	if !strings.Contains(resumedErr.Error(), "mxc grants") {
-		t.Errorf("the resumed wrap failed with %v, want its grant failure", resumedErr)
+	if !strings.Contains(resumedErr.Error(), "mxc grants plan writable dir") {
+		t.Errorf("the resumed wrap failed with %v, want its plan grant failure", resumedErr)
 	}
 	if !tmpDirAtGrants {
 		t.Error("the resumed wrap reached its grants after the tmp dir it was admitted for was gone")
