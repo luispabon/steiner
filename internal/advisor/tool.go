@@ -132,6 +132,17 @@ func NewSharedState() *SharedState {
 	return &SharedState{}
 }
 
+// ResetUses zeroes the shared use counter so every handler built from this
+// state afterwards starts a fresh Config.MaxUsesPerRun allowance. Only the use
+// counter is cleared: cache-prefix and reduction-ledger state stay in place.
+// The reset takes the same mutex the reservation in handlerState.handle uses,
+// so it is safe against concurrent handlers sharing the state.
+func (s *SharedState) ResetUses() {
+	s.mu.Lock()
+	s.uses = 0
+	s.mu.Unlock()
+}
+
 // NewHandler returns a fresh advisor handler backed by deps.SharedState, or a
 // private one when deps.SharedState is nil.
 func NewHandler(deps HandlerDeps) func(context.Context, map[string]any) (any, error) {

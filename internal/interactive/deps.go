@@ -138,7 +138,14 @@ type Dependencies struct {
 	// OnEffectiveAssignmentsChanged is called after a successful model or
 	// profile switch with the new effective assignments.
 	OnEffectiveAssignmentsChanged func(config.EffectiveModelAssignments)
-	DelegateCanceller             DelegateCanceller
+	// ResetAdvisorUses resets the runtime-wide advisor use counter for a fresh
+	// conversation budget. The session calls it once per accepted replacement
+	// that starts a new budget: a clear, or a load whose session ID differs from
+	// the current one. It runs under the session mutex after the replacement
+	// guard passed, so the replaced driver admits no work and no parent advisor
+	// handler can reserve a use across the reset. Nil skips the reset.
+	ResetAdvisorUses  func()
+	DelegateCanceller DelegateCanceller
 	// ImageStore scopes image registrations to the active conversation. cmd/steiner
 	// wires it; nil disables session-scoped image storage.
 	ImageStore imageSessionStore
