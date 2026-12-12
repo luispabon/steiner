@@ -7,7 +7,9 @@ import (
 	"os/exec"
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 )
 
 // mxcLifecycleSession builds a session whose tmp dir lock and runtime holds are
@@ -37,8 +39,15 @@ func barrierDeps(f func(*Sandbox) (bool, error)) *mxcTestDeps {
 // own failure may then perform the single deferred teardown.
 func TestMXCWrapPausedAfterEnsureTmpBlocksCleanup(t *testing.T) {
 	s, files, tmpDir := mxcLifecycleSession(t)
+	// wrapDeadline bounds every wait on the paused wrap. It is generous enough
+	// for a loaded host yet finite, so a regression reports instead of hanging.
+	const wrapDeadline = 30 * time.Second
 	entered := make(chan struct{})
 	resume := make(chan struct{})
+	var releaseOnce sync.Once
+	// release resumes the paused hook exactly once, whether the resume is the
+	// normal one, an early failure or the cleanup join.
+	release := func() { releaseOnce.Do(func() { close(resume) }) }
 	realRoot := s.root
 	// MXC grants are Windows paths, so grant construction rejects a POSIX
 	// session root before it reaches any grant entry. Only the grant step sees
@@ -66,12 +75,64 @@ func TestMXCWrapPausedAfterEnsureTmpBlocksCleanup(t *testing.T) {
 		tmpDirAtGrants = statErr == nil
 		return []string{"relative-plan-dir"}
 	}
-	done := make(chan error, 1)
+	type wrapResult struct {
+		cmd *exec.Cmd
+		err error
+	}
+	done := make(chan wrapResult, 1)
+	finished := make(chan struct{})
 	go func() {
-		_, err := s.wrapMXCWith(exec.CommandContext(context.Background(), "bash"), true, nil, d.deps)
-		done <- err
+		cmd, err := s.wrapMXCWith(exec.CommandContext(context.Background(), "bash"), true, nil, d.deps)
+		done <- wrapResult{cmd: cmd, err: err}
+		close(finished)
 	}()
-	<-entered
+	// waitFinished reports whether the worker finished within the deadline.
+	waitFinished := func(deadline time.Duration) bool {
+		select {
+		case <-finished:
+			return true
+		case <-time.After(deadline):
+			return false
+		}
+	}
+	// join records the one result of a finished worker. A wrap that
+	// unexpectedly succeeded has handed its owner to a sealed policy, so
+	// releasing it here keeps the single teardown reachable instead of
+	// abandoning the owner.
+	var (
+		resumed  wrapResult
+		received bool
+	)
+	join := func() wrapResult {
+		if received {
+			return resumed
+		}
+		resumed, received = <-done, true
+		if resumed.err == nil && resumed.cmd != nil {
+			s.ReleaseCommandResources(resumed.cmd)
+		}
+		return resumed
+	}
+	// This cleanup runs before the session's own cleanups, so the worker is
+	// joined before the session resources it uses go away.
+	t.Cleanup(func() {
+		release()
+		if !waitFinished(wrapDeadline) {
+			t.Errorf("the paused wrap did not finish within %s of the resume", wrapDeadline)
+			return
+		}
+		join()
+	})
+
+	select {
+	case <-entered:
+	case <-finished:
+		release()
+		t.Fatalf("the wrap returned %v before it paused at its tmp check", join().err)
+	case <-time.After(wrapDeadline):
+		release()
+		t.Fatalf("the wrap did not pause at its tmp check within %s", wrapDeadline)
+	}
 
 	err := s.Cleanup()
 	if !errors.Is(err, ErrSandboxCleanup) {
@@ -85,8 +146,11 @@ func TestMXCWrapPausedAfterEnsureTmpBlocksCleanup(t *testing.T) {
 		t.Errorf("wrap after Cleanup started = %v, want errSandboxClosed", err)
 	}
 
-	close(resume)
-	resumedErr := <-done
+	release()
+	if !waitFinished(wrapDeadline) {
+		t.Fatalf("the resumed wrap did not finish within %s", wrapDeadline)
+	}
+	resumedErr := join().err
 	if resumedErr == nil {
 		t.Fatal("the resumed wrap succeeded, want its grant failure")
 	}
