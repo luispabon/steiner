@@ -31,6 +31,12 @@ func scopeProviderEvents(p provider.Provider, agentID string, agentType AgentTyp
 	})
 }
 
+// traceStore returns the handler's runtime trace store, or nil when the handler
+// was built without a supervisor.
+func (d SubAgentHandlerDeps) traceStore() *toolCallTraceStore {
+	return d.Supervisor.traceStore()
+}
+
 // ensureSupervisor defaults the controller and supervisor when the caller did
 // not inject runtime-scoped ones. It never mints a group scope: only a run
 // stream seals and releases scopes, so a handler without one rejects named
@@ -175,7 +181,7 @@ func runRegisteredDelegate(
 			return finishCancelledBeforeDispatch(sub, spec, plan, decorate)
 		},
 		func() {
-			removeAndCloseToolCallTraceWriter(spec.AgentID)
+			sub.traceStore().removeAndClose(spec.AgentID)
 			cleanupRegistrationWorktreeHost(spec.AgentType, sub.WorkDir, plan.worktree, sub.HostGitOptions)
 		},
 	)
@@ -207,7 +213,7 @@ func executeRegisteredDelegate(
 	if remediation != nil {
 		opts = append(opts, WithRemediation(remediation))
 	}
-	result, state, runUsage, err := SpawnDelegate(childCtx, spec, req, deps.Runner, deps.Events, deps.TraceLogger, opts...)
+	result, state, runUsage, err := SpawnDelegate(withToolCallTraceStore(childCtx, deps.traceStore()), spec, req, deps.Runner, deps.Events, deps.TraceLogger, opts...)
 	if err == nil && deps.SessionStore != nil {
 		if saveChildSession(deps.SessionStore, spec, req, state, runUsage, remediation) {
 			markResultPersisted(&result)
@@ -241,7 +247,7 @@ func finishCancelledBeforeDispatch(
 	plan *delegatePlan,
 	decorate func(tool.ExecutionResult) tool.ExecutionResult,
 ) tool.ExecutionResult {
-	removeAndCloseToolCallTraceWriter(spec.AgentID)
+	deps.traceStore().removeAndClose(spec.AgentID)
 	emitDelegateStopped(deps.Events, spec, spec.AgentType)
 	result := cancelledBeforeDispatchResult(spec.AgentID)
 	result = decorate(result)

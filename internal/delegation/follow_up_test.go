@@ -1778,15 +1778,16 @@ func TestFollowUpHandler_CountsAttemptsTowardCeiling(t *testing.T) {
 func TestFollowUpHandler_TracesToolCallsAfterFirstRunClosedWriter(t *testing.T) {
 	traceRoot := t.TempDir()
 	const agentID = "child-trace-fu"
-	writer := newToolCallTraceWriter(traceRoot, agentID, "sess-fu")
+	sup := NewSupervisor(SupervisorOptions{MaxParallel: 1})
+	traces := sup.traceStore()
+	writer := traces.newWriter(traceRoot, agentID, "sess-fu")
 	if writer == nil {
-		t.Fatal("newToolCallTraceWriter returned nil")
+		t.Fatal("newWriter returned nil")
 	}
-	registerToolCallTraceWriter(agentID, writer)
-	t.Cleanup(func() { removeAndCloseToolCallTraceWriter(agentID) })
+	t.Cleanup(func() { traces.removeAndClose(agentID) })
 	// First run ends: SpawnDelegate reads counters and closes the writer.
-	if fields := toolCallTraceFields(agentID); fields == nil {
-		t.Fatal("toolCallTraceFields returned nil for registered writer")
+	if fields := traces.fields(agentID); fields == nil {
+		t.Fatal("fields returned nil for registered writer")
 	}
 
 	store := NewSessionStore()
@@ -1804,6 +1805,7 @@ func TestFollowUpHandler_TracesToolCallsAfterFirstRunClosedWriter(t *testing.T) 
 	handler := NewFollowUpHandler(SubAgentHandlerDeps{
 		SubAgentCfg:  config.SubAgentConfig{MaxTurns: 5, MaxTokens: 50, MaxFollowUps: 100},
 		SessionStore: store,
+		Supervisor:   sup,
 		Runner: &mockRunner{runFunc: func(_ context.Context, req agent.RunRequest) (agent.RunState, error) {
 			now := time.Now()
 			req.Events.Emit(output.Event{Timestamp: now, Payload: output.ToolCallStartedEvent{Turn: 2, Tool: "read", CallID: "c1"}})

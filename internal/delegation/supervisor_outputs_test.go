@@ -307,25 +307,24 @@ func TestOutputRecordDroppedWithScope(t *testing.T) {
 	}
 }
 
-func TestSeedSubAgentOutputsReplacesRecordsAndRaisesCounter(t *testing.T) {
-	base := agentCounter.Load()
+func TestSeedSubAgentOutputsReplacesRecordsAndRaisesSequence(t *testing.T) {
 	s := NewSupervisor(SupervisorOptions{MaxParallel: 1})
 	scope := newOutputScope(s)
 	id := func(seq uint64) string { return fmt.Sprintf("child-%d", seq) }
 
 	s.SeedSubAgentOutputs(scope, agent.SubAgentOutputLedger{
 		Version:      agent.SubAgentOutputLedgerVersion,
-		LastAgentSeq: base + 12,
+		LastAgentSeq: 12,
 		Records: []agent.SubAgentOutput{
-			{AgentID: id(base + 9), Status: agent.SubAgentOutputPending},
-			{AgentID: id(base + 4), Status: string(StatusComplete), Output: "restored"},
+			{AgentID: id(9), Status: agent.SubAgentOutputPending},
+			{AgentID: id(4), Status: string(StatusComplete), Output: "restored"},
 		},
 	})
 	got := outputsSnapshot(t, s, scope)
-	if got.LastAgentSeq != base+12 {
-		t.Fatalf("seeded LastAgentSeq = %d, want %d", got.LastAgentSeq, base+12)
+	if got.LastAgentSeq != 12 {
+		t.Fatalf("seeded LastAgentSeq = %d, want 12", got.LastAgentSeq)
 	}
-	if len(got.Records) != 2 || got.Records[0].AgentID != id(base+4) || got.Records[1].AgentID != id(base+9) {
+	if len(got.Records) != 2 || got.Records[0].AgentID != id(4) || got.Records[1].AgentID != id(9) {
 		t.Fatalf("seeded records = %+v", got.Records)
 	}
 	if got.Records[0].Output != "restored" {
@@ -334,51 +333,49 @@ func TestSeedSubAgentOutputsReplacesRecordsAndRaisesCounter(t *testing.T) {
 	if got.Records[1].Status != agent.SubAgentOutputLost {
 		t.Fatalf("seeded pending status = %q, want the lost completion status", got.Records[1].Status)
 	}
-	if next := mintAgentID(t); next != id(base+13) {
-		t.Fatalf("next agent ID = %q, want %q", next, id(base+13))
+	if next := s.ReserveAgentID(SubAgentToolName); next != id(13) {
+		t.Fatalf("next agent ID = %q, want %q", next, id(13))
 	}
 
 	s.SeedSubAgentOutputs(scope, agent.SubAgentOutputLedger{
 		Version:      agent.SubAgentOutputLedgerVersion,
-		LastAgentSeq: base + 2,
-		Records:      []agent.SubAgentOutput{{AgentID: id(base + 2), Status: agent.SubAgentOutputPending}},
+		LastAgentSeq: 2,
+		Records:      []agent.SubAgentOutput{{AgentID: id(2), Status: agent.SubAgentOutputPending}},
 	})
 	got = outputsSnapshot(t, s, scope)
-	if len(got.Records) != 1 || got.Records[0].AgentID != id(base+2) {
+	if len(got.Records) != 1 || got.Records[0].AgentID != id(2) {
 		t.Fatalf("records after reseed = %+v", got.Records)
 	}
 	if got.Records[0].Status != agent.SubAgentOutputLost {
 		t.Fatalf("reseeded pending status = %q, want the lost completion status", got.Records[0].Status)
 	}
-	if got.LastAgentSeq != base+13 {
-		t.Fatalf("lower seed lowered the counter to %d, want %d", got.LastAgentSeq, base+13)
+	if got.LastAgentSeq != 13 {
+		t.Fatalf("lower seed lowered the sequence to %d, want 13", got.LastAgentSeq)
 	}
 
 	s.SeedSubAgentOutputs(scope, agent.SubAgentOutputLedger{
 		Version:      agent.SubAgentOutputLedgerVersion,
-		LastAgentSeq: base + 3,
-		Records:      []agent.SubAgentOutput{{AgentID: id(base + 20), Status: agent.SubAgentOutputPending}},
+		LastAgentSeq: 3,
+		Records:      []agent.SubAgentOutput{{AgentID: id(20), Status: agent.SubAgentOutputPending}},
 	})
-	if got := outputsSnapshot(t, s, scope).LastAgentSeq; got != base+20 {
-		t.Fatalf("record sequence did not raise the counter: %d, want %d", got, base+20)
+	if got := outputsSnapshot(t, s, scope).LastAgentSeq; got != 20 {
+		t.Fatalf("record sequence did not raise the sequence: %d, want 20", got)
 	}
 
-	s.SeedSubAgentOutputs("unknown-scope", agent.SubAgentOutputLedger{LastAgentSeq: base + 25})
+	// A scope this runtime does not hold seeds no records and no sequence: the
+	// receiver stays at 20 and the next reservation is child-21.
+	s.SeedSubAgentOutputs("unknown-scope", agent.SubAgentOutputLedger{LastAgentSeq: 25})
 	if _, ok := s.SnapshotSubAgentOutputs("unknown-scope"); ok {
 		t.Fatal("seed created an unknown scope")
 	}
-	if got := agentCounter.Load(); got != base+25 {
-		t.Fatalf("unknown-scope seed left counter at %d, want %d", got, base+25)
+	if next := s.ReserveAgentID(SubAgentToolName); next != id(21) {
+		t.Fatalf("reserve after unknown-scope seed = %q, want %q", next, id(21))
 	}
 }
 
 // TestSeedSubAgentOutputsRaisesMintedIDFloor seeds saved records whose
 // sequences run past LastAgentSeq and checks the next minted ID clears both.
 func TestSeedSubAgentOutputsRaisesMintedIDFloor(t *testing.T) {
-	original := agentCounter.Load()
-	t.Cleanup(func() { agentCounter.Store(original) })
-	resetAgentCounterForTesting()
-
 	s := NewSupervisor(SupervisorOptions{MaxParallel: 1})
 	scope := newOutputScope(s)
 	saved := []string{"child-6", "child-4"}
@@ -392,7 +389,7 @@ func TestSeedSubAgentOutputsRaisesMintedIDFloor(t *testing.T) {
 		Records:      records,
 	})
 
-	next := mintAgentID(t)
+	next := s.ReserveAgentID(SubAgentToolName)
 	nextSeq, ok := ParseAgentSeq(next)
 	if !ok {
 		t.Fatalf("minted agent ID %q does not parse", next)
@@ -405,6 +402,54 @@ func TestSeedSubAgentOutputsRaisesMintedIDFloor(t *testing.T) {
 		if nextSeq <= seq {
 			t.Fatalf("minted agent ID %q does not exceed saved record %q", next, id)
 		}
+	}
+}
+
+// TestSeedSubAgentOutputsKeepsUnpublishedReservations verifies a ledger seed
+// raises this supervisor's sequence without replaying an ID it already
+// reserved but has not published, and without rewinding on a lower floor.
+func TestSeedSubAgentOutputsKeepsUnpublishedReservations(t *testing.T) {
+	s := NewSupervisor(SupervisorOptions{MaxParallel: 1})
+	scope := newOutputScope(s)
+	if got := s.ReserveAgentID(SubAgentToolName); got != "child-1" {
+		t.Fatalf("reserve before seed = %q, want child-1", got)
+	}
+
+	s.SeedSubAgentOutputs(scope, agent.SubAgentOutputLedger{
+		Version:      agent.SubAgentOutputLedgerVersion,
+		LastAgentSeq: 5,
+		Records:      []agent.SubAgentOutput{{AgentID: "child-5", Status: string(StatusComplete), Output: "saved"}},
+	})
+	if got := s.ReserveAgentID(SubAgentToolName); got != "child-6" {
+		t.Fatalf("reserve after seed = %q, want child-6", got)
+	}
+
+	s.SeedSubAgentOutputs(scope, agent.SubAgentOutputLedger{
+		Version:      agent.SubAgentOutputLedgerVersion,
+		LastAgentSeq: 2,
+	})
+	if got := s.ReserveAgentID(SubAgentToolName); got != "child-7" {
+		t.Fatalf("reserve after lower seed = %q, want child-7", got)
+	}
+}
+
+// TestSeedSubAgentOutputsRaisesOnlyItsReceiver verifies a seeded ledger raises
+// only the supervisor that received it, so a replacement runtime still starts
+// at child-1.
+func TestSeedSubAgentOutputsRaisesOnlyItsReceiver(t *testing.T) {
+	restored := NewSupervisor(SupervisorOptions{MaxParallel: 1})
+	scope := newOutputScope(restored)
+	restored.SeedSubAgentOutputs(scope, agent.SubAgentOutputLedger{
+		Version:      agent.SubAgentOutputLedgerVersion,
+		LastAgentSeq: 12,
+	})
+
+	replacement := NewSupervisor(SupervisorOptions{MaxParallel: 1})
+	if got := replacement.ReserveAgentID(SubAgentToolName); got != "child-1" {
+		t.Fatalf("replacement reserve = %q, want child-1", got)
+	}
+	if got := restored.ReserveAgentID(SubAgentToolName); got != "child-13" {
+		t.Fatalf("restored reserve = %q, want child-13", got)
 	}
 }
 

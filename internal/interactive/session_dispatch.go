@@ -142,6 +142,17 @@ func (s *Session) handleStateAction(ctx context.Context, action Action) (bool, e
 	return false, nil
 }
 
+// resetDelegationLocked installs the delegation epoch a cleared conversation
+// starts in. It runs under s.mu inside the accepted-clear apply callback, after
+// the conversation's recorded outputs are gone, so the replacement driver seeds
+// nothing from the epoch before it. Every other replacement keeps the current
+// epoch.
+func (s *Session) resetDelegationLocked() {
+	if s.deps.NewDelegation != nil {
+		s.delegation = s.deps.NewDelegation()
+	}
+}
+
 // resetAdvisorUsesLocked resets the runtime advisor budget for a new
 // conversation identity. The caller must hold s.mu after passing the
 // replacement guard: the replaced driver is idle and admits no work, so no
@@ -180,6 +191,7 @@ func (s *Session) clearConversation() error {
 	}
 	apply := func() {
 		s.resetConversationLocked()
+		s.resetDelegationLocked()
 		s.skills.Reset()
 		s.resetAdvisorUsesLocked()
 		if s.phase == nil {
@@ -192,7 +204,7 @@ func (s *Session) clearConversation() error {
 		}
 	}
 	old := s.driver
-	if hook := s.deps.ClearFinishedSubAgents; hook != nil {
+	if hook := clearFinishedHook(old.delegation, s.deps.ClearFinishedSubAgents); hook != nil {
 		scope := s.driver.groupScope
 		// ReplaceWhileHeld keeps the driver held and not busy from the hook
 		// check through the swap, so an in-flight completion delivered to the

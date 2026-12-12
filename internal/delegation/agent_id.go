@@ -9,30 +9,11 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"sync/atomic"
 )
-
-// agentCounter is a process-local monotonic counter for agent ID generation.
-var agentCounter atomic.Uint64
 
 // errAgentIDExhausted reports that the child ID space is spent. Minting must
 // fail instead of wrapping, because a wrapped ID would duplicate a live child.
 var errAgentIDExhausted = errors.New("child agent ID space exhausted")
-
-// idGen is the agent ID generator; tests may override for determinism. It
-// returns "" once the counter reaches MaxUint64 so the last valid ID is
-// child-MaxUint64 and no earlier ID is ever reused.
-var idGen = func() string {
-	for {
-		current := agentCounter.Load()
-		if current == math.MaxUint64 {
-			return ""
-		}
-		if agentCounter.CompareAndSwap(current, current+1) {
-			return fmt.Sprintf("child-%d", current+1)
-		}
-	}
-}
 
 // processHashMu guards processHashValue generation and reads.
 var processHashMu sync.Mutex
@@ -71,11 +52,6 @@ func resetProcessHashForTesting() {
 	processHashValue = ""
 }
 
-// resetAgentCounterForTesting resets the agent ID counter for tests.
-func resetAgentCounterForTesting() {
-	agentCounter.Store(0)
-}
-
 // ParseAgentSeq parses a child agent ID of the form "child-N" and returns N.
 // N must be canonical decimal (no sign, no leading zeros) and at least 1; any
 // other id reports ok=false.
@@ -91,39 +67,56 @@ func ParseAgentSeq(id string) (uint64, bool) {
 	return seq, true
 }
 
-// advanceAgentCounter raises the agent ID counter to at least floor, never
-// lowering it. Concurrent callers converge on the highest floor requested.
-func advanceAgentCounter(floor uint64) {
-	for {
-		current := agentCounter.Load()
-		if current >= floor || agentCounter.CompareAndSwap(current, floor) {
-			return
-		}
-	}
-}
-
-func generateAgentID() (string, error) {
-	id := idGen()
-	if id == "" {
-		return "", errAgentIDExhausted
-	}
-	return id, nil
-}
-
-// ReserveDelegationAgentID mints the child agent ID for a spawning delegation
-// tool call. The parent's ordered tool-queue phase calls it once per call, in
-// emission order, before any concurrent handler runs, so each child binds to
-// its parent call's position rather than to handler execution order. It returns
-// "" for calls that spawn no new child: follow_up resumes an existing agent
-// under its original ID. It also returns "" when the ID space is exhausted;
-// the handler then fails through generateAgentID rather than reusing an ID.
-func ReserveDelegationAgentID(toolName string) string {
+// ReserveAgentID mints the child agent ID for a spawning delegation tool call
+// from this supervisor's own sequence. The parent's ordered tool-queue phase
+// calls it once per call, in emission order, before any concurrent handler
+// runs, so each child binds to its parent call's position rather than to
+// handler execution order. It returns "" for calls that spawn no new child:
+// follow_up resumes an existing agent under its original ID. It also returns
+// "" when this supervisor's ID space is exhausted; the handler then fails
+// through mintAgentID rather than reusing an ID.
+func (s *Supervisor) ReserveAgentID(toolName string) string {
 	if toolName != SubAgentToolName {
 		return ""
 	}
-	id, err := generateAgentID()
+	id, err := s.mintAgentID()
 	if err != nil {
 		return ""
 	}
 	return id
+}
+
+// mintAgentID mints the next child ID from this supervisor's sequence. Each
+// runtime epoch owns its sequence, so a replacement supervisor starts at
+// child-1 and only a ledger seeded into this receiver raises its floor.
+func (s *Supervisor) mintAgentID() (string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.mintAgentIDLocked()
+}
+
+// mintAgentIDLocked mints the next child ID. It returns errAgentIDExhausted
+// once the sequence reaches MaxUint64, so child-MaxUint64 is the last valid ID
+// and no earlier ID is ever reused. It must run with Supervisor.mu held.
+func (s *Supervisor) mintAgentIDLocked() (string, error) {
+	if s.agentSeq == math.MaxUint64 {
+		return "", errAgentIDExhausted
+	}
+	s.agentSeq++
+	return fmt.Sprintf("child-%d", s.agentSeq), nil
+}
+
+// advanceAgentSeq raises this supervisor's sequence to at least floor, never
+// lowering it, so repeated ledger seeds converge on the highest floor and a
+// stream of reservations never replays a minted ID.
+func (s *Supervisor) advanceAgentSeq(floor uint64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.advanceAgentSeqLocked(floor)
+}
+
+// advanceAgentSeqLocked raises the sequence to at least floor. It must run with
+// Supervisor.mu held.
+func (s *Supervisor) advanceAgentSeqLocked(floor uint64) {
+	s.agentSeq = max(s.agentSeq, floor)
 }

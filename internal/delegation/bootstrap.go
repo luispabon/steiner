@@ -109,6 +109,7 @@ func BuildChildRun(ctx context.Context, deps SubAgentHandlerDeps, override Child
 	req := buildChildRunRequest(childRunRequestParams{
 		WorkDir:             deps.WorkDir,
 		TraceRoot:           traceRoot,
+		Traces:              deps.traceStore(),
 		AgentID:             spec.AgentID,
 		SessionID:           deps.SessionID,
 		Provider:            override.Provider,
@@ -270,7 +271,11 @@ type childRunRequestParams struct {
 	// is the isolated worktree path and TraceRoot stays anchored to the
 	// parent's actual project directory so trace files never appear as
 	// untracked changes inside the child's git checkout.
-	TraceRoot          string
+	TraceRoot string
+	// Traces is the runtime epoch's trace store, which owns this child's
+	// writer. Nil (a bootstrap with no supervisor, as in fixtures) traces
+	// nothing and registers nothing.
+	Traces             *toolCallTraceStore
 	AgentID            string
 	SessionID          string
 	Provider           provider.Provider
@@ -321,9 +326,7 @@ type childRunRequestParams struct {
 // the parent's execution mode.
 func buildChildRunRequest(p childRunRequestParams) agent.RunRequest {
 	scopedEvents := withAgentScope(p.AgentID, p.AgentType, p.Events)
-	traceWriter := newToolCallTraceWriter(p.TraceRoot, p.AgentID, p.SessionID)
-	registerToolCallTraceWriter(p.AgentID, traceWriter)
-	scopedEvents = withToolCallTrace(scopedEvents, traceWriter)
+	scopedEvents = withToolCallTrace(scopedEvents, p.Traces.newWriter(p.TraceRoot, p.AgentID, p.SessionID))
 
 	// p.Sandbox must not be nil: the composition root (cmd/steiner) always
 	// passes an explicit wrapper (tool.Unsandboxed{} when sandboxing is off).

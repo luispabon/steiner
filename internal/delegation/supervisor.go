@@ -159,6 +159,14 @@ type Supervisor struct {
 	outputRunSeq uint64
 	// origin identifies this supervisor process in output records.
 	origin string
+
+	// agentSeq is the last child ID sequence this supervisor minted or seeded.
+	// It is receiver-local, so a replacement runtime starts its own epoch
+	// instead of continuing a process-wide counter.
+	agentSeq uint64
+	// traces owns this runtime epoch's tool-call trace writers, keyed by agent
+	// ID; see toolCallTraceStore.
+	traces *toolCallTraceStore
 }
 
 // NewSupervisor returns an initialized Supervisor.
@@ -171,7 +179,7 @@ func NewSupervisor(opts SupervisorOptions) *Supervisor {
 	if controller == nil {
 		controller = NewActiveController()
 	}
-	return &Supervisor{
+	s := &Supervisor{
 		maxParallel: opts.MaxParallel,
 		controller:  controller,
 		joinTimeout: timeout,
@@ -181,6 +189,19 @@ func NewSupervisor(opts SupervisorOptions) *Supervisor {
 		scopes:      make(map[string]*delegationGroupScope),
 		origin:      rand.Text(),
 	}
+	// This epoch's origin also names its trace directory, so a replacement
+	// runtime writing the same child ID in the same session keeps its own file.
+	s.traces = newToolCallTraceStore(s.origin)
+	return s
+}
+
+// traceStore returns the receiver's trace store, or nil when there is no
+// supervisor to own one.
+func (s *Supervisor) traceStore() *toolCallTraceStore {
+	if s == nil {
+		return nil
+	}
+	return s.traces
 }
 
 // SpawnAndWait enqueues a job and waits for its result. If handlerCtx is

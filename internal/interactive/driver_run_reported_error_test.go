@@ -37,7 +37,7 @@ func TestDriverRunReportsStopReasonOnce(t *testing.T) {
 				{Role: agent.MessageRoleAssistant, Content: "ok"},
 				{Role: agent.MessageRoleUser, Content: envelopeFor("a")},
 			}}
-			if _, err := s.driverRun(context.Background(), in, ""); err != nil {
+			if _, err := s.driverRun(context.Background(), in, "", nil); err != nil {
 				t.Fatalf("driverRun: %v", err)
 			}
 

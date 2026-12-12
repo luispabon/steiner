@@ -8,31 +8,33 @@ import (
 	"testing"
 )
 
-// mintAgentID returns a freshly minted child ID, failing the test on error.
-func mintAgentID(t *testing.T) string {
+// setAgentSeqForTesting seeds a supervisor's child ID sequence.
+func setAgentSeqForTesting(t *testing.T, s *Supervisor, value uint64) {
 	t.Helper()
-	id, err := generateAgentID()
-	if err != nil {
-		t.Fatalf("generateAgentID() error: %v", err)
+	storeAgentSeq(s, value)
+}
+
+func storeAgentSeq(s *Supervisor, value uint64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.agentSeq = value
+}
+
+// TestSupervisorSequenceIsLocal verifies each supervisor epoch mints its own
+// child IDs from child-1, so two runtimes never share a sequence.
+func TestSupervisorSequenceIsLocal(t *testing.T) {
+	t.Parallel()
+	first := NewSupervisor(SupervisorOptions{MaxParallel: 1})
+	second := NewSupervisor(SupervisorOptions{MaxParallel: 1})
+
+	if got := first.ReserveAgentID(SubAgentToolName); got != "child-1" {
+		t.Fatalf("first supervisor reserve = %q, want child-1", got)
 	}
-	return id
-}
-
-// setAgentCounterForTesting moves the global counter to value and restores the
-// original value when the test ends.
-func setAgentCounterForTesting(t *testing.T, value uint64) {
-	t.Helper()
-	original := agentCounter.Load()
-	agentCounter.Store(value)
-	t.Cleanup(func() { agentCounter.Store(original) })
-}
-
-func TestResetAgentCounterForTesting(t *testing.T) {
-	mintAgentID(t)
-	mintAgentID(t)
-	resetAgentCounterForTesting()
-	if got := mintAgentID(t); got != "child-1" {
-		t.Errorf("generateAgentID() after reset = %q, want child-1", got)
+	if got := second.ReserveAgentID(SubAgentToolName); got != "child-1" {
+		t.Fatalf("second supervisor first reserve = %q, want child-1", got)
+	}
+	if got := first.ReserveAgentID(SubAgentToolName); got != "child-2" {
+		t.Fatalf("first supervisor second reserve = %q, want child-2", got)
 	}
 }
 
@@ -58,7 +60,7 @@ func TestResetForNewConversation(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			resetAgentCounterForTesting()
+			seq := NewSupervisor(SupervisorOptions{MaxParallel: 1})
 			if tt.sessions != nil {
 				if !tt.sessions.Save(&ChildSession{Spec: Spec{AgentID: "child-1"}}) {
 					t.Fatal("SessionStore.Save() = false, want true")
@@ -67,8 +69,8 @@ func TestResetForNewConversation(t *testing.T) {
 			if tt.budgets != nil {
 				tt.budgets.StateFor("child-1")
 			}
-			if got := mintAgentID(t); got != "child-1" {
-				t.Fatalf("generateAgentID() before reset = %q, want child-1", got)
+			if got := seq.ReserveAgentID(SubAgentToolName); got != "child-1" {
+				t.Fatalf("reserve before reset = %q, want child-1", got)
 			}
 
 			ResetForNewConversation(tt.sessions, tt.budgets)
@@ -79,16 +81,18 @@ func TestResetForNewConversation(t *testing.T) {
 			if tt.budgets != nil && len(tt.budgets.states) != tt.wantBudgetCnt {
 				t.Errorf("AdvisorBudgetStore states = %d, want %d", len(tt.budgets.states), tt.wantBudgetCnt)
 			}
-			if got := mintAgentID(t); got != "child-2" {
-				t.Errorf("generateAgentID() after ResetForNewConversation = %q, want child-2 (counter must survive /clear)", got)
+			if got := seq.ReserveAgentID(SubAgentToolName); got != "child-2" {
+				t.Errorf("reserve after ResetForNewConversation = %q, want child-2 (a reset does not rewind the receiver)", got)
 			}
 		})
 	}
 }
 
-// TestGenerateAgentID_UniqueUnderRace verifies that concurrent calls produce
-// unique IDs with no data races. Run with -race.
-func TestGenerateAgentID_UniqueUnderRace(t *testing.T) {
+// TestMintAgentID_UniqueUnderRace verifies that concurrent calls on one
+// supervisor produce unique IDs with no data races. Run with -race.
+func TestMintAgentID_UniqueUnderRace(t *testing.T) {
+	t.Parallel()
+	s := NewSupervisor(SupervisorOptions{MaxParallel: 1})
 	const n = 200
 	results := make([]string, n)
 	errs := make([]error, n)
@@ -98,7 +102,7 @@ func TestGenerateAgentID_UniqueUnderRace(t *testing.T) {
 		i := i
 		go func() {
 			defer wg.Done()
-			results[i], errs[i] = generateAgentID()
+			results[i], errs[i] = s.mintAgentID()
 		}()
 	}
 	wg.Wait()
@@ -106,7 +110,7 @@ func TestGenerateAgentID_UniqueUnderRace(t *testing.T) {
 	seen := make(map[string]struct{}, n)
 	for i, id := range results {
 		if errs[i] != nil {
-			t.Fatalf("generateAgentID() error: %v", errs[i])
+			t.Fatalf("mintAgentID() error: %v", errs[i])
 		}
 		if !strings.HasPrefix(id, "child-") {
 			t.Errorf("id %q missing child- prefix", id)
@@ -118,41 +122,43 @@ func TestGenerateAgentID_UniqueUnderRace(t *testing.T) {
 	}
 }
 
-// TestGenerateAgentIDExhaustion verifies the last valid ID mints once and later
-// mints fail without moving the counter, so no earlier child ID is reused.
-func TestGenerateAgentIDExhaustion(t *testing.T) {
-	setAgentCounterForTesting(t, math.MaxUint64-1)
+// TestMintAgentIDExhaustion verifies the last valid ID mints once and later
+// mints fail without moving the sequence, so no earlier child ID is reused.
+func TestMintAgentIDExhaustion(t *testing.T) {
+	t.Parallel()
+	s := NewSupervisor(SupervisorOptions{MaxParallel: 1})
+	setAgentSeqForTesting(t, s, math.MaxUint64-1)
 
-	if got, want := mintAgentID(t), "child-18446744073709551615"; got != want {
-		t.Fatalf("last mint = %q, want %q", got, want)
+	id, err := s.mintAgentID()
+	if err != nil {
+		t.Fatalf("last mint error = %v, want nil", err)
 	}
-	if got := agentCounter.Load(); got != math.MaxUint64 {
-		t.Fatalf("counter = %d after last mint, want %d", got, uint64(math.MaxUint64))
+	if want := "child-18446744073709551615"; id != want {
+		t.Fatalf("last mint = %q, want %q", id, want)
 	}
 
 	for i := 0; i < 3; i++ {
-		id, err := generateAgentID()
+		id, err := s.mintAgentID()
 		if !errors.Is(err, errAgentIDExhausted) {
 			t.Fatalf("mint %d error = %v, want errAgentIDExhausted", i, err)
 		}
 		if id != "" {
 			t.Fatalf("mint %d = %q, want empty", i, id)
 		}
-		if got := agentCounter.Load(); got != math.MaxUint64 {
-			t.Fatalf("counter = %d after failed mint, want %d", got, uint64(math.MaxUint64))
-		}
 	}
-	if got := ReserveDelegationAgentID(SubAgentToolName); got != "" {
-		t.Fatalf("ReserveDelegationAgentID at exhaustion = %q, want empty", got)
+	if got := s.ReserveAgentID(SubAgentToolName); got != "" {
+		t.Fatalf("ReserveAgentID at exhaustion = %q, want empty", got)
 	}
 }
 
-// TestGenerateAgentIDExhaustedUnderRace verifies concurrent mints at the
-// boundary produce exactly one last valid ID and fail the rest without
-// wrapping. Run with -race.
-func TestGenerateAgentIDExhaustedUnderRace(t *testing.T) {
+// TestMintAgentIDExhaustedUnderRace verifies concurrent mints at the boundary
+// produce exactly one last valid ID and fail the rest without wrapping. Run
+// with -race.
+func TestMintAgentIDExhaustedUnderRace(t *testing.T) {
+	t.Parallel()
+	s := NewSupervisor(SupervisorOptions{MaxParallel: 1})
+	setAgentSeqForTesting(t, s, math.MaxUint64-1)
 	const n = 200
-	setAgentCounterForTesting(t, math.MaxUint64-1)
 	ids := make([]string, n)
 	errs := make([]error, n)
 	var wg sync.WaitGroup
@@ -161,7 +167,7 @@ func TestGenerateAgentIDExhaustedUnderRace(t *testing.T) {
 		i := i
 		go func() {
 			defer wg.Done()
-			ids[i], errs[i] = generateAgentID()
+			ids[i], errs[i] = s.mintAgentID()
 		}()
 	}
 	wg.Wait()
@@ -184,9 +190,6 @@ func TestGenerateAgentIDExhaustedUnderRace(t *testing.T) {
 	}
 	if minted != 1 {
 		t.Errorf("minted %d IDs at the boundary, want 1", minted)
-	}
-	if got := agentCounter.Load(); got != math.MaxUint64 {
-		t.Errorf("counter = %d after boundary mints, want %d", got, uint64(math.MaxUint64))
 	}
 }
 
@@ -223,68 +226,71 @@ func TestParseAgentSeq(t *testing.T) {
 	}
 }
 
-// TestAdvanceAgentCounterRaisesOnly verifies the counter moves up to a floor
-// and never moves down, including for a zero floor.
-func TestAdvanceAgentCounterRaisesOnly(t *testing.T) {
-	base := agentCounter.Load()
-	advanceAgentCounter(base + 5)
-	if got := agentCounter.Load(); got != base+5 {
-		t.Fatalf("advanceAgentCounter(%d) left counter at %d", base+5, got)
+// TestAdvanceAgentSeqRaisesOnly verifies the sequence moves up to a floor and
+// never moves down, including for a zero floor.
+func TestAdvanceAgentSeqRaisesOnly(t *testing.T) {
+	t.Parallel()
+	s := NewSupervisor(SupervisorOptions{MaxParallel: 1})
+	s.advanceAgentSeq(5)
+	if got := s.agentSeq; got != 5 {
+		t.Fatalf("advanceAgentSeq(5) left sequence at %d", got)
 	}
-	advanceAgentCounter(base + 3)
-	if got := agentCounter.Load(); got != base+5 {
-		t.Fatalf("advanceAgentCounter(%d) lowered counter to %d, want %d", base+3, got, base+5)
+	s.advanceAgentSeq(3)
+	if got := s.agentSeq; got != 5 {
+		t.Fatalf("advanceAgentSeq(3) lowered sequence to %d, want 5", got)
 	}
-	advanceAgentCounter(base + 7)
-	if got := agentCounter.Load(); got != base+7 {
-		t.Fatalf("advanceAgentCounter(%d) left counter at %d", base+7, got)
+	s.advanceAgentSeq(7)
+	if got := s.agentSeq; got != 7 {
+		t.Fatalf("advanceAgentSeq(7) left sequence at %d", got)
 	}
-	advanceAgentCounter(0)
-	if got := agentCounter.Load(); got != base+7 {
-		t.Fatalf("advanceAgentCounter(0) lowered counter to %d, want %d", got, base+7)
+	s.advanceAgentSeq(0)
+	if got := s.agentSeq; got != 7 {
+		t.Fatalf("advanceAgentSeq(0) lowered sequence to %d, want 7", got)
 	}
 }
 
-// TestAdvanceAgentCounterToMaxExhausts verifies a persisted max floor survives
-// advanceAgentCounter, so the next mint fails instead of wrapping to child-1.
-func TestAdvanceAgentCounterToMaxExhausts(t *testing.T) {
-	setAgentCounterForTesting(t, 0)
-	advanceAgentCounter(math.MaxUint64)
-	if got := agentCounter.Load(); got != math.MaxUint64 {
-		t.Fatalf("counter = %d after advancing to max, want %d", got, uint64(math.MaxUint64))
+// TestAdvanceAgentSeqToMaxExhausts verifies a persisted max floor survives
+// advanceAgentSeq, so the next mint fails instead of wrapping to child-1.
+func TestAdvanceAgentSeqToMaxExhausts(t *testing.T) {
+	t.Parallel()
+	s := NewSupervisor(SupervisorOptions{MaxParallel: 1})
+	s.advanceAgentSeq(math.MaxUint64)
+	if got := s.agentSeq; got != math.MaxUint64 {
+		t.Fatalf("sequence = %d after advancing to max, want %d", got, uint64(math.MaxUint64))
 	}
 
-	id, err := generateAgentID()
+	id, err := s.mintAgentID()
 	if !errors.Is(err, errAgentIDExhausted) {
 		t.Fatalf("mint at max floor error = %v, want errAgentIDExhausted", err)
 	}
 	if id != "" {
 		t.Fatalf("mint at max floor = %q, want empty", id)
 	}
-	if got := agentCounter.Load(); got != math.MaxUint64 {
-		t.Fatalf("counter = %d after failed mint, want %d (max floor must not wrap)", got, uint64(math.MaxUint64))
+	if got := s.agentSeq; got != math.MaxUint64 {
+		t.Fatalf("sequence = %d after failed mint, want %d (max floor must not wrap)", got, uint64(math.MaxUint64))
 	}
 }
 
-// TestAdvanceAgentCounterConcurrent verifies concurrent advances never lose the
+// TestAdvanceAgentSeqConcurrent verifies concurrent advances never lose the
 // highest floor. Run with -race.
-func TestAdvanceAgentCounterConcurrent(t *testing.T) {
-	base := agentCounter.Load()
+func TestAdvanceAgentSeqConcurrent(t *testing.T) {
+	t.Parallel()
+	s := NewSupervisor(SupervisorOptions{MaxParallel: 1})
 	const n = 200
 	var wg sync.WaitGroup
 	wg.Add(n)
 	for i := uint64(1); i <= n; i++ {
-		floor := base + i
+		floor := i
 		go func() {
 			defer wg.Done()
-			advanceAgentCounter(floor)
-			if got := agentCounter.Load(); got < floor {
-				t.Errorf("counter %d below advanced floor %d", got, floor)
-			}
+			s.advanceAgentSeq(floor)
 		}()
 	}
 	wg.Wait()
-	if got := agentCounter.Load(); got != base+n {
-		t.Errorf("counter = %d after concurrent advances, want %d", got, base+n)
+	s.mu.Lock()
+	got := s.agentSeq
+	s.mu.Unlock()
+	if got != n {
+		t.Errorf("sequence = %d after concurrent advances, want %d", got, n)
 	}
 }

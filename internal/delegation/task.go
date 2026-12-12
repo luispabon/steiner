@@ -133,6 +133,10 @@ func SpawnDelegate(ctx context.Context, spec Spec, req agent.RunRequest, runner 
 	}
 
 	tc := newTraceCollector(spec.AgentID, spec.Task)
+	// traces is the runtime epoch's store that bootstrap registered this
+	// child's writer in; nil when the run was spawned outside an epoch.
+	traces := toolCallTraceStoreFrom(ctx)
+	tc.traces = traces
 
 	childCtx := ctx
 	var cancel context.CancelFunc
@@ -161,7 +165,6 @@ func SpawnDelegate(ctx context.Context, spec Spec, req agent.RunRequest, runner 
 
 	if err != nil {
 		failedResult := finalizeDelegateFailure(spec, state, runUsage, err, childCtxErr, events, tc, logger)
-
 		return failedResult, state, runUsage, nil
 	}
 
@@ -201,7 +204,7 @@ func SpawnDelegate(ctx context.Context, spec Spec, req agent.RunRequest, runner 
 			AdvisorDenied:            result.AdvisorDenied,
 		}))
 	}
-	if fields := toolCallTraceFields(spec.AgentID); fields != nil {
+	if fields := traces.fields(spec.AgentID); fields != nil {
 		tc.add("tool_calls", "per-tool-call trace recorded", fields)
 	}
 
@@ -326,7 +329,7 @@ func failedDelegateExecution(spec Spec, state agent.RunState, runUsage TokenUsag
 	result.Reason = failedDelegateReason(err, childCtxErr, state, spec.PriorTurnCount)
 	result.truncationNotice = interruptedOutputNotice(state, spec.PriorTurnCount)
 
-	if fields := toolCallTraceFields(spec.AgentID); fields != nil {
+	if fields := tc.traces.fields(spec.AgentID); fields != nil {
 		tc.add("tool_calls", "per-tool-call trace recorded", fields)
 	}
 

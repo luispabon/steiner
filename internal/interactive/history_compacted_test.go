@@ -71,7 +71,7 @@ func TestManualCompactionSeedsNextRunHistoryCompacted(t *testing.T) {
 			runTurn := func() {
 				t.Helper()
 				s.SetRunner(capture)
-				if _, err := s.driverRun(context.Background(), agent.DriverRunInput{Conversation: conv, Lineage: lineage}, ""); err != nil {
+				if _, err := s.driverRun(context.Background(), agent.DriverRunInput{Conversation: conv, Lineage: lineage}, "", nil); err != nil {
 					t.Fatalf("driverRun() error = %v", err)
 				}
 			}

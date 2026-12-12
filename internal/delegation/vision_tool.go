@@ -42,7 +42,7 @@ func newVisionHandler(deps SpecializedToolDeps) func(ctx context.Context, input 
 
 		agentID := agent.DelegationAgentIDFrom(ctx)
 		if agentID == "" {
-			agentID, err = generateAgentID()
+			agentID, err = deps.Supervisor.mintAgentID()
 			if err != nil {
 				return nil, childSetupError(err)
 			}

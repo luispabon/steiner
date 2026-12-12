@@ -371,20 +371,19 @@ func startedEvents(events []output.Event) []output.Event {
 
 func TestSpecializedHandler_CancelledBeforeDispatchCleansToolCallTrace(t *testing.T) {
 	const agentID = "child-cancelled-before-dispatch"
-	originalIDGen := idGen
-	idGen = func() string { return agentID }
-	t.Cleanup(func() { idGen = originalIDGen })
 
 	controller := NewActiveController()
+	sup := NewSupervisor(SupervisorOptions{MaxParallel: 1, Controller: controller})
+	traces := sup.traceStore()
 
 	var traceWriter *toolCallTraceWriter
 	events := output.SinkFunc(func(event output.Event) {
 		if event.Type != output.EventTypeDelegationStarted {
 			return
 		}
-		toolCallTraceRegistryMu.Lock()
-		traceWriter = toolCallTraceRegistry[agentID]
-		toolCallTraceRegistryMu.Unlock()
+		traces.mu.Lock()
+		traceWriter = traces.active[agentID]
+		traces.mu.Unlock()
 		controller.CancelAgent(agentID)
 	})
 	deps := minimalDeps(&mockRunner{runFunc: func(_ context.Context, _ agent.RunRequest) (agent.RunState, error) {
@@ -393,9 +392,11 @@ func TestSpecializedHandler_CancelledBeforeDispatchCleansToolCallTrace(t *testin
 	}})
 	deps.Events = events
 	deps.ActiveController = controller
+	deps.Supervisor = sup
 	deps.WorkDir = t.TempDir()
 
-	raw, err := SubAgentToolDef(deps, nil).Handler(context.Background(), subAgentTask(AgentTypeExplore, "explore"))
+	ctx := agent.WithDelegationAgentID(context.Background(), agentID)
+	raw, err := SubAgentToolDef(deps, nil).Handler(ctx, subAgentTask(AgentTypeExplore, "explore"))
 	if err != nil {
 		t.Fatalf("handler returned error: %v", err)
 	}
@@ -414,9 +415,9 @@ func TestSpecializedHandler_CancelledBeforeDispatchCleansToolCallTrace(t *testin
 		t.Fatal("trace writer was not registered before cancellation")
 	}
 
-	toolCallTraceRegistryMu.Lock()
-	_, registered := toolCallTraceRegistry[agentID]
-	toolCallTraceRegistryMu.Unlock()
+	traces.mu.Lock()
+	_, registered := traces.active[agentID]
+	traces.mu.Unlock()
 	if registered {
 		t.Error("cancelled child trace writer remains registered")
 	}
@@ -526,11 +527,8 @@ func TestSpecializedHandler_DispatchGateFollowerWaits(t *testing.T) {
 	deps.Events = events
 	deps.CacheKeyStore = store
 
-	origIDGen := idGen
-	idGen = func() string { return "child-follower" }
-	defer func() { idGen = origIDGen }()
-
 	ctx := context.WithValue(context.Background(), tool.ExecutionCallIDKey{}, "call_X")
+	ctx = agent.WithDelegationAgentID(ctx, "child-follower")
 	handler := newSpecializedHandler(AgentTypeExplore, deps)
 	done := make(chan error, 1)
 	go func() {
@@ -719,11 +717,8 @@ func TestSpecializedHandler_RegisterFailureCleansCodeWorktree(t *testing.T) {
 	deps.WorkDir = repo
 	events := &recordingEventSink{}
 	deps.Events = events
-	originalIDGen := idGen
-	idGen = func() string { return agentID }
-	defer func() { idGen = originalIDGen }()
 
-	_, err := newSpecializedHandler(AgentTypeCode, deps)(context.Background(), validStructuredTask("duplicate"))
+	_, err := newSpecializedHandler(AgentTypeCode, deps)(agent.WithDelegationAgentID(context.Background(), agentID), validStructuredTask("duplicate"))
 	if !errors.Is(err, ErrAgentAlreadyActive) {
 		t.Fatalf("handler error = %v, want ErrAgentAlreadyActive", err)
 	}
@@ -751,11 +746,8 @@ func TestSpecializedHandler_RegisterFailureDoesNotCreateNonCodeWorktree(t *testi
 		return agent.RunState{}, nil
 	}})
 	deps.ActiveController = controller
-	originalIDGen := idGen
-	idGen = func() string { return agentID }
-	defer func() { idGen = originalIDGen }()
 
-	_, err := newSpecializedHandler(AgentTypeExplore, deps)(context.Background(), validStructuredTask("duplicate"))
+	_, err := newSpecializedHandler(AgentTypeExplore, deps)(agent.WithDelegationAgentID(context.Background(), agentID), validStructuredTask("duplicate"))
 	if !errors.Is(err, ErrAgentAlreadyActive) {
 		t.Fatalf("handler error = %v, want ErrAgentAlreadyActive", err)
 	}
@@ -1606,10 +1598,6 @@ func TestSpecializedHandler_ModelResolverError(t *testing.T) {
 }
 
 func TestSpecializedHandler_SavesChildSession(t *testing.T) {
-	origIDGen := idGen
-	idGen = func() string { return "child-specialized" }
-	defer func() { idGen = origIDGen }()
-
 	store := NewSessionStore()
 	state := agent.RunState{
 		Conversation: []agent.Message{
@@ -1649,7 +1637,7 @@ func TestSpecializedHandler_SavesChildSession(t *testing.T) {
 	}
 
 	def := SubAgentToolDef(deps, nil)
-	_, err := def.Handler(context.Background(), subAgentTask(AgentTypeExplore, "inspect code"))
+	_, err := def.Handler(agent.WithDelegationAgentID(context.Background(), "child-specialized"), subAgentTask(AgentTypeExplore, "inspect code"))
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -1951,10 +1939,6 @@ func TestVisionRoutingArgs_PassesHandlerValidation(t *testing.T) {
 }
 
 func TestSpecializedHandler_SavesSessionForStructuredFailure(t *testing.T) {
-	origIDGen := idGen
-	idGen = func() string { return "child-specialized-error" }
-	defer func() { idGen = origIDGen }()
-
 	store := NewSessionStore()
 	var (
 		capturedReq    agent.RunRequest
@@ -1979,7 +1963,7 @@ func TestSpecializedHandler_SavesSessionForStructuredFailure(t *testing.T) {
 	}
 
 	def := SubAgentToolDef(deps, nil)
-	_, err := def.Handler(context.Background(), subAgentTask(AgentTypeExplore, "inspect code"))
+	_, err := def.Handler(agent.WithDelegationAgentID(context.Background(), "child-specialized-error"), subAgentTask(AgentTypeExplore, "inspect code"))
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -2015,10 +1999,6 @@ func TestSubAgentHandlerDepsCarriesSandboxState(t *testing.T) {
 	var capturedReq agent.RunRequest
 	firstCall := true
 
-	originalIDGen := idGen
-	idGen = func() string { return "child-sandbox-test" }
-	t.Cleanup(func() { idGen = originalIDGen })
-
 	deps := SpecializedToolDeps{
 		SubAgentHandlerDeps: SubAgentHandlerDeps{
 			Provider:              stubProvider{},
@@ -2039,7 +2019,7 @@ func TestSubAgentHandlerDepsCarriesSandboxState(t *testing.T) {
 	}
 
 	def := SubAgentToolDef(deps, nil)
-	_, err := def.Handler(context.Background(), subAgentTask(AgentTypeExplore, "test sandbox state"))
+	_, err := def.Handler(agent.WithDelegationAgentID(context.Background(), "child-sandbox-test"), subAgentTask(AgentTypeExplore, "test sandbox state"))
 	if err != nil {
 		t.Fatalf("handler error: %v", err)
 	}
@@ -2057,10 +2037,6 @@ func TestSubAgentHandlerDepsCarriesSandboxState(t *testing.T) {
 func TestSubAgentHandlerDepsDisabledSandboxNotCarried(t *testing.T) {
 	var capturedReq agent.RunRequest
 	firstCall := true
-
-	originalIDGen := idGen
-	idGen = func() string { return "child-nil-sandbox" }
-	t.Cleanup(func() { idGen = originalIDGen })
 
 	deps := SpecializedToolDeps{
 		SubAgentHandlerDeps: SubAgentHandlerDeps{
@@ -2081,7 +2057,7 @@ func TestSubAgentHandlerDepsDisabledSandboxNotCarried(t *testing.T) {
 	}
 
 	def := SubAgentToolDef(deps, nil)
-	_, err := def.Handler(context.Background(), subAgentTask(AgentTypeExplore, "test disabled sandbox"))
+	_, err := def.Handler(agent.WithDelegationAgentID(context.Background(), "child-nil-sandbox"), subAgentTask(AgentTypeExplore, "test disabled sandbox"))
 	if err != nil {
 		t.Fatalf("handler error: %v", err)
 	}
@@ -2348,10 +2324,6 @@ func TestSpecializedHandler_ExtraAllowedTools(t *testing.T) {
 	})
 
 	t.Run("follow-up reuses merged includes from saved session", func(t *testing.T) {
-		origIDGen := idGen
-		idGen = func() string { return "child-extra-followup" }
-		defer func() { idGen = origIDGen }()
-
 		extras := map[AgentType][]string{AgentTypeResearch: {mcpTool}}
 		initialReq, store := runHandler(t, AgentTypeResearch, extras)
 		if !slices.Contains(childToolNames(initialReq), mcpTool) {
@@ -2369,7 +2341,7 @@ func TestSpecializedHandler_ExtraAllowedTools(t *testing.T) {
 			Events: noopEventSink{},
 		})
 		if _, err := handler(context.Background(), map[string]any{
-			"agent_id": "child-extra-followup",
+			"agent_id": initialReq.AgentID,
 			"message":  "continue",
 		}); err != nil {
 			t.Fatalf("follow-up error: %v", err)
@@ -2590,9 +2562,6 @@ func TestSpecializedHandler_CodeWorktreeWorkDirResolvesSymlinkedRoot(t *testing.
 // remains inspectable even though the child never ran.
 func TestSpecializedHandler_CodeCancelledBeforeDispatchRetainsPath(t *testing.T) {
 	const agentID = "child-cbd"
-	originalIDGen := idGen
-	idGen = func() string { return agentID }
-	t.Cleanup(func() { idGen = originalIDGen })
 
 	repo := setupTestRepo(t)
 
@@ -2612,7 +2581,8 @@ func TestSpecializedHandler_CodeCancelledBeforeDispatchRetainsPath(t *testing.T)
 	deps.ActiveController = controller
 	deps.WorkDir = repo
 
-	raw, err := SubAgentToolDef(deps, nil).Handler(context.Background(), subAgentTask(AgentTypeCode, "implement a feature"))
+	ctx := agent.WithDelegationAgentID(context.Background(), agentID)
+	raw, err := SubAgentToolDef(deps, nil).Handler(ctx, subAgentTask(AgentTypeCode, "implement a feature"))
 	if err != nil {
 		t.Fatalf("handler returned error: %v", err)
 	}
@@ -2941,15 +2911,15 @@ func TestSpecializedHandler_RegisterFailureClosesTraceWriter(t *testing.T) {
 	}})
 	deps.ActiveController = controller
 	deps.WorkDir = t.TempDir()
-	originalIDGen := idGen
-	idGen = func() string { return agentID }
-	defer func() { idGen = originalIDGen }()
+	sup := NewSupervisor(SupervisorOptions{MaxParallel: 1, Controller: controller})
+	deps.Supervisor = sup
 
-	_, err := newSpecializedHandler(AgentTypeExplore, deps)(context.Background(), validStructuredTask("duplicate"))
+	ctx := agent.WithDelegationAgentID(context.Background(), agentID)
+	_, err := newSpecializedHandler(AgentTypeExplore, deps)(ctx, validStructuredTask("duplicate"))
 	if !errors.Is(err, ErrAgentAlreadyActive) {
 		t.Fatalf("handler error = %v, want ErrAgentAlreadyActive", err)
 	}
-	if w := takeToolCallTraceWriter(agentID); w != nil {
+	if w := sup.traceStore().take(agentID); w != nil {
 		w.close()
 		t.Fatal("trace writer still registered after register failure; file handle leaked")
 	}
@@ -3149,11 +3119,8 @@ func TestSpecializedHandler_ContextFromRejectsSameBatchBlockingResult(t *testing
 	}})
 	deps.Supervisor = s
 	deps.GroupScope = scope
-	originalIDGen := idGen
-	idGen = func() string { return "child-1" }
-	defer func() { idGen = originalIDGen }()
 	handler := newSpecializedHandler(AgentTypeExplore, deps)
-	ctx := batchCtx(testBatchID(9))
+	ctx := agent.WithDelegationAgentID(batchCtx(testBatchID(9)), "child-1")
 
 	first, err := handler(ctx, contextFromTestInput())
 	if err != nil {

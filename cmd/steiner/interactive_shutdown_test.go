@@ -167,7 +167,7 @@ func TestInteractiveWorktreeCleanupPlanUsesHostPolicyAndProtectedPaths(t *testin
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
 	defer cancel()
 	_ = supervisor.Shutdown(shutdownCtx, delegation.CancelCauseSystem)
-	plan := interactiveWorktreeCleanupPlan(repo, supervisor)
+	plan := interactiveWorktreeCleanupPlan(repo, func() *delegation.Supervisor { return supervisor })
 	count, err := plan.Count(context.Background())
 	if err != nil || count != 2 {
 		t.Fatalf("cleanup count = %d, error = %v, want 2 and nil", count, err)

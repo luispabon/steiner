@@ -12,27 +12,64 @@ import (
 	"github.com/luispabon/steiner/internal/agent"
 )
 
-// TestReserveDelegationAgentID verifies the reserver mints fresh IDs in call
-// order for the spawning sub_agent tool and reserves nothing for follow_up,
-// which resumes an existing agent under its original ID.
-func TestReserveDelegationAgentID(t *testing.T) {
-	resetAgentCounterForTesting()
-	t.Cleanup(resetAgentCounterForTesting)
+// TestReserveAgentID verifies the reserver mints fresh IDs in call order from
+// its supervisor's sequence for the spawning sub_agent tool, and reserves
+// nothing for follow_up, which resumes an existing agent under its original ID.
+func TestReserveAgentID(t *testing.T) {
+	t.Parallel()
+	s := NewSupervisor(SupervisorOptions{MaxParallel: 1})
 
-	if got := ReserveDelegationAgentID(SubAgentToolName); got != "child-1" {
+	if got := s.ReserveAgentID(SubAgentToolName); got != "child-1" {
 		t.Fatalf("first reserve = %q, want child-1", got)
 	}
-	if got := ReserveDelegationAgentID(SubAgentToolName); got != "child-2" {
+	if got := s.ReserveAgentID(SubAgentToolName); got != "child-2" {
 		t.Fatalf("second reserve = %q, want child-2", got)
 	}
-	if got := ReserveDelegationAgentID(FollowUpToolName); got != "" {
+	if got := s.ReserveAgentID(FollowUpToolName); got != "" {
 		t.Fatalf("follow_up reserve = %q, want empty", got)
 	}
 }
 
+// TestReserveAgentIDIsPerSupervisor verifies a replacement runtime reserves
+// child-1 itself instead of continuing the previous runtime's numbering, and
+// that the two sequences never mix afterwards.
+func TestReserveAgentIDIsPerSupervisor(t *testing.T) {
+	t.Parallel()
+	first := NewSupervisor(SupervisorOptions{MaxParallel: 1})
+	if got := first.ReserveAgentID(SubAgentToolName); got != "child-1" {
+		t.Fatalf("first supervisor reserve = %q, want child-1", got)
+	}
+
+	second := NewSupervisor(SupervisorOptions{MaxParallel: 1})
+	if got := second.ReserveAgentID(SubAgentToolName); got != "child-1" {
+		t.Fatalf("second supervisor reserve = %q, want child-1", got)
+	}
+	if got := second.ReserveAgentID(SubAgentToolName); got != "child-2" {
+		t.Fatalf("second supervisor second reserve = %q, want child-2", got)
+	}
+	if got := first.ReserveAgentID(SubAgentToolName); got != "child-2" {
+		t.Fatalf("first supervisor second reserve = %q, want child-2", got)
+	}
+}
+
+// TestReserveAgentIDExhaustion verifies a saturated sequence reserves nothing
+// and never wraps back to an earlier child ID.
+func TestReserveAgentIDExhaustion(t *testing.T) {
+	t.Parallel()
+	s := NewSupervisor(SupervisorOptions{MaxParallel: 1})
+	setAgentSeqForTesting(t, s, math.MaxUint64)
+
+	if got := s.ReserveAgentID(SubAgentToolName); got != "" {
+		t.Fatalf("reserve at exhaustion = %q, want empty", got)
+	}
+	if got := s.agentSeq; got != math.MaxUint64 {
+		t.Fatalf("sequence = %d after failed reserve, want %d", got, uint64(math.MaxUint64))
+	}
+}
+
 // TestSpecializedHandlerUsesReservedAgentID verifies a specialized child binds
-// to the child ID reserved on its context, and falls back to generating one
-// when the context carries no reservation.
+// to the child ID reserved on its context, and falls back to minting one from
+// the handler's own supervisor when the context carries no reservation.
 func TestSpecializedHandlerUsesReservedAgentID(t *testing.T) {
 	t.Run("reserved", func(t *testing.T) {
 		var captured string
@@ -54,20 +91,22 @@ func TestSpecializedHandlerUsesReservedAgentID(t *testing.T) {
 			captured = req.AgentID
 			return successRunState(), nil
 		}})
+		deps.Supervisor = NewSupervisor(SupervisorOptions{MaxParallel: 1})
 		if _, err := newSpecializedHandler(AgentTypeExplore, deps)(context.Background(), validStructuredTask("explore")); err != nil {
 			t.Fatalf("handler returned error: %v", err)
 		}
-		if captured == "" {
-			t.Fatal("AgentID = empty, want a generated child ID")
+		if captured != "child-1" {
+			t.Fatalf("AgentID = %q, want child-1 from the handler's supervisor sequence", captured)
 		}
 	})
 }
 
 // TestHandlerIDExhaustionFailsBeforeDispatch verifies both spawning handlers
-// fail closed through SetupError, projecting a clear exhaustion reason, when no
-// child ID can be minted. No runner runs, so no child is dispatched.
+// fail closed through SetupError, projecting a clear exhaustion reason, when the
+// handler's supervisor cannot mint a child ID. No runner runs, so no child is
+// dispatched.
 func TestHandlerIDExhaustionFailsBeforeDispatch(t *testing.T) {
-	setAgentCounterForTesting(t, math.MaxUint64)
+	t.Parallel()
 
 	t.Run("specialized", func(t *testing.T) {
 		dispatched := false
@@ -75,6 +114,7 @@ func TestHandlerIDExhaustionFailsBeforeDispatch(t *testing.T) {
 			dispatched = true
 			return successRunState(), nil
 		}})
+		deps.Supervisor = exhaustedSupervisorForTesting(t)
 		_, err := newSpecializedHandler(AgentTypeExplore, deps)(context.Background(), validStructuredTask("explore"))
 		assertIDExhaustedSetupError(t, err)
 		if dispatched {
@@ -98,6 +138,7 @@ func TestHandlerIDExhaustionFailsBeforeDispatch(t *testing.T) {
 		}})
 		deps.ImageStore = store
 		deps.CacheKeyStore = NewCacheKeyStore()
+		deps.Supervisor = exhaustedSupervisorForTesting(t)
 		input := map[string]any{
 			"objective":        "describe image",
 			"context":          "background",
@@ -113,6 +154,15 @@ func TestHandlerIDExhaustionFailsBeforeDispatch(t *testing.T) {
 			t.Fatal("vision runner dispatched despite exhausted agent ID space")
 		}
 	})
+}
+
+// exhaustedSupervisorForTesting returns a supervisor whose child ID sequence
+// is spent, so the next fallback mint fails.
+func exhaustedSupervisorForTesting(t *testing.T) *Supervisor {
+	t.Helper()
+	s := NewSupervisor(SupervisorOptions{MaxParallel: 1})
+	setAgentSeqForTesting(t, s, math.MaxUint64)
+	return s
 }
 
 func assertIDExhaustedSetupError(t *testing.T, err error) {

@@ -213,13 +213,11 @@ func TestSpecializedCodeDiscardWaitsForRunner(t *testing.T) {
 	deps.SessionStore = store
 	deps.Events = events
 	deps.WorkDir = repo
-	originalIDGen := idGen
-	idGen = func() string { return "ordered-child" }
-	defer func() { idGen = originalIDGen }()
 
 	resultCh := make(chan error, 1)
 	go func() {
-		_, err := newSpecializedHandler(AgentTypeCode, deps)(context.Background(), finalizationTestStructuredTask("wait"))
+		ctx := agent.WithDelegationAgentID(context.Background(), "ordered-child")
+		_, err := newSpecializedHandler(AgentTypeCode, deps)(ctx, finalizationTestStructuredTask("wait"))
 		resultCh <- err
 	}()
 

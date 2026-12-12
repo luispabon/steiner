@@ -12,7 +12,10 @@ import (
 // runExecutor to one turn sequence. A run error is reported as a stop-reason
 // event here unless the runner already emitted one (agent.ReportedError), and
 // is not returned, so the driver does not warn a second time.
-func (s *Session) driverRun(ctx context.Context, in agent.DriverRunInput, scope string) (agent.DriverRunOutput, error) {
+//
+// delegation is the epoch of the driver this run belongs to, so a run of a
+// retired driver keeps its own supervisor and stores.
+func (s *Session) driverRun(ctx context.Context, in agent.DriverRunInput, scope string, delegation *DelegationRuntime) (agent.DriverRunOutput, error) {
 	// The driver keeps its own lineage, so a retired recovery record is dropped
 	// from the run seed too and the run cannot hand it back through its result.
 	in.Lineage = s.withoutRetiredImageRecoveries(in.Lineage)
@@ -23,6 +26,7 @@ func (s *Session) driverRun(ctx context.Context, in agent.DriverRunInput, scope 
 		PendingSubAgents:     in.PendingSubAgents,
 		MaxTokens:            in.MaxTokens,
 		DelegationGroupScope: scope,
+		Delegation:           delegation,
 		ParentUsage:          in.ParentUsage,
 		LastMainRequest:      in.LastMainRequest,
 		HistoryCompacted:     s.takeHistoryCompacted(),

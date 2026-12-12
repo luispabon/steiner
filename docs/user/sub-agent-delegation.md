@@ -104,7 +104,7 @@ The inherited text is untrusted reference material: the section tells the child 
 
 ## Results and follow-ups
 
-A child returns its `output`, a `status`, and a `reason` on failure or cancellation. `code` and `documentor` results also carry `worktree_path`, a project-relative path such as `.steiner/worktrees/<process>/<branch>/<agent-id>`, so the orchestrator can read the worktree directly.
+A child returns its `output`, a `status`, and a `reason` on failure or cancellation. `code` and `documentor` results also carry `worktree_path`, a project-relative path such as `.steiner/worktrees/<process>/<branch>/<agent-id>-wt-<sequence>`, so the orchestrator can read the worktree directly.
 
 When a child's session was saved, the result also carries its saved session identifier (`continuation.agent_id`). The identifier is not a guarantee of resumption: `follow_up` still needs a remaining follow-up budget, the workspace available, its worktree, if applicable, still present, and the execution mode allowing further work.
 
@@ -168,7 +168,7 @@ Discarding a worktree deletes its directory and branch, including uncommitted an
 
 Each `code` and `documentor` child works in its own git worktree, so parallel children never edit the same files. Delegation with these types requires the project to be a git repository.
 
-- **Location**: `.steiner/worktrees/<process-hash>/<branch>/<agent-id>/`, on a branch named `delegate/<process-hash>/<branch>/<agent-id>`.
+- **Location**: `.steiner/worktrees/<process-hash>/<branch>/<agent-id>-wt-<sequence>/`, on a branch named `delegate/<process-hash>/<branch>/<agent-id>-wt-<sequence>`. The sequence keeps separately provisioned worktrees distinct, so two children that share a public agent ID never share a checkout or a branch.
 - **Starting point**: the worktree branches from the project's current `HEAD`. Uncommitted changes in your working tree are not visible to the child; the result includes a warning listing them.
 - **Commits**: the child must commit its work in the worktree. The orchestrator then reads the result and integrates it into your branch.
 - **Retention**: worktrees stay on disk after the child finishes, fails, or is stopped, so you can inspect them. They are removed only when you ask.

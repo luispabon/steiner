@@ -31,16 +31,30 @@ import (
 	"github.com/luispabon/steiner/internal/update"
 )
 
-type delegationCanceller struct{ s *delegation.Supervisor }
+type delegationCanceller struct {
+	s *delegation.Supervisor
+	// current resolves the live supervisor of an interactive session, whose
+	// epoch an accepted clear replaces. Nil pins s.
+	current func() *delegation.Supervisor
+}
+
+// supervisor returns the supervisor to cancel through.
+func (d delegationCanceller) supervisor() *delegation.Supervisor {
+	if d.current != nil {
+		return d.current()
+	}
+	return d.s
+}
 
 func (d delegationCanceller) CancelAgent(agentID string, discard bool) error {
-	if d.s == nil {
+	sup := d.supervisor()
+	if sup == nil {
 		return errors.New("no active delegate cancellation available")
 	}
 	if agentID == "" {
 		return errors.New("cancel delegate: agent id required")
 	}
-	switch d.s.CancelAgent(agentID, discard, delegation.CancelCauseUser) {
+	switch sup.CancelAgent(agentID, discard, delegation.CancelCauseUser) {
 	case delegation.CancelAccepted:
 		return nil
 	case delegation.CancelAlreadyFinished:
@@ -51,11 +65,93 @@ func (d delegationCanceller) CancelAgent(agentID string, discard bool) error {
 }
 
 func (d delegationCanceller) CancelAll() error {
-	if d.s == nil {
+	sup := d.supervisor()
+	if sup == nil {
 		return errors.New("no active delegate cancellation available")
 	}
-	d.s.CancelAll(delegation.CancelCauseUser)
+	sup.CancelAll(delegation.CancelCauseUser)
 	return nil
+}
+
+// interactiveDelegation binds the interactive session's live delegation epoch.
+// Session dependencies are built before the session exists, so a resolver
+// installed in them reads the session through this holder and follows an
+// accepted clear instead of the epoch the process started with.
+type interactiveDelegation struct {
+	mu      sync.RWMutex
+	sess    *interactive.Session
+	startup *interactive.DelegationRuntime
+}
+
+func (b *interactiveDelegation) bind(sess *interactive.Session) {
+	b.mu.Lock()
+	b.sess = sess
+	b.mu.Unlock()
+}
+
+// current returns the session's live epoch, or the startup binding before the
+// session exists.
+func (b *interactiveDelegation) current() *interactive.DelegationRuntime {
+	b.mu.RLock()
+	sess := b.sess
+	b.mu.RUnlock()
+	if sess == nil {
+		return b.startup
+	}
+	return sess.CurrentDelegation()
+}
+
+func (b *interactiveDelegation) supervisor() *delegation.Supervisor {
+	return delegationSupervisorOf(b.current())
+}
+
+// newDelegationRuntime builds one delegation epoch from the runtime's
+// composition settings. Each epoch owns its supervisor, child stores and
+// controller, so a cleared conversation numbers and tracks its children
+// independently of the epoch before it.
+func newDelegationRuntime(cfg config.Config) *interactive.DelegationRuntime {
+	controller := delegation.NewActiveController()
+	return &interactive.DelegationRuntime{
+		Supervisor:         delegation.NewSupervisor(delegation.SupervisorOptions{MaxParallel: max(cfg.SubAgent.MaxParallel, 1), Controller: controller}),
+		SessionStore:       delegation.NewSessionStore(),
+		CacheKeyStore:      delegation.NewCacheKeyStore(),
+		ActiveController:   controller,
+		AdvisorBudgetStore: delegation.NewAdvisorBudgetStore(),
+	}
+}
+
+// delegationRuntimeOf projects a runtime's startup delegation fields into the
+// epoch its session starts in.
+func delegationRuntimeOf(rt cliRuntime) *interactive.DelegationRuntime {
+	if rt.delegationSupervisor == nil {
+		return nil
+	}
+	return &interactive.DelegationRuntime{
+		Supervisor:         rt.delegationSupervisor,
+		SessionStore:       rt.delegationSessionStore,
+		CacheKeyStore:      rt.delegationCacheKeyStore,
+		ActiveController:   rt.delegationActiveController,
+		AdvisorBudgetStore: rt.delegationAdvisorBudgetStore,
+	}
+}
+
+// delegationSupervisorOf returns one delegation epoch's supervisor, or nil.
+func delegationSupervisorOf(epoch *interactive.DelegationRuntime) *delegation.Supervisor {
+	if epoch == nil {
+		return nil
+	}
+	return epoch.Supervisor
+}
+
+// withDelegation returns the runtime bound to one delegation epoch, so a run's
+// child handlers, child stores and ordered ID reservation all come from it.
+func (rt cliRuntime) withDelegation(epoch *interactive.DelegationRuntime) cliRuntime {
+	rt.delegationSupervisor = epoch.Supervisor
+	rt.delegationSessionStore = epoch.SessionStore
+	rt.delegationCacheKeyStore = epoch.CacheKeyStore
+	rt.delegationActiveController = epoch.ActiveController
+	rt.delegationAdvisorBudgetStore = epoch.AdvisorBudgetStore
+	return rt
 }
 
 func buildInteractiveSession(rt cliRuntime) (*interactive.Session, error) {
@@ -69,7 +165,6 @@ func buildInteractiveSession(rt cliRuntime) (*interactive.Session, error) {
 		WorkDir:             rt.workDir,
 		SessionStore:        rt.sessionStore,
 		SkillLoader:         skill.Loader{RootDirs: prompt.SkillRoots(rt.homeDir, rt.projectRoot), BundledFS: rt.skillBundledFS},
-		DelegateCanceller:   delegationCanceller{s: rt.delegationSupervisor},
 		CompactionLogPath:   rt.compactionLogFile,
 		RecordModelSwitch:   modelPopularityRecorder(rt.modelPopularity),
 		ResolveModel:        rt.resolveModel,
@@ -85,23 +180,30 @@ func buildInteractiveSession(rt cliRuntime) (*interactive.Session, error) {
 		cfg.Models.Effective = effective
 		syncVisionRouteAvailability(cfg, rt.imageStore, rt.visionCapabilities)
 	}
+	// Cancellation, background tracking, group scopes, output snapshots and the
+	// clear hook resolve through the session's live delegation epoch, which an
+	// accepted clear replaces.
+	binding := &interactiveDelegation{startup: delegationRuntimeOf(rt)}
+	canceller := delegationCanceller{s: rt.delegationSupervisor}
+	if binding.startup != nil {
+		canceller.current = binding.supervisor
+		sessDeps.Delegation = binding.startup
+		sessDeps.NewDelegation = func() *interactive.DelegationRuntime { return newDelegationRuntime(rt.cfg) }
+	}
+	sessDeps.DelegateCanceller = canceller
 	if rt.historyWriter != nil {
 		sessDeps.HistoryWriter = rt.historyWriter
 	}
 	if rt.imageStore != nil {
 		sessDeps.ImageStore = rt.imageStore
 	}
-	if rt.delegationSupervisor != nil {
-		sessDeps.Background = rt.delegationSupervisor
-		sessDeps.ClearFinishedSubAgents = rt.delegationSupervisor.ClearFinishedSubAgents
-		sessDeps.SetCompletionSink = rt.delegationSupervisor.SetCompletionSink
-		sessDeps.OpenGroupScope = rt.delegationSupervisor.OpenGroupScope
-		sessDeps.SnapshotGroupLedger = rt.delegationSupervisor.SnapshotGroupLedger
-		sessDeps.SeedSubAgentOutputs = rt.delegationSupervisor.SeedSubAgentOutputs
-		sessDeps.SnapshotSubAgentOutputs = rt.delegationSupervisor.SnapshotSubAgentOutputs
-	}
 	sessDeps.StartupModel, sessDeps.StartupModelSource = startupModelSelection(rt)
-	return interactive.NewSession(sessDeps)
+	sess, err := interactive.NewSession(sessDeps)
+	if err != nil {
+		return nil, err
+	}
+	binding.bind(sess)
+	return sess, nil
 }
 
 func buildInteractiveRuntime(rt cliRuntime, sess *interactive.Session) cliRuntime {
@@ -123,7 +225,12 @@ func buildInteractiveRuntime(rt cliRuntime, sess *interactive.Session) cliRuntim
 			rt.mcpManager.UpdatePlanMode(m == config.ExecutionModePlan)
 		}
 	})
-	registry := runtimeRegistryWithSinkAndMode(rt.cfg, rt.workDir, sess.DisplaySink(), true, sess.WorkflowHandoffResponder(sess.EventSink()), rt.sandbox, rt.mcpManager, rt.lspManager, withPendingSubAgents(rt.delegationSupervisor))
+	// Cancellation, pending checks, worktree protection and shutdown resolve the
+	// session's live epoch, so they follow an accepted clear.
+	rt.delegationCurrent = func() *delegation.Supervisor {
+		return delegationSupervisorOf(sess.CurrentDelegation())
+	}
+	registry := runtimeRegistryWithSinkAndMode(rt.cfg, rt.workDir, sess.DisplaySink(), true, sess.WorkflowHandoffResponder(sess.EventSink()), rt.sandbox, rt.mcpManager, rt.lspManager, withCurrentPendingSubAgents(rt.delegationCurrent))
 	rt.registry = registry
 	rt.toolNames = registry.Names()
 	rt.mcpInit = &mcpInitOnce{}
@@ -319,9 +426,6 @@ func buildInteractiveApp(cmd *cobra.Command, flags *cliFlags, rt cliRuntime, ses
 	})
 	tuiCfg.SessionResetCleanup = func() {
 		resetSandboxTmp(rt.events, rt.sandbox)
-	}
-	tuiCfg.ClearConversationHooks = func() {
-		delegation.ResetForNewConversation(rt.delegationSessionStore, rt.delegationAdvisorBudgetStore)
 	}
 	tuiCfg.ResolveReasoningFunc = func() (map[string]provider.ReasoningCapabilities, map[string]string) {
 		if len(rt.cfg.Models.Definitions) == 0 {
@@ -613,7 +717,14 @@ func (r sessionRunner) Run(ctx context.Context, in interactive.RunInput) (intera
 	if err := r.waitMCPInit(ctx); err != nil {
 		return interactive.RunResult{}, err
 	}
-	result, err := r.runner.RunWithHooks(ctx, in.Conversation, nil, runHooks{
+	// Project the driver's delegation epoch into a per-run runtime copy: the
+	// built request, its child handlers and its ordered ID reservation all bind
+	// to the epoch that started the run, never to the live one.
+	runner := r.runner
+	if in.Delegation != nil {
+		runner.runtime = runner.runtime.withDelegation(in.Delegation)
+	}
+	result, err := runner.RunWithHooks(ctx, in.Conversation, nil, runHooks{
 		drainInbox:           in.DrainInbox,
 		pendingSubAgents:     in.PendingSubAgents,
 		delegationGroupScope: in.DelegationGroupScope,

@@ -4,9 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -251,11 +253,19 @@ func TestProvisionCodeWorktree_FailureCleanup(t *testing.T) {
 		t.Fatalf("first ProvisionCodeWorktree failed: %v", err)
 	}
 
-	// Drop the worktree registration but keep its branch. Provisioning the
-	// same agent ID again computes the identical path and branch name, so
-	// `worktree add -b <branch>` fails because the branch already exists — a
-	// real failure at the add step exercising the failure-cleanup path.
+	// Drop the worktree registration but keep its branch.
 	runCmd(t, repo, "git", "worktree", "remove", "--force", first.Path)
+
+	// Pre-create the branch the next provisioning will use, so
+	// `worktree add -b <branch>` fails because the branch already exists: a
+	// real failure at the add step exercising the failure-cleanup path.
+	var nextBranch string
+	func() {
+		worktreeMu.Lock()
+		defer worktreeMu.Unlock()
+		_, nextBranch = nextProvisionTarget(t, repo, "test-agent")
+		runCmd(t, repo, "git", "branch", nextBranch)
+	}()
 	wt, err := ProvisionCodeWorktree(ctx, repo, "test-agent")
 	if err == nil {
 		t.Fatalf("ProvisionCodeWorktree should have failed for an existing branch, got worktree: %v", wt)
@@ -944,6 +954,125 @@ func TestProvisionCodeWorktree_CollisionFix(t *testing.T) {
 	}
 }
 
+// worktreeSequenceFromLeaf parses the provisioning sequence out of a
+// provisioned worktree path's leaf, which is <agentID>-wt-<sequence>.
+func worktreeSequenceFromLeaf(t *testing.T, worktreePath, agentID string) uint64 {
+	t.Helper()
+	leaf := filepath.Base(worktreePath)
+	digits, ok := strings.CutPrefix(leaf, agentID+"-wt-")
+	if !ok {
+		t.Fatalf("worktree leaf %q does not carry the %q sequence", leaf, agentID)
+	}
+	sequence, err := strconv.ParseUint(digits, 10, 64)
+	if err != nil || sequence == 0 {
+		t.Fatalf("worktree leaf %q sequence %q is not a positive decimal value", leaf, digits)
+	}
+	return sequence
+}
+
+// TestProvisionCodeWorktree_DuplicatePublicIDKeepsDistinctWorktrees proves two
+// conversations that mint the same public agent ID in one process get separate
+// kept worktrees and branches, while a worktree in the older bare-ID layout
+// still lists and survives a prune addressed at the newer one.
+func TestProvisionCodeWorktree_DuplicatePublicIDKeepsDistinctWorktrees(t *testing.T) {
+	ctx := context.Background()
+	repo := setupTestRepo(t)
+
+	// Older layout: the leaf is the bare agent ID.
+	old := plantWorktree(t, repo, "child-1")
+
+	first, err := ProvisionCodeWorktree(ctx, repo, "child-1")
+	if err != nil {
+		t.Fatalf("first provision: %v", err)
+	}
+	firstDirty := filepath.Join(first.Path, "first.txt")
+	if err := os.WriteFile(firstDirty, []byte("first work"), 0o644); err != nil {
+		t.Fatalf("write first worktree file: %v", err)
+	}
+
+	second, err := ProvisionCodeWorktree(ctx, repo, "child-1")
+	if err != nil {
+		t.Fatalf("second provision: %v", err)
+	}
+	secondDirty := filepath.Join(second.Path, "second.txt")
+	if err := os.WriteFile(secondDirty, []byte("second work"), 0o644); err != nil {
+		t.Fatalf("write second worktree file: %v", err)
+	}
+
+	if first.Path == second.Path || first.Branch == second.Branch {
+		t.Fatalf("duplicate public ID reused a worktree: %+v vs %+v", first, second)
+	}
+	firstSeq := worktreeSequenceFromLeaf(t, first.Path, "child-1")
+	secondSeq := worktreeSequenceFromLeaf(t, second.Path, "child-1")
+	if firstSeq >= secondSeq {
+		t.Errorf("worktree sequences %d then %d are not increasing", firstSeq, secondSeq)
+	}
+
+	list, err := ListCodeWorktrees(ctx, repo)
+	if err != nil {
+		t.Fatalf("ListCodeWorktrees failed: %v", err)
+	}
+	if len(list) != 3 {
+		t.Fatalf("list returned %d worktrees, want 3: %+v", len(list), list)
+	}
+
+	relFirst, err := filepath.Rel(delegationBaseForTest(t, repo), first.Path)
+	if err != nil {
+		t.Fatalf("derive first worktree ID: %v", err)
+	}
+	removed, err := PruneCodeWorktree(ctx, repo, relFirst)
+	if err != nil {
+		t.Fatalf("prune first worktree: %v", err)
+	}
+	if !removed {
+		t.Fatalf("prune of %s reported removed=false", relFirst)
+	}
+
+	if _, err := os.Stat(first.Path); !os.IsNotExist(err) {
+		t.Errorf("pruned worktree path remains: stat error = %v", err)
+	}
+	if got, err := os.ReadFile(secondDirty); err != nil || string(got) != "second work" {
+		t.Errorf("sibling worktree was clobbered: got %q, error %v", got, err)
+	}
+	if _, err := os.Stat(old.Path); err != nil {
+		t.Errorf("older-layout worktree was removed: %v", err)
+	}
+
+	list, err = ListCodeWorktrees(ctx, repo)
+	if err != nil {
+		t.Fatalf("ListCodeWorktrees after prune failed: %v", err)
+	}
+	if len(list) != 2 {
+		t.Fatalf("list after prune returned %d worktrees, want 2: %+v", len(list), list)
+	}
+}
+
+// TestProvisionCodeWorktree_SequenceExhaustionFails proves a spent worktree
+// sequence fails provisioning instead of wrapping and reissuing a leaf.
+func TestProvisionCodeWorktree_SequenceExhaustionFails(t *testing.T) {
+	ctx := context.Background()
+	repo := setupTestRepo(t)
+	original := worktreeSeq.Load()
+	worktreeSeq.Store(math.MaxUint64)
+	t.Cleanup(func() { worktreeSeq.Store(original) })
+
+	_, err := ProvisionCodeWorktree(ctx, repo, "child-1")
+	if !errors.Is(err, ErrWorktreeProvisioning) {
+		t.Fatalf("provision error = %v, want ErrWorktreeProvisioning", err)
+	}
+	if !errors.Is(err, errWorktreeSequenceExhausted) {
+		t.Fatalf("provision error = %v, want errWorktreeSequenceExhausted", err)
+	}
+
+	list, err := ListCodeWorktrees(ctx, repo)
+	if err != nil {
+		t.Fatalf("ListCodeWorktrees failed: %v", err)
+	}
+	if len(list) != 0 {
+		t.Errorf("exhausted provisioning created %d worktrees: %+v", len(list), list)
+	}
+}
+
 func TestProvisionCodeWorktree_SameBranchDifferentAgents(t *testing.T) {
 	ctx := context.Background()
 	repo := setupTestRepo(t)
@@ -1374,9 +1503,10 @@ func runCmdOutput(t *testing.T, workDir string, args ...string) string {
 func TestProvisionCodeWorktree_SurvivesConversationReset(t *testing.T) {
 	ctx := context.Background()
 	repo := setupTestRepo(t)
-	resetAgentCounterForTesting()
 
-	first, err := ProvisionCodeWorktree(ctx, repo, mintAgentID(t))
+	// Same public ID on both sides: the worktree sequence, not the child ID
+	// sequence, keeps the kept checkout out of the next provision's way.
+	first, err := ProvisionCodeWorktree(ctx, repo, "child-1")
 	if err != nil {
 		t.Fatalf("first provision: %v", err)
 	}
@@ -1387,7 +1517,7 @@ func TestProvisionCodeWorktree_SurvivesConversationReset(t *testing.T) {
 
 	ResetForNewConversation(NewSessionStore(), NewAdvisorBudgetStore())
 
-	second, err := ProvisionCodeWorktree(ctx, repo, mintAgentID(t))
+	second, err := ProvisionCodeWorktree(ctx, repo, "child-1")
 	if err != nil {
 		t.Fatalf("second provision after reset: %v", err)
 	}

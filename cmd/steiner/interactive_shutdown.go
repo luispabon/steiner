@@ -122,10 +122,14 @@ func closeSession(sess *interactive.Session) {
 // reported as a session-health warning and their worktrees stay protected from
 // pruning. It is a no-op once the supervisor has shut down.
 func shutdownDelegation(ctx context.Context, rt *cliRuntime, cause delegation.CancelCause) {
-	if rt == nil || rt.delegationSupervisor == nil || rt.delegationSupervisor.Closed() {
+	if rt == nil {
 		return
 	}
-	report := rt.delegationSupervisor.Shutdown(ctx, cause)
+	sup := rt.currentDelegationSupervisor()
+	if sup == nil || sup.Closed() {
+		return
+	}
+	report := sup.Shutdown(ctx, cause)
 	if rt.events == nil {
 		return
 	}
@@ -168,7 +172,7 @@ func pruneWorktreesOnExit(cmd *cobra.Command, sess *interactive.Session, rt *cli
 	defer cancel()
 	n, err := rt.worktreeCleanup.Prune(pruneCtx)
 	// best-effort: terminal write
-	for _, path := range protectedWorktrees(rt.delegationSupervisor) {
+	for _, path := range protectedWorktrees(rt.currentDelegationSupervisor()) {
 		_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "Kept %s: sub-agent did not stop in time.\n", path)
 	}
 	if err != nil {

@@ -426,10 +426,12 @@ func (s *Supervisor) ownsAgent(scope, id string) bool {
 }
 
 // SeedSubAgentOutputs replaces the records of a live scope with the persisted
-// ledger and raises the agent ID counter to the highest sequence the ledger
-// holds. It is meant for a newly opened scope before any job is accepted;
-// seeding a scope that already holds live records replaces them. An unknown
-// scope still advances the counter, and the counter never moves backwards.
+// ledger and raises this supervisor's child ID sequence to the highest sequence
+// the ledger holds. It is meant for a newly opened scope before any job is
+// accepted; seeding a scope that already holds live records replaces them. A
+// scope this runtime does not hold keeps no records, so it seeds no sequence
+// either: only the epoch that owns the records continues their numbering, and
+// the sequence never moves backwards.
 //
 // A seeded record left pending belonged to a process that no longer exists, so
 // it takes agent.SubAgentOutputLost, the status LostSubAgentCompletion
@@ -439,23 +441,26 @@ func (s *Supervisor) ownsAgent(scope, id string) bool {
 // until a new run of the same agent ID is accepted, which supersedes it.
 func (s *Supervisor) SeedSubAgentOutputs(scope string, l agent.SubAgentOutputLedger) {
 	s.mu.Lock()
-	if state := s.scopes[scope]; state != nil {
-		state.outputs = make(map[string]agent.SubAgentOutput, len(l.Records))
-		state.outputRuns = make(map[string]uint64)
-		for _, record := range l.Records {
-			record = record.Clone()
-			if record.Status == agent.SubAgentOutputPending {
-				record.Status = agent.SubAgentOutputLost
-				record.Output = ""
-			}
-			for i := range record.Runs {
-				if record.Runs[i].Status == agent.SubAgentOutputPending {
-					record.Runs[i].Status = agent.SubAgentOutputLost
-					record.Runs[i].Output = ""
-				}
-			}
-			state.outputs[record.AgentID] = record
+	defer s.mu.Unlock()
+	state := s.scopes[scope]
+	if state == nil {
+		return
+	}
+	state.outputs = make(map[string]agent.SubAgentOutput, len(l.Records))
+	state.outputRuns = make(map[string]uint64)
+	for _, record := range l.Records {
+		record = record.Clone()
+		if record.Status == agent.SubAgentOutputPending {
+			record.Status = agent.SubAgentOutputLost
+			record.Output = ""
 		}
+		for i := range record.Runs {
+			if record.Runs[i].Status == agent.SubAgentOutputPending {
+				record.Runs[i].Status = agent.SubAgentOutputLost
+				record.Runs[i].Output = ""
+			}
+		}
+		state.outputs[record.AgentID] = record
 	}
 	floor := l.LastAgentSeq
 	for _, record := range l.Records {
@@ -463,8 +468,7 @@ func (s *Supervisor) SeedSubAgentOutputs(scope string, l agent.SubAgentOutputLed
 			floor = max(floor, seq)
 		}
 	}
-	advanceAgentCounter(floor)
-	s.mu.Unlock()
+	s.advanceAgentSeqLocked(floor)
 }
 
 // SnapshotSubAgentOutputs returns a versioned, independent view of the scope's
@@ -481,7 +485,7 @@ func (s *Supervisor) SnapshotSubAgentOutputs(scope string) (agent.SubAgentOutput
 	for _, record := range state.outputs {
 		records = append(records, record.Clone())
 	}
-	last := agentCounter.Load()
+	last := s.agentSeq
 	s.mu.Unlock()
 
 	sort.Slice(records, func(i, j int) bool { return outputOrder(records[i].AgentID, records[j].AgentID) })

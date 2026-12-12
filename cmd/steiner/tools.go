@@ -88,12 +88,26 @@ func runtimeRegistryWithSinkAndMode(cfg config.Config, workDir string, displaySi
 	return registry
 }
 
-// withPendingSubAgents guards workflow_handoff on the supervisor's outstanding
+// withPendingSubAgents guards workflow_handoff on one supervisor's outstanding
 // sub-agents. A nil supervisor leaves the guard off.
 func withPendingSubAgents(sup *delegation.Supervisor) func(*builtin.Env) {
+	return withCurrentPendingSubAgents(func() *delegation.Supervisor { return sup })
+}
+
+// withCurrentPendingSubAgents guards workflow_handoff on the supervisor current
+// resolves, so an interactive registry follows a clear's replacement epoch
+// instead of the epoch the process started with.
+func withCurrentPendingSubAgents(current func() *delegation.Supervisor) func(*builtin.Env) {
 	return func(env *builtin.Env) {
-		if sup != nil {
-			env.PendingSubAgents = func() int { return len(sup.Pending()) }
+		if current == nil {
+			return
+		}
+		env.PendingSubAgents = func() int {
+			sup := current()
+			if sup == nil {
+				return 0
+			}
+			return len(sup.Pending())
 		}
 	}
 }

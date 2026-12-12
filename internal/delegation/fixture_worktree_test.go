@@ -45,13 +45,30 @@ func plantWorktreeAt(t *testing.T, repo, relID string) CodeWorktree {
 // registered-worktree guard still assert against production path derivation.
 func plantProvisionTarget(t *testing.T, repo, agentID string) CodeWorktree {
 	t.Helper()
+	// Holding worktreeMu across prediction and planting keeps the predicted
+	// sequence valid until the test provisions.
+	worktreeMu.Lock()
+	defer worktreeMu.Unlock()
+	relID, _ := nextProvisionTarget(t, repo, agentID)
+	return plantWorktreeAt(t, repo, relID)
+}
+
+// nextProvisionTarget returns the worktree path, relative to
+// .steiner/worktrees, and the branch that ProvisionCodeWorktree will create
+// next for agentID. The caller must hold worktreeMu across this call and the
+// action consuming the predicted leaf, so no other provisioning takes the
+// sequence first. Callers must also stay serial: a parallel test can allocate
+// between prediction and use.
+func nextProvisionTarget(t *testing.T, repo, agentID string) (relID, branch string) {
+	t.Helper()
 	root, err := worktreeRoot(repo)
 	if err != nil {
 		t.Fatalf("resolve worktree root: %v", err)
 	}
-	branch, processHash, err := worktreeIdentityHost(context.Background(), root, HostGitOptions{})
+	sanitizedBranch, processHash, err := worktreeIdentityHost(context.Background(), root, HostGitOptions{})
 	if err != nil {
 		t.Fatalf("derive worktree identity: %v", err)
 	}
-	return plantWorktreeAt(t, repo, filepath.Join(processHash, branch, agentID))
+	relID = filepath.Join(processHash, sanitizedBranch, worktreeLeaf(agentID, worktreeSeq.Load()+1))
+	return relID, "delegate/" + filepath.ToSlash(relID)
 }
