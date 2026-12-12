@@ -404,7 +404,7 @@ Baseline context management. Applies to the parent and to each sub-agent. See [C
 | `context_management.compaction_segments.max_chain_percent` | float | `12.5` | Maximum chain size as a percentage of the compaction budget, greater than 0 and at most 100. |
 | `context_management.compaction_segments.max_post_compaction_percent` | float | `50` | Maximum projected post-compaction size as a percentage of the compaction budget, greater than 0 and at most 100. |
 
-Segment settings merge field by field across config layers and are validated when config loads. Percentages use each model's compaction budget, the smaller of its context window and effective compaction threshold.
+Segment settings merge field by field across config layers and are validated when config loads. Percentages use the context window as the compaction budget, limited to the effective compaction threshold when that threshold is positive.
 
 Other compaction settings:
 
