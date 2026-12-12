@@ -497,6 +497,68 @@ func TestMXCProtectedDirIsPure(t *testing.T) {
 	}
 }
 
+// TestMXCHeldPathMatchesNormalisesShortNames pins the held-handle comparison:
+// the 8.3 spelling of the held object passes because the expected path is
+// expanded first, while a path that expands to a different object, or one whose
+// long form cannot be read at all, never passes.
+func TestMXCHeldPathMatchesNormalisesShortNames(t *testing.T) {
+	const held = `C:\Users\runneradmin\AppData\Local\steiner\mxc`
+	longForm := func(path string) (string, error) {
+		switch path {
+		case `C:\Users\RUNNER~1\AppData\Local\steiner\mxc`:
+			return held, nil
+		case `C:\Users\RUNNER~1\AppData\Local\adjacent`:
+			return `C:\Users\runneradmin\AppData\Local\adjacent`, nil
+		case `C:\Users\RUNNER~1\AppData\Local\steiner\mxc\run`:
+			return `C:\Users\runneradmin\AppData\Local\steiner\mxc\run`, nil
+		}
+		if strings.Contains(path, "~") {
+			return "", fmt.Errorf("no long name for %q", path)
+		}
+		return path, nil
+	}
+	tests := []struct {
+		name string
+		path string
+		want bool
+	}{
+		{name: "long spelling", path: held, want: true},
+		{name: "8.3 short spelling", path: `C:\Users\RUNNER~1\AppData\Local\steiner\mxc`, want: true},
+		{name: "different object", path: `C:\Users\RUNNER~1\AppData\Local\adjacent`, want: false},
+		{name: "child of the held path", path: `C:\Users\RUNNER~1\AppData\Local\steiner\mxc\run`, want: false},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := mxcHeldPathMatches(held, tc.path, longForm)
+			if err != nil {
+				t.Fatalf("mxcHeldPathMatches(%q): %v", tc.path, err)
+			}
+			if got != tc.want {
+				t.Errorf("mxcHeldPathMatches(%q) = %v, want %v", tc.path, got, tc.want)
+			}
+		})
+	}
+	t.Run("case and separator spelling", func(t *testing.T) {
+		identity := func(path string) (string, error) { return path, nil }
+		got, err := mxcHeldPathMatches(`C:\Users\runneradmin\x`, `c:/users/RUNNERADMIN/x`, identity)
+		if err != nil {
+			t.Fatalf("mxcHeldPathMatches: %v", err)
+		}
+		if !got {
+			t.Error("a case and separator respelling of the held path did not match")
+		}
+	})
+	t.Run("unreadable long form", func(t *testing.T) {
+		got, err := mxcHeldPathMatches(held, `C:\Users\RUNNER~9\mxc`, longForm)
+		if err == nil {
+			t.Fatal("an unreadable long form returned no error")
+		}
+		if got {
+			t.Error("an unreadable long form matched the held path")
+		}
+	})
+}
+
 func TestMXCProtectedResolveRequiresCallerBase(t *testing.T) {
 	fixture := newLauncherFixture(t)
 	fixture.embedded = fixture.launcherData

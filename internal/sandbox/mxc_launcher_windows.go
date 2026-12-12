@@ -143,12 +143,14 @@ func openMXCHeldFile(path string) (heldReadableFile, error) {
 }
 
 // mxcOpenHeldHandle opens an existing object without following a reparse point
-// and requires the handle's final DOS path to spell the requested path. The
-// comparison is on a case folded, separator-normalized key, so case and slash
-// spelling may differ while an 8.3 alias, a subst drive or a junction target,
-// each of which names the object differently, is refused. Genuine absence keeps
-// its missing classification; every other creation failure is reported as it is
-// so the caller never mistakes a refused handle for a stale cache entry.
+// and requires the handle's final DOS path to name the same object as the
+// requested path. Both sides are compared on a case folded, separator-normalized
+// key after the requested path is expanded to its long spelling, so case, slash
+// and an 8.3 short name of that same object all compare equal, while a junction
+// target or any other spelling that names a different object does not. Genuine
+// absence keeps its missing classification; every other creation failure is
+// reported as it is so the caller never mistakes a refused handle for a stale
+// cache entry.
 func mxcOpenHeldHandle(path string, access, share, flags uint32) (windows.Handle, error) {
 	if _, err := precheckMXCWindowsPath(path); err != nil {
 		return 0, fmt.Errorf("hold protected path %q: %w", path, err)
@@ -166,11 +168,40 @@ func mxcOpenHeldHandle(path string, access, share, flags uint32) (windows.Handle
 		_ = windows.CloseHandle(handle)
 		return 0, fmt.Errorf("%w: %w", ErrSandboxIntegrity, err)
 	}
-	if windowsPathKey(final) != windowsPathKey(path) {
+	match, err := mxcHeldPathMatches(final, path, mxcLongPathSpelling)
+	if err != nil {
+		_ = windows.CloseHandle(handle)
+		return 0, fmt.Errorf("%w: %w", ErrSandboxIntegrity, err)
+	}
+	if !match {
 		_ = windows.CloseHandle(handle)
 		return 0, fmt.Errorf("%w: protected path %s opened as %s", ErrSandboxIntegrity, path, final)
 	}
 	return handle, nil
+}
+
+// mxcLongPathSpelling expands an existing path's 8.3 short names to the long
+// names the file system records, which is the spelling a handle reports for the
+// object it holds. It expands names only: it does not follow a reparse point,
+// so a junction or symlink keeps the spelling it was given and still differs
+// from the final path of the object behind it.
+func mxcLongPathSpelling(path string) (string, error) {
+	pathp, err := windows.UTF16PtrFromString(path)
+	if err != nil {
+		return "", fmt.Errorf("encode path %q: %w", path, err)
+	}
+	buf := make([]uint16, windows.MAX_PATH)
+	for {
+		n, err := windows.GetLongPathName(pathp, &buf[0], uint32(len(buf)))
+		if err != nil {
+			return "", fmt.Errorf("long path of %s: %w", path, err)
+		}
+		if int(n) <= len(buf) {
+			return windows.UTF16ToString(buf[:n]), nil
+		}
+		// A short buffer reports the required size instead of truncating.
+		buf = make([]uint16, n)
+	}
 }
 
 // mxcInspectHeld classifies the object behind a held handle. A reparse point

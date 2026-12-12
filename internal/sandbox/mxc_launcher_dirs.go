@@ -290,6 +290,21 @@ func closeHeld(file heldFile) {
 	}
 }
 
+// mxcHeldPathMatches reports whether the final path of a held handle names the
+// object the caller spelled. longForm expands the expected path to its long
+// spelling, because a handle reports long names while a caller may legitimately
+// spell an existing directory with an 8.3 short name. Only the spelling is
+// normalised: a reparse point or any other path that opens a different object
+// still differs from the handle's own final path and is refused. A long form
+// that cannot be read is an error, never a match.
+func mxcHeldPathMatches(finalPath, expectedPath string, longForm func(string) (string, error)) (bool, error) {
+	long, err := longForm(expectedPath)
+	if err != nil {
+		return false, err
+	}
+	return windowsPathKey(finalPath) == windowsPathKey(long), nil
+}
+
 func samePath(a, b string) bool {
 	a, b = filepath.Clean(a), filepath.Clean(b)
 	if runtime.GOOS == "windows" {

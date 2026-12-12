@@ -493,8 +493,8 @@ func TestDuplicateInheritableHandles(t *testing.T) {
 }
 
 // TestCreateLaunchChildClosesOnlyItsCopies proves the child startup path copies
-// exactly the supplied handles and leaves the caller's sources open: a bogus
-// third handle refuses the launch before any process exists, and the caller's
+// exactly the supplied handles and leaves the caller's sources open: a closed
+// stderr source refuses the launch before any process exists, and the caller's
 // first two handles must still be valid afterwards.
 func TestCreateLaunchChildClosesOnlyItsCopies(t *testing.T) {
 	systemDir, err := windows.GetSystemDirectory()
@@ -505,17 +505,35 @@ func TestCreateLaunchChildClosesOnlyItsCopies(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read the standard handle sources: %v", err)
 	}
-	sources[2] = windows.InvalidHandle
+	sources[2] = closedHandle(t)
 	argv := []string{filepath.Join(systemDir, "cmd.exe"), "/c", "exit", "0"}
 	_, err = createLaunchChild(argv, "", sources)
 	if err == nil || !strings.Contains(err.Error(), "duplicate standard handle 2") {
-		t.Fatalf("createLaunchChild with a bogus stderr handle = %v, want duplicate standard handle 2", err)
+		t.Fatalf("createLaunchChild with a closed stderr handle = %v, want duplicate standard handle 2", err)
 	}
 	for i := 0; i < 2; i++ {
 		if !stationHandleOpen(t, sources[i]) {
 			t.Errorf("caller's standard handle %d = %#x was closed by createLaunchChild", i, sources[i])
 		}
 	}
+}
+
+// closedHandle returns a handle value that was valid and is now closed.
+// windows.InvalidHandle is the current process's pseudo handle, which
+// DuplicateHandle accepts, so the bogus value has to be a real handle that no
+// longer exists. Windows hands out the lowest free index, so the caller uses the
+// value before opening anything else.
+func closedHandle(t *testing.T) windows.Handle {
+	t.Helper()
+	file, err := os.CreateTemp(t.TempDir(), "closed-handle")
+	if err != nil {
+		t.Fatalf("create the closed-handle fixture: %v", err)
+	}
+	handle := windows.Handle(file.Fd())
+	if err := file.Close(); err != nil {
+		t.Fatalf("close the closed-handle fixture: %v", err)
+	}
+	return handle
 }
 
 // procGetHandleInformation reads a handle's flags. x/sys exposes only the setter,

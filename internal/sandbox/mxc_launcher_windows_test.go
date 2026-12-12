@@ -9,6 +9,7 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -24,9 +25,10 @@ const mxcAuthenticodeFixtureEnv = "STEINER_MXC_AUTHENTICODE_FIXTURE"
 const mxcAuthenticodeFixturePath = `C:\winsbx-x7\mxc\wxc-exec.exe`
 
 // canonicalMXCWindowsRoot returns the temp root spelled the way the DOS
-// final-path API reports it. Holds require the handle's final path to equal the
-// requested spelling, so a test root inherited as an 8.3, subst or junction
-// spelling would fail every hold for a reason unrelated to the test.
+// final-path API reports it. Holds compare the handle's final path against the
+// long spelling of the requested path, so an inherited 8.3 spelling would pass,
+// but a subst or junction-spelled root would still fail every hold for a reason
+// unrelated to the test.
 func canonicalMXCWindowsRoot(t *testing.T) string {
 	t.Helper()
 	root, err := resolveMXCWindowsPath(t.TempDir())
@@ -296,10 +298,60 @@ func TestMXCLauncherWindowsHoldsRejectAliasesAndShapes(t *testing.T) {
 			t.Fatalf("hold symlinked directory: %v, want integrity error", err)
 		}
 	})
-	t.Run("8.3 alias", func(t *testing.T) {
-		short := windowsShortPath(t, file)
-		if _, err := openMXCHeldFile(short); !errors.Is(err, ErrSandboxIntegrity) {
-			t.Fatalf("open 8.3 alias %q: %v, want integrity error", short, err)
+	t.Run("junction to directory", func(t *testing.T) {
+		link := filepath.Join(root, "junction-dir")
+		out, err := exec.CommandContext(t.Context(), "cmd", "/c", "mklink", "/J", link, dir).CombinedOutput()
+		if err != nil {
+			t.Skipf("mklink /J unavailable: %v (%s)", err, strings.TrimSpace(string(out)))
+		}
+		if _, err := holdMXCWindowsDir(link); !errors.Is(err, ErrSandboxIntegrity) {
+			t.Fatalf("hold junction %q: %v, want integrity error", link, err)
+		}
+	})
+}
+
+// TestMXCLauncherWindowsHoldsAcceptShortAliases proves an 8.3 spelling of the
+// very same object is the same hold: it opens, it names the requested spelling,
+// and it still withholds rename and write access on the real object.
+func TestMXCLauncherWindowsHoldsAcceptShortAliases(t *testing.T) {
+	root := canonicalMXCWindowsRoot(t)
+	dir := filepath.Join(root, "protected-directory-with-a-long-name")
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatalf("mkdir protected-directory-with-a-long-name: %v", err)
+	}
+
+	t.Run("directory", func(t *testing.T) {
+		short := windowsShortPath(t, dir)
+		held, err := holdMXCWindowsDir(short)
+		if err != nil {
+			t.Fatalf("hold 8.3 spelling %q: %v", short, err)
+		}
+		if got := held.Path(); got != short {
+			t.Errorf("held path %q, want the requested spelling %q", got, short)
+		}
+		assertRenameFails(t, dir)
+		if err := held.Close(); err != nil {
+			t.Fatalf("close the held directory: %v", err)
+		}
+	})
+
+	t.Run("file", func(t *testing.T) {
+		data := []byte("unsigned ordinary file")
+		path := filepath.Join(dir, "launcher-with-a-long-name.exe")
+		if err := os.WriteFile(path, data, 0o700); err != nil {
+			t.Fatalf("write protected file: %v", err)
+		}
+		short := windowsShortPath(t, path)
+		held, err := openMXCHeldFile(short)
+		if err != nil {
+			t.Fatalf("open 8.3 spelling %q: %v", short, err)
+		}
+		if got := held.Size(); got != int64(len(data)) {
+			t.Errorf("held size %d, want %d", got, len(data))
+		}
+		assertWriteOpenFails(t, path)
+		if err := held.Close(); err != nil {
+			t.Fatalf("close the held file: %v", err)
 		}
 	})
 }
