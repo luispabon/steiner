@@ -14,14 +14,28 @@ import (
 // compactionMarkerRun compacts the fallback fixture twice with the same replies:
 // once through the compactor for its outcome and requests, once through the
 // runner for the finished success event.
+// compactionMarkerRun runs the marker fixture with its default context window.
 func compactionMarkerRun(t *testing.T, responses ...provider.ChatResponse) (CompactionOutcome, output.ContextCompactionEvent, []provider.ChatRequest) {
 	t.Helper()
+	return compactionMarkerRunAt(t, 0, responses...)
+}
+
+// compactionMarkerRunAt runs the marker fixture with contextSize as its context
+// window. Zero keeps the fixture's own budget.
+func compactionMarkerRunAt(t *testing.T, contextSize int, responses ...provider.ChatResponse) (CompactionOutcome, output.ContextCompactionEvent, []provider.ChatRequest) {
+	t.Helper()
 	run := retryRun(responses...)
+	if contextSize > 0 {
+		run.req.ModelBudget.ContextSize = contextSize
+	}
 	outcome, err := run.compact(context.Background())
 	if err != nil {
 		t.Fatalf("compact() error = %v, want nil", err)
 	}
 	eventRun := retryRun(responses...)
+	if contextSize > 0 {
+		eventRun.req.ModelBudget.ContextSize = contextSize
+	}
 	events, err := compactionDiagnosticsRun(t, eventRun.req, eventRun.state)
 	if err != nil {
 		t.Fatalf("compaction error = %v, want nil", err)
@@ -182,6 +196,9 @@ func TestCompactionEmergencyStageSummaryFlagsWin(t *testing.T) {
 		wantTruncated bool
 		wantCondensed bool
 		wantRequests  int
+		// contextSize, when set, replaces the fixture's context window so the
+		// segment framing does not push the stage over the hard limit.
+		contextSize int
 		// wantCondenseRequest is the index of the request carrying the condense
 		// steering, or -1 when the truncated stage's condense retry did not fit
 		// and the draft was adopted without it.
@@ -197,6 +214,7 @@ func TestCompactionEmergencyStageSummaryFlagsWin(t *testing.T) {
 			wantTruncated:       false,
 			wantRequests:        3,
 			wantCondenseRequest: 1,
+			contextSize:         6300,
 		},
 		{
 			// The emergency draft is small enough to submit but its condense
@@ -226,7 +244,7 @@ func TestCompactionEmergencyStageSummaryFlagsWin(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			outcome, event, requests := compactionMarkerRun(t, tt.responses...)
+			outcome, event, requests := compactionMarkerRunAt(t, tt.contextSize, tt.responses...)
 			if got := len(requests); got != tt.wantRequests {
 				t.Fatalf("provider requests = %d, want %d", got, tt.wantRequests)
 			}
