@@ -3,12 +3,14 @@ package main
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"io"
 	"net/http"
 	"os"
 	"path/filepath"
 	"runtime"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"strings"
@@ -497,17 +499,9 @@ models:
 
 // TestBuildRuntimeWarmsModelsDevIndex pins that runtime construction starts the
 // models.dev warm-up for the pricer's resolver and that closing the runtime
-// cancels it.
+// cancels it and waits for the load to finish.
 func TestBuildRuntimeWarmsModelsDevIndex(t *testing.T) {
 	useSeededModelsDevCache(t)
-	var warmResolver *provider.Resolver
-	var warmCtx context.Context
-	oldWarm := warmModelsDevIndex
-	t.Cleanup(func() { warmModelsDevIndex = oldWarm })
-	warmModelsDevIndex = func(resolver *provider.Resolver, ctx context.Context) {
-		warmResolver, warmCtx = resolver, ctx
-	}
-
 	projectRoot := t.TempDir()
 	configPath := filepath.Join(projectRoot, "config.yaml")
 	writeFile(t, configPath, `providers:
@@ -529,21 +523,60 @@ models:
 	cmd.SetErr(io.Discard)
 	flags := &cliFlags{configPath: configPath, trustProjectConfig: true, exec: true}
 
-	rt, err := buildRuntimeWithRoots(context.Background(), cmd, flags, projectRoot, projectRoot, "")
-	if err != nil {
-		t.Fatalf("buildRuntimeWithRoots() error = %v", err)
-	}
-	if warmResolver == nil || warmResolver != rt.modelResolver {
-		t.Fatalf("warm-up resolver = %p, want the runtime's model resolver %p", warmResolver, rt.modelResolver)
-	}
-	if warmCtx == nil || warmCtx.Err() != nil {
-		t.Fatalf("warm-up context = %v, want a live context", warmCtx)
-	}
+	oldWarm := warmModelsDevIndex
+	t.Cleanup(func() { warmModelsDevIndex = oldWarm })
 
-	closeRuntime(&rt)
-	if warmCtx.Err() == nil {
-		t.Fatal("warm-up context still live after closeRuntime, want cancelled")
-	}
+	synctest.Test(t, func(t *testing.T) {
+		// Both channels live in the bubble, so a shutdown that waits on the
+		// warm-up is durably blocked and synctest can prove the join instead of
+		// observing it for a fixed interval.
+		warmDone := make(chan struct{})
+		var warmResolver *provider.Resolver
+		var warmCtx context.Context
+		warmModelsDevIndex = func(resolver *provider.Resolver, ctx context.Context) <-chan struct{} {
+			warmResolver, warmCtx = resolver, ctx
+			return warmDone
+		}
+
+		rt, err := buildRuntimeWithRoots(context.Background(), cmd, flags, projectRoot, projectRoot, "")
+		if err != nil {
+			t.Fatalf("buildRuntimeWithRoots() error = %v", err)
+		}
+
+		closeDone := make(chan struct{})
+		go func() {
+			defer close(closeDone)
+			closeRuntime(&rt)
+		}()
+		synctest.Wait()
+
+		var failures []string
+		if warmResolver == nil || warmResolver != rt.modelResolver {
+			failures = append(failures, fmt.Sprintf("warm-up resolver = %p, want the runtime's model resolver %p", warmResolver, rt.modelResolver))
+		}
+		if warmCtx == nil || warmCtx.Err() == nil {
+			failures = append(failures, "closeRuntime did not cancel the warm-up")
+		}
+		select {
+		case <-closeDone:
+			// Shutdown finished while the warm-up was still gated.
+			failures = append(failures, "closeRuntime returned before the warm-up finished")
+		default:
+		}
+
+		// Release the gate so the shutdown can finish and no bubble goroutine
+		// stays blocked, including on the failing path.
+		close(warmDone)
+		synctest.Wait()
+		select {
+		case <-closeDone:
+		default:
+			failures = append(failures, "closeRuntime did not return after the warm-up finished")
+		}
+		for _, failure := range failures {
+			t.Error(failure)
+		}
+	})
 }
 
 func TestBuildRuntimeProviderFactoryClaudeSubscriptionDispatchesAndRequiresPool(t *testing.T) {

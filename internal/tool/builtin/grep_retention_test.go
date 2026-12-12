@@ -240,19 +240,21 @@ func TestBuildGrepResultMatchesFullRetention(t *testing.T) {
 	for _, mode := range []string{"content", "files_with_matches", "count"} {
 		for _, offset := range []int{0, 1, 3, 4, 7, 10, 25, 1000} {
 			for _, headLimit := range []int{0, 1, 2, 3, 5, 7, 250} {
+				// The search ignores line context, so one windowed search feeds
+				// both context renderings below.
+				windowed, windowedStats, err := grepSearch(ctx, grepSearchParams{
+					root:        root,
+					displayPath: root,
+					pattern:     "needle",
+					policy:      &policy,
+					window:      &grepPageWindow{mode: mode, offset: offset, headLimit: headLimit},
+				})
+				if err != nil {
+					t.Fatalf("windowed grepSearch: %v", err)
+				}
 				for _, lineContext := range []int{0, 1} {
 					name := fmt.Sprintf("%s/offset=%d/head_limit=%d/context=%d", mode, offset, headLimit, lineContext)
 					t.Run(name, func(t *testing.T) {
-						windowed, windowedStats, err := grepSearch(ctx, grepSearchParams{
-							root:        root,
-							displayPath: root,
-							pattern:     "needle",
-							policy:      &policy,
-							window:      &grepPageWindow{mode: mode, offset: offset, headLimit: headLimit},
-						})
-						if err != nil {
-							t.Fatalf("windowed grepSearch: %v", err)
-						}
 						got := buildGrepResult(windowed, windowedStats, mode, true, lineContext, lineContext, offset, headLimit)
 						want := buildGrepResult(full, fullStats, mode, true, lineContext, lineContext, offset, headLimit)
 						if !reflect.DeepEqual(got, want) {

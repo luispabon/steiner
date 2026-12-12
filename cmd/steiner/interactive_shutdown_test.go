@@ -119,10 +119,18 @@ func TestInteractiveWorktreeCleanupPlanUsesHostPolicyAndProtectedPaths(t *testin
 	if err != nil {
 		t.Fatalf("provision protected worktree: %v", err)
 	}
-	removed, err := delegation.ProvisionCodeWorktree(context.Background(), repo, "shutdown-remove")
+	// Cleanup prunes only worktrees this process owns, so derive the
+	// process-relative directory from the protected worktree and plant the
+	// removable one beside it with a single git call.
+	base, err := delegation.WorktreeBase(repo)
 	if err != nil {
-		t.Fatalf("provision removable worktree: %v", err)
+		t.Fatalf("resolve worktree base: %v", err)
 	}
+	keptRel, err := filepath.Rel(base, kept.Path)
+	if err != nil {
+		t.Fatalf("relative ID for %q: %v", kept.Path, err)
+	}
+	removed := plantWorktree(t, repo, filepath.Join(filepath.Dir(keptRel), "shutdown-remove"))
 	hookDir := t.TempDir()
 	marker := filepath.Join(t.TempDir(), "hook-ran")
 	if err := os.WriteFile(filepath.Join(hookDir, "post-checkout"), []byte("#!/bin/sh\nprintf ran > "+marker+"\n"), 0o700); err != nil {

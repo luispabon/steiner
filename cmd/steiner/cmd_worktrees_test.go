@@ -59,18 +59,9 @@ func TestWorktreesListWithProvisioned(t *testing.T) {
 	repo, cleanup := setupTestRepo(t)
 	defer cleanup()
 
-	ctx := context.Background()
-
-	// Provision two worktrees.
-	wt1, err := delegation.ProvisionCodeWorktree(ctx, repo, "test-agent-1")
-	if err != nil {
-		t.Fatalf("provision first worktree: %v", err)
-	}
-
-	wt2, err := delegation.ProvisionCodeWorktree(ctx, repo, "test-agent-2")
-	if err != nil {
-		t.Fatalf("provision second worktree: %v", err)
-	}
+	// Plant two worktrees; listing is the behaviour under test.
+	wt1 := plantWorktree(t, repo, filepath.Join(plantedBranchSegment, "test-agent-1"))
+	wt2 := plantWorktree(t, repo, filepath.Join(plantedBranchSegment, "test-agent-2"))
 
 	cwd, err := os.Getwd()
 	if err != nil {
@@ -124,18 +115,9 @@ func TestWorktreesPruneSingle(t *testing.T) {
 	repo, cleanup := setupTestRepo(t)
 	defer cleanup()
 
-	ctx := context.Background()
-
-	// Provision two worktrees.
-	_, err := delegation.ProvisionCodeWorktree(ctx, repo, "test-agent-1")
-	if err != nil {
-		t.Fatalf("provision first worktree: %v", err)
-	}
-
-	_, err = delegation.ProvisionCodeWorktree(ctx, repo, "test-agent-2")
-	if err != nil {
-		t.Fatalf("provision second worktree: %v", err)
-	}
+	// Plant two worktrees; pruning a listed worktree is the behaviour under test.
+	plantWorktree(t, repo, filepath.Join(plantedBranchSegment, "test-agent-1"))
+	plantWorktree(t, repo, filepath.Join(plantedBranchSegment, "test-agent-2"))
 
 	cwd, err := os.Getwd()
 	if err != nil {
@@ -157,7 +139,10 @@ func TestWorktreesPruneSingle(t *testing.T) {
 	}
 
 	// Find the relID for test-agent-1.
-	delegationBase := filepath.Join(repo, ".steiner", "worktrees")
+	delegationBase, err := delegation.WorktreeBase(repo)
+	if err != nil {
+		t.Fatalf("resolve worktree base: %v", err)
+	}
 	var relID1 string
 	for _, wt := range worktrees {
 		if strings.Contains(wt.Path, "test-agent-1") {
@@ -205,15 +190,9 @@ func TestWorktreesPruneAll(t *testing.T) {
 	repo, cleanup := setupTestRepo(t)
 	defer cleanup()
 
-	ctx := context.Background()
-
-	// Provision three worktrees.
+	// Plant three worktrees; pruning all is the behaviour under test.
 	for i := 1; i <= 3; i++ {
-		agentID := fmt.Sprintf("test-agent-%d", i)
-		_, err := delegation.ProvisionCodeWorktree(ctx, repo, agentID)
-		if err != nil {
-			t.Fatalf("provision worktree %s: %v", agentID, err)
-		}
+		plantWorktree(t, repo, filepath.Join(plantedBranchSegment, fmt.Sprintf("test-agent-%d", i)))
 	}
 
 	cwd, err := os.Getwd()
@@ -568,6 +547,38 @@ func worktreeListingPath(t *testing.T, projectRoot string) string {
 }
 
 // Helper functions.
+
+// plantedBranchSegment keeps a planted worktree path delegation-shaped without
+// deriving the process identity: listing and pruning only filter on the
+// delegate/ branch prefix.
+const plantedBranchSegment = "planted"
+
+// plantWorktree registers a delegation worktree at relID, a path relative to
+// .steiner/worktrees, with a single git call. Tests whose subject is listing or
+// pruning use it instead of ProvisionCodeWorktree, whose identity, prune,
+// listing and verification calls belong to the provisioning tests. Git itself
+// stays real, so the planted worktree is registered and removable like any
+// other.
+func plantWorktree(t *testing.T, repo, relID string) delegation.CodeWorktree {
+	t.Helper()
+	base, err := delegation.WorktreeBase(repo)
+	if err != nil {
+		t.Fatalf("resolve worktree base: %v", err)
+	}
+	branch := "delegate/" + filepath.ToSlash(relID)
+	path := filepath.Join(base, relID)
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatalf("create planted worktree parent: %v", err)
+	}
+	// Match ProvisionCodeWorktree's host policy: registration must not run a
+	// host-configured post-checkout hook or fsmonitor.
+	if _, err := runFixtureGit(repo, nil,
+		"-c", "core.hooksPath="+os.DevNull, "-c", "core.fsmonitor=false",
+		"worktree", "add", "-b", branch, path, "HEAD"); err != nil {
+		t.Fatalf("plant worktree %q: %v", relID, err)
+	}
+	return delegation.CodeWorktree{Path: path, Branch: branch}
+}
 
 // setupTestRepo returns a private copy of the shared template repository, so a
 // test gets the one-commit fixture without starting git six times.

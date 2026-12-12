@@ -230,7 +230,9 @@ func TestGlobWalkPagesPastThousandMatches(t *testing.T) {
 	const total = 1200
 	for i := range total {
 		name := fmt.Sprintf("file%04d.txt", i)
-		mustWriteTree(t, root, name, name)
+		if err := os.WriteFile(filepath.Join(root, name), []byte(name), 0o640); err != nil {
+			t.Fatalf("write %s: %v", name, err)
+		}
 	}
 
 	tests := []struct {

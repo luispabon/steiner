@@ -499,10 +499,7 @@ func TestDocumentorFollowUpPlanModeDenied(t *testing.T) {
 func TestDocumentorCancellationDiscardsWorktree(t *testing.T) {
 	t.Parallel()
 	repo := setupTestRepo(t)
-	worktree, err := ProvisionCodeWorktree(context.Background(), repo, "documentor-cancel")
-	if err != nil {
-		t.Fatalf("provision worktree: %v", err)
-	}
+	worktree := plantWorktree(t, repo, "documentor-cancel")
 	controller := NewActiveController()
 	if _, err := registerChild(controller, "documentor-cancel", context.Background(), AgentTypeDocumentor, worktree); err != nil {
 		t.Fatalf("register: %v", err)

@@ -303,14 +303,16 @@ func buildRuntimeWithOptions(ctx context.Context, cmd *cobra.Command, flags *cli
 
 	// Pricing shares the resolver's models.dev index, so no extra fetch runs.
 	// ModelPrice never starts a load on the recording goroutine, so warm the
-	// index in the background and cancel an in-flight warm-up at shutdown.
+	// index in the background, then cancel and join an in-flight warm-up at
+	// shutdown so it cannot touch the cache directory after teardown.
 	warmCtx, stopWarm := context.WithCancel(ctx)
+	warmDone := warmModelsDevIndex(modelResolver, warmCtx)
 	closeFn = joinClosers(closeFn, func() error {
 		stopWarm()
+		<-warmDone
 		return nil
 	})
 	rt.closeFn = closeFn
-	warmModelsDevIndex(modelResolver, warmCtx)
 	usageRecorder := usagestats.New(nil)
 	usageRecorder.SetPricer(newUsagePricer(modelResolver))
 	imageStore := agent.NewImageStore(filepath.Join(workDir, ".steiner", "tmp", "images"))
@@ -377,10 +379,11 @@ func buildRuntimeWithOptions(ctx context.Context, cmd *cobra.Command, flags *cli
 var newClaudeSubscriptionPool = provider.NewClaudeSubscriptionPool
 
 // warmModelsDevIndex starts the background models.dev load that primes the
-// usage pricer's index. Runtime-building tests replace it so constructing a
-// runtime never reaches the network.
-var warmModelsDevIndex = func(resolver *provider.Resolver, ctx context.Context) {
-	resolver.WarmModelsDev(ctx)
+// usage pricer's index and returns the signal that closes once the load has
+// finished. Runtime-building tests replace it so constructing a runtime never
+// reaches the network.
+var warmModelsDevIndex = func(resolver *provider.Resolver, ctx context.Context) <-chan struct{} {
+	return resolver.WarmModelsDev(ctx)
 }
 
 // buildRuntimeQuotaService returns the process quota service. Snapshots persist

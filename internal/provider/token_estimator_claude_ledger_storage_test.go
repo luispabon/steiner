@@ -216,6 +216,7 @@ func TestClaudeTokenLedgerRefusesUnlistedInputs(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			_, l := claudeLedgerCreateForTest(t)
 			in := claudeLedgerTestInput(set, "claude-haiku-5-5", claudeLedgerSlotBaseline)
 			tt.edit(&in)
@@ -353,6 +354,7 @@ func TestClaudeTokenLedgerInvalidObservationPersistsFailed(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			dir, l := claudeLedgerCreateForTest(t)
 			rec, err := l.RunAttempt(claudeLedgerTestInput(set, haiku, claudeLedgerSlotBaseline), func(claudeLedgerRecord) (*claudeLedgerObservation, error) {
 				return tt.obs, nil
@@ -589,6 +591,7 @@ func TestClaudeTokenLedgerResumeRejectsBadRecords(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			dir := claudeLedgerDirWith(t, claudeLedgerEditRecord(t, valid, tt.edit))
 			l, err := claudeLedgerOpen(dir)
 			if !errors.Is(err, errClaudeLedgerCorrupt) || l != nil {
@@ -658,6 +661,7 @@ func TestClaudeTokenLedgerRequestLimitUsesCompactForm(t *testing.T) {
 func TestClaudeTokenLedgerOpenFailsClosed(t *testing.T) {
 	t.Parallel()
 	t.Run("missing on resume", func(t *testing.T) {
+		t.Parallel()
 		dir := t.TempDir()
 		l, err := claudeLedgerOpen(dir)
 		if !errors.Is(err, errClaudeLedgerMissing) || l != nil {
@@ -695,6 +699,7 @@ func TestClaudeTokenLedgerOpenFailsClosed(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			if tt.skipWindows != "" {
 				skipOnWindows(t, tt.skipWindows)
 			}

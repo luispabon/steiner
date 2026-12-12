@@ -535,7 +535,9 @@ func TestResumeRecoversFromSkippedUnknownAndMissingPhaseStatuses(t *testing.T) {
 
 	for i, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			projectRoot := setupGitRepo(t)
+			// No remote is involved: the inferred base is this repository's
+			// HEAD, which holds the same commit as the remote template's main.
+			projectRoot := setupLocalGitRepo(t)
 			identity := RunIdentity{ID: fmt.Sprintf("recover%d", i), Slug: "recover"}
 			manifest, store, _, orch := setupResumeTestFixture(t, projectRoot, identity)
 			manifest.PhaseStatuses = c.statuses

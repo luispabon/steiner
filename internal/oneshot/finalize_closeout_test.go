@@ -3,14 +3,22 @@ package oneshot
 import (
 	"context"
 	"errors"
+	"path/filepath"
 	"testing"
 )
 
 func TestFailedCloseoutIsPersistedAsUnknownOutcomeAndNotRetried(t *testing.T) {
-	projectRoot := setupGitRepo(t)
+	// The closeout resolves a GitHub remote and target branch but never reaches
+	// the network, so the project template is copied and its origin repointed in
+	// place instead of copying the bare remote the test never uses.
+	base := gitTemplateBase(t)
+	projectRoot := t.TempDir()
+	copyGitTemplate(t, filepath.Join(base, "remote", "project"), projectRoot)
+	if err := setOriginURL(projectRoot, filepath.Join(base, "remote", "origin.git"), "git@github.com:owner/repo.git"); err != nil {
+		t.Fatalf("point fixture origin at GitHub: %v", err)
+	}
 	identity := RunIdentity{ID: "cl0se1", Slug: "closeout-retry"}
 	manifest, store, _, orch := setupResumeTestFixture(t, projectRoot, identity)
-	runGitTest(t, projectRoot, "remote", "set-url", "origin", "git@github.com:owner/repo.git")
 
 	manifest.PhaseStatuses = map[Phase]PhaseStatus{
 		PhasePlan:      PhaseStatusDone,
