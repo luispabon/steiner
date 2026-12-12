@@ -570,7 +570,11 @@ func plantWorktree(t *testing.T, repo, relID string) delegation.CodeWorktree {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		t.Fatalf("create planted worktree parent: %v", err)
 	}
-	if _, err := runFixtureGit(repo, nil, "worktree", "add", "-b", branch, path, "HEAD"); err != nil {
+	// Match ProvisionCodeWorktree's host policy: registration must not run a
+	// host-configured post-checkout hook or fsmonitor.
+	if _, err := runFixtureGit(repo, nil,
+		"-c", "core.hooksPath="+os.DevNull, "-c", "core.fsmonitor=false",
+		"worktree", "add", "-b", branch, path, "HEAD"); err != nil {
 		t.Fatalf("plant worktree %q: %v", relID, err)
 	}
 	return delegation.CodeWorktree{Path: path, Branch: branch}
