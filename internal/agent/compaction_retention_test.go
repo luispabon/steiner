@@ -592,6 +592,7 @@ func TestSummarizeCompactionStagesRescuesNormalWhenEmergencyTailTooLarge(t *test
 						SummaryText:       withRequestBlock("normal summary", "latest request"),
 						RequestBlock:      output.RequestBlockNew,
 						RequestBlockBytes: len("latest request"),
+						segmentDecision:   plainRequestBlockDecision(),
 					}, nil
 				},
 				fitRunner: func(_ context.Context, _ RunRequest, state RunState) (prompt.RequestTokenBudget, error) {

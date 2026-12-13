@@ -782,6 +782,7 @@ func TestSummarizeCompactionStagesDropsBlockFromEmergencyStage(t *testing.T) {
 				SummaryText:       withRequestBlock(summary, "latest request"),
 				RequestBlock:      output.RequestBlockNew,
 				RequestBlockBytes: len("latest request"),
+				segmentDecision:   plainRequestBlockDecision(),
 			}, nil
 		},
 		fitRunner: func(_ context.Context, _ RunRequest, state RunState) (prompt.RequestTokenBudget, error) {
@@ -835,6 +836,7 @@ func TestSummarizeCompactionStagesDropsBlockFromNormalStage(t *testing.T) {
 				SummaryText:       withRequestBlock(summary, "latest request"),
 				RequestBlock:      output.RequestBlockNew,
 				RequestBlockBytes: len("latest request"),
+				segmentDecision:   plainRequestBlockDecision(),
 			}, nil
 		},
 		fitRunner: func(_ context.Context, _ RunRequest, state RunState) (prompt.RequestTokenBudget, error) {
@@ -900,6 +902,7 @@ func TestSummarizeCompactionStagesPropagatesNonBudgetErrors(t *testing.T) {
 						SummaryText:       withRequestBlock("normal summary", "latest request"),
 						RequestBlock:      output.RequestBlockNew,
 						RequestBlockBytes: len("latest request"),
+						segmentDecision:   plainRequestBlockDecision(),
 					}, nil
 				},
 				fitRunner: func(_ context.Context, _ RunRequest, state RunState) (prompt.RequestTokenBudget, error) {
@@ -942,6 +945,7 @@ func TestSummarizeCompactionStagesNormalOnlyAdoptCarriesEmergencyClear(t *testin
 				SummaryText:       withRequestBlock("normal summary", "latest request"),
 				RequestBlock:      output.RequestBlockNew,
 				RequestBlockBytes: len("latest request"),
+				segmentDecision:   plainRequestBlockDecision(),
 			}
 			if params.mode == prompt.CompactionModeEmergency {
 				outcome.State = requestBlockSummaryState("emergency summary")
@@ -1007,6 +1011,7 @@ func TestSummarizeCompactionStagesFallbackProviderErrorRerunsOnMain(t *testing.T
 					SummaryText:       withRequestBlock("normal summary", "latest request"),
 					RequestBlock:      output.RequestBlockNew,
 					RequestBlockBytes: len("latest request"),
+					segmentDecision:   plainRequestBlockDecision(),
 				}, nil
 			},
 			fitRunner: func(_ context.Context, _ RunRequest, state RunState) (prompt.RequestTokenBudget, error) {
@@ -1043,6 +1048,40 @@ func requestBlockSummaryState(summary string) RunState {
 		NextGenerationID: 3,
 	}
 	return RunState{Conversation: lineage.FullMessages(), Lineage: lineage}
+}
+
+// plainRequestBlockDecision is the decision a stage double carries when its
+// state holds one plain summary with a stored block: an applied stage always
+// reports the decision it adopted.
+func plainRequestBlockDecision() *segmentDecision {
+	decision := segmentPlainDecision(segmentDecision{}, segmentReasonEmptySource)
+	return &decision
+}
+
+// TestAdoptWithoutRequestBlockRejectsMissingDecision proves the ladder refuses
+// an outcome that carries no segment decision instead of rewriting it another
+// way: only an applied stage sets a decision.
+func TestAdoptWithoutRequestBlockRejectsMissingDecision(t *testing.T) {
+	t.Parallel()
+
+	fitCalls := 0
+	stages := summarizeCompactionStages{fitRunner: func(context.Context, RunRequest, RunState) (prompt.RequestTokenBudget, error) {
+		fitCalls++
+		return prompt.RequestTokenBudget{Fits: true}, nil
+	}}
+	outcome := CompactionOutcome{
+		Applied:           true,
+		State:             requestBlockSummaryState("normal summary"),
+		SummaryText:       withRequestBlock("normal summary", "latest request"),
+		RequestBlock:      output.RequestBlockNew,
+		RequestBlockBytes: len("latest request"),
+	}
+	if _, ok := stages.adoptWithoutRequestBlock(context.Background(), RunRequest{}, outcome, &compactionBudgetMissError{err: errors.New("over budget")}); ok {
+		t.Fatal("adoptWithoutRequestBlock() ok = true, want an outcome without a decision rejected")
+	}
+	if fitCalls != 0 {
+		t.Fatalf("fit runner calls = %d, want 0", fitCalls)
+	}
 }
 
 // TestCompactionTwoStageSummarizedCountIncludesBothStages proves the reported

@@ -335,6 +335,7 @@ func TestCompactionRecallRequestBlockRetryArchivesOnlyAdoptedSources(t *testing.
 						SummaryText:       withRequestBlock(summary, "latest request"),
 						RequestBlock:      output.RequestBlockNew,
 						RequestBlockBytes: len("latest request"),
+						segmentDecision:   plainRequestBlockDecision(),
 						pendingRecall:     []Message{{Role: MessageRoleTool, Name: "bash", ToolCallID: callID, Content: body}},
 					}, nil
 				},

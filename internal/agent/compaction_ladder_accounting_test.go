@@ -54,6 +54,7 @@ func TestSummarizeCompactionStagesAccountsEveryCall(t *testing.T) {
 							SummaryText:       withRequestBlock("normal summary", "latest request"),
 							RequestBlock:      output.RequestBlockNew,
 							RequestBlockBytes: len("latest request"),
+							segmentDecision:   plainRequestBlockDecision(),
 							Usage:             normalUsage,
 						}, nil
 					}
@@ -66,6 +67,7 @@ func TestSummarizeCompactionStagesAccountsEveryCall(t *testing.T) {
 						SummaryText:       withRequestBlock("emergency summary", "latest request"),
 						RequestBlock:      output.RequestBlockNew,
 						RequestBlockBytes: len("latest request"),
+						segmentDecision:   plainRequestBlockDecision(),
 						Usage:             emergencyUsage,
 					}, nil
 				},
