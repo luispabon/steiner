@@ -171,7 +171,7 @@ func buildSummarizedCompactionState(state RunState, summaryText string, retained
 func buildCompactionRequest(ctx context.Context, req RunRequest, state RunState, candidate ConversationCandidate, mode prompt.CompactionMode, maxTokens int, appendInstruction bool, steering string) (provider.ChatRequest, []prompt.ContextBlock, string, error) {
 	basePrompt := prepareBasePrompt(req)
 	sourceState := state.WithConversation(candidate.Messages)
-	options, err := requestAssemblyOptions(basePrompt, sourceState, req.SegmentedCompaction.Enabled)
+	options, err := requestAssemblyOptions(basePrompt, sourceState)
 	if err != nil {
 		return provider.ChatRequest{}, nil, "", err
 	}

@@ -346,14 +346,6 @@ func withoutEmptySummaries(prefix []Message) []Message {
 	return kept
 }
 
-// dropRequestBlockState rewrites the latest generation's plain summary messages
-// to their body without the latest-request trailer, reporting the rewritten
-// summary text. Segments are immutable, so they keep their bytes, matching
-// dropTailRequestBlockState.
-func dropRequestBlockState(state RunState) (RunState, string, bool) {
-	return rewriteLatestSummaryPrefix(state, summaryPrefixRewrite{empty: keepEmpty})
-}
-
 // dropPlainSegmentRequestBlock rewrites the plain fallback's summary message and
 // reports the outcome's own summary text without its trailer, keeping it when it
 // carries none.

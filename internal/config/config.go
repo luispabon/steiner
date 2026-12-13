@@ -37,7 +37,8 @@ type ModesConfig struct {
 
 // ContextManagementConfig holds baseline context management settings.
 type ContextManagementConfig struct {
-	ReadAnnotations bool `yaml:"read_annotations"`
+	ReadAnnotations    bool                      `yaml:"read_annotations"`
+	CompactionSegments SegmentedCompactionPolicy `yaml:"compaction_segments"`
 }
 
 // ProviderType is the type of model provider.

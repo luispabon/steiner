@@ -110,13 +110,13 @@ func historyArchiveContents(msgs []Message) []string {
 	return contents
 }
 
-// assertSummaryBodyRequest asserts a stored summary splits into wantBody and the
-// verbatim latest request wantRequest.
-func assertSummaryBodyRequest(t *testing.T, content, wantBody, wantRequest string) {
+// assertSummaryBodyRequest asserts a compacted conversation's stored summary
+// splits into wantBody and the verbatim latest request wantRequest.
+func assertSummaryBodyRequest(t *testing.T, conversation []Message, wantBody, wantRequest string) {
 	t.Helper()
-	body, request, ok := SplitRequestBlock(content)
+	body, request, ok := storedSummary(conversation)
 	if !ok || body != wantBody || request != wantRequest {
-		t.Errorf("summary = %q, want body %q with request %q", content, wantBody, wantRequest)
+		t.Errorf("summary = %q with request %q (ok=%t), want body %q with request %q", body, request, ok, wantBody, wantRequest)
 	}
 }
 
@@ -154,7 +154,7 @@ func TestHistoryArchiveNilKeepsSummaryUnchanged(t *testing.T) {
 	if !compactIntoState(t, req, &state) {
 		t.Fatal("applied = false, want true")
 	}
-	assertSummaryBodyRequest(t, state.Conversation[0].Content, "summary handoff text", "turn 1 user")
+	assertSummaryBodyRequest(t, state.Conversation, "summary handoff text", "turn 1 user")
 }
 
 // TestHistoryArchiveSuccessAppendsSourceOnAdoption proves the note is appended
@@ -173,7 +173,7 @@ func TestHistoryArchiveSuccessAppendsSourceOnAdoption(t *testing.T) {
 	if got := historyArchiveContents(archive.appends[0]); !slices.Equal(got, want) {
 		t.Errorf("appended contents = %q, want %q", got, want)
 	}
-	assertSummaryBodyRequest(t, state.Conversation[0].Content, "summary handoff text\n\n"+testHistoryNote, "turn 1 user")
+	assertSummaryBodyRequest(t, state.Conversation, "summary handoff text\n\n"+testHistoryNote, "turn 1 user")
 }
 
 // TestHistoryArchiveAppendsImageBearingSource proves the archive receives the
@@ -212,7 +212,7 @@ func TestHistoryArchiveNoteErrorAppliesWithoutNoteOrAppend(t *testing.T) {
 	if !compactIntoState(t, req, &state) {
 		t.Fatal("applied = false, want true")
 	}
-	assertSummaryBodyRequest(t, state.Conversation[0].Content, "summary handoff text", "turn 1 user")
+	assertSummaryBodyRequest(t, state.Conversation, "summary handoff text", "turn 1 user")
 	if len(archive.appends) != 0 {
 		t.Errorf("Append calls = %d, want 0", len(archive.appends))
 	}
@@ -231,7 +231,7 @@ func TestHistoryArchiveAppendErrorAfterAdoptionKeepsState(t *testing.T) {
 	if !compactIntoState(t, req, &state) {
 		t.Fatal("applied = false, want true")
 	}
-	assertSummaryBodyRequest(t, state.Conversation[0].Content, "summary handoff text\n\n"+testHistoryNote, "turn 1 user")
+	assertSummaryBodyRequest(t, state.Conversation, "summary handoff text\n\n"+testHistoryNote, "turn 1 user")
 	if len(archive.appends) != 1 {
 		t.Errorf("Append calls = %d, want 1", len(archive.appends))
 	}
@@ -268,8 +268,12 @@ func TestHistoryArchiveTwoStageAppendsBothSourcesInOrder(t *testing.T) {
 			}
 		}
 	}
-	if got := strings.Count(state.Conversation[0].Content, HistoryNoteMarker); got != 1 {
-		t.Errorf("summary carries %d history notes, want 1", got)
+	notes := 0
+	for _, message := range state.Conversation[:summaryPrefixLen(state.Conversation)] {
+		notes += strings.Count(message.Content, HistoryNoteMarker)
+	}
+	if got := notes; got != 1 {
+		t.Errorf("summary prefix carries %d history notes, want 1", got)
 	}
 }
 
@@ -309,7 +313,7 @@ func TestHistoryArchiveStaleNoteReplaced(t *testing.T) {
 	if !compactIntoState(t, req, &state) {
 		t.Fatal("applied = false, want true")
 	}
-	assertSummaryBodyRequest(t, state.Conversation[0].Content, "kept detail\nmore detail\n\n"+testHistoryNote, "turn 1 user")
+	assertSummaryBodyRequest(t, state.Conversation, "kept detail\nmore detail\n\n"+testHistoryNote, "turn 1 user")
 }
 
 // TestHistoryArchiveSecondCompactionSourceStartsWithSummary proves that the
@@ -345,8 +349,10 @@ func TestHistoryArchiveSecondCompactionSourceStartsWithSummary(t *testing.T) {
 	if got, want := second[0].Role, MessageRoleSummary; got != want {
 		t.Fatalf("second source first role = %q, want %q", got, want)
 	}
-	if got, want := second[0].Content, "first summary\n\n"+testHistoryNote; got != want {
-		t.Errorf("second source first content = %q, want %q", got, want)
+	// The chain itself is immutable, so the source starts with the previous
+	// mutable tail, which carries the first note.
+	if got, want := second[0].Content, testHistoryNote; got != want {
+		t.Errorf("second source first content = %q, want the previous tail note %q", got, want)
 	}
 }
 
@@ -429,7 +435,7 @@ func TestHistoryArchiveEmptyNoteAppliesWithoutNoteOrAppend(t *testing.T) {
 	if len(archive.notes) != 1 {
 		t.Errorf("Note calls = %d, want 1", len(archive.notes))
 	}
-	assertSummaryBodyRequest(t, state.Conversation[0].Content, "summary handoff text", "turn 1 user")
+	assertSummaryBodyRequest(t, state.Conversation, "summary handoff text", "turn 1 user")
 	if len(archive.appends) != 0 {
 		t.Errorf("Append calls = %d, want 0", len(archive.appends))
 	}
@@ -461,7 +467,7 @@ func TestHistoryArchiveTwoStageEmergencyNoteErrorKeepsNormalAppend(t *testing.T)
 			t.Errorf("appended source contains a summary, want only the normal stage's raw turns")
 		}
 	}
-	assertSummaryBodyRequest(t, state.Conversation[0].Content, "emergency handoff summary", denseEmergencyRequest)
+	assertSummaryBodyRequest(t, state.Conversation, "emergency handoff summary", denseEmergencyRequest)
 	assertSingleCompactWarning(t, &rec, "archive compacted history: disk full")
 }
 
@@ -480,7 +486,7 @@ func TestHistoryArchiveTwoStageAppendErrorStopsAfterFirstSource(t *testing.T) {
 	if len(archive.appends) != 1 {
 		t.Fatalf("Append calls = %d, want 1 (stop after first error)", len(archive.appends))
 	}
-	assertSummaryBodyRequest(t, state.Conversation[0].Content, "emergency handoff summary\n\n"+testHistoryNote, denseEmergencyRequest)
+	assertSummaryBodyRequest(t, state.Conversation, "emergency handoff summary\n\n"+testHistoryNote, denseEmergencyRequest)
 	assertSingleCompactWarning(t, &rec, "archive compacted history: write failed")
 }
 
@@ -499,7 +505,7 @@ func TestHistoryArchiveManualPathAppendsOnceWithNote(t *testing.T) {
 	if len(archive.appends) != 1 {
 		t.Fatalf("Append calls = %d, want 1", len(archive.appends))
 	}
-	assertSummaryBodyRequest(t, compacted[0].Content, "summary handoff text\n\n"+testHistoryNote, "turn 1 user")
+	assertSummaryBodyRequest(t, compacted, "summary handoff text\n\n"+testHistoryNote, "turn 1 user")
 }
 
 // TestHistoryArchiveManualPathAppendErrorReachesEvents proves the manual path

@@ -141,12 +141,6 @@ func buildRuntimeWithRoots(ctx context.Context, cmd *cobra.Command, flags *cliFl
 
 func buildRuntimeWithOptions(ctx context.Context, cmd *cobra.Command, flags *cliFlags, projectRoot, workDir, modelAlias string, options runtimeBuildOptions) (cliRuntime, error) {
 	options.ctx = ctx
-	// Parse the experimental segmented compaction policy before any resource
-	// is created, so a bad value fails startup instead of the first compaction.
-	segmentedCompaction, err := config.ParseSegmentedCompactionPolicy(os.LookupEnv)
-	if err != nil {
-		return cliRuntime{}, fmt.Errorf("load segmented compaction policy: %w", err)
-	}
 	sl := flags.startupLog
 	if err := session.EnsureSteinerProjectDir(projectRoot); err != nil {
 		return cliRuntime{}, err
@@ -360,7 +354,6 @@ func buildRuntimeWithOptions(ctx context.Context, cmd *cobra.Command, flags *cli
 		delegationAdvisorBudgetStore: delegationRuntime.AdvisorBudgetStore,
 		advisorState:                 advisor.NewSharedState(),
 		compactionLogFile:            compactionLogFile,
-		segmentedCompaction:          segmentedCompaction,
 		usageRecorder:                usageRecorder,
 		imageStore:                   imageStore,
 		visionCapabilities:           visionCapabilities,

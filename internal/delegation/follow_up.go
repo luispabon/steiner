@@ -125,6 +125,9 @@ func runFollowUp(ctx context.Context, input map[string]any, deps SubAgentHandler
 		return nil, err
 	}
 	req := buildContinuationRequestWithInherited(session.Request, conversation, session.LastMainRequest, message, inherited, followUpImages(session), session.TurnCount, freshLimits)
+	// The segment policy is read per request from the handler deps, not reused
+	// from the request the session was spawned with.
+	req.SegmentedCompaction = deps.ContextManagement.CompactionSegments
 
 	spec := session.Spec
 	spec.Limits = freshLimits

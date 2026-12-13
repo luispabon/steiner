@@ -16,6 +16,12 @@ func segmentHeader(seq int) string {
 	return fmt.Sprintf("Segment %d. Later segments override earlier conflicting state.\n\n", seq)
 }
 
+// SegmentHeader returns the prefix a segment's stored summary text carries, so
+// callers outside the package can strip it from a stored segment body.
+func SegmentHeader(seq int) string {
+	return segmentHeader(seq)
+}
+
 type segmentChainStatus int
 
 const (

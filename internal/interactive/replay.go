@@ -172,13 +172,32 @@ func (s *Session) replaySessionMessages(msgs []agent.Message, ledger []agent.Sub
 		startedToolCalls: make(map[replayOccurrenceKey]bool),
 		acks:             &replayAcks{},
 	}
-	for messageIndex, msg := range msgs {
+	for messageIndex := 0; messageIndex < len(msgs); messageIndex++ {
+		msg := msgs[messageIndex]
+		if msg.Role == agent.MessageRoleSummary {
+			// A segmented session stores a whole chain of summary messages, so
+			// the run reports one compaction result, as live does.
+			end := summaryRunEnd(msgs, messageIndex)
+			s.replayCompactionRun(msgs[messageIndex:end])
+			messageIndex = end - 1
+			continue
+		}
 		if msg.Content == "" && len(msg.ToolCalls) == 0 && msg.ToolCallID == "" {
 			continue
 		}
 		s.replayMessage(msg, state, replayLedger{msgs: msgs, entries: ledger, occurrences: plan.occurrences, owners: plan.resultOwners, messageIndex: messageIndex})
 	}
 	s.replayUnresolvedAcks(state.acks)
+}
+
+// summaryRunEnd returns the index after the contiguous run of summary messages
+// that starts at start.
+func summaryRunEnd(msgs []agent.Message, start int) int {
+	end := start
+	for end < len(msgs) && msgs[end].Role == agent.MessageRoleSummary {
+		end++
+	}
+	return end
 }
 
 type replayState struct {
@@ -192,8 +211,6 @@ func (s *Session) replayMessage(msg agent.Message, state replayState, ledger rep
 		s.replayUserMessage(msg, state.acks, ledger.messageIndex)
 	case agent.MessageRoleAssistant:
 		s.replayAssistantMessage(msg, state, ledger)
-	case agent.MessageRoleSummary:
-		s.events.Emit(output.NewContextDiagnosticsEvent(output.ContextDiagnosticsEvent{Kind: "compaction", Severity: "done", SummaryText: msg.Content}))
 	case agent.MessageRoleTool:
 		owner, hasOwner := ledger.owners[ledger.messageIndex]
 		var occurrence *replayOccurrence

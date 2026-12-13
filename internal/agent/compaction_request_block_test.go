@@ -191,7 +191,7 @@ func TestCompactionRequestBlockSurvivesStages(t *testing.T) {
 			if outcome.RequestBlock != round.wantStatus || outcome.RequestBlockBytes != len(round.wantRequest) {
 				t.Fatalf("outcome block = (%q, %d), want (%q, %d)", outcome.RequestBlock, outcome.RequestBlockBytes, round.wantStatus, len(round.wantRequest))
 			}
-			body, request, ok := SplitRequestBlock(outcome.State.Conversation[0].Content)
+			body, request, ok := storedSegmentSummary(outcome.State.Conversation)
 			if !ok || body != "handoff summary" || request != round.wantRequest {
 				t.Fatalf("stored summary = (%q, %q, %t), want body and request %q", body, request, ok, round.wantRequest)
 			}
@@ -208,8 +208,14 @@ func TestCompactionRequestBlockSurvivesStages(t *testing.T) {
 			if first < 0 || prov.requests[0].Messages[first].Content != wantProjection {
 				t.Fatalf("summarizer first message = %q, want main's projection %q", prov.requests[0].Messages[first].Content, wantProjection)
 			}
-			if round.wantStatus == output.RequestBlockCarried && !strings.Contains(wantProjection, round.wantRequest) {
-				t.Fatalf("main projection = %q, want the carried request %q", wantProjection, round.wantRequest)
+			if round.wantStatus == output.RequestBlockCarried {
+				projections := make([]string, 0, summaryPrefixLen(conv))
+				for _, message := range conv[:summaryPrefixLen(conv)] {
+					projections = append(projections, toProviderMessage(message).Content)
+				}
+				if !strings.Contains(strings.Join(projections, ""), round.wantRequest) {
+					t.Fatalf("main projection = %q, want the carried request %q", projections, round.wantRequest)
+				}
 			}
 			conv = outcome.State.Conversation
 		})
@@ -234,7 +240,7 @@ func TestCompactionEmergencyStageCarriesRequestBlock(t *testing.T) {
 	if got, want := outcome.StageCount, 2; got != want {
 		t.Fatalf("StageCount = %d, want %d", got, want)
 	}
-	body, request, ok := SplitRequestBlock(outcome.State.Conversation[0].Content)
+	body, request, ok := storedSegmentSummary(outcome.State.Conversation)
 	if !ok || body != "emergency handoff summary" || request != denseEmergencyRequest {
 		t.Fatalf("stored summary = (%q, %q, %t), want the emergency body and request %q", body, request, ok, denseEmergencyRequest)
 	}
@@ -261,7 +267,7 @@ func TestCompactionRetriedSummaryCarriesRequestBlock(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Compact() error = %v", err)
 	}
-	body, request, ok := SplitRequestBlock(outcome.State.Conversation[0].Content)
+	body, request, ok := storedSegmentSummary(outcome.State.Conversation)
 	if !ok || request != "request 3" {
 		t.Fatalf("stored summary carries (%q, %t), want request %q", request, ok, "request 3")
 	}
@@ -727,9 +733,9 @@ func TestCompactionFallbackTargetCarriesRequestBlock(t *testing.T) {
 	if outcome.RequestBlock != output.RequestBlockNew {
 		t.Fatalf("RequestBlock = %q, want %q", outcome.RequestBlock, output.RequestBlockNew)
 	}
-	stored := outcome.State.Conversation[0]
-	body, request, ok := SplitRequestBlock(stored.Content)
-	if stored.Role != MessageRoleSummary || !ok || request == "" {
+	stored := outcome.State.Conversation
+	body, request, ok := storedSummary(stored)
+	if stored[0].Role != MessageRoleSummary || !ok || request == "" {
 		t.Fatalf("stored summary = (%q, %q, %t), want a summary with a request block", body, request, ok)
 	}
 }
@@ -748,7 +754,7 @@ func TestCompactWithLineageStoresRequestBlock(t *testing.T) {
 	if !applied {
 		t.Fatal("applied = false, want true")
 	}
-	body, request, ok := SplitRequestBlock(compacted[0].Content)
+	body, request, ok := storedSegmentSummary(compacted)
 	if compacted[0].Role != MessageRoleSummary || !ok || request == "" {
 		t.Fatalf("compacted summary = (%q, %q, %t), want a summary with a request block", body, request, ok)
 	}
@@ -776,6 +782,7 @@ func TestSummarizeCompactionStagesDropsBlockFromEmergencyStage(t *testing.T) {
 				SummaryText:       withRequestBlock(summary, "latest request"),
 				RequestBlock:      output.RequestBlockNew,
 				RequestBlockBytes: len("latest request"),
+				segmentDecision:   plainRequestBlockDecision(),
 			}, nil
 		},
 		fitRunner: func(_ context.Context, _ RunRequest, state RunState) (prompt.RequestTokenBudget, error) {
@@ -829,6 +836,7 @@ func TestSummarizeCompactionStagesDropsBlockFromNormalStage(t *testing.T) {
 				SummaryText:       withRequestBlock(summary, "latest request"),
 				RequestBlock:      output.RequestBlockNew,
 				RequestBlockBytes: len("latest request"),
+				segmentDecision:   plainRequestBlockDecision(),
 			}, nil
 		},
 		fitRunner: func(_ context.Context, _ RunRequest, state RunState) (prompt.RequestTokenBudget, error) {
@@ -894,6 +902,7 @@ func TestSummarizeCompactionStagesPropagatesNonBudgetErrors(t *testing.T) {
 						SummaryText:       withRequestBlock("normal summary", "latest request"),
 						RequestBlock:      output.RequestBlockNew,
 						RequestBlockBytes: len("latest request"),
+						segmentDecision:   plainRequestBlockDecision(),
 					}, nil
 				},
 				fitRunner: func(_ context.Context, _ RunRequest, state RunState) (prompt.RequestTokenBudget, error) {
@@ -936,6 +945,7 @@ func TestSummarizeCompactionStagesNormalOnlyAdoptCarriesEmergencyClear(t *testin
 				SummaryText:       withRequestBlock("normal summary", "latest request"),
 				RequestBlock:      output.RequestBlockNew,
 				RequestBlockBytes: len("latest request"),
+				segmentDecision:   plainRequestBlockDecision(),
 			}
 			if params.mode == prompt.CompactionModeEmergency {
 				outcome.State = requestBlockSummaryState("emergency summary")
@@ -1001,6 +1011,7 @@ func TestSummarizeCompactionStagesFallbackProviderErrorRerunsOnMain(t *testing.T
 					SummaryText:       withRequestBlock("normal summary", "latest request"),
 					RequestBlock:      output.RequestBlockNew,
 					RequestBlockBytes: len("latest request"),
+					segmentDecision:   plainRequestBlockDecision(),
 				}, nil
 			},
 			fitRunner: func(_ context.Context, _ RunRequest, state RunState) (prompt.RequestTokenBudget, error) {
@@ -1037,6 +1048,65 @@ func requestBlockSummaryState(summary string) RunState {
 		NextGenerationID: 3,
 	}
 	return RunState{Conversation: lineage.FullMessages(), Lineage: lineage}
+}
+
+// plainRequestBlockDecision is the decision a stage double carries when its
+// state holds one plain summary with a stored block: an applied stage always
+// reports the decision it adopted. The reason only labels the rule, which no
+// test here reads, and production tags every plain fallback as empty-source.
+func plainRequestBlockDecision() *segmentDecision {
+	decision := segmentPlainDecision(segmentDecision{}, segmentReasonEmptySource)
+	return &decision
+}
+
+// TestDropOutcomeRequestBlockWithoutDecision proves the drop helper is safe on
+// its own: an outcome with no decision has no drop to choose and comes back
+// unchanged.
+func TestDropOutcomeRequestBlockWithoutDecision(t *testing.T) {
+	t.Parallel()
+
+	state := requestBlockSummaryState("normal summary")
+	outcome := CompactionOutcome{
+		Applied:     true,
+		State:       state,
+		SummaryText: withRequestBlock("normal summary", "latest request"),
+	}
+	got, summaryText, dropped := dropOutcomeRequestBlock(outcome)
+	if dropped {
+		t.Fatal("dropOutcomeRequestBlock() dropped = true, want an outcome without a decision left alone")
+	}
+	if summaryText != outcome.SummaryText {
+		t.Errorf("summary text = %q, want %q", summaryText, outcome.SummaryText)
+	}
+	if gotJSON, wantJSON := mustJSON(t, got.Conversation), mustJSON(t, state.Conversation); !bytes.Equal(gotJSON, wantJSON) {
+		t.Fatalf("conversation = %s, want %s", gotJSON, wantJSON)
+	}
+}
+
+// TestAdoptWithoutRequestBlockRejectsMissingDecision proves the ladder refuses
+// an outcome that carries no segment decision instead of rewriting it another
+// way: only an applied stage sets a decision.
+func TestAdoptWithoutRequestBlockRejectsMissingDecision(t *testing.T) {
+	t.Parallel()
+
+	fitCalls := 0
+	stages := summarizeCompactionStages{fitRunner: func(context.Context, RunRequest, RunState) (prompt.RequestTokenBudget, error) {
+		fitCalls++
+		return prompt.RequestTokenBudget{Fits: true}, nil
+	}}
+	outcome := CompactionOutcome{
+		Applied:           true,
+		State:             requestBlockSummaryState("normal summary"),
+		SummaryText:       withRequestBlock("normal summary", "latest request"),
+		RequestBlock:      output.RequestBlockNew,
+		RequestBlockBytes: len("latest request"),
+	}
+	if _, ok := stages.adoptWithoutRequestBlock(context.Background(), RunRequest{}, outcome, &compactionBudgetMissError{err: errors.New("over budget")}); ok {
+		t.Fatal("adoptWithoutRequestBlock() ok = true, want an outcome without a decision rejected")
+	}
+	if fitCalls != 0 {
+		t.Fatalf("fit runner calls = %d, want 0", fitCalls)
+	}
 }
 
 // TestCompactionTwoStageSummarizedCountIncludesBothStages proves the reported

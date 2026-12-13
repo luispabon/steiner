@@ -90,7 +90,7 @@ Supersession:
 
 // retrySteeringLiteral derives the no-text, non-final retry instruction from the
 // prompt package, so these assertions follow the template instead of pinning a
-// copy of it. The flag-off pin is legacyRetrySteering.
+// copy of it.
 var retrySteeringLiteral = prompt.RenderCompactionRetryInstruction(prompt.CompactionRetry{})
 
 func retryInstructionLiteral() string {

@@ -4,9 +4,9 @@
 // The bench writes raw.json per invocation. A threshold experiment runs many
 // invocations, so this script takes the bench --out directories (or a root
 // directory holding them) and prints one table per context window and model,
-// grouped by threshold, with every run's values rather than mode medians. Each
-// row names its effective fixture seed and its raw.json, so repeats that a phase
-// script encodes only in --seed stay distinguishable.
+// grouped by threshold, with every run's values. Each row names its effective
+// fixture seed and its raw.json, so repeats that a phase script encodes only in
+// --seed stay distinguishable.
 //
 // Usage: node scripts/compaction-bench-compare.mjs <dir-or-raw.json...> [--json]
 
@@ -26,8 +26,6 @@ context window, then model, then threshold, and show per-run values with the
 run's effective fixture seed, its raw.json and any configured/observed limit
 mismatch.
 `;
-
-const MODE_ORDER = { off: 0, on: 1 };
 
 function isNum(value) {
 	return typeof value === "number" && Number.isFinite(value);
@@ -90,58 +88,55 @@ export function compareRows(raw, source = null) {
 	const maxTurns = isNum(raw.maxTurns) ? raw.maxTurns : null;
 	const rows = [];
 	for (const alias of Array.isArray(raw.aliases) ? raw.aliases : []) {
-		for (const mode of ["off", "on"]) {
-			for (const run of alias.runs?.[mode] ?? []) {
-				const observedWindow = run.observedContextWindow ?? null;
-				const observedThreshold = run.observedThresholdTokens ?? null;
-				const rowConfiguredWindow = run.configuredContextWindow ?? configuredWindow;
-				const rowConfiguredThreshold = run.configuredThresholdTokens ?? configuredThreshold;
-				rows.push({
-					source,
-					model: alias.alias,
-					ref: alias.ref ?? alias.alias,
-					// The observed value is what the run reported; the configured value is
-					// what the bench asked for. Grouping uses observed when present.
-					observedWindow,
-					observedThreshold,
-					configuredWindow: rowConfiguredWindow,
-					configuredThreshold: rowConfiguredThreshold,
-					window: observedWindow ?? rowConfiguredWindow,
-					threshold: observedThreshold ?? rowConfiguredThreshold,
-					windowMismatch: limitsDiffer(observedWindow, rowConfiguredWindow),
-					thresholdMismatch: limitsDiffer(observedThreshold, rowConfiguredThreshold),
-					mode,
-					repeat: run.repeat ?? null,
-					// Phase1 invocations pass --repeat 1 and carry the repeat index in
-					// --seed, so the repeat alone cannot identify a run's fixtures.
-					seed: effectiveSeed(raw.seed, run.repeat),
-					files,
-					padTokens,
-					maxTurns,
-					failed: run.failed === true,
-					valid: run.valid === true,
-					invalidReason: run.invalidReason ?? null,
-					exact: run.exact ?? null,
-					lost: run.lost ?? null,
-					total: run.total ?? null,
-					maxTurnsHit: run.maxTurnsHit === true,
-					compactions: run.compactions ?? null,
-					emergencyCompactions: run.emergencyCompactions ?? null,
-					compactionFailures: run.compactionFailures ?? null,
-					emergencyFailures: run.emergencyFailures ?? null,
-					timingSource: run.timingSource ?? null,
-					retainedTailMedian: run.retainedTailMedian ?? null,
-					retainedTailMax: run.retainedTailMax ?? null,
-					wallClockMs: run.wallClockMs ?? null,
-					durationMs: run.durationMs ?? null,
-					providerRetries: run.providerRetries ?? null,
-					providerRateLimited: run.providerRateLimited ?? null,
-					providerErrors: run.providerErrors ?? null,
-					cachedTokens: run.cachedTokens ?? null,
-					uncachedTokens: run.uncachedTokens ?? null,
-					costProxy: run.costProxy ?? null,
-				});
-			}
+		for (const run of Array.isArray(alias.runs) ? alias.runs : []) {
+			const observedWindow = run.observedContextWindow ?? null;
+			const observedThreshold = run.observedThresholdTokens ?? null;
+			const rowConfiguredWindow = run.configuredContextWindow ?? configuredWindow;
+			const rowConfiguredThreshold = run.configuredThresholdTokens ?? configuredThreshold;
+			rows.push({
+				source,
+				model: alias.alias,
+				ref: alias.ref ?? alias.alias,
+				// The observed value is what the run reported; the configured value is
+				// what the bench asked for. Grouping uses observed when present.
+				observedWindow,
+				observedThreshold,
+				configuredWindow: rowConfiguredWindow,
+				configuredThreshold: rowConfiguredThreshold,
+				window: observedWindow ?? rowConfiguredWindow,
+				threshold: observedThreshold ?? rowConfiguredThreshold,
+				windowMismatch: limitsDiffer(observedWindow, rowConfiguredWindow),
+				thresholdMismatch: limitsDiffer(observedThreshold, rowConfiguredThreshold),
+				repeat: run.repeat ?? null,
+				// Phase1 invocations pass --repeat 1 and carry the repeat index in
+				// --seed, so the repeat alone cannot identify a run's fixtures.
+				seed: effectiveSeed(raw.seed, run.repeat),
+				files,
+				padTokens,
+				maxTurns,
+				failed: run.failed === true,
+				valid: run.valid === true,
+				invalidReason: run.invalidReason ?? null,
+				exact: run.exact ?? null,
+				lost: run.lost ?? null,
+				total: run.total ?? null,
+				maxTurnsHit: run.maxTurnsHit === true,
+				compactions: run.compactions ?? null,
+				emergencyCompactions: run.emergencyCompactions ?? null,
+				compactionFailures: run.compactionFailures ?? null,
+				emergencyFailures: run.emergencyFailures ?? null,
+				timingSource: run.timingSource ?? null,
+				retainedTailMedian: run.retainedTailMedian ?? null,
+				retainedTailMax: run.retainedTailMax ?? null,
+				wallClockMs: run.wallClockMs ?? null,
+				durationMs: run.durationMs ?? null,
+				providerRetries: run.providerRetries ?? null,
+				providerRateLimited: run.providerRateLimited ?? null,
+				providerErrors: run.providerErrors ?? null,
+				cachedTokens: run.cachedTokens ?? null,
+				uncachedTokens: run.uncachedTokens ?? null,
+				costProxy: run.costProxy ?? null,
+			});
 		}
 	}
 	return rows;
@@ -165,14 +160,13 @@ function compareNullable(a, b) {
 	return a - b;
 }
 
-/** Sort rows by window, model, threshold, mode, repeat, seed and source. */
+/** Sort rows by window, model, threshold, repeat, seed and source. */
 export function sortRows(rows) {
 	return [...rows].sort(
 		(a, b) =>
 			compareNullable(a.window, b.window) ||
 			String(a.model).localeCompare(String(b.model)) ||
 			compareNullable(a.threshold, b.threshold) ||
-			(MODE_ORDER[a.mode] ?? 9) - (MODE_ORDER[b.mode] ?? 9) ||
 			compareNullable(a.repeat, b.repeat) ||
 			// Phase1 encodes the repeat index in the seed, so seed order keeps one
 			// table in repeat order even when every invocation uses --repeat 1.
@@ -224,7 +218,6 @@ function mdCell(value) {
 const COLUMNS = [
 	["threshold", (row) => numText(row.threshold)],
 	["limits", limitsText],
-	["mode", (row) => row.mode],
 	["r", (row) => numText(row.repeat)],
 	["seed", (row) => numText(row.seed)],
 	["continuity", (row) => mdCell(continuityText(row))],

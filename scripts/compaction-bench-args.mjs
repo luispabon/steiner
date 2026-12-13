@@ -1,5 +1,5 @@
-// Flag parsing, model references, the live-call guard and the experiment
-// environment for the live compaction bench.
+// Flag parsing, model references and the live-call guard for the live
+// compaction bench.
 
 const MAX_PAD_TOKENS = 16000;
 
@@ -27,15 +27,13 @@ flags:
   --model <a,b>                model aliases or provider/id refs (required, comma-separated)
   --anthropic-alias <a,b>      models priced with Anthropic cache weights
   --informational-alias <a,b>  models reported without a pass or fail verdict
-  --modes <a,b>                modes to run, subset of off,on (default: off,on)
   --threshold <n>              compaction_threshold_tokens for every model (default: 15000)
   --context-window <n>         context_window for every model; --threshold must be lower
   --seed <n>                   fixture seed; repeat r uses seed + r - 1 (default: the repeat number)
   --files <n>                  notes chain length, 4 to 99 (default: 24)
   --pad-tokens <n>             filler tokens per notes file, 0 to ${MAX_PAD_TOKENS} (default: 3000)
   --max-turns <n>              limits.max_turns for every run (default: 80)
-  --repeat <n>                 runs per alias and mode (default: 1)
-  --tolerance <n>              allowed percent change for continuity and cost (default: 5)
+  --repeat <n>                 runs per alias (default: 1)
   --run-timeout-minutes <n>    kill a run that exceeds this many minutes (default: 30)
   --steiner <path>             steiner binary (default: steiner)
   --out <dir>                  write results.md and raw.json here (default: a temp dir)
@@ -58,7 +56,6 @@ const FLAG_SPECS = {
 	"--model": { key: "models", kind: "list" },
 	"--anthropic-alias": { key: "anthropicAliases", kind: "list" },
 	"--informational-alias": { key: "informationalAliases", kind: "list" },
-	"--modes": { key: "modes", kind: "list" },
 	"--threshold": { key: "threshold", kind: "int", min: 1 },
 	"--context-window": { key: "contextWindow", kind: "int", min: 1 },
 	"--seed": { key: "seed", kind: "int", min: 0 },
@@ -67,18 +64,9 @@ const FLAG_SPECS = {
 	"--max-turns": { key: "maxTurns", kind: "int", min: 1 },
 	"--repeat": { key: "repeat", kind: "int", min: 1 },
 	"--run-timeout-minutes": { key: "runTimeoutMinutes", kind: "int", min: 1 },
-	"--tolerance": { key: "tolerance", kind: "number" },
 	"--steiner": { key: "steiner", kind: "string" },
 	"--out": { key: "out", kind: "string" },
 };
-
-// The three limit variables the bench forwards from its own environment; the
-// enable flag is set per mode instead of passed through.
-export const SEGMENT_PASSTHROUGH = [
-	"STEINER_EXPERIMENT_SEGMENT_MAX_COUNT",
-	"STEINER_EXPERIMENT_SEGMENT_MAX_CHAIN_PERCENT",
-	"STEINER_EXPERIMENT_SEGMENT_MAX_POST_PERCENT",
-];
 
 function usageError(message) {
 	return new Error(`${message}\n\n${USAGE}`);
@@ -91,13 +79,6 @@ function parseIntFlag(flag, value, min) {
 	const n = Number(value);
 	if (!Number.isSafeInteger(n) || n < min) throw invalid();
 	return n;
-}
-
-function parseTolerance(flag, value) {
-	if (!/^\d+(\.\d+)?$/.test(value)) {
-		throw usageError(`invalid value for ${flag}: ${JSON.stringify(value)} (expected a non-negative number)`);
-	}
-	return Number(value);
 }
 
 /**
@@ -132,7 +113,6 @@ export function parseArgs(argv) {
 		models: [],
 		anthropicAliases: [],
 		informationalAliases: [],
-		modes: ["off", "on"],
 		threshold: 15000,
 		contextWindow: null,
 		seed: null,
@@ -140,7 +120,6 @@ export function parseArgs(argv) {
 		padTokens: 3000,
 		maxTurns: 80,
 		repeat: 1,
-		tolerance: 5,
 		runTimeoutMinutes: 30,
 		steiner: "steiner",
 		out: null,
@@ -190,10 +169,6 @@ export function parseArgs(argv) {
 			args[spec.key] = parseIntFlag(name, value, spec.min);
 			continue;
 		}
-		if (spec.kind === "number") {
-			args[spec.key] = parseTolerance(name, value);
-			continue;
-		}
 		args[spec.key] = value;
 	}
 
@@ -221,12 +196,6 @@ export function parseArgs(argv) {
 			`--threshold ${args.threshold} must be less than --context-window ${args.contextWindow}: steiner rejects a compaction threshold at or above the context window`,
 		);
 	}
-	args.modes = [...new Set(args.modes)];
-	for (const mode of args.modes) {
-		if (mode !== "off" && mode !== "on") {
-			throw usageError(`invalid --modes value: ${JSON.stringify(mode)} (allowed: off,on)`);
-		}
-	}
 	for (const [flag, aliases] of [
 		["--anthropic-alias", args.anthropicAliases],
 		["--informational-alias", args.informationalAliases],
@@ -249,15 +218,4 @@ export function parseArgs(argv) {
 export function checkGuard(env) {
 	if (env && env.STEINER_LIVE_BENCH === "1") return null;
 	return "refusing to run: the compaction bench makes real provider calls and spends real tokens; set STEINER_LIVE_BENCH=1 to confirm";
-}
-
-/** Build the child environment: the experiment flag plus only the three segment limit passthroughs. */
-export function experimentEnv(env, mode) {
-	const flag = mode === "on" ? "1" : mode === "off" ? "0" : null;
-	if (flag === null) throw new Error(`unknown mode: ${JSON.stringify(mode)} (allowed: off,on)`);
-	const out = { STEINER_EXPERIMENT_SEGMENTED_COMPACTION: flag };
-	for (const key of SEGMENT_PASSTHROUGH) {
-		if (env && env[key] !== undefined) out[key] = env[key];
-	}
-	return out;
 }

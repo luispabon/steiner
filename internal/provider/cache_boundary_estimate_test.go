@@ -6,7 +6,7 @@ import (
 )
 
 // clearCacheBoundary returns request with CacheBoundary cleared on every
-// message, the projection of a flag-off run.
+// message, the projection of a request without a segment chain.
 func clearCacheBoundary(request ChatRequest) ChatRequest {
 	unmarked := request
 	unmarked.Messages = withoutCacheBoundary(request.Messages)
@@ -29,8 +29,8 @@ func TestCacheBoundaryDoesNotChangeTokenEstimates(t *testing.T) {
 		request ChatRequest
 		index   int
 	}{
-		{name: "tool batch", request: flagOffToolBatchRequest(), index: 3},
-		{name: "image", request: flagOffImageRequest(), index: 0},
+		{name: "tool batch", request: noSegmentChainToolBatchRequest(), index: 3},
+		{name: "image", request: noSegmentChainImageRequest(), index: 0},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

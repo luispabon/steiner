@@ -123,7 +123,8 @@ func defaultConfig(env map[string]string) Config {
 			RetentionDays: 30,
 		},
 		ContextManagement: ContextManagementConfig{
-			ReadAnnotations: true,
+			ReadAnnotations:    true,
+			CompactionSegments: DefaultSegmentedCompactionPolicy(),
 		},
 		MCP: MCPConfig{
 			Enabled: true,

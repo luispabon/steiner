@@ -16,8 +16,8 @@ type summarizeCompactionStageParams struct {
 	mode             prompt.CompactionMode
 	maxTokens        int
 	steering         string
-	// segment is the decided segmented shape of the stage. Nil with the
-	// segmented policy off.
+	// segment is the decided segmented shape of the stage. Nil until
+	// prepareSegmentPlan decides it.
 	segment *segmentStage
 	// summaryReq is the request the summary call runs on. Nil means main.
 	summaryReq *RunRequest
@@ -281,7 +281,9 @@ func (s summarizeCompactionStages) adoptWithoutRequestBlock(ctx context.Context,
 	if !isCompactionBudgetMiss(cause) {
 		return CompactionOutcome{}, false
 	}
-	if !outcome.Applied || outcome.RequestBlock == "" || outcome.RequestBlock == output.RequestBlockNone || outcome.RequestBlock == output.RequestBlockDropped {
+	// An applied stage always carries a segment decision; without one there is no
+	// drop to choose, so the outcome is not droppable.
+	if !outcome.Applied || outcome.segmentDecision == nil || outcome.RequestBlock == "" || outcome.RequestBlock == output.RequestBlockNone || outcome.RequestBlock == output.RequestBlockDropped {
 		return CompactionOutcome{}, false
 	}
 	state, summaryText, dropped := dropOutcomeRequestBlock(outcome)
@@ -303,20 +305,20 @@ func (s summarizeCompactionStages) adoptWithoutRequestBlock(ctx context.Context,
 // dropOutcomeRequestBlock rewrites the adopted outcome's stored request block
 // out of the latest generation and reports the summary text to show. A segmented
 // segment keeps immutable bytes; a plain fallback must keep its ordinary summary
-// even when dropping the block empties its mutable tail.
+// even when dropping the block empties its mutable tail. Without a decision
+// there is no drop to choose, so the outcome stays unchanged.
 func dropOutcomeRequestBlock(outcome CompactionOutcome) (RunState, string, bool) {
-	switch {
-	case outcome.segmentDecision == nil:
-		return dropRequestBlockState(outcome.State)
-	case outcome.segmentDecision.Plain:
-		return dropPlainSegmentRequestBlock(outcome.State, outcome.SummaryText)
-	default:
-		state, summaryText, dropped := dropTailRequestBlockState(outcome.State)
-		if body, _, ok := SplitRequestBlock(outcome.SummaryText); ok {
-			summaryText = body
-		}
-		return state, summaryText, dropped
+	if outcome.segmentDecision == nil {
+		return outcome.State, outcome.SummaryText, false
 	}
+	if outcome.segmentDecision.Plain {
+		return dropPlainSegmentRequestBlock(outcome.State, outcome.SummaryText)
+	}
+	state, summaryText, dropped := dropTailRequestBlockState(outcome.State)
+	if body, _, ok := SplitRequestBlock(outcome.SummaryText); ok {
+		summaryText = body
+	}
+	return state, summaryText, dropped
 }
 
 // compactionStagePlan builds the summary plan for a stage. The plan normally

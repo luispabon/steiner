@@ -8,7 +8,6 @@ import { USAGE, compareRows, findRawFiles, loadRaws, main, renderCompare, sortRo
 
 function run(over = {}) {
 	return {
-		mode: "off",
 		repeat: 1,
 		failed: false,
 		valid: true,
@@ -54,7 +53,7 @@ function rawFile(over = {}) {
 				alias: "bench--opencode-go--beam-free",
 				ref: "opencode-go/beam-free",
 				family: "openai",
-				runs: { off: [run({ mode: "off" })], on: [run({ mode: "on", threshold: 560000, exact: 23 })] },
+				runs: [run(), run({ exact: 23 })],
 			},
 		],
 		...over,
@@ -74,7 +73,6 @@ test("compareRows reads one row per run, preferring the run's effective window a
 	assert.equal(rows[0].emergencyFailures, 0);
 	assert.equal(rows[0].timingSource, "provider");
 	assert.equal(rows[0].exact, 24);
-	assert.equal(rows[1].mode, "on");
 	assert.equal(rows[1].exact, 23);
 	const fallback = compareRows(
 		rawFile({
@@ -84,7 +82,7 @@ test("compareRows reads one row per run, preferring the run's effective window a
 				{
 					alias: "hy4-flash",
 					ref: "hy4-flash",
-					runs: { off: [run({ observedContextWindow: null, observedThresholdTokens: null, configuredContextWindow: null, configuredThresholdTokens: null })] },
+					runs: [run({ observedContextWindow: null, observedThresholdTokens: null, configuredContextWindow: null, configuredThresholdTokens: null })],
 				},
 			],
 		}),
@@ -103,12 +101,12 @@ test("compareRows carries the effective seed, source and fixture settings", () =
 	const seeded = compareRows(
 		rawFile({
 			seed: 11,
-			aliases: [{ alias: "hy4-flash", ref: "hy4-flash", runs: { off: [run({ repeat: 2 }), run({ repeat: 3 })], on: [] } }],
+			aliases: [{ alias: "hy4-flash", ref: "hy4-flash", runs: [run({ repeat: 2 }), run({ repeat: 3 })] }],
 		}),
 		"run-b/raw.json",
 	);
 	assert.deepEqual(seeded.map((row) => row.seed), [12, 13], "--seed N with repeat r uses N + r - 1");
-	const missing = compareRows(rawFile({ files: null, padTokens: undefined, maxTurns: null, seed: 4, aliases: [{ alias: "m", ref: "m", runs: { off: [run({ repeat: null })] } }] }));
+	const missing = compareRows(rawFile({ files: null, padTokens: undefined, maxTurns: null, seed: 4, aliases: [{ alias: "m", ref: "m", runs: [run({ repeat: null })] }] }));
 	assert.equal(missing[0].files, null);
 	assert.equal(missing[0].padTokens, null);
 	assert.equal(missing[0].maxTurns, null);
@@ -124,16 +122,14 @@ test("compareRows flags an observed limit that differs from the configured one",
 				{
 					alias: "hy4-flash",
 					ref: "hy4-flash",
-					runs: {
-						off: [
-							run({
-								configuredContextWindow: 200000,
-								configuredThresholdTokens: 140000,
-								observedContextWindow: 1000000,
-								observedThresholdTokens: 560000,
-							}),
-						],
-					},
+					runs: [
+						run({
+							configuredContextWindow: 200000,
+							configuredThresholdTokens: 140000,
+							observedContextWindow: 1000000,
+							observedThresholdTokens: 560000,
+						}),
+					],
 				},
 			],
 		}),
@@ -147,13 +143,13 @@ test("compareRows flags an observed limit that differs from the configured one",
 	assert.match(md, /\| 560000 \| window\+threshold \|/);
 	assert.match(md, /1 run\(s\) reported an observed limit that differs from the configured one/);
 	const thresholdOnly = compareRows(
-		rawFile({ aliases: [{ alias: "m", ref: "m", runs: { off: [run({ observedThresholdTokens: 600000 })] } }] }),
+		rawFile({ aliases: [{ alias: "m", ref: "m", runs: [run({ observedThresholdTokens: 600000 })] }] }),
 		"raw.json",
 	);
 	assert.equal(thresholdOnly[0].thresholdMismatch, true);
 	assert.equal(thresholdOnly[0].windowMismatch, false);
 	assert.match(renderCompare(sortRows(thresholdOnly), ["raw.json"]), /\| 600000 \| threshold \|/);
-	const matching = compareRows(rawFile({ aliases: [{ alias: "m", ref: "m", runs: { off: [run()] } }] }), "raw.json");
+	const matching = compareRows(rawFile({ aliases: [{ alias: "m", ref: "m", runs: [run()] }] }), "raw.json");
 	assert.equal(matching[0].windowMismatch, false);
 	assert.equal(matching[0].thresholdMismatch, false);
 	assert.match(renderCompare(sortRows(matching), ["raw.json"]), /0 run\(s\) reported an observed limit/);
@@ -168,16 +164,14 @@ test("renderCompare marks a run with no observed limit as configured-only", () =
 				{
 					alias: "m",
 					ref: "m",
-					runs: {
-						off: [
-							run({
-								configuredContextWindow: null,
-								configuredThresholdTokens: null,
-								observedContextWindow: null,
-								observedThresholdTokens: null,
-							}),
-						],
-					},
+					runs: [
+						run({
+							configuredContextWindow: null,
+							configuredThresholdTokens: null,
+							observedContextWindow: null,
+							observedThresholdTokens: null,
+						}),
+					],
 				},
 			],
 		}),
@@ -186,23 +180,23 @@ test("renderCompare marks a run with no observed limit as configured-only", () =
 	assert.equal(rows[0].observedWindow, null);
 	assert.equal(rows[0].window, 200000, "the row falls back to the configured window");
 	const md = renderCompare(sortRows(rows), ["raw.json"]);
-	assert.match(md, /\| 140000 \| cfg \| off \| 1 \| 1 \|/);
+	assert.match(md, /\| 140000 \| cfg \| 1 \| 1 \|/);
 	assert.match(md, /1 run\(s\) lack an observed window and\/or threshold and fall back to the configured values/);
 	assert.match(md, /0 run\(s\) reported an observed limit that differs/);
 	// A real mismatch still names its limit, and cfg stays visible for the limit
 	// the run did not report.
 	const mixed = compareRows(
-		rawFile({ aliases: [{ alias: "m", ref: "m", runs: { off: [run({ observedContextWindow: null, observedThresholdTokens: 600000 })] } }] }),
+		rawFile({ aliases: [{ alias: "m", ref: "m", runs: [run({ observedContextWindow: null, observedThresholdTokens: 600000 })] }] }),
 		"raw.json",
 	);
 	assert.match(renderCompare(sortRows(mixed), ["raw.json"]), /\| 600000 \| cfg\+threshold \|/);
 	// The count covers a row missing only one limit, matching the cfg marker that
 	// limitsText sets for either.
 	for (const missing of [{ observedContextWindow: null }, { observedThresholdTokens: null }]) {
-		const partial = compareRows(rawFile({ aliases: [{ alias: "m", ref: "m", runs: { off: [run(missing)] } }] }), "raw.json");
+		const partial = compareRows(rawFile({ aliases: [{ alias: "m", ref: "m", runs: [run(missing)] }] }), "raw.json");
 		const partialMd = renderCompare(sortRows(partial), ["raw.json"]);
 		assert.match(partialMd, /1 run\(s\) lack an observed window and\/or threshold/);
-		assert.match(partialMd, /\| 560000 \| cfg \| off \|/);
+		assert.match(partialMd, /\| 560000 \| cfg \| 1 \|/);
 	}
 });
 
@@ -246,7 +240,7 @@ test("renderCompare escapes a failure reason that would break the table", () => 
 				{
 					alias: "m",
 					ref: "m",
-					runs: { off: [run({ failed: true, valid: false, invalidReason: "exit 3 | stderr:\r\nfatal" })] },
+					runs: [run({ failed: true, valid: false, invalidReason: "exit 3 | stderr:\r\nfatal" })],
 				},
 			],
 		}),
@@ -270,10 +264,10 @@ test("compareRows marks failed and invalid runs instead of scoring them", () => 
 				{
 					alias: "m",
 					ref: "m",
-					runs: {
-						off: [run({ failed: true, valid: false, invalidReason: "run failed: exit 3" })],
-						on: [run({ mode: "on", valid: false, invalidReason: "fewer than 4 compactions" })],
-					},
+					runs: [
+						run({ failed: true, valid: false, invalidReason: "run failed: exit 3" }),
+						run({ valid: false, invalidReason: "fewer than 4 compactions" }),
+					],
 				},
 			],
 		}),
@@ -283,30 +277,28 @@ test("compareRows marks failed and invalid runs instead of scoring them", () => 
 	assert.match(md, /invalid: fewer than 4 compactions/);
 });
 
-test("sortRows orders by window, model, threshold, mode and repeat", () => {
+test("sortRows orders by window, model, threshold and repeat", () => {
 	const rows = [
-		{ window: 1000000, model: "b", threshold: 700000, mode: "on", repeat: 1 },
-		{ window: 200000, model: "a", threshold: 140000, mode: "on", repeat: 2 },
-		{ window: 1000000, model: "b", threshold: 560000, mode: "on", repeat: 1 },
-		{ window: 1000000, model: "b", threshold: 560000, mode: "off", repeat: 1 },
-		{ window: 1000000, model: "b", threshold: 560000, mode: "off", repeat: 2 },
+		{ window: 1000000, model: "b", threshold: 700000, repeat: 1 },
+		{ window: 200000, model: "a", threshold: 140000, repeat: 2 },
+		{ window: 1000000, model: "b", threshold: 560000, repeat: 2 },
+		{ window: 1000000, model: "b", threshold: 560000, repeat: 1 },
 	];
 	assert.deepEqual(
-		sortRows(rows).map((row) => `${row.window}/${row.model}/${row.threshold}/${row.mode}/${row.repeat}`),
+		sortRows(rows).map((row) => `${row.window}/${row.model}/${row.threshold}/${row.repeat}`),
 		[
-			"200000/a/140000/on/2",
-			"1000000/b/560000/off/1",
-			"1000000/b/560000/off/2",
-			"1000000/b/560000/on/1",
-			"1000000/b/700000/on/1",
+			"200000/a/140000/2",
+			"1000000/b/560000/1",
+			"1000000/b/560000/2",
+			"1000000/b/700000/1",
 		],
 	);
 });
 
 test("sortRows orders equal runs by their effective seed", () => {
 	const rows = [
-		{ window: 1, model: "m", threshold: 1, mode: "off", repeat: 1, seed: 12, source: "/a/raw.json" },
-		{ window: 1, model: "m", threshold: 1, mode: "off", repeat: 1, seed: 11, source: "/z/raw.json" },
+		{ window: 1, model: "m", threshold: 1, repeat: 1, seed: 12, source: "/a/raw.json" },
+		{ window: 1, model: "m", threshold: 1, repeat: 1, seed: 11, source: "/z/raw.json" },
 	];
 	assert.deepEqual(sortRows(rows).map((row) => row.seed), [11, 12], "the seed orders phase1 rows ahead of the source path");
 });
@@ -318,7 +310,7 @@ test("renderCompare groups by window and model and prints every run's values", (
 			rawFile({
 				contextWindow: 200000,
 				seed: 11,
-				aliases: [{ alias: "hy4-flash", ref: "hy4-flash", runs: { off: [run({ observedContextWindow: 200000, observedThresholdTokens: 140000, configuredContextWindow: 200000, configuredThresholdTokens: 140000 })] } }],
+				aliases: [{ alias: "hy4-flash", ref: "hy4-flash", runs: [run({ observedContextWindow: 200000, observedThresholdTokens: 140000, configuredContextWindow: 200000, configuredThresholdTokens: 140000 })] }],
 			}),
 			"/b/raw.json",
 		),
@@ -332,10 +324,10 @@ test("renderCompare groups by window and model and prints every run's values", (
 	assert.ok(md.indexOf("## window 200000") < md.indexOf("## window 1000000"), "windows sort ascending");
 	assert.match(md, /### hy4-flash/);
 	assert.match(md, /### bench--opencode-go--beam-free \(opencode-go\/beam-free\)/);
-	assert.match(md, /\| threshold \| limits \| mode \| r \| seed \| continuity \| max turns \|/);
-	assert.match(md, /\| 560000 \| - \| off \| 1 \| 1 \| 24\/24 \| no \| 12 \| 1 \| 0 \| 0 \| 900 \| 1200 \| 60\.0 s \| 59\.0 s \| 2 \| 1 \| 0 \| 500000 \| 20000 \| 70000 \| \/a\/raw\.json \|/);
-	assert.match(md, /\| 560000 \| - \| on \| 1 \| 1 \| 23\/24 \|/);
-	assert.match(md, /\| 140000 \| - \| off \| 1 \| 11 \| 24\/24 \| .* \| \/b\/raw\.json \|/, "a seeded invocation's rows carry their own seed and source");
+	assert.match(md, /\| threshold \| limits \| r \| seed \| continuity \| max turns \|/);
+	assert.match(md, /\| 560000 \| - \| 1 \| 1 \| 24\/24 \| no \| 12 \| 1 \| 0 \| 0 \| 900 \| 1200 \| 60\.0 s \| 59\.0 s \| 2 \| 1 \| 0 \| 500000 \| 20000 \| 70000 \| \/a\/raw\.json \|/);
+	assert.match(md, /\| 560000 \| - \| 1 \| 1 \| 23\/24 \|/);
+	assert.match(md, /\| 140000 \| - \| 1 \| 11 \| 24\/24 \| .* \| \/b\/raw\.json \|/, "a seeded invocation's rows carry their own seed and source");
 	assert.match(md, /Retries sum attempts beyond the first/);
 	assert.match(md, /429 fail counts final rate-limited failures only/);
 	assert.match(md, /emergency fail is a lower bound over failures that recorded an emergency stage/);

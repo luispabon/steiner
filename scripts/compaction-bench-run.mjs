@@ -1,5 +1,5 @@
 // Execute the bench's live runs: scratch dirs, process spawning, cleanup,
-// cache probes and one steiner --exec run per mode.
+// cache probes and one steiner --exec run per repeat.
 
 import { spawn } from "node:child_process";
 import { closeSync, openSync, rmSync } from "node:fs";
@@ -7,7 +7,6 @@ import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promi
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { experimentEnv } from "./compaction-bench-args.mjs";
 import { buildBenchConfig, buildProbeConfig, taskPrompt } from "./compaction-bench-fixtures.mjs";
 import { parseRunLog } from "./compaction-bench-parse.mjs";
 import { analyzeRun, evaluateProbe, failedRun } from "./compaction-bench-score.mjs";
@@ -370,10 +369,10 @@ export async function runProbe({ opts, entry, env, spawnRun, newId, scratchParen
 	}
 }
 
-/** Run one mode/repeat: write the notes chain and config, exec steiner, then analyse its artefacts. */
-export async function runOnce({ opts, entry, family, mode, repeat, runId, fixtures, out, env, spawnRun, scratchParent }) {
+/** Run one repeat: write the notes chain and config, exec steiner, then analyse its artefacts. */
+export async function runOnce({ opts, entry, family, repeat, runId, fixtures, out, env, spawnRun, scratchParent }) {
 	const timeoutMs = opts.runTimeoutMinutes * 60_000;
-	const base = `${mode}-r${repeat}`;
+	const base = `r${repeat}`;
 	const runOutDir = join(out, entry.alias);
 	await mkdir(runOutDir, { recursive: true });
 	try {
@@ -410,7 +409,7 @@ export async function runOnce({ opts, entry, family, mode, repeat, runId, fixtur
 					prompt: taskPrompt(fixtures.files, runId),
 				}),
 				cwd: repoDir,
-				env: { ...env, ...experimentEnv(env, mode) },
+				env,
 				stdoutPath,
 				stderrPath,
 				timeoutMs,
@@ -422,7 +421,6 @@ export async function runOnce({ opts, entry, family, mode, repeat, runId, fixtur
 				compactionText: await readLogGenerations(compactionPath),
 				providerText: await readLogGenerations(join(diagDir, "provider.jsonl")),
 				fixtures,
-				mode,
 				family,
 				notesDir: join(repoDir, "notes"),
 				wallClockMs,
@@ -437,7 +435,6 @@ export async function runOnce({ opts, entry, family, mode, repeat, runId, fixtur
 			if (child.timedOut) reason = "timeout";
 			else if (child.code !== 0) reason = child.error ?? `exit ${child.code ?? "unknown"}`;
 			return {
-				mode,
 				repeat,
 				failed: reason !== null,
 				timedOut: child.timedOut,
@@ -449,6 +446,6 @@ export async function runOnce({ opts, entry, family, mode, repeat, runId, fixtur
 			};
 		});
 	} catch (error) {
-		return failedRun({ mode, repeat, reason: `setup failed: ${error.message}` });
+		return failedRun({ repeat, reason: `setup failed: ${error.message}` });
 	}
 }

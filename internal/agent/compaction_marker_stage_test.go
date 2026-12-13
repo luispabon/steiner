@@ -28,9 +28,9 @@ func TestCompactionTruncatedCondenseKeepsBothFlags(t *testing.T) {
 	if !event.SummaryTruncated || !event.SummaryCondensed {
 		t.Errorf("event truncated, condensed = %t, %t, want true, true", event.SummaryTruncated, event.SummaryCondensed)
 	}
-	body, _, ok := SplitRequestBlock(outcome.State.Conversation[0].Content)
+	body, _, ok := storedSummary(outcome.State.Conversation)
 	if !ok {
-		t.Fatalf("stored summary = %q, want a request block", outcome.State.Conversation[0].Content)
+		t.Fatalf("stored summary = %q, want a request block", summaryPrefixContents(outcome.State.Conversation))
 	}
 	if !strings.Contains(body, "a shorter handoff summary") {
 		t.Errorf("summary body = %q, want the condensed rewrite", body)
@@ -40,8 +40,9 @@ func TestCompactionTruncatedCondenseKeepsBothFlags(t *testing.T) {
 	}
 }
 
-// TestCompactionTruncatedMarkerAfterHistoryNote proves the marker follows the
-// history note and precedes the request block, so the note stays with the body.
+// TestCompactionTruncatedMarkerAfterHistoryNote proves the truncation marker
+// stays with the immutable segment body while the history note and the request
+// block live in the mutable tail.
 func TestCompactionTruncatedMarkerAfterHistoryNote(t *testing.T) {
 	t.Parallel()
 	r := retryRun(condenseDraftResponse("a handoff summary that was cut off"), retryEmptyReply())
@@ -53,20 +54,23 @@ func TestCompactionTruncatedMarkerAfterHistoryNote(t *testing.T) {
 	if !outcome.SummaryTruncated {
 		t.Error("SummaryTruncated = false, want true for the adopted draft")
 	}
-	stored := outcome.State.Conversation[0].Content
-	body, request, ok := SplitRequestBlock(stored)
-	if !ok {
-		t.Fatalf("stored summary = %q, want a request block", stored)
+	prefix := outcome.State.Conversation[:summaryPrefixLen(outcome.State.Conversation)]
+	if len(prefix) != 2 {
+		t.Fatalf("summary prefix = %d messages, want an immutable segment and a mutable tail", len(prefix))
 	}
-	wantBody := "a handoff summary that was cut off\n\n" + testHistoryNote + "\n\n" + summaryTruncatedMarker
-	if body != wantBody {
-		t.Errorf("summary body = %q, want %q", body, wantBody)
+	segment := strings.TrimPrefix(prefix[0].Content, segmentHeader(1))
+	if !strings.HasSuffix(segment, summaryTruncatedMarker) {
+		t.Errorf("segment body = %q, want it to end with the truncation marker", segment)
 	}
-	if request == "" {
-		t.Error("request block is empty, want the verbatim request kept")
+	if strings.Contains(segment, requestBlockHeaderPrefix) || strings.Contains(segment, testHistoryNote) {
+		t.Errorf("segment body = %q, want no request block and no history note", segment)
 	}
-	if !strings.Contains(stored, "\n\n"+requestBlockHeaderPrefix) {
-		t.Errorf("stored summary = %q, want the marker before an intact request block", stored)
+	tail := prefix[1].Content
+	if !strings.HasPrefix(tail, testHistoryNote) {
+		t.Errorf("tail = %q, want it to start with the history note %q", tail, testHistoryNote)
+	}
+	if _, request, ok := SplitRequestBlock(tail); !ok || request == "" {
+		t.Errorf("tail = %q, want the verbatim request block kept", tail)
 	}
 }
 
@@ -102,9 +106,9 @@ func TestCompactionTruncatedFallbackSummaryIsUsed(t *testing.T) {
 	if got, want := len(r.target.requests), 2; got != want {
 		t.Errorf("target summary calls = %d, want %d", got, want)
 	}
-	body, _, ok := SplitRequestBlock(outcome.State.Conversation[0].Content)
+	body, _, ok := storedSummary(outcome.State.Conversation)
 	if !ok {
-		t.Fatalf("stored summary = %q, want a request block", outcome.State.Conversation[0].Content)
+		t.Fatalf("stored summary = %q, want a request block", summaryPrefixContents(outcome.State.Conversation))
 	}
 	if !strings.Contains(body, "a fallback handoff summary that was cut off") {
 		t.Errorf("summary body = %q, want the adopted fallback draft", body)
@@ -138,7 +142,11 @@ func TestCompactionNormalStageAdoptedWithoutBlockKeepsMarker(t *testing.T) {
 	stages := summarizeCompactionStages{
 		stageRunner: summarizeCompactionStage,
 		fitRunner: func(_ context.Context, _ RunRequest, state RunState) (prompt.RequestTokenBudget, error) {
-			content := state.Conversation[0].Content
+			prefix := state.Conversation[:summaryPrefixLen(state.Conversation)]
+			content := ""
+			for _, message := range prefix {
+				content += message.Content
+			}
 			if strings.Contains(content, "emergency") || strings.Contains(content, requestBlockMarker) {
 				return dense, nil
 			}
@@ -161,12 +169,12 @@ func TestCompactionNormalStageAdoptedWithoutBlockKeepsMarker(t *testing.T) {
 	if got, want := outcome.StageCount, 2; got != want {
 		t.Errorf("StageCount = %d, want %d", got, want)
 	}
-	stored := outcome.State.Conversation[0].Content
-	if strings.Contains(stored, requestBlockHeaderPrefix) {
-		t.Errorf("stored summary = %q, want the request block gone", stored)
+	body, request, ok := storedSummary(outcome.State.Conversation)
+	if strings.Contains(strings.Join(summaryPrefixContents(outcome.State.Conversation), ""), requestBlockHeaderPrefix) {
+		t.Errorf("stored summary = %q, want the request block gone", summaryPrefixContents(outcome.State.Conversation))
 	}
-	if want := "a normal handoff summary that was cut off\n\n" + summaryTruncatedMarker; stored != want {
-		t.Errorf("stored summary = %q, want %q", stored, want)
+	if want := "a normal handoff summary that was cut off\n\n" + summaryTruncatedMarker; !strings.HasSuffix(body, want) || ok || request != "" {
+		t.Errorf("stored summary = %q, want body %q and no request block", body, want)
 	}
 	if !strings.HasSuffix(outcome.SummaryText, summaryTruncatedMarker) {
 		t.Errorf("SummaryText = %q, want it to still end with the truncation marker", outcome.SummaryText)

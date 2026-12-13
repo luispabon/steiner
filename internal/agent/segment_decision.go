@@ -28,7 +28,7 @@ const (
 type segmentDecision struct {
 	Rebase bool
 	// Plain marks the plain summary fallback: no segment metadata is stored, so
-	// the summary keeps the flag-off shape. Rebase stays set with it.
+	// the summary keeps the unsegmented shape. Rebase stays set with it.
 	Plain bool
 	// Reason names the rule that produced the decision.
 	Reason string
@@ -124,7 +124,7 @@ func segmentRebaseDecision(decision segmentDecision, reason string, sequence int
 }
 
 // segmentPlainDecision returns decision as the plain summary fallback: no chain
-// is written and the flag-off state builder stores one summary message. Rebase
+// is written and the unsegmented state builder stores one summary message. Rebase
 // stays set so no lookup treats the fallback as an append.
 func segmentPlainDecision(decision segmentDecision, reason string) segmentDecision {
 	decision = segmentRebaseDecision(decision, reason, 0)

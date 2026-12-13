@@ -1,5 +1,5 @@
 // Turn parsed calls and runs into cache economics, validity verdicts and
-// per-mode medians.
+// per-alias medians.
 
 import { parseProviderLog, parseRunLog, parseSegmentDecisions, parseStdout, scoreRecall, summarizeDecisions } from "./compaction-bench-parse.mjs";
 
@@ -71,11 +71,10 @@ export function median(nums) {
 	return sorted.length % 2 === 1 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
 }
 
-/** Judge a single run: it must answer, stay inside the read tool, and, when on, compact enough. */
-export function runValidity({ mode, compactions, decisionSummary, finalAnswer, nonReadFileAccess = 0 }) {
+/** Judge a single run: it must answer, stay inside the read tool, and compact enough. */
+export function runValidity({ compactions, decisionSummary, finalAnswer, nonReadFileAccess = 0 }) {
 	if (finalAnswer === null) return { valid: false, reason: "no final answer parsed" };
 	if (nonReadFileAccess > 0) return { valid: false, reason: "fixture accessed outside main-agent read tool" };
-	if (mode !== "on") return { valid: true, reason: null };
 	if (compactions < 4) return { valid: false, reason: "fewer than 4 compactions" };
 	if ((decisionSummary?.appends ?? 0) === 0) return { valid: false, reason: "no append decision" };
 	return { valid: true, reason: null };
@@ -85,7 +84,7 @@ function numbers(runs, key) {
 	return runs.map((run) => run[key]).filter(isNum);
 }
 
-/** Fold one mode's run records into median metrics, a union of loss points and the first failure reason. */
+/** Fold one alias's run records into median metrics, a union of loss points and the first failure reason. */
 export function aggregateMode(runs) {
 	const lostAt = [];
 	for (const run of runs) {
@@ -198,7 +197,6 @@ export function analyzeRun({
 	compactionText,
 	providerText = "",
 	fixtures,
-	mode,
 	family,
 	notesDir = null,
 	wallClockMs = null,
@@ -235,7 +233,6 @@ export function analyzeRun({
 				? "session"
 				: null;
 	const validity = runValidity({
-		mode,
 		compactions: runLog.compactions,
 		decisionSummary,
 		finalAnswer: stdout.finalAnswer,
@@ -287,9 +284,8 @@ export function analyzeRun({
 }
 
 /** A run record for a run that failed before it could be analysed. */
-export function failedRun({ mode, repeat, reason, exitCode = null, timedOut = false }) {
+export function failedRun({ repeat, reason, exitCode = null, timedOut = false }) {
 	return {
-		mode,
 		repeat,
 		failed: true,
 		timedOut,

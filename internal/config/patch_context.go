@@ -42,4 +42,9 @@ func applyLoggingPatch(dst *LoggingConfig, patch *loggingPatch) {
 
 func applyContextManagementPatch(dst *ContextManagementConfig, patch *contextManagementPatch) {
 	setIfPresent(&dst.ReadAnnotations, patch.ReadAnnotations)
+	if patch.CompactionSegments != nil {
+		setIfPresent(&dst.CompactionSegments.MaxSegments, patch.CompactionSegments.MaxSegments)
+		setIfPresent(&dst.CompactionSegments.MaxChainPercent, patch.CompactionSegments.MaxChainPercent)
+		setIfPresent(&dst.CompactionSegments.MaxPostCompactionPercent, patch.CompactionSegments.MaxPostCompactionPercent)
+	}
 }

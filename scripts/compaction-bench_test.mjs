@@ -21,7 +21,6 @@ import {
 	costProxy,
 	defaultSpawnRun,
 	evaluateProbe,
-	experimentEnv,
 	generateFixtures,
 	main,
 	median,
@@ -38,7 +37,6 @@ import {
 	renderTable,
 	runValidity,
 	scoreRecall,
-	SEGMENT_PASSTHROUGH,
 	summarizeDecisions,
 	taskPrompt,
 	verdict,
@@ -130,7 +128,7 @@ function defaultReadPrefix(content) {
 	return kept.join("\n");
 }
 
-function modeAgg(over = {}) {
+function summaryAgg(over = {}) {
 	return {
 		turns: 10,
 		compactions: 5,
@@ -145,28 +143,15 @@ function modeAgg(over = {}) {
 		recallInvalid: false,
 		maxTurnsHitRuns: 0,
 		lostAt: [],
-		...over,
-	};
-}
-
-function verdictSide(over = {}) {
-	return {
 		valid: true,
 		invalidReason: null,
-		compactions: 5,
-		costPerTurn: 100,
-		exact: 24,
-		recallInvalid: false,
-		maxTurnsHitRuns: 0,
 		...over,
 	};
 }
 
 function verdictFor(over = {}) {
 	return verdict({
-		off: verdictSide(),
-		on: verdictSide(),
-		tolerance: 5,
+		summary: summaryAgg(),
 		informational: false,
 		probeOk: true,
 		family: "anthropic",
@@ -181,7 +166,6 @@ test("parseArgs defaults", () => {
 		modelEntries: [{ ref: "a", alias: "a", provider: null, id: null }],
 		anthropicAliases: [],
 		informationalAliases: [],
-		modes: ["off", "on"],
 		threshold: 15000,
 		contextWindow: null,
 		seed: null,
@@ -189,7 +173,6 @@ test("parseArgs defaults", () => {
 		padTokens: 3000,
 		maxTurns: 80,
 		repeat: 1,
-		tolerance: 5,
 		runTimeoutMinutes: 30,
 		steiner: "steiner",
 		out: null,
@@ -202,7 +185,6 @@ test("parseArgs reads every flag, comma lists and the --flag=value form", () => 
 		"--anthropic-alias", "a",
 		"--anthropic-alias", "c",
 		"--informational-alias", "b",
-		"--modes", "on",
 		"--threshold", "8000",
 		"--context-window", "1000000",
 		"--seed", "7",
@@ -210,7 +192,6 @@ test("parseArgs reads every flag, comma lists and the --flag=value form", () => 
 		"--pad-tokens", "50",
 		"--max-turns", "12",
 		"--repeat", "2",
-		"--tolerance", "2.5",
 		"--run-timeout-minutes", "45",
 		"--steiner", "/opt/bin/steiner",
 		"--out", "bench.md",
@@ -218,7 +199,6 @@ test("parseArgs reads every flag, comma lists and the --flag=value form", () => 
 	assert.deepEqual(args.models, ["a", "b", "c"]);
 	assert.deepEqual(args.anthropicAliases, ["a", "c"]);
 	assert.deepEqual(args.informationalAliases, ["b"]);
-	assert.deepEqual(args.modes, ["on"]);
 	assert.equal(args.threshold, 8000);
 	assert.equal(args.contextWindow, 1000000);
 	assert.equal(args.seed, 7);
@@ -226,7 +206,6 @@ test("parseArgs reads every flag, comma lists and the --flag=value form", () => 
 	assert.equal(args.padTokens, 50);
 	assert.equal(args.maxTurns, 12);
 	assert.equal(args.repeat, 2);
-	assert.equal(args.tolerance, 2.5);
 	assert.equal(args.runTimeoutMinutes, 45);
 	assert.equal(args.steiner, "/opt/bin/steiner");
 	assert.equal(args.out, "bench.md");
@@ -243,7 +222,7 @@ test("parseArgs requires --model and carries USAGE in the error", () => {
 	);
 });
 
-test("parseArgs rejects invalid integers, tolerance, modes and unknown flags", () => {
+test("parseArgs rejects invalid integers and unknown flags", () => {
 	for (const argv of [
 		["--model", "a", "--threshold", "0"],
 		["--model", "a", "--threshold", "1.5"],
@@ -253,10 +232,6 @@ test("parseArgs rejects invalid integers, tolerance, modes and unknown flags", (
 		["--model", "a", "--run-timeout-minutes", "0"],
 		["--model", "a", "--max-turns", ""],
 		["--model", "a", "--pad-tokens", "1e3"],
-		["--model", "a", "--tolerance", "-1"],
-		["--model", "a", "--tolerance", "abc"],
-		["--model", "a", "--modes", "off,on,maybe"],
-		["--model", "a", "--modes", ","],
 		["--model", "a", "--nope", "1"],
 		["--model", "a", "positional"],
 		["--model"],
@@ -307,41 +282,6 @@ test("checkGuard only passes on STEINER_LIVE_BENCH=1", () => {
 	assert.equal(typeof blocked, "string");
 	assert.match(blocked, /STEINER_LIVE_BENCH=1/);
 	assert.match(checkGuard({}), /refusing to run/);
-});
-
-test("experimentEnv sets the flag and passes through only the three limit vars", () => {
-	assert.deepEqual(experimentEnv({}, "off"), { STEINER_EXPERIMENT_SEGMENTED_COMPACTION: "0" });
-	assert.deepEqual(experimentEnv({}, "on"), { STEINER_EXPERIMENT_SEGMENTED_COMPACTION: "1" });
-	const env = {
-		STEINER_EXPERIMENT_SEGMENT_MAX_COUNT: "7",
-		STEINER_EXPERIMENT_SEGMENT_MAX_CHAIN_PERCENT: "40",
-		STEINER_EXPERIMENT_SEGMENT_MAX_POST_PERCENT: "55",
-		OPENAI_API_KEY: "secret",
-		STEINER_EXPERIMENT_OTHER: "leak",
-	};
-	assert.deepEqual(experimentEnv(env, "on"), {
-		STEINER_EXPERIMENT_SEGMENTED_COMPACTION: "1",
-		STEINER_EXPERIMENT_SEGMENT_MAX_COUNT: "7",
-		STEINER_EXPERIMENT_SEGMENT_MAX_CHAIN_PERCENT: "40",
-		STEINER_EXPERIMENT_SEGMENT_MAX_POST_PERCENT: "55",
-	});
-	assert.throws(() => experimentEnv({}, "sideways"), /unknown mode/);
-});
-
-test(".env.dist segment limit variables match the passthrough list", () => {
-	const envDist = readFileSync(join(here, "..", ".env.dist"), "utf8");
-	const names = envDist
-		.split(/\r?\n/)
-		.map((line) => line.trim())
-		.filter((line) => line !== "" && !line.startsWith("#"))
-		.map((line) => line.split("=")[0].trim());
-	const limits = names.filter((name) => name.startsWith("STEINER_EXPERIMENT_SEGMENT_"));
-	assert.ok(limits.length > 0, ".env.dist documents the segment limits");
-	assert.deepEqual([...SEGMENT_PASSTHROUGH].sort(), [...limits].sort());
-	// The bench sets the enable flag per mode itself, so .env.dist documents it
-	// but it is not one of the passthroughs.
-	assert.ok(names.includes("STEINER_EXPERIMENT_SEGMENTED_COMPACTION"));
-	assert.ok(!SEGMENT_PASSTHROUGH.includes("STEINER_EXPERIMENT_SEGMENTED_COMPACTION"));
 });
 
 test("generateFixtures is deterministic per seed and changes with the seed", () => {
@@ -982,133 +922,84 @@ test("median handles odd, even and empty input", () => {
 	assert.equal(median([]), null);
 });
 
-test("runValidity gates flag-on runs on compaction count and append decisions", () => {
+test("runValidity requires at least four compactions and an append decision", () => {
 	const ok = { finalAnswer: "f01: A1-BC23" };
-	assert.deepEqual(runValidity({ mode: "on", compactions: 3, decisionSummary: { appends: 2 }, ...ok }), {
+	assert.deepEqual(runValidity({ compactions: 3, decisionSummary: { appends: 2 }, ...ok }), {
 		valid: false,
 		reason: "fewer than 4 compactions",
 	});
-	assert.deepEqual(runValidity({ mode: "on", compactions: 4, decisionSummary: { appends: 0 }, ...ok }), {
+	assert.deepEqual(runValidity({ compactions: 4, decisionSummary: { appends: 0 }, ...ok }), {
 		valid: false,
 		reason: "no append decision",
 	});
-	assert.deepEqual(runValidity({ mode: "on", compactions: 4, decisionSummary: { appends: 1 }, ...ok }), { valid: true, reason: null });
-	assert.deepEqual(runValidity({ mode: "off", compactions: 0, decisionSummary: { appends: 0 }, ...ok }), { valid: true, reason: null });
+	assert.deepEqual(runValidity({ compactions: 4, decisionSummary: { appends: 1 }, ...ok }), { valid: true, reason: null });
 });
 
-test("runValidity invalidates an off or on run without a parsed final answer", () => {
-	assert.deepEqual(
-		runValidity({ mode: "off", compactions: 0, decisionSummary: { appends: 0 }, finalAnswer: null }),
-		{ valid: false, reason: "no final answer parsed" },
-	);
-	assert.deepEqual(
-		runValidity({ mode: "on", compactions: 8, decisionSummary: { appends: 3 }, finalAnswer: null }),
-		{ valid: false, reason: "no final answer parsed" },
-	);
+test("runValidity invalidates a run without a parsed final answer", () => {
+	assert.deepEqual(runValidity({ compactions: 0, decisionSummary: { appends: 0 }, finalAnswer: null }), {
+		valid: false,
+		reason: "no final answer parsed",
+	});
+	assert.deepEqual(runValidity({ compactions: 8, decisionSummary: { appends: 3 }, finalAnswer: null }), {
+		valid: false,
+		reason: "no final answer parsed",
+	});
 });
 
 test("runValidity invalidates a run that reached the fixtures outside the read tool", () => {
 	assert.deepEqual(
 		runValidity({
-			mode: "off",
 			compactions: 4,
-			decisionSummary: { appends: 0 },
+			decisionSummary: { appends: 1 },
 			finalAnswer: "f01: A1-BC23",
 			nonReadFileAccess: 2,
 		}),
 		{ valid: false, reason: "fixture accessed outside main-agent read tool" },
 	);
 	assert.deepEqual(
-		runValidity({ mode: "on", compactions: 4, decisionSummary: { appends: 1 }, finalAnswer: "f01: A1-BC23", nonReadFileAccess: 0 }),
+		runValidity({ compactions: 4, decisionSummary: { appends: 1 }, finalAnswer: "f01: A1-BC23", nonReadFileAccess: 0 }),
 		{ valid: true, reason: null },
 	);
 });
 
 test("verdict prefers INVALID over every other label", () => {
-	const invalid = verdictFor({
-		on: verdictSide({ valid: false, invalidReason: "fewer than 4 compactions", compactions: 9 }),
-	});
+	const invalid = verdictFor({ summary: summaryAgg({ valid: false, invalidReason: "fewer than 4 compactions" }) });
 	assert.equal(invalid.label, "INVALID");
-	assert.match(invalid.reasons[0], /fewer than 4 compactions/);
-	const recallInvalid = verdictFor({ off: verdictSide({ recallInvalid: true }) });
+	assert.deepEqual(invalid.reasons, ["fewer than 4 compactions"]);
+	const recallInvalid = verdictFor({ summary: summaryAgg({ recallInvalid: true }) });
 	assert.equal(recallInvalid.label, "INVALID");
-	assert.ok(recallInvalid.reasons.some((reason) => /off: a fixture file was read again after a compaction/.test(reason)));
+	assert.deepEqual(recallInvalid.reasons, ["a fixture file was read again after a compaction"]);
 });
 
-test("verdict is INVALID when the off side recalled nothing", () => {
-	const both = verdictFor({ off: verdictSide({ exact: 0 }), on: verdictSide({ exact: 0 }) });
-	assert.equal(both.label, "INVALID", "0/N on both sides must not pass on a relative comparison");
-	assert.ok(both.reasons.includes("off mode recalled nothing"));
-	const oneSide = verdictFor({ off: verdictSide({ exact: 0 }), on: verdictSide({ exact: 24 }) });
-	assert.equal(oneSide.label, "INVALID");
-	assert.ok(oneSide.reasons.includes("off mode recalled nothing"));
-	assert.equal(verdictFor({ off: verdictSide({ exact: 1 }), on: verdictSide({ exact: 1 }) }).label, "PASS");
+test("verdict is INVALID when the run recalled nothing", () => {
+	const none = verdictFor({ summary: summaryAgg({ exact: 0, total: 24 }) });
+	assert.equal(none.label, "INVALID", "0/N measures nothing about continuity");
+	assert.deepEqual(none.reasons, ["recalled nothing"]);
+	assert.equal(verdictFor({ summary: summaryAgg({ exact: 1 }) }).label, "MEASURED");
 });
 
-test("verdict reports CONTINUITY_ONLY when cost was not judged", () => {
-	const result = verdictFor({ family: "openai", on: verdictSide({ costPerTurn: null }) });
-	assert.equal(result.label, "CONTINUITY_ONLY");
-	assert.equal(result.cache, "no cache verdict");
-	assert.ok(result.reasons.some((reason) => /cost proxy not judged/.test(reason)));
-	assert.ok(!result.reasons.some((reason) => /within tolerance/.test(reason)));
-	assert.equal(verdictFor().label, "PASS");
+test("verdict reports MEASURED with the max-turn count named", () => {
+	const result = verdictFor({ summary: summaryAgg({ maxTurnsHitRuns: 2 }) });
+	assert.equal(result.label, "MEASURED");
+	assert.equal(result.cache, "checked");
+	assert.deepEqual(result.reasons, ["max turns hit in 2 run(s)"]);
+	assert.deepEqual(verdictFor().reasons, []);
 });
 
-test("verdict treats an invalid off run as INVALID, not INCOMPARABLE", () => {
-	const oneOffFailure = verdictFor({ off: verdictSide({ valid: false, invalidReason: "run failed: exit 2" }) });
-	assert.equal(oneOffFailure.label, "INVALID");
-	assert.ok(oneOffFailure.reasons.includes("off: run failed: exit 2"));
-
-	const allOffFailed = verdictFor({
-		off: verdictSide({ valid: false, invalidReason: "run failed: timeout", compactions: null, costPerTurn: null }),
-		on: verdictSide({ compactions: 5 }),
-	});
-	assert.equal(allOffFailed.label, "INVALID");
-	assert.notEqual(allOffFailed.label, "INCOMPARABLE");
-	assert.ok(allOffFailed.reasons.includes("off: run failed: timeout"));
-});
-
-test("verdict calls a compaction-count gap of two INCOMPARABLE but not one", () => {
-	assert.equal(verdictFor({ on: verdictSide({ compactions: 7 }) }).label, "INCOMPARABLE");
-	assert.equal(verdictFor({ on: verdictSide({ compactions: 6 }) }).label, "PASS");
-});
-
-test("verdict returns INFORMATIONAL before judging continuity or cost", () => {
-	const result = verdictFor({ informational: true, on: verdictSide({ exact: 1, costPerTurn: 500 }) });
+test("verdict returns INFORMATIONAL before reporting metrics", () => {
+	const result = verdictFor({ informational: true, summary: summaryAgg({ exact: 1, costPerTurn: 500 }) });
 	assert.equal(result.label, "INFORMATIONAL");
 	assert.equal(result.cache, "checked");
-	assert.ok(result.reasons.some((reason) => /informational alias/.test(reason)));
-});
-
-test("verdict fails on continuity and on the cost proxy with named reasons", () => {
-	const continuity = verdictFor({ on: verdictSide({ exact: 22 }) });
-	assert.equal(continuity.label, "FAIL");
-	assert.ok(continuity.reasons.some((reason) => /continuity/.test(reason)));
-	const cost = verdictFor({ on: verdictSide({ costPerTurn: 106 }), family: "openai" });
-	assert.equal(cost.label, "FAIL");
-	assert.ok(cost.reasons.some((reason) => /cost proxy/.test(reason)));
-});
-
-test("verdict names max-turn stops without invalidating the run", () => {
-	const result = verdictFor({ off: verdictSide({ maxTurnsHitRuns: 1 }), on: verdictSide({ maxTurnsHitRuns: 1 }) });
-	assert.equal(result.label, "PASS");
-	assert.ok(result.reasons.includes("max turns hit in 2 run(s)"));
-	assert.ok(!verdictFor().reasons.some((reason) => /max turns/.test(reason)));
-});
-
-test("verdict passes at the tolerance boundary", () => {
-	const boundary = verdictFor({ off: verdictSide({ exact: 20, costPerTurn: 100 }), on: verdictSide({ exact: 19, costPerTurn: 105 }) });
-	assert.equal(boundary.label, "PASS");
-	assert.equal(boundary.cache, "checked");
+	assert.deepEqual(result.reasons, ["informational alias: no pass or fail verdict"]);
 });
 
 test("verdict drops the cache verdict when cost is missing or the anthropic probe failed", () => {
-	const missing = verdictFor({ family: "openai", on: verdictSide({ costPerTurn: null }) });
+	const missing = verdictFor({ family: "openai", summary: summaryAgg({ costPerTurn: null }) });
 	assert.equal(missing.cache, "no cache verdict");
-	assert.ok(missing.reasons.some((reason) => /cost proxy not judged/.test(reason)));
+	assert.deepEqual(missing.reasons, ["cache not reported: some calls report no cache counters"]);
 	const probe = verdictFor({ probeOk: false });
 	assert.equal(probe.cache, "no cache verdict");
-	assert.ok(probe.reasons.some((reason) => /probe/.test(reason)));
+	assert.deepEqual(probe.reasons, ["cache not reported: the anthropic probe did not confirm cache control"]);
 	assert.equal(verdictFor({ family: "openai", probeOk: false }).cache, "checked", "openai needs no probe");
 });
 
@@ -1119,35 +1010,33 @@ test("renderTable prints metric rows, not reported cells, verdict and probe line
 			family: "anthropic",
 			informational: false,
 			probe: { ok: true, reason: null },
-			off: modeAgg(),
-			on: modeAgg({ costPerTurn: null, exact: 22, lost: 2, lostAt: ["f05@c2", "f09@unattributed"], maxTurnsHitRuns: 1 }),
-			verdict: { label: "CONTINUITY_ONLY", cache: "no cache verdict", reasons: ["cost proxy not judged: no cache reporting on one side"] },
+			summary: summaryAgg({ costPerTurn: null, exact: 22, lost: 2, lostAt: ["f05@c2", "f09@unattributed"], maxTurnsHitRuns: 1 }),
+			verdict: { label: "MEASURED", cache: "no cache verdict", reasons: ["cache not reported: some calls report no cache counters"] },
 		},
 		{
 			alias: "gpt",
 			family: "openai",
 			informational: true,
 			probe: null,
-			off: modeAgg({ cachedTokens: null }),
-			on: modeAgg({ recallInvalid: true }),
+			summary: summaryAgg({ cachedTokens: null, recallInvalid: true }),
 			verdict: { label: "INFORMATIONAL", cache: "checked", reasons: ["informational alias: no pass or fail verdict"] },
 		},
 	];
 	const md = renderTable(results);
 	assert.match(md, /### opus \(anthropic\)/);
-	assert.match(md, /\| metric \| off \| on \|/);
-	assert.match(md, /\| --- \| --- \| --- \|/);
-	assert.match(md, /\| turns \| 10 \| 10 \|/);
-	assert.match(md, /\| max turns hit \| 0 \| 1 \|/);
-	assert.match(md, /\| plain fallbacks \| 0 \| 0 \|/);
-	assert.match(md, /\| cost proxy per turn \(uncached \+ 1\.25\*write \+ 0\.1\*read\) \| 100 \| not reported \|/);
+	assert.match(md, /\| metric \| value \|/);
+	assert.match(md, /\| --- \| --- \|/);
+	assert.match(md, /\| turns \| 10 \|/);
+	assert.match(md, /\| max turns hit \| 1 \|/);
+	assert.match(md, /\| plain fallbacks \| 0 \|/);
+	assert.match(md, /\| cost proxy per turn \(uncached \+ 1\.25\*write \+ 0\.1\*read\) \| not reported \|/);
 	assert.match(md, /cost proxy per turn \(uncached \+ 0\.1\*read\)/);
-	assert.match(md, /\| continuity \| 24\/24 \| 22\/24 \(lost: f05@c2, f09@unattributed\) \|/);
-	assert.match(md, /\| continuity \| 24\/24 \| invalid \|/);
-	assert.match(md, /\| cached tokens \| not reported \| 5000 \|/);
-	assert.match(md, /Verdict: CONTINUITY_ONLY \(cache: no cache verdict\)/);
+	assert.match(md, /\| continuity \| 22\/24 \(lost: f05@c2, f09@unattributed\) \|/);
+	assert.match(md, /\| continuity \| invalid \|/);
+	assert.match(md, /\| cached tokens \| not reported \|/);
+	assert.match(md, /Verdict: MEASURED \(cache: no cache verdict\)/);
 	assert.match(md, /Verdict: INFORMATIONAL \(cache: checked\)/);
-	assert.match(md, /- cost proxy not judged: no cache reporting on one side/);
+	assert.match(md, /- cache not reported: some calls report no cache counters/);
 	assert.equal((md.match(/Probe:/g) ?? []).length, 1);
 	assert.match(md, /Probe: ok/);
 });
@@ -1287,7 +1176,7 @@ function fakeStdout() {
 	return [`assistant: turn=8 role=assistant content=${lines[0]}`, ...lines.slice(1), "status: run finished", ""].join("\n");
 }
 
-function makeFakeRunner({ failOn = null, failProbe = false, probeStderr = null, secret = "", sandbox = true, noAnswer = false } = {}) {
+function makeFakeRunner({ failRun = false, failProbe = false, probeStderr = null, secret = "", sandbox = true, noAnswer = false } = {}) {
 	const invocations = [];
 	const probeAttempts = new Map();
 	let normalRuns = 0;
@@ -1346,7 +1235,7 @@ function makeFakeRunner({ failOn = null, failProbe = false, probeStderr = null, 
 		invocations.at(-1).notes = readdirSync(join(call.cwd, "notes"))
 			.sort()
 			.map((name) => `${name}\n${readFileSync(join(call.cwd, "notes", name), "utf8")}`);
-		if (failOn && failOn(call.env.STEINER_EXPERIMENT_SEGMENTED_COMPACTION)) {
+		if (failRun) {
 			await writeFile(call.stdoutPath, "");
 			await writeFile(call.stderrPath, "");
 			return { code: 2, timedOut: false };
@@ -1392,27 +1281,26 @@ test("main writes results.md and raw.json through a fake runner without leaking 
 		assert.match(markdown, /generated: 2026-11-26T12:00:00\.000Z/);
 		assert.match(markdown, /- steiner: steiner/);
 		assert.match(markdown, /- sandbox: enabled/);
-		assert.match(markdown, /STEINER_EXPERIMENT_SEGMENTED_COMPACTION=1/);
 		assert.match(markdown, /### claude-test \(anthropic\)/);
 		assert.match(markdown, /### gpt-test \(openai\)/);
-		assert.match(markdown, /Verdict: PASS/);
+		assert.match(markdown, /Verdict: MEASURED/);
 		assert.equal((markdown.match(/Probe:/g) ?? []).length, 1);
 		assert.match(markdown, /Probe: ok/);
 
 		assert.equal(raw.aliases.length, 2);
 		assert.equal(raw.aliases[0].probe.ok, true);
 		assert.equal(raw.aliases[1].probe, null);
-		assert.equal(raw.aliases[0].runs.off[0].compactions, 4);
+		assert.equal(raw.aliases[0].runs.length, 1);
+		assert.equal(raw.aliases[0].runs[0].compactions, 4);
 		// Main calls: 4 x (1000 prompt, 900 cache read). Compaction summary calls:
 		// 4 x (100 uncached + 50 read + 50 write), so the cache and cost totals fold
 		// both in while turns stays the main-call count.
-		assert.equal(raw.aliases[0].runs.off[0].turns, 4);
-		assert.equal(raw.aliases[0].runs.off[0].cachedTokens, 3800);
-		assert.equal(raw.aliases[0].runs.off[0].costPerTurn, 357.5);
-		assert.equal(raw.aliases[1].runs.on[0].costPerTurn, 345);
-		assert.equal(raw.aliases[0].runs.on[0].exitCode, 0);
-		assert.equal(raw.aliases[0].runs.on[0].exact, 4);
-		assert.deepEqual(raw.experimentEnv, { STEINER_EXPERIMENT_SEGMENTED_COMPACTION: "1" });
+		assert.equal(raw.aliases[0].runs[0].turns, 4);
+		assert.equal(raw.aliases[0].runs[0].cachedTokens, 3800);
+		assert.equal(raw.aliases[0].runs[0].costPerTurn, 357.5);
+		assert.equal(raw.aliases[1].runs[0].costPerTurn, 345);
+		assert.equal(raw.aliases[0].runs[0].exitCode, 0);
+		assert.equal(raw.aliases[0].runs[0].exact, 4);
 		assert.equal(raw.sandbox, "enabled");
 
 		const probeCalls = fake.invocations.filter((call) => call.args[call.args.length - 1].includes("Reply with OK only."));
@@ -1424,7 +1312,7 @@ test("main writes results.md and raw.json through a fake runner without leaking 
 		}
 		assert.equal(probeCalls[0].args.at(-1), probeCalls[1].args.at(-1), "both calls of one probe share the prompt");
 		assert.match(probeCalls[0].args.at(-1), /^Probe id: \S+\n/);
-		assert.equal(fake.normalRuns(), 4);
+		assert.equal(fake.normalRuns(), 2, "one run per alias");
 
 		for (const text of [markdown, JSON.stringify(raw), stderrLines.join("\n"), stdoutChunks.join("\n")]) {
 			assert.ok(!text.includes(secret), "the secret env value must not appear in bench output");
@@ -1447,12 +1335,11 @@ test("main invalidates runs that never produce a final answer instead of passing
 		const markdown = await readFile(join(outDir, "results.md"), "utf8");
 		const raw = JSON.parse(await readFile(join(outDir, "raw.json"), "utf8"));
 		assert.equal(code, 0);
-		assert.equal(raw.aliases[0].runs.off[0].valid, false);
-		assert.equal(raw.aliases[0].runs.off[0].invalidReason, "no final answer parsed");
+		assert.equal(raw.aliases[0].runs[0].valid, false);
+		assert.equal(raw.aliases[0].runs[0].invalidReason, "no final answer parsed");
 		assert.match(markdown, /Verdict: INVALID/);
-		assert.match(markdown, /- off: no final answer parsed/);
-		assert.match(markdown, /- on: no final answer parsed/);
-		assert.ok(!markdown.includes("Verdict: PASS"));
+		assert.match(markdown, /- no final answer parsed/);
+		assert.ok(!markdown.includes("Verdict: MEASURED"));
 	} finally {
 		await rm(outDir, { recursive: true, force: true });
 	}
@@ -1460,7 +1347,7 @@ test("main invalidates runs that never produce a final answer instead of passing
 
 test("main returns 3 when a run fails", async () => {
 	const outDir = await mkdtemp(join(tmpdir(), "compaction-bench-e2e-"));
-	const fake = makeFakeRunner({ failOn: (flag) => flag === "1", sandbox: "fail" });
+	const fake = makeFakeRunner({ failRun: true, sandbox: "fail" });
 	try {
 		const code = await main(
 			["--model", "claude-test", "--anthropic-alias", "claude-test", "--files", "4", "--pad-tokens", "10", "--out", outDir],
@@ -1471,10 +1358,9 @@ test("main returns 3 when a run fails", async () => {
 		const raw = JSON.parse(await readFile(join(outDir, "raw.json"), "utf8"));
 		assert.equal(code, 3);
 		assert.match(markdown, /- sandbox: not verified \(steiner exposes no read-only check\)/);
-		assert.match(markdown, /on: run failed: exit 2/);
-		assert.equal(raw.aliases[0].runs.on[0].failed, true);
-		assert.equal(raw.aliases[0].runs.on[0].reason, "exit 2");
-		assert.equal(raw.aliases[0].runs.off[0].failed, false);
+		assert.match(markdown, /- run failed: exit 2/);
+		assert.equal(raw.aliases[0].runs[0].failed, true);
+		assert.equal(raw.aliases[0].runs[0].reason, "exit 2");
 	} finally {
 		await rm(outDir, { recursive: true, force: true });
 	}
@@ -1497,7 +1383,7 @@ test("main reports a failed probe reason classified from stderr, never the raw l
 		assert.equal(raw.aliases[0].probe.ok, false);
 		assert.equal(raw.aliases[0].probe.reason, "probe calls failed: exit 2: auth error (401)");
 		assert.match(markdown, /Probe: failed \(probe calls failed: exit 2: auth error \(401\)\)/);
-		assert.match(markdown, /Verdict: CONTINUITY_ONLY \(cache: no cache verdict\)/);
+		assert.match(markdown, /Verdict: MEASURED \(cache: no cache verdict\)/);
 		for (const text of [markdown, JSON.stringify(raw), stderrLines.join("\n")]) {
 			assert.ok(!text.includes(secret), "the secret value must not appear");
 			assert.ok(!text.includes("Unauthorized"), "raw stderr must not appear");
@@ -1526,24 +1412,23 @@ test("main drops an unrecognized probe stderr and reports only the exit code", a
 	}
 });
 
-test("main skips the verdict for a single mode", async () => {
+test("main reports the sandbox setting and a measured verdict", async () => {
 	const outDir = await mkdtemp(join(tmpdir(), "compaction-bench-e2e-"));
 	const fake = makeFakeRunner({ sandbox: false });
 	try {
 		const code = await main(
-			["--model", "gpt-test", "--modes", "on", "--files", "4", "--pad-tokens", "10", "--out", outDir],
+			["--model", "gpt-test", "--files", "4", "--pad-tokens", "10", "--out", outDir],
 			{ STEINER_LIVE_BENCH: "1" },
 			{ spawnRun: fake.runner, log: () => {}, stdout: () => {} },
 		);
 		const markdown = await readFile(join(outDir, "results.md"), "utf8");
 		const raw = JSON.parse(await readFile(join(outDir, "raw.json"), "utf8"));
 		assert.equal(code, 0);
-		assert.equal(raw.aliases[0].runs.off.length, 0);
+		assert.equal(raw.aliases[0].runs.length, 1);
 		assert.equal(raw.sandbox, "disabled");
 		assert.match(markdown, /- sandbox: disabled/);
-		assert.match(markdown, /Verdict: INCOMPARABLE \(cache: no cache verdict\)/);
-		assert.match(markdown, /- single mode/);
-		assert.match(markdown, /\| turns \| not run \| 4 \|/);
+		assert.match(markdown, /Verdict: MEASURED \(cache: checked\)/);
+		assert.match(markdown, /\| turns \| 4 \|/);
 	} finally {
 		await rm(outDir, { recursive: true, force: true });
 	}
@@ -1579,7 +1464,7 @@ test("main gives each probe its own nonce and reuses it for that probe's two cal
 	}
 });
 
-test("main alternates mode order per repeat and gives every run its own first request", async () => {
+test("main gives every run its own first request", async () => {
 	const outDir = await mkdtemp(join(tmpdir(), "compaction-bench-e2e-"));
 	const fake = makeFakeRunner({ sandbox: false });
 	let next = 0;
@@ -1590,18 +1475,12 @@ test("main alternates mode order per repeat and gives every run its own first re
 			{ spawnRun: fake.runner, log: () => {}, stdout: () => {}, newId: () => `run-${++next}` },
 		);
 		assert.equal(code, 0);
-		const runs = fake.invocations.filter((call) => call.env.STEINER_EXPERIMENT_SEGMENTED_COMPACTION !== undefined);
-		assert.deepEqual(
-			runs.map((call) => call.env.STEINER_EXPERIMENT_SEGMENTED_COMPACTION),
-			["0", "1", "1", "0"],
-			"repeat 2 reverses the mode order so on does not inherit off's warm cache",
-		);
-		const prompts = runs.map((call) => call.args.at(-1));
+		const prompts = fake.invocations.filter((call) => call.notes).map((call) => call.args.at(-1));
 		assert.deepEqual(
 			prompts.map((prompt) => prompt.split("\n")[0]),
-			["Run id: run-1", "Run id: run-2", "Run id: run-3", "Run id: run-4"],
+			["Run id: run-1", "Run id: run-2"],
 		);
-		assert.equal(new Set(prompts).size, 4, "no two runs share a byte-identical request");
+		assert.equal(new Set(prompts).size, 2, "no two runs share a byte-identical request");
 		for (const prompt of prompts) {
 			assert.match(prompt.split("\n")[1], /^Read the notes in notes\//);
 		}
@@ -1616,7 +1495,7 @@ test("main derives each repeat's fixture seed from --seed and the repeat number"
 		const outDir = join(root, name);
 		const fake = makeFakeRunner({ sandbox: false });
 		const code = await main(
-			["--model", "gpt-test", "--modes", "off", "--files", "4", "--pad-tokens", "10", "--out", outDir, ...extra],
+			["--model", "gpt-test", "--files", "4", "--pad-tokens", "10", "--out", outDir, ...extra],
 			{ STEINER_LIVE_BENCH: "1" },
 			{ spawnRun: fake.runner, log: () => {}, stdout: () => {} },
 		);
@@ -1634,7 +1513,7 @@ test("main derives each repeat's fixture seed from --seed and the repeat number"
 		assert.deepEqual(again.notes, first.notes, "the same seed reproduces identical fixtures");
 		assert.notDeepEqual(next.notes, first.notes, "the next seed changes the fixture content");
 		const repeated = await runAt("repeat-2", ["--seed", "11", "--repeat", "2"]);
-		assert.deepEqual(repeated.raw.aliases[0].runs.off.map((run) => run.repeat), [1, 2]);
+		assert.deepEqual(repeated.raw.aliases[0].runs.map((run) => run.repeat), [1, 2]);
 		assert.deepEqual(repeated.notes[0], first.notes[0], "repeat 1 keeps the base seed's fixtures");
 		assert.deepEqual(repeated.notes[1], next.notes[0], "repeat 2 uses the base seed plus one");
 	} finally {
@@ -1666,7 +1545,7 @@ test("a failed git init removes its scratch repo instead of leaving it for signa
 		);
 		const raw = JSON.parse(await readFile(join(outDir, "raw.json"), "utf8"));
 		assert.equal(code, 3);
-		assert.match(raw.aliases[0].runs.off[0].invalidReason, /setup failed: git init failed: exit 1/);
+		assert.match(raw.aliases[0].runs[0].invalidReason, /setup failed: git init failed: exit 1/);
 		assert.deepEqual(readdirSync(worktreeTmp), [], "a scratch repo whose git init failed is removed right away");
 		assert.deepEqual(readdirSync(benchTmp), [], "no private dir survives the failed setup");
 		assert.equal(cleanupLiveResources().dirs, 0, "no scratch dir stays registered after a failed git init");
@@ -1686,7 +1565,7 @@ test("main creates scratch repos under the work tree and records scratchBase", a
 	const fake = makeFakeRunner({ sandbox: false });
 	try {
 		const code = await main(
-			["--model", "gpt-test", "--modes", "off", "--files", "4", "--pad-tokens", "10", "--out", outDir],
+			["--model", "gpt-test", "--files", "4", "--pad-tokens", "10", "--out", outDir],
 			{ STEINER_LIVE_BENCH: "1" },
 			{ spawnRun: fake.runner, cwd: () => tree, log: () => {}, stdout: () => {} },
 		);
@@ -1697,7 +1576,7 @@ test("main creates scratch repos under the work tree and records scratchBase", a
 		assert.equal(gitCalls.length, 1, "one run inits one scratch repo");
 		assert.equal(dirname(gitCalls[0].cwd), worktreeTmp, "git init runs in a scratch repo under the work tree");
 		assert.ok(gitCalls[0].cwd.includes("compaction-bench-repo-"), "the work tree parent keeps the scratch prefix");
-		const runs = fake.invocations.filter((call) => call.env.STEINER_EXPERIMENT_SEGMENTED_COMPACTION !== undefined);
+		const runs = fake.invocations.filter((call) => call.notes);
 		assert.equal(runs.length, 1);
 		assert.equal(dirname(runs[0].cwd), worktreeTmp, "the sandboxed run's project root sits under the work tree");
 		assert.deepEqual(readdirSync(worktreeTmp), [], "the scratch repo is removed after the run");
@@ -1720,7 +1599,7 @@ test("main falls back to the host tmp dir when the work tree cannot host scratch
 	try {
 		process.env.TMPDIR = hostTmp;
 		const code = await main(
-			["--model", "gpt-test", "--modes", "off", "--files", "4", "--pad-tokens", "10", "--out", outDir],
+			["--model", "gpt-test", "--files", "4", "--pad-tokens", "10", "--out", outDir],
 			{ STEINER_LIVE_BENCH: "1" },
 			{ spawnRun: fake.runner, cwd: () => tree, log: () => {}, stdout: () => {} },
 		);
@@ -1776,7 +1655,6 @@ for (const [signal, exitCode] of [
 				[
 					join(here, "compaction-bench.mjs"),
 					"--model", "fake-model",
-					"--modes", "off",
 					"--files", "4",
 					"--pad-tokens", "1",
 					"--steiner", steinerPath,
@@ -2080,7 +1958,6 @@ test("analyzeRun takes provider timings, provider outcomes, retained tail and co
 		compactionText: "",
 		providerText,
 		fixtures: recallFixtures(),
-		mode: "on",
 		family: "openai",
 		wallClockMs: 9000,
 		contextWindow: 200000,
@@ -2115,7 +1992,6 @@ test("analyzeRun reports configured limits, null observed limits and null timing
 		logText: "",
 		compactionText: "",
 		fixtures: recallFixtures(),
-		mode: "off",
 		family: "openai",
 		contextWindow: 200000,
 		threshold: 140000,
@@ -2142,7 +2018,6 @@ test("analyzeRun falls back to session-log timings when the provider stream meas
 		compactionText: "",
 		providerText: JSON.stringify({ kind: "provider", payload: { outcome: "ok", attempts: 1 } }),
 		fixtures: recallFixtures(),
-		mode: "off",
 		family: "openai",
 	});
 	assert.equal(metrics.timingSource, "session");
@@ -2218,23 +2093,23 @@ test("renderTable shows the timing, retry and retained-tail rows", () => {
 			family: "openai",
 			informational: false,
 			probe: null,
-			off: modeAgg({ emergencyCompactions: 1, compactionFailures: 2, emergencyFailures: 1, retainedTailMedian: 120, retainedTailMax: 400, wallClockMs: 61000, durationMs: 59000, ttftP50Ms: 900, durationP50Ms: 2000, providerRetries: 3, providerRateLimited: 1, providerErrors: 0, uncachedTokens: 8000 }),
-			on: modeAgg({ emergencyCompactions: 4, compactionFailures: 0, emergencyFailures: 0 }),
-			verdict: { label: "PASS", cache: "checked", reasons: [] },
+			summary: summaryAgg({ emergencyCompactions: 1, compactionFailures: 2, emergencyFailures: 1, retainedTailMedian: 120, retainedTailMax: 400, wallClockMs: 61000, durationMs: 59000, ttftP50Ms: 900, durationP50Ms: 2000, providerRetries: 3, providerRateLimited: 1, providerErrors: 0, uncachedTokens: 8000 }),
+			verdict: { label: "MEASURED", cache: "checked", reasons: [] },
 		},
 	]);
-	assert.match(md, /\| emergency compactions \(applied\) \| 1 \| 4 \|/);
-	assert.match(md, /\| compaction failures \| 2 \| 0 \|/);
-	assert.match(md, /\| emergency failures \(recorded stages, lower bound\) \| 1 \| 0 \|/);
-	assert.match(md, /\| retained tail median \| 120 \| not reported \|/);
-	assert.match(md, /\| retained tail max \| 400 \| not reported \|/);
-	assert.match(md, /\| wall clock \| 61\.0 s \| not reported \|/);
-	assert.match(md, /\| summed call duration \| 59\.0 s \| not reported \|/);
-	assert.match(md, /\| ttft p50 \| 900 ms \| not reported \|/);
-	assert.match(md, /\| call duration p50 \| 2\.0 s \| not reported \|/);
-	assert.match(md, /\| provider retries \| 3 \| not reported \|/);
-	assert.match(md, /\| rate limited failures \(429\) \| 1 \| not reported \|/);
-	assert.match(md, /\| uncached input tokens \| 8000 \| not reported \|/);
+	assert.match(md, /\| emergency compactions \(applied\) \| 1 \|/);
+	assert.match(md, /\| compaction failures \| 2 \|/);
+	assert.match(md, /\| emergency failures \(recorded stages, lower bound\) \| 1 \|/);
+	assert.match(md, /\| retained tail median \| 120 \|/);
+	assert.match(md, /\| retained tail max \| 400 \|/);
+	assert.match(md, /\| wall clock \| 61\.0 s \|/);
+	assert.match(md, /\| summed call duration \| 59\.0 s \|/);
+	assert.match(md, /\| ttft p50 \| 900 ms \|/);
+	assert.match(md, /\| call duration p50 \| 2\.0 s \|/);
+	assert.match(md, /\| call duration p95 \| not reported \|/, "a metric the aggregate lacks stays not reported");
+	assert.match(md, /\| provider retries \| 3 \|/);
+	assert.match(md, /\| rate limited failures \(429\) \| 1 \|/);
+	assert.match(md, /\| uncached input tokens \| 8000 \|/);
 });
 
 test("readLogGenerations reads rotated generations oldest first", async () => {
@@ -2269,7 +2144,6 @@ test("main benches a provider/id ref under its synthesized alias and keeps rotat
 		const code = await main(
 			[
 				"--model", "opencode-go/beam-free",
-				"--modes", "off",
 				"--context-window", "1000000",
 				"--threshold", "560000",
 				"--seed", "10",
@@ -2288,7 +2162,7 @@ test("main benches a provider/id ref under its synthesized alias and keeps rotat
 		assert.equal(raw.aliases[0].ref, "opencode-go/beam-free");
 		assert.equal(raw.aliases[0].provider, "opencode-go");
 		assert.equal(raw.aliases[0].id, "beam-free");
-		const run = raw.aliases[0].runs.off[0];
+		const run = raw.aliases[0].runs[0];
 		assert.equal(typeof run.wallClockMs, "number");
 		assert.equal(run.configuredContextWindow, 1000000);
 		assert.equal(run.configuredThresholdTokens, 560000);
@@ -2306,9 +2180,9 @@ test("main benches a provider/id ref under its synthesized alias and keeps rotat
 		assert.match(benchCall.configText, /          context_window: 1000000/);
 		assert.match(benchCall.configText, /          compaction_threshold_tokens: 560000/);
 		const files = readdirSync(join(outDir, "bench--opencode-go--beam-free"));
-		assert.ok(files.includes("off-r1.provider.jsonl"));
-		assert.ok(files.includes("off-r1.cache.jsonl"));
-		assert.ok(files.includes("off-r1.run.log.jsonl"));
+		assert.ok(files.includes("r1.provider.jsonl"));
+		assert.ok(files.includes("r1.cache.jsonl"));
+		assert.ok(files.includes("r1.run.log.jsonl"));
 		const markdown = await readFile(join(outDir, "results.md"), "utf8");
 		assert.match(markdown, /- context window: 1000000/);
 		assert.match(markdown, /- seed: 10 \+ repeat - 1/);

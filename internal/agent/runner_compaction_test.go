@@ -543,7 +543,9 @@ func TestRunnerStatefulSummaryReadsAdoptedHistoryNote(t *testing.T) {
 	}
 	found := false
 	for _, msg := range second.Messages {
-		if strings.Contains(msg.Content, "summary\n\n"+testHistoryNote) {
+		// The history note travels in the mutable tail message of the summary
+		// prefix, so it is its own message and not part of the segment body.
+		if strings.Contains(msg.Content, testHistoryNote) {
 			found = true
 			break
 		}
@@ -739,8 +741,10 @@ func TestCompactionStatefulEmergencyKeepsClearedState(t *testing.T) {
 	if emergency.BackendState != nil {
 		t.Errorf("emergency BackendState = %s, want nil: the retired state must not be reused", emergency.BackendState)
 	}
-	// The emergency tail keeps turn 4, so the source is the summary and turn 3.
-	const wantSource = 3
+	// The emergency tail keeps turn 4, so the source is the summary prefix and
+	// turn 3. The segmented prefix holds the immutable segment and the mutable
+	// tail, so it contributes two source messages.
+	const wantSource = 4
 	if emergency.CompactionSourceMessages != wantSource {
 		t.Errorf("emergency CompactionSourceMessages = %d, want %d", emergency.CompactionSourceMessages, wantSource)
 	}

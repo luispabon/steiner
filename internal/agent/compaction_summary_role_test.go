@@ -87,9 +87,9 @@ func TestCompactionSummaryUserRoleStableAcrossRequests(t *testing.T) {
 		t.Fatal("Compact() Applied = false, want true")
 	}
 
-	stored := outcome.State.Conversation[0]
-	if body, request, ok := SplitRequestBlock(stored.Content); stored.Role != MessageRoleSummary || !ok || body != summaryText || request != "question three" {
-		t.Fatalf("stored summary = %+v, want role %q, text %q and verbatim request %q", stored, MessageRoleSummary, summaryText, "question three")
+	body, request, ok := storedSegmentSummary(outcome.State.Conversation)
+	if outcome.State.Conversation[0].Role != MessageRoleSummary || !ok || body != summaryText || request != "question three" {
+		t.Fatalf("stored summary = (%q, %q, %t), want role %q, text %q and verbatim request %q", body, request, ok, MessageRoleSummary, summaryText, "question three")
 	}
 	if !conversationHasRole(outcome.State.Conversation, MessageRoleTool) {
 		t.Fatal("compacted state lost the retained tool tail")
@@ -118,10 +118,15 @@ func TestCompactionSummaryUserRoleStableAcrossRequests(t *testing.T) {
 	assertToolCallBeforeResult(t, normalReq.Messages, "call-1")
 	assertToolCallBeforeResult(t, prefix, "call-1")
 
-	wantSummary := summaryContextPrefix + summaryText + summaryContextSuffix +
-		"\n\n" + requestContextPrefix + "question three" + requestContextSuffix
-	if got := countProviderMessagesWithContent(normalReq.Messages, wantSummary); got != 1 {
-		t.Fatalf("wrapped summary appears %d times in the normal turn, want 1", got)
+	wantSummary := summaryContextPrefix + segmentHeader(1) + summaryText + summaryContextSuffix
+	tails := 0
+	for _, message := range normalReq.Messages {
+		if strings.Contains(message.Content, requestContextPrefix+"question three"+requestContextSuffix) {
+			tails++
+		}
+	}
+	if tails != 1 {
+		t.Fatalf("wrapped request tail appears %d times in the normal turn, want 1", tails)
 	}
 	summaryIndex := -1
 	for i, message := range normalReq.Messages {
@@ -161,7 +166,7 @@ func TestCompactionSummaryUserRoleStableAcrossRequests(t *testing.T) {
 	}
 
 	assertCompactionSourceAccounting(t, secondReq)
-	if got, want := secondReq.CompactionSourceMessages, 9; got != want {
+	if got, want := secondReq.CompactionSourceMessages, 10; got != want {
 		t.Fatalf("recompaction CompactionSourceMessages = %d, want fixed count %d", got, want)
 	}
 	assertCompactionInstruction(t, secondReq, prompt.CompactionModeNormal, req.Prompt.PromptOverrides.Compaction)
@@ -187,7 +192,8 @@ func TestCompactionSummaryUserRoleStableAcrossRequests(t *testing.T) {
 	if got, want := projected[0].Content, wantSummary; got != want {
 		t.Fatalf("projected summary = %q, want %q", got, want)
 	}
-	if stored.Role != MessageRoleSummary || !strings.HasPrefix(stored.Content, summaryText) {
+	stored := outcome.State.Conversation[0]
+	if stored.Role != MessageRoleSummary || !strings.HasPrefix(strings.TrimPrefix(stored.Content, segmentHeader(1)), summaryText) {
 		t.Fatal("projection changed the stored summary")
 	}
 }

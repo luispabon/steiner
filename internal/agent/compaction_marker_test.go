@@ -14,14 +14,28 @@ import (
 // compactionMarkerRun compacts the fallback fixture twice with the same replies:
 // once through the compactor for its outcome and requests, once through the
 // runner for the finished success event.
+// compactionMarkerRun runs the marker fixture with its default context window.
 func compactionMarkerRun(t *testing.T, responses ...provider.ChatResponse) (CompactionOutcome, output.ContextCompactionEvent, []provider.ChatRequest) {
 	t.Helper()
+	return compactionMarkerRunAt(t, 0, responses...)
+}
+
+// compactionMarkerRunAt runs the marker fixture with contextSize as its context
+// window. Zero keeps the fixture's own budget.
+func compactionMarkerRunAt(t *testing.T, contextSize int, responses ...provider.ChatResponse) (CompactionOutcome, output.ContextCompactionEvent, []provider.ChatRequest) {
+	t.Helper()
 	run := retryRun(responses...)
+	if contextSize > 0 {
+		run.req.ModelBudget.ContextSize = contextSize
+	}
 	outcome, err := run.compact(context.Background())
 	if err != nil {
 		t.Fatalf("compact() error = %v, want nil", err)
 	}
 	eventRun := retryRun(responses...)
+	if contextSize > 0 {
+		eventRun.req.ModelBudget.ContextSize = contextSize
+	}
 	events, err := compactionDiagnosticsRun(t, eventRun.req, eventRun.state)
 	if err != nil {
 		t.Fatalf("compaction error = %v, want nil", err)
@@ -50,9 +64,8 @@ func TestCompactionSummaryTruncatedMarker(t *testing.T) {
 	if outcome.SummaryCondensed {
 		t.Error("SummaryCondensed = true, want false: the draft was adopted, not the condense rewrite")
 	}
-	stored := outcome.State.Conversation[0]
-	body, request, ok := SplitRequestBlock(stored.Content)
-	if stored.Role != MessageRoleSummary || !ok || request == "" {
+	body, request, ok := storedSummary(outcome.State.Conversation)
+	if outcome.State.Conversation[0].Role != MessageRoleSummary || !ok || request == "" {
 		t.Fatalf("stored summary = (%q, %q, %t), want a summary with a request block", body, request, ok)
 	}
 	if !strings.HasSuffix(body, summaryTruncatedMarker) {
@@ -90,12 +103,12 @@ func TestCompactionSummaryTruncatedMarkerSurvivesRequestBlockDrop(t *testing.T) 
 	if !dropped.SummaryTruncated {
 		t.Error("SummaryTruncated = false, want the flag kept after the drop")
 	}
-	stored := dropped.State.Conversation[0].Content
-	if strings.Contains(stored, requestBlockHeaderPrefix) {
-		t.Errorf("stored summary = %q, want the request block gone", stored)
+	prefix := strings.Join(summaryPrefixContents(dropped.State.Conversation), "")
+	if strings.Contains(prefix, requestBlockHeaderPrefix) {
+		t.Errorf("stored summary = %q, want the request block gone", prefix)
 	}
-	if !strings.HasSuffix(stored, summaryTruncatedMarker) {
-		t.Errorf("stored summary = %q, want it to still end with the truncation marker", stored)
+	if body, _, _ := storedSummary(dropped.State.Conversation); !strings.HasSuffix(body, summaryTruncatedMarker) {
+		t.Errorf("stored summary = %q, want it to still end with the truncation marker", body)
 	}
 	if !strings.HasSuffix(dropped.SummaryText, summaryTruncatedMarker) {
 		t.Errorf("SummaryText = %q, want it to still end with the truncation marker", dropped.SummaryText)
@@ -120,7 +133,7 @@ func TestCompactionSummaryCondensedNoMarker(t *testing.T) {
 	if outcome.SummaryTruncated {
 		t.Error("SummaryTruncated = true, want false for the clean rewrite")
 	}
-	body, request, ok := SplitRequestBlock(outcome.State.Conversation[0].Content)
+	body, request, ok := storedSummary(outcome.State.Conversation)
 	if !ok || request == "" {
 		t.Fatalf("stored summary = (%q, %q, %t), want a summary with a request block", body, request, ok)
 	}
@@ -183,6 +196,9 @@ func TestCompactionEmergencyStageSummaryFlagsWin(t *testing.T) {
 		wantTruncated bool
 		wantCondensed bool
 		wantRequests  int
+		// contextSize, when set, replaces the fixture's context window so the
+		// segment framing does not push the stage over the hard limit.
+		contextSize int
 		// wantCondenseRequest is the index of the request carrying the condense
 		// steering, or -1 when the truncated stage's condense retry did not fit
 		// and the draft was adopted without it.
@@ -198,6 +214,7 @@ func TestCompactionEmergencyStageSummaryFlagsWin(t *testing.T) {
 			wantTruncated:       false,
 			wantRequests:        3,
 			wantCondenseRequest: 1,
+			contextSize:         6300,
 		},
 		{
 			// The emergency draft is small enough to submit but its condense
@@ -227,7 +244,7 @@ func TestCompactionEmergencyStageSummaryFlagsWin(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			outcome, event, requests := compactionMarkerRun(t, tt.responses...)
+			outcome, event, requests := compactionMarkerRunAt(t, tt.contextSize, tt.responses...)
 			if got := len(requests); got != tt.wantRequests {
 				t.Fatalf("provider requests = %d, want %d", got, tt.wantRequests)
 			}
@@ -251,7 +268,7 @@ func TestCompactionEmergencyStageSummaryFlagsWin(t *testing.T) {
 			if event.SummaryCondensed != tt.wantCondensed {
 				t.Errorf("event SummaryCondensed = %t, want %t", event.SummaryCondensed, tt.wantCondensed)
 			}
-			body, _, _ := SplitRequestBlock(outcome.State.Conversation[0].Content)
+			body, _, _ := storedSummary(outcome.State.Conversation)
 			if !strings.Contains(body, "emergency handoff summary") {
 				t.Errorf("summary body = %q, want the adopted emergency summary", body)
 			}

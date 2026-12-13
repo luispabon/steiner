@@ -112,6 +112,16 @@ func TestStoreRoundTripsSummarySegments(t *testing.T) {
 	}
 }
 
+// legacyConversation is the plain user/summary/assistant conversation a
+// session saved before summary segments existed holds.
+func legacyConversation() []agent.Message {
+	return []agent.Message{
+		{Role: agent.MessageRoleUser, Content: "old question"},
+		{Role: agent.MessageRoleSummary, Content: "old summary"},
+		{Role: agent.MessageRoleAssistant, Content: "old answer"},
+	}
+}
+
 func TestLoadLegacySessionWithoutSegmentsRemarshalsWithoutSegmentKey(t *testing.T) {
 	dir := t.TempDir()
 	store, err := NewStore(dir)

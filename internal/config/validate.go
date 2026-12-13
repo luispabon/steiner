@@ -56,6 +56,7 @@ func validate(cfg Config, projectRoot string) error {
 	validateUpdateCheckConfig(&problems, cfg.UpdateCheck)
 	validateModesConfig(&problems, cfg.Modes)
 	validateShellConfig(&problems, cfg.Shell)
+	validateCompactionSegmentsConfig(&problems, cfg.ContextManagement.CompactionSegments)
 
 	if len(problems.messages) == 0 {
 		return nil

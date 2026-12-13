@@ -5,9 +5,29 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/luispabon/steiner/internal/config"
 	"github.com/luispabon/steiner/internal/output"
 	"github.com/luispabon/steiner/internal/prompt"
 )
+
+// segmentPolicy returns the segment policy of a run, filling any unset field
+// from config.DefaultSegmentedCompactionPolicy. A zero field is unset: the
+// percentage bounds must be in (0, 100] and a chain holds at least one segment,
+// so no caller can mean zero.
+func segmentPolicy(req RunRequest) config.SegmentedCompactionPolicy {
+	policy := req.SegmentedCompaction
+	defaults := config.DefaultSegmentedCompactionPolicy()
+	if policy.MaxSegments == 0 {
+		policy.MaxSegments = defaults.MaxSegments
+	}
+	if policy.MaxChainPercent == 0 {
+		policy.MaxChainPercent = defaults.MaxChainPercent
+	}
+	if policy.MaxPostCompactionPercent == 0 {
+		policy.MaxPostCompactionPercent = defaults.MaxPostCompactionPercent
+	}
+	return policy
+}
 
 func summarizeCompactionStage(ctx context.Context, req RunRequest, state RunState, turn int, candidate ConversationCandidate, params summarizeCompactionStageParams) (CompactionOutcome, error) {
 	onFallback := params.summaryReq != nil
@@ -77,14 +97,6 @@ func setupCompactionStage(ctx context.Context, req RunRequest, state RunState, c
 	// until the stage is adopted.
 	setup.skills = activeSkillBlocks(state)
 	setup.requestBlock, setup.requestBlockStatus = latestRequestBlock(params.sourceMessages, req.ModelBudget.ContextSize)
-	if !req.SegmentedCompaction.Enabled {
-		plan, ok, err := compactionStagePlan(ctx, req, state, candidate, params)
-		if err != nil {
-			return compactionStageSetup{}, err
-		}
-		setup.plan, setup.ok = plan, ok
-		return setup, nil
-	}
 	prep, err := prepareSegmentPlan(ctx, req, state, segmentPlanInput{
 		Candidate:    candidate,
 		RetainedFit:  retainedFit,
@@ -117,9 +129,8 @@ func finishCompactionStage(ctx context.Context, req RunRequest, state RunState, 
 	summaryText := strings.TrimSpace(calls.response.Message.Content)
 	marker := stageTruncationMarker(calls.truncated)
 
-	// The history note is written before the retained tail is refit, the order
-	// the flag-off stage has always used, so a failed refit cannot skip the Note
-	// call and its warning.
+	// The history note is written before the retained tail is refit, so a failed
+	// refit cannot skip the Note call and its warning.
 	removedSource := stripRequestBlocks(params.sourceMessages)
 	if segment != nil {
 		removedSource = segmentArchiveSource(segment)
@@ -170,7 +181,7 @@ func finishCompactionStage(ctx context.Context, req RunRequest, state RunState, 
 
 func summarizeStageCalls(ctx context.Context, req, summary RunRequest, turn int, state RunState, candidate ConversationCandidate, skills []prompt.SkillBlock, retryParams summarizeCompactionStageParams, requestBlock string, plan compactionExecutionPlan, onFallback bool) (summaryCalls, error) {
 	var builder retryPlanBuilder
-	if req.SegmentedCompaction.Enabled && !onFallback {
+	if !onFallback {
 		builder = func() (compactionExecutionPlan, *segmentStage, summarizeCompactionStageParams, error) {
 			return buildSegmentRetryPlan(ctx, req, state, candidate, retryParams, requestBlock, skills)
 		}
@@ -192,14 +203,13 @@ func applySegmentStage(params *summarizeCompactionStageParams, segment *segmentS
 	}
 }
 
-// segmentStageFor returns the decided segmented shape of a stage. Callers gate
-// on req.SegmentedCompaction.Enabled. The chain is scanned from the latest
-// generation's FullMessages, never from the candidate view, so a stripped view
-// cannot hide an existing chain. It is split out of summarizeCompactionStage to
-// keep that stage's branching bounded.
+// segmentStageFor returns the decided segmented shape of a stage. The chain is
+// scanned from the latest generation's FullMessages, never from the candidate
+// view, so a stripped view cannot hide an existing chain. It is split out of
+// summarizeCompactionStage to keep that stage's branching bounded.
 func segmentStageFor(ctx context.Context, req RunRequest, state RunState, candidate ConversationCandidate, retainedFit prompt.RequestTokenBudget, skills []prompt.SkillBlock, params summarizeCompactionStageParams, requestBlock string, retry bool) (*segmentStage, error) {
 	decided, err := newSegmentStage(ctx, req, state, segmentStageInput{
-		Policy:       req.SegmentedCompaction,
+		Policy:       segmentPolicy(req),
 		Full:         conversationForProjection(state),
 		Source:       params.sourceMessages,
 		Retained:     params.retainedMessages,
@@ -219,8 +229,7 @@ func segmentStageFor(ctx context.Context, req RunRequest, state RunState, candid
 }
 
 // stageRecallCount returns the messages the outcome archives for recall and the
-// count the summary covers. A segmented stage reports its selected span; with
-// the policy off it reports the whole source.
+// count the summary covers. A segmented stage reports its selected span.
 func stageRecallCount(skills []prompt.SkillBlock, segment *segmentStage, removedSource, source []Message) ([]Message, int) {
 	if segment == nil {
 		return removedSource, countSummarizedMessages(source, skills)
@@ -231,7 +240,7 @@ func stageRecallCount(skills []prompt.SkillBlock, segment *segmentStage, removed
 // segmentArchiveSource returns the source a segmented stage archives once it is
 // adopted: the span it summarizes, preceded on an append by the previous tail,
 // whose body still carries the older history pointers. The tail is stripped of
-// its request block, the way the flag-off source is. A rebase covers the chain
+// its request block, the way the plain source is. A rebase covers the chain
 // and tail it replaces in its own span.
 func segmentArchiveSource(segment *segmentStage) []Message {
 	if segment.Decision.Rebase || segment.Scan.Tail == nil {
@@ -255,8 +264,8 @@ func stageHistoryNote(req RunRequest, body string, removedSource []Message) (str
 	return joinHistoryNote(StripHistoryNotes(body), note, separatorAlways), note, pendingArchive
 }
 
-// segmentDecisionOf returns the decision an adopted stage reports, or nil with
-// the segmented policy off.
+// segmentDecisionOf returns the decision an adopted stage reports, or nil when
+// the stage stored no segment.
 func segmentDecisionOf(segment *segmentStage) *segmentDecision {
 	if segment == nil {
 		return nil

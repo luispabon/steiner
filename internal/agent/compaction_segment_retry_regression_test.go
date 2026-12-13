@@ -6,20 +6,12 @@ import (
 	"path/filepath"
 	"reflect"
 	"sort"
-	"strings"
 	"testing"
 
-	"github.com/luispabon/steiner/internal/config"
 	"github.com/luispabon/steiner/internal/output"
 	"github.com/luispabon/steiner/internal/prompt"
 	"github.com/luispabon/steiner/internal/provider"
 )
-
-// legacyRetrySteering is the flag-off retry instruction for a reply with no
-// text, pinned literally so a dropped or changed steering fails the comparison.
-const legacyRetrySteering = `This is a retry of the summary request above. The previous reply did not contain a summary: it contained no text.
-
-Do not call tools. Any tool call will be discarded and not executed. Reply with the plain-text handoff summary in the format requested above.`
 
 // TestSegmentedRetryRebasedPlanNoFitReportsFailure pins the retry ladder's
 // mapping of a rebuilt-plan fit failure to retry_does_not_fit. This branch is
@@ -146,43 +138,6 @@ func TestSegmentedRetryRebaseNoFitKeepsStateAndReportsFailure(t *testing.T) {
 	}
 	if !failed {
 		t.Fatal("failed compaction diagnostics omitted retry_does_not_fit")
-	}
-}
-
-func TestSegmentedRetryFlagOffKeepsLegacyRequestAndAdoption(t *testing.T) {
-	state := stateFromMessages(segmentStageConversation())
-	providerStub := &fakeProvider{responses: []provider.ChatResponse{retryEmptyReply(), summaryResponse("ordinary retry")}}
-	req := segmentedCompactionRequest(providerStub, config.SegmentedCompactionPolicy{})
-	req.CompactionLogPath = filepath.Join(t.TempDir(), "compaction.log")
-	applied, compacted, _, err := (&Runner{}).compactConversationForBudgetWithSteering(context.Background(), req, &state, 1, nil, map[string]bool{}, new(int), "")
-	if err != nil || !applied || !compacted {
-		t.Fatalf("compaction applied=%t compacted=%t error=%v, want legacy retry adoption", applied, compacted, err)
-	}
-	if len(providerStub.requests) != 2 {
-		t.Fatalf("summary calls = %d, want 2", len(providerStub.requests))
-	}
-	first, retry := providerStub.requests[0], providerStub.requests[1]
-	wantRetry := first
-	wantRetry.Messages = provider.CloneMessages(first.Messages)
-	last := len(wantRetry.Messages) - 1
-	wantRetry.Messages[last].Content += "\n\n" + legacyRetrySteering
-	estimate, err := provider.EstimateChatRequestTokenEstimate(context.Background(), wantRetry)
-	if err != nil {
-		t.Fatalf("estimate expected retry: %v", err)
-	}
-	wantRetry.RawPromptTokenEstimate = estimate.RawTokens
-	if !reflect.DeepEqual(retry, wantRetry) {
-		t.Fatalf("retry request = %#v, want complete legacy request %#v", retry, wantRetry)
-	}
-	if len(cacheBoundaryIndexes(first.Messages)) != 0 || len(cacheBoundaryIndexes(retry.Messages)) != 0 {
-		t.Fatal("flag-off legacy request has a segment cache boundary")
-	}
-	latest := state.Lineage.Generations[len(state.Lineage.Generations)-1]
-	if len(latest.SummaryPrefix) != 1 || latest.SummaryPrefix[0].Segment != nil || !strings.Contains(latest.SummaryPrefix[0].Content, "ordinary retry") {
-		t.Fatalf("adopted prefix = %+v, want one plain legacy summary", latest.SummaryPrefix)
-	}
-	if lines := segmentDecisionLines(t, req.CompactionLogPath); len(lines) != 0 {
-		t.Fatalf("segment decision log = %v, want none with flag off", lines)
 	}
 }
 

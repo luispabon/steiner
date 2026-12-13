@@ -106,21 +106,21 @@ func TestBuildSegmentCompactionStateRebase(t *testing.T) {
 	}
 }
 
-func TestBuildSegmentCompactionStateRebaseLegacySummary(t *testing.T) {
-	legacy := []Message{
-		{Role: MessageRoleSummary, Content: "plain legacy summary"},
+func TestBuildSegmentCompactionStateRebasePlainSummary(t *testing.T) {
+	plain := []Message{
+		{Role: MessageRoleSummary, Content: "plain summary"},
 		{Role: MessageRoleUser, Content: "newer request"},
 	}
-	scan := scanSegmentChain(legacy)
+	scan := scanSegmentChain(plain)
 	if scan.Status != chainNone {
 		t.Fatalf("scan status = %v, want no chain", scan.Status)
 	}
-	next, err := buildSegmentCompactionState(stateFromMessages(legacy), segmentStateInput{
+	next, err := buildSegmentCompactionState(stateFromMessages(plain), segmentStateInput{
 		Scan:     scan,
 		Rebase:   true,
-		Source:   legacy,
-		Summary:  "folded legacy summary",
-		Retained: legacy[1:],
+		Source:   plain,
+		Summary:  "folded plain summary",
+		Retained: plain[1:],
 	})
 	if err != nil {
 		t.Fatalf("buildSegmentCompactionState() error = %v", err)

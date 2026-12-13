@@ -104,8 +104,8 @@ type CompactionOutcome struct {
 	// archive reporting a note.
 	pendingRecall []Message
 	// segmentDecision is the append, rebase or plain decision of the segmented
-	// compaction this outcome adopted. It is nil with the policy off, and only
-	// the adopted outcome logs it.
+	// compaction this outcome adopted. It is nil when the outcome stored no
+	// segment, and only the adopted outcome logs it.
 	segmentDecision *segmentDecision
 }
 
@@ -283,9 +283,7 @@ func (r *Runner) compactConversationForBudgetWithSteering(ctx context.Context, r
 	// outcome drops, and a recall write failure must not abort the compaction.
 	archiveRecallEntries(ctx, req.RecallArchive, req.Events, outcome.pendingRecall)
 	*state = outcome.State
-	if req.SegmentedCompaction.Enabled {
-		logCompactionSegmentDecision(req.CompactionLogPath, outcome.segmentDecision)
-	}
+	logCompactionSegmentDecision(req.CompactionLogPath, outcome.segmentDecision)
 	commitHistoryArchive(ctx, req, outcome.pendingArchive)
 	appendPendingSubAgentsLine(req, state)
 	if compactionCount != nil {

@@ -65,7 +65,7 @@ type RunRequest struct {
 	// When non-empty, compaction calls write their full API request and final response to this file.
 	CompactionLogPath string
 
-	// SegmentedCompaction is the experimental segment policy for this run.
+	// SegmentedCompaction is the summary segment policy for this run. Zero fields fall back to config defaults.
 	SegmentedCompaction config.SegmentedCompactionPolicy
 
 	// HistoryArchive receives the messages each compaction removes from the

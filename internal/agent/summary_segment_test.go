@@ -35,7 +35,7 @@ func TestScanSegmentChain(t *testing.T) {
 			wantStatus: chainNone,
 		},
 		{
-			name:       "legacy or tail-only plain summary",
+			name:       "unmarked or tail-only plain summary",
 			messages:   []Message{summaryMessage("plain summary", nil), userTurn},
 			wantStatus: chainNone,
 			wantTail:   "plain summary",
@@ -230,9 +230,9 @@ func TestScanSegmentChainIgnoresGenerationLayout(t *testing.T) {
 	if gotPersisted.End != 3 {
 		t.Fatalf("End = %d, want 3", gotPersisted.End)
 	}
-	tailOnly := ConversationGeneration{ID: 1, Messages: []Message{summaryMessage("legacy summary", nil)}}
+	tailOnly := ConversationGeneration{ID: 1, Messages: []Message{summaryMessage("plain summary", nil)}}
 	if scan := scanSegmentChain(tailOnly.FullMessages()); scan.Status != chainNone || scan.Tail == nil {
-		t.Fatalf("scan of flattened legacy summary = %+v, want chainNone with a tail", scan)
+		t.Fatalf("scan of flattened plain summary = %+v, want chainNone with a tail", scan)
 	}
 }
 
@@ -275,13 +275,13 @@ func TestSegmentHeader(t *testing.T) {
 }
 
 func TestMessageSegmentJSON(t *testing.T) {
-	legacy := Message{Role: MessageRoleSummary, Content: "plain summary"}
-	encoded, err := json.Marshal(legacy)
+	plain := Message{Role: MessageRoleSummary, Content: "plain summary"}
+	encoded, err := json.Marshal(plain)
 	if err != nil {
-		t.Fatalf("marshal legacy message: %v", err)
+		t.Fatalf("marshal plain summary message: %v", err)
 	}
 	if got, want := string(encoded), `{"role":"summary","content":"plain summary"}`; got != want {
-		t.Fatalf("legacy message JSON = %s, want %s", got, want)
+		t.Fatalf("plain summary JSON = %s, want %s", got, want)
 	}
 
 	segmented := Message{
