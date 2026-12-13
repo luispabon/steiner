@@ -84,7 +84,7 @@ jobs:
             throw "$exe sandbox check exited 2: this runner cannot run the sandbox (Windows build below the MXC servicing floor, no MXC base-container tier, no Bash that runs under MXC, or the sandbox is disabled). Run this job on a Windows host that meets docs/user/sandboxing.md#windows."
           }
           if ($code -ne 0) {
-            throw "$exe sandbox check exited with $code: the embedded MXC launcher failed verification, staging or startup, or the sandbox could not be released"
+            throw "$exe sandbox check exited with ${code}: the embedded MXC launcher failed verification, staging or startup, or the sandbox could not be released"
           }
 
   release:
