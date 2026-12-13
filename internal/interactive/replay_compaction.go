@@ -34,7 +34,6 @@ func replayCompactionText(run []agent.Message) string {
 	}
 
 	var b strings.Builder
-	endsBlank := false
 	for i, msg := range run {
 		if msg.Segment != nil && i != lastSegment {
 			continue
@@ -46,11 +45,10 @@ func replayCompactionText(run []agent.Message) string {
 		if strings.TrimSpace(part) == "" {
 			continue
 		}
-		if b.Len() > 0 && !endsBlank && !strings.HasPrefix(part, "\n\n") {
+		if b.Len() > 0 && !strings.HasPrefix(part, "\n\n") {
 			b.WriteString("\n\n")
 		}
 		b.WriteString(part)
-		endsBlank = strings.HasSuffix(part, "\n\n")
 	}
 	return b.String()
 }

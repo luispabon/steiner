@@ -1052,10 +1052,35 @@ func requestBlockSummaryState(summary string) RunState {
 
 // plainRequestBlockDecision is the decision a stage double carries when its
 // state holds one plain summary with a stored block: an applied stage always
-// reports the decision it adopted.
+// reports the decision it adopted. The reason only labels the rule, which no
+// test here reads, and production tags every plain fallback as empty-source.
 func plainRequestBlockDecision() *segmentDecision {
 	decision := segmentPlainDecision(segmentDecision{}, segmentReasonEmptySource)
 	return &decision
+}
+
+// TestDropOutcomeRequestBlockWithoutDecision proves the drop helper is safe on
+// its own: an outcome with no decision has no drop to choose and comes back
+// unchanged.
+func TestDropOutcomeRequestBlockWithoutDecision(t *testing.T) {
+	t.Parallel()
+
+	state := requestBlockSummaryState("normal summary")
+	outcome := CompactionOutcome{
+		Applied:     true,
+		State:       state,
+		SummaryText: withRequestBlock("normal summary", "latest request"),
+	}
+	got, summaryText, dropped := dropOutcomeRequestBlock(outcome)
+	if dropped {
+		t.Fatal("dropOutcomeRequestBlock() dropped = true, want an outcome without a decision left alone")
+	}
+	if summaryText != outcome.SummaryText {
+		t.Errorf("summary text = %q, want %q", summaryText, outcome.SummaryText)
+	}
+	if gotJSON, wantJSON := mustJSON(t, got.Conversation), mustJSON(t, state.Conversation); !bytes.Equal(gotJSON, wantJSON) {
+		t.Fatalf("conversation = %s, want %s", gotJSON, wantJSON)
+	}
 }
 
 // TestAdoptWithoutRequestBlockRejectsMissingDecision proves the ladder refuses

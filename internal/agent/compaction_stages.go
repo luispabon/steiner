@@ -305,9 +305,12 @@ func (s summarizeCompactionStages) adoptWithoutRequestBlock(ctx context.Context,
 // dropOutcomeRequestBlock rewrites the adopted outcome's stored request block
 // out of the latest generation and reports the summary text to show. A segmented
 // segment keeps immutable bytes; a plain fallback must keep its ordinary summary
-// even when dropping the block empties its mutable tail. The caller guarantees a
-// decision, so this never reads a nil one.
+// even when dropping the block empties its mutable tail. Without a decision
+// there is no drop to choose, so the outcome stays unchanged.
 func dropOutcomeRequestBlock(outcome CompactionOutcome) (RunState, string, bool) {
+	if outcome.segmentDecision == nil {
+		return outcome.State, outcome.SummaryText, false
+	}
 	if outcome.segmentDecision.Plain {
 		return dropPlainSegmentRequestBlock(outcome.State, outcome.SummaryText)
 	}

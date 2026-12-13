@@ -174,6 +174,15 @@ func TestReplayCompactionText(t *testing.T) {
 			wantReq: request,
 		},
 		{
+			// A stored last segment can hold no body, and the live event reports
+			// the tail alone, so replay drops the header-only segment.
+			name:     "empty last segment body keeps only the note plus block tail",
+			run:      []agent.Message{segment(1, "first span"), segment(2, ""), tail("archived note" + block)},
+			want:     "archived note" + block,
+			wantBody: "archived note",
+			wantReq:  request,
+		},
+		{
 			name:     "unsegmented summary is reported as stored",
 			run:      []agent.Message{tail("plain summary" + block)},
 			want:     "plain summary" + block,
