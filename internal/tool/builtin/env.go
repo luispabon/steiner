@@ -63,4 +63,16 @@ type Env struct {
 	// LSP is disabled or unconfigured — the mutate handler skips diagnostics
 	// entirely in that case.
 	MutateDiagnostics tool.MutateDiagnosticsFunc
+	// FileReader optionally serves reads of existing regular files for read and
+	// mutate state loading. Nil reads local disk. Sub-agent tools reuse the
+	// parent handlers, so the hook applies to their calls too.
+	FileReader WorkspaceFileReader
+	// FileCommitter optionally commits and rolls back mutate file writes for
+	// the paths it handles. Nil writes local disk. Sub-agent tools reuse the
+	// parent handlers, so the hook applies to their calls too.
+	FileCommitter FileCommitter
+	// ChangeObserver optionally receives per-file changes for each committed
+	// mutate call. Nil observes nothing. Sub-agent tools reuse the parent
+	// handlers, so the observer sees their calls too.
+	ChangeObserver FileChangeObserver
 }

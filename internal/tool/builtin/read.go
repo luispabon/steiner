@@ -27,7 +27,7 @@ func NewReadTool(env Env) tool.ToolDef {
 		ParallelSafe:    true,
 		Description:     "Read a file or part of a file. Prefer offset and limit for large files. Use grep or glob first when locating code. Supports image files for visual inspection and returns image data plus dimensions/size metadata. Text line numbers are opt-in with `line_numbers`; output is bounded. Continue from `next_offset` when present. Exceptionally long individual lines may be truncated.",
 		ParameterSchema: ReadSchema(),
-		Handler: func(_ context.Context, input map[string]any) (any, error) {
+		Handler: func(ctx context.Context, input map[string]any) (any, error) {
 			in, err := decodeInput[ReadInput](input)
 			if err != nil {
 				return nil, fmt.Errorf("read: %w", err)
@@ -55,7 +55,7 @@ func NewReadTool(env Env) tool.ToolDef {
 				return readImageFile(absPath, displayPath)
 			}
 
-			fileHash, totalLines, lines, err := readTextRange(absPath, in.Offset, in.Limit)
+			fileHash, totalLines, lines, err := readTextFileContent(ctx, env, absPath, in.Offset, in.Limit)
 			if err != nil {
 				if len(lines) == 0 {
 					return nil, fmt.Errorf("read: %w", err)
@@ -103,6 +103,25 @@ func NewReadTool(env Env) tool.ToolDef {
 			return result, nil
 		},
 	}
+}
+
+// readTextFileContent reads the requested text range, consulting the optional
+// workspace reader for existing regular files. A reader error propagates
+// without falling back to local disk.
+func readTextFileContent(ctx context.Context, env Env, absPath string, offset, limit int) (string, int, []string, error) {
+	if env.FileReader != nil {
+		info, err := os.Stat(absPath)
+		if err == nil && info.Mode().IsRegular() {
+			content, handled, readErr := env.FileReader.ReadFile(ctx, absPath)
+			if readErr != nil {
+				return "", 0, nil, readErr
+			}
+			if handled {
+				return readOpenTextRange(bytes.NewReader(content), int64(len(content)), offset, limit)
+			}
+		}
+	}
+	return readTextRange(absPath, offset, limit)
 }
 
 // readImageFile reads an image file, base64-encodes it, detects dimensions,

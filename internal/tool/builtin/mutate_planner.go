@@ -1,6 +1,7 @@
 package builtin
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -306,7 +307,7 @@ func (p *mutatePlanner) stateFor(rawPath string) (*mutateFileState, error) {
 		state.isDir = info.IsDir()
 		state.originalMode = info.Mode().Perm()
 		if !info.IsDir() {
-			content, readErr := os.ReadFile(absPath)
+			content, readErr := p.readStateContent(absPath, info.Mode())
 			if readErr != nil {
 				return nil, fmt.Errorf("read %q: %w: %w", state.displayPath, errMutateFatal, readErr)
 			}
@@ -320,6 +321,24 @@ func (p *mutatePlanner) stateFor(rawPath string) (*mutateFileState, error) {
 	}
 	p.states[absPath] = state
 	return state, nil
+}
+
+// readStateContent returns the pre-call bytes for an existing non-directory
+// file, using env.FileReader for regular files when it handles the path. A
+// reader error propagates without falling back to local disk.
+func (p *mutatePlanner) readStateContent(path string, mode os.FileMode) ([]byte, error) {
+	if p.env.FileReader != nil && mode.IsRegular() {
+		// planner.run does not take a context yet; the commit-routing follow-up
+		// threads the request context through.
+		content, handled, err := p.env.FileReader.ReadFile(context.Background(), path)
+		if err != nil {
+			return nil, err
+		}
+		if handled {
+			return content, nil
+		}
+	}
+	return os.ReadFile(path)
 }
 
 // resolveSymlink records the write target of state.path when it is a symlink.
