@@ -63,8 +63,7 @@ type segmentStageInput struct {
 	Budget prompt.RequestTokenBudget
 	// MaxTokens is the summary output budget the stage request sets.
 	MaxTokens int
-	// Retry reports a summarizer retry or a compaction fallback model, both of
-	// which force a rebase.
+	// Retry reports a compaction fallback model, which forces a rebase.
 	Retry bool
 	// RequestBlock is the verbatim latest request the new tail carries.
 	RequestBlock string
@@ -98,8 +97,6 @@ type segmentPlanInput struct {
 	Params summarizeCompactionStageParams
 	// RequestBlock is the verbatim latest request the stage carries.
 	RequestBlock string
-	// Retry asks for the shape a summarizer retry adopts.
-	Retry bool
 }
 
 // segmentPlanPrep is a prepared segmented stage: the shape it decided, the
@@ -112,10 +109,9 @@ type segmentPlanPrep struct {
 }
 
 // prepareSegmentPlan decides the segmented shape of a stage and builds its
-// execution plan. A stage and its summarizer retry differ only in the Retry
-// input, so both adopt the same shape rules and request.
+// execution plan.
 func prepareSegmentPlan(ctx context.Context, req RunRequest, state RunState, in segmentPlanInput) (segmentPlanPrep, error) {
-	segment, err := segmentStageFor(ctx, req, state, in.Candidate, in.RetainedFit, in.Skills, in.Params, in.RequestBlock, in.Retry)
+	segment, err := segmentStageFor(ctx, req, state, in.Candidate, in.RetainedFit, in.Skills, in.Params, in.RequestBlock)
 	if err != nil {
 		return segmentPlanPrep{}, err
 	}
@@ -126,31 +122,6 @@ func prepareSegmentPlan(ctx context.Context, req RunRequest, state RunState, in 
 		return segmentPlanPrep{}, err
 	}
 	return segmentPlanPrep{Segment: segment, Params: params, Plan: plan, OK: ok}, nil
-}
-
-// buildSegmentRetryPlan rebuilds a stage plan for a summarizer retry, adopting
-// the segmented shape that retry decides. skills is the stage's active skill
-// blocks, computed once before the retry ran.
-func buildSegmentRetryPlan(ctx context.Context, req RunRequest, state RunState, candidate ConversationCandidate, params summarizeCompactionStageParams, requestBlock string, skills []prompt.SkillBlock) (compactionExecutionPlan, *segmentStage, summarizeCompactionStageParams, error) {
-	retainedFit, err := fitConversationState(ctx, req, state.WithConversation(params.retainedMessages))
-	if err != nil {
-		return compactionExecutionPlan{}, nil, summarizeCompactionStageParams{}, err
-	}
-	prep, err := prepareSegmentPlan(ctx, req, state, segmentPlanInput{
-		Candidate:    candidate,
-		RetainedFit:  retainedFit,
-		Skills:       skills,
-		Params:       params,
-		RequestBlock: requestBlock,
-		Retry:        true,
-	})
-	if err != nil {
-		return compactionExecutionPlan{}, nil, summarizeCompactionStageParams{}, err
-	}
-	if !prep.OK {
-		return compactionExecutionPlan{}, nil, summarizeCompactionStageParams{}, errCompactionFallbackNotFit
-	}
-	return prep.Plan, prep.Segment, prep.Params, nil
 }
 
 // newSegmentStage decides the segmented shape of one stage. It scans the latest
@@ -195,8 +166,8 @@ func newSegmentStage(ctx context.Context, req RunRequest, state RunState, in seg
 		// Only an append is refused: the view omits the chain, so its source
 		// cannot be split for an append and no segment may extend a chain it does
 		// not show. Rebase over the stripped source, the projection the fallback
-		// already uses. Emergency, retry and threshold rebases keep their own
-		// reason.
+		// already uses. Emergency, fallback-model retry and threshold rebases keep
+		// their own reason.
 		stage.Decision = segmentRebaseDecision(decision, segmentReasonStrippedView, 1)
 		stage.Source = cloneMessages(in.Source)
 	case !mapped:
@@ -204,8 +175,8 @@ func newSegmentStage(ctx context.Context, req RunRequest, state RunState, in seg
 		// selected source and let the empty-source check below decide whether a
 		// segment is stored. Only the split-in-chain decision takes this reason:
 		// a valid chain makes an unmapped boundary read as a split at its start,
-		// and every other rebase keeps its own reason, so an emergency, retry or
-		// chain rebase is not relabelled.
+		// and every other rebase keeps its own reason, so an emergency,
+		// fallback-model retry or chain rebase is not relabelled.
 		if decision.Reason == segmentReasonSplitInChain {
 			stage.Decision = segmentRebaseDecision(decision, segmentReasonRetentionUnmapped, 1)
 		}

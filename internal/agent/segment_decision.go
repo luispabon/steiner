@@ -54,12 +54,13 @@ type segmentDecisionInput struct {
 	// in the append span FullMessages()[Chain.End:RetentionStart], so a span
 	// holding only the active skill replay counts zero.
 	AppendSourceMessages int
-	Retry                bool
+	// Retry reports a compaction fallback model, which forces a rebase.
+	Retry bool
 }
 
 // decideSegmentAction returns the first matching decision rule, so emergency and
-// retry always rebase, and a broken or missing chain rebases before any budget
-// rule can append. The append source never starts inside the chain: a retention
+// a fallback-model retry always rebase, and a broken or missing chain rebases
+// before any budget rule can append. The append source never starts inside the chain: a retention
 // start before the end of the leading summary run rebases. An append span with
 // nothing to summarize, such as a span holding only the replayed skill, also
 // rebases before any budget rule can append an empty segment. Percent rules are

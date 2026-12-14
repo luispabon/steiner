@@ -84,7 +84,7 @@ func TestDecideSegmentAction(t *testing.T) {
 			want: rebaseDecision(segmentReasonEmergency, 900, 3000, 8000),
 		},
 		{
-			name: "retry rebases",
+			name: "fallback-model retry rebases",
 			input: func() segmentDecisionInput {
 				in := base()
 				in.Retry = true
@@ -93,7 +93,7 @@ func TestDecideSegmentAction(t *testing.T) {
 			want: rebaseDecision(segmentReasonRetry, 900, 3000, 8000),
 		},
 		{
-			name: "emergency wins over retry",
+			name: "emergency wins over fallback-model retry",
 			input: func() segmentDecisionInput {
 				in := base()
 				in.Mode = prompt.CompactionModeEmergency
@@ -103,7 +103,7 @@ func TestDecideSegmentAction(t *testing.T) {
 			want: rebaseDecision(segmentReasonEmergency, 900, 3000, 8000),
 		},
 		{
-			name: "retry wins over a broken chain",
+			name: "fallback-model retry wins over a broken chain",
 			input: func() segmentDecisionInput {
 				in := base()
 				in.Retry = true
@@ -113,7 +113,7 @@ func TestDecideSegmentAction(t *testing.T) {
 			want: rebaseDecision(segmentReasonRetry, 900, 3000, 8000),
 		},
 		{
-			name: "retry wins over a retention split inside the chain",
+			name: "fallback-model retry wins over a retention split inside the chain",
 			input: func() segmentDecisionInput {
 				in := base()
 				in.Retry = true
