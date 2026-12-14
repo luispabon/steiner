@@ -397,8 +397,8 @@ func newCompactionExecutionPlanWithMode(ctx context.Context, req RunRequest, sta
 	workingCandidate.Messages = stripImages(withoutPendingImageDeliveries(params.sourceMessages))
 	summary := compactionSummaryRequest(req, params.summaryReq)
 	// An append keeps the same projected conversation and asks only for the span
-	// after the last segment. An append is always normal mode, because emergency,
-	// retry and fallback stages rebase.
+	// after the last segment. Empty-summary retries reuse the stage plan, while
+	// emergency and fallback stages rebase and so never append.
 	appendInstruction := params.segment != nil && !params.segment.Decision.Rebase
 	request, blocks, promptText, err := buildCompactionRequest(ctx, summary, state, workingCandidate, params.mode, params.maxTokens, appendInstruction, params.steering)
 	if err != nil {

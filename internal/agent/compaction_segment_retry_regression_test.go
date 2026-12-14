@@ -1,11 +1,13 @@
 package agent
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"path/filepath"
 	"reflect"
 	"sort"
+	"strings"
 	"testing"
 
 	"github.com/luispabon/steiner/internal/output"
@@ -13,45 +15,22 @@ import (
 	"github.com/luispabon/steiner/internal/provider"
 )
 
-// TestSegmentedRetryRebasedPlanNoFitReportsFailure pins the retry ladder's
-// mapping of a rebuilt-plan fit failure to retry_does_not_fit. This branch is
-// defensive in the segmentStageConversation fixture: the accepted append request
-// first fits a 2734-token window, the unsteered rebuilt rebase plan a 2718-token
-// window, and the steered retry 2771, so a real retry fails later on the steered
-// fit (covered by TestSegmentedRetryRebaseNoFitKeepsStateAndReportsFailure).
-// Injecting the builder error proves the mapping itself.
-func TestSegmentedRetryRebasedPlanNoFitReportsFailure(t *testing.T) {
-	providerStub := &fakeProvider{responses: []provider.ChatResponse{retryEmptyReply()}}
-	req := segmentedCompactionRequest(providerStub, segmentedCompactionPolicy())
-	plan := compactionExecutionPlan{request: provider.ChatRequest{Messages: []provider.Message{{Role: provider.MessageRoleUser, Content: "append request"}}}}
-	summary := RunRequest{Provider: providerStub, ModelBudget: req.ModelBudget}
-	calls, err := summarizeCompactionCallsWithRetryPlan(context.Background(), summary, 1, plan, false, func() (compactionExecutionPlan, *segmentStage, summarizeCompactionStageParams, error) {
-		return compactionExecutionPlan{}, nil, summarizeCompactionStageParams{}, errCompactionFallbackNotFit
-	})
-	var summaryErr *compactionSummaryError
-	if !errors.As(err, &summaryErr) || summaryErr.Reason != summaryFailRetryNoFit || summaryErr.Attempts != 1 || len(summaryErr.Details) != 1 {
-		t.Fatalf("retry calls error = %v, want retry_does_not_fit with one attempt detail", err)
-	}
-	if errors.Is(err, errCompactionFallbackNotFit) {
-		t.Fatal("retry calls error still reports the raw rebuilt-plan fit error")
-	}
-	detail := summaryErr.Details[0]
-	if detail.Attempt != 1 || detail.Reason != summaryFailNoText || detail.FinishReason != "stop" || detail.ToolCalls != 0 {
-		t.Fatalf("attempt detail = %+v, want the first empty reply recorded", detail)
-	}
-	if calls.response.Message.Content != "" || len(providerStub.requests) != 1 {
-		t.Fatalf("response = %q, provider calls = %d, want no adoption and one request", calls.response.Message.Content, len(providerStub.requests))
-	}
-}
-
-// TestSegmentedRetryRebaseNoFitKeepsStateAndReportsFailure drives the real
-// steered no-fit branch: the append plan is accepted at the chosen window, the
-// retry plan fits unsteered, and only the retry steering pushes the request over,
-// so the ladder fails after rebuilding the plan rather than in the builder.
-func TestSegmentedRetryRebaseNoFitKeepsStateAndReportsFailure(t *testing.T) {
+// TestSegmentedRetrySteeredNoFitKeepsStateAndReportsFailure calibrates the
+// budget at runtime: the first stage plan fits the chosen window, and only the
+// retry steering appended to its final message pushes the request over, so the
+// ladder fails with retry_does_not_fit without a second provider call or any
+// committed state.
+func TestSegmentedRetrySteeredNoFitKeepsStateAndReportsFailure(t *testing.T) {
 	full := segmentStageConversation()
-	probe := &fakeProvider{responses: []provider.ChatResponse{retryEmptyReply(), summaryResponse("rebased facts")}}
-	probeReq := segmentedCompactionRequest(probe, segmentedCompactionPolicy())
+	// Generous segment limits and a 100% compaction threshold keep the segment
+	// decision append at the narrow calibrated window, so the probe and the
+	// failing run build the same plan.
+	policy := segmentedCompactionPolicy()
+	policy.MaxChainPercent = 100
+	policy.MaxPostCompactionPercent = 100
+	probe := &fakeProvider{responses: []provider.ChatResponse{retryEmptyReply(), summaryResponse("appended facts")}}
+	probeReq := segmentedCompactionRequest(probe, policy)
+	probeReq.ModelBudget.CompactionThreshold = 1
 	probeState := stateFromMessages(full)
 	candidate, ok := selectCompactionCandidate(probeState.Lineage, nil)
 	if !ok {
@@ -97,10 +76,11 @@ func TestSegmentedRetryRebaseNoFitKeepsStateAndReportsFailure(t *testing.T) {
 	retryFitsAt := smallestFit(probe.requests[1])
 	budget.ContextSize = maxContextSize
 	if firstFitsAt == 0 || retryFitsAt <= firstFitsAt {
-		t.Fatalf("fit thresholds first=%d retry=%d, want append to fit before rebuilt rebase", firstFitsAt, retryFitsAt)
+		t.Fatalf("fit thresholds first=%d retry=%d, want the first plan to fit before its steered retry", firstFitsAt, retryFitsAt)
 	}
 	providerStub := &fakeProvider{responses: []provider.ChatResponse{retryEmptyReply()}}
-	req := segmentedCompactionRequest(providerStub, segmentedCompactionPolicy())
+	req := segmentedCompactionRequest(providerStub, policy)
+	req.ModelBudget.CompactionThreshold = 1
 	req.ModelBudget.ContextSize = retryFitsAt - 1
 	state := stateFromMessages(full)
 	before := state.Clone()
@@ -112,7 +92,7 @@ func TestSegmentedRetryRebaseNoFitKeepsStateAndReportsFailure(t *testing.T) {
 	_, applied, _, err := (&Runner{}).compactConversationForBudgetWithSteering(context.Background(), req, &state, 1, nil, map[string]bool{}, new(int), "")
 	var summaryErr *compactionSummaryError
 	if !errors.As(err, &summaryErr) || summaryErr.Reason != summaryFailRetryNoFit || summaryErr.Attempts != 1 || len(summaryErr.Details) != 1 {
-		t.Fatalf("compaction error = %v, want retry_does_not_fit with first attempt details", err)
+		t.Fatalf("compaction error = %v, want retry_does_not_fit with first attempt details (first fits at %d, retry fits at %d, window %d)", err, firstFitsAt, retryFitsAt, req.ModelBudget.ContextSize)
 	}
 	if applied || len(providerStub.requests) != 1 {
 		t.Fatalf("applied = %t, provider calls = %d, want no adoption and one request", applied, len(providerStub.requests))
@@ -138,6 +118,71 @@ func TestSegmentedRetryRebaseNoFitKeepsStateAndReportsFailure(t *testing.T) {
 	}
 	if !failed {
 		t.Fatal("failed compaction diagnostics omitted retry_does_not_fit")
+	}
+}
+
+// TestSegmentedAppendRetryAfterRetirementDropsBackendState proves a chained
+// append retry after the first call retired the backend state keeps the append
+// source, drops BackendState from the retry request, and commits the retired
+// marker cleared while still appending sequence N+1.
+func TestSegmentedAppendRetryAfterRetirementDropsBackendState(t *testing.T) {
+	full := segmentStageConversation()
+	state := stateFromMessages(full)
+	state.Lineage.Generations[0].BackendState = []byte(`{"transcript":"main"}`)
+	retired := retryEmptyReply()
+	retired.ClearBackendState = true
+	providerStub := &fakeProvider{responses: []provider.ChatResponse{
+		retired,
+		summaryResponse("appended after retirement"),
+	}}
+	req := segmentedCompactionRequest(providerStub, segmentedCompactionPolicy())
+	req.CompactionLogPath = filepath.Join(t.TempDir(), "compaction.log")
+	applied, compacted, _, err := (&Runner{}).compactConversationForBudgetWithSteering(context.Background(), req, &state, 1, nil, map[string]bool{}, new(int), "")
+	if err != nil || !applied || !compacted {
+		t.Fatalf("compaction applied=%t compacted=%t error=%v, want appended retry", applied, compacted, err)
+	}
+	if len(providerStub.requests) != 2 {
+		t.Fatalf("ChatCompletion calls = %d, want 2", len(providerStub.requests))
+	}
+	first, retry := providerStub.requests[0], providerStub.requests[1]
+	if len(first.BackendState) == 0 {
+		t.Fatal("first request carries no backend state, want the generation's state")
+	}
+	if retry.BackendState != nil {
+		t.Fatalf("retry backend state = %s, want none after retirement", retry.BackendState)
+	}
+	if len(first.Messages) != len(retry.Messages) {
+		t.Fatalf("retry messages = %d, want %d: the retry must keep the append source", len(retry.Messages), len(first.Messages))
+	}
+	last := len(first.Messages) - 1
+	for i := 0; i < last; i++ {
+		if !reflect.DeepEqual(retry.Messages[i], first.Messages[i]) {
+			t.Fatalf("retry message %d differs from the first request, want the append source kept", i)
+		}
+	}
+	if first.Messages[last].Content != appendInstructionLiteral {
+		t.Fatalf("first instruction = %q, want append instruction %q", first.Messages[last].Content, appendInstructionLiteral)
+	}
+	if got, want := retry.Messages[last].Content, appendInstructionLiteral+"\n\n"+prompt.RenderCompactionRetryInstruction(prompt.CompactionRetry{}); got != want {
+		t.Fatalf("retry instruction = %q, want the append instruction with steering appended %q", got, want)
+	}
+	latest := state.Lineage.Generations[len(state.Lineage.Generations)-1]
+	if len(latest.SummaryPrefix) != 4 {
+		t.Fatalf("adopted prefix = %+v, want two prior segments, segment 3 and a tail", latest.SummaryPrefix)
+	}
+	if got, want := mustJSON(t, latest.SummaryPrefix[:2]), mustJSON(t, full[:2]); !bytes.Equal(got, want) {
+		t.Fatalf("earlier segments = %s, want byte-identical %s", got, want)
+	}
+	if segment := latest.SummaryPrefix[2].Segment; segment == nil || segment.Sequence != 3 || segment.SourceMessageCount != 2 {
+		t.Fatalf("appended segment metadata = %+v, want sequence 3 and count 2", latest.SummaryPrefix[2].Segment)
+	}
+	if latest.BackendState != nil || state.Lineage.Generations[0].BackendState != nil {
+		t.Fatalf("committed backend state = %s / %s, want the retired state cleared from both generations", latest.BackendState, state.Lineage.Generations[0].BackendState)
+	}
+	lines := segmentDecisionLines(t, req.CompactionLogPath)
+	wantLine := "segment_decision action=append reason=append sequence=3"
+	if len(lines) != 1 || !strings.HasPrefix(lines[0], wantLine) {
+		t.Fatalf("segment decisions = %q, want exactly one append decision %q", lines, wantLine)
 	}
 }
 

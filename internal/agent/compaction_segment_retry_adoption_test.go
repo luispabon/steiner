@@ -129,83 +129,6 @@ func assertProjectedLines(t *testing.T, label string, messages []provider.Messag
 	}
 }
 
-func TestSegmentRetryAdoptsExactRebuiltSource(t *testing.T) {
-	full := segmentStageConversation()
-	archive := &fakeHistoryArchive{note: "[steiner:history] archived"}
-	providerStub := &fakeProvider{}
-	providerStub.chatFn = func(_ context.Context, _ provider.ChatRequest) (provider.ChatResponse, error) {
-		if len(archive.notes) != 0 {
-			t.Fatal("archive Note ran before the summarizer reply")
-		}
-		if len(providerStub.requests) == 1 {
-			return retryEmptyReply(), nil
-		}
-		return summaryResponse("rebuilt facts"), nil
-	}
-	state := stateFromMessages(full)
-	req := segmentedCompactionRequest(providerStub, segmentedCompactionPolicy())
-	req.HistoryArchive = archive
-	req.CompactionLogPath = filepath.Join(t.TempDir(), "compaction.log")
-	applied, compacted, _, err := (&Runner{}).compactConversationForBudgetWithSteering(context.Background(), req, &state, 1, nil, map[string]bool{}, new(int), "")
-	if err != nil || !applied || !compacted {
-		t.Fatalf("compaction applied=%t compacted=%t error=%v, want adopted retry rebase", applied, compacted, err)
-	}
-	if len(providerStub.requests) != 2 {
-		t.Fatalf("ChatCompletion calls = %d, want exactly two", len(providerStub.requests))
-	}
-
-	assertProjectedLines(t, "first append request", providerStub.requests[0].Messages, []providerLine{
-		{Role: provider.MessageRoleUser, Content: summaryProjection(segmentHeader(1)+"first facts", "")},
-		{Role: provider.MessageRoleUser, Content: summaryProjection(segmentHeader(2)+"second facts", "")},
-		{Role: provider.MessageRoleUser, Content: summaryProjection("[steiner:history] archived to sessions/old.jsonl", "old request")},
-		{Role: provider.MessageRoleUser, Content: "span request"},
-		{Role: provider.MessageRoleAssistant, Content: "span reply"},
-		{Role: provider.MessageRoleUser, Content: appendInstructionLiteral},
-	})
-	assertProjectedLines(t, "rebuilt retry", providerStub.requests[1].Messages, []providerLine{
-		{Role: provider.MessageRoleUser, Content: summaryProjection(segmentHeader(1)+"first facts", "")},
-		{Role: provider.MessageRoleUser, Content: summaryProjection(segmentHeader(2)+"second facts", "")},
-		{Role: provider.MessageRoleUser, Content: summaryProjection("[steiner:history] archived to sessions/old.jsonl", "old request")},
-		{Role: provider.MessageRoleUser, Content: "span request"},
-		{Role: provider.MessageRoleAssistant, Content: "span reply"},
-		{Role: provider.MessageRoleUser, Content: retryInstructionLiteral()},
-	})
-
-	latest := state.Lineage.Generations[len(state.Lineage.Generations)-1]
-	if len(state.Lineage.Generations) != 2 {
-		t.Fatalf("generations = %d, want 2", len(state.Lineage.Generations))
-	}
-	if !sameMessages(latest.Messages, full[5:]) {
-		t.Fatalf("adopted retained suffix = %#v, want the untouched recent turns %#v", latest.Messages, full[5:])
-	}
-	if len(latest.SummaryPrefix) != 2 || latest.SummaryPrefix[0].Segment == nil {
-		t.Fatalf("rebuilt prefix = %+v, want a segment and regenerated tail", latest.SummaryPrefix)
-	}
-	segment := latest.SummaryPrefix[0]
-	if segment.Segment.Sequence != 1 || segment.Segment.SourceMessageCount != 2 {
-		t.Fatalf("rebuilt segment metadata = %+v, want sequence 1 and count 2", segment.Segment)
-	}
-	if want := segmentHeader(1) + "rebuilt facts"; segment.Content != want {
-		t.Fatalf("rebuilt segment content = %q, want %q", segment.Content, want)
-	}
-	wantTail := "[steiner:history] archived\n\n[steiner:latest-request bytes=12]\nspan request"
-	if latest.SummaryPrefix[1].Content != wantTail {
-		t.Fatalf("regenerated tail = %q, want %q", latest.SummaryPrefix[1].Content, wantTail)
-	}
-	if len(archive.notes) != 1 || len(archive.appends) != 1 {
-		t.Fatalf("archive Note calls=%d Append calls=%d, want one each", len(archive.notes), len(archive.appends))
-	}
-	wantArchive := stripRequestBlocks(full[:5])
-	if !sameMessages(archive.notes[0], wantArchive) || !sameMessages(archive.appends[0], wantArchive) {
-		t.Fatalf("archive Note input=%#v Append input=%#v, want exact rebuilt source %#v", archive.notes[0], archive.appends[0], wantArchive)
-	}
-	lines := segmentDecisionLines(t, req.CompactionLogPath)
-	wantLine := "segment_decision action=rebase reason=retry sequence=1"
-	if len(lines) != 1 || !strings.HasPrefix(lines[0], wantLine) {
-		t.Fatalf("segment decisions = %q, want exactly one retry rebase decision", lines)
-	}
-}
-
 func TestSegmentRetryZeroCountPlainSourceDoesNotRepeat(t *testing.T) {
 	state := plainFallbackState()
 	candidate, ok := selectCompactionCandidate(state.Lineage, nil)
@@ -431,9 +354,9 @@ func TestSegmentRetryZeroCountSplitClampAndStrippedView(t *testing.T) {
 			t.Fatalf("stripped-view tail = %q, want %q", latest.SummaryPrefix[1].Content, wantTail)
 		}
 		lines := segmentDecisionLines(t, req.CompactionLogPath)
-		wantLine := "segment_decision action=rebase reason=retry sequence=1"
+		wantLine := "segment_decision action=rebase reason=stripped-view sequence=1"
 		if len(lines) != 1 || !strings.HasPrefix(lines[0], wantLine) {
-			t.Fatalf("stripped-view decisions = %q, want one retry rebase decision %q", lines, wantLine)
+			t.Fatalf("stripped-view decisions = %q, want one stripped-view rebase decision %q", lines, wantLine)
 		}
 	})
 }

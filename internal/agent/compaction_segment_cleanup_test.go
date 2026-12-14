@@ -26,7 +26,7 @@ func TestNewSegmentStageUnmappedRetentionKeepsRebaseReason(t *testing.T) {
 	}{
 		{name: "split in chain", mode: prompt.CompactionModeNormal, want: segmentReasonRetentionUnmapped},
 		{name: "emergency", mode: prompt.CompactionModeEmergency, want: segmentReasonEmergency},
-		{name: "retry", mode: prompt.CompactionModeNormal, retry: true, want: segmentReasonRetry},
+		{name: "fallback-model retry", mode: prompt.CompactionModeNormal, retry: true, want: segmentReasonRetry},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

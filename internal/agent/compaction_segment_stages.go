@@ -54,7 +54,7 @@ func summarizeCompactionStage(ctx context.Context, req RunRequest, state RunStat
 	summary := compactionSummaryRequest(req, setup.params.summaryReq)
 	// The retry ladder owns the retirement signal of each call, so this stage only
 	// reads the cumulative result.
-	calls, err := summarizeStageCalls(ctx, req, summary, turn, state, candidate, setup.skills, params, setup.requestBlock, setup.plan, onFallback)
+	calls, err := summarizeCompactionCalls(ctx, summary, turn, setup.plan, onFallback)
 	if calls.cleared {
 		// An in-place summary retired the generation's live process, so the
 		// generation's stored backend state no longer names a live transcript.
@@ -118,14 +118,6 @@ func finishCompactionStage(ctx context.Context, req RunRequest, state RunState, 
 	params := setup.params
 	segment := setup.segment
 	requestBlock, requestBlockStatus := setup.requestBlock, setup.requestBlockStatus
-	if calls.adoption != nil {
-		segment = calls.adoption.segment
-		params = calls.adoption.params
-		requestBlock, requestBlockStatus = latestRequestBlock(params.sourceMessages, req.ModelBudget.ContextSize)
-	}
-	if calls.plan != nil {
-		setup.plan = *calls.plan
-	}
 	summaryText := strings.TrimSpace(calls.response.Message.Content)
 	marker := stageTruncationMarker(calls.truncated)
 
@@ -179,16 +171,6 @@ func finishCompactionStage(ctx context.Context, req RunRequest, state RunState, 
 	}, nil
 }
 
-func summarizeStageCalls(ctx context.Context, req, summary RunRequest, turn int, state RunState, candidate ConversationCandidate, skills []prompt.SkillBlock, retryParams summarizeCompactionStageParams, requestBlock string, plan compactionExecutionPlan, onFallback bool) (summaryCalls, error) {
-	var builder retryPlanBuilder
-	if !onFallback {
-		builder = func() (compactionExecutionPlan, *segmentStage, summarizeCompactionStageParams, error) {
-			return buildSegmentRetryPlan(ctx, req, state, candidate, retryParams, requestBlock, skills)
-		}
-	}
-	return summarizeCompactionCallsWithRetryPlan(ctx, summary, turn, plan, onFallback, builder)
-}
-
 // applySegmentStage makes the decided stage the one the request and note use: a
 // clamped retained tail replaces the selected one, and a rebase summarizes
 // exactly the source it stores. The caller derives the request block again after
@@ -207,7 +189,7 @@ func applySegmentStage(params *summarizeCompactionStageParams, segment *segmentS
 // scanned from the latest generation's FullMessages, never from the candidate
 // view, so a stripped view cannot hide an existing chain. It is split out of
 // summarizeCompactionStage to keep that stage's branching bounded.
-func segmentStageFor(ctx context.Context, req RunRequest, state RunState, candidate ConversationCandidate, retainedFit prompt.RequestTokenBudget, skills []prompt.SkillBlock, params summarizeCompactionStageParams, requestBlock string, retry bool) (*segmentStage, error) {
+func segmentStageFor(ctx context.Context, req RunRequest, state RunState, candidate ConversationCandidate, retainedFit prompt.RequestTokenBudget, skills []prompt.SkillBlock, params summarizeCompactionStageParams, requestBlock string) (*segmentStage, error) {
 	decided, err := newSegmentStage(ctx, req, state, segmentStageInput{
 		Policy:       segmentPolicy(req),
 		Full:         conversationForProjection(state),
@@ -219,7 +201,7 @@ func segmentStageFor(ctx context.Context, req RunRequest, state RunState, candid
 		Model:        req.ResolvedModel.BackendModelID,
 		Budget:       retainedFit,
 		MaxTokens:    params.maxTokens,
-		Retry:        retry || params.summaryReq != nil,
+		Retry:        params.summaryReq != nil,
 		RequestBlock: requestBlock,
 	})
 	if err != nil {
