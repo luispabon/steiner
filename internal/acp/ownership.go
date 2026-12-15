@@ -82,13 +82,18 @@ type promptOwnershipConfig struct {
 	// unstamped producer cannot lose every state update.
 	epoch uint64
 	// withdraw atomically removes an unsubmitted prompt, returning true only
-	// when the item was removed unconsumed. Nil means no host can consume it.
+	// when the item was removed unconsumed. When nil, a submitted prompt is
+	// still treated as possibly consumed; only an unsubmitted entry releases
+	// without confirmation.
 	withdraw func(submissionID string) bool
 	// interrupt cancels the driver's active run, even when no prompt is owned.
 	interrupt func()
 	// cancelPermissions cancels pending foreground permission requests.
 	cancelPermissions func()
-	// handoffBusy reports whether a workflow handoff holds prompt settlement.
+	// handoffBusy reports whether a workflow handoff holds settlement from
+	// conversation state events. Explicit cancellation of a never-submitted or
+	// successfully withdrawn owner still completes immediately: there is no
+	// consumed boundary to gate. Call recheck when the handoff ends.
 	handoffBusy func() bool
 }
 
@@ -254,8 +259,9 @@ func (c *promptOwnership) cancel() {
 	if c.cfg.cancelPermissions != nil {
 		c.cfg.cancelPermissions()
 	}
-	cutoff := c.seq
-	c.detachCancelledQueueLocked(cutoff)
+	// All queued entries were admitted before this cancel, so detaching the
+	// whole queue resolves them atomically under the same mutex.
+	c.detachCancelledQueueLocked()
 	if c.owner == nil {
 		c.interruptLocked()
 		return
@@ -354,9 +360,12 @@ func (c *promptOwnership) promoteLocked() {
 }
 
 // cancelOwnerLocked applies explicit cancellation to one owner. It withdraws
-// first, then interrupts immediately regardless of the withdraw result. The
-// owner is released only when nothing can still consume it; otherwise it stays
-// marked cancelled until an acknowledged settled state arrives.
+// first, then interrupts immediately regardless of the withdraw result. A
+// never-submitted owner or one whose withdrawal returned true completes
+// immediately without the handoff gate: there is no consumed boundary to gate.
+// A submitted owner that cannot be confirmed withdrawn stays marked cancelled
+// until an acknowledged settled state arrives; ordinary or consumed-owner
+// settlement remains gated by handoffBusy.
 func (c *promptOwnership) cancelOwnerLocked(owner *ownershipEntry, promote bool) {
 	if owner == nil || owner.resolved {
 		return
@@ -367,11 +376,9 @@ func (c *promptOwnership) cancelOwnerLocked(owner *ownershipEntry, promote bool)
 		c.trySettleLocked()
 		return
 	}
-	withdrawn := false
+	withdrawn := !owner.submitted
 	if owner.submitted && c.cfg.withdraw != nil {
 		withdrawn = c.cfg.withdraw(owner.id)
-	} else {
-		withdrawn = true
 	}
 	c.interruptLocked()
 	if !withdrawn {
@@ -387,15 +394,11 @@ func (c *promptOwnership) cancelOwnerLocked(owner *ownershipEntry, promote bool)
 	}
 }
 
-func (c *promptOwnership) detachCancelledQueueLocked(cutoff uint64) {
-	old := c.queue
+func (c *promptOwnership) detachCancelledQueueLocked() {
+	queue := c.queue
 	c.queue = nil
-	for _, entry := range old {
+	for _, entry := range queue {
 		if entry == nil || entry.resolved {
-			continue
-		}
-		if entry.seq > cutoff {
-			c.queue = append(c.queue, entry)
 			continue
 		}
 		c.finishEntryLocked(entry, promptResult{outcome: outcomeCancelled})
