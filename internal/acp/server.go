@@ -33,6 +33,7 @@ type ServerOptions struct {
 type Server struct {
 	opts   ServerOptions
 	logger *slog.Logger
+	auth   *authenticator
 	// onConnection is a package-test seam that observes the per-Serve state
 	// before protocol I/O starts. Production code leaves it nil.
 	onConnection func(*connection)
@@ -43,7 +44,7 @@ func NewServer(opts ServerOptions) *Server {
 	if opts.Logger == nil {
 		opts.Logger = slog.New(slog.DiscardHandler)
 	}
-	return &Server{opts: opts, logger: opts.Logger}
+	return &Server{opts: opts, logger: opts.Logger, auth: newAuthenticator(opts.CodexLogin)}
 }
 
 // Serve runs one ACP connection over in and out until ctx is canceled or the
@@ -158,7 +159,7 @@ func (c *connection) Initialize(_ context.Context, params sdk.InitializeRequest)
 				Title:                 &sdk.SessionTitleCapabilities{},
 			},
 		},
-		AuthMethods: newAuthenticator(c.server.opts.CodexLogin).authMethods(),
+		AuthMethods: c.server.auth.authMethods(),
 	}, nil
 }
 
@@ -167,7 +168,7 @@ func (c *connection) Authenticate(ctx context.Context, params sdk.AuthenticateRe
 	if err := c.initializeRequired(); err != nil {
 		return sdk.AuthenticateResponse{}, err
 	}
-	if err := newAuthenticator(c.server.opts.CodexLogin).authenticate(ctx, params.MethodId); err != nil {
+	if err := c.server.auth.authenticate(ctx, params.MethodId); err != nil {
 		return sdk.AuthenticateResponse{}, err
 	}
 	return sdk.AuthenticateResponse{}, nil

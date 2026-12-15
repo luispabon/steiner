@@ -24,6 +24,7 @@ var (
 	urlUserinfoPattern = regexp.MustCompile(`([A-Za-z][A-Za-z0-9+.-]*://)([^/\s@]+)@`)
 	bearerTokenPattern = regexp.MustCompile(`(?i)\b(bearer|basic)\s+[A-Za-z0-9._~+/=-]{8,}`)
 	prefixedKeyPattern = regexp.MustCompile(`\bsk-[A-Za-z0-9_-]{8,}`)
+	jwtTokenPattern    = regexp.MustCompile(`\b[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b`)
 )
 
 // resolveBootstrapTrust resolves project config trust before the first prompt
@@ -175,11 +176,13 @@ func credentialFieldPath(path string) bool {
 }
 
 // redactCredentials removes common credential shapes from text shown to a
-// client: URL userinfo, bearer or basic tokens, and sk- prefixed keys.
+// client: URL userinfo, bearer or basic tokens, sk- prefixed keys, and bare
+// three-segment JWT-like tokens.
 func redactCredentials(text string) string {
 	text = urlUserinfoPattern.ReplaceAllString(text, "${1}[redacted]@")
 	text = bearerTokenPattern.ReplaceAllString(text, "${1} [redacted]")
-	return prefixedKeyPattern.ReplaceAllString(text, "[redacted]")
+	text = prefixedKeyPattern.ReplaceAllString(text, "[redacted]")
+	return jwtTokenPattern.ReplaceAllString(text, "[redacted]")
 }
 
 // bootstrapRPCError maps a first-prompt bootstrap failure to the error a

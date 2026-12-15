@@ -71,7 +71,7 @@ func runACPCommand(cmd *cobra.Command, flags *cliFlags) error {
 		Store:            store,
 		LoadConfig:       acpConfigLoader(cmd, &baseFlags),
 		LoadSkills:       acpLoadSkills,
-		CodexLogin:       acpCodexLogin(&lockedWriter{w: cmd.ErrOrStderr()}),
+		CodexLogin:       acpCodexLogin(cmd.ErrOrStderr()),
 		Version:          version,
 		Logger:           logger,
 		TrustProcessWide: acpTrustProcessWide(&baseFlags),
