@@ -194,12 +194,14 @@ type editorFileState struct {
 // w.Content through fs/write_text_file. A mismatch returns an error whose
 // message is "file changed in editor; retry" and that wraps
 // builtin.ErrFileChanged, which the mutate commit treats as a known no-write.
-// A routing failure, revalidation read failure, or rejected create has no
-// editor write effect and wraps builtin.ErrFileNotWritten. A failed write
-// request for an existing file stays uncertain because the editor may have
-// applied it before reporting the error. The ACP client protocol carries no
-// file mode, so w.Mode is not applied and the editor decides permissions. Any
-// client error is returned wrapped and never falls back to local disk.
+// A routing failure, revalidation read failure, or create rejected by a
+// JSON-RPC error response while the context is live has no editor write effect
+// and wraps builtin.ErrFileNotWritten. A failed write request for an existing
+// file, and a create that failed with a transport or context error, stays
+// uncertain because the editor may have applied it before reporting the error.
+// The ACP client protocol carries no file mode, so w.Mode is not applied and
+// the editor decides permissions. Any client error is returned wrapped and
+// never falls back to local disk.
 func (e *editorFileIO) WriteFile(ctx context.Context, w builtin.FileWrite) error {
 	canonical, ok := e.route(w.Path)
 	if !ok {
@@ -218,12 +220,14 @@ func (e *editorFileIO) WriteFile(ctx context.Context, w builtin.FileWrite) error
 		Content:   string(w.Content),
 	}); err != nil {
 		if !w.ExpectedExists {
-			// ACP has no create-file capability, so a client that cannot create
-			// files fails here. A rejected create leaves no committed buffer to
-			// roll back, so it is a known no-write. Manual checklist item:
-			// confirm with the user that creating the file themselves and
-			// retrying works.
-			return fmt.Errorf("editor create %q: %w: %w (if the editor cannot create new files, create it manually and retry)", w.Path, err, builtin.ErrFileNotWritten)
+			// Only a JSON-RPC error response rejecting the create proves no
+			// write happened; a transport or context failure may have landed on
+			// the client. Manual checklist item: confirm with the user that
+			// creating the file themselves and retrying works.
+			if isEditorRequestRejected(ctx, err) {
+				return fmt.Errorf("editor create %q: %w: %w (if the editor cannot create new files, create it manually and retry)", w.Path, err, builtin.ErrFileNotWritten)
+			}
+			return fmt.Errorf("editor create %q: %w", w.Path, err)
 		}
 		return fmt.Errorf("editor write %q: %w", w.Path, err)
 	}
@@ -272,4 +276,19 @@ func verifyEditorExpected(w builtin.FileWrite, current editorFileState) error {
 func isEditorResourceNotFound(err error) bool {
 	var reqErr *sdk.RequestError
 	return errors.As(err, &reqErr) && reqErr.Code == editorResourceNotFoundCode
+}
+
+// isEditorRequestRejected reports whether err is a JSON-RPC error response
+// from the client rejecting the request. A cancelled or expired context, a
+// transport error, or an unknown error leaves the write outcome uncertain
+// because the client may have applied it before failing.
+func isEditorRequestRejected(ctx context.Context, err error) bool {
+	if ctx.Err() != nil {
+		return false
+	}
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return false
+	}
+	var reqErr *sdk.RequestError
+	return errors.As(err, &reqErr)
 }

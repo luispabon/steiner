@@ -412,11 +412,11 @@ func TestMutateThroughEditorCreatesNewFile(t *testing.T) {
 		}
 	})
 
-	t.Run("create failure guides manual creation", func(t *testing.T) {
+	t.Run("create rejection guides manual creation", func(t *testing.T) {
 		root := mustEvalSymlinks(t, t.TempDir())
 		client := newEditorTestClient(nil)
 		client.writeFn = func(int, sdk.WriteTextFileRequest) error {
-			return errors.New("cannot create new files")
+			return &sdk.RequestError{Code: -32603, Message: "cannot create new files"}
 		}
 		fio := newEditorTestIO(t, client, root)
 		toolDef := newEditorMutateTool(t, root, fio, true)
@@ -443,6 +443,82 @@ func TestMutateThroughEditorCreatesNewFile(t *testing.T) {
 		}
 		if len(got.Paths) != 0 {
 			t.Errorf("Paths = %v, want none", got.Paths)
+		}
+	})
+
+	t.Run("create transport failure reports dirty", func(t *testing.T) {
+		root := mustEvalSymlinks(t, t.TempDir())
+		client := newEditorTestClient(nil)
+		client.writeFn = func(_ int, req sdk.WriteTextFileRequest) error {
+			client.applyWrite(req)
+			return errors.New("editor write response lost")
+		}
+		fio := newEditorTestIO(t, client, root)
+		toolDef := newEditorMutateTool(t, root, fio, true)
+
+		got := runEditorMutate(context.Background(), t, toolDef, map[string]any{
+			"operations": []any{
+				map[string]any{"type": "create", "path": "new.txt", "content": "created\n"},
+			},
+		})
+		if got.OperationsFailed != 1 || got.OperationsApplied != 0 {
+			t.Fatalf("mutate result = %#v, want one failure", got)
+		}
+		if !strings.Contains(got.Output, "editor write response lost") {
+			t.Errorf("Output = %q, want the client create error", got.Output)
+		}
+		if !strings.Contains(got.Output, "inconsistent state") || !strings.Contains(got.Output, "new.txt") {
+			t.Errorf("Output = %q, want new.txt reported dirty", got.Output)
+		}
+		if !strings.Contains(got.Output, "delete it manually") {
+			t.Errorf("Output = %q, want manual-delete guidance", got.Output)
+		}
+		if len(got.Modified) != 1 || got.Modified[0] != "new.txt" {
+			t.Errorf("Modified = %v, want [new.txt]", got.Modified)
+		}
+		if len(got.Paths) != 1 || got.Paths[0] != "new.txt" {
+			t.Errorf("Paths = %v, want [new.txt]", got.Paths)
+		}
+		if got := client.buffers[filepath.Join(root, "new.txt")]; got != "created\n" {
+			t.Errorf("editor buffer = %q, want the created content", got)
+		}
+	})
+
+	t.Run("create cancelled during client write reports dirty", func(t *testing.T) {
+		root := mustEvalSymlinks(t, t.TempDir())
+		client := newEditorTestClient(nil)
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		client.writeCtxFn = func(_ context.Context, _ int, req sdk.WriteTextFileRequest) error {
+			client.applyWrite(req)
+			cancel()
+			return ctx.Err()
+		}
+		fio := newEditorTestIO(t, client, root)
+		toolDef := newEditorMutateTool(t, root, fio, true)
+
+		got := runEditorMutate(ctx, t, toolDef, map[string]any{
+			"operations": []any{
+				map[string]any{"type": "create", "path": "new.txt", "content": "created\n"},
+			},
+		})
+		if got.OperationsFailed != 1 || got.OperationsApplied != 0 {
+			t.Fatalf("mutate result = %#v, want one failure", got)
+		}
+		if !strings.Contains(got.Output, context.Canceled.Error()) {
+			t.Errorf("Output = %q, want the cancellation error", got.Output)
+		}
+		if !strings.Contains(got.Output, "inconsistent state") || !strings.Contains(got.Output, "new.txt") {
+			t.Errorf("Output = %q, want new.txt reported dirty", got.Output)
+		}
+		if !strings.Contains(got.Output, "delete it manually") {
+			t.Errorf("Output = %q, want manual-delete guidance", got.Output)
+		}
+		if len(got.Modified) != 1 || got.Modified[0] != "new.txt" {
+			t.Errorf("Modified = %v, want [new.txt]", got.Modified)
+		}
+		if got := client.buffers[filepath.Join(root, "new.txt")]; got != "created\n" {
+			t.Errorf("editor buffer = %q, want the created content", got)
 		}
 	})
 }

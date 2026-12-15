@@ -170,12 +170,12 @@ func TestEditorFileIOWriteFileErrorsPropagate(t *testing.T) {
 		}
 	})
 
-	t.Run("new file creation error guides the user", func(t *testing.T) {
+	t.Run("new file creation rejection guides the user", func(t *testing.T) {
 		root := mustEvalSymlinks(t, t.TempDir())
 		newPath := filepath.Join(root, "new.txt")
 		client := newEditorTestClient(nil)
 		client.writeFn = func(int, sdk.WriteTextFileRequest) error {
-			return errors.New("cannot create new files")
+			return &sdk.RequestError{Code: -32603, Message: "cannot create new files"}
 		}
 		fio := newEditorTestIO(t, client, root)
 
@@ -192,6 +192,61 @@ func TestEditorFileIOWriteFileErrorsPropagate(t *testing.T) {
 		}
 		if !errors.Is(err, builtin.ErrFileNotWritten) {
 			t.Errorf("WriteFile() error = %v, want ErrFileNotWritten for a rejected create", err)
+		}
+	})
+
+	t.Run("new file creation transport error stays uncertain", func(t *testing.T) {
+		root := mustEvalSymlinks(t, t.TempDir())
+		newPath := filepath.Join(root, "new.txt")
+		client := newEditorTestClient(nil)
+		client.writeFn = func(_ int, req sdk.WriteTextFileRequest) error {
+			client.applyWrite(req)
+			return errors.New("editor write response lost")
+		}
+		fio := newEditorTestIO(t, client, root)
+
+		err := fio.WriteFile(context.Background(), builtin.FileWrite{
+			Path:           newPath,
+			ExpectedExists: false,
+			Content:        []byte("created\n"),
+		})
+		if err == nil || !strings.Contains(err.Error(), "editor write response lost") {
+			t.Fatalf("WriteFile() error = %v, want wrapped client error", err)
+		}
+		if errors.Is(err, builtin.ErrFileNotWritten) {
+			t.Errorf("WriteFile() error = %v, want uncertain create with no ErrFileNotWritten", err)
+		}
+		if got := client.buffers[newPath]; got != "created\n" {
+			t.Errorf("client buffer = %q, want the applied create", got)
+		}
+	})
+
+	t.Run("new file creation rejection with cancelled context stays uncertain", func(t *testing.T) {
+		root := mustEvalSymlinks(t, t.TempDir())
+		newPath := filepath.Join(root, "new.txt")
+		client := newEditorTestClient(nil)
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		client.writeCtxFn = func(_ context.Context, _ int, req sdk.WriteTextFileRequest) error {
+			client.applyWrite(req)
+			cancel()
+			return &sdk.RequestError{Code: -32603, Message: "create rejected"}
+		}
+		fio := newEditorTestIO(t, client, root)
+
+		err := fio.WriteFile(ctx, builtin.FileWrite{
+			Path:           newPath,
+			ExpectedExists: false,
+			Content:        []byte("created\n"),
+		})
+		if err == nil || !strings.Contains(err.Error(), "create rejected") {
+			t.Fatalf("WriteFile() error = %v, want wrapped client error", err)
+		}
+		if errors.Is(err, builtin.ErrFileNotWritten) {
+			t.Errorf("WriteFile() error = %v, want uncertain create with no ErrFileNotWritten", err)
+		}
+		if got := client.buffers[newPath]; got != "created\n" {
+			t.Errorf("client buffer = %q, want the applied create", got)
 		}
 	})
 

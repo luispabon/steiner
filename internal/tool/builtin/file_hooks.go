@@ -44,8 +44,8 @@ type FileCommitter interface {
 	// WriteFile verifies the current content at w.Path equals w.Expected (or
 	// that the file is absent when !w.ExpectedExists), returning an error that
 	// wraps ErrFileChanged when it differs, then writes w.Content with w.Mode.
-	// It returns an error wrapping ErrFileNotWritten when it knows no write
-	// took effect, for example a failed revalidation read or a rejected create.
+	// It may return an error wrapping ErrFileNotWritten only when it knows no
+	// write happened, for example a failed revalidation read or a rejected create.
 	// Any other error leaves the write outcome uncertain to the caller. Errors
 	// are never swallowed.
 	WriteFile(ctx context.Context, w FileWrite) error
