@@ -50,6 +50,25 @@ func TestNewLoginCodexCommand(t *testing.T) {
 	}
 }
 
+func TestCodexLoginOptionsEffectiveTimeout(t *testing.T) {
+	tests := []struct {
+		name string
+		opts codexLoginOptions
+		want time.Duration
+	}{
+		{name: "zero opts use default", opts: codexLoginOptions{}, want: 120 * time.Second},
+		{name: "explicit timeout wins", opts: codexLoginOptions{timeout: 30 * time.Second}, want: 30 * time.Second},
+		{name: "negative timeout uses default", opts: codexLoginOptions{timeout: -time.Second}, want: 120 * time.Second},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := tc.opts.effectiveTimeout(); got != tc.want {
+				t.Errorf("effectiveTimeout() = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestCodexOAuthScopesMatchAllowedCodexScopes(t *testing.T) {
 	wantScopes := []string{"openid", "profile", "email", "offline_access", "api.connectors.read", "api.connectors.invoke"}
 	if !slices.Equal(codexOAuthScopes, wantScopes) {
