@@ -62,12 +62,19 @@ func (m *Model) handleWorkflowHandoffSettled(msg workflowHandoffSettledMsg) (tea
 		}
 	}
 	var cmds []tea.Cmd
-	if msg.err != nil {
+	if msg.err != nil && !workflowHandoffLaunchAccepted(msg.err) {
 		// Every refusal restores the composer draft; a cleared handoff keeps
 		// its reset transcript and turn state.
 		m.restoreWorkflowHandoffSubmission(launch, msg.err)
-	} else if sessionCmd := m.presentWorkflowHandoffLaunch(launch.WorkflowHandoffLaunch); sessionCmd != nil {
-		cmds = append(cmds, sessionCmd)
+	} else {
+		if msg.err != nil {
+			// Show an accepted launch warning after the UI reset so it is not
+			// cleared with the old transcript, and keep the launched prompt.
+			m.appendError(msg.err)
+		}
+		if sessionCmd := m.presentWorkflowHandoffLaunch(launch.WorkflowHandoffLaunch); sessionCmd != nil {
+			cmds = append(cmds, sessionCmd)
+		}
 	}
 	if deferredCmd := m.flushWorkflowHandoffDeferredEvents(); deferredCmd != nil {
 		cmds = append(cmds, deferredCmd)
@@ -86,7 +93,18 @@ func workflowHandoffSettlementOutcome(m *Model, launch *workflowHandoffLaunch, e
 	if errors.As(err, &handoffErr) {
 		return handoffErr.Cleared, handoffErr.ModelSwitched
 	}
+	var warning *interactive.WorkflowHandoffLaunchWarning
+	if errors.As(err, &warning) {
+		return warning.Cleared, warning.ModelSwitched
+	}
 	return false, false
+}
+
+// workflowHandoffLaunchAccepted reports whether err is an accepted launch with
+// warnings rather than a refusal.
+func workflowHandoffLaunchAccepted(err error) bool {
+	var warning *interactive.WorkflowHandoffLaunchWarning
+	return errors.As(err, &warning)
 }
 
 // resetWorkflowHandoffUI applies the UI side of a cleared handoff. The shared

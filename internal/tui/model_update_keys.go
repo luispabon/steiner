@@ -2,6 +2,7 @@ package tui
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"slices"
@@ -538,20 +539,27 @@ func (m *Model) executeSteerAction() tea.Model {
 	if m.blockImageSubmission(images, false) {
 		return m
 	}
-	// A queued steer is submitted input, so a pending automatic release-notes
-	// display is skipped for this start.
-	m.releaseNotesSuppressed = true
 	if controller, ok := m.controller.(steerController); ok {
 		// A steer never retires a restored recovery record: taking it back with
 		// ctrl+g must leave the record recoverable.
 		if err := controller.Steer(context.Background(), interactive.SteerInput{Text: text, Images: images}); err != nil {
 			m.appendError(err)
+			var queued *interactive.SteerQueuedError
+			if !errors.As(err, &queued) {
+				// A refused steer never entered the queue, so keep the exact draft
+				// and attachments instead of losing them.
+				m.syncViewport()
+				return m
+			}
 		}
 	} else if m.steers != nil {
 		// Controller-less models keep local queued-message presentation
 		// without a session to admit the steer.
 		m.steers.Add(agent.SteerMessage{Text: text, Images: images})
 	}
+	// A queued steer is submitted input, so a pending automatic release-notes
+	// display is skipped for this start.
+	m.releaseNotesSuppressed = true
 	m.input.Reset()
 	m.imageMarkers = nil
 	m.syncInputChrome()

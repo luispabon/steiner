@@ -2,6 +2,7 @@ package tui
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -448,12 +449,18 @@ func (m *Model) executeInvokeSkillAction(skillName, args string) (tea.Model, tea
 		m.syncSidebar()
 		sessionCmd, previousTurnActive, newSession := m.beginPromptTurn()
 		if err := invoker.InvokeSkill(context.Background(), inv); err != nil {
-			// A refused invocation rolls back the begun turn and keeps the
-			// exact draft and images so it is not shown as an accepted line.
-			m.abortPromptTurn(previousTurnActive, newSession)
+			var queued *interactive.SkillInvocationQueuedError
+			if !errors.As(err, &queued) {
+				// A refused invocation rolls back the begun turn and keeps the
+				// exact draft and images so it is not shown as an accepted line.
+				m.abortPromptTurn(previousTurnActive, newSession)
+				m.appendError(err)
+				m.syncViewport()
+				return m, nil
+			}
+			// The prompt was accepted with preparatory warnings: report them and
+			// still present the submitted invocation.
 			m.appendError(err)
-			m.syncViewport()
-			return m, nil
 		}
 		m.presentSubmittedPrompt(displayText, images)
 		return m, sessionCmd
