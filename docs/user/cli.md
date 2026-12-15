@@ -76,6 +76,7 @@ Project config trust is never prompted in `--exec` mode. If the project has an u
 | `update [version] [--dev]` | Update the running binary. `upgrade` is an alias. See [Installation](installation.md#updating). |
 | `login codex [--timeout <duration>] [--debug-url]` | Log in to OpenAI Codex in the browser and save the token. `--timeout` defaults to `2m`; `--debug-url` prints the authorisation URL. See [Provider and model setup](provider-and-model-setup.md). |
 | `login codex status` | Show whether a Codex token is saved and when it expires. |
+| `acp` | Serve the Agent Client Protocol over standard input and output so an ACP-capable editor can run steiner as its agent. Standard output carries protocol messages only; logs go to standard error, or to `--log-file` when set. Takes no arguments. `--trust-project-config` and `STEINER_TRUST_PROJECT_CONFIG=1` trust project config for every session in the process. See [ACP](acp.md). |
 | `completion <shell>` | Print a shell completion script (`bash`, `zsh`, `fish` or `powershell`). |
 | `help [command]` | Print help for a command. |
 

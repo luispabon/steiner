@@ -7,6 +7,7 @@
 ```text
 cmd/gen-third-party-notices/ Repo tooling: writes THIRD_PARTY_NOTICES.md
 cmd/steiner/             CLI entry and subcommands
+internal/acp/            ACP (Agent Client Protocol) agent server for editors: session lifecycle, prompt ownership, event translation, file I/O hooks
 internal/advisor/        Advisor tool: prompt building, streaming, file review
 internal/agent/          Loop orchestration, state, limits
 internal/config/         Config loading, merging, validation, defaults
@@ -50,6 +51,7 @@ docs/                    Product/design docs and implementation notes
 
 * Keep package boundaries strict.
 * `cmd/steiner` is the composition root: wires dependencies and flags only, no business logic.
+* `internal/acp` is the only package that may import the ACP SDK (depguard rule), must not import `cmd/steiner`, and core packages carry no ACP vocabulary.
 * `internal/agent` must not bypass provider abstractions; concurrent tool execution must respect `MaxParallelTools`, not spawn unbounded goroutines.
 * `internal/prompt` owns context assembly, stays separate from execution, and must not import `internal/delegation` (`internal/delegation/bootstrap.go` imports `internal/prompt`; the reverse would cycle).
 * Context assembly order is intentional; update `internal/prompt` tests when changing precedence.
@@ -142,6 +144,7 @@ A code change updates its matching docs in the same commit. Doc paths (`user/`, 
 | `internal/usagestats`: recorder, bucketing, persistence, retention, windows, surfacing | `user/usage.md`; `internals/prompt-caching.md` |
 | `internal/oneshot`: engine, phases, manifest, lock/resume, closeout, reports | both `oneshot.md`; config fields also `user/configuration.md` |
 | Execution modes: plan/build enforcement, mode switching, `modes.default` | `user/working-with-steiner.md`; `internals/execution-modes.md`; `user/sub-agent-delegation.md` "Safety" if the `code`/`follow_up` denial scope changed |
+| `internal/acp`, `cmd/steiner/acp*.go`: protocol server, session lifecycle, translation, file I/O, auth | both `acp.md`; `user/provider-and-model-setup.md` "Codex (ChatGPT sign-in)" if authenticate behaviour changed |
 | `internal/mcp`: manager, transport, naming, approval, tooldefs | both `mcp.md`; config fields also `user/configuration.md` |
 | `internal/lsp`: server types, config, tools, server lifecycle | both `lsp.md` (user page holds server setup examples); config fields also `user/configuration.md`; tool availability also `user/sub-agent-delegation.md` allowlists |
 | `internal/diagnostics`: envelope, streams, writer/rotation/retention | `user/configuration.md` "`diagnostics` block"; `internals/diagnostics.md`; `skills/configure/SKILL.md` |
