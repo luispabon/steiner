@@ -48,34 +48,46 @@ func (p *mutatePlanner) readStateContent(state *mutateFileState, mode fs.FileMod
 	return content, false, nil
 }
 
-// routesWrite reports whether a planned content write commits through
+// committerRoutes reports whether Env.FileCommitter serves path. A FileRouter
+// reports its own routing errors; a plain FileCommitter answers with Handles.
+func (p *mutatePlanner) committerRoutes(path string) (bool, error) {
+	if p.env.FileCommitter == nil {
+		return false, nil
+	}
+	if router, ok := p.env.FileCommitter.(FileRouter); ok {
+		return router.RouteFile(path)
+	}
+	return p.env.FileCommitter.Handles(path), nil
+}
+
+// writeRoutes reports whether a planned content write commits through
 // Env.FileCommitter. Paths touched by a local-only operation (delete; either
 // end of a move) and symlink recreation stay local because the committer
 // interface cannot express removal or link creation.
-func (p *mutatePlanner) routesWrite(state *mutateFileState) bool {
-	if !state.exists || state.localIntent || p.env.FileCommitter == nil {
-		return false
+func (p *mutatePlanner) writeRoutes(state *mutateFileState) (bool, error) {
+	if !state.exists || state.localIntent {
+		return false, nil
 	}
-	return p.env.FileCommitter.Handles(state.commitPath())
+	return p.committerRoutes(state.commitPath())
 }
 
 // stateRouted reports whether a state's operations are tied to the hook: its
 // bytes came from the reader, or the committer handles its write path. It is
 // used for mixed-chain rejection, where a hook-read state counts as routed
 // even with a reader-only Env.
-func (p *mutatePlanner) stateRouted(state *mutateFileState) bool {
+func (p *mutatePlanner) stateRouted(state *mutateFileState) (bool, error) {
 	if state.hooked {
-		return true
+		return true, nil
 	}
-	return p.env.FileCommitter != nil && p.env.FileCommitter.Handles(state.commitPath())
+	return p.committerRoutes(state.commitPath())
 }
 
 // batchRoutesOps reports whether any planned state change commits through a
 // workspace hook. Request-cancellation guards apply only to such batches, so a
 // nil-hook local commit keeps the behavior it had before routing existed.
-func (p *mutatePlanner) batchRoutesOps(states []*mutateFileState) bool {
+func batchRoutesOps(states []*mutateFileState) bool {
 	for _, state := range states {
-		if state.hooked || p.routesWrite(state) {
+		if state.hooked || state.routed {
 			return true
 		}
 	}
@@ -115,16 +127,40 @@ func (p *mutatePlanner) checkPathConflict(index int, opType, rawPath string, loc
 	if !ok {
 		return nil
 	}
-	conflict := false
+	intentConflict := state.localIntent
 	if localOp {
-		conflict = state.contentIntent && p.stateRouted(state)
-	} else {
-		conflict = state.localIntent && p.stateRouted(state)
+		intentConflict = state.contentIntent
 	}
-	if !conflict {
+	if !intentConflict {
+		return nil
+	}
+	routed, err := p.stateRouted(state)
+	if err != nil {
+		return fmt.Errorf("mutate: operation %d %s: route %s: %w: %w", index, opType, state.displayPath, errMutateFatal, err)
+	}
+	if !routed {
 		return nil
 	}
 	return fmt.Errorf("mutate: operation %d %s: %s mixes hook-backed edits with local deletes or moves; split into separate mutate calls", index, opType, state.displayPath)
+}
+
+// checkResolvedFileConflicts rejects a local delete or move and a routed content
+// write that name the same file, including through a symlink, in one commit.
+// Editor buffers and disk cannot be mixed in one transaction without losing
+// bytes, so the caller must split the call.
+func checkResolvedFileConflicts(states []*mutateFileState, routes []bool) (mutateCommitFailure, error) {
+	for _, local := range states {
+		if !local.localIntent {
+			continue
+		}
+		for j, content := range states {
+			if routes[j] && local.commitPath() == content.commitPath() {
+				failure := mutateCommitFailure{op: "write", path: content.displayPath}
+				return failure, fmt.Errorf("mutate: %s mixes a hook-backed edit with a local delete or move of the same file; split into separate mutate calls", content.displayPath)
+			}
+		}
+	}
+	return mutateCommitFailure{}, nil
 }
 
 // markOperationIntent records which view of a path an applied operation used,

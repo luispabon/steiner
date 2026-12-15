@@ -57,6 +57,9 @@ type mutateFileState struct {
 	// one hook-routed path can be rejected.
 	localIntent   bool
 	contentIntent bool
+	// routed is the write route selected when the state was loaded for content.
+	// Commit rechecks it and rejects a mismatch instead of falling back to disk.
+	routed bool
 }
 
 // errMutateFatal marks a stateFor I/O failure (stat or read) that must abort
@@ -326,6 +329,14 @@ func (p *mutatePlanner) stateFor(rawPath string, intent mutateStateIntent) (*mut
 	state := &mutateFileState{path: absPath, displayPath: p.displayPathFor(absPath)}
 	if err := p.resolveSymlink(state); err != nil {
 		return nil, err
+	}
+	if intent == stateIntentContent {
+		// Record the route now so commit rejects a route that changed since planning.
+		routed, routeErr := p.committerRoutes(state.commitPath())
+		if routeErr != nil {
+			return nil, fmt.Errorf("route %q: %w: %w", state.displayPath, errMutateFatal, routeErr)
+		}
+		state.routed = routed
 	}
 	info, err := os.Stat(absPath)
 	switch {

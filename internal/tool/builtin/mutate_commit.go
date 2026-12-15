@@ -48,19 +48,16 @@ func (p *mutatePlanner) commit() (dirtyPaths []string, failure mutateCommitFailu
 	}
 	sort.Slice(states, func(i, j int) bool { return states[i].path < states[j].path })
 
-	// Reject a hooked write no committer handles before applying any state: the
-	// planner saw only the reader bytes, so a local write would overwrite disk
-	// bytes it never read. Preflighting every planned state keeps a mixed
-	// transaction from touching earlier files before the rejection.
-	for _, state := range states {
-		if state.hooked && state.exists && !p.routesWrite(state) {
-			failure := mutateCommitFailure{op: "write", path: state.displayPath}
-			return nil, failure, fmt.Errorf("refusing to write %s: workspace file reader supplied its content but no file committer handles the path", state.displayPath)
-		}
+	routes, failure, err := p.preflightRoutes(states)
+	if err != nil {
+		return nil, failure, err
+	}
+	if failure, err := checkResolvedFileConflicts(states, routes); err != nil {
+		return nil, failure, err
 	}
 	// Cancellation guards apply only to batches with routed operations so a
 	// nil-hook local commit keeps its original behavior.
-	guardCancel := p.batchRoutesOps(states)
+	guardCancel := batchRoutesOps(states)
 
 	committed := make([]*mutateCommitted, 0, len(states))
 	for _, state := range states {
@@ -93,6 +90,31 @@ func (p *mutatePlanner) commit() (dirtyPaths []string, failure mutateCommitFailu
 	return nil, mutateCommitFailure{}, nil
 }
 
+// preflightRoutes rechecks each state's write route before any state is applied.
+// A route that differs from the one selected at planning is rejected rather
+// than served from disk. A hooked write no committer handles is refused too: the
+// planner saw only the reader bytes, so a local write would overwrite disk bytes
+// it never read. Preflighting every planned state keeps a mixed transaction from
+// touching earlier files before the rejection.
+func (p *mutatePlanner) preflightRoutes(states []*mutateFileState) ([]bool, mutateCommitFailure, error) {
+	routes := make([]bool, len(states))
+	for i, state := range states {
+		failure := mutateCommitFailure{op: "write", path: state.displayPath}
+		routed, routeErr := p.writeRoutes(state)
+		if routeErr != nil {
+			return nil, failure, fmt.Errorf("route %s: %w", state.displayPath, routeErr)
+		}
+		if routed != state.routed {
+			return nil, failure, fmt.Errorf("refusing to write %s: its file route changed after planning; retry", state.displayPath)
+		}
+		if state.hooked && state.exists && !routed {
+			return nil, failure, fmt.Errorf("refusing to write %s: workspace file reader supplied its content but no file committer handles the path", state.displayPath)
+		}
+		routes[i] = routed
+	}
+	return routes, mutateCommitFailure{}, nil
+}
+
 // applyState performs one planned state change. written is the content sent to
 // the committer, routed reports a committer write, and attempted reports that
 // WriteFile was called so an uncertain error can be cleaned up explicitly.
@@ -116,7 +138,7 @@ func (p *mutatePlanner) applyState(state *mutateFileState, guardCancel bool) (wr
 	if mode == 0 {
 		mode = 0o644
 	}
-	routed = p.routesWrite(state)
+	routed = state.routed
 	if guardCancel {
 		if ctxErr := p.context().Err(); ctxErr != nil {
 			return nil, routed, false, ctxErr

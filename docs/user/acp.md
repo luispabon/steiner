@@ -136,7 +136,7 @@ When the client advertises both `fs/read_text_file` and `fs/write_text_file`, th
 - A write goes through the editor's write call, so the editor shows and applies it like its own change. Steiner never falls back to writing the file on disk if an editor call fails.
 - After an edit, the tool call carries a diff for each changed text file.
 
-These stay on local disk: deletes and moves, anything under a `.steiner` directory, paths outside the session roots, directories, and symlinks that leave a root. Because deletes and moves bypass the editor, an editor with the file open sees the change as an external one. The editor's own write handling still applies, so format-on-save or similar settings can change the saved content from what Steiner wrote. Creating a file needs the client to create files on write. If it cannot, the edit fails with a hint to create the file manually and retry. A client must also report a missing file with JSON-RPC error code `-32002` for a new file to be created.
+These stay on local disk: deletes and moves, anything under a `.steiner` directory, paths outside the session roots, directories, and symlinks that leave a root. Because deletes and moves bypass the editor, an editor with the file open sees the change as an external one. The editor's own write handling still applies, so format-on-save or similar settings can change the saved content from what Steiner wrote. Creating a file needs the client to create files on write. If it cannot, the edit fails with a hint to create the file manually and retry. If Steiner confirms the file was not created, the edit is reported as not written. If it cannot tell, the error says to check the file before retrying. A client must also report a missing file with JSON-RPC error code `-32002` for a new file to be created.
 
 ## Additional folders
 
@@ -189,7 +189,7 @@ Common problems:
 | `Authentication required` on a new or loaded session | Codex orchestrator with no stored sign-in. Use the editor's sign-in. |
 | Project settings seem ignored | The project was not trusted. Accept the trust prompt, or see [Project trust](#project-trust). |
 | `file changed in editor; retry` | The buffer changed between Steiner's read and write. Ask for the edit again. |
-| Edit to a new file fails with a manual-create hint | The client rejected the create. Create the file in the editor and retry. |
+| Edit to a new file fails with a manual-create hint | The client rejected the create. If the error says the outcome is unknown, check whether the file exists before retrying. Otherwise create the file in the editor and retry. |
 | Extra folder rejected at session start | The directory is relative, missing, a file, or overlaps a protected path. |
 
 ## Manual verification
