@@ -60,7 +60,13 @@ type approvalState struct {
 type workflowHandoffLaunch struct {
 	interactive.WorkflowHandoffLaunch
 	waiting bool
-	cancel  context.CancelFunc
+	// cancelled marks a settlement cancelled while in flight. Its outcome still
+	// reconciles the UI but never presents the continuation or restores a draft.
+	cancelled bool
+	// deferredCmd holds commands of events flushed at cancellation; the settled
+	// message returns them.
+	deferredCmd tea.Cmd
+	cancel      context.CancelFunc
 }
 
 type tickMsg struct{}
