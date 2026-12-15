@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -182,6 +183,10 @@ func TestACPCommandInitializeOverStdio(t *testing.T) {
 				Name    string `json:"name"`
 				Version string `json:"version"`
 			} `json:"agentInfo"`
+			AuthMethods []struct {
+				ID   string `json:"id"`
+				Name string `json:"name"`
+			} `json:"authMethods"`
 		} `json:"result"`
 	}
 	if err := json.Unmarshal([]byte(line), &resp); err != nil {
@@ -208,12 +213,54 @@ func TestACPCommandInitializeOverStdio(t *testing.T) {
 	if resp.Result.AgentInfo.Version != version {
 		t.Errorf("agentInfo.version = %q, want %q", resp.Result.AgentInfo.Version, version)
 	}
+	if len(resp.Result.AuthMethods) != 1 || resp.Result.AuthMethods[0].ID != "codex-chatgpt" {
+		t.Errorf("authMethods = %+v, want the codex-chatgpt method", resp.Result.AuthMethods)
+	}
 	rest, err := io.ReadAll(reader)
 	if err != nil {
 		t.Fatalf("read trailing stdout: %v", err)
 	}
 	if len(rest) != 0 {
 		t.Errorf("unexpected trailing stdout: %q", rest)
+	}
+}
+
+func TestACPCodexLoginWritesToStderr(t *testing.T) {
+	previous := acpCodexLoginRunner
+	t.Cleanup(func() { acpCodexLoginRunner = previous })
+	type loginCall struct {
+		ctx  context.Context
+		out  io.Writer
+		opts codexLoginOptions
+	}
+	var calls []loginCall
+	acpCodexLoginRunner = func(ctx context.Context, out io.Writer, opts codexLoginOptions) error {
+		calls = append(calls, loginCall{ctx: ctx, out: out, opts: opts})
+		_, err := io.WriteString(out, "Opening browser to authenticate with OpenAI...\n")
+		return err
+	}
+
+	var stderr bytes.Buffer
+	login := acpCodexLogin(&stderr)
+	type contextKey struct{}
+	ctx := context.WithValue(context.Background(), contextKey{}, "marker")
+	if err := login(ctx); err != nil {
+		t.Fatalf("login() error = %v", err)
+	}
+	if len(calls) != 1 {
+		t.Fatalf("login runner calls = %d, want 1", len(calls))
+	}
+	if calls[0].ctx != ctx {
+		t.Error("login runner context = authenticate request context, want the caller context")
+	}
+	if calls[0].opts != (codexLoginOptions{}) {
+		t.Errorf("login runner options = %+v, want zero-value options", calls[0].opts)
+	}
+	if calls[0].out == nil {
+		t.Fatal("login runner output writer = nil, want the stderr writer")
+	}
+	if !strings.Contains(stderr.String(), "Opening browser") {
+		t.Errorf("stderr = %q, want the browser-flow status line", stderr.String())
 	}
 }
 

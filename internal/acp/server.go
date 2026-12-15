@@ -20,7 +20,10 @@ type ServerOptions struct {
 	LoadConfig func(root string, trust config.ProjectTrust) (config.Config, error)
 	// LoadSkills discovers the invocable skills for a session root before the
 	// host builds. Nil publishes only the built-in commands.
-	LoadSkills       func(ctx context.Context, root string, cfg config.Config) ([]SkillInfo, error)
+	LoadSkills func(ctx context.Context, root string, cfg config.Config) ([]SkillInfo, error)
+	// CodexLogin runs the Codex ChatGPT browser sign-in for the authenticate
+	// method. Nil advertises no auth methods.
+	CodexLogin       func(ctx context.Context) error
 	Version          string
 	Logger           *slog.Logger
 	TrustProcessWide bool
@@ -98,7 +101,10 @@ type connection struct {
 	registry sessionRegistry
 }
 
-var _ sdk.Agent = (*connection)(nil)
+var (
+	_ sdk.Agent              = (*connection)(nil)
+	_ sdk.AgentAuthenticator = (*connection)(nil)
+)
 
 func (c *connection) attachClient(conn clientConn) {
 	c.client = conn
@@ -151,6 +157,17 @@ func (c *connection) Initialize(_ context.Context, params sdk.InitializeRequest)
 				Title:                 &sdk.SessionTitleCapabilities{},
 			},
 		},
-		AuthMethods: []sdk.AuthMethod{},
+		AuthMethods: newAuthenticator(c.server.opts.CodexLogin).authMethods(),
 	}, nil
+}
+
+// Authenticate runs the named initialize-advertised authentication method.
+func (c *connection) Authenticate(ctx context.Context, params sdk.AuthenticateRequest) (sdk.AuthenticateResponse, error) {
+	if err := c.initializeRequired(); err != nil {
+		return sdk.AuthenticateResponse{}, err
+	}
+	if err := newAuthenticator(c.server.opts.CodexLogin).authenticate(ctx, params.MethodId); err != nil {
+		return sdk.AuthenticateResponse{}, err
+	}
+	return sdk.AuthenticateResponse{}, nil
 }

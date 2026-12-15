@@ -71,6 +71,7 @@ func runACPCommand(cmd *cobra.Command, flags *cliFlags) error {
 		Store:            store,
 		LoadConfig:       acpConfigLoader(cmd, &baseFlags),
 		LoadSkills:       acpLoadSkills,
+		CodexLogin:       acpCodexLogin(&lockedWriter{w: cmd.ErrOrStderr()}),
 		Version:          version,
 		Logger:           logger,
 		TrustProcessWide: acpTrustProcessWide(&baseFlags),
@@ -125,6 +126,19 @@ func acpLoadSkills(ctx context.Context, root string, _ config.Config) ([]acp.Ski
 		out = append(out, acp.SkillInfo{Name: loadedSkill.Name, Description: loadedSkill.Summary})
 	}
 	return out, nil
+}
+
+// acpCodexLoginRunner runs the Codex browser sign-in flow. Tests replace it to
+// observe the output writer without starting a browser.
+var acpCodexLoginRunner = runCodexLogin
+
+// acpCodexLogin returns the authenticate runner for the Codex ChatGPT method.
+// Browser-flow output goes to stderr; stdout carries protocol messages only.
+func acpCodexLogin(stderr io.Writer) func(context.Context) error {
+	out := &lockedWriter{w: stderr}
+	return func(ctx context.Context) error {
+		return acpCodexLoginRunner(ctx, out, codexLoginOptions{})
+	}
 }
 
 // acpTrustProcessWide honors the CLI project-trust escape hatches for the whole
