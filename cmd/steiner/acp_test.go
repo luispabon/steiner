@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -57,6 +58,27 @@ func TestACPCommandEOFExitsCleanly(t *testing.T) {
 	}
 	if stderr.Len() != 0 {
 		t.Errorf("stderr = %q, want empty", stderr.String())
+	}
+}
+
+func TestLockedWriterSerialisesConcurrentWrites(t *testing.T) {
+	// bytes.Buffer is not safe for concurrent use, so a shared notice buffer
+	// across session builds relies on lockedWriter serialising every write.
+	var destination bytes.Buffer
+	w := &lockedWriter{w: &destination}
+	var wg sync.WaitGroup
+	for range 16 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if _, err := w.Write([]byte("notice\n")); err != nil {
+				t.Errorf("Write() error = %v", err)
+			}
+		}()
+	}
+	wg.Wait()
+	if got := strings.Count(destination.String(), "notice\n"); got != 16 {
+		t.Errorf("notice count = %d, want 16", got)
 	}
 }
 
@@ -249,7 +271,8 @@ func TestACPSessionFactoryRuntimeOptions(t *testing.T) {
 		ThreadID:        "thread-1",
 		ResumeSessionID: "session-1",
 	}
-	opts := acpRuntimeOptionsForSession(spec)
+	notice := &bytes.Buffer{}
+	opts := acpRuntimeOptionsForSession(spec, notice)
 
 	if opts.ProjectRoot != spec.ProjectRoot || opts.WorkDir != spec.ProjectRoot {
 		t.Errorf("roots = %q/%q, want %q", opts.ProjectRoot, opts.WorkDir, spec.ProjectRoot)
@@ -259,6 +282,9 @@ func TestACPSessionFactoryRuntimeOptions(t *testing.T) {
 	}
 	if !opts.ExtraMCPServers["srv"].Enabled {
 		t.Errorf("ExtraMCPServers = %+v, want srv forwarded", opts.ExtraMCPServers)
+	}
+	if opts.MCPNoticeWriter != io.Writer(notice) {
+		t.Errorf("MCPNoticeWriter = %v, want the injected writer", opts.MCPNoticeWriter)
 	}
 	if opts.ConfigTrust == nil || *opts.ConfigTrust != spec.ConfigTrust {
 		t.Errorf("ConfigTrust = %v, want pointer to %v", opts.ConfigTrust, spec.ConfigTrust)

@@ -130,6 +130,9 @@ type runtimeOptions struct {
 	ModelAlias      string
 	ExtraRoots      []string
 	ExtraMCPServers map[string]config.MCPServerConfig
+	// MCPNoticeWriter receives the name-only MCP collision notice when non-nil;
+	// nil falls back to the command's stderr.
+	MCPNoticeWriter io.Writer
 	// ConfigTrust supplies the project trust decision directly when non-nil:
 	// ensureProjectTrust is skipped and config.Load receives it as written.
 	ConfigTrust           *config.ProjectTrust
@@ -180,6 +183,15 @@ func buildRuntimeWithOptions(ctx context.Context, cmd *cobra.Command, flags *cli
 		ConfigureGlobalLogger: true,
 		NoteGlobalResume:      true,
 	}, options)
+}
+
+// mcpNoticeWriter picks where the name-only MCP collision notice goes: an
+// injected MCPNoticeWriter when set, otherwise the command's stderr.
+func (o runtimeOptions) mcpNoticeWriter(cmd *cobra.Command) io.Writer {
+	if o.MCPNoticeWriter != nil {
+		return o.MCPNoticeWriter
+	}
+	return cmd.ErrOrStderr()
 }
 
 // buildRuntimeFromOptions constructs a runtime from runtimeOptions. The
@@ -237,7 +249,7 @@ func buildRuntimeCore(ctx context.Context, cmd *cobra.Command, flags *cliFlags, 
 	if err != nil {
 		return cliRuntime{}, err
 	}
-	cfg = mergeRuntimeMCPServers(cfg, options.ExtraMCPServers, cmd.ErrOrStderr())
+	cfg = mergeRuntimeMCPServers(cfg, options.ExtraMCPServers, options.mcpNoticeWriter(cmd))
 	sl.step("Loading configuration", trustSourceDetail(flags))
 	if err := preflightRuntimeModels(cfg, flags.modelRequirement); err != nil {
 		return cliRuntime{}, err

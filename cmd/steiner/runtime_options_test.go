@@ -199,7 +199,8 @@ func TestBuildRuntimeFromOptionsMergesExtraMCPServers(t *testing.T) {
       env:
         CONFIG_SECRET: config-secret
 `)
-	cmd, _, stderr := newRuntimeOptionsCommand(t)
+	cmd, stdout, stderr := newRuntimeOptionsCommand(t)
+	var notice bytes.Buffer
 	extra := map[string]config.MCPServerConfig{
 		"shared": {
 			Enabled: true,
@@ -216,11 +217,13 @@ func TestBuildRuntimeFromOptionsMergesExtraMCPServers(t *testing.T) {
 		},
 	}
 	trust := config.ProjectTrustTrusted
-	rt, err := buildRuntimeFromOptions(context.Background(), cmd, &cliFlags{}, runtimeOptions{
+	logFile := filepath.Join(t.TempDir(), "session.log")
+	rt, err := buildRuntimeFromOptions(context.Background(), cmd, &cliFlags{logFile: logFile}, runtimeOptions{
 		ProjectRoot:           projectRoot,
 		WorkDir:               projectRoot,
 		ConfigTrust:           &trust,
 		ExtraMCPServers:       extra,
+		MCPNoticeWriter:       &notice,
 		Events:                output.NoopSink{},
 		ConfigureGlobalLogger: false,
 	})
@@ -237,12 +240,18 @@ func TestBuildRuntimeFromOptionsMergesExtraMCPServers(t *testing.T) {
 	if !ok || custom.Command != "custom-command" {
 		t.Fatalf("merged custom server = %#v (present %v), want the extra server", custom, ok)
 	}
-	if got := stderr.String(); !strings.Contains(got, "shared") {
-		t.Fatalf("stderr = %q, want the colliding server name", got)
+	if got := notice.String(); !strings.Contains(got, "shared") {
+		t.Fatalf("notice = %q, want the colliding server name", got)
+	}
+	if stderr.Len() != 0 {
+		t.Errorf("command stderr = %q, want the notice on MCPNoticeWriter only", stderr.String())
+	}
+	if stdout.Len() != 0 {
+		t.Errorf("stdout = %q, want empty", stdout.String())
 	}
 	for _, secret := range []string{"extra-secret-arg", "extra-secret", "extra-secret-token", "EXTRA_SECRET", "Authorization", "Bearer", "config-secret", "CONFIG_SECRET"} {
-		if strings.Contains(stderr.String(), secret) {
-			t.Errorf("stderr = %q, must not contain %q", stderr.String(), secret)
+		if strings.Contains(notice.String(), secret) {
+			t.Errorf("notice = %q, must not contain %q", notice.String(), secret)
 		}
 	}
 
