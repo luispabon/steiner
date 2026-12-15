@@ -154,12 +154,74 @@ func TestReplayUpdatesUnmatchedDeliveredResultIsDropped(t *testing.T) {
 	}
 	got := collectReplayUpdates(t, replayOptions{messages: messages})
 	want := []sdk.SessionUpdate{
-		wantToolStart(t, "call-delegate", "sub_agent", nil, sdk.ToolCallStatusCompleted),
-		wantToolFinish(t, "call-delegate", "sub_agent", "", ""),
+		wantToolStart(t, "call-delegate", "sub_agent", nil, sdk.ToolCallStatusFailed),
+		wantToolFinish(t, "call-delegate", "sub_agent", "", missingToolResultText),
 		sdk.UpdateUserMessageText("hello"),
 	}
 	assertSessionUpdates(t, got, want)
 	assertNoRawEnvelopes(t, got)
+}
+
+func TestReplayUpdatesRepeatedCallIDsKeepTheirOwnDeliveredResult(t *testing.T) {
+	t.Parallel()
+	const ack = `{"ok":true,"result":{"status":"running"}}`
+	one := replayCompletion("code-1", "ok", "dup", `{"output":"one"}`)
+	two := replayCompletion("code-2", "ok", "dup", `{"output":"two"}`)
+	oneArgs := map[string]any{"objective": "one"}
+	twoArgs := map[string]any{"objective": "two"}
+	messages := []agent.Message{
+		{Role: agent.MessageRoleAssistant, ToolCalls: []agent.ToolCall{{ID: "dup", Name: "sub_agent", Arguments: oneArgs}}},
+		{
+			Role:                agent.MessageRoleTool,
+			ToolCallID:          "dup",
+			Name:                "sub_agent",
+			Content:             ack,
+			DelegationAdmission: &tool.DelegationAdmission{Status: tool.DelegationAdmissionAccepted, AgentID: "code-1", BatchID: "batch-1"},
+		},
+		{Role: agent.MessageRoleAssistant, ToolCalls: []agent.ToolCall{{ID: "dup", Name: "sub_agent", Arguments: twoArgs}}},
+		{
+			Role:                agent.MessageRoleTool,
+			ToolCallID:          "dup",
+			Name:                "sub_agent",
+			Content:             ack,
+			DelegationAdmission: &tool.DelegationAdmission{Status: tool.DelegationAdmissionAccepted, AgentID: "code-2", BatchID: "batch-2"},
+		},
+		replayDeliveryMessage(t, agent.DeliveryParts{Completions: []agent.SubAgentCompletion{one, two}}),
+	}
+	got := collectReplayUpdates(t, replayOptions{messages: messages})
+	want := []sdk.SessionUpdate{
+		wantToolStart(t, "dup", "sub_agent", oneArgs, sdk.ToolCallStatusCompleted),
+		wantToolFinish(t, "dup", "sub_agent", `{"output":"one"}`, ""),
+		wantToolStart(t, "dup", "sub_agent", twoArgs, sdk.ToolCallStatusCompleted),
+		wantToolFinish(t, "dup", "sub_agent", `{"output":"two"}`, ""),
+	}
+	assertSessionUpdates(t, got, want)
+}
+
+func TestReplayUpdatesTypedEnvelopeDoesNotAlterDelegation(t *testing.T) {
+	t.Parallel()
+	const ack = `{"ok":true,"result":{"status":"running"}}`
+	typed := agent.RenderSubAgentResultEnvelope(replayCompletion(
+		"code-1", "failed", "call-delegate", `{"output":"","status":"failed","reason":"typed"}`,
+	))
+	messages := []agent.Message{
+		{Role: agent.MessageRoleAssistant, ToolCalls: []agent.ToolCall{{ID: "call-delegate", Name: "sub_agent"}}},
+		{
+			Role:                agent.MessageRoleTool,
+			ToolCallID:          "call-delegate",
+			Name:                "sub_agent",
+			Content:             ack,
+			DelegationAdmission: &tool.DelegationAdmission{Status: tool.DelegationAdmissionAccepted, AgentID: "code-1", BatchID: "batch-1"},
+		},
+		{Role: agent.MessageRoleUser, Content: typed, RequestText: typed},
+	}
+	got := collectReplayUpdates(t, replayOptions{messages: messages})
+	want := []sdk.SessionUpdate{
+		wantToolStart(t, "call-delegate", "sub_agent", nil, sdk.ToolCallStatusCompleted),
+		wantToolFinish(t, "call-delegate", "sub_agent", ack, ""),
+		sdk.UpdateUserMessageText(typed),
+	}
+	assertSessionUpdates(t, got, want)
 }
 
 type stubDelegationReplay struct {

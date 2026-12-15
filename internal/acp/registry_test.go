@@ -102,6 +102,59 @@ func TestSessionRegistryInsertRejectsInvalidDescriptors(t *testing.T) {
 	}
 }
 
+func TestSessionRegistryLoadReservation(t *testing.T) {
+	var reg sessionRegistry
+	if err := reg.reserveLoad("x"); err != nil {
+		t.Fatalf("reserveLoad(x) error = %v", err)
+	}
+	if err := reg.reserveLoad("x"); !errors.Is(err, errSessionLoading) {
+		t.Fatalf("second reserveLoad(x) error = %v, want errSessionLoading", err)
+	}
+	if err := reg.insert(registrySession("x")); !errors.Is(err, errSessionLoading) {
+		t.Fatalf("insert(x) during load error = %v, want errSessionLoading", err)
+	}
+	if err := reg.reserveDelete("x"); !errors.Is(err, errSessionActive) || !errors.Is(err, errSessionLoading) {
+		t.Fatalf("reserveDelete(x) during load error = %v, want active and loading conflicts", err)
+	}
+	if got, ok := reg.lookup("x"); ok || got != nil {
+		t.Fatalf("lookup(x) during load = (%v, %v), want no published session", got, ok)
+	}
+	sess := registrySession("x")
+	if err := reg.publishLoaded(sess); err != nil {
+		t.Fatalf("publishLoaded(x) error = %v", err)
+	}
+	if got, ok := reg.lookup("x"); !ok || got != sess {
+		t.Fatalf("lookup(x) after publish = (%v, %v), want published descriptor", got, ok)
+	}
+	if err := reg.reserveLoad("x"); !errors.Is(err, errSessionActive) {
+		t.Fatalf("reserveLoad(x) on active session error = %v, want errSessionActive", err)
+	}
+
+	if err := reg.reserveLoad("y"); err != nil {
+		t.Fatalf("reserveLoad(y) error = %v", err)
+	}
+	reg.releaseLoad("y")
+	if err := reg.insert(registrySession("y")); err != nil {
+		t.Fatalf("insert(y) after releaseLoad error = %v", err)
+	}
+}
+
+func TestSessionRegistryDrainDuringLoad(t *testing.T) {
+	var reg sessionRegistry
+	if err := reg.reserveLoad("x"); err != nil {
+		t.Fatalf("reserveLoad(x) error = %v", err)
+	}
+	if got := reg.drain(); got != nil {
+		t.Fatalf("drain() during load = %v, want nil", got)
+	}
+	if err := reg.publishLoaded(registrySession("x")); !errors.Is(err, errSessionClosing) {
+		t.Fatalf("publishLoaded(x) after drain error = %v, want errSessionClosing", err)
+	}
+	if err := reg.reserveLoad("x"); !errors.Is(err, errSessionClosing) {
+		t.Fatalf("reserveLoad(x) after drain error = %v, want errSessionClosing", err)
+	}
+}
+
 func TestSessionRegistryConcurrentDuplicateInsert(t *testing.T) {
 	var reg sessionRegistry
 	const n = 32

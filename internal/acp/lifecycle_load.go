@@ -15,7 +15,9 @@ var _ sdk.AgentLoader = (*connection)(nil)
 
 // LoadSession resolves the requested thread for the request cwd, replays its
 // latest underlying stored record, and publishes a lazy descriptor under that
-// thread ID. Replay updates are sent during the load call before the response;
+// thread ID. The load reserves the ID while it resolves and replays so a
+// concurrent load fails and no prompt can attach to an unpublished session;
+// replay updates are sent during the load call before the response, and
 // available_commands_update follows the response. The host is still built at the
 // first prompt, resuming the resolved record so the conversation continues.
 func (c *connection) LoadSession(ctx context.Context, params sdk.LoadSessionRequest) (sdk.LoadSessionResponse, error) {
@@ -36,9 +38,15 @@ func (c *connection) LoadSession(ctx context.Context, params sdk.LoadSessionRequ
 	if err != nil {
 		return sdk.LoadSessionResponse{}, invalidParamsError(err.Error())
 	}
-	if _, active := c.registry.lookup(id); active {
-		return sdk.LoadSessionResponse{}, sessionConflictError(id, "session is active")
+	if err := c.registry.reserveLoad(id); err != nil {
+		return sdk.LoadSessionResponse{}, loadReserveError(id, err)
 	}
+	published := false
+	defer func() {
+		if !published {
+			c.registry.releaseLoad(id)
+		}
+	}()
 	record, rpcErr := c.loadStoredSession(id, cwd)
 	if rpcErr != nil {
 		return sdk.LoadSessionResponse{}, rpcErr
@@ -47,20 +55,23 @@ func (c *connection) LoadSession(ctx context.Context, params sdk.LoadSessionRequ
 	if err != nil {
 		return sdk.LoadSessionResponse{}, loadDescriptorError(err)
 	}
+	if err := requireAuth(sess.preConfig); err != nil {
+		return sdk.LoadSessionResponse{}, err
+	}
 	sess.setResumeSessionID(record.ID)
 	sess.suppressHostReplay = true
 	seedLoadedConfigOptions(sess, record)
 	sess.setPublishedSkills(c.loadSessionSkills(ctx, sess))
-	if err := c.registry.insert(sess); err != nil {
-		return sdk.LoadSessionResponse{}, loadSessionInsertError(id, err)
-	}
 	if err := c.replayLoadedSession(ctx, sess.id, record); err != nil {
-		c.registry.detach(sess.id, sess)
 		if ctx.Err() != nil {
 			return sdk.LoadSessionResponse{}, ctx.Err()
 		}
 		return sdk.LoadSessionResponse{}, dependencyError(fmt.Sprintf("replay session: %v", err))
 	}
+	if err := c.registry.publishLoaded(sess); err != nil {
+		return sdk.LoadSessionResponse{}, loadSessionInsertError(id, err)
+	}
+	published = true
 	options := sess.initialConfigOptions()
 	mode, _ := currentModeValue(options)
 	commands := sess.availableCommands()
@@ -134,12 +145,27 @@ func loadDescriptorError(err error) *sdk.RequestError {
 	return dependencyError(err.Error())
 }
 
+func loadReserveError(id string, err error) *sdk.RequestError {
+	switch {
+	case errors.Is(err, errSessionActive):
+		return sessionConflictError(id, "session is active")
+	case errors.Is(err, errSessionLoading):
+		return sessionConflictError(id, "session is loading")
+	case errors.Is(err, errSessionDeleting):
+		return sessionConflictError(id, "session delete already in progress")
+	default:
+		return dependencyError(err.Error())
+	}
+}
+
 func loadSessionInsertError(id string, err error) *sdk.RequestError {
 	switch {
 	case errors.Is(err, errSessionExists):
 		return sessionConflictError(id, "session is active")
 	case errors.Is(err, errSessionDeleting):
 		return sessionConflictError(id, "session delete already in progress")
+	case errors.Is(err, errSessionLoading):
+		return sessionConflictError(id, "session is loading")
 	default:
 		return dependencyError(err.Error())
 	}

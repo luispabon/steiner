@@ -19,6 +19,10 @@ var errSessionActive = errors.New("session is active")
 // reservation is held for the same ID.
 var errSessionDeleting = errors.New("session deletion in progress")
 
+// errSessionLoading reports a load, delete, or insert that conflicts with a
+// load reservation held for the same ID.
+var errSessionLoading = errors.New("session is loading")
+
 // sessionRegistry tracks one connection's ACP sessions. The zero value is
 // ready to use and all methods are safe for concurrent use. Registry methods
 // only guard the map: callers must run file I/O, config loads, factory builds,
@@ -31,7 +35,41 @@ type sessionRegistry struct {
 	mu       sync.Mutex
 	sessions map[string]*acpSession
 	deleting map[string]struct{}
+	loading  map[string]struct{}
 	closed   bool
+}
+
+// reserveLoad atomically claims id for an in-flight session load. The
+// descriptor is not published until the load's replay finishes, so an active
+// session, another load, or a delete of the same ID conflicts here instead of
+// interleaving with replay.
+func (r *sessionRegistry) reserveLoad(id string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.closed {
+		return fmt.Errorf("%w: %q", errSessionClosing, id)
+	}
+	if _, active := r.sessions[id]; active {
+		return fmt.Errorf("%w: %q", errSessionActive, id)
+	}
+	if _, deleting := r.deleting[id]; deleting {
+		return fmt.Errorf("%w: %q", errSessionDeleting, id)
+	}
+	if r.loading == nil {
+		r.loading = make(map[string]struct{})
+	}
+	if _, loading := r.loading[id]; loading {
+		return fmt.Errorf("%w: %q", errSessionLoading, id)
+	}
+	r.loading[id] = struct{}{}
+	return nil
+}
+
+// releaseLoad clears a load reservation without publishing a descriptor.
+func (r *sessionRegistry) releaseLoad(id string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	delete(r.loading, id)
 }
 
 // insert publishes sess under its ID. It atomically rejects a duplicate ID with
@@ -40,6 +78,17 @@ type sessionRegistry struct {
 // fails with errSessionClosing so a late handler cannot publish an orphaned
 // descriptor.
 func (r *sessionRegistry) insert(sess *acpSession) error {
+	return r.insertSession(sess, false)
+}
+
+// publishLoaded consumes the load reservation and publishes sess under its ID
+// in one critical section, so a concurrent load or delete never sees a
+// half-published session and no loader can slip in between replay and publish.
+func (r *sessionRegistry) publishLoaded(sess *acpSession) error {
+	return r.insertSession(sess, true)
+}
+
+func (r *sessionRegistry) insertSession(sess *acpSession, fromLoad bool) error {
 	if sess == nil {
 		return errors.New("insert session: nil session")
 	}
@@ -57,10 +106,20 @@ func (r *sessionRegistry) insert(sess *acpSession) error {
 	if _, deleting := r.deleting[sess.id]; deleting {
 		return fmt.Errorf("%w: %q", errSessionDeleting, sess.id)
 	}
+	_, loading := r.loading[sess.id]
+	if fromLoad && !loading {
+		return fmt.Errorf("publish loaded session %q: load reservation is missing", sess.id)
+	}
+	if !fromLoad && loading {
+		return fmt.Errorf("%w: %q", errSessionLoading, sess.id)
+	}
 	if _, exists := r.sessions[sess.id]; exists {
 		return fmt.Errorf("%w: %q", errSessionExists, sess.id)
 	}
 	r.sessions[sess.id] = sess
+	if fromLoad {
+		delete(r.loading, sess.id)
+	}
 	return nil
 }
 
@@ -102,6 +161,11 @@ func (r *sessionRegistry) reserveDelete(id string) error {
 	if _, active := r.sessions[id]; active {
 		return fmt.Errorf("%w: %q", errSessionActive, id)
 	}
+	if _, loading := r.loading[id]; loading {
+		// DeleteSession maps errSessionActive to -32600 without a separate
+		// loading case, so a delete during a load still conflicts as invalid.
+		return fmt.Errorf("%w: %w: %q", errSessionActive, errSessionLoading, id)
+	}
 	if r.deleting == nil {
 		r.deleting = make(map[string]struct{})
 	}
@@ -129,6 +193,7 @@ func (r *sessionRegistry) drain() []*acpSession {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.closed = true
+	clear(r.loading)
 	if len(r.sessions) == 0 {
 		return nil
 	}

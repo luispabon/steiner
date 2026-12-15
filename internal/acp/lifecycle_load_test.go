@@ -479,3 +479,258 @@ func TestLoadSessionErrors(t *testing.T) {
 	_, err = nilStoreClient.LoadSession(ctx, sdk.LoadSessionRequest{SessionId: "thread-1", Cwd: root, McpServers: []sdk.McpServer{}})
 	requireProtocolError(t, "load nil store", err, -32603)
 }
+
+func TestLoadSessionRequiresCodexAuth(t *testing.T) {
+	isolateCodexSignIn(t)
+	root, _ := testLifecycleRoot(t)
+	canonicalRoot := mustEvalSymlinks(t, root)
+	store, err := session.NewStore(t.TempDir())
+	if err != nil {
+		t.Fatalf("NewStore() error = %v", err)
+	}
+	saveLoadRecord(t, store, session.Session{
+		ID:          "thread-record",
+		ThreadID:    "thread-1",
+		ProjectRoot: canonicalRoot,
+		UpdatedAt:   time.Date(2026, 7, 4, 12, 0, 0, 0, time.UTC),
+		Lineage: loadFixtureLineage([]agent.Message{
+			{Role: agent.MessageRoleUser, Content: "hello", RequestText: "hello"},
+		}),
+	})
+	cfg := selectedModelAuthConfig("codex", config.ProviderTypeCodex)
+	opts := ServerOptions{
+		Factory:    &countingFactory{},
+		Store:      store,
+		LoadConfig: stubConfigLoader(t, cfg, nil, nil),
+	}
+	client, conn, _, _ := startLifecyclePipe(t, opts, newWiringClient())
+	initializeLifecycleClient(t, client)
+	ctx, cancel := context.WithTimeout(context.Background(), testTimeout)
+	defer cancel()
+
+	_, err = client.LoadSession(ctx, sdk.LoadSessionRequest{
+		SessionId:  "thread-1",
+		Cwd:        root,
+		McpServers: []sdk.McpServer{},
+	})
+	reqErr := requireBootstrapRPCError(t, err, -32000)
+	if reqErr.Message != "Authentication required" {
+		t.Errorf("error message = %q, want Authentication required", reqErr.Message)
+	}
+	if msg := bootstrapRPCErrorMessage(t, reqErr); msg != "authentication required" {
+		t.Errorf("error data = %q, want authentication required", msg)
+	}
+	if got := registrySessionCount(conn); got != 0 {
+		t.Errorf("registry sessions = %d, want 0 published sessions", got)
+	}
+
+	writeStoredCodexSignIn(t)
+	if _, err := client.LoadSession(ctx, sdk.LoadSessionRequest{
+		SessionId:  "thread-1",
+		Cwd:        root,
+		McpServers: []sdk.McpServer{},
+	}); err != nil {
+		t.Fatalf("LoadSession() after sign-in error = %v", err)
+	}
+	if got := registrySessionCount(conn); got != 1 {
+		t.Errorf("registry sessions = %d, want 1 published session", got)
+	}
+}
+
+func TestLoadSessionRejectsPromptAndConcurrentLoadDuringReplay(t *testing.T) {
+	root, _ := testLifecycleRoot(t)
+	canonicalRoot := mustEvalSymlinks(t, root)
+	store, err := session.NewStore(t.TempDir())
+	if err != nil {
+		t.Fatalf("NewStore() error = %v", err)
+	}
+	saveLoadRecord(t, store, session.Session{
+		ID:          "thread-record",
+		ThreadID:    "thread-1",
+		ProjectRoot: canonicalRoot,
+		UpdatedAt:   time.Date(2026, 7, 5, 12, 0, 0, 0, time.UTC),
+		Lineage: loadFixtureLineage([]agent.Message{
+			{Role: agent.MessageRoleUser, Content: "stored", RequestText: "stored"},
+		}),
+	})
+	cfg := configOptionTestConfig(nil)
+	factory := &countingFactory{}
+	client := newBlockingReplayClient()
+	conn := &connection{
+		server:  NewServer(ServerOptions{Factory: factory, Store: store, LoadConfig: stubConfigLoader(t, cfg, nil, nil)}),
+		hostCtx: context.Background(),
+		client:  client,
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), testTimeout)
+	defer cancel()
+	if _, err := conn.Initialize(ctx, sdk.InitializeRequest{ProtocolVersion: sdk.ProtocolVersion(sdk.WireProtocolVersion)}); err != nil {
+		t.Fatalf("Initialize() error = %v", err)
+	}
+	defer conn.closeAll(ctx)
+
+	type loadResult struct {
+		err error
+	}
+	loadCh := make(chan loadResult, 1)
+	go func() {
+		_, err := conn.LoadSession(ctx, sdk.LoadSessionRequest{
+			SessionId:  "thread-1",
+			Cwd:        root,
+			McpServers: []sdk.McpServer{},
+		})
+		loadCh <- loadResult{err: err}
+	}()
+	select {
+	case <-client.started:
+	case <-time.After(testTimeout):
+		t.Fatal("timed out waiting for replay to block")
+	}
+
+	_, err = conn.Prompt(ctx, sdk.PromptRequest{
+		SessionId: "thread-1",
+		Prompt:    []sdk.ContentBlock{sdk.TextBlock("during replay")},
+	})
+	requireSessionError(t, "prompt during replay", err, -32002, "thread-1")
+
+	_, err = conn.LoadSession(ctx, sdk.LoadSessionRequest{
+		SessionId:  "thread-1",
+		Cwd:        root,
+		McpServers: []sdk.McpServer{},
+	})
+	requireSessionError(t, "concurrent load", err, -32600, "thread-1")
+
+	if _, ok := conn.registry.lookup("thread-1"); ok {
+		t.Fatal("descriptor published before replay completed")
+	}
+	if factory.calls.Load() != 0 {
+		t.Errorf("factory Build calls = %d, want 0", factory.calls.Load())
+	}
+
+	client.unblock()
+	select {
+	case res := <-loadCh:
+		if res.err != nil {
+			t.Fatalf("LoadSession() error = %v", res.err)
+		}
+	case <-time.After(testTimeout):
+		t.Fatal("timed out waiting for load to finish")
+	}
+	if _, ok := conn.registry.lookup("thread-1"); !ok {
+		t.Fatal("descriptor not published after replay")
+	}
+}
+
+func TestLoadSessionConcurrentDoubleLoad(t *testing.T) {
+	root, _ := testLifecycleRoot(t)
+	canonicalRoot := mustEvalSymlinks(t, root)
+	store, err := session.NewStore(t.TempDir())
+	if err != nil {
+		t.Fatalf("NewStore() error = %v", err)
+	}
+	saveLoadRecord(t, store, session.Session{
+		ID:          "thread-record",
+		ThreadID:    "thread-1",
+		ProjectRoot: canonicalRoot,
+		UpdatedAt:   time.Date(2026, 7, 6, 12, 0, 0, 0, time.UTC),
+		Lineage: loadFixtureLineage([]agent.Message{
+			{Role: agent.MessageRoleUser, Content: "stored", RequestText: "stored"},
+		}),
+	})
+	cfg := configOptionTestConfig(nil)
+	client := newBlockingReplayClient()
+	conn := &connection{
+		server:  NewServer(ServerOptions{Factory: &countingFactory{}, Store: store, LoadConfig: stubConfigLoader(t, cfg, nil, nil)}),
+		hostCtx: context.Background(),
+		client:  client,
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), testTimeout)
+	defer cancel()
+	if _, err := conn.Initialize(ctx, sdk.InitializeRequest{ProtocolVersion: sdk.ProtocolVersion(sdk.WireProtocolVersion)}); err != nil {
+		t.Fatalf("Initialize() error = %v", err)
+	}
+	defer conn.closeAll(ctx)
+
+	start := make(chan struct{})
+	results := make(chan error, 2)
+	for range 2 {
+		go func() {
+			<-start
+			_, err := conn.LoadSession(ctx, sdk.LoadSessionRequest{
+				SessionId:  "thread-1",
+				Cwd:        root,
+				McpServers: []sdk.McpServer{},
+			})
+			results <- err
+		}()
+	}
+	close(start)
+	select {
+	case <-client.started:
+	case <-time.After(testTimeout):
+		t.Fatal("timed out waiting for replay to block")
+	}
+	client.unblock()
+
+	var succeeded, conflicts int
+	for range 2 {
+		select {
+		case err := <-results:
+			if err == nil {
+				succeeded++
+				continue
+			}
+			requireProtocolError(t, "concurrent load", err, -32600)
+			conflicts++
+		case <-time.After(testTimeout):
+			t.Fatal("timed out waiting for load result")
+		}
+	}
+	if succeeded != 1 || conflicts != 1 {
+		t.Fatalf("load results = %d succeeded, %d conflicted, want one of each", succeeded, conflicts)
+	}
+}
+
+type blockingReplayClient struct {
+	started     chan struct{}
+	release     chan struct{}
+	startOnce   sync.Once
+	releaseOnce sync.Once
+	mu          sync.Mutex
+	updates     []sdk.SessionNotification
+}
+
+func newBlockingReplayClient() *blockingReplayClient {
+	return &blockingReplayClient{
+		started: make(chan struct{}),
+		release: make(chan struct{}),
+	}
+}
+
+func (c *blockingReplayClient) SessionUpdate(_ context.Context, params sdk.SessionNotification) error {
+	c.mu.Lock()
+	c.updates = append(c.updates, params)
+	c.mu.Unlock()
+	first := false
+	c.startOnce.Do(func() { first = true })
+	if first {
+		close(c.started)
+		<-c.release
+	}
+	return nil
+}
+
+func (c *blockingReplayClient) unblock() {
+	c.releaseOnce.Do(func() { close(c.release) })
+}
+
+func (*blockingReplayClient) RequestPermission(context.Context, sdk.RequestPermissionRequest) (sdk.RequestPermissionResponse, error) {
+	return sdk.RequestPermissionResponse{}, errors.New("unexpected permission request")
+}
+
+func (*blockingReplayClient) ReadTextFile(context.Context, sdk.ReadTextFileRequest) (sdk.ReadTextFileResponse, error) {
+	return sdk.ReadTextFileResponse{}, errors.New("unexpected read request")
+}
+
+func (*blockingReplayClient) WriteTextFile(context.Context, sdk.WriteTextFileRequest) (sdk.WriteTextFileResponse, error) {
+	return sdk.WriteTextFileResponse{}, errors.New("unexpected write request")
+}

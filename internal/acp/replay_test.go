@@ -8,7 +8,9 @@ import (
 	sdk "github.com/caelis-labs/acp-go-sdk"
 
 	"github.com/luispabon/steiner/internal/agent"
+	"github.com/luispabon/steiner/internal/config"
 	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/prompt"
 )
 
 func collectReplayUpdates(t *testing.T, opts replayOptions) []sdk.SessionUpdate {
@@ -193,6 +195,14 @@ func TestReplayUpdatesUserTextStripsSyntheticBlocks(t *testing.T) {
 			name: "synthetic result-only message skipped",
 			msg:  agent.Message{Role: agent.MessageRoleUser, Source: agent.MessageSourceSubAgentResult, Content: "opaque"},
 		},
+		{
+			name: "runtime notice skipped",
+			msg:  agent.Message{Role: agent.MessageRoleUser, Source: agent.MessageSourceRuntimeNotice, Content: "turn budget notice"},
+		},
+		{
+			name: "skill replay skipped",
+			msg:  agent.Message{Role: agent.MessageRoleUser, Source: agent.MessageSourceSkillReplay, Content: "skill replay body"},
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -267,6 +277,74 @@ func TestReplayUpdatesCompactionModes(t *testing.T) {
 			t.Errorf("second compaction id = %q, want replay-compaction-2", got[3].CompactionSummaryChunk.CompactionId)
 		}
 	})
+}
+
+func TestReplayUpdatesToolCallWithoutResultFails(t *testing.T) {
+	t.Parallel()
+	args := map[string]any{"path": "a.go"}
+	messages := []agent.Message{
+		{Role: agent.MessageRoleAssistant, ToolCalls: []agent.ToolCall{{ID: "call-1", Name: "read", Arguments: args}}},
+	}
+	got := collectReplayUpdates(t, replayOptions{messages: messages})
+	want := []sdk.SessionUpdate{
+		wantToolStart(t, "call-1", "read", args, sdk.ToolCallStatusFailed),
+		wantToolFinish(t, "call-1", "read", "", missingToolResultText),
+	}
+	assertSessionUpdates(t, got, want)
+}
+
+func TestReplayUpdatesDeliveryBatchUserText(t *testing.T) {
+	t.Parallel()
+	completion := replayCompletion("code-1", "ok", "call-delegate", `{"output":"done"}`)
+	notice := prompt.ModeNotice(config.ExecutionModePlan) + "\n\n"
+	skill, _ := prompt.RenderSkillActivation("review", "Review body")
+	tests := []struct {
+		name             string
+		parts            agent.DeliveryParts
+		stripRequestText bool
+		want             []sdk.SessionUpdate
+	}{
+		{
+			name:  "result-only mode notice stays hidden",
+			parts: agent.DeliveryParts{ModeNotice: notice, Completions: []agent.SubAgentCompletion{completion}},
+		},
+		{
+			name:  "result-only skill block stays hidden",
+			parts: agent.DeliveryParts{SkillBlocks: []string{skill}, Completions: []agent.SubAgentCompletion{completion}},
+		},
+		{
+			name: "mixed batch replays only typed text",
+			parts: agent.DeliveryParts{
+				ModeNotice:  notice,
+				SkillBlocks: []string{skill},
+				Completions: []agent.SubAgentCompletion{completion},
+				UserText:    "typed question",
+			},
+			want: []sdk.SessionUpdate{sdk.UpdateUserMessageText("typed question")},
+		},
+		{
+			name: "legacy mixed batch splits delivery framing",
+			parts: agent.DeliveryParts{
+				ModeNotice:  notice,
+				SkillBlocks: []string{skill},
+				Completions: []agent.SubAgentCompletion{completion},
+				UserText:    "typed question",
+			},
+			stripRequestText: true,
+			want:             []sdk.SessionUpdate{sdk.UpdateUserMessageText("typed question")},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			msg := replayDeliveryMessage(t, tt.parts)
+			if tt.stripRequestText {
+				msg.RequestText = ""
+			}
+			got := collectReplayUpdates(t, replayOptions{messages: []agent.Message{msg}})
+			assertSessionUpdates(t, got, tt.want)
+		})
+	}
 }
 
 func TestReplayUpdatesStopsOnEmitError(t *testing.T) {

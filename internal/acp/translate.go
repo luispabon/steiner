@@ -303,6 +303,7 @@ func (s *updateSink) processEvent(event output.Event) {
 			return
 		}
 		if s.droppingReplay {
+			s.releaseActiveCall(event)
 			return
 		}
 	}

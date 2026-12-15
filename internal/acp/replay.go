@@ -18,6 +18,7 @@ const (
 	compactionReplayTitle  = "Context compacted"
 	compactionReplayDetail = 160
 	failedToolCallText     = "tool call failed"
+	missingToolResultText  = "No result recorded"
 )
 
 // replayOptions configures one stored-conversation replay. messages is the
@@ -60,7 +61,7 @@ type replayState struct {
 	opts          replayOptions
 	delegation    delegationReplayState
 	results       map[replayCallKey]agent.Message
-	delivered     map[string]delegationResult
+	delivered     map[replayCallKey]delegationResult
 	compactionSeq int
 }
 
@@ -69,20 +70,23 @@ func newReplayState(opts replayOptions) *replayState {
 	if delegation == nil {
 		delegation = newLedgerDelegationReplay(opts.messages, opts.ledger, opts.outputs)
 	}
+	paired, toolOwners := pairToolResults(opts.messages)
 	state := &replayState{
 		opts:       opts,
 		delegation: delegation,
-		results:    pairToolResultMessages(opts.messages),
-		delivered:  make(map[string]delegationResult),
+		results:    paired,
+		delivered:  make(map[replayCallKey]delegationResult),
 	}
 	// Delivered results arrive in later user messages than the delegation calls
 	// they finish, so resolve them first and render each call with its final
 	// status and summary at the call's own position.
+	index := newReplayOccurrenceIndex(opts.messages, opts.ledger, opts.outputs, toolOwners)
+	claimed := make(map[replayCallKey]bool)
 	for _, msg := range opts.messages {
 		if msg.Role != agent.MessageRoleUser {
 			continue
 		}
-		_, results, ok := agent.ParseDeliveryMessage(msg.Content)
+		results, ok := deliveryResults(msg)
 		if !ok {
 			continue
 		}
@@ -91,10 +95,35 @@ func newReplayState(opts replayOptions) *replayState {
 			if !ok {
 				continue
 			}
-			state.delivered[resolved.callID] = resolved
+			key, ok := index.resolve(result, resolved.callID, claimed)
+			if !ok {
+				continue
+			}
+			claimed[key] = true
+			state.delivered[key] = resolved
 		}
 	}
 	return state
+}
+
+// deliveryResults parses the runtime-delivered sub-agent results carried by a
+// user message. The user's typed text (RequestText) is removed first so an
+// envelope written by the user never counts as a delivery.
+func deliveryResults(msg agent.Message) ([]agent.DeliveredResult, bool) {
+	if msg.RequestText == "" {
+		_, results, ok := agent.ParseDeliveryMessage(msg.Content)
+		return results, ok
+	}
+	index := strings.LastIndex(msg.Content, msg.RequestText)
+	if index < 0 {
+		return nil, false
+	}
+	runtime := strings.TrimSuffix(strings.TrimSuffix(msg.Content[:index], "\n\n"), "\n")
+	if strings.TrimSpace(runtime) == "" {
+		return nil, false
+	}
+	_, results, ok := agent.ParseDeliveryMessage(runtime)
+	return results, ok
 }
 
 func (r *replayState) run() error {
@@ -137,18 +166,19 @@ func (r *replayState) emitUserMessage(msg agent.Message) error {
 
 // replayUserText returns the user's own words from a stored user message.
 // RequestText carries them verbatim; older messages fall back to the delivery
-// parser, and synthetic result-only messages carry none.
+// parser and block splitter, and synthetic messages carry none.
 func replayUserText(msg agent.Message) string {
+	if !agent.IsRealUserMessage(msg) {
+		return ""
+	}
 	if msg.RequestText != "" {
 		return msg.RequestText
 	}
+	content := msg.Content
 	if userText, _, ok := agent.ParseDeliveryMessage(msg.Content); ok {
-		return userText
+		content = userText
 	}
-	if msg.Source == agent.MessageSourceSubAgentResult {
-		return ""
-	}
-	rest := prompt.SplitMessageBlocks(msg.Content).Rest
+	rest := prompt.SplitMessageBlocks(content).Rest
 	if strings.TrimSpace(rest) == "" {
 		return ""
 	}
@@ -171,7 +201,7 @@ func (r *replayState) emitAssistantMessage(messageIndex int, msg agent.Message) 
 		if paired, ok := r.results[replayCallKey{messageIndex: messageIndex, callIndex: callIndex}]; ok {
 			result = &paired
 		}
-		delivered, hasDelivered := r.delivered[call.ID]
+		delivered, hasDelivered := r.delivered[replayCallKey{messageIndex: messageIndex, callIndex: callIndex}]
 		if err := r.emitToolCall(call, result, delivered, hasDelivered); err != nil {
 			return err
 		}
@@ -212,8 +242,9 @@ type toolCallOutcome struct {
 }
 
 func resolveToolCallOutcome(result *agent.Message, delivered delegationResult, hasDelivered bool) toolCallOutcome {
-	outcome := toolCallOutcome{status: sdk.ToolCallStatusCompleted}
+	outcome := toolCallOutcome{status: sdk.ToolCallStatusFailed, failure: missingToolResultText}
 	if result != nil {
+		outcome = toolCallOutcome{status: sdk.ToolCallStatusCompleted}
 		if err := toolResultError(result.Content); err != nil {
 			outcome = toolCallOutcome{status: sdk.ToolCallStatusFailed, failure: err.Error()}
 		} else {
@@ -248,11 +279,13 @@ func toolResultError(content string) error {
 	return envelope.Error
 }
 
-// pairToolResultMessages pairs each assistant tool call with the tool message
-// answering it. Repeated call IDs pair in transcript order.
-func pairToolResultMessages(messages []agent.Message) map[replayCallKey]agent.Message {
+// pairToolResults pairs each assistant tool call with the tool message
+// answering it and returns the occurrence that owns each paired tool message.
+// Repeated call IDs pair in transcript order.
+func pairToolResults(messages []agent.Message) (map[replayCallKey]agent.Message, map[int]replayCallKey) {
 	queues := make(map[string][]replayCallKey)
 	results := make(map[replayCallKey]agent.Message)
+	owners := make(map[int]replayCallKey)
 	for messageIndex, msg := range messages {
 		switch msg.Role {
 		case agent.MessageRoleAssistant:
@@ -271,11 +304,111 @@ func pairToolResultMessages(messages []agent.Message) map[replayCallKey]agent.Me
 			if len(queue) == 0 {
 				continue
 			}
-			results[queue[0]] = msg
+			key := queue[0]
+			results[key] = msg
+			owners[messageIndex] = key
 			queues[msg.ToolCallID] = queue[1:]
 		}
 	}
-	return results
+	return results, owners
+}
+
+// replayOccurrenceIndex maps a delivered result onto the assistant tool call
+// occurrence it finishes, so repeated provider call IDs do not share a
+// delivery. Admissions identify an occurrence directly; the ledger and output
+// ledger bridge the batch when an admission carries no agent ID.
+type replayOccurrenceIndex struct {
+	byCallID     map[string][]replayCallKey
+	byAgent      map[string]replayCallKey
+	byBatch      map[string][]replayCallKey
+	batchByAgent map[string]string
+	callIDByKey  map[replayCallKey]string
+}
+
+func newReplayOccurrenceIndex(messages []agent.Message, ledger []agent.SubAgentLedgerEntry, outputs *agent.SubAgentOutputLedger, toolOwners map[int]replayCallKey) replayOccurrenceIndex {
+	index := replayOccurrenceIndex{
+		byCallID:     make(map[string][]replayCallKey),
+		byAgent:      make(map[string]replayCallKey),
+		byBatch:      make(map[string][]replayCallKey),
+		batchByAgent: make(map[string]string),
+		callIDByKey:  make(map[replayCallKey]string),
+	}
+	index.indexCallOccurrences(messages)
+	index.indexAdmissions(messages, toolOwners)
+	index.indexAgentBatches(ledger, outputs)
+	return index
+}
+
+func (i *replayOccurrenceIndex) indexCallOccurrences(messages []agent.Message) {
+	for messageIndex, msg := range messages {
+		if msg.Role != agent.MessageRoleAssistant {
+			continue
+		}
+		for callIndex, call := range msg.ToolCalls {
+			if call.ID == "" {
+				continue
+			}
+			key := replayCallKey{messageIndex: messageIndex, callIndex: callIndex}
+			i.byCallID[call.ID] = append(i.byCallID[call.ID], key)
+			i.callIDByKey[key] = call.ID
+		}
+	}
+}
+
+func (i *replayOccurrenceIndex) indexAdmissions(messages []agent.Message, toolOwners map[int]replayCallKey) {
+	for messageIndex, msg := range messages {
+		if msg.Role != agent.MessageRoleTool || msg.DelegationAdmission == nil {
+			continue
+		}
+		owner, ok := toolOwners[messageIndex]
+		if !ok {
+			continue
+		}
+		admission := msg.DelegationAdmission
+		if admission.AgentID != "" {
+			i.byAgent[admission.AgentID] = owner
+		}
+		if admission.BatchID != "" {
+			i.byBatch[admission.BatchID] = append(i.byBatch[admission.BatchID], owner)
+		}
+	}
+}
+
+func (i *replayOccurrenceIndex) indexAgentBatches(ledger []agent.SubAgentLedgerEntry, outputs *agent.SubAgentOutputLedger) {
+	for _, entry := range ledger {
+		if entry.AgentID != "" && entry.BatchID != "" {
+			i.batchByAgent[entry.AgentID] = entry.BatchID
+		}
+	}
+	if outputs == nil {
+		return
+	}
+	for _, record := range outputs.Records {
+		if record.AgentID != "" && record.BatchID != "" {
+			i.batchByAgent[record.AgentID] = record.BatchID
+		}
+	}
+}
+
+// resolve picks the occurrence for one delivered result, preferring an
+// admission match by agent or batch and falling back to call-ID order.
+func (i replayOccurrenceIndex) resolve(result agent.DeliveredResult, callID string, claimed map[replayCallKey]bool) (replayCallKey, bool) {
+	if owner, ok := i.byAgent[result.AgentID]; ok && !claimed[owner] && i.callIDByKey[owner] == callID {
+		return owner, true
+	}
+	if batch := i.batchByAgent[result.AgentID]; batch != "" {
+		for _, key := range i.byBatch[batch] {
+			if !claimed[key] && i.callIDByKey[key] == callID {
+				return key, true
+			}
+		}
+	}
+	for _, key := range i.byCallID[callID] {
+		if !claimed[key] {
+			return key, true
+		}
+	}
+	return replayCallKey{}, false
 }
 
 // summaryRunEnd returns the index after the contiguous run of summary messages

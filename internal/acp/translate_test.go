@@ -601,6 +601,24 @@ func TestUpdateSinkSuppressReplay(t *testing.T) {
 	})
 }
 
+func TestUpdateSinkSuppressReplayReleasesActiveCalls(t *testing.T) {
+	t.Parallel()
+	client := &fakeUpdateClient{}
+	sink := newTestUpdateSink(t, updateSinkOptions{client: client, suppressReplay: true})
+	sink.Emit(output.NewReplayStartedEvent())
+	sink.Emit(output.NewToolCallStartedEvent(1, "mutate", "replayed-call", nil))
+	sink.Emit(output.NewToolCallFinishedEvent(1, "mutate", "replayed-call", "ok", nil))
+	sink.Emit(output.NewReplayFinishedEvent())
+	flushUpdateSink(t, sink)
+
+	if got := client.recorded(); len(got) != 0 {
+		t.Fatalf("suppressed replay produced %d updates, want none", len(got))
+	}
+	if active, diffs := updateSinkTrackingCounts(sink); active != 0 || diffs != 0 {
+		t.Fatalf("tracking after suppressed replay = active %d diffs %d, want none", active, diffs)
+	}
+}
+
 func TestUpdateSinkScopedEventRouting(t *testing.T) {
 	t.Parallel()
 	scopedEvent := output.WithAgentScope(
