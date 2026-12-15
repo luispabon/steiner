@@ -37,7 +37,12 @@ func wiringHandoffDecisions(rec *wiringRecordingActions) []string {
 func TestProtocolHandoffAcceptContinuesOwner(t *testing.T) {
 	root := raceSingleRoot(t)
 	client := newWiringClient()
-	client.setPermission(func(context.Context, sdk.RequestPermissionRequest) (sdk.RequestPermissionResponse, error) {
+	acceptPermission := newRaceGate()
+	t.Cleanup(acceptPermission.release)
+	client.setPermission(func(ctx context.Context, _ sdk.RequestPermissionRequest) (sdk.RequestPermissionResponse, error) {
+		if !acceptPermission.wait(ctx) {
+			return sdk.RequestPermissionResponse{}, ctx.Err()
+		}
 		return trustSelectedResponse(string(handoffAllowProposedOption)), nil
 	})
 	lives := make(chan *wiringLive, 1)
@@ -91,6 +96,7 @@ func TestProtocolHandoffAcceptContinuesOwner(t *testing.T) {
 	}
 
 	requests := client.waitPermissionRequests(t, 1)
+	acceptPermission.release()
 	req := requests[0]
 	if req.SessionId != sess.SessionId {
 		t.Errorf("handoff permission session id = %q, want %q", req.SessionId, sess.SessionId)
