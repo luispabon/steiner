@@ -1,0 +1,154 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"strings"
+	"syscall"
+
+	"github.com/spf13/cobra"
+
+	"github.com/luispabon/steiner/internal/acp"
+	"github.com/luispabon/steiner/internal/config"
+	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/session"
+)
+
+// newACPCommand returns the stdio-only Agent Client Protocol server command.
+func newACPCommand(flags *cliFlags) *cobra.Command {
+	return &cobra.Command{
+		Use:   "acp",
+		Short: "Serve the Agent Client Protocol over stdio",
+		Long:  "Serve the Agent Client Protocol (ACP) on stdio. Standard output carries protocol messages only; diagnostics go to standard error or the configured log file.",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			return runACPCommand(cmd, flags)
+		},
+	}
+}
+
+func runACPCommand(cmd *cobra.Command, flags *cliFlags) error {
+	baseFlags := cloneACPCliFlags(flags)
+
+	logger, closeLogger, err := configureACPLogger(cmd.ErrOrStderr(), &baseFlags)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if closeLogger != nil {
+			// Best effort: the protocol exchange is already over.
+			_ = closeLogger()
+		}
+	}()
+
+	homeDir, err := os.UserHomeDir()
+	if err != nil {
+		return fmt.Errorf("get home dir: %w", err)
+	}
+	store, err := session.NewStore(filepath.Join(homeDir, ".config", "steiner", "sessions"))
+	if err != nil {
+		return fmt.Errorf("load session store: %w", err)
+	}
+
+	ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	srv := acp.NewServer(acp.ServerOptions{
+		Factory:          &acpSessionFactory{flags: &baseFlags},
+		Store:            store,
+		LoadConfig:       acpConfigLoader(cmd, &baseFlags),
+		Version:          version,
+		Logger:           logger,
+		TrustProcessWide: acpTrustProcessWide(&baseFlags),
+	})
+	err = srv.Serve(ctx, cmd.InOrStdin(), cmd.OutOrStdout())
+	if err != nil && errors.Is(err, context.Canceled) {
+		return nil
+	}
+	return err
+}
+
+// configureACPLogger installs the single process-wide slog handler. The ACP
+// stream never carries logs, so diagnostics go to stderr or, when --log-file is
+// set, the sibling slog file shared with session logging.
+func configureACPLogger(stderr io.Writer, flags *cliFlags) (*slog.Logger, func() error, error) {
+	w := stderr
+	var closer func() error
+	if logFile := strings.TrimSpace(flags.logFile); logFile != "" {
+		fileWriter, closeFile, err := runtimeSlogWriter(logFile)
+		if err != nil {
+			return nil, nil, err
+		}
+		w, closer = fileWriter, closeFile
+	}
+	level := "info"
+	if flags.verbose {
+		level = "debug"
+	}
+	output.ConfigureLogger(w, level)
+	return slog.Default(), closer, nil
+}
+
+// acpTrustProcessWide honors the CLI project-trust escape hatches for the whole
+// ACP process.
+func acpTrustProcessWide(flags *cliFlags) bool {
+	return flags.trustProjectConfig || envTruthy(os.Getenv(trustProjectConfigEnv))
+}
+
+// acpConfigLoader loads configuration anchored at root with the trust decision
+// the ACP server resolved for that session.
+func acpConfigLoader(cmd *cobra.Command, flags *cliFlags) func(root string, trust config.ProjectTrust) (config.Config, error) {
+	return func(root string, trust config.ProjectTrust) (config.Config, error) {
+		trustCopy := trust
+		return loadCLIConfigWithTrustOverride(cmd, flags, runtimeConfigOverrides(flags, ""), &trustCopy, root)
+	}
+}
+
+func cloneACPCliFlags(flags *cliFlags) cliFlags {
+	if flags == nil {
+		return cliFlags{}
+	}
+	copied := *flags
+	copied.set = append([]string(nil), flags.set...)
+	return copied
+}
+
+// acpSessionFactory adapts an ACP session spec into a headless steiner host.
+type acpSessionFactory struct {
+	flags *cliFlags
+}
+
+var _ acp.SessionFactory = (*acpSessionFactory)(nil)
+
+func (f *acpSessionFactory) Build(ctx context.Context, spec acp.SessionSpec) (acp.SessionHost, error) {
+	flags := cloneACPCliFlags(f.flags)
+	host, err := buildSessionHost(ctx, &flags, acpRuntimeOptionsForSession(spec))
+	if err != nil {
+		return nil, err
+	}
+	return host, nil
+}
+
+func acpRuntimeOptionsForSession(spec acp.SessionSpec) runtimeOptions {
+	trust := spec.ConfigTrust
+	return runtimeOptions{
+		ProjectRoot:           spec.ProjectRoot,
+		WorkDir:               spec.ProjectRoot,
+		ExtraRoots:            spec.ExtraRoots,
+		ExtraMCPServers:       spec.MCPServers,
+		ConfigTrust:           &trust,
+		ToolEnvOptions:        spec.ToolEnvOptions,
+		Events:                spec.Events,
+		HandleRunSignals:      false,
+		ConfigureGlobalLogger: false,
+		NoteGlobalResume:      false,
+		ThreadID:              spec.ThreadID,
+		ResumeSessionID:       spec.ResumeSessionID,
+	}
+}

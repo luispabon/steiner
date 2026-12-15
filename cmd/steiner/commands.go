@@ -70,6 +70,7 @@ func newRootCommand() *cobra.Command {
 	rootCmd.Flag("resume").NoOptDefVal = resumeListValue
 
 	rootCmd.AddCommand(newVersionCommand())
+	rootCmd.AddCommand(newACPCommand(flags))
 	rootCmd.AddCommand(newConfigCommand(flags))
 	rootCmd.AddCommand(newToolsCommand(flags))
 	rootCmd.AddCommand(newSkillsCommand(flags))
