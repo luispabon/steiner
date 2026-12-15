@@ -748,6 +748,172 @@ func TestSettleWorkflowHandoffDriverBusyRefusalPreservesConversation(t *testing.
 	}
 }
 
+func TestSettleWorkflowHandoffAcceptedSkillWarningIsNotLaunchFailure(t *testing.T) {
+	t.Parallel()
+	loadErr := errors.New("skill body unreadable")
+	var mu sync.Mutex
+	var userInputs []output.UserInputEvent
+	runner := &recordingRunner{}
+	s := testNewSession(t, Dependencies{
+		SessionStore: newMockSessionStore(),
+		Config:       handoffSettlementConfig(),
+		Runner:       runner,
+		SkillNames:   []string{"review"},
+		SkillLoader:  &fakeSkillLoader{errs: map[string]error{"review": loadErr}},
+		BaseEvents: output.SinkFunc(func(event output.Event) {
+			payload, ok := event.Payload.(output.UserInputEvent)
+			if !ok {
+				return
+			}
+			mu.Lock()
+			userInputs = append(userInputs, payload)
+			mu.Unlock()
+		}),
+	})
+	seedConversation(s, []agent.Message{userMsg("old context")}, lineageOf(userMsg("old context")))
+	oldID := s.SessionID()
+
+	err := s.SettleWorkflowHandoff(context.Background(), WorkflowHandoffLaunch{
+		Next: "review", Target: "plans/step", ModelAlias: "selected", SubmissionID: "skill-1",
+	})
+	if err == nil {
+		t.Fatal("SettleWorkflowHandoff = nil, want the queued skill warning")
+	}
+	var handoffErr *WorkflowHandoffError
+	if errors.As(err, &handoffErr) {
+		t.Fatalf("error = %v, want the accepted-launch warning instead of a stage failure", err)
+	}
+	var warning *WorkflowHandoffLaunchWarning
+	if !errors.As(err, &warning) {
+		t.Fatalf("error = %v (%T), want *WorkflowHandoffLaunchWarning", err, err)
+	}
+	if !warning.Cleared || !warning.ModelSwitched {
+		t.Fatalf("warning = %+v, want the cleared and switched launch metadata", warning)
+	}
+	var queued *SkillInvocationQueuedError
+	if !errors.As(err, &queued) {
+		t.Fatalf("error = %v, want to keep the queued warning matchable", err)
+	}
+	if !errors.Is(err, loadErr) {
+		t.Fatalf("error = %v, want to wrap the skill load cause", err)
+	}
+	if got, want := err.Error(), "workflow handoff launch accepted with warnings: skill invocation queued with warnings: load skill review: skill body unreadable"; got != want {
+		t.Fatalf("error text = %q, want %q", got, want)
+	}
+
+	waitSettled(t, s)
+	if s.SessionID() == oldID {
+		t.Fatal("accepted warning launch did not keep the cleared identity")
+	}
+	if got := s.CurrentModelAlias(); got != "selected" {
+		t.Fatalf("model = %q, want selected", got)
+	}
+	if got := s.Mode(); got != config.ExecutionModeBuild {
+		t.Fatalf("mode = %q, want build after the skill invocation", got)
+	}
+	if len(runner.convos) != 1 {
+		t.Fatalf("runner calls = %d, want the prompt queued once", len(runner.convos))
+	}
+	if got := runner.lastUserContent(t); !strings.Contains(got, "/review plans/step") {
+		t.Fatalf("submitted content = %q, want the literal slash text", got)
+	}
+	if conversationContains(s.Conversation(), "old context") {
+		t.Fatalf("old conversation survived the accepted warning launch: %+v", s.Conversation())
+	}
+	mu.Lock()
+	gotInputs := slices.Clone(userInputs)
+	mu.Unlock()
+	if len(gotInputs) != 1 || gotInputs[0].SubmissionID != "skill-1" {
+		t.Fatalf("user input acknowledgements = %+v, want one with the invocation ID", gotInputs)
+	}
+}
+
+func TestWorkflowHandoffLaunchErrorClassification(t *testing.T) {
+	t.Parallel()
+	loadErr := errors.New("load skill review: missing")
+	submitErr := errors.New("submit prompt refused")
+	queued := classifySkillInvocationErrors([]error{loadErr}, nil)
+	tests := []struct {
+		name         string
+		err          error
+		wantWarning  bool
+		wantSwitched bool
+		wantErr      error
+		wantStage    WorkflowHandoffStage
+	}{
+		{
+			name:        "queued skill warning without model switch",
+			err:         queued,
+			wantWarning: true,
+			wantErr:     loadErr,
+		},
+		{
+			name:         "queued skill warning after model switch",
+			err:          queued,
+			wantWarning:  true,
+			wantSwitched: true,
+			wantErr:      loadErr,
+		},
+		{
+			name:      "submit refusal stays a launch failure",
+			err:       submitErr,
+			wantErr:   submitErr,
+			wantStage: WorkflowHandoffStageLaunch,
+		},
+		{
+			name:      "skill warning joined with a submit refusal stays a launch failure",
+			err:       classifySkillInvocationErrors([]error{loadErr}, submitErr),
+			wantErr:   submitErr,
+			wantStage: WorkflowHandoffStageLaunch,
+		},
+		{
+			name:      "cancellation stays a launch failure",
+			err:       context.Canceled,
+			wantErr:   context.Canceled,
+			wantStage: WorkflowHandoffStageLaunch,
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			err := workflowHandoffLaunchError(tc.err, tc.wantSwitched)
+			var warning *WorkflowHandoffLaunchWarning
+			gotWarning := errors.As(err, &warning)
+			if gotWarning != tc.wantWarning {
+				t.Fatalf("errors.As(*WorkflowHandoffLaunchWarning) = %v, want %v (error %v)", gotWarning, tc.wantWarning, err)
+			}
+			var handoffErr *WorkflowHandoffError
+			gotStage := errors.As(err, &handoffErr)
+			if gotStage != !tc.wantWarning {
+				t.Fatalf("errors.As(*WorkflowHandoffError) = %v, want %v (error %v)", gotStage, !tc.wantWarning, err)
+			}
+			if !errors.Is(err, tc.wantErr) {
+				t.Fatalf("error = %v, want to match %v", err, tc.wantErr)
+			}
+			if tc.wantWarning {
+				if !warning.Cleared || warning.ModelSwitched != tc.wantSwitched {
+					t.Fatalf("warning = %+v, want cleared with model switched %v", warning, tc.wantSwitched)
+				}
+				return
+			}
+			if handoffErr.Stage != tc.wantStage || !handoffErr.Cleared || handoffErr.ModelSwitched != tc.wantSwitched {
+				t.Fatalf("handoff error = %+v, want stage %q after clear with model switched %v", handoffErr, tc.wantStage, tc.wantSwitched)
+			}
+		})
+	}
+}
+
+func TestWorkflowHandoffLaunchWarningWithoutCause(t *testing.T) {
+	t.Parallel()
+	err := &WorkflowHandoffLaunchWarning{}
+	if got, want := err.Error(), "workflow handoff launch accepted with warnings"; got != want {
+		t.Fatalf("Error() = %q, want %q", got, want)
+	}
+	if err.Unwrap() != nil {
+		t.Fatalf("Unwrap() = %v, want nil", err.Unwrap())
+	}
+}
+
 func TestWorkflowHandoffErrorMessageIncludesStage(t *testing.T) {
 	t.Parallel()
 	cause := errors.New("boom")
