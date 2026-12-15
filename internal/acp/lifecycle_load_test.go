@@ -1,0 +1,481 @@
+package acp
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	sdk "github.com/caelis-labs/acp-go-sdk"
+
+	"github.com/luispabon/steiner/internal/agent"
+	"github.com/luispabon/steiner/internal/config"
+	"github.com/luispabon/steiner/internal/interactive"
+	"github.com/luispabon/steiner/internal/session"
+)
+
+// assertWireUpdates compares replayed updates after their client wire
+// round-trip, where empty values marshal the same as omitted ones.
+func assertWireUpdates(t *testing.T, got, want []sdk.SessionUpdate) {
+	t.Helper()
+	if len(got) != len(want) {
+		t.Fatalf("update count = %d, want %d", len(got), len(want))
+	}
+	for i := range want {
+		gotJSON, err := json.Marshal(got[i])
+		if err != nil {
+			t.Fatalf("marshal got[%d]: %v", i, err)
+		}
+		wantJSON, err := json.Marshal(want[i])
+		if err != nil {
+			t.Fatalf("marshal want[%d]: %v", i, err)
+		}
+		if string(gotJSON) != string(wantJSON) {
+			t.Errorf("update[%d] = %s, want %s", i, gotJSON, wantJSON)
+		}
+	}
+}
+
+type loadTestClient struct {
+	mu          sync.Mutex
+	updates     []sdk.SessionNotification
+	changed     chan struct{}
+	first       chan struct{}
+	release     chan struct{}
+	releaseOnce sync.Once
+}
+
+func newLoadTestClient() *loadTestClient {
+	return &loadTestClient{
+		changed: make(chan struct{}),
+		first:   make(chan struct{}),
+		release: make(chan struct{}),
+	}
+}
+
+func (c *loadTestClient) RequestPermission(context.Context, sdk.RequestPermissionRequest) (sdk.RequestPermissionResponse, error) {
+	return sdk.RequestPermissionResponse{}, errors.New("unexpected permission request")
+}
+
+func (c *loadTestClient) SessionUpdate(_ context.Context, params sdk.SessionNotification) error {
+	c.mu.Lock()
+	c.updates = append(c.updates, params)
+	first := len(c.updates) == 1
+	close(c.changed)
+	c.changed = make(chan struct{})
+	c.mu.Unlock()
+	if first {
+		close(c.first)
+		<-c.release
+	}
+	return nil
+}
+
+func (c *loadTestClient) unblock() {
+	c.releaseOnce.Do(func() { close(c.release) })
+}
+
+func (c *loadTestClient) snapshot() []sdk.SessionNotification {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return slices.Clone(c.updates)
+}
+
+func (c *loadTestClient) awaitUpdate(t *testing.T, what string, pred func(sdk.SessionUpdate) bool) sdk.SessionNotification {
+	t.Helper()
+	deadline := time.After(testTimeout)
+	for {
+		for _, notification := range c.snapshot() {
+			if pred(notification.Update) {
+				return notification
+			}
+		}
+		c.mu.Lock()
+		changed := c.changed
+		c.mu.Unlock()
+		select {
+		case <-changed:
+		case <-deadline:
+			t.Fatalf("timed out waiting for %s", what)
+			return sdk.SessionNotification{}
+		}
+	}
+}
+
+func saveLoadRecord(t *testing.T, store *session.Store, record session.Session) {
+	t.Helper()
+	if record.CreatedAt.IsZero() {
+		record.CreatedAt = record.UpdatedAt
+	}
+	if err := store.Save(record); err != nil {
+		t.Fatalf("Save(%s) error = %v", record.ID, err)
+	}
+}
+
+func loadFixtureLineage(messages []agent.Message) agent.ConversationLineage {
+	return agent.ConversationLineage{
+		Generations:      []agent.ConversationGeneration{{ID: 1, Messages: messages}},
+		NextGenerationID: 2,
+	}
+}
+
+func loadReplayFixture(t *testing.T) ([]agent.Message, []agent.SubAgentLedgerEntry, []sdk.SessionUpdate) {
+	t.Helper()
+	readArgs := map[string]any{"path": "a.go"}
+	delegateArgs := map[string]any{"objective": "do work"}
+	completion := replayCompletion("code-1", "ok", "call-delegate", `{"output":"finished","status":"ok"}`)
+	messages := []agent.Message{
+		{Role: agent.MessageRoleUser, Content: "hello", RequestText: "hello"},
+		{
+			Role:             agent.MessageRoleAssistant,
+			Content:          "answer",
+			ReasoningContent: "thinking",
+			ToolCalls:        []agent.ToolCall{{ID: "call-read", Name: "read", Arguments: readArgs}},
+		},
+		{Role: agent.MessageRoleTool, ToolCallID: "call-read", Name: "read", Content: "package a"},
+		{Role: agent.MessageRoleAssistant, ToolCalls: []agent.ToolCall{{ID: "call-delegate", Name: "sub_agent", Arguments: delegateArgs}}},
+		{Role: agent.MessageRoleTool, ToolCallID: "call-delegate", Name: "sub_agent", Content: `{"ok":true,"result":{"status":"running"}}`},
+		replayDeliveryMessage(t, agent.DeliveryParts{Completions: []agent.SubAgentCompletion{completion}}),
+		{Role: agent.MessageRoleAssistant, Content: "done"},
+	}
+	ledger := []agent.SubAgentLedgerEntry{{AgentID: "code-1", ParentCallID: "call-delegate", BatchID: "batch-1"}}
+	want := []sdk.SessionUpdate{
+		sdk.UpdateUserMessageText("hello"),
+		sdk.UpdateAgentThoughtText("thinking"),
+		sdk.UpdateAgentMessageText("answer"),
+		wantToolStart(t, "call-read", "read", readArgs, sdk.ToolCallStatusCompleted),
+		wantToolFinish(t, "call-read", "read", "package a", ""),
+		wantToolStart(t, "call-delegate", "sub_agent", delegateArgs, sdk.ToolCallStatusCompleted),
+		wantToolFinish(t, "call-delegate", "sub_agent", `{"output":"finished","status":"ok"}`, ""),
+		sdk.UpdateAgentMessageText("done"),
+	}
+	return messages, ledger, want
+}
+
+func TestLoadSessionReplaysLatestRecordBeforeResponse(t *testing.T) {
+	root, rootAlias := testLifecycleRoot(t)
+	canonicalRoot := mustEvalSymlinks(t, root)
+	store, err := session.NewStore(t.TempDir())
+	if err != nil {
+		t.Fatalf("NewStore() error = %v", err)
+	}
+	base := time.Date(2026, 7, 1, 12, 0, 0, 0, time.UTC)
+	messages, ledger, want := loadReplayFixture(t)
+	saveLoadRecord(t, store, session.Session{
+		ID:          "thread-record-old",
+		ThreadID:    "thread-1",
+		ProjectRoot: canonicalRoot,
+		CreatedAt:   base.Add(-time.Hour),
+		UpdatedAt:   base.Add(-time.Hour),
+		Title:       "Old",
+		Lineage: loadFixtureLineage([]agent.Message{
+			{Role: agent.MessageRoleUser, Content: "stale question", RequestText: "stale question"},
+			{Role: agent.MessageRoleAssistant, Content: "stale answer"},
+		}),
+	})
+	saveLoadRecord(t, store, session.Session{
+		ID:             "thread-record-new",
+		ThreadID:       "thread-1",
+		ProjectRoot:    canonicalRoot,
+		CreatedAt:      base.Add(-time.Minute),
+		UpdatedAt:      base,
+		Title:          "Loaded thread",
+		Mode:           string(config.ExecutionModePlan),
+		ModelRef:       "slow",
+		Lineage:        loadFixtureLineage(messages),
+		SubAgentLedger: ledger,
+	})
+
+	cfg := configOptionTestConfig(nil)
+	factory := &countingFactory{}
+	loadSkills := func(context.Context, string, config.Config) ([]SkillInfo, error) {
+		return []SkillInfo{
+			{Name: "review", Description: "Review changes"},
+			{Name: "plan", Description: "Plan work"},
+		}, nil
+	}
+	opts := ServerOptions{
+		Factory:    factory,
+		Store:      store,
+		LoadConfig: stubConfigLoader(t, cfg, nil, nil),
+		LoadSkills: loadSkills,
+	}
+	client := newLoadTestClient()
+	sdkClient, conn, _, _ := startLifecyclePipe(t, opts, client)
+	initializeLifecycleClient(t, sdkClient)
+	ctx, cancel := context.WithTimeout(context.Background(), testTimeout)
+	defer cancel()
+
+	type loadResult struct {
+		resp sdk.LoadSessionResponse
+		err  error
+	}
+	loadCh := make(chan loadResult, 1)
+	go func() {
+		resp, err := sdkClient.LoadSession(ctx, sdk.LoadSessionRequest{
+			SessionId:  "thread-1",
+			Cwd:        rootAlias,
+			McpServers: []sdk.McpServer{},
+		})
+		loadCh <- loadResult{resp: resp, err: err}
+	}()
+
+	select {
+	case <-client.first:
+	case <-time.After(testTimeout):
+		t.Fatal("timed out waiting for the first replay update")
+	}
+	select {
+	case res := <-loadCh:
+		t.Fatalf("LoadSession returned before replay updates were delivered: %+v", res)
+	default:
+	}
+	client.unblock()
+
+	var res loadResult
+	select {
+	case res = <-loadCh:
+	case <-time.After(testTimeout):
+		t.Fatal("timed out waiting for LoadSession")
+	}
+	if res.err != nil {
+		t.Fatalf("LoadSession() error = %v", res.err)
+	}
+	if factory.calls.Load() != 0 {
+		t.Errorf("factory Build calls = %d, want 0 for a lazy load", factory.calls.Load())
+	}
+
+	var replay []sdk.SessionNotification
+	for _, notification := range client.snapshot() {
+		if notification.SessionId != "thread-1" {
+			t.Errorf("replay notification session id = %q, want thread-1", notification.SessionId)
+		}
+		if notification.Update.AvailableCommandsUpdate != nil {
+			continue
+		}
+		replay = append(replay, notification)
+	}
+	assertWireUpdates(t, notificationUpdates(replay), want)
+
+	commands := client.awaitUpdate(t, "available_commands_update", func(update sdk.SessionUpdate) bool {
+		return update.AvailableCommandsUpdate != nil
+	})
+	var names []string
+	for _, command := range commands.Update.AvailableCommandsUpdate.AvailableCommands {
+		names = append(names, command.Name)
+	}
+	wantCommands := []string{"plan", "review", commandCompact, commandStop, commandCancelSubagents, commandProfile, commandModel}
+	if !slices.Equal(names, wantCommands) {
+		t.Errorf("available commands = %v, want %v", names, wantCommands)
+	}
+
+	if res.resp.Modes == nil || res.resp.Modes.CurrentModeId != sdk.SessionModeId(config.ExecutionModePlan) {
+		t.Errorf("LoadSession() Modes = %+v, want current plan", res.resp.Modes)
+	}
+	assertConfigOptionIDs(t, res.resp.ConfigOptions, configOptionMode, configOptionModel, configOptionProfile, configOptionOrchestration)
+	assertConfigOptionCurrent(t, res.resp.ConfigOptions, configOptionMode, sdk.SessionConfigValueId(config.ExecutionModePlan))
+	assertConfigOptionCurrent(t, res.resp.ConfigOptions, configOptionModel, "slow")
+
+	desc, ok := conn.registry.lookup("thread-1")
+	if !ok {
+		t.Fatal("session thread-1 not registered after load")
+	}
+	if got := desc.resumeSessionID(); got != "thread-record-new" {
+		t.Errorf("descriptor resumeSessionID = %q, want latest record", got)
+	}
+	if desc.sessionHost() != nil {
+		t.Error("descriptor has a session host after session/load, want lazy nil host")
+	}
+	if got := desc.configCoord.store.pendingCount(); got != 0 {
+		t.Errorf("seeded config options registered %d pending selections, want 0", got)
+	}
+	if !desc.suppressHostReplay {
+		t.Error("descriptor suppressHostReplay = false, want true after load")
+	}
+}
+
+func TestLoadSessionFirstPromptResumesLatestRecord(t *testing.T) {
+	canonicalRoot := raceSingleRoot(t)
+	store, err := session.NewStore(t.TempDir())
+	if err != nil {
+		t.Fatalf("NewStore() error = %v", err)
+	}
+	base := time.Date(2026, 7, 2, 12, 0, 0, 0, time.UTC)
+	saveLoadRecord(t, store, session.Session{
+		ID:          "thread-record-old",
+		ThreadID:    "thread-1",
+		ProjectRoot: canonicalRoot,
+		CreatedAt:   base.Add(-time.Hour),
+		UpdatedAt:   base.Add(-time.Hour),
+		Lineage: loadFixtureLineage([]agent.Message{
+			{Role: agent.MessageRoleUser, Content: "stale question", RequestText: "stale question"},
+			{Role: agent.MessageRoleAssistant, Content: "stale answer"},
+		}),
+	})
+	saveLoadRecord(t, store, session.Session{
+		ID:          "thread-record-new",
+		ThreadID:    "thread-1",
+		ProjectRoot: canonicalRoot,
+		CreatedAt:   base.Add(-time.Minute),
+		UpdatedAt:   base,
+		Lineage: loadFixtureLineage([]agent.Message{
+			{Role: agent.MessageRoleUser, Content: "stored question", RequestText: "stored question"},
+			{Role: agent.MessageRoleAssistant, Content: "stored answer"},
+		}),
+	})
+
+	cfg := configOptionTestConfig(nil)
+	runStarted := make(chan interactive.RunInput, 1)
+	factory := &bootstrapScriptedFactory{build: func(ctx context.Context, _ int, spec SessionSpec) (SessionHost, error) {
+		live, err := interactive.NewSession(interactive.Dependencies{
+			BaseEvents:   spec.Events,
+			WorkDir:      spec.ProjectRoot,
+			ThreadID:     spec.ThreadID,
+			SessionStore: store,
+			Config:       cfg,
+			OnResume:     func() {},
+		})
+		if err != nil {
+			return nil, err
+		}
+		live.SetRunner(&promptTestRunner{onRun: func(_ context.Context, in interactive.RunInput) (interactive.RunResult, error) {
+			select {
+			case runStarted <- in:
+			default:
+			}
+			return promptTestCompleted(in, "continued"), nil
+		}})
+		if spec.ResumeSessionID != "" {
+			if err := live.LoadSessionByID(ctx, spec.ResumeSessionID); err != nil {
+				live.Close(ctx)
+				return nil, err
+			}
+		}
+		return &promptTestHost{session: live}, nil
+	}}
+	client := newWiringClient()
+	opts := ServerOptions{
+		Factory:    factory,
+		Store:      store,
+		LoadConfig: stubConfigLoader(t, cfg, nil, nil),
+	}
+	sdkClient, _, _, _ := startLifecyclePipe(t, opts, client)
+	initializeLifecycleClient(t, sdkClient)
+	ctx, cancel := context.WithTimeout(context.Background(), testTimeout)
+	defer cancel()
+
+	if _, err := sdkClient.LoadSession(ctx, sdk.LoadSessionRequest{
+		SessionId:  "thread-1",
+		Cwd:        canonicalRoot,
+		McpServers: []sdk.McpServer{},
+	}); err != nil {
+		t.Fatalf("LoadSession() error = %v", err)
+	}
+	commandWaitUpdate(t, client, "thread-1", "available_commands_update", func(update sdk.SessionUpdate) bool {
+		return update.AvailableCommandsUpdate != nil
+	})
+	mark := commandUpdateMark(client)
+
+	promptResp, err := sdkClient.Prompt(ctx, sdk.PromptRequest{
+		SessionId: "thread-1",
+		Prompt:    []sdk.ContentBlock{sdk.TextBlock("next question")},
+	})
+	if err != nil {
+		t.Fatalf("Prompt() error = %v", err)
+	}
+	if promptResp.StopReason != sdk.StopReasonEndTurn {
+		t.Errorf("Prompt() stop reason = %q, want end_turn", promptResp.StopReason)
+	}
+	if factory.callCount() != 1 {
+		t.Fatalf("factory Build calls = %d, want 1", factory.callCount())
+	}
+	spec := factory.specAt(0)
+	if spec.ThreadID != "thread-1" || spec.ResumeSessionID != "thread-record-new" {
+		t.Errorf("SessionSpec ThreadID/ResumeSessionID = %q/%q, want thread-1/thread-record-new", spec.ThreadID, spec.ResumeSessionID)
+	}
+	started := awaitPromptValue(t, runStarted, "resumed run start")
+	if !conversationContains(started.Conversation, "stored question") || !conversationContains(started.Conversation, "stored answer") {
+		t.Errorf("resumed conversation = %+v, want stored history", started.Conversation)
+	}
+	if conversationContains(started.Conversation, "stale answer") {
+		t.Errorf("resumed conversation = %+v, contains older record history", started.Conversation)
+	}
+	if last := promptTestLastUserMessage(started.Conversation); !strings.Contains(last.Content, "next question") {
+		t.Errorf("last user message = %q, want next question", last.Content)
+	}
+
+	client.mu.Lock()
+	tail := slices.Clone(client.updates[mark:])
+	client.mu.Unlock()
+	for _, notification := range tail {
+		chunk := notification.Update.AgentMessageChunk
+		if chunk == nil || chunk.Content.Text == nil {
+			continue
+		}
+		if strings.Contains(chunk.Content.Text.Text, "stored answer") {
+			t.Errorf("first prompt replayed the stored transcript again: %q", chunk.Content.Text.Text)
+		}
+	}
+}
+
+func conversationContains(messages []agent.Message, want string) bool {
+	for _, message := range messages {
+		if strings.Contains(message.Content, want) || strings.Contains(message.RequestText, want) {
+			return true
+		}
+	}
+	return false
+}
+
+func TestLoadSessionErrors(t *testing.T) {
+	root, _ := testLifecycleRoot(t)
+	canonicalRoot := mustEvalSymlinks(t, root)
+	otherRoot := mustMkdir(t, filepath.Join(t.TempDir(), "other"))
+	store, err := session.NewStore(t.TempDir())
+	if err != nil {
+		t.Fatalf("NewStore() error = %v", err)
+	}
+	saveLoadRecord(t, store, session.Session{
+		ID:          "record-1",
+		ThreadID:    "thread-1",
+		ProjectRoot: canonicalRoot,
+		UpdatedAt:   time.Date(2026, 7, 3, 12, 0, 0, 0, time.UTC),
+		Lineage: loadFixtureLineage([]agent.Message{
+			{Role: agent.MessageRoleUser, Content: "hello", RequestText: "hello"},
+		}),
+	})
+	opts := ServerOptions{
+		Factory:    &countingFactory{},
+		Store:      store,
+		LoadConfig: stubConfigLoader(t, config.Config{}, nil, nil),
+	}
+	client, _, _, _ := startLifecyclePipe(t, opts, newWiringClient())
+	initializeLifecycleClient(t, client)
+	ctx, cancel := context.WithTimeout(context.Background(), testTimeout)
+	defer cancel()
+
+	_, err = client.LoadSession(ctx, sdk.LoadSessionRequest{SessionId: "missing", Cwd: root, McpServers: []sdk.McpServer{}})
+	requireSessionError(t, "load unknown", err, -32002, "missing")
+	_, err = client.LoadSession(ctx, sdk.LoadSessionRequest{SessionId: "thread-1", Cwd: otherRoot, McpServers: []sdk.McpServer{}})
+	requireSessionError(t, "load other project root", err, -32002, "thread-1")
+	_, err = client.LoadSession(ctx, sdk.LoadSessionRequest{SessionId: "thread-1", Cwd: filepath.Join(root, "missing"), McpServers: []sdk.McpServer{}})
+	requireProtocolError(t, "load invalid cwd", err, -32602)
+	_, err = client.LoadSession(ctx, sdk.LoadSessionRequest{SessionId: "", Cwd: root, McpServers: []sdk.McpServer{}})
+	requireProtocolError(t, "load missing session id", err, -32602)
+
+	if _, err := client.LoadSession(ctx, sdk.LoadSessionRequest{SessionId: "thread-1", Cwd: root, McpServers: []sdk.McpServer{}}); err != nil {
+		t.Fatalf("LoadSession() error = %v", err)
+	}
+	_, err = client.LoadSession(ctx, sdk.LoadSessionRequest{SessionId: "thread-1", Cwd: root, McpServers: []sdk.McpServer{}})
+	requireSessionError(t, "load active", err, -32600, "thread-1")
+
+	nilStoreClient, _, _, _ := startLifecyclePipe(t, ServerOptions{}, newWiringClient())
+	initializeLifecycleClient(t, nilStoreClient)
+	_, err = nilStoreClient.LoadSession(ctx, sdk.LoadSessionRequest{SessionId: "thread-1", Cwd: root, McpServers: []sdk.McpServer{}})
+	requireProtocolError(t, "load nil store", err, -32603)
+}

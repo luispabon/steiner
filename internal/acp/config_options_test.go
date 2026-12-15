@@ -835,6 +835,32 @@ func TestCurrentModeValueAndModesState(t *testing.T) {
 	}
 }
 
+func TestConfigOptionStoreSeedLoaded(t *testing.T) {
+	store := newConfigOptionStore(configOptionTestConfig(nil))
+	store.seedLoaded(map[sdk.SessionConfigId]sdk.SessionConfigValueId{
+		configOptionMode:               sdk.SessionConfigValueId(config.ExecutionModePlan),
+		configOptionModel:              "slow",
+		configOptionOrchestration:      "bogus",
+		sdk.SessionConfigId("unknown"): "value",
+	})
+	options := store.options()
+	assertConfigOptionCurrent(t, options, configOptionMode, sdk.SessionConfigValueId(config.ExecutionModePlan))
+	assertConfigOptionCurrent(t, options, configOptionModel, "slow")
+	assertConfigOptionCurrent(t, options, configOptionOrchestration, sdk.SessionConfigValueId(config.OrchestrationLevelStandard))
+	if got := store.pendingCount(); got != 0 {
+		t.Errorf("pending selections after seedLoaded = %d, want 0", got)
+	}
+
+	options, err := store.set(configOptionModel, "fast")
+	if err != nil {
+		t.Fatalf("set model: %v", err)
+	}
+	assertConfigOptionCurrent(t, options, configOptionModel, "fast")
+	if got := store.pendingCount(); got != 1 {
+		t.Errorf("pending selections after set = %d, want 1", got)
+	}
+}
+
 // configOptionEventRecorder records session events and callbacks in the order
 // they fire so pending apply order can be asserted.
 type configOptionEventRecorder struct {

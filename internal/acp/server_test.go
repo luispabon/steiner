@@ -92,8 +92,8 @@ func TestServeInitializeAndShutdown(t *testing.T) {
 			t.Errorf("AgentInfo.Version = %q, want %q", resp.AgentInfo.Version, "9.9.9-test")
 		}
 	}
-	if resp.AgentCapabilities.LoadSession {
-		t.Error("AgentCapabilities.LoadSession = true, want false")
+	if !resp.AgentCapabilities.LoadSession {
+		t.Error("AgentCapabilities.LoadSession = false, want true")
 	}
 	prompts := resp.AgentCapabilities.PromptCapabilities
 	if !prompts.Image || prompts.Audio || !prompts.EmbeddedContext {
@@ -145,6 +145,9 @@ func TestServeRejectsRequestsBeforeInitialize(t *testing.T) {
 	defer cancel()
 	_, err := client.NewSession(ctx, sdk.NewSessionRequest{Cwd: "/tmp/project", McpServers: []sdk.McpServer{}})
 	assertCode("session/new", err, -32600)
+
+	_, err = client.LoadSession(ctx, sdk.LoadSessionRequest{SessionId: "session-1", Cwd: "/tmp/project", McpServers: []sdk.McpServer{}})
+	assertCode("session/load", err, -32600)
 
 	_, err = client.Prompt(ctx, sdk.PromptRequest{
 		SessionId: "session-1",

@@ -43,6 +43,10 @@ type updateSinkOptions struct {
 	// initialTitle is the title the client already knows; the sink does not
 	// notify it again until it changes.
 	initialTitle string
+	// suppressReplay drops events between replay_started and replay_finished.
+	// A session/load descriptor sets it because session/load already replayed
+	// the stored conversation and the host resume replays it again.
+	suppressReplay bool
 }
 
 // updateSink converts one session's output events into ordered ACP session
@@ -50,14 +54,15 @@ type updateSinkOptions struct {
 // calling translators, callbacks and the client without holding the queue
 // mutex.
 type updateSink struct {
-	ctx           context.Context
-	cancelFn      context.CancelCauseFunc
-	sessionID     sdk.SessionId
-	client        clientConn
-	caps          clientCapabilities
-	title         func() string
-	onScopedEvent func(output.Event)
-	onEvent       func(output.Event)
+	ctx            context.Context
+	cancelFn       context.CancelCauseFunc
+	sessionID      sdk.SessionId
+	client         clientConn
+	caps           clientCapabilities
+	title          func() string
+	onScopedEvent  func(output.Event)
+	onEvent        func(output.Event)
+	suppressReplay bool
 
 	mu    sync.Mutex
 	queue []updateQueueItem
@@ -65,8 +70,9 @@ type updateSink struct {
 	done  chan struct{}
 
 	// Owned by the sender goroutine.
-	translator eventTranslation
-	lastTitle  string
+	translator     eventTranslation
+	lastTitle      string
+	droppingReplay bool
 
 	// diffContent maps a tool call id to diff content already sent for it so
 	// the completed update can resend it. Guarded by diffMu because the diff
@@ -99,17 +105,18 @@ func newUpdateSink(opts updateSinkOptions) (*updateSink, error) {
 	}
 	ctx, cancel := context.WithCancelCause(opts.ctx)
 	s := &updateSink{
-		ctx:           ctx,
-		cancelFn:      cancel,
-		sessionID:     sdk.SessionId(opts.sessionID),
-		client:        opts.client,
-		caps:          opts.caps,
-		title:         opts.title,
-		onScopedEvent: opts.onScopedEvent,
-		onEvent:       opts.onEvent,
-		wake:          make(chan struct{}, 1),
-		done:          make(chan struct{}),
-		lastTitle:     strings.TrimSpace(opts.initialTitle),
+		ctx:            ctx,
+		cancelFn:       cancel,
+		sessionID:      sdk.SessionId(opts.sessionID),
+		client:         opts.client,
+		caps:           opts.caps,
+		title:          opts.title,
+		onScopedEvent:  opts.onScopedEvent,
+		onEvent:        opts.onEvent,
+		suppressReplay: opts.suppressReplay,
+		wake:           make(chan struct{}, 1),
+		done:           make(chan struct{}),
+		lastTitle:      strings.TrimSpace(opts.initialTitle),
 	}
 	go s.run()
 	return s, nil
@@ -264,6 +271,19 @@ func (s *updateSink) processEvent(event output.Event) {
 			s.onScopedEvent(event)
 		}
 		return
+	}
+	if s.suppressReplay {
+		switch event.Type {
+		case output.EventTypeReplayStarted:
+			s.droppingReplay = true
+			return
+		case output.EventTypeReplayFinished:
+			s.droppingReplay = false
+			return
+		}
+		if s.droppingReplay {
+			return
+		}
 	}
 	if update, ok := translateToolEvent(event); ok {
 		s.sendUpdate(s.attachDiffContent(update))

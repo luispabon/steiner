@@ -83,6 +83,7 @@ type configOptionStore struct {
 	preConfig config.Config
 
 	mu      sync.Mutex
+	loaded  map[sdk.SessionConfigId]sdk.SessionConfigValueId
 	pending map[sdk.SessionConfigId]sdk.SessionConfigValueId
 	order   []sdk.SessionConfigId
 }
@@ -101,7 +102,42 @@ func newConfigOptionStore(preConfig config.Config) *configOptionStore {
 func (s *configOptionStore) options() []sdk.SessionConfigOption {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return buildPreHostConfigOptions(s.preConfig, s.pending)
+	return buildPreHostConfigOptions(s.preConfig, s.shownLocked())
+}
+
+// shownLocked returns the pre-host current values: values persisted on a loaded
+// session record with pending selections layered over them.
+func (s *configOptionStore) shownLocked() map[sdk.SessionConfigId]sdk.SessionConfigValueId {
+	if len(s.loaded) == 0 {
+		return s.pending
+	}
+	shown := make(map[sdk.SessionConfigId]sdk.SessionConfigValueId, len(s.loaded)+len(s.pending))
+	for id, value := range s.loaded {
+		shown[id] = value
+	}
+	for id, value := range s.pending {
+		shown[id] = value
+	}
+	return shown
+}
+
+// seedLoaded records the persisted mode and model a loaded session carries so
+// the session/load response shows them before the host exists. Values the
+// pre-host option list does not offer are ignored, and seeded values are
+// display state only: they are not replayed as pending selections.
+func (s *configOptionStore) seedLoaded(values map[sdk.SessionConfigId]sdk.SessionConfigValueId) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	offered := buildPreHostConfigOptions(s.preConfig, s.shownLocked())
+	for id, value := range values {
+		if value == "" || validateConfigOption(offered, id, value) != nil {
+			continue
+		}
+		if s.loaded == nil {
+			s.loaded = make(map[sdk.SessionConfigId]sdk.SessionConfigValueId)
+		}
+		s.loaded[id] = value
+	}
 }
 
 // pendingCount reports how many pre-host selections are waiting for the host.
@@ -118,14 +154,14 @@ func (s *configOptionStore) pendingCount() int {
 func (s *configOptionStore) set(id sdk.SessionConfigId, value sdk.SessionConfigValueId) ([]sdk.SessionConfigOption, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if err := validateConfigOption(buildPreHostConfigOptions(s.preConfig, s.pending), id, value); err != nil {
+	if err := validateConfigOption(buildPreHostConfigOptions(s.preConfig, s.shownLocked()), id, value); err != nil {
 		return nil, err
 	}
 	if _, seen := s.pending[id]; !seen {
 		s.order = append(s.order, id)
 	}
 	s.pending[id] = value
-	return buildPreHostConfigOptions(s.preConfig, s.pending), nil
+	return buildPreHostConfigOptions(s.preConfig, s.shownLocked()), nil
 }
 
 // applyPending replays the recorded selections against the built host in
