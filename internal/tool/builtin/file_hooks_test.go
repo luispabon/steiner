@@ -180,6 +180,110 @@ func TestReadWorkspaceReaderSymlinkUnhandledUsesLocalDisk(t *testing.T) {
 	}
 }
 
+func TestWorkspaceReadPathRejectsBlockedSymlinkTarget(t *testing.T) {
+	root := t.TempDir()
+	realPath := filepath.Join(root, "secret.txt")
+	linkPath := filepath.Join(root, "link.txt")
+	if err := os.WriteFile(realPath, []byte("secret\n"), 0o600); err != nil {
+		t.Fatalf("write fixture: %v", err)
+	}
+	mustSymlink(t, "secret.txt", linkPath)
+	policy := tool.NewPathPolicy(root, config.PathsConfig{BlockedPaths: []string{"secret.txt"}})
+	// The tool's own path check resolves symlinks, so the read handler would
+	// reject this link before reaching the helper. Calling the helper directly
+	// proves the target revalidation itself fails closed.
+	if _, err := policy.ResolveReadPath(linkPath); err == nil {
+		t.Fatal("precondition: tool path check accepted the blocked symlink")
+	}
+
+	got, err := workspaceReadPath(Env{WorkDir: root, PathPolicy: &policy}, linkPath)
+	if err == nil {
+		t.Fatalf("workspaceReadPath() = %q, nil; want policy rejection", got)
+	}
+	if got != "" {
+		t.Errorf("workspaceReadPath() path = %q, want empty on rejection", got)
+	}
+	var policyErr *tool.PathPolicyError
+	if !errors.As(err, &policyErr) {
+		t.Errorf("workspaceReadPath() error = %v, want *tool.PathPolicyError", err)
+	}
+}
+
+func TestReadHookStopsWhenSymlinkTargetRejected(t *testing.T) {
+	root := t.TempDir()
+	realPath := filepath.Join(root, "secret.txt")
+	linkPath := filepath.Join(root, "link.txt")
+	if err := os.WriteFile(realPath, []byte("secret\n"), 0o600); err != nil {
+		t.Fatalf("write fixture: %v", err)
+	}
+	mustSymlink(t, "secret.txt", linkPath)
+	policy := tool.NewPathPolicy(root, config.PathsConfig{BlockedPaths: []string{"secret.txt"}})
+	reader := &fileHooksReader{read: func(context.Context, string) ([]byte, bool, error) {
+		t.Error("reader called for a policy-rejected symlink target")
+		return []byte("hook\n"), true, nil
+	}}
+	env := Env{WorkDir: root, PathPolicy: &policy, FileReader: reader}
+
+	_, _, lines, err := readTextFileContent(context.Background(), env, linkPath, 1, 10)
+	if err == nil {
+		t.Fatal("readTextFileContent() error = nil, want policy rejection")
+	}
+	if !strings.Contains(err.Error(), "blocked by policy") {
+		t.Errorf("readTextFileContent() error = %v, want blocked-by-policy error", err)
+	}
+	if len(lines) != 0 {
+		t.Errorf("readTextFileContent() lines = %v, want none", lines)
+	}
+	if len(reader.calls) != 0 {
+		t.Errorf("reader calls = %v, want none before target validation", reader.calls)
+	}
+}
+
+func TestWorkspaceReadPathPreservesUnresolvedSymlinkAndNilPolicy(t *testing.T) {
+	root := t.TempDir()
+	realPath := filepath.Join(root, "note.txt")
+	linkPath := filepath.Join(root, "link.txt")
+	if err := os.WriteFile(realPath, []byte("disk\n"), 0o600); err != nil {
+		t.Fatalf("write fixture: %v", err)
+	}
+	mustSymlink(t, "note.txt", linkPath)
+	target, err := filepath.EvalSymlinks(linkPath)
+	if err != nil {
+		t.Fatalf("resolve link: %v", err)
+	}
+	policy := tool.NewPathPolicy(root, config.PathsConfig{})
+
+	t.Run("nil policy returns resolved target", func(t *testing.T) {
+		got, err := workspaceReadPath(Env{WorkDir: root}, linkPath)
+		if err != nil {
+			t.Fatalf("workspaceReadPath() error = %v, want nil with nil policy", err)
+		}
+		if got != target {
+			t.Errorf("workspaceReadPath() = %q, want %q", got, target)
+		}
+	})
+	t.Run("accepted policy target", func(t *testing.T) {
+		got, err := workspaceReadPath(Env{WorkDir: root, PathPolicy: &policy}, linkPath)
+		if err != nil {
+			t.Fatalf("workspaceReadPath() error = %v, want nil", err)
+		}
+		if got != target {
+			t.Errorf("workspaceReadPath() = %q, want %q", got, target)
+		}
+	})
+	t.Run("unresolved symlink keeps caller path", func(t *testing.T) {
+		dangling := filepath.Join(root, "dangling.txt")
+		mustSymlink(t, "missing.txt", dangling)
+		got, err := workspaceReadPath(Env{WorkDir: root, PathPolicy: &policy}, dangling)
+		if err != nil {
+			t.Fatalf("workspaceReadPath() error = %v, want nil for unresolved link", err)
+		}
+		if got != dangling {
+			t.Errorf("workspaceReadPath() = %q, want %q", got, dangling)
+		}
+	})
+}
+
 func TestWorkspaceHooksShareSymlinkIdentity(t *testing.T) {
 	root := t.TempDir()
 	realPath := filepath.Join(root, "real.txt")
