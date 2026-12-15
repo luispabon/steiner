@@ -30,17 +30,20 @@ type PhaseSubmission struct {
 // submission ID. PhaseControl's Submit stays the minimal contract shared with
 // oneshot.PhaseControl, so the ID-carrying form is optional.
 type phaseSubmissionControl interface {
-	SubmitPhase(PhaseSubmission)
+	SubmitPhase(PhaseSubmission) bool
 }
 
-// submitToPhase passes sub to pc, using the ID-carrying contract when pc
-// implements it and dropping only the ID otherwise.
-func submitToPhase(pc PhaseControl, sub PhaseSubmission) {
+// submitToPhase passes sub to pc and reports whether an ID-bearing submission
+// was accepted without dropping its ID.
+func submitToPhase(pc PhaseControl, sub PhaseSubmission) bool {
 	if sc, ok := pc.(phaseSubmissionControl); ok {
-		sc.SubmitPhase(sub)
-		return
+		return sc.SubmitPhase(sub)
+	}
+	if sub.SubmissionID != "" {
+		return false
 	}
 	pc.Submit(sub.Text, sub.Images)
+	return true
 }
 
 // phaseHandle identifies one SetActivePhaseControl registration, so a release
@@ -96,7 +99,9 @@ func (s *Session) routeToPhase(action Action) (bool, error) {
 	}
 	switch a := action.(type) {
 	case SubmitPrompt:
-		submitToPhase(pc, PhaseSubmission{Text: a.Text, Images: a.Images, SubmissionID: a.SubmissionID})
+		if !submitToPhase(pc, PhaseSubmission{Text: a.Text, Images: a.Images, SubmissionID: a.SubmissionID}) && a.SubmissionID != "" {
+			return true, errSubmitPromptRejected
+		}
 	case NotifySteer:
 		pc.NotifySteer()
 	case InterruptActiveRun:
@@ -162,11 +167,12 @@ func (r *PhaseRouter) Submit(text string, images []agent.ImageBlock) {
 }
 
 // SubmitPhase implements phaseSubmissionControl. Without an active phase the
-// prompt is dropped.
-func (r *PhaseRouter) SubmitPhase(sub PhaseSubmission) {
+// prompt is dropped and refused.
+func (r *PhaseRouter) SubmitPhase(sub PhaseSubmission) bool {
 	if pc := r.target(); pc != nil {
-		submitToPhase(pc, sub)
+		return submitToPhase(pc, sub)
 	}
+	return false
 }
 
 // NotifySteer implements PhaseControl. Without an active phase the steer stays
