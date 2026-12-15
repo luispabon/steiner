@@ -23,6 +23,13 @@ import (
 	"github.com/luispabon/steiner/internal/tool/builtin"
 )
 
+const (
+	acpE2EProjectCallID   = "call_mutate_1"
+	acpE2EOutsideCallID   = "call_mutate_2"
+	acpE2EOutsideFileName = "approved.txt"
+	acpE2EOutsideFileBody = "approved outside the project\n"
+)
+
 // buildACPE2EBinary builds ./cmd/steiner from the module root into the test's
 // temp dir.
 func buildACPE2EBinary(t *testing.T) string {
@@ -85,10 +92,10 @@ sandbox:
 `, baseURL))
 }
 
-// newACPE2EProvider starts a strict OpenAI-compatible chat completions stub. A
-// request with a tool result gets the final text, a request with the prompt
-// marker gets text plus the mutate call, and any other request fails the test.
-func newACPE2EProvider(t *testing.T) *httptest.Server {
+// newACPE2EProvider starts a strict OpenAI-compatible chat completions stub.
+// It scripts the project mutate, outside mutate, and final response in order,
+// routing tool results by call ID. Any other request fails the test.
+func newACPE2EProvider(t *testing.T, outsideDir string) *httptest.Server {
 	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/v1/chat/completions" {
@@ -109,11 +116,18 @@ func newACPE2EProvider(t *testing.T) *httptest.Server {
 			return
 		}
 		var reply acpE2EReply
+		hasToolResult := func(id string) bool {
+			return slices.ContainsFunc(req.Messages, func(m acpE2EMessage) bool {
+				return m.Role == "tool" && m.ToolCallID == id
+			})
+		}
 		switch {
-		case slices.ContainsFunc(req.Messages, func(m acpE2EMessage) bool { return m.Role == "tool" }):
+		case hasToolResult(acpE2EProjectCallID) && hasToolResult(acpE2EOutsideCallID):
 			reply = acpE2EReply{content: acpE2EFinalText}
+		case hasToolResult(acpE2EProjectCallID):
+			reply = acpE2EReply{toolName: "mutate", toolID: acpE2EOutsideCallID, path: filepath.Join(outsideDir, acpE2EOutsideFileName), contentBody: acpE2EOutsideFileBody}
 		case bytes.Contains(body, []byte(acpE2EPromptMarker)):
-			reply = acpE2EReply{content: acpE2ELeadText, toolCall: true}
+			reply = acpE2EReply{content: acpE2ELeadText, toolName: "mutate", toolID: acpE2EProjectCallID, path: acpE2EFileName, contentBody: acpE2EFileBody}
 		default:
 			t.Errorf("unscripted model request: %s", body)
 			http.Error(w, "unscripted model request", http.StatusBadRequest)
@@ -129,12 +143,16 @@ func newACPE2EProvider(t *testing.T) *httptest.Server {
 
 // acpE2EMessage is the part of a chat message the stub routes on.
 type acpE2EMessage struct {
-	Role string `json:"role"`
+	Role       string `json:"role"`
+	ToolCallID string `json:"tool_call_id"`
 }
 
 type acpE2EReply struct {
-	content  string
-	toolCall bool
+	content     string
+	toolName    string
+	toolID      string
+	path        string
+	contentBody string
 }
 
 // writeACPE2EReply writes one chat completion as SSE when stream is set and as a
@@ -142,22 +160,22 @@ type acpE2EReply struct {
 func writeACPE2EReply(w http.ResponseWriter, stream bool, reply acpE2EReply) error {
 	finish := "stop"
 	var toolCalls []map[string]any
-	if reply.toolCall {
+	if reply.toolName != "" {
 		finish = "tool_calls"
 		args, err := json.Marshal(builtin.MutateInput{Operations: []builtin.MutateOperation{{
 			Type:    "create",
-			Path:    acpE2EFileName,
-			Content: acpE2EFileBody,
+			Path:    reply.path,
+			Content: reply.contentBody,
 		}}})
 		if err != nil {
 			return fmt.Errorf("marshal mutate input: %w", err)
 		}
 		toolCalls = []map[string]any{{
 			"index": 0,
-			"id":    "call_mutate_1",
+			"id":    reply.toolID,
 			"type":  "function",
 			"function": map[string]any{
-				"name":      "mutate",
+				"name":      reply.toolName,
 				"arguments": string(args),
 			},
 		}}
@@ -235,7 +253,7 @@ type acpE2EPeer struct {
 	updates     []acpE2EUpdate
 	errs        []error
 	lines       int
-	permissions int
+	permissions []acpE2EPermission
 }
 
 func newACPE2EPeer(stdin io.Writer) *acpE2EPeer {
@@ -307,10 +325,11 @@ func (p *acpE2EPeer) handleRequest(f acpE2EFrame) {
 // answerPermission selects the first allow_once option. An offer without one is
 // a problem, and the agent gets an error so it does not wait forever.
 func (p *acpE2EPeer) answerPermission(f acpE2EFrame) {
-	p.mu.Lock()
-	p.permissions++
-	p.mu.Unlock()
 	var req struct {
+		SessionID string `json:"sessionId"`
+		ToolCall  struct {
+			ToolCallID string `json:"toolCallId"`
+		} `json:"toolCall"`
 		Options []struct {
 			OptionID string `json:"optionId"`
 			Kind     string `json:"kind"`
@@ -328,6 +347,9 @@ func (p *acpE2EPeer) answerPermission(f acpE2EFrame) {
 	}
 	var err error
 	if optionID != "" {
+		p.mu.Lock()
+		p.permissions = append(p.permissions, acpE2EPermission{SessionID: req.SessionID, ToolCallID: req.ToolCall.ToolCallID, Options: slices.Clone(req.Options), SelectedOptionID: optionID})
+		p.mu.Unlock()
 		err = p.respond(f.ID, map[string]any{"outcome": map[string]any{"outcome": "selected", "optionId": optionID}}, nil)
 	} else {
 		p.addProblem(errors.New("session/request_permission offered no allow_once option"))
@@ -472,10 +494,20 @@ func (p *acpE2EPeer) lineCount() int {
 	return p.lines
 }
 
-func (p *acpE2EPeer) permissionCount() int {
+func (p *acpE2EPeer) permissionSnapshot() []acpE2EPermission {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	return p.permissions
+	return slices.Clone(p.permissions)
+}
+
+type acpE2EPermission struct {
+	SessionID  string
+	ToolCallID string
+	Options    []struct {
+		OptionID string `json:"optionId"`
+		Kind     string `json:"kind"`
+	}
+	SelectedOptionID string
 }
 
 func (p *acpE2EPeer) addProblem(err error) {
