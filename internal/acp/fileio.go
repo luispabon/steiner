@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	sdk "github.com/caelis-labs/acp-go-sdk"
 
@@ -22,6 +23,10 @@ import (
 // not recognized: an expected-absent file then fails the commit revalidation
 // instead of being created. Manual checklist item for each new client.
 const editorResourceNotFoundCode = -32002
+
+// editorReadBackTimeout bounds the read-back that proves a rejected create left
+// no file, so a hung client cannot stall the commit.
+const editorReadBackTimeout = 10 * time.Second
 
 // editorFileIOEnabled reports whether the client advertised both file-system
 // methods the editor file I/O adapter needs. The wiring installs the adapter
@@ -53,6 +58,7 @@ type editorFileIO struct {
 var (
 	_ builtin.WorkspaceFileReader = (*editorFileIO)(nil)
 	_ builtin.FileCommitter       = (*editorFileIO)(nil)
+	_ builtin.FileRouter          = (*editorFileIO)(nil)
 )
 
 // newEditorFileIO builds the editor file I/O adapter from validated session
@@ -110,20 +116,22 @@ func canonicalEditorRoots(rawRoots []string) ([]string, error) {
 // makes no client call, so an unserved path stays on local disk. Existing
 // directories, special files, dangling symlinks, symlinks that resolve outside
 // every root, and paths under any root's .steiner state directory stay local.
-func (e *editorFileIO) route(path string) (string, bool) {
+// A path that cannot be resolved or stat'd returns an error, not a local route,
+// because the decision is unknown.
+func (e *editorFileIO) route(path string) (string, bool, error) {
 	if !filepath.IsAbs(path) {
-		return "", false
+		return "", false, nil
 	}
 	canonical, err := tool.ResolvePathWithMissing(path)
 	if err != nil {
-		return "", false
+		return "", false, fmt.Errorf("resolve %q: %w", path, err)
 	}
 	if info, statErr := os.Stat(canonical); statErr == nil {
 		if !info.Mode().IsRegular() {
-			return "", false
+			return "", false, nil
 		}
 	} else if !errors.Is(statErr, os.ErrNotExist) {
-		return "", false
+		return "", false, fmt.Errorf("stat %q: %w", path, statErr)
 	}
 	// A path under any configured root's .steiner directory stays local, even
 	// when another root also contains it (for example a nested extra root).
@@ -136,7 +144,7 @@ func (e *editorFileIO) route(path string) (string, bool) {
 			continue
 		}
 		if rel == ".steiner" || strings.HasPrefix(rel, ".steiner"+string(filepath.Separator)) {
-			return "", false
+			return "", false, nil
 		}
 	}
 	for _, root := range e.roots {
@@ -147,16 +155,24 @@ func (e *editorFileIO) route(path string) (string, bool) {
 		if relErr != nil || rel == "." {
 			continue
 		}
-		return canonical, true
+		return canonical, true, nil
 	}
-	return "", false
+	return "", false, nil
 }
 
-// Handles reports whether the adapter serves path. It performs only local
-// filesystem resolution, never a client call.
+// RouteFile reports whether the adapter serves path. It performs only local
+// filesystem resolution, never a client call. An error means the route is
+// unknown and the caller must not fall back to local disk.
+func (e *editorFileIO) RouteFile(path string) (bool, error) {
+	_, ok, err := e.route(path)
+	return ok, err
+}
+
+// Handles reports whether the adapter serves path. A routing error reads as
+// false; the mutate planner calls RouteFile, which reports the error.
 func (e *editorFileIO) Handles(path string) bool {
-	_, ok := e.route(path)
-	return ok
+	ok, err := e.RouteFile(path)
+	return err == nil && ok
 }
 
 // ReadFile returns the editor's current content for path, which can differ
@@ -164,7 +180,10 @@ func (e *editorFileIO) Handles(path string) bool {
 // handled=false; any editor error propagates with handled=true and never falls
 // back to local disk.
 func (e *editorFileIO) ReadFile(ctx context.Context, path string) ([]byte, bool, error) {
-	canonical, ok := e.route(path)
+	canonical, ok, err := e.route(path)
+	if err != nil {
+		return nil, true, fmt.Errorf("editor read %q: %w", path, err)
+	}
 	if !ok {
 		return nil, false, nil
 	}
@@ -194,16 +213,19 @@ type editorFileState struct {
 // w.Content through fs/write_text_file. A mismatch returns an error whose
 // message is "file changed in editor; retry" and that wraps
 // builtin.ErrFileChanged, which the mutate commit treats as a known no-write.
-// A routing failure, revalidation read failure, or create rejected by a
-// JSON-RPC error response while the context is live has no editor write effect
-// and wraps builtin.ErrFileNotWritten. A failed write request for an existing
-// file, and a create that failed with a transport or context error, stays
-// uncertain because the editor may have applied it before reporting the error.
+// A routing failure or revalidation read failure has no editor write effect and
+// wraps builtin.ErrFileNotWritten. A failed create wraps it only when a read-back
+// proves the file absent (see failedCreate). Any other failed write, including
+// an existing-file write error, stays uncertain because the editor may have
+// applied it before reporting the error.
 // The ACP client protocol carries no file mode, so w.Mode is not applied and
 // the editor decides permissions. Any client error is returned wrapped and
 // never falls back to local disk.
 func (e *editorFileIO) WriteFile(ctx context.Context, w builtin.FileWrite) error {
-	canonical, ok := e.route(w.Path)
+	canonical, ok, err := e.route(w.Path)
+	if err != nil {
+		return fmt.Errorf("editor write %q: %w: %w", w.Path, err, builtin.ErrFileNotWritten)
+	}
 	if !ok {
 		return fmt.Errorf("editor write %q: path is not served by the editor: %w", w.Path, builtin.ErrFileNotWritten)
 	}
@@ -220,18 +242,35 @@ func (e *editorFileIO) WriteFile(ctx context.Context, w builtin.FileWrite) error
 		Content:   string(w.Content),
 	}); err != nil {
 		if !w.ExpectedExists {
-			// Only a JSON-RPC error response rejecting the create proves no
-			// write happened; a transport or context failure may have landed on
-			// the client. Manual checklist item: confirm with the user that
-			// creating the file themselves and retrying works.
-			if isEditorRequestRejected(ctx, err) {
-				return fmt.Errorf("editor create %q: %w: %w (if the editor cannot create new files, create it manually and retry)", w.Path, err, builtin.ErrFileNotWritten)
-			}
-			return fmt.Errorf("editor create %q: %w", w.Path, err)
+			return e.failedCreate(ctx, w.Path, canonical, err)
 		}
 		return fmt.Errorf("editor write %q: %w", w.Path, err)
 	}
 	return nil
+}
+
+// failedCreate classifies a create whose write request returned an error. A
+// JSON-RPC error response does not prove the client skipped the write, so the
+// file counts as absent only when a read-back on a context detached from the
+// request finds it missing. Transport and context errors skip the read-back
+// because the client outcome is unknown. The manual-create hint is kept either
+// way. Manual checklist item: confirm with the user that creating the file
+// themselves and retrying works on each new client.
+func (e *editorFileIO) failedCreate(ctx context.Context, path, canonical string, writeErr error) error {
+	const hint = "(if the editor cannot create new files, create it manually and retry)"
+	if !isEditorRequestRejected(ctx, writeErr) {
+		return fmt.Errorf("editor create %q: outcome unknown, check the file before retrying: %w %s", path, writeErr, hint)
+	}
+	readCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), editorReadBackTimeout)
+	defer cancel()
+	_, readErr := e.conn.ReadTextFile(readCtx, sdk.ReadTextFileRequest{
+		SessionId: sdk.SessionId(e.sessionID),
+		Path:      canonical,
+	})
+	if isEditorResourceNotFound(readErr) {
+		return fmt.Errorf("editor create %q: %w: %w %s", path, writeErr, builtin.ErrFileNotWritten, hint)
+	}
+	return fmt.Errorf("editor create %q: outcome unknown, check the file before retrying: %w %s", path, writeErr, hint)
 }
 
 // readForCommit reads the editor's current content for a commit revalidation.

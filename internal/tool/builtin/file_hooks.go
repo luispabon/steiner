@@ -45,10 +45,21 @@ type FileCommitter interface {
 	// that the file is absent when !w.ExpectedExists), returning an error that
 	// wraps ErrFileChanged when it differs, then writes w.Content with w.Mode.
 	// It may return an error wrapping ErrFileNotWritten only when it knows no
-	// write happened, for example a failed revalidation read or a rejected create.
+	// write happened, for example a failed revalidation read or a create the
+	// client rejected and a read-back showed absent.
 	// Any other error leaves the write outcome uncertain to the caller. Errors
 	// are never swallowed.
 	WriteFile(ctx context.Context, w FileWrite) error
+}
+
+// FileRouter is an optional FileCommitter extension whose routing decision can
+// fail. The mutate planner uses it in place of Handles, so a routing error stops
+// the call instead of reading as a local route. Committers without it are
+// routed by Handles alone.
+type FileRouter interface {
+	// RouteFile reports whether the committer serves path. An error means the
+	// route is unknown and the caller must not fall back to local disk.
+	RouteFile(path string) (bool, error)
 }
 
 // ErrFileChanged is returned, possibly wrapped, by FileCommitter.WriteFile when
