@@ -210,6 +210,78 @@ func TestUpdateSinkSubagentsAckAfterCompletionKeepsSummary(t *testing.T) {
 	}
 }
 
+func TestUpdateSinkSubagentsFollowUpReusesChildSession(t *testing.T) {
+	client := &fakeUpdateClient{}
+	sink := newSubagentSink(t, childCaps(), client, nil)
+
+	sink.Emit(output.NewToolCallStartedEvent(1, "sub_agent", "call-1", nil))
+	sink.Emit(testAccepted("call-1", "batch-1", "child-1"))
+	sink.Emit(testAckFinishFor("call-1", "batch-1", "child-1"))
+	sink.Emit(testStarted("call-1", "batch-1", "child-1", "explore the repo"))
+	sink.Emit(testComplete("child-1", "complete", 1000, "done"))
+	// The follow_up is a new parent call that reuses the child-1 session.
+	sink.Emit(output.NewToolCallStartedEvent(1, "sub_agent", "call-2", nil))
+	sink.Emit(testAccepted("call-2", "batch-2", "child-1"))
+	sink.Emit(testAckFinishFor("call-2", "batch-2", "child-1"))
+	sink.Emit(testStarted("call-2", "batch-2", "child-1", "follow up"))
+	sink.Emit(testCompleteFor("call-2", "batch-2", "child-1"))
+	flushUpdateSink(t, sink)
+
+	assertNotificationSummaries(t, client,
+		"parent-session tool call-1",
+		"parent-session subagent parent-session:child-1 running",
+		"parent-session tool_update call-1 -",
+		"parent-session subagent parent-session:child-1 idle",
+		"parent-session tool_update call-1 completed",
+		"parent-session tool call-2",
+		"parent-session subagent parent-session:child-1 running",
+		"parent-session tool_update call-2 -",
+		"parent-session subagent parent-session:child-1 idle",
+		"parent-session tool_update call-2 completed",
+	)
+}
+
+// TestUpdateSinkSubagentsGroupedResultsSettleEachBatch checks that one delivery
+// message settles each parent call it names with that call's own outcome.
+func TestUpdateSinkSubagentsGroupedResultsSettleEachBatch(t *testing.T) {
+	client := &fakeUpdateClient{}
+	sink := newSubagentSink(t, childCaps(), client, nil)
+
+	sink.Emit(output.NewToolCallStartedEvent(1, "sub_agent", "call-1", nil))
+	sink.Emit(output.NewToolCallStartedEvent(1, "sub_agent", "call-2", nil))
+	sink.Emit(testAccepted("call-1", "batch-1", "child-1"))
+	sink.Emit(testAccepted("call-2", "batch-1", "child-2"))
+	sink.Emit(testAckFinishFor("call-1", "batch-1", "child-1"))
+	sink.Emit(testAckFinishFor("call-2", "batch-1", "child-2"))
+	sink.Emit(testStarted("call-1", "batch-1", "child-1", "explore"))
+	sink.Emit(testStarted("call-2", "batch-1", "child-2", "review"))
+	sink.Emit(output.NewSubAgentsDeliveredEvent([]output.DeliveredSubAgent{
+		{BatchID: "batch-1", ParentCallID: "call-1", AgentID: "child-1", Status: "complete", DurationMs: 1000},
+		{BatchID: "batch-1", ParentCallID: "call-2", AgentID: "child-2", Status: "failed", DurationMs: 1000},
+	}))
+	flushUpdateSink(t, sink)
+
+	assertNotificationSummaries(t, client,
+		"parent-session tool call-1",
+		"parent-session tool call-2",
+		"parent-session subagent parent-session:child-1 running",
+		"parent-session tool_update call-1 -",
+		"parent-session subagent parent-session:child-2 running",
+		"parent-session tool_update call-2 -",
+		"parent-session subagent parent-session:child-1 idle",
+		"parent-session tool_update call-1 completed",
+		"parent-session subagent parent-session:child-2 idle",
+		"parent-session tool_update call-2 failed",
+	)
+	updates := notificationUpdates(client.recorded())
+	if got := toolUpdateText(t, updates[7]); got != "completed in 1s" {
+		t.Errorf("call-1 summary = %q, want completed in 1s", got)
+	}
+	if got := toolUpdateText(t, updates[9]); got != "failed in 1s" {
+		t.Errorf("call-2 summary = %q, want failed in 1s", got)
+	}
+}
+
 func TestUpdateSinkNilDelegationsSendNoChildUpdates(t *testing.T) {
 	client := &fakeUpdateClient{}
 	var scoped []string

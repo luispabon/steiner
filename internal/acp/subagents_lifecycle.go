@@ -128,8 +128,9 @@ func (t *delegationTracker) handleDelivered(payload any) []subagentUpdate {
 }
 
 // deliveredRecordLocked finds the occurrence a delivered result closes: the one
-// its batch and parent call id name, else any occurrence with that parent call
-// id, else the newest occurrence for its agent.
+// its batch and parent call id name, else the newest unsettled occurrence with
+// that parent call id, else the newest settled one with it, else the newest
+// occurrence for its agent.
 func (t *delegationTracker) deliveredRecordLocked(item output.DeliveredSubAgent) *trackedDelegation {
 	if item.BatchID != "" && item.ParentCallID != "" {
 		if record := t.occurrences[subagentKey(item.BatchID, item.ParentCallID)]; record != nil {
@@ -137,10 +138,21 @@ func (t *delegationTracker) deliveredRecordLocked(item output.DeliveredSubAgent)
 		}
 	}
 	if item.ParentCallID != "" {
-		for _, record := range t.occurrences {
-			if record.key.callID == item.ParentCallID {
+		var settled *trackedDelegation
+		for i := len(t.order) - 1; i >= 0; i-- {
+			record := t.order[i]
+			if record.key.callID != item.ParentCallID {
+				continue
+			}
+			if !record.settled {
 				return record
 			}
+			if settled == nil {
+				settled = record
+			}
+		}
+		if settled != nil {
+			return settled
 		}
 	}
 	records := t.byAgent[strings.TrimSpace(item.AgentID)]
@@ -207,18 +219,52 @@ func (t *delegationTracker) settle(occ output.DelegationOccurrence, failed bool,
 	return t.settleLocked(record, failed, summary)
 }
 
-// settleLocked records the terminal outcome, returns an announced child to idle
+// settleOutstanding fails every unsettled occurrence because the session is
+// closing, so no parent tool call stays in_progress. Each parent call gets a
+// failed completion with the close summary, and each announced child returns to
+// failed idle. Settled occurrences are skipped. Occurrences settle in first-seen
+// order. The sink sends the updates; all of them target the parent session.
+func (t *delegationTracker) settleOutstanding() []subagentUpdate {
+	if t == nil {
+		return nil
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	var updates []subagentUpdate
+	for _, record := range t.order {
+		if record.settled {
+			continue
+		}
+		updates = append(updates, t.finishLocked(record, true, sessionClosedDelegationSummary)...)
+		// A blocking occurrence has no suppressed finish to emit, so emit its completion here.
+		updates = append(updates, t.emitParentCompletionLocked(record)...)
+	}
+	return updates
+}
+
+// sessionClosedDelegationSummary is the parent-facing summary of a delegation
+// the session closed before its child finished.
+const sessionClosedDelegationSummary = "Session closed before the sub-agent finished"
+
+// settleLocked records the terminal outcome of an occurrence. A failure after
+// the user cancelled the child reports the cancelled summary; a completed child
+// keeps its own summary.
+func (t *delegationTracker) settleLocked(record *trackedDelegation, failed bool, summary string) []subagentUpdate {
+	if failed && record.userCancelled {
+		summary = cancelledDelegationSummary
+	}
+	return t.finishLocked(record, failed, summary)
+}
+
+// finishLocked applies a terminal outcome, returns an announced child to idle
 // and completes a parent tool call whose ordinary finish was suppressed. An
 // occurrence settles once; repeated terminal events change nothing.
-func (t *delegationTracker) settleLocked(record *trackedDelegation, failed bool, summary string) []subagentUpdate {
+func (t *delegationTracker) finishLocked(record *trackedDelegation, failed bool, summary string) []subagentUpdate {
 	if record.settled {
 		return nil
 	}
 	record.settled = true
 	record.failed = failed
-	if record.userCancelled {
-		summary = cancelledDelegationSummary
-	}
 	record.summary = summary
 	delete(t.suppressed, record.key.callID)
 	updates := t.childIdleLocked(record.agentID, failed)
@@ -250,7 +296,9 @@ func (t *delegationTracker) emitParentCompletionLocked(record *trackedDelegation
 }
 
 // childIdleLocked returns an announced child to idle, dropping any pending
-// approval state the finished child will never answer.
+// approval state the finished child will never answer. A permission request
+// already sent to the client for that approval stays open until the client
+// answers: the permission bridge owns it and cancels it only on session close.
 func (t *delegationTracker) childIdleLocked(agentID string, failed bool) []subagentUpdate {
 	agentID = strings.TrimSpace(agentID)
 	delete(t.pending, agentID)
@@ -280,6 +328,7 @@ func (t *delegationTracker) recordLocked(occ output.DelegationOccurrence) *track
 	if record == nil {
 		record = &trackedDelegation{key: key}
 		t.occurrences[key] = record
+		t.order = append(t.order, record)
 	}
 	if agentID := strings.TrimSpace(occ.AgentID); agentID != "" && record.agentID != agentID {
 		record.agentID = agentID

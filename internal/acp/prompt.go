@@ -367,11 +367,20 @@ func (p *sessionProtocol) closeBridges(ctx context.Context) {
 	}
 }
 
-// closeSink drains queued updates and stops the observer goroutine outside
-// every descriptor and ownership lock.
+// closeSink drains queued updates, fails the delegations still outstanding and
+// stops the observer goroutine outside every descriptor and ownership lock. The
+// first flush lets queued terminal events settle their delegations first; the
+// second delivers the close summaries before the sink stops. Delegations are not
+// cancelled.
 func (p *sessionProtocol) closeSink(ctx context.Context) {
 	if p == nil || p.sink == nil {
 		return
+	}
+	if err := p.sink.flush(ctx); err != nil && ctx.Err() == nil {
+		p.logger.Debug("acp session update flush failed during close", "session_id", p.sessionID, "error", err)
+	}
+	for _, update := range p.delegations.settleOutstanding() {
+		p.sink.emitUpdate(update.update)
 	}
 	if err := p.sink.flush(ctx); err != nil && ctx.Err() == nil {
 		p.logger.Debug("acp session update flush failed during close", "session_id", p.sessionID, "error", err)
