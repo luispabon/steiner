@@ -27,6 +27,7 @@ import (
 	"github.com/luispabon/steiner/internal/sandbox"
 	"github.com/luispabon/steiner/internal/session"
 	"github.com/luispabon/steiner/internal/tool"
+	"github.com/luispabon/steiner/internal/tool/builtin"
 	"github.com/luispabon/steiner/internal/tui"
 	"github.com/luispabon/steiner/internal/usagestats"
 )
@@ -106,7 +107,10 @@ type cliRuntime struct {
 	skillBundledFS               fs.FS             // embedded bundled skill documents
 	projectRoot                  string
 	workDir                      string
-	extraRoots                   []string // extra tool path-policy roots shared by parent and delegated executors
+	extraRoots                   []string             // extra tool path-policy roots shared by parent and delegated executors
+	toolEnvOptions               []func(*builtin.Env) // injected Env hooks re-applied on interactive registry rebuild
+	threadID                     string               // session thread identity for the interactive session builder
+	resumeSessionID              string               // session to load after the interactive session is wired
 	homeDir                      string
 	sandbox                      *sandbox.Sandbox
 	mcpManager                   *mcp.Manager
@@ -157,6 +161,10 @@ type cliRuntime struct {
 	// resolver. Set by defaultBuildRuntime; resolveModel falls back to a
 	// throwaway Resolver when nil (e.g. a cliRuntime built directly in tests).
 	modelResolver *provider.Resolver
+	// skipRunSignals and skipGlobalResume invert runtimeOptions' opt-out bools so
+	// a zero-value cliRuntime keeps the legacy signal and resume behavior.
+	skipRunSignals   bool
+	skipGlobalResume bool
 }
 
 // resolveModel resolves alias against rt's config through rt.modelResolver,

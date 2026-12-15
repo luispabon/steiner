@@ -110,3 +110,17 @@ func loadCLIConfig(cmd *cobra.Command, flags *cliFlags, cli config.CLIOverrides)
 	cli.Set = flags.set
 	return config.Load(config.LoadOptions{CLI: cli, ProjectTrust: flags.projectTrust})
 }
+
+// loadCLIConfigWithTrustOverride loads config with an explicit project trust
+// decision when trust is non-nil: ensureProjectTrust is skipped, so there is no
+// memoized flag update, trust-store read, or dialog. workingDir anchors the
+// project config layer for a runtime rooted outside the process working
+// directory. A nil trust keeps the legacy loadCLIConfig path unchanged.
+func loadCLIConfigWithTrustOverride(cmd *cobra.Command, flags *cliFlags, cli config.CLIOverrides, trust *config.ProjectTrust, workingDir string) (config.Config, error) {
+	if trust == nil {
+		return loadCLIConfig(cmd, flags, cli)
+	}
+	cli.Set = flags.set
+	opts := config.LoadOptions{CLI: cli, ProjectTrust: *trust, WorkingDir: workingDir}
+	return config.Load(opts)
+}

@@ -43,6 +43,8 @@ An ordinary lock error fails the call. On Windows, `internal/filelock` uses `Loc
 
 `loadCLIConfig` (`cmd/steiner/project_trust.go`) resolves trust before passing `flags.set` to `config.Load`; CLI patches do not bypass the project trust gate. `newConfigCommand` (`cmd/steiner/commands.go`) instead passes the same assignments to `Load` with `ProjectTrustTrusted`, prints the untrusted-project header from `InspectProject`, and never persists trust. Trust dialog styles come only from user-level TUI preferences, so a project cannot restyle its own trust prompt.
 
+`loadCLIConfigWithTrustOverride` (`cmd/steiner/project_trust.go`) is the additive seam for `runtimeOptions`: a non-nil `ConfigTrust` skips `ensureProjectTrust` entirely (no memoized flag update, trust-store read, or dialog) and passes the decision plus the runtime project root as `LoadOptions.WorkingDir` straight to `config.Load`, so a runtime outside the process working directory loads its own project layer. A nil override keeps the `loadCLIConfig` path above, including its per-process memoization.
+
 `security_fields_test.go` requires every MCP server field to be covered by an `mcp.servers.*` security pattern or a named exception set, so new fields fail tests until classified.
 
 ## Model fact resolution
