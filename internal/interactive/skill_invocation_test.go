@@ -2,8 +2,10 @@ package interactive
 
 import (
 	"context"
+	"errors"
 	"reflect"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 
@@ -242,6 +244,125 @@ func TestInvokeSkillSubmitsImagesAndSubmissionID(t *testing.T) {
 	mu.Unlock()
 	if len(gotInputs) != 1 || gotInputs[0].SubmissionID != "skill-sub-1" {
 		t.Fatalf("user input acknowledgements = %+v, want one with the invocation ID", gotInputs)
+	}
+}
+
+func TestInvokeSkillQueuedWarningWhenEnableFailsButSubmitSucceeds(t *testing.T) {
+	t.Parallel()
+	loadErr := errors.New("skill body unreadable")
+	loader := &fakeSkillLoader{errs: map[string]error{"review": loadErr}}
+	runner := &recordingRunner{}
+	cfg := guardTestConfig()
+	cfg.Modes.Default = config.ExecutionModePlan
+	s := testNewSession(t, Dependencies{
+		Runner:      runner,
+		SkillNames:  []string{"review"},
+		SkillLoader: loader,
+		Config:      cfg,
+	})
+
+	err := s.InvokeSkill(context.Background(), SkillInvocation{Name: "review", Args: "fix it"})
+	if err == nil {
+		t.Fatal("InvokeSkill = nil, want queued warning for the failed enable")
+	}
+	var queued *SkillInvocationQueuedError
+	if !errors.As(err, &queued) {
+		t.Fatalf("error = %v (%T), want *SkillInvocationQueuedError", err, err)
+	}
+	if !errors.Is(err, loadErr) {
+		t.Fatalf("error = %v, want to wrap the load cause", err)
+	}
+	if got, want := err.Error(), "skill invocation queued with warnings: load skill review: skill body unreadable"; got != want {
+		t.Fatalf("error text = %q, want %q", got, want)
+	}
+	waitSettled(t, s)
+	if got, want := s.Mode(), config.ExecutionModeBuild; got != want {
+		t.Fatalf("Mode() = %q, want %q after the queued invocation", got, want)
+	}
+	if got := runner.lastUserContent(t); !strings.Contains(got, "/review fix it") {
+		t.Fatalf("submitted content = %q, want the literal slash text", got)
+	}
+}
+
+func TestClassifySkillInvocationErrors(t *testing.T) {
+	t.Parallel()
+	enableWarn := errors.New("load skill review: missing")
+	modeWarn := errors.New("switch mode refused")
+	submitErr := errors.New("submit prompt refused")
+	tests := []struct {
+		name       string
+		warnings   []error
+		submitErr  error
+		wantNil    bool
+		wantQueued bool
+		wantErrs   []error
+		wantText   string
+	}{
+		{
+			name:    "full success",
+			wantNil: true,
+		},
+		{
+			name:       "warnings with accepted submit",
+			warnings:   []error{enableWarn, modeWarn},
+			wantQueued: true,
+			wantErrs:   []error{enableWarn, modeWarn},
+			wantText:   "skill invocation queued with warnings: load skill review: missing\nswitch mode refused",
+		},
+		{
+			name:      "warning joined with submit error",
+			warnings:  []error{enableWarn},
+			submitErr: submitErr,
+			wantErrs:  []error{enableWarn, submitErr},
+			wantText:  "load skill review: missing\nsubmit prompt refused",
+		},
+		{
+			name:      "submit error only",
+			submitErr: submitErr,
+			wantErrs:  []error{submitErr},
+			wantText:  "submit prompt refused",
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			err := classifySkillInvocationErrors(tc.warnings, tc.submitErr)
+			if tc.wantNil {
+				if err != nil {
+					t.Fatalf("error = %v, want nil", err)
+				}
+				return
+			}
+			if err == nil {
+				t.Fatal("error = nil, want non-nil")
+			}
+			var queued *SkillInvocationQueuedError
+			if got := errors.As(err, &queued); got != tc.wantQueued {
+				t.Fatalf("errors.As(*SkillInvocationQueuedError) = %v, want %v (error %v)", got, tc.wantQueued, err)
+			}
+			if tc.wantQueued && queued.Unwrap() == nil {
+				t.Fatal("queued error Unwrap = nil, want the joined warnings")
+			}
+			for _, want := range tc.wantErrs {
+				if !errors.Is(err, want) {
+					t.Errorf("error = %v, want to match %v", err, want)
+				}
+			}
+			if got := err.Error(); got != tc.wantText {
+				t.Errorf("error text = %q, want %q", got, tc.wantText)
+			}
+		})
+	}
+}
+
+func TestSkillInvocationQueuedErrorWithoutCause(t *testing.T) {
+	t.Parallel()
+	err := &SkillInvocationQueuedError{}
+	if got, want := err.Error(), "skill invocation queued with warnings"; got != want {
+		t.Fatalf("Error() = %q, want %q", got, want)
+	}
+	if err.Unwrap() != nil {
+		t.Fatalf("Unwrap() = %v, want nil", err.Unwrap())
 	}
 }
 
