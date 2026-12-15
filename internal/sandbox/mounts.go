@@ -11,9 +11,17 @@ import (
 
 // BuildArgs returns the bwrap argument list (excluding the trailing -- cmd args).
 func BuildArgs(writableRoot, workDir, sandboxHome, userHome string, hostMounts []config.HostMount, overlayArgs []string, tmpDir string, readOnlyProject bool, perms config.PermissionsConfig, bindHostCache bool) []string {
+	return buildArgsWithExtraRoots(writableRoot, workDir, sandboxHome, userHome, hostMounts, overlayArgs, tmpDir, readOnlyProject, perms, bindHostCache, nil)
+}
+
+// buildArgsWithExtraRoots is BuildArgs with additional approved roots bound at
+// their own paths. Extra binds sit before host mounts so a validated gap in
+// overlap keeps later mounts from changing their writable mode.
+func buildArgsWithExtraRoots(writableRoot, workDir, sandboxHome, userHome string, hostMounts []config.HostMount, overlayArgs []string, tmpDir string, readOnlyProject bool, perms config.PermissionsConfig, bindHostCache bool, extraWritableRoots []string) []string {
 	args := buildSystemArgs(writableRoot, tmpDir, readOnlyProject)
 	args = appendProjectArgs(args, writableRoot, readOnlyProject)
 	args = appendSandboxCacheArgs(args, writableRoot, sandboxHome, userHome, readOnlyProject, bindHostCache)
+	args = appendExtraRootArgs(args, extraWritableRoots, readOnlyProject)
 	args = appendHostMountArgs(args, hostMounts)
 	args = append(args, overlayArgs...)
 	// Apply Docker masking last so earlier host mounts cannot unmask the socket.
@@ -21,6 +29,17 @@ func BuildArgs(writableRoot, workDir, sandboxHome, userHome string, hostMounts [
 		args = append(args, dockerDenyArgs(dockerSocketCandidates())...)
 	}
 	return append(args, "--chdir", workDir)
+}
+
+func appendExtraRootArgs(args []string, roots []string, readOnlyProject bool) []string {
+	flag := "--bind"
+	if readOnlyProject {
+		flag = "--ro-bind"
+	}
+	for _, root := range roots {
+		args = append(args, flag, root, root)
+	}
+	return args
 }
 
 func buildSystemArgs(root, tmpDir string, readOnlyProject bool) []string {

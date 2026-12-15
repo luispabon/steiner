@@ -21,15 +21,16 @@ var (
 
 // Sandbox wraps bubblewrap invocation for tool execution.
 type Sandbox struct {
-	cfg       config.SandboxConfig
-	perms     config.PermissionsConfig
-	root      string // absolute project root
-	writeRoot string // scoped write root, defaults to root
-	scope     *WriteScope
-	workDir   string // absolute agent workDir
-	userHome  string // host user home
-	tmpDir    string // session-scoped temp directory
-	envPolicy EnvPolicy
+	cfg                config.SandboxConfig
+	perms              config.PermissionsConfig
+	root               string // absolute project root
+	writeRoot          string // scoped write root, defaults to root
+	scope              *WriteScope
+	extraWritableRoots []string // canonicalized, validated host directories
+	workDir            string   // absolute agent workDir
+	userHome           string   // host user home
+	tmpDir             string   // session-scoped temp directory
+	envPolicy          EnvPolicy
 
 	bwrapPath string // absolute bwrap path resolved at construction
 	bwrapErr  error  // non-nil when bwrap could not be resolved
@@ -241,9 +242,9 @@ func (s *Sandbox) commandArgs(tmpDir string, readOnlyProject bool, overlay *sshO
 		overlayArgs = overlay.bwrapArgs
 	}
 	if s.scope != nil {
-		return buildScopedArgs(s.root, s.writeRoot, s.workDir, sandboxHome, s.userHome, s.cfg.HostMounts, overlayArgs, tmpDir, readOnlyProject, s.perms, s.cfg.BindHostCache, *s.scope)
+		return buildScopedArgs(s.root, s.writeRoot, s.workDir, sandboxHome, s.userHome, s.cfg.HostMounts, overlayArgs, tmpDir, readOnlyProject, s.perms, s.cfg.BindHostCache, *s.scope, s.extraWritableRoots)
 	}
-	return BuildArgs(s.root, s.workDir, sandboxHome, s.userHome, s.cfg.HostMounts, overlayArgs, tmpDir, readOnlyProject, s.perms, s.cfg.BindHostCache), nil
+	return buildArgsWithExtraRoots(s.root, s.workDir, sandboxHome, s.userHome, s.cfg.HostMounts, overlayArgs, tmpDir, readOnlyProject, s.perms, s.cfg.BindHostCache, s.extraWritableRoots), nil
 }
 
 // WrapCommandMode wraps cmd with the active sandbox backend, optionally with
