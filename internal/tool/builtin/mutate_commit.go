@@ -144,6 +144,12 @@ func (p *mutatePlanner) applyState(state *mutateFileState, guardCancel bool) (wr
 			return nil, routed, false, ctxErr
 		}
 	}
+	// Without a committer no route can move, so this skips the route query entirely.
+	if !routed && p.env.FileCommitter != nil {
+		if err := p.checkLocalWriteStillLocal(state); err != nil {
+			return nil, routed, false, err
+		}
+	}
 	if state.needsParent {
 		if mkErr := os.MkdirAll(filepath.Dir(state.path), 0o755); mkErr != nil {
 			return nil, routed, false, mkErr

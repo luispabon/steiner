@@ -11,6 +11,78 @@ import (
 	"testing"
 )
 
+// localFlipCommitter is a FileRouter whose route for flipPath is local at
+// planning and turns editor-served, or errors, once any write has committed.
+type localFlipCommitter struct {
+	routingCommitter
+	flipPath string
+	flipErr  error
+	flipped  bool
+}
+
+var _ FileRouter = (*localFlipCommitter)(nil)
+
+func (c *localFlipCommitter) RouteFile(path string) (bool, error) {
+	if path != c.flipPath || !c.flipped {
+		return c.Handles(path), nil
+	}
+	if c.flipErr != nil {
+		return false, c.flipErr
+	}
+	return true, nil
+}
+
+func TestMutateLocalToRoutedAfterPreflightNeverWritesDisk(t *testing.T) {
+	tests := []struct {
+		name    string
+		flipErr error
+		wantMsg string
+	}{
+		{name: "route flips to editor", wantMsg: "route changed to the editor"},
+		{name: "route errors", flipErr: errors.New("route unavailable"), wantMsg: "route unavailable"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			root := t.TempDir()
+			aPath := filepath.Join(root, "a.txt")
+			bPath := filepath.Join(root, "b.txt")
+			writeRouteFile(t, aPath, "a one\n")
+			writeRouteFile(t, bPath, "b one\n")
+			committer := &localFlipCommitter{flipPath: bPath, flipErr: tt.flipErr}
+			committer.handles = func(path string) bool { return path == aPath }
+			committer.write = func(_ context.Context, _ int, _ FileWrite) error {
+				committer.flipped = true
+				return nil
+			}
+			toolDef := newRoutingMutateTool(root, nil, committer)
+
+			got := runRoutingMutate(context.Background(), t, toolDef, map[string]any{
+				"operations": []any{
+					map[string]any{"type": "replace", "path": "a.txt", "old_string": "a one", "new_string": "A ONE"},
+					map[string]any{"type": "replace", "path": "b.txt", "old_string": "b one", "new_string": "B ONE"},
+				},
+			})
+			if got.OperationsFailed != 1 || !strings.Contains(got.Output, tt.wantMsg) {
+				t.Errorf("mutate result = %#v, want commit failure containing %q", got, tt.wantMsg)
+			}
+			aRouted := false
+			for _, call := range committer.calls {
+				if call.Path == bPath {
+					t.Errorf("committer wrote %s after its route moved", bPath)
+				}
+				if call.Path == aPath {
+					aRouted = true
+				}
+			}
+			if !aRouted {
+				t.Error("committer never saw a write for a.txt; the flip was not exercised")
+			}
+			assertFile(t, bPath, "b one\n")
+			assertFile(t, aPath, "a one\n")
+		})
+	}
+}
+
 // routeErrorCommitter is a FileRouter whose route for failPath fails.
 type routeErrorCommitter struct {
 	routingCommitter

@@ -61,6 +61,20 @@ func (p *mutatePlanner) writeRoutes(state *mutateFileState) (bool, error) {
 	return p.committerRoutes(state.commitPath())
 }
 
+// checkLocalWriteStillLocal rechecks a content write planned local just before
+// it reaches disk. If the route now reaches the committer, or cannot be
+// resolved, the write aborts: its bytes are never sent to another channel.
+func (p *mutatePlanner) checkLocalWriteStillLocal(state *mutateFileState) error {
+	routed, err := p.writeRoutes(state)
+	if err != nil {
+		return fmt.Errorf("route %s: %w", state.displayPath, err)
+	}
+	if routed {
+		return fmt.Errorf("refusing to write %s: its file route changed to the editor after planning; retry", state.displayPath)
+	}
+	return nil
+}
+
 // stateRouted reports whether a state's operations are tied to the hook: its
 // bytes came from the reader, or the committer handles its write path. It is
 // used for mixed-chain rejection, where a hook-read state counts as routed
