@@ -599,6 +599,24 @@ func TestBootstrapRPCError(t *testing.T) {
 	})
 }
 
+func TestTrustRequestRedactsURLQueryInChanges(t *testing.T) {
+	inspection := config.ProjectInspection{
+		ProjectRoot: "/project",
+		ConfigPath:  "/project/.steiner/config.yaml",
+		Changes:     []config.FieldChange{{Path: "providers.example.base_url", Before: "(unset)", After: "https://host/x?token=secret"}},
+	}
+	markdown := trustChangesMarkdown(inspection)
+	if strings.Contains(markdown, "secret") {
+		t.Fatalf("trust markdown leaked query value: %s", markdown)
+	}
+	if !strings.Contains(markdown, "https://host/x?[redacted]") {
+		t.Errorf("trust markdown = %q, want redacted URL", markdown)
+	}
+	if got := redactCredentials("config parse error at https://host/x?key=secret"); strings.Contains(got, "secret") {
+		t.Errorf("redacted parse error = %q, contains query value", got)
+	}
+}
+
 func TestRedactCredentialsJWT(t *testing.T) {
 	const jwt = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIiwibmFtZSI6IkpvaG4gRG9lIn0.SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c"
 	tests := []struct {
@@ -620,6 +638,21 @@ func TestRedactCredentialsJWT(t *testing.T) {
 			name: "three-segment dotted name without eyJ passes through",
 			in:   "abcdefgh.ijklmnop.qrstuvwx",
 			want: "abcdefgh.ijklmnop.qrstuvwx",
+		},
+		{
+			name: "URL query and fragment are redacted",
+			in:   "https://u:p@h/x?token=abc&k=v#frag",
+			want: "https://[redacted]@h/x?[redacted]",
+		},
+		{
+			name: "markdown query remains fenced",
+			in:   "`https://h/x?token=abc`",
+			want: "`https://h/x?[redacted]`",
+		},
+		{
+			name: "plain dotted path passes through",
+			in:   "providers.example.endpoint",
+			want: "providers.example.endpoint",
 		},
 		{
 			name: "realistic jwt is redacted",

@@ -81,6 +81,7 @@ func runACPCommand(cmd *cobra.Command, flags *cliFlags) (err error) {
 		LoadSkills:       acpLoadSkills,
 		CodexLogin:       acpCodexLogin(cmd.ErrOrStderr()),
 		Version:          version,
+		ConfigPath:       baseFlags.configPath,
 		Logger:           logger,
 		TrustProcessWide: acpTrustProcessWide(&baseFlags),
 	})
@@ -165,8 +166,8 @@ func acpTrustProcessWide(flags *cliFlags) bool {
 // the ACP server resolved for that session.
 func acpConfigLoader(cmd *cobra.Command, flags *cliFlags) func(root string, trust config.ProjectTrust) (config.Config, error) {
 	return func(root string, trust config.ProjectTrust) (config.Config, error) {
-		trustCopy := trust
-		return loadCLIConfigWithTrustOverride(cmd, flags, runtimeConfigOverrides(flags, ""), &trustCopy, root)
+		trustPtr := trust
+		return loadCLIConfigWithTrustOverride(cmd, flags, runtimeConfigOverrides(flags, ""), &trustPtr, root)
 	}
 }
 

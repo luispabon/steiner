@@ -22,6 +22,7 @@ var (
 	trustRejectOption      = sdk.PermissionOptionId("reject_once")
 
 	urlUserinfoPattern = regexp.MustCompile(`([A-Za-z][A-Za-z0-9+.-]*://)([^/\s@]+)@`)
+	urlQueryPattern    = regexp.MustCompile(`([A-Za-z][A-Za-z0-9+.-]*://[^?#[:space:]]+)[?#][^[:space:]\x60'",)\]}]+`)
 	bearerTokenPattern = regexp.MustCompile(`(?i)\b(bearer|basic)\s+[A-Za-z0-9._~+/=-]{8,}`)
 	prefixedKeyPattern = regexp.MustCompile(`\bsk-[A-Za-z0-9_-]{8,}`)
 	jwtTokenPattern    = regexp.MustCompile(`\beyJ[A-Za-z0-9_-]{5,}\.eyJ[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]{8,}\b`)
@@ -54,7 +55,7 @@ func resolveBootstrapTrust(ctx context.Context, sess *acpSession, opts ServerOpt
 	if opts.TrustProcessWide {
 		return config.ProjectTrustTrusted, nil
 	}
-	inspection, err := config.InspectProject(config.LoadOptions{WorkingDir: sess.cwd})
+	inspection, err := config.InspectProject(opts.inspectOptions(sess.cwd))
 	if err != nil {
 		return config.ProjectTrustIgnore, fmt.Errorf("inspect project config: %w", err)
 	}
@@ -76,7 +77,7 @@ func resolveBootstrapTrust(ctx context.Context, sess *acpSession, opts ServerOpt
 	case selected != nil && selected.OptionId == trustAllowOnceOption:
 		return config.ProjectTrustTrusted, nil
 	case selected != nil && selected.OptionId == trustAllowAlwaysOption:
-		if err := config.TrustProject(config.LoadOptions{WorkingDir: sess.cwd}, inspection.ProjectRoot, time.Now()); err != nil {
+		if err := config.TrustProject(opts.inspectOptions(sess.cwd), inspection.ProjectRoot, time.Now()); err != nil {
 			return config.ProjectTrustIgnore, fmt.Errorf("trust project: %w", err)
 		}
 		return config.ProjectTrustTrusted, nil
@@ -119,7 +120,7 @@ func trustPermissionRequest(sessionID string, inspection config.ProjectInspectio
 		SessionId: sdk.SessionId(sessionID),
 		ToolCall: sdk.ToolCallUpdate{
 			ToolCallId: sdk.ToolCallId(trustToolCallID),
-			Title:      sdk.Ptr("Trust project configuration for " + inspection.ProjectRoot),
+			Title:      sdk.Ptr("Trust project configuration for " + redactCredentials(inspection.ProjectRoot)),
 			Kind:       sdk.Ptr(sdk.ToolKindOther),
 			Content: []sdk.ToolCallContent{{
 				Content: &sdk.ToolCallContentContent{
@@ -138,7 +139,7 @@ func trustPermissionRequest(sessionID string, inspection config.ProjectInspectio
 
 func trustChangesMarkdown(inspection config.ProjectInspection) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "Project config: %s\n\n", inspection.ConfigPath)
+	fmt.Fprintf(&b, "Project config: %s\n\n", redactCredentials(inspection.ConfigPath))
 	switch {
 	case inspection.ParseError != "":
 		fmt.Fprintf(&b, "- The project config could not be parsed: %s\n", redactCredentials(inspection.ParseError))
@@ -180,6 +181,7 @@ func credentialFieldPath(path string) bool {
 // JWT-shaped tokens beginning with eyJ. Dotted config paths are not JWTs.
 func redactCredentials(text string) string {
 	text = urlUserinfoPattern.ReplaceAllString(text, "${1}[redacted]@")
+	text = urlQueryPattern.ReplaceAllString(text, "${1}?[redacted]")
 	text = bearerTokenPattern.ReplaceAllString(text, "${1} [redacted]")
 	text = prefixedKeyPattern.ReplaceAllString(text, "[redacted]")
 	return jwtTokenPattern.ReplaceAllString(text, "[redacted]")

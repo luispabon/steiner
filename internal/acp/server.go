@@ -25,8 +25,13 @@ type ServerOptions struct {
 	// method. Nil advertises no auth methods.
 	CodexLogin       func(ctx context.Context) error
 	Version          string
+	ConfigPath       string
 	Logger           *slog.Logger
 	TrustProcessWide bool
+}
+
+func (o ServerOptions) inspectOptions(cwd string) config.LoadOptions {
+	return config.LoadOptions{WorkingDir: cwd, CLI: config.CLIOverrides{ConfigPath: o.ConfigPath}}
 }
 
 // Server serves ACP requests over client connections.

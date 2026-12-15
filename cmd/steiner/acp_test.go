@@ -314,6 +314,21 @@ func TestACPTrustProcessWide(t *testing.T) {
 	}
 }
 
+func TestACPConfigLoaderUsesExplicitPath(t *testing.T) {
+	root := t.TempDir()
+	path := filepath.Join(t.TempDir(), "explicit.yaml")
+	writeFile(t, path, "limits:\n  max_turns: 29\n")
+	setUserHome(t, t.TempDir())
+	load := acpConfigLoader(&cobra.Command{}, &cliFlags{configPath: path})
+	cfg, err := load(root, config.ProjectTrustTrusted)
+	if err != nil {
+		t.Fatalf("explicit config load error = %v", err)
+	}
+	if cfg.Limits.MaxTurns != 29 {
+		t.Errorf("limits.max_turns = %d, want 29 from explicit config", cfg.Limits.MaxTurns)
+	}
+}
+
 func TestACPConfigLoaderAnchorsProjectRoot(t *testing.T) {
 	root := t.TempDir()
 	mustMkdirAll(t, filepath.Join(root, ".steiner"))

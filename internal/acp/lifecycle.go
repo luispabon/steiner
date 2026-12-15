@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"strings"
 	"time"
 
@@ -294,19 +295,42 @@ func (c *connection) SetSessionTitle(ctx context.Context, params sdk.SetSessionT
 	if !ok {
 		return sdk.SetSessionTitleResponse{}, c.unknownSessionError(id)
 	}
-	host, hasHost := sess.setTitleBeforeHost(title)
-	if hasHost {
-		live := host.Session()
-		if live == nil {
-			return sdk.SetSessionTitleResponse{}, dependencyError("session runtime is unavailable")
+	sess.titleMu.Lock()
+	titleErr := func() error {
+		if err := sess.closingErr(); err != nil {
+			return dependencyError(err.Error())
 		}
-		if err := live.Handle(ctx, interactive.RenameSession{Title: title}); err != nil {
-			if ctx.Err() != nil {
-				return sdk.SetSessionTitleResponse{}, ctx.Err()
+		resumeID := sess.resumeSessionID()
+		if resumeID != "" && sess.sessionHost() == nil {
+			if c.server.opts.Store == nil {
+				return dependencyError("session store is not configured")
 			}
-			return sdk.SetSessionTitleResponse{}, dependencyError(fmt.Sprintf("rename session: %v", err))
+			if err := c.server.opts.Store.SetTitle(resumeID, title); err != nil {
+				if errors.Is(err, os.ErrNotExist) {
+					return sessionNotFoundError(resumeID)
+				}
+				return dependencyError(fmt.Sprintf("persist session title: %v", err))
+			}
 		}
-		sess.setTitle(title)
+		host, hasHost := sess.setTitleBeforeHost(title)
+		if hasHost {
+			live := host.Session()
+			if live == nil {
+				return dependencyError("session runtime is unavailable")
+			}
+			if err := live.Handle(ctx, interactive.RenameSession{Title: title}); err != nil {
+				if ctx.Err() != nil {
+					return ctx.Err()
+				}
+				return dependencyError(fmt.Sprintf("rename session: %v", err))
+			}
+			sess.setTitle(title)
+		}
+		return nil
+	}()
+	sess.titleMu.Unlock()
+	if titleErr != nil {
+		return sdk.SetSessionTitleResponse{}, titleErr
 	}
 	update := &sdk.SessionSessionInfoUpdate{SessionUpdate: "session_info_update"}
 	update.SetTitle(title)
