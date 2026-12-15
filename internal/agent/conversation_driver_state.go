@@ -129,6 +129,7 @@ func (d *ConversationDriver) stopEpoch(epoch uint64) {
 func (d *ConversationDriver) stopLocked() {
 	d.held = true
 	d.steersParked = true
+	d.stopDrainBlocked = true
 	if d.cancel != nil {
 		d.cancel()
 	}

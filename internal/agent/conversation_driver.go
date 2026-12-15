@@ -155,7 +155,7 @@ type ConversationDriver struct {
 	cancel      context.CancelFunc
 	compacting  bool
 	users       []SteerMessage
-	userBlocks  []string
+	userBlocks  [][]string // aligned with users: entry i holds the blocks submitted with users[i]
 	completions []SubAgentCompletion
 	compactions []compactionFunc
 	started     bool
@@ -165,6 +165,10 @@ type ConversationDriver struct {
 	// steersParked keeps steers already queued when the user stopped a turn
 	// from starting a run. A later Submit or NotifySteer releases them.
 	steersParked bool
+	// stopDrainBlocked blocks the runner's boundary drain after a stop until
+	// the interrupted run returns, so input submitted after the stop cannot
+	// join the canceled run.
+	stopDrainBlocked bool
 
 	episodeUsed   int
 	exhausted     bool
@@ -344,6 +348,7 @@ func (d *ConversationDriver) step(ctx context.Context) bool {
 			d.warnLocked(output.ConversationWarningKindSave, fmt.Sprintf("save conversation before image delivery: %v", err))
 			d.abortPendingImageDeliveryLocked(fmt.Errorf("save conversation before image delivery: %w", err))
 			d.settleLocked()
+			d.stopDrainBlocked = false
 			d.unlockEmit()
 			return false
 		}
@@ -469,6 +474,7 @@ func (d *ConversationDriver) pendingFn() func() []PendingSubAgent {
 func (d *ConversationDriver) finish(ctx context.Context, out DriverRunOutput, err error) {
 	d.mu.Lock()
 	d.cancel = nil
+	d.stopDrainBlocked = false
 	if !out.SkipAdoption && len(out.Conversation) > 0 {
 		d.conv = out.Conversation
 	}
