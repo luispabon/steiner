@@ -90,3 +90,84 @@ func TestBuildDelegateRegistryForwardsExecutorConfigToChild(t *testing.T) {
 		})
 	}
 }
+
+// TestBuildDelegateRegistryForwardsExtraRootsToChild proves that extra roots
+// set on DelegateDeps.ExecutorConfig reach the child executor's path policy.
+// The child's bash cwd is checked against root containment, so a cwd in the
+// extra root succeeds only when the roots are forwarded.
+func TestBuildDelegateRegistryForwardsExtraRootsToChild(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name           string
+		withExtraRoots bool
+		wantDenied     bool
+	}{
+		{name: "extra roots reach child executor", withExtraRoots: true},
+		{name: "without extra roots the same cwd is denied", wantDenied: true},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			workDir := t.TempDir()
+			extra := t.TempDir()
+			h := newParallelHarness(delegationParentResponse("explore"), 1)
+			h.workDir = workDir
+			close(h.done)
+
+			base := tool.NewRegistry(tool.ToolDef{
+				Name:    "bash",
+				Handler: func(_ context.Context, _ map[string]any) (any, error) { return nil, nil },
+			})
+			execCfg := tool.ExecutorConfigFromConfig(config.Config{Paths: config.PathsConfig{ProjectRootOnly: true}})
+			if tc.withExtraRoots {
+				execCfg = execCfg.WithExtraRoots([]string{extra})
+			}
+			childEvents := &lockedSink{}
+			store := NewSessionStore()
+
+			reg, err := BuildDelegateRegistry(DelegateDeps{
+				BaseRegistry:       base,
+				SubAgentCfg:        config.SubAgentConfig{Enabled: true, MaxTurns: 1, MaxTokens: 1000, MaxFollowUps: 100, MaxParallel: 1},
+				Provider:           h.provider,
+				Config:             config.Config{},
+				ExecutorConfig:     execCfg,
+				WorkDir:            workDir,
+				Events:             &lockedSink{},
+				ChildEvents:        childEvents,
+				StreamingPreferred: true,
+				SessionStore:       store,
+			})
+			if err != nil {
+				t.Fatalf("BuildDelegateRegistry() error = %v", err)
+			}
+			executor := tool.NewExecutor(reg, config.Config{}, nil, workDir, "", tool.Unsandboxed{})
+			if _, err := executor.Execute(context.Background(), SubAgentToolName, "call-0", delegationParentResponse("explore").Message.ToolCalls[0].Arguments); err != nil {
+				t.Fatalf("delegate Execute() error = %v", err)
+			}
+
+			var agentID string
+			for _, e := range childEvents.delegationEvents() {
+				if payload, ok := e.Payload.(output.DelegationStartedEvent); ok {
+					agentID = payload.AgentID
+				}
+			}
+			if agentID == "" {
+				t.Fatal("no delegation started event captured; child did not run")
+			}
+			session, ok := store.Get(agentID)
+			if !ok {
+				t.Fatalf("child session for agent %q not saved", agentID)
+			}
+
+			_, err = session.Request.Executor.Execute(context.Background(), "bash", "", map[string]any{"cwd": extra})
+			var toolErr *tool.ToolExecutionError
+			denied := errors.As(err, &toolErr) && toolErr.Kind == "policy_denied"
+			if tc.wantDenied && !denied {
+				t.Fatalf("child Execute(bash extra cwd) error = %v, want policy_denied without forwarded extra roots", err)
+			}
+			if !tc.wantDenied && err != nil {
+				t.Fatalf("child Execute(bash extra cwd) error = %v, want success from the forwarded extra roots", err)
+			}
+		})
+	}
+}

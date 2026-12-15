@@ -58,9 +58,11 @@ type DelegateDeps struct {
 	Diagnostics *diagnostics.Writer
 	// Config is the full runtime configuration used for child prompt and model resolution.
 	Config config.Config
-	// ExecutorConfig configures child tool executors (tool output cap and path
-	// policy). Callers project it once with tool.ExecutorConfigFromConfig; the
-	// zero value applies the default output cap and an empty path policy.
+	// ExecutorConfig configures child tool executors (tool output cap, path
+	// policy, and extra allowed roots). Callers project it once with
+	// tool.ExecutorConfigFromConfig; the zero value applies the default output
+	// cap and an empty path policy. The advisor path policy applies the same
+	// extra roots against WorkDir.
 	ExecutorConfig tool.ExecutorConfig
 	// ResolveModel resolves a model alias to its provider and model metadata,
 	// backed by the session's shared Resolver (memoized, single-flight). Required.
@@ -196,7 +198,7 @@ func newAdvisorRuntime(deps DelegateDeps) (advisorRuntime, error) {
 	if err != nil {
 		return advisorRuntime{}, fmt.Errorf("build advisor provider for %q: %w", advisorAlias, err)
 	}
-	advisorPolicy := tool.NewPathPolicy(deps.WorkDir, deps.Config.Paths)
+	advisorPolicy := tool.NewPathPolicy(deps.WorkDir, deps.Config.Paths).WithExtraRoots(deps.ExecutorConfig.ExtraRoots())
 
 	return advisorRuntime{
 		provider:               advisorProvider,

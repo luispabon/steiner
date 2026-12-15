@@ -28,6 +28,8 @@ Sub-agents get a per-type subset of these tools. MCP tools reach children only t
 
 `read`, `glob`, and `grep` can read anywhere the filesystem allows, except `paths.blocked_paths`. Writes through `mutate` are limited to the project root while `paths.project_root_only` is on (the default), and to `paths.writable_paths` when that list is set. The `bash` working directory must be inside the project root while `project_root_only` is on and must not be blocked. These tools run inside Steiner, not in the sandbox. See the [`paths` block](configuration.md#paths-block).
 
+Integrations may explicitly supply additional roots to the path policy. No configuration field sets them. Extra roots widen root containment only: the primary project root still anchors relative tool paths and exclusions, `paths.blocked_paths` and `paths.writable_paths` still apply, and extra roots stay read-only in plan mode.
+
 `glob` and `grep` skip excluded paths. Exclusions are filters, not access control: only `paths.blocked_paths` denies access.
 
 - Built-in exclusions match any path component named `.git`, `node_modules`, `.steiner`, `.claude`, `.git-worktrees`, `vendor`, `.cache`, `dist`, `build`, `out`, `target`, `.next`, or `.nuxt`. They are matched relative to the search root, so a search rooted inside one of these directories, such as `vendor/`, still runs.

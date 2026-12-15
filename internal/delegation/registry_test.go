@@ -2,6 +2,7 @@ package delegation
 
 import (
 	"context"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
@@ -433,6 +434,35 @@ func TestBuildAdvisorToolsChildAdvisorTransportSessionSharedByChildren(t *testin
 				}
 			}
 		})
+	}
+}
+
+// TestNewAdvisorRuntimeAppliesExecutorConfigExtraRoots proves the advisor path
+// policy carries the extra roots supplied through ExecutorConfig, canonicalized
+// against the advisor's own working directory.
+func TestNewAdvisorRuntimeAppliesExecutorConfigExtraRoots(t *testing.T) {
+	t.Parallel()
+	cfg := advisorTestConfig()
+	workDir := t.TempDir()
+	extra := t.TempDir()
+	extraResolved, err := filepath.EvalSymlinks(extra)
+	if err != nil {
+		t.Fatalf("resolve extra root: %v", err)
+	}
+	runtime, err := newAdvisorRuntime(DelegateDeps{
+		Config:         cfg,
+		ResolveModel:   resolveModelFunc(cfg),
+		WorkDir:        workDir,
+		ExecutorConfig: tool.ExecutorConfigFromConfig(config.Config{}).WithExtraRoots([]string{extra}),
+		ProviderFactory: func(provider.ResolvedModel, string) (provider.Provider, error) {
+			return &fakeProvider{}, nil
+		},
+	})
+	if err != nil {
+		t.Fatalf("newAdvisorRuntime() error = %v", err)
+	}
+	if got := runtime.pathPolicy.ExtraRoots(); len(got) != 1 || got[0] != extraResolved {
+		t.Fatalf("advisor path policy ExtraRoots() = %q, want [%q]", got, extraResolved)
 	}
 }
 
