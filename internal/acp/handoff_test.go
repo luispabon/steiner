@@ -619,3 +619,99 @@ func TestHandoffBridgeHandlesPointerPayloads(t *testing.T) {
 		t.Fatalf("launches = %+v, want [%+v]", launches, want)
 	}
 }
+
+func TestHandoffBridgeCancelBeforeRequestGoroutineRuns(t *testing.T) {
+	h := newHandoffTestHarness(t)
+	h.session.proposed = "claude-sonnet"
+	h.session.current = "gpt-5"
+	started := make(chan struct{})
+	release := make(chan struct{})
+	var releaseOnce sync.Once
+	releaseRequest := func() { releaseOnce.Do(func() { close(release) }) }
+	t.Cleanup(releaseRequest)
+	h.bridge.opts.beforeRequest = func() {
+		close(started)
+		<-release
+	}
+	h.client.respond = func(ctx context.Context, _ sdk.RequestPermissionRequest) (sdk.RequestPermissionResponse, error) {
+		<-ctx.Done()
+		return sdk.RequestPermissionResponse{}, ctx.Err()
+	}
+
+	h.bridge.observe(output.NewWorkflowHandoffRequestedEvent("implement", ".steiner/plans/step-9", "Plan approved", ""))
+	select {
+	case <-started:
+	case <-time.After(handoffTestTimeout):
+		t.Fatal("timed out waiting for the request goroutine")
+	}
+	h.bridge.cancel()
+	releaseRequest()
+
+	action := waitHandoffValue(t, h.actions, "dismiss action")
+	assertHandoffDecision(t, action, "dismiss")
+	h.bridge.wait()
+	if launches := h.session.recordedLaunches(); len(launches) != 0 {
+		t.Fatalf("settle calls = %+v, want none", launches)
+	}
+}
+
+func TestHandoffBridgeSecondRequestWhileActiveDismisses(t *testing.T) {
+	h := newHandoffTestHarness(t)
+	h.session.proposed = "claude-sonnet"
+	h.session.current = "gpt-5"
+	firstSeen := make(chan struct{})
+	h.client.respond = func(ctx context.Context, _ sdk.RequestPermissionRequest) (sdk.RequestPermissionResponse, error) {
+		close(firstSeen)
+		<-ctx.Done()
+		return sdk.RequestPermissionResponse{}, ctx.Err()
+	}
+
+	h.bridge.observe(output.NewWorkflowHandoffRequestedEvent("implement", ".steiner/plans/step-9", "Plan approved", ""))
+	select {
+	case <-firstSeen:
+	case <-time.After(handoffTestTimeout):
+		t.Fatal("timed out waiting for the first permission request")
+	}
+	h.bridge.observe(output.NewWorkflowHandoffRequestedEvent("review", ".steiner/plans/step-9", "Review", ""))
+
+	action := waitHandoffValue(t, h.actions, "dismiss action for the second request")
+	assertHandoffDecision(t, action, "dismiss")
+	h.bridge.cancel()
+	h.bridge.wait()
+	if launches := h.session.recordedLaunches(); len(launches) != 0 {
+		t.Fatalf("settle calls = %+v, want none", launches)
+	}
+}
+
+func TestHandoffBridgeAcceptDispatchErrorDismisses(t *testing.T) {
+	h := newHandoffTestHarness(t)
+	h.session.proposed = "claude-sonnet"
+	h.session.current = "gpt-5"
+	h.client.respond = func(context.Context, sdk.RequestPermissionRequest) (sdk.RequestPermissionResponse, error) {
+		return trustSelectedResponse(string(handoffAllowProposedOption)), nil
+	}
+	decisions := make(chan string, 4)
+	h.bridge.opts.Handle = func(_ context.Context, action interactive.Action) error {
+		submit, ok := action.(interactive.SubmitWorkflowHandoff)
+		if !ok {
+			return fmt.Errorf("unexpected action %T", action)
+		}
+		decisions <- submit.Decision
+		if submit.Decision == handoffDecisionAccept {
+			return errors.New("accept dispatch failed")
+		}
+		return nil
+	}
+
+	h.bridge.observe(output.NewWorkflowHandoffRequestedEvent("implement", ".steiner/plans/step-9", "Plan approved", ""))
+	if got := waitHandoffValue(t, decisions, "accept decision"); got != handoffDecisionAccept {
+		t.Fatalf("first decision = %q, want %q", got, handoffDecisionAccept)
+	}
+	if got := waitHandoffValue(t, decisions, "dismiss decision"); got != handoffDecisionDismiss {
+		t.Fatalf("second decision = %q, want %q", got, handoffDecisionDismiss)
+	}
+	h.bridge.wait()
+	if launches := h.session.recordedLaunches(); len(launches) != 0 {
+		t.Fatalf("settle calls = %+v, want none", launches)
+	}
+}

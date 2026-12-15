@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	sdk "github.com/caelis-labs/acp-go-sdk"
 
@@ -20,6 +21,9 @@ const (
 	handoffDecisionAccept  = "accept"
 	handoffDecisionDismiss = "dismiss"
 	handoffToolCallPrefix  = "handoff-"
+	// handoffDecisionTimeout bounds detached dismiss submissions so session
+	// close or cancellation still resolves a pending workflow handoff request.
+	handoffDecisionTimeout = 5 * time.Second
 )
 
 var (
@@ -53,6 +57,9 @@ type handoffBridgeOptions struct {
 	Session func() handoffSession
 	// NewSubmissionID allocates the owner submission id of the launched prompt.
 	NewSubmissionID func() string
+	// AbandonContinuation reverts an unacknowledged continuation submission id
+	// when settlement fails before the continuation is acknowledged.
+	AbandonContinuation func()
 	// Notify sends one agent message chunk to the client.
 	Notify func(ctx context.Context, text string)
 	// Refresh republishes session config options after settlement.
@@ -60,6 +67,9 @@ type handoffBridgeOptions struct {
 	// OnSettled runs when an accepted handoff clears busy so ownership rechecks.
 	OnSettled func()
 	Logger    *slog.Logger
+	// beforeRequest is a package-test seam that runs in the request goroutine
+	// before handleRequest so a test can cancel before the goroutine proceeds.
+	beforeRequest func()
 }
 
 // handoffBridge answers workflow handoff requests through
@@ -73,6 +83,7 @@ type handoffBridge struct {
 
 	mu     sync.Mutex
 	active *handoffOperation
+	closed bool
 
 	busyFlag atomic.Bool
 }
@@ -107,11 +118,7 @@ func (b *handoffBridge) observe(ev output.Event) {
 		if !ok {
 			return
 		}
-		b.wg.Add(1)
-		go func() {
-			defer b.wg.Done()
-			b.handleRequest(payload)
-		}()
+		b.startRequest(payload)
 	case output.EventTypeStopReason:
 		payload, ok := stopReasonPayload(ev.Payload)
 		if !ok || payload.Reason != handoffStopReason {
@@ -124,12 +131,69 @@ func (b *handoffBridge) observe(ev output.Event) {
 // busy reports whether an accepted handoff holds ownership settlement.
 func (b *handoffBridge) busy() bool { return b != nil && b.busyFlag.Load() }
 
+// startRequest registers the operation before its goroutine runs so a cancel
+// that lands immediately still aborts the permission request and settlement. A
+// second request while one is active is answered with a detached dismiss.
+func (b *handoffBridge) startRequest(payload output.WorkflowHandoffEvent) {
+	ctx, cancel := context.WithCancel(b.opts.Ctx)
+	op := &handoffOperation{cancel: cancel}
+	b.mu.Lock()
+	if b.closed {
+		b.mu.Unlock()
+		cancel()
+		return
+	}
+	if b.active != nil {
+		b.wg.Add(1)
+		b.mu.Unlock()
+		cancel()
+		b.logger.Warn("acp workflow handoff ignored while another handoff is active", "session_id", b.opts.SessionID, "next", payload.Next)
+		go func() {
+			defer b.wg.Done()
+			b.dismissDetached("acp workflow handoff dismiss failed")
+		}()
+		return
+	}
+	b.active = op
+	b.wg.Add(1)
+	b.mu.Unlock()
+	go func() {
+		defer b.wg.Done()
+		if b.opts.beforeRequest != nil {
+			b.opts.beforeRequest()
+		}
+		b.handleRequest(ctx, op, payload)
+	}()
+}
+
 // cancel cancels the pending handoff permission request or settlement.
 func (b *handoffBridge) cancel() {
 	if b == nil {
 		return
 	}
 	b.mu.Lock()
+	cancel := context.CancelFunc(nil)
+	if b.active != nil {
+		cancel = b.active.cancel
+	}
+	b.mu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+}
+
+// close cancels the pending handoff and rejects later requests before session
+// teardown waits for the bridge goroutines.
+func (b *handoffBridge) close() {
+	if b == nil {
+		return
+	}
+	b.mu.Lock()
+	if b.closed {
+		b.mu.Unlock()
+		return
+	}
+	b.closed = true
 	cancel := context.CancelFunc(nil)
 	if b.active != nil {
 		cancel = b.active.cancel
@@ -148,20 +212,9 @@ func (b *handoffBridge) wait() {
 	b.wg.Wait()
 }
 
-func (b *handoffBridge) handleRequest(payload output.WorkflowHandoffEvent) {
-	ctx, cancel := context.WithCancel(b.opts.Ctx)
-	op := &handoffOperation{cancel: cancel}
-	b.mu.Lock()
-	if b.active != nil {
-		b.mu.Unlock()
-		cancel()
-		b.logger.Warn("acp workflow handoff ignored while another handoff is active", "session_id", b.opts.SessionID, "next", payload.Next)
-		return
-	}
-	b.active = op
-	b.mu.Unlock()
+func (b *handoffBridge) handleRequest(ctx context.Context, op *handoffOperation, payload output.WorkflowHandoffEvent) {
 	defer func() {
-		cancel()
+		op.cancel()
 		b.mu.Lock()
 		if b.active == op {
 			b.active = nil
@@ -233,6 +286,7 @@ func (b *handoffBridge) accept(ctx context.Context, session handoffSession, laun
 	if err := b.dispatch(ctx, interactive.SubmitWorkflowHandoff{Decision: handoffDecisionAccept}); err != nil {
 		b.logger.Error("acp workflow handoff accept failed", "session_id", b.opts.SessionID, "next", launch.Next, "error", err)
 		b.notify(fmt.Sprintf("Workflow handoff to /%s failed: %v", launch.Next, err))
+		b.dismissDetached("acp workflow handoff dismiss after accept failure failed")
 		return
 	}
 	if !waitForHandoffStop(ctx, stop) {
@@ -245,6 +299,10 @@ func (b *handoffBridge) accept(ctx context.Context, session handoffSession, laun
 	}
 	if err := session.SettleWorkflowHandoff(ctx, launch); err != nil {
 		b.reportSettlementFailure(launch.Next, err)
+		var warning *interactive.WorkflowHandoffLaunchWarning
+		if !errors.As(err, &warning) && b.opts.AbandonContinuation != nil {
+			b.opts.AbandonContinuation()
+		}
 	}
 	if b.opts.Refresh != nil {
 		b.opts.Refresh(b.opts.Ctx)
@@ -254,6 +312,17 @@ func (b *handoffBridge) accept(ctx context.Context, session handoffSession, laun
 func (b *handoffBridge) decline() {
 	if err := b.dispatch(b.opts.Ctx, interactive.SubmitWorkflowHandoff{Decision: handoffDecisionDismiss}); err != nil {
 		b.logger.Error("acp workflow handoff decline failed", "session_id", b.opts.SessionID, "error", err)
+	}
+}
+
+// dismissDetached submits a best-effort dismiss under a bounded context detached
+// from the session so cancellation still answers the pending request. Errors
+// are logged only.
+func (b *handoffBridge) dismissDetached(logMessage string) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(b.opts.Ctx), handoffDecisionTimeout)
+	defer cancel()
+	if err := b.dispatch(ctx, interactive.SubmitWorkflowHandoff{Decision: handoffDecisionDismiss}); err != nil {
+		b.logger.Error(logMessage, "session_id", b.opts.SessionID, "error", err)
 	}
 }
 

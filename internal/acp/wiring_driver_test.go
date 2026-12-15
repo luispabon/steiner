@@ -31,8 +31,9 @@ func (wiringSessionStore) List() ([]session.IndexEntry, error) { return nil, nil
 func (wiringSessionStore) ReadHistory(string) (string, error) { return "", os.ErrNotExist }
 
 type wiringLiveOptions struct {
-	mode   config.ExecutionMode
-	runner func(*interactive.Session, context.Context, interactive.RunInput) (interactive.RunResult, error)
+	mode      config.ExecutionMode
+	configure func(*config.Config)
+	runner    func(*interactive.Session, context.Context, interactive.RunInput) (interactive.RunResult, error)
 }
 
 // wiringLive is one scripted interactive session built behind the ACP factory.
@@ -48,10 +49,14 @@ func newWiringLive(spec SessionSpec, opts wiringLiveOptions) (*wiringLive, error
 		mode = config.ExecutionModeBuild
 	}
 	tap := newRaceEventTap(spec.Events)
+	cfg := config.Config{Modes: config.ModesConfig{Default: mode}}
+	if opts.configure != nil {
+		opts.configure(&cfg)
+	}
 	live, err := interactive.NewSession(interactive.Dependencies{
 		BaseEvents:   tap,
 		WorkDir:      spec.ProjectRoot,
-		Config:       config.Config{Modes: config.ModesConfig{Default: mode}},
+		Config:       cfg,
 		ThreadID:     spec.ThreadID,
 		SessionStore: wiringSessionStore{},
 	})

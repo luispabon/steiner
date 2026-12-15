@@ -139,13 +139,14 @@ func (s *acpSession) ensurePromptProtocol(c *connection) (*sessionProtocol, erro
 		Logger: logger,
 	})
 	proto.handoff = newHandoffBridge(handoffBridgeOptions{
-		Ctx:             proto.ctx,
-		SessionID:       s.id,
-		Client:          c.client,
-		Handle:          proto.handleAction,
-		Session:         proto.handoffSession,
-		NewSubmissionID: proto.own.newOwnerSubmissionID,
-		Notify:          proto.notifyAgentMessage,
+		Ctx:                 proto.ctx,
+		SessionID:           s.id,
+		Client:              c.client,
+		Handle:              proto.handleAction,
+		Session:             proto.handoffSession,
+		NewSubmissionID:     proto.own.newOwnerSubmissionID,
+		AbandonContinuation: proto.own.abandonContinuation,
+		Notify:              proto.notifyAgentMessage,
 		// Step 9b supplies the config option refresh after settlement.
 		Refresh:   nil,
 		OnSettled: proto.own.recheck,
@@ -283,6 +284,28 @@ func (p *sessionProtocol) steerPrompt(text string, images []agent.ImageBlock, su
 		return nil
 	}
 	return err
+}
+
+// closeBridges cancels both event bridges and waits for their goroutines
+// before the update sink closes so denies and dismisses submit through the
+// live action surface. Waiting stops at ctx expiry and logs.
+func (p *sessionProtocol) closeBridges(ctx context.Context) {
+	if p == nil {
+		return
+	}
+	p.perm.close()
+	p.handoff.close()
+	done := make(chan struct{})
+	go func() {
+		p.perm.wait()
+		p.handoff.wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-ctx.Done():
+		p.logger.Warn("acp session bridges did not finish before close", "session_id", p.sessionID)
+	}
 }
 
 // closeSink drains queued updates and stops the observer goroutine outside

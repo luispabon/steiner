@@ -47,6 +47,7 @@ type permissionBridge struct {
 	mu      sync.Mutex
 	nextSeq uint64
 	cancels map[uint64]context.CancelFunc
+	closed  bool
 	wg      sync.WaitGroup
 }
 
@@ -90,6 +91,11 @@ func (b *permissionBridge) observe(ev output.Event) {
 	sessionID := b.targetSessionID(ev.Scope.AgentID)
 	ctx, cancel := context.WithCancel(b.ctx)
 	b.mu.Lock()
+	if b.closed {
+		b.mu.Unlock()
+		cancel()
+		return
+	}
 	b.nextSeq++
 	seq := b.nextSeq
 	b.cancels[seq] = cancel
@@ -106,6 +112,28 @@ func (b *permissionBridge) observe(ev output.Event) {
 // cancel get a fresh context and are unaffected.
 func (b *permissionBridge) cancel() {
 	b.mu.Lock()
+	cancels := make([]context.CancelFunc, 0, len(b.cancels))
+	for _, cancel := range b.cancels {
+		cancels = append(cancels, cancel)
+	}
+	b.mu.Unlock()
+	for _, cancel := range cancels {
+		cancel()
+	}
+}
+
+// close cancels every in-flight permission request and rejects later ones
+// before session teardown waits for the bridge goroutines.
+func (b *permissionBridge) close() {
+	if b == nil {
+		return
+	}
+	b.mu.Lock()
+	if b.closed {
+		b.mu.Unlock()
+		return
+	}
+	b.closed = true
 	cancels := make([]context.CancelFunc, 0, len(b.cancels))
 	for _, cancel := range b.cancels {
 		cancels = append(cancels, cancel)

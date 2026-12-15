@@ -162,6 +162,7 @@ func (c *connection) closeSession(ctx context.Context, sess *acpSession, timeout
 	proto := sess.protocolSnapshot()
 	if proto != nil {
 		proto.own.close()
+		proto.closeBridges(cleanupCtx)
 	}
 	if build != nil {
 		build.cancel(errSessionClosing)
@@ -310,6 +311,7 @@ func (c *connection) closeAllWithTimeout(ctx context.Context, timeout time.Durat
 		proto := sess.protocolSnapshot()
 		if proto != nil {
 			proto.own.close()
+			proto.closeBridges(cleanupCtx)
 		}
 		if build != nil {
 			build.cancel(errSessionClosing)

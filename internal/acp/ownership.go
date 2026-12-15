@@ -26,7 +26,10 @@ import (
 //   - construct with deferActivation when the host is lazy, then call
 //     activate(epoch) after the session host driver is stored and callable;
 //   - call cancel from session/cancel, close when the host closes the session,
-//     and recheck when a workflow handoff stops holding settlement.
+//     and recheck when a workflow handoff stops holding settlement;
+//   - call newOwnerSubmissionID to adopt the continuation submission id of an
+//     accepted workflow handoff, and abandonContinuation to revert that
+//     unacknowledged id when settlement fails.
 //
 // Every callback on promptOwnershipConfig and every submit/steer closure runs
 // while the operation mutex is held. It must be bounded and nonblocking, and
@@ -126,6 +129,16 @@ type ownershipEntry struct {
 	submitted bool
 	resolved  bool
 	lastStop  string
+	adoption  *ownershipAdoption
+}
+
+// ownershipAdoption remembers an owner's acknowledgement state before a
+// workflow handoff continuation id was adopted, so an unacknowledged
+// continuation can be reverted when settlement fails.
+type ownershipAdoption struct {
+	id       string
+	acked    bool
+	lastStop string
 }
 
 // promptOwnership owns the single active prompt slot for one ACP session.
@@ -201,11 +214,50 @@ func (c *promptOwnership) newOwnerSubmissionID() string {
 	if c.owner == nil || c.owner.resolved {
 		return id
 	}
+	c.owner.adoption = &ownershipAdoption{
+		id:       c.owner.id,
+		acked:    c.owner.acked,
+		lastStop: c.owner.lastStop,
+	}
 	c.owner.id = id
 	c.owner.acked = false
 	c.owner.lastStop = ""
 	c.clearSettlementLocked()
 	return id
+}
+
+// abandonContinuation reverts an owner's unacknowledged continuation submission
+// id after workflow handoff settlement fails, so the owner settles from its
+// previous acknowledgement instead of waiting for an id that never arrives. An
+// already acknowledged continuation is left untouched. A cancelled owner
+// resolves as cancelled immediately.
+func (c *promptOwnership) abandonContinuation() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.closing {
+		return
+	}
+	owner := c.owner
+	if owner == nil || owner.resolved || owner.adoption == nil || owner.acked {
+		return
+	}
+	adoption := owner.adoption
+	owner.adoption = nil
+	owner.id = adoption.id
+	owner.acked = adoption.acked
+	owner.lastStop = adoption.lastStop
+	if owner.cancelled {
+		c.finishEntryLocked(owner, promptResult{outcome: outcomeCancelled})
+		c.owner = nil
+		c.clearSettlementLocked()
+		c.promoteLocked()
+		return
+	}
+	if owner.acked && c.view != viewGenerating {
+		c.settleEligible = true
+		c.settleBudget = false
+		c.trySettleLocked()
+	}
 }
 
 // dropEntry handles a request context that ended before the prompt settled. It
@@ -463,6 +515,7 @@ func (c *promptOwnership) acknowledgeLocked(submissionID string) {
 	}
 	owner.acked = true
 	owner.lastStop = ""
+	owner.adoption = nil
 }
 
 func (c *promptOwnership) observeStateLocked(state output.ConversationStateEvent) {
