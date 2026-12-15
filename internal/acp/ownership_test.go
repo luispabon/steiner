@@ -578,7 +578,7 @@ func TestOwnershipCancelNoOwnerInterrupts(t *testing.T) {
 	})
 }
 
-func TestOwnershipCancelWithoutHostReleasesAfterInterrupt(t *testing.T) {
+func TestOwnershipCancelWithNilWithdrawKeepsSubmittedOwnerUntilSettle(t *testing.T) {
 	rec := &ownershipRecorder{}
 	cfg := rec.config()
 	cfg.withdraw = nil
@@ -587,16 +587,20 @@ func TestOwnershipCancelWithoutHostReleasesAfterInterrupt(t *testing.T) {
 	queued := ctrl.admit(context.Background(), rec.submitAction, rec.steerAction)
 
 	ctrl.cancel()
-	requireOwnershipResult(t, owner, outcomeCancelled, nil)
 	requireOwnershipResult(t, queued, outcomeCancelled, nil)
-	if ctrl.owner != nil {
-		t.Fatalf("owner = %v, want nil after no-host cancel", ctrl.owner)
+	assertOwnershipPending(t, owner)
+	if ctrl.owner != owner {
+		t.Fatalf("owner = %v, want submitted owner held after nil-withdraw cancel", ctrl.owner)
 	}
 	assertOwnershipActions(t, rec, "submit:"+owner.id, "cancel_permissions", "interrupt")
 
-	next := ctrl.admit(context.Background(), rec.submitAction, rec.steerAction)
-	assertOwnershipPending(t, next)
-	assertOwnershipActions(t, rec, "submit:"+owner.id, "cancel_permissions", "interrupt", "submit:"+next.id)
+	// Without confirmed withdrawal the submitted owner still needs ack and settle.
+	observeOwnershipState(ctrl, "idle", false, 0)
+	assertOwnershipPending(t, owner)
+	observeOwnershipUserInput(ctrl, owner.id)
+	observeOwnershipState(ctrl, "idle", false, 0)
+	requireOwnershipResult(t, owner, outcomeCancelled, nil)
+	assertOwnershipActions(t, rec, "submit:"+owner.id, "cancel_permissions", "interrupt")
 }
 
 func TestOwnershipHandoffHoldAndRecheck(t *testing.T) {
@@ -662,6 +666,20 @@ func TestOwnershipHandoffHoldAndRecheck(t *testing.T) {
 		rec.handoff.Store(false)
 		ctrl.recheck()
 		requireOwnershipResult(t, owner, outcomeCancelled, nil)
+	})
+
+	t.Run("withdrawn cancel bypasses handoff gate", func(t *testing.T) {
+		rec := &ownershipRecorder{}
+		rec.handoff.Store(true)
+		ctrl := newPromptOwnership(rec.config())
+		owner := ctrl.admit(context.Background(), rec.submitAction, rec.steerAction)
+		queued := ctrl.admit(context.Background(), rec.submitAction, rec.steerAction)
+		rec.setWithdrawResult(true)
+
+		ctrl.cancel()
+		requireOwnershipResult(t, owner, outcomeCancelled, nil)
+		requireOwnershipResult(t, queued, outcomeCancelled, nil)
+		assertOwnershipActions(t, rec, "submit:"+owner.id, "cancel_permissions", "withdraw:"+owner.id, "interrupt")
 	})
 
 	t.Run("new owner has no stale eligibility", func(t *testing.T) {
