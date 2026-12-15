@@ -151,19 +151,3 @@ func (c *connection) Initialize(_ context.Context, params sdk.InitializeRequest)
 		AuthMethods: []sdk.AuthMethod{},
 	}, nil
 }
-
-// Prompt is implemented by a later step; before initialize it must reject
-// the request.
-func (c *connection) Prompt(context.Context, sdk.PromptRequest) (sdk.PromptResponse, error) {
-	if err := c.initializeRequired(); err != nil {
-		return sdk.PromptResponse{}, err
-	}
-	return sdk.PromptResponse{}, sdk.NewMethodNotFound(sdk.AgentMethodSessionPrompt)
-}
-
-func (c *connection) Cancel(_ context.Context, params sdk.CancelNotification) error {
-	if sess, ok := c.registry.lookup(string(params.SessionId)); ok {
-		sess.cancelBootstrapTrust()
-	}
-	return nil
-}

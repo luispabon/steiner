@@ -189,7 +189,7 @@ func TestEnsureHostFollowerRetriesCancelledInitiatorTrust(t *testing.T) {
 
 type bootstrapRequestValueKey struct{}
 
-func TestEnsureHostCancelNotificationCancelsOnlyActiveTrust(t *testing.T) {
+func TestCancelBootstrapTrustSeamCancelsOnlyActiveTrust(t *testing.T) {
 	sess, _ := newBootstrapSession(t, "bootstrap-cancel-trust")
 	writeTrustProjectConfig(t, sess.cwd, safeTrustTestConfig)
 	trustCalls := make(chan int, 2)
@@ -237,9 +237,7 @@ func TestEnsureHostCancelNotificationCancelsOnlyActiveTrust(t *testing.T) {
 	}()
 	awaitBootstrapSignal(t, followerCtx.signalled, "follower waiting on build")
 
-	if err := conn.Cancel(context.Background(), sdk.CancelNotification{SessionId: sdk.SessionId(sess.id)}); err != nil {
-		t.Fatalf("Cancel() error = %v", err)
-	}
+	sess.cancelBootstrapTrust()
 	if err := awaitBootstrapError(t, leaderCh, "canceled trust leader"); !errors.Is(err, context.Canceled) {
 		t.Errorf("leader error = %v, want context.Canceled", err)
 	}

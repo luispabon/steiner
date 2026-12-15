@@ -315,9 +315,13 @@ func (s *acpSession) publishHostBuild(ctx context.Context, build *sessionHostBui
 		if s.build == build {
 			s.build = nil
 		}
+		proto := s.proto
 		build.host = host
 		build.err = nil
 		s.mu.Unlock()
+		if proto != nil {
+			proto.publishHost(host)
+		}
 		close(build.done)
 		return
 	}
