@@ -1,0 +1,538 @@
+package acp
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+	"sync"
+
+	"github.com/luispabon/steiner/internal/output"
+)
+
+// promptOwnership serializes ownership of one ACP session prompt over the
+// conversation driver. It is a pure state machine: it never calls the SDK,
+// performs client I/O, waits for bootstrap, flushes the sink or waits for a
+// handoff. One operation mutex covers short state transitions and the bounded
+// nonblocking driver actions configured in promptOwnershipConfig.
+//
+// Wiring seam (step 8c.2):
+//   - call observe from the ordered sink tap for every unscoped output event;
+//   - call admit from Prompt with submit/steer closures that capture the
+//     prepared prompt content and images, then wait on entry.done; call
+//     dropEntry(entry) if the request context ends first;
+//   - call cancel from session/cancel, close when the host closes the session,
+//     and recheck when a workflow handoff stops holding settlement.
+//
+// Every callback on promptOwnershipConfig and every submit/steer closure runs
+// while the operation mutex is held. It must be bounded and nonblocking, and
+// must not call back into promptOwnership synchronously.
+var (
+	// errSteerNotRunning is the designated not-running sentinel: steer returned
+	// it because no active run can receive the steer, so admit falls back to a
+	// normal submit with the same submission ID. Wiring maps the interactive
+	// not-running error to this sentinel.
+	errSteerNotRunning = errors.New("acp: no active run to receive steer")
+	// errSubmissionUnavailable reports an admission with no submit action.
+	errSubmissionUnavailable = errors.New("acp: submission action unavailable")
+)
+
+// promptOutcome is the terminal outcome of one owned prompt submission. Values
+// use the ACP PromptResponse stopReason wire strings.
+type promptOutcome string
+
+const (
+	outcomeEndTurn   promptOutcome = "end_turn"
+	outcomeMaxTurns  promptOutcome = "max_turn_requests"
+	outcomeMaxTokens promptOutcome = "max_tokens"
+	outcomeCancelled promptOutcome = "cancelled"
+)
+
+// promptResult is sent once on ownershipEntry.done. A non-nil err means the
+// submission action failed and no prompt was queued or owned.
+type promptResult struct {
+	outcome promptOutcome
+	err     error
+}
+
+// These mirror the internal/agent.StopReason values carried by
+// output.StopReasonEvent. The controller keeps its own constants so the pure
+// ownership state has no dependency on the agent package.
+const (
+	stopReasonCancelled = "cancelled"
+	stopReasonMaxTurns  = "max_turns"
+	stopReasonMaxTokens = "max_tokens"
+)
+
+// conversationView tracks the last ConversationStateEvent state.
+type conversationView string
+
+const (
+	viewIdle       conversationView = "idle"
+	viewGenerating conversationView = "generating"
+	viewWaiting    conversationView = "waiting"
+)
+
+// promptOwnershipConfig carries bounded driver callbacks invoked while the
+// controller holds its operation mutex. Nil callbacks are skipped; the
+// controller installs no default no-op hooks.
+type promptOwnershipConfig struct {
+	// epoch optionally filters ConversationStateEvent by driver epoch. Zero
+	// disables filtering. Events without an epoch are accepted, so an
+	// unstamped producer cannot lose every state update.
+	epoch uint64
+	// withdraw atomically removes an unsubmitted prompt, returning true only
+	// when the item was removed unconsumed. Nil means no host can consume it.
+	withdraw func(submissionID string) bool
+	// interrupt cancels the driver's active run, even when no prompt is owned.
+	interrupt func()
+	// cancelPermissions cancels pending foreground permission requests.
+	cancelPermissions func()
+	// handoffBusy reports whether a workflow handoff holds prompt settlement.
+	handoffBusy func() bool
+}
+
+// ownershipEntry is one admitted prompt. admit returns it with a buffered done
+// channel that receives exactly one promptResult. The request context skips a
+// queued or freshly admitted prompt whose request is already gone; wiring
+// calls dropEntry when the request context ends while waiting.
+type ownershipEntry struct {
+	id     string
+	seq    uint64
+	done   chan promptResult
+	ctx    context.Context
+	submit func(submissionID string) error
+	steer  func(submissionID string) error
+
+	// Guarded by promptOwnership.mu.
+	acked     bool
+	cancelled bool
+	submitted bool
+	resolved  bool
+	lastStop  string
+}
+
+// promptOwnership owns the single active prompt slot for one ACP session.
+type promptOwnership struct {
+	cfg promptOwnershipConfig
+
+	mu sync.Mutex
+
+	view    conversationView
+	owner   *ownershipEntry
+	queue   []*ownershipEntry
+	seq     uint64
+	closing bool
+
+	settleEligible bool
+	settleBudget   bool
+}
+
+func newPromptOwnership(cfg promptOwnershipConfig) *promptOwnership {
+	return &promptOwnership{cfg: cfg}
+}
+
+// admit admits one prompt and returns its entry without waiting for settlement.
+// The caller waits on entry.done. A prompt rejected because the controller is
+// closing or ctx is already done is returned already resolved as cancelled.
+// submit and steer capture the prepared prompt content (including images) and
+// receive the controller's correlated submission ID; both must return without
+// blocking. When the view is generating, steer is tried first and falls back to
+// submit only on errSteerNotRunning. Any other error resolves the entry with
+// that error and leaves no owner or queue item.
+func (c *promptOwnership) admit(ctx context.Context, submit, steer func(submissionID string) error) *ownershipEntry {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	entry := &ownershipEntry{
+		done:   make(chan promptResult, 1),
+		ctx:    ctx,
+		submit: submit,
+		steer:  steer,
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.closing || ctx.Err() != nil {
+		c.finishEntryLocked(entry, promptResult{outcome: outcomeCancelled})
+		return entry
+	}
+	c.seq++
+	entry.seq = c.seq
+	entry.id = fmt.Sprintf("acp-%d", entry.seq)
+	if c.owner != nil {
+		c.queue = append(c.queue, entry)
+		return entry
+	}
+	if !c.startOwnerLocked(entry, c.view == viewGenerating) {
+		c.promoteLocked()
+	}
+	return entry
+}
+
+// dropEntry handles a request context that ended before the prompt settled. It
+// leaves completed or already removed entries untouched. A queued entry is
+// removed without touching the driver; an owner follows the cancel owner path
+// for that entry only, promoting the remaining queue when it is released.
+func (c *promptOwnership) dropEntry(entry *ownershipEntry) {
+	if entry == nil {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.closing || entry.resolved {
+		return
+	}
+	if c.owner == entry {
+		if entry.cancelled {
+			return
+		}
+		c.cancelOwnerLocked(entry, true)
+		return
+	}
+	for i, queued := range c.queue {
+		if queued != entry {
+			continue
+		}
+		copy(c.queue[i:], c.queue[i+1:])
+		c.queue[len(c.queue)-1] = nil
+		c.queue = c.queue[:len(c.queue)-1]
+		c.finishEntryLocked(entry, promptResult{outcome: outcomeCancelled})
+		return
+	}
+}
+
+// observe consumes one ordered output event from the session sink. Payloads
+// may be values or pointers. Scoped child-agent events are ignored.
+func (c *promptOwnership) observe(ev output.Event) {
+	if ev.Scope.AgentID != "" {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.closing {
+		return
+	}
+	switch ev.Type {
+	case output.EventTypeUserInput:
+		input, ok := userInputPayload(ev.Payload)
+		if ok {
+			c.acknowledgeLocked(input.SubmissionID)
+		}
+	case output.EventTypeSteerReceived:
+		steer, ok := steerReceivedPayload(ev.Payload)
+		if !ok {
+			return
+		}
+		for _, id := range steer.SubmissionIDs {
+			c.acknowledgeLocked(id)
+		}
+	case output.EventTypeStopReason:
+		stop, ok := stopReasonPayload(ev.Payload)
+		if ok && c.owner != nil && c.owner.acked {
+			c.owner.lastStop = strings.TrimSpace(stop.Reason)
+		}
+	case output.EventTypeConversationState:
+		state, ok := conversationStatePayload(ev.Payload)
+		if ok {
+			c.observeStateLocked(state)
+		}
+	}
+}
+
+// cancel handles session/cancel. It interrupts even with no owner so an unowned
+// autonomous run stops, and interrupts immediately after any Withdraw instead
+// of deferring to acknowledgement. Queued prompts present at the cancel are
+// detached and resolved cancelled.
+func (c *promptOwnership) cancel() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.closing {
+		return
+	}
+	// Cancel foreground permissions first so a prompt admitted after this
+	// cancel cannot inherit a stale permission cancellation.
+	if c.cfg.cancelPermissions != nil {
+		c.cfg.cancelPermissions()
+	}
+	cutoff := c.seq
+	c.detachCancelledQueueLocked(cutoff)
+	if c.owner == nil {
+		c.interruptLocked()
+		return
+	}
+	c.cancelOwnerLocked(c.owner, false)
+}
+
+// recheck re-evaluates a settlement held by handoffBusy after the handoff ends.
+// It stores no new state and is safe to call from any goroutine.
+func (c *promptOwnership) recheck() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.closing {
+		return
+	}
+	c.trySettleLocked()
+}
+
+// close makes the controller terminal and resolves the owner and every queued
+// prompt as cancelled without waiting for acknowledgements. Host close and
+// sink drain remain the caller's responsibility (step 8c.2).
+func (c *promptOwnership) close() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.closing {
+		return
+	}
+	c.closing = true
+	if c.cfg.cancelPermissions != nil {
+		c.cfg.cancelPermissions()
+	}
+	if c.owner != nil {
+		c.finishEntryLocked(c.owner, promptResult{outcome: outcomeCancelled})
+		c.owner = nil
+	}
+	for _, entry := range c.queue {
+		c.finishEntryLocked(entry, promptResult{outcome: outcomeCancelled})
+	}
+	c.queue = nil
+	c.clearSettlementLocked()
+}
+
+func (c *promptOwnership) startOwnerLocked(entry *ownershipEntry, allowSteer bool) bool {
+	c.owner = entry
+	c.clearSettlementLocked()
+	if allowSteer && entry.steer != nil {
+		err := entry.steer(entry.id)
+		if err == nil {
+			entry.submitted = true
+			return true
+		}
+		if !errors.Is(err, errSteerNotRunning) {
+			c.failSubmissionLocked(entry, err)
+			return false
+		}
+	}
+	if entry.submit == nil {
+		c.failSubmissionLocked(entry, errSubmissionUnavailable)
+		return false
+	}
+	if err := entry.submit(entry.id); err != nil {
+		c.failSubmissionLocked(entry, err)
+		return false
+	}
+	entry.submitted = true
+	return true
+}
+
+func (c *promptOwnership) failSubmissionLocked(entry *ownershipEntry, err error) {
+	c.finishEntryLocked(entry, promptResult{err: err})
+	if c.owner == entry {
+		c.owner = nil
+	}
+}
+
+// promoteLocked advances to the oldest live queued prompt. A queued prompt is
+// always started as a normal submit; steer is only attempted on fresh admission
+// while the view says generating.
+func (c *promptOwnership) promoteLocked() {
+	for c.owner == nil && !c.closing && len(c.queue) > 0 {
+		entry := c.queue[0]
+		c.queue[0] = nil
+		c.queue = c.queue[1:]
+		if len(c.queue) == 0 {
+			c.queue = nil
+		}
+		if entry == nil || entry.resolved {
+			continue
+		}
+		if entry.ctx.Err() != nil {
+			c.finishEntryLocked(entry, promptResult{outcome: outcomeCancelled})
+			continue
+		}
+		c.startOwnerLocked(entry, false)
+	}
+}
+
+// cancelOwnerLocked applies explicit cancellation to one owner. It withdraws
+// first, then interrupts immediately regardless of the withdraw result. The
+// owner is released only when nothing can still consume it; otherwise it stays
+// marked cancelled until an acknowledged settled state arrives.
+func (c *promptOwnership) cancelOwnerLocked(owner *ownershipEntry, promote bool) {
+	if owner == nil || owner.resolved {
+		return
+	}
+	owner.cancelled = true
+	if owner.acked {
+		c.interruptLocked()
+		c.trySettleLocked()
+		return
+	}
+	withdrawn := false
+	if owner.submitted && c.cfg.withdraw != nil {
+		withdrawn = c.cfg.withdraw(owner.id)
+	} else {
+		withdrawn = true
+	}
+	c.interruptLocked()
+	if !withdrawn {
+		return
+	}
+	c.finishEntryLocked(owner, promptResult{outcome: outcomeCancelled})
+	if c.owner == owner {
+		c.owner = nil
+	}
+	c.clearSettlementLocked()
+	if promote {
+		c.promoteLocked()
+	}
+}
+
+func (c *promptOwnership) detachCancelledQueueLocked(cutoff uint64) {
+	old := c.queue
+	c.queue = nil
+	for _, entry := range old {
+		if entry == nil || entry.resolved {
+			continue
+		}
+		if entry.seq > cutoff {
+			c.queue = append(c.queue, entry)
+			continue
+		}
+		c.finishEntryLocked(entry, promptResult{outcome: outcomeCancelled})
+	}
+}
+
+func (c *promptOwnership) acknowledgeLocked(submissionID string) {
+	owner := c.owner
+	if owner == nil || owner.resolved || submissionID == "" || owner.id != submissionID || owner.acked {
+		return
+	}
+	owner.acked = true
+	owner.lastStop = ""
+}
+
+func (c *promptOwnership) observeStateLocked(state output.ConversationStateEvent) {
+	if c.cfg.epoch != 0 && state.Epoch != 0 && state.Epoch != c.cfg.epoch {
+		return
+	}
+	view := conversationView(strings.TrimSpace(state.State))
+	switch view {
+	case viewIdle, viewGenerating, viewWaiting:
+		c.view = view
+	default:
+		return
+	}
+	if view == viewGenerating {
+		c.clearSettlementLocked()
+		return
+	}
+	if c.owner == nil || !c.owner.acked {
+		return
+	}
+	c.settleEligible = true
+	c.settleBudget = state.BudgetExhausted
+	c.trySettleLocked()
+}
+
+func (c *promptOwnership) trySettleLocked() {
+	owner := c.owner
+	if owner == nil || owner.resolved || !owner.acked || !c.settleEligible {
+		return
+	}
+	if c.cfg.handoffBusy != nil && c.cfg.handoffBusy() {
+		return
+	}
+	result := promptResult{outcome: outcomeForStopReason(owner.lastStop, c.settleBudget)}
+	if owner.cancelled {
+		result = promptResult{outcome: outcomeCancelled}
+	}
+	c.finishEntryLocked(owner, result)
+	c.owner = nil
+	c.clearSettlementLocked()
+	c.promoteLocked()
+}
+
+func (c *promptOwnership) clearSettlementLocked() {
+	c.settleEligible = false
+	c.settleBudget = false
+}
+
+func (c *promptOwnership) interruptLocked() {
+	if c.cfg.interrupt != nil {
+		c.cfg.interrupt()
+	}
+}
+
+func (c *promptOwnership) finishEntryLocked(entry *ownershipEntry, result promptResult) {
+	if entry == nil || entry.resolved {
+		return
+	}
+	entry.resolved = true
+	entry.done <- result
+}
+
+func outcomeForStopReason(reason string, budgetExhausted bool) promptOutcome {
+	switch strings.TrimSpace(reason) {
+	case stopReasonCancelled:
+		return outcomeCancelled
+	case stopReasonMaxTurns:
+		return outcomeMaxTurns
+	case stopReasonMaxTokens:
+		return outcomeMaxTokens
+	case "":
+		if budgetExhausted {
+			return outcomeMaxTokens
+		}
+		return outcomeEndTurn
+	default:
+		return outcomeEndTurn
+	}
+}
+
+func userInputPayload(payload any) (output.UserInputEvent, bool) {
+	switch v := payload.(type) {
+	case output.UserInputEvent:
+		return v, true
+	case *output.UserInputEvent:
+		if v != nil {
+			return *v, true
+		}
+	}
+	return output.UserInputEvent{}, false
+}
+
+func steerReceivedPayload(payload any) (output.SteerReceivedEvent, bool) {
+	switch v := payload.(type) {
+	case output.SteerReceivedEvent:
+		return v, true
+	case *output.SteerReceivedEvent:
+		if v != nil {
+			return *v, true
+		}
+	}
+	return output.SteerReceivedEvent{}, false
+}
+
+func stopReasonPayload(payload any) (output.StopReasonEvent, bool) {
+	switch v := payload.(type) {
+	case output.StopReasonEvent:
+		return v, true
+	case *output.StopReasonEvent:
+		if v != nil {
+			return *v, true
+		}
+	}
+	return output.StopReasonEvent{}, false
+}
+
+func conversationStatePayload(payload any) (output.ConversationStateEvent, bool) {
+	switch v := payload.(type) {
+	case output.ConversationStateEvent:
+		return v, true
+	case *output.ConversationStateEvent:
+		if v != nil {
+			return *v, true
+		}
+	}
+	return output.ConversationStateEvent{}, false
+}
