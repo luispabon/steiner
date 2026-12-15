@@ -6,6 +6,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 
@@ -83,8 +84,8 @@ func TestHandleEnterRoutesToSteerDuringOneshot(t *testing.T) {
 func TestSteerDoesNotGateMarkerAbsentFromDraftText(t *testing.T) {
 	input := newModelInput()
 	input.SetValue("plain steer")
-	ctrl := &testController{}
 	q := agent.NewSteerQueue()
+	ctrl := &testController{steerQueue: q}
 	vc := agent.NewVisionCapabilities(false)
 	vc.SetDerived("text-only", agent.VisionIncapable)
 	styles := testStyles(theme.AccentAmber)
@@ -432,7 +433,7 @@ func TestSteerActionRecordsPromptHistory(t *testing.T) {
 	input.SetValue("  steer this  ")
 
 	q := agent.NewSteerQueue()
-	ctrl := &testController{}
+	ctrl := &testController{steerQueue: q}
 	styles := testStyles(theme.AccentAmber)
 	m := &Model{
 		steers:     q,
@@ -451,6 +452,10 @@ func TestSteerActionRecordsPromptHistory(t *testing.T) {
 	queued := q.Snapshot()
 	if len(queued) != 1 {
 		t.Fatalf("steer queue len = %d, want 1", len(queued))
+	}
+	inputs := ctrl.steerInputs()
+	if len(inputs) != 1 || inputs[0].Text != "steer this" {
+		t.Fatalf("steer inputs = %+v, want one trimmed steer", inputs)
 	}
 
 	ctrl.mu.Lock()
@@ -544,7 +549,7 @@ func TestSteerActionControllerErrorStillQueuesSteer(t *testing.T) {
 
 	q := agent.NewSteerQueue()
 	steerErr := fmt.Errorf("record failed")
-	ctrl := &testController{err: steerErr}
+	ctrl := &testController{err: steerErr, steerQueue: q}
 	styles := testStyles(theme.AccentAmber)
 	m := &Model{
 		steers:     q,
@@ -570,10 +575,47 @@ func TestSteerActionControllerErrorStillQueuesSteer(t *testing.T) {
 	}
 }
 
+func TestSteerActionRejectedWhenSessionHasNoActiveRun(t *testing.T) {
+	t.Parallel()
+	sess, err := interactive.NewSession(interactive.Dependencies{BaseEvents: output.NoopSink{}})
+	if err != nil {
+		t.Fatalf("NewSession() error = %v", err)
+	}
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		sess.Close(ctx)
+	})
+	q := sess.ActiveRunController().SteerQueue()
+	input := newModelInput()
+	input.SetValue("orphan steer")
+	styles := testStyles(theme.AccentAmber)
+	m := &Model{
+		controller: sess,
+		steers:     q,
+		input:      input,
+		content:    contentBuffer{segments: make([]contentSegment, 0), collapseState: make(map[int]bool), styles: styles},
+		styles:     styles,
+	}
+
+	updated := m.executeSteerAction()
+	m = updated.(*Model)
+
+	if q.Len() != 0 {
+		t.Fatalf("steer queue len = %d, want none for a rejected steer", q.Len())
+	}
+	if got := m.content.String(200); !strings.Contains(got, "no active run or phase to receive a steer") {
+		t.Fatalf("content = %q, want the inactive session admission error", got)
+	}
+	if m.input.Value() != "" {
+		t.Fatalf("input value = %q, want cleared after steer error", m.input.Value())
+	}
+}
+
 func TestHandleEnterRoutesToSteerDuringBusyRegularRun(t *testing.T) {
 	t.Parallel()
-	ctrl := &testController{}
 	q := agent.NewSteerQueue()
+	ctrl := &testController{steerQueue: q}
 	m := newModel(Config{
 		Controller: ctrl,
 		SteerQueue: q,

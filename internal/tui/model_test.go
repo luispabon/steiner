@@ -37,6 +37,8 @@ type testController struct {
 	workflowHandoffSelections map[string]interactive.WorkflowHandoffModelSelection
 	reasoningOverride         provider.ReasoningOverride
 	config                    config.Config
+	steerQueue                *agent.SteerQueue
+	steerCalls                []interactive.SteerInput
 }
 
 // CurrentReasoningOverride implements reasoningOverrideProvider for tests.
@@ -70,6 +72,32 @@ func (c *testController) Handle(_ context.Context, action interactive.Action) er
 		return nil
 	}
 	return c.err
+}
+
+// Steer models the session's steer admission: enqueue on the shared queue,
+// then notify and record history through Handle.
+func (c *testController) Steer(ctx context.Context, in interactive.SteerInput) error {
+	c.mu.Lock()
+	c.steerCalls = append(c.steerCalls, in)
+	queue := c.steerQueue
+	c.mu.Unlock()
+	if queue != nil {
+		queue.Add(agent.SteerMessage{ID: in.ID, Text: in.Text, Images: in.Images})
+	}
+	var errs []error
+	if err := c.Handle(ctx, interactive.NotifySteer{}); err != nil {
+		errs = append(errs, err)
+	}
+	if err := c.Handle(ctx, interactive.RecordPromptHistory{Text: in.Text}); err != nil {
+		errs = append(errs, err)
+	}
+	return errors.Join(errs...)
+}
+
+func (c *testController) steerInputs() []interactive.SteerInput {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return append([]interactive.SteerInput(nil), c.steerCalls...)
 }
 
 func (c *testController) WorkflowHandoffModelSelection(destination string) interactive.WorkflowHandoffModelSelection {
@@ -2961,8 +2989,8 @@ func TestModelInterruptSuppressesStaleRunEventsUntilRunFinished(t *testing.T) {
 
 func TestModelStreamingEnterQueuesSteerPrompt(t *testing.T) {
 	t.Parallel()
-	ctrl := &testController{}
 	q := agent.NewSteerQueue()
+	ctrl := &testController{steerQueue: q}
 
 	m := newModel(Config{
 		Controller: ctrl,
@@ -3000,8 +3028,8 @@ func TestModelStreamingEnterQueuesSteerPrompt(t *testing.T) {
 
 func TestModelStreamingEnterRendersSteerImmediately(t *testing.T) {
 	t.Parallel()
-	ctrl := &testController{}
 	q := agent.NewSteerQueue()
+	ctrl := &testController{steerQueue: q}
 
 	m := newModel(Config{
 		Controller: ctrl,
