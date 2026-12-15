@@ -506,6 +506,56 @@ func TestReplacementRefusedDuringManualCompaction(t *testing.T) {
 	}
 }
 
+func TestManualCompactionAdmissionClosingDriverCompletes(t *testing.T) {
+	t.Parallel()
+	s := testNewSession(t, Dependencies{SessionStore: newMockSessionStore(), Config: guardTestConfig()})
+	admitted := make(chan struct{})
+	release := make(chan struct{})
+	s.mu.Lock()
+	drv := s.driver.drv
+	s.manualAdmissionHook = func() {
+		close(admitted)
+		<-release
+	}
+	s.mu.Unlock()
+	completed := make(chan struct{}, 1)
+	handled := make(chan error, 1)
+	go func() {
+		handled <- s.Handle(context.Background(), TriggerManualCompaction{Done: func() {
+			_, _ = drv.State()
+			completed <- struct{}{}
+		}})
+	}()
+	<-admitted
+	drv.Close(context.Background())
+	close(release)
+	if err := <-handled; err != nil {
+		t.Fatalf("TriggerManualCompaction: %v", err)
+	}
+	select {
+	case <-completed:
+	case <-time.After(10 * time.Second):
+		t.Fatal("completion did not run after closing-driver refusal")
+	}
+}
+
+func TestManualCompactionGeneratingRefusalDoesNotComplete(t *testing.T) {
+	t.Parallel()
+	s := testNewSession(t, Dependencies{Config: guardTestConfig()})
+	release := startBlockedRun(t, s)
+	defer close(release)
+	completed := make(chan struct{}, 1)
+	err := s.Handle(context.Background(), TriggerManualCompaction{Done: func() { completed <- struct{}{} }})
+	if !errors.Is(err, errRunInProgress) {
+		t.Fatalf("compaction while generating = %v, want errRunInProgress", err)
+	}
+	select {
+	case <-completed:
+		t.Fatal("completion ran for a request refused before driver admission")
+	default:
+	}
+}
+
 func TestManualCompactionAdmissionBlocksReplacement(t *testing.T) {
 	t.Parallel()
 	store := newMockSessionStore()

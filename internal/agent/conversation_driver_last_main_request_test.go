@@ -88,7 +88,7 @@ func TestConversationDriverKeepsLastMainRequestAcrossCompactionAndLineageAdvance
 
 	h.d.RequestCompaction(func(_ context.Context, conv []Message) ([]Message, ConversationLineage, error) {
 		return conv, newConversationLineage(conv).WithNewGeneration(nil, conv), nil
-	})
+	}, nil)
 	h.waitQuiescent()
 	if got := h.d.LastMainRequest(); got != req {
 		t.Errorf("accessor after manual compaction = %+v, want %+v", got, req)

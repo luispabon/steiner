@@ -94,7 +94,7 @@ func TestSaveTransitionSnapshotsDelegationGroupsOutsideLock(t *testing.T) {
 				h.start()
 				h.d.RequestCompaction(func(_ context.Context, conv []Message) ([]Message, ConversationLineage, error) {
 					return append(conv, Message{Role: "system", Content: "compacted"}), ConversationLineage{}, nil
-				})
+				}, nil)
 				h.waitQuiescent()
 			},
 		},
@@ -866,7 +866,7 @@ func TestConversationDriverCompactionDeferredWhileGenerating(t *testing.T) {
 		compacted <- conv
 		summary := []Message{{Role: MessageRoleUser, Content: "summary"}}
 		return summary, newConversationLineage(summary), nil
-	})
+	}, nil)
 	select {
 	case <-compacted:
 		t.Fatal("compaction ran while generating")
@@ -937,7 +937,7 @@ func TestConversationDriverCompactionCompletionsWait(t *testing.T) {
 		close(inCompaction)
 		<-finishCompaction
 		return []Message{{Role: MessageRoleUser, Content: "summary"}}, ConversationLineage{}, nil
-	})
+	}, nil)
 	<-inCompaction
 	h.d.DeliverCompletions([]SubAgentCompletion{completionFor(1, "a")})
 	h.noRun()

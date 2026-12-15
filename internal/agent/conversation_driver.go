@@ -136,6 +136,11 @@ type DriverOptions struct {
 
 type compactionFunc func(ctx context.Context, conv []Message) ([]Message, ConversationLineage, error)
 
+type compactionRequest struct {
+	fn   compactionFunc
+	done func()
+}
+
 // ConversationDriver is the single writer of a conversation. One loop
 // goroutine starts turn sequences from inbox items (prompts, steers, sub-agent
 // completions), adopts each run's result and tracks whether the model is
@@ -157,7 +162,7 @@ type ConversationDriver struct {
 	users       []SteerMessage
 	userBlocks  [][]string // aligned with users: entry i holds the blocks submitted with users[i]
 	completions []SubAgentCompletion
-	compactions []compactionFunc
+	compactions []compactionRequest
 	started     bool
 	closing     bool
 
@@ -569,7 +574,7 @@ func (d *ConversationDriver) save(ctx context.Context, snap DriverSnapshot) {
 
 // compact runs the next queued compaction with the lock held on entry.
 func (d *ConversationDriver) compact(ctx context.Context) bool {
-	fn := d.compactions[0]
+	request := d.compactions[0]
 	d.compactions = d.compactions[1:]
 	d.compacting = true
 	cctx, cancel := context.WithCancel(ctx)
@@ -577,7 +582,7 @@ func (d *ConversationDriver) compact(ctx context.Context) bool {
 	conv := slices.Clone(d.conv)
 	d.unlockEmit()
 
-	newConv, lineage, err := fn(cctx, conv)
+	newConv, lineage, err := request.fn(cctx, conv)
 	cancel()
 
 	d.mu.Lock()
@@ -596,7 +601,11 @@ func (d *ConversationDriver) compact(ctx context.Context) bool {
 	case !errors.Is(err, context.Canceled):
 		d.warnLocked(output.ConversationWarningKindCompact, fmt.Sprintf("compact conversation: %v", err))
 	}
-	return d.saveAndUnlock(ctx, true)
+	d.saveAndUnlock(ctx, true)
+	if request.done != nil {
+		request.done()
+	}
+	return true
 }
 
 // finalize settles every remaining inbox item quietly, without running the
@@ -605,6 +614,7 @@ func (d *ConversationDriver) finalize(ctx context.Context) {
 	d.mu.Lock()
 	d.closing = true
 	d.disarmWindowLocked()
+	drainedCompactions := d.compactions
 	d.compactions = nil
 	result := d.drainItemsLocked(DeliveryParts{})
 	if result.drain.Message != nil {
@@ -616,6 +626,15 @@ func (d *ConversationDriver) finalize(ctx context.Context) {
 	d.held = false
 	d.settleLocked()
 	d.saveAndUnlock(ctx, false)
+	for _, request := range drainedCompactions {
+		dispatchCompactionDone(request.done)
+	}
+}
+
+func dispatchCompactionDone(done func()) {
+	if done != nil {
+		go done()
+	}
 }
 
 // Close cancels the current run, waits for it to return and adopts it, settles

@@ -758,7 +758,7 @@ func TestManualCompactionPassesDriverLastMainRequest(t *testing.T) {
 	// The compaction runs on the driver goroutine once it is not generating.
 	// WaitQuiescent returns only after the queued compaction has run, so a
 	// zero seed here means the compaction never reached the executor.
-	drv.RequestCompaction(s.manualCompaction(drv, ""))
+	drv.RequestCompaction(s.manualCompaction(drv, ""), nil)
 	if err := drv.WaitQuiescent(ctx); err != nil {
 		t.Fatalf("WaitQuiescent() after compaction error = %v", err)
 	}
@@ -813,7 +813,7 @@ func TestManualCompactionQueuedWhileRunInFlightReadsLastMainRequestAtExecution(t
 
 	drv.Submit("second", nil, agent.SubmitMeta{})
 	<-inFlight
-	drv.RequestCompaction(s.manualCompaction(drv, ""))
+	drv.RequestCompaction(s.manualCompaction(drv, ""), nil)
 	close(release)
 	if err := drv.WaitQuiescent(ctx); err != nil {
 		t.Fatalf("WaitQuiescent() after compaction error = %v", err)
