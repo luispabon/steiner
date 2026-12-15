@@ -147,10 +147,7 @@ func (m *Model) restoreWorkflowHandoffSubmission(launch *workflowHandoffLaunch, 
 	}
 	composer := launch.Submission
 	if composer == "" {
-		composer = "/" + launch.Next
-		if launch.Target != "" {
-			composer += " " + launch.Target
-		}
+		composer = interactive.SkillInvocation{Name: launch.Next, Args: launch.Target}.Text()
 	}
 	m.input.SetValue(composer)
 	m.input.Focus()
