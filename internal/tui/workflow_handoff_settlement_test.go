@@ -607,6 +607,20 @@ func TestWorkflowHandoffNonHandoffStopKeepsComposerDraft(t *testing.T) {
 	}
 }
 
+func TestWorkflowHandoffCancelDeferredIdleStateLeavesGenerating(t *testing.T) {
+	t.Parallel()
+	ctrl := &blockedWorkflowHandoffController{testController: testController{config: workflowHandoffConfig()}, entered: make(chan struct{}, 1), release: make(chan struct{})}
+	m := handoffAcceptedModel(t, ctrl, "")
+	m = updateModel(t, m, runtimeEventMsg{Event: output.NewConversationStateEvent("generating", false, 0, false)})
+	waitResult := startBlockedWorkflowHandoffSettlement(t, m, ctrl)
+	m.executeInterruptAction()
+	m = updateModel(t, m, runtimeEventMsg{Event: output.NewConversationStateEvent("idle", false, 0, false)})
+	m = updateModel(t, m, awaitSettledMsg(t, waitResult))
+	if m.driverGenerating() {
+		t.Fatal("driver still generating after a deferred idle state, want it applied when the settlement resolves")
+	}
+}
+
 // clearThenAcceptWorkflowHandoffController commits the clear, then reports a
 // launch that ran even though the settlement was cancelled after the clear.
 type clearThenAcceptWorkflowHandoffController struct {
