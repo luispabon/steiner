@@ -337,6 +337,9 @@ type Model struct {
 	// workflowHandoffDeferredEvents holds runtime events received while the
 	// shared handoff settlement command is in flight.
 	workflowHandoffDeferredEvents []output.Event
+	// flushingDeferredEvents is set while buffered events apply. Their interrupted-tail
+	// check already ran on arrival, so a later interrupt cannot hide them.
+	flushingDeferredEvents bool
 
 	lastCursorLine int
 	lastCursorCol  int

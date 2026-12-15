@@ -517,10 +517,9 @@ func TestWorkflowHandoffCancelAfterClearReconcilesUI(t *testing.T) {
 	}
 }
 
-func TestWorkflowHandoffCancelDeliversDeferredCommands(t *testing.T) {
+func TestWorkflowHandoffAcceptedCancelDeliversDeferredCommands(t *testing.T) {
 	t.Parallel()
-	// The launch must run for the buffered events to apply: a refused cancel
-	// keeps interruptPending set, so they are suppressed as the interrupted run's tail.
+	// The committed clear resets interruptPending before the buffered events apply.
 	ctrl := &clearThenAcceptWorkflowHandoffController{testController: testController{config: workflowHandoffConfig()}, cleared: make(chan struct{})}
 	m := handoffAcceptedModel(t, ctrl, "")
 	waitCmd := m.applyEvent(output.NewStopReasonEvent(1, "workflow_handoff", nil))
@@ -554,6 +553,57 @@ func TestWorkflowHandoffCancelDeliversDeferredCommands(t *testing.T) {
 	}
 	if _, again := m.handleWorkflowHandoffSettled(settled); again != nil {
 		t.Fatal("duplicate settled message returned commands again")
+	}
+}
+
+func TestWorkflowHandoffRefusedCancelDeliversDeferredCommands(t *testing.T) {
+	t.Parallel()
+	ctrl := &blockedWorkflowHandoffController{testController: testController{config: workflowHandoffConfig()}, entered: make(chan struct{}, 1), release: make(chan struct{})}
+	m := handoffAcceptedModel(t, ctrl, "")
+	waitResult := startBlockedWorkflowHandoffSettlement(t, m, ctrl)
+	m = updateModel(t, m, runtimeEventMsg{Event: output.NewAssistantMessageEvent(2, "assistant", "deferred reply")})
+	if strings.Contains(stripANSI(m.content.String(m.viewport.Width())), "deferred reply") {
+		t.Fatal("event applied while settlement was in flight, want it deferred")
+	}
+	m.executeInterruptAction()
+	m = updateModel(t, m, runtimeEventMsg{Event: output.NewAssistantMessageEvent(2, "assistant", "tail reply")})
+	settled, ok := awaitSettledMsg(t, waitResult).(workflowHandoffSettledMsg)
+	if !ok {
+		t.Fatal("settlement did not return a workflowHandoffSettledMsg")
+	}
+	_, cmd := m.handleWorkflowHandoffSettled(settled)
+	if cmd == nil {
+		t.Fatal("refused settlement dropped the commands of the buffered events")
+	}
+	got := stripANSI(m.content.String(m.viewport.Width()))
+	if !strings.Contains(got, "deferred reply") {
+		t.Fatalf("content = %q, want pre-interrupt buffered event applied after refused settlement", got)
+	}
+	if strings.Contains(got, "tail reply") {
+		t.Fatalf("content = %q, want post-interrupt event filtered", got)
+	}
+	if _, again := m.handleWorkflowHandoffSettled(settled); again != nil {
+		t.Fatal("duplicate settled message returned commands again")
+	}
+}
+
+func TestWorkflowHandoffNonHandoffStopKeepsComposerDraft(t *testing.T) {
+	t.Parallel()
+	ctrl := &blockedWorkflowHandoffController{testController: testController{config: workflowHandoffConfig()}, entered: make(chan struct{}, 1), release: make(chan struct{})}
+	m := handoffAcceptedModel(t, ctrl, "")
+	waitResult := startBlockedWorkflowHandoffSettlement(t, m, ctrl)
+	m.input.SetValue("typed draft [img-1]")
+	m.imageMarkers = []imageMarker{{label: "[img-1]"}}
+	m = updateModel(t, m, runtimeEventMsg{Event: output.NewStopReasonEvent(1, "cancelled", nil)})
+	if pending := m.pendingWorkflowHandoffLaunch; pending == nil || !pending.cancelled {
+		t.Fatal("non-handoff stop did not cancel the waiting settlement")
+	}
+	if m.input.Value() != "typed draft [img-1]" || len(m.imageMarkers) != 1 {
+		t.Fatalf("composer=%q markers=%d, want draft and image kept after a non-handoff stop", m.input.Value(), len(m.imageMarkers))
+	}
+	m = updateModel(t, m, awaitSettledMsg(t, waitResult))
+	if m.input.Value() != "typed draft [img-1]" || len(m.imageMarkers) != 1 {
+		t.Fatalf("composer=%q markers=%d, want draft and image kept after the refused settlement", m.input.Value(), len(m.imageMarkers))
 	}
 }
 
@@ -627,7 +677,8 @@ func TestWorkflowHandoffCancelAfterClearKeepsLaterDraftAndImages(t *testing.T) {
 	m.imageRecoveries = []imageRecoveryBatch{{}}
 	m.executeInterruptAction()
 	m.input.SetValue("typed after cancel [img-2]")
-	m.imageMarkers = append(m.imageMarkers, imageMarker{label: "[img-2]"})
+	// Ctrl+C leaves image markers in place; the attachment typed after cancel replaces them.
+	m.imageMarkers = []imageMarker{{label: "[img-2]"}}
 	m = updateModel(t, m, awaitSettledMsg(t, result))
 	if got := stripANSI(m.content.String(m.viewport.Width())); strings.Contains(got, "old transcript") {
 		t.Fatalf("content = %q, want reset transcript after a committed clear", got)
