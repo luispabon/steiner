@@ -56,10 +56,10 @@ func (f *bootstrapScriptedFactory) specAt(i int) SessionSpec {
 	return f.specs[i]
 }
 
-func (f *bootstrapScriptedFactory) ctxAt(i int) context.Context {
+func (f *bootstrapScriptedFactory) ctxAt() context.Context {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return f.ctxs[i]
+	return f.ctxs[0]
 }
 
 type bootstrapPermissionCall struct {
@@ -137,9 +137,16 @@ func newBootstrapInteractiveSession(t *testing.T) *interactive.Session {
 	return live
 }
 
+func liveBootstrapContext(t *testing.T) context.Context {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	return ctx
+}
+
 func newBootstrapConnection(t *testing.T, opts ServerOptions, client clientConn) *connection {
 	t.Helper()
-	conn := &connection{server: NewServer(opts), client: client}
+	conn := &connection{server: NewServer(opts), hostCtx: liveBootstrapContext(t), client: client}
 	if _, err := conn.Initialize(context.Background(), sdk.InitializeRequest{
 		ProtocolVersion: sdk.ProtocolVersion(sdk.WireProtocolVersion),
 	}); err != nil {
@@ -202,7 +209,7 @@ func TestEnsureHostLazyAndBuildsExactSpec(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), testTimeout)
 	defer cancel()
 
-	got, err := sess.ensureHost(ctx, opts, client, sink)
+	got, err := sess.ensureHost(ctx, liveBootstrapContext(t), opts, client, sink)
 	if err != nil {
 		t.Fatalf("ensureHost() error = %v", err)
 	}
@@ -266,7 +273,7 @@ func TestEnsureHostLazyAndBuildsExactSpec(t *testing.T) {
 		t.Errorf("descriptor MCP config mutated through spec: %#v", sess.mcpServers)
 	}
 
-	reused, err := sess.ensureHost(ctx, opts, client, sink)
+	reused, err := sess.ensureHost(ctx, liveBootstrapContext(t), opts, client, sink)
 	if err != nil {
 		t.Fatalf("second ensureHost() error = %v", err)
 	}
@@ -303,7 +310,7 @@ func TestEnsureHostSingleFlightAndFollowerCancel(t *testing.T) {
 	}
 	leaderCh := make(chan result, 1)
 	go func() {
-		h, err := sess.ensureHost(ctx, opts, client, sink)
+		h, err := sess.ensureHost(ctx, liveBootstrapContext(t), opts, client, sink)
 		leaderCh <- result{host: h, err: err}
 	}()
 	select {
@@ -319,12 +326,12 @@ func TestEnsureHostSingleFlightAndFollowerCancel(t *testing.T) {
 	defer cancelFollower()
 	canceledCh := make(chan error, 1)
 	go func() {
-		_, err := sess.ensureHost(followerCancelCtx, opts, client, sink)
+		_, err := sess.ensureHost(followerCancelCtx, liveBootstrapContext(t), opts, client, sink)
 		canceledCh <- err
 	}()
 	sharedCh := make(chan result, 1)
 	go func() {
-		h, err := sess.ensureHost(ctx, opts, client, sink)
+		h, err := sess.ensureHost(ctx, liveBootstrapContext(t), opts, client, sink)
 		sharedCh <- result{host: h, err: err}
 	}()
 	time.Sleep(20 * time.Millisecond)
@@ -333,7 +340,7 @@ func TestEnsureHostSingleFlightAndFollowerCancel(t *testing.T) {
 	if !errors.Is(canceledErr, context.Canceled) {
 		t.Errorf("cancelled follower error = %v, want context.Canceled", canceledErr)
 	}
-	if buildCtx := factory.ctxAt(0); buildCtx.Err() != nil {
+	if buildCtx := factory.ctxAt(); buildCtx.Err() != nil {
 		t.Fatalf("leader build context cancelled after follower cancel: %v", buildCtx.Err())
 	}
 	if got := factory.callCount(); got != 1 {
@@ -380,7 +387,7 @@ func TestEnsureHostFailedBuildRetries(t *testing.T) {
 
 	firstCh := make(chan error, 1)
 	go func() {
-		_, err := sess.ensureHost(ctx, opts, client, sink)
+		_, err := sess.ensureHost(ctx, liveBootstrapContext(t), opts, client, sink)
 		firstCh <- err
 	}()
 	select {
@@ -390,7 +397,7 @@ func TestEnsureHostFailedBuildRetries(t *testing.T) {
 	}
 	secondCh := make(chan error, 1)
 	go func() {
-		_, err := sess.ensureHost(ctx, opts, client, sink)
+		_, err := sess.ensureHost(ctx, liveBootstrapContext(t), opts, client, sink)
 		secondCh <- err
 	}()
 	time.Sleep(20 * time.Millisecond)
@@ -412,7 +419,7 @@ func TestEnsureHostFailedBuildRetries(t *testing.T) {
 		t.Fatalf("factory Build calls after failed round = %d, want 1", got)
 	}
 
-	got, err := sess.ensureHost(ctx, opts, client, sink)
+	got, err := sess.ensureHost(ctx, liveBootstrapContext(t), opts, client, sink)
 	if err != nil {
 		t.Fatalf("retry ensureHost() error = %v", err)
 	}
@@ -422,7 +429,7 @@ func TestEnsureHostFailedBuildRetries(t *testing.T) {
 	if got := factory.callCount(); got != 2 {
 		t.Errorf("factory Build calls after retry = %d, want 2", got)
 	}
-	reused, err := sess.ensureHost(ctx, opts, client, sink)
+	reused, err := sess.ensureHost(ctx, liveBootstrapContext(t), opts, client, sink)
 	if err != nil || reused != host {
 		t.Fatalf("reuse after retry = (%v, %v), want host", reused, err)
 	}
@@ -446,7 +453,7 @@ func TestEnsureHostNilHostIsInternalError(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), testTimeout)
 	defer cancel()
 
-	got, err := sess.ensureHost(ctx, opts, client, sink)
+	got, err := sess.ensureHost(ctx, liveBootstrapContext(t), opts, client, sink)
 	if got != nil {
 		t.Errorf("ensureHost() host = %v, want nil", got)
 	}
@@ -461,7 +468,7 @@ func TestEnsureHostNilHostIsInternalError(t *testing.T) {
 		t.Errorf("descriptor sessionHost = %v, want nil", sess.sessionHost())
 	}
 
-	retried, err := sess.ensureHost(ctx, opts, client, sink)
+	retried, err := sess.ensureHost(ctx, liveBootstrapContext(t), opts, client, sink)
 	if err != nil || retried != host {
 		t.Fatalf("retry ensureHost() = (%v, %v), want host", retried, err)
 	}
@@ -487,7 +494,7 @@ func TestEnsureHostCachesCompletedTrustAcrossBuildRetry(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), testTimeout)
 	defer cancel()
 
-	_, err := sess.ensureHost(ctx, opts, client, sink)
+	_, err := sess.ensureHost(ctx, liveBootstrapContext(t), opts, client, sink)
 	if reqErr := requireBootstrapRPCError(t, err, -32000); reqErr.Message != "Authentication required" {
 		t.Errorf("error message = %q, want Authentication required", reqErr.Message)
 	}
@@ -501,7 +508,7 @@ func TestEnsureHostCachesCompletedTrustAcrossBuildRetry(t *testing.T) {
 		t.Fatalf("factory Build calls after auth failure = %d, want 1", got)
 	}
 
-	gotHost, err := sess.ensureHost(ctx, opts, client, sink)
+	gotHost, err := sess.ensureHost(ctx, liveBootstrapContext(t), opts, client, sink)
 	if err != nil {
 		t.Fatalf("retry ensureHost() error = %v", err)
 	}
@@ -540,7 +547,7 @@ func TestEnsureHostDoesNotCacheFailedOrCancelledTrust(t *testing.T) {
 		ctx, cancel := context.WithTimeout(context.Background(), testTimeout)
 		defer cancel()
 
-		_, err := sess.ensureHost(ctx, opts, client, sink)
+		_, err := sess.ensureHost(ctx, liveBootstrapContext(t), opts, client, sink)
 		if err == nil {
 			t.Fatal("ensureHost() error = nil, want trust client error")
 		}
@@ -550,7 +557,7 @@ func TestEnsureHostDoesNotCacheFailedOrCancelledTrust(t *testing.T) {
 		if got := client.permissionCallCount(); got != 1 {
 			t.Fatalf("RequestPermission calls after failure = %d, want 1", got)
 		}
-		gotHost, err := sess.ensureHost(ctx, opts, client, sink)
+		gotHost, err := sess.ensureHost(ctx, liveBootstrapContext(t), opts, client, sink)
 		if err != nil || gotHost != host {
 			t.Fatalf("retry ensureHost() = (%v, %v), want host", gotHost, err)
 		}
@@ -586,7 +593,7 @@ func TestEnsureHostDoesNotCacheFailedOrCancelledTrust(t *testing.T) {
 		defer cancelCall()
 		errCh := make(chan error, 1)
 		go func() {
-			_, err := sess.ensureHost(callCtx, opts, client, sink)
+			_, err := sess.ensureHost(callCtx, liveBootstrapContext(t), opts, client, sink)
 			errCh <- err
 		}()
 		select {
@@ -605,7 +612,7 @@ func TestEnsureHostDoesNotCacheFailedOrCancelledTrust(t *testing.T) {
 
 		retryCtx, cancelRetry := context.WithTimeout(context.Background(), testTimeout)
 		defer cancelRetry()
-		gotHost, err := sess.ensureHost(retryCtx, opts, client, sink)
+		gotHost, err := sess.ensureHost(retryCtx, liveBootstrapContext(t), opts, client, sink)
 		if err != nil || gotHost != host {
 			t.Fatalf("retry ensureHost() = (%v, %v), want host", gotHost, err)
 		}
@@ -623,7 +630,7 @@ func TestEnsureHostRejectsCancelledAndClosingDescriptors(t *testing.T) {
 		client := &bootstrapPermissionClient{}
 		ctx, cancel := context.WithCancel(context.Background())
 		cancel()
-		_, err := sess.ensureHost(ctx, opts, client, &bootstrapTestEventSink{})
+		_, err := sess.ensureHost(ctx, liveBootstrapContext(t), opts, client, &bootstrapTestEventSink{})
 		if !errors.Is(err, context.Canceled) {
 			t.Errorf("ensureHost() error = %v, want context.Canceled", err)
 		}
@@ -646,7 +653,7 @@ func TestEnsureHostRejectsCancelledAndClosingDescriptors(t *testing.T) {
 		if _, err := conn.CloseSession(context.Background(), sdk.CloseSessionRequest{SessionId: sdk.SessionId(sess.id)}); err != nil {
 			t.Fatalf("CloseSession() error = %v", err)
 		}
-		_, err := sess.ensureHost(context.Background(), opts, &bootstrapPermissionClient{}, &bootstrapTestEventSink{})
+		_, err := sess.ensureHost(context.Background(), liveBootstrapContext(t), opts, &bootstrapPermissionClient{}, &bootstrapTestEventSink{})
 		if !errors.Is(err, errSessionClosing) {
 			t.Errorf("ensureHost() error = %v, want errSessionClosing", err)
 		}
@@ -678,7 +685,7 @@ func TestCloseDuringPendingTrustCancelsBootstrap(t *testing.T) {
 	}
 	ensureCh := make(chan error, 1)
 	go func() {
-		_, err := sess.ensureHost(context.Background(), conn.server.opts, client, &bootstrapTestEventSink{})
+		_, err := sess.ensureHost(context.Background(), liveBootstrapContext(t), conn.server.opts, client, &bootstrapTestEventSink{})
 		ensureCh <- err
 	}()
 	select {
@@ -744,7 +751,7 @@ func TestCloseDuringBuildRetiresPartialHost(t *testing.T) {
 
 	ensureCh := make(chan error, 1)
 	go func() {
-		_, err := sess.ensureHost(context.Background(), conn.server.opts, client, &bootstrapTestEventSink{})
+		_, err := sess.ensureHost(context.Background(), liveBootstrapContext(t), conn.server.opts, client, &bootstrapTestEventSink{})
 		ensureCh <- err
 	}()
 	var buildCtx context.Context
@@ -841,7 +848,7 @@ func TestEnsureHostAppliesPendingTitleWithoutOverridingNewerRename(t *testing.T)
 
 	ensureCh := make(chan error, 1)
 	go func() {
-		_, err := sess.ensureHost(ctx, conn.server.opts, client, &bootstrapTestEventSink{})
+		_, err := sess.ensureHost(ctx, liveBootstrapContext(t), conn.server.opts, client, &bootstrapTestEventSink{})
 		ensureCh <- err
 	}()
 	select {
@@ -889,7 +896,7 @@ func TestCloseAllCancelsInFlightBootstrap(t *testing.T) {
 
 	ensureCh := make(chan error, 1)
 	go func() {
-		_, err := sess.ensureHost(context.Background(), conn.server.opts, client, &bootstrapTestEventSink{})
+		_, err := sess.ensureHost(context.Background(), liveBootstrapContext(t), conn.server.opts, client, &bootstrapTestEventSink{})
 		ensureCh <- err
 	}()
 	var buildCtx context.Context
@@ -941,7 +948,7 @@ func TestEnsureHostNilClientWithoutPromptOrWithTrustPrompt(t *testing.T) {
 		}}
 		ctx, cancel := context.WithTimeout(context.Background(), testTimeout)
 		defer cancel()
-		got, err := sess.ensureHost(ctx, ServerOptions{Factory: factory}, nil, &bootstrapTestEventSink{})
+		got, err := sess.ensureHost(ctx, liveBootstrapContext(t), ServerOptions{Factory: factory}, nil, &bootstrapTestEventSink{})
 		if err != nil || got != host {
 			t.Fatalf("ensureHost() = (%v, %v), want host", got, err)
 		}
@@ -956,7 +963,7 @@ func TestEnsureHostNilClientWithoutPromptOrWithTrustPrompt(t *testing.T) {
 		factory := &bootstrapScriptedFactory{}
 		ctx, cancel := context.WithTimeout(context.Background(), testTimeout)
 		defer cancel()
-		_, err := sess.ensureHost(ctx, ServerOptions{Factory: factory}, nil, &bootstrapTestEventSink{})
+		_, err := sess.ensureHost(ctx, liveBootstrapContext(t), ServerOptions{Factory: factory}, nil, &bootstrapTestEventSink{})
 		if err == nil {
 			t.Fatal("ensureHost() error = nil, want unavailable client error")
 		}

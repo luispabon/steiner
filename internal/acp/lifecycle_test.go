@@ -504,24 +504,24 @@ func TestLifecycleDescriptorConcurrentCloseWait(t *testing.T) {
 	desc := &acpSession{id: "session"}
 	host := &testSessionHost{}
 	desc.setHost(host)
-	firstHost, firstBuild, call, leader := desc.beginClose()
-	if !leader || firstHost != host || firstBuild != nil {
-		t.Fatalf("first beginClose = (%v, %v, %v), want host, no build, and leader", firstHost, firstBuild, leader)
+	firstHost, firstBuild, firstCancel, call, leader := desc.beginClose()
+	if !leader || firstHost != host || firstBuild != nil || firstCancel != nil {
+		t.Fatalf("first beginClose = (%v, %v, %v, %v), want host, no build, no cancel, and leader", firstHost, firstBuild, firstCancel, leader)
 	}
-	secondHost, secondBuild, secondCall, secondLeader := desc.beginClose()
-	if secondLeader || secondHost != nil || secondBuild != nil || secondCall != call {
-		t.Fatalf("second beginClose = (%v, %v, %v), want nil host, nil build, and same call", secondHost, secondBuild, secondLeader)
+	secondHost, secondBuild, secondCancel, secondCall, secondLeader := desc.beginClose()
+	if secondLeader || secondHost != nil || secondBuild != nil || secondCancel != nil || secondCall != call {
+		t.Fatalf("second beginClose = (%v, %v, %v, %v, %v), want nil host, nil build, nil cancel, and same call", secondHost, secondBuild, secondCancel, secondCall, secondLeader)
 	}
 	desc.finishClose(call, nil)
 	if secondCall.err != nil {
 		t.Errorf("second close error = %v, want nil", secondCall.err)
 	}
-	if _, _, lateCall, lateLeader := desc.beginClose(); lateLeader || lateCall != call {
+	if _, _, _, lateCall, lateLeader := desc.beginClose(); lateLeader || lateCall != call {
 		t.Fatalf("late beginClose = (%v, %v), want completed call", lateCall, lateLeader)
 	}
 
 	failed := &acpSession{id: "failed"}
-	_, _, failedCall, leader := failed.beginClose()
+	_, _, _, failedCall, leader := failed.beginClose()
 	if !leader {
 		t.Fatal("failed session first beginClose was not leader")
 	}
@@ -530,7 +530,7 @@ func TestLifecycleDescriptorConcurrentCloseWait(t *testing.T) {
 	if !errors.Is(failedCall.err, boom) {
 		t.Errorf("failed close error = %v, want %v", failedCall.err, boom)
 	}
-	if _, _, retryCall, retryLeader := failed.beginClose(); !retryLeader || retryCall == failedCall {
+	if _, _, _, retryCall, retryLeader := failed.beginClose(); !retryLeader || retryCall == failedCall {
 		t.Fatal("failed close did not release reservation for retry")
 	}
 }

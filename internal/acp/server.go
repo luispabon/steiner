@@ -45,12 +45,14 @@ func NewServer(opts ServerOptions) *Server {
 // context cause after the connection shuts down.
 func (s *Server) Serve(ctx context.Context, in io.Reader, out io.Writer) error {
 	logger := s.log()
-	conn := &connection{server: s}
+	hostCtx, cancelHost := context.WithCancelCause(context.WithoutCancel(ctx))
+	conn := &connection{server: s, hostCtx: hostCtx}
 	if s.onConnection != nil {
 		s.onConnection(conn)
 	}
 	peer, err := newAgentConnection(conn, in, out, logger, conn.attachClient)
 	if err != nil {
+		cancelHost(context.Canceled)
 		return err
 	}
 	defer func() { _ = peer.Close() }()
@@ -70,6 +72,7 @@ func (s *Server) Serve(ctx context.Context, in io.Reader, out io.Writer) error {
 		}
 	}
 	conn.closeAll(ctx)
+	cancelHost(context.Canceled)
 	return serveErr
 }
 
@@ -81,10 +84,12 @@ func (s *Server) log() *slog.Logger {
 }
 
 // connection is the per-Serve protocol state. It holds the captured client
-// connection so agent-to-client calls outlive individual request contexts, and
-// the lazy session registry scoped to this connection.
+// connection so agent-to-client calls outlive individual request contexts, the
+// connection-scoped host lifetime that outlives prompt requests until closeAll,
+// and the lazy session registry scoped to this connection.
 type connection struct {
 	server   *Server
+	hostCtx  context.Context
 	client   clientConn
 	caps     atomic.Pointer[clientCapabilities]
 	registry sessionRegistry
@@ -156,6 +161,9 @@ func (c *connection) Prompt(context.Context, sdk.PromptRequest) (sdk.PromptRespo
 	return sdk.PromptResponse{}, sdk.NewMethodNotFound(sdk.AgentMethodSessionPrompt)
 }
 
-func (*connection) Cancel(context.Context, sdk.CancelNotification) error {
+func (c *connection) Cancel(_ context.Context, params sdk.CancelNotification) error {
+	if sess, ok := c.registry.lookup(string(params.SessionId)); ok {
+		sess.cancelBootstrapTrust()
+	}
 	return nil
 }

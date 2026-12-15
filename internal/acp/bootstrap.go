@@ -19,6 +19,11 @@ import (
 // bootstrap callers can separate a close race from caller cancellation.
 var errSessionClosing = errors.New("session is closing")
 
+// errBootstrapInitiatorCanceled marks a host build stopped because the
+// initiating prompt cancelled its trust prompt, or session/cancel did. It is
+// distinct from trust denial and factory failures, which followers propagate.
+var errBootstrapInitiatorCanceled = errors.New("acp: bootstrap trust canceled by initiator")
+
 var errClientUnavailable = errors.New("acp: client connection is unavailable")
 
 // unavailableClient stands in for a missing client connection so trust
@@ -43,22 +48,31 @@ func (unavailableClient) WriteTextFile(context.Context, sdk.WriteTextFileRequest
 
 // sessionHostBuild is one in-flight lazy host build. The caller that installed
 // it is the leader; concurrent callers wait on done and read the shared outcome
-// after it closes. The leader writes host and err under acpSession.mu before
-// closing done. cancel stops the leader's build work when the descriptor closes.
+// after it closes. The build goroutine writes host and err under acpSession.mu
+// before closing done. cancel stops the session-owned build lifetime on close
+// or failure; cancelTrust stops only an active trust prompt and is guarded by
+// acpSession.mu.
 type sessionHostBuild struct {
-	done   chan struct{}
-	cancel context.CancelCauseFunc
-	host   SessionHost
-	err    error
+	done        chan struct{}
+	cancel      context.CancelCauseFunc
+	cancelTrust context.CancelCauseFunc
+	host        SessionHost
+	err         error
 }
 
 // ensureHost lazily builds and returns the session host, single-flight across
-// concurrent callers. It holds acpSession.mu only to inspect or install the
-// in-flight build; trust resolution, client calls, factory Build, waits, and
-// cleanup run without any descriptor lock.
+// concurrent callers. ctx is the initiating prompt request context; hostCtx is
+// the connection-scoped lifetime that outlives prompt requests. It holds
+// acpSession.mu only to inspect or install the in-flight build; trust
+// resolution, client calls, factory Build, waits, and cleanup run without any
+// descriptor lock.
 //
-// A follower waits on the shared build but cancels its own wait without
-// cancelling the leader. A successful build publishes the non-nil host once and
+// Trust runs on a context derived from ctx and linked to the build cancel, so
+// initiator cancellation, session/cancel, or close aborts a pending prompt;
+// the linkage is released before Build, which runs in a session-owned goroutine
+// on a child of hostCtx. A follower waits on the shared build but cancels its
+// own wait without cancelling the leader, and retries only when the initiating
+// trust was cancelled. A successful build publishes the non-nil host once and
 // later callers reuse it. A failed build clears the in-flight state so a later
 // call can retry. A completed trust decision from a successful or declined
 // prompt is cached before Build so retries after a Build failure do not prompt
@@ -70,41 +84,69 @@ type sessionHostBuild struct {
 // preserves errSessionClosing (including a close-cancelled build) and context
 // cancellation, and maps every other failure through bootstrapRPCError so the
 // prompt RPC can return it unchanged.
-func (s *acpSession) ensureHost(ctx context.Context, opts ServerOptions, client clientConn, events output.EventSink) (SessionHost, error) {
-	if err := contextCauseError(ctx, "bootstrap session host"); err != nil {
-		return nil, bootstrapRPCError(err)
+func (s *acpSession) ensureHost(ctx, hostCtx context.Context, opts ServerOptions, client clientConn, events output.EventSink) (SessionHost, error) {
+	if hostCtx == nil {
+		hostCtx = context.Background()
 	}
+	for {
+		if err := contextCauseError(ctx, "bootstrap session host"); err != nil {
+			return nil, bootstrapRPCError(err)
+		}
 
-	s.mu.Lock()
-	if s.closing != nil {
+		s.mu.Lock()
+		if s.closing != nil {
+			s.mu.Unlock()
+			return nil, errSessionClosing
+		}
+		if s.host != nil {
+			host := s.host
+			s.mu.Unlock()
+			return host, nil
+		}
+		if build := s.build; build != nil {
+			s.mu.Unlock()
+			host, err := waitForSessionHost(ctx, build)
+			if err == nil {
+				return host, nil
+			}
+			if errors.Is(err, errBootstrapInitiatorCanceled) {
+				continue
+			}
+			return nil, err
+		}
+		buildCtx, buildCancel := context.WithCancelCause(hostCtx)
+		trustCtx, trustCancel := context.WithCancelCause(ctx)
+		stopTrustLink := context.AfterFunc(buildCtx, func() { trustCancel(context.Cause(buildCtx)) })
+		if cause := context.Cause(buildCtx); cause != nil {
+			trustCancel(cause)
+		}
+		build := &sessionHostBuild{
+			done:        make(chan struct{}),
+			cancel:      buildCancel,
+			cancelTrust: trustCancel,
+		}
+		s.build = build
 		s.mu.Unlock()
-		return nil, errSessionClosing
-	}
-	if s.host != nil {
-		host := s.host
-		s.mu.Unlock()
-		return host, nil
-	}
-	if build := s.build; build != nil {
-		s.mu.Unlock()
-		return waitForSessionHost(ctx, build)
-	}
-	buildCtx, cancel := context.WithCancelCause(ctx)
-	build := &sessionHostBuild{done: make(chan struct{}), cancel: cancel}
-	s.build = build
-	s.mu.Unlock()
-	defer cancel(nil)
 
-	host, err := s.runHostBuild(buildCtx, opts, client, events, build)
-	if err != nil {
-		return nil, mapBootstrapError(err)
+		go s.runHostBuild(buildCtx, trustCtx, stopTrustLink, opts, client, events, build)
+
+		host, err := waitForSessionHost(ctx, build)
+		if err == nil {
+			return host, nil
+		}
+		if errors.Is(err, errBootstrapInitiatorCanceled) {
+			return nil, bootstrapTrustCanceledError(ctx)
+		}
+		return nil, err
 	}
-	return host, nil
 }
 
 func waitForSessionHost(ctx context.Context, build *sessionHostBuild) (SessionHost, error) {
 	select {
 	case <-build.done:
+		if errors.Is(build.err, errBootstrapInitiatorCanceled) {
+			return nil, build.err
+		}
 		if build.err != nil {
 			return nil, mapBootstrapError(build.err)
 		}
@@ -117,39 +159,93 @@ func waitForSessionHost(ctx context.Context, build *sessionHostBuild) (SessionHo
 	}
 }
 
-func (s *acpSession) runHostBuild(ctx context.Context, opts ServerOptions, client clientConn, events output.EventSink, build *sessionHostBuild) (SessionHost, error) {
+func bootstrapTrustCanceledError(ctx context.Context) error {
+	if err := contextCauseError(ctx, "bootstrap session host"); err != nil {
+		return bootstrapRPCError(err)
+	}
+	return bootstrapRPCError(fmt.Errorf("bootstrap session host: %w", context.Canceled))
+}
+
+func (s *acpSession) runHostBuild(buildCtx, trustCtx context.Context, stopTrustLink func() bool, opts ServerOptions, client clientConn, events output.EventSink, build *sessionHostBuild) {
+	trustReleased := false
+	releaseTrust := func() {
+		if trustReleased {
+			return
+		}
+		trustReleased = true
+		if stopTrustLink != nil {
+			stopTrustLink()
+		}
+		s.mu.Lock()
+		cancel := build.cancelTrust
+		build.cancelTrust = nil
+		s.mu.Unlock()
+		if cancel != nil {
+			cancel(context.Canceled)
+		}
+	}
+	defer releaseTrust()
+
 	if opts.Factory == nil {
-		return nil, s.failedHostBuild(build, errors.New("acp: session factory is not configured"))
+		releaseTrust()
+		s.failedHostBuild(build, errors.New("acp: session factory is not configured"))
+		return
 	}
 	if client == nil {
 		client = unavailableClient{}
 	}
 	trust, cached := s.cachedBootstrapTrust()
 	if !cached {
-		resolved, err := resolveBootstrapTrust(ctx, s, opts, client)
+		resolved, err := resolveBootstrapTrust(trustCtx, s, opts, client)
 		if err != nil {
-			return nil, s.failedHostBuild(build, s.normalizeBuildStop(err))
+			trustCause := context.Cause(trustCtx)
+			buildCause := context.Cause(buildCtx)
+			releaseTrust()
+			s.failedHostBuild(build, s.stopFromTrustError(err, trustCause, buildCause))
+			return
 		}
+		releaseTrust()
 		s.cacheBootstrapTrust(resolved)
 		trust = resolved
+	} else {
+		releaseTrust()
 	}
 	spec := s.sessionSpec(trust, events)
-	if err := s.hostBuildBlocked(ctx); err != nil {
-		return nil, s.failedHostBuild(build, err)
+	if err := s.hostBuildBlocked(buildCtx); err != nil {
+		s.failedHostBuild(build, err)
+		return
 	}
 
-	host, err := opts.Factory.Build(ctx, spec)
+	host, err := opts.Factory.Build(buildCtx, spec)
 	if err != nil {
 		if host != nil {
 			err = s.retireUnpublishedHost(host, err)
 		}
-		return nil, s.failedHostBuild(build, s.normalizeBuildStop(err))
+		s.failedHostBuild(build, s.normalizeBuildStop(err))
+		return
 	}
 	if host == nil {
 		err := s.normalizeBuildStop(errors.New("acp: session factory returned nil host"))
-		return nil, s.failedHostBuild(build, err)
+		s.failedHostBuild(build, err)
+		return
 	}
-	return s.publishHostBuild(ctx, build, host)
+	s.publishHostBuild(buildCtx, build, host)
+}
+
+func (s *acpSession) stopFromTrustError(err, trustCause, buildCause error) error {
+	if errors.Is(err, errSessionClosing) || buildCause != nil {
+		return s.normalizeBuildStop(err)
+	}
+	s.mu.Lock()
+	closing := s.closing != nil
+	s.mu.Unlock()
+	if closing {
+		return s.normalizeBuildStop(err)
+	}
+	if trustCause != nil && errors.Is(err, trustCause) {
+		return fmt.Errorf("%w: %w", errBootstrapInitiatorCanceled, err)
+	}
+	return s.normalizeBuildStop(err)
 }
 
 // hostBuildBlocked checks closure and cancellation immediately before factory
@@ -173,25 +269,28 @@ func (s *acpSession) hostBuildBlocked(ctx context.Context) error {
 // either this loop observes the new title before publishing or the later
 // SetSessionTitle sees the published host and renames it itself. That ordering
 // keeps a stale pending title from overriding a newer rename.
-func (s *acpSession) publishHostBuild(ctx context.Context, build *sessionHostBuild, host SessionHost) (SessionHost, error) {
+func (s *acpSession) publishHostBuild(ctx context.Context, build *sessionHostBuild, host SessionHost) {
 	for {
 		s.mu.Lock()
 		if s.closing != nil {
 			s.mu.Unlock()
-			return s.abortHostBuild(build, host, errSessionClosing)
+			s.abortHostBuild(build, host, errSessionClosing)
+			return
 		}
 		title := s.title
 		version := s.titleVersion
 		s.mu.Unlock()
 
 		if err := contextCauseError(ctx, "build session host"); err != nil {
-			return s.abortHostBuild(build, host, s.normalizeBuildStop(err))
+			s.abortHostBuild(build, host, s.normalizeBuildStop(err))
+			return
 		}
 		if title != "" {
 			if live := host.Session(); live != nil {
 				if err := live.Handle(ctx, interactive.RenameSession{Title: title}); err != nil {
 					err = fmt.Errorf("apply session title: %w", err)
-					return s.abortHostBuild(build, host, s.normalizeBuildStop(err))
+					s.abortHostBuild(build, host, s.normalizeBuildStop(err))
+					return
 				}
 			}
 		}
@@ -199,7 +298,8 @@ func (s *acpSession) publishHostBuild(ctx context.Context, build *sessionHostBui
 		s.mu.Lock()
 		if s.closing != nil {
 			s.mu.Unlock()
-			return s.abortHostBuild(build, host, errSessionClosing)
+			s.abortHostBuild(build, host, errSessionClosing)
+			return
 		}
 		if s.titleVersion != version {
 			s.mu.Unlock()
@@ -207,9 +307,11 @@ func (s *acpSession) publishHostBuild(ctx context.Context, build *sessionHostBui
 		}
 		if err := contextCauseError(ctx, "build session host"); err != nil {
 			s.mu.Unlock()
-			return s.abortHostBuild(build, host, s.normalizeBuildStop(err))
+			s.abortHostBuild(build, host, s.normalizeBuildStop(err))
+			return
 		}
 		s.host = host
+		s.hostCancel = build.cancel
 		if s.build == build {
 			s.build = nil
 		}
@@ -217,25 +319,23 @@ func (s *acpSession) publishHostBuild(ctx context.Context, build *sessionHostBui
 		build.err = nil
 		s.mu.Unlock()
 		close(build.done)
-		return host, nil
+		return
 	}
 }
 
 // abortHostBuild retires a host that must not be published and only then
 // signals build completion, so close waits for both the builder and the
 // partial host.
-func (s *acpSession) abortHostBuild(build *sessionHostBuild, host SessionHost, cause error) (SessionHost, error) {
+func (s *acpSession) abortHostBuild(build *sessionHostBuild, host SessionHost, cause error) {
 	cause = s.normalizeBuildStop(cause)
 	if host != nil {
 		cause = s.retireUnpublishedHost(host, cause)
 	}
 	s.failHostBuild(build, cause)
-	return nil, cause
 }
 
-func (s *acpSession) failedHostBuild(build *sessionHostBuild, err error) error {
+func (s *acpSession) failedHostBuild(build *sessionHostBuild, err error) {
 	s.failHostBuild(build, err)
-	return err
 }
 
 func (s *acpSession) retireUnpublishedHost(host SessionHost, cause error) error {
@@ -253,10 +353,28 @@ func (s *acpSession) failHostBuild(build *sessionHostBuild, err error) {
 	if s.build == build {
 		s.build = nil
 	}
+	build.cancelTrust = nil
 	build.host = nil
 	build.err = err
 	s.mu.Unlock()
+	build.cancel(err)
 	close(build.done)
+}
+
+// cancelBootstrapTrust cancels only the trust prompt of an in-flight lazy host
+// build. It leaves an in-progress build and any published host running, so
+// session/cancel can abort a pending trust prompt without ending the session.
+func (s *acpSession) cancelBootstrapTrust() {
+	s.mu.Lock()
+	build := s.build
+	var cancel context.CancelCauseFunc
+	if build != nil {
+		cancel = build.cancelTrust
+	}
+	s.mu.Unlock()
+	if cancel != nil {
+		cancel(context.Canceled)
+	}
 }
 
 // normalizeBuildStop reports a plain close race when closure is underway even
