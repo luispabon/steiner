@@ -435,6 +435,157 @@ func TestUpdateSinkTitleTracking(t *testing.T) {
 	})
 }
 
+func TestUpdateSinkUnscopedEventOrdering(t *testing.T) {
+	t.Parallel()
+
+	var mu sync.Mutex
+	var trace []string
+	record := func(entry string) {
+		mu.Lock()
+		trace = append(trace, entry)
+		mu.Unlock()
+	}
+
+	client := &fakeUpdateClient{}
+	client.onCall = func(_ context.Context, params sdk.SessionNotification) error {
+		update := params.Update
+		switch {
+		case update.UserMessageChunk != nil:
+			record("update:user_message")
+		case update.AgentMessageChunk != nil:
+			record("update:agent_message")
+		case update.SessionInfoUpdate != nil:
+			title := ""
+			if update.SessionInfoUpdate.Title != nil {
+				title = *update.SessionInfoUpdate.Title
+			}
+			record("update:title:" + title)
+		default:
+			record("update:other")
+		}
+		return nil
+	}
+
+	source := &testTitleSource{}
+	source.set("Initial")
+	var observed []output.Event
+	sink := newTestUpdateSink(t, updateSinkOptions{
+		client:       client,
+		title:        source.get,
+		initialTitle: "Initial",
+		onEvent: func(event output.Event) {
+			mu.Lock()
+			trace = append(trace, "observer:"+event.Type)
+			observed = append(observed, event)
+			mu.Unlock()
+		},
+		onScopedEvent: func(event output.Event) {
+			record("scoped:" + event.Type)
+		},
+	})
+
+	source.set("Renamed")
+	sink.Emit(output.NewReplayStartedEvent())
+	sink.Emit(output.NewUserInputEventWithSubmission("hello", "resume", nil, "sub-1"))
+	sink.Emit(output.NewAssistantChunkEventWithSource(1, "done", output.ChunkSourceAssistant))
+	sink.Emit(output.WithAgentScope(output.NewReplayFinishedEvent(), "child-1"))
+	sink.Emit(output.NewReplayFinishedEvent())
+	flushUpdateSink(t, sink)
+
+	mu.Lock()
+	gotTrace := slices.Clone(trace)
+	gotObserved := slices.Clone(observed)
+	mu.Unlock()
+
+	wantTrace := []string{
+		"observer:replay_started",
+		"update:user_message",
+		"update:title:Renamed",
+		"observer:user_input",
+		"update:agent_message",
+		"observer:assistant_chunk",
+		"scoped:replay_finished",
+		"observer:replay_finished",
+	}
+	if !slices.Equal(gotTrace, wantTrace) {
+		t.Fatalf("trace = %v, want %v", gotTrace, wantTrace)
+	}
+	gotObservedTypes := make([]string, len(gotObserved))
+	for i, event := range gotObserved {
+		gotObservedTypes[i] = event.Type
+	}
+	wantObservedTypes := []string{
+		output.EventTypeReplayStarted,
+		output.EventTypeUserInput,
+		output.EventTypeAssistantChunk,
+		output.EventTypeReplayFinished,
+	}
+	if !slices.Equal(gotObservedTypes, wantObservedTypes) {
+		t.Fatalf("observer event types = %v, want %v", gotObservedTypes, wantObservedTypes)
+	}
+}
+
+func TestUpdateSinkBlockedObserverDoesNotBlockEmit(t *testing.T) {
+	t.Parallel()
+	client := &fakeUpdateClient{}
+	observerStarted := make(chan struct{}, 1)
+	releaseObserver := make(chan struct{})
+	var releaseOnce sync.Once
+	release := func() {
+		releaseOnce.Do(func() { close(releaseObserver) })
+	}
+	defer release()
+
+	var mu sync.Mutex
+	var observed []string
+	sink := newTestUpdateSink(t, updateSinkOptions{
+		client: client,
+		onEvent: func(event output.Event) {
+			mu.Lock()
+			observed = append(observed, event.Type)
+			mu.Unlock()
+			chunk, ok := event.Payload.(output.AssistantChunkEvent)
+			if !ok || chunk.Content != "first" {
+				return
+			}
+			select {
+			case observerStarted <- struct{}{}:
+			default:
+			}
+			<-releaseObserver
+		},
+	})
+	sink.Emit(output.NewAssistantChunkEventWithSource(1, "first", output.ChunkSourceAssistant))
+	awaitUpdateSinkSignal(t, observerStarted, "blocked observer call")
+
+	emitDone := make(chan struct{})
+	go func() {
+		sink.Emit(output.NewAssistantChunkEventWithSource(2, "second", output.ChunkSourceAssistant))
+		sink.Emit(output.NewUserInputEventWithSubmission("queued", "acp", nil, "sub-1"))
+		close(emitDone)
+	}()
+	awaitUpdateSinkSignal(t, emitDone, "Emit while observer is blocked")
+
+	release()
+	flushUpdateSink(t, sink)
+	assertSessionUpdates(t, notificationUpdates(client.recorded()), []sdk.SessionUpdate{
+		sdk.UpdateAgentMessageText("first"),
+		sdk.UpdateAgentMessageText("second"),
+	})
+
+	mu.Lock()
+	gotObserved := slices.Clone(observed)
+	mu.Unlock()
+	wantObserved := []string{
+		output.EventTypeAssistantChunk,
+		output.EventTypeAssistantChunk,
+		output.EventTypeUserInput,
+	}
+	if !slices.Equal(gotObserved, wantObserved) {
+		t.Fatalf("observer event types = %v, want %v", gotObserved, wantObserved)
+	}
+}
+
 func TestUpdateSinkScopedEventRouting(t *testing.T) {
 	t.Parallel()
 	scopedEvent := output.WithAgentScope(

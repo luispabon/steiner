@@ -29,6 +29,17 @@ type updateSinkOptions struct {
 	// onScopedEvent receives events carrying a child Scope.AgentID. Nil drops
 	// them. It runs on the sender goroutine without any sink lock held.
 	onScopedEvent func(output.Event)
+	// onEvent observes every unscoped event in queue order on the sender
+	// goroutine, after the event's translated updates and correlated title
+	// notification have been sent. It runs even when the event produced no
+	// wire update, never from Emit, and never under the sink mutex. Nil skips
+	// the observer without changing forwarding. Scoped events go only to
+	// onScopedEvent.
+	//
+	// The callback is local and must be bounded and nonblocking: waiting on
+	// the sink (for example flush, join, or close) or synchronously
+	// re-entering it stalls the sender goroutine and every later update.
+	onEvent func(output.Event)
 	// initialTitle is the title the client already knows; the sink does not
 	// notify it again until it changes.
 	initialTitle string
@@ -46,6 +57,7 @@ type updateSink struct {
 	caps          clientCapabilities
 	title         func() string
 	onScopedEvent func(output.Event)
+	onEvent       func(output.Event)
 
 	mu    sync.Mutex
 	queue []updateQueueItem
@@ -86,6 +98,7 @@ func newUpdateSink(opts updateSinkOptions) (*updateSink, error) {
 		caps:          opts.caps,
 		title:         opts.title,
 		onScopedEvent: opts.onScopedEvent,
+		onEvent:       opts.onEvent,
 		wake:          make(chan struct{}, 1),
 		done:          make(chan struct{}),
 		lastTitle:     strings.TrimSpace(opts.initialTitle),
@@ -237,6 +250,9 @@ func (s *updateSink) processEvent(event output.Event) {
 	}
 	if submissionAcknowledged(event) {
 		s.notifyTitle()
+	}
+	if s.onEvent != nil {
+		s.onEvent(event)
 	}
 }
 
