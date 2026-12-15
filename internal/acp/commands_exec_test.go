@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/luispabon/steiner/internal/agent"
 	"github.com/luispabon/steiner/internal/interactive"
 	"github.com/luispabon/steiner/internal/output"
 )
@@ -193,16 +194,17 @@ func TestOwnedCommandSubmissionCompact(t *testing.T) {
 
 func TestOwnedCommandSubmissionSkill(t *testing.T) {
 	ctx := context.Background()
+	image := agent.ImageBlock{MediaType: "image/png", Data: "AA=="}
 	t.Run("submits invocation with submission id", func(t *testing.T) {
 		actions := &commandTestActions{skills: []string{"plan", "review"}}
-		submit, ok := ownedCommandSubmission(ctx, actions, parsedCommand{Name: "plan", Args: "fix the bug"})
+		submit, ok := ownedCommandSubmissionWithCompletion(ctx, actions, parsedCommand{Name: "plan", Args: "fix the bug"}, nil, []agent.ImageBlock{image})
 		if !ok || submit == nil {
 			t.Fatalf("ownedCommandSubmission() ok = %v, submit nil = %v, want submit callback", ok, submit == nil)
 		}
 		if err := submit("acp-7"); err != nil {
 			t.Fatalf("submit() error = %v", err)
 		}
-		want := []interactive.SkillInvocation{{Name: "plan", Args: "fix the bug", SubmissionID: "acp-7"}}
+		want := []interactive.SkillInvocation{{Name: "plan", Args: "fix the bug", Images: []agent.ImageBlock{image}, SubmissionID: "acp-7"}}
 		if !reflect.DeepEqual(actions.invocations, want) {
 			t.Fatalf("invocations = %#v, want %#v", actions.invocations, want)
 		}

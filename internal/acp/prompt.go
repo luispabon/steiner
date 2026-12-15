@@ -27,39 +27,6 @@ type sessionActions interface {
 	HandoffSession() handoffSession
 }
 
-// interactiveSessionActions adapts the concrete SessionHost session contract.
-type interactiveSessionActions struct {
-	session *interactive.Session
-}
-
-func (a interactiveSessionActions) Handle(ctx context.Context, action interactive.Action) error {
-	if a.session == nil {
-		return errSessionRuntimeUnavailable
-	}
-	return a.session.Handle(ctx, action)
-}
-
-func (a interactiveSessionActions) Steer(ctx context.Context, in interactive.SteerInput) error {
-	if a.session == nil {
-		return errSessionRuntimeUnavailable
-	}
-	return a.session.Steer(ctx, in)
-}
-
-func (a interactiveSessionActions) WithdrawSubmission(id string) bool {
-	if a.session == nil {
-		return false
-	}
-	return a.session.WithdrawSubmission(id)
-}
-
-func (a interactiveSessionActions) HandoffSession() handoffSession {
-	if a.session == nil {
-		return nil
-	}
-	return a.session
-}
-
 // sessionProtocol is the per-session prompt wiring published once under
 // acpSession.mu. own and sink are immutable after publication; live holds the
 // action surface of the published host and is loaded without descriptor mu by
@@ -212,7 +179,7 @@ func sessionActionsFromHost(host SessionHost) sessionActions {
 	if live == nil {
 		return nil
 	}
-	return interactiveSessionActions{session: live}
+	return interactiveActions{session: live}
 }
 
 // installActions publishes the action surface once. Package tests may install
@@ -469,6 +436,14 @@ func (c *connection) Prompt(ctx context.Context, params sdk.PromptRequest) (sdk.
 // response immediately; owned commands and normal prompts return an entry.
 func (c *connection) admitPrompt(ctx context.Context, sess *acpSession, params sdk.PromptRequest) (*sessionProtocol, *ownershipEntry, *sdk.PromptResponse, error) {
 	if cmd, isCommand := sess.parseCommand(params.Prompt); isCommand {
+		var images []agent.ImageBlock
+		if !isBuiltinCommand(cmd.Name) {
+			var err error
+			cmd.Args, images, err = convertSkillCommandContent(cmd.Args, params.Prompt[1:])
+			if err != nil {
+				return nil, nil, nil, invalidParamsError(err.Error())
+			}
+		}
 		proto, err := sess.ensurePromptProtocol(c)
 		if err != nil {
 			return nil, nil, nil, dependencyError(err.Error())
@@ -477,7 +452,7 @@ func (c *connection) admitPrompt(ctx context.Context, sess *acpSession, params s
 			resp := runProtocolControlCommand(ctx, sess, proto, cmd)
 			return proto, nil, &resp, nil
 		}
-		submit := ownedCommandSubmitter(sess, proto, cmd)
+		submit := ownedCommandSubmitter(sess, proto, cmd, images)
 		if commandCompletionGated(cmd) {
 			return proto, proto.own.admitCompletion(ctx, submit), nil, nil
 		}
@@ -498,16 +473,30 @@ func (c *connection) admitPrompt(ctx context.Context, sess *acpSession, params s
 	return proto, entry, nil, nil
 }
 
+func convertSkillCommandContent(args string, trailing []sdk.ContentBlock) (string, []agent.ImageBlock, error) {
+	text, images, err := convertPromptContent(trailing)
+	if err != nil {
+		return "", nil, err
+	}
+	if text != "" {
+		if args != "" {
+			args += "\n\n"
+		}
+		args += text
+	}
+	return args, images, nil
+}
+
 // ownedCommandSubmitter builds the lazy submit callback for an owned command.
 // The host action surface is resolved when the callback runs, so a command
 // admitted before the first host build still reaches the published session.
-func ownedCommandSubmitter(sess *acpSession, proto *sessionProtocol, cmd parsedCommand) func(submissionID string) error {
+func ownedCommandSubmitter(sess *acpSession, proto *sessionProtocol, cmd parsedCommand, images []agent.ImageBlock) func(submissionID string) error {
 	return func(submissionID string) error {
 		actions := commandActionsForHost(sess.sessionHost(), sess.publishedSkillNames())
 		if actions == nil {
 			return errSessionRuntimeUnavailable
 		}
-		submit, ok := ownedCommandSubmissionWithCompletion(proto.ctx, actions, cmd, proto.own.complete)
+		submit, ok := ownedCommandSubmissionWithCompletion(proto.ctx, actions, cmd, proto.own.complete, images)
 		if !ok || submit == nil {
 			return fmt.Errorf("command /%s is unavailable: %w", cmd.Name, errSessionRuntimeUnavailable)
 		}
