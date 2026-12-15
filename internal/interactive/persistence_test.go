@@ -298,6 +298,69 @@ func TestLoadSessionRestoresActiveGenerationBackendState(t *testing.T) {
 	}
 }
 
+func TestLoadSessionByIDRunsResumeCallback(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	tests := []struct {
+		name      string
+		seed      bool
+		mode      string
+		sessionID string
+		wantErr   bool
+		wantCalls int
+	}{
+		{name: "success", seed: true, sessionID: "resume-callback", wantCalls: 1},
+		{name: "missing session", sessionID: "missing-session", wantErr: true},
+		{name: "rejected load", seed: true, mode: "bogus", sessionID: "resume-callback", wantErr: true},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			store, err := session.NewStore(t.TempDir())
+			if err != nil {
+				t.Fatalf("NewStore: %v", err)
+			}
+			if tc.seed {
+				saved := session.Session{
+					ID:      tc.sessionID,
+					Title:   "Resume Callback",
+					Model:   "test-model",
+					Mode:    tc.mode,
+					Lineage: lineageOf(userMsg("resumed")),
+				}
+				if err := store.Save(saved); err != nil {
+					t.Fatalf("Save(%q): %v", tc.sessionID, err)
+				}
+			}
+
+			var (
+				s        *Session
+				calls    int
+				lockFree bool
+			)
+			s = testNewSession(t, Dependencies{
+				SessionStore: store,
+				Config:       guardTestConfig(),
+				OnResume: func() {
+					calls++
+					lockFree = sessionLockFree(s)
+				},
+			})
+
+			err = s.LoadSessionByID(ctx, tc.sessionID)
+			if (err != nil) != tc.wantErr {
+				t.Fatalf("LoadSessionByID() = %v, wantErr %v", err, tc.wantErr)
+			}
+			if calls != tc.wantCalls {
+				t.Fatalf("OnResume calls = %d, want %d", calls, tc.wantCalls)
+			}
+			if calls > 0 && !lockFree {
+				t.Fatal("OnResume ran while the session mutex was held")
+			}
+		})
+	}
+}
+
 func TestForkSessionDeepCopiesBackendState(t *testing.T) {
 	t.Parallel()
 	store := newMockSessionStore()
