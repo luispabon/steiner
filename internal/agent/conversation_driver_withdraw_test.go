@@ -37,6 +37,73 @@ func TestConversationDriverWithdrawBufferedPromptPreservesOrder(t *testing.T) {
 	}
 }
 
+func TestConversationDriverWithdrawPromptDropsItsSkillBlocks(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name     string
+		withdraw string
+		want     string
+	}{
+		{
+			name:     "withdraw first",
+			withdraw: "p1",
+			want:     "<c/>\n\n<a/>\n\n<d/>\n\ntwo\n\nthree",
+		},
+		{
+			name:     "withdraw middle",
+			withdraw: "p2",
+			want:     "<a/>\n\n<b/>\n\n<d/>\n\none\n\nthree",
+		},
+		{
+			name:     "withdraw last",
+			withdraw: "p3",
+			want:     "<a/>\n\n<b/>\n\n<c/>\n\none\n\ntwo",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			h := newDriverHarness(t, nil, nil)
+			h.d.Submit("one", nil, SubmitMeta{SkillBlocks: []string{"<a/>", "<b/>"}, SubmissionID: "p1"})
+			h.d.Submit("two", nil, SubmitMeta{SkillBlocks: []string{"<c/>", "<a/>"}, SubmissionID: "p2"})
+			h.d.Submit("three", nil, SubmitMeta{SkillBlocks: []string{"<d/>"}, SubmissionID: "p3"})
+
+			if !h.d.WithdrawSubmission(tt.withdraw) {
+				t.Fatalf("WithdrawSubmission(%s) = false, want true", tt.withdraw)
+			}
+			h.start()
+
+			call := h.nextRun()
+			if got := lastContent(call); got != tt.want {
+				t.Fatalf("delivered prompt = %q, want %q", got, tt.want)
+			}
+			call.finish()
+			h.waitQuiescent()
+		})
+	}
+}
+
+func TestConversationDriverWithdrawPromptKeepsDefaultSkillBlocks(t *testing.T) {
+	t.Parallel()
+	prepare := func(context.Context, []Message) DeliveryParts {
+		return DeliveryParts{SkillBlocks: []string{"<default/>"}}
+	}
+	h := newDriverHarness(t, nil, prepare)
+	h.d.Submit("withdrawn", nil, SubmitMeta{SkillBlocks: []string{"<leaked/>"}, SubmissionID: "p1"})
+	h.d.Submit("survivor", nil, SubmitMeta{SubmissionID: "p2"})
+	if !h.d.WithdrawSubmission("p1") {
+		t.Fatal("WithdrawSubmission(p1) = false, want true")
+	}
+	h.start()
+
+	call := h.nextRun()
+	if got, want := lastContent(call), "<default/>\n\nsurvivor"; got != want {
+		t.Fatalf("delivered prompt = %q, want %q", got, want)
+	}
+	call.finish()
+	h.waitQuiescent()
+}
+
 func TestConversationDriverWithdrawConsumedPromptRejected(t *testing.T) {
 	t.Parallel()
 	h := newDriverHarness(t, nil, nil)

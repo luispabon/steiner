@@ -20,11 +20,7 @@ func (d *ConversationDriver) Submit(text string, images []ImageBlock, meta Submi
 		return
 	}
 	d.users = append(d.users, SteerMessage{Text: text, Images: images, ID: meta.SubmissionID})
-	for _, block := range meta.SkillBlocks {
-		if !slices.Contains(d.userBlocks, block) {
-			d.userBlocks = append(d.userBlocks, block)
-		}
-	}
+	d.userBlocks = append(d.userBlocks, slices.Clone(meta.SkillBlocks))
 	d.held = false
 	d.steersParked = false
 	d.resetEpisodeLocked()
@@ -44,6 +40,7 @@ func (d *ConversationDriver) WithdrawSubmission(id string) bool {
 	defer d.unlockEmit()
 	if i := slices.IndexFunc(d.users, func(m SteerMessage) bool { return m.ID == id }); i >= 0 {
 		d.users = slices.Delete(d.users, i, i+1)
+		d.userBlocks = slices.Delete(d.userBlocks, i, i+1)
 		return true
 	}
 	return d.opts.Steers.removeByID(id)
@@ -124,12 +121,13 @@ func (d *ConversationDriver) RequestCompaction(fn func(ctx context.Context, conv
 	d.signalWake()
 }
 
-// drainForRun is the DrainInbox handed to the runner. While held or closing
-// nothing is delivered: items stay buffered for the next sequence or Close.
+// drainForRun is the DrainInbox handed to the runner. While held, after a stop
+// of this run, or closing nothing is delivered: items stay buffered for the
+// next sequence or Close.
 func (d *ConversationDriver) drainForRun() InboxDrain {
 	d.mu.Lock()
 	defer d.unlockEmit()
-	if d.held || d.closing {
+	if d.held || d.closing || d.stopDrainBlocked {
 		return InboxDrain{}
 	}
 	return d.drainLocked(DeliveryParts{})
@@ -216,13 +214,27 @@ func (d *ConversationDriver) drainItemsLocked(prefix DeliveryParts) drainResult 
 // must hold d.mu.
 func (d *ConversationDriver) takeInboxLocked() (prompts []SteerMessage, blocks []string, steers []SteerMessage, completions []SubAgentCompletion) {
 	prompts = d.users
-	blocks = d.userBlocks
+	blocks = mergeUserBlocks(d.userBlocks)
 	d.users = nil
 	d.userBlocks = nil
 	steers = d.processSteersLocked(d.opts.Steers.Drain())
 	completions = d.completions
 	d.completions = nil
 	return prompts, blocks, steers, completions
+}
+
+// mergeUserBlocks flattens the skill blocks submitted with buffered prompts,
+// keeping first occurrence order across prompts and dropping duplicates.
+func mergeUserBlocks(lists [][]string) []string {
+	var blocks []string
+	for _, list := range lists {
+		for _, block := range list {
+			if !slices.Contains(blocks, block) {
+				blocks = append(blocks, block)
+			}
+		}
+	}
+	return blocks
 }
 
 // deliveryPartsLocked folds the drained inbox into one delivery and reports
