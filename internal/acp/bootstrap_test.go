@@ -18,6 +18,7 @@ import (
 	"github.com/luispabon/steiner/internal/interactive"
 	"github.com/luispabon/steiner/internal/oauth"
 	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/session"
 )
 
 type bootstrapTestEventSink struct{}
@@ -822,6 +823,60 @@ func TestCloseDuringBuildRetiresPartialHost(t *testing.T) {
 	sess.mu.Unlock()
 	if build != nil {
 		t.Errorf("descriptor in-flight build = %v, want cleared", build)
+	}
+}
+
+func TestEnsureHostTitleRacePersistsIdleLoadedRename(t *testing.T) {
+	root := raceSingleRoot(t)
+	store, err := session.NewStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	record := session.Session{ID: "resume-title", ThreadID: "title-race", ProjectRoot: root, Title: "Stored title"}
+	if err := store.Save(record); err != nil {
+		t.Fatal(err)
+	}
+	sess, err := newSessionDescriptor(ServerOptions{Store: store, LoadConfig: stubConfigLoader(t, config.Config{}, nil, nil)}, "title-race", root, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sess.setResumeSessionID(record.ID)
+	live := newBootstrapInteractiveSession(t)
+	host := &testSessionHost{session: live}
+	started, release := make(chan struct{}), make(chan struct{})
+	factory := &bootstrapScriptedFactory{build: func(context.Context, int, SessionSpec) (SessionHost, error) {
+		close(started)
+		<-release
+		return host, nil
+	}}
+	client := &bootstrapPermissionClient{}
+	conn := newBootstrapConnection(t, ServerOptions{Factory: factory, Store: store, TrustProcessWide: true}, client)
+	if err := conn.registry.insert(sess); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), testTimeout)
+	defer cancel()
+	ensureDone := make(chan error, 1)
+	go func() {
+		_, err := sess.ensureHost(ctx, liveBootstrapContext(t), conn.server.opts, client, &bootstrapTestEventSink{})
+		ensureDone <- err
+	}()
+	select {
+	case <-started:
+	case <-time.After(testTimeout):
+		t.Fatal("factory Build did not start")
+	}
+	if err := store.SetTitle(record.ID, "Renamed during build"); err != nil {
+		t.Fatal(err)
+	}
+	sess.setTitle("Renamed during build")
+	close(release)
+	if err := awaitBootstrapError(t, ensureDone, "ensureHost"); err != nil {
+		t.Fatal(err)
+	}
+	persisted, err := store.Load(record.ID)
+	if err != nil || persisted.Title != "Renamed during build" || live.SessionTitle() != "Renamed during build" {
+		t.Errorf("final titles: persisted=%q live=%q err=%v", persisted.Title, live.SessionTitle(), err)
 	}
 }
 

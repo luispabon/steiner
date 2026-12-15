@@ -200,7 +200,8 @@ func (s *Store) save(session Session, protectedIDs []string) error {
 	return nil
 }
 
-// SetTitle updates an existing session title and its index entry atomically.
+// SetTitle updates an existing session title under the index lock. It replaces the
+// record and index separately, preserving their serialized read-modify-write order.
 func (s *Store) SetTitle(id, title string) error {
 	if strings.TrimSpace(title) == "" {
 		return errors.New("set session title: title is empty")

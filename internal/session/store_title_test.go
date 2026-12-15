@@ -46,7 +46,14 @@ func TestStoreSetTitlePreservesRecordAndDoesNotCreateMissing(t *testing.T) {
 	if got.Title != "one two" || !got.UpdatedAt.After(before) {
 		t.Errorf("title/time = %q, %v, want one two and updated time", got.Title, got.UpdatedAt)
 	}
-	if got.ThreadID != original.ThreadID || got.ProjectRoot != original.ProjectRoot || got.Mode != original.Mode || got.Lineage.Generations[0].Messages[0].Content != "keep" {
+	if got.ThreadID != original.ThreadID || got.ProjectRoot != original.ProjectRoot || got.Mode != original.Mode || got.Model != original.Model || got.CreatedAt != original.CreatedAt || got.Lineage.Generations[0].Messages[0].Content != "keep" {
 		t.Errorf("SetTitle changed other record fields: %+v", got)
+	}
+	entries, err = store.List()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 1 || entries[0].ID != original.ID || entries[0].Title != got.Title {
+		t.Errorf("index entries = %+v, want one entry for %q titled %q", entries, original.ID, got.Title)
 	}
 }
