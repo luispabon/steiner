@@ -25,8 +25,8 @@ func TestSteerWithoutRunOrPhaseRejectsBeforeEnqueue(t *testing.T) {
 	steers := s.ActiveRunController().SteerQueue()
 
 	err := s.Steer(context.Background(), SteerInput{ID: "steer-1", Text: "orphan"})
-	if !errors.Is(err, errNoActiveRun) {
-		t.Fatalf("Steer inactive = %v, want errNoActiveRun", err)
+	if !errors.Is(err, ErrNoActiveRun) {
+		t.Fatalf("Steer inactive = %v, want ErrNoActiveRun", err)
 	}
 	if got := steers.Len(); got != 0 {
 		t.Fatalf("steer queue len = %d, want none for a rejected steer", got)
@@ -159,8 +159,8 @@ func TestSteerBetweenOneshotPhasesWaitsForNextPhase(t *testing.T) {
 
 	release()
 	err := s.Steer(context.Background(), SteerInput{Text: "after release"})
-	if !errors.Is(err, errNoActiveRun) {
-		t.Fatalf("Steer after phase release = %v, want errNoActiveRun", err)
+	if !errors.Is(err, ErrNoActiveRun) {
+		t.Fatalf("Steer after phase release = %v, want ErrNoActiveRun", err)
 	}
 	if got := steers.Len(); got != 2 {
 		t.Fatalf("steer queue len = %d, want rejected steer not queued", got)
@@ -306,6 +306,118 @@ func TestWithdrawSubmissionEmptyIDAndNoDriverSafe(t *testing.T) {
 	}
 }
 
+func TestWithdrawSubmissionRemovesPhaseOwnedSteer(t *testing.T) {
+	t.Parallel()
+	s := testNewSession(t, Dependencies{})
+	steers := s.ActiveRunController().SteerQueue()
+	release := s.SetActivePhaseControl(&recordingPhaseControl{})
+	defer release()
+
+	for _, in := range []SteerInput{
+		{ID: "s-1", Text: "one"},
+		{ID: "s-2", Text: "two"},
+		{ID: "s-3", Text: "three"},
+	} {
+		if err := s.Steer(context.Background(), in); err != nil {
+			t.Fatalf("Steer %s: %v", in.ID, err)
+		}
+	}
+	if !s.WithdrawSubmission("s-2") {
+		t.Fatal("WithdrawSubmission(s-2) during a phase = false, want true")
+	}
+	if s.WithdrawSubmission("s-2") {
+		t.Fatal("second WithdrawSubmission(s-2) = true, want false")
+	}
+	if s.WithdrawSubmission("missing") {
+		t.Fatal("WithdrawSubmission(missing) = true, want false")
+	}
+	snap := steers.Snapshot()
+	if len(snap) != 2 || snap[0].ID != "s-1" || snap[1].ID != "s-3" {
+		t.Fatalf("remaining steers = %+v, want s-1 then s-3", snap)
+	}
+
+	if got := steers.Drain(); len(got) != 2 {
+		t.Fatalf("Drain() = %+v, want the two surviving steers", got)
+	}
+	if s.WithdrawSubmission("s-1") {
+		t.Fatal("WithdrawSubmission(consumed steer) = true, want false")
+	}
+}
+
+func TestSteerBlankTrackedRejectedBeforeEnqueue(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name    string
+		in      SteerInput
+		wantErr error
+		queued  bool
+	}{
+		{
+			name:    "tracked blank text",
+			in:      SteerInput{ID: "blank-1", Text: "   "},
+			wantErr: ErrBlankSteer,
+		},
+		{
+			name: "tracked blank text with image",
+			in: SteerInput{ID: "image-1", Images: []agent.ImageBlock{
+				{MediaType: "image/png", Data: "image-data"},
+			}},
+			queued: true,
+		},
+		{
+			name:   "uncorrelated blank text is not newly rejected",
+			in:     SteerInput{Text: ""},
+			queued: true,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			s := testNewSession(t, Dependencies{})
+			steers := s.ActiveRunController().SteerQueue()
+			release := s.SetActivePhaseControl(&recordingPhaseControl{})
+			defer release()
+
+			err := s.Steer(context.Background(), tc.in)
+			if !errors.Is(err, tc.wantErr) {
+				t.Fatalf("Steer %+v = %v, want %v", tc.in, err, tc.wantErr)
+			}
+			if tc.wantErr != nil && errors.Is(err, ErrNoActiveRun) {
+				t.Fatalf("Steer %+v = %v, want pre-enqueue rejection not classified as ErrNoActiveRun", tc.in, err)
+			}
+			if got := steers.Len(); tc.queued != (got > 0) {
+				t.Fatalf("steer queue len = %d, want queued=%v", got, tc.queued)
+			}
+			if !tc.queued {
+				waitSettled(t, s)
+			}
+		})
+	}
+}
+
+func TestSteerPostEnqueueFailureIsAcceptedWarning(t *testing.T) {
+	t.Parallel()
+	first := errors.New("notify failed")
+	second := errors.New("history failed")
+	err := steerQueuedError([]error{first, second})
+	var queued *SteerQueuedError
+	if !errors.As(err, &queued) {
+		t.Fatalf("steerQueuedError = %v, want *SteerQueuedError", err)
+	}
+	if !errors.Is(err, first) || !errors.Is(err, second) {
+		t.Fatalf("steerQueuedError = %v, want both joined failures reachable", err)
+	}
+	if errors.Is(err, ErrNoActiveRun) || errors.Is(err, ErrBlankSteer) {
+		t.Fatalf("steerQueuedError = %v, want an accepted-warning classification", err)
+	}
+	if got := (&SteerQueuedError{}).Error(); got != "steer queued" {
+		t.Fatalf("empty SteerQueuedError.Error() = %q, want %q", got, "steer queued")
+	}
+	if steerQueuedError(nil) != nil {
+		t.Fatal("steerQueuedError(nil) != nil, want nil")
+	}
+}
+
 func TestSteerDuringActiveRunAfterFinalBoundaryStartsNextSequence(t *testing.T) {
 	t.Parallel()
 	var mu sync.Mutex
@@ -358,8 +470,8 @@ func TestSteerDuringActiveRunAfterFinalBoundaryStartsNextSequence(t *testing.T) 
 	}
 
 	err := s.Steer(context.Background(), SteerInput{Text: "inactive"})
-	if !errors.Is(err, errNoActiveRun) {
-		t.Fatalf("Steer after settlement = %v, want errNoActiveRun", err)
+	if !errors.Is(err, ErrNoActiveRun) {
+		t.Fatalf("Steer after settlement = %v, want ErrNoActiveRun", err)
 	}
 	if got := steers.Len(); got != 0 {
 		t.Fatalf("steer queue len = %d, want none after settlement refusal", got)

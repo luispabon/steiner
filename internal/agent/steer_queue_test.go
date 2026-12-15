@@ -103,6 +103,36 @@ func TestSteerQueueNilReceiver(t *testing.T) {
 	q.Clear()
 }
 
+func TestSteerQueueRemoveByID(t *testing.T) {
+	q := NewSteerQueue()
+	q.Add(SteerMessage{Text: "unidentified"})
+	q.Add(SteerMessage{ID: "s-1", Text: "one"})
+	q.Add(SteerMessage{ID: "s-2", Text: "two"})
+	q.Add(SteerMessage{ID: "s-3", Text: "three"})
+
+	if !q.RemoveByID("s-2") {
+		t.Fatal("RemoveByID(s-2) = false, want true")
+	}
+	if q.RemoveByID("s-2") {
+		t.Fatal("second RemoveByID(s-2) = true, want false")
+	}
+	if q.RemoveByID("") {
+		t.Fatal("RemoveByID(empty) = true, want false")
+	}
+	if q.RemoveByID("missing") {
+		t.Fatal("RemoveByID(missing) = true, want false")
+	}
+	got := q.Drain()
+	if len(got) != 3 || got[0].Text != "unidentified" || got[1].ID != "s-1" || got[2].ID != "s-3" {
+		t.Fatalf("remaining messages = %+v, want unidentified, s-1, s-3 in order", got)
+	}
+
+	var nilQueue *SteerQueue
+	if nilQueue.RemoveByID("s-1") {
+		t.Fatal("nil.RemoveByID = true, want false")
+	}
+}
+
 func TestSteerQueueConcurrent(t *testing.T) {
 	q := NewSteerQueue()
 

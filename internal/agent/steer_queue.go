@@ -47,6 +47,12 @@ func (q *SteerQueue) Drain() []SteerMessage {
 	return msgs
 }
 
+// RemoveByID removes the first pending message with the given non-empty ID,
+// preserving the order of the rest. It reports whether one was removed.
+func (q *SteerQueue) RemoveByID(id string) bool {
+	return q.removeByID(id)
+}
+
 // removeByID removes the first pending message with the given non-empty ID,
 // preserving the order of the rest. It reports whether one was removed.
 func (q *SteerQueue) removeByID(id string) bool {
