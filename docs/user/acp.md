@@ -78,13 +78,13 @@ For a Codex (ChatGPT sign-in) orchestrator, the editor offers the `codex-chatgpt
 
 ## Project trust
 
-A session reads the project's `.steiner/config.yaml` only when the project is trusted. On the first prompt in a project with a config file that is not yet trusted, Steiner asks through a permission prompt that lists each setting the project config changes, with security-relevant ones marked:
+A session reads the selected project config only when the project is trusted. `--config PATH` selects that file instead of the cwd's `.steiner/config.yaml`, and its path is resolved from the process working directory. On the first prompt in a project with a config file that is not yet trusted, Steiner asks through a permission prompt that lists each setting the project config changes, with security-relevant ones marked:
 
 - **Trust for this session**: applies the config now and stores nothing.
 - **Always trust**: applies the config and records the project in `~/.config/steiner/trusted_projects.json`.
 - **Don't trust**: ignores the project config for this session and posts a notice. Dismissing the prompt does the same.
 
-A project with no config file does not prompt. The trust key and the stored file are the ones described in [Project trust](configuration.md#project-trust). `--trust-project-config` (or `STEINER_TRUST_PROJECT_CONFIG=1`) skips the prompt for every project the process serves, so use it only for repositories you trust.
+A project with no selected config file does not prompt. Trust is keyed to the canonical session cwd even when `--config` selects a file elsewhere. The trust key and the stored file are the ones described in [Project trust](configuration.md#project-trust). `--trust-project-config` (or `STEINER_TRUST_PROJECT_CONFIG=1`) skips the prompt for every project the process serves, so use it only for repositories you trust.
 
 ## Session options
 

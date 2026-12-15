@@ -129,6 +129,44 @@ func trustMarkdownFromRequest(t *testing.T, req sdk.RequestPermissionRequest) st
 	return block.Text.Text
 }
 
+func TestResolveBootstrapTrustExplicitConfigPathAndRoot(t *testing.T) {
+	sess, home, canonicalRoot := newTrustTestSession(t)
+	processDir := t.TempDir()
+	t.Chdir(processDir)
+	mustWriteFile(t, filepath.Join(processDir, "chosen.yaml"), "limits:\n  max_turns: 31\n")
+	defaultPath := filepath.Join(sess.cwd, ".steiner", "config.yaml")
+	mustWriteFile(t, defaultPath, "limits:\n  max_turns: 7\n")
+	opts := ServerOptions{ConfigPath: "chosen.yaml"}
+	client := &fakeTrustClient{permissionResponse: trustSelectedResponse(string(trustRejectOption))}
+	trust, err := resolveBootstrapTrust(context.Background(), sess, opts, client)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if trust != config.ProjectTrustIgnore {
+		t.Errorf("reject_once trust = %v, want ProjectTrustIgnore", trust)
+	}
+	request := client.permissionCalls()[0]
+	markdown := trustMarkdownFromRequest(t, request)
+	if !strings.Contains(markdown, "chosen.yaml") || !strings.Contains(markdown, "31") || strings.Contains(markdown, "to `7`") {
+		t.Errorf("trust prompt does not describe selected explicit config: %s", markdown)
+	}
+	if err := os.Remove(defaultPath); err != nil {
+		t.Fatal(err)
+	}
+
+	client = &fakeTrustClient{permissionResponse: trustSelectedResponse(string(trustAllowAlwaysOption))}
+	trust, err = resolveBootstrapTrust(context.Background(), sess, opts, client)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if trust != config.ProjectTrustTrusted || !isProjectTrustedInStore(t, home, sess.cwd) {
+		t.Errorf("allow_always trust = %v, root %q not trusted", trust, canonicalRoot)
+	}
+	if isProjectTrustedInStore(t, home, processDir) {
+		t.Errorf("config directory %q was trusted instead of session root", processDir)
+	}
+}
+
 func TestResolveBootstrapTrustNoProjectConfig(t *testing.T) {
 	sess, home, _ := newTrustTestSession(t)
 	client := &fakeTrustClient{}

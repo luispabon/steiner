@@ -288,6 +288,29 @@ func TestLoadSessionReplaysLatestRecordBeforeResponse(t *testing.T) {
 	if got := desc.resumeSessionID(); got != "thread-record-new" {
 		t.Errorf("descriptor resumeSessionID = %q, want latest record", got)
 	}
+	if _, err := sdkClient.SetSessionTitle(ctx, sdk.SetSessionTitleRequest{SessionId: "thread-1", Title: "Idle latest title"}); err != nil {
+		t.Fatalf("SetSessionTitle() after load error = %v", err)
+	}
+	newest, err := store.Load("thread-record-new")
+	if err != nil {
+		t.Fatal(err)
+	}
+	older, err := store.Load("thread-record-old")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if newest.Title != "Idle latest title" || older.Title != "Old" {
+		t.Errorf("titles after idle rename: latest %q, sibling %q", newest.Title, older.Title)
+	}
+	entries, err := store.List()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range entries {
+		if entry.ID == newest.ID && entry.Title != "Idle latest title" {
+			t.Errorf("latest index title = %q, want renamed", entry.Title)
+		}
+	}
 	if desc.sessionHost() != nil {
 		t.Error("descriptor has a session host after session/load, want lazy nil host")
 	}
