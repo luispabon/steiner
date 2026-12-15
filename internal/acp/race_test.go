@@ -469,6 +469,9 @@ func TestRaceAutonomousSteerStaleIdleBeforeAck(t *testing.T) {
 	drainNow.release()
 	raceRequirePromptStopped(t, steerCh, "steer prompt", sdk.StopReasonEndTurn)
 	raceFlush(t, proto)
+	if !live.live.WaitRuns(ctx) {
+		t.Fatal("interactive run did not reach idle after steer response")
+	}
 
 	raceRequireUpdates(t, client.waitAgentChunks(t, sessionID, 2), sessionID, "autonomous-one", "autonomous-two")
 	wantAcceptances := []string{
