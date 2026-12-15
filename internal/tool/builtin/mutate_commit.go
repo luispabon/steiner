@@ -1,6 +1,7 @@
 package builtin
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -25,11 +26,13 @@ type mutateCommitFailure struct {
 // mutateCommitted records one committed state change for reverse-order
 // rollback. snapshot is a copy of the state with original bytes set to what
 // rollback must restore; written holds the content just written for committer
-// entries so rollback can revalidate against it.
+// entries so rollback can revalidate against it; uncertain marks the write
+// whose non-conflict error left its outcome unknown.
 type mutateCommitted struct {
-	snapshot *mutateFileState
-	routed   bool
-	written  []byte
+	snapshot  *mutateFileState
+	routed    bool
+	written   []byte
+	uncertain bool
 }
 
 func (p *mutatePlanner) commit() (dirtyPaths []string, failure mutateCommitFailure, err error) {
@@ -45,6 +48,20 @@ func (p *mutatePlanner) commit() (dirtyPaths []string, failure mutateCommitFailu
 	}
 	sort.Slice(states, func(i, j int) bool { return states[i].path < states[j].path })
 
+	// Reject a hooked write no committer handles before applying any state: the
+	// planner saw only the reader bytes, so a local write would overwrite disk
+	// bytes it never read. Preflighting every planned state keeps a mixed
+	// transaction from touching earlier files before the rejection.
+	for _, state := range states {
+		if state.hooked && state.exists && !p.routesWrite(state) {
+			failure := mutateCommitFailure{op: "write", path: state.displayPath}
+			return nil, failure, fmt.Errorf("refusing to write %s: workspace file reader supplied its content but no file committer handles the path", state.displayPath)
+		}
+	}
+	// Cancellation guards apply only to batches with routed operations so a
+	// nil-hook local commit keeps its original behavior.
+	guardCancel := p.batchRoutesOps(states)
+
 	committed := make([]*mutateCommitted, 0, len(states))
 	for _, state := range states {
 		opType := "write"
@@ -52,7 +69,7 @@ func (p *mutatePlanner) commit() (dirtyPaths []string, failure mutateCommitFailu
 			opType = "delete_file"
 		}
 		snapshot := snapshots[state.path]
-		written, routed, attempted, writeErr := p.applyState(state, snapshot)
+		written, routed, attempted, writeErr := p.applyState(state, guardCancel)
 		if writeErr == nil {
 			committed = append(committed, &mutateCommitted{snapshot: snapshot, routed: routed, written: written})
 			continue
@@ -62,10 +79,10 @@ func (p *mutatePlanner) commit() (dirtyPaths []string, failure mutateCommitFailu
 		// A non-conflict committer error leaves this write uncertain; try to
 		// restore the entry too. ErrFileChanged is a known no-write.
 		if attempted && !errors.Is(writeErr, ErrFileChanged) {
-			rollbackEntries = append(rollbackEntries, &mutateCommitted{snapshot: snapshot, routed: routed, written: written})
+			rollbackEntries = append(rollbackEntries, &mutateCommitted{snapshot: snapshot, routed: routed, written: written, uncertain: true})
 		}
 		rollbackCtx, cancel := context.WithTimeout(context.WithoutCancel(p.context()), mutateRollbackTimeout)
-		failedPaths, rollbackErr := rollbackMutate(rollbackCtx, rollbackEntries, p.env.FileCommitter)
+		failedPaths, rollbackErr := p.rollbackMutate(rollbackCtx, rollbackEntries)
 		cancel()
 		if rollbackErr != nil {
 			return failedPaths, failed, errors.Join(writeErr, fmt.Errorf("rollback failed: %w", rollbackErr))
@@ -78,10 +95,14 @@ func (p *mutatePlanner) commit() (dirtyPaths []string, failure mutateCommitFailu
 // applyState performs one planned state change. written is the content sent to
 // the committer, routed reports a committer write, and attempted reports that
 // WriteFile was called so an uncertain error can be cleaned up explicitly.
-func (p *mutatePlanner) applyState(state, snapshot *mutateFileState) (written []byte, routed, attempted bool, err error) {
+// guardCancel applies the request-cancellation check, which only routed
+// batches carry.
+func (p *mutatePlanner) applyState(state *mutateFileState, guardCancel bool) (written []byte, routed, attempted bool, err error) {
 	if !state.exists {
-		if ctxErr := p.context().Err(); ctxErr != nil {
-			return nil, false, false, ctxErr
+		if guardCancel {
+			if ctxErr := p.context().Err(); ctxErr != nil {
+				return nil, false, false, ctxErr
+			}
 		}
 		// Removes the link itself, never its target.
 		removeErr := os.Remove(state.path)
@@ -95,8 +116,10 @@ func (p *mutatePlanner) applyState(state, snapshot *mutateFileState) (written []
 		mode = 0o644
 	}
 	routed = p.routesWrite(state)
-	if ctxErr := p.context().Err(); ctxErr != nil {
-		return nil, routed, false, ctxErr
+	if guardCancel {
+		if ctxErr := p.context().Err(); ctxErr != nil {
+			return nil, routed, false, ctxErr
+		}
 	}
 	if state.needsParent {
 		if mkErr := os.MkdirAll(filepath.Dir(state.path), 0o755); mkErr != nil {
@@ -113,22 +136,13 @@ func (p *mutatePlanner) applyState(state, snapshot *mutateFileState) (written []
 		}
 		return state.content, true, true, p.env.FileCommitter.WriteFile(p.context(), w)
 	}
-	if state.hooked && state.originalExists {
-		// Hook bytes were the planning view; a local commit still needs the
-		// pre-call disk bytes to restore if a later write fails.
-		disk, readErr := os.ReadFile(state.commitPath())
-		if readErr != nil {
-			return nil, false, false, fmt.Errorf("read %q for rollback: %w", state.displayPath, readErr)
-		}
-		snapshot.original = append([]byte(nil), disk...)
-	}
 	if writeErr := writeFileAtomic(state.commitPath(), state.content, mode); writeErr != nil {
 		return nil, false, false, writeErr
 	}
 	return nil, false, false, nil
 }
 
-func rollbackMutate(ctx context.Context, committed []*mutateCommitted, committer FileCommitter) ([]string, error) {
+func (p *mutatePlanner) rollbackMutate(ctx context.Context, committed []*mutateCommitted) ([]string, error) {
 	var errs []string
 	var failedPaths []string
 	for i := len(committed) - 1; i >= 0; i-- {
@@ -138,9 +152,15 @@ func rollbackMutate(ctx context.Context, committed []*mutateCommitted, committer
 		}
 		var err error
 		if entry.routed {
-			err = rollbackRoutedEntry(ctx, entry, committer)
+			err = rollbackRoutedEntry(ctx, entry, p.env.FileCommitter)
 		} else {
 			err = rollbackLocalEntry(entry.snapshot)
+		}
+		// An uncertain routed write that errored without changing the file can
+		// fail its guarded rollback; the workspace reader can still prove the
+		// original bytes remain, which makes the entry clean.
+		if err != nil && entry.uncertain && p.provesOriginalBytes(ctx, entry.snapshot) {
+			err = nil
 		}
 		if err != nil {
 			errs = append(errs, err.Error())
@@ -151,6 +171,18 @@ func rollbackMutate(ctx context.Context, committed []*mutateCommitted, committer
 		return failedPaths, errors.New(strings.Join(errs, "; "))
 	}
 	return nil, nil
+}
+
+// provesOriginalBytes reports whether the workspace reader serves path with
+// the original bytes rollback would restore. A routed create has no original
+// bytes the reader could prove, and a missing, unhandled, or failing reader
+// never proves cleanliness, so those entries stay reported dirty.
+func (p *mutatePlanner) provesOriginalBytes(ctx context.Context, snapshot *mutateFileState) bool {
+	if p.env.FileReader == nil || !snapshot.originalExists || snapshot.originalIsDir {
+		return false
+	}
+	content, handled, err := p.env.FileReader.ReadFile(ctx, snapshot.commitPath())
+	return err == nil && handled && bytes.Equal(content, snapshot.original)
 }
 
 func rollbackRoutedEntry(ctx context.Context, entry *mutateCommitted, committer FileCommitter) error {

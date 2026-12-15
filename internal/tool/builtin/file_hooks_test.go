@@ -32,14 +32,28 @@ func newFileHookReadTool(root string, reader WorkspaceFileReader) tool.ToolDef {
 	return NewReadTool(Env{WorkDir: root, PathPolicy: &policy, FileReader: reader})
 }
 
-func newFileHookMutateTool(root string, reader WorkspaceFileReader) tool.ToolDef {
+func newFileHookMutateTool(root string, reader WorkspaceFileReader, committer FileCommitter) tool.ToolDef {
 	policy := tool.NewPathPolicy(root, config.PathsConfig{ProjectRootOnly: true})
 	return NewMutateTool(Env{
-		WorkDir:      root,
-		PathPolicy:   &policy,
-		FileObserved: func(string) bool { return true },
-		FileReader:   reader,
+		WorkDir:       root,
+		PathPolicy:    &policy,
+		FileObserved:  func(string) bool { return true },
+		FileReader:    reader,
+		FileCommitter: committer,
 	})
+}
+
+// fileHooksCommitter accepts every path and records its writes in memory so a
+// test can assert the planned bytes without touching disk.
+type fileHooksCommitter struct {
+	writes []FileWrite
+}
+
+func (c *fileHooksCommitter) Handles(string) bool { return true }
+
+func (c *fileHooksCommitter) WriteFile(_ context.Context, w FileWrite) error {
+	c.writes = append(c.writes, w)
+	return nil
 }
 
 func TestReadUsesWorkspaceFileReader(t *testing.T) {
@@ -93,6 +107,128 @@ func TestReadUsesWorkspaceFileReader(t *testing.T) {
 		t.Errorf("reader ctx value = %v, want call-ctx", value)
 	}
 	assertFile(t, localPath, "disk line\n")
+}
+
+func TestReadWorkspaceReaderUsesSymlinkTargetIdentity(t *testing.T) {
+	root := t.TempDir()
+	realPath := filepath.Join(root, "real.txt")
+	linkPath := filepath.Join(root, "link.txt")
+	if err := os.WriteFile(realPath, []byte("disk real\n"), 0o600); err != nil {
+		t.Fatalf("write fixture: %v", err)
+	}
+	mustSymlink(t, "real.txt", linkPath)
+	target, err := filepath.EvalSymlinks(linkPath)
+	if err != nil {
+		t.Fatalf("resolve link: %v", err)
+	}
+	reader := &fileHooksReader{read: func(_ context.Context, path string) ([]byte, bool, error) {
+		if path == target {
+			return []byte("hook real\n"), true, nil
+		}
+		return nil, false, nil
+	}}
+	toolDef := newFileHookReadTool(root, reader)
+
+	resultI, err := toolDef.Handler(context.Background(), map[string]any{"path": "link.txt"})
+	if err != nil {
+		t.Fatalf("Handler() error = %v", err)
+	}
+	result, ok := resultI.(ReadResult)
+	if !ok {
+		t.Fatalf("result type = %T, want ReadResult", resultI)
+	}
+	if result.Output != "hook real\n" {
+		t.Errorf("Output = %q, want hook content from the resolved target", result.Output)
+	}
+	if want := filepath.ToSlash(linkPath); result.Path != want {
+		t.Errorf("Path = %q, want %q (the path the caller named)", result.Path, want)
+	}
+	if len(reader.calls) != 1 || reader.calls[0] != target {
+		t.Errorf("reader calls = %v, want [%s]", reader.calls, target)
+	}
+	assertFile(t, realPath, "disk real\n")
+}
+
+func TestReadWorkspaceReaderSymlinkUnhandledUsesLocalDisk(t *testing.T) {
+	root := t.TempDir()
+	realPath := filepath.Join(root, "real.txt")
+	linkPath := filepath.Join(root, "link.txt")
+	if err := os.WriteFile(realPath, []byte("disk real\n"), 0o600); err != nil {
+		t.Fatalf("write fixture: %v", err)
+	}
+	mustSymlink(t, "real.txt", linkPath)
+	target, err := filepath.EvalSymlinks(linkPath)
+	if err != nil {
+		t.Fatalf("resolve link: %v", err)
+	}
+	reader := &fileHooksReader{}
+	toolDef := newFileHookReadTool(root, reader)
+
+	resultI, err := toolDef.Handler(context.Background(), map[string]any{"path": "link.txt"})
+	if err != nil {
+		t.Fatalf("Handler() error = %v", err)
+	}
+	result, ok := resultI.(ReadResult)
+	if !ok {
+		t.Fatalf("result type = %T, want ReadResult", resultI)
+	}
+	if result.Output != "disk real\n" {
+		t.Errorf("Output = %q, want local disk content", result.Output)
+	}
+	if len(reader.calls) != 1 || reader.calls[0] != target {
+		t.Errorf("reader calls = %v, want [%s]", reader.calls, target)
+	}
+}
+
+func TestWorkspaceHooksShareSymlinkIdentity(t *testing.T) {
+	root := t.TempDir()
+	realPath := filepath.Join(root, "real.txt")
+	linkPath := filepath.Join(root, "link.txt")
+	if err := os.WriteFile(realPath, []byte("disk real\n"), 0o600); err != nil {
+		t.Fatalf("write fixture: %v", err)
+	}
+	mustSymlink(t, "real.txt", linkPath)
+	target, err := filepath.EvalSymlinks(linkPath)
+	if err != nil {
+		t.Fatalf("resolve link: %v", err)
+	}
+	reader := &fileHooksReader{read: func(_ context.Context, path string) ([]byte, bool, error) {
+		if path == target {
+			return []byte("hook real\n"), true, nil
+		}
+		return nil, false, nil
+	}}
+	readTool := newFileHookReadTool(root, reader)
+	committer := &fileHooksCommitter{}
+	mutateTool := newFileHookMutateTool(root, reader, committer)
+
+	if _, err := readTool.Handler(context.Background(), map[string]any{"path": "link.txt"}); err != nil {
+		t.Fatalf("read Handler() error = %v", err)
+	}
+	got := runMutate(t, mutateTool, map[string]any{
+		"operations": []any{
+			map[string]any{"type": "replace", "path": "link.txt", "old_string": "hook real", "new_string": "NEW real"},
+		},
+	})
+	if got.OperationsFailed != 0 || got.OperationsApplied != 1 {
+		t.Fatalf("mutate result = %#v", got)
+	}
+	if len(reader.calls) != 2 || reader.calls[0] != target || reader.calls[1] != target {
+		t.Errorf("reader calls = %v, want read and mutate to share [%s]", reader.calls, target)
+	}
+	if len(committer.writes) != 1 {
+		t.Fatalf("committer writes = %d, want 1", len(committer.writes))
+	}
+	if committer.writes[0].Path != target {
+		t.Errorf("committer Path = %q, want %q", committer.writes[0].Path, target)
+	}
+	if string(committer.writes[0].Expected) != "hook real\n" {
+		t.Errorf("committer Expected = %q, want hook bytes", committer.writes[0].Expected)
+	}
+	if string(committer.writes[0].Content) != "NEW real\n" {
+		t.Errorf("committer Content = %q, want edited hook bytes", committer.writes[0].Content)
+	}
+	assertFile(t, realPath, "disk real\n")
 }
 
 func TestReadWorkspaceFileReaderPreservesBounds(t *testing.T) {
@@ -239,7 +375,8 @@ func TestMutatePlansAgainstWorkspaceFileReader(t *testing.T) {
 		}
 		return hookContent, true, nil
 	}}
-	toolDef := newFileHookMutateTool(root, reader)
+	committer := &fileHooksCommitter{}
+	toolDef := newFileHookMutateTool(root, reader, committer)
 
 	got := runMutate(t, toolDef, map[string]any{
 		"operations": []any{
@@ -253,7 +390,16 @@ func TestMutatePlansAgainstWorkspaceFileReader(t *testing.T) {
 	if want := FileContentHash([]byte(wantContent)); got.FileHashes["note.txt"] != want {
 		t.Errorf("FileHashes[note.txt] = %q, want %q", got.FileHashes["note.txt"], want)
 	}
-	assertFile(t, notePath, wantContent)
+	if len(committer.writes) != 1 {
+		t.Fatalf("committer writes = %d, want 1", len(committer.writes))
+	}
+	if string(committer.writes[0].Expected) != string(hookContent) {
+		t.Errorf("committer Expected = %q, want hook bytes", committer.writes[0].Expected)
+	}
+	if string(committer.writes[0].Content) != wantContent {
+		t.Errorf("committer Content = %q, want %q", committer.writes[0].Content, wantContent)
+	}
+	assertFile(t, notePath, "disk one\ndisk two\n")
 	if len(reader.calls) != 1 {
 		t.Errorf("reader calls = %d, want 1", len(reader.calls))
 	}
@@ -266,7 +412,7 @@ func TestMutateWorkspaceReaderUnhandledUsesLocalDisk(t *testing.T) {
 		t.Fatalf("write fixture: %v", err)
 	}
 	reader := &fileHooksReader{}
-	toolDef := newFileHookMutateTool(root, reader)
+	toolDef := newFileHookMutateTool(root, reader, nil)
 
 	got := runMutate(t, toolDef, map[string]any{
 		"operations": []any{
@@ -298,7 +444,7 @@ func TestMutateWorkspaceReaderErrorAbortsCall(t *testing.T) {
 			reader := &fileHooksReader{read: func(context.Context, string) ([]byte, bool, error) {
 				return nil, handled, errHook
 			}}
-			toolDef := newFileHookMutateTool(root, reader)
+			toolDef := newFileHookMutateTool(root, reader, nil)
 
 			got := runMutate(t, toolDef, map[string]any{
 				"operations": []any{
@@ -330,7 +476,7 @@ func TestMutateWorkspaceReaderSkipsNonRegularPaths(t *testing.T) {
 			t.Error("reader called for missing file")
 			return []byte("hook\n"), true, nil
 		}}
-		toolDef := newFileHookMutateTool(root, reader)
+		toolDef := newFileHookMutateTool(root, reader, nil)
 
 		got := runMutate(t, toolDef, map[string]any{
 			"operations": []any{
@@ -355,7 +501,7 @@ func TestMutateWorkspaceReaderSkipsNonRegularPaths(t *testing.T) {
 			t.Error("reader called for directory")
 			return []byte("hook\n"), true, nil
 		}}
-		toolDef := newFileHookMutateTool(root, reader)
+		toolDef := newFileHookMutateTool(root, reader, nil)
 
 		got := runMutate(t, toolDef, map[string]any{
 			"operations": []any{
