@@ -23,16 +23,19 @@ const (
 )
 
 // TestACPEndToEnd runs the built steiner binary as `steiner acp` over stdio.
-// A scripted OpenAI-compatible model answers the prompt with text plus a mutate
-// tool call, then with final text. The test checks the ACP exchange, the file on
-// disk, stdout framing, and a clean exit after stdin closes.
+// A scripted OpenAI-compatible model answers the prompt with text and a project
+// mutate, then an outside-project mutate that requires allow_once, then final
+// text. The test checks the permission RPC, ACP exchange, files, stdout framing,
+// and clean EOF with the prompted host still live. The separate lifecycle test
+// verifies host.Close independently; binary process exit cannot prove that call.
 func TestACPEndToEnd(t *testing.T) {
 	bin := buildACPE2EBinary(t)
-	provider := newACPE2EProvider(t)
+	project := t.TempDir()
+	outsideDir := t.TempDir()
+	provider := newACPE2EProvider(t, outsideDir)
 	home := t.TempDir()
 	writeACPE2EConfig(t, home, provider.URL)
 	useSeededModelsDevCache(t)
-	project := t.TempDir()
 
 	ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
 	t.Cleanup(cancel)
@@ -125,16 +128,15 @@ func TestACPEndToEnd(t *testing.T) {
 	if got := acpE2EAgentText(updates); !strings.Contains(got, acpE2ELeadText) || !strings.Contains(got, acpE2EFinalText) {
 		t.Errorf("agent text = %q, want lead %q and final %q", got, acpE2ELeadText, acpE2EFinalText)
 	}
-	callID, sawCall := acpE2EToolCallID(updates)
-	if !sawCall {
-		t.Fatal("no tool_call update for the mutate call")
+	if !acpE2EHasToolCall(updates, acpE2EProjectCallID) {
+		t.Fatalf("no tool_call update for project call %q", acpE2EProjectCallID)
 	}
-	diffID, diff := acpE2EDiff(updates)
+	diffID, diff := acpE2EDiffFor(updates, acpE2EProjectCallID)
 	if diff == nil {
-		t.Fatal("no tool_call_update carried diff content")
+		t.Fatalf("no tool_call_update carried diff content for %q", acpE2EProjectCallID)
 	}
-	if diffID != callID {
-		t.Errorf("diff toolCallId = %q, want the tool_call id %q", diffID, callID)
+	if diffID != acpE2EProjectCallID {
+		t.Errorf("diff toolCallId = %q, want %q", diffID, acpE2EProjectCallID)
 	}
 	if filepath.Base(diff.Path) != acpE2EFileName || diff.NewText != acpE2EFileBody {
 		t.Errorf("diff = {path %q, newText %q}, want %s with body %q", diff.Path, diff.NewText, acpE2EFileName, acpE2EFileBody)
@@ -146,6 +148,27 @@ func TestACPEndToEnd(t *testing.T) {
 	}
 	if string(got) != acpE2EFileBody {
 		t.Errorf("%s = %q, want %q", acpE2EFileName, got, acpE2EFileBody)
+	}
+	outside, err := os.ReadFile(filepath.Join(outsideDir, acpE2EOutsideFileName))
+	if err != nil {
+		t.Fatalf("read approved outside file: %v", err)
+	}
+	if string(outside) != acpE2EOutsideFileBody {
+		t.Errorf("outside file = %q, want %q", outside, acpE2EOutsideFileBody)
+	}
+	permissionFound := false
+	for _, permission := range peer.permissionSnapshot() {
+		if permission.SessionID != created.SessionID || permission.ToolCallID != acpE2EOutsideCallID {
+			continue
+		}
+		for _, option := range permission.Options {
+			if option.Kind == "allow_once" && option.OptionID != "" && option.OptionID == permission.SelectedOptionID {
+				permissionFound = true
+			}
+		}
+	}
+	if !permissionFound {
+		t.Errorf("no allow_once permission for session %q and tool call %q was selected", created.SessionID, acpE2EOutsideCallID)
 	}
 
 	var listed struct {
@@ -159,10 +182,18 @@ func TestACPEndToEnd(t *testing.T) {
 	if len(listed.Sessions) != 1 || listed.Sessions[0].SessionID != created.SessionID {
 		t.Errorf("session/list = %+v, want one session with sessionId %q", listed.Sessions, created.SessionID)
 	}
-	if _, err := peer.call(ctx, "session/close", map[string]any{"sessionId": created.SessionID}); err != nil {
-		t.Fatalf("session/close: %v", err)
+	var idle struct {
+		SessionID string `json:"sessionId"`
 	}
-	t.Logf("permission requests answered: %d", peer.permissionCount())
+	if err := peer.callInto(ctx, "session/new", map[string]any{"cwd": project, "mcpServers": []any{}}, &idle); err != nil {
+		t.Fatalf("session/new for explicit descriptor close: %v", err)
+	}
+	if idle.SessionID == "" || idle.SessionID == created.SessionID {
+		t.Fatalf("idle session id = %q, want a separate descriptor", idle.SessionID)
+	}
+	if _, err := peer.call(ctx, "session/close", map[string]any{"sessionId": idle.SessionID}); err != nil {
+		t.Fatalf("session/close idle descriptor: %v", err)
+	}
 
 	if err := stdin.Close(); err != nil {
 		t.Fatalf("close stdin: %v", err)
@@ -235,7 +266,7 @@ func TestACPEndToEndFrameCheck(t *testing.T) {
 }
 
 func acpE2ESettled(updates []acpE2EUpdate) bool {
-	_, diff := acpE2EDiff(updates)
+	_, diff := acpE2EDiffFor(updates, acpE2EProjectCallID)
 	return diff != nil && strings.Contains(acpE2EAgentText(updates), acpE2EFinalText)
 }
 
@@ -249,19 +280,18 @@ func acpE2EAgentText(updates []acpE2EUpdate) string {
 	return b.String()
 }
 
-func acpE2EToolCallID(updates []acpE2EUpdate) (string, bool) {
+func acpE2EHasToolCall(updates []acpE2EUpdate, callID string) bool {
 	for _, u := range updates {
-		if u.Kind == "tool_call" {
-			return u.ToolCallID, true
+		if u.Kind == "tool_call" && u.ToolCallID == callID {
+			return true
 		}
 	}
-	return "", false
+	return false
 }
 
-// acpE2EDiff returns the first diff block and the tool call it belongs to.
-func acpE2EDiff(updates []acpE2EUpdate) (string, *acpE2EBlock) {
+func acpE2EDiffFor(updates []acpE2EUpdate, callID string) (string, *acpE2EBlock) {
 	for _, u := range updates {
-		if u.Diff != nil {
+		if u.Diff != nil && u.ToolCallID == callID {
 			return u.ToolCallID, u.Diff
 		}
 	}
