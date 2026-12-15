@@ -22,17 +22,23 @@ var errSessionDeleting = errors.New("session deletion in progress")
 // sessionRegistry tracks one connection's ACP sessions. The zero value is
 // ready to use and all methods are safe for concurrent use. Registry methods
 // only guard the map: callers must run file I/O, config loads, factory builds,
-// and host calls outside the registry lock. drain detaches every descriptor and
-// returns them so callers can release hosts after the lock is released.
+// and host calls outside the registry lock. drain detaches every descriptor,
+// seals the registry closed in the same critical section, and returns the
+// detached descriptors so callers can release hosts after the lock is released.
+// A closed registry rejects inserts and new delete reservations with
+// errSessionClosing; releases of earlier reservations still succeed.
 type sessionRegistry struct {
 	mu       sync.Mutex
 	sessions map[string]*acpSession
 	deleting map[string]struct{}
+	closed   bool
 }
 
 // insert publishes sess under its ID. It atomically rejects a duplicate ID with
 // errSessionExists, leaving the existing session in place, so a newly built
-// descriptor never replaces a live one.
+// descriptor never replaces a live one. Once drain seals the registry, insert
+// fails with errSessionClosing so a late handler cannot publish an orphaned
+// descriptor.
 func (r *sessionRegistry) insert(sess *acpSession) error {
 	if sess == nil {
 		return errors.New("insert session: nil session")
@@ -42,6 +48,9 @@ func (r *sessionRegistry) insert(sess *acpSession) error {
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if r.closed {
+		return fmt.Errorf("%w: %q", errSessionClosing, sess.id)
+	}
 	if r.sessions == nil {
 		r.sessions = make(map[string]*acpSession)
 	}
@@ -81,10 +90,15 @@ func (r *sessionRegistry) detach(id string, expected *acpSession) bool {
 // reserveDelete atomically checks that id is not active and marks it as being
 // deleted. While the reservation is held, insert refuses the same ID, so a
 // delete cannot race a reload or a new descriptor publication. Callers must
-// pair a successful reservation with releaseDelete after the disk I/O.
+// pair a successful reservation with releaseDelete after the disk I/O. Once
+// drain seals the registry, a late handler cannot start a new delete; earlier
+// reservations can still be released.
 func (r *sessionRegistry) reserveDelete(id string) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if r.closed {
+		return fmt.Errorf("%w: %q", errSessionClosing, id)
+	}
 	if _, active := r.sessions[id]; active {
 		return fmt.Errorf("%w: %q", errSessionActive, id)
 	}
@@ -106,12 +120,15 @@ func (r *sessionRegistry) releaseDelete(id string) {
 	delete(r.deleting, id)
 }
 
-// drain atomically removes and returns every tracked session, sorted by ID.
-// The returned slice is a snapshot of the descriptors; callers close any hosts
-// after drain returns so no host call runs under the registry lock.
+// drain atomically seals the registry and removes and returns every tracked
+// session, sorted by ID. The seal and the detach share one critical section so
+// no insert can slip in between them. The returned slice is a snapshot of the
+// descriptors; callers close any hosts after drain returns so no host call runs
+// under the registry lock.
 func (r *sessionRegistry) drain() []*acpSession {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	r.closed = true
 	if len(r.sessions) == 0 {
 		return nil
 	}
