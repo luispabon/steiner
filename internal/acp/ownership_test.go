@@ -68,6 +68,12 @@ func (r *ownershipRecorder) config() promptOwnershipConfig {
 	}
 }
 
+func (r *ownershipRecorder) deferredConfig() promptOwnershipConfig {
+	cfg := r.config()
+	cfg.deferActivation = true
+	return cfg
+}
+
 func (r *ownershipRecorder) actions() []string {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -126,6 +132,35 @@ func requireOwnershipResult(t *testing.T, entry *ownershipEntry, want promptOutc
 		}
 	default:
 		t.Fatalf("entry %s did not resolve", entry.id)
+	}
+}
+
+func requireOwnershipContextLive(t *testing.T, entry *ownershipEntry) {
+	t.Helper()
+	if err := entry.ctx.Err(); err != nil {
+		t.Fatalf("entry %s ctx err = %v, want live context", entry.id, err)
+	}
+}
+
+func requireOwnershipContextEnded(t *testing.T, entry *ownershipEntry) {
+	t.Helper()
+	if err := entry.ctx.Err(); !errors.Is(err, context.Canceled) {
+		t.Fatalf("entry %s ctx err = %v, want context.Canceled", entry.id, err)
+	}
+}
+
+// requireOwnershipContextCancelled asserts that a cancelled context already has
+// its authoritative result buffered on entry.done.
+func requireOwnershipContextCancelled(t *testing.T, entry *ownershipEntry) {
+	t.Helper()
+	requireOwnershipContextEnded(t, entry)
+	select {
+	case result := <-entry.done:
+		if result.outcome != outcomeCancelled || result.err != nil {
+			t.Fatalf("entry %s result = %+v, want cancelled without error", entry.id, result)
+		}
+	default:
+		t.Fatalf("entry %s context cancelled before result was published", entry.id)
 	}
 }
 
@@ -808,4 +843,330 @@ func TestOwnershipAdmissionErrorsAndCancelledContext(t *testing.T) {
 		t.Fatalf("owner=%v queue=%d, want original owner and no queue item", ctrl.owner, len(ctrl.queue))
 	}
 	assertOwnershipActions(t, rec, "submit:"+failed.id, "submit:"+entry.id)
+}
+
+func TestOwnershipPreHostFIFOAdmission(t *testing.T) {
+	rec := &ownershipRecorder{}
+	ctrl := newPromptOwnership(rec.deferredConfig())
+	entries := []*ownershipEntry{
+		ctrl.admit(context.Background(), rec.submitAction, rec.steerAction),
+		ctrl.admit(context.Background(), rec.submitAction, rec.steerAction),
+		ctrl.admit(context.Background(), rec.submitAction, rec.steerAction),
+	}
+	if ctrl.ready {
+		t.Fatal("ready = true before activate, want deferred")
+	}
+	if ctrl.owner != nil || len(ctrl.queue) != len(entries) {
+		t.Fatalf("owner=%v queue=%d, want no owner and %d queued", ctrl.owner, len(ctrl.queue), len(entries))
+	}
+	for i, entry := range entries {
+		if entry.seq != uint64(i+1) {
+			t.Fatalf("entry %d seq = %d, want %d", i, entry.seq, i+1)
+		}
+		assertOwnershipPending(t, entry)
+		requireOwnershipContextLive(t, entry)
+	}
+	assertOwnershipActions(t, rec)
+
+	ctrl.activate(4)
+	if !ctrl.ready || ctrl.cfg.epoch != 4 {
+		t.Fatalf("ready=%v epoch=%d, want ready and epoch 4", ctrl.ready, ctrl.cfg.epoch)
+	}
+	if ctrl.owner != entries[0] {
+		t.Fatalf("owner = %v, want FIFO head", ctrl.owner)
+	}
+	assertOwnershipActions(t, rec, "submit:"+entries[0].id)
+
+	// Activation is idempotent and keeps the epoch stored by the first call.
+	ctrl.activate(9)
+	if ctrl.cfg.epoch != 4 {
+		t.Fatalf("epoch after second activate = %d, want 4", ctrl.cfg.epoch)
+	}
+	assertOwnershipActions(t, rec, "submit:"+entries[0].id)
+
+	// A stale stop reason or idle before ack still cannot settle the owner.
+	observeOwnershipStop(ctrl, "max_turns")
+	observeOwnershipState(ctrl, "idle", false, 0)
+	assertOwnershipPending(t, entries[0])
+
+	observeOwnershipUserInput(ctrl, entries[0].id)
+	observeOwnershipStop(ctrl, "complete")
+	observeOwnershipState(ctrl, "idle", false, 0)
+	requireOwnershipResult(t, entries[0], outcomeEndTurn, nil)
+	requireOwnershipContextEnded(t, entries[0])
+	assertOwnershipPending(t, entries[1])
+	requireOwnershipContextLive(t, entries[1])
+	assertOwnershipActions(t, rec, "submit:"+entries[0].id, "submit:"+entries[1].id)
+
+	observeOwnershipUserInput(ctrl, entries[1].id)
+	observeOwnershipState(ctrl, "idle", false, 0)
+	requireOwnershipResult(t, entries[1], outcomeEndTurn, nil)
+	requireOwnershipContextEnded(t, entries[1])
+	assertOwnershipActions(t, rec, "submit:"+entries[0].id, "submit:"+entries[1].id, "submit:"+entries[2].id)
+
+	observeOwnershipUserInput(ctrl, entries[2].id)
+	observeOwnershipState(ctrl, "idle", false, 0)
+	requireOwnershipResult(t, entries[2], outcomeEndTurn, nil)
+	requireOwnershipContextEnded(t, entries[2])
+}
+
+func TestOwnershipActivationStatePreservation(t *testing.T) {
+	t.Run("observed generating steers head only", func(t *testing.T) {
+		rec := &ownershipRecorder{}
+		ctrl := newPromptOwnership(rec.deferredConfig())
+		head := ctrl.admit(context.Background(), rec.submitAction, rec.steerAction)
+		next := ctrl.admit(context.Background(), rec.submitAction, rec.steerAction)
+		observeOwnershipState(ctrl, "generating", false, 0)
+		assertOwnershipActions(t, rec)
+
+		ctrl.activate(3)
+		if ctrl.view != viewGenerating {
+			t.Fatalf("view = %q, want preserved generating", ctrl.view)
+		}
+		assertOwnershipActions(t, rec, "steer:"+head.id)
+		requireOwnershipContextLive(t, head)
+		requireOwnershipContextLive(t, next)
+
+		ctrl.observe(output.NewSteerReceivedEventWithSubmissions("steer", nil, []string{head.id}))
+		observeOwnershipState(ctrl, "idle", false, 0)
+		requireOwnershipResult(t, head, outcomeEndTurn, nil)
+		// D7: a FIFO successor promoted by settlement always submits.
+		assertOwnershipActions(t, rec, "steer:"+head.id, "submit:"+next.id)
+		assertOwnershipPending(t, next)
+
+		observeOwnershipUserInput(ctrl, next.id)
+		observeOwnershipState(ctrl, "idle", false, 0)
+		requireOwnershipResult(t, next, outcomeEndTurn, nil)
+	})
+
+	t.Run("generating steer fallback then successor submit", func(t *testing.T) {
+		rec := &ownershipRecorder{}
+		rec.setSteerErr(fmt.Errorf("wrapped: %w", errSteerNotRunning))
+		ctrl := newPromptOwnership(rec.deferredConfig())
+		head := ctrl.admit(context.Background(), rec.submitAction, rec.steerAction)
+		next := ctrl.admit(context.Background(), rec.submitAction, rec.steerAction)
+		observeOwnershipState(ctrl, "generating", false, 0)
+
+		ctrl.activate(3)
+		assertOwnershipActions(t, rec, "steer:"+head.id, "submit:"+head.id)
+		assertOwnershipPending(t, head)
+
+		observeOwnershipUserInput(ctrl, head.id)
+		observeOwnershipState(ctrl, "idle", false, 0)
+		requireOwnershipResult(t, head, outcomeEndTurn, nil)
+		assertOwnershipActions(t, rec, "steer:"+head.id, "submit:"+head.id, "submit:"+next.id)
+		assertOwnershipPending(t, next)
+	})
+
+	t.Run("non-generating state survives activation", func(t *testing.T) {
+		rec := &ownershipRecorder{}
+		ctrl := newPromptOwnership(rec.deferredConfig())
+		head := ctrl.admit(context.Background(), rec.submitAction, rec.steerAction)
+		observeOwnershipState(ctrl, "waiting", false, 0)
+		assertOwnershipActions(t, rec)
+
+		ctrl.activate(3)
+		if ctrl.view != viewWaiting {
+			t.Fatalf("view = %q, want preserved waiting", ctrl.view)
+		}
+		assertOwnershipActions(t, rec, "submit:"+head.id)
+	})
+
+	t.Run("activation epoch filters later states", func(t *testing.T) {
+		rec := &ownershipRecorder{}
+		ctrl := newPromptOwnership(rec.deferredConfig())
+		entry := ctrl.admit(context.Background(), rec.submitAction, rec.steerAction)
+		ctrl.activate(7)
+		assertOwnershipActions(t, rec, "submit:"+entry.id)
+
+		observeOwnershipUserInput(ctrl, entry.id)
+		observeOwnershipState(ctrl, "idle", false, 6)
+		assertOwnershipPending(t, entry)
+		observeOwnershipState(ctrl, "idle", false, 7)
+		requireOwnershipResult(t, entry, outcomeEndTurn, nil)
+	})
+}
+
+func TestOwnershipPreHostCancelCutoff(t *testing.T) {
+	t.Run("cancel resolves queue and later prompt stays live", func(t *testing.T) {
+		rec := &ownershipRecorder{}
+		ctrl := newPromptOwnership(rec.deferredConfig())
+		p1 := ctrl.admit(context.Background(), rec.submitAction, rec.steerAction)
+		p2 := ctrl.admit(context.Background(), rec.submitAction, rec.steerAction)
+
+		ctrl.cancel()
+		assertOwnershipActions(t, rec)
+		requireOwnershipContextCancelled(t, p1)
+		requireOwnershipContextCancelled(t, p2)
+
+		p3 := ctrl.admit(context.Background(), rec.submitAction, rec.steerAction)
+		if p3.seq <= p2.seq {
+			t.Fatalf("p3 seq = %d, want > %d", p3.seq, p2.seq)
+		}
+		assertOwnershipPending(t, p3)
+		requireOwnershipContextLive(t, p3)
+		assertOwnershipActions(t, rec)
+
+		ctrl.activate(5)
+		assertOwnershipActions(t, rec, "submit:"+p3.id)
+		if ctrl.owner != p3 {
+			t.Fatalf("owner = %v, want post-cutoff entry", ctrl.owner)
+		}
+
+		observeOwnershipUserInput(ctrl, p3.id)
+		observeOwnershipState(ctrl, "idle", false, 0)
+		requireOwnershipResult(t, p3, outcomeEndTurn, nil)
+	})
+
+	t.Run("request cancel affects only its entry before activation", func(t *testing.T) {
+		rec := &ownershipRecorder{}
+		ctrl := newPromptOwnership(rec.deferredConfig())
+		reqCtx, cancelReq := context.WithCancel(context.Background())
+		p1 := ctrl.admit(reqCtx, rec.submitAction, rec.steerAction)
+		p2 := ctrl.admit(context.Background(), rec.submitAction, rec.steerAction)
+
+		cancelReq()
+		requireOwnershipContextEnded(t, p1)
+		requireOwnershipContextLive(t, p2)
+		assertOwnershipActions(t, rec)
+
+		ctrl.dropEntry(p1)
+		requireOwnershipContextCancelled(t, p1)
+		requireOwnershipContextLive(t, p2)
+		assertOwnershipActions(t, rec)
+
+		ctrl.activate(5)
+		assertOwnershipActions(t, rec, "submit:"+p2.id)
+		if ctrl.owner != p2 {
+			t.Fatalf("owner = %v, want entry with live request context", ctrl.owner)
+		}
+	})
+
+	t.Run("ready controller keeps post-cutoff prompt", func(t *testing.T) {
+		rec := &ownershipRecorder{}
+		ctrl := newPromptOwnership(rec.config())
+		owner := ctrl.admit(context.Background(), rec.submitAction, rec.steerAction)
+		rec.setWithdrawResult(true)
+
+		ctrl.cancel()
+		requireOwnershipContextCancelled(t, owner)
+		next := ctrl.admit(context.Background(), rec.submitAction, rec.steerAction)
+		requireOwnershipContextLive(t, next)
+		assertOwnershipPending(t, next)
+		assertOwnershipActions(t, rec,
+			"submit:"+owner.id,
+			"cancel_permissions",
+			"withdraw:"+owner.id,
+			"interrupt",
+			"submit:"+next.id,
+		)
+
+		observeOwnershipUserInput(ctrl, next.id)
+		observeOwnershipState(ctrl, "idle", false, 0)
+		requireOwnershipResult(t, next, outcomeEndTurn, nil)
+	})
+}
+
+func TestOwnershipPreHostDropBeforeActivation(t *testing.T) {
+	t.Run("dropped entries are never submitted", func(t *testing.T) {
+		rec := &ownershipRecorder{}
+		ctrl := newPromptOwnership(rec.deferredConfig())
+		p1 := ctrl.admit(context.Background(), rec.submitAction, rec.steerAction)
+		p2 := ctrl.admit(context.Background(), rec.submitAction, rec.steerAction)
+		p3 := ctrl.admit(context.Background(), rec.submitAction, rec.steerAction)
+
+		ctrl.dropEntry(p2)
+		assertOwnershipActions(t, rec)
+		requireOwnershipContextCancelled(t, p2)
+		if len(ctrl.queue) != 2 || ctrl.queue[0] != p1 || ctrl.queue[1] != p3 {
+			t.Fatalf("queue = %v, want [%s %s]", ctrl.queue, p1.id, p3.id)
+		}
+		requireOwnershipContextLive(t, p1)
+		requireOwnershipContextLive(t, p3)
+
+		// Dropping the head promotes nothing before activation.
+		ctrl.dropEntry(p1)
+		requireOwnershipContextCancelled(t, p1)
+		assertOwnershipActions(t, rec)
+		if ctrl.owner != nil || len(ctrl.queue) != 1 || ctrl.queue[0] != p3 {
+			t.Fatalf("owner=%v queue=%v, want no owner and p3 queued", ctrl.owner, ctrl.queue)
+		}
+
+		cancelledReq, cancelReq := context.WithCancel(context.Background())
+		cancelReq()
+		rejected := ctrl.admit(cancelledReq, rec.submitAction, rec.steerAction)
+		requireOwnershipContextCancelled(t, rejected)
+		if rejected.seq != 0 {
+			t.Fatalf("rejected seq = %d, want 0", rejected.seq)
+		}
+		assertOwnershipActions(t, rec)
+
+		ctrl.activate(2)
+		assertOwnershipActions(t, rec, "submit:"+p3.id)
+		if ctrl.owner != p3 {
+			t.Fatalf("owner = %v, want surviving queued entry", ctrl.owner)
+		}
+	})
+
+	t.Run("request-cancelled head skipped at activation", func(t *testing.T) {
+		rec := &ownershipRecorder{}
+		ctrl := newPromptOwnership(rec.deferredConfig())
+		ctx, cancel := context.WithCancel(context.Background())
+		head := ctrl.admit(ctx, rec.submitAction, rec.steerAction)
+		next := ctrl.admit(context.Background(), rec.submitAction, rec.steerAction)
+		cancel()
+		requireOwnershipContextEnded(t, head)
+		requireOwnershipContextLive(t, next)
+
+		ctrl.activate(2)
+		requireOwnershipContextCancelled(t, head)
+		requireOwnershipContextLive(t, next)
+		assertOwnershipActions(t, rec, "submit:"+next.id)
+		if ctrl.owner != next {
+			t.Fatalf("owner = %v, want next live entry", ctrl.owner)
+		}
+	})
+}
+
+func TestOwnershipCloseAndActivationOrdering(t *testing.T) {
+	t.Run("activate after close is a no-op", func(t *testing.T) {
+		rec := &ownershipRecorder{}
+		ctrl := newPromptOwnership(rec.deferredConfig())
+		p1 := ctrl.admit(context.Background(), rec.submitAction, rec.steerAction)
+		p2 := ctrl.admit(context.Background(), rec.submitAction, rec.steerAction)
+
+		ctrl.close()
+		assertOwnershipActions(t, rec)
+		requireOwnershipContextCancelled(t, p1)
+		requireOwnershipContextCancelled(t, p2)
+
+		ctrl.activate(6)
+		assertOwnershipActions(t, rec)
+		if ctrl.ready || ctrl.owner != nil || len(ctrl.queue) != 0 || ctrl.cfg.epoch != 0 {
+			t.Fatalf("after activate post-close: ready=%v owner=%v queue=%d epoch=%d",
+				ctrl.ready, ctrl.owner, len(ctrl.queue), ctrl.cfg.epoch)
+		}
+
+		rejected := ctrl.admit(context.Background(), rec.submitAction, rec.steerAction)
+		requireOwnershipContextCancelled(t, rejected)
+		assertOwnershipActions(t, rec)
+	})
+
+	t.Run("close after activation cancels owner and queue", func(t *testing.T) {
+		rec := &ownershipRecorder{}
+		ctrl := newPromptOwnership(rec.deferredConfig())
+		p1 := ctrl.admit(context.Background(), rec.submitAction, rec.steerAction)
+		p2 := ctrl.admit(context.Background(), rec.submitAction, rec.steerAction)
+
+		ctrl.activate(3)
+		assertOwnershipActions(t, rec, "submit:"+p1.id)
+
+		ctrl.close()
+		assertOwnershipActions(t, rec, "submit:"+p1.id, "cancel_permissions")
+		requireOwnershipContextCancelled(t, p1)
+		requireOwnershipContextCancelled(t, p2)
+
+		ctrl.activate(4)
+		assertOwnershipActions(t, rec, "submit:"+p1.id, "cancel_permissions")
+	})
 }

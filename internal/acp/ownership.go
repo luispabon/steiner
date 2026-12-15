@@ -20,13 +20,19 @@ import (
 //   - call observe from the ordered sink tap for every unscoped output event;
 //   - call admit from Prompt with submit/steer closures that capture the
 //     prepared prompt content and images, then wait on entry.done; call
-//     dropEntry(entry) if the request context ends first;
+//     dropEntry(entry) if the request context ends first; run any pre-host
+//     bootstrap under entry.ctx, which cancels only after entry.done is
+//     published;
+//   - construct with deferActivation when the host is lazy, then call
+//     activate(epoch) after the session host driver is stored and callable;
 //   - call cancel from session/cancel, close when the host closes the session,
 //     and recheck when a workflow handoff stops holding settlement.
 //
 // Every callback on promptOwnershipConfig and every submit/steer closure runs
 // while the operation mutex is held. It must be bounded and nonblocking, and
-// must not call back into promptOwnership synchronously.
+// must not call back into promptOwnership synchronously. Before activate, no
+// driver callback runs: admitted prompts queue FIFO and drop, cancel and close
+// resolve entries locally.
 var (
 	// errSteerNotRunning is the designated not-running sentinel: steer returned
 	// it because no active run can receive the steer, so admit falls back to a
@@ -95,6 +101,10 @@ type promptOwnershipConfig struct {
 	// successfully withdrawn owner still completes immediately: there is no
 	// consumed boundary to gate. Call recheck when the handoff ends.
 	handoffBusy func() bool
+	// deferActivation holds every admitted prompt in the FIFO queue until
+	// activate runs, so no driver callback runs before the session host
+	// exists. The zero value starts ready for callers with an immediate host.
+	deferActivation bool
 }
 
 // ownershipEntry is one admitted prompt. admit returns it with a buffered done
@@ -106,6 +116,7 @@ type ownershipEntry struct {
 	seq    uint64
 	done   chan promptResult
 	ctx    context.Context
+	cancel context.CancelFunc
 	submit func(submissionID string) error
 	steer  func(submissionID string) error
 
@@ -127,6 +138,7 @@ type promptOwnership struct {
 	owner   *ownershipEntry
 	queue   []*ownershipEntry
 	seq     uint64
+	ready   bool
 	closing bool
 
 	settleEligible bool
@@ -134,7 +146,7 @@ type promptOwnership struct {
 }
 
 func newPromptOwnership(cfg promptOwnershipConfig) *promptOwnership {
-	return &promptOwnership{cfg: cfg}
+	return &promptOwnership{cfg: cfg, ready: !cfg.deferActivation}
 }
 
 // admit admits one prompt and returns its entry without waiting for settlement.
@@ -149,9 +161,11 @@ func (c *promptOwnership) admit(ctx context.Context, submit, steer func(submissi
 	if ctx == nil {
 		ctx = context.Background()
 	}
+	entryCtx, cancel := context.WithCancel(ctx)
 	entry := &ownershipEntry{
 		done:   make(chan promptResult, 1),
-		ctx:    ctx,
+		ctx:    entryCtx,
+		cancel: cancel,
 		submit: submit,
 		steer:  steer,
 	}
@@ -164,7 +178,7 @@ func (c *promptOwnership) admit(ctx context.Context, submit, steer func(submissi
 	c.seq++
 	entry.seq = c.seq
 	entry.id = fmt.Sprintf("acp-%d", entry.seq)
-	if c.owner != nil {
+	if !c.ready || c.owner != nil {
 		c.queue = append(c.queue, entry)
 		return entry
 	}
@@ -256,9 +270,7 @@ func (c *promptOwnership) cancel() {
 	}
 	// Cancel foreground permissions first so a prompt admitted after this
 	// cancel cannot inherit a stale permission cancellation.
-	if c.cfg.cancelPermissions != nil {
-		c.cfg.cancelPermissions()
-	}
+	c.cancelPermissionsLocked()
 	// All queued entries were admitted before this cancel, so detaching the
 	// whole queue resolves them atomically under the same mutex.
 	c.detachCancelledQueueLocked()
@@ -280,6 +292,22 @@ func (c *promptOwnership) recheck() {
 	c.trySettleLocked()
 }
 
+// activate marks a deferred controller ready now that the session host driver
+// exists, stores the driver epoch for later state filtering and promotes the
+// FIFO head. Activation is idempotent and does nothing after close. An observed
+// state survives activation: only a live generating view makes the head try
+// steer first, and promoted successors always submit.
+func (c *promptOwnership) activate(epoch uint64) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.closing || c.ready {
+		return
+	}
+	c.cfg.epoch = epoch
+	c.ready = true
+	c.promoteLockedWithInitialSteer(c.view == viewGenerating)
+}
+
 // close makes the controller terminal and resolves the owner and every queued
 // prompt as cancelled without waiting for acknowledgements. Host close and
 // sink drain remain the caller's responsibility (step 8c.2).
@@ -290,9 +318,7 @@ func (c *promptOwnership) close() {
 		return
 	}
 	c.closing = true
-	if c.cfg.cancelPermissions != nil {
-		c.cfg.cancelPermissions()
-	}
+	c.cancelPermissionsLocked()
 	if c.owner != nil {
 		c.finishEntryLocked(c.owner, promptResult{outcome: outcomeCancelled})
 		c.owner = nil
@@ -341,7 +367,11 @@ func (c *promptOwnership) failSubmissionLocked(entry *ownershipEntry, err error)
 // always started as a normal submit; steer is only attempted on fresh admission
 // while the view says generating.
 func (c *promptOwnership) promoteLocked() {
-	for c.owner == nil && !c.closing && len(c.queue) > 0 {
+	c.promoteLockedWithInitialSteer(false)
+}
+
+func (c *promptOwnership) promoteLockedWithInitialSteer(allowHeadSteer bool) {
+	for c.ready && c.owner == nil && !c.closing && len(c.queue) > 0 {
 		entry := c.queue[0]
 		c.queue[0] = nil
 		c.queue = c.queue[1:]
@@ -355,7 +385,8 @@ func (c *promptOwnership) promoteLocked() {
 			c.finishEntryLocked(entry, promptResult{outcome: outcomeCancelled})
 			continue
 		}
-		c.startOwnerLocked(entry, false)
+		c.startOwnerLocked(entry, allowHeadSteer)
+		allowHeadSteer = false
 	}
 }
 
@@ -460,18 +491,32 @@ func (c *promptOwnership) clearSettlementLocked() {
 	c.settleBudget = false
 }
 
-func (c *promptOwnership) interruptLocked() {
-	if c.cfg.interrupt != nil {
-		c.cfg.interrupt()
+func (c *promptOwnership) cancelPermissionsLocked() {
+	if !c.ready || c.cfg.cancelPermissions == nil {
+		return
 	}
+	c.cfg.cancelPermissions()
 }
 
+func (c *promptOwnership) interruptLocked() {
+	if !c.ready || c.cfg.interrupt == nil {
+		return
+	}
+	c.cfg.interrupt()
+}
+
+// finishEntryLocked is the single completion path. It publishes the buffered
+// result before cancelling the entry context so a handler woken by entry.ctx
+// can read the authoritative result from entry.done.
 func (c *promptOwnership) finishEntryLocked(entry *ownershipEntry, result promptResult) {
 	if entry == nil || entry.resolved {
 		return
 	}
 	entry.resolved = true
 	entry.done <- result
+	if entry.cancel != nil {
+		entry.cancel()
+	}
 }
 
 func outcomeForStopReason(reason string, budgetExhausted bool) promptOutcome {
