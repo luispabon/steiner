@@ -181,7 +181,7 @@ func (a *wiringRecordingActions) waitForAction(t *testing.T, what string, pred f
 // every protocol action, including the initial prompt submit, is observable.
 func wiringInstallRecorder(proto *sessionProtocol, live *interactive.Session) *wiringRecordingActions {
 	rec := &wiringRecordingActions{
-		inner:   interactiveSessionActions{session: live},
+		inner:   interactiveActions{session: live},
 		changed: make(chan struct{}),
 	}
 	var actions sessionActions = rec

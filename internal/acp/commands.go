@@ -10,6 +10,7 @@ import (
 
 	sdk "github.com/caelis-labs/acp-go-sdk"
 
+	"github.com/luispabon/steiner/internal/agent"
 	"github.com/luispabon/steiner/internal/interactive"
 )
 
@@ -54,15 +55,12 @@ type SkillInfo struct {
 	Description string
 }
 
-// skillInfo is the package-internal alias kept for command tests.
-type skillInfo = SkillInfo
-
 // publishedCommands returns the session's available command list: enabled
 // skills sorted by name, each with the "arguments" input hint, followed by the
 // built-in commands. A skill whose name collides with a built-in is skipped
 // because built-in commands keep precedence.
-func publishedCommands(skills []skillInfo) []sdk.AvailableCommand {
-	sorted := append([]skillInfo(nil), skills...)
+func publishedCommands(skills []SkillInfo) []sdk.AvailableCommand {
+	sorted := append([]SkillInfo(nil), skills...)
 	sort.SliceStable(sorted, func(i, j int) bool { return sorted[i].Name < sorted[j].Name })
 
 	commands := make([]sdk.AvailableCommand, 0, len(sorted)+len(builtinCommands))
@@ -183,33 +181,52 @@ type commandActions interface {
 	Skills() []string
 }
 
-// interactiveCommandActions adapts the concrete interactive session.
-type interactiveCommandActions struct {
+// interactiveActions adapts the concrete interactive session to command and prompt consumers.
+type interactiveActions struct {
 	session *interactive.Session
 }
 
-func (a interactiveCommandActions) Handle(ctx context.Context, action interactive.Action) error {
+func (a interactiveActions) Handle(ctx context.Context, action interactive.Action) error {
 	if a.session == nil {
 		return errSessionRuntimeUnavailable
 	}
 	return a.session.Handle(ctx, action)
 }
 
-func (a interactiveCommandActions) InvokeSkill(ctx context.Context, in interactive.SkillInvocation) error {
+func (a interactiveActions) InvokeSkill(ctx context.Context, in interactive.SkillInvocation) error {
 	if a.session == nil {
 		return errSessionRuntimeUnavailable
 	}
 	return a.session.InvokeSkill(ctx, in)
 }
 
-func (a interactiveCommandActions) Skills() []string {
+func (a interactiveActions) Skills() []string {
 	if a.session == nil {
 		return nil
 	}
 	return a.session.Skills()
 }
 
-var _ commandActions = interactiveCommandActions{}
+func (a interactiveActions) Steer(ctx context.Context, in interactive.SteerInput) error {
+	if a.session == nil {
+		return errSessionRuntimeUnavailable
+	}
+	return a.session.Steer(ctx, in)
+}
+
+func (a interactiveActions) WithdrawSubmission(id string) bool {
+	return a.session != nil && a.session.WithdrawSubmission(id)
+}
+
+func (a interactiveActions) HandoffSession() handoffSession {
+	if a.session == nil {
+		return nil
+	}
+	return a.session
+}
+
+var _ commandActions = interactiveActions{}
+var _ sessionActions = interactiveActions{}
 
 // commandActionsFromHost adapts the live session published by host.
 func commandActionsFromHost(host SessionHost) commandActions {
@@ -220,7 +237,7 @@ func commandActionsFromHost(host SessionHost) commandActions {
 	if live == nil {
 		return nil
 	}
-	return interactiveCommandActions{session: live}
+	return interactiveActions{session: live}
 }
 
 // commandActionsForHost adapts the live session published by host. A non-nil
@@ -367,7 +384,7 @@ func singleLine(text string) string {
 // submission id; a queued-with-warnings result counts as accepted because the
 // prompt was submitted.
 func ownedCommandSubmission(ctx context.Context, actions commandActions, cmd parsedCommand) (func(submissionID string) error, bool) {
-	return ownedCommandSubmissionWithCompletion(ctx, actions, cmd, nil)
+	return ownedCommandSubmissionWithCompletion(ctx, actions, cmd, nil, nil)
 }
 
 // ownedCommandSubmissionWithCompletion is ownedCommandSubmission with a
@@ -375,7 +392,7 @@ func ownedCommandSubmission(ctx context.Context, actions commandActions, cmd par
 // acknowledgement event. onComplete receives the controller's submission id
 // once the queued compaction finishes; it is ignored for skills, whose prompt
 // is acknowledged by user_input.
-func ownedCommandSubmissionWithCompletion(ctx context.Context, actions commandActions, cmd parsedCommand, onComplete func(submissionID string)) (func(submissionID string) error, bool) {
+func ownedCommandSubmissionWithCompletion(ctx context.Context, actions commandActions, cmd parsedCommand, onComplete func(submissionID string), images []agent.ImageBlock) (func(submissionID string) error, bool) {
 	if actions == nil {
 		return nil, false
 	}
@@ -400,6 +417,7 @@ func ownedCommandSubmissionWithCompletion(ctx context.Context, actions commandAc
 		err := actions.InvokeSkill(ctx, interactive.SkillInvocation{
 			Name:         name,
 			Args:         args,
+			Images:       images,
 			SubmissionID: submissionID,
 		})
 		var queued *interactive.SkillInvocationQueuedError

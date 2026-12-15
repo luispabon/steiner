@@ -51,7 +51,7 @@ func (r *commandTestReplier) Reply(_ context.Context, text string) {
 }
 
 func TestPublishedCommandsListsSkillsThenBuiltins(t *testing.T) {
-	commands := publishedCommands([]skillInfo{
+	commands := publishedCommands([]SkillInfo{
 		{Name: "review", Description: "Review changes"},
 		{Name: "plan", Description: "Plan work"},
 	})
@@ -89,7 +89,7 @@ func TestPublishedCommandsListsSkillsThenBuiltins(t *testing.T) {
 }
 
 func TestPublishedCommandsSkipsCollidingAndDuplicateSkills(t *testing.T) {
-	commands := publishedCommands([]skillInfo{
+	commands := publishedCommands([]SkillInfo{
 		{Name: commandCompact, Description: "collides with compact"},
 		{Name: commandProfile, Description: "collides with profile"},
 		{Name: "plan", Description: "first"},
@@ -114,7 +114,7 @@ func TestPublishedCommandsSkipsCollidingAndDuplicateSkills(t *testing.T) {
 }
 
 func TestParsePromptCommand(t *testing.T) {
-	published := newCommandSet(publishedCommands([]skillInfo{{Name: "plan", Description: "Plan work"}}))
+	published := newCommandSet(publishedCommands([]SkillInfo{{Name: "plan", Description: "Plan work"}}))
 	tests := []struct {
 		name   string
 		blocks []sdk.ContentBlock
@@ -151,8 +151,8 @@ func TestParsePromptCommand(t *testing.T) {
 	}
 }
 
-func TestInteractiveCommandActionsWithoutSession(t *testing.T) {
-	actions := interactiveCommandActions{}
+func TestInteractiveActionsWithoutSession(t *testing.T) {
+	actions := interactiveActions{}
 	if err := actions.Handle(context.Background(), interactive.InterruptActiveRun{}); !errors.Is(err, errSessionRuntimeUnavailable) {
 		t.Errorf("Handle() error = %v, want %v", err, errSessionRuntimeUnavailable)
 	}

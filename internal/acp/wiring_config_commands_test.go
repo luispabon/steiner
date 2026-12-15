@@ -503,7 +503,7 @@ func TestProtocolSkillCommandSwitchesMode(t *testing.T) {
 	}
 	sid := newResp.SessionId
 	mark := commandUpdateMark(client)
-	promptCh := raceStartPrompt(ctx, sdkClient, sid, "/plan fix the bug")
+	promptCh := raceStartPrompt(ctx, sdkClient, sid, "/plan fix the bug", commandTextBlock("extra context"))
 	live := awaitPromptValue(t, lives, "live build")
 	raceRequirePromptStopped(t, promptCh, "skill prompt", sdk.StopReasonEndTurn)
 	if live.live.Mode() != config.ExecutionModePlan {
@@ -512,8 +512,8 @@ func TestProtocolSkillCommandSwitchesMode(t *testing.T) {
 	if got := live.live.Skills(); !slices.Equal(got, []string{"plan"}) {
 		t.Errorf("enabled skills after /plan = %v, want [plan]", got)
 	}
-	if got, _ := sawPrompt.Load().(string); !strings.Contains(got, "/plan fix the bug") {
-		t.Errorf("runner prompt = %q, want invocation text", got)
+	if got, _ := sawPrompt.Load().(string); !strings.Contains(got, "/plan fix the bug") || !strings.Contains(got, "extra context") {
+		t.Errorf("runner prompt = %q, want invocation and attached text", got)
 	}
 	commandWaitUpdateAfter(t, client, mark, sid, "skill mode config_option_update", commandConfigUpdateHas(configOptionMode, sdk.SessionConfigValueId(config.ExecutionModePlan)))
 	if _, err := sdkClient.CloseSession(ctx, sdk.CloseSessionRequest{SessionId: sid}); err != nil {

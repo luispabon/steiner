@@ -548,12 +548,13 @@ type racePromptResult struct {
 	err  error
 }
 
-func raceStartPrompt(ctx context.Context, sdkClient *sdk.ClientSideConnection, sessionID sdk.SessionId, text string) <-chan racePromptResult {
+func raceStartPrompt(ctx context.Context, sdkClient *sdk.ClientSideConnection, sessionID sdk.SessionId, text string, trailing ...sdk.ContentBlock) <-chan racePromptResult {
 	ch := make(chan racePromptResult, 1)
 	go func() {
+		prompt := append([]sdk.ContentBlock{sdk.TextBlock(text)}, trailing...)
 		resp, err := sdkClient.Prompt(ctx, sdk.PromptRequest{
 			SessionId: sessionID,
-			Prompt:    []sdk.ContentBlock{sdk.TextBlock(text)},
+			Prompt:    prompt,
 		})
 		ch <- racePromptResult{resp: resp, err: err}
 	}()
