@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/signal"
 	"sync"
@@ -31,21 +32,13 @@ func runInteractiveSession(cmd *cobra.Command, sess *interactive.Session, p *tea
 	stop()
 	stopInteractiveProgram(p)
 	wait()
-	runQuitSequence(quitSequence{
-		cancelBackground:   sess.CancelBackground,
-		shutdownDelegation: func() { shutdownDelegation(context.Background(), rt, delegation.CancelCauseUser) },
-		awaitRuns:          func() { awaitSessionRuns(cmd, sess, rt) },
-		closeSession:       func() { closeSession(sess) },
-		prune:              func() { pruneWorktreesOnExit(cmd, sess, rt) },
-		farewell: func() {
-			clearTerminalScreen(cmd.OutOrStdout())
-			if err == nil && sess.SessionTitle() != "" {
-				// best-effort: terminal write
-				_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "\nResume this session:\n  steiner --resume %s\n\n", sess.SessionID())
-			}
-		},
-		closeRuntime: func() { closeRuntime(rt) },
-	})
+	runQuitSequence(sessionQuitSequence(ctx, sess, rt, cmd.ErrOrStderr(), func() {
+		clearTerminalScreen(cmd.OutOrStdout())
+		if err == nil && sess.SessionTitle() != "" {
+			// best-effort: terminal write
+			_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "\nResume this session:\n  steiner --resume %s\n\n", sess.SessionID())
+		}
+	}))
 	return err
 }
 
@@ -58,6 +51,36 @@ type quitSequence struct {
 	prune              func()
 	farewell           func()
 	closeRuntime       func()
+}
+
+// sessionQuitSequence builds the quit stages shared by the terminal and headless
+// owners. ctx contributes values only: the stages derive a non-cancellable
+// cleanup context so caller cancellation cannot skip final persistence, while
+// each bounded stage keeps its own timeout window. A nil stderr suppresses human
+// fallback output (headless callers rely on runtime event warnings), and a nil
+// farewell is a no-op.
+func sessionQuitSequence(ctx context.Context, sess *interactive.Session, rt *cliRuntime, stderr io.Writer, farewell func()) quitSequence {
+	cleanup := context.WithoutCancel(ctx)
+	if farewell == nil {
+		farewell = func() {}
+	}
+	cancelBackground := func() {}
+	if sess != nil {
+		cancelBackground = sess.CancelBackground
+	}
+	return quitSequence{
+		cancelBackground:   cancelBackground,
+		shutdownDelegation: func() { shutdownDelegation(cleanup, rt, delegation.CancelCauseUser) },
+		awaitRuns:          func() { awaitSessionRunsWith(cleanup, stderr, sess, rt) },
+		closeSession:       func() { closeSessionWith(cleanup, sess) },
+		prune:              func() { pruneWorktreesOnExitWith(cleanup, stderr, sess, rt) },
+		farewell:           farewell,
+		closeRuntime: func() {
+			if rt != nil {
+				closeRuntime(rt)
+			}
+		},
+	}
 }
 
 // runQuitSequence first cancels background runs, a TUI-launched oneshot among
@@ -87,10 +110,14 @@ var sessionRunDrainTimeout = 5 * time.Second
 // same session-health warning channel the rest of shutdown uses. A nil session is
 // a no-op.
 func awaitSessionRuns(cmd *cobra.Command, sess *interactive.Session, rt *cliRuntime) {
+	awaitSessionRunsWith(context.Background(), cmd.ErrOrStderr(), sess, rt)
+}
+
+func awaitSessionRunsWith(ctx context.Context, stderr io.Writer, sess *interactive.Session, rt *cliRuntime) {
 	if sess == nil {
 		return
 	}
-	waitCtx, cancel := context.WithTimeout(context.Background(), sessionRunDrainTimeout)
+	waitCtx, cancel := context.WithTimeout(ctx, sessionRunDrainTimeout)
 	finished := sess.WaitRuns(waitCtx)
 	cancel()
 	if finished {
@@ -101,18 +128,25 @@ func awaitSessionRuns(cmd *cobra.Command, sess *interactive.Session, rt *cliRunt
 		emitCloseWarning(rt.events, "session shutdown", warning)
 		return
 	}
+	if stderr == nil {
+		return
+	}
 	// best-effort: terminal write
-	_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "Warning: session shutdown: %v.\n", warning)
+	_, _ = fmt.Fprintf(stderr, "Warning: session shutdown: %v.\n", warning)
 }
 
 // closeSession stops the session's conversation driver, cancelling a run that
 // outlived the drain window and saving the settled conversation, bounded by the
 // same window. A nil session is a no-op.
 func closeSession(sess *interactive.Session) {
+	closeSessionWith(context.Background(), sess)
+}
+
+func closeSessionWith(ctx context.Context, sess *interactive.Session) {
 	if sess == nil {
 		return
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), sessionRunDrainTimeout)
+	ctx, cancel := context.WithTimeout(ctx, sessionRunDrainTimeout)
 	defer cancel()
 	sess.Close(ctx)
 }
@@ -149,31 +183,40 @@ func protectedWorktrees(s *delegation.Supervisor) []string {
 var worktreeCleanupJoinTimeout = 5 * time.Second
 
 func pruneWorktreesOnExit(cmd *cobra.Command, sess *interactive.Session, rt *cliRuntime) {
+	pruneWorktreesOnExitWith(context.Background(), cmd.ErrOrStderr(), sess, rt)
+}
+
+func pruneWorktreesOnExitWith(ctx context.Context, stderr io.Writer, sess *interactive.Session, rt *cliRuntime) {
 	if rt == nil || rt.worktreeCleanup == nil || !rt.worktreeCleanup.ShouldPrune() {
 		return
 	}
 
 	if sess != nil {
-		joinCtx, cancel := context.WithTimeout(context.Background(), worktreeCleanupJoinTimeout)
+		joinCtx, cancel := context.WithTimeout(ctx, worktreeCleanupJoinTimeout)
 		finished := sess.WaitRuns(joinCtx)
 		cancel()
 		if !finished {
 			warning := errors.New("skipped because an active run was still finishing")
 			if rt.events != nil {
 				emitCloseWarning(rt.events, "worktree cleanup", warning)
-			} else {
+			} else if stderr != nil {
 				// best-effort: terminal write
-				_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "Warning: worktree cleanup: %v.\n", warning)
+				_, _ = fmt.Fprintf(stderr, "Warning: worktree cleanup: %v.\n", warning)
 			}
 			return
 		}
 	}
-	pruneCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	pruneCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	n, err := rt.worktreeCleanup.Prune(pruneCtx)
-	// best-effort: terminal write
 	for _, path := range protectedWorktrees(rt.currentDelegationSupervisor()) {
-		_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "Kept %s: sub-agent did not stop in time.\n", path)
+		switch {
+		case stderr != nil:
+			// best-effort: terminal write
+			_, _ = fmt.Fprintf(stderr, "Kept %s: sub-agent did not stop in time.\n", path)
+		case rt.events != nil:
+			emitCloseWarning(rt.events, "worktree cleanup", fmt.Errorf("kept %s: sub-agent did not stop in time", path))
+		}
 	}
 	if err != nil {
 		if rt.events != nil {
@@ -181,9 +224,9 @@ func pruneWorktreesOnExit(cmd *cobra.Command, sess *interactive.Session, rt *cli
 		}
 		return
 	}
-	if n > 0 {
+	if n > 0 && stderr != nil {
 		// best-effort: terminal write
-		_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "\nCleaned up %d worktree(s).\n\n", n)
+		_, _ = fmt.Fprintf(stderr, "\nCleaned up %d worktree(s).\n\n", n)
 	}
 }
 

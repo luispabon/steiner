@@ -245,6 +245,40 @@ func gitInvocationLines(t *testing.T, raw []byte) []string {
 	return args
 }
 
+func TestSessionQuitSequenceHeadlessWarnsThroughEventsWithoutStderr(t *testing.T) {
+	sup := delegation.NewSupervisor(delegation.SupervisorOptions{MaxParallel: 1, JoinTimeout: 20 * time.Millisecond})
+	release := make(chan struct{})
+	t.Cleanup(func() { close(release) })
+	startShutdownChild(t, sup, "stuck", "/wt/headless", func(context.Context) (tool.ExecutionResult, error) {
+		<-release
+		return tool.ExecutionResult{}, nil
+	})
+	var notes []string
+	rt := &cliRuntime{
+		events: output.SinkFunc(func(event output.Event) {
+			if payload, ok := event.Payload.(output.ContextSessionHealthEvent); ok {
+				notes = append(notes, payload.Notes...)
+			}
+		}),
+		delegationSupervisor: sup,
+	}
+	plan := tui.NewWorktreeCleanupPlan(nil, func(context.Context) (int, error) { return 0, nil })
+	plan.Request()
+	rt.worktreeCleanup = plan
+
+	runQuitSequence(sessionQuitSequence(context.Background(), nil, rt, nil, nil))
+
+	found := false
+	for _, note := range notes {
+		if strings.Contains(note, "kept /wt/headless: sub-agent did not stop in time") {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("event warnings = %v, want protected worktree warning", notes)
+	}
+}
+
 func TestPruneWorktreesOnExitReportsProtectedWorktrees(t *testing.T) {
 	sup := delegation.NewSupervisor(delegation.SupervisorOptions{MaxParallel: 1, JoinTimeout: 20 * time.Millisecond})
 	release := make(chan struct{})
