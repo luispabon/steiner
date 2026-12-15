@@ -110,10 +110,21 @@ func (r cliRunner) orchestrationLevel() config.OrchestrationLevel {
 
 // RunWithHooks is Run with the boundary hooks of a conversation driver.
 func (r cliRunner) RunWithHooks(ctx context.Context, conversation []agent.Message, skillNames []string, hooks runHooks) (runResult, error) {
-	runCtx, stop := signal.NotifyContext(ctx, os.Interrupt)
-	defer stop()
+	return runWithRunSignals(ctx, r.runtime.skipRunSignals, signal.NotifyContext, func(runCtx context.Context) (runResult, error) {
+		return r.run(runCtx, conversation, skillNames, hooks)
+	})
+}
 
-	return r.run(runCtx, conversation, skillNames, hooks)
+// runWithRunSignals installs the interrupt handler unless skip is set, and
+// always tears it down when fn returns. Taking the notifier as an argument lets
+// tests verify both paths without sending process signals.
+func runWithRunSignals(ctx context.Context, skip bool, notify func(context.Context, ...os.Signal) (context.Context, context.CancelFunc), fn func(context.Context) (runResult, error)) (runResult, error) {
+	if skip {
+		return fn(ctx)
+	}
+	runCtx, stop := notify(ctx, os.Interrupt)
+	defer stop()
+	return fn(runCtx)
 }
 
 func (r cliRunner) run(ctx context.Context, conversation []agent.Message, skillNames []string, hooks runHooks) (runResult, error) {

@@ -27,6 +27,73 @@ import (
 	"github.com/luispabon/steiner/internal/tool/builtin"
 )
 
+func TestRunWithRunSignals(t *testing.T) {
+	runErr := errors.New("run failed")
+	tests := []struct {
+		name            string
+		skip            bool
+		fnErr           error
+		wantNotifyCalls int
+		wantStopCalls   int
+		wantDerivedCtx  bool
+	}{
+		{name: "default installs and tears down the signal handler", wantNotifyCalls: 1, wantStopCalls: 1, wantDerivedCtx: true},
+		{name: "default tears down the signal handler on run error", fnErr: runErr, wantNotifyCalls: 1, wantStopCalls: 1, wantDerivedCtx: true},
+		{name: "opt out runs with the caller context and no handler", skip: true, wantNotifyCalls: 0, wantStopCalls: 0},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			type markerKey struct{}
+			parent := context.WithValue(context.Background(), markerKey{}, "parent")
+			derived := context.WithValue(parent, markerKey{}, "derived")
+
+			var notifyCalls, stopCalls, stopDuringFn int
+			var gotParent, fnCtx context.Context
+			var gotSignals []os.Signal
+			notify := func(ctx context.Context, signals ...os.Signal) (context.Context, context.CancelFunc) {
+				notifyCalls++
+				gotParent = ctx
+				gotSignals = signals
+				return derived, func() { stopCalls++ }
+			}
+			result, err := runWithRunSignals(parent, tc.skip, notify, func(ctx context.Context) (runResult, error) {
+				fnCtx = ctx
+				stopDuringFn = stopCalls
+				return runResult{TokenCount: 42}, tc.fnErr
+			})
+
+			if !errors.Is(err, tc.fnErr) {
+				t.Fatalf("error = %v, want %v", err, tc.fnErr)
+			}
+			if result.TokenCount != 42 {
+				t.Fatalf("result.TokenCount = %d, want 42 propagated from fn", result.TokenCount)
+			}
+			if notifyCalls != tc.wantNotifyCalls {
+				t.Fatalf("notify calls = %d, want %d", notifyCalls, tc.wantNotifyCalls)
+			}
+			if stopCalls != tc.wantStopCalls {
+				t.Fatalf("stop calls = %d, want %d", stopCalls, tc.wantStopCalls)
+			}
+			if stopDuringFn != 0 {
+				t.Fatalf("stop calls during fn = %d, want 0 (deferred until fn returns)", stopDuringFn)
+			}
+			if tc.wantDerivedCtx {
+				if fnCtx != derived {
+					t.Fatal("fn context = caller context, want the notifier-derived context")
+				}
+				if gotParent != parent {
+					t.Fatal("notify parent = wrong context, want the caller context")
+				}
+				if len(gotSignals) != 1 || gotSignals[0] != os.Interrupt {
+					t.Fatalf("notify signals = %v, want [os.Interrupt]", gotSignals)
+				}
+			} else if fnCtx != parent {
+				t.Fatal("fn context = notifier-derived context, want the unchanged caller context")
+			}
+		})
+	}
+}
+
 func TestBuildRunRequestUsesCapturedDelegationGroupScope(t *testing.T) {
 	supervisor := delegation.NewSupervisor(delegation.SupervisorOptions{MaxParallel: 1})
 	explicitScope, releaseExplicitscope := supervisor.OpenGroupScope(agent.DelegationGroupLedger{Version: agent.DelegationGroupLedgerVersion})
