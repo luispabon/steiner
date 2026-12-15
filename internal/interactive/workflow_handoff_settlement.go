@@ -65,14 +65,47 @@ func (e *WorkflowHandoffError) Unwrap() error {
 	return e.Err
 }
 
+// WorkflowHandoffLaunchWarning reports a settled workflow handoff whose launch
+// was accepted with warnings: the conversation was cleared, the proposed model
+// may have become active, and the next prompt was queued despite the warning.
+// It is not a *WorkflowHandoffError; callers show the warning and keep the
+// launched prompt instead of restoring a draft. Err is unwrapped, so a
+// *SkillInvocationQueuedError stays matchable with errors.As.
+type WorkflowHandoffLaunchWarning struct {
+	Cleared       bool
+	ModelSwitched bool
+	Err           error
+}
+
+// Error implements error.
+func (e *WorkflowHandoffLaunchWarning) Error() string {
+	if e.Err == nil {
+		return "workflow handoff launch accepted with warnings"
+	}
+	return fmt.Sprintf("workflow handoff launch accepted with warnings: %v", e.Err)
+}
+
+// Unwrap returns the launch warning.
+func (e *WorkflowHandoffLaunchWarning) Unwrap() error {
+	return e.Err
+}
+
 // SettleWorkflowHandoff waits for the session's runs and driver to settle,
 // validates the proposed model, clears the conversation, switches to the
 // proposed model when it differs from the active model, and launches the next
 // workflow. A non-empty Submission is submitted literally through SubmitPrompt
-// with SubmissionID; otherwise InvokeSkill runs Next with Args Target. A
-// failure returns *WorkflowHandoffError carrying the failed Stage and the
-// stages that already succeeded, preserving errors.Is for the underlying
-// cause.
+// with SubmissionID; otherwise InvokeSkill runs Next with Args Target.
+//
+// A nil return means the launch succeeded. A launch that returns a
+// *SkillInvocationQueuedError (matched with errors.As) queued the prompt with
+// warnings: the return is a *WorkflowHandoffLaunchWarning carrying the accepted
+// launch metadata and unwrapping to the queued warning, never a
+// *WorkflowHandoffError. Callers show the warning, apply the successful launch
+// display, and keep the submitted prompt instead of restoring a draft. Any
+// other launch error is a refusal and returns *WorkflowHandoffError, as do a
+// wait, validate, clear, or model-switch failure, carrying the failed Stage
+// and the stages that already succeeded while preserving errors.Is for the
+// underlying cause.
 func (s *Session) SettleWorkflowHandoff(ctx context.Context, launch WorkflowHandoffLaunch) error {
 	if !s.WaitRuns(ctx) {
 		err := ctx.Err()
@@ -105,12 +138,7 @@ func (s *Session) SettleWorkflowHandoff(ctx context.Context, launch WorkflowHand
 		}
 	}
 	if err := ctx.Err(); err != nil {
-		return &WorkflowHandoffError{
-			Stage:         WorkflowHandoffStageLaunch,
-			Cleared:       true,
-			ModelSwitched: switchModel,
-			Err:           err,
-		}
+		return workflowHandoffLaunchError(err, switchModel)
 	}
 	var err error
 	if launch.Submission != "" {
@@ -119,14 +147,26 @@ func (s *Session) SettleWorkflowHandoff(ctx context.Context, launch WorkflowHand
 		err = s.InvokeSkill(ctx, SkillInvocation{Name: launch.Next, Args: launch.Target, SubmissionID: launch.SubmissionID})
 	}
 	if err != nil {
-		return &WorkflowHandoffError{
-			Stage:         WorkflowHandoffStageLaunch,
-			Cleared:       true,
-			ModelSwitched: switchModel,
-			Err:           err,
-		}
+		return workflowHandoffLaunchError(err, switchModel)
 	}
 	return nil
+}
+
+// workflowHandoffLaunchError classifies a launch-stage failure. An accepted
+// prompt with preparation warnings returns *WorkflowHandoffLaunchWarning with
+// the successful launch metadata; any other error is a refusal and stays a
+// *WorkflowHandoffError at WorkflowHandoffStageLaunch.
+func workflowHandoffLaunchError(err error, switchModel bool) error {
+	var queued *SkillInvocationQueuedError
+	if errors.As(err, &queued) {
+		return &WorkflowHandoffLaunchWarning{Cleared: true, ModelSwitched: switchModel, Err: err}
+	}
+	return &WorkflowHandoffError{
+		Stage:         WorkflowHandoffStageLaunch,
+		Cleared:       true,
+		ModelSwitched: switchModel,
+		Err:           err,
+	}
 }
 
 // validateWorkflowHandoffBeforeClear refuses a handoff while a oneshot phase
