@@ -2,6 +2,7 @@ package acp
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -408,8 +409,8 @@ func TestProtocolSlashControlStopInterruptsAutonomousRun(t *testing.T) {
 		ObjectivePreview: "auto", Body: `{"result":"AUTOBODY"}`,
 	}})
 	awaitPromptValue(t, autonomousStarted, "autonomous run start")
-	run := raceStartPrompt(ctx, sdkClient, sid, "/stop")
-	raceRequirePromptStopped(t, run, "/stop", sdk.StopReasonEndTurn)
+	run := raceStartPrompt(ctx, sdkClient, sid, "/stop", promptResourceLinkBlock(" "))
+	raceRequirePromptStopped(t, run, "/stop with malformed ignored attachment", sdk.StopReasonEndTurn)
 	client.waitAgentChunk(t, sid, "Stopped the active run.")
 	awaitPromptValue(t, interrupted, "autonomous interruption")
 	time.Sleep(20 * time.Millisecond)
@@ -486,7 +487,7 @@ func TestProtocolSkillCommandSwitchesMode(t *testing.T) {
 			choices:   configOptionTestChoices(),
 			resolved:  configOptionTestResolved(),
 			runner: func(_ *interactive.Session, _ context.Context, in interactive.RunInput) (interactive.RunResult, error) {
-				sawPrompt.Store(promptTestLastUserMessage(in.Conversation).Content)
+				sawPrompt.Store(promptTestLastUserMessage(in.Conversation))
 				return promptTestCompleted(in, "planned"), nil
 			},
 		}
@@ -494,7 +495,7 @@ func TestProtocolSkillCommandSwitchesMode(t *testing.T) {
 	loadSkills := func(context.Context, string, config.Config) ([]SkillInfo, error) {
 		return []SkillInfo{{Name: "plan", Description: "Plan work"}, {Name: "review", Description: "Review changes"}}, nil
 	}
-	sdkClient, _ := commandStartPipe(t, factory, client, cfg, loadSkills)
+	sdkClient, conn := commandStartPipe(t, factory, client, cfg, loadSkills)
 	ctx, cancel := context.WithTimeout(context.Background(), testTimeout)
 	defer cancel()
 	newResp, err := sdkClient.NewSession(ctx, sdk.NewSessionRequest{Cwd: root, McpServers: []sdk.McpServer{}})
@@ -502,8 +503,25 @@ func TestProtocolSkillCommandSwitchesMode(t *testing.T) {
 		t.Fatalf("NewSession() error = %v", err)
 	}
 	sid := newResp.SessionId
+	_, err = sdkClient.Prompt(ctx, sdk.PromptRequest{SessionId: sid, Prompt: []sdk.ContentBlock{
+		sdk.TextBlock("/plan fix the bug"),
+		commandTextBlock("valid trailing block"),
+		promptResourceLinkBlock(" "),
+	}})
+	var requestErr *sdk.RequestError
+	if !errors.As(err, &requestErr) || requestErr.Code != -32602 {
+		t.Fatalf("invalid skill prompt error = %v, want invalid params", err)
+	}
+	if strings.Contains(fmt.Sprint(requestErr.Data), "prompt content block 1:") || !strings.Contains(fmt.Sprint(requestErr.Data), "prompt content block 2:") {
+		t.Errorf("invalid skill prompt detail = %v, want original block index 2", requestErr.Data)
+	}
+	desc, ok := conn.registry.lookup(string(sid))
+	if !ok || desc.protocolSnapshot() != nil {
+		t.Fatal("invalid skill prompt admitted a session protocol")
+	}
 	mark := commandUpdateMark(client)
-	promptCh := raceStartPrompt(ctx, sdkClient, sid, "/plan fix the bug", commandTextBlock("extra context"))
+	encoded, rawImage := pngPromptImage(t, 1, 1)
+	promptCh := raceStartPrompt(ctx, sdkClient, sid, "/plan fix the bug", commandTextBlock("extra context"), promptResourceLinkBlock("file:///tmp/skill-spec.md"), promptImageBlock("image/png", encoded))
 	live := awaitPromptValue(t, lives, "live build")
 	raceRequirePromptStopped(t, promptCh, "skill prompt", sdk.StopReasonEndTurn)
 	if live.live.Mode() != config.ExecutionModePlan {
@@ -512,8 +530,12 @@ func TestProtocolSkillCommandSwitchesMode(t *testing.T) {
 	if got := live.live.Skills(); !slices.Equal(got, []string{"plan"}) {
 		t.Errorf("enabled skills after /plan = %v, want [plan]", got)
 	}
-	if got, _ := sawPrompt.Load().(string); !strings.Contains(got, "/plan fix the bug") || !strings.Contains(got, "extra context") {
-		t.Errorf("runner prompt = %q, want invocation and attached text", got)
+	last, _ := sawPrompt.Load().(agent.Message)
+	if !strings.Contains(last.Content, "/plan fix the bug") || !strings.Contains(last.Content, "extra context") || !strings.Contains(last.Content, "Referenced file: /tmp/skill-spec.md") {
+		t.Errorf("runner prompt = %+v, want invocation, attached text, and file reference", last)
+	}
+	if len(last.Images) != 1 || last.Images[0].MediaType != "image/png" || last.Images[0].SizeBytes != len(rawImage) {
+		t.Errorf("runner prompt images = %+v, want converted PNG image", last.Images)
 	}
 	commandWaitUpdateAfter(t, client, mark, sid, "skill mode config_option_update", commandConfigUpdateHas(configOptionMode, sdk.SessionConfigValueId(config.ExecutionModePlan)))
 	if _, err := sdkClient.CloseSession(ctx, sdk.CloseSessionRequest{SessionId: sid}); err != nil {

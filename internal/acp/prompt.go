@@ -474,7 +474,7 @@ func (c *connection) admitPrompt(ctx context.Context, sess *acpSession, params s
 }
 
 func convertSkillCommandContent(args string, trailing []sdk.ContentBlock) (string, []agent.ImageBlock, error) {
-	text, images, err := convertPromptContent(trailing)
+	text, images, err := convertPromptContentAt(trailing, 1)
 	if err != nil {
 		return "", nil, err
 	}

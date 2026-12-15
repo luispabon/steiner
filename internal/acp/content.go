@@ -34,6 +34,10 @@ var fileURIAttributeEscaper = strings.NewReplacer(
 // and image attachments core accepts for a user prompt. Conversion is pure: it
 // never reads referenced paths, runs commands, or evaluates content.
 func convertPromptContent(blocks []sdk.ContentBlock) (string, []agent.ImageBlock, error) {
+	return convertPromptContentAt(blocks, 0)
+}
+
+func convertPromptContentAt(blocks []sdk.ContentBlock, offset int) (string, []agent.ImageBlock, error) {
 	var (
 		textParts []string
 		images    []agent.ImageBlock
@@ -41,7 +45,7 @@ func convertPromptContent(blocks []sdk.ContentBlock) (string, []agent.ImageBlock
 	for i := range blocks {
 		text, image, err := convertPromptBlock(blocks[i])
 		if err != nil {
-			return "", nil, fmt.Errorf("prompt content block %d: %w", i, err)
+			return "", nil, fmt.Errorf("prompt content block %d: %w", i+offset, err)
 		}
 		if text != "" {
 			textParts = append(textParts, text)
