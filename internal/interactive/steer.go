@@ -40,6 +40,22 @@ func (s *Session) Steer(ctx context.Context, in SteerInput) error {
 	return errors.Join(errs...)
 }
 
+// WithdrawSubmission removes a buffered prompt or correlated steer with the
+// given non-empty submission ID from the active conversation driver before it
+// is consumed. It reports whether an item was removed.
+func (s *Session) WithdrawSubmission(id string) bool {
+	if id == "" {
+		return false
+	}
+	s.mu.RLock()
+	h := s.driver
+	s.mu.RUnlock()
+	if h == nil || h.drv == nil {
+		return false
+	}
+	return h.drv.WithdrawSubmission(id)
+}
+
 // canReceiveSteer reports whether a run or active oneshot phase can receive a
 // steer. An active phase owns the shared queue for the whole oneshot run,
 // including between phases.
