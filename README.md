@@ -34,6 +34,8 @@ It also supports [web searches](docs/user/web-search.md) via various providers, 
 
 There's also support for [MCP servers](docs/user/mcp.md) for integrating external tooling, as well as [LSP](docs/user/lsp.md) for code navigation.
 
+Editors that speak the Agent Client Protocol can use steiner as their agent via `steiner acp`. See [ACP](docs/user/acp.md).
+
 ## Context and provider prompt caching
 
 Steiner keeps its own context overhead low. The system preamble and agent guidance are kept as brief as possible while ensuring models have clear operating guidelines. They stay stable alongside tool definitions so providers can cache them between turns.
