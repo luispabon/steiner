@@ -122,7 +122,20 @@ func boundRawInput(args map[string]any) any {
 	if len(data) <= maxToolResultBytes {
 		return args
 	}
-	return boundToolResultText(string(data))
+
+	text := string(data)
+	runes := []rune(text)
+	low, high := 0, len(runes)
+	for low < high {
+		middle := low + (high-low+1)/2
+		candidate, err := json.Marshal(string(runes[:middle]) + toolResultTruncationNote)
+		if err == nil && len(candidate) <= maxToolResultBytes {
+			low = middle
+		} else {
+			high = middle - 1
+		}
+	}
+	return string(runes[:low]) + toolResultTruncationNote
 }
 
 func toolKind(tool string, args map[string]any) sdk.ToolKind {

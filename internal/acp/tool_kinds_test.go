@@ -437,6 +437,8 @@ func TestTranslateToolCallStartedBoundsRawInput(t *testing.T) {
 		{name: "under bound", value: "ls -la"},
 		{name: "exact bound", value: strings.Repeat("b", maxToolResultBytes-overhead)},
 		{name: "over bound ascii", value: strings.Repeat("a", maxToolResultBytes), wantBounded: true},
+		{name: "over bound escaped quotes", value: strings.Repeat(`"`, maxToolResultBytes/2), wantBounded: true},
+		{name: "over bound control characters", value: strings.Repeat("\x01", maxToolResultBytes/2), wantBounded: true},
 		// The truncation budget is odd, so the cut lands inside a 2-byte rune.
 		{name: "over bound multibyte", value: strings.Repeat("é", maxToolResultBytes), wantBounded: true},
 	}
@@ -455,6 +457,16 @@ func TestTranslateToolCallStartedBoundsRawInput(t *testing.T) {
 				t.Fatal("translateToolEvent() ok = false, want true")
 			}
 			raw := update.ToolCall.RawInput
+			encoded, err := json.Marshal(raw)
+			if err != nil {
+				t.Fatalf("json.Marshal(RawInput) error = %v", err)
+			}
+			if len(encoded) > maxToolResultBytes {
+				t.Errorf("marshaled RawInput length = %d, want <= %d", len(encoded), maxToolResultBytes)
+			}
+			if !json.Valid(encoded) {
+				t.Errorf("RawInput marshals to invalid JSON %q", encoded)
+			}
 			if !tt.wantBounded {
 				if !reflect.DeepEqual(raw, args) {
 					t.Errorf("RawInput = %#v, want the arguments unchanged", raw)
@@ -476,10 +488,6 @@ func TestTranslateToolCallStartedBoundsRawInput(t *testing.T) {
 			}
 			if kept := strings.TrimSuffix(text, toolResultTruncationNote); !strings.HasPrefix(string(data), kept) {
 				t.Errorf("RawInput is not a prefix of the encoded arguments")
-			}
-			encoded, err := json.Marshal(raw)
-			if err != nil || !json.Valid(encoded) {
-				t.Errorf("RawInput marshals to invalid JSON %q (err %v)", encoded, err)
 			}
 		})
 	}
