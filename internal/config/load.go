@@ -62,14 +62,7 @@ func Load(opts LoadOptions) (Config, error) {
 		return Config{}, err
 	}
 
-	paths := resolveConfigPaths(opts, homeDir, workingDir)
-	for _, item := range paths {
-		if item.path == "" {
-			continue
-		}
-		if item.project && opts.ProjectTrust == ProjectTrustIgnore {
-			continue
-		}
+	for _, item := range selectConfigLayers(resolveConfigPaths(opts, homeDir, workingDir), opts.ProjectTrust) {
 		if err := checkProjectTrust(item, opts.ProjectTrust); err != nil {
 			return Config{}, err
 		}
@@ -119,6 +112,22 @@ func Load(opts LoadOptions) (Config, error) {
 	cfg.Models.Effective = effective
 
 	return cfg, nil
+}
+
+// selectConfigLayers returns the ordered file layers to apply, dropping empty
+// paths and, for ProjectTrustIgnore, the project layer before any I/O.
+func selectConfigLayers(paths []configFilePatch, trust ProjectTrust) []configFilePatch {
+	layers := make([]configFilePatch, 0, len(paths))
+	for _, item := range paths {
+		if item.path == "" {
+			continue
+		}
+		if item.project && trust == ProjectTrustIgnore {
+			continue
+		}
+		layers = append(layers, item)
+	}
+	return layers
 }
 
 // parseCLISetPatches decodes each raw --set assignment exactly once, in
