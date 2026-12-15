@@ -341,16 +341,27 @@ func (m *Model) performClearConversationState() error {
 // resetConversationUI resets conversation content and TUI chrome without
 // issuing a controller request. Callers use it after an atomic clear operation.
 func (m *Model) resetConversationUI() {
+	m.resetSessionUI(true)
+}
+
+// resetSessionUI resets the session display. clearDraft also drops the composer
+// text and pending images; a cancelled handoff keeps them, since the user may
+// have typed them while the settlement ran.
+func (m *Model) resetSessionUI(clearDraft bool) {
 	if m.sessionResetCleanup != nil {
 		m.sessionResetCleanup()
 	}
 	m.resetSessionClock()
 	m.status.mode = ""
-	m.removePendingImages()
+	if clearDraft {
+		m.removePendingImages()
+	}
 	m.resetConversationDisplay()
 	// A cleared conversation leaves no live cache estimate.
 	m.clearPromptCacheEstimate(time.Now())
-	m.input.Reset()
+	if clearDraft {
+		m.input.Reset()
+	}
 	m.syncInputChrome()
 	m.syncViewport()
 }
