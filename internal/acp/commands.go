@@ -48,11 +48,14 @@ var builtinCommands = []builtinCommand{
 	{name: commandModel, description: "Switch the active model", hint: modelArgumentHint, control: true},
 }
 
-// skillInfo is the published metadata of one enabled skill.
-type skillInfo struct {
+// SkillInfo is the published metadata of one enabled skill.
+type SkillInfo struct {
 	Name        string
 	Description string
 }
+
+// skillInfo is the package-internal alias kept for command tests.
+type skillInfo = SkillInfo
 
 // publishedCommands returns the session's available command list: enabled
 // skills sorted by name, each with the "arguments" input hint, followed by the
@@ -220,6 +223,29 @@ func commandActionsFromHost(host SessionHost) commandActions {
 	return interactiveCommandActions{session: live}
 }
 
+// commandActionsForHost adapts the live session published by host. A non-nil
+// skills list replaces the session's enabled-skill query, so commands can parse
+// every skill published in available_commands_update rather than only the
+// skills enabled in the session's prompt context.
+func commandActionsForHost(host SessionHost, skills []string) commandActions {
+	base := commandActionsFromHost(host)
+	if base == nil || skills == nil {
+		return base
+	}
+	return publishedCommandActions{commandActions: base, skills: skills}
+}
+
+// publishedCommandActions overrides the skill name set used by command
+// parsing while delegating every action to the live session.
+type publishedCommandActions struct {
+	commandActions
+	skills []string
+}
+
+func (a publishedCommandActions) Skills() []string { return a.skills }
+
+var _ commandActions = publishedCommandActions{}
+
 // commandReplier sends one agent message chunk for a command reply.
 type commandReplier interface {
 	Reply(ctx context.Context, text string)
@@ -341,13 +367,26 @@ func singleLine(text string) string {
 // submission id; a queued-with-warnings result counts as accepted because the
 // prompt was submitted.
 func ownedCommandSubmission(ctx context.Context, actions commandActions, cmd parsedCommand) (func(submissionID string) error, bool) {
+	return ownedCommandSubmissionWithCompletion(ctx, actions, cmd, nil)
+}
+
+// ownedCommandSubmissionWithCompletion is ownedCommandSubmission with a
+// completion callback for manual compaction, which emits no correlated
+// acknowledgement event. onComplete receives the controller's submission id
+// once the queued compaction finishes; it is ignored for skills, whose prompt
+// is acknowledged by user_input.
+func ownedCommandSubmissionWithCompletion(ctx context.Context, actions commandActions, cmd parsedCommand, onComplete func(submissionID string)) (func(submissionID string) error, bool) {
 	if actions == nil {
 		return nil, false
 	}
 	if cmd.Name == commandCompact {
 		steering := strings.TrimSpace(cmd.Args)
-		return func(string) error {
-			return actions.Handle(ctx, interactive.TriggerManualCompaction{Steering: steering})
+		return func(submissionID string) error {
+			action := interactive.TriggerManualCompaction{Steering: steering}
+			if onComplete != nil {
+				action.Done = func() { onComplete(submissionID) }
+			}
+			return actions.Handle(ctx, action)
 		}, true
 	}
 	if isBuiltinCommand(cmd.Name) {
@@ -369,4 +408,10 @@ func ownedCommandSubmission(ctx context.Context, actions commandActions, cmd par
 		}
 		return err
 	}, true
+}
+
+// commandCompletionGated reports whether cmd is acknowledged by an action
+// completion callback rather than a correlated user_input event.
+func commandCompletionGated(cmd parsedCommand) bool {
+	return cmd.Name == commandCompact
 }

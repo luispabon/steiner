@@ -166,12 +166,18 @@ func requireSessionError(t *testing.T, name string, err error, wantCode int, id 
 
 func awaitSessionNotification(t *testing.T, ch <-chan sdk.SessionNotification) sdk.SessionNotification {
 	t.Helper()
-	select {
-	case notif := <-ch:
-		return notif
-	case <-time.After(testTimeout):
-		t.Fatal("timed out waiting for session notification")
-		return sdk.SessionNotification{}
+	deadline := time.After(testTimeout)
+	for {
+		select {
+		case notif := <-ch:
+			if notif.Update.AvailableCommandsUpdate != nil {
+				continue
+			}
+			return notif
+		case <-deadline:
+			t.Fatal("timed out waiting for session notification")
+			return sdk.SessionNotification{}
+		}
 	}
 }
 
@@ -700,7 +706,9 @@ func TestLifecycleSetTitleDescriptorAndNotification(t *testing.T) {
 	}
 	select {
 	case extra := <-rec.notifCh:
-		t.Errorf("unexpected notification after blank set_title: %+v", extra)
+		if extra.Update.AvailableCommandsUpdate == nil {
+			t.Errorf("unexpected notification after blank set_title: %+v", extra)
+		}
 	default:
 	}
 

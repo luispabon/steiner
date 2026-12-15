@@ -57,10 +57,15 @@ func closeFailureError(err error) *sdk.RequestError {
 }
 
 // NewSession creates a lazy validated descriptor and publishes it on this
-// connection without building a session host.
-func (c *connection) NewSession(_ context.Context, params sdk.NewSessionRequest) (sdk.NewSessionResponse, error) {
+// connection without building a session host. The response carries the legacy
+// modes state and the pre-host config option list; available_commands_update
+// follows immediately after the response is written.
+func (c *connection) NewSession(ctx context.Context, params sdk.NewSessionRequest) (sdk.NewSessionResponse, error) {
 	if err := c.initializeRequired(); err != nil {
 		return sdk.NewSessionResponse{}, err
+	}
+	if ctx == nil {
+		ctx = context.Background()
 	}
 	var lastErr error
 	for range sessionCreateAttempts {
@@ -75,9 +80,25 @@ func (c *connection) NewSession(_ context.Context, params sdk.NewSessionRequest)
 			}
 			return sdk.NewSessionResponse{}, dependencyError(err.Error())
 		}
+		sess.setPublishedSkills(c.loadSessionSkills(ctx, sess))
 		err = c.registry.insert(sess)
 		if err == nil {
-			return sdk.NewSessionResponse{SessionId: sdk.SessionId(id)}, nil
+			options := sess.initialConfigOptions()
+			mode, _ := currentModeValue(options)
+			commands := sess.availableCommands()
+			if err := sdk.AfterResponse(ctx, func(afterCtx context.Context) error {
+				return c.sendAvailableCommands(afterCtx, sess.id, commands)
+			}); err != nil {
+				c.server.log().Debug("acp available commands update registration failed",
+					"session_id", sess.id,
+					"error", err,
+				)
+			}
+			return sdk.NewSessionResponse{
+				SessionId:     sdk.SessionId(id),
+				Modes:         sessionModesState(mode),
+				ConfigOptions: options,
+			}, nil
 		}
 		// A drained registry rejects late handlers instead of retrying a collision.
 		if errors.Is(err, errSessionClosing) {

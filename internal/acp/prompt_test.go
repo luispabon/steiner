@@ -76,15 +76,20 @@ func awaitPromptValue[T any](t *testing.T, ch <-chan T, what string) T {
 }
 
 type promptTestHost struct {
-	session *interactive.Session
-	closes  atomic.Int32
+	session  *interactive.Session
+	choices  []modelcatalog.ModelChoice
+	resolved map[string]provider.ResolvedModel
+	closes   atomic.Int32
 }
 
 func (h *promptTestHost) Session() *interactive.Session { return h.session }
 
-func (h *promptTestHost) ModelChoices() []modelcatalog.ModelChoice { return nil }
+func (h *promptTestHost) ModelChoices() []modelcatalog.ModelChoice { return h.choices }
 
-func (h *promptTestHost) ResolveModel(string) (provider.ResolvedModel, error) {
+func (h *promptTestHost) ResolveModel(alias string) (provider.ResolvedModel, error) {
+	if model, ok := h.resolved[alias]; ok {
+		return model, nil
+	}
 	return provider.ResolvedModel{}, errors.New("not used")
 }
 
@@ -102,14 +107,18 @@ type promptTestRunResult struct {
 }
 
 type promptTestRunner struct {
-	onRun func(context.Context, interactive.RunInput) (interactive.RunResult, error)
+	onRun     func(context.Context, interactive.RunInput) (interactive.RunResult, error)
+	onCompact func(context.Context, []agent.Message, agent.ConversationLineage, agent.LastMainRequest, []provider.ToolSpec, string) ([]agent.Message, bool, bool, error)
 }
 
 func (r *promptTestRunner) Run(ctx context.Context, in interactive.RunInput) (interactive.RunResult, error) {
 	return r.onRun(ctx, in)
 }
 
-func (r *promptTestRunner) CompactWithLineage(_ context.Context, conversation []agent.Message, _ agent.ConversationLineage, _ agent.LastMainRequest, _ []provider.ToolSpec, _ string) ([]agent.Message, bool, bool, error) {
+func (r *promptTestRunner) CompactWithLineage(ctx context.Context, conversation []agent.Message, lineage agent.ConversationLineage, last agent.LastMainRequest, tools []provider.ToolSpec, steering string) ([]agent.Message, bool, bool, error) {
+	if r.onCompact != nil {
+		return r.onCompact(ctx, conversation, lineage, last, tools, steering)
+	}
 	return conversation, false, false, nil
 }
 

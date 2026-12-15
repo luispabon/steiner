@@ -168,6 +168,11 @@ func (ClearConversation) isInteractiveAction() {}
 type TriggerManualCompaction struct {
 	// Steering guides this manual compaction; empty means use the default prompt.
 	Steering string
+	// Done, when non-nil, runs on the session's driver goroutine after the
+	// queued compaction finishes, including when it compacts nothing or is
+	// cancelled. It must be bounded, nonblocking, and must not be called
+	// synchronously while Handle runs.
+	Done func()
 }
 
 func (TriggerManualCompaction) isInteractiveAction() {}

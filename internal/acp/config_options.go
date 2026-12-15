@@ -104,6 +104,13 @@ func (s *configOptionStore) options() []sdk.SessionConfigOption {
 	return buildPreHostConfigOptions(s.preConfig, s.pending)
 }
 
+// pendingCount reports how many pre-host selections are waiting for the host.
+func (s *configOptionStore) pendingCount() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return len(s.pending)
+}
+
 // set validates one selection against the pre-host option list, records it as
 // pending, and returns the updated list. Re-selecting an option keeps its
 // original replay position. Wiring calls it from set_config_option and

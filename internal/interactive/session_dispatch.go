@@ -79,7 +79,7 @@ func (s *Session) handleImmediateAction(ctx context.Context, action Action) (boo
 		if hook != nil {
 			hook()
 		}
-		drv.RequestCompaction(s.manualCompaction(drv, a.Steering))
+		drv.RequestCompaction(withCompactionDone(s.manualCompaction(drv, a.Steering), a.Done))
 		s.mu.Lock()
 		s.driverAdmissions--
 		s.mu.Unlock()

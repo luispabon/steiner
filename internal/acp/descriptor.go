@@ -71,6 +71,14 @@ type acpSession struct {
 	// proto is the prompt controller and update sink created on demand by the
 	// first prompt, then immutable. Guarded by mu for publication against close.
 	proto *sessionProtocol
+	// configCoord holds the session's config option store and the last option
+	// and mode state sent to the client. Guarded by mu for lazy creation.
+	configCoord *configOptionCoordinator
+	// commands and publishedSkills are the available commands published after
+	// session/new, fixed for the descriptor lifetime before registry insertion.
+	commands        []sdk.AvailableCommand
+	commandSet      commandSet
+	publishedSkills []string
 }
 
 // sessionCloseCall is one in-flight close attempt. The first closer owns the
@@ -140,6 +148,7 @@ func newSessionDescriptor(opts ServerOptions, id, cwd string, extras []string, m
 		mcpServers:  mcpServers,
 		preConfig:   cfg,
 		configTrust: trust,
+		configCoord: newConfigOptionCoordinator(newConfigOptionStore(cfg)),
 	}, nil
 }
 
@@ -229,6 +238,39 @@ func validateExtraRoots(cfg config.Config, cwd string, extras []string) error {
 		return fmt.Errorf("validate extra roots: %w", err)
 	}
 	return nil
+}
+
+// setPublishedSkills computes the session's published command list and skill
+// name set. Call before publishing the descriptor in the registry; the fields
+// are read-only afterwards.
+func (s *acpSession) setPublishedSkills(skills []SkillInfo) {
+	commands := publishedCommands(skills)
+	s.commands = commands
+	s.commandSet = newCommandSet(commands)
+	names := make([]string, 0, len(commands))
+	for _, command := range commands {
+		if isBuiltinCommand(command.Name) {
+			continue
+		}
+		names = append(names, command.Name)
+	}
+	s.publishedSkills = names
+}
+
+// availableCommands returns a copy of the session's published commands.
+func (s *acpSession) availableCommands() []sdk.AvailableCommand {
+	return append([]sdk.AvailableCommand(nil), s.commands...)
+}
+
+// publishedSkillNames returns a copy of the session's published skill names.
+func (s *acpSession) publishedSkillNames() []string {
+	return append([]string(nil), s.publishedSkills...)
+}
+
+// parseCommand recognises a prompt command against the session's published
+// command set.
+func (s *acpSession) parseCommand(blocks []sdk.ContentBlock) (parsedCommand, bool) {
+	return parsePromptCommand(blocks, s.commandSet)
 }
 
 // titleValue returns the current session title.

@@ -11,8 +11,11 @@ import (
 
 	sdk "github.com/caelis-labs/acp-go-sdk"
 
+	"github.com/luispabon/steiner/internal/agent"
 	"github.com/luispabon/steiner/internal/config"
 	"github.com/luispabon/steiner/internal/interactive"
+	"github.com/luispabon/steiner/internal/modelcatalog"
+	"github.com/luispabon/steiner/internal/provider"
 	"github.com/luispabon/steiner/internal/session"
 )
 
@@ -31,16 +34,22 @@ func (wiringSessionStore) List() ([]session.IndexEntry, error) { return nil, nil
 func (wiringSessionStore) ReadHistory(string) (string, error) { return "", os.ErrNotExist }
 
 type wiringLiveOptions struct {
-	mode      config.ExecutionMode
-	configure func(*config.Config)
-	runner    func(*interactive.Session, context.Context, interactive.RunInput) (interactive.RunResult, error)
+	mode              config.ExecutionMode
+	configure         func(*config.Config)
+	runner            func(*interactive.Session, context.Context, interactive.RunInput) (interactive.RunResult, error)
+	compact           func(context.Context, []agent.Message, agent.ConversationLineage, agent.LastMainRequest, []provider.ToolSpec, string) ([]agent.Message, bool, bool, error)
+	skills            []string
+	delegateCanceller interactive.DelegateCanceller
+	choices           []modelcatalog.ModelChoice
+	resolved          map[string]provider.ResolvedModel
 }
 
 // wiringLive is one scripted interactive session built behind the ACP factory.
 type wiringLive struct {
-	live *interactive.Session
-	host *promptTestHost
-	tap  *raceEventTap
+	live        *interactive.Session
+	host        *promptTestHost
+	tap         *raceEventTap
+	completions chan agent.CompletionSink
 }
 
 func newWiringLive(spec SessionSpec, opts wiringLiveOptions) (*wiringLive, error) {
@@ -53,24 +62,38 @@ func newWiringLive(spec SessionSpec, opts wiringLiveOptions) (*wiringLive, error
 	if opts.configure != nil {
 		opts.configure(&cfg)
 	}
+	capture := &wiringLive{completions: make(chan agent.CompletionSink, 1)}
 	live, err := interactive.NewSession(interactive.Dependencies{
-		BaseEvents:   tap,
-		WorkDir:      spec.ProjectRoot,
-		Config:       cfg,
-		ThreadID:     spec.ThreadID,
-		SessionStore: wiringSessionStore{},
+		BaseEvents:        tap,
+		WorkDir:           spec.ProjectRoot,
+		Config:            cfg,
+		ThreadID:          spec.ThreadID,
+		SessionStore:      wiringSessionStore{},
+		SkillNames:        opts.skills,
+		DelegateCanceller: opts.delegateCanceller,
+		SetCompletionSink: func(sink agent.CompletionSink) {
+			select {
+			case capture.completions <- sink:
+			default:
+			}
+		},
 	})
 	if err != nil {
 		return nil, err
 	}
 	runner := opts.runner
-	live.SetRunner(&promptTestRunner{onRun: func(ctx context.Context, in interactive.RunInput) (interactive.RunResult, error) {
-		if runner != nil {
-			return runner(live, ctx, in)
-		}
-		return promptTestCompleted(in, "done"), nil
-	}})
-	return &wiringLive{live: live, host: &promptTestHost{session: live}, tap: tap}, nil
+	live.SetRunner(&promptTestRunner{
+		onRun: func(ctx context.Context, in interactive.RunInput) (interactive.RunResult, error) {
+			if runner != nil {
+				return runner(live, ctx, in)
+			}
+			return promptTestCompleted(in, "done"), nil
+		},
+		onCompact: opts.compact,
+	})
+	host := &promptTestHost{session: live, choices: opts.choices, resolved: opts.resolved}
+	capture.live, capture.host, capture.tap = live, host, tap
+	return capture, nil
 }
 
 func wiringFactory(lives chan<- *wiringLive, opts func(SessionSpec) wiringLiveOptions) *bootstrapScriptedFactory {
@@ -231,7 +254,7 @@ func (c *wiringClient) waitPermissionRequests(t *testing.T, want int) []sdk.Requ
 	}
 }
 
-func (c *wiringClient) waitAgentChunk(t *testing.T, sessionID sdk.SessionId, want string) []sdk.SessionNotification {
+func (c *wiringClient) waitAgentChunk(t *testing.T, sessionID sdk.SessionId, want string) {
 	t.Helper()
 	for {
 		c.mu.Lock()
@@ -240,9 +263,8 @@ func (c *wiringClient) waitAgentChunk(t *testing.T, sessionID sdk.SessionId, wan
 				continue
 			}
 			if text := notification.Update.AgentMessageChunk.Content.Text; text != nil && text.Text == want {
-				out := slices.Clone(c.updates)
 				c.mu.Unlock()
-				return out
+				return
 			}
 		}
 		changed := c.changed
@@ -251,7 +273,7 @@ func (c *wiringClient) waitAgentChunk(t *testing.T, sessionID sdk.SessionId, wan
 		case <-changed:
 		case <-time.After(testTimeout):
 			t.Fatalf("timed out waiting for agent chunk %q", want)
-			return nil
+			return
 		}
 	}
 }

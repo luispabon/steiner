@@ -124,12 +124,14 @@ type ownershipEntry struct {
 	steer  func(submissionID string) error
 
 	// Guarded by promptOwnership.mu.
-	acked     bool
-	cancelled bool
-	submitted bool
-	resolved  bool
-	lastStop  string
-	adoption  *ownershipAdoption
+	acked           bool
+	cancelled       bool
+	submitted       bool
+	resolved        bool
+	lastStop        string
+	adoption        *ownershipAdoption
+	completionGated bool
+	completed       bool
 }
 
 // ownershipAdoption remembers an owner's acknowledgement state before a
@@ -171,16 +173,29 @@ func newPromptOwnership(cfg promptOwnershipConfig) *promptOwnership {
 // submit only on errSteerNotRunning. Any other error resolves the entry with
 // that error and leaves no owner or queue item.
 func (c *promptOwnership) admit(ctx context.Context, submit, steer func(submissionID string) error) *ownershipEntry {
+	return c.admitEntry(ctx, submit, steer, false)
+}
+
+// admitCompletion admits an owned command whose submission is acknowledged by
+// the action returning success instead of by a correlated user_input event.
+// The owner settles only when complete reports the same submission id, or
+// resolves as cancelled after cancellation and completion.
+func (c *promptOwnership) admitCompletion(ctx context.Context, submit func(submissionID string) error) *ownershipEntry {
+	return c.admitEntry(ctx, submit, nil, true)
+}
+
+func (c *promptOwnership) admitEntry(ctx context.Context, submit, steer func(submissionID string) error, completionGated bool) *ownershipEntry {
 	if ctx == nil {
 		ctx = context.Background()
 	}
 	entryCtx, cancel := context.WithCancel(ctx)
 	entry := &ownershipEntry{
-		done:   make(chan promptResult, 1),
-		ctx:    entryCtx,
-		cancel: cancel,
-		submit: submit,
-		steer:  steer,
+		done:            make(chan promptResult, 1),
+		ctx:             entryCtx,
+		cancel:          cancel,
+		submit:          submit,
+		steer:           steer,
+		completionGated: completionGated,
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -353,6 +368,29 @@ func (c *promptOwnership) cancel() {
 	c.cancelOwnerLocked(c.owner, false)
 }
 
+// complete marks a completion-gated owner as finished and settles it, or
+// resolves it as cancelled when cancellation arrived first. Completion runs
+// outside the operation mutex and is safe to call from any goroutine; unknown
+// or non-gated owners are ignored.
+func (c *promptOwnership) complete(submissionID string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.closing {
+		return
+	}
+	owner := c.owner
+	if owner == nil || owner.resolved || submissionID == "" || owner.id != submissionID || !owner.completionGated {
+		return
+	}
+	owner.completed = true
+	owner.acked = true
+	owner.lastStop = ""
+	owner.adoption = nil
+	c.settleEligible = true
+	c.settleBudget = false
+	c.trySettleLocked()
+}
+
 // recheck re-evaluates a settlement held by handoffBusy after the handoff ends.
 // It stores no new state and is safe to call from any goroutine.
 func (c *promptOwnership) recheck() {
@@ -405,6 +443,9 @@ func (c *promptOwnership) close() {
 func (c *promptOwnership) startOwnerLocked(entry *ownershipEntry, allowSteer bool) bool {
 	c.owner = entry
 	c.clearSettlementLocked()
+	if entry.completionGated {
+		allowSteer = false
+	}
 	if allowSteer && entry.steer != nil {
 		err := entry.steer(entry.id)
 		if err == nil {
@@ -425,6 +466,12 @@ func (c *promptOwnership) startOwnerLocked(entry *ownershipEntry, allowSteer boo
 		return false
 	}
 	entry.submitted = true
+	if entry.completionGated {
+		// The action accepted the command and will run it to completion; no
+		// correlated user_input event will acknowledge this submission.
+		entry.acked = true
+		entry.lastStop = ""
+	}
 	return true
 }
 
@@ -544,6 +591,9 @@ func (c *promptOwnership) observeStateLocked(state output.ConversationStateEvent
 func (c *promptOwnership) trySettleLocked() {
 	owner := c.owner
 	if owner == nil || owner.resolved || !owner.acked || !c.settleEligible {
+		return
+	}
+	if owner.completionGated && !owner.completed {
 		return
 	}
 	if c.cfg.handoffBusy != nil && c.cfg.handoffBusy() {

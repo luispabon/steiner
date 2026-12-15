@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"maps"
 	"slices"
 
@@ -295,18 +296,23 @@ func (s *acpSession) publishHostBuild(ctx context.Context, build *sessionHostBui
 			}
 		}
 
+		coord := s.configCoordinator()
+		coord.mu.Lock()
 		s.mu.Lock()
 		if s.closing != nil {
 			s.mu.Unlock()
+			coord.mu.Unlock()
 			s.abortHostBuild(build, host, errSessionClosing)
 			return
 		}
 		if s.titleVersion != version {
 			s.mu.Unlock()
+			coord.mu.Unlock()
 			continue
 		}
 		if err := contextCauseError(ctx, "build session host"); err != nil {
 			s.mu.Unlock()
+			coord.mu.Unlock()
 			s.abortHostBuild(build, host, s.normalizeBuildStop(err))
 			return
 		}
@@ -319,6 +325,20 @@ func (s *acpSession) publishHostBuild(ctx context.Context, build *sessionHostBui
 		build.host = host
 		build.err = nil
 		s.mu.Unlock()
+		applyErr := s.applyPendingConfigOptions(ctx, coord, host, func(updates []sdk.SessionUpdate) error {
+			if proto != nil {
+				proto.enqueueUpdates(updates)
+			}
+			return nil
+		})
+		coord.mu.Unlock()
+		if applyErr != nil {
+			if proto != nil {
+				proto.logger.Warn("acp apply pending config options failed", "session_id", s.id, "error", applyErr)
+			} else {
+				slog.Warn("acp apply pending config options failed", "session_id", s.id, "error", applyErr)
+			}
+		}
 		if proto != nil {
 			proto.publishHost(host)
 		}

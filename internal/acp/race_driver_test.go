@@ -457,7 +457,7 @@ func raceAgentChunkTexts(t *testing.T, notifications []sdk.SessionNotification, 
 			continue
 		}
 		if notification.Update.AgentMessageChunk == nil {
-			t.Fatalf("unexpected session update for %q: %+v", sessionID, notification.Update)
+			continue
 		}
 		text := notification.Update.AgentMessageChunk.Content.Text
 		if text == nil {

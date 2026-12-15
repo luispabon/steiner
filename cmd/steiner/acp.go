@@ -18,7 +18,10 @@ import (
 	"github.com/luispabon/steiner/internal/acp"
 	"github.com/luispabon/steiner/internal/config"
 	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/prompt"
 	"github.com/luispabon/steiner/internal/session"
+	"github.com/luispabon/steiner/internal/skill"
+	"github.com/luispabon/steiner/skills"
 )
 
 // newACPCommand returns the stdio-only Agent Client Protocol server command.
@@ -67,6 +70,7 @@ func runACPCommand(cmd *cobra.Command, flags *cliFlags) error {
 		},
 		Store:            store,
 		LoadConfig:       acpConfigLoader(cmd, &baseFlags),
+		LoadSkills:       acpLoadSkills,
 		Version:          version,
 		Logger:           logger,
 		TrustProcessWide: acpTrustProcessWide(&baseFlags),
@@ -97,6 +101,27 @@ func configureACPLogger(stderr io.Writer, flags *cliFlags) (*slog.Logger, func()
 	}
 	output.ConfigureLogger(w, level)
 	return slog.Default(), closer, nil
+}
+
+// acpLoadSkills discovers the invocable skills for an ACP session root using
+// the same roots and bundled skill set as the headless host.
+func acpLoadSkills(ctx context.Context, root string, _ config.Config) ([]acp.SkillInfo, error) {
+	homeDir, err := os.UserHomeDir()
+	if err != nil {
+		homeDir = ""
+	}
+	loaded, err := skill.Loader{
+		RootDirs:  prompt.SkillRoots(homeDir, root),
+		BundledFS: skills.FS,
+	}.Discover(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]acp.SkillInfo, 0, len(loaded))
+	for _, loadedSkill := range loaded {
+		out = append(out, acp.SkillInfo{Name: loadedSkill.Name, Description: loadedSkill.Summary})
+	}
+	return out, nil
 }
 
 // acpTrustProcessWide honors the CLI project-trust escape hatches for the whole

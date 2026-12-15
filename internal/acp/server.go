@@ -15,9 +15,12 @@ import (
 
 // ServerOptions configures an ACP protocol server.
 type ServerOptions struct {
-	Factory          SessionFactory
-	Store            *session.Store
-	LoadConfig       func(root string, trust config.ProjectTrust) (config.Config, error)
+	Factory    SessionFactory
+	Store      *session.Store
+	LoadConfig func(root string, trust config.ProjectTrust) (config.Config, error)
+	// LoadSkills discovers the invocable skills for a session root before the
+	// host builds. Nil publishes only the built-in commands.
+	LoadSkills       func(ctx context.Context, root string, cfg config.Config) ([]SkillInfo, error)
 	Version          string
 	Logger           *slog.Logger
 	TrustProcessWide bool

@@ -68,6 +68,7 @@ type sessionProtocol struct {
 	sessionID string
 	ctx       context.Context
 	logger    *slog.Logger
+	session   *acpSession
 	own       *promptOwnership
 	perm      *permissionBridge
 	handoff   *handoffBridge
@@ -104,6 +105,7 @@ func (s *acpSession) ensurePromptProtocol(c *connection) (*sessionProtocol, erro
 		sessionID: s.id,
 		ctx:       ctx,
 		logger:    logger,
+		session:   s,
 	}
 	proto.own = newPromptOwnership(promptOwnershipConfig{
 		deferActivation: true,
@@ -147,10 +149,9 @@ func (s *acpSession) ensurePromptProtocol(c *connection) (*sessionProtocol, erro
 		NewSubmissionID:     proto.own.newOwnerSubmissionID,
 		AbandonContinuation: proto.own.abandonContinuation,
 		Notify:              proto.notifyAgentMessage,
-		// Step 9b supplies the config option refresh after settlement.
-		Refresh:   nil,
-		OnSettled: proto.own.recheck,
-		Logger:    logger,
+		Refresh:             func(context.Context) { proto.refreshConfigOptions() },
+		OnSettled:           proto.own.recheck,
+		Logger:              logger,
 	})
 	sink, err := newUpdateSink(updateSinkOptions{
 		ctx:          proto.ctx,
@@ -217,10 +218,47 @@ func (p *sessionProtocol) loadActions() sessionActions {
 
 // observeEvent fans one unscoped session event out to the ownership controller
 // and both bridges, in that order. All three observers are non-blocking.
+// Session-affecting events refresh config options through the ordered sink.
 func (p *sessionProtocol) observeEvent(ev output.Event) {
 	p.own.observe(ev)
 	p.perm.observe(ev)
 	p.handoff.observe(ev)
+	if configRefreshEvent(ev) {
+		p.refreshConfigOptions()
+	}
+}
+
+// configRefreshEvent reports output events that can change an agent-initiated
+// config option value without a protocol request.
+func configRefreshEvent(ev output.Event) bool {
+	switch ev.Type {
+	case output.EventTypeModeChanged, output.EventTypeOrchestrationLevelChanged:
+		return true
+	default:
+		return false
+	}
+}
+
+// enqueueUpdates sends protocol-owned updates through the ordered sink.
+func (p *sessionProtocol) enqueueUpdates(updates []sdk.SessionUpdate) {
+	if p == nil || p.sink == nil {
+		return
+	}
+	for _, update := range updates {
+		p.sink.emitUpdate(update)
+	}
+}
+
+// refreshConfigOptions republishes the session config option list when it
+// changed since the last publish. Updates are queued on the ordered sink.
+func (p *sessionProtocol) refreshConfigOptions() {
+	if p == nil || p.sink == nil || p.session == nil {
+		return
+	}
+	_ = p.session.refreshConfigOptionUpdates(func(updates []sdk.SessionUpdate) error {
+		p.enqueueUpdates(updates)
+		return nil
+	})
 }
 
 func (p *sessionProtocol) handleAction(ctx context.Context, action interactive.Action) error {
@@ -323,7 +361,10 @@ func (p *sessionProtocol) closeSink(ctx context.Context) {
 }
 
 // Prompt runs one session/prompt request through the session's ownership
-// controller, lazily building the session host when needed.
+// controller, lazily building the session host when needed. A prompt whose
+// first text block invokes a published command runs that command instead:
+// control commands reply and end the turn without taking ownership, while
+// owned commands (skills and /compact) share the normal ownership wait path.
 func (c *connection) Prompt(ctx context.Context, params sdk.PromptRequest) (sdk.PromptResponse, error) {
 	if ctx == nil {
 		ctx = context.Background()
@@ -339,18 +380,14 @@ func (c *connection) Prompt(ctx context.Context, params sdk.PromptRequest) (sdk.
 	if !ok {
 		return sdk.PromptResponse{}, sessionNotFoundError(id)
 	}
-	text, images, err := convertPromptContent(params.Prompt)
+
+	proto, entry, controlResp, err := c.admitPrompt(ctx, sess, params)
 	if err != nil {
-		return sdk.PromptResponse{}, invalidParamsError(err.Error())
+		return sdk.PromptResponse{}, err
 	}
-	proto, err := sess.ensurePromptProtocol(c)
-	if err != nil {
-		return sdk.PromptResponse{}, dependencyError(err.Error())
+	if controlResp != nil {
+		return *controlResp, nil
 	}
-	entry := proto.own.admit(ctx,
-		func(submissionID string) error { return proto.submitPrompt(text, images, submissionID) },
-		func(submissionID string) error { return proto.steerPrompt(text, images, submissionID) },
-	)
 	defer entry.cancel()
 
 	host, ensureErr := sess.ensureHost(entry.ctx, c.hostCtx, c.server.opts, c.client, proto.sink)
@@ -389,6 +426,82 @@ func (c *connection) Prompt(ctx context.Context, params sdk.PromptRequest) (sdk.
 		res = <-entry.done
 	}
 	return finishPromptResponse(ctx, proto, res)
+}
+
+// admitPrompt routes a prompt either through a published slash command or the
+// normal converted-content admission path. Control commands return their
+// response immediately; owned commands and normal prompts return an entry.
+func (c *connection) admitPrompt(ctx context.Context, sess *acpSession, params sdk.PromptRequest) (*sessionProtocol, *ownershipEntry, *sdk.PromptResponse, error) {
+	if cmd, isCommand := sess.parseCommand(params.Prompt); isCommand {
+		proto, err := sess.ensurePromptProtocol(c)
+		if err != nil {
+			return nil, nil, nil, dependencyError(err.Error())
+		}
+		if isControlCommand(cmd.Name) {
+			resp := runProtocolControlCommand(ctx, sess, proto, cmd)
+			return proto, nil, &resp, nil
+		}
+		submit := ownedCommandSubmitter(sess, proto, cmd)
+		if commandCompletionGated(cmd) {
+			return proto, proto.own.admitCompletion(ctx, submit), nil, nil
+		}
+		return proto, proto.own.admit(ctx, submit, nil), nil, nil
+	}
+	text, images, err := convertPromptContent(params.Prompt)
+	if err != nil {
+		return nil, nil, nil, invalidParamsError(err.Error())
+	}
+	proto, err := sess.ensurePromptProtocol(c)
+	if err != nil {
+		return nil, nil, nil, dependencyError(err.Error())
+	}
+	entry := proto.own.admit(ctx,
+		func(submissionID string) error { return proto.submitPrompt(text, images, submissionID) },
+		func(submissionID string) error { return proto.steerPrompt(text, images, submissionID) },
+	)
+	return proto, entry, nil, nil
+}
+
+// ownedCommandSubmitter builds the lazy submit callback for an owned command.
+// The host action surface is resolved when the callback runs, so a command
+// admitted before the first host build still reaches the published session.
+func ownedCommandSubmitter(sess *acpSession, proto *sessionProtocol, cmd parsedCommand) func(submissionID string) error {
+	return func(submissionID string) error {
+		actions := commandActionsForHost(sess.sessionHost(), sess.publishedSkillNames())
+		if actions == nil {
+			return errSessionRuntimeUnavailable
+		}
+		submit, ok := ownedCommandSubmissionWithCompletion(proto.ctx, actions, cmd, proto.own.complete)
+		if !ok || submit == nil {
+			return fmt.Errorf("command /%s is unavailable: %w", cmd.Name, errSessionRuntimeUnavailable)
+		}
+		if err := submit(submissionID); err != nil {
+			return err
+		}
+		if !commandCompletionGated(cmd) {
+			proto.refreshConfigOptions()
+		}
+		return nil
+	}
+}
+
+// runProtocolControlCommand executes a control command without ownership,
+// sends its one-line reply through the ordered sink, and flushes it before the
+// end_turn response. /model and /profile changes refresh config options.
+func runProtocolControlCommand(ctx context.Context, sess *acpSession, proto *sessionProtocol, cmd parsedCommand) sdk.PromptResponse {
+	actions := commandActionsForHost(sess.sessionHost(), sess.publishedSkillNames())
+	replier := protocolCommandReplier{proto: proto}
+	cmdErr := replyControlCommand(ctx, actions, replier, cmd)
+	if cmdErr != nil {
+		proto.logger.Debug("acp control command failed", "session_id", proto.sessionID, "command", cmd.Name, "error", cmdErr)
+	}
+	if cmdErr == nil && (cmd.Name == commandModel || cmd.Name == commandProfile) {
+		proto.refreshConfigOptions()
+	}
+	if err := proto.sink.flush(ctx); err != nil && ctx.Err() == nil {
+		proto.logger.Debug("acp control command update flush failed", "session_id", proto.sessionID, "error", err)
+	}
+	return sdk.PromptResponse{StopReason: sdk.StopReasonEndTurn}
 }
 
 // Cancel applies session/cancel as the ownership controller cutoff. Entry

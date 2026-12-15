@@ -73,6 +73,7 @@ var _ output.EventSink = (*updateSink)(nil)
 
 type updateQueueItem struct {
 	event   output.Event
+	update  *sdk.SessionUpdate
 	barrier chan struct{}
 }
 
@@ -114,6 +115,16 @@ func (s *updateSink) Emit(event output.Event) {
 		return
 	}
 	s.enqueue(updateQueueItem{event: event})
+}
+
+// emitUpdate queues one protocol-owned session update behind the events
+// accepted so far, preserving order with translated updates.
+func (s *updateSink) emitUpdate(update sdk.SessionUpdate) {
+	if s == nil {
+		return
+	}
+	out := update
+	s.enqueue(updateQueueItem{update: &out})
 }
 
 func (s *updateSink) enqueue(item updateQueueItem) bool {
@@ -230,6 +241,10 @@ func (s *updateSink) takeQueue() []updateQueueItem {
 func (s *updateSink) processItem(item updateQueueItem) {
 	if item.barrier != nil {
 		close(item.barrier)
+		return
+	}
+	if item.update != nil {
+		s.sendUpdate(*item.update)
 		return
 	}
 	s.processEvent(item.event)
