@@ -81,12 +81,17 @@ type Session struct {
 	// rotation change the session ID but keep this, so every record of one
 	// thread shares it.
 	threadID string
-	// projectRoot is the session's canonical project directory: the absolute,
-	// symlink-resolved work directory. Rotation keeps it, and loading a record
-	// that has none keeps the current one.
-	projectRoot  string
-	sessionTitle string
-	sessionGroup string
+	// projectRoot is the session's canonical runtime project directory: the
+	// absolute, symlink-resolved work directory it was created with. It anchors
+	// runtime callers such as oneshot and is never retargeted by a session load.
+	projectRoot string
+	// threadProjectRoot is the project root stored for the session's thread
+	// metadata. It starts equal to projectRoot and a load restores the stored
+	// value, so saves, rotations and clears keep the thread in its original
+	// project listing without moving the runtime directory.
+	threadProjectRoot string
+	sessionTitle      string
+	sessionGroup      string
 	// startupModel and startupModelSource record the model selection made
 	// before any resume restore, so a saved model that cannot be used falls
 	// back to the actual startup choice rather than a later model switch.
@@ -151,6 +156,7 @@ func NewSession(deps Dependencies) (*Session, error) {
 	}
 	now := time.Now
 	background, cancelBackground := context.WithCancel(context.Background())
+	projectRoot := canonicalProjectRoot(deps.WorkDir)
 	startupModel := strings.TrimSpace(deps.StartupModel)
 	if startupModel == "" {
 		startupModel = effectiveModelRef(deps.Config)
@@ -174,7 +180,8 @@ func NewSession(deps Dependencies) (*Session, error) {
 		sessionID:           sessionID,
 		promptCacheKey:      sessionID,
 		threadID:            threadID,
-		projectRoot:         canonicalProjectRoot(deps.WorkDir),
+		projectRoot:         projectRoot,
+		threadProjectRoot:   projectRoot,
 		lineage:             agent.ConversationLineage{},
 		delegationGroups:    newEmptyDelegationGroupLedger(),
 		delegation:          deps.Delegation,

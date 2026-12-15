@@ -103,7 +103,7 @@ func (s *Session) saveSession() error {
 	sess.ID = s.sessionID
 	sess.PromptCacheKey = s.promptCacheKey
 	sess.ThreadID = s.threadID
-	sess.ProjectRoot = s.projectRoot
+	sess.ProjectRoot = s.threadProjectRoot
 	sess.SessionDate = storedSessionDate(s.sessionDate)
 	sess.ModelRef = modelRef
 	sess.ModelProvider = modelProvider
@@ -157,14 +157,14 @@ func restoredThreadID(sess session.Session) string {
 	return sess.ID
 }
 
-// restoredProjectRoot returns the project root to keep for a loaded record. A
-// record that has none predates the field, so the current canonical root stays
-// and the next save stores it.
-func restoredProjectRoot(sess session.Session, current string) string {
+// restoredProjectRoot returns the stored thread project root for a loaded
+// record. A record that has none predates the field, so the runtime root is
+// kept as the thread root and the next save stores it.
+func restoredProjectRoot(sess session.Session, runtimeRoot string) string {
 	if sess.ProjectRoot != "" {
 		return sess.ProjectRoot
 	}
-	return current
+	return runtimeRoot
 }
 
 // PersistRunLineage saves lineage into the stored snapshot of sessionID. It is
@@ -377,7 +377,7 @@ func (s *Session) loadSession(ctx context.Context, sessionID string) error {
 		s.sessionID = sess.ID
 		s.promptCacheKey = sess.CacheKey()
 		s.threadID = restoredThreadID(sess)
-		s.projectRoot = restoredProjectRoot(sess, s.projectRoot)
+		s.threadProjectRoot = restoredProjectRoot(sess, s.projectRoot)
 		s.sessionDate = sessionDate
 		s.sessionTitle = sess.Title
 		s.sessionGroup = strings.TrimSpace(sess.Group)

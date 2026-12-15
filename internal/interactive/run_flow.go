@@ -129,7 +129,7 @@ type runSessionMeta struct {
 	skills   []string
 	modelID  string
 	// threadID and projectRoot are the identity's conversation thread and
-	// canonical project root, kept so a retired driver's save stores them
+	// stored thread project root, kept so a retired driver's save stores them
 	// instead of reading the live session's fields after it moved on.
 	threadID    string
 	projectRoot string
@@ -155,7 +155,7 @@ func (s *Session) sessionMetaLocked() runSessionMeta {
 		skills:             s.skills.Snapshot(),
 		modelID:            modelID,
 		threadID:           s.threadID,
-		projectRoot:        s.projectRoot,
+		projectRoot:        s.threadProjectRoot,
 		modelRef:           modelRef,
 		modelProvider:      modelProvider,
 		reasoningOverrides: storedReasoningOverrides(s.reasoningOverrides),

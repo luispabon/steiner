@@ -18,9 +18,10 @@ func (s *Session) EventSink() output.EventSink {
 	return s.events
 }
 
-// ProjectRoot returns the session's canonical project root: the absolute,
-// symlink-resolved work directory it was created with. Session rotation keeps
-// it, and loading a record that has none keeps the current one.
+// ProjectRoot returns the session's runtime canonical project root: the
+// absolute, symlink-resolved work directory it was created with. Clear,
+// rotation and session load keep it, so runtime callers stay anchored to the
+// constructed work directory even after loading a record from another project.
 func (s *Session) ProjectRoot() string {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
