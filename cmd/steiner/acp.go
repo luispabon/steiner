@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"runtime/debug"
 	"strings"
 	"sync"
 	"syscall"
@@ -37,7 +38,7 @@ func newACPCommand(flags *cliFlags) *cobra.Command {
 	}
 }
 
-func runACPCommand(cmd *cobra.Command, flags *cliFlags) error {
+func runACPCommand(cmd *cobra.Command, flags *cliFlags) (err error) {
 	baseFlags := cloneACPCliFlags(flags)
 
 	logger, closeLogger, err := configureACPLogger(cmd.ErrOrStderr(), &baseFlags)
@@ -48,6 +49,13 @@ func runACPCommand(cmd *cobra.Command, flags *cliFlags) error {
 		if closeLogger != nil {
 			// Best effort: the protocol exchange is already over.
 			_ = closeLogger()
+		}
+	}()
+	// Registered after the logger close, so the panic is logged before the log file closes.
+	defer func() {
+		if r := recover(); r != nil {
+			logger.Error("acp: panic", "panic", r, "stack", string(debug.Stack()))
+			err = fmt.Errorf("acp: panic: %v", r)
 		}
 	}()
 
@@ -76,11 +84,17 @@ func runACPCommand(cmd *cobra.Command, flags *cliFlags) error {
 		Logger:           logger,
 		TrustProcessWide: acpTrustProcessWide(&baseFlags),
 	})
-	err = srv.Serve(ctx, cmd.InOrStdin(), cmd.OutOrStdout())
+	err = acpServeRunner(ctx, srv, cmd.InOrStdin(), cmd.OutOrStdout())
 	if err != nil && errors.Is(err, context.Canceled) {
 		return nil
 	}
 	return err
+}
+
+// acpServeRunner runs the ACP protocol loop for runACPCommand. Tests replace it
+// to panic on the command goroutine without a live peer.
+var acpServeRunner = func(ctx context.Context, srv *acp.Server, in io.Reader, out io.Writer) error {
+	return srv.Serve(ctx, in, out)
 }
 
 // configureACPLogger installs the single process-wide slog handler. The ACP

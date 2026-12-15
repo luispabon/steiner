@@ -1,6 +1,7 @@
 package acp
 
 import (
+	"encoding/json"
 	"path/filepath"
 	"sort"
 	"strconv"
@@ -64,7 +65,7 @@ func translateToolCallStarted(payload output.ToolCallStartedEvent) (sdk.SessionU
 		update.Name = &tool
 	}
 	if payload.Arguments != nil {
-		update.RawInput = payload.Arguments
+		update.RawInput = boundRawInput(payload.Arguments)
 	}
 	return sdk.SessionUpdate{ToolCall: update}, true
 }
@@ -107,6 +108,21 @@ func boundToolResultText(text string) string {
 		cut--
 	}
 	return text[:cut] + toolResultTruncationNote
+}
+
+// boundRawInput sends arguments unchanged while their JSON form fits
+// maxToolResultBytes. Larger arguments are sent as the truncated JSON text, a
+// string, so the payload stays bounded and valid JSON.
+func boundRawInput(args map[string]any) any {
+	data, err := json.Marshal(args)
+	if err != nil {
+		// Decoded tool arguments always re-encode; omit rather than send unbounded data.
+		return nil
+	}
+	if len(data) <= maxToolResultBytes {
+		return args
+	}
+	return boundToolResultText(string(data))
 }
 
 func toolKind(tool string, args map[string]any) sdk.ToolKind {

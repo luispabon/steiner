@@ -62,8 +62,8 @@ func newOpencodeProvider(rm provider.ResolvedModel, providerType config.Provider
 }
 
 // codexSignInRequiredError carries the CLI sign-in guidance while wrapping the
-// missing-token error so ACP bootstrap can still map it to Authentication
-// required (-32000).
+// missing-token error. Embedding hosts map this error to an
+// authentication-required response.
 type codexSignInRequiredError struct{ err error }
 
 func (e codexSignInRequiredError) Error() string {
