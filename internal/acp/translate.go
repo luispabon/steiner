@@ -68,11 +68,16 @@ type updateSink struct {
 	translator eventTranslation
 	lastTitle  string
 
-	// diffContent maps a tool call id to diff content already sent for it so
-	// the completed update can resend it. Guarded by diffMu because the diff
-	// observer records from the tool goroutine while the sender goroutine
+	// diffMu guards activeCalls and diffContent. activeCalls records the call
+	// ids of unscoped ToolCallStarted events currently in flight; diff updates
+	// are sent and tracked only for those calls. Scoped sub-agent events are
+	// dropped by processEvent, so child mutate diffs are dropped too until
+	// child sessions route them. diffContent maps a tool call id to diff
+	// content already sent for it so the completed update can resend it. The
+	// diff observer records from the tool goroutine while the sender goroutine
 	// consumes it on completion.
 	diffMu      sync.Mutex
+	activeCalls map[sdk.ToolCallId]struct{}
 	diffContent map[sdk.ToolCallId][]sdk.ToolCallContent
 }
 
@@ -117,22 +122,36 @@ func newUpdateSink(opts updateSinkOptions) (*updateSink, error) {
 
 // Emit queues event without waiting for the client. Accepted events are
 // delivered in enqueue order; events emitted after cancellation are dropped.
+// An accepted unscoped ToolCallStarted event marks its call id in flight
+// synchronously before Emit returns, so the tool goroutine's diff callback
+// sees the call active without racing the sender goroutine.
 func (s *updateSink) Emit(event output.Event) {
 	if s == nil {
 		return
 	}
-	s.enqueue(updateQueueItem{event: event})
+	if !s.enqueue(updateQueueItem{event: event}) {
+		return
+	}
+	s.trackActiveCall(event)
 }
 
 // emitUpdate queues one protocol-owned session update behind the events
-// accepted so far, preserving order with translated updates.
+// accepted so far, preserving order with translated updates. A tool_call_update
+// carrying diff content is sent and tracked only while its call id is in
+// flight, so a diff from a dropped scoped sub-agent event never reaches the
+// client or leaks into diffContent.
 func (s *updateSink) emitUpdate(update sdk.SessionUpdate) {
 	if s == nil {
 		return
 	}
 	out := update
+	if !s.diffUpdateActive(&out) {
+		return
+	}
 	s.trackDiffContent(&out)
-	s.enqueue(updateQueueItem{update: &out})
+	if !s.enqueue(updateQueueItem{update: &out}) {
+		s.untrackDiffContent(&out)
+	}
 }
 
 func (s *updateSink) enqueue(item updateQueueItem) bool {
@@ -211,7 +230,9 @@ func (s *updateSink) join(ctx context.Context) error {
 // reach the client.
 func (s *updateSink) close(ctx context.Context) error {
 	s.cancel()
-	return s.join(ctx)
+	err := s.join(ctx)
+	s.clearDiffTracking()
+	return err
 }
 
 func (s *updateSink) run() {
@@ -265,6 +286,7 @@ func (s *updateSink) processEvent(event output.Event) {
 		}
 		return
 	}
+	s.releaseActiveCall(event)
 	if update, ok := translateToolEvent(event); ok {
 		s.sendUpdate(s.attachDiffContent(update))
 	}

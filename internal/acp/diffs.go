@@ -6,6 +6,7 @@ import (
 
 	sdk "github.com/caelis-labs/acp-go-sdk"
 
+	"github.com/luispabon/steiner/internal/output"
 	"github.com/luispabon/steiner/internal/tool/builtin"
 )
 
@@ -40,8 +41,10 @@ func newDiffObserver(opts diffObserverOptions) *diffObserver {
 }
 
 // FilesChanged sends one tool_call_update for callID carrying a diff entry per
-// text change. Changes with no text on either side are skipped and an empty
-// result sends no update. The update omits status and locations so the later
+// text change. Changes with either side binary, with no text on either side,
+// or with an empty result are skipped. The sink ignores updates for call ids
+// not in flight, so a sub-agent mutate diff is dropped until child sessions
+// route child events. The update omits status and locations so the later
 // completed update from translateToolCallFinished keeps ownership of them; the
 // update sink records this diff content so that completion update resends it
 // with the result text instead of replacing it.
@@ -65,6 +68,83 @@ func (o *diffObserver) FilesChanged(_ context.Context, callID string, changes []
 		ToolCallId:    sdk.ToolCallId(callID),
 		Content:       content,
 	}})
+}
+
+// trackActiveCall records an unscoped ToolCallStarted call id as in flight.
+// Scoped child-agent events are dropped by processEvent, so they are never
+// tracked here and their mutate diffs are dropped.
+func (s *updateSink) trackActiveCall(event output.Event) {
+	if event.Scope.AgentID != "" || event.Type != output.EventTypeToolCallStarted {
+		return
+	}
+	payload, ok := event.Payload.(output.ToolCallStartedEvent)
+	if !ok || strings.TrimSpace(payload.CallID) == "" {
+		return
+	}
+	id := sdk.ToolCallId(payload.CallID)
+	s.diffMu.Lock()
+	defer s.diffMu.Unlock()
+	if s.ctx.Err() != nil {
+		return
+	}
+	if s.activeCalls == nil {
+		s.activeCalls = make(map[sdk.ToolCallId]struct{})
+	}
+	s.activeCalls[id] = struct{}{}
+}
+
+// releaseActiveCall forgets an unscoped ToolCallFinished call id, called by
+// the sender goroutine when completion processing reaches the call.
+func (s *updateSink) releaseActiveCall(event output.Event) {
+	if event.Scope.AgentID != "" || event.Type != output.EventTypeToolCallFinished {
+		return
+	}
+	payload, ok := event.Payload.(output.ToolCallFinishedEvent)
+	if !ok || strings.TrimSpace(payload.CallID) == "" {
+		return
+	}
+	s.diffMu.Lock()
+	delete(s.activeCalls, sdk.ToolCallId(payload.CallID))
+	s.diffMu.Unlock()
+}
+
+// diffUpdateActive reports whether update may be sent now. Updates without
+// diff content always pass; a diff tool_call_update needs its call in flight.
+func (s *updateSink) diffUpdateActive(update *sdk.SessionUpdate) bool {
+	id, hasDiff := diffToolCallID(update)
+	if !hasDiff {
+		return true
+	}
+	if strings.TrimSpace(string(id)) == "" {
+		return false
+	}
+	s.diffMu.Lock()
+	defer s.diffMu.Unlock()
+	_, ok := s.activeCalls[id]
+	return ok
+}
+
+// diffToolCallID returns the call id of a tool_call_update carrying diff
+// content, reporting false for any other update.
+func diffToolCallID(update *sdk.SessionUpdate) (sdk.ToolCallId, bool) {
+	if update == nil || update.ToolCallUpdate == nil {
+		return "", false
+	}
+	for _, entry := range update.ToolCallUpdate.Content {
+		if entry.Diff != nil {
+			return update.ToolCallUpdate.ToolCallId, true
+		}
+	}
+	return "", false
+}
+
+// clearDiffTracking drops every in-flight call and tracked diff entry on sink
+// close.
+func (s *updateSink) clearDiffTracking() {
+	s.diffMu.Lock()
+	s.activeCalls = nil
+	s.diffContent = nil
+	s.diffMu.Unlock()
 }
 
 // trackDiffContent records the diff entries of a tool_call_update emitted
@@ -93,6 +173,18 @@ func (s *updateSink) trackDiffContent(update *sdk.SessionUpdate) {
 		s.diffContent = make(map[sdk.ToolCallId][]sdk.ToolCallContent)
 	}
 	s.diffContent[id] = diffs
+	s.diffMu.Unlock()
+}
+
+// untrackDiffContent drops the tracked diff entry for a diff update that could
+// not be queued, for example after the sink was canceled.
+func (s *updateSink) untrackDiffContent(update *sdk.SessionUpdate) {
+	id, hasDiff := diffToolCallID(update)
+	if !hasDiff || strings.TrimSpace(string(id)) == "" {
+		return
+	}
+	s.diffMu.Lock()
+	delete(s.diffContent, id)
 	s.diffMu.Unlock()
 }
 
@@ -125,12 +217,16 @@ func (s *updateSink) attachDiffContent(update sdk.SessionUpdate) sdk.SessionUpda
 
 // fileChangeDiff converts one committed change into ACP diff content. Path is
 // the absolute destination path for every operation, so a move diff points at
-// its destination. builtin leaves OldText and NewText empty when a side is
-// absent or not valid UTF-8, so a change with no text on either side (binary or
-// empty files) is skipped rather than reported with invented content.
+// its destination. Changes with either side binary are skipped rather than
+// sent as a misleading empty diff. builtin leaves OldText and NewText empty
+// when a side is absent or not valid UTF-8, so a change with no text on either
+// side (such as an empty file) is skipped too.
 func fileChangeDiff(change builtin.FileChange) (sdk.ToolCallContent, bool) {
 	path := strings.TrimSpace(change.Path)
 	if path == "" || (!change.OldExists && !change.NewExists) {
+		return sdk.ToolCallContent{}, false
+	}
+	if change.OldBinary || change.NewBinary {
 		return sdk.ToolCallContent{}, false
 	}
 	newText := change.NewText

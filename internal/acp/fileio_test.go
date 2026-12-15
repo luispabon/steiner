@@ -20,12 +20,13 @@ func editorFileNotFoundError() error {
 }
 
 // editorTestClient is an in-memory ACP client whose buffers can differ from
-// the workspace on disk. readFn and writeFn override the buffer behavior for
-// one call when set.
+// the workspace on disk. readFn, writeFn, and writeCtxFn override the buffer
+// behavior for one call when set.
 type editorTestClient struct {
 	buffers     map[string]string
 	readFn      func(call int, req sdk.ReadTextFileRequest) (sdk.ReadTextFileResponse, error)
 	writeFn     func(call int, req sdk.WriteTextFileRequest) error
+	writeCtxFn  func(ctx context.Context, call int, req sdk.WriteTextFileRequest) error
 	reads       []sdk.ReadTextFileRequest
 	writes      []sdk.WriteTextFileRequest
 	updates     []sdk.SessionNotification
@@ -65,8 +66,11 @@ func (c *editorTestClient) readBuffer(path string) (sdk.ReadTextFileResponse, er
 	return sdk.ReadTextFileResponse{Content: content}, nil
 }
 
-func (c *editorTestClient) WriteTextFile(_ context.Context, req sdk.WriteTextFileRequest) (sdk.WriteTextFileResponse, error) {
+func (c *editorTestClient) WriteTextFile(ctx context.Context, req sdk.WriteTextFileRequest) (sdk.WriteTextFileResponse, error) {
 	c.writes = append(c.writes, req)
+	if c.writeCtxFn != nil {
+		return sdk.WriteTextFileResponse{}, c.writeCtxFn(ctx, len(c.writes), req)
+	}
 	if c.writeFn != nil {
 		return sdk.WriteTextFileResponse{}, c.writeFn(len(c.writes), req)
 	}
@@ -154,6 +158,41 @@ func TestEditorFileIORouting(t *testing.T) {
 		{name: "dangling symlink", path: filepath.Join(root, "dangling.txt"), want: false},
 		{name: "relative path", path: "note.txt", want: false},
 		{name: "sibling prefix", path: filepath.Join(base, "project-other", "x.txt"), want: false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := fio.Handles(tt.path); got != tt.want {
+				t.Errorf("Handles(%q) = %v, want %v", tt.path, got, tt.want)
+			}
+		})
+	}
+	if len(client.reads) != 0 || len(client.writes) != 0 {
+		t.Errorf("routing made client calls: reads=%d writes=%d", len(client.reads), len(client.writes))
+	}
+}
+
+func TestEditorFileIORoutingNestedRootSteinerExclusion(t *testing.T) {
+	root := mustEvalSymlinks(t, t.TempDir())
+	sub := mustMkdir(t, filepath.Join(root, "sub"))
+	mustWriteFile(t, filepath.Join(root, "note.txt"), "root\n")
+	mustWriteFile(t, filepath.Join(sub, "note.txt"), "sub\n")
+	mustWriteFile(t, filepath.Join(root, ".steiner", "state.txt"), "root state\n")
+	mustWriteFile(t, filepath.Join(sub, ".steiner", "state.txt"), "sub state\n")
+	mustWriteFile(t, filepath.Join(sub, ".steiner", "plans", "plan.md"), "plan\n")
+	client := newEditorTestClient(nil)
+	fio := newEditorTestIO(t, client, root, sub)
+
+	tests := []struct {
+		name string
+		path string
+		want bool
+	}{
+		{name: "root file", path: filepath.Join(root, "note.txt"), want: true},
+		{name: "nested root file", path: filepath.Join(sub, "note.txt"), want: true},
+		{name: "root steiner", path: filepath.Join(root, ".steiner", "state.txt"), want: false},
+		{name: "nested root steiner", path: filepath.Join(sub, ".steiner", "state.txt"), want: false},
+		{name: "nested root steiner subtree", path: filepath.Join(sub, ".steiner", "plans", "plan.md"), want: false},
+		{name: "nested steiner dir itself", path: filepath.Join(sub, ".steiner"), want: false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

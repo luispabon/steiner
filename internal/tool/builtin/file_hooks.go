@@ -44,13 +44,21 @@ type FileCommitter interface {
 	// WriteFile verifies the current content at w.Path equals w.Expected (or
 	// that the file is absent when !w.ExpectedExists), returning an error that
 	// wraps ErrFileChanged when it differs, then writes w.Content with w.Mode.
-	// Errors are never swallowed.
+	// It returns an error wrapping ErrFileNotWritten when it knows no write
+	// took effect, for example a failed revalidation read or a rejected create.
+	// Any other error leaves the write outcome uncertain to the caller. Errors
+	// are never swallowed.
 	WriteFile(ctx context.Context, w FileWrite) error
 }
 
 // ErrFileChanged is returned, possibly wrapped, by FileCommitter.WriteFile when
 // the file differs from the content the caller planned against.
 var ErrFileChanged = errors.New("file changed since it was read; retry")
+
+// ErrFileNotWritten is returned, possibly wrapped, by FileCommitter.WriteFile
+// when the committer knows the write did not happen. Mutate treats it like
+// ErrFileChanged: the failed path is not rolled back or reported as uncertain.
+var ErrFileNotWritten = errors.New("file not written")
 
 // FileChangeOp identifies a file change kind: "create", "modify", "delete", or
 // "move".
@@ -68,6 +76,10 @@ type FileChange struct {
 	// file does not exist on that side or is not valid UTF-8.
 	OldText string
 	NewText string
+	// OldBinary and NewBinary report that the side exists but is not valid
+	// UTF-8. OldText or NewText is empty for such a side.
+	OldBinary bool
+	NewBinary bool
 	// OldExists and NewExists report whether the file existed before and after.
 	OldExists bool
 	NewExists bool

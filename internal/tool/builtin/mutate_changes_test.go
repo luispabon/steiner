@@ -367,7 +367,7 @@ func TestMutateChangesPreservesFlagsForBinaryAndEmptyText(t *testing.T) {
 	}
 	want := []FileChange{
 		{Path: filepath.Join(root, "empty.txt"), Op: fileChangeCreate, OldExists: false, NewExists: true},
-		{Path: notePath, Op: fileChangeModify, NewText: "text\n", OldExists: true, NewExists: true},
+		{Path: notePath, Op: fileChangeModify, NewText: "text\n", OldBinary: true, OldExists: true, NewExists: true},
 	}
 	assertChanges(t, observer.calls[0].changes, want)
 }
@@ -383,13 +383,25 @@ func TestStateFileChangeTextRules(t *testing.T) {
 		{
 			name:  "binary create",
 			state: &mutateFileState{path: "/tmp/new.bin", originalExists: false, exists: true, content: binary},
-			want:  FileChange{Path: "/tmp/new.bin", Op: fileChangeCreate, OldExists: false, NewExists: true},
+			want:  FileChange{Path: "/tmp/new.bin", Op: fileChangeCreate, NewBinary: true, OldExists: false, NewExists: true},
 			ok:    true,
 		},
 		{
 			name:  "binary modify",
 			state: &mutateFileState{path: "/tmp/a.bin", originalExists: true, original: binary, exists: true, content: binary},
-			want:  FileChange{Path: "/tmp/a.bin", Op: fileChangeModify, OldExists: true, NewExists: true},
+			want:  FileChange{Path: "/tmp/a.bin", Op: fileChangeModify, OldBinary: true, NewBinary: true, OldExists: true, NewExists: true},
+			ok:    true,
+		},
+		{
+			name:  "binary delete",
+			state: &mutateFileState{path: "/tmp/a.bin", originalExists: true, original: binary, exists: false},
+			want:  FileChange{Path: "/tmp/a.bin", Op: fileChangeDelete, OldBinary: true, OldExists: true, NewExists: false},
+			ok:    true,
+		},
+		{
+			name:  "text to binary modify",
+			state: &mutateFileState{path: "/tmp/a.bin", originalExists: true, original: []byte("old\n"), exists: true, content: binary},
+			want:  FileChange{Path: "/tmp/a.bin", Op: fileChangeModify, OldText: "old\n", NewBinary: true, OldExists: true, NewExists: true},
 			ok:    true,
 		},
 		{
@@ -417,6 +429,26 @@ func TestStateFileChangeTextRules(t *testing.T) {
 				t.Errorf("stateFileChange = %#v, want %#v", got, tc.want)
 			}
 		})
+	}
+}
+
+func TestCommittedMoveChangeBinaryFlags(t *testing.T) {
+	binary := []byte{0xff, 0xfe}
+	from := &mutateFileState{path: "/tmp/src.bin", original: binary, originalExists: true, exists: false}
+	to := &mutateFileState{path: "/tmp/dst.bin", content: binary, exists: true}
+
+	got := committedMoveChange(from, to)
+	want := FileChange{
+		Path:      "/tmp/dst.bin",
+		FromPath:  "/tmp/src.bin",
+		Op:        fileChangeMove,
+		OldBinary: true,
+		NewBinary: true,
+		OldExists: true,
+		NewExists: true,
+	}
+	if got != want {
+		t.Errorf("committedMoveChange = %#v, want %#v", got, want)
 	}
 }
 

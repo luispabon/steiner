@@ -174,6 +174,27 @@ func TestDiffObserverSkipsChangesWithoutText(t *testing.T) {
 			},
 		},
 		{
+			name: "binary modify flagged",
+			change: builtin.FileChange{
+				Path: "/repo/a.bin", Op: builtin.FileChangeOp("modify"),
+				OldBinary: true, NewBinary: true, OldExists: true, NewExists: true,
+			},
+		},
+		{
+			name: "text to binary modify flagged",
+			change: builtin.FileChange{
+				Path: "/repo/a.bin", Op: builtin.FileChangeOp("modify"),
+				OldText: "before\n", NewBinary: true, OldExists: true, NewExists: true,
+			},
+		},
+		{
+			name: "binary to text modify flagged",
+			change: builtin.FileChange{
+				Path: "/repo/a.bin", Op: builtin.FileChangeOp("modify"),
+				OldBinary: true, NewText: "after\n", OldExists: true, NewExists: true,
+			},
+		},
+		{
 			name: "empty file create",
 			change: builtin.FileChange{
 				Path: "/repo/empty.txt", Op: builtin.FileChangeOp("create"), NewExists: true,
@@ -258,6 +279,7 @@ func TestUpdateSinkCompletionKeepsDiffContent(t *testing.T) {
 			client := &fakeUpdateClient{}
 			sink := newTestUpdateSink(t, updateSinkOptions{client: client})
 			observer := newDiffObserver(diffObserverOptions{sender: sink})
+			sink.Emit(output.NewToolCallStartedEvent(1, "mutate", "call-1", nil))
 			observer.FilesChanged(context.Background(), "call-1", []builtin.FileChange{{
 				Path: "/repo/edit.txt", Op: builtin.FileChangeOp("modify"),
 				OldText: "before\n", NewText: "after\n", OldExists: true, NewExists: true,
@@ -266,15 +288,18 @@ func TestUpdateSinkCompletionKeepsDiffContent(t *testing.T) {
 			flushUpdateSink(t, sink)
 
 			notifications := client.recorded()
-			if len(notifications) != 2 {
-				t.Fatalf("updates = %d, want 2", len(notifications))
+			if len(notifications) != 3 {
+				t.Fatalf("updates = %d, want start, diff, completion", len(notifications))
 			}
-			assertToolCallDiffUpdate(t, notifications[0].Update, "call-1", []wantDiff{{
+			if notifications[0].Update.ToolCall == nil || notifications[0].Update.ToolCall.ToolCallId != "call-1" {
+				t.Fatalf("start update = %+v, want call-1 tool_call", notifications[0].Update)
+			}
+			assertToolCallDiffUpdate(t, notifications[1].Update, "call-1", []wantDiff{{
 				path: "/repo/edit.txt", oldText: sdk.Ptr("before\n"), newText: "after\n",
 			}})
-			finish := notifications[1].Update.ToolCallUpdate
+			finish := notifications[2].Update.ToolCallUpdate
 			if finish == nil || finish.Status == nil || *finish.Status != sdk.ToolCallStatusCompleted {
-				t.Fatalf("completion update = %+v, want completed tool_call_update", notifications[1].Update)
+				t.Fatalf("completion update = %+v, want completed tool_call_update", notifications[2].Update)
 			}
 			if len(finish.Content) == 0 || finish.Content[0].Diff == nil {
 				t.Fatalf("completion content = %+v, want the diff first", finish.Content)
@@ -296,6 +321,19 @@ func TestUpdateSinkCompletionKeepsDiffContent(t *testing.T) {
 					t.Errorf("completion text = %+v, want %q", finish.Content[1], tt.result)
 				}
 			}
+			if active, diffs := updateSinkTrackingCounts(sink); active != 0 || diffs != 0 {
+				t.Errorf("tracking after completion = active %d diffs %d, want none", active, diffs)
+			}
+			observer.FilesChanged(context.Background(), "call-1", []builtin.FileChange{{
+				Path: "/repo/late.txt", Op: builtin.FileChangeOp("create"), NewText: "late\n", NewExists: true,
+			}})
+			flushUpdateSink(t, sink)
+			if got := len(client.recorded()); got != 3 {
+				t.Errorf("updates after late diff = %d, want 3", got)
+			}
+			if active, diffs := updateSinkTrackingCounts(sink); active != 0 || diffs != 0 {
+				t.Errorf("late diff tracking = active %d diffs %d, want none", active, diffs)
+			}
 		})
 	}
 }
@@ -312,6 +350,7 @@ func TestUpdateSinkTracksDiffContentConcurrently(t *testing.T) {
 		go func(i int) {
 			defer wg.Done()
 			id := fmt.Sprintf("call-%d", i)
+			sink.Emit(output.NewToolCallStartedEvent(1, "mutate", id, nil))
 			observer.FilesChanged(context.Background(), id, []builtin.FileChange{{
 				Path: fmt.Sprintf("/repo/file-%d.txt", i), Op: builtin.FileChangeOp("create"),
 				NewText: fmt.Sprintf("body %d\n", i), NewExists: true,
@@ -336,6 +375,82 @@ func TestUpdateSinkTracksDiffContentConcurrently(t *testing.T) {
 	if len(completed) != calls {
 		t.Fatalf("completed updates = %d, want %d", len(completed), calls)
 	}
+}
+
+func TestUpdateSinkDropsScopedCallDiff(t *testing.T) {
+	client := &fakeUpdateClient{}
+	sink := newTestUpdateSink(t, updateSinkOptions{client: client})
+	observer := newDiffObserver(diffObserverOptions{sender: sink})
+
+	sink.Emit(output.WithAgentScope(output.NewToolCallStartedEvent(1, "mutate", "child-call", nil), "child-1"))
+	observer.FilesChanged(context.Background(), "child-call", []builtin.FileChange{{
+		Path: "/repo/child.txt", Op: builtin.FileChangeOp("create"), NewText: "child\n", NewExists: true,
+	}})
+	sink.Emit(output.WithAgentScope(output.NewToolCallFinishedEvent(1, "mutate", "child-call", "applied 1 operation(s)", nil), "child-1"))
+	flushUpdateSink(t, sink)
+
+	if got := client.recorded(); len(got) != 0 {
+		t.Fatalf("scoped child diff emitted %d updates, want 0", len(got))
+	}
+	if active, diffs := updateSinkTrackingCounts(sink); active != 0 || diffs != 0 {
+		t.Errorf("scoped child tracking = active %d diffs %d, want none", active, diffs)
+	}
+}
+
+func TestUpdateSinkCloseClearsTracking(t *testing.T) {
+	client := &fakeUpdateClient{}
+	sink := newTestUpdateSink(t, updateSinkOptions{client: client})
+	observer := newDiffObserver(diffObserverOptions{sender: sink})
+
+	sink.Emit(output.NewToolCallStartedEvent(1, "mutate", "call-1", nil))
+	observer.FilesChanged(context.Background(), "call-1", []builtin.FileChange{{
+		Path: "/repo/edit.txt", Op: builtin.FileChangeOp("modify"),
+		OldText: "before\n", NewText: "after\n", OldExists: true, NewExists: true,
+	}})
+	flushUpdateSink(t, sink)
+	if active, diffs := updateSinkTrackingCounts(sink); active != 1 || diffs != 1 {
+		t.Fatalf("tracking before close = active %d diffs %d, want 1 each", active, diffs)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), testTimeout)
+	defer cancel()
+	if err := sink.close(ctx); err != nil {
+		t.Fatalf("sink.close() error = %v", err)
+	}
+	if active, diffs := updateSinkTrackingCounts(sink); active != 0 || diffs != 0 {
+		t.Errorf("tracking after close = active %d diffs %d, want none", active, diffs)
+	}
+}
+
+func TestUpdateSinkDoesNotTrackCallAfterCancel(t *testing.T) {
+	client := &fakeUpdateClient{}
+	sink := newTestUpdateSink(t, updateSinkOptions{client: client})
+	observer := newDiffObserver(diffObserverOptions{sender: sink})
+
+	sink.cancel()
+	ctx, cancel := context.WithTimeout(context.Background(), testTimeout)
+	defer cancel()
+	if err := sink.join(ctx); err != nil {
+		t.Fatalf("sink.join() error = %v", err)
+	}
+
+	sink.Emit(output.NewToolCallStartedEvent(1, "mutate", "late-call", nil))
+	observer.FilesChanged(context.Background(), "late-call", []builtin.FileChange{{
+		Path: "/repo/late.txt", Op: builtin.FileChangeOp("create"), NewText: "late\n", NewExists: true,
+	}})
+
+	if got := client.recorded(); len(got) != 0 {
+		t.Fatalf("canceled sink emitted %d updates, want 0", len(got))
+	}
+	if active, diffs := updateSinkTrackingCounts(sink); active != 0 || diffs != 0 {
+		t.Errorf("canceled tracking = active %d diffs %d, want none", active, diffs)
+	}
+}
+
+func updateSinkTrackingCounts(sink *updateSink) (activeCalls, diffContent int) {
+	sink.diffMu.Lock()
+	defer sink.diffMu.Unlock()
+	return len(sink.activeCalls), len(sink.diffContent)
 }
 
 func TestDiffObserverNilSafe(t *testing.T) {

@@ -10,7 +10,9 @@ import (
 // session events are its updateSink; the editor file I/O adapter is added only
 // when the client advertised both fs/read_text_file and fs/write_text_file.
 // Sub-agent tools reuse the parent tool handlers, so these hooks also apply to
-// their read and mutate calls.
+// their read and mutate calls; the sink drops scoped child-agent events and
+// emits diffs only for in-flight unscoped calls, so sub-agent mutate diffs are
+// dropped until child sessions route them.
 func (s *acpSession) toolEnvOptions(events output.EventSink, client clientConn) ([]func(*builtin.Env), error) {
 	sink, ok := events.(*updateSink)
 	if !ok {

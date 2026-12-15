@@ -15,16 +15,17 @@ import (
 func TestEditorFileIOWriteFileRevalidates(t *testing.T) {
 	planned := []byte("planned\n")
 	tests := []struct {
-		name           string
-		buffer         *string
-		expectedExists bool
-		expected       []byte
-		content        []byte
-		readErr        error
-		wantErrChanged bool
-		wantErrSubstr  string
-		wantWrites     int
-		wantBuffer     *string
+		name              string
+		buffer            *string
+		expectedExists    bool
+		expected          []byte
+		content           []byte
+		readErr           error
+		wantErrChanged    bool
+		wantErrNotWritten bool
+		wantErrSubstr     string
+		wantWrites        int
+		wantBuffer        *string
 	}{
 		{
 			name:           "matching existing file writes",
@@ -67,14 +68,15 @@ func TestEditorFileIOWriteFileRevalidates(t *testing.T) {
 			wantBuffer:     stringPtr("created\n"),
 		},
 		{
-			name:           "revalidation client error",
-			buffer:         stringPtr("planned\n"),
-			expectedExists: true,
-			expected:       planned,
-			content:        []byte("new\n"),
-			readErr:        errors.New("editor offline"),
-			wantErrSubstr:  "editor re-read",
-			wantBuffer:     stringPtr("planned\n"),
+			name:              "revalidation client error",
+			buffer:            stringPtr("planned\n"),
+			expectedExists:    true,
+			expected:          planned,
+			content:           []byte("new\n"),
+			readErr:           errors.New("editor offline"),
+			wantErrNotWritten: true,
+			wantErrSubstr:     "editor re-read",
+			wantBuffer:        stringPtr("planned\n"),
 		},
 	}
 	for _, tt := range tests {
@@ -103,10 +105,11 @@ func TestEditorFileIOWriteFileRevalidates(t *testing.T) {
 			if got := errors.Is(err, builtin.ErrFileChanged); got != tt.wantErrChanged {
 				t.Errorf("errors.Is(err, ErrFileChanged) = %v, want %v (err = %v)", got, tt.wantErrChanged, err)
 			}
-			if tt.wantErrChanged && err != nil {
-				if !strings.Contains(err.Error(), builtin.ErrFileChanged.Error()) {
-					t.Errorf("error = %v, want wrapped ErrFileChanged", err)
-				}
+			if got := errors.Is(err, builtin.ErrFileNotWritten); got != tt.wantErrNotWritten {
+				t.Errorf("errors.Is(err, ErrFileNotWritten) = %v, want %v (err = %v)", got, tt.wantErrNotWritten, err)
+			}
+			if tt.wantErrChanged && err != nil && err.Error() != "file changed in editor; retry" {
+				t.Errorf("error = %q, want exact editor conflict message", err.Error())
 			}
 			if tt.wantErrSubstr != "" && (err == nil || !strings.Contains(err.Error(), tt.wantErrSubstr)) {
 				t.Errorf("error = %v, want substring %q", err, tt.wantErrSubstr)
@@ -159,6 +162,9 @@ func TestEditorFileIOWriteFileErrorsPropagate(t *testing.T) {
 		if errors.Is(err, builtin.ErrFileChanged) {
 			t.Errorf("WriteFile() error = %v, want no ErrFileChanged", err)
 		}
+		if errors.Is(err, builtin.ErrFileNotWritten) {
+			t.Errorf("WriteFile() error = %v, want uncertain write with no ErrFileNotWritten", err)
+		}
 		if disk := readEditorDiskFile(t, notePath); disk != "disk\n" {
 			t.Errorf("disk content = %q, want it unchanged", disk)
 		}
@@ -184,6 +190,9 @@ func TestEditorFileIOWriteFileErrorsPropagate(t *testing.T) {
 		if !strings.Contains(err.Error(), "cannot create new files") {
 			t.Errorf("WriteFile() error = %v, want wrapped client error", err)
 		}
+		if !errors.Is(err, builtin.ErrFileNotWritten) {
+			t.Errorf("WriteFile() error = %v, want ErrFileNotWritten for a rejected create", err)
+		}
 	})
 
 	t.Run("unserved path errors without client calls", func(t *testing.T) {
@@ -201,6 +210,9 @@ func TestEditorFileIOWriteFileErrorsPropagate(t *testing.T) {
 		})
 		if err == nil || !strings.Contains(err.Error(), "not served by the editor") {
 			t.Fatalf("WriteFile() error = %v, want unserved path error", err)
+		}
+		if !errors.Is(err, builtin.ErrFileNotWritten) {
+			t.Errorf("WriteFile() error = %v, want ErrFileNotWritten for an unserved path", err)
 		}
 		if len(client.reads) != 0 || len(client.writes) != 0 {
 			t.Errorf("client calls = reads %d writes %d, want none", len(client.reads), len(client.writes))

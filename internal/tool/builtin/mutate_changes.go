@@ -119,6 +119,8 @@ func stateFileChange(state *mutateFileState) (FileChange, bool) {
 		Op:        op,
 		OldText:   fileChangeText(state.original, state.originalExists),
 		NewText:   fileChangeText(state.content, state.exists),
+		OldBinary: fileChangeBinary(state.original, state.originalExists),
+		NewBinary: fileChangeBinary(state.content, state.exists),
 		OldExists: state.originalExists,
 		NewExists: state.exists,
 	}, true
@@ -129,6 +131,10 @@ func fileChangeText(content []byte, exists bool) string {
 		return ""
 	}
 	return string(content)
+}
+
+func fileChangeBinary(content []byte, exists bool) bool {
+	return exists && !utf8.Valid(content)
 }
 
 // moveGraph indexes valid move edges by source and counts incoming and
@@ -232,6 +238,8 @@ func committedMoveChange(from, to *mutateFileState) FileChange {
 		Op:        fileChangeMove,
 		OldText:   fileChangeText(from.original, from.originalExists),
 		NewText:   fileChangeText(to.content, to.exists),
+		OldBinary: fileChangeBinary(from.original, from.originalExists),
+		NewBinary: fileChangeBinary(to.content, to.exists),
 		OldExists: from.originalExists,
 		NewExists: to.exists,
 	}

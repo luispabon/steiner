@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -129,7 +130,7 @@ func initializeFileHookClient(t *testing.T, client *sdk.ClientSideConnection, fs
 	}
 }
 
-func fileHookMutateRunner(spec SessionSpec, target, oldString, newString string) func(*interactive.Session, context.Context, interactive.RunInput) (interactive.RunResult, error) {
+func fileHookMutateRunnerWithOps(spec SessionSpec, operations []any) func(*interactive.Session, context.Context, interactive.RunInput) (interactive.RunResult, error) {
 	return func(live *interactive.Session, ctx context.Context, in interactive.RunInput) (interactive.RunResult, error) {
 		policy := tool.NewPathPolicy(spec.ProjectRoot, config.PathsConfig{ProjectRootOnly: true})
 		env := builtin.Env{
@@ -141,7 +142,7 @@ func fileHookMutateRunner(spec SessionSpec, target, oldString, newString string)
 			opt(&env)
 		}
 		toolDef := builtin.NewMutateTool(env)
-		input := map[string]any{"operations": []any{replaceOperation(target, oldString, newString)}}
+		input := map[string]any{"operations": operations}
 		live.EventSink().Emit(output.NewToolCallStartedEvent(1, "mutate", fileHookTestCallID, input))
 		toolCtx := context.WithValue(ctx, tool.ExecutionCallIDKey{}, fileHookTestCallID)
 		result, err := toolDef.Handler(toolCtx, input)
@@ -156,12 +157,12 @@ func fileHookMutateRunner(spec SessionSpec, target, oldString, newString string)
 	}
 }
 
-func runFileHookMutatePrompt(t *testing.T, root string, fsCaps bool, buffers map[string]string, target, oldString, newString string) (*fileHookClient, sdk.SessionToolCallUpdate) {
+func runFileHookMutatePromptWithOps(t *testing.T, root string, fsCaps bool, buffers map[string]string, operations []any) (*fileHookClient, sdk.SessionToolCallUpdate) {
 	t.Helper()
 	client := newFileHookClient(buffers)
 	lives := make(chan *wiringLive, 1)
 	factory := wiringFactory(lives, func(spec SessionSpec) wiringLiveOptions {
-		return wiringLiveOptions{runner: fileHookMutateRunner(spec, target, oldString, newString)}
+		return wiringLiveOptions{runner: fileHookMutateRunnerWithOps(spec, operations)}
 	})
 	opts := ServerOptions{Factory: factory, LoadConfig: stubConfigLoader(t, config.Config{}, nil, nil)}
 	sdkClient, _, _, _ := startLifecyclePipe(t, opts, client)
@@ -180,6 +181,11 @@ func runFileHookMutatePrompt(t *testing.T, root string, fsCaps bool, buffers map
 		t.Fatalf("Prompt() error = %v", err)
 	}
 	return client, client.waitCompletedToolCall(t, resp.SessionId, fileHookTestCallID)
+}
+
+func runFileHookMutatePrompt(t *testing.T, root string, fsCaps bool, buffers map[string]string, target, oldString, newString string) (*fileHookClient, sdk.SessionToolCallUpdate) {
+	t.Helper()
+	return runFileHookMutatePromptWithOps(t, root, fsCaps, buffers, []any{replaceOperation(target, oldString, newString)})
 }
 
 func assertCompletionKeepsDiff(t *testing.T, update sdk.SessionToolCallUpdate, path, oldText, newText string) {
@@ -245,6 +251,25 @@ func TestProtocolMutateWithoutFSCapsWritesDiskAndKeepsDiff(t *testing.T) {
 		t.Errorf("disk content = %q, want the local edit", disk)
 	}
 	assertCompletionKeepsDiff(t, completion, notePath, "disk one\n", "LOCAL ONE\n")
+}
+
+func TestProtocolMutateDeleteKeepsDiff(t *testing.T) {
+	isolateHome(t)
+	root := mustEvalSymlinks(t, mustMkdir(t, filepath.Join(t.TempDir(), "project")))
+	oldPath := mustWriteFile(t, filepath.Join(root, "old.txt"), "bye\n")
+
+	client, completion := runFileHookMutatePromptWithOps(t, root, false, nil, []any{
+		map[string]any{"type": "delete_file", "path": "old.txt"},
+	})
+
+	if _, err := os.Stat(oldPath); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("stat %s = %v, want the file deleted", oldPath, err)
+	}
+	reads, writes := client.snapshot()
+	if len(reads) != 0 || len(writes) != 0 {
+		t.Errorf("client file calls = reads %d writes %d, want none", len(reads), len(writes))
+	}
+	assertCompletionKeepsDiff(t, completion, oldPath, "bye\n", "")
 }
 
 func TestProtocolMutateSteinerPathStaysLocal(t *testing.T) {

@@ -110,8 +110,8 @@ func TestMutateThroughEditorRollsBackOnConcurrentEdit(t *testing.T) {
 	if got.OperationsRolledBack != 2 {
 		t.Errorf("OperationsRolledBack = %d, want 2", got.OperationsRolledBack)
 	}
-	if !strings.Contains(got.Output, builtin.ErrFileChanged.Error()) {
-		t.Errorf("Output = %q, want the ErrFileChanged message", got.Output)
+	if want := "mutate: commit failed: file changed in editor; retry"; got.Output != want {
+		t.Errorf("Output = %q, want %q", got.Output, want)
 	}
 	if strings.Contains(got.Output, "rollback failed") {
 		t.Errorf("Output = %q, want rollback to succeed", got.Output)
@@ -239,6 +239,152 @@ func TestMutateThroughEditorRollsBackWhenCancelledDuringCommit(t *testing.T) {
 	}
 }
 
+func TestMutateThroughEditorRollsBackLandedWriteOnClientError(t *testing.T) {
+	root := mustEvalSymlinks(t, t.TempDir())
+	aPath := mustWriteFile(t, filepath.Join(root, "a.txt"), "a original\n")
+	bPath := mustWriteFile(t, filepath.Join(root, "b.txt"), "b original\n")
+	client := newEditorTestClient(map[string]string{
+		aPath: "a original\n",
+		bPath: "b original\n",
+	})
+	client.writeFn = func(call int, req sdk.WriteTextFileRequest) error {
+		client.applyWrite(req)
+		if call == 2 {
+			return errors.New("editor response lost")
+		}
+		return nil
+	}
+	fio := newEditorTestIO(t, client, root)
+	toolDef := newEditorMutateTool(t, root, fio, true)
+
+	got := runEditorMutate(context.Background(), t, toolDef, map[string]any{
+		"operations": []any{
+			replaceOperation("a.txt", "a original", "A ORIGINAL"),
+			replaceOperation("b.txt", "b original", "B ORIGINAL"),
+		},
+	})
+	if got.OperationsFailed != 1 || got.OperationsApplied != 0 {
+		t.Fatalf("mutate result = %#v, want one failure and nothing applied", got)
+	}
+	if got.OperationsRolledBack != 2 {
+		t.Errorf("OperationsRolledBack = %d, want 2", got.OperationsRolledBack)
+	}
+	if !strings.Contains(got.Output, "editor response lost") {
+		t.Errorf("Output = %q, want the client write error", got.Output)
+	}
+	if strings.Contains(got.Output, "inconsistent state") {
+		t.Errorf("Output = %q, want the landed write rolled back cleanly", got.Output)
+	}
+	if strings.Contains(got.Output, "rollback failed") {
+		t.Errorf("Output = %q, want rollback to succeed", got.Output)
+	}
+	if len(client.writes) != 4 {
+		t.Fatalf("client writes = %d, want commit a, landed b, rollback b, rollback a", len(client.writes))
+	}
+	if client.writes[2].Path != bPath || client.writes[2].Content != "b original\n" {
+		t.Errorf("rollback b write = %+v, want b restored", client.writes[2])
+	}
+	if client.writes[3].Path != aPath || client.writes[3].Content != "a original\n" {
+		t.Errorf("rollback a write = %+v, want a restored", client.writes[3])
+	}
+	if buf := client.buffers[aPath]; buf != "a original\n" {
+		t.Errorf("a buffer = %q, want rollback to the original", buf)
+	}
+	if buf := client.buffers[bPath]; buf != "b original\n" {
+		t.Errorf("b buffer = %q, want rollback to the original", buf)
+	}
+	for _, path := range []string{aPath, bPath} {
+		if got := readEditorDiskFile(t, path); !strings.Contains(got, "original") {
+			t.Errorf("disk %s = %q, want it untouched", path, got)
+		}
+	}
+}
+
+func TestMutateThroughEditorRollsBackWhenCanceledDuringInflightWrite(t *testing.T) {
+	root := mustEvalSymlinks(t, t.TempDir())
+	aPath := mustWriteFile(t, filepath.Join(root, "a.txt"), "a original\n")
+	bPath := mustWriteFile(t, filepath.Join(root, "b.txt"), "b original\n")
+	client := newEditorTestClient(map[string]string{
+		aPath: "a original\n",
+		bPath: "b original\n",
+	})
+	entered := make(chan struct{})
+	var rollbackCtxErr error
+	var rollbackHadDeadline bool
+	client.writeCtxFn = func(ctx context.Context, call int, req sdk.WriteTextFileRequest) error {
+		switch call {
+		case 1:
+			client.applyWrite(req)
+			return nil
+		case 2:
+			close(entered)
+			<-ctx.Done()
+			return ctx.Err()
+		default:
+			rollbackCtxErr = ctx.Err()
+			_, rollbackHadDeadline = ctx.Deadline()
+			client.applyWrite(req)
+			return nil
+		}
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go func() {
+		select {
+		case <-entered:
+			cancel()
+		case <-ctx.Done():
+		}
+	}()
+	fio := newEditorTestIO(t, client, root)
+	toolDef := newEditorMutateTool(t, root, fio, true)
+
+	got := runEditorMutate(ctx, t, toolDef, map[string]any{
+		"operations": []any{
+			replaceOperation("a.txt", "a original", "A ORIGINAL"),
+			replaceOperation("b.txt", "b original", "B ORIGINAL"),
+		},
+	})
+	if got.OperationsFailed != 1 || got.OperationsApplied != 0 {
+		t.Fatalf("mutate result = %#v, want one failure and nothing applied", got)
+	}
+	if got.OperationsRolledBack != 2 {
+		t.Errorf("OperationsRolledBack = %d, want 2", got.OperationsRolledBack)
+	}
+	if !strings.Contains(got.Output, context.Canceled.Error()) {
+		t.Errorf("Output = %q, want the cancellation error", got.Output)
+	}
+	if strings.Contains(got.Output, "inconsistent state") {
+		t.Errorf("Output = %q, want clean rollback after cancellation", got.Output)
+	}
+	if strings.Contains(got.Output, "rollback failed") {
+		t.Errorf("Output = %q, want rollback to survive cancellation", got.Output)
+	}
+	if len(client.writes) != 3 {
+		t.Fatalf("client writes = %d, want a commit, blocked b, rollback a", len(client.writes))
+	}
+	if rollbackCtxErr != nil {
+		t.Errorf("rollback ctx.Err() = %v, want nil (detached context)", rollbackCtxErr)
+	}
+	if !rollbackHadDeadline {
+		t.Error("rollback ctx has no deadline, want the detached rollback timeout")
+	}
+	if client.writes[2].Path != aPath || client.writes[2].Content != "a original\n" {
+		t.Errorf("rollback write = %+v, want a restored", client.writes[2])
+	}
+	if buf := client.buffers[aPath]; buf != "a original\n" {
+		t.Errorf("a buffer = %q, want rollback to the original", buf)
+	}
+	if buf := client.buffers[bPath]; buf != "b original\n" {
+		t.Errorf("b buffer = %q, want it untouched", buf)
+	}
+	for _, path := range []string{aPath, bPath} {
+		if got := readEditorDiskFile(t, path); !strings.Contains(got, "original") {
+			t.Errorf("disk %s = %q, want it untouched", path, got)
+		}
+	}
+}
+
 func TestMutateThroughEditorCreatesNewFile(t *testing.T) {
 	t.Run("create routes through write_text_file", func(t *testing.T) {
 		root := mustEvalSymlinks(t, t.TempDir())
@@ -285,6 +431,18 @@ func TestMutateThroughEditorCreatesNewFile(t *testing.T) {
 		}
 		if !strings.Contains(got.Output, "create it manually") {
 			t.Errorf("Output = %q, want manual-create guidance", got.Output)
+		}
+		if !strings.Contains(got.Output, "cannot create new files") {
+			t.Errorf("Output = %q, want the client create error", got.Output)
+		}
+		if strings.Contains(got.Output, "inconsistent state") {
+			t.Errorf("Output = %q, want no inconsistent-state report for a rejected create", got.Output)
+		}
+		if len(got.Modified) != 0 {
+			t.Errorf("Modified = %v, want none", got.Modified)
+		}
+		if len(got.Paths) != 0 {
+			t.Errorf("Paths = %v, want none", got.Paths)
 		}
 	})
 }

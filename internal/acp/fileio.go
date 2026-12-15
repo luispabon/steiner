@@ -109,7 +109,7 @@ func canonicalEditorRoots(rawRoots []string) ([]string, error) {
 // adapter serves it. The decision is local filesystem resolution only; it
 // makes no client call, so an unserved path stays on local disk. Existing
 // directories, special files, dangling symlinks, symlinks that resolve outside
-// every root, and paths under a root's .steiner state directory stay local.
+// every root, and paths under any root's .steiner state directory stay local.
 func (e *editorFileIO) route(path string) (string, bool) {
 	if !filepath.IsAbs(path) {
 		return "", false
@@ -125,16 +125,27 @@ func (e *editorFileIO) route(path string) (string, bool) {
 	} else if !errors.Is(statErr, os.ErrNotExist) {
 		return "", false
 	}
+	// A path under any configured root's .steiner directory stays local, even
+	// when another root also contains it (for example a nested extra root).
+	for _, root := range e.roots {
+		if !tool.PathWithinRoot(root, canonical) {
+			continue
+		}
+		rel, relErr := filepath.Rel(root, canonical)
+		if relErr != nil {
+			continue
+		}
+		if rel == ".steiner" || strings.HasPrefix(rel, ".steiner"+string(filepath.Separator)) {
+			return "", false
+		}
+	}
 	for _, root := range e.roots {
 		if !tool.PathWithinRoot(root, canonical) {
 			continue
 		}
 		rel, relErr := filepath.Rel(root, canonical)
 		if relErr != nil || rel == "." {
-			return "", false
-		}
-		if rel == ".steiner" || strings.HasPrefix(rel, ".steiner"+string(filepath.Separator)) {
-			return "", false
+			continue
 		}
 		return canonical, true
 	}
@@ -180,15 +191,19 @@ type editorFileState struct {
 }
 
 // WriteFile revalidates the editor buffer against w.Expected before writing
-// w.Content through fs/write_text_file. A mismatch returns an error wrapping
+// w.Content through fs/write_text_file. A mismatch returns an error whose
+// message is "file changed in editor; retry" and that wraps
 // builtin.ErrFileChanged, which the mutate commit treats as a known no-write.
-// The ACP client protocol carries no file mode, so w.Mode is not applied and
-// the editor decides permissions. Any client error is returned wrapped and
-// never falls back to local disk.
+// A routing failure, revalidation read failure, or rejected create has no
+// editor write effect and wraps builtin.ErrFileNotWritten. A failed write
+// request for an existing file stays uncertain because the editor may have
+// applied it before reporting the error. The ACP client protocol carries no
+// file mode, so w.Mode is not applied and the editor decides permissions. Any
+// client error is returned wrapped and never falls back to local disk.
 func (e *editorFileIO) WriteFile(ctx context.Context, w builtin.FileWrite) error {
 	canonical, ok := e.route(w.Path)
 	if !ok {
-		return fmt.Errorf("editor write %q: path is not served by the editor", w.Path)
+		return fmt.Errorf("editor write %q: path is not served by the editor: %w", w.Path, builtin.ErrFileNotWritten)
 	}
 	current, err := e.readForCommit(ctx, canonical)
 	if err != nil {
@@ -204,9 +219,11 @@ func (e *editorFileIO) WriteFile(ctx context.Context, w builtin.FileWrite) error
 	}); err != nil {
 		if !w.ExpectedExists {
 			// ACP has no create-file capability, so a client that cannot create
-			// files fails here. Manual checklist item: confirm with the user that
-			// creating the file themselves and retrying works.
-			return fmt.Errorf("editor create %q: %w (if the editor cannot create new files, create it manually and retry)", w.Path, err)
+			// files fails here. A rejected create leaves no committed buffer to
+			// roll back, so it is a known no-write. Manual checklist item:
+			// confirm with the user that creating the file themselves and
+			// retrying works.
+			return fmt.Errorf("editor create %q: %w: %w (if the editor cannot create new files, create it manually and retry)", w.Path, err, builtin.ErrFileNotWritten)
 		}
 		return fmt.Errorf("editor write %q: %w", w.Path, err)
 	}
@@ -224,20 +241,28 @@ func (e *editorFileIO) readForCommit(ctx context.Context, canonical string) (edi
 		if isEditorResourceNotFound(err) {
 			return editorFileState{}, nil
 		}
-		return editorFileState{}, fmt.Errorf("editor re-read %q: %w", canonical, err)
+		return editorFileState{}, fmt.Errorf("editor re-read %q: %w: %w", canonical, err, builtin.ErrFileNotWritten)
 	}
 	return editorFileState{exists: true, content: []byte(resp.Content)}, nil
 }
+
+// editorFileChangedError reports a commit revalidation conflict with the
+// client-facing wording while still matching builtin.ErrFileChanged.
+type editorFileChangedError struct{}
+
+func (editorFileChangedError) Error() string { return "file changed in editor; retry" }
+
+func (editorFileChangedError) Unwrap() error { return builtin.ErrFileChanged }
 
 // verifyEditorExpected checks the observed editor state against the content
 // the caller planned against. When the caller expected no file, any existing
 // file is a conflict even when its content is empty.
 func verifyEditorExpected(w builtin.FileWrite, current editorFileState) error {
 	if current.exists != w.ExpectedExists {
-		return fmt.Errorf("editor write %q: %w", w.Path, builtin.ErrFileChanged)
+		return editorFileChangedError{}
 	}
 	if current.exists && !bytes.Equal(current.content, w.Expected) {
-		return fmt.Errorf("editor write %q: %w", w.Path, builtin.ErrFileChanged)
+		return editorFileChangedError{}
 	}
 	return nil
 }

@@ -77,8 +77,9 @@ func (p *mutatePlanner) commit() (dirtyPaths []string, failure mutateCommitFailu
 		failed := mutateCommitFailure{op: opType, path: state.displayPath}
 		rollbackEntries := committed
 		// A non-conflict committer error leaves this write uncertain; try to
-		// restore the entry too. ErrFileChanged is a known no-write.
-		if attempted && !errors.Is(writeErr, ErrFileChanged) {
+		// restore the entry too. ErrFileChanged and ErrFileNotWritten are known
+		// no-writes.
+		if attempted && !errors.Is(writeErr, ErrFileChanged) && !errors.Is(writeErr, ErrFileNotWritten) {
 			rollbackEntries = append(rollbackEntries, &mutateCommitted{snapshot: snapshot, routed: routed, written: written, uncertain: true})
 		}
 		rollbackCtx, cancel := context.WithTimeout(context.WithoutCancel(p.context()), mutateRollbackTimeout)
