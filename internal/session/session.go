@@ -53,6 +53,13 @@ type Session struct {
 	// a resumed session keeps its prompt-cache age. Nil on records written
 	// before this field existed.
 	LastMainRequest *LastMainRequest `json:"last_main_request,omitempty"`
+	// ThreadID groups this session with every other record belonging to the same
+	// thread. Empty on records written before this field existed, where the
+	// session's own ID is its thread.
+	ThreadID string `json:"thread_id,omitempty"`
+	// ProjectRoot is the project directory the session ran in. Empty on records
+	// written before this field existed.
+	ProjectRoot string `json:"project_root,omitempty"`
 }
 
 // StartDate is a session's recorded start date, stored as rendered parts
@@ -130,6 +137,15 @@ func (s Session) CacheKey() string {
 	return s.ID
 }
 
+// effectiveThreadID returns the thread a record belongs to: its stored thread
+// ID, or its own record ID for records written before ThreadID existed.
+func effectiveThreadID(id, threadID string) string {
+	if threadID != "" {
+		return threadID
+	}
+	return id
+}
+
 // IndexEntry is a lightweight version of Session without Lineage for index listings.
 type IndexEntry struct {
 	ID        string    `json:"id"`
@@ -138,6 +154,10 @@ type IndexEntry struct {
 	Title     string    `json:"title"`
 	Model     string    `json:"model"`
 	Group     string    `json:"group,omitempty"`
+	// ThreadID mirrors Session.ThreadID so a listing can group records by thread.
+	ThreadID string `json:"thread_id,omitempty"`
+	// ProjectRoot mirrors Session.ProjectRoot so a listing can filter by project.
+	ProjectRoot string `json:"project_root,omitempty"`
 }
 
 // generateID creates a random hex ID.
