@@ -493,6 +493,105 @@ func TestTranslateToolCallStartedBoundsRawInput(t *testing.T) {
 	}
 }
 
+func TestBoundRawInputSearchBoundPreservesResult(t *testing.T) {
+	values := []string{
+		strings.Repeat("a", maxToolResultBytes),
+		strings.Repeat(`\"`, maxToolResultBytes/2),
+		strings.Repeat("\x01", maxToolResultBytes/2),
+		strings.Repeat("é", maxToolResultBytes),
+		strings.Repeat("界", maxToolResultBytes),
+	}
+	for _, value := range values {
+		t.Run(value[:min(len(value), 8)], func(t *testing.T) {
+			args := map[string]any{"s": value}
+			data, err := json.Marshal(args)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(data) <= maxToolResultBytes {
+				return
+			}
+			text := string(data)
+			runes := []rune(text)
+			low, high := 0, len(runes)
+			for low < high {
+				middle := low + (high-low+1)/2
+				candidate, err := json.Marshal(string(runes[:middle]) + toolResultTruncationNote)
+				if err == nil && len(candidate) <= maxToolResultBytes {
+					low = middle
+				} else {
+					high = middle - 1
+				}
+			}
+			want := string(runes[:low]) + toolResultTruncationNote
+			if got := boundRawInput(args); got != want {
+				t.Errorf("boundRawInput() = %#v, want %q", got, want)
+			}
+		})
+	}
+}
+
+func TestToolCallTitleAndLocationsAreBounded(t *testing.T) {
+	longTitle := strings.Repeat("界", maxToolCallTitleBytes)
+	paths := make([]any, maxToolLocations+2)
+	for i := range paths {
+		paths[i] = strings.Repeat("p", maxToolLocationPathBytes+1)
+	}
+	paths[1] = "ordinary.go"
+	args := map[string]any{"command": longTitle, "files": paths}
+	update, ok := translateToolEvent(output.NewToolCallStartedEvent(1, "bash", "call-bounds", args))
+	if !ok {
+		t.Fatal("translateToolEvent() ok = false, want true")
+	}
+	encoded, err := json.Marshal(update)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(update.ToolCall.Title) > maxToolCallTitleBytes {
+		t.Errorf("title bytes = %d, want <= %d", len(update.ToolCall.Title), maxToolCallTitleBytes)
+	}
+	if !strings.HasPrefix(update.ToolCall.Title, "bash ") || !strings.HasSuffix(update.ToolCall.Title, toolTitleTruncationSuffix) {
+		t.Errorf("title = %q, want tool prefix and truncation suffix", update.ToolCall.Title)
+	}
+	if !utf8.ValidString(update.ToolCall.Title) {
+		t.Errorf("title is not valid UTF-8")
+	}
+	if len(encoded) > maxToolResultBytes+2048+maxToolLocations*(maxToolLocationPathBytes+64) {
+		t.Errorf("encoded update bytes = %d, title metadata was not bounded", len(encoded))
+	}
+	locations := update.ToolCall.Locations
+	if len(locations) > maxToolLocations {
+		t.Fatalf("locations = %d, want <= %d", len(locations), maxToolLocations)
+	}
+	if len(locations) != 1 || locations[0].Path != "ordinary.go" {
+		t.Errorf("locations = %#v, want the ordinary path only", locations)
+	}
+
+	manyPaths := make([]any, maxToolLocations+3)
+	for i := range manyPaths {
+		manyPaths[i] = strings.Repeat("x", maxToolLocationPathBytes-1) + string(rune('a'+i))
+	}
+	many, ok := translateToolEvent(output.NewToolCallStartedEvent(1, "read", "call-many", map[string]any{"files": manyPaths}))
+	if !ok {
+		t.Fatal("translateToolEvent() ok = false, want true")
+	}
+	encoded, err = json.Marshal(many)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(many.ToolCall.Locations) != maxToolLocations {
+		t.Errorf("locations = %d, want %d", len(many.ToolCall.Locations), maxToolLocations)
+	}
+	if len(encoded) > maxToolResultBytes+2048+maxToolLocations*(maxToolLocationPathBytes+64) {
+		t.Errorf("encoded update bytes = %d, location metadata was not bounded", len(encoded))
+	}
+	for i, location := range many.ToolCall.Locations {
+		if location.Path != manyPaths[i] {
+			t.Errorf("location %d path = %q, want %q", i, location.Path, manyPaths[i])
+		}
+	}
+}
+
 func TestTranslateToolCallStartedOmitsUnencodableRawInput(t *testing.T) {
 	update, ok := translateToolEvent(output.NewToolCallStartedEvent(1, "bash", "call-1", map[string]any{"c": make(chan int)}))
 	if !ok {

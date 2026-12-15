@@ -14,8 +14,12 @@ import (
 )
 
 const (
-	maxToolResultBytes       = 16 * 1024
-	toolResultTruncationNote = "\n\n[output truncated: exceeded 16 KiB limit]"
+	maxToolResultBytes        = 16 * 1024
+	maxToolCallTitleBytes     = 256
+	maxToolLocations          = 8
+	maxToolLocationPathBytes  = 1024
+	toolResultTruncationNote  = "\n\n[output truncated: exceeded 16 KiB limit]"
+	toolTitleTruncationSuffix = "…"
 )
 
 var defaultPrimaryArgumentKeys = []string{
@@ -195,9 +199,24 @@ func toolCallTitle(tool string, args map[string]any) string {
 	}
 	primary := primaryToolArgument(tool, args)
 	if primary == "" {
-		return name
+		return boundToolCallTitle(name, 0)
 	}
-	return name + " " + primary
+	return boundToolCallTitle(name+" "+primary, len(name)+1)
+}
+
+func boundToolCallTitle(title string, requiredPrefixBytes int) string {
+	if len(title) <= maxToolCallTitleBytes {
+		return title
+	}
+	budget := maxToolCallTitleBytes - len(toolTitleTruncationSuffix)
+	if requiredPrefixBytes > budget {
+		requiredPrefixBytes = budget
+	}
+	cut := budget
+	for cut > requiredPrefixBytes && !utf8.RuneStart(title[cut]) {
+		cut--
+	}
+	return title[:cut] + toolTitleTruncationSuffix
 }
 
 func primaryToolArgument(tool string, args map[string]any) string {
@@ -317,9 +336,15 @@ func toolLocations(tool string, args map[string]any) []sdk.ToolCallLocation {
 	if len(paths.values) == 0 {
 		return nil
 	}
-	locations := make([]sdk.ToolCallLocation, len(paths.values))
-	for i, path := range paths.values {
-		locations[i] = sdk.ToolCallLocation{Path: path}
+	locations := make([]sdk.ToolCallLocation, 0, min(len(paths.values), maxToolLocations))
+	for _, path := range paths.values {
+		if len(path) > maxToolLocationPathBytes {
+			continue
+		}
+		locations = append(locations, sdk.ToolCallLocation{Path: path})
+		if len(locations) == maxToolLocations {
+			break
+		}
 	}
 	return locations
 }
