@@ -40,12 +40,39 @@ func buildACPE2EBinary(t *testing.T) string {
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Minute)
 	defer cancel()
-	build := exec.CommandContext(ctx, "go", "build", "-o", bin, "./cmd/steiner")
-	build.Dir = filepath.Join("..", "..")
+	build := acpBuildCommand(ctx, bin)
 	if out, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("go build ./cmd/steiner: %v\n%s", err, out)
 	}
 	return bin
+}
+
+// acpBuildCommand returns the go build command for the ACP binary. It uses the
+// host environment snapshot captured before TestMain isolated the profile, so
+// the build reuses the host Go module cache instead of creating a read-only
+// tree in the test temp root that cleanup cannot delete.
+func acpBuildCommand(ctx context.Context, bin string) *exec.Cmd {
+	build := exec.CommandContext(ctx, "go", "build", "-o", bin, "./cmd/steiner")
+	build.Dir = filepath.Join("..", "..")
+	build.Env = slices.Clone(hostEnv)
+	return build
+}
+
+// TestACPE2EBuildUsesHostEnv proves the ACP build command gets the host
+// environment snapshot rather than the test process's isolated environment.
+func TestACPE2EBuildUsesHostEnv(t *testing.T) {
+	prev := hostEnv
+	t.Cleanup(func() { hostEnv = prev })
+	hostEnv = []string{"HOME=/host/home", "GOMODCACHE=/host/modcache"}
+	t.Setenv("GOMODCACHE", "/isolated/modcache")
+
+	cmd := acpBuildCommand(t.Context(), "steiner")
+	if !slices.Equal(cmd.Env, hostEnv) {
+		t.Errorf("build env = %q, want %q", cmd.Env, hostEnv)
+	}
+	if slices.Contains(cmd.Env, "GOMODCACHE=/isolated/modcache") {
+		t.Errorf("build env = %q, want no isolated GOMODCACHE", cmd.Env)
+	}
 }
 
 // acpE2EEnv scrubs the child environment down to the home, XDG and PATH
