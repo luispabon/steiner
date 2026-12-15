@@ -125,7 +125,8 @@ func boundRawInput(args map[string]any) any {
 
 	text := string(data)
 	runes := []rune(text)
-	low, high := 0, len(runes)
+	// One byte per rune is the minimum, so the bounded search preserves its result.
+	low, high := 0, min(len(runes), maxToolResultBytes)
 	for low < high {
 		middle := low + (high-low+1)/2
 		candidate, err := json.Marshal(string(runes[:middle]) + toolResultTruncationNote)
