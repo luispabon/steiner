@@ -26,19 +26,19 @@ func TestConversationDriverStoppedRunBoundarySkipsLaterInput(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
 		name  string
-		queue func(t *testing.T, h *driverHarness)
+		queue func(h *driverHarness)
 		want  string
 	}{
 		{
 			name: "prompt",
-			queue: func(t *testing.T, h *driverHarness) {
+			queue: func(h *driverHarness) {
 				h.d.Submit("later prompt", nil, SubmitMeta{SubmissionID: "p2"})
 			},
 			want: "later prompt",
 		},
 		{
 			name: "steer",
-			queue: func(t *testing.T, h *driverHarness) {
+			queue: func(h *driverHarness) {
 				h.steers.Add(SteerMessage{ID: "s2", Text: "later steer"})
 				h.d.NotifySteer()
 			},
@@ -86,7 +86,7 @@ func TestConversationDriverStoppedRunBoundarySkipsLaterInput(t *testing.T) {
 				t.Fatal("stopped run context was not canceled")
 			}
 
-			tt.queue(t, h)
+			tt.queue(h)
 			call.out = DriverRunOutput{Conversation: call.in.Conversation, StopReason: StopReasonCancelled}
 			release()
 
