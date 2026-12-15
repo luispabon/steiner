@@ -33,6 +33,9 @@ type UserInputEvent struct {
 	Content string       `json:"content"`
 	Mode    string       `json:"mode,omitempty"`
 	Images  []ImageBlock `json:"images,omitempty"`
+	// SubmissionID correlates the input with the submission record of a host
+	// that tracks one. Empty for input the host does not track.
+	SubmissionID string `json:"submission_id,omitempty"`
 }
 
 // RunStartedEvent marks the start of a top-level run or compaction flow.
@@ -57,6 +60,9 @@ type RunFinishedEvent struct {
 type SteerReceivedEvent struct {
 	Text   string       `json:"text"`
 	Images []ImageBlock `json:"images,omitempty"`
+	// SubmissionIDs correlate the consumed items with the submission records of
+	// a host that tracks them, in delivery order. Empty IDs are omitted.
+	SubmissionIDs []string `json:"submission_ids,omitempty"`
 }
 
 // ImageDeliveryFailedEvent is the payload for EventTypeImageDeliveryFailed. It
@@ -149,10 +155,17 @@ func stopReasonSummary(reason string, turn int) (string, string) {
 
 // NewUserInputEvent creates a new user input event.
 func NewUserInputEvent(content, mode string, images []ImageBlock) Event {
+	return NewUserInputEventWithSubmission(content, mode, images, "")
+}
+
+// NewUserInputEventWithSubmission creates a user input event that acknowledges
+// the host submission it consumed. An empty submissionID omits the field.
+func NewUserInputEventWithSubmission(content, mode string, images []ImageBlock, submissionID string) Event {
 	return newEvent(EventTypeUserInput, UserInputEvent{
-		Content: content,
-		Mode:    mode,
-		Images:  images,
+		Content:      content,
+		Mode:         mode,
+		Images:       images,
+		SubmissionID: submissionID,
 	})
 }
 
@@ -183,7 +196,14 @@ func NewRunFinishedEvent(turn int, reason, summary, nextAction string, err error
 
 // NewSteerReceivedEvent creates an Event for a consumed steer message.
 func NewSteerReceivedEvent(text string, images []ImageBlock) Event {
-	return newEvent(EventTypeSteerReceived, SteerReceivedEvent{Text: text, Images: images})
+	return NewSteerReceivedEventWithSubmissions(text, images, nil)
+}
+
+// NewSteerReceivedEventWithSubmissions creates an Event for a consumed steer
+// message that acknowledges the host submissions it consumed, in delivery
+// order.
+func NewSteerReceivedEventWithSubmissions(text string, images []ImageBlock, submissionIDs []string) Event {
+	return newEvent(EventTypeSteerReceived, SteerReceivedEvent{Text: text, Images: images, SubmissionIDs: submissionIDs})
 }
 
 // NewImageDeliveryFailedEvent creates an Event for a quarantined user image

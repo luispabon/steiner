@@ -259,9 +259,14 @@ type InboxDrain struct {
 	// Wake forces another turn after a complete assistant-only turn.
 	Wake bool
 	// UserText is the user-typed text carried by Message; with Images it is
-	// the SteerReceived payload. Empty text emits no event.
+	// the SteerReceived payload. Empty text emits no event on its own.
 	UserText string
 	// Images are the image blocks attached to UserText, carried into the
 	// SteerReceived payload for the UI to render.
 	Images []ImageBlock
+	// SubmissionIDs are the submission IDs of the items this delivery
+	// consumed, in merged order with empty IDs left out. They acknowledge the
+	// submissions a host tracks; a delivery with IDs but no text still emits
+	// its event.
+	SubmissionIDs []string
 }

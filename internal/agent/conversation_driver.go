@@ -81,6 +81,10 @@ type SubmitMeta struct {
 	// text. When any queued prompt carries blocks they replace the blocks
 	// PrepareTurn computed for the same delivery.
 	SkillBlocks []string
+	// SubmissionID correlates the prompt with the host's own submission
+	// record. A non-empty ID makes the driver emit a user input event when the
+	// prompt is consumed; empty keeps the host's existing rendering.
+	SubmissionID string
 }
 
 // DriverOptions configures a ConversationDriver.
@@ -302,7 +306,8 @@ func (d *ConversationDriver) step(ctx context.Context) bool {
 		// below still settles or starts on whatever is left.
 		return d.notReadyLocked(ctx, between)
 	}
-	drain, steer := d.drainItemsLocked(parts)
+	result := d.drainItemsLocked(parts)
+	drain := result.drain
 	if drain.Message == nil {
 		// The wake item was taken back between the check and the drain.
 		d.settleLocked()
@@ -316,11 +321,7 @@ func (d *ConversationDriver) step(ctx context.Context) bool {
 		return d.saveAndUnlock(ctx, false)
 	}
 	d.appendLocked(*drain.Message)
-	if steer.Text != "" {
-		// A steer that starts a sequence never passes the runner's boundary
-		// drain, so announce it here for the UI to render.
-		d.pendingEvents = append(d.pendingEvents, output.NewSteerReceivedEvent(steer.Text, outputImageBlocks(steer.Images)))
-	}
+	d.announceConsumedLocked(result)
 	d.state = DriverGenerating
 	d.epoch++
 	runCtx, cancel := context.WithCancel(ctx)
@@ -354,6 +355,28 @@ func (d *ConversationDriver) step(ctx context.Context) bool {
 	cancel()
 	d.finish(ctx, out, err)
 	return true
+}
+
+// announceConsumedLocked queues the acknowledgements for the items a drain
+// consumed: a user input event per tracked prompt and a steer received event
+// for the steers that started the sequence. The caller must hold d.mu.
+func (d *ConversationDriver) announceConsumedLocked(result drainResult) {
+	for _, prompt := range result.prompts {
+		if prompt.ID == "" {
+			continue
+		}
+		// The host tracks this submission, so acknowledge it now that the
+		// prompt is consumed. Untracked prompts render on submit instead, and
+		// the driver knows no UI mode, so these events omit it.
+		d.pendingEvents = append(d.pendingEvents,
+			output.NewUserInputEventWithSubmission(prompt.Text, "", outputImageBlocks(prompt.Images), prompt.ID))
+	}
+	if result.steer.Text != "" || len(result.steerIDs) > 0 {
+		// A steer that starts a sequence never passes the runner's boundary
+		// drain, so announce it here for the UI to render.
+		d.pendingEvents = append(d.pendingEvents,
+			output.NewSteerReceivedEventWithSubmissions(result.steer.Text, outputImageBlocks(result.steer.Images), result.steerIDs))
+	}
 }
 
 // saveRequiredImageDelivery persists the checkpoint a pending image delivery

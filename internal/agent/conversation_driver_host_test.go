@@ -3,11 +3,50 @@ package agent
 import (
 	"context"
 	"fmt"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/luispabon/steiner/internal/output"
 )
+
+// drainEvents collects every event the driver emitted once its loop has joined.
+func (h *driverHarness) drainEvents() []output.Event {
+	h.t.Helper()
+	var events []output.Event
+	for {
+		select {
+		case e := <-h.events:
+			events = append(events, e)
+		default:
+			return events
+		}
+	}
+}
+
+// userInputEvents returns the user input payloads among events, in order.
+func userInputEvents(events []output.Event) []output.UserInputEvent {
+	var payloads []output.UserInputEvent
+	for _, e := range events {
+		if p, ok := e.Payload.(output.UserInputEvent); ok {
+			payloads = append(payloads, p)
+		}
+	}
+	return payloads
+}
+
+// steerReceivedEvents returns the steer received payloads among events, in
+// order.
+func steerReceivedEvents(events []output.Event) []output.SteerReceivedEvent {
+	var payloads []output.SteerReceivedEvent
+	for _, e := range events {
+		if p, ok := e.Payload.(output.SteerReceivedEvent); ok {
+			payloads = append(payloads, p)
+		}
+	}
+	return payloads
+}
 
 func TestConversationDriverSubmitSkillBlocks(t *testing.T) {
 	t.Parallel()
@@ -126,6 +165,157 @@ func TestConversationDriverPromptStartedSequenceDoesNotAnnouncePrompt(t *testing
 			return
 		}
 	}
+}
+
+func TestConversationDriverPromptStartAcknowledgesSubmissionIDs(t *testing.T) {
+	t.Parallel()
+	h := newDriverHarness(t, nil, nil)
+	h.d.Submit("first", nil, SubmitMeta{SubmissionID: "sub-1"})
+	h.d.Submit("second", nil, SubmitMeta{SubmissionID: "sub-2"})
+	h.start()
+
+	h.nextRun().finish()
+	h.waitQuiescent()
+	h.closeDriver()
+	events := h.drainEvents()
+
+	inputs := userInputEvents(events)
+	if len(inputs) != 2 {
+		t.Fatalf("user input events = %+v, want one per consumed submission", inputs)
+	}
+	for i, want := range []output.UserInputEvent{{Content: "first", SubmissionID: "sub-1"}, {Content: "second", SubmissionID: "sub-2"}} {
+		if inputs[i].SubmissionID != want.SubmissionID || inputs[i].Content != want.Content {
+			t.Errorf("user input event %d = %+v, want id %q content %q", i, inputs[i], want.SubmissionID, want.Content)
+		}
+	}
+	if steers := steerReceivedEvents(events); len(steers) != 0 {
+		t.Fatalf("steer events = %+v, want none for a prompt-only start", steers)
+	}
+}
+
+func TestConversationDriverPromptWithoutSubmissionIDEmitsNoUserInput(t *testing.T) {
+	t.Parallel()
+	h := newDriverHarness(t, nil, nil)
+	h.start()
+
+	h.d.Submit("typed", nil, SubmitMeta{})
+	h.nextRun().finish()
+	h.waitQuiescent()
+	h.closeDriver()
+
+	if inputs := userInputEvents(h.drainEvents()); len(inputs) != 0 {
+		t.Fatalf("user input events = %+v, want none: the UI renders untracked prompts", inputs)
+	}
+}
+
+func TestConversationDriverSharedStartAcknowledgesEachItemOnce(t *testing.T) {
+	t.Parallel()
+	h := newDriverHarness(t, nil, nil)
+	h.d.Submit("typed prompt", nil, SubmitMeta{SubmissionID: "prompt-1"})
+	h.steers.Add(SteerMessage{Text: "steer text", ID: "steer-1"})
+	h.start()
+
+	call := h.nextRun()
+	last := call.in.Conversation[len(call.in.Conversation)-1]
+	if !strings.Contains(last.Content, "typed prompt") || !strings.Contains(last.Content, "steer text") {
+		t.Fatalf("delivered content = %q, want prompt and steer", last.Content)
+	}
+	call.finish()
+	h.waitQuiescent()
+	h.closeDriver()
+	events := h.drainEvents()
+
+	inputs := userInputEvents(events)
+	if len(inputs) != 1 || inputs[0].SubmissionID != "prompt-1" {
+		t.Fatalf("user input events = %+v, want the prompt acknowledged once", inputs)
+	}
+	steers := steerReceivedEvents(events)
+	if len(steers) != 1 {
+		t.Fatalf("steer events = %+v, want one for the steer that started the run", steers)
+	}
+	if !slices.Equal(steers[0].SubmissionIDs, []string{"steer-1"}) {
+		t.Fatalf("steer submission ids = %v, want the steer alone so nothing is acknowledged twice", steers[0].SubmissionIDs)
+	}
+}
+
+func TestConversationDriverImageOnlySteerStartAcknowledgesSubmissionID(t *testing.T) {
+	t.Parallel()
+	h := newDriverHarness(t, nil, nil)
+	h.start()
+
+	h.steers.Add(SteerMessage{ID: "steer-1", Images: []ImageBlock{{MediaType: "image/png", Data: "steer-image-data"}}})
+	h.d.NotifySteer()
+	h.nextRun().finish()
+	h.waitQuiescent()
+	h.closeDriver()
+
+	steers := steerReceivedEvents(h.drainEvents())
+	if len(steers) != 1 {
+		t.Fatalf("steer events = %+v, want one for an image-only steer that started the run", steers)
+	}
+	if steers[0].Text != "" {
+		t.Errorf("Text = %q, want empty", steers[0].Text)
+	}
+	if !slices.Equal(steers[0].SubmissionIDs, []string{"steer-1"}) {
+		t.Errorf("SubmissionIDs = %v, want [steer-1]", steers[0].SubmissionIDs)
+	}
+	if len(steers[0].Images) != 1 {
+		t.Errorf("Images = %+v, want the steer image", steers[0].Images)
+	}
+}
+
+func TestConversationDriverBoundaryDrainCarriesSubmissionIDsInMergedOrder(t *testing.T) {
+	t.Parallel()
+	h := newDriverHarness(t, nil, nil)
+	h.start()
+
+	h.d.Submit("go", nil, SubmitMeta{})
+	call := h.nextRun()
+	h.d.Submit("later prompt", nil, SubmitMeta{SubmissionID: "prompt-2"})
+	h.d.Submit("untracked prompt", nil, SubmitMeta{})
+	h.steers.Add(SteerMessage{Text: "later steer", ID: "steer-2"})
+	h.steers.Add(SteerMessage{Text: "untracked steer"})
+
+	drain := call.in.DrainInbox()
+	if drain.Message == nil {
+		t.Fatal("drain delivered no message")
+	}
+	if want := []string{"prompt-2", "steer-2"}; !slices.Equal(drain.SubmissionIDs, want) {
+		t.Fatalf("drain submission ids = %v, want %v with untracked items left out", drain.SubmissionIDs, want)
+	}
+	if !strings.Contains(drain.Message.Content, "later prompt") || !strings.Contains(drain.Message.Content, "later steer") {
+		t.Fatalf("drained content = %q, want prompt and steer", drain.Message.Content)
+	}
+	call.finish()
+	h.waitQuiescent()
+	h.closeDriver()
+
+	// A boundary delivery is acknowledged by the runner's steer received event,
+	// never early by the driver.
+	if inputs := userInputEvents(h.drainEvents()); len(inputs) != 0 {
+		t.Fatalf("user input events = %+v, want none before the delivery is consumed", inputs)
+	}
+}
+
+func TestConversationDriverCompletionOnlyDrainCarriesNoSubmissionIDs(t *testing.T) {
+	t.Parallel()
+	h := newDriverHarness(t, nil, nil)
+	h.bg.setPending("a")
+	h.start()
+
+	h.d.Submit("go", nil, SubmitMeta{})
+	call := h.nextRun()
+	h.d.DeliverCompletions([]SubAgentCompletion{completionFor(1, "a")})
+
+	drain := call.in.DrainInbox()
+	if drain.Message == nil {
+		t.Fatal("drain delivered no message")
+	}
+	if len(drain.SubmissionIDs) != 0 {
+		t.Fatalf("drain submission ids = %v, want none for a completion-only delivery", drain.SubmissionIDs)
+	}
+	call.finish()
+	h.waitQuiescent()
 }
 
 func TestConversationDriverBusyDuringSettlingSave(t *testing.T) {

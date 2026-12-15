@@ -212,6 +212,45 @@ func TestDelegationOccurrenceOmitsEmptyCallAndBatch(t *testing.T) {
 	}
 }
 
+func TestConsumptionEventsCarrySubmissionIDs(t *testing.T) {
+	t.Run("user input omits an empty submission id", func(t *testing.T) {
+		data, err := json.Marshal(NewUserInputEvent("hello", "exec", nil))
+		if err != nil {
+			t.Fatalf("marshal event: %v", err)
+		}
+		if strings.Contains(string(data), "submission") {
+			t.Errorf("event JSON = %s, want no submission key", data)
+		}
+	})
+	t.Run("user input includes the submission id", func(t *testing.T) {
+		data, err := json.Marshal(NewUserInputEventWithSubmission("hello", "", nil, "sub-1"))
+		if err != nil {
+			t.Fatalf("marshal event: %v", err)
+		}
+		if !strings.Contains(string(data), `"submission_id":"sub-1"`) {
+			t.Errorf("event JSON = %s, missing submission_id", data)
+		}
+	})
+	t.Run("steer received omits empty submission ids", func(t *testing.T) {
+		data, err := json.Marshal(NewSteerReceivedEvent("steer", nil))
+		if err != nil {
+			t.Fatalf("marshal event: %v", err)
+		}
+		if strings.Contains(string(data), "submission") {
+			t.Errorf("event JSON = %s, want no submission key", data)
+		}
+	})
+	t.Run("steer received includes submission ids in order", func(t *testing.T) {
+		data, err := json.Marshal(NewSteerReceivedEventWithSubmissions("", nil, []string{"sub-1", "sub-2"}))
+		if err != nil {
+			t.Fatalf("marshal event: %v", err)
+		}
+		if !strings.Contains(string(data), `"submission_ids":["sub-1","sub-2"]`) {
+			t.Errorf("event JSON = %s, want ordered submission ids", data)
+		}
+	})
+}
+
 func TestSteerReceivedEventIncludesImages(t *testing.T) {
 	event := NewSteerReceivedEvent("see [Image 1]", []ImageBlock{{
 		ID:        "img-1",

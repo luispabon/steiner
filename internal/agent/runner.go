@@ -95,8 +95,8 @@ func (r *Runner) run(ctx context.Context, req RunRequest) (RunState, error) {
 					}
 				}
 			}
-			if drain.UserText != "" {
-				emitEvent(req.Events, output.NewSteerReceivedEvent(drain.UserText, outputImageBlocks(drain.Images)))
+			if drain.UserText != "" || len(drain.SubmissionIDs) > 0 {
+				emitEvent(req.Events, output.NewSteerReceivedEventWithSubmissions(drain.UserText, outputImageBlocks(drain.Images), drain.SubmissionIDs))
 			}
 		}
 		if outcome.Error != nil {

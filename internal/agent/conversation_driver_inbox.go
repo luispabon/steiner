@@ -19,7 +19,7 @@ func (d *ConversationDriver) Submit(text string, images []ImageBlock, meta Submi
 		d.unlockEmit()
 		return
 	}
-	d.users = append(d.users, SteerMessage{Text: text, Images: images})
+	d.users = append(d.users, SteerMessage{Text: text, Images: images, ID: meta.SubmissionID})
 	for _, block := range meta.SkillBlocks {
 		if !slices.Contains(d.userBlocks, block) {
 			d.userBlocks = append(d.userBlocks, block)
@@ -142,22 +142,33 @@ func (d *ConversationDriver) processSteersLocked(steers []SteerMessage) []SteerM
 // other inbox access, and Pending is read after MarkDelivered so an agent
 // whose result is in this message is never also listed as pending.
 func (d *ConversationDriver) drainLocked(prefix DeliveryParts) InboxDrain {
-	drain, _ := d.drainItemsLocked(prefix)
-	return drain
+	return d.drainItemsLocked(prefix).drain
 }
 
-// drainItemsLocked is drainLocked that also returns the steers taken from the
-// queue, for hosts that must announce them.
-func (d *ConversationDriver) drainItemsLocked(prefix DeliveryParts) (InboxDrain, SteerMessage) {
-	items, blocks, steers, completions := d.takeInboxLocked()
-	if len(items) == 0 && len(completions) == 0 {
-		return InboxDrain{}, SteerMessage{}
+// drainResult is one drain's delivery plus what its hosts acknowledge: the
+// prompts through a user input event and the steers through a steer received
+// event, so no consumed item is acknowledged twice.
+type drainResult struct {
+	drain    InboxDrain
+	steer    SteerMessage
+	prompts  []SteerMessage
+	steerIDs []string
+}
+
+// drainItemsLocked is drainLocked that also returns the items to announce.
+func (d *ConversationDriver) drainItemsLocked(prefix DeliveryParts) drainResult {
+	prompts, blocks, steers, completions := d.takeInboxLocked()
+	if len(prompts) == 0 && len(steers) == 0 && len(completions) == 0 {
+		return drainResult{}
 	}
 
+	items := make([]SteerMessage, 0, len(prompts)+len(steers))
+	items = append(items, prompts...)
+	items = append(items, steers...)
 	parts, wake := d.deliveryPartsLocked(prefix, items, blocks, completions)
 	msg, ok := BuildDeliveryMessage(parts)
 	if !ok {
-		return InboxDrain{}, SteerMessage{}
+		return drainResult{}
 	}
 	if len(parts.Images) > 0 {
 		msg = withPendingImageDelivery(msg, pendingImageDeliveryFor(msg, items, parts))
@@ -165,25 +176,36 @@ func (d *ConversationDriver) drainItemsLocked(prefix DeliveryParts) (InboxDrain,
 	d.disarmWindowLocked()
 	d.appendDeliveredCompletions(completions)
 	steer := mergedSteerMessage(steers)
+	steerIDs := submissionIDs(steers)
 	// Images carries only the consumed steers, so the SteerReceived event the
 	// runner emits never renders a normal prompt's images. The delivery Message
 	// above still carries every image through parts.Images.
-	return InboxDrain{Message: &msg, Wake: wake, UserText: parts.UserText, Images: steer.Images}, steer
+	return drainResult{
+		drain: InboxDrain{
+			Message:       &msg,
+			Wake:          wake,
+			UserText:      parts.UserText,
+			Images:        steer.Images,
+			SubmissionIDs: append(submissionIDs(prompts), steerIDs...),
+		},
+		steer:    steer,
+		prompts:  prompts,
+		steerIDs: steerIDs,
+	}
 }
 
 // takeInboxLocked removes every buffered prompt, steer and completion from the
 // driver, applying the host's steer rewrite to the taken steers. The caller
 // must hold d.mu.
-func (d *ConversationDriver) takeInboxLocked() (items []SteerMessage, blocks []string, steers []SteerMessage, completions []SubAgentCompletion) {
-	items = d.users
+func (d *ConversationDriver) takeInboxLocked() (prompts []SteerMessage, blocks []string, steers []SteerMessage, completions []SubAgentCompletion) {
+	prompts = d.users
 	blocks = d.userBlocks
 	d.users = nil
 	d.userBlocks = nil
 	steers = d.processSteersLocked(d.opts.Steers.Drain())
-	items = append(items, steers...)
 	completions = d.completions
 	d.completions = nil
-	return items, blocks, steers, completions
+	return prompts, blocks, steers, completions
 }
 
 // deliveryPartsLocked folds the drained inbox into one delivery and reports

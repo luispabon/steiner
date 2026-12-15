@@ -99,6 +99,18 @@ func MergeSteers(steers []SteerMessage) Message {
 	return Message{Role: MessageRoleUser, Content: strings.Join(texts, "\n\n"), Images: images}
 }
 
+// submissionIDs returns the non-empty submission IDs of msgs in delivery
+// order, for acknowledging what a drain consumed.
+func submissionIDs(msgs []SteerMessage) []string {
+	var ids []string
+	for _, msg := range msgs {
+		if msg.ID != "" {
+			ids = append(ids, msg.ID)
+		}
+	}
+	return ids
+}
+
 // outputImageBlocks converts agent image blocks to the output-package mirror
 // used in event payloads. It returns nil for an empty slice.
 func outputImageBlocks(blocks []ImageBlock) []output.ImageBlock {
