@@ -8,16 +8,16 @@ import (
 )
 
 // Submit queues a user prompt. It lifts a hold and wakes the loop; the prompt
-// is delivered together with everything else buffered. Empty prompts and
-// prompts after Close are ignored.
-func (d *ConversationDriver) Submit(text string, images []ImageBlock, meta SubmitMeta) {
+// is delivered together with everything else buffered. It reports whether the
+// prompt was queued: empty prompts and prompts after Close are rejected.
+func (d *ConversationDriver) Submit(text string, images []ImageBlock, meta SubmitMeta) bool {
 	if text == "" && len(images) == 0 {
-		return
+		return false
 	}
 	d.mu.Lock()
 	if d.closing {
 		d.unlockEmit()
-		return
+		return false
 	}
 	d.users = append(d.users, SteerMessage{Text: text, Images: images, ID: meta.SubmissionID})
 	d.userBlocks = append(d.userBlocks, slices.Clone(meta.SkillBlocks))
@@ -26,6 +26,7 @@ func (d *ConversationDriver) Submit(text string, images []ImageBlock, meta Submi
 	d.resetEpisodeLocked()
 	d.unlockEmit()
 	d.signalWake()
+	return true
 }
 
 // WithdrawSubmission removes a buffered prompt or correlated steer with the

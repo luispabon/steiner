@@ -12,6 +12,11 @@ import (
 	"github.com/luispabon/steiner/internal/provider"
 )
 
+// errSubmitPromptRejected reports a correlated submission that did not enter
+// the conversation driver: empty input, a missing or replaced driver, or a
+// closing driver. Untracked submissions keep dropping refusals silently.
+var errSubmitPromptRejected = errors.New("submit prompt: the prompt was not accepted by the conversation driver")
+
 // Handle processes an interactive action. Handles SubmitPrompt, NotifySteer,
 // RecordPromptHistory, InterruptActiveRun, CancelDelegate, CancelAllDelegates,
 // ClearConversation, RequestContextReport,
@@ -35,8 +40,7 @@ func (s *Session) handleImmediateAction(ctx context.Context, action Action) (boo
 	}
 	switch a := action.(type) {
 	case SubmitPrompt:
-		s.submitPrompt(ctx, a)
-		return true, nil
+		return true, s.dispatchSubmitPrompt(ctx, a)
 	case NotifySteer:
 		s.currentDriver().NotifySteer()
 		return true, nil
@@ -87,6 +91,16 @@ func (s *Session) handleImmediateAction(ctx context.Context, action Action) (boo
 		return true, nil
 	}
 	return false, nil
+}
+
+// dispatchSubmitPrompt queues a prompt and reports an error only for a
+// correlated submission the driver did not accept, so its host stops waiting
+// for an acknowledgement. Untracked submissions keep dropping refusals.
+func (s *Session) dispatchSubmitPrompt(ctx context.Context, a SubmitPrompt) error {
+	if !s.submitPrompt(ctx, a) && a.SubmissionID != "" {
+		return errSubmitPromptRejected
+	}
+	return nil
 }
 
 func (s *Session) cancelDelegate(a CancelDelegate) error {

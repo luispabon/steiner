@@ -13,8 +13,13 @@ import (
 // submitPrompt handles a user-submitted prompt during an interactive session.
 // It records history, computes the skill blocks and, for a session's first
 // prompt, the title, then queues the prompt on the conversation driver, which
-// owns the conversation and starts the run.
-func (s *Session) submitPrompt(ctx context.Context, a SubmitPrompt) {
+// owns the conversation and starts the run. It reports whether the driver
+// queued the prompt, so Handle can refuse a correlated submission its host
+// tracks.
+func (s *Session) submitPrompt(ctx context.Context, a SubmitPrompt) bool {
+	if a.SubmissionID != "" && a.Text == "" && len(a.Images) == 0 {
+		return false
+	}
 	s.recordHistory(a.Text)
 
 	// Skill content is injected only into the newly appended user message;
@@ -23,6 +28,10 @@ func (s *Session) submitPrompt(ctx context.Context, a SubmitPrompt) {
 
 	s.mu.Lock()
 	drv := s.driver.drv
+	if drv == nil {
+		s.mu.Unlock()
+		return false
+	}
 	selectionHook := s.submitSelectionHook
 	s.mu.Unlock()
 	if selectionHook != nil {
@@ -32,7 +41,7 @@ func (s *Session) submitPrompt(ctx context.Context, a SubmitPrompt) {
 	s.mu.Lock()
 	if s.driver.drv != drv {
 		s.mu.Unlock()
-		return
+		return false
 	}
 	// The driver took the prompt, so a restored item it resends is retired here.
 	// A refusal never reaches this point and leaves the record offered.
@@ -48,10 +57,11 @@ func (s *Session) submitPrompt(ctx context.Context, a SubmitPrompt) {
 		s.driverAdmissions--
 		s.mu.Unlock()
 	}()
-	drv.Submit(a.Text, a.Images, agent.SubmitMeta{SkillBlocks: blocks, SubmissionID: a.SubmissionID})
+	accepted := drv.Submit(a.Text, a.Images, agent.SubmitMeta{SkillBlocks: blocks, SubmissionID: a.SubmissionID})
 	if admissionHook != nil {
 		admissionHook()
 	}
+	return accepted
 }
 
 // retireImageRecoveriesLocked records ids as resubmitted by the current session
