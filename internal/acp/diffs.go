@@ -42,9 +42,9 @@ func newDiffObserver(opts diffObserverOptions) *diffObserver {
 
 // FilesChanged sends one tool_call_update for callID carrying a diff entry per
 // text change. Changes with either side binary, with no text on either side,
-// or with an empty result are skipped. The sink ignores updates for call ids
-// not in flight, so a sub-agent mutate diff is dropped until child sessions
-// route child events. The update omits status and locations so the later
+// or with an empty result are skipped. The sink drops updates for call ids not
+// in flight; a child call's diff reaches its child session only when the sink
+// has a delegation tracker. The update omits status and locations so the later
 // completed update from translateToolCallFinished keeps ownership of them; the
 // update sink records this diff content so that completion update resends it
 // with the result text instead of replacing it.
@@ -70,11 +70,10 @@ func (o *diffObserver) FilesChanged(_ context.Context, callID string, changes []
 	}})
 }
 
-// trackActiveCall records an unscoped ToolCallStarted call id as in flight.
-// Scoped child-agent events are dropped by processEvent, so they are never
-// tracked here and their mutate diffs are dropped.
+// trackActiveCall records a ToolCallStarted call id as in flight, with the child
+// agent that owns it ("" for the parent).
 func (s *updateSink) trackActiveCall(event output.Event) {
-	if event.Scope.AgentID != "" || event.Type != output.EventTypeToolCallStarted {
+	if event.Type != output.EventTypeToolCallStarted {
 		return
 	}
 	payload, ok := event.Payload.(output.ToolCallStartedEvent)
@@ -82,21 +81,22 @@ func (s *updateSink) trackActiveCall(event output.Event) {
 		return
 	}
 	id := sdk.ToolCallId(payload.CallID)
+	agentID := strings.TrimSpace(event.Scope.AgentID)
 	s.diffMu.Lock()
 	defer s.diffMu.Unlock()
 	if s.ctx.Err() != nil {
 		return
 	}
 	if s.activeCalls == nil {
-		s.activeCalls = make(map[sdk.ToolCallId]struct{})
+		s.activeCalls = make(map[sdk.ToolCallId]string)
 	}
-	s.activeCalls[id] = struct{}{}
+	s.activeCalls[id] = agentID
 }
 
-// releaseActiveCall forgets an unscoped ToolCallFinished call id, called by
-// the sender goroutine when completion processing reaches the call.
+// releaseActiveCall forgets a ToolCallFinished call id, called by the sender
+// goroutine when completion processing reaches the call.
 func (s *updateSink) releaseActiveCall(event output.Event) {
-	if event.Scope.AgentID != "" || event.Type != output.EventTypeToolCallFinished {
+	if event.Type != output.EventTypeToolCallFinished {
 		return
 	}
 	payload, ok := event.Payload.(output.ToolCallFinishedEvent)
@@ -108,20 +108,41 @@ func (s *updateSink) releaseActiveCall(event output.Event) {
 	s.diffMu.Unlock()
 }
 
-// diffUpdateActive reports whether update may be sent now. Updates without
-// diff content always pass; a diff tool_call_update needs its call in flight.
-func (s *updateSink) diffUpdateActive(update *sdk.SessionUpdate) bool {
+// diffOwner reports the child agent that owns the call of update and whether
+// the call is in flight. Updates without diff content pass with owner "".
+func (s *updateSink) diffOwner(update *sdk.SessionUpdate) (string, bool) {
 	id, hasDiff := diffToolCallID(update)
 	if !hasDiff {
-		return true
+		return "", true
 	}
 	if strings.TrimSpace(string(id)) == "" {
-		return false
+		return "", false
 	}
 	s.diffMu.Lock()
 	defer s.diffMu.Unlock()
-	_, ok := s.activeCalls[id]
-	return ok
+	agentID, ok := s.activeCalls[id]
+	return agentID, ok
+}
+
+// sendQueuedUpdate sends one update the sender goroutine reached. A diff for a
+// child call goes to the child session the tracker maps the call to, and is
+// dropped once the tracker has no live occurrence for that child.
+func (s *updateSink) sendQueuedUpdate(update sdk.SessionUpdate, agentID string) {
+	id, hasDiff := diffToolCallID(&update)
+	if !hasDiff {
+		s.sendUpdate(update)
+		return
+	}
+	sessionID := s.sessionID
+	if agentID != "" {
+		target, ok := s.delegations.diffTarget(string(id), agentID)
+		if !ok {
+			return
+		}
+		sessionID = sdk.SessionId(target)
+	}
+	s.trackDiffContent(sessionID, &update)
+	s.sendUpdateTo(sessionID, update)
 }
 
 // diffToolCallID returns the call id of a tool_call_update carrying diff
@@ -147,11 +168,18 @@ func (s *updateSink) clearDiffTracking() {
 	s.diffMu.Unlock()
 }
 
-// trackDiffContent records the diff entries of a tool_call_update emitted
-// through the sink, keyed by call id. The completed update for the same call
-// resends this content because ACP replaces the tool call's Content collection
-// on every update.
-func (s *updateSink) trackDiffContent(update *sdk.SessionUpdate) {
+// diffContentKey identifies tracked diff content by session and call id. A
+// child's call ids are only unique within the child's session.
+type diffContentKey struct {
+	sessionID sdk.SessionId
+	callID    sdk.ToolCallId
+}
+
+// trackDiffContent records the diff entries of a tool_call_update sent to
+// sessionID, keyed by session and call id. The completed update for the same
+// call resends this content because ACP replaces the tool call's Content
+// collection on every update.
+func (s *updateSink) trackDiffContent(sessionID sdk.SessionId, update *sdk.SessionUpdate) {
 	if s == nil || update == nil || update.ToolCallUpdate == nil {
 		return
 	}
@@ -170,27 +198,15 @@ func (s *updateSink) trackDiffContent(update *sdk.SessionUpdate) {
 	}
 	s.diffMu.Lock()
 	if s.diffContent == nil {
-		s.diffContent = make(map[sdk.ToolCallId][]sdk.ToolCallContent)
+		s.diffContent = make(map[diffContentKey][]sdk.ToolCallContent)
 	}
-	s.diffContent[id] = diffs
+	s.diffContent[diffContentKey{sessionID: sessionID, callID: id}] = diffs
 	s.diffMu.Unlock()
 }
 
-// untrackDiffContent drops the tracked diff entry for a diff update that could
-// not be queued, for example after the sink was canceled.
-func (s *updateSink) untrackDiffContent(update *sdk.SessionUpdate) {
-	id, hasDiff := diffToolCallID(update)
-	if !hasDiff || strings.TrimSpace(string(id)) == "" {
-		return
-	}
-	s.diffMu.Lock()
-	delete(s.diffContent, id)
-	s.diffMu.Unlock()
-}
-
-// attachDiffContent prepends any tracked diff content for a completed tool
-// call to its result content and forgets the tracked entry.
-func (s *updateSink) attachDiffContent(update sdk.SessionUpdate) sdk.SessionUpdate {
+// attachDiffContent prepends any diff content tracked for a completed tool call
+// on sessionID to its result content and forgets the tracked entry.
+func (s *updateSink) attachDiffContent(sessionID sdk.SessionId, update sdk.SessionUpdate) sdk.SessionUpdate {
 	toolUpdate := update.ToolCallUpdate
 	if toolUpdate == nil {
 		return update
@@ -199,9 +215,10 @@ func (s *updateSink) attachDiffContent(update sdk.SessionUpdate) sdk.SessionUpda
 	if strings.TrimSpace(string(id)) == "" {
 		return update
 	}
+	key := diffContentKey{sessionID: sessionID, callID: id}
 	s.diffMu.Lock()
-	diffs := s.diffContent[id]
-	delete(s.diffContent, id)
+	diffs := s.diffContent[key]
+	delete(s.diffContent, key)
 	s.diffMu.Unlock()
 	if len(diffs) == 0 {
 		return update
