@@ -63,6 +63,10 @@ func (e *PathPolicyError) outsidePaths() ([]string, int) {
 type PathPolicy struct {
 	root          string
 	sandboxTmpDir string
+	// extraRoots are additional canonical allowed roots. They widen root
+	// containment checks only: relative paths still anchor to root, and plan
+	// mode, blocked paths, writable paths, and write scopes keep applying.
+	extraRoots []string
 	// virtualTmp records that the request named the virtual /tmp tree, which
 	// the sandbox rewrites to a directory inside the workspace. Exclusion
 	// checks use it to keep matching the path form the caller asked for.
@@ -225,9 +229,9 @@ func (p PathPolicy) pathWithinSandboxTmp(path string) bool {
 }
 
 // allowed reports whether path is lexically and resolved-path contained by the
-// project root or, for a writable operation, the configured sandbox tmp dir.
-// Containment is only enforced when the policy root is set and project_root_only
-// is on.
+// project root, one of the extra allowed roots, or, for a writable operation,
+// the configured sandbox tmp dir. Containment is only enforced when the policy
+// root is set and project_root_only is on.
 func (p PathPolicy) allowed(path string, writable bool) (bool, error) {
 	if p.root == "" || !p.projectRootOnly {
 		return true, nil
@@ -235,7 +239,11 @@ func (p PathPolicy) allowed(path string, writable bool) (bool, error) {
 	if writable && p.pathWithinSandboxTmp(path) {
 		return pathWithinPolicyPrefix(p.sandboxTmpDir, path)
 	}
-	return pathWithinPolicyPrefix(p.root, path)
+	within, err := pathWithinPolicyPrefix(p.root, path)
+	if err != nil || within {
+		return within, err
+	}
+	return p.withinExtraRoot(path)
 }
 
 func (p PathPolicy) ensureAllowed(path string, writable bool) error {

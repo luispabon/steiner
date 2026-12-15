@@ -1467,3 +1467,208 @@ func TestPolicy_RestrictWritesTo_ReadsIgnoreSymlinkGate(t *testing.T) {
 		t.Fatalf("ResolvePath(read %q) error = %v, want nil", link, err)
 	}
 }
+
+func mustEvalSymlinks(t *testing.T, path string) string {
+	t.Helper()
+	resolved, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		t.Fatalf("eval symlinks %q: %v", path, err)
+	}
+	return resolved
+}
+
+func TestPathPolicy_ExtraRootsCanonicalization(t *testing.T) {
+	root := t.TempDir()
+	extra := t.TempDir()
+	extraResolved := mustEvalSymlinks(t, extra)
+	alias := filepath.Join(t.TempDir(), "extra-link")
+	mustSymlink(t, extra, alias)
+	nested := filepath.Join(root, "nested")
+	if err := os.MkdirAll(nested, 0o755); err != nil {
+		t.Fatalf("mkdir nested: %v", err)
+	}
+
+	roots := []string{
+		extra,
+		alias,
+		extraResolved + string(filepath.Separator),
+		"   ",
+		filepath.Join(t.TempDir(), "missing"),
+		root,
+		nested,
+		filepath.Dir(root),
+	}
+	policy := NewPathPolicy(root, config.PathsConfig{ProjectRootOnly: true}).WithExtraRoots(roots)
+
+	roots[0] = alias
+	got := policy.ExtraRoots()
+	if len(got) != 1 || got[0] != extraResolved {
+		t.Fatalf("ExtraRoots() = %q, want [%q]", got, extraResolved)
+	}
+	if got := NewPathPolicy(root, config.PathsConfig{}).ExtraRoots(); got != nil {
+		t.Fatalf("ExtraRoots() on base policy = %q, want nil", got)
+	}
+	if got := policy.WithExtraRoots(nil).ExtraRoots(); got != nil {
+		t.Fatalf("ExtraRoots() after WithExtraRoots(nil) = %q, want nil", got)
+	}
+	// Mutating the returned slice must not change the policy.
+	got[0] = alias
+	if next := policy.ExtraRoots(); len(next) != 1 || next[0] != extraResolved {
+		t.Fatalf("ExtraRoots() after caller mutation = %q, want [%q]", next, extraResolved)
+	}
+	// A skipped ancestor root must not widen access to the project root's parent.
+	sibling := filepath.Join(filepath.Dir(root), "sibling.txt")
+	_, err := policy.ResolvePath(sibling, false)
+	var policyErr *PathPolicyError
+	if !errors.As(err, &policyErr) || !policyErr.Promptable {
+		t.Fatalf("ResolvePath(%q) error = %v, want promptable outside-root error", sibling, err)
+	}
+}
+
+func TestPolicy_ResolvePath_AllowsExtraRoot(t *testing.T) {
+	root := t.TempDir()
+	extra := t.TempDir()
+	file := filepath.Join(extra, "sub", "file.txt")
+	if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+	if err := os.WriteFile(file, []byte("ok"), 0o600); err != nil {
+		t.Fatalf("write file: %v", err)
+	}
+	policy := NewPathPolicy(root, config.PathsConfig{ProjectRootOnly: true}).WithExtraRoots([]string{extra})
+
+	for _, writable := range []bool{false, true} {
+		got, err := policy.ResolvePath(file, writable)
+		if err != nil {
+			t.Fatalf("ResolvePath(%q, %t) error = %v, want nil", file, writable, err)
+		}
+		if got != file {
+			t.Fatalf("ResolvePath(%q, %t) = %q, want %q", file, writable, got, file)
+		}
+	}
+	allowed, err := policy.allowed(file, false)
+	if err != nil || !allowed {
+		t.Fatalf("allowed(%q, false) = (%t, %v), want (true, nil)", file, allowed, err)
+	}
+	if err := policy.ensureAllowed(file, false); err != nil {
+		t.Fatalf("ensureAllowed(%q, false) error = %v, want nil", file, err)
+	}
+}
+
+func TestPolicy_ResolvePath_ExtraRootOutsideRemainsPromptable(t *testing.T) {
+	root := t.TempDir()
+	extra := t.TempDir()
+	other := t.TempDir()
+	policy := NewPathPolicy(root, config.PathsConfig{ProjectRootOnly: true}).WithExtraRoots([]string{extra})
+	path := filepath.Join(other, "file.txt")
+	_, err := policy.ResolvePath(path, false)
+	var policyErr *PathPolicyError
+	if !errors.As(err, &policyErr) || !policyErr.Promptable {
+		t.Fatalf("ResolvePath(%q) error = %v, want promptable outside-root error", path, err)
+	}
+	if !strings.Contains(err.Error(), "outside project root") {
+		t.Fatalf("ResolvePath(%q) error = %q, want outside project root", path, err)
+	}
+}
+
+func TestPolicy_ResolvePath_ExtraRootRelativeAnchorsPrimary(t *testing.T) {
+	root := t.TempDir()
+	extra := t.TempDir()
+	policy := NewPathPolicy(root, config.PathsConfig{ProjectRootOnly: true}).WithExtraRoots([]string{extra})
+	got, err := policy.ResolvePath("sub/file.txt", false)
+	if err != nil {
+		t.Fatalf("ResolvePath(sub/file.txt) error = %v", err)
+	}
+	want := filepath.Join(root, "sub", "file.txt")
+	if got != want {
+		t.Fatalf("ResolvePath(sub/file.txt) = %q, want %q", got, want)
+	}
+}
+
+func TestPolicy_RestrictWritesTo_DeniesExtraRootWrites(t *testing.T) {
+	root := t.TempDir()
+	extra := t.TempDir()
+	policy := NewPathPolicy(root, config.PathsConfig{ProjectRootOnly: true}).
+		WithExtraRoots([]string{extra}).
+		RestrictWritesTo(root)
+	extraPath := filepath.Join(extra, "plan.txt")
+	_, err := policy.ResolvePath(extraPath, true)
+	assertNotPromptablePolicyDenial(t, err, "plan mode")
+	if _, err := policy.ResolvePath(filepath.Join(root, "plan.txt"), true); err != nil {
+		t.Fatalf("ResolvePath(root plan.txt) error = %v, want nil", err)
+	}
+	if _, err := policy.ResolvePath(extraPath, false); err != nil {
+		t.Fatalf("ResolvePath(extra read) error = %v, want nil", err)
+	}
+}
+
+func TestPolicy_ResolvePath_ExtraRootRejectsSymlinkEscape(t *testing.T) {
+	root := t.TempDir()
+	extra := t.TempDir()
+	outside := t.TempDir()
+	if err := os.WriteFile(filepath.Join(outside, "secret.txt"), []byte("secret"), 0o600); err != nil {
+		t.Fatalf("write outside file: %v", err)
+	}
+	link := filepath.Join(extra, "escape")
+	mustSymlink(t, outside, link)
+	policy := NewPathPolicy(root, config.PathsConfig{ProjectRootOnly: true}).WithExtraRoots([]string{extra})
+
+	path := filepath.Join(link, "secret.txt")
+	for _, writable := range []bool{false, true} {
+		_, err := policy.ResolvePath(path, writable)
+		var policyErr *PathPolicyError
+		if !errors.As(err, &policyErr) || !policyErr.Promptable {
+			t.Fatalf("ResolvePath(%q, %t) error = %v, want promptable outside-root error", path, writable, err)
+		}
+	}
+}
+
+func TestPolicy_ResolvePath_ExtraRootSymlinkAliasResolvesCanonically(t *testing.T) {
+	root := t.TempDir()
+	extra := t.TempDir()
+	extraResolved := mustEvalSymlinks(t, extra)
+	alias := filepath.Join(t.TempDir(), "extra-link")
+	mustSymlink(t, extra, alias)
+	policy := NewPathPolicy(root, config.PathsConfig{ProjectRootOnly: true}).WithExtraRoots([]string{alias})
+	if got := policy.ExtraRoots(); len(got) != 1 || got[0] != extraResolved {
+		t.Fatalf("ExtraRoots() = %q, want [%q]", got, extraResolved)
+	}
+	for _, path := range []string{
+		filepath.Join(alias, "file.txt"),
+		filepath.Join(extra, "file.txt"),
+	} {
+		if _, err := policy.ResolvePath(path, false); err != nil {
+			t.Fatalf("ResolvePath(%q) error = %v, want nil", path, err)
+		}
+	}
+}
+
+func TestPolicy_ExtraRoots_KeepBlockedAndWritablePaths(t *testing.T) {
+	root := t.TempDir()
+	extra := t.TempDir()
+	blocked := filepath.Join(extra, "secrets")
+	out := filepath.Join(extra, "out")
+	for _, dir := range []string{blocked, out} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatalf("mkdir %q: %v", dir, err)
+		}
+	}
+	policy := NewPathPolicy(root, config.PathsConfig{
+		ProjectRootOnly: true,
+		BlockedPaths:    []string{blocked},
+		WritablePaths:   []string{out},
+	}).WithExtraRoots([]string{extra})
+
+	_, err := policy.ResolvePath(filepath.Join(blocked, "key.txt"), false)
+	assertNotPromptablePolicyDenial(t, err, "blocked by policy")
+
+	other := filepath.Join(extra, "other.txt")
+	_, err = policy.ResolvePath(other, true)
+	assertNotPromptablePolicyDenial(t, err, "writable allowlist")
+	if _, err := policy.ResolvePath(filepath.Join(out, "report.txt"), true); err != nil {
+		t.Fatalf("ResolvePath(out/report.txt) error = %v, want nil", err)
+	}
+	if _, err := policy.ResolvePath(other, false); err != nil {
+		t.Fatalf("ResolvePath(other.txt read) error = %v, want nil", err)
+	}
+}

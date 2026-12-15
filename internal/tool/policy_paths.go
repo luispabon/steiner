@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -135,6 +136,83 @@ func resolvedPathWithin(prefix, path string) (bool, error) {
 		return false, fmt.Errorf("resolve policy path: %w", err)
 	}
 	return pathWithinRoot(resolvedPrefix, resolvedPath), nil
+}
+
+// WithExtraRoots returns a copy of p with the root containment allowlist set to
+// roots. Each root is canonicalized with filepath.Abs and filepath.EvalSymlinks;
+// blank, unresolvable, duplicate, and project-root-overlapping entries are
+// dropped. Relative tool paths still resolve against the project root.
+func (p PathPolicy) WithExtraRoots(roots []string) PathPolicy {
+	extended := p
+	extended.extraRoots = nil
+	for _, root := range roots {
+		canonical, ok := canonicalExtraRoot(root, p.root)
+		if !ok || slices.Contains(extended.extraRoots, canonical) {
+			continue
+		}
+		extended.extraRoots = append(extended.extraRoots, canonical)
+	}
+	return extended
+}
+
+// ExtraRoots returns a copy of the canonical extra allowed roots.
+func (p PathPolicy) ExtraRoots() []string {
+	return slices.Clone(p.extraRoots)
+}
+
+// withinExtraRoot reports whether path resolves inside one of the canonical
+// extra roots. Resolution failures only surface for a path lexically under the
+// extra root, so an unrelated broken outside path still prompts as outside.
+func (p PathPolicy) withinExtraRoot(path string) (bool, error) {
+	for _, extra := range p.extraRoots {
+		within, err := resolvedPathWithin(extra, path)
+		if err != nil {
+			if pathWithinRoot(extra, path) {
+				return false, err
+			}
+			continue
+		}
+		if within {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// canonicalExtraRoot resolves an extra allowed root to its canonical absolute
+// path. It reports false when raw is blank, cannot be made absolute, does not
+// resolve on disk, or overlaps the project root in either direction.
+func canonicalExtraRoot(raw, primary string) (string, bool) {
+	if strings.TrimSpace(raw) == "" {
+		return "", false
+	}
+	abs, err := filepath.Abs(expandTilde(raw))
+	if err != nil {
+		return "", false
+	}
+	resolved, err := filepath.EvalSymlinks(abs)
+	if err != nil {
+		return "", false
+	}
+	resolved = filepath.Clean(resolved)
+	if primary != "" && overlapsPrimaryRoot(primary, resolved) {
+		return "", false
+	}
+	return resolved, true
+}
+
+// overlapsPrimaryRoot reports whether extra equals, sits inside, or contains the
+// project root. Both lexical and resolved primary forms are compared so a
+// symlinked root cannot smuggle in an ancestor that widens the primary sandbox.
+func overlapsPrimaryRoot(primary, extra string) bool {
+	if pathWithinRoot(primary, extra) || pathWithinRoot(extra, primary) {
+		return true
+	}
+	resolvedPrimary, err := resolvePathWithMissing(primary)
+	if err != nil || resolvedPrimary == primary {
+		return false
+	}
+	return pathWithinRoot(resolvedPrimary, extra) || pathWithinRoot(extra, resolvedPrimary)
 }
 
 // pathWithinRoot reports whether path is lexically contained within root. A
