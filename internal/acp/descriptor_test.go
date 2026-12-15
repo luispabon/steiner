@@ -198,6 +198,31 @@ func TestNewSessionDescriptorConvertsAndCanonicalizes(t *testing.T) {
 	}
 }
 
+func TestNewSessionDescriptorExplicitConfigPath(t *testing.T) {
+	home := isolateHome(t)
+	root := mustMkdir(t, filepath.Join(t.TempDir(), "project"))
+	configPath := mustWriteFile(t, filepath.Join(t.TempDir(), "custom.yaml"), "sandbox:\n  enabled: true\n")
+	var call loadConfigCall
+	opts := ServerOptions{ConfigPath: configPath, LoadConfig: stubConfigLoader(t, config.Config{}, nil, &call)}
+	if _, err := newSessionDescriptor(opts, "session", root, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	if call.trust != config.ProjectTrustIgnore {
+		t.Errorf("explicit config trust = %v, want ignore until trusted", call.trust)
+	}
+	inspection, err := config.InspectProject(config.LoadOptions{HomeDir: home, WorkingDir: root, CLI: config.CLIOverrides{ConfigPath: configPath}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if inspection.ConfigPath != configPath {
+		t.Errorf("inspected config path = %q, want %q", inspection.ConfigPath, configPath)
+	}
+	missing := filepath.Join(t.TempDir(), "missing.yaml")
+	if _, err := newSessionDescriptor(ServerOptions{ConfigPath: missing, LoadConfig: stubConfigLoader(t, config.Config{}, nil, nil)}, "session", root, nil, nil); err == nil || !strings.Contains(err.Error(), "does not exist") {
+		t.Errorf("missing explicit config error = %v, want does not exist", err)
+	}
+}
+
 func TestNewSessionDescriptorTrustDecision(t *testing.T) {
 	tests := []struct {
 		name          string
