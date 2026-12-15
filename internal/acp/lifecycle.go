@@ -133,7 +133,15 @@ func (c *connection) CloseSession(ctx context.Context, params sdk.CloseSessionRe
 	if !ok {
 		return sdk.CloseSessionResponse{}, sessionNotFoundError(id)
 	}
-	host, build, call, leader := sess.beginClose()
+	return c.closeSession(ctx, sess, sessionCloseTimeout)
+}
+
+// closeSession performs the leader or follower close for one descriptor. It
+// uses timeout for the shared cleanup context that bounds both build retirement
+// and host.Close; tests call it with a short timeout without changing the real
+// production bound.
+func (c *connection) closeSession(ctx context.Context, sess *acpSession, timeout time.Duration) (sdk.CloseSessionResponse, error) {
+	host, build, hostCancel, call, leader := sess.beginClose()
 	if !leader {
 		select {
 		case <-call.done:
@@ -145,21 +153,30 @@ func (c *connection) CloseSession(ctx context.Context, params sdk.CloseSessionRe
 			return sdk.CloseSessionResponse{}, ctx.Err()
 		}
 	}
+	cleanupCtx, cancel := sessionCleanupContextWithTimeout(ctx, timeout)
+	defer cancel()
 	if build != nil {
 		build.cancel(errSessionClosing)
-		<-build.done
+		select {
+		case <-build.done:
+		case <-cleanupCtx.Done():
+			c.server.log().Debug("acp session bootstrap did not finish during close",
+				"session_id", sess.id,
+			)
+		}
 	}
-	closeCtx, cancel := sessionCleanupContext(ctx)
-	defer cancel()
 	var closeErr error
 	if host != nil {
-		closeErr = host.Close(closeCtx)
+		closeErr = host.Close(cleanupCtx)
 	}
 	if closeErr != nil {
 		sess.finishClose(call, closeErr)
 		return sdk.CloseSessionResponse{}, closeFailureError(closeErr)
 	}
-	c.registry.detach(id, sess)
+	if hostCancel != nil {
+		hostCancel(context.Canceled)
+	}
+	c.registry.detach(sess.id, sess)
 	sess.finishClose(call, nil)
 	return sdk.CloseSessionResponse{}, nil
 }
@@ -256,14 +273,20 @@ func (c *connection) SetSessionTitle(ctx context.Context, params sdk.SetSessionT
 // closeAll drains the connection registry and closes every built host with a
 // detached bounded cleanup context. It runs after SDK request processing ends.
 func (c *connection) closeAll(ctx context.Context) {
+	c.closeAllWithTimeout(ctx, sessionCloseTimeout)
+}
+
+// closeAllWithTimeout bounds build retirement and host teardown for the whole
+// drained registry; tests call it with a short timeout.
+func (c *connection) closeAllWithTimeout(ctx context.Context, timeout time.Duration) {
 	sessions := c.registry.drain()
 	if len(sessions) == 0 {
 		return
 	}
-	cleanupCtx, cancel := sessionCleanupContext(ctx)
+	cleanupCtx, cancel := sessionCleanupContextWithTimeout(ctx, timeout)
 	defer cancel()
 	for _, sess := range sessions {
-		host, build, call, leader := sess.beginClose()
+		host, build, hostCancel, call, leader := sess.beginClose()
 		if !leader {
 			select {
 			case <-call.done:
@@ -273,11 +296,20 @@ func (c *connection) closeAll(ctx context.Context) {
 		}
 		if build != nil {
 			build.cancel(errSessionClosing)
-			<-build.done
+			select {
+			case <-build.done:
+			case <-cleanupCtx.Done():
+				c.server.log().Debug("acp session bootstrap did not finish during shutdown",
+					"session_id", sess.id,
+				)
+			}
 		}
 		var err error
 		if host != nil {
 			err = host.Close(cleanupCtx)
+		}
+		if hostCancel != nil {
+			hostCancel(context.Canceled)
 		}
 		sess.finishClose(call, err)
 		if err != nil {
@@ -290,8 +322,12 @@ func (c *connection) closeAll(ctx context.Context) {
 }
 
 func sessionCleanupContext(parent context.Context) (context.Context, context.CancelFunc) {
+	return sessionCleanupContextWithTimeout(parent, sessionCloseTimeout)
+}
+
+func sessionCleanupContextWithTimeout(parent context.Context, timeout time.Duration) (context.Context, context.CancelFunc) {
 	if parent == nil {
 		parent = context.Background()
 	}
-	return context.WithTimeout(context.WithoutCancel(parent), sessionCloseTimeout)
+	return context.WithTimeout(context.WithoutCancel(parent), timeout)
 }

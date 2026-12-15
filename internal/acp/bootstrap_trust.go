@@ -39,6 +39,8 @@ var (
 // emitting a plain agent-message notice. The returned trust is
 // ProjectTrustIgnore on every error.
 //
+// ctx is the initiating prompt's trust context: it preserves request values and
+// is canceled by initiator cancellation, session/cancel, or descriptor close.
 // A non-nil error is infrastructure failure or caller cancellation, never a
 // user rejection. Cancellation wraps context.Cause(ctx), so a host can check
 // errors.Is(err, context.Canceled) or context.DeadlineExceeded and skip
