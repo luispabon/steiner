@@ -262,6 +262,36 @@ func TestBuildInteractiveSessionKeepsProfileDefaultSeparateFromActiveModel(t *te
 	}
 }
 
+func TestBuildInteractiveSessionForwardsThreadID(t *testing.T) {
+	tests := []struct {
+		name     string
+		threadID string
+	}{
+		{name: "explicit runtime thread", threadID: "thread-1"},
+		{name: "empty runtime thread defaults to session id"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			sess, err := buildInteractiveSession(cliRuntime{
+				threadID: tt.threadID,
+				events:   output.NoopSink{},
+				workDir:  t.TempDir(),
+				homeDir:  t.TempDir(),
+			})
+			if err != nil {
+				t.Fatalf("buildInteractiveSession() error = %v", err)
+			}
+			want := tt.threadID
+			if want == "" {
+				want = sess.SessionID()
+			}
+			if got := sess.ThreadID(); got != want {
+				t.Fatalf("session thread ID = %q, want %q", got, want)
+			}
+		})
+	}
+}
+
 func TestBuildInteractiveSessionVisionRouteFollowsProfileSwitch(t *testing.T) {
 	store := agent.NewImageStore(t.TempDir())
 	flag := func(v bool) *bool { return &v }

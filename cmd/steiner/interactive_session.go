@@ -159,6 +159,7 @@ func buildInteractiveSession(rt cliRuntime) (*interactive.Session, error) {
 
 	sessDeps := interactive.Dependencies{
 		BaseEvents:          rt.events,
+		ThreadID:            rt.threadID,
 		SkillNames:          rt.skillNames,
 		Config:              sessionCfg,
 		HomeDir:             rt.homeDir,
