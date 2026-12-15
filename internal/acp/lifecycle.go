@@ -159,6 +159,10 @@ func (c *connection) closeSession(ctx context.Context, sess *acpSession, timeout
 	}
 	cleanupCtx, cancel := sessionCleanupContextWithTimeout(ctx, timeout)
 	defer cancel()
+	proto := sess.protocolSnapshot()
+	if proto != nil {
+		proto.own.close()
+	}
 	if build != nil {
 		build.cancel(errSessionClosing)
 		select {
@@ -179,6 +183,9 @@ func (c *connection) closeSession(ctx context.Context, sess *acpSession, timeout
 	}
 	if hostCancel != nil {
 		hostCancel(context.Canceled)
+	}
+	if proto != nil {
+		proto.closeSink(cleanupCtx)
 	}
 	c.registry.detach(sess.id, sess)
 	sess.finishClose(call, nil)
@@ -300,6 +307,10 @@ func (c *connection) closeAllWithTimeout(ctx context.Context, timeout time.Durat
 			}
 			continue
 		}
+		proto := sess.protocolSnapshot()
+		if proto != nil {
+			proto.own.close()
+		}
 		if build != nil {
 			build.cancel(errSessionClosing)
 			select {
@@ -316,6 +327,9 @@ func (c *connection) closeAllWithTimeout(ctx context.Context, timeout time.Durat
 		}
 		if hostCancel != nil {
 			hostCancel(context.Canceled)
+		}
+		if proto != nil {
+			proto.closeSink(cleanupCtx)
 		}
 		sess.finishClose(call, err)
 		if err != nil {

@@ -68,6 +68,9 @@ type acpSession struct {
 	build        *sessionHostBuild
 	trust        config.ProjectTrust
 	trustSet     bool
+	// proto is the prompt controller and update sink created on demand by the
+	// first prompt, then immutable. Guarded by mu for publication against close.
+	proto *sessionProtocol
 }
 
 // sessionCloseCall is one in-flight close attempt. The first closer owns the
@@ -258,6 +261,14 @@ func (s *acpSession) setTitleBeforeHost(title string) (SessionHost, bool) {
 	s.title = title
 	s.titleVersion++
 	return nil, false
+}
+
+// protocolSnapshot returns the per-session prompt wiring published on demand
+// by the first prompt, or nil before it exists.
+func (s *acpSession) protocolSnapshot() *sessionProtocol {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.proto
 }
 
 // sessionHost returns the initialized host, or nil before host creation.
