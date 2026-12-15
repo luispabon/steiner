@@ -4,6 +4,10 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"path/filepath"
+	"slices"
+
+	"github.com/luispabon/steiner/internal/tool"
 )
 
 // mutateStateIntent selects whether loading a file state may consult
@@ -148,23 +152,51 @@ func (p *mutatePlanner) checkPathConflict(index int, opType, rawPath string, loc
 	return fmt.Errorf("mutate: operation %d %s: %s mixes hook-backed edits with local deletes or moves; split into separate mutate calls", index, opType, state.displayPath)
 }
 
-// checkResolvedFileConflicts rejects a local delete or move and a routed content
-// write that name the same file, including through a symlink, in one commit.
-// Editor buffers and disk cannot be mixed in one transaction without losing
-// bytes, so the caller must split the call.
+// checkResolvedFileConflicts rejects a routed content write and any local
+// delete, move, or write that name the same resolved file, including through a
+// symlink or a symlinked parent directory, in one commit. Editor buffers and
+// disk cannot be mixed in one transaction without losing bytes, so the caller
+// must split the call.
 func checkResolvedFileConflicts(states []*mutateFileState, routes []bool) (mutateCommitFailure, error) {
-	for _, local := range states {
-		if !local.localIntent {
+	// With no routed state nothing can be mixed, so no path is resolved.
+	if !slices.Contains(routes, true) {
+		return mutateCommitFailure{}, nil
+	}
+	files := make([]string, len(states))
+	for i, state := range states {
+		file, err := state.resolvedFile()
+		if err != nil {
+			return mutateCommitFailure{op: "write", path: state.displayPath}, fmt.Errorf("resolve %s: %w: %w", state.displayPath, errMutateFatal, err)
+		}
+		files[i] = file
+	}
+	for i := range states {
+		if routes[i] {
 			continue
 		}
 		for j, content := range states {
-			if routes[j] && local.commitPath() == content.commitPath() {
+			if routes[j] && files[i] == files[j] {
 				failure := mutateCommitFailure{op: "write", path: content.displayPath}
-				return failure, fmt.Errorf("mutate: %s mixes a hook-backed edit with a local delete or move of the same file; split into separate mutate calls", content.displayPath)
+				return failure, fmt.Errorf("mutate: %s mixes a hook-backed edit with a local delete, move, or write of the same file; split into separate mutate calls", content.displayPath)
 			}
 		}
 	}
 	return mutateCommitFailure{}, nil
+}
+
+// resolvedFile returns the file a state can change, with symlinks resolved. A
+// final-component symlink uses its write target, so its entry operations keep
+// the conflict identity they had before. Otherwise only a symlinked parent
+// directory can alias the file, so the parent is resolved and the base name kept.
+func (s *mutateFileState) resolvedFile() (string, error) {
+	if s.writePath != "" {
+		return s.writePath, nil
+	}
+	dir, err := tool.ResolvePathWithMissing(filepath.Dir(s.path))
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(dir, filepath.Base(s.path)), nil
 }
 
 // markOperationIntent records which view of a path an applied operation used,
