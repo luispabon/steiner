@@ -379,6 +379,38 @@ func (d *ConversationDriver) announceConsumedLocked(result drainResult) {
 	}
 }
 
+// announceQuietConsumedLocked acknowledges the tracked prompts and steers a
+// quiet drain consumed, through the same correlation events the run path uses.
+// Untracked input stays silent on quiet paths as it always has. It reports
+// whether any correlated input was acknowledged.
+func (d *ConversationDriver) announceQuietConsumedLocked(result drainResult) bool {
+	correlated := false
+	for _, prompt := range result.prompts {
+		if prompt.ID == "" {
+			continue
+		}
+		correlated = true
+		d.pendingEvents = append(d.pendingEvents,
+			output.NewUserInputEventWithSubmission(prompt.Text, "", outputImageBlocks(prompt.Images), prompt.ID))
+	}
+	if len(result.steerIDs) > 0 {
+		// One event carries the whole merged steer text, tracked and untracked
+		// items alike, so a mixed quiet batch is not rendered twice.
+		correlated = true
+		d.pendingEvents = append(d.pendingEvents,
+			output.NewSteerReceivedEventWithSubmissions(result.steer.Text, outputImageBlocks(result.steer.Images), result.steerIDs))
+	}
+	return correlated
+}
+
+// forceStateEventLocked makes the next unlockEmit emit the current state even
+// if its dedup key matches the last emitted one. A quiet drain has no state
+// transition of its own, so an acknowledged owner still needs the settled
+// state event to follow its acknowledgement.
+func (d *ConversationDriver) forceStateEventLocked() {
+	d.emitted = false
+}
+
 // saveRequiredImageDelivery persists the checkpoint a pending image delivery
 // needs before it reaches the provider. Unlike save, its failure stops the run.
 func (d *ConversationDriver) saveRequiredImageDelivery(ctx context.Context, snap DriverSnapshot) error {
@@ -568,8 +600,12 @@ func (d *ConversationDriver) finalize(ctx context.Context) {
 	d.closing = true
 	d.disarmWindowLocked()
 	d.compactions = nil
-	if drain := d.drainLocked(DeliveryParts{}); drain.Message != nil {
-		d.appendLocked(*drain.Message)
+	result := d.drainItemsLocked(DeliveryParts{})
+	if result.drain.Message != nil {
+		d.appendLocked(*result.drain.Message)
+	}
+	if d.announceQuietConsumedLocked(result) {
+		d.forceStateEventLocked()
 	}
 	d.held = false
 	d.settleLocked()

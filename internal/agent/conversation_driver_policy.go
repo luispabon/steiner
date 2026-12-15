@@ -45,8 +45,12 @@ func (d *ConversationDriver) quietSettleableLocked() bool {
 // settleQuietLocked appends everything deliverable as one message, marks it
 // delivered, saves and moves to waiting or idle. It never calls Run.
 func (d *ConversationDriver) settleQuietLocked(ctx context.Context) bool {
-	if drain := d.drainLocked(DeliveryParts{}); drain.Message != nil {
-		d.appendLocked(*drain.Message)
+	result := d.drainItemsLocked(DeliveryParts{})
+	if result.drain.Message != nil {
+		d.appendLocked(*result.drain.Message)
+	}
+	if d.announceQuietConsumedLocked(result) {
+		d.forceStateEventLocked()
 	}
 	d.settleLocked()
 	return d.saveAndUnlock(ctx, false)
