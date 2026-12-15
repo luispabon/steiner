@@ -25,6 +25,10 @@ type mxcGrantInput struct {
 	PlanDirs        []string
 	GitWritable     []string
 	ScopeCommonDirs []string
+	// ExtraWritableRoots are the validated extra roots, granted as ordinary
+	// writable paths in build mode and ordinary read-only paths in read-only
+	// mode, mirroring the Linux bind arguments.
+	ExtraWritableRoots []string
 }
 
 // mxcGrants is the writable/read-only split of one MXC policy plus the
@@ -67,6 +71,7 @@ func computeMXCGrants(in mxcGrantInput) (mxcGrants, error) {
 	} else {
 		b.addUnscoped(in)
 	}
+	b.addExtraWritableRoots(in)
 	b.addState(in)
 	b.addHostMounts(in.HostMounts)
 	b.add("git root", in.GitRoot, false, true)
@@ -148,6 +153,16 @@ func (b *mxcGrantBuilder) addScoped(in mxcGrantInput) {
 		b.add("git common dir", dir, true, in.ReadOnlyProject)
 	}
 	b.add("worktree git dir", in.Scope.GitDir, true, in.ReadOnlyProject)
+}
+
+// addExtraWritableRoots grants every validated extra root as an ordinary
+// writable path in build mode or ordinary read-only path in read-only mode.
+// They are never named nesting grants, so the existing conflict and nesting
+// rules still apply to them.
+func (b *mxcGrantBuilder) addExtraWritableRoots(in mxcGrantInput) {
+	for _, root := range in.ExtraWritableRoots {
+		b.add("extra writable root", root, !in.ReadOnlyProject, false)
+	}
 }
 
 func (b *mxcGrantBuilder) addState(in mxcGrantInput) {

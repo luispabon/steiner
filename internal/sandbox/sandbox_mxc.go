@@ -92,6 +92,8 @@ func (s *Sandbox) mxcGrantsForWith(readOnly bool, protectedDir, gitRoot string, 
 		BindHostCache:   s.cfg.BindHostCache,
 		HostMounts:      s.cfg.HostMounts,
 		GitRoot:         gitRoot,
+
+		ExtraWritableRoots: s.extraWritableRoots,
 	}
 	if s.scope != nil {
 		if readOnly {

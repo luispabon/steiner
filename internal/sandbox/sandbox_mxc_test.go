@@ -414,6 +414,38 @@ func TestWrapMXCCommandPerMode(t *testing.T) {
 	}
 }
 
+func TestWrapMXCPolicyGrantsExtraWritableRoots(t *testing.T) {
+	const extra = `C:\work\extra`
+	tests := []struct {
+		name     string
+		readOnly bool
+	}{
+		{name: "build"},
+		{name: "plan", readOnly: true},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			s := mxcTestModeSandbox(t, mxcModeCase{readOnly: tc.readOnly})
+			s.extraWritableRoots = []string{extra}
+			s.mxc = mxcTestRuntime()
+			d := mxcTestModeDeps(mxcModeCase{readOnly: tc.readOnly})
+			cmd := exec.CommandContext(context.Background(), "/bin/sh", "-c", "true")
+			wrapped, err := s.wrapMXCWith(cmd, tc.readOnly, nil, d.deps)
+			if err != nil {
+				t.Fatalf("wrapMXCWith: %v", err)
+			}
+			policy := mxcTestPolicy(t, d)
+			if got := containsWindowsPath(policy.Filesystem.ReadWrite, extra); got != !tc.readOnly {
+				t.Errorf("policy readwrite = %v, contains extra root = %v, want %v", policy.Filesystem.ReadWrite, got, !tc.readOnly)
+			}
+			if got := containsWindowsPath(policy.Filesystem.ReadOnly, extra); got != tc.readOnly {
+				t.Errorf("policy readonly = %v, contains extra root = %v, want %v", policy.Filesystem.ReadOnly, got, tc.readOnly)
+			}
+			s.ReleaseCommandResources(wrapped)
+		})
+	}
+}
+
 func TestWrapMXCEnv(t *testing.T) {
 	s := mxcTestSandbox()
 	s.mxc = mxcTestRuntime()

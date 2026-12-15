@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -182,6 +183,64 @@ func TestProspectivePlanDirsKeepsScopedWorktreeExistingOnly(t *testing.T) {
 	}
 	if len(projected) != len(config.PlanModeWritableDirs()) {
 		t.Fatalf("projected plan dirs = %v, want the prepared worktree leaves", projected)
+	}
+}
+
+func TestExtraWritableRootsProspectiveAndLaunchGrantsMatch(t *testing.T) {
+	const extra = `C:\work\extra`
+	tests := []struct {
+		name       string
+		readOnly   bool
+		scoped     bool
+		commonDirs []string
+		wantRW     bool
+	}{
+		{name: "unscoped build", wantRW: true},
+		{name: "unscoped plan", readOnly: true},
+		{
+			name:       "scoped build",
+			scoped:     true,
+			commonDirs: []string{mxcWrapTestCommonDir + `\logs`},
+			wantRW:     true,
+		},
+		{
+			name:       "scoped plan",
+			readOnly:   true,
+			scoped:     true,
+			commonDirs: []string{mxcWrapTestCommonDir + `\logs`},
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			s := mxcTestModeSandbox(t, mxcModeCase{readOnly: tc.readOnly, scoped: tc.scoped})
+			s.extraWritableRoots = []string{extra}
+			d := mxcTestModeDeps(mxcModeCase{})
+			// The fake Windows project has no host mirror, so the prospective
+			// plan and common-dir projections resolve to no plan dirs and only
+			// the prepared logs directory. Feed the launch projection the same
+			// inputs.
+			d.commonDirs = tc.commonDirs
+			prospective, err := s.prospectiveMXCGrantsWith(tc.readOnly, mxcWrapTestProtectedDir, mxcWrapTestGitRoot, d.deps)
+			if err != nil {
+				t.Fatalf("prospective grants: %v", err)
+			}
+			launch, err := s.mxcGrantsForWith(tc.readOnly, mxcWrapTestProtectedDir, mxcWrapTestGitRoot, d.deps)
+			if err != nil {
+				t.Fatalf("launch grants: %v", err)
+			}
+			if !reflect.DeepEqual(prospective, launch) {
+				t.Errorf("prospective grants = %#v, want launch grants %#v", prospective, launch)
+			}
+			if got := slices.Contains(launch.RW, extra); got != tc.wantRW {
+				t.Errorf("RW = %v, contains extra root = %v, want %v", launch.RW, got, tc.wantRW)
+			}
+			if got := slices.Contains(launch.RO, extra); got == tc.wantRW {
+				t.Errorf("RO = %v, contains extra root = %v, want %v", launch.RO, got, !tc.wantRW)
+			}
+			if slices.Contains(launch.NamedRWInRO, extra) || slices.Contains(launch.NamedROInRW, extra) {
+				t.Errorf("extra root granted as named nesting grant: namedRWInRO = %v, namedROInRW = %v", launch.NamedRWInRO, launch.NamedROInRW)
+			}
+		})
 	}
 }
 

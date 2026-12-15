@@ -378,6 +378,132 @@ func TestStartWindowsValidationRunsBeforeStaging(t *testing.T) {
 	r.assertParentExists(t, false)
 }
 
+func TestStartWindowsValidatesExtraWritableRootsBeforePlatform(t *testing.T) {
+	base := t.TempDir()
+	project := filepath.Join(base, "project")
+	if err := os.MkdirAll(project, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	extra := filepath.Join(base, "extra")
+	if err := os.MkdirAll(extra, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	want := mustEvalSymlinks(t, extra)
+	for _, validateOnly := range []bool{false, true} {
+		t.Run(fmt.Sprintf("validate-only=%t", validateOnly), func(t *testing.T) {
+			r := startupTestNew(t)
+			r.opts.ProjectRoot = project
+			r.opts.WorkDir = project
+			r.opts.ExtraWritableRoots = []string{extra}
+			r.opts.ValidateOnly = validateOnly
+			var atValidate []string
+			r.onValidate = func(sb *Sandbox) {
+				atValidate = append([]string(nil), sb.extraWritableRoots...)
+			}
+			sb, err := r.start()
+			switch {
+			case validateOnly:
+				if sb != nil || err != nil {
+					t.Fatalf("validate-only startup = (%v, %v), want (nil, nil)", sb, err)
+				}
+			case err != nil:
+				t.Fatalf("start windows sandbox: %v", err)
+			default:
+				if !slices.Equal(sb.extraWritableRoots, []string{want}) {
+					t.Errorf("sandbox extra roots = %v, want [%s]", sb.extraWritableRoots, want)
+				}
+				if cleanupErr := sb.Cleanup(); cleanupErr != nil {
+					t.Errorf("cleanup startup sandbox: %v", cleanupErr)
+				}
+			}
+			if !slices.Equal(atValidate, []string{want}) {
+				t.Errorf("extra roots at validation = %v, want [%s]", atValidate, want)
+			}
+		})
+	}
+}
+
+func TestStartWindowsRejectsInvalidAndBlockedExtraWritableRoots(t *testing.T) {
+	base := t.TempDir()
+	project := filepath.Join(base, "project")
+	if err := os.MkdirAll(project, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	extra := filepath.Join(base, "extra")
+	if err := os.MkdirAll(extra, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	tests := []struct {
+		name    string
+		roots   []string
+		blocked []string
+		want    string
+	}{
+		{name: "relative root", roots: []string{"relative/root"}, want: "path is not absolute"},
+		{name: "missing root", roots: []string{filepath.Join(base, "missing")}, want: "resolve path"},
+		{name: "project overlap", roots: []string{project}, want: "overlaps project root"},
+		{name: "blocked absolute overlap", roots: []string{extra}, blocked: []string{extra}, want: "overlaps blocked path"},
+		{name: "blocked relative overlap", roots: []string{extra}, blocked: []string{"../extra"}, want: "overlaps blocked path"},
+	}
+	for _, tc := range tests {
+		for _, validateOnly := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/validate-only=%t", tc.name, validateOnly), func(t *testing.T) {
+				r := startupTestNew(t)
+				r.opts.ProjectRoot = project
+				r.opts.WorkDir = project
+				r.opts.ExtraWritableRoots = tc.roots
+				r.opts.BlockedPaths = tc.blocked
+				r.opts.ValidateOnly = validateOnly
+				sb, err := r.start()
+				if sb != nil || err == nil {
+					t.Fatalf("startup = (%v, %v), want a rejection", sb, err)
+				}
+				if !strings.Contains(err.Error(), tc.want) {
+					t.Errorf("error = %v, want substring %q", err, tc.want)
+				}
+				if len(r.calls) != 0 {
+					t.Errorf("platform steps ran after an extra-root rejection: %v", r.calls)
+				}
+				r.assertParentExists(t, false)
+			})
+		}
+	}
+}
+
+func TestStartWindowsScopedExtraRootOverlapRejectedBeforeValidation(t *testing.T) {
+	base := t.TempDir()
+	mainRepo := filepath.Join(base, "main")
+	if err := os.MkdirAll(mainRepo, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	runGitTest(t, mainRepo, "init", "-b", "main")
+	project := filepath.Join(base, "project")
+	if err := os.MkdirAll(project, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	wt := filepath.Join(project, "wt")
+	runGitTest(t, mainRepo, "worktree", "add", "-b", "oneshot/x", wt)
+	gitDir := strings.TrimSpace(runGitTest(t, wt, "rev-parse", "--path-format=absolute", "--git-dir"))
+	commonDir := strings.TrimSpace(runGitTest(t, wt, "rev-parse", "--path-format=absolute", "--git-common-dir"))
+	scope := WriteScope{WorkTree: wt, GitDir: gitDir, CommonDir: commonDir}
+	r := startupTestNew(t)
+	r.opts.ProjectRoot = project
+	r.opts.WorkDir = project
+	r.opts.Scope = &scope
+	r.opts.ExtraWritableRoots = []string{gitDir}
+	sb, err := r.start()
+	if sb != nil || err == nil {
+		t.Fatalf("startup = (%v, %v), want a scope overlap rejection", sb, err)
+	}
+	if !strings.Contains(err.Error(), "overlaps git directory") {
+		t.Errorf("error = %v, want the scoped git directory overlap", err)
+	}
+	if len(r.calls) != 0 {
+		t.Errorf("platform steps ran after a scope overlap: %v", r.calls)
+	}
+	r.assertParentExists(t, false)
+}
+
 func TestStartWindowsScopeRunsBeforeValidation(t *testing.T) {
 	root, scope := scopedFixture(t)
 	logs := filepath.Join(scope.CommonDir, "logs")
