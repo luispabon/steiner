@@ -519,6 +519,8 @@ func (a *promptTestActions) Steer(_ context.Context, in interactive.SteerInput) 
 
 func (a *promptTestActions) WithdrawSubmission(string) bool { return false }
 
+func (a *promptTestActions) HandoffSession() handoffSession { return nil }
+
 func (a *promptTestActions) sawSteerText(text string) bool {
 	a.mu.Lock()
 	defer a.mu.Unlock()

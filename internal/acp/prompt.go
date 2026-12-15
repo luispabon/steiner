@@ -11,6 +11,7 @@ import (
 
 	"github.com/luispabon/steiner/internal/agent"
 	"github.com/luispabon/steiner/internal/interactive"
+	"github.com/luispabon/steiner/internal/output"
 )
 
 var errSessionRuntimeUnavailable = errors.New("acp: session runtime is unavailable")
@@ -23,6 +24,7 @@ type sessionActions interface {
 	Handle(context.Context, interactive.Action) error
 	Steer(context.Context, interactive.SteerInput) error
 	WithdrawSubmission(string) bool
+	HandoffSession() handoffSession
 }
 
 // interactiveSessionActions adapts the concrete SessionHost session contract.
@@ -51,6 +53,13 @@ func (a interactiveSessionActions) WithdrawSubmission(id string) bool {
 	return a.session.WithdrawSubmission(id)
 }
 
+func (a interactiveSessionActions) HandoffSession() handoffSession {
+	if a.session == nil {
+		return nil
+	}
+	return a.session
+}
+
 // sessionProtocol is the per-session prompt wiring published once under
 // acpSession.mu. own and sink are immutable after publication; live holds the
 // action surface of the published host and is loaded without descriptor mu by
@@ -60,6 +69,8 @@ type sessionProtocol struct {
 	ctx       context.Context
 	logger    *slog.Logger
 	own       *promptOwnership
+	perm      *permissionBridge
+	handoff   *handoffBridge
 	sink      *updateSink
 	live      atomic.Pointer[sessionActions]
 }
@@ -112,6 +123,33 @@ func (s *acpSession) ensurePromptProtocol(c *connection) (*sessionProtocol, erro
 				proto.logger.Debug("acp interrupt active run failed", "session_id", s.id, "error", err)
 			}
 		},
+		cancelPermissions: func() {
+			proto.perm.cancel()
+			proto.handoff.cancel()
+		},
+		handoffBusy: func() bool { return proto.handoff.busy() },
+	})
+	proto.perm = newPermissionBridge(permissionBridgeOptions{
+		Ctx:       proto.ctx,
+		SessionID: s.id,
+		Client:    c.client,
+		Submit: func(ctx context.Context, approval interactive.SubmitApproval) error {
+			return proto.handleAction(ctx, approval)
+		},
+		Logger: logger,
+	})
+	proto.handoff = newHandoffBridge(handoffBridgeOptions{
+		Ctx:             proto.ctx,
+		SessionID:       s.id,
+		Client:          c.client,
+		Handle:          proto.handleAction,
+		Session:         proto.handoffSession,
+		NewSubmissionID: proto.own.newOwnerSubmissionID,
+		Notify:          proto.notifyAgentMessage,
+		// Step 9b supplies the config option refresh after settlement.
+		Refresh:   nil,
+		OnSettled: proto.own.recheck,
+		Logger:    logger,
 	})
 	sink, err := newUpdateSink(updateSinkOptions{
 		ctx:          proto.ctx,
@@ -119,7 +157,7 @@ func (s *acpSession) ensurePromptProtocol(c *connection) (*sessionProtocol, erro
 		client:       c.client,
 		caps:         caps,
 		title:        s.titleValue,
-		onEvent:      proto.own.observe,
+		onEvent:      proto.observeEvent,
 		initialTitle: s.title,
 	})
 	if err != nil {
@@ -174,6 +212,39 @@ func (p *sessionProtocol) loadActions() sessionActions {
 		return *ref
 	}
 	return nil
+}
+
+// observeEvent fans one unscoped session event out to the ownership controller
+// and both bridges, in that order. All three observers are non-blocking.
+func (p *sessionProtocol) observeEvent(ev output.Event) {
+	p.own.observe(ev)
+	p.perm.observe(ev)
+	p.handoff.observe(ev)
+}
+
+func (p *sessionProtocol) handleAction(ctx context.Context, action interactive.Action) error {
+	actions := p.loadActions()
+	if actions == nil {
+		return errSessionRuntimeUnavailable
+	}
+	return actions.Handle(ctx, action)
+}
+
+func (p *sessionProtocol) handoffSession() handoffSession {
+	actions := p.loadActions()
+	if actions == nil {
+		return nil
+	}
+	return actions.HandoffSession()
+}
+
+// notifyAgentMessage sends one agent message chunk through the ordered update
+// sink so it stays ordered with translated session updates.
+func (p *sessionProtocol) notifyAgentMessage(_ context.Context, text string) {
+	if p == nil || p.sink == nil || text == "" {
+		return
+	}
+	p.sink.Emit(output.NewAssistantChunkEventWithSource(0, text, output.ChunkSourceAssistant))
 }
 
 func (p *sessionProtocol) submitPrompt(text string, images []agent.ImageBlock, submissionID string) error {

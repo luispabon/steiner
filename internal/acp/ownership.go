@@ -188,6 +188,26 @@ func (c *promptOwnership) admit(ctx context.Context, submit, steer func(submissi
 	return entry
 }
 
+// newOwnerSubmissionID allocates the submission id for a workflow turn that
+// continues the current owner. The owner adopts it, clearing its
+// acknowledgement and any settlement held from the handoff stop reason, so it
+// settles only after the next workflow turn is acknowledged and the driver goes
+// idle. The seq counter keeps the id unique against queued admissions.
+func (c *promptOwnership) newOwnerSubmissionID() string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.seq++
+	id := fmt.Sprintf("acp-%d", c.seq)
+	if c.owner == nil || c.owner.resolved {
+		return id
+	}
+	c.owner.id = id
+	c.owner.acked = false
+	c.owner.lastStop = ""
+	c.clearSettlementLocked()
+	return id
+}
+
 // dropEntry handles a request context that ended before the prompt settled. It
 // leaves completed or already removed entries untouched. A queued entry is
 // removed without touching the driver; an owner follows the cancel owner path
