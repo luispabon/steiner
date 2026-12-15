@@ -60,12 +60,31 @@ linters:
     paths:
       - testdata
       - .claude
-      - .steiner
+      - '(^|/)\.steiner(/|$)'
     rules:
       - path: _test\.go
         linters:
           - dupl
           - gocyclo
+      # Preserve the historical .steiner regex exclusion for all linters except
+      # depguard, which must enforce the ACP boundary rules in cmd/steiner too.
+      - path: .steiner
+        linters:
+          - staticcheck
+          - govet
+          - errcheck
+          - ineffassign
+          - unused
+          - misspell
+          - revive
+          - unconvert
+          - unparam
+          - errorlint
+          - bodyclose
+          - noctx
+          - gocritic
+          - gocyclo
+          - dupl
 
 formatters:
   enable:
@@ -79,4 +98,4 @@ formatters:
     paths:
       - testdata
       - .claude
-      - .steiner
+      - '(^|/)\.steiner(/|$)'
