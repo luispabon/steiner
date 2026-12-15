@@ -8,11 +8,13 @@ import (
 // DeliveredResult is one sub-agent result parsed out of a delivery message.
 // Body is the length-delimited envelope payload, including the framing lines
 // RenderSubAgentResultEnvelope writes around the completion body.
+// ParentCallID is the envelope call_id, empty when the envelope has none.
 type DeliveredResult struct {
-	AgentID   string
-	AgentType string
-	Status    string
-	Body      string
+	AgentID      string
+	AgentType    string
+	Status       string
+	Body         string
+	ParentCallID string
 }
 
 const (
@@ -90,7 +92,8 @@ func parseDeliveredResultAt(s string) (DeliveredResult, int, bool) {
 	if err != nil {
 		return DeliveredResult{}, 0, false
 	}
-	if _, err := strconv.Unquote(s[m[8]:m[9]]); err != nil {
+	callID, err := strconv.Unquote(s[m[8]:m[9]])
+	if err != nil {
 		return DeliveredResult{}, 0, false
 	}
 
@@ -112,9 +115,10 @@ func parseDeliveredResultAt(s string) (DeliveredResult, int, bool) {
 	}
 
 	return DeliveredResult{
-		AgentID:   agentID,
-		AgentType: agentType,
-		Status:    status,
-		Body:      s[innerStart:innerEnd],
+		AgentID:      agentID,
+		AgentType:    agentType,
+		Status:       status,
+		Body:         s[innerStart:innerEnd],
+		ParentCallID: callID,
 	}, end, true
 }

@@ -101,14 +101,18 @@ func newReplayState(opts replayOptions) *replayState {
 			if !ok {
 				continue
 			}
-			// Admission order names the occurrence first: the seam's call ID is the
+			// The envelope's call ID names the occurrence first: the seam's call ID is the
 			// child's latest occurrence, which an earlier result does not end.
-			key, ok := index.resolveAdmitted(result.AgentID, messageIndex, claimed)
+			key, lost, ok := index.resolveAdmitted(result, messageIndex, claimed)
 			if !ok {
 				key, ok = index.resolve(result, resolved.callID, claimed)
 			}
 			if !ok {
 				continue
+			}
+			for _, skipped := range lost {
+				claimed[skipped] = true
+				state.delivered[skipped] = lostDelegation(index.callIDByKey[skipped], result.AgentID)
 			}
 			claimed[key] = true
 			state.delivered[key] = resolved

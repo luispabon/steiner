@@ -141,23 +141,40 @@ func markLostLedgerEntries(delivered map[replayCallKey]delegationResult, index r
 			continue
 		}
 		claimed[key] = true
-		delivered[key] = delegationResult{
-			callID:  entry.ParentCallID,
-			agentID: entry.AgentID,
-			failed:  true,
-			summary: delegationFailureSummary(lostDelegationError, 0),
-		}
+		delivered[key] = lostDelegation(entry.ParentCallID, entry.AgentID)
 	}
 }
 
-// resolveAdmitted returns the earliest unclaimed occurrence admitted for agentID
-// before message index before. A child's results arrive in the order its
-// occurrences were admitted, so the earliest open occurrence owns the next one.
-func (i replayOccurrenceIndex) resolveAdmitted(agentID string, before int, claimed map[replayCallKey]bool) (replayCallKey, bool) {
-	for _, owner := range i.byAgent[agentID] {
-		if owner.messageIndex < before && !claimed[owner] {
-			return owner, true
-		}
+// lostDelegation is the final state of a delegation call whose child did not
+// survive the session reload.
+func lostDelegation(callID, agentID string) delegationResult {
+	return delegationResult{
+		callID:  callID,
+		agentID: agentID,
+		failed:  true,
+		summary: delegationFailureSummary(lostDelegationError, 0),
 	}
-	return replayCallKey{}, false
+}
+
+// resolveAdmitted binds a delivered result to an unclaimed occurrence admitted
+// for its agent before message index before. The occurrence whose call ID equals
+// the envelope's call_id owns the result. Unclaimed occurrences admitted earlier
+// than that owner are returned as lost, because the child's results arrive in
+// admission order and they never delivered. With no matching call ID (legacy
+// envelopes carry an empty one), the earliest unclaimed occurrence owns it.
+func (i replayOccurrenceIndex) resolveAdmitted(result agent.DeliveredResult, before int, claimed map[replayCallKey]bool) (replayCallKey, []replayCallKey, bool) {
+	var open []replayCallKey
+	for _, owner := range i.byAgent[result.AgentID] {
+		if owner.messageIndex >= before || claimed[owner] {
+			continue
+		}
+		if result.ParentCallID != "" && i.callIDByKey[owner] == result.ParentCallID {
+			return owner, open, true
+		}
+		open = append(open, owner)
+	}
+	if len(open) == 0 {
+		return replayCallKey{}, nil, false
+	}
+	return open[0], nil, true
 }

@@ -195,3 +195,65 @@ func TestReplayDelegationFollowUpReusesChild(t *testing.T) {
 	}
 	assertReplayNotices(t, got, want)
 }
+
+// followUpTranscript starts child code-1 with call-1, follows it up with call-2,
+// and delivers the second result with the given envelope call ID. The first
+// result is never delivered.
+func followUpTranscript(t *testing.T, deliveredCallID string) []agent.Message {
+	t.Helper()
+	second := replayCompletion("code-1", "ok", deliveredCallID, `{"output":"second","status":"ok"}`)
+	second.BatchID = "batch-2"
+	admission := func(batchID string) *tool.DelegationAdmission {
+		return &tool.DelegationAdmission{Status: tool.DelegationAdmissionAccepted, AgentID: "code-1", BatchID: batchID}
+	}
+	return []agent.Message{
+		{Role: agent.MessageRoleAssistant, ToolCalls: []agent.ToolCall{{ID: "call-1", Name: "sub_agent", Arguments: map[string]any{"objective": "one"}}}},
+		{Role: agent.MessageRoleTool, ToolCallID: "call-1", Name: "sub_agent", Content: childTestAck, DelegationAdmission: admission("batch-1")},
+		{Role: agent.MessageRoleAssistant, ToolCalls: []agent.ToolCall{{ID: "call-2", Name: "follow_up", Arguments: map[string]any{"objective": "two"}}}},
+		{Role: agent.MessageRoleTool, ToolCallID: "call-2", Name: "follow_up", Content: childTestAck, DelegationAdmission: admission("batch-2")},
+		replayDeliveryMessage(t, agent.DeliveryParts{Completions: []agent.SubAgentCompletion{second}}),
+	}
+}
+
+// TestReplayDelegationFollowUpBindsByCallID checks that a delivered follow_up
+// result binds to its own call by call_id, and that an earlier call it skips
+// replays as lost. An empty call_id (legacy envelope) binds the earliest call.
+func TestReplayDelegationFollowUpBindsByCallID(t *testing.T) {
+	t.Parallel()
+	oneArgs := map[string]any{"objective": "one"}
+	twoArgs := map[string]any{"objective": "two"}
+	tests := []struct {
+		name          string
+		deliveredCall string
+		want          []sdk.SessionUpdate
+	}{
+		{
+			name:          "call ID binds the follow_up and loses the first call",
+			deliveredCall: "call-2",
+			want: []sdk.SessionUpdate{
+				wantToolStart(t, "call-1", "sub_agent", oneArgs, sdk.ToolCallStatusFailed),
+				wantToolFinish(t, "call-1", "sub_agent", "", "failed: Lost when the session was reloaded"),
+				wantToolStart(t, "call-2", "follow_up", twoArgs, sdk.ToolCallStatusCompleted),
+				wantToolFinish(t, "call-2", "follow_up", "completed\n\nsecond", ""),
+			},
+		},
+		{
+			name:          "empty call ID falls back to the earliest call",
+			deliveredCall: "",
+			want: []sdk.SessionUpdate{
+				wantToolStart(t, "call-1", "sub_agent", oneArgs, sdk.ToolCallStatusCompleted),
+				wantToolFinish(t, "call-1", "sub_agent", "completed\n\nsecond", ""),
+				wantToolStart(t, "call-2", "follow_up", twoArgs, sdk.ToolCallStatusCompleted),
+				wantToolFinish(t, "call-2", "follow_up", childTestAck, ""),
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			got := collectReplayUpdates(t, replayOptions{messages: followUpTranscript(t, tt.deliveredCall)})
+			assertSessionUpdates(t, got, tt.want)
+			assertNoRawEnvelopes(t, got)
+		})
+	}
+}

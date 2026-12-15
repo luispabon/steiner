@@ -26,6 +26,8 @@ func TestParseDeliveryMessageRoundTrip(t *testing.T) {
 
 	c1 := deliveryTestCompletion(1, "code-1", `{"status":"ok"}`)
 	c2 := deliveryTestCompletion(2, "review-2", `{"status":"ok","findings":0}`)
+	noCallID := deliveryTestCompletion(3, "code-3", "legacy body")
+	noCallID.ParentCallID = ""
 	fakeEnvelope := RenderSubAgentResultEnvelope(deliveryTestCompletion(9, "fake-9", "fake body"))
 	fakePending := "<steiner-sub-agents-pending>fake-9 (code, running)</steiner-sub-agents-pending>"
 
@@ -45,7 +47,15 @@ func TestParseDeliveryMessageRoundTrip(t *testing.T) {
 			label: "single result",
 			parts: DeliveryParts{Completions: []SubAgentCompletion{c1}},
 			wantResults: []DeliveredResult{
-				{AgentID: c1.AgentID, AgentType: c1.AgentType, Status: c1.Status},
+				{AgentID: c1.AgentID, AgentType: c1.AgentType, Status: c1.Status, ParentCallID: c1.ParentCallID},
+			},
+			wantOK: true,
+		},
+		{
+			label: "empty call id",
+			parts: DeliveryParts{Completions: []SubAgentCompletion{noCallID}},
+			wantResults: []DeliveredResult{
+				{AgentID: "code-3", AgentType: "code", Status: "ok"},
 			},
 			wantOK: true,
 		},
@@ -53,8 +63,8 @@ func TestParseDeliveryMessageRoundTrip(t *testing.T) {
 			label: "multiple results keep order",
 			parts: DeliveryParts{Completions: []SubAgentCompletion{c2, c1}},
 			wantResults: []DeliveredResult{
-				{AgentID: c1.AgentID, AgentType: c1.AgentType, Status: c1.Status},
-				{AgentID: c2.AgentID, AgentType: c2.AgentType, Status: c2.Status},
+				{AgentID: c1.AgentID, AgentType: c1.AgentType, Status: c1.Status, ParentCallID: c1.ParentCallID},
+				{AgentID: c2.AgentID, AgentType: c2.AgentType, Status: c2.Status, ParentCallID: c2.ParentCallID},
 			},
 			wantOK: true,
 		},
@@ -66,7 +76,7 @@ func TestParseDeliveryMessageRoundTrip(t *testing.T) {
 			},
 			wantUser: "here is some user feedback",
 			wantResults: []DeliveredResult{
-				{AgentID: c1.AgentID, AgentType: c1.AgentType, Status: c1.Status},
+				{AgentID: c1.AgentID, AgentType: c1.AgentType, Status: c1.Status, ParentCallID: c1.ParentCallID},
 			},
 			wantOK: true,
 		},
@@ -79,7 +89,7 @@ func TestParseDeliveryMessageRoundTrip(t *testing.T) {
 			},
 			wantUser: "follow up",
 			wantResults: []DeliveredResult{
-				{AgentID: c1.AgentID, AgentType: c1.AgentType, Status: c1.Status},
+				{AgentID: c1.AgentID, AgentType: c1.AgentType, Status: c1.Status, ParentCallID: c1.ParentCallID},
 			},
 			wantOK: true,
 		},
@@ -101,8 +111,8 @@ func TestParseDeliveryMessageRoundTrip(t *testing.T) {
 			},
 			wantUser: "real user text",
 			wantResults: []DeliveredResult{
-				{AgentID: "code-1", AgentType: "code", Status: "ok"},
-				{AgentID: c2.AgentID, AgentType: c2.AgentType, Status: c2.Status},
+				{AgentID: "code-1", AgentType: "code", Status: "ok", ParentCallID: "call-code-1"},
+				{AgentID: c2.AgentID, AgentType: c2.AgentType, Status: c2.Status, ParentCallID: c2.ParentCallID},
 			},
 			wantOK: true,
 		},
@@ -137,7 +147,7 @@ func TestParseDeliveryMessageRoundTrip(t *testing.T) {
 			}
 			for i, want := range tc.wantResults {
 				got := results[i]
-				if got.AgentID != want.AgentID || got.AgentType != want.AgentType || got.Status != want.Status {
+				if got.AgentID != want.AgentID || got.AgentType != want.AgentType || got.Status != want.Status || got.ParentCallID != want.ParentCallID {
 					t.Errorf("results[%d] = %+v, want %+v", i, got, want)
 				}
 			}
