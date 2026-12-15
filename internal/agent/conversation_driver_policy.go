@@ -58,11 +58,8 @@ func (d *ConversationDriver) settleQuietLocked(ctx context.Context) bool {
 
 // armWindowLocked starts the coalescing window for a wake completion arriving
 // while stopped. Completions arriving while armed just accumulate.
-func (d *ConversationDriver) armWindowLocked(cs []SubAgentCompletion) {
+func (d *ConversationDriver) armWindowLocked() {
 	if d.state == DriverGenerating || d.held || d.exhausted || d.window != nil || d.windowExpired {
-		return
-	}
-	if !slices.ContainsFunc(cs, func(c SubAgentCompletion) bool { return !c.Quiet }) {
 		return
 	}
 	gen := d.windowGen
@@ -76,7 +73,7 @@ func (d *ConversationDriver) updateCompletionWindowLocked() {
 		return
 	}
 	if d.hasUnfinishedSiblingsLocked() {
-		d.armWindowLocked(d.completions)
+		d.armWindowLocked()
 		return
 	}
 	d.disarmWindowLocked()

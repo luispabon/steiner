@@ -44,7 +44,7 @@ func (d *ConversationDriver) WithdrawSubmission(id string) bool {
 		d.userBlocks = slices.Delete(d.userBlocks, i, i+1)
 		return true
 	}
-	return d.opts.Steers.removeByID(id)
+	return d.opts.Steers.RemoveByID(id)
 }
 
 // NotifySteer wakes the loop after text was added to the steer queue. Like a
