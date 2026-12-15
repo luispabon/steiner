@@ -446,11 +446,14 @@ func (m *Model) executeInvokeSkillAction(skillName, args string) (tea.Model, tea
 		inv.RetiredImageRecoveryIDs = imageRecoveryIDsForText(displayText, m.imageMarkers)
 		m = m.selectSkillExclusive(skillName)
 		m.syncSidebar()
-		sessionCmd, _, _ := m.beginPromptTurn()
+		sessionCmd, previousTurnActive, newSession := m.beginPromptTurn()
 		if err := invoker.InvokeSkill(context.Background(), inv); err != nil {
-			// The session submits before reporting enabling or mode failures,
-			// so the prompt is still presented when InvokeSkill returns one.
+			// A refused invocation rolls back the begun turn and keeps the
+			// exact draft and images so it is not shown as an accepted line.
+			m.abortPromptTurn(previousTurnActive, newSession)
 			m.appendError(err)
+			m.syncViewport()
+			return m, nil
 		}
 		m.presentSubmittedPrompt(displayText, images)
 		return m, sessionCmd
