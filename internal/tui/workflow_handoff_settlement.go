@@ -3,6 +3,7 @@ package tui
 import (
 	"context"
 	"errors"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 
@@ -56,15 +57,12 @@ func (m *Model) handleWorkflowHandoffSettled(msg workflowHandoffSettledMsg) (tea
 
 	cleared, switched := workflowHandoffSettlementOutcome(m, launch, msg.err)
 	if cleared {
-		m.resetWorkflowHandoffUI()
+		m.resetWorkflowHandoffUI(launch.cancelled)
 		if switched {
 			m.applyModelSelection(launch.ModelAlias, m.modelBaseURLs[launch.ModelAlias])
 		}
 	}
 	var cmds []tea.Cmd
-	if launch.deferredCmd != nil {
-		cmds = append(cmds, launch.deferredCmd)
-	}
 	switch {
 	case msg.err == nil || workflowHandoffLaunchAccepted(msg.err):
 		if msg.err != nil {
@@ -73,7 +71,7 @@ func (m *Model) handleWorkflowHandoffSettled(msg workflowHandoffSettledMsg) (tea
 			m.appendError(msg.err)
 		}
 		// A launch that ran despite a cancel is presented so the UI matches the session.
-		if sessionCmd := m.presentWorkflowHandoffLaunch(launch.WorkflowHandoffLaunch); sessionCmd != nil {
+		if sessionCmd := m.presentWorkflowHandoffLaunch(launch); sessionCmd != nil {
 			cmds = append(cmds, sessionCmd)
 		}
 	case launch.cancelled:
@@ -86,6 +84,7 @@ func (m *Model) handleWorkflowHandoffSettled(msg workflowHandoffSettledMsg) (tea
 		// its reset transcript and turn state.
 		m.restoreWorkflowHandoffSubmission(launch, msg.err)
 	}
+	// Buffered run events apply after the reset and presentation so launched work stays visible.
 	if deferredCmd := m.flushWorkflowHandoffDeferredEvents(); deferredCmd != nil {
 		cmds = append(cmds, deferredCmd)
 	}
@@ -119,17 +118,38 @@ func workflowHandoffLaunchAccepted(err error) bool {
 
 // resetWorkflowHandoffUI applies the UI side of a cleared handoff. The shared
 // settlement already cleared the session, so only local state is reset here.
-func (m *Model) resetWorkflowHandoffUI() {
-	m.resetConversationUI()
+// A cancelled handoff keeps the composer and images typed after cancel, since
+// cancel already discarded the pre-cancel ones.
+func (m *Model) resetWorkflowHandoffUI(cancelled bool) {
+	if cancelled {
+		m.resetSessionDisplayKeepingDraft()
+	} else {
+		m.resetConversationUI()
+	}
 	if m.recorder != nil {
 		m.recorder.ResetSession()
 		m.syncSidebar()
 	}
 }
 
+// resetSessionDisplayKeepingDraft is resetConversationUI without the composer
+// and pending-image reset, for a cancelled handoff whose draft is live input.
+func (m *Model) resetSessionDisplayKeepingDraft() {
+	if m.sessionResetCleanup != nil {
+		m.sessionResetCleanup()
+	}
+	m.resetSessionClock()
+	m.status.mode = ""
+	m.resetConversationDisplay()
+	m.clearPromptCacheEstimate(time.Now())
+	m.syncInputChrome()
+	m.syncViewport()
+}
+
 // presentWorkflowHandoffLaunch shows the prompt the shared settlement already
-// submitted. It must not issue another controller submission.
-func (m *Model) presentWorkflowHandoffLaunch(launch interactive.WorkflowHandoffLaunch) tea.Cmd {
+// submitted. It must not issue another controller submission. A cancelled launch
+// keeps the draft and images typed after cancel, which presenting would clear.
+func (m *Model) presentWorkflowHandoffLaunch(launch *workflowHandoffLaunch) tea.Cmd {
 	text := launch.Submission
 	if text == "" {
 		m = m.selectSkillExclusive(launch.Next)
@@ -137,7 +157,15 @@ func (m *Model) presentWorkflowHandoffLaunch(launch interactive.WorkflowHandoffL
 		text = interactive.SkillInvocation{Name: launch.Next, Args: launch.Target}.Text()
 	}
 	sessionCmd, _, _ := m.beginPromptTurn()
+	draft, markers := m.input.Value(), m.imageMarkers
 	m.presentSubmittedPrompt(text, nil)
+	if launch.cancelled {
+		m.input.SetValue(draft)
+		m.imageMarkers = markers
+		m.syncInputChrome()
+		m.relayoutInput()
+		m.syncViewport()
+	}
 	return sessionCmd
 }
 
@@ -158,8 +186,7 @@ func (m *Model) restoreWorkflowHandoffSubmission(launch *workflowHandoffLaunch, 
 
 func (m *Model) workflowHandoffSettlementPending() bool {
 	launch := m.pendingWorkflowHandoffLaunch
-	// A cancelled settlement no longer defers events; cancelling applied them.
-	return launch != nil && launch.waiting && !launch.cancelled
+	return launch != nil && launch.waiting
 }
 
 // shouldDeferWorkflowHandoffEvent queues runtime events that arrive while the
@@ -194,25 +221,27 @@ func (m *Model) flushWorkflowHandoffDeferredEvents() tea.Cmd {
 }
 
 // cancelWorkflowHandoffSettlement cancels the handoff in flight. A running
-// settlement keeps its launch pending, marked cancelled, until its outcome
-// arrives, so a clear it already committed is still reconciled.
+// settlement stays pending, marked cancelled, and keeps buffering run events
+// until its outcome arrives, so a committed clear is reconciled and the events
+// apply after the reset. The pre-cancel composer draft and pending images are
+// discarded here, so the outcome keeps only input typed after cancel.
 func (m *Model) cancelWorkflowHandoffSettlement() {
 	launch := m.pendingWorkflowHandoffLaunch
 	m.suppressWorkflowHandoffRun = false
-	if launch == nil {
+	if launch == nil || launch.cancelled {
 		return
 	}
 	if launch.cancel != nil {
 		launch.cancel()
 	}
 	launch.cancelled = true
+	m.removePendingImages()
+	m.input.Reset()
+	m.syncInputChrome()
+	m.relayoutInput()
+	m.syncViewport()
 	if !launch.waiting {
-		// Events are only deferred while a settlement is in flight, so none are queued.
+		// Events are only buffered while a settlement is in flight.
 		m.pendingWorkflowHandoffLaunch = nil
-	}
-	// Deferred events predate the cancellation; apply them now, in order, so the
-	// cancelling event cannot overtake them. Their commands ride the settled message.
-	if cmd := m.flushWorkflowHandoffDeferredEvents(); cmd != nil {
-		launch.deferredCmd = tea.Batch(launch.deferredCmd, cmd)
 	}
 }

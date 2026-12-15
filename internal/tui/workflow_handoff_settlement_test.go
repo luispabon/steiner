@@ -519,16 +519,28 @@ func TestWorkflowHandoffCancelAfterClearReconcilesUI(t *testing.T) {
 
 func TestWorkflowHandoffCancelDeliversDeferredCommands(t *testing.T) {
 	t.Parallel()
-	ctrl := &blockedWorkflowHandoffController{testController: testController{config: workflowHandoffConfig()}, entered: make(chan struct{}, 1), release: make(chan struct{})}
+	// The launch must run for the buffered events to apply: a refused cancel
+	// keeps interruptPending set, so they are suppressed as the interrupted run's tail.
+	ctrl := &clearThenAcceptWorkflowHandoffController{testController: testController{config: workflowHandoffConfig()}, cleared: make(chan struct{})}
 	m := handoffAcceptedModel(t, ctrl, "")
-	waitResult := startBlockedWorkflowHandoffSettlement(t, m, ctrl)
+	waitCmd := m.applyEvent(output.NewStopReasonEvent(1, "workflow_handoff", nil))
+	if waitCmd == nil {
+		t.Fatal("handoff stop returned no settlement command")
+	}
+	waitResult := make(chan tea.Msg, 1)
+	go func() { waitResult <- waitCmd() }()
+	select {
+	case <-ctrl.cleared:
+	case <-time.After(time.Second):
+		t.Fatal("settlement did not clear the conversation")
+	}
 	m = updateModel(t, m, runtimeEventMsg{Event: output.NewAssistantMessageEvent(2, "assistant", "deferred reply")})
 	if strings.Contains(stripANSI(m.content.String(m.viewport.Width())), "deferred reply") {
 		t.Fatal("event applied while settlement was in flight, want it deferred")
 	}
 	m.executeInterruptAction()
-	if got := stripANSI(m.content.String(m.viewport.Width())); !strings.Contains(got, "deferred reply") {
-		t.Fatalf("content = %q, want cancel to apply the deferred event", got)
+	if strings.Contains(stripANSI(m.content.String(m.viewport.Width())), "deferred reply") {
+		t.Fatal("cancel applied the buffered event before the settlement outcome")
 	}
 	settled, ok := awaitSettledMsg(t, waitResult).(workflowHandoffSettledMsg)
 	if !ok {
@@ -537,7 +549,99 @@ func TestWorkflowHandoffCancelDeliversDeferredCommands(t *testing.T) {
 	if _, cmd := m.handleWorkflowHandoffSettled(settled); cmd == nil {
 		t.Fatal("settled outcome dropped the deferred event commands")
 	}
+	if got := stripANSI(m.content.String(m.viewport.Width())); !strings.Contains(got, "deferred reply") {
+		t.Fatalf("content = %q, want buffered event applied after settlement", got)
+	}
 	if _, again := m.handleWorkflowHandoffSettled(settled); again != nil {
 		t.Fatal("duplicate settled message returned commands again")
+	}
+}
+
+// clearThenAcceptWorkflowHandoffController commits the clear, then reports a
+// launch that ran even though the settlement was cancelled after the clear.
+type clearThenAcceptWorkflowHandoffController struct {
+	testController
+	cleared chan struct{}
+}
+
+func (c *clearThenAcceptWorkflowHandoffController) SettleWorkflowHandoff(ctx context.Context, _ interactive.WorkflowHandoffLaunch) error {
+	if err := c.Handle(ctx, interactive.ClearConversation{}); err != nil {
+		return &interactive.WorkflowHandoffError{Stage: interactive.WorkflowHandoffStageClear, Err: err}
+	}
+	close(c.cleared)
+	<-ctx.Done()
+	return nil
+}
+
+func TestWorkflowHandoffCancelKeepsAcceptedContinuationEvents(t *testing.T) {
+	t.Parallel()
+	ctrl := &clearThenAcceptWorkflowHandoffController{testController: testController{config: workflowHandoffConfig()}, cleared: make(chan struct{})}
+	m := handoffAcceptedModel(t, ctrl, "")
+	waitCmd := m.applyEvent(output.NewStopReasonEvent(1, "workflow_handoff", nil))
+	if waitCmd == nil {
+		t.Fatal("handoff stop returned no settlement command")
+	}
+	result := make(chan tea.Msg, 1)
+	go func() { result <- waitCmd() }()
+	select {
+	case <-ctrl.cleared:
+	case <-time.After(time.Second):
+		t.Fatal("settlement did not clear the conversation")
+	}
+	m = updateModel(t, m, runtimeEventMsg{Event: output.NewAssistantMessageEvent(2, "assistant", "accepted reply")})
+	m.executeInterruptAction()
+	m.input.SetValue("later draft [img-3]")
+	m.imageMarkers = []imageMarker{{label: "[img-3]"}}
+	m = updateModel(t, m, awaitSettledMsg(t, result))
+	got := stripANSI(m.content.String(m.viewport.Width()))
+	if strings.Contains(got, "old transcript") {
+		t.Fatalf("content = %q, want old transcript reset after a committed clear", got)
+	}
+	promptIdx := strings.Index(got, "/review plans/step")
+	replyIdx := strings.Index(got, "accepted reply")
+	if promptIdx < 0 || replyIdx < 0 || promptIdx > replyIdx {
+		t.Fatalf("content = %q, want launched prompt then its buffered reply after cancel", got)
+	}
+	if m.input.Value() != "later draft [img-3]" || len(m.imageMarkers) != 1 {
+		t.Fatalf("composer=%q markers=%d, want draft and image typed after cancel kept", m.input.Value(), len(m.imageMarkers))
+	}
+}
+
+func TestWorkflowHandoffCancelAfterClearKeepsLaterDraftAndImages(t *testing.T) {
+	t.Parallel()
+	ctrl := &clearThenBlockWorkflowHandoffController{testController: testController{config: workflowHandoffConfig()}, cleared: make(chan struct{})}
+	m := handoffAcceptedModel(t, ctrl, "")
+	waitCmd := m.applyEvent(output.NewStopReasonEvent(1, "workflow_handoff", nil))
+	if waitCmd == nil {
+		t.Fatal("handoff stop returned no settlement command")
+	}
+	result := make(chan tea.Msg, 1)
+	go func() { result <- waitCmd() }()
+	select {
+	case <-ctrl.cleared:
+	case <-time.After(time.Second):
+		t.Fatal("settlement did not clear the conversation")
+	}
+	m.input.SetValue("pre-cancel draft [img-1]")
+	m.imageMarkers = []imageMarker{{label: "[img-1]"}}
+	m.imageRecoveries = []imageRecoveryBatch{{}}
+	m.executeInterruptAction()
+	m.input.SetValue("typed after cancel [img-2]")
+	m.imageMarkers = append(m.imageMarkers, imageMarker{label: "[img-2]"})
+	m = updateModel(t, m, awaitSettledMsg(t, result))
+	if got := stripANSI(m.content.String(m.viewport.Width())); strings.Contains(got, "old transcript") {
+		t.Fatalf("content = %q, want reset transcript after a committed clear", got)
+	}
+	if got := m.input.Value(); got != "typed after cancel [img-2]" {
+		t.Fatalf("composer = %q, want only the draft typed after cancel", got)
+	}
+	if len(m.imageMarkers) != 1 || m.imageMarkers[0].label != "[img-2]" {
+		t.Fatalf("image markers = %v, want only the image attached after cancel", m.imageMarkers)
+	}
+	if len(m.imageRecoveries) != 0 {
+		t.Fatalf("image recoveries = %d, want session-owned recovery dropped", len(m.imageRecoveries))
+	}
+	if ctrl.countByType(interactive.ClearConversation{}) != 1 || ctrl.countSubmitPrompt() != 0 {
+		t.Fatal("cleared-then-cancelled handoff must clear once and not submit")
 	}
 }
