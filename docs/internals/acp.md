@@ -81,6 +81,10 @@ Tool kinds: `read` maps to read, `glob`, `grep` and `lsp_*` to search, `bash` to
 * **Known no-write.** A routing failure, a revalidation read failure, or a create rejected by a JSON-RPC error response while the context is live wraps `builtin.ErrFileNotWritten`, which mutate treats as nothing written. A failed write to an existing file, or a create that failed with a transport or context error, stays uncertain because the editor may have applied it. Editor call errors never fall back to disk. ACP carries no file mode.
 * **Diffs.** `diffObserver` (`diffs.go`) is installed as `Env.ChangeObserver` for every session. After a committed mutate it sends one `tool_call_update` with diff content per text change and no status; binary or non-diffable changes are skipped. The sink tracks in-flight call ids from `tool_call_started` and sends a diff only while its call is in flight. ACP replaces a call's `Content` on each update, so the sink records diffs per session and call id (`trackDiffContent`) and the completed update resends them before the result text (`attachDiffContent`).
 
+### Limits
+
+Bounded: tool result text at 16 KiB (`maxToolResultBytes`, `tool_kinds.go`); prompt images at 5 MB and 2048 px (`maxPromptImageBytes`, `maxPromptImageDimension`, `content.go`); inbound frames at the SDK's 10 MiB `defaultMaxFrameSize`. Not bounded: the session update queue in `updateSink` (`translate.go`) is an unbounded slice, so it relies on the client reading updates.
+
 ## Replay and session load
 
 * **Listing.** `ListSessions` (`listing.go`) returns each stored thread once for the canonical cwd, with the thread id as `sessionId`, sorted by `updatedAt` descending then id. `cursor` is an offset into that order.

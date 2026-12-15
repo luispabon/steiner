@@ -57,6 +57,8 @@ Add the agent to `~/.jetbrains/acp.json`:
 
 Restart the IDE or reload the AI chat agent list, then pick Steiner in the chat.
 
+The file path and schema come from JetBrains documentation and field reports, and may differ by IDE version. If the agent does not load, check your IDE's ACP settings for the current location and format.
+
 ### Command-line flags
 
 `steiner acp` accepts the global flags. These matter for editor use:
@@ -159,10 +161,14 @@ Dismissing the prompt rejects the call. Prompts from a child session go to the c
 
 When the agent proposes a workflow handoff (for example from `plan` to `implement`), the editor shows a separate prompt: **Start /<workflow>** (with the proposed model when one applies), a second start option with your current model when it differs, and **Decline**. Accepting starts the workflow in the same thread.
 
+## Editor-supplied MCP servers
+
+ACP clients can pass `mcpServers` when they create or load a session. Steiner merges them with the [configured MCP servers](mcp.md) for that session only. If a name matches a configured server, the configured server wins and the editor's server is skipped; a notice naming only the server is written to stderr. Secrets in `env` and `headers` are never logged.
+
 ## Known limitations
 
 - **Zed**: autonomous runs started by a finished sub-agent show no spinner and no Stop button. Use `/stop` or `/cancel-subagents`. Zed also queues messages on the client side while a turn is active.
-- **JetBrains**: the input can be blocked while a turn is running, and the chat has no slash command UI (tracked upstream as LLM-31742), so type commands by hand where the field accepts them.
+- **JetBrains**: the input can be blocked while a turn is running, and the chat has no slash command UI, so type commands by hand where the field accepts them.
 - Child transcripts are shown live only. After a reload, a child shows its final state and recorded output.
 - Deletes and moves do not go through the editor buffer (see [Editor file review](#editor-file-review)).
 - Format-on-save and similar editor features can change file content after Steiner writes it.

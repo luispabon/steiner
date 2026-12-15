@@ -25,6 +25,8 @@ The transport defaults to `stdio` and approval to `ask`. On Linux and Windows, t
 
 Tools register as `mcp__<server>__<tool>`. Use `steiner tools` or `/mcp` to inspect available tools.
 
+Editors that drive Steiner over ACP can also supply MCP servers for a session; see [Editor-supplied MCP servers](acp.md#editor-supplied-mcp-servers).
+
 ## Choosing which tools appear
 
 - `allowed_tools` keeps only the listed tools; `blocked_tools` then removes tools. Both use the tool names the server advertises, not the `mcp__` names. Leaving `allowed_tools` unset allows all tools; an empty list allows none.
