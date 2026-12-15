@@ -161,6 +161,10 @@ type Dependencies struct {
 	HomeDir           string
 	WorkDir           string
 	CompactionLogPath string
+	// ThreadID groups this session's records with an earlier thread, such as
+	// the one a restarted front end is resuming. Empty starts a new thread whose
+	// ID is the session's own ID.
+	ThreadID string
 	// RecordModelSwitch records a successful model switch for popularity stats.
 	RecordModelSwitch func(providerAlias, modelID string) error
 	// OnEffectiveAssignmentsChanged is called after a successful model or

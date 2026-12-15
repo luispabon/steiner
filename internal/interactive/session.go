@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -76,8 +77,16 @@ type Session struct {
 	liveEpoch      atomic.Uint64
 	sessionID      string
 	promptCacheKey string
-	sessionTitle   string
-	sessionGroup   string
+	// threadID is the conversation thread the session belongs to. Clear and
+	// rotation change the session ID but keep this, so every record of one
+	// thread shares it.
+	threadID string
+	// projectRoot is the session's canonical project directory: the absolute,
+	// symlink-resolved work directory. Rotation keeps it, and loading a record
+	// that has none keeps the current one.
+	projectRoot  string
+	sessionTitle string
+	sessionGroup string
 	// startupModel and startupModelSource record the model selection made
 	// before any resume restore, so a saved model that cannot be used falls
 	// back to the actual startup choice rather than a later model switch.
@@ -121,6 +130,10 @@ func NewSession(deps Dependencies) (*Session, error) {
 	if err != nil {
 		return nil, fmt.Errorf("new session: %w", err)
 	}
+	threadID := strings.TrimSpace(deps.ThreadID)
+	if threadID == "" {
+		threadID = sessionID
+	}
 
 	displaySink := output.NewForwardSink()
 	snaps := &SnapshotStore{}
@@ -160,6 +173,8 @@ func NewSession(deps Dependencies) (*Session, error) {
 		handoffCoordinator:  &WorkflowHandoffCoordinator{},
 		sessionID:           sessionID,
 		promptCacheKey:      sessionID,
+		threadID:            threadID,
+		projectRoot:         canonicalProjectRoot(deps.WorkDir),
 		lineage:             agent.ConversationLineage{},
 		delegationGroups:    newEmptyDelegationGroupLedger(),
 		delegation:          deps.Delegation,
@@ -175,6 +190,25 @@ func NewSession(deps Dependencies) (*Session, error) {
 	sess.driver = sess.newDriverLocked(nil, agent.ConversationLineage{})
 	sess.bindImageStore(sessionID, 1)
 	return sess, nil
+}
+
+// canonicalProjectRoot resolves workDir to an absolute, symlink-resolved path
+// so every record of one project stores the same root. An empty workDir stays
+// empty, a failed Abs keeps workDir, and a failed EvalSymlinks keeps the
+// absolute form.
+func canonicalProjectRoot(workDir string) string {
+	if strings.TrimSpace(workDir) == "" {
+		return ""
+	}
+	absolute, err := filepath.Abs(workDir)
+	if err != nil {
+		return workDir
+	}
+	resolved, err := filepath.EvalSymlinks(absolute)
+	if err != nil {
+		return absolute
+	}
+	return resolved
 }
 
 // SetConversation replaces the current conversation with a defensive copy. The

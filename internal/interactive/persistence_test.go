@@ -2,6 +2,8 @@ package interactive
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -368,6 +370,220 @@ func TestForkSavedSessionRejectsUnsupportedLedgerBeforeSideEffects(t *testing.T)
 		if report, ok := event.Payload.(output.ContextReportEvent); ok && strings.Contains(report.Content, "Forked from:") {
 			t.Fatal("unsupported fork emitted success notice")
 		}
+	}
+}
+
+func TestNewSessionIdentityMetadata(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	wantRoot, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		t.Fatalf("EvalSymlinks(%q): %v", root, err)
+	}
+
+	t.Run("defaults", func(t *testing.T) {
+		t.Parallel()
+		s := testNewSession(t, Dependencies{WorkDir: root})
+		if got := s.ThreadID(); got != s.SessionID() {
+			t.Fatalf("ThreadID() = %q, want the new session ID %q", got, s.SessionID())
+		}
+		if got := s.ProjectRoot(); got != wantRoot {
+			t.Fatalf("ProjectRoot() = %q, want canonical root %q", got, wantRoot)
+		}
+	})
+
+	t.Run("thread override", func(t *testing.T) {
+		t.Parallel()
+		s := testNewSession(t, Dependencies{WorkDir: root, ThreadID: "thread-1"})
+		if got := s.ThreadID(); got != "thread-1" {
+			t.Fatalf("ThreadID() = %q, want thread-1", got)
+		}
+	})
+
+	t.Run("empty workdir stays empty", func(t *testing.T) {
+		t.Parallel()
+		s := testNewSession(t, Dependencies{})
+		if got := s.ProjectRoot(); got != "" {
+			t.Fatalf("ProjectRoot() = %q, want empty", got)
+		}
+	})
+}
+
+func TestNewSessionProjectRootCanonicalizesWorkDir(t *testing.T) {
+	t.Parallel()
+	parent, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatalf("EvalSymlinks(temp dir): %v", err)
+	}
+	realRoot := filepath.Join(parent, "real")
+	if err := os.Mkdir(realRoot, 0o755); err != nil {
+		t.Fatalf("Mkdir(%q): %v", realRoot, err)
+	}
+	link := filepath.Join(parent, "link")
+	if err := os.Symlink(realRoot, link); err != nil {
+		t.Skipf("symlink unsupported: %v", err)
+	}
+
+	s := testNewSession(t, Dependencies{WorkDir: link})
+	if got := s.ProjectRoot(); got != realRoot {
+		t.Fatalf("ProjectRoot() = %q, want resolved root %q", got, realRoot)
+	}
+
+	// A work dir that cannot be resolved keeps its absolute form.
+	missing := filepath.Join(parent, "missing")
+	s2 := testNewSession(t, Dependencies{WorkDir: missing})
+	if got := s2.ProjectRoot(); got != missing {
+		t.Fatalf("ProjectRoot() for missing dir = %q, want absolute %q", got, missing)
+	}
+}
+
+func TestThreadAndProjectRootSurviveClearAndRotate(t *testing.T) {
+	t.Parallel()
+	store := newMockSessionStore()
+	s := testNewSession(t, Dependencies{SessionStore: store, WorkDir: t.TempDir(), Config: guardTestConfig()})
+	threadID, projectRoot := s.ThreadID(), s.ProjectRoot()
+
+	for _, action := range []Action{ClearConversation{}, RotateSession{}} {
+		beforeID := s.SessionID()
+		if err := s.Handle(context.Background(), action); err != nil {
+			t.Fatalf("Handle(%T) = %v, want nil", action, err)
+		}
+		if s.SessionID() == beforeID {
+			t.Fatalf("%T kept session ID %q, want a fresh identity", action, beforeID)
+		}
+		if got := s.ThreadID(); got != threadID {
+			t.Fatalf("%T ThreadID() = %q, want %q", action, got, threadID)
+		}
+		if got := s.ProjectRoot(); got != projectRoot {
+			t.Fatalf("%T ProjectRoot() = %q, want %q", action, got, projectRoot)
+		}
+
+		if err := s.saveSession(); err != nil {
+			t.Fatalf("%T saveSession() = %v, want nil", action, err)
+		}
+		saved, ok := store.savedSessions[s.SessionID()]
+		if !ok {
+			t.Fatalf("%T did not save session %q", action, s.SessionID())
+		}
+		if saved.ThreadID != threadID || saved.ProjectRoot != projectRoot {
+			t.Fatalf("%T saved thread/project = %q/%q, want %q/%q", action, saved.ThreadID, saved.ProjectRoot, threadID, projectRoot)
+		}
+	}
+}
+
+func TestLoadSessionRestoresThreadAndProjectRoot(t *testing.T) {
+	t.Parallel()
+	store := newMockSessionStore()
+	store.loadedSessions["identity"] = session.Session{
+		ID:          "identity",
+		Title:       "Identity",
+		Model:       "test-model",
+		ThreadID:    "thread-loaded",
+		ProjectRoot: "/canonical/elsewhere",
+		Lineage:     lineageOf(userMsg("hi")),
+	}
+	s := testNewSession(t, Dependencies{SessionStore: store, WorkDir: t.TempDir(), Config: guardTestConfig()})
+
+	if err := s.Handle(context.Background(), LoadSession{SessionID: "identity"}); err != nil {
+		t.Fatalf("LoadSession: %v", err)
+	}
+	if got := s.ThreadID(); got != "thread-loaded" {
+		t.Fatalf("ThreadID() after load = %q, want thread-loaded", got)
+	}
+	if got := s.ProjectRoot(); got != "/canonical/elsewhere" {
+		t.Fatalf("ProjectRoot() after load = %q, want the stored root", got)
+	}
+
+	if err := s.saveSession(); err != nil {
+		t.Fatalf("saveSession() = %v, want nil", err)
+	}
+	saved := store.savedSessions["identity"]
+	if saved.ThreadID != "thread-loaded" || saved.ProjectRoot != "/canonical/elsewhere" {
+		t.Fatalf("saved thread/project = %q/%q, want thread-loaded and the stored root", saved.ThreadID, saved.ProjectRoot)
+	}
+}
+
+func TestLoadLegacySessionFallsBackToRecordIdentity(t *testing.T) {
+	t.Parallel()
+	store := newMockSessionStore()
+	store.loadedSessions["legacy"] = session.Session{
+		ID:      "legacy",
+		Title:   "Legacy",
+		Model:   "test-model",
+		Lineage: lineageOf(userMsg("hi")),
+	}
+	root := t.TempDir()
+	wantRoot, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		t.Fatalf("EvalSymlinks(%q): %v", root, err)
+	}
+	s := testNewSession(t, Dependencies{SessionStore: store, WorkDir: root, Config: guardTestConfig()})
+
+	if err := s.Handle(context.Background(), LoadSession{SessionID: "legacy"}); err != nil {
+		t.Fatalf("LoadSession: %v", err)
+	}
+	if got := s.ThreadID(); got != "legacy" {
+		t.Fatalf("ThreadID() after legacy load = %q, want the record ID", got)
+	}
+	if got := s.ProjectRoot(); got != wantRoot {
+		t.Fatalf("ProjectRoot() after legacy load = %q, want the current canonical root %q", got, wantRoot)
+	}
+
+	if err := s.saveSession(); err != nil {
+		t.Fatalf("saveSession() = %v, want nil", err)
+	}
+	saved := store.savedSessions["legacy"]
+	if saved.ThreadID != "legacy" {
+		t.Fatalf("saved ThreadID = %q, want legacy", saved.ThreadID)
+	}
+	if saved.ProjectRoot != wantRoot {
+		t.Fatalf("saved ProjectRoot = %q, want %q", saved.ProjectRoot, wantRoot)
+	}
+}
+
+func TestRenameSessionPersistsNormalizedTitle(t *testing.T) {
+	t.Parallel()
+	store := newMockSessionStore()
+	s := testNewSession(t, Dependencies{SessionStore: store, Config: guardTestConfig()})
+
+	long := strings.Repeat("word ", 30)
+	if err := s.Handle(context.Background(), RenameSession{Title: "  " + long + "  "}); err != nil {
+		t.Fatalf("RenameSession: %v", err)
+	}
+	want := strings.TrimSpace(session.TitleFromPrompt(long))
+	if got := s.SessionTitle(); got != want {
+		t.Fatalf("SessionTitle() = %q, want %q", got, want)
+	}
+	if got, full := len([]rune(s.SessionTitle())), len([]rune(strings.Join(strings.Fields(long), " "))); got >= full {
+		t.Fatalf("renamed title length = %d runes, want fewer than the untruncated %d", got, full)
+	}
+	if got := store.savedSessions[s.SessionID()].Title; got != want {
+		t.Fatalf("saved title = %q, want %q", got, want)
+	}
+
+	if err := s.Handle(context.Background(), RenameSession{Title: "line one\nline two"}); err != nil {
+		t.Fatalf("RenameSession: %v", err)
+	}
+	const multiline = "line one line two"
+	if got := s.SessionTitle(); got != multiline {
+		t.Fatalf("SessionTitle() = %q, want %q", got, multiline)
+	}
+	if got := store.savedSessions[s.SessionID()].Title; got != multiline {
+		t.Fatalf("saved title = %q, want %q", got, multiline)
+	}
+
+	if err := s.Handle(context.Background(), RenameSession{Title: "   "}); err == nil {
+		t.Fatal("RenameSession with a blank title succeeded, want error")
+	}
+	if got := s.SessionTitle(); got != multiline {
+		t.Fatalf("SessionTitle() after blank rename = %q, want %q", got, multiline)
+	}
+
+	if err := s.Handle(context.Background(), LoadSession{SessionID: s.SessionID()}); err != nil {
+		t.Fatalf("LoadSession: %v", err)
+	}
+	if got := s.SessionTitle(); got != multiline {
+		t.Fatalf("SessionTitle() after reload = %q, want %q", got, multiline)
 	}
 }
 

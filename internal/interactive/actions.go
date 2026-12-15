@@ -179,6 +179,12 @@ type requestSessionPicker struct{}
 
 func (requestSessionPicker) isInteractiveAction() {}
 
+// RenameSession represents a user request to set the current session's title.
+// The title is normalized the way a prompt-derived title is and saved at once.
+type RenameSession struct{ Title string }
+
+func (RenameSession) isInteractiveAction() {}
+
 // RotateSession generates a new session ID and clears the session title,
 // giving the next workflow a clean identity independent of the current session.
 type RotateSession struct{}

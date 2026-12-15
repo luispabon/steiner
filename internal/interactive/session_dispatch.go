@@ -103,6 +103,7 @@ func (s *Session) cancelAllDelegates() error {
 	return s.delegateCanceller.CancelAll()
 }
 
+//nolint:gocyclo // action router: one case per state action type
 func (s *Session) handleStateAction(ctx context.Context, action Action) (bool, error) {
 	switch a := action.(type) {
 	case ClearConversation:
@@ -126,6 +127,8 @@ func (s *Session) handleStateAction(ctx context.Context, action Action) (bool, e
 		return true, s.SetOrchestrationLevel(a.Level)
 	case LoadSession:
 		return true, s.LoadSessionByID(ctx, a.SessionID)
+	case RenameSession:
+		return true, s.renameSession(a.Title)
 
 	case RotateSession:
 		return true, s.rotateGuarded("", false)

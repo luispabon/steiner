@@ -97,6 +97,8 @@ func (s *Session) saveSession() error {
 
 	sess.ID = s.sessionID
 	sess.PromptCacheKey = s.promptCacheKey
+	sess.ThreadID = s.threadID
+	sess.ProjectRoot = s.projectRoot
 	sess.SessionDate = storedSessionDate(s.sessionDate)
 	sess.ModelRef = modelRef
 	sess.ModelProvider = modelProvider
@@ -115,6 +117,49 @@ func (s *Session) saveSession() error {
 	}
 
 	return s.deps.SessionStore.Save(sess)
+}
+
+// renameSession sets the session title and saves it explicitly. The title is
+// normalized through session.TitleFromPrompt, the same truncation
+// session.Session.WithTitle applies. The trailing trim keeps the in-memory
+// title identical to the stored one, because a truncation can end on a space
+// and the save normalizes it again. An empty title is refused: the save path
+// only applies a non-empty title, so an empty rename would clear the in-memory
+// title while the record kept the old one.
+func (s *Session) renameSession(title string) error {
+	normalized := strings.TrimSpace(session.TitleFromPrompt(title))
+	if normalized == "" {
+		err := errors.New("rename session: title is required")
+		s.events.Emit(output.NewOverlayReportEvent("Context Report", err.Error()))
+		return err
+	}
+	s.mu.Lock()
+	s.sessionTitle = normalized
+	s.mu.Unlock()
+	if err := s.saveSession(); err != nil {
+		s.emitSaveWarning(err)
+		return err
+	}
+	return nil
+}
+
+// restoredThreadID returns the thread a loaded record belongs to: its stored
+// thread ID, or its own ID for records written before the field existed.
+func restoredThreadID(sess session.Session) string {
+	if sess.ThreadID != "" {
+		return sess.ThreadID
+	}
+	return sess.ID
+}
+
+// restoredProjectRoot returns the project root to keep for a loaded record. A
+// record that has none predates the field, so the current canonical root stays
+// and the next save stores it.
+func restoredProjectRoot(sess session.Session, current string) string {
+	if sess.ProjectRoot != "" {
+		return sess.ProjectRoot
+	}
+	return current
 }
 
 // PersistRunLineage saves lineage into the stored snapshot of sessionID. It is
@@ -326,6 +371,8 @@ func (s *Session) loadSession(ctx context.Context, sessionID string) error {
 		s.conversation = sess.Lineage.FullMessages()
 		s.sessionID = sess.ID
 		s.promptCacheKey = sess.CacheKey()
+		s.threadID = restoredThreadID(sess)
+		s.projectRoot = restoredProjectRoot(sess, s.projectRoot)
 		s.sessionDate = sessionDate
 		s.sessionTitle = sess.Title
 		s.sessionGroup = strings.TrimSpace(sess.Group)
