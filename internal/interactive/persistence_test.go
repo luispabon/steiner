@@ -537,15 +537,21 @@ func TestThreadAndProjectRootSurviveClearAndRotate(t *testing.T) {
 func TestLoadSessionRestoresThreadAndProjectRoot(t *testing.T) {
 	t.Parallel()
 	store := newMockSessionStore()
+	const storedRoot = "/canonical/elsewhere"
 	store.loadedSessions["identity"] = session.Session{
 		ID:          "identity",
 		Title:       "Identity",
 		Model:       "test-model",
 		ThreadID:    "thread-loaded",
-		ProjectRoot: "/canonical/elsewhere",
+		ProjectRoot: storedRoot,
 		Lineage:     lineageOf(userMsg("hi")),
 	}
-	s := testNewSession(t, Dependencies{SessionStore: store, WorkDir: t.TempDir(), Config: guardTestConfig()})
+	root := t.TempDir()
+	wantRuntimeRoot, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		t.Fatalf("EvalSymlinks(%q): %v", root, err)
+	}
+	s := testNewSession(t, Dependencies{SessionStore: store, WorkDir: root, Config: guardTestConfig()})
 
 	if err := s.Handle(context.Background(), LoadSession{SessionID: "identity"}); err != nil {
 		t.Fatalf("LoadSession: %v", err)
@@ -553,16 +559,36 @@ func TestLoadSessionRestoresThreadAndProjectRoot(t *testing.T) {
 	if got := s.ThreadID(); got != "thread-loaded" {
 		t.Fatalf("ThreadID() after load = %q, want thread-loaded", got)
 	}
-	if got := s.ProjectRoot(); got != "/canonical/elsewhere" {
-		t.Fatalf("ProjectRoot() after load = %q, want the stored root", got)
+	if got := s.ProjectRoot(); got != wantRuntimeRoot {
+		t.Fatalf("ProjectRoot() after load = %q, want the runtime root %q", got, wantRuntimeRoot)
 	}
 
-	if err := s.saveSession(); err != nil {
-		t.Fatalf("saveSession() = %v, want nil", err)
+	checkStored := func(action string) {
+		t.Helper()
+		if got := s.ProjectRoot(); got != wantRuntimeRoot {
+			t.Fatalf("%s: ProjectRoot() = %q, want the runtime root %q", action, got, wantRuntimeRoot)
+		}
+		if err := s.saveSession(); err != nil {
+			t.Fatalf("%s: saveSession() = %v, want nil", action, err)
+		}
+		saved := store.savedSessions[s.SessionID()]
+		if saved.ThreadID != "thread-loaded" || saved.ProjectRoot != storedRoot {
+			t.Fatalf("%s: saved thread/project = %q/%q, want thread-loaded and the stored root", action, saved.ThreadID, saved.ProjectRoot)
+		}
 	}
-	saved := store.savedSessions["identity"]
-	if saved.ThreadID != "thread-loaded" || saved.ProjectRoot != "/canonical/elsewhere" {
-		t.Fatalf("saved thread/project = %q/%q, want thread-loaded and the stored root", saved.ThreadID, saved.ProjectRoot)
+	checkStored("load")
+
+	for _, tc := range []struct {
+		name   string
+		action Action
+	}{
+		{name: "clear", action: ClearConversation{}},
+		{name: "rotate", action: RotateSession{}},
+	} {
+		if err := s.Handle(context.Background(), tc.action); err != nil {
+			t.Fatalf("Handle(%s) = %v, want nil", tc.name, err)
+		}
+		checkStored(tc.name)
 	}
 }
 
@@ -705,7 +731,7 @@ func TestRetiredDriverSaveWritesCapturedIdentity(t *testing.T) {
 		// The live session moves on to other metadata, as a clear or a load does.
 		s.mu.Lock()
 		s.threadID = "live-thread"
-		s.projectRoot = "/live/root"
+		s.threadProjectRoot = "/live/root"
 		s.mu.Unlock()
 
 		lineage := lineageOf(userMsg("retired run"))
@@ -798,6 +824,51 @@ func TestRetiredDriverSaveWritesCapturedIdentity(t *testing.T) {
 			t.Fatalf("upgraded thread/project = %q/%q, want the captured %q/%q", got.ThreadID, got.ProjectRoot, threadID, projectRoot)
 		}
 		assertIndexIdentity(t, store, meta.id, threadID, projectRoot)
+	})
+
+	t.Run("cross-project load captures stored thread root", func(t *testing.T) {
+		t.Parallel()
+		store, err := session.NewStore(t.TempDir())
+		if err != nil {
+			t.Fatalf("NewStore: %v", err)
+		}
+		root := t.TempDir()
+		runtimeRoot, err := filepath.EvalSymlinks(root)
+		if err != nil {
+			t.Fatalf("EvalSymlinks(%q): %v", root, err)
+		}
+		s := testNewSession(t, Dependencies{SessionStore: store, WorkDir: root, Config: guardTestConfig()})
+		if err := store.Save(session.Session{
+			ID:          "cross-root",
+			Title:       "Cross Root",
+			Model:       "test-model",
+			ThreadID:    "thread-elsewhere",
+			ProjectRoot: "/canonical/elsewhere",
+			Lineage:     lineageOf(userMsg("hi")),
+		}); err != nil {
+			t.Fatalf("Save() = %v", err)
+		}
+		if err := s.Handle(context.Background(), LoadSession{SessionID: "cross-root"}); err != nil {
+			t.Fatalf("LoadSession: %v", err)
+		}
+		meta := retireLiveDriverWithoutSaving(t, s)
+		if meta.threadID != "thread-elsewhere" || meta.projectRoot != "/canonical/elsewhere" {
+			t.Fatalf("captured identity = %q/%q, want the stored thread identity", meta.threadID, meta.projectRoot)
+		}
+		if got := s.ProjectRoot(); got != runtimeRoot {
+			t.Fatalf("ProjectRoot() = %q, want the runtime root %q", got, runtimeRoot)
+		}
+		lineage := lineageOf(userMsg("late retired save"))
+		if err := s.saveSnapshotAs(meta, agent.DriverSnapshot{Lineage: lineage}); err != nil {
+			t.Fatalf("saveSnapshotAs() = %v, want nil", err)
+		}
+		stored, err := store.Load("cross-root")
+		if err != nil {
+			t.Fatalf("Load(%q) = %v", "cross-root", err)
+		}
+		if stored.ThreadID != "thread-elsewhere" || stored.ProjectRoot != "/canonical/elsewhere" {
+			t.Fatalf("stored thread/project = %q/%q, want the stored thread identity", stored.ThreadID, stored.ProjectRoot)
+		}
 	})
 }
 
