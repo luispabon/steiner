@@ -207,7 +207,7 @@ func TestMutateRoutingSymlinkTargetIdentity(t *testing.T) {
 		t.Errorf("symlink write Mode = %v, want 0640", committer.calls[0].Mode)
 	}
 	assertFile(t, realPath, "disk real\n")
-	assertLink(t, linkPath, "real.txt")
+	assertLink(t, linkPath)
 	if want := FileContentHash([]byte("NEW real\n")); got.FileHashes["link.txt"] != want {
 		t.Errorf("FileHashes[link.txt] = %q, want %q", got.FileHashes["link.txt"], want)
 	}
@@ -781,7 +781,7 @@ func TestMutateRoutingLocalHookRollbackRestoresDiskBytes(t *testing.T) {
 	root := t.TempDir()
 	aPath := filepath.Join(root, "a.txt")
 	assertFileWrite(t, aPath, "disk a\n")
-	readOnlyDir(t, root, "zdir")
+	readOnlyDir(t, root)
 	reader := &routingReader{content: map[string]string{aPath: "hook a\n"}}
 	toolDef := newRoutingMutateTool(root, reader, nil)
 
@@ -807,7 +807,7 @@ func TestMutateRoutingLocalDeleteRollbackUsesDiskBytes(t *testing.T) {
 	root := t.TempDir()
 	aPath := filepath.Join(root, "a.txt")
 	assertFileWrite(t, aPath, "disk a\n")
-	readOnlyDir(t, root, "zdir")
+	readOnlyDir(t, root)
 	reader := &routingReader{content: map[string]string{aPath: "hook a\n"}}
 	committer := &routingCommitter{handles: func(string) bool { return false }}
 	toolDef := newRoutingMutateTool(root, reader, committer)
