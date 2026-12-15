@@ -3,6 +3,7 @@ package interactive
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 
@@ -69,28 +70,63 @@ func SkillExecutionMode(skillName string) (config.ExecutionMode, bool) {
 
 // InvokeSkill enables the named skill exclusively, switches the session into
 // the skill's execution mode, and submits the invocation's literal slash text
-// with its images. Enabling and mode failures are joined and returned after
-// the submission, matching the interactive TUI's behaviour of sending the
-// prompt regardless.
+// with its images. Enabling and mode failures are warnings once the submission
+// succeeds: they are returned joined in *SkillInvocationQueuedError so callers
+// treat the invocation as queued. When the submission fails, it is joined with
+// any earlier error as a normal error. SubmitPrompt's Handle contract reports
+// no refusal today, so a nil submit error does not prove prompt admission.
 func (s *Session) InvokeSkill(ctx context.Context, in SkillInvocation) error {
-	var errs []error
+	var warnings []error
 	if err := s.enableSkillExclusive(ctx, in.Name); err != nil {
-		errs = append(errs, err)
+		warnings = append(warnings, err)
 	}
 	if mode, switchMode := SkillExecutionMode(in.Name); switchMode {
 		if err := s.Handle(ctx, SwitchMode{Mode: mode}); err != nil {
-			errs = append(errs, err)
+			warnings = append(warnings, err)
 		}
 	}
-	if err := s.Handle(ctx, SubmitPrompt{
+	submitErr := s.Handle(ctx, SubmitPrompt{
 		Text:                    in.Text(),
 		Images:                  in.Images,
 		SubmissionID:            in.SubmissionID,
 		RetiredImageRecoveryIDs: in.RetiredImageRecoveryIDs,
-	}); err != nil {
-		errs = append(errs, err)
+	})
+	return classifySkillInvocationErrors(warnings, submitErr)
+}
+
+// classifySkillInvocationErrors treats warnings as accepted-invocation queued
+// warnings only when the submission succeeded; a submit error joins them as an
+// ordinary error.
+func classifySkillInvocationErrors(warnings []error, submitErr error) error {
+	if submitErr != nil {
+		return errors.Join(append(warnings, submitErr)...)
 	}
-	return errors.Join(errs...)
+	joined := errors.Join(warnings...)
+	if joined == nil {
+		return nil
+	}
+	return &SkillInvocationQueuedError{Err: joined}
+}
+
+// SkillInvocationQueuedError reports preparatory warnings from an explicit
+// skill invocation whose prompt was accepted for submission. Callers treat the
+// invocation as queued, not refused; Err is the joined warnings and is
+// unwrapped for errors.Is and errors.As.
+type SkillInvocationQueuedError struct {
+	Err error
+}
+
+// Error implements error.
+func (e *SkillInvocationQueuedError) Error() string {
+	if e.Err == nil {
+		return "skill invocation queued with warnings"
+	}
+	return fmt.Sprintf("skill invocation queued with warnings: %v", e.Err)
+}
+
+// Unwrap returns the joined warning error.
+func (e *SkillInvocationQueuedError) Unwrap() error {
+	return e.Err
 }
 
 // enableSkillExclusive mirrors the TUI's direct-invocation skill selection:
