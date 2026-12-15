@@ -295,42 +295,8 @@ func (c *connection) SetSessionTitle(ctx context.Context, params sdk.SetSessionT
 	if !ok {
 		return sdk.SetSessionTitleResponse{}, c.unknownSessionError(id)
 	}
-	sess.titleMu.Lock()
-	titleErr := func() error {
-		if err := sess.closingErr(); err != nil {
-			return dependencyError(err.Error())
-		}
-		resumeID := sess.resumeSessionID()
-		if resumeID != "" && sess.sessionHost() == nil {
-			if c.server.opts.Store == nil {
-				return dependencyError("session store is not configured")
-			}
-			if err := c.server.opts.Store.SetTitle(resumeID, title); err != nil {
-				if errors.Is(err, os.ErrNotExist) {
-					return sessionNotFoundError(resumeID)
-				}
-				return dependencyError(fmt.Sprintf("persist session title: %v", err))
-			}
-		}
-		host, hasHost := sess.setTitleBeforeHost(title)
-		if hasHost {
-			live := host.Session()
-			if live == nil {
-				return dependencyError("session runtime is unavailable")
-			}
-			if err := live.Handle(ctx, interactive.RenameSession{Title: title}); err != nil {
-				if ctx.Err() != nil {
-					return ctx.Err()
-				}
-				return dependencyError(fmt.Sprintf("rename session: %v", err))
-			}
-			sess.setTitle(title)
-		}
-		return nil
-	}()
-	sess.titleMu.Unlock()
-	if titleErr != nil {
-		return sdk.SetSessionTitleResponse{}, titleErr
+	if err := c.persistSessionTitle(ctx, sess, title); err != nil {
+		return sdk.SetSessionTitleResponse{}, err
 	}
 	update := &sdk.SessionSessionInfoUpdate{SessionUpdate: "session_info_update"}
 	update.SetTitle(title)
@@ -345,6 +311,41 @@ func (c *connection) SetSessionTitle(ctx context.Context, params sdk.SetSessionT
 		return sdk.SetSessionTitleResponse{}, dependencyError(fmt.Sprintf("send session update: %v", err))
 	}
 	return sdk.SetSessionTitleResponse{Title: title}, nil
+}
+
+func (c *connection) persistSessionTitle(ctx context.Context, sess *acpSession, title string) error {
+	sess.titleMu.Lock()
+	defer sess.titleMu.Unlock()
+	if err := sess.closingErr(); err != nil {
+		return dependencyError(err.Error())
+	}
+	resumeID := sess.resumeSessionID()
+	if resumeID != "" && sess.sessionHost() == nil {
+		if c.server.opts.Store == nil {
+			return dependencyError("session store is not configured")
+		}
+		if err := c.server.opts.Store.SetTitle(resumeID, title); err != nil {
+			if errors.Is(err, os.ErrNotExist) {
+				return sessionNotFoundError(resumeID)
+			}
+			return dependencyError(fmt.Sprintf("persist session title: %v", err))
+		}
+	}
+	host, hasHost := sess.setTitleBeforeHost(title)
+	if hasHost {
+		live := host.Session()
+		if live == nil {
+			return dependencyError("session runtime is unavailable")
+		}
+		if err := live.Handle(ctx, interactive.RenameSession{Title: title}); err != nil {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			return dependencyError(fmt.Sprintf("rename session: %v", err))
+		}
+		sess.setTitle(title)
+	}
+	return nil
 }
 
 // closeAll drains the connection registry and closes every built host with a
