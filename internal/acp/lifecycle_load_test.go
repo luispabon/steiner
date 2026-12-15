@@ -480,6 +480,44 @@ func TestLoadSessionErrors(t *testing.T) {
 	requireProtocolError(t, "load nil store", err, -32603)
 }
 
+// TestLoadSessionAcceptsListedSessionIDs loads every session/list entry under the
+// ID it was listed with, including a thread with several records.
+func TestLoadSessionAcceptsListedSessionIDs(t *testing.T) {
+	root, _ := testLifecycleRoot(t)
+	canonicalRoot := mustEvalSymlinks(t, root)
+	store, err := session.NewStore(t.TempDir())
+	if err != nil {
+		t.Fatalf("NewStore() error = %v", err)
+	}
+	base := time.Date(2026, 7, 4, 12, 0, 0, 0, time.UTC)
+	lineage := loadFixtureLineage([]agent.Message{{Role: agent.MessageRoleUser, Content: "hello", RequestText: "hello"}})
+	saveLoadRecord(t, store, session.Session{ID: "handoff-old", ThreadID: "thread-handoff", ProjectRoot: canonicalRoot, UpdatedAt: base.Add(-time.Hour), Lineage: lineage})
+	saveLoadRecord(t, store, session.Session{ID: "handoff-new", ThreadID: "thread-handoff", ProjectRoot: canonicalRoot, UpdatedAt: base, Lineage: lineage})
+	saveLoadRecord(t, store, session.Session{ID: "legacy-solo", ProjectRoot: canonicalRoot, UpdatedAt: base.Add(-2 * time.Hour), Lineage: lineage})
+
+	opts := ServerOptions{
+		Factory:    &countingFactory{},
+		Store:      store,
+		LoadConfig: stubConfigLoader(t, config.Config{}, nil, nil),
+	}
+	client, _, _, _ := startLifecyclePipe(t, opts, newWiringClient())
+	initializeLifecycleClient(t, client)
+	ctx, cancel := context.WithTimeout(context.Background(), testTimeout)
+	defer cancel()
+
+	listed, err := client.ListSessions(ctx, sdk.ListSessionsRequest{Cwd: sdk.Ptr(root)})
+	if err != nil {
+		t.Fatalf("ListSessions() error = %v", err)
+	}
+	ids := sessionIDs(listed)
+	assertSessionIDs(t, ids, []string{"thread-handoff", "legacy-solo"})
+	for _, id := range ids {
+		if _, err := client.LoadSession(ctx, sdk.LoadSessionRequest{SessionId: sdk.SessionId(id), Cwd: root, McpServers: []sdk.McpServer{}}); err != nil {
+			t.Errorf("LoadSession(listed %q) error = %v", id, err)
+		}
+	}
+}
+
 func TestLoadSessionRequiresCodexAuth(t *testing.T) {
 	isolateCodexSignIn(t)
 	root, _ := testLifecycleRoot(t)

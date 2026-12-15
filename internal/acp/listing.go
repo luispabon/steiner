@@ -27,10 +27,12 @@ const (
 var errInvalidCursor = errors.New("invalid session list cursor")
 
 // listStoredSessions builds the ACP session list for one canonical project
-// root. Entries without a matching ProjectRoot are excluded; entries sharing a
-// thread (ThreadID, or ID for legacy records) collapse to their most recently
-// updated record, with ID ascending as the deterministic tie-break. Results are
-// newest-first. With an empty cursor the full list is returned; otherwise the
+// root. Entries without a matching ProjectRoot are excluded. Each thread is
+// listed once under its thread ID (ThreadID, or ID for legacy records), the
+// session ID that session/new returned and session/load accepts; its title and
+// UpdatedAt come from the thread's most recently updated record. Results are
+// newest-first, with thread ID ascending as the deterministic tie-break. With an
+// empty cursor the full list is returned; otherwise the
 // cursor is decoded as a zero-based offset into the grouped list and at most
 // sessionListPageSize entries are returned, with NextCursor set only when more
 // entries remain. A valid cursor for offset zero selects the first page.
@@ -66,7 +68,7 @@ func listStoredSessions(store *session.Store, cwd, cursor string) (sdk.ListSessi
 	}
 	for _, entry := range page {
 		resp.Sessions = append(resp.Sessions, sdk.SessionInfo{
-			SessionId: sdk.SessionId(entry.ID),
+			SessionId: sdk.SessionId(sessionThreadID(entry)),
 			Cwd:       cwd,
 			Title:     sdk.Ptr(entry.Title),
 			UpdatedAt: sdk.Ptr(entry.UpdatedAt.UTC().Format(time.RFC3339Nano)),
@@ -79,17 +81,14 @@ func listStoredSessions(store *session.Store, cwd, cursor string) (sdk.ListSessi
 }
 
 // groupSessionsByThread filters entries to cwd and keeps the newest record per
-// thread, sorted newest-first with ID ascending as the tie-break.
+// thread, sorted newest-first with thread ID ascending as the tie-break.
 func groupSessionsByThread(entries []session.IndexEntry, cwd string) []session.IndexEntry {
 	byThread := make(map[string]session.IndexEntry)
 	for _, entry := range entries {
 		if entry.ProjectRoot == "" || entry.ProjectRoot != cwd {
 			continue
 		}
-		threadID := entry.ThreadID
-		if threadID == "" {
-			threadID = entry.ID
-		}
+		threadID := sessionThreadID(entry)
 		best, ok := byThread[threadID]
 		if !ok || newerSessionEntry(entry, best) {
 			byThread[threadID] = entry
@@ -101,9 +100,22 @@ func groupSessionsByThread(entries []session.IndexEntry, cwd string) []session.I
 		grouped = append(grouped, entry)
 	}
 	sort.Slice(grouped, func(i, j int) bool {
-		return newerSessionEntry(grouped[i], grouped[j])
+		if !grouped[i].UpdatedAt.Equal(grouped[j].UpdatedAt) {
+			return grouped[i].UpdatedAt.After(grouped[j].UpdatedAt)
+		}
+		return sessionThreadID(grouped[i]) < sessionThreadID(grouped[j])
 	})
 	return grouped
+}
+
+// sessionThreadID returns the ACP session ID for entry: its thread ID, or its own
+// ID for a legacy record written before ThreadID existed. resolveLoadSession
+// applies the same rule.
+func sessionThreadID(entry session.IndexEntry) string {
+	if entry.ThreadID != "" {
+		return entry.ThreadID
+	}
+	return entry.ID
 }
 
 // newerSessionEntry reports whether a sorts before b: later UpdatedAt first,

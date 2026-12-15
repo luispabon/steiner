@@ -502,9 +502,7 @@ type acpE2EBlock struct {
 
 // acpE2ESessionInfo is one session/list entry.
 type acpE2ESessionInfo struct {
-	SessionID string  `json:"sessionId"`
-	Cwd       string  `json:"cwd"`
-	Title     *string `json:"title"`
+	SessionID string `json:"sessionId"`
 }
 
 func parseACPE2EUpdate(params json.RawMessage) (acpE2EUpdate, error) {

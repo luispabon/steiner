@@ -154,10 +154,10 @@ func TestACPEndToEnd(t *testing.T) {
 	if err := peer.callInto(ctx, "session/list", map[string]any{"cwd": project}, &listed); err != nil {
 		t.Fatalf("session/list: %v", err)
 	}
-	// session/list reports the stored record ID, not the thread ID that
-	// session/new returned, so the prompted session is matched on cwd and title.
-	if !acpE2EListedProject(listed.Sessions, project) {
-		t.Errorf("session/list has no session for %s titled after the prompt: %+v", project, listed.Sessions)
+	// The prompted session is the project's only thread, so session/list must
+	// report the ID that session/new returned.
+	if len(listed.Sessions) != 1 || listed.Sessions[0].SessionID != created.SessionID {
+		t.Errorf("session/list = %+v, want one session with sessionId %q", listed.Sessions, created.SessionID)
 	}
 	if _, err := peer.call(ctx, "session/close", map[string]any{"sessionId": created.SessionID}); err != nil {
 		t.Fatalf("session/close: %v", err)
@@ -266,14 +266,4 @@ func acpE2EDiff(updates []acpE2EUpdate) (string, *acpE2EBlock) {
 		}
 	}
 	return "", nil
-}
-
-// acpE2EListedProject matches the prompted session by cwd and title prefix.
-func acpE2EListedProject(sessions []acpE2ESessionInfo, project string) bool {
-	for _, s := range sessions {
-		if s.Cwd == project && s.Title != nil && strings.HasPrefix(*s.Title, "Create "+acpE2EFileName) {
-			return true
-		}
-	}
-	return false
 }

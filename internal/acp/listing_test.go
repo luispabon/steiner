@@ -162,13 +162,17 @@ func TestListStoredSessionsGroupsNewestRecordPerThread(t *testing.T) {
 	if err != nil {
 		t.Fatalf("listStoredSessions() error = %v", err)
 	}
-	assertSessionIDs(t, sessionIDs(resp), []string{"legacy-child", "thread-new", "solo"})
+	// Each thread is listed once under its thread ID, not its record ID.
+	assertSessionIDs(t, sessionIDs(resp), []string{"legacy-thread", "thread-a", "solo"})
 	if *resp.Sessions[0].Title != "Legacy latest" || *resp.Sessions[1].Title != "New title" {
 		t.Errorf("titles = (%q, %q), want latest thread winners", *resp.Sessions[0].Title, *resp.Sessions[1].Title)
 	}
+	if want := base.Add(3 * time.Hour).Format(time.RFC3339Nano); *resp.Sessions[1].UpdatedAt != want {
+		t.Errorf("thread-a UpdatedAt = %q, want newest record %q", *resp.Sessions[1].UpdatedAt, want)
+	}
 }
 
-func TestListStoredSessionsTieBreaksByID(t *testing.T) {
+func TestListStoredSessionsTieBreaksByThreadID(t *testing.T) {
 	base := time.Date(2026, 4, 1, 0, 0, 0, 0, time.UTC)
 	// Deliberately reverse-sorted input proves ordering does not rely on index order.
 	store := newListingStore(t, []session.IndexEntry{
@@ -183,9 +187,10 @@ func TestListStoredSessionsTieBreaksByID(t *testing.T) {
 	if err != nil {
 		t.Fatalf("listStoredSessions() error = %v", err)
 	}
-	assertSessionIDs(t, sessionIDs(resp), []string{"aaa", "mmm", "tie-a", "zzz"})
-	if *resp.Sessions[2].Title != "Tie A" {
-		t.Errorf("shared thread winner title = %q, want %q", *resp.Sessions[2].Title, "Tie A")
+	// Equal UpdatedAt sorts by thread ID; the shared thread keeps its smallest-ID record.
+	assertSessionIDs(t, sessionIDs(resp), []string{"shared", "thread-a", "thread-m", "thread-z"})
+	if *resp.Sessions[0].Title != "Tie A" {
+		t.Errorf("shared thread winner title = %q, want %q", *resp.Sessions[0].Title, "Tie A")
 	}
 }
 
