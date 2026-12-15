@@ -97,6 +97,11 @@ func (f *countingFactory) Build(context.Context, SessionSpec) (SessionHost, erro
 }
 
 func startLifecyclePipe(t *testing.T, opts ServerOptions, client sdk.Client) (*sdk.ClientSideConnection, *connection, context.CancelFunc, <-chan error) {
+	clientConn, conn, _, cancel, serveDone := startLifecyclePipeWithInputWriter(t, opts, client)
+	return clientConn, conn, cancel, serveDone
+}
+
+func startLifecyclePipeWithInputWriter(t *testing.T, opts ServerOptions, client sdk.Client) (*sdk.ClientSideConnection, *connection, io.WriteCloser, context.CancelFunc, <-chan error) {
 	t.Helper()
 	srv := NewServer(opts)
 	connCh := make(chan *connection, 1)
@@ -121,7 +126,7 @@ func startLifecyclePipe(t *testing.T, opts ServerOptions, client sdk.Client) (*s
 		cancel()
 		_ = clientConn.Close()
 	})
-	return clientConn, conn, cancel, serveDone
+	return clientConn, conn, inW, cancel, serveDone
 }
 
 func initializeLifecycleClient(t *testing.T, client *sdk.ClientSideConnection) {
@@ -555,7 +560,7 @@ func TestServeCleansUpHostsOnEOFAndShutdown(t *testing.T) {
 			root, _ := testLifecycleRoot(t)
 			var call loadConfigCall
 			opts := ServerOptions{LoadConfig: stubConfigLoader(t, config.Config{}, nil, &call)}
-			client, conn, cancel, serveDone := startLifecyclePipe(t, opts, newRecordingClient())
+			client, conn, inputWriter, cancel, serveDone := startLifecyclePipeWithInputWriter(t, opts, newRecordingClient())
 			initializeLifecycleClient(t, client)
 			ctx, reqCancel := context.WithTimeout(context.Background(), testTimeout)
 			defer reqCancel()
@@ -574,10 +579,15 @@ func TestServeCleansUpHostsOnEOFAndShutdown(t *testing.T) {
 
 			if tc.shutdown {
 				cancel()
-			} else if err := client.Close(); err != nil {
-				t.Fatalf("client.Close() error = %v", err)
+			} else if err := inputWriter.Close(); err != nil {
+				t.Fatalf("input pipe Close() error = %v", err)
 			}
 			err = awaitServe(t, serveDone)
+			if !tc.shutdown {
+				if err := client.Close(); err != nil {
+					t.Errorf("client.Close() error = %v", err)
+				}
+			}
 			if tc.shutdown {
 				if !errors.Is(err, context.Canceled) {
 					t.Errorf("Serve() error = %v, want context.Canceled", err)
