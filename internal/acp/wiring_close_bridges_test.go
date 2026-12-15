@@ -144,3 +144,38 @@ func TestProtocolHandoffCloseWhilePendingDismisses(t *testing.T) {
 	raceRequirePromptStopped(t, promptCh, "closed handoff prompt", sdk.StopReasonCancelled)
 	raceWaitSinkDone(t, proto)
 }
+
+// TestProtocolPermissionCloseCancelsChildApproval covers teardown with a real
+// parent and child approval pending: close denies both RPCs before it returns,
+// in both capability modes.
+func TestProtocolPermissionCloseCancelsChildApproval(t *testing.T) {
+	cases := []struct {
+		name      string
+		subagents bool
+	}{
+		{name: "subagents capability", subagents: true},
+		{name: "without subagents capability", subagents: false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), testTimeout)
+			defer cancel()
+			run := startWiringChildApproval(ctx, t, tc.subagents)
+			if _, err := run.sdkClient.CloseSession(ctx, sdk.CloseSessionRequest{SessionId: run.sessionID}); err != nil {
+				t.Fatalf("CloseSession() error = %v", err)
+			}
+			run.proto.perm.wait()
+			denies := 0
+			for _, action := range run.rec.snapshot() {
+				if submit, ok := action.(interactive.SubmitApproval); ok && submit.Decision == permissionDecisionDeny {
+					denies++
+				}
+			}
+			if denies != 2 {
+				t.Fatalf("deny submissions on close = %d, want 2 (parent and child)", denies)
+			}
+			raceRequirePromptStopped(t, run.prompt, "closed child approval prompt", sdk.StopReasonCancelled)
+			raceWaitSinkDone(t, run.proto)
+		})
+	}
+}

@@ -368,6 +368,102 @@ func TestPermissionBridgeParentContextCancelSubmitsDeny(t *testing.T) {
 	}
 }
 
+// TestPermissionBridgeCancelKeepsScopedRequest covers foreground cancel: the
+// unscoped request is denied while the child request stays pending until its
+// RPC is answered, in both session routing modes.
+func TestPermissionBridgeCancelKeepsScopedRequest(t *testing.T) {
+	cases := []struct {
+		name         string
+		sessionIDFor func(string) string
+		wantChild    sdk.SessionId
+	}{
+		{
+			name:         "child routed to child session",
+			sessionIDFor: func(agentID string) string { return "sess-1:" + agentID },
+			wantChild:    "sess-1:code-1",
+		},
+		{name: "child routed to parent session", wantChild: "sess-1"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			childCtxs := make(chan context.Context, 1)
+			parentCtxs := make(chan context.Context, 1)
+			childRelease := newRaceGate()
+			t.Cleanup(childRelease.release)
+			client := &permissionTestClient{reply: func(ctx context.Context, req sdk.RequestPermissionRequest) (sdk.RequestPermissionResponse, error) {
+				if req.ToolCall.ToolCallId == "call-child" {
+					childCtxs <- ctx
+					if childRelease.wait(ctx) {
+						return trustSelectedResponse("allow_once"), nil
+					}
+					return sdk.RequestPermissionResponse{}, ctx.Err()
+				}
+				parentCtxs <- ctx
+				<-ctx.Done()
+				return sdk.RequestPermissionResponse{}, ctx.Err()
+			}}
+			submitter := newPermissionTestSubmitter()
+			b := permissionTestBridge(context.Background(), client, submitter, tc.sessionIDFor)
+			b.observe(permissionTestEvent("code-1", permissionTestParams("req-child", "call-child")))
+			b.observe(permissionTestEvent("", permissionTestParams("req-parent", "call-parent")))
+			childCtx := awaitPromptValue(t, childCtxs, "child permission request")
+			parentCtx := awaitPromptValue(t, parentCtxs, "parent permission request")
+			var childSession sdk.SessionId
+			for _, req := range client.requests() {
+				if req.ToolCall.ToolCallId == "call-child" {
+					childSession = req.SessionId
+				}
+			}
+			if childSession != tc.wantChild {
+				t.Fatalf("child SessionId = %q, want %q", childSession, tc.wantChild)
+			}
+
+			b.cancel()
+			if parentCtx.Err() == nil {
+				t.Fatal("cancel left the foreground request running")
+			}
+			if err := childCtx.Err(); err != nil {
+				t.Fatalf("cancel aborted the child request: %v", err)
+			}
+			got := permissionWaitForSubmissions(t, submitter, 1)
+			if got[0].Identity != "req-parent" || got[0].Decision != permissionDecisionDeny {
+				t.Fatalf("submissions after cancel = %#v, want deny for req-parent", got)
+			}
+
+			childRelease.release()
+			b.wait()
+			got = submitter.snapshot()
+			if len(got) != 2 || got[1].Identity != "req-child" || got[1].Decision != permissionDecisionAllowOnce {
+				t.Fatalf("submissions = %#v, want allow_once for req-child after release", got)
+			}
+		})
+	}
+}
+
+// TestPermissionBridgeCloseCancelsScopedRequest covers teardown: close aborts a
+// pending child request, and its deny is submitted before wait returns.
+func TestPermissionBridgeCloseCancelsScopedRequest(t *testing.T) {
+	childCtxs := make(chan context.Context, 1)
+	client := &permissionTestClient{reply: func(ctx context.Context, _ sdk.RequestPermissionRequest) (sdk.RequestPermissionResponse, error) {
+		childCtxs <- ctx
+		<-ctx.Done()
+		return sdk.RequestPermissionResponse{}, ctx.Err()
+	}}
+	submitter := newPermissionTestSubmitter()
+	b := permissionTestBridge(context.Background(), client, submitter, func(agentID string) string { return "sess-1:" + agentID })
+	b.observe(permissionTestEvent("code-1", permissionTestParams("req-child", "call-child")))
+	childCtx := awaitPromptValue(t, childCtxs, "child permission request")
+	b.close()
+	if childCtx.Err() == nil {
+		t.Fatal("close left the child request running")
+	}
+	b.wait()
+	got := submitter.snapshot()
+	if len(got) != 1 || got[0].Identity != "req-child" || got[0].Decision != permissionDecisionDeny {
+		t.Fatalf("close submissions = %#v, want deny for req-child", got)
+	}
+}
+
 func TestPermissionBridgeChildIdleCancelsChildRequest(t *testing.T) {
 	childBlocked := make(chan struct{})
 	parentBlocked := make(chan struct{})

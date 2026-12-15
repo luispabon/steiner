@@ -15,6 +15,7 @@ import (
 	"github.com/luispabon/steiner/internal/config"
 	"github.com/luispabon/steiner/internal/interactive"
 	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/tool"
 )
 
 // raceGate is a one-shot signal that survives cleanup after a failed test.
@@ -331,9 +332,11 @@ func raceFactory(lives chan<- *raceLive, opts func(SessionSpec) raceLiveOptions)
 type raceUpdateClient struct {
 	unavailableClient
 
-	mu      sync.Mutex
-	updates []sdk.SessionNotification
-	changed chan struct{}
+	mu          sync.Mutex
+	updates     []sdk.SessionNotification
+	permissions []sdk.RequestPermissionRequest
+	permission  func(context.Context, sdk.RequestPermissionRequest) (sdk.RequestPermissionResponse, error)
+	changed     chan struct{}
 }
 
 func newRaceUpdateClient() *raceUpdateClient {
@@ -372,6 +375,71 @@ func (c *raceUpdateClient) waitAgentChunks(t *testing.T, sessionID sdk.SessionId
 			t.Fatalf("timed out waiting for %d agent chunks on session %q", want, sessionID)
 			return nil
 		}
+	}
+}
+
+// setPermission sets how session/request_permission calls are answered. Without
+// it a call fails like an unavailable client.
+func (c *raceUpdateClient) setPermission(fn func(context.Context, sdk.RequestPermissionRequest) (sdk.RequestPermissionResponse, error)) {
+	c.mu.Lock()
+	c.permission = fn
+	c.mu.Unlock()
+}
+
+// RequestPermission records the request and answers it through setPermission.
+func (c *raceUpdateClient) RequestPermission(ctx context.Context, req sdk.RequestPermissionRequest) (sdk.RequestPermissionResponse, error) {
+	c.mu.Lock()
+	c.permissions = append(c.permissions, req)
+	fn := c.permission
+	close(c.changed)
+	c.changed = make(chan struct{})
+	c.mu.Unlock()
+	if fn == nil {
+		return c.unavailableClient.RequestPermission(ctx, req)
+	}
+	return fn(ctx, req)
+}
+
+func (c *raceUpdateClient) waitPermissionRequests(t *testing.T, want int) []sdk.RequestPermissionRequest {
+	t.Helper()
+	for {
+		c.mu.Lock()
+		if len(c.permissions) >= want {
+			out := slices.Clone(c.permissions)
+			c.mu.Unlock()
+			return out
+		}
+		changed := c.changed
+		c.mu.Unlock()
+		select {
+		case <-changed:
+		case <-time.After(testTimeout):
+			t.Fatalf("timed out waiting for %d permission requests", want)
+			return nil
+		}
+	}
+}
+
+// raceRequestApproval runs one approval through the live session's real
+// responder, which waits for the ACP permission RPC to decide it. It returns the
+// context error when ctx ends before a decision.
+func raceRequestApproval(ctx context.Context, live *interactive.Session, callID string) (tool.ApprovalResponse, error) {
+	responseCh := make(chan tool.ApprovalResponse, 1)
+	err := live.Approver(live.EventSink()).RequestApproval(ctx, tool.ApprovalRequest{
+		Tool:     tool.ToolDef{Name: "bash"},
+		CallID:   callID,
+		Kind:     tool.ApprovalKindPath,
+		Reason:   "approval required",
+		Response: responseCh,
+	})
+	if err != nil {
+		return tool.ApprovalResponse{}, err
+	}
+	select {
+	case resp := <-responseCh:
+		return resp, nil
+	case <-ctx.Done():
+		return tool.ApprovalResponse{}, ctx.Err()
 	}
 }
 

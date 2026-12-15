@@ -51,9 +51,11 @@ type permissionBridge struct {
 	wg       sync.WaitGroup
 }
 
-// inflightPermission is a permission request the bridge is serving, with the
-// session it targets and the cancel that aborts it.
+// inflightPermission is a permission request the bridge is serving. agentID is
+// the approval's original scope ("" for foreground); sessionID is the wire
+// session it targets, which can be the parent even for a child request.
 type inflightPermission struct {
+	agentID   string
 	sessionID string
 	cancel    context.CancelFunc
 }
@@ -105,7 +107,7 @@ func (b *permissionBridge) observe(ev output.Event) {
 	}
 	b.nextSeq++
 	seq := b.nextSeq
-	b.inflight[seq] = inflightPermission{sessionID: sessionID, cancel: cancel}
+	b.inflight[seq] = inflightPermission{agentID: ev.Scope.AgentID, sessionID: sessionID, cancel: cancel}
 	b.wg.Add(1)
 	b.mu.Unlock()
 	go func() {
@@ -115,13 +117,17 @@ func (b *permissionBridge) observe(ev output.Event) {
 	}()
 }
 
-// cancel aborts all in-flight permission requests. Requests observed after
+// cancel aborts the in-flight foreground (unscoped) permission requests. Scoped
+// child requests stay pending until they are answered, cancelSession aborts them
+// for an idle child, or close aborts them at teardown. Requests observed after
 // cancel get a fresh context and are unaffected.
 func (b *permissionBridge) cancel() {
 	b.mu.Lock()
 	cancels := make([]context.CancelFunc, 0, len(b.inflight))
 	for _, req := range b.inflight {
-		cancels = append(cancels, req.cancel)
+		if req.agentID == "" {
+			cancels = append(cancels, req.cancel)
+		}
 	}
 	b.mu.Unlock()
 	for _, cancel := range cancels {
