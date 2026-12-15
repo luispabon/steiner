@@ -112,7 +112,11 @@ func readTextFileContent(ctx context.Context, env Env, absPath string, offset, l
 	if env.FileReader != nil {
 		info, err := os.Stat(absPath)
 		if err == nil && info.Mode().IsRegular() {
-			content, handled, readErr := env.FileReader.ReadFile(ctx, workspaceReadPath(env, absPath))
+			hookPath, pathErr := workspaceReadPath(env, absPath)
+			if pathErr != nil {
+				return "", 0, nil, pathErr
+			}
+			content, handled, readErr := env.FileReader.ReadFile(ctx, hookPath)
 			if readErr != nil {
 				return "", 0, nil, readErr
 			}
@@ -126,24 +130,27 @@ func readTextFileContent(ctx context.Context, env Env, absPath string, offset, l
 
 // workspaceReadPath returns the path the workspace reader is asked for. A
 // symlink resolves to its final target, renormalized through policy, so read
-// and mutate address the same editor identity; any other path, and a link that
-// cannot be resolved, keeps the path the caller named so disk behavior is
+// and mutate address the same editor identity; a policy rejection of that
+// target propagates instead of falling through. Any other path, and a link
+// that cannot be resolved, keeps the path the caller named so disk behavior is
 // unchanged.
-func workspaceReadPath(env Env, absPath string) string {
+func workspaceReadPath(env Env, absPath string) (string, error) {
 	fi, err := os.Lstat(absPath)
 	if err != nil || fi.Mode()&os.ModeSymlink == 0 {
-		return absPath
+		return absPath, nil
 	}
 	target, err := filepath.EvalSymlinks(absPath)
 	if err != nil {
-		return absPath
+		return absPath, nil
 	}
-	if env.PathPolicy != nil {
-		if resolved, resolveErr := env.PathPolicy.ResolveReadPath(target); resolveErr == nil {
-			return resolved
-		}
+	if env.PathPolicy == nil {
+		return target, nil
 	}
-	return target
+	resolved, resolveErr := env.PathPolicy.ResolveReadPath(target)
+	if resolveErr != nil {
+		return "", resolveErr
+	}
+	return resolved, nil
 }
 
 // readImageFile reads an image file, base64-encodes it, detects dimensions,
