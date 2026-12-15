@@ -1,9 +1,6 @@
 package agent
 
-import (
-	"strconv"
-	"strings"
-)
+import "strings"
 
 // DeliveredResult is one sub-agent result parsed out of a delivery message.
 // Body is the length-delimited envelope payload, including the framing lines
@@ -19,7 +16,6 @@ type DeliveredResult struct {
 
 const (
 	deliveryEnvelopeOpenPrefix = "<steiner-sub-agent-result "
-	deliveryEnvelopeCloseTag   = "\n</steiner-sub-agent-result>"
 	deliveryPendingOpenTag     = "<steiner-sub-agents-pending>"
 	deliveryPendingCloseTag    = "</steiner-sub-agents-pending>"
 )
@@ -75,50 +71,19 @@ func ParseDeliveryMessage(content string) (string, []DeliveredResult, bool) {
 // number of bytes it spans. The envelope must end at the end of s or be
 // followed by the "\n\n" separator BuildDeliveryMessage joins parts with.
 func parseDeliveredResultAt(s string) (DeliveredResult, int, bool) {
-	m := subAgentResultEnvelopeOpenRE.FindStringSubmatchIndex(s)
-	if m == nil {
+	span, ok := decodeEnvelopeAt(s)
+	if !ok {
 		return DeliveredResult{}, 0, false
 	}
-
-	agentID, err := strconv.Unquote(s[m[2]:m[3]])
-	if err != nil {
-		return DeliveredResult{}, 0, false
-	}
-	agentType, err := strconv.Unquote(s[m[4]:m[5]])
-	if err != nil {
-		return DeliveredResult{}, 0, false
-	}
-	status, err := strconv.Unquote(s[m[6]:m[7]])
-	if err != nil {
-		return DeliveredResult{}, 0, false
-	}
-	callID, err := strconv.Unquote(s[m[8]:m[9]])
-	if err != nil {
-		return DeliveredResult{}, 0, false
-	}
-
-	size, err := strconv.Atoi(s[m[10]:m[11]])
-	if err != nil {
-		return DeliveredResult{}, 0, false
-	}
-	innerStart := m[1]
-	if size < 0 || size > len(s)-innerStart {
-		return DeliveredResult{}, 0, false
-	}
-	innerEnd := innerStart + size
-	if !strings.HasPrefix(s[innerEnd:], deliveryEnvelopeCloseTag) {
-		return DeliveredResult{}, 0, false
-	}
-	end := innerEnd + len(deliveryEnvelopeCloseTag)
-	if end != len(s) && !strings.HasPrefix(s[end:], "\n\n") {
+	if span.end != len(s) && !strings.HasPrefix(s[span.end:], "\n\n") {
 		return DeliveredResult{}, 0, false
 	}
 
 	return DeliveredResult{
-		AgentID:      agentID,
-		AgentType:    agentType,
-		Status:       status,
-		Body:         s[innerStart:innerEnd],
-		ParentCallID: callID,
-	}, end, true
+		AgentID:      span.AgentID,
+		AgentType:    span.AgentType,
+		Status:       span.Status,
+		Body:         span.Inner,
+		ParentCallID: span.CallID,
+	}, span.end, true
 }

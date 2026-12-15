@@ -262,6 +262,14 @@ func TestParseDeliveryMessageMalformed(t *testing.T) {
 			label:   "valid envelope before malformed one",
 			content: valid + "\n\n" + `<steiner-sub-agent-result agent_id="a" type="t" status="ok" call_id="c" bytes="9999">` + "\nx\n</steiner-sub-agent-result>",
 		},
+		{
+			label:   "size overflows int",
+			content: `<steiner-sub-agent-result agent_id="a" type="t" status="ok" call_id="c" bytes="99999999999999999999">` + "\nbody\n</steiner-sub-agent-result>",
+		},
+		{
+			label:   "single newline after envelope",
+			content: valid + "\nafter text",
+		},
 	}
 
 	for _, tc := range cases {
