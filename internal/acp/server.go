@@ -144,6 +144,7 @@ func (c *connection) Initialize(_ context.Context, params sdk.InitializeRequest)
 			Version: c.server.opts.Version,
 		},
 		AgentCapabilities: sdk.AgentCapabilities{
+			LoadSession: true,
 			PromptCapabilities: sdk.PromptCapabilities{
 				Image:           true,
 				EmbeddedContext: true,

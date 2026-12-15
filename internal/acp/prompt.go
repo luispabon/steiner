@@ -154,13 +154,14 @@ func (s *acpSession) ensurePromptProtocol(c *connection) (*sessionProtocol, erro
 		Logger:              logger,
 	})
 	sink, err := newUpdateSink(updateSinkOptions{
-		ctx:          proto.ctx,
-		sessionID:    s.id,
-		client:       c.client,
-		caps:         caps,
-		title:        s.titleValue,
-		onEvent:      proto.observeEvent,
-		initialTitle: s.title,
+		ctx:            proto.ctx,
+		sessionID:      s.id,
+		client:         c.client,
+		caps:           caps,
+		title:          s.titleValue,
+		onEvent:        proto.observeEvent,
+		initialTitle:   s.title,
+		suppressReplay: s.suppressHostReplay,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("create session update sink: %w", err)

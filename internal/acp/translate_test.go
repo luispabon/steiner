@@ -586,6 +586,21 @@ func TestUpdateSinkBlockedObserverDoesNotBlockEmit(t *testing.T) {
 	}
 }
 
+func TestUpdateSinkSuppressReplay(t *testing.T) {
+	t.Parallel()
+	client := &fakeUpdateClient{}
+	sink := newTestUpdateSink(t, updateSinkOptions{client: client, suppressReplay: true})
+	sink.Emit(output.NewReplayStartedEvent())
+	sink.Emit(output.NewUserInputEvent("replayed prompt", "resume", nil))
+	sink.Emit(output.NewAssistantMessageEvent(0, "assistant", "replayed reply"))
+	sink.Emit(output.NewReplayFinishedEvent())
+	sink.Emit(output.NewAssistantChunkEventWithSource(1, "live reply", output.ChunkSourceAssistant))
+	flushUpdateSink(t, sink)
+	assertSessionUpdates(t, notificationUpdates(client.recorded()), []sdk.SessionUpdate{
+		sdk.UpdateAgentMessageText("live reply"),
+	})
+}
+
 func TestUpdateSinkScopedEventRouting(t *testing.T) {
 	t.Parallel()
 	scopedEvent := output.WithAgentScope(

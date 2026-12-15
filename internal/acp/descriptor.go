@@ -74,6 +74,9 @@ type acpSession struct {
 	// configCoord holds the session's config option store and the last option
 	// and mode state sent to the client. Guarded by mu for lazy creation.
 	configCoord *configOptionCoordinator
+	// suppressHostReplay drops the interactive transcript replay emitted when a
+	// session/load descriptor's host resumes; session/load already replayed it.
+	suppressHostReplay bool
 	// commands and publishedSkills are the available commands published after
 	// session/new, fixed for the descriptor lifetime before registry insertion.
 	commands        []sdk.AvailableCommand
