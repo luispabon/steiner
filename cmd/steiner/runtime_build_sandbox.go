@@ -369,20 +369,29 @@ func buildRuntimeSandbox(cfg *config.Config, projectRoot, workDir, userHome stri
 	}
 
 	s := sandbox.New(cfg.Sandbox, cfg.Permissions, projectRoot, workDir, userHome, tmpDir)
-	if err := s.SetExtraWritableRoots(options.ExtraRoots, cfg.Paths.BlockedPaths); err != nil {
-		_ = s.Cleanup()
-		return nil, "", "", fmt.Errorf("sandbox setup: %w", err)
-	}
-	if err := s.LockTmpDir(); err != nil {
-		_ = s.Cleanup()
-		return nil, "", "", fmt.Errorf("sandbox setup: %w", err)
-	}
-	if err := s.EnsureHome(); err != nil {
-		_ = s.Cleanup()
-		return nil, "", "", fmt.Errorf("sandbox setup: %w", err)
+	if err := prepareRuntimeSandbox(s, cfg, options); err != nil {
+		return nil, "", "", err
 	}
 	runSandboxCacheCleanups(sl, projectRoot, parentDir, cfg.Sandbox.BindHostCache)
 	return s, "active", "", nil
+}
+
+// prepareRuntimeSandbox installs extra roots, locks the tmp dir and creates the
+// sandbox home, cleaning up the sandbox if any step fails.
+func prepareRuntimeSandbox(s *sandbox.Sandbox, cfg *config.Config, options runtimeBuildOptions) error {
+	if err := s.SetExtraWritableRoots(options.ExtraRoots, cfg.Paths.BlockedPaths); err != nil {
+		_ = s.Cleanup()
+		return fmt.Errorf("sandbox setup: %w", err)
+	}
+	if err := s.LockTmpDir(); err != nil {
+		_ = s.Cleanup()
+		return fmt.Errorf("sandbox setup: %w", err)
+	}
+	if err := s.EnsureHome(); err != nil {
+		_ = s.Cleanup()
+		return fmt.Errorf("sandbox setup: %w", err)
+	}
+	return nil
 }
 
 // wireSandboxTmpWarning points the sandbox tmp warning handler at events so a

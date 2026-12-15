@@ -135,13 +135,9 @@ func awaitSessionRunsWith(ctx context.Context, stderr io.Writer, sess *interacti
 	_, _ = fmt.Fprintf(stderr, "Warning: session shutdown: %v.\n", warning)
 }
 
-// closeSession stops the session's conversation driver, cancelling a run that
+// closeSessionWith stops the session's conversation driver, cancelling a run that
 // outlived the drain window and saving the settled conversation, bounded by the
 // same window. A nil session is a no-op.
-func closeSession(sess *interactive.Session) {
-	closeSessionWith(context.Background(), sess)
-}
-
 func closeSessionWith(ctx context.Context, sess *interactive.Session) {
 	if sess == nil {
 		return

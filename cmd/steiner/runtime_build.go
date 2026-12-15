@@ -206,6 +206,16 @@ func resolveRuntimeRoots(projectRoot, workDir string) (string, string, error) {
 	return projectRoot, workDir, nil
 }
 
+// runtimeLogDetail reports the configured runtime log file, or "disabled"
+// when logging writes nowhere.
+func runtimeLogDetail(cfg config.Config, flags *cliFlags) string {
+	logDetail := runtimeLogFile(cfg, flags)
+	if strings.TrimSpace(logDetail) == "" {
+		return "disabled"
+	}
+	return logDetail
+}
+
 func buildRuntimeCore(ctx context.Context, cmd *cobra.Command, flags *cliFlags, options runtimeOptions, buildOptions runtimeBuildOptions) (cliRuntime, error) {
 	buildOptions.ctx = ctx
 	projectRoot, workDir, err := resolveRuntimeRoots(options.ProjectRoot, options.WorkDir)
@@ -246,11 +256,7 @@ func buildRuntimeCore(ctx context.Context, cmd *cobra.Command, flags *cliFlags, 
 	}
 	rt.events = events
 	rt.closeFn = closeFn
-	logDetail := runtimeLogFile(cfg, flags)
-	if strings.TrimSpace(logDetail) == "" {
-		logDetail = "disabled"
-	}
-	sl.step("Logging", logDetail)
+	sl.step("Logging", runtimeLogDetail(cfg, flags))
 	if flags.trustResolved {
 		slog.Info("project trust", "root", flags.projectRoot, "source", flags.trustSource)
 	}
@@ -322,7 +328,7 @@ func buildRuntimeCore(ctx context.Context, cmd *cobra.Command, flags *cliFlags, 
 	// while servers connect and the session runner waits before the first turn.
 	var mcpMgr *mcp.Manager
 	var mcpState *mcpStateProducer
-	if cfg.MCP.Enabled && !(flags.modelRequirement == requireOneshotModels && buildOptions.SandboxScope == nil) {
+	if cfg.MCP.Enabled && (flags.modelRequirement != requireOneshotModels || buildOptions.SandboxScope != nil) {
 		mcpServerLogPath := mcp.ServerLogPath(runtimeLogFile(cfg, flags))
 		mcpServerLogWriter, err := buildMCPServerLogWriter(mcpServerLogPath)
 		if err != nil {

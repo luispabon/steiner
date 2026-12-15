@@ -92,7 +92,8 @@ func mergeRuntimeMCPServers(cfg config.Config, extra map[string]config.MCPServer
 	for _, name := range names {
 		if _, exists := merged[name]; exists {
 			if stderr != nil {
-				fmt.Fprintf(stderr, "mcp server %q: configured server takes precedence; extra server skipped\n", name)
+				// best-effort: a notice write must not reject otherwise valid MCP config
+				_, _ = fmt.Fprintf(stderr, "mcp server %q: configured server takes precedence; extra server skipped\n", name)
 			}
 			continue
 		}
