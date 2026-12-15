@@ -29,12 +29,15 @@ type replayOptions struct {
 	ledger   []agent.SubAgentLedgerEntry
 	outputs  *agent.SubAgentOutputLedger
 	caps     clientCapabilities
+	// sessionID is the ACP session being replayed. Child sessions are named
+	// "<sessionID>:<agentID>", as the live delegation tracker names them.
+	sessionID string
 	// delegation maps delivered sub-agent results onto delegation tool calls.
 	// Nil uses the ledger-derived mapping.
 	delegation delegationReplayState
-	// emit receives each update in conversation order. Replay stops at the
-	// first error emit returns.
-	emit func(sdk.SessionUpdate) error
+	// emit receives each update with the session it targets, in conversation
+	// order. Replay stops at the first error emit returns.
+	emit func(sessionID string, update sdk.SessionUpdate) error
 }
 
 // replayUpdates converts a stored conversation into session/update replay
@@ -58,10 +61,13 @@ type replayCallKey struct {
 // replayState holds the indices replay built before emitting, keeping one
 // update in flight so a large transcript never queues every update in memory.
 type replayState struct {
-	opts          replayOptions
-	delegation    delegationReplayState
-	results       map[replayCallKey]agent.Message
-	delivered     map[replayCallKey]delegationResult
+	opts       replayOptions
+	delegation delegationReplayState
+	results    map[replayCallKey]agent.Message
+	delivered  map[replayCallKey]delegationResult
+	// settlements maps the occurrence that settles each child to the child's
+	// agent ID. Set only when the client supports subagents.
+	settlements   map[replayCallKey]string
 	compactionSeq int
 }
 
@@ -82,7 +88,7 @@ func newReplayState(opts replayOptions) *replayState {
 	// status and summary at the call's own position.
 	index := newReplayOccurrenceIndex(opts.messages, opts.ledger, opts.outputs, toolOwners)
 	claimed := make(map[replayCallKey]bool)
-	for _, msg := range opts.messages {
+	for messageIndex, msg := range opts.messages {
 		if msg.Role != agent.MessageRoleUser {
 			continue
 		}
@@ -95,13 +101,22 @@ func newReplayState(opts replayOptions) *replayState {
 			if !ok {
 				continue
 			}
-			key, ok := index.resolve(result, resolved.callID, claimed)
+			// Admission order names the occurrence first: the seam's call ID is the
+			// child's latest occurrence, which an earlier result does not end.
+			key, ok := index.resolveAdmitted(result.AgentID, messageIndex, claimed)
+			if !ok {
+				key, ok = index.resolve(result, resolved.callID, claimed)
+			}
 			if !ok {
 				continue
 			}
 			claimed[key] = true
 			state.delivered[key] = resolved
 		}
+	}
+	markLostLedgerEntries(state.delivered, index, opts.ledger, claimed)
+	if opts.caps.subagents {
+		state.settlements = childSettlements(state.delivered)
 	}
 	return state
 }
@@ -150,7 +165,12 @@ func (r *replayState) run() error {
 }
 
 func (r *replayState) emit(update sdk.SessionUpdate) error {
-	if err := r.opts.emit(update); err != nil {
+	return r.emitTo(r.opts.sessionID, update)
+}
+
+// emitTo sends one update to sessionID, the parent session or one of its children.
+func (r *replayState) emitTo(sessionID string, update sdk.SessionUpdate) error {
+	if err := r.opts.emit(sessionID, update); err != nil {
 		return fmt.Errorf("emit replay update: %w", err)
 	}
 	return nil
@@ -197,13 +217,19 @@ func (r *replayState) emitAssistantMessage(messageIndex int, msg agent.Message) 
 		}
 	}
 	for callIndex, call := range msg.ToolCalls {
+		key := replayCallKey{messageIndex: messageIndex, callIndex: callIndex}
 		var result *agent.Message
-		if paired, ok := r.results[replayCallKey{messageIndex: messageIndex, callIndex: callIndex}]; ok {
+		if paired, ok := r.results[key]; ok {
 			result = &paired
 		}
-		delivered, hasDelivered := r.delivered[replayCallKey{messageIndex: messageIndex, callIndex: callIndex}]
+		delivered, hasDelivered := r.delivered[key]
 		if err := r.emitToolCall(call, result, delivered, hasDelivered); err != nil {
 			return err
+		}
+		if agentID, ok := r.settlements[key]; ok {
+			if err := r.emitChildSession(agentID, delivered.failed); err != nil {
+				return err
+			}
 		}
 	}
 	return nil
@@ -319,7 +345,7 @@ func pairToolResults(messages []agent.Message) (map[replayCallKey]agent.Message,
 // ledger bridge the batch when an admission carries no agent ID.
 type replayOccurrenceIndex struct {
 	byCallID     map[string][]replayCallKey
-	byAgent      map[string]replayCallKey
+	byAgent      map[string][]replayCallKey
 	byBatch      map[string][]replayCallKey
 	batchByAgent map[string]string
 	callIDByKey  map[replayCallKey]string
@@ -328,7 +354,7 @@ type replayOccurrenceIndex struct {
 func newReplayOccurrenceIndex(messages []agent.Message, ledger []agent.SubAgentLedgerEntry, outputs *agent.SubAgentOutputLedger, toolOwners map[int]replayCallKey) replayOccurrenceIndex {
 	index := replayOccurrenceIndex{
 		byCallID:     make(map[string][]replayCallKey),
-		byAgent:      make(map[string]replayCallKey),
+		byAgent:      make(map[string][]replayCallKey),
 		byBatch:      make(map[string][]replayCallKey),
 		batchByAgent: make(map[string]string),
 		callIDByKey:  make(map[replayCallKey]string),
@@ -366,7 +392,7 @@ func (i *replayOccurrenceIndex) indexAdmissions(messages []agent.Message, toolOw
 		}
 		admission := msg.DelegationAdmission
 		if admission.AgentID != "" {
-			i.byAgent[admission.AgentID] = owner
+			i.byAgent[admission.AgentID] = append(i.byAgent[admission.AgentID], owner)
 		}
 		if admission.BatchID != "" {
 			i.byBatch[admission.BatchID] = append(i.byBatch[admission.BatchID], owner)
@@ -393,8 +419,10 @@ func (i *replayOccurrenceIndex) indexAgentBatches(ledger []agent.SubAgentLedgerE
 // resolve picks the occurrence for one delivered result, preferring an
 // admission match by agent or batch and falling back to call-ID order.
 func (i replayOccurrenceIndex) resolve(result agent.DeliveredResult, callID string, claimed map[replayCallKey]bool) (replayCallKey, bool) {
-	if owner, ok := i.byAgent[result.AgentID]; ok && !claimed[owner] && i.callIDByKey[owner] == callID {
-		return owner, true
+	for _, owner := range i.byAgent[result.AgentID] {
+		if !claimed[owner] && i.callIDByKey[owner] == callID {
+			return owner, true
+		}
 	}
 	if batch := i.batchByAgent[result.AgentID]; batch != "" {
 		for _, key := range i.byBatch[batch] {

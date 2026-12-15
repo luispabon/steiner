@@ -107,7 +107,7 @@ func TestReplayUpdatesDeliveredResultAppliesToToolCall(t *testing.T) {
 			}
 			want := []sdk.SessionUpdate{
 				wantToolStart(t, "call-delegate", "sub_agent", callArgs, sdk.ToolCallStatusCompleted),
-				wantToolFinish(t, "call-delegate", "sub_agent", `{"output":"finished","status":"ok"}`, ""),
+				wantToolFinish(t, "call-delegate", "sub_agent", "completed\n\nfinished", ""),
 			}
 			if tt.wantUser != "" {
 				want = append(want, sdk.UpdateUserMessageText(tt.wantUser))
@@ -134,7 +134,7 @@ func TestReplayUpdatesFailedDeliveredResult(t *testing.T) {
 	})
 	want := []sdk.SessionUpdate{
 		wantToolStart(t, "call-delegate", "sub_agent", nil, sdk.ToolCallStatusFailed),
-		wantToolFinish(t, "call-delegate", "sub_agent", "", body),
+		wantToolFinish(t, "call-delegate", "sub_agent", "", "failed\n\ntests failed"),
 	}
 	assertSessionUpdates(t, got, want)
 	if status := got[1].ToolCallUpdate.Status; status == nil || *status != sdk.ToolCallStatusFailed {
@@ -191,9 +191,9 @@ func TestReplayUpdatesRepeatedCallIDsKeepTheirOwnDeliveredResult(t *testing.T) {
 	got := collectReplayUpdates(t, replayOptions{messages: messages})
 	want := []sdk.SessionUpdate{
 		wantToolStart(t, "dup", "sub_agent", oneArgs, sdk.ToolCallStatusCompleted),
-		wantToolFinish(t, "dup", "sub_agent", `{"output":"one"}`, ""),
+		wantToolFinish(t, "dup", "sub_agent", "completed\n\none", ""),
 		wantToolStart(t, "dup", "sub_agent", twoArgs, sdk.ToolCallStatusCompleted),
-		wantToolFinish(t, "dup", "sub_agent", `{"output":"two"}`, ""),
+		wantToolFinish(t, "dup", "sub_agent", "completed\n\ntwo", ""),
 	}
 	assertSessionUpdates(t, got, want)
 }
@@ -266,7 +266,7 @@ func TestLedgerDelegationReplayResolution(t *testing.T) {
 		t.Parallel()
 		state := newLedgerDelegationReplay(nil, []agent.SubAgentLedgerEntry{{AgentID: "code-1", ParentCallID: "call-1"}}, nil)
 		got, ok := state.resolveDeliveredResult(agent.DeliveredResult{AgentID: "code-1", Status: "ok", Body: body})
-		if !ok || got.callID != "call-1" || got.failed || got.summary != `{"output":"done"}` {
+		if !ok || got.callID != "call-1" || got.failed || got.summary != "completed\n\ndone" {
 			t.Fatalf("resolve = (%+v, %v), want call-1 completed summary", got, ok)
 		}
 	})
@@ -280,7 +280,7 @@ func TestLedgerDelegationReplayResolution(t *testing.T) {
 		outputs := &agent.SubAgentOutputLedger{Records: []agent.SubAgentOutput{{AgentID: "code-2", BatchID: "batch-2"}}}
 		state := newLedgerDelegationReplay(messages, nil, outputs)
 		got, ok := state.resolveDeliveredResult(agent.DeliveredResult{AgentID: "code-2", Status: "failed", Body: "plain body"})
-		if !ok || got.callID != "call-2" || !got.failed || got.summary != "plain body" {
+		if !ok || got.callID != "call-2" || !got.failed || got.summary != "failed\n\nplain body" {
 			t.Fatalf("resolve = (%+v, %v), want call-2 failed plain body", got, ok)
 		}
 	})

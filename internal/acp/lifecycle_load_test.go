@@ -151,7 +151,7 @@ func loadReplayFixture(t *testing.T) ([]agent.Message, []agent.SubAgentLedgerEnt
 		wantToolStart(t, "call-read", "read", readArgs, sdk.ToolCallStatusCompleted),
 		wantToolFinish(t, "call-read", "read", "package a", ""),
 		wantToolStart(t, "call-delegate", "sub_agent", delegateArgs, sdk.ToolCallStatusCompleted),
-		wantToolFinish(t, "call-delegate", "sub_agent", `{"output":"finished","status":"ok"}`, ""),
+		wantToolFinish(t, "call-delegate", "sub_agent", "completed\n\nfinished", ""),
 		sdk.UpdateAgentMessageText("done"),
 	}
 	return messages, ledger, want

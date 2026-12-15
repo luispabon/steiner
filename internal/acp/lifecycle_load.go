@@ -184,13 +184,14 @@ func (c *connection) replayLoadedSession(ctx context.Context, sessionID string, 
 	}
 	caps, _ := c.capabilities()
 	return replayUpdates(replayOptions{
-		messages: record.Lineage.FullMessages(),
-		ledger:   record.SubAgentLedger,
-		outputs:  record.SubAgentOutputs,
-		caps:     caps,
-		emit: func(update sdk.SessionUpdate) error {
+		messages:  record.Lineage.FullMessages(),
+		ledger:    record.SubAgentLedger,
+		outputs:   record.SubAgentOutputs,
+		caps:      caps,
+		sessionID: sessionID,
+		emit: func(target string, update sdk.SessionUpdate) error {
 			return client.SessionUpdate(ctx, sdk.SessionNotification{
-				SessionId: sdk.SessionId(sessionID),
+				SessionId: sdk.SessionId(target),
 				Update:    update,
 			})
 		},

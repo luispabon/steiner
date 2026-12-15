@@ -1,15 +1,18 @@
 package acp
 
 import (
+	"cmp"
+	"encoding/json"
 	"strings"
 
 	"github.com/luispabon/steiner/internal/agent"
 )
 
 // delegationResult is the final state a delivered sub-agent result gives the
-// delegation tool call it completes.
+// delegation tool call it completes. agentID names the child the call started.
 type delegationResult struct {
 	callID  string
+	agentID string
 	failed  bool
 	summary string
 }
@@ -79,10 +82,12 @@ func (s *ledgerDelegationReplay) resolveDeliveredResult(result agent.DeliveredRe
 	if callID == "" {
 		return delegationResult{}, false
 	}
+	// The envelope carries the duration only as usage text, so replay omits it.
 	return delegationResult{
 		callID:  callID,
+		agentID: result.AgentID,
 		failed:  failedDeliveredStatus(result.Status),
-		summary: deliveredResultBody(result.Body),
+		summary: delegationCompletionSummary(result.Status, 0, deliveredSummaryText(deliveredResultBody(result.Body))),
 	}, true
 }
 
@@ -106,4 +111,53 @@ func deliveredResultBody(body string) string {
 		}
 	}
 	return trimmed
+}
+
+// deliveredSummaryText returns the child's output from a delivered payload, or
+// its reason when it has no output, so replay shows the text live summaries show.
+// A payload that is not a delegation result envelope is returned unchanged.
+func deliveredSummaryText(payload string) string {
+	var envelope agent.DelegationResultEnvelope
+	if err := json.Unmarshal([]byte(payload), &envelope); err != nil {
+		return payload
+	}
+	if text := cmp.Or(envelope.Output, envelope.Reason); text != "" {
+		return text
+	}
+	return payload
+}
+
+// lostDelegationError is the failure of a delegation call whose ledger entry has
+// no delivered result: the session was reloaded and the child did not survive.
+const lostDelegationError = "Lost when the session was reloaded"
+
+// markLostLedgerEntries settles each ledger entry that no delivered result
+// claimed as a failed delegation call. Ledger entries are outstanding at save
+// time, so their children are gone once the session reloads.
+func markLostLedgerEntries(delivered map[replayCallKey]delegationResult, index replayOccurrenceIndex, ledger []agent.SubAgentLedgerEntry, claimed map[replayCallKey]bool) {
+	for _, entry := range ledger {
+		key, ok := index.resolve(agent.DeliveredResult{AgentID: entry.AgentID}, entry.ParentCallID, claimed)
+		if !ok {
+			continue
+		}
+		claimed[key] = true
+		delivered[key] = delegationResult{
+			callID:  entry.ParentCallID,
+			agentID: entry.AgentID,
+			failed:  true,
+			summary: delegationFailureSummary(lostDelegationError, 0),
+		}
+	}
+}
+
+// resolveAdmitted returns the earliest unclaimed occurrence admitted for agentID
+// before message index before. A child's results arrive in the order its
+// occurrences were admitted, so the earliest open occurrence owns the next one.
+func (i replayOccurrenceIndex) resolveAdmitted(agentID string, before int, claimed map[replayCallKey]bool) (replayCallKey, bool) {
+	for _, owner := range i.byAgent[agentID] {
+		if owner.messageIndex < before && !claimed[owner] {
+			return owner, true
+		}
+	}
+	return replayCallKey{}, false
 }
