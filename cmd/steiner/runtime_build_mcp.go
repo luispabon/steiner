@@ -4,8 +4,11 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"os/exec"
+	"slices"
+	"sort"
 
 	"github.com/luispabon/steiner/internal/config"
 	"github.com/luispabon/steiner/internal/lsp"
@@ -67,6 +70,46 @@ func connectRuntimeMCP(ctx context.Context, cfg config.Config, sb *sandbox.Sandb
 		_ = mgr.WaitInit(ctx)
 	}
 	return mgr, producer
+}
+
+// mergeRuntimeMCPServers returns cfg with extra merged into a copied
+// cfg.MCP.Servers map. A server defined in config wins on name collision; each
+// skipped extra server is reported on stderr by name only, never its env or
+// headers.
+func mergeRuntimeMCPServers(cfg config.Config, extra map[string]config.MCPServerConfig, stderr io.Writer) config.Config {
+	if len(extra) == 0 {
+		return cfg
+	}
+	merged := make(map[string]config.MCPServerConfig, len(cfg.MCP.Servers)+len(extra))
+	for name, srv := range cfg.MCP.Servers {
+		merged[name] = cloneMCPServerConfig(srv)
+	}
+	names := make([]string, 0, len(extra))
+	for name := range extra {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		if _, exists := merged[name]; exists {
+			if stderr != nil {
+				fmt.Fprintf(stderr, "mcp server %q: configured server takes precedence; extra server skipped\n", name)
+			}
+			continue
+		}
+		merged[name] = cloneMCPServerConfig(extra[name])
+	}
+	cfg.MCP.Servers = merged
+	return cfg
+}
+
+func cloneMCPServerConfig(srv config.MCPServerConfig) config.MCPServerConfig {
+	srv.Args = slices.Clone(srv.Args)
+	srv.Env = maps.Clone(srv.Env)
+	srv.Headers = maps.Clone(srv.Headers)
+	srv.AllowedTools = slices.Clone(srv.AllowedTools)
+	srv.BlockedTools = slices.Clone(srv.BlockedTools)
+	srv.SubAgents = slices.Clone(srv.SubAgents)
+	return srv
 }
 
 // connectRuntimeLSP constructs the language server manager when LSP is enabled.
