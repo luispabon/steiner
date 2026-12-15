@@ -113,13 +113,13 @@ The editor lists these as available commands. Type them as the start of a prompt
 | `/model <name>` | Switch the active model. |
 | `/<skill> [arguments]` | Invoke a discovered skill. Each skill found in the user, project and bundled skill roots appears by name. See [Skills](skills.md). |
 
-`/stop`, `/cancel-subagents`, `/profile` and `/model` act immediately and answer with a one-line message, even while a run is active. `/stop` and `/cancel-subagents` take no arguments, and `/profile` and `/model` require a name. `/compact` and skills queue like normal prompts. A skill whose name matches a built-in command is not listed. Unknown slash text is sent to the model as a normal prompt.
+`/stop`, `/cancel-subagents`, `/profile` and `/model` act out of band and answer with a one-line message, even while a run is active. `/stop` and `/cancel-subagents` take no arguments, and `/profile` and `/model` require a name. `/model` and `/profile` require an initialized session runtime, so use them after a prompt has started the session. `/compact` and skills queue like normal prompts. A skill invocation can include trailing text, resource links, embedded text resources and images. Invalid content blocks, unsupported audio and invalid images are rejected. A skill whose name matches a built-in command is not listed. Unknown slash text is sent to the model as a normal prompt.
 
 ## Prompts, queueing and autonomous runs
 
 A session keeps its host for its whole life, so work can continue between prompts. Sub-agents run in the background: the delegation call returns at once, and the result arrives later and resumes the orchestrator without a new prompt from you (see [Background sub-agents](sub-agent-delegation.md#background-sub-agents)). While such an autonomous run is generating and no prompt is active, a new message steers it. Otherwise prompts are handled in order.
 
-Cancelling a prompt from the editor interrupts the active run and any pending permission or handoff prompt. It does not cancel background sub-agents. Use `/cancel-subagents` for those. Closing a session leaves running sub-agents uncancelled, and settles any delegation tool call still shown as in progress.
+Cancelling a prompt from the editor interrupts the active run and cancels queued prompts, foreground permission requests and pending handoff prompts. It does not cancel background sub-agents or their pending approvals, even when those approvals are routed to the parent session. Use `/cancel-subagents` for sub-agents. Closing a session leaves running sub-agents uncancelled, and settles any delegation tool call still shown as in progress.
 
 ## Sub-agents in the editor
 
@@ -132,7 +132,7 @@ Without the capability, the parent session still shows each delegation as a tool
 When the client advertises both `fs/read_text_file` and `fs/write_text_file`, the read and edit tools work on the editor's buffers instead of the files on disk:
 
 - Reads return the buffer, including unsaved edits.
-- Before each write, Steiner re-reads the buffer. If its existence or content differs from what the edit was planned against, the edit fails with `file changed in editor; retry`, the change is rolled back, and nothing is written. Ask for the edit again.
+- Before each write, Steiner re-reads the buffer. If its existence or content differs from what the edit was planned against, the edit stops with `file changed in editor; retry`. Earlier writes are rolled back where possible, but the batch is not atomic. The editor may not support deleting an earlier creation during rollback. Rollback failures report potentially modified paths; inspect them before retrying.
 - A write goes through the editor's write call, so the editor shows and applies it like its own change. Steiner never falls back to writing the file on disk if an editor call fails.
 - After an edit, the tool call carries a diff for each changed text file.
 
@@ -168,7 +168,7 @@ ACP clients can pass `mcpServers` when they create or load a session. Steiner me
 ## Known limitations
 
 - **Zed**: autonomous runs started by a finished sub-agent show no spinner and no Stop button. Use `/stop` or `/cancel-subagents`. Zed also queues messages on the client side while a turn is active.
-- **JetBrains**: the input can be blocked while a turn is running, and the chat has no slash command UI, so type commands by hand where the field accepts them.
+- **JetBrains**: the input can be blocked while a turn is running, and the chat has no slash command UI, so type commands by hand where the field accepts them. An elicitation during a promptless turn can leave the UI stuck in Thinking (LLM-31742).
 - Child transcripts are shown live only. After a reload, a child shows its final state and recorded output.
 - Deletes and moves do not go through the editor buffer (see [Editor file review](#editor-file-review)).
 - Format-on-save and similar editor features can change file content after Steiner writes it.
@@ -197,8 +197,11 @@ Common problems:
 Run these in Zed and in JetBrains after installing a new build:
 
 1. **New file**: ask Steiner to create a file. Confirm it appears in the editor with a diff and no error.
-2. **Dirty buffer**: edit a file in the editor without saving, then ask Steiner to change it. Confirm the edit sees your unsaved text, or fails with `file changed in editor; retry` if you type during the edit, and that no disk write is made.
-3. **Permission prompts in autonomous runs**: start a background sub-agent that needs approval, send no further prompt, and confirm the prompt appears and works with Allow, Always allow and Reject.
-4. **Child sessions**: delegate to a sub-agent and confirm a child session (or, without the capability, a parent tool call with its result) appears and completes.
-5. **Slash commands and pickers**: change mode, model, thought level, profile and orchestration, and run `/compact`, `/stop` and a skill where the client supports commands.
-6. **Reload**: reopen the thread from history and confirm the transcript replays.
+2. **Dirty buffer**: edit a file in the editor without saving, then ask Steiner to change it. Confirm the edit sees your unsaved text and goes through the editor.
+3. **Conflicting edit**: change a buffer after Steiner reads it but before it writes. Confirm the conflict is reported and inspect any potentially modified paths before retrying.
+4. **Permission prompts in autonomous runs**: start a background sub-agent that needs approval, send no further prompt, and confirm the prompt appears and works with Allow, Always allow and Reject.
+5. **Child sessions**: delegate to a sub-agent and confirm a child session (or, without the capability, a parent tool call with its result) appears and completes.
+6. **Slash commands and pickers**: change mode, model, thought level, profile and orchestration, and run `/compact`, `/stop` and a skill where the client supports commands.
+7. **Reload**: reopen the thread from history and confirm the transcript replays.
+
+Optionally, run the ACP TCK against `steiner acp` using the TCK's instructions as a protocol compatibility check. This does not replace the editor checks above.
