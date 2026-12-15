@@ -57,11 +57,15 @@ type acpSession struct {
 	preConfig   config.Config
 	configTrust config.ProjectTrust
 
-	mu       sync.Mutex
-	title    string
-	host     SessionHost
-	resumeID string
-	closing  *sessionCloseCall
+	mu           sync.Mutex
+	title        string
+	titleVersion uint64
+	host         SessionHost
+	resumeID     string
+	closing      *sessionCloseCall
+	build        *sessionHostBuild
+	trust        config.ProjectTrust
+	trustSet     bool
 }
 
 // sessionCloseCall is one in-flight close attempt. The first closer owns the
@@ -229,11 +233,29 @@ func (s *acpSession) titleValue() string {
 	return s.title
 }
 
-// setTitle updates the session title.
+// setTitle updates the session title and bumps its version so a concurrent
+// bootstrap title application can detect the newer value.
 func (s *acpSession) setTitle(title string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.title = title
+	s.titleVersion++
+}
+
+// setTitleBeforeHost records title when no host is published yet, or returns
+// the published host for the caller to rename outside the descriptor lock. The
+// descriptor update and host check share one critical section with bootstrap
+// publication, so a pre-bootstrap title set is never lost and a post-publish
+// title set renames the live host.
+func (s *acpSession) setTitleBeforeHost(title string) (SessionHost, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.host != nil {
+		return s.host, true
+	}
+	s.title = title
+	s.titleVersion++
+	return nil, false
 }
 
 // sessionHost returns the initialized host, or nil before host creation.
@@ -250,21 +272,22 @@ func (s *acpSession) setHost(host SessionHost) {
 	s.host = host
 }
 
-// beginClose reserves the descriptor for closing and snapshots its host. The
-// leader must call host.Close outside every lock and then finishClose. A
-// concurrent closer receives the same call and waits for done. A successful
-// close leaves the reservation in place so a stale handler cannot start a
-// second close after the registry detaches the descriptor; a failed close
-// releases it so close can be retried.
-func (s *acpSession) beginClose() (SessionHost, *sessionCloseCall, bool) {
+// beginClose reserves the descriptor for closing and snapshots its host and
+// in-flight build. The leader must cancel any build, wait for it to retire,
+// close the host, and then finishClose, all outside every lock. A concurrent
+// closer receives the same call and waits for done. A successful close leaves
+// the reservation in place so a stale handler cannot start a second close after
+// the registry detaches the descriptor; a failed close releases it so close can
+// be retried.
+func (s *acpSession) beginClose() (SessionHost, *sessionHostBuild, *sessionCloseCall, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.closing != nil {
-		return nil, s.closing, false
+		return nil, nil, s.closing, false
 	}
 	call := &sessionCloseCall{done: make(chan struct{})}
 	s.closing = call
-	return s.host, call, true
+	return s.host, s.build, call, true
 }
 
 // finishClose publishes the result of the leader's close attempt and wakes

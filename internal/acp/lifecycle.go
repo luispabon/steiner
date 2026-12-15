@@ -133,7 +133,7 @@ func (c *connection) CloseSession(ctx context.Context, params sdk.CloseSessionRe
 	if !ok {
 		return sdk.CloseSessionResponse{}, sessionNotFoundError(id)
 	}
-	host, call, leader := sess.beginClose()
+	host, build, call, leader := sess.beginClose()
 	if !leader {
 		select {
 		case <-call.done:
@@ -144,6 +144,10 @@ func (c *connection) CloseSession(ctx context.Context, params sdk.CloseSessionRe
 		case <-ctx.Done():
 			return sdk.CloseSessionResponse{}, ctx.Err()
 		}
+	}
+	if build != nil {
+		build.cancel(errSessionClosing)
+		<-build.done
 	}
 	closeCtx, cancel := sessionCleanupContext(ctx)
 	defer cancel()
@@ -220,7 +224,8 @@ func (c *connection) SetSessionTitle(ctx context.Context, params sdk.SetSessionT
 	if !ok {
 		return sdk.SetSessionTitleResponse{}, sessionNotFoundError(id)
 	}
-	if host := sess.sessionHost(); host != nil {
+	host, hasHost := sess.setTitleBeforeHost(title)
+	if hasHost {
 		live := host.Session()
 		if live == nil {
 			return sdk.SetSessionTitleResponse{}, dependencyError("session runtime is unavailable")
@@ -231,8 +236,8 @@ func (c *connection) SetSessionTitle(ctx context.Context, params sdk.SetSessionT
 			}
 			return sdk.SetSessionTitleResponse{}, dependencyError(fmt.Sprintf("rename session: %v", err))
 		}
+		sess.setTitle(title)
 	}
-	sess.setTitle(title)
 	update := &sdk.SessionSessionInfoUpdate{SessionUpdate: "session_info_update"}
 	update.SetTitle(title)
 	err := client.SessionUpdate(ctx, sdk.SessionNotification{
@@ -258,13 +263,17 @@ func (c *connection) closeAll(ctx context.Context) {
 	cleanupCtx, cancel := sessionCleanupContext(ctx)
 	defer cancel()
 	for _, sess := range sessions {
-		host, call, leader := sess.beginClose()
+		host, build, call, leader := sess.beginClose()
 		if !leader {
 			select {
 			case <-call.done:
 			case <-cleanupCtx.Done():
 			}
 			continue
+		}
+		if build != nil {
+			build.cancel(errSessionClosing)
+			<-build.done
 		}
 		var err error
 		if host != nil {
