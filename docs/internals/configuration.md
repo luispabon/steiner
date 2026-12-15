@@ -29,7 +29,7 @@ Env expansion runs per file before decoding. `readConfigPatch` returns the first
 
 ## Project trust
 
-`checkProjectTrust` returns `ErrProjectUntrusted` only when the project file exists and `LoadOptions.ProjectTrust` is not `ProjectTrustTrusted`. The zero value is untrusted. `Load` never reads the trust store; the caller supplies the decision.
+`checkProjectTrust` returns `ErrProjectUntrusted` only when the project file exists and `LoadOptions.ProjectTrust` is `ProjectTrustUntrusted` (the zero value). `Load` never reads the trust store; the caller supplies the decision. `ProjectTrustIgnore` skips the project layer before this check: `Load` neither stats nor reads the project path, including one set by `--config`, so malformed, unreadable, or missing project data cannot fail or alter the load. Built-in defaults and the global (user) layer merge unchanged, and post-merge defaulting and validation are identical.
 
 `config.InspectProject` produces the inputs for that decision and the display data. It parses the project file to a raw YAML node without expansion or validation, normalizes anchors, aliases, and merge keys, and diffs against the global config and defaults into `ProjectInspection.Changes`, with security-relevant entries first. A YAML error is returned as `ParseError` text. It also reads the trust store, which deletes a corrupt or unsupported-version file and reports `StoreNotice`, so the call has a side effect.
 
