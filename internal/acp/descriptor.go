@@ -59,6 +59,7 @@ type acpSession struct {
 	configTrust config.ProjectTrust
 
 	mu           sync.Mutex
+	titleMu      sync.Mutex
 	title        string
 	titleVersion uint64
 	host         SessionHost
@@ -285,6 +286,15 @@ func (s *acpSession) titleValue() string {
 
 // setTitle updates the session title and bumps its version so a concurrent
 // bootstrap title application can detect the newer value.
+func (s *acpSession) closingErr() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closing != nil {
+		return errSessionClosing
+	}
+	return nil
+}
+
 func (s *acpSession) setTitle(title string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

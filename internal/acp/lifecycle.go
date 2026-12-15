@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"strings"
 	"time"
 
@@ -293,6 +294,23 @@ func (c *connection) SetSessionTitle(ctx context.Context, params sdk.SetSessionT
 	sess, ok := c.registry.lookup(id)
 	if !ok {
 		return sdk.SetSessionTitleResponse{}, c.unknownSessionError(id)
+	}
+	sess.titleMu.Lock()
+	defer sess.titleMu.Unlock()
+	if err := sess.closingErr(); err != nil {
+		return sdk.SetSessionTitleResponse{}, dependencyError(err.Error())
+	}
+	resumeID := sess.resumeSessionID()
+	if resumeID != "" && sess.sessionHost() == nil {
+		if c.server.opts.Store == nil {
+			return sdk.SetSessionTitleResponse{}, dependencyError("session store is not configured")
+		}
+		if err := c.server.opts.Store.SetTitle(resumeID, title); err != nil {
+			if errors.Is(err, os.ErrNotExist) {
+				return sdk.SetSessionTitleResponse{}, sessionNotFoundError(resumeID)
+			}
+			return sdk.SetSessionTitleResponse{}, dependencyError(fmt.Sprintf("persist session title: %v", err))
+		}
 	}
 	host, hasHost := sess.setTitleBeforeHost(title)
 	if hasHost {

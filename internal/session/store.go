@@ -200,6 +200,35 @@ func (s *Store) save(session Session, protectedIDs []string) error {
 	return nil
 }
 
+// SetTitle updates an existing session title and its index entry atomically.
+func (s *Store) SetTitle(id, title string) error {
+	if strings.TrimSpace(title) == "" {
+		return errors.New("set session title: title is empty")
+	}
+	lock, err := s.acquireIndex(context.Background())
+	if err != nil {
+		return err
+	}
+	defer s.releaseIndex(lock)
+
+	sessionPath, err := safeSessionPath(s.dir, id)
+	if err != nil {
+		return fmt.Errorf("validate session id: %w", err)
+	}
+	record, err := s.readSessionPath(sessionPath)
+	if err != nil {
+		return err
+	}
+	record = record.WithTitle(title)
+	if err := s.writeAtomic(sessionPath, record); err != nil {
+		return fmt.Errorf("write session: %w", err)
+	}
+	if err := s.updateIndexLocked(record); err != nil {
+		return fmt.Errorf("update index: %w", err)
+	}
+	return nil
+}
+
 // Load reads a session by ID from disk.
 func (s *Store) Load(id string) (Session, error) {
 	s.mu.Lock()
@@ -209,6 +238,10 @@ func (s *Store) Load(id string) (Session, error) {
 	if err != nil {
 		return Session{}, fmt.Errorf("validate session id: %w", err)
 	}
+	return s.readSessionPath(sessionPath)
+}
+
+func (s *Store) readSessionPath(sessionPath string) (Session, error) {
 	data, err := os.ReadFile(sessionPath)
 	if err != nil {
 		return Session{}, fmt.Errorf("read session: %w", err)
