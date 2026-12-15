@@ -161,6 +161,11 @@ func (t *delegationTracker) handleToolFinished(payload any) []subagentUpdate {
 	if !ok {
 		return nil
 	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	// The wiring reads the mark right after this Handle, so a previous finish's
+	// mark is dropped here before any early return.
+	clear(t.suppressed)
 	admission := finished.DelegationAdmission
 	if admission == nil || admission.Status != tool.DelegationAdmissionAccepted {
 		return nil
@@ -169,8 +174,6 @@ func (t *delegationTracker) handleToolFinished(payload any) []subagentUpdate {
 	if callID == "" {
 		return nil
 	}
-	t.mu.Lock()
-	defer t.mu.Unlock()
 	record := t.recordLocked(output.DelegationOccurrence{
 		CallID:  callID,
 		BatchID: admission.BatchID,
@@ -186,10 +189,10 @@ func (t *delegationTracker) handleToolFinished(payload any) []subagentUpdate {
 		return nil
 	}
 	record.finishSuppressed = true
+	t.suppressed[callID] = struct{}{}
 	if record.settled {
 		return t.emitParentCompletionLocked(record)
 	}
-	t.suppressed[callID] = struct{}{}
 	return nil
 }
 

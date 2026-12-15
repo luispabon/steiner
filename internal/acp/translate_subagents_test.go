@@ -190,6 +190,26 @@ func TestUpdateSinkSubagentsKeepImmediateFailure(t *testing.T) {
 	)
 }
 
+func TestUpdateSinkSubagentsAckAfterCompletionKeepsSummary(t *testing.T) {
+	client := &fakeUpdateClient{}
+	sink := newSubagentSink(t, clientCapabilities{}, client, nil)
+
+	sink.Emit(output.NewToolCallStartedEvent(1, "sub_agent", "call-1", nil))
+	sink.Emit(testAccepted("call-1", "batch-1", "child-1"))
+	sink.Emit(testComplete("child-1", "complete", 1000, "done"))
+	sink.Emit(testAckFinish("batch-1", "child-1"))
+	flushUpdateSink(t, sink)
+
+	assertNotificationSummaries(t, client,
+		"parent-session tool call-1",
+		"parent-session tool_update call-1 completed",
+	)
+	updates := notificationUpdates(client.recorded())
+	if got := toolUpdateText(t, updates[1]); got != "completed in 1s\n\ndone" {
+		t.Fatalf("parent completion summary = %q, want the deferred completion", got)
+	}
+}
+
 func TestUpdateSinkNilDelegationsSendNoChildUpdates(t *testing.T) {
 	client := &fakeUpdateClient{}
 	var scoped []string

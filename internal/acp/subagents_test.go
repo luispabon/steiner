@@ -225,6 +225,34 @@ func TestDelegationTrackerSuppressesAsyncAckFinish(t *testing.T) {
 	}
 }
 
+func TestDelegationTrackerAckAfterSettlementCompletesOnce(t *testing.T) {
+	t.Parallel()
+	tracker := testTracker(clientCapabilities{})
+	runTracker(t, tracker, testAccepted("call-1", "batch-1", "child-1"),
+		testComplete("child-1", "complete", 1000, "done"))
+	updates := tracker.Handle(testAckFinish("batch-1", "child-1"))
+	if len(updates) != 1 {
+		t.Fatalf("updates = %+v, want the deferred parent completion only", updates)
+	}
+	update := updates[0].update.ToolCallUpdate
+	if update == nil || update.Status == nil || *update.Status != sdk.ToolCallStatusCompleted {
+		t.Fatalf("update = %+v, want a completed tool_call_update", updates[0].update)
+	}
+	if got := toolUpdateText(t, updates[0].update); got != "completed in 1s\n\ndone" {
+		t.Fatalf("summary = %q, want the completion summary", got)
+	}
+	if !tracker.suppressToolFinished("call-1") {
+		t.Fatal("suppressToolFinished() = false after a settled ack, want true so the ordinary ack does not overwrite the completion")
+	}
+	// The mark belongs to the ack event only: a later finish reusing the call id is not suppressed.
+	tracker.Handle(output.NewToolCallFinishedEventWithAdmission(1, "sub_agent", "call-1", "limit reached",
+		errors.New("limit reached"), output.ToolPreview{},
+		&tool.DelegationAdmission{Status: tool.DelegationAdmissionRejected, BatchID: "batch-2", AgentID: "child-2"}))
+	if tracker.suppressToolFinished("call-1") {
+		t.Error("a later finish reusing call-1 inherited the ack suppression")
+	}
+}
+
 func TestDelegationTrackerSettlesParentSummary(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
