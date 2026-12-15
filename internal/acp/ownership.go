@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/luispabon/steiner/internal/agent"
 	"github.com/luispabon/steiner/internal/output"
 )
 
@@ -64,13 +65,12 @@ type promptResult struct {
 	err     error
 }
 
-// These mirror the internal/agent.StopReason values carried by
-// output.StopReasonEvent. The controller keeps its own constants so the pure
-// ownership state has no dependency on the agent package.
+// These match the internal/agent.StopReason values carried by
+// output.StopReasonEvent.
 const (
-	stopReasonCancelled = "cancelled"
-	stopReasonMaxTurns  = "max_turns"
-	stopReasonMaxTokens = "max_tokens"
+	stopReasonCancelled = string(agent.StopReasonCancelled)
+	stopReasonMaxTurns  = string(agent.StopReasonMaxTurns)
+	stopReasonMaxTokens = string(agent.StopReasonMaxTokens)
 )
 
 // conversationView tracks the last ConversationStateEvent state.
