@@ -74,6 +74,7 @@ func TestImportPhaseSteerUsesReceivingStoreID(t *testing.T) {
 	}
 
 	got, err := importPhaseSteer(agent.SteerMessage{
+		ID:     "sub-1",
 		Text:   "inspect [img-1]",
 		Images: []agent.ImageBlock{pastedImage("img-1", "/launch/pasted.png", "pasted bytes")},
 	}, store)
@@ -81,6 +82,9 @@ func TestImportPhaseSteerUsesReceivingStoreID(t *testing.T) {
 		t.Fatalf("importPhaseSteer: %v", err)
 	}
 
+	if got.ID != "sub-1" {
+		t.Fatalf("steer ID = %q, want the submission ID preserved", got.ID)
+	}
 	if got.Text != "inspect [img-2]" {
 		t.Fatalf("text = %q, want inspect [img-2]", got.Text)
 	}
@@ -415,9 +419,13 @@ func TestPhaseControlSubmitImportsImageAndCloses(t *testing.T) {
 	})
 	host.images = store
 	warnings := make(chan string, 8)
+	inputs := make(chan output.UserInputEvent, 8)
 	host.events = output.SinkFunc(func(event output.Event) {
 		if payload, ok := event.Payload.(output.ConversationWarningEvent); ok {
 			warnings <- payload.Message
+		}
+		if payload, ok := event.Payload.(output.UserInputEvent); ok {
+			inputs <- payload
 		}
 	})
 
@@ -433,7 +441,17 @@ func TestPhaseControlSubmitImportsImageAndCloses(t *testing.T) {
 		done <- err
 	}()
 	<-started
-	control.Submit("see [img-1]", []agent.ImageBlock{pastedImage("img-1", "/launch/one.png", "submitted bytes")})
+	submitter, ok := control.(interface {
+		SubmitPhase(interactive.PhaseSubmission)
+	})
+	if !ok {
+		t.Fatal("phase control does not accept a submission ID")
+	}
+	submitter.SubmitPhase(interactive.PhaseSubmission{
+		Text:         "see [img-1]",
+		Images:       []agent.ImageBlock{pastedImage("img-1", "/launch/one.png", "submitted bytes")},
+		SubmissionID: "sub-5",
+	})
 	close(release)
 	select {
 	case err := <-done:
@@ -459,6 +477,14 @@ func TestPhaseControlSubmitImportsImageAndCloses(t *testing.T) {
 		t.Fatalf("submitted content = %q, want the rewritten marker", last.Content)
 	}
 	assertImportedImage(t, store, last.Images, "submitted bytes")
+	select {
+	case input := <-inputs:
+		if input.SubmissionID != "sub-5" || !strings.Contains(input.Content, "[img-2]") {
+			t.Fatalf("user input ack = %+v, want the imported steer with its submission ID", input)
+		}
+	case <-time.After(phaseDriverTestTimeout):
+		t.Fatal("no user input ack for the submitted steer")
+	}
 
 	before := len(store.All())
 	control.Submit("late [img-2]", []agent.ImageBlock{pastedImage("img-2", "/launch/late.png", "late bytes")})

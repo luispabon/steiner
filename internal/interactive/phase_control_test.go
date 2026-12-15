@@ -29,9 +29,18 @@ func (c *recordingPhaseControl) got() []string {
 	return slices.Clone(c.calls)
 }
 
-func (c *recordingPhaseControl) Submit(text string, _ []agent.ImageBlock) { c.record("submit:" + text) }
-func (c *recordingPhaseControl) NotifySteer()                             { c.record("steer") }
-func (c *recordingPhaseControl) StopTurn()                                { c.record("stop") }
+func (c *recordingPhaseControl) Submit(text string, images []agent.ImageBlock) {
+	c.SubmitPhase(PhaseSubmission{Text: text, Images: images})
+}
+
+func (c *recordingPhaseControl) SubmitPhase(sub PhaseSubmission) {
+	c.record("submit:" + sub.Text)
+	if sub.SubmissionID != "" {
+		c.record("submission:" + sub.SubmissionID)
+	}
+}
+func (c *recordingPhaseControl) NotifySteer() { c.record("steer") }
+func (c *recordingPhaseControl) StopTurn()    { c.record("stop") }
 func (c *recordingPhaseControl) CancelAgent(id string, discard bool) error {
 	c.record("cancel:" + id)
 	if discard {
@@ -211,6 +220,29 @@ func TestDriverBuiltDuringPhaseControlDoesNotDrainSteers(t *testing.T) {
 		t.Fatalf("NotifySteer: %v", err)
 	}
 	waitForSteersDrained(t, steers)
+}
+
+func TestPhaseRoutedSubmitCarriesSubmissionID(t *testing.T) {
+	t.Parallel()
+	s := testNewSession(t, Dependencies{})
+	var runs atomic.Int32
+	s.SetRunner(countingRunner(&runs))
+	router := &PhaseRouter{}
+	phase := &recordingPhaseControl{}
+	releaseRouter := s.SetActivePhaseControl(router)
+	defer releaseRouter()
+	releasePhase := router.Register(phase)
+	defer releasePhase()
+
+	if err := s.Handle(context.Background(), SubmitPrompt{Text: "tracked", SubmissionID: "sub-7"}); err != nil {
+		t.Fatalf("SubmitPrompt: %v", err)
+	}
+	if got, want := phase.got(), []string{"submit:tracked", "submission:sub-7"}; !slices.Equal(got, want) {
+		t.Fatalf("phase control calls = %v, want %v", got, want)
+	}
+	if runs.Load() != 0 {
+		t.Fatalf("session driver ran %d times, want 0", runs.Load())
+	}
 }
 
 func TestPhaseRouterFollowsRegistrations(t *testing.T) {

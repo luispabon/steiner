@@ -273,7 +273,7 @@ func TestFailedAndRefusedLoadsDoNotResetAdvisorUses(t *testing.T) {
 
 		submitted := make(chan struct{})
 		go func() {
-			s.submitPrompt(context.Background(), "prompt", nil, nil)
+			s.submitPrompt(context.Background(), SubmitPrompt{Text: "prompt"})
 			close(submitted)
 		}()
 		<-admitted

@@ -17,6 +17,32 @@ type PhaseControl interface {
 	CancelAll() error
 }
 
+// PhaseSubmission is a prompt submitted while a phase holds user control. It
+// carries the submission ID when the host tracks one, so the phase's driver
+// can acknowledge the submission it consumed.
+type PhaseSubmission struct {
+	Text         string
+	Images       []agent.ImageBlock
+	SubmissionID string
+}
+
+// phaseSubmissionControl is implemented by phase controls that accept a
+// submission ID. PhaseControl's Submit stays the minimal contract shared with
+// oneshot.PhaseControl, so the ID-carrying form is optional.
+type phaseSubmissionControl interface {
+	SubmitPhase(PhaseSubmission)
+}
+
+// submitToPhase passes sub to pc, using the ID-carrying contract when pc
+// implements it and dropping only the ID otherwise.
+func submitToPhase(pc PhaseControl, sub PhaseSubmission) {
+	if sc, ok := pc.(phaseSubmissionControl); ok {
+		sc.SubmitPhase(sub)
+		return
+	}
+	pc.Submit(sub.Text, sub.Images)
+}
+
 // phaseHandle identifies one SetActivePhaseControl registration, so a release
 // of a superseded handle cannot clear its successor.
 type phaseHandle struct {
@@ -70,7 +96,7 @@ func (s *Session) routeToPhase(action Action) (bool, error) {
 	}
 	switch a := action.(type) {
 	case SubmitPrompt:
-		pc.Submit(a.Text, a.Images)
+		submitToPhase(pc, PhaseSubmission{Text: a.Text, Images: a.Images, SubmissionID: a.SubmissionID})
 	case NotifySteer:
 		pc.NotifySteer()
 	case InterruptActiveRun:
@@ -129,10 +155,17 @@ func (r *PhaseRouter) target() PhaseControl {
 	return r.current
 }
 
-// Submit implements PhaseControl. Without an active phase the prompt is dropped.
+// Submit implements PhaseControl. A phase control reached through this legacy
+// contract receives no submission ID.
 func (r *PhaseRouter) Submit(text string, images []agent.ImageBlock) {
+	r.SubmitPhase(PhaseSubmission{Text: text, Images: images})
+}
+
+// SubmitPhase implements phaseSubmissionControl. Without an active phase the
+// prompt is dropped.
+func (r *PhaseRouter) SubmitPhase(sub PhaseSubmission) {
 	if pc := r.target(); pc != nil {
-		pc.Submit(text, images)
+		submitToPhase(pc, sub)
 	}
 }
 

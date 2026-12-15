@@ -60,7 +60,7 @@ func importPhaseSteer(steer agent.SteerMessage, store phaseImageStore) (agent.St
 		block.FilePath = ref.FilePath
 		images = append(images, block)
 	}
-	return agent.SteerMessage{Text: rewritePhaseMarkers(steer.Text, replacements), Images: images}, nil
+	return agent.SteerMessage{ID: steer.ID, Text: rewritePhaseMarkers(steer.Text, replacements), Images: images}, nil
 }
 
 // decodePhaseImage validates one block's inline bytes. The launching session's

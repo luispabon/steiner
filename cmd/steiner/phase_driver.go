@@ -8,6 +8,7 @@ import (
 
 	"github.com/luispabon/steiner/internal/agent"
 	"github.com/luispabon/steiner/internal/delegation"
+	"github.com/luispabon/steiner/internal/interactive"
 	"github.com/luispabon/steiner/internal/oneshot"
 	"github.com/luispabon/steiner/internal/output"
 )
@@ -94,15 +95,22 @@ func (g *phaseControlGate) close() {
 	g.mu.Unlock()
 }
 
+// Submit implements oneshot.PhaseControl. It carries no submission ID.
 func (c *phaseControl) Submit(text string, images []agent.ImageBlock) {
+	c.SubmitPhase(interactive.PhaseSubmission{Text: text, Images: images})
+}
+
+// SubmitPhase passes the prompting host's submission ID through image import to
+// the driver, so the phase acknowledges the submission it consumed.
+func (c *phaseControl) SubmitPhase(sub interactive.PhaseSubmission) {
 	var failure string
 	run := c.gate.enter(func() {
-		steer, err := importPhaseSteer(agent.SteerMessage{Text: text, Images: images}, c.images)
+		steer, err := importPhaseSteer(agent.SteerMessage{Text: sub.Text, Images: sub.Images, ID: sub.SubmissionID}, c.images)
 		if err != nil {
 			failure = phaseSteerImageFailure(err)
 			return
 		}
-		c.driver.Submit(steer.Text, steer.Images, agent.SubmitMeta{})
+		c.driver.Submit(steer.Text, steer.Images, agent.SubmitMeta{SubmissionID: steer.ID})
 	})
 	// Warnings are emitted after enter returns so a sink that calls back into
 	// control cannot deadlock on the gate. A failed import delivered nothing,

@@ -14,8 +14,8 @@ import (
 // It records history, computes the skill blocks and, for a session's first
 // prompt, the title, then queues the prompt on the conversation driver, which
 // owns the conversation and starts the run.
-func (s *Session) submitPrompt(ctx context.Context, text string, images []agent.ImageBlock, retiredRecoveryIDs []string) {
-	s.recordHistory(text)
+func (s *Session) submitPrompt(ctx context.Context, a SubmitPrompt) {
+	s.recordHistory(a.Text)
 
 	// Skill content is injected only into the newly appended user message;
 	// existing conversation messages are never rewritten.
@@ -36,9 +36,9 @@ func (s *Session) submitPrompt(ctx context.Context, text string, images []agent.
 	}
 	// The driver took the prompt, so a restored item it resends is retired here.
 	// A refusal never reaches this point and leaves the record offered.
-	s.retireImageRecoveriesLocked(retiredRecoveryIDs)
+	s.retireImageRecoveriesLocked(a.RetiredImageRecoveryIDs)
 	if s.deps.SessionStore != nil && len(s.conversation) == 0 && s.sessionTitle == "" {
-		s.sessionTitle = session.TitleFromPrompt(text)
+		s.sessionTitle = session.TitleFromPrompt(a.Text)
 	}
 	s.driverAdmissions++
 	admissionHook := s.submitAdmissionHook
@@ -48,7 +48,7 @@ func (s *Session) submitPrompt(ctx context.Context, text string, images []agent.
 		s.driverAdmissions--
 		s.mu.Unlock()
 	}()
-	drv.Submit(text, images, agent.SubmitMeta{SkillBlocks: blocks})
+	drv.Submit(a.Text, a.Images, agent.SubmitMeta{SkillBlocks: blocks, SubmissionID: a.SubmissionID})
 	if admissionHook != nil {
 		admissionHook()
 	}

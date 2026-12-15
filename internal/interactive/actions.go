@@ -25,6 +25,9 @@ type Controller interface {
 type SubmitPrompt struct {
 	Text   string
 	Images []agent.ImageBlock
+	// SubmissionID correlates a host-tracked submission with the events
+	// acknowledging the prompt it consumed. Empty for untracked prompts.
+	SubmissionID string
 	// RetiredImageRecoveryIDs names lineage image recovery records this prompt
 	// resubmits. The session retires them once it accepts the prompt.
 	RetiredImageRecoveryIDs []string
