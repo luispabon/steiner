@@ -61,10 +61,21 @@ func newOpencodeProvider(rm provider.ResolvedModel, providerType config.Provider
 	return newOpenAICompat(cfg)
 }
 
+// codexSignInRequiredError carries the CLI sign-in guidance while wrapping the
+// missing-token error so ACP bootstrap can still map it to Authentication
+// required (-32000).
+type codexSignInRequiredError struct{ err error }
+
+func (e codexSignInRequiredError) Error() string {
+	return "codex provider requires authentication — run 'steiner login codex' first"
+}
+
+func (e codexSignInRequiredError) Unwrap() error { return e.err }
+
 func newCodexProvider(rm provider.ResolvedModel, providerType config.ProviderType, httpClient *http.Client, streamErrorLog *provider.StreamErrorLogger, quotaService *quota.Service) (provider.Provider, error) {
 	auth, err := provider.ResolveCodexAuth(context.Background(), httpClient)
 	if errors.Is(err, oauth.ErrNoToken) {
-		return nil, fmt.Errorf("codex provider requires authentication — run 'steiner login codex' first")
+		return nil, codexSignInRequiredError{err: err}
 	} else if err != nil {
 		return nil, err
 	}

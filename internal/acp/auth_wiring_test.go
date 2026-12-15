@@ -3,10 +3,14 @@ package acp
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	sdk "github.com/caelis-labs/acp-go-sdk"
 
@@ -250,5 +254,136 @@ func TestNewSessionRequiresCodexAuth(t *testing.T) {
 				t.Errorf("registry sessions = %d, want 1 published session", got)
 			}
 		})
+	}
+}
+
+func TestServeAuthenticateRejectsConcurrentSignIn(t *testing.T) {
+	started := make(chan struct{})
+	release := make(chan struct{})
+	var startOnce, releaseOnce sync.Once
+	startSignIn := func() { startOnce.Do(func() { close(started) }) }
+	releaseSignIn := func() { releaseOnce.Do(func() { close(release) }) }
+	t.Cleanup(releaseSignIn)
+	var calls atomic.Int32
+	client := initializedAuthPipe(t, func(ctx context.Context) error {
+		calls.Add(1)
+		startSignIn()
+		select {
+		case <-release:
+			return nil
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	})
+
+	ctx, cancel := context.WithTimeout(context.Background(), testTimeout)
+	defer cancel()
+	firstDone := make(chan error, 1)
+	go func() {
+		_, err := client.Authenticate(ctx, sdk.AuthenticateRequest{MethodId: codexAuthMethodID})
+		firstDone <- err
+	}()
+	select {
+	case <-started:
+	case <-time.After(testTimeout):
+		t.Fatal("sign-in flow did not start")
+	}
+
+	secondDone := make(chan error, 1)
+	go func() {
+		_, err := client.Authenticate(ctx, sdk.AuthenticateRequest{MethodId: codexAuthMethodID})
+		secondDone <- err
+	}()
+	select {
+	case err := <-secondDone:
+		reqErr := requireBootstrapRPCError(t, err, -32603)
+		if msg := bootstrapRPCErrorMessage(t, reqErr); !strings.Contains(msg, "sign-in already in progress") {
+			t.Errorf("error data = %q, want sign-in already in progress", msg)
+		}
+	case <-time.After(testTimeout):
+		t.Fatal("concurrent authenticate did not fail fast")
+	}
+	if got := calls.Load(); got != 1 {
+		t.Errorf("login calls = %d, want 1", got)
+	}
+
+	releaseSignIn()
+	select {
+	case err := <-firstDone:
+		if err != nil {
+			t.Fatalf("first Authenticate() error = %v", err)
+		}
+	case <-time.After(testTimeout):
+		t.Fatal("first authenticate did not finish")
+	}
+	if _, err := client.Authenticate(ctx, sdk.AuthenticateRequest{MethodId: codexAuthMethodID}); err != nil {
+		t.Fatalf("Authenticate() after completion error = %v", err)
+	}
+	if got := calls.Load(); got != 2 {
+		t.Errorf("login calls = %d, want 2", got)
+	}
+}
+
+// codexSignInError mirrors the CLI-message error the Codex provider factory
+// returns while wrapping oauth.ErrNoToken.
+type codexSignInError struct{ cause error }
+
+func (codexSignInError) Error() string {
+	return "codex provider requires authentication — run 'steiner login codex' first"
+}
+
+func (e codexSignInError) Unwrap() error { return e.cause }
+
+type codexSignInErrorFactory struct{ err error }
+
+func (f codexSignInErrorFactory) Build(context.Context, SessionSpec) (SessionHost, error) {
+	return nil, f.err
+}
+
+func TestFirstPromptSignedOutCodexReturnsAuthRequired(t *testing.T) {
+	isolateCodexSignIn(t)
+	writeStoredCodexSignIn(t)
+	root := mustMkdir(t, filepath.Join(t.TempDir(), "project"))
+	tokenPath, err := oauth.DefaultTokenPath()
+	if err != nil {
+		t.Fatalf("DefaultTokenPath() error = %v", err)
+	}
+	factory := codexSignInErrorFactory{err: codexSignInError{
+		cause: fmt.Errorf("resolve codex auth: %w", oauth.ErrNoToken),
+	}}
+	opts := ServerOptions{
+		Factory:    factory,
+		LoadConfig: stubConfigLoader(t, selectedModelAuthConfig("codex", config.ProviderTypeCodex), nil, nil),
+	}
+	client, conn, _, _ := startLifecyclePipe(t, opts, newRecordingClient())
+	initializeLifecycleClient(t, client)
+
+	ctx, cancel := context.WithTimeout(context.Background(), testTimeout)
+	defer cancel()
+	newResp, err := client.NewSession(ctx, sdk.NewSessionRequest{
+		Cwd:        root,
+		McpServers: []sdk.McpServer{},
+	})
+	if err != nil {
+		t.Fatalf("NewSession() error = %v", err)
+	}
+	if got := registrySessionCount(conn); got != 1 {
+		t.Fatalf("registry sessions = %d, want 1 published session", got)
+	}
+	// The sign-in disappears between session/new and the first prompt.
+	if err := os.Remove(tokenPath); err != nil {
+		t.Fatalf("Remove token file: %v", err)
+	}
+
+	_, err = client.Prompt(ctx, sdk.PromptRequest{
+		SessionId: newResp.SessionId,
+		Prompt:    []sdk.ContentBlock{sdk.TextBlock("hello")},
+	})
+	reqErr := requireBootstrapRPCError(t, err, -32000)
+	if reqErr.Message != "Authentication required" {
+		t.Errorf("error message = %q, want Authentication required", reqErr.Message)
+	}
+	if msg := bootstrapRPCErrorMessage(t, reqErr); msg != "authentication required" {
+		t.Errorf("error data = %q, want authentication required", msg)
 	}
 }

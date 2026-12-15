@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -21,6 +22,7 @@ import (
 	"github.com/luispabon/steiner/internal/config"
 	"github.com/luispabon/steiner/internal/lsp"
 	"github.com/luispabon/steiner/internal/mcp"
+	"github.com/luispabon/steiner/internal/oauth"
 	"github.com/luispabon/steiner/internal/output"
 	"github.com/luispabon/steiner/internal/provider"
 )
@@ -683,6 +685,9 @@ func TestBuildRuntimeProviderFactoryCodexMissingToken(t *testing.T) {
 	want := "codex provider requires authentication — run 'steiner login codex' first"
 	if err.Error() != want {
 		t.Fatalf("factory() error = %q, want %q", err.Error(), want)
+	}
+	if !errors.Is(err, oauth.ErrNoToken) {
+		t.Errorf("factory() error = %v, want it to wrap oauth.ErrNoToken", err)
 	}
 }
 

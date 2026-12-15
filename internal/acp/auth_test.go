@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	sdk "github.com/caelis-labs/acp-go-sdk"
 
@@ -113,34 +114,102 @@ func TestAuthenticateUnconfiguredLogin(t *testing.T) {
 }
 
 func TestAuthenticateLoginFailure(t *testing.T) {
-	const secret = "supersecret-bearer-token"
-	err := newAuthenticator(func(context.Context) error {
-		return errors.New("browser flow failed: Bearer " + secret)
-	}).authenticate(context.Background(), codexAuthMethodID)
-	reqErr := requireBootstrapRPCError(t, err, -32603)
-	msg := bootstrapRPCErrorMessage(t, reqErr)
-	for _, want := range []string{"codex sign-in", "browser flow failed", "[redacted]"} {
-		if !strings.Contains(msg, want) {
-			t.Errorf("error data = %q, want %q", msg, want)
-		}
+	tests := []struct {
+		name    string
+		message string
+		secrets []string
+	}{
+		{
+			name:    "bearer token",
+			message: "browser flow failed: Bearer supersecret-bearer-token",
+			secrets: []string{"supersecret-bearer-token"},
+		},
+		{
+			name:    "bare jwt",
+			message: "browser flow failed for eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIiwibmFtZSI6IkpvaG4gRG9lIn0.SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c",
+			secrets: []string{
+				"eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9",
+				"SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c",
+			},
+		},
 	}
-	if strings.Contains(msg, secret) {
-		t.Errorf("error data = %q, must not leak the bearer token", msg)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := newAuthenticator(func(context.Context) error {
+				return errors.New(tt.message)
+			}).authenticate(context.Background(), codexAuthMethodID)
+			reqErr := requireBootstrapRPCError(t, err, -32603)
+			msg := bootstrapRPCErrorMessage(t, reqErr)
+			for _, want := range []string{"codex sign-in", "browser flow failed", "[redacted]"} {
+				if !strings.Contains(msg, want) {
+					t.Errorf("error data = %q, want %q", msg, want)
+				}
+			}
+			for _, secret := range tt.secrets {
+				if strings.Contains(msg, secret) {
+					t.Errorf("error data = %q, must not leak %q", msg, secret)
+				}
+			}
+		})
 	}
 }
 
 func TestAuthenticateLoginCancellationPassesThrough(t *testing.T) {
-	for _, cause := range []error{context.Canceled, context.DeadlineExceeded} {
-		t.Run(cause.Error(), func(t *testing.T) {
+	tests := []struct {
+		name  string
+		cause error
+		ctx   func(*testing.T) context.Context
+	}{
+		{
+			name:  "request canceled",
+			cause: context.Canceled,
+			ctx: func(*testing.T) context.Context {
+				ctx, cancel := context.WithCancel(context.Background())
+				cancel()
+				return ctx
+			},
+		},
+		{
+			name:  "request deadline exceeded",
+			cause: context.DeadlineExceeded,
+			ctx: func(t *testing.T) context.Context {
+				ctx, cancel := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+				t.Cleanup(cancel)
+				return ctx
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
 			err := newAuthenticator(func(context.Context) error {
-				return fmt.Errorf("run auth flow: %w", cause)
-			}).authenticate(context.Background(), codexAuthMethodID)
-			if !errors.Is(err, cause) {
-				t.Fatalf("authenticate() error = %v, want %v", err, cause)
+				return fmt.Errorf("run auth flow: %w", tt.cause)
+			}).authenticate(tt.ctx(t), codexAuthMethodID)
+			if !errors.Is(err, tt.cause) {
+				t.Fatalf("authenticate() error = %v, want %v", err, tt.cause)
 			}
 			var reqErr *sdk.RequestError
 			if errors.As(err, &reqErr) {
 				t.Errorf("authenticate() error = %v, want raw cancellation", reqErr)
+			}
+		})
+	}
+}
+
+func TestAuthenticateLoginTimeoutIsInternalError(t *testing.T) {
+	for _, cause := range []error{context.Canceled, context.DeadlineExceeded} {
+		t.Run(cause.Error(), func(t *testing.T) {
+			err := newAuthenticator(func(context.Context) error {
+				return fmt.Errorf("run auth flow: Bearer supersecret-bearer-token: %w", cause)
+			}).authenticate(context.Background(), codexAuthMethodID)
+			reqErr := requireBootstrapRPCError(t, err, -32603)
+			msg := bootstrapRPCErrorMessage(t, reqErr)
+			for _, want := range []string{"codex sign-in", "run auth flow", cause.Error(), "[redacted]"} {
+				if !strings.Contains(msg, want) {
+					t.Errorf("error data = %q, want %q", msg, want)
+				}
+			}
+			if strings.Contains(msg, "supersecret-bearer-token") {
+				t.Errorf("error data = %q, must not leak the bearer token", msg)
 			}
 		})
 	}
