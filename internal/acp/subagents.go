@@ -48,12 +48,17 @@ type delegationTracker struct {
 	threadID  string
 	subagents bool
 
+	// mu guards the occurrence state below. Settled occurrences are kept for
+	// the session lifetime: a later delivery falls back to the newest occurrence
+	// of its agent, so dropping one would bind that delivery to another call.
 	mu          sync.Mutex
 	occurrences map[subagentOccurrenceKey]*trackedDelegation
-	byAgent     map[string][]*trackedDelegation
-	children    map[string]*childSession
-	pending     map[string]map[string]struct{}
-	suppressed  map[string]struct{}
+	// order lists occurrences in first-seen order for deterministic lookups.
+	order      []*trackedDelegation
+	byAgent    map[string][]*trackedDelegation
+	children   map[string]*childSession
+	pending    map[string]map[string]struct{}
+	suppressed map[string]struct{}
 }
 
 // subagentOccurrenceKey identifies one delegation occurrence. Provider call ids
@@ -171,9 +176,10 @@ func (t *delegationTracker) isChild(id string) (parentID, agentID string, ok boo
 }
 
 // cancelChild maps a session/cancel on a child session to the delegate cancel
-// the wiring dispatches as interactive.CancelDelegate{AgentID}. It also records
-// the user cancellation so the child's terminal event reports the cancelled
-// summary instead of a transport error.
+// the wiring dispatches as interactive.CancelDelegate{AgentID}. It also marks the
+// agent's unsettled occurrences as user-cancelled, so a failure that follows
+// reports the cancelled summary. A child that completes normally keeps its own
+// summary even when the cancel raced it.
 func (t *delegationTracker) cancelChild(sessionID string) (interactive.CancelDelegate, bool) {
 	_, agentID, ok := t.isChild(sessionID)
 	if !ok {

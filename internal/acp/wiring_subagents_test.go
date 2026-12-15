@@ -228,6 +228,57 @@ func TestChildDelegationUpdatesRouteToChildSession(t *testing.T) {
 	}
 }
 
+// wiringLastParentUpdate returns the last tool_call_update for callID that the
+// client received on sessionID.
+func wiringLastParentUpdate(t *testing.T, client *wiringClient, sessionID sdk.SessionId, callID sdk.ToolCallId) sdk.SessionUpdate {
+	t.Helper()
+	client.mu.Lock()
+	defer client.mu.Unlock()
+	for i := len(client.updates) - 1; i >= 0; i-- {
+		n := client.updates[i]
+		if n.SessionId == sessionID && n.Update.ToolCallUpdate != nil && n.Update.ToolCallUpdate.ToolCallId == callID {
+			return n.Update
+		}
+	}
+	t.Fatalf("no tool_call_update for %s on session %s", callID, sessionID)
+	return sdk.SessionUpdate{}
+}
+
+// TestSubagentCloseSettlesOutstandingDelegation checks that closing the parent
+// session fails its still-running delegation call before the close returns. The
+// child is not cancelled.
+func TestSubagentCloseSettlesOutstandingDelegation(t *testing.T) {
+	f := newSubagentFixture(t, true)
+	ctx, cancel := context.WithTimeout(context.Background(), testTimeout)
+	defer cancel()
+	if _, err := f.sdkClient.CloseSession(ctx, sdk.CloseSessionRequest{SessionId: f.sessionID}); err != nil {
+		t.Fatalf("CloseSession() error = %v", err)
+	}
+	f.client.waitNotification(t, "failed parent call on session close", func(n sdk.SessionNotification) bool {
+		u := n.Update.ToolCallUpdate
+		return n.SessionId == f.sessionID && u != nil && u.ToolCallId == "call-1" && u.Status != nil && *u.Status == sdk.ToolCallStatusFailed
+	})
+	update := wiringLastParentUpdate(t, f.client, f.sessionID, "call-1")
+	if got := toolUpdateText(t, update); got != sessionClosedDelegationSummary {
+		t.Errorf("close summary = %q, want %q", got, sessionClosedDelegationSummary)
+	}
+}
+
+// TestSubagentLateSettleAfterPromptStopIsDelivered checks that a child result
+// arriving after the prompt already stopped still completes the parent call.
+func TestSubagentLateSettleAfterPromptStopIsDelivered(t *testing.T) {
+	f := newSubagentFixture(t, true)
+	f.proto.sink.Emit(testComplete(wiringChildAgentID, "complete", 1000, "late result"))
+	f.client.waitNotification(t, "completed parent call after the prompt stopped", func(n sdk.SessionNotification) bool {
+		u := n.Update.ToolCallUpdate
+		return n.SessionId == f.sessionID && u != nil && u.ToolCallId == "call-1" && u.Status != nil && *u.Status == sdk.ToolCallStatusCompleted
+	})
+	update := wiringLastParentUpdate(t, f.client, f.sessionID, "call-1")
+	if got := toolUpdateText(t, update); got != "completed in 1s\n\nlate result" {
+		t.Errorf("late summary = %q, want the child result", got)
+	}
+}
+
 // wiringSubmitApproval matches the allow-once decision for one approval request.
 func wiringSubmitApproval(requestID string) func(interactive.Action) bool {
 	return func(action interactive.Action) bool {
