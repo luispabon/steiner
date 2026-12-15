@@ -40,19 +40,6 @@ func (s *Session) manualCompaction(drv *agent.ConversationDriver, steering strin
 	}
 }
 
-// withCompactionDone wraps a queued compaction so done runs on the driver
-// goroutine after the compaction finishes, including when it compacts nothing
-// or is cancelled.
-func withCompactionDone(fn func(context.Context, []agent.Message) ([]agent.Message, agent.ConversationLineage, error), done func()) func(context.Context, []agent.Message) ([]agent.Message, agent.ConversationLineage, error) {
-	if done == nil {
-		return fn
-	}
-	return func(ctx context.Context, conversation []agent.Message) ([]agent.Message, agent.ConversationLineage, error) {
-		defer done()
-		return fn(ctx, conversation)
-	}
-}
-
 // compactConversation runs one manual compaction. It reports the new
 // conversation, whether the provider cleared the lineage's latest backend state,
 // and whether a compaction stage applied. A compaction that applied nothing

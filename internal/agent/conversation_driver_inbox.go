@@ -110,14 +110,17 @@ func (d *ConversationDriver) discardCompletionsLocked() {
 }
 
 // RequestCompaction queues fn to run once the driver is not generating.
-// Completions arriving meanwhile wait until it finishes.
-func (d *ConversationDriver) RequestCompaction(fn func(ctx context.Context, conv []Message) ([]Message, ConversationLineage, error)) {
+// Completions arriving meanwhile wait until it finishes. done runs after the
+// request is adopted and saved, or after it is rejected or drained. Rejection
+// and drain callbacks run asynchronously, outside driver locks.
+func (d *ConversationDriver) RequestCompaction(fn func(ctx context.Context, conv []Message) ([]Message, ConversationLineage, error), done func()) {
 	d.mu.Lock()
 	if d.closing {
 		d.unlockEmit()
+		dispatchCompactionDone(done)
 		return
 	}
-	d.compactions = append(d.compactions, fn)
+	d.compactions = append(d.compactions, compactionRequest{fn: fn, done: done})
 	d.unlockEmit()
 	d.signalWake()
 }
