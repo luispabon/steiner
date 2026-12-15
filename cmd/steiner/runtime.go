@@ -106,6 +106,7 @@ type cliRuntime struct {
 	skillBundledFS               fs.FS             // embedded bundled skill documents
 	projectRoot                  string
 	workDir                      string
+	extraRoots                   []string // extra tool path-policy roots shared by parent and delegated executors
 	homeDir                      string
 	sandbox                      *sandbox.Sandbox
 	mcpManager                   *mcp.Manager

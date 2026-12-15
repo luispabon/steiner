@@ -73,7 +73,7 @@ func (r cliRunner) prepareRun(conversation []agent.Message, skillNames []string)
 		assembly:          r.promptAssembly(conversation, skillNames, modelBudget, rm.Prompts),
 		runMode:           r.normalizedRunMode(),
 		conversation:      conversation,
-		executorConfig:    tool.ExecutorConfigFromConfig(r.runtime.cfg),
+		executorConfig:    tool.ExecutorConfigFromConfig(r.runtime.cfg).WithExtraRoots(r.runtime.extraRoots),
 	}, nil
 }
 

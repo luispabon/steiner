@@ -276,6 +276,83 @@ func TestRunnerExecutorConfigPreparedOnce(t *testing.T) {
 	}
 }
 
+// TestRunnerPrepareRunExtraRoots proves the runtime's extra roots reach the
+// prepared executor config, so both the parent executor and delegation children
+// accept paths in them. It also proves later mutation of the runtime slice
+// cannot change the prepared config. With no roots configured, the same path is
+// denied by the default policy.
+func TestRunnerPrepareRunExtraRoots(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name           string
+		setExtraRoots  bool
+		wantExtraRoots int
+		wantDenied     bool
+	}{
+		{name: "no extra roots keeps default policy", wantExtraRoots: 0, wantDenied: true},
+		{name: "configured extra roots reach parent and child", setExtraRoots: true, wantExtraRoots: 1},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			workDir := t.TempDir()
+			extra := t.TempDir()
+			cfg := testRuntimeConfig("test-model")
+			cfg.Paths = config.PathsConfig{ProjectRootOnly: true}
+			var roots []string
+			if tc.setExtraRoots {
+				roots = []string{extra}
+			}
+			runner := cliRunner{
+				runtime: cliRuntime{
+					cfg:        cfg,
+					provider:   &fakeProvider{},
+					registry:   tool.NewRegistry(),
+					workDir:    workDir,
+					homeDir:    t.TempDir(),
+					extraRoots: roots,
+				},
+			}
+			setup, err := runner.prepareRun(nil, nil)
+			if err != nil {
+				t.Fatalf("prepareRun() error = %v", err)
+			}
+			if got := setup.executorConfig.ExtraRoots(); len(got) != tc.wantExtraRoots {
+				t.Fatalf("prepared ExtraRoots() = %q, want %d entries", got, tc.wantExtraRoots)
+			}
+			if len(roots) > 0 {
+				roots[0] = t.TempDir()
+				if got := setup.executorConfig.ExtraRoots(); !reflect.DeepEqual(got, []string{extra}) {
+					t.Fatalf("prepared ExtraRoots() = %q after source mutation, want [%q]", got, extra)
+				}
+			}
+
+			registry := tool.NewRegistry(tool.ToolDef{
+				Name:    "bash",
+				Handler: func(_ context.Context, _ map[string]any) (any, error) { return nil, nil },
+			})
+			req := buildRunRequest(runner, setup, registry, nil, runHooks{})
+			_, err = req.Executor.Execute(context.Background(), "bash", "", map[string]any{"cwd": extra})
+			var toolErr *tool.ToolExecutionError
+			denied := errors.As(err, &toolErr) && toolErr.Kind == "policy_denied"
+			if tc.wantDenied && !denied {
+				t.Fatalf("parent Execute(bash extra cwd) error = %v, want policy_denied", err)
+			}
+			if !tc.wantDenied && err != nil {
+				t.Fatalf("parent Execute(bash extra cwd) error = %v, want success from extra roots", err)
+			}
+
+			deps := runner.newDelegateDeps(setup, nil, nil, nil, "")
+			if !reflect.DeepEqual(deps.ExecutorConfig, setup.executorConfig) {
+				t.Fatal("newDelegateDeps did not forward the prepared executorConfig")
+			}
+			if got := deps.ExecutorConfig.ExtraRoots(); len(got) != tc.wantExtraRoots {
+				t.Fatalf("delegate ExecutorConfig.ExtraRoots() = %q, want %d entries", got, tc.wantExtraRoots)
+			}
+		})
+	}
+}
+
 func TestNewDelegateDepsDelegationModelIsBaseResolvedModel(t *testing.T) {
 	setup := runnerSetup{
 		resolvedModel: provider.ResolvedModel{
