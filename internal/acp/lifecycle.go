@@ -296,35 +296,41 @@ func (c *connection) SetSessionTitle(ctx context.Context, params sdk.SetSessionT
 		return sdk.SetSessionTitleResponse{}, c.unknownSessionError(id)
 	}
 	sess.titleMu.Lock()
-	defer sess.titleMu.Unlock()
-	if err := sess.closingErr(); err != nil {
-		return sdk.SetSessionTitleResponse{}, dependencyError(err.Error())
-	}
-	resumeID := sess.resumeSessionID()
-	if resumeID != "" && sess.sessionHost() == nil {
-		if c.server.opts.Store == nil {
-			return sdk.SetSessionTitleResponse{}, dependencyError("session store is not configured")
+	titleErr := func() error {
+		if err := sess.closingErr(); err != nil {
+			return dependencyError(err.Error())
 		}
-		if err := c.server.opts.Store.SetTitle(resumeID, title); err != nil {
-			if errors.Is(err, os.ErrNotExist) {
-				return sdk.SetSessionTitleResponse{}, sessionNotFoundError(resumeID)
+		resumeID := sess.resumeSessionID()
+		if resumeID != "" && sess.sessionHost() == nil {
+			if c.server.opts.Store == nil {
+				return dependencyError("session store is not configured")
 			}
-			return sdk.SetSessionTitleResponse{}, dependencyError(fmt.Sprintf("persist session title: %v", err))
-		}
-	}
-	host, hasHost := sess.setTitleBeforeHost(title)
-	if hasHost {
-		live := host.Session()
-		if live == nil {
-			return sdk.SetSessionTitleResponse{}, dependencyError("session runtime is unavailable")
-		}
-		if err := live.Handle(ctx, interactive.RenameSession{Title: title}); err != nil {
-			if ctx.Err() != nil {
-				return sdk.SetSessionTitleResponse{}, ctx.Err()
+			if err := c.server.opts.Store.SetTitle(resumeID, title); err != nil {
+				if errors.Is(err, os.ErrNotExist) {
+					return sessionNotFoundError(resumeID)
+				}
+				return dependencyError(fmt.Sprintf("persist session title: %v", err))
 			}
-			return sdk.SetSessionTitleResponse{}, dependencyError(fmt.Sprintf("rename session: %v", err))
 		}
-		sess.setTitle(title)
+		host, hasHost := sess.setTitleBeforeHost(title)
+		if hasHost {
+			live := host.Session()
+			if live == nil {
+				return dependencyError("session runtime is unavailable")
+			}
+			if err := live.Handle(ctx, interactive.RenameSession{Title: title}); err != nil {
+				if ctx.Err() != nil {
+					return ctx.Err()
+				}
+				return dependencyError(fmt.Sprintf("rename session: %v", err))
+			}
+			sess.setTitle(title)
+		}
+		return nil
+	}()
+	sess.titleMu.Unlock()
+	if titleErr != nil {
+		return sdk.SetSessionTitleResponse{}, titleErr
 	}
 	update := &sdk.SessionSessionInfoUpdate{SessionUpdate: "session_info_update"}
 	update.SetTitle(title)

@@ -716,6 +716,53 @@ func TestLifecycleSetTitleDescriptorAndNotification(t *testing.T) {
 	requireSessionError(t, "set_title unknown", err, -32002, "missing")
 }
 
+func TestLifecycleSetTitleLoadedSessionPersists(t *testing.T) {
+	root, _ := testLifecycleRoot(t)
+	store, err := session.NewStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	record := session.Session{ID: "loaded-title", ThreadID: "thread", ProjectRoot: root, Title: "old", UpdatedAt: time.Now().Add(-time.Minute)}
+	if err := store.Save(record); err != nil {
+		t.Fatal(err)
+	}
+	var call loadConfigCall
+	opts := ServerOptions{Store: store, LoadConfig: stubConfigLoader(t, config.Config{}, nil, &call)}
+	rec := newRecordingClient()
+	client, conn, _, _ := startLifecyclePipe(t, opts, rec)
+	initializeLifecycleClient(t, client)
+	ctx, cancel := context.WithTimeout(context.Background(), testTimeout)
+	defer cancel()
+	desc, err := newSessionDescriptor(opts, "loaded-title", root, nil, []sdk.McpServer{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	desc.setResumeSessionID(record.ID)
+	if err := conn.registry.insert(desc); err != nil {
+		t.Fatal(err)
+	}
+	resp, err := client.SetSessionTitle(ctx, sdk.SetSessionTitleRequest{SessionId: "loaded-title", Title: " Renamed\n session "})
+	if err != nil {
+		t.Fatalf("SetSessionTitle() error = %v", err)
+	}
+	if resp.Title != "Renamed session" {
+		t.Errorf("response title = %q, want Renamed session", resp.Title)
+	}
+	got, err := store.Load(record.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Title != resp.Title {
+		t.Errorf("persisted title = %q, response title = %q", got.Title, resp.Title)
+	}
+	if got.ThreadID != record.ThreadID || got.ProjectRoot != record.ProjectRoot {
+		t.Errorf("title update changed preserved fields: %+v", got)
+	}
+	if desc.titleValue() != resp.Title {
+		t.Errorf("descriptor title = %q, want %q", desc.titleValue(), resp.Title)
+	}
+}
+
 func TestLifecycleSetTitleBuiltSessionPersists(t *testing.T) {
 	root, _ := testLifecycleRoot(t)
 	store, err := session.NewStore(t.TempDir())
