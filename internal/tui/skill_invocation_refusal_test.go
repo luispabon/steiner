@@ -9,6 +9,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/luispabon/steiner/internal/agent"
+	"github.com/luispabon/steiner/internal/interactive"
 )
 
 func TestInvokeSkillRefusalRestoresDraftAndImages(t *testing.T) {
@@ -39,6 +40,42 @@ func TestInvokeSkillRefusalRestoresDraftAndImages(t *testing.T) {
 	}
 	if len(m.imageMarkers) != 1 || m.imageMarkers[0].label != "[img-1]" {
 		t.Fatalf("image markers = %+v, want the refused draft images kept", m.imageMarkers)
+	}
+}
+
+func TestInvokeSkillQueuedWarningPresentsSubmission(t *testing.T) {
+	t.Parallel()
+	cwarn := &interactive.SkillInvocationQueuedError{Err: errors.New("load skill plan: missing")}
+	ctrl := &recordingSkillInvoker{invokeErr: cwarn}
+	m := newModel(Config{
+		SkillNames: []string{"plan"},
+		Controller: ctrl,
+	}, nil)
+	m = updateModel(t, m, tea.WindowSizeMsg{Width: 80, Height: 10})
+	m.imageMarkers = []imageMarker{{
+		label: "[img-1]",
+		image: agent.ImageBlock{MediaType: "image/png", Data: "aW1n"},
+	}}
+	m.input.SetValue("/plan ship it [img-1]")
+
+	updated, cmd := m.executeInvokeSkillAction("plan", "ship it [img-1]")
+	m = updated.(*Model)
+
+	if cmd == nil {
+		t.Fatal("queued invocation returned no session command")
+	}
+	got := stripANSI(m.content.String(400))
+	if !strings.Contains(got, "skill invocation queued with warnings: load skill plan: missing") {
+		t.Fatalf("content = %q, want the queued warning", got)
+	}
+	if !strings.Contains(got, "/plan ship it [img-1]") {
+		t.Fatalf("content = %q, want the accepted invocation presented", got)
+	}
+	if m.input.Value() != "" || len(m.imageMarkers) != 0 {
+		t.Fatalf("accepted warning left draft: input=%q markers=%d, want cleared", m.input.Value(), len(m.imageMarkers))
+	}
+	if !m.rootTurnActive || m.sessionStartedAt == nil {
+		t.Fatalf("accepted warning did not begin the turn: rootTurnActive=%v sessionStartedAt=%v", m.rootTurnActive, m.sessionStartedAt)
 	}
 }
 

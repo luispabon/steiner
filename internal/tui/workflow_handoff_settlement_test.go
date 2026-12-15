@@ -57,6 +57,15 @@ func (c *oneshotRefusingWorkflowHandoffController) SettleWorkflowHandoff(context
 	}
 }
 
+type warningWorkflowHandoffController struct {
+	testController
+	settleErr error
+}
+
+func (c *warningWorkflowHandoffController) SettleWorkflowHandoff(context.Context, interactive.WorkflowHandoffLaunch) error {
+	return c.settleErr
+}
+
 func workflowHandoffConfig() config.Config {
 	return config.Config{Providers: map[string]config.ProviderConfig{"local": {}}, Models: config.ModelsConfig{Definitions: map[string]config.ModelConfig{
 		"current": {Provider: "local", ID: "current"}, "selected": {Provider: "local", ID: "selected"},
@@ -328,6 +337,76 @@ func TestWorkflowHandoffLaunchFailureAfterClearResetsUI(t *testing.T) {
 	}
 	if ctrl.countByType(interactive.ClearConversation{}) != 1 {
 		t.Fatalf("clear count = %d, want one", ctrl.countByType(interactive.ClearConversation{}))
+	}
+}
+
+func TestWorkflowHandoffLaunchWarningAppliesAcceptedLaunch(t *testing.T) {
+	t.Parallel()
+	warnErr := &interactive.SkillInvocationQueuedError{Err: errors.New("load skill review: missing")}
+	cases := []struct {
+		name              string
+		modelAlias        string
+		warning           *interactive.WorkflowHandoffLaunchWarning
+		wantModel         string
+		wantOldTranscript bool
+	}{
+		{
+			name:       "cleared with model switch",
+			modelAlias: "selected",
+			warning: &interactive.WorkflowHandoffLaunchWarning{
+				Cleared: true, ModelSwitched: true, Err: warnErr,
+			},
+			wantModel: "selected",
+		},
+		{
+			name:       "cleared without model switch",
+			modelAlias: "",
+			warning: &interactive.WorkflowHandoffLaunchWarning{
+				Cleared: true, ModelSwitched: false, Err: warnErr,
+			},
+			wantModel: "current",
+		},
+		{
+			name:       "metadata without clear keeps transcript and model",
+			modelAlias: "selected",
+			warning: &interactive.WorkflowHandoffLaunchWarning{
+				Cleared: false, ModelSwitched: false, Err: warnErr,
+			},
+			wantModel:         "current",
+			wantOldTranscript: true,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			ctrl := &warningWorkflowHandoffController{testController: testController{config: workflowHandoffConfig()}, settleErr: tc.warning}
+			m := handoffAcceptedModel(t, ctrl, tc.modelAlias)
+			m.input.SetValue("old draft")
+			m = settleMessage(t, m)
+
+			got := stripANSI(m.content.String(m.viewport.Width()))
+			if strings.Contains(got, "old transcript") != tc.wantOldTranscript {
+				t.Fatalf("content = %q, want old transcript kept=%v", got, tc.wantOldTranscript)
+			}
+			if !strings.Contains(got, "workflow handoff launch accepted with warnings") || !strings.Contains(got, "load skill review: missing") {
+				t.Fatalf("content = %q, want the accepted launch warning", got)
+			}
+			if !strings.Contains(got, "/review plans/step") {
+				t.Fatalf("content = %q, want the accepted prompt presented", got)
+			}
+			if !m.enabledSkills["review"] {
+				t.Fatalf("enabled skills = %v, want review selected", m.enabledSkills)
+			}
+			if m.input.Value() != "" {
+				t.Fatalf("composer = %q, want no restored draft after an accepted warning", m.input.Value())
+			}
+			if m.primaryModel != tc.wantModel {
+				t.Fatalf("primaryModel = %q, want %q", m.primaryModel, tc.wantModel)
+			}
+			if !m.rootTurnActive || m.sessionStartedAt == nil {
+				t.Fatalf("accepted warning did not begin the launch turn: rootTurnActive=%v sessionStartedAt=%v", m.rootTurnActive, m.sessionStartedAt)
+			}
+		})
 	}
 }
 

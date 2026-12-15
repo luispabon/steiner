@@ -163,7 +163,10 @@ func (c *testController) Steer(ctx context.Context, in interactive.SteerInput) e
 	if err := c.Handle(ctx, interactive.RecordPromptHistory{Text: in.Text}); err != nil {
 		errs = append(errs, err)
 	}
-	return errors.Join(errs...)
+	if joined := errors.Join(errs...); joined != nil {
+		return &interactive.SteerQueuedError{Err: joined}
+	}
+	return nil
 }
 
 func (c *testController) steerInputs() []interactive.SteerInput {

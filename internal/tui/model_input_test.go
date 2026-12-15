@@ -545,16 +545,17 @@ func TestSteerActionWhitespaceOnlyInputDoesNothing(t *testing.T) {
 func TestSteerActionControllerErrorStillQueuesSteer(t *testing.T) {
 	t.Parallel()
 	input := newModelInput()
-	input.SetValue("steer with failure")
+	input.SetValue("steer with failure [img-1]")
 
 	q := agent.NewSteerQueue()
 	steerErr := fmt.Errorf("record failed")
 	ctrl := &testController{err: steerErr, steerQueue: q}
 	styles := testStyles(theme.AccentAmber)
 	m := &Model{
-		steers:     q,
-		controller: ctrl,
-		input:      input,
+		controller:   ctrl,
+		steers:       q,
+		input:        input,
+		imageMarkers: []imageMarker{{label: "[img-1]", image: agent.ImageBlock{MediaType: "image/png", Data: "image-data"}}},
 		content: contentBuffer{
 			segments:      make([]contentSegment, 0),
 			collapseState: make(map[int]bool),
@@ -571,7 +572,10 @@ func TestSteerActionControllerErrorStillQueuesSteer(t *testing.T) {
 		t.Fatalf("steer queue len = %d, want 1", len(queued))
 	}
 	if got := m.content.String(80); !strings.Contains(got, steerErr.Error()) {
-		t.Errorf("content = %q, want controller error", got)
+		t.Errorf("content = %q, want queued steer warning", got)
+	}
+	if m.input.Value() != "" || len(m.imageMarkers) != 0 {
+		t.Fatalf("queued warning left draft: input=%q markers=%d, want cleared", m.input.Value(), len(m.imageMarkers))
 	}
 }
 
@@ -588,14 +592,15 @@ func TestSteerActionRejectedWhenSessionHasNoActiveRun(t *testing.T) {
 	})
 	q := sess.ActiveRunController().SteerQueue()
 	input := newModelInput()
-	input.SetValue("orphan steer")
+	input.SetValue("orphan steer [img-1]")
 	styles := testStyles(theme.AccentAmber)
 	m := &Model{
-		controller: sess,
-		steers:     q,
-		input:      input,
-		content:    contentBuffer{segments: make([]contentSegment, 0), collapseState: make(map[int]bool), styles: styles},
-		styles:     styles,
+		controller:   sess,
+		steers:       q,
+		input:        input,
+		imageMarkers: []imageMarker{{label: "[img-1]", image: agent.ImageBlock{MediaType: "image/png", Data: "image-data"}}},
+		content:      contentBuffer{segments: make([]contentSegment, 0), collapseState: make(map[int]bool), styles: styles},
+		styles:       styles,
 	}
 
 	updated := m.executeSteerAction()
@@ -607,8 +612,54 @@ func TestSteerActionRejectedWhenSessionHasNoActiveRun(t *testing.T) {
 	if got := m.content.String(200); !strings.Contains(got, "no active run or phase to receive a steer") {
 		t.Fatalf("content = %q, want the inactive session admission error", got)
 	}
-	if m.input.Value() != "" {
-		t.Fatalf("input value = %q, want cleared after steer error", m.input.Value())
+	if m.input.Value() != "orphan steer [img-1]" {
+		t.Fatalf("input value = %q, want the refused draft kept", m.input.Value())
+	}
+	if len(m.imageMarkers) != 1 || m.imageMarkers[0].label != "[img-1]" {
+		t.Fatalf("image markers = %+v, want the refused draft images kept", m.imageMarkers)
+	}
+}
+
+type nonQueuedSteerController struct {
+	err error
+}
+
+func (c *nonQueuedSteerController) Handle(context.Context, interactive.Action) error { return nil }
+
+func (c *nonQueuedSteerController) Steer(context.Context, interactive.SteerInput) error {
+	return c.err
+}
+
+func TestSteerActionKeepsDraftOnNonQueuedControllerError(t *testing.T) {
+	t.Parallel()
+	input := newModelInput()
+	input.SetValue("refused steer [img-1]")
+	q := agent.NewSteerQueue()
+	ctrl := &nonQueuedSteerController{err: fmt.Errorf("steer refused before enqueue")}
+	styles := testStyles(theme.AccentAmber)
+	m := &Model{
+		controller:   ctrl,
+		steers:       q,
+		input:        input,
+		imageMarkers: []imageMarker{{label: "[img-1]", image: agent.ImageBlock{MediaType: "image/png", Data: "image-data"}}},
+		content:      contentBuffer{segments: make([]contentSegment, 0), collapseState: make(map[int]bool), styles: styles},
+		styles:       styles,
+	}
+
+	updated := m.executeSteerAction()
+	m = updated.(*Model)
+
+	if q.Len() != 0 {
+		t.Fatalf("steer queue len = %d, want none for a refused steer", q.Len())
+	}
+	if got := m.content.String(200); !strings.Contains(got, "steer refused before enqueue") {
+		t.Fatalf("content = %q, want the controller refusal", got)
+	}
+	if m.input.Value() != "refused steer [img-1]" {
+		t.Fatalf("input value = %q, want the refused draft kept", m.input.Value())
+	}
+	if len(m.imageMarkers) != 1 || m.imageMarkers[0].label != "[img-1]" {
+		t.Fatalf("image markers = %+v, want the refused draft images kept", m.imageMarkers)
 	}
 }
 
