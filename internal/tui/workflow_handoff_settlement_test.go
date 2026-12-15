@@ -295,8 +295,18 @@ func TestWorkflowHandoffUnexpectedSwitchFailureReportsPartialClear(t *testing.T)
 	if ctrl.countByType(interactive.ClearConversation{}) != 1 || len(ctrl.switchModelActions()) != 1 || ctrl.countSubmitPrompt() != 0 || m.primaryModel != "current" || !strings.Contains(m.content.String(m.viewport.Width()), "conversation was cleared") {
 		t.Fatalf("switch-failure outcome: clears=%d switches=%v prompts=%d model=%s content=%q", ctrl.countByType(interactive.ClearConversation{}), ctrl.switchModelActions(), ctrl.countSubmitPrompt(), m.primaryModel, m.content.String(m.viewport.Width()))
 	}
-	if strings.Contains(m.content.String(m.viewport.Width()), "old transcript") || m.input.Value() != "" {
-		t.Fatalf("cleared outcome did not reset UI: input=%q content=%q", m.input.Value(), m.content.String(m.viewport.Width()))
+	got := m.content.String(m.viewport.Width())
+	if strings.Contains(got, "old transcript") {
+		t.Fatalf("cleared outcome kept the transcript: %q", got)
+	}
+	if strings.Contains(got, "/review plans/step") {
+		t.Fatalf("failed switch rendered the prompt as submitted: %q", got)
+	}
+	if m.input.Value() != "/review plans/step" {
+		t.Fatalf("composer = %q, want the restored handoff draft", m.input.Value())
+	}
+	if m.rootTurnActive || m.sessionStartedAt != nil {
+		t.Fatalf("cleared outcome left turn state active: rootTurnActive=%v sessionStartedAt=%v", m.rootTurnActive, m.sessionStartedAt)
 	}
 }
 
@@ -307,11 +317,14 @@ func TestWorkflowHandoffLaunchFailureAfterClearResetsUI(t *testing.T) {
 	m.input.SetValue("old draft")
 	m = settleMessage(t, m)
 	got := m.content.String(m.viewport.Width())
-	if strings.Contains(got, "old transcript") || m.input.Value() != "" || !strings.Contains(got, "launch rejected") {
+	if strings.Contains(got, "old transcript") || m.input.Value() != "do the next thing" || !strings.Contains(got, "launch rejected") {
 		t.Fatalf("launch failure after clear: input=%q content=%q", m.input.Value(), got)
 	}
 	if strings.Contains(got, "do the next thing") {
 		t.Fatalf("failed launch rendered as submitted prompt: %q", got)
+	}
+	if m.rootTurnActive || m.sessionStartedAt != nil {
+		t.Fatalf("launch failure left turn state active: rootTurnActive=%v sessionStartedAt=%v", m.rootTurnActive, m.sessionStartedAt)
 	}
 	if ctrl.countByType(interactive.ClearConversation{}) != 1 {
 		t.Fatalf("clear count = %d, want one", ctrl.countByType(interactive.ClearConversation{}))

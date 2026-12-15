@@ -957,7 +957,7 @@ func TestInvokeSkillRoutesThroughSessionCapability(t *testing.T) {
 	}
 }
 
-func TestInvokeSkillCapabilityErrorIsVisibleAndPromptPresented(t *testing.T) {
+func TestInvokeSkillCapabilityErrorRestoresDraftWithoutPromptLine(t *testing.T) {
 	t.Parallel()
 	ctrl := &recordingSkillInvoker{invokeErr: fmt.Errorf("load skill plan: missing")}
 	m := newModel(Config{
@@ -973,11 +973,14 @@ func TestInvokeSkillCapabilityErrorIsVisibleAndPromptPresented(t *testing.T) {
 	if !strings.Contains(got, "load skill plan: missing") {
 		t.Fatalf("content = %q, want the capability error", got)
 	}
-	if !strings.Contains(got, "/plan ship it") {
-		t.Fatalf("content = %q, want the submitted slash text presented despite the error", got)
+	if strings.Contains(got, "/plan ship it") {
+		t.Fatalf("content = %q, want no presented prompt line for a refused invocation", got)
 	}
-	if m.input.Value() != "" {
-		t.Fatalf("input value = %q, want cleared after the presented submission", m.input.Value())
+	if m.input.Value() != "/plan ship it" {
+		t.Fatalf("input value = %q, want the refused draft restored", m.input.Value())
+	}
+	if m.rootTurnActive || m.sessionStartedAt != nil {
+		t.Fatalf("refusal left the begun turn active: rootTurnActive=%v sessionStartedAt=%v", m.rootTurnActive, m.sessionStartedAt)
 	}
 }
 

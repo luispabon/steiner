@@ -63,12 +63,9 @@ func (m *Model) handleWorkflowHandoffSettled(msg workflowHandoffSettledMsg) (tea
 	}
 	var cmds []tea.Cmd
 	if msg.err != nil {
-		if cleared {
-			m.appendError(msg.err)
-			m.syncViewport()
-		} else {
-			m.restoreWorkflowHandoffSubmission(launch, msg.err)
-		}
+		// Every refusal restores the composer draft; a cleared handoff keeps
+		// its reset transcript and turn state.
+		m.restoreWorkflowHandoffSubmission(launch, msg.err)
 	} else if sessionCmd := m.presentWorkflowHandoffLaunch(launch.WorkflowHandoffLaunch); sessionCmd != nil {
 		cmds = append(cmds, sessionCmd)
 	}
