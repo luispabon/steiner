@@ -26,9 +26,10 @@ type sessionHost struct {
 }
 
 // buildSessionHost composes a headless session for an arbitrary root. It uses
-// a private Cobra command with discarded stdio so the host never writes to the
-// process streams, copies flags with exec-stream selection off, and supplies a
-// no-op event sink when the caller did not inject one.
+// a private Cobra command with discarded stdio so the host writes to no process
+// stream except a caller-injected runtimeOptions.MCPNoticeWriter, copies flags
+// with exec-stream selection off, and supplies a no-op event sink when the
+// caller did not inject one.
 func buildSessionHost(ctx context.Context, flags *cliFlags, opts runtimeOptions) (*sessionHost, error) {
 	if flags == nil {
 		flags = &cliFlags{}

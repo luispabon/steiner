@@ -10,6 +10,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"strings"
+	"sync"
 	"syscall"
 
 	"github.com/spf13/cobra"
@@ -60,7 +61,10 @@ func runACPCommand(cmd *cobra.Command, flags *cliFlags) error {
 	defer stop()
 
 	srv := acp.NewServer(acp.ServerOptions{
-		Factory:          &acpSessionFactory{flags: &baseFlags},
+		Factory: &acpSessionFactory{
+			flags:           &baseFlags,
+			mcpNoticeWriter: &lockedWriter{w: cmd.ErrOrStderr()},
+		},
 		Store:            store,
 		LoadConfig:       acpConfigLoader(cmd, &baseFlags),
 		Version:          version,
@@ -119,29 +123,46 @@ func cloneACPCliFlags(flags *cliFlags) cliFlags {
 	return copied
 }
 
+// lockedWriter serialises writes to a destination that is not safe for
+// concurrent use, such as a Cobra-supplied buffer shared across session builds.
+type lockedWriter struct {
+	mu sync.Mutex
+	w  io.Writer
+}
+
+func (l *lockedWriter) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.w.Write(p)
+}
+
 // acpSessionFactory adapts an ACP session spec into a headless steiner host.
 type acpSessionFactory struct {
 	flags *cliFlags
+	// mcpNoticeWriter carries the name-only MCP collision notice to the process
+	// stderr; the headless host discards its own command stderr.
+	mcpNoticeWriter io.Writer
 }
 
 var _ acp.SessionFactory = (*acpSessionFactory)(nil)
 
 func (f *acpSessionFactory) Build(ctx context.Context, spec acp.SessionSpec) (acp.SessionHost, error) {
 	flags := cloneACPCliFlags(f.flags)
-	host, err := buildSessionHost(ctx, &flags, acpRuntimeOptionsForSession(spec))
+	host, err := buildSessionHost(ctx, &flags, acpRuntimeOptionsForSession(spec, f.mcpNoticeWriter))
 	if err != nil {
 		return nil, err
 	}
 	return host, nil
 }
 
-func acpRuntimeOptionsForSession(spec acp.SessionSpec) runtimeOptions {
+func acpRuntimeOptionsForSession(spec acp.SessionSpec, mcpNoticeWriter io.Writer) runtimeOptions {
 	trust := spec.ConfigTrust
 	return runtimeOptions{
 		ProjectRoot:           spec.ProjectRoot,
 		WorkDir:               spec.ProjectRoot,
 		ExtraRoots:            spec.ExtraRoots,
 		ExtraMCPServers:       spec.MCPServers,
+		MCPNoticeWriter:       mcpNoticeWriter,
 		ConfigTrust:           &trust,
 		ToolEnvOptions:        spec.ToolEnvOptions,
 		Events:                spec.Events,
