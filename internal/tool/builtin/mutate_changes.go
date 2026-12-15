@@ -69,7 +69,7 @@ func (p *mutatePlanner) notifyFileChanges() {
 	if p.env.ChangeObserver == nil {
 		return
 	}
-	ctx := p.context()
+	ctx := p.ctx
 	callID, _ := ctx.Value(tool.ExecutionCallIDKey{}).(string)
 	p.env.ChangeObserver.FilesChanged(ctx, callID, p.fileChanges())
 }

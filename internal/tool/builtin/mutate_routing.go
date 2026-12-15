@@ -1,7 +1,6 @@
 package builtin
 
 import (
-	"context"
 	"fmt"
 	"io/fs"
 	"os"
@@ -17,15 +16,6 @@ const (
 	stateIntentLocal
 )
 
-// context returns the request context for planner hook calls and commit.
-// Direct test planners that never set ctx fall back to Background.
-func (p *mutatePlanner) context() context.Context {
-	if p.ctx == nil {
-		return context.Background()
-	}
-	return p.ctx
-}
-
 // readStateContent returns the pre-call bytes for an existing non-directory
 // file. Content operations and the read tool both pass the resolved commit
 // path to the reader, so a symlink and its target share one editor identity;
@@ -33,7 +23,7 @@ func (p *mutatePlanner) context() context.Context {
 // error propagates without falling back to local disk.
 func (p *mutatePlanner) readStateContent(state *mutateFileState, mode fs.FileMode, intent mutateStateIntent) ([]byte, bool, error) {
 	if intent == stateIntentContent && p.env.FileReader != nil && mode.IsRegular() {
-		content, handled, err := p.env.FileReader.ReadFile(p.context(), state.commitPath())
+		content, handled, err := p.env.FileReader.ReadFile(p.ctx, state.commitPath())
 		if err != nil {
 			return nil, false, err
 		}

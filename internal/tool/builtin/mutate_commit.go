@@ -79,7 +79,7 @@ func (p *mutatePlanner) commit() (dirtyPaths []string, failure mutateCommitFailu
 		if attempted && !errors.Is(writeErr, ErrFileChanged) && !errors.Is(writeErr, ErrFileNotWritten) {
 			rollbackEntries = append(rollbackEntries, &mutateCommitted{snapshot: snapshot, routed: routed, written: written, uncertain: true})
 		}
-		rollbackCtx, cancel := context.WithTimeout(context.WithoutCancel(p.context()), mutateRollbackTimeout)
+		rollbackCtx, cancel := context.WithTimeout(context.WithoutCancel(p.ctx), mutateRollbackTimeout)
 		failedPaths, rollbackErr := p.rollbackMutate(rollbackCtx, rollbackEntries)
 		cancel()
 		if rollbackErr != nil {
@@ -123,7 +123,7 @@ func (p *mutatePlanner) preflightRoutes(states []*mutateFileState) ([]bool, muta
 func (p *mutatePlanner) applyState(state *mutateFileState, guardCancel bool) (written []byte, routed, attempted bool, err error) {
 	if !state.exists {
 		if guardCancel {
-			if ctxErr := p.context().Err(); ctxErr != nil {
+			if ctxErr := p.ctx.Err(); ctxErr != nil {
 				return nil, false, false, ctxErr
 			}
 		}
@@ -140,7 +140,7 @@ func (p *mutatePlanner) applyState(state *mutateFileState, guardCancel bool) (wr
 	}
 	routed = state.routed
 	if guardCancel {
-		if ctxErr := p.context().Err(); ctxErr != nil {
+		if ctxErr := p.ctx.Err(); ctxErr != nil {
 			return nil, routed, false, ctxErr
 		}
 	}
@@ -157,7 +157,7 @@ func (p *mutatePlanner) applyState(state *mutateFileState, guardCancel bool) (wr
 			Content:        state.content,
 			Mode:           mode,
 		}
-		return state.content, true, true, p.env.FileCommitter.WriteFile(p.context(), w)
+		return state.content, true, true, p.env.FileCommitter.WriteFile(p.ctx, w)
 	}
 	if writeErr := writeFileAtomic(state.commitPath(), state.content, mode); writeErr != nil {
 		return nil, false, false, writeErr
