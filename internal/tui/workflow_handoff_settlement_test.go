@@ -432,13 +432,112 @@ func TestWorkflowHandoffCancellationInvalidatesWait(t *testing.T) {
 			case <-time.After(time.Second):
 				t.Fatal("cancel did not unblock WaitRuns")
 			}
-			if m.pendingWorkflowHandoffLaunch != nil || ctrl.countSubmitPrompt() != 0 || ctrl.countByType(interactive.ClearConversation{}) != 0 {
-				t.Fatal("cancelled handoff retained launch or mutated session")
+			if m.pendingWorkflowHandoffLaunch == nil || !m.pendingWorkflowHandoffLaunch.cancelled || ctrl.countSubmitPrompt() != 0 || ctrl.countByType(interactive.ClearConversation{}) != 0 {
+				t.Fatal("cancelled handoff dropped its launch identity or mutated session")
 			}
 			m = updateModel(t, m, settled)
 			if m.pendingWorkflowHandoffLaunch != nil || ctrl.countSubmitPrompt() != 0 || ctrl.countByType(interactive.ClearConversation{}) != 0 {
-				t.Fatal("stale settlement mutated session or restored launch")
+				t.Fatal("cancelled settlement left launch pending or mutated session")
 			}
 		})
+	}
+}
+
+// clearThenBlockWorkflowHandoffController commits the clear, then blocks until
+// the settlement context is cancelled and reports the post-clear launch stage
+// the way Session.SettleWorkflowHandoff does.
+type clearThenBlockWorkflowHandoffController struct {
+	testController
+	cleared chan struct{}
+}
+
+func (c *clearThenBlockWorkflowHandoffController) SettleWorkflowHandoff(ctx context.Context, _ interactive.WorkflowHandoffLaunch) error {
+	if err := c.Handle(ctx, interactive.ClearConversation{}); err != nil {
+		return &interactive.WorkflowHandoffError{Stage: interactive.WorkflowHandoffStageClear, Err: err}
+	}
+	close(c.cleared)
+	<-ctx.Done()
+	return &interactive.WorkflowHandoffError{Stage: interactive.WorkflowHandoffStageLaunch, Cleared: true, Err: ctx.Err()}
+}
+
+func awaitSettledMsg(t *testing.T, result <-chan tea.Msg) tea.Msg {
+	t.Helper()
+	select {
+	case msg := <-result:
+		return msg
+	case <-time.After(time.Second):
+		t.Fatal("cancel did not unblock the settlement")
+	}
+	return nil
+}
+
+func TestWorkflowHandoffCancelBeforeClearKeepsTranscript(t *testing.T) {
+	t.Parallel()
+	ctrl := &blockedWorkflowHandoffController{testController: testController{config: workflowHandoffConfig()}, entered: make(chan struct{}, 1), release: make(chan struct{})}
+	m := handoffAcceptedModel(t, ctrl, "")
+	waitResult := startBlockedWorkflowHandoffSettlement(t, m, ctrl)
+	m.executeInterruptAction()
+	m = updateModel(t, m, awaitSettledMsg(t, waitResult))
+	if got := stripANSI(m.content.String(m.viewport.Width())); !strings.Contains(got, "old transcript") {
+		t.Fatalf("content = %q, want old transcript kept when cancel wins before clear", got)
+	}
+	if ctrl.countByType(interactive.ClearConversation{}) != 0 || ctrl.countSubmitPrompt() != 0 {
+		t.Fatal("cancel before clear still cleared or launched")
+	}
+	if m.pendingWorkflowHandoffLaunch != nil || m.input.Value() != "" {
+		t.Fatalf("pending launch=%v composer=%q, want settled with no restored draft", m.pendingWorkflowHandoffLaunch != nil, m.input.Value())
+	}
+}
+
+func TestWorkflowHandoffCancelAfterClearReconcilesUI(t *testing.T) {
+	t.Parallel()
+	ctrl := &clearThenBlockWorkflowHandoffController{testController: testController{config: workflowHandoffConfig()}, cleared: make(chan struct{})}
+	m := handoffAcceptedModel(t, ctrl, "")
+	waitCmd := m.applyEvent(output.NewStopReasonEvent(1, "workflow_handoff", nil))
+	if waitCmd == nil {
+		t.Fatal("handoff stop returned no settlement command")
+	}
+	result := make(chan tea.Msg, 1)
+	go func() { result <- waitCmd() }()
+	select {
+	case <-ctrl.cleared:
+	case <-time.After(time.Second):
+		t.Fatal("settlement did not clear the conversation")
+	}
+	m.executeInterruptAction()
+	m = updateModel(t, m, awaitSettledMsg(t, result))
+	if got := stripANSI(m.content.String(m.viewport.Width())); strings.Contains(got, "old transcript") || strings.Contains(got, "/review plans/step") {
+		t.Fatalf("content = %q, want reset transcript and no continuation after a committed clear", got)
+	}
+	if ctrl.countByType(interactive.ClearConversation{}) != 1 || ctrl.countSubmitPrompt() != 0 {
+		t.Fatalf("clear=%d submit=%d, want one clear and no continuation", ctrl.countByType(interactive.ClearConversation{}), ctrl.countSubmitPrompt())
+	}
+	if m.pendingWorkflowHandoffLaunch != nil || m.input.Value() != "" {
+		t.Fatalf("pending launch=%v composer=%q, want settled with no restored draft", m.pendingWorkflowHandoffLaunch != nil, m.input.Value())
+	}
+}
+
+func TestWorkflowHandoffCancelDeliversDeferredCommands(t *testing.T) {
+	t.Parallel()
+	ctrl := &blockedWorkflowHandoffController{testController: testController{config: workflowHandoffConfig()}, entered: make(chan struct{}, 1), release: make(chan struct{})}
+	m := handoffAcceptedModel(t, ctrl, "")
+	waitResult := startBlockedWorkflowHandoffSettlement(t, m, ctrl)
+	m = updateModel(t, m, runtimeEventMsg{Event: output.NewAssistantMessageEvent(2, "assistant", "deferred reply")})
+	if strings.Contains(stripANSI(m.content.String(m.viewport.Width())), "deferred reply") {
+		t.Fatal("event applied while settlement was in flight, want it deferred")
+	}
+	m.executeInterruptAction()
+	if got := stripANSI(m.content.String(m.viewport.Width())); !strings.Contains(got, "deferred reply") {
+		t.Fatalf("content = %q, want cancel to apply the deferred event", got)
+	}
+	settled, ok := awaitSettledMsg(t, waitResult).(workflowHandoffSettledMsg)
+	if !ok {
+		t.Fatal("settlement did not return a workflowHandoffSettledMsg")
+	}
+	if _, cmd := m.handleWorkflowHandoffSettled(settled); cmd == nil {
+		t.Fatal("settled outcome dropped the deferred event commands")
+	}
+	if _, again := m.handleWorkflowHandoffSettled(settled); again != nil {
+		t.Fatal("duplicate settled message returned commands again")
 	}
 }

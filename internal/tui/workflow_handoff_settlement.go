@@ -62,19 +62,29 @@ func (m *Model) handleWorkflowHandoffSettled(msg workflowHandoffSettledMsg) (tea
 		}
 	}
 	var cmds []tea.Cmd
-	if msg.err != nil && !workflowHandoffLaunchAccepted(msg.err) {
-		// Every refusal restores the composer draft; a cleared handoff keeps
-		// its reset transcript and turn state.
-		m.restoreWorkflowHandoffSubmission(launch, msg.err)
-	} else {
+	if launch.deferredCmd != nil {
+		cmds = append(cmds, launch.deferredCmd)
+	}
+	switch {
+	case msg.err == nil || workflowHandoffLaunchAccepted(msg.err):
 		if msg.err != nil {
 			// Show an accepted launch warning after the UI reset so it is not
 			// cleared with the old transcript, and keep the launched prompt.
 			m.appendError(msg.err)
 		}
+		// A launch that ran despite a cancel is presented so the UI matches the session.
 		if sessionCmd := m.presentWorkflowHandoffLaunch(launch.WorkflowHandoffLaunch); sessionCmd != nil {
 			cmds = append(cmds, sessionCmd)
 		}
+	case launch.cancelled:
+		// A cancelled refusal restores no draft over input typed after the interrupt.
+		if !errors.Is(msg.err, context.Canceled) {
+			m.appendError(msg.err)
+		}
+	default:
+		// Every refusal restores the composer draft; a cleared handoff keeps
+		// its reset transcript and turn state.
+		m.restoreWorkflowHandoffSubmission(launch, msg.err)
 	}
 	if deferredCmd := m.flushWorkflowHandoffDeferredEvents(); deferredCmd != nil {
 		cmds = append(cmds, deferredCmd)
@@ -151,7 +161,8 @@ func (m *Model) restoreWorkflowHandoffSubmission(launch *workflowHandoffLaunch, 
 
 func (m *Model) workflowHandoffSettlementPending() bool {
 	launch := m.pendingWorkflowHandoffLaunch
-	return launch != nil && launch.waiting
+	// A cancelled settlement no longer defers events; cancelling applied them.
+	return launch != nil && launch.waiting && !launch.cancelled
 }
 
 // shouldDeferWorkflowHandoffEvent queues runtime events that arrive while the
@@ -185,15 +196,26 @@ func (m *Model) flushWorkflowHandoffDeferredEvents() tea.Cmd {
 	return tea.Batch(cmds...)
 }
 
+// cancelWorkflowHandoffSettlement cancels the handoff in flight. A running
+// settlement keeps its launch pending, marked cancelled, until its outcome
+// arrives, so a clear it already committed is still reconciled.
 func (m *Model) cancelWorkflowHandoffSettlement() {
 	launch := m.pendingWorkflowHandoffLaunch
-	m.pendingWorkflowHandoffLaunch = nil
 	m.suppressWorkflowHandoffRun = false
-	if launch != nil && launch.cancel != nil {
-		launch.cancel()
-		launch.cancel = nil
+	if launch == nil {
+		return
 	}
-	// Deferred events predate the cancellation; apply them now so they are
-	// neither lost nor reordered after the cancelling event.
-	_ = m.flushWorkflowHandoffDeferredEvents()
+	if launch.cancel != nil {
+		launch.cancel()
+	}
+	launch.cancelled = true
+	if !launch.waiting {
+		// Events are only deferred while a settlement is in flight, so none are queued.
+		m.pendingWorkflowHandoffLaunch = nil
+	}
+	// Deferred events predate the cancellation; apply them now, in order, so the
+	// cancelling event cannot overtake them. Their commands ride the settled message.
+	if cmd := m.flushWorkflowHandoffDeferredEvents(); cmd != nil {
+		launch.deferredCmd = tea.Batch(launch.deferredCmd, cmd)
+	}
 }
