@@ -240,8 +240,9 @@ func TestBuildRuntimeFromOptionsMergesExtraMCPServers(t *testing.T) {
 	if !ok || custom.Command != "custom-command" {
 		t.Fatalf("merged custom server = %#v (present %v), want the extra server", custom, ok)
 	}
-	if got := notice.String(); !strings.Contains(got, "shared") {
-		t.Fatalf("notice = %q, want the colliding server name", got)
+	if got, want := notice.String(), `mcp server "shared": configured server takes precedence; extra server skipped
+`; got != want {
+		t.Fatalf("notice = %q, want %q", got, want)
 	}
 	if stderr.Len() != 0 {
 		t.Errorf("command stderr = %q, want the notice on MCPNoticeWriter only", stderr.String())

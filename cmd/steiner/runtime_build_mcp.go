@@ -4,11 +4,8 @@ import (
 	"context"
 	"fmt"
 	"io"
-	"maps"
 	"os"
 	"os/exec"
-	"slices"
-	"sort"
 
 	"github.com/luispabon/steiner/internal/config"
 	"github.com/luispabon/steiner/internal/lsp"
@@ -80,37 +77,15 @@ func mergeRuntimeMCPServers(cfg config.Config, extra map[string]config.MCPServer
 	if len(extra) == 0 {
 		return cfg
 	}
-	merged := make(map[string]config.MCPServerConfig, len(cfg.MCP.Servers)+len(extra))
-	for name, srv := range cfg.MCP.Servers {
-		merged[name] = cloneMCPServerConfig(srv)
-	}
-	names := make([]string, 0, len(extra))
-	for name := range extra {
-		names = append(names, name)
-	}
-	sort.Strings(names)
-	for _, name := range names {
-		if _, exists := merged[name]; exists {
-			if stderr != nil {
-				// best-effort: a notice write must not reject otherwise valid MCP config
-				_, _ = fmt.Fprintf(stderr, "mcp server %q: configured server takes precedence; extra server skipped\n", name)
-			}
-			continue
+	merged, skipped := config.MergeMCPServers(cfg.MCP.Servers, extra)
+	for _, name := range skipped {
+		if stderr != nil {
+			// best-effort: a notice write must not reject otherwise valid MCP config
+			_, _ = fmt.Fprintf(stderr, "mcp server %q: configured server takes precedence; extra server skipped\n", name)
 		}
-		merged[name] = cloneMCPServerConfig(extra[name])
 	}
 	cfg.MCP.Servers = merged
 	return cfg
-}
-
-func cloneMCPServerConfig(srv config.MCPServerConfig) config.MCPServerConfig {
-	srv.Args = slices.Clone(srv.Args)
-	srv.Env = maps.Clone(srv.Env)
-	srv.Headers = maps.Clone(srv.Headers)
-	srv.AllowedTools = slices.Clone(srv.AllowedTools)
-	srv.BlockedTools = slices.Clone(srv.BlockedTools)
-	srv.SubAgents = slices.Clone(srv.SubAgents)
-	return srv
 }
 
 // connectRuntimeLSP constructs the language server manager when LSP is enabled.
