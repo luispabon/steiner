@@ -20,6 +20,7 @@ Features:
 - [Advisor](advisor.md)
 - [MCP](mcp.md)
 - [LSP](lsp.md)
+- [ACP](acp.md)
 - [Claude subscription](claude-subscription.md)
 - [Usage dashboard](usage-dashboard.md)
 - [Desktop notifications](desktop-notifications.md)

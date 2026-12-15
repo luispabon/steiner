@@ -1,6 +1,6 @@
 # Agent Client Protocol
 
-How `steiner acp` serves the Agent Client Protocol over stdio. `internal/acp` adapts the protocol to a headless interactive session host; the turn loop, tools and persistence are the ones described in [Architecture](architecture.md).
+How `steiner acp` serves the Agent Client Protocol over stdio. `internal/acp` adapts the protocol to a headless interactive session host; the turn loop, tools and persistence are the ones described in [Architecture](architecture.md). For user-facing behaviour and editor setup, see [Editor integration (ACP)](../user/acp.md).
 
 ## Package boundary
 

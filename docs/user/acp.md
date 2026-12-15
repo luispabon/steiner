@@ -2,7 +2,7 @@
 
 `steiner acp` runs Steiner as an Agent Client Protocol (ACP) agent over stdio, so an ACP-capable editor such as Zed or a JetBrains IDE can drive it. The editor starts the process, sends prompts, and shows the transcript, tool calls, diffs and permission prompts in its own UI. The command takes no arguments, and standard output carries protocol messages only.
 
-Sessions use the same configuration, providers, tools, skills, sub-agents and MCP servers as the terminal. See [Configuration](configuration.md) and [Provider and model setup](provider-and-model-setup.md). For the implementation, see "Agent Client Protocol" in [Architecture](../internals/architecture.md#agent-client-protocol).
+Sessions use the same configuration, providers, tools, skills, sub-agents and MCP servers as the terminal. See [Configuration](configuration.md) and [Provider and model setup](provider-and-model-setup.md). For the implementation, see [Agent Client Protocol internals](../internals/acp.md).
 
 ## Setup
 
