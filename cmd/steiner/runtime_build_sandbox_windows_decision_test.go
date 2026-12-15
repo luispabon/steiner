@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -447,7 +448,7 @@ func TestStartWindowsRuntimeSandboxFailedHomeKeepsCleanup(t *testing.T) {
 			}
 			cfg := config.Config{Sandbox: config.SandboxConfig{Enabled: true}}
 
-			decision, err := startWindowsRuntimeSandbox(context.Background(), &cfg, root, root, t.TempDir(), nil, false, fake.seam())
+			decision, err := startWindowsRuntimeSandbox(context.Background(), &cfg, root, root, t.TempDir(), runtimeBuildOptions{}, false, fake.seam())
 			if err == nil {
 				t.Fatal("startWindowsRuntimeSandbox() error = nil, want a hard setup error")
 			}
@@ -471,6 +472,57 @@ func TestStartWindowsRuntimeSandboxFailedHomeKeepsCleanup(t *testing.T) {
 			}
 			if fake.cleanupCalls != 1 {
 				t.Errorf("Cleanup calls = %d, want one after a failed home", fake.cleanupCalls)
+			}
+		})
+	}
+}
+
+func TestBuildRuntimeSandboxWindowsForwardsExtraRoots(t *testing.T) {
+	root := t.TempDir()
+	extra := t.TempDir()
+	blocked := filepath.Join(root, "blocked")
+	tests := []struct {
+		name        string
+		extraRoots  []string
+		wantExtra   []string
+		wantBlocked []string
+	}{
+		{
+			name:        "extra roots forwarded with blocked paths",
+			extraRoots:  []string{extra},
+			wantExtra:   []string{extra},
+			wantBlocked: []string{blocked},
+		},
+		{
+			name:        "nil extra roots keep defaults",
+			wantBlocked: []string{blocked},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			fake := &fakeWindowsStartup{
+				bashInfo: builtin.BashLaunchInfo{Path: `C:\Git\usr\bin\bash.exe`},
+				sandbox:  windowsTestSandbox(t, root),
+			}
+			cfg := config.Config{
+				Sandbox: config.SandboxConfig{Enabled: true},
+				Paths:   config.PathsConfig{BlockedPaths: []string{blocked}},
+			}
+
+			decision, err := buildRuntimeSandboxWindows(context.Background(), &cfg, root, root, t.TempDir(), runtimeBuildOptions{
+				ExtraRoots: tt.extraRoots,
+			}, fake.seam())
+			if err != nil {
+				t.Fatalf("buildRuntimeSandboxWindows() error = %v", err)
+			}
+			if decision.Status != "active" {
+				t.Errorf("status = %q, want active", decision.Status)
+			}
+			if !slices.Equal(fake.lastOptions.ExtraWritableRoots, tt.wantExtra) {
+				t.Errorf("ExtraWritableRoots = %q, want %q", fake.lastOptions.ExtraWritableRoots, tt.wantExtra)
+			}
+			if !slices.Equal(fake.lastOptions.BlockedPaths, tt.wantBlocked) {
+				t.Errorf("BlockedPaths = %q, want %q", fake.lastOptions.BlockedPaths, tt.wantBlocked)
 			}
 		})
 	}

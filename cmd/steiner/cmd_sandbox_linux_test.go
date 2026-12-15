@@ -161,6 +161,94 @@ func TestLaunchSandboxCheckRunsThroughConfiguredSandbox(t *testing.T) {
 	}
 }
 
+func TestBuildRuntimeSandboxLinuxAppliesExtraRoots(t *testing.T) {
+	record := filepath.Join(t.TempDir(), "bwrap-calls")
+	t.Setenv("PATH", pathWithDir(writeFakeBwrap(t, record, false)))
+	root := evalSymlinksDir(t)
+	extra := evalSymlinksDir(t)
+	cfg := config.Config{Sandbox: config.SandboxConfig{Enabled: true}}
+
+	sb, status, detail, err := buildRuntimeSandbox(&cfg, root, root, t.TempDir(), nil, runtimeBuildOptions{
+		ExtraRoots: []string{extra},
+	})
+	if err != nil {
+		t.Fatalf("buildRuntimeSandbox() error = %v", err)
+	}
+	if sb == nil || status != "active" {
+		t.Fatalf("sandbox, status = %v, %q; want active sandbox", sb, status)
+	}
+	t.Cleanup(func() {
+		if err := sb.Cleanup(); err != nil {
+			t.Errorf("Cleanup() error = %v", err)
+		}
+	})
+
+	if err := launchSandboxCheck(context.Background(), sb, io.Discard); err != nil {
+		t.Fatalf("launchSandboxCheck() error = %v", err)
+	}
+	launched := false
+	for _, args := range readBwrapInvocations(t, record) {
+		if !containsSequence(args, []string{"--bind", root, root}) {
+			continue
+		}
+		launched = true
+		if !containsSequence(args, []string{"--bind", extra, extra}) {
+			t.Errorf("launch arguments %q, want the extra root bound writable", args)
+		}
+	}
+	if !launched {
+		t.Fatalf("bwrap invocations = %q, want the configured sandbox launch", readBwrapInvocations(t, record))
+	}
+	if detail != "" {
+		t.Errorf("detail = %q, want empty", detail)
+	}
+}
+
+func TestBuildRuntimeSandboxLinuxRejectsInvalidExtraRoots(t *testing.T) {
+	tests := []struct {
+		name        string
+		missing     bool
+		wantErrPart string
+	}{
+		{name: "blocked root", wantErrPart: "overlaps blocked path"},
+		{name: "missing root", missing: true, wantErrPart: "resolve path"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			record := filepath.Join(t.TempDir(), "bwrap-calls")
+			t.Setenv("PATH", pathWithDir(writeFakeBwrap(t, record, false)))
+			project := evalSymlinksDir(t)
+			extra := evalSymlinksDir(t)
+			var blockedPaths []string
+			if tt.missing {
+				extra = filepath.Join(t.TempDir(), "missing")
+			} else {
+				blockedPaths = []string{extra}
+			}
+			cfg := config.Config{
+				Sandbox: config.SandboxConfig{Enabled: true},
+				Paths:   config.PathsConfig{BlockedPaths: blockedPaths},
+			}
+
+			sb, status, _, err := buildRuntimeSandbox(&cfg, project, project, t.TempDir(), nil, runtimeBuildOptions{
+				ExtraRoots: []string{extra},
+			})
+			if err == nil {
+				t.Fatal("buildRuntimeSandbox() error = nil, want the invalid extra root rejected")
+			}
+			if sb != nil || status != "" {
+				t.Errorf("sandbox, status = %v, %q; want no downgraded sandbox decision", sb, status)
+			}
+			if !strings.Contains(err.Error(), "sandbox setup") || !strings.Contains(err.Error(), tt.wantErrPart) {
+				t.Errorf("error = %v, want sandbox setup carrying %q", err, tt.wantErrPart)
+			}
+			if invocations := readBwrapInvocations(t, record); len(invocations) != 0 {
+				t.Errorf("bwrap invocations = %q, want none", invocations)
+			}
+		})
+	}
+}
+
 func TestLaunchSandboxCheckReportsProbeFailure(t *testing.T) {
 	t.Setenv("PATH", pathWithDir(writeFakeBwrap(t, "", true)))
 	_, sb := newLaunchTestSandbox(t, true)
