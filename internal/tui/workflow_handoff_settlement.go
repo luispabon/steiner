@@ -3,20 +3,17 @@ package tui
 import (
 	"context"
 	"errors"
-	"fmt"
 
 	tea "charm.land/bubbletea/v2"
 
-	"github.com/luispabon/steiner/internal/config"
 	"github.com/luispabon/steiner/internal/interactive"
+	"github.com/luispabon/steiner/internal/output"
 )
 
-type workflowHandoffRunWaiter interface {
-	WaitRuns(context.Context) bool
-}
-
-type workflowHandoffConfigProvider interface {
-	Config() config.Config
+// workflowHandoffSettler is the local controller capability that runs the
+// shared workflow-handoff settlement. *interactive.Session implements it.
+type workflowHandoffSettler interface {
+	SettleWorkflowHandoff(ctx context.Context, launch interactive.WorkflowHandoffLaunch) error
 }
 
 type workflowHandoffSettledMsg struct {
@@ -25,30 +22,30 @@ type workflowHandoffSettledMsg struct {
 }
 
 func beginWorkflowHandoffSettlement(controller interactive.Controller, launch *workflowHandoffLaunch) tea.Cmd {
-	waiter, ok := controller.(workflowHandoffRunWaiter)
+	settler, ok := controller.(workflowHandoffSettler)
 	if !ok {
 		return func() tea.Msg {
-			return workflowHandoffSettledMsg{launch: launch, err: errors.New("workflow handoff run waiter unavailable")}
+			return workflowHandoffSettledMsg{launch: launch, err: &interactive.WorkflowHandoffError{
+				Stage: interactive.WorkflowHandoffStageWait,
+				Err:   errors.New("workflow handoff settlement unavailable"),
+			}}
 		}
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	launch.cancel = cancel
+	request := launch.WorkflowHandoffLaunch
 	return func() tea.Msg {
-		if !waiter.WaitRuns(ctx) {
-			err := ctx.Err()
-			if err == nil {
-				err = errors.New("run waiter refused to settle")
-			}
-			return workflowHandoffSettledMsg{launch: launch, err: err}
-		}
-		return workflowHandoffSettledMsg{launch: launch}
+		return workflowHandoffSettledMsg{launch: launch, err: settler.SettleWorkflowHandoff(ctx, request)}
 	}
 }
 
 func (m *Model) handleWorkflowHandoffSettled(msg workflowHandoffSettledMsg) (tea.Model, tea.Cmd) {
 	launch := m.pendingWorkflowHandoffLaunch
 	if launch == nil || launch != msg.launch {
-		return m, nil
+		if m.workflowHandoffSettlementPending() {
+			return m, nil
+		}
+		return m, m.flushWorkflowHandoffDeferredEvents()
 	}
 	if launch.cancel != nil {
 		launch.cancel()
@@ -56,71 +53,78 @@ func (m *Model) handleWorkflowHandoffSettled(msg workflowHandoffSettledMsg) (tea
 	}
 	m.pendingWorkflowHandoffLaunch = nil
 	m.suppressWorkflowHandoffRun = false
-	if msg.err != nil {
-		m.restoreWorkflowHandoffSubmission(launch, fmt.Errorf("wait for workflow handoff run: %w", msg.err))
-		return m, nil
-	}
 
-	if err := m.validateWorkflowHandoffBeforeClear(launch); err != nil {
-		m.restoreWorkflowHandoffSubmission(launch, err)
-		return m, nil
-	}
-	err := m.clearWorkflowHandoffConversation()
-	if err != nil {
-		m.restoreWorkflowHandoffSubmission(launch, nil)
-		return m, nil
-	}
-	if launch.modelAlias != "" && launch.modelAlias != m.primaryModel {
-		if m.controller != nil {
-			if err := m.controller.Handle(context.Background(), interactive.SwitchModel{Name: launch.modelAlias}); err != nil {
-				m.restoreWorkflowHandoffSubmission(launch, fmt.Errorf("conversation was cleared, but switching to model %q failed: %w", launch.modelAlias, err))
-				return m, nil
-			}
+	cleared, switched := workflowHandoffSettlementOutcome(m, launch, msg.err)
+	if cleared {
+		m.resetWorkflowHandoffUI()
+		if switched {
+			m.applyModelSelection(launch.ModelAlias, m.modelBaseURLs[launch.ModelAlias])
 		}
-		m.applyModelSelection(launch.modelAlias, m.modelBaseURLs[launch.modelAlias])
 	}
-	_, cmd := m.launchWorkflowHandoff(launch.next, launch.target, launch.submission)
-	return m, cmd
+	var cmds []tea.Cmd
+	if msg.err != nil {
+		if cleared {
+			m.appendError(msg.err)
+			m.syncViewport()
+		} else {
+			m.restoreWorkflowHandoffSubmission(launch, msg.err)
+		}
+	} else if sessionCmd := m.presentWorkflowHandoffLaunch(launch.WorkflowHandoffLaunch); sessionCmd != nil {
+		cmds = append(cmds, sessionCmd)
+	}
+	if deferredCmd := m.flushWorkflowHandoffDeferredEvents(); deferredCmd != nil {
+		cmds = append(cmds, deferredCmd)
+	}
+	if len(cmds) == 0 {
+		return m, nil
+	}
+	return m, tea.Batch(cmds...)
 }
 
-func (m *Model) validateWorkflowHandoffBeforeClear(launch *workflowHandoffLaunch) error {
-	if m.oneshotRunning {
-		return errors.New("cannot hand off while oneshot is active")
+func workflowHandoffSettlementOutcome(m *Model, launch *workflowHandoffLaunch, err error) (cleared, switched bool) {
+	if err == nil {
+		return true, launch.ModelAlias != "" && launch.ModelAlias != m.primaryModel
 	}
-	if launch.modelAlias == "" || launch.modelAlias == m.primaryModel || m.controller == nil {
-		return nil
+	var handoffErr *interactive.WorkflowHandoffError
+	if errors.As(err, &handoffErr) {
+		return handoffErr.Cleared, handoffErr.ModelSwitched
 	}
-	provider, ok := m.controller.(workflowHandoffConfigProvider)
-	if !ok {
-		return errors.New("cannot validate selected model before clearing conversation: controller config unavailable")
-	}
-	cfg := provider.Config()
-	if _, _, err := config.ParseModelReference(&cfg, launch.modelAlias); err != nil {
-		return fmt.Errorf("invalid selected handoff model %q: %w", launch.modelAlias, err)
-	}
-	return nil
+	return false, false
 }
 
-func (m *Model) clearWorkflowHandoffConversation() error {
-	if err := m.performClearConversationState(); err != nil {
-		return err
-	}
+// resetWorkflowHandoffUI applies the UI side of a cleared handoff. The shared
+// settlement already cleared the session, so only local state is reset here.
+func (m *Model) resetWorkflowHandoffUI() {
+	m.resetConversationUI()
 	if m.recorder != nil {
 		m.recorder.ResetSession()
 		m.syncSidebar()
 	}
-	return nil
+}
+
+// presentWorkflowHandoffLaunch shows the prompt the shared settlement already
+// submitted. It must not issue another controller submission.
+func (m *Model) presentWorkflowHandoffLaunch(launch interactive.WorkflowHandoffLaunch) tea.Cmd {
+	text := launch.Submission
+	if text == "" {
+		m = m.selectSkillExclusive(launch.Next)
+		m.syncSidebar()
+		text = interactive.SkillInvocation{Name: launch.Next, Args: launch.Target}.Text()
+	}
+	sessionCmd, _, _ := m.beginPromptTurn()
+	m.presentSubmittedPrompt(text, nil)
+	return sessionCmd
 }
 
 func (m *Model) restoreWorkflowHandoffSubmission(launch *workflowHandoffLaunch, err error) {
 	if err != nil {
 		m.appendError(err)
 	}
-	composer := launch.submission
+	composer := launch.Submission
 	if composer == "" {
-		composer = "/" + launch.next
-		if launch.target != "" {
-			composer += " " + launch.target
+		composer = "/" + launch.Next
+		if launch.Target != "" {
+			composer += " " + launch.Target
 		}
 	}
 	m.input.SetValue(composer)
@@ -128,6 +132,42 @@ func (m *Model) restoreWorkflowHandoffSubmission(launch *workflowHandoffLaunch, 
 	m.syncInputChrome()
 	m.relayoutInput()
 	m.syncViewport()
+}
+
+func (m *Model) workflowHandoffSettlementPending() bool {
+	launch := m.pendingWorkflowHandoffLaunch
+	return launch != nil && launch.waiting
+}
+
+// shouldDeferWorkflowHandoffEvent queues runtime events that arrive while the
+// settlement command is in flight, so a cleared outcome resets the UI before
+// the new turn's events are applied. A non-handoff stop still cancels.
+func (m *Model) shouldDeferWorkflowHandoffEvent(event output.Event) bool {
+	if !m.workflowHandoffSettlementPending() {
+		return false
+	}
+	if event.Scope.AgentID == "" && event.Type == output.EventTypeStopReason {
+		payload, ok := event.Payload.(output.StopReasonEvent)
+		if !ok || payload.Reason != "workflow_handoff" {
+			return false
+		}
+	}
+	return true
+}
+
+func (m *Model) flushWorkflowHandoffDeferredEvents() tea.Cmd {
+	events := m.workflowHandoffDeferredEvents
+	m.workflowHandoffDeferredEvents = nil
+	var cmds []tea.Cmd
+	for _, event := range events {
+		if cmd := m.applyEvent(event); cmd != nil {
+			cmds = append(cmds, cmd)
+		}
+	}
+	if len(cmds) == 0 {
+		return nil
+	}
+	return tea.Batch(cmds...)
 }
 
 func (m *Model) cancelWorkflowHandoffSettlement() {
@@ -138,4 +178,7 @@ func (m *Model) cancelWorkflowHandoffSettlement() {
 		launch.cancel()
 		launch.cancel = nil
 	}
+	// Deferred events predate the cancellation; apply them now so they are
+	// neither lost nor reordered after the cancelling event.
+	_ = m.flushWorkflowHandoffDeferredEvents()
 }

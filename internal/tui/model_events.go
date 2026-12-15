@@ -16,6 +16,10 @@ import (
 
 //nolint:gocyclo // pre-routing guards run in a fixed order
 func (m *Model) applyEvent(event output.Event) tea.Cmd {
+	if m.shouldDeferWorkflowHandoffEvent(event) {
+		m.workflowHandoffDeferredEvents = append(m.workflowHandoffDeferredEvents, event)
+		return nil
+	}
 	m.applyReplayBoundaryEvent(event)
 	if payload, ok := event.Payload.(output.ConversationStateEvent); ok {
 		if m.staleConversationState(payload) {

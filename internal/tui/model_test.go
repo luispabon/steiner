@@ -41,6 +41,7 @@ type testController struct {
 	steerCalls                []interactive.SteerInput
 	skillEnabled              map[string]bool
 	skillInvocations          []interactive.SkillInvocation
+	settleCalls               []interactive.WorkflowHandoffLaunch
 }
 
 // CurrentReasoningOverride implements reasoningOverrideProvider for tests.
@@ -56,6 +57,69 @@ func (c *testController) CurrentModelAlias() string {
 
 func (c *testController) WaitRuns(context.Context) bool { return true }
 func (c *testController) Config() config.Config         { return c.config }
+
+// SettleWorkflowHandoff models the shared session settlement: validate the
+// proposed model, clear, switch, then launch through InvokeSkill or Handle.
+func (c *testController) SettleWorkflowHandoff(ctx context.Context, launch interactive.WorkflowHandoffLaunch) error {
+	c.mu.Lock()
+	c.settleCalls = append(c.settleCalls, launch)
+	c.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return &interactive.WorkflowHandoffError{Stage: interactive.WorkflowHandoffStageWait, Err: err}
+	}
+	current := c.CurrentModelAlias()
+	switchModel := launch.ModelAlias != "" && launch.ModelAlias != current
+	if switchModel {
+		cfg := c.Config()
+		if _, _, err := config.ParseModelReference(&cfg, launch.ModelAlias); err != nil {
+			return &interactive.WorkflowHandoffError{
+				Stage: interactive.WorkflowHandoffStageValidate,
+				Err:   fmt.Errorf("invalid selected handoff model %q: %w", launch.ModelAlias, err),
+			}
+		}
+	}
+	if err := c.Handle(ctx, interactive.ClearConversation{}); err != nil {
+		return &interactive.WorkflowHandoffError{Stage: interactive.WorkflowHandoffStageClear, Err: err}
+	}
+	if switchModel {
+		if err := c.Handle(ctx, interactive.SwitchModel{Name: launch.ModelAlias}); err != nil {
+			return &interactive.WorkflowHandoffError{
+				Stage:   interactive.WorkflowHandoffStageSwitchModel,
+				Cleared: true,
+				Err:     fmt.Errorf("conversation was cleared, but switching to model %q failed: %w", launch.ModelAlias, err),
+			}
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		return &interactive.WorkflowHandoffError{
+			Stage:         interactive.WorkflowHandoffStageLaunch,
+			Cleared:       true,
+			ModelSwitched: switchModel,
+			Err:           err,
+		}
+	}
+	var err error
+	if launch.Submission != "" {
+		err = c.Handle(ctx, interactive.SubmitPrompt{Text: launch.Submission, SubmissionID: launch.SubmissionID})
+	} else {
+		err = c.InvokeSkill(ctx, interactive.SkillInvocation{Name: launch.Next, Args: launch.Target, SubmissionID: launch.SubmissionID})
+	}
+	if err != nil {
+		return &interactive.WorkflowHandoffError{
+			Stage:         interactive.WorkflowHandoffStageLaunch,
+			Cleared:       true,
+			ModelSwitched: switchModel,
+			Err:           err,
+		}
+	}
+	return nil
+}
+
+func (c *testController) settleCallsSnapshot() []interactive.WorkflowHandoffLaunch {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return append([]interactive.WorkflowHandoffLaunch(nil), c.settleCalls...)
+}
 
 func (c *testController) Handle(_ context.Context, action interactive.Action) error {
 	c.mu.Lock()
@@ -4696,8 +4760,11 @@ func TestModelWorkflowHandoffAcceptClearsAndLaunchesNextWorkflow(t *testing.T) {
 	if len(switches) != 1 || switches[0].Name != "review-default" {
 		t.Fatalf("switch model actions = %#v, want one switch to review-default", switches)
 	}
-	if got := stripANSI(m.content.String(m.viewport.Width())); !strings.Contains(got, "/review .steiner/plans/step-3") {
-		t.Fatalf("content = %q, want launched workflow command", got)
+	if got := stripANSI(m.content.String(m.viewport.Width())); strings.Count(got, "/review .steiner/plans/step-3") != 1 {
+		t.Fatalf("content = %q, want launched workflow command once", got)
+	}
+	if got := ctrl.settleCallsSnapshot(); len(got) != 1 {
+		t.Fatalf("settlement calls = %#v, want one", got)
 	}
 	if !m.enabledSkills["review"] {
 		t.Fatal("expected review skill enabled after launch")
@@ -4709,7 +4776,9 @@ func TestModelWorkflowHandoffAcceptClearsAndLaunchesNextWorkflow(t *testing.T) {
 
 func TestModelWorkflowHandoffAcceptLaunchesLiteralPromptForBuildTarget(t *testing.T) {
 	t.Parallel()
-	ctrl := &testController{}
+	ctrl := &testController{config: config.Config{Models: config.ModelsConfig{
+		Effective: config.EffectiveModelAssignments{ActiveOrchestratorModel: "current-model"},
+	}}}
 	m := newModel(Config{
 		Model:      "current-model",
 		ModelNames: []string{"current-model"},
@@ -4779,6 +4848,12 @@ func TestModelWorkflowHandoffAcceptLaunchesLiteralPromptForBuildTarget(t *testin
 	if !sawPrompt {
 		t.Fatal("SubmitPrompt not found in actions")
 	}
+	if got := stripANSI(m.content.String(m.viewport.Width())); strings.Count(got, "Implement the plan at") != 1 || strings.Contains(got, "old transcript") {
+		t.Fatalf("content = %q, want the literal submission rendered once after clear", got)
+	}
+	if got := ctrl.settleCallsSnapshot(); len(got) != 1 {
+		t.Fatalf("settlement calls = %#v, want one", got)
+	}
 }
 
 func TestModelWorkflowHandoffAcceptSwitchFailureKeepsConversationAndSkipsLaunch(t *testing.T) {
@@ -4834,6 +4909,9 @@ func TestModelWorkflowHandoffAcceptSwitchFailureKeepsConversationAndSkipsLaunch(
 func TestModelWorkflowHandoffAcceptWithCurrentSessionModelDoesNotSwitch(t *testing.T) {
 	t.Parallel()
 	ctrl := &testController{
+		config: config.Config{Models: config.ModelsConfig{
+			Effective: config.EffectiveModelAssignments{ActiveOrchestratorModel: "current-model"},
+		}},
 		workflowHandoffSelections: map[string]interactive.WorkflowHandoffModelSelection{
 			"implement": {
 				ModelAlias:  "current-model",

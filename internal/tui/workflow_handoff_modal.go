@@ -202,8 +202,8 @@ func (m *Model) acceptWorkflowHandoff() (tea.Model, tea.Cmd) {
 	target := strings.TrimSpace(m.workflowHandoff.target)
 	submission := strings.TrimSpace(m.workflowHandoff.submission)
 	modelName := strings.TrimSpace(m.workflowHandoff.modelAlias)
-	if _, ok := m.controller.(workflowHandoffRunWaiter); !ok {
-		m.appendError(errors.New("workflow handoff requires a run waiter"))
+	if _, ok := m.controller.(workflowHandoffSettler); !ok {
+		m.appendError(errors.New("workflow handoff requires a settlement-capable controller"))
 		m.syncViewport()
 		return m, nil
 	}
@@ -214,7 +214,14 @@ func (m *Model) acceptWorkflowHandoff() (tea.Model, tea.Cmd) {
 	}
 	m.workflowHandoff = m.workflowHandoff.close()
 	m.suppressWorkflowHandoffRun = true
-	m.pendingWorkflowHandoffLaunch = &workflowHandoffLaunch{next: next, target: target, submission: submission, modelAlias: modelName}
+	m.pendingWorkflowHandoffLaunch = &workflowHandoffLaunch{
+		WorkflowHandoffLaunch: interactive.WorkflowHandoffLaunch{
+			Next:       next,
+			Target:     target,
+			Submission: submission,
+			ModelAlias: modelName,
+		},
+	}
 	m.input.Focus()
 	m.syncViewport()
 	return m, nil
@@ -229,13 +236,6 @@ func (m *Model) dismissWorkflowHandoff() (tea.Model, tea.Cmd) {
 	m.workflowHandoff = m.workflowHandoff.close()
 	m.syncViewport()
 	return m, nil
-}
-
-func (m *Model) launchWorkflowHandoff(next, target, submission string) (tea.Model, tea.Cmd) {
-	if submission != "" {
-		return m.executeSubmitAction(submission, submission)
-	}
-	return m.executeInvokeSkillAction(next, target)
 }
 
 func (s workflowHandoffModalState) modelPickerTitle() string {

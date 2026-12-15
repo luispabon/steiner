@@ -35,6 +35,28 @@ func (c *blockedWorkflowHandoffController) WaitRuns(ctx context.Context) bool {
 	}
 }
 
+func (c *blockedWorkflowHandoffController) SettleWorkflowHandoff(ctx context.Context, launch interactive.WorkflowHandoffLaunch) error {
+	if !c.WaitRuns(ctx) {
+		err := ctx.Err()
+		if err == nil {
+			err = errors.New("run waiter refused to settle")
+		}
+		return &interactive.WorkflowHandoffError{Stage: interactive.WorkflowHandoffStageWait, Err: err}
+	}
+	return c.testController.SettleWorkflowHandoff(ctx, launch)
+}
+
+type oneshotRefusingWorkflowHandoffController struct {
+	testController
+}
+
+func (c *oneshotRefusingWorkflowHandoffController) SettleWorkflowHandoff(context.Context, interactive.WorkflowHandoffLaunch) error {
+	return &interactive.WorkflowHandoffError{
+		Stage: interactive.WorkflowHandoffStageValidate,
+		Err:   errors.New("cannot hand off while oneshot is active"),
+	}
+}
+
 func workflowHandoffConfig() config.Config {
 	return config.Config{Providers: map[string]config.ProviderConfig{"local": {}}, Models: config.ModelsConfig{Definitions: map[string]config.ModelConfig{
 		"current": {Provider: "local", ID: "current"}, "selected": {Provider: "local", ID: "selected"},
@@ -43,9 +65,14 @@ func workflowHandoffConfig() config.Config {
 
 func handoffAcceptedModel(t *testing.T, ctrl interactive.Controller, modelAlias string) *Model {
 	t.Helper()
+	return handoffAcceptedModelFor(t, ctrl, modelAlias, "")
+}
+
+func handoffAcceptedModelFor(t *testing.T, ctrl interactive.Controller, modelAlias, submission string) *Model {
+	t.Helper()
 	m := newModel(Config{Model: "current", Controller: ctrl, ModelNames: []string{"current", "selected"}, SkillNames: []string{"review"}}, nil)
 	m.content.AppendLine("old transcript")
-	m.workflowHandoff = openWorkflowHandoffModal(80, 24, output.WorkflowHandoffEvent{Next: "review", Target: "plans/step"}, interactive.WorkflowHandoffModelSelection{ModelAlias: modelAlias})
+	m.workflowHandoff = openWorkflowHandoffModal(80, 24, output.WorkflowHandoffEvent{Next: "review", Target: "plans/step", Submission: submission}, interactive.WorkflowHandoffModelSelection{ModelAlias: modelAlias})
 	next, _ := m.acceptWorkflowHandoff()
 	return next.(*Model)
 }
@@ -57,6 +84,18 @@ func settleMessage(t *testing.T, m *Model) *Model {
 		t.Fatal("handoff stop returned no settlement command")
 	}
 	return updateModel(t, m, cmd())
+}
+
+func startBlockedWorkflowHandoffSettlement(t *testing.T, m *Model, ctrl *blockedWorkflowHandoffController) <-chan tea.Msg {
+	t.Helper()
+	waitCmd := m.applyEvent(output.NewStopReasonEvent(1, "workflow_handoff", nil))
+	if waitCmd == nil {
+		t.Fatal("handoff stop returned no settlement command")
+	}
+	result := make(chan tea.Msg, 1)
+	go func() { result <- waitCmd() }()
+	<-ctrl.entered
+	return result
 }
 
 func TestWorkflowHandoffWaitsBeforeClearAndLaunch(t *testing.T) {
@@ -76,10 +115,7 @@ func TestWorkflowHandoffWaitsBeforeClearAndLaunch(t *testing.T) {
 	if len(ctrl.rotateSessionActions()) != 0 {
 		t.Fatal("accept rotated session")
 	}
-	waitCmd := m.applyEvent(output.NewStopReasonEvent(1, "workflow_handoff", nil))
-	waitResult := make(chan tea.Msg, 1)
-	go func() { waitResult <- waitCmd() }()
-	<-ctrl.entered
+	waitResult := startBlockedWorkflowHandoffSettlement(t, m, ctrl)
 	m = updateModel(t, m, runtimeEventMsg{Event: output.NewToolCallFinishedEvent(1, "workflow_handoff", "call", "", nil)})
 	m = updateModel(t, m, runtimeEventMsg{Event: output.NewModelCallFinishedEvent(output.ModelCallFinishedParams{Turn: 1, ToolCalls: 1})})
 	if !strings.Contains(m.content.String(m.viewport.Width()), "old transcript") {
@@ -98,6 +134,47 @@ func TestWorkflowHandoffWaitsBeforeClearAndLaunch(t *testing.T) {
 	}
 	if m.recorder.SessionReport().Requests != 0 || m.convStateSeen || m.convLabelShown || m.convState.State != "" {
 		t.Fatal("successful settlement left recorder or conversation labels stale")
+	}
+	if got := ctrl.settleCallsSnapshot(); len(got) != 1 {
+		t.Fatalf("settlement calls = %#v, want one", got)
+	}
+}
+
+func TestWorkflowHandoffDefersEventsUntilOutcomeApplied(t *testing.T) {
+	ctrl := &blockedWorkflowHandoffController{testController: testController{config: workflowHandoffConfig()}, entered: make(chan struct{}, 1), release: make(chan struct{})}
+	m := handoffAcceptedModel(t, ctrl, "")
+	waitResult := startBlockedWorkflowHandoffSettlement(t, m, ctrl)
+
+	m = updateModel(t, m, runtimeEventMsg{Event: output.NewAssistantChunkEventWithSource(2, "first new-turn ", output.ChunkSourceAssistant)})
+	m = updateModel(t, m, runtimeEventMsg{Event: output.NewAssistantChunkEventWithSource(2, "second new-turn", output.ChunkSourceAssistant)})
+	before := stripANSI(m.content.String(m.viewport.Width()))
+	if !strings.Contains(before, "old transcript") {
+		t.Fatalf("content while waiting = %q, want old transcript", before)
+	}
+	if strings.Contains(before, "first new-turn") || strings.Contains(before, "second new-turn") {
+		t.Fatalf("content while waiting = %q, want new-turn events deferred", before)
+	}
+	if m.pendingWorkflowHandoffLaunch == nil {
+		t.Fatal("pending launch cleared while events were deferred")
+	}
+
+	close(ctrl.release)
+	m = updateModel(t, m, <-waitResult)
+	got := stripANSI(m.content.String(m.viewport.Width()))
+	if strings.Contains(got, "old transcript") {
+		t.Fatalf("content after settlement = %q, want old transcript cleared", got)
+	}
+	promptIdx := strings.Index(got, "/review plans/step")
+	firstIdx := strings.Index(got, "first new-turn")
+	secondIdx := strings.Index(got, "second new-turn")
+	if promptIdx < 0 || firstIdx < 0 || secondIdx < 0 {
+		t.Fatalf("content after settlement = %q, want prompt and deferred events", got)
+	}
+	if promptIdx > firstIdx || firstIdx > secondIdx {
+		t.Fatalf("content after settlement = %q, want prompt then deferred events in order", got)
+	}
+	if !m.enabledSkills["review"] || m.input.Value() != "" {
+		t.Fatalf("post-settlement UI: enabledSkills=%v input=%q", m.enabledSkills, m.input.Value())
 	}
 }
 
@@ -127,18 +204,18 @@ func TestWorkflowHandoffStaleAndDuplicateSettlementIgnored(t *testing.T) {
 	if ctrl.countByType(interactive.ClearConversation{}) != 2 || ctrl.countSubmitPrompt() != 2 {
 		t.Fatal("duplicate settlement repeated clear or launch")
 	}
+	if got := ctrl.settleCallsSnapshot(); len(got) != 2 {
+		t.Fatalf("settlement calls = %d, want 2", len(got))
+	}
 }
 
 func TestWorkflowHandoffWaitRefusalDoesNotLaunch(t *testing.T) {
 	t.Parallel()
 	ctrl := &blockedWorkflowHandoffController{testController: testController{config: workflowHandoffConfig()}, entered: make(chan struct{}, 1), release: make(chan struct{}), waitFalse: true}
 	m := handoffAcceptedModel(t, ctrl, "")
-	waitCmd := m.applyEvent(output.NewStopReasonEvent(1, "workflow_handoff", nil))
-	result := make(chan tea.Msg, 1)
-	go func() { result <- waitCmd() }()
-	<-ctrl.entered
+	waitResult := startBlockedWorkflowHandoffSettlement(t, m, ctrl)
 	close(ctrl.release)
-	m = updateModel(t, m, <-result)
+	m = updateModel(t, m, <-waitResult)
 	if ctrl.countSubmitPrompt() != 0 || ctrl.countByType(interactive.ClearConversation{}) != 0 || m.pendingWorkflowHandoffLaunch != nil {
 		t.Fatal("WaitRuns refusal cleared or launched")
 	}
@@ -152,42 +229,16 @@ func TestWorkflowHandoffWaitRefusalDoesNotLaunch(t *testing.T) {
 
 func TestWorkflowHandoffOneshotRefusalDoesNotClear(t *testing.T) {
 	t.Parallel()
-	ctrl := &testController{config: workflowHandoffConfig()}
+	ctrl := &oneshotRefusingWorkflowHandoffController{testController: testController{config: workflowHandoffConfig()}}
 	m := handoffAcceptedModel(t, ctrl, "selected")
 	m.oneshotRunning = true
 	m = settleMessage(t, m)
 	if ctrl.countByType(interactive.ClearConversation{}) != 0 || len(ctrl.switchModelActions()) != 0 || ctrl.countSubmitPrompt() != 0 || !strings.Contains(m.content.String(m.viewport.Width()), "oneshot is active") {
 		t.Fatal("oneshot handoff refusal cleared, switched, launched, or omitted error")
 	}
-}
-
-func TestWorkflowHandoffSelectedModelNeedsConfigCapability(t *testing.T) {
-	t.Parallel()
-	ctrl := &waiterOnlyWorkflowHandoffController{}
-	m := handoffAcceptedModel(t, ctrl, "selected")
-	m = settleMessage(t, m)
-	if ctrl.clears != 0 || ctrl.switches != 0 || ctrl.prompts != 0 || !strings.Contains(m.content.String(m.viewport.Width()), "config unavailable") {
-		t.Fatal("missing config capability allowed clear/switch/launch")
+	if !strings.Contains(m.content.String(m.viewport.Width()), "old transcript") || m.input.Value() != "/review plans/step" {
+		t.Fatalf("oneshot refusal did not preserve transcript and composer: input=%q", m.input.Value())
 	}
-}
-
-type waiterOnlyWorkflowHandoffController struct {
-	clears   int
-	switches int
-	prompts  int
-}
-
-func (*waiterOnlyWorkflowHandoffController) WaitRuns(context.Context) bool { return true }
-func (c *waiterOnlyWorkflowHandoffController) Handle(_ context.Context, action interactive.Action) error {
-	switch action.(type) {
-	case interactive.ClearConversation:
-		c.clears++
-	case interactive.SwitchModel:
-		c.switches++
-	case interactive.SubmitPrompt:
-		c.prompts++
-	}
-	return nil
 }
 
 func TestWorkflowHandoffClearRefusalPreservesState(t *testing.T) {
@@ -201,19 +252,22 @@ func TestWorkflowHandoffClearRefusalPreservesState(t *testing.T) {
 	if !strings.Contains(m.content.String(m.viewport.Width()), "old transcript") || m.fileHistory[0] != "recent" || len(m.imageMarkers) != 1 || m.recorder.SessionReport().Requests != 1 {
 		t.Fatal("refused clear changed preserved state")
 	}
+	if !strings.Contains(m.content.String(m.viewport.Width()), "clear refused") {
+		t.Fatal("clear refusal not visible")
+	}
 	if m.input.Value() != "/review plans/step" || ctrl.countSubmitPrompt() != 0 || ctrl.countByType(interactive.ClearConversation{}) != 1 {
 		t.Fatalf("clear refusal state: composer=%q prompts=%d clears=%d content=%q", m.input.Value(), ctrl.countSubmitPrompt(), ctrl.countByType(interactive.ClearConversation{}), m.content.String(m.viewport.Width()))
 	}
 }
 
-func TestWorkflowHandoffMissingWaiterRefusesBeforeAccept(t *testing.T) {
+func TestWorkflowHandoffMissingSettlementCapabilityRefusesBeforeAccept(t *testing.T) {
 	t.Parallel()
 	ctrl := &clearTransactionController{}
 	m := newModel(Config{Controller: ctrl}, nil)
 	m.workflowHandoff = openWorkflowHandoffModal(80, 24, output.WorkflowHandoffEvent{Next: "review"}, interactive.WorkflowHandoffModelSelection{})
 	m.acceptWorkflowHandoff()
-	if !m.workflowHandoff.IsOpen() || ctrl.calls != 0 || !strings.Contains(m.content.String(m.viewport.Width()), "requires a run waiter") {
-		t.Fatalf("missing waiter refusal: modal=%v calls=%d content=%q", m.workflowHandoff.IsOpen(), ctrl.calls, m.content.String(m.viewport.Width()))
+	if !m.workflowHandoff.IsOpen() || ctrl.calls != 0 || !strings.Contains(m.content.String(m.viewport.Width()), "settlement-capable controller") {
+		t.Fatalf("missing capability refusal: modal=%v calls=%d content=%q", m.workflowHandoff.IsOpen(), ctrl.calls, m.content.String(m.viewport.Width()))
 	}
 }
 
@@ -224,14 +278,43 @@ func TestWorkflowHandoffInvalidModelDoesNotClear(t *testing.T) {
 	if ctrl.countByType(interactive.ClearConversation{}) != 0 || len(ctrl.switchModelActions()) != 0 || ctrl.countSubmitPrompt() != 0 || m.primaryModel != "current" || !strings.Contains(m.content.String(m.viewport.Width()), "invalid selected handoff model") {
 		t.Fatalf("invalid-model outcome: clears=%d switches=%v prompts=%d model=%s content=%q", ctrl.countByType(interactive.ClearConversation{}), ctrl.switchModelActions(), ctrl.countSubmitPrompt(), m.primaryModel, m.content.String(m.viewport.Width()))
 	}
+	if !strings.Contains(m.content.String(m.viewport.Width()), "old transcript") || m.input.Value() != "/review plans/step" {
+		t.Fatalf("invalid model did not preserve transcript and restore composer: input=%q", m.input.Value())
+	}
+	if got := ctrl.settleCallsSnapshot(); len(got) != 1 {
+		t.Fatalf("settlement calls = %#v, want one", got)
+	}
 }
 
 func TestWorkflowHandoffUnexpectedSwitchFailureReportsPartialClear(t *testing.T) {
 	t.Parallel()
 	ctrl := &testController{config: workflowHandoffConfig(), switchModelErr: errors.New("switch rejected")}
-	m := settleMessage(t, handoffAcceptedModel(t, ctrl, "selected"))
+	m := handoffAcceptedModel(t, ctrl, "selected")
+	m.input.SetValue("old draft")
+	m = settleMessage(t, m)
 	if ctrl.countByType(interactive.ClearConversation{}) != 1 || len(ctrl.switchModelActions()) != 1 || ctrl.countSubmitPrompt() != 0 || m.primaryModel != "current" || !strings.Contains(m.content.String(m.viewport.Width()), "conversation was cleared") {
 		t.Fatalf("switch-failure outcome: clears=%d switches=%v prompts=%d model=%s content=%q", ctrl.countByType(interactive.ClearConversation{}), ctrl.switchModelActions(), ctrl.countSubmitPrompt(), m.primaryModel, m.content.String(m.viewport.Width()))
+	}
+	if strings.Contains(m.content.String(m.viewport.Width()), "old transcript") || m.input.Value() != "" {
+		t.Fatalf("cleared outcome did not reset UI: input=%q content=%q", m.input.Value(), m.content.String(m.viewport.Width()))
+	}
+}
+
+func TestWorkflowHandoffLaunchFailureAfterClearResetsUI(t *testing.T) {
+	t.Parallel()
+	ctrl := &testController{config: workflowHandoffConfig(), err: errors.New("launch rejected")}
+	m := handoffAcceptedModelFor(t, ctrl, "", "do the next thing")
+	m.input.SetValue("old draft")
+	m = settleMessage(t, m)
+	got := m.content.String(m.viewport.Width())
+	if strings.Contains(got, "old transcript") || m.input.Value() != "" || !strings.Contains(got, "launch rejected") {
+		t.Fatalf("launch failure after clear: input=%q content=%q", m.input.Value(), got)
+	}
+	if strings.Contains(got, "do the next thing") {
+		t.Fatalf("failed launch rendered as submitted prompt: %q", got)
+	}
+	if ctrl.countByType(interactive.ClearConversation{}) != 1 {
+		t.Fatalf("clear count = %d, want one", ctrl.countByType(interactive.ClearConversation{}))
 	}
 }
 
@@ -240,10 +323,7 @@ func TestWorkflowHandoffCancellationInvalidatesWait(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			ctrl := &blockedWorkflowHandoffController{testController: testController{config: workflowHandoffConfig()}, entered: make(chan struct{}, 1), release: make(chan struct{})}
 			m := handoffAcceptedModel(t, ctrl, "")
-			waitCmd := m.applyEvent(output.NewStopReasonEvent(1, "workflow_handoff", nil))
-			result := make(chan tea.Msg, 1)
-			go func() { result <- waitCmd() }()
-			<-ctrl.entered
+			waitResult := startBlockedWorkflowHandoffSettlement(t, m, ctrl)
 			switch name {
 			case "interrupt":
 				m.executeInterruptAction()
@@ -254,13 +334,18 @@ func TestWorkflowHandoffCancellationInvalidatesWait(t *testing.T) {
 			case "error stop":
 				m.applyEvent(output.NewStopReasonEvent(2, "error", errors.New("driver error")))
 			}
+			var settled tea.Msg
 			select {
-			case <-result:
+			case settled = <-waitResult:
 			case <-time.After(time.Second):
 				t.Fatal("cancel did not unblock WaitRuns")
 			}
 			if m.pendingWorkflowHandoffLaunch != nil || ctrl.countSubmitPrompt() != 0 || ctrl.countByType(interactive.ClearConversation{}) != 0 {
 				t.Fatal("cancelled handoff retained launch or mutated session")
+			}
+			m = updateModel(t, m, settled)
+			if m.pendingWorkflowHandoffLaunch != nil || ctrl.countSubmitPrompt() != 0 || ctrl.countByType(interactive.ClearConversation{}) != 0 {
+				t.Fatal("stale settlement mutated session or restored launch")
 			}
 		})
 	}

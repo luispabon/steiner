@@ -58,12 +58,9 @@ type approvalState struct {
 }
 
 type workflowHandoffLaunch struct {
-	next       string
-	target     string
-	submission string
-	modelAlias string
-	waiting    bool
-	cancel     context.CancelFunc
+	interactive.WorkflowHandoffLaunch
+	waiting bool
+	cancel  context.CancelFunc
 }
 
 type tickMsg struct{}
@@ -333,6 +330,10 @@ type Model struct {
 
 	composerBlinkOn  bool
 	composerBlinking bool
+
+	// workflowHandoffDeferredEvents holds runtime events received while the
+	// shared handoff settlement command is in flight.
+	workflowHandoffDeferredEvents []output.Event
 
 	lastCursorLine int
 	lastCursorCol  int
