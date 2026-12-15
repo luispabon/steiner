@@ -21,8 +21,14 @@ import (
 func TestProtocolHandoffSettlementFailureResolvesPrompt(t *testing.T) {
 	root := raceSingleRoot(t)
 	client := newWiringClient()
-	client.setPermission(func(context.Context, sdk.RequestPermissionRequest) (sdk.RequestPermissionResponse, error) {
-		return trustSelectedResponse(string(handoffAllowProposedOption)), nil
+	recorderReady := make(chan struct{})
+	client.setPermission(func(ctx context.Context, _ sdk.RequestPermissionRequest) (sdk.RequestPermissionResponse, error) {
+		select {
+		case <-recorderReady:
+			return trustSelectedResponse(string(handoffAllowProposedOption)), nil
+		case <-ctx.Done():
+			return sdk.RequestPermissionResponse{}, ctx.Err()
+		}
 	})
 	lives := make(chan *wiringLive, 1)
 	runStarts := make(chan int, 4)
@@ -62,6 +68,7 @@ func TestProtocolHandoffSettlementFailureResolvesPrompt(t *testing.T) {
 	live := awaitPromptValue(t, lives, "live build")
 	proto := raceLookupProtocol(t, conn, sess.SessionId)
 	rec := wiringInstallRecorder(proto, live.live)
+	close(recorderReady)
 	if got := awaitPromptValue(t, runStarts, "first run start"); got != 1 {
 		t.Fatalf("first run call = %d, want 1", got)
 	}
