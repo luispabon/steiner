@@ -48,6 +48,21 @@ func sessionNotFoundError(id string) *sdk.RequestError {
 	}
 }
 
+// unknownSessionError reports a session id the registry does not hold. A child
+// session is live but is configured, closed and loaded only through its parent,
+// so its id gets -32600 naming the parent instead of -32002.
+func (c *connection) unknownSessionError(id string) *sdk.RequestError {
+	proto, ok := c.registry.childOwner(id)
+	if !ok {
+		return sessionNotFoundError(id)
+	}
+	return sdk.NewInvalidRequest(map[string]any{
+		"error":           "session is a child sub-agent session; address its parent session instead",
+		"sessionId":       id,
+		"parentSessionId": proto.sessionID,
+	})
+}
+
 func sessionConflictError(id, reason string) *sdk.RequestError {
 	return sdk.NewInvalidRequest(map[string]any{"error": reason, "sessionId": id})
 }
@@ -159,7 +174,7 @@ func (c *connection) CloseSession(ctx context.Context, params sdk.CloseSessionRe
 	}
 	sess, ok := c.registry.lookup(id)
 	if !ok {
-		return sdk.CloseSessionResponse{}, sessionNotFoundError(id)
+		return sdk.CloseSessionResponse{}, c.unknownSessionError(id)
 	}
 	return c.closeSession(ctx, sess, sessionCloseTimeout)
 }
@@ -277,7 +292,7 @@ func (c *connection) SetSessionTitle(ctx context.Context, params sdk.SetSessionT
 	}
 	sess, ok := c.registry.lookup(id)
 	if !ok {
-		return sdk.SetSessionTitleResponse{}, sessionNotFoundError(id)
+		return sdk.SetSessionTitleResponse{}, c.unknownSessionError(id)
 	}
 	host, hasHost := sess.setTitleBeforeHost(title)
 	if hasHost {

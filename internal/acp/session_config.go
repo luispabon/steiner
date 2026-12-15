@@ -44,7 +44,7 @@ func (c *connection) SetSessionConfigOption(ctx context.Context, params sdk.SetS
 	}
 	sess, ok := c.registry.lookup(id)
 	if !ok {
-		return sdk.SetSessionConfigOptionResponse{}, sessionNotFoundError(id)
+		return sdk.SetSessionConfigOptionResponse{}, c.unknownSessionError(id)
 	}
 	options, err := c.applySessionConfigOption(ctx, sess, configID, value)
 	if err != nil {
@@ -68,7 +68,7 @@ func (c *connection) SetSessionMode(ctx context.Context, params sdk.SetSessionMo
 	}
 	sess, ok := c.registry.lookup(id)
 	if !ok {
-		return sdk.SetSessionModeResponse{}, sessionNotFoundError(id)
+		return sdk.SetSessionModeResponse{}, c.unknownSessionError(id)
 	}
 	if _, err := c.applySessionConfigOption(ctx, sess, configOptionMode, sdk.SessionConfigValueId(params.ModeId)); err != nil {
 		return sdk.SetSessionModeResponse{}, err

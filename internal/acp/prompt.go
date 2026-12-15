@@ -74,6 +74,8 @@ type sessionProtocol struct {
 	handoff   *handoffBridge
 	sink      *updateSink
 	live      atomic.Pointer[sessionActions]
+
+	delegations *delegationTracker
 }
 
 // ensurePromptProtocol publishes the session's prompt controller and ordered
@@ -107,6 +109,11 @@ func (s *acpSession) ensurePromptProtocol(c *connection) (*sessionProtocol, erro
 		logger:    logger,
 		session:   s,
 	}
+	proto.delegations = newDelegationTracker(delegationTrackerOptions{
+		parentSessionID: s.id,
+		threadID:        s.id,
+		caps:            caps,
+	})
 	proto.own = newPromptOwnership(promptOwnershipConfig{
 		deferActivation: true,
 		withdraw: func(id string) bool {
@@ -139,6 +146,11 @@ func (s *acpSession) ensurePromptProtocol(c *connection) (*sessionProtocol, erro
 			return proto.handleAction(ctx, approval)
 		},
 		Logger: logger,
+		SessionIDFor: func(agentID string) string {
+			// An unannounced child yields "", which the bridge routes to the parent.
+			id, _ := proto.delegations.childTarget(agentID)
+			return id
+		},
 	})
 	proto.handoff = newHandoffBridge(handoffBridgeOptions{
 		Ctx:                 proto.ctx,
@@ -160,8 +172,10 @@ func (s *acpSession) ensurePromptProtocol(c *connection) (*sessionProtocol, erro
 		caps:           caps,
 		title:          s.titleValue,
 		onEvent:        proto.observeEvent,
+		onScopedEvent:  proto.observeScopedEvent,
 		initialTitle:   s.title,
 		suppressReplay: s.suppressHostReplay,
+		delegations:    proto.delegations,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("create session update sink: %w", err)
@@ -227,6 +241,12 @@ func (p *sessionProtocol) observeEvent(ev output.Event) {
 	if configRefreshEvent(ev) {
 		p.refreshConfigOptions()
 	}
+}
+
+// observeScopedEvent gives child-scoped events to the permission bridge. Only
+// approval requests act on them; the delegation tracker takes the rest.
+func (p *sessionProtocol) observeScopedEvent(ev output.Event) {
+	p.perm.observe(ev)
 }
 
 // configRefreshEvent reports output events that can change an agent-initiated
@@ -379,6 +399,9 @@ func (c *connection) Prompt(ctx context.Context, params sdk.PromptRequest) (sdk.
 	}
 	sess, ok := c.registry.lookup(id)
 	if !ok {
+		if proto, isChild := c.registry.childOwner(id); isChild {
+			return sdk.PromptResponse{}, proto.delegations.childPromptError(id)
+		}
 		return sdk.PromptResponse{}, sessionNotFoundError(id)
 	}
 
@@ -508,10 +531,11 @@ func runProtocolControlCommand(ctx context.Context, sess *acpSession, proto *ses
 // Cancel applies session/cancel as the ownership controller cutoff. Entry
 // contexts carry the trust cancellation for the first-prompt bootstrap, so no
 // blanket bootstrap trust cancel can hit a prompt admitted after the cutoff.
-// Unknown sessions are harmless.
-func (c *connection) Cancel(_ context.Context, params sdk.CancelNotification) error {
+// A child session id cancels only its delegate. Unknown sessions are harmless.
+func (c *connection) Cancel(ctx context.Context, params sdk.CancelNotification) error {
 	sess, ok := c.registry.lookup(string(params.SessionId))
 	if !ok {
+		c.cancelChildSession(ctx, string(params.SessionId))
 		return nil
 	}
 	proto := sess.protocolSnapshot()
@@ -520,6 +544,22 @@ func (c *connection) Cancel(_ context.Context, params sdk.CancelNotification) er
 	}
 	proto.own.cancel()
 	return nil
+}
+
+// cancelChildSession dispatches session/cancel for a child session as a delegate
+// cancel of its agent. Dispatch errors are logged because cancel has no reply.
+func (c *connection) cancelChildSession(ctx context.Context, id string) {
+	proto, ok := c.registry.childOwner(id)
+	if !ok {
+		return
+	}
+	cancel, ok := proto.delegations.cancelChild(id)
+	if !ok {
+		return
+	}
+	if err := proto.handleAction(ctx, cancel); err != nil {
+		proto.logger.Debug("acp child session cancel failed", "session_id", proto.sessionID, "error", err)
+	}
 }
 
 func pollEntryResult(entry *ownershipEntry) (promptResult, bool) {
