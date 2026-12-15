@@ -204,7 +204,7 @@ func buildRuntimeSandboxWindows(ctx context.Context, cfg *config.Config, project
 		if !cfg.Sandbox.Enabled {
 			return windowsSandboxDecision{Status: "unavailable", Detail: options.SandboxDetail}, nil
 		}
-		decision, err := startWindowsRuntimeSandbox(ctx, cfg, projectRoot, workDir, userHome, options.SandboxScope, true, startup)
+		decision, err := startWindowsRuntimeSandbox(ctx, cfg, projectRoot, workDir, userHome, options, true, startup)
 		if err != nil {
 			return windowsSandboxDecision{}, err
 		}
@@ -215,7 +215,7 @@ func buildRuntimeSandboxWindows(ctx context.Context, cfg *config.Config, project
 		if !cfg.Sandbox.Enabled {
 			return windowsSandboxDecision{}, forwardedActiveError(cfg, nil)
 		}
-		decision, err := startWindowsRuntimeSandbox(ctx, cfg, projectRoot, workDir, userHome, options.SandboxScope, false, startup)
+		decision, err := startWindowsRuntimeSandbox(ctx, cfg, projectRoot, workDir, userHome, options, false, startup)
 		if err != nil {
 			return windowsSandboxDecision{}, forwardedActiveError(cfg, err)
 		}
@@ -227,7 +227,7 @@ func buildRuntimeSandboxWindows(ctx context.Context, cfg *config.Config, project
 		if !cfg.Sandbox.Enabled {
 			return windowsSandboxDecision{Status: "bypassed", Detail: cfg.Sandbox.DisabledBy}, nil
 		}
-		return startWindowsRuntimeSandbox(ctx, cfg, projectRoot, workDir, userHome, options.SandboxScope, false, startup)
+		return startWindowsRuntimeSandbox(ctx, cfg, projectRoot, workDir, userHome, options, false, startup)
 	}
 }
 
@@ -235,7 +235,7 @@ func buildRuntimeSandboxWindows(ctx context.Context, cfg *config.Config, project
 // runs Sandbox.StartWindows. A failed default discovery passes an empty path and
 // Git root so policy validation and platform verification still run; a failed
 // configured override is a hard shell.bash_path error.
-func startWindowsRuntimeSandbox(ctx context.Context, cfg *config.Config, projectRoot, workDir, userHome string, scope *sandbox.WriteScope, validateOnly bool, startup windowsSandboxStartupSeam) (windowsSandboxDecision, error) {
+func startWindowsRuntimeSandbox(ctx context.Context, cfg *config.Config, projectRoot, workDir, userHome string, options runtimeBuildOptions, validateOnly bool, startup windowsSandboxStartupSeam) (windowsSandboxDecision, error) {
 	bash, err := startup.ResolveBashLaunchInfo(cfg.Shell.BashPath)
 	if err != nil {
 		if cfg.Shell.BashPath != "" {
@@ -244,15 +244,17 @@ func startWindowsRuntimeSandbox(ctx context.Context, cfg *config.Config, project
 		bash = builtin.BashLaunchInfo{}
 	}
 	sb, err := startup.StartWindows(ctx, sandbox.WindowsStartupOptions{
-		Sandbox:      cfg.Sandbox,
-		Permissions:  cfg.Permissions,
-		ProjectRoot:  projectRoot,
-		WorkDir:      workDir,
-		UserHome:     userHome,
-		Scope:        scope,
-		BashPath:     bash.Path,
-		GitRoot:      bash.GitRoot,
-		ValidateOnly: validateOnly,
+		Sandbox:            cfg.Sandbox,
+		Permissions:        cfg.Permissions,
+		ProjectRoot:        projectRoot,
+		WorkDir:            workDir,
+		UserHome:           userHome,
+		Scope:              options.SandboxScope,
+		ExtraWritableRoots: options.ExtraRoots,
+		BlockedPaths:       cfg.Paths.BlockedPaths,
+		BashPath:           bash.Path,
+		GitRoot:            bash.GitRoot,
+		ValidateOnly:       validateOnly,
 	})
 	if err != nil {
 		if windowsStartupUnavailable(ctx, err) {
@@ -367,6 +369,10 @@ func buildRuntimeSandbox(cfg *config.Config, projectRoot, workDir, userHome stri
 	}
 
 	s := sandbox.New(cfg.Sandbox, cfg.Permissions, projectRoot, workDir, userHome, tmpDir)
+	if err := s.SetExtraWritableRoots(options.ExtraRoots, cfg.Paths.BlockedPaths); err != nil {
+		_ = s.Cleanup()
+		return nil, "", "", fmt.Errorf("sandbox setup: %w", err)
+	}
 	if err := s.LockTmpDir(); err != nil {
 		_ = s.Cleanup()
 		return nil, "", "", fmt.Errorf("sandbox setup: %w", err)

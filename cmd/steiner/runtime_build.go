@@ -106,6 +106,9 @@ type runtimeBuildOptions struct {
 	SandboxStatus    string
 	SandboxDetail    string
 	SandboxWarning   bool
+	// ExtraRoots are additional host directories the session may write. Sandbox
+	// construction validates and applies them; nil leaves the sandbox unchanged.
+	ExtraRoots []string
 	// ctx carries the run's cancellation into the Windows startup. A nil value
 	// means no caller context, so buildRuntimeSandbox uses context.Background().
 	ctx context.Context
