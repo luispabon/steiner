@@ -118,11 +118,13 @@ func (s *acpSession) setConfigOption(ctx context.Context, id sdk.SessionConfigId
 
 // applyPendingConfigOptions replays pre-host selections against the published
 // host and emits the reconciled option list when any selection was pending or
-// the reconciled list differs from what was last sent. The caller holds
-// coord.mu so host publication and config updates stay ordered.
-func (s *acpSession) applyPendingConfigOptions(ctx context.Context, coord *configOptionCoordinator, host configOptionHost, emit func([]sdk.SessionUpdate) error) error {
+// the reconciled list differs from what was last sent. It returns the ids of
+// pending selections the host no longer offers so the caller can report them.
+// The caller holds coord.mu so host publication and config updates stay
+// ordered.
+func (s *acpSession) applyPendingConfigOptions(ctx context.Context, coord *configOptionCoordinator, host configOptionHost, emit func([]sdk.SessionUpdate) error) ([]sdk.SessionConfigId, error) {
 	pending := coord.store.pendingCount() > 0
-	options, err := coord.store.applyPending(ctx, host)
+	options, dropped, err := coord.store.applyPending(ctx, host)
 	if err != nil {
 		if options = buildHostConfigOptions(host); options == nil {
 			options = coord.store.options()
@@ -132,7 +134,7 @@ func (s *acpSession) applyPendingConfigOptions(ctx context.Context, coord *confi
 	if emitErr := emitConfigUpdates(emit, updates); emitErr != nil && err == nil {
 		err = emitErr
 	}
-	return err
+	return dropped, err
 }
 
 // refreshConfigOptionUpdates recomputes the current option list from the live

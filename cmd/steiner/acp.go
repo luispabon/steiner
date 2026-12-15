@@ -104,10 +104,13 @@ func configureACPLogger(stderr io.Writer, flags *cliFlags) (*slog.Logger, func()
 }
 
 // acpLoadSkills discovers the invocable skills for an ACP session root using
-// the same roots and bundled skill set as the headless host.
+// the same roots and bundled skill set as the headless host. The config
+// argument is required by the ServerOptions.LoadSkills shape; discovery needs
+// only the root and bundled skills.
 func acpLoadSkills(ctx context.Context, root string, _ config.Config) ([]acp.SkillInfo, error) {
 	homeDir, err := os.UserHomeDir()
 	if err != nil {
+		// Missing home only drops user skill roots; project and bundled skills still load.
 		homeDir = ""
 	}
 	loaded, err := skill.Loader{

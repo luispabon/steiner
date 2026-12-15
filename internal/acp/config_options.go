@@ -129,27 +129,30 @@ func (s *configOptionStore) set(id sdk.SessionConfigId, value sdk.SessionConfigV
 }
 
 // applyPending replays the recorded selections against the built host in
-// first-set order. A selection the host no longer offers is dropped. A failed
-// switch leaves that selection and every later one pending for a retry. Wiring
-// calls it once after publishing the host build.
-func (s *configOptionStore) applyPending(ctx context.Context, host configOptionHost) ([]sdk.SessionConfigOption, error) {
+// first-set order. A selection the host no longer offers is dropped and its id
+// returned so the caller can report it. A failed switch leaves that selection
+// and every later one pending for a retry. Wiring calls it once after
+// publishing the host build.
+func (s *configOptionStore) applyPending(ctx context.Context, host configOptionHost) ([]sdk.SessionConfigOption, []sdk.SessionConfigId, error) {
 	sess, err := configOptionSession(host)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	options := buildHostConfigOptions(host)
+	var dropped []sdk.SessionConfigId
 	for {
 		id, value, ok := s.popPending()
 		if !ok {
-			return options, nil
+			return options, dropped, nil
 		}
 		if validateConfigOption(options, id, value) != nil {
+			dropped = append(dropped, id)
 			continue
 		}
 		options, err = applyConfigOptionAction(ctx, host, sess, options, id, value)
 		if err != nil {
 			s.restorePending(id, value)
-			return nil, err
+			return nil, dropped, err
 		}
 	}
 }

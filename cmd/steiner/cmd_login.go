@@ -35,13 +35,16 @@ const defaultCodexLoginTimeout = 120 * time.Second
 
 // codexLoginOptions carries the CLI-only knobs of the Codex login flow. A zero
 // value uses the defaults, so callers with no flags can pass an empty struct.
+// timeout is applied only when timeoutSet is true, so a CLI --timeout of zero
+// or less reaches context.WithTimeout unchanged.
 type codexLoginOptions struct {
-	timeout  time.Duration
-	debugURL bool
+	timeout    time.Duration
+	timeoutSet bool
+	debugURL   bool
 }
 
 func (o codexLoginOptions) effectiveTimeout() time.Duration {
-	if o.timeout <= 0 {
+	if !o.timeoutSet {
 		return defaultCodexLoginTimeout
 	}
 	return o.timeout
@@ -116,7 +119,7 @@ func newLoginCodexCommand() *cobra.Command {
 		Short: "Authenticate with OpenAI Codex via OAuth",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			return runCodexLogin(cmd.Context(), cmd.OutOrStdout(), codexLoginOptions{timeout: timeout, debugURL: debugURL})
+			return runCodexLogin(cmd.Context(), cmd.OutOrStdout(), codexLoginOptions{timeout: timeout, timeoutSet: true, debugURL: debugURL})
 		},
 	}
 

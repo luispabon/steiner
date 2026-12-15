@@ -1,10 +1,13 @@
 package acp
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 
@@ -521,9 +524,12 @@ func TestConfigOptionStoreApplyPending(t *testing.T) {
 		}
 		sess := newConfigOptionTestSession(t, cfg, nil)
 		host := &configOptionTestHost{session: sess, choices: configOptionTestChoices(), resolved: configOptionTestResolved()}
-		options, err := store.applyPending(context.Background(), host)
+		options, dropped, err := store.applyPending(context.Background(), host)
 		if err != nil {
 			t.Fatalf("apply pending: %v", err)
+		}
+		if len(dropped) != 0 {
+			t.Errorf("dropped = %v, want none", dropped)
 		}
 		if got := sess.Mode(); got != config.ExecutionModePlan {
 			t.Errorf("session mode = %q, want plan", got)
@@ -576,7 +582,7 @@ func TestConfigOptionStoreApplyPending(t *testing.T) {
 		if _, err := store.set(configOptionModel, "slow"); err != nil {
 			t.Fatalf("set model: %v", err)
 		}
-		if _, err := store.applyPending(context.Background(), host); err != nil {
+		if _, _, err := store.applyPending(context.Background(), host); err != nil {
 			t.Fatalf("apply pending: %v", err)
 		}
 		want := []string{"orchestration", "mode", "effective", "model"}
@@ -597,9 +603,12 @@ func TestConfigOptionStoreApplyPending(t *testing.T) {
 		}
 		sess := newConfigOptionTestSession(t, cfg, nil)
 		host := &configOptionTestHost{session: sess, choices: configOptionTestChoices(), resolved: configOptionTestResolved()}
-		options, err := store.applyPending(context.Background(), host)
+		options, dropped, err := store.applyPending(context.Background(), host)
 		if err != nil {
 			t.Fatalf("apply pending: %v", err)
+		}
+		if want := []sdk.SessionConfigId{configOptionModel}; !slices.Equal(dropped, want) {
+			t.Errorf("dropped = %v, want %v", dropped, want)
 		}
 		if got := sess.Mode(); got != config.ExecutionModePlan {
 			t.Errorf("session mode = %q, want plan", got)
@@ -625,7 +634,7 @@ func TestConfigOptionStoreApplyPending(t *testing.T) {
 		})
 		sess := newConfigOptionTestSession(t, hostCfg, nil)
 		host := &configOptionTestHost{session: sess, choices: configOptionTestChoices(), resolved: configOptionTestResolved()}
-		if _, err := store.applyPending(context.Background(), host); err == nil {
+		if _, _, err := store.applyPending(context.Background(), host); err == nil {
 			t.Fatal("apply pending = nil error, want switch failure")
 		}
 		if got := sess.Mode(); got != config.ExecutionModePlan {
@@ -643,13 +652,26 @@ func TestConfigOptionStoreApplyPending(t *testing.T) {
 		if _, err := store.set(configOptionModel, "slow"); err != nil {
 			t.Fatalf("set model: %v", err)
 		}
-		if _, err := store.applyPending(context.Background(), &configOptionTestHost{}); !errors.Is(err, errSessionRuntimeUnavailable) {
+		if _, _, err := store.applyPending(context.Background(), &configOptionTestHost{}); !errors.Is(err, errSessionRuntimeUnavailable) {
 			t.Fatalf("apply pending error = %v, want errSessionRuntimeUnavailable", err)
 		}
 		if want := []sdk.SessionConfigId{configOptionModel}; !slices.Equal(store.order, want) {
 			t.Errorf("pending order = %v, want %v", store.order, want)
 		}
 	})
+}
+
+func TestLogPendingConfigOptionsReportsDroppedSelection(t *testing.T) {
+	var logs bytes.Buffer
+	proto := &sessionProtocol{logger: slog.New(slog.NewTextHandler(&logs, nil))}
+	logPendingConfigOptions(proto, "sess-1", []sdk.SessionConfigId{configOptionModel}, nil)
+	out := logs.String()
+	if !strings.Contains(out, "acp dropped pending config options") {
+		t.Errorf("log output = %q, want dropped pending config options report", out)
+	}
+	if !strings.Contains(out, string(configOptionModel)) {
+		t.Errorf("log output = %q, want dropped option %q", out, configOptionModel)
+	}
 }
 
 func TestApplyConfigOptionToHost(t *testing.T) {

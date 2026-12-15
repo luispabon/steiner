@@ -57,8 +57,9 @@ func TestCodexLoginOptionsEffectiveTimeout(t *testing.T) {
 		want time.Duration
 	}{
 		{name: "zero opts use default", opts: codexLoginOptions{}, want: 120 * time.Second},
-		{name: "explicit timeout wins", opts: codexLoginOptions{timeout: 30 * time.Second}, want: 30 * time.Second},
-		{name: "negative timeout uses default", opts: codexLoginOptions{timeout: -time.Second}, want: 120 * time.Second},
+		{name: "explicit timeout wins", opts: codexLoginOptions{timeout: 30 * time.Second, timeoutSet: true}, want: 30 * time.Second},
+		{name: "explicit zero timeout is kept", opts: codexLoginOptions{timeout: 0, timeoutSet: true}, want: 0},
+		{name: "explicit negative timeout is kept", opts: codexLoginOptions{timeout: -time.Second, timeoutSet: true}, want: -time.Second},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

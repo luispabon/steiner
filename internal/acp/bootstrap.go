@@ -325,25 +325,36 @@ func (s *acpSession) publishHostBuild(ctx context.Context, build *sessionHostBui
 		build.host = host
 		build.err = nil
 		s.mu.Unlock()
-		applyErr := s.applyPendingConfigOptions(ctx, coord, host, func(updates []sdk.SessionUpdate) error {
+		dropped, applyErr := s.applyPendingConfigOptions(ctx, coord, host, func(updates []sdk.SessionUpdate) error {
 			if proto != nil {
 				proto.enqueueUpdates(updates)
 			}
 			return nil
 		})
 		coord.mu.Unlock()
-		if applyErr != nil {
-			if proto != nil {
-				proto.logger.Warn("acp apply pending config options failed", "session_id", s.id, "error", applyErr)
-			} else {
-				slog.Warn("acp apply pending config options failed", "session_id", s.id, "error", applyErr)
-			}
-		}
+		logPendingConfigOptions(proto, s.id, dropped, applyErr)
 		if proto != nil {
 			proto.publishHost(host)
 		}
 		close(build.done)
 		return
+	}
+}
+
+// logPendingConfigOptions reports pending config option replay failures and
+// selections dropped because the host no longer offers them. It uses the
+// session logger when a protocol session exists and the process default
+// otherwise.
+func logPendingConfigOptions(proto *sessionProtocol, sessionID string, dropped []sdk.SessionConfigId, err error) {
+	warn := slog.Warn
+	if proto != nil {
+		warn = proto.logger.Warn
+	}
+	if err != nil {
+		warn("acp apply pending config options failed", "session_id", sessionID, "error", err)
+	}
+	if len(dropped) > 0 {
+		warn("acp dropped pending config options", "session_id", sessionID, "option_ids", dropped)
 	}
 }
 
