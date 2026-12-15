@@ -80,6 +80,9 @@ func (c *connection) NewSession(ctx context.Context, params sdk.NewSessionReques
 			}
 			return sdk.NewSessionResponse{}, dependencyError(err.Error())
 		}
+		if err := requireAuth(sess.preConfig); err != nil {
+			return sdk.NewSessionResponse{}, err
+		}
 		sess.setPublishedSkills(c.loadSessionSkills(ctx, sess))
 		err = c.registry.insert(sess)
 		if err == nil {
