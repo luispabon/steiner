@@ -599,6 +599,43 @@ func TestBootstrapRPCError(t *testing.T) {
 	})
 }
 
+func TestRedactCredentialsJWT(t *testing.T) {
+	const jwt = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIiwibmFtZSI6IkpvaG4gRG9lIn0.SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c"
+	tests := []struct {
+		name string
+		in   string
+		want string
+	}{
+		{
+			name: "config path with invalid value passes through",
+			in:   "providers.openai_compat.base_url: invalid",
+			want: "providers.openai_compat.base_url: invalid",
+		},
+		{
+			name: "config path required message passes through",
+			in:   "models.profiles.work_profile.default_model is required",
+			want: "models.profiles.work_profile.default_model is required",
+		},
+		{
+			name: "three-segment dotted name without eyJ passes through",
+			in:   "abcdefgh.ijklmnop.qrstuvwx",
+			want: "abcdefgh.ijklmnop.qrstuvwx",
+		},
+		{
+			name: "realistic jwt is redacted",
+			in:   "browser flow failed for " + jwt,
+			want: "browser flow failed for [redacted]",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := redactCredentials(tt.in); got != tt.want {
+				t.Errorf("redactCredentials(%q) = %q, want %q", tt.in, got, tt.want)
+			}
+		})
+	}
+}
+
 func requireBootstrapRPCError(t *testing.T, err error, wantCode int) *sdk.RequestError {
 	t.Helper()
 	var reqErr *sdk.RequestError
