@@ -176,6 +176,31 @@ func TestServeRejectsRequestsBeforeInitialize(t *testing.T) {
 	}
 }
 
+func TestServeClosesSessionsDuringPanicUnwind(t *testing.T) {
+	host := &testSessionHost{}
+	srv := NewServer(ServerOptions{})
+	srv.onConnection = func(conn *connection) {
+		desc := &acpSession{id: "panic-session"}
+		desc.setHost(host)
+		if err := conn.registry.insert(desc); err != nil {
+			t.Fatalf("insert session: %v", err)
+		}
+		panic("serve panic")
+	}
+
+	var recovered any
+	func() {
+		defer func() { recovered = recover() }()
+		_ = srv.Serve(context.Background(), strings.NewReader(""), io.Discard)
+	}()
+	if recovered != "serve panic" {
+		t.Fatalf("Serve panic = %v, want %q", recovered, "serve panic")
+	}
+	if got := host.closes.Load(); got != 1 {
+		t.Errorf("host Close calls after Serve panic = %d, want 1", got)
+	}
+}
+
 func TestServeReturnsContextCauseOnCancel(t *testing.T) {
 	client, cancel, serveDone := startPipeServer(t, ServerOptions{Version: "9.9.9-test"})
 

@@ -54,12 +54,15 @@ func (s *Server) Serve(ctx context.Context, in io.Reader, out io.Writer) error {
 	logger := s.log()
 	hostCtx, cancelHost := context.WithCancelCause(context.WithoutCancel(ctx))
 	conn := &connection{server: s, hostCtx: hostCtx}
+	defer func() {
+		conn.closeAll(ctx)
+		cancelHost(context.Canceled)
+	}()
 	if s.onConnection != nil {
 		s.onConnection(conn)
 	}
 	peer, err := newAgentConnection(conn, in, out, logger, conn.attachClient)
 	if err != nil {
-		cancelHost(context.Canceled)
 		return err
 	}
 	defer func() { _ = peer.Close() }()
@@ -78,8 +81,6 @@ func (s *Server) Serve(ctx context.Context, in io.Reader, out io.Writer) error {
 			serveErr = err
 		}
 	}
-	conn.closeAll(ctx)
-	cancelHost(context.Canceled)
 	return serveErr
 }
 
