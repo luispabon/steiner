@@ -11,7 +11,9 @@ import (
 )
 
 type mutatePlanner struct {
-	env     Env
+	env Env
+	// ctx is the request context; nil only in direct test planners.
+	ctx     context.Context
 	states  map[string]*mutateFileState
 	result  MutateResult
 	applied int
@@ -40,6 +42,15 @@ type mutateFileState struct {
 	content        []byte
 	touched        bool
 	needsParent    bool
+	// hooked reports whether FileReader supplied the planned bytes. Hook
+	// bytes are the planning and committer view; a hooked state that commits
+	// locally snapshots disk bytes separately for rollback.
+	hooked bool
+	// localIntent is set once a delete or move touches the state, and
+	// contentIntent once a create, write or replace does, so mixed chains on
+	// one hook-routed path can be rejected.
+	localIntent   bool
+	contentIntent bool
 }
 
 // errMutateFatal marks a stateFor I/O failure (stat or read) that must abort
@@ -219,22 +230,31 @@ func (p *mutatePlanner) planOperation(index int, op MutateOperation) error {
 		return err
 	}
 	opType := strings.TrimSpace(op.Type)
+	if err := p.checkOperationConflict(index, op, opType); err != nil {
+		return err
+	}
+	var err error
 	switch opType {
 	case "create":
-		return p.planCreate(index, op)
+		err = p.planCreate(index, op)
 	case "write":
-		return p.planWrite(index, op)
+		err = p.planWrite(index, op)
 	case "replace":
-		return p.planReplace(index, op)
+		err = p.planReplace(index, op)
 	case "delete_file":
-		return p.planDelete(index, op)
+		err = p.planDelete(index, op)
 	case "move":
-		return p.planMove(index, op)
+		err = p.planMove(index, op)
 	case "":
 		return fmt.Errorf("mutate: operation %d: type is required; valid types: %s", index, strings.Join(validOpTypes, ", "))
 	default:
 		return fmt.Errorf("mutate: operation %d: unsupported type %q; valid types: %s", index, op.Type, strings.Join(validOpTypes, ", "))
 	}
+	if err != nil {
+		return err
+	}
+	p.markOperationIntent(op, opType)
+	return nil
 }
 
 func (p *mutatePlanner) verifyFileHash(index int, opType string, state *mutateFileState, fileHash string) error {
@@ -270,7 +290,7 @@ func (p *mutatePlanner) verifyObserved(index int, state *mutateFileState, fileHa
 }
 
 func (p *mutatePlanner) textState(index int, opType, path string) (*mutateFileState, error) {
-	state, err := p.stateFor(path)
+	state, err := p.stateFor(path, stateIntentContent)
 	if err != nil {
 		return nil, fmt.Errorf("mutate: operation %d %s: %w", index, opType, err)
 	}
@@ -286,7 +306,7 @@ func (p *mutatePlanner) textState(index int, opType, path string) (*mutateFileSt
 	return state, nil
 }
 
-func (p *mutatePlanner) stateFor(rawPath string) (*mutateFileState, error) {
+func (p *mutatePlanner) stateFor(rawPath string, intent mutateStateIntent) (*mutateFileState, error) {
 	absPath, err := p.resolvePath(rawPath)
 	if err != nil {
 		return nil, err
@@ -307,10 +327,11 @@ func (p *mutatePlanner) stateFor(rawPath string) (*mutateFileState, error) {
 		state.isDir = info.IsDir()
 		state.originalMode = info.Mode().Perm()
 		if !info.IsDir() {
-			content, readErr := p.readStateContent(absPath, info.Mode())
+			content, hooked, readErr := p.readStateContent(state, info.Mode(), intent)
 			if readErr != nil {
 				return nil, fmt.Errorf("read %q: %w: %w", state.displayPath, errMutateFatal, readErr)
 			}
+			state.hooked = hooked
 			state.original = append([]byte(nil), content...)
 			state.content = append([]byte(nil), content...)
 		}
@@ -321,24 +342,6 @@ func (p *mutatePlanner) stateFor(rawPath string) (*mutateFileState, error) {
 	}
 	p.states[absPath] = state
 	return state, nil
-}
-
-// readStateContent returns the pre-call bytes for an existing non-directory
-// file, using env.FileReader for regular files when it handles the path. A
-// reader error propagates without falling back to local disk.
-func (p *mutatePlanner) readStateContent(path string, mode os.FileMode) ([]byte, error) {
-	if p.env.FileReader != nil && mode.IsRegular() {
-		// planner.run does not take a context yet; the commit-routing follow-up
-		// threads the request context through.
-		content, handled, err := p.env.FileReader.ReadFile(context.Background(), path)
-		if err != nil {
-			return nil, err
-		}
-		if handled {
-			return content, nil
-		}
-	}
-	return os.ReadFile(path)
 }
 
 // resolveSymlink records the write target of state.path when it is a symlink.

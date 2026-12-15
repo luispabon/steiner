@@ -12,7 +12,7 @@ const mutateContextRadius = 2
 const mutateContextMaxLines = 7
 
 func (p *mutatePlanner) planCreate(index int, op MutateOperation) error {
-	state, err := p.stateFor(op.Path)
+	state, err := p.stateFor(op.Path, stateIntentContent)
 	if err != nil {
 		return fmt.Errorf("mutate: operation %d create: %w", index, err)
 	}
@@ -37,7 +37,7 @@ func (p *mutatePlanner) planCreate(index int, op MutateOperation) error {
 }
 
 func (p *mutatePlanner) planWrite(index int, op MutateOperation) error {
-	state, err := p.stateFor(op.Path)
+	state, err := p.stateFor(op.Path, stateIntentContent)
 	if err != nil {
 		return fmt.Errorf("mutate: operation %d write: %w", index, err)
 	}
@@ -105,7 +105,7 @@ func (p *mutatePlanner) planReplace(index int, op MutateOperation) error {
 }
 
 func (p *mutatePlanner) planDelete(index int, op MutateOperation) error {
-	state, err := p.stateFor(op.Path)
+	state, err := p.stateFor(op.Path, stateIntentLocal)
 	if err != nil {
 		return fmt.Errorf("mutate: operation %d delete_file: %w", index, err)
 	}
@@ -126,7 +126,7 @@ func (p *mutatePlanner) planDelete(index int, op MutateOperation) error {
 }
 
 func (p *mutatePlanner) planMove(index int, op MutateOperation) error {
-	from, err := p.stateFor(op.From)
+	from, err := p.stateFor(op.From, stateIntentLocal)
 	if err != nil {
 		return fmt.Errorf("mutate: operation %d move: from: %w", index, err)
 	}
@@ -139,7 +139,7 @@ func (p *mutatePlanner) planMove(index int, op MutateOperation) error {
 	if err := p.verifyFileHash(index, "move", from, op.FileHash); err != nil {
 		return err
 	}
-	to, err := p.stateFor(op.To)
+	to, err := p.stateFor(op.To, stateIntentLocal)
 	if err != nil {
 		return fmt.Errorf("mutate: operation %d move: to: %w", index, err)
 	}
@@ -151,6 +151,7 @@ func (p *mutatePlanner) planMove(index int, op MutateOperation) error {
 	}
 	to.exists = true
 	to.isDir = false
+	// Move is local, so both states were loaded from disk, not the reader.
 	to.content = append([]byte(nil), from.content...)
 	to.touched = true
 	to.originalMode = from.originalMode
