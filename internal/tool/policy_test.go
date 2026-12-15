@@ -1495,9 +1495,12 @@ func TestPathPolicy_ExtraRootsCanonicalization(t *testing.T) {
 	mustSymlink(t, regularFile, fileLink)
 
 	// A relative path that would exist if anchored to the process cwd must
-	// still be rejected.
-	t.Chdir(filepath.Dir(extra))
-	relative := filepath.Base(extra)
+	// still be rejected. Use a directory distinct from every accepted root.
+	relativeDir := t.TempDir()
+	relativeResolved := mustEvalSymlinks(t, relativeDir)
+	t.Chdir(filepath.Dir(relativeDir))
+	relative := filepath.Base(relativeDir)
+	relativeTarget := filepath.Join(relativeResolved, "file.txt")
 
 	roots := []string{
 		extra,
@@ -1519,6 +1522,11 @@ func TestPathPolicy_ExtraRootsCanonicalization(t *testing.T) {
 	if len(got) != 1 || got[0] != extraResolved {
 		t.Fatalf("ExtraRoots() = %q, want [%q]", got, extraResolved)
 	}
+	for _, root := range got {
+		if root == relativeResolved {
+			t.Fatalf("ExtraRoots() = %q, relative root %q must be rejected", got, relativeResolved)
+		}
+	}
 	if got := NewPathPolicy(root, config.PathsConfig{}).ExtraRoots(); got != nil {
 		t.Fatalf("ExtraRoots() on base policy = %q, want nil", got)
 	}
@@ -1537,7 +1545,7 @@ func TestPathPolicy_ExtraRootsCanonicalization(t *testing.T) {
 	if !errors.As(err, &policyErr) || !policyErr.Promptable {
 		t.Fatalf("ResolvePath(%q) error = %v, want promptable outside-root error", sibling, err)
 	}
-	for _, dropped := range []string{regularFile, fileLink} {
+	for _, dropped := range []string{regularFile, fileLink, relativeTarget} {
 		_, err := policy.ResolvePath(dropped, true)
 		var policyErr *PathPolicyError
 		if !errors.As(err, &policyErr) || !policyErr.Promptable {
