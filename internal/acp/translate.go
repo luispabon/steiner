@@ -67,6 +67,13 @@ type updateSink struct {
 	// Owned by the sender goroutine.
 	translator eventTranslation
 	lastTitle  string
+
+	// diffContent maps a tool call id to diff content already sent for it so
+	// the completed update can resend it. Guarded by diffMu because the diff
+	// observer records from the tool goroutine while the sender goroutine
+	// consumes it on completion.
+	diffMu      sync.Mutex
+	diffContent map[sdk.ToolCallId][]sdk.ToolCallContent
 }
 
 var _ output.EventSink = (*updateSink)(nil)
@@ -124,6 +131,7 @@ func (s *updateSink) emitUpdate(update sdk.SessionUpdate) {
 		return
 	}
 	out := update
+	s.trackDiffContent(&out)
 	s.enqueue(updateQueueItem{update: &out})
 }
 
@@ -258,7 +266,7 @@ func (s *updateSink) processEvent(event output.Event) {
 		return
 	}
 	if update, ok := translateToolEvent(event); ok {
-		s.sendUpdate(update)
+		s.sendUpdate(s.attachDiffContent(update))
 	}
 	for _, update := range s.translator.translate(event, s.caps) {
 		s.sendUpdate(update)

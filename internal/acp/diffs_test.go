@@ -2,11 +2,14 @@ package acp
 
 import (
 	"context"
+	"fmt"
 	"strings"
+	"sync"
 	"testing"
 
 	sdk "github.com/caelis-labs/acp-go-sdk"
 
+	"github.com/luispabon/steiner/internal/output"
 	"github.com/luispabon/steiner/internal/tool/builtin"
 )
 
@@ -238,6 +241,100 @@ func TestDiffObserverEmptyChangesSendNoUpdate(t *testing.T) {
 		if len(recorder.updates) != 0 {
 			t.Fatalf("updates = %#v, want none", recorder.updates)
 		}
+	}
+}
+
+func TestUpdateSinkCompletionKeepsDiffContent(t *testing.T) {
+	tests := []struct {
+		name     string
+		result   string
+		wantText bool
+	}{
+		{name: "with result text", result: "applied 1 operation", wantText: true},
+		{name: "without result text", result: "", wantText: false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			client := &fakeUpdateClient{}
+			sink := newTestUpdateSink(t, updateSinkOptions{client: client})
+			observer := newDiffObserver(diffObserverOptions{sender: sink})
+			observer.FilesChanged(context.Background(), "call-1", []builtin.FileChange{{
+				Path: "/repo/edit.txt", Op: builtin.FileChangeOp("modify"),
+				OldText: "before\n", NewText: "after\n", OldExists: true, NewExists: true,
+			}})
+			sink.Emit(output.NewToolCallFinishedEvent(1, "mutate", "call-1", tt.result, nil))
+			flushUpdateSink(t, sink)
+
+			notifications := client.recorded()
+			if len(notifications) != 2 {
+				t.Fatalf("updates = %d, want 2", len(notifications))
+			}
+			assertToolCallDiffUpdate(t, notifications[0].Update, "call-1", []wantDiff{{
+				path: "/repo/edit.txt", oldText: sdk.Ptr("before\n"), newText: "after\n",
+			}})
+			finish := notifications[1].Update.ToolCallUpdate
+			if finish == nil || finish.Status == nil || *finish.Status != sdk.ToolCallStatusCompleted {
+				t.Fatalf("completion update = %+v, want completed tool_call_update", notifications[1].Update)
+			}
+			if len(finish.Content) == 0 || finish.Content[0].Diff == nil {
+				t.Fatalf("completion content = %+v, want the diff first", finish.Content)
+			}
+			diff := finish.Content[0].Diff
+			if diff.Path != "/repo/edit.txt" || diff.NewText != "after\n" {
+				t.Errorf("completion diff = %+v, want the mutate change", diff)
+			}
+			wantContent := 1
+			if tt.wantText {
+				wantContent = 2
+			}
+			if len(finish.Content) != wantContent {
+				t.Fatalf("completion content entries = %d, want %d", len(finish.Content), wantContent)
+			}
+			if tt.wantText {
+				block := finish.Content[1].Content
+				if block == nil || block.Content.Text == nil || block.Content.Text.Text != tt.result {
+					t.Errorf("completion text = %+v, want %q", finish.Content[1], tt.result)
+				}
+			}
+		})
+	}
+}
+
+func TestUpdateSinkTracksDiffContentConcurrently(t *testing.T) {
+	client := &fakeUpdateClient{}
+	sink := newTestUpdateSink(t, updateSinkOptions{client: client})
+	observer := newDiffObserver(diffObserverOptions{sender: sink})
+
+	const calls = 16
+	var wg sync.WaitGroup
+	for i := 0; i < calls; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			id := fmt.Sprintf("call-%d", i)
+			observer.FilesChanged(context.Background(), id, []builtin.FileChange{{
+				Path: fmt.Sprintf("/repo/file-%d.txt", i), Op: builtin.FileChangeOp("create"),
+				NewText: fmt.Sprintf("body %d\n", i), NewExists: true,
+			}})
+			sink.Emit(output.NewToolCallFinishedEvent(1, "mutate", id, "applied", nil))
+		}(i)
+	}
+	wg.Wait()
+	flushUpdateSink(t, sink)
+
+	completed := make(map[sdk.ToolCallId]bool)
+	for _, notification := range client.recorded() {
+		update := notification.Update.ToolCallUpdate
+		if update == nil || update.Status == nil || *update.Status != sdk.ToolCallStatusCompleted {
+			continue
+		}
+		completed[update.ToolCallId] = true
+		if len(update.Content) == 0 || update.Content[0].Diff == nil {
+			t.Errorf("completion for %s content = %+v, want diff first", update.ToolCallId, update.Content)
+		}
+	}
+	if len(completed) != calls {
+		t.Fatalf("completed updates = %d, want %d", len(completed), calls)
 	}
 }
 

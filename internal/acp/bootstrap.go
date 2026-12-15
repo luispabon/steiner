@@ -211,7 +211,11 @@ func (s *acpSession) runHostBuild(buildCtx, trustCtx context.Context, stopTrustL
 	} else {
 		releaseTrust()
 	}
-	spec := s.sessionSpec(trust, events)
+	spec, err := s.sessionSpec(trust, events, client)
+	if err != nil {
+		s.failedHostBuild(build, s.normalizeBuildStop(fmt.Errorf("build session spec: %w", err)))
+		return
+	}
 	if err := s.hostBuildBlocked(buildCtx); err != nil {
 		s.failedHostBuild(build, err)
 		return
@@ -427,16 +431,21 @@ func (s *acpSession) normalizeBuildStop(err error) error {
 	return err
 }
 
-func (s *acpSession) sessionSpec(trust config.ProjectTrust, events output.EventSink) SessionSpec {
+func (s *acpSession) sessionSpec(trust config.ProjectTrust, events output.EventSink, client clientConn) (SessionSpec, error) {
+	toolEnvOptions, err := s.toolEnvOptions(events, client)
+	if err != nil {
+		return SessionSpec{}, err
+	}
 	return SessionSpec{
 		ProjectRoot:     s.cwd,
 		ExtraRoots:      slices.Clone(s.extraRoots),
 		MCPServers:      cloneMCPServers(s.mcpServers),
 		ConfigTrust:     trust,
+		ToolEnvOptions:  toolEnvOptions,
 		Events:          events,
 		ThreadID:        s.id,
 		ResumeSessionID: s.resumeSessionID(),
-	}
+	}, nil
 }
 
 func cloneMCPServers(in map[string]config.MCPServerConfig) map[string]config.MCPServerConfig {

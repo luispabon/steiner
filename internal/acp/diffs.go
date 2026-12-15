@@ -42,7 +42,9 @@ func newDiffObserver(opts diffObserverOptions) *diffObserver {
 // FilesChanged sends one tool_call_update for callID carrying a diff entry per
 // text change. Changes with no text on either side are skipped and an empty
 // result sends no update. The update omits status and locations so the later
-// completed update from translateToolCallFinished keeps ownership of them.
+// completed update from translateToolCallFinished keeps ownership of them; the
+// update sink records this diff content so that completion update resends it
+// with the result text instead of replacing it.
 func (o *diffObserver) FilesChanged(_ context.Context, callID string, changes []builtin.FileChange) {
 	if o == nil || o.sender == nil || strings.TrimSpace(callID) == "" {
 		return
@@ -63,6 +65,62 @@ func (o *diffObserver) FilesChanged(_ context.Context, callID string, changes []
 		ToolCallId:    sdk.ToolCallId(callID),
 		Content:       content,
 	}})
+}
+
+// trackDiffContent records the diff entries of a tool_call_update emitted
+// through the sink, keyed by call id. The completed update for the same call
+// resends this content because ACP replaces the tool call's Content collection
+// on every update.
+func (s *updateSink) trackDiffContent(update *sdk.SessionUpdate) {
+	if s == nil || update == nil || update.ToolCallUpdate == nil {
+		return
+	}
+	id := update.ToolCallUpdate.ToolCallId
+	if strings.TrimSpace(string(id)) == "" {
+		return
+	}
+	var diffs []sdk.ToolCallContent
+	for _, entry := range update.ToolCallUpdate.Content {
+		if entry.Diff != nil {
+			diffs = append(diffs, entry)
+		}
+	}
+	if len(diffs) == 0 {
+		return
+	}
+	s.diffMu.Lock()
+	if s.diffContent == nil {
+		s.diffContent = make(map[sdk.ToolCallId][]sdk.ToolCallContent)
+	}
+	s.diffContent[id] = diffs
+	s.diffMu.Unlock()
+}
+
+// attachDiffContent prepends any tracked diff content for a completed tool
+// call to its result content and forgets the tracked entry.
+func (s *updateSink) attachDiffContent(update sdk.SessionUpdate) sdk.SessionUpdate {
+	toolUpdate := update.ToolCallUpdate
+	if toolUpdate == nil {
+		return update
+	}
+	id := toolUpdate.ToolCallId
+	if strings.TrimSpace(string(id)) == "" {
+		return update
+	}
+	s.diffMu.Lock()
+	diffs := s.diffContent[id]
+	delete(s.diffContent, id)
+	s.diffMu.Unlock()
+	if len(diffs) == 0 {
+		return update
+	}
+	content := make([]sdk.ToolCallContent, 0, len(diffs)+len(toolUpdate.Content))
+	content = append(content, diffs...)
+	content = append(content, toolUpdate.Content...)
+	copied := *toolUpdate
+	copied.Content = content
+	update.ToolCallUpdate = &copied
+	return update
 }
 
 // fileChangeDiff converts one committed change into ACP diff content. Path is
