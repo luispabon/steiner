@@ -8,7 +8,7 @@ import (
 	"github.com/luispabon/steiner/internal/config"
 )
 
-func buildScopedArgs(root, writeRoot, workDir, sandboxHome, userHome string, hostMounts []config.HostMount, overlayArgs []string, tmpDir string, readOnlyProject bool, perms config.PermissionsConfig, bindHostCache bool, scope WriteScope) ([]string, error) {
+func buildScopedArgs(root, writeRoot, workDir, sandboxHome, userHome string, hostMounts []config.HostMount, overlayArgs []string, tmpDir string, readOnlyProject bool, perms config.PermissionsConfig, bindHostCache bool, scope WriteScope, extraWritableRoots []string) ([]string, error) {
 	stateMounts, err := scopedStateMounts(root, sandboxHome, userHome, tmpDir, readOnlyProject, bindHostCache, scope)
 	if err != nil {
 		return nil, err
@@ -52,6 +52,7 @@ func buildScopedArgs(root, writeRoot, workDir, sandboxHome, userHome string, hos
 		}
 		args = append(args, "--bind", mount.source, mount.destination)
 	}
+	args = appendExtraRootArgs(args, extraWritableRoots, readOnlyProject)
 	args = appendHostMountArgs(args, hostMounts)
 	args = append(args, overlayArgs...)
 	if !perms.Docker {

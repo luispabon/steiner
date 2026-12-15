@@ -23,7 +23,7 @@ func TestBuildScopedArgs_AllowlistedBinds(t *testing.T) {
 	if err := EnsureDirectoryPath(scope.CommonDir, filepath.Join(scope.CommonDir, "logs")); err != nil {
 		t.Fatal(err)
 	}
-	args, err := buildScopedArgs(root, scope.WorkTree, scope.WorkTree, home, "", nil, nil, tmp, false, config.PermissionsConfig{Docker: true}, false, scope)
+	args, err := buildScopedArgs(root, scope.WorkTree, scope.WorkTree, home, "", nil, nil, tmp, false, config.PermissionsConfig{Docker: true}, false, scope, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -58,7 +58,7 @@ func TestBuildScopedArgs_AllowlistedBinds(t *testing.T) {
 	if err := os.Mkdir(cacheDestination, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	cacheArgs, err := buildScopedArgs(root, scope.WorkTree, scope.WorkTree, home, userHome, nil, nil, tmp, false, config.PermissionsConfig{Docker: true}, false, scope)
+	cacheArgs, err := buildScopedArgs(root, scope.WorkTree, scope.WorkTree, home, userHome, nil, nil, tmp, false, config.PermissionsConfig{Docker: true}, false, scope, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -136,5 +136,60 @@ func TestScopeWritesTo_WrapRevalidatesPointer(t *testing.T) {
 	}
 	if _, err := s.WrapCommand(nil); err == nil || !strings.Contains(err.Error(), "pointer does not match") {
 		t.Fatalf("wrap revalidation error = %v, want pointer mismatch", err)
+	}
+}
+
+func TestBuildScopedArgs_ExtraRoots(t *testing.T) {
+	requireLinuxSandbox(t)
+	root, scope := scopedFixture(t)
+	tmp := filepath.Join(root, ".steiner", "tmp", "session")
+	if err := EnsureDirectoryPath(root, tmp); err != nil {
+		t.Fatal(err)
+	}
+	home := filepath.Join(root, ".steiner", "home")
+	if err := EnsureDirectoryPath(root, home); err != nil {
+		t.Fatal(err)
+	}
+	if err := EnsureDirectoryPath(scope.CommonDir, filepath.Join(scope.CommonDir, "logs")); err != nil {
+		t.Fatal(err)
+	}
+	extra := mkdirExtraTest(t, filepath.Join(t.TempDir(), "extra"))
+	wantExtra := mustEvalSymlinks(t, extra)
+	hostMounts := []config.HostMount{{Path: "/host/ro", Mode: "ro"}}
+	for _, readOnly := range []bool{false, true} {
+		name := "build"
+		flag := "--bind"
+		if readOnly {
+			name = "plan"
+			flag = "--ro-bind"
+		}
+		t.Run(name, func(t *testing.T) {
+			args, err := buildScopedArgs(root, scope.WorkTree, scope.WorkTree, home, "", hostMounts, nil, tmp, readOnly, config.PermissionsConfig{Docker: true}, false, scope, []string{extra})
+			if err != nil {
+				t.Fatal(err)
+			}
+			idx := indexOfSeq(args, flag, wantExtra, wantExtra)
+			hostIdx := indexOfSeq(args, "--ro-bind", "/host/ro", "/host/ro")
+			if idx < 0 {
+				t.Errorf("missing %s %s %s in args: %v", flag, wantExtra, wantExtra, args)
+			}
+			if hostIdx < 0 || idx >= hostIdx {
+				t.Errorf("extra root must be bound before host mounts: %v", args)
+			}
+			if readOnly && containsSeq(args, "--bind", wantExtra, wantExtra) {
+				t.Errorf("plan mode bound extra root writable: %v", args)
+			}
+		})
+	}
+	base, err := buildScopedArgs(root, scope.WorkTree, scope.WorkTree, home, "", nil, nil, tmp, false, config.PermissionsConfig{Docker: true}, false, scope, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	empty, err := buildScopedArgs(root, scope.WorkTree, scope.WorkTree, home, "", nil, nil, tmp, false, config.PermissionsConfig{Docker: true}, false, scope, []string{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(base, "\x00") != strings.Join(empty, "\x00") {
+		t.Fatalf("empty extra roots changed scoped args:\nbase  %v\nempty %v", base, empty)
 	}
 }

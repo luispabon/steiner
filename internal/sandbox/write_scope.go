@@ -49,6 +49,9 @@ func (s *Sandbox) stageScope(scope WriteScope) error {
 	if err := validateWritableMounts(s.root, canonical, s.cfg.HostMounts); err != nil {
 		return err
 	}
+	if err := validateExtraRootsAgainstScope(s.extraWritableRoots, s.root, canonical); err != nil {
+		return err
+	}
 	s.scope = &canonical
 	s.writeRoot = canonical.WorkTree
 	return nil
