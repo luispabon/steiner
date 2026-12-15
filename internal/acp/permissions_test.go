@@ -368,6 +368,51 @@ func TestPermissionBridgeParentContextCancelSubmitsDeny(t *testing.T) {
 	}
 }
 
+func TestPermissionBridgeChildIdleCancelsChildRequest(t *testing.T) {
+	childBlocked := make(chan struct{})
+	parentBlocked := make(chan struct{})
+	releaseParent := make(chan struct{})
+	client := &permissionTestClient{reply: func(ctx context.Context, req sdk.RequestPermissionRequest) (sdk.RequestPermissionResponse, error) {
+		if req.SessionId == "sess-1:code-1" {
+			close(childBlocked)
+			<-ctx.Done()
+			return sdk.RequestPermissionResponse{}, ctx.Err()
+		}
+		close(parentBlocked)
+		<-releaseParent
+		return trustSelectedResponse("allow_once"), nil
+	}}
+	submitter := newPermissionTestSubmitter()
+	var tracker *delegationTracker
+	b := permissionTestBridge(context.Background(), client, submitter, func(agentID string) string {
+		id, _ := tracker.childTarget(agentID)
+		return id
+	})
+	tracker = newDelegationTracker(delegationTrackerOptions{
+		parentSessionID: "sess-1",
+		caps:            clientCapabilities{subagents: true},
+		onChildIdle:     b.cancelSession,
+	})
+	tracker.Handle(testStarted("call-1", "batch-1", "code-1", "do work"))
+	b.observe(permissionTestEvent("code-1", permissionTestParams("req-child", "call-child")))
+	b.observe(permissionTestEvent("", permissionTestParams("req-parent", "call-parent")))
+	permissionWaitClosed(t, childBlocked, "child permission request")
+	permissionWaitClosed(t, parentBlocked, "parent permission request")
+
+	tracker.Handle(testCompleteFor("call-1", "batch-1", "code-1"))
+	got := permissionWaitForSubmissions(t, submitter, 1)
+	if got[0].Identity != "req-child" || got[0].Decision != "deny" {
+		t.Fatalf("child idle submissions = %#v, want one deny for req-child", got)
+	}
+
+	close(releaseParent)
+	b.wait()
+	got = submitter.snapshot()
+	if len(got) != 2 || got[1].Identity != "req-parent" || got[1].Decision != "allow_once" {
+		t.Fatalf("submissions = %#v, want req-child deny then req-parent allow_once", got)
+	}
+}
+
 func TestPermissionBridgeObserveIsNonBlocking(t *testing.T) {
 	blocked := make(chan struct{})
 	release := make(chan struct{})

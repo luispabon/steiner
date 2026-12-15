@@ -113,6 +113,9 @@ func (s *acpSession) ensurePromptProtocol(c *connection) (*sessionProtocol, erro
 		parentSessionID: s.id,
 		threadID:        s.id,
 		caps:            caps,
+		onChildIdle: func(childSessionID string) {
+			proto.perm.cancelSession(childSessionID)
+		},
 	})
 	proto.own = newPromptOwnership(promptOwnershipConfig{
 		deferActivation: true,

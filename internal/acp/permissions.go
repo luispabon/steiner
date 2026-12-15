@@ -44,11 +44,18 @@ type permissionBridge struct {
 	logger       *slog.Logger
 	sessionIDFor func(agentID string) string
 
-	mu      sync.Mutex
-	nextSeq uint64
-	cancels map[uint64]context.CancelFunc
-	closed  bool
-	wg      sync.WaitGroup
+	mu       sync.Mutex
+	nextSeq  uint64
+	inflight map[uint64]inflightPermission
+	closed   bool
+	wg       sync.WaitGroup
+}
+
+// inflightPermission is a permission request the bridge is serving, with the
+// session it targets and the cancel that aborts it.
+type inflightPermission struct {
+	sessionID string
+	cancel    context.CancelFunc
 }
 
 func newPermissionBridge(opts permissionBridgeOptions) *permissionBridge {
@@ -65,7 +72,7 @@ func newPermissionBridge(opts permissionBridgeOptions) *permissionBridge {
 		client:    opts.Client,
 		submit:    opts.Submit,
 		logger:    logger,
-		cancels:   make(map[uint64]context.CancelFunc),
+		inflight:  make(map[uint64]inflightPermission),
 	}
 	if opts.SessionIDFor != nil {
 		b.sessionIDFor = opts.SessionIDFor
@@ -98,7 +105,7 @@ func (b *permissionBridge) observe(ev output.Event) {
 	}
 	b.nextSeq++
 	seq := b.nextSeq
-	b.cancels[seq] = cancel
+	b.inflight[seq] = inflightPermission{sessionID: sessionID, cancel: cancel}
 	b.wg.Add(1)
 	b.mu.Unlock()
 	go func() {
@@ -112,9 +119,25 @@ func (b *permissionBridge) observe(ev output.Event) {
 // cancel get a fresh context and are unaffected.
 func (b *permissionBridge) cancel() {
 	b.mu.Lock()
-	cancels := make([]context.CancelFunc, 0, len(b.cancels))
-	for _, cancel := range b.cancels {
-		cancels = append(cancels, cancel)
+	cancels := make([]context.CancelFunc, 0, len(b.inflight))
+	for _, req := range b.inflight {
+		cancels = append(cancels, req.cancel)
+	}
+	b.mu.Unlock()
+	for _, cancel := range cancels {
+		cancel()
+	}
+}
+
+// cancelSession aborts the in-flight requests aimed at sessionID. Each aborted
+// request submits a deny, as cancel does; requests for other sessions are kept.
+func (b *permissionBridge) cancelSession(sessionID string) {
+	b.mu.Lock()
+	var cancels []context.CancelFunc
+	for _, req := range b.inflight {
+		if req.sessionID == sessionID {
+			cancels = append(cancels, req.cancel)
+		}
 	}
 	b.mu.Unlock()
 	for _, cancel := range cancels {
@@ -134,9 +157,9 @@ func (b *permissionBridge) close() {
 		return
 	}
 	b.closed = true
-	cancels := make([]context.CancelFunc, 0, len(b.cancels))
-	for _, cancel := range b.cancels {
-		cancels = append(cancels, cancel)
+	cancels := make([]context.CancelFunc, 0, len(b.inflight))
+	for _, req := range b.inflight {
+		cancels = append(cancels, req.cancel)
 	}
 	b.mu.Unlock()
 	for _, cancel := range cancels {
@@ -152,7 +175,7 @@ func (b *permissionBridge) wait() {
 
 func (b *permissionBridge) finish(seq uint64, cancel context.CancelFunc) {
 	b.mu.Lock()
-	delete(b.cancels, seq)
+	delete(b.inflight, seq)
 	b.mu.Unlock()
 	cancel()
 }
