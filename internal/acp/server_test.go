@@ -104,9 +104,12 @@ func TestServeInitializeAndShutdown(t *testing.T) {
 		t.Errorf("McpCapabilities = %+v, want http only", mcp)
 	}
 	sessions := resp.AgentCapabilities.SessionCapabilities
-	if sessions.AdditionalDirectories != nil || sessions.Close != nil || sessions.Delete != nil ||
-		sessions.List != nil || sessions.Resume != nil || sessions.SystemPrompt != nil || sessions.Title != nil {
-		t.Errorf("SessionCapabilities = %+v, want none advertised", sessions)
+	if sessions.AdditionalDirectories == nil || sessions.Close == nil || sessions.Delete == nil ||
+		sessions.List == nil || sessions.Title == nil {
+		t.Errorf("SessionCapabilities = %+v, want additionalDirectories, close, delete, list, and title", sessions)
+	}
+	if sessions.Resume != nil || sessions.SystemPrompt != nil {
+		t.Errorf("SessionCapabilities = %+v, want resume and systemPrompt unadvertised", sessions)
 	}
 	auth := resp.AgentCapabilities.Auth
 	if auth.Logout != nil || auth.Status != nil {
@@ -148,6 +151,19 @@ func TestServeRejectsRequestsBeforeInitialize(t *testing.T) {
 		Prompt:    []sdk.ContentBlock{sdk.TextBlock("hello")},
 	})
 	assertCode("session/prompt", err, -32600)
+
+	cwd := t.TempDir()
+	_, err = client.ListSessions(ctx, sdk.ListSessionsRequest{Cwd: sdk.Ptr(cwd)})
+	assertCode("session/list", err, -32600)
+
+	_, err = client.CloseSession(ctx, sdk.CloseSessionRequest{SessionId: "session-1"})
+	assertCode("session/close", err, -32600)
+
+	_, err = client.DeleteSession(ctx, sdk.DeleteSessionRequest{SessionId: "session-1"})
+	assertCode("session/delete", err, -32600)
+
+	_, err = client.SetSessionTitle(ctx, sdk.SetSessionTitleRequest{SessionId: "session-1", Title: "renamed"})
+	assertCode("session/set_title", err, -32600)
 
 	if err := client.Close(); err != nil {
 		t.Fatalf("client.Close() error = %v", err)

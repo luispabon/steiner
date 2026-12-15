@@ -11,6 +11,14 @@ import (
 // descriptor is left in place.
 var errSessionExists = errors.New("session already exists")
 
+// errSessionActive reports a delete request for a session still tracked by the
+// connection, including one whose close is in flight.
+var errSessionActive = errors.New("session is active")
+
+// errSessionDeleting reports an insert or second delete while a delete
+// reservation is held for the same ID.
+var errSessionDeleting = errors.New("session deletion in progress")
+
 // sessionRegistry tracks one connection's ACP sessions. The zero value is
 // ready to use and all methods are safe for concurrent use. Registry methods
 // only guard the map: callers must run file I/O, config loads, factory builds,
@@ -19,6 +27,7 @@ var errSessionExists = errors.New("session already exists")
 type sessionRegistry struct {
 	mu       sync.Mutex
 	sessions map[string]*acpSession
+	deleting map[string]struct{}
 }
 
 // insert publishes sess under its ID. It atomically rejects a duplicate ID with
@@ -35,6 +44,9 @@ func (r *sessionRegistry) insert(sess *acpSession) error {
 	defer r.mu.Unlock()
 	if r.sessions == nil {
 		r.sessions = make(map[string]*acpSession)
+	}
+	if _, deleting := r.deleting[sess.id]; deleting {
+		return fmt.Errorf("%w: %q", errSessionDeleting, sess.id)
 	}
 	if _, exists := r.sessions[sess.id]; exists {
 		return fmt.Errorf("%w: %q", errSessionExists, sess.id)
@@ -64,6 +76,34 @@ func (r *sessionRegistry) detach(id string, expected *acpSession) bool {
 	}
 	delete(r.sessions, id)
 	return true
+}
+
+// reserveDelete atomically checks that id is not active and marks it as being
+// deleted. While the reservation is held, insert refuses the same ID, so a
+// delete cannot race a reload or a new descriptor publication. Callers must
+// pair a successful reservation with releaseDelete after the disk I/O.
+func (r *sessionRegistry) reserveDelete(id string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if _, active := r.sessions[id]; active {
+		return fmt.Errorf("%w: %q", errSessionActive, id)
+	}
+	if r.deleting == nil {
+		r.deleting = make(map[string]struct{})
+	}
+	if _, deleting := r.deleting[id]; deleting {
+		return fmt.Errorf("%w: %q", errSessionDeleting, id)
+	}
+	r.deleting[id] = struct{}{}
+	return nil
+}
+
+// releaseDelete clears a delete reservation. It is safe to call when the
+// reservation is absent.
+func (r *sessionRegistry) releaseDelete(id string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	delete(r.deleting, id)
 }
 
 // drain atomically removes and returns every tracked session, sorted by ID.

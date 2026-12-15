@@ -27,6 +27,9 @@ type ServerOptions struct {
 type Server struct {
 	opts   ServerOptions
 	logger *slog.Logger
+	// onConnection is a package-test seam that observes the per-Serve state
+	// before protocol I/O starts. Production code leaves it nil.
+	onConnection func(*connection)
 }
 
 // NewServer creates a Server from opts. A nil Logger discards diagnostics.
@@ -43,6 +46,9 @@ func NewServer(opts ServerOptions) *Server {
 func (s *Server) Serve(ctx context.Context, in io.Reader, out io.Writer) error {
 	logger := s.log()
 	conn := &connection{server: s}
+	if s.onConnection != nil {
+		s.onConnection(conn)
+	}
 	peer, err := newAgentConnection(conn, in, out, logger, conn.attachClient)
 	if err != nil {
 		return err
@@ -52,17 +58,19 @@ func (s *Server) Serve(ctx context.Context, in io.Reader, out io.Writer) error {
 	waitDone := make(chan error, 1)
 	go func() { waitDone <- peer.Wait(context.Background()) }()
 
+	var serveErr error
 	select {
 	case <-ctx.Done():
 		_ = peer.Close()
 		<-waitDone
-		return context.Cause(ctx)
+		serveErr = context.Cause(ctx)
 	case err := <-waitDone:
-		if err == nil || errors.Is(err, sdk.ErrPeerClosed) || errors.Is(err, sdk.ErrConnectionClosed) {
-			return nil
+		if err != nil && !errors.Is(err, sdk.ErrPeerClosed) && !errors.Is(err, sdk.ErrConnectionClosed) {
+			serveErr = err
 		}
-		return err
 	}
+	conn.closeAll(ctx)
+	return serveErr
 }
 
 func (s *Server) log() *slog.Logger {
@@ -73,11 +81,13 @@ func (s *Server) log() *slog.Logger {
 }
 
 // connection is the per-Serve protocol state. It holds the captured client
-// connection so agent-to-client calls outlive individual request contexts.
+// connection so agent-to-client calls outlive individual request contexts, and
+// the lazy session registry scoped to this connection.
 type connection struct {
-	server *Server
-	client clientConn
-	caps   atomic.Pointer[clientCapabilities]
+	server   *Server
+	client   clientConn
+	caps     atomic.Pointer[clientCapabilities]
+	registry sessionRegistry
 }
 
 var _ sdk.Agent = (*connection)(nil)
@@ -92,6 +102,13 @@ func (c *connection) capabilities() (clientCapabilities, bool) {
 		return clientCapabilities{}, false
 	}
 	return *caps, true
+}
+
+func (c *connection) initializeRequired() error {
+	if _, ok := c.capabilities(); !ok {
+		return sdk.NewInvalidRequest(map[string]any{"error": "initialize required"})
+	}
+	return nil
 }
 
 func (c *connection) Initialize(_ context.Context, params sdk.InitializeRequest) (sdk.InitializeResponse, error) {
@@ -118,25 +135,23 @@ func (c *connection) Initialize(_ context.Context, params sdk.InitializeRequest)
 				EmbeddedContext: true,
 			},
 			McpCapabilities: sdk.McpCapabilities{Http: true},
+			SessionCapabilities: sdk.SessionCapabilities{
+				AdditionalDirectories: &sdk.SessionAdditionalDirectoriesCapabilities{},
+				Close:                 &sdk.SessionCloseCapabilities{},
+				Delete:                &sdk.SessionDeleteCapabilities{},
+				List:                  &sdk.SessionListCapabilities{},
+				Title:                 &sdk.SessionTitleCapabilities{},
+			},
 		},
 		AuthMethods: []sdk.AuthMethod{},
 	}, nil
 }
 
-// NewSession is implemented by a later step; before initialize it must reject
+// Prompt is implemented by a later step; before initialize it must reject
 // the request.
-func (c *connection) NewSession(context.Context, sdk.NewSessionRequest) (sdk.NewSessionResponse, error) {
-	if _, ok := c.capabilities(); !ok {
-		return sdk.NewSessionResponse{}, sdk.NewInvalidRequest(map[string]any{"error": "initialize required"})
-	}
-	return sdk.NewSessionResponse{}, sdk.NewMethodNotFound(sdk.AgentMethodSessionNew)
-}
-
-// Prompt is implemented by a later step; before initialize it must reject the
-// request.
 func (c *connection) Prompt(context.Context, sdk.PromptRequest) (sdk.PromptResponse, error) {
-	if _, ok := c.capabilities(); !ok {
-		return sdk.PromptResponse{}, sdk.NewInvalidRequest(map[string]any{"error": "initialize required"})
+	if err := c.initializeRequired(); err != nil {
+		return sdk.PromptResponse{}, err
 	}
 	return sdk.PromptResponse{}, sdk.NewMethodNotFound(sdk.AgentMethodSessionPrompt)
 }

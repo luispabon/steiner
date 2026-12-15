@@ -47,7 +47,8 @@ func isInvalidSessionInput(err error) bool {
 // acpSession is the lazy descriptor and later live handle for one ACP session.
 // Construction performs no host initialization. The immutable fields are set
 // once before insertion into a sessionRegistry; mu protects the mutable title,
-// host, and resume ID. No call that can block runs while mu is held.
+// host, resume ID, and close reservation. No call that can block runs while mu
+// is held.
 type acpSession struct {
 	id          string
 	cwd         string
@@ -60,6 +61,14 @@ type acpSession struct {
 	title    string
 	host     SessionHost
 	resumeID string
+	closing  *sessionCloseCall
+}
+
+// sessionCloseCall is one in-flight close attempt. The first closer owns the
+// close; concurrent closers wait for done and read err after it closes.
+type sessionCloseCall struct {
+	done chan struct{}
+	err  error
 }
 
 // newSessionID creates a random 16-byte hex session ID, matching interactive
@@ -239,6 +248,35 @@ func (s *acpSession) setHost(host SessionHost) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.host = host
+}
+
+// beginClose reserves the descriptor for closing and snapshots its host. The
+// leader must call host.Close outside every lock and then finishClose. A
+// concurrent closer receives the same call and waits for done. A successful
+// close leaves the reservation in place so a stale handler cannot start a
+// second close after the registry detaches the descriptor; a failed close
+// releases it so close can be retried.
+func (s *acpSession) beginClose() (SessionHost, *sessionCloseCall, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closing != nil {
+		return nil, s.closing, false
+	}
+	call := &sessionCloseCall{done: make(chan struct{})}
+	s.closing = call
+	return s.host, call, true
+}
+
+// finishClose publishes the result of the leader's close attempt and wakes
+// concurrent closers. A failed attempt clears the closing reservation.
+func (s *acpSession) finishClose(call *sessionCloseCall, err error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	call.err = err
+	if err != nil && s.closing == call {
+		s.closing = nil
+	}
+	close(call.done)
 }
 
 // resumeSessionID returns the optional stored session ID to resume.
