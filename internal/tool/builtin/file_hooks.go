@@ -44,6 +44,11 @@ type FileCommitter interface {
 	// WriteFile verifies the current content at w.Path equals w.Expected (or
 	// that the file is absent when !w.ExpectedExists), returning an error that
 	// wraps ErrFileChanged when it differs, then writes w.Content with w.Mode.
+	// The check and the write are separate steps, so a change between them is
+	// undetected unless the backing store has a compare-and-swap.
+	// Handles and RouteFile answer at planning time only. WriteFile is the final
+	// authority: it must refuse a path it no longer serves with an error wrapping
+	// ErrFileNotWritten, and must not write that path through any other channel.
 	// It may return an error wrapping ErrFileNotWritten only when it knows no
 	// write happened, for example a failed revalidation read or a create the
 	// client rejected and a read-back showed absent.

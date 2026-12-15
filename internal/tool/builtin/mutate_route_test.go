@@ -11,6 +11,85 @@ import (
 	"testing"
 )
 
+// mkParentAliasRouteFixture writes real/target.txt and alias, a symlink to the
+// real directory, so real/target.txt is also reachable through a symlinked parent.
+func mkParentAliasRouteFixture(t *testing.T) (root, targetPath string) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("symlink fixtures need symlink support")
+	}
+	root = t.TempDir()
+	realDir := filepath.Join(root, "real")
+	if err := os.Mkdir(realDir, 0o755); err != nil {
+		t.Fatalf("mkdir %s: %v", realDir, err)
+	}
+	targetPath = filepath.Join(realDir, "target.txt")
+	writeRouteFile(t, targetPath, "target one\n")
+	if err := os.Symlink(realDir, filepath.Join(root, "alias")); err != nil {
+		t.Fatalf("symlink: %v", err)
+	}
+	return root, targetPath
+}
+
+// TestMutateParentAliasConflictFailsBeforeWrites names one file through a
+// symlinked parent and through its real path in the same call.
+func TestMutateParentAliasConflictFailsBeforeWrites(t *testing.T) {
+	aliasWrite := map[string]any{"type": "replace", "path": "alias/target.txt", "old_string": "target one", "new_string": "ALIAS ONE"}
+	realWrite := map[string]any{"type": "replace", "path": "real/target.txt", "old_string": "target one", "new_string": "REAL ONE"}
+	aliasDelete := map[string]any{"type": "delete_file", "path": "alias/target.txt"}
+	realDelete := map[string]any{"type": "delete_file", "path": "real/target.txt"}
+	tests := []struct {
+		name    string
+		ops     []any
+		handles func(path string) bool // nil routes every path to the committer
+	}{
+		{name: "routed alias write then local real delete", ops: []any{aliasWrite, realDelete}},
+		{name: "local alias delete then routed real write", ops: []any{aliasDelete, realWrite}},
+		{
+			name:    "local alias write then routed real write",
+			ops:     []any{aliasWrite, realWrite},
+			handles: func(path string) bool { return filepath.Base(filepath.Dir(path)) == "real" },
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			root, targetPath := mkParentAliasRouteFixture(t)
+			committer := &routingCommitter{handles: tt.handles}
+			toolDef := newRoutingMutateTool(root, nil, committer)
+
+			got := runRoutingMutate(context.Background(), t, toolDef, map[string]any{"operations": tt.ops})
+			if got.OperationsFailed == 0 || !strings.Contains(got.Output, "split into separate mutate calls") {
+				t.Errorf("mutate result = %#v, want parent alias conflict", got)
+			}
+			if len(committer.calls) != 0 {
+				t.Errorf("committer calls = %d, want 0", len(committer.calls))
+			}
+			assertFile(t, targetPath, "target one\n")
+			realDir := filepath.Join(root, "real")
+			if dest, err := os.Readlink(filepath.Join(root, "alias")); err != nil || dest != realDir {
+				t.Errorf("alias = (%q, %v), want %q", dest, err, realDir)
+			}
+		})
+	}
+}
+
+// TestMutateParentAliasWithoutHooksUnchanged keeps the nil-hook local chain
+// through a symlinked parent running as it did before routing existed.
+func TestMutateParentAliasWithoutHooksUnchanged(t *testing.T) {
+	root, _ := mkParentAliasRouteFixture(t)
+	toolDef := newRoutingMutateTool(root, nil, nil)
+
+	got := runRoutingMutate(context.Background(), t, toolDef, map[string]any{
+		"operations": []any{
+			map[string]any{"type": "replace", "path": "alias/target.txt", "old_string": "target one", "new_string": "ALIAS ONE"},
+			map[string]any{"type": "delete_file", "path": "real/target.txt"},
+		},
+	})
+	if got.OperationsFailed != 0 || strings.Contains(got.Output, "split into separate mutate calls") {
+		t.Errorf("mutate result = %#v, want the local chain to run without a hook conflict", got)
+	}
+}
+
 // localFlipCommitter is a FileRouter whose route for flipPath is local at
 // planning and turns editor-served, or errors, once any write has committed.
 type localFlipCommitter struct {

@@ -220,7 +220,11 @@ type editorFileState struct {
 // applied it before reporting the error.
 // The ACP client protocol carries no file mode, so w.Mode is not applied and
 // the editor decides permissions. Any client error is returned wrapped and
-// never falls back to local disk.
+// never falls back to local disk. The route is re-resolved on every call, so a
+// path the editor stopped serving since planning is refused with
+// ErrFileNotWritten rather than written elsewhere. The revalidation read and the
+// write request are separate calls; ACP has no compare-and-swap, so an editor
+// change between them goes undetected.
 func (e *editorFileIO) WriteFile(ctx context.Context, w builtin.FileWrite) error {
 	canonical, ok, err := e.route(w.Path)
 	if err != nil {
