@@ -19,9 +19,6 @@ func TestSessionRegistryZeroValueLifecycle(t *testing.T) {
 	if got, ok := reg.lookup("a"); ok || got != nil {
 		t.Fatalf("lookup on zero-value registry = (%v, %v), want (nil, false)", got, ok)
 	}
-	if got := reg.drain(); got != nil {
-		t.Fatalf("drain on zero-value registry = %v, want nil", got)
-	}
 	if err := reg.insert(a); err != nil {
 		t.Fatalf("insert(a) error = %v", err)
 	}
@@ -63,11 +60,11 @@ func TestSessionRegistryZeroValueLifecycle(t *testing.T) {
 	if got := reg.drain(); got != nil {
 		t.Fatalf("second drain() = %v, want nil", got)
 	}
-	if err := reg.insert(b); err != nil {
-		t.Fatalf("insert(b) after drain error = %v", err)
+	if err := reg.insert(b); !errors.Is(err, errSessionClosing) {
+		t.Fatalf("insert(b) after drain error = %v, want errSessionClosing", err)
 	}
-	if got, ok := reg.lookup("b"); !ok || got != b {
-		t.Fatalf("lookup(b) after reinsert = (%v, %v), want b", got, ok)
+	if got, ok := reg.lookup("b"); ok || got != nil {
+		t.Fatalf("lookup(b) after drain = (%v, %v), want (nil, false)", got, ok)
 	}
 }
 
@@ -162,7 +159,7 @@ func TestSessionRegistryConcurrentLifecycle(t *testing.T) {
 			for j := 0; j < iterations; j++ {
 				sess := registrySession(id)
 				err := reg.insert(sess)
-				if err != nil && !errors.Is(err, errSessionExists) {
+				if err != nil && !errors.Is(err, errSessionExists) && !errors.Is(err, errSessionClosing) {
 					t.Errorf("insert(%q) error = %v", id, err)
 					return
 				}
@@ -199,5 +196,117 @@ func TestSessionRegistryConcurrentLifecycle(t *testing.T) {
 	}
 	if got := reg.drain(); got != nil {
 		t.Errorf("second drain = %v, want nil", got)
+	}
+}
+
+func TestSessionRegistryDrainSealsTerminal(t *testing.T) {
+	var reg sessionRegistry
+	a := registrySession("a")
+	if err := reg.insert(a); err != nil {
+		t.Fatalf("insert(a) error = %v", err)
+	}
+	drained := reg.drain()
+	if len(drained) != 1 || drained[0] != a {
+		t.Fatalf("drain() = %v, want [a]", drained)
+	}
+	if got, ok := reg.lookup("a"); ok || got != nil {
+		t.Fatalf("lookup(a) after drain = (%v, %v), want (nil, false)", got, ok)
+	}
+	if got := reg.drain(); got != nil {
+		t.Fatalf("second drain() = %v, want nil", got)
+	}
+	if err := reg.insert(registrySession("late")); !errors.Is(err, errSessionClosing) {
+		t.Fatalf("insert(late) after drain error = %v, want errSessionClosing", err)
+	}
+	if err := reg.insert(registrySession("a")); !errors.Is(err, errSessionClosing) {
+		t.Fatalf("insert(a) after drain error = %v, want errSessionClosing", err)
+	}
+	if got, ok := reg.lookup("late"); ok || got != nil {
+		t.Fatalf("lookup(late) after rejected insert = (%v, %v), want (nil, false)", got, ok)
+	}
+	if reg.detach("a", a) {
+		t.Fatal("detach(a) after drain = true, want false")
+	}
+}
+
+func TestSessionRegistryEmptyDrainSealsTerminal(t *testing.T) {
+	var reg sessionRegistry
+	if got := reg.drain(); got != nil {
+		t.Fatalf("drain() on empty registry = %v, want nil", got)
+	}
+	if err := reg.insert(registrySession("late")); !errors.Is(err, errSessionClosing) {
+		t.Fatalf("insert(late) after empty drain error = %v, want errSessionClosing", err)
+	}
+	if err := reg.reserveDelete("late"); !errors.Is(err, errSessionClosing) {
+		t.Fatalf("reserveDelete(late) after empty drain error = %v, want errSessionClosing", err)
+	}
+}
+
+func TestSessionRegistryTerminalRejectsDeleteReservation(t *testing.T) {
+	var reg sessionRegistry
+	if err := reg.reserveDelete("held"); err != nil {
+		t.Fatalf("reserveDelete(held) error = %v", err)
+	}
+	active := registrySession("active")
+	if err := reg.insert(active); err != nil {
+		t.Fatalf("insert(active) error = %v", err)
+	}
+	drained := reg.drain()
+	if len(drained) != 1 || drained[0] != active {
+		t.Fatalf("drain() = %v, want [active]", drained)
+	}
+	for _, id := range []string{"late", "held"} {
+		if err := reg.reserveDelete(id); !errors.Is(err, errSessionClosing) {
+			t.Errorf("reserveDelete(%q) after drain error = %v, want errSessionClosing", id, err)
+		}
+		err := reg.insert(registrySession(id))
+		if !errors.Is(err, errSessionClosing) {
+			t.Errorf("insert(%q) after drain error = %v, want errSessionClosing", id, err)
+		}
+		if errors.Is(err, errSessionDeleting) {
+			t.Errorf("insert(%q) after drain error = %v, terminal state must win over reservation", id, err)
+		}
+	}
+	reg.releaseDelete("held")
+	reg.releaseDelete("held")
+	reg.mu.Lock()
+	_, held := reg.deleting["held"]
+	remaining := len(reg.deleting)
+	reg.mu.Unlock()
+	if held || remaining != 0 {
+		t.Errorf("deleting reservations after release = %d (held present: %v), want cleared", remaining, held)
+	}
+}
+
+func TestSessionRegistryDrainRacesInsert(t *testing.T) {
+	for i := 0; i < 100; i++ {
+		var reg sessionRegistry
+		sess := registrySession(fmt.Sprintf("session-%d", i))
+		insertErr := make(chan error, 1)
+		drained := make(chan []*acpSession, 1)
+		start := make(chan struct{})
+		go func() {
+			<-start
+			insertErr <- reg.insert(sess)
+		}()
+		go func() {
+			<-start
+			drained <- reg.drain()
+		}()
+		close(start)
+		err := <-insertErr
+		got := <-drained
+		switch {
+		case err == nil:
+			if len(got) != 1 || got[0] != sess {
+				t.Fatalf("iteration %d: insert won but drain returned %v, want [session]", i, got)
+			}
+		case errors.Is(err, errSessionClosing):
+			if len(got) != 0 {
+				t.Fatalf("iteration %d: drained registry returned %v, want empty", i, got)
+			}
+		default:
+			t.Fatalf("iteration %d: insert error = %v, want nil or errSessionClosing", i, err)
+		}
 	}
 }

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -595,6 +596,60 @@ func TestServeCleansUpHostsOnEOFAndShutdown(t *testing.T) {
 				t.Errorf("session %q still registered after Serve cleanup", id)
 			}
 		})
+	}
+}
+
+func TestLifecycleLateNewSessionRejectedAfterCloseAll(t *testing.T) {
+	root, _ := testLifecycleRoot(t)
+	var call loadConfigCall
+	opts := ServerOptions{LoadConfig: stubConfigLoader(t, config.Config{}, nil, &call)}
+	conn := &connection{server: NewServer(opts), hostCtx: context.Background()}
+	if _, err := conn.Initialize(context.Background(), sdk.InitializeRequest{
+		ProtocolVersion: sdk.ProtocolVersion(sdk.WireProtocolVersion),
+	}); err != nil {
+		t.Fatalf("Initialize() error = %v", err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), testTimeout)
+	defer cancel()
+
+	created, err := conn.NewSession(ctx, sdk.NewSessionRequest{Cwd: root, McpServers: []sdk.McpServer{}})
+	if err != nil {
+		t.Fatalf("NewSession() error = %v", err)
+	}
+	id := string(created.SessionId)
+	desc, ok := conn.registry.lookup(id)
+	if !ok {
+		t.Fatalf("session %q not registered", id)
+	}
+	host := &testSessionHost{}
+	desc.setHost(host)
+
+	conn.closeAll(ctx)
+	if got := host.closes.Load(); got != 1 {
+		t.Errorf("drained host Close calls = %d, want 1", got)
+	}
+	if _, ok := conn.registry.lookup(id); ok {
+		t.Errorf("session %q still registered after closeAll", id)
+	}
+
+	late, err := conn.NewSession(ctx, sdk.NewSessionRequest{Cwd: root, McpServers: []sdk.McpServer{}})
+	if err == nil {
+		t.Fatalf("late NewSession() after closeAll succeeded with session %q, want closing error", late.SessionId)
+	}
+	if late.SessionId != "" {
+		t.Errorf("late NewSession() session id = %q, want empty", late.SessionId)
+	}
+	reqErr := protocolRequestError(t, "late new session", err, -32603)
+	data, ok := reqErr.Data.(map[string]any)
+	if !ok {
+		t.Fatalf("late NewSession() error data = %T, want map[string]any", reqErr.Data)
+	}
+	message, _ := data["error"].(string)
+	if !strings.Contains(message, errSessionClosing.Error()) {
+		t.Errorf("late NewSession() error data = %q, want session closing", message)
+	}
+	if got := conn.registry.drain(); got != nil {
+		t.Errorf("registry drain after late NewSession() = %v, want empty", got)
 	}
 }
 

@@ -79,6 +79,10 @@ func (c *connection) NewSession(_ context.Context, params sdk.NewSessionRequest)
 		if err == nil {
 			return sdk.NewSessionResponse{SessionId: sdk.SessionId(id)}, nil
 		}
+		// A drained registry rejects late handlers instead of retrying a collision.
+		if errors.Is(err, errSessionClosing) {
+			return sdk.NewSessionResponse{}, dependencyError(err.Error())
+		}
 		if !errors.Is(err, errSessionExists) && !errors.Is(err, errSessionDeleting) {
 			return sdk.NewSessionResponse{}, dependencyError(err.Error())
 		}
@@ -202,6 +206,8 @@ func (c *connection) DeleteSession(_ context.Context, params sdk.DeleteSessionRe
 			return sdk.DeleteSessionResponse{}, sessionConflictError(id, "session is active")
 		case errors.Is(err, errSessionDeleting):
 			return sdk.DeleteSessionResponse{}, sessionConflictError(id, "session delete already in progress")
+		case errors.Is(err, errSessionClosing):
+			return sdk.DeleteSessionResponse{}, dependencyError(err.Error())
 		default:
 			return sdk.DeleteSessionResponse{}, dependencyError(err.Error())
 		}
