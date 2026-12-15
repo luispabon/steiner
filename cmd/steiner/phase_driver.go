@@ -102,26 +102,34 @@ func (c *phaseControl) Submit(text string, images []agent.ImageBlock) {
 
 // SubmitPhase passes the prompting host's submission ID through image import to
 // the driver, so the phase acknowledges the submission it consumed.
-func (c *phaseControl) SubmitPhase(sub interactive.PhaseSubmission) {
+func (c *phaseControl) SubmitPhase(sub interactive.PhaseSubmission) bool {
 	var failure string
+	accepted := false
 	run := c.gate.enter(func() {
 		steer, err := importPhaseSteer(agent.SteerMessage{Text: sub.Text, Images: sub.Images, ID: sub.SubmissionID}, c.images)
 		if err != nil {
 			failure = phaseSteerImageFailure(err)
 			return
 		}
-		c.driver.Submit(steer.Text, steer.Images, agent.SubmitMeta{SubmissionID: steer.ID})
+		accepted = c.driver.Submit(steer.Text, steer.Images, agent.SubmitMeta{SubmissionID: steer.ID})
+		if !accepted {
+			for _, image := range steer.Images {
+				c.images.Remove(image.ID)
+			}
+		}
 	})
 	// Warnings are emitted after enter returns so a sink that calls back into
 	// control cannot deadlock on the gate. A failed import delivered nothing,
 	// so c.images and the caller's interactive image blocks are unchanged.
 	if !run {
 		c.warn(phaseSteerClosedWarning)
-		return
+		return false
 	}
 	if failure != "" {
 		c.warn(failure)
+		return false
 	}
+	return accepted
 }
 
 // warn emits a steer delivery warning to the launching session. An unclassified
