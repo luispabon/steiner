@@ -296,9 +296,8 @@ func (t *delegationTracker) emitParentCompletionLocked(record *trackedDelegation
 }
 
 // childIdleLocked returns an announced child to idle, dropping any pending
-// approval state the finished child will never answer. A permission request
-// already sent to the client for that approval stays open until the client
-// answers: the permission bridge owns it and cancels it only on session close.
+// approval state the finished child will never answer. The idle child is
+// reported through onChildIdle so the permission bridge cancels its open requests.
 func (t *delegationTracker) childIdleLocked(agentID string, failed bool) []subagentUpdate {
 	agentID = strings.TrimSpace(agentID)
 	delete(t.pending, agentID)
@@ -309,10 +308,14 @@ func (t *delegationTracker) childIdleLocked(agentID string, failed bool) []subag
 	if child == nil || !child.announced {
 		return nil
 	}
-	return []subagentUpdate{{
+	updates := []subagentUpdate{{
 		sessionID: t.parentID,
 		update:    subagentSessionUpdate(child.childID, "", idleStateUpdate(failed)),
 	}}
+	if t.onChildIdle != nil {
+		t.onChildIdle(child.childID)
+	}
+	return updates
 }
 
 // recordLocked returns the occurrence record, creating it on first sight and

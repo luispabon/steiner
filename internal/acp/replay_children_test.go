@@ -120,6 +120,7 @@ func TestReplayDelegationOutcomes(t *testing.T) {
 			messages:    delegateTranscript(t),
 			ledger:      []agent.SubAgentLedgerEntry{{AgentID: "code-1", AgentType: "code", ParentCallID: "call-1", BatchID: "batch-1"}},
 			wantError:   "failed: Lost when the session was reloaded",
+			childTitle:  "Sub-agent code-1",
 			childFailed: true,
 		},
 	}

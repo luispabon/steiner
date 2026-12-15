@@ -30,6 +30,9 @@ type delegationTrackerOptions struct {
 	parentSessionID string
 	threadID        string
 	caps            clientCapabilities
+	// onChildIdle receives the child session id when an announced child returns
+	// to idle. It runs under the tracker lock, so it must not call the tracker.
+	onChildIdle func(childSessionID string)
 }
 
 // delegationTracker turns delegation lifecycle and child-scoped output events
@@ -59,6 +62,9 @@ type delegationTracker struct {
 	children   map[string]*childSession
 	pending    map[string]map[string]struct{}
 	suppressed map[string]struct{}
+
+	// onChildIdle is fixed at construction and called by childIdleLocked under mu.
+	onChildIdle func(childSessionID string)
 }
 
 // subagentOccurrenceKey identifies one delegation occurrence. Provider call ids
@@ -115,6 +121,7 @@ func newDelegationTracker(opts delegationTrackerOptions) *delegationTracker {
 		children:    make(map[string]*childSession),
 		pending:     make(map[string]map[string]struct{}),
 		suppressed:  make(map[string]struct{}),
+		onChildIdle: opts.onChildIdle,
 	}
 }
 
