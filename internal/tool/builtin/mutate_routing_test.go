@@ -580,29 +580,31 @@ func TestMutateRoutingUncertainCleanupFailureReportsDirty(t *testing.T) {
 	bPath := filepath.Join(root, "b.txt")
 	assertFileWrite(t, aPath, "disk a\n")
 	assertFileWrite(t, bPath, "disk b\n")
+	// The reader and committer share one editor buffer so a write that landed
+	// stays visible to the rollback proof.
 	editor := map[string]string{aPath: "hook a\n", bPath: "hook b\n"}
+	reader := &routingReader{content: editor}
 	committer := &routingCommitter{write: func(_ context.Context, call int, w FileWrite) error {
+		if string(w.Expected) != editor[w.Path] {
+			return fmt.Errorf("call %d cannot verify: %w", call, ErrFileChanged)
+		}
 		switch call {
 		case 1:
-			if string(w.Expected) != editor[w.Path] {
-				return ErrFileChanged
-			}
 			editor[w.Path] = string(w.Content)
 			return nil
 		case 2:
+			// The write landed before the committer failed, and cleanup cannot
+			// roll it back, so the new bytes remain in the editor.
+			editor[w.Path] = string(w.Content)
 			return errors.New("write rejected")
+		case 3:
+			return errors.New("cleanup failed")
 		default:
-			if string(w.Expected) != editor[w.Path] {
-				return fmt.Errorf("cleanup cannot verify: %w", ErrFileChanged)
-			}
 			editor[w.Path] = string(w.Content)
 			return nil
 		}
 	}}
-	toolDef := newRoutingMutateTool(root, &routingReader{content: map[string]string{
-		aPath: "hook a\n",
-		bPath: "hook b\n",
-	}}, committer)
+	toolDef := newRoutingMutateTool(root, reader, committer)
 
 	got := runRoutingMutate(context.Background(), t, toolDef, map[string]any{
 		"operations": []any{
@@ -629,8 +631,11 @@ func TestMutateRoutingUncertainCleanupFailureReportsDirty(t *testing.T) {
 	assertRoutingWrite(t, "write b", committer.calls[1], bPath, "hook b\n", "NEW B\n", true)
 	assertRoutingWrite(t, "cleanup b", committer.calls[2], bPath, "NEW B\n", "hook b\n", true)
 	assertRoutingWrite(t, "rollback a", committer.calls[3], aPath, "NEW A\n", "hook a\n", true)
-	if editor[aPath] != "hook a\n" || editor[bPath] != "hook b\n" {
-		t.Errorf("editor state = %v, want original hook bytes", editor)
+	if editor[aPath] != "hook a\n" || editor[bPath] != "NEW B\n" {
+		t.Errorf("editor state = %v, want a restored and b left dirty", editor)
+	}
+	if len(reader.paths) != 3 || reader.paths[2] != bPath {
+		t.Errorf("reader paths = %v, want planning reads then proof read of %s", reader.paths, bPath)
 	}
 	assertFile(t, aPath, "disk a\n")
 	assertFile(t, bPath, "disk b\n")
@@ -777,29 +782,78 @@ func TestMutateRoutingPreCanceledContextWritesNothing(t *testing.T) {
 	assertFile(t, aPath, "disk a\n")
 }
 
-func TestMutateRoutingLocalHookRollbackRestoresDiskBytes(t *testing.T) {
+func TestMutateRoutingHookedWriteWithoutCommitterRejected(t *testing.T) {
 	root := t.TempDir()
 	aPath := filepath.Join(root, "a.txt")
 	assertFileWrite(t, aPath, "disk a\n")
-	readOnlyDir(t, root)
 	reader := &routingReader{content: map[string]string{aPath: "hook a\n"}}
 	toolDef := newRoutingMutateTool(root, reader, nil)
 
 	got := runRoutingMutate(context.Background(), t, toolDef, map[string]any{
 		"operations": []any{
 			map[string]any{"type": "replace", "path": "a.txt", "old_string": "hook a", "new_string": "NEW A"},
-			map[string]any{"type": "create", "path": "zdir/b.txt", "content": "x"},
 		},
 	})
-	if got.OperationsFailed != 1 {
-		t.Fatalf("OperationsFailed = %d, want 1: %#v", got.OperationsFailed, got)
+	if got.OperationsFailed != 1 || got.OperationsApplied != 0 {
+		t.Fatalf("mutate result = %#v, want one failed operation and nothing applied", got)
 	}
-	if !strings.Contains(got.Output, "commit failed") {
-		t.Errorf("Output = %q, want commit failure", got.Output)
+	if !strings.Contains(got.Output, "no file committer handles the path") {
+		t.Errorf("Output = %q, want refusal naming the missing committer", got.Output)
 	}
 	assertFile(t, aPath, "disk a\n")
 	if len(reader.paths) != 1 || reader.paths[0] != aPath {
 		t.Errorf("reader paths = %v, want [%s]", reader.paths, aPath)
+	}
+}
+
+func TestMutateRoutingHookedRejectionLeavesEarlierFilesUntouched(t *testing.T) {
+	tests := []struct {
+		name     string
+		buildEnv func(aPath, bPath string) (WorkspaceFileReader, FileCommitter)
+	}{
+		{
+			name: "nil committer",
+			buildEnv: func(_, bPath string) (WorkspaceFileReader, FileCommitter) {
+				return &routingReader{content: map[string]string{bPath: "hook b\n"}}, nil
+			},
+		},
+		{
+			name: "committer handles earlier file only",
+			buildEnv: func(aPath, bPath string) (WorkspaceFileReader, FileCommitter) {
+				committer := &routingCommitter{handles: func(path string) bool { return path == aPath }}
+				return &routingReader{content: map[string]string{bPath: "hook b\n"}}, committer
+			},
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			aPath := filepath.Join(root, "a.txt")
+			bPath := filepath.Join(root, "b.txt")
+			assertFileWrite(t, bPath, "disk b\n")
+			reader, committer := tc.buildEnv(aPath, bPath)
+			toolDef := newRoutingMutateTool(root, reader, committer)
+
+			got := runRoutingMutate(context.Background(), t, toolDef, map[string]any{
+				"operations": []any{
+					map[string]any{"type": "create", "path": "a.txt", "content": "new\n"},
+					map[string]any{"type": "replace", "path": "b.txt", "old_string": "hook b", "new_string": "NEW B"},
+				},
+			})
+			if got.OperationsFailed != 1 {
+				t.Fatalf("OperationsFailed = %d, want 1: %#v", got.OperationsFailed, got)
+			}
+			if !strings.Contains(got.Output, "no file committer handles the path") {
+				t.Errorf("Output = %q, want refusal naming the missing committer", got.Output)
+			}
+			if _, err := os.Stat(aPath); !os.IsNotExist(err) {
+				t.Errorf("a.txt exists after preflight rejection, err=%v", err)
+			}
+			if fake, ok := committer.(*routingCommitter); ok && len(fake.calls) != 0 {
+				t.Errorf("committer calls = %v, want none before preflight passes", fake.calls)
+			}
+			assertFile(t, bPath, "disk b\n")
+		})
 	}
 }
 
@@ -828,4 +882,248 @@ func TestMutateRoutingLocalDeleteRollbackUsesDiskBytes(t *testing.T) {
 		t.Errorf("committer calls = %v, want none", committer.calls)
 	}
 	assertFile(t, aPath, "disk a\n")
+}
+
+func TestMutateRoutingNilHookLocalCommitKeepsCanceledBehavior(t *testing.T) {
+	root := t.TempDir()
+	aPath := filepath.Join(root, "a.txt")
+	bPath := filepath.Join(root, "b.txt")
+	assertFileWrite(t, aPath, "old a\n")
+	assertFileWrite(t, bPath, "old b\n")
+	toolDef := newRoutingMutateTool(root, nil, nil)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	got := runRoutingMutate(ctx, t, toolDef, map[string]any{
+		"operations": []any{
+			map[string]any{"type": "replace", "path": "a.txt", "old_string": "old a", "new_string": "NEW A"},
+			map[string]any{"type": "create", "path": "c.txt", "content": "new c\n"},
+			map[string]any{"type": "delete_file", "path": "b.txt"},
+		},
+	})
+	if got.OperationsFailed != 0 || got.OperationsApplied != 3 {
+		t.Fatalf("mutate result = %#v, want local commit unchanged by cancellation", got)
+	}
+	assertFile(t, aPath, "NEW A\n")
+	assertFile(t, filepath.Join(root, "c.txt"), "new c\n")
+	if _, err := os.Stat(bPath); !os.IsNotExist(err) {
+		t.Errorf("b.txt still present, err=%v", err)
+	}
+}
+
+func TestMutateRoutingPreCanceledRoutedCreateWritesNothing(t *testing.T) {
+	root := t.TempDir()
+	newPath := filepath.Join(root, "new.txt")
+	committer := &routingCommitter{}
+	toolDef := newRoutingMutateTool(root, nil, committer)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	got := runRoutingMutate(ctx, t, toolDef, map[string]any{
+		"operations": []any{
+			map[string]any{"type": "create", "path": "new.txt", "content": "new\n"},
+		},
+	})
+	if got.OperationsFailed != 1 {
+		t.Fatalf("OperationsFailed = %d, want 1: %#v", got.OperationsFailed, got)
+	}
+	if !strings.Contains(got.Output, context.Canceled.Error()) {
+		t.Errorf("Output = %q, want context canceled", got.Output)
+	}
+	if len(committer.calls) != 0 {
+		t.Errorf("committer calls = %v, want none", committer.calls)
+	}
+	if _, err := os.Stat(newPath); !os.IsNotExist(err) {
+		t.Errorf("new.txt exists on disk, err=%v", err)
+	}
+}
+
+func TestMutateRoutingUncertainNoWriteProvesClean(t *testing.T) {
+	root := t.TempDir()
+	aPath := filepath.Join(root, "a.txt")
+	bPath := filepath.Join(root, "b.txt")
+	assertFileWrite(t, aPath, "disk a\n")
+	assertFileWrite(t, bPath, "disk b\n")
+	editor := map[string]string{aPath: "hook a\n", bPath: "hook b\n"}
+	reader := &routingReader{content: editor}
+	committer := &routingCommitter{write: func(_ context.Context, call int, w FileWrite) error {
+		if call == 2 {
+			// The committer errors before writing, so the editor still holds the
+			// planned bytes and the guarded cleanup call cannot verify that.
+			return errors.New("write rejected")
+		}
+		if string(w.Expected) != editor[w.Path] {
+			return fmt.Errorf("call %d: %w", call, ErrFileChanged)
+		}
+		editor[w.Path] = string(w.Content)
+		return nil
+	}}
+	toolDef := newRoutingMutateTool(root, reader, committer)
+
+	got := runRoutingMutate(context.Background(), t, toolDef, map[string]any{
+		"operations": []any{
+			map[string]any{"type": "replace", "path": "a.txt", "old_string": "hook a", "new_string": "NEW A"},
+			map[string]any{"type": "replace", "path": "b.txt", "old_string": "hook b", "new_string": "NEW B"},
+		},
+	})
+	if got.OperationsFailed != 1 {
+		t.Fatalf("OperationsFailed = %d, want 1: %#v", got.OperationsFailed, got)
+	}
+	if !strings.Contains(got.Output, "write rejected") {
+		t.Errorf("Output = %q, want the write error", got.Output)
+	}
+	if strings.Contains(got.Output, "inconsistent state") {
+		t.Errorf("Output = %q, want no dirty paths when the reader proves original bytes", got.Output)
+	}
+	if len(got.Paths) != 0 {
+		t.Errorf("Paths = %v, want none", got.Paths)
+	}
+	if len(committer.calls) != 4 {
+		t.Fatalf("committer calls = %d, want 4", len(committer.calls))
+	}
+	assertRoutingWrite(t, "write a", committer.calls[0], aPath, "hook a\n", "NEW A\n", true)
+	assertRoutingWrite(t, "write b", committer.calls[1], bPath, "hook b\n", "NEW B\n", true)
+	assertRoutingWrite(t, "cleanup b", committer.calls[2], bPath, "NEW B\n", "hook b\n", true)
+	assertRoutingWrite(t, "rollback a", committer.calls[3], aPath, "NEW A\n", "hook a\n", true)
+	if len(reader.paths) != 3 || reader.paths[2] != bPath {
+		t.Errorf("reader paths = %v, want planning reads then proof read of %s", reader.paths, bPath)
+	}
+	if editor[aPath] != "hook a\n" || editor[bPath] != "hook b\n" {
+		t.Errorf("editor state = %v, want original hook bytes", editor)
+	}
+	assertFile(t, aPath, "disk a\n")
+	assertFile(t, bPath, "disk b\n")
+}
+
+// proofFailReader fails every read from call failFrom onward so a rollback
+// proof cannot fall back to the underlying content map.
+type proofFailReader struct {
+	*routingReader
+	failFrom int
+}
+
+func (r *proofFailReader) ReadFile(ctx context.Context, path string) ([]byte, bool, error) {
+	if len(r.paths) >= r.failFrom {
+		r.paths = append(r.paths, path)
+		return nil, false, errors.New("editor unavailable")
+	}
+	return r.routingReader.ReadFile(ctx, path)
+}
+
+func TestMutateRoutingUncertainNoWriteStaysDirtyWithoutProof(t *testing.T) {
+	tests := []struct {
+		name      string
+		corrupt   func(editor map[string]string, bPath string)
+		wrap      func(*routingReader) WorkspaceFileReader
+		wantFinal string
+	}{
+		{
+			name:      "reader shows a third party change",
+			corrupt:   func(editor map[string]string, bPath string) { editor[bPath] = "third party\n" },
+			wantFinal: "third party\n",
+		},
+		{
+			name:      "reader does not handle the path",
+			corrupt:   func(editor map[string]string, bPath string) { delete(editor, bPath) },
+			wantFinal: "",
+		},
+		{
+			name: "reader fails",
+			wrap: func(r *routingReader) WorkspaceFileReader {
+				return &proofFailReader{routingReader: r, failFrom: 2}
+			},
+			wantFinal: "hook b\n",
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			aPath := filepath.Join(root, "a.txt")
+			bPath := filepath.Join(root, "b.txt")
+			assertFileWrite(t, aPath, "disk a\n")
+			assertFileWrite(t, bPath, "disk b\n")
+			editor := map[string]string{aPath: "hook a\n", bPath: "hook b\n"}
+			base := &routingReader{content: editor}
+			var reader WorkspaceFileReader = base
+			if tc.wrap != nil {
+				reader = tc.wrap(base)
+			}
+			committer := &routingCommitter{write: func(_ context.Context, call int, w FileWrite) error {
+				if string(w.Expected) != editor[w.Path] {
+					return fmt.Errorf("call %d: %w", call, ErrFileChanged)
+				}
+				if call == 2 {
+					if tc.corrupt != nil {
+						tc.corrupt(editor, bPath)
+					}
+					return errors.New("write rejected")
+				}
+				editor[w.Path] = string(w.Content)
+				return nil
+			}}
+			toolDef := newRoutingMutateTool(root, reader, committer)
+
+			got := runRoutingMutate(context.Background(), t, toolDef, map[string]any{
+				"operations": []any{
+					map[string]any{"type": "replace", "path": "a.txt", "old_string": "hook a", "new_string": "NEW A"},
+					map[string]any{"type": "replace", "path": "b.txt", "old_string": "hook b", "new_string": "NEW B"},
+				},
+			})
+			if got.OperationsFailed != 1 {
+				t.Fatalf("OperationsFailed = %d, want 1: %#v", got.OperationsFailed, got)
+			}
+			if !strings.Contains(got.Output, "inconsistent state") || !strings.Contains(got.Output, "b.txt") {
+				t.Errorf("Output = %q, want b.txt reported dirty", got.Output)
+			}
+			if !slices.Contains(got.Paths, "b.txt") {
+				t.Errorf("Paths = %v, want b.txt", got.Paths)
+			}
+			if len(committer.calls) != 4 {
+				t.Fatalf("committer calls = %d, want 4", len(committer.calls))
+			}
+			assertRoutingWrite(t, "cleanup b", committer.calls[2], bPath, "NEW B\n", "hook b\n", true)
+			assertRoutingWrite(t, "rollback a", committer.calls[3], aPath, "NEW A\n", "hook a\n", true)
+			if editor[aPath] != "hook a\n" {
+				t.Errorf("editor[a.txt] = %q, want restored hook bytes", editor[aPath])
+			}
+			if editor[bPath] != tc.wantFinal {
+				t.Errorf("editor[b.txt] = %q, want %q untouched", editor[bPath], tc.wantFinal)
+			}
+			assertFile(t, aPath, "disk a\n")
+			assertFile(t, bPath, "disk b\n")
+		})
+	}
+}
+
+func TestMutateRoutingUncertainCreateIsNotProvenClean(t *testing.T) {
+	root := t.TempDir()
+	aPath := filepath.Join(root, "a.txt")
+	// An empty content map entry would match a routed create's missing
+	// original bytes, so the reader proof must never apply to creates.
+	reader := &routingReader{content: map[string]string{aPath: ""}}
+	committer := &routingCommitter{write: func(context.Context, int, FileWrite) error {
+		return errors.New("editor connection lost")
+	}}
+	toolDef := newRoutingMutateTool(root, reader, committer)
+
+	got := runRoutingMutate(context.Background(), t, toolDef, map[string]any{
+		"operations": []any{
+			map[string]any{"type": "create", "path": "a.txt", "content": ""},
+		},
+	})
+	if got.OperationsFailed != 1 {
+		t.Fatalf("OperationsFailed = %d, want 1: %#v", got.OperationsFailed, got)
+	}
+	if !strings.Contains(got.Output, "inconsistent state") || !strings.Contains(got.Output, "a.txt") {
+		t.Errorf("Output = %q, want a.txt reported dirty", got.Output)
+	}
+	if !slices.Contains(got.Paths, "a.txt") {
+		t.Errorf("Paths = %v, want a.txt", got.Paths)
+	}
+	if len(committer.calls) != 1 {
+		t.Errorf("committer calls = %d, want 1", len(committer.calls))
+	}
+	if len(reader.paths) != 0 {
+		t.Errorf("reader paths = %v, want none for a routed create proof", reader.paths)
+	}
 }

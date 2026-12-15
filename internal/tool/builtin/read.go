@@ -112,7 +112,7 @@ func readTextFileContent(ctx context.Context, env Env, absPath string, offset, l
 	if env.FileReader != nil {
 		info, err := os.Stat(absPath)
 		if err == nil && info.Mode().IsRegular() {
-			content, handled, readErr := env.FileReader.ReadFile(ctx, absPath)
+			content, handled, readErr := env.FileReader.ReadFile(ctx, workspaceReadPath(env, absPath))
 			if readErr != nil {
 				return "", 0, nil, readErr
 			}
@@ -122,6 +122,28 @@ func readTextFileContent(ctx context.Context, env Env, absPath string, offset, l
 		}
 	}
 	return readTextRange(absPath, offset, limit)
+}
+
+// workspaceReadPath returns the path the workspace reader is asked for. A
+// symlink resolves to its final target, renormalized through policy, so read
+// and mutate address the same editor identity; any other path, and a link that
+// cannot be resolved, keeps the path the caller named so disk behavior is
+// unchanged.
+func workspaceReadPath(env Env, absPath string) string {
+	fi, err := os.Lstat(absPath)
+	if err != nil || fi.Mode()&os.ModeSymlink == 0 {
+		return absPath
+	}
+	target, err := filepath.EvalSymlinks(absPath)
+	if err != nil {
+		return absPath
+	}
+	if env.PathPolicy != nil {
+		if resolved, resolveErr := env.PathPolicy.ResolveReadPath(target); resolveErr == nil {
+			return resolved
+		}
+	}
+	return target
 }
 
 // readImageFile reads an image file, base64-encodes it, detects dimensions,

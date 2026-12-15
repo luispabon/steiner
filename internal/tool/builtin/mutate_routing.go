@@ -27,10 +27,10 @@ func (p *mutatePlanner) context() context.Context {
 }
 
 // readStateContent returns the pre-call bytes for an existing non-directory
-// file. Hook-routed content operations read the resolved commit path, so a
-// symlink and its target share one editor identity; local-only operations and
-// unhandled nil-hook reads use the original path. A reader error propagates
-// without falling back to local disk.
+// file. Content operations and the read tool both pass the resolved commit
+// path to the reader, so a symlink and its target share one editor identity;
+// local-only operations and nil-hook reads use the original path. A reader
+// error propagates without falling back to local disk.
 func (p *mutatePlanner) readStateContent(state *mutateFileState, mode fs.FileMode, intent mutateStateIntent) ([]byte, bool, error) {
 	if intent == stateIntentContent && p.env.FileReader != nil && mode.IsRegular() {
 		content, handled, err := p.env.FileReader.ReadFile(p.context(), state.commitPath())
@@ -68,6 +68,18 @@ func (p *mutatePlanner) stateRouted(state *mutateFileState) bool {
 		return true
 	}
 	return p.env.FileCommitter != nil && p.env.FileCommitter.Handles(state.commitPath())
+}
+
+// batchRoutesOps reports whether any planned state change commits through a
+// workspace hook. Request-cancellation guards apply only to such batches, so a
+// nil-hook local commit keeps the behavior it had before routing existed.
+func (p *mutatePlanner) batchRoutesOps(states []*mutateFileState) bool {
+	for _, state := range states {
+		if state.hooked || p.routesWrite(state) {
+			return true
+		}
+	}
+	return false
 }
 
 // checkOperationConflict rejects a delete or move that would compose with a
