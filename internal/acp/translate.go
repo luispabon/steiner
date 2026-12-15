@@ -34,7 +34,7 @@ type updateSinkOptions struct {
 	// notification have been sent. It runs even when the event produced no
 	// wire update, never from Emit, and never under the sink mutex. Nil skips
 	// the observer without changing forwarding. Scoped events go only to
-	// onScopedEvent.
+	// onScopedEvent and the delegation tracker.
 	//
 	// The callback is local and must be bounded and nonblocking: waiting on
 	// the sink (for example flush, join, or close) or synchronously
@@ -47,6 +47,9 @@ type updateSinkOptions struct {
 	// A session/load descriptor sets it because session/load already replayed
 	// the stored conversation and the host resume replays it again.
 	suppressReplay bool
+	// delegations routes sub-agent lifecycle, child-scoped and child diff
+	// updates. Nil drops them; scoped events then reach only onScopedEvent.
+	delegations *delegationTracker
 }
 
 // updateSink converts one session's output events into ordered ACP session
@@ -63,6 +66,7 @@ type updateSink struct {
 	onScopedEvent  func(output.Event)
 	onEvent        func(output.Event)
 	suppressReplay bool
+	delegations    *delegationTracker
 
 	mu    sync.Mutex
 	queue []updateQueueItem
@@ -74,17 +78,15 @@ type updateSink struct {
 	lastTitle      string
 	droppingReplay bool
 
-	// diffMu guards activeCalls and diffContent. activeCalls records the call
-	// ids of unscoped ToolCallStarted events currently in flight; diff updates
-	// are sent and tracked only for those calls. Scoped sub-agent events are
-	// dropped by processEvent, so child mutate diffs are dropped too until
-	// child sessions route them. diffContent maps a tool call id to diff
-	// content already sent for it so the completed update can resend it. The
-	// diff observer records from the tool goroutine while the sender goroutine
-	// consumes it on completion.
+	// diffMu guards activeCalls and diffContent. activeCalls maps the call ids
+	// of ToolCallStarted events in flight to the child agent that owns them (""
+	// for the parent); diff updates are queued only for those calls. diffContent
+	// maps a session and tool call id to diff content already sent for it so the
+	// completed update can resend it. The diff observer queues from the tool
+	// goroutine while the sender goroutine sends and tracks on completion.
 	diffMu      sync.Mutex
-	activeCalls map[sdk.ToolCallId]struct{}
-	diffContent map[sdk.ToolCallId][]sdk.ToolCallContent
+	activeCalls map[sdk.ToolCallId]string
+	diffContent map[diffContentKey][]sdk.ToolCallContent
 }
 
 var _ output.EventSink = (*updateSink)(nil)
@@ -92,6 +94,7 @@ var _ output.EventSink = (*updateSink)(nil)
 type updateQueueItem struct {
 	event   output.Event
 	update  *sdk.SessionUpdate
+	agentID string
 	barrier chan struct{}
 }
 
@@ -119,6 +122,7 @@ func newUpdateSink(opts updateSinkOptions) (*updateSink, error) {
 		onScopedEvent:  opts.onScopedEvent,
 		onEvent:        opts.onEvent,
 		suppressReplay: opts.suppressReplay,
+		delegations:    opts.delegations,
 		wake:           make(chan struct{}, 1),
 		done:           make(chan struct{}),
 		lastTitle:      strings.TrimSpace(opts.initialTitle),
@@ -129,7 +133,7 @@ func newUpdateSink(opts updateSinkOptions) (*updateSink, error) {
 
 // Emit queues event without waiting for the client. Accepted events are
 // delivered in enqueue order; events emitted after cancellation are dropped.
-// An accepted unscoped ToolCallStarted event marks its call id in flight
+// An accepted ToolCallStarted event marks its call id in flight
 // synchronously before Emit returns, so the tool goroutine's diff callback
 // sees the call active without racing the sender goroutine.
 func (s *updateSink) Emit(event output.Event) {
@@ -144,21 +148,17 @@ func (s *updateSink) Emit(event output.Event) {
 
 // emitUpdate queues one protocol-owned session update behind the events
 // accepted so far, preserving order with translated updates. A tool_call_update
-// carrying diff content is sent and tracked only while its call id is in
-// flight, so a diff from a dropped scoped sub-agent event never reaches the
-// client or leaks into diffContent.
+// carrying diff content is queued only while its call id is in flight; the
+// sender then routes it to the session of the agent that owns the call.
 func (s *updateSink) emitUpdate(update sdk.SessionUpdate) {
 	if s == nil {
 		return
 	}
-	out := update
-	if !s.diffUpdateActive(&out) {
+	agentID, ok := s.diffOwner(&update)
+	if !ok {
 		return
 	}
-	s.trackDiffContent(&out)
-	if !s.enqueue(updateQueueItem{update: &out}) {
-		s.untrackDiffContent(&out)
-	}
+	s.enqueue(updateQueueItem{update: &update, agentID: agentID})
 }
 
 func (s *updateSink) enqueue(item updateQueueItem) bool {
@@ -280,7 +280,7 @@ func (s *updateSink) processItem(item updateQueueItem) {
 		return
 	}
 	if item.update != nil {
-		s.sendUpdate(*item.update)
+		s.sendQueuedUpdate(*item.update, item.agentID)
 		return
 	}
 	s.processEvent(item.event)
@@ -288,9 +288,7 @@ func (s *updateSink) processItem(item updateQueueItem) {
 
 func (s *updateSink) processEvent(event output.Event) {
 	if event.Scope.AgentID != "" {
-		if s.onScopedEvent != nil {
-			s.onScopedEvent(event)
-		}
+		s.processScopedEvent(event)
 		return
 	}
 	if s.suppressReplay {
@@ -308,8 +306,9 @@ func (s *updateSink) processEvent(event output.Event) {
 		}
 	}
 	s.releaseActiveCall(event)
-	if update, ok := translateToolEvent(event); ok {
-		s.sendUpdate(s.attachDiffContent(update))
+	s.sendSubagentUpdates(s.delegations.Handle(event))
+	if update, ok := translateToolEvent(event); ok && !s.toolFinishSuppressed(event) {
+		s.sendUpdate(s.attachDiffContent(s.sessionID, update))
 	}
 	for _, update := range s.translator.translate(event, s.caps) {
 		s.sendUpdate(update)
@@ -337,13 +336,18 @@ func (s *updateSink) notifyTitle() {
 }
 
 func (s *updateSink) sendUpdate(update sdk.SessionUpdate) {
+	s.sendUpdateTo(s.sessionID, update)
+}
+
+// sendUpdateTo sends update on sessionID, the parent or one of its child sessions.
+func (s *updateSink) sendUpdateTo(sessionID sdk.SessionId, update sdk.SessionUpdate) {
 	if s.ctx.Err() != nil {
 		return
 	}
 	// Session updates are best-effort; connection failure stops the sink via
 	// s.ctx rather than surfacing here.
 	_ = s.client.SessionUpdate(s.ctx, sdk.SessionNotification{
-		SessionId: s.sessionID,
+		SessionId: sessionID,
 		Update:    update,
 	})
 }
