@@ -127,6 +127,8 @@ The dialog needs an interactive terminal. With `--exec` or without a TTY, an unt
 
 `--unsafe` and project trust are independent of each other. [`--set`](#command-line-overrides) does not grant, persist or remove project trust.
 
+Integrations that build a runtime with their own project-trust decision can select user-only configuration (`ProjectTrustIgnore`) or pass an already trusted decision directly, skipping the trust store read and prompt. The ordinary CLI flow above is unchanged.
+
 ## Top-level keys
 
 | Path | Type | Default | Description |
