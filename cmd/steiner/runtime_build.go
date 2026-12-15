@@ -322,7 +322,7 @@ func buildRuntimeCore(ctx context.Context, cmd *cobra.Command, flags *cliFlags, 
 	// while servers connect and the session runner waits before the first turn.
 	var mcpMgr *mcp.Manager
 	var mcpState *mcpStateProducer
-	if cfg.MCP.Enabled && !(flags.modelRequirement == requireOneshotModels && buildOptions.SandboxScope == nil) {
+	if cfg.MCP.Enabled && (flags.modelRequirement != requireOneshotModels || buildOptions.SandboxScope != nil) {
 		mcpServerLogPath := mcp.ServerLogPath(runtimeLogFile(cfg, flags))
 		mcpServerLogWriter, err := buildMCPServerLogWriter(mcpServerLogPath)
 		if err != nil {

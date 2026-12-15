@@ -68,7 +68,7 @@ linters:
           - gocyclo
       # Preserve the historical .steiner regex exclusion for all linters except
       # depguard, which must enforce the ACP boundary rules in cmd/steiner too.
-      - path: .steiner
+      - path: '(^|/)\.steiner(/|$)'
         linters:
           - staticcheck
           - govet
