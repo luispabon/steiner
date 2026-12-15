@@ -193,8 +193,8 @@ func TestSkillImageAdmissionPrecedesSkillStateAndMode(t *testing.T) {
 	if len(m.imageMarkers) != 1 || m.input.Value() != "/plan [img-1]" {
 		t.Fatalf("skill draft after denial: markers=%d input=%q", len(m.imageMarkers), m.input.Value())
 	}
-	if m.enabledSkills["plan"] || len(ctrl.actions) != 0 {
-		t.Fatalf("plan enabled=%v controller actions=%v, want no skill or mode changes", m.enabledSkills["plan"], ctrl.actions)
+	if m.enabledSkills["plan"] || len(ctrl.actions) != 0 || len(ctrl.invokeSkillInputs()) != 0 {
+		t.Fatalf("plan enabled=%v controller actions=%v skill invocations=%v, want no skill or mode changes", m.enabledSkills["plan"], ctrl.actions, ctrl.invokeSkillInputs())
 	}
 }
 
@@ -221,8 +221,8 @@ func TestInvokeSkillDuringPendingVisionChangeShowsNoticeAndKeepsDraft(t *testing
 	if len(m.imageMarkers) != 1 || m.input.Value() != "/plan [img-1]" {
 		t.Fatalf("skill draft after pending-vision denial: markers=%d input=%q", len(m.imageMarkers), m.input.Value())
 	}
-	if m.enabledSkills["plan"] || len(ctrl.actions) != 0 {
-		t.Fatalf("plan enabled=%v controller actions=%v, want no skill or mode changes", m.enabledSkills["plan"], ctrl.actions)
+	if m.enabledSkills["plan"] || len(ctrl.actions) != 0 || len(ctrl.invokeSkillInputs()) != 0 {
+		t.Fatalf("plan enabled=%v controller actions=%v skill invocations=%v, want no skill or mode changes", m.enabledSkills["plan"], ctrl.actions, ctrl.invokeSkillInputs())
 	}
 	if got := m.content.String(200); !strings.Contains(got, "Image not sent: a model change applies to the next run") {
 		t.Fatalf("content = %q, want a pending-vision refusal notice", got)
@@ -909,26 +909,75 @@ func TestSkillInvocationSwitchesExecutionMode(t *testing.T) {
 	}
 }
 
-func TestSkillExecutionMode(t *testing.T) {
+func TestInvokeSkillRoutesThroughSessionCapability(t *testing.T) {
 	t.Parallel()
-	tests := []struct {
-		skill      string
-		wantMode   config.ExecutionMode
-		wantSwitch bool
-	}{
-		{"plan", config.ExecutionModePlan, true},
-		{"review", config.ExecutionModeBuild, true},
-		{"implement", config.ExecutionModeBuild, true},
-		{"security-audit", "", false},
+	ctrl := &recordingSkillInvoker{}
+	m := newModel(Config{
+		SkillNames: []string{"plan", "review"},
+		Controller: ctrl,
+	}, nil)
+	m = updateModel(t, m, tea.WindowSizeMsg{Width: 80, Height: 10})
+	m.setEnabledSkills([]string{"review"})
+	m.imageMarkers = []imageMarker{{
+		label:      "[img-1]",
+		image:      agent.ImageBlock{MediaType: "image/png", Data: "aW1n"},
+		recoveryID: "record-1",
+	}}
+
+	m.input.SetValue("/plan [img-1] fix it")
+	m = updateModel(t, m, tea.KeyPressMsg{Code: tea.KeyEnter})
+
+	if len(ctrl.invocations) != 1 {
+		t.Fatalf("skill invocations = %+v, want one", ctrl.invocations)
 	}
-	for _, tt := range tests {
-		t.Run(tt.skill, func(t *testing.T) {
-			t.Parallel()
-			gotMode, gotSwitch := skillExecutionMode(tt.skill)
-			if gotMode != tt.wantMode || gotSwitch != tt.wantSwitch {
-				t.Fatalf("skillExecutionMode(%q) = (%q, %v), want (%q, %v)", tt.skill, gotMode, gotSwitch, tt.wantMode, tt.wantSwitch)
-			}
-		})
+	inv := ctrl.invocations[0]
+	if inv.Name != "plan" || inv.Args != "[img-1] fix it" {
+		t.Fatalf("invocation = %+v, want plan with its args", inv)
+	}
+	if len(inv.Images) != 1 || inv.Images[0].Data != "aW1n" {
+		t.Fatalf("invocation images = %+v, want the marked image", inv.Images)
+	}
+	if len(inv.RetiredImageRecoveryIDs) != 1 || inv.RetiredImageRecoveryIDs[0] != "record-1" {
+		t.Fatalf("invocation retired recoveries = %v, want record-1", inv.RetiredImageRecoveryIDs)
+	}
+	if len(ctrl.actions) != 0 {
+		t.Fatalf("controller actions = %#v, want none dispatched around the capability", ctrl.actions)
+	}
+	if !m.enabledSkills["plan"] || m.enabledSkills["review"] {
+		t.Fatalf("enabled skills = %v, want plan selected exclusively", m.enabledSkills)
+	}
+	if got := m.sidebar.activeSkill; got != "plan" {
+		t.Fatalf("sidebar.activeSkill = %q, want plan", got)
+	}
+	if m.input.Value() != "" || len(m.imageMarkers) != 0 {
+		t.Fatalf("draft after invocation: input=%q markers=%d, want cleared", m.input.Value(), len(m.imageMarkers))
+	}
+	if got := stripANSI(m.content.String(400)); !strings.Contains(got, "/plan [img-1] fix it") {
+		t.Fatalf("content = %q, want the submitted slash text in the transcript", got)
+	}
+}
+
+func TestInvokeSkillCapabilityErrorIsVisibleAndPromptPresented(t *testing.T) {
+	t.Parallel()
+	ctrl := &recordingSkillInvoker{invokeErr: fmt.Errorf("load skill plan: missing")}
+	m := newModel(Config{
+		SkillNames: []string{"plan"},
+		Controller: ctrl,
+	}, nil)
+	m = updateModel(t, m, tea.WindowSizeMsg{Width: 80, Height: 10})
+
+	m.input.SetValue("/plan ship it")
+	m = updateModel(t, m, tea.KeyPressMsg{Code: tea.KeyEnter})
+
+	got := stripANSI(m.content.String(400))
+	if !strings.Contains(got, "load skill plan: missing") {
+		t.Fatalf("content = %q, want the capability error", got)
+	}
+	if !strings.Contains(got, "/plan ship it") {
+		t.Fatalf("content = %q, want the submitted slash text presented despite the error", got)
+	}
+	if m.input.Value() != "" {
+		t.Fatalf("input value = %q, want cleared after the presented submission", m.input.Value())
 	}
 }
 
@@ -1024,6 +1073,24 @@ func TestProfileSlashCommandDisplaysControllerError(t *testing.T) {
 	if m.input.Value() != "" {
 		t.Fatalf("input value = %q, want empty", m.input.Value())
 	}
+}
+
+// recordingSkillInvoker records the session capability call while keeping
+// Handle observable, proving the TUI routes skill invocation through InvokeSkill.
+type recordingSkillInvoker struct {
+	actions     []interactive.Action
+	invocations []interactive.SkillInvocation
+	invokeErr   error
+}
+
+func (c *recordingSkillInvoker) Handle(_ context.Context, action interactive.Action) error {
+	c.actions = append(c.actions, action)
+	return nil
+}
+
+func (c *recordingSkillInvoker) InvokeSkill(_ context.Context, in interactive.SkillInvocation) error {
+	c.invocations = append(c.invocations, in)
+	return c.invokeErr
 }
 
 // fakeController is a minimal Controller implementation for testing incompatible controller types.

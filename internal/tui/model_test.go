@@ -39,6 +39,8 @@ type testController struct {
 	config                    config.Config
 	steerQueue                *agent.SteerQueue
 	steerCalls                []interactive.SteerInput
+	skillEnabled              map[string]bool
+	skillInvocations          []interactive.SkillInvocation
 }
 
 // CurrentReasoningOverride implements reasoningOverrideProvider for tests.
@@ -58,6 +60,12 @@ func (c *testController) Config() config.Config         { return c.config }
 func (c *testController) Handle(_ context.Context, action interactive.Action) error {
 	c.mu.Lock()
 	c.actions = append(c.actions, action)
+	if enabled, ok := action.(interactive.SetSkillEnabled); ok {
+		if c.skillEnabled == nil {
+			c.skillEnabled = make(map[string]bool)
+		}
+		c.skillEnabled[enabled.Name] = enabled.Enabled
+	}
 	c.mu.Unlock()
 	if _, ok := action.(interactive.SwitchModel); ok && c.switchModelErr != nil {
 		return c.switchModelErr
@@ -98,6 +106,52 @@ func (c *testController) steerInputs() []interactive.SteerInput {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return append([]interactive.SteerInput(nil), c.steerCalls...)
+}
+
+// InvokeSkill models the session's skill invocation: exclusive enabling, the
+// execution-mode switch, and the slash prompt submission through Handle.
+func (c *testController) InvokeSkill(ctx context.Context, in interactive.SkillInvocation) error {
+	c.mu.Lock()
+	c.skillInvocations = append(c.skillInvocations, in)
+	enabled := make(map[string]bool, len(c.skillEnabled))
+	for name, on := range c.skillEnabled {
+		enabled[name] = on
+	}
+	c.mu.Unlock()
+	var errs []error
+	for name, on := range enabled {
+		if !on || name == in.Name {
+			continue
+		}
+		if err := c.Handle(ctx, interactive.SetSkillEnabled{Name: name, Enabled: false}); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	if !enabled[in.Name] {
+		if err := c.Handle(ctx, interactive.SetSkillEnabled{Name: in.Name, Enabled: true}); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	if mode, switchMode := interactive.SkillExecutionMode(in.Name); switchMode {
+		if err := c.Handle(ctx, interactive.SwitchMode{Mode: mode}); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	if err := c.Handle(ctx, interactive.SubmitPrompt{
+		Text:                    in.Text(),
+		Images:                  in.Images,
+		SubmissionID:            in.SubmissionID,
+		RetiredImageRecoveryIDs: in.RetiredImageRecoveryIDs,
+	}); err != nil {
+		errs = append(errs, err)
+	}
+	return errors.Join(errs...)
+}
+
+func (c *testController) invokeSkillInputs() []interactive.SkillInvocation {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return append([]interactive.SkillInvocation(nil), c.skillInvocations...)
 }
 
 func (c *testController) WorkflowHandoffModelSelection(destination string) interactive.WorkflowHandoffModelSelection {
