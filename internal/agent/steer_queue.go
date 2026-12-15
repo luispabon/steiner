@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"slices"
 	"strings"
 	"sync"
 
@@ -44,6 +45,22 @@ func (q *SteerQueue) Drain() []SteerMessage {
 	msgs := q.msgs
 	q.msgs = nil
 	return msgs
+}
+
+// removeByID removes the first pending message with the given non-empty ID,
+// preserving the order of the rest. It reports whether one was removed.
+func (q *SteerQueue) removeByID(id string) bool {
+	if q == nil || id == "" {
+		return false
+	}
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	i := slices.IndexFunc(q.msgs, func(msg SteerMessage) bool { return msg.ID == id })
+	if i < 0 {
+		return false
+	}
+	q.msgs = slices.Delete(q.msgs, i, i+1)
+	return true
 }
 
 // Snapshot returns a copy of the pending messages without removing them.

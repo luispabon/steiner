@@ -32,6 +32,23 @@ func (d *ConversationDriver) Submit(text string, images []ImageBlock, meta Submi
 	d.signalWake()
 }
 
+// WithdrawSubmission removes a buffered prompt or correlated steer with the
+// given non-empty submission ID before the driver consumes it. It reports
+// whether an item was removed; a consumed item cannot be withdrawn. Remaining
+// items keep their order.
+func (d *ConversationDriver) WithdrawSubmission(id string) bool {
+	if id == "" {
+		return false
+	}
+	d.mu.Lock()
+	defer d.unlockEmit()
+	if i := slices.IndexFunc(d.users, func(m SteerMessage) bool { return m.ID == id }); i >= 0 {
+		d.users = slices.Delete(d.users, i, i+1)
+		return true
+	}
+	return d.opts.Steers.removeByID(id)
+}
+
 // NotifySteer wakes the loop after text was added to the steer queue. Like a
 // prompt, a steer lifts a hold. The text stays in the queue until drained.
 func (d *ConversationDriver) NotifySteer() {

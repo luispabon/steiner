@@ -167,6 +167,145 @@ func TestSteerBetweenOneshotPhasesWaitsForNextPhase(t *testing.T) {
 	}
 }
 
+func TestWithdrawSubmissionRemovesBufferedPromptAndRejectsConsumedID(t *testing.T) {
+	t.Parallel()
+	s := testNewSession(t, Dependencies{})
+	inputs := make(chan RunInput, 4)
+	firstStarted := make(chan struct{})
+	releaseFirst := make(chan struct{})
+	var calls atomic.Int32
+	s.SetRunner(&inputRunner{run: func(_ context.Context, in RunInput) (RunResult, error) {
+		inputs <- in
+		if calls.Add(1) == 1 {
+			close(firstStarted)
+			<-releaseFirst
+		}
+		return withAnswer(in, "answer"), nil
+	}})
+
+	if err := s.Handle(context.Background(), SubmitPrompt{Text: "first", SubmissionID: "p-1"}); err != nil {
+		t.Fatalf("SubmitPrompt first: %v", err)
+	}
+	first := recv(t, inputs, "first run")
+	if got := lastMessage(first.Conversation); !strings.HasSuffix(got, "first") {
+		t.Fatalf("first run last message = %q, want the prompt", got)
+	}
+	<-firstStarted
+
+	if err := s.Handle(context.Background(), SubmitPrompt{Text: "queued", SubmissionID: "p-2"}); err != nil {
+		t.Fatalf("SubmitPrompt queued: %v", err)
+	}
+	if !s.WithdrawSubmission("p-2") {
+		t.Fatal("WithdrawSubmission(p-2) = false, want true")
+	}
+	if s.WithdrawSubmission("p-2") {
+		t.Fatal("second WithdrawSubmission(p-2) = true, want false")
+	}
+	if s.WithdrawSubmission("p-1") {
+		t.Fatal("WithdrawSubmission(consumed prompt) = true, want false")
+	}
+	if s.WithdrawSubmission("") {
+		t.Fatal("WithdrawSubmission(empty) = true, want false")
+	}
+
+	close(releaseFirst)
+	waitSettled(t, s)
+	if got := calls.Load(); got != 1 {
+		t.Fatalf("runs = %d, want only the first run", got)
+	}
+	select {
+	case in := <-inputs:
+		t.Fatalf("unexpected second run for the withdrawn prompt: %+v", in)
+	default:
+	}
+	for _, msg := range s.Conversation() {
+		if strings.Contains(msg.Content, "queued") {
+			t.Fatalf("conversation contains withdrawn prompt: %+v", msg)
+		}
+	}
+}
+
+func TestWithdrawSubmissionRemovesCorrelatedSteerAndPreservesOrder(t *testing.T) {
+	t.Parallel()
+	s := testNewSession(t, Dependencies{})
+	inputs := make(chan RunInput, 4)
+	firstStarted := make(chan struct{})
+	releaseFirst := make(chan struct{})
+	var calls atomic.Int32
+	s.SetRunner(&inputRunner{run: func(_ context.Context, in RunInput) (RunResult, error) {
+		inputs <- in
+		if calls.Add(1) == 1 {
+			close(firstStarted)
+			<-releaseFirst
+		}
+		return withAnswer(in, "answer"), nil
+	}})
+
+	if err := s.Handle(context.Background(), SubmitPrompt{Text: "first"}); err != nil {
+		t.Fatalf("SubmitPrompt: %v", err)
+	}
+	first := recv(t, inputs, "first run")
+	if got := lastMessage(first.Conversation); !strings.HasSuffix(got, "first") {
+		t.Fatalf("first run last message = %q, want the prompt", got)
+	}
+	<-firstStarted
+
+	steers := s.ActiveRunController().SteerQueue()
+	for _, in := range []SteerInput{
+		{ID: "s-1", Text: "one"},
+		{ID: "s-2", Text: "two"},
+		{ID: "s-3", Text: "three"},
+	} {
+		if err := s.Steer(context.Background(), in); err != nil {
+			t.Fatalf("Steer %s: %v", in.ID, err)
+		}
+	}
+	if !s.WithdrawSubmission("s-2") {
+		t.Fatal("WithdrawSubmission(s-2) = false, want true")
+	}
+	if s.WithdrawSubmission("s-2") {
+		t.Fatal("second WithdrawSubmission(s-2) = true, want false")
+	}
+	if s.WithdrawSubmission("") {
+		t.Fatal("WithdrawSubmission(empty) = true, want false")
+	}
+	snap := steers.Snapshot()
+	if len(snap) != 2 || snap[0].ID != "s-1" || snap[1].ID != "s-3" {
+		t.Fatalf("remaining steers = %+v, want s-1 then s-3", snap)
+	}
+
+	close(releaseFirst)
+	second := recv(t, inputs, "second run for surviving steers")
+	if got := lastMessage(second.Conversation); got != "one\n\nthree" {
+		t.Fatalf("second run last message = %q, want surviving steers in order", got)
+	}
+	waitSettled(t, s)
+	if got := calls.Load(); got != 2 {
+		t.Fatalf("runs = %d, want the prompt run and one steer run", got)
+	}
+	if got := steers.Len(); got != 0 {
+		t.Fatalf("steer queue len = %d, want 0 after delivery", got)
+	}
+}
+
+func TestWithdrawSubmissionEmptyIDAndNoDriverSafe(t *testing.T) {
+	t.Parallel()
+	s := testNewSession(t, Dependencies{})
+	if s.WithdrawSubmission("") {
+		t.Fatal("WithdrawSubmission(empty) = true, want false")
+	}
+	if s.WithdrawSubmission("missing") {
+		t.Fatal("WithdrawSubmission(missing) = true, want false")
+	}
+	var noDriver Session
+	if noDriver.WithdrawSubmission("id") {
+		t.Fatal("WithdrawSubmission on a session without a driver = true, want false")
+	}
+	if noDriver.WithdrawSubmission("") {
+		t.Fatal("WithdrawSubmission(empty) on a session without a driver = true, want false")
+	}
+}
+
 func TestSteerDuringActiveRunAfterFinalBoundaryStartsNextSequence(t *testing.T) {
 	t.Parallel()
 	var mu sync.Mutex
