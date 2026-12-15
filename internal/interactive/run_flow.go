@@ -128,6 +128,11 @@ type runSessionMeta struct {
 	mode     string
 	skills   []string
 	modelID  string
+	// threadID and projectRoot are the identity's conversation thread and
+	// canonical project root, kept so a retired driver's save stores them
+	// instead of reading the live session's fields after it moved on.
+	threadID    string
+	projectRoot string
 	// sessionDate is the identity's date, kept so a retired driver's first save
 	// stores it alongside the lineage.
 	sessionDate prompt.SessionDate
@@ -149,6 +154,8 @@ func (s *Session) sessionMetaLocked() runSessionMeta {
 		mode:               string(s.mode),
 		skills:             s.skills.Snapshot(),
 		modelID:            modelID,
+		threadID:           s.threadID,
+		projectRoot:        s.projectRoot,
 		modelRef:           modelRef,
 		modelProvider:      modelProvider,
 		reasoningOverrides: storedReasoningOverrides(s.reasoningOverrides),

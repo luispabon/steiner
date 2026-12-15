@@ -587,6 +587,157 @@ func TestRenameSessionPersistsNormalizedTitle(t *testing.T) {
 	}
 }
 
+// retireLiveDriverWithoutSaving replaces the session's driver and returns the
+// identity it retired, without writing a record for that identity.
+func retireLiveDriverWithoutSaving(t *testing.T, s *Session) runSessionMeta {
+	t.Helper()
+	s.mu.Lock()
+	retired := s.swapDriverLocked(func() {})
+	s.mu.Unlock()
+	if retired == nil || retired.retired == nil {
+		t.Fatal("swap did not capture a retired identity")
+	}
+	t.Cleanup(func() { s.retireDriver(retired) })
+	return *retired.retired
+}
+
+func assertIndexIdentity(t *testing.T, store *session.Store, id, threadID, projectRoot string) {
+	t.Helper()
+	entries, err := store.List()
+	if err != nil {
+		t.Fatalf("List() = %v", err)
+	}
+	for _, entry := range entries {
+		if entry.ID != id {
+			continue
+		}
+		if entry.ThreadID != threadID || entry.ProjectRoot != projectRoot {
+			t.Fatalf("index %s thread/project = %q/%q, want %q/%q", id, entry.ThreadID, entry.ProjectRoot, threadID, projectRoot)
+		}
+		return
+	}
+	t.Fatalf("index has no entry for %s, entries = %+v", id, entries)
+}
+
+func TestRetiredDriverSaveWritesCapturedIdentity(t *testing.T) {
+	t.Parallel()
+
+	t.Run("absent record", func(t *testing.T) {
+		t.Parallel()
+		store, err := session.NewStore(t.TempDir())
+		if err != nil {
+			t.Fatalf("NewStore: %v", err)
+		}
+		s := testNewSession(t, Dependencies{SessionStore: store, WorkDir: t.TempDir(), Config: guardTestConfig()})
+		threadID, projectRoot := s.ThreadID(), s.ProjectRoot()
+		if threadID == "" || projectRoot == "" {
+			t.Fatalf("live identity = %q/%q, want both set", threadID, projectRoot)
+		}
+
+		meta := retireLiveDriverWithoutSaving(t, s)
+		if meta.threadID != threadID || meta.projectRoot != projectRoot {
+			t.Fatalf("captured identity = %q/%q, want %q/%q", meta.threadID, meta.projectRoot, threadID, projectRoot)
+		}
+
+		// The live session moves on to other metadata, as a clear or a load does.
+		s.mu.Lock()
+		s.threadID = "live-thread"
+		s.projectRoot = "/live/root"
+		s.mu.Unlock()
+
+		lineage := lineageOf(userMsg("retired run"))
+		if err := s.saveSnapshotAs(meta, agent.DriverSnapshot{Lineage: lineage}); err != nil {
+			t.Fatalf("saveSnapshotAs() = %v, want nil", err)
+		}
+
+		stored, err := store.Load(meta.id)
+		if err != nil {
+			t.Fatalf("Load(%q) = %v", meta.id, err)
+		}
+		if stored.ThreadID != threadID || stored.ProjectRoot != projectRoot {
+			t.Fatalf("stored thread/project = %q/%q, want the captured %q/%q", stored.ThreadID, stored.ProjectRoot, threadID, projectRoot)
+		}
+		if !reflect.DeepEqual(stored.Lineage, lineage) {
+			t.Fatalf("stored lineage = %+v, want the retired snapshot lineage", stored.Lineage)
+		}
+		assertIndexIdentity(t, store, meta.id, threadID, projectRoot)
+	})
+
+	t.Run("existing record keeps stored metadata", func(t *testing.T) {
+		t.Parallel()
+		store, err := session.NewStore(t.TempDir())
+		if err != nil {
+			t.Fatalf("NewStore: %v", err)
+		}
+		s := testNewSession(t, Dependencies{SessionStore: store, WorkDir: t.TempDir(), Config: guardTestConfig()})
+		meta := retireLiveDriverWithoutSaving(t, s)
+
+		stored := session.Session{
+			ID:          meta.id,
+			Title:       "Stored",
+			Model:       "test-model",
+			ThreadID:    "stored-thread",
+			ProjectRoot: "/stored/root",
+			Lineage:     lineageOf(userMsg("old")),
+		}
+		if err := store.Save(stored); err != nil {
+			t.Fatalf("Save() = %v", err)
+		}
+
+		lineage := lineageOf(userMsg("retired run"))
+		if err := s.saveSnapshotAs(meta, agent.DriverSnapshot{Lineage: lineage}); err != nil {
+			t.Fatalf("saveSnapshotAs() = %v, want nil", err)
+		}
+
+		got, err := store.Load(meta.id)
+		if err != nil {
+			t.Fatalf("Load(%q) = %v", meta.id, err)
+		}
+		if got.ThreadID != "stored-thread" || got.ProjectRoot != "/stored/root" {
+			t.Fatalf("stored thread/project = %q/%q, want the existing record's values", got.ThreadID, got.ProjectRoot)
+		}
+		if !reflect.DeepEqual(got.Lineage, lineage) {
+			t.Fatalf("stored lineage = %+v, want the retired snapshot lineage", got.Lineage)
+		}
+		assertIndexIdentity(t, store, meta.id, "stored-thread", "/stored/root")
+	})
+
+	t.Run("legacy record gains captured metadata", func(t *testing.T) {
+		t.Parallel()
+		store, err := session.NewStore(t.TempDir())
+		if err != nil {
+			t.Fatalf("NewStore: %v", err)
+		}
+		s := testNewSession(t, Dependencies{SessionStore: store, WorkDir: t.TempDir(), Config: guardTestConfig()})
+		threadID, projectRoot := s.ThreadID(), s.ProjectRoot()
+		meta := retireLiveDriverWithoutSaving(t, s)
+
+		legacy := session.Session{
+			ID:      meta.id,
+			Title:   "Legacy",
+			Model:   "test-model",
+			Lineage: lineageOf(userMsg("old")),
+		}
+		if err := store.Save(legacy); err != nil {
+			t.Fatalf("Save() = %v", err)
+		}
+
+		lineage := lineageOf(userMsg("retired run"))
+		if err := s.saveSnapshotAs(meta, agent.DriverSnapshot{Lineage: lineage}); err != nil {
+			t.Fatalf("saveSnapshotAs() = %v, want nil", err)
+		}
+
+		got, err := store.Load(meta.id)
+		if err != nil {
+			t.Fatalf("Load(%q) = %v", meta.id, err)
+		}
+		if got.ThreadID != threadID || got.ProjectRoot != projectRoot {
+			t.Fatalf("upgraded thread/project = %q/%q, want the captured %q/%q", got.ThreadID, got.ProjectRoot, threadID, projectRoot)
+		}
+		assertIndexIdentity(t, store, meta.id, threadID, projectRoot)
+	})
+}
+
 func equal(a, b []string) bool {
 	if len(a) != len(b) {
 		return false
