@@ -1487,6 +1487,17 @@ func TestPathPolicy_ExtraRootsCanonicalization(t *testing.T) {
 	if err := os.MkdirAll(nested, 0o755); err != nil {
 		t.Fatalf("mkdir nested: %v", err)
 	}
+	regularFile := filepath.Join(t.TempDir(), "regular.txt")
+	if err := os.WriteFile(regularFile, []byte("x"), 0o600); err != nil {
+		t.Fatalf("write regular file: %v", err)
+	}
+	fileLink := filepath.Join(t.TempDir(), "file-link")
+	mustSymlink(t, regularFile, fileLink)
+
+	// A relative path that would exist if anchored to the process cwd must
+	// still be rejected.
+	t.Chdir(filepath.Dir(extra))
+	relative := filepath.Base(extra)
 
 	roots := []string{
 		extra,
@@ -1497,6 +1508,9 @@ func TestPathPolicy_ExtraRootsCanonicalization(t *testing.T) {
 		root,
 		nested,
 		filepath.Dir(root),
+		relative,
+		regularFile,
+		fileLink,
 	}
 	policy := NewPathPolicy(root, config.PathsConfig{ProjectRootOnly: true}).WithExtraRoots(roots)
 
@@ -1522,6 +1536,13 @@ func TestPathPolicy_ExtraRootsCanonicalization(t *testing.T) {
 	var policyErr *PathPolicyError
 	if !errors.As(err, &policyErr) || !policyErr.Promptable {
 		t.Fatalf("ResolvePath(%q) error = %v, want promptable outside-root error", sibling, err)
+	}
+	for _, dropped := range []string{regularFile, fileLink} {
+		_, err := policy.ResolvePath(dropped, true)
+		var policyErr *PathPolicyError
+		if !errors.As(err, &policyErr) || !policyErr.Promptable {
+			t.Fatalf("ResolvePath(%q) error = %v, want promptable outside-root error", dropped, err)
+		}
 	}
 }
 

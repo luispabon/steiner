@@ -139,9 +139,11 @@ func resolvedPathWithin(prefix, path string) (bool, error) {
 }
 
 // WithExtraRoots returns a copy of p with the root containment allowlist set to
-// roots. Each root is canonicalized with filepath.Abs and filepath.EvalSymlinks;
-// blank, unresolvable, duplicate, and project-root-overlapping entries are
-// dropped. Relative tool paths still resolve against the project root.
+// roots. Each root may start with a tilde but must otherwise be absolute; it is
+// canonicalized with filepath.EvalSymlinks and must resolve to a directory.
+// Blank, relative, unresolvable, non-directory, duplicate, and
+// project-root-overlapping entries are dropped. Relative tool paths still
+// resolve against the project root.
 func (p PathPolicy) WithExtraRoots(roots []string) PathPolicy {
 	extended := p
 	extended.extraRoots = nil
@@ -180,18 +182,23 @@ func (p PathPolicy) withinExtraRoot(path string) (bool, error) {
 }
 
 // canonicalExtraRoot resolves an extra allowed root to its canonical absolute
-// path. It reports false when raw is blank, cannot be made absolute, does not
-// resolve on disk, or overlaps the project root in either direction.
+// path. It reports false when raw is blank, is relative after tilde expansion,
+// does not resolve to an existing directory on disk, or overlaps the project
+// root in either direction.
 func canonicalExtraRoot(raw, primary string) (string, bool) {
 	if strings.TrimSpace(raw) == "" {
 		return "", false
 	}
-	abs, err := filepath.Abs(expandTilde(raw))
+	expanded := expandTilde(raw)
+	if !filepath.IsAbs(expanded) {
+		return "", false
+	}
+	resolved, err := filepath.EvalSymlinks(filepath.Clean(expanded))
 	if err != nil {
 		return "", false
 	}
-	resolved, err := filepath.EvalSymlinks(abs)
-	if err != nil {
+	info, err := os.Stat(resolved)
+	if err != nil || !info.IsDir() {
 		return "", false
 	}
 	resolved = filepath.Clean(resolved)
