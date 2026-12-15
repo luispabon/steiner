@@ -6,6 +6,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
+	"github.com/luispabon/steiner/internal/agent"
 	"github.com/luispabon/steiner/internal/interactive"
 	"github.com/luispabon/steiner/internal/output"
 )
@@ -171,7 +172,7 @@ func (m *Model) shouldDeferWorkflowHandoffEvent(event output.Event) bool {
 	}
 	if event.Scope.AgentID == "" && event.Type == output.EventTypeStopReason {
 		payload, ok := event.Payload.(output.StopReasonEvent)
-		if !ok || payload.Reason != "workflow_handoff" {
+		if !ok || payload.Reason != string(agent.StopReasonWorkflowHandoff) {
 			return false
 		}
 	}

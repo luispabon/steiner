@@ -12,12 +12,13 @@ import (
 
 	sdk "github.com/caelis-labs/acp-go-sdk"
 
+	"github.com/luispabon/steiner/internal/agent"
 	"github.com/luispabon/steiner/internal/interactive"
 	"github.com/luispabon/steiner/internal/output"
 )
 
 const (
-	handoffStopReason      = "workflow_handoff"
+	handoffStopReason      = string(agent.StopReasonWorkflowHandoff)
 	handoffDecisionAccept  = "accept"
 	handoffDecisionDismiss = "dismiss"
 	handoffToolCallPrefix  = "handoff-"
