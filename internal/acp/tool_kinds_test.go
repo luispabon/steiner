@@ -427,6 +427,74 @@ func TestTranslateToolCallErrorUsesSameBound(t *testing.T) {
 	}
 }
 
+func TestTranslateToolCallStartedBoundsRawInput(t *testing.T) {
+	overhead := len(`{"s":""}`)
+	tests := []struct {
+		name        string
+		value       string
+		wantBounded bool
+	}{
+		{name: "under bound", value: "ls -la"},
+		{name: "exact bound", value: strings.Repeat("b", maxToolResultBytes-overhead)},
+		{name: "over bound ascii", value: strings.Repeat("a", maxToolResultBytes), wantBounded: true},
+		// The truncation budget is odd, so the cut lands inside a 2-byte rune.
+		{name: "over bound multibyte", value: strings.Repeat("é", maxToolResultBytes), wantBounded: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			args := map[string]any{"s": tt.value}
+			data, err := json.Marshal(args)
+			if err != nil {
+				t.Fatalf("json.Marshal() error = %v", err)
+			}
+			if (len(data) > maxToolResultBytes) != tt.wantBounded {
+				t.Fatalf("encoded length = %d, wantBounded = %v: fixture out of step with maxToolResultBytes", len(data), tt.wantBounded)
+			}
+			update, ok := translateToolEvent(output.NewToolCallStartedEvent(1, "bash", "call-1", args))
+			if !ok {
+				t.Fatal("translateToolEvent() ok = false, want true")
+			}
+			raw := update.ToolCall.RawInput
+			if !tt.wantBounded {
+				if !reflect.DeepEqual(raw, args) {
+					t.Errorf("RawInput = %#v, want the arguments unchanged", raw)
+				}
+				return
+			}
+			text, ok := raw.(string)
+			if !ok {
+				t.Fatalf("RawInput type = %T, want the truncated JSON string", raw)
+			}
+			if len(text) > maxToolResultBytes {
+				t.Errorf("RawInput length = %d, want <= %d", len(text), maxToolResultBytes)
+			}
+			if !utf8.ValidString(text) {
+				t.Errorf("RawInput is not valid UTF-8: tail %q", tail(text, 20))
+			}
+			if !strings.HasSuffix(text, toolResultTruncationNote) {
+				t.Errorf("RawInput missing truncation note: tail %q", tail(text, 100))
+			}
+			if kept := strings.TrimSuffix(text, toolResultTruncationNote); !strings.HasPrefix(string(data), kept) {
+				t.Errorf("RawInput is not a prefix of the encoded arguments")
+			}
+			encoded, err := json.Marshal(raw)
+			if err != nil || !json.Valid(encoded) {
+				t.Errorf("RawInput marshals to invalid JSON %q (err %v)", encoded, err)
+			}
+		})
+	}
+}
+
+func TestTranslateToolCallStartedOmitsUnencodableRawInput(t *testing.T) {
+	update, ok := translateToolEvent(output.NewToolCallStartedEvent(1, "bash", "call-1", map[string]any{"c": make(chan int)}))
+	if !ok {
+		t.Fatal("translateToolEvent() ok = false, want true")
+	}
+	if update.ToolCall.RawInput != nil {
+		t.Errorf("RawInput = %#v, want omitted", update.ToolCall.RawInput)
+	}
+}
+
 func TestTranslateToolEventMarshalShape(t *testing.T) {
 	started, ok := translateToolEvent(output.NewToolCallStartedEvent(1, "read", "call-1", map[string]any{"path": "a.go"}))
 	if !ok {

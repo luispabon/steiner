@@ -62,6 +62,33 @@ func TestACPCommandEOFExitsCleanly(t *testing.T) {
 	}
 }
 
+func TestACPCommandPanicReturnsErrorWithoutStdout(t *testing.T) {
+	preserveACPSlogDefault(t)
+	setUserHome(t, t.TempDir())
+	previous := acpServeRunner
+	t.Cleanup(func() { acpServeRunner = previous })
+	acpServeRunner = func(context.Context, *acp.Server, io.Reader, io.Writer) error {
+		panic("serve boom")
+	}
+
+	root := newRootCommand()
+	var stdout, stderr bytes.Buffer
+	root.SetIn(strings.NewReader(""))
+	root.SetOut(&stdout)
+	root.SetErr(&stderr)
+	root.SetArgs([]string{"acp"})
+
+	if err := root.Execute(); err == nil || err.Error() != "acp: panic: serve boom" {
+		t.Fatalf("Execute() error = %v, want acp: panic: serve boom", err)
+	}
+	if stdout.Len() != 0 {
+		t.Errorf("stdout = %q, want empty", stdout.String())
+	}
+	if !strings.Contains(stderr.String(), "serve boom") || !strings.Contains(stderr.String(), "goroutine ") {
+		t.Errorf("stderr = %q, want the panic value and a stack trace", stderr.String())
+	}
+}
+
 func TestLockedWriterSerialisesConcurrentWrites(t *testing.T) {
 	// bytes.Buffer is not safe for concurrent use, so a shared notice buffer
 	// across session builds relies on lockedWriter serialising every write.

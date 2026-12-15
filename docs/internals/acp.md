@@ -11,7 +11,7 @@ How `steiner acp` serves the Agent Client Protocol over stdio. `internal/acp` ad
 
 ## Startup and composition
 
-`runACPCommand` (`cmd/steiner/acp.go`) builds no runtime at startup. It installs one process-wide slog logger (`configureACPLogger`), one `signal.NotifyContext` for SIGINT and SIGTERM, opens the user session store at `~/.config/steiner/sessions`, and constructs `acp.Server` with the command's Cobra streams. `acpConfigLoader` supplies `ServerOptions.LoadConfig`: it loads configuration anchored at the requested root with the trust decision supplied by the server. `ServerOptions.TrustProcessWide` is true when `--trust-project-config` or a truthy `STEINER_TRUST_PROJECT_CONFIG` is set (`acpTrustProcessWide`, using `envTruthy`). `Server.Serve` returns nil on peer EOF; a signal-derived `context.Canceled` is a clean exit.
+`runACPCommand` (`cmd/steiner/acp.go`) builds no runtime at startup. It installs one process-wide slog logger (`configureACPLogger`), one `signal.NotifyContext` for SIGINT and SIGTERM, opens the user session store at `~/.config/steiner/sessions`, and constructs `acp.Server` with the command's Cobra streams. `acpConfigLoader` supplies `ServerOptions.LoadConfig`: it loads configuration anchored at the requested root with the trust decision supplied by the server. `ServerOptions.TrustProcessWide` is true when `--trust-project-config` or a truthy `STEINER_TRUST_PROJECT_CONFIG` is set (`acpTrustProcessWide`, using `envTruthy`). `Server.Serve` returns nil on peer EOF; a signal-derived `context.Canceled` is a clean exit. A panic on the `runACPCommand` goroutine is logged with its stack through the process logger and returned as an `acp: panic:` error, so the process exits non-zero; panics on other goroutines are not covered.
 
 `acpSessionFactory.Build` maps `acp.SessionSpec` to `runtimeOptions` (`acpRuntimeOptionsForSession`): explicit `ConfigTrust`, `HandleRunSignals`, `ConfigureGlobalLogger` and `NoteGlobalResume` false, `WorkDir` equal to `ProjectRoot`, plus the session's extra roots, MCP servers, tool env options, event sink, thread ID and resume session ID. It then calls `buildSessionHost`; see [Architecture](architecture.md#entry-points-and-composition-root) for the host and runtime build.
 
@@ -57,6 +57,8 @@ State machine:
 | `mcp_status` | one `notice` per failed or unavailable server when the client advertised `session.notices`; otherwise an agent message line |
 | `replay_started`, `replay_finished` | no update; toggle the translator's replay mode |
 | approval and handoff events | not translated here; handled by the bridges below |
+
+Tool call `rawInput` carries the decoded arguments unchanged while their JSON form is at most 16 KiB; larger arguments are sent as the truncated JSON text in a string (`boundRawInput`).
 
 Tool kinds: `read` maps to read, `glob`, `grep` and `lsp_*` to search, `bash` to execute, `fetch_url` and `web_search` to fetch, `advisor` to think, `workflow_handoff` to switch mode, `mutate` by its operations (`mutateToolKind`), everything else to other.
 
