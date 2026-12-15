@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"sort"
+	"strings"
 	"sync"
 )
 
@@ -129,6 +130,28 @@ func (r *sessionRegistry) lookup(id string) (*acpSession, bool) {
 	defer r.mu.Unlock()
 	sess, ok := r.sessions[id]
 	return sess, ok
+}
+
+// childOwner returns the protocol of the registered session that owns the child
+// session id "<sessionID>:<agentID>". Agent ids contain no colon, so the last
+// colon splits off the parent id. It reports false for any other id.
+func (r *sessionRegistry) childOwner(id string) (*sessionProtocol, bool) {
+	i := strings.LastIndex(id, ":")
+	if i <= 0 {
+		return nil, false
+	}
+	parent, ok := r.lookup(id[:i])
+	if !ok {
+		return nil, false
+	}
+	proto := parent.protocolSnapshot()
+	if proto == nil {
+		return nil, false
+	}
+	if _, _, isChild := proto.delegations.isChild(id); !isChild {
+		return nil, false
+	}
+	return proto, true
 }
 
 // detach removes id only when the registry maps it to expected. A stale caller

@@ -92,6 +92,10 @@ func (c *connection) LoadSession(ctx context.Context, params sdk.LoadSessionRequ
 // loadStoredSession resolves the request thread and cwd to its newest stored
 // record and loads it from disk.
 func (c *connection) loadStoredSession(id, cwd string) (session.Session, *sdk.RequestError) {
+	// Child sessions are never stored, so refuse them before the store lookup.
+	if _, isChild := c.registry.childOwner(id); isChild {
+		return session.Session{}, c.unknownSessionError(id)
+	}
 	entry, ok, err := resolveLoadSession(c.server.opts.Store, id, cwd)
 	if err != nil {
 		return session.Session{}, dependencyError(fmt.Sprintf("load session: %v", err))
