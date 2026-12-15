@@ -248,8 +248,24 @@ func TestTestMainIsolatesUserProfile(t *testing.T) {
 }
 
 // TestHostEnvSnapshotPrecedesProfileIsolation proves hostEnv was captured
-// before TestMain redirected HOME and XDG_CACHE_HOME into the temp profile.
+// before TestMain redirected PATH, HOME and XDG_CACHE_HOME into the temp
+// profile.
 func TestHostEnvSnapshotPrecedesProfileIsolation(t *testing.T) {
+	if len(hostEnv) == 0 {
+		t.Fatal("hostEnv is empty, want the environment captured before profile isolation")
+	}
+	if runtime.GOOS != "windows" {
+		// TestMain prefixes PATH with the temp root on Unix, so the snapshot
+		// must hold the unprefixed value.
+		isolatedPrefix := os.Getenv("HOME") + string(os.PathListSeparator)
+		current := os.Getenv("PATH")
+		if !strings.HasPrefix(current, isolatedPrefix) {
+			t.Fatalf("PATH = %q, want %q prefix", current, isolatedPrefix)
+		}
+		if got, want := envValue(hostEnv, "PATH"), strings.TrimPrefix(current, isolatedPrefix); got != want {
+			t.Errorf("hostEnv PATH = %q, want pre-isolation PATH %q", got, want)
+		}
+	}
 	for _, key := range []string{"HOME", "XDG_CACHE_HOME"} {
 		isolated := os.Getenv(key)
 		if got := envValue(hostEnv, key); got == isolated {

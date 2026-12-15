@@ -67,6 +67,9 @@ func TestACPE2EBuildUsesHostEnv(t *testing.T) {
 	t.Setenv("GOMODCACHE", "/isolated/modcache")
 
 	cmd := acpBuildCommand(t.Context(), "steiner")
+	if len(cmd.Env) == 0 {
+		t.Fatal("build env is empty; a nil Env inherits the isolated environment")
+	}
 	if !slices.Equal(cmd.Env, hostEnv) {
 		t.Errorf("build env = %q, want %q", cmd.Env, hostEnv)
 	}
