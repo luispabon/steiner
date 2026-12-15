@@ -13,15 +13,30 @@ import (
 	"github.com/luispabon/steiner/internal/prompt"
 )
 
-func collectReplayUpdates(t *testing.T, opts replayOptions) []sdk.SessionUpdate {
+// replayNotice is one replayed update and the session it targets.
+type replayNotice struct {
+	sessionID string
+	update    sdk.SessionUpdate
+}
+
+func collectReplayNotices(t *testing.T, opts replayOptions) []replayNotice {
 	t.Helper()
-	var updates []sdk.SessionUpdate
-	opts.emit = func(update sdk.SessionUpdate) error {
-		updates = append(updates, update)
+	var notices []replayNotice
+	opts.emit = func(sessionID string, update sdk.SessionUpdate) error {
+		notices = append(notices, replayNotice{sessionID: sessionID, update: update})
 		return nil
 	}
 	if err := replayUpdates(opts); err != nil {
 		t.Fatalf("replayUpdates() error = %v", err)
+	}
+	return notices
+}
+
+func collectReplayUpdates(t *testing.T, opts replayOptions) []sdk.SessionUpdate {
+	t.Helper()
+	var updates []sdk.SessionUpdate
+	for _, notice := range collectReplayNotices(t, opts) {
+		updates = append(updates, notice.update)
 	}
 	return updates
 }
@@ -358,7 +373,7 @@ func TestReplayUpdatesStopsOnEmitError(t *testing.T) {
 	calls := 0
 	err := replayUpdates(replayOptions{
 		messages: messages,
-		emit: func(sdk.SessionUpdate) error {
+		emit: func(string, sdk.SessionUpdate) error {
 			calls++
 			if calls == 2 {
 				return boom
