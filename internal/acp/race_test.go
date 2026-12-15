@@ -24,10 +24,9 @@ func raceSingleRoot(t *testing.T) string {
 }
 
 // TestRaceTwoSessionsIsolatedBlockedApprovalWork covers D7: two independently
-// live sessions with different roots, modes and MCP configurations holding
-// simultaneously blocked foreground work. Foreground approvals do not have an
-// ACP RPC bridge yet, so each runner blocks like a pending approval wait and
-// cancellation must interrupt only the targeted session.
+// live sessions with different roots, modes and MCP configurations each hold a
+// real pending session/request_permission. Cancelling session A denies only A's
+// approval; B's approval stays pending until it is released.
 func TestRaceTwoSessionsIsolatedBlockedApprovalWork(t *testing.T) {
 	isolateHome(t)
 	base := t.TempDir()
@@ -35,17 +34,15 @@ func TestRaceTwoSessionsIsolatedBlockedApprovalWork(t *testing.T) {
 	rootB := mustEvalSymlinks(t, mustMkdir(t, filepath.Join(base, "project-b")))
 
 	lives := make(chan *raceLive, 4)
-	gateA := newRaceGate()
-	gateB := newRaceGate()
-	t.Cleanup(gateA.release)
-	t.Cleanup(gateB.release)
+	releaseB := newRaceGate()
+	t.Cleanup(releaseB.release)
 
 	type runStart struct {
 		side string
 		in   interactive.RunInput
 	}
 	starts := make(chan runStart, 4)
-	blockedRunner := func(side string, gate *raceGate) func(*interactive.Session, context.Context, interactive.RunInput) (interactive.RunResult, error) {
+	approvalRunner := func(side string) func(*interactive.Session, context.Context, interactive.RunInput) (interactive.RunResult, error) {
 		return func(live *interactive.Session, ctx context.Context, in interactive.RunInput) (interactive.RunResult, error) {
 			live.EventSink().Emit(output.NewAssistantChunkEventWithSource(1, side+"-WORK", output.ChunkSourceAssistant))
 			select {
@@ -53,26 +50,38 @@ func TestRaceTwoSessionsIsolatedBlockedApprovalWork(t *testing.T) {
 			case <-ctx.Done():
 				return interactive.RunResult{}, ctx.Err()
 			}
-			if gate.wait(ctx) {
-				return promptTestCompleted(in, side+"-DONE"), nil
+			resp, err := raceRequestApproval(ctx, live, side+"-call")
+			if err != nil && ctx.Err() == nil {
+				return interactive.RunResult{}, err
 			}
-			live.EventSink().Emit(output.NewStopReasonEvent(1, string(agent.StopReasonCancelled), nil))
-			return interactive.RunResult{Conversation: in.Conversation, StopReason: agent.StopReasonCancelled}, nil
+			if !resp.Allow {
+				live.EventSink().Emit(output.NewStopReasonEvent(1, string(agent.StopReasonCancelled), nil))
+				return interactive.RunResult{Conversation: in.Conversation, StopReason: agent.StopReasonCancelled}, nil
+			}
+			return promptTestCompleted(in, side+"-DONE"), nil
 		}
 	}
 	factory := raceFactory(lives, func(spec SessionSpec) raceLiveOptions {
 		if spec.ProjectRoot == rootA {
 			return raceLiveOptions{
 				mode:   config.ExecutionModePlan,
-				runner: blockedRunner("A", gateA),
+				runner: approvalRunner("A"),
 			}
 		}
 		return raceLiveOptions{
 			mode:   config.ExecutionModeBuild,
-			runner: blockedRunner("B", gateB),
+			runner: approvalRunner("B"),
 		}
 	})
 	sdkClient, conn, client := raceStartConnection(t, factory)
+	// A's approval waits for its cancellation; B's waits for releaseB.
+	client.setPermission(func(rpcCtx context.Context, req sdk.RequestPermissionRequest) (sdk.RequestPermissionResponse, error) {
+		if req.ToolCall.ToolCallId == "B-call" && releaseB.wait(rpcCtx) {
+			return trustSelectedResponse("allow_once"), nil
+		}
+		<-rpcCtx.Done()
+		return sdk.RequestPermissionResponse{}, rpcCtx.Err()
+	})
 	ctx, cancel := context.WithTimeout(context.Background(), testTimeout)
 	defer cancel()
 
@@ -179,6 +188,13 @@ func TestRaceTwoSessionsIsolatedBlockedApprovalWork(t *testing.T) {
 	raceRequireUpdates(t, client.waitAgentChunks(t, sessB.SessionId, 1), sessB.SessionId, "B-WORK")
 	raceRequirePending(t, promptA, "session A prompt while blocked")
 	raceRequirePending(t, promptB, "session B prompt while blocked")
+	pending := map[sdk.SessionId]string{}
+	for _, req := range client.waitPermissionRequests(t, 2) {
+		pending[req.SessionId] = string(req.ToolCall.ToolCallId)
+	}
+	if pending[sessA.SessionId] != "A-call" || pending[sessB.SessionId] != "B-call" {
+		t.Fatalf("pending permission requests = %v, want A-call on session A and B-call on session B", pending)
+	}
 
 	if err := sdkClient.Cancel(ctx, sdk.CancelNotification{SessionId: sessA.SessionId}); err != nil {
 		t.Fatalf("Cancel(A) error = %v", err)
@@ -190,7 +206,7 @@ func TestRaceTwoSessionsIsolatedBlockedApprovalWork(t *testing.T) {
 		t.Fatalf("session B owner after A cancel = %+v, want live acked owner", snapB)
 	}
 
-	gateB.release()
+	releaseB.release()
 	raceRequirePromptStopped(t, promptB, "session B prompt after release", sdk.StopReasonEndTurn)
 
 	if got := raceAcceptanceSummary(liveA.tap); !slices.Equal(got, []string{"user_input:acp-1:SESSIONAPROMPT"}) {
@@ -510,12 +526,9 @@ func TestRaceAutonomousSteerStaleIdleBeforeAck(t *testing.T) {
 	}
 }
 
-// TestRaceCancelBlockedApprovalInAutonomousRun covers D7: cancel interrupts
-// foreground approval-like work inside an autonomous run that has no prompt
-// owner. The runner models a pending session/request_permission wait by blocking
-// until its context is cancelled. Step 9a still needs tests for the real ACP
-// approval RPC: request cancellation, the cancelled response and permission
-// denial/resumption semantics.
+// TestRaceCancelBlockedApprovalInAutonomousRun covers D7: cancel interrupts a
+// real pending session/request_permission inside an autonomous run that has no
+// prompt owner. The cancelled RPC denies the approval and the run stops.
 func TestRaceCancelBlockedApprovalInAutonomousRun(t *testing.T) {
 	root := raceSingleRoot(t)
 	lives := make(chan *raceLive, 2)
@@ -532,7 +545,9 @@ func TestRaceCancelBlockedApprovalInAutonomousRun(t *testing.T) {
 			case 2:
 				live.EventSink().Emit(output.NewAssistantChunkEventWithSource(1, "autonomous-approval-work", output.ChunkSourceAssistant))
 				approvalStarted <- struct{}{}
-				<-ctx.Done()
+				if _, err := raceRequestApproval(ctx, live, "call-autonomous"); err != nil && ctx.Err() == nil {
+					return interactive.RunResult{}, err
+				}
 				approvalInterrupted <- struct{}{}
 				live.EventSink().Emit(output.NewStopReasonEvent(1, string(agent.StopReasonCancelled), nil))
 				return interactive.RunResult{Conversation: in.Conversation, StopReason: agent.StopReasonCancelled}, nil
@@ -559,6 +574,11 @@ func TestRaceCancelBlockedApprovalInAutonomousRun(t *testing.T) {
 	completionSink := awaitPromptValue(t, live.completions, "completion sink")
 	raceRequirePromptStopped(t, warmCh, "warmup prompt", sdk.StopReasonEndTurn)
 	proto := raceLookupProtocol(t, conn, sessionID)
+	// The RPC ends only through Cancel, whose cancelled context denies it.
+	client.setPermission(func(rpcCtx context.Context, _ sdk.RequestPermissionRequest) (sdk.RequestPermissionResponse, error) {
+		<-rpcCtx.Done()
+		return sdk.RequestPermissionResponse{}, rpcCtx.Err()
+	})
 
 	completionSink.DeliverCompletions([]agent.SubAgentCompletion{{
 		Seq: 1, AgentID: "child-approval", AgentType: "general", Status: "completed",
@@ -574,11 +594,19 @@ func TestRaceCancelBlockedApprovalInAutonomousRun(t *testing.T) {
 		t.Fatalf("ownership view after autonomous start = %q, want %q", snap.view, viewGenerating)
 	}
 
+	pending := client.waitPermissionRequests(t, 1)
+	if pending[0].SessionId != sessionID || pending[0].ToolCall.ToolCallId != "call-autonomous" {
+		t.Fatalf("pending permission request = %+v, want call-autonomous on %q", pending[0], sessionID)
+	}
 	mark := live.tap.mark()
 	if err := sdkClient.Cancel(ctx, sdk.CancelNotification{SessionId: sessionID}); err != nil {
 		t.Fatalf("Cancel() error = %v", err)
 	}
 	awaitPromptValue(t, approvalInterrupted, "approval-like wait interruption")
+	live.tap.waitEventAfter(t, mark, "denied autonomous approval", func(ev output.Event) bool {
+		p, ok := ev.Payload.(output.ApprovalEvent)
+		return ok && ev.Type == output.EventTypeApprovalDenied && p.CallID == "call-autonomous"
+	})
 	live.tap.waitEventAfter(t, mark, "idle after autonomous cancel", raceStateEvent("idle"))
 	raceFlush(t, proto)
 	if snap := raceOwnershipSnapshot(proto); snap.ownerID != "" {
