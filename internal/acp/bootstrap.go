@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"maps"
 	"slices"
 
 	sdk "github.com/caelis-labs/acp-go-sdk"
@@ -454,12 +453,7 @@ func cloneMCPServers(in map[string]config.MCPServerConfig) map[string]config.MCP
 	}
 	out := make(map[string]config.MCPServerConfig, len(in))
 	for name, srv := range in {
-		srv.Args = slices.Clone(srv.Args)
-		srv.Env = maps.Clone(srv.Env)
-		srv.Headers = maps.Clone(srv.Headers)
-		srv.AllowedTools = slices.Clone(srv.AllowedTools)
-		srv.BlockedTools = slices.Clone(srv.BlockedTools)
-		srv.SubAgents = slices.Clone(srv.SubAgents)
+		srv = config.CloneMCPServerConfig(srv)
 		out[name] = srv
 	}
 	return out
