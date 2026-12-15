@@ -208,7 +208,7 @@ func TestReadWorkspaceReaderSkipsNonRegularPaths(t *testing.T) {
 		}
 		_, _ = toolDef.Handler(context.Background(), map[string]any{"path": "sub"})
 	})
-	t.Run("missing path", func(t *testing.T) {
+	t.Run("missing path", func(_ *testing.T) {
 		_, _ = toolDef.Handler(context.Background(), map[string]any{"path": "missing.txt"})
 	})
 	t.Run("special file", func(t *testing.T) {

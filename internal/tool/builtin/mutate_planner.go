@@ -20,6 +20,12 @@ type mutatePlanner struct {
 	// samplesUsed counts raw match samples recorded this call, so the
 	// capture_bodies sample cap applies across the whole batch.
 	samplesUsed int
+	// moves records resolved move endpoints in operation order for
+	// post-commit FileChange correlation.
+	moves []mutateMoveEdge
+	// existenceOps marks paths recreated or removed by create/delete_file
+	// operations, so move chains that overlap them fall back to net changes.
+	existenceOps map[string]struct{}
 }
 
 type mutateFileState struct {
@@ -70,8 +76,10 @@ func (p *mutatePlanner) run(in MutateInput) *MutateResult {
 
 	for i, op := range in.Operations {
 		snapshot := snapshotMutateStates(p.states)
+		movesBefore := len(p.result.Moved)
 		err := p.planOperation(i+1, op)
 		if err == nil {
+			p.recordOperation(op, movesBefore)
 			p.applied++
 			continue
 		}
@@ -132,6 +140,7 @@ func (p *mutatePlanner) run(in MutateInput) *MutateResult {
 		return &p.result
 	}
 	p.result.OperationsApplied = p.applied
+	p.notifyFileChanges()
 	// Success path: trim envelope to only what model doesn't already have.
 	p.result.Paths = nil
 	kept := p.result.OperationResults[:0]
