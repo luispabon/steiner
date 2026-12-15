@@ -11,6 +11,7 @@ linters:
     - errcheck
     - ineffassign
     - unused
+    - depguard
     - misspell
     - revive
     - unconvert
@@ -36,6 +37,25 @@ linters:
         - name: exported
         - name: unreachable-code
         - name: unused-parameter
+    depguard:
+      rules:
+        acp-sdk-boundary:
+          list-mode: lax
+          files:
+            - $all
+            - "!**/internal/acp/**"
+          deny:
+            - pkg: github.com/caelis-labs/acp-go-sdk
+              desc: ACP SDK imports are confined to internal/acp
+        steiner-acp-boundary:
+          list-mode: lax
+          files:
+            - $all
+            - "!**/internal/acp/**"
+            - "!**/cmd/steiner/acp*.go"
+          deny:
+            - pkg: github.com/luispabon/steiner/internal/acp
+              desc: internal/acp is only importable from internal/acp and cmd/steiner/acp*.go
   exclusions:
     paths:
       - testdata
