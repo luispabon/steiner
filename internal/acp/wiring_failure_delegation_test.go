@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"net/http"
-	"strings"
 	"testing"
 
 	sdk "github.com/caelis-labs/acp-go-sdk"
@@ -41,7 +40,10 @@ func quotaDelegationFailure() error {
 	})
 }
 
-func exhaustedHTTPDelegationFailure() error {
+// injectedFinalHTTPAPIError is the final retry-loop error a provider returns
+// for an HTTP failure. It is injected as the runner's error; no provider retry
+// executes in this test.
+func injectedFinalHTTPAPIError() error {
 	return fmt.Errorf("child run: %w", &provider.HTTPError{
 		StatusCode: http.StatusServiceUnavailable,
 		Status:     "503 Service Unavailable",
@@ -49,44 +51,46 @@ func exhaustedHTTPDelegationFailure() error {
 	})
 }
 
-// TestWiringDelegationFailureSettlesChildAndParent feeds the failure event
-// delegation.SpawnDelegate emits into the real ACP update sink. It covers both
-// provider failure classes and both sides of the async acknowledgement race:
-// failure after the acknowledgement and failure before it. The acknowledgement
-// is the accepted ToolCallFinished event that keeps the parent call open.
-func TestWiringDelegationFailureSettlesChildAndParent(t *testing.T) {
+// TestWiringDelegationInjectedFailureSettlesChildAndParent feeds the failure
+// event delegation.SpawnDelegate emits into the real ACP update sink. The
+// runner returns the final provider error directly, so both provider failure
+// classes are injected final errors and no retry runs. It covers both sides of
+// the async acknowledgement race: failure after the acknowledgement and failure
+// before it. The acknowledgement is the accepted ToolCallFinished event that
+// keeps the parent call open.
+func TestWiringDelegationInjectedFailureSettlesChildAndParent(t *testing.T) {
 	tests := []struct {
-		name          string
-		newError      func() error
-		stopReason    agent.StopReason
-		beforeAck     bool
-		wantErrorText string
+		name        string
+		newError    func() error
+		stopReason  agent.StopReason
+		beforeAck   bool
+		wantSummary string
 	}{
 		{
-			name:          "quota usage limit after ack",
-			newError:      quotaDelegationFailure,
-			stopReason:    agent.StopReasonUsageLimit,
-			wantErrorText: "provider quota exhausted",
+			name:        "quota usage limit after ack",
+			newError:    quotaDelegationFailure,
+			stopReason:  agent.StopReasonUsageLimit,
+			wantSummary: "failed: child run: provider quota exhausted (gpt-5, insufficient_quota): You exceeded your current quota \u2014 no reset time reported; check your plan and billing",
 		},
 		{
-			name:          "quota usage limit before ack",
-			newError:      quotaDelegationFailure,
-			stopReason:    agent.StopReasonUsageLimit,
-			beforeAck:     true,
-			wantErrorText: "provider quota exhausted",
+			name:        "quota usage limit before ack",
+			newError:    quotaDelegationFailure,
+			stopReason:  agent.StopReasonUsageLimit,
+			beforeAck:   true,
+			wantSummary: "failed: child run: provider quota exhausted (gpt-5, insufficient_quota): You exceeded your current quota \u2014 no reset time reported; check your plan and billing",
 		},
 		{
-			name:          "exhausted HTTP API error after ack",
-			newError:      exhaustedHTTPDelegationFailure,
-			stopReason:    agent.StopReasonError,
-			wantErrorText: "503 Service Unavailable",
+			name:        "injected final HTTP API error after ack",
+			newError:    injectedFinalHTTPAPIError,
+			stopReason:  agent.StopReasonError,
+			wantSummary: "failed: child run: chat completions request failed: 503 Service Unavailable: upstream overloaded",
 		},
 		{
-			name:          "exhausted HTTP API error before ack",
-			newError:      exhaustedHTTPDelegationFailure,
-			stopReason:    agent.StopReasonError,
-			beforeAck:     true,
-			wantErrorText: "503 Service Unavailable",
+			name:        "injected final HTTP API error before ack",
+			newError:    injectedFinalHTTPAPIError,
+			stopReason:  agent.StopReasonError,
+			beforeAck:   true,
+			wantSummary: "failed: child run: chat completions request failed: 503 Service Unavailable: upstream overloaded",
 		},
 	}
 	for _, tc := range tests {
@@ -164,12 +168,8 @@ func TestWiringDelegationFailureSettlesChildAndParent(t *testing.T) {
 				t.Errorf("parent terminal tool updates = %d, want 1", got)
 			}
 			update := wiringLastParentUpdate(t, f.client, f.sessionID, sdk.ToolCallId(callID))
-			wantSummary := delegationFailureSummary(runnerErr.Error(), 0)
-			if got := toolUpdateText(t, update); got != wantSummary {
-				t.Errorf("parent failure summary = %q, want %q", got, wantSummary)
-			}
-			if !strings.Contains(wantSummary, tc.wantErrorText) {
-				t.Fatalf("parent failure summary = %q, want it to contain %q", wantSummary, tc.wantErrorText)
+			if got := toolUpdateText(t, update); got != tc.wantSummary {
+				t.Errorf("parent failure summary = %q, want %q", got, tc.wantSummary)
 			}
 			if got := wiringChildIdleErrorCount(f.client, f.sessionID, childID); got != 1 {
 				t.Errorf("child idle error notifications after settlement = %d, want 1", got)
