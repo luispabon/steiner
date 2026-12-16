@@ -121,7 +121,7 @@ func (s *Sandbox) reprovisionTmpDirLocked() error {
 		return s.tmpReleaseErr
 	}
 	previous := s.tmpDirOwnershipLocked()
-	next, err := tmpDirRecreate(s.root, s.tmpDir, s.tmpLocksDir, previous)
+	next, err := tmpDirOwnershipSeams.Recreate(s.root, s.tmpDir, s.tmpLocksDir, previous)
 	if err != nil {
 		s.restoreTmpDirOwnershipLocked(next)
 		return s.tmpDirLockErrorLocked(err)
@@ -138,7 +138,7 @@ func (s *Sandbox) adoptTmpDirLockLocked() error {
 		return s.tmpReleaseErr
 	}
 	previous := s.tmpDirOwnershipLocked()
-	next, err := tmpDirOwnershipAcquire(s.tmpDir, s.tmpLocksDir, previous)
+	next, err := tmpDirOwnershipSeams.Acquire(s.tmpDir, s.tmpLocksDir, previous)
 	if err != nil {
 		s.restoreTmpDirOwnershipLocked(next)
 		return s.tmpDirLockErrorLocked(err)
@@ -201,7 +201,7 @@ func (s *Sandbox) tmpDirLockErrorLocked(err error) error {
 // refused, because such a hold protects nothing worth adopting. The caller must
 // hold tmpMu.
 func (s *Sandbox) installTmpDirOwnershipLocked(next, previous tmpDirOwnership) error {
-	remaining, err := tmpDirOwnershipInstall(s.tmpDir, s.tmpLocksDir, next, previous)
+	remaining, err := tmpDirOwnershipSeams.Install(s.tmpDir, s.tmpLocksDir, next, previous)
 	s.tmpLock, s.tmpLiveness = remaining.owner, remaining.liveness
 	return s.recordTmpRecoveryFailureLocked(err)
 }
@@ -352,7 +352,7 @@ func (s *Sandbox) claimTeardownLocked() mxcTeardown {
 // launch files and desktop outlive the tmp dir. Both steps are attempted and
 // every failure is joined. It runs outside tmpMu.
 func (s *Sandbox) runTeardown(plan mxcTeardown) error {
-	err := tmpDirOwnershipRelease(plan.ownership, plan.tmpDir, plan.locksDir, plan.owned)
+	err := tmpDirOwnershipSeams.Release(plan.ownership, plan.tmpDir, plan.locksDir, plan.owned)
 	if plan.runtime == nil {
 		return err
 	}

@@ -41,10 +41,12 @@ var (
 // lock-file protocol over the shared seams in tmpdir_lock.go, whose defaults are
 // the Unix directory lock.
 func init() {
-	tmpDirOwnershipAcquire = acquireTmpDirOwnershipWindows
-	tmpDirRecreate = recreateTmpDirWindows
-	tmpDirOwnershipRelease = releaseTmpDirOwnershipWindows
-	tmpDirOwnershipInstall = installTmpDirOwnershipWindows
+	tmpDirOwnershipSeams = tmpDirOwnershipOps{
+		Acquire:  acquireTmpDirOwnershipWindows,
+		Install:  installTmpDirOwnershipWindows,
+		Recreate: recreateTmpDirWindows,
+		Release:  releaseTmpDirOwnershipWindows,
+	}
 }
 
 // acquireTmpDirLock reports that Windows has no directory-inode lock, so the
