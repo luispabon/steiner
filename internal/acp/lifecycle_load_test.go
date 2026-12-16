@@ -444,6 +444,9 @@ func TestLoadSessionFirstPromptResumesLatestRecord(t *testing.T) {
 			t.Errorf("first prompt replayed the stored transcript again: %q", chunk.Content.Text.Text)
 		}
 	}
+	if _, err := sdkClient.CloseSession(ctx, sdk.CloseSessionRequest{SessionId: "thread-1"}); err != nil {
+		t.Fatalf("CloseSession() error = %v", err)
+	}
 }
 
 func conversationContains(messages []agent.Message, want string) bool {
