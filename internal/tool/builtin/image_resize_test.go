@@ -2,9 +2,12 @@ package builtin
 
 import (
 	"bytes"
+	"encoding/binary"
+	"hash/crc32"
 	"image"
 	"image/color"
 	"image/png"
+	"strings"
 	"testing"
 )
 
@@ -240,6 +243,44 @@ func TestResizeImageIfNeeded_TranslucentPixelPreservation(t *testing.T) {
 	}
 
 	t.Logf("Original region: NRGBA{255, 0, 0, 128}, Resized center pixel: NRGBA{%d, %d, %d, %d}", nrgba.R, nrgba.G, nrgba.B, nrgba.A)
+}
+
+// oversizedPNGHeader returns a tiny PNG whose IHDR claims width x height, so
+// decoders must refuse it before allocating the full pixel buffer.
+func oversizedPNGHeader(t *testing.T, width, height uint32) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, image.NewGray(image.Rect(0, 0, 1, 1))); err != nil {
+		t.Fatalf("encode base png: %v", err)
+	}
+	data := buf.Bytes()
+	if !bytes.Equal(data[12:16], []byte("IHDR")) {
+		t.Fatalf("png chunk %q at offset 12, want IHDR", data[12:16])
+	}
+	binary.BigEndian.PutUint32(data[16:20], width)
+	binary.BigEndian.PutUint32(data[20:24], height)
+	binary.BigEndian.PutUint32(data[29:33], crc32.ChecksumIEEE(data[12:29]))
+	return data
+}
+
+func TestResizeImageIfNeeded_RejectsOversizedDimensions(t *testing.T) {
+	data := oversizedPNGHeader(t, 20000, 20000)
+	if cfg, _, err := image.DecodeConfig(bytes.NewReader(data)); err != nil {
+		t.Fatalf("patched png header invalid: %v", err)
+	} else if cfg.Width != 20000 || cfg.Height != 20000 {
+		t.Fatalf("patched png dimensions = %dx%d, want 20000x20000", cfg.Width, cfg.Height)
+	}
+
+	out, w, h, err := ResizeImageIfNeeded(data)
+	if err == nil {
+		t.Fatalf("ResizeImageIfNeeded() error = nil, want pixel-limit error")
+	}
+	if !strings.Contains(err.Error(), "exceed") {
+		t.Errorf("ResizeImageIfNeeded() error = %q, want pixel-limit message", err)
+	}
+	if out != nil || w != 0 || h != 0 {
+		t.Errorf("ResizeImageIfNeeded() = (%d bytes, %d, %d), want (nil, 0, 0)", len(out), w, h)
+	}
 }
 
 func BenchmarkResizeImageIfNeeded(b *testing.B) {

@@ -637,6 +637,33 @@ func TestBootstrapRPCError(t *testing.T) {
 	})
 }
 
+func TestTrustChangesMarkdownMasksCredentialBefore(t *testing.T) {
+	inspection := config.ProjectInspection{
+		ProjectRoot: "/project",
+		ConfigPath:  "/project/.steiner/config.yaml",
+		Changes: []config.FieldChange{
+			{Path: "providers.p.api_key", Before: "old-api-key", After: "${NEW_KEY}", Security: true},
+			{Path: "providers.p.env.TOKEN", Before: "(unset)", After: "new-token", Security: true},
+			{Path: "sandbox.enabled", Before: "true", After: "false", Security: true},
+		},
+	}
+	markdown := trustChangesMarkdown(inspection)
+	for _, secret := range []string{"old-api-key", "new-token"} {
+		if strings.Contains(markdown, secret) {
+			t.Errorf("trust markdown = %q, must not contain credential %q", markdown, secret)
+		}
+	}
+	for _, want := range []string{
+		"- `providers.p.api_key`: `(set)` to `(set)` (security-relevant)",
+		"- `providers.p.env.TOKEN`: `(unset)` to `(set)` (security-relevant)",
+		"- `sandbox.enabled`: `true` to `false` (security-relevant)",
+	} {
+		if !strings.Contains(markdown, want) {
+			t.Errorf("trust markdown = %q, want it to contain %q", markdown, want)
+		}
+	}
+}
+
 func TestTrustRequestRedactsURLQueryInChanges(t *testing.T) {
 	inspection := config.ProjectInspection{
 		ProjectRoot: "/project",

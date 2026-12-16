@@ -150,6 +150,10 @@ func trustChangesMarkdown(inspection config.ProjectInspection) string {
 			before := redactCredentials(change.Before)
 			after := redactCredentials(change.After)
 			if credentialFieldPath(change.Path) {
+				// Both sides can hold a credential, so report only that each is set.
+				if before != "" && before != "(unset)" {
+					before = "(set)"
+				}
 				after = "(set)"
 			}
 			security := ""
