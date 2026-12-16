@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"reflect"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -49,6 +50,14 @@ func (c *promptTestClient) SessionUpdate(_ context.Context, params sdk.SessionNo
 	default:
 	}
 	return nil
+}
+
+func (c *promptTestClient) ReadTextFile(context.Context, sdk.ReadTextFileRequest) (sdk.ReadTextFileResponse, error) {
+	return sdk.ReadTextFileResponse{}, errors.New("unexpected read request")
+}
+
+func (c *promptTestClient) WriteTextFile(context.Context, sdk.WriteTextFileRequest) (sdk.WriteTextFileResponse, error) {
+	return sdk.WriteTextFileResponse{}, errors.New("unexpected write request")
 }
 
 func (c *promptTestClient) permissionCallCount() int {
@@ -552,4 +561,259 @@ func (a *promptTestActions) sawSubmitImages() bool {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	return a.submitImages == 1
+}
+
+func promptTestDelegationTracker(sessionID string) *delegationTracker {
+	tracker := newDelegationTracker(delegationTrackerOptions{
+		parentSessionID: sessionID,
+		threadID:        sessionID,
+		caps:            clientCapabilities{subagents: true},
+	})
+	// An accepted occurrence with no terminal event stays outstanding until close settles it.
+	tracker.Handle(output.NewDelegationAcceptedEvent(output.DelegationOccurrence{
+		CallID: "call-1", BatchID: "batch-1", AgentID: "child-1",
+	}, ""))
+	return tracker
+}
+
+func TestUpdateSinkFlushStopped(t *testing.T) {
+	t.Parallel()
+	stopCause := errors.New("session lifetime stopped")
+	canceledCtx, cancelCanceled := context.WithCancel(context.Background())
+	cancelCanceled()
+	causedCtx, cancelCaused := context.WithCancelCause(context.Background())
+	cancelCaused(stopCause)
+	closedBarrier := make(chan struct{})
+	close(closedBarrier)
+	openBarrier := make(chan struct{})
+	tests := []struct {
+		name    string
+		ctx     context.Context
+		barrier <-chan struct{}
+		want    error
+	}{
+		{name: "closed barrier live context", ctx: context.Background(), barrier: closedBarrier},
+		{name: "closed barrier canceled context", ctx: canceledCtx, barrier: closedBarrier},
+		{name: "open barrier live context", ctx: context.Background(), barrier: openBarrier, want: errUpdateSinkClosed},
+		{name: "open barrier canceled context", ctx: canceledCtx, barrier: openBarrier, want: context.Canceled},
+		{name: "open barrier custom cause", ctx: causedCtx, barrier: openBarrier, want: stopCause},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			sink := &updateSink{ctx: tt.ctx}
+			err := sink.flushStopped(tt.barrier)
+			if tt.want == nil {
+				if err != nil {
+					t.Fatalf("flushStopped() error = %v, want nil", err)
+				}
+				return
+			}
+			if !errors.Is(err, tt.want) {
+				t.Fatalf("flushStopped() error = %v, want %v", err, tt.want)
+			}
+		})
+	}
+}
+
+func TestUnavailableClientMethods(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	client := unavailableClient{}
+	tests := []struct {
+		name string
+		call func() (any, error)
+		want any
+	}{
+		{
+			name: "SessionUpdate",
+			call: func() (any, error) {
+				return nil, client.SessionUpdate(ctx, sdk.SessionNotification{})
+			},
+		},
+		{
+			name: "RequestPermission",
+			call: func() (any, error) {
+				resp, err := client.RequestPermission(ctx, sdk.RequestPermissionRequest{})
+				return resp, err
+			},
+			want: sdk.RequestPermissionResponse{},
+		},
+		{
+			name: "ReadTextFile",
+			call: func() (any, error) {
+				resp, err := client.ReadTextFile(ctx, sdk.ReadTextFileRequest{})
+				return resp, err
+			},
+			want: sdk.ReadTextFileResponse{},
+		},
+		{
+			name: "WriteTextFile",
+			call: func() (any, error) {
+				resp, err := client.WriteTextFile(ctx, sdk.WriteTextFileRequest{})
+				return resp, err
+			},
+			want: sdk.WriteTextFileResponse{},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := tt.call()
+			if !errors.Is(err, errClientUnavailable) {
+				t.Errorf("%s error = %v, want %v", tt.name, err, errClientUnavailable)
+			}
+			if !reflect.DeepEqual(got, tt.want) {
+				t.Errorf("%s result = %#v, want %#v", tt.name, got, tt.want)
+			}
+		})
+	}
+}
+
+func TestPromptEnsurePromptProtocolRequiresClient(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name string
+		conn *connection
+	}{
+		{name: "nil connection"},
+		{name: "nil client", conn: &connection{server: NewServer(ServerOptions{})}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			sess := &acpSession{id: "session-1"}
+			proto, err := sess.ensurePromptProtocol(tt.conn)
+			if !errors.Is(err, errClientUnavailable) {
+				t.Fatalf("ensurePromptProtocol() error = %v, want %v", err, errClientUnavailable)
+			}
+			if proto != nil {
+				t.Errorf("ensurePromptProtocol() protocol = %+v, want nil", proto)
+			}
+			if got := sess.protocolSnapshot(); got != nil {
+				t.Errorf("descriptor protocol = %+v, want nil", got)
+			}
+		})
+	}
+}
+
+func TestPromptEnsurePromptProtocolNilHostContext(t *testing.T) {
+	client := newPromptTestClient()
+	conn := &connection{server: NewServer(ServerOptions{}), client: client}
+	sess := &acpSession{id: "session-1"}
+	proto, err := sess.ensurePromptProtocol(conn)
+	if err != nil {
+		t.Fatalf("ensurePromptProtocol() error = %v", err)
+	}
+	if proto == nil {
+		t.Fatal("ensurePromptProtocol() protocol = nil, want published protocol")
+	}
+	closeProtoSink := func() {
+		closeCtx, cancelClose := context.WithTimeout(context.Background(), testTimeout)
+		defer cancelClose()
+		proto.closeSink(closeCtx)
+	}
+	t.Cleanup(closeProtoSink)
+	if sess.protocolSnapshot() != proto {
+		t.Error("ensurePromptProtocol() did not publish the protocol on the descriptor")
+	}
+	if proto.ctx == nil {
+		t.Fatal("protocol context = nil, want background context")
+	}
+	if proto.ctx.Err() != nil {
+		t.Errorf("protocol context error = %v, want nil", proto.ctx.Err())
+	}
+	if proto.ctx.Done() != nil {
+		t.Errorf("protocol context Done() = %v, want nil background channel", proto.ctx.Done())
+	}
+	if _, ok := proto.ctx.Deadline(); ok {
+		t.Error("protocol context has a deadline, want background context")
+	}
+	closeProtoSink()
+	awaitPromptValue(t, proto.sink.done, "update sink done after close")
+}
+
+func TestPromptCloseSinkFailureBehavior(t *testing.T) {
+	t.Run("stopped sink", func(t *testing.T) {
+		client := newPromptTestClient()
+		stopCause := errors.New("session lifetime stopped")
+		parentCtx, cancelParent := context.WithCancelCause(context.Background())
+		cancelParent(stopCause)
+		sink := newTestUpdateSink(t, updateSinkOptions{ctx: parentCtx, client: client})
+		delegations := promptTestDelegationTracker("session-1")
+		proto := &sessionProtocol{
+			sessionID:   "session-1",
+			logger:      slog.New(slog.DiscardHandler),
+			sink:        sink,
+			delegations: delegations,
+		}
+
+		closeCtx, cancelClose := context.WithTimeout(context.Background(), testTimeout)
+		defer cancelClose()
+		returned := make(chan struct{})
+		go func() {
+			proto.closeSink(closeCtx)
+			close(returned)
+		}()
+		awaitPromptValue(t, returned, "closeSink return for stopped sink")
+
+		if cause := context.Cause(sink.ctx); !errors.Is(cause, stopCause) {
+			t.Errorf("sink stop cause after closeSink = %v, want %v", cause, stopCause)
+		}
+		if left := delegations.settleOutstanding(); len(left) != 0 {
+			t.Errorf("settleOutstanding() after closeSink = %+v, want none", left)
+		}
+		awaitPromptValue(t, sink.done, "stopped sink done")
+		select {
+		case update := <-client.updates:
+			t.Errorf("closeSink delivered update %+v to a stopped sink, want none", update)
+		default:
+		}
+	})
+
+	t.Run("canceled close context with blocked sender", func(t *testing.T) {
+		client := newPromptTestClient()
+		observerStarted := make(chan struct{})
+		release := make(chan struct{})
+		var releaseOnce sync.Once
+		sink := newTestUpdateSink(t, updateSinkOptions{
+			ctx:    context.Background(),
+			client: client,
+			onEvent: func(output.Event) {
+				close(observerStarted)
+				<-release
+			},
+		})
+		t.Cleanup(func() { releaseOnce.Do(func() { close(release) }) })
+
+		sink.Emit(output.NewReplayStartedEvent())
+		awaitPromptValue(t, observerStarted, "blocked sink observer")
+
+		delegations := promptTestDelegationTracker("session-1")
+		proto := &sessionProtocol{
+			sessionID:   "session-1",
+			logger:      slog.New(slog.DiscardHandler),
+			sink:        sink,
+			delegations: delegations,
+		}
+		closeCtx, cancelClose := context.WithCancel(context.Background())
+		cancelClose()
+		returned := make(chan struct{})
+		go func() {
+			proto.closeSink(closeCtx)
+			close(returned)
+		}()
+		awaitPromptValue(t, returned, "closeSink return with canceled context")
+
+		if cause := context.Cause(sink.ctx); !errors.Is(cause, errUpdateSinkClosed) {
+			t.Errorf("sink stop cause after closeSink = %v, want %v", cause, errUpdateSinkClosed)
+		}
+		if left := delegations.settleOutstanding(); len(left) != 0 {
+			t.Errorf("settleOutstanding() after closeSink = %+v, want none", left)
+		}
+		releaseOnce.Do(func() { close(release) })
+		awaitPromptValue(t, sink.done, "sink done after observer release")
+		select {
+		case update := <-client.updates:
+			t.Errorf("closeSink delivered update %+v while closing, want none", update)
+		default:
+		}
+	})
 }
