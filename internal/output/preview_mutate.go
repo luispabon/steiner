@@ -6,6 +6,19 @@ import (
 	"strings"
 )
 
+type patchPreviewMove struct {
+	From string `json:"from"`
+	To   string `json:"to"`
+}
+
+func buildPatchMoves(moves []patchPreviewMove) []ToolPreviewPatchMove {
+	previewMoves := make([]ToolPreviewPatchMove, 0, len(moves))
+	for _, move := range moves {
+		previewMoves = append(previewMoves, ToolPreviewPatchMove(move))
+	}
+	return previewMoves
+}
+
 type mutatePreviewPayload struct {
 	Created           []string           `json:"created"`
 	Modified          []string           `json:"modified"`
@@ -15,10 +28,10 @@ type mutatePreviewPayload struct {
 	OperationsFailed  int                `json:"operations_failed"`
 }
 
-// buildMutatePreviewImpl constructs a ToolPreview for the mutate tool by
+// buildMutatePreview constructs a ToolPreview for the mutate tool by
 // combining raw input arguments (to know operation details) with the result
 // JSON (to know applied/failed counts and affected files).
-func buildMutatePreviewImpl(arguments map[string]any, result string) ToolPreview {
+func buildMutatePreview(arguments map[string]any, result string) ToolPreview {
 	preview := ToolPreview{Kind: ToolPreviewKindMutate}
 
 	if ops, ok := arguments["operations"].([]any); ok {

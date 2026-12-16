@@ -472,44 +472,6 @@ func TestApplyModelsPatch(t *testing.T) {
 	}
 }
 
-func TestCloneModelConfig(t *testing.T) {
-	original := ModelConfig{
-		Provider:     "local",
-		ID:           "test-model",
-		Params:       map[string]any{"key": "value"},
-		ExtraParams:  map[string]any{"extra": "param"},
-		PromptSuffix: "<|think_off|>",
-		Advanced: AdvancedConfig{
-			Reasoning: ReasoningConfig{
-				Effort:           "high",
-				SupportedEfforts: []string{"low", "high"},
-			},
-		},
-	}
-
-	cloned := cloneModelConfig(original)
-
-	if !reflect.DeepEqual(cloned, original) {
-		t.Fatalf("cloneModelConfig() = %#v, want %#v", cloned, original)
-	}
-
-	// Verify maps are separate
-	cloned.Params["key"] = "modified"
-	if original.Params["key"] == "modified" {
-		t.Fatal("cloneModelConfig() did not copy Params map separately")
-	}
-
-	cloned.ExtraParams["extra"] = "modified"
-	if original.ExtraParams["extra"] == "modified" {
-		t.Fatal("cloneModelConfig() did not copy ExtraParams map separately")
-	}
-
-	cloned.Advanced.Reasoning.SupportedEfforts[0] = "modified"
-	if original.Advanced.Reasoning.SupportedEfforts[0] == "modified" {
-		t.Fatal("cloneModelConfig() did not copy Advanced.Reasoning.SupportedEfforts separately")
-	}
-}
-
 func pointerProviderType(pt ProviderType) *ProviderType {
 	return &pt
 }

@@ -57,13 +57,14 @@ func TestApprovalPreviewSanitizesWorkspaceRoots(t *testing.T) {
 
 	root := t.TempDir()
 	policy := NewPathPolicy(root, config.PathsConfig{ProjectRootOnly: true})
-	preview, err := policy.previewToolInput("bash", map[string]any{
+	normalized, err := policy.ValidateToolInput("bash", map[string]any{
 		"cwd":     filepath.Join(root, "subdir"),
 		"command": "cd " + root + " && go test ./internal/agent",
 	})
 	if err != nil {
-		t.Fatalf("previewToolInput(bash) error = %v", err)
+		t.Fatalf("ValidateToolInput(bash) error = %v", err)
 	}
+	preview := buildApprovalPreview("bash", normalized, policy)
 
 	summary := preview.Summary()
 	if strings.Contains(summary, root) {

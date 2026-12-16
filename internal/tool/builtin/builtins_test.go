@@ -65,7 +65,6 @@ func TestBuiltins(t *testing.T) {
 	t.Run("tool result is provider-serializable", func(t *testing.T) {
 		results := []any{
 			&ReadResult{Path: "test.txt", StartLine: 1, EndLine: 5, TotalLines: 10, Output: "hello\nworld\n"},
-			&MutationResult{Path: "test.txt", Output: "file written"},
 			&Result{Output: "file1\nfile2\n", NextOffset: 5},
 			&GrepResult{Matches: 3, NextOffset: 1, Output: "match1\nmatch2\n"},
 			&BashResult{ExitCode: 0, Output: "hello", Truncated: false},
@@ -113,11 +112,10 @@ func TestBuiltins(t *testing.T) {
 			_, isGlobResult := errResult.(Result)
 			_, isPtrGlob := errResult.(*Result)
 			_, isGrepResult := errResult.(GrepResult)
-			_, isMutation := errResult.(*MutationResult)
 			_, isBash := errResult.(*BashResult)
 			_, isMutate := errResult.(*MutateResult)
 
-			hasResult := isResult || isPtrResult || isGlobResult || isPtrGlob || isGrepResult || isMutation || isBash || isMutate
+			hasResult := isResult || isPtrResult || isGlobResult || isPtrGlob || isGrepResult || isBash || isMutate
 			if !hasResult {
 				t.Errorf("tool %q: empty input returned nil error and unrecognized result type %T, expected error", td.Name, errResult)
 			}

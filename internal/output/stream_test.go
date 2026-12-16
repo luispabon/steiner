@@ -346,55 +346,40 @@ func TestPlainRendererExecBaseline(t *testing.T) {
 	}
 }
 
-func TestSummarizeInspectionBuildsConciseSnapshot(t *testing.T) {
-	events := []Event{
-		NewToolCallStartedEvent(1, "read", "call_1", nil),
-		NewContextDiagnosticsEvent(ContextDiagnosticsEvent{
-			Kind:               "compaction",
-			Scope:              "conversation",
-			Turn:               2,
-			Mode:               "normal",
-			SummarizedMessages: 4,
-			RetainedMessages:   8,
-			RetainedUnits:      3,
-			BeforePromptTokens: 2400,
-			BeforeUsagePercent: 4,
-			AfterPromptTokens:  1682,
-			AfterUsagePercent:  3,
-			SummaryTokenBudget: 144,
-			ThresholdAchieved:  true,
-			SummaryTitle:       "compacted conversation history",
-			SummaryBytes:       144,
-		}),
-		NewStopReasonEvent(2, "max_tokens", nil),
-		NewContextTokenBudgetEvent("conversation", 2, 1682, 1682, 65536, 3, 70, 16384, 22162, "ok", false),
-	}
+func TestPlainRendererFormatsStopBudgetAndCompaction(t *testing.T) {
+	var buf bytes.Buffer
+	renderer := NewPlainRenderer(&buf)
 
-	got := summarizeInspection(events, 2)
+	renderer.OnEvent(NewToolCallStartedEvent(1, "read", "call_1", nil))
+	renderer.OnEvent(NewContextDiagnosticsEvent(ContextDiagnosticsEvent{
+		Kind:               "compaction",
+		Scope:              "conversation",
+		Turn:               2,
+		Mode:               "normal",
+		SummarizedMessages: 4,
+		RetainedMessages:   8,
+		RetainedUnits:      3,
+		BeforePromptTokens: 2400,
+		BeforeUsagePercent: 4,
+		AfterPromptTokens:  1682,
+		AfterUsagePercent:  3,
+		SummaryTokenBudget: 144,
+		ThresholdAchieved:  true,
+		SummaryTitle:       "compacted conversation history",
+		SummaryBytes:       144,
+	}))
+	renderer.OnEvent(NewStopReasonEvent(2, "max_tokens", nil))
+	renderer.OnEvent(NewContextTokenBudgetEvent("conversation", 2, 1682, 1682, 65536, 3, 70, 16384, 22162, "ok", false))
 
-	if got.TotalDiagnostics != 4 {
-		t.Fatalf("TotalDiagnostics = %d, want 4", got.TotalDiagnostics)
-	}
-	if got.ContextDiagnostics != 2 {
-		t.Fatalf("ContextDiagnostics = %d, want 2", got.ContextDiagnostics)
-	}
+	got := buf.String()
 	for _, want := range []string{
 		"stopped at turn 2: reached the max token limit",
 		"budget conversation prompt_tokens=1682 context_window=65536 context_usage_percent=3% compaction_threshold=70% estimator_pad_tokens=16384 status=ok; turn 2",
 		"compaction turn 2 4 messages summarized; 8 messages retained in 3 units; mode=normal; before prompt_tokens=2400 context_usage_percent=4%; after prompt_tokens=1682 context_usage_percent=3%; retained units=3; summary token budget=144; threshold achieved=true; kept summary \"compacted conversation history\"; summary 144 bytes",
 	} {
-		if !strings.Contains(got.LastStopReason+got.LastBudget+got.LastCompaction, want) {
-			t.Fatalf("snapshot = %#v, want substring %q", got, want)
+		if !strings.Contains(got, want) {
+			t.Fatalf("stream output %q missing %q", got, want)
 		}
-	}
-	if len(got.Recent) != 2 {
-		t.Fatalf("len(Recent) = %d, want 2", len(got.Recent))
-	}
-	if len(got.RecentContext) != 2 {
-		t.Fatalf("len(RecentContext) = %d, want 2", len(got.RecentContext))
-	}
-	if strings.Contains(strings.Join(got.Recent, "\n"), "tool: turn=1 start tool=read") {
-		t.Fatalf("Recent = %#v, want capped recent lines", got.Recent)
 	}
 }
 

@@ -52,18 +52,6 @@ type GrepResult struct {
 	SkippedDirectories int `json:"skipped_directories,omitempty"`
 }
 
-// MutationResult is the result from a write or edit tool call.
-type MutationResult struct {
-	Path    string `json:"path"`
-	Output  string `json:"output"`
-	Mutated bool   `json:"mutated"`
-}
-
-// WasMutated reports whether the mutation actually modified the file.
-func (r *MutationResult) WasMutated() bool {
-	return r.Mutated
-}
-
 // MoveResult describes a file move operation result.
 type MoveResult struct {
 	From string `json:"from"`

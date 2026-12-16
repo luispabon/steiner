@@ -14,14 +14,6 @@ func applyTUIPatch(dst *TUIConfig, patch *tuiPatch) {
 	setIfPresent(&dst.QuotaRefreshInterval, patch.QuotaRefreshInterval)
 }
 
-func cloneModelConfig(src ModelConfig) ModelConfig {
-	dst := src
-	dst.Params = copyStringAnyMap(src.Params)
-	dst.ExtraParams = copyStringAnyMap(src.ExtraParams)
-	dst.Advanced.Reasoning.SupportedEfforts = copyStringSlice(src.Advanced.Reasoning.SupportedEfforts)
-	return dst
-}
-
 func applyProviderPatch(dst *ProviderConfig, patch *providerPatch) {
 	setIfPresent(&dst.Type, patch.Type)
 	setIfPresent(&dst.BaseURL, patch.BaseURL)

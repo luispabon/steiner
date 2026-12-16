@@ -107,39 +107,25 @@ func TestNewRegistryFromConfigCopiesDefinitions(t *testing.T) {
 	}
 }
 
-func TestRegistryOpenAISchemas(t *testing.T) {
+func TestRegistryToProviderSpecs(t *testing.T) {
 	reg := NewRegistry(
 		ToolDef{Name: "mutate", Description: "Mutate files"},
 		ToolDef{Name: "glob", Description: "Find files by pattern"},
 		ToolDef{Name: "read", Description: "Read files"},
 	)
 
-	schemas := reg.OpenAISchemas()
-	if got := len(schemas); got != 3 {
-		t.Fatalf("len(OpenAISchemas) = %d, want 3", got)
+	specs := reg.ToProviderSpecs()
+	if got := len(specs); got != 3 {
+		t.Fatalf("len(ToProviderSpecs) = %d, want 3", got)
 	}
 
-	firstFunction, ok := schemas[0]["function"].(map[string]any)
-	if !ok {
-		t.Fatalf("schemas[0][function] type = %T, want map[string]any", schemas[0]["function"])
-	}
-	if got := firstFunction["name"]; got != "glob" {
-		t.Fatalf("schemas[0].function.name = %v, want glob", got)
-	}
-
-	secondFunction, ok := schemas[1]["function"].(map[string]any)
-	if !ok {
-		t.Fatalf("schemas[1][function] type = %T, want map[string]any", schemas[1]["function"])
-	}
-	if got := secondFunction["name"]; got != "mutate" {
-		t.Fatalf("schemas[1].function.name = %v, want mutate", got)
-	}
-
-	thirdFunction, ok := schemas[2]["function"].(map[string]any)
-	if !ok {
-		t.Fatalf("schemas[2][function] type = %T, want map[string]any", schemas[2]["function"])
-	}
-	if got := thirdFunction["name"]; got != "read" {
-		t.Fatalf("schemas[2].function.name = %v, want read", got)
+	wantNames := []string{"glob", "mutate", "read"}
+	for i, want := range wantNames {
+		if got := specs[i].Type; got != "function" {
+			t.Fatalf("specs[%d].Type = %q, want function", i, got)
+		}
+		if got := specs[i].Function.Name; got != want {
+			t.Fatalf("specs[%d].Function.Name = %q, want %q", i, got, want)
+		}
 	}
 }
