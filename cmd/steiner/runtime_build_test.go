@@ -1433,7 +1433,7 @@ func (f *runtimeBuildCoreFixture) configureGlobalLogger(t *testing.T, logFile st
 
 // buildRuntimeCoreForFailureTest registers closeRuntime for any unexpected
 // successful runtime before the caller asserts the expected failure.
-func buildRuntimeCoreForFailureTest(t *testing.T, ctx context.Context, f *runtimeBuildCoreFixture) (cliRuntime, error) {
+func buildRuntimeCoreForFailureTest(ctx context.Context, t *testing.T, f *runtimeBuildCoreFixture) (cliRuntime, error) {
 	t.Helper()
 	rt, err := buildRuntimeCore(ctx, f.cmd, f.flags, f.options, f.buildOpts)
 	if !reflect.DeepEqual(rt, cliRuntime{}) {
@@ -1637,7 +1637,7 @@ func TestBuildRuntimeCoreFailureBeforeResources(t *testing.T) {
 			}
 			f.flags.modelRequirement = tt.requirement
 
-			rt, err := buildRuntimeCoreForFailureTest(t, context.Background(), f)
+			rt, err := buildRuntimeCoreForFailureTest(context.Background(), t, f)
 			if err == nil {
 				t.Fatal("buildRuntimeCore() error = nil, want failure")
 			}
@@ -1660,7 +1660,7 @@ func TestBuildRuntimeCoreFailureEventSink(t *testing.T) {
 		before := slog.Default()
 		f.configureGlobalLogger(t, filepath.Join(blocker, "session.log"))
 
-		rt, err := buildRuntimeCoreForFailureTest(t, context.Background(), f)
+		rt, err := buildRuntimeCoreForFailureTest(context.Background(), t, f)
 		if err == nil || !strings.Contains(err.Error(), "create slog directory") {
 			t.Fatalf("buildRuntimeCore() error = %v, want slog directory failure", err)
 		}
@@ -1679,7 +1679,7 @@ func TestBuildRuntimeCoreFailureEventSink(t *testing.T) {
 		mustMkdirAll(t, logFile)
 		f.configureGlobalLogger(t, logFile)
 
-		rt, err := buildRuntimeCoreForFailureTest(t, context.Background(), f)
+		rt, err := buildRuntimeCoreForFailureTest(context.Background(), t, f)
 		if err == nil || !strings.Contains(err.Error(), "create log file") {
 			t.Fatalf("buildRuntimeCore() error = %v, want file log sink failure", err)
 		}
@@ -1700,7 +1700,7 @@ func TestBuildRuntimeCoreFailureDiagnostics(t *testing.T) {
 	logFile := filepath.Join(t.TempDir(), "session.log")
 	f.configureGlobalLogger(t, logFile)
 
-	rt, err := buildRuntimeCoreForFailureTest(t, context.Background(), f)
+	rt, err := buildRuntimeCoreForFailureTest(context.Background(), t, f)
 	if err == nil || !strings.Contains(err.Error(), "build diagnostics writer") {
 		t.Fatalf("buildRuntimeCore() error = %v, want diagnostics failure", err)
 	}
@@ -1720,7 +1720,7 @@ func TestBuildRuntimeCoreFailureDiagnosticsWithoutGlobalLogger(t *testing.T) {
 	f.flags.logFile = logFile
 	before := slog.Default()
 
-	rt, err := buildRuntimeCoreForFailureTest(t, context.Background(), f)
+	rt, err := buildRuntimeCoreForFailureTest(context.Background(), t, f)
 	if err == nil || !strings.Contains(err.Error(), "build diagnostics writer") {
 		t.Fatalf("buildRuntimeCore() error = %v, want diagnostics failure", err)
 	}
@@ -1752,7 +1752,7 @@ func TestBuildRuntimeCoreFailureDelegationLogger(t *testing.T) {
 			mustMkdirAll(t, delegation.LogPath(logFile))
 			f.configureGlobalLogger(t, logFile)
 
-			rt, err := buildRuntimeCoreForFailureTest(t, context.Background(), f)
+			rt, err := buildRuntimeCoreForFailureTest(context.Background(), t, f)
 			if err == nil || !strings.Contains(err.Error(), "open delegation log") {
 				t.Fatalf("buildRuntimeCore() error = %v, want delegation logger failure", err)
 			}
@@ -1780,7 +1780,7 @@ func TestBuildRuntimeCoreFailureStreamErrorLogger(t *testing.T) {
 	mustMkdirAll(t, provider.StreamErrorLogPath(logFile))
 	f.configureGlobalLogger(t, logFile)
 
-	rt, err := buildRuntimeCoreForFailureTest(t, context.Background(), f)
+	rt, err := buildRuntimeCoreForFailureTest(context.Background(), t, f)
 	if err == nil || !strings.Contains(err.Error(), "build stream error logger") {
 		t.Fatalf("buildRuntimeCore() error = %v, want stream error logger failure", err)
 	}
@@ -1815,7 +1815,7 @@ func TestBuildRuntimeCoreFailureSkills(t *testing.T) {
 
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	rt, err := buildRuntimeCoreForFailureTest(t, ctx, f)
+	rt, err := buildRuntimeCoreForFailureTest(ctx, t, f)
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("buildRuntimeCore() error = %v, want context.Canceled", err)
 	}
@@ -1843,7 +1843,7 @@ func TestBuildRuntimeCoreFailureSandbox(t *testing.T) {
 		}
 		f.buildOpts.SandboxStatus = "active"
 
-		rt, err := buildRuntimeCoreForFailureTest(t, context.Background(), f)
+		rt, err := buildRuntimeCoreForFailureTest(context.Background(), t, f)
 		if err == nil || !strings.Contains(err.Error(), "generate sandbox tmp id: entropy unavailable") {
 			t.Fatalf("buildRuntimeCore() error = %v, want sandbox tmp id failure", err)
 		}
@@ -1869,7 +1869,7 @@ func TestBuildRuntimeCoreFailureSandbox(t *testing.T) {
 		mustSymlink(t, t.TempDir(), filepath.Join(f.projectRoot, ".steiner", "tmp"))
 		f.buildOpts.SandboxStatus = "active"
 
-		rt, err := buildRuntimeCoreForFailureTest(t, context.Background(), f)
+		rt, err := buildRuntimeCoreForFailureTest(context.Background(), t, f)
 		if err == nil || !strings.Contains(err.Error(), "unsafe temporary directory") {
 			t.Fatalf("buildRuntimeCore() error = %v, want unsafe sandbox tmp parent failure", err)
 		}
@@ -1891,7 +1891,7 @@ func TestBuildRuntimeCoreFailureSandbox(t *testing.T) {
 		f.buildOpts.SandboxStatus = "active"
 		f.options.ExtraRoots = []string{f.projectRoot}
 
-		rt, err := buildRuntimeCoreForFailureTest(t, context.Background(), f)
+		rt, err := buildRuntimeCoreForFailureTest(context.Background(), t, f)
 		if err == nil || !strings.Contains(err.Error(), "sandbox setup:") {
 			t.Fatalf("buildRuntimeCore() error = %v, want sandbox extra roots failure", err)
 		}
@@ -1914,7 +1914,7 @@ func TestBuildRuntimeCoreFailureSandbox(t *testing.T) {
 		f.buildOpts.SandboxStatus = "active"
 		f.buildOpts.SandboxScope = &sandbox.WriteScope{}
 
-		rt, err := buildRuntimeCoreForFailureTest(t, context.Background(), f)
+		rt, err := buildRuntimeCoreForFailureTest(context.Background(), t, f)
 		if err == nil || !strings.Contains(err.Error(), "scope oneshot sandbox writes") {
 			t.Fatalf("buildRuntimeCore() error = %v, want scope failure", err)
 		}
@@ -1967,7 +1967,7 @@ func TestBuildRuntimeCoreFailureWindowsSandboxStartup(t *testing.T) {
 	restoreStartup := stubWindowsSandboxStartup(t, seam)
 	t.Cleanup(restoreStartup)
 
-	rt, err := buildRuntimeCoreForFailureTest(t, context.Background(), f)
+	rt, err := buildRuntimeCoreForFailureTest(context.Background(), t, f)
 	if err == nil {
 		t.Fatal("buildRuntimeCore() error = nil, want Windows sandbox startup failure")
 	}
@@ -2002,7 +2002,7 @@ func TestBuildRuntimeCoreFailureAfterSandbox(t *testing.T) {
 		tmpDir := predictedSandboxTmpDir(f.projectRoot, 0x14)
 		f.buildOpts.SandboxStatus = "active"
 
-		rt, err := buildRuntimeCoreForFailureTest(t, context.Background(), f)
+		rt, err := buildRuntimeCoreForFailureTest(context.Background(), t, f)
 		if err == nil || !strings.Contains(err.Error(), "mcp server log writer") {
 			t.Fatalf("buildRuntimeCore() error = %v, want MCP server log writer failure", err)
 		}
@@ -2025,7 +2025,7 @@ func TestBuildRuntimeCoreFailureAfterSandbox(t *testing.T) {
 		tmpDir := predictedSandboxTmpDir(f.projectRoot, 0x15)
 		f.buildOpts.SandboxStatus = "active"
 
-		rt, err := buildRuntimeCoreForFailureTest(t, context.Background(), f)
+		rt, err := buildRuntimeCoreForFailureTest(context.Background(), t, f)
 		if err == nil || !strings.Contains(err.Error(), "lsp server log writer") {
 			t.Fatalf("buildRuntimeCore() error = %v, want LSP server log writer failure", err)
 		}
@@ -2050,7 +2050,7 @@ func TestBuildRuntimeCoreFailureAfterSandbox(t *testing.T) {
 		tmpDir := predictedSandboxTmpDir(f.projectRoot, 0x17)
 		f.buildOpts.SandboxStatus = "active"
 
-		rt, err := buildRuntimeCoreForFailureTest(t, context.Background(), f)
+		rt, err := buildRuntimeCoreForFailureTest(context.Background(), t, f)
 		if err == nil || !strings.Contains(err.Error(), "open history file") {
 			t.Fatalf("buildRuntimeCore() error = %v, want history writer failure", err)
 		}
@@ -2076,7 +2076,7 @@ func TestBuildRuntimeCoreFailureAfterSandbox(t *testing.T) {
 		tmpDir := predictedSandboxTmpDir(f.projectRoot, 0x16)
 		f.buildOpts.SandboxStatus = "active"
 
-		rt, err := buildRuntimeCoreForFailureTest(t, context.Background(), f)
+		rt, err := buildRuntimeCoreForFailureTest(context.Background(), t, f)
 		if err == nil || !strings.Contains(err.Error(), "create store directory") {
 			t.Fatalf("buildRuntimeCore() error = %v, want session store failure", err)
 		}
