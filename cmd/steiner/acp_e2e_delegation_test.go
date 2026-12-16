@@ -137,8 +137,8 @@ func acpE2EDelegateSettled(updates []acpE2EUpdate, parentID, wantFailure string)
 		switch {
 		case u.Kind == "subagent_update" && u.UpdateSessionID == childID && u.State == "idle" && u.StopReason == "error":
 			idle = true
-		case u.Kind == "tool_call_update" && u.ToolCallID == acpE2EDelegateCallID && u.Status == "failed":
-			failed = strings.Contains(u.ToolText, wantFailure)
+		case u.Kind == "tool_call_update" && u.ToolCallID == acpE2EDelegateCallID && u.Status == "failed" && strings.Contains(u.ToolText, wantFailure):
+			failed = true
 		}
 	}
 	return idle && failed
@@ -160,12 +160,9 @@ func assertACPE2EDelegateFailureUpdates(t *testing.T, updates []acpE2EUpdate, pa
 			case u.State == "idle" && u.StopReason == "error" && idleIdx < 0:
 				idleIdx = i
 			}
-		case u.Kind == "tool_call_update" && u.ToolCallID == acpE2EDelegateCallID && u.Status == "failed" && failedIdx < 0:
+		case u.Kind == "tool_call_update" && u.ToolCallID == acpE2EDelegateCallID && u.Status == "failed" && strings.Contains(u.ToolText, wantFailure) && failedIdx < 0:
 			if u.SessionID != parentID {
 				t.Errorf("delegation tool_call_update sessionId = %q, want parent %q", u.SessionID, parentID)
-			}
-			if !strings.Contains(u.ToolText, wantFailure) {
-				t.Errorf("delegation tool_call_update text = %q, want substring %q", u.ToolText, wantFailure)
 			}
 			failedIdx = i
 		}
@@ -177,7 +174,7 @@ func assertACPE2EDelegateFailureUpdates(t *testing.T, updates []acpE2EUpdate, pa
 		t.Errorf("no subagent_update settled child %q idle with stopReason error", childID)
 	}
 	if failedIdx < 0 {
-		t.Errorf("no failed tool_call_update for delegation call %q", acpE2EDelegateCallID)
+		t.Errorf("no failed tool_call_update for delegation call %q containing %q", acpE2EDelegateCallID, wantFailure)
 	}
 	if runningIdx >= 0 && idleIdx >= 0 && idleIdx <= runningIdx {
 		t.Errorf("child idle update index %d precedes running update index %d", idleIdx, runningIdx)
