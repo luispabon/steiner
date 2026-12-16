@@ -98,25 +98,59 @@ func (s *Session) loadSessionPreflight(sessionID string) (session.Session, agent
 	return sess, groupLedger, mode, nil
 }
 
-// loadSession replaces the current conversation and lineage with a previously
-// saved session, following the ClearConversation pattern but seeding from stored lineage.
-func (s *Session) loadSession(ctx context.Context, sessionID string) error {
-	if s.deps.SessionStore == nil {
-		s.events.Emit(output.NewOverlayReportEvent("Context Report", "session store not configured"))
-		return nil
-	}
+// loadedSessionRecord is the persisted session state prepared before the
+// replacement guard runs.
+type loadedSessionRecord struct {
+	sess                 session.Session
+	groupLedger          agent.DelegationGroupLedger
+	mode                 config.ExecutionMode
+	restored             restoredModel
+	subAgentOutputs      *agent.SubAgentOutputLedger
+	malformedOutputNotes []string
+}
 
+// appliedLoadedSession carries the values the post-unlock load sequence needs
+// from the guarded swap.
+type appliedLoadedSession struct {
+	old           *driverHandle
+	effective     config.EffectiveModelAssignments
+	listener      func(config.ExecutionMode)
+	msgs          []agent.Message
+	drv           *agent.ConversationDriver
+	sessionDate   prompt.SessionDate
+	hasStoredDate bool
+}
+
+// loadSessionRecord loads and validates the persisted session and resolves its
+// model and sub-agent outputs. It does not acquire s.mu.
+func (s *Session) loadSessionRecord(sessionID string) (loadedSessionRecord, error) {
 	sess, groupLedger, mode, err := s.loadSessionPreflight(sessionID)
 	if err != nil {
-		return err
+		return loadedSessionRecord{}, err
 	}
 	restored := s.resolveRestoredModel(sess)
 	subAgentOutputs, malformedOutputNotes := resolveSubAgentOutputs(sess.SubAgentOutputs, sess.Lineage, sess.SubAgentLedger)
+	return loadedSessionRecord{
+		sess:                 sess,
+		groupLedger:          groupLedger,
+		mode:                 mode,
+		restored:             restored,
+		subAgentOutputs:      subAgentOutputs,
+		malformedOutputNotes: malformedOutputNotes,
+	}, nil
+}
+
+// applyLoadedSession swaps the guarded session state for record and snapshots
+// the values the caller needs after unlocking. A guard refusal is returned
+// unreported so the caller can report it after the lock is released.
+func (s *Session) applyLoadedSession(record loadedSessionRecord) (appliedLoadedSession, error) {
+	sess, groupLedger, mode := record.sess, record.groupLedger, record.mode
+	restored := record.restored
 
 	s.mu.Lock()
 	if err := s.loadSessionGuardLocked(); err != nil {
 		s.mu.Unlock()
-		return s.reportLoadGuardError(err)
+		return appliedLoadedSession{}, err
 	}
 	sessionDate, hasStoredDate := restoreSessionDate(sess.SessionDate)
 	if !hasStoredDate {
@@ -143,7 +177,7 @@ func (s *Session) loadSession(ctx context.Context, sessionID string) error {
 		}
 		s.lastMainRequest = restoreLastMainRequest(sess.LastMainRequest, s.promptCacheKey, s.now())
 		s.ledger = slices.Clone(sess.SubAgentLedger)
-		s.subAgentOutputs = subAgentOutputs
+		s.subAgentOutputs = record.subAgentOutputs
 		s.delegationGroups = &groupLedger
 		s.snapshots.Clear()
 		s.skills.Reset()
@@ -152,14 +186,39 @@ func (s *Session) loadSession(ctx context.Context, sessionID string) error {
 		}
 		s.resetAdvisorUsesForIdentityLocked(previousID, sess.ID)
 	})
-	effective := s.deps.Config.Models.Effective
-	listener := s.modeListener
-	msgs := append([]agent.Message(nil), s.conversation...)
-	drv := s.driver.drv
+	applied := appliedLoadedSession{
+		old:           old,
+		effective:     s.deps.Config.Models.Effective,
+		listener:      s.modeListener,
+		msgs:          append([]agent.Message(nil), s.conversation...),
+		drv:           s.driver.drv,
+		sessionDate:   sessionDate,
+		hasStoredDate: hasStoredDate,
+	}
 	s.mu.Unlock()
-	s.retireDriver(old)
+	return applied, nil
+}
+
+// loadSession replaces the current conversation and lineage with a previously
+// saved session, following the ClearConversation pattern but seeding from stored lineage.
+func (s *Session) loadSession(ctx context.Context, sessionID string) error {
+	if s.deps.SessionStore == nil {
+		s.events.Emit(output.NewOverlayReportEvent("Context Report", "session store not configured"))
+		return nil
+	}
+
+	record, err := s.loadSessionRecord(sessionID)
+	if err != nil {
+		return err
+	}
+	applied, err := s.applyLoadedSession(record)
+	if err != nil {
+		return s.reportLoadGuardError(err)
+	}
+	sess, restored := record.sess, record.restored
+	s.retireDriver(applied.old)
 	if restored.applied && s.deps.OnEffectiveAssignmentsChanged != nil {
-		s.deps.OnEffectiveAssignmentsChanged(effective)
+		s.deps.OnEffectiveAssignmentsChanged(applied.effective)
 	}
 
 	// Reset display state before anything else the load emits: the image-store
@@ -168,21 +227,21 @@ func (s *Session) loadSession(ctx context.Context, sessionID string) error {
 	// existing transcript untouched.
 	s.events.Emit(output.NewConversationResetEvent(string(s.Mode()), s.Skills()))
 	s.warnDroppedSubAgentOutputs(sess.SubAgentOutputs)
-	s.warnMalformedSubAgentOutputs(malformedOutputNotes)
+	s.warnMalformedSubAgentOutputs(record.malformedOutputNotes)
 
 	s.bindImageStore(sess.ID, agent.NextImageIDFloor(sess.Lineage))
 
-	if !hasStoredDate {
-		s.persistResumedSessionDate(sess, sessionDate)
+	if !applied.hasStoredDate {
+		s.persistResumedSessionDate(sess, applied.sessionDate)
 	}
 
 	// Notify after releasing the lock: the listener is caller-supplied and may
 	// re-enter the session.
-	if listener != nil {
-		listener(mode)
+	if applied.listener != nil {
+		applied.listener(record.mode)
 	}
 
-	s.replayLoadedTranscript(msgs, sess.SubAgentLedger)
+	s.replayLoadedTranscript(applied.msgs, sess.SubAgentLedger)
 	// Model restore warnings land after the replayed transcript: the saved
 	// model choice, an ignored explicit startup choice, or the reason the
 	// startup model was kept. Emitting them here also keeps a startup --resume
@@ -192,7 +251,7 @@ func (s *Session) loadSession(ctx context.Context, sessionID string) error {
 	}
 	// Lost sub-agents settle only after replay so their delivered event lands
 	// after the replayed transcript, not before it.
-	deliverLostSubAgents(drv, sess.SubAgentLedger)
+	deliverLostSubAgents(applied.drv, sess.SubAgentLedger)
 
 	// Emit a context-diagnostics event so the TUI can populate the sidebar
 	// token bar and the status bar with the model's context budget.
@@ -201,7 +260,7 @@ func (s *Session) loadSession(ctx context.Context, sessionID string) error {
 	if contextWindow <= 0 {
 		contextWindow = s.resolveFallbackContextWindow()
 	}
-	promptTokens := estimateLoadedPromptTokens(ctx, currentModel.ID, msgs)
+	promptTokens := estimateLoadedPromptTokens(ctx, currentModel.ID, applied.msgs)
 	turnCount := promptTokens / 2
 	if turnCount < 1 {
 		turnCount = 1
