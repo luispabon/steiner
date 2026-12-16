@@ -242,7 +242,21 @@ func (s *Sandbox) commandArgs(tmpDir string, readOnlyProject bool, overlay *sshO
 		overlayArgs = overlay.bwrapArgs
 	}
 	if s.scope != nil {
-		return buildScopedArgs(s.root, s.writeRoot, s.workDir, sandboxHome, s.userHome, s.cfg.HostMounts, overlayArgs, tmpDir, readOnlyProject, s.perms, s.cfg.BindHostCache, *s.scope, s.extraWritableRoots)
+		return buildScopedArgs(scopedArgsInput{
+			Root:               s.root,
+			WriteRoot:          s.writeRoot,
+			WorkDir:            s.workDir,
+			SandboxHome:        sandboxHome,
+			UserHome:           s.userHome,
+			HostMounts:         s.cfg.HostMounts,
+			OverlayArgs:        overlayArgs,
+			TmpDir:             tmpDir,
+			ReadOnlyProject:    readOnlyProject,
+			Perms:              s.perms,
+			BindHostCache:      s.cfg.BindHostCache,
+			Scope:              *s.scope,
+			ExtraWritableRoots: s.extraWritableRoots,
+		})
 	}
 	return buildArgsWithExtraRoots(s.root, s.workDir, sandboxHome, s.userHome, s.cfg.HostMounts, overlayArgs, tmpDir, readOnlyProject, s.perms, s.cfg.BindHostCache, s.extraWritableRoots), nil
 }

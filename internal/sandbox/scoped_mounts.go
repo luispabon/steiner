@@ -8,8 +8,24 @@ import (
 	"github.com/luispabon/steiner/internal/config"
 )
 
-func buildScopedArgs(root, writeRoot, workDir, sandboxHome, userHome string, hostMounts []config.HostMount, overlayArgs []string, tmpDir string, readOnlyProject bool, perms config.PermissionsConfig, bindHostCache bool, scope WriteScope, extraWritableRoots []string) ([]string, error) {
-	stateMounts, err := scopedStateMounts(root, sandboxHome, userHome, tmpDir, readOnlyProject, bindHostCache, scope)
+type scopedArgsInput struct {
+	Root               string
+	WriteRoot          string
+	WorkDir            string
+	SandboxHome        string
+	UserHome           string
+	HostMounts         []config.HostMount
+	OverlayArgs        []string
+	TmpDir             string
+	ReadOnlyProject    bool
+	Perms              config.PermissionsConfig
+	BindHostCache      bool
+	Scope              WriteScope
+	ExtraWritableRoots []string
+}
+
+func buildScopedArgs(in scopedArgsInput) ([]string, error) {
+	stateMounts, err := scopedStateMounts(in.Root, in.SandboxHome, in.UserHome, in.TmpDir, in.ReadOnlyProject, in.BindHostCache, in.Scope)
 	if err != nil {
 		return nil, err
 	}
@@ -20,18 +36,18 @@ func buildScopedArgs(root, writeRoot, workDir, sandboxHome, userHome string, hos
 			break
 		}
 	}
-	args := buildSystemArgs(root, validatedTmp, readOnlyProject)
-	if readOnlyProject {
-		args = append(args, "--ro-bind", writeRoot, writeRoot)
-		for _, path := range planModeWritableBinds(writeRoot) {
+	args := buildSystemArgs(in.Root, validatedTmp, in.ReadOnlyProject)
+	if in.ReadOnlyProject {
+		args = append(args, "--ro-bind", in.WriteRoot, in.WriteRoot)
+		for _, path := range planModeWritableBinds(in.WriteRoot) {
 			args = append(args, "--bind", path, path)
 		}
 	} else {
-		args = append(args, "--bind", writeRoot, writeRoot)
+		args = append(args, "--bind", in.WriteRoot, in.WriteRoot)
 	}
-	args = append(args, "--ro-bind", filepath.Join(writeRoot, ".git"), filepath.Join(writeRoot, ".git"))
+	args = append(args, "--ro-bind", filepath.Join(in.WriteRoot, ".git"), filepath.Join(in.WriteRoot, ".git"))
 	for _, name := range []string{"objects", "refs", "logs", "worktrees", "reftable"} {
-		path := filepath.Join(scope.CommonDir, name)
+		path := filepath.Join(in.Scope.CommonDir, name)
 		info, statErr := os.Lstat(path)
 		if os.IsNotExist(statErr) && name == "reftable" {
 			continue
@@ -44,7 +60,7 @@ func buildScopedArgs(root, writeRoot, workDir, sandboxHome, userHome string, hos
 		}
 		args = append(args, "--bind", path, path)
 	}
-	commondirControl := filepath.Join(scope.GitDir, "commondir")
+	commondirControl := filepath.Join(in.Scope.GitDir, "commondir")
 	args = append(args, "--ro-bind", commondirControl, commondirControl)
 	for _, mount := range stateMounts {
 		if mount.destination == "/tmp" {
@@ -52,11 +68,11 @@ func buildScopedArgs(root, writeRoot, workDir, sandboxHome, userHome string, hos
 		}
 		args = append(args, "--bind", mount.source, mount.destination)
 	}
-	args = appendExtraRootArgs(args, extraWritableRoots, readOnlyProject)
-	args = appendHostMountArgs(args, hostMounts)
-	args = append(args, overlayArgs...)
-	if !perms.Docker {
+	args = appendExtraRootArgs(args, in.ExtraWritableRoots, in.ReadOnlyProject)
+	args = appendHostMountArgs(args, in.HostMounts)
+	args = append(args, in.OverlayArgs...)
+	if !in.Perms.Docker {
 		args = append(args, dockerDenyArgs(dockerSocketCandidates())...)
 	}
-	return append(args, "--chdir", workDir), nil
+	return append(args, "--chdir", in.WorkDir), nil
 }
