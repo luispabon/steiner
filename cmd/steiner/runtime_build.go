@@ -401,7 +401,7 @@ func buildRuntimeCore(ctx context.Context, cmd *cobra.Command, flags *cliFlags, 
 	})
 	rt.closeFn = closeFn
 	usageRecorder := usagestats.New(nil)
-	usageRecorder.SetPricer(newUsagePricer(modelResolver))
+	usageRecorder.SetPricer(usagestats.NewModelPricer(modelResolver.ModelPrice))
 	imageStore := agent.NewImageStore(filepath.Join(workDir, ".steiner", "tmp", "images"))
 	visionCapabilities := agent.NewVisionCapabilities(false)
 	seedConfiguredVision(cfg.Models.Definitions, visionCapabilities)

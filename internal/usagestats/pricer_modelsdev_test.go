@@ -1,4 +1,4 @@
-package main
+package usagestats
 
 import (
 	"context"
@@ -8,28 +8,25 @@ import (
 	"github.com/luispabon/steiner/internal/config"
 	"github.com/luispabon/steiner/internal/metadata"
 	"github.com/luispabon/steiner/internal/provider"
-	"github.com/luispabon/steiner/internal/usagestats"
 )
 
-func floatPtr(v float64) *float64 { return &v }
-
-func TestUsageRatesCopiesPrice(t *testing.T) {
+func TestModelPriceRatesCopiesPrice(t *testing.T) {
 	tests := []struct {
 		name  string
 		price metadata.ModelPrice
-		want  usagestats.Rates
+		want  Rates
 	}{
 		{
 			name:  "base rates only",
 			price: metadata.ModelPrice{Input: 3, Output: 15},
-			want:  usagestats.Rates{Input: 3, Output: 15},
+			want:  Rates{Input: 3, Output: 15},
 		},
 		{
 			name: "cache rates",
 			price: metadata.ModelPrice{
 				Input: 1, Output: 2, CacheRead: floatPtr(0.1), CacheWrite: floatPtr(0.2),
 			},
-			want: usagestats.Rates{Input: 1, Output: 2, CacheRead: floatPtr(0.1), CacheWrite: floatPtr(0.2)},
+			want: Rates{Input: 1, Output: 2, CacheRead: floatPtr(0.1), CacheWrite: floatPtr(0.2)},
 		},
 		{
 			name: "context tiers",
@@ -37,32 +34,32 @@ func TestUsageRatesCopiesPrice(t *testing.T) {
 				Input: 1, Output: 2,
 				Tiers: []metadata.PriceTier{{Size: 272000, Input: floatPtr(2), Output: floatPtr(3)}},
 			},
-			want: usagestats.Rates{
+			want: Rates{
 				Input: 1, Output: 2,
-				Tiers: []usagestats.RateTier{{Size: 272000, Input: floatPtr(2), Output: floatPtr(3)}},
+				Tiers: []RateTier{{Size: 272000, Input: floatPtr(2), Output: floatPtr(3)}},
 			},
 		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := usageRates(tt.price)
+			got := modelPriceRates(tt.price)
 			if !reflect.DeepEqual(got, tt.want) {
-				t.Fatalf("usageRates() = %#v, want %#v", got, tt.want)
+				t.Fatalf("modelPriceRates() = %#v, want %#v", got, tt.want)
 			}
 		})
 	}
 }
 
-// priceResult is one scripted answer for recordingLookup.
-type priceResult struct {
+// modelPriceResult is one scripted answer for recordingLookup.
+type modelPriceResult struct {
 	price     *metadata.ModelPrice
 	available bool
 }
 
-// recordingLookup returns a priceLookup that records how often it is called and
-// answers from a per-call plan, falling back to the last result.
-func recordingLookup(calls *int, results ...priceResult) priceLookup {
+// recordingLookup returns a ModelPriceLookup that records how often it is
+// called and answers from a per-call plan, falling back to the last result.
+func recordingLookup(calls *int, results ...modelPriceResult) ModelPriceLookup {
 	return func(string, config.ProviderType, string) (*metadata.ModelPrice, bool) {
 		index := min(*calls, len(results)-1)
 		(*calls)++
@@ -70,14 +67,11 @@ func recordingLookup(calls *int, results ...priceResult) priceLookup {
 	}
 }
 
-func TestUsagePricerMemoizesPricedModels(t *testing.T) {
+func TestModelPricerMemoizesPricedModels(t *testing.T) {
 	calls := 0
 	price := &metadata.ModelPrice{Input: 3, Output: 15}
-	pricer := &usagePricer{
-		lookup: recordingLookup(&calls, priceResult{price: price, available: true}),
-		prices: make(map[usagePriceKey]usagePrice),
-	}
-	obs := usagestats.Observation{
+	pricer := NewModelPricer(recordingLookup(&calls, modelPriceResult{price: price, available: true}))
+	obs := Observation{
 		ProviderAlias: "alpha", ProviderType: string(config.ProviderTypeAnthropic),
 		ConfiguredProviderType: string(config.ProviderTypeAnthropic), BackendModelID: "claude-sonnet-5-5",
 	}
@@ -102,19 +96,16 @@ func TestUsagePricerMemoizesPricedModels(t *testing.T) {
 	}
 }
 
-func TestUsagePricerMemoizesUnpricedModels(t *testing.T) {
+func TestModelPricerMemoizesUnpricedModels(t *testing.T) {
 	calls := 0
-	pricer := &usagePricer{
-		lookup: recordingLookup(&calls, priceResult{available: true}),
-		prices: make(map[usagePriceKey]usagePrice),
-	}
-	obs := usagestats.Observation{
+	pricer := NewModelPricer(recordingLookup(&calls, modelPriceResult{available: true}))
+	obs := Observation{
 		ProviderAlias: "alpha", ProviderType: string(config.ProviderTypeOllama),
 		ConfiguredProviderType: string(config.ProviderTypeOllama), BackendModelID: "llama3",
 	}
 
 	for i := 0; i < 2; i++ {
-		if rates, ok := pricer.Price(obs); ok || !reflect.DeepEqual(rates, usagestats.Rates{}) {
+		if rates, ok := pricer.Price(obs); ok || !reflect.DeepEqual(rates, Rates{}) {
 			t.Fatalf("call %d = (%#v, %t), want unpriced", i, rates, ok)
 		}
 	}
@@ -123,17 +114,14 @@ func TestUsagePricerMemoizesUnpricedModels(t *testing.T) {
 	}
 }
 
-func TestUsagePricerDoesNotMemoizeUnavailableIndex(t *testing.T) {
+func TestModelPricerDoesNotMemoizeUnavailableIndex(t *testing.T) {
 	calls := 0
 	price := &metadata.ModelPrice{Input: 1, Output: 2}
-	pricer := &usagePricer{
-		lookup: recordingLookup(&calls,
-			priceResult{available: false},
-			priceResult{price: price, available: true},
-		),
-		prices: make(map[usagePriceKey]usagePrice),
-	}
-	obs := usagestats.Observation{
+	pricer := NewModelPricer(recordingLookup(&calls,
+		modelPriceResult{available: false},
+		modelPriceResult{price: price, available: true},
+	))
+	obs := Observation{
 		ProviderAlias: "alpha", ProviderType: string(config.ProviderTypeOpenAI),
 		ConfiguredProviderType: string(config.ProviderTypeOpenAI), BackendModelID: "gpt-6-luna",
 	}
@@ -150,13 +138,13 @@ func TestUsagePricerDoesNotMemoizeUnavailableIndex(t *testing.T) {
 	}
 }
 
-func TestUsagePricerNilLookup(t *testing.T) {
-	pricer := &usagePricer{}
-	if rates, ok := pricer.Price(usagestats.Observation{}); ok || !reflect.DeepEqual(rates, usagestats.Rates{}) {
+func TestModelPricerNilLookup(t *testing.T) {
+	pricer := NewModelPricer(nil)
+	if rates, ok := pricer.Price(Observation{}); ok || !reflect.DeepEqual(rates, Rates{}) {
 		t.Fatalf("nil lookup = (%#v, %t), want unpriced", rates, ok)
 	}
-	var nilResolver *usagePricer
-	if _, ok := nilResolver.Price(usagestats.Observation{}); ok {
+	var nilPricer *modelPricer
+	if _, ok := nilPricer.Price(Observation{}); ok {
 		t.Fatal("nil pricer ok = true, want unpriced")
 	}
 }
@@ -172,36 +160,36 @@ const pricingFixture = `{
   }
 }`
 
-// TestUsagePricerUsesConfiguredProviderType proves pricing follows the
+// TestModelPricerUsesConfiguredProviderType proves pricing follows the
 // configured provider profile, matching context-window resolution, not the
 // effective type a transport override can change.
-func TestUsagePricerUsesConfiguredProviderType(t *testing.T) {
+func TestModelPricerUsesConfiguredProviderType(t *testing.T) {
 	resolver := provider.NewResolver(provider.ResolverOptions{ModelsDev: func(context.Context) metadata.LoadResult {
 		return metadata.LoadResult{Data: []byte(pricingFixture)}
 	}})
 	<-resolver.WarmModelsDev(context.Background())
-	pricer := newUsagePricer(resolver)
+	pricer := NewModelPricer(resolver.ModelPrice)
 
 	tests := []struct {
 		name string
-		obs  usagestats.Observation
-		want usagestats.Rates
+		obs  Observation
+		want Rates
 		ok   bool
 	}{
 		{
 			name: "generic alias overridden to anthropic prices as generic",
-			obs: usagestats.Observation{
+			obs: Observation{
 				ProviderAlias: "mybox", ProviderType: string(config.ProviderTypeAnthropic),
 				ConfiguredProviderType: string(config.ProviderTypeOpenAICompat), BackendModelID: "claude-sonnet-5-5",
 			},
 		},
 		{
 			name: "generic alias naming a models.dev provider stays priced",
-			obs: usagestats.Observation{
+			obs: Observation{
 				ProviderAlias: "openrouter", ProviderType: string(config.ProviderTypeAnthropic),
 				ConfiguredProviderType: string(config.ProviderTypeLiteLLM), BackendModelID: "anthropic/claude-sonnet-5-5",
 			},
-			want: usagestats.Rates{Input: 3.2, Output: 16},
+			want: Rates{Input: 3.2, Output: 16},
 			ok:   true,
 		},
 	}
