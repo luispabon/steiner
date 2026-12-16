@@ -405,8 +405,8 @@ func buildRuntimeCore(ctx context.Context, cmd *cobra.Command, flags *cliFlags, 
 	usageRecorder.SetPricer(usagestats.NewModelPricer(modelResolver.ModelPrice))
 	imageStore := agent.NewImageStore(filepath.Join(workDir, ".steiner", "tmp", "images"))
 	visionCapabilities := agent.NewVisionCapabilities(false)
-	seedConfiguredVision(cfg.Models.Definitions, visionCapabilities)
-	syncVisionRouteAvailability(cfg, imageStore, visionCapabilities)
+	delegation.SeedConfiguredVision(cfg.Models.Definitions, visionCapabilities)
+	delegation.SyncVisionRouteAvailability(cfg, imageStore, visionCapabilities)
 
 	return cliRuntime{
 		cfg:                          cfg,

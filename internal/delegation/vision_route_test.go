@@ -1,4 +1,4 @@
-package main
+package delegation
 
 import (
 	"testing"
@@ -138,12 +138,12 @@ func TestSyncVisionRouteAvailability(t *testing.T) {
 				vc.LatchIncapable(route)
 			}
 
-			alias := visionRouteAlias(cfg.Models.Effective)
+			alias := VisionRouteAlias(cfg.Models.Effective)
 			if got := alias; got != tt.wantAlias {
-				t.Fatalf("visionRouteAlias() = %q, want %q", got, tt.wantAlias)
+				t.Fatalf("VisionRouteAlias() = %q, want %q", got, tt.wantAlias)
 			}
 
-			syncVisionRouteAvailability(cfg, store, vc)
+			SyncVisionRouteAvailability(cfg, store, vc)
 			if got := vc.SubAgentConfigured(); got != tt.want {
 				t.Fatalf("SubAgentConfigured() = %t after sync, want %t", got, tt.want)
 			}
@@ -156,7 +156,7 @@ func TestSeedConfiguredVision(t *testing.T) {
 	vc := agent.NewVisionCapabilities(false)
 	vc.LatchIncapable("latched")
 	vc.SetDerived("metadata", agent.VisionCapable)
-	seedConfiguredVision(map[string]config.ModelConfig{
+	SeedConfiguredVision(map[string]config.ModelConfig{
 		"capable":   {Vision: vision(true)},
 		"incapable": {Vision: vision(false)},
 		"unknown":   {},
@@ -174,7 +174,7 @@ func TestSeedConfiguredVision(t *testing.T) {
 			t.Errorf("Get(%q) = %v, want %v", alias, got, want)
 		}
 	}
-	seedConfiguredVision(nil, nil)
+	SeedConfiguredVision(nil, nil)
 }
 
 func TestSyncVisionRouteAvailabilityLatchFlipsWithoutResync(t *testing.T) {
@@ -189,7 +189,7 @@ func TestSyncVisionRouteAvailabilityLatchFlipsWithoutResync(t *testing.T) {
 		},
 	}
 	vc := agent.NewVisionCapabilities(false)
-	syncVisionRouteAvailability(cfg, store, vc)
+	SyncVisionRouteAvailability(cfg, store, vc)
 	if !vc.SubAgentConfigured() {
 		t.Fatal("SubAgentConfigured() = false after sync with an unknown route, want true")
 	}

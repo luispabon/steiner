@@ -180,7 +180,7 @@ func buildInteractiveSession(rt cliRuntime) (*interactive.Session, error) {
 	sessDeps.OnEffectiveAssignmentsChanged = func(effective config.EffectiveModelAssignments) {
 		cfg := rt.cfg
 		cfg.Models.Effective = effective
-		syncVisionRouteAvailability(cfg, rt.imageStore, rt.visionCapabilities)
+		delegation.SyncVisionRouteAvailability(cfg, rt.imageStore, rt.visionCapabilities)
 	}
 	// Cancellation, background tracking, group scopes, output snapshots and the
 	// clear hook resolve through the session's live delegation epoch, which an
