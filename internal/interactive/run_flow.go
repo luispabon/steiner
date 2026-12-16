@@ -48,15 +48,7 @@ func (s *Session) submitPrompt(ctx context.Context, a SubmitPrompt) bool {
 	// The driver took the prompt, so a restored item it resends is retired here.
 	// A refusal never reaches this point and leaves the record offered.
 	s.retireImageRecoveriesLocked(a.RetiredImageRecoveryIDs)
-	firstPromptTitle := ""
-	if s.deps.SessionStore != nil && len(s.conversation) == 0 && s.sessionTitle == "" {
-		// The driver's first save runs as soon as it takes the prompt, so the
-		// title has to be in place before Submit, not after it returns.
-		if title := session.TitleFromPrompt(a.Text); title != "" {
-			firstPromptTitle = title
-			s.sessionTitle = title
-		}
-	}
+	firstPromptTitle := s.reserveFirstPromptTitleLocked(a.Text)
 	s.driverAdmissions++
 	admissionHook := s.submitAdmissionHook
 	s.mu.Unlock()
@@ -66,12 +58,8 @@ func (s *Session) submitPrompt(ctx context.Context, a SubmitPrompt) bool {
 		s.mu.Unlock()
 	}()
 	accepted := drv.Submit(a.Text, a.Images, agent.SubmitMeta{SkillBlocks: blocks, SubmissionID: a.SubmissionID})
-	if !accepted && firstPromptTitle != "" {
-		s.mu.Lock()
-		if s.sessionTitle == firstPromptTitle {
-			s.sessionTitle = ""
-		}
-		s.mu.Unlock()
+	if !accepted {
+		s.releaseFirstPromptTitle(firstPromptTitle)
 	}
 	if accepted {
 		s.recordHistory(a.Text)
@@ -80,6 +68,36 @@ func (s *Session) submitPrompt(ctx context.Context, a SubmitPrompt) bool {
 		admissionHook()
 	}
 	return accepted
+}
+
+// reserveFirstPromptTitleLocked sets and returns the session title derived from
+// the first prompt, or "" when none is needed. The driver's first save runs as
+// soon as it takes the prompt, so the title has to be in place before Submit,
+// not after it returns. The caller must hold s.mu.
+func (s *Session) reserveFirstPromptTitleLocked(text string) string {
+	if s.deps.SessionStore == nil || len(s.conversation) > 0 || s.sessionTitle != "" {
+		return ""
+	}
+	title := session.TitleFromPrompt(text)
+	if title == "" {
+		return ""
+	}
+	s.sessionTitle = title
+	return title
+}
+
+// releaseFirstPromptTitle resets a title reserved by
+// reserveFirstPromptTitleLocked after a refused submission, unless the title has
+// changed since.
+func (s *Session) releaseFirstPromptTitle(title string) {
+	if title == "" {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.sessionTitle == title {
+		s.sessionTitle = ""
+	}
 }
 
 // retireImageRecoveriesLocked records ids as resubmitted by the current session
