@@ -7,57 +7,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net/http"
-	"strconv"
 	"strings"
 )
-
-type responsesStreamEvent struct {
-	Type         string            `json:"type"`
-	Delta        string            `json:"delta,omitempty"`
-	Text         string            `json:"text,omitempty"`
-	ItemID       string            `json:"item_id,omitempty"`
-	OutputIndex  *int              `json:"output_index,omitempty"`
-	ContentIndex *int              `json:"content_index,omitempty"`
-	Response     responsesResponse `json:"response,omitempty"`
-	Item         responsesItem     `json:"item,omitempty"`
-	Error        *struct {
-		Message string `json:"message"`
-		Type    string `json:"type"`
-	} `json:"error,omitempty"`
-	Status     json.RawMessage            `json:"status,omitempty"`
-	StatusCode json.RawMessage            `json:"status_code,omitempty"`
-	Headers    map[string]json.RawMessage `json:"headers,omitempty"`
-}
-
-type responsesLedgerEntry struct {
-	kind        string
-	itemID      string
-	outputIndex *int
-	callID      string
-	phase       string
-	parts       map[int]string
-	partOrder   []int
-	call        *ToolCall
-	completed   bool
-}
-
-type responsesStreamState struct {
-	content                  strings.Builder
-	thinking                 strings.Builder
-	usage                    *UsageStats
-	finishReason             string
-	reasoningID              string
-	sawDone                  bool
-	sawThinking              bool
-	pendingThinkingSeparator bool
-	ledger                   []responsesLedgerEntry
-	current                  *int
-	textEntry                int
-	textEntrySet             bool
-	textBoundaryCommitted    bool
-	pendingTextNewlines      string
-}
 
 func decodeResponsesStreamWithHandler(_ context.Context, body io.Reader, emit func(ChatChunk) error) error {
 	reader := bufio.NewReader(body)
@@ -282,38 +233,6 @@ func handleResponsesOutputItemDone(state *responsesStreamState, item responsesIt
 	return false, nil
 }
 
-func mergeResponsesToolCall(entry *responsesLedgerEntry, call ToolCall) {
-	if entry.call == nil {
-		entry.call = &ToolCall{}
-	}
-	if call.ID != "" {
-		entry.call.ID = call.ID
-	}
-	if call.Name != "" {
-		entry.call.Name = call.Name
-	}
-	if call.RawArguments != "" {
-		entry.call.RawArguments = call.RawArguments
-		entry.call.Arguments = call.Arguments
-	}
-	if call.ArgumentDecodeError != "" {
-		entry.call.ArgumentDecodeError = call.ArgumentDecodeError
-	}
-	if entry.call.ID != "" {
-		entry.callID = entry.call.ID
-	}
-}
-
-func (entry *responsesLedgerEntry) appendPart(index int, text string) {
-	if entry.parts == nil {
-		entry.parts = make(map[int]string)
-	}
-	if _, ok := entry.parts[index]; !ok {
-		entry.partOrder = append(entry.partOrder, index)
-	}
-	entry.parts[index] += text
-}
-
 func handleResponsesTextDone(state *responsesStreamState, payload responsesStreamEvent) (bool, error) {
 	entry, err := state.resolve("message", payload.ItemID, payload.OutputIndex, "", false)
 	if err != nil {
@@ -338,93 +257,6 @@ func handleResponsesTextDone(state *responsesStreamState, payload responsesStrea
 		entry.parts[index] = text
 	}
 	return false, nil
-}
-
-//nolint:gocyclo // Resolve all aliases and validate every conflict before binding.
-func (state *responsesStreamState) resolve(kind, id string, outputIndex *int, callID string, closeBoundary bool) (*responsesLedgerEntry, error) {
-	matches, err := resolveAliasMatches(state, id, outputIndex, callID)
-	if err != nil {
-		return nil, err
-	}
-	idx := -1
-	if len(matches) == 1 {
-		idx = matches[0]
-	}
-	if idx < 0 {
-		idx = state.currentCandidate(kind, id, outputIndex, callID)
-	}
-	if idx >= 0 {
-		e := &state.ledger[idx]
-		if e.kind != kind || (id != "" && e.itemID != "" && e.itemID != id) || (outputIndex != nil && e.outputIndex != nil && *e.outputIndex != *outputIndex) || (callID != "" && e.callID != "" && e.callID != callID) {
-			return nil, fmt.Errorf("conflicting Codex item kind or identity")
-		}
-		if id != "" {
-			e.itemID = id
-		}
-		if outputIndex != nil {
-			v := *outputIndex
-			e.outputIndex = &v
-		}
-		if callID != "" {
-			e.callID = callID
-		}
-		v := idx
-		state.current = &v
-		if closeBoundary {
-			state.current = nil
-		}
-		return e, nil
-	}
-	e := responsesLedgerEntry{kind: kind}
-	if id != "" {
-		e.itemID = id
-	}
-	if outputIndex != nil {
-		v := *outputIndex
-		e.outputIndex = &v
-	}
-	if callID != "" {
-		e.callID = callID
-	}
-	state.ledger = append(state.ledger, e)
-	idx = len(state.ledger) - 1
-	v := idx
-	state.current = &v
-	if closeBoundary {
-		state.current = nil
-	}
-	return &state.ledger[idx], nil
-}
-
-func responsesFailedError(response responsesResponse) error {
-	msg, code := "", ""
-	if response.Error != nil {
-		msg = response.Error.Message
-		code = strings.Trim(strings.TrimSpace(string(response.Error.Code)), `"`)
-		if code == "null" {
-			code = ""
-		}
-	}
-	sentinel := errResponsesStreamFailed
-	if transientResponsesFailureCodes[code] {
-		sentinel = errResponsesStreamFailedTransient
-	}
-	switch {
-	case msg != "" && code != "":
-		return fmt.Errorf("%w: %s (code %s)", sentinel, msg, code)
-	case msg != "":
-		return fmt.Errorf("%w: %s", sentinel, msg)
-	case code != "":
-		return fmt.Errorf("%w: code %s", sentinel, code)
-	}
-	return sentinel
-}
-
-// transientResponsesFailureCodes are response.failed error codes that reflect
-// server load rather than a verdict on the request, so a resend may succeed.
-var transientResponsesFailureCodes = map[string]bool{
-	"server_error":        true,
-	"rate_limit_exceeded": true,
 }
 
 //nolint:gocyclo // Terminal recovery preserves response and streamed state semantics.
@@ -502,67 +334,4 @@ func hasCodexPhase(blocks []CodexMessageBlock) bool {
 		}
 	}
 	return false
-}
-
-func responsesStreamStateToChatChunk(state responsesStreamState) ChatChunk {
-	message := Message{Role: MessageRoleAssistant}
-	blocks, calls, content := state.projected()
-	if content != "" {
-		message.Content = content
-	}
-	if state.sawThinking {
-		message.ReasoningContent = state.thinking.String()
-	}
-	if state.reasoningID != "" || len(blocks) > 1 || hasCodexPhase(blocks) || len(calls) > 0 {
-		message.ProviderMetadata = &MessageProviderMetadata{Codex: &CodexMessageMetadata{ReasoningID: state.reasoningID, Blocks: blocks}}
-	}
-	if len(calls) > 0 {
-		message.ToolCalls = calls
-	}
-	return ChatChunk{
-		Delta:           message,
-		ContentSnapshot: true,
-		Usage:           state.usage,
-		Done:            true,
-		FinishReason:    state.finishReason,
-	}
-}
-
-// frameStatus parses a frame's status field leniently: absent, null, a bare
-// integer, or a quoted integer string. It returns (0, false) when raw does
-// not decode to an integer.
-func frameStatus(raw json.RawMessage) (int, bool) {
-	s := strings.TrimSpace(string(raw))
-	if s == "" || s == "null" {
-		return 0, false
-	}
-	s = strings.Trim(s, `"`)
-	n, err := strconv.Atoi(s)
-	if err != nil {
-		return 0, false
-	}
-	return n, true
-}
-
-// responsesFrameHTTPError converts a status-bearing error frame (status >= 400)
-// into an *HTTPError so it can be classified like an HTTP response. It returns
-// nil for frames without a status or with a status below 400.
-func responsesFrameHTTPError(payload *responsesStreamEvent, frame string) *HTTPError {
-	status, ok := frameStatus(payload.Status)
-	if !ok {
-		status, ok = frameStatus(payload.StatusCode)
-	}
-	if !ok || status < 400 {
-		return nil
-	}
-	header := http.Header{}
-	for k, raw := range payload.Headers {
-		header.Set(k, strings.Trim(string(raw), `"`))
-	}
-	return &HTTPError{
-		StatusCode: status,
-		Status:     fmt.Sprintf("%d %s", status, http.StatusText(status)),
-		Body:       frame,
-		Header:     header,
-	}
 }

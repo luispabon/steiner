@@ -48,3 +48,14 @@ func readSSEFrame(reader *bufio.Reader) (string, string, error) {
 		}
 	}
 }
+
+// readSSEEvent returns the next data payload, skipping frames that carry no
+// data. See readSSEFrame.
+func readSSEEvent(reader *bufio.Reader) (string, error) {
+	for {
+		_, data, err := readSSEFrame(reader)
+		if err != nil || data != "" {
+			return data, err
+		}
+	}
+}

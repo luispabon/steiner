@@ -441,17 +441,6 @@ func extractTextDelta(value any) string {
 	return sb.String()
 }
 
-// readSSEEvent returns the next data payload, skipping frames that carry no
-// data. See readSSEFrame.
-func readSSEEvent(reader *bufio.Reader) (string, error) {
-	for {
-		_, data, err := readSSEFrame(reader)
-		if err != nil || data != "" {
-			return data, err
-		}
-	}
-}
-
 // openAIStreamErrorToError converts an in-band error chunk into an error. When
 // the gateway supplies a recognisable status or code the error is an
 // *HTTPError so the retry loop can classify it; otherwise it is terminal.

@@ -4,7 +4,7 @@ User guide: [Execution modes](../user/working-with-steiner.md#plan-and-build-mod
 
 ## Prompt and cache mechanics
 
-Mode is conveyed to the model with `prompt.ModeNotice` (`internal/prompt/mode_notice.go`). Interactive sessions keep the notice sticky (`modeNotice`, `internal/interactive/session.go`), so it stays under the provider's second-to-last user cache breakpoint (`internal/provider/anthropic_wire.go`).
+Mode is conveyed to the model with `prompt.ModeNotice` (`internal/prompt/mode_notice.go`). Interactive sessions keep the notice sticky (`modeNotice`, `internal/interactive/session.go`), so it stays under the provider's second-to-last user cache breakpoint (`internal/provider/anthropic_cache_breakpoints.go`).
 
 Delegated child workflow modes omit the execution-modes section. `sectionExecutionModes` in `internal/prompt/system.go` returns nothing for them.
 
