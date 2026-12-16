@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -378,6 +379,13 @@ func (c *raceUpdateClient) waitAgentChunks(t *testing.T, sessionID sdk.SessionId
 	}
 }
 
+// snapshotUpdates returns the client updates recorded so far.
+func (c *raceUpdateClient) snapshotUpdates() []sdk.SessionNotification {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return slices.Clone(c.updates)
+}
+
 // setPermission sets how session/request_permission calls are answered. Without
 // it a call fails like an unavailable client.
 func (c *raceUpdateClient) setPermission(fn func(context.Context, sdk.RequestPermissionRequest) (sdk.RequestPermissionResponse, error)) {
@@ -600,5 +608,120 @@ func raceRequireRegistryDetached(t *testing.T, conn *connection, id sdk.SessionI
 	t.Helper()
 	if _, ok := conn.registry.lookup(string(id)); ok {
 		t.Fatalf("session %q still registered after close", id)
+	}
+}
+
+// TestRaceCancelWhileClientUpdateHeld holds one client update at the event tap,
+// issues session/cancel while it is held, and releases it only after the prompt
+// returns. The cancel path settles the prompt without waiting for the held
+// update, the client sees no agent chunk until the release, and the release
+// delivers that chunk once behind the cancelled result without a second result.
+func TestRaceCancelWhileClientUpdateHeld(t *testing.T) {
+	root := raceSingleRoot(t)
+	lives := make(chan *raceLive, 2)
+	const heldText = "held-cancel-work"
+	var calls atomic.Int32
+	runStarted := make(chan struct{}, 1)
+	runInterrupted := make(chan struct{}, 1)
+
+	factory := raceFactory(lives, func(SessionSpec) raceLiveOptions {
+		return raceLiveOptions{runner: func(live *interactive.Session, ctx context.Context, in interactive.RunInput) (interactive.RunResult, error) {
+			switch call := int(calls.Add(1)); call {
+			case 1:
+				return promptTestCompleted(in, "WARMDONE"), nil
+			case 2:
+				live.EventSink().Emit(output.NewAssistantChunkEventWithSource(1, heldText, output.ChunkSourceAssistant))
+				runStarted <- struct{}{}
+				<-ctx.Done()
+				runInterrupted <- struct{}{}
+				live.EventSink().Emit(output.NewStopReasonEvent(1, string(agent.StopReasonCancelled), nil))
+				return interactive.RunResult{Conversation: in.Conversation, StopReason: agent.StopReasonCancelled}, nil
+			default:
+				return interactive.RunResult{}, fmt.Errorf("unexpected run call %d", call)
+			}
+		}}
+	})
+	sdkClient, conn, client := raceStartConnection(t, factory)
+	ctx, cancel := context.WithTimeout(context.Background(), testTimeout)
+	defer cancel()
+
+	resp, err := sdkClient.NewSession(ctx, sdk.NewSessionRequest{Cwd: root, McpServers: []sdk.McpServer{}})
+	if err != nil {
+		t.Fatalf("NewSession() error = %v", err)
+	}
+	sessionID := resp.SessionId
+	warmCh := raceStartPrompt(ctx, sdkClient, sessionID, "WARMUPPROMPT")
+	live := awaitPromptValue(t, lives, "live build")
+	raceRequirePromptStopped(t, warmCh, "warmup prompt", sdk.StopReasonEndTurn)
+	proto := raceLookupProtocol(t, conn, sessionID)
+
+	live.tap.holdNext(raceAssistantChunk(heldText))
+	promptCh := raceStartPrompt(ctx, sdkClient, sessionID, "HELDCANCELPROMPT")
+	heldWork := awaitPromptValue(t, live.tap.held, "held client update")
+	chunk, ok := raceAssistantChunkPayload(heldWork)
+	if !ok || chunk.Content != heldText {
+		t.Fatalf("held event = %+v, want assistant chunk %q", heldWork, heldText)
+	}
+	awaitPromptValue(t, runStarted, "held update run start")
+	live.tap.waitEvent(t, "owner ack", func(ev output.Event) bool {
+		p, ok := ev.Payload.(output.UserInputEvent)
+		return ok && p.SubmissionID == "acp-2"
+	})
+	raceFlush(t, proto)
+	snap := raceOwnershipSnapshot(proto)
+	if snap.ownerID != "acp-2" || !snap.acked || snap.cancelled {
+		t.Fatalf("owner while update held = %+v, want live acked acp-2", snap)
+	}
+	if got := raceAgentChunkTexts(t, client.snapshotUpdates(), sessionID); len(got) != 0 {
+		t.Fatalf("client agent chunks while update held = %v, want none", got)
+	}
+
+	if err := sdkClient.Cancel(ctx, sdk.CancelNotification{SessionId: sessionID}); err != nil {
+		t.Fatalf("Cancel() error = %v", err)
+	}
+	awaitPromptValue(t, runInterrupted, "held update run interruption")
+	raceRequirePromptStopped(t, promptCh, "cancelled prompt while update held", sdk.StopReasonCancelled)
+	select {
+	case res := <-promptCh:
+		t.Fatalf("second prompt result: resp=%+v err=%v", res.resp, res.err)
+	default:
+	}
+	if !live.live.WaitRuns(ctx) {
+		t.Fatal("interactive run did not reach idle after cancel")
+	}
+	raceFlush(t, proto)
+	if got := raceAgentChunkTexts(t, client.snapshotUpdates(), sessionID); len(got) != 0 {
+		t.Fatalf("client agent chunks after cancel while held = %v, want none", got)
+	}
+	if snap := raceOwnershipSnapshot(proto); snap.ownerID != "" {
+		t.Fatalf("owner after cancelled settlement = %+v, want nil", snap)
+	}
+
+	live.tap.releaseHeld(heldWork)
+	raceFlush(t, proto)
+	raceRequireUpdates(t, client.waitAgentChunks(t, sessionID, 1), sessionID, heldText)
+	if got := raceAgentChunkTexts(t, client.snapshotUpdates(), sessionID); !slices.Equal(got, []string{heldText}) {
+		t.Fatalf("client agent chunks after release = %v, want [%q]", got, heldText)
+	}
+	wantAcceptances := []string{
+		"user_input:acp-1:WARMUPPROMPT",
+		"user_input:acp-2:HELDCANCELPROMPT",
+	}
+	if got := raceAcceptanceSummary(live.tap); !slices.Equal(got, wantAcceptances) {
+		t.Fatalf("acceptances = %v, want %v", got, wantAcceptances)
+	}
+	if got := calls.Load(); got != 2 {
+		t.Errorf("run calls = %d, want 2", got)
+	}
+	if got := raceCountInConversation(live.live.Conversation(), "HELDCANCELPROMPT"); got != 1 {
+		t.Errorf("HELDCANCELPROMPT occurrences = %d, want 1", got)
+	}
+
+	if _, err := sdkClient.CloseSession(ctx, sdk.CloseSessionRequest{SessionId: sessionID}); err != nil {
+		t.Fatalf("CloseSession() error = %v", err)
+	}
+	raceWaitSinkDone(t, proto)
+	if live.host.closes.Load() != 1 {
+		t.Errorf("host closes = %d, want 1", live.host.closes.Load())
 	}
 }
