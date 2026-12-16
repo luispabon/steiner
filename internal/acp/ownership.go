@@ -7,7 +7,6 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/luispabon/steiner/internal/agent"
 	"github.com/luispabon/steiner/internal/output"
 )
 
@@ -64,14 +63,6 @@ type promptResult struct {
 	outcome promptOutcome
 	err     error
 }
-
-// These match the internal/agent.StopReason values carried by
-// output.StopReasonEvent.
-const (
-	stopReasonCancelled = string(agent.StopReasonCancelled)
-	stopReasonMaxTurns  = string(agent.StopReasonMaxTurns)
-	stopReasonMaxTokens = string(agent.StopReasonMaxTokens)
-)
 
 // conversationView tracks the last ConversationStateEvent state.
 type conversationView string
@@ -132,15 +123,6 @@ type ownershipEntry struct {
 	adoption        *ownershipAdoption
 	completionGated bool
 	completed       bool
-}
-
-// ownershipAdoption remembers an owner's acknowledgement state before a
-// workflow handoff continuation id was adopted, so an unacknowledged
-// continuation can be reverted when settlement fails.
-type ownershipAdoption struct {
-	id       string
-	acked    bool
-	lastStop string
 }
 
 // promptOwnership owns the single active prompt slot for one ACP session.
@@ -221,65 +203,6 @@ func (c *promptOwnership) admitEntry(ctx context.Context, submit, steer func(sub
 		c.promoteLocked()
 	}
 	return entry
-}
-
-// newOwnerSubmissionID allocates the submission id for a workflow turn that
-// continues the current owner. The owner adopts it, clearing its
-// acknowledgement and any settlement held from the handoff stop reason, so it
-// settles only after the next workflow turn is acknowledged and the driver goes
-// idle. The seq counter keeps the id unique against queued admissions.
-func (c *promptOwnership) newOwnerSubmissionID() string {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.seq++
-	id := fmt.Sprintf("acp-%d", c.seq)
-	if c.owner == nil || c.owner.resolved {
-		return id
-	}
-	c.owner.adoption = &ownershipAdoption{
-		id:       c.owner.id,
-		acked:    c.owner.acked,
-		lastStop: c.owner.lastStop,
-	}
-	c.owner.id = id
-	c.owner.acked = false
-	c.owner.lastStop = ""
-	c.clearSettlementLocked()
-	return id
-}
-
-// abandonContinuation reverts an owner's unacknowledged continuation submission
-// id after workflow handoff settlement fails, so the owner settles from its
-// previous acknowledgement instead of waiting for an id that never arrives. An
-// already acknowledged continuation is left untouched. A cancelled owner
-// resolves as cancelled immediately.
-func (c *promptOwnership) abandonContinuation() {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.closing {
-		return
-	}
-	owner := c.owner
-	if owner == nil || owner.resolved || owner.adoption == nil || owner.acked {
-		return
-	}
-	adoption := owner.adoption
-	owner.adoption = nil
-	owner.id = adoption.id
-	owner.acked = adoption.acked
-	owner.lastStop = adoption.lastStop
-	if owner.cancelled {
-		c.finishEntryLocked(owner, promptResult{outcome: outcomeCancelled})
-		c.owner = nil
-		c.clearSettlementLocked()
-		c.promoteLocked()
-		return
-	}
-	if owner.acked && c.view != viewGenerating {
-		c.settleEligible = true
-		c.settleBudget = false
-		c.trySettleLocked()
-	}
 }
 
 // dropEntry handles a request context that ended before the prompt settled. It
@@ -373,29 +296,6 @@ func (c *promptOwnership) cancel() {
 		return
 	}
 	c.cancelOwnerLocked(c.owner, false)
-}
-
-// complete marks a completion-gated owner as finished and settles it, or
-// resolves it as cancelled when cancellation arrived first. Completion runs
-// outside the operation mutex and is safe to call from any goroutine; unknown
-// or non-gated owners are ignored.
-func (c *promptOwnership) complete(submissionID string) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.closing {
-		return
-	}
-	owner := c.owner
-	if owner == nil || owner.resolved || submissionID == "" || owner.id != submissionID || !owner.completionGated {
-		return
-	}
-	owner.completed = true
-	owner.acked = true
-	owner.lastStop = ""
-	owner.adoption = nil
-	c.settleEligible = true
-	c.settleBudget = false
-	c.trySettleLocked()
 }
 
 // recheck re-evaluates a settlement held by handoffBusy after the handoff ends.
@@ -667,70 +567,4 @@ func (c *promptOwnership) finishEntryLocked(entry *ownershipEntry, result prompt
 	if entry.cancel != nil {
 		entry.cancel()
 	}
-}
-
-func outcomeForStopReason(reason string, budgetExhausted bool) promptOutcome {
-	switch strings.TrimSpace(reason) {
-	case stopReasonCancelled:
-		return outcomeCancelled
-	case stopReasonMaxTurns:
-		return outcomeMaxTurns
-	case stopReasonMaxTokens:
-		return outcomeMaxTokens
-	case "":
-		if budgetExhausted {
-			return outcomeMaxTokens
-		}
-		return outcomeEndTurn
-	default:
-		return outcomeEndTurn
-	}
-}
-
-func userInputPayload(payload any) (output.UserInputEvent, bool) {
-	switch v := payload.(type) {
-	case output.UserInputEvent:
-		return v, true
-	case *output.UserInputEvent:
-		if v != nil {
-			return *v, true
-		}
-	}
-	return output.UserInputEvent{}, false
-}
-
-func steerReceivedPayload(payload any) (output.SteerReceivedEvent, bool) {
-	switch v := payload.(type) {
-	case output.SteerReceivedEvent:
-		return v, true
-	case *output.SteerReceivedEvent:
-		if v != nil {
-			return *v, true
-		}
-	}
-	return output.SteerReceivedEvent{}, false
-}
-
-func stopReasonPayload(payload any) (output.StopReasonEvent, bool) {
-	switch v := payload.(type) {
-	case output.StopReasonEvent:
-		return v, true
-	case *output.StopReasonEvent:
-		if v != nil {
-			return *v, true
-		}
-	}
-	return output.StopReasonEvent{}, false
-}
-
-func conversationStatePayload(payload any) (output.ConversationStateEvent, bool) {
-	switch v := payload.(type) {
-	case output.ConversationStateEvent:
-		return v, true
-	case *output.ConversationStateEvent:
-		if v != nil {
-			return *v, true
-		}
-	}
-	return output.ConversationStateEvent{}, false
 }

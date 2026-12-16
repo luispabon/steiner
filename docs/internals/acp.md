@@ -28,7 +28,7 @@ How `steiner acp` serves the Agent Client Protocol over stdio. `internal/acp` ad
 
 ## Prompt ownership
 
-`Prompt` (`prompt.go`) first matches the first text block against the published commands (`parsePromptCommand`). Control commands run immediately and return `end_turn` without ownership. Everything else goes through `promptOwnership` (`ownership.go`), a per-session FIFO with one active owner.
+`Prompt` (`prompt_rpc.go`) first matches the first text block against the published commands (`parsePromptCommand`). Control commands run immediately and return `end_turn` without ownership. Everything else goes through `promptOwnership` (`ownership.go`), a per-session FIFO with one active owner.
 
 State machine:
 
