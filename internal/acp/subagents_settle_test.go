@@ -131,7 +131,7 @@ func TestDelegationTrackerCancelRaceKeepsChildOutcome(t *testing.T) {
 		{
 			name:        "cancel then failure",
 			cancelFirst: true,
-			terminal:    testFailed("batch-1", "child-1", 0, "context canceled"),
+			terminal:    testFailed(0, "context canceled"),
 			wantStatus:  sdk.ToolCallStatusFailed,
 			wantText:    cancelledDelegationSummary,
 		},
@@ -277,7 +277,7 @@ func TestDelegationTrackerLateStartAfterSettleDoesNotReviveChild(t *testing.T) {
 				testAccepted("call-1", "batch-1", "child-1"),
 				testStarted("call-1", "batch-1", "child-1", "task"),
 				testAckFinishFor("call-1", "batch-1", "child-1"),
-				testFailed("batch-1", "child-1", 0, "child crashed"),
+				testFailed(0, "child crashed"),
 			},
 			late: testStarted("call-1", "batch-1", "child-1", "task"),
 		},
@@ -286,7 +286,7 @@ func TestDelegationTrackerLateStartAfterSettleDoesNotReviveChild(t *testing.T) {
 			setup: []output.Event{
 				testAccepted("call-1", "batch-1", "child-1"),
 				testAckFinishFor("call-1", "batch-1", "child-1"),
-				testFailed("batch-1", "child-1", 0, "child crashed"),
+				testFailed(0, "child crashed"),
 			},
 			late: testStarted("call-1", "batch-1", "child-1", "task"),
 		},
@@ -329,8 +329,8 @@ func TestDelegationTrackerDuplicateTerminalAfterSettleEmitsNothing(t *testing.T)
 		},
 		{
 			name:   "duplicate failure",
-			first:  testFailed("batch-1", "child-1", 0, "child crashed"),
-			second: testFailed("batch-1", "child-1", 0, "child crashed"),
+			first:  testFailed(0, "child crashed"),
+			second: testFailed(0, "child crashed"),
 		},
 	}
 	for _, tt := range tests {
