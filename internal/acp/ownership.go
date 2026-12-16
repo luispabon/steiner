@@ -250,12 +250,12 @@ func (c *promptOwnership) observe(ev output.Event) {
 	}
 	switch ev.Type {
 	case output.EventTypeUserInput:
-		input, ok := userInputPayload(ev.Payload)
+		input, ok := eventPayload[output.UserInputEvent](ev.Payload)
 		if ok {
 			c.acknowledgeLocked(input.SubmissionID)
 		}
 	case output.EventTypeSteerReceived:
-		steer, ok := steerReceivedPayload(ev.Payload)
+		steer, ok := eventPayload[output.SteerReceivedEvent](ev.Payload)
 		if !ok {
 			return
 		}
@@ -263,12 +263,12 @@ func (c *promptOwnership) observe(ev output.Event) {
 			c.acknowledgeLocked(id)
 		}
 	case output.EventTypeStopReason:
-		stop, ok := stopReasonPayload(ev.Payload)
+		stop, ok := eventPayload[output.StopReasonEvent](ev.Payload)
 		if ok && c.owner != nil && c.owner.acked {
 			c.owner.lastStop = strings.TrimSpace(stop.Reason)
 		}
 	case output.EventTypeConversationState:
-		state, ok := conversationStatePayload(ev.Payload)
+		state, ok := eventPayload[output.ConversationStateEvent](ev.Payload)
 		if ok {
 			c.observeStateLocked(state)
 		}

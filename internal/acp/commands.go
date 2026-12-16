@@ -228,16 +228,22 @@ func (a interactiveActions) HandoffSession() handoffSession {
 var _ commandActions = interactiveActions{}
 var _ sessionActions = interactiveActions{}
 
+// interactiveActionsFromHost adapts the live session published by host,
+// returning a zero value when host or its session is absent.
+func interactiveActionsFromHost(host SessionHost) interactiveActions {
+	if host == nil {
+		return interactiveActions{}
+	}
+	return interactiveActions{session: host.Session()}
+}
+
 // commandActionsFromHost adapts the live session published by host.
 func commandActionsFromHost(host SessionHost) commandActions {
-	if host == nil {
+	actions := interactiveActionsFromHost(host)
+	if actions.session == nil {
 		return nil
 	}
-	live := host.Session()
-	if live == nil {
-		return nil
-	}
-	return interactiveActions{session: live}
+	return actions
 }
 
 // commandActionsForHost adapts the live session published by host. A non-nil

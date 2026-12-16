@@ -172,14 +172,11 @@ func (p *sessionProtocol) publishHost(host SessionHost) {
 }
 
 func sessionActionsFromHost(host SessionHost) sessionActions {
-	if host == nil {
+	actions := interactiveActionsFromHost(host)
+	if actions.session == nil {
 		return nil
 	}
-	live := host.Session()
-	if live == nil {
-		return nil
-	}
-	return interactiveActions{session: live}
+	return actions
 }
 
 // installActions publishes the action surface once. Package tests may install

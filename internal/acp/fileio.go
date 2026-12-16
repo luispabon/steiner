@@ -81,29 +81,12 @@ func newEditorFileIO(opts editorFileIOOptions) (*editorFileIO, error) {
 // canonicalEditorRoots resolves each root to its canonical directory path so
 // routing compares resolved file paths against the same form.
 func canonicalEditorRoots(rawRoots []string) ([]string, error) {
-	roots := make([]string, 0, len(rawRoots))
-	seen := make(map[string]struct{}, len(rawRoots))
-	for _, raw := range rawRoots {
-		if strings.TrimSpace(raw) == "" || !filepath.IsAbs(raw) {
-			return nil, fmt.Errorf("editor file io: root %q must be an absolute path", raw)
-		}
-		resolved, err := filepath.EvalSymlinks(filepath.Clean(raw))
-		if err != nil {
-			return nil, fmt.Errorf("editor file io: resolve root %q: %w", raw, err)
-		}
-		info, err := os.Stat(resolved)
-		if err != nil {
-			return nil, fmt.Errorf("editor file io: stat root %q: %w", raw, err)
-		}
-		if !info.IsDir() {
-			return nil, fmt.Errorf("editor file io: root %q is not a directory", raw)
-		}
-		resolved = filepath.Clean(resolved)
-		if _, ok := seen[resolved]; ok {
-			continue
-		}
-		seen[resolved] = struct{}{}
-		roots = append(roots, resolved)
+	roots, err := canonicalExistingAbsDirs(rawRoots, canonicalPathOptions{
+		prefix: "editor file io: ",
+		label:  "root",
+	})
+	if err != nil {
+		return nil, err
 	}
 	if len(roots) == 0 {
 		return nil, errors.New("editor file io: at least one root is required")
