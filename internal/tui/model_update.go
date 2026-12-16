@@ -1,20 +1,15 @@
 package tui
 
 import (
-	"context"
 	"errors"
 	"fmt"
-	"math/rand"
 	"strings"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
 
-	"github.com/luispabon/steiner/internal/interactive"
-	"github.com/luispabon/steiner/internal/output"
 	"github.com/luispabon/steiner/internal/provider"
 	"github.com/luispabon/steiner/internal/tui/prefs"
-	"github.com/luispabon/steiner/internal/tui/theme"
 )
 
 type syncDebounceFiredMsg struct{ seq int }
@@ -306,118 +301,6 @@ func (m *Model) refuseWhileBusy(action string) {
 	m.syncViewport()
 }
 
-// clearConversationStateWithError refuses to clear while a run is in
-// progress and reports whether the controller accepted the clear. The
-// controller remains authoritative: a rejected clear leaves the transcript
-// intact.
-func (m *Model) clearConversationStateWithError() (tea.Model, bool, error) {
-	if m.clearBusy() {
-		m.refuseWhileBusy("clear")
-		m.syncInputChrome()
-		return m, false, nil
-	}
-	err := m.performClearConversationState()
-	if err == nil && m.recorder != nil {
-		m.recorder.ResetSession()
-		m.syncSidebar()
-	}
-	return m, err == nil, err
-}
-
-// performClearConversationState clears the controller before resetting TUI
-// state. It does not check whether a run is active; callers own that decision.
-func (m *Model) performClearConversationState() error {
-	if m.controller != nil {
-		if err := m.controller.Handle(context.Background(), interactive.ClearConversation{}); err != nil {
-			m.appendError(err)
-			m.syncViewport()
-			return err
-		}
-	}
-	m.resetConversationUI()
-	return nil
-}
-
-// resetConversationUI resets conversation content and TUI chrome without
-// issuing a controller request. Callers use it after an atomic clear operation.
-func (m *Model) resetConversationUI() {
-	m.resetSessionUI(true)
-}
-
-// resetSessionUI resets the session display. clearDraft also drops the composer
-// text and pending images; a cancelled handoff keeps them, since the user may
-// have typed them while the settlement ran.
-func (m *Model) resetSessionUI(clearDraft bool) {
-	if m.sessionResetCleanup != nil {
-		m.sessionResetCleanup()
-	}
-	m.resetSessionClock()
-	m.status.mode = ""
-	if clearDraft {
-		m.removePendingImages()
-	}
-	m.resetConversationDisplay()
-	// A cleared conversation leaves no live cache estimate.
-	m.clearPromptCacheEstimate(time.Now())
-	if clearDraft {
-		m.input.Reset()
-	}
-	m.syncInputChrome()
-	m.syncViewport()
-}
-
-// resetConversationDisplay drops the transcript and the display state derived
-// from it. It does not touch the image store (callers decide whether pending
-// images are deleted or merely forgotten). It leaves the composer, status mode and session cleanup callbacks
-// alone, so it is safe to run mid-stream when a loaded session replaces the
-// conversation.
-func (m *Model) resetConversationDisplay() {
-	m.lastToggle.valid = false
-	m.pin = viewPin{}
-	m.content.Clear()
-	m.imageRecoveries = nil
-	m.imageDeliveryWarningAttempt = ""
-	m.jumpTarget = occurrenceKey{}
-	m.jumpAt = time.Time{}
-	m.jumpFlashLeft = 0
-	m.jumpFlashEpoch++
-	m.convState = output.ConversationStateEvent{}
-	m.convStateSeen = false
-	m.convLabelShown = false
-	m.clearStrandedResults()
-	m.roster = subAgentRoster{}
-	// Roster observation is the only other sidebar refresh trigger, so the
-	// reset refreshes it here: an open report overlay would otherwise keep
-	// rows for agents the cleared conversation no longer has.
-	m.refreshContextAgentsIfOpen()
-	m.selection = m.selection.clear()
-	m.clearDragState()
-	m.activity = m.activity.clear()
-	m.status.approvalActive = false
-	m.status.streaming = false
-	m.approval = approvalState{}
-	m.interruptPending = false
-	m.sidebar.promptUsed = 0
-	m.sidebar.budgetUsed = 0
-	m.status.promptUsed = 0
-	m.status.contextMeasured = false
-	m.sidebar.perfDurationMs = 0
-	m.sidebar.perfTTFTMs = 0
-	m.sidebar.perfOutputTPS = 0
-	m.sidebar.currentTurn = 0
-	m.sidebar.maxTurns = 0
-	for name := range m.enabledSkills {
-		m.enabledSkills[name] = false
-	}
-	if m.sidebar.contextBudget > 0 {
-		m.status.context = fmt.Sprintf("ctx 0/%d", m.sidebar.contextBudget)
-	} else {
-		m.status.context = ""
-	}
-	m.setCompaction(compactionState{})
-	m.syncSidebar()
-}
-
 func (m *Model) handleToggleThinkingMsg(_ toggleThinkingMsg) (tea.Model, tea.Cmd) {
 	m.showThinking = !m.showThinking
 	m.content.showThinking = m.showThinking
@@ -428,47 +311,6 @@ func (m *Model) handleToggleThinkingMsg(_ toggleThinkingMsg) (tea.Model, tea.Cmd
 		if m.content.segments[i].kind == segmentThinkingBlock {
 			m.content.segments[i].renderDirty = true
 		}
-	}
-	m.content.gen++
-	m.syncViewport()
-	return m, nil
-}
-
-func (m *Model) handleSetAccentMsg(msg setAccentMsg) (tea.Model, tea.Cmd) {
-	accentHex := resolveAccentPreset(msg.preset, rand.Intn)
-	if accentHex == "" {
-		accentHex = theme.AccentPresets["amber"]
-	}
-	m.accentPreset = msg.preset
-	s := theme.BuildStyles(accentHex, m.resolvedPalette())
-	m.styles = &s
-	m.content.styles = m.styles
-	m.content.setGlamourStyleSheet(accentHex, m.resolvedPalette())
-	m.sidebar.styles = m.styles
-	m.status.styles = m.styles
-	m.activity = m.activity.withStyles(m.styles)
-	m.applyInputStyles()
-	m.slashOverlay.styles = m.styles
-	m.fileList.styles = m.styles
-	m.mcpOverlay.styles = m.styles
-	m.lspOverlay.styles = m.styles
-	m.devLogOverlay.styles = m.styles
-	m.usageOverlay.styles = m.styles
-	m.filePicker.styles = m.styles
-	m.sessionPicker.styles = m.styles
-	m.subAgentPicker.styles = m.styles
-	m.modelPicker.styles = m.styles
-	m.reasoningPicker.styles = m.styles
-	m.planPicker.styles = m.styles
-	m.accentPicker.styles = m.styles
-	m.profilePicker.styles = m.styles
-	m.orchestrationPicker.styles = m.styles
-	m.oneshotResumePicker.styles = m.styles
-	if err := prefs.SetAccent(m.accentPreset); err != nil {
-		m.content.AppendNotice(noticeWarn, fmt.Sprintf("prefs save failed: %v", err), "")
-	}
-	for i := range m.content.segments {
-		m.content.segments[i].renderDirty = true
 	}
 	m.content.gen++
 	m.syncViewport()
@@ -497,102 +339,6 @@ func (m *Model) handleComposerBlinkMsg(_ composerBlinkMsg) (tea.Model, tea.Cmd) 
 	}
 	m.composerBlinkOn = !m.composerBlinkOn
 	return m, composerBlinkCmd()
-}
-
-//nolint:gocyclo // per-tick fan-out intentionally stays explicit
-func (m *Model) handleTickMsg(_ tickMsg) (tea.Model, tea.Cmd) {
-	m.content.tickCount++
-	m.sidebar.tickCount = m.content.tickCount
-	if m.usageOverlay.IsOpen() && m.usageOverlay.refreshing() {
-		m.usageOverlay.spinnerFrame++
-	}
-	m.syncRoster()
-	m.refreshSubAgentPicker()
-	if m.pollLSPStatesFunc != nil {
-		m.lspServers = m.pollLSPStatesFunc()
-		m.syncSidebar()
-	}
-	m.activity = m.activity.advance()
-	m.status.promptUsed = m.sidebar.promptUsed
-	m.status.contextBudget = m.sidebar.contextBudget
-	m.syncInputChrome()
-	if m.git != nil {
-		if err := m.git.takeError(); err != nil {
-			m.appendError(err)
-			m.syncViewport()
-		}
-	}
-	// Clear any render error captured during the last cycle.
-	if m.content.lastRenderErr != nil {
-		m.content.lastRenderErr = nil
-	}
-	// Advance delegation spinners when delegations are in flight.
-	if m.content.HasActiveDelegations() {
-		m.content.AdvanceDelegationSpinners()
-	}
-	if m.content.HasActiveToolCalls() {
-		m.content.AdvanceToolCallSpinners()
-	}
-	// Advance compaction spinners when a compaction is in progress.
-	if m.content.HasActiveCompactions() {
-		m.content.AdvanceCompactionSpinners()
-	}
-	if m.contentDirty || m.content.streaming || m.compaction.Active() || m.content.HasActiveDelegations() || m.content.HasActiveToolCalls() || m.content.HasActiveCompactions() || m.sidebar.mcpConnecting || m.sidebar.lspStarting {
-		m.syncViewport()
-		m.contentDirty = false
-	}
-	if m.needsTicking() {
-		m.ticking = true
-		return m, tickCmd()
-	}
-	m.ticking = false
-	return m, nil
-}
-
-func (m *Model) handleWindowSizeMsg(msg tea.WindowSizeMsg) (tea.Model, tea.Cmd) {
-	m.width = msg.Width
-	m.height = msg.Height
-	m.fileList.OverlayShell = m.fileList.WithDimensions(msg.Width, msg.Height)
-	m.mcpOverlay.OverlayShell = m.mcpOverlay.WithDimensions(msg.Width, msg.Height)
-	m.lspOverlay.OverlayShell = m.lspOverlay.WithDimensions(msg.Width, msg.Height)
-	m.devLogOverlay.OverlayShell = m.devLogOverlay.WithDimensions(msg.Width, msg.Height)
-	m.usageOverlay.OverlayShell = m.usageOverlay.WithDimensions(msg.Width, msg.Height)
-
-	if m.contextOverlay.IsOpen() {
-		// An overflowing report that was showing its end stays at the end after the resize.
-		wasAtEnd := m.contextOverlay.atEnd()
-		m.contextOverlay.OverlayShell = m.contextOverlay.WithDimensions(msg.Width, msg.Height)
-		if m.contextOverlay.preferredWidthFor != nil {
-			m.contextOverlay.OverlayShell = m.contextOverlay.WithPreferredWidth(m.contextOverlay.preferredWidthFor(msg.Width))
-		}
-		m.contextOverlay = m.contextOverlay.reflow()
-		if m.contextOverlay.reportMode() {
-			// A shorter terminal removes sidebar rows; keep the selected agent
-			// in view and clamp the window to the new capacity.
-			m.contextOverlay = m.contextOverlay.ensureAgentVisible().scrollAgents(0)
-		}
-		if wasAtEnd {
-			m.contextOverlay = m.contextOverlay.scrollToEnd()
-		}
-	}
-	for _, s := range m.confirmModals() {
-		s.OverlayShell = s.WithDimensions(msg.Width, msg.Height)
-	}
-	m.workflowHandoff.OverlayShell = m.workflowHandoff.WithDimensions(msg.Width, msg.Height)
-
-	// Use content area width for bottom-anchored overlays so they don't
-	// overflow into the sidebar area.
-	contentW := msg.Width
-	if m.sidebar.Visible(msg.Width) {
-		contentW = msg.Width - sidebarWidth - 1
-	}
-	m.filePicker.OverlayShell = m.filePicker.WithDimensions(contentW, msg.Height)
-	m.slashOverlay.OverlayShell = m.slashOverlay.WithDimensions(contentW, msg.Height)
-	m.orchestrationPicker.OverlayShell = m.orchestrationPicker.WithDimensions(contentW, msg.Height)
-	m.sessionPicker = m.sessionPicker.withDimensions(contentW, msg.Height)
-	m.subAgentPicker = m.subAgentPicker.withDimensions(contentW, msg.Height)
-	m.oneshotResumePicker = m.oneshotResumePicker.withDimensions(contentW, msg.Height)
-	return m, m.layoutContent(true)
 }
 
 func (m *Model) handleRuntimeEventMsg(msg runtimeEventMsg) (tea.Model, tea.Cmd) {
