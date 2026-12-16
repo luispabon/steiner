@@ -315,7 +315,7 @@ func (d *ConversationDriver) step(ctx context.Context) bool {
 		// below still settles or starts on whatever is left.
 		return d.notReadyLocked(ctx, between)
 	}
-	result := d.drainItemsLocked(parts)
+	result := d.drainItemsLocked(parts, true)
 	drain := result.drain
 	if drain.Message == nil {
 		// The wake item was taken back between the check and the drain.
@@ -616,7 +616,7 @@ func (d *ConversationDriver) finalize(ctx context.Context) {
 	d.disarmWindowLocked()
 	drainedCompactions := d.compactions
 	d.compactions = nil
-	result := d.drainItemsLocked(DeliveryParts{})
+	result := d.drainItemsLocked(DeliveryParts{}, true)
 	if result.drain.Message != nil {
 		d.appendLocked(*result.drain.Message)
 	}
