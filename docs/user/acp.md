@@ -149,6 +149,10 @@ If the client sends `additionalDirectories` when it creates or loads a session, 
 - **Deleting**: deleting a thread removes every stored session in it, including those started from the terminal. A session that is open on the connection cannot be deleted. Deletion is not tied to the folder.
 - **Closing and renaming**: closing a session ends its host. A title set by the editor is saved.
 
+## Context usage
+
+After each model call, Steiner sends the editor a context usage update. Its window size is the model's context window, and its used count is the provider's reported prompt tokens for that call. When the provider reports none, Steiner falls back to the prompt-token estimate from the latest context budget, and then to `0`. Updates start only after a context budget that reports prompt tokens or a context window; a byte-only budget is ignored. A budget whose only token field is the context-window alias does not make that alias a used count. Used tokens are not clamped to the window.
+
 ## Permission prompts
 
 When a tool needs approval under your [permissions and approval settings](configuration.md), the editor shows a prompt with:

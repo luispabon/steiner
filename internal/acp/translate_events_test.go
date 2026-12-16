@@ -115,71 +115,134 @@ func TestEventTranslationReplayAndLiveInput(t *testing.T) {
 func TestEventTranslationUsage(t *testing.T) {
 	t.Parallel()
 	caps := clientCapabilities{}
-	finished := output.NewModelCallFinishedEvent(output.ModelCallFinishedParams{PromptTokens: 999})
+	usage := func(used, size uint64) []sdk.SessionUpdate {
+		return []sdk.SessionUpdate{{
+			UsageUpdate: &sdk.SessionUsageUpdate{SessionUpdate: "usage_update", Used: used, Size: size},
+		}}
+	}
 
-	t.Run("no budget", func(t *testing.T) {
-		var tr eventTranslation
-		assertSessionUpdates(t, tr.translate(finished, caps), nil)
-	})
+	tests := []struct {
+		name     string
+		prepare  []output.Event
+		finished output.ModelCallFinishedParams
+		want     []sdk.SessionUpdate
+	}{
+		{
+			name:     "no budget",
+			finished: output.ModelCallFinishedParams{PromptTokens: 999},
+		},
+		{
+			name: "byte budget ignored",
+			prepare: []output.Event{
+				output.NewContextBudgetEvent("project", 1, 10, 20, false),
+			},
+			finished: output.ModelCallFinishedParams{PromptTokens: 999},
+		},
+		{
+			name: "window alias does not become used tokens",
+			prepare: []output.Event{
+				output.NewContextDiagnosticsEvent(output.ContextDiagnosticsEvent{
+					Kind: "budget", ContextTokens: 1000, PromptTokens: 120, ContextWindow: 1000,
+				}),
+			},
+			finished: output.ModelCallFinishedParams{PromptTokens: 120},
+			want:     usage(120, 1000),
+		},
+		{
+			name: "provider prompt tokens preferred",
+			prepare: []output.Event{
+				output.NewContextDiagnosticsEvent(output.ContextDiagnosticsEvent{
+					Kind: "budget", ContextTokens: 1000, PromptTokens: 120, ContextWindow: 1000,
+				}),
+			},
+			finished: output.ModelCallFinishedParams{PromptTokens: 250},
+			want:     usage(250, 1000),
+		},
+		{
+			name: "budget prompt tokens fallback",
+			prepare: []output.Event{
+				output.NewContextDiagnosticsEvent(output.ContextDiagnosticsEvent{
+					Kind: "budget", PromptTokens: 400, ContextWindow: 1000,
+				}),
+			},
+			want: usage(400, 1000),
+		},
+		{
+			name: "zero used without positive prompt tokens",
+			prepare: []output.Event{
+				output.NewContextDiagnosticsEvent(output.ContextDiagnosticsEvent{
+					Kind: "budget", ContextTokens: 733, PromptTokens: -5, ContextWindow: 1000,
+				}),
+			},
+			finished: output.ModelCallFinishedParams{PromptTokens: -1},
+			want:     usage(0, 1000),
+		},
+		{
+			name: "missing window",
+			prepare: []output.Event{
+				output.NewContextDiagnosticsEvent(output.ContextDiagnosticsEvent{
+					Kind: "budget", ContextTokens: 300, PromptTokens: 400,
+				}),
+			},
+			finished: output.ModelCallFinishedParams{PromptTokens: 999},
+		},
+		{
+			name: "zero budget ignored",
+			prepare: []output.Event{
+				output.NewContextDiagnosticsEvent(output.ContextDiagnosticsEvent{Kind: "budget"}),
+			},
+			finished: output.ModelCallFinishedParams{PromptTokens: 999},
+		},
+		{
+			name: "session loaded uses prompt tokens and window",
+			prepare: []output.Event{
+				output.NewContextDiagnosticsEvent(output.ContextDiagnosticsEvent{
+					Kind: "session_loaded", ContextTokens: 8192, PromptTokens: 200, ContextWindow: 8192,
+				}),
+			},
+			want: usage(200, 8192),
+		},
+		{
+			name: "session loaded window alias only ignored",
+			prepare: []output.Event{
+				output.NewContextDiagnosticsEvent(output.ContextDiagnosticsEvent{
+					Kind: "session_loaded", ContextTokens: 8192,
+				}),
+			},
+			finished: output.ModelCallFinishedParams{PromptTokens: 999},
+		},
+		{
+			name: "later byte budget keeps latest token budget",
+			prepare: []output.Event{
+				output.NewContextDiagnosticsEvent(output.ContextDiagnosticsEvent{
+					Kind: "budget", PromptTokens: 400, ContextWindow: 1000,
+				}),
+				output.NewContextBudgetEvent("project", 2, 10, 20, false),
+			},
+			want: usage(400, 1000),
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			var tr eventTranslation
+			for _, ev := range tt.prepare {
+				assertSessionUpdates(t, tr.translate(ev, caps), nil)
+			}
+			finished := output.NewModelCallFinishedEvent(tt.finished)
+			assertSessionUpdates(t, tr.translate(finished, caps), tt.want)
+		})
+	}
 
-	t.Run("byte budget ignored", func(t *testing.T) {
-		var tr eventTranslation
-		assertSessionUpdates(t, tr.translate(output.NewContextBudgetEvent("project", 1, 10, 20, false), caps), nil)
-		assertSessionUpdates(t, tr.translate(finished, caps), nil)
-	})
-
-	t.Run("context tokens preferred", func(t *testing.T) {
+	t.Run("model call cadence", func(t *testing.T) {
 		var tr eventTranslation
 		budget := output.NewContextDiagnosticsEvent(output.ContextDiagnosticsEvent{
-			Kind: "budget", ContextTokens: 300, PromptTokens: 120, ContextWindow: 1000,
+			Kind: "budget", PromptTokens: 120, ContextWindow: 1000,
 		})
 		assertSessionUpdates(t, tr.translate(budget, caps), nil)
-		assertSessionUpdates(t, tr.translate(finished, caps), []sdk.SessionUpdate{{
-			UsageUpdate: &sdk.SessionUsageUpdate{SessionUpdate: "usage_update", Used: 300, Size: 1000},
-		}})
-	})
-
-	t.Run("prompt tokens fallback", func(t *testing.T) {
-		var tr eventTranslation
-		budget := output.NewContextDiagnosticsEvent(output.ContextDiagnosticsEvent{
-			Kind: "budget", PromptTokens: 400, ContextWindow: 1000,
-		})
-		assertSessionUpdates(t, tr.translate(budget, caps), nil)
-		assertSessionUpdates(t, tr.translate(finished, caps), []sdk.SessionUpdate{{
-			UsageUpdate: &sdk.SessionUsageUpdate{SessionUpdate: "usage_update", Used: 400, Size: 1000},
-		}})
-	})
-
-	t.Run("model call prompt tokens fallback", func(t *testing.T) {
-		var tr eventTranslation
-		budget := output.NewContextDiagnosticsEvent(output.ContextDiagnosticsEvent{
-			Kind: "budget", ContextWindow: 1000,
-		})
-		assertSessionUpdates(t, tr.translate(budget, caps), nil)
-		assertSessionUpdates(t, tr.translate(finished, caps), []sdk.SessionUpdate{{
-			UsageUpdate: &sdk.SessionUsageUpdate{SessionUpdate: "usage_update", Used: 999, Size: 1000},
-		}})
-	})
-
-	t.Run("missing window", func(t *testing.T) {
-		var tr eventTranslation
-		budget := output.NewContextDiagnosticsEvent(output.ContextDiagnosticsEvent{
-			Kind: "budget", ContextTokens: 300, PromptTokens: 400,
-		})
-		assertSessionUpdates(t, tr.translate(budget, caps), nil)
-		assertSessionUpdates(t, tr.translate(finished, caps), nil)
-	})
-
-	t.Run("later byte budget keeps latest token budget", func(t *testing.T) {
-		var tr eventTranslation
-		budget := output.NewContextDiagnosticsEvent(output.ContextDiagnosticsEvent{
-			Kind: "budget", PromptTokens: 400, ContextWindow: 1000,
-		})
-		assertSessionUpdates(t, tr.translate(budget, caps), nil)
-		assertSessionUpdates(t, tr.translate(output.NewContextBudgetEvent("project", 2, 10, 20, false), caps), nil)
-		assertSessionUpdates(t, tr.translate(finished, caps), []sdk.SessionUpdate{{
-			UsageUpdate: &sdk.SessionUsageUpdate{SessionUpdate: "usage_update", Used: 400, Size: 1000},
-		}})
+		want := usage(120, 1000)
+		assertSessionUpdates(t, tr.translate(output.NewModelCallFinishedEvent(output.ModelCallFinishedParams{}), caps), want)
+		assertSessionUpdates(t, tr.translate(output.NewModelCallFinishedEvent(output.ModelCallFinishedParams{}), caps), want)
 	})
 }
 

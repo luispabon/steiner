@@ -142,7 +142,7 @@ func (t *eventTranslation) translateUserInput(payload any) []sdk.SessionUpdate {
 }
 
 func (t *eventTranslation) rememberBudget(budget output.ContextBudgetEvent) {
-	if budget.ContextTokens <= 0 && budget.PromptTokens <= 0 && budget.ContextWindow <= 0 {
+	if budget.PromptTokens <= 0 && budget.ContextWindow <= 0 {
 		return
 	}
 	t.budget = budget
@@ -153,15 +153,12 @@ func (t *eventTranslation) usageUpdates(payload output.ModelCallFinishedEvent) [
 	if !t.hasBudget || t.budget.ContextWindow <= 0 {
 		return nil
 	}
-	used := t.budget.ContextTokens
-	if used <= 0 {
-		used = t.budget.PromptTokens
-	}
-	if used <= 0 {
+	used := 0
+	switch {
+	case payload.PromptTokens > 0:
 		used = payload.PromptTokens
-	}
-	if used < 0 {
-		used = 0
+	case t.budget.PromptTokens > 0:
+		used = t.budget.PromptTokens
 	}
 	return []sdk.SessionUpdate{{
 		UsageUpdate: &sdk.SessionUsageUpdate{
