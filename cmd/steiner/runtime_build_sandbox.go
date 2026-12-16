@@ -2,11 +2,9 @@ package main
 
 import (
 	"context"
-	"crypto/rand"
 	"errors"
 	"fmt"
 	"log/slog"
-	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -17,40 +15,6 @@ import (
 	"github.com/luispabon/steiner/internal/sandbox"
 	"github.com/luispabon/steiner/internal/tool/builtin"
 )
-
-// sandboxTmpMaxAttempts bounds createSandboxTmpDir ID collision retries.
-const sandboxTmpMaxAttempts = 8
-
-// errSandboxTmpCollision reports that a generated sandbox tmp dir ID is already
-// in use, so a fresh ID must be generated.
-var errSandboxTmpCollision = errors.New("sandbox tmp dir id collision")
-
-// sandboxTmpRandRead reads random bytes for sandbox tmp dir IDs; tests replace it.
-var sandboxTmpRandRead = rand.Read
-
-// cleanupSandboxTmpOrphans removes stale per-session sandbox tmp directories
-// older than maxAge from parentDir and returns how many it removed.
-// Best-effort: never fails the caller. Directories still locked by a live
-// steiner runtime are kept.
-func cleanupSandboxTmpOrphans(parentDir string, maxAge time.Duration) int {
-	return sandbox.CleanupOrphans(parentDir, maxAge)
-}
-
-// pruneSandboxHomeCache trims stale entries from the private cache bound over
-// the host cache for sandboxed commands. It returns how many files it removed,
-// their total size in bytes, and whether the prune was skipped because the host
-// cache is bound instead. Best-effort: a prune error is logged and never fails
-// startup.
-func pruneSandboxHomeCache(projectRoot string, bindHostCache bool) (removed int, freed int64, skipped bool) {
-	if bindHostCache {
-		return 0, 0, true
-	}
-	removed, freed, err := sandbox.PruneHomeCache(projectRoot)
-	if err != nil {
-		slog.Warn("prune sandbox home cache", "error", err)
-	}
-	return removed, freed, false
-}
 
 // cacheCleanupDetail renders the completed cache cleanup line. Removed files
 // carry their freed bytes; removed sandbox tmp directories are reported
@@ -85,8 +49,8 @@ func cacheCleanupDetail(removedFiles int, freed int64, removedTmpDirs int, prune
 // the checklist logger and records their results.
 func runSandboxCacheCleanups(sl *startupLogger, projectRoot, parentDir string, bindHostCache bool) {
 	sl.pending("Clearing caches")
-	removedTmpDirs := cleanupSandboxTmpOrphans(parentDir, 48*time.Hour)
-	removedFiles, freed, pruneSkipped := pruneSandboxHomeCache(projectRoot, bindHostCache)
+	removedTmpDirs := sandbox.CleanupOrphans(parentDir, 48*time.Hour)
+	removedFiles, freed, pruneSkipped := sandbox.PruneHomeCacheIfUnbound(projectRoot, bindHostCache)
 	slog.Info("sandbox cache cleanup",
 		"removed_files", removedFiles,
 		"freed_bytes", freed,
@@ -113,50 +77,9 @@ func formatCacheBytes(n int64) string {
 	}
 }
 
-// createSandboxTmpDir generates a random 8-byte hex ID and creates a fresh
-// session-scoped directory at parentDir/<id>. A generated ID that already
-// exists belongs to another session, so a collision draws a new ID instead of
-// removing the existing directory.
-func createSandboxTmpDir(parentDir string) (string, error) {
-	if err := sandbox.EnsureDirectoryPath(filepath.Dir(filepath.Dir(filepath.Dir(parentDir))), parentDir); err != nil {
-		return "", fmt.Errorf("unsafe sandbox tmp parent: %w", err)
-	}
-	for attempt := 0; attempt < sandboxTmpMaxAttempts; attempt++ {
-		tmpDir, err := createSandboxTmpDirAttempt(parentDir)
-		if err == nil {
-			return tmpDir, nil
-		}
-		if !errors.Is(err, errSandboxTmpCollision) {
-			return "", err
-		}
-	}
-	return "", fmt.Errorf("create sandbox tmp dir: no unique id after %d attempts", sandboxTmpMaxAttempts)
-}
-
-// createSandboxTmpDirAttempt creates one random candidate directory, returning
-// errSandboxTmpCollision when that ID is already taken.
-func createSandboxTmpDirAttempt(parentDir string) (string, error) {
-	var idBuf [8]byte
-	if _, err := sandboxTmpRandRead(idBuf[:]); err != nil {
-		return "", fmt.Errorf("generate sandbox tmp id: %w", err)
-	}
-	tmpDir := filepath.Join(parentDir, fmt.Sprintf("%x", idBuf[:]))
-	if info, err := os.Lstat(tmpDir); err == nil {
-		if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
-			return "", fmt.Errorf("unsafe sandbox tmp dir: %s is not a real directory", tmpDir)
-		}
-		return "", errSandboxTmpCollision
-	} else if !os.IsNotExist(err) {
-		return "", fmt.Errorf("inspect sandbox tmp dir: %w", err)
-	}
-	if err := os.Mkdir(tmpDir, 0o755); err != nil {
-		if os.IsExist(err) {
-			return "", errSandboxTmpCollision
-		}
-		return "", fmt.Errorf("create sandbox tmp dir: %w", err)
-	}
-	return tmpDir, nil
-}
+// sandboxCreateTmpDir creates the session sandbox tmp dir. Tests replace it to
+// inject a failure without exposing the sandbox package's randomness seam.
+var sandboxCreateTmpDir = sandbox.CreateTmpDir
 
 // windowsSandboxStartupSeam is the platform seam of the Windows startup. Tests
 // replace it to decide the CLI's Windows sandbox state without MXC.
@@ -363,7 +286,7 @@ func buildRuntimeSandbox(cfg *config.Config, projectRoot, workDir, userHome stri
 	if err := sandbox.EnsureDirectoryPath(projectRoot, parentDir); err != nil {
 		return nil, "", "", fmt.Errorf("sandbox setup: unsafe temporary directory: %w", err)
 	}
-	tmpDir, err := createSandboxTmpDir(parentDir)
+	tmpDir, err := sandboxCreateTmpDir(parentDir)
 	if err != nil {
 		return nil, "", "", err
 	}

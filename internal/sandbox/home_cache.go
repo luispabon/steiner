@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"log/slog"
 	"os"
 	"path"
 	"path/filepath"
@@ -34,6 +35,22 @@ var homeCacheTargets = []string{"go-build", "golangci-lint", "gh"}
 // removed counts files unlinked; freed is their total size in bytes.
 func PruneHomeCache(root string) (removed int, freed int64, err error) {
 	return pruneHomeCache(root, time.Now())
+}
+
+// PruneHomeCacheIfUnbound trims stale entries from the private cache bound over
+// the host cache for sandboxed commands. It returns how many files it removed,
+// their total size in bytes, and whether the prune was skipped because the host
+// cache is bound instead. Best-effort: a prune error is logged and never fails
+// startup.
+func PruneHomeCacheIfUnbound(root string, bindHostCache bool) (removed int, freed int64, skipped bool) {
+	if bindHostCache {
+		return 0, 0, true
+	}
+	removed, freed, err := PruneHomeCache(root)
+	if err != nil {
+		slog.Warn("prune sandbox home cache", "error", err)
+	}
+	return removed, freed, false
 }
 
 // pruneHomeCache implements PruneHomeCache with an injectable clock.

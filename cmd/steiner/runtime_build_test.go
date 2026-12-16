@@ -32,33 +32,6 @@ import (
 	"github.com/luispabon/steiner/internal/tool/builtin"
 )
 
-func TestCreateSandboxTmpDirRejectsSymlinkedParent(t *testing.T) {
-	root := t.TempDir()
-	external := t.TempDir()
-	steiner := filepath.Join(root, ".steiner")
-	mustSymlink(t, external, steiner)
-
-	if _, err := createSandboxTmpDir(filepath.Join(steiner, "tmp", "sandbox-tmp")); err == nil {
-		t.Fatal("expected symlinked sandbox tmp parent to be rejected")
-	}
-	if _, err := os.Stat(filepath.Join(external, "tmp")); !os.IsNotExist(err) {
-		t.Fatalf("expected no external tmp directory, got err=%v", err)
-	}
-}
-
-func TestCreateSandboxTmpDirRejectsSymlinkedSandboxTmpParent(t *testing.T) {
-	root := t.TempDir()
-	parent := filepath.Join(root, ".steiner", "tmp", "sandbox-tmp")
-	if err := os.MkdirAll(parent, 0o755); err != nil {
-		t.Fatalf("mkdir parent: %v", err)
-	}
-	// The random name is not controllable, so verify an unsafe parent instead.
-	mustSymlink(t, t.TempDir(), filepath.Join(root, ".steiner", "tmp", "sandbox-tmp-link"))
-	if _, err := createSandboxTmpDir(filepath.Join(root, ".steiner", "tmp", "sandbox-tmp-link")); err == nil {
-		t.Fatal("expected symlinked tmp path to be rejected")
-	}
-}
-
 func TestRuntimeSlogWriterExistingFilePermissions(t *testing.T) {
 	dir := t.TempDir()
 	logFile := filepath.Join(dir, "session.log")
@@ -1592,14 +1565,12 @@ func assertClaudeSubscriptionPoolClosed(t *testing.T, pool *provider.ClaudeSubsc
 	}
 }
 
-func predictedSandboxTmpDir(projectRoot string, id byte) string {
-	return filepath.Join(projectRoot, ".steiner", "tmp", "sandbox-tmp", fmt.Sprintf("%x", bytes.Repeat([]byte{id}, 8)))
-}
-
-func assertPathAbsent(t *testing.T, path string) {
+func assertSandboxTmpParentEmpty(t *testing.T, projectRoot string) {
 	t.Helper()
-	if _, err := os.Lstat(path); !os.IsNotExist(err) {
-		t.Errorf("path %s still exists after failure cleanup, lstat error = %v", path, err)
+	parent := filepath.Join(projectRoot, ".steiner", "tmp", "sandbox-tmp")
+	entries, err := os.ReadDir(parent)
+	if err != nil || len(entries) != 0 {
+		t.Errorf("sandbox tmp parent entries = %d, read error = %v, want empty", len(entries), err)
 	}
 }
 
@@ -1836,10 +1807,10 @@ func TestBuildRuntimeCoreFailureSandbox(t *testing.T) {
 		getPool := captureClaudeSubscriptionPool(t)
 		restoreHost := stubWindowsSandboxHost(t, false)
 		t.Cleanup(restoreHost)
-		previousRand := sandboxTmpRandRead
-		t.Cleanup(func() { sandboxTmpRandRead = previousRand })
-		sandboxTmpRandRead = func([]byte) (int, error) {
-			return 0, errors.New("entropy unavailable")
+		previousCreate := sandboxCreateTmpDir
+		t.Cleanup(func() { sandboxCreateTmpDir = previousCreate })
+		sandboxCreateTmpDir = func(string) (string, error) {
+			return "", fmt.Errorf("generate sandbox tmp id: %w", errors.New("entropy unavailable"))
 		}
 		f.buildOpts.SandboxStatus = "active"
 
@@ -1851,11 +1822,7 @@ func TestBuildRuntimeCoreFailureSandbox(t *testing.T) {
 		assertClaudeSubscriptionPoolClosed(t, getPool())
 		assertConfiguredLogFilesClosed(t, logFile)
 		assertNoSessionHealthWarnings(t, f.events)
-		parent := filepath.Join(f.projectRoot, ".steiner", "tmp", "sandbox-tmp")
-		entries, readErr := os.ReadDir(parent)
-		if readErr != nil || len(entries) != 0 {
-			t.Errorf("sandbox tmp parent entries = %d, read error = %v, want empty", len(entries), readErr)
-		}
+		assertSandboxTmpParentEmpty(t, f.projectRoot)
 	})
 
 	t.Run("unsafe tmp parent failure", func(t *testing.T) {
@@ -1886,8 +1853,6 @@ func TestBuildRuntimeCoreFailureSandbox(t *testing.T) {
 		getPool := captureClaudeSubscriptionPool(t)
 		restoreHost := stubWindowsSandboxHost(t, false)
 		t.Cleanup(restoreHost)
-		t.Cleanup(stubSandboxTmpRand(t, [][]byte{bytes.Repeat([]byte{0x12}, 8)}))
-		tmpDir := predictedSandboxTmpDir(f.projectRoot, 0x12)
 		f.buildOpts.SandboxStatus = "active"
 		f.options.ExtraRoots = []string{f.projectRoot}
 
@@ -1898,7 +1863,7 @@ func TestBuildRuntimeCoreFailureSandbox(t *testing.T) {
 		assertZeroCLIRuntime(t, rt)
 		assertClaudeSubscriptionPoolClosed(t, getPool())
 		assertConfiguredLogFilesClosed(t, logFile)
-		assertPathAbsent(t, tmpDir)
+		assertSandboxTmpParentEmpty(t, f.projectRoot)
 		assertNoSessionHealthWarnings(t, f.events)
 	})
 
@@ -1909,8 +1874,6 @@ func TestBuildRuntimeCoreFailureSandbox(t *testing.T) {
 		getPool := captureClaudeSubscriptionPool(t)
 		restoreHost := stubWindowsSandboxHost(t, false)
 		t.Cleanup(restoreHost)
-		t.Cleanup(stubSandboxTmpRand(t, [][]byte{bytes.Repeat([]byte{0x13}, 8)}))
-		tmpDir := predictedSandboxTmpDir(f.projectRoot, 0x13)
 		f.buildOpts.SandboxStatus = "active"
 		f.buildOpts.SandboxScope = &sandbox.WriteScope{}
 
@@ -1921,7 +1884,7 @@ func TestBuildRuntimeCoreFailureSandbox(t *testing.T) {
 		assertZeroCLIRuntime(t, rt)
 		assertClaudeSubscriptionPoolClosed(t, getPool())
 		assertConfiguredLogFilesClosed(t, logFile)
-		assertPathAbsent(t, tmpDir)
+		assertSandboxTmpParentEmpty(t, f.projectRoot)
 		assertNoSessionHealthWarnings(t, f.events)
 	})
 }
@@ -1998,8 +1961,6 @@ func TestBuildRuntimeCoreFailureAfterSandbox(t *testing.T) {
 		getPool := captureClaudeSubscriptionPool(t)
 		restoreHost := stubWindowsSandboxHost(t, false)
 		t.Cleanup(restoreHost)
-		t.Cleanup(stubSandboxTmpRand(t, [][]byte{bytes.Repeat([]byte{0x14}, 8)}))
-		tmpDir := predictedSandboxTmpDir(f.projectRoot, 0x14)
 		f.buildOpts.SandboxStatus = "active"
 
 		rt, err := buildRuntimeCoreForFailureTest(context.Background(), t, f)
@@ -2009,7 +1970,7 @@ func TestBuildRuntimeCoreFailureAfterSandbox(t *testing.T) {
 		assertZeroCLIRuntime(t, rt)
 		assertClaudeSubscriptionPoolClosed(t, getPool())
 		assertConfiguredLogFilesClosed(t, logFile)
-		assertPathAbsent(t, tmpDir)
+		assertSandboxTmpParentEmpty(t, f.projectRoot)
 		assertNoSessionHealthWarnings(t, f.events)
 	})
 
@@ -2021,8 +1982,6 @@ func TestBuildRuntimeCoreFailureAfterSandbox(t *testing.T) {
 		getPool := captureClaudeSubscriptionPool(t)
 		restoreHost := stubWindowsSandboxHost(t, false)
 		t.Cleanup(restoreHost)
-		t.Cleanup(stubSandboxTmpRand(t, [][]byte{bytes.Repeat([]byte{0x15}, 8)}))
-		tmpDir := predictedSandboxTmpDir(f.projectRoot, 0x15)
 		f.buildOpts.SandboxStatus = "active"
 
 		rt, err := buildRuntimeCoreForFailureTest(context.Background(), t, f)
@@ -2032,7 +1991,7 @@ func TestBuildRuntimeCoreFailureAfterSandbox(t *testing.T) {
 		assertZeroCLIRuntime(t, rt)
 		assertClaudeSubscriptionPoolClosed(t, getPool())
 		assertConfiguredLogFilesClosed(t, logFile)
-		assertPathAbsent(t, tmpDir)
+		assertSandboxTmpParentEmpty(t, f.projectRoot)
 		assertNoSessionHealthWarnings(t, f.events)
 	})
 
@@ -2046,8 +2005,6 @@ func TestBuildRuntimeCoreFailureAfterSandbox(t *testing.T) {
 		getPool := captureClaudeSubscriptionPool(t)
 		restoreHost := stubWindowsSandboxHost(t, false)
 		t.Cleanup(restoreHost)
-		t.Cleanup(stubSandboxTmpRand(t, [][]byte{bytes.Repeat([]byte{0x17}, 8)}))
-		tmpDir := predictedSandboxTmpDir(f.projectRoot, 0x17)
 		f.buildOpts.SandboxStatus = "active"
 
 		rt, err := buildRuntimeCoreForFailureTest(context.Background(), t, f)
@@ -2057,7 +2014,7 @@ func TestBuildRuntimeCoreFailureAfterSandbox(t *testing.T) {
 		assertZeroCLIRuntime(t, rt)
 		assertClaudeSubscriptionPoolClosed(t, getPool())
 		assertConfiguredLogFilesClosed(t, logFile)
-		assertPathAbsent(t, tmpDir)
+		assertSandboxTmpParentEmpty(t, f.projectRoot)
 		assertNoSessionHealthWarnings(t, f.events)
 	})
 
@@ -2072,8 +2029,6 @@ func TestBuildRuntimeCoreFailureAfterSandbox(t *testing.T) {
 		getPool := captureClaudeSubscriptionPool(t)
 		restoreHost := stubWindowsSandboxHost(t, false)
 		t.Cleanup(restoreHost)
-		t.Cleanup(stubSandboxTmpRand(t, [][]byte{bytes.Repeat([]byte{0x16}, 8)}))
-		tmpDir := predictedSandboxTmpDir(f.projectRoot, 0x16)
 		f.buildOpts.SandboxStatus = "active"
 
 		rt, err := buildRuntimeCoreForFailureTest(context.Background(), t, f)
@@ -2083,7 +2038,7 @@ func TestBuildRuntimeCoreFailureAfterSandbox(t *testing.T) {
 		assertZeroCLIRuntime(t, rt)
 		assertClaudeSubscriptionPoolClosed(t, getPool())
 		assertConfiguredLogFilesClosed(t, logFile)
-		assertPathAbsent(t, tmpDir)
+		assertSandboxTmpParentEmpty(t, f.projectRoot)
 		assertNoSessionHealthWarnings(t, f.events)
 	})
 }

@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"errors"
 	"io/fs"
+	"log/slog"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -383,4 +385,103 @@ func TestPruneHomeCache_Idempotent(t *testing.T) {
 		t.Errorf("second removed, freed = %d, %d, want 0, 0", removed, freed)
 	}
 	requirePresent(t, freshFile)
+}
+
+func TestPruneHomeCacheIfUnboundRemovesStaleFiles(t *testing.T) {
+	root := t.TempDir()
+	stale, fresh := writeHomeCacheFixtures(t, root)
+
+	removed, freed, skipped := PruneHomeCacheIfUnbound(root, false)
+	if removed != 1 {
+		t.Errorf("removed = %d, want 1", removed)
+	}
+	if freed != int64(len("cache entry")) {
+		t.Errorf("freed = %d, want %d", freed, len("cache entry"))
+	}
+	if skipped {
+		t.Error("skipped = true, want false")
+	}
+
+	if _, err := os.Stat(stale); !os.IsNotExist(err) {
+		t.Fatalf("stale cache file stat err = %v, want it removed", err)
+	}
+	if _, err := os.Stat(fresh); err != nil {
+		t.Fatalf("fresh cache file should survive: %v", err)
+	}
+}
+
+func TestPruneHomeCacheIfUnboundSkipsHostCacheMode(t *testing.T) {
+	root := t.TempDir()
+	stale, _ := writeHomeCacheFixtures(t, root)
+
+	removed, freed, skipped := PruneHomeCacheIfUnbound(root, true)
+	if removed != 0 || freed != 0 {
+		t.Errorf("removed, freed = %d, %d, want 0, 0", removed, freed)
+	}
+	if !skipped {
+		t.Error("skipped = false, want true")
+	}
+
+	if _, err := os.Stat(stale); err != nil {
+		t.Fatalf("stale cache file should be kept when the host cache is bound: %v", err)
+	}
+}
+
+func TestPruneHomeCacheIfUnboundLogsErrors(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("chmod cannot make a directory unreadable on windows")
+	}
+	if os.Geteuid() == 0 {
+		t.Skip("root bypasses directory permission checks")
+	}
+	root := t.TempDir()
+	cacheDir := filepath.Join(root, ".steiner", "home", "cache")
+	if err := os.MkdirAll(cacheDir, 0o755); err != nil {
+		t.Fatalf("mkdir cache dir: %v", err)
+	}
+	if err := os.Chmod(cacheDir, 0o000); err != nil {
+		t.Fatalf("chmod cache dir: %v", err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(cacheDir, 0o755) })
+
+	var logs bytes.Buffer
+	prevLogger := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(prevLogger) })
+
+	removed, freed, skipped := PruneHomeCacheIfUnbound(root, false)
+	if removed != 0 || freed != 0 {
+		t.Errorf("removed, freed = %d, %d, want 0, 0", removed, freed)
+	}
+	if skipped {
+		t.Error("skipped = true, want false")
+	}
+	logged := logs.String()
+	if !strings.Contains(logged, "level=WARN") || !strings.Contains(logged, "prune sandbox home cache") {
+		t.Errorf("logs = %q, want a WARN record for the prune error", logged)
+	}
+}
+
+// writeHomeCacheFixtures creates one stale and one fresh go-build shard file
+// under root and returns their paths.
+func writeHomeCacheFixtures(t *testing.T, root string) (stale, fresh string) {
+	t.Helper()
+	shard := filepath.Join(root, ".steiner", "home", "cache", "go-build", "4b")
+	if err := os.MkdirAll(shard, 0o755); err != nil {
+		t.Fatalf("mkdir shard: %v", err)
+	}
+	stale = filepath.Join(shard, "stale-d")
+	fresh = filepath.Join(shard, "fresh-d")
+	for _, path := range []string{stale, fresh} {
+		if err := os.WriteFile(path, []byte("cache entry"), 0o644); err != nil {
+			t.Fatalf("write %s: %v", path, err)
+		}
+	}
+	if err := os.Chtimes(stale, time.Now().Add(-72*time.Hour), time.Now().Add(-72*time.Hour)); err != nil {
+		t.Fatalf("age stale file: %v", err)
+	}
+	if err := os.Chtimes(fresh, time.Now().Add(-time.Hour), time.Now().Add(-time.Hour)); err != nil {
+		t.Fatalf("age fresh file: %v", err)
+	}
+	return stale, fresh
 }
