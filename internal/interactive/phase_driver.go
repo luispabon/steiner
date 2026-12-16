@@ -1,43 +1,51 @@
-package main
+package interactive
 
 import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 
 	"github.com/luispabon/steiner/internal/agent"
 	"github.com/luispabon/steiner/internal/delegation"
-	"github.com/luispabon/steiner/internal/interactive"
 	"github.com/luispabon/steiner/internal/oneshot"
 	"github.com/luispabon/steiner/internal/output"
 )
 
-// phaseDriverHost is what a phase needs from its runtime to host a
+// PhaseDriverHost is what a phase needs from its runtime to host a
 // ConversationDriver.
-type phaseDriverHost struct {
-	run        agent.DriverRunFunc
-	record     *driverRunRecord
-	background agent.BackgroundAgents
-	// setSink installs the driver as the sink of background completions.
-	setSink func(agent.CompletionSink)
-	// shutdown cancels every background sub-agent and waits for them.
-	shutdown            func(ctx context.Context, cause delegation.CancelCause)
-	events              output.EventSink
-	maxTokensPerEpisode int
-	// steers is the queue the driver reads user steers from; nil when headless.
-	steers *agent.SteerQueue
-	// snapshotOutputs reads the delegation scope's recorded sub-agent outputs
+type PhaseDriverHost struct {
+	Run           agent.DriverRunFunc
+	SetRunFailure func(func(error))
+	RunFailure    func() error
+	RunTotals     func() (int, agent.StopReason)
+	Background    agent.BackgroundAgents
+	// SetSink installs the driver as the sink of background completions.
+	SetSink func(agent.CompletionSink)
+	// Shutdown cancels every background sub-agent and waits for them.
+	Shutdown            func(ctx context.Context, cause delegation.CancelCause)
+	Events              output.EventSink
+	MaxTokensPerEpisode int
+	// Steers is the queue the driver reads user steers from; nil when headless.
+	Steers *agent.SteerQueue
+	// SnapshotOutputs reads the delegation scope's recorded sub-agent outputs
 	// for the driver to persist. It must only snapshot the supervisor: the
 	// driver calls it under its output mutex, so it must not take the
 	// interactive session lock or reenter the driver.
-	snapshotOutputs func() (agent.SubAgentOutputLedger, bool)
-	// images is the phase runtime's image store. Queued and submitted steer
+	SnapshotOutputs func() (agent.SubAgentOutputLedger, bool)
+	// Images is the phase runtime's image store. Queued and submitted steer
 	// images are imported into it, because their markers name the launching
 	// session's store instead.
-	images phaseImageStore
-	// canceller cancels sub-agents on the user's behalf.
-	canceller phaseCanceller
+	Images interface {
+		Import(data []byte, mediaType string, width, height int) (agent.ImageRef, error)
+		Remove(id string)
+	}
+	// Canceller cancels sub-agents on the user's behalf.
+	Canceller interface {
+		CancelAgent(agentID string, discard bool) error
+		CancelAll() error
+	}
 }
 
 // phaseCanceller cancels a phase's sub-agents.
@@ -97,12 +105,12 @@ func (g *phaseControlGate) close() {
 
 // Submit implements oneshot.PhaseControl. It carries no submission ID.
 func (c *phaseControl) Submit(text string, images []agent.ImageBlock) {
-	c.SubmitPhase(interactive.PhaseSubmission{Text: text, Images: images})
+	c.SubmitPhase(PhaseSubmission{Text: text, Images: images})
 }
 
 // SubmitPhase passes the prompting host's submission ID through image import to
 // the driver, so the phase acknowledges the submission it consumed.
-func (c *phaseControl) SubmitPhase(sub interactive.PhaseSubmission) bool {
+func (c *phaseControl) SubmitPhase(sub PhaseSubmission) bool {
 	var failure string
 	accepted := false
 	run := c.gate.enter(func() {
@@ -160,11 +168,11 @@ func (c *phaseControl) CancelAll() error {
 	return c.canceller.CancelAll()
 }
 
-// runPhaseOnDriver runs one phase on a ConversationDriver and returns once the
+// RunPhaseOnDriver runs one phase on a ConversationDriver and returns once the
 // conversation is quiescent: idle with no sub-agent pending. Every failure
 // path shuts the sub-agents down before the driver settles their results, and
 // the driver is always closed, saving a final snapshot, before this returns.
-func runPhaseOnDriver(ctx context.Context, in oneshot.PhaseRunInput, host phaseDriverHost) (oneshot.RunResult, error) {
+func RunPhaseOnDriver(ctx context.Context, in oneshot.PhaseRunInput, host PhaseDriverHost) (oneshot.RunResult, error) {
 	history, prompt, ok := splitPhasePrompt(in.Conversation)
 	if !ok {
 		return oneshot.RunResult{}, errors.New("run phase: conversation must end with a user message")
@@ -172,21 +180,21 @@ func runPhaseOnDriver(ctx context.Context, in oneshot.PhaseRunInput, host phaseD
 
 	hostCtx, failHost := context.WithCancelCause(ctx)
 	defer failHost(nil)
-	host.record.onFailure = failHost
+	host.SetRunFailure(failHost)
 
 	gate := &phaseControlGate{}
 	driver := agent.NewConversationDriver(agent.DriverOptions{
-		Run:                     host.run,
-		Background:              host.background,
-		Steers:                  host.steers,
-		ProcessSteers:           phaseSteerImporter(host.images),
+		Run:                     host.Run,
+		Background:              host.Background,
+		Steers:                  host.Steers,
+		ProcessSteers:           phaseSteerImporter(host.Images),
 		Save:                    in.Session.Save,
-		SnapshotSubAgentOutputs: host.snapshotOutputs,
-		Events:                  phaseDriverEvents(host.events, in.RegisterControl != nil),
-		MaxTokensPerEpisode:     host.maxTokensPerEpisode,
+		SnapshotSubAgentOutputs: host.SnapshotOutputs,
+		Events:                  phaseDriverEvents(host.Events, in.RegisterControl != nil),
+		MaxTokensPerEpisode:     host.MaxTokensPerEpisode,
 	}, history, agent.ConversationLineage{})
-	if host.setSink != nil {
-		host.setSink(driver)
+	if host.SetSink != nil {
+		host.SetSink(driver)
 	}
 	// The loop outlives phase cancellation so the shutdown below can still hand
 	// it the children's cancelled results; Close is what stops it.
@@ -194,13 +202,13 @@ func runPhaseOnDriver(ctx context.Context, in oneshot.PhaseRunInput, host phaseD
 	if in.RegisterControl != nil {
 		// The release runs when this function returns, after Close, so control stays with
 		// this phase until its driver has settled.
-		release := in.RegisterControl(&phaseControl{driver: driver, canceller: host.canceller, images: host.images, events: host.events, gate: gate})
+		release := in.RegisterControl(&phaseControl{driver: driver, canceller: host.Canceller, images: host.Images, events: host.Events, gate: gate})
 		defer release()
 	}
 	driver.Submit(prompt.Content, prompt.Images, agent.SubmitMeta{})
 
 	waitErr := driver.WaitQuiescent(hostCtx)
-	runErr := host.record.runFailure()
+	runErr := host.RunFailure()
 	var failure error
 	switch {
 	case errors.Is(waitErr, agent.ErrEpisodeBudgetExhausted):
@@ -216,7 +224,7 @@ func runPhaseOnDriver(ctx context.Context, in oneshot.PhaseRunInput, host phaseD
 	gate.close()
 	settleCtx := context.WithoutCancel(ctx)
 	if failure != nil {
-		host.shutdown(settleCtx, delegation.CancelCauseSystem)
+		host.Shutdown(settleCtx, delegation.CancelCauseSystem)
 	}
 	driver.Close(settleCtx)
 	// Close settles the driver, so the carried request is final here. A failed
@@ -227,7 +235,7 @@ func runPhaseOnDriver(ctx context.Context, in oneshot.PhaseRunInput, host phaseD
 	}
 
 	snap := driver.Snapshot()
-	tokens, stop := host.record.totals()
+	tokens, stop := host.RunTotals()
 	return oneshot.RunResult{
 		Conversation:    snap.Conversation,
 		Reply:           lastAssistantReply(snap.Conversation),
@@ -236,6 +244,14 @@ func runPhaseOnDriver(ctx context.Context, in oneshot.PhaseRunInput, host phaseD
 		StopReason:      stop,
 		LastMainRequest: lastMainRequest,
 	}, nil
+}
+
+// lastAssistantReply returns the trimmed content of the last assistant message.
+func lastAssistantReply(messages []agent.Message) string {
+	if msg, ok := agent.LastAssistantMessage(messages); ok {
+		return strings.TrimSpace(msg.Content)
+	}
+	return ""
 }
 
 // splitPhasePrompt separates the trailing user message, which the driver

@@ -1,4 +1,4 @@
-package main
+package interactive
 
 import (
 	"context"
@@ -27,7 +27,7 @@ func TestRunPhaseOnDriverForwardsConversationStateOnlyToInteractiveLaunch(t *tes
 			host := h.host(func(_ context.Context, in agent.DriverRunInput) (agent.DriverRunOutput, error) {
 				return agent.DriverRunOutput{Conversation: assistantReply("finished", in.Conversation)}, nil
 			})
-			host.events = output.SinkFunc(func(event output.Event) {
+			host.Events = output.SinkFunc(func(event output.Event) {
 				if event.Type == output.EventTypeConversationState {
 					if released {
 						stale = true
@@ -42,8 +42,8 @@ func TestRunPhaseOnDriverForwardsConversationStateOnlyToInteractiveLaunch(t *tes
 				}
 			}
 
-			if _, err := runPhaseOnDriver(context.Background(), in, host); err != nil {
-				t.Fatalf("runPhaseOnDriver() error = %v", err)
+			if _, err := RunPhaseOnDriver(context.Background(), in, host); err != nil {
+				t.Fatalf("RunPhaseOnDriver() error = %v", err)
 			}
 			if tt.interactive {
 				var states []string

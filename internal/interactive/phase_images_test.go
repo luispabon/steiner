@@ -1,4 +1,4 @@
-package main
+package interactive
 
 import (
 	"bytes"
@@ -13,42 +13,41 @@ import (
 	"time"
 
 	"github.com/luispabon/steiner/internal/agent"
-	"github.com/luispabon/steiner/internal/interactive"
 	"github.com/luispabon/steiner/internal/oneshot"
 	"github.com/luispabon/steiner/internal/output"
 )
 
-// recordingPhaseControl counts the prompts a router routes to it.
-type recordingPhaseControl struct {
+// countingPhaseControl counts the prompts a router routes to it.
+type countingPhaseControl struct {
 	mu      sync.Mutex
 	submits int
 }
 
-func (c *recordingPhaseControl) Submit(string, []agent.ImageBlock) {
+func (c *countingPhaseControl) Submit(string, []agent.ImageBlock) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.submits++
 }
 
-func (c *recordingPhaseControl) submitCount() int {
+func (c *countingPhaseControl) submitCount() int {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.submits
 }
 
-func (c *recordingPhaseControl) NotifySteer() {}
+func (c *countingPhaseControl) NotifySteer() {}
 
-func (c *recordingPhaseControl) StopTurn() {}
+func (c *countingPhaseControl) StopTurn() {}
 
-func (c *recordingPhaseControl) CancelAgent(string, bool) error { return nil }
+func (c *countingPhaseControl) CancelAgent(string, bool) error { return nil }
 
-func (c *recordingPhaseControl) CancelAll() error { return nil }
+func (c *countingPhaseControl) CancelAll() error { return nil }
 
 // mustSeedImage registers an image in store so the next import takes a
 // different ID.
-func mustSeedImage(t *testing.T, store *agent.ImageStore, content string) agent.ImageRef {
+func mustSeedImage(t *testing.T, store *agent.ImageStore) agent.ImageRef {
 	t.Helper()
-	ref, err := store.Import([]byte(content), "image/png", 2, 3)
+	ref, err := store.Import([]byte("phase image"), "image/png", 2, 3)
 	if err != nil {
 		t.Fatalf("seed image: %v", err)
 	}
@@ -68,7 +67,7 @@ func pastedImage(id, path, content string) agent.ImageBlock {
 
 func TestImportPhaseSteerUsesReceivingStoreID(t *testing.T) {
 	store := agent.NewImageStore(t.TempDir())
-	seeded := mustSeedImage(t, store, "phase image")
+	seeded := mustSeedImage(t, store)
 	if seeded.ID != "img-1" {
 		t.Fatalf("seed ID = %q, want img-1", seeded.ID)
 	}
@@ -120,7 +119,7 @@ func TestImportPhaseSteerUsesReceivingStoreID(t *testing.T) {
 
 func TestImportPhaseSteerImportsEveryImage(t *testing.T) {
 	store := agent.NewImageStore(t.TempDir())
-	mustSeedImage(t, store, "phase image")
+	mustSeedImage(t, store)
 
 	images := []agent.ImageBlock{
 		pastedImage("img-1", "/launch/one.png", "one bytes"),
@@ -177,7 +176,7 @@ func TestImportPhaseSteerFailsWholeSubmissionOnBadImage(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			store := agent.NewImageStore(t.TempDir())
-			mustSeedImage(t, store, "phase image")
+			mustSeedImage(t, store)
 			before := len(store.All())
 			images := []agent.ImageBlock{
 				pastedImage("img-1", "/launch/good.png", "good bytes"),
@@ -209,7 +208,7 @@ func TestImportPhaseSteerFailsWholeSubmissionOnBadImage(t *testing.T) {
 
 func TestImportPhaseSteerRewritesAttachmentMarkers(t *testing.T) {
 	store := agent.NewImageStore(t.TempDir())
-	mustSeedImage(t, store, "phase image")
+	mustSeedImage(t, store)
 
 	got, err := importPhaseSteer(agent.SteerMessage{
 		Text:   "keep [img-1] and attach [img-7]",
@@ -259,7 +258,7 @@ func assertStoreBytes(t *testing.T, store *agent.ImageStore, id, want string) {
 
 func TestPhaseDriverImportsSteerQueuedBeforePhase(t *testing.T) {
 	store := agent.NewImageStore(t.TempDir())
-	mustSeedImage(t, store, "phase image")
+	mustSeedImage(t, store)
 	queue := agent.NewSteerQueue()
 	queue.Add(agent.SteerMessage{Text: "pre-phase [img-1]", Images: []agent.ImageBlock{pastedImage("img-1", "/launch/pasted.png", "pasted bytes")}})
 
@@ -269,11 +268,11 @@ func TestPhaseDriverImportsSteerQueuedBeforePhase(t *testing.T) {
 		delivered <- in.Conversation[len(in.Conversation)-1]
 		return agent.DriverRunOutput{Conversation: assistantReply("done", in.Conversation)}, nil
 	})
-	host.images = store
-	host.steers = queue
+	host.Images = store
+	host.Steers = queue
 
-	if _, err := runPhaseOnDriver(context.Background(), h.input(), host); err != nil {
-		t.Fatalf("runPhaseOnDriver: %v", err)
+	if _, err := RunPhaseOnDriver(context.Background(), h.input(), host); err != nil {
+		t.Fatalf("RunPhaseOnDriver: %v", err)
 	}
 	msg := <-delivered
 	if !strings.Contains(msg.Content, "pre-phase [img-2]") || strings.Contains(msg.Content, "[img-1]") {
@@ -293,11 +292,11 @@ func TestPhaseDriverImportsBoundaryDrainedSteerImage(t *testing.T) {
 		delivered <- *in.DrainInbox().Message
 		return agent.DriverRunOutput{Conversation: assistantReply("done", in.Conversation)}, nil
 	})
-	host.images = store
-	host.steers = queue
+	host.Images = store
+	host.Steers = queue
 
-	if _, err := runPhaseOnDriver(context.Background(), h.input(), host); err != nil {
-		t.Fatalf("runPhaseOnDriver: %v", err)
+	if _, err := RunPhaseOnDriver(context.Background(), h.input(), host); err != nil {
+		t.Fatalf("RunPhaseOnDriver: %v", err)
 	}
 	msg := <-delivered
 	if msg.Content != "during [img-1]" {
@@ -325,11 +324,11 @@ func TestPhaseDriverAcknowledgesLoneFailedImageOnlySteer(t *testing.T) {
 		delivered <- in.Conversation[len(in.Conversation)-1]
 		return agent.DriverRunOutput{Conversation: assistantReply("done", in.Conversation)}, nil
 	})
-	host.images = store
-	host.steers = queue
+	host.Images = store
+	host.Steers = queue
 	steers := make(chan output.SteerReceivedEvent, 4)
 	warnings := make(chan string, 4)
-	host.events = output.SinkFunc(func(event output.Event) {
+	host.Events = output.SinkFunc(func(event output.Event) {
 		switch payload := event.Payload.(type) {
 		case output.SteerReceivedEvent:
 			steers <- payload
@@ -338,8 +337,8 @@ func TestPhaseDriverAcknowledgesLoneFailedImageOnlySteer(t *testing.T) {
 		}
 	})
 
-	if _, err := runPhaseOnDriver(context.Background(), h.input(), host); err != nil {
-		t.Fatalf("runPhaseOnDriver: %v", err)
+	if _, err := RunPhaseOnDriver(context.Background(), h.input(), host); err != nil {
+		t.Fatalf("RunPhaseOnDriver: %v", err)
 	}
 	if got := runs.Load(); got != 2 {
 		t.Fatalf("runs = %d, want the phase prompt and the failed image steer", got)
@@ -378,7 +377,7 @@ func TestPhaseDriverAcknowledgesLoneFailedImageOnlySteer(t *testing.T) {
 
 func TestPhaseDriverKeepsEarlierSteerImageReference(t *testing.T) {
 	store := agent.NewImageStore(t.TempDir())
-	mustSeedImage(t, store, "phase image")
+	mustSeedImage(t, store)
 	queue := agent.NewSteerQueue()
 
 	h := &phaseHarness{bg: &phaseBackground{}}
@@ -392,16 +391,16 @@ func TestPhaseDriverKeepsEarlierSteerImageReference(t *testing.T) {
 		second <- *in.DrainInbox().Message
 		return agent.DriverRunOutput{Conversation: assistantReply("done", in.Conversation)}, nil
 	})
-	host.images = store
-	host.steers = queue
-	host.events = output.SinkFunc(func(event output.Event) {
+	host.Images = store
+	host.Steers = queue
+	host.Events = output.SinkFunc(func(event output.Event) {
 		if payload, ok := event.Payload.(output.ConversationWarningEvent); ok {
 			warnings <- payload.Message
 		}
 	})
 
-	if _, err := runPhaseOnDriver(context.Background(), h.input(), host); err != nil {
-		t.Fatalf("runPhaseOnDriver: %v", err)
+	if _, err := RunPhaseOnDriver(context.Background(), h.input(), host); err != nil {
+		t.Fatalf("RunPhaseOnDriver: %v", err)
 	}
 	gotFirst := <-first
 	if gotFirst.Content != "first [img-2]" {
@@ -509,16 +508,16 @@ func TestPhaseDriverKeepsSteerTextWhenImageImportFails(t *testing.T) {
 		delivered <- in.Conversation[len(in.Conversation)-1]
 		return agent.DriverRunOutput{Conversation: assistantReply("done", in.Conversation)}, nil
 	})
-	host.images = store
-	host.steers = queue
-	host.events = output.SinkFunc(func(event output.Event) {
+	host.Images = store
+	host.Steers = queue
+	host.Events = output.SinkFunc(func(event output.Event) {
 		if payload, ok := event.Payload.(output.ConversationWarningEvent); ok {
 			warnings <- payload.Message
 		}
 	})
 
-	if _, err := runPhaseOnDriver(context.Background(), h.input(), host); err != nil {
-		t.Fatalf("runPhaseOnDriver: %v", err)
+	if _, err := RunPhaseOnDriver(context.Background(), h.input(), host); err != nil {
+		t.Fatalf("RunPhaseOnDriver: %v", err)
 	}
 	if got := runs.Load(); got != 1 {
 		t.Fatalf("runs = %d, want only the phase prompt", got)
@@ -545,7 +544,7 @@ func TestPhaseDriverKeepsSteerTextWhenImageImportFails(t *testing.T) {
 
 func TestPhaseControlSubmitImportsImageAndCloses(t *testing.T) {
 	store := agent.NewImageStore(t.TempDir())
-	mustSeedImage(t, store, "phase image")
+	mustSeedImage(t, store)
 
 	h := &phaseHarness{bg: &phaseBackground{}}
 	var mu sync.Mutex
@@ -563,10 +562,10 @@ func TestPhaseControlSubmitImportsImageAndCloses(t *testing.T) {
 		}
 		return agent.DriverRunOutput{Conversation: assistantReply("done", in.Conversation)}, nil
 	})
-	host.images = store
+	host.Images = store
 	warnings := make(chan string, 8)
 	inputs := make(chan output.UserInputEvent, 8)
-	host.events = output.SinkFunc(func(event output.Event) {
+	host.Events = output.SinkFunc(func(event output.Event) {
 		if payload, ok := event.Payload.(output.ConversationWarningEvent); ok {
 			warnings <- payload.Message
 		}
@@ -583,17 +582,17 @@ func TestPhaseControlSubmitImportsImageAndCloses(t *testing.T) {
 	}
 	done := make(chan error, 1)
 	go func() {
-		_, err := runPhaseOnDriver(context.Background(), in, host)
+		_, err := RunPhaseOnDriver(context.Background(), in, host)
 		done <- err
 	}()
 	<-started
 	submitter, ok := control.(interface {
-		SubmitPhase(interactive.PhaseSubmission) bool
+		SubmitPhase(PhaseSubmission) bool
 	})
 	if !ok {
 		t.Fatal("phase control does not accept a submission ID")
 	}
-	if !submitter.SubmitPhase(interactive.PhaseSubmission{
+	if !submitter.SubmitPhase(PhaseSubmission{
 		Text:         "see [img-1]",
 		Images:       []agent.ImageBlock{pastedImage("img-1", "/launch/one.png", "submitted bytes")},
 		SubmissionID: "sub-5",
@@ -604,7 +603,7 @@ func TestPhaseControlSubmitImportsImageAndCloses(t *testing.T) {
 	select {
 	case err := <-done:
 		if err != nil {
-			t.Fatalf("runPhaseOnDriver: %v", err)
+			t.Fatalf("RunPhaseOnDriver: %v", err)
 		}
 	case <-time.After(phaseDriverTestTimeout):
 		t.Fatal("phase did not finish")
@@ -635,7 +634,7 @@ func TestPhaseControlSubmitImportsImageAndCloses(t *testing.T) {
 	}
 
 	before := len(store.All())
-	if submitter.SubmitPhase(interactive.PhaseSubmission{Text: "late [img-2]", Images: []agent.ImageBlock{pastedImage("img-2", "/launch/late.png", "late bytes")}, SubmissionID: "sub-late"}) {
+	if submitter.SubmitPhase(PhaseSubmission{Text: "late [img-2]", Images: []agent.ImageBlock{pastedImage("img-2", "/launch/late.png", "late bytes")}, SubmissionID: "sub-late"}) {
 		t.Fatal("closed phase accepted submission")
 	}
 	if after := len(store.All()); after != before {
@@ -665,9 +664,9 @@ func TestPhaseControlSubmitFailsAtomicallyOnBadImage(t *testing.T) {
 		}
 		return agent.DriverRunOutput{Conversation: assistantReply("done", in.Conversation)}, nil
 	})
-	host.images = store
+	host.Images = store
 	warnings := make(chan string, 8)
-	host.events = output.SinkFunc(func(event output.Event) {
+	host.Events = output.SinkFunc(func(event output.Event) {
 		if payload, ok := event.Payload.(output.ConversationWarningEvent); ok {
 			warnings <- payload.Message
 		}
@@ -681,7 +680,7 @@ func TestPhaseControlSubmitFailsAtomicallyOnBadImage(t *testing.T) {
 	}
 	done := make(chan error, 1)
 	go func() {
-		_, err := runPhaseOnDriver(context.Background(), in, host)
+		_, err := RunPhaseOnDriver(context.Background(), in, host)
 		done <- err
 	}()
 	<-started
@@ -690,19 +689,19 @@ func TestPhaseControlSubmitFailsAtomicallyOnBadImage(t *testing.T) {
 		{ID: "img-2", FilePath: "/launch/missing.png", MediaType: "image/png"},
 	}
 	submitter, ok := control.(interface {
-		SubmitPhase(interactive.PhaseSubmission) bool
+		SubmitPhase(PhaseSubmission) bool
 	})
 	if !ok {
 		t.Fatal("phase control does not accept a submission ID")
 	}
-	if submitter.SubmitPhase(interactive.PhaseSubmission{Text: "keep [img-1] and [img-2]", Images: images, SubmissionID: "sub-bad-image"}) {
+	if submitter.SubmitPhase(PhaseSubmission{Text: "keep [img-1] and [img-2]", Images: images, SubmissionID: "sub-bad-image"}) {
 		t.Fatal("phase accepted submission with invalid image")
 	}
 	close(release)
 	select {
 	case err := <-done:
 		if err != nil {
-			t.Fatalf("runPhaseOnDriver: %v", err)
+			t.Fatalf("RunPhaseOnDriver: %v", err)
 		}
 	case <-time.After(phaseDriverTestTimeout):
 		t.Fatal("phase did not finish")
@@ -731,21 +730,21 @@ func TestPhaseRouterReleaseWithUncomparableSink(t *testing.T) {
 	// A phaseControl carries an output.SinkFunc, whose func type cannot be
 	// compared. Registering the control by value made the router's release
 	// compare two such values and panic, so a phase registers a pointer.
-	router := &interactive.PhaseRouter{}
+	router := &PhaseRouter{}
 	h := &phaseHarness{bg: &phaseBackground{}}
 	host := h.host(func(_ context.Context, in agent.DriverRunInput) (agent.DriverRunOutput, error) {
 		return agent.DriverRunOutput{Conversation: assistantReply("done", in.Conversation)}, nil
 	})
-	host.events = output.SinkFunc(func(output.Event) {})
+	host.Events = output.SinkFunc(func(output.Event) {})
 	in := h.input()
 	in.RegisterControl = func(pc oneshot.PhaseControl) func() { return router.Register(pc) }
 
-	if _, err := runPhaseOnDriver(context.Background(), in, host); err != nil {
-		t.Fatalf("runPhaseOnDriver: %v", err)
+	if _, err := RunPhaseOnDriver(context.Background(), in, host); err != nil {
+		t.Fatalf("RunPhaseOnDriver: %v", err)
 	}
 
 	// The phase's release cleared the router, so a later target gets control.
-	target := &recordingPhaseControl{}
+	target := &countingPhaseControl{}
 	defer router.Register(target)()
 	router.Submit("late", nil)
 	if got := target.submitCount(); got != 1 {
@@ -788,7 +787,7 @@ func TestPhaseControlRemovesImagesWhenDriverRefusesSubmission(t *testing.T) {
 	control := &phaseControl{driver: driver, images: store}
 	images := []agent.ImageBlock{pastedImage("img-1", "/launch/one.png", "one bytes")}
 
-	if control.SubmitPhase(interactive.PhaseSubmission{Text: "see [img-1]", Images: images, SubmissionID: "sub-closed"}) {
+	if control.SubmitPhase(PhaseSubmission{Text: "see [img-1]", Images: images, SubmissionID: "sub-closed"}) {
 		t.Fatal("closed driver accepted submission")
 	}
 	if got := store.All(); len(got) != 0 {
@@ -813,9 +812,9 @@ func TestPhaseControlSubmitRollsBackPartialImport(t *testing.T) {
 		}
 		return agent.DriverRunOutput{Conversation: assistantReply("done", in.Conversation)}, nil
 	})
-	host.images = store
+	host.Images = store
 	warnings := make(chan string, 4)
-	host.events = output.SinkFunc(func(event output.Event) {
+	host.Events = output.SinkFunc(func(event output.Event) {
 		if payload, ok := event.Payload.(output.ConversationWarningEvent); ok {
 			warnings <- payload.Message
 		}
@@ -829,7 +828,7 @@ func TestPhaseControlSubmitRollsBackPartialImport(t *testing.T) {
 	}
 	done := make(chan error, 1)
 	go func() {
-		_, err := runPhaseOnDriver(context.Background(), in, host)
+		_, err := RunPhaseOnDriver(context.Background(), in, host)
 		done <- err
 	}()
 	<-started
@@ -842,7 +841,7 @@ func TestPhaseControlSubmitRollsBackPartialImport(t *testing.T) {
 	select {
 	case err := <-done:
 		if err != nil {
-			t.Fatalf("runPhaseOnDriver: %v", err)
+			t.Fatalf("RunPhaseOnDriver: %v", err)
 		}
 	case <-time.After(phaseDriverTestTimeout):
 		t.Fatal("phase did not finish")
@@ -921,17 +920,17 @@ func TestPhaseDriverDeliversGoodSteerFromMixedBatch(t *testing.T) {
 				delivered <- in.Conversation[len(in.Conversation)-1]
 				return agent.DriverRunOutput{Conversation: assistantReply("done", in.Conversation)}, nil
 			})
-			host.images = store
-			host.steers = queue
+			host.Images = store
+			host.Steers = queue
 			warnings := make(chan string, 4)
-			host.events = output.SinkFunc(func(event output.Event) {
+			host.Events = output.SinkFunc(func(event output.Event) {
 				if payload, ok := event.Payload.(output.ConversationWarningEvent); ok {
 					warnings <- payload.Message
 				}
 			})
 
-			if _, err := runPhaseOnDriver(context.Background(), h.input(), host); err != nil {
-				t.Fatalf("runPhaseOnDriver: %v", err)
+			if _, err := RunPhaseOnDriver(context.Background(), h.input(), host); err != nil {
+				t.Fatalf("RunPhaseOnDriver: %v", err)
 			}
 			msg := <-delivered
 			if !strings.Contains(msg.Content, tt.wantContent) {

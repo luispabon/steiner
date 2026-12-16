@@ -15,6 +15,7 @@ import (
 	"github.com/luispabon/steiner/internal/agent"
 	"github.com/luispabon/steiner/internal/config"
 	"github.com/luispabon/steiner/internal/delegation"
+	"github.com/luispabon/steiner/internal/interactive"
 	"github.com/luispabon/steiner/internal/oneshot"
 	"github.com/luispabon/steiner/internal/output"
 	"github.com/luispabon/steiner/internal/prompt"
@@ -233,7 +234,7 @@ func (r phaseRunner) RunPhase(ctx context.Context, in oneshot.PhaseRunInput) (on
 	// copy, so these overrides are local to this call.
 	r.runner.historyArchive = phaseHistoryArchive(&r.runner.runtime, in.Session.ID)
 	r.runner.recallArchive = phaseRecallArchive(&r.runner.runtime, in.Session.ID)
-	// closeRuntime runs after runPhaseOnDriver has already shut the sub-agents
+	// closeRuntime runs after RunPhaseOnDriver has already shut the sub-agents
 	// down and settled the driver, so its own shutdown is a no-op on failure.
 	defer closeRuntime(&r.runner.runtime)
 	resetFallbackModelWarnings()
@@ -244,28 +245,30 @@ func (r phaseRunner) RunPhase(ctx context.Context, in oneshot.PhaseRunInput) (on
 	groupScope, releaseGroupScope := rt.openGroupScope()
 	defer releaseGroupScope()
 	rec := &driverRunRecord{}
-	host := phaseDriverHost{
-		run:    r.runner.driverRun(in.SkillNames, groupScope, rec),
-		record: rec,
-		shutdown: func(ctx context.Context, cause delegation.CancelCause) {
+	host := interactive.PhaseDriverHost{
+		Run:           r.runner.driverRun(in.SkillNames, groupScope, rec),
+		SetRunFailure: func(f func(error)) { rec.onFailure = f },
+		RunFailure:    rec.runFailure,
+		RunTotals:     rec.totals,
+		Shutdown: func(ctx context.Context, cause delegation.CancelCause) {
 			shutdownDelegation(ctx, rt, cause)
 		},
-		events:              rt.events,
-		maxTokensPerEpisode: rt.cfg.Limits.MaxTokens,
-		steers:              r.steers,
-		images:              rt.imageStore,
+		Events:              rt.events,
+		MaxTokensPerEpisode: rt.cfg.Limits.MaxTokens,
+		Steers:              r.steers,
+		Images:              rt.imageStore,
 	}
 	if sup := rt.delegationSupervisor; sup != nil {
-		host.background = sup
-		host.setSink = sup.SetCompletionSink
-		host.canceller = delegationCanceller{s: sup}
+		host.Background = sup
+		host.SetSink = sup.SetCompletionSink
+		host.Canceller = delegationCanceller{s: sup}
 		// The driver calls this under its output mutex, so it only takes the
 		// supervisor mutex (outputMu then supervisor.mu).
-		host.snapshotOutputs = func() (agent.SubAgentOutputLedger, bool) {
+		host.SnapshotOutputs = func() (agent.SubAgentOutputLedger, bool) {
 			return sup.SnapshotSubAgentOutputs(groupScope)
 		}
 	}
-	return runPhaseOnDriver(ctx, in, host)
+	return interactive.RunPhaseOnDriver(ctx, in, host)
 }
 
 func runOneshotTask(cmd *cobra.Command, flags *cliFlags, task string) error {

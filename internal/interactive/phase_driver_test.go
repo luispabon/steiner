@@ -1,4 +1,4 @@
-package main
+package interactive
 
 import (
 	"context"
@@ -58,6 +58,50 @@ func (b *phaseBackground) deliveredIDs() []string {
 	return slices.Clone(b.delivered)
 }
 
+// phaseTestRecord mirrors the CLI driver's run record for the moved driver:
+// failure notification, cancellation filtering, token totals and last stop
+// reason.
+type phaseTestRecord struct {
+	mu         sync.Mutex
+	tokenCount int
+	stopReason agent.StopReason
+	err        error
+	onFailure  func(error)
+}
+
+func (r *phaseTestRecord) setRunFailure(f func(error)) {
+	r.mu.Lock()
+	r.onFailure = f
+	r.mu.Unlock()
+}
+
+func (r *phaseTestRecord) runFailure() error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.err
+}
+
+func (r *phaseTestRecord) totals() (int, agent.StopReason) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.tokenCount, r.stopReason
+}
+
+func (r *phaseTestRecord) record(out agent.DriverRunOutput, err error) {
+	r.mu.Lock()
+	r.tokenCount += out.TokenCount
+	r.stopReason = out.StopReason
+	r.err = nil
+	if err != nil && !errors.Is(err, context.Canceled) {
+		r.err = err
+	}
+	failure, onFailure := r.err, r.onFailure
+	r.mu.Unlock()
+	if failure != nil && onFailure != nil {
+		onFailure(failure)
+	}
+}
+
 // phaseHarness records the order of shutdown and session saves.
 type phaseHarness struct {
 	mu     sync.Mutex
@@ -81,18 +125,20 @@ func (h *phaseHarness) snapshotOrder() []string {
 	return slices.Clone(h.order)
 }
 
-func (h *phaseHarness) host(run agent.DriverRunFunc) phaseDriverHost {
-	rec := &driverRunRecord{}
-	return phaseDriverHost{
-		run: func(ctx context.Context, in agent.DriverRunInput) (agent.DriverRunOutput, error) {
+func (h *phaseHarness) host(run agent.DriverRunFunc) PhaseDriverHost {
+	rec := &phaseTestRecord{}
+	return PhaseDriverHost{
+		Run: func(ctx context.Context, in agent.DriverRunInput) (agent.DriverRunOutput, error) {
 			out, err := run(ctx, in)
-			rec.record(runResult{TokenCount: out.TokenCount, StopReason: out.StopReason}, err)
+			rec.record(out, err)
 			return out, err
 		},
-		record:     rec,
-		background: h.bg,
-		setSink:    func(sink agent.CompletionSink) { h.sink = sink },
-		shutdown: func(_ context.Context, cause delegation.CancelCause) {
+		SetRunFailure: rec.setRunFailure,
+		RunFailure:    rec.runFailure,
+		RunTotals:     rec.totals,
+		Background:    h.bg,
+		SetSink:       func(sink agent.CompletionSink) { h.sink = sink },
+		Shutdown: func(_ context.Context, cause delegation.CancelCause) {
 			h.log("shutdown")
 			h.mu.Lock()
 			h.causes = append(h.causes, cause)
@@ -132,7 +178,7 @@ func TestRunPhaseOnDriverSavesHostSnapshotOutputs(t *testing.T) {
 		Records:      []agent.SubAgentOutput{{AgentID: "a3", AgentType: "explore", Status: "complete", Output: "found it"}},
 	}
 	calls := 0
-	host.snapshotOutputs = func() (agent.SubAgentOutputLedger, bool) {
+	host.SnapshotOutputs = func() (agent.SubAgentOutputLedger, bool) {
 		calls++
 		return ledger, true
 	}
@@ -143,8 +189,8 @@ func TestRunPhaseOnDriverSavesHostSnapshotOutputs(t *testing.T) {
 		return nil
 	}
 
-	if _, err := runPhaseOnDriver(context.Background(), in, host); err != nil {
-		t.Fatalf("runPhaseOnDriver() error = %v", err)
+	if _, err := RunPhaseOnDriver(context.Background(), in, host); err != nil {
+		t.Fatalf("RunPhaseOnDriver() error = %v", err)
 	}
 	if calls == 0 {
 		t.Fatal("snapshotOutputs was never called")
@@ -164,9 +210,9 @@ func TestRunPhaseOnDriverSuccessSkipsShutdown(t *testing.T) {
 		return agent.DriverRunOutput{Conversation: assistantReply("finished", in.Conversation), TokenCount: 7, StopReason: agent.StopReasonComplete}, nil
 	})
 
-	result, err := runPhaseOnDriver(context.Background(), h.input(), host)
+	result, err := RunPhaseOnDriver(context.Background(), h.input(), host)
 	if err != nil {
-		t.Fatalf("runPhaseOnDriver() error = %v", err)
+		t.Fatalf("RunPhaseOnDriver() error = %v", err)
 	}
 	if result.Reply != "finished" || result.TokenCount != 7 || result.StopReason != agent.StopReasonComplete {
 		t.Fatalf("result = reply %q tokens %d stop %q, want finished/7/complete", result.Reply, result.TokenCount, result.StopReason)
@@ -191,7 +237,7 @@ func TestRunPhaseOnDriverWaitsForBackgroundChild(t *testing.T) {
 
 	returned := make(chan error, 1)
 	go func() {
-		_, err := runPhaseOnDriver(context.Background(), h.input(), host)
+		_, err := RunPhaseOnDriver(context.Background(), h.input(), host)
 		returned <- err
 	}()
 
@@ -206,7 +252,7 @@ func TestRunPhaseOnDriverWaitsForBackgroundChild(t *testing.T) {
 	select {
 	case err := <-returned:
 		if err != nil {
-			t.Fatalf("runPhaseOnDriver() error = %v", err)
+			t.Fatalf("RunPhaseOnDriver() error = %v", err)
 		}
 	case <-time.After(phaseDriverTestTimeout):
 		t.Fatal("phase did not return after the child's result was delivered")
@@ -225,9 +271,9 @@ func TestRunPhaseOnDriverBudgetExhaustionFailsPhase(t *testing.T) {
 		h.bg.addPending("a")
 		return agent.DriverRunOutput{Conversation: assistantReply("launched a", in.Conversation), TokenCount: 10}, nil
 	})
-	host.maxTokensPerEpisode = 10
+	host.MaxTokensPerEpisode = 10
 
-	_, err := runPhaseOnDriver(context.Background(), h.input(), host)
+	_, err := RunPhaseOnDriver(context.Background(), h.input(), host)
 	if !errors.Is(err, agent.ErrEpisodeBudgetExhausted) {
 		t.Fatalf("error = %v, want ErrEpisodeBudgetExhausted", err)
 	}
@@ -254,7 +300,7 @@ func TestRunPhaseOnDriverCancellationShutsDownBeforeClose(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	errCh := make(chan error, 1)
 	go func() {
-		_, err := runPhaseOnDriver(ctx, h.input(), host)
+		_, err := RunPhaseOnDriver(ctx, h.input(), host)
 		errCh <- err
 	}()
 	<-started
@@ -284,7 +330,7 @@ func TestRunPhaseOnDriverRunFailureFailsPhase(t *testing.T) {
 		return agent.DriverRunOutput{Conversation: in.Conversation}, boom
 	})
 
-	_, err := runPhaseOnDriver(context.Background(), h.input(), host)
+	_, err := RunPhaseOnDriver(context.Background(), h.input(), host)
 	if !errors.Is(err, boom) {
 		t.Fatalf("error = %v, want the run failure", err)
 	}
@@ -295,8 +341,8 @@ func TestRunPhaseOnDriverRequiresTrailingUserMessage(t *testing.T) {
 	h := &phaseHarness{bg: &phaseBackground{}}
 	in := h.input()
 	in.Conversation = []agent.Message{{Role: agent.MessageRoleAssistant, Content: "hi"}}
-	if _, err := runPhaseOnDriver(context.Background(), in, h.host(nil)); err == nil {
-		t.Fatal("runPhaseOnDriver() succeeded, want an error")
+	if _, err := RunPhaseOnDriver(context.Background(), in, h.host(nil)); err == nil {
+		t.Fatal("RunPhaseOnDriver() succeeded, want an error")
 	}
 }
 

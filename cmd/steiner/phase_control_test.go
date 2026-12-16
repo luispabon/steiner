@@ -5,11 +5,8 @@ import (
 	"errors"
 	"io"
 	"slices"
-	"strings"
 	"sync"
-	"sync/atomic"
 	"testing"
-	"time"
 
 	"github.com/spf13/cobra"
 
@@ -21,126 +18,78 @@ import (
 	"github.com/luispabon/steiner/internal/tui"
 )
 
-type recordingCanceller struct {
-	mu    sync.Mutex
-	calls []string
+// cliPhaseBackground is a BackgroundAgents fake for the retained CLI phase
+// driver integration tests.
+type cliPhaseBackground struct {
+	mu      sync.Mutex
+	pending []agent.PendingSubAgent
 }
 
-func (c *recordingCanceller) CancelAgent(id string, _ bool) error {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.calls = append(c.calls, "agent:"+id)
-	return nil
+func (b *cliPhaseBackground) addPending(id string) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.pending = append(b.pending, agent.PendingSubAgent{AgentID: id, AgentType: "code", State: agent.SubAgentRunning})
 }
 
-func (c *recordingCanceller) CancelAll() error {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.calls = append(c.calls, "all")
-	return nil
+func (b *cliPhaseBackground) Pending() []agent.PendingSubAgent {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return slices.Clone(b.pending)
 }
 
-func TestPhaseControlRoutesToDriverAndSupervisor(t *testing.T) {
-	h := &phaseHarness{bg: &phaseBackground{}}
-	canceller := &recordingCanceller{}
-	var ctl oneshot.PhaseControl
-	registered := make(chan struct{})
-	released := make(chan struct{})
-	prompts := make(chan string, 4)
-	var runs atomic.Int32
-	host := h.host(func(ctx context.Context, in agent.DriverRunInput) (agent.DriverRunOutput, error) {
-		prompts <- in.Conversation[len(in.Conversation)-1].Content
-		n := runs.Add(1)
-		if n == 1 {
-			<-ctx.Done()
-		}
-		if n == 2 {
-			h.bg.MarkDelivered([]string{"call-a1"})
-		}
-		return agent.DriverRunOutput{Conversation: assistantReply("done", in.Conversation)}, nil
+func (b *cliPhaseBackground) HasPending() bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return len(b.pending) > 0
+}
+
+func (b *cliPhaseBackground) MarkDelivered(ids []string) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.pending = slices.DeleteFunc(b.pending, func(p agent.PendingSubAgent) bool {
+		return slices.Contains(ids, "call-"+p.AgentID)
 	})
-	host.canceller = canceller
-	in := h.input()
-	in.RegisterControl = func(pc oneshot.PhaseControl) func() {
-		ctl = pc
-		close(registered)
-		return func() { close(released) }
-	}
-
-	done := make(chan error, 1)
-	go func() {
-		_, err := runPhaseOnDriver(context.Background(), in, host)
-		done <- err
-	}()
-	<-registered
-	if got := <-prompts; got != "do the phase" {
-		t.Fatalf("first prompt = %q", got)
-	}
-	if err := ctl.CancelAgent("a1", true); err != nil {
-		t.Fatalf("CancelAgent: %v", err)
-	}
-	if err := ctl.CancelAll(); err != nil {
-		t.Fatalf("CancelAll: %v", err)
-	}
-	if want := []string{"agent:a1", "all"}; !slices.Equal(canceller.calls, want) {
-		t.Fatalf("canceller calls = %v, want %v", canceller.calls, want)
-	}
-
-	// A pending agent keeps the stopped driver held so the phase stays open for the next prompt.
-	h.bg.addPending("a1")
-	ctl.StopTurn()
-	ctl.Submit("next", nil)
-	select {
-	case got := <-prompts:
-		if !strings.HasSuffix(got, "next") {
-			t.Fatalf("second prompt = %q, want the submitted text", got)
-		}
-	case <-time.After(phaseDriverTestTimeout):
-		t.Fatal("submitted prompt never reached the phase driver")
-	}
-	select {
-	case err := <-done:
-		if err != nil {
-			t.Fatalf("phase error = %v", err)
-		}
-	case <-time.After(phaseDriverTestTimeout):
-		t.Fatal("phase did not finish")
-	}
-	select {
-	case <-released:
-	default:
-		t.Fatal("control was not released when the phase ended")
-	}
-	if slices.Index(h.snapshotOrder(), "save") < 0 {
-		t.Fatalf("order = %v, want a final save before release", h.snapshotOrder())
-	}
 }
 
-func TestPhaseControlWithoutSupervisorRefusesCancellation(t *testing.T) {
-	ctl := phaseControl{}
-	if err := ctl.CancelAll(); err == nil {
-		t.Fatal("CancelAll error = nil")
-	}
-	if err := ctl.CancelAgent("a", false); err == nil {
-		t.Fatal("CancelAgent error = nil")
+func (b *cliPhaseBackground) Ledger() []agent.SubAgentLedgerEntry { return nil }
+
+// cliPhaseHost builds a PhaseDriverHost backed by the real CLI run record for
+// the retained CLI phase driver integration tests.
+func cliPhaseHost(bg agent.BackgroundAgents, run agent.DriverRunFunc) interactive.PhaseDriverHost {
+	rec := &driverRunRecord{}
+	return interactive.PhaseDriverHost{
+		Run: func(ctx context.Context, in agent.DriverRunInput) (agent.DriverRunOutput, error) {
+			out, err := run(ctx, in)
+			rec.record(runResult{TokenCount: out.TokenCount, StopReason: out.StopReason}, err)
+			return out, err
+		},
+		SetRunFailure: func(f func(error)) { rec.onFailure = f },
+		RunFailure:    rec.runFailure,
+		RunTotals:     rec.totals,
+		Background:    bg,
+		Shutdown:      func(context.Context, delegation.CancelCause) {},
 	}
 }
 
 func TestQuitJoinsTUIOneshotAndShutsPhaseDownBeforePrune(t *testing.T) {
 	stubTeaProgram(t)
 	var order orderLog
-	h := &phaseHarness{bg: &phaseBackground{}}
 	started := make(chan struct{})
-	host := h.host(func(ctx context.Context, in agent.DriverRunInput) (agent.DriverRunOutput, error) {
+	host := cliPhaseHost(&cliPhaseBackground{}, func(ctx context.Context, in agent.DriverRunInput) (agent.DriverRunOutput, error) {
 		close(started)
 		<-ctx.Done()
 		return agent.DriverRunOutput{Conversation: in.Conversation}, ctx.Err()
 	})
-	host.shutdown = func(context.Context, delegation.CancelCause) { order.add("phase-shutdown") }
-	in := h.input()
-	in.Session.Save = func(context.Context, agent.DriverSnapshot) error {
-		order.add("phase-save")
-		return nil
+	host.Shutdown = func(context.Context, delegation.CancelCause) { order.add("phase-shutdown") }
+	in := oneshot.PhaseRunInput{
+		Conversation: []agent.Message{{Role: agent.MessageRoleUser, Content: "do the phase"}},
+		Session: oneshot.PhaseSession{
+			ID: "phase-session",
+			Save: func(context.Context, agent.DriverSnapshot) error {
+				order.add("phase-save")
+				return nil
+			},
+		},
 	}
 
 	sess, err := interactive.NewSession(interactive.Dependencies{})
@@ -148,7 +97,7 @@ func TestQuitJoinsTUIOneshotAndShutsPhaseDownBeforePrune(t *testing.T) {
 		t.Fatalf("NewSession: %v", err)
 	}
 	sess.RunBackground(func(ctx context.Context) {
-		_, runErr := runPhaseOnDriver(ctx, in, host)
+		_, runErr := interactive.RunPhaseOnDriver(ctx, in, host)
 		if !errors.Is(runErr, context.Canceled) {
 			t.Errorf("phase error = %v, want context.Canceled", runErr)
 		}

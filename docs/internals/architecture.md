@@ -12,7 +12,7 @@ How Steiner's packages fit together and how one turn moves through them. Topic d
 | interactive | `runInteractiveMode` (`interactive.go`) | `interactive.Session.driverRun` (`driver_run.go`) → `sessionRunner.Run` (`interactive_session.go`) → `cliRunner.RunWithHooks` → `cliRunner.run` → `Runner.Run` |
 | headless host | `buildSessionHost` (`session_host.go`) | the interactive chain from `interactive.Session.driverRun` (`driver_run.go`) |
 | ACP | `runACPCommand` (`acp.go`) | `acpSessionFactory.Build` calls `buildSessionHost` (`session_host.go`), then the headless host chain |
-| oneshot | `runOneshotTask`, `runOneshotResume` (`cmd_oneshot.go`) | `oneshot` orchestrator → `phaseRunner.RunPhase` → `agent.NewConversationDriver` (`internal/agent/conversation_driver.go`, called from `phase_driver.go`) → `cliRunner.driverRun` (`runner_driver.go`) → `cliRunner.run` → `Runner.Run` |
+| oneshot | `runOneshotTask`, `runOneshotResume` (`cmd_oneshot.go`) | `oneshot` orchestrator → `phaseRunner.RunPhase` → `agent.NewConversationDriver` (`internal/agent/conversation_driver.go`, called from `internal/interactive/phase_driver.go`) → `cliRunner.driverRun` (`runner_driver.go`) → `cliRunner.run` → `Runner.Run` |
 
 `buildRuntimeFromOptions` (`runtime_build.go`) is the options-driven runtime constructor. `runtimeOptions` supplies the project root and work directory, extra tool roots, extra MCP servers, a project trust override, builtin `Env` hooks, the base event sink, thread and resume session IDs, and the opt-out switches `HandleRunSignals`, `ConfigureGlobalLogger` and `NoteGlobalResume`. `defaultBuildRuntime` (`runtime.go`) calls `buildRuntimeWithRoots`, sandbox callers use `buildRuntimeWithOptions` with `runtimeBuildOptions`, and both wrap `buildRuntimeCore`; `buildRuntimeWithOptions` passes the three switches as true.
 
@@ -27,7 +27,7 @@ How Steiner's packages fit together and how one turn moves through them. Topic d
 | Layer | Packages | Key internal imports |
 |---|---|---|
 | Composition | `cmd/steiner` | `acp`, `agent`, `interactive`, `oneshot`, `provider`, `session`, `tool`, `tui` |
-| Orchestration | `interactive`, `oneshot`, `delegation` | interactive: `agent`, `delegation`, `session`, `prompt`, `tool`. oneshot: `agent`, `session`, `fsatomic`, `tool`. delegation: `agent`, `advisor`, `prompt`, `provider`, `tool` |
+| Orchestration | `interactive`, `oneshot`, `delegation` | interactive: `agent`, `delegation`, `oneshot`, `session`, `prompt`, `tool`. oneshot: `agent`, `session`, `fsatomic`, `tool`. delegation: `agent`, `advisor`, `prompt`, `provider`, `tool` |
 | Turn loop | `agent` | `config`, `diagnostics`, `output`, `prompt`, `provider`, `tool`, `tool/builtin`, `usagestats` |
 | Context | `prompt` | `config`, `provider`, `skill` |
 | Transport | `provider` | `config`, `diagnostics`, `metadata`, `oauth`, `quota`, `usagestats` |
