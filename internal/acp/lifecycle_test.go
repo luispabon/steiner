@@ -543,12 +543,19 @@ func TestLifecyclePromptAfterFailedCloseReturnsError(t *testing.T) {
 	_, err = client.CloseSession(ctx, sdk.CloseSessionRequest{SessionId: sdk.SessionId(id)})
 	requireProtocolError(t, "close host error", err, -32603)
 
-	_, err = client.Prompt(ctx, sdk.PromptRequest{SessionId: sdk.SessionId(id), Prompt: []sdk.ContentBlock{sdk.TextBlock("hello")}})
-	reqErr := protocolRequestError(t, "prompt after failed close", err, -32603)
-	data, _ := reqErr.Data.(map[string]any)
-	message, _ := data["error"].(string)
-	if !strings.Contains(message, "failed to close") || !strings.Contains(message, "close the session again") {
-		t.Errorf("prompt after failed close error data = %q, want close failure guidance", message)
+	for _, tc := range []struct{ name, text string }{
+		{name: "normal prompt", text: "hello"},
+		{name: "control command", text: "/stop"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := client.Prompt(ctx, sdk.PromptRequest{SessionId: sdk.SessionId(id), Prompt: []sdk.ContentBlock{sdk.TextBlock(tc.text)}})
+			reqErr := protocolRequestError(t, tc.name+" after failed close", err, -32603)
+			data, _ := reqErr.Data.(map[string]any)
+			message, _ := data["error"].(string)
+			if !strings.Contains(message, "failed to close") || !strings.Contains(message, "close the session again") {
+				t.Errorf("%s after failed close error data = %q, want close failure guidance", tc.name, message)
+			}
+		})
 	}
 
 	host.closeErr = nil

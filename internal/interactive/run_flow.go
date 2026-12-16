@@ -12,11 +12,13 @@ import (
 
 // submitPrompt handles a user-submitted prompt during an interactive session.
 // It computes the skill blocks and queues the prompt on the conversation driver,
-// which owns the conversation and starts the run. History and, for a session's
-// first prompt, the title are recorded only once the driver accepts the prompt,
-// so a refused submission leaves both untouched. It reports whether the driver
-// queued the prompt, so Handle can refuse a correlated submission its host
-// tracks.
+// which owns the conversation and starts the run. A session's first prompt
+// records its title before the driver takes the prompt, because the driver's
+// first save runs as soon as it starts, and a refused submission resets the
+// title this call set. History is recorded only once the driver accepts the
+// prompt, so a refused submission leaves it untouched. It reports whether the
+// driver queued the prompt, so Handle can refuse a correlated submission its
+// host tracks.
 func (s *Session) submitPrompt(ctx context.Context, a SubmitPrompt) bool {
 	if a.SubmissionID != "" && a.Text == "" && len(a.Images) == 0 {
 		return false
@@ -48,7 +50,12 @@ func (s *Session) submitPrompt(ctx context.Context, a SubmitPrompt) bool {
 	s.retireImageRecoveriesLocked(a.RetiredImageRecoveryIDs)
 	firstPromptTitle := ""
 	if s.deps.SessionStore != nil && len(s.conversation) == 0 && s.sessionTitle == "" {
-		firstPromptTitle = session.TitleFromPrompt(a.Text)
+		// The driver's first save runs as soon as it takes the prompt, so the
+		// title has to be in place before Submit, not after it returns.
+		if title := session.TitleFromPrompt(a.Text); title != "" {
+			firstPromptTitle = title
+			s.sessionTitle = title
+		}
 	}
 	s.driverAdmissions++
 	admissionHook := s.submitAdmissionHook
@@ -59,14 +66,14 @@ func (s *Session) submitPrompt(ctx context.Context, a SubmitPrompt) bool {
 		s.mu.Unlock()
 	}()
 	accepted := drv.Submit(a.Text, a.Images, agent.SubmitMeta{SkillBlocks: blocks, SubmissionID: a.SubmissionID})
-	if accepted {
-		if firstPromptTitle != "" {
-			s.mu.Lock()
-			if s.sessionTitle == "" {
-				s.sessionTitle = firstPromptTitle
-			}
-			s.mu.Unlock()
+	if !accepted && firstPromptTitle != "" {
+		s.mu.Lock()
+		if s.sessionTitle == firstPromptTitle {
+			s.sessionTitle = ""
 		}
+		s.mu.Unlock()
+	}
+	if accepted {
 		s.recordHistory(a.Text)
 	}
 	if admissionHook != nil {

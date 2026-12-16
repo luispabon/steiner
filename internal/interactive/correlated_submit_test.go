@@ -3,10 +3,12 @@ package interactive
 import (
 	"context"
 	"errors"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/luispabon/steiner/internal/agent"
+	"github.com/luispabon/steiner/internal/session"
 )
 
 func TestSubmitPromptCorrelatedEmptyPromptIsRejected(t *testing.T) {
@@ -139,5 +141,62 @@ func TestSubmitPromptCorrelatedClosedDriverIsRejected(t *testing.T) {
 	}
 	if err := s.Handle(context.Background(), SubmitPrompt{Text: "untracked prompt"}); err != nil {
 		t.Fatalf("SubmitPrompt(untracked) = %v, want nil", err)
+	}
+}
+
+// firstSaveStore records the title of the first Save of each session, so a
+// test can tell what a run's initial save persisted.
+type firstSaveStore struct {
+	*mockSessionStore
+	mu     sync.Mutex
+	titles map[string]string
+}
+
+func newFirstSaveStore() *firstSaveStore {
+	return &firstSaveStore{mockSessionStore: newMockSessionStore(), titles: make(map[string]string)}
+}
+
+func (s *firstSaveStore) Save(sess session.Session) error {
+	s.mu.Lock()
+	if _, seen := s.titles[sess.ID]; !seen {
+		s.titles[sess.ID] = sess.Title
+	}
+	s.mu.Unlock()
+	return s.mockSessionStore.Save(sess)
+}
+
+func (s *firstSaveStore) firstTitle(id string) (string, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	title, ok := s.titles[id]
+	return title, ok
+}
+
+func TestSubmitPromptAcceptedTitleVisibleToFirstSave(t *testing.T) {
+	t.Parallel()
+	store := newFirstSaveStore()
+	var recorded []string
+	s := testNewSession(t, Dependencies{
+		SessionStore: store,
+		HistoryWriter: &recordingHistoryWriter{recordFn: func(prompt string) error {
+			recorded = append(recorded, prompt)
+			return nil
+		}},
+	})
+	s.SetRunner(&inputRunner{run: func(_ context.Context, in RunInput) (RunResult, error) {
+		return withAnswer(in, "done"), nil
+	}})
+
+	submitAndWait(t, s, "first prompt", nil)
+
+	title, saved := store.firstTitle(s.SessionID())
+	if !saved {
+		t.Fatal("first prompt was not saved")
+	}
+	if want := session.TitleFromPrompt("first prompt"); title != want {
+		t.Fatalf("first save title = %q, want %q", title, want)
+	}
+	if len(recorded) != 1 || recorded[0] != "first prompt" {
+		t.Fatalf("history recorded %v, want the accepted prompt only", recorded)
 	}
 }
