@@ -2,6 +2,10 @@ package filelock
 
 import (
 	"errors"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -52,6 +56,87 @@ func TestReleaseFuncDiscardsReleaseError(t *testing.T) {
 
 	if handle.releases != 1 {
 		t.Errorf("releases = %d, want 1: the closure must still attempt the release", handle.releases)
+	}
+}
+
+// TestReleaseReturnsUnlockErrorAndSecondReleaseIsNil pins that a failing
+// unlock is reported from Release, runs once, and stays no-op on the second
+// call.
+func TestReleaseReturnsUnlockErrorAndSecondReleaseIsNil(t *testing.T) {
+	file, err := os.OpenFile(filepath.Join(t.TempDir(), "index.json.lock"), os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		t.Fatalf("open lock file: %v", err)
+	}
+	unlockErr := errors.New("unlock failed")
+	unlocks := 0
+	lock := &Lock{
+		file: file,
+		unlock: func() error {
+			unlocks++
+			return unlockErr
+		},
+	}
+
+	err = lock.Release()
+	if !errors.Is(err, unlockErr) {
+		t.Errorf("Release() error = %v, want it to wrap %v", err, unlockErr)
+	}
+	if err != nil && !strings.HasPrefix(err.Error(), "unlock lock file: ") {
+		t.Errorf("Release() error = %q, want the \"unlock lock file: \" prefix", err)
+	}
+	if unlocks != 1 {
+		t.Errorf("unlock calls = %d, want 1", unlocks)
+	}
+
+	if err := lock.Release(); err != nil {
+		t.Errorf("second Release() error = %v, want nil", err)
+	}
+	if unlocks != 1 {
+		t.Errorf("unlock calls after the second Release = %d, want 1", unlocks)
+	}
+}
+
+// TestReleaseReportsCloseErrorBeforeUnlockError pins the current precedence:
+// when both the close and the unlock fail, Release reports only the close
+// failure and does not join the unlock failure.
+func TestReleaseReportsCloseErrorBeforeUnlockError(t *testing.T) {
+	file, err := os.OpenFile(filepath.Join(t.TempDir(), "index.json.lock"), os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		t.Fatalf("open lock file: %v", err)
+	}
+	// Closing now makes the Release close fail on every platform.
+	if err := file.Close(); err != nil {
+		t.Fatalf("close lock file: %v", err)
+	}
+	unlockErr := errors.New("unlock failed")
+	unlocks := 0
+	lock := &Lock{
+		file: file,
+		unlock: func() error {
+			unlocks++
+			return unlockErr
+		},
+	}
+
+	err = lock.Release()
+	if !errors.Is(err, fs.ErrClosed) {
+		t.Errorf("Release() error = %v, want it to wrap fs.ErrClosed", err)
+	}
+	if errors.Is(err, unlockErr) {
+		t.Errorf("Release() error = %v, want only the close failure: the unlock failure is not joined", err)
+	}
+	if err != nil && !strings.HasPrefix(err.Error(), "close lock file: ") {
+		t.Errorf("Release() error = %q, want the \"close lock file: \" prefix", err)
+	}
+	if unlocks != 1 {
+		t.Errorf("unlock calls = %d, want 1: Release still attempts the unlock after the close fails", unlocks)
+	}
+
+	if err := lock.Release(); err != nil {
+		t.Errorf("second Release() error = %v, want nil", err)
+	}
+	if unlocks != 1 {
+		t.Errorf("unlock calls after the second Release = %d, want 1", unlocks)
 	}
 }
 
