@@ -46,35 +46,46 @@ func (r *AuthResolver) loadOrRefresh(store *TokenStore, file tokenFile, conf *oa
 			return token, stamp, persisted, nil
 		}
 
-		refreshed, err := refreshToken(ctx, conf, httpClient, token)
+		refreshed, refreshedStamp, didSave, err := r.refreshAndSave(ctx, store, file, conf, httpClient, token, stamp)
 		if err != nil {
-			return nil, fileStamp{}, false, err
+			return refreshed, refreshedStamp, false, err
 		}
-		if !tokenValid(refreshed, r.clock()) {
-			// Another round cannot help an already-expired answer. The token is kept
-			// like an unsaved one, because its rotated refresh token is the only
-			// credential this process has left.
-			return refreshed, stamp, false, errRefreshedTokenInvalid
-		}
-
-		// The save is skipped when the file is gone, but a removal racing the write
-		// can still be overwritten: writers that do not take the token lock are
-		// not excluded.
-		// Any other stat failure also skips the save and keeps the refreshed token
-		// in memory, since returning nil would leave the process presenting the
-		// refresh token the endpoint has just invalidated.
-		if _, err := file.stat(); err != nil {
-			if errors.Is(err, fs.ErrNotExist) {
-				return nil, fileStamp{}, false, ErrNoToken
-			}
-			return refreshed, stamp, false, statError(err)
-		}
-		if err := store.Save(refreshed); err != nil {
-			return refreshed, stamp, false, fmt.Errorf("save refreshed token: %w", err)
-		}
-		saved = true
+		saved = didSave
 	}
 	return nil, fileStamp{}, false, errTokenFileUnstable
+}
+
+// refreshAndSave exchanges token's refresh token for a fresh one and saves it.
+// The bool reports whether the save completed, not whether the token is
+// caller-visible on disk.
+func (r *AuthResolver) refreshAndSave(ctx context.Context, store *TokenStore, file tokenFile, conf *oauth2.Config, httpClient *http.Client, token *oauth2.Token, stamp fileStamp) (*oauth2.Token, fileStamp, bool, error) {
+	refreshed, err := refreshToken(ctx, conf, httpClient, token)
+	if err != nil {
+		return nil, fileStamp{}, false, err
+	}
+	if !tokenValid(refreshed, r.clock()) {
+		// Another round cannot help an already-expired answer. The token is kept
+		// like an unsaved one, because its rotated refresh token is the only
+		// credential this process has left.
+		return refreshed, stamp, false, errRefreshedTokenInvalid
+	}
+
+	// The save is skipped when the file is gone, but a removal racing the write
+	// can still be overwritten: writers that do not take the token lock are
+	// not excluded.
+	// Any other stat failure also skips the save and keeps the refreshed token
+	// in memory, since returning nil would leave the process presenting the
+	// refresh token the endpoint has just invalidated.
+	if _, err := file.stat(); err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil, fileStamp{}, false, ErrNoToken
+		}
+		return refreshed, stamp, false, statError(err)
+	}
+	if err := store.Save(refreshed); err != nil {
+		return refreshed, stamp, false, fmt.Errorf("save refreshed token: %w", err)
+	}
+	return refreshed, stamp, true, nil
 }
 
 // currentToken returns the credential to use: retained while the file still

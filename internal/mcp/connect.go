@@ -137,7 +137,18 @@ func Connect(ctx context.Context, cfg config.MCPConfig, limits config.LimitsConf
 			Headers:   srv.Headers,
 		}
 		m.connectWG.Add(1)
-		go m.connectServer(spec, srv, transport, limits, wrap, release, warnFn, infoFn, stderr, onStateChange)
+		go m.connectServer(connectServerParams{
+			spec:          spec,
+			srv:           srv,
+			transport:     transport,
+			limits:        limits,
+			wrap:          wrap,
+			release:       release,
+			warnFn:        warnFn,
+			infoFn:        infoFn,
+			stderr:        stderr,
+			onStateChange: onStateChange,
+		})
 	}
 
 	return m

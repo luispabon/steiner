@@ -80,15 +80,29 @@ func (s *syncWriter) Write(p []byte) (int, error) {
 	return s.w.Write(p)
 }
 
+// connectServerParams groups connectServer's parameters.
+type connectServerParams struct {
+	spec          ServerSpec
+	srv           config.MCPServerConfig
+	transport     string
+	limits        config.LimitsConfig
+	wrap          WrapFn
+	release       ReleaseFn
+	warnFn        func(string)
+	infoFn        func(string)
+	stderr        io.Writer
+	onStateChange func()
+}
+
 // connectServer runs one server's connection attempt: handshake, tool list,
 // and def creation, all bounded by the server's ConnectTimeout, then records
 // the final state under the manager mutex and reports the transition. limits is
 // captured into each tool definition so per-call output bounds and timeouts
 // apply (D19).
-func (m *Manager) connectServer(spec ServerSpec, srv config.MCPServerConfig, transport string, limits config.LimitsConfig, wrap WrapFn, release ReleaseFn, warnFn, infoFn func(string), stderr io.Writer, onStateChange func()) {
+func (m *Manager) connectServer(p connectServerParams) {
 	defer m.connectWG.Done()
 
-	timeout := time.Duration(srv.ConnectTimeout.Duration())
+	timeout := time.Duration(p.srv.ConnectTimeout.Duration())
 	if timeout <= 0 {
 		timeout = DefaultConnectTimeout
 	}
@@ -97,9 +111,9 @@ func (m *Manager) connectServer(spec ServerSpec, srv config.MCPServerConfig, tra
 	// timeout-bounded one, because the stdio transport binds the server process
 	// to the context it was started with: cancelling it after a successful
 	// connect would kill the session.
-	session, err := connectSession(m.ctx, spec, wrap, SessionOptions{
-		Release:    release,
-		Stderr:     stderr,
+	session, err := connectSession(m.ctx, p.spec, p.wrap, SessionOptions{
+		Release:    p.release,
+		Stderr:     p.stderr,
 		Timeout:    timeout,
 		ManagerCtx: m.ctx,
 		OnStatus: func(report StatusReport) {
@@ -107,18 +121,18 @@ func (m *Manager) connectServer(spec ServerSpec, srv config.MCPServerConfig, tra
 			// Runs on the session's reconnect worker goroutine, outside the session
 			// mutex; updateServerStatus drops a report that a newer transition
 			// already superseded.
-			m.updateServerStatus(spec.Name, report, onStateChange)
+			m.updateServerStatus(p.spec.Name, report, p.onStateChange)
 		},
 	})
 	if err != nil {
-		warnFn(fmt.Sprintf("MCP server %q failed to connect: %v", spec.Name, err))
-		m.setServerState(ServerState{Name: spec.Name, Status: ServerStatusFailed, Transport: transport, Err: err.Error()})
-		onStateChange()
+		p.warnFn(fmt.Sprintf("MCP server %q failed to connect: %v", p.spec.Name, err))
+		m.setServerState(ServerState{Name: p.spec.Name, Status: ServerStatusFailed, Transport: p.transport, Err: err.Error()})
+		p.onStateChange()
 		return
 	}
 
 	// A successful connect is informational, not a warning.
-	infoFn(fmt.Sprintf("MCP server %q connected (protocol %s, %d tools)", spec.Name, session.ProtocolVersion(), len(session.Tools())))
+	p.infoFn(fmt.Sprintf("MCP server %q connected (protocol %s, %d tools)", p.spec.Name, session.ProtocolVersion(), len(session.Tools())))
 
 	// Publish the session, its tool defs, and the connected state in one
 	// critical section guarded by the manager context (Close cancels it under
@@ -133,9 +147,17 @@ func (m *Manager) connectServer(spec ServerSpec, srv config.MCPServerConfig, tra
 		_ = session.Close() // best-effort teardown of a session born during Close
 		return
 	}
+	m.registerConnectedToolsLocked(p, session)
+	m.mu.Unlock()
+	p.onStateChange()
+}
+
+// registerConnectedToolsLocked publishes a connected session, registers its
+// tool definitions, and records the connected state. Callers must hold m.mu.
+func (m *Manager) registerConnectedToolsLocked(p connectServerParams, session *Session) {
 	var toolNames []string
 	var advertisedTools []AdvertisedTool
-	if srv.Approval == "deny" {
+	if p.srv.Approval == "deny" {
 		// Denial is final (D4): connect and discover, but register no tools
 		// and record every advertised tool as denied in advertised order.
 		for _, t := range session.Tools() {
@@ -143,28 +165,26 @@ func (m *Manager) connectServer(spec ServerSpec, srv config.MCPServerConfig, tra
 		}
 	} else {
 		var passing []*mcpsdk.Tool
-		advertisedTools, passing = filterTools(session.Tools(), srv, spec.Name, warnFn)
+		advertisedTools, passing = filterTools(session.Tools(), p.srv, p.spec.Name, p.warnFn)
 		for _, t := range passing {
 			if size, tooLarge := schemaTooLarge(t.InputSchema); tooLarge {
-				warnFn(fmt.Sprintf("MCP server %q tool %q skipped: input schema is %d bytes (limit %d) or unmarshalable", spec.Name, t.Name, size, maxInputSchemaBytes))
+				p.warnFn(fmt.Sprintf("MCP server %q tool %q skipped: input schema is %d bytes (limit %d) or unmarshalable", p.spec.Name, t.Name, size, maxInputSchemaBytes))
 				continue
 			}
-			def := mcpToolDef(session, t, func() tool.ApprovalResponder { return m.currentApprover() }, m.currentPlanMode, srv, limits)
+			def := mcpToolDef(session, t, func() tool.ApprovalResponder { return m.currentApprover() }, m.currentPlanMode, p.srv, p.limits)
 			m.defs = append(m.defs, def)
 			toolNames = append(toolNames, t.Name)
 		}
 	}
 	m.sessions = append(m.sessions, session)
 	m.setServerStateLocked(ServerState{
-		Name:            spec.Name,
+		Name:            p.spec.Name,
 		Status:          ServerStatusConnected,
-		Transport:       transport,
+		Transport:       p.transport,
 		Tools:           toolNames,
 		AdvertisedTools: advertisedTools,
 		ProtocolVersion: session.ProtocolVersion(),
 	})
-	m.mu.Unlock()
-	onStateChange()
 }
 
 // updateServerStatus applies one reconnect status report in place, preserving
