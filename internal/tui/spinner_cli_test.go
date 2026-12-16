@@ -1,17 +1,27 @@
-package main
+package tui
 
 import (
 	"bytes"
+	"image/color"
 	"os"
 	"runtime"
 	"strings"
 	"testing"
 	"time"
+
+	"charm.land/lipgloss/v2"
+
+	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/tui/theme"
 )
+
+func cliSpinnerTestAccent() color.Color {
+	return lipgloss.Color(theme.AccentPresets["amber"])
+}
 
 func TestSpinner_NonTTY_StaticLine(t *testing.T) {
 	var buf bytes.Buffer
-	sp := NewSpinner(&buf, "Downloading…")
+	sp := NewCLISpinner(&buf, "Downloading…", cliSpinnerTestAccent())
 	sp.Start()
 	sp.Stop(true, "done")
 
@@ -29,7 +39,7 @@ func TestSpinner_NonTTY_StaticLine(t *testing.T) {
 
 func TestSpinner_NonTTY_Failure(t *testing.T) {
 	var buf bytes.Buffer
-	sp := NewSpinner(&buf, "Working…")
+	sp := NewCLISpinner(&buf, "Working…", cliSpinnerTestAccent())
 	sp.Start()
 	sp.Stop(false, "failed: network error")
 
@@ -41,8 +51,8 @@ func TestSpinner_NonTTY_Failure(t *testing.T) {
 
 func TestSpinner_StopWithoutStart(t *testing.T) {
 	var buf bytes.Buffer
-	sp := NewSpinner(&buf, "label")
-	// Call Stop without Start — must not panic.
+	sp := NewCLISpinner(&buf, "label", cliSpinnerTestAccent())
+	// Call Stop without Start; must not panic.
 	sp.Stop(true, "done")
 	// Output should be empty (no Start call).
 	if buf.Len() != 0 {
@@ -52,7 +62,7 @@ func TestSpinner_StopWithoutStart(t *testing.T) {
 
 func TestSpinner_DoubleStart(t *testing.T) {
 	var buf bytes.Buffer
-	sp := NewSpinner(&buf, "label")
+	sp := NewCLISpinner(&buf, "label", cliSpinnerTestAccent())
 	sp.Start()
 	sp.Start() // second Start must be no-op
 	sp.Stop(true, "done")
@@ -80,11 +90,11 @@ func TestSpinner_ImmediateStop_TTY(t *testing.T) {
 	}
 	defer func() { _ = f.Close() }()
 
-	if !isTTY(f) {
+	if !output.SupportsANSI(f) {
 		t.Fatal("test writer is not detected as a TTY; cannot exercise the TTY path")
 	}
 
-	sp := NewSpinner(f, "test")
+	sp := NewCLISpinner(f, "test", cliSpinnerTestAccent())
 	start := time.Now()
 	sp.Start()
 	sp.Stop(true, "ok")

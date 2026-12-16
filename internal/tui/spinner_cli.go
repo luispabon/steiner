@@ -1,7 +1,8 @@
-package main
+package tui
 
 import (
 	"fmt"
+	"image/color"
 	"io"
 	"sync"
 	"time"
@@ -10,10 +11,11 @@ import (
 	"charm.land/lipgloss/v2"
 
 	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/tui/theme"
 )
 
-// Spinner wraps a bubbles spinner with a Start/Stop API and TTY auto-detection.
-type Spinner struct {
+// CLISpinner wraps a bubbles spinner with a Start/Stop API and TTY auto-detection.
+type CLISpinner struct {
 	w       io.Writer
 	label   string
 	style   lipgloss.Style
@@ -25,24 +27,23 @@ type Spinner struct {
 	started bool
 }
 
-// NewSpinner creates a new spinner that writes to w. label is displayed
+// NewCLISpinner creates a new spinner that writes to w. label is displayed
 // alongside the spinning animation.
-func NewSpinner(w io.Writer, label string) *Spinner {
-	accent := accentColor()
+func NewCLISpinner(w io.Writer, label string, accent color.Color) *CLISpinner {
 	style := lipgloss.NewStyle().Foreground(accent).Bold(true)
-	return &Spinner{
+	return &CLISpinner{
 		w:      w,
 		label:  label,
 		style:  style,
 		stopCh: make(chan struct{}),
 		doneCh: make(chan struct{}),
-		tty:    isTTY(w),
+		tty:    output.SupportsANSI(w),
 	}
 }
 
 // Start begins the spinner animation. In TTY mode it launches a background
 // goroutine. In non-TTY mode it writes a single static line.
-func (s *Spinner) Start() {
+func (s *CLISpinner) Start() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.started {
@@ -60,7 +61,7 @@ func (s *Spinner) Start() {
 
 // markStopped marks the spinner as no longer running, returning false if it
 // was already stopped.
-func (s *Spinner) markStopped() bool {
+func (s *CLISpinner) markStopped() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if !s.started {
@@ -72,7 +73,7 @@ func (s *Spinner) markStopped() bool {
 
 // Stop terminates the spinner and writes the final line. Call with success=true
 // for a checkmark, success=false for a cross mark.
-func (s *Spinner) Stop(success bool, final string) {
+func (s *CLISpinner) Stop(success bool, final string) {
 	if !s.markStopped() {
 		return
 	}
@@ -82,15 +83,15 @@ func (s *Spinner) Stop(success bool, final string) {
 		<-s.doneCh
 		s.ticker.Stop()
 		// Clear line and write final
-		mark := checkMark()
+		mark := cliCheckMark()
 		if !success {
-			mark = crossMark()
+			mark = cliCrossMark()
 		}
 		_, _ = fmt.Fprintf(s.w, "\r  \x1b[2K%s %s\n", mark, s.style.Render(final))
 	} else {
-		mark := checkMark()
+		mark := cliCheckMark()
 		if !success {
-			mark = crossMark()
+			mark = cliCrossMark()
 		}
 		_, _ = fmt.Fprintf(s.w, "  %s %s\n", mark, final)
 	}
@@ -99,7 +100,7 @@ func (s *Spinner) Stop(success bool, final string) {
 // Clear stops the spinner and clears the current line.
 // In TTY mode, it writes a clear escape sequence. In non-TTY mode it is a
 // no-op. Safe to call when not started.
-func (s *Spinner) Clear() {
+func (s *CLISpinner) Clear() {
 	if !s.markStopped() {
 		return
 	}
@@ -112,7 +113,7 @@ func (s *Spinner) Clear() {
 	}
 }
 
-func (s *Spinner) run() {
+func (s *CLISpinner) run() {
 	defer close(s.doneCh)
 	frames := spinner.Dot.Frames
 	idx := 0
@@ -129,8 +130,12 @@ func (s *Spinner) run() {
 	}
 }
 
-// isTTY checks whether w is connected to a terminal that supports ANSI.
-// Mirrors the logic from internal/output/plain.go (supportsANSI).
-func isTTY(w io.Writer) bool {
-	return output.SupportsANSI(w)
+// cliCheckMark returns a green check glyph styled with theme.Added.
+func cliCheckMark() string {
+	return lipgloss.NewStyle().Foreground(lipgloss.Color(theme.Added)).Render("✔")
+}
+
+// cliCrossMark returns a red cross glyph styled with theme.Removed.
+func cliCrossMark() string {
+	return lipgloss.NewStyle().Foreground(lipgloss.Color(theme.Removed)).Render("✗")
 }

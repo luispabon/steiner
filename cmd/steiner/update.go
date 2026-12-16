@@ -10,6 +10,7 @@ import (
 	"charm.land/lipgloss/v2"
 	"github.com/spf13/cobra"
 
+	"github.com/luispabon/steiner/internal/tui"
 	"github.com/luispabon/steiner/internal/tui/theme"
 	"github.com/luispabon/steiner/internal/update"
 )
@@ -73,7 +74,7 @@ func resolveUpdateTarget(cmd *cobra.Command, devFlag bool, args []string) (targe
 }
 
 func runUpdateCheck(cmd *cobra.Command, requestedChannel, targetVersion, token string) (bool, error) {
-	sp := NewSpinner(cmd.OutOrStdout(), "checking version")
+	sp := tui.NewCLISpinner(cmd.OutOrStdout(), "checking version", accentColor())
 	sp.Start()
 	latestVer, needsUpdate, err := checkFunc(cmd.Context(), version, "luispabon", "steiner", token, requestedChannel, targetVersion)
 	sp.Clear()
@@ -94,7 +95,7 @@ func runUpdateCheck(cmd *cobra.Command, requestedChannel, targetVersion, token s
 }
 
 func runUpdateApply(cmd *cobra.Command, requestedChannel, targetVersion, token string) error {
-	sp := NewSpinner(cmd.OutOrStdout(), "updating...")
+	sp := tui.NewCLISpinner(cmd.OutOrStdout(), "updating...", accentColor())
 	sp.Start()
 	_, err := applyFunc(cmd.Context(), version, "luispabon", "steiner", token, requestedChannel, targetVersion)
 	if err != nil {
