@@ -2,6 +2,8 @@ package output
 
 import (
 	"errors"
+	"reflect"
+	"sort"
 	"strings"
 	"testing"
 )
@@ -157,6 +159,296 @@ func TestRenderModelCallFinishedEventWithError(t *testing.T) {
 	seg := renderEvent(event)
 	if seg.Channel != ChannelError {
 		t.Fatalf("Channel = %q, want error", seg.Channel)
+	}
+}
+
+type eventRendererCoverage struct {
+	eventType string
+	payload   any
+	want      Segment
+}
+
+func TestEventRenderersCoverPayloadTypes(t *testing.T) {
+	fixtures := []eventRendererCoverage{
+		{
+			eventType: EventTypeRunStarted,
+			payload: RunStartedEvent{
+				Mode: "oneshot", Model: "gpt-4", Prompt: "analyze this", MaxTurns: 10, MaxTokens: 4096,
+			},
+			want: Segment{Channel: ChannelStatus, Label: "status", Text: "run started mode=oneshot model=gpt-4 prompt=analyze this turn_limit=10 token_limit=4096"},
+		},
+		{
+			eventType: EventTypeAssistantMessage,
+			payload:   AssistantMessageEvent{Turn: 1, Role: "assistant", Content: "Response text"},
+			want:      Segment{Channel: ChannelAssistant, Label: "assistant", Text: "turn=1 role=assistant content=Response text"},
+		},
+		{
+			eventType: EventTypeAssistantChunk,
+			payload:   AssistantChunkEvent{Turn: 1, Content: "chunk", Source: ChunkSourceAssistant},
+			want:      Segment{Channel: ChannelAssistant, Label: "assistant", Text: "turn=1 source=assistant chunk=chunk"},
+		},
+		{
+			eventType: EventTypeThinkingChunk,
+			payload:   ThinkingChunkEvent{Turn: 1, Content: "thinking text", Source: ChunkSourceAssistant},
+			want:      Segment{Channel: ChannelStatus, Label: "thinking", Text: "turn=1 source=assistant thinking=thinking text"},
+		},
+		{
+			eventType: EventTypeProviderDiagnostic,
+			payload: ProviderDiagnosticEvent{
+				Turn: 2, Severity: "warning", Kind: DiagnosticKindRetry, Message: "retrying request", Partial: true,
+			},
+			want: Segment{Channel: ChannelStatus, Label: "status", Text: "provider turn=2 warning partial=true message=retrying request"},
+		},
+		{
+			eventType: EventTypeContextReport,
+			payload:   ContextReportEvent{Title: "Context report", Content: "context report body", Display: "overlay"},
+			want:      Segment{Channel: ChannelAssistant, Label: "context", Text: "context report body"},
+		},
+		{
+			eventType: EventTypeModelCallStarted,
+			payload:   ModelCallStartedEvent{Turn: 2, Model: "gpt-4", MessageCount: 3},
+			want:      Segment{Channel: ChannelStatus, Label: "status", Text: "model turn=2 started messages=3 model=gpt-4"},
+		},
+		{
+			eventType: EventTypeModelCallFinished,
+			payload: ModelCallFinishedEvent{
+				Turn: 2, Model: "gpt-4", FinishReason: "stop", ToolCalls: 1, CompletionTokens: 20, PromptTokens: 120, CacheReadTokens: 80, CacheCreateTokens: 10,
+			},
+			want: Segment{Channel: ChannelStatus, Label: "status", Text: "model turn=2 finished model=gpt-4 finish=stop tool_calls=1 tokens=20 prompt_tokens=120 cache_read_tokens=80 cache_create_tokens=10"},
+		},
+		{
+			eventType: EventTypeToolCallStarted,
+			payload: ToolCallStartedEvent{
+				Turn: 1, Tool: "bash", CallID: "call-1", Arguments: map[string]any{"command": "ls"},
+			},
+			want: Segment{Channel: ChannelTool, Label: "tool", Text: `turn=1 start tool=bash id=call-1 args={"command":"ls"}`},
+		},
+		{
+			eventType: EventTypeToolCallQueued,
+			payload: ToolCallQueuedEvent{
+				Turn: 1, Tool: "bash", CallID: "call-1", Arguments: map[string]any{"command": "ls"},
+			},
+			want: Segment{Channel: ChannelTool, Label: "tool", Text: `turn=1 queued tool=bash id=call-1 args={"command":"ls"}`},
+		},
+		{
+			eventType: EventTypeToolCallFinished,
+			payload:   ToolCallFinishedEvent{Turn: 1, Tool: "bash", CallID: "call-1", Result: "ok"},
+			want:      Segment{Channel: ChannelTool, Label: "tool", Text: "turn=1 end tool=bash id=call-1 result=ok"},
+		},
+		{
+			eventType: EventTypeBashArtifactTruncated,
+			payload:   BashArtifactTruncatedEvent{Turn: 1, CallID: "call-1", FilePath: "/tmp/out.txt", Message: "bash output truncated"},
+			want:      Segment{Channel: ChannelStatus, Label: "bash artifact", Text: "bash output truncated"},
+		},
+		{
+			eventType: EventTypeDelegationAccepted,
+			payload: DelegationAcceptedEvent{
+				DelegationOccurrence: DelegationOccurrence{CallID: "call-1", BatchID: "batch-1", AgentID: "agent-1"},
+				Group:                "group-1",
+			},
+			want: Segment{Channel: ChannelStatus, Label: "delegation accepted", Text: "call=call-1 agent=agent-1 batch=batch-1 group=group-1"},
+		},
+		{
+			eventType: EventTypeDelegationComplete,
+			payload: DelegationCompleteEvent{
+				DelegationOccurrence:     DelegationOccurrence{CallID: "call-1", BatchID: "batch-1", AgentID: "agent-1"},
+				Status:                   "completed",
+				TurnCount:                3,
+				TokenCount:               100,
+				ToolCallCount:            2,
+				InputTokens:              50,
+				CacheReadTokens:          50,
+				CacheReportedInputTokens: 100,
+			},
+			want: Segment{Channel: ChannelStatus, Label: "delegation complete", Text: "agent-1 status=completed turns=3 tokens=100 tokens_in=100 tokens_out=100 tokens_total=200 tool_calls=2 cache=50.0%"},
+		},
+		{
+			eventType: EventTypeAdvisorStarted,
+			payload:   AdvisorStartedEvent{Model: "gpt-4", UseNumber: 2, MaxUses: 3},
+			want:      Segment{Channel: ChannelStatus, Label: "advisor", Text: "advisor started model=gpt-4 use=2/3"},
+		},
+		{
+			eventType: EventTypeAdvisorComplete,
+			payload: AdvisorCompleteEvent{
+				Model: "gpt-4", UseNumber: 2, MaxUses: 3, Note: "found issue", Truncated: true,
+				CacheReadTokens: 50, CacheReportedInputTokens: 100,
+			},
+			want: Segment{Channel: ChannelStatus, Label: "advisor", Text: "advisor complete model=gpt-4 use=2/3 note=found issue truncated=true cache=50.0%"},
+		},
+		{
+			eventType: EventTypeAdvisorBudgetExhausted,
+			payload:   AdvisorBudgetExhaustedEvent{Model: "gpt-4", Used: 2, MaxUses: 3, Message: "budget exhausted"},
+			want:      Segment{Channel: ChannelStatus, Label: "advisor", Text: "advisor budget exhausted model=gpt-4 use=2/3 message=budget exhausted"},
+		},
+		{
+			eventType: EventTypeAdvisorPendingInvestigations,
+			payload:   AdvisorPendingInvestigationsEvent{Pending: []string{"parser tests", "docs"}},
+			want:      Segment{Channel: ChannelStatus, Label: "advisor", Text: "advisor not called pending=parser tests, docs"},
+		},
+		{
+			eventType: EventTypePhaseTransition,
+			payload: PhaseTransitionEvent{
+				RunID: "run-1", From: "plan", To: "implement", Status: "started", Model: "gpt-4", SessionID: "session-1",
+			},
+			want: Segment{Channel: ChannelStatus, Label: "phase", Text: "phase transition plan -> implement started model=gpt-4 session=session-1 run=run-1"},
+		},
+		{
+			eventType: EventTypePhaseIndicator,
+			payload:   PhaseIndicatorEvent{RunID: "run-1", Phase: "implement", State: "active", Message: "starting"},
+			want:      Segment{Channel: ChannelStatus, Label: "phase", Text: "phase implement active starting run=run-1"},
+		},
+		{
+			eventType: EventTypeApprovalAccepted,
+			payload: ApprovalEvent{
+				Turn: 1, Tool: "mutate", CallID: "call-1", RequestID: "req-1", Mode: "write", Preview: "file.txt", Allowed: true, Message: "approved", Kind: "write",
+			},
+			want: Segment{Channel: ChannelApproval, Label: "approval", Text: "turn=1 accepted tool=mutate mode=write args=file.txt message=approved"},
+		},
+		{
+			eventType: EventTypeWorkflowHandoffAccepted,
+			payload: WorkflowHandoffEvent{
+				Next: "implement", Target: "agent", Message: "handoff", Decision: "accepted", Submission: "sub-1",
+			},
+			want: Segment{Channel: ChannelStatus, Label: "handoff", Text: "workflow handoff accepted next=implement target=agent message=handoff"},
+		},
+		{
+			eventType: EventTypeStopReason,
+			payload: StopReasonEvent{
+				Reason: "max_turns", Turn: 3, Summary: "stopped after 3 turns: reached the max turn limit", Action: "increase limits.max_turns",
+			},
+			want: Segment{Channel: ChannelStatus, Label: "status", Text: "stopped after 3 turns: reached the max turn limit next: increase limits.max_turns"},
+		},
+		{
+			eventType: EventTypeUserInput,
+			payload:   UserInputEvent{Content: "hello", Mode: "build"},
+			want:      Segment{Channel: ChannelStatus, Label: "input", Text: "mode=build content=hello"},
+		},
+		{
+			eventType: EventTypeAPIRequest,
+			payload:   APIRequestEvent{Model: "gpt-4", Turn: 1},
+			want:      Segment{Channel: ChannelStatus, Label: "api", Text: "model=gpt-4"},
+		},
+		{
+			eventType: EventTypeAPIResponse,
+			payload:   APIResponseEvent{FinishReason: "stop", Turn: 1},
+			want:      Segment{Channel: ChannelStatus, Label: "api", Text: "finish=stop"},
+		},
+		{
+			eventType: EventTypeContextDiagnostics,
+			payload: ContextDiagnosticsEvent{
+				Kind: "diagnostic", Scope: "context", Turn: 2, SessionState: "loaded", Truncated: true, Notes: []string{"note one"},
+			},
+			want: Segment{Channel: ChannelStatus, Label: "context", Text: "context diagnostics kind=diagnostic scope=context turn=2 state loaded truncated=true notes=note one"},
+		},
+		{
+			eventType: EventTypeContextDiagnostics,
+			payload: ContextCompactionEvent{
+				Scope: "conversation", Turn: 2, Severity: "info", CompactionCount: 1, SummarizedMessages: 4,
+				RetainedMessages: 2, RetainedUnits: 1, SummaryTitle: "Summary", SummaryBytes: 64, Mode: "auto",
+			},
+			want: Segment{Channel: ChannelStatus, Label: "context", Text: "info: compaction #1 turn 2 4 messages summarized; 2 messages retained in 1 units; compactions 1; mode=auto; retained units=1; threshold achieved=false; kept summary \"Summary\"; summary 64 bytes"},
+		},
+		{
+			eventType: EventTypeContextDiagnostics,
+			payload: ContextSessionHealthEvent{
+				Scope: "conversation", Turn: 2, Severity: "warning", SessionState: "warn", CompactionCount: 1,
+				RestartGuidance: "restart soon", Notes: []string{"note one"},
+			},
+			want: Segment{Channel: ChannelStatus, Label: "context", Text: "warning: session health #1 turn 2; state warn; restart soon; after 1 compaction; notes note one"},
+		},
+		{
+			eventType: EventTypeContextDiagnostics,
+			payload: ContextBudgetEvent{
+				Scope: "context", Turn: 2, UsedBytes: 512, BudgetBytes: 1024, Truncated: true, Notes: []string{"note one"},
+			},
+			want: Segment{Channel: ChannelStatus, Label: "context", Text: "budget context used 512/1024 bytes; turn 2; truncated; notes note one"},
+		},
+		{
+			eventType: EventTypeContextDiagnostics,
+			payload: ContextFileAnnotationEvent{
+				Scope: "read", Turn: 2, Severity: "info", Action: "annotated", Reason: "changed", Path: "main.go", Notes: []string{"previous_turn=1"},
+			},
+			want: Segment{Channel: ChannelStatus, Label: "context", Text: "info: file annotation turn 2; annotated; path=main.go; reason=changed; notes previous_turn 1"},
+		},
+		{
+			eventType: EventTypeConfigWarning,
+			payload:   ConfigWarningEvent{Message: "deprecated key"},
+			want:      Segment{Channel: ChannelStatus, Label: "status", Text: "deprecated key"},
+		},
+		{
+			eventType: EventTypeSkillTruncated,
+			payload:   SkillTruncatedEvent{Name: "docs", SizeBytes: 2048, CapBytes: 1024},
+			want:      Segment{Channel: ChannelStatus, Label: "status", Text: "warning: skill docs is 2048 bytes, over the 1024-byte skill cap; truncated to 1024 bytes"},
+		},
+		{
+			eventType: EventTypeSkillState,
+			payload:   SkillStateEvent{Name: "docs", State: SkillStateEnabled},
+			want:      Segment{Channel: ChannelStatus, Label: "status", Text: "skill docs enabled"},
+		},
+		{
+			eventType: EventTypeReplayStarted,
+			payload:   ReplayStartedEvent{},
+			want:      Segment{},
+		},
+		{
+			eventType: EventTypeReplayFinished,
+			payload:   ReplayFinishedEvent{},
+			want:      Segment{},
+		},
+		{
+			eventType: EventTypeImageDeliveryFailed,
+			payload: ImageDeliveryFailedEvent{
+				AttemptID: "attempt-1",
+				Cause:     "quarantined image delivery",
+				Records: []ImageDeliveryRecord{
+					{ID: "rec-1", Text: "look at this", Status: "quarantined"},
+				},
+			},
+			want: Segment{},
+		},
+	}
+
+	byType := make(map[reflect.Type]eventRendererCoverage, len(fixtures))
+	for _, fixture := range fixtures {
+		typ := reflect.TypeOf(fixture.payload)
+		if typ == nil {
+			t.Fatalf("fixture for event type %q has a nil payload", fixture.eventType)
+		}
+		if _, duplicate := byType[typ]; duplicate {
+			t.Fatalf("duplicate payload fixture for %s", typ)
+		}
+		byType[typ] = fixture
+	}
+
+	registered := make([]reflect.Type, 0, len(eventRenderers))
+	for typ := range eventRenderers {
+		registered = append(registered, typ)
+	}
+	sort.Slice(registered, func(i, j int) bool {
+		return registered[i].String() < registered[j].String()
+	})
+	if len(registered) != len(byType) {
+		t.Fatalf("registered renderer count = %d, fixture count = %d", len(registered), len(byType))
+	}
+
+	for _, typ := range registered {
+		fixture, ok := byType[typ]
+		if !ok {
+			t.Errorf("missing payload fixture for registered renderer %s", typ)
+			continue
+		}
+		t.Run(typ.String(), func(t *testing.T) {
+			got := renderEvent(Event{Type: fixture.eventType, Payload: fixture.payload})
+			if got != fixture.want {
+				t.Errorf("renderEvent(%s) = %+v, want %+v", typ, got, fixture.want)
+			}
+		})
+	}
+
+	for typ := range byType {
+		if _, ok := eventRenderers[typ]; !ok {
+			t.Errorf("payload fixture for %s has no registered renderer", typ)
+		}
 	}
 }
 
