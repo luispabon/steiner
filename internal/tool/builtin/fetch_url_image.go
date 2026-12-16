@@ -65,6 +65,9 @@ func fetchImageBytes(ctx context.Context, httpClient *http.Client, urlStr, media
 	}
 
 	width, height := 0, 0
+	if err := checkImagePixels(data); err != nil {
+		return nil, resp.StatusCode, fmt.Errorf("fetch image: invalid image: %w", err)
+	}
 	img, _, err := image.Decode(bytes.NewReader(data))
 	switch {
 	case err == nil:

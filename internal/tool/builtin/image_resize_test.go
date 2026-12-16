@@ -283,6 +283,32 @@ func TestResizeImageIfNeeded_RejectsOversizedDimensions(t *testing.T) {
 	}
 }
 
+func TestCheckImagePixels(t *testing.T) {
+	tests := []struct {
+		name    string
+		data    []byte
+		wantErr bool
+	}{
+		{name: "small image passes", data: createTestPNG(2, 2)},
+		{name: "oversized header rejected", data: oversizedPNGHeader(t, 10000, 9000), wantErr: true},
+		{name: "unrecognised data passes", data: []byte("not an image")},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := checkImagePixels(tt.data)
+			if tt.wantErr {
+				if err == nil || !strings.Contains(err.Error(), "exceed") {
+					t.Errorf("checkImagePixels() error = %v, want pixel-limit error", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Errorf("checkImagePixels() error = %v, want nil", err)
+			}
+		})
+	}
+}
+
 func BenchmarkResizeImageIfNeeded(b *testing.B) {
 	// Benchmark resizing a 4000x3000 image.
 	data := createTestPNG(4000, 3000)

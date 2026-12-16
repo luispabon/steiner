@@ -18,6 +18,7 @@ type routingCtxKey struct{}
 
 type routingReader struct {
 	content map[string]string
+	err     error
 	paths   []string
 	ctxs    []context.Context
 }
@@ -25,6 +26,9 @@ type routingReader struct {
 func (r *routingReader) ReadFile(ctx context.Context, path string) ([]byte, bool, error) {
 	r.paths = append(r.paths, path)
 	r.ctxs = append(r.ctxs, ctx)
+	if r.err != nil {
+		return nil, true, r.err
+	}
 	if content, ok := r.content[path]; ok {
 		return []byte(content), true, nil
 	}

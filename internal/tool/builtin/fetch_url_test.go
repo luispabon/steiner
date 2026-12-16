@@ -1289,6 +1289,22 @@ func TestFetchImageBytes(t *testing.T) {
 		}
 	})
 
+	t.Run("oversized image dimensions returns error before saving", func(t *testing.T) {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "image/png")
+			_, _ = w.Write(oversizedPNGHeader(t, 20000, 20000))
+		}))
+		defer server.Close()
+
+		_, _, err := fetchImageBytes(ctx, httpClient, server.URL, "image/png")
+		if err == nil {
+			t.Fatal("expected pixel-limit error, got nil")
+		}
+		if !strings.Contains(err.Error(), "exceed") {
+			t.Errorf("Error = %q, want pixel-limit message", err.Error())
+		}
+	})
+
 	t.Run("media type from Content-Type header", func(t *testing.T) {
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			w.Header().Set("Content-Type", "image/jpeg")

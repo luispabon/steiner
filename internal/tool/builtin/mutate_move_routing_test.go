@@ -75,6 +75,37 @@ func TestMutateMoveWithMatchingReaderContentSucceeds(t *testing.T) {
 	}
 }
 
+func TestMutateMoveReaderErrorFailsOnlyMove(t *testing.T) {
+	root := t.TempDir()
+	aPath := filepath.Join(root, "a.txt")
+	writeRouteFile(t, aPath, "OLD\n")
+	reader := &routingReader{err: errors.New("editor unavailable")}
+	committer := &routingCommitter{}
+	toolDef := newRoutingMutateTool(root, reader, committer)
+
+	got := runRoutingMutate(context.Background(), t, toolDef, map[string]any{
+		"operations": []any{
+			map[string]any{"type": "move", "from": "a.txt", "to": "b.txt"},
+			map[string]any{"type": "create", "path": "c.txt", "content": "new\n"},
+		},
+	})
+	if got.OperationsFailed != 1 || got.OperationsSkipped != 0 {
+		t.Errorf("mutate result = %#v, want one failed operation and no skipped ones", got)
+	}
+	if !strings.Contains(got.Output, "cannot check editor state: editor unavailable") {
+		t.Errorf("mutate output = %q, want editor state check failure for the move", got.Output)
+	}
+	if strings.Contains(got.Output, "fatal I/O error") {
+		t.Errorf("mutate output = %q, want a non-fatal move failure", got.Output)
+	}
+	assertFile(t, aPath, "OLD\n")
+	for _, name := range []string{"b.txt", "c.txt"} {
+		if _, err := os.Lstat(filepath.Join(root, name)); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("%s exists after failed batch: %v", name, err)
+		}
+	}
+}
+
 func TestMutateAliasedRoutedStatesConflict(t *testing.T) {
 	root, targetPath, linkPath := mkSymlinkRouteFixture(t)
 	reader := &routingReader{content: map[string]string{targetPath: "target one\n"}}

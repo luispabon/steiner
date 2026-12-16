@@ -172,6 +172,9 @@ func readImageFile(absPath, displayPath string) (*ReadResult, error) {
 	// Detect dimensions using stdlib image package, with the existing WebP
 	// header parser as a fallback because stdlib has no WebP decoder.
 	width, height := 0, 0
+	if err := checkImagePixels(data); err != nil {
+		return nil, fmt.Errorf("read image: %w", err)
+	}
 	img, _, err := image.Decode(bytes.NewReader(data))
 	if err == nil {
 		bounds := img.Bounds()

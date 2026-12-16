@@ -25,15 +25,23 @@ func ResizeImageIfNeeded(data []byte) (out []byte, width, height int, err error)
 	return resizeImageIfNeeded(data, maxImageDimension)
 }
 
-func resizeImageIfNeeded(data []byte, maxDimension int) (out []byte, width, height int, err error) {
-	// Check header dimensions before decoding so an oversized image is rejected
-	// without allocating its full pixel buffer.
+// checkImagePixels rejects a decompression bomb from its header before
+// image.Decode allocates the pixel buffer. A header no registered decoder
+// recognises passes, so image.Decode still reports the format error itself.
+func checkImagePixels(data []byte) error {
 	config, _, err := image.DecodeConfig(bytes.NewReader(data))
 	if err != nil {
-		return nil, 0, 0, fmt.Errorf("decode image config: %w", err)
+		return nil
 	}
 	if int64(config.Width)*int64(config.Height) > maxDecodePixels {
-		return nil, 0, 0, fmt.Errorf("image dimensions %dx%d exceed %d pixel limit", config.Width, config.Height, maxDecodePixels)
+		return fmt.Errorf("image dimensions %dx%d exceed %d pixel limit", config.Width, config.Height, maxDecodePixels)
+	}
+	return nil
+}
+
+func resizeImageIfNeeded(data []byte, maxDimension int) (out []byte, width, height int, err error) {
+	if err := checkImagePixels(data); err != nil {
+		return nil, 0, 0, err
 	}
 
 	// Decode the image to determine its dimensions and original format.

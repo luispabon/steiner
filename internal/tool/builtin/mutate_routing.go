@@ -13,7 +13,8 @@ import (
 
 // mutateStateIntent selects whether loading a file state may consult
 // Env.FileReader. Delete and move act on disk, so both ends load a local
-// snapshot without calling the reader.
+// snapshot; a move still checks its source against the editor buffer before
+// the local move.
 type mutateStateIntent uint8
 
 const (
@@ -46,14 +47,15 @@ func (p *mutatePlanner) readStateContent(state *mutateFileState, mode fs.FileMod
 // checkMoveSourceSaved refuses a move whose source differs from the editor
 // buffer. Move commits to disk, so leaving unsaved editor bytes behind would
 // silently discard them. The source was loaded locally, so its original bytes
-// are the on-disk snapshot to compare against.
+// are the on-disk snapshot to compare against. A reader error fails this move
+// only, leaving the rest of the batch to plan.
 func (p *mutatePlanner) checkMoveSourceSaved(state *mutateFileState) error {
 	if p.env.FileReader == nil || !state.originalExists || state.isDir {
 		return nil
 	}
 	content, handled, err := p.env.FileReader.ReadFile(p.ctx, state.commitPath())
 	if err != nil {
-		return fmt.Errorf("read %q: %w: %w", state.displayPath, errMutateFatal, err)
+		return fmt.Errorf("move %s: cannot check editor state: %w", state.displayPath, err)
 	}
 	if handled && !bytes.Equal(content, state.original) {
 		return fmt.Errorf("%s: file has unsaved changes in the editor; save it before moving", state.displayPath)
