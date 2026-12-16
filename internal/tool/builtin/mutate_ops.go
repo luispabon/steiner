@@ -136,6 +136,9 @@ func (p *mutatePlanner) planMove(index int, op MutateOperation) error {
 	if from.isDir {
 		return fmt.Errorf("mutate: operation %d move: %s is a directory", index, from.displayPath)
 	}
+	if err := p.checkMoveSourceSaved(from); err != nil {
+		return fmt.Errorf("mutate: operation %d move: %w", index, err)
+	}
 	if err := p.verifyFileHash(index, "move", from, op.FileHash); err != nil {
 		return err
 	}

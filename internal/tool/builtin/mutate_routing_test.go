@@ -266,7 +266,9 @@ func TestMutateRoutingPureLocalDeleteAndMoveSkipHooks(t *testing.T) {
 		srcPath := filepath.Join(root, "src.txt")
 		dstPath := filepath.Join(root, "dst.txt")
 		assertFileWrite(t, srcPath, "disk src\n")
-		reader := &routingReader{content: map[string]string{srcPath: "hook src\n"}}
+		// Move checks the editor buffer for unsaved changes, so the reader must
+		// agree with disk for the local move to proceed.
+		reader := &routingReader{content: map[string]string{srcPath: "disk src\n"}}
 		committer := &routingCommitter{}
 		toolDef := newRoutingMutateTool(root, reader, committer)
 
@@ -283,8 +285,8 @@ func TestMutateRoutingPureLocalDeleteAndMoveSkipHooks(t *testing.T) {
 		if got.OperationsFailed != 0 || got.OperationsApplied != 1 {
 			t.Fatalf("mutate result = %#v", got)
 		}
-		if len(reader.paths) != 0 {
-			t.Errorf("reader paths = %v, want none", reader.paths)
+		if len(reader.paths) != 1 || reader.paths[0] != srcPath {
+			t.Errorf("reader paths = %v, want one source check on %s", reader.paths, srcPath)
 		}
 		if len(committer.calls) != 0 {
 			t.Errorf("committer calls = %v, want none", committer.calls)
@@ -311,6 +313,7 @@ func TestMutateRoutingRejectsMixedChains(t *testing.T) {
 		name           string
 		ops            []any
 		readerOnly     bool
+		diskA          string
 		wantReaderCall int
 	}{
 		{
@@ -342,6 +345,10 @@ func TestMutateRoutingRejectsMixedChains(t *testing.T) {
 				map[string]any{"type": "move", "from": "a.txt", "to": "b.txt"},
 				map[string]any{"type": "replace", "path": "b.txt", "old_string": "hook b", "new_string": "NEW B"},
 			},
+			// Move checks the source against the editor buffer, so disk matches
+			// the reader here and the mixed chain is what fails.
+			diskA:          "hook a\n",
+			wantReaderCall: 1,
 		},
 		{
 			name: "reader only content then delete",
@@ -358,7 +365,11 @@ func TestMutateRoutingRejectsMixedChains(t *testing.T) {
 			root := t.TempDir()
 			aPath := filepath.Join(root, "a.txt")
 			bPath := filepath.Join(root, "b.txt")
-			assertFileWrite(t, aPath, "disk a\n")
+			diskA := tc.diskA
+			if diskA == "" {
+				diskA = "disk a\n"
+			}
+			assertFileWrite(t, aPath, diskA)
 			reader := &routingReader{content: map[string]string{aPath: "hook a\n", bPath: "hook b\n"}}
 			var committer FileCommitter
 			var fakeCommitter *routingCommitter
@@ -384,7 +395,7 @@ func TestMutateRoutingRejectsMixedChains(t *testing.T) {
 			if fakeCommitter != nil && len(fakeCommitter.calls) != 0 {
 				t.Errorf("committer calls = %v, want none", fakeCommitter.calls)
 			}
-			assertFile(t, aPath, "disk a\n")
+			assertFile(t, aPath, diskA)
 			if _, err := os.Stat(bPath); !os.IsNotExist(err) {
 				t.Errorf("b.txt exists after rejected move, err=%v", err)
 			}
