@@ -752,6 +752,21 @@ func TestOneshotCommandResolveFlagValidation(t *testing.T) {
 		wantErr string
 	}{
 		{
+			name:    "list with resume",
+			args:    []string{"oneshot", "--list", "--resume", "run-1"},
+			wantErr: "--list cannot be combined with --resume",
+		},
+		{
+			name:    "list with task",
+			args:    []string{"oneshot", "--list", "Build parser"},
+			wantErr: "--list does not take a task",
+		},
+		{
+			name:    "resume with empty run id",
+			args:    []string{"oneshot", "--resume", ""},
+			wantErr: "--resume requires a run id",
+		},
+		{
 			name:    "resolve with list",
 			args:    []string{"oneshot", "--resolve", "run-1", "--url", recordedURL, "--list"},
 			wantErr: "--list cannot be combined with --resolve",
