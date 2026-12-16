@@ -54,12 +54,12 @@ func testComplete(agentID, status string, durationMs int64, out string) output.E
 	}), agentID)
 }
 
-func testFailed(batchID, agentID string, durationMs int64, errText string) output.Event {
+func testFailed(durationMs int64, errText string) output.Event {
 	return output.WithAgentScope(output.NewDelegationFailedEvent(output.DelegationFailedParams{
-		DelegationOccurrence: testOccurrence("call-1", batchID, agentID),
+		DelegationOccurrence: testOccurrence("call-1", "batch-1", "child-1"),
 		DurationMs:           durationMs,
 		Error:                errText,
-	}), agentID)
+	}), "child-1")
 }
 
 func testAckFinish(batchID, agentID string) output.Event {
@@ -275,7 +275,7 @@ func TestDelegationTrackerSettlesParentSummary(t *testing.T) {
 		},
 		{
 			name:       "failed",
-			terminal:   testFailed("batch-1", "child-1", 250, "child crashed"),
+			terminal:   testFailed(250, "child crashed"),
 			wantStatus: sdk.ToolCallStatusFailed,
 			wantText:   "failed in 250ms: child crashed",
 		},
@@ -432,7 +432,7 @@ func TestDelegationTrackerUserCancelReportsCancelledSummary(t *testing.T) {
 	if !ok || action.AgentID != "child-1" {
 		t.Fatalf("cancelChild() = (%+v, %v), want a child-1 cancel", action, ok)
 	}
-	updates := runTracker(t, tracker, testFailed("batch-1", "child-1", 0, "context canceled"))
+	updates := runTracker(t, tracker, testFailed(0, "context canceled"))
 	if len(updates) != 2 {
 		t.Fatalf("updates = %+v, want child idle and parent completion", updates)
 	}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -531,7 +532,7 @@ func TestProtocolSkillCommandSwitchesMode(t *testing.T) {
 		t.Errorf("enabled skills after /plan = %v, want [plan]", got)
 	}
 	last, _ := sawPrompt.Load().(agent.Message)
-	if !strings.Contains(last.Content, "/plan fix the bug") || !strings.Contains(last.Content, "extra context") || !strings.Contains(last.Content, "Referenced file: /tmp/skill-spec.md") {
+	if !strings.Contains(last.Content, "/plan fix the bug") || !strings.Contains(last.Content, "extra context") || !strings.Contains(last.Content, "Referenced file: "+filepath.FromSlash("/tmp/skill-spec.md")) {
 		t.Errorf("runner prompt = %+v, want invocation, attached text, and file reference", last)
 	}
 	if len(last.Images) != 1 || last.Images[0].MediaType != "image/png" || last.Images[0].SizeBytes != len(rawImage) {

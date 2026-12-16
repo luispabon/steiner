@@ -399,6 +399,13 @@ func TestLoadSessionFirstPromptResumesLatestRecord(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("LoadSession() error = %v", err)
 	}
+	t.Cleanup(func() {
+		closeCtx, cancelClose := context.WithTimeout(context.Background(), testTimeout)
+		defer cancelClose()
+		if _, err := sdkClient.CloseSession(closeCtx, sdk.CloseSessionRequest{SessionId: "thread-1"}); err != nil {
+			t.Errorf("CloseSession() cleanup error = %v", err)
+		}
+	})
 	commandWaitUpdate(t, client, "thread-1", "available_commands_update", func(update sdk.SessionUpdate) bool {
 		return update.AvailableCommandsUpdate != nil
 	})

@@ -3,6 +3,7 @@ package acp
 import (
 	"context"
 	"errors"
+	"path/filepath"
 	"testing"
 
 	sdk "github.com/caelis-labs/acp-go-sdk"
@@ -23,7 +24,7 @@ func TestConvertSkillCommandContent(t *testing.T) {
 	if err != nil {
 		t.Fatalf("convertSkillCommandContent() error = %v", err)
 	}
-	want := "fix the issue\n\nextra context\n\nReferenced file: /tmp/spec.md\n\n<file uri=\"file:///tmp/embedded.txt\">embedded body</file>"
+	want := "fix the issue\n\nextra context\n\nReferenced file: " + filepath.FromSlash("/tmp/spec.md") + "\n\n<file uri=\"file:///tmp/embedded.txt\">embedded body</file>"
 	if text != want {
 		t.Errorf("converted text = %q, want %q", text, want)
 	}

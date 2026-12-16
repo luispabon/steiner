@@ -2,6 +2,7 @@ package acp
 
 import (
 	"encoding/json"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -98,6 +99,7 @@ func TestTranslateToolEventRejectsMalformedInput(t *testing.T) {
 }
 
 func TestTranslateToolCallStarted(t *testing.T) {
+	lspPath := filepath.FromSlash("internal/acp/sdk.go")
 	tests := []struct {
 		name          string
 		tool          string
@@ -133,10 +135,10 @@ func TestTranslateToolCallStarted(t *testing.T) {
 			tool:          "lsp_definition",
 			callID:        "call-3",
 			args:          map[string]any{"file": " internal/acp/sdk.go ", "line": 10},
-			wantTitle:     "lsp_definition internal/acp/sdk.go",
+			wantTitle:     "lsp_definition " + lspPath,
 			wantName:      "lsp_definition",
 			wantKind:      sdk.ToolKindSearch,
-			wantLocations: []string{"internal/acp/sdk.go"},
+			wantLocations: []string{lspPath},
 		},
 		{
 			name:      "bash uses command in title",

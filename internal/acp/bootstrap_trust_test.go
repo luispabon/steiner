@@ -74,8 +74,8 @@ func (c *fakeTrustClient) notices() []sdk.SessionNotification {
 func newTrustTestSession(t *testing.T) (*acpSession, string, string) {
 	t.Helper()
 	home := isolateHome(t)
-	root := mustMkdir(t, filepath.Join(t.TempDir(), "project"))
-	return &acpSession{id: "trust-session", cwd: root}, home, mustEvalSymlinks(t, root)
+	root := mustEvalSymlinks(t, mustMkdir(t, filepath.Join(t.TempDir(), "project")))
+	return &acpSession{id: "trust-session", cwd: root}, home, root
 }
 
 func writeTrustProjectConfig(t *testing.T, root, content string) {

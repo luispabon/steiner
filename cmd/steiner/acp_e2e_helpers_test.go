@@ -16,6 +16,7 @@ import (
 	"runtime"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -91,6 +92,13 @@ func acpE2EEnv(home, cacheHome string) []string {
 	}
 }
 
+// acpE2EConfigOptions adds optional config sections for tests beyond the
+// default ACP end-to-end flow.
+type acpE2EConfigOptions struct {
+	subAgents        bool
+	retryMaxAttempts int
+}
+
 // writeACPE2EConfig points the user config at the scripted provider. The sandbox
 // is off: with it on, Linux rewrites every path under the host /tmp (where
 // t.TempDir lives) into the sandbox tmp dir, so the mutate write never reaches
@@ -98,8 +106,27 @@ func acpE2EEnv(home, cacheHome string) []string {
 // project-root paths.
 func writeACPE2EConfig(t *testing.T, home, baseURL string) {
 	t.Helper()
+	writeACPE2EConfigWith(t, home, baseURL, acpE2EConfigOptions{})
+}
+
+func writeACPE2EConfigWith(t *testing.T, home, baseURL string, opts acpE2EConfigOptions) {
+	t.Helper()
 	dir := filepath.Join(home, ".config", "steiner")
 	mustMkdirAll(t, dir)
+	var modelOpts strings.Builder
+	if opts.retryMaxAttempts > 0 {
+		fmt.Fprintf(&modelOpts, `      retry:
+        enabled: true
+        max_attempts: %d
+        initial_backoff: 1ms
+        max_backoff: 1ms
+        retry_after_max: 1ms
+`, opts.retryMaxAttempts)
+	}
+	var topOpts strings.Builder
+	if opts.subAgents {
+		topOpts.WriteString("sub_agent:\n  enabled: true\n")
+	}
 	writeFile(t, filepath.Join(dir, "config.yaml"), fmt.Sprintf(`providers:
   local:
     type: openai_compat
@@ -113,13 +140,13 @@ models:
     test:
       provider: local
       id: test-model
-      advanced:
+%s      advanced:
         limits:
           max_output_tokens: 256
           context_window: 128000
 sandbox:
   enabled: false
-`, baseURL))
+%s`, baseURL, modelOpts.String(), topOpts.String()))
 }
 
 // newACPE2EProvider starts a strict OpenAI-compatible chat completions stub.
@@ -181,6 +208,7 @@ type acpE2EReply struct {
 	content     string
 	toolName    string
 	toolID      string
+	arguments   string // raw JSON arguments; mutate input is built when empty
 	path        string
 	contentBody string
 }
@@ -192,13 +220,17 @@ func writeACPE2EReply(w http.ResponseWriter, stream bool, reply acpE2EReply) err
 	var toolCalls []map[string]any
 	if reply.toolName != "" {
 		finish = "tool_calls"
-		args, err := json.Marshal(builtin.MutateInput{Operations: []builtin.MutateOperation{{
-			Type:    "create",
-			Path:    reply.path,
-			Content: reply.contentBody,
-		}}})
-		if err != nil {
-			return fmt.Errorf("marshal mutate input: %w", err)
+		args := []byte(reply.arguments)
+		if len(args) == 0 {
+			var err error
+			args, err = json.Marshal(builtin.MutateInput{Operations: []builtin.MutateOperation{{
+				Type:    "create",
+				Path:    reply.path,
+				Content: reply.contentBody,
+			}}})
+			if err != nil {
+				return fmt.Errorf("marshal mutate input: %w", err)
+			}
 		}
 		toolCalls = []map[string]any{{
 			"index": 0,
@@ -548,18 +580,26 @@ func (p *acpE2EPeer) addProblem(err error) {
 
 // acpE2EUpdate is the part of a session/update notification the test checks.
 type acpE2EUpdate struct {
-	Kind       string
-	ToolCallID string
-	Text       string       // agent_message_chunk text
-	Diff       *acpE2EBlock // first diff block of a tool_call_update
+	Kind            string
+	SessionID       string // session/update params sessionId
+	UpdateSessionID string // subagent_update child session id
+	ToolCallID      string
+	Status          string       // tool_call_update status
+	Text            string       // agent_message_chunk text
+	ToolText        string       // tool_call_update text content
+	State           string       // subagent_update state.state
+	StopReason      string       // subagent_update state.stopReason
+	Diff            *acpE2EBlock // first diff block of a tool_call_update
 }
 
-// acpE2EBlock is one content block: text for agent chunks, diff for tool updates.
+// acpE2EBlock is one content block: text for agent chunks, diff or wrapped
+// content for tool updates.
 type acpE2EBlock struct {
-	Type    string `json:"type"`
-	Text    string `json:"text"`
-	Path    string `json:"path"`
-	NewText string `json:"newText"`
+	Type    string       `json:"type"`
+	Text    string       `json:"text"`
+	Path    string       `json:"path"`
+	NewText string       `json:"newText"`
+	Content *acpE2EBlock `json:"content,omitempty"`
 }
 
 // acpE2ESessionInfo is one session/list entry.
@@ -569,16 +609,33 @@ type acpE2ESessionInfo struct {
 
 func parseACPE2EUpdate(params json.RawMessage) (acpE2EUpdate, error) {
 	var n struct {
-		Update struct {
+		SessionID string `json:"sessionId"`
+		Update    struct {
 			Kind       string          `json:"sessionUpdate"`
+			SessionID  string          `json:"sessionId"`
 			ToolCallID string          `json:"toolCallId"`
+			Status     string          `json:"status"`
 			Content    json.RawMessage `json:"content"`
+			State      *struct {
+				State      string `json:"state"`
+				StopReason string `json:"stopReason"`
+			} `json:"state"`
 		} `json:"update"`
 	}
 	if err := json.Unmarshal(params, &n); err != nil {
 		return acpE2EUpdate{}, fmt.Errorf("decode session/update: %w", err)
 	}
-	u := acpE2EUpdate{Kind: n.Update.Kind, ToolCallID: n.Update.ToolCallID}
+	u := acpE2EUpdate{
+		Kind:            n.Update.Kind,
+		SessionID:       n.SessionID,
+		UpdateSessionID: n.Update.SessionID,
+		ToolCallID:      n.Update.ToolCallID,
+		Status:          n.Update.Status,
+	}
+	if n.Update.State != nil {
+		u.State = n.Update.State.State
+		u.StopReason = n.Update.State.StopReason
+	}
 	switch u.Kind {
 	case "agent_message_chunk":
 		var b acpE2EBlock
@@ -593,12 +650,22 @@ func parseACPE2EUpdate(params json.RawMessage) (acpE2EUpdate, error) {
 				return acpE2EUpdate{}, fmt.Errorf("decode tool_call_update content: %w", err)
 			}
 		}
+		var text strings.Builder
 		for i := range blocks {
-			if blocks[i].Type == "diff" {
-				u.Diff = &blocks[i]
-				break
+			switch blocks[i].Type {
+			case "diff":
+				if u.Diff == nil {
+					u.Diff = &blocks[i]
+				}
+			case "text":
+				text.WriteString(blocks[i].Text)
+			case "content":
+				if inner := blocks[i].Content; inner != nil && inner.Type == "text" {
+					text.WriteString(inner.Text)
+				}
 			}
 		}
+		u.ToolText = text.String()
 	}
 	return u, nil
 }

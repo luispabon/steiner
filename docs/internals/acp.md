@@ -52,7 +52,7 @@ State machine:
 | `assistant_message` | `agent_message_chunk`, only during replay (live calls already streamed chunks) |
 | `user_input` | `user_message_chunk` text and image blocks, only during replay or for mode `resume`; live input is not echoed |
 | `tool_call_started`, `tool_call_finished` | `tool_call` and `tool_call_update` (`translateToolEvent`), with kind, title and locations from `tool_kinds.go`; result text is bounded by `boundToolResultText` |
-| `context_budget` then `model_call_finished` | `usage_update` with used and window size, only once a budget with a context window was seen |
+| `context_budget` then `model_call_finished` | no update on the budget itself; each `model_call_finished` after a budget with a positive context window emits `usage_update` sized to that window. Used is the model call's `PromptTokens` when positive, otherwise the budget's `PromptTokens` when positive, otherwise zero, with no clamping to the window. `ContextTokens` is a window alias and is ignored |
 | `context_compaction` | compaction updates when the client advertised `session.compaction`; otherwise a synthetic tool call titled "Compacting context" |
 | `mcp_status` | one `notice` per failed or unavailable server when the client advertised `session.notices`; otherwise an agent message line |
 | `replay_started`, `replay_finished` | no update; toggle the translator's replay mode |

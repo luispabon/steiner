@@ -174,8 +174,8 @@ func TestUpdateSinkTranslatesToolAndEventUpdates(t *testing.T) {
 		t.Fatalf("update 2 = %+v, want agent_message_chunk", notifications[2].Update)
 	}
 	usage := notifications[3].Update.UsageUpdate
-	if usage == nil || usage.Used != 300 || usage.Size != 1000 {
-		t.Fatalf("update 3 = %+v, want usage_update 300/1000", notifications[3].Update)
+	if usage == nil || usage.Used != 120 || usage.Size != 1000 {
+		t.Fatalf("update 3 = %+v, want usage_update 120/1000", notifications[3].Update)
 	}
 }
 
