@@ -3,6 +3,7 @@ package acp
 import (
 	"encoding/json"
 	"fmt"
+	"strings"
 	"sync"
 	"testing"
 
@@ -255,6 +256,136 @@ func TestDelegationTrackerDeliveredFallbackIsDeterministic(t *testing.T) {
 						t.Fatalf("%s settled = %v, want the delivery to leave it unchanged", batch, settled)
 					}
 				}
+			}
+		})
+	}
+}
+
+// TestDelegationTrackerLateStartAfterSettleDoesNotReviveChild covers a started
+// event that arrives after its occurrence settled: it must not announce the
+// child as running or attach session content to the settled parent call.
+func TestDelegationTrackerLateStartAfterSettleDoesNotReviveChild(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name  string
+		setup []output.Event
+		late  output.Event
+	}{
+		{
+			name: "start after settled failure",
+			setup: []output.Event{
+				testAccepted("call-1", "batch-1", "child-1"),
+				testStarted("call-1", "batch-1", "child-1", "task"),
+				testAckFinishFor("call-1", "batch-1", "child-1"),
+				testFailed("batch-1", "child-1", 0, "child crashed"),
+			},
+			late: testStarted("call-1", "batch-1", "child-1", "task"),
+		},
+		{
+			name: "start after failure beat announcement",
+			setup: []output.Event{
+				testAccepted("call-1", "batch-1", "child-1"),
+				testAckFinishFor("call-1", "batch-1", "child-1"),
+				testFailed("batch-1", "child-1", 0, "child crashed"),
+			},
+			late: testStarted("call-1", "batch-1", "child-1", "task"),
+		},
+		{
+			name: "start after settled completion",
+			setup: []output.Event{
+				testAccepted("call-1", "batch-1", "child-1"),
+				testStarted("call-1", "batch-1", "child-1", "task"),
+				testAckFinishFor("call-1", "batch-1", "child-1"),
+				testCompleteFor("call-1", "batch-1", "child-1"),
+			},
+			late: testStarted("call-1", "batch-1", "child-1", "task"),
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			tracker := testTracker(childCaps())
+			runTracker(t, tracker, tt.setup...)
+			if updates := tracker.Handle(tt.late); len(updates) != 0 {
+				t.Fatalf("late started = %+v, want no update after settlement", updates)
+			}
+		})
+	}
+}
+
+// TestDelegationTrackerDuplicateTerminalAfterSettleEmitsNothing checks a second
+// terminal event for an already settled occurrence changes nothing.
+func TestDelegationTrackerDuplicateTerminalAfterSettleEmitsNothing(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name   string
+		first  output.Event
+		second output.Event
+	}{
+		{
+			name:   "duplicate completion",
+			first:  testCompleteFor("call-1", "batch-1", "child-1"),
+			second: testCompleteFor("call-1", "batch-1", "child-1"),
+		},
+		{
+			name:   "duplicate failure",
+			first:  testFailed("batch-1", "child-1", 0, "child crashed"),
+			second: testFailed("batch-1", "child-1", 0, "child crashed"),
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			tracker := testTracker(childCaps())
+			runTracker(t, tracker,
+				testAccepted("call-1", "batch-1", "child-1"),
+				testStarted("call-1", "batch-1", "child-1", "task"),
+				testAckFinishFor("call-1", "batch-1", "child-1"),
+			)
+			requireUpdateCount(t, runTracker(t, tracker, tt.first))
+			if updates := tracker.Handle(tt.second); len(updates) != 0 {
+				t.Fatalf("duplicate terminal = %+v, want no update", updates)
+			}
+		})
+	}
+}
+
+// TestDelegationTrackerSettledOccurrenceDoesNotBlockNewOne checks a settled
+// occurrence only guards its own identity: a new occurrence, whether a
+// follow_up with a new parent call or a repeat call id in another batch, still
+// announces its child as running.
+func TestDelegationTrackerSettledOccurrenceDoesNotBlockNewOne(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name       string
+		newCallID  string
+		newBatchID string
+	}{
+		{name: "follow_up call", newCallID: "call-2", newBatchID: "batch-2"},
+		{name: "same call id in another batch", newCallID: "call-1", newBatchID: "batch-2"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			tracker := testTracker(childCaps())
+			runTracker(t, tracker,
+				testAccepted("call-1", "batch-1", "child-1"),
+				testStarted("call-1", "batch-1", "child-1", "first"),
+				testAckFinishFor("call-1", "batch-1", "child-1"),
+				testCompleteFor("call-1", "batch-1", "child-1"),
+			)
+			updates := runTracker(t, tracker,
+				testAccepted(tt.newCallID, tt.newBatchID, "child-1"),
+				testStarted(tt.newCallID, tt.newBatchID, "child-1", "second"),
+			)
+			if len(updates) != 2 {
+				t.Fatalf("updates = %+v, want running announce and a new parent session reference", updates)
+			}
+			if got := subagentUpdateSummary(updates[0].update); !strings.Contains(got, `"state":"running"`) {
+				t.Fatalf("running announce = %s, want state running", got)
+			}
+			if got := subagentUpdateSummary(updates[1].update); !strings.Contains(got, `"toolCallId":"`+tt.newCallID+`"`) {
+				t.Fatalf("session content = %s, want it on parent call %s", got, tt.newCallID)
 			}
 		})
 	}

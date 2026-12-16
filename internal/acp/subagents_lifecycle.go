@@ -60,7 +60,7 @@ func (t *delegationTracker) handleStarted(payload any) []subagentUpdate {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	record := t.recordLocked(started.DelegationOccurrence)
-	if !t.subagents || record == nil {
+	if !t.subagents || record == nil || record.settled {
 		return nil
 	}
 	child := t.childLocked(record.agentID)
