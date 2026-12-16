@@ -512,6 +512,64 @@ func TestLifecycleCloseFailureKeepsDescriptor(t *testing.T) {
 	}
 }
 
+func TestLifecyclePromptAfterFailedCloseReturnsError(t *testing.T) {
+	root, _ := testLifecycleRoot(t)
+	var call loadConfigCall
+	opts := ServerOptions{LoadConfig: stubConfigLoader(t, config.Config{}, nil, &call)}
+	client, conn, _, _ := startLifecyclePipe(t, opts, newRecordingClient())
+	initializeLifecycleClient(t, client)
+	ctx, cancel := context.WithTimeout(context.Background(), testTimeout)
+	defer cancel()
+
+	newResp, err := client.NewSession(ctx, sdk.NewSessionRequest{Cwd: root, McpServers: []sdk.McpServer{}})
+	if err != nil {
+		t.Fatalf("NewSession() error = %v", err)
+	}
+	id := string(newResp.SessionId)
+	desc, ok := conn.registry.lookup(id)
+	if !ok {
+		t.Fatalf("session %q not registered", id)
+	}
+	host := &testSessionHost{}
+	desc.setHost(host)
+	// The first prompt publishes the session protocol. The host has no
+	// interactive session, so that prompt itself fails harmlessly.
+	_, _ = client.Prompt(ctx, sdk.PromptRequest{SessionId: newResp.SessionId, Prompt: []sdk.ContentBlock{sdk.TextBlock("warm")}})
+	if desc.protocolSnapshot() == nil {
+		t.Fatal("warm prompt did not publish a session protocol")
+	}
+
+	host.closeErr = errors.New("close failed")
+	_, err = client.CloseSession(ctx, sdk.CloseSessionRequest{SessionId: sdk.SessionId(id)})
+	requireProtocolError(t, "close host error", err, -32603)
+
+	for _, tc := range []struct{ name, text string }{
+		{name: "normal prompt", text: "hello"},
+		{name: "control command", text: "/stop"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := client.Prompt(ctx, sdk.PromptRequest{SessionId: sdk.SessionId(id), Prompt: []sdk.ContentBlock{sdk.TextBlock(tc.text)}})
+			reqErr := protocolRequestError(t, tc.name+" after failed close", err, -32603)
+			data, _ := reqErr.Data.(map[string]any)
+			message, _ := data["error"].(string)
+			if !strings.Contains(message, "failed to close") || !strings.Contains(message, "close the session again") {
+				t.Errorf("%s after failed close error data = %q, want close failure guidance", tc.name, message)
+			}
+		})
+	}
+
+	host.closeErr = nil
+	if _, err := client.CloseSession(ctx, sdk.CloseSessionRequest{SessionId: sdk.SessionId(id)}); err != nil {
+		t.Fatalf("retry CloseSession() error = %v", err)
+	}
+	if _, ok := conn.registry.lookup(id); ok {
+		t.Fatalf("session %q still registered after retried close", id)
+	}
+	if got := host.closes.Load(); got != 2 {
+		t.Errorf("host Close calls = %d, want 2", got)
+	}
+}
+
 func TestLifecycleDescriptorConcurrentCloseWait(t *testing.T) {
 	desc := &acpSession{id: "session"}
 	host := &testSessionHost{}
@@ -724,6 +782,48 @@ func TestLifecycleSetTitleDescriptorAndNotification(t *testing.T) {
 
 	_, err = client.SetSessionTitle(ctx, sdk.SetSessionTitleRequest{SessionId: "missing", Title: "valid"})
 	requireSessionError(t, "set_title unknown", err, -32002, "missing")
+}
+
+func TestLifecycleSetTitleUpdateUsesSinkWhenProtocolExists(t *testing.T) {
+	direct := &fakeUpdateClient{}
+	queued := &fakeUpdateClient{}
+	conn := &connection{client: direct}
+	conn.caps.Store(&clientCapabilities{})
+	sess := &acpSession{id: "title-session"}
+	if err := conn.registry.insert(sess); err != nil {
+		t.Fatalf("registry.insert() error = %v", err)
+	}
+	sink := newTestUpdateSink(t, updateSinkOptions{client: queued, sessionID: "title-session"})
+	sess.proto = &sessionProtocol{
+		sessionID: "title-session",
+		own:       newPromptOwnership(promptOwnershipConfig{}),
+		sink:      sink,
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), testTimeout)
+	defer cancel()
+
+	resp, err := conn.SetSessionTitle(ctx, sdk.SetSessionTitleRequest{SessionId: "title-session", Title: "Queued title"})
+	if err != nil {
+		t.Fatalf("SetSessionTitle() error = %v", err)
+	}
+	if resp.Title != "Queued title" {
+		t.Errorf("SetSessionTitle() title = %q, want %q", resp.Title, "Queued title")
+	}
+	flushUpdateSink(t, sink)
+	if got := direct.recorded(); len(got) != 0 {
+		t.Errorf("direct client updates = %+v, want none when the protocol sink exists", got)
+	}
+	notifications := queued.recorded()
+	if len(notifications) != 1 {
+		t.Fatalf("sink client updates = %+v, want one session_info_update", notifications)
+	}
+	if notifications[0].SessionId != "title-session" {
+		t.Errorf("sink update session = %q, want title-session", notifications[0].SessionId)
+	}
+	info := notifications[0].Update.SessionInfoUpdate
+	if info == nil || info.Title == nil || *info.Title != "Queued title" {
+		t.Errorf("sink update = %+v, want session_info_update title %q", notifications[0].Update, "Queued title")
+	}
 }
 
 func TestLifecycleSetTitleLoadedSessionPersists(t *testing.T) {

@@ -207,6 +207,24 @@ func TestIsImageExtension(t *testing.T) {
 	}
 }
 
+func TestReadImageFileRejectsOversizedDimensions(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "bomb.png")
+	if err := os.WriteFile(path, oversizedPNGHeader(t, 20000, 20000), 0o600); err != nil {
+		t.Fatalf("write patched png: %v", err)
+	}
+
+	result, err := readImageFile(path, "bomb.png")
+	if err == nil {
+		t.Fatalf("readImageFile() error = nil, result = %#v, want pixel-limit error", result)
+	}
+	if !containsString(err.Error(), "exceed") {
+		t.Errorf("readImageFile() error = %q, want pixel-limit message", err)
+	}
+	if result != nil {
+		t.Errorf("readImageFile() result = %#v, want nil", result)
+	}
+}
+
 // containsString is a helper to check if a string contains a substring.
 func containsString(s, substr string) bool {
 	for i := 0; i <= len(s)-len(substr); i++ {

@@ -154,14 +154,16 @@ func (d *ConversationDriver) processSteersLocked(steers []SteerMessage) []SteerM
 // drainLocked takes every buffered prompt, steer and completion into one
 // message, prefixed by prefix. It returns the zero value when nothing was
 // buffered. Steers.Drain is atomic, so a take-back racing this drain gets each
-// steer or the drain does, never both.
+// steer or the drain does, never both. A run woken by a completion leaves
+// steers a StopTurn parked queued, since no Submit or NotifySteer released
+// them.
 //
 // MarkDelivered runs before the runner appends the message. That is safe
 // because the runner appends synchronously on the same goroutine before any
 // other inbox access, and Pending is read after MarkDelivered so an agent
 // whose result is in this message is never also listed as pending.
 func (d *ConversationDriver) drainLocked(prefix DeliveryParts) InboxDrain {
-	return d.drainItemsLocked(prefix).drain
+	return d.drainItemsLocked(prefix, !d.steersParked).drain
 }
 
 // drainResult is one drain's delivery plus what its hosts acknowledge: the
@@ -175,8 +177,10 @@ type drainResult struct {
 }
 
 // drainItemsLocked is drainLocked that also returns the items to announce.
-func (d *ConversationDriver) drainItemsLocked(prefix DeliveryParts) drainResult {
-	prompts, blocks, steers, completions := d.takeInboxLocked()
+// A false takeSteers leaves the steer queue untouched, so a quiet settle or a
+// wake run cannot consume a steer a StopTurn parked.
+func (d *ConversationDriver) drainItemsLocked(prefix DeliveryParts, takeSteers bool) drainResult {
+	prompts, blocks, steers, completions := d.takeInboxLocked(takeSteers)
 	if len(prompts) == 0 && len(steers) == 0 && len(completions) == 0 {
 		return drainResult{}
 	}
@@ -214,14 +218,17 @@ func (d *ConversationDriver) drainItemsLocked(prefix DeliveryParts) drainResult 
 }
 
 // takeInboxLocked removes every buffered prompt, steer and completion from the
-// driver, applying the host's steer rewrite to the taken steers. The caller
-// must hold d.mu.
-func (d *ConversationDriver) takeInboxLocked() (prompts []SteerMessage, blocks []string, steers []SteerMessage, completions []SubAgentCompletion) {
+// driver, applying the host's steer rewrite to the taken steers. When
+// takeSteers is false the steer queue is left untouched. The caller must hold
+// d.mu.
+func (d *ConversationDriver) takeInboxLocked(takeSteers bool) (prompts []SteerMessage, blocks []string, steers []SteerMessage, completions []SubAgentCompletion) {
 	prompts = d.users
 	blocks = mergeUserBlocks(d.userBlocks)
 	d.users = nil
 	d.userBlocks = nil
-	steers = d.processSteersLocked(d.opts.Steers.Drain())
+	if takeSteers {
+		steers = d.processSteersLocked(d.opts.Steers.Drain())
+	}
 	completions = d.completions
 	d.completions = nil
 	return prompts, blocks, steers, completions

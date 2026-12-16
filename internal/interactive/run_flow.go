@@ -11,16 +11,18 @@ import (
 )
 
 // submitPrompt handles a user-submitted prompt during an interactive session.
-// It records history, computes the skill blocks and, for a session's first
-// prompt, the title, then queues the prompt on the conversation driver, which
-// owns the conversation and starts the run. It reports whether the driver
-// queued the prompt, so Handle can refuse a correlated submission its host
-// tracks.
+// It computes the skill blocks and queues the prompt on the conversation driver,
+// which owns the conversation and starts the run. A session's first prompt
+// records its title before the driver takes the prompt, because the driver's
+// first save runs as soon as it starts, and a refused submission resets the
+// title this call set. History is recorded only once the driver accepts the
+// prompt, so a refused submission leaves it untouched. It reports whether the
+// driver queued the prompt, so Handle can refuse a correlated submission its
+// host tracks.
 func (s *Session) submitPrompt(ctx context.Context, a SubmitPrompt) bool {
 	if a.SubmissionID != "" && a.Text == "" && len(a.Images) == 0 {
 		return false
 	}
-	s.recordHistory(a.Text)
 
 	// Skill content is injected only into the newly appended user message;
 	// existing conversation messages are never rewritten.
@@ -46,9 +48,7 @@ func (s *Session) submitPrompt(ctx context.Context, a SubmitPrompt) bool {
 	// The driver took the prompt, so a restored item it resends is retired here.
 	// A refusal never reaches this point and leaves the record offered.
 	s.retireImageRecoveriesLocked(a.RetiredImageRecoveryIDs)
-	if s.deps.SessionStore != nil && len(s.conversation) == 0 && s.sessionTitle == "" {
-		s.sessionTitle = session.TitleFromPrompt(a.Text)
-	}
+	firstPromptTitle := s.reserveFirstPromptTitleLocked(a.Text)
 	s.driverAdmissions++
 	admissionHook := s.submitAdmissionHook
 	s.mu.Unlock()
@@ -58,10 +58,46 @@ func (s *Session) submitPrompt(ctx context.Context, a SubmitPrompt) bool {
 		s.mu.Unlock()
 	}()
 	accepted := drv.Submit(a.Text, a.Images, agent.SubmitMeta{SkillBlocks: blocks, SubmissionID: a.SubmissionID})
+	if !accepted {
+		s.releaseFirstPromptTitle(firstPromptTitle)
+	}
+	if accepted {
+		s.recordHistory(a.Text)
+	}
 	if admissionHook != nil {
 		admissionHook()
 	}
 	return accepted
+}
+
+// reserveFirstPromptTitleLocked sets and returns the session title derived from
+// the first prompt, or "" when none is needed. The driver's first save runs as
+// soon as it takes the prompt, so the title has to be in place before Submit,
+// not after it returns. The caller must hold s.mu.
+func (s *Session) reserveFirstPromptTitleLocked(text string) string {
+	if s.deps.SessionStore == nil || len(s.conversation) > 0 || s.sessionTitle != "" {
+		return ""
+	}
+	title := session.TitleFromPrompt(text)
+	if title == "" {
+		return ""
+	}
+	s.sessionTitle = title
+	return title
+}
+
+// releaseFirstPromptTitle resets a title reserved by
+// reserveFirstPromptTitleLocked after a refused submission, unless the title has
+// changed since.
+func (s *Session) releaseFirstPromptTitle(title string) {
+	if title == "" {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.sessionTitle == title {
+		s.sessionTitle = ""
+	}
 }
 
 // retireImageRecoveriesLocked records ids as resubmitted by the current session

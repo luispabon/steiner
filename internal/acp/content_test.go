@@ -35,7 +35,7 @@ func TestConvertPromptContentTextAndImagesOrder(t *testing.T) {
 	if err != nil {
 		t.Fatalf("convertPromptContent() error = %v", err)
 	}
-	wantText := "first\n\nsecond\n\n<file uri=\"file:///tmp/a&amp;b&quot;.txt\">body <raw></file>\n\nReferenced file: https://example.com/a?x=1&y=2"
+	wantText := "first\n\nsecond\n\n<file uri=\"file:///tmp/a&amp;b&quot;.txt\">body <raw></file>\n\nReferenced file: https://example.com/a?[redacted]"
 	if gotText != wantText {
 		t.Errorf("convertPromptContent() text = %q, want %q", gotText, wantText)
 	}
@@ -207,16 +207,22 @@ func TestConvertPromptContentResourceLinkTargets(t *testing.T) {
 			wantWindows: `\\server\share\x y.txt`,
 		},
 		{
-			name:        "https unchanged",
+			name:        "https query redacted",
 			uri:         "https://example.com/a%20b?x=1",
-			wantPosix:   "https://example.com/a%20b?x=1",
-			wantWindows: "https://example.com/a%20b?x=1",
+			wantPosix:   "https://example.com/a%20b?[redacted]",
+			wantWindows: "https://example.com/a%20b?[redacted]",
 		},
 		{
-			name:        "custom scheme unchanged",
+			name:        "custom scheme query redacted",
 			uri:         "custom://resource?id=1",
-			wantPosix:   "custom://resource?id=1",
-			wantWindows: "custom://resource?id=1",
+			wantPosix:   "custom://resource?[redacted]",
+			wantWindows: "custom://resource?[redacted]",
+		},
+		{
+			name:        "https credentials redacted",
+			uri:         "https://user:token@host/x?token=abc",
+			wantPosix:   "https://[redacted]@host/x?[redacted]",
+			wantWindows: "https://[redacted]@host/x?[redacted]",
 		},
 	}
 	for _, tt := range tests {

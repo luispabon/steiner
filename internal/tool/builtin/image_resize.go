@@ -11,7 +11,11 @@ import (
 	_ "image/png" // register PNG decoder for image.Decode
 )
 
-const maxImageDimension = 2048
+const (
+	maxImageDimension = 2048
+	// maxDecodePixels rejects decompression bombs before image.Decode allocates the pixel buffer.
+	maxDecodePixels = 64 << 20
+)
 
 // ResizeImageIfNeeded caps the longest side at 2048px preserving aspect ratio.
 // Returns resized PNG bytes plus new width/height.
@@ -21,7 +25,25 @@ func ResizeImageIfNeeded(data []byte) (out []byte, width, height int, err error)
 	return resizeImageIfNeeded(data, maxImageDimension)
 }
 
+// checkImagePixels rejects a decompression bomb from its header before
+// image.Decode allocates the pixel buffer. A header no registered decoder
+// recognises passes, so image.Decode still reports the format error itself.
+func checkImagePixels(data []byte) error {
+	config, _, err := image.DecodeConfig(bytes.NewReader(data))
+	if err != nil {
+		return nil
+	}
+	if int64(config.Width)*int64(config.Height) > maxDecodePixels {
+		return fmt.Errorf("image dimensions %dx%d exceed %d pixel limit", config.Width, config.Height, maxDecodePixels)
+	}
+	return nil
+}
+
 func resizeImageIfNeeded(data []byte, maxDimension int) (out []byte, width, height int, err error) {
+	if err := checkImagePixels(data); err != nil {
+		return nil, 0, 0, err
+	}
+
 	// Decode the image to determine its dimensions and original format.
 	img, _, err := image.Decode(bytes.NewReader(data))
 	if err != nil {

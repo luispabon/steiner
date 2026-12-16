@@ -134,7 +134,7 @@ func resourceLinkTarget(rawURI string) (string, error) {
 		return "", errors.New("invalid resource link uri")
 	}
 	if !strings.EqualFold(parsed.Scheme, "file") {
-		return rawURI, nil
+		return redactCredentials(rawURI), nil
 	}
 	path, err := fileURIPath(parsed)
 	if err != nil {

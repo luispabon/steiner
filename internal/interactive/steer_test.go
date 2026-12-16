@@ -344,7 +344,7 @@ func TestWithdrawSubmissionRemovesPhaseOwnedSteer(t *testing.T) {
 	}
 }
 
-func TestSteerBlankTrackedRejectedBeforeEnqueue(t *testing.T) {
+func TestSteerBlankRejectedBeforeEnqueue(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
 		name    string
@@ -358,6 +358,16 @@ func TestSteerBlankTrackedRejectedBeforeEnqueue(t *testing.T) {
 			wantErr: ErrBlankSteer,
 		},
 		{
+			name:    "untracked blank text",
+			in:      SteerInput{Text: ""},
+			wantErr: ErrBlankSteer,
+		},
+		{
+			name:    "untracked whitespace text",
+			in:      SteerInput{Text: " \t\n "},
+			wantErr: ErrBlankSteer,
+		},
+		{
 			name: "tracked blank text with image",
 			in: SteerInput{ID: "image-1", Images: []agent.ImageBlock{
 				{MediaType: "image/png", Data: "image-data"},
@@ -365,8 +375,10 @@ func TestSteerBlankTrackedRejectedBeforeEnqueue(t *testing.T) {
 			queued: true,
 		},
 		{
-			name:   "uncorrelated blank text is not newly rejected",
-			in:     SteerInput{Text: ""},
+			name: "untracked blank text with image",
+			in: SteerInput{Images: []agent.ImageBlock{
+				{MediaType: "image/png", Data: "image-data"},
+			}},
 			queued: true,
 		},
 	}

@@ -21,8 +21,8 @@ var (
 	// ErrNoActiveRun is returned by Session.Steer before enqueueing when no run
 	// or active oneshot phase can receive a steer.
 	ErrNoActiveRun = errors.New("no active run or phase to receive a steer")
-	// ErrBlankSteer is returned by Session.Steer before enqueueing when a
-	// correlated steer has blank text and no images.
+	// ErrBlankSteer is returned by Session.Steer before enqueueing when a steer
+	// has blank text and no images.
 	ErrBlankSteer = errors.New("blank steer text with no images")
 )
 
@@ -58,7 +58,7 @@ func (s *Session) Steer(ctx context.Context, in SteerInput) error {
 	if !s.canReceiveSteer() {
 		return ErrNoActiveRun
 	}
-	if in.ID != "" && strings.TrimSpace(in.Text) == "" && len(in.Images) == 0 {
+	if strings.TrimSpace(in.Text) == "" && len(in.Images) == 0 {
 		return ErrBlankSteer
 	}
 	s.runController.SteerQueue().Add(agent.SteerMessage{ID: in.ID, Text: in.Text, Images: in.Images})

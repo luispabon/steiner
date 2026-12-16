@@ -1,6 +1,7 @@
 package builtin
 
 import (
+	"bytes"
 	"fmt"
 	"io/fs"
 	"os"
@@ -12,7 +13,8 @@ import (
 
 // mutateStateIntent selects whether loading a file state may consult
 // Env.FileReader. Delete and move act on disk, so both ends load a local
-// snapshot without calling the reader.
+// snapshot; a move still checks its source against the editor buffer before
+// the local move.
 type mutateStateIntent uint8
 
 const (
@@ -40,6 +42,25 @@ func (p *mutatePlanner) readStateContent(state *mutateFileState, mode fs.FileMod
 		return nil, false, err
 	}
 	return content, false, nil
+}
+
+// checkMoveSourceSaved refuses a move whose source differs from the editor
+// buffer. Move commits to disk, so leaving unsaved editor bytes behind would
+// silently discard them. The source was loaded locally, so its original bytes
+// are the on-disk snapshot to compare against. A reader error fails this move
+// only, leaving the rest of the batch to plan.
+func (p *mutatePlanner) checkMoveSourceSaved(state *mutateFileState) error {
+	if p.env.FileReader == nil || !state.originalExists || state.isDir {
+		return nil
+	}
+	content, handled, err := p.env.FileReader.ReadFile(p.ctx, state.commitPath())
+	if err != nil {
+		return fmt.Errorf("move %s: cannot check editor state: %w", state.displayPath, err)
+	}
+	if handled && !bytes.Equal(content, state.original) {
+		return fmt.Errorf("%s: file has unsaved changes in the editor; save it before moving", state.displayPath)
+	}
+	return nil
 }
 
 // committerRoutes reports whether Env.FileCommitter serves path. A FileRouter
@@ -178,6 +199,19 @@ func checkResolvedFileConflicts(states []*mutateFileState, routes []bool) (mutat
 			if routes[j] && files[i] == files[j] {
 				failure := mutateCommitFailure{op: "write", path: content.displayPath}
 				return failure, fmt.Errorf("mutate: %s mixes a hook-backed edit with a local delete, move, or write of the same file; split into separate mutate calls", content.displayPath)
+			}
+		}
+	}
+	// Two routed states on one resolved file would commit twice against the
+	// same snapshot, so reject that alias too.
+	for i := range states {
+		if !routes[i] {
+			continue
+		}
+		for j := i + 1; j < len(states); j++ {
+			if routes[j] && files[i] == files[j] {
+				failure := mutateCommitFailure{op: "write", path: states[i].displayPath}
+				return failure, fmt.Errorf("mutate: %s and %s are both hook-backed edits of the same file; split into separate mutate calls", states[i].displayPath, states[j].displayPath)
 			}
 		}
 	}
