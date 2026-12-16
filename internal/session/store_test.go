@@ -1928,3 +1928,265 @@ func TestSecureExistingFilesOnlyTouchesSessionJSON(t *testing.T) {
 		}
 	}
 }
+
+// saveThreadSession saves a session in threadID, stamped at updatedAt.
+func saveThreadSession(t *testing.T, store *Store, id, threadID string, updatedAt time.Time) {
+	t.Helper()
+	session := Session{ID: id, CreatedAt: updatedAt, UpdatedAt: updatedAt, ThreadID: threadID}
+	if err := store.Save(session); err != nil {
+		t.Fatalf("Save(%s) failed: %v", id, err)
+	}
+}
+
+// recordKeys returns the JSON object keys stored in the session file for id.
+func recordKeys(t *testing.T, dir, id string) map[string]json.RawMessage {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join(dir, id+sessionExt))
+	if err != nil {
+		t.Fatalf("read record %s: %v", id, err)
+	}
+	var keys map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &keys); err != nil {
+		t.Fatalf("unmarshal record %s: %v", id, err)
+	}
+	return keys
+}
+
+func TestSaveAndLoadPreservesThreadMetadata(t *testing.T) {
+	dir := t.TempDir()
+	store, err := NewStore(dir)
+	if err != nil {
+		t.Fatalf("NewStore failed: %v", err)
+	}
+	now := time.Now().UTC()
+	session := Session{
+		ID:          "thread-member",
+		CreatedAt:   now,
+		UpdatedAt:   now,
+		ThreadID:    "thread-1",
+		ProjectRoot: "/work/project",
+	}
+	if err := store.Save(session); err != nil {
+		t.Fatalf("Save failed: %v", err)
+	}
+
+	loaded, err := store.Load(session.ID)
+	if err != nil {
+		t.Fatalf("Load failed: %v", err)
+	}
+	if loaded.ThreadID != "thread-1" {
+		t.Errorf("loaded ThreadID = %q, want %q", loaded.ThreadID, "thread-1")
+	}
+	if loaded.ProjectRoot != "/work/project" {
+		t.Errorf("loaded ProjectRoot = %q, want %q", loaded.ProjectRoot, "/work/project")
+	}
+
+	entries, err := store.List()
+	if err != nil {
+		t.Fatalf("List failed: %v", err)
+	}
+	if len(entries) != 1 {
+		t.Fatalf("expected 1 entry, got %d", len(entries))
+	}
+	if entries[0].ThreadID != "thread-1" {
+		t.Errorf("index ThreadID = %q, want %q", entries[0].ThreadID, "thread-1")
+	}
+	if entries[0].ProjectRoot != "/work/project" {
+		t.Errorf("index ProjectRoot = %q, want %q", entries[0].ProjectRoot, "/work/project")
+	}
+
+	for _, key := range []string{"thread_id", "project_root"} {
+		if _, ok := recordKeys(t, dir, session.ID)[key]; !ok {
+			t.Errorf("record has no %q key", key)
+		}
+	}
+
+	// A record without thread metadata keeps the pre-change JSON shape.
+	plain := Session{ID: "plain", CreatedAt: now, UpdatedAt: now}
+	if err := store.Save(plain); err != nil {
+		t.Fatalf("Save(plain) failed: %v", err)
+	}
+	keys := recordKeys(t, dir, plain.ID)
+	for _, key := range []string{"thread_id", "project_root"} {
+		if _, ok := keys[key]; ok {
+			t.Errorf("record without metadata has %q key", key)
+		}
+	}
+}
+
+func TestLegacyRecordIsItsOwnThread(t *testing.T) {
+	dir := t.TempDir()
+	store, err := NewStore(dir)
+	if err != nil {
+		t.Fatalf("NewStore failed: %v", err)
+	}
+	const legacy = `{"id":"legacy-thread","created_at":"2026-01-01T00:00:00Z","updated_at":"2026-01-01T00:00:00Z","title":"old","model":"m"}`
+	if err := os.WriteFile(filepath.Join(dir, "legacy-thread"+sessionExt), []byte(legacy), fileMode); err != nil {
+		t.Fatalf("write legacy record: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, indexFile), []byte("["+legacy+"]"), fileMode); err != nil {
+		t.Fatalf("write legacy index: %v", err)
+	}
+
+	loaded, err := store.Load("legacy-thread")
+	if err != nil {
+		t.Fatalf("Load failed: %v", err)
+	}
+	if loaded.ThreadID != "" || loaded.ProjectRoot != "" {
+		t.Errorf("legacy metadata = (%q, %q), want empty", loaded.ThreadID, loaded.ProjectRoot)
+	}
+
+	removed, err := store.DeleteThread("legacy-thread")
+	if err != nil {
+		t.Fatalf("DeleteThread failed: %v", err)
+	}
+	if removed != 1 {
+		t.Errorf("DeleteThread removed = %d, want 1", removed)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "legacy-thread"+sessionExt)); !os.IsNotExist(err) {
+		t.Errorf("legacy record still exists: %v", err)
+	}
+	checkIndexIDs(t, dir, store, nil)
+}
+
+func TestDeleteThreadRemovesAllThreadMembers(t *testing.T) {
+	dir := t.TempDir()
+	store, err := NewStore(dir)
+	if err != nil {
+		t.Fatalf("NewStore failed: %v", err)
+	}
+	base := time.Now().UTC().Add(-time.Hour)
+	saveThreadSession(t, store, "member-a", "thread-1", base)
+	saveThreadSession(t, store, "member-b", "thread-1", base.Add(time.Second))
+	// A legacy record whose own ID is the thread ID is a member too.
+	saveThreadSession(t, store, "thread-1", "", base.Add(2*time.Second))
+	saveThreadSession(t, store, "other-thread", "thread-2", base.Add(3*time.Second))
+	saveThreadSession(t, store, "thread-10", "thread-10", base.Add(4*time.Second))
+	saveThreadSession(t, store, "unrelated", "", base.Add(5*time.Second))
+
+	archive, err := store.AppendHistory("member-a", "h\n", "c\n")
+	if err != nil {
+		t.Fatalf("AppendHistory failed: %v", err)
+	}
+
+	removed, err := store.DeleteThread("thread-1")
+	if err != nil {
+		t.Fatalf("DeleteThread failed: %v", err)
+	}
+	if removed != 3 {
+		t.Errorf("DeleteThread removed = %d, want 3", removed)
+	}
+
+	for _, id := range []string{"member-a", "member-b", "thread-1"} {
+		if _, err := os.Stat(filepath.Join(dir, id+sessionExt)); !os.IsNotExist(err) {
+			t.Errorf("thread member %s still exists: %v", id, err)
+		}
+	}
+	if _, err := os.Stat(filepath.Dir(archive)); !os.IsNotExist(err) {
+		t.Errorf("thread member history directory still exists: %v", err)
+	}
+
+	// Newest first: the retained records only, in their saved order.
+	checkIndexIDs(t, dir, store, []string{"unrelated", "thread-10", "other-thread"})
+	for _, id := range []string{"unrelated", "thread-10", "other-thread"} {
+		if _, err := os.Stat(filepath.Join(dir, id+sessionExt)); err != nil {
+			t.Errorf("unrelated record %s missing: %v", id, err)
+		}
+	}
+
+	entries, err := store.List()
+	if err != nil {
+		t.Fatalf("List failed: %v", err)
+	}
+	for _, entry := range entries {
+		if entry.ID == "other-thread" && entry.ThreadID != "thread-2" {
+			t.Errorf("other-thread ThreadID = %q, want %q", entry.ThreadID, "thread-2")
+		}
+	}
+}
+
+func TestDeleteThreadMissingOrEmptyThread(t *testing.T) {
+	dir := t.TempDir()
+	store, err := NewStore(dir)
+	if err != nil {
+		t.Fatalf("NewStore failed: %v", err)
+	}
+	saveThreadSession(t, store, "kept", "thread-1", time.Now().UTC())
+
+	removed, err := store.DeleteThread("thread-unknown")
+	if err != nil {
+		t.Fatalf("DeleteThread(unknown) failed: %v", err)
+	}
+	if removed != 0 {
+		t.Errorf("DeleteThread(unknown) removed = %d, want 0", removed)
+	}
+
+	removed, err = store.DeleteThread("")
+	if err == nil || !strings.Contains(err.Error(), "empty thread id") {
+		t.Fatalf("DeleteThread(empty) error = %v, want empty thread id error", err)
+	}
+	if removed != 0 {
+		t.Errorf("DeleteThread(empty) removed = %d, want 0", removed)
+	}
+	checkIndexIDs(t, dir, store, []string{"kept"})
+}
+
+func TestDeleteThreadReportsHistoryRemovalFailure(t *testing.T) {
+	dir := t.TempDir()
+	store, err := NewStore(dir)
+	if err != nil {
+		t.Fatalf("NewStore failed: %v", err)
+	}
+	base := time.Now().UTC().Add(-time.Hour)
+	saveThreadSession(t, store, "member-a", "thread-1", base)
+	saveThreadSession(t, store, "member-b", "thread-1", base.Add(time.Second))
+	for _, id := range []string{"member-a", "member-b"} {
+		if _, err := store.AppendHistory(id, "h\n", "c\n"); err != nil {
+			t.Fatalf("AppendHistory(%s) failed: %v", id, err)
+		}
+	}
+
+	errRemove := errors.New("simulated removal failure")
+	failHistoryRemoval(t, errRemove)
+	removed, err := store.DeleteThread("thread-1")
+	if !errors.Is(err, errRemove) {
+		t.Fatalf("DeleteThread error = %v, want history removal failure", err)
+	}
+	if removed != 2 {
+		t.Errorf("DeleteThread removed = %d, want 2", removed)
+	}
+	checkIndexIDs(t, dir, store, nil)
+}
+
+func TestDeleteThreadKeepsRecordWhoseFileRemovalFails(t *testing.T) {
+	dir := t.TempDir()
+	store, err := NewStore(dir)
+	if err != nil {
+		t.Fatalf("NewStore failed: %v", err)
+	}
+	base := time.Now().UTC().Add(-time.Hour)
+	saveThreadSession(t, store, "stuck", "thread-1", base)
+	saveThreadSession(t, store, "removable", "thread-1", base.Add(time.Second))
+
+	// A non-empty directory at the session path makes os.Remove fail.
+	stuckPath := filepath.Join(dir, "stuck"+sessionExt)
+	if err := os.Remove(stuckPath); err != nil {
+		t.Fatalf("remove session file: %v", err)
+	}
+	if err := os.MkdirAll(filepath.Join(stuckPath, "blocker"), 0o700); err != nil {
+		t.Fatalf("create blocking directory: %v", err)
+	}
+
+	removed, err := store.DeleteThread("thread-1")
+	if err == nil || !strings.Contains(err.Error(), "delete session file") {
+		t.Fatalf("DeleteThread error = %v, want session file removal failure", err)
+	}
+	if removed != 1 {
+		t.Errorf("DeleteThread removed = %d, want 1", removed)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "removable"+sessionExt)); !os.IsNotExist(err) {
+		t.Errorf("removable member still exists: %v", err)
+	}
+	// The index keeps the record whose file is still present.
+	checkIndexIDs(t, dir, store, []string{"stuck"})
+}

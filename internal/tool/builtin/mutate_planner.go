@@ -1,6 +1,7 @@
 package builtin
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -10,13 +11,21 @@ import (
 )
 
 type mutatePlanner struct {
-	env     Env
+	env Env
+	// ctx is the request context; nil only in direct test planners.
+	ctx     context.Context
 	states  map[string]*mutateFileState
 	result  MutateResult
 	applied int
 	// samplesUsed counts raw match samples recorded this call, so the
 	// capture_bodies sample cap applies across the whole batch.
 	samplesUsed int
+	// moves records resolved move endpoints in operation order for
+	// post-commit FileChange correlation.
+	moves []mutateMoveEdge
+	// existenceOps marks paths recreated or removed by create/delete_file
+	// operations, so move chains that overlap them fall back to net changes.
+	existenceOps map[string]struct{}
 }
 
 type mutateFileState struct {
@@ -39,6 +48,18 @@ type mutateFileState struct {
 	content        []byte
 	touched        bool
 	needsParent    bool
+	// hooked reports whether FileReader supplied the planned bytes. Hook
+	// bytes are the planning and committer view; a hooked state that commits
+	// locally snapshots disk bytes separately for rollback.
+	hooked bool
+	// localIntent is set once a delete or move touches the state, and
+	// contentIntent once a create, write or replace does, so mixed chains on
+	// one hook-routed path can be rejected.
+	localIntent   bool
+	contentIntent bool
+	// routed is the write route selected when the state was loaded for content.
+	// Commit rechecks it and rejects a mismatch instead of falling back to disk.
+	routed bool
 }
 
 // errMutateFatal marks a stateFor I/O failure (stat or read) that must abort
@@ -58,8 +79,10 @@ func (p *mutatePlanner) run(in MutateInput) *MutateResult {
 
 	for i, op := range in.Operations {
 		snapshot := snapshotMutateStates(p.states)
+		movesBefore := len(p.result.Moved)
 		err := p.planOperation(i+1, op)
 		if err == nil {
+			p.recordOperation(op, movesBefore)
 			p.applied++
 			continue
 		}
@@ -120,6 +143,7 @@ func (p *mutatePlanner) run(in MutateInput) *MutateResult {
 		return &p.result
 	}
 	p.result.OperationsApplied = p.applied
+	p.notifyFileChanges()
 	// Success path: trim envelope to only what model doesn't already have.
 	p.result.Paths = nil
 	kept := p.result.OperationResults[:0]
@@ -218,22 +242,31 @@ func (p *mutatePlanner) planOperation(index int, op MutateOperation) error {
 		return err
 	}
 	opType := strings.TrimSpace(op.Type)
+	if err := p.checkOperationConflict(index, op, opType); err != nil {
+		return err
+	}
+	var err error
 	switch opType {
 	case "create":
-		return p.planCreate(index, op)
+		err = p.planCreate(index, op)
 	case "write":
-		return p.planWrite(index, op)
+		err = p.planWrite(index, op)
 	case "replace":
-		return p.planReplace(index, op)
+		err = p.planReplace(index, op)
 	case "delete_file":
-		return p.planDelete(index, op)
+		err = p.planDelete(index, op)
 	case "move":
-		return p.planMove(index, op)
+		err = p.planMove(index, op)
 	case "":
 		return fmt.Errorf("mutate: operation %d: type is required; valid types: %s", index, strings.Join(validOpTypes, ", "))
 	default:
 		return fmt.Errorf("mutate: operation %d: unsupported type %q; valid types: %s", index, op.Type, strings.Join(validOpTypes, ", "))
 	}
+	if err != nil {
+		return err
+	}
+	p.markOperationIntent(op, opType)
+	return nil
 }
 
 func (p *mutatePlanner) verifyFileHash(index int, opType string, state *mutateFileState, fileHash string) error {
@@ -269,7 +302,7 @@ func (p *mutatePlanner) verifyObserved(index int, state *mutateFileState, fileHa
 }
 
 func (p *mutatePlanner) textState(index int, opType, path string) (*mutateFileState, error) {
-	state, err := p.stateFor(path)
+	state, err := p.stateFor(path, stateIntentContent)
 	if err != nil {
 		return nil, fmt.Errorf("mutate: operation %d %s: %w", index, opType, err)
 	}
@@ -285,7 +318,7 @@ func (p *mutatePlanner) textState(index int, opType, path string) (*mutateFileSt
 	return state, nil
 }
 
-func (p *mutatePlanner) stateFor(rawPath string) (*mutateFileState, error) {
+func (p *mutatePlanner) stateFor(rawPath string, intent mutateStateIntent) (*mutateFileState, error) {
 	absPath, err := p.resolvePath(rawPath)
 	if err != nil {
 		return nil, err
@@ -297,6 +330,14 @@ func (p *mutatePlanner) stateFor(rawPath string) (*mutateFileState, error) {
 	if err := p.resolveSymlink(state); err != nil {
 		return nil, err
 	}
+	if intent == stateIntentContent {
+		// Record the route now so commit rejects a route that changed since planning.
+		routed, routeErr := p.committerRoutes(state.commitPath())
+		if routeErr != nil {
+			return nil, fmt.Errorf("route %q: %w: %w", state.displayPath, errMutateFatal, routeErr)
+		}
+		state.routed = routed
+	}
 	info, err := os.Stat(absPath)
 	switch {
 	case err == nil:
@@ -306,10 +347,11 @@ func (p *mutatePlanner) stateFor(rawPath string) (*mutateFileState, error) {
 		state.isDir = info.IsDir()
 		state.originalMode = info.Mode().Perm()
 		if !info.IsDir() {
-			content, readErr := os.ReadFile(absPath)
+			content, hooked, readErr := p.readStateContent(state, info.Mode(), intent)
 			if readErr != nil {
 				return nil, fmt.Errorf("read %q: %w: %w", state.displayPath, errMutateFatal, readErr)
 			}
+			state.hooked = hooked
 			state.original = append([]byte(nil), content...)
 			state.content = append([]byte(nil), content...)
 		}

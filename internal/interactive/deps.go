@@ -161,6 +161,15 @@ type Dependencies struct {
 	HomeDir           string
 	WorkDir           string
 	CompactionLogPath string
+	// ThreadID groups this session's records with an earlier thread, such as
+	// the one a restarted front end is resuming. Empty starts a new thread whose
+	// ID is the session's own ID.
+	ThreadID string
+	// OnResume runs after a successful LoadSessionByID replaces the live
+	// conversation, in place of the default agent.NoteInteractiveResume resume
+	// marker. It runs outside the session mutex. Nil keeps the default marker;
+	// a no-op suppresses it.
+	OnResume func()
 	// RecordModelSwitch records a successful model switch for popularity stats.
 	RecordModelSwitch func(providerAlias, modelID string) error
 	// OnEffectiveAssignmentsChanged is called after a successful model or

@@ -29,9 +29,36 @@ func (c *recordingPhaseControl) got() []string {
 	return slices.Clone(c.calls)
 }
 
-func (c *recordingPhaseControl) Submit(text string, _ []agent.ImageBlock) { c.record("submit:" + text) }
-func (c *recordingPhaseControl) NotifySteer()                             { c.record("steer") }
-func (c *recordingPhaseControl) StopTurn()                                { c.record("stop") }
+func (c *recordingPhaseControl) Submit(text string, images []agent.ImageBlock) {
+	c.SubmitPhase(PhaseSubmission{Text: text, Images: images})
+}
+
+func (c *recordingPhaseControl) SubmitPhase(sub PhaseSubmission) bool {
+	c.record("submit:" + sub.Text)
+	if sub.SubmissionID != "" {
+		c.record("submission:" + sub.SubmissionID)
+	}
+	return true
+}
+
+type legacyPhaseControl struct{ calls []string }
+
+func (c *legacyPhaseControl) Submit(text string, _ []agent.ImageBlock) {
+	c.calls = append(c.calls, text)
+}
+func (*legacyPhaseControl) NotifySteer()                   {}
+func (*legacyPhaseControl) StopTurn()                      {}
+func (*legacyPhaseControl) CancelAgent(string, bool) error { return nil }
+func (*legacyPhaseControl) CancelAll() error               { return nil }
+
+type rejectingPhaseControl struct{ *recordingPhaseControl }
+
+func (c *rejectingPhaseControl) SubmitPhase(sub PhaseSubmission) bool {
+	c.record("submit:" + sub.Text)
+	return false
+}
+func (c *recordingPhaseControl) NotifySteer() { c.record("steer") }
+func (c *recordingPhaseControl) StopTurn()    { c.record("stop") }
 func (c *recordingPhaseControl) CancelAgent(id string, discard bool) error {
 	c.record("cancel:" + id)
 	if discard {
@@ -211,6 +238,68 @@ func TestDriverBuiltDuringPhaseControlDoesNotDrainSteers(t *testing.T) {
 		t.Fatalf("NotifySteer: %v", err)
 	}
 	waitForSteersDrained(t, steers)
+}
+
+func TestPhaseRoutedSubmitCarriesSubmissionID(t *testing.T) {
+	t.Parallel()
+	s := testNewSession(t, Dependencies{})
+	var runs atomic.Int32
+	s.SetRunner(countingRunner(&runs))
+	router := &PhaseRouter{}
+	phase := &recordingPhaseControl{}
+	releaseRouter := s.SetActivePhaseControl(router)
+	defer releaseRouter()
+	releasePhase := router.Register(phase)
+	defer releasePhase()
+
+	if err := s.Handle(context.Background(), SubmitPrompt{Text: "tracked", SubmissionID: "sub-7"}); err != nil {
+		t.Fatalf("SubmitPrompt: %v", err)
+	}
+	if got, want := phase.got(), []string{"submit:tracked", "submission:sub-7"}; !slices.Equal(got, want) {
+		t.Fatalf("phase control calls = %v, want %v", got, want)
+	}
+	if runs.Load() != 0 {
+		t.Fatalf("session driver ran %d times, want 0", runs.Load())
+	}
+}
+
+func TestCorrelatedPhaseSubmissionsAreRefusedWithoutIDAcceptance(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	cases := []struct {
+		name string
+		pc   PhaseControl
+	}{
+		{name: "legacy control", pc: &legacyPhaseControl{}},
+		{name: "rejecting control", pc: &rejectingPhaseControl{recordingPhaseControl: &recordingPhaseControl{}}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			s := testNewSession(t, Dependencies{})
+			release := s.SetActivePhaseControl(tc.pc)
+			defer release()
+			if err := s.Handle(ctx, SubmitPrompt{Text: "tracked", SubmissionID: "sub-1"}); !errors.Is(err, errSubmitPromptRejected) {
+				t.Fatalf("correlated SubmitPrompt error = %v, want refusal", err)
+			}
+			if err := s.Handle(ctx, SubmitPrompt{Text: "ordinary"}); err != nil {
+				t.Fatalf("ordinary SubmitPrompt: %v", err)
+			}
+			if tc.name == "legacy control" && !slices.Equal(tc.pc.(*legacyPhaseControl).calls, []string{"ordinary"}) {
+				t.Fatalf("legacy control calls = %v, want only ordinary submission", tc.pc.(*legacyPhaseControl).calls)
+			}
+		})
+	}
+
+	s := testNewSession(t, Dependencies{})
+	router := &PhaseRouter{}
+	release := s.SetActivePhaseControl(router)
+	defer release()
+	if err := s.Handle(ctx, SubmitPrompt{Text: "tracked", SubmissionID: "sub-2"}); !errors.Is(err, errSubmitPromptRejected) {
+		t.Fatalf("correlated submit without target = %v, want refusal", err)
+	}
+	if err := s.Handle(ctx, SubmitPrompt{Text: "ordinary"}); err != nil {
+		t.Fatalf("ordinary submit without target: %v", err)
+	}
 }
 
 func TestPhaseRouterFollowsRegistrations(t *testing.T) {

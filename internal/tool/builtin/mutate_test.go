@@ -2709,6 +2709,7 @@ func TestMutateGeneratedPathsUseForwardSlashesOnWindows(t *testing.T) {
 	nativePath := filepath.Join(root, "sub", "note.txt")
 	planner := &mutatePlanner{
 		env: Env{WorkDir: root},
+		ctx: context.Background(),
 		states: map[string]*mutateFileState{
 			nativePath: {
 				path:        nativePath,

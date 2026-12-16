@@ -1,6 +1,8 @@
 package builtin
 
 import (
+	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -294,6 +296,63 @@ func TestWriteFileAtomicCleansUpOnRenameFailure(t *testing.T) {
 	leftover := globTempFiles(t, dir)
 	if len(leftover) > 0 {
 		t.Errorf("temp files left behind after rename failure: %v", leftover)
+	}
+}
+
+func TestCommitErrFileNotWrittenSkipsUncertainCreate(t *testing.T) {
+	root := t.TempDir()
+	aPath := filepath.Join(root, "a.txt")
+	bPath := filepath.Join(root, "b.txt")
+	assertFileWrite(t, aPath, "disk a\n")
+	editor := map[string]string{aPath: "hook a\n"}
+	committer := &routingCommitter{write: func(_ context.Context, call int, w FileWrite) error {
+		if string(w.Expected) != editor[w.Path] {
+			return fmt.Errorf("call %d: %w", call, ErrFileChanged)
+		}
+		if call == 2 {
+			return fmt.Errorf("client cannot create files: %w", ErrFileNotWritten)
+		}
+		editor[w.Path] = string(w.Content)
+		return nil
+	}}
+	toolDef := newRoutingMutateTool(root, &routingReader{content: editor}, committer)
+
+	got := runRoutingMutate(context.Background(), t, toolDef, map[string]any{
+		"operations": []any{
+			map[string]any{"type": "replace", "path": "a.txt", "old_string": "hook a", "new_string": "NEW A"},
+			map[string]any{"type": "create", "path": "b.txt", "content": "new b\n"},
+		},
+	})
+	if got.OperationsFailed != 1 {
+		t.Fatalf("OperationsFailed = %d, want 1: %#v", got.OperationsFailed, got)
+	}
+	if !strings.Contains(got.Output, "client cannot create files") {
+		t.Errorf("Output = %q, want the create error", got.Output)
+	}
+	if strings.Contains(got.Output, "inconsistent state") {
+		t.Errorf("Output = %q, want no inconsistent-state report", got.Output)
+	}
+	if len(got.Paths) != 0 {
+		t.Errorf("Paths = %v, want none", got.Paths)
+	}
+	if len(got.Modified) != 0 {
+		t.Errorf("Modified = %v, want none", got.Modified)
+	}
+	if len(committer.calls) != 3 {
+		t.Fatalf("committer calls = %d, want 3 (a write, rejected create, a rollback)", len(committer.calls))
+	}
+	assertRoutingWrite(t, "write a", committer.calls[0], aPath, "hook a\n", "NEW A\n", true)
+	assertRoutingWrite(t, "rejected create", committer.calls[1], bPath, "", "new b\n", false)
+	assertRoutingWrite(t, "rollback a", committer.calls[2], aPath, "NEW A\n", "hook a\n", true)
+	if editor[aPath] != "hook a\n" {
+		t.Errorf("editor[a.txt] = %q, want restored hook bytes", editor[aPath])
+	}
+	if content, ok := editor[bPath]; ok {
+		t.Errorf("editor[b.txt] = %q, want no write for the rejected create", content)
+	}
+	assertFile(t, aPath, "disk a\n")
+	if _, err := os.Stat(bPath); !os.IsNotExist(err) {
+		t.Errorf("b.txt stat err = %v, want absent", err)
 	}
 }
 

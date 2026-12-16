@@ -45,6 +45,17 @@ type WindowsStartupOptions struct {
 	// policy preflight and prepares the Git common logs directory a scoped
 	// session needs once the platform is available, as every scoped sandbox does.
 	Scope *WriteScope
+	// ExtraWritableRoots are additional host directories the session may write.
+	// Startup validates them with SetExtraWritableRoots before scoping or
+	// policy validation, so an invalid root, or one overlapping a protected
+	// path, BlockedPaths or the staged Scope, fails before any platform step.
+	// MXC grants each normalized root writable in build mode and read-only in
+	// plan mode, like the Linux binds.
+	ExtraWritableRoots []string
+	// BlockedPaths are the configured blocked paths used to reject an extra root
+	// that overlaps one. Relative entries are anchored to ProjectRoot. Startup
+	// ignores them when ExtraWritableRoots is empty, matching the setter.
+	BlockedPaths []string
 	// BashPath is the resolved Git Bash launch path, or empty when default
 	// discovery found nothing. The probe reports an empty path as platform
 	// absence.
@@ -261,6 +272,9 @@ func (d windowsStartupDeps) validatedSandbox(opts WindowsStartupOptions, parentD
 	}
 	tmpDir := filepath.Join(parentDir, name)
 	sb := New(opts.Sandbox, opts.Permissions, opts.ProjectRoot, opts.WorkDir, opts.UserHome, tmpDir)
+	if err := sb.SetExtraWritableRoots(opts.ExtraWritableRoots, opts.BlockedPaths); err != nil {
+		return nil, "", fmt.Errorf("start windows sandbox: %w", err)
+	}
 	if opts.Scope != nil {
 		if err := sb.stageScope(*opts.Scope); err != nil {
 			return nil, "", fmt.Errorf("start windows sandbox: %w", err)

@@ -91,6 +91,63 @@ func writeToolHelperOutput(f *os.File, text string) {
 	_, _ = fmt.Fprint(f, text)
 }
 
+func TestNewExecutorWithConfigAppliesExtraRoots(t *testing.T) {
+	t.Parallel()
+	workDir := t.TempDir()
+	extra := t.TempDir()
+	extraResolved, err := filepath.EvalSymlinks(extra)
+	if err != nil {
+		t.Fatalf("resolve extra root: %v", err)
+	}
+	extraFile := filepath.Join(extraResolved, "outside.txt")
+	if err := os.WriteFile(extraFile, []byte("ok"), 0o600); err != nil {
+		t.Fatalf("write extra file: %v", err)
+	}
+
+	var gotPath string
+	registry := NewRegistry(ToolDef{
+		Name: "mutate",
+		Handler: func(_ context.Context, input map[string]any) (any, error) {
+			if ops, ok := input["operations"].([]any); ok && len(ops) == 1 {
+				if op, ok := ops[0].(map[string]any); ok {
+					gotPath, _ = op["path"].(string)
+				}
+			}
+			return nil, nil
+		},
+	})
+	input := map[string]any{"operations": []any{map[string]any{
+		"type": "replace", "path": extraFile, "old_string": "ok", "new_string": "new",
+	}}}
+	base := ExecutorConfigFromConfig(config.Config{Paths: config.PathsConfig{ProjectRootOnly: true}})
+
+	exec := NewExecutorWithConfig(registry, base.WithExtraRoots([]string{extra}), nil, workDir, "", Unsandboxed{})
+	if got := exec.pathPolicy.ExtraRoots(); len(got) != 1 || got[0] != extraResolved {
+		t.Fatalf("executor path policy ExtraRoots() = %q, want [%q]", got, extraResolved)
+	}
+	if _, err := exec.Execute(context.Background(), "mutate", "", input); err != nil {
+		t.Fatalf("Execute(mutate extra root) error = %v, want nil", err)
+	}
+	if gotPath != extraFile {
+		t.Fatalf("handler path = %q, want %q", gotPath, extraFile)
+	}
+
+	withoutRoots := NewExecutorWithConfig(registry, base, nil, workDir, "", Unsandboxed{})
+	_, err = withoutRoots.Execute(context.Background(), "mutate", "", input)
+	var toolErr *ToolExecutionError
+	if !errors.As(err, &toolErr) || toolErr.Kind != "policy_denied" {
+		t.Fatalf("Execute(mutate extra root without roots) error = %v, want policy_denied", err)
+	}
+
+	plan := NewExecutorWithConfig(registry, base.WithExtraRoots([]string{extra}), nil, workDir, "", Unsandboxed{}).
+		WithModeGetter(func() config.ExecutionMode { return config.ExecutionModePlan })
+	_, err = plan.Execute(context.Background(), "mutate", "", input)
+	toolErr = nil
+	if !errors.As(err, &toolErr) || toolErr.Kind != "policy_denied" {
+		t.Fatalf("Execute(mutate extra root in plan mode) error = %v, want policy_denied", err)
+	}
+}
+
 func TestExecutorCapturesTruncatedOutputAndMetadata(t *testing.T) {
 	helper := toolHelperPath(t)
 	reg := NewRegistry(ToolDef{Name: "probe", ExecPath: helper, Subcommand: "stderr"})

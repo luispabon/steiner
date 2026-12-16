@@ -14,8 +14,9 @@ func mustWrite(t *testing.T, path, content string) {
 	}
 }
 
-func assertLink(t *testing.T, link, wantDest string) {
+func assertLink(t *testing.T, link string) {
 	t.Helper()
+	const wantDest = "real.txt"
 	fi, err := os.Lstat(link)
 	if err != nil {
 		t.Fatalf("lstat %q: %v", link, err)
@@ -42,7 +43,7 @@ func assertContent(t *testing.T, path, want string) {
 
 // readOnlyDir creates a read-only directory under root so that a later write
 // into it fails at commit time, exercising rollback.
-func readOnlyDir(t *testing.T, root, name string) {
+func readOnlyDir(t *testing.T, root string) {
 	t.Helper()
 	if runtime.GOOS == "windows" {
 		t.Skip("directory permissions are not enforced on windows")
@@ -50,7 +51,7 @@ func readOnlyDir(t *testing.T, root, name string) {
 	if os.Geteuid() == 0 {
 		t.Skip("test requires non-root")
 	}
-	dir := filepath.Join(root, name)
+	dir := filepath.Join(root, "zdir")
 	if err := os.Mkdir(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -81,7 +82,7 @@ func TestMutateThroughSymlink(t *testing.T) {
 			if got.OperationsFailed != 0 {
 				t.Fatalf("OperationsFailed = %d: %+v", got.OperationsFailed, got)
 			}
-			assertLink(t, filepath.Join(root, "link.txt"), "real.txt")
+			assertLink(t, filepath.Join(root, "link.txt"))
 			assertContent(t, filepath.Join(root, "real.txt"), "new")
 			if runtime.GOOS == "windows" {
 				t.Skip("file modes are synthesized from the read-only attribute on windows")
@@ -97,7 +98,7 @@ func TestMutateSymlinkRollbackOnLaterFailure(t *testing.T) {
 	root := t.TempDir()
 	mustWrite(t, filepath.Join(root, "real.txt"), "old")
 	mustSymlink(t, "real.txt", filepath.Join(root, "link.txt"))
-	readOnlyDir(t, root, "zdir")
+	readOnlyDir(t, root)
 
 	got := runMutate(t, newMutateTestTool(t, root), map[string]any{"operations": []any{
 		map[string]any{"type": "write", "path": "link.txt", "content": "new"},
@@ -106,7 +107,7 @@ func TestMutateSymlinkRollbackOnLaterFailure(t *testing.T) {
 	if got.OperationsFailed == 0 {
 		t.Fatalf("expected commit failure, got %+v", got)
 	}
-	assertLink(t, filepath.Join(root, "link.txt"), "real.txt")
+	assertLink(t, filepath.Join(root, "link.txt"))
 	assertContent(t, filepath.Join(root, "real.txt"), "old")
 }
 
@@ -163,7 +164,7 @@ func TestMutateDeleteSymlinkRollbackRestoresLink(t *testing.T) {
 	root := t.TempDir()
 	mustWrite(t, filepath.Join(root, "real.txt"), "keep")
 	mustSymlink(t, "real.txt", filepath.Join(root, "link.txt"))
-	readOnlyDir(t, root, "zdir")
+	readOnlyDir(t, root)
 	got := runMutate(t, newMutateTestTool(t, root), map[string]any{"operations": []any{
 		map[string]any{"type": "delete_file", "path": "link.txt"},
 		map[string]any{"type": "write", "path": "zdir/new.txt", "content": "x"},
@@ -171,6 +172,6 @@ func TestMutateDeleteSymlinkRollbackRestoresLink(t *testing.T) {
 	if got.OperationsFailed == 0 {
 		t.Fatalf("expected commit failure, got %+v", got)
 	}
-	assertLink(t, filepath.Join(root, "link.txt"), "real.txt")
+	assertLink(t, filepath.Join(root, "link.txt"))
 	assertContent(t, filepath.Join(root, "real.txt"), "keep")
 }

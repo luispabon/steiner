@@ -8,28 +8,43 @@ import (
 )
 
 // Submit queues a user prompt. It lifts a hold and wakes the loop; the prompt
-// is delivered together with everything else buffered. Empty prompts and
-// prompts after Close are ignored.
-func (d *ConversationDriver) Submit(text string, images []ImageBlock, meta SubmitMeta) {
+// is delivered together with everything else buffered. It reports whether the
+// prompt was queued: empty prompts and prompts after Close are rejected.
+func (d *ConversationDriver) Submit(text string, images []ImageBlock, meta SubmitMeta) bool {
 	if text == "" && len(images) == 0 {
-		return
+		return false
 	}
 	d.mu.Lock()
 	if d.closing {
 		d.unlockEmit()
-		return
+		return false
 	}
-	d.users = append(d.users, SteerMessage{Text: text, Images: images})
-	for _, block := range meta.SkillBlocks {
-		if !slices.Contains(d.userBlocks, block) {
-			d.userBlocks = append(d.userBlocks, block)
-		}
-	}
+	d.users = append(d.users, SteerMessage{Text: text, Images: images, ID: meta.SubmissionID})
+	d.userBlocks = append(d.userBlocks, slices.Clone(meta.SkillBlocks))
 	d.held = false
 	d.steersParked = false
 	d.resetEpisodeLocked()
 	d.unlockEmit()
 	d.signalWake()
+	return true
+}
+
+// WithdrawSubmission removes a buffered prompt or correlated steer with the
+// given non-empty submission ID before the driver consumes it. It reports
+// whether an item was removed; a consumed item cannot be withdrawn. Remaining
+// items keep their order.
+func (d *ConversationDriver) WithdrawSubmission(id string) bool {
+	if id == "" {
+		return false
+	}
+	d.mu.Lock()
+	defer d.unlockEmit()
+	if i := slices.IndexFunc(d.users, func(m SteerMessage) bool { return m.ID == id }); i >= 0 {
+		d.users = slices.Delete(d.users, i, i+1)
+		d.userBlocks = slices.Delete(d.userBlocks, i, i+1)
+		return true
+	}
+	return d.opts.Steers.RemoveByID(id)
 }
 
 // NotifySteer wakes the loop after text was added to the steer queue. Like a
@@ -95,24 +110,28 @@ func (d *ConversationDriver) discardCompletionsLocked() {
 }
 
 // RequestCompaction queues fn to run once the driver is not generating.
-// Completions arriving meanwhile wait until it finishes.
-func (d *ConversationDriver) RequestCompaction(fn func(ctx context.Context, conv []Message) ([]Message, ConversationLineage, error)) {
+// Completions arriving meanwhile wait until it finishes. done runs after the
+// request is adopted and saved, or after it is rejected or drained. Rejection
+// and drain callbacks run asynchronously, outside driver locks.
+func (d *ConversationDriver) RequestCompaction(fn func(ctx context.Context, conv []Message) ([]Message, ConversationLineage, error), done func()) {
 	d.mu.Lock()
 	if d.closing {
 		d.unlockEmit()
+		dispatchCompactionDone(done)
 		return
 	}
-	d.compactions = append(d.compactions, fn)
+	d.compactions = append(d.compactions, compactionRequest{fn: fn, done: done})
 	d.unlockEmit()
 	d.signalWake()
 }
 
-// drainForRun is the DrainInbox handed to the runner. While held or closing
-// nothing is delivered: items stay buffered for the next sequence or Close.
+// drainForRun is the DrainInbox handed to the runner. While held, after a stop
+// of this run, or closing nothing is delivered: items stay buffered for the
+// next sequence or Close.
 func (d *ConversationDriver) drainForRun() InboxDrain {
 	d.mu.Lock()
 	defer d.unlockEmit()
-	if d.held || d.closing {
+	if d.held || d.closing || d.stopDrainBlocked {
 		return InboxDrain{}
 	}
 	return d.drainLocked(DeliveryParts{})
@@ -142,22 +161,33 @@ func (d *ConversationDriver) processSteersLocked(steers []SteerMessage) []SteerM
 // other inbox access, and Pending is read after MarkDelivered so an agent
 // whose result is in this message is never also listed as pending.
 func (d *ConversationDriver) drainLocked(prefix DeliveryParts) InboxDrain {
-	drain, _ := d.drainItemsLocked(prefix)
-	return drain
+	return d.drainItemsLocked(prefix).drain
 }
 
-// drainItemsLocked is drainLocked that also returns the steers taken from the
-// queue, for hosts that must announce them.
-func (d *ConversationDriver) drainItemsLocked(prefix DeliveryParts) (InboxDrain, SteerMessage) {
-	items, blocks, steers, completions := d.takeInboxLocked()
-	if len(items) == 0 && len(completions) == 0 {
-		return InboxDrain{}, SteerMessage{}
+// drainResult is one drain's delivery plus what its hosts acknowledge: the
+// prompts through a user input event and the steers through a steer received
+// event, so no consumed item is acknowledged twice.
+type drainResult struct {
+	drain    InboxDrain
+	steer    SteerMessage
+	prompts  []SteerMessage
+	steerIDs []string
+}
+
+// drainItemsLocked is drainLocked that also returns the items to announce.
+func (d *ConversationDriver) drainItemsLocked(prefix DeliveryParts) drainResult {
+	prompts, blocks, steers, completions := d.takeInboxLocked()
+	if len(prompts) == 0 && len(steers) == 0 && len(completions) == 0 {
+		return drainResult{}
 	}
 
+	items := make([]SteerMessage, 0, len(prompts)+len(steers))
+	items = append(items, prompts...)
+	items = append(items, steers...)
 	parts, wake := d.deliveryPartsLocked(prefix, items, blocks, completions)
 	msg, ok := BuildDeliveryMessage(parts)
 	if !ok {
-		return InboxDrain{}, SteerMessage{}
+		return drainResult{}
 	}
 	if len(parts.Images) > 0 {
 		msg = withPendingImageDelivery(msg, pendingImageDeliveryFor(msg, items, parts))
@@ -165,25 +195,50 @@ func (d *ConversationDriver) drainItemsLocked(prefix DeliveryParts) (InboxDrain,
 	d.disarmWindowLocked()
 	d.appendDeliveredCompletions(completions)
 	steer := mergedSteerMessage(steers)
+	steerIDs := submissionIDs(steers)
 	// Images carries only the consumed steers, so the SteerReceived event the
 	// runner emits never renders a normal prompt's images. The delivery Message
 	// above still carries every image through parts.Images.
-	return InboxDrain{Message: &msg, Wake: wake, UserText: parts.UserText, Images: steer.Images}, steer
+	return drainResult{
+		drain: InboxDrain{
+			Message:       &msg,
+			Wake:          wake,
+			UserText:      parts.UserText,
+			Images:        steer.Images,
+			SubmissionIDs: append(submissionIDs(prompts), steerIDs...),
+		},
+		steer:    steer,
+		prompts:  prompts,
+		steerIDs: steerIDs,
+	}
 }
 
 // takeInboxLocked removes every buffered prompt, steer and completion from the
 // driver, applying the host's steer rewrite to the taken steers. The caller
 // must hold d.mu.
-func (d *ConversationDriver) takeInboxLocked() (items []SteerMessage, blocks []string, steers []SteerMessage, completions []SubAgentCompletion) {
-	items = d.users
-	blocks = d.userBlocks
+func (d *ConversationDriver) takeInboxLocked() (prompts []SteerMessage, blocks []string, steers []SteerMessage, completions []SubAgentCompletion) {
+	prompts = d.users
+	blocks = mergeUserBlocks(d.userBlocks)
 	d.users = nil
 	d.userBlocks = nil
 	steers = d.processSteersLocked(d.opts.Steers.Drain())
-	items = append(items, steers...)
 	completions = d.completions
 	d.completions = nil
-	return items, blocks, steers, completions
+	return prompts, blocks, steers, completions
+}
+
+// mergeUserBlocks flattens the skill blocks submitted with buffered prompts,
+// keeping first occurrence order across prompts and dropping duplicates.
+func mergeUserBlocks(lists [][]string) []string {
+	var blocks []string
+	for _, list := range lists {
+		for _, block := range list {
+			if !slices.Contains(blocks, block) {
+				blocks = append(blocks, block)
+			}
+		}
+	}
+	return blocks
 }
 
 // deliveryPartsLocked folds the drained inbox into one delivery and reports

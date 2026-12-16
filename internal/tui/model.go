@@ -58,12 +58,12 @@ type approvalState struct {
 }
 
 type workflowHandoffLaunch struct {
-	next       string
-	target     string
-	submission string
-	modelAlias string
-	waiting    bool
-	cancel     context.CancelFunc
+	interactive.WorkflowHandoffLaunch
+	waiting bool
+	// cancelled marks a settlement cancelled while in flight. Its outcome still
+	// reconciles the UI and presents a launch that ran, but never restores a draft.
+	cancelled bool
+	cancel    context.CancelFunc
 }
 
 type tickMsg struct{}
@@ -333,6 +333,13 @@ type Model struct {
 
 	composerBlinkOn  bool
 	composerBlinking bool
+
+	// workflowHandoffDeferredEvents holds runtime events received while the
+	// shared handoff settlement command is in flight.
+	workflowHandoffDeferredEvents []output.Event
+	// flushingDeferredEvents is set while buffered events apply. Their interrupted-tail
+	// check already ran on arrival, so a later interrupt cannot hide them.
+	flushingDeferredEvents bool
 
 	lastCursorLine int
 	lastCursorCol  int

@@ -177,7 +177,7 @@ func TestSubmitSelectedBeforeLoadCannotAdmitToRetiredDriver(t *testing.T) {
 
 	submitted := make(chan struct{})
 	go func() {
-		s.submitPrompt(context.Background(), "late prompt", nil, nil)
+		s.submitPrompt(context.Background(), SubmitPrompt{Text: "late prompt"})
 		close(submitted)
 	}()
 	<-selected
@@ -217,7 +217,7 @@ func TestSubmitAdmissionMakesConcurrentLoadRefuse(t *testing.T) {
 
 	submitted := make(chan struct{})
 	go func() {
-		s.submitPrompt(context.Background(), "prompt", nil, nil)
+		s.submitPrompt(context.Background(), SubmitPrompt{Text: "prompt"})
 		close(submitted)
 	}()
 	<-admitted
@@ -323,7 +323,7 @@ func TestSelectedPromptCannotReachReplacedDriver(t *testing.T) {
 			s.submitSelectionHook = func() { close(selected); <-release }
 			s.mu.Unlock()
 			submitted := make(chan struct{})
-			go func() { s.submitPrompt(context.Background(), "late prompt", nil, nil); close(submitted) }()
+			go func() { s.submitPrompt(context.Background(), SubmitPrompt{Text: "late prompt"}); close(submitted) }()
 			<-selected
 			if tc.name == "set conversation" {
 				s.SetConversation([]agent.Message{userMsg("replacement")})
@@ -364,7 +364,7 @@ func TestAdmittedPromptBlocksDriverReplacement(t *testing.T) {
 			s.submitAdmissionHook = func() { close(admitted); <-release }
 			s.mu.Unlock()
 			submitted := make(chan struct{})
-			go func() { s.submitPrompt(context.Background(), "prompt", nil, nil); close(submitted) }()
+			go func() { s.submitPrompt(context.Background(), SubmitPrompt{Text: "prompt"}); close(submitted) }()
 			<-admitted
 			if tc.name == "set conversation" {
 				s.SetConversation([]agent.Message{userMsg("replacement")})
@@ -503,6 +503,56 @@ func TestReplacementRefusedDuringManualCompaction(t *testing.T) {
 	waitSettled(t, s)
 	if err := s.Handle(context.Background(), ClearConversation{}); err != nil {
 		t.Fatalf("ClearConversation after compaction: %v", err)
+	}
+}
+
+func TestManualCompactionAdmissionClosingDriverCompletes(t *testing.T) {
+	t.Parallel()
+	s := testNewSession(t, Dependencies{SessionStore: newMockSessionStore(), Config: guardTestConfig()})
+	admitted := make(chan struct{})
+	release := make(chan struct{})
+	s.mu.Lock()
+	drv := s.driver.drv
+	s.manualAdmissionHook = func() {
+		close(admitted)
+		<-release
+	}
+	s.mu.Unlock()
+	completed := make(chan struct{}, 1)
+	handled := make(chan error, 1)
+	go func() {
+		handled <- s.Handle(context.Background(), TriggerManualCompaction{Done: func() {
+			_, _ = drv.State()
+			completed <- struct{}{}
+		}})
+	}()
+	<-admitted
+	drv.Close(context.Background())
+	close(release)
+	if err := <-handled; err != nil {
+		t.Fatalf("TriggerManualCompaction: %v", err)
+	}
+	select {
+	case <-completed:
+	case <-time.After(10 * time.Second):
+		t.Fatal("completion did not run after closing-driver refusal")
+	}
+}
+
+func TestManualCompactionGeneratingRefusalDoesNotComplete(t *testing.T) {
+	t.Parallel()
+	s := testNewSession(t, Dependencies{Config: guardTestConfig()})
+	release := startBlockedRun(t, s)
+	defer close(release)
+	completed := make(chan struct{}, 1)
+	err := s.Handle(context.Background(), TriggerManualCompaction{Done: func() { completed <- struct{}{} }})
+	if !errors.Is(err, errRunInProgress) {
+		t.Fatalf("compaction while generating = %v, want errRunInProgress", err)
+	}
+	select {
+	case <-completed:
+		t.Fatal("completion ran for a request refused before driver admission")
+	default:
 	}
 }
 

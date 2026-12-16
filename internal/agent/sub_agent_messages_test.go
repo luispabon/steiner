@@ -562,6 +562,14 @@ func TestParseSubAgentResultEnvelopeErrors(t *testing.T) {
 			label: "extra content after close tag",
 			raw:   `<steiner-sub-agent-result agent_id="a" type="b" status="c" call_id="d" bytes="4">body</steiner-sub-agent-result>extra`,
 		},
+		{
+			label: "delivery separator after close tag",
+			raw:   `<steiner-sub-agent-result agent_id="a" type="b" status="c" call_id="d" bytes="4">body</steiner-sub-agent-result>` + "\n\nnext",
+		},
+		{
+			label: "size overflows int",
+			raw:   `<steiner-sub-agent-result agent_id="a" type="b" status="c" call_id="d" bytes="99999999999999999999">` + "\nbody\n</steiner-sub-agent-result>",
+		},
 	}
 
 	for _, tc := range cases {

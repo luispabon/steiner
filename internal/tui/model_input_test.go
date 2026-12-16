@@ -6,6 +6,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 
@@ -83,8 +84,8 @@ func TestHandleEnterRoutesToSteerDuringOneshot(t *testing.T) {
 func TestSteerDoesNotGateMarkerAbsentFromDraftText(t *testing.T) {
 	input := newModelInput()
 	input.SetValue("plain steer")
-	ctrl := &testController{}
 	q := agent.NewSteerQueue()
+	ctrl := &testController{steerQueue: q}
 	vc := agent.NewVisionCapabilities(false)
 	vc.SetDerived("text-only", agent.VisionIncapable)
 	styles := testStyles(theme.AccentAmber)
@@ -192,8 +193,8 @@ func TestSkillImageAdmissionPrecedesSkillStateAndMode(t *testing.T) {
 	if len(m.imageMarkers) != 1 || m.input.Value() != "/plan [img-1]" {
 		t.Fatalf("skill draft after denial: markers=%d input=%q", len(m.imageMarkers), m.input.Value())
 	}
-	if m.enabledSkills["plan"] || len(ctrl.actions) != 0 {
-		t.Fatalf("plan enabled=%v controller actions=%v, want no skill or mode changes", m.enabledSkills["plan"], ctrl.actions)
+	if m.enabledSkills["plan"] || len(ctrl.actions) != 0 || len(ctrl.invokeSkillInputs()) != 0 {
+		t.Fatalf("plan enabled=%v controller actions=%v skill invocations=%v, want no skill or mode changes", m.enabledSkills["plan"], ctrl.actions, ctrl.invokeSkillInputs())
 	}
 }
 
@@ -220,8 +221,8 @@ func TestInvokeSkillDuringPendingVisionChangeShowsNoticeAndKeepsDraft(t *testing
 	if len(m.imageMarkers) != 1 || m.input.Value() != "/plan [img-1]" {
 		t.Fatalf("skill draft after pending-vision denial: markers=%d input=%q", len(m.imageMarkers), m.input.Value())
 	}
-	if m.enabledSkills["plan"] || len(ctrl.actions) != 0 {
-		t.Fatalf("plan enabled=%v controller actions=%v, want no skill or mode changes", m.enabledSkills["plan"], ctrl.actions)
+	if m.enabledSkills["plan"] || len(ctrl.actions) != 0 || len(ctrl.invokeSkillInputs()) != 0 {
+		t.Fatalf("plan enabled=%v controller actions=%v skill invocations=%v, want no skill or mode changes", m.enabledSkills["plan"], ctrl.actions, ctrl.invokeSkillInputs())
 	}
 	if got := m.content.String(200); !strings.Contains(got, "Image not sent: a model change applies to the next run") {
 		t.Fatalf("content = %q, want a pending-vision refusal notice", got)
@@ -432,7 +433,7 @@ func TestSteerActionRecordsPromptHistory(t *testing.T) {
 	input.SetValue("  steer this  ")
 
 	q := agent.NewSteerQueue()
-	ctrl := &testController{}
+	ctrl := &testController{steerQueue: q}
 	styles := testStyles(theme.AccentAmber)
 	m := &Model{
 		steers:     q,
@@ -451,6 +452,10 @@ func TestSteerActionRecordsPromptHistory(t *testing.T) {
 	queued := q.Snapshot()
 	if len(queued) != 1 {
 		t.Fatalf("steer queue len = %d, want 1", len(queued))
+	}
+	inputs := ctrl.steerInputs()
+	if len(inputs) != 1 || inputs[0].Text != "steer this" {
+		t.Fatalf("steer inputs = %+v, want one trimmed steer", inputs)
 	}
 
 	ctrl.mu.Lock()
@@ -540,16 +545,17 @@ func TestSteerActionWhitespaceOnlyInputDoesNothing(t *testing.T) {
 func TestSteerActionControllerErrorStillQueuesSteer(t *testing.T) {
 	t.Parallel()
 	input := newModelInput()
-	input.SetValue("steer with failure")
+	input.SetValue("steer with failure [img-1]")
 
 	q := agent.NewSteerQueue()
 	steerErr := fmt.Errorf("record failed")
-	ctrl := &testController{err: steerErr}
+	ctrl := &testController{err: steerErr, steerQueue: q}
 	styles := testStyles(theme.AccentAmber)
 	m := &Model{
-		steers:     q,
-		controller: ctrl,
-		input:      input,
+		controller:   ctrl,
+		steers:       q,
+		input:        input,
+		imageMarkers: []imageMarker{{label: "[img-1]", image: agent.ImageBlock{MediaType: "image/png", Data: "image-data"}}},
 		content: contentBuffer{
 			segments:      make([]contentSegment, 0),
 			collapseState: make(map[int]bool),
@@ -566,14 +572,101 @@ func TestSteerActionControllerErrorStillQueuesSteer(t *testing.T) {
 		t.Fatalf("steer queue len = %d, want 1", len(queued))
 	}
 	if got := m.content.String(80); !strings.Contains(got, steerErr.Error()) {
-		t.Errorf("content = %q, want controller error", got)
+		t.Errorf("content = %q, want queued steer warning", got)
+	}
+	if m.input.Value() != "" || len(m.imageMarkers) != 0 {
+		t.Fatalf("queued warning left draft: input=%q markers=%d, want cleared", m.input.Value(), len(m.imageMarkers))
+	}
+}
+
+func TestSteerActionRejectedWhenSessionHasNoActiveRun(t *testing.T) {
+	t.Parallel()
+	sess, err := interactive.NewSession(interactive.Dependencies{BaseEvents: output.NoopSink{}})
+	if err != nil {
+		t.Fatalf("NewSession() error = %v", err)
+	}
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		sess.Close(ctx)
+	})
+	q := sess.ActiveRunController().SteerQueue()
+	input := newModelInput()
+	input.SetValue("orphan steer [img-1]")
+	styles := testStyles(theme.AccentAmber)
+	m := &Model{
+		controller:   sess,
+		steers:       q,
+		input:        input,
+		imageMarkers: []imageMarker{{label: "[img-1]", image: agent.ImageBlock{MediaType: "image/png", Data: "image-data"}}},
+		content:      contentBuffer{segments: make([]contentSegment, 0), collapseState: make(map[int]bool), styles: styles},
+		styles:       styles,
+	}
+
+	updated := m.executeSteerAction()
+	m = updated.(*Model)
+
+	if q.Len() != 0 {
+		t.Fatalf("steer queue len = %d, want none for a rejected steer", q.Len())
+	}
+	if got := m.content.String(200); !strings.Contains(got, "no active run or phase to receive a steer") {
+		t.Fatalf("content = %q, want the inactive session admission error", got)
+	}
+	if m.input.Value() != "orphan steer [img-1]" {
+		t.Fatalf("input value = %q, want the refused draft kept", m.input.Value())
+	}
+	if len(m.imageMarkers) != 1 || m.imageMarkers[0].label != "[img-1]" {
+		t.Fatalf("image markers = %+v, want the refused draft images kept", m.imageMarkers)
+	}
+}
+
+type nonQueuedSteerController struct {
+	err error
+}
+
+func (c *nonQueuedSteerController) Handle(context.Context, interactive.Action) error { return nil }
+
+func (c *nonQueuedSteerController) Steer(context.Context, interactive.SteerInput) error {
+	return c.err
+}
+
+func TestSteerActionKeepsDraftOnNonQueuedControllerError(t *testing.T) {
+	t.Parallel()
+	input := newModelInput()
+	input.SetValue("refused steer [img-1]")
+	q := agent.NewSteerQueue()
+	ctrl := &nonQueuedSteerController{err: fmt.Errorf("steer refused before enqueue")}
+	styles := testStyles(theme.AccentAmber)
+	m := &Model{
+		controller:   ctrl,
+		steers:       q,
+		input:        input,
+		imageMarkers: []imageMarker{{label: "[img-1]", image: agent.ImageBlock{MediaType: "image/png", Data: "image-data"}}},
+		content:      contentBuffer{segments: make([]contentSegment, 0), collapseState: make(map[int]bool), styles: styles},
+		styles:       styles,
+	}
+
+	updated := m.executeSteerAction()
+	m = updated.(*Model)
+
+	if q.Len() != 0 {
+		t.Fatalf("steer queue len = %d, want none for a refused steer", q.Len())
+	}
+	if got := m.content.String(200); !strings.Contains(got, "steer refused before enqueue") {
+		t.Fatalf("content = %q, want the controller refusal", got)
+	}
+	if m.input.Value() != "refused steer [img-1]" {
+		t.Fatalf("input value = %q, want the refused draft kept", m.input.Value())
+	}
+	if len(m.imageMarkers) != 1 || m.imageMarkers[0].label != "[img-1]" {
+		t.Fatalf("image markers = %+v, want the refused draft images kept", m.imageMarkers)
 	}
 }
 
 func TestHandleEnterRoutesToSteerDuringBusyRegularRun(t *testing.T) {
 	t.Parallel()
-	ctrl := &testController{}
 	q := agent.NewSteerQueue()
+	ctrl := &testController{steerQueue: q}
 	m := newModel(Config{
 		Controller: ctrl,
 		SteerQueue: q,
@@ -867,26 +960,78 @@ func TestSkillInvocationSwitchesExecutionMode(t *testing.T) {
 	}
 }
 
-func TestSkillExecutionMode(t *testing.T) {
+func TestInvokeSkillRoutesThroughSessionCapability(t *testing.T) {
 	t.Parallel()
-	tests := []struct {
-		skill      string
-		wantMode   config.ExecutionMode
-		wantSwitch bool
-	}{
-		{"plan", config.ExecutionModePlan, true},
-		{"review", config.ExecutionModeBuild, true},
-		{"implement", config.ExecutionModeBuild, true},
-		{"security-audit", "", false},
+	ctrl := &recordingSkillInvoker{}
+	m := newModel(Config{
+		SkillNames: []string{"plan", "review"},
+		Controller: ctrl,
+	}, nil)
+	m = updateModel(t, m, tea.WindowSizeMsg{Width: 80, Height: 10})
+	m.setEnabledSkills([]string{"review"})
+	m.imageMarkers = []imageMarker{{
+		label:      "[img-1]",
+		image:      agent.ImageBlock{MediaType: "image/png", Data: "aW1n"},
+		recoveryID: "record-1",
+	}}
+
+	m.input.SetValue("/plan [img-1] fix it")
+	m = updateModel(t, m, tea.KeyPressMsg{Code: tea.KeyEnter})
+
+	if len(ctrl.invocations) != 1 {
+		t.Fatalf("skill invocations = %+v, want one", ctrl.invocations)
 	}
-	for _, tt := range tests {
-		t.Run(tt.skill, func(t *testing.T) {
-			t.Parallel()
-			gotMode, gotSwitch := skillExecutionMode(tt.skill)
-			if gotMode != tt.wantMode || gotSwitch != tt.wantSwitch {
-				t.Fatalf("skillExecutionMode(%q) = (%q, %v), want (%q, %v)", tt.skill, gotMode, gotSwitch, tt.wantMode, tt.wantSwitch)
-			}
-		})
+	inv := ctrl.invocations[0]
+	if inv.Name != "plan" || inv.Args != "[img-1] fix it" {
+		t.Fatalf("invocation = %+v, want plan with its args", inv)
+	}
+	if len(inv.Images) != 1 || inv.Images[0].Data != "aW1n" {
+		t.Fatalf("invocation images = %+v, want the marked image", inv.Images)
+	}
+	if len(inv.RetiredImageRecoveryIDs) != 1 || inv.RetiredImageRecoveryIDs[0] != "record-1" {
+		t.Fatalf("invocation retired recoveries = %v, want record-1", inv.RetiredImageRecoveryIDs)
+	}
+	if len(ctrl.actions) != 0 {
+		t.Fatalf("controller actions = %#v, want none dispatched around the capability", ctrl.actions)
+	}
+	if !m.enabledSkills["plan"] || m.enabledSkills["review"] {
+		t.Fatalf("enabled skills = %v, want plan selected exclusively", m.enabledSkills)
+	}
+	if got := m.sidebar.activeSkill; got != "plan" {
+		t.Fatalf("sidebar.activeSkill = %q, want plan", got)
+	}
+	if m.input.Value() != "" || len(m.imageMarkers) != 0 {
+		t.Fatalf("draft after invocation: input=%q markers=%d, want cleared", m.input.Value(), len(m.imageMarkers))
+	}
+	if got := stripANSI(m.content.String(400)); !strings.Contains(got, "/plan [img-1] fix it") {
+		t.Fatalf("content = %q, want the submitted slash text in the transcript", got)
+	}
+}
+
+func TestInvokeSkillCapabilityErrorRestoresDraftWithoutPromptLine(t *testing.T) {
+	t.Parallel()
+	ctrl := &recordingSkillInvoker{invokeErr: fmt.Errorf("load skill plan: missing")}
+	m := newModel(Config{
+		SkillNames: []string{"plan"},
+		Controller: ctrl,
+	}, nil)
+	m = updateModel(t, m, tea.WindowSizeMsg{Width: 80, Height: 10})
+
+	m.input.SetValue("/plan ship it")
+	m = updateModel(t, m, tea.KeyPressMsg{Code: tea.KeyEnter})
+
+	got := stripANSI(m.content.String(400))
+	if !strings.Contains(got, "load skill plan: missing") {
+		t.Fatalf("content = %q, want the capability error", got)
+	}
+	if strings.Contains(got, "/plan ship it") {
+		t.Fatalf("content = %q, want no presented prompt line for a refused invocation", got)
+	}
+	if m.input.Value() != "/plan ship it" {
+		t.Fatalf("input value = %q, want the refused draft restored", m.input.Value())
+	}
+	if m.rootTurnActive || m.sessionStartedAt != nil {
+		t.Fatalf("refusal left the begun turn active: rootTurnActive=%v sessionStartedAt=%v", m.rootTurnActive, m.sessionStartedAt)
 	}
 }
 
@@ -982,6 +1127,24 @@ func TestProfileSlashCommandDisplaysControllerError(t *testing.T) {
 	if m.input.Value() != "" {
 		t.Fatalf("input value = %q, want empty", m.input.Value())
 	}
+}
+
+// recordingSkillInvoker records the session capability call while keeping
+// Handle observable, proving the TUI routes skill invocation through InvokeSkill.
+type recordingSkillInvoker struct {
+	actions     []interactive.Action
+	invocations []interactive.SkillInvocation
+	invokeErr   error
+}
+
+func (c *recordingSkillInvoker) Handle(_ context.Context, action interactive.Action) error {
+	c.actions = append(c.actions, action)
+	return nil
+}
+
+func (c *recordingSkillInvoker) InvokeSkill(_ context.Context, in interactive.SkillInvocation) error {
+	c.invocations = append(c.invocations, in)
+	return c.invokeErr
 }
 
 // fakeController is a minimal Controller implementation for testing incompatible controller types.

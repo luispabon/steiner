@@ -15,6 +15,9 @@ const MessageSourceSubAgentResult = "sub_agent_result"
 // subAgentResultCloseTag closes a rendered sub-agent result envelope.
 const subAgentResultCloseTag = "</steiner-sub-agent-result>"
 
+// subAgentResultEnvelopeEnd is the close tag as it follows an envelope body.
+const subAgentResultEnvelopeEnd = "\n" + subAgentResultCloseTag
+
 // subAgentResultEnvelopeOpenRE matches a result envelope open tag anchored at the start.
 var subAgentResultEnvelopeOpenRE = regexp.MustCompile(
 	`\A<steiner-sub-agent-result agent_id=("(?:[^"\\]|\\.)*") type=("(?:[^"\\]|\\.)*") status=("(?:[^"\\]|\\.)*") call_id=("(?:[^"\\]|\\.)*") bytes="(\d+)">\n`,
@@ -39,7 +42,7 @@ func RenderSubAgentResultEnvelope(c SubAgentCompletion) string {
 		strconv.Quote(c.ParentCallID),
 		len(inner),
 	)
-	return open + inner + "\n" + subAgentResultCloseTag
+	return open + inner + subAgentResultEnvelopeEnd
 }
 
 // renderPendingSubAgentsLine renders the pending line for a slice of pending sub-agents,
@@ -162,61 +165,82 @@ type ParsedSubAgentResult struct {
 	Inner     string
 }
 
-// ParseSubAgentResultEnvelope parses a sub-agent result envelope from raw string,
-// which must span the full content. It returns the parsed result and true on success.
-func ParseSubAgentResultEnvelope(raw string) (ParsedSubAgentResult, bool) {
-	m := subAgentResultEnvelopeOpenRE.FindStringSubmatchIndex(raw)
+// envelopeSpan is one envelope decoded from the start of a string. Offsets index
+// that string; end is the offset just past the close tag.
+type envelopeSpan struct {
+	ParsedSubAgentResult
+	bytesStart, bytesEnd int
+	innerStart, innerEnd int
+	end                  int
+}
+
+// decodeEnvelopeAt decodes the envelope at the start of s. It checks the open tag,
+// attribute quoting, the bytes bound and the close tag. Callers decide what may
+// follow the close tag.
+func decodeEnvelopeAt(s string) (envelopeSpan, bool) {
+	m := subAgentResultEnvelopeOpenRE.FindStringSubmatchIndex(s)
 	if m == nil {
-		return ParsedSubAgentResult{}, false
+		return envelopeSpan{}, false
 	}
 
 	// Extract quoted strings and unquote them
-	agentID, err := strconv.Unquote(raw[m[2]:m[3]])
+	agentID, err := strconv.Unquote(s[m[2]:m[3]])
 	if err != nil {
-		return ParsedSubAgentResult{}, false
+		return envelopeSpan{}, false
 	}
-	agentType, err := strconv.Unquote(raw[m[4]:m[5]])
+	agentType, err := strconv.Unquote(s[m[4]:m[5]])
 	if err != nil {
-		return ParsedSubAgentResult{}, false
+		return envelopeSpan{}, false
 	}
-	status, err := strconv.Unquote(raw[m[6]:m[7]])
+	status, err := strconv.Unquote(s[m[6]:m[7]])
 	if err != nil {
-		return ParsedSubAgentResult{}, false
+		return envelopeSpan{}, false
 	}
-	callID, err := strconv.Unquote(raw[m[8]:m[9]])
+	callID, err := strconv.Unquote(s[m[8]:m[9]])
 	if err != nil {
-		return ParsedSubAgentResult{}, false
+		return envelopeSpan{}, false
 	}
 
-	size, err := strconv.Atoi(raw[m[10]:m[11]])
+	size, err := strconv.Atoi(s[m[10]:m[11]])
 	if err != nil || size < 0 {
-		return ParsedSubAgentResult{}, false
+		return envelopeSpan{}, false
 	}
 
 	innerStart := m[1]
 	// Guard before addition: size that fits int can still overflow innerStart+size
-	if size > len(raw)-innerStart {
-		return ParsedSubAgentResult{}, false
+	if size > len(s)-innerStart {
+		return envelopeSpan{}, false
 	}
 
 	innerEnd := innerStart + size
-	const closeTag = "\n</steiner-sub-agent-result>"
-	if !strings.HasPrefix(raw[innerEnd:], closeTag) {
-		return ParsedSubAgentResult{}, false
+	if !strings.HasPrefix(s[innerEnd:], subAgentResultEnvelopeEnd) {
+		return envelopeSpan{}, false
 	}
 
-	// Verify full span
-	if innerEnd+len(closeTag) != len(raw) {
-		return ParsedSubAgentResult{}, false
-	}
-
-	return ParsedSubAgentResult{
-		AgentID:   agentID,
-		AgentType: agentType,
-		Status:    status,
-		CallID:    callID,
-		Inner:     raw[innerStart:innerEnd],
+	return envelopeSpan{
+		ParsedSubAgentResult: ParsedSubAgentResult{
+			AgentID:   agentID,
+			AgentType: agentType,
+			Status:    status,
+			CallID:    callID,
+			Inner:     s[innerStart:innerEnd],
+		},
+		bytesStart: m[10],
+		bytesEnd:   m[11],
+		innerStart: innerStart,
+		innerEnd:   innerEnd,
+		end:        innerEnd + len(subAgentResultEnvelopeEnd),
 	}, true
+}
+
+// ParseSubAgentResultEnvelope parses a sub-agent result envelope from raw string,
+// which must span the full content. It returns the parsed result and true on success.
+func ParseSubAgentResultEnvelope(raw string) (ParsedSubAgentResult, bool) {
+	span, ok := decodeEnvelopeAt(raw)
+	if !ok || span.end != len(raw) {
+		return ParsedSubAgentResult{}, false
+	}
+	return span.ParsedSubAgentResult, true
 }
 
 // ReplaceSubAgentResultInner returns raw, which must be exactly one valid
@@ -225,27 +249,15 @@ func ParseSubAgentResultEnvelope(raw string) (ParsedSubAgentResult, bool) {
 // included, is retained. It reports false when raw does not parse or the
 // rewritten envelope fails to re-parse with the same attributes and inner.
 func ReplaceSubAgentResultInner(raw, inner string) (string, bool) {
-	parsed, ok := ParseSubAgentResultEnvelope(raw)
-	if !ok {
+	span, ok := decodeEnvelopeAt(raw)
+	if !ok || span.end != len(raw) {
 		return "", false
 	}
-	// ParseSubAgentResultEnvelope matched the same eager open tag, so the
-	// submatch indexes are valid against raw.
-	m := subAgentResultEnvelopeOpenRE.FindStringSubmatchIndex(raw)
-	if m == nil {
-		return "", false
-	}
-	bytesStart, bytesEnd, innerStart := m[10], m[11], m[1]
-	rewritten := raw[:bytesStart] + strconv.Itoa(len(inner)) + raw[bytesEnd:innerStart] +
-		inner + raw[innerStart+len(parsed.Inner):]
+	rewritten := raw[:span.bytesStart] + strconv.Itoa(len(inner)) + raw[span.bytesEnd:span.innerStart] +
+		inner + raw[span.innerEnd:]
 
-	want := ParsedSubAgentResult{
-		AgentID:   parsed.AgentID,
-		AgentType: parsed.AgentType,
-		Status:    parsed.Status,
-		CallID:    parsed.CallID,
-		Inner:     inner,
-	}
+	want := span.ParsedSubAgentResult
+	want.Inner = inner
 	if roundTrip, ok := ParseSubAgentResultEnvelope(rewritten); !ok || roundTrip != want {
 		return "", false
 	}

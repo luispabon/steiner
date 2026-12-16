@@ -94,6 +94,8 @@ sandbox:
 
 See the [`sandbox` block](configuration.md#sandbox-block) and [`permissions` block](configuration.md#permissions-block).
 
+When a session has extra writable roots, each must be an absolute existing directory. Symlinks are resolved, duplicates are removed, and roots overlapping the project root, working or write root, worktree, Git metadata, sandbox temp or state paths, `paths.blocked_paths`, or `sandbox.host_mounts` are rejected. On Linux each root is bind-mounted at its own path, writable in build mode and read-only in plan mode, before configured host mounts. On Windows each root is an ordinary grant with the same modes: read-write in build mode and read-only in plan mode, validated with the other grants. Windows startup rejects an invalid or blocked root before checking the platform or creating the sandbox temporary directory.
+
 ### Oneshot write scope
 
 With an active sandbox, oneshot uses the run worktree as its writable checkout and keeps its `.git` pointer read-only. Shared Git `objects`, `refs` and `logs` directories are writable, as is `reftable` when present. On Linux, all `worktrees` administrative metadata is writable. On Windows, only the current worktree's administrative directory is writable. Refs for other branches can change. The common Git root, hooks, config, `info` and `packed-refs` are not writable. Operations requiring changes to `packed-refs` or `rr-cache` are unavailable; even deleting a loose ref may require a `packed-refs` lock with Git's files backend.

@@ -71,7 +71,8 @@ func NewExecutor(registry *Registry, cfg config.Config, approver ApprovalRespond
 
 // NewExecutorWithConfig creates a tool executor from a prepared ExecutorConfig.
 // Arguments and sandbox defaulting match NewExecutor. Parents and children share
-// one ExecutorConfig built by ExecutorConfigFromConfig.
+// one ExecutorConfig built by ExecutorConfigFromConfig; its extra roots are
+// applied to the path policy built against this executor's own effective root.
 func NewExecutorWithConfig(registry *Registry, cfg ExecutorConfig, approver ApprovalResponder, workDir, sandboxTmpDir string, sandbox SandboxWrapper) *Executor {
 	if sandbox == nil {
 		sandbox = Unsandboxed{}
@@ -86,7 +87,7 @@ func NewExecutorWithConfig(registry *Registry, cfg ExecutorConfig, approver Appr
 		approver:    approver,
 		sandbox:     sandbox,
 		workDir:     root,
-		pathPolicy:  NewPathPolicyWithSandbox(root, cfg.paths, sandboxTmpDir),
+		pathPolicy:  NewPathPolicyWithSandbox(root, cfg.paths, sandboxTmpDir).WithExtraRoots(cfg.extraRoots),
 		outputLimit: outputLimit,
 	}
 }

@@ -238,6 +238,74 @@ func TestComputeMXCGrantsModes(t *testing.T) {
 	}
 }
 
+func TestComputeMXCGrantsExtraWritableRootsModes(t *testing.T) {
+	const extra = `C:\work\extra`
+	tests := []struct {
+		name     string
+		scoped   bool
+		readOnly bool
+		wantRW   bool
+	}{
+		{name: "unscoped readwrite", wantRW: true},
+		{name: "unscoped readonly", readOnly: true},
+		{name: "scoped readwrite", scoped: true, wantRW: true},
+		{name: "scoped readonly", scoped: true, readOnly: true},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			in := mxcGrantTestInput()
+			if !test.scoped {
+				in.Scope = nil
+			}
+			in.ReadOnlyProject = test.readOnly
+			in.ExtraWritableRoots = []string{extra}
+			grants, err := computeMXCGrants(in)
+			if err != nil {
+				t.Fatalf("computeMXCGrants: %v", err)
+			}
+			if got := slices.Contains(grants.RW, extra); got != test.wantRW {
+				t.Errorf("RW = %v, contains extra root = %v, want %v", grants.RW, got, test.wantRW)
+			}
+			if got := slices.Contains(grants.RO, extra); got == test.wantRW {
+				t.Errorf("RO = %v, contains extra root = %v, want %v", grants.RO, got, !test.wantRW)
+			}
+			if slices.Contains(grants.NamedRWInRO, extra) || slices.Contains(grants.NamedROInRW, extra) {
+				t.Errorf("extra root granted as named nesting grant: namedRWInRO = %v, namedROInRW = %v", grants.NamedRWInRO, grants.NamedROInRW)
+			}
+			if _, err := buildMXCPolicy(mxcPolicyInput{Cwd: in.Root, ReadWrite: grants.RW, ReadOnly: grants.RO}); err != nil {
+				t.Fatalf("buildMXCPolicy: %v", err)
+			}
+		})
+	}
+}
+
+func TestComputeMXCGrantsExtraWritableRootsDedupe(t *testing.T) {
+	grants, err := computeMXCGrants(mxcGrantInput{
+		Root:               grantProj,
+		ExtraWritableRoots: []string{`C:\work\extra`, `c:/work/EXTRA/`},
+	})
+	if err != nil {
+		t.Fatalf("computeMXCGrants: %v", err)
+	}
+	if want := []string{`C:\work\extra`, grantProj}; !slices.Equal(grants.RW, want) {
+		t.Errorf("RW = %#v, want %#v", grants.RW, want)
+	}
+}
+
+func TestComputeMXCGrantsExtraWritableRootsEmptyMatchesDefault(t *testing.T) {
+	base, err := computeMXCGrants(mxcGrantInput{Root: grantProj})
+	if err != nil {
+		t.Fatalf("computeMXCGrants baseline: %v", err)
+	}
+	empty, err := computeMXCGrants(mxcGrantInput{Root: grantProj, ExtraWritableRoots: []string{}})
+	if err != nil {
+		t.Fatalf("computeMXCGrants empty extras: %v", err)
+	}
+	if !reflect.DeepEqual(base, empty) {
+		t.Errorf("empty extras changed grants\n got: %#v\nwant: %#v", empty, base)
+	}
+}
+
 func TestComputeMXCGrantsDedupesCaseInsensitively(t *testing.T) {
 	got, err := computeMXCGrants(mxcGrantInput{
 		Root:            `c:\work\proj`,
@@ -276,6 +344,8 @@ func TestComputeMXCGrantsErrors(t *testing.T) {
 		{"relative scope common dir", mxcGrantInput{Root: grantProj, WriteRoot: grantWorkTree, Scope: mxcGrantTestScope(), ScopeCommonDirs: []string{`objects`}}, "mxc grants git common dir"},
 		{"relative host mount", mxcGrantInput{Root: grantProj, HostMounts: []config.HostMount{{Path: `tools`, Mode: "ro"}}}, "mxc grants ro host mount"},
 		{"relative git root", mxcGrantInput{Root: grantProj, GitRoot: `git`}, "mxc grants git root"},
+		{"relative extra writable root", mxcGrantInput{Root: grantProj, ExtraWritableRoots: []string{`extra`}}, "mxc grants extra writable root"},
+		{"dot dot extra writable root", mxcGrantInput{Root: grantProj, ExtraWritableRoots: []string{`C:\work\..\extra`}}, "mxc grants extra writable root"},
 		{"dot dot root", mxcGrantInput{Root: `C:\work\..\proj`}, `has a ".." path component`},
 		{"empty host mount path", mxcGrantInput{Root: grantProj, HostMounts: []config.HostMount{{Path: "", Mode: "rw"}}}, "sandbox.host_mounts"},
 		{"relative extended host mount", mxcGrantInput{Root: grantProj, HostMounts: []config.HostMount{{Path: `\\?\proj`, Mode: "rw"}}}, "mxc grants rw host mount"},

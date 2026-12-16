@@ -81,6 +81,10 @@ type SubmitMeta struct {
 	// text. When any queued prompt carries blocks they replace the blocks
 	// PrepareTurn computed for the same delivery.
 	SkillBlocks []string
+	// SubmissionID correlates the prompt with the host's own submission
+	// record. A non-empty ID makes the driver emit a user input event when the
+	// prompt is consumed; empty keeps the host's existing rendering.
+	SubmissionID string
 }
 
 // DriverOptions configures a ConversationDriver.
@@ -132,6 +136,11 @@ type DriverOptions struct {
 
 type compactionFunc func(ctx context.Context, conv []Message) ([]Message, ConversationLineage, error)
 
+type compactionRequest struct {
+	fn   compactionFunc
+	done func()
+}
+
 // ConversationDriver is the single writer of a conversation. One loop
 // goroutine starts turn sequences from inbox items (prompts, steers, sub-agent
 // completions), adopts each run's result and tracks whether the model is
@@ -151,9 +160,9 @@ type ConversationDriver struct {
 	cancel      context.CancelFunc
 	compacting  bool
 	users       []SteerMessage
-	userBlocks  []string
+	userBlocks  [][]string // aligned with users: entry i holds the blocks submitted with users[i]
 	completions []SubAgentCompletion
-	compactions []compactionFunc
+	compactions []compactionRequest
 	started     bool
 	closing     bool
 
@@ -161,6 +170,10 @@ type ConversationDriver struct {
 	// steersParked keeps steers already queued when the user stopped a turn
 	// from starting a run. A later Submit or NotifySteer releases them.
 	steersParked bool
+	// stopDrainBlocked blocks the runner's boundary drain after a stop until
+	// the interrupted run returns, so input submitted after the stop cannot
+	// join the canceled run.
+	stopDrainBlocked bool
 
 	episodeUsed   int
 	exhausted     bool
@@ -302,7 +315,8 @@ func (d *ConversationDriver) step(ctx context.Context) bool {
 		// below still settles or starts on whatever is left.
 		return d.notReadyLocked(ctx, between)
 	}
-	drain, steer := d.drainItemsLocked(parts)
+	result := d.drainItemsLocked(parts)
+	drain := result.drain
 	if drain.Message == nil {
 		// The wake item was taken back between the check and the drain.
 		d.settleLocked()
@@ -316,11 +330,7 @@ func (d *ConversationDriver) step(ctx context.Context) bool {
 		return d.saveAndUnlock(ctx, false)
 	}
 	d.appendLocked(*drain.Message)
-	if steer.Text != "" {
-		// A steer that starts a sequence never passes the runner's boundary
-		// drain, so announce it here for the UI to render.
-		d.pendingEvents = append(d.pendingEvents, output.NewSteerReceivedEvent(steer.Text, outputImageBlocks(steer.Images)))
-	}
+	d.announceConsumedLocked(result)
 	d.state = DriverGenerating
 	d.epoch++
 	runCtx, cancel := context.WithCancel(ctx)
@@ -343,6 +353,7 @@ func (d *ConversationDriver) step(ctx context.Context) bool {
 			d.warnLocked(output.ConversationWarningKindSave, fmt.Sprintf("save conversation before image delivery: %v", err))
 			d.abortPendingImageDeliveryLocked(fmt.Errorf("save conversation before image delivery: %w", err))
 			d.settleLocked()
+			d.stopDrainBlocked = false
 			d.unlockEmit()
 			return false
 		}
@@ -354,6 +365,60 @@ func (d *ConversationDriver) step(ctx context.Context) bool {
 	cancel()
 	d.finish(ctx, out, err)
 	return true
+}
+
+// announceConsumedLocked queues the acknowledgements for the items a drain
+// consumed: a user input event per tracked prompt and a steer received event
+// for the steers that started the sequence. The caller must hold d.mu.
+func (d *ConversationDriver) announceConsumedLocked(result drainResult) {
+	for _, prompt := range result.prompts {
+		if prompt.ID == "" {
+			continue
+		}
+		// The host tracks this submission, so acknowledge it now that the
+		// prompt is consumed. Untracked prompts render on submit instead, and
+		// the driver knows no UI mode, so these events omit it.
+		d.pendingEvents = append(d.pendingEvents,
+			output.NewUserInputEventWithSubmission(prompt.Text, "", outputImageBlocks(prompt.Images), prompt.ID))
+	}
+	if result.steer.Text != "" || len(result.steerIDs) > 0 {
+		// A steer that starts a sequence never passes the runner's boundary
+		// drain, so announce it here for the UI to render.
+		d.pendingEvents = append(d.pendingEvents,
+			output.NewSteerReceivedEventWithSubmissions(result.steer.Text, outputImageBlocks(result.steer.Images), result.steerIDs))
+	}
+}
+
+// announceQuietConsumedLocked acknowledges the tracked prompts and steers a
+// quiet drain consumed, through the same correlation events the run path uses.
+// Untracked input stays silent on quiet paths as it always has. It reports
+// whether any correlated input was acknowledged.
+func (d *ConversationDriver) announceQuietConsumedLocked(result drainResult) bool {
+	correlated := false
+	for _, prompt := range result.prompts {
+		if prompt.ID == "" {
+			continue
+		}
+		correlated = true
+		d.pendingEvents = append(d.pendingEvents,
+			output.NewUserInputEventWithSubmission(prompt.Text, "", outputImageBlocks(prompt.Images), prompt.ID))
+	}
+	if len(result.steerIDs) > 0 {
+		// One event carries the whole merged steer text, tracked and untracked
+		// items alike, so a mixed quiet batch is not rendered twice.
+		correlated = true
+		d.pendingEvents = append(d.pendingEvents,
+			output.NewSteerReceivedEventWithSubmissions(result.steer.Text, outputImageBlocks(result.steer.Images), result.steerIDs))
+	}
+	return correlated
+}
+
+// forceStateEventLocked makes the next unlockEmit emit the current state even
+// if its dedup key matches the last emitted one. A quiet drain has no state
+// transition of its own, so an acknowledged owner still needs the settled
+// state event to follow its acknowledgement.
+func (d *ConversationDriver) forceStateEventLocked() {
+	d.emitted = false
 }
 
 // saveRequiredImageDelivery persists the checkpoint a pending image delivery
@@ -414,6 +479,7 @@ func (d *ConversationDriver) pendingFn() func() []PendingSubAgent {
 func (d *ConversationDriver) finish(ctx context.Context, out DriverRunOutput, err error) {
 	d.mu.Lock()
 	d.cancel = nil
+	d.stopDrainBlocked = false
 	if !out.SkipAdoption && len(out.Conversation) > 0 {
 		d.conv = out.Conversation
 	}
@@ -508,7 +574,7 @@ func (d *ConversationDriver) save(ctx context.Context, snap DriverSnapshot) {
 
 // compact runs the next queued compaction with the lock held on entry.
 func (d *ConversationDriver) compact(ctx context.Context) bool {
-	fn := d.compactions[0]
+	request := d.compactions[0]
 	d.compactions = d.compactions[1:]
 	d.compacting = true
 	cctx, cancel := context.WithCancel(ctx)
@@ -516,7 +582,7 @@ func (d *ConversationDriver) compact(ctx context.Context) bool {
 	conv := slices.Clone(d.conv)
 	d.unlockEmit()
 
-	newConv, lineage, err := fn(cctx, conv)
+	newConv, lineage, err := request.fn(cctx, conv)
 	cancel()
 
 	d.mu.Lock()
@@ -535,7 +601,11 @@ func (d *ConversationDriver) compact(ctx context.Context) bool {
 	case !errors.Is(err, context.Canceled):
 		d.warnLocked(output.ConversationWarningKindCompact, fmt.Sprintf("compact conversation: %v", err))
 	}
-	return d.saveAndUnlock(ctx, true)
+	d.saveAndUnlock(ctx, true)
+	if request.done != nil {
+		request.done()
+	}
+	return true
 }
 
 // finalize settles every remaining inbox item quietly, without running the
@@ -544,13 +614,27 @@ func (d *ConversationDriver) finalize(ctx context.Context) {
 	d.mu.Lock()
 	d.closing = true
 	d.disarmWindowLocked()
+	drainedCompactions := d.compactions
 	d.compactions = nil
-	if drain := d.drainLocked(DeliveryParts{}); drain.Message != nil {
-		d.appendLocked(*drain.Message)
+	result := d.drainItemsLocked(DeliveryParts{})
+	if result.drain.Message != nil {
+		d.appendLocked(*result.drain.Message)
+	}
+	if d.announceQuietConsumedLocked(result) {
+		d.forceStateEventLocked()
 	}
 	d.held = false
 	d.settleLocked()
 	d.saveAndUnlock(ctx, false)
+	for _, request := range drainedCompactions {
+		dispatchCompactionDone(request.done)
+	}
+}
+
+func dispatchCompactionDone(done func()) {
+	if done != nil {
+		go done()
+	}
 }
 
 // Close cancels the current run, waits for it to return and adopts it, settles

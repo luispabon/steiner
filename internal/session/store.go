@@ -200,6 +200,36 @@ func (s *Store) save(session Session, protectedIDs []string) error {
 	return nil
 }
 
+// SetTitle updates an existing session title under the index lock. It replaces the
+// record and index separately, preserving their serialized read-modify-write order.
+func (s *Store) SetTitle(id, title string) error {
+	if strings.TrimSpace(title) == "" {
+		return errors.New("set session title: title is empty")
+	}
+	lock, err := s.acquireIndex(context.Background())
+	if err != nil {
+		return err
+	}
+	defer s.releaseIndex(lock)
+
+	sessionPath, err := safeSessionPath(s.dir, id)
+	if err != nil {
+		return fmt.Errorf("validate session id: %w", err)
+	}
+	record, err := s.readSessionPath(sessionPath)
+	if err != nil {
+		return err
+	}
+	record = record.WithTitle(title)
+	if err := s.writeAtomic(sessionPath, record); err != nil {
+		return fmt.Errorf("write session: %w", err)
+	}
+	if err := s.updateIndexLocked(record); err != nil {
+		return fmt.Errorf("update index: %w", err)
+	}
+	return nil
+}
+
 // Load reads a session by ID from disk.
 func (s *Store) Load(id string) (Session, error) {
 	s.mu.Lock()
@@ -209,6 +239,10 @@ func (s *Store) Load(id string) (Session, error) {
 	if err != nil {
 		return Session{}, fmt.Errorf("validate session id: %w", err)
 	}
+	return s.readSessionPath(sessionPath)
+}
+
+func (s *Store) readSessionPath(sessionPath string) (Session, error) {
 	data, err := os.ReadFile(sessionPath)
 	if err != nil {
 		return Session{}, fmt.Errorf("read session: %w", err)
@@ -296,6 +330,72 @@ func (s *Store) Delete(id string) error {
 	}
 
 	return s.finishRemovalLocked(id, sessionDir)
+}
+
+// DeleteThread removes every session record belonging to threadID and returns
+// how many records it removed. A record belongs to threadID when its ThreadID
+// matches, or, for records written before ThreadID existed, when its own ID
+// matches. An empty threadID is invalid: it removes nothing and returns an
+// error. All records are removed in one locked pass, so the index is saved once
+// and never lists a removed file.
+func (s *Store) DeleteThread(threadID string) (int, error) {
+	if threadID == "" {
+		return 0, errors.New("validate thread id: empty thread id")
+	}
+	lock, err := s.acquireIndex(context.Background())
+	if err != nil {
+		return 0, err
+	}
+	defer s.releaseIndex(lock)
+
+	// Clone so dropping index entries cannot shift the range being iterated.
+	entries := slices.Clone(s.index)
+	var (
+		removed int
+		errs    []error
+	)
+	for _, entry := range entries {
+		if effectiveThreadID(entry.ID, entry.ThreadID) != threadID {
+			continue
+		}
+		gone, err := s.removeRecordLocked(entry.ID)
+		if err != nil {
+			errs = append(errs, err)
+		}
+		if gone {
+			removed++
+		}
+	}
+	if removed > 0 {
+		if err := s.saveIndexLocked(); err != nil {
+			errs = append(errs, fmt.Errorf("save index: %w", err))
+		}
+	}
+	return removed, errors.Join(errs...)
+}
+
+// removeRecordLocked deletes one session's JSON file, drops its index entry, and
+// removes its history directory. The index entry stays when the JSON file
+// cannot be removed, so the index never lists a session without a file. It
+// reports whether the record is gone; the caller saves the index.
+func (s *Store) removeRecordLocked(id string) (bool, error) {
+	sessionPath, err := safeSessionPath(s.dir, id)
+	if err != nil {
+		return false, fmt.Errorf("validate session id: %w", err)
+	}
+	sessionDir, err := safeSessionDir(s.dir, id)
+	if err != nil {
+		return false, fmt.Errorf("validate session id: %w", err)
+	}
+	if err := os.Remove(sessionPath); err != nil && !os.IsNotExist(err) {
+		return false, fmt.Errorf("delete session file %q: %w", id, err)
+	}
+
+	s.dropIndexEntryLocked(id)
+	if err := removeAll(sessionDir); err != nil {
+		return true, fmt.Errorf("delete session history %q: %w", id, err)
+	}
+	return true, nil
 }
 
 // HistoryPath returns the absolute path of the history archive for session id.
@@ -463,12 +563,14 @@ func (s *Store) loadIndex() error {
 // updateIndexLocked adds or updates an index entry and sorts newest-first.
 func (s *Store) updateIndexLocked(session Session) error {
 	entry := IndexEntry{
-		ID:        session.ID,
-		CreatedAt: session.CreatedAt,
-		UpdatedAt: session.UpdatedAt,
-		Title:     session.Title,
-		Model:     session.Model,
-		Group:     session.Group,
+		ID:          session.ID,
+		CreatedAt:   session.CreatedAt,
+		UpdatedAt:   session.UpdatedAt,
+		Title:       session.Title,
+		Model:       session.Model,
+		Group:       session.Group,
+		ThreadID:    session.ThreadID,
+		ProjectRoot: session.ProjectRoot,
 	}
 
 	for i, e := range s.index {
@@ -532,12 +634,7 @@ func (s *Store) evictOldestLocked(protectedIDs []string) error {
 // removal fails, so it never lists a session without a JSON file. When both
 // removal and the index save fail, both errors are returned.
 func (s *Store) finishRemovalLocked(id, sessionDir string) error {
-	for i, entry := range s.index {
-		if entry.ID == id {
-			s.index = append(s.index[:i], s.index[i+1:]...)
-			break
-		}
-	}
+	s.dropIndexEntryLocked(id)
 
 	var historyErr, saveErr error
 	if err := removeAll(sessionDir); err != nil {
@@ -547,6 +644,16 @@ func (s *Store) finishRemovalLocked(id, sessionDir string) error {
 		saveErr = fmt.Errorf("save index: %w", err)
 	}
 	return errors.Join(historyErr, saveErr)
+}
+
+// dropIndexEntryLocked removes id's index entry when present.
+func (s *Store) dropIndexEntryLocked(id string) {
+	for i, entry := range s.index {
+		if entry.ID == id {
+			s.index = append(s.index[:i], s.index[i+1:]...)
+			return
+		}
+	}
 }
 
 // saveIndexLocked writes the index file atomically.

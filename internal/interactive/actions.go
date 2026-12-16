@@ -25,6 +25,9 @@ type Controller interface {
 type SubmitPrompt struct {
 	Text   string
 	Images []agent.ImageBlock
+	// SubmissionID correlates a host-tracked submission with the events
+	// acknowledging the prompt it consumed. Empty for untracked prompts.
+	SubmissionID string
 	// RetiredImageRecoveryIDs names lineage image recovery records this prompt
 	// resubmits. The session retires them once it accepts the prompt.
 	RetiredImageRecoveryIDs []string
@@ -165,6 +168,11 @@ func (ClearConversation) isInteractiveAction() {}
 type TriggerManualCompaction struct {
 	// Steering guides this manual compaction; empty means use the default prompt.
 	Steering string
+	// Done, when non-nil, runs after the driver adopts the compaction result
+	// and attempts to save it, or after rejection or drain. It may run on a
+	// different goroutine for rejection or drain and must be bounded and
+	// nonblocking. A refusal before driver admission does not call Done.
+	Done func()
 }
 
 func (TriggerManualCompaction) isInteractiveAction() {}
@@ -178,6 +186,12 @@ func (LoadSession) isInteractiveAction() {}
 type requestSessionPicker struct{}
 
 func (requestSessionPicker) isInteractiveAction() {}
+
+// RenameSession represents a user request to set the current session's title.
+// The title is normalized the way a prompt-derived title is and saved at once.
+type RenameSession struct{ Title string }
+
+func (RenameSession) isInteractiveAction() {}
 
 // RotateSession generates a new session ID and clears the session title,
 // giving the next workflow a clean identity independent of the current session.

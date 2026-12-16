@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -39,7 +40,7 @@ import (
 	"github.com/luispabon/steiner/skills"
 )
 
-func loadRuntimeConfig(cmd *cobra.Command, flags *cliFlags, modelAlias string) (config.Config, error) {
+func runtimeConfigOverrides(flags *cliFlags, modelAlias string) config.CLIOverrides {
 	overrides := config.CLIOverrides{
 		ConfigPath: flags.configPath,
 		Model:      modelAlias,
@@ -50,7 +51,11 @@ func loadRuntimeConfig(cmd *cobra.Command, flags *cliFlags, modelAlias string) (
 	if modelAlias == "" {
 		overrides.Model = flags.model
 	}
-	return loadCLIConfig(cmd, flags, overrides)
+	return overrides
+}
+
+func loadRuntimeConfig(cmd *cobra.Command, flags *cliFlags, modelAlias string) (config.Config, error) {
+	return loadCLIConfig(cmd, flags, runtimeConfigOverrides(flags, modelAlias))
 }
 
 // preflightRuntimeModels checks that cfg can satisfy requirement. It runs
@@ -106,9 +111,38 @@ type runtimeBuildOptions struct {
 	SandboxStatus    string
 	SandboxDetail    string
 	SandboxWarning   bool
+	// ExtraRoots are additional host directories the session may write. Sandbox
+	// construction validates and applies them; nil leaves the sandbox unchanged.
+	ExtraRoots []string
 	// ctx carries the run's cancellation into the Windows startup. A nil value
 	// means no caller context, so buildRuntimeSandbox uses context.Background().
 	ctx context.Context
+}
+
+// runtimeOptions configures the options-driven runtime constructor
+// (buildRuntimeFromOptions). Legacy constructors fill today's defaults:
+// HandleRunSignals, ConfigureGlobalLogger and NoteGlobalResume true, ConfigTrust
+// nil (resolve trust through ensureProjectTrust), and no extra roots or hooks.
+type runtimeOptions struct {
+	ProjectRoot string
+	WorkDir     string
+	// ModelAlias overrides flags.model when non-empty.
+	ModelAlias      string
+	ExtraRoots      []string
+	ExtraMCPServers map[string]config.MCPServerConfig
+	// MCPNoticeWriter receives the name-only MCP collision notice when non-nil;
+	// nil falls back to the command's stderr.
+	MCPNoticeWriter io.Writer
+	// ConfigTrust supplies the project trust decision directly when non-nil:
+	// ensureProjectTrust is skipped and config.Load receives it as written.
+	ConfigTrust           *config.ProjectTrust
+	ToolEnvOptions        []func(*builtin.Env)
+	Events                output.EventSink
+	HandleRunSignals      bool
+	ConfigureGlobalLogger bool
+	NoteGlobalResume      bool
+	ThreadID              string
+	ResumeSessionID       string
 }
 
 // applySandboxBuildOptions keeps the Linux decision path: a forwarded oneshot
@@ -140,7 +174,69 @@ func buildRuntimeWithRoots(ctx context.Context, cmd *cobra.Command, flags *cliFl
 }
 
 func buildRuntimeWithOptions(ctx context.Context, cmd *cobra.Command, flags *cliFlags, projectRoot, workDir, modelAlias string, options runtimeBuildOptions) (cliRuntime, error) {
-	options.ctx = ctx
+	return buildRuntimeCore(ctx, cmd, flags, runtimeOptions{
+		ProjectRoot:           projectRoot,
+		WorkDir:               workDir,
+		ModelAlias:            modelAlias,
+		ExtraRoots:            options.ExtraRoots,
+		HandleRunSignals:      true,
+		ConfigureGlobalLogger: true,
+		NoteGlobalResume:      true,
+	}, options)
+}
+
+// mcpNoticeWriter picks where the name-only MCP collision notice goes: an
+// injected MCPNoticeWriter when set, otherwise the command's stderr.
+func (o runtimeOptions) mcpNoticeWriter(cmd *cobra.Command) io.Writer {
+	if o.MCPNoticeWriter != nil {
+		return o.MCPNoticeWriter
+	}
+	return cmd.ErrOrStderr()
+}
+
+// buildRuntimeFromOptions constructs a runtime from runtimeOptions. The
+// opt-out bools are taken literally: false skips per-run signal handling, global
+// logger configuration, or the process-wide resume note.
+func buildRuntimeFromOptions(ctx context.Context, cmd *cobra.Command, flags *cliFlags, options runtimeOptions) (cliRuntime, error) {
+	return buildRuntimeCore(ctx, cmd, flags, options, runtimeBuildOptions{})
+}
+
+func resolveRuntimeRoots(projectRoot, workDir string) (string, string, error) {
+	if projectRoot == "" && workDir != "" {
+		projectRoot = workDir
+	}
+	if projectRoot == "" {
+		cwd, err := os.Getwd()
+		if err != nil {
+			return "", "", fmt.Errorf("get working directory: %w", err)
+		}
+		projectRoot = cwd
+	}
+	if workDir == "" {
+		workDir = projectRoot
+	}
+	return projectRoot, workDir, nil
+}
+
+// runtimeLogDetail reports the configured runtime log file, or "disabled"
+// when logging writes nowhere.
+func runtimeLogDetail(cfg config.Config, flags *cliFlags) string {
+	logDetail := runtimeLogFile(cfg, flags)
+	if strings.TrimSpace(logDetail) == "" {
+		return "disabled"
+	}
+	return logDetail
+}
+
+func buildRuntimeCore(ctx context.Context, cmd *cobra.Command, flags *cliFlags, options runtimeOptions, buildOptions runtimeBuildOptions) (cliRuntime, error) {
+	buildOptions.ctx = ctx
+	projectRoot, workDir, err := resolveRuntimeRoots(options.ProjectRoot, options.WorkDir)
+	if err != nil {
+		return cliRuntime{}, err
+	}
+	extraRoots := slices.Clone(options.ExtraRoots)
+	toolEnvOptions := slices.Clone(options.ToolEnvOptions)
+	buildOptions.ExtraRoots = slices.Clone(extraRoots)
 	sl := flags.startupLog
 	if err := session.EnsureSteinerProjectDir(projectRoot); err != nil {
 		return cliRuntime{}, err
@@ -149,10 +245,11 @@ func buildRuntimeWithOptions(ctx context.Context, cmd *cobra.Command, flags *cli
 	// event sink yet at this point in composition to report it through.
 	_, _ = pruneRuntimeArtifacts(projectRoot, workDir)
 	sl.step("Preparing project directory", projectRoot)
-	cfg, err := loadRuntimeConfig(cmd, flags, modelAlias)
+	cfg, err := loadCLIConfigWithTrustOverride(cmd, flags, runtimeConfigOverrides(flags, options.ModelAlias), options.ConfigTrust, projectRoot)
 	if err != nil {
 		return cliRuntime{}, err
 	}
+	cfg = mergeRuntimeMCPServers(cfg, options.ExtraMCPServers, options.mcpNoticeWriter(cmd))
 	sl.step("Loading configuration", trustSourceDetail(flags))
 	if err := preflightRuntimeModels(cfg, flags.modelRequirement); err != nil {
 		return cliRuntime{}, err
@@ -165,17 +262,13 @@ func buildRuntimeWithOptions(ctx context.Context, cmd *cobra.Command, flags *cli
 		Catalog:    newCatalogMetadataAdapter(modelCatalog, &cfg),
 	})
 	var rt cliRuntime
-	events, closeFn, err := buildRuntimeEventSink(cfg, cmd, flags)
+	events, closeFn, err := buildRuntimeEventSink(cfg, cmd, flags, options.Events, options.ConfigureGlobalLogger)
 	if err != nil {
 		return cliRuntime{}, err
 	}
 	rt.events = events
 	rt.closeFn = closeFn
-	logDetail := runtimeLogFile(cfg, flags)
-	if strings.TrimSpace(logDetail) == "" {
-		logDetail = "disabled"
-	}
-	sl.step("Logging", logDetail)
+	sl.step("Logging", runtimeLogDetail(cfg, flags))
 	if flags.trustResolved {
 		slog.Info("project trust", "root", flags.projectRoot, "source", flags.trustSource)
 	}
@@ -199,7 +292,8 @@ func buildRuntimeWithOptions(ctx context.Context, cmd *cobra.Command, flags *cli
 	rt.streamErrorLog = streamErrorLog
 	compactionLogFile := runtimeCompactionLogFile(cfg, flags)
 	delegationRuntime := newDelegationRuntime(cfg)
-	workDir, registry := buildRuntimeRegistry(cfg, nil, workDir, delegationRuntime.Supervisor)
+	envOptions := runtimeToolEnvOptions(extraRoots, toolEnvOptions)
+	workDir, registry := buildRuntimeRegistry(cfg, nil, workDir, delegationRuntime.Supervisor, envOptions)
 	quotaService := buildRuntimeQuotaService()
 	claudeSubPool := newClaudeSubscriptionPool(provider.ClaudeSubscriptionPoolOptions{
 		ToolOutputMaxBytes: cfg.Limits.ToolOutputMaxBytes,
@@ -215,12 +309,12 @@ func buildRuntimeWithOptions(ctx context.Context, cmd *cobra.Command, flags *cli
 		return cliRuntime{}, err
 	}
 	sl.step("Discovering skills", fmt.Sprintf("%d found", len(skillNames)))
-	sb, status, detail, err := buildRuntimeSandbox(&cfg, projectRoot, workDir, homeDir, sl, options)
+	sb, status, detail, err := buildRuntimeSandbox(&cfg, projectRoot, workDir, homeDir, sl, buildOptions)
 	if err != nil {
 		closeRuntime(&rt)
 		return cliRuntime{}, err
 	}
-	status, detail, err = applySandboxBuildOptions(sb, status, detail, options)
+	status, detail, err = applySandboxBuildOptions(sb, status, detail, buildOptions)
 	if err != nil {
 		closeRuntime(&rt)
 		return cliRuntime{}, err
@@ -229,7 +323,7 @@ func buildRuntimeWithOptions(ctx context.Context, cmd *cobra.Command, flags *cli
 	sl.step("Sandbox", status)
 	wireSandboxTmpWarning(sb, events)
 
-	if !options.SandboxWarning {
+	if !buildOptions.SandboxWarning {
 		if flags.modelRequirement == requireOneshotModels {
 			emitSandboxEnvWarning(cfg, status, events)
 		} else {
@@ -246,7 +340,7 @@ func buildRuntimeWithOptions(ctx context.Context, cmd *cobra.Command, flags *cli
 	// while servers connect and the session runner waits before the first turn.
 	var mcpMgr *mcp.Manager
 	var mcpState *mcpStateProducer
-	if cfg.MCP.Enabled && !(flags.modelRequirement == requireOneshotModels && options.SandboxScope == nil) {
+	if cfg.MCP.Enabled && (flags.modelRequirement != requireOneshotModels || buildOptions.SandboxScope != nil) {
 		mcpServerLogPath := mcp.ServerLogPath(runtimeLogFile(cfg, flags))
 		mcpServerLogWriter, err := buildMCPServerLogWriter(mcpServerLogPath)
 		if err != nil {
@@ -283,7 +377,7 @@ func buildRuntimeWithOptions(ctx context.Context, cmd *cobra.Command, flags *cli
 
 	// Rebuild registry with sandbox, MCP and LSP tools now that workDir and homeDir are known.
 	if sb != nil || mcpMgr != nil || lspMgr != nil {
-		registry = buildRuntimeRegistryWithSandbox(cfg, workDir, sb, mcpMgr, lspMgr, delegationRuntime.Supervisor)
+		registry = buildRuntimeRegistryWithSandbox(cfg, workDir, sb, mcpMgr, lspMgr, delegationRuntime.Supervisor, envOptions)
 	}
 	historyWriter, sessionStore, err := buildRuntimeSessionStores(homeDir)
 	if err != nil {
@@ -328,6 +422,12 @@ func buildRuntimeWithOptions(ctx context.Context, cmd *cobra.Command, flags *cli
 		skillBundledFS:               skillBundledFS,
 		projectRoot:                  projectRoot,
 		workDir:                      workDir,
+		extraRoots:                   slices.Clone(extraRoots),
+		toolEnvOptions:               slices.Clone(toolEnvOptions),
+		threadID:                     options.ThreadID,
+		resumeSessionID:              options.ResumeSessionID,
+		skipRunSignals:               !options.HandleRunSignals,
+		skipGlobalResume:             !options.NoteGlobalResume,
 		homeDir:                      homeDir,
 		sandbox:                      sb,
 		mcpManager:                   mcpMgr,
@@ -442,14 +542,14 @@ func runtimeHTTPClient() *http.Client {
 	}
 }
 
-func buildRuntimeRegistry(cfg config.Config, sb *sandbox.Sandbox, workDir string, sup *delegation.Supervisor) (string, *tool.Registry) {
-	registry := runtimeRegistryWithSinkAndMode(cfg, workDir, nil, false, nil, sb, nil, nil, withPendingSubAgents(sup))
+func buildRuntimeRegistry(cfg config.Config, sb *sandbox.Sandbox, workDir string, sup *delegation.Supervisor, envOptions []func(*builtin.Env)) (string, *tool.Registry) {
+	registry := runtimeRegistryWithSinkAndMode(cfg, workDir, nil, false, nil, sb, nil, nil, appendEnvOptions(envOptions, withPendingSubAgents(sup))...)
 	return workDir, registry
 }
 
 // buildRuntimeRegistryWithSandbox rebuilds the registry for a known workDir with a sandbox, MCP and LSP tools.
-func buildRuntimeRegistryWithSandbox(cfg config.Config, workDir string, sb *sandbox.Sandbox, mcpMgr *mcp.Manager, lspMgr *lsp.Manager, sup *delegation.Supervisor) *tool.Registry {
-	registry := runtimeRegistryWithSinkAndMode(cfg, workDir, nil, false, nil, sb, mcpMgr, lspMgr, withPendingSubAgents(sup))
+func buildRuntimeRegistryWithSandbox(cfg config.Config, workDir string, sb *sandbox.Sandbox, mcpMgr *mcp.Manager, lspMgr *lsp.Manager, sup *delegation.Supervisor, envOptions []func(*builtin.Env)) *tool.Registry {
+	registry := runtimeRegistryWithSinkAndMode(cfg, workDir, nil, false, nil, sb, mcpMgr, lspMgr, appendEnvOptions(envOptions, withPendingSubAgents(sup))...)
 	return registry
 }
 

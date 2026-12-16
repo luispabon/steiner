@@ -37,6 +37,10 @@ type LoadOptions struct {
 	ProjectTrust ProjectTrust
 }
 
+// ProjectTrustIgnore skips the project config layer entirely: Load neither
+// stats nor reads it, so project data cannot fail or alter the load.
+const ProjectTrustIgnore ProjectTrust = ProjectTrustTrusted + 1
+
 func loadEnvironment(env map[string]string) map[string]string {
 	if env != nil {
 		return env
@@ -58,11 +62,7 @@ func Load(opts LoadOptions) (Config, error) {
 		return Config{}, err
 	}
 
-	paths := resolveConfigPaths(opts, homeDir, workingDir)
-	for _, item := range paths {
-		if item.path == "" {
-			continue
-		}
+	for _, item := range selectConfigLayers(resolveConfigPaths(opts, homeDir, workingDir), opts.ProjectTrust) {
 		if err := checkProjectTrust(item, opts.ProjectTrust); err != nil {
 			return Config{}, err
 		}
@@ -112,6 +112,22 @@ func Load(opts LoadOptions) (Config, error) {
 	cfg.Models.Effective = effective
 
 	return cfg, nil
+}
+
+// selectConfigLayers returns the ordered file layers to apply, dropping empty
+// paths and, for ProjectTrustIgnore, the project layer before any I/O.
+func selectConfigLayers(paths []configFilePatch, trust ProjectTrust) []configFilePatch {
+	layers := make([]configFilePatch, 0, len(paths))
+	for _, item := range paths {
+		if item.path == "" {
+			continue
+		}
+		if item.project && trust == ProjectTrustIgnore {
+			continue
+		}
+		layers = append(layers, item)
+	}
+	return layers
 }
 
 // parseCLISetPatches decodes each raw --set assignment exactly once, in
@@ -180,7 +196,8 @@ func cliSetFinalError(sets []cliSetPatch, err error) error {
 // checkProjectTrust refuses an existing, untrusted project config layer. A
 // missing project config is always allowed; readConfigPatch handles that
 // case (empty patch, or the existing "does not exist" error for an explicit
-// --config path).
+// --config path). Load skips the project layer before this check when
+// ProjectTrust is ProjectTrustIgnore.
 func checkProjectTrust(item configFilePatch, trust ProjectTrust) error {
 	if !item.project || trust == ProjectTrustTrusted {
 		return nil

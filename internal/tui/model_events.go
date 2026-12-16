@@ -16,6 +16,16 @@ import (
 
 //nolint:gocyclo // pre-routing guards run in a fixed order
 func (m *Model) applyEvent(event output.Event) tea.Cmd {
+	if m.shouldDeferWorkflowHandoffEvent(event) {
+		// The interrupted-tail filter runs on arrival, so events received before an
+		// interrupt still apply when the settlement outcome flushes them. Conversation
+		// state skips the filter because the normal path applies it before the filter.
+		_, isState := event.Payload.(output.ConversationStateEvent)
+		if isState || !m.shouldSuppressInterruptedRunEvent(event) {
+			m.workflowHandoffDeferredEvents = append(m.workflowHandoffDeferredEvents, event)
+		}
+		return nil
+	}
 	m.applyReplayBoundaryEvent(event)
 	if payload, ok := event.Payload.(output.ConversationStateEvent); ok {
 		if m.staleConversationState(payload) {
@@ -31,7 +41,7 @@ func (m *Model) applyEvent(event output.Event) tea.Cmd {
 			m.cancelWorkflowHandoffSettlement()
 		}
 	}
-	if m.shouldSuppressInterruptedRunEvent(event) {
+	if !m.flushingDeferredEvents && m.shouldSuppressInterruptedRunEvent(event) {
 		return nil
 	}
 	if m.suppressWorkflowHandoffRun {

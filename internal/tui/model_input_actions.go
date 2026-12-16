@@ -2,6 +2,7 @@ package tui
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -10,7 +11,6 @@ import (
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/luispabon/steiner/internal/agent"
-	"github.com/luispabon/steiner/internal/config"
 	"github.com/luispabon/steiner/internal/interactive"
 	"github.com/luispabon/steiner/internal/oneshot"
 	"github.com/luispabon/steiner/internal/provider"
@@ -365,9 +365,29 @@ func (m *Model) executeSubmitAction(submitText string, displayText string) (tea.
 	if m.blockImageSubmission(images, false) {
 		return m, nil
 	}
+	sessionCmd, previousTurnActive, newSession := m.beginPromptTurn()
+	if m.controller != nil {
+		if err := m.controller.Handle(context.Background(), interactive.SubmitPrompt{
+			Text:                    submitText,
+			Images:                  images,
+			RetiredImageRecoveryIDs: imageRecoveryIDsForText(submitText, m.imageMarkers),
+		}); err != nil {
+			m.abortPromptTurn(previousTurnActive, newSession)
+			m.appendError(err)
+			m.input.Reset()
+			m.syncInputChrome()
+			return m, nil
+		}
+	}
+	m.presentSubmittedPrompt(displayText, images)
+	return m, sessionCmd
+}
+
+// beginPromptTurn starts the session clock and root turn for a prompt that is
+// about to be submitted.
+func (m *Model) beginPromptTurn() (sessionCmd tea.Cmd, previousTurnActive, newSession bool) {
 	m.stopErrorShown = false
-	var sessionCmd tea.Cmd
-	newSession := m.sessionStartedAt == nil
+	newSession = m.sessionStartedAt == nil
 	if newSession {
 		m.startSessionClock(time.Now())
 		m.syncSidebar()
@@ -375,27 +395,24 @@ func (m *Model) executeSubmitAction(submitText string, displayText string) (tea.
 	}
 	// The submit itself starts a root turn, so the runtime begins at the prompt
 	// instead of waiting for the driver's generating state.
-	previousTurnActive := m.rootTurnActive
+	previousTurnActive = m.rootTurnActive
 	m.rootTurnActive = true
 	m.evaluateSessionWork()
-	if m.controller != nil {
-		if err := m.controller.Handle(context.Background(), interactive.SubmitPrompt{
-			Text:                    submitText,
-			Images:                  images,
-			RetiredImageRecoveryIDs: imageRecoveryIDsForText(submitText, m.imageMarkers),
-		}); err != nil {
-			m.rootTurnActive = previousTurnActive
-			m.evaluateSessionWork()
-			if newSession {
-				m.resetSessionClock()
-				m.syncSidebar()
-			}
-			m.appendError(err)
-			m.input.Reset()
-			m.syncInputChrome()
-			return m, nil
-		}
+	return sessionCmd, previousTurnActive, newSession
+}
+
+// abortPromptTurn rolls the clock and turn back after a refused submit.
+func (m *Model) abortPromptTurn(previousTurnActive, newSession bool) {
+	m.rootTurnActive = previousTurnActive
+	m.evaluateSessionWork()
+	if newSession {
+		m.resetSessionClock()
+		m.syncSidebar()
 	}
+}
+
+// presentSubmittedPrompt shows a submitted prompt and clears the draft.
+func (m *Model) presentSubmittedPrompt(displayText string, images []agent.ImageBlock) {
 	m.imageMarkers = nil
 	m.clearStrandedResults()
 	m.content.AppendUser(displayText)
@@ -406,31 +423,18 @@ func (m *Model) executeSubmitAction(submitText string, displayText string) (tea.
 	m.input.Reset()
 	m.relayoutInput()
 	m.syncViewport()
-	return m, sessionCmd
 }
 
-// skillExecutionMode returns the execution mode a direct `/skillname`
-// invocation should switch the session into, and whether a switch is needed at
-// all. The plan skill is the only plan-only workflow; every other skill
-// (implement, review, simplify, pull-request, and any project/user-defined
-// skill) implies normal workspace editing, so it maps to build mode. The
-// security-audit skill reports on the current state rather than editing, so it
-// preserves the mode the session is already in and requests no switch.
-func skillExecutionMode(skillName string) (config.ExecutionMode, bool) {
-	switch skillName {
-	case "plan":
-		return config.ExecutionModePlan, true
-	case "security-audit":
-		return "", false
-	}
-	return config.ExecutionModeBuild, true
+// skillInvoker is the optional controller capability that enables a skill
+// exclusively, switches execution mode, and submits the invocation through
+// the session. *interactive.Session implements it.
+type skillInvoker interface {
+	InvokeSkill(ctx context.Context, in interactive.SkillInvocation) error
 }
 
 func (m *Model) executeInvokeSkillAction(skillName, args string) (tea.Model, tea.Cmd) {
-	displayText := "/" + skillName
-	if args != "" {
-		displayText += " " + args
-	}
+	inv := interactive.SkillInvocation{Name: skillName, Args: args}
+	displayText := inv.Text()
 	images := imageBlocksForText(displayText, m.imageMarkers)
 	if m.refusePendingVisionChange(images) {
 		return m, nil
@@ -438,10 +442,33 @@ func (m *Model) executeInvokeSkillAction(skillName, args string) (tea.Model, tea
 	if m.blockImageSubmission(images, false) {
 		return m, nil
 	}
-	m = m.updateSkillState(skillName, true)
+	if invoker, ok := m.controller.(skillInvoker); ok {
+		inv.Images = images
+		inv.RetiredImageRecoveryIDs = imageRecoveryIDsForText(displayText, m.imageMarkers)
+		m = m.selectSkillExclusive(skillName)
+		m.syncSidebar()
+		sessionCmd, previousTurnActive, newSession := m.beginPromptTurn()
+		if err := invoker.InvokeSkill(context.Background(), inv); err != nil {
+			var queued *interactive.SkillInvocationQueuedError
+			if !errors.As(err, &queued) {
+				// A refused invocation rolls back the begun turn and keeps the
+				// exact draft and images so it is not shown as an accepted line.
+				m.abortPromptTurn(previousTurnActive, newSession)
+				m.appendError(err)
+				m.syncViewport()
+				return m, nil
+			}
+			// The prompt was accepted with preparatory warnings: report them and
+			// still present the submitted invocation.
+			m.appendError(err)
+		}
+		m.presentSubmittedPrompt(displayText, images)
+		return m, sessionCmd
+	}
 
+	m = m.updateSkillState(skillName, true)
 	if m.controller != nil {
-		if mode, switchMode := skillExecutionMode(skillName); switchMode {
+		if mode, switchMode := interactive.SkillExecutionMode(skillName); switchMode {
 			if err := m.controller.Handle(context.Background(), interactive.SwitchMode{Mode: mode}); err != nil {
 				m.appendError(err)
 			}
@@ -453,4 +480,25 @@ func (m *Model) executeInvokeSkillAction(skillName, args string) (tea.Model, tea
 	// unambiguous invocation, matching each skill's "invoked by name" trigger
 	// instead of relying solely on the passive "Active Skills" framing.
 	return m.executeSubmitAction(displayText, displayText)
+}
+
+// selectSkillExclusive applies the exclusive skill selection and its status
+// lines to the TUI state without dispatching SetSkillEnabled: the skillInvoker
+// capability enables the skill through the session.
+func (m *Model) selectSkillExclusive(skill string) *Model {
+	if m.enabledSkills == nil {
+		m.enabledSkills = make(map[string]bool, len(m.skillNames))
+	}
+	for _, name := range m.skillNames {
+		if name == skill || !m.enabledSkills[name] {
+			continue
+		}
+		m.enabledSkills[name] = false
+		m.content.AppendLine(fmt.Sprintf("status: skill %s disabled", name))
+	}
+	if !m.enabledSkills[skill] {
+		m.enabledSkills[skill] = true
+		m.content.AppendLine(fmt.Sprintf("status: skill %s enabled", skill))
+	}
+	return m
 }

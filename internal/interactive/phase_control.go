@@ -17,6 +17,35 @@ type PhaseControl interface {
 	CancelAll() error
 }
 
+// PhaseSubmission is a prompt submitted while a phase holds user control. It
+// carries the submission ID when the host tracks one, so the phase's driver
+// can acknowledge the submission it consumed.
+type PhaseSubmission struct {
+	Text         string
+	Images       []agent.ImageBlock
+	SubmissionID string
+}
+
+// phaseSubmissionControl is implemented by phase controls that accept a
+// submission ID. PhaseControl's Submit stays the minimal contract shared with
+// oneshot.PhaseControl, so the ID-carrying form is optional.
+type phaseSubmissionControl interface {
+	SubmitPhase(PhaseSubmission) bool
+}
+
+// submitToPhase passes sub to pc and reports whether an ID-bearing submission
+// was accepted without dropping its ID.
+func submitToPhase(pc PhaseControl, sub PhaseSubmission) bool {
+	if sc, ok := pc.(phaseSubmissionControl); ok {
+		return sc.SubmitPhase(sub)
+	}
+	if sub.SubmissionID != "" {
+		return false
+	}
+	pc.Submit(sub.Text, sub.Images)
+	return true
+}
+
 // phaseHandle identifies one SetActivePhaseControl registration, so a release
 // of a superseded handle cannot clear its successor.
 type phaseHandle struct {
@@ -70,7 +99,9 @@ func (s *Session) routeToPhase(action Action) (bool, error) {
 	}
 	switch a := action.(type) {
 	case SubmitPrompt:
-		pc.Submit(a.Text, a.Images)
+		if !submitToPhase(pc, PhaseSubmission{Text: a.Text, Images: a.Images, SubmissionID: a.SubmissionID}) && a.SubmissionID != "" {
+			return true, errSubmitPromptRejected
+		}
 	case NotifySteer:
 		pc.NotifySteer()
 	case InterruptActiveRun:
@@ -129,11 +160,19 @@ func (r *PhaseRouter) target() PhaseControl {
 	return r.current
 }
 
-// Submit implements PhaseControl. Without an active phase the prompt is dropped.
+// Submit implements PhaseControl. A phase control reached through this legacy
+// contract receives no submission ID.
 func (r *PhaseRouter) Submit(text string, images []agent.ImageBlock) {
+	r.SubmitPhase(PhaseSubmission{Text: text, Images: images})
+}
+
+// SubmitPhase implements phaseSubmissionControl. Without an active phase the
+// prompt is dropped and refused.
+func (r *PhaseRouter) SubmitPhase(sub PhaseSubmission) bool {
 	if pc := r.target(); pc != nil {
-		pc.Submit(text, images)
+		return submitToPhase(pc, sub)
 	}
+	return false
 }
 
 // NotifySteer implements PhaseControl. Without an active phase the steer stays

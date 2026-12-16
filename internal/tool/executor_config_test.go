@@ -5,6 +5,7 @@ import (
 	"errors"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"testing"
 
 	"github.com/luispabon/steiner/internal/config"
@@ -73,6 +74,30 @@ func TestExecutorConfigFromConfigClonesPaths(t *testing.T) {
 	blocked[0] = "changed"
 	if got.paths.BlockedPaths[0] != "secrets" {
 		t.Errorf("BlockedPaths[0] = %q after caller mutation, want %q: projection shares the config backing array", got.paths.BlockedPaths[0], "secrets")
+	}
+}
+
+func TestExecutorConfigExtraRoots(t *testing.T) {
+	t.Parallel()
+	if got := (ExecutorConfig{}).ExtraRoots(); len(got) != 0 {
+		t.Fatalf("zero ExecutorConfig ExtraRoots() = %q, want empty", got)
+	}
+
+	roots := []string{"/first", "/second"}
+	cfg := ExecutorConfig{}.WithExtraRoots(roots)
+	roots[0] = "/changed"
+	want := []string{"/first", "/second"}
+	if got := cfg.ExtraRoots(); !slices.Equal(got, want) {
+		t.Fatalf("ExtraRoots() = %q after caller mutation, want %q", got, want)
+	}
+
+	got := cfg.ExtraRoots()
+	got[0] = "/mutated"
+	if next := cfg.ExtraRoots(); !slices.Equal(next, want) {
+		t.Fatalf("ExtraRoots() = %q after returned-slice mutation, want %q", next, want)
+	}
+	if len((ExecutorConfig{}).ExtraRoots()) != 0 {
+		t.Fatal("WithExtraRoots mutated the receiver config")
 	}
 }
 

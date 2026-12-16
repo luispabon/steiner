@@ -408,10 +408,20 @@ func (s *Session) saveSnapshotAs(meta runSessionMeta, snap agent.DriverSnapshot)
 	return nil
 }
 
+// writeLineageAs saves a snapshot under the identity meta was captured with. It
+// never reads the live session's thread or stored thread project root: a record
+// it creates stores the captured identity, and a record written before those
+// fields existed gains them, while values already stored are kept.
 func (s *Session) writeLineageAs(meta runSessionMeta, snap agent.DriverSnapshot) error {
 	var sess session.Session
 	if existing, err := s.deps.SessionStore.Load(meta.id); err == nil {
 		sess = existing.WithLineage(snap.Lineage)
+		if sess.ThreadID == "" {
+			sess.ThreadID = meta.threadID
+		}
+		if sess.ProjectRoot == "" {
+			sess.ProjectRoot = meta.projectRoot
+		}
 	} else {
 		var newErr error
 		if meta.group != "" {
@@ -424,6 +434,8 @@ func (s *Session) writeLineageAs(meta runSessionMeta, snap agent.DriverSnapshot)
 		}
 		sess.ID = meta.id
 		sess.PromptCacheKey = meta.cacheKey
+		sess.ThreadID = meta.threadID
+		sess.ProjectRoot = meta.projectRoot
 		sess.SessionDate = storedSessionDate(meta.sessionDate)
 		if meta.title != "" {
 			sess = sess.WithTitle(meta.title)

@@ -69,6 +69,25 @@ func connectRuntimeMCP(ctx context.Context, cfg config.Config, sb *sandbox.Sandb
 	return mgr, producer
 }
 
+// mergeRuntimeMCPServers returns cfg with extra merged into a copied
+// cfg.MCP.Servers map. A server defined in config wins on name collision; each
+// skipped extra server is reported on stderr by name only, never its env or
+// headers.
+func mergeRuntimeMCPServers(cfg config.Config, extra map[string]config.MCPServerConfig, stderr io.Writer) config.Config {
+	if len(extra) == 0 {
+		return cfg
+	}
+	merged, skipped := config.MergeMCPServers(cfg.MCP.Servers, extra)
+	for _, name := range skipped {
+		if stderr != nil {
+			// best-effort: a notice write must not reject otherwise valid MCP config
+			_, _ = fmt.Fprintf(stderr, "mcp server %q: configured server takes precedence; extra server skipped\n", name)
+		}
+	}
+	cfg.MCP.Servers = merged
+	return cfg
+}
+
 // connectRuntimeLSP constructs the language server manager when LSP is enabled.
 // Unlike MCP there is no WaitInit — language servers start lazily on first tool call,
 // so this never blocks CLI startup. Server warnings are routed through the same

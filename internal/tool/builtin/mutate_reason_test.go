@@ -252,7 +252,7 @@ func TestClassifyMutateError(t *testing.T) {
 func TestClassifyMutateError_OtherCommitFailure(t *testing.T) {
 	root := t.TempDir()
 	path := filepath.Join(root, "target")
-	planner := &mutatePlanner{env: Env{WorkDir: root}, states: make(map[string]*mutateFileState)}
+	planner := &mutatePlanner{env: Env{WorkDir: root}, ctx: context.Background(), states: make(map[string]*mutateFileState)}
 	op := MutateOperation{Type: "create", Path: "target", Content: "content"}
 	if err := planner.planOperation(1, op); err != nil {
 		t.Fatalf("planOperation() error = %v", err)

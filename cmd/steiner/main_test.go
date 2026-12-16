@@ -71,6 +71,11 @@ func useSeededModelsDevCache(t *testing.T) {
 	}
 }
 
+// hostEnv snapshots the process environment before TestMain isolates the
+// profile, so subprocesses that need the host Go caches can opt out of the
+// isolated environment.
+var hostEnv []string
+
 func TestMain(m *testing.M) {
 	// Skip test framework setup if running as LSP helper subprocess.
 	if os.Getenv(lspHelperEnv) != "" {
@@ -84,6 +89,8 @@ func TestMain(m *testing.M) {
 		cliHelperMain()
 		os.Exit(0)
 	}
+
+	hostEnv = slices.Clone(os.Environ())
 
 	// cobra's Windows pre-exec hook asks mousetrap whether explorer.exe started
 	// the process, which enumerates the whole process table on every Execute.
@@ -238,6 +245,48 @@ func TestTestMainIsolatesUserProfile(t *testing.T) {
 			t.Errorf("%s = %q, want it under %q", key, dir, home)
 		}
 	}
+}
+
+// TestHostEnvSnapshotPrecedesProfileIsolation proves hostEnv was captured
+// before TestMain redirected PATH, HOME and XDG_CACHE_HOME into the temp
+// profile.
+func TestHostEnvSnapshotPrecedesProfileIsolation(t *testing.T) {
+	if len(hostEnv) == 0 {
+		t.Fatal("hostEnv is empty, want the environment captured before profile isolation")
+	}
+	if runtime.GOOS != "windows" {
+		// TestMain prefixes PATH with the temp root on Unix, so the snapshot
+		// must hold the unprefixed value.
+		isolatedPrefix := os.Getenv("HOME") + string(os.PathListSeparator)
+		current := os.Getenv("PATH")
+		if !strings.HasPrefix(current, isolatedPrefix) {
+			t.Fatalf("PATH = %q, want %q prefix", current, isolatedPrefix)
+		}
+		if got, want := envValue(hostEnv, "PATH"), strings.TrimPrefix(current, isolatedPrefix); got != want {
+			t.Errorf("hostEnv PATH = %q, want pre-isolation PATH %q", got, want)
+		}
+	}
+	for _, key := range []string{"HOME", "XDG_CACHE_HOME"} {
+		isolated := os.Getenv(key)
+		if got := envValue(hostEnv, key); got == isolated {
+			t.Errorf("hostEnv %s = %q, want the value from before TestMain isolated the profile", key, got)
+		}
+	}
+}
+
+// envValue returns the value for key in env, matching keys case-insensitively
+// on Windows as the OS does.
+func envValue(env []string, key string) string {
+	for _, entry := range env {
+		name, value, ok := strings.Cut(entry, "=")
+		if !ok {
+			continue
+		}
+		if name == key || (runtime.GOOS == "windows" && strings.EqualFold(name, key)) {
+			return value
+		}
+	}
+	return ""
 }
 
 func TestVersionCommandPrintsVersion(t *testing.T) {

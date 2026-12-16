@@ -74,6 +74,7 @@ func TestImportPhaseSteerUsesReceivingStoreID(t *testing.T) {
 	}
 
 	got, err := importPhaseSteer(agent.SteerMessage{
+		ID:     "sub-1",
 		Text:   "inspect [img-1]",
 		Images: []agent.ImageBlock{pastedImage("img-1", "/launch/pasted.png", "pasted bytes")},
 	}, store)
@@ -81,6 +82,9 @@ func TestImportPhaseSteerUsesReceivingStoreID(t *testing.T) {
 		t.Fatalf("importPhaseSteer: %v", err)
 	}
 
+	if got.ID != "sub-1" {
+		t.Fatalf("steer ID = %q, want the submission ID preserved", got.ID)
+	}
 	if got.Text != "inspect [img-2]" {
 		t.Fatalf("text = %q, want inspect [img-2]", got.Text)
 	}
@@ -415,9 +419,13 @@ func TestPhaseControlSubmitImportsImageAndCloses(t *testing.T) {
 	})
 	host.images = store
 	warnings := make(chan string, 8)
+	inputs := make(chan output.UserInputEvent, 8)
 	host.events = output.SinkFunc(func(event output.Event) {
 		if payload, ok := event.Payload.(output.ConversationWarningEvent); ok {
 			warnings <- payload.Message
+		}
+		if payload, ok := event.Payload.(output.UserInputEvent); ok {
+			inputs <- payload
 		}
 	})
 
@@ -433,7 +441,19 @@ func TestPhaseControlSubmitImportsImageAndCloses(t *testing.T) {
 		done <- err
 	}()
 	<-started
-	control.Submit("see [img-1]", []agent.ImageBlock{pastedImage("img-1", "/launch/one.png", "submitted bytes")})
+	submitter, ok := control.(interface {
+		SubmitPhase(interactive.PhaseSubmission) bool
+	})
+	if !ok {
+		t.Fatal("phase control does not accept a submission ID")
+	}
+	if !submitter.SubmitPhase(interactive.PhaseSubmission{
+		Text:         "see [img-1]",
+		Images:       []agent.ImageBlock{pastedImage("img-1", "/launch/one.png", "submitted bytes")},
+		SubmissionID: "sub-5",
+	}) {
+		t.Fatal("phase refused accepted image submission")
+	}
 	close(release)
 	select {
 	case err := <-done:
@@ -459,11 +479,21 @@ func TestPhaseControlSubmitImportsImageAndCloses(t *testing.T) {
 		t.Fatalf("submitted content = %q, want the rewritten marker", last.Content)
 	}
 	assertImportedImage(t, store, last.Images, "submitted bytes")
+	select {
+	case input := <-inputs:
+		if input.SubmissionID != "sub-5" || !strings.Contains(input.Content, "[img-2]") {
+			t.Fatalf("user input ack = %+v, want the imported steer with its submission ID", input)
+		}
+	case <-time.After(phaseDriverTestTimeout):
+		t.Fatal("no user input ack for the submitted steer")
+	}
 
 	before := len(store.All())
-	control.Submit("late [img-2]", []agent.ImageBlock{pastedImage("img-2", "/launch/late.png", "late bytes")})
+	if submitter.SubmitPhase(interactive.PhaseSubmission{Text: "late [img-2]", Images: []agent.ImageBlock{pastedImage("img-2", "/launch/late.png", "late bytes")}, SubmissionID: "sub-late"}) {
+		t.Fatal("closed phase accepted submission")
+	}
 	if after := len(store.All()); after != before {
-		t.Fatalf("closed phase imported %d late images", after-before)
+		t.Fatalf("closed driver retained %d newly imported images", after-before)
 	}
 	select {
 	case warning := <-warnings:
@@ -513,7 +543,15 @@ func TestPhaseControlSubmitFailsAtomicallyOnBadImage(t *testing.T) {
 		pastedImage("img-1", "/launch/good.png", "good bytes"),
 		{ID: "img-2", FilePath: "/launch/missing.png", MediaType: "image/png"},
 	}
-	control.Submit("keep [img-1] and [img-2]", images)
+	submitter, ok := control.(interface {
+		SubmitPhase(interactive.PhaseSubmission) bool
+	})
+	if !ok {
+		t.Fatal("phase control does not accept a submission ID")
+	}
+	if submitter.SubmitPhase(interactive.PhaseSubmission{Text: "keep [img-1] and [img-2]", Images: images, SubmissionID: "sub-bad-image"}) {
+		t.Fatal("phase accepted submission with invalid image")
+	}
 	close(release)
 	select {
 	case err := <-done:
@@ -595,6 +633,24 @@ func (s *failingPhaseImageStore) Import(data []byte, mediaType string, width, he
 func (s *failingPhaseImageStore) Remove(id string) {
 	s.removed = append(s.removed, id)
 	s.ImageStore.Remove(id)
+}
+
+func TestPhaseControlRemovesImagesWhenDriverRefusesSubmission(t *testing.T) {
+	store := agent.NewImageStore(t.TempDir())
+	driver := agent.NewConversationDriver(agent.DriverOptions{}, nil, agent.ConversationLineage{})
+	driver.Close(context.Background())
+	control := &phaseControl{driver: driver, images: store}
+	images := []agent.ImageBlock{pastedImage("img-1", "/launch/one.png", "one bytes")}
+
+	if control.SubmitPhase(interactive.PhaseSubmission{Text: "see [img-1]", Images: images, SubmissionID: "sub-closed"}) {
+		t.Fatal("closed driver accepted submission")
+	}
+	if got := store.All(); len(got) != 0 {
+		t.Fatalf("store = %+v, want refused imports removed", got)
+	}
+	if images[0].ID != "img-1" || images[0].FilePath != "/launch/one.png" {
+		t.Fatalf("source image = %+v, want source unchanged", images[0])
+	}
 }
 
 func TestPhaseControlSubmitRollsBackPartialImport(t *testing.T) {

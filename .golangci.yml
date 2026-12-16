@@ -11,6 +11,7 @@ linters:
     - errcheck
     - ineffassign
     - unused
+    - depguard
     - misspell
     - revive
     - unconvert
@@ -36,16 +37,131 @@ linters:
         - name: exported
         - name: unreachable-code
         - name: unused-parameter
+    depguard:
+      rules:
+        acp-sdk-boundary:
+          list-mode: lax
+          files:
+            - $all
+            - "!**/internal/acp/**"
+          deny:
+            - pkg: github.com/caelis-labs/acp-go-sdk
+              desc: ACP SDK imports are confined to internal/acp
+        steiner-acp-boundary:
+          list-mode: lax
+          files:
+            - $all
+            - "!**/internal/acp/**"
+            - "!**/cmd/steiner/acp*.go"
+          deny:
+            - pkg: github.com/luispabon/steiner/internal/acp
+              desc: internal/acp is only importable from internal/acp and cmd/steiner/acp*.go
   exclusions:
     paths:
       - testdata
       - .claude
-      - .steiner
+      - '(^|/)\.steiner(/|$)'
     rules:
       - path: _test\.go
         linters:
           - dupl
           - gocyclo
+      # Preserve the historical .steiner regex exclusion for all linters except
+      # depguard, which must enforce the ACP boundary rules in cmd/steiner too.
+      - path: '(^|/)\.steiner(/|$)'
+        linters:
+          - staticcheck
+          - govet
+          - errcheck
+          - ineffassign
+          - unused
+          - misspell
+          - revive
+          - unconvert
+          - unparam
+          - errorlint
+          - bodyclose
+          - noctx
+          - gocritic
+          - gocyclo
+          - dupl
+      # Legacy baseline for pre-existing cmd/steiner findings exposed when the
+      # .steiner artifact rule was anchored: each entry pins one file and exact
+      # diagnostic text; lower gocyclo counts resurface for manual tightening.
+      - path: '^cmd/steiner/commands\.go$'
+        linters:
+          - errcheck
+          - gocyclo
+        text: '^(Error return value of `fmt\.Fprintln` is not checked|Error return value of `fmt\.Fprintf` is not checked|cyclomatic complexity 20 of func `newOneshotCommand` is high \(> 15\))$'
+      - path: '^cmd/steiner/project_trust\.go$'
+        linters:
+          - errcheck
+          - gocyclo
+        text: '^(Error return value of `fmt\.Fprintln` is not checked|Error return value of `fmt\.Fprintf` is not checked|cyclomatic complexity 16 of func `ensureProjectTrust` is high \(> 15\))$'
+      - path: '^cmd/steiner/runtime_build\.go$'
+        linters:
+          - gocyclo
+        text: '^cyclomatic complexity 25 of func `buildRuntimeCore` is high \(> 15\)$'
+      - path: '^cmd/steiner/main_test\.go$'
+        linters:
+          - errcheck
+        text: '^Error return value of `fmt\.Fprint` is not checked$'
+      - path: '^cmd/steiner/runtime_http_client_test\.go$'
+        linters:
+          - errcheck
+          - noctx
+          - revive
+        text: '^(Error return value of `resp\.Body\.Close` is not checked|\(\*net/http\.Client\)\.Get must not be called\. use \(\*net/http\.Client\)\.Do\(\*http\.Request\)|unused-parameter: parameter ''r'' seems to be unused, consider removing or renaming it as _)$'
+      - path: '^cmd/steiner/tools_test\.go$'
+        linters:
+          - errcheck
+          - revive
+        text: '^(Error return value of `lspMgr\.Close` is not checked|Error return value of `lspMgr1\.Close` is not checked|Error return value of `lspMgr2\.Close` is not checked|unused-parameter: parameter ''ctx'' seems to be unused, consider removing or renaming it as _|unused-parameter: parameter ''params'' seems to be unused, consider removing or renaming it as _)$'
+      - path: '^cmd/steiner/release_notes_test\.go$'
+        linters:
+          - errorlint
+        text: '^comparing with != will fail on wrapped errors\. Use errors\.Is to check for a specific error$'
+      - path: '^cmd/steiner/cmd_sandbox_test\.go$'
+        linters:
+          - gocritic
+          - noctx
+        text: '^(appendAssign: append result not assigned to the same slice|os/exec\.Command must not be called\. use os/exec\.CommandContext)$'
+      - path: '^cmd/steiner/cmd_sandbox_linux_test\.go$'
+        linters:
+          - noctx
+        text: '^os/exec\.Command must not be called\. use os/exec\.CommandContext$'
+      - path: '^cmd/steiner/sandbox_launch_test\.go$'
+        linters:
+          - noctx
+        text: '^os/exec\.Command must not be called\. use os/exec\.CommandContext$'
+      - path: '^cmd/steiner/runner_run_test\.go$'
+        linters:
+          - revive
+        text: '^unused-parameter: parameter ''cfg'' seems to be unused, consider removing or renaming it as _$'
+      - path: '^cmd/steiner/catalog_runtime\.go$'
+        linters:
+          - staticcheck
+        text: '^ST1005: error strings should not be capitalized$'
+      - path: '^cmd/steiner/cmd_models_test\.go$'
+        linters:
+          - unconvert
+        text: '^unnecessary conversion$'
+      - path: '^cmd/steiner/cmd_oneshot_test\.go$'
+        linters:
+          - unparam
+        text: '^writeOneshotRunManifest - runID always receives "run-1"$'
+      - path: '^cmd/steiner/fixture_repo_test\.go$'
+        linters:
+          - unparam
+        text: '^runFixtureGit - result 0 \(string\) is never used$'
+      - path: '^cmd/steiner/phase_images_test\.go$'
+        linters:
+          - unparam
+        text: '^mustSeedImage - content always receives "phase image"$'
+      - path: '^cmd/steiner/startup_log\.go$'
+        linters:
+          - unparam
+        text: '^\(\*startupLogger\)\.pending - label always receives "Clearing caches"$'
 
 formatters:
   enable:
@@ -59,4 +175,4 @@ formatters:
     paths:
       - testdata
       - .claude
-      - .steiner
+      - '(^|/)\.steiner(/|$)'

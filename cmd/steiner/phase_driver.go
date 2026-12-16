@@ -8,6 +8,7 @@ import (
 
 	"github.com/luispabon/steiner/internal/agent"
 	"github.com/luispabon/steiner/internal/delegation"
+	"github.com/luispabon/steiner/internal/interactive"
 	"github.com/luispabon/steiner/internal/oneshot"
 	"github.com/luispabon/steiner/internal/output"
 )
@@ -94,26 +95,41 @@ func (g *phaseControlGate) close() {
 	g.mu.Unlock()
 }
 
+// Submit implements oneshot.PhaseControl. It carries no submission ID.
 func (c *phaseControl) Submit(text string, images []agent.ImageBlock) {
+	c.SubmitPhase(interactive.PhaseSubmission{Text: text, Images: images})
+}
+
+// SubmitPhase passes the prompting host's submission ID through image import to
+// the driver, so the phase acknowledges the submission it consumed.
+func (c *phaseControl) SubmitPhase(sub interactive.PhaseSubmission) bool {
 	var failure string
+	accepted := false
 	run := c.gate.enter(func() {
-		steer, err := importPhaseSteer(agent.SteerMessage{Text: text, Images: images}, c.images)
+		steer, err := importPhaseSteer(agent.SteerMessage{Text: sub.Text, Images: sub.Images, ID: sub.SubmissionID}, c.images)
 		if err != nil {
 			failure = phaseSteerImageFailure(err)
 			return
 		}
-		c.driver.Submit(steer.Text, steer.Images, agent.SubmitMeta{})
+		accepted = c.driver.Submit(steer.Text, steer.Images, agent.SubmitMeta{SubmissionID: steer.ID})
+		if !accepted {
+			for _, image := range steer.Images {
+				c.images.Remove(image.ID)
+			}
+		}
 	})
 	// Warnings are emitted after enter returns so a sink that calls back into
 	// control cannot deadlock on the gate. A failed import delivered nothing,
 	// so c.images and the caller's interactive image blocks are unchanged.
 	if !run {
 		c.warn(phaseSteerClosedWarning)
-		return
+		return false
 	}
 	if failure != "" {
 		c.warn(failure)
+		return false
 	}
+	return accepted
 }
 
 // warn emits a steer delivery warning to the launching session. An unclassified

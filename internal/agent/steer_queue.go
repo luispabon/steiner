@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"slices"
 	"strings"
 	"sync"
 
@@ -44,6 +45,22 @@ func (q *SteerQueue) Drain() []SteerMessage {
 	msgs := q.msgs
 	q.msgs = nil
 	return msgs
+}
+
+// RemoveByID removes the first pending message with the given non-empty ID,
+// preserving the order of the rest. It reports whether one was removed.
+func (q *SteerQueue) RemoveByID(id string) bool {
+	if q == nil || id == "" {
+		return false
+	}
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	i := slices.IndexFunc(q.msgs, func(msg SteerMessage) bool { return msg.ID == id })
+	if i < 0 {
+		return false
+	}
+	q.msgs = slices.Delete(q.msgs, i, i+1)
+	return true
 }
 
 // Snapshot returns a copy of the pending messages without removing them.
@@ -97,6 +114,18 @@ func MergeSteers(steers []SteerMessage) Message {
 		images = append(images, s.Images...)
 	}
 	return Message{Role: MessageRoleUser, Content: strings.Join(texts, "\n\n"), Images: images}
+}
+
+// submissionIDs returns the non-empty submission IDs of msgs in delivery
+// order, for acknowledging what a drain consumed.
+func submissionIDs(msgs []SteerMessage) []string {
+	var ids []string
+	for _, msg := range msgs {
+		if msg.ID != "" {
+			ids = append(ids, msg.ID)
+		}
+	}
+	return ids
 }
 
 // outputImageBlocks converts agent image blocks to the output-package mirror

@@ -19,7 +19,7 @@ User guide: [Configuration](../user/configuration.md).
 
 Parse errors identify the assignment occurrence and a fixed category; value errors also identify the rendered path without the value. For failures in dedicated overrides, validation, or effective assignment resolution after any `--set`, `cliSetFinalError` (`internal/config/load.go`) reports supplied paths, which are not necessarily the cause. Some validation errors marked as safe include fixed text as `invalid combined config after --set: <message> (supplied paths: ...)`. Other validation errors and failures in dedicated overrides or effective assignment resolution withhold the underlying cause and use `invalid combined config after --set (supplied paths: ...)`.
 
-After the merge, `Load` normalizes paths and execution modes, applies MCP defaults, validates, resolves role assignments for the selected profile, and applies any model override to the active orchestrator model.
+After the merge, `Load` normalizes paths and execution modes, applies MCP defaults, validates, resolves role assignments for the selected profile, and applies any model override to the active orchestrator model. Runtime MCP overlays use `config.MergeMCPServers` and `config.CloneMCPServerConfig` (`internal/config/mcp_merge.go`): configured entries win collisions, skipped names are returned in sorted order for caller-owned notices, and merged entries do not share reference fields with either input.
 
 Env expansion runs per file before decoding. `readConfigPatch` returns the first file with undefined references, so one error names one file. Within that file, every missing reference is listed, sorted by line, path, and name. Syntax and messages: [environment variable expansion](../user/configuration.md#environment-variable-expansion-in-config-values).
 
@@ -29,7 +29,7 @@ Env expansion runs per file before decoding. `readConfigPatch` returns the first
 
 ## Project trust
 
-`checkProjectTrust` returns `ErrProjectUntrusted` only when the project file exists and `LoadOptions.ProjectTrust` is not `ProjectTrustTrusted`. The zero value is untrusted. `Load` never reads the trust store; the caller supplies the decision.
+`checkProjectTrust` returns `ErrProjectUntrusted` only when the project file exists and `LoadOptions.ProjectTrust` is `ProjectTrustUntrusted` (the zero value). `Load` never reads the trust store; the caller supplies the decision. `ProjectTrustIgnore` skips the project layer before this check: `Load` neither stats nor reads the project path, including one set by `--config`, so malformed, unreadable, or missing project data cannot fail or alter the load. Built-in defaults and the global (user) layer merge unchanged, and post-merge defaulting and validation are identical.
 
 `config.InspectProject` produces the inputs for that decision and the display data. It parses the project file to a raw YAML node without expansion or validation, normalizes anchors, aliases, and merge keys, and diffs against the global config and defaults into `ProjectInspection.Changes`, with security-relevant entries first. A YAML error is returned as `ParseError` text. It also reads the trust store, which deletes a corrupt or unsupported-version file and reports `StoreNotice`, so the call has a side effect.
 
@@ -42,6 +42,8 @@ An ordinary lock error fails the call. On Windows, `internal/filelock` uses `Loc
 `ensureProjectTrust` in `cmd/steiner` resolves trust once per process, memoized on `cliFlags.trustResolved`. Order: stored trust, `--trust-project-config`, `STEINER_TRUST_PROJECT_CONFIG`, the trust dialog (only when not `exec` and the terminal is interactive), then an error naming both fixes. "Always trust" calls `config.TrustProject`. The session choice trusts for the run only. Deny is an error.
 
 `loadCLIConfig` (`cmd/steiner/project_trust.go`) resolves trust before passing `flags.set` to `config.Load`; CLI patches do not bypass the project trust gate. `newConfigCommand` (`cmd/steiner/commands.go`) instead passes the same assignments to `Load` with `ProjectTrustTrusted`, prints the untrusted-project header from `InspectProject`, and never persists trust. Trust dialog styles come only from user-level TUI preferences, so a project cannot restyle its own trust prompt.
+
+`loadCLIConfigWithTrustOverride` (`cmd/steiner/project_trust.go`) is the additive seam for `runtimeOptions`: a non-nil `ConfigTrust` skips `ensureProjectTrust` entirely (no memoized flag update, trust-store read, or dialog) and passes the decision plus the runtime project root as `LoadOptions.WorkingDir` straight to `config.Load`, so a runtime outside the process working directory loads its own project layer. A nil override keeps the `loadCLIConfig` path above, including its per-process memoization.
 
 `security_fields_test.go` requires every MCP server field to be covered by an `mcp.servers.*` security pattern or a named exception set, so new fields fail tests until classified.
 

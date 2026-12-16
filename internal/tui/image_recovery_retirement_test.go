@@ -112,8 +112,8 @@ func TestImageRetrySteerKeepsRecordThroughTakeBack(t *testing.T) {
 	t.Parallel()
 	store, write := newMarkerStore(t)
 	path, ref := write("a.png")
-	ctrl := &testController{}
 	queue := agent.NewSteerQueue()
+	ctrl := &testController{steerQueue: queue}
 	record := output.ImageDeliveryRecord{
 		ID:     "record-1",
 		Text:   "resend me",
@@ -187,8 +187,8 @@ func TestTakeBackThenSubmitRetiresRestoredRecord(t *testing.T) {
 	t.Parallel()
 	store, write := newMarkerStore(t)
 	_, ref := write("a.png")
-	ctrl := &testController{}
 	queue := agent.NewSteerQueue()
+	ctrl := &testController{steerQueue: queue}
 	m := newModel(Config{ImageStore: store, Controller: ctrl, SteerQueue: queue}, nil)
 	m.applyEvent(recoveryEvent(output.ImageDeliveryRecord{
 		ID:     "record-1",

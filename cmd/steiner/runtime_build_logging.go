@@ -16,18 +16,27 @@ import (
 	"github.com/luispabon/steiner/internal/provider"
 )
 
-func buildRuntimeEventSink(cfg config.Config, cmd *cobra.Command, flags *cliFlags) (output.EventSink, func() error, error) {
-	events := output.EventSink(output.NoopSink{})
-	if flags.exec {
-		events = output.EventSink(output.NewStream(cmd.OutOrStdout()))
+func buildRuntimeEventSink(cfg config.Config, cmd *cobra.Command, flags *cliFlags, base output.EventSink, configureGlobalLogger bool) (output.EventSink, func() error, error) {
+	events := base
+	if events == nil {
+		events = output.EventSink(output.NoopSink{})
+		if flags.exec {
+			events = output.EventSink(output.NewStream(cmd.OutOrStdout()))
+		}
 	}
 	logFile := runtimeLogFile(cfg, flags)
 
-	slogWriter, slogCloser, err := runtimeSlogWriter(logFile)
-	if err != nil {
-		return nil, nil, err
+	// A caller that owns process logging (configureGlobalLogger false) neither
+	// opens the slog writer nor replaces slog.Default.
+	var slogCloser func() error
+	if configureGlobalLogger {
+		slogWriter, closer, err := runtimeSlogWriter(logFile)
+		if err != nil {
+			return nil, nil, err
+		}
+		output.ConfigureLogger(slogWriter, cfg.Logging.Level)
+		slogCloser = closer
 	}
-	output.ConfigureLogger(slogWriter, cfg.Logging.Level)
 
 	if strings.TrimSpace(logFile) == "" {
 		return events, slogCloser, nil
@@ -41,8 +50,9 @@ func buildRuntimeEventSink(cfg config.Config, cmd *cobra.Command, flags *cliFlag
 		CaptureAPIRequestBodies: cfg.Diagnostics.CaptureBodies,
 	})
 	if err != nil {
-		// Closes the slog file opened above; the NewFileLogSink error is the one returned.
-		_ = slogCloser()
+		if slogCloser != nil {
+			_ = slogCloser()
+		}
 		return nil, nil, err
 	}
 	return output.NewMultiSink(events, fileSink), joinClosers(slogCloser, fileSink.Close), nil

@@ -27,7 +27,7 @@ func NewReadTool(env Env) tool.ToolDef {
 		ParallelSafe:    true,
 		Description:     "Read a file or part of a file. Prefer offset and limit for large files. Use grep or glob first when locating code. Supports image files for visual inspection and returns image data plus dimensions/size metadata. Text line numbers are opt-in with `line_numbers`; output is bounded. Continue from `next_offset` when present. Exceptionally long individual lines may be truncated.",
 		ParameterSchema: ReadSchema(),
-		Handler: func(_ context.Context, input map[string]any) (any, error) {
+		Handler: func(ctx context.Context, input map[string]any) (any, error) {
 			in, err := decodeInput[ReadInput](input)
 			if err != nil {
 				return nil, fmt.Errorf("read: %w", err)
@@ -55,7 +55,7 @@ func NewReadTool(env Env) tool.ToolDef {
 				return readImageFile(absPath, displayPath)
 			}
 
-			fileHash, totalLines, lines, err := readTextRange(absPath, in.Offset, in.Limit)
+			fileHash, totalLines, lines, err := readTextFileContent(ctx, env, absPath, in.Offset, in.Limit)
 			if err != nil {
 				if len(lines) == 0 {
 					return nil, fmt.Errorf("read: %w", err)
@@ -103,6 +103,54 @@ func NewReadTool(env Env) tool.ToolDef {
 			return result, nil
 		},
 	}
+}
+
+// readTextFileContent reads the requested text range, consulting the optional
+// workspace reader for existing regular files. A reader error propagates
+// without falling back to local disk.
+func readTextFileContent(ctx context.Context, env Env, absPath string, offset, limit int) (string, int, []string, error) {
+	if env.FileReader != nil {
+		info, err := os.Stat(absPath)
+		if err == nil && info.Mode().IsRegular() {
+			hookPath, pathErr := workspaceReadPath(env, absPath)
+			if pathErr != nil {
+				return "", 0, nil, pathErr
+			}
+			content, handled, readErr := env.FileReader.ReadFile(ctx, hookPath)
+			if readErr != nil {
+				return "", 0, nil, readErr
+			}
+			if handled {
+				return readOpenTextRange(bytes.NewReader(content), int64(len(content)), offset, limit)
+			}
+		}
+	}
+	return readTextRange(absPath, offset, limit)
+}
+
+// workspaceReadPath returns the path the workspace reader is asked for. A
+// symlink resolves to its final target, renormalized through policy, so read
+// and mutate address the same editor identity; a policy rejection of that
+// target propagates instead of falling through. Any other path, and a link
+// that cannot be resolved, keeps the path the caller named so disk behavior is
+// unchanged.
+func workspaceReadPath(env Env, absPath string) (string, error) {
+	fi, err := os.Lstat(absPath)
+	if err != nil || fi.Mode()&os.ModeSymlink == 0 {
+		return absPath, nil
+	}
+	target, err := filepath.EvalSymlinks(absPath)
+	if err != nil {
+		return absPath, nil
+	}
+	if env.PathPolicy == nil {
+		return target, nil
+	}
+	resolved, resolveErr := env.PathPolicy.ResolveReadPath(target)
+	if resolveErr != nil {
+		return "", resolveErr
+	}
+	return resolved, nil
 }
 
 // readImageFile reads an image file, base64-encodes it, detects dimensions,

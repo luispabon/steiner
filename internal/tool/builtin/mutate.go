@@ -35,6 +35,7 @@ func NewMutateTool(env Env) tool.ToolDef {
 			plannerEnv.Capture = tool.DiagnosticsCaptureFromContext(ctx)
 			planner := &mutatePlanner{
 				env:    plannerEnv,
+				ctx:    ctx,
 				states: make(map[string]*mutateFileState),
 			}
 			result := planner.run(in)

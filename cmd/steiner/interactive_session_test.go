@@ -26,7 +26,9 @@ import (
 	"github.com/luispabon/steiner/internal/output"
 	"github.com/luispabon/steiner/internal/provider"
 	"github.com/luispabon/steiner/internal/sandbox"
+	"github.com/luispabon/steiner/internal/session"
 	"github.com/luispabon/steiner/internal/tool"
+	"github.com/luispabon/steiner/internal/tool/builtin"
 	"github.com/luispabon/steiner/internal/tui"
 )
 
@@ -111,6 +113,102 @@ func TestResetSandboxTmpEmitsWarning(t *testing.T) {
 	}
 }
 
+func TestInteractiveOnResumeOptOut(t *testing.T) {
+	if hook := interactiveOnResume(false); hook != nil {
+		t.Fatal("interactiveOnResume(false) = non-nil, want nil to keep the default resume marker")
+	}
+	hook := interactiveOnResume(true)
+	if hook == nil {
+		t.Fatal("interactiveOnResume(true) = nil, want a non-nil no-op resume hook")
+	}
+	hook()
+}
+
+func TestBuildInteractiveRuntimeReappliesEnvOptionsAndPendingGuard(t *testing.T) {
+	extraRoot := t.TempDir()
+	workDir := t.TempDir()
+	homeDir := t.TempDir()
+	store, err := session.NewStore(t.TempDir())
+	if err != nil {
+		t.Fatalf("session.NewStore() error = %v", err)
+	}
+	sup := delegation.NewSupervisor(delegation.SupervisorOptions{MaxParallel: 1})
+	release := make(chan struct{})
+	started := make(chan struct{})
+	if _, _, err := sup.Spawn(context.Background(), delegation.ChildJob{
+		AgentID:   "child-1",
+		AgentType: delegation.AgentTypeExplore,
+		Execute: func(ctx context.Context) (tool.ExecutionResult, error) {
+			close(started)
+			select {
+			case <-release:
+			case <-ctx.Done():
+			}
+			return tool.ExecutionResult{}, nil
+		},
+	}); err != nil {
+		t.Fatalf("Spawn: %v", err)
+	}
+	select {
+	case <-started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("child did not start")
+	}
+	var sess *interactive.Session
+	t.Cleanup(func() {
+		if sess != nil {
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			sess.Close(ctx)
+			cancel()
+		}
+		close(release)
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if report := sup.Shutdown(ctx, delegation.CancelCauseUser); len(report.Unjoined) > 0 {
+			t.Errorf("children still running after shutdown: %+v", report.Unjoined)
+		}
+	})
+
+	var envCalls int
+	var capturedRoots []string
+	rt := cliRuntime{
+		cfg:          registryTestConfig(),
+		workDir:      workDir,
+		homeDir:      homeDir,
+		events:       output.NoopSink{},
+		sessionStore: store,
+		extraRoots:   []string{extraRoot},
+		toolEnvOptions: []func(*builtin.Env){func(env *builtin.Env) {
+			envCalls++
+			if env.PathPolicy != nil {
+				capturedRoots = env.PathPolicy.ExtraRoots()
+			}
+		}},
+		delegationSupervisor: sup,
+	}
+	sess, err = buildInteractiveSession(rt)
+	if err != nil {
+		t.Fatalf("buildInteractiveSession() error = %v", err)
+	}
+	sup.SetCompletionSink(make(completionCapture, 1))
+	rt = buildInteractiveRuntime(rt, sess)
+
+	if envCalls != 1 {
+		t.Fatalf("tool env option calls = %d, want 1 on the interactive registry rebuild", envCalls)
+	}
+	if len(capturedRoots) != 1 || capturedRoots[0] != extraRoot {
+		t.Fatalf("registry PathPolicy.ExtraRoots() = %q, want [%q] applied before the hooks", capturedRoots, extraRoot)
+	}
+	def, ok := rt.registry.Get("workflow_handoff")
+	if !ok {
+		t.Fatal("interactive registry missing workflow_handoff")
+	}
+	_, err = def.Handler(context.Background(), map[string]any{"next": "implement", "target": "."})
+	if err == nil || !strings.Contains(err.Error(), "outstanding") {
+		t.Fatalf("workflow_handoff error = %v, want the pending sub-agent guard to run", err)
+	}
+}
+
 func TestBuildInteractiveSessionCancelsThroughRuntimeSupervisor(t *testing.T) {
 	controller := delegation.NewActiveController()
 	sup := delegation.NewSupervisor(delegation.SupervisorOptions{MaxParallel: 1, Controller: controller})
@@ -161,6 +259,36 @@ func TestBuildInteractiveSessionKeepsProfileDefaultSeparateFromActiveModel(t *te
 	}
 	if got, want := sess.CurrentModelAlias(), "override-model"; got != want {
 		t.Fatalf("session current model alias = %q, want %q", got, want)
+	}
+}
+
+func TestBuildInteractiveSessionForwardsThreadID(t *testing.T) {
+	tests := []struct {
+		name     string
+		threadID string
+	}{
+		{name: "explicit runtime thread", threadID: "thread-1"},
+		{name: "empty runtime thread defaults to session id"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			sess, err := buildInteractiveSession(cliRuntime{
+				threadID: tt.threadID,
+				events:   output.NoopSink{},
+				workDir:  t.TempDir(),
+				homeDir:  t.TempDir(),
+			})
+			if err != nil {
+				t.Fatalf("buildInteractiveSession() error = %v", err)
+			}
+			want := tt.threadID
+			if want == "" {
+				want = sess.SessionID()
+			}
+			if got := sess.ThreadID(); got != want {
+				t.Fatalf("session thread ID = %q, want %q", got, want)
+			}
+		})
 	}
 }
 

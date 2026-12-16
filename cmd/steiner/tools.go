@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"slices"
 	"time"
 
 	"github.com/luispabon/steiner/internal/config"
@@ -86,6 +87,46 @@ func runtimeRegistryWithSinkAndMode(cfg config.Config, workDir string, displaySi
 		}
 	}
 	return registry
+}
+
+// runtimeToolEnvOptions returns the builtin.Env options every runtime tool
+// registry build applies: the extra path-policy roots, then injected hooks.
+func runtimeToolEnvOptions(roots []string, hooks []func(*builtin.Env)) []func(*builtin.Env) {
+	opts := make([]func(*builtin.Env), 0, len(hooks)+1)
+	if rootOpt := withExtraRoots(roots); rootOpt != nil {
+		opts = append(opts, rootOpt)
+	}
+	return append(opts, hooks...)
+}
+
+// withExtraRoots returns a builtin.Env option that widens the tool path policy
+// to roots. It returns nil when roots is empty.
+func withExtraRoots(roots []string) func(*builtin.Env) {
+	if len(roots) == 0 {
+		return nil
+	}
+	copied := slices.Clone(roots)
+	return func(env *builtin.Env) {
+		if env == nil || env.PathPolicy == nil {
+			return
+		}
+		*env.PathPolicy = env.PathPolicy.WithExtraRoots(copied)
+	}
+}
+
+// appendEnvOptions returns a fresh slice of base followed by extra, so callers
+// never append into a shared backing array.
+func appendEnvOptions(base []func(*builtin.Env), extra ...func(*builtin.Env)) []func(*builtin.Env) {
+	opts := make([]func(*builtin.Env), 0, len(base)+len(extra))
+	opts = append(opts, base...)
+	opts = append(opts, extra...)
+	return opts
+}
+
+// registryEnvOptions returns the Env options every runtime tool registry build
+// must apply, including the interactive session's registry rebuild.
+func (rt cliRuntime) registryEnvOptions() []func(*builtin.Env) {
+	return runtimeToolEnvOptions(rt.extraRoots, rt.toolEnvOptions)
 }
 
 // withPendingSubAgents guards workflow_handoff on one supervisor's outstanding

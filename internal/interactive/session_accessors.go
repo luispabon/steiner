@@ -18,11 +18,23 @@ func (s *Session) EventSink() output.EventSink {
 	return s.events
 }
 
-// ProjectRoot returns the session's project root directory.
+// ProjectRoot returns the session's runtime canonical project root: the
+// absolute, symlink-resolved work directory it was created with. Clear,
+// rotation and session load keep it, so runtime callers stay anchored to the
+// constructed work directory even after loading a record from another project.
 func (s *Session) ProjectRoot() string {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	return s.deps.WorkDir
+	return s.projectRoot
+}
+
+// ThreadID returns the conversation thread the session belongs to. Clearing
+// and rotating the session keep it, so records of both identities group under
+// one thread.
+func (s *Session) ThreadID() string {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.threadID
 }
 
 // Config returns a deep copy of the session's configuration with cloned provider

@@ -13,9 +13,14 @@ import (
 // submitPrompt handles a user-submitted prompt during an interactive session.
 // It records history, computes the skill blocks and, for a session's first
 // prompt, the title, then queues the prompt on the conversation driver, which
-// owns the conversation and starts the run.
-func (s *Session) submitPrompt(ctx context.Context, text string, images []agent.ImageBlock, retiredRecoveryIDs []string) {
-	s.recordHistory(text)
+// owns the conversation and starts the run. It reports whether the driver
+// queued the prompt, so Handle can refuse a correlated submission its host
+// tracks.
+func (s *Session) submitPrompt(ctx context.Context, a SubmitPrompt) bool {
+	if a.SubmissionID != "" && a.Text == "" && len(a.Images) == 0 {
+		return false
+	}
+	s.recordHistory(a.Text)
 
 	// Skill content is injected only into the newly appended user message;
 	// existing conversation messages are never rewritten.
@@ -23,6 +28,10 @@ func (s *Session) submitPrompt(ctx context.Context, text string, images []agent.
 
 	s.mu.Lock()
 	drv := s.driver.drv
+	if drv == nil {
+		s.mu.Unlock()
+		return false
+	}
 	selectionHook := s.submitSelectionHook
 	s.mu.Unlock()
 	if selectionHook != nil {
@@ -32,13 +41,13 @@ func (s *Session) submitPrompt(ctx context.Context, text string, images []agent.
 	s.mu.Lock()
 	if s.driver.drv != drv {
 		s.mu.Unlock()
-		return
+		return false
 	}
 	// The driver took the prompt, so a restored item it resends is retired here.
 	// A refusal never reaches this point and leaves the record offered.
-	s.retireImageRecoveriesLocked(retiredRecoveryIDs)
+	s.retireImageRecoveriesLocked(a.RetiredImageRecoveryIDs)
 	if s.deps.SessionStore != nil && len(s.conversation) == 0 && s.sessionTitle == "" {
-		s.sessionTitle = session.TitleFromPrompt(text)
+		s.sessionTitle = session.TitleFromPrompt(a.Text)
 	}
 	s.driverAdmissions++
 	admissionHook := s.submitAdmissionHook
@@ -48,10 +57,11 @@ func (s *Session) submitPrompt(ctx context.Context, text string, images []agent.
 		s.driverAdmissions--
 		s.mu.Unlock()
 	}()
-	drv.Submit(text, images, agent.SubmitMeta{SkillBlocks: blocks})
+	accepted := drv.Submit(a.Text, a.Images, agent.SubmitMeta{SkillBlocks: blocks, SubmissionID: a.SubmissionID})
 	if admissionHook != nil {
 		admissionHook()
 	}
+	return accepted
 }
 
 // retireImageRecoveriesLocked records ids as resubmitted by the current session
@@ -128,6 +138,11 @@ type runSessionMeta struct {
 	mode     string
 	skills   []string
 	modelID  string
+	// threadID and projectRoot are the identity's conversation thread and
+	// stored thread project root, kept so a retired driver's save stores them
+	// instead of reading the live session's fields after it moved on.
+	threadID    string
+	projectRoot string
 	// sessionDate is the identity's date, kept so a retired driver's first save
 	// stores it alongside the lineage.
 	sessionDate prompt.SessionDate
@@ -149,6 +164,8 @@ func (s *Session) sessionMetaLocked() runSessionMeta {
 		mode:               string(s.mode),
 		skills:             s.skills.Snapshot(),
 		modelID:            modelID,
+		threadID:           s.threadID,
+		projectRoot:        s.threadProjectRoot,
 		modelRef:           modelRef,
 		modelProvider:      modelProvider,
 		reasoningOverrides: storedReasoningOverrides(s.reasoningOverrides),

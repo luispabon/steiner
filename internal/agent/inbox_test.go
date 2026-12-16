@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -125,6 +126,62 @@ func TestRunnerInboxSteerEventCarriesOnlyUserText(t *testing.T) {
 	}
 	if len(payloads) != 1 || payloads[0] != "typed" {
 		t.Fatalf("SteerReceived payloads = %q, want [typed]", payloads)
+	}
+}
+
+func TestRunnerInboxDrainAnnouncesSubmissionIDs(t *testing.T) {
+	tests := []struct {
+		name     string
+		userText string
+		images   []ImageBlock
+		ids      []string
+		wantText string
+		wantIDs  []string
+	}{
+		{name: "merged text and ids", userText: "typed", ids: []string{"prompt-1", "steer-1"}, wantText: "typed", wantIDs: []string{"prompt-1", "steer-1"}},
+		{
+			name: "image only with ids", images: []ImageBlock{{ID: "img-1", Data: "bytes"}}, ids: []string{"steer-1"},
+			wantIDs: []string{"steer-1"},
+		},
+		{name: "completion only"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			stub := &fakeProvider{responses: []provider.ChatResponse{completeResponse("a"), completeResponse("b")}}
+			drained := 0
+			var payloads []output.SteerReceivedEvent
+			req := inboxRunRequest(stub, func() InboxDrain {
+				drained++
+				if drained > 1 {
+					return InboxDrain{}
+				}
+				msg := Message{Role: MessageRoleUser, Content: "delivered", Images: tt.images}
+				return InboxDrain{Message: &msg, Wake: true, UserText: tt.userText, Images: tt.images, SubmissionIDs: tt.ids}
+			})
+			req.Events = output.SinkFunc(func(e output.Event) {
+				if p, ok := e.Payload.(output.SteerReceivedEvent); ok {
+					payloads = append(payloads, p)
+				}
+			})
+			if _, err := NewRunner().Run(context.Background(), req); err != nil {
+				t.Fatalf("Run() error = %v", err)
+			}
+			if len(tt.wantIDs) == 0 {
+				if len(payloads) != 0 {
+					t.Fatalf("SteerReceived payloads = %+v, want none for a delivery without text or ids", payloads)
+				}
+				return
+			}
+			if len(payloads) != 1 {
+				t.Fatalf("SteerReceived payloads = %+v, want exactly one", payloads)
+			}
+			if payloads[0].Text != tt.wantText {
+				t.Errorf("Text = %q, want %q", payloads[0].Text, tt.wantText)
+			}
+			if !slices.Equal(payloads[0].SubmissionIDs, tt.wantIDs) {
+				t.Errorf("SubmissionIDs = %v, want %v", payloads[0].SubmissionIDs, tt.wantIDs)
+			}
+		})
 	}
 }
 

@@ -2,6 +2,7 @@ package tui
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"slices"
@@ -518,6 +519,12 @@ func (m *Model) handleKeyDown(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	return m, cmd
 }
 
+// steerController is the optional controller capability that admits a steer
+// through the session. *interactive.Session implements it.
+type steerController interface {
+	Steer(ctx context.Context, in interactive.SteerInput) error
+}
+
 func (m *Model) executeSteerAction() tea.Model {
 	text := strings.TrimSpace(m.input.Value())
 	if text == "" {
@@ -532,25 +539,27 @@ func (m *Model) executeSteerAction() tea.Model {
 	if m.blockImageSubmission(images, false) {
 		return m
 	}
+	if controller, ok := m.controller.(steerController); ok {
+		// A steer never retires a restored recovery record: taking it back with
+		// ctrl+g must leave the record recoverable.
+		if err := controller.Steer(context.Background(), interactive.SteerInput{Text: text, Images: images}); err != nil {
+			m.appendError(err)
+			var queued *interactive.SteerQueuedError
+			if !errors.As(err, &queued) {
+				// A refused steer never entered the queue, so keep the exact draft
+				// and attachments instead of losing them.
+				m.syncViewport()
+				return m
+			}
+		}
+	} else if m.steers != nil {
+		// Controller-less models keep local queued-message presentation
+		// without a session to admit the steer.
+		m.steers.Add(agent.SteerMessage{Text: text, Images: images})
+	}
 	// A queued steer is submitted input, so a pending automatic release-notes
 	// display is skipped for this start.
 	m.releaseNotesSuppressed = true
-	if m.steers != nil {
-		m.steers.Add(agent.SteerMessage{Text: text, Images: images})
-	}
-	if m.controller != nil {
-		// A steer never retires a restored recovery record: taking it back with
-		// ctrl+g must leave the record recoverable.
-		// The active driver drains the steer queue; the notice wakes it when
-		// its run has already passed its last boundary. During a oneshot run
-		// the session routes it to the running phase.
-		if err := m.controller.Handle(context.Background(), interactive.NotifySteer{}); err != nil {
-			m.appendError(err)
-		}
-		if err := m.controller.Handle(context.Background(), interactive.RecordPromptHistory{Text: text}); err != nil {
-			m.appendError(err)
-		}
-	}
 	m.input.Reset()
 	m.imageMarkers = nil
 	m.syncInputChrome()

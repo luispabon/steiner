@@ -1,6 +1,7 @@
 package config
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -346,6 +347,123 @@ models:
 `+tt.fastBody, CLIOverrides{}, nil)
 			if err == nil || !strings.Contains(err.Error(), "models.profiles.fast.default_model is required") {
 				t.Fatalf("Load() error = %v, want models.profiles.fast.default_model is required", err)
+			}
+		})
+	}
+}
+
+func TestLoadProjectTrustIgnore(t *testing.T) {
+	tests := []struct {
+		name              string
+		global            string
+		setupProject      func(t *testing.T, dir string)
+		cliConfigPath     func(dir string) string
+		trust             ProjectTrust
+		wantErr           error
+		wantSandboxEnable bool
+		wantDisabledBy    string
+	}{
+		{
+			name: "ignore skips untrusted project",
+			setupProject: func(t *testing.T, dir string) {
+				writeProjectConfig(t, dir, "sandbox:\n  enabled: false\n")
+			},
+			trust:             ProjectTrustIgnore,
+			wantSandboxEnable: true,
+		},
+		{
+			name:   "ignore keeps user layer values",
+			global: "sandbox:\n  enabled: false\n",
+			setupProject: func(t *testing.T, dir string) {
+				writeProjectConfig(t, dir, "sandbox:\n  enabled: true\n")
+			},
+			trust:             ProjectTrustIgnore,
+			wantSandboxEnable: false,
+			wantDisabledBy:    SandboxDisabledByGlobalConfig,
+		},
+		{
+			name: "ignore skips malformed project config",
+			setupProject: func(t *testing.T, dir string) {
+				writeProjectConfig(t, dir, "sandbox: [unterminated\n")
+			},
+			trust:             ProjectTrustIgnore,
+			wantSandboxEnable: true,
+		},
+		{
+			name: "ignore skips unreadable project config",
+			setupProject: func(t *testing.T, dir string) {
+				if err := os.MkdirAll(filepath.Join(dir, ".steiner", "config.yaml"), 0o755); err != nil {
+					t.Fatalf("mkdir project config directory: %v", err)
+				}
+			},
+			trust:             ProjectTrustIgnore,
+			wantSandboxEnable: true,
+		},
+		{
+			name: "ignore skips missing explicit config path",
+			cliConfigPath: func(dir string) string {
+				return filepath.Join(dir, "missing-config.yaml")
+			},
+			trust:             ProjectTrustIgnore,
+			wantSandboxEnable: true,
+		},
+		{
+			name: "trusted merges project layer",
+			setupProject: func(t *testing.T, dir string) {
+				writeProjectConfig(t, dir, "sandbox:\n  enabled: false\n")
+			},
+			trust:             ProjectTrustTrusted,
+			wantSandboxEnable: false,
+			wantDisabledBy:    SandboxDisabledByProjectConfig,
+		},
+		{
+			name: "default untrusted refuses existing project",
+			setupProject: func(t *testing.T, dir string) {
+				writeProjectConfig(t, dir, "sandbox:\n  enabled: false\n")
+			},
+			trust:   ProjectTrustUntrusted,
+			wantErr: ErrProjectUntrusted,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := t.TempDir()
+			opts := LoadOptions{
+				WorkingDir:   dir,
+				HomeDir:      dir,
+				Env:          map[string]string{},
+				ProjectTrust: tt.trust,
+			}
+			if tt.global != "" {
+				globalPath := filepath.Join(dir, "global-config.yaml")
+				if err := os.WriteFile(globalPath, []byte(tt.global), 0o600); err != nil {
+					t.Fatalf("write global config: %v", err)
+				}
+				opts.GlobalConfigPath = globalPath
+			}
+			if tt.setupProject != nil {
+				tt.setupProject(t, dir)
+			}
+			if tt.cliConfigPath != nil {
+				opts.CLI.ConfigPath = tt.cliConfigPath(dir)
+			}
+
+			cfg, err := Load(opts)
+			if tt.wantErr != nil {
+				if !errors.Is(err, tt.wantErr) {
+					t.Fatalf("Load() error = %v, want errors.Is %v", err, tt.wantErr)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("Load() unexpected error: %v", err)
+			}
+			if got := cfg.Sandbox.Enabled; got != tt.wantSandboxEnable {
+				t.Errorf("Sandbox.Enabled = %v, want %v", got, tt.wantSandboxEnable)
+			}
+			if got := cfg.Sandbox.DisabledBy; got != tt.wantDisabledBy {
+				t.Errorf("Sandbox.DisabledBy = %q, want %q", got, tt.wantDisabledBy)
 			}
 		})
 	}

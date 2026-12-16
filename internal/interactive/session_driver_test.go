@@ -4,13 +4,16 @@ import (
 	"context"
 	"errors"
 	"reflect"
+	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/luispabon/steiner/internal/agent"
 	"github.com/luispabon/steiner/internal/config"
+	"github.com/luispabon/steiner/internal/output"
 	"github.com/luispabon/steiner/internal/prompt"
 	"github.com/luispabon/steiner/internal/provider"
 	"github.com/luispabon/steiner/internal/session"
@@ -505,5 +508,92 @@ func TestIdleRotateDoesNotDrainSteerQueue(t *testing.T) {
 	}
 	if conv := s.Conversation(); len(conv) != 0 {
 		t.Fatalf("conversation = %+v, want empty", conv)
+	}
+}
+
+func TestSubmitPromptSubmissionIDAcknowledgedOnConsumption(t *testing.T) {
+	t.Parallel()
+	var mu sync.Mutex
+	var inputs []output.UserInputEvent
+	s := testNewSession(t, Dependencies{BaseEvents: output.SinkFunc(func(event output.Event) {
+		payload, ok := event.Payload.(output.UserInputEvent)
+		if !ok {
+			return
+		}
+		mu.Lock()
+		inputs = append(inputs, payload)
+		mu.Unlock()
+	})})
+	acks := func() []output.UserInputEvent {
+		mu.Lock()
+		defer mu.Unlock()
+		return slices.Clone(inputs)
+	}
+
+	firstStarted := make(chan struct{})
+	releaseFirst := make(chan struct{})
+	var runs atomic.Int32
+	s.SetRunner(&inputRunner{run: func(_ context.Context, in RunInput) (RunResult, error) {
+		if runs.Add(1) == 1 {
+			close(firstStarted)
+			<-releaseFirst
+		}
+		return withAnswer(in, "answer"), nil
+	}})
+
+	if err := s.Handle(context.Background(), SubmitPrompt{Text: "first", SubmissionID: "sub-1"}); err != nil {
+		t.Fatalf("SubmitPrompt first: %v", err)
+	}
+	<-firstStarted
+	if got := acks(); len(got) != 1 || got[0].SubmissionID != "sub-1" || got[0].Content != "first" {
+		t.Fatalf("acks before the second run = %+v, want only sub-1", got)
+	}
+
+	if err := s.Handle(context.Background(), SubmitPrompt{Text: "second", SubmissionID: "sub-2"}); err != nil {
+		t.Fatalf("SubmitPrompt second: %v", err)
+	}
+	// The second prompt waits behind the live run, so its ack waits for the
+	// driver to consume it rather than for admission.
+	if got := acks(); len(got) != 1 {
+		t.Fatalf("acks while the second prompt is queued = %+v, want only the consumed prompt", got)
+	}
+
+	close(releaseFirst)
+	waitSettled(t, s)
+	got := acks()
+	if len(got) != 2 {
+		t.Fatalf("acks = %+v, want one per consumed submission", got)
+	}
+	for i, want := range []string{"sub-1", "sub-2"} {
+		if got[i].SubmissionID != want {
+			t.Errorf("ack %d id = %q, want %q", i, got[i].SubmissionID, want)
+		}
+	}
+}
+
+func TestSubmitPromptWithoutSubmissionIDAcknowledgesNothing(t *testing.T) {
+	t.Parallel()
+	var mu sync.Mutex
+	inputs := 0
+	s := testNewSession(t, Dependencies{BaseEvents: output.SinkFunc(func(event output.Event) {
+		if _, ok := event.Payload.(output.UserInputEvent); !ok {
+			return
+		}
+		mu.Lock()
+		inputs++
+		mu.Unlock()
+	})})
+	s.SetRunner(&inputRunner{run: func(_ context.Context, in RunInput) (RunResult, error) {
+		return withAnswer(in, "answer"), nil
+	}})
+
+	if err := s.Handle(context.Background(), SubmitPrompt{Text: "plain"}); err != nil {
+		t.Fatalf("SubmitPrompt: %v", err)
+	}
+	waitSettled(t, s)
+	mu.Lock()
+	defer mu.Unlock()
+	if inputs != 0 {
+		t.Fatalf("user input events = %d, want none for an untracked prompt", inputs)
 	}
 }

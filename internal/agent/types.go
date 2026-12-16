@@ -80,6 +80,9 @@ type MessageProviderMetadata struct {
 type SteerMessage struct {
 	Text   string
 	Images []ImageBlock
+	// ID is the host's submission ID for this message. It is empty when the
+	// host tracks no ID, and is only used to acknowledge consumption.
+	ID string
 }
 
 // ImageBlock represents an image embedded in a message.

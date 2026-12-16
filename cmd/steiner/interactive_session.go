@@ -159,6 +159,7 @@ func buildInteractiveSession(rt cliRuntime) (*interactive.Session, error) {
 
 	sessDeps := interactive.Dependencies{
 		BaseEvents:          rt.events,
+		ThreadID:            rt.threadID,
 		SkillNames:          rt.skillNames,
 		Config:              sessionCfg,
 		HomeDir:             rt.homeDir,
@@ -169,6 +170,7 @@ func buildInteractiveSession(rt cliRuntime) (*interactive.Session, error) {
 		RecordModelSwitch:   modelPopularityRecorder(rt.modelPopularity),
 		ResolveModel:        rt.resolveModel,
 		MaxTokensPerEpisode: sessionCfg.Limits.MaxTokens,
+		OnResume:            interactiveOnResume(rt.skipGlobalResume),
 	}
 	if rt.advisorState != nil {
 		// Same instance runner.go hands to BuildDelegateRegistry, so a session
@@ -206,6 +208,16 @@ func buildInteractiveSession(rt cliRuntime) (*interactive.Session, error) {
 	return sess, nil
 }
 
+// interactiveOnResume returns the session's resume hook. A runtime that opted
+// out of the process-wide resume note gets a non-nil no-op so LoadSessionByID
+// skips the default marker; otherwise nil keeps the default.
+func interactiveOnResume(skipGlobalResume bool) func() {
+	if !skipGlobalResume {
+		return nil
+	}
+	return func() {}
+}
+
 func buildInteractiveRuntime(rt cliRuntime, sess *interactive.Session) cliRuntime {
 	rt.events = sess.EventSink()
 	// The runtime was built with the non-interactive sink, so re-point the
@@ -230,7 +242,7 @@ func buildInteractiveRuntime(rt cliRuntime, sess *interactive.Session) cliRuntim
 	rt.delegationCurrent = func() *delegation.Supervisor {
 		return delegationSupervisorOf(sess.CurrentDelegation())
 	}
-	registry := runtimeRegistryWithSinkAndMode(rt.cfg, rt.workDir, sess.DisplaySink(), true, sess.WorkflowHandoffResponder(sess.EventSink()), rt.sandbox, rt.mcpManager, rt.lspManager, withCurrentPendingSubAgents(rt.delegationCurrent))
+	registry := runtimeRegistryWithSinkAndMode(rt.cfg, rt.workDir, sess.DisplaySink(), true, sess.WorkflowHandoffResponder(sess.EventSink()), rt.sandbox, rt.mcpManager, rt.lspManager, appendEnvOptions(rt.registryEnvOptions(), withCurrentPendingSubAgents(rt.delegationCurrent))...)
 	rt.registry = registry
 	rt.toolNames = registry.Names()
 	rt.mcpInit = &mcpInitOnce{}

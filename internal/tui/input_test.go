@@ -182,6 +182,39 @@ func TestParseInputHandlesSkillInvocation(t *testing.T) {
 			t.Fatalf("invokeSkill = %q, want empty", action.invokeSkill)
 		}
 	})
+
+	t.Run("built-in command wins over same-named skill", func(t *testing.T) {
+		t.Parallel()
+		action := parseInputWithSkills("/mode", nil, []string{"mode"})
+		if !action.toggleMode {
+			t.Fatal("toggleMode = false, want true for built-in /mode")
+		}
+		if action.invokeSkill != "" {
+			t.Fatalf("invokeSkill = %q, want empty when a built-in command matches", action.invokeSkill)
+		}
+	})
+
+	t.Run("argument command wins over same-named skill", func(t *testing.T) {
+		t.Parallel()
+		action := parseInputWithSkills("/skill mykill", nil, []string{"skill"})
+		if action.toggleSkill != "mykill" {
+			t.Fatalf("toggleSkill = %q, want mykill", action.toggleSkill)
+		}
+		if action.invokeSkill != "" {
+			t.Fatalf("invokeSkill = %q, want empty when /skill matches first", action.invokeSkill)
+		}
+	})
+
+	t.Run("argument variant wins over skill prefix", func(t *testing.T) {
+		t.Parallel()
+		action := parseInputWithSkills("/accent rose", nil, []string{"accent"})
+		if action.setAccent != "rose" {
+			t.Fatalf("setAccent = %q, want rose for built-in /accent", action.setAccent)
+		}
+		if action.invokeSkill != "" {
+			t.Fatalf("invokeSkill = %q, want empty when a built-in variant matches", action.invokeSkill)
+		}
+	})
 }
 
 func TestBuildCompletionCandidatesAllowlistExcludesOneshot(t *testing.T) {

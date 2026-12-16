@@ -27,6 +27,73 @@ import (
 	"github.com/luispabon/steiner/internal/tool/builtin"
 )
 
+func TestRunWithRunSignals(t *testing.T) {
+	runErr := errors.New("run failed")
+	tests := []struct {
+		name            string
+		skip            bool
+		fnErr           error
+		wantNotifyCalls int
+		wantStopCalls   int
+		wantDerivedCtx  bool
+	}{
+		{name: "default installs and tears down the signal handler", wantNotifyCalls: 1, wantStopCalls: 1, wantDerivedCtx: true},
+		{name: "default tears down the signal handler on run error", fnErr: runErr, wantNotifyCalls: 1, wantStopCalls: 1, wantDerivedCtx: true},
+		{name: "opt out runs with the caller context and no handler", skip: true, wantNotifyCalls: 0, wantStopCalls: 0},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			type markerKey struct{}
+			parent := context.WithValue(context.Background(), markerKey{}, "parent")
+			derived := context.WithValue(parent, markerKey{}, "derived")
+
+			var notifyCalls, stopCalls, stopDuringFn int
+			var gotParent, fnCtx context.Context
+			var gotSignals []os.Signal
+			notify := func(ctx context.Context, signals ...os.Signal) (context.Context, context.CancelFunc) {
+				notifyCalls++
+				gotParent = ctx
+				gotSignals = signals
+				return derived, func() { stopCalls++ }
+			}
+			result, err := runWithRunSignals(parent, tc.skip, notify, func(ctx context.Context) (runResult, error) {
+				fnCtx = ctx
+				stopDuringFn = stopCalls
+				return runResult{TokenCount: 42}, tc.fnErr
+			})
+
+			if !errors.Is(err, tc.fnErr) {
+				t.Fatalf("error = %v, want %v", err, tc.fnErr)
+			}
+			if result.TokenCount != 42 {
+				t.Fatalf("result.TokenCount = %d, want 42 propagated from fn", result.TokenCount)
+			}
+			if notifyCalls != tc.wantNotifyCalls {
+				t.Fatalf("notify calls = %d, want %d", notifyCalls, tc.wantNotifyCalls)
+			}
+			if stopCalls != tc.wantStopCalls {
+				t.Fatalf("stop calls = %d, want %d", stopCalls, tc.wantStopCalls)
+			}
+			if stopDuringFn != 0 {
+				t.Fatalf("stop calls during fn = %d, want 0 (deferred until fn returns)", stopDuringFn)
+			}
+			if tc.wantDerivedCtx {
+				if fnCtx != derived {
+					t.Fatal("fn context = caller context, want the notifier-derived context")
+				}
+				if gotParent != parent {
+					t.Fatal("notify parent = wrong context, want the caller context")
+				}
+				if len(gotSignals) != 1 || gotSignals[0] != os.Interrupt {
+					t.Fatalf("notify signals = %v, want [os.Interrupt]", gotSignals)
+				}
+			} else if fnCtx != parent {
+				t.Fatal("fn context = notifier-derived context, want the unchanged caller context")
+			}
+		})
+	}
+}
+
 func TestBuildRunRequestUsesCapturedDelegationGroupScope(t *testing.T) {
 	supervisor := delegation.NewSupervisor(delegation.SupervisorOptions{MaxParallel: 1})
 	explicitScope, releaseExplicitscope := supervisor.OpenGroupScope(agent.DelegationGroupLedger{Version: agent.DelegationGroupLedgerVersion})
@@ -273,6 +340,83 @@ func TestRunnerExecutorConfigPreparedOnce(t *testing.T) {
 	deps := runner.newDelegateDeps(setup, nil, nil, nil, "")
 	if !reflect.DeepEqual(deps.ExecutorConfig, setup.executorConfig) {
 		t.Fatal("newDelegateDeps did not forward the prepared setup.executorConfig")
+	}
+}
+
+// TestRunnerPrepareRunExtraRoots proves the runtime's extra roots reach the
+// prepared executor config, so both the parent executor and delegation children
+// accept paths in them. It also proves later mutation of the runtime slice
+// cannot change the prepared config. With no roots configured, the same path is
+// denied by the default policy.
+func TestRunnerPrepareRunExtraRoots(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name           string
+		setExtraRoots  bool
+		wantExtraRoots int
+		wantDenied     bool
+	}{
+		{name: "no extra roots keeps default policy", wantExtraRoots: 0, wantDenied: true},
+		{name: "configured extra roots reach parent and child", setExtraRoots: true, wantExtraRoots: 1},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			workDir := t.TempDir()
+			extra := t.TempDir()
+			cfg := testRuntimeConfig("test-model")
+			cfg.Paths = config.PathsConfig{ProjectRootOnly: true}
+			var roots []string
+			if tc.setExtraRoots {
+				roots = []string{extra}
+			}
+			runner := cliRunner{
+				runtime: cliRuntime{
+					cfg:        cfg,
+					provider:   &fakeProvider{},
+					registry:   tool.NewRegistry(),
+					workDir:    workDir,
+					homeDir:    t.TempDir(),
+					extraRoots: roots,
+				},
+			}
+			setup, err := runner.prepareRun(nil, nil)
+			if err != nil {
+				t.Fatalf("prepareRun() error = %v", err)
+			}
+			if got := setup.executorConfig.ExtraRoots(); len(got) != tc.wantExtraRoots {
+				t.Fatalf("prepared ExtraRoots() = %q, want %d entries", got, tc.wantExtraRoots)
+			}
+			if len(roots) > 0 {
+				roots[0] = t.TempDir()
+				if got := setup.executorConfig.ExtraRoots(); !reflect.DeepEqual(got, []string{extra}) {
+					t.Fatalf("prepared ExtraRoots() = %q after source mutation, want [%q]", got, extra)
+				}
+			}
+
+			registry := tool.NewRegistry(tool.ToolDef{
+				Name:    "bash",
+				Handler: func(_ context.Context, _ map[string]any) (any, error) { return nil, nil },
+			})
+			req := buildRunRequest(runner, setup, registry, nil, runHooks{})
+			_, err = req.Executor.Execute(context.Background(), "bash", "", map[string]any{"cwd": extra})
+			var toolErr *tool.ToolExecutionError
+			denied := errors.As(err, &toolErr) && toolErr.Kind == "policy_denied"
+			if tc.wantDenied && !denied {
+				t.Fatalf("parent Execute(bash extra cwd) error = %v, want policy_denied", err)
+			}
+			if !tc.wantDenied && err != nil {
+				t.Fatalf("parent Execute(bash extra cwd) error = %v, want success from extra roots", err)
+			}
+
+			deps := runner.newDelegateDeps(setup, nil, nil, nil, "")
+			if !reflect.DeepEqual(deps.ExecutorConfig, setup.executorConfig) {
+				t.Fatal("newDelegateDeps did not forward the prepared executorConfig")
+			}
+			if got := deps.ExecutorConfig.ExtraRoots(); len(got) != tc.wantExtraRoots {
+				t.Fatalf("delegate ExecutorConfig.ExtraRoots() = %q, want %d entries", got, tc.wantExtraRoots)
+			}
+		})
 	}
 }
 

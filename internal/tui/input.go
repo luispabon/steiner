@@ -2,6 +2,8 @@ package tui
 
 import (
 	"strings"
+
+	"github.com/luispabon/steiner/internal/interactive"
 )
 
 // inputAction is the parsed result of composer input. A bool field whose name
@@ -112,22 +114,14 @@ func parseBuiltinCommand(trimmed string) (inputAction, bool) {
 	return inputAction{}, false
 }
 
-// parseSkillInvocation checks if the input is a direct skill invocation.
+// parseSkillInvocation adapts a direct skill invocation to an inputAction
+// after the built-in commands have had their chance to match.
 func parseSkillInvocation(trimmed string, skillNames []string) (inputAction, bool) {
-	for _, skillName := range skillNames {
-		command := "/" + skillName
-		switch {
-		case trimmed == command:
-			return inputAction{invokeSkill: skillName}, true
-		case strings.HasPrefix(trimmed, command+" "):
-			rest := strings.TrimSpace(strings.TrimPrefix(trimmed, command))
-			return inputAction{
-				invokeSkill:     skillName,
-				invokeSkillArgs: rest,
-			}, true
-		}
+	name, args, ok := interactive.ParseSkillInvocation(trimmed, skillNames)
+	if !ok {
+		return inputAction{}, false
 	}
-	return inputAction{}, false
+	return inputAction{invokeSkill: name, invokeSkillArgs: args}, true
 }
 
 type argHandler func(string, map[string]bool) (inputAction, bool)

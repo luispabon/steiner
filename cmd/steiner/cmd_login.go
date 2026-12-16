@@ -31,6 +31,85 @@ func newLoginCommand() *cobra.Command {
 	return cmd
 }
 
+const defaultCodexLoginTimeout = 120 * time.Second
+
+// codexLoginOptions carries the CLI-only knobs of the Codex login flow. A zero
+// value uses the defaults, so callers with no flags can pass an empty struct.
+// timeout is applied only when timeoutSet is true, so a CLI --timeout of zero
+// or less reaches context.WithTimeout unchanged.
+type codexLoginOptions struct {
+	timeout    time.Duration
+	timeoutSet bool
+	debugURL   bool
+}
+
+func (o codexLoginOptions) effectiveTimeout() time.Duration {
+	if !o.timeoutSet {
+		return defaultCodexLoginTimeout
+	}
+	return o.timeout
+}
+
+// runCodexLogin runs the Codex OAuth browser flow and saves the token. All
+// browser-flow output goes to out.
+func runCodexLogin(ctx context.Context, out io.Writer, opts codexLoginOptions) error {
+	path, err := oauth.DefaultTokenPath()
+	if err != nil {
+		return fmt.Errorf("get token path: %w", err)
+	}
+
+	store := oauth.NewTokenStore(path)
+
+	cfg := oauth.FlowConfig{
+		Endpoint: oauth2.Endpoint{
+			AuthURL:  oauth.CodexAuthURL,
+			TokenURL: oauth.CodexTokenURL,
+		},
+		ClientID:     oauth.CodexClientID,
+		RedirectURI:  oauth.CodexRedirectURI,
+		CallbackPort: 1455,
+		CallbackPath: "/auth/callback",
+		Scopes:       append([]string(nil), codexOAuthScopes...),
+		ExtraParams: map[string]string{
+			"id_token_add_organizations": "true",
+			"codex_cli_simplified_flow":  "true",
+			"originator":                 "codex",
+		},
+	}
+
+	if opts.debugURL {
+		cfg.OnAuthURL = func(u string) {
+			_, _ = fmt.Fprintf(out, "Auth URL: %s\n", u)
+		}
+	}
+
+	if err := writeStatusLine(out, "Opening browser to authenticate with OpenAI...\n"); err != nil {
+		return err
+	}
+
+	flowCtx, cancel := context.WithTimeout(ctx, opts.effectiveTimeout())
+	defer cancel()
+
+	token, err := oauth.RunAuthCodeFlow(flowCtx, cfg)
+	if err != nil {
+		return fmt.Errorf("run auth flow: %w", err)
+	}
+	token = withOptionalCodexAPIKey(flowCtx, token)
+
+	// The save takes the token lock that refresh holds, so signing in while a
+	// refresh is running cannot lose either write. The browser-auth timeout
+	// above does not bound it; cancelling ctx stops a save that is still
+	// waiting for the lock.
+	if err := store.SaveLocked(ctx, token); err != nil {
+		return fmt.Errorf("save token: %w", err)
+	}
+
+	if err := writeStatusLine(out, "Authenticated. Token saved to %s.\n", path); err != nil {
+		return err
+	}
+	return nil
+}
+
 func newLoginCodexCommand() *cobra.Command {
 	var timeout time.Duration
 	var debugURL bool
@@ -40,65 +119,11 @@ func newLoginCodexCommand() *cobra.Command {
 		Short: "Authenticate with OpenAI Codex via OAuth",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			path, err := oauth.DefaultTokenPath()
-			if err != nil {
-				return fmt.Errorf("get token path: %w", err)
-			}
-
-			store := oauth.NewTokenStore(path)
-
-			cfg := oauth.FlowConfig{
-				Endpoint: oauth2.Endpoint{
-					AuthURL:  oauth.CodexAuthURL,
-					TokenURL: oauth.CodexTokenURL,
-				},
-				ClientID:     oauth.CodexClientID,
-				RedirectURI:  oauth.CodexRedirectURI,
-				CallbackPort: 1455,
-				CallbackPath: "/auth/callback",
-				Scopes:       append([]string(nil), codexOAuthScopes...),
-				ExtraParams: map[string]string{
-					"id_token_add_organizations": "true",
-					"codex_cli_simplified_flow":  "true",
-					"originator":                 "codex",
-				},
-			}
-
-			if debugURL {
-				cfg.OnAuthURL = func(u string) {
-					_, _ = fmt.Fprintf(cmd.OutOrStdout(), "Auth URL: %s\n", u)
-				}
-			}
-
-			if err := writeStatusLine(cmd.OutOrStdout(), "Opening browser to authenticate with OpenAI...\n"); err != nil {
-				return err
-			}
-
-			ctx, cancel := context.WithTimeout(cmd.Context(), timeout)
-			defer cancel()
-
-			token, err := oauth.RunAuthCodeFlow(ctx, cfg)
-			if err != nil {
-				return fmt.Errorf("run auth flow: %w", err)
-			}
-			token = withOptionalCodexAPIKey(ctx, token)
-
-			// The save takes the token lock that refresh holds, so signing in while a
-			// refresh is running cannot lose either write. The browser-auth timeout
-			// above does not bound it; cancelling the command stops a save that is
-			// still waiting for the lock.
-			if err := store.SaveLocked(cmd.Context(), token); err != nil {
-				return fmt.Errorf("save token: %w", err)
-			}
-
-			if err := writeStatusLine(cmd.OutOrStdout(), "Authenticated. Token saved to %s.\n", path); err != nil {
-				return err
-			}
-			return nil
+			return runCodexLogin(cmd.Context(), cmd.OutOrStdout(), codexLoginOptions{timeout: timeout, timeoutSet: true, debugURL: debugURL})
 		},
 	}
 
-	cmd.Flags().DurationVar(&timeout, "timeout", 120*time.Second, "how long to wait for browser auth")
+	cmd.Flags().DurationVar(&timeout, "timeout", defaultCodexLoginTimeout, "how long to wait for browser auth")
 	cmd.Flags().BoolVar(&debugURL, "debug-url", false, "print the full authorization URL before opening the browser")
 	cmd.AddCommand(newLoginCodexStatusCommand())
 	return cmd
