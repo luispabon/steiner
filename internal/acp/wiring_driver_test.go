@@ -159,14 +159,15 @@ func (a *wiringRecordingActions) snapshot() []interactive.Action {
 func (a *wiringRecordingActions) waitForAction(t *testing.T, what string, pred func(interactive.Action) bool) interactive.Action {
 	t.Helper()
 	for {
-		for _, action := range a.snapshot() {
+		a.mu.Lock()
+		actions := slices.Clone(a.actions)
+		changed := a.changed
+		a.mu.Unlock()
+		for _, action := range actions {
 			if pred(action) {
 				return action
 			}
 		}
-		a.mu.Lock()
-		changed := a.changed
-		a.mu.Unlock()
 		select {
 		case <-changed:
 		case <-time.After(testTimeout):
