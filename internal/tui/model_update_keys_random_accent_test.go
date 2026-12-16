@@ -96,7 +96,7 @@ func TestAltRIgnoredByHelpOverlayAndApproval(t *testing.T) {
 	}{
 		{name: "help visible", setup: func(m *Model) { m.helpVisible = true }},
 		{name: "approval active", setup: func(m *Model) {
-			m.approval = approvalState{active: true, tool: "write", mode: "prompt", identity: "call-1"}
+			m.approval = approvalState{active: true, tool: "write", approvalRequest: approvalRequest{mode: "prompt", identity: "call-1"}}
 		}},
 		{name: "model picker open", setup: func(m *Model) {
 			m.modelPicker = m.modelPicker.Open(m.modelNames, m.primaryModel)

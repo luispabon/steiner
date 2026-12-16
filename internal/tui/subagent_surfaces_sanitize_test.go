@@ -184,9 +184,11 @@ func TestApprovalPillLabelSanitized(t *testing.T) {
 			t.Parallel()
 			b := &contentBuffer{styles: testStyles(theme.AccentAmber)}
 			ad := &approvalPillData{
-				tool:     identityMalicious,
-				mode:     identityMalicious,
-				agentID:  identityMalicious,
+				tool:    identityMalicious,
+				agentID: identityMalicious,
+				approvalRequest: approvalRequest{
+					mode: identityMalicious,
+				},
 				resolved: tt.resolved,
 				accepted: true,
 			}
@@ -401,8 +403,8 @@ func TestApprovalMCPLabelSingleLineSanitized(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			b := &contentBuffer{styles: testStyles(theme.AccentAmber)}
-			hostile := &approvalPillData{kind: "mcp", server: hostileServer, mcpToolName: "tool\tname\r", agentID: "child\nx", resolved: tt.resolved, accepted: true}
-			clean := &approvalPillData{kind: "mcp", server: "srv ", mcpToolName: "tool name", agentID: "child x", resolved: tt.resolved, accepted: true}
+			hostile := &approvalPillData{approvalRequest: approvalRequest{kind: "mcp", server: hostileServer, mcpToolName: "tool\tname\r"}, agentID: "child\nx", resolved: tt.resolved, accepted: true}
+			clean := &approvalPillData{approvalRequest: approvalRequest{kind: "mcp", server: "srv ", mcpToolName: "tool name"}, agentID: "child x", resolved: tt.resolved, accepted: true}
 			got := b.renderApprovalPill(hostile, 80)
 			requireOnlySGR(t, "mcp approval pill", got)
 			if want := b.renderApprovalPill(clean, 80); got != want {

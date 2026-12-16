@@ -26,18 +26,20 @@ func (b *contentBuffer) appendApprovalRequestedEvent(event output.Event) {
 		b.segments = append(b.segments, contentSegment{
 			kind: segmentApprovalPill,
 			approvalData: &approvalPillData{
-				tool:            payload.Tool,
-				mode:            payload.Mode,
-				preview:         payload.Preview,
-				kind:            payload.Kind,
-				server:          payload.Server,
-				mcpToolName:     payload.ToolName,
-				identity:        identity,
-				agentID:         event.Scope.AgentID,
-				queueDepth:      0,
-				noPersist:       payload.NoPersist,
-				deniedPaths:     payload.DeniedPaths,
-				deniedPathCount: payload.DeniedPathCount,
+				tool:       payload.Tool,
+				agentID:    event.Scope.AgentID,
+				queueDepth: 0,
+				approvalRequest: approvalRequest{
+					mode:            payload.Mode,
+					preview:         payload.Preview,
+					kind:            payload.Kind,
+					server:          payload.Server,
+					mcpToolName:     payload.ToolName,
+					identity:        identity,
+					noPersist:       payload.NoPersist,
+					deniedPaths:     payload.DeniedPaths,
+					deniedPathCount: payload.DeniedPathCount,
+				},
 			},
 			renderDirty: true,
 		})
@@ -58,17 +60,19 @@ func (b *contentBuffer) embedApprovalRequest(payload output.ApprovalEvent, ident
 				continue
 			}
 			seg.toolData.approvalPending = true
-			seg.toolData.approvalMode = payload.Mode
-			seg.toolData.approvalPreview = payload.Preview
-			seg.toolData.approvalIdentity = identity
-			seg.toolData.approvalKind = payload.Kind
-			seg.toolData.approvalServer = payload.Server
-			seg.toolData.approvalMCPTool = payload.ToolName
 			seg.toolData.approvalQueueDepth = 0
 			seg.toolData.approvalSelectedAction = 0
-			seg.toolData.approvalNoPersist = payload.NoPersist
-			seg.toolData.approvalDeniedPaths = payload.DeniedPaths
-			seg.toolData.approvalDeniedPathCount = payload.DeniedPathCount
+			seg.toolData.approvalRequest = approvalRequest{
+				mode:            payload.Mode,
+				preview:         payload.Preview,
+				kind:            payload.Kind,
+				server:          payload.Server,
+				mcpToolName:     payload.ToolName,
+				identity:        identity,
+				noPersist:       payload.NoPersist,
+				deniedPaths:     payload.DeniedPaths,
+				deniedPathCount: payload.DeniedPathCount,
+			}
 			seg.toolData.collapsed = false
 			seg.renderDirty = true
 			b.gen++
@@ -83,18 +87,20 @@ func (b *contentBuffer) embedApprovalRequest(payload output.ApprovalEvent, ident
 				if entry == nil || entry.approvalPending || !callIDsMatch(entry.callID, payload.CallID) || !strings.EqualFold(normalizeToolName(entry.tool), normalizeToolName(payload.Tool)) {
 					continue
 				}
-				entry.approvalKind = payload.Kind
-				entry.approvalServer = payload.Server
-				entry.approvalMCPTool = payload.ToolName
-				entry.approvalIdentity = identity
+				entry.approvalRequest = approvalRequest{
+					mode:            payload.Mode,
+					preview:         payload.Preview,
+					kind:            payload.Kind,
+					server:          payload.Server,
+					mcpToolName:     payload.ToolName,
+					identity:        identity,
+					noPersist:       payload.NoPersist,
+					deniedPaths:     payload.DeniedPaths,
+					deniedPathCount: payload.DeniedPathCount,
+				}
 				entry.approvalQueueDepth = 0
 				entry.approvalPending = true
-				entry.approvalMode = payload.Mode
-				entry.approvalPreview = payload.Preview
 				entry.approvalSelectedAction = 0
-				entry.approvalNoPersist = payload.NoPersist
-				entry.approvalDeniedPaths = payload.DeniedPaths
-				entry.approvalDeniedPathCount = payload.DeniedPathCount
 				entry.collapsed = false
 				seg.renderDirty = true
 				b.recomputeApprovalQueueDepths()
@@ -142,7 +148,7 @@ func (b *contentBuffer) resolveEmbeddedApproval(accepted bool, identity string) 
 		seg := &b.segments[i]
 		switch seg.kind {
 		case segmentToolCall:
-			if seg.toolData != nil && seg.toolData.approvalPending && !seg.toolData.approvalResolved && seg.toolData.approvalIdentity == identity {
+			if seg.toolData != nil && seg.toolData.approvalPending && !seg.toolData.approvalResolved && seg.toolData.identity == identity {
 				seg.toolData.approvalResolved = true
 				seg.toolData.approvalAccepted = accepted
 				seg.renderDirty = true
@@ -156,7 +162,7 @@ func (b *contentBuffer) resolveEmbeddedApproval(accepted bool, identity string) 
 			}
 			for j := len(seg.toolGroupData.entries) - 1; j >= 0; j-- {
 				entry := seg.toolGroupData.entries[j]
-				if entry != nil && entry.approvalPending && !entry.approvalResolved && entry.approvalIdentity == identity {
+				if entry != nil && entry.approvalPending && !entry.approvalResolved && entry.identity == identity {
 					entry.approvalResolved = true
 					entry.approvalAccepted = accepted
 					seg.renderDirty = true
@@ -410,7 +416,7 @@ func clearToolCallApproval(seg *contentSegment, preserve map[string]struct{}) {
 	if seg.toolData == nil {
 		return
 	}
-	if approvalIdentityPreserved(preserve, seg.toolData.approvalIdentity) {
+	if approvalIdentityPreserved(preserve, seg.toolData.identity) {
 		return
 	}
 	seg.toolData.approvalPending = false
@@ -426,7 +432,7 @@ func clearToolGroupApproval(seg *contentSegment, preserve map[string]struct{}) {
 		if entry == nil {
 			continue
 		}
-		if approvalIdentityPreserved(preserve, entry.approvalIdentity) {
+		if approvalIdentityPreserved(preserve, entry.identity) {
 			continue
 		}
 		entry.approvalPending = false
@@ -461,7 +467,7 @@ func (b *contentBuffer) recomputeApprovalQueueDepths() {
 			if seg.toolData != nil {
 				seg.toolData.approvalQueueDepth = 0
 				if seg.toolData.approvalPending && !seg.toolData.approvalResolved {
-					queued = append(queued, queuedApproval{identity: seg.toolData.approvalIdentity, depth: &seg.toolData.approvalQueueDepth})
+					queued = append(queued, queuedApproval{identity: seg.toolData.identity, depth: &seg.toolData.approvalQueueDepth})
 				}
 			}
 		case segmentToolCallGroup:
@@ -505,7 +511,7 @@ func appendToolGroupApprovalQueueDepths(seg *contentSegment, queued []queuedAppr
 		}
 		entry.approvalQueueDepth = 0
 		if entry.approvalPending && !entry.approvalResolved {
-			queued = append(queued, queuedApproval{identity: entry.approvalIdentity, depth: &entry.approvalQueueDepth})
+			queued = append(queued, queuedApproval{identity: entry.identity, depth: &entry.approvalQueueDepth})
 		}
 	}
 	return queued

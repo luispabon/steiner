@@ -340,8 +340,8 @@ func (b *contentBuffer) renderToolApprovalBlock(tc *toolCallSegment, width int) 
 		dot = b.styles.FgDim.Render("●")
 	}
 	label := "APPROVAL REQUIRED"
-	if tc.approvalKind == "mcp" && tc.approvalServer != "" {
-		label = tc.approvalServer + " → " + tc.approvalMCPTool
+	if tc.kind == "mcp" && tc.server != "" {
+		label = tc.server + " → " + tc.mcpToolName
 	}
 	if tc.approvalAgentID != "" {
 		label += " [agent: " + tc.approvalAgentID + "]"
@@ -352,21 +352,21 @@ func (b *contentBuffer) renderToolApprovalBlock(tc *toolCallSegment, width int) 
 	header := dot + " " + accentStyle.Bold(true).Render(label)
 
 	// Preview: parse JSON key-value pairs and format as bold-key lines with 1-line padding.
-	preview := b.renderApprovalPreview(tc.approvalPreview, width)
+	preview := b.renderApprovalPreview(tc.approvalRequest.preview, width)
 
 	// Buttons
 	btns := b.renderToolApprovalButtons(tc, accentC, width)
 
 	parts := []string{sep, header, preview}
 	outsideWidth := max(1, width-2)
-	if lines := approvalOutsidePaths(tc.approvalDeniedPaths, tc.approvalDeniedPathCount, outsideWidth, b.styles.FgMute); len(lines) > 0 {
+	if lines := approvalOutsidePaths(tc.deniedPaths, tc.deniedPathCount, outsideWidth, b.styles.FgMute); len(lines) > 0 {
 		block := b.styles.FgMute.Render(truncateRunes("outside paths:", outsideWidth))
 		for _, line := range lines {
 			block += "\n  " + line
 		}
 		parts = append(parts, block)
 	}
-	if tc.approvalNoPersist {
+	if tc.noPersist {
 		parts = append(parts, b.styles.FgMute.Render(approvalNoPersistWarning))
 	}
 	parts = append(parts, btns)
@@ -426,7 +426,7 @@ func (b *contentBuffer) renderToolApprovalButtons(tc *toolCallSegment, accentC c
 		{"Allowed for session", "a", 1},
 		{"Deny", "n", 2},
 	}
-	if tc.approvalNoPersist {
+	if tc.noPersist {
 		// A one-time retry cannot be granted for the session, so the action
 		// is neither offered nor reachable.
 		specs = []btnSpec{

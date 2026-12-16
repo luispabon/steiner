@@ -67,7 +67,7 @@ func findApprovalControl(buffer *contentBuffer, identity string) *toolCallSegmen
 		segment := &buffer.segments[i]
 		switch segment.kind {
 		case segmentToolCall:
-			if segment.toolData != nil && segment.toolData.approvalIdentity == identity {
+			if segment.toolData != nil && segment.toolData.identity == identity {
 				return segment.toolData
 			}
 		case segmentToolCallGroup:
@@ -75,7 +75,7 @@ func findApprovalControl(buffer *contentBuffer, identity string) *toolCallSegmen
 				continue
 			}
 			for _, entry := range segment.toolGroupData.entries {
-				if entry != nil && entry.approvalIdentity == identity {
+				if entry != nil && entry.identity == identity {
 					return entry
 				}
 			}
@@ -266,14 +266,14 @@ func TestApprovalScopedContentKeepsRequestsOnTheirOwnPreview(t *testing.T) {
 	parentPreview := `{"path":"parent.txt"}`
 	parentID := "approval-parent"
 	buffer.appendApprovalRequestedEvent(output.NewApprovalRequestedEvent(output.ApprovalEventParams{Tool: "write", CallID: "call-shared", RequestID: parentID, Mode: "prompt", Preview: parentPreview, Kind: "path"}))
-	if !parentCall.approvalPending || parentCall.approvalIdentity != parentID {
+	if !parentCall.approvalPending || parentCall.identity != parentID {
 		t.Fatalf("parent approval state = %#v, want pending %q", parentCall, parentID)
 	}
 
 	childPreview := `{"path":"child.txt"}`
 	childID := "approval-child"
 	buffer.appendApprovalRequestedEvent(output.WithAgentScope(output.NewApprovalRequestedEvent(output.ApprovalEventParams{Tool: "write", CallID: "call-shared", RequestID: childID, Mode: "prompt", Preview: childPreview, Kind: "path"}), "child-1"))
-	if parentCall.approvalPreview != parentPreview || parentCall.approvalIdentity != parentID {
+	if parentCall.approvalRequest.preview != parentPreview || parentCall.identity != parentID {
 		t.Fatalf("scoped request overwrote the parent approval: %#v", parentCall)
 	}
 	childPill := findApprovalPill(t, buffer, childID)
@@ -319,7 +319,16 @@ func TestApprovalScopedSelectionStaysWithDisplayedRequest(t *testing.T) {
 
 	pillID := "approval-pill"
 	m = updateModel(t, m, runtimeEventMsg{Event: scopedApprovalRequestedEvent("child-1", pillID, `{"path":"child.txt"}`)})
-	m.approval = approvalState{active: true, identity: pillID, tool: "write", mode: "prompt", preview: `{"path":"child.txt"}`, kind: "path"}
+	m.approval = approvalState{
+		active: true,
+		tool:   "write",
+		approvalRequest: approvalRequest{
+			identity: pillID,
+			mode:     "prompt",
+			preview:  `{"path":"child.txt"}`,
+			kind:     "path",
+		},
+	}
 	pill := findApprovalPill(t, &m.content, pillID)
 	if pill == nil {
 		t.Fatalf("no approval pill with identity %q", pillID)
@@ -482,13 +491,15 @@ func TestApprovalPromotionSyncsDisplayedSelection(t *testing.T) {
 	m.content.segments = append(m.content.segments, contentSegment{
 		kind: segmentApprovalPill,
 		approvalData: &approvalPillData{
-			tool:           "write",
-			identity:       pillID,
+			tool: "write",
+			approvalRequest: approvalRequest{
+				identity: pillID,
+			},
 			selectedAction: 2,
 		},
 	})
 
-	if !m.promoteNextApproval(pillID) {
+	if !m.promoteNextApproval(promoteApprovalOptions{fallbackIdentity: pillID}) {
 		t.Fatal("promotion failed")
 	}
 	pill := m.content.segments[0].approvalData
@@ -633,7 +644,7 @@ func TestApprovalTerminalResetPreservesRegisteredHeadPillAndToolCallTail(t *test
 				t.Fatalf("head queue depth = %d, want %d", got, want)
 			}
 			tailCall := findToolCallSegment(&m.content, "call-tail")
-			if tailCall == nil || !tailCall.approvalPending || tailCall.approvalResolved || tailCall.approvalIdentity != tailID {
+			if tailCall == nil || !tailCall.approvalPending || tailCall.approvalResolved || tailCall.identity != tailID {
 				t.Fatalf("tail tool call = %#v, want pending request %q", tailCall, tailID)
 			}
 			if got, want := tailCall.approvalQueueDepth, 0; got != want {
@@ -902,7 +913,7 @@ func TestApprovalStopResetClearsCancelledRootAndKeepsRegisteredRequests(t *testi
 		t.Fatalf("child queue depth = %d, want %d", got, want)
 	}
 	tailCall := findApprovalControl(&m.content, tailID)
-	if tailCall == nil || !tailCall.approvalPending || tailCall.approvalResolved || tailCall.approvalIdentity != tailID {
+	if tailCall == nil || !tailCall.approvalPending || tailCall.approvalResolved || tailCall.identity != tailID {
 		t.Fatalf("parent tail segment = %#v, want pending request %q", tailCall, tailID)
 	}
 

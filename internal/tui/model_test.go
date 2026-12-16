@@ -6295,14 +6295,16 @@ func TestClearConversationStateResetsSessionChrome(t *testing.T) {
 	m.status.streaming = true
 	m.status.approvalActive = true
 	m.approval = approvalState{
-		active:         true,
-		tool:           "write",
-		mode:           "build",
-		preview:        "preview",
-		kind:           "path",
-		server:         "server",
-		mcpToolName:    "tool",
-		identity:       "identity",
+		active: true,
+		tool:   "write",
+		approvalRequest: approvalRequest{
+			mode:        "build",
+			preview:     "preview",
+			kind:        "path",
+			server:      "server",
+			mcpToolName: "tool",
+			identity:    "identity",
+		},
 		selectedAction: 1,
 	}
 	m.sidebar.perfDurationMs = 100

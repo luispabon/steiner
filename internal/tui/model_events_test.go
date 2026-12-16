@@ -172,8 +172,8 @@ func TestOneshotKeepsPendingVisionChangeUntilFinished(t *testing.T) {
 
 func TestApplyEventPromotesQueuedStandaloneApprovalPill(t *testing.T) {
 	t.Parallel()
-	first := &approvalPillData{tool: "bash", mode: "prompt", preview: `{"command":"pwd"}`}
-	second := &approvalPillData{tool: "read", mode: "prompt", preview: `{"path":"note.txt"}`}
+	first := &approvalPillData{tool: "bash", approvalRequest: approvalRequest{mode: "prompt", preview: `{"command":"pwd"}`}}
+	second := &approvalPillData{tool: "read", approvalRequest: approvalRequest{mode: "prompt", preview: `{"path":"note.txt"}`}}
 	m := newModel(Config{}, nil)
 	m.content.segments = []contentSegment{
 		{kind: segmentApprovalPill, approvalData: first},
@@ -181,7 +181,7 @@ func TestApplyEventPromotesQueuedStandaloneApprovalPill(t *testing.T) {
 	}
 
 	first.resolved = true
-	if !m.promoteNextApproval() {
+	if !m.promoteNextApproval(promoteApprovalOptions{}) {
 		t.Fatal("promoteNextApproval() = false, want true")
 	}
 	if second.resolved {

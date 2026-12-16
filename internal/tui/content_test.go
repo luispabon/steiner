@@ -3596,8 +3596,8 @@ func TestApprovalRequestedTargetsGroupedToolCall(t *testing.T) {
 	if !group.entries[1].approvalPending {
 		t.Fatal("second mutate entry missing approvalPending")
 	}
-	if group.entries[1].approvalMode != "prompt" {
-		t.Errorf("approvalMode = %q, want %q", group.entries[1].approvalMode, "prompt")
+	if group.entries[1].mode != "prompt" {
+		t.Errorf("approval mode = %q, want %q", group.entries[1].mode, "prompt")
 	}
 	if group.entries[1].collapsed {
 		t.Error("approved entry should be uncollapsed")
@@ -3625,7 +3625,7 @@ func TestApprovalDecisionTargetsGroupedToolCall(t *testing.T) {
 			tool: "mutate",
 			entries: []*toolCallSegment{
 				{tool: "mutate", meta: "✓"},
-				{tool: "mutate", approvalPending: true, approvalIdentity: "approval-group"},
+				{tool: "mutate", approvalPending: true, approvalRequest: approvalRequest{identity: "approval-group"}},
 			},
 		},
 	})
@@ -3665,10 +3665,12 @@ func TestRenderToolApprovalBlockMCPShowsServerToolAndSessionButton(t *testing.T)
 			tool:            "mcp__fixture__echo",
 			collapsed:       false,
 			approvalPending: true,
-			approvalKind:    "mcp",
-			approvalServer:  "fixture",
-			approvalMCPTool: "echo",
-			approvalPreview: `{"message":"hi"}`,
+			approvalRequest: approvalRequest{
+				kind:        "mcp",
+				server:      "fixture",
+				mcpToolName: "echo",
+				preview:     `{"message":"hi"}`,
+			},
 		},
 	})
 

@@ -46,6 +46,26 @@ type thinkingBlockData struct {
 	source    output.ChunkSource
 }
 
+// approvalRequest is the request-scoped payload shared by the active tray
+// state, embedded tool-call approvals, and standalone approval pills. Lifecycle,
+// tool identity, selection, and queue fields stay on the outer structs.
+type approvalRequest struct {
+	mode        string
+	preview     string
+	kind        string // "path" or "mcp"
+	server      string // MCP server name (empty for path)
+	mcpToolName string // MCP tool name (empty for path)
+	identity    string
+	// noPersist marks a request decided for this call only, such as a sandbox
+	// retry. The tray drops the session-wide grant action and treats a submitted
+	// one as allow once.
+	noPersist bool
+	// deniedPaths lists the outside paths a path approval covers, capped at the
+	// collector's limit; deniedPathCount is how many distinct paths it touches.
+	deniedPaths     []string
+	deniedPathCount int
+}
+
 type toolCallSegment struct {
 	tool         string // "bash", "read", "mutate", "glob", "grep", etc.
 	args         string // summarized args; truncated at render time to fit terminal width
@@ -62,23 +82,13 @@ type toolCallSegment struct {
 	rawArgs      map[string]any
 	preview      output.ToolPreview
 	// approval state — embedded in the tool row instead of a sibling pill
-	approvalPending        bool
-	approvalResolved       bool
-	approvalAccepted       bool
-	approvalMode           string
-	approvalPreview        string
-	approvalKind           string // "path" or "mcp"
-	approvalServer         string // MCP server name (empty for path)
-	approvalMCPTool        string // MCP tool name (empty for path)
+	approvalPending  bool
+	approvalResolved bool
+	approvalAccepted bool
+	approvalRequest
 	approvalAgentID        string
-	approvalIdentity       string
 	approvalQueueDepth     int
-	approvalSelectedAction int  // 0=allow once, 1=always allow, 2=deny
-	approvalNoPersist      bool // request decides this call only; no session grant
-	// approvalDeniedPaths lists the outside paths a path approval covers, capped
-	// at the collector's limit; approvalDeniedPathCount is how many it touches.
-	approvalDeniedPaths     []string
-	approvalDeniedPathCount int
+	approvalSelectedAction int // 0=allow once, 1=always allow, 2=deny
 }
 
 type toolCallGroupSegment struct {
@@ -99,25 +109,13 @@ type delegationGroupSegment struct {
 }
 
 type approvalPillData struct {
-	tool        string
-	mode        string
-	preview     string
-	kind        string // "path" or "mcp"
-	server      string // MCP server name (empty for path)
-	mcpToolName string // MCP tool name (empty for path)
-	agentID     string
-	identity    string
-	queueDepth  int
+	tool string
+	approvalRequest
+	agentID    string
+	queueDepth int
 	// selectedAction mirrors the tray selection for this request: 0=allow
 	// once, 1=always allow, 2=deny.
 	selectedAction int
-	// noPersist marks a request decided for this call only; it offers no
-	// session-wide grant.
-	noPersist bool
-	// deniedPaths lists the outside paths a path approval covers, capped at the
-	// collector's limit; deniedPathCount is how many distinct paths it touches.
-	deniedPaths     []string
-	deniedPathCount int
 	// cleared marks a pending pill dropped by terminal cleanup. It renders
 	// nothing, unlike a resolved pill which reports its outcome.
 	cleared  bool

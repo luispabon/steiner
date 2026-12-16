@@ -39,22 +39,10 @@ type steerQueue interface {
 }
 
 type approvalState struct {
-	active         bool
-	tool           string
-	mode           string
-	preview        string
-	kind           string // "path" or "mcp"
-	server         string // MCP server name (empty for path)
-	mcpToolName    string // MCP tool name (empty for path)
-	identity       string
+	active bool
+	tool   string
+	approvalRequest
 	selectedAction int
-	// noPersist marks a request decided for this call only. The tray drops the
-	// session-wide grant action and treats a submitted one as allow once.
-	noPersist bool
-	// deniedPaths lists the outside paths a path approval covers, capped at the
-	// collector's limit; deniedPathCount is how many distinct paths it touches.
-	deniedPaths     []string
-	deniedPathCount int
 }
 
 type workflowHandoffLaunch struct {

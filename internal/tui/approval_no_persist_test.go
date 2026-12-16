@@ -161,13 +161,15 @@ func TestModelApprovalPromotionPreservesNoPersist(t *testing.T) {
 	m.content.segments = append(m.content.segments, contentSegment{
 		kind: segmentApprovalPill,
 		approvalData: &approvalPillData{
-			tool:      "bash",
-			identity:  pillID,
-			noPersist: true,
+			tool: "bash",
+			approvalRequest: approvalRequest{
+				identity:  pillID,
+				noPersist: true,
+			},
 		},
 	})
 
-	if !m.promoteNextApproval(pillID) {
+	if !m.promoteNextApproval(promoteApprovalOptions{fallbackIdentity: pillID}) {
 		t.Fatal("promotion failed")
 	}
 	if !m.approval.noPersist {

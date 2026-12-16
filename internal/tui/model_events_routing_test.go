@@ -294,7 +294,7 @@ func TestDecisionPreservesActiveApproval(t *testing.T) {
 			} else {
 				m.controller = &testController{}
 			}
-			m.approval = approvalState{active: tc.active, identity: tc.activeID}
+			m.approval = approvalState{active: tc.active, approvalRequest: approvalRequest{identity: tc.activeID}}
 			if got := m.decisionPreservesActiveApproval(tc.callID); got != tc.want {
 				t.Errorf("decisionPreservesActiveApproval(%q) = %t, want %t", tc.callID, got, tc.want)
 			}

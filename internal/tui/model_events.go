@@ -290,7 +290,7 @@ func (m *Model) resetTopLevelTerminalState(clearInterrupt bool) {
 	if clearInterrupt {
 		m.interruptPending = false
 	}
-	if head == "" || !m.promoteNextApproval() {
+	if head == "" || !m.promoteNextApproval(promoteApprovalOptions{}) {
 		m.input.Focus()
 	}
 	m.syncInputChrome()
