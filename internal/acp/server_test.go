@@ -181,7 +181,7 @@ func TestServeClosesSessionsDuringPanicUnwind(t *testing.T) {
 	srv := NewServer(ServerOptions{})
 	srv.onConnection = func(conn *connection) {
 		desc := &acpSession{id: "panic-session"}
-		desc.setHost(host)
+		setTestHost(desc, host)
 		if err := conn.registry.insert(desc); err != nil {
 			t.Fatalf("insert session: %v", err)
 		}

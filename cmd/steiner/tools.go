@@ -51,10 +51,6 @@ func coreToolDefinitions(cfg config.Config, workDir string, displaySink output.E
 	return builtin.Builtins(env)
 }
 
-func runtimeRegistry(cfg config.Config, workDir string) *tool.Registry {
-	return runtimeRegistryWithSink(cfg, workDir, nil, false, nil, nil)
-}
-
 // runtimeRegistryWithSink builds a tool registry with an optional event sink and
 // interactive flag, used in interactive mode to wire event-emitting built-in tools.
 func runtimeRegistryWithSink(cfg config.Config, workDir string, displaySink output.EventSink, interactive bool, handoffResponder tool.WorkflowHandoffResponder, sb *sandbox.Sandbox) *tool.Registry {

@@ -4,7 +4,7 @@ import "testing"
 
 func TestParseInputHandlesConfigCommand(t *testing.T) {
 	t.Parallel()
-	action := parseInput("/config")
+	action := parseInputWithSkills("/config", nil, nil)
 	if !action.inspectConfig {
 		t.Fatal("inspectConfig = false, want true")
 	}
@@ -28,7 +28,7 @@ func TestParseInputHandlesCompactionSteering(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			action := parseInput(tt.input)
+			action := parseInputWithSkills(tt.input, nil, nil)
 			if action.compaction != (tt.submit == "") {
 				t.Fatalf("compaction = %v, want %v", action.compaction, tt.submit == "")
 			}
@@ -55,7 +55,7 @@ func TestBuildCompletionCandidatesIncludesConfig(t *testing.T) {
 
 func TestParseInputHandlesResumeCommand(t *testing.T) {
 	t.Parallel()
-	action := parseInput("/resume")
+	action := parseInputWithSkills("/resume", nil, nil)
 	if !action.requestSessionPicker {
 		t.Fatal("requestSessionPicker = false, want true")
 	}
@@ -68,7 +68,7 @@ func TestParseInputHandlesListFiles(t *testing.T) {
 	t.Parallel()
 	t.Run("no path defaults to working directory", func(t *testing.T) {
 		t.Parallel()
-		action := parseInput("/ls")
+		action := parseInputWithSkills("/ls", nil, nil)
 		if !action.listFiles {
 			t.Fatal("listFiles = false, want true")
 		}
@@ -79,7 +79,7 @@ func TestParseInputHandlesListFiles(t *testing.T) {
 
 	t.Run("with path argument", func(t *testing.T) {
 		t.Parallel()
-		action := parseInput("/ls internal/")
+		action := parseInputWithSkills("/ls internal/", nil, nil)
 		if !action.listFiles {
 			t.Fatal("listFiles = false, want true")
 		}
@@ -90,7 +90,7 @@ func TestParseInputHandlesListFiles(t *testing.T) {
 
 	t.Run("submits as text without slash", func(t *testing.T) {
 		t.Parallel()
-		action := parseInput("ls")
+		action := parseInputWithSkills("ls", nil, nil)
 		if action.listFiles {
 			t.Fatal("listFiles = true, want false for text without slash")
 		}
@@ -242,7 +242,7 @@ func TestBuildCompletionCandidatesAllowlistExcludesOneshot(t *testing.T) {
 
 func TestParseInputHandlesOneshotResumeCommand(t *testing.T) {
 	t.Parallel()
-	action := parseInput("/oneshot-resume")
+	action := parseInputWithSkills("/oneshot-resume", nil, nil)
 	if !action.requestOneshotResumePicker {
 		t.Fatal("requestOneshotResumePicker = false, want true")
 	}
@@ -253,7 +253,7 @@ func TestParseInputHandlesOneshotResumeCommand(t *testing.T) {
 
 func TestParseInputHandlesTokenStatsCommand(t *testing.T) {
 	t.Parallel()
-	action := parseInput("/token-stats")
+	action := parseInputWithSkills("/token-stats", nil, nil)
 	if !action.openTokenStats {
 		t.Fatal("openTokenStats = false, want true")
 	}
@@ -264,7 +264,7 @@ func TestParseInputHandlesTokenStatsCommand(t *testing.T) {
 
 func TestParseInputHandlesRecallCommand(t *testing.T) {
 	t.Parallel()
-	action := parseInput("/recall")
+	action := parseInputWithSkills("/recall", nil, nil)
 	if !action.recall {
 		t.Fatal("recall = false, want true")
 	}
@@ -292,7 +292,7 @@ func TestParseInputHandlesProfileCommand(t *testing.T) {
 	t.Parallel()
 
 	t.Run("with name", func(t *testing.T) {
-		action := parseInput("/profile fast")
+		action := parseInputWithSkills("/profile fast", nil, nil)
 		if action.switchProfile != "fast" {
 			t.Fatalf("switchProfile = %q, want fast", action.switchProfile)
 		}
@@ -302,7 +302,7 @@ func TestParseInputHandlesProfileCommand(t *testing.T) {
 	})
 
 	t.Run("without name opens picker", func(t *testing.T) {
-		action := parseInput("/profile")
+		action := parseInputWithSkills("/profile", nil, nil)
 		if !action.openProfilePicker {
 			t.Fatal("openProfilePicker = false, want true")
 		}

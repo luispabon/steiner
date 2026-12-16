@@ -355,10 +355,10 @@ func TestImageRetrySelectsRecordByIndex(t *testing.T) {
 		}
 	}
 
-	if action := parseInput("/image-retry"); !action.imageRetry || action.imageRetryArg != "" {
-		t.Errorf("parseInput(/image-retry) = %+v", action)
+	if action := parseInputWithSkills("/image-retry", nil, nil); !action.imageRetry || action.imageRetryArg != "" {
+		t.Errorf("parseInputWithSkills(/image-retry) = %+v", action)
 	}
-	if action := parseInput("/image-retry 2"); !action.imageRetry || action.imageRetryArg != "2" {
-		t.Errorf("parseInput(/image-retry 2) = %+v", action)
+	if action := parseInputWithSkills("/image-retry 2", nil, nil); !action.imageRetry || action.imageRetryArg != "2" {
+		t.Errorf("parseInputWithSkills(/image-retry 2) = %+v", action)
 	}
 }

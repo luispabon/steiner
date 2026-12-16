@@ -170,9 +170,9 @@ func TestOwnedCommandSubmissionCompact(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			actions := &commandTestActions{}
-			submit, ok := ownedCommandSubmission(ctx, actions, tt.cmd)
+			submit, ok := ownedCommandSubmissionWithCompletion(ctx, actions, tt.cmd, nil, nil)
 			if !ok || submit == nil {
-				t.Fatalf("ownedCommandSubmission() ok = %v, submit nil = %v, want submit callback", ok, submit == nil)
+				t.Fatalf("ownedCommandSubmissionWithCompletion() ok = %v, submit nil = %v, want submit callback", ok, submit == nil)
 			}
 			if err := submit("acp-1"); err != nil {
 				t.Fatalf("submit() error = %v", err)
@@ -185,7 +185,7 @@ func TestOwnedCommandSubmissionCompact(t *testing.T) {
 	t.Run("propagates handle error", func(t *testing.T) {
 		handleErr := errors.New("compact failed")
 		actions := &commandTestActions{handleErr: handleErr}
-		submit, _ := ownedCommandSubmission(ctx, actions, parsedCommand{Name: commandCompact})
+		submit, _ := ownedCommandSubmissionWithCompletion(ctx, actions, parsedCommand{Name: commandCompact}, nil, nil)
 		if err := submit("acp-1"); !errors.Is(err, handleErr) {
 			t.Fatalf("submit() error = %v, want %v", err, handleErr)
 		}
@@ -199,7 +199,7 @@ func TestOwnedCommandSubmissionSkill(t *testing.T) {
 		actions := &commandTestActions{skills: []string{"plan", "review"}}
 		submit, ok := ownedCommandSubmissionWithCompletion(ctx, actions, parsedCommand{Name: "plan", Args: "fix the bug"}, nil, []agent.ImageBlock{image})
 		if !ok || submit == nil {
-			t.Fatalf("ownedCommandSubmission() ok = %v, submit nil = %v, want submit callback", ok, submit == nil)
+			t.Fatalf("ownedCommandSubmissionWithCompletion() ok = %v, submit nil = %v, want submit callback", ok, submit == nil)
 		}
 		if err := submit("acp-7"); err != nil {
 			t.Fatalf("submit() error = %v", err)
@@ -214,9 +214,9 @@ func TestOwnedCommandSubmissionSkill(t *testing.T) {
 	})
 	t.Run("matches exact skill name", func(t *testing.T) {
 		actions := &commandTestActions{skills: []string{"plan", "review"}}
-		submit, ok := ownedCommandSubmission(ctx, actions, parsedCommand{Name: "review"})
+		submit, ok := ownedCommandSubmissionWithCompletion(ctx, actions, parsedCommand{Name: "review"}, nil, nil)
 		if !ok || submit == nil {
-			t.Fatalf("ownedCommandSubmission() ok = %v, submit nil = %v, want submit callback", ok, submit == nil)
+			t.Fatalf("ownedCommandSubmissionWithCompletion() ok = %v, submit nil = %v, want submit callback", ok, submit == nil)
 		}
 		if err := submit("acp-8"); err != nil {
 			t.Fatalf("submit() error = %v", err)
@@ -231,7 +231,7 @@ func TestOwnedCommandSubmissionSkill(t *testing.T) {
 			skills:    []string{"plan"},
 			invokeErr: &interactive.SkillInvocationQueuedError{Err: errors.New("mode switch failed")},
 		}
-		submit, _ := ownedCommandSubmission(ctx, actions, parsedCommand{Name: "plan"})
+		submit, _ := ownedCommandSubmissionWithCompletion(ctx, actions, parsedCommand{Name: "plan"}, nil, nil)
 		if err := submit("acp-9"); err != nil {
 			t.Fatalf("submit() error = %v, want nil for queued warnings", err)
 		}
@@ -239,7 +239,7 @@ func TestOwnedCommandSubmissionSkill(t *testing.T) {
 	t.Run("propagates invoke error", func(t *testing.T) {
 		invokeErr := errors.New("skill submission failed")
 		actions := &commandTestActions{skills: []string{"plan"}, invokeErr: invokeErr}
-		submit, _ := ownedCommandSubmission(ctx, actions, parsedCommand{Name: "plan"})
+		submit, _ := ownedCommandSubmissionWithCompletion(ctx, actions, parsedCommand{Name: "plan"}, nil, nil)
 		if err := submit("acp-10"); !errors.Is(err, invokeErr) {
 			t.Fatalf("submit() error = %v, want %v", err, invokeErr)
 		}
@@ -263,9 +263,9 @@ func TestOwnedCommandSubmissionRejectsNonOwned(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			submit, ok := ownedCommandSubmission(ctx, tt.actions, tt.cmd)
+			submit, ok := ownedCommandSubmissionWithCompletion(ctx, tt.actions, tt.cmd, nil, nil)
 			if ok || submit != nil {
-				t.Fatalf("ownedCommandSubmission() ok = %v, submit nil = %v, want (nil, false)", ok, submit == nil)
+				t.Fatalf("ownedCommandSubmissionWithCompletion() ok = %v, submit nil = %v, want (nil, false)", ok, submit == nil)
 			}
 		})
 	}
@@ -278,9 +278,9 @@ func TestOwnedCommandSubmissionFitsOwnershipAdmit(t *testing.T) {
 	ctx := context.Background()
 	t.Run("skill settles when acknowledged", func(t *testing.T) {
 		actions := &commandTestActions{skills: []string{"plan"}}
-		submit, ok := ownedCommandSubmission(ctx, actions, parsedCommand{Name: "plan", Args: "go"})
+		submit, ok := ownedCommandSubmissionWithCompletion(ctx, actions, parsedCommand{Name: "plan", Args: "go"}, nil, nil)
 		if !ok {
-			t.Fatal("ownedCommandSubmission() ok = false")
+			t.Fatal("ownedCommandSubmissionWithCompletion() ok = false")
 		}
 		own := newPromptOwnership(promptOwnershipConfig{})
 		entry := own.admit(ctx, submit, nil)
@@ -304,9 +304,9 @@ func TestOwnedCommandSubmissionFitsOwnershipAdmit(t *testing.T) {
 	})
 	t.Run("compact submit runs under admission", func(t *testing.T) {
 		actions := &commandTestActions{}
-		submit, ok := ownedCommandSubmission(ctx, actions, parsedCommand{Name: commandCompact})
+		submit, ok := ownedCommandSubmissionWithCompletion(ctx, actions, parsedCommand{Name: commandCompact}, nil, nil)
 		if !ok {
-			t.Fatal("ownedCommandSubmission() ok = false")
+			t.Fatal("ownedCommandSubmissionWithCompletion() ok = false")
 		}
 		own := newPromptOwnership(promptOwnershipConfig{})
 		own.admit(ctx, submit, nil)

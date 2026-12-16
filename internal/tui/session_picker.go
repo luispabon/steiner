@@ -2,7 +2,6 @@ package tui
 
 import (
 	"fmt"
-	"time"
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
@@ -142,21 +141,4 @@ func (s sessionPickerOverlay) formatSessionRow(entry session.IndexEntry, matched
 	title, matched := truncateMatchedText(entry.Title, matched, titleMaxWidth)
 
 	return datetime + renderMatchedText(title, matched, lipgloss.NewStyle(), s.styles.AccentColor) + modelStr + spacer + idSuffix
-}
-
-func relativeTime(t time.Time) string {
-	elapsed := time.Since(t)
-	if elapsed < time.Minute {
-		return "now"
-	}
-	if elapsed < time.Hour {
-		return fmt.Sprintf("%dm ago", int(elapsed.Minutes()))
-	}
-	if elapsed < 24*time.Hour {
-		return fmt.Sprintf("%dh ago", int(elapsed.Hours()))
-	}
-	if elapsed < 30*24*time.Hour {
-		return fmt.Sprintf("%dd ago", int(elapsed.Hours()/24))
-	}
-	return "old"
 }

@@ -178,10 +178,6 @@ func protectedWorktrees(s *delegation.Supervisor) []string {
 
 var worktreeCleanupJoinTimeout = 5 * time.Second
 
-func pruneWorktreesOnExit(cmd *cobra.Command, sess *interactive.Session, rt *cliRuntime) {
-	pruneWorktreesOnExitWith(context.Background(), cmd.ErrOrStderr(), sess, rt)
-}
-
 func pruneWorktreesOnExitWith(ctx context.Context, stderr io.Writer, sess *interactive.Session, rt *cliRuntime) {
 	if rt == nil || rt.worktreeCleanup == nil || !rt.worktreeCleanup.ShouldPrune() {
 		return

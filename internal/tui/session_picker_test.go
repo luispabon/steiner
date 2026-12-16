@@ -391,32 +391,3 @@ func TestSessionPickerOverlayViewPrefixesSelectedRow(t *testing.T) {
 		t.Fatalf("idle row %q does not have the \"  \" prefix", line)
 	}
 }
-
-func TestRelativeTime(t *testing.T) {
-	t.Parallel()
-	now := time.Now()
-	tests := []struct {
-		name     string
-		age      time.Duration
-		expected string
-	}{
-		{"now", 0, "now"},
-		{"30 seconds ago", 30 * time.Second, "now"},
-		{"5 minutes ago", 5 * time.Minute, "5m ago"},
-		{"1 hour ago", time.Hour, "1h ago"},
-		{"23 hours ago", 23 * time.Hour, "23h ago"},
-		{"1 day ago", 24 * time.Hour, "1d ago"},
-		{"29 days ago", 29 * 24 * time.Hour, "29d ago"},
-		{"45 days ago", 45 * 24 * time.Hour, "old"},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-			result := relativeTime(now.Add(-tt.age))
-			if result != tt.expected {
-				t.Fatalf("relativeTime(%s) = %q, want %q", tt.name, result, tt.expected)
-			}
-		})
-	}
-}

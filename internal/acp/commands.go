@@ -371,27 +371,21 @@ func singleLine(text string) string {
 	return strings.Join(strings.Fields(text), " ")
 }
 
-// ownedCommandSubmission builds the submit callback for an owned command. ok
-// reports whether cmd is owned: compact or a currently enabled skill. Control
-// commands and unknown names return ok=false. The callback matches
-// promptOwnership.admit's submit parameter exactly: func(submissionID string)
-// error.
+// ownedCommandSubmissionWithCompletion builds the submit callback for an owned
+// command. ok reports whether cmd is owned: compact or a currently enabled
+// skill. Control commands and unknown names return ok=false. The callback
+// matches promptOwnership.admit's submit parameter exactly:
+// func(submissionID string) error.
 //
 // compact submits interactive.TriggerManualCompaction with the command
 // arguments as optional steering text and ignores the submission id. A skill
 // re-parses with interactive.ParseSkillInvocation against the enabled skills
-// and submits interactive.SkillInvocation carrying the controller's
-// submission id; a queued-with-warnings result counts as accepted because the
-// prompt was submitted.
-func ownedCommandSubmission(ctx context.Context, actions commandActions, cmd parsedCommand) (func(submissionID string) error, bool) {
-	return ownedCommandSubmissionWithCompletion(ctx, actions, cmd, nil, nil)
-}
-
-// ownedCommandSubmissionWithCompletion is ownedCommandSubmission with a
-// completion callback for manual compaction, which emits no correlated
-// acknowledgement event. onComplete receives the controller's submission id
-// once the queued compaction finishes; it is ignored for skills, whose prompt
-// is acknowledged by user_input.
+// and submits interactive.SkillInvocation carrying the controller's submission
+// id; a queued-with-warnings result counts as accepted because the prompt was
+// submitted. onComplete is a completion callback for manual compaction, which
+// emits no correlated acknowledgement event: it receives the controller's
+// submission id once the queued compaction finishes, and it is ignored for
+// skills, whose prompt is acknowledged by user_input.
 func ownedCommandSubmissionWithCompletion(ctx context.Context, actions commandActions, cmd parsedCommand, onComplete func(submissionID string), images []agent.ImageBlock) (func(submissionID string) error, bool) {
 	if actions == nil {
 		return nil, false

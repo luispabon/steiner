@@ -333,13 +333,6 @@ func (s *acpSession) sessionHost() SessionHost {
 	return s.host
 }
 
-// setHost records the initialized host. Callers hold no registry lock.
-func (s *acpSession) setHost(host SessionHost) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.host = host
-}
-
 // beginClose reserves the descriptor for closing and snapshots its host,
 // in-flight build, and published host lifetime cancel. The leader must cancel
 // any build, wait for it to retire, close the host, cancel the host lifetime,

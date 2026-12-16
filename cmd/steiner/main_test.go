@@ -707,12 +707,12 @@ models:
 }
 
 func TestRuntimeRegistryIncludesCoreToolsByDefault(t *testing.T) {
-	registry := runtimeRegistry(config.Config{
+	registry := runtimeRegistryWithSink(config.Config{
 		Limits: config.LimitsConfig{
 			ToolTimeoutDefault: config.MustDuration("30s"),
 		},
 		Tools: map[string]config.ToolConfig{},
-	}, t.TempDir())
+	}, t.TempDir(), nil, false, nil, nil)
 
 	got := registry.Names()
 	want := []string{"bash", "fetch_url", "glob", "grep", "mutate", "read", "workflow_handoff"}

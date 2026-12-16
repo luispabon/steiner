@@ -944,9 +944,9 @@ func TestPruneWorktreesOnExitSkipsActiveRun(t *testing.T) {
 	cmd.SetErr(&bytes.Buffer{})
 
 	start := time.Now()
-	pruneWorktreesOnExit(cmd, sess, rt)
+	pruneWorktreesOnExitWith(context.Background(), cmd.ErrOrStderr(), sess, rt)
 	if elapsed := time.Since(start); elapsed > time.Second {
-		t.Fatalf("pruneWorktreesOnExit took %v, want prompt return", elapsed)
+		t.Fatalf("pruneWorktreesOnExitWith took %v, want prompt return", elapsed)
 	}
 	if pruned {
 		t.Fatal("prune called while an active run was still finishing")
@@ -973,7 +973,7 @@ func TestPruneWorktreesOnExitWithoutIntent(t *testing.T) {
 	cmd := &cobra.Command{}
 	cmd.SetErr(&stderr)
 
-	pruneWorktreesOnExit(cmd, nil, &cliRuntime{worktreeCleanup: plan})
+	pruneWorktreesOnExitWith(context.Background(), cmd.ErrOrStderr(), nil, &cliRuntime{worktreeCleanup: plan})
 
 	if pruned {
 		t.Fatal("prune called without cleanup intent")
@@ -998,7 +998,7 @@ func TestPruneWorktreesOnExitReportsCount(t *testing.T) {
 	cmd := &cobra.Command{}
 	cmd.SetErr(&stderr)
 
-	pruneWorktreesOnExit(cmd, sess, &cliRuntime{worktreeCleanup: plan})
+	pruneWorktreesOnExitWith(context.Background(), cmd.ErrOrStderr(), sess, &cliRuntime{worktreeCleanup: plan})
 
 	if pruned != 1 {
 		t.Fatalf("prune calls = %d, want 1", pruned)
@@ -1028,7 +1028,7 @@ func TestPruneWorktreesOnExitReportsWarning(t *testing.T) {
 		}),
 	}
 
-	pruneWorktreesOnExit(cmd, sess, rt)
+	pruneWorktreesOnExitWith(context.Background(), cmd.ErrOrStderr(), sess, rt)
 
 	if got.Type != output.EventTypeContextDiagnostics {
 		t.Fatalf("event type = %q, want %q", got.Type, output.EventTypeContextDiagnostics)

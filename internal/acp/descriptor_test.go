@@ -29,6 +29,14 @@ type loadConfigCall struct {
 	trust config.ProjectTrust
 }
 
+// setTestHost installs host under the session lock, matching production host
+// publication.
+func setTestHost(s *acpSession, host SessionHost) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.host = host
+}
+
 type failingFactory struct {
 	t *testing.T
 }
@@ -505,7 +513,7 @@ func TestAcpSessionMutableStateConcurrency(t *testing.T) {
 	desc := &acpSession{id: "session-id"}
 	host := stubSessionHost{}
 	desc.setTitle("initial")
-	desc.setHost(host)
+	setTestHost(desc, host)
 	desc.setResumeSessionID("resume-id")
 	if desc.titleValue() != "initial" {
 		t.Errorf("title = %q, want initial", desc.titleValue())
