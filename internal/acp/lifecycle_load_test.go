@@ -894,8 +894,12 @@ func TestInvalidSessionInputErrorUnwrap(t *testing.T) {
 	if got := err.Error(); got != inner.Error() {
 		t.Errorf("Error() = %q, want %q", got, inner.Error())
 	}
-	if got := errors.Unwrap(err); got != inner {
-		t.Errorf("Unwrap() = %v, want %v", got, inner)
+	unwrapped := errors.Unwrap(err)
+	if !errors.Is(unwrapped, inner) {
+		t.Errorf("errors.Is(Unwrap(), inner) = false, want true (Unwrap() = %v)", unwrapped)
+	}
+	if unwrapped != inner { //nolint:errorlint // This assertion pins the exact inner error value returned by Unwrap.
+		t.Errorf("Unwrap() = %v, want %v", unwrapped, inner)
 	}
 	if !errors.Is(err, inner) {
 		t.Errorf("errors.Is(%v, inner) = false, want true", err)
