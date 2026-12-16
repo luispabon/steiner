@@ -126,6 +126,10 @@ func TestInteractiveOnResumeOptOut(t *testing.T) {
 
 func TestBuildInteractiveRuntimeReappliesEnvOptionsAndPendingGuard(t *testing.T) {
 	extraRoot := t.TempDir()
+	wantExtraRoot, err := filepath.EvalSymlinks(extraRoot)
+	if err != nil {
+		t.Fatalf("EvalSymlinks(%q): %v", extraRoot, err)
+	}
 	workDir := t.TempDir()
 	homeDir := t.TempDir()
 	store, err := session.NewStore(t.TempDir())
@@ -196,8 +200,8 @@ func TestBuildInteractiveRuntimeReappliesEnvOptionsAndPendingGuard(t *testing.T)
 	if envCalls != 1 {
 		t.Fatalf("tool env option calls = %d, want 1 on the interactive registry rebuild", envCalls)
 	}
-	if len(capturedRoots) != 1 || capturedRoots[0] != extraRoot {
-		t.Fatalf("registry PathPolicy.ExtraRoots() = %q, want [%q] applied before the hooks", capturedRoots, extraRoot)
+	if len(capturedRoots) != 1 || capturedRoots[0] != wantExtraRoot {
+		t.Fatalf("registry PathPolicy.ExtraRoots() = %q, want [%q] applied before the hooks", capturedRoots, wantExtraRoot)
 	}
 	def, ok := rt.registry.Get("workflow_handoff")
 	if !ok {
