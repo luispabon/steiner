@@ -306,6 +306,76 @@ func TestPhaseDriverImportsBoundaryDrainedSteerImage(t *testing.T) {
 	assertImportedImage(t, store, msg.Images, "seven bytes")
 }
 
+func TestPhaseDriverAcknowledgesLoneFailedImageOnlySteer(t *testing.T) {
+	store := agent.NewImageStore(t.TempDir())
+	queue := agent.NewSteerQueue()
+
+	h := &phaseHarness{bg: &phaseBackground{}}
+	var runs atomic.Int32
+	delivered := make(chan agent.Message, 2)
+	host := h.host(func(_ context.Context, in agent.DriverRunInput) (agent.DriverRunOutput, error) {
+		if runs.Add(1) == 1 {
+			// The correlated image-only steer is the only queued item, so a
+			// boundary drain has nothing else in its batch.
+			queue.Add(agent.SteerMessage{
+				ID:     "sub-lone",
+				Images: []agent.ImageBlock{{ID: "img-9", FilePath: "/launch/missing.png", MediaType: "image/png"}},
+			})
+		}
+		delivered <- in.Conversation[len(in.Conversation)-1]
+		return agent.DriverRunOutput{Conversation: assistantReply("done", in.Conversation)}, nil
+	})
+	host.images = store
+	host.steers = queue
+	steers := make(chan output.SteerReceivedEvent, 4)
+	warnings := make(chan string, 4)
+	host.events = output.SinkFunc(func(event output.Event) {
+		switch payload := event.Payload.(type) {
+		case output.SteerReceivedEvent:
+			steers <- payload
+		case output.ConversationWarningEvent:
+			warnings <- payload.Message
+		}
+	})
+
+	if _, err := runPhaseOnDriver(context.Background(), h.input(), host); err != nil {
+		t.Fatalf("runPhaseOnDriver: %v", err)
+	}
+	if got := runs.Load(); got != 2 {
+		t.Fatalf("runs = %d, want the phase prompt and the failed image steer", got)
+	}
+	<-delivered
+	msg := <-delivered
+	if !strings.Contains(msg.Content, phaseSteerImageDroppedText) {
+		t.Fatalf("delivered content = %q, want the dropped image placeholder", msg.Content)
+	}
+	if len(msg.Images) != 0 {
+		t.Fatalf("delivered images = %+v, want none", msg.Images)
+	}
+	if all := store.All(); len(all) != 0 {
+		t.Fatalf("store = %+v, want no imported images", all)
+	}
+	select {
+	case event := <-steers:
+		if len(event.SubmissionIDs) != 1 || event.SubmissionIDs[0] != "sub-lone" {
+			t.Fatalf("steer received submission IDs = %v, want [sub-lone]", event.SubmissionIDs)
+		}
+		if event.Text != phaseSteerImageDroppedText {
+			t.Fatalf("steer received text = %q, want the dropped image placeholder", event.Text)
+		}
+	default:
+		t.Fatal("no steer received event acknowledged the failed image-only steer")
+	}
+	select {
+	case warning := <-warnings:
+		if !strings.Contains(warning, "not delivered") || !strings.Contains(warning, "img-9") {
+			t.Fatalf("warning = %q, want an undelivered steer naming img-9", warning)
+		}
+	default:
+		t.Fatal("no warning emitted for the failed steer image")
+	}
+}
+
 func TestPhaseDriverKeepsEarlierSteerImageReference(t *testing.T) {
 	store := agent.NewImageStore(t.TempDir())
 	mustSeedImage(t, store, "phase image")
@@ -373,10 +443,11 @@ func TestPhaseSteerImporterKeepsSteerOnImageImportFailure(t *testing.T) {
 			wantText: "keep [img-9]",
 		},
 		{
-			name:   "correlated image-only steer is kept for its ack",
-			steer:  agent.SteerMessage{ID: "sub-2", Images: []agent.ImageBlock{bad}},
-			kept:   true,
-			wantID: "sub-2",
+			name:     "correlated image-only steer is kept for its ack",
+			steer:    agent.SteerMessage{ID: "sub-2", Images: []agent.ImageBlock{bad}},
+			kept:     true,
+			wantID:   "sub-2",
+			wantText: phaseSteerImageDroppedText,
 		},
 		{
 			name:     "untracked steer keeps its text",

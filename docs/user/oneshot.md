@@ -58,7 +58,7 @@ Oneshot host Git commands disable hooks and fsmonitor and pin the common Git dir
 
 ## Steering input
 
-While a run started with `/oneshot` is active, the composer sends your input to the current phase as a steering message instead of starting a new turn. A pasted image in a steer is copied into the phase's image store, and the marker for that attachment is rewritten to the phase copy's ID. The copy is all-or-nothing: if any pasted image cannot be copied, the whole steer is rejected with a visible warning, and neither its text nor its images are delivered. Other image references in the text are left unchanged; image IDs are phase-local. Only exact `/exit`, `/thinking`, `/accent`, and `/accent <preset>` run as commands; any other input, including other slash commands, is steering.
+While a run started with `/oneshot` is active, the composer sends your input to the current phase as a steering message instead of starting a new turn. A pasted image in a steer is copied into the phase's image store, and the marker for that attachment is rewritten to the phase copy's ID. The copy is all-or-nothing: if any pasted image cannot be copied, the steer is still delivered with its text and without its images, and a visible warning reports the failure. An image-only steer whose images all fail is delivered as `[image attachment could not be imported]` so the phase still receives it. Other image references in the text are left unchanged; image IDs are phase-local. Only exact `/exit`, `/thinking`, `/accent`, and `/accent <preset>` run as commands; any other input, including other slash commands, is steering.
 
 ## Pull request closeout
 
