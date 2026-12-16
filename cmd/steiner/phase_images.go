@@ -105,12 +105,14 @@ func phaseSteerImageFailure(err error) string {
 
 // phaseSteerImporter returns the driver hook that imports queued steer images
 // into store. Each queued steer imports atomically: a steer whose images cannot
-// all be imported is dropped with a warning instead of being delivered without
-// them. The hook runs under the driver lock and writes the pasted image files
-// there; the clipboard paste path caps an image at 5 MiB and resizes it when it
-// is oversized, so the write is bounded. Warnings come back to the driver
-// because the hook must not emit events or do work that waits on the user or
-// the network.
+// all be imported keeps its text and submission ID with the failed images
+// dropped and a warning, so the driver still acknowledges the submission and
+// its host does not wait for an ack that cannot come. A failed steer with no
+// text and no submission ID is dropped. The hook runs under the driver lock and
+// writes the pasted image files there; the clipboard paste path caps an image at
+// 5 MiB and resizes it when it is oversized, so the write is bounded. Warnings
+// come back to the driver because the hook must not emit events or do work that
+// waits on the user or the network.
 func phaseSteerImporter(store phaseImageStore) func([]agent.SteerMessage) ([]agent.SteerMessage, []string) {
 	return func(steers []agent.SteerMessage) ([]agent.SteerMessage, []string) {
 		processed := make([]agent.SteerMessage, 0, len(steers))
@@ -119,7 +121,10 @@ func phaseSteerImporter(store phaseImageStore) func([]agent.SteerMessage) ([]age
 			imported, err := importPhaseSteer(steer, store)
 			if err != nil {
 				warnings = append(warnings, phaseSteerImageFailure(err))
-				continue
+				if steer.ID == "" && steer.Text == "" {
+					continue
+				}
+				imported = agent.SteerMessage{ID: steer.ID, Text: steer.Text}
 			}
 			processed = append(processed, imported)
 		}

@@ -11,16 +11,16 @@ import (
 )
 
 // submitPrompt handles a user-submitted prompt during an interactive session.
-// It records history, computes the skill blocks and, for a session's first
-// prompt, the title, then queues the prompt on the conversation driver, which
-// owns the conversation and starts the run. It reports whether the driver
+// It computes the skill blocks and queues the prompt on the conversation driver,
+// which owns the conversation and starts the run. History and, for a session's
+// first prompt, the title are recorded only once the driver accepts the prompt,
+// so a refused submission leaves both untouched. It reports whether the driver
 // queued the prompt, so Handle can refuse a correlated submission its host
 // tracks.
 func (s *Session) submitPrompt(ctx context.Context, a SubmitPrompt) bool {
 	if a.SubmissionID != "" && a.Text == "" && len(a.Images) == 0 {
 		return false
 	}
-	s.recordHistory(a.Text)
 
 	// Skill content is injected only into the newly appended user message;
 	// existing conversation messages are never rewritten.
@@ -46,8 +46,9 @@ func (s *Session) submitPrompt(ctx context.Context, a SubmitPrompt) bool {
 	// The driver took the prompt, so a restored item it resends is retired here.
 	// A refusal never reaches this point and leaves the record offered.
 	s.retireImageRecoveriesLocked(a.RetiredImageRecoveryIDs)
+	firstPromptTitle := ""
 	if s.deps.SessionStore != nil && len(s.conversation) == 0 && s.sessionTitle == "" {
-		s.sessionTitle = session.TitleFromPrompt(a.Text)
+		firstPromptTitle = session.TitleFromPrompt(a.Text)
 	}
 	s.driverAdmissions++
 	admissionHook := s.submitAdmissionHook
@@ -58,6 +59,16 @@ func (s *Session) submitPrompt(ctx context.Context, a SubmitPrompt) bool {
 		s.mu.Unlock()
 	}()
 	accepted := drv.Submit(a.Text, a.Images, agent.SubmitMeta{SkillBlocks: blocks, SubmissionID: a.SubmissionID})
+	if accepted {
+		if firstPromptTitle != "" {
+			s.mu.Lock()
+			if s.sessionTitle == "" {
+				s.sessionTitle = firstPromptTitle
+			}
+			s.mu.Unlock()
+		}
+		s.recordHistory(a.Text)
+	}
 	if admissionHook != nil {
 		admissionHook()
 	}

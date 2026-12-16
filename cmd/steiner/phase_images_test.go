@@ -355,19 +355,87 @@ func TestPhaseDriverKeepsEarlierSteerImageReference(t *testing.T) {
 	}
 }
 
-func TestPhaseDriverDropsWholeSteerWhenImageImportFails(t *testing.T) {
+func TestPhaseSteerImporterKeepsSteerOnImageImportFailure(t *testing.T) {
+	t.Parallel()
+	bad := agent.ImageBlock{ID: "img-9", FilePath: "/launch/missing.png", MediaType: "image/png"}
+	tests := []struct {
+		name     string
+		steer    agent.SteerMessage
+		kept     bool
+		wantID   string
+		wantText string
+	}{
+		{
+			name:     "correlated steer keeps its ID and text",
+			steer:    agent.SteerMessage{ID: "sub-1", Text: "keep [img-9]", Images: []agent.ImageBlock{bad}},
+			kept:     true,
+			wantID:   "sub-1",
+			wantText: "keep [img-9]",
+		},
+		{
+			name:   "correlated image-only steer is kept for its ack",
+			steer:  agent.SteerMessage{ID: "sub-2", Images: []agent.ImageBlock{bad}},
+			kept:   true,
+			wantID: "sub-2",
+		},
+		{
+			name:     "untracked steer keeps its text",
+			steer:    agent.SteerMessage{Text: "keep [img-9]", Images: []agent.ImageBlock{bad}},
+			kept:     true,
+			wantText: "keep [img-9]",
+		},
+		{
+			name:  "untracked image-only steer is dropped",
+			steer: agent.SteerMessage{Images: []agent.ImageBlock{bad}},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			store := agent.NewImageStore(t.TempDir())
+			processed, warnings := phaseSteerImporter(store)([]agent.SteerMessage{tt.steer})
+			if len(warnings) != 1 || !strings.Contains(warnings[0], "img-9") {
+				t.Fatalf("warnings = %v, want one naming img-9", warnings)
+			}
+			if !tt.kept {
+				if len(processed) != 0 {
+					t.Fatalf("processed = %+v, want none", processed)
+				}
+				return
+			}
+			if len(processed) != 1 {
+				t.Fatalf("processed = %+v, want the steer kept", processed)
+			}
+			got := processed[0]
+			if got.ID != tt.wantID || got.Text != tt.wantText {
+				t.Fatalf("kept steer = %+v, want ID %q text %q", got, tt.wantID, tt.wantText)
+			}
+			if len(got.Images) != 0 {
+				t.Fatalf("kept steer images = %+v, want the failed images dropped", got.Images)
+			}
+			if all := store.All(); len(all) != 0 {
+				t.Fatalf("store = %+v, want no imported images", all)
+			}
+		})
+	}
+}
+
+func TestPhaseDriverKeepsSteerTextWhenImageImportFails(t *testing.T) {
 	store := agent.NewImageStore(t.TempDir())
 	queue := agent.NewSteerQueue()
 	queue.Add(agent.SteerMessage{
+		ID:     "sub-kept",
 		Text:   "keep this [img-1]",
 		Images: []agent.ImageBlock{{ID: "img-1", FilePath: "/launch/missing.png", MediaType: "image/png"}},
 	})
 
 	h := &phaseHarness{bg: &phaseBackground{}}
 	var runs atomic.Int32
+	delivered := make(chan agent.Message, 1)
 	warnings := make(chan string, 4)
 	host := h.host(func(_ context.Context, in agent.DriverRunInput) (agent.DriverRunOutput, error) {
 		runs.Add(1)
+		delivered <- in.Conversation[len(in.Conversation)-1]
 		return agent.DriverRunOutput{Conversation: assistantReply("done", in.Conversation)}, nil
 	})
 	host.images = store
@@ -383,6 +451,13 @@ func TestPhaseDriverDropsWholeSteerWhenImageImportFails(t *testing.T) {
 	}
 	if got := runs.Load(); got != 1 {
 		t.Fatalf("runs = %d, want only the phase prompt", got)
+	}
+	msg := <-delivered
+	if !strings.Contains(msg.Content, "keep this [img-1]") {
+		t.Fatalf("delivered content = %q, want the steer text kept", msg.Content)
+	}
+	if len(msg.Images) != 0 {
+		t.Fatalf("delivered images = %+v, want the failed image dropped", msg.Images)
 	}
 	if all := store.All(); len(all) != 0 {
 		t.Fatalf("store = %+v, want no imported images", all)
@@ -755,7 +830,7 @@ func TestPhaseDriverDeliversGoodSteerFromMixedBatch(t *testing.T) {
 		{
 			name:        "text-only and bad image",
 			queued:      []agent.SteerMessage{{Text: "plain text"}, badImageSteer()},
-			wantContent: "plain text",
+			wantContent: "plain text\n\nbad [img-9]",
 			wantImages:  0,
 			wantStore:   0,
 		},
@@ -788,8 +863,8 @@ func TestPhaseDriverDeliversGoodSteerFromMixedBatch(t *testing.T) {
 				t.Fatalf("runPhaseOnDriver: %v", err)
 			}
 			msg := <-delivered
-			if !strings.Contains(msg.Content, tt.wantContent) || strings.Contains(msg.Content, "bad [img-9]") {
-				t.Fatalf("delivered content = %q, want it to carry %q without the dropped steer", msg.Content, tt.wantContent)
+			if !strings.Contains(msg.Content, tt.wantContent) {
+				t.Fatalf("delivered content = %q, want it to carry %q", msg.Content, tt.wantContent)
 			}
 			if len(msg.Images) != tt.wantImages {
 				t.Fatalf("delivered images = %+v, want %d", msg.Images, tt.wantImages)
