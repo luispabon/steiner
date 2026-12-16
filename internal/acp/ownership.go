@@ -155,6 +155,9 @@ type promptOwnership struct {
 	seq     uint64
 	ready   bool
 	closing bool
+	// closeErr records a host close failure while the descriptor stays
+	// registered for a retry. Admissions return it instead of cancelled.
+	closeErr error
 
 	settleEligible bool
 	settleBudget   bool
@@ -199,6 +202,10 @@ func (c *promptOwnership) admitEntry(ctx context.Context, submit, steer func(sub
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if c.closeErr != nil {
+		c.finishEntryLocked(entry, promptResult{err: sessionCloseFailedError(c.closeErr)})
+		return entry
+	}
 	if c.closing || ctx.Err() != nil {
 		c.finishEntryLocked(entry, promptResult{outcome: outcomeCancelled})
 		return entry
@@ -416,6 +423,26 @@ func (c *promptOwnership) activate(epoch uint64) {
 	c.cfg.epoch = epoch
 	c.ready = true
 	c.promoteLockedWithInitialSteer(c.view == viewGenerating)
+}
+
+// failClose records a host close failure so admissions return an RPC error
+// rather than the cancelled outcome of the terminal controller state. The
+// controller stays terminal; a successful retried close detaches it instead.
+func (c *promptOwnership) failClose(err error) {
+	if err == nil {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.closeErr = err
+}
+
+// closeFailure returns the host close failure recorded while the descriptor
+// stays registered, or nil.
+func (c *promptOwnership) closeFailure() error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.closeErr
 }
 
 // close makes the controller terminal and resolves the owner and every queued

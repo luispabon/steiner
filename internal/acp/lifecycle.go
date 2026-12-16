@@ -72,6 +72,12 @@ func closeFailureError(err error) *sdk.RequestError {
 	return dependencyError(fmt.Sprintf("close session: %v", err))
 }
 
+// sessionCloseFailedError rejects prompts on a session whose last close failed
+// and which therefore still needs a successful session/close.
+func sessionCloseFailedError(err error) *sdk.RequestError {
+	return dependencyError(fmt.Sprintf("session failed to close: %v; close the session again before prompting", err))
+}
+
 // NewSession creates a lazy validated descriptor and publishes it on this
 // connection without building a session host. The response carries the legacy
 // modes state and the pre-host config option list; available_commands_update
@@ -219,6 +225,12 @@ func (c *connection) closeSession(ctx context.Context, sess *acpSession, timeout
 		closeErr = host.Close(cleanupCtx)
 	}
 	if closeErr != nil {
+		// The descriptor stays registered for a retried close. Record the
+		// failure on the already terminal controller so prompts fail until
+		// that retry succeeds; hostCancel stays for the retry too.
+		if proto != nil {
+			proto.own.failClose(closeErr)
+		}
 		sess.finishClose(call, closeErr)
 		return sdk.CloseSessionResponse{}, closeFailureError(closeErr)
 	}
@@ -273,8 +285,10 @@ func (c *connection) DeleteSession(_ context.Context, params sdk.DeleteSessionRe
 }
 
 // SetSessionTitle updates a built session through RenameSession, or updates the
-// descriptor when no host exists, then emits session_info_update. No registry
-// or descriptor lock is held across the session call or the client call.
+// descriptor when no host exists, then emits session_info_update through the
+// ordered sink once the prompt protocol exists, or directly before that. No
+// registry or descriptor lock is held across the session call or the client
+// call.
 func (c *connection) SetSessionTitle(ctx context.Context, params sdk.SetSessionTitleRequest) (sdk.SetSessionTitleResponse, error) {
 	if err := c.initializeRequired(); err != nil {
 		return sdk.SetSessionTitleResponse{}, err
@@ -300,6 +314,10 @@ func (c *connection) SetSessionTitle(ctx context.Context, params sdk.SetSessionT
 	}
 	update := &sdk.SessionSessionInfoUpdate{SessionUpdate: "session_info_update"}
 	update.SetTitle(title)
+	if proto := sess.protocolSnapshot(); proto != nil && proto.sink != nil {
+		proto.enqueueUpdates([]sdk.SessionUpdate{{SessionInfoUpdate: update}})
+		return sdk.SetSessionTitleResponse{Title: title}, nil
+	}
 	err := client.SessionUpdate(ctx, sdk.SessionNotification{
 		SessionId: sdk.SessionId(id),
 		Update:    sdk.SessionUpdate{SessionInfoUpdate: update},

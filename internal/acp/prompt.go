@@ -449,6 +449,11 @@ func (c *connection) admitPrompt(ctx context.Context, sess *acpSession, params s
 			return nil, nil, nil, dependencyError(err.Error())
 		}
 		if isControlCommand(cmd.Name) {
+			// Control commands bypass admit, so check the failed-close record
+			// here too.
+			if err := proto.own.closeFailure(); err != nil {
+				return nil, nil, nil, sessionCloseFailedError(err)
+			}
 			resp := runProtocolControlCommand(ctx, sess, proto, cmd)
 			return proto, nil, &resp, nil
 		}
