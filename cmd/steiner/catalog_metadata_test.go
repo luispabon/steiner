@@ -6,19 +6,21 @@ import (
 
 	"github.com/luispabon/steiner/internal/config"
 	"github.com/luispabon/steiner/internal/modelcatalog"
+	"github.com/luispabon/steiner/internal/provider"
 )
 
 // TestCatalogMetadataAdapter_CodexUsesChatGPTBackendFingerprint verifies the
-// adapter routes lookups through catalogConfigCopy so a Codex provider whose
-// configured BaseURL differs from codexChatGPTBackendURL still finds cache
-// entries the catalog cached under the ChatGPT backend fingerprint.
+// adapter routes lookups through modelcatalog.CatalogConfigCopy so a Codex
+// provider whose configured BaseURL differs from provider.CodexChatGPTBackendURL
+// still finds cache entries the catalog cached under the ChatGPT backend
+// fingerprint.
 func TestCatalogMetadataAdapter_CodexUsesChatGPTBackendFingerprint(t *testing.T) {
 	cacheDir := t.TempDir()
 	cache := modelcatalog.NewCache(cacheDir)
 	envelope := modelcatalog.CacheEnvelope{
 		Fingerprint: modelcatalog.CacheFingerprint{
 			ProviderType: string(config.ProviderTypeCodex),
-			BaseURL:      codexChatGPTBackendURL,
+			BaseURL:      provider.CodexChatGPTBackendURL,
 		},
 		FetchedAt: time.Now(),
 		ExpiresAt: time.Now().Add(time.Hour),
@@ -79,5 +81,23 @@ func TestCatalogMetadataAdapter_NilService(t *testing.T) {
 	adapter := newCatalogMetadataAdapter(nil, &config.Config{})
 	if _, ok := adapter.CatalogModel("any", "any"); ok {
 		t.Fatal("CatalogModel() ok = true, want false for nil service")
+	}
+}
+
+func TestCatalogMetadataAdapterSnapshotsConfigAtConstruction(t *testing.T) {
+	cache := modelcatalog.NewCache(t.TempDir())
+	if err := cache.SaveAtomic("codex", modelcatalog.CacheEnvelope{
+		Fingerprint: modelcatalog.CacheFingerprint{ProviderType: string(config.ProviderTypeCodex), BaseURL: provider.CodexChatGPTBackendURL},
+		Models:      []modelcatalog.DiscoveredModel{{ID: "gpt-5-codex"}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	cfg := &config.Config{Providers: map[string]config.ProviderConfig{
+		"codex": {Type: config.ProviderTypeCodex, BaseURL: "https://api.openai.com/v1"},
+	}}
+	adapter := newCatalogMetadataAdapter(modelcatalog.NewService(nil, cache, nil, nil), cfg)
+	delete(cfg.Providers, "codex")
+	if _, ok := adapter.CatalogModel("codex", "gpt-5-codex"); !ok {
+		t.Fatal("CatalogModel() missed cache after runtime config changed")
 	}
 }

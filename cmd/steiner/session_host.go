@@ -88,7 +88,7 @@ func (h *sessionHost) ModelChoices() []modelcatalog.ModelChoice {
 	if h.sess != nil {
 		activeRef = h.sess.CurrentModelAlias()
 	}
-	return h.rt.modelCatalog.Choices(catalogConfigCopy(&h.rt.cfg), activeRef)
+	return h.rt.modelCatalog.Choices(modelcatalog.CatalogConfigCopy(&h.rt.cfg), activeRef)
 }
 
 // ResolveModel resolves alias against the runtime's configuration.

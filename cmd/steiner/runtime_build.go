@@ -25,6 +25,7 @@ import (
 	"github.com/luispabon/steiner/internal/interactive"
 	"github.com/luispabon/steiner/internal/lsp"
 	"github.com/luispabon/steiner/internal/mcp"
+	"github.com/luispabon/steiner/internal/modelcatalog"
 	"github.com/luispabon/steiner/internal/oneshot"
 	"github.com/luispabon/steiner/internal/output"
 	"github.com/luispabon/steiner/internal/prompt"
@@ -256,7 +257,7 @@ func buildRuntimeCore(ctx context.Context, cmd *cobra.Command, flags *cliFlags, 
 	}
 	sl.step("Checking model configuration", orchestratorModelRef(cfg))
 	httpClient := runtimeHTTPClient()
-	modelCatalog, modelCatalogEndpoints, modelPopularity := buildModelCatalogService(&cfg, httpClient)
+	modelCatalog, modelCatalogEndpoints, modelPopularity := modelcatalog.NewRuntimeService(&cfg, httpClient)
 	modelResolver := provider.NewResolver(provider.ResolverOptions{
 		HTTPClient: httpClient,
 		Catalog:    newCatalogMetadataAdapter(modelCatalog, &cfg),

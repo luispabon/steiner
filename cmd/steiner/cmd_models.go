@@ -9,7 +9,7 @@ import (
 	"github.com/luispabon/steiner/internal/modelcatalog"
 )
 
-var modelCatalogServiceFactory = buildModelCatalogService
+var modelCatalogServiceFactory = modelcatalog.NewRuntimeService
 var modelCatalogCacheFactory = modelcatalog.NewCache
 
 func newModelsCommand(flags *cliFlags) *cobra.Command {

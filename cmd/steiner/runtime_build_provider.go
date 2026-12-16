@@ -87,7 +87,7 @@ func newCodexProvider(rm provider.ResolvedModel, providerType config.ProviderTyp
 		if auth.AccountID == "" {
 			return nil, fmt.Errorf("codex token missing ChatGPT account metadata — run 'steiner login codex' again")
 		}
-		cfg.BaseURL = codexChatGPTBackendURL
+		cfg.BaseURL = provider.CodexChatGPTBackendURL
 		cfg.APIKey = auth.AccessToken
 		cfg.Headers = cloneStringMap(cfg.Headers)
 		setHeaderReplacingCaseVariants(cfg.Headers, "ChatGPT-Account-ID", auth.AccountID)

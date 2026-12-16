@@ -10,6 +10,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/luispabon/steiner/internal/config"
+	"github.com/luispabon/steiner/internal/modelcatalog"
 	"github.com/luispabon/steiner/internal/provider"
 )
 
@@ -41,7 +42,7 @@ func newModelInspectCommand(flags *cliFlags) *cobra.Command {
 			httpClient := runtimeHTTPClient()
 			// Resolve uses only Service.Model for one alias; endpoints feed refresh and the
 			// popularity store feeds model listing, so neither is needed here.
-			modelCatalog, _, _ := buildModelCatalogService(&cfg, httpClient)
+			modelCatalog, _, _ := modelcatalog.NewRuntimeService(&cfg, httpClient)
 			resolver := provider.NewResolver(provider.ResolverOptions{
 				HTTPClient: httpClient,
 				Catalog:    newCatalogMetadataAdapter(modelCatalog, &cfg),
