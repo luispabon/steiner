@@ -285,7 +285,6 @@ func TestReadinessUnterminatedBeginReturnsIncompleteAfterTimeout(t *testing.T) {
 	defer func() { _ = m.Close() }()
 
 	ent := &entry{session: sess, readiness: newReadiness()}
-	go m.trackReadiness(ent, sess, ent.readiness)
 
 	begin, _ := json.Marshal(protocol.WorkDoneProgressBegin{Kind: "begin", Title: "Loading"})
 	progressParams := protocol.ProgressParams{
@@ -296,7 +295,21 @@ func TestReadinessUnterminatedBeginReturnsIncompleteAfterTimeout(t *testing.T) {
 		t.Fatalf("send begin: %v", err)
 	}
 
+	// Wait for the notification to reach the session's progress channel, then
+	// stage it before trackReadiness starts. A begin already queued when the
+	// grace timer fires is drained and suppresses the grace period, so the
+	// tracker cannot mark ready before it processes the begin.
+	var staged ProgressEvent
+	select {
+	case staged = <-sess.Progress():
+	case <-time.After(testTimeout):
+		t.Fatal("timed out waiting for begin progress to reach the session")
+	}
+	sess.progressChan <- staged
+
 	start := time.Now()
+	go m.trackReadiness(ent, sess, ent.readiness)
+
 	incomplete, err := m.awaitReady(ctx, ent)
 	elapsed := time.Since(start)
 
