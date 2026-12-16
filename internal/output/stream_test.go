@@ -130,7 +130,14 @@ func TestPlainRendererFormatsContextDiagnosticsEvents(t *testing.T) {
 		Status:               "ok",
 		Truncated:            true,
 	}))
-	renderer.OnEvent(NewContextSessionHealthEvent("conversation", 4, 2, "warning", "fragile", "restart soon in a fresh session; repeated compaction is making retention fragile"))
+	renderer.OnEvent(NewContextSessionHealthEvent(ContextSessionHealthParams{
+		Scope:           "conversation",
+		Turn:            4,
+		CompactionCount: 2,
+		Severity:        "warning",
+		SessionState:    "fragile",
+		RestartGuidance: "restart soon in a fresh session; repeated compaction is making retention fragile",
+	}))
 	renderer.OnEvent(NewContextBudgetEvent("project_context", 4, 900, 512, true, "trimmed extra files"))
 	renderer.OnEvent(NewContextTokenBudgetEvent("conversation", 4, 1682, 1682, 65536, 3, 70, 16384, 22162, "ok", false))
 	renderer.OnEvent(NewFileAnnotationEvent(5, "note.txt", "annotated", "unchanged since turn 2", 2, "range=lines 1-3/3"))
@@ -153,7 +160,13 @@ func TestPlainRendererSuppressesTransportOverrideProviderDiagnostics(t *testing.
 	var buf bytes.Buffer
 	renderer := NewPlainRenderer(&buf)
 
-	renderer.OnEvent(NewTransportDiagnosticEvent("model-a", "configured", "effective", "fallback", "override selected"))
+	renderer.OnEvent(NewTransportDiagnosticEvent(TransportDiagnosticParams{
+		Model:          "model-a",
+		ConfiguredType: "configured",
+		EffectiveType:  "effective",
+		MetadataSource: "fallback",
+		Reason:         "override selected",
+	}))
 	renderer.OnEvent(NewProviderDiagnosticEvent(ProviderDiagnosticEvent{
 		Turn:     3,
 		Severity: "warning",
@@ -179,7 +192,14 @@ func TestContextDiagnosticsPayloadCarriesEscalationFields(t *testing.T) {
 		CompactionCount: 3,
 		RestartGuidance: "restart now in a new session; retained context is likely to be lossy",
 	})
-	sessionHealth := NewContextSessionHealthEvent("conversation", 7, 3, "critical", "likely_lossy", "restart now in a new session; retained context is likely to be lossy")
+	sessionHealth := NewContextSessionHealthEvent(ContextSessionHealthParams{
+		Scope:           "conversation",
+		Turn:            7,
+		CompactionCount: 3,
+		Severity:        "critical",
+		SessionState:    "likely_lossy",
+		RestartGuidance: "restart now in a new session; retained context is likely to be lossy",
+	})
 
 	compactionPayload, ok := eventPayloadAs[ContextCompactionEvent](compaction)
 	if !ok {

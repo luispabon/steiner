@@ -82,13 +82,13 @@ func emitTransportDiagnostic(events output.EventSink, rm provider.ResolvedModel)
 		return
 	}
 	if events != nil {
-		events.Emit(output.NewTransportDiagnosticEvent(
-			rm.BackendModelID,
-			string(rm.ProviderConfig.Type),
-			string(rm.EffectiveProviderType),
-			string(rm.Facts.Transport.Source),
-			rm.TransportOverrideReason,
-		))
+		events.Emit(output.NewTransportDiagnosticEvent(output.TransportDiagnosticParams{
+			Model:          rm.BackendModelID,
+			ConfiguredType: string(rm.ProviderConfig.Type),
+			EffectiveType:  string(rm.EffectiveProviderType),
+			MetadataSource: string(rm.Facts.Transport.Source),
+			Reason:         rm.TransportOverrideReason,
+		}))
 	}
 }
 

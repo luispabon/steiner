@@ -23,7 +23,9 @@ func TestApplyEventSharedTail(t *testing.T) {
 	}{
 		{name: "history loaded returns early", event: output.NewHistoryLoadedEvent([]string{"first"})},
 		{name: "workflow handoff request returns early", event: output.NewWorkflowHandoffRequestedEvent("build", "build", "", "")},
-		{name: "phase transition returns early", event: output.NewPhaseTransitionEvent("run-1", "plan", "build", "completed", "", "")},
+		{name: "phase transition returns early", event: output.NewPhaseTransitionEvent(output.PhaseTransitionEventParams{
+			RunID: "run-1", From: "plan", To: "build", Status: "completed",
+		})},
 		{name: "ordinary event runs shared tail", event: output.NewSandboxStatusEvent("active", ""), wantSeqDelta: 1, wantCmd: true},
 	}
 	for _, tc := range cases {

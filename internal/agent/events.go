@@ -87,7 +87,14 @@ func emitCompactionStartedEvent(sink output.EventSink, turn int) {
 		Severity: "compacting",
 		Notes:    []string{"starting compaction"},
 	}))
-	emitEvent(sink, output.NewContextSessionHealthEvent("conversation", turn, 0, "compacting", "compacting", "compacting in progress", "starting compaction"))
+	emitEvent(sink, output.NewContextSessionHealthEvent(output.ContextSessionHealthParams{
+		Scope:           "conversation",
+		Turn:            turn,
+		Severity:        "compacting",
+		SessionState:    "compacting",
+		RestartGuidance: "compacting in progress",
+		Notes:           []string{"starting compaction"},
+	}))
 }
 
 // emitCompactionSkippedEvent closes a started compaction when no stage applied,
@@ -241,7 +248,15 @@ func emitCompactionDiagnostics(sink output.EventSink, params compactionDiagnosti
 		Stages:                    params.stages,
 		Notes:                     notes,
 	}))
-	emitEvent(sink, output.NewContextSessionHealthEvent("conversation", params.turn, params.compactionCount, escalation.Severity, escalation.SessionState, escalation.RestartGuidance, notes...))
+	emitEvent(sink, output.NewContextSessionHealthEvent(output.ContextSessionHealthParams{
+		Scope:           "conversation",
+		Turn:            params.turn,
+		CompactionCount: params.compactionCount,
+		Severity:        escalation.Severity,
+		SessionState:    escalation.SessionState,
+		RestartGuidance: escalation.RestartGuidance,
+		Notes:           notes,
+	}))
 }
 
 // countRetainedUserMessages splits retained user-role messages into genuine

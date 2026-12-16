@@ -235,7 +235,13 @@ func TestAppendEventSuppressesTransportOverrideProviderDiagnostic(t *testing.T) 
 		streamBuffer: "assistant chunk in progress",
 	}
 
-	buffer.AppendEvent(output.NewTransportDiagnosticEvent("model-a", "configured", "effective", "fallback", "override selected"))
+	buffer.AppendEvent(output.NewTransportDiagnosticEvent(output.TransportDiagnosticParams{
+		Model:          "model-a",
+		ConfiguredType: "configured",
+		EffectiveType:  "effective",
+		MetadataSource: "fallback",
+		Reason:         "override selected",
+	}))
 
 	if len(buffer.segments) != 0 {
 		t.Fatalf("segments count = %d, want 0 for suppressible transport diagnostic", len(buffer.segments))
@@ -1287,7 +1293,14 @@ func TestAppendEventContextDiagnosticsAreVisible(t *testing.T) {
 		CompactionCount: 2,
 		RestartGuidance: "restart soon in a fresh session; repeated compaction is making retention fragile",
 	}))
-	buffer.AppendEvent(output.NewContextSessionHealthEvent("conversation", 2, 2, "warning", "fragile", "restart soon in a fresh session; repeated compaction is making retention fragile"))
+	buffer.AppendEvent(output.NewContextSessionHealthEvent(output.ContextSessionHealthParams{
+		Scope:           "conversation",
+		Turn:            2,
+		CompactionCount: 2,
+		Severity:        "warning",
+		SessionState:    "fragile",
+		RestartGuidance: "restart soon in a fresh session; repeated compaction is making retention fragile",
+	}))
 
 	// session_health events no longer produce content buffer segments; they only
 	// update the status context fragment.

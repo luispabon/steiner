@@ -18,7 +18,14 @@ func emitPhaseTransition(sink output.EventSink, runID string, from, to Phase, st
 	if sink == nil {
 		return
 	}
-	sink.Emit(output.NewPhaseTransitionEvent(runID, string(from), string(to), status, model, sessionID))
+	sink.Emit(output.NewPhaseTransitionEvent(output.PhaseTransitionEventParams{
+		RunID:     runID,
+		From:      string(from),
+		To:        string(to),
+		Status:    status,
+		Model:     model,
+		SessionID: sessionID,
+	}))
 }
 
 func emitPhaseIndicator(sink output.EventSink, runID string, phase Phase, state, message string) {

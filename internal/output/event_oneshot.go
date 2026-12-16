@@ -37,15 +37,26 @@ func NewOneshotFinishedEvent(runID string, err error) Event {
 	return newEvent(EventTypeOneshotFinished, payload)
 }
 
-// NewPhaseTransitionEvent creates a phase_transition event.
-func NewPhaseTransitionEvent(runID, from, to, status, model, sessionID string) Event {
+// PhaseTransitionEventParams holds the arguments for NewPhaseTransitionEvent.
+type PhaseTransitionEventParams struct {
+	RunID     string
+	From      string
+	To        string
+	Status    string
+	Model     string
+	SessionID string
+}
+
+// NewPhaseTransitionEvent creates a phase_transition event. Each string field
+// is trimmed of surrounding whitespace.
+func NewPhaseTransitionEvent(p PhaseTransitionEventParams) Event {
 	return newEvent(EventTypePhaseTransition, PhaseTransitionEvent{
-		RunID:     strings.TrimSpace(runID),
-		From:      strings.TrimSpace(from),
-		To:        strings.TrimSpace(to),
-		Status:    strings.TrimSpace(status),
-		Model:     strings.TrimSpace(model),
-		SessionID: strings.TrimSpace(sessionID),
+		RunID:     strings.TrimSpace(p.RunID),
+		From:      strings.TrimSpace(p.From),
+		To:        strings.TrimSpace(p.To),
+		Status:    strings.TrimSpace(p.Status),
+		Model:     strings.TrimSpace(p.Model),
+		SessionID: strings.TrimSpace(p.SessionID),
 	})
 }
 
