@@ -133,7 +133,7 @@ Before restarting, `reportOrphanedWorktrees` loads the interrupted phase's sessi
 
 `ListResumableRuns` (`list.go`) assigns a synthetic resume phase when every phase is complete: `report` when the report is pending (`reportPending`), `resolve` when the closeout outcome is unknown (`closeoutOutcomeUnknown`), and `closeout` when an operator authorised a retry (`closeoutRetryable`, which also requires every phase complete). `resumableRunStatus` renders them as `finish report`, `resolve closeout`, and `retry closeout`, and an incomplete phase as `resume at <phase>`, appending ` (stale lock)` for a stale lock. Runs with a recorded closeout result and a written report are not listed, and live-locked runs are skipped.
 
-The engine never removes worktrees. `CleanupWorktree` (`worktree.go`) has no non-test caller.
+The engine never removes worktrees. Tests clean up fixtures with `cleanupWorktreeForTest` (`worktree_test.go`).
 
 ### Mid-implement resume
 

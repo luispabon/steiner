@@ -1515,7 +1515,8 @@ func TestProvisionCodeWorktree_SurvivesConversationReset(t *testing.T) {
 		t.Fatalf("write dirty file: %v", err)
 	}
 
-	ResetForNewConversation(NewSessionStore(), NewAdvisorBudgetStore())
+	NewSessionStore().Reset()
+	NewAdvisorBudgetStore().Reset()
 
 	second, err := ProvisionCodeWorktree(ctx, repo, "child-1")
 	if err != nil {
@@ -1551,7 +1552,7 @@ func TestProvisionCodeWorktree_RefusesRegisteredExistingWorktree(t *testing.T) {
 func TestCommittedDetectsRename(t *testing.T) {
 	ctx := context.Background()
 	repo := setupTestRepo(t)
-	committed := codeRemediationConfig(CodeWorktree{Path: repo}).Committed
+	committed := codeRemediationConfigHost(CodeWorktree{Path: repo}, HostGitOptions{}).Committed
 
 	pre := strings.TrimSpace(runCmdOutput(t, repo, "git", "rev-parse", "HEAD"))
 	runCmd(t, repo, "git", "mv", "initial.txt", "renamed.txt")

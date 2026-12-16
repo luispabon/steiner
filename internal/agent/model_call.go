@@ -92,11 +92,6 @@ func newAPIRequestEvent(model string, messages []provider.Message, tools []provi
 	return event
 }
 
-//nolint:unparam // The compatibility wrapper keeps direct callers prefit-free.
-func executeChatRequest(ctx context.Context, prov provider.Provider, turn int, req provider.ChatRequest, budget prompt.ModelTokenBudget, events output.EventSink, blocks []prompt.ContextBlock, isCompaction bool, streamingPreferred bool, skipNonStream *bool, onIssue func([]provider.Message)) (provider.ChatResponse, time.Time, error) {
-	return executeChatRequestWithOptions(ctx, prov, turn, req, budget, events, blocks, isCompaction, streamingPreferred, skipNonStream, chatExecOptions{}, onIssue)
-}
-
 func fitChatRequest(ctx context.Context, req provider.ChatRequest, budget prompt.ModelTokenBudget, isCompaction bool, opts chatExecOptions) (prompt.RequestTokenBudget, int, int, error) {
 	if opts.prefit != nil && !isCompaction {
 		if err := ctx.Err(); err != nil {

@@ -20,6 +20,14 @@ func storeAgentSeq(s *Supervisor, value uint64) {
 	s.agentSeq = value
 }
 
+// resetProcessHashForTesting resets the process hash, allowing tests to simulate
+// a new process. This is unexported and only for testing.
+func resetProcessHashForTesting() {
+	processHashMu.Lock()
+	defer processHashMu.Unlock()
+	processHashValue = ""
+}
+
 // TestSupervisorSequenceIsLocal verifies each supervisor epoch mints its own
 // child IDs from child-1, so two runtimes never share a sequence.
 func TestSupervisorSequenceIsLocal(t *testing.T) {
@@ -73,7 +81,12 @@ func TestResetForNewConversation(t *testing.T) {
 				t.Fatalf("reserve before reset = %q, want child-1", got)
 			}
 
-			ResetForNewConversation(tt.sessions, tt.budgets)
+			if tt.sessions != nil {
+				tt.sessions.Reset()
+			}
+			if tt.budgets != nil {
+				tt.budgets.Reset()
+			}
 
 			if tt.sessions != nil && tt.sessions.Count() != tt.wantSessionCnt {
 				t.Errorf("SessionStore.Count() = %d, want %d", tt.sessions.Count(), tt.wantSessionCnt)
@@ -82,7 +95,7 @@ func TestResetForNewConversation(t *testing.T) {
 				t.Errorf("AdvisorBudgetStore states = %d, want %d", len(tt.budgets.states), tt.wantBudgetCnt)
 			}
 			if got := seq.ReserveAgentID(SubAgentToolName); got != "child-2" {
-				t.Errorf("reserve after ResetForNewConversation = %q, want child-2 (a reset does not rewind the receiver)", got)
+				t.Errorf("reserve after reset = %q, want child-2 (a reset does not rewind the receiver)", got)
 			}
 		})
 	}

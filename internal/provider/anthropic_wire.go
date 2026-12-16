@@ -628,14 +628,7 @@ func anthropicToolInput(arguments map[string]any) map[string]any {
 	if len(arguments) == 0 {
 		return map[string]any{}
 	}
-	return cloneToolArguments(arguments)
-}
-
-// cloneToolArguments deep-copies tool call arguments for echoing back to the
-// model. Delegates to the shared, error-free implementation instead of a
-// JSON round trip that can silently drop arguments on marshal failure.
-func cloneToolArguments(input map[string]any) map[string]any {
-	return CloneToolArguments(input)
+	return CloneToolArguments(arguments)
 }
 
 func (u *anthropicUsage) toUsageStats() *UsageStats {

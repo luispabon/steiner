@@ -37,11 +37,11 @@ func TestExecuteChatRequestStatefulChatErrorDoesNotFallback(t *testing.T) {
 	}
 	prov := &statefulFakeProvider{fakeProvider: base}
 	var events []output.Event
-	_, _, err := executeChatRequest(context.Background(), prov, 3, provider.ChatRequest{Model: "test"}, prompt.ModelTokenBudget{}, output.SinkFunc(func(event output.Event) {
+	_, _, err := executeChatRequestWithOptions(context.Background(), prov, 3, provider.ChatRequest{Model: "test"}, prompt.ModelTokenBudget{}, output.SinkFunc(func(event output.Event) {
 		events = append(events, event)
-	}), nil, false, false, nil, nil)
+	}), nil, false, false, nil, chatExecOptions{}, nil)
 	if !errors.Is(err, chatErr) {
-		t.Fatalf("executeChatRequest() error = %v, want original %v", err, chatErr)
+		t.Fatalf("executeChatRequestWithOptions() error = %v, want original %v", err, chatErr)
 	}
 	if got := len(base.requests); got != 1 {
 		t.Fatalf("provider calls = %d, want 1", got)
@@ -79,9 +79,9 @@ func TestExecuteChatRequestStatelessChatErrorFallsBackToStream(t *testing.T) {
 			return stream, nil
 		},
 	}
-	_, _, err := executeChatRequest(context.Background(), prov, 3, provider.ChatRequest{Model: "test"}, prompt.ModelTokenBudget{}, output.NoopSink{}, nil, false, false, nil, nil)
+	_, _, err := executeChatRequestWithOptions(context.Background(), prov, 3, provider.ChatRequest{Model: "test"}, prompt.ModelTokenBudget{}, output.NoopSink{}, nil, false, false, nil, chatExecOptions{}, nil)
 	if err != nil {
-		t.Fatalf("executeChatRequest() error = %v", err)
+		t.Fatalf("executeChatRequestWithOptions() error = %v", err)
 	}
 	if got := len(prov.requests); got != 2 {
 		t.Fatalf("provider calls = %d, want 2", got)
@@ -1124,11 +1124,11 @@ func TestExecuteChatRequestUsesFitPromptEstimate(t *testing.T) {
 				},
 			}
 
-			_, _, err := executeChatRequest(context.Background(), prov, 1, request, tc.budget, output.SinkFunc(func(event output.Event) {
+			_, _, err := executeChatRequestWithOptions(context.Background(), prov, 1, request, tc.budget, output.SinkFunc(func(event output.Event) {
 				events = append(events, event)
-			}), nil, tc.isCompaction, false, nil, nil)
+			}), nil, tc.isCompaction, false, nil, chatExecOptions{}, nil)
 			if err != nil {
-				t.Fatalf("executeChatRequest() error = %v", err)
+				t.Fatalf("executeChatRequestWithOptions() error = %v", err)
 			}
 			if counter.calls != 1 {
 				t.Fatalf("token estimate calls = %d, want 1", counter.calls)
@@ -1180,11 +1180,11 @@ func TestExecuteChatRequestMarksCompactionRequest(t *testing.T) {
 	}
 	var events []output.Event
 	budget := prompt.ModelTokenBudget{ContextSize: 4096, MaxCompletionTokens: 128}
-	_, _, err := executeChatRequest(context.Background(), prov, 1, provider.ChatRequest{Model: "test"}, budget, output.SinkFunc(func(event output.Event) {
+	_, _, err := executeChatRequestWithOptions(context.Background(), prov, 1, provider.ChatRequest{Model: "test"}, budget, output.SinkFunc(func(event output.Event) {
 		events = append(events, event)
-	}), nil, true, false, nil, nil)
+	}), nil, true, false, nil, chatExecOptions{}, nil)
 	if err != nil {
-		t.Fatalf("executeChatRequest() error = %v", err)
+		t.Fatalf("executeChatRequestWithOptions() error = %v", err)
 	}
 	for _, event := range events {
 		if payload, ok := event.Payload.(output.APIRequestEvent); ok {
@@ -1226,13 +1226,13 @@ func TestExecuteChatRequestCapturesPromptEstimate(t *testing.T) {
 	}
 
 	var event output.APIRequestEvent
-	_, _, err = executeChatRequest(context.Background(), prov, 1, request, prompt.ModelTokenBudget{}, output.SinkFunc(func(e output.Event) {
+	_, _, err = executeChatRequestWithOptions(context.Background(), prov, 1, request, prompt.ModelTokenBudget{}, output.SinkFunc(func(e output.Event) {
 		if payload, ok := e.Payload.(output.APIRequestEvent); ok {
 			event = payload
 		}
-	}), nil, false, false, nil, nil)
+	}), nil, false, false, nil, chatExecOptions{}, nil)
 	if err != nil {
-		t.Fatalf("executeChatRequest() error = %v", err)
+		t.Fatalf("executeChatRequestWithOptions() error = %v", err)
 	}
 	if tracker.estimateCalls != 1 {
 		t.Fatalf("token estimate calls = %d, want 1 per model call", tracker.estimateCalls)

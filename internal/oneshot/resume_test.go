@@ -438,7 +438,7 @@ func TestOrchestratorResumeReprovisionsMissingWorktreeFromStoredBase(t *testing.
 	}
 	base := worktree.StartPoint
 	t.Cleanup(func() {
-		_ = CleanupWorktree(context.Background(), projectRoot, identity)
+		_ = cleanupWorktreeForTest(context.Background(), projectRoot, identity)
 	})
 
 	store := NewManifestStore(identity.ManifestPath(projectRoot))

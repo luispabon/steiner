@@ -119,7 +119,8 @@ func TestFailedDelegateExecution_CompleteOutputHasNoNotice(t *testing.T) {
 
 func TestBuildResult_UsageLimitStopReason(t *testing.T) {
 	t.Parallel()
-	result := BuildResult("a", makeRunState(1, 10, agent.StopReasonUsageLimit, "partial"))
+	state := makeRunState(1, 10, agent.StopReasonUsageLimit, "partial")
+	result := buildResultInternal("a", state, 0, nil, tokenUsageOf(state))
 	if result.Status != StatusFailed {
 		t.Errorf("status = %q, want %q", result.Status, StatusFailed)
 	}

@@ -109,12 +109,6 @@ type Spec struct {
 	AdvisorBudget int `json:"-"`
 }
 
-// GetAgentID returns the AgentID from this Spec.
-// This implements the agent.DelegationSpec interface to avoid circular imports.
-func (s Spec) GetAgentID() string {
-	return s.AgentID
-}
-
 // Result defines what the child returns to the parent.
 type Result struct {
 	// AgentID matches the request.
@@ -180,10 +174,10 @@ type Result struct {
 	// session was not preserved (e.g. the initial delegate failed before the
 	// session could be saved, or the follow-up call returned no such session).
 	//
-	// Set by BuildResult for any StopReasonCancelled mapping, and by
+	// Set by buildResultInternal for any StopReasonCancelled mapping, and by
 	// failedDelegateExecution for StatusCancelled outcomes. Both paths assume
 	// SpawnDelegate's session-save contract: the caller persists the session on
-	// the err==nil return path. Direct callers of BuildResult that bypass
+	// the err==nil return path. Direct callers of buildResultInternal that bypass
 	// SpawnDelegate must not rely on SessionResumable being accurate.
 	SessionResumable bool `json:"session_resumable,omitempty"`
 

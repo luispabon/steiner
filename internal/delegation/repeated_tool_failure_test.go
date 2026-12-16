@@ -221,7 +221,7 @@ func TestProjectToolResultRepeatedToolFailureFollowUp(t *testing.T) {
 					persisted:           true,
 					followUpBudget:      budget.state,
 				}
-				finalizeDelegateCancellation(nil, nil, controller, "", agentID, &result)
+				finalizeDelegateCancellationHost(nil, nil, controller, "", agentID, &result, HostGitOptions{})
 				if result.persisted {
 					t.Error("persisted = true after a requested discard, want false")
 				}

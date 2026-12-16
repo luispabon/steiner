@@ -2,11 +2,36 @@ package oneshot
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 )
+
+func cleanupWorktreeForTest(ctx context.Context, projectRoot string, identity RunIdentity) error {
+	worktreePath := identity.WorktreePath(projectRoot)
+	if err := runGit(ctx, projectRoot, "worktree", "prune"); err != nil {
+		return err
+	}
+	if err := runGit(ctx, projectRoot, "worktree", "remove", "--force", worktreePath); err != nil {
+		if !isGitWorktreeRemovalMissingPath(err) {
+			return err
+		}
+	}
+	if err := os.RemoveAll(worktreePath); err != nil {
+		return fmt.Errorf("remove worktree path: %w", err)
+	}
+	if err := removeWorktreeAdminDir(ctx, projectRoot, identity); err != nil {
+		return err
+	}
+
+	branchName := identity.BranchName()
+	if err := runGit(ctx, projectRoot, "branch", "-D", branchName); err != nil && !isGitBranchNotFound(err) {
+		return err
+	}
+	return nil
+}
 
 func TestProvisionWorktreeAndCleanup(t *testing.T) {
 	projectRoot := setupGitRepo(t)
@@ -45,8 +70,8 @@ func TestProvisionWorktreeAndCleanup(t *testing.T) {
 
 	assertBranchExists(t, projectRoot, identity.BranchName())
 
-	if err := CleanupWorktree(context.Background(), projectRoot, identity); err != nil {
-		t.Fatalf("CleanupWorktree failed: %v", err)
+	if err := cleanupWorktreeForTest(context.Background(), projectRoot, identity); err != nil {
+		t.Fatalf("cleanupWorktreeForTest failed: %v", err)
 	}
 
 	if _, err := os.Stat(worktree.Path); !os.IsNotExist(err) {
@@ -62,8 +87,8 @@ func TestCleanupWorktreeWithoutBranchIsHarmless(t *testing.T) {
 	// No worktree and no branch were ever provisioned; cleanup must still succeed
 	// and stay repeatable.
 	for i := 1; i <= 2; i++ {
-		if err := CleanupWorktree(context.Background(), projectRoot, identity); err != nil {
-			t.Fatalf("CleanupWorktree call %d failed: %v", i, err)
+		if err := cleanupWorktreeForTest(context.Background(), projectRoot, identity); err != nil {
+			t.Fatalf("cleanupWorktreeForTest call %d failed: %v", i, err)
 		}
 	}
 
@@ -115,7 +140,7 @@ func TestProvisionWorktreeUsesLocalHeadWithoutRemote(t *testing.T) {
 		t.Fatalf("ProvisionWorktree failed: %v", err)
 	}
 	t.Cleanup(func() {
-		_ = CleanupWorktree(context.Background(), projectRoot, identity)
+		_ = cleanupWorktreeForTest(context.Background(), projectRoot, identity)
 	})
 
 	projectHead := strings.TrimSpace(mustGitOutput(t, projectRoot, "rev-parse", "HEAD"))
@@ -144,7 +169,7 @@ func TestProvisionWorktreeReprovisionsAfterAdminDirPrune(t *testing.T) {
 		t.Fatalf("ProvisionWorktree failed: %v", err)
 	}
 	t.Cleanup(func() {
-		_ = CleanupWorktree(context.Background(), projectRoot, identity)
+		_ = cleanupWorktreeForTest(context.Background(), projectRoot, identity)
 	})
 
 	if _, err := os.Stat(worktree.Path); err != nil {

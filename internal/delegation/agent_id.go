@@ -44,14 +44,6 @@ func getProcessHash() (string, error) {
 	return processHashValue, nil
 }
 
-// resetProcessHashForTesting resets the process hash, allowing tests to simulate
-// a new process. This is unexported and only for testing.
-func resetProcessHashForTesting() {
-	processHashMu.Lock()
-	defer processHashMu.Unlock()
-	processHashValue = ""
-}
-
 // ParseAgentSeq parses a child agent ID of the form "child-N" and returns N.
 // N must be canonical decimal (no sign, no leading zeros) and at least 1; any
 // other id reports ok=false.

@@ -156,13 +156,9 @@ func sanitizeBranchName(name string) string {
 	return name
 }
 
-// checkCodeWorktreeFeasible runs the checks that can fail before any git
+// checkCodeWorktreeFeasibleHost runs the checks that can fail before any git
 // worktree work, so callers can surface them synchronously ahead of dequeue-time
 // provisioning.
-func checkCodeWorktreeFeasible(ctx context.Context, projectRoot string) error {
-	return checkCodeWorktreeFeasibleHost(ctx, projectRoot, HostGitOptions{})
-}
-
 func checkCodeWorktreeFeasibleHost(ctx context.Context, projectRoot string, options HostGitOptions) error {
 	_, _, err := worktreeIdentityHost(ctx, projectRoot, options)
 	return err

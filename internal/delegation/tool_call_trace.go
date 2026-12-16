@@ -88,15 +88,6 @@ func traceSessionID(sessionID string) string {
 	return processTraceSession()
 }
 
-// newToolCallTraceWriter creates a trace writer for agentID under workDir. It
-// is the epoch-free form, used by fixtures that exercise the writer alone.
-// Delegated children go through toolCallTraceStore.newWriter, which adds the
-// runtime epoch segment. Returns nil when the trace file cannot be created;
-// tracing is best-effort instrumentation and must never break delegation.
-func newToolCallTraceWriter(workDir, agentID, sessionID string) *toolCallTraceWriter {
-	return newToolCallTraceWriterInEpoch(workDir, agentID, sessionID, "")
-}
-
 // newToolCallTraceWriterInEpoch writes to
 // .steiner/traces/<session-id>/<epoch>/<agent-id>.jsonl. The epoch keeps the
 // file apart from another runtime that reuses the same child ID in the same

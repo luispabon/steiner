@@ -66,32 +66,6 @@ func provisionWorktreeAt(ctx context.Context, projectRoot string, identity RunId
 	}, nil
 }
 
-// CleanupWorktree prunes worktree metadata, removes the checkout and stale admin dirs,
-// then discards the run branch. Cleanup means discard, so the branch is force deleted.
-func CleanupWorktree(ctx context.Context, projectRoot string, identity RunIdentity) error {
-	worktreePath := identity.WorktreePath(projectRoot)
-	if err := runGit(ctx, projectRoot, "worktree", "prune"); err != nil {
-		return err
-	}
-	if err := runGit(ctx, projectRoot, "worktree", "remove", "--force", worktreePath); err != nil {
-		if !isGitWorktreeRemovalMissingPath(err) {
-			return err
-		}
-	}
-	if err := os.RemoveAll(worktreePath); err != nil {
-		return fmt.Errorf("remove worktree path: %w", err)
-	}
-	if err := removeWorktreeAdminDir(ctx, projectRoot, identity); err != nil {
-		return err
-	}
-
-	branchName := identity.BranchName()
-	if err := runGit(ctx, projectRoot, "branch", "-D", branchName); err != nil && !isGitBranchNotFound(err) {
-		return err
-	}
-	return nil
-}
-
 func prepareWorktreePath(ctx context.Context, projectRoot, worktreePath string) error {
 	if err := runGit(ctx, projectRoot, "worktree", "prune"); err != nil {
 		return err

@@ -75,10 +75,6 @@ func provisionCodePlan(ctx context.Context, plan *delegatePlan, spec Spec, deps 
 	return nil
 }
 
-func codeRemediationConfig(worktree CodeWorktree) *RemediationConfig {
-	return codeRemediationConfigHost(worktree, HostGitOptions{})
-}
-
 func codeRemediationConfigHost(worktree CodeWorktree, options HostGitOptions) *RemediationConfig {
 	if worktree.Path == "" {
 		return nil
