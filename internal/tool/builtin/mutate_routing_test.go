@@ -104,6 +104,12 @@ func TestMutateRoutingCommitsThroughCommitter(t *testing.T) {
 		if err := os.WriteFile(notePath, []byte("disk one\n"), 0o640); err != nil {
 			t.Fatalf("write fixture: %v", err)
 		}
+		// The snapshot mode comes from the OS, which on Windows reports 0666 for a writable file.
+		info, err := os.Stat(notePath)
+		if err != nil {
+			t.Fatalf("stat fixture: %v", err)
+		}
+		fixtureMode := info.Mode().Perm()
 		reader := &routingReader{content: map[string]string{notePath: "hook one\n"}}
 		committer := &routingCommitter{}
 		toolDef := newRoutingMutateTool(root, reader, committer)
@@ -127,8 +133,8 @@ func TestMutateRoutingCommitsThroughCommitter(t *testing.T) {
 			t.Fatalf("committer calls = %d, want 1", len(committer.calls))
 		}
 		assertRoutingWrite(t, "forward", committer.calls[0], notePath, "hook one\n", "HOOK ONE\n", true)
-		if committer.calls[0].Mode != 0o640 {
-			t.Errorf("forward Mode = %v, want 0640", committer.calls[0].Mode)
+		if committer.calls[0].Mode != fixtureMode {
+			t.Errorf("forward Mode = %v, want %v", committer.calls[0].Mode, fixtureMode)
 		}
 		if v := committer.ctxs[0].Value(routingCtxKey{}); v != "call-42" {
 			t.Errorf("committer ctx value = %v, want call-42", v)
@@ -178,7 +184,17 @@ func TestMutateRoutingSymlinkTargetIdentity(t *testing.T) {
 		t.Fatalf("write fixture: %v", err)
 	}
 	mustSymlink(t, "real.txt", linkPath)
-	reader := &routingReader{content: map[string]string{realPath: "hook real\n"}}
+	target, err := filepath.EvalSymlinks(linkPath)
+	if err != nil {
+		t.Fatalf("resolve link: %v", err)
+	}
+	// The snapshot mode comes from the OS, which on Windows reports 0666 for a writable file.
+	info, err := os.Stat(realPath)
+	if err != nil {
+		t.Fatalf("stat fixture: %v", err)
+	}
+	fixtureMode := info.Mode().Perm()
+	reader := &routingReader{content: map[string]string{target: "hook real\n"}}
 	committer := &routingCommitter{}
 	toolDef := newRoutingMutateTool(root, reader, committer)
 
@@ -196,15 +212,15 @@ func TestMutateRoutingSymlinkTargetIdentity(t *testing.T) {
 	if got.OperationsFailed != 0 || got.OperationsApplied != 1 {
 		t.Fatalf("mutate result = %#v", got)
 	}
-	if len(reader.paths) != 1 || reader.paths[0] != realPath {
-		t.Errorf("reader paths = %v, want [%s]", reader.paths, realPath)
+	if len(reader.paths) != 1 || reader.paths[0] != target {
+		t.Errorf("reader paths = %v, want [%s]", reader.paths, target)
 	}
 	if len(committer.calls) != 1 {
 		t.Fatalf("committer calls = %d, want 1", len(committer.calls))
 	}
-	assertRoutingWrite(t, "symlink write", committer.calls[0], realPath, "hook real\n", "NEW real\n", true)
-	if committer.calls[0].Mode != 0o640 {
-		t.Errorf("symlink write Mode = %v, want 0640", committer.calls[0].Mode)
+	assertRoutingWrite(t, "symlink write", committer.calls[0], target, "hook real\n", "NEW real\n", true)
+	if committer.calls[0].Mode != fixtureMode {
+		t.Errorf("symlink write Mode = %v, want %v", committer.calls[0].Mode, fixtureMode)
 	}
 	assertFile(t, realPath, "disk real\n")
 	assertLink(t, linkPath)
