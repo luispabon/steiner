@@ -154,14 +154,16 @@ func (d *ConversationDriver) processSteersLocked(steers []SteerMessage) []SteerM
 // drainLocked takes every buffered prompt, steer and completion into one
 // message, prefixed by prefix. It returns the zero value when nothing was
 // buffered. Steers.Drain is atomic, so a take-back racing this drain gets each
-// steer or the drain does, never both.
+// steer or the drain does, never both. A run woken by a completion leaves
+// steers a StopTurn parked queued, since no Submit or NotifySteer released
+// them.
 //
 // MarkDelivered runs before the runner appends the message. That is safe
 // because the runner appends synchronously on the same goroutine before any
 // other inbox access, and Pending is read after MarkDelivered so an agent
 // whose result is in this message is never also listed as pending.
 func (d *ConversationDriver) drainLocked(prefix DeliveryParts) InboxDrain {
-	return d.drainItemsLocked(prefix, true).drain
+	return d.drainItemsLocked(prefix, !d.steersParked).drain
 }
 
 // drainResult is one drain's delivery plus what its hosts acknowledge: the
@@ -175,8 +177,8 @@ type drainResult struct {
 }
 
 // drainItemsLocked is drainLocked that also returns the items to announce.
-// A false takeSteers leaves the steer queue untouched, so a quiet settle
-// cannot consume a steer a StopTurn parked.
+// A false takeSteers leaves the steer queue untouched, so a quiet settle or a
+// wake run cannot consume a steer a StopTurn parked.
 func (d *ConversationDriver) drainItemsLocked(prefix DeliveryParts, takeSteers bool) drainResult {
 	prompts, blocks, steers, completions := d.takeInboxLocked(takeSteers)
 	if len(prompts) == 0 && len(steers) == 0 && len(completions) == 0 {
