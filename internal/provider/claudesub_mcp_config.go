@@ -8,6 +8,8 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"sort"
+	"strings"
 )
 
 // writeConfig writes the claude CLI --mcp-config file into dir (which the caller
@@ -105,4 +107,21 @@ type claudeSubMCPServerConfig struct {
 	Type    string            `json:"type"`
 	URL     string            `json:"url"`
 	Headers map[string]string `json:"headers"`
+}
+
+// claudeSubToolsKey fingerprints a spec set so setTools can skip no-op updates.
+// The schema marshal is deterministic (encoding/json sorts map keys). A schema
+// that cannot be marshaled is an error: an empty placeholder could make two
+// different schemas fingerprint the same.
+func claudeSubToolsKey(specs []ToolSpec) (string, error) {
+	parts := make([]string, 0, len(specs))
+	for _, spec := range specs {
+		schema, err := json.Marshal(spec.Function.Parameters)
+		if err != nil {
+			return "", fmt.Errorf("marshal schema for tool %q: %w", spec.Function.Name, err)
+		}
+		parts = append(parts, spec.Function.Name+"\x00"+spec.Function.Description+"\x00"+string(schema))
+	}
+	sort.Strings(parts)
+	return "v1:" + strings.Join(parts, "\x01"), nil
 }
