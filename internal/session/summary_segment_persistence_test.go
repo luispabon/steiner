@@ -112,9 +112,9 @@ func TestStoreRoundTripsSummarySegments(t *testing.T) {
 	}
 }
 
-// legacyConversation is the plain user/summary/assistant conversation a
+// unsegmentedConversation is the plain user/summary/assistant conversation a
 // session saved before summary segments existed holds.
-func legacyConversation() []agent.Message {
+func unsegmentedConversation() []agent.Message {
 	return []agent.Message{
 		{Role: agent.MessageRoleUser, Content: "old question"},
 		{Role: agent.MessageRoleSummary, Content: "old summary"},
@@ -122,56 +122,56 @@ func legacyConversation() []agent.Message {
 	}
 }
 
-func TestLoadLegacySessionWithoutSegmentsRemarshalsWithoutSegmentKey(t *testing.T) {
+func TestLoadSessionWithoutSegmentsRemarshalsWithoutSegmentKey(t *testing.T) {
 	dir := t.TempDir()
 	store, err := NewStore(dir)
 	if err != nil {
 		t.Fatalf("NewStore failed: %v", err)
 	}
 
-	const legacyID = "legacy-session"
-	legacyJSON := `{"id":"legacy-session","created_at":"2026-01-02T03:04:05Z","updated_at":"2026-01-02T03:04:05Z",` +
-		`"title":"Legacy","model":"legacy-model","conversation":[` +
+	const sessionID = "unsegmented-session"
+	sessionJSON := `{"id":"unsegmented-session","created_at":"2026-01-02T03:04:05Z","updated_at":"2026-01-02T03:04:05Z",` +
+		`"title":"Unsegmented","model":"test-model","lineage":{"generations":[{"id":1,"summary_prefix":null,"messages":[` +
 		`{"role":"user","content":"old question"},` +
 		`{"role":"summary","content":"old summary"},` +
-		`{"role":"assistant","content":"old answer"}]}`
-	if err := os.WriteFile(filepath.Join(dir, legacyID+sessionExt), []byte(legacyJSON), 0o600); err != nil {
-		t.Fatalf("write legacy session: %v", err)
+		`{"role":"assistant","content":"old answer"}]}],"next_generation_id":2}}`
+	if err := os.WriteFile(filepath.Join(dir, sessionID+sessionExt), []byte(sessionJSON), 0o600); err != nil {
+		t.Fatalf("write session: %v", err)
 	}
 
-	loaded, err := store.Load(legacyID)
+	loaded, err := store.Load(sessionID)
 	if err != nil {
 		t.Fatalf("Load failed: %v", err)
 	}
 	wantLineage := agent.ConversationLineage{
 		Generations: []agent.ConversationGeneration{{
 			ID:       1,
-			Messages: legacyConversation(),
+			Messages: unsegmentedConversation(),
 		}},
 		NextGenerationID: 2,
 	}
 	if !reflect.DeepEqual(loaded.Lineage, wantLineage) {
-		t.Fatalf("restored legacy lineage = %#v, want %#v", loaded.Lineage, wantLineage)
+		t.Fatalf("loaded lineage = %#v, want %#v", loaded.Lineage, wantLineage)
 	}
 
 	remarshaled, err := json.Marshal(loaded)
 	if err != nil {
-		t.Fatalf("marshal loaded legacy session: %v", err)
+		t.Fatalf("marshal loaded session: %v", err)
 	}
 	if strings.Contains(string(remarshaled), `"segment"`) {
-		t.Errorf("re-marshaled legacy session holds a segment key: %s", remarshaled)
+		t.Errorf("re-marshaled session holds a segment key: %s", remarshaled)
 	}
 
-	// Re-saving the restored legacy session must reload to the same lineage.
+	// Re-saving the loaded session must reload to the same lineage.
 	if err := store.Save(loaded); err != nil {
 		t.Fatalf("Save failed: %v", err)
 	}
-	reloaded, err := store.Load(legacyID)
+	reloaded, err := store.Load(sessionID)
 	if err != nil {
 		t.Fatalf("Load after re-save failed: %v", err)
 	}
 	if !reflect.DeepEqual(reloaded.Lineage, wantLineage) {
-		t.Errorf("reloaded legacy lineage = %#v, want %#v", reloaded.Lineage, wantLineage)
+		t.Errorf("reloaded lineage = %#v, want %#v", reloaded.Lineage, wantLineage)
 	}
 }
 
