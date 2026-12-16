@@ -1184,25 +1184,38 @@ func toString(v any) string {
 }
 
 func TestWorkflowHandoffToolRefusesWhileSubAgentsPending(t *testing.T) {
+	validInput := map[string]any{
+		"next":   "review",
+		"target": ".steiner/plans/step-1",
+	}
+	malformedInput := map[string]any{
+		"next":          "review",
+		"target":        ".steiner/plans/step-1",
+		"clear_context": true,
+	}
+	pendingErr := "workflow_handoff: 2 sub-agent(s) are still outstanding; wait for their results or cancel them before handing off"
 	tests := []struct {
 		name    string
 		pending func() int
-		wantErr bool
+		input   map[string]any
+		wantErr string
 	}{
-		{name: "nil counter", pending: nil},
-		{name: "zero pending", pending: func() int { return 0 }},
-		{name: "outstanding", pending: func() int { return 2 }, wantErr: true},
+		{name: "nil counter", pending: nil, input: validInput},
+		{name: "zero pending", pending: func() int { return 0 }, input: validInput},
+		{name: "outstanding", pending: func() int { return 2 }, input: validInput, wantErr: pendingErr},
+		{name: "outstanding refuses malformed input before decode", pending: func() int { return 2 }, input: malformedInput, wantErr: pendingErr},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			env, events := workflowHandoffTestEnv(t, false, nil)
 			env.PendingSubAgents = tt.pending
-			_, err := NewWorkflowHandoffTool(env).Handler(context.Background(), map[string]any{
-				"next":   "review",
-				"target": ".steiner/plans/step-1",
-			})
-			if (err != nil) != tt.wantErr {
-				t.Fatalf("error = %v, wantErr %v", err, tt.wantErr)
+			_, err := NewWorkflowHandoffTool(env).Handler(context.Background(), tt.input)
+			if tt.wantErr == "" {
+				if err != nil {
+					t.Fatalf("error = %v, want nil", err)
+				}
+			} else if err == nil || err.Error() != tt.wantErr {
+				t.Fatalf("error = %v, want %q", err, tt.wantErr)
 			}
 			if len(*events) != 0 {
 				t.Fatalf("events len = %d, want 0", len(*events))

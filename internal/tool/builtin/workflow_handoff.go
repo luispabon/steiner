@@ -106,27 +106,30 @@ func WorkflowHandoffSchema() map[string]any {
 
 // NewWorkflowHandoffTool creates the workflow_handoff built-in tool.
 func NewWorkflowHandoffTool(env Env) tool.ToolDef {
+	handler := typedHandler(typedHandlerOptions[WorkflowHandoffInput]{
+		name: workflowHandoffToolName,
+		run: func(ctx context.Context, in WorkflowHandoffInput) (any, error) {
+			return runWorkflowHandoff(ctx, env, in)
+		},
+	})
 	return tool.ToolDef{
 		Name:            workflowHandoffToolName,
 		Description:     "Create a workflow handoff request to transition to a different workflow with approved artifacts. Validates the target directory against configured workflow requirements.",
 		ParameterSchema: WorkflowHandoffSchema(),
 		Handler: func(ctx context.Context, input map[string]any) (any, error) {
-			return handleWorkflowHandoff(ctx, env, input)
+			if env.PendingSubAgents != nil {
+				if n := env.PendingSubAgents(); n > 0 {
+					return nil, fmt.Errorf("workflow_handoff: %d sub-agent(s) are still outstanding; wait for their results or cancel them before handing off", n)
+				}
+			}
+			return handler(ctx, input)
 		},
 	}
 }
 
-func handleWorkflowHandoff(ctx context.Context, env Env, input map[string]any) (any, error) {
-	if env.PendingSubAgents != nil {
-		if n := env.PendingSubAgents(); n > 0 {
-			return nil, fmt.Errorf("workflow_handoff: %d sub-agent(s) are still outstanding; wait for their results or cancel them before handing off", n)
-		}
-	}
-	in, err := decodeInput[WorkflowHandoffInput](input)
-	if err != nil {
-		return nil, fmt.Errorf("workflow_handoff: %w", err)
-	}
-
+// runWorkflowHandoff validates a decoded handoff request and requests the
+// responder's decision when interactive handling is available.
+func runWorkflowHandoff(ctx context.Context, env Env, in WorkflowHandoffInput) (any, error) {
 	in.Next = strings.ToLower(strings.TrimSpace(in.Next))
 	in.Target = strings.TrimSpace(in.Target)
 	in.Message, _ = normalizeWorkflowHandoffMessage(in.Message)

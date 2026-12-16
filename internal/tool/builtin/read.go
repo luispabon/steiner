@@ -27,81 +27,81 @@ func NewReadTool(env Env) tool.ToolDef {
 		ParallelSafe:    true,
 		Description:     "Read a file or part of a file. Prefer offset and limit for large files. Use grep or glob first when locating code. Supports image files for visual inspection and returns image data plus dimensions/size metadata. Text line numbers are opt-in with `line_numbers`; output is bounded. Continue from `next_offset` when present. Exceptionally long individual lines may be truncated.",
 		ParameterSchema: ReadSchema(),
-		Handler: func(ctx context.Context, input map[string]any) (any, error) {
-			in, err := decodeInput[ReadInput](input)
-			if err != nil {
-				return nil, fmt.Errorf("read: %w", err)
-			}
-
-			normalizeRead(&in)
-
-			absPath, err := env.PathPolicy.ResolveReadPath(in.Path)
-			if err != nil {
-				return nil, fmt.Errorf("read: %w", err)
-			}
-
-			displayPath := relDisplayPath(env.WorkDir, absPath)
-			if env.PathPolicy != nil {
-				displayPath = env.PathPolicy.DisplayPath(absPath)
-				// A Windows absolute path starts with a drive letter, so a
-				// leading-slash test would relativize it against WorkDir.
-				if !filepath.IsAbs(displayPath) && !strings.HasPrefix(displayPath, "/") {
-					displayPath = relDisplayPath(env.WorkDir, displayPath)
-				}
-			}
-
-			// Handle images before applying text-file checks.
-			if IsImageExtension(filepath.Ext(absPath)) {
-				return readImageFile(absPath, displayPath)
-			}
-
-			fileHash, totalLines, lines, err := readTextFileContent(ctx, env, absPath, in.Offset, in.Limit)
-			if err != nil {
-				if len(lines) == 0 {
+		Handler: typedHandler(typedHandlerOptions[ReadInput]{
+			name: "read",
+			prepare: func(in *ReadInput) error {
+				normalizeRead(in)
+				return nil
+			},
+			run: func(ctx context.Context, in ReadInput) (any, error) {
+				absPath, err := env.PathPolicy.ResolveReadPath(in.Path)
+				if err != nil {
 					return nil, fmt.Errorf("read: %w", err)
 				}
-				// Failed reads omit Path so the file tracker does not record them as observed.
-				return &ReadResult{Output: strings.Join(lines, "")}, nil
-			}
-			if in.LineNumbers {
-				for i := range lines {
-					lines[i] = fmt.Sprintf("%6d│%s", in.Offset+i, lines[i])
-				}
-			}
-			boundedLines := boundLines(lines, lineBoundingConfig{maxLineRunes: readMaxLineRunes, maxOutputRunes: readMaxOutputRunes})
-			for i := range boundedLines {
-				if i < len(lines) && strings.HasSuffix(lines[i], "\n") && !strings.HasSuffix(boundedLines[i], "\n") {
-					ending := "\n"
-					if strings.HasSuffix(lines[i], "\r\n") {
-						ending = "\r\n"
+
+				displayPath := relDisplayPath(env.WorkDir, absPath)
+				if env.PathPolicy != nil {
+					displayPath = env.PathPolicy.DisplayPath(absPath)
+					// A Windows absolute path starts with a drive letter, so a
+					// leading-slash test would relativize it against WorkDir.
+					if !filepath.IsAbs(displayPath) && !strings.HasPrefix(displayPath, "/") {
+						displayPath = relDisplayPath(env.WorkDir, displayPath)
 					}
-					boundedLines[i] += ending
 				}
-			}
-			boundedOutput := strings.Join(boundedLines, "")
-			numLines := len(boundedLines)
 
-			startLine := in.Offset
-			endLine := startLine + numLines - 1
-			if numLines == 0 {
-				endLine = 0
-			}
+				// Handle images before applying text-file checks.
+				if IsImageExtension(filepath.Ext(absPath)) {
+					return readImageFile(absPath, displayPath)
+				}
 
-			result := ReadResult{
-				Path:       filepath.ToSlash(displayPath),
-				FileHash:   fileHash,
-				StartLine:  startLine,
-				EndLine:    endLine,
-				TotalLines: totalLines,
-				Output:     boundedOutput,
-			}
+				fileHash, totalLines, lines, err := readTextFileContent(ctx, env, absPath, in.Offset, in.Limit)
+				if err != nil {
+					if len(lines) == 0 {
+						return nil, fmt.Errorf("read: %w", err)
+					}
+					// Failed reads omit Path so the file tracker does not record them as observed.
+					return &ReadResult{Output: strings.Join(lines, "")}, nil
+				}
+				if in.LineNumbers {
+					for i := range lines {
+						lines[i] = fmt.Sprintf("%6d│%s", in.Offset+i, lines[i])
+					}
+				}
+				boundedLines := boundLines(lines, lineBoundingConfig{maxLineRunes: readMaxLineRunes, maxOutputRunes: readMaxOutputRunes})
+				for i := range boundedLines {
+					if i < len(lines) && strings.HasSuffix(lines[i], "\n") && !strings.HasSuffix(boundedLines[i], "\n") {
+						ending := "\n"
+						if strings.HasSuffix(lines[i], "\r\n") {
+							ending = "\r\n"
+						}
+						boundedLines[i] += ending
+					}
+				}
+				boundedOutput := strings.Join(boundedLines, "")
+				numLines := len(boundedLines)
 
-			if endLine > 0 && endLine < totalLines {
-				result.NextOffset = endLine + 1
-			}
+				startLine := in.Offset
+				endLine := startLine + numLines - 1
+				if numLines == 0 {
+					endLine = 0
+				}
 
-			return result, nil
-		},
+				result := ReadResult{
+					Path:       filepath.ToSlash(displayPath),
+					FileHash:   fileHash,
+					StartLine:  startLine,
+					EndLine:    endLine,
+					TotalLines: totalLines,
+					Output:     boundedOutput,
+				}
+
+				if endLine > 0 && endLine < totalLines {
+					result.NextOffset = endLine + 1
+				}
+
+				return result, nil
+			},
+		}),
 	}
 }
 

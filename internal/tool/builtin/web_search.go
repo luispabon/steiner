@@ -22,44 +22,44 @@ func NewWebSearchTool(searcher web.Searcher) tool.ToolDef {
 		ParallelSafe:    true,
 		Description:     "Search the web for information. Returns results with URL, title, and description.",
 		ParameterSchema: WebSearchSchema(),
-		Handler: func(ctx context.Context, input map[string]any) (any, error) {
-			in, err := decodeInput[WebSearchInput](input)
-			if err != nil {
-				return nil, fmt.Errorf("web_search: %w", err)
-			}
-
-			normalizeWebSearch(&in)
-
-			if in.Query == "" {
-				return nil, fmt.Errorf("web_search: query is required")
-			}
-
-			if searcher == nil {
-				return nil, fmt.Errorf("web_search: search backend is unavailable")
-			}
-
-			result, err := searcher.Search(ctx, &web.SearchInput{
-				Query: in.Query,
-				Limit: in.Limit,
-			})
-			if err != nil {
-				return nil, fmt.Errorf("web_search: %w", err)
-			}
-
-			if result == nil {
-				return nil, fmt.Errorf("web_search: searcher returned nil result")
-			}
-
-			items := make([]webSearchResultItem, len(result.Items))
-			for i, item := range result.Items {
-				items[i] = webSearchResultItem{
-					URL:         item.URL,
-					Title:       item.Title,
-					Description: item.Description,
+		Handler: typedHandler(typedHandlerOptions[WebSearchInput]{
+			name: "web_search",
+			prepare: func(in *WebSearchInput) error {
+				normalizeWebSearch(in)
+				return nil
+			},
+			run: func(ctx context.Context, in WebSearchInput) (any, error) {
+				if in.Query == "" {
+					return nil, fmt.Errorf("web_search: query is required")
 				}
-			}
 
-			return items, nil
-		},
+				if searcher == nil {
+					return nil, fmt.Errorf("web_search: search backend is unavailable")
+				}
+
+				result, err := searcher.Search(ctx, &web.SearchInput{
+					Query: in.Query,
+					Limit: in.Limit,
+				})
+				if err != nil {
+					return nil, fmt.Errorf("web_search: %w", err)
+				}
+
+				if result == nil {
+					return nil, fmt.Errorf("web_search: searcher returned nil result")
+				}
+
+				items := make([]webSearchResultItem, len(result.Items))
+				for i, item := range result.Items {
+					items[i] = webSearchResultItem{
+						URL:         item.URL,
+						Title:       item.Title,
+						Description: item.Description,
+					}
+				}
+
+				return items, nil
+			},
+		}),
 	}
 }
