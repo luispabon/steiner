@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/prompt"
 	"github.com/luispabon/steiner/internal/provider"
 	"github.com/luispabon/steiner/internal/tool/builtin"
@@ -487,7 +487,7 @@ func TestRunnerRunExitQuarantinesUnattemptedDelivery(t *testing.T) {
 			Fresh:     true,
 		})
 	}
-	newRequest := func(p provider.Provider, events output.EventSink) RunRequest {
+	newRequest := func(p provider.Provider, events evt.EventSink) RunRequest {
 		drained := false
 		return RunRequest{
 			Provider:      p,
@@ -507,13 +507,13 @@ func TestRunnerRunExitQuarantinesUnattemptedDelivery(t *testing.T) {
 	}
 	tests := []struct {
 		name      string
-		run       func(events output.EventSink) (RunState, error)
+		run       func(events evt.EventSink) (RunState, error)
 		wantStop  StopReason
 		wantError string
 	}{
 		{
 			name: "generic provider error",
-			run: func(events output.EventSink) (RunState, error) {
+			run: func(events evt.EventSink) (RunState, error) {
 				p := &fakeProvider{chatFn: func(context.Context, provider.ChatRequest) (provider.ChatResponse, error) {
 					return provider.ChatResponse{}, errors.New("model failed")
 				}}
@@ -524,7 +524,7 @@ func TestRunnerRunExitQuarantinesUnattemptedDelivery(t *testing.T) {
 		},
 		{
 			name: "cancellation during model call",
-			run: func(events output.EventSink) (RunState, error) {
+			run: func(events evt.EventSink) (RunState, error) {
 				ctx, cancel := context.WithCancel(context.Background())
 				defer cancel()
 				p := &fakeProvider{chatFn: func(context.Context, provider.ChatRequest) (provider.ChatResponse, error) {

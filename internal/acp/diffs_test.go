@@ -9,7 +9,7 @@ import (
 
 	sdk "github.com/caelis-labs/acp-go-sdk"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/tool/builtin"
 )
 
@@ -279,12 +279,12 @@ func TestUpdateSinkCompletionKeepsDiffContent(t *testing.T) {
 			client := &fakeUpdateClient{}
 			sink := newTestUpdateSink(t, updateSinkOptions{client: client})
 			observer := newDiffObserver(diffObserverOptions{sender: sink})
-			sink.Emit(output.NewToolCallStartedEvent(1, "mutate", "call-1", nil))
+			sink.Emit(evt.NewToolCallStartedEvent(1, "mutate", "call-1", nil))
 			observer.FilesChanged(context.Background(), "call-1", []builtin.FileChange{{
 				Path: "/repo/edit.txt", Op: builtin.FileChangeOp("modify"),
 				OldText: "before\n", NewText: "after\n", OldExists: true, NewExists: true,
 			}})
-			sink.Emit(output.NewToolCallFinishedEvent(1, "mutate", "call-1", tt.result, nil))
+			sink.Emit(evt.NewToolCallFinishedEvent(1, "mutate", "call-1", tt.result, nil))
 			flushUpdateSink(t, sink)
 
 			notifications := client.recorded()
@@ -350,12 +350,12 @@ func TestUpdateSinkTracksDiffContentConcurrently(t *testing.T) {
 		go func(i int) {
 			defer wg.Done()
 			id := fmt.Sprintf("call-%d", i)
-			sink.Emit(output.NewToolCallStartedEvent(1, "mutate", id, nil))
+			sink.Emit(evt.NewToolCallStartedEvent(1, "mutate", id, nil))
 			observer.FilesChanged(context.Background(), id, []builtin.FileChange{{
 				Path: fmt.Sprintf("/repo/file-%d.txt", i), Op: builtin.FileChangeOp("create"),
 				NewText: fmt.Sprintf("body %d\n", i), NewExists: true,
 			}})
-			sink.Emit(output.NewToolCallFinishedEvent(1, "mutate", id, "applied", nil))
+			sink.Emit(evt.NewToolCallFinishedEvent(1, "mutate", id, "applied", nil))
 		}(i)
 	}
 	wg.Wait()
@@ -382,11 +382,11 @@ func TestUpdateSinkDropsScopedCallDiff(t *testing.T) {
 	sink := newTestUpdateSink(t, updateSinkOptions{client: client})
 	observer := newDiffObserver(diffObserverOptions{sender: sink})
 
-	sink.Emit(output.WithAgentScope(output.NewToolCallStartedEvent(1, "mutate", "child-call", nil), "child-1"))
+	sink.Emit(evt.WithAgentScope(evt.NewToolCallStartedEvent(1, "mutate", "child-call", nil), "child-1"))
 	observer.FilesChanged(context.Background(), "child-call", []builtin.FileChange{{
 		Path: "/repo/child.txt", Op: builtin.FileChangeOp("create"), NewText: "child\n", NewExists: true,
 	}})
-	sink.Emit(output.WithAgentScope(output.NewToolCallFinishedEvent(1, "mutate", "child-call", "applied 1 operation(s)", nil), "child-1"))
+	sink.Emit(evt.WithAgentScope(evt.NewToolCallFinishedEvent(1, "mutate", "child-call", "applied 1 operation(s)", nil), "child-1"))
 	flushUpdateSink(t, sink)
 
 	if got := client.recorded(); len(got) != 0 {
@@ -402,7 +402,7 @@ func TestUpdateSinkCloseClearsTracking(t *testing.T) {
 	sink := newTestUpdateSink(t, updateSinkOptions{client: client})
 	observer := newDiffObserver(diffObserverOptions{sender: sink})
 
-	sink.Emit(output.NewToolCallStartedEvent(1, "mutate", "call-1", nil))
+	sink.Emit(evt.NewToolCallStartedEvent(1, "mutate", "call-1", nil))
 	observer.FilesChanged(context.Background(), "call-1", []builtin.FileChange{{
 		Path: "/repo/edit.txt", Op: builtin.FileChangeOp("modify"),
 		OldText: "before\n", NewText: "after\n", OldExists: true, NewExists: true,
@@ -434,7 +434,7 @@ func TestUpdateSinkDoesNotTrackCallAfterCancel(t *testing.T) {
 		t.Fatalf("sink.join() error = %v", err)
 	}
 
-	sink.Emit(output.NewToolCallStartedEvent(1, "mutate", "late-call", nil))
+	sink.Emit(evt.NewToolCallStartedEvent(1, "mutate", "late-call", nil))
 	observer.FilesChanged(context.Background(), "late-call", []builtin.FileChange{{
 		Path: "/repo/late.txt", Op: builtin.FileChangeOp("create"), NewText: "late\n", NewExists: true,
 	}})

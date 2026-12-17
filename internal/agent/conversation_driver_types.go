@@ -3,7 +3,7 @@ package agent
 import (
 	"context"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 )
 
 // DriverRunInput is what the driver hands the host's run function for one
@@ -116,7 +116,7 @@ type DriverOptions struct {
 	// and never stops the loop: losing one durability point is better than
 	// wedging the conversation.
 	Save   func(ctx context.Context, snap DriverSnapshot) error
-	Events output.EventSink
+	Events evt.EventSink
 	// Clock defaults to the real clock.
 	Clock Clock
 	// PrepareTurn supplies the mode notice and skill deltas prefixed to the

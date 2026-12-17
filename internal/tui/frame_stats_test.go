@@ -9,7 +9,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/luispabon/steiner/internal/diagnostics"
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 )
 
 type recordingSink struct {
@@ -77,7 +77,7 @@ func TestClassifyMsg(t *testing.T) {
 		{"tick", tickMsg{}, "tick"},
 		{"sync debounce", syncDebounceFiredMsg{}, "sync_debounce"},
 		{"resize reflow", resizeReflowFiredMsg{}, "resize_reflow"},
-		{"runtime event", runtimeEventMsg{Event: output.Event{Type: output.EventTypeAssistantChunk}}, "runtime_event:" + output.EventTypeAssistantChunk},
+		{"runtime event", runtimeEventMsg{Event: evt.Event{Type: evt.EventTypeAssistantChunk}}, "runtime_event:" + evt.EventTypeAssistantChunk},
 		{"window size", tea.WindowSizeMsg{}, "window_size"},
 		{"composer blink", composerBlinkMsg{}, "composer_blink"},
 		{"session tick", sessionTickMsg{}, "session_tick"},

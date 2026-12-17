@@ -6,7 +6,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 )
 
 // TestModelSkippedCompactionClearsCompactingState proves a started compaction
@@ -16,7 +16,7 @@ func TestModelSkippedCompactionClearsCompactingState(t *testing.T) {
 	t.Parallel()
 	m := newModel(Config{}, nil)
 	m = updateModel(t, m, tea.WindowSizeMsg{Width: 80, Height: 12})
-	m = updateModel(t, m, runtimeEventMsg{Event: output.NewContextDiagnosticsEvent(output.ContextDiagnosticsEvent{
+	m = updateModel(t, m, runtimeEventMsg{Event: evt.NewContextDiagnosticsEvent(evt.ContextDiagnosticsEvent{
 		Kind:     "compaction",
 		Scope:    "conversation",
 		Severity: "compacting",
@@ -26,7 +26,7 @@ func TestModelSkippedCompactionClearsCompactingState(t *testing.T) {
 		t.Fatal("compaction.Active() = false after compacting event, want true")
 	}
 
-	m = updateModel(t, m, runtimeEventMsg{Event: output.NewContextDiagnosticsEvent(output.ContextDiagnosticsEvent{
+	m = updateModel(t, m, runtimeEventMsg{Event: evt.NewContextDiagnosticsEvent(evt.ContextDiagnosticsEvent{
 		Kind:     "compaction",
 		Scope:    "conversation",
 		Severity: "skipped",
@@ -65,8 +65,8 @@ func TestModelSkippedCompactionRunEndsIdle(t *testing.T) {
 	t.Parallel()
 	m := newModel(Config{}, nil)
 	m = updateModel(t, m, tea.WindowSizeMsg{Width: 80, Height: 12})
-	m = updateModel(t, m, runtimeEventMsg{Event: output.NewRunStartedEvent("interactive", "test-model", "", 0, 0)})
-	m = updateModel(t, m, runtimeEventMsg{Event: output.NewContextDiagnosticsEvent(output.ContextDiagnosticsEvent{
+	m = updateModel(t, m, runtimeEventMsg{Event: evt.NewRunStartedEvent("interactive", "test-model", "", 0, 0)})
+	m = updateModel(t, m, runtimeEventMsg{Event: evt.NewContextDiagnosticsEvent(evt.ContextDiagnosticsEvent{
 		Kind:     "compaction",
 		Scope:    "conversation",
 		Severity: "compacting",
@@ -76,14 +76,14 @@ func TestModelSkippedCompactionRunEndsIdle(t *testing.T) {
 		t.Fatal("compaction.Active() = false after compacting event, want true")
 	}
 
-	m = updateModel(t, m, runtimeEventMsg{Event: output.NewContextDiagnosticsEvent(output.ContextDiagnosticsEvent{
+	m = updateModel(t, m, runtimeEventMsg{Event: evt.NewContextDiagnosticsEvent(evt.ContextDiagnosticsEvent{
 		Kind:     "compaction",
 		Scope:    "conversation",
 		Severity: "skipped",
 		Turn:     3,
 		Notes:    []string{"compaction skipped: no stage applied"},
 	})})
-	m = updateModel(t, m, runtimeEventMsg{Event: output.NewRunFinishedEvent(0, "complete", "", "", nil)})
+	m = updateModel(t, m, runtimeEventMsg{Event: evt.NewRunFinishedEvent(0, "complete", "", "", nil)})
 	// The ticker flushes the dirty content after RunFinished, then stops.
 	m = updateModel(t, m, tickMsg{})
 

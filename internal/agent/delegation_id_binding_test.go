@@ -6,7 +6,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/prompt"
 	"github.com/luispabon/steiner/internal/provider"
 )
@@ -61,7 +61,7 @@ func TestExecuteToolCalls_ReservedAgentIDsFollowCallOrder(t *testing.T) {
 
 	p := newTurnProgressor(RunRequest{
 		Executor:               executor,
-		Events:                 output.NoopSink{},
+		Events:                 evt.NoopSink{},
 		ParallelClassOf:        func(string) ParallelClass { return ParallelClassDelegation },
 		MaxParallelDelegations: 2,
 		ReserveDelegationAgentID: func(toolName string) string {
@@ -107,7 +107,7 @@ func TestExecuteToolCalls_NoReservationLeavesHandlersUnstamped(t *testing.T) {
 
 	p := newTurnProgressor(RunRequest{
 		Executor:               executor,
-		Events:                 output.NoopSink{},
+		Events:                 evt.NoopSink{},
 		ParallelClassOf:        func(string) ParallelClass { return ParallelClassDelegation },
 		MaxParallelDelegations: 2,
 	}, prompt.AssemblyOptions{}, nil)

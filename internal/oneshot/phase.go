@@ -10,7 +10,7 @@ import (
 	"time"
 
 	"github.com/luispabon/steiner/internal/config"
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/sandbox"
 	"github.com/luispabon/steiner/internal/session"
 	"github.com/luispabon/steiner/internal/tool"
@@ -74,7 +74,7 @@ type Dependencies struct {
 	ManifestStore       *ManifestStore
 	SessionStore        SessionStore
 	RunnerFactory       PhaseRunnerFactory
-	Events              output.EventSink
+	Events              evt.EventSink
 	RegisterControl     func(PhaseControl) (release func())
 	InterruptFactory    InterruptFactory
 	RunLockFactory      func(projectRoot string, identity RunIdentity) (*RunLock, error)

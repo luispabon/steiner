@@ -5,23 +5,23 @@ import (
 	"time"
 
 	"github.com/luispabon/steiner/internal/agent"
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/session"
 )
 
 // replayLoadedEvents replays a transcript through the full resume path,
 // including the stranded-result warning, and returns every emitted event.
-func replayLoadedEvents(t *testing.T, msgs []agent.Message) []output.Event {
+func replayLoadedEvents(t *testing.T, msgs []agent.Message) []evt.Event {
 	t.Helper()
-	var events []output.Event
+	var events []evt.Event
 	s := testNewSession(t, Dependencies{
-		BaseEvents: output.SinkFunc(func(e output.Event) { events = append(events, e) }),
+		BaseEvents: evt.SinkFunc(func(e evt.Event) { events = append(events, e) }),
 	})
 	s.replayLoadedTranscript(msgs, nil)
 	return events
 }
 
-func assertEventTimestamp(t *testing.T, events []output.Event, eventType string, want time.Time) {
+func assertEventTimestamp(t *testing.T, events []evt.Event, eventType string, want time.Time) {
 	t.Helper()
 	got := eventsOfType(events, eventType)
 	if len(got) != 1 {
@@ -68,13 +68,13 @@ func newReplayedMessageSet(t *testing.T, userTime time.Time) replayedMessageSet 
 	return set
 }
 
-func (set replayedMessageSet) assertTimestamps(t *testing.T, events []output.Event) {
+func (set replayedMessageSet) assertTimestamps(t *testing.T, events []evt.Event) {
 	t.Helper()
-	assertEventTimestamp(t, events, output.EventTypeUserInput, set.userTime)
-	assertEventTimestamp(t, events, output.EventTypeAssistantMessage, set.assistantTime)
-	assertEventTimestamp(t, events, output.EventTypeToolCallStarted, set.assistantTime)
-	assertEventTimestamp(t, events, output.EventTypeToolCallFinished, set.toolTime)
-	assertEventTimestamp(t, events, output.EventTypeSubAgentsDelivered, set.deliveryTime)
+	assertEventTimestamp(t, events, evt.EventTypeUserInput, set.userTime)
+	assertEventTimestamp(t, events, evt.EventTypeAssistantMessage, set.assistantTime)
+	assertEventTimestamp(t, events, evt.EventTypeToolCallStarted, set.assistantTime)
+	assertEventTimestamp(t, events, evt.EventTypeToolCallFinished, set.toolTime)
+	assertEventTimestamp(t, events, evt.EventTypeSubAgentsDelivered, set.deliveryTime)
 }
 
 func TestReplayStampsEventsWithMessageTimestamps(t *testing.T) {
@@ -118,7 +118,7 @@ func TestReplayDelegationAcceptedUsesResultMessageTime(t *testing.T) {
 			result := tt.result(t)
 			result.Timestamp = historic
 			msgs := []agent.Message{delegateCall("call-1", "sub_agent", "find bug"), result}
-			assertEventTimestamp(t, replayEventsWithLedger(t, msgs, tt.ledger), output.EventTypeDelegationAccepted, historic)
+			assertEventTimestamp(t, replayEventsWithLedger(t, msgs, tt.ledger), evt.EventTypeDelegationAccepted, historic)
 		})
 	}
 }
@@ -147,7 +147,7 @@ func TestReplayUnansweredResultsUsesCarryingMessageTime(t *testing.T) {
 				{Role: agent.MessageRoleUser, Content: resultEnvelope(t, "call-1", "complete", "x", 1), Timestamp: tt.time},
 			}
 			events := replayLoadedEvents(t, msgs)
-			assertEventTimestamp(t, events, output.EventTypeSubAgentResultsUnanswered, tt.time)
+			assertEventTimestamp(t, events, evt.EventTypeSubAgentResultsUnanswered, tt.time)
 		})
 	}
 }
@@ -208,8 +208,8 @@ func TestReplaySyntheticDelegationEventsHaveNoTimestamp(t *testing.T) {
 				ToolCalls: []agent.ToolCall{{ID: "orphan", Name: "sub_agent", Arguments: map[string]any{"task": "lost task"}}},
 			}},
 			ledger:     []agent.SubAgentLedgerEntry{{ParentCallID: "orphan", AgentID: "agent-lost", AgentType: "explore", BatchID: "batch", Group: "group"}},
-			zeroTypes:  []string{output.EventTypeDelegationAccepted, output.EventTypeDelegationStarted},
-			stampedTyp: output.EventTypeToolCallStarted,
+			zeroTypes:  []string{evt.EventTypeDelegationAccepted, evt.EventTypeDelegationStarted},
+			stampedTyp: evt.EventTypeToolCallStarted,
 		},
 		{
 			name: "unresolved ack has no source message",
@@ -217,14 +217,14 @@ func TestReplaySyntheticDelegationEventsHaveNoTimestamp(t *testing.T) {
 				delegateCall("call-1", "sub_agent", "find bug"),
 				ackResult(t, "call-1", "sub_agent", "agent-a", "queued"),
 			},
-			zeroTypes: []string{output.EventTypeDelegationFailed},
+			zeroTypes: []string{evt.EventTypeDelegationFailed},
 		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			var events []output.Event
-			s := testNewSession(t, Dependencies{BaseEvents: output.SinkFunc(func(e output.Event) { events = append(events, e) })})
+			var events []evt.Event
+			s := testNewSession(t, Dependencies{BaseEvents: evt.SinkFunc(func(e evt.Event) { events = append(events, e) })})
 			s.replaySessionMessages(tt.msgs, tt.ledger)
 			for _, typ := range tt.zeroTypes {
 				assertEventTimestamp(t, events, typ, time.Time{})
@@ -246,13 +246,13 @@ func TestLiveUnansweredResultsCarryMessageTime(t *testing.T) {
 	})
 	msgs := lineage.FullMessages()
 
-	var events []output.Event
+	var events []evt.Event
 	s := testNewSession(t, Dependencies{
-		BaseEvents: output.SinkFunc(func(e output.Event) { events = append(events, e) }),
+		BaseEvents: evt.SinkFunc(func(e evt.Event) { events = append(events, e) }),
 	})
 	s.emitUnansweredResults(msgs, "boom")
 
-	got := eventsOfType(events, output.EventTypeSubAgentResultsUnanswered)
+	got := eventsOfType(events, evt.EventTypeSubAgentResultsUnanswered)
 	if len(got) != 1 {
 		t.Fatalf("events = %d, want 1", len(got))
 	}

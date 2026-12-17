@@ -7,7 +7,7 @@ import (
 	"testing"
 
 	"github.com/luispabon/steiner/internal/config"
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/tool"
 )
 
@@ -66,7 +66,7 @@ func TestBuildDelegateRegistryForwardsExecutorConfigToChild(t *testing.T) {
 
 			var agentID string
 			for _, e := range childEvents.delegationEvents() {
-				if payload, ok := e.Payload.(output.DelegationStartedEvent); ok {
+				if payload, ok := e.Payload.(evt.DelegationStartedEvent); ok {
 					agentID = payload.AgentID
 				}
 			}
@@ -147,7 +147,7 @@ func TestBuildDelegateRegistryForwardsExtraRootsToChild(t *testing.T) {
 
 			var agentID string
 			for _, e := range childEvents.delegationEvents() {
-				if payload, ok := e.Payload.(output.DelegationStartedEvent); ok {
+				if payload, ok := e.Payload.(evt.DelegationStartedEvent); ok {
 					agentID = payload.AgentID
 				}
 			}

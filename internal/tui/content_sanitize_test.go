@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/tui/theme"
 )
 
@@ -18,12 +18,12 @@ func TestToolOutputSanitizedInTUI(t *testing.T) {
 	const raw = "before\x1b]0;pwned\x07\x1b[2J\rafter"
 
 	b := &contentBuffer{styles: testStyles(theme.AccentAmber)}
-	b.AppendEvent(output.NewToolCallStartedEvent(1, "bash", "call-1", map[string]any{"command": "echo " + raw}))
-	b.AppendEvent(output.NewToolCallFinishedEvent(1, "bash", "call-1", raw, nil))
+	b.AppendEvent(evt.NewToolCallStartedEvent(1, "bash", "call-1", map[string]any{"command": "echo " + raw}))
+	b.AppendEvent(evt.NewToolCallFinishedEvent(1, "bash", "call-1", raw, nil))
 	// A generic read preview: its path and contents come from the tool result
 	// and reach lipgloss through the normalizing file preview formatter.
-	b.AppendEvent(output.NewToolCallStartedEvent(1, "read", "call-2", map[string]any{"path": "f\x1b[2J.txt"}))
-	b.AppendEvent(output.NewToolCallFinishedEvent(1, "read", "call-2",
+	b.AppendEvent(evt.NewToolCallStartedEvent(1, "read", "call-2", map[string]any{"path": "f\x1b[2J.txt"}))
+	b.AppendEvent(evt.NewToolCallFinishedEvent(1, "read", "call-2",
 		`{"path":"f.txt","output":"before\u001b]0;pwned\u0007\u001b[2J\rafter\n"}`, nil))
 	group := b.segments[0].toolGroupData
 	if group == nil || len(group.entries) != 2 {

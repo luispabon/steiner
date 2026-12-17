@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 )
 
 func TestEventBridgeQueuesBeforeStartAndPreservesOrder(t *testing.T) {
@@ -15,7 +15,7 @@ func TestEventBridgeQueuesBeforeStartAndPreservesOrder(t *testing.T) {
 	emitted := make(chan struct{})
 	go func() {
 		for i := range total {
-			b.Emit(output.Event{Type: fmt.Sprint(i)})
+			b.Emit(evt.Event{Type: fmt.Sprint(i)})
 		}
 		close(emitted)
 	}()
@@ -39,7 +39,7 @@ func TestEventBridgeQueuesBeforeStartAndPreservesOrder(t *testing.T) {
 		}
 	}
 
-	b.Emit(output.Event{Type: "live"})
+	b.Emit(evt.Event{Type: "live"})
 	select {
 	case msg := <-b.Messages():
 		if got := msg.(runtimeEventMsg).Event.Type; got != "live" {
@@ -53,14 +53,14 @@ func TestEventBridgeQueuesBeforeStartAndPreservesOrder(t *testing.T) {
 func TestEventBridgeCloseUnblocksFlush(t *testing.T) {
 	b := newEventBridge(1)
 	for i := range 10 {
-		b.Emit(output.Event{Type: fmt.Sprint(i)})
+		b.Emit(evt.Event{Type: fmt.Sprint(i)})
 	}
 	b.start()
 	b.close()
 
 	returned := make(chan struct{})
 	go func() {
-		b.Emit(output.Event{Type: "after-close"})
+		b.Emit(evt.Event{Type: "after-close"})
 		close(returned)
 	}()
 	select {
@@ -85,7 +85,7 @@ func TestEventBridgeDropsEventsAfterClose(t *testing.T) {
 		}},
 		{"closed mid-flush", func(t *testing.T, b *eventBridge) {
 			for i := range 10 {
-				b.Emit(output.Event{Type: fmt.Sprint(i)})
+				b.Emit(evt.Event{Type: fmt.Sprint(i)})
 			}
 			b.start() // buffer of 1 leaves flush blocked on the channel
 			b.close()
@@ -126,7 +126,7 @@ func TestEventBridgeDropsEventsAfterClose(t *testing.T) {
 			b := newEventBridge(1)
 			tt.setup(t, b)
 			for i := range 100 {
-				b.Emit(output.Event{Type: fmt.Sprint("late-", i)})
+				b.Emit(evt.Event{Type: fmt.Sprint("late-", i)})
 			}
 			if n := pendingLen(b); n != 0 {
 				t.Fatalf("pending len = %d after close, want 0", n)

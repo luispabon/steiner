@@ -7,8 +7,8 @@ import (
 	"testing"
 
 	"github.com/luispabon/steiner/internal/agent"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/interactive"
-	"github.com/luispabon/steiner/internal/output"
 	"github.com/luispabon/steiner/internal/provider"
 	"github.com/luispabon/steiner/internal/tool"
 )
@@ -42,9 +42,9 @@ func TestModelRejectionGuidanceReachesSessionNotice(t *testing.T) {
 	cfg.Models.Effective.CompactionFallback = "cheap-model"
 	var (
 		mu     sync.Mutex
-		events []output.Event
+		events []evt.Event
 	)
-	sink := output.SinkFunc(func(event output.Event) {
+	sink := evt.SinkFunc(func(event evt.Event) {
 		mu.Lock()
 		events = append(events, event)
 		mu.Unlock()
@@ -78,12 +78,12 @@ func TestModelRejectionGuidanceReachesSessionNotice(t *testing.T) {
 	mu.Lock()
 	defer mu.Unlock()
 	var notices []string
-	var stops []output.StopReasonEvent
+	var stops []evt.StopReasonEvent
 	for _, event := range events {
 		switch payload := event.Payload.(type) {
-		case output.ConfigWarningEvent:
+		case evt.ConfigWarningEvent:
 			notices = append(notices, payload.Message)
-		case output.StopReasonEvent:
+		case evt.StopReasonEvent:
 			stops = append(stops, payload)
 		}
 	}

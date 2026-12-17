@@ -23,7 +23,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 )
 
 type auditStat struct {
@@ -243,10 +243,10 @@ func auditModelSized(t *testing.T, heavy, subAgents int, session bool) *Model {
 	for i := 0; i < subAgents; i++ {
 		id := fmt.Sprintf("audit-agent-%d", i)
 		occ := agentOcc(id)
-		m.content.AppendEvent(output.NewToolCallQueuedEvent(100+i, "sub_agent", occ.CallID, subAgentArgs("")))
-		m.content.AppendEvent(output.NewToolCallStartedEvent(100+i, "sub_agent", occ.CallID, subAgentArgs("")))
-		m.content.AppendEvent(output.NewDelegationAcceptedEvent(occ, ""))
-		m.content.AppendEvent(output.WithAgentScope(output.NewDelegationStartedEvent(occ, "audit task", "", "review"), id))
+		m.content.AppendEvent(evt.NewToolCallQueuedEvent(100+i, "sub_agent", occ.CallID, subAgentArgs("")))
+		m.content.AppendEvent(evt.NewToolCallStartedEvent(100+i, "sub_agent", occ.CallID, subAgentArgs("")))
+		m.content.AppendEvent(evt.NewDelegationAcceptedEvent(occ, ""))
+		m.content.AppendEvent(evt.WithAgentScope(evt.NewDelegationStartedEvent(occ, "audit task", "", "review"), id))
 		e := m.roster.upsert(id)
 		e.agentType = "review"
 		e.occurrence = occurrenceKey{BatchID: occ.BatchID, CallID: occ.CallID}
@@ -273,18 +273,18 @@ func finishAuditAgents(m *Model, subAgents int) *Model {
 	for i := 0; i < subAgents; i++ {
 		id := fmt.Sprintf("audit-agent-%d", i)
 		occ := agentOcc(id)
-		m = updateModelDirect(m, runtimeEventMsg{Event: output.NewDelegationCompleteEvent(output.DelegationCompleteParams{
+		m = updateModelDirect(m, runtimeEventMsg{Event: evt.NewDelegationCompleteEvent(evt.DelegationCompleteParams{
 			DelegationOccurrence: occ, AgentType: "review", Status: "completed",
 		})})
-		m = updateModelDirect(m, runtimeEventMsg{Event: output.NewToolCallFinishedEvent(100+i, "sub_agent", occ.CallID, "done", nil)})
+		m = updateModelDirect(m, runtimeEventMsg{Event: evt.NewToolCallFinishedEvent(100+i, "sub_agent", occ.CallID, "done", nil)})
 	}
 	return m
 }
 
 func chunk(turn int, scopeID string) tea.Msg {
-	ev := output.NewAssistantChunkEventWithSource(turn, "streaming token text that looks like a short markdown sentence. ", output.ChunkSourceAssistant)
+	ev := evt.NewAssistantChunkEventWithSource(turn, "streaming token text that looks like a short markdown sentence. ", evt.ChunkSourceAssistant)
 	if scopeID != "" {
-		ev = output.WithAgentScope(ev, scopeID)
+		ev = evt.WithAgentScope(ev, scopeID)
 	}
 	return runtimeEventMsg{Event: ev}
 }

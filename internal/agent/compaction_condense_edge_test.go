@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/prompt"
 	"github.com/luispabon/steiner/internal/provider"
 )
@@ -40,7 +40,7 @@ func TestCondenseTruncatedSummaryCancellation(t *testing.T) {
 	summary := RunRequest{
 		Provider:    prov,
 		ModelBudget: prompt.ModelTokenBudget{ContextSize: 100000, MaxCompletionTokens: 128, SummaryMaxTokens: 64},
-		Events:      output.NoopSink{},
+		Events:      evt.NoopSink{},
 	}
 	calls, err := summarizeCompactionCalls(ctx, summary, 1, condensePlan(), false)
 	if !errors.Is(err, context.Canceled) {
@@ -143,8 +143,8 @@ func TestCondenseTruncatedSummaryOnFallbackTarget(t *testing.T) {
 	if !outcome.Applied || !strings.Contains(outcome.SummaryText, "condensed fallback handoff summary") {
 		t.Errorf("Applied, SummaryText = %t, %q, want applied with the condensed reply", outcome.Applied, outcome.SummaryText)
 	}
-	if outcome.FallbackStatus != output.CompactionFallbackUsed {
-		t.Errorf("FallbackStatus = %q, want %q", outcome.FallbackStatus, output.CompactionFallbackUsed)
+	if outcome.FallbackStatus != evt.CompactionFallbackUsed {
+		t.Errorf("FallbackStatus = %q, want %q", outcome.FallbackStatus, evt.CompactionFallbackUsed)
 	}
 	if final := retryFinalContent(r.target.requests[1]); !strings.Contains(final, "<truncated_summary>") || !strings.Contains(final, "normal summary draft cut off at the output limit") {
 		t.Errorf("second target request lacks the condense steering and draft quote: %q", final)
@@ -185,7 +185,7 @@ func TestCondenseTruncatedSummaryBackendState(t *testing.T) {
 	summary := RunRequest{
 		Provider:    direct,
 		ModelBudget: prompt.ModelTokenBudget{ContextSize: 100000, MaxCompletionTokens: 128, SummaryMaxTokens: 64},
-		Events:      output.NoopSink{},
+		Events:      evt.NoopSink{},
 	}
 	calls, err := summarizeCompactionCalls(context.Background(), summary, 1, condensePlan(), false)
 	if err != nil {
@@ -235,7 +235,7 @@ func TestCondenseTruncatedSummaryOneCondenseCall(t *testing.T) {
 	summary := RunRequest{
 		Provider:    prov,
 		ModelBudget: prompt.ModelTokenBudget{ContextSize: 100000, MaxCompletionTokens: 128, SummaryMaxTokens: 64},
-		Events:      output.NoopSink{},
+		Events:      evt.NoopSink{},
 	}
 	calls, err := summarizeCompactionCalls(context.Background(), summary, 1, condensePlan(), false)
 	if err != nil {

@@ -3,12 +3,12 @@ package acp
 import (
 	sdk "github.com/caelis-labs/acp-go-sdk"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 )
 
 // processScopedEvent sends the tracker's updates for a child-scoped event, then
 // hands the event to onScopedEvent. Child-scoped events skip replay suppression.
-func (s *updateSink) processScopedEvent(event output.Event) {
+func (s *updateSink) processScopedEvent(event evt.Event) {
 	s.releaseActiveCall(event)
 	s.sendSubagentUpdates(s.delegations.Handle(event))
 	if s.onScopedEvent != nil {
@@ -28,10 +28,10 @@ func (s *updateSink) sendSubagentUpdates(updates []subagentUpdate) {
 
 // toolFinishSuppressed reports whether the tracker replaces the ordinary
 // completed update of event. Call it after Handle has seen event.
-func (s *updateSink) toolFinishSuppressed(event output.Event) bool {
-	if event.Type != output.EventTypeToolCallFinished {
+func (s *updateSink) toolFinishSuppressed(event evt.Event) bool {
+	if event.Type != evt.EventTypeToolCallFinished {
 		return false
 	}
-	payload, ok := event.Payload.(output.ToolCallFinishedEvent)
+	payload, ok := event.Payload.(evt.ToolCallFinishedEvent)
 	return ok && s.delegations.suppressToolFinished(payload.CallID)
 }

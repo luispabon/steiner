@@ -4,17 +4,17 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 )
 
 func TestMCPStatusServersFromStatusEvent(t *testing.T) {
 	t.Parallel()
 
-	states := map[string]output.MCPServerState{
+	states := map[string]evt.MCPServerState{
 		"zeta": {
 			State:     "connected",
 			Transport: "stdio",
-			Tools: []output.MCPAdvertisedTool{
+			Tools: []evt.MCPAdvertisedTool{
 				{Name: "tool_a", Outcome: "registered"},
 			},
 		},
@@ -52,7 +52,7 @@ func TestMCPStatusServersFromStatusEvent(t *testing.T) {
 func TestMCPStatusServersFromStatusEventEmpty(t *testing.T) {
 	t.Parallel()
 
-	got := mcpServersFromStatusEvent(map[string]output.MCPServerState{})
+	got := mcpServersFromStatusEvent(map[string]evt.MCPServerState{})
 	if len(got) != 0 {
 		t.Fatalf("expected empty slice, got %+v", got)
 	}
@@ -61,7 +61,7 @@ func TestMCPStatusServersFromStatusEventEmpty(t *testing.T) {
 func TestMCPStatusToolOriginsFromStatusEvent(t *testing.T) {
 	t.Parallel()
 
-	origins := map[string]output.MCPToolOrigin{
+	origins := map[string]evt.MCPToolOrigin{
 		"mcp__server__tool": {Server: "server", Tool: "tool"},
 	}
 
@@ -82,7 +82,7 @@ func TestMCPStatusToolOriginsFromStatusEventNil(t *testing.T) {
 		t.Fatalf("expected nil for nil input, got %+v", got)
 	}
 
-	if got := mcpToolOriginsFromStatusEvent(map[string]output.MCPToolOrigin{}); got != nil {
+	if got := mcpToolOriginsFromStatusEvent(map[string]evt.MCPToolOrigin{}); got != nil {
 		t.Fatalf("expected nil for empty input, got %+v", got)
 	}
 }

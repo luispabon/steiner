@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 )
 
 func TestRenderNoticeSegment(t *testing.T) {
@@ -94,12 +94,12 @@ func TestNoticeEventsRenderAgentScope(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
 		name  string
-		event output.Event
+		event evt.Event
 		want  []string
 	}{
 		{
 			name: "scoped warning diagnostic names the agent",
-			event: output.WithAgentScope(output.NewProviderDiagnosticEvent(output.ProviderDiagnosticEvent{
+			event: evt.WithAgentScope(evt.NewProviderDiagnosticEvent(evt.ProviderDiagnosticEvent{
 				Severity: "warning",
 				Message:  "provider reset",
 			}), "child-45"),
@@ -107,7 +107,7 @@ func TestNoticeEventsRenderAgentScope(t *testing.T) {
 		},
 		{
 			name: "scoped error diagnostic names the agent",
-			event: output.WithAgentScope(output.NewProviderDiagnosticEvent(output.ProviderDiagnosticEvent{
+			event: evt.WithAgentScope(evt.NewProviderDiagnosticEvent(evt.ProviderDiagnosticEvent{
 				Severity: "error",
 				Message:  "rate limited",
 			}), "child-45"),
@@ -115,12 +115,12 @@ func TestNoticeEventsRenderAgentScope(t *testing.T) {
 		},
 		{
 			name:  "scoped child stop reason error names the agent",
-			event: output.WithAgentScope(output.NewStopReasonEvent(1, "error", errors.New("child aborted")), "child-45"),
+			event: evt.WithAgentScope(evt.NewStopReasonEvent(1, "error", errors.New("child aborted")), "child-45"),
 			want:  []string{"✗ child-45 · child aborted"},
 		},
 		{
 			name: "unscoped warning has no agent prefix",
-			event: output.NewProviderDiagnosticEvent(output.ProviderDiagnosticEvent{
+			event: evt.NewProviderDiagnosticEvent(evt.ProviderDiagnosticEvent{
 				Severity: "warning",
 				Message:  "provider reset",
 			}),

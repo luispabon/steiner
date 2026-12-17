@@ -4,7 +4,7 @@ import (
 	"context"
 
 	"github.com/luispabon/steiner/internal/agent"
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/tool"
 )
 
@@ -46,7 +46,7 @@ type PhaseSession struct {
 type RunResult struct {
 	Conversation    []agent.Message
 	Reply           string
-	Diagnostics     []output.Event
+	Diagnostics     []evt.Event
 	WorkflowHandoff *tool.WorkflowHandoffTransition
 	Lineage         agent.ConversationLineage
 	TokenCount      int

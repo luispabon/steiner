@@ -4,11 +4,12 @@ import (
 	"strings"
 
 	"github.com/luispabon/steiner/internal/delegation"
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
+	"github.com/luispabon/steiner/internal/toolpreview"
 	"github.com/luispabon/steiner/internal/usagestats"
 )
 
-func (b *contentBuffer) appendScopedDelegationEvent(event output.Event) bool {
+func (b *contentBuffer) appendScopedDelegationEvent(event evt.Event) bool {
 	agentID := event.Scope.AgentID
 	if agentID == "" {
 		return false
@@ -22,7 +23,7 @@ func (b *contentBuffer) appendScopedDelegationEvent(event output.Event) bool {
 	return false
 }
 
-func (b *contentBuffer) handleScopedDelegationEventAt(loc delegationLocator, event output.Event) bool {
+func (b *contentBuffer) handleScopedDelegationEventAt(loc delegationLocator, event evt.Event) bool {
 	if loc.dd == nil {
 		return false
 	}
@@ -38,26 +39,26 @@ func (b *contentBuffer) handleScopedDelegationEventAt(loc delegationLocator, eve
 	return handled
 }
 
-func (b *contentBuffer) applyScopedDelegationEvent(dd *delegationDisplayState, event output.Event) bool {
+func (b *contentBuffer) applyScopedDelegationEvent(dd *delegationDisplayState, event evt.Event) bool {
 	switch event.Type {
-	case output.EventTypeAssistantChunk:
+	case evt.EventTypeAssistantChunk:
 		return b.applyDelegationAssistantChunk(dd, event)
-	case output.EventTypeThinkingChunk:
+	case evt.EventTypeThinkingChunk:
 		return b.applyDelegationThinkingChunk(dd, event)
-	case output.EventTypeAssistantMessage:
+	case evt.EventTypeAssistantMessage:
 		return b.applyDelegationAssistantMessage(dd, event)
-	case output.EventTypeToolCallStarted:
+	case evt.EventTypeToolCallStarted:
 		return b.applyDelegationToolCallStarted(dd, event)
-	case output.EventTypeToolCallFinished:
+	case evt.EventTypeToolCallFinished:
 		return b.applyDelegationToolCallFinished(dd, event)
-	case output.EventTypeStopReason:
+	case evt.EventTypeStopReason:
 		return b.applyDelegationStopReason(dd, event)
-	case output.EventTypeModelCallStarted:
+	case evt.EventTypeModelCallStarted:
 		return b.applyDelegationModelCallStarted(dd, event)
-	case output.EventTypeContextDiagnostics:
+	case evt.EventTypeContextDiagnostics:
 		return b.applyDelegationContextDiagnostics(dd, event)
-	case output.EventTypeModelCallFinished:
-		if payload, ok := event.Payload.(output.ModelCallFinishedEvent); ok {
+	case evt.EventTypeModelCallFinished:
+		if payload, ok := event.Payload.(evt.ModelCallFinishedEvent); ok {
 			dd.outputTPS = payload.OutputTPS
 			if payload.PromptTokens > 0 {
 				nonCached := max(0, payload.PromptTokens-payload.CacheReadTokens-payload.CacheCreateTokens)
@@ -71,9 +72,9 @@ func (b *contentBuffer) applyScopedDelegationEvent(dd *delegationDisplayState, e
 			}
 		}
 		return true
-	case output.EventTypeAPIResponse:
+	case evt.EventTypeAPIResponse:
 		return true
-	case output.EventTypeAPIRequest:
+	case evt.EventTypeAPIRequest:
 		return b.applyDelegationAPIRequest(dd, event)
 	default:
 		return false
@@ -87,25 +88,25 @@ func (b *contentBuffer) applyScopedDelegationEvent(dd *delegationDisplayState, e
 // etc.) are excluded because they should fall through to appendDelegationEvent.
 func isScopedChildTranscriptEvent(eventType string) bool {
 	switch eventType {
-	case output.EventTypeAssistantChunk,
-		output.EventTypeThinkingChunk,
-		output.EventTypeAssistantMessage,
-		output.EventTypeToolCallStarted,
-		output.EventTypeToolCallFinished,
-		output.EventTypeStopReason,
-		output.EventTypeModelCallStarted,
-		output.EventTypeContextDiagnostics,
-		output.EventTypeModelCallFinished,
-		output.EventTypeAPIResponse,
-		output.EventTypeAPIRequest:
+	case evt.EventTypeAssistantChunk, evt.
+		EventTypeThinkingChunk, evt.
+		EventTypeAssistantMessage, evt.
+		EventTypeToolCallStarted, evt.
+		EventTypeToolCallFinished, evt.
+		EventTypeStopReason, evt.
+		EventTypeModelCallStarted, evt.
+		EventTypeContextDiagnostics, evt.
+		EventTypeModelCallFinished, evt.
+		EventTypeAPIResponse, evt.
+		EventTypeAPIRequest:
 		return true
 	default:
 		return false
 	}
 }
 
-func (b *contentBuffer) applyDelegationModelCallStarted(dd *delegationDisplayState, event output.Event) bool {
-	payload, ok := event.Payload.(output.ModelCallStartedEvent)
+func (b *contentBuffer) applyDelegationModelCallStarted(dd *delegationDisplayState, event evt.Event) bool {
+	payload, ok := event.Payload.(evt.ModelCallStartedEvent)
 	if !ok {
 		return false
 	}
@@ -115,8 +116,8 @@ func (b *contentBuffer) applyDelegationModelCallStarted(dd *delegationDisplaySta
 	return true
 }
 
-func (b *contentBuffer) applyDelegationAPIRequest(dd *delegationDisplayState, event output.Event) bool {
-	payload, ok := event.Payload.(output.APIRequestEvent)
+func (b *contentBuffer) applyDelegationAPIRequest(dd *delegationDisplayState, event evt.Event) bool {
+	payload, ok := event.Payload.(evt.APIRequestEvent)
 	if !ok {
 		return false
 	}
@@ -126,15 +127,15 @@ func (b *contentBuffer) applyDelegationAPIRequest(dd *delegationDisplayState, ev
 	return true
 }
 
-func (b *contentBuffer) applyDelegationContextDiagnostics(dd *delegationDisplayState, event output.Event) bool {
-	if compaction, ok := output.AsContextCompactionEvent(event.Payload); ok {
+func (b *contentBuffer) applyDelegationContextDiagnostics(dd *delegationDisplayState, event evt.Event) bool {
+	if compaction, ok := evt.AsContextCompactionEvent(event.Payload); ok {
 		dd.currentOperation = previewDelegationText(delegationCompactionOperation(compaction))
 		if !dd.isAdvisor && compaction.CompactionCount > 0 {
 			dd.compactionCount = compaction.CompactionCount
 		}
 		return true
 	}
-	payload, ok := output.AsContextBudgetEvent(event.Payload)
+	payload, ok := evt.AsContextBudgetEvent(event.Payload)
 	if !ok {
 		return false
 	}
@@ -156,7 +157,7 @@ func (b *contentBuffer) applyDelegationContextDiagnostics(dd *delegationDisplayS
 	return true
 }
 
-func delegationCompactionOperation(payload output.ContextCompactionEvent) string {
+func delegationCompactionOperation(payload evt.ContextCompactionEvent) string {
 	if payload.Severity == "compacting" {
 		return "compacting context"
 	}
@@ -173,11 +174,11 @@ func delegationCompactionOperation(payload output.ContextCompactionEvent) string
 // compaction rewrites the root prefix, not the child transcripts, so suppressing
 // child output would silently drop content the child emitted while the root was
 // compacting. Only the user's thinking preference still gates child thinking.
-func (b *contentBuffer) applyDelegationThinkingChunk(dd *delegationDisplayState, event output.Event) bool {
+func (b *contentBuffer) applyDelegationThinkingChunk(dd *delegationDisplayState, event evt.Event) bool {
 	if !b.showThinking {
 		return true
 	}
-	payload, ok := event.Payload.(output.ThinkingChunkEvent)
+	payload, ok := event.Payload.(evt.ThinkingChunkEvent)
 	if !ok {
 		return false
 	}
@@ -189,8 +190,8 @@ func (b *contentBuffer) applyDelegationThinkingChunk(dd *delegationDisplayState,
 	return true
 }
 
-func (b *contentBuffer) applyDelegationAssistantChunk(dd *delegationDisplayState, event output.Event) bool {
-	payload, ok := event.Payload.(output.AssistantChunkEvent)
+func (b *contentBuffer) applyDelegationAssistantChunk(dd *delegationDisplayState, event evt.Event) bool {
+	payload, ok := event.Payload.(evt.AssistantChunkEvent)
 	if !ok {
 		return false
 	}
@@ -203,8 +204,8 @@ func (b *contentBuffer) applyDelegationAssistantChunk(dd *delegationDisplayState
 	return true
 }
 
-func (b *contentBuffer) applyDelegationAssistantMessage(dd *delegationDisplayState, event output.Event) bool {
-	payload, ok := event.Payload.(output.AssistantMessageEvent)
+func (b *contentBuffer) applyDelegationAssistantMessage(dd *delegationDisplayState, event evt.Event) bool {
+	payload, ok := event.Payload.(evt.AssistantMessageEvent)
 	if !ok {
 		return false
 	}
@@ -236,15 +237,15 @@ func (b *contentBuffer) applyDelegationAssistantMessage(dd *delegationDisplaySta
 	return true
 }
 
-func (b *contentBuffer) applyDelegationToolCallStarted(dd *delegationDisplayState, event output.Event) bool {
-	payload, ok := event.Payload.(output.ToolCallStartedEvent)
+func (b *contentBuffer) applyDelegationToolCallStarted(dd *delegationDisplayState, event evt.Event) bool {
+	payload, ok := event.Payload.(evt.ToolCallStartedEvent)
 	if !ok {
 		return false
 	}
 	entry := delegationTranscriptEntry{
 		kind:   delegationTranscriptEntryTool,
 		tool:   strings.ToLower(payload.Tool),
-		args:   output.SanitizeDisplayText(delegation.SummarizeToolArgs(payload.Tool, payload.Arguments)),
+		args:   toolpreview.SanitizeDisplayText(delegation.SummarizeToolArgs(payload.Tool, payload.Arguments)),
 		callID: payload.CallID,
 		status: "running",
 	}
@@ -257,8 +258,8 @@ func (b *contentBuffer) applyDelegationToolCallStarted(dd *delegationDisplayStat
 	return true
 }
 
-func (b *contentBuffer) applyDelegationToolCallFinished(dd *delegationDisplayState, event output.Event) bool {
-	payload, ok := event.Payload.(output.ToolCallFinishedEvent)
+func (b *contentBuffer) applyDelegationToolCallFinished(dd *delegationDisplayState, event evt.Event) bool {
+	payload, ok := event.Payload.(evt.ToolCallFinishedEvent)
 	if !ok {
 		return false
 	}
@@ -277,8 +278,8 @@ func (b *contentBuffer) applyDelegationToolCallFinished(dd *delegationDisplaySta
 	return true
 }
 
-func (b *contentBuffer) applyDelegationStopReason(dd *delegationDisplayState, event output.Event) bool {
-	payload, ok := event.Payload.(output.StopReasonEvent)
+func (b *contentBuffer) applyDelegationStopReason(dd *delegationDisplayState, event evt.Event) bool {
+	payload, ok := event.Payload.(evt.StopReasonEvent)
 	if !ok {
 		return false
 	}

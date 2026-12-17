@@ -7,8 +7,8 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/interactive"
-	"github.com/luispabon/steiner/internal/output"
 )
 
 // TestClearAllowedWhenPausedOnFinishedResults drives the real sequence: a run
@@ -22,9 +22,9 @@ func TestClearAllowedWhenPausedOnFinishedResults(t *testing.T) {
 	m = updateModel(t, m, tea.WindowSizeMsg{Width: 80, Height: 24})
 	m.content.AppendLine("old transcript")
 
-	m.applyEvent(output.NewRunStartedEvent("interactive", "test-model", "prompt", 10, 4096))
+	m.applyEvent(evt.NewRunStartedEvent("interactive", "test-model", "prompt", 10, 4096))
 	applyConversationStateUnstampedEvent(t, m, conversationStateGenerating, false, 1, false)
-	m.applyEvent(output.NewDelegationStartedEvent(callOcc("call-1", "child-1"), "inspect the repository", "", "explore"))
+	m.applyEvent(evt.NewDelegationStartedEvent(callOcc("call-1", "child-1"), "inspect the repository", "", "explore"))
 
 	// Esc with a running delegate opens the cancel modal instead of
 	// interrupting directly; "Stop current turn" interrupts the run.
@@ -42,7 +42,7 @@ func TestClearAllowedWhenPausedOnFinishedResults(t *testing.T) {
 
 	// The child finishes after the interrupt; the driver pauses on its
 	// unacknowledged result.
-	m.applyEvent(output.NewDelegationCompleteEvent(output.DelegationCompleteParams{
+	m.applyEvent(evt.NewDelegationCompleteEvent(evt.DelegationCompleteParams{
 		DelegationOccurrence: callOcc("call-1", "child-1"),
 		Status:               "completed",
 	}))
@@ -63,7 +63,7 @@ func TestClearAllowedWhenPausedOnFinishedResults(t *testing.T) {
 	if got := ctrl.countByType(interactive.ClearConversation{}); got != 1 {
 		t.Fatalf("clear actions = %d, want 1", got)
 	}
-	if m.convStateSeen || m.convState != (output.ConversationStateEvent{}) {
+	if m.convStateSeen || m.convState != (evt.ConversationStateEvent{}) {
 		t.Fatalf("conversation state after clear = %+v seen=%v, want reset", m.convState, m.convStateSeen)
 	}
 	if m.activity.label != "" || m.activity.spinning {
@@ -105,7 +105,7 @@ func TestClearRefusedUnlessPausedWithoutDelegations(t *testing.T) {
 		{
 			name: "active delegation",
 			setup: func(_ *testing.T, m *Model) {
-				m.applyEvent(output.NewDelegationStartedEvent(callOcc("call-1", "child-1"), "work", "", "code"))
+				m.applyEvent(evt.NewDelegationStartedEvent(callOcc("call-1", "child-1"), "work", "", "code"))
 			},
 		},
 		{
@@ -129,7 +129,7 @@ func TestClearRefusedUnlessPausedWithoutDelegations(t *testing.T) {
 		{
 			name: "active tool call",
 			setup: func(_ *testing.T, m *Model) {
-				m.content.AppendEvent(output.NewToolCallStartedEvent(1, "bash", "call-1", nil))
+				m.content.AppendEvent(evt.NewToolCallStartedEvent(1, "bash", "call-1", nil))
 			},
 		},
 		{
@@ -192,7 +192,7 @@ func TestClearDropsStrandedResultsWarning(t *testing.T) {
 	ctrl := &testController{}
 	m := newModel(Config{}, nil)
 	m.controller = ctrl
-	m.applyEvent(output.NewSubAgentResultsUnansweredEvent([]string{"child-1"}, "interrupted"))
+	m.applyEvent(evt.NewSubAgentResultsUnansweredEvent([]string{"child-1"}, "interrupted"))
 	if m.strandedResults != 1 {
 		t.Fatalf("strandedResults = %d, want 1", m.strandedResults)
 	}

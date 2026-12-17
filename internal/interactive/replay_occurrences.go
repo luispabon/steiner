@@ -2,7 +2,7 @@ package interactive
 
 import (
 	"github.com/luispabon/steiner/internal/agent"
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/tool"
 )
 
@@ -67,7 +67,7 @@ type replayLedger struct {
 // bundled result message, so its events are not emitted a second time. The
 // parent start carries the owning assistant message's time.
 func (s *Session) replayDelegationBundle(call agent.ToolCall, key replayOccurrenceKey, occurrence *replayOccurrence, state replayState, ledger replayLedger) {
-	s.events.Emit(eventWithTimestamp(output.NewToolCallStartedEvent(0, call.Name, call.ID, call.Arguments), ledger.msgs[key.messageIndex].Timestamp))
+	s.events.Emit(eventWithTimestamp(evt.NewToolCallStartedEvent(0, call.Name, call.ID, call.Arguments), ledger.msgs[key.messageIndex].Timestamp))
 	state.startedToolCalls[key] = true
 	s.replayOwnedToolResult(ledger.msgs[occurrence.resultMessageIndex], key, call, state, ledgerEntryForOccurrence(ledger, occurrence))
 }
@@ -77,11 +77,11 @@ func (s *Session) replayDelegationBundle(call agent.ToolCall, key replayOccurren
 // acceptance and lifecycle; no orphan finish is fabricated. The ledger holds no
 // message time, so the lifecycle events keep a zero timestamp.
 func (s *Session) replayLedgerOrphanBundle(call agent.ToolCall, key replayOccurrenceKey, occurrence *replayOccurrence, state replayState, ledger replayLedger) {
-	s.events.Emit(eventWithTimestamp(output.NewToolCallStartedEvent(0, call.Name, call.ID, call.Arguments), ledger.msgs[key.messageIndex].Timestamp))
+	s.events.Emit(eventWithTimestamp(evt.NewToolCallStartedEvent(0, call.Name, call.ID, call.Arguments), ledger.msgs[key.messageIndex].Timestamp))
 	entry := ledger.entries[occurrence.ledgerIndex]
 	occ := replayOccurrenceFor(call.ID, key.messageIndex, nil, entry, "")
-	s.events.Emit(withoutTimestamp(output.NewDelegationAcceptedEvent(occ, entry.Group)))
-	s.events.Emit(withoutTimestamp(output.NewDelegationStartedEvent(occ, taskFromArgs(call.Arguments), "", "")))
+	s.events.Emit(withoutTimestamp(evt.NewDelegationAcceptedEvent(occ, entry.Group)))
+	s.events.Emit(withoutTimestamp(evt.NewDelegationStartedEvent(occ, taskFromArgs(call.Arguments), "", "")))
 	state.startedToolCalls[key] = true
 }
 

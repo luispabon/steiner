@@ -4,7 +4,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 )
 
 // A cancellation finalises a delegation card. Events for that same occurrence
@@ -15,8 +15,8 @@ func TestCancelledDelegationIgnoresLateOccurrenceEvents(t *testing.T) {
 	occ := callOcc("call-1", "agent-1")
 	m := newModel(Config{}, nil)
 
-	m.applyEvent(output.NewDelegationStartedEvent(occ, "task", "", "explore"))
-	m.applyEvent(output.NewStopReasonEvent(1, "cancelled", nil))
+	m.applyEvent(evt.NewDelegationStartedEvent(occ, "task", "", "explore"))
+	m.applyEvent(evt.NewStopReasonEvent(1, "cancelled", nil))
 
 	loc, found := m.content.findDelegation("agent-1")
 	if !found || loc.dd == nil {
@@ -29,7 +29,7 @@ func TestCancelledDelegationIgnoresLateOccurrenceEvents(t *testing.T) {
 		t.Fatal("cancelled delegation is still active")
 	}
 
-	m.applyEvent(output.NewDelegationStartedEvent(occ, "task", "", "explore"))
+	m.applyEvent(evt.NewDelegationStartedEvent(occ, "task", "", "explore"))
 	if m.content.HasActiveDelegations() {
 		t.Error("late started event re-registered a cancelled delegation as active")
 	}
@@ -40,7 +40,7 @@ func TestCancelledDelegationIgnoresLateOccurrenceEvents(t *testing.T) {
 		t.Error("sessionBusy = true after late started event for a cancelled occurrence")
 	}
 
-	m.applyEvent(output.NewDelegationCompleteEvent(output.DelegationCompleteParams{
+	m.applyEvent(evt.NewDelegationCompleteEvent(evt.DelegationCompleteParams{
 		DelegationOccurrence: occ,
 		Status:               "completed",
 	}))
@@ -60,12 +60,12 @@ func TestLateCacheWaitingAfterTerminalDoesNotReactivate(t *testing.T) {
 	occ := callOcc("call-1", "agent-1")
 	tests := []struct {
 		name       string
-		terminal   output.Event
+		terminal   evt.Event
 		wantStatus string
 	}{
 		{
 			name: "complete",
-			terminal: output.NewDelegationCompleteEvent(output.DelegationCompleteParams{
+			terminal: evt.NewDelegationCompleteEvent(evt.DelegationCompleteParams{
 				DelegationOccurrence: occ,
 				Status:               "completed",
 			}),
@@ -73,7 +73,7 @@ func TestLateCacheWaitingAfterTerminalDoesNotReactivate(t *testing.T) {
 		},
 		{
 			name: "failed",
-			terminal: output.NewDelegationFailedEvent(output.DelegationFailedParams{
+			terminal: evt.NewDelegationFailedEvent(evt.DelegationFailedParams{
 				DelegationOccurrence: occ,
 				Error:                "child failed",
 			}),
@@ -81,7 +81,7 @@ func TestLateCacheWaitingAfterTerminalDoesNotReactivate(t *testing.T) {
 		},
 		{
 			name:       "cancelled",
-			terminal:   output.NewStopReasonEvent(1, "cancelled", nil),
+			terminal:   evt.NewStopReasonEvent(1, "cancelled", nil),
 			wantStatus: "failed",
 		},
 	}
@@ -89,7 +89,7 @@ func TestLateCacheWaitingAfterTerminalDoesNotReactivate(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			m := newModel(Config{}, nil)
-			m.applyEvent(output.NewDelegationStartedEvent(occ, "task", "", "explore"))
+			m.applyEvent(evt.NewDelegationStartedEvent(occ, "task", "", "explore"))
 			m.applyEvent(tc.terminal)
 
 			loc, found := m.content.findDelegation("agent-1")
@@ -103,7 +103,7 @@ func TestLateCacheWaitingAfterTerminalDoesNotReactivate(t *testing.T) {
 				t.Fatal("terminal delegation is still active")
 			}
 
-			m.applyEvent(output.NewDelegationCacheWaitingEvent(occ, time.Unix(1_800_000_000, 0)))
+			m.applyEvent(evt.NewDelegationCacheWaitingEvent(occ, time.Unix(1_800_000_000, 0)))
 			if m.content.HasActiveDelegations() {
 				t.Error("late cache-waiting event re-registered a finished delegation as active")
 			}

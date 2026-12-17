@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/prompt"
 )
 
@@ -13,18 +14,18 @@ func TestPlainRendererFormatsModelToolAndStopEvents(t *testing.T) {
 	var buf bytes.Buffer
 	renderer := NewPlainRenderer(&buf)
 
-	renderer.OnEvent(NewModelCallStartedEvent(1, "test-model", 5))
-	renderer.OnEvent(NewToolCallStartedEvent(1, "bash", "call_1", map[string]any{"command": "pwd"}))
-	renderer.OnEvent(NewApprovalRequestedEvent(ApprovalEventParams{Turn: 1, Tool: "write", Mode: "prompt", Preview: `{"path":"note.txt"}`, Kind: "path"}))
-	renderer.OnEvent(NewApprovalAcceptedEvent(ApprovalEventParams{Turn: 1, Tool: "write", Mode: "prompt", Preview: `{"path":"note.txt"}`, Message: "ok", Kind: "path"}))
-	renderer.OnEvent(NewApprovalDeniedEvent(ApprovalEventParams{Turn: 1, Tool: "bash", Mode: "prompt", Preview: `{"command":"pwd"}`, Message: "blocked", Kind: "path"}))
-	renderer.OnEvent(NewWorkflowHandoffRequestedEvent("implement", ".steiner/plans/step-1", "handoff message", ""))
-	renderer.OnEvent(NewWorkflowHandoffAcceptedEvent("implement", ".steiner/plans/step-1", "handoff message"))
-	renderer.OnEvent(NewWorkflowHandoffDeclinedEvent("review", ".steiner/plans/step-2", "declined message"))
-	renderer.OnEvent(NewToolCallFinishedEvent(1, "bash", "call_1", `{"exit_code":0}`, nil))
-	renderer.OnEvent(NewStopReasonEvent(2, "complete", nil))
-	renderer.OnEvent(NewStopReasonEvent(3, "max_turns", nil))
-	renderer.OnEvent(NewStopReasonEvent(4, "workflow_handoff", nil))
+	renderer.OnEvent(evt.NewModelCallStartedEvent(1, "test-model", 5))
+	renderer.OnEvent(evt.NewToolCallStartedEvent(1, "bash", "call_1", map[string]any{"command": "pwd"}))
+	renderer.OnEvent(evt.NewApprovalRequestedEvent(evt.ApprovalEventParams{Turn: 1, Tool: "write", Mode: "prompt", Preview: `{"path":"note.txt"}`, Kind: "path"}))
+	renderer.OnEvent(evt.NewApprovalAcceptedEvent(evt.ApprovalEventParams{Turn: 1, Tool: "write", Mode: "prompt", Preview: `{"path":"note.txt"}`, Message: "ok", Kind: "path"}))
+	renderer.OnEvent(evt.NewApprovalDeniedEvent(evt.ApprovalEventParams{Turn: 1, Tool: "bash", Mode: "prompt", Preview: `{"command":"pwd"}`, Message: "blocked", Kind: "path"}))
+	renderer.OnEvent(evt.NewWorkflowHandoffRequestedEvent("implement", ".steiner/plans/step-1", "handoff message", ""))
+	renderer.OnEvent(evt.NewWorkflowHandoffAcceptedEvent("implement", ".steiner/plans/step-1", "handoff message"))
+	renderer.OnEvent(evt.NewWorkflowHandoffDeclinedEvent("review", ".steiner/plans/step-2", "declined message"))
+	renderer.OnEvent(evt.NewToolCallFinishedEvent(1, "bash", "call_1", `{"exit_code":0}`, nil))
+	renderer.OnEvent(evt.NewStopReasonEvent(2, "complete", nil))
+	renderer.OnEvent(evt.NewStopReasonEvent(3, "max_turns", nil))
+	renderer.OnEvent(evt.NewStopReasonEvent(4, "workflow_handoff", nil))
 
 	got := buf.String()
 	for _, want := range []string{
@@ -51,10 +52,10 @@ func TestPlainRendererRendersReadFilePreviewInPlainOutput(t *testing.T) {
 	var buf bytes.Buffer
 	renderer := NewPlainRenderer(&buf)
 
-	renderer.OnEvent(NewToolCallStartedEvent(1, "read", "call_1", map[string]any{
+	renderer.OnEvent(evt.NewToolCallStartedEvent(1, "read", "call_1", map[string]any{
 		"path": "README.md",
 	}))
-	renderer.OnEvent(NewToolCallFinishedEvent(1, "read", "call_1", `{"path":"README.md","output":"hello\nworld\n"}`, nil))
+	renderer.OnEvent(evt.NewToolCallFinishedEvent(1, "read", "call_1", `{"path":"README.md","output":"hello\nworld\n"}`, nil))
 
 	got := buf.String()
 	for _, want := range []string{
@@ -74,7 +75,7 @@ func TestPlainRendererFallsBackWithoutStructuredPreviewBody(t *testing.T) {
 	var buf bytes.Buffer
 	renderer := NewPlainRenderer(&buf)
 
-	renderer.OnEvent(NewToolCallFinishedEvent(1, "read", "call_1", `{"status":"ok"}`, nil))
+	renderer.OnEvent(evt.NewToolCallFinishedEvent(1, "read", "call_1", `{"status":"ok"}`, nil))
 
 	got := buf.String()
 	if strings.Contains(got, "preview") || strings.Contains(got, "file preview") {
@@ -89,7 +90,7 @@ func TestPlainRendererFormatsCancelledStopReasonAction(t *testing.T) {
 	var buf bytes.Buffer
 	renderer := NewPlainRenderer(&buf)
 
-	renderer.OnEvent(NewStopReasonEvent(2, "cancelled", nil))
+	renderer.OnEvent(evt.NewStopReasonEvent(2, "cancelled", nil))
 
 	if got := buf.String(); !strings.Contains(got, "status: run cancelled at turn 2 next: inspect /history for retained diagnostics or retry when you are ready to continue") {
 		t.Fatalf("stream output %q missing cancelled stop reason", got)
@@ -100,7 +101,7 @@ func TestPlainRendererFormatsContextDiagnosticsEvents(t *testing.T) {
 	var buf bytes.Buffer
 	renderer := NewPlainRenderer(&buf)
 
-	renderer.OnEvent(NewContextDiagnosticsEvent(ContextDiagnosticsEvent{
+	renderer.OnEvent(evt.NewContextDiagnosticsEvent(evt.ContextDiagnosticsEvent{
 		Kind:                 "compaction",
 		Scope:                "conversation",
 		Turn:                 4,
@@ -130,7 +131,7 @@ func TestPlainRendererFormatsContextDiagnosticsEvents(t *testing.T) {
 		Status:               "ok",
 		Truncated:            true,
 	}))
-	renderer.OnEvent(NewContextSessionHealthEvent(ContextSessionHealthParams{
+	renderer.OnEvent(evt.NewContextSessionHealthEvent(evt.ContextSessionHealthParams{
 		Scope:           "conversation",
 		Turn:            4,
 		CompactionCount: 2,
@@ -138,9 +139,9 @@ func TestPlainRendererFormatsContextDiagnosticsEvents(t *testing.T) {
 		SessionState:    "fragile",
 		RestartGuidance: "restart soon in a fresh session; repeated compaction is making retention fragile",
 	}))
-	renderer.OnEvent(NewContextBudgetEvent("project_context", 4, 900, 512, true, "trimmed extra files"))
-	renderer.OnEvent(NewContextTokenBudgetEvent("conversation", 4, 1682, 1682, 65536, 3, 70, 16384, 22162, "ok", false))
-	renderer.OnEvent(NewFileAnnotationEvent(5, "note.txt", "annotated", "unchanged since turn 2", 2, "range=lines 1-3/3"))
+	renderer.OnEvent(evt.NewContextBudgetEvent("project_context", 4, 900, 512, true, "trimmed extra files"))
+	renderer.OnEvent(evt.NewContextTokenBudgetEvent("conversation", 4, 1682, 1682, 65536, 3, 70, 16384, 22162, "ok", false))
+	renderer.OnEvent(evt.NewFileAnnotationEvent(5, "note.txt", "annotated", "unchanged since turn 2", 2, "range=lines 1-3/3"))
 
 	got := buf.String()
 	for _, want := range []string{
@@ -160,14 +161,14 @@ func TestPlainRendererSuppressesTransportOverrideProviderDiagnostics(t *testing.
 	var buf bytes.Buffer
 	renderer := NewPlainRenderer(&buf)
 
-	renderer.OnEvent(NewTransportDiagnosticEvent(TransportDiagnosticParams{
+	renderer.OnEvent(evt.NewTransportDiagnosticEvent(evt.TransportDiagnosticParams{
 		Model:          "model-a",
 		ConfiguredType: "configured",
 		EffectiveType:  "effective",
 		MetadataSource: "fallback",
 		Reason:         "override selected",
 	}))
-	renderer.OnEvent(NewProviderDiagnosticEvent(ProviderDiagnosticEvent{
+	renderer.OnEvent(evt.NewProviderDiagnosticEvent(evt.ProviderDiagnosticEvent{
 		Turn:     3,
 		Severity: "warning",
 		Message:  "provider returned transient error, retrying turn in 5s",
@@ -183,7 +184,7 @@ func TestPlainRendererSuppressesTransportOverrideProviderDiagnostics(t *testing.
 }
 
 func TestContextDiagnosticsPayloadCarriesEscalationFields(t *testing.T) {
-	compaction := NewContextDiagnosticsEvent(ContextDiagnosticsEvent{
+	compaction := evt.NewContextDiagnosticsEvent(evt.ContextDiagnosticsEvent{
 		Kind:            "compaction",
 		Scope:           "conversation",
 		Turn:            7,
@@ -192,7 +193,7 @@ func TestContextDiagnosticsPayloadCarriesEscalationFields(t *testing.T) {
 		CompactionCount: 3,
 		RestartGuidance: "restart now in a new session; retained context is likely to be lossy",
 	})
-	sessionHealth := NewContextSessionHealthEvent(ContextSessionHealthParams{
+	sessionHealth := evt.NewContextSessionHealthEvent(evt.ContextSessionHealthParams{
 		Scope:           "conversation",
 		Turn:            7,
 		CompactionCount: 3,
@@ -201,7 +202,7 @@ func TestContextDiagnosticsPayloadCarriesEscalationFields(t *testing.T) {
 		RestartGuidance: "restart now in a new session; retained context is likely to be lossy",
 	})
 
-	compactionPayload, ok := eventPayloadAs[ContextCompactionEvent](compaction)
+	compactionPayload, ok := eventPayloadAs[evt.ContextCompactionEvent](compaction)
 	if !ok {
 		t.Fatalf("payload type = %T, want ContextCompactionEvent", compaction.Payload)
 	}
@@ -218,7 +219,7 @@ func TestContextDiagnosticsPayloadCarriesEscalationFields(t *testing.T) {
 		t.Fatalf("restart guidance = %q, want %q", got, want)
 	}
 
-	sessionPayload, ok := eventPayloadAs[ContextSessionHealthEvent](sessionHealth)
+	sessionPayload, ok := eventPayloadAs[evt.ContextSessionHealthEvent](sessionHealth)
 	if !ok {
 		t.Fatalf("payload type = %T, want ContextSessionHealthEvent", sessionHealth.Payload)
 	}
@@ -242,7 +243,7 @@ func TestPlainRendererWritesAssistantChunksAsSingleTranscriptLine(t *testing.T) 
 
 	renderer.WriteAssistantChunk("Hello")
 	renderer.WriteAssistantChunk(", world")
-	renderer.OnEvent(NewToolCallStartedEvent(1, "read", "call_1", nil))
+	renderer.OnEvent(evt.NewToolCallStartedEvent(1, "read", "call_1", nil))
 
 	got := buf.String()
 	if !strings.Contains(got, "assistant> Hello, world\n") {
@@ -253,7 +254,7 @@ func TestPlainRendererWritesAssistantChunksAsSingleTranscriptLine(t *testing.T) 
 	}
 }
 
-func eventPayloadAs[T any](event Event) (T, bool) {
+func eventPayloadAs[T any](event evt.Event) (T, bool) {
 	payload, ok := event.Payload.(T)
 	return payload, ok
 }
@@ -321,7 +322,7 @@ func TestEventStreamDispatchesToSubscribersAndRenderer(t *testing.T) {
 	stream := NewStream(&buf)
 	stream.Subscribe(collector)
 	stream.Subscribe(renderer)
-	stream.Emit(NewStopReasonEvent(1, "complete", nil))
+	stream.Emit(evt.NewStopReasonEvent(1, "complete", nil))
 
 	if len(collector.events) != 1 {
 		t.Fatalf("collector events = %d, want 1", len(collector.events))
@@ -335,10 +336,10 @@ func TestPlainRendererExecBaseline(t *testing.T) {
 	var buf bytes.Buffer
 	renderer := NewPlainRenderer(&buf)
 
-	renderer.OnEvent(NewUserInputEvent("fix the bug", "exec", nil))
-	renderer.OnEvent(NewAPIRequestEvent("test-model", nil, nil, nil, nil, prompt.ModelTokenBudget{}, 0, 0))
-	renderer.OnEvent(NewAPIResponseEvent(nil, nil, "stop", nil))
-	renderer.OnEvent(NewStopReasonEvent(1, "complete", nil))
+	renderer.OnEvent(evt.NewUserInputEvent("fix the bug", "exec", nil))
+	renderer.OnEvent(evt.NewAPIRequestEvent("test-model", nil, nil, nil, nil, prompt.ModelTokenBudget{}, 0, 0))
+	renderer.OnEvent(evt.NewAPIResponseEvent(nil, nil, "stop", nil))
+	renderer.OnEvent(evt.NewStopReasonEvent(1, "complete", nil))
 
 	const want = "input: mode=exec content=fix the bug\napi: model=test-model\napi: finish=stop\nstatus: run complete after 1 turn\n"
 	if got := buf.String(); got != want {
@@ -350,8 +351,8 @@ func TestPlainRendererFormatsStopBudgetAndCompaction(t *testing.T) {
 	var buf bytes.Buffer
 	renderer := NewPlainRenderer(&buf)
 
-	renderer.OnEvent(NewToolCallStartedEvent(1, "read", "call_1", nil))
-	renderer.OnEvent(NewContextDiagnosticsEvent(ContextDiagnosticsEvent{
+	renderer.OnEvent(evt.NewToolCallStartedEvent(1, "read", "call_1", nil))
+	renderer.OnEvent(evt.NewContextDiagnosticsEvent(evt.ContextDiagnosticsEvent{
 		Kind:               "compaction",
 		Scope:              "conversation",
 		Turn:               2,
@@ -368,8 +369,8 @@ func TestPlainRendererFormatsStopBudgetAndCompaction(t *testing.T) {
 		SummaryTitle:       "compacted conversation history",
 		SummaryBytes:       144,
 	}))
-	renderer.OnEvent(NewStopReasonEvent(2, "max_tokens", nil))
-	renderer.OnEvent(NewContextTokenBudgetEvent("conversation", 2, 1682, 1682, 65536, 3, 70, 16384, 22162, "ok", false))
+	renderer.OnEvent(evt.NewStopReasonEvent(2, "max_tokens", nil))
+	renderer.OnEvent(evt.NewContextTokenBudgetEvent("conversation", 2, 1682, 1682, 65536, 3, 70, 16384, 22162, "ok", false))
 
 	got := buf.String()
 	for _, want := range []string{
@@ -384,10 +385,10 @@ func TestPlainRendererFormatsStopBudgetAndCompaction(t *testing.T) {
 }
 
 type recordingSubscriber struct {
-	events []Event
+	events []evt.Event
 }
 
-func (s *recordingSubscriber) OnEvent(event Event) {
+func (s *recordingSubscriber) OnEvent(event evt.Event) {
 	s.events = append(s.events, event)
 }
 

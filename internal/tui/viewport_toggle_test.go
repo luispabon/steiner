@@ -7,7 +7,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 )
 
 func TestToggleTargetAtTable(t *testing.T) {
@@ -75,7 +75,7 @@ func TestModelMouseQuickSecondClickTogglesAgain(t *testing.T) {
 func TestModelMouseMultiClickNonToggleRowSelects(t *testing.T) {
 	m := newModel(Config{}, nil)
 	m = updateModel(t, m, tea.WindowSizeMsg{Width: 100, Height: 30})
-	m = updateModel(t, m, runtimeEventMsg{Event: output.NewAssistantChunkEventWithSource(1, "select this assistant text", output.ChunkSourceAssistant)})
+	m = updateModel(t, m, runtimeEventMsg{Event: evt.NewAssistantChunkEventWithSource(1, "select this assistant text", evt.ChunkSourceAssistant)})
 	m.syncViewport()
 	left, _ := m.regionXBounds(regionViewport)
 	line := -1

@@ -12,8 +12,8 @@ import (
 
 	sdk "github.com/caelis-labs/acp-go-sdk"
 
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/interactive"
-	"github.com/luispabon/steiner/internal/output"
 )
 
 const handoffTestTimeout = 5 * time.Second
@@ -199,7 +199,7 @@ func TestHandoffBridgeAcceptWithProposedModel(t *testing.T) {
 		return trustSelectedResponse(string(handoffAllowProposedOption)), nil
 	}
 
-	h.bridge.observe(output.NewWorkflowHandoffRequestedEvent("implement", ".steiner/plans/step-9", "Plan approved", ""))
+	h.bridge.observe(evt.NewWorkflowHandoffRequestedEvent("implement", ".steiner/plans/step-9", "Plan approved", ""))
 
 	req := waitHandoffValue(t, h.client.requests, "permission request")
 	if req.SessionId != "sess-handoff" {
@@ -228,10 +228,10 @@ func TestHandoffBridgeAcceptWithProposedModel(t *testing.T) {
 	}
 	assertNoHandoffValue(t, h.trace, "settlement before the workflow_handoff stop reason")
 
-	h.bridge.observe(output.NewStopReasonEvent(1, "end_turn", nil))
+	h.bridge.observe(evt.NewStopReasonEvent(1, "end_turn", nil))
 	assertNoHandoffValue(t, h.trace, "settlement on a non-handoff stop reason")
 
-	h.bridge.observe(output.NewStopReasonEvent(1, "workflow_handoff", nil))
+	h.bridge.observe(evt.NewStopReasonEvent(1, "workflow_handoff", nil))
 	waitHandoffTrace(t, h.trace, "notify:Context cleared, starting /implement")
 	waitHandoffTrace(t, h.trace, "settle")
 	waitHandoffTrace(t, h.trace, "refresh")
@@ -262,7 +262,7 @@ func TestHandoffBridgeAcceptWithCurrentModel(t *testing.T) {
 		return trustSelectedResponse(string(handoffAllowCurrentOption)), nil
 	}
 
-	h.bridge.observe(output.NewWorkflowHandoffRequestedEvent("review", ".steiner/plans/step-9", "ready for review", "Review the implementation"))
+	h.bridge.observe(evt.NewWorkflowHandoffRequestedEvent("review", ".steiner/plans/step-9", "ready for review", "Review the implementation"))
 
 	req := waitHandoffValue(t, h.client.requests, "permission request")
 	assertHandoffOptions(t, req.Options, []handoffOptionWant{
@@ -274,7 +274,7 @@ func TestHandoffBridgeAcceptWithCurrentModel(t *testing.T) {
 	action := waitHandoffValue(t, h.actions, "accept action")
 	assertHandoffDecision(t, action, "accept")
 	waitHandoffTrace(t, h.trace, "handle:accept")
-	h.bridge.observe(output.NewStopReasonEvent(1, "workflow_handoff", nil))
+	h.bridge.observe(evt.NewStopReasonEvent(1, "workflow_handoff", nil))
 	waitHandoffTrace(t, h.trace, "notify:Context cleared, starting /review")
 	waitHandoffTrace(t, h.trace, "settle")
 	waitHandoffTrace(t, h.trace, "refresh")
@@ -412,7 +412,7 @@ func TestHandoffBridgeDeclinesWithoutSettling(t *testing.T) {
 			h.session.current = tt.current
 			h.client.respond = tt.respond
 
-			h.bridge.observe(output.NewWorkflowHandoffRequestedEvent("implement", ".steiner/plans/step-9", "Plan approved", ""))
+			h.bridge.observe(evt.NewWorkflowHandoffRequestedEvent("implement", ".steiner/plans/step-9", "Plan approved", ""))
 
 			action := waitHandoffValue(t, h.actions, "dismiss action")
 			assertHandoffDecision(t, action, "dismiss")
@@ -440,7 +440,7 @@ func TestHandoffBridgeCancelDuringPendingRequestDeclines(t *testing.T) {
 		return sdk.RequestPermissionResponse{}, ctx.Err()
 	}
 
-	h.bridge.observe(output.NewWorkflowHandoffRequestedEvent("implement", ".steiner/plans/step-9", "Plan approved", ""))
+	h.bridge.observe(evt.NewWorkflowHandoffRequestedEvent("implement", ".steiner/plans/step-9", "Plan approved", ""))
 	select {
 	case <-started:
 	case <-time.After(handoffTestTimeout):
@@ -486,7 +486,7 @@ func TestHandoffBridgeBusyHeldUntilSettleCompletes(t *testing.T) {
 		}
 	}
 
-	h.bridge.observe(output.NewWorkflowHandoffRequestedEvent("implement", ".steiner/plans/step-9", "Plan approved", ""))
+	h.bridge.observe(evt.NewWorkflowHandoffRequestedEvent("implement", ".steiner/plans/step-9", "Plan approved", ""))
 	action := waitHandoffValue(t, h.actions, "accept action")
 	assertHandoffDecision(t, action, "accept")
 	waitHandoffTrace(t, h.trace, "handle:accept")
@@ -494,7 +494,7 @@ func TestHandoffBridgeBusyHeldUntilSettleCompletes(t *testing.T) {
 		t.Fatal("busy = false after accept, want true")
 	}
 
-	h.bridge.observe(output.NewStopReasonEvent(1, "workflow_handoff", nil))
+	h.bridge.observe(evt.NewStopReasonEvent(1, "workflow_handoff", nil))
 	waitHandoffTrace(t, h.trace, "notify:Context cleared, starting /implement")
 	waitHandoffTrace(t, h.trace, "settle")
 	select {
@@ -557,11 +557,11 @@ func TestHandoffBridgeSettlementFailuresClearBusy(t *testing.T) {
 				return tt.settleErr
 			}
 
-			h.bridge.observe(output.NewWorkflowHandoffRequestedEvent("implement", ".steiner/plans/step-9", "Plan approved", ""))
+			h.bridge.observe(evt.NewWorkflowHandoffRequestedEvent("implement", ".steiner/plans/step-9", "Plan approved", ""))
 			action := waitHandoffValue(t, h.actions, "accept action")
 			assertHandoffDecision(t, action, "accept")
 			waitHandoffTrace(t, h.trace, "handle:accept")
-			h.bridge.observe(output.NewStopReasonEvent(1, "workflow_handoff", nil))
+			h.bridge.observe(evt.NewStopReasonEvent(1, "workflow_handoff", nil))
 			waitHandoffTrace(t, h.trace, "notify:Context cleared, starting /implement")
 			waitHandoffTrace(t, h.trace, "settle")
 			waitHandoffTrace(t, h.trace, tt.wantNotify)
@@ -583,13 +583,13 @@ func TestHandoffBridgeHandlesPointerPayloads(t *testing.T) {
 	h.client.respond = func(context.Context, sdk.RequestPermissionRequest) (sdk.RequestPermissionResponse, error) {
 		return trustSelectedResponse(string(handoffAllowProposedOption)), nil
 	}
-	requestPayload := output.WorkflowHandoffEvent{
+	requestPayload := evt.WorkflowHandoffEvent{
 		Next:       " review ",
 		Target:     " .steiner/plans/step-9 ",
 		Message:    " ready ",
 		Submission: " Review the implementation ",
 	}
-	h.bridge.observe(output.Event{Type: output.EventTypeWorkflowHandoffRequested, Payload: &requestPayload})
+	h.bridge.observe(evt.Event{Type: evt.EventTypeWorkflowHandoffRequested, Payload: &requestPayload})
 
 	req := waitHandoffValue(t, h.client.requests, "permission request")
 	if req.ToolCall.ToolCallId != "handoff-review" {
@@ -599,8 +599,8 @@ func TestHandoffBridgeHandlesPointerPayloads(t *testing.T) {
 	assertHandoffDecision(t, action, "accept")
 	waitHandoffTrace(t, h.trace, "handle:accept")
 
-	stopPayload := output.StopReasonEvent{Reason: "workflow_handoff", Turn: 1}
-	h.bridge.observe(output.Event{Type: output.EventTypeStopReason, Payload: &stopPayload})
+	stopPayload := evt.StopReasonEvent{Reason: "workflow_handoff", Turn: 1}
+	h.bridge.observe(evt.Event{Type: evt.EventTypeStopReason, Payload: &stopPayload})
 	waitHandoffTrace(t, h.trace, "notify:Context cleared, starting /review")
 	waitHandoffTrace(t, h.trace, "settle")
 	waitHandoffTrace(t, h.trace, "refresh")
@@ -638,7 +638,7 @@ func TestHandoffBridgeCancelBeforeRequestGoroutineRuns(t *testing.T) {
 		return sdk.RequestPermissionResponse{}, ctx.Err()
 	}
 
-	h.bridge.observe(output.NewWorkflowHandoffRequestedEvent("implement", ".steiner/plans/step-9", "Plan approved", ""))
+	h.bridge.observe(evt.NewWorkflowHandoffRequestedEvent("implement", ".steiner/plans/step-9", "Plan approved", ""))
 	select {
 	case <-started:
 	case <-time.After(handoffTestTimeout):
@@ -666,13 +666,13 @@ func TestHandoffBridgeSecondRequestWhileActiveDismisses(t *testing.T) {
 		return sdk.RequestPermissionResponse{}, ctx.Err()
 	}
 
-	h.bridge.observe(output.NewWorkflowHandoffRequestedEvent("implement", ".steiner/plans/step-9", "Plan approved", ""))
+	h.bridge.observe(evt.NewWorkflowHandoffRequestedEvent("implement", ".steiner/plans/step-9", "Plan approved", ""))
 	select {
 	case <-firstSeen:
 	case <-time.After(handoffTestTimeout):
 		t.Fatal("timed out waiting for the first permission request")
 	}
-	h.bridge.observe(output.NewWorkflowHandoffRequestedEvent("review", ".steiner/plans/step-9", "Review", ""))
+	h.bridge.observe(evt.NewWorkflowHandoffRequestedEvent("review", ".steiner/plans/step-9", "Review", ""))
 
 	action := waitHandoffValue(t, h.actions, "dismiss action for the second request")
 	assertHandoffDecision(t, action, "dismiss")
@@ -703,7 +703,7 @@ func TestHandoffBridgeAcceptDispatchErrorDismisses(t *testing.T) {
 		return nil
 	}
 
-	h.bridge.observe(output.NewWorkflowHandoffRequestedEvent("implement", ".steiner/plans/step-9", "Plan approved", ""))
+	h.bridge.observe(evt.NewWorkflowHandoffRequestedEvent("implement", ".steiner/plans/step-9", "Plan approved", ""))
 	if got := waitHandoffValue(t, decisions, "accept decision"); got != handoffDecisionAccept {
 		t.Fatalf("first decision = %q, want %q", got, handoffDecisionAccept)
 	}

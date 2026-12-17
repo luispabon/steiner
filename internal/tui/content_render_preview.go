@@ -7,6 +7,7 @@ import (
 	"charm.land/lipgloss/v2"
 
 	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/toolpreview"
 	"github.com/luispabon/steiner/internal/tui/theme"
 )
 
@@ -102,7 +103,7 @@ func (b *contentBuffer) buildGrepLines(tc *toolCallSegment) []string {
 
 // emptyGrepMessage describes an empty grep page. A page past the last result
 // still reports the search's match total, so it is not "no matches found".
-func emptyGrepMessage(preview output.ToolPreview) string {
+func emptyGrepMessage(preview toolpreview.Preview) string {
 	if preview.TotalMatches > 0 {
 		return "no results at this offset"
 	}
@@ -115,7 +116,7 @@ func emptyGrepMessage(preview output.ToolPreview) string {
 // grepScanSuffix describes what a grep search traversed and marks the result
 // partial when entries were skipped. It returns "" for results saved before the
 // counters existed, so a legacy result keeps its old summary.
-func grepScanSuffix(scan *output.ToolPreviewGrepScan) string {
+func grepScanSuffix(scan *toolpreview.GrepScan) string {
 	if scan == nil {
 		return ""
 	}
@@ -138,7 +139,7 @@ func grepScanSuffix(scan *output.ToolPreviewGrepScan) string {
 
 // grepNoCandidates reports whether the search matched against no file at all
 // and skipped entries instead, which "no matches found" would misdescribe.
-func grepNoCandidates(scan *output.ToolPreviewGrepScan) bool {
+func grepNoCandidates(scan *toolpreview.GrepScan) bool {
 	if scan == nil {
 		return false
 	}
@@ -149,7 +150,7 @@ func grepNoCandidates(scan *output.ToolPreviewGrepScan) bool {
 // buildGrepResultLines renders a grep-mode summary header followed by
 // per-file lines produced by renderFile, with a shared "no matches
 // found"/"more available" wrapping for all grep output modes.
-func (b *contentBuffer) buildGrepResultLines(tc *toolCallSegment, summary string, renderFile func(output.ToolPreviewGrepFile) []string) []string {
+func (b *contentBuffer) buildGrepResultLines(tc *toolCallSegment, summary string, renderFile func(toolpreview.GrepFile) []string) []string {
 	summary += grepScanSuffix(tc.toolPreview.GrepScan)
 	if tc.toolPreview.NextOffset > 0 {
 		summary += " · more available"
@@ -183,7 +184,7 @@ func (b *contentBuffer) buildGrepFileLines(tc *toolCallSegment) []string {
 	}
 	renderTarget := *tc
 	renderTarget.toolPreview = preview
-	return b.buildGrepResultLines(&renderTarget, summary, func(file output.ToolPreviewGrepFile) []string {
+	return b.buildGrepResultLines(&renderTarget, summary, func(file toolpreview.GrepFile) []string {
 		return []string{b.toolTagStyle("grep").Render(file.Path)}
 	})
 }
@@ -203,7 +204,7 @@ func (b *contentBuffer) buildGrepCountLines(tc *toolCallSegment) []string {
 	}
 	renderTarget := *tc
 	renderTarget.toolPreview = preview
-	return b.buildGrepResultLines(&renderTarget, summary, func(file output.ToolPreviewGrepFile) []string {
+	return b.buildGrepResultLines(&renderTarget, summary, func(file toolpreview.GrepFile) []string {
 		return []string{b.toolTagStyle("grep").Render(fmt.Sprintf("%s:%d", file.Path, file.Count))}
 	})
 }
@@ -216,7 +217,7 @@ func (b *contentBuffer) buildGrepContentLines(tc *toolCallSegment) []string {
 	if tc.toolPreview.Matches > 0 {
 		summary += fmt.Sprintf(" · %d matches", tc.toolPreview.Matches)
 	}
-	return b.buildGrepResultLines(tc, summary, func(file output.ToolPreviewGrepFile) []string {
+	return b.buildGrepResultLines(tc, summary, func(file toolpreview.GrepFile) []string {
 		lines := []string{b.toolTagStyle("grep").Render("## " + file.Path)}
 		for _, match := range file.Matches {
 			if match.LineNumber > 0 {
@@ -316,13 +317,13 @@ func (b *contentBuffer) buildFetchURLLines(tc *toolCallSegment, width int) []str
 
 func (b *contentBuffer) previewDocument(tc *toolCallSegment) output.PreviewDocument {
 	switch tc.toolPreview.Kind {
-	case output.ToolPreviewKindReadFile:
+	case toolpreview.KindReadFile:
 		doc := output.FormatFilePreview(tc.toolPreview.Path, tc.toolPreview.Contents)
 		doc.StartLine = tc.toolPreview.StartLine
 		return doc
-	case output.ToolPreviewKindFetchURL:
+	case toolpreview.KindFetchURL:
 		return output.FormatFilePreviewWithLanguage(tc.toolPreview.Path, tc.toolPreview.Language, tc.toolPreview.Contents)
-	case output.ToolPreviewKindWebSearch:
+	case toolpreview.KindWebSearch:
 		return output.FormatFilePreviewWithLanguage(tc.toolPreview.Path, tc.toolPreview.Language, tc.toolPreview.Contents)
 	default:
 		return output.PreviewDocument{}
@@ -334,7 +335,7 @@ func (b *contentBuffer) renderFileCaption(tc *toolCallSegment, doc output.Previe
 	if useRange {
 		return b.styles.FgDim.Render(buildOffsetCaption(doc, label))
 	}
-	if tc.toolPreview.Kind == output.ToolPreviewKindWebSearch {
+	if tc.toolPreview.Kind == toolpreview.KindWebSearch {
 		return b.styles.FgDim.Render(label)
 	}
 	lineCount := previewContentLineCount(doc)
@@ -346,7 +347,7 @@ func (b *contentBuffer) renderFileCaption(tc *toolCallSegment, doc output.Previe
 
 func computeFilePreviewLabel(tc *toolCallSegment, doc output.PreviewDocument) (label string, useRange bool) {
 	switch tc.toolPreview.Kind {
-	case output.ToolPreviewKindReadFile:
+	case toolpreview.KindReadFile:
 		label = "read file preview"
 		if doc.Language != "" && doc.Language != "plain" {
 			label += " · " + doc.Language
@@ -354,12 +355,12 @@ func computeFilePreviewLabel(tc *toolCallSegment, doc output.PreviewDocument) (l
 		if doc.StartLine > 1 {
 			useRange = true
 		}
-	case output.ToolPreviewKindFetchURL:
+	case toolpreview.KindFetchURL:
 		label = "fetched page preview"
 		if doc.Language != "" && doc.Language != "plain" {
 			label += " · " + doc.Language
 		}
-	case output.ToolPreviewKindWebSearch:
+	case toolpreview.KindWebSearch:
 		if tc.toolPreview.Returned >= 0 {
 			label = fmt.Sprintf("search results - %d results", tc.toolPreview.Returned)
 		} else {

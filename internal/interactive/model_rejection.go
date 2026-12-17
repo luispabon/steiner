@@ -6,7 +6,7 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/provider"
 )
 
@@ -74,7 +74,7 @@ func (s *Session) emitModelRejectionGuidance(err error) {
 	if suffix == "" {
 		return
 	}
-	s.events.Emit(output.NewConfigWarningEvent(strings.TrimSpace(suffix)))
+	s.events.Emit(evt.NewConfigWarningEvent(strings.TrimSpace(suffix)))
 }
 
 // modelRejectionSuffix returns the guidance sentence for err, prefixed with a

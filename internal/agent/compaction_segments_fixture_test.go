@@ -14,7 +14,7 @@ import (
 	"testing"
 
 	"github.com/luispabon/steiner/internal/config"
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/prompt"
 	"github.com/luispabon/steiner/internal/provider"
 )
@@ -222,7 +222,7 @@ func fixtureRunConversation(t *testing.T, policy config.SegmentedCompactionPolic
 		SegmentedCompaction: policy,
 		CompactionLogPath:   logPath,
 		HistoryArchive:      archive,
-		Events:              output.NoopSink{},
+		Events:              evt.NoopSink{},
 		ContextManager:      NewContextStateManager(),
 	}
 	// Main turns and summarizer calls both carry the session system preamble

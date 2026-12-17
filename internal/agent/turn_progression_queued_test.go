@@ -7,28 +7,28 @@ import (
 	"testing"
 	"time"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/prompt"
 	"github.com/luispabon/steiner/internal/provider"
 )
 
 type eventRecorder struct {
 	mu     sync.Mutex
-	events []output.Event
+	events []evt.Event
 }
 
-func (r *eventRecorder) sink() output.EventSink {
-	return output.SinkFunc(func(event output.Event) {
+func (r *eventRecorder) sink() evt.EventSink {
+	return evt.SinkFunc(func(event evt.Event) {
 		r.mu.Lock()
 		r.events = append(r.events, event)
 		r.mu.Unlock()
 	})
 }
 
-func (r *eventRecorder) snapshot() []output.Event {
+func (r *eventRecorder) snapshot() []evt.Event {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return append([]output.Event(nil), r.events...)
+	return append([]evt.Event(nil), r.events...)
 }
 
 func delegationClassifier(names ...string) func(string) ParallelClass {
@@ -44,7 +44,7 @@ func delegationClassifier(names ...string) func(string) ParallelClass {
 	}
 }
 
-func eventIndexes(events []output.Event, eventType string) []int {
+func eventIndexes(events []evt.Event, eventType string) []int {
 	var idx []int
 	for i, event := range events {
 		if event.Type == eventType {
@@ -54,10 +54,10 @@ func eventIndexes(events []output.Event, eventType string) []int {
 	return idx
 }
 
-func queuedCallIDs(events []output.Event) []string {
+func queuedCallIDs(events []evt.Event) []string {
 	var ids []string
 	for _, event := range events {
-		payload, ok := event.Payload.(output.ToolCallQueuedEvent)
+		payload, ok := event.Payload.(evt.ToolCallQueuedEvent)
 		if !ok {
 			continue
 		}
@@ -66,10 +66,10 @@ func queuedCallIDs(events []output.Event) []string {
 	return ids
 }
 
-func finishedPayloads(events []output.Event) map[string]output.ToolCallFinishedEvent {
-	out := map[string]output.ToolCallFinishedEvent{}
+func finishedPayloads(events []evt.Event) map[string]evt.ToolCallFinishedEvent {
+	out := map[string]evt.ToolCallFinishedEvent{}
 	for _, event := range events {
-		payload, ok := event.Payload.(output.ToolCallFinishedEvent)
+		payload, ok := event.Payload.(evt.ToolCallFinishedEvent)
 		if !ok {
 			continue
 		}
@@ -96,15 +96,15 @@ func TestExecuteToolCalls_QueuesAllDelegationCallsBeforeDispatch(t *testing.T) {
 	if len(queued) != 2 || queued[0] != "code" || queued[1] != "sub_agent" {
 		t.Fatalf("queued calls = %v, want [code sub_agent] (regular tools must not queue)", queued)
 	}
-	queuedIdx := eventIndexes(events, output.EventTypeToolCallQueued)
-	startedIdx := eventIndexes(events, output.EventTypeToolCallStarted)
+	queuedIdx := eventIndexes(events, evt.EventTypeToolCallQueued)
+	startedIdx := eventIndexes(events, evt.EventTypeToolCallStarted)
 	if len(startedIdx) != 3 {
 		t.Fatalf("started events = %d, want 3", len(startedIdx))
 	}
 	if queuedIdx[len(queuedIdx)-1] > startedIdx[0] {
 		t.Fatalf("queued event at %d emitted after first start at %d, want all queued first", queuedIdx[len(queuedIdx)-1], startedIdx[0])
 	}
-	if got := len(eventIndexes(events, output.EventTypeToolCallFinished)); got != 3 {
+	if got := len(eventIndexes(events, evt.EventTypeToolCallFinished)); got != 3 {
 		t.Fatalf("finished events = %d, want 3", got)
 	}
 }
@@ -125,8 +125,8 @@ func TestExecuteToolCalls_QueuesSerialDelegationFallback(t *testing.T) {
 	if queued := queuedCallIDs(events); len(queued) != 3 {
 		t.Fatalf("queued calls = %v, want 3 (serial fallback must still show every waiting call)", queued)
 	}
-	queuedIdx := eventIndexes(events, output.EventTypeToolCallQueued)
-	startedIdx := eventIndexes(events, output.EventTypeToolCallStarted)
+	queuedIdx := eventIndexes(events, evt.EventTypeToolCallQueued)
+	startedIdx := eventIndexes(events, evt.EventTypeToolCallStarted)
 	if len(startedIdx) != 3 {
 		t.Fatalf("started events = %d, want 3", len(startedIdx))
 	}
@@ -175,7 +175,7 @@ func TestExecuteToolCalls_QueuedCallNotDispatchedGetsFinishedError(t *testing.T)
 	if len(queued) != 2 || queued[0] != "c1" || queued[1] != "c2" {
 		t.Fatalf("queued calls = %v, want [c1 c2]", queued)
 	}
-	started := eventIndexes(events, output.EventTypeToolCallStarted)
+	started := eventIndexes(events, evt.EventTypeToolCallStarted)
 	if len(started) != 1 {
 		t.Fatalf("started events = %d, want 1 (only the dispatched call)", len(started))
 	}
@@ -190,11 +190,11 @@ func TestExecuteToolCalls_QueuedCallNotDispatchedGetsFinishedError(t *testing.T)
 	c2FinishedIdx, stopIdx := -1, -1
 	for i, event := range events {
 		switch payload := event.Payload.(type) {
-		case output.ToolCallFinishedEvent:
+		case evt.ToolCallFinishedEvent:
 			if payload.CallID == "c2" {
 				c2FinishedIdx = i
 			}
-		case output.StopReasonEvent:
+		case evt.StopReasonEvent:
 			stopIdx = i
 		}
 	}

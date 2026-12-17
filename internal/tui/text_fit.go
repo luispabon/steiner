@@ -7,7 +7,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 	"github.com/mattn/go-runewidth"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/toolpreview"
 )
 
 func truncateRunes(text string, width int) string {
@@ -25,7 +25,7 @@ var singleLineReplacer = strings.NewReplacer("\n", " ", "\t", " ")
 // must stay on one line. Newlines and tabs become spaces so they cannot start a
 // new row or shift the row-to-target mapping. Stored text is not changed.
 func singleLineDisplayText(text string) string {
-	sanitized := output.SanitizeDisplayText(text)
+	sanitized := toolpreview.SanitizeDisplayText(text)
 	if !strings.ContainsAny(sanitized, "\n\t") {
 		return sanitized
 	}
@@ -37,7 +37,7 @@ func singleLineDisplayText(text string) string {
 // controls (CR, VT, U+2028) still separate words. Text directly adjacent to a removed sequence is
 // joined: "ab\x1b[0mcd" becomes "abcd".
 func normalizedDisplayText(text string) string {
-	return normalizeDelegationText(output.SanitizeDisplayText(normalizeDelegationText(text)))
+	return normalizeDelegationText(toolpreview.SanitizeDisplayText(normalizeDelegationText(text)))
 }
 
 func truncateOverlayText(text string, width int) string {

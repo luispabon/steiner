@@ -4,7 +4,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 )
 
 // TestRetainDiagnosticEventsConcurrentEmit proves the retained-diagnostics
@@ -13,7 +13,7 @@ import (
 func TestRetainDiagnosticEventsConcurrentEmit(t *testing.T) {
 	t.Parallel()
 
-	events, diagnostics := retainDiagnosticEvents(output.SinkFunc(func(output.Event) {}))
+	events, diagnostics := retainDiagnosticEvents(evt.SinkFunc(func(evt.Event) {}))
 
 	const goroutines = 8
 	const perGoroutine = 50
@@ -24,8 +24,8 @@ func TestRetainDiagnosticEventsConcurrentEmit(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			for i := 0; i < perGoroutine; i++ {
-				events.Emit(output.NewStopReasonEvent(i, "concurrent", nil))
-				events.Emit(output.NewModeChangedEvent("build"))
+				events.Emit(evt.NewStopReasonEvent(i, "concurrent", nil))
+				events.Emit(evt.NewModeChangedEvent("build"))
 			}
 		}()
 	}
@@ -35,8 +35,8 @@ func TestRetainDiagnosticEventsConcurrentEmit(t *testing.T) {
 		t.Fatalf("retained diagnostics = %d, want %d", got, want)
 	}
 	for i, event := range *diagnostics {
-		if event.Type != output.EventTypeStopReason {
-			t.Fatalf("retained[%d].Type = %q, want %q", i, event.Type, output.EventTypeStopReason)
+		if event.Type != evt.EventTypeStopReason {
+			t.Fatalf("retained[%d].Type = %q, want %q", i, event.Type, evt.EventTypeStopReason)
 		}
 	}
 }

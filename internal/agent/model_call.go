@@ -8,7 +8,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/prompt"
 	"github.com/luispabon/steiner/internal/provider"
 	"github.com/luispabon/steiner/internal/usagestats"
@@ -84,7 +84,7 @@ func shouldStripImages(vision *bool, modelAlias string, capabilities *VisionCapa
 	return vision != nil && !*vision
 }
 
-func stripImagesIfVisionDisabled(vision *bool, messages []provider.Message, modelAlias string, turn int, events output.EventSink, capabilities *VisionCapabilities) ([]provider.Message, bool) {
+func stripImagesIfVisionDisabled(vision *bool, messages []provider.Message, modelAlias string, turn int, events evt.EventSink, capabilities *VisionCapabilities) ([]provider.Message, bool) {
 	if !shouldStripImages(vision, modelAlias, capabilities) || !requestHasImages(messages) {
 		return messages, false
 	}
@@ -96,17 +96,17 @@ func stripImagesIfVisionDisabled(vision *bool, messages []provider.Message, mode
 		}
 		stripped[i].Images = nil
 	}
-	emitEvent(events, output.NewProviderDiagnosticEvent(output.ProviderDiagnosticEvent{
+	emitEvent(events, evt.NewProviderDiagnosticEvent(evt.ProviderDiagnosticEvent{
 		Turn: turn, Severity: "warning", Kind: "vision_disabled",
 		Message: fmt.Sprintf("model %s does not support vision; image attachments stripped from request", modelAlias),
 	}))
 	return stripped, true
 }
 
-func newAPIRequestEvent(model string, messages []provider.Message, tools []provider.ToolSpec, maxTokens *int, blocks []prompt.ContextBlock, budget prompt.ModelTokenBudget, estimatedPromptTokens, rawPromptTokens int, isCompaction bool) output.Event {
-	event := output.NewAPIRequestEvent(model, messages, tools, maxTokens, blocks, budget, estimatedPromptTokens, rawPromptTokens)
+func newAPIRequestEvent(model string, messages []provider.Message, tools []provider.ToolSpec, maxTokens *int, blocks []prompt.ContextBlock, budget prompt.ModelTokenBudget, estimatedPromptTokens, rawPromptTokens int, isCompaction bool) evt.Event {
+	event := evt.NewAPIRequestEvent(model, messages, tools, maxTokens, blocks, budget, estimatedPromptTokens, rawPromptTokens)
 	if isCompaction {
-		event = output.WithAPIRequestKind(event, output.APIRequestKindCompaction)
+		event = evt.WithAPIRequestKind(event, evt.APIRequestKindCompaction)
 	}
 	return event
 }
@@ -142,7 +142,7 @@ func fitChatRequest(ctx context.Context, req provider.ChatRequest, budget prompt
 	return prompt.RequestTokenBudget{}, estimate.Tokens, estimate.RawTokens, nil
 }
 
-func executeChatRequestWithOptions(ctx context.Context, prov provider.Provider, turn int, req provider.ChatRequest, budget prompt.ModelTokenBudget, events output.EventSink, blocks []prompt.ContextBlock, isCompaction bool, streamingPreferred bool, skipNonStream *bool, opts chatExecOptions, onIssue func([]provider.Message)) (provider.ChatResponse, time.Time, error) {
+func executeChatRequestWithOptions(ctx context.Context, prov provider.Provider, turn int, req provider.ChatRequest, budget prompt.ModelTokenBudget, events evt.EventSink, blocks []prompt.ContextBlock, isCompaction bool, streamingPreferred bool, skipNonStream *bool, opts chatExecOptions, onIssue func([]provider.Message)) (provider.ChatResponse, time.Time, error) {
 	fit, estimatedPromptTokens, rawPromptTokens, err := fitChatRequest(ctx, req, budget, isCompaction, opts)
 	if err != nil {
 		return provider.ChatResponse{}, time.Time{}, err
@@ -160,7 +160,7 @@ func executeChatRequestWithOptions(ctx context.Context, prov provider.Provider, 
 		onIssue(req.Messages)
 	}
 	requestID := newRequestID()
-	emitEvent(events, output.WithAPICallIdentity(newAPIRequestEvent(req.Model, req.Messages, req.Tools, req.MaxTokens, blocks, budget, estimatedPromptTokens, rawPromptTokens, isCompaction), turn, requestID))
+	emitEvent(events, evt.WithAPICallIdentity(newAPIRequestEvent(req.Model, req.Messages, req.Tools, req.MaxTokens, blocks, budget, estimatedPromptTokens, rawPromptTokens, isCompaction), turn, requestID))
 	if !streamingPreferred && (skipNonStream == nil || !*skipNonStream) {
 		opts.observeSend(req, false)
 		response, done, err := tryNonStreamFirst(ctx, prov, turn, req, requestID, events, skipNonStream)
@@ -172,21 +172,21 @@ func executeChatRequestWithOptions(ctx context.Context, prov provider.Provider, 
 	stream, err := prov.StreamChatCompletion(ctx, req)
 	if err == nil {
 		var firstChunkTime time.Time
-		response, streamErr := consumeModelStream(ctx, events, turn, stream, output.ChunkSourceAssistant, &firstChunkTime)
+		response, streamErr := consumeModelStream(ctx, events, turn, stream, evt.ChunkSourceAssistant, &firstChunkTime)
 		if streamErr != nil {
-			emitEvent(events, output.WithAPICallIdentity(output.NewAPIResponseEvent(nil, nil, "", streamErr), turn, requestID))
+			emitEvent(events, evt.WithAPICallIdentity(evt.NewAPIResponseEvent(nil, nil, "", streamErr), turn, requestID))
 			return response, firstChunkTime, streamErr
 		}
-		emitEvent(events, output.WithAPICallIdentity(output.NewAPIResponseEvent(response.Message, response.Usage, response.FinishReason, nil), turn, requestID))
+		emitEvent(events, evt.WithAPICallIdentity(evt.NewAPIResponseEvent(response.Message, response.Usage, response.FinishReason, nil), turn, requestID))
 		return response, firstChunkTime, nil
 	}
 	if _, ok := provider.AsUsageLimit(err); ok {
-		emitEvent(events, output.WithAPICallIdentity(output.NewAPIResponseEvent(nil, nil, "", err), turn, requestID))
+		emitEvent(events, evt.WithAPICallIdentity(evt.NewAPIResponseEvent(nil, nil, "", err), turn, requestID))
 		return provider.ChatResponse{}, time.Time{}, err
 	}
 	opts.observeSend(req, false)
 	response, chatErr := prov.ChatCompletion(ctx, req)
-	emitEvent(events, output.WithAPICallIdentity(output.NewAPIResponseEvent(response.Message, response.Usage, response.FinishReason, chatErr), turn, requestID))
+	emitEvent(events, evt.WithAPICallIdentity(evt.NewAPIResponseEvent(response.Message, response.Usage, response.FinishReason, chatErr), turn, requestID))
 	if chatErr != nil {
 		return provider.ChatResponse{}, time.Time{}, chatErr
 	}
@@ -197,31 +197,31 @@ func executeChatRequestWithOptions(ctx context.Context, prov provider.Provider, 
 // emitResponseWarnings reports the diagnostic warnings a non-streaming call
 // could not deliver as chunks. A streaming caller reads them from
 // ChatChunk.Diagnostic instead.
-func emitResponseWarnings(events output.EventSink, turn int, response provider.ChatResponse) {
+func emitResponseWarnings(events evt.EventSink, turn int, response provider.ChatResponse) {
 	for _, warning := range response.Warnings {
-		emitEvent(events, output.NewProviderDiagnosticEvent(output.ProviderDiagnosticEvent{Turn: turn, Severity: "warning", Message: warning}))
+		emitEvent(events, evt.NewProviderDiagnosticEvent(evt.ProviderDiagnosticEvent{Turn: turn, Severity: "warning", Message: warning}))
 	}
 }
 
-func tryNonStreamFirst(ctx context.Context, prov provider.Provider, turn int, req provider.ChatRequest, requestID string, events output.EventSink, skipNonStream *bool) (provider.ChatResponse, bool, error) {
+func tryNonStreamFirst(ctx context.Context, prov provider.Provider, turn int, req provider.ChatRequest, requestID string, events evt.EventSink, skipNonStream *bool) (provider.ChatResponse, bool, error) {
 	response, chatErr := prov.ChatCompletion(ctx, req)
 	if chatErr == nil {
-		emitEvent(events, output.WithAPICallIdentity(output.NewAPIResponseEvent(response.Message, response.Usage, response.FinishReason, nil), turn, requestID))
+		emitEvent(events, evt.WithAPICallIdentity(evt.NewAPIResponseEvent(response.Message, response.Usage, response.FinishReason, nil), turn, requestID))
 		emitResponseWarnings(events, turn, response)
 		return response, true, nil
 	}
 	if _, ok := provider.AsUsageLimit(chatErr); ok {
-		emitEvent(events, output.WithAPICallIdentity(output.NewAPIResponseEvent(nil, nil, "", chatErr), turn, requestID))
+		emitEvent(events, evt.WithAPICallIdentity(evt.NewAPIResponseEvent(nil, nil, "", chatErr), turn, requestID))
 		return provider.ChatResponse{}, true, chatErr
 	}
 	if IsStreamRequiredError(chatErr) {
 		if skipNonStream != nil {
 			*skipNonStream = true
 		}
-		emitEvent(events, output.NewProviderDiagnosticEvent(output.ProviderDiagnosticEvent{Turn: turn, Severity: "warning", Kind: "stream_required", Message: fmt.Sprintf("model requires streaming; non-stream requests will be skipped in subsequent turns: %v", chatErr)}))
+		emitEvent(events, evt.NewProviderDiagnosticEvent(evt.ProviderDiagnosticEvent{Turn: turn, Severity: "warning", Kind: "stream_required", Message: fmt.Sprintf("model requires streaming; non-stream requests will be skipped in subsequent turns: %v", chatErr)}))
 	}
 	if provider.IsStatefulTranscript(prov) {
-		emitEvent(events, output.WithAPICallIdentity(output.NewAPIResponseEvent(nil, nil, "", chatErr), turn, requestID))
+		emitEvent(events, evt.WithAPICallIdentity(evt.NewAPIResponseEvent(nil, nil, "", chatErr), turn, requestID))
 		return provider.ChatResponse{}, true, chatErr
 	}
 	return provider.ChatResponse{}, false, nil
@@ -290,7 +290,7 @@ func completeModelCallWithOptions(ctx context.Context, req RunRequest, turn int,
 		// A user image delivery must not degrade to a text-only retry.
 		return provider.ChatResponse{}, time.Time{}, fmt.Errorf("model %s rejected required image attachments: %w: %w", req.ResolvedModel.Alias, err, ErrImagesRequired)
 	}
-	emitEvent(req.Events, output.NewProviderDiagnosticEvent(output.ProviderDiagnosticEvent{Turn: turn, Severity: "warning", Kind: "vision_fallback", Message: fmt.Sprintf("model %s rejected image attachments with HTTP 400; retrying once without images", req.ResolvedModel.Alias)}))
+	emitEvent(req.Events, evt.NewProviderDiagnosticEvent(evt.ProviderDiagnosticEvent{Turn: turn, Severity: "warning", Kind: "vision_fallback", Message: fmt.Sprintf("model %s rejected image attachments with HTTP 400; retrying once without images", req.ResolvedModel.Alias)}))
 	chatRequest.Messages = imagesWithoutData(chatRequest.Messages)
 	retryResp, retryFirst, retryErr := executeChatRequestWithOptions(ctx, req.Provider, turn, chatRequest, budget, req.Events, blocks, false, req.StreamingPreferred, skipNonStream, chatExecOptions{onSend: sendHook}, onIssue)
 	if retryErr == nil {
@@ -322,7 +322,7 @@ func latchVisionIncapable(req RunRequest, turn int) bool {
 		if !req.VisionCapabilities.SubAgentConfigured() {
 			disposition = "stripped"
 		}
-		emitEvent(req.Events, output.NewProviderDiagnosticEvent(output.ProviderDiagnosticEvent{Turn: turn, Severity: "info", Kind: "vision_discovery", Message: fmt.Sprintf("model %s cannot view images; images will be %s", req.ResolvedModel.Alias, disposition)}))
+		emitEvent(req.Events, evt.NewProviderDiagnosticEvent(evt.ProviderDiagnosticEvent{Turn: turn, Severity: "info", Kind: "vision_discovery", Message: fmt.Sprintf("model %s cannot view images; images will be %s", req.ResolvedModel.Alias, disposition)}))
 	}
 	return true
 }

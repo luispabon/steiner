@@ -8,7 +8,7 @@ import (
 	"log/slog"
 	"strconv"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/tool"
 )
 
@@ -93,7 +93,7 @@ func (p *turnProgressor) notifyVisionDiscovery(vc *VisionCapabilities, alias str
 	if !vc.SubAgentConfigured() {
 		disposition = "stripped"
 	}
-	emitEvent(p.request.Events, output.NewProviderDiagnosticEvent(output.ProviderDiagnosticEvent{
+	emitEvent(p.request.Events, evt.NewProviderDiagnosticEvent(evt.ProviderDiagnosticEvent{
 		Severity: "info",
 		Kind:     "vision_discovery",
 		Message:  fmt.Sprintf("model %s cannot view images; images will be %s", alias, disposition),
@@ -221,7 +221,7 @@ func (p *turnProgressor) processImagesInMessage(ctx context.Context, msg *Messag
 		if subAgentConfigured {
 			if err := p.routeImageToVision(ctx, msg, &newImages[j], originalContent); err != nil {
 				slog.Error("vision routing failed", "image_id", newImages[j].ID, "error", err)
-				emitEvent(p.request.Events, output.NewProviderDiagnosticEvent(output.ProviderDiagnosticEvent{
+				emitEvent(p.request.Events, evt.NewProviderDiagnosticEvent(evt.ProviderDiagnosticEvent{
 					Severity: "warn",
 					Kind:     "vision_routing_failed",
 					Message:  fmt.Sprintf("image %s routing failed: %s", newImages[j].ID, err),
@@ -277,7 +277,7 @@ func (p *turnProgressor) routeImageToVision(ctx context.Context, msg *Message, i
 	args := VisionRoutingArgs(img.ID, originalContent)
 	callID := fmt.Sprintf("vision-auto-%s", img.ID)
 
-	emitEvent(p.request.Events, output.NewToolCallStartedEvent(0, "sub_agent", callID, args))
+	emitEvent(p.request.Events, evt.NewToolCallStartedEvent(0, "sub_agent", callID, args))
 
 	ctx = tool.WithCallDiagnostics(ctx, tool.CallDiagnostics{Turn: 0, Model: p.request.ResolvedModel.BackendModelID})
 	raw, err := p.request.Executor.Execute(ctx, "sub_agent", callID, args)
@@ -303,7 +303,7 @@ func (p *turnProgressor) routeImageToVision(ctx context.Context, msg *Message, i
 		Output string `json:"output"`
 	}
 	if err := json.Unmarshal([]byte(env.Content), &result); err != nil {
-		emitEvent(p.request.Events, output.NewToolCallFinishedEvent(0, "sub_agent", callID, "", err))
+		emitEvent(p.request.Events, evt.NewToolCallFinishedEvent(0, "sub_agent", callID, "", err))
 		return fmt.Errorf("unmarshal vision result: %w", err)
 	}
 
@@ -335,9 +335,9 @@ func (p *turnProgressor) routeImageToVision(ctx context.Context, msg *Message, i
 
 	img.Data = ""
 
-	emitEvent(p.request.Events, output.NewToolCallFinishedEvent(0, "sub_agent", callID, env.Content, nil))
+	emitEvent(p.request.Events, evt.NewToolCallFinishedEvent(0, "sub_agent", callID, env.Content, nil))
 
-	emitEvent(p.request.Events, output.NewProviderDiagnosticEvent(output.ProviderDiagnosticEvent{
+	emitEvent(p.request.Events, evt.NewProviderDiagnosticEvent(evt.ProviderDiagnosticEvent{
 		Severity: "info",
 		Kind:     "vision_routed",
 		Message:  fmt.Sprintf("image %s routed to vision assistant: %s", img.ID, truncateForLog(result.Output, 200)),
@@ -349,7 +349,7 @@ func (p *turnProgressor) routeImageToVision(ctx context.Context, msg *Message, i
 // failVisionCall emits a finished event for the failed vision call and
 // returns the wrapped error.
 func (p *turnProgressor) failVisionCall(callID string, err error) error {
-	emitEvent(p.request.Events, output.NewToolCallFinishedEvent(0, "sub_agent", callID, "", err))
+	emitEvent(p.request.Events, evt.NewToolCallFinishedEvent(0, "sub_agent", callID, "", err))
 	return fmt.Errorf("vision call: %w", err)
 }
 

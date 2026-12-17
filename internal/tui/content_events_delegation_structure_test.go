@@ -4,7 +4,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 )
 
 func TestDelegationStructureRewriteRemapsLocatorsAndInvalidatesCaches(t *testing.T) {
@@ -205,7 +205,7 @@ func TestDelegationRegroupPreservesInterleavedStreamAndSegmentOrder(t *testing.T
 	second := &delegationDisplayState{parentCallID: "second"}
 	tool := &toolCallSegment{callID: "tool"}
 	unknown := contentSegment{kind: segmentStatus, text: "unknown"}
-	thinking := contentSegment{kind: segmentThinkingBlock, thinkData: &thinkingBlockData{body: "thinking text", source: output.ChunkSourceAssistant}}
+	thinking := contentSegment{kind: segmentThinkingBlock, thinkData: &thinkingBlockData{body: "thinking text", source: evt.ChunkSourceAssistant}}
 	b := &contentBuffer{
 		segments: []contentSegment{
 			{kind: segmentDelegation, delegData: first},
@@ -214,21 +214,21 @@ func TestDelegationRegroupPreservesInterleavedStreamAndSegmentOrder(t *testing.T
 			thinking,
 			{kind: segmentDelegation, delegData: second},
 		},
-		streamBuffer: "live answer", streaming: true, streamingPhase: "answer", streamingSource: output.ChunkSourceAssistant,
+		streamBuffer: "live answer", streaming: true, streamingPhase: "answer", streamingSource: evt.ChunkSourceAssistant,
 	}
 	acceptDelegationCard(b, "first", "batch", "g")
 	acceptDelegationCard(b, "second", "batch", "g")
-	if len(b.segments) != 4 || b.segments[0].kind != segmentDelegationGroup || len(b.segments[0].delegGroupData.entries) != 2 || b.segments[0].delegGroupData.entries[0] != first || b.segments[0].delegGroupData.entries[1] != second || b.segments[1].toolData != tool || b.segments[2].text != "unknown" || b.segments[3].thinkData != thinking.thinkData || b.segments[3].thinkData.body != "thinking text" || b.segments[3].thinkData.source != output.ChunkSourceAssistant {
+	if len(b.segments) != 4 || b.segments[0].kind != segmentDelegationGroup || len(b.segments[0].delegGroupData.entries) != 2 || b.segments[0].delegGroupData.entries[0] != first || b.segments[0].delegGroupData.entries[1] != second || b.segments[1].toolData != tool || b.segments[2].text != "unknown" || b.segments[3].thinkData != thinking.thinkData || b.segments[3].thinkData.body != "thinking text" || b.segments[3].thinkData.source != evt.ChunkSourceAssistant {
 		t.Fatalf("intervening segment order changed: %#v", b.segments)
 	}
-	if !b.streaming || b.streamingPhase != "answer" || b.streamingSource != output.ChunkSourceAssistant || b.streamBuffer != "live answer" {
+	if !b.streaming || b.streamingPhase != "answer" || b.streamingSource != evt.ChunkSourceAssistant || b.streamBuffer != "live answer" {
 		t.Fatalf("live stream changed during structure rewrite: streaming=%v phase=%q source=%q buffer=%q", b.streaming, b.streamingPhase, b.streamingSource, b.streamBuffer)
 	}
 }
 
 func acceptDelegationCard(b *contentBuffer, callID, batchID, group string) {
 	openParentCard(b, callID)
-	b.appendDelegationAcceptedEvent(output.NewDelegationAcceptedEvent(output.DelegationOccurrence{CallID: callID, BatchID: batchID}, group))
+	b.appendDelegationAcceptedEvent(evt.NewDelegationAcceptedEvent(evt.DelegationOccurrence{CallID: callID, BatchID: batchID}, group))
 }
 
 // openParentCard indexes the unadmitted card for callID as an open parent, as

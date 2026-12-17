@@ -19,8 +19,8 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/luispabon/steiner/internal/delegation"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/interactive"
-	"github.com/luispabon/steiner/internal/output"
 	"github.com/luispabon/steiner/internal/tool"
 	"github.com/luispabon/steiner/internal/tui"
 )
@@ -94,7 +94,7 @@ func TestRunInteractiveSessionShutsDownSupervisorBeforePruneAndClose(t *testing.
 	cmd.SetOut(io.Discard)
 	cmd.SetErr(io.Discard)
 	rt := &cliRuntime{
-		events:               output.NoopSink{},
+		events:               evt.NoopSink{},
 		delegationSupervisor: sup,
 		worktreeCleanup:      plan,
 		closeFn:              func() error { order.add("close-runtime"); return nil },
@@ -255,8 +255,8 @@ func TestSessionQuitSequenceHeadlessWarnsThroughEventsWithoutStderr(t *testing.T
 	})
 	var notes []string
 	rt := &cliRuntime{
-		events: output.SinkFunc(func(event output.Event) {
-			if payload, ok := event.Payload.(output.ContextSessionHealthEvent); ok {
+		events: evt.SinkFunc(func(event evt.Event) {
+			if payload, ok := event.Payload.(evt.ContextSessionHealthEvent); ok {
 				notes = append(notes, payload.Notes...)
 			}
 		}),
@@ -287,9 +287,9 @@ func TestPruneWorktreesOnExitReportsProtectedWorktrees(t *testing.T) {
 		<-release
 		return tool.ExecutionResult{}, nil
 	})
-	var warnings []output.Event
+	var warnings []evt.Event
 	rt := &cliRuntime{
-		events:               output.SinkFunc(func(e output.Event) { warnings = append(warnings, e) }),
+		events:               evt.SinkFunc(func(e evt.Event) { warnings = append(warnings, e) }),
 		delegationSupervisor: sup,
 	}
 	plan := tui.NewWorktreeCleanupPlan(nil, func(context.Context) (int, error) { return 0, nil })
@@ -333,7 +333,7 @@ func TestCloseRuntimeShutsDownSupervisorBeforeClosingResources(t *testing.T) {
 		return tool.ExecutionResult{}, nil
 	})
 	rt := cliRuntime{
-		events:               output.NoopSink{},
+		events:               evt.NoopSink{},
 		delegationSupervisor: sup,
 		closeFn:              func() error { order.add("close-runtime"); return nil },
 	}

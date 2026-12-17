@@ -3,16 +3,18 @@ package output
 import (
 	"strings"
 	"testing"
+
+	"github.com/luispabon/steiner/internal/evt"
 )
 
 func TestNewToolCallQueuedEvent(t *testing.T) {
 	t.Parallel()
 	args := map[string]any{"type": "code"}
-	event := NewToolCallQueuedEvent(2, "sub_agent", "call-1", args)
-	if event.Type != EventTypeToolCallQueued {
-		t.Fatalf("Type = %q, want %q", event.Type, EventTypeToolCallQueued)
+	event := evt.NewToolCallQueuedEvent(2, "sub_agent", "call-1", args)
+	if event.Type != evt.EventTypeToolCallQueued {
+		t.Fatalf("Type = %q, want %q", event.Type, evt.EventTypeToolCallQueued)
 	}
-	payload, ok := event.Payload.(ToolCallQueuedEvent)
+	payload, ok := event.Payload.(evt.ToolCallQueuedEvent)
 	if !ok {
 		t.Fatalf("Payload = %T, want ToolCallQueuedEvent", event.Payload)
 	}

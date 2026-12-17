@@ -9,7 +9,7 @@ import (
 
 	"github.com/luispabon/steiner/internal/agent"
 	"github.com/luispabon/steiner/internal/config"
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/provider"
 	"github.com/luispabon/steiner/internal/tool"
 )
@@ -124,7 +124,7 @@ func TestSpecializedHandlerCacheWaitingCancellationReturnsCancelled(t *testing.T
 		t.Fatalf("mint cache key: %v", err)
 	}
 	_, release, _ := store.beginDispatch(key)
-	defer release(output.DelegationCacheReleaseLeaderExited)
+	defer release(evt.DelegationCacheReleaseLeaderExited)
 
 	controller := NewActiveController()
 	events := &recordingEventSink{}
@@ -196,10 +196,10 @@ func TestSpecializedHandlerCacheWaitingCancellationReturnsCancelled(t *testing.T
 
 	var stopped bool
 	for _, event := range events.Events() {
-		if event.Type != output.EventTypeStopReason {
+		if event.Type != evt.EventTypeStopReason {
 			continue
 		}
-		payload, ok := event.Payload.(output.StopReasonEvent)
+		payload, ok := event.Payload.(evt.StopReasonEvent)
 		if ok && payload.Reason == "cancelled" && event.Scope.AgentID == "cancelled-child" && event.Scope.AgentType == string(AgentTypeExplore) {
 			stopped = true
 		}
@@ -211,14 +211,14 @@ func TestSpecializedHandlerCacheWaitingCancellationReturnsCancelled(t *testing.T
 	if len(completions) != 1 {
 		t.Fatalf("cancelled completion events = %d, want 1", len(completions))
 	}
-	payload, ok := completions[0].Payload.(output.DelegationCompleteEvent)
+	payload, ok := completions[0].Payload.(evt.DelegationCompleteEvent)
 	if !ok {
 		t.Fatalf("completion payload = %T, want DelegationCompleteEvent", completions[0].Payload)
 	}
 	if payload.Status != string(StatusCancelled) {
 		t.Errorf("completion status = %q, want %q", payload.Status, StatusCancelled)
 	}
-	if want := (output.DelegationOccurrence{AgentID: "cancelled-child"}); payload.DelegationOccurrence != want {
+	if want := (evt.DelegationOccurrence{AgentID: "cancelled-child"}); payload.DelegationOccurrence != want {
 		t.Errorf("completion occurrence = %+v, want %+v", payload.DelegationOccurrence, want)
 	}
 	if completions[0].Scope.AgentID != "cancelled-child" || completions[0].Scope.AgentType != string(AgentTypeExplore) {
@@ -238,7 +238,7 @@ func TestSpecializedHandlerDequeuedCancellationRecordsStartedRun(t *testing.T) {
 		t.Fatalf("mint cache key: %v", err)
 	}
 	_, release, _ := gates.beginDispatch(key)
-	defer release(output.DelegationCacheReleaseLeaderExited)
+	defer release(evt.DelegationCacheReleaseLeaderExited)
 
 	store := NewSessionStore()
 	controller := NewActiveController()
@@ -314,13 +314,13 @@ func TestSpecializedHandlerDequeuedCancellationRecordsStartedRun(t *testing.T) {
 }
 
 // cancelledCompletionEvents returns the terminal completion events for agentID.
-func cancelledCompletionEvents(events []output.Event, agentID string) []output.Event {
-	var completions []output.Event
+func cancelledCompletionEvents(events []evt.Event, agentID string) []evt.Event {
+	var completions []evt.Event
 	for _, event := range events {
-		if event.Type != output.EventTypeDelegationComplete {
+		if event.Type != evt.EventTypeDelegationComplete {
 			continue
 		}
-		payload, ok := event.Payload.(output.DelegationCompleteEvent)
+		payload, ok := event.Payload.(evt.DelegationCompleteEvent)
 		if !ok || payload.AgentID != agentID {
 			continue
 		}
@@ -364,14 +364,14 @@ func TestQueuedSpecializedCancellationEmitsTerminalComplete(t *testing.T) {
 	if len(completions) != 1 {
 		t.Fatalf("cancelled completion events = %d, want 1", len(completions))
 	}
-	payload, ok := completions[0].Payload.(output.DelegationCompleteEvent)
+	payload, ok := completions[0].Payload.(evt.DelegationCompleteEvent)
 	if !ok {
 		t.Fatalf("completion payload = %T, want DelegationCompleteEvent", completions[0].Payload)
 	}
 	if payload.Status != string(StatusCancelled) {
 		t.Errorf("completion status = %q, want %q", payload.Status, StatusCancelled)
 	}
-	want := output.DelegationOccurrence{CallID: "call-queued", BatchID: batch, AgentID: "queued-child"}
+	want := evt.DelegationOccurrence{CallID: "call-queued", BatchID: batch, AgentID: "queued-child"}
 	if payload.DelegationOccurrence != want {
 		t.Errorf("completion occurrence = %+v, want %+v", payload.DelegationOccurrence, want)
 	}
@@ -416,14 +416,14 @@ func TestQueuedShutdownCancellationEmitsTerminalComplete(t *testing.T) {
 	if len(completions) != 1 {
 		t.Fatalf("cancelled completion events = %d, want 1", len(completions))
 	}
-	payload, ok := completions[0].Payload.(output.DelegationCompleteEvent)
+	payload, ok := completions[0].Payload.(evt.DelegationCompleteEvent)
 	if !ok {
 		t.Fatalf("completion payload = %T, want DelegationCompleteEvent", completions[0].Payload)
 	}
 	if payload.Status != string(StatusCancelled) {
 		t.Errorf("completion status = %q, want %q", payload.Status, StatusCancelled)
 	}
-	want := output.DelegationOccurrence{CallID: "call-shutdown", BatchID: batch, AgentID: "shutdown-child"}
+	want := evt.DelegationOccurrence{CallID: "call-shutdown", BatchID: batch, AgentID: "shutdown-child"}
 	if payload.DelegationOccurrence != want {
 		t.Errorf("completion occurrence = %+v, want %+v", payload.DelegationOccurrence, want)
 	}
@@ -442,7 +442,7 @@ func TestSpecializedCodeCacheWaitingCancellationDiscardsAfterCompletion(t *testi
 		t.Fatalf("mint cache key: %v", err)
 	}
 	_, release, _ := store.beginDispatch(key)
-	defer release(output.DelegationCacheReleaseLeaderExited)
+	defer release(evt.DelegationCacheReleaseLeaderExited)
 
 	controller := NewActiveController()
 	sessions := NewSessionStore()
@@ -509,7 +509,7 @@ func TestSpecializedCodeCacheWaitingCancellationDiscardsAfterCompletion(t *testi
 	if len(disposals) != 1 {
 		t.Fatalf("disposal events = %d, want one", len(disposals))
 	}
-	payload := disposals[0].Payload.(output.DelegationWorktreeDisposalEvent)
+	payload := disposals[0].Payload.(evt.DelegationWorktreeDisposalEvent)
 	if !payload.Removed || payload.Error != "" || disposals[0].Scope.AgentID != agentID || disposals[0].Scope.AgentType != string(AgentTypeCode) {
 		t.Fatalf("disposal event = %+v scope=%+v, want successful scoped disposal", payload, disposals[0].Scope)
 	}

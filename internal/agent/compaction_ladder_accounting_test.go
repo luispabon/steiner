@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/prompt"
 	"github.com/luispabon/steiner/internal/provider"
 )
@@ -52,7 +52,7 @@ func TestSummarizeCompactionStagesAccountsEveryCall(t *testing.T) {
 							Applied:           true,
 							State:             requestBlockSummaryState("normal summary"),
 							SummaryText:       withRequestBlock("normal summary", "latest request"),
-							RequestBlock:      output.RequestBlockNew,
+							RequestBlock:      evt.RequestBlockNew,
 							RequestBlockBytes: len("latest request"),
 							segmentDecision:   plainRequestBlockDecision(),
 							Usage:             normalUsage,
@@ -65,7 +65,7 @@ func TestSummarizeCompactionStagesAccountsEveryCall(t *testing.T) {
 						Applied:           true,
 						State:             requestBlockSummaryState("emergency summary"),
 						SummaryText:       withRequestBlock("emergency summary", "latest request"),
-						RequestBlock:      output.RequestBlockNew,
+						RequestBlock:      evt.RequestBlockNew,
 						RequestBlockBytes: len("latest request"),
 						segmentDecision:   plainRequestBlockDecision(),
 						Usage:             emergencyUsage,
@@ -126,13 +126,13 @@ func TestCompactionDiagnosticsSummaryBytesExcludesRequestBlock(t *testing.T) {
 		{
 			name:             "block kept",
 			summaryText:      withRequestBlock(body, "the kept request"),
-			requestBlock:     output.RequestBlockNew,
+			requestBlock:     evt.RequestBlockNew,
 			requestBlockSize: len("the kept request"),
 		},
 		{
 			name:         "block dropped",
 			summaryText:  body,
-			requestBlock: output.RequestBlockDropped,
+			requestBlock: evt.RequestBlockDropped,
 		},
 	}
 	for _, tt := range tests {
@@ -148,7 +148,7 @@ func TestCompactionDiagnosticsSummaryBytesExcludesRequestBlock(t *testing.T) {
 			})
 			var found bool
 			for _, event := range recorder.snapshot() {
-				payload, ok := output.AsContextCompactionEvent(event.Payload)
+				payload, ok := evt.AsContextCompactionEvent(event.Payload)
 				if !ok {
 					continue
 				}

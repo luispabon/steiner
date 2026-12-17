@@ -7,7 +7,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/prompt"
 	"github.com/luispabon/steiner/internal/provider"
 )
@@ -56,8 +56,8 @@ func TestRunnerAssignsIDsToToolCallsWithoutOne(t *testing.T) {
 	}}
 	var mu sync.Mutex
 	var started []string
-	sink := output.SinkFunc(func(event output.Event) {
-		if payload, ok := event.Payload.(output.ToolCallStartedEvent); ok {
+	sink := evt.SinkFunc(func(event evt.Event) {
+		if payload, ok := event.Payload.(evt.ToolCallStartedEvent); ok {
 			mu.Lock()
 			started = append(started, payload.CallID)
 			mu.Unlock()

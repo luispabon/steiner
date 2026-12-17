@@ -9,29 +9,29 @@ import (
 	"github.com/luispabon/steiner/internal/advisor"
 	"github.com/luispabon/steiner/internal/agent"
 	"github.com/luispabon/steiner/internal/config"
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/provider"
 	"github.com/luispabon/steiner/internal/tool"
 )
 
-func completeEventFrom(events []output.Event) (output.DelegationCompleteEvent, bool) {
+func completeEventFrom(events []evt.Event) (evt.DelegationCompleteEvent, bool) {
 	for _, ev := range events {
-		if ev.Type == output.EventTypeDelegationComplete {
-			payload, ok := ev.Payload.(output.DelegationCompleteEvent)
+		if ev.Type == evt.EventTypeDelegationComplete {
+			payload, ok := ev.Payload.(evt.DelegationCompleteEvent)
 			return payload, ok
 		}
 	}
-	return output.DelegationCompleteEvent{}, false
+	return evt.DelegationCompleteEvent{}, false
 }
 
-func failedEventFrom(events []output.Event) (output.DelegationFailedEvent, bool) {
+func failedEventFrom(events []evt.Event) (evt.DelegationFailedEvent, bool) {
 	for _, ev := range events {
-		if ev.Type == output.EventTypeDelegationFailed {
-			payload, ok := ev.Payload.(output.DelegationFailedEvent)
+		if ev.Type == evt.EventTypeDelegationFailed {
+			payload, ok := ev.Payload.(evt.DelegationFailedEvent)
 			return payload, ok
 		}
 	}
-	return output.DelegationFailedEvent{}, false
+	return evt.DelegationFailedEvent{}, false
 }
 
 // TestSpecializedHandlerCompleteEventCarriesAdvisorBudget is the B1 regression:

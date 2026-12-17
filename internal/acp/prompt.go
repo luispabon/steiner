@@ -10,8 +10,8 @@ import (
 	sdk "github.com/caelis-labs/acp-go-sdk"
 
 	"github.com/luispabon/steiner/internal/agent"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/interactive"
-	"github.com/luispabon/steiner/internal/output"
 )
 
 var errSessionRuntimeUnavailable = errors.New("acp: session runtime is unavailable")
@@ -227,7 +227,7 @@ func (p *sessionProtocol) loadActions() sessionActions {
 // observeEvent fans one unscoped session event out to the ownership controller
 // and both bridges, in that order. All three observers are non-blocking.
 // Session-affecting events refresh config options through the ordered sink.
-func (p *sessionProtocol) observeEvent(ev output.Event) {
+func (p *sessionProtocol) observeEvent(ev evt.Event) {
 	p.own.observe(ev)
 	p.perm.observe(ev)
 	p.handoff.observe(ev)
@@ -238,15 +238,15 @@ func (p *sessionProtocol) observeEvent(ev output.Event) {
 
 // observeScopedEvent gives child-scoped events to the permission bridge. Only
 // approval requests act on them; the delegation tracker takes the rest.
-func (p *sessionProtocol) observeScopedEvent(ev output.Event) {
+func (p *sessionProtocol) observeScopedEvent(ev evt.Event) {
 	p.perm.observe(ev)
 }
 
 // configRefreshEvent reports output events that can change an agent-initiated
 // config option value without a protocol request.
-func configRefreshEvent(ev output.Event) bool {
+func configRefreshEvent(ev evt.Event) bool {
 	switch ev.Type {
-	case output.EventTypeModeChanged, output.EventTypeOrchestrationLevelChanged:
+	case evt.EventTypeModeChanged, evt.EventTypeOrchestrationLevelChanged:
 		return true
 	default:
 		return false
@@ -299,7 +299,7 @@ func (p *sessionProtocol) notifyAgentMessage(_ context.Context, text string) {
 	if p == nil || p.sink == nil || text == "" {
 		return
 	}
-	p.sink.Emit(output.NewAssistantChunkEventWithSource(0, text, output.ChunkSourceAssistant))
+	p.sink.Emit(evt.NewAssistantChunkEventWithSource(0, text, evt.ChunkSourceAssistant))
 }
 
 func (p *sessionProtocol) submitPrompt(text string, images []agent.ImageBlock, submissionID string) error {

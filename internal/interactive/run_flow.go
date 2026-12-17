@@ -5,7 +5,7 @@ import (
 	"fmt"
 
 	"github.com/luispabon/steiner/internal/agent"
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/prompt"
 	"github.com/luispabon/steiner/internal/session"
 )
@@ -216,7 +216,7 @@ func (s *Session) recordHistory(text string) {
 		return
 	}
 	if err := s.deps.HistoryWriter.Record(text); err != nil {
-		s.events.Emit(output.NewContextDiagnosticsEvent(output.ContextDiagnosticsEvent{
+		s.events.Emit(evt.NewContextDiagnosticsEvent(evt.ContextDiagnosticsEvent{
 			Kind:     "session_health",
 			Severity: "warning",
 			Notes:    []string{fmt.Sprintf("history record: %v", err)},
@@ -224,14 +224,14 @@ func (s *Session) recordHistory(text string) {
 	}
 	prompts, err := s.deps.HistoryWriter.Load()
 	if err != nil {
-		s.events.Emit(output.NewContextDiagnosticsEvent(output.ContextDiagnosticsEvent{
+		s.events.Emit(evt.NewContextDiagnosticsEvent(evt.ContextDiagnosticsEvent{
 			Kind:     "session_health",
 			Severity: "warning",
 			Notes:    []string{fmt.Sprintf("history load: %v", err)},
 		}))
 		prompts = nil
 	}
-	s.events.Emit(output.NewHistoryLoadedEvent(prompts))
+	s.events.Emit(evt.NewHistoryLoadedEvent(prompts))
 }
 
 // cloneMessages returns a deep copy of a message slice.

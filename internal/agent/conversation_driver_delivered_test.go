@@ -3,17 +3,17 @@ package agent
 import (
 	"testing"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 )
 
 // drainDeliveredEvents returns the delivered events buffered on the harness.
-func drainDeliveredEvents(h *driverHarness) []output.SubAgentsDeliveredEvent {
-	var got []output.SubAgentsDeliveredEvent
+func drainDeliveredEvents(h *driverHarness) []evt.SubAgentsDeliveredEvent {
+	var got []evt.SubAgentsDeliveredEvent
 	for {
 		select {
 		case e := <-h.events:
-			if e.Type == output.EventTypeSubAgentsDelivered {
-				got = append(got, e.Payload.(output.SubAgentsDeliveredEvent))
+			if e.Type == evt.EventTypeSubAgentsDelivered {
+				got = append(got, e.Payload.(evt.SubAgentsDeliveredEvent))
 			}
 		default:
 			return got

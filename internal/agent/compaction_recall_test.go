@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/prompt"
 	"github.com/luispabon/steiner/internal/provider"
 )
@@ -75,7 +75,7 @@ func compactionRecallEntries(outcome CompactionOutcome) []RecallEntry {
 func assertNoConversationWarnings(t *testing.T, rec *eventRecorder) {
 	t.Helper()
 	for _, event := range rec.snapshot() {
-		if event.Type == output.EventTypeConversationWarning {
+		if event.Type == evt.EventTypeConversationWarning {
 			t.Errorf("unexpected warning event: %+v", event.Payload)
 		}
 	}
@@ -333,7 +333,7 @@ func TestCompactionRecallRequestBlockRetryArchivesOnlyAdoptedSources(t *testing.
 						Applied:           true,
 						State:             requestBlockSummaryState(summary),
 						SummaryText:       withRequestBlock(summary, "latest request"),
-						RequestBlock:      output.RequestBlockNew,
+						RequestBlock:      evt.RequestBlockNew,
 						RequestBlockBytes: len("latest request"),
 						segmentDecision:   plainRequestBlockDecision(),
 						pendingRecall:     []Message{{Role: MessageRoleTool, Name: "bash", ToolCallID: callID, Content: body}},
@@ -362,7 +362,7 @@ func TestCompactionRecallRequestBlockRetryArchivesOnlyAdoptedSources(t *testing.
 			if !outcome.Applied {
 				t.Fatal("Applied = false, want a stage adopted")
 			}
-			if got, want := outcome.RequestBlock, output.RequestBlockDropped; got != want {
+			if got, want := outcome.RequestBlock, evt.RequestBlockDropped; got != want {
 				t.Fatalf("RequestBlock = %q, want %q", got, want)
 			}
 			if got := outcome.State.Conversation[0].Content; !strings.Contains(got, tt.wantSummary) {

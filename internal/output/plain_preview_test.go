@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"os"
 	"testing"
+
+	"github.com/luispabon/steiner/internal/evt"
 )
 
 func TestSupportsANSIWithNoColor(t *testing.T) {
@@ -238,7 +240,7 @@ func TestRenderPreviewChannel(t *testing.T) {
 }
 
 func TestCompactionSummaryPreviewWithTrimming(t *testing.T) {
-	payload := ContextDiagnosticsEvent{
+	payload := evt.ContextDiagnosticsEvent{
 		SummaryTitle:   "  Title with spaces  ",
 		SummaryPreview: "  Preview text  ",
 	}

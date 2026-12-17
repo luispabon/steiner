@@ -5,12 +5,12 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/interactive"
-	"github.com/luispabon/steiner/internal/output"
 )
 
-func scopedApprovalRequestedEvent(agentID, requestID, preview string) output.Event {
-	return output.WithAgentScope(output.NewApprovalRequestedEvent(output.ApprovalEventParams{
+func scopedApprovalRequestedEvent(agentID, requestID, preview string) evt.Event {
+	return evt.WithAgentScope(evt.NewApprovalRequestedEvent(evt.ApprovalEventParams{
 		Turn:      1,
 		Tool:      "write",
 		CallID:    "call-shared",
@@ -21,8 +21,8 @@ func scopedApprovalRequestedEvent(agentID, requestID, preview string) output.Eve
 	}), agentID)
 }
 
-func scopedApprovalDecisionEvent(agentID string, accepted bool, requestID, preview string) output.Event {
-	params := output.ApprovalEventParams{
+func scopedApprovalDecisionEvent(agentID string, accepted bool, requestID, preview string) evt.Event {
+	params := evt.ApprovalEventParams{
 		Turn:      1,
 		Tool:      "write",
 		CallID:    "call-shared",
@@ -33,10 +33,10 @@ func scopedApprovalDecisionEvent(agentID string, accepted bool, requestID, previ
 	}
 	if accepted {
 		params.Message = "approved"
-		return output.WithAgentScope(output.NewApprovalAcceptedEvent(params), agentID)
+		return evt.WithAgentScope(evt.NewApprovalAcceptedEvent(params), agentID)
 	}
 	params.Message = "denied"
-	return output.WithAgentScope(output.NewApprovalDeniedEvent(params), agentID)
+	return evt.WithAgentScope(evt.NewApprovalDeniedEvent(params), agentID)
 }
 
 func findApprovalPill(t *testing.T, buffer *contentBuffer, requestID string) *approvalPillData {
@@ -226,7 +226,7 @@ func TestApprovalScopedCancellationPromotesQueuedRequest(t *testing.T) {
 	childID, childCh := coordinator.Begin("write", "", "path", "child-1")
 	parentID, parentCh := coordinator.Begin("read", "", "path", "")
 
-	m = updateModel(t, m, runtimeEventMsg{Event: output.NewApprovalRequestedEvent(output.ApprovalEventParams{Turn: 1, Tool: "read", CallID: "call-parent", RequestID: parentID, Mode: "prompt", Preview: `{"path":"parent.txt"}`, Kind: "path"})})
+	m = updateModel(t, m, runtimeEventMsg{Event: evt.NewApprovalRequestedEvent(evt.ApprovalEventParams{Turn: 1, Tool: "read", CallID: "call-parent", RequestID: parentID, Mode: "prompt", Preview: `{"path":"parent.txt"}`, Kind: "path"})})
 	if m.approval.active {
 		t.Fatal("queued parent request opened the tray")
 	}
@@ -265,14 +265,14 @@ func TestApprovalScopedContentKeepsRequestsOnTheirOwnPreview(t *testing.T) {
 
 	parentPreview := `{"path":"parent.txt"}`
 	parentID := "approval-parent"
-	buffer.appendApprovalRequestedEvent(output.NewApprovalRequestedEvent(output.ApprovalEventParams{Tool: "write", CallID: "call-shared", RequestID: parentID, Mode: "prompt", Preview: parentPreview, Kind: "path"}))
+	buffer.appendApprovalRequestedEvent(evt.NewApprovalRequestedEvent(evt.ApprovalEventParams{Tool: "write", CallID: "call-shared", RequestID: parentID, Mode: "prompt", Preview: parentPreview, Kind: "path"}))
 	if !parentCall.approvalPending || parentCall.identity != parentID {
 		t.Fatalf("parent approval state = %#v, want pending %q", parentCall, parentID)
 	}
 
 	childPreview := `{"path":"child.txt"}`
 	childID := "approval-child"
-	buffer.appendApprovalRequestedEvent(output.WithAgentScope(output.NewApprovalRequestedEvent(output.ApprovalEventParams{Tool: "write", CallID: "call-shared", RequestID: childID, Mode: "prompt", Preview: childPreview, Kind: "path"}), "child-1"))
+	buffer.appendApprovalRequestedEvent(evt.WithAgentScope(evt.NewApprovalRequestedEvent(evt.ApprovalEventParams{Tool: "write", CallID: "call-shared", RequestID: childID, Mode: "prompt", Preview: childPreview, Kind: "path"}), "child-1"))
 	if parentCall.preview != parentPreview || parentCall.identity != parentID {
 		t.Fatalf("scoped request overwrote the parent approval: %#v", parentCall)
 	}
@@ -285,18 +285,18 @@ func TestApprovalScopedContentKeepsRequestsOnTheirOwnPreview(t *testing.T) {
 	}
 
 	// An empty request ID produces no approval control.
-	buffer.appendApprovalRequestedEvent(output.NewApprovalRequestedEvent(output.ApprovalEventParams{Tool: "write", CallID: "call-empty", Mode: "prompt", Kind: "path"}))
+	buffer.appendApprovalRequestedEvent(evt.NewApprovalRequestedEvent(evt.ApprovalEventParams{Tool: "write", CallID: "call-empty", Mode: "prompt", Kind: "path"}))
 	if pill := findApprovalPill(t, buffer, ""); pill != nil {
 		t.Fatal("empty request ID created an approval control")
 	}
 
 	// A decision for another request resolves nothing here.
-	buffer.appendApprovalDecisionEvent(output.NewApprovalAcceptedEvent(output.ApprovalEventParams{Tool: "write", CallID: "call-shared", RequestID: "approval-other", Mode: "prompt", Kind: "path"}))
+	buffer.appendApprovalDecisionEvent(evt.NewApprovalAcceptedEvent(evt.ApprovalEventParams{Tool: "write", CallID: "call-shared", RequestID: "approval-other", Mode: "prompt", Kind: "path"}))
 	if childPill.resolved || parentCall.approvalResolved {
 		t.Fatal("another request's decision resolved this request")
 	}
 
-	buffer.appendApprovalDecisionEvent(output.WithAgentScope(output.NewApprovalAcceptedEvent(output.ApprovalEventParams{Tool: "write", CallID: "call-shared", RequestID: childID, Mode: "prompt", Kind: "path"}), "child-1"))
+	buffer.appendApprovalDecisionEvent(evt.WithAgentScope(evt.NewApprovalAcceptedEvent(evt.ApprovalEventParams{Tool: "write", CallID: "call-shared", RequestID: childID, Mode: "prompt", Kind: "path"}), "child-1"))
 	if !childPill.resolved || !childPill.accepted {
 		t.Fatalf("child pill = %#v, want resolved and accepted", childPill)
 	}
@@ -304,7 +304,7 @@ func TestApprovalScopedContentKeepsRequestsOnTheirOwnPreview(t *testing.T) {
 		t.Fatal("scoped decision resolved the parent approval")
 	}
 
-	buffer.appendApprovalDecisionEvent(output.NewApprovalDeniedEvent(output.ApprovalEventParams{Tool: "write", CallID: "call-shared", RequestID: parentID, Mode: "prompt", Kind: "path"}))
+	buffer.appendApprovalDecisionEvent(evt.NewApprovalDeniedEvent(evt.ApprovalEventParams{Tool: "write", CallID: "call-shared", RequestID: parentID, Mode: "prompt", Kind: "path"}))
 	if !parentCall.approvalResolved || parentCall.approvalAccepted {
 		t.Fatalf("parent approval state = %#v, want resolved and denied", parentCall)
 	}
@@ -314,8 +314,8 @@ func TestApprovalScopedContentKeepsRequestsOnTheirOwnPreview(t *testing.T) {
 func TestApprovalScopedSelectionStaysWithDisplayedRequest(t *testing.T) {
 	t.Parallel()
 	m := newModel(Config{}, nil)
-	m = updateModel(t, m, runtimeEventMsg{Event: output.NewToolCallStartedEvent(1, "write", "call-parent", nil)})
-	m = updateModel(t, m, runtimeEventMsg{Event: output.NewApprovalRequestedEvent(output.ApprovalEventParams{Turn: 1, Tool: "write", CallID: "call-parent", RequestID: "approval-parent", Mode: "prompt", Preview: `{"path":"parent.txt"}`, Kind: "path"})})
+	m = updateModel(t, m, runtimeEventMsg{Event: evt.NewToolCallStartedEvent(1, "write", "call-parent", nil)})
+	m = updateModel(t, m, runtimeEventMsg{Event: evt.NewApprovalRequestedEvent(evt.ApprovalEventParams{Turn: 1, Tool: "write", CallID: "call-parent", RequestID: "approval-parent", Mode: "prompt", Preview: `{"path":"parent.txt"}`, Kind: "path"})})
 
 	pillID := "approval-pill"
 	m = updateModel(t, m, runtimeEventMsg{Event: scopedApprovalRequestedEvent("child-1", pillID, `{"path":"child.txt"}`)})
@@ -422,13 +422,13 @@ func TestApprovalQueueDepthFollowsCoordinatorHeadAcrossMixedSegments(t *testing.
 	ctrl := &approvalCoordinatorController{testController: &testController{}, coordinator: coordinator}
 	m := newModel(Config{Controller: ctrl}, nil)
 
-	m = updateModel(t, m, runtimeEventMsg{Event: output.NewToolCallStartedEvent(1, "write", "call-parent", nil)})
+	m = updateModel(t, m, runtimeEventMsg{Event: evt.NewToolCallStartedEvent(1, "write", "call-parent", nil)})
 	parentID, parentCh := coordinator.Begin("write", "", "path", "")
 	childID, childCh := coordinator.Begin("write", "", "path", "child-1")
 
 	// Transcript order: child pill first, parent embedded approval second.
 	m = updateModel(t, m, runtimeEventMsg{Event: scopedApprovalRequestedEvent("child-1", childID, `{"path":"child.txt"}`)})
-	m = updateModel(t, m, runtimeEventMsg{Event: output.NewApprovalRequestedEvent(output.ApprovalEventParams{Turn: 1, Tool: "write", CallID: "call-parent", RequestID: parentID, Mode: "prompt", Preview: `{"path":"parent.txt"}`, Kind: "path"})})
+	m = updateModel(t, m, runtimeEventMsg{Event: evt.NewApprovalRequestedEvent(evt.ApprovalEventParams{Turn: 1, Tool: "write", CallID: "call-parent", RequestID: parentID, Mode: "prompt", Preview: `{"path":"parent.txt"}`, Kind: "path"})})
 
 	parentCall := findToolCallSegment(&m.content, "call-parent")
 	if parentCall == nil || !parentCall.approvalPending {
@@ -459,9 +459,9 @@ func TestApprovalClearStateDropsPendingPills(t *testing.T) {
 	buffer := &contentBuffer{collapseState: make(map[int]bool), styles: testStyles("#e8814b")}
 	pendingID := "approval-pending"
 	resolvedID := "approval-resolved"
-	buffer.appendApprovalRequestedEvent(output.NewApprovalRequestedEvent(output.ApprovalEventParams{Tool: "write", RequestID: pendingID, Mode: "prompt", Kind: "path"}))
-	buffer.appendApprovalRequestedEvent(output.NewApprovalRequestedEvent(output.ApprovalEventParams{Tool: "write", RequestID: resolvedID, Mode: "prompt", Kind: "path"}))
-	buffer.appendApprovalDecisionEvent(output.NewApprovalAcceptedEvent(output.ApprovalEventParams{Tool: "write", RequestID: resolvedID, Message: "ok", Kind: "path"}))
+	buffer.appendApprovalRequestedEvent(evt.NewApprovalRequestedEvent(evt.ApprovalEventParams{Tool: "write", RequestID: pendingID, Mode: "prompt", Kind: "path"}))
+	buffer.appendApprovalRequestedEvent(evt.NewApprovalRequestedEvent(evt.ApprovalEventParams{Tool: "write", RequestID: resolvedID, Mode: "prompt", Kind: "path"}))
+	buffer.appendApprovalDecisionEvent(evt.NewApprovalAcceptedEvent(evt.ApprovalEventParams{Tool: "write", RequestID: resolvedID, Message: "ok", Kind: "path"}))
 
 	pending := findApprovalPill(t, buffer, pendingID)
 	resolved := findApprovalPill(t, buffer, resolvedID)
@@ -526,7 +526,7 @@ func TestApprovalAsyncChildSurvivesRunFinishedReset(t *testing.T) {
 		t.Fatalf("tray identity = %q, want %q", m.approval.identity, childID)
 	}
 
-	m = updateModel(t, m, runtimeEventMsg{Event: output.NewRunFinishedEvent(1, "complete", "", "", nil)})
+	m = updateModel(t, m, runtimeEventMsg{Event: evt.NewRunFinishedEvent(1, "complete", "", "", nil)})
 
 	if !m.approval.active {
 		t.Fatal("run-finished reset orphaned the pending async child approval")
@@ -560,7 +560,7 @@ func TestApprovalStaleCancellationAfterResetKeepsChildHead(t *testing.T) {
 
 	parentID, parentCh := coordinator.Begin("read", "", "path", "")
 	childID, childCh := coordinator.Begin("write", "", "path", "child-1")
-	m = updateModel(t, m, runtimeEventMsg{Event: output.NewApprovalRequestedEvent(output.ApprovalEventParams{Turn: 1, Tool: "read", CallID: "call-parent", RequestID: parentID, Mode: "prompt", Preview: `{"path":"parent.txt"}`, Kind: "path"})})
+	m = updateModel(t, m, runtimeEventMsg{Event: evt.NewApprovalRequestedEvent(evt.ApprovalEventParams{Turn: 1, Tool: "read", CallID: "call-parent", RequestID: parentID, Mode: "prompt", Preview: `{"path":"parent.txt"}`, Kind: "path"})})
 	m = updateModel(t, m, runtimeEventMsg{Event: scopedApprovalRequestedEvent("child-1", childID, `{"path":"child.txt"}`)})
 	if !m.approval.active || m.approval.identity != parentID {
 		t.Fatalf("tray identity = %q, want parent head %q", m.approval.identity, parentID)
@@ -568,13 +568,13 @@ func TestApprovalStaleCancellationAfterResetKeepsChildHead(t *testing.T) {
 
 	// The parent request finishes; the still-running child becomes the head.
 	coordinator.Finish(parentCh)
-	m = updateModel(t, m, runtimeEventMsg{Event: output.NewRunFinishedEvent(1, "complete", "", "", nil)})
+	m = updateModel(t, m, runtimeEventMsg{Event: evt.NewRunFinishedEvent(1, "complete", "", "", nil)})
 	if !m.approval.active || m.approval.identity != childID {
 		t.Fatalf("tray identity after reset = %q, want child %q", m.approval.identity, childID)
 	}
 
 	// A stale denial for the finished parent request arrives late.
-	m = updateModel(t, m, runtimeEventMsg{Event: output.NewApprovalDeniedEvent(output.ApprovalEventParams{Turn: 1, Tool: "read", CallID: "call-parent", RequestID: parentID, Mode: "prompt", Preview: `{"path":"parent.txt"}`, Kind: "path"})})
+	m = updateModel(t, m, runtimeEventMsg{Event: evt.NewApprovalDeniedEvent(evt.ApprovalEventParams{Turn: 1, Tool: "read", CallID: "call-parent", RequestID: parentID, Mode: "prompt", Preview: `{"path":"parent.txt"}`, Kind: "path"})})
 
 	if !m.approval.active {
 		t.Fatal("stale cancellation cleared the preserved child tray")
@@ -593,13 +593,13 @@ func TestApprovalStaleCancellationAfterResetKeepsChildHead(t *testing.T) {
 // tray apart from requests the coordinator still has registered.
 type terminalResetCase struct {
 	name  string
-	event output.Event
+	event evt.Event
 }
 
 func terminalResetCases() []terminalResetCase {
 	return []terminalResetCase{
-		{name: "run finished", event: output.NewRunFinishedEvent(1, "complete", "", "", nil)},
-		{name: "stop reason", event: output.NewStopReasonEvent(1, "cancelled", nil)},
+		{name: "run finished", event: evt.NewRunFinishedEvent(1, "complete", "", "", nil)},
+		{name: "stop reason", event: evt.NewStopReasonEvent(1, "cancelled", nil)},
 	}
 }
 
@@ -616,11 +616,11 @@ func TestApprovalTerminalResetPreservesRegisteredHeadPillAndToolCallTail(t *test
 			ctrl := &approvalCoordinatorController{testController: &testController{}, coordinator: coordinator}
 			m := newModel(Config{Controller: ctrl}, nil)
 
-			m = updateModel(t, m, runtimeEventMsg{Event: output.NewToolCallStartedEvent(1, "write", "call-tail", nil)})
+			m = updateModel(t, m, runtimeEventMsg{Event: evt.NewToolCallStartedEvent(1, "write", "call-tail", nil)})
 			headID, headCh := coordinator.Begin("write", "", "path", "child-1")
 			tailID, tailCh := coordinator.Begin("write", "", "path", "")
 			m = updateModel(t, m, runtimeEventMsg{Event: scopedApprovalRequestedEvent("child-1", headID, `{"path":"head.txt"}`)})
-			m = updateModel(t, m, runtimeEventMsg{Event: output.NewApprovalRequestedEvent(output.ApprovalEventParams{Turn: 1, Tool: "write", CallID: "call-tail", RequestID: tailID, Mode: "prompt", Preview: `{"path":"tail.txt"}`, Kind: "path"})})
+			m = updateModel(t, m, runtimeEventMsg{Event: evt.NewApprovalRequestedEvent(evt.ApprovalEventParams{Turn: 1, Tool: "write", CallID: "call-tail", RequestID: tailID, Mode: "prompt", Preview: `{"path":"tail.txt"}`, Kind: "path"})})
 			if !m.approval.active || m.approval.identity != headID {
 				t.Fatalf("tray identity = %q, want head %q", m.approval.identity, headID)
 			}
@@ -691,10 +691,10 @@ func TestApprovalTerminalResetPromotesPreservedPillTail(t *testing.T) {
 			ctrl := &approvalCoordinatorController{testController: &testController{}, coordinator: coordinator}
 			m := newModel(Config{Controller: ctrl}, nil)
 
-			m = updateModel(t, m, runtimeEventMsg{Event: output.NewToolCallStartedEvent(1, "write", "call-head", nil)})
+			m = updateModel(t, m, runtimeEventMsg{Event: evt.NewToolCallStartedEvent(1, "write", "call-head", nil)})
 			headID, headCh := coordinator.Begin("write", "", "path", "")
 			tailID, tailCh := coordinator.Begin("write", "", "path", "child-2")
-			m = updateModel(t, m, runtimeEventMsg{Event: output.NewApprovalRequestedEvent(output.ApprovalEventParams{Turn: 1, Tool: "write", CallID: "call-head", RequestID: headID, Mode: "prompt", Preview: `{"path":"head.txt"}`, Kind: "path"})})
+			m = updateModel(t, m, runtimeEventMsg{Event: evt.NewApprovalRequestedEvent(evt.ApprovalEventParams{Turn: 1, Tool: "write", CallID: "call-head", RequestID: headID, Mode: "prompt", Preview: `{"path":"head.txt"}`, Kind: "path"})})
 			m = updateModel(t, m, runtimeEventMsg{Event: scopedApprovalRequestedEvent("child-2", tailID, `{"path":"tail-pill.txt"}`)})
 			if !m.approval.active || m.approval.identity != headID {
 				t.Fatalf("tray identity = %q, want head %q", m.approval.identity, headID)
@@ -719,7 +719,7 @@ func TestApprovalTerminalResetPromotesPreservedPillTail(t *testing.T) {
 
 			coordinator.Submit(interactive.SubmitApproval{Identity: headID, Tool: "write", Decision: "allow_once"})
 			coordinator.Finish(headCh)
-			m = updateModel(t, m, runtimeEventMsg{Event: output.NewApprovalAcceptedEvent(output.ApprovalEventParams{Turn: 1, Tool: "write", CallID: "call-head", RequestID: headID, Mode: "prompt", Preview: `{"path":"head.txt"}`, Message: "ok", Kind: "path"})})
+			m = updateModel(t, m, runtimeEventMsg{Event: evt.NewApprovalAcceptedEvent(evt.ApprovalEventParams{Turn: 1, Tool: "write", CallID: "call-head", RequestID: headID, Mode: "prompt", Preview: `{"path":"head.txt"}`, Message: "ok", Kind: "path"})})
 
 			if !m.approval.active || m.approval.identity != tailID {
 				t.Fatalf("tray identity after head decision = %q, want tail %q", m.approval.identity, tailID)
@@ -771,7 +771,7 @@ func TestApprovalTerminalResetClearsUnregisteredControls(t *testing.T) {
 			}
 			m := newModel(Config{Controller: controller}, nil)
 
-			m = updateModel(t, m, runtimeEventMsg{Event: output.NewToolCallStartedEvent(1, "write", "call-stale", nil)})
+			m = updateModel(t, m, runtimeEventMsg{Event: evt.NewToolCallStartedEvent(1, "write", "call-stale", nil)})
 			staleID := "approval-stale"
 			if coordinator != nil {
 				// The request unregisters before its event is applied, so the
@@ -780,9 +780,9 @@ func TestApprovalTerminalResetClearsUnregisteredControls(t *testing.T) {
 				staleID, ch = coordinator.Begin("write", "", "path", "")
 				coordinator.Finish(ch)
 			}
-			m = updateModel(t, m, runtimeEventMsg{Event: output.NewApprovalRequestedEvent(output.ApprovalEventParams{Turn: 1, Tool: "write", CallID: "call-stale", RequestID: staleID, Mode: "prompt", Preview: `{"path":"stale.txt"}`, Kind: "path"})})
+			m = updateModel(t, m, runtimeEventMsg{Event: evt.NewApprovalRequestedEvent(evt.ApprovalEventParams{Turn: 1, Tool: "write", CallID: "call-stale", RequestID: staleID, Mode: "prompt", Preview: `{"path":"stale.txt"}`, Kind: "path"})})
 
-			m = updateModel(t, m, runtimeEventMsg{Event: output.NewRunFinishedEvent(1, "complete", "", "", nil)})
+			m = updateModel(t, m, runtimeEventMsg{Event: evt.NewRunFinishedEvent(1, "complete", "", "", nil)})
 
 			stale := findToolCallSegment(&m.content, "call-stale")
 			if stale == nil || stale.approvalPending || stale.approvalResolved {
@@ -811,19 +811,19 @@ func TestApprovalTerminalResetWithNoUnclaimedHeadPromptsNothing(t *testing.T) {
 	ctrl := &approvalCoordinatorController{testController: &testController{}, coordinator: coordinator}
 	m := newModel(Config{Controller: ctrl}, nil)
 
-	m = updateModel(t, m, runtimeEventMsg{Event: output.NewToolCallStartedEvent(1, "write", "call-a", nil)})
-	m = updateModel(t, m, runtimeEventMsg{Event: output.NewToolCallStartedEvent(1, "read", "call-b", nil)})
+	m = updateModel(t, m, runtimeEventMsg{Event: evt.NewToolCallStartedEvent(1, "write", "call-a", nil)})
+	m = updateModel(t, m, runtimeEventMsg{Event: evt.NewToolCallStartedEvent(1, "read", "call-b", nil)})
 	aID, aCh := coordinator.Begin("write", "", "path", "")
 	bID, bCh := coordinator.Begin("read", "", "path", "")
-	m = updateModel(t, m, runtimeEventMsg{Event: output.NewApprovalRequestedEvent(output.ApprovalEventParams{Turn: 1, Tool: "write", CallID: "call-a", RequestID: aID, Mode: "prompt", Preview: `{"path":"a.txt"}`, Kind: "path"})})
-	m = updateModel(t, m, runtimeEventMsg{Event: output.NewApprovalRequestedEvent(output.ApprovalEventParams{Turn: 1, Tool: "read", CallID: "call-b", RequestID: bID, Mode: "prompt", Preview: `{"path":"b.txt"}`, Kind: "path"})})
+	m = updateModel(t, m, runtimeEventMsg{Event: evt.NewApprovalRequestedEvent(evt.ApprovalEventParams{Turn: 1, Tool: "write", CallID: "call-a", RequestID: aID, Mode: "prompt", Preview: `{"path":"a.txt"}`, Kind: "path"})})
+	m = updateModel(t, m, runtimeEventMsg{Event: evt.NewApprovalRequestedEvent(evt.ApprovalEventParams{Turn: 1, Tool: "read", CallID: "call-b", RequestID: bID, Mode: "prompt", Preview: `{"path":"b.txt"}`, Kind: "path"})})
 	coordinator.Submit(interactive.SubmitApproval{Identity: aID, Tool: "write", Decision: "allow_once"})
 	coordinator.Submit(interactive.SubmitApproval{Identity: bID, Tool: "read", Decision: "allow_once"})
 	if head := coordinator.HeadIdentity(); head != "" {
 		t.Fatalf("coordinator head = %q, want no unclaimed head", head)
 	}
 
-	m = updateModel(t, m, runtimeEventMsg{Event: output.NewRunFinishedEvent(1, "complete", "", "", nil)})
+	m = updateModel(t, m, runtimeEventMsg{Event: evt.NewRunFinishedEvent(1, "complete", "", "", nil)})
 
 	if m.approval.active {
 		t.Fatalf("tray identity = %q, want no prompt without an unclaimed head", m.approval.identity)
@@ -845,8 +845,8 @@ func TestApprovalTerminalResetWithNoUnclaimedHeadPromptsNothing(t *testing.T) {
 	// The in-flight decision events still resolve their own controls.
 	coordinator.Finish(aCh)
 	coordinator.Finish(bCh)
-	m = updateModel(t, m, runtimeEventMsg{Event: output.NewApprovalAcceptedEvent(output.ApprovalEventParams{Turn: 1, Tool: "write", CallID: "call-a", RequestID: aID, Mode: "prompt", Preview: `{"path":"a.txt"}`, Message: "ok", Kind: "path"})})
-	m = updateModel(t, m, runtimeEventMsg{Event: output.NewApprovalAcceptedEvent(output.ApprovalEventParams{Turn: 1, Tool: "read", CallID: "call-b", RequestID: bID, Mode: "prompt", Preview: `{"path":"b.txt"}`, Message: "ok", Kind: "path"})})
+	m = updateModel(t, m, runtimeEventMsg{Event: evt.NewApprovalAcceptedEvent(evt.ApprovalEventParams{Turn: 1, Tool: "write", CallID: "call-a", RequestID: aID, Mode: "prompt", Preview: `{"path":"a.txt"}`, Message: "ok", Kind: "path"})})
+	m = updateModel(t, m, runtimeEventMsg{Event: evt.NewApprovalAcceptedEvent(evt.ApprovalEventParams{Turn: 1, Tool: "read", CallID: "call-b", RequestID: bID, Mode: "prompt", Preview: `{"path":"b.txt"}`, Message: "ok", Kind: "path"})})
 	for _, requestID := range []string{aID, bID} {
 		if call := findApprovalControl(&m.content, requestID); call == nil || !call.approvalResolved {
 			t.Fatalf("%s control = %#v, want resolved by its decision event", requestID, call)
@@ -868,15 +868,15 @@ func TestApprovalStopResetClearsCancelledRootAndKeepsRegisteredRequests(t *testi
 	ctrl := &approvalCoordinatorController{testController: &testController{}, coordinator: coordinator}
 	m := newModel(Config{Controller: ctrl}, nil)
 
-	m = updateModel(t, m, runtimeEventMsg{Event: output.NewRunStartedEvent("interactive", "gpt-test", "", 4, 256)})
-	m = updateModel(t, m, runtimeEventMsg{Event: output.NewToolCallStartedEvent(1, "write", "call-root", nil)})
-	m = updateModel(t, m, runtimeEventMsg{Event: output.NewToolCallStartedEvent(1, "read", "call-tail", nil)})
+	m = updateModel(t, m, runtimeEventMsg{Event: evt.NewRunStartedEvent("interactive", "gpt-test", "", 4, 256)})
+	m = updateModel(t, m, runtimeEventMsg{Event: evt.NewToolCallStartedEvent(1, "write", "call-root", nil)})
+	m = updateModel(t, m, runtimeEventMsg{Event: evt.NewToolCallStartedEvent(1, "read", "call-tail", nil)})
 	rootID, rootCh := coordinator.Begin("write", "", "path", "")
 	childID, childCh := coordinator.Begin("write", "", "path", "child-1")
 	tailID, tailCh := coordinator.Begin("read", "", "path", "")
-	m = updateModel(t, m, runtimeEventMsg{Event: output.NewApprovalRequestedEvent(output.ApprovalEventParams{Turn: 1, Tool: "write", CallID: "call-root", RequestID: rootID, Mode: "prompt", Preview: `{"path":"root.txt"}`, Kind: "path"})})
+	m = updateModel(t, m, runtimeEventMsg{Event: evt.NewApprovalRequestedEvent(evt.ApprovalEventParams{Turn: 1, Tool: "write", CallID: "call-root", RequestID: rootID, Mode: "prompt", Preview: `{"path":"root.txt"}`, Kind: "path"})})
 	m = updateModel(t, m, runtimeEventMsg{Event: scopedApprovalRequestedEvent("child-1", childID, `{"path":"child.txt"}`)})
-	m = updateModel(t, m, runtimeEventMsg{Event: output.NewApprovalRequestedEvent(output.ApprovalEventParams{Turn: 1, Tool: "read", CallID: "call-tail", RequestID: tailID, Mode: "prompt", Preview: `{"path":"tail.txt"}`, Kind: "path"})})
+	m = updateModel(t, m, runtimeEventMsg{Event: evt.NewApprovalRequestedEvent(evt.ApprovalEventParams{Turn: 1, Tool: "read", CallID: "call-tail", RequestID: tailID, Mode: "prompt", Preview: `{"path":"tail.txt"}`, Kind: "path"})})
 	if !m.approval.active || m.approval.identity != rootID {
 		t.Fatalf("tray identity = %q, want root head %q", m.approval.identity, rootID)
 	}
@@ -888,9 +888,9 @@ func TestApprovalStopResetClearsCancelledRootAndKeepsRegisteredRequests(t *testi
 		t.Fatal("interruptPending = false, want true while the run unwinds")
 	}
 	coordinator.Finish(rootCh)
-	m = updateModel(t, m, runtimeEventMsg{Event: output.NewApprovalDeniedEvent(output.ApprovalEventParams{Turn: 1, Tool: "write", CallID: "call-root", RequestID: rootID, Mode: "prompt", Preview: `{"path":"root.txt"}`, Message: "context canceled", Kind: "path"})})
+	m = updateModel(t, m, runtimeEventMsg{Event: evt.NewApprovalDeniedEvent(evt.ApprovalEventParams{Turn: 1, Tool: "write", CallID: "call-root", RequestID: rootID, Mode: "prompt", Preview: `{"path":"root.txt"}`, Message: "context canceled", Kind: "path"})})
 
-	m = updateModel(t, m, runtimeEventMsg{Event: output.NewStopReasonEvent(1, "cancelled", nil)})
+	m = updateModel(t, m, runtimeEventMsg{Event: evt.NewStopReasonEvent(1, "cancelled", nil)})
 
 	rootCall := findApprovalControl(&m.content, rootID)
 	if rootCall == nil || rootCall.approvalPending || rootCall.approvalResolved {

@@ -3,15 +3,17 @@ package output
 import (
 	"strings"
 	"testing"
+
+	"github.com/luispabon/steiner/internal/evt"
 )
 
 func TestFormatCompactionDiagnosticsReportsRequestBlock(t *testing.T) {
 	t.Parallel()
 
-	withBlock := formatContextDiagnosticsEvent(ContextDiagnosticsEvent{
+	withBlock := formatContextDiagnosticsEvent(evt.ContextDiagnosticsEvent{
 		Kind:          "compaction",
 		Severity:      "done",
-		RequestBlock:  RequestBlockNew,
+		RequestBlock:  evt.RequestBlockNew,
 		SummaryBytes:  120,
 		RetainedUnits: 3,
 	})
@@ -19,10 +21,10 @@ func TestFormatCompactionDiagnosticsReportsRequestBlock(t *testing.T) {
 		t.Fatalf("compaction summary = %q, want the request block note", withBlock)
 	}
 
-	dropped := formatContextDiagnosticsEvent(ContextDiagnosticsEvent{
+	dropped := formatContextDiagnosticsEvent(evt.ContextDiagnosticsEvent{
 		Kind:          "compaction",
 		Severity:      "done",
-		RequestBlock:  RequestBlockDropped,
+		RequestBlock:  evt.RequestBlockDropped,
 		SummaryBytes:  120,
 		RetainedUnits: 1,
 	})
@@ -33,10 +35,10 @@ func TestFormatCompactionDiagnosticsReportsRequestBlock(t *testing.T) {
 		t.Fatalf("compaction summary = %q, want no kept-verbatim note for a dropped block", dropped)
 	}
 
-	withoutBlock := formatContextDiagnosticsEvent(ContextDiagnosticsEvent{
+	withoutBlock := formatContextDiagnosticsEvent(evt.ContextDiagnosticsEvent{
 		Kind:         "compaction",
 		Severity:     "done",
-		RequestBlock: RequestBlockNone,
+		RequestBlock: evt.RequestBlockNone,
 	})
 	if strings.Contains(withoutBlock, "latest request") {
 		t.Fatalf("compaction summary = %q, want no request block note", withoutBlock)

@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 )
 
 func TestCompactionResultMarkdownShowsLatestRequest(t *testing.T) {
@@ -72,10 +72,10 @@ func TestCompactionSummaryDetailReportsRequestBlock(t *testing.T) {
 		status string
 		want   string
 	}{
-		{status: output.RequestBlockNew, want: "latest request kept verbatim (new)"},
-		{status: output.RequestBlockCarried, want: "latest request kept verbatim (carried)"},
-		{status: output.RequestBlockDropped, want: "latest request dropped to fit"},
-		{status: output.RequestBlockNone, want: ""},
+		{status: evt.RequestBlockNew, want: "latest request kept verbatim (new)"},
+		{status: evt.RequestBlockCarried, want: "latest request kept verbatim (carried)"},
+		{status: evt.RequestBlockDropped, want: "latest request dropped to fit"},
+		{status: evt.RequestBlockNone, want: ""},
 	}
 	for _, tt := range tests {
 		t.Run(tt.status, func(t *testing.T) {
@@ -89,7 +89,7 @@ func TestCompactionSummaryDetailReportsRequestBlock(t *testing.T) {
 			if !strings.Contains(got, tt.want) {
 				t.Fatalf("summary detail = %q, want %q", got, tt.want)
 			}
-			if tt.status == output.RequestBlockDropped && strings.Contains(got, "kept verbatim") {
+			if tt.status == evt.RequestBlockDropped && strings.Contains(got, "kept verbatim") {
 				t.Fatalf("summary detail = %q, want no kept-verbatim note for a dropped block", got)
 			}
 		})

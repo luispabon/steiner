@@ -8,13 +8,13 @@ import (
 
 	"github.com/luispabon/steiner/internal/config"
 	"github.com/luispabon/steiner/internal/delegation"
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/provider"
 	"github.com/luispabon/steiner/internal/tool"
 )
 
 //nolint:unparam // prov is always stubProvider{} in test call sites.
-func buildActiveRegistry(base *tool.Registry, subAgentCfg config.SubAgentConfig, advisorCfg config.AdvisorConfig, prov provider.Provider, events output.EventSink, workDir, homeDir string, rm provider.ResolvedModel, maxTokens int, streamingPreferred bool, traceLogger *delegation.TraceLogger, cfg config.Config, providerFactory func(provider.ResolvedModel, string) (provider.Provider, error), httpClient *http.Client, searcher web.Searcher) (*tool.Registry, error) {
+func buildActiveRegistry(base *tool.Registry, subAgentCfg config.SubAgentConfig, advisorCfg config.AdvisorConfig, prov provider.Provider, events evt.EventSink, workDir, homeDir string, rm provider.ResolvedModel, maxTokens int, streamingPreferred bool, traceLogger *delegation.TraceLogger, cfg config.Config, providerFactory func(provider.ResolvedModel, string) (provider.Provider, error), httpClient *http.Client, searcher web.Searcher) (*tool.Registry, error) {
 	resolver := provider.NewResolver(provider.ResolverOptions{HTTPClient: httpClient})
 	return delegation.BuildDelegateRegistry(delegation.DelegateDeps{
 		BaseRegistry:       base,

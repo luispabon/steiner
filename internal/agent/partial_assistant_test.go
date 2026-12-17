@@ -7,12 +7,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/prompt"
 	"github.com/luispabon/steiner/internal/provider"
 )
 
-func partialAssistantRunRequest(p provider.Provider, events *[]output.Event) RunRequest {
+func partialAssistantRunRequest(p provider.Provider, events *[]evt.Event) RunRequest {
 	return RunRequest{
 		Provider: p,
 		Executor: &fakeExecutor{},
@@ -24,7 +24,7 @@ func partialAssistantRunRequest(p provider.Provider, events *[]output.Event) Run
 		}}},
 		Limits:             Limits{MaxTurns: 6, MaxTokens: 100000},
 		StreamingPreferred: true,
-		Events:             output.SinkFunc(func(event output.Event) { *events = append(*events, event) }),
+		Events:             evt.SinkFunc(func(event evt.Event) { *events = append(*events, event) }),
 	}
 }
 
@@ -58,10 +58,10 @@ func deltaChunk(content string) provider.ChatChunk {
 	return provider.ChatChunk{Delta: provider.Message{Role: provider.MessageRoleAssistant, Content: content}}
 }
 
-func assistantMessageEvents(events []output.Event) []output.AssistantMessageEvent {
-	var found []output.AssistantMessageEvent
+func assistantMessageEvents(events []evt.Event) []evt.AssistantMessageEvent {
+	var found []evt.AssistantMessageEvent
 	for _, event := range events {
-		if payload, ok := event.Payload.(output.AssistantMessageEvent); ok {
+		if payload, ok := event.Payload.(evt.AssistantMessageEvent); ok {
 			found = append(found, payload)
 		}
 	}
@@ -86,7 +86,7 @@ func TestRunnerUsageLimitPreservesPartialAssistantText(t *testing.T) {
 		provider.ChatChunk{Done: true, Error: ule.Error(), OriginalError: ule},
 	))
 
-	var events []output.Event
+	var events []evt.Event
 	state, err := NewRunner().Run(context.Background(), partialAssistantRunRequest(stub, &events))
 	if !errors.Is(err, ule) {
 		t.Fatalf("Run() error = %v, want the original usage limit error", err)
@@ -143,7 +143,7 @@ func TestRunnerTransientRetrySuccessDropsDiscardedPartial(t *testing.T) {
 		}),
 	)
 
-	var events []output.Event
+	var events []evt.Event
 	state, err := NewRunner().Run(context.Background(), partialAssistantRunRequest(stub, &events))
 	if err != nil {
 		t.Fatalf("Run() error = %v, want success after the retry", err)
@@ -186,7 +186,7 @@ func TestRunnerRetryWithoutTextKeepsEarlierPartial(t *testing.T) {
 		assistantDeltas(provider.ChatChunk{Done: true, Error: "400", OriginalError: retryErr}),
 	)
 
-	var events []output.Event
+	var events []evt.Event
 	state, err := NewRunner().Run(context.Background(), partialAssistantRunRequest(stub, &events))
 	if err == nil {
 		t.Fatal("Run() error = nil, want the retry failure")
@@ -247,10 +247,10 @@ func TestHighestTurnSeedsFromIncompleteMessage(t *testing.T) {
 	}
 }
 
-func stopEventTurns(events []output.Event) []int {
+func stopEventTurns(events []evt.Event) []int {
 	var turns []int
 	for _, event := range events {
-		if payload, ok := event.Payload.(output.StopReasonEvent); ok {
+		if payload, ok := event.Payload.(evt.StopReasonEvent); ok {
 			turns = append(turns, payload.Turn)
 		}
 	}
@@ -278,7 +278,7 @@ func TestRunnerExhaustedRetriesCommitOnePartial(t *testing.T) {
 		return newScript(), nil
 	}}
 
-	var events []output.Event
+	var events []evt.Event
 	state, err := NewRunner().Run(context.Background(), partialAssistantRunRequest(stub, &events))
 	if err == nil {
 		t.Fatal("Run() error = nil, want the exhausted retry error")
@@ -308,11 +308,11 @@ func TestRunnerExhaustedRetriesCommitOnePartial(t *testing.T) {
 func TestRunnerCancellationCommitsPartialAssistantText(t *testing.T) {
 	tests := []struct {
 		name string
-		run  func(t *testing.T) (RunState, []output.Event)
+		run  func(t *testing.T) (RunState, []evt.Event)
 	}{
 		{
 			name: "cancelled while streaming",
-			run: func(t *testing.T) (RunState, []output.Event) {
+			run: func(t *testing.T) (RunState, []evt.Event) {
 				t.Helper()
 				ctx, cancel := context.WithCancel(context.Background())
 				defer cancel()
@@ -323,7 +323,7 @@ func TestRunnerCancellationCommitsPartialAssistantText(t *testing.T) {
 					close(ch)
 					return ch
 				})
-				var events []output.Event
+				var events []evt.Event
 				state, err := NewRunner().Run(ctx, partialAssistantRunRequest(stub, &events))
 				if err != nil {
 					t.Fatalf("Run() error = %v, want no error on cancellation", err)
@@ -336,7 +336,7 @@ func TestRunnerCancellationCommitsPartialAssistantText(t *testing.T) {
 		},
 		{
 			name: "cancelled during retry backoff",
-			run: func(t *testing.T) (RunState, []output.Event) {
+			run: func(t *testing.T) (RunState, []evt.Event) {
 				t.Helper()
 				ctx, cancel := context.WithCancel(context.Background())
 				defer cancel()
@@ -350,7 +350,7 @@ func TestRunnerCancellationCommitsPartialAssistantText(t *testing.T) {
 					deltaChunk("half a report"),
 					provider.ChatChunk{Done: true, Error: "503", OriginalError: &provider.HTTPError{StatusCode: 503, Status: "503 Service Unavailable"}},
 				))
-				var events []output.Event
+				var events []evt.Event
 				state, err := NewRunner().Run(ctx, partialAssistantRunRequest(stub, &events))
 				if err != nil {
 					t.Fatalf("Run() error = %v, want no error on cancellation", err)
@@ -404,7 +404,7 @@ func TestFailedCompactionCallCommitsNoAssistantMessage(t *testing.T) {
 	if !ok {
 		t.Fatal("selectCompactionCandidate() ok = false, want true")
 	}
-	var events []output.Event
+	var events []evt.Event
 	req := RunRequest{
 		Provider:      stub,
 		ResolvedModel: provider.ResolvedModel{BackendModelID: "test-model"},
@@ -413,7 +413,7 @@ func TestFailedCompactionCallCommitsNoAssistantMessage(t *testing.T) {
 			MaxCompletionTokens: 256,
 			SummaryMaxTokens:    128,
 		},
-		Events: output.SinkFunc(func(event output.Event) { events = append(events, event) }),
+		Events: evt.SinkFunc(func(event evt.Event) { events = append(events, event) }),
 	}
 	outcome, err := summarizeCompactor{}.Compact(context.Background(), req, state, 3, candidate, "")
 	if !errors.Is(err, upstreamErr) {

@@ -10,7 +10,7 @@ import (
 
 	"github.com/luispabon/steiner/internal/agent"
 	"github.com/luispabon/steiner/internal/config"
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/prompt"
 	"github.com/luispabon/steiner/internal/provider"
 	"github.com/luispabon/steiner/internal/tool"
@@ -162,7 +162,7 @@ func runFollowUpBudgetRun(t *testing.T, maxFollowUps int, store *SessionStore) (
 		Provider:     prov,
 		Config:       config.Config{},
 		WorkDir:      t.TempDir(),
-		Events:       output.NoopSink{},
+		Events:       evt.NoopSink{},
 		SessionStore: store,
 	})
 	if err != nil {
@@ -177,7 +177,7 @@ func runFollowUpBudgetRun(t *testing.T, maxFollowUps int, store *SessionStore) (
 			{Role: provider.MessageRoleUser, Content: "start"},
 		}},
 		Limits: agent.Limits{MaxTurns: 10},
-		Events: output.NoopSink{},
+		Events: evt.NoopSink{},
 	})
 	if err != nil {
 		t.Fatalf("parent Run() error = %v", err)
@@ -258,7 +258,7 @@ func TestSpecializedHandlerUnsavedRepeatedFailureHasNoHint(t *testing.T) {
 		Provider:     prov,
 		Config:       config.Config{},
 		WorkDir:      t.TempDir(),
-		Events:       output.NoopSink{},
+		Events:       evt.NoopSink{},
 		SessionStore: store,
 		Supervisor:   sup,
 	})
@@ -274,7 +274,7 @@ func TestSpecializedHandlerUnsavedRepeatedFailureHasNoHint(t *testing.T) {
 			{Role: provider.MessageRoleUser, Content: "start"},
 		}},
 		Limits: agent.Limits{MaxTurns: 10},
-		Events: output.NoopSink{},
+		Events: evt.NoopSink{},
 	})
 	if err != nil {
 		t.Fatalf("parent Run() error = %v", err)

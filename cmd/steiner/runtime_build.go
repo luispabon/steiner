@@ -13,7 +13,7 @@ import (
 	"github.com/luispabon/steiner/internal/agent"
 	"github.com/luispabon/steiner/internal/config"
 	"github.com/luispabon/steiner/internal/delegation"
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/sandbox"
 	"github.com/luispabon/steiner/internal/tool/builtin"
 	"github.com/luispabon/steiner/internal/usagestats"
@@ -51,7 +51,7 @@ type runtimeOptions struct {
 	// ensureProjectTrust is skipped and config.Load receives it as written.
 	ConfigTrust           *config.ProjectTrust
 	ToolEnvOptions        []func(*builtin.Env)
-	Events                output.EventSink
+	Events                evt.EventSink
 	HandleRunSignals      bool
 	ConfigureGlobalLogger bool
 	NoteGlobalResume      bool

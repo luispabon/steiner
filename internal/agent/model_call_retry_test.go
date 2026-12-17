@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/provider"
 )
 
@@ -33,15 +33,15 @@ func TestConsumeModelStreamResetsStateOnRetryReset(t *testing.T) {
 	}
 	close(chunks)
 
-	var events []output.Event
+	var events []evt.Event
 	var streamedChunks []string
 	var firstChunkTime time.Time
-	resp, err := consumeModelStream(context.Background(), output.SinkFunc(func(event output.Event) {
+	resp, err := consumeModelStream(context.Background(), evt.SinkFunc(func(event evt.Event) {
 		events = append(events, event)
-		if chunk, ok := event.Payload.(output.AssistantChunkEvent); ok {
+		if chunk, ok := event.Payload.(evt.AssistantChunkEvent); ok {
 			streamedChunks = append(streamedChunks, chunk.Content)
 		}
-	}), 1, chunks, output.ChunkSourceAssistant, &firstChunkTime)
+	}), 1, chunks, evt.ChunkSourceAssistant, &firstChunkTime)
 	if err != nil {
 		t.Fatalf("consumeModelStream() error = %v", err)
 	}
@@ -63,7 +63,7 @@ func TestConsumeModelStreamResetsStateOnRetryReset(t *testing.T) {
 
 	var sawDiagnostic bool
 	for _, event := range events {
-		payload, ok := event.Payload.(output.ProviderDiagnosticEvent)
+		payload, ok := event.Payload.(evt.ProviderDiagnosticEvent)
 		if !ok {
 			continue
 		}
@@ -71,7 +71,7 @@ func TestConsumeModelStreamResetsStateOnRetryReset(t *testing.T) {
 		if payload.Message != "retrying attempt 2/2" {
 			t.Fatalf("diagnostic message = %q, want %q", payload.Message, "retrying attempt 2/2")
 		}
-		if payload.Kind != output.DiagnosticKindRetry || payload.Attempt != 2 || payload.MaxAttempts != 2 || payload.Delay != "1s" {
+		if payload.Kind != evt.DiagnosticKindRetry || payload.Attempt != 2 || payload.MaxAttempts != 2 || payload.Delay != "1s" {
 			t.Fatalf("retry diagnostic = %+v, want kind retry, attempt 2, max attempts 2, delay 1s", payload)
 		}
 		if !payload.RetryReset {
@@ -102,19 +102,19 @@ func TestConsumeModelStreamEmitsRetryResetWithoutDiagnostic(t *testing.T) {
 	}
 	close(chunks)
 
-	var events []output.Event
-	resp, err := consumeModelStream(context.Background(), output.SinkFunc(func(event output.Event) {
+	var events []evt.Event
+	resp, err := consumeModelStream(context.Background(), evt.SinkFunc(func(event evt.Event) {
 		events = append(events, event)
-	}), 1, chunks, output.ChunkSourceAssistant, nil)
+	}), 1, chunks, evt.ChunkSourceAssistant, nil)
 	if err != nil {
 		t.Fatalf("consumeModelStream() error = %v", err)
 	}
 	if got, want := resp.Message.Content, "second"; got != want {
 		t.Fatalf("response content = %q, want %q", got, want)
 	}
-	var retries []output.ProviderDiagnosticEvent
+	var retries []evt.ProviderDiagnosticEvent
 	for _, event := range events {
-		payload, ok := event.Payload.(output.ProviderDiagnosticEvent)
+		payload, ok := event.Payload.(evt.ProviderDiagnosticEvent)
 		if !ok {
 			continue
 		}
@@ -124,7 +124,7 @@ func TestConsumeModelStreamEmitsRetryResetWithoutDiagnostic(t *testing.T) {
 		t.Fatalf("diagnostics = %+v, want exactly one retry reset event", retries)
 	}
 	got := retries[0]
-	if !got.RetryReset || got.Kind != output.DiagnosticKindRetry {
+	if !got.RetryReset || got.Kind != evt.DiagnosticKindRetry {
 		t.Fatalf("retry diagnostic = %+v, want retry reset marker and kind retry", got)
 	}
 	if got.Message != "" {
@@ -136,7 +136,7 @@ func TestConsumeModelStreamEmitsRetryResetWithoutDiagnostic(t *testing.T) {
 // RetryReset chunk zeroes out firstChunkOut so that TTFT reflects the
 // post-retry attempt, not the discarded one.
 func TestConsumeModelChunkResetsFirstChunkTimeOnRetryReset(t *testing.T) {
-	sink := output.NoopSink{}
+	sink := evt.NoopSink{}
 	var acc provider.StreamAccumulator
 	var firstChunkTime time.Time
 
@@ -144,7 +144,7 @@ func TestConsumeModelChunkResetsFirstChunkTimeOnRetryReset(t *testing.T) {
 	contentChunk := provider.ChatChunk{
 		Delta: provider.Message{Role: provider.MessageRoleAssistant, Content: "first"},
 	}
-	if err := consumeModelChunk(sink, 1, output.ChunkSourceAssistant, contentChunk, &acc, &firstChunkTime); err != nil {
+	if err := consumeModelChunk(sink, 1, evt.ChunkSourceAssistant, contentChunk, &acc, &firstChunkTime); err != nil {
 		t.Fatalf("consumeModelChunk(content) error = %v", err)
 	}
 	if firstChunkTime.IsZero() {
@@ -153,7 +153,7 @@ func TestConsumeModelChunkResetsFirstChunkTimeOnRetryReset(t *testing.T) {
 
 	// Now send the retry reset chunk — firstChunkTime must be cleared.
 	retryChunk := provider.ChatChunk{RetryReset: true}
-	if err := consumeModelChunk(sink, 1, output.ChunkSourceAssistant, retryChunk, &acc, &firstChunkTime); err != nil {
+	if err := consumeModelChunk(sink, 1, evt.ChunkSourceAssistant, retryChunk, &acc, &firstChunkTime); err != nil {
 		t.Fatalf("consumeModelChunk(retry reset) error = %v", err)
 	}
 	if !firstChunkTime.IsZero() {
@@ -164,7 +164,7 @@ func TestConsumeModelChunkResetsFirstChunkTimeOnRetryReset(t *testing.T) {
 	secondChunk := provider.ChatChunk{
 		Delta: provider.Message{Role: provider.MessageRoleAssistant, Content: "second"},
 	}
-	if err := consumeModelChunk(sink, 1, output.ChunkSourceAssistant, secondChunk, &acc, &firstChunkTime); err != nil {
+	if err := consumeModelChunk(sink, 1, evt.ChunkSourceAssistant, secondChunk, &acc, &firstChunkTime); err != nil {
 		t.Fatalf("consumeModelChunk(second content) error = %v", err)
 	}
 	if firstChunkTime.IsZero() {
@@ -196,10 +196,10 @@ func TestConsumeModelStreamReportsNonResetRetry(t *testing.T) {
 	}
 	close(chunks)
 
-	var events []output.Event
-	resp, err := consumeModelStream(context.Background(), output.SinkFunc(func(event output.Event) {
+	var events []evt.Event
+	resp, err := consumeModelStream(context.Background(), evt.SinkFunc(func(event evt.Event) {
 		events = append(events, event)
-	}), 1, chunks, output.ChunkSourceAssistant, nil)
+	}), 1, chunks, evt.ChunkSourceAssistant, nil)
 	if err != nil {
 		t.Fatalf("consumeModelStream() error = %v", err)
 	}
@@ -208,9 +208,9 @@ func TestConsumeModelStreamReportsNonResetRetry(t *testing.T) {
 	if got, want := resp.Message.Content, "first second"; got != want {
 		t.Fatalf("response content = %q, want %q", got, want)
 	}
-	var retries []output.ProviderDiagnosticEvent
+	var retries []evt.ProviderDiagnosticEvent
 	for _, event := range events {
-		payload, ok := event.Payload.(output.ProviderDiagnosticEvent)
+		payload, ok := event.Payload.(evt.ProviderDiagnosticEvent)
 		if !ok {
 			continue
 		}
@@ -219,7 +219,7 @@ func TestConsumeModelStreamReportsNonResetRetry(t *testing.T) {
 	if len(retries) != 1 {
 		t.Fatalf("diagnostics = %+v, want exactly one retry event", retries)
 	}
-	if got := retries[0]; got.Kind != output.DiagnosticKindRetry || got.Attempt != 1 || got.MaxAttempts != 10 || got.Delay != "2s" {
+	if got := retries[0]; got.Kind != evt.DiagnosticKindRetry || got.Attempt != 1 || got.MaxAttempts != 10 || got.Delay != "2s" {
 		t.Fatalf("retry diagnostic = %+v, want kind retry, attempt 1, max attempts 10, delay 2s", got)
 	}
 	if retries[0].RetryReset {
@@ -239,14 +239,14 @@ func TestTryNonStreamFirstReportsOneAPIRetrySummary(t *testing.T) {
 		Message:  provider.Message{Role: provider.MessageRoleAssistant, Content: "answer"},
 		Warnings: []string{summary},
 	}}}
-	var events []output.Event
-	sink := output.SinkFunc(func(event output.Event) { events = append(events, event) })
+	var events []evt.Event
+	sink := evt.SinkFunc(func(event evt.Event) { events = append(events, event) })
 	if _, done, err := tryNonStreamFirst(context.Background(), prov, 1, provider.ChatRequest{Model: "test-model"}, "request-1", sink, nil); err != nil || !done {
 		t.Fatalf("tryNonStreamFirst() = done %v, err %v, want the non-streaming answer", done, err)
 	}
-	var diagnostics []output.ProviderDiagnosticEvent
+	var diagnostics []evt.ProviderDiagnosticEvent
 	for _, event := range events {
-		if payload, ok := event.Payload.(output.ProviderDiagnosticEvent); ok {
+		if payload, ok := event.Payload.(evt.ProviderDiagnosticEvent); ok {
 			diagnostics = append(diagnostics, payload)
 		}
 	}

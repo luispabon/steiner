@@ -13,8 +13,8 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/luispabon/steiner/internal/agent"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/oneshot"
-	"github.com/luispabon/steiner/internal/output"
 	"github.com/luispabon/steiner/internal/provider"
 	"github.com/luispabon/steiner/internal/session"
 	"github.com/luispabon/steiner/internal/tool"
@@ -52,7 +52,7 @@ func TestRunPhaseCompactionArchivesUnderPhaseSession(t *testing.T) {
 			registry:     tool.NewRegistry(),
 			workDir:      workDir,
 			homeDir:      t.TempDir(),
-			events:       output.NoopSink{},
+			events:       evt.NoopSink{},
 			sessionStore: store,
 		}, nil
 	}

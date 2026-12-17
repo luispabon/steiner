@@ -6,8 +6,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/interactive"
-	"github.com/luispabon/steiner/internal/output"
 	"github.com/luispabon/steiner/internal/session"
 )
 
@@ -24,7 +24,7 @@ func setRosterStatus(m *Model, agentID, status string) {
 
 // applyConversationStateForTest feeds the driver's real state event.
 func applyConversationStateForTest(m *Model, state string, held bool, pending int) {
-	m.applyEvent(output.NewConversationStateEvent(state, held, pending, false))
+	m.applyEvent(evt.NewConversationStateEvent(state, held, pending, false))
 }
 
 func TestSessionRuntimeCountsUnionOfParentAndSubAgents(t *testing.T) {
@@ -78,7 +78,7 @@ func TestSessionRuntimeFreezesOnParkedResults(t *testing.T) {
 	// while the driver reports a waiting state with held results.
 	m.rootTurnActive = false
 	setRosterStatus(m, "child-1", rosterDone)
-	m.convState = output.ConversationStateEvent{State: conversationStateWaiting, Held: true, Pending: 2}
+	m.convState = evt.ConversationStateEvent{State: conversationStateWaiting, Held: true, Pending: 2}
 	m.convStateSeen = true
 	m.syncSessionClockAt(sessionTestStart.Add(5 * time.Second))
 	if m.sessionActiveSince != nil {
@@ -104,13 +104,13 @@ func TestSessionRuntimeNormalSubmitAndStop(t *testing.T) {
 
 	// The real normal sequence: run started, driver generating, stop reason,
 	// run finished, then the driver settles to idle.
-	m.applyEvent(output.NewRunStartedEvent("interactive", "test-model", "hello", 0, 0))
+	m.applyEvent(evt.NewRunStartedEvent("interactive", "test-model", "hello", 0, 0))
 	applyConversationStateForTest(m, conversationStateGenerating, false, 0)
-	m.applyEvent(output.NewStopReasonEvent(1, "complete", nil))
+	m.applyEvent(evt.NewStopReasonEvent(1, "complete", nil))
 	if !m.sessionWorkActive() {
 		t.Fatal("a stop reason while the driver still generates ended the runtime early")
 	}
-	m.applyEvent(output.NewRunFinishedEvent(1, "complete", "", "", nil))
+	m.applyEvent(evt.NewRunFinishedEvent(1, "complete", "", "", nil))
 	if !m.sessionWorkActive() {
 		t.Fatal("a run finished event while the driver still generates ended the runtime early")
 	}
@@ -130,9 +130,9 @@ func TestSessionRuntimeGeneratingAuthoritativeAcrossChainedRuns(t *testing.T) {
 	// Chained runs emit their own started, stop reason and finished events with
 	// no intervening state change; the driver stays generating throughout.
 	for run := 0; run < 2; run++ {
-		m.applyEvent(output.NewRunStartedEvent("interactive", "test-model", "", 0, 0))
-		m.applyEvent(output.NewStopReasonEvent(run+1, "complete", nil))
-		m.applyEvent(output.NewRunFinishedEvent(run+1, "complete", "", "", nil))
+		m.applyEvent(evt.NewRunStartedEvent("interactive", "test-model", "", 0, 0))
+		m.applyEvent(evt.NewStopReasonEvent(run+1, "complete", nil))
+		m.applyEvent(evt.NewRunFinishedEvent(run+1, "complete", "", "", nil))
 		if !m.sessionWorkActive() {
 			t.Fatalf("run %d boundary ended the runtime while the driver was generating", run)
 		}
@@ -153,17 +153,17 @@ func TestSessionRuntimeFallbackRootRunLifecycle(t *testing.T) {
 	m.startSessionClock(time.Now())
 
 	// The CLI runner's normal events, with no driver state to consult.
-	m.applyEvent(output.NewRunStartedEvent("interactive", "test-model", "hello", 0, 0))
+	m.applyEvent(evt.NewRunStartedEvent("interactive", "test-model", "hello", 0, 0))
 	if !m.sessionWorkActive() || m.sessionActiveSince == nil {
 		t.Fatal("run started did not activate the fallback runtime")
 	}
-	m.applyEvent(output.NewStopReasonEvent(1, "complete", nil))
+	m.applyEvent(evt.NewStopReasonEvent(1, "complete", nil))
 	if m.sessionWorkActive() || m.sessionActiveSince != nil {
 		t.Fatal("the fallback runtime stayed active after a stop reason")
 	}
 
-	m.applyEvent(output.NewRunStartedEvent("interactive", "test-model", "", 0, 0))
-	m.applyEvent(output.NewRunFinishedEvent(1, "complete", "", "", nil))
+	m.applyEvent(evt.NewRunStartedEvent("interactive", "test-model", "", 0, 0))
+	m.applyEvent(evt.NewRunFinishedEvent(1, "complete", "", "", nil))
 	if m.sessionWorkActive() || m.sessionActiveSince != nil {
 		t.Fatal("the fallback runtime stayed active after run finished")
 	}
@@ -177,15 +177,15 @@ func TestSessionRuntimeContinuationAfterSubAgentResults(t *testing.T) {
 	applyConversationStateForTest(m, conversationStateGenerating, false, 0)
 
 	occ := agentOcc("child-1")
-	m.applyEvent(output.NewDelegationAcceptedEvent(occ, ""))
-	m.applyEvent(output.WithAgentScope(output.NewDelegationStartedEvent(occ, "task", "", "review"), "child-1"))
+	m.applyEvent(evt.NewDelegationAcceptedEvent(occ, ""))
+	m.applyEvent(evt.WithAgentScope(evt.NewDelegationStartedEvent(occ, "task", "", "review"), "child-1"))
 	applyConversationStateForTest(m, conversationStateWaiting, false, 1)
 	if !m.sessionWorkActive() {
 		t.Fatal("waiting on a running sub-agent stopped the runtime")
 	}
 
 	// The finished result is held: the runtime freezes until the driver resumes.
-	m.applyEvent(output.NewDelegationCompleteEvent(output.DelegationCompleteParams{
+	m.applyEvent(evt.NewDelegationCompleteEvent(evt.DelegationCompleteParams{
 		DelegationOccurrence: occ, AgentType: "review", Status: "completed",
 	}))
 	applyConversationStateForTest(m, conversationStateWaiting, true, 1)
@@ -202,7 +202,7 @@ func TestSessionRuntimeContinuationAfterSubAgentResults(t *testing.T) {
 
 	// An interrupt emits a root stop; the runtime ends when the driver settles
 	// out of generating, not on the stop alone.
-	m.applyEvent(output.NewStopReasonEvent(2, "cancelled", nil))
+	m.applyEvent(evt.NewStopReasonEvent(2, "cancelled", nil))
 	if !m.sessionWorkActive() {
 		t.Fatal("a stop reason ended chained generation before the driver settled")
 	}
@@ -222,12 +222,12 @@ func TestSessionRuntimeCompactionRunWhileDriverIdle(t *testing.T) {
 	}
 
 	// Compaction emits its own run pair without moving the driver out of idle.
-	m.applyEvent(output.NewRunStartedEvent("interactive", "test-model", "", 0, 0))
+	m.applyEvent(evt.NewRunStartedEvent("interactive", "test-model", "", 0, 0))
 	if !m.sessionWorkActive() || m.sessionActiveSince == nil {
 		t.Fatal("a compaction run start did not activate the runtime")
 	}
 
-	m.applyEvent(output.NewRunFinishedEvent(1, "completed", "", "", nil))
+	m.applyEvent(evt.NewRunFinishedEvent(1, "completed", "", "", nil))
 	if m.sessionWorkActive() || m.sessionActiveSince != nil {
 		t.Fatal("a compaction run finish left the runtime active")
 	}
@@ -241,8 +241,8 @@ func TestSessionRuntimeTracksGroupedAndHeldCompletions(t *testing.T) {
 
 	for _, id := range []string{"child-1", "child-2"} {
 		occ := agentOcc(id)
-		m.applyEvent(output.NewDelegationAcceptedEvent(occ, "grp"))
-		m.applyEvent(output.WithAgentScope(output.NewDelegationStartedEvent(occ, "task", "", "review"), id))
+		m.applyEvent(evt.NewDelegationAcceptedEvent(occ, "grp"))
+		m.applyEvent(evt.WithAgentScope(evt.NewDelegationStartedEvent(occ, "task", "", "review"), id))
 	}
 	if !m.sessionWorkActive() {
 		t.Fatal("running grouped sub-agents did not activate the runtime")
@@ -254,14 +254,14 @@ func TestSessionRuntimeTracksGroupedAndHeldCompletions(t *testing.T) {
 		t.Fatal("the waiting state dropped the runtime while grouped sub-agents ran")
 	}
 
-	m.applyEvent(output.NewDelegationCompleteEvent(output.DelegationCompleteParams{
+	m.applyEvent(evt.NewDelegationCompleteEvent(evt.DelegationCompleteParams{
 		DelegationOccurrence: agentOcc("child-1"), AgentType: "review", Status: "completed",
 	}))
 	if !m.sessionWorkActive() {
 		t.Error("one grouped sub-agent finishing stopped the runtime while its peer ran")
 	}
 
-	m.applyEvent(output.NewDelegationCompleteEvent(output.DelegationCompleteParams{
+	m.applyEvent(evt.NewDelegationCompleteEvent(evt.DelegationCompleteParams{
 		DelegationOccurrence: agentOcc("child-2"), AgentType: "review", Status: "completed",
 	}))
 	if m.sessionWorkActive() {
@@ -407,11 +407,11 @@ func TestReplayedOrphanDelegationDoesNotActivateRuntime(t *testing.T) {
 	m := newModel(Config{}, nil)
 	m.startSessionClock(time.Now())
 
-	m.applyEvent(output.NewReplayStartedEvent())
+	m.applyEvent(evt.NewReplayStartedEvent())
 	occ := agentOcc("agent-orphan")
-	m.applyEvent(output.NewDelegationAcceptedEvent(occ, "grp"))
-	m.applyEvent(output.WithAgentScope(output.NewDelegationStartedEvent(occ, "task", "", "explore"), "agent-orphan"))
-	m.applyEvent(output.NewReplayFinishedEvent())
+	m.applyEvent(evt.NewDelegationAcceptedEvent(occ, "grp"))
+	m.applyEvent(evt.WithAgentScope(evt.NewDelegationStartedEvent(occ, "task", "", "explore"), "agent-orphan"))
+	m.applyEvent(evt.NewReplayFinishedEvent())
 
 	entry, ok := m.roster.entries["agent-orphan"]
 	if !ok || entry.status != rosterRunning {
@@ -422,7 +422,7 @@ func TestReplayedOrphanDelegationDoesNotActivateRuntime(t *testing.T) {
 	}
 
 	// A live start for the same agent is real work and reactivates the runtime.
-	m.applyEvent(output.WithAgentScope(output.NewDelegationStartedEvent(occ, "next task", "", "explore"), "agent-orphan"))
+	m.applyEvent(evt.WithAgentScope(evt.NewDelegationStartedEvent(occ, "next task", "", "explore"), "agent-orphan"))
 	if !m.sessionWorkActive() {
 		t.Fatal("a live delegation start after replay did not activate the runtime")
 	}
@@ -438,8 +438,8 @@ func TestSessionRuntimeCompactionSurvivesWaitingChildFinish(t *testing.T) {
 	m.startSessionClock(time.Now())
 
 	occ := agentOcc("child-1")
-	m.applyEvent(output.NewDelegationAcceptedEvent(occ, ""))
-	m.applyEvent(output.WithAgentScope(output.NewDelegationStartedEvent(occ, "task", "", "review"), "child-1"))
+	m.applyEvent(evt.NewDelegationAcceptedEvent(occ, ""))
+	m.applyEvent(evt.WithAgentScope(evt.NewDelegationStartedEvent(occ, "task", "", "review"), "child-1"))
 	applyConversationStateForTest(m, conversationStateWaiting, false, 1)
 	if !m.sessionWorkActive() {
 		t.Fatal("waiting on a running sub-agent did not activate the runtime")
@@ -447,8 +447,8 @@ func TestSessionRuntimeCompactionSurvivesWaitingChildFinish(t *testing.T) {
 
 	// Manual compaction is allowed while the driver waits and emits its own run
 	// pair without moving the driver state.
-	m.applyEvent(output.NewRunStartedEvent("interactive", "test-model", "", 0, 0))
-	m.applyEvent(output.NewContextDiagnosticsEvent(output.ContextDiagnosticsEvent{
+	m.applyEvent(evt.NewRunStartedEvent("interactive", "test-model", "", 0, 0))
+	m.applyEvent(evt.NewContextDiagnosticsEvent(evt.ContextDiagnosticsEvent{
 		Kind: "compaction", Scope: "conversation", Severity: "compacting", Notes: []string{"starting compaction"},
 	}))
 	if !m.compaction.Active() {
@@ -457,7 +457,7 @@ func TestSessionRuntimeCompactionSurvivesWaitingChildFinish(t *testing.T) {
 
 	// The sub-agent finishes while compaction is still in flight, and the
 	// driver emits a waiting state event for the changed pending count.
-	m.applyEvent(output.NewDelegationCompleteEvent(output.DelegationCompleteParams{
+	m.applyEvent(evt.NewDelegationCompleteEvent(evt.DelegationCompleteParams{
 		DelegationOccurrence: occ, AgentType: "review", Status: "completed",
 	}))
 	applyConversationStateForTest(m, conversationStateWaiting, false, 0)
@@ -465,10 +465,10 @@ func TestSessionRuntimeCompactionSurvivesWaitingChildFinish(t *testing.T) {
 		t.Fatal("a waiting state event ended the runtime while compaction was in flight")
 	}
 
-	m.applyEvent(output.NewContextDiagnosticsEvent(output.ContextDiagnosticsEvent{
+	m.applyEvent(evt.NewContextDiagnosticsEvent(evt.ContextDiagnosticsEvent{
 		Kind: "compaction", Scope: "conversation", Severity: "completed",
 	}))
-	m.applyEvent(output.NewRunFinishedEvent(0, "complete", "", "", nil))
+	m.applyEvent(evt.NewRunFinishedEvent(0, "complete", "", "", nil))
 	if m.sessionWorkActive() || m.sessionActiveSince != nil {
 		t.Fatal("the finished compaction run left the runtime active")
 	}
@@ -480,7 +480,7 @@ func TestSessionRuntimeCompactionSurvivesTerminalDiagnosticBeforeRunFinished(t *
 	m.startSessionClock(time.Now())
 	applyConversationStateForTest(m, conversationStateIdle, false, 0)
 
-	m.applyEvent(output.NewRunStartedEvent("interactive", "test-model", "", 0, 0))
+	m.applyEvent(evt.NewRunStartedEvent("interactive", "test-model", "", 0, 0))
 	m.applyEvent(contextCompactionDiagnosticsEvent("compacting"))
 	if !m.compactionRunActive {
 		t.Fatal("a root active compaction diagnostic did not latch the compaction run")
@@ -500,7 +500,7 @@ func TestSessionRuntimeCompactionSurvivesTerminalDiagnosticBeforeRunFinished(t *
 		t.Fatal("a waiting state after the terminal diagnostic ended the runtime while the compaction run was still in flight")
 	}
 
-	m.applyEvent(output.NewRunFinishedEvent(1, "complete", "", "", nil))
+	m.applyEvent(evt.NewRunFinishedEvent(1, "complete", "", "", nil))
 	if m.compactionRunActive {
 		t.Error("run finished left the compaction run latched")
 	}
@@ -515,14 +515,14 @@ func TestSessionRuntimeCompactionErrorWithoutTerminalDiagnosticDoesNotLatch(t *t
 	m.startSessionClock(time.Now())
 	applyConversationStateForTest(m, conversationStateIdle, false, 0)
 
-	m.applyEvent(output.NewRunStartedEvent("interactive", "test-model", "", 0, 0))
+	m.applyEvent(evt.NewRunStartedEvent("interactive", "test-model", "", 0, 0))
 	m.applyEvent(contextCompactionDiagnosticsEvent("compacting"))
 	if !m.compactionRunActive {
 		t.Fatal("a root active compaction diagnostic did not latch the compaction run")
 	}
 
 	// A failed compaction stops without a terminal diagnostic.
-	m.applyEvent(output.NewStopReasonEvent(1, "error", errors.New("compaction failed")))
+	m.applyEvent(evt.NewStopReasonEvent(1, "error", errors.New("compaction failed")))
 	if m.compactionRunActive {
 		t.Error("a root stop reason left the compaction run latched")
 	}
@@ -542,7 +542,7 @@ func TestSessionRuntimeChildCompactionDiagnosticDoesNotLatch(t *testing.T) {
 	m.startSessionClock(time.Now())
 	applyConversationStateForTest(m, conversationStateIdle, false, 0)
 
-	m.applyEvent(output.WithAgentScope(contextCompactionDiagnosticsEvent("compacting"), "child-1"))
+	m.applyEvent(evt.WithAgentScope(contextCompactionDiagnosticsEvent("compacting"), "child-1"))
 	if m.compactionRunActive {
 		t.Fatal("a child-scoped compaction diagnostic latched the root compaction run")
 	}
@@ -553,8 +553,8 @@ func TestSessionRuntimeChildCompactionDiagnosticDoesNotLatch(t *testing.T) {
 
 // contextCompactionDiagnosticsEvent builds a root compaction diagnostics event
 // with the given severity.
-func contextCompactionDiagnosticsEvent(severity string) output.Event {
-	return output.NewContextDiagnosticsEvent(output.ContextDiagnosticsEvent{
+func contextCompactionDiagnosticsEvent(severity string) evt.Event {
+	return evt.NewContextDiagnosticsEvent(evt.ContextDiagnosticsEvent{
 		Kind: "compaction", Scope: "conversation", Severity: severity,
 	})
 }

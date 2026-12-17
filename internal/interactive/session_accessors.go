@@ -6,7 +6,7 @@ import (
 
 	"github.com/luispabon/steiner/internal/agent"
 	"github.com/luispabon/steiner/internal/config"
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/prompt"
 	"github.com/luispabon/steiner/internal/provider"
 	"github.com/luispabon/steiner/internal/tool"
@@ -14,7 +14,7 @@ import (
 
 // EventSink returns the session's composed event sink for external consumers
 // to attach to the session's event stream.
-func (s *Session) EventSink() output.EventSink {
+func (s *Session) EventSink() evt.EventSink {
 	return s.events
 }
 
@@ -65,7 +65,7 @@ func (s *Session) CurrentEffective() config.EffectiveModelAssignments {
 // DisplaySink returns the session's ForwardSink, which forwards events to
 // whatever target is set via Set. Built-in tools emit side-channel events
 // through it before the TUI sink is wired in.
-func (s *Session) DisplaySink() *output.ForwardSink {
+func (s *Session) DisplaySink() *evt.ForwardSink {
 	return s.displaySink
 }
 
@@ -107,13 +107,13 @@ func (s *Session) WorkflowHandoffCoordinator() *WorkflowHandoffCoordinator {
 // Approver returns an tool.ApprovalResponder that routes tool approval
 // requests through the session's ApprovalCoordinator and emits approval
 // events to the given sink.
-func (s *Session) Approver(eventSink output.EventSink) tool.ApprovalResponder {
+func (s *Session) Approver(eventSink evt.EventSink) tool.ApprovalResponder {
 	return newApprovalResponder(s.approvalCoordinator, eventSink)
 }
 
 // WorkflowHandoffResponder returns a responder that routes workflow handoff
 // decisions through the session's coordinator.
-func (s *Session) WorkflowHandoffResponder(eventSink output.EventSink) tool.WorkflowHandoffResponder {
+func (s *Session) WorkflowHandoffResponder(eventSink evt.EventSink) tool.WorkflowHandoffResponder {
 	return newWorkflowHandoffResponder(s.handoffCoordinator, eventSink, s)
 }
 

@@ -5,7 +5,7 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/prompt"
 	"github.com/luispabon/steiner/internal/provider"
 )
@@ -39,7 +39,7 @@ func newHistoryCompactedHarness(t *testing.T, reply func(provider.ChatRequest) (
 	req := compactionTestBudget()
 	req.Provider = prov
 	req.HistoryCompacted = seed
-	req.Events = output.SinkFunc(func(output.Event) {})
+	req.Events = evt.SinkFunc(func(evt.Event) {})
 	req.Prompt = prompt.AssemblyOptions{Conversation: []provider.Message{{Role: provider.MessageRoleUser, Content: "task"}}}
 	state := RunState{Conversation: msgs, Lineage: newConversationLineage(msgs)}
 	p := newTurnProgressor(req, req.Prompt, (&Runner{}).compactConversationForBudget)

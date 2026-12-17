@@ -6,7 +6,7 @@ import (
 	"strings"
 
 	"github.com/luispabon/steiner/internal/config"
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/prompt"
 )
 
@@ -166,7 +166,7 @@ func finishCompactionStage(ctx context.Context, req RunRequest, state RunState, 
 		BackendStateCleared:      calls.cleared,
 		pendingArchive:           pendingArchive,
 		pendingRecall:            recall,
-		StageSizes:               []output.ContextCompactionStage{stage},
+		StageSizes:               []evt.ContextCompactionStage{stage},
 		segmentDecision:          segmentDecisionOf(segment),
 	}, nil
 }

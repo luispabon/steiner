@@ -10,7 +10,7 @@ import (
 
 	"github.com/luispabon/steiner/internal/agent"
 	"github.com/luispabon/steiner/internal/config"
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/provider"
 	"github.com/luispabon/steiner/internal/session"
 )
@@ -48,10 +48,10 @@ func restoreTestLineage() agent.ConversationLineage {
 	}
 }
 
-func warningMessages(events []output.Event) []string {
+func warningMessages(events []evt.Event) []string {
 	var warnings []string
 	for _, event := range events {
-		if payload, ok := event.Payload.(output.ConfigWarningEvent); ok {
+		if payload, ok := event.Payload.(evt.ConfigWarningEvent); ok {
 			warnings = append(warnings, payload.Message)
 		}
 	}
@@ -90,9 +90,9 @@ func TestLoadSessionRestoresSavedModelAndReasoning(t *testing.T) {
 		ReasoningOverrides: map[string]session.ReasoningOverride{"large": {Kind: "effort", Effort: "high"}},
 		Lineage:            restoreTestLineage(),
 	}
-	var events []output.Event
+	var events []evt.Event
 	s := testNewSession(t, Dependencies{
-		BaseEvents:         output.SinkFunc(func(event output.Event) { events = append(events, event) }),
+		BaseEvents:         evt.SinkFunc(func(event evt.Event) { events = append(events, event) }),
 		SessionStore:       store,
 		Config:             cfg,
 		StartupModel:       "small",
@@ -119,9 +119,9 @@ func TestLoadSessionWarnsWhenSavedModelOverridesExplicitFlag(t *testing.T) {
 	store.loadedSessions["saved"] = session.Session{
 		ID: "saved", Model: "large-backend", ModelRef: "large", ModelProvider: "local", Lineage: restoreTestLineage(),
 	}
-	var events []output.Event
+	var events []evt.Event
 	s := testNewSession(t, Dependencies{
-		BaseEvents:         output.SinkFunc(func(event output.Event) { events = append(events, event) }),
+		BaseEvents:         evt.SinkFunc(func(event evt.Event) { events = append(events, event) }),
 		SessionStore:       store,
 		Config:             cfg,
 		StartupModel:       "small",
@@ -144,9 +144,9 @@ func TestLoadSessionFallsBackWhenSavedProviderHasNoCredentials(t *testing.T) {
 	store.loadedSessions["saved"] = session.Session{
 		ID: "saved", Model: "remote-backend", ModelRef: "remote-model", ModelProvider: "remote", Lineage: restoreTestLineage(),
 	}
-	var events []output.Event
+	var events []evt.Event
 	s := testNewSession(t, Dependencies{
-		BaseEvents:         output.SinkFunc(func(event output.Event) { events = append(events, event) }),
+		BaseEvents:         evt.SinkFunc(func(event evt.Event) { events = append(events, event) }),
 		SessionStore:       store,
 		Config:             cfg,
 		StartupModel:       "small",
@@ -184,9 +184,9 @@ func TestLegacyBackendModelResolution(t *testing.T) {
 			cfg := restoreTestConfig(t)
 			store := newMockSessionStore()
 			store.loadedSessions["legacy"] = session.Session{ID: "legacy", Model: tt.backend, Lineage: restoreTestLineage()}
-			var events []output.Event
+			var events []evt.Event
 			s := testNewSession(t, Dependencies{
-				BaseEvents:   output.SinkFunc(func(event output.Event) { events = append(events, event) }),
+				BaseEvents:   evt.SinkFunc(func(event evt.Event) { events = append(events, event) }),
 				SessionStore: store,
 				Config:       cfg,
 				StartupModel: tt.startup,
@@ -303,8 +303,8 @@ func TestModelRejectionGuidance(t *testing.T) {
 	}
 }
 
-func newRecordingSink(events *[]output.Event, mu *sync.Mutex) output.SinkFunc {
-	return func(event output.Event) {
+func newRecordingSink(events *[]evt.Event, mu *sync.Mutex) evt.SinkFunc {
+	return func(event evt.Event) {
 		mu.Lock()
 		*events = append(*events, event)
 		mu.Unlock()
@@ -314,7 +314,7 @@ func newRecordingSink(events *[]output.Event, mu *sync.Mutex) output.SinkFunc {
 func TestReportedModelRejectionEmitsConversationNotice(t *testing.T) {
 	cfg := restoreTestConfig(t)
 	cfg.Models.Effective.CompactionFallback = "small"
-	var events []output.Event
+	var events []evt.Event
 	var mu sync.Mutex
 	finished := make(chan struct{})
 	s := testNewSession(t, Dependencies{
@@ -356,9 +356,9 @@ func TestSequentialResumesFallBackToStartupModel(t *testing.T) {
 	store.loadedSessions["saved-none"] = session.Session{
 		ID: "saved-none", Model: "", Lineage: restoreTestLineage(),
 	}
-	var events []output.Event
+	var events []evt.Event
 	s := testNewSession(t, Dependencies{
-		BaseEvents:   output.SinkFunc(func(event output.Event) { events = append(events, event) }),
+		BaseEvents:   evt.SinkFunc(func(event evt.Event) { events = append(events, event) }),
 		SessionStore: store,
 		Config:       cfg,
 		StartupModel: "small",
@@ -389,9 +389,9 @@ func TestResumeFallbackWarningMatchesAppliedModel(t *testing.T) {
 	store.loadedSessions["saved"] = session.Session{
 		ID: "saved", Model: "remote-backend", ModelRef: "remote-model", ModelProvider: "remote", Lineage: restoreTestLineage(),
 	}
-	var events []output.Event
+	var events []evt.Event
 	s := testNewSession(t, Dependencies{
-		BaseEvents:   output.SinkFunc(func(event output.Event) { events = append(events, event) }),
+		BaseEvents:   evt.SinkFunc(func(event evt.Event) { events = append(events, event) }),
 		SessionStore: store,
 		Config:       cfg,
 		StartupModel: "twin-b",

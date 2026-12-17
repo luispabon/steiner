@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 )
 
 const (
@@ -23,7 +23,7 @@ type conversationEpochController interface {
 // staleConversationState reports whether payload came from a driver the
 // session has replaced. An event with no epoch, or a controller that cannot
 // report one, is always applied.
-func (m *Model) staleConversationState(payload output.ConversationStateEvent) bool {
+func (m *Model) staleConversationState(payload evt.ConversationStateEvent) bool {
 	if payload.Epoch == 0 || m.controller == nil {
 		return false
 	}
@@ -44,7 +44,7 @@ func (m *Model) staleConversationState(payload output.ConversationStateEvent) bo
 // The generating state itself is read directly by the runtime, because it spans
 // chained runs whose boundary events can arrive without an intervening state
 // change.
-func (m *Model) applyConversationState(payload output.ConversationStateEvent) {
+func (m *Model) applyConversationState(payload evt.ConversationStateEvent) {
 	m.convState = payload
 	m.convStateSeen = true
 	if payload.State != conversationStateGenerating && !m.compactionRunActive {
@@ -82,7 +82,7 @@ func (m *Model) applyConversationLabel() {
 	}
 }
 
-func conversationWaitingLabel(s output.ConversationStateEvent) string {
+func conversationWaitingLabel(s evt.ConversationStateEvent) string {
 	if s.State != conversationStateWaiting {
 		return ""
 	}
@@ -144,7 +144,7 @@ func (m *Model) compactBusy() bool {
 
 // keepsFlowingWhileInterrupted reports whether an event must not be swallowed
 // by the post-interrupt filter: in async mode delegates outlive a stopped turn.
-func (m *Model) keepsFlowingWhileInterrupted(event output.Event) bool {
+func (m *Model) keepsFlowingWhileInterrupted(event evt.Event) bool {
 	if !m.content.asyncMode {
 		return false
 	}

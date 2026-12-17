@@ -5,6 +5,8 @@ import (
 	"strings"
 	"testing"
 	"unicode/utf8"
+
+	"github.com/luispabon/steiner/internal/evt"
 )
 
 func TestRenderedToolFieldsAreBoundedAndValidUTF8(t *testing.T) {
@@ -14,11 +16,11 @@ func TestRenderedToolFieldsAreBoundedAndValidUTF8(t *testing.T) {
 	}
 	tests := []struct {
 		name  string
-		event Event
+		event evt.Event
 	}{
-		{"started argument", NewToolCallStartedEvent(1, "bash", "c1", map[string]any{"command": huge})},
-		{"finished result", NewToolCallFinishedEvent(1, "bash", "c1", huge, nil)},
-		{"unknown payload", Event{Type: "mystery", Payload: map[string]any{"data": huge}}},
+		{"started argument", evt.NewToolCallStartedEvent(1, "bash", "c1", map[string]any{"command": huge})},
+		{"finished result", evt.NewToolCallFinishedEvent(1, "bash", "c1", huge, nil)},
+		{"unknown payload", evt.Event{Type: "mystery", Payload: map[string]any{"data": huge}}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

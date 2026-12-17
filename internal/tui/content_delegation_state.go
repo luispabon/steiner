@@ -5,14 +5,14 @@ import (
 	"strings"
 
 	"github.com/luispabon/steiner/internal/delegation"
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 )
 
 const (
 	delegationOperationPreviewMaxRunes = 60
 )
 
-func (dd *delegationDisplayState) appendOrMergeThinkingEntry(text string, source output.ChunkSource) *delegationTranscriptEntry {
+func (dd *delegationDisplayState) appendOrMergeThinkingEntry(text string, source evt.ChunkSource) *delegationTranscriptEntry {
 	if last := dd.lastEntry(); last != nil &&
 		last.kind == delegationTranscriptEntryThinking &&
 		last.source == source {

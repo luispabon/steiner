@@ -7,7 +7,7 @@ import (
 	sdk "github.com/caelis-labs/acp-go-sdk"
 
 	"github.com/luispabon/steiner/internal/agent"
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/tool"
 )
 
@@ -15,7 +15,7 @@ import (
 // so its lifecycle events can find the parent tool call. Acceptance emits no
 // update: the parent tool_call start already reflects the call.
 func (t *delegationTracker) handleAccepted(payload any) []subagentUpdate {
-	accepted, ok := payload.(output.DelegationAcceptedEvent)
+	accepted, ok := payload.(evt.DelegationAcceptedEvent)
 	if !ok {
 		return nil
 	}
@@ -28,7 +28,7 @@ func (t *delegationTracker) handleAccepted(payload any) []subagentUpdate {
 // handleQueued announces a child that is accepted but waiting for a running
 // slot, so the client can present it before any child traffic arrives.
 func (t *delegationTracker) handleQueued(payload any) []subagentUpdate {
-	queued, ok := payload.(output.DelegationQueuedEvent)
+	queued, ok := payload.(evt.DelegationQueuedEvent)
 	if !ok {
 		return nil
 	}
@@ -53,7 +53,7 @@ func (t *delegationTracker) handleQueued(payload any) []subagentUpdate {
 // the parent delegation tool call. The session content is attached once per
 // occurrence, so a follow_up's new parent call gets its own reference.
 func (t *delegationTracker) handleStarted(payload any) []subagentUpdate {
-	started, ok := payload.(output.DelegationStartedEvent)
+	started, ok := payload.(evt.DelegationStartedEvent)
 	if !ok {
 		return nil
 	}
@@ -86,7 +86,7 @@ func (t *delegationTracker) handleStarted(payload any) []subagentUpdate {
 // handleComplete settles the parent delegation call from a completed child.
 // A cancelled child fails the call: it stopped before finishing its task.
 func (t *delegationTracker) handleComplete(payload any) []subagentUpdate {
-	complete, ok := payload.(output.DelegationCompleteEvent)
+	complete, ok := payload.(evt.DelegationCompleteEvent)
 	if !ok {
 		return nil
 	}
@@ -96,7 +96,7 @@ func (t *delegationTracker) handleComplete(payload any) []subagentUpdate {
 
 // handleFailed settles the parent delegation call from a failed child.
 func (t *delegationTracker) handleFailed(payload any) []subagentUpdate {
-	failed, ok := payload.(output.DelegationFailedEvent)
+	failed, ok := payload.(evt.DelegationFailedEvent)
 	if !ok {
 		return nil
 	}
@@ -108,7 +108,7 @@ func (t *delegationTracker) handleFailed(payload any) []subagentUpdate {
 // terminal event did not, keyed by the batch and parent call id the delivery
 // carries and falling back to the newest occurrence for its agent.
 func (t *delegationTracker) handleDelivered(payload any) []subagentUpdate {
-	delivered, ok := payload.(output.SubAgentsDeliveredEvent)
+	delivered, ok := payload.(evt.SubAgentsDeliveredEvent)
 	if !ok {
 		return nil
 	}
@@ -131,7 +131,7 @@ func (t *delegationTracker) handleDelivered(payload any) []subagentUpdate {
 // its batch and parent call id name, else the newest unsettled occurrence with
 // that parent call id, else the newest settled one with it, else the newest
 // occurrence for its agent.
-func (t *delegationTracker) deliveredRecordLocked(item output.DeliveredSubAgent) *trackedDelegation {
+func (t *delegationTracker) deliveredRecordLocked(item evt.DeliveredSubAgent) *trackedDelegation {
 	if item.BatchID != "" && item.ParentCallID != "" {
 		if record := t.occurrences[subagentKey(item.BatchID, item.ParentCallID)]; record != nil {
 			return record
@@ -169,7 +169,7 @@ func (t *delegationTracker) deliveredRecordLocked(item output.DeliveredSubAgent)
 // settled before its acknowledgement arrived, the deferred completion is
 // emitted here instead.
 func (t *delegationTracker) handleToolFinished(payload any) []subagentUpdate {
-	finished, ok := payload.(output.ToolCallFinishedEvent)
+	finished, ok := payload.(evt.ToolCallFinishedEvent)
 	if !ok {
 		return nil
 	}
@@ -186,7 +186,7 @@ func (t *delegationTracker) handleToolFinished(payload any) []subagentUpdate {
 	if callID == "" {
 		return nil
 	}
-	record := t.recordLocked(output.DelegationOccurrence{
+	record := t.recordLocked(evt.DelegationOccurrence{
 		CallID:  callID,
 		BatchID: admission.BatchID,
 		AgentID: admission.AgentID,
@@ -209,7 +209,7 @@ func (t *delegationTracker) handleToolFinished(payload any) []subagentUpdate {
 }
 
 // settle applies a terminal outcome to one occurrence.
-func (t *delegationTracker) settle(occ output.DelegationOccurrence, failed bool, summary string) []subagentUpdate {
+func (t *delegationTracker) settle(occ evt.DelegationOccurrence, failed bool, summary string) []subagentUpdate {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	record := t.recordLocked(occ)
@@ -321,7 +321,7 @@ func (t *delegationTracker) childIdleLocked(agentID string, failed bool) []subag
 // recordLocked returns the occurrence record, creating it on first sight and
 // binding the agent id it names. A follow_up reuses its agent's child session
 // through byAgent instead of creating a second one.
-func (t *delegationTracker) recordLocked(occ output.DelegationOccurrence) *trackedDelegation {
+func (t *delegationTracker) recordLocked(occ evt.DelegationOccurrence) *trackedDelegation {
 	callID := strings.TrimSpace(occ.CallID)
 	if callID == "" {
 		return nil

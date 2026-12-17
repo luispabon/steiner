@@ -5,14 +5,14 @@ import (
 
 	"charm.land/lipgloss/v2"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/toolpreview"
 )
 
 // renderBulletList renders items as a bullet list with the given style.
 func (b *contentBuffer) renderBulletList(items []string, width int, style lipgloss.Style) []string {
 	rows := make([]string, 0, len(items))
 	for _, item := range items {
-		line := "• " + strings.TrimSpace(output.SanitizeDisplayText(item))
+		line := "• " + strings.TrimSpace(toolpreview.SanitizeDisplayText(item))
 		rows = append(rows, style.Render(truncateRunes(line, max(1, width))))
 	}
 	return rows

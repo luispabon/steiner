@@ -10,18 +10,18 @@ import (
 
 	"github.com/luispabon/steiner/internal/agent"
 	"github.com/luispabon/steiner/internal/config"
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/prompt"
 	"github.com/luispabon/steiner/internal/provider"
 	"github.com/luispabon/steiner/internal/session"
 )
 
 func TestRunManualCompactionEmitsLifecycleAndClearsControllerOnSuccess(t *testing.T) {
-	var events []output.Event
-	s := mustCompactionSession(t, Dependencies{BaseEvents: output.SinkFunc(func(event output.Event) { events = append(events, event) })})
+	var events []evt.Event
+	s := mustCompactionSession(t, Dependencies{BaseEvents: evt.SinkFunc(func(event evt.Event) { events = append(events, event) })})
 	ctrl := s.ActiveRunController()
 	result, _, _, err := s.runManualCompaction(context.Background(), "test-model", func(context.Context) ([]agent.Message, bool, bool, error) {
-		s.events.Emit(output.NewAssistantChunkEventWithSource(1, "chunk", output.ChunkSourceAssistant))
+		s.events.Emit(evt.NewAssistantChunkEventWithSource(1, "chunk", evt.ChunkSourceAssistant))
 		return []agent.Message{{Role: agent.MessageRoleAssistant, Content: "summary"}}, false, true, nil
 	})
 	if err != nil || len(result) != 1 {
@@ -30,14 +30,14 @@ func TestRunManualCompactionEmitsLifecycleAndClearsControllerOnSuccess(t *testin
 	if ctrl.HasCancel() {
 		t.Fatal("run controller was not cleared")
 	}
-	if got, want := eventTypes(events), []string{output.EventTypeRunStarted, output.EventTypeContextDiagnostics, output.EventTypeAssistantChunk, output.EventTypeRunFinished}; !reflect.DeepEqual(got, want) {
+	if got, want := eventTypes(events), []string{evt.EventTypeRunStarted, evt.EventTypeContextDiagnostics, evt.EventTypeAssistantChunk, evt.EventTypeRunFinished}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("event types = %v, want %v", got, want)
 	}
-	started := events[0].Payload.(output.RunStartedEvent)
+	started := events[0].Payload.(evt.RunStartedEvent)
 	if started.Mode != "interactive" || started.Model != "test-model" {
 		t.Fatalf("run started = %+v", started)
 	}
-	finished := events[len(events)-1].Payload.(output.RunFinishedEvent)
+	finished := events[len(events)-1].Payload.(evt.RunFinishedEvent)
 	if finished.Reason != "complete" || finished.Error != "" {
 		t.Fatalf("run finished = %+v", finished)
 	}
@@ -79,8 +79,8 @@ func TestRunManualCompactionRetainsSteerQueuedWhileActive(t *testing.T) {
 }
 
 func TestRunManualCompactionEmitsRunFinishedAndClearsControllerOnError(t *testing.T) {
-	var events []output.Event
-	s := mustCompactionSession(t, Dependencies{BaseEvents: output.SinkFunc(func(event output.Event) { events = append(events, event) })})
+	var events []evt.Event
+	s := mustCompactionSession(t, Dependencies{BaseEvents: evt.SinkFunc(func(event evt.Event) { events = append(events, event) })})
 	ctrl := s.ActiveRunController()
 	want := agent.SteerMessage{Text: "queued before compaction error"}
 	_, _, _, err := s.runManualCompaction(context.Background(), "test-model", func(context.Context) ([]agent.Message, bool, bool, error) {
@@ -96,7 +96,7 @@ func TestRunManualCompactionEmitsRunFinishedAndClearsControllerOnError(t *testin
 	if got := ctrl.SteerQueue().Snapshot(); !reflect.DeepEqual(got, []agent.SteerMessage{want}) {
 		t.Fatalf("queued steers = %+v, want %+v", got, []agent.SteerMessage{want})
 	}
-	finished := events[len(events)-1].Payload.(output.RunFinishedEvent)
+	finished := events[len(events)-1].Payload.(evt.RunFinishedEvent)
 	if finished.Reason != "error" || finished.Error != "boom" {
 		t.Fatalf("run finished = %+v", finished)
 	}
@@ -161,22 +161,22 @@ func TestRunManualCompactionEmitsSkippedBeforeRunFinishedWhenNotApplied(t *testi
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			var events []output.Event
-			s := mustCompactionSession(t, Dependencies{BaseEvents: output.SinkFunc(func(event output.Event) { events = append(events, event) })})
+			var events []evt.Event
+			s := mustCompactionSession(t, Dependencies{BaseEvents: evt.SinkFunc(func(event evt.Event) { events = append(events, event) })})
 			_, _, applied, _ := s.runManualCompaction(context.Background(), "test-model", func(ctx context.Context) ([]agent.Message, bool, bool, error) {
 				return tt.run(ctx, s.ActiveRunController())
 			})
 			if applied {
 				t.Fatal("applied = true, want false")
 			}
-			want := []string{output.EventTypeRunStarted, output.EventTypeContextDiagnostics, output.EventTypeContextDiagnostics, output.EventTypeRunFinished}
+			want := []string{evt.EventTypeRunStarted, evt.EventTypeContextDiagnostics, evt.EventTypeContextDiagnostics, evt.EventTypeRunFinished}
 			if got := eventTypes(events); !reflect.DeepEqual(got, want) {
 				t.Fatalf("event types = %v, want %v", got, want)
 			}
-			if got := output.ContextDiagnosticSeverity(events[2].Payload); got != "skipped" {
+			if got := evt.ContextDiagnosticSeverity(events[2].Payload); got != "skipped" {
 				t.Fatalf("severity before RunFinished = %q, want skipped", got)
 			}
-			finished := events[len(events)-1].Payload.(output.RunFinishedEvent)
+			finished := events[len(events)-1].Payload.(evt.RunFinishedEvent)
 			if finished.Reason != tt.wantReason {
 				t.Fatalf("run finished reason = %q, want %q", finished.Reason, tt.wantReason)
 			}
@@ -185,16 +185,16 @@ func TestRunManualCompactionEmitsSkippedBeforeRunFinishedWhenNotApplied(t *testi
 }
 
 func TestManualCompactionSkipsSingleTurnConversation(t *testing.T) {
-	var events []output.Event
-	s := mustCompactionSession(t, Dependencies{BaseEvents: output.SinkFunc(func(event output.Event) { events = append(events, event) })})
+	var events []evt.Event
+	s := mustCompactionSession(t, Dependencies{BaseEvents: evt.SinkFunc(func(event evt.Event) { events = append(events, event) })})
 	s.SetConversation([]agent.Message{{Role: agent.MessageRoleUser, Content: "request"}, {Role: agent.MessageRoleAssistant, Content: "answer"}})
 	compactAndWait(t, s, "")
 	var reports int
 	for _, event := range events {
 		switch event.Type {
-		case output.EventTypeContextReport:
+		case evt.EventTypeContextReport:
 			reports++
-		case output.EventTypeConversationState:
+		case evt.EventTypeConversationState:
 		default:
 			t.Fatalf("unexpected event %#v", event)
 		}
@@ -333,9 +333,9 @@ func TestManualCompactionUsesParentSnapshotToolsAfterChildRequest(t *testing.T) 
 
 	// Real APIRequestEvent flow through the session's snapshot sink: a parent
 	// request followed by a scoped child request whose tool set is restricted.
-	s.EventSink().Emit(output.NewAPIRequestEvent("parent-model", nil, parentTools, nil, nil, prompt.ModelTokenBudget{}, 0, 0))
-	childEvent := output.WithAgentScope(output.NewAPIRequestEvent("child-model", nil, childTools, nil, nil, prompt.ModelTokenBudget{}, 0, 0), "child-1")
-	childEvent = output.WithAgentTypeScope(childEvent, "code")
+	s.EventSink().Emit(evt.NewAPIRequestEvent("parent-model", nil, parentTools, nil, nil, prompt.ModelTokenBudget{}, 0, 0))
+	childEvent := evt.WithAgentScope(evt.NewAPIRequestEvent("child-model", nil, childTools, nil, nil, prompt.ModelTokenBudget{}, 0, 0), "child-1")
+	childEvent = evt.WithAgentTypeScope(childEvent, "code")
 	s.EventSink().Emit(childEvent)
 
 	s.SetConversation(twoTurnConversation())
@@ -528,9 +528,9 @@ func TestManualCompactionNotAppliedWithoutClearPreservesLineage(t *testing.T) {
 		Generations:      []agent.ConversationGeneration{{ID: 1, Messages: conv, BackendState: []byte(`{"version":1}`)}},
 		NextGenerationID: 2,
 	}
-	var events []output.Event
+	var events []evt.Event
 	runner := &lineageRecordingRunner{notApplied: true}
-	s := mustCompactionSession(t, Dependencies{Runner: runner, BaseEvents: output.SinkFunc(func(event output.Event) { events = append(events, event) })})
+	s := mustCompactionSession(t, Dependencies{Runner: runner, BaseEvents: evt.SinkFunc(func(event evt.Event) { events = append(events, event) })})
 	drv := agent.NewConversationDriver(agent.DriverOptions{}, conv, lineage)
 	gotConv, gotLineage, err := s.manualCompaction(drv, "")(context.Background(), conv)
 	if err != nil {
@@ -545,7 +545,7 @@ func TestManualCompactionNotAppliedWithoutClearPreservesLineage(t *testing.T) {
 	if got := skippedCompactionDiagnostics(events); got != 1 {
 		t.Fatalf("skipped compaction diagnostics = %d, want 1", got)
 	}
-	finished := events[len(events)-1].Payload.(output.RunFinishedEvent)
+	finished := events[len(events)-1].Payload.(evt.RunFinishedEvent)
 	if finished.Reason != "complete" || finished.Error != "" {
 		t.Fatalf("run finished = %+v, want a complete run", finished)
 	}
@@ -560,9 +560,9 @@ func TestManualCompactionNotAppliedWithClearDropsBackendState(t *testing.T) {
 		Generations:      []agent.ConversationGeneration{{ID: 1, Messages: conv, BackendState: []byte(`{"version":1}`)}},
 		NextGenerationID: 2,
 	}
-	var events []output.Event
+	var events []evt.Event
 	runner := &lineageRecordingRunner{clearState: true, notApplied: true}
-	s := mustCompactionSession(t, Dependencies{Runner: runner, BaseEvents: output.SinkFunc(func(event output.Event) { events = append(events, event) })})
+	s := mustCompactionSession(t, Dependencies{Runner: runner, BaseEvents: evt.SinkFunc(func(event evt.Event) { events = append(events, event) })})
 	drv := agent.NewConversationDriver(agent.DriverOptions{}, conv, lineage)
 	gotConv, gotLineage, err := s.manualCompaction(drv, "")(context.Background(), conv)
 	if err != nil {
@@ -584,7 +584,7 @@ func TestManualCompactionNotAppliedWithClearDropsBackendState(t *testing.T) {
 	if got := skippedCompactionDiagnostics(events); got != 1 {
 		t.Fatalf("skipped compaction diagnostics = %d, want 1", got)
 	}
-	finished := events[len(events)-1].Payload.(output.RunFinishedEvent)
+	finished := events[len(events)-1].Payload.(evt.RunFinishedEvent)
 	if finished.Reason != "complete" || finished.Error != "" {
 		t.Fatalf("run finished = %+v, want a complete run", finished)
 	}
@@ -601,9 +601,9 @@ func TestManualCompactionErrorWithClearLeavesStateUnchanged(t *testing.T) {
 		Generations:      []agent.ConversationGeneration{{ID: 1, Messages: conv, BackendState: []byte(`{"version":1}`)}},
 		NextGenerationID: 2,
 	}
-	var events []output.Event
+	var events []evt.Event
 	runner := &lineageRecordingRunner{clearState: true, err: errors.New("boom")}
-	s := mustCompactionSession(t, Dependencies{Runner: runner, BaseEvents: output.SinkFunc(func(event output.Event) { events = append(events, event) })})
+	s := mustCompactionSession(t, Dependencies{Runner: runner, BaseEvents: evt.SinkFunc(func(event evt.Event) { events = append(events, event) })})
 	drv := agent.NewConversationDriver(agent.DriverOptions{}, conv, lineage)
 	gotConv, gotLineage, err := s.manualCompaction(drv, "")(context.Background(), conv)
 	if err != nil {
@@ -670,9 +670,9 @@ func TestManualCompactionRetiredBackendStateClearsStateOnError(t *testing.T) {
 				Generations:      []agent.ConversationGeneration{{ID: 1, Messages: conv, BackendState: []byte(`{"version":1}`)}},
 				NextGenerationID: 2,
 			}
-			var events []output.Event
+			var events []evt.Event
 			runner := &lineageRecordingRunner{err: tt.retired}
-			s := mustCompactionSession(t, Dependencies{Runner: runner, BaseEvents: output.SinkFunc(func(event output.Event) { events = append(events, event) })})
+			s := mustCompactionSession(t, Dependencies{Runner: runner, BaseEvents: evt.SinkFunc(func(event evt.Event) { events = append(events, event) })})
 			drv := agent.NewConversationDriver(agent.DriverOptions{}, conv, lineage)
 			gotConv, gotLineage, err := s.manualCompaction(drv, "")(context.Background(), conv)
 			if err != nil {
@@ -698,7 +698,7 @@ func TestManualCompactionRetiredBackendStateClearsStateOnError(t *testing.T) {
 			if finished.Reason != tt.wantReason || finished.Error != tt.wantError {
 				t.Fatalf("run finished = %+v, want reason %q and error %q", finished, tt.wantReason, tt.wantError)
 			}
-			if stops := eventsOfType(events, output.EventTypeStopReason); len(stops) != tt.wantStops {
+			if stops := eventsOfType(events, evt.EventTypeStopReason); len(stops) != tt.wantStops {
 				t.Fatalf("stop reason events = %d, want %d: %+v", len(stops), tt.wantStops, stops)
 			}
 		})
@@ -707,10 +707,10 @@ func TestManualCompactionRetiredBackendStateClearsStateOnError(t *testing.T) {
 
 // skippedCompactionDiagnostics counts the skipped compaction diagnostics in
 // events.
-func skippedCompactionDiagnostics(events []output.Event) int {
+func skippedCompactionDiagnostics(events []evt.Event) int {
 	skipped := 0
 	for _, event := range events {
-		if event.Type == output.EventTypeContextDiagnostics && output.ContextDiagnosticSeverity(event.Payload) == "skipped" {
+		if event.Type == evt.EventTypeContextDiagnostics && evt.ContextDiagnosticSeverity(event.Payload) == "skipped" {
 			skipped++
 		}
 	}
@@ -720,12 +720,12 @@ func skippedCompactionDiagnostics(events []output.Event) int {
 // lastRunFinishedEvent returns the last RunFinished event in events. A failed
 // compaction emits its stop-reason event after RunFinished, so the finished
 // event is not always the last one.
-func lastRunFinishedEvent(events []output.Event) (output.RunFinishedEvent, bool) {
-	var finished output.RunFinishedEvent
+func lastRunFinishedEvent(events []evt.Event) (evt.RunFinishedEvent, bool) {
+	var finished evt.RunFinishedEvent
 	found := false
 	for _, event := range events {
-		if event.Type == output.EventTypeRunFinished {
-			finished, found = event.Payload.(output.RunFinishedEvent), true
+		if event.Type == evt.EventTypeRunFinished {
+			finished, found = event.Payload.(evt.RunFinishedEvent), true
 		}
 	}
 	return finished, found
@@ -834,7 +834,7 @@ func mustCompactionSession(t *testing.T, deps Dependencies) *Session {
 func twoTurnConversation() []agent.Message {
 	return []agent.Message{{Role: agent.MessageRoleUser, Content: "first"}, {Role: agent.MessageRoleAssistant, Content: "answer"}, {Role: agent.MessageRoleUser, Content: "second"}, {Role: agent.MessageRoleAssistant, Content: "answer"}}
 }
-func eventTypes(events []output.Event) []string {
+func eventTypes(events []evt.Event) []string {
 	types := make([]string, len(events))
 	for i, event := range events {
 		types[i] = event.Type

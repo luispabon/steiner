@@ -3,9 +3,10 @@ package agent
 import (
 	"errors"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/provider"
 	"github.com/luispabon/steiner/internal/tool"
+	"github.com/luispabon/steiner/internal/toolpreview"
 )
 
 // errNotDispatched marks calls that never acquired the execution gate and were never launched.
@@ -38,7 +39,7 @@ func (p *turnProgressor) queueDelegationCalls(turn int, calls []provider.ToolCal
 			queued = &queuedDelegationCalls{started: make(map[string]bool)}
 		}
 		queued.calls = append(queued.calls, call)
-		emitEvent(p.request.Events, output.NewToolCallQueuedEvent(turn, call.Name, call.ID, cloneInput(call.Arguments)))
+		emitEvent(p.request.Events, evt.NewToolCallQueuedEvent(turn, call.Name, call.ID, cloneInput(call.Arguments)))
 	}
 	return queued
 }
@@ -82,15 +83,15 @@ func (p *turnProgressor) drainQueuedDelegations(turn int) {
 			continue
 		}
 		admission := p.notDispatchedAdmission(call.Name)
-		emitEvent(p.request.Events, output.NewToolCallFinishedEventWithAdmission(turn, call.Name, call.ID, "", errNotDispatched, output.ToolPreview{}, admission))
+		emitEvent(p.request.Events, evt.NewToolCallFinishedEventWithAdmission(turn, call.Name, call.ID, "", errNotDispatched, toolpreview.Preview{}, admission))
 	}
 }
 
-func (p *turnProgressor) emitToolFinished(turn int, call provider.ToolCall, content string, err error, preview output.ToolPreview, admission *tool.DelegationAdmission, emit bool) {
+func (p *turnProgressor) emitToolFinished(turn int, call provider.ToolCall, content string, err error, preview toolpreview.Preview, admission *tool.DelegationAdmission, emit bool) {
 	if !emit {
 		return
 	}
-	emitEvent(p.request.Events, output.NewToolCallFinishedEventWithAdmission(turn, call.Name, call.ID, content, err, preview, admission))
+	emitEvent(p.request.Events, evt.NewToolCallFinishedEventWithAdmission(turn, call.Name, call.ID, content, err, preview, admission))
 }
 
 func (p *turnProgressor) isDelegationCall(toolName string) bool {

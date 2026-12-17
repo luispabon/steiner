@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/prompt"
 	"github.com/luispabon/steiner/internal/provider"
 )
@@ -33,12 +33,12 @@ func TestHandleCompactionNotAppliedEmitsSkippedTerminalEvent(t *testing.T) {
 	}
 
 	var severities []string
-	var skipped output.ContextCompactionEvent
+	var skipped evt.ContextCompactionEvent
 	for _, event := range rec.snapshot() {
-		if event.Type != output.EventTypeContextDiagnostics || output.ContextDiagnosticKind(event.Payload) != "compaction" {
+		if event.Type != evt.EventTypeContextDiagnostics || evt.ContextDiagnosticKind(event.Payload) != "compaction" {
 			continue
 		}
-		payload, ok := output.AsContextCompactionEvent(event.Payload)
+		payload, ok := evt.AsContextCompactionEvent(event.Payload)
 		if !ok {
 			t.Fatalf("compaction payload type = %T, want output.ContextCompactionEvent", event.Payload)
 		}
@@ -87,13 +87,13 @@ func TestHandleCompactionSkippedReportsFallbackReason(t *testing.T) {
 		t.Fatalf("handleCompaction() = %+v, want no error or stop while the request fits", outcome)
 	}
 
-	var skipped output.ContextCompactionEvent
+	var skipped evt.ContextCompactionEvent
 	found := false
 	for _, event := range rec.snapshot() {
-		if event.Type != output.EventTypeContextDiagnostics || output.ContextDiagnosticKind(event.Payload) != "compaction" {
+		if event.Type != evt.EventTypeContextDiagnostics || evt.ContextDiagnosticKind(event.Payload) != "compaction" {
 			continue
 		}
-		payload, ok := output.AsContextCompactionEvent(event.Payload)
+		payload, ok := evt.AsContextCompactionEvent(event.Payload)
 		if !ok {
 			t.Fatalf("compaction payload type = %T, want output.ContextCompactionEvent", event.Payload)
 		}
@@ -105,8 +105,8 @@ func TestHandleCompactionSkippedReportsFallbackReason(t *testing.T) {
 	if !found {
 		t.Fatal("no skipped compaction event emitted")
 	}
-	if skipped.FallbackStatus != output.CompactionFallbackSkipped {
-		t.Errorf("FallbackStatus = %q, want %q", skipped.FallbackStatus, output.CompactionFallbackSkipped)
+	if skipped.FallbackStatus != evt.CompactionFallbackSkipped {
+		t.Errorf("FallbackStatus = %q, want %q", skipped.FallbackStatus, evt.CompactionFallbackSkipped)
 	}
 	if want := "openai/gpt-main"; skipped.CompactionModel != want {
 		t.Errorf("CompactionModel = %q, want %q", skipped.CompactionModel, want)

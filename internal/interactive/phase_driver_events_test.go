@@ -6,8 +6,8 @@ import (
 	"testing"
 
 	"github.com/luispabon/steiner/internal/agent"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/oneshot"
-	"github.com/luispabon/steiner/internal/output"
 )
 
 func TestRunPhaseOnDriverForwardsConversationStateOnlyToInteractiveLaunch(t *testing.T) {
@@ -20,15 +20,15 @@ func TestRunPhaseOnDriverForwardsConversationStateOnlyToInteractiveLaunch(t *tes
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			events := make(chan output.Event, 8)
+			events := make(chan evt.Event, 8)
 			h := &phaseHarness{bg: &phaseBackground{}}
 			released := false
 			stale := false
 			host := h.host(func(_ context.Context, in agent.DriverRunInput) (agent.DriverRunOutput, error) {
 				return agent.DriverRunOutput{Conversation: assistantReply("finished", in.Conversation)}, nil
 			})
-			host.Events = output.SinkFunc(func(event output.Event) {
-				if event.Type == output.EventTypeConversationState {
+			host.Events = evt.SinkFunc(func(event evt.Event) {
+				if event.Type == evt.EventTypeConversationState {
 					if released {
 						stale = true
 					}
@@ -50,7 +50,7 @@ func TestRunPhaseOnDriverForwardsConversationStateOnlyToInteractiveLaunch(t *tes
 				for {
 					select {
 					case event := <-events:
-						payload, ok := event.Payload.(output.ConversationStateEvent)
+						payload, ok := event.Payload.(evt.ConversationStateEvent)
 						if ok {
 							states = append(states, payload.State)
 						}

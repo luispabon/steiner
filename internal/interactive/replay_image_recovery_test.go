@@ -8,7 +8,7 @@ import (
 
 	"github.com/luispabon/steiner/internal/agent"
 	"github.com/luispabon/steiner/internal/config"
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/session"
 )
 
@@ -19,11 +19,11 @@ func imageRecoveryFixture() []agent.ImageRecoveryRecord {
 	}
 }
 
-func findImageDeliveryEvent(t *testing.T, events []output.Event) output.ImageDeliveryFailedEvent {
+func findImageDeliveryEvent(t *testing.T, events []evt.Event) evt.ImageDeliveryFailedEvent {
 	t.Helper()
-	var found []output.ImageDeliveryFailedEvent
+	var found []evt.ImageDeliveryFailedEvent
 	for _, event := range events {
-		if payload, ok := event.Payload.(output.ImageDeliveryFailedEvent); ok {
+		if payload, ok := event.Payload.(evt.ImageDeliveryFailedEvent); ok {
 			found = append(found, payload)
 		}
 	}
@@ -35,9 +35,9 @@ func findImageDeliveryEvent(t *testing.T, events []output.Event) output.ImageDel
 
 func TestReplayEmitsImageRecoveryFailureEvent(t *testing.T) {
 	t.Parallel()
-	var events []output.Event
+	var events []evt.Event
 	s := testNewSession(t, Dependencies{
-		BaseEvents: output.SinkFunc(func(event output.Event) { events = append(events, event) }),
+		BaseEvents: evt.SinkFunc(func(event evt.Event) { events = append(events, event) }),
 	})
 	s.lineage = agent.ConversationLineage{ImageRecoveries: imageRecoveryFixture()}
 
@@ -57,7 +57,7 @@ func TestReplayEmitsImageRecoveryFailureEvent(t *testing.T) {
 		t.Errorf("record images = %+v", payload.Records[0].Images)
 	}
 	for _, event := range events {
-		if event.Type == output.EventTypeUserInput {
+		if event.Type == evt.EventTypeUserInput {
 			t.Fatalf("replay presented the failed text as a normal prompt: %+v", event.Payload)
 		}
 	}
@@ -65,9 +65,9 @@ func TestReplayEmitsImageRecoveryFailureEvent(t *testing.T) {
 
 func TestReplayQuarantinedImageDeliveryShowsRetainedTextOnly(t *testing.T) {
 	t.Parallel()
-	var events []output.Event
+	var events []evt.Event
 	s := testNewSession(t, Dependencies{
-		BaseEvents: output.SinkFunc(func(event output.Event) { events = append(events, event) }),
+		BaseEvents: evt.SinkFunc(func(event evt.Event) { events = append(events, event) }),
 	})
 	const original = "original merged pending text [img-1]"
 	lineage := agent.ConversationLineage{
@@ -99,10 +99,10 @@ func TestReplayQuarantinedImageDeliveryShowsRetainedTextOnly(t *testing.T) {
 
 	var inputs []string
 	for _, event := range events {
-		if event.Type != output.EventTypeUserInput {
+		if event.Type != evt.EventTypeUserInput {
 			continue
 		}
-		payload, ok := event.Payload.(output.UserInputEvent)
+		payload, ok := event.Payload.(evt.UserInputEvent)
 		if !ok {
 			t.Fatalf("user input payload = %T", event.Payload)
 		}
@@ -124,7 +124,7 @@ func TestReplayQuarantinedImageDeliveryShowsRetainedTextOnly(t *testing.T) {
 
 func TestLoadSessionReplaysImageRecoveries(t *testing.T) {
 	t.Parallel()
-	var events []output.Event
+	var events []evt.Event
 	store := newMockSessionStore()
 	store.loadedSessions["resume"] = session.Session{
 		ID:      "resume",
@@ -132,7 +132,7 @@ func TestLoadSessionReplaysImageRecoveries(t *testing.T) {
 	}
 	s := testNewSession(t, Dependencies{
 		SessionStore: store,
-		BaseEvents:   output.SinkFunc(func(event output.Event) { events = append(events, event) }),
+		BaseEvents:   evt.SinkFunc(func(event evt.Event) { events = append(events, event) }),
 		Config:       config.Config{},
 	})
 

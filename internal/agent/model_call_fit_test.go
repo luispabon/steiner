@@ -5,7 +5,7 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/prompt"
 	"github.com/luispabon/steiner/internal/provider"
 )
@@ -42,7 +42,7 @@ func TestAdvanceReusesPrepareTurnFitForEachModelCall(t *testing.T) {
 				ModelBudget:        prompt.ModelTokenBudget{ContextSize: 4096, MaxCompletionTokens: 128},
 				ResolvedModel:      provider.ResolvedModel{Alias: "test-model", BackendModelID: "test-model"},
 				Limits:             Limits{MaxTurns: 1},
-				Events:             output.NoopSink{},
+				Events:             evt.NoopSink{},
 				StreamingPreferred: streaming,
 			}
 
@@ -62,7 +62,7 @@ func TestAdvanceReusesPrefitNumbersWithoutContextWindow(t *testing.T) {
 	restore := provider.SwapDefaultTokenCounter(tracker)
 	defer restore()
 
-	var events []output.Event
+	var events []evt.Event
 	prov := &fakeProvider{
 		chatFn: func(context.Context, provider.ChatRequest) (provider.ChatResponse, error) {
 			return provider.ChatResponse{Message: provider.Message{Role: provider.MessageRoleAssistant, Content: "ok"}}, nil
@@ -77,7 +77,7 @@ func TestAdvanceReusesPrefitNumbersWithoutContextWindow(t *testing.T) {
 		ModelBudget:   prompt.ModelTokenBudget{},
 		ResolvedModel: provider.ResolvedModel{Alias: "test-model", BackendModelID: "test-model"},
 		Limits:        Limits{MaxTurns: 1},
-		Events:        output.SinkFunc(func(event output.Event) { events = append(events, event) }),
+		Events:        evt.SinkFunc(func(event evt.Event) { events = append(events, event) }),
 	}
 
 	outcome := newTurnProgressor(req, prompt.AssemblyOptions{}, nil).advance(context.Background(), state)
@@ -90,9 +90,9 @@ func TestAdvanceReusesPrefitNumbersWithoutContextWindow(t *testing.T) {
 	if len(prov.requests) != 1 {
 		t.Fatalf("provider requests = %d, want 1", len(prov.requests))
 	}
-	var event output.APIRequestEvent
+	var event evt.APIRequestEvent
 	for _, candidate := range events {
-		if payload, ok := candidate.Payload.(output.APIRequestEvent); ok {
+		if payload, ok := candidate.Payload.(evt.APIRequestEvent); ok {
 			event = payload
 			break
 		}
@@ -126,7 +126,7 @@ func TestAdvanceReestimatesWhenVisionStripChangesRequest(t *testing.T) {
 		ModelBudget:   prompt.ModelTokenBudget{ContextSize: 4096, MaxCompletionTokens: 128},
 		ResolvedModel: provider.ResolvedModel{Alias: "test-model", BackendModelID: "test-model", Vision: &vision},
 		Limits:        Limits{MaxTurns: 1},
-		Events:        output.NoopSink{},
+		Events:        evt.NoopSink{},
 	}
 
 	outcome := newTurnProgressor(req, prompt.AssemblyOptions{}, nil).advance(context.Background(), state)
@@ -205,7 +205,7 @@ func TestCompleteModelCallInlineVisionRetryReestimates(t *testing.T) {
 func TestExecuteChatRequestReusesNonFitPrefit(t *testing.T) {
 	prov := &fakeProvider{}
 	fit := prompt.RequestTokenBudget{EstimatedPromptTokens: 12, RawEstimatedPromptTokens: 9, Fits: false}
-	_, _, err := executeChatRequestWithOptions(context.Background(), prov, 1, provider.ChatRequest{Model: "test-model"}, prompt.ModelTokenBudget{ContextSize: 4096}, output.NoopSink{}, nil, false, true, nil, chatExecOptions{prefit: &fit}, nil)
+	_, _, err := executeChatRequestWithOptions(context.Background(), prov, 1, provider.ChatRequest{Model: "test-model"}, prompt.ModelTokenBudget{ContextSize: 4096}, evt.NoopSink{}, nil, false, true, nil, chatExecOptions{prefit: &fit}, nil)
 	if err == nil || err.Error() != "request exceeds context window: prompt=12 usage=0% hard_limit=0 compact=false fits=false" {
 		t.Fatalf("error = %v, want context-window error", err)
 	}

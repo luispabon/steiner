@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/prompt"
 
 	"github.com/luispabon/steiner/internal/provider"
@@ -37,7 +37,7 @@ func parallelCalls(names ...string) provider.ChatResponse {
 
 func runParallel(t *testing.T, req RunRequest, names ...string) RunState {
 	t.Helper()
-	req.Events = output.NoopSink{}
+	req.Events = evt.NoopSink{}
 	p := newTurnProgressor(req, prompt.AssemblyOptions{}, nil)
 	return p.executeToolCalls(context.Background(), RunState{Lineage: newConversationLineage(nil)}, parallelCalls(names...)).State
 }
@@ -73,8 +73,8 @@ func TestExecuteToolCalls_ParallelReversedCompletionAppliesInOrder(t *testing.T)
 			return nil, ctx.Err()
 		}
 	}}
-	var events []output.Event
-	p := newTurnProgressor(RunRequest{Executor: executor, ParallelClassOf: func(string) ParallelClass { return ParallelClassTool }, MaxParallelTools: 2, Events: output.SinkFunc(func(e output.Event) { events = append(events, e) })}, prompt.AssemblyOptions{}, nil)
+	var events []evt.Event
+	p := newTurnProgressor(RunRequest{Executor: executor, ParallelClassOf: func(string) ParallelClass { return ParallelClassTool }, MaxParallelTools: 2, Events: evt.SinkFunc(func(e evt.Event) { events = append(events, e) })}, prompt.AssemblyOptions{}, nil)
 	done := make(chan RunState, 1)
 	go func() {
 		done <- p.executeToolCalls(context.Background(), RunState{Lineage: newConversationLineage(nil)}, parallelCalls("a", "b")).State
@@ -119,11 +119,11 @@ func TestUndispatchedDelegationOutcomesCarryRejectedMetadata(t *testing.T) {
 	t.Run("serial remaining calls", func(t *testing.T) {
 		ctx, cancel := context.WithCancel(context.Background())
 		defer cancel()
-		var events []output.Event
+		var events []evt.Event
 		req := RunRequest{
 			Executor:        parallelTestExecutor{fn: func(context.Context, string) (any, error) { cancel(); return nil, context.Canceled }},
 			ParallelClassOf: classifier, MaxParallelDelegations: 1,
-			Events: output.SinkFunc(func(event output.Event) { events = append(events, event) }),
+			Events: evt.SinkFunc(func(event evt.Event) { events = append(events, event) }),
 		}
 		p := newTurnProgressor(req, prompt.AssemblyOptions{}, nil)
 		state := p.executeToolCalls(ctx, cancelDrainState("first", "delegate-waiting"), parallelCalls("first", "delegate-waiting")).State
@@ -134,7 +134,7 @@ func TestUndispatchedDelegationOutcomesCarryRejectedMetadata(t *testing.T) {
 		ctx, cancel := context.WithCancel(context.Background())
 		defer cancel()
 		entered := make(chan string, 2)
-		var events []output.Event
+		var events []evt.Event
 		req := RunRequest{
 			Executor: parallelTestExecutor{fn: func(ctx context.Context, name string) (any, error) {
 				entered <- name
@@ -142,7 +142,7 @@ func TestUndispatchedDelegationOutcomesCarryRejectedMetadata(t *testing.T) {
 				return nil, ctx.Err()
 			}},
 			ParallelClassOf: classifier, MaxParallelDelegations: 2,
-			Events: output.SinkFunc(func(event output.Event) { events = append(events, event) }),
+			Events: evt.SinkFunc(func(event evt.Event) { events = append(events, event) }),
 		}
 		p := newTurnProgressor(req, prompt.AssemblyOptions{}, nil)
 		done := make(chan RunState, 1)
@@ -181,11 +181,11 @@ func assertRejectedDelegationMessage(t *testing.T, state RunState, callID string
 	t.Fatalf("tool message for %s missing, conversation=%#v lineage=%#v", callID, state.Conversation, state.Lineage.FullMessages())
 }
 
-func assertRejectedFinishedEvent(t *testing.T, events []output.Event, callID string) {
+func assertRejectedFinishedEvent(t *testing.T, events []evt.Event, callID string) {
 	t.Helper()
 	for _, event := range events {
-		if event.Type == output.EventTypeToolCallFinished {
-			payload := event.Payload.(output.ToolCallFinishedEvent)
+		if event.Type == evt.EventTypeToolCallFinished {
+			payload := event.Payload.(evt.ToolCallFinishedEvent)
 			if payload.CallID == callID {
 				if payload.DelegationAdmission == nil || payload.DelegationAdmission.Status != tool.DelegationAdmissionRejected {
 					t.Fatalf("finished event admission = %#v", payload.DelegationAdmission)
@@ -209,11 +209,11 @@ func TestExecuteToolCalls_NilParallelToolIsSerial(t *testing.T) {
 }
 
 func TestExecuteToolCalls_MaxParallelOneHasSerialEvents(t *testing.T) {
-	var events []output.Event
-	req := RunRequest{Executor: parallelTestExecutor{fn: func(_ context.Context, name string) (any, error) { return name, nil }}, ParallelClassOf: func(string) ParallelClass { return ParallelClassTool }, MaxParallelTools: 1, Events: output.SinkFunc(func(e output.Event) { events = append(events, e) })}
+	var events []evt.Event
+	req := RunRequest{Executor: parallelTestExecutor{fn: func(_ context.Context, name string) (any, error) { return name, nil }}, ParallelClassOf: func(string) ParallelClass { return ParallelClassTool }, MaxParallelTools: 1, Events: evt.SinkFunc(func(e evt.Event) { events = append(events, e) })}
 	p := newTurnProgressor(req, prompt.AssemblyOptions{}, nil)
 	p.executeToolCalls(context.Background(), RunState{Lineage: newConversationLineage(nil)}, parallelCalls("a", "b"))
-	want := []string{output.EventTypeToolCallStarted, output.EventTypeToolCallFinished, output.EventTypeToolCallStarted, output.EventTypeToolCallFinished}
+	want := []string{evt.EventTypeToolCallStarted, evt.EventTypeToolCallFinished, evt.EventTypeToolCallStarted, evt.EventTypeToolCallFinished}
 	if got := eventTypes(events); !equalStrings(got, want) {
 		t.Fatalf("events = %v, want serial sequence %v", got, want)
 	}
@@ -549,7 +549,7 @@ func TestPrepareTurn_SuccessfulFit(t *testing.T) {
 			MaxCompletionTokens: 256,
 		},
 		Limits:         Limits{MaxTurns: 2},
-		Events:         output.NoopSink{},
+		Events:         evt.NoopSink{},
 		PromptCacheKey: "test-session-key",
 	}
 	p := newTurnProgressor(req, prompt.AssemblyOptions{}, nil)
@@ -581,7 +581,7 @@ func TestPrepareTurn_SuccessfulFit(t *testing.T) {
 func TestFinalizeModelCallState_AccumulatesUsageTokens(t *testing.T) {
 	req := RunRequest{
 		ResolvedModel: provider.ResolvedModel{BackendModelID: "test-model"},
-		Events:        output.NoopSink{},
+		Events:        evt.NoopSink{},
 	}
 	p := newTurnProgressor(req, prompt.AssemblyOptions{}, nil)
 
@@ -656,7 +656,7 @@ func TestPrepareTurn_PromptCacheKeyStableAcrossCalls(t *testing.T) {
 			MaxCompletionTokens: 256,
 		},
 		Limits:         Limits{MaxTurns: 2},
-		Events:         output.NoopSink{},
+		Events:         evt.NoopSink{},
 		PromptCacheKey: "test-session-key",
 	}
 	p := newTurnProgressor(req, prompt.AssemblyOptions{}, nil)
@@ -695,7 +695,7 @@ func TestPrepareTurn_FitFailure(t *testing.T) {
 			MaxCompletionTokens: 1,
 		},
 		Limits: Limits{MaxTurns: 2},
-		Events: output.NoopSink{},
+		Events: evt.NoopSink{},
 	}
 	p := newTurnProgressor(req, prompt.AssemblyOptions{}, nil)
 
@@ -726,7 +726,7 @@ func TestPrepareTurn_RequestsCompactionAtSeventyPercentUsage(t *testing.T) {
 			ContextSize: 4096,
 		},
 		Limits: Limits{MaxTurns: 2},
-		Events: output.NoopSink{},
+		Events: evt.NoopSink{},
 	}
 	p := newTurnProgressor(req, prompt.AssemblyOptions{}, nil)
 
@@ -786,7 +786,7 @@ func TestHandleCompaction_CompactsAndRetries(t *testing.T) {
 			MaxCompletionTokens: 5,
 			SummaryMaxTokens:    5,
 		},
-		Events: output.NoopSink{},
+		Events: evt.NoopSink{},
 	}
 
 	p := newTurnProgressor(req, prompt.AssemblyOptions{}, func(_ context.Context, _ RunRequest, _ *RunState, _ int, _ *prompt.RequestTokenBudget, _ map[string]bool, _ *int) (bool, bool, string, error) {
@@ -841,7 +841,7 @@ func TestHandleCompaction_ProviderError(t *testing.T) {
 			MaxCompletionTokens: 256,
 			SummaryMaxTokens:    256,
 		},
-		Events: output.NoopSink{},
+		Events: evt.NoopSink{},
 	}
 
 	p := newTurnProgressor(req, prompt.AssemblyOptions{}, func(_ context.Context, _ RunRequest, _ *RunState, _ int, _ *prompt.RequestTokenBudget, _ map[string]bool, _ *int) (bool, bool, string, error) {
@@ -884,7 +884,7 @@ func TestHandleCompaction_NoCandidate(t *testing.T) {
 			ContextSize:         4096,
 			MaxCompletionTokens: 256,
 		},
-		Events: output.NoopSink{},
+		Events: evt.NoopSink{},
 	}
 
 	key := compactionCandidateKey(ConversationCandidate{
@@ -929,7 +929,7 @@ func TestHandleCompaction_SuccessfulCompactionRetries(t *testing.T) {
 	}
 
 	req := RunRequest{
-		Events: output.NoopSink{},
+		Events: evt.NoopSink{},
 	}
 
 	compactFn := func(_ context.Context, _ RunRequest, state *RunState, _ int, _ *prompt.RequestTokenBudget, _ map[string]bool, compactionCount *int) (bool, bool, string, error) {
@@ -1004,7 +1004,7 @@ func TestAdvance_ContextGenerationTracksCompactionCount(t *testing.T) {
 		},
 		ResolvedModel: provider.ResolvedModel{BackendModelID: "test-model"},
 		Limits:        Limits{MaxTurns: 2},
-		Events:        output.NoopSink{},
+		Events:        evt.NoopSink{},
 	}
 	state := RunState{
 		Conversation: []Message{{Role: MessageRoleUser, Content: "hello"}},
@@ -1051,7 +1051,7 @@ func TestPrepareTurn_AssemblyErrorPropagates(t *testing.T) {
 			MaxCompletionTokens: 256,
 		},
 		Limits: Limits{MaxTurns: 2},
-		Events: output.NoopSink{},
+		Events: evt.NoopSink{},
 	}
 	p := newTurnProgressor(req, prompt.AssemblyOptions{}, nil)
 
@@ -1099,8 +1099,8 @@ func TestAdvance_AssistantOnlyStops(t *testing.T) {
 		ResolvedModel: provider.ResolvedModel{BackendModelID: "test-model"},
 		Limits:        Limits{MaxTurns: 2},
 	}
-	var events []output.Event
-	req.Events = output.SinkFunc(func(event output.Event) { events = append(events, event) })
+	var events []evt.Event
+	req.Events = evt.SinkFunc(func(event evt.Event) { events = append(events, event) })
 
 	p := newTurnProgressor(req, prompt.AssemblyOptions{}, nil)
 
@@ -1117,12 +1117,12 @@ func TestAdvance_AssistantOnlyStops(t *testing.T) {
 	}
 
 	got := eventTypes(events)
-	wantSequence := []string{
-		output.EventTypeModelCallStarted,
-		output.EventTypeAPIRequest,
-		output.EventTypeAPIResponse,
-		output.EventTypeModelCallFinished,
-		output.EventTypeAssistantMessage,
+	wantSequence := []string{evt.
+		EventTypeModelCallStarted, evt.
+		EventTypeAPIRequest, evt.
+		EventTypeAPIResponse, evt.
+		EventTypeModelCallFinished, evt.
+		EventTypeAssistantMessage,
 	}
 	if !containsSequence(got, wantSequence) {
 		t.Fatalf("event types = %v, want sequence %v", got, wantSequence)
@@ -1178,7 +1178,7 @@ func TestAdvance_BackendStateWriteBack(t *testing.T) {
 				},
 				ResolvedModel: provider.ResolvedModel{BackendModelID: "test-model"},
 				Limits:        Limits{MaxTurns: 2},
-				Events:        output.SinkFunc(func(output.Event) {}),
+				Events:        evt.SinkFunc(func(evt.Event) {}),
 			}
 
 			outcome := newTurnProgressor(req, prompt.AssemblyOptions{}, nil).advance(context.Background(), state)
@@ -1244,8 +1244,8 @@ func TestAdvance_ToolCallsThenContinue(t *testing.T) {
 		ResolvedModel: provider.ResolvedModel{BackendModelID: "test-model"},
 		Limits:        Limits{MaxTurns: 2},
 	}
-	var events []output.Event
-	req.Events = output.SinkFunc(func(event output.Event) { events = append(events, event) })
+	var events []evt.Event
+	req.Events = evt.SinkFunc(func(event evt.Event) { events = append(events, event) })
 
 	p := newTurnProgressor(req, prompt.AssemblyOptions{}, nil)
 
@@ -1277,14 +1277,14 @@ func TestAdvance_ToolCallsThenContinue(t *testing.T) {
 		t.Fatalf("tool result content = %q, want %q", lastMsg.Content, `{"contents":"hello"}`)
 	}
 
-	wantSequence := []string{
-		output.EventTypeModelCallStarted,
-		output.EventTypeAPIRequest,
-		output.EventTypeAPIResponse,
-		output.EventTypeModelCallFinished,
-		output.EventTypeAssistantMessage,
-		output.EventTypeToolCallStarted,
-		output.EventTypeToolCallFinished,
+	wantSequence := []string{evt.
+		EventTypeModelCallStarted, evt.
+		EventTypeAPIRequest, evt.
+		EventTypeAPIResponse, evt.
+		EventTypeModelCallFinished, evt.
+		EventTypeAssistantMessage, evt.
+		EventTypeToolCallStarted, evt.
+		EventTypeToolCallFinished,
 	}
 	if !containsSequence(eventTypes(events), wantSequence) {
 		t.Fatalf("event types = %v, want sequence %v", eventTypes(events), wantSequence)
@@ -1304,7 +1304,7 @@ func TestExecuteToolCalls_MultipleCallsInOrder(t *testing.T) {
 	}
 	req := RunRequest{
 		Executor: executor,
-		Events:   output.NoopSink{},
+		Events:   evt.NoopSink{},
 	}
 	p := newTurnProgressor(req, prompt.AssemblyOptions{}, nil)
 
@@ -1382,7 +1382,7 @@ func TestExecuteToolCalls_MidLoopStopHaltsRemainingCalls(t *testing.T) {
 	}
 	req := RunRequest{
 		Executor: executor,
-		Events:   output.NoopSink{},
+		Events:   evt.NoopSink{},
 	}
 	p := newTurnProgressor(req, prompt.AssemblyOptions{}, nil)
 
@@ -1455,8 +1455,8 @@ func TestAdvance_ModelCallCancellation(t *testing.T) {
 		ResolvedModel: provider.ResolvedModel{BackendModelID: "test-model"},
 		Limits:        Limits{MaxTurns: 2},
 	}
-	var events []output.Event
-	req.Events = output.SinkFunc(func(event output.Event) { events = append(events, event) })
+	var events []evt.Event
+	req.Events = evt.SinkFunc(func(event evt.Event) { events = append(events, event) })
 
 	p := newTurnProgressor(req, prompt.AssemblyOptions{}, nil)
 
@@ -1476,7 +1476,7 @@ func TestAdvance_ModelCallCancellation(t *testing.T) {
 	}
 
 	got := eventTypes(events)
-	if !containsString(got, output.EventTypeStopReason) {
+	if !containsString(got, evt.EventTypeStopReason) {
 		t.Fatalf("event types = %v, want stop_reason", got)
 	}
 }
@@ -1524,8 +1524,8 @@ func TestAdvance_ToolCallCancellation(t *testing.T) {
 		ResolvedModel: provider.ResolvedModel{BackendModelID: "test-model"},
 		Limits:        Limits{MaxTurns: 2},
 	}
-	var events []output.Event
-	req.Events = output.SinkFunc(func(event output.Event) { events = append(events, event) })
+	var events []evt.Event
+	req.Events = evt.SinkFunc(func(event evt.Event) { events = append(events, event) })
 
 	p := newTurnProgressor(req, prompt.AssemblyOptions{}, nil)
 
@@ -1557,15 +1557,15 @@ func TestAdvance_ToolCallCancellation(t *testing.T) {
 	}
 
 	got := eventTypes(events)
-	wantSequence := []string{
-		output.EventTypeModelCallStarted,
-		output.EventTypeAPIRequest,
-		output.EventTypeAPIResponse,
-		output.EventTypeModelCallFinished,
-		output.EventTypeAssistantMessage,
-		output.EventTypeToolCallStarted,
-		output.EventTypeToolCallFinished,
-		output.EventTypeStopReason,
+	wantSequence := []string{evt.
+		EventTypeModelCallStarted, evt.
+		EventTypeAPIRequest, evt.
+		EventTypeAPIResponse, evt.
+		EventTypeModelCallFinished, evt.
+		EventTypeAssistantMessage, evt.
+		EventTypeToolCallStarted, evt.
+		EventTypeToolCallFinished, evt.
+		EventTypeStopReason,
 	}
 	if !containsSequence(got, wantSequence) {
 		t.Fatalf("event types = %v, want sequence %v", got, wantSequence)
@@ -1613,8 +1613,8 @@ func TestAdvance_ToolCallFailure(t *testing.T) {
 		ResolvedModel: provider.ResolvedModel{BackendModelID: "test-model"},
 		Limits:        Limits{MaxTurns: 2},
 	}
-	var events []output.Event
-	req.Events = output.SinkFunc(func(event output.Event) { events = append(events, event) })
+	var events []evt.Event
+	req.Events = evt.SinkFunc(func(event evt.Event) { events = append(events, event) })
 
 	p := newTurnProgressor(req, prompt.AssemblyOptions{}, nil)
 
@@ -1648,14 +1648,14 @@ func TestAdvance_ToolCallFailure(t *testing.T) {
 		t.Fatalf("tool message content = %q, want it to contain %q", lastMsg.Content, "execution failed")
 	}
 
-	wantSequence := []string{
-		output.EventTypeModelCallStarted,
-		output.EventTypeAPIRequest,
-		output.EventTypeAPIResponse,
-		output.EventTypeModelCallFinished,
-		output.EventTypeAssistantMessage,
-		output.EventTypeToolCallStarted,
-		output.EventTypeToolCallFinished,
+	wantSequence := []string{evt.
+		EventTypeModelCallStarted, evt.
+		EventTypeAPIRequest, evt.
+		EventTypeAPIResponse, evt.
+		EventTypeModelCallFinished, evt.
+		EventTypeAssistantMessage, evt.
+		EventTypeToolCallStarted, evt.
+		EventTypeToolCallFinished,
 	}
 	if !containsSequence(eventTypes(events), wantSequence) {
 		t.Fatalf("event types = %v, want sequence %v", eventTypes(events), wantSequence)
@@ -1708,8 +1708,8 @@ func TestAdvance_WorkflowHandoffAcceptedStopsWithoutToolResult(t *testing.T) {
 		ResolvedModel: provider.ResolvedModel{BackendModelID: "test-model"},
 		Limits:        Limits{MaxTurns: 2},
 	}
-	var events []output.Event
-	req.Events = output.SinkFunc(func(event output.Event) { events = append(events, event) })
+	var events []evt.Event
+	req.Events = evt.SinkFunc(func(event evt.Event) { events = append(events, event) })
 
 	p := newTurnProgressor(req, prompt.AssemblyOptions{}, nil)
 
@@ -1733,15 +1733,15 @@ func TestAdvance_WorkflowHandoffAcceptedStopsWithoutToolResult(t *testing.T) {
 	if got := outcome.State.Conversation[len(outcome.State.Conversation)-1].Role; got != MessageRoleAssistant {
 		t.Fatalf("last role = %q, want assistant", got)
 	}
-	wantSequence := []string{
-		output.EventTypeModelCallStarted,
-		output.EventTypeAPIRequest,
-		output.EventTypeAPIResponse,
-		output.EventTypeModelCallFinished,
-		output.EventTypeAssistantMessage,
-		output.EventTypeToolCallStarted,
-		output.EventTypeToolCallFinished,
-		output.EventTypeStopReason,
+	wantSequence := []string{evt.
+		EventTypeModelCallStarted, evt.
+		EventTypeAPIRequest, evt.
+		EventTypeAPIResponse, evt.
+		EventTypeModelCallFinished, evt.
+		EventTypeAssistantMessage, evt.
+		EventTypeToolCallStarted, evt.
+		EventTypeToolCallFinished, evt.
+		EventTypeStopReason,
 	}
 	if !containsSequence(eventTypes(events), wantSequence) {
 		t.Fatalf("event types = %v, want sequence %v", eventTypes(events), wantSequence)
@@ -1899,7 +1899,7 @@ func TestAdvance_DetectedReasoningEchoBack_AssistantOnlyTurn(t *testing.T) {
 		},
 		ResolvedModel: provider.ResolvedModel{BackendModelID: "test-model", ReasoningEchoBack: false},
 		Limits:        Limits{MaxTurns: 2},
-		Events:        output.NoopSink{},
+		Events:        evt.NoopSink{},
 	}
 
 	p := newTurnProgressor(req, prompt.AssemblyOptions{}, nil)
@@ -1947,7 +1947,7 @@ func TestAdvance_DetectedReasoningEchoBack_NotSetWhenAlreadyEnabled(t *testing.T
 		// ReasoningEchoBack already enabled — flag must NOT be set.
 		ResolvedModel: provider.ResolvedModel{BackendModelID: "test-model", ReasoningEchoBack: true},
 		Limits:        Limits{MaxTurns: 2},
-		Events:        output.NoopSink{},
+		Events:        evt.NoopSink{},
 	}
 
 	p := newTurnProgressor(req, prompt.AssemblyOptions{}, nil)
@@ -1996,7 +1996,7 @@ func TestPrepareTurn_SetsIncludeEmptyReasoningFromResolvedModel(t *testing.T) {
 					MaxCompletionTokens: 256,
 				},
 				Limits: Limits{MaxTurns: 2},
-				Events: output.NoopSink{},
+				Events: evt.NoopSink{},
 			}
 			p := newTurnProgressor(req, prompt.AssemblyOptions{}, nil)
 
@@ -2048,7 +2048,7 @@ func TestPrepareTurn_SetsReasoningFromResolvedModel(t *testing.T) {
 					MaxCompletionTokens: 256,
 				},
 				Limits: Limits{MaxTurns: 2},
-				Events: output.NoopSink{},
+				Events: evt.NoopSink{},
 			}
 			p := newTurnProgressor(req, prompt.AssemblyOptions{}, nil)
 
@@ -2126,7 +2126,7 @@ func TestExecuteSingleToolCallSetsConversationSnapshot(t *testing.T) {
 	req := RunRequest{
 		Executor:       executor,
 		ContextManager: NewContextStateManager(),
-		Events:         output.NoopSink{},
+		Events:         evt.NoopSink{},
 	}
 	p := newTurnProgressor(req, prompt.AssemblyOptions{}, nil)
 	call := provider.ToolCall{ID: "call-1", Name: "bash", Arguments: map[string]any{"cmd": "pwd"}}
@@ -2179,7 +2179,7 @@ func TestAdvance_DetectedReasoningEchoBack_NotSetWhenNoReasoningContent(t *testi
 		},
 		ResolvedModel: provider.ResolvedModel{BackendModelID: "test-model"},
 		Limits:        Limits{MaxTurns: 2},
-		Events:        output.NoopSink{},
+		Events:        evt.NoopSink{},
 	}
 
 	p := newTurnProgressor(req, prompt.AssemblyOptions{}, nil)
@@ -2248,7 +2248,7 @@ func TestAdvance_DetectedReasoningEchoBack_PersistsAcrossAdvanceCalls(t *testing
 		Tools: []provider.ToolSpec{
 			{Type: "function", Function: provider.ToolFunctionSpec{Name: "bash", Description: "run shell", Parameters: map[string]any{"type": "object"}}},
 		},
-		Events: output.NoopSink{},
+		Events: evt.NoopSink{},
 	}
 
 	p := newTurnProgressor(req, prompt.AssemblyOptions{}, nil)
@@ -2335,7 +2335,7 @@ func TestAdvance_VisionLatchRetryDoesNotPanic(t *testing.T) {
 		ResolvedModel:      provider.ResolvedModel{BackendModelID: "test-model", Alias: "test-model"},
 		Limits:             Limits{MaxTurns: 2},
 		VisionCapabilities: vc,
-		Events:             output.NoopSink{},
+		Events:             evt.NoopSink{},
 	}
 	p := newTurnProgressor(req, prompt.AssemblyOptions{}, nil)
 
@@ -2380,7 +2380,7 @@ func TestPrepareTurn_SetsLastBudget(t *testing.T) {
 			MaxCompletionTokens: 256,
 		},
 		Limits:         Limits{MaxTurns: 2},
-		Events:         output.NoopSink{},
+		Events:         evt.NoopSink{},
 		PromptCacheKey: "test-session-key",
 	}
 	p := newTurnProgressor(req, prompt.AssemblyOptions{}, nil)
@@ -2426,8 +2426,8 @@ func TestCalibratedToolDeltaRoundsAndFallsBackForZeroRaw(t *testing.T) {
 }
 
 func TestExecuteSingleToolCall_EmitsUpdatedBudgetEvent(t *testing.T) {
-	var events []output.Event
-	sink := output.SinkFunc(func(e output.Event) {
+	var events []evt.Event
+	sink := evt.SinkFunc(func(e evt.Event) {
 		events = append(events, e)
 	})
 
@@ -2471,9 +2471,9 @@ func TestExecuteSingleToolCall_EmitsUpdatedBudgetEvent(t *testing.T) {
 	}
 
 	// Capture the initial budget event from prepareTurn.
-	var initialBudget *output.ContextBudgetEvent
+	var initialBudget *evt.ContextBudgetEvent
 	for _, e := range events {
-		if be, ok := output.AsContextBudgetEvent(e.Payload); ok {
+		if be, ok := evt.AsContextBudgetEvent(e.Payload); ok {
 			initialBudget = &be
 		}
 	}
@@ -2495,9 +2495,9 @@ func TestExecuteSingleToolCall_EmitsUpdatedBudgetEvent(t *testing.T) {
 		t.Fatalf("executeSingleToolCall() stop = true, want false")
 	}
 
-	var toolBudget *output.ContextBudgetEvent
+	var toolBudget *evt.ContextBudgetEvent
 	for _, e := range events {
-		if be, ok := output.AsContextBudgetEvent(e.Payload); ok {
+		if be, ok := evt.AsContextBudgetEvent(e.Payload); ok {
 			toolBudget = &be
 		}
 	}
@@ -2520,8 +2520,8 @@ func TestExecuteSingleToolCall_EmitsUpdatedBudgetEvent(t *testing.T) {
 }
 
 func TestExecuteSingleToolCall_SkipsBudgetUpdateWhenNoContextSize(t *testing.T) {
-	var events []output.Event
-	sink := output.SinkFunc(func(e output.Event) {
+	var events []evt.Event
+	sink := evt.SinkFunc(func(e evt.Event) {
 		events = append(events, e)
 	})
 
@@ -2562,15 +2562,15 @@ func TestExecuteSingleToolCall_SkipsBudgetUpdateWhenNoContextSize(t *testing.T) 
 	}
 
 	for _, e := range events {
-		if _, ok := output.AsContextBudgetEvent(e.Payload); ok {
+		if _, ok := evt.AsContextBudgetEvent(e.Payload); ok {
 			t.Fatal("unexpected ContextBudgetEvent emitted when ContextSize=0")
 		}
 	}
 }
 
 func TestExecuteSingleToolCall_MultipleCallsIncrementCumulatively(t *testing.T) {
-	var events []output.Event
-	sink := output.SinkFunc(func(e output.Event) {
+	var events []evt.Event
+	sink := evt.SinkFunc(func(e evt.Event) {
 		events = append(events, e)
 	})
 
@@ -2624,9 +2624,9 @@ func TestExecuteSingleToolCall_MultipleCallsIncrementCumulatively(t *testing.T) 
 		t.Fatalf("first executeSingleToolCall() stop = true, want false")
 	}
 
-	var afterFirst *output.ContextBudgetEvent
+	var afterFirst *evt.ContextBudgetEvent
 	for _, e := range events {
-		if be, ok := output.AsContextBudgetEvent(e.Payload); ok {
+		if be, ok := evt.AsContextBudgetEvent(e.Payload); ok {
 			afterFirst = &be
 		}
 	}
@@ -2642,9 +2642,9 @@ func TestExecuteSingleToolCall_MultipleCallsIncrementCumulatively(t *testing.T) 
 		t.Fatalf("second executeSingleToolCall() stop = true, want false")
 	}
 
-	var afterSecond *output.ContextBudgetEvent
+	var afterSecond *evt.ContextBudgetEvent
 	for _, e := range events {
-		if be, ok := output.AsContextBudgetEvent(e.Payload); ok {
+		if be, ok := evt.AsContextBudgetEvent(e.Payload); ok {
 			afterSecond = &be
 		}
 	}
@@ -2672,7 +2672,7 @@ func TestPrepareTurn_ResetsLastBudget(t *testing.T) {
 			MaxCompletionTokens: 256,
 		},
 		Limits:         Limits{MaxTurns: 2},
-		Events:         output.NoopSink{},
+		Events:         evt.NoopSink{},
 		PromptCacheKey: "test-session-key",
 	}
 	p := newTurnProgressor(req, prompt.AssemblyOptions{}, nil)
@@ -2776,7 +2776,7 @@ func TestExecuteToolCalls_SeparateLimitsForDelegationAndToolClasses(t *testing.T
 		}
 		return ParallelClassNone
 	}
-	p := newTurnProgressor(RunRequest{Executor: executor, ParallelClassOf: classifier, MaxParallelTools: 4, MaxParallelDelegations: 1, Events: output.NoopSink{}}, prompt.AssemblyOptions{}, nil)
+	p := newTurnProgressor(RunRequest{Executor: executor, ParallelClassOf: classifier, MaxParallelTools: 4, MaxParallelDelegations: 1, Events: evt.NoopSink{}}, prompt.AssemblyOptions{}, nil)
 	done := make(chan RunState, 1)
 	go func() {
 		done <- p.executeToolCalls(context.Background(), RunState{Lineage: newConversationLineage(nil)}, parallelCalls("grep", "grep", "code", "code", "grep")).State
@@ -2829,7 +2829,7 @@ func TestHandleCompaction_StatefulTranscript(t *testing.T) {
 			compactCalls := 0
 			req := RunRequest{
 				Provider:    stub,
-				Events:      output.NoopSink{},
+				Events:      evt.NoopSink{},
 				ModelBudget: prompt.ModelTokenBudget{ContextSize: 10, MaxCompletionTokens: 5, SummaryMaxTokens: 5},
 			}
 			p := newTurnProgressor(req, prompt.AssemblyOptions{}, func(_ context.Context, _ RunRequest, _ *RunState, _ int, _ *prompt.RequestTokenBudget, _ map[string]bool, _ *int) (bool, bool, string, error) {

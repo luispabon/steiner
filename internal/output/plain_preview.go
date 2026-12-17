@@ -2,117 +2,27 @@ package output
 
 import (
 	"fmt"
-	"strconv"
 	"strings"
+
+	"github.com/luispabon/steiner/internal/toolpreview"
 )
 
-func previewDocumentForToolPayload(preview ToolPreview) (PreviewDocument, bool) {
+func previewDocumentForToolPayload(preview toolpreview.Preview) (PreviewDocument, bool) {
 	switch preview.Kind {
-	case ToolPreviewKindReadFile:
-		doc := FormatFilePreview(preview.Path, normalizeReadPreviewContents(preview.Contents, 0))
+	case toolpreview.KindReadFile:
+		doc := FormatFilePreview(preview.Path, toolpreview.NormalizeReadContents(preview.Contents, 0))
 		doc.StartLine = preview.StartLine
 		return doc, true
-	case ToolPreviewKindFetchURL:
+	case toolpreview.KindFetchURL:
 		return FormatFilePreviewWithLanguage(preview.Path, preview.Language, preview.Contents), true
-	case ToolPreviewKindWebSearch:
+	case toolpreview.KindWebSearch:
 		return FormatFilePreviewWithLanguage(preview.Path, preview.Language, preview.Contents), true
 	default:
 		return PreviewDocument{}, false
 	}
 }
 
-func normalizeReadPreviewContents(contents string, startLine int) string {
-	if contents == "" {
-		return contents
-	}
-
-	lines := strings.Split(contents, "\n")
-	if startLine > 0 {
-		current := startLine
-		for _, line := range lines {
-			if strings.TrimSpace(line) == "" {
-				continue
-			}
-			if !hasReadLineNumberPrefixForLine(line, current) {
-				return contents
-			}
-			current++
-		}
-		return stripReadPreviewContents(lines, startLine)
-	}
-
-	hasNumberedPrefix := false
-	for _, line := range lines {
-		if strings.TrimSpace(line) == "" {
-			continue
-		}
-		if !hasReadLineNumberPrefix(line) {
-			return contents
-		}
-		hasNumberedPrefix = true
-	}
-	if !hasNumberedPrefix {
-		return contents
-	}
-	return stripReadPreviewContents(lines, 1)
-}
-
-func stripReadPreviewContents(lines []string, startLine int) string {
-	out := make([]string, len(lines))
-	current := startLine
-	for i, line := range lines {
-		out[i] = stripReadLineNumberPrefixForLine(line, current)
-		current++
-	}
-	return strings.Join(out, "\n")
-}
-
-func hasReadLineNumberPrefix(line string) bool {
-	i := 0
-	for i < len(line) && (line[i] == ' ' || line[i] == '\t') {
-		i++
-	}
-	start := i
-	for i < len(line) && line[i] >= '0' && line[i] <= '9' {
-		i++
-	}
-	if i == start {
-		return false
-	}
-	return i < len(line) && (line[i] == ' ' || line[i] == '\t' || strings.HasPrefix(line[i:], "│"))
-}
-
-func hasReadLineNumberPrefixForLine(line string, lineNumber int) bool {
-	prefix := strconv.Itoa(lineNumber)
-	i := 0
-	for i < len(line) && (line[i] == ' ' || line[i] == '\t') {
-		i++
-	}
-	if !strings.HasPrefix(line[i:], prefix) {
-		return false
-	}
-	i += len(prefix)
-	return i == len(line) || line[i] == ' ' || line[i] == '\t' || strings.HasPrefix(line[i:], "│")
-}
-
-func stripReadLineNumberPrefixForLine(line string, lineNumber int) string {
-	prefix := strconv.Itoa(lineNumber)
-	i := 0
-	for i < len(line) && (line[i] == ' ' || line[i] == '\t') {
-		i++
-	}
-	if strings.HasPrefix(line[i:], prefix) {
-		i += len(prefix)
-	}
-	if strings.HasPrefix(line[i:], "│") {
-		i += len("│")
-	} else if i < len(line) && (line[i] == ' ' || line[i] == '\t') {
-		i++
-	}
-	return line[i:]
-}
-
-func (r *PlainRenderer) renderPreviewDocumentLocked(preview ToolPreview, doc PreviewDocument) {
+func (r *PlainRenderer) renderPreviewDocumentLocked(preview toolpreview.Preview, doc PreviewDocument) {
 	if doc.Kind == "" {
 		return
 	}
@@ -195,20 +105,20 @@ func CountPreviewChanges(doc PreviewDocument) (adds, removes int) {
 	return adds, removes
 }
 
-func renderPreviewCaption(preview ToolPreview, doc PreviewDocument) string {
+func renderPreviewCaption(preview toolpreview.Preview, doc PreviewDocument) string {
 	switch doc.Kind {
 	case PreviewFormatKindFile:
 		label := "file preview"
 		switch preview.Kind {
-		case ToolPreviewKindReadFile:
+		case toolpreview.KindReadFile:
 			label = "read file preview"
 			if doc.StartLine > 1 {
 				lineCount := previewDocumentLineCount(doc)
 				return fmt.Sprintf("%s · %s · lines %d–%d", doc.Path, label, doc.StartLine, doc.StartLine+lineCount-1)
 			}
-		case ToolPreviewKindFetchURL:
+		case toolpreview.KindFetchURL:
 			label = "fetched page preview"
-		case ToolPreviewKindWebSearch:
+		case toolpreview.KindWebSearch:
 			if preview.Returned >= 0 {
 				return fmt.Sprintf("search results - %d results", preview.Returned)
 			}

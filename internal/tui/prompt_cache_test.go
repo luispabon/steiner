@@ -8,7 +8,7 @@ import (
 
 	"charm.land/lipgloss/v2"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/tui/theme"
 )
 
@@ -133,7 +133,7 @@ func TestApplyModelCallFinishedEventIgnoredDuringOneshot(t *testing.T) {
 	t.Parallel()
 	m := &Model{oneshotRunning: true}
 
-	m.applyModelCallFinishedEvent(output.ModelCallFinishedEvent{Success: true, CacheColdAt: time.Now().Add(5 * time.Minute)})
+	m.applyModelCallFinishedEvent(evt.ModelCallFinishedEvent{Success: true, CacheColdAt: time.Now().Add(5 * time.Minute)})
 
 	if !m.promptCacheColdAt.IsZero() {
 		t.Errorf("promptCacheColdAt = %v, want zero: a oneshot phase has its own prompt cache", m.promptCacheColdAt)
@@ -146,7 +146,7 @@ func TestOneshotFinishedEventClearsPromptCacheDeadline(t *testing.T) {
 	m.status.promptCacheExpired = true
 	m.sidebar.cachePhase = promptCacheExpired
 
-	m.applyPayloadEvent(output.NewOneshotFinishedEvent("run-1", nil))
+	m.applyPayloadEvent(evt.NewOneshotFinishedEvent("run-1", nil))
 
 	if !m.promptCacheColdAt.IsZero() {
 		t.Errorf("promptCacheColdAt = %v, want zero after the oneshot finished", m.promptCacheColdAt)
@@ -184,7 +184,7 @@ func TestApplyModelCallFinishedEventSetsPromptCacheDeadline(t *testing.T) {
 	m := &Model{}
 	coldAt := time.Now().Add(10 * time.Minute)
 
-	m.applyModelCallFinishedEvent(output.ModelCallFinishedEvent{Success: true, CacheColdAt: coldAt})
+	m.applyModelCallFinishedEvent(evt.ModelCallFinishedEvent{Success: true, CacheColdAt: coldAt})
 
 	if !m.promptCacheColdAt.Equal(coldAt) {
 		t.Errorf("promptCacheColdAt = %v, want %v", m.promptCacheColdAt, coldAt)
@@ -206,7 +206,7 @@ func TestApplyModelCallFinishedEventZeroDeadlineClears(t *testing.T) {
 	m.status.promptCacheExpired = true
 	m.sidebar.cachePhase = promptCacheExpired
 
-	m.applyModelCallFinishedEvent(output.ModelCallFinishedEvent{Success: true})
+	m.applyModelCallFinishedEvent(evt.ModelCallFinishedEvent{Success: true})
 
 	if !m.promptCacheColdAt.IsZero() {
 		t.Errorf("promptCacheColdAt = %v, want zero after a call without a deadline", m.promptCacheColdAt)
@@ -224,7 +224,7 @@ func TestApplyModelCallFinishedEventFailureIsIgnored(t *testing.T) {
 	deadline := time.Now().Add(5 * time.Minute)
 	m := &Model{promptCacheColdAt: deadline}
 
-	m.applyModelCallFinishedEvent(output.ModelCallFinishedEvent{Error: "boom", CacheColdAt: time.Now().Add(time.Hour)})
+	m.applyModelCallFinishedEvent(evt.ModelCallFinishedEvent{Error: "boom", CacheColdAt: time.Now().Add(time.Hour)})
 
 	if !m.promptCacheColdAt.Equal(deadline) {
 		t.Errorf("promptCacheColdAt = %v, want the unchanged deadline %v", m.promptCacheColdAt, deadline)
@@ -236,7 +236,7 @@ func TestApplyModelCallFinishedEventReplayIsIgnored(t *testing.T) {
 	m := &Model{}
 	m.devLog.replaying = true
 
-	m.applyModelCallFinishedEvent(output.ModelCallFinishedEvent{Success: true, CacheColdAt: time.Now().Add(5 * time.Minute)})
+	m.applyModelCallFinishedEvent(evt.ModelCallFinishedEvent{Success: true, CacheColdAt: time.Now().Add(5 * time.Minute)})
 
 	if !m.promptCacheColdAt.IsZero() {
 		t.Errorf("promptCacheColdAt = %v, want zero: a replayed call must not set the estimate", m.promptCacheColdAt)
@@ -249,7 +249,7 @@ func TestConversationResetClearsPromptCacheDeadline(t *testing.T) {
 	m.status.promptCacheExpired = true
 	m.sidebar.cachePhase = promptCacheExpired
 
-	m.applyConversationReset(output.ConversationResetEvent{Mode: "build", Skills: []string{}})
+	m.applyConversationReset(evt.ConversationResetEvent{Mode: "build", Skills: []string{}})
 
 	if !m.promptCacheColdAt.IsZero() {
 		t.Errorf("promptCacheColdAt = %v, want zero after a conversation reset", m.promptCacheColdAt)

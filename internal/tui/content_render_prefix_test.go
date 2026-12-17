@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/tui/theme"
 )
 
@@ -146,8 +146,8 @@ func TestContentBlocksPrefixCacheToolCallFinished(t *testing.T) {
 	build := func() *contentBuffer {
 		b := &contentBuffer{styles: styles, collapseState: make(map[int]bool), showThinking: true}
 		b.segments = append(b.segments, contentSegment{kind: segmentPlain, text: "intro", renderDirty: true})
-		b.AppendEvent(output.NewToolCallStartedEvent(1, "read", "call_1", map[string]any{"file_path": "main.go"}))
-		b.AppendEvent(output.NewAssistantChunkEventWithSource(1, "after the tool call", output.ChunkSourceAssistant))
+		b.AppendEvent(evt.NewToolCallStartedEvent(1, "read", "call_1", map[string]any{"file_path": "main.go"}))
+		b.AppendEvent(evt.NewAssistantChunkEventWithSource(1, "after the tool call", evt.ChunkSourceAssistant))
 		b.finishStreaming() // settle the buffered chunk into a segment
 		return b
 	}
@@ -162,11 +162,11 @@ func TestContentBlocksPrefixCacheToolCallFinished(t *testing.T) {
 	b.streamBuffer = ""
 
 	// A real event mutates the settled tool-call segment (applyFinishedToolCallResult).
-	b.AppendEvent(output.NewToolCallFinishedEvent(1, "read", "call_1", "tool result body", nil))
+	b.AppendEvent(evt.NewToolCallFinishedEvent(1, "read", "call_1", "tool result body", nil))
 	got := b.String(80)
 
 	ref := build()
-	ref.AppendEvent(output.NewToolCallFinishedEvent(1, "read", "call_1", "tool result body", nil))
+	ref.AppendEvent(evt.NewToolCallFinishedEvent(1, "read", "call_1", "tool result body", nil))
 	want := ref.String(80)
 
 	if got != want {
@@ -195,7 +195,7 @@ func TestActiveDelegationStaysOutsidePrefix(t *testing.T) {
 		t.Fatalf("prefixCacheLen = %d after warm, want 1 (settled segment folded)", b.prefixCacheLen)
 	}
 
-	b.AppendEvent(output.NewDelegationStartedEvent(agentOcc("agent_1"), "task", "", ""))
+	b.AppendEvent(evt.NewDelegationStartedEvent(agentOcc("agent_1"), "task", "", ""))
 
 	for i := 0; i < 3; i++ {
 		_ = b.String(80)
@@ -206,7 +206,7 @@ func TestActiveDelegationStaysOutsidePrefix(t *testing.T) {
 
 	// After the delegation completes the buffer settles and the prefix folds
 	// over it again.
-	b.AppendEvent(output.NewDelegationCompleteEvent(output.DelegationCompleteParams{
+	b.AppendEvent(evt.NewDelegationCompleteEvent(evt.DelegationCompleteParams{
 		DelegationOccurrence: agentOcc("agent_1"),
 		Status:               "complete",
 		TurnCount:            1,

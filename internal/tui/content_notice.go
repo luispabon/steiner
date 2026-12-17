@@ -3,7 +3,7 @@ package tui
 import (
 	"strings"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/toolpreview"
 )
 
 // noticeSeverity selects the glyph and colour of a transcript notice.
@@ -47,7 +47,7 @@ func (b *contentBuffer) AppendNotice(sev noticeSeverity, text, scope string) {
 // noticeDisplayText sanitizes text for display, then returns its first line,
 // trimmed and capped at noticeDisplayMaxRunes runes.
 func noticeDisplayText(text string) string {
-	first, _, _ := strings.Cut(output.SanitizeDisplayText(text), "\n")
+	first, _, _ := strings.Cut(toolpreview.SanitizeDisplayText(text), "\n")
 	runes := []rune(strings.TrimSpace(first))
 	if len(runes) <= noticeDisplayMaxRunes {
 		return string(runes)

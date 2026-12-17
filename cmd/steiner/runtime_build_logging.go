@@ -12,16 +12,17 @@ import (
 	"github.com/luispabon/steiner/internal/config"
 	"github.com/luispabon/steiner/internal/delegation"
 	"github.com/luispabon/steiner/internal/diagnostics"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/output"
 	"github.com/luispabon/steiner/internal/provider"
 )
 
-func buildRuntimeEventSink(cfg config.Config, cmd *cobra.Command, flags *cliFlags, base output.EventSink, configureGlobalLogger bool) (output.EventSink, func() error, error) {
+func buildRuntimeEventSink(cfg config.Config, cmd *cobra.Command, flags *cliFlags, base evt.EventSink, configureGlobalLogger bool) (evt.EventSink, func() error, error) {
 	events := base
 	if events == nil {
-		events = output.EventSink(output.NoopSink{})
+		events = evt.EventSink(evt.NoopSink{})
 		if flags.exec {
-			events = output.EventSink(output.NewStream(cmd.OutOrStdout()))
+			events = evt.EventSink(output.NewStream(cmd.OutOrStdout()))
 		}
 	}
 	logFile := runtimeLogFile(cfg, flags)

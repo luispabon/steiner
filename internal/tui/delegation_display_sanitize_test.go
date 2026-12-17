@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/tui/theme"
 )
 
@@ -97,11 +97,11 @@ func TestExpandedDelegationCardReplaySanitized(t *testing.T) {
 
 	m := newIdentityTestModel()
 	m.content.styles = testStyles(theme.AccentAmber)
-	start := output.NewToolCallStartedEvent(1, "sub_agent", "replay-call", map[string]any{"type": "explore", "objective": delegationMaliciousText})
+	start := evt.NewToolCallStartedEvent(1, "sub_agent", "replay-call", map[string]any{"type": "explore", "objective": delegationMaliciousText})
 	m.applyEvent(start)
-	occ := output.DelegationOccurrence{CallID: "replay-call", BatchID: "batch", AgentID: "child-x"}
-	m.applyEvent(output.NewDelegationAcceptedEvent(occ, "review"))
-	m.applyEvent(output.NewDelegationStartedEvent(occ, delegationMaliciousText, "", "explore"))
+	occ := evt.DelegationOccurrence{CallID: "replay-call", BatchID: "batch", AgentID: "child-x"}
+	m.applyEvent(evt.NewDelegationAcceptedEvent(occ, "review"))
+	m.applyEvent(evt.NewDelegationStartedEvent(occ, delegationMaliciousText, "", "explore"))
 
 	loc, ok := m.content.activeDelegations["child-x"]
 	if !ok || loc.dd == nil {
@@ -110,7 +110,7 @@ func TestExpandedDelegationCardReplaySanitized(t *testing.T) {
 	loc.dd.collapsed = false
 	loc.dd.promptCollapsed = false
 	requireSanitizedRender(t, "replayed expanded card", m.content.String(120))
-	if got := start.Payload.(output.ToolCallStartedEvent).Arguments["objective"]; got != delegationMaliciousText {
+	if got := start.Payload.(evt.ToolCallStartedEvent).Arguments["objective"]; got != delegationMaliciousText {
 		t.Errorf("stored objective = %q, want unchanged", got)
 	}
 }

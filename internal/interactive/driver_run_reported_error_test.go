@@ -6,7 +6,7 @@ import (
 	"testing"
 
 	"github.com/luispabon/steiner/internal/agent"
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 )
 
 // TestDriverRunReportsStopReasonOnce proves the ReportedError marker suppresses
@@ -26,9 +26,9 @@ func TestDriverRunReportsStopReasonOnce(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			var events []output.Event
+			var events []evt.Event
 			s := testNewSession(t, Dependencies{
-				BaseEvents: output.SinkFunc(func(e output.Event) { events = append(events, e) }),
+				BaseEvents: evt.SinkFunc(func(e evt.Event) { events = append(events, e) }),
 			})
 			s.SetRunner(&inputRunner{run: func(context.Context, RunInput) (RunResult, error) {
 				return RunResult{}, tc.err
@@ -41,12 +41,12 @@ func TestDriverRunReportsStopReasonOnce(t *testing.T) {
 				t.Fatalf("driverRun: %v", err)
 			}
 
-			stops := eventsOfType(events, output.EventTypeStopReason)
+			stops := eventsOfType(events, evt.EventTypeStopReason)
 			if len(stops) != tc.wantStops {
 				t.Fatalf("stop-reason events = %d, want %d", len(stops), tc.wantStops)
 			}
 			if tc.wantStops == 1 {
-				p := stops[0].Payload.(output.StopReasonEvent)
+				p := stops[0].Payload.(evt.StopReasonEvent)
 				if p.Reason != "error" {
 					t.Errorf("stop-reason reason = %q, want error", p.Reason)
 				}
@@ -55,7 +55,7 @@ func TestDriverRunReportsStopReasonOnce(t *testing.T) {
 				}
 			}
 
-			if got := eventsOfType(events, output.EventTypeSubAgentResultsUnanswered); len(got) != 1 {
+			if got := eventsOfType(events, evt.EventTypeSubAgentResultsUnanswered); len(got) != 1 {
 				t.Fatalf("unanswered-results events = %d, want 1", len(got))
 			}
 		})

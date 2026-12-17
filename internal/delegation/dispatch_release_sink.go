@@ -3,24 +3,24 @@ package delegation
 import (
 	"sync"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 )
 
 type dispatchReleaseSink struct {
-	inner   output.EventSink
+	inner   evt.EventSink
 	release func()
 	once    sync.Once
 }
 
-func newDispatchReleaseSink(inner output.EventSink, release func()) *dispatchReleaseSink {
+func newDispatchReleaseSink(inner evt.EventSink, release func()) *dispatchReleaseSink {
 	return &dispatchReleaseSink{inner: inner, release: release}
 }
 
-func (s *dispatchReleaseSink) Emit(event output.Event) {
+func (s *dispatchReleaseSink) Emit(event evt.Event) {
 	if s.inner != nil {
 		s.inner.Emit(event)
 	}
-	if event.Type == output.EventTypeAPIResponse {
+	if event.Type == evt.EventTypeAPIResponse {
 		s.once.Do(s.release)
 	}
 }

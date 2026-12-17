@@ -8,8 +8,8 @@ import (
 
 	"github.com/luispabon/steiner/internal/agent"
 	"github.com/luispabon/steiner/internal/delegation"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/oneshot"
-	"github.com/luispabon/steiner/internal/output"
 )
 
 // PhaseDriverHost is what a phase needs from its runtime to host a
@@ -24,7 +24,7 @@ type PhaseDriverHost struct {
 	SetSink func(agent.CompletionSink)
 	// Shutdown cancels every background sub-agent and waits for them.
 	Shutdown            func(ctx context.Context, cause delegation.CancelCause)
-	Events              output.EventSink
+	Events              evt.EventSink
 	MaxTokensPerEpisode int
 	// Steers is the queue the driver reads user steers from; nil when headless.
 	Steers *agent.SteerQueue
@@ -61,7 +61,7 @@ type phaseControl struct {
 	driver    *agent.ConversationDriver
 	canceller phaseCanceller
 	images    phaseImageStore
-	events    output.EventSink
+	events    evt.EventSink
 	gate      *phaseControlGate
 }
 
@@ -146,7 +146,7 @@ func (c *phaseControl) warn(message string) {
 	if c.events == nil {
 		return
 	}
-	c.events.Emit(output.NewConversationWarningEvent("", message))
+	c.events.Emit(evt.NewConversationWarningEvent("", message))
 }
 
 func (c *phaseControl) NotifySteer() { c.driver.NotifySteer() }
@@ -258,12 +258,12 @@ func splitPhasePrompt(conversation []agent.Message) ([]agent.Message, agent.Mess
 // phaseDriverEvents forwards driver events to the launching session when the
 // phase has interactive control. Headless phases keep conversation state private
 // so it cannot overwrite an unrelated session's state.
-func phaseDriverEvents(sink output.EventSink, interactive bool) output.EventSink {
+func phaseDriverEvents(sink evt.EventSink, interactive bool) evt.EventSink {
 	if sink == nil {
 		return nil
 	}
-	return output.SinkFunc(func(event output.Event) {
-		if event.Type == output.EventTypeConversationState && !interactive {
+	return evt.SinkFunc(func(event evt.Event) {
+		if event.Type == evt.EventTypeConversationState && !interactive {
 			return
 		}
 		sink.Emit(event)

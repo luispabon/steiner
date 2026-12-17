@@ -8,7 +8,7 @@ import (
 	"testing"
 
 	"github.com/luispabon/steiner/internal/agent"
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/tool"
 )
 
@@ -33,10 +33,10 @@ func (s *channelSink) none(t *testing.T) {
 
 type queuedEventSink struct {
 	mu     sync.Mutex
-	events []output.Event
+	events []evt.Event
 }
 
-func (s *queuedEventSink) Emit(e output.Event) {
+func (s *queuedEventSink) Emit(e evt.Event) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.events = append(s.events, e)
@@ -233,7 +233,7 @@ func TestSupervisorDelegationQueuedEvent(t *testing.T) {
 		t.Fatalf("first ticket = %+v", ticket)
 	}
 	<-a.started
-	if len(events.events) != 1 || events.events[0].Type != output.EventTypeDelegationAccepted {
+	if len(events.events) != 1 || events.events[0].Type != evt.EventTypeDelegationAccepted {
 		t.Fatalf("events for accepted started job = %+v, want one accepted event", events.events)
 	}
 	if ticket := spawnAsync(context.Background(), t, s, b); !ticket.Queued {
@@ -241,12 +241,12 @@ func TestSupervisorDelegationQueuedEvent(t *testing.T) {
 	}
 
 	events.mu.Lock()
-	got := append([]output.Event(nil), events.events...)
+	got := append([]evt.Event(nil), events.events...)
 	events.mu.Unlock()
-	if len(got) != 3 || got[0].Type != output.EventTypeDelegationAccepted || got[1].Type != output.EventTypeDelegationAccepted || got[2].Type != output.EventTypeDelegationQueued {
+	if len(got) != 3 || got[0].Type != evt.EventTypeDelegationAccepted || got[1].Type != evt.EventTypeDelegationAccepted || got[2].Type != evt.EventTypeDelegationQueued {
 		t.Fatalf("events = %+v, want two accepted events then delegation_queued", got)
 	}
-	payload, ok := got[2].Payload.(output.DelegationQueuedEvent)
+	payload, ok := got[2].Payload.(evt.DelegationQueuedEvent)
 	if !ok || payload.AgentID != "b" || payload.CallID != "call-b" || payload.AgentType != "explore" || payload.TaskPreview != "objective b" {
 		t.Fatalf("payload = %#v", got[2].Payload)
 	}

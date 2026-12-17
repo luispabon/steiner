@@ -3,7 +3,7 @@ package agent
 import (
 	"strings"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 )
 
 // commitInterruptedAssistant appends the assistant text that streamed before a
@@ -33,6 +33,6 @@ func commitInterruptedAssistant(req RunRequest, state RunState) RunState {
 	if pending.Turn > state.TurnCount {
 		state.TurnCount = pending.Turn
 	}
-	emitEvent(req.Events, output.NewAssistantMessageEvent(pending.Turn, string(MessageRoleAssistant), pending.Content))
+	emitEvent(req.Events, evt.NewAssistantMessageEvent(pending.Turn, string(MessageRoleAssistant), pending.Content))
 	return state
 }

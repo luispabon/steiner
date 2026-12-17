@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/prompt"
 	"github.com/luispabon/steiner/internal/provider"
 	"github.com/luispabon/steiner/internal/usagestats"
@@ -1373,7 +1373,7 @@ func TestCompleteCompactionCallRecordsUsageOnSuccess(t *testing.T) {
 					BackendModelID:        "claude-3-5-sonnet",
 				},
 				UsageRecorder: recorder,
-				Events:        output.SinkFunc(func(output.Event) {}),
+				Events:        evt.SinkFunc(func(evt.Event) {}),
 			}, 1, 1, provider.ChatRequest{Model: "test"}, prompt.ModelTokenBudget{}, nil)
 
 			if err != nil {
@@ -1430,7 +1430,7 @@ func TestCompleteCompactionCallDoesNotRecordOnError(t *testing.T) {
 			BackendModelID:        "claude-3-5-sonnet",
 		},
 		UsageRecorder: recorder,
-		Events:        output.SinkFunc(func(output.Event) {}),
+		Events:        evt.SinkFunc(func(evt.Event) {}),
 	}, 1, 1, provider.ChatRequest{Model: "test"}, prompt.ModelTokenBudget{}, nil)
 
 	if !errors.Is(err, boom) {
@@ -1473,7 +1473,7 @@ func TestNormalAndCompactionRequests_ShareResolvedReasoning(t *testing.T) {
 					SafetyMarginTokens:  0,
 					SummaryMaxTokens:    128,
 				},
-				Events: output.NoopSink{},
+				Events: evt.NoopSink{},
 			}
 			candidate := ConversationCandidate{
 				GenerationID: 1,
@@ -1551,7 +1551,7 @@ func TestBuildCompactionRequestWithMode_ReasoningHandling(t *testing.T) {
 					BackendModelID:    "test-model",
 					ReasoningEchoBack: tt.reasoningEchoBack,
 				},
-				Events: output.NoopSink{},
+				Events: evt.NoopSink{},
 			}
 
 			state := RunState{
@@ -1626,7 +1626,7 @@ func TestBuildCompactionRequestWithMode_CacheFields(t *testing.T) {
 					ExtraParams:       extraParams,
 				},
 				Tools:  tools,
-				Events: output.NoopSink{},
+				Events: evt.NoopSink{},
 			}
 
 			state := RunState{
@@ -1721,7 +1721,7 @@ func TestBuildCompactionRequestWithMode_MaxTokens(t *testing.T) {
 				ResolvedModel: provider.ResolvedModel{
 					BackendModelID: "test-model",
 				},
-				Events: output.NoopSink{},
+				Events: evt.NoopSink{},
 			}
 
 			state := RunState{
@@ -1781,7 +1781,7 @@ func TestBuildCompactionRequestWithMode_PromptSuffix(t *testing.T) {
 					BackendModelID: "test-model",
 					PromptSuffix:   tt.suffix,
 				},
-				Events: output.NoopSink{},
+				Events: evt.NoopSink{},
 			}
 
 			state := RunState{
@@ -1859,7 +1859,7 @@ func TestCompactionRequestPrefixMatchesNormalTurnRequest(t *testing.T) {
 				SafetyMarginTokens:  0,
 				SummaryMaxTokens:    128,
 			},
-			Events: output.NoopSink{},
+			Events: evt.NoopSink{},
 		}
 
 		candidate := ConversationCandidate{
@@ -1950,7 +1950,7 @@ func TestCompactionRequestPrefixMatchesNormalTurnRequest(t *testing.T) {
 				SafetyMarginTokens:  0,
 				SummaryMaxTokens:    128,
 			},
-			Events: output.NoopSink{},
+			Events: evt.NoopSink{},
 		}
 
 		candidate := ConversationCandidate{
@@ -2063,7 +2063,7 @@ func TestCompactionRequestPrefixMatchesNormalTurnRequest(t *testing.T) {
 				SafetyMarginTokens:  0,
 				SummaryMaxTokens:    128,
 			},
-			Events: output.NoopSink{},
+			Events: evt.NoopSink{},
 		}
 
 		candidate := ConversationCandidate{
@@ -2147,7 +2147,7 @@ func TestCompactionRequestPrefixMatchesNormalTurnRequest(t *testing.T) {
 				SafetyMarginTokens:  0,
 				SummaryMaxTokens:    128,
 			},
-			Events: output.NoopSink{},
+			Events: evt.NoopSink{},
 		}
 
 		candidate := ConversationCandidate{
@@ -2235,7 +2235,7 @@ func TestCompleteCompactionCallUsesStreaming(t *testing.T) {
 				EffectiveProviderType: "test",
 				BackendModelID:        "test-model",
 			},
-			Events: output.NoopSink{},
+			Events: evt.NoopSink{},
 		},
 		1,
 		1,
@@ -2284,7 +2284,7 @@ func TestCompleteCompactionCallEmitsAPIRequestEventWithBlocks(t *testing.T) {
 		{Source: prompt.ContextSourceGlobalAgentsMD, Content: "global agents", ByteSize: 13},
 	}
 
-	var events []output.Event
+	var events []evt.Event
 	prov := &fakeProvider{
 		responses: []provider.ChatResponse{
 			{
@@ -2304,7 +2304,7 @@ func TestCompleteCompactionCallEmitsAPIRequestEventWithBlocks(t *testing.T) {
 			EffectiveProviderType: "anthropic",
 			BackendModelID:        "claude-3-5-sonnet",
 		},
-		Events: output.SinkFunc(func(e output.Event) {
+		Events: evt.SinkFunc(func(e evt.Event) {
 			events = append(events, e)
 		}),
 	}, 1, 1, provider.ChatRequest{Model: "test"}, prompt.ModelTokenBudget{}, blocks)
@@ -2312,9 +2312,9 @@ func TestCompleteCompactionCallEmitsAPIRequestEventWithBlocks(t *testing.T) {
 		t.Fatalf("completeCompactionCall() error = %v", err)
 	}
 
-	var requestEvent *output.APIRequestEvent
+	var requestEvent *evt.APIRequestEvent
 	for _, e := range events {
-		if payload, ok := e.Payload.(output.APIRequestEvent); ok {
+		if payload, ok := e.Payload.(evt.APIRequestEvent); ok {
 			requestEvent = &payload
 			break
 		}
@@ -2337,7 +2337,7 @@ func TestBuildCompactionRequestWithModeReturnsBlocks(t *testing.T) {
 		ResolvedModel: provider.ResolvedModel{
 			BackendModelID: "test-model",
 		},
-		Events: output.NoopSink{},
+		Events: evt.NoopSink{},
 	}
 	state := RunState{
 		Conversation: messages,

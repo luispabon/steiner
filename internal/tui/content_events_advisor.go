@@ -3,11 +3,12 @@ package tui
 import (
 	"strings"
 
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/output"
 )
 
-func (b *contentBuffer) handleAdvisorStarted(event output.Event) {
-	payload, ok := event.Payload.(output.AdvisorStartedEvent)
+func (b *contentBuffer) handleAdvisorStarted(event evt.Event) {
+	payload, ok := event.Payload.(evt.AdvisorStartedEvent)
 	if !ok {
 		b.appendStyled(strings.TrimSpace(output.FormatEvent(event)), segmentStatus)
 		return
@@ -42,7 +43,7 @@ func (b *contentBuffer) handleAdvisorStarted(event output.Event) {
 	b.activeAdvisorSegment = idx + 1
 }
 
-func (b *contentBuffer) appendScopedAdvisorStarted(agentID string, payload output.AdvisorStartedEvent) bool {
+func (b *contentBuffer) appendScopedAdvisorStarted(agentID string, payload evt.AdvisorStartedEvent) bool {
 	loc, active := b.activeDelegations[agentID]
 	if !active || loc.dd == nil {
 		return false
@@ -56,8 +57,8 @@ func (b *contentBuffer) appendScopedAdvisorStarted(agentID string, payload outpu
 	return true
 }
 
-func (b *contentBuffer) handleAdvisorComplete(event output.Event) {
-	payload, ok := event.Payload.(output.AdvisorCompleteEvent)
+func (b *contentBuffer) handleAdvisorComplete(event evt.Event) {
+	payload, ok := event.Payload.(evt.AdvisorCompleteEvent)
 	if !ok {
 		b.appendStyled(strings.TrimSpace(output.FormatEvent(event)), segmentStatus)
 		return
@@ -108,7 +109,7 @@ func (b *contentBuffer) handleAdvisorComplete(event output.Event) {
 	})
 }
 
-func (b *contentBuffer) appendScopedAdvisorComplete(agentID string, payload output.AdvisorCompleteEvent) bool {
+func (b *contentBuffer) appendScopedAdvisorComplete(agentID string, payload evt.AdvisorCompleteEvent) bool {
 	loc, active := b.activeDelegations[agentID]
 	if !active || loc.dd == nil {
 		return false
@@ -120,8 +121,8 @@ func (b *contentBuffer) appendScopedAdvisorComplete(agentID string, payload outp
 	return true
 }
 
-func (b *contentBuffer) handleAdvisorBudgetExhausted(event output.Event) {
-	payload, ok := event.Payload.(output.AdvisorBudgetExhaustedEvent)
+func (b *contentBuffer) handleAdvisorBudgetExhausted(event evt.Event) {
+	payload, ok := event.Payload.(evt.AdvisorBudgetExhaustedEvent)
 	if !ok {
 		b.appendStyled(strings.TrimSpace(output.FormatEvent(event)), segmentStatus)
 		return
@@ -157,8 +158,8 @@ func (b *contentBuffer) handleAdvisorBudgetExhausted(event output.Event) {
 // handleAdvisorPendingInvestigations renders the warning card for a call the
 // guard refused. It is not an advisor call, so it carries no advisor output,
 // use count, or denial.
-func (b *contentBuffer) handleAdvisorPendingInvestigations(event output.Event) {
-	payload, ok := event.Payload.(output.AdvisorPendingInvestigationsEvent)
+func (b *contentBuffer) handleAdvisorPendingInvestigations(event evt.Event) {
+	payload, ok := event.Payload.(evt.AdvisorPendingInvestigationsEvent)
 	if !ok {
 		b.appendStyled(strings.TrimSpace(output.FormatEvent(event)), segmentStatus)
 		return
@@ -180,7 +181,7 @@ func (b *contentBuffer) handleAdvisorPendingInvestigations(event output.Event) {
 	})
 }
 
-func (b *contentBuffer) appendScopedAdvisorBudgetExhausted(agentID string, payload output.AdvisorBudgetExhaustedEvent) bool {
+func (b *contentBuffer) appendScopedAdvisorBudgetExhausted(agentID string, payload evt.AdvisorBudgetExhaustedEvent) bool {
 	loc, active := b.activeDelegations[agentID]
 	if !active || loc.dd == nil {
 		return false
@@ -193,7 +194,7 @@ func (b *contentBuffer) appendScopedAdvisorBudgetExhausted(agentID string, paylo
 	return true
 }
 
-func (b *contentBuffer) handleAdvisorThinkingChunk(event output.Event) {
+func (b *contentBuffer) handleAdvisorThinkingChunk(event evt.Event) {
 	idx := b.activeAdvisorSegment - 1
 	if idx < 0 || idx >= len(b.segments) || b.segments[idx].kind != segmentDelegation || b.segments[idx].delegData == nil || !b.segments[idx].delegData.isAdvisor {
 		return

@@ -9,7 +9,7 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 )
 
 type ownershipRecorder struct {
@@ -165,19 +165,19 @@ func requireOwnershipContextCancelled(t *testing.T, entry *ownershipEntry) {
 }
 
 func observeOwnershipUserInput(ctrl *promptOwnership, id string) {
-	ctrl.observe(output.NewUserInputEventWithSubmission("prompt", "prompt", nil, id))
+	ctrl.observe(evt.NewUserInputEventWithSubmission("prompt", "prompt", nil, id))
 }
 
 func observeOwnershipStop(ctrl *promptOwnership, reason string) {
-	ctrl.observe(output.NewStopReasonEvent(1, reason, nil))
+	ctrl.observe(evt.NewStopReasonEvent(1, reason, nil))
 }
 
 func observeOwnershipState(ctrl *promptOwnership, state string, budgetExhausted bool, epoch uint64) {
-	event := output.NewConversationStateEvent(state, false, 0, budgetExhausted)
+	event := evt.NewConversationStateEvent(state, false, 0, budgetExhausted)
 	if epoch != 0 {
-		payload := event.Payload.(output.ConversationStateEvent)
+		payload := event.Payload.(evt.ConversationStateEvent)
 		payload.Epoch = epoch
-		event = output.Event{Type: event.Type, Payload: payload}
+		event = evt.Event{Type: event.Type, Payload: payload}
 	}
 	ctrl.observe(event)
 }
@@ -213,32 +213,32 @@ func TestOwnershipIdleAdmissionAckStateSeparation(t *testing.T) {
 func TestOwnershipAckMatchingIDsValueAndPointer(t *testing.T) {
 	tests := []struct {
 		name  string
-		event func(id string) output.Event
+		event func(id string) evt.Event
 	}{
 		{
 			name: "user input value",
-			event: func(id string) output.Event {
-				return output.NewUserInputEventWithSubmission("prompt", "prompt", nil, id)
+			event: func(id string) evt.Event {
+				return evt.NewUserInputEventWithSubmission("prompt", "prompt", nil, id)
 			},
 		},
 		{
 			name: "user input pointer",
-			event: func(id string) output.Event {
-				payload := output.UserInputEvent{Content: "prompt", SubmissionID: id}
-				return output.Event{Type: output.EventTypeUserInput, Payload: &payload}
+			event: func(id string) evt.Event {
+				payload := evt.UserInputEvent{Content: "prompt", SubmissionID: id}
+				return evt.Event{Type: evt.EventTypeUserInput, Payload: &payload}
 			},
 		},
 		{
 			name: "steer received value",
-			event: func(id string) output.Event {
-				return output.NewSteerReceivedEventWithSubmissions("steer", nil, []string{"other", id})
+			event: func(id string) evt.Event {
+				return evt.NewSteerReceivedEventWithSubmissions("steer", nil, []string{"other", id})
 			},
 		},
 		{
 			name: "steer received pointer",
-			event: func(id string) output.Event {
-				payload := output.SteerReceivedEvent{Text: "steer", SubmissionIDs: []string{"other", id}}
-				return output.Event{Type: output.EventTypeSteerReceived, Payload: &payload}
+			event: func(id string) evt.Event {
+				payload := evt.SteerReceivedEvent{Text: "steer", SubmissionIDs: []string{"other", id}}
+				return evt.Event{Type: evt.EventTypeSteerReceived, Payload: &payload}
 			},
 		},
 	}
@@ -308,7 +308,7 @@ func TestOwnershipSteerAttemptAndFallback(t *testing.T) {
 		assertOwnershipPending(t, entry)
 		assertOwnershipActions(t, rec, "steer:"+entry.id)
 
-		ctrl.observe(output.NewSteerReceivedEventWithSubmissions("steer", nil, []string{entry.id}))
+		ctrl.observe(evt.NewSteerReceivedEventWithSubmissions("steer", nil, []string{entry.id}))
 		observeOwnershipState(ctrl, "waiting", false, 0)
 		requireOwnershipResult(t, entry, outcomeEndTurn, nil)
 	})
@@ -770,8 +770,8 @@ func TestOwnershipEpochFiltering(t *testing.T) {
 		ctrl := newPromptOwnership(cfg)
 		owner := ctrl.admit(context.Background(), rec.submitAction, rec.steerAction)
 		observeOwnershipUserInput(ctrl, owner.id)
-		payload := output.ConversationStateEvent{State: "idle", Epoch: 7}
-		ctrl.observe(output.Event{Type: output.EventTypeConversationState, Payload: &payload})
+		payload := evt.ConversationStateEvent{State: "idle", Epoch: 7}
+		ctrl.observe(evt.Event{Type: evt.EventTypeConversationState, Payload: &payload})
 		requireOwnershipResult(t, owner, outcomeEndTurn, nil)
 	})
 
@@ -927,7 +927,7 @@ func TestOwnershipActivationStatePreservation(t *testing.T) {
 		requireOwnershipContextLive(t, head)
 		requireOwnershipContextLive(t, next)
 
-		ctrl.observe(output.NewSteerReceivedEventWithSubmissions("steer", nil, []string{head.id}))
+		ctrl.observe(evt.NewSteerReceivedEventWithSubmissions("steer", nil, []string{head.id}))
 		observeOwnershipState(ctrl, "idle", false, 0)
 		requireOwnershipResult(t, head, outcomeEndTurn, nil)
 		// D7: a FIFO successor promoted by settlement always submits.

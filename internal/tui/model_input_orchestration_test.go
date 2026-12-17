@@ -8,8 +8,8 @@ import (
 
 	"github.com/luispabon/steiner/internal/agent"
 	"github.com/luispabon/steiner/internal/config"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/interactive"
-	"github.com/luispabon/steiner/internal/output"
 	"github.com/luispabon/steiner/internal/tui/theme"
 )
 
@@ -146,8 +146,8 @@ func TestRequestOrchestrationLevelConversationWaitKeepsNoAfterTurnText(t *testin
 		t.Fatalf("waiting confirmation body = %q, want %q", got, want)
 	}
 
-	m.applyEvent(output.NewModelCallStartedEvent(1, "model", 1))
-	m.applyEvent(output.NewRunStartedEvent("interactive", "model", "", 4, 256))
+	m.applyEvent(evt.NewModelCallStartedEvent(1, "model", 1))
+	m.applyEvent(evt.NewRunStartedEvent("interactive", "model", "", 4, 256))
 	m.syncInputChrome()
 	m.requestOrchestrationLevel(config.OrchestrationLevelLow)
 	if got, want := m.orchestrationConfirm.spec.Body, "Invalidates the prompt cache. Applies after this turn."; got != want {
@@ -240,7 +240,7 @@ func TestRequestOrchestrationLevelBusyAppendsAppliesAfterTurn(t *testing.T) {
 	t.Parallel()
 	ctrl := &conversationTestController{conversation: []agent.Message{{Role: "user"}}}
 	m := newModel(Config{Controller: ctrl, SubAgentsEnabled: true, OrchestrationLevel: "standard"}, nil)
-	m.applyEvent(output.NewRunStartedEvent("interactive", "model", "", 4, 256))
+	m.applyEvent(evt.NewRunStartedEvent("interactive", "model", "", 4, 256))
 
 	m.requestOrchestrationLevel(config.OrchestrationLevelLow)
 

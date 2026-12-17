@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/toolpreview"
 	"github.com/luispabon/steiner/internal/tui/theme"
 )
 
@@ -19,8 +19,8 @@ func TestBuildFetchURLLines(t *testing.T) {
 		tc := &toolCallSegment{
 			tool:     "fetch_url",
 			bodyKind: "fetch_url",
-			toolPreview: output.ToolPreview{
-				Kind:             output.ToolPreviewKindFetchURL,
+			toolPreview: toolpreview.Preview{
+				Kind:             toolpreview.KindFetchURL,
 				Path:             "https://example.com",
 				Language:         "markdown",
 				Contents:         "# Hello\nWorld",
@@ -53,8 +53,8 @@ func TestBuildFetchURLLines(t *testing.T) {
 		tc := &toolCallSegment{
 			tool:     "fetch_url",
 			bodyKind: "fetch_url",
-			toolPreview: output.ToolPreview{
-				Kind:       output.ToolPreviewKindFetchURL,
+			toolPreview: toolpreview.Preview{
+				Kind:       toolpreview.KindFetchURL,
 				Path:       "https://example.com/photo.png",
 				Language:   "image",
 				Contents:   "[image: 2x2 png 84B]",
@@ -86,12 +86,12 @@ func TestBuildGrepFileLines_NoMatchesSentinel(t *testing.T) {
 		tc := &toolCallSegment{
 			tool:     "grep",
 			bodyKind: "grep",
-			toolPreview: output.ToolPreview{
+			toolPreview: toolpreview.Preview{
 				Kind:       "grep",
 				OutputMode: "files_with_matches",
 				Path:       "/tmp",
 				Returned:   0,
-				GrepFiles: []output.ToolPreviewGrepFile{
+				GrepFiles: []toolpreview.GrepFile{
 					{Path: "No matches found"},
 				},
 			},
@@ -112,12 +112,12 @@ func TestBuildGrepFileLines_NoMatchesSentinel(t *testing.T) {
 		tc := &toolCallSegment{
 			tool:     "grep",
 			bodyKind: "grep",
-			toolPreview: output.ToolPreview{
+			toolPreview: toolpreview.Preview{
 				Kind:       "grep",
 				OutputMode: "files_with_matches",
 				Path:       "/tmp",
 				Returned:   2,
-				GrepFiles: []output.ToolPreviewGrepFile{
+				GrepFiles: []toolpreview.GrepFile{
 					{Path: "file1.go"},
 					{Path: "file2.go"},
 				},
@@ -146,12 +146,12 @@ func TestBuildGrepCountLines_NoMatchesSentinel(t *testing.T) {
 		tc := &toolCallSegment{
 			tool:     "grep",
 			bodyKind: "grep",
-			toolPreview: output.ToolPreview{
+			toolPreview: toolpreview.Preview{
 				Kind:       "grep",
 				OutputMode: "count",
 				Path:       "/tmp",
 				Returned:   0,
-				GrepFiles: []output.ToolPreviewGrepFile{
+				GrepFiles: []toolpreview.GrepFile{
 					{Path: "No matches found", Count: 0},
 				},
 			},
@@ -172,12 +172,12 @@ func TestBuildGrepCountLines_NoMatchesSentinel(t *testing.T) {
 		tc := &toolCallSegment{
 			tool:     "grep",
 			bodyKind: "grep",
-			toolPreview: output.ToolPreview{
+			toolPreview: toolpreview.Preview{
 				Kind:       "grep",
 				OutputMode: "count",
 				Path:       "/tmp",
 				Returned:   2,
-				GrepFiles: []output.ToolPreviewGrepFile{
+				GrepFiles: []toolpreview.GrepFile{
 					{Path: "file1.go", Count: 5},
 					{Path: "file2.go", Count: 3},
 				},

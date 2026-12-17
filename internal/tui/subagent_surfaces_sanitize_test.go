@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/tui/theme"
 )
 
@@ -328,8 +328,8 @@ func TestDelegationGroupFooterSingleLineSanitized(t *testing.T) {
 func TestDeliveredRowsSingleLineSanitized(t *testing.T) {
 	t.Parallel()
 
-	newItems := func() []output.DeliveredSubAgent {
-		return []output.DeliveredSubAgent{
+	newItems := func() []evt.DeliveredSubAgent {
+		return []evt.DeliveredSubAgent{
 			{AgentID: "child-a", AgentType: "explore", Status: "failed"},
 			{AgentID: "child-b", AgentType: "explore", Status: "failed"},
 		}
@@ -337,7 +337,7 @@ func TestDeliveredRowsSingleLineSanitized(t *testing.T) {
 	const hostileGroup = "team\x1b[31m\nA\tx"
 	const hostileReason = "bo\tom\x1b[2J\nsecond line"
 	items := newItems()
-	rows := buildDeliveredRows(items, func(output.DeliveredSubAgent) deliveredLookup {
+	rows := buildDeliveredRows(items, func(evt.DeliveredSubAgent) deliveredLookup {
 		return deliveredLookup{group: hostileGroup, groupSize: 2, reason: hostileReason}
 	})
 	if want := "group team A x (2 of 2)"; rows.header != want {
@@ -366,8 +366,8 @@ func TestDeliveredRowsSingleLineSanitized(t *testing.T) {
 func TestDeliveredMemberLabelSingleLineSanitized(t *testing.T) {
 	t.Parallel()
 
-	newItems := func() []output.DeliveredSubAgent {
-		return []output.DeliveredSubAgent{
+	newItems := func() []evt.DeliveredSubAgent {
+		return []evt.DeliveredSubAgent{
 			{AgentID: "a\nb\tc\x1b[0m", AgentType: "ex\x1b[1m\tp", Status: "complete"},
 		}
 	}

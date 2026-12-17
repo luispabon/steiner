@@ -12,6 +12,7 @@ import (
 	"github.com/luispabon/steiner/internal/config"
 	"github.com/luispabon/steiner/internal/delegation"
 	"github.com/luispabon/steiner/internal/diagnostics"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/interactive"
 	"github.com/luispabon/steiner/internal/output"
 	"github.com/luispabon/steiner/internal/prompt"
@@ -80,12 +81,12 @@ func (r cliRunner) prepareRun(conversation []agent.Message, skillNames []string)
 	}, nil
 }
 
-func emitTransportDiagnostic(events output.EventSink, rm provider.ResolvedModel) {
+func emitTransportDiagnostic(events evt.EventSink, rm provider.ResolvedModel) {
 	if rm.EffectiveTransport == provider.TransportConfigured {
 		return
 	}
 	if events != nil {
-		events.Emit(output.NewTransportDiagnosticEvent(output.TransportDiagnosticParams{
+		events.Emit(evt.NewTransportDiagnosticEvent(evt.TransportDiagnosticParams{
 			Model:          rm.BackendModelID,
 			ConfiguredType: string(rm.ProviderConfig.Type),
 			EffectiveType:  string(rm.EffectiveProviderType),
@@ -95,7 +96,7 @@ func emitTransportDiagnostic(events output.EventSink, rm provider.ResolvedModel)
 	}
 }
 
-func emitFallbackWarnings(events output.EventSink, rm provider.ResolvedModel) {
+func emitFallbackWarnings(events evt.EventSink, rm provider.ResolvedModel) {
 	if len(rm.Warnings) == 0 {
 		return
 	}
@@ -107,7 +108,7 @@ func emitFallbackWarnings(events output.EventSink, rm provider.ResolvedModel) {
 		return
 	}
 	for _, warn := range rm.Warnings {
-		events.Emit(output.NewConfigWarningEvent(warn))
+		events.Emit(evt.NewConfigWarningEvent(warn))
 	}
 }
 
@@ -166,7 +167,7 @@ func (r cliRunner) runtimeProvider(rm provider.ResolvedModel) (provider.Provider
 // registered set: in interactive mode the session runner has already
 // WaitInit'ed and re-registered late MCP defs before the run or compaction, so
 // the projection always sees the final tool list.
-func (r cliRunner) activeParentRegistry(setup runnerSetup, events output.EventSink) (*tool.Registry, error) {
+func (r cliRunner) activeParentRegistry(setup runnerSetup, events evt.EventSink) (*tool.Registry, error) {
 	searcher, err := builtin.NewSearchBackend(r.runtime.cfg.Search)
 	if err != nil {
 		return nil, fmt.Errorf("create search backend: %w", err)
@@ -298,21 +299,21 @@ func (r cliRunner) normalizedRunMode() string {
 	return runMode
 }
 
-func retainDiagnosticEvents(base output.EventSink) (output.EventSink, *[]output.Event) {
-	diagnostics := make([]output.Event, 0, 4)
+func retainDiagnosticEvents(base evt.EventSink) (evt.EventSink, *[]evt.Event) {
+	diagnostics := make([]evt.Event, 0, 4)
 	// Parallel tool execution emits diagnostic events from multiple goroutines,
 	// so append must be serialized. Readers only run after the producing run has
 	// joined, which the run loop guarantees, so no lock is needed to read.
 	var mu sync.Mutex
 	events := output.NewMultiSink(
-		base,
-		output.SinkFunc(func(event output.Event) {
-			if isRetainedDiagnosticEvent(event) {
-				mu.Lock()
-				diagnostics = append(diagnostics, event)
-				mu.Unlock()
-			}
-		}),
+		base, evt.
+			SinkFunc(func(event evt.Event) {
+				if isRetainedDiagnosticEvent(event) {
+					mu.Lock()
+					diagnostics = append(diagnostics, event)
+					mu.Unlock()
+				}
+			}),
 	)
 	return events, &diagnostics
 }
@@ -355,7 +356,7 @@ func (r cliRunner) compactionFallback(setup runnerSetup, sessionID, cacheScope s
 	})
 }
 
-func buildRunRequest(r cliRunner, setup runnerSetup, activeRegistry *tool.Registry, events output.EventSink, hooks runHooks) agent.RunRequest {
+func buildRunRequest(r cliRunner, setup runnerSetup, activeRegistry *tool.Registry, events evt.EventSink, hooks runHooks) agent.RunRequest {
 	maxTokens := setup.resolvedModel.EffectiveLimits.MaxOutputTokens
 	sandboxTmpDir := ""
 	if r.sandboxEnabled() {

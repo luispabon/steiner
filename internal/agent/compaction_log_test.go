@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/provider"
 )
 
@@ -173,17 +173,17 @@ func TestCompactionLogger_NilUsage(t *testing.T) {
 func TestCompactionLogger_LogSizes(t *testing.T) {
 	tests := []struct {
 		name  string
-		stage output.ContextCompactionStage
+		stage evt.ContextCompactionStage
 		want  string
 	}{
 		{
 			name:  "normal stage",
-			stage: output.ContextCompactionStage{Stage: "normal", RetainedUnits: 3, SourceTokens: 120, SummaryTokens: 40, RetainedTokens: 300, ProtectedTokens: 20},
+			stage: evt.ContextCompactionStage{Stage: "normal", RetainedUnits: 3, SourceTokens: 120, SummaryTokens: 40, RetainedTokens: 300, ProtectedTokens: 20},
 			want:  "Stage Sizes: stage=normal retained_units=3 source_tokens=120 summary_tokens=40 retained_tokens=300 protected_tokens=20\n",
 		},
 		{
 			name:  "emergency stage",
-			stage: output.ContextCompactionStage{Stage: "emergency", RetainedUnits: 1, SourceTokens: 50, SummaryTokens: 8, RetainedTokens: 7},
+			stage: evt.ContextCompactionStage{Stage: "emergency", RetainedUnits: 1, SourceTokens: 50, SummaryTokens: 8, RetainedTokens: 7},
 			want:  "Stage Sizes: stage=emergency retained_units=1 source_tokens=50 summary_tokens=8 retained_tokens=7 protected_tokens=0\n",
 		},
 	}
@@ -268,7 +268,7 @@ func TestCompactionLogger_LogSegmentDecision(t *testing.T) {
 }
 
 func TestLogCompactionStageSizes(t *testing.T) {
-	stage := output.ContextCompactionStage{Stage: "normal", RetainedUnits: 1}
+	stage := evt.ContextCompactionStage{Stage: "normal", RetainedUnits: 1}
 	tests := []struct {
 		name     string
 		path     func(dir string) string

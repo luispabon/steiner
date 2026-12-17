@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/prompt"
 	"github.com/luispabon/steiner/internal/provider"
 )
@@ -20,7 +20,7 @@ func TestBuildContextReportAgentLabels(t *testing.T) {
 		{name: "primary", snapshot: RequestContextSnapshot{}, want: "Agent: primary orchestrator"},
 		{name: "typed child", snapshot: RequestContextSnapshot{AgentID: "child-1", AgentType: "code"}, want: "Agent: `code` sub-agent child-1"},
 		{name: "untyped child", snapshot: RequestContextSnapshot{AgentID: "child-2"}, want: "Agent: sub-agent child-2"},
-		{name: "compaction", snapshot: RequestContextSnapshot{Kind: output.APIRequestKindCompaction}, want: "Agent: primary orchestrator (compaction)"},
+		{name: "compaction", snapshot: RequestContextSnapshot{Kind: evt.APIRequestKindCompaction}, want: "Agent: primary orchestrator (compaction)"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -143,7 +143,7 @@ func TestBuildContextReportUsesCompactionBudget(t *testing.T) {
 		Model:     "gpt-4o",
 		Messages:  []provider.Message{{Role: provider.MessageRoleUser, Content: "context"}},
 		MaxTokens: func() *int { value := 64; return &value }(),
-		Kind:      output.APIRequestKindCompaction,
+		Kind:      evt.APIRequestKindCompaction,
 		ModelBudget: prompt.ModelTokenBudget{
 			ContextSize:            4096,
 			MaxCompletionTokens:    128,
@@ -179,7 +179,7 @@ func TestFitReportBudgetUsesRequestKind(t *testing.T) {
 		Messages: []provider.Message{{Role: provider.MessageRoleUser, Content: "context"}},
 	}
 
-	compactionBudget, err := fitReportBudget(context.Background(), budget, output.APIRequestKindCompaction, request)
+	compactionBudget, err := fitReportBudget(context.Background(), budget, evt.APIRequestKindCompaction, request)
 	if err != nil {
 		t.Fatalf("fitReportBudget(compaction) error = %v", err)
 	}

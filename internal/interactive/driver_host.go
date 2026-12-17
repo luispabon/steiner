@@ -8,7 +8,7 @@ import (
 	"sync/atomic"
 
 	"github.com/luispabon/steiner/internal/agent"
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/session"
 )
 
@@ -39,16 +39,16 @@ type driverHandle struct {
 
 // driverEvents forwards a driver's events to the session, dropping conversation
 // state events from a handle that has already been replaced.
-func (s *Session) driverEvents(h *driverHandle) output.EventSink {
+func (s *Session) driverEvents(h *driverHandle) evt.EventSink {
 	return driverEventSink{sink: s.events, h: h}
 }
 
 type driverEventSink struct {
-	sink output.EventSink
+	sink evt.EventSink
 	h    *driverHandle
 }
 
-// Emit implements output.EventSink. State events are stamped with the handle's
+// Emit implements evt.EventSink. State events are stamped with the handle's
 // session epoch so a consumer can drop one that reaches it after a later driver
 // replaced this one. The stale check is intentionally lock-free: holding a lock
 // across the sink call would invert against a sink that re-enters the session
@@ -56,9 +56,9 @@ type driverEventSink struct {
 // is marked stale and still reach the sink afterwards; its epoch is what marks
 // it stale there. Non-state events from retired drivers still pass, preserving
 // their save warnings.
-func (s driverEventSink) Emit(event output.Event) {
+func (s driverEventSink) Emit(event evt.Event) {
 	if s.h != nil {
-		if payload, ok := event.Payload.(output.ConversationStateEvent); ok {
+		if payload, ok := event.Payload.(evt.ConversationStateEvent); ok {
 			if s.h.stale.Load() {
 				return
 			}
@@ -360,9 +360,9 @@ func (s *Session) saveLive() error {
 }
 
 func (s *Session) emitSaveWarning(err error) {
-	s.events.Emit(output.NewContextDiagnosticsEvent(output.ContextDiagnosticsEvent{
+	s.events.Emit(evt.NewContextDiagnosticsEvent(evt.ContextDiagnosticsEvent{
 		Kind:     "session_health",
-		Scope:    output.SessionHealthScopeSave,
+		Scope:    evt.SessionHealthScopeSave,
 		Severity: "warning",
 		Notes:    []string{fmt.Sprintf("save session: %v", err)},
 	}))

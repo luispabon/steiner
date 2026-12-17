@@ -4,7 +4,7 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/provider"
 )
 
@@ -26,10 +26,10 @@ func TestBuildModelResolverEmitsResolvedModelWarningsOncePerAlias(t *testing.T) 
 	if len(events) != 1 {
 		t.Fatalf("warning events = %d, want 1", len(events))
 	}
-	if events[0].Type != output.EventTypeConfigWarning {
-		t.Fatalf("event type = %q, want %q", events[0].Type, output.EventTypeConfigWarning)
+	if events[0].Type != evt.EventTypeConfigWarning {
+		t.Fatalf("event type = %q, want %q", events[0].Type, evt.EventTypeConfigWarning)
 	}
-	payload, ok := events[0].Payload.(output.ConfigWarningEvent)
+	payload, ok := events[0].Payload.(evt.ConfigWarningEvent)
 	if !ok {
 		t.Fatalf("event payload = %T, want output.ConfigWarningEvent", events[0].Payload)
 	}
@@ -57,7 +57,7 @@ func TestBuildModelResolverEmitsWarningsForDifferentAliasesIndependently(t *test
 
 	var got []string
 	for _, event := range sink.Events() {
-		payload, ok := event.Payload.(output.ConfigWarningEvent)
+		payload, ok := event.Payload.(evt.ConfigWarningEvent)
 		if !ok {
 			t.Fatalf("event payload = %T, want output.ConfigWarningEvent", event.Payload)
 		}

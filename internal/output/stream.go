@@ -3,11 +3,13 @@ package output
 import (
 	"io"
 	"sync"
+
+	"github.com/luispabon/steiner/internal/evt"
 )
 
 // Subscriber receives events emitted by an EventStream.
 type Subscriber interface {
-	OnEvent(Event)
+	OnEvent(evt.Event)
 }
 
 // EventStream emits events to a renderer and subscribed observers.
@@ -42,7 +44,7 @@ func (s *EventStream) Subscribe(subscribers ...Subscriber) {
 }
 
 // Emit sends an event to the renderer and all current subscribers.
-func (s *EventStream) Emit(event Event) {
+func (s *EventStream) Emit(event evt.Event) {
 	if s == nil {
 		return
 	}

@@ -7,7 +7,7 @@ How `steiner acp` serves the Agent Client Protocol over stdio. `internal/acp` ad
 * `internal/acp` is the only importer of `github.com/caelis-labs/acp-go-sdk`. The depguard rule `acp-sdk-boundary` in the golangci config denies the SDK everywhere outside `internal/acp`.
 * The depguard rule `steiner-acp-boundary` allows `internal/acp` to be imported only from `internal/acp` and `cmd/steiner/acp*.go`.
 * `internal/acp` does not import `cmd/steiner`. Composition crosses the boundary through injected options: `ServerOptions` (`Factory`, `Store`, `LoadConfig`, `LoadSkills`, `CodexLogin`, `Logger`, `TrustProcessWide`) and the `SessionFactory` interface implemented by `acpSessionFactory` (`cmd/steiner/acp.go`).
-* Core packages (`agent`, `interactive`, `tool`, `output`, ...) carry no ACP vocabulary. ACP-only behaviour reaches them through generic seams: `output.EventSink`, `builtin.Env` hooks, and `runtimeOptions`.
+* Core packages (`agent`, `interactive`, `tool`, `output`, ...) carry no ACP vocabulary. ACP-only behaviour reaches them through generic seams: `evt.EventSink`, `builtin.Env` hooks, and `runtimeOptions`.
 
 ## Startup and composition
 
@@ -43,7 +43,7 @@ State machine:
 
 ## Event translation
 
-`updateSink` (`translate.go`) is the session-lifetime `output.EventSink`. A single goroutine drains an ordered queue, so updates keep event order; `flush` waits for the queue and `close` drains it. `processEvent` sends tool updates, delegation updates and translator output, then fans the event out to `promptOwnership.observe` and the bridges. Events with a child agent scope never reach the translator; they go to `processScopedEvent` and the delegation tracker.
+`updateSink` (`translate.go`) is the session-lifetime `evt.EventSink`. A single goroutine drains an ordered queue, so updates keep event order; `flush` waits for the queue and `close` drains it. `processEvent` sends tool updates, delegation updates and translator output, then fans the event out to `promptOwnership.observe` and the bridges. Events with a child agent scope never reach the translator; they go to `processScopedEvent` and the delegation tracker.
 
 | Event | Update |
 |---|---|

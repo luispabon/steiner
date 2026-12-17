@@ -13,6 +13,7 @@ import (
 
 	"github.com/luispabon/steiner/internal/agent"
 	"github.com/luispabon/steiner/internal/config"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/interactive"
 	"github.com/luispabon/steiner/internal/oneshot"
 	"github.com/luispabon/steiner/internal/output"
@@ -25,7 +26,7 @@ func TestNewOneshotRunnerFactoryBuilderBindsIdentity(t *testing.T) {
 	cmd := &cobra.Command{}
 	flags := &cliFlags{}
 	const projectRoot = "/tmp/steiner-project"
-	var sink output.EventSink = output.SinkFunc(func(output.Event) {})
+	var sink evt.EventSink = evt.SinkFunc(func(evt.Event) {})
 
 	builder := newOneshotRunnerFactoryBuilder(cmd, flags, projectRoot, sink, nil, nil, nil)
 	if builder == nil {
@@ -74,21 +75,21 @@ func TestInteractiveRunnerUsesWrappedEventSink(t *testing.T) {
 	bridgedEvents := 0
 
 	rt := cliRuntime{
-		events: output.SinkFunc(func(output.Event) {
+		events: evt.SinkFunc(func(evt.Event) {
 			baseEvents++
 		}),
 	}
 	runner := cliRunner{runtime: rt}
 
 	rt.events = output.NewMultiSink(
-		rt.events,
-		output.SinkFunc(func(output.Event) {
-			bridgedEvents++
-		}),
+		rt.events, evt.
+			SinkFunc(func(evt.Event) {
+				bridgedEvents++
+			}),
 	)
 	runner.runtime.events = rt.events
 
-	runner.runtime.events.Emit(output.NewRunStartedEvent("interactive", "test-model", "", 0, 0))
+	runner.runtime.events.Emit(evt.NewRunStartedEvent("interactive", "test-model", "", 0, 0))
 
 	if got, want := baseEvents, 1; got != want {
 		t.Fatalf("base event count = %d, want %d", got, want)
@@ -135,7 +136,7 @@ func TestInteractiveModeEmitsWarningWhenTUIProgramFails(t *testing.T) {
 		quitTeaProgram = oldQuitTeaProgram
 	})
 
-	var events []output.Event
+	var events []evt.Event
 	buildRuntime = func(_ context.Context, _ *cobra.Command, _ *cliFlags) (cliRuntime, error) {
 		return cliRuntime{
 			cfg: config.Config{
@@ -151,7 +152,7 @@ func TestInteractiveModeEmitsWarningWhenTUIProgramFails(t *testing.T) {
 			registry: tool.NewRegistry(),
 			workDir:  t.TempDir(),
 			homeDir:  t.TempDir(),
-			events: output.SinkFunc(func(event output.Event) {
+			events: evt.SinkFunc(func(event evt.Event) {
 				events = append(events, event)
 			}),
 		}, nil
@@ -172,7 +173,7 @@ func TestInteractiveModeEmitsWarningWhenTUIProgramFails(t *testing.T) {
 
 	var found bool
 	for _, event := range events {
-		if output.ContextDiagnosticSeverity(event.Payload) == "warning" && strings.Contains(strings.Join(output.ContextDiagnosticNotes(event.Payload), " "), "tui runtime failed: boom") {
+		if evt.ContextDiagnosticSeverity(event.Payload) == "warning" && strings.Contains(strings.Join(evt.ContextDiagnosticNotes(event.Payload), " "), "tui runtime failed: boom") {
 			found = true
 			break
 		}
@@ -192,7 +193,7 @@ func TestInteractiveModeSuppressesProgramKilled(t *testing.T) {
 		quitTeaProgram = oldQuitTeaProgram
 	})
 
-	var events []output.Event
+	var events []evt.Event
 	buildRuntime = func(_ context.Context, _ *cobra.Command, _ *cliFlags) (cliRuntime, error) {
 		return cliRuntime{
 			cfg: config.Config{
@@ -208,7 +209,7 @@ func TestInteractiveModeSuppressesProgramKilled(t *testing.T) {
 			registry: tool.NewRegistry(),
 			workDir:  t.TempDir(),
 			homeDir:  t.TempDir(),
-			events: output.SinkFunc(func(event output.Event) {
+			events: evt.SinkFunc(func(event evt.Event) {
 				events = append(events, event)
 			}),
 		}, nil
@@ -228,7 +229,7 @@ func TestInteractiveModeSuppressesProgramKilled(t *testing.T) {
 	}
 
 	for _, event := range events {
-		if output.ContextDiagnosticSeverity(event.Payload) == "warning" && strings.Contains(strings.Join(output.ContextDiagnosticNotes(event.Payload), " "), "tui runtime failed") {
+		if evt.ContextDiagnosticSeverity(event.Payload) == "warning" && strings.Contains(strings.Join(evt.ContextDiagnosticNotes(event.Payload), " "), "tui runtime failed") {
 			t.Fatalf("events = %#v, want no warning diagnostic for program killed", events)
 		}
 	}
@@ -236,7 +237,7 @@ func TestInteractiveModeSuppressesProgramKilled(t *testing.T) {
 
 func TestInteractiveRunnerSendsStableSessionPromptCacheKeyAcrossTurns(t *testing.T) {
 	sess, err := interactive.NewSession(interactive.Dependencies{
-		BaseEvents: output.NoopSink{},
+		BaseEvents: evt.NoopSink{},
 	})
 	if err != nil {
 		t.Fatalf("NewSession() error = %v", err)
@@ -258,7 +259,7 @@ func TestInteractiveRunnerSendsStableSessionPromptCacheKeyAcrossTurns(t *testing
 			registry: tool.NewRegistry(),
 			workDir:  t.TempDir(),
 			homeDir:  t.TempDir(),
-			events:   output.NoopSink{},
+			events:   evt.NoopSink{},
 		},
 		runMode:          "interactive",
 		promptCacheKeyFn: sess.PromptCacheKey,
@@ -284,19 +285,19 @@ func TestInteractiveRunnerSendsStableSessionPromptCacheKeyAcrossTurns(t *testing
 func TestInteractiveEventSinkDoesNotDuplicateTUIEvents(t *testing.T) {
 	tests := []struct {
 		name string
-		wire func(sess *interactive.Session, tuiSink output.EventSink) output.EventSink
+		wire func(sess *interactive.Session, tuiSink evt.EventSink) evt.EventSink
 		want int
 	}{
 		{
 			name: "fixed wiring does not duplicate",
-			wire: func(sess *interactive.Session, _ output.EventSink) output.EventSink {
+			wire: func(sess *interactive.Session, _ evt.EventSink) evt.EventSink {
 				return sess.EventSink()
 			},
 			want: 1,
 		},
 		{
 			name: "buggy wiring duplicates TUI events",
-			wire: func(sess *interactive.Session, tuiSink output.EventSink) output.EventSink {
+			wire: func(sess *interactive.Session, tuiSink evt.EventSink) evt.EventSink {
 				return output.NewMultiSink(sess.EventSink(), tuiSink)
 			},
 			want: 2,
@@ -306,12 +307,12 @@ func TestInteractiveEventSinkDoesNotDuplicateTUIEvents(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			var count int
-			tuiSink := output.SinkFunc(func(output.Event) {
+			tuiSink := evt.SinkFunc(func(evt.Event) {
 				count++
 			})
 
 			sess, err := interactive.NewSession(interactive.Dependencies{
-				BaseEvents: output.NoopSink{},
+				BaseEvents: evt.NoopSink{},
 			})
 			if err != nil {
 				t.Fatalf("NewSession failed: %v", err)
@@ -319,7 +320,7 @@ func TestInteractiveEventSinkDoesNotDuplicateTUIEvents(t *testing.T) {
 			sess.DisplaySink().Set(tuiSink)
 
 			events := tt.wire(sess, tuiSink)
-			events.Emit(output.NewRunStartedEvent("interactive", "test-model", "", 0, 0))
+			events.Emit(evt.NewRunStartedEvent("interactive", "test-model", "", 0, 0))
 
 			if count != tt.want {
 				t.Fatalf("TUI sink received %d events, want %d", count, tt.want)
@@ -332,7 +333,7 @@ func TestInteractiveEventSinkDoesNotDuplicateTUIEvents(t *testing.T) {
 func TestResumeInteractiveSessionClosesRuntimeOnLoadFailure(t *testing.T) {
 	storeErr := errors.New("load session failed")
 	sess, err := interactive.NewSession(interactive.Dependencies{
-		BaseEvents: output.NoopSink{},
+		BaseEvents: evt.NoopSink{},
 		SessionStore: resumeFailureSessionStore{
 			err: storeErr,
 		},
@@ -343,7 +344,7 @@ func TestResumeInteractiveSessionClosesRuntimeOnLoadFailure(t *testing.T) {
 
 	closed := false
 	rt := cliRuntime{
-		events: output.NoopSink{},
+		events: evt.NoopSink{},
 		closeFn: func() error {
 			closed = true
 			return nil

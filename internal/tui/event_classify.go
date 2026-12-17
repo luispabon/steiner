@@ -4,7 +4,7 @@ import (
 	"strings"
 
 	"github.com/luispabon/steiner/internal/delegation"
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 )
 
 // devLogClass is the dev log classification of one error-bearing event.
@@ -19,7 +19,7 @@ type devLogClass struct {
 // reports false for every other event type, and for the error-bearing types
 // whose event carries no error. It reads only event, so it is safe to call on
 // every event.
-func devLogParamsFor(event output.Event) (devLogParams, bool) {
+func devLogParamsFor(event evt.Event) (devLogParams, bool) {
 	class, ok := classifyDevLog(event)
 	if !ok {
 		return devLogParams{}, false
@@ -36,30 +36,30 @@ func devLogParamsFor(event output.Event) (devLogParams, bool) {
 }
 
 // classifyDevLog maps an event from the D12 error set to its dev log class.
-func classifyDevLog(event output.Event) (devLogClass, bool) {
+func classifyDevLog(event evt.Event) (devLogClass, bool) {
 	switch payload := event.Payload.(type) {
-	case output.ProviderDiagnosticEvent:
+	case evt.ProviderDiagnosticEvent:
 		return classifyProviderDiagnostic(payload)
-	case output.StopReasonEvent:
+	case evt.StopReasonEvent:
 		return errorClassFor(payload.Error, "agent")
-	case output.ToolCallFinishedEvent:
+	case evt.ToolCallFinishedEvent:
 		class, ok := errorClassFor(payload.Error, toolDevLogSource(payload.Tool))
 		class.callID = payload.CallID
 		return class, ok
-	case output.DelegationFailedEvent:
+	case evt.DelegationFailedEvent:
 		return devLogClass{severity: devLogError, source: "delegation", message: payload.Error}, true
-	case output.AdvisorCompleteEvent:
+	case evt.AdvisorCompleteEvent:
 		return errorClassFor(payload.Error, "delegation")
-	case output.BashArtifactTruncatedEvent:
+	case evt.BashArtifactTruncatedEvent:
 		return devLogClass{severity: devLogWarning, source: "tool", message: payload.Message, callID: payload.CallID}, true
-	case output.ConfigWarningEvent:
+	case evt.ConfigWarningEvent:
 		return devLogClass{severity: devLogWarning, source: "config", message: payload.Message}, true
-	case output.SkillTruncatedEvent:
+	case evt.SkillTruncatedEvent:
 		return devLogClass{severity: devLogWarning, source: "config", message: payload.Message()}, true
-	case output.ConversationWarningEvent:
+	case evt.ConversationWarningEvent:
 		return classifyConversationWarning(payload), true
 	}
-	if health, ok := output.AsContextSessionHealthEvent(event.Payload); ok {
+	if health, ok := evt.AsContextSessionHealthEvent(event.Payload); ok {
 		return classifySessionHealth(health)
 	}
 	return devLogClass{}, false
@@ -68,15 +68,15 @@ func classifyDevLog(event output.Event) (devLogClass, bool) {
 // classifyProviderDiagnostic classifies retry and tool panic diagnostics, and
 // other diagnostics that carry a warning or error severity. Info diagnostics
 // are not error-bearing.
-func classifyProviderDiagnostic(payload output.ProviderDiagnosticEvent) (devLogClass, bool) {
+func classifyProviderDiagnostic(payload evt.ProviderDiagnosticEvent) (devLogClass, bool) {
 	severity := devLogWarning
-	if payload.Severity == "error" || payload.Kind == output.DiagnosticKindToolPanic {
+	if payload.Severity == "error" || payload.Kind == evt.DiagnosticKindToolPanic {
 		severity = devLogError
 	}
 	switch {
-	case payload.Kind == output.DiagnosticKindToolPanic:
+	case payload.Kind == evt.DiagnosticKindToolPanic:
 		return devLogClass{severity: severity, source: "agent", message: payload.Message}, true
-	case payload.Kind == output.DiagnosticKindRetry,
+	case payload.Kind == evt.DiagnosticKindRetry,
 		payload.Severity == "warning", payload.Severity == "error":
 		return devLogClass{severity: severity, source: "provider", message: payload.Message}, true
 	}
@@ -85,9 +85,9 @@ func classifyProviderDiagnostic(payload output.ProviderDiagnosticEvent) (devLogC
 
 // classifyConversationWarning gives a failed run error severity. A failed save
 // or compaction is a warning.
-func classifyConversationWarning(payload output.ConversationWarningEvent) devLogClass {
+func classifyConversationWarning(payload evt.ConversationWarningEvent) devLogClass {
 	severity := devLogWarning
-	if payload.Kind == output.ConversationWarningKindRun {
+	if payload.Kind == evt.ConversationWarningKindRun {
 		severity = devLogError
 	}
 	return devLogClass{severity: severity, source: "session", message: payload.Message}
@@ -95,7 +95,7 @@ func classifyConversationWarning(payload output.ConversationWarningEvent) devLog
 
 // classifySessionHealth classifies a session health diagnostic. Severities
 // other than warning and critical are not error-bearing.
-func classifySessionHealth(health output.ContextSessionHealthEvent) (devLogClass, bool) {
+func classifySessionHealth(health evt.ContextSessionHealthEvent) (devLogClass, bool) {
 	severity, ok := sessionHealthSeverity(health)
 	if !ok {
 		return devLogClass{}, false
@@ -109,7 +109,7 @@ func classifySessionHealth(health output.ContextSessionHealthEvent) (devLogClass
 
 // sessionHealthSeverity maps a session health severity to a dev log severity.
 // It reports false for severities that are not warnings or errors.
-func sessionHealthSeverity(health output.ContextSessionHealthEvent) (devLogSeverity, bool) {
+func sessionHealthSeverity(health evt.ContextSessionHealthEvent) (devLogSeverity, bool) {
 	switch health.Severity {
 	case "warning":
 		return devLogWarning, true

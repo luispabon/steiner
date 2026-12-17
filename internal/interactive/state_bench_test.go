@@ -5,13 +5,13 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/prompt"
 	"github.com/luispabon/steiner/internal/provider"
 )
 
 // benchSnapshotSizes are the conversation payload sizes reported by the
-// snapshot benchmarks, matching internal/output's request-event benchmarks.
+// snapshot benchmarks, matching internal/evt's request-event benchmarks.
 var benchSnapshotSizes = []int{256 << 10, 1 << 20}
 
 // BenchmarkSnapshotSinkEmit measures the per-request cost of the sink that
@@ -27,7 +27,7 @@ func BenchmarkSnapshotSinkEmit(b *testing.B) {
 			b.SetBytes(int64(size))
 			b.ResetTimer()
 			for i := 0; i < b.N; i++ {
-				sink.Emit(output.NewAPIRequestEvent("model", messages, tools, nil, nil, prompt.ModelTokenBudget{}, 0, 0))
+				sink.Emit(evt.NewAPIRequestEvent("model", messages, tools, nil, nil, prompt.ModelTokenBudget{}, 0, 0))
 			}
 		})
 	}

@@ -9,12 +9,13 @@ import (
 
 	sdk "github.com/caelis-labs/acp-go-sdk"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/tool"
+	"github.com/luispabon/steiner/internal/toolpreview"
 )
 
 // testAckFinishFor is the accepted async acknowledgement for callID.
-func testAckFinishFor(callID, batchID, agentID string) output.Event {
+func testAckFinishFor(callID, batchID, agentID string) evt.Event {
 	body, err := json.Marshal(map[string]any{
 		"output":       "Sub-agent started.",
 		"status":       "running",
@@ -23,13 +24,12 @@ func testAckFinishFor(callID, batchID, agentID string) output.Event {
 	if err != nil {
 		panic(err)
 	}
-	return output.NewToolCallFinishedEventWithAdmission(1, "sub_agent", callID, string(body), nil, output.ToolPreview{},
-		&tool.DelegationAdmission{Status: tool.DelegationAdmissionAccepted, BatchID: batchID, AgentID: agentID})
+	return evt.NewToolCallFinishedEventWithAdmission(1, "sub_agent", callID, string(body), nil, toolpreview.Preview{}, &tool.DelegationAdmission{Status: tool.DelegationAdmissionAccepted, BatchID: batchID, AgentID: agentID})
 }
 
 // testCompleteFor is the child's completion for one occurrence of callID.
-func testCompleteFor(callID, batchID, agentID string) output.Event {
-	return output.WithAgentScope(output.NewDelegationCompleteEvent(output.DelegationCompleteParams{
+func testCompleteFor(callID, batchID, agentID string) evt.Event {
+	return evt.WithAgentScope(evt.NewDelegationCompleteEvent(evt.DelegationCompleteParams{
 		DelegationOccurrence: testOccurrence(callID, batchID, agentID),
 		Status:               "complete",
 	}), agentID)
@@ -104,7 +104,7 @@ func TestDelegationTrackerCancelRaceKeepsChildOutcome(t *testing.T) {
 	tests := []struct {
 		name        string
 		cancelFirst bool
-		terminal    output.Event
+		terminal    evt.Event
 		wantStatus  sdk.ToolCallStatus
 		wantText    string
 	}{
@@ -244,7 +244,7 @@ func TestDelegationTrackerDeliveredFallbackIsDeterministic(t *testing.T) {
 				for _, batch := range batches {
 					before[batch] = tracker.occurrences[subagentKey(batch, "call-1")].settled
 				}
-				runTracker(t, tracker, output.NewSubAgentsDeliveredEvent([]output.DeliveredSubAgent{
+				runTracker(t, tracker, evt.NewSubAgentsDeliveredEvent([]evt.DeliveredSubAgent{
 					{AgentID: "ghost", ParentCallID: "call-1", Status: "complete"},
 				}))
 				for _, batch := range batches {
@@ -268,12 +268,12 @@ func TestDelegationTrackerLateStartAfterSettleDoesNotReviveChild(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
 		name  string
-		setup []output.Event
-		late  output.Event
+		setup []evt.Event
+		late  evt.Event
 	}{
 		{
 			name: "start after settled failure",
-			setup: []output.Event{
+			setup: []evt.Event{
 				testAccepted("call-1", "batch-1", "child-1"),
 				testStarted("call-1", "batch-1", "child-1", "task"),
 				testAckFinishFor("call-1", "batch-1", "child-1"),
@@ -283,7 +283,7 @@ func TestDelegationTrackerLateStartAfterSettleDoesNotReviveChild(t *testing.T) {
 		},
 		{
 			name: "start after failure beat announcement",
-			setup: []output.Event{
+			setup: []evt.Event{
 				testAccepted("call-1", "batch-1", "child-1"),
 				testAckFinishFor("call-1", "batch-1", "child-1"),
 				testFailed(0, "child crashed"),
@@ -292,7 +292,7 @@ func TestDelegationTrackerLateStartAfterSettleDoesNotReviveChild(t *testing.T) {
 		},
 		{
 			name: "start after settled completion",
-			setup: []output.Event{
+			setup: []evt.Event{
 				testAccepted("call-1", "batch-1", "child-1"),
 				testStarted("call-1", "batch-1", "child-1", "task"),
 				testAckFinishFor("call-1", "batch-1", "child-1"),
@@ -319,8 +319,8 @@ func TestDelegationTrackerDuplicateTerminalAfterSettleEmitsNothing(t *testing.T)
 	t.Parallel()
 	tests := []struct {
 		name   string
-		first  output.Event
-		second output.Event
+		first  evt.Event
+		second evt.Event
 	}{
 		{
 			name:   "duplicate completion",
@@ -399,15 +399,15 @@ func TestDelegationTrackerChildIdleClearsPendingApproval(t *testing.T) {
 		testStarted("call-1", "batch-1", "child-1", "task"),
 		testAckFinishFor("call-1", "batch-1", "child-1"),
 	)
-	params := output.ApprovalEventParams{Turn: 1, Tool: "mutate", CallID: "child-call", RequestID: "req-1"}
-	requireParentState(t, tracker.Handle(scopedEvent("child-1", output.NewApprovalRequestedEvent(params))), "requires_action")
+	params := evt.ApprovalEventParams{Turn: 1, Tool: "mutate", CallID: "child-call", RequestID: "req-1"}
+	requireParentState(t, tracker.Handle(scopedEvent("child-1", evt.NewApprovalRequestedEvent(params))), "requires_action")
 	// The child finishes while its approval is still pending. The first update is the child's idle state.
 	finished := runTracker(t, tracker, testComplete("child-1", "complete", 0, ""))
 	if len(finished) == 0 || finished[0].update.SubagentUpdate == nil || finished[0].update.SubagentUpdate.State == nil || finished[0].update.SubagentUpdate.State.Idle == nil {
 		t.Fatalf("completion updates = %+v, want a child idle update first", finished)
 	}
 	// The approval is answered after the child finished: it changes no child state.
-	if updates := tracker.Handle(scopedEvent("child-1", output.NewApprovalAcceptedEvent(params))); len(updates) != 0 {
+	if updates := tracker.Handle(scopedEvent("child-1", evt.NewApprovalAcceptedEvent(params))); len(updates) != 0 {
 		t.Fatalf("late approval decision = %+v, want no update", updates)
 	}
 	tracker.mu.Lock()

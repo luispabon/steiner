@@ -606,8 +606,15 @@ func TestClaudeSubRecoverCancelDuringBackoff(t *testing.T) {
 	pool, spawner := claudeSubCrashingPool(t, 1, &claudeSubScript{})
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	timer := time.AfterFunc(25*time.Millisecond, cancel)
-	defer timer.Stop()
+	// Cancel a beat after the crashing spawn, once the turn has reached the
+	// hour-long backoff; a timer from test start can fire before the spawn.
+	go func() {
+		for spawner.callCount() < 1 {
+			time.Sleep(time.Millisecond)
+		}
+		time.Sleep(50 * time.Millisecond)
+		cancel()
+	}()
 	start := time.Now()
 	err := claudeSubTurn(ctx, pool, ChatRequest{
 		TransportSession: "parent",

@@ -3,25 +3,25 @@ package agent
 import (
 	"fmt"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/prompt"
 	"github.com/luispabon/steiner/internal/provider"
 )
 
-func emitEvent(sink output.EventSink, event output.Event) {
+func emitEvent(sink evt.EventSink, event evt.Event) {
 	if sink != nil {
 		sink.Emit(event)
 	}
 }
 
-func emitStop(sink output.EventSink, state RunState, err error) {
+func emitStop(sink evt.EventSink, state RunState, err error) {
 	// A pending partial is committed at run exit under its attempted turn, which
 	// the run has not counted yet, so the stop event must name the same turn.
 	turn := state.TurnCount
 	if state.PendingAssistant.Turn > turn {
 		turn = state.PendingAssistant.Turn
 	}
-	emitEvent(sink, output.NewStopReasonEvent(turn, string(state.StopReason), err))
+	emitEvent(sink, evt.NewStopReasonEvent(turn, string(state.StopReason), err))
 }
 
 // ReportedError is a run error whose stop-reason event the runner has already
@@ -41,7 +41,7 @@ func (e *ReportedError) Unwrap() error {
 	return e.Err
 }
 
-func emitRequestTokenDiagnostic(sink output.EventSink, turn int, fit prompt.RequestTokenBudget, truncated bool) {
+func emitRequestTokenDiagnostic(sink evt.EventSink, turn int, fit prompt.RequestTokenBudget, truncated bool) {
 	if sink == nil {
 		return
 	}
@@ -59,7 +59,7 @@ func emitRequestTokenDiagnostic(sink output.EventSink, turn int, fit prompt.Requ
 	if truncated {
 		notes = append(notes, fmt.Sprintf("request exceeds context window: %s", fit.String()))
 	}
-	emitEvent(sink, output.NewContextTokenBudgetEventWithThreshold(
+	emitEvent(sink, evt.NewContextTokenBudgetEventWithThreshold(
 		string(prompt.ContextSourceConversation),
 		turn,
 		fit.EstimatedPromptTokens,
@@ -76,18 +76,18 @@ func emitRequestTokenDiagnostic(sink output.EventSink, turn int, fit prompt.Requ
 	))
 }
 
-func emitCompactionStartedEvent(sink output.EventSink, turn int) {
+func emitCompactionStartedEvent(sink evt.EventSink, turn int) {
 	if sink == nil {
 		return
 	}
-	emitEvent(sink, output.NewContextDiagnosticsEvent(output.ContextDiagnosticsEvent{
+	emitEvent(sink, evt.NewContextDiagnosticsEvent(evt.ContextDiagnosticsEvent{
 		Kind:     "compaction",
 		Scope:    "conversation",
 		Turn:     turn,
 		Severity: "compacting",
 		Notes:    []string{"starting compaction"},
 	}))
-	emitEvent(sink, output.NewContextSessionHealthEvent(output.ContextSessionHealthParams{
+	emitEvent(sink, evt.NewContextSessionHealthEvent(evt.ContextSessionHealthParams{
 		Scope:           "conversation",
 		Turn:            turn,
 		Severity:        "compacting",
@@ -102,8 +102,8 @@ func emitCompactionStartedEvent(sink output.EventSink, turn int) {
 // and alias name the main model that holds the conversation, with alias empty
 // for a raw reference. fallbackReason explains a discarded fallback and is empty
 // otherwise. A non-empty fallbackReason reports the fallback as skipped.
-func emitCompactionSkippedEvent(sink output.EventSink, turn int, model, alias, fallbackReason string) {
-	payload := output.ContextDiagnosticsEvent{
+func emitCompactionSkippedEvent(sink evt.EventSink, turn int, model, alias, fallbackReason string) {
+	payload := evt.ContextDiagnosticsEvent{
 		Kind:                 "compaction",
 		Scope:                "conversation",
 		Turn:                 turn,
@@ -113,10 +113,10 @@ func emitCompactionSkippedEvent(sink output.EventSink, turn int, model, alias, f
 		Notes:                []string{"compaction skipped: no stage applied"},
 	}
 	if fallbackReason != "" {
-		payload.FallbackStatus = output.CompactionFallbackSkipped
+		payload.FallbackStatus = evt.CompactionFallbackSkipped
 		payload.FallbackReason = fallbackReason
 	}
-	emitEvent(sink, output.NewContextDiagnosticsEvent(payload))
+	emitEvent(sink, evt.NewContextDiagnosticsEvent(payload))
 }
 
 // emitCompactionFallbackSelectedEvent announces the fallback model a compaction
@@ -124,18 +124,18 @@ func emitCompactionSkippedEvent(sink output.EventSink, turn int, model, alias, f
 // ProviderAlias/BackendModelID and alias is the configured reference, empty for
 // a raw one. No session health event is emitted: the compacting state belongs to
 // the start and finish events.
-func emitCompactionFallbackSelectedEvent(sink output.EventSink, turn int, model, alias, reason string) {
+func emitCompactionFallbackSelectedEvent(sink evt.EventSink, turn int, model, alias, reason string) {
 	if sink == nil {
 		return
 	}
-	emitEvent(sink, output.NewContextDiagnosticsEvent(output.ContextDiagnosticsEvent{
+	emitEvent(sink, evt.NewContextDiagnosticsEvent(evt.ContextDiagnosticsEvent{
 		Kind:                 "compaction",
 		Scope:                "conversation",
 		Turn:                 turn,
 		Severity:             "compacting",
 		CompactionModel:      model,
 		CompactionModelAlias: alias,
-		FallbackStatus:       output.CompactionFallbackUsed,
+		FallbackStatus:       evt.CompactionFallbackUsed,
 		FallbackReason:       reason,
 		Notes:                []string{"compacting on fallback model"},
 	}))
@@ -165,7 +165,7 @@ type compactionDiagnosticsParams struct {
 	compactionModelAlias     string
 	fallbackStatus           string
 	fallbackReason           string
-	stages                   []output.ContextCompactionStage
+	stages                   []evt.ContextCompactionStage
 }
 
 // compactionDiagnosticsValues holds the values derived once for both the
@@ -182,12 +182,12 @@ type compactionDiagnosticsValues struct {
 	notes                   []string
 }
 
-func emitCompactionDiagnostics(sink output.EventSink, params compactionDiagnosticsParams) {
+func emitCompactionDiagnostics(sink evt.EventSink, params compactionDiagnosticsParams) {
 	if sink == nil {
 		return
 	}
 	values := compactionDiagnosticsSummary(params)
-	emitEvent(sink, output.NewContextDiagnosticsEvent(output.ContextDiagnosticsEvent{
+	emitEvent(sink, evt.NewContextDiagnosticsEvent(evt.ContextDiagnosticsEvent{
 		Kind:                      "compaction",
 		Scope:                     "conversation",
 		Turn:                      params.turn,
@@ -273,8 +273,8 @@ func compactionDiagnosticsSummary(params compactionDiagnosticsParams) compaction
 
 // emitSessionHealthForCompaction emits the session health event that follows a
 // compaction diagnostics event.
-func emitSessionHealthForCompaction(sink output.EventSink, params compactionDiagnosticsParams, values compactionDiagnosticsValues) {
-	emitEvent(sink, output.NewContextSessionHealthEvent(output.ContextSessionHealthParams{
+func emitSessionHealthForCompaction(sink evt.EventSink, params compactionDiagnosticsParams, values compactionDiagnosticsValues) {
+	emitEvent(sink, evt.NewContextSessionHealthEvent(evt.ContextSessionHealthParams{
 		Scope:           "conversation",
 		Turn:            params.turn,
 		CompactionCount: params.compactionCount,
@@ -322,7 +322,7 @@ func compactionThresholdAchieved(fit prompt.RequestTokenBudget) bool {
 	return fit.PromptUsage <= fit.CompactionThreshold
 }
 
-func emitAssemblyDiagnostics(sink output.EventSink, opts prompt.AssemblyOptions, turn int, assembly prompt.Assembly) {
+func emitAssemblyDiagnostics(sink evt.EventSink, opts prompt.AssemblyOptions, turn int, assembly prompt.Assembly) {
 	if sink == nil {
 		return
 	}
@@ -338,7 +338,7 @@ func emitAssemblyDiagnostics(sink output.EventSink, opts prompt.AssemblyOptions,
 			notes = append(notes, "path="+block.Path)
 		}
 
-		emitEvent(sink, output.NewContextBudgetEvent(
+		emitEvent(sink, evt.NewContextBudgetEvent(
 			string(block.Source),
 			turn,
 			block.ByteSize,

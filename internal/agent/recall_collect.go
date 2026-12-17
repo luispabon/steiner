@@ -3,7 +3,7 @@ package agent
 import (
 	"context"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/prompt"
 )
 
@@ -48,7 +48,7 @@ func collectRecallEntries(msgs []Message) []RecallEntry {
 // archive, so a body compaction drops can be read back later. A nil archive
 // does nothing. A failed Write emits a compact warning and collection
 // continues with the next entry.
-func archiveRecallEntries(ctx context.Context, archive RecallArchive, events output.EventSink, removed []Message) {
+func archiveRecallEntries(ctx context.Context, archive RecallArchive, events evt.EventSink, removed []Message) {
 	if archive == nil {
 		return
 	}
@@ -60,6 +60,6 @@ func archiveRecallEntries(ctx context.Context, archive RecallArchive, events out
 }
 
 // recallArchiveWarning reports a failed recall write as a compact warning.
-func recallArchiveWarning(err error) output.Event {
-	return output.NewConversationWarningEvent(output.ConversationWarningKindCompact, "archive recall body: "+err.Error())
+func recallArchiveWarning(err error) evt.Event {
+	return evt.NewConversationWarningEvent(evt.ConversationWarningKindCompact, "archive recall body: "+err.Error())
 }

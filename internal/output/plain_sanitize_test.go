@@ -4,6 +4,9 @@ import (
 	"bytes"
 	"strings"
 	"testing"
+
+	"github.com/luispabon/steiner/internal/evt"
+	"github.com/luispabon/steiner/internal/toolpreview"
 )
 
 // TestPlainRendererSanitizesToolOutput checks that raw controls in tool
@@ -15,20 +18,15 @@ func TestPlainRendererSanitizesToolOutput(t *testing.T) {
 
 	tests := []struct {
 		name   string
-		events []Event
+		events []evt.Event
 	}{
 		{
-			name: "live tool call",
-			events: []Event{
-				NewToolCallStartedEvent(1, "bash", "call-1", map[string]any{"command": "echo " + raw}),
-				NewToolCallFinishedEvent(1, "bash", "call-1", raw, nil),
-			},
+			name:   "live tool call",
+			events: []evt.Event{evt.NewToolCallStartedEvent(1, "bash", "call-1", map[string]any{"command": "echo " + raw}), evt.NewToolCallFinishedEvent(1, "bash", "call-1", raw, nil)},
 		},
 		{
-			name: "replayed tool result",
-			events: []Event{
-				NewToolCallFinishedEventWithAdmission(0, "bash", "call-1", raw, nil, ToolPreview{}, nil),
-			},
+			name:   "replayed tool result",
+			events: []evt.Event{evt.NewToolCallFinishedEventWithAdmission(0, "bash", "call-1", raw, nil, toolpreview.Preview{}, nil)},
 		},
 	}
 
@@ -56,13 +54,13 @@ func TestPlainRendererLeavesToolResultEventUnchanged(t *testing.T) {
 	t.Parallel()
 
 	const raw = "\x1b[31mred\x1b[0m\r\nnext"
-	event := NewToolCallFinishedEvent(1, "bash", "call-1", raw, nil)
+	event := evt.NewToolCallFinishedEvent(1, "bash", "call-1", raw, nil)
 
 	var buf bytes.Buffer
 	renderer := NewPlainRenderer(&buf, WithTheme(Theme{}))
 	renderer.OnEvent(event)
 
-	payload, ok := event.Payload.(ToolCallFinishedEvent)
+	payload, ok := event.Payload.(evt.ToolCallFinishedEvent)
 	if !ok {
 		t.Fatalf("payload type = %T, want ToolCallFinishedEvent", event.Payload)
 	}

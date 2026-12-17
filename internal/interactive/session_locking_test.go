@@ -8,7 +8,7 @@ import (
 
 	"github.com/luispabon/steiner/internal/agent"
 	"github.com/luispabon/steiner/internal/config"
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/provider"
 	"github.com/luispabon/steiner/internal/session"
 )
@@ -67,8 +67,8 @@ func TestSetModeEventSinkRunsOutsideSessionLock(t *testing.T) {
 	)
 	deps := Dependencies{
 		Config: config.Config{Modes: config.ModesConfig{Default: config.ExecutionModePlan}},
-		BaseEvents: output.SinkFunc(func(event output.Event) {
-			if event.Type != output.EventTypeModeChanged {
+		BaseEvents: evt.SinkFunc(func(event evt.Event) {
+			if event.Type != evt.EventTypeModeChanged {
 				return
 			}
 			if !sessionLockFree(s) {

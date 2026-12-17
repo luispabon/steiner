@@ -8,7 +8,7 @@ import (
 
 	"github.com/luispabon/steiner/internal/agent"
 	"github.com/luispabon/steiner/internal/config"
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/tool"
 )
 
@@ -19,8 +19,8 @@ type snapshotSink struct {
 	store *SnapshotStore
 }
 
-func (s *snapshotSink) Emit(event output.Event) {
-	if payload, ok := event.Payload.(output.APIRequestEvent); ok {
+func (s *snapshotSink) Emit(event evt.Event) {
+	if payload, ok := event.Payload.(evt.APIRequestEvent); ok {
 		s.store.Store(RequestContextSnapshot{
 			Model:                 payload.Model,
 			Messages:              payload.Messages,
@@ -42,13 +42,13 @@ func (s *snapshotSink) Emit(event output.Event) {
 // respond to approval prompts. Approval lifecycle events go to events.
 type approvalResponder struct {
 	coordinator *ApprovalCoordinator
-	events      output.EventSink
+	events      evt.EventSink
 
 	mu          sync.Mutex
 	alwaysAllow map[string]bool
 }
 
-func newApprovalResponder(coordinator *ApprovalCoordinator, events output.EventSink) *approvalResponder {
+func newApprovalResponder(coordinator *ApprovalCoordinator, events evt.EventSink) *approvalResponder {
 	return &approvalResponder{
 		coordinator: coordinator,
 		events:      events,
@@ -134,7 +134,7 @@ func (h *approvalResponder) RequestApproval(ctx context.Context, req tool.Approv
 // event before decide and the decision event after decide returns. The eventing
 // wrapper sends an error return's message to req.Response itself.
 func (h *approvalResponder) respond(ctx context.Context, req tool.ApprovalRequest, decide func(context.Context, tool.ApprovalRequest) error) error {
-	var events output.EventSink
+	var events evt.EventSink
 	if h != nil {
 		events = h.events
 	}
@@ -170,11 +170,11 @@ const approvalMissingCallIDMessage = "approval request has no tool call ID"
 
 type workflowHandoffResponder struct {
 	coordinator *WorkflowHandoffCoordinator
-	events      output.EventSink
+	events      evt.EventSink
 	session     *Session
 }
 
-func newWorkflowHandoffResponder(coordinator *WorkflowHandoffCoordinator, events output.EventSink, session *Session) *workflowHandoffResponder {
+func newWorkflowHandoffResponder(coordinator *WorkflowHandoffCoordinator, events evt.EventSink, session *Session) *workflowHandoffResponder {
 	return &workflowHandoffResponder{
 		coordinator: coordinator,
 		events:      events,
@@ -190,7 +190,7 @@ func (h *workflowHandoffResponder) RequestWorkflowHandoff(ctx context.Context, r
 	responseCh := h.coordinator.Begin(req)
 	defer h.coordinator.Finish(responseCh)
 	if h.events != nil {
-		h.events.Emit(output.NewWorkflowHandoffRequestedEvent(req.Next, req.Target, req.Message, req.Submission))
+		h.events.Emit(evt.NewWorkflowHandoffRequestedEvent(req.Next, req.Target, req.Message, req.Submission))
 	}
 
 	select {
@@ -200,7 +200,7 @@ func (h *workflowHandoffResponder) RequestWorkflowHandoff(ctx context.Context, r
 		}
 		if workflowHandoffAccepted(submission.Decision) {
 			if h.events != nil {
-				h.events.Emit(output.NewWorkflowHandoffAcceptedEvent(req.Next, req.Target, req.Message))
+				h.events.Emit(evt.NewWorkflowHandoffAcceptedEvent(req.Next, req.Target, req.Message))
 			}
 			if h.session != nil {
 				h.session.SetMode(config.ExecutionModeBuild)
@@ -208,7 +208,7 @@ func (h *workflowHandoffResponder) RequestWorkflowHandoff(ctx context.Context, r
 			return tool.WorkflowHandoffResponse{Accepted: true}, nil
 		}
 		if h.events != nil {
-			h.events.Emit(output.NewWorkflowHandoffDeclinedEvent(req.Next, req.Target, req.Message))
+			h.events.Emit(evt.NewWorkflowHandoffDeclinedEvent(req.Next, req.Target, req.Message))
 		}
 		return tool.WorkflowHandoffResponse{}, nil
 	case <-ctx.Done():

@@ -9,7 +9,7 @@ import (
 	"charm.land/lipgloss/v2"
 
 	"github.com/luispabon/steiner/internal/interactive"
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/toolpreview"
 	"github.com/luispabon/steiner/internal/tui/theme"
 )
 
@@ -191,7 +191,7 @@ func (m *Model) delegateCancelTargetBody(contentWidth int) string {
 		return ""
 	}
 	row := m.delegateCancelModal.rows[m.delegateCancelModal.target]
-	text := "Stop delegate " + output.SanitizeDisplayText(row.agentID) + "?"
+	text := "Stop delegate " + toolpreview.SanitizeDisplayText(row.agentID) + "?"
 	if m.delegateCancelModal.screen == delegateCancelScreenConfirmTargetWorktree {
 		text += " Choose whether to keep or discard its worktree."
 	}
@@ -392,7 +392,7 @@ func (m *Model) confirmDelegateCancelAction() {
 }
 
 func (m *Model) closeFinishedDelegateCancel(s delegateCancelModalState) {
-	m.content.AppendLine(fmt.Sprintf("status: delegate %s already finished; worktree retained", output.SanitizeDisplayText(s.rows[s.target].agentID)))
+	m.content.AppendLine(fmt.Sprintf("status: delegate %s already finished; worktree retained", toolpreview.SanitizeDisplayText(s.rows[s.target].agentID)))
 	m.delegateCancelModal = s.close()
 }
 

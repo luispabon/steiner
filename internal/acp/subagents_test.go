@@ -9,8 +9,9 @@ import (
 
 	sdk "github.com/caelis-labs/acp-go-sdk"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/tool"
+	"github.com/luispabon/steiner/internal/toolpreview"
 )
 
 const testParentSessionID = "parent-session"
@@ -27,26 +28,26 @@ func childCaps() clientCapabilities {
 	return clientCapabilities{subagents: true}
 }
 
-func testOccurrence(callID, batchID, agentID string) output.DelegationOccurrence {
-	return output.DelegationOccurrence{CallID: callID, BatchID: batchID, AgentID: agentID}
+func testOccurrence(callID, batchID, agentID string) evt.DelegationOccurrence {
+	return evt.DelegationOccurrence{CallID: callID, BatchID: batchID, AgentID: agentID}
 }
 
-func testAccepted(callID, batchID, agentID string) output.Event {
-	return output.NewDelegationAcceptedEvent(testOccurrence(callID, batchID, agentID), "")
+func testAccepted(callID, batchID, agentID string) evt.Event {
+	return evt.NewDelegationAcceptedEvent(testOccurrence(callID, batchID, agentID), "")
 }
 
-func testQueued(callID, batchID, agentID, task string) output.Event {
-	return output.WithAgentScope(
-		output.NewDelegationQueuedEvent(testOccurrence(callID, batchID, agentID), "code", task), agentID)
+func testQueued(callID, batchID, agentID, task string) evt.Event {
+	return evt.WithAgentScope(evt.
+		NewDelegationQueuedEvent(testOccurrence(callID, batchID, agentID), "code", task), agentID)
 }
 
-func testStarted(callID, batchID, agentID, task string) output.Event {
-	return output.WithAgentScope(
-		output.NewDelegationStartedEvent(testOccurrence(callID, batchID, agentID), task, "", "code"), agentID)
+func testStarted(callID, batchID, agentID, task string) evt.Event {
+	return evt.WithAgentScope(evt.
+		NewDelegationStartedEvent(testOccurrence(callID, batchID, agentID), task, "", "code"), agentID)
 }
 
-func testComplete(agentID, status string, durationMs int64, out string) output.Event {
-	return output.WithAgentScope(output.NewDelegationCompleteEvent(output.DelegationCompleteParams{
+func testComplete(agentID, status string, durationMs int64, out string) evt.Event {
+	return evt.WithAgentScope(evt.NewDelegationCompleteEvent(evt.DelegationCompleteParams{
 		DelegationOccurrence: testOccurrence("call-1", "batch-1", agentID),
 		Status:               status,
 		DurationMs:           durationMs,
@@ -54,15 +55,15 @@ func testComplete(agentID, status string, durationMs int64, out string) output.E
 	}), agentID)
 }
 
-func testFailed(durationMs int64, errText string) output.Event {
-	return output.WithAgentScope(output.NewDelegationFailedEvent(output.DelegationFailedParams{
+func testFailed(durationMs int64, errText string) evt.Event {
+	return evt.WithAgentScope(evt.NewDelegationFailedEvent(evt.DelegationFailedParams{
 		DelegationOccurrence: testOccurrence("call-1", "batch-1", "child-1"),
 		DurationMs:           durationMs,
 		Error:                errText,
 	}), "child-1")
 }
 
-func testAckFinish(batchID, agentID string) output.Event {
+func testAckFinish(batchID, agentID string) evt.Event {
 	body, err := json.Marshal(map[string]any{
 		"output":       "Sub-agent started.",
 		"status":       "running",
@@ -71,11 +72,10 @@ func testAckFinish(batchID, agentID string) output.Event {
 	if err != nil {
 		panic(err)
 	}
-	return output.NewToolCallFinishedEventWithAdmission(1, "sub_agent", "call-1", string(body), nil, output.ToolPreview{},
-		&tool.DelegationAdmission{Status: tool.DelegationAdmissionAccepted, BatchID: batchID, AgentID: agentID})
+	return evt.NewToolCallFinishedEventWithAdmission(1, "sub_agent", "call-1", string(body), nil, toolpreview.Preview{}, &tool.DelegationAdmission{Status: tool.DelegationAdmissionAccepted, BatchID: batchID, AgentID: agentID})
 }
 
-func runTracker(t *testing.T, tracker *delegationTracker, events ...output.Event) []subagentUpdate {
+func runTracker(t *testing.T, tracker *delegationTracker, events ...evt.Event) []subagentUpdate {
 	t.Helper()
 	var all []subagentUpdate
 	for _, event := range events {
@@ -204,7 +204,7 @@ func TestDelegationTrackerSuppressesAsyncAckFinish(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			tracker := testTracker(clientCapabilities{})
-			finished := output.NewToolCallFinishedEventWithAdmission(1, "sub_agent", "call-1", tt.result, nil, output.ToolPreview{}, tt.admission)
+			finished := evt.NewToolCallFinishedEventWithAdmission(1, "sub_agent", "call-1", tt.result, nil, toolpreview.Preview{}, tt.admission)
 			if updates := tracker.Handle(finished); len(updates) != 0 {
 				t.Fatalf("Handle(finish) = %+v, want nil", updates)
 			}
@@ -245,9 +245,8 @@ func TestDelegationTrackerAckAfterSettlementCompletesOnce(t *testing.T) {
 		t.Fatal("suppressToolFinished() = false after a settled ack, want true so the ordinary ack does not overwrite the completion")
 	}
 	// The mark belongs to the ack event only: a later finish reusing the call id is not suppressed.
-	tracker.Handle(output.NewToolCallFinishedEventWithAdmission(1, "sub_agent", "call-1", "limit reached",
-		errors.New("limit reached"), output.ToolPreview{},
-		&tool.DelegationAdmission{Status: tool.DelegationAdmissionRejected, BatchID: "batch-2", AgentID: "child-2"}))
+	tracker.Handle(evt.NewToolCallFinishedEventWithAdmission(1, "sub_agent", "call-1", "limit reached",
+		errors.New("limit reached"), toolpreview.Preview{}, &tool.DelegationAdmission{Status: tool.DelegationAdmissionRejected, BatchID: "batch-2", AgentID: "child-2"}))
 	if tracker.suppressToolFinished("call-1") {
 		t.Error("a later finish reusing call-1 inherited the ack suppression")
 	}
@@ -257,7 +256,7 @@ func TestDelegationTrackerSettlesParentSummary(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
 		name       string
-		terminal   output.Event
+		terminal   evt.Event
 		wantStatus sdk.ToolCallStatus
 		wantText   string
 	}{
@@ -384,7 +383,7 @@ func TestDelegationTrackerGroupsResultsByBatch(t *testing.T) {
 		testAccepted("call-1", "batch-2", "child-2"),
 		testAckFinish("batch-2", "child-2"),
 	)
-	updates := runTracker(t, tracker, output.NewSubAgentsDeliveredEvent([]output.DeliveredSubAgent{
+	updates := runTracker(t, tracker, evt.NewSubAgentsDeliveredEvent([]evt.DeliveredSubAgent{
 		{AgentID: "child-1", Status: "complete", ParentCallID: "call-1", BatchID: "batch-1", DurationMs: 1000},
 		{AgentID: "child-2", Status: "failed", ParentCallID: "call-1", BatchID: "batch-2", DurationMs: 2000},
 	}))
@@ -409,7 +408,7 @@ func TestDelegationTrackerDeliveredResultSettlesWithoutTerminalEvent(t *testing.
 		testAccepted("call-1", "batch-1", "child-1"),
 		testAckFinish("batch-1", "child-1"),
 	)
-	updates := runTracker(t, tracker, output.NewSubAgentsDeliveredEvent([]output.DeliveredSubAgent{
+	updates := runTracker(t, tracker, evt.NewSubAgentsDeliveredEvent([]evt.DeliveredSubAgent{
 		{AgentID: "child-1", Status: "cancelled", ParentCallID: "call-1", BatchID: "batch-1"},
 	}))
 	if len(updates) != 1 {
@@ -537,10 +536,9 @@ func TestDelegationTrackerSummaryFormatting(t *testing.T) {
 func TestDelegationTrackerIgnoresUnrelatedEvents(t *testing.T) {
 	t.Parallel()
 	tracker := testTracker(childCaps())
-	for _, event := range []output.Event{
-		output.NewAssistantChunkEventWithSource(1, "hello", output.ChunkSourceAssistant),
-		output.NewUserInputEvent("hi", "acp", nil),
-		{Type: "unrelated_event"},
+	for _, event := range []evt.Event{evt.
+		NewAssistantChunkEventWithSource(1, "hello", evt.ChunkSourceAssistant), evt.
+		NewUserInputEvent("hi", "acp", nil), {Type: "unrelated_event"},
 	} {
 		if updates := tracker.Handle(event); len(updates) != 0 {
 			t.Errorf("Handle(%s) = %+v, want nil", event.Type, updates)

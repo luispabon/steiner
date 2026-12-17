@@ -7,7 +7,7 @@ import (
 	"github.com/deepnoodle-ai/wonton/web"
 
 	"github.com/luispabon/steiner/internal/config"
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/provider"
 	"github.com/luispabon/steiner/internal/tool"
 )
@@ -46,7 +46,7 @@ func TestBuildDelegateRegistryRegistersWebSearch(t *testing.T) {
 				SubAgentCfg:   config.SubAgentConfig{Enabled: tc.subAgent, MaxFollowUps: 1},
 				AdvisorCfg:    config.AdvisorConfig{Enabled: tc.advisor, MaxUsesPerRun: 2},
 				Provider:      &fakeProvider{},
-				Events:        output.NoopSink{},
+				Events:        evt.NoopSink{},
 				WorkDir:       t.TempDir(),
 				HomeDir:       t.TempDir(),
 				ResolvedModel: provider.ResolvedModel{ProviderAlias: "testprov", EffectiveProviderType: config.ProviderTypeOpenAICompat},

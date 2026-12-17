@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/prompt"
 	"github.com/luispabon/steiner/internal/provider"
 	"github.com/luispabon/steiner/internal/tool"
@@ -62,7 +62,7 @@ func TestRunnerExecutesToolThenFinalAnswer(t *testing.T) {
 		},
 	}
 
-	var events []output.Event
+	var events []evt.Event
 	runner := NewRunner()
 	state, err := runner.Run(context.Background(), RunRequest{
 		Provider:      providerStub,
@@ -72,7 +72,7 @@ func TestRunnerExecutesToolThenFinalAnswer(t *testing.T) {
 		ResolvedModel: provider.ResolvedModel{BackendModelID: "test-model"},
 		MaxTokens:     intPtr(64),
 		Limits:        Limits{MaxTurns: 4, MaxTokens: 50},
-		Events:        output.SinkFunc(func(event output.Event) { events = append(events, event) }),
+		Events:        evt.SinkFunc(func(event evt.Event) { events = append(events, event) }),
 	})
 	if err != nil {
 		t.Fatalf("Run() error = %v", err)
@@ -114,22 +114,22 @@ func TestRunnerExecutesToolThenFinalAnswer(t *testing.T) {
 		t.Fatalf("tool result content = %q, want %q", got, want)
 	}
 
-	wantEventTypes := []string{
-		output.EventTypeContextDiagnostics,
-		output.EventTypeModelCallStarted,
-		output.EventTypeAPIRequest,
-		output.EventTypeAPIResponse,
-		output.EventTypeModelCallFinished,
-		output.EventTypeAssistantMessage,
-		output.EventTypeToolCallStarted,
-		output.EventTypeToolCallFinished,
-		output.EventTypeContextDiagnostics,
-		output.EventTypeModelCallStarted,
-		output.EventTypeAPIRequest,
-		output.EventTypeAPIResponse,
-		output.EventTypeModelCallFinished,
-		output.EventTypeAssistantMessage,
-		output.EventTypeStopReason,
+	wantEventTypes := []string{evt.
+		EventTypeContextDiagnostics, evt.
+		EventTypeModelCallStarted, evt.
+		EventTypeAPIRequest, evt.
+		EventTypeAPIResponse, evt.
+		EventTypeModelCallFinished, evt.
+		EventTypeAssistantMessage, evt.
+		EventTypeToolCallStarted, evt.
+		EventTypeToolCallFinished, evt.
+		EventTypeContextDiagnostics, evt.
+		EventTypeModelCallStarted, evt.
+		EventTypeAPIRequest, evt.
+		EventTypeAPIResponse, evt.
+		EventTypeModelCallFinished, evt.
+		EventTypeAssistantMessage, evt.
+		EventTypeStopReason,
 	}
 	if got := eventTypes(events); !equalStrings(got, wantEventTypes) {
 		t.Fatalf("event types = %v, want %v", got, wantEventTypes)
@@ -260,7 +260,7 @@ func TestRunnerTreatsToolContextCancellationAsCancelled(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	ctx = context.WithValue(ctx, cancelContextKey{}, cancel)
 
-	var events []output.Event
+	var events []evt.Event
 	state, err := NewRunner().Run(ctx, RunRequest{
 		Provider: providerStub,
 		Executor: executor,
@@ -268,7 +268,7 @@ func TestRunnerTreatsToolContextCancellationAsCancelled(t *testing.T) {
 			Conversation: []provider.Message{{Role: provider.MessageRoleUser, Content: "fix the bug"}},
 		},
 		Limits: Limits{MaxTurns: 2, MaxTokens: 10},
-		Events: output.SinkFunc(func(event output.Event) { events = append(events, event) }),
+		Events: evt.SinkFunc(func(event evt.Event) { events = append(events, event) }),
 	})
 	if err != nil {
 		t.Fatalf("Run() error = %v, want nil", err)
@@ -285,16 +285,16 @@ func TestRunnerTreatsToolContextCancellationAsCancelled(t *testing.T) {
 	if got := state.Conversation[2]; got.Role != MessageRoleTool || got.ToolCallID != "call_1" {
 		t.Fatalf("state.Conversation[2] = %#v, want paired tool result", got)
 	}
-	if got, want := eventTypes(events), []string{
-		output.EventTypeContextDiagnostics,
-		output.EventTypeModelCallStarted,
-		output.EventTypeAPIRequest,
-		output.EventTypeAPIResponse,
-		output.EventTypeModelCallFinished,
-		output.EventTypeAssistantMessage,
-		output.EventTypeToolCallStarted,
-		output.EventTypeToolCallFinished,
-		output.EventTypeStopReason,
+	if got, want := eventTypes(events), []string{evt.
+		EventTypeContextDiagnostics, evt.
+		EventTypeModelCallStarted, evt.
+		EventTypeAPIRequest, evt.
+		EventTypeAPIResponse, evt.
+		EventTypeModelCallFinished, evt.
+		EventTypeAssistantMessage, evt.
+		EventTypeToolCallStarted, evt.
+		EventTypeToolCallFinished, evt.
+		EventTypeStopReason,
 	}; !equalStrings(got, want) {
 		t.Fatalf("event types = %v, want %v", got, want)
 	}
@@ -582,7 +582,7 @@ func TestRunnerExecutesMultipleToolCallsSequentially(t *testing.T) {
 		}
 	}}
 
-	var events []output.Event
+	var events []evt.Event
 	state, err := NewRunner().Run(context.Background(), RunRequest{
 		Provider: providerStub,
 		Executor: executor,
@@ -590,7 +590,7 @@ func TestRunnerExecutesMultipleToolCallsSequentially(t *testing.T) {
 			Conversation: []provider.Message{{Role: provider.MessageRoleUser, Content: "hello"}},
 		},
 		Limits: Limits{MaxTurns: 2, MaxTokens: 1000},
-		Events: output.SinkFunc(func(event output.Event) { events = append(events, event) }),
+		Events: evt.SinkFunc(func(event evt.Event) { events = append(events, event) }),
 	})
 	if err != nil {
 		t.Fatalf("Run() error = %v", err)
@@ -625,24 +625,24 @@ func TestRunnerExecutesMultipleToolCallsSequentially(t *testing.T) {
 		t.Fatalf("second tool call id = %q, want %q", got, want)
 	}
 
-	wantEventTypes := []string{
-		output.EventTypeContextDiagnostics,
-		output.EventTypeModelCallStarted,
-		output.EventTypeAPIRequest,
-		output.EventTypeAPIResponse,
-		output.EventTypeModelCallFinished,
-		output.EventTypeAssistantMessage,
-		output.EventTypeToolCallStarted,
-		output.EventTypeToolCallFinished,
-		output.EventTypeToolCallStarted,
-		output.EventTypeToolCallFinished,
-		output.EventTypeContextDiagnostics,
-		output.EventTypeModelCallStarted,
-		output.EventTypeAPIRequest,
-		output.EventTypeAPIResponse,
-		output.EventTypeModelCallFinished,
-		output.EventTypeAssistantMessage,
-		output.EventTypeStopReason,
+	wantEventTypes := []string{evt.
+		EventTypeContextDiagnostics, evt.
+		EventTypeModelCallStarted, evt.
+		EventTypeAPIRequest, evt.
+		EventTypeAPIResponse, evt.
+		EventTypeModelCallFinished, evt.
+		EventTypeAssistantMessage, evt.
+		EventTypeToolCallStarted, evt.
+		EventTypeToolCallFinished, evt.
+		EventTypeToolCallStarted, evt.
+		EventTypeToolCallFinished, evt.
+		EventTypeContextDiagnostics, evt.
+		EventTypeModelCallStarted, evt.
+		EventTypeAPIRequest, evt.
+		EventTypeAPIResponse, evt.
+		EventTypeModelCallFinished, evt.
+		EventTypeAssistantMessage, evt.
+		EventTypeStopReason,
 	}
 	if got := eventTypes(events); !equalStrings(got, wantEventTypes) {
 		t.Fatalf("event types = %v, want %v", got, wantEventTypes)

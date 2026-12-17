@@ -7,8 +7,8 @@ import (
 	"testing"
 
 	"github.com/luispabon/steiner/internal/delegation"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/interactive"
-	"github.com/luispabon/steiner/internal/output"
 	"github.com/luispabon/steiner/internal/tool"
 	"github.com/luispabon/steiner/internal/tui"
 )
@@ -49,7 +49,7 @@ func TestSessionQuitSequenceSharedOrder(t *testing.T) {
 		t.Fatalf("NewSession: %v", err)
 	}
 	rt := &cliRuntime{
-		events:               output.NoopSink{},
+		events:               evt.NoopSink{},
 		delegationSupervisor: sup,
 		worktreeCleanup:      plan,
 		closeFn:              func() error { order.add("close-runtime"); return nil },
@@ -87,7 +87,7 @@ func TestSessionQuitSequenceHeadlessNoFarewellWithCanceledContext(t *testing.T) 
 		t.Fatalf("NewSession: %v", err)
 	}
 	rt := &cliRuntime{
-		events:               output.NoopSink{},
+		events:               evt.NoopSink{},
 		delegationSupervisor: sup,
 		worktreeCleanup:      plan,
 		closeFn:              func() error { order.add("close-runtime"); return nil },

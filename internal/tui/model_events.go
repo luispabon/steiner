@@ -9,17 +9,17 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/interactive"
 	"github.com/luispabon/steiner/internal/notify"
-	"github.com/luispabon/steiner/internal/output"
 )
 
-func (m *Model) applyEvent(event output.Event) tea.Cmd {
+func (m *Model) applyEvent(event evt.Event) tea.Cmd {
 	if m.applyDeferredHandoff(event) {
 		return nil
 	}
 	m.applyReplayBoundaryEvent(event)
-	if payload, ok := event.Payload.(output.ConversationStateEvent); ok {
+	if payload, ok := event.Payload.(evt.ConversationStateEvent); ok {
 		m.applyConversationStateEvent(payload)
 		return nil
 	}
@@ -39,8 +39,8 @@ func (m *Model) applyEvent(event output.Event) tea.Cmd {
 		m.recordDevLog(params)
 	}
 
-	if event.Type == output.EventTypeContextReport {
-		if payload, ok := event.Payload.(output.ContextReportEvent); ok && m.applyContextReportEvent(payload) {
+	if event.Type == evt.EventTypeContextReport {
+		if payload, ok := event.Payload.(evt.ContextReportEvent); ok && m.applyContextReportEvent(payload) {
 			return nil
 		}
 	}
@@ -50,7 +50,7 @@ func (m *Model) applyEvent(event output.Event) tea.Cmd {
 		return m.applySubAgentEvent(event)
 	}
 
-	if event.Type != output.EventTypeHistoryLoaded {
+	if event.Type != evt.EventTypeHistoryLoaded {
 		m.syncApprovalHead()
 		m.content.AppendEvent(event)
 	}
@@ -63,14 +63,14 @@ func (m *Model) applyEvent(event output.Event) tea.Cmd {
 // applyDeferredHandoff buffers events received while a workflow handoff
 // settlement is in flight. It reports whether the event was deferred, so
 // applyEvent returns without applying it.
-func (m *Model) applyDeferredHandoff(event output.Event) bool {
+func (m *Model) applyDeferredHandoff(event evt.Event) bool {
 	if !m.shouldDeferWorkflowHandoffEvent(event) {
 		return false
 	}
 	// The interrupted-tail filter runs on arrival, so events received before an
 	// interrupt still apply when the settlement outcome flushes them. Conversation
 	// state skips the filter because the normal path applies it before the filter.
-	_, isState := event.Payload.(output.ConversationStateEvent)
+	_, isState := event.Payload.(evt.ConversationStateEvent)
 	if isState || !m.shouldSuppressInterruptedRunEvent(event) {
 		m.workflowHandoffDeferredEvents = append(m.workflowHandoffDeferredEvents, event)
 	}
@@ -79,7 +79,7 @@ func (m *Model) applyDeferredHandoff(event output.Event) bool {
 
 // applyConversationStateEvent applies a conversation state snapshot unless it
 // is stale. applyEvent returns early after it, without the shared tail.
-func (m *Model) applyConversationStateEvent(payload output.ConversationStateEvent) {
+func (m *Model) applyConversationStateEvent(payload evt.ConversationStateEvent) {
 	if !m.staleConversationState(payload) {
 		m.applyConversationState(payload)
 	}
@@ -87,18 +87,18 @@ func (m *Model) applyConversationStateEvent(payload output.ConversationStateEven
 
 // cancelSupersededWorkflowHandoff cancels a pending handoff settlement when a
 // top-level stop reason arrives that is not the workflow handoff stop.
-func (m *Model) cancelSupersededWorkflowHandoff(event output.Event) {
-	if event.Scope.AgentID != "" || event.Type != output.EventTypeStopReason || m.pendingWorkflowHandoffLaunch == nil {
+func (m *Model) cancelSupersededWorkflowHandoff(event evt.Event) {
+	if event.Scope.AgentID != "" || event.Type != evt.EventTypeStopReason || m.pendingWorkflowHandoffLaunch == nil {
 		return
 	}
-	if payload, ok := event.Payload.(output.StopReasonEvent); !ok || payload.Reason != "workflow_handoff" {
+	if payload, ok := event.Payload.(evt.StopReasonEvent); !ok || payload.Reason != "workflow_handoff" {
 		m.cancelWorkflowHandoffSettlement()
 	}
 }
 
 // shouldDropInterruptedEvent reports whether an event must be discarded because
 // an interrupt is pending and the event is not exempt from the filter.
-func (m *Model) shouldDropInterruptedEvent(event output.Event) bool {
+func (m *Model) shouldDropInterruptedEvent(event evt.Event) bool {
 	return !m.flushingDeferredEvents && m.shouldSuppressInterruptedRunEvent(event)
 }
 
@@ -106,7 +106,7 @@ func (m *Model) shouldDropInterruptedEvent(event output.Event) bool {
 // set by the producer; the TUI honours the hint without re-deciding. It reports
 // whether the report was consumed, so applyEvent returns without the shared
 // tail.
-func (m *Model) applyContextReportEvent(payload output.ContextReportEvent) bool {
+func (m *Model) applyContextReportEvent(payload evt.ContextReportEvent) bool {
 	// Agent-scoped reports belong to the open agent sidebar: cache the
 	// report and only swap the pane when its agent is selected. Without
 	// the sidebar there is no agent row to attribute them to, so they
@@ -124,7 +124,7 @@ func (m *Model) applyContextReportEvent(payload output.ContextReportEvent) bool 
 		}
 		return true
 	}
-	if payload.Display == output.ContextReportDisplayOverlay {
+	if payload.Display == evt.ContextReportDisplayOverlay {
 		m.contextOverlay = openContextOverlay(payload.Title, payload.Content, m.width, m.height, m.styles, m.content.glamourStyleSheet)
 		if payload.ScrollToEnd {
 			m.contextOverlay = m.contextOverlay.scrollToEnd()
@@ -138,11 +138,11 @@ func (m *Model) applyContextReportEvent(payload output.ContextReportEvent) bool 
 // applyReplayBoundaryEvent marks the replay window. Entering replay drops dev
 // log entries until replay finishes, and finishing replay clears the stop error
 // notice latch.
-func (m *Model) applyReplayBoundaryEvent(event output.Event) {
+func (m *Model) applyReplayBoundaryEvent(event evt.Event) {
 	switch event.Type {
-	case output.EventTypeReplayStarted:
+	case evt.EventTypeReplayStarted:
 		m.devLog.replaying = true
-	case output.EventTypeReplayFinished:
+	case evt.EventTypeReplayFinished:
 		m.devLog.replaying = false
 		m.stopErrorShown = false
 	}
@@ -152,61 +152,61 @@ func (m *Model) applyReplayBoundaryEvent(event output.Event) {
 // reports done when applyEvent must return cmd without the shared tail.
 //
 //nolint:gocyclo // payload fan-out stays centralized here
-func (m *Model) applyPayloadEvent(event output.Event) (tea.Cmd, bool) {
+func (m *Model) applyPayloadEvent(event evt.Event) (tea.Cmd, bool) {
 	if m.applyActivityPayload(event.Payload) || m.applyDiagnosticPayload(event.Payload) {
 		return nil, false
 	}
 	switch payload := event.Payload.(type) {
-	case output.HistoryLoadedEvent:
+	case evt.HistoryLoadedEvent:
 		m.applyHistoryLoadedEvent(payload)
 		return nil, true
-	case output.RunStartedEvent:
+	case evt.RunStartedEvent:
 		m.applyRunStartedEvent(payload)
-	case output.RunFinishedEvent:
+	case evt.RunFinishedEvent:
 		m.applyRunFinishedEvent(payload)
-	case output.StopReasonEvent:
+	case evt.StopReasonEvent:
 		m.applyStopReasonEvent(payload)
-	case output.ModelCallFinishedEvent:
+	case evt.ModelCallFinishedEvent:
 		m.applyModelCallFinishedEvent(payload)
-	case output.APIResponseEvent:
+	case evt.APIResponseEvent:
 		m.applyAPIResponseEvent(payload)
-	case output.ContextBudgetEvent:
+	case evt.ContextBudgetEvent:
 		m.applyContextBudgetEvent(payload)
-	case output.ContextCompactionEvent:
+	case evt.ContextCompactionEvent:
 		m.applyCompactionEvent(payload)
-	case output.ContextSessionHealthEvent:
+	case evt.ContextSessionHealthEvent:
 		m.applySessionHealthEvent(payload)
-	case output.SubAgentResultsUnansweredEvent:
+	case evt.SubAgentResultsUnansweredEvent:
 		m.applyStrandedResults(payload)
-	case output.ContextDiagnosticsEvent:
+	case evt.ContextDiagnosticsEvent:
 		m.applyContextDiagnosticsEvent(payload)
-	case output.ApprovalEvent:
+	case evt.ApprovalEvent:
 		m.applyApprovalEvent(event, payload)
-	case output.WorkflowHandoffEvent:
+	case evt.WorkflowHandoffEvent:
 		if m.applyWorkflowHandoffEvent(event, payload) {
 			return nil, true
 		}
-	case output.SteerReceivedEvent:
+	case evt.SteerReceivedEvent:
 		m.applySteerReceivedEvent(payload)
-	case output.PhaseTransitionEvent:
+	case evt.PhaseTransitionEvent:
 		return m.handlePhaseTransition(payload), true
-	case output.PhaseIndicatorEvent:
+	case evt.PhaseIndicatorEvent:
 		m.handlePhaseIndicator(payload)
-	case output.ModeChangedEvent:
+	case evt.ModeChangedEvent:
 		m.applyModeChangedEvent(payload)
-	case output.OrchestrationLevelChangedEvent:
+	case evt.OrchestrationLevelChangedEvent:
 		m.applyOrchestrationLevelChangedEvent(payload)
-	case output.SandboxStatusEvent:
+	case evt.SandboxStatusEvent:
 		m.applySandboxStatusEvent(payload)
-	case output.ImageDeliveryFailedEvent:
+	case evt.ImageDeliveryFailedEvent:
 		m.applyImageDeliveryFailedEvent(payload)
-	case output.ConversationWarningEvent:
+	case evt.ConversationWarningEvent:
 		m.applyConversationWarningEvent(payload)
-	case output.MCPStatusEvent:
+	case evt.MCPStatusEvent:
 		m.applyMCPStatusEvent(payload)
-	case output.ConversationResetEvent:
+	case evt.ConversationResetEvent:
 		m.applyConversationReset(payload)
-	case output.OneshotFinishedEvent:
+	case evt.OneshotFinishedEvent:
 		m.applyOneshotFinishedEvent()
 	}
 	return nil, false
@@ -215,7 +215,7 @@ func (m *Model) applyPayloadEvent(event output.Event) (tea.Cmd, bool) {
 // applyHistoryLoadedEvent stores the command history snapshot newest-first. A
 // nil or empty snapshot carries no history, so it must not clear prompts the
 // user is already browsing.
-func (m *Model) applyHistoryLoadedEvent(payload output.HistoryLoadedEvent) {
+func (m *Model) applyHistoryLoadedEvent(payload evt.HistoryLoadedEvent) {
 	// Copy before reversing: the payload slice belongs to the producer and
 	// is also retained by the transcript, so reversing or aliasing it in
 	// place would corrupt both.
@@ -251,16 +251,16 @@ func (m *Model) applyOneshotFinishedEvent() {
 // is activity state. It reports whether the payload was handled.
 func (m *Model) applyActivityPayload(payload any) bool {
 	switch payload := payload.(type) {
-	case output.ModelCallStartedEvent:
+	case evt.ModelCallStartedEvent:
 		m.activity = m.activity.waiting("waiting", "")
-	case output.APIRequestEvent:
+	case evt.APIRequestEvent:
 		m.activity = m.activity.waiting("waiting", "")
-	case output.ToolCallStartedEvent:
+	case evt.ToolCallStartedEvent:
 		m.activity = m.activity.waiting("running tool", toolCallDetail(payload.Tool, payload.Arguments))
 		m.activity.retry = ""
-	case output.ToolCallFinishedEvent:
+	case evt.ToolCallFinishedEvent:
 		m.activity = m.activity.static("tool complete", strings.TrimSpace(payload.Tool))
-	case output.AssistantChunkEvent, output.ThinkingChunkEvent:
+	case evt.AssistantChunkEvent, evt.ThinkingChunkEvent:
 		m.activity.retry = ""
 	default:
 		return false
@@ -272,17 +272,17 @@ func (m *Model) applyActivityPayload(payload any) bool {
 // warning or status line. It reports whether the payload was handled.
 func (m *Model) applyDiagnosticPayload(payload any) bool {
 	switch payload := payload.(type) {
-	case output.ProviderDiagnosticEvent:
+	case evt.ProviderDiagnosticEvent:
 		// A reset emitted without diagnostic text must not overwrite the retry
 		// label an earlier attempt set.
-		if payload.Kind == output.DiagnosticKindRetry && payload.Message != "" {
+		if payload.Kind == evt.DiagnosticKindRetry && payload.Message != "" {
 			m.activity.retry = retryLabel(payload.Attempt, payload.MaxAttempts)
 		}
-	case output.ConfigWarningEvent:
+	case evt.ConfigWarningEvent:
 		m.content.AppendNotice(noticeWarn, payload.Message, "")
-	case output.SkillTruncatedEvent:
+	case evt.SkillTruncatedEvent:
 		m.content.AppendNotice(noticeWarn, payload.Message(), "")
-	case output.SkillStateEvent:
+	case evt.SkillStateEvent:
 		m.content.AppendLine(fmt.Sprintf("status: skill %s %s", payload.Name, payload.State))
 	default:
 		return false
@@ -292,17 +292,17 @@ func (m *Model) applyDiagnosticPayload(payload any) bool {
 
 // finishAppliedEvent runs the shared post-apply work for events that
 // applyPayloadEvent did not end early.
-func (m *Model) finishAppliedEvent(event output.Event) tea.Cmd {
+func (m *Model) finishAppliedEvent(event evt.Event) tea.Cmd {
 	var cmds []tea.Cmd
 	if shouldRefreshGit(event) {
 		cmds = append(cmds, gitRefreshCmd(m.git))
 	}
-	if _, ok := event.Payload.(output.RunFinishedEvent); ok {
+	if _, ok := event.Payload.(evt.RunFinishedEvent); ok {
 		cmds = append(cmds, m.usageRunFinishedCmd())
 	}
 	m.syncInputChrome()
 	m.syncSidebar()
-	if event.Type != output.EventTypeAssistantChunk && event.Type != output.EventTypeThinkingChunk {
+	if event.Type != evt.EventTypeAssistantChunk && event.Type != evt.EventTypeThinkingChunk {
 		m.contentDirty = true
 		m.syncDebounceSeq++
 		cmds = append(cmds, syncDebounceCmd(m.syncDebounceSeq))
@@ -314,7 +314,7 @@ func (m *Model) finishAppliedEvent(event output.Event) tea.Cmd {
 // carried by the event, surfaces one warning line per server that newly entered
 // a failure state, and recomputes the sidebar's MCP N/N row. The TUI never
 // reads the manager or registry: the event is the only data source.
-func (m *Model) applyMCPStatusEvent(payload output.MCPStatusEvent) {
+func (m *Model) applyMCPStatusEvent(payload evt.MCPStatusEvent) {
 	m.mcpEnabled = payload.Enabled
 	m.mcpServers = mcpServersFromStatusEvent(payload.Servers)
 
@@ -369,14 +369,14 @@ func (m *Model) resetTopLevelTerminalState(clearInterrupt bool) {
 	m.syncViewport()
 }
 
-func (m *Model) handleSuppressedWorkflowHandoffEvent(event output.Event) tea.Cmd {
+func (m *Model) handleSuppressedWorkflowHandoffEvent(event evt.Event) tea.Cmd {
 	if !m.suppressWorkflowHandoffRun {
 		return nil
 	}
-	if event.Type != output.EventTypeStopReason {
+	if event.Type != evt.EventTypeStopReason {
 		return nil
 	}
-	payload, ok := event.Payload.(output.StopReasonEvent)
+	payload, ok := event.Payload.(evt.StopReasonEvent)
 	if !ok || payload.Reason != "workflow_handoff" {
 		return nil
 	}
@@ -408,12 +408,12 @@ func (m *Model) workflowHandoffModelSelection(destination string) interactive.Wo
 	}
 }
 
-func (m *Model) shouldSuppressInterruptedRunEvent(event output.Event) bool {
+func (m *Model) shouldSuppressInterruptedRunEvent(event evt.Event) bool {
 	if !m.interruptPending || m.keepsFlowingWhileInterrupted(event) {
 		return false
 	}
 	switch event.Type {
-	case output.EventTypeRunStarted, output.EventTypeRunFinished, output.EventTypeStopReason, output.EventTypeHistoryLoaded, output.EventTypeContextReport, output.EventTypeToolCallFinished, output.EventTypeAdvisorComplete, output.EventTypeAdvisorPendingInvestigations:
+	case evt.EventTypeRunStarted, evt.EventTypeRunFinished, evt.EventTypeStopReason, evt.EventTypeHistoryLoaded, evt.EventTypeContextReport, evt.EventTypeToolCallFinished, evt.EventTypeAdvisorComplete, evt.EventTypeAdvisorPendingInvestigations:
 		return false
 	default:
 		return true
@@ -426,7 +426,7 @@ func (m *Model) shouldSuppressInterruptedRunEvent(event output.Event) bool {
 // copy of Model captured at Cmd-creation time.
 type phaseTransitionFailedMsg struct{ err error }
 
-func (m *Model) handlePhaseTransition(payload output.PhaseTransitionEvent) tea.Cmd {
+func (m *Model) handlePhaseTransition(payload evt.PhaseTransitionEvent) tea.Cmd {
 	switch strings.TrimSpace(payload.Status) {
 	case "starting":
 		// Update model display when oneshot phase transitions to a different model.
@@ -465,7 +465,7 @@ func (m *Model) handlePhaseTransition(payload output.PhaseTransitionEvent) tea.C
 	return nil
 }
 
-func (m *Model) handlePhaseIndicator(payload output.PhaseIndicatorEvent) {
+func (m *Model) handlePhaseIndicator(payload evt.PhaseIndicatorEvent) {
 	phaseName := strings.TrimSpace(payload.Phase)
 	state := strings.TrimSpace(payload.State)
 	message := strings.TrimSpace(payload.Message)

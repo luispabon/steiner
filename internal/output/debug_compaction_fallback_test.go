@@ -1,9 +1,13 @@
 package output
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/luispabon/steiner/internal/evt"
+)
 
 func TestFormatCompactionFallbackSummary(t *testing.T) {
-	applied := ContextCompactionEvent{
+	applied := evt.ContextCompactionEvent{
 		Scope:                "conversation",
 		Turn:                 3,
 		Severity:             "ok",
@@ -16,7 +20,7 @@ func TestFormatCompactionFallbackSummary(t *testing.T) {
 	blank.CompactionModel = " "
 	blank.FallbackStatus = " "
 	blank.FallbackReason = " "
-	skipped := ContextCompactionEvent{
+	skipped := evt.ContextCompactionEvent{
 		Scope:    "conversation",
 		Turn:     3,
 		Severity: "skipped",
@@ -24,7 +28,7 @@ func TestFormatCompactionFallbackSummary(t *testing.T) {
 
 	tests := []struct {
 		name    string
-		payload ContextCompactionEvent
+		payload evt.ContextCompactionEvent
 		want    string
 	}{
 		{
@@ -39,7 +43,7 @@ func TestFormatCompactionFallbackSummary(t *testing.T) {
 		},
 		{
 			name: "fallback used appends model, status, and reason",
-			payload: ContextCompactionEvent{
+			payload: evt.ContextCompactionEvent{
 				Scope:                applied.Scope,
 				Turn:                 applied.Turn,
 				Severity:             applied.Severity,
@@ -49,18 +53,18 @@ func TestFormatCompactionFallbackSummary(t *testing.T) {
 				RetainedUserMessages: applied.RetainedUserMessages,
 				CompactionModel:      "claude-haiku-5-5",
 				CompactionModelAlias: "haiku",
-				FallbackStatus:       CompactionFallbackUsed,
+				FallbackStatus:       evt.CompactionFallbackUsed,
 				FallbackReason:       "primary over budget",
 			},
 			want: "ok: compaction turn 3 4 messages summarized; 2 messages retained in 1 units; 1 user / 0 sub-agent result messages retained; retained units=1; compaction_model=claude-haiku-5-5; compaction_model_alias=haiku; fallback_status=used; fallback_reason=primary over budget",
 		},
 		{
 			name: "fallback skipped appends status and reason",
-			payload: ContextCompactionEvent{
+			payload: evt.ContextCompactionEvent{
 				Scope:          skipped.Scope,
 				Turn:           skipped.Turn,
 				Severity:       skipped.Severity,
-				FallbackStatus: CompactionFallbackSkipped,
+				FallbackStatus: evt.CompactionFallbackSkipped,
 				FallbackReason: "no fallback configured",
 			},
 			want: "skipped: compaction turn 3; fallback_status=skipped; fallback_reason=no fallback configured",
@@ -71,7 +75,11 @@ func TestFormatCompactionFallbackSummary(t *testing.T) {
 			if got := formatAnyContextDiagnosticsEvent(tt.payload); got != tt.want {
 				t.Errorf("typed summary = %q, want %q", got, tt.want)
 			}
-			if got := formatContextDiagnosticsEvent(tt.payload.toLegacyContextDiagnostics()); got != tt.want {
+			legacy, ok := evt.LegacyContextDiagnostics(tt.payload)
+			if !ok {
+				t.Fatalf("LegacyContextDiagnostics(%T) not ok", tt.payload)
+			}
+			if got := formatContextDiagnosticsEvent(legacy); got != tt.want {
 				t.Errorf("legacy summary = %q, want %q", got, tt.want)
 			}
 		})

@@ -23,10 +23,10 @@ import (
 	"github.com/luispabon/steiner/internal/config"
 	"github.com/luispabon/steiner/internal/delegation"
 	"github.com/luispabon/steiner/internal/diagnostics"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/interactive"
 	"github.com/luispabon/steiner/internal/mcp"
 	"github.com/luispabon/steiner/internal/oneshot"
-	"github.com/luispabon/steiner/internal/output"
 	"github.com/luispabon/steiner/internal/provider"
 	"github.com/luispabon/steiner/internal/quota"
 	"github.com/luispabon/steiner/internal/sandbox"
@@ -49,7 +49,7 @@ func TestNewOneshotRunnerFactoryBuilderRetainsLiveEffectiveCallback(t *testing.T
 		ActiveOrchestratorModel: "active-model",
 		OneShot:                 map[string]string{"plan": "plan-fast"},
 	}
-	builder := newOneshotRunnerFactoryBuilder(cmd, flags, t.TempDir(), output.NoopSink{}, func() config.EffectiveModelAssignments {
+	builder := newOneshotRunnerFactoryBuilder(cmd, flags, t.TempDir(), evt.NoopSink{}, func() config.EffectiveModelAssignments {
 		return live
 	}, nil, nil)
 
@@ -156,12 +156,12 @@ func TestResetSandboxTmpEmitsWarning(t *testing.T) {
 	}
 	// Lstat on blocker/tmp fails with ENOTDIR, which ResetTmp reports.
 	sb := sandbox.New(config.SandboxConfig{}, config.PermissionsConfig{}, root, root, "", filepath.Join(blocker, "tmp"))
-	var events []output.Event
-	resetSandboxTmp(output.SinkFunc(func(event output.Event) { events = append(events, event) }), sb)
+	var events []evt.Event
+	resetSandboxTmp(evt.SinkFunc(func(event evt.Event) { events = append(events, event) }), sb)
 	if len(events) != 1 {
 		t.Fatalf("resetSandboxTmp() emitted %d events, want one", len(events))
 	}
-	payload, ok := events[0].Payload.(output.ContextSessionHealthEvent)
+	payload, ok := events[0].Payload.(evt.ContextSessionHealthEvent)
 	if !ok || len(payload.Notes) != 1 || !strings.Contains(payload.Notes[0], "sandbox tmp reset") {
 		t.Fatalf("warning event = %#v, want sandbox tmp reset warning", events[0])
 	}
@@ -233,7 +233,7 @@ func TestBuildInteractiveRuntimeReappliesEnvOptionsAndPendingGuard(t *testing.T)
 		cfg:          registryTestConfig(),
 		workDir:      workDir,
 		homeDir:      homeDir,
-		events:       output.NoopSink{},
+		events:       evt.NoopSink{},
 		sessionStore: store,
 		extraRoots:   []string{extraRoot},
 		toolEnvOptions: []func(*builtin.Env){func(env *builtin.Env) {
@@ -272,7 +272,7 @@ func TestBuildInteractiveSessionCancelsThroughRuntimeSupervisor(t *testing.T) {
 	sup := delegation.NewSupervisor(delegation.SupervisorOptions{MaxParallel: 1, Controller: controller})
 	observed, capture := spawnBlockedChild(t, sup, controller, "child-1")
 	sess, err := buildInteractiveSession(cliRuntime{
-		events:               output.NoopSink{},
+		events:               evt.NoopSink{},
 		workDir:              t.TempDir(),
 		homeDir:              t.TempDir(),
 		delegationSupervisor: sup,
@@ -303,7 +303,7 @@ func TestBuildInteractiveSessionKeepsProfileDefaultSeparateFromActiveModel(t *te
 	}}
 	sess, err := buildInteractiveSession(cliRuntime{
 		cfg:     cfg,
-		events:  output.NoopSink{},
+		events:  evt.NoopSink{},
 		workDir: t.TempDir(),
 		homeDir: t.TempDir(),
 	})
@@ -332,7 +332,7 @@ func TestBuildInteractiveSessionForwardsThreadID(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			sess, err := buildInteractiveSession(cliRuntime{
 				threadID: tt.threadID,
-				events:   output.NoopSink{},
+				events:   evt.NoopSink{},
 				workDir:  t.TempDir(),
 				homeDir:  t.TempDir(),
 			})
@@ -465,7 +465,7 @@ func TestBuildInteractiveSessionVisionRouteFollowsProfileSwitch(t *testing.T) {
 					},
 					SubAgent: config.SubAgentConfig{Enabled: tt.enabled},
 				},
-				events:             output.NoopSink{},
+				events:             evt.NoopSink{},
 				workDir:            t.TempDir(),
 				homeDir:            t.TempDir(),
 				imageStore:         tt.store,
@@ -664,13 +664,13 @@ func TestEmitMCPServerStatesSnapshot(t *testing.T) {
 		registry:   registry,
 	}
 
-	var got output.Event
-	emitMCPServerStatesSnapshot(rt, output.SinkFunc(func(e output.Event) { got = e }))
+	var got evt.Event
+	emitMCPServerStatesSnapshot(rt, evt.SinkFunc(func(e evt.Event) { got = e }))
 
-	if got.Type != output.EventTypeMCPStatus {
-		t.Fatalf("event type = %q, want %q", got.Type, output.EventTypeMCPStatus)
+	if got.Type != evt.EventTypeMCPStatus {
+		t.Fatalf("event type = %q, want %q", got.Type, evt.EventTypeMCPStatus)
 	}
-	snap, ok := got.Payload.(output.MCPStatusEvent)
+	snap, ok := got.Payload.(evt.MCPStatusEvent)
 	if !ok {
 		t.Fatalf("payload type = %T, want output.MCPStatusEvent", got.Payload)
 	}
@@ -703,13 +703,13 @@ func TestEmitMCPStateSnapshot(t *testing.T) {
 		registry:   registry,
 	}
 
-	var got output.Event
-	emitMCPStateSnapshot(rt, output.SinkFunc(func(e output.Event) { got = e }))
+	var got evt.Event
+	emitMCPStateSnapshot(rt, evt.SinkFunc(func(e evt.Event) { got = e }))
 
-	if got.Type != output.EventTypeMCPStatus {
-		t.Fatalf("event type = %q, want %q", got.Type, output.EventTypeMCPStatus)
+	if got.Type != evt.EventTypeMCPStatus {
+		t.Fatalf("event type = %q, want %q", got.Type, evt.EventTypeMCPStatus)
 	}
-	snap, ok := got.Payload.(output.MCPStatusEvent)
+	snap, ok := got.Payload.(evt.MCPStatusEvent)
 	if !ok {
 		t.Fatalf("payload type = %T, want output.MCPStatusEvent", got.Payload)
 	}
@@ -757,7 +757,7 @@ func TestConnectRuntimeMCPBlockingWaitsAndRegistersTools(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	discard := output.SinkFunc(func(output.Event) {})
+	discard := evt.SinkFunc(func(evt.Event) {})
 	mgr, producer := connectRuntimeMCP(ctx, cfg, nil, false, discard, io.Discard)
 	defer mgr.Close() //nolint:errcheck
 
@@ -801,7 +801,7 @@ func TestConnectRuntimeMCPAsyncReturnsBeforeServersResolve(t *testing.T) {
 		},
 	}
 
-	mgr, producer := connectRuntimeMCP(context.Background(), cfg, nil, true, output.SinkFunc(func(output.Event) {}), io.Discard)
+	mgr, producer := connectRuntimeMCP(context.Background(), cfg, nil, true, evt.SinkFunc(func(evt.Event) {}), io.Discard)
 	defer mgr.Close() //nolint:errcheck
 
 	if producer == nil {
@@ -989,10 +989,10 @@ func TestPruneWorktreesOnExitSkipsActiveRun(t *testing.T) {
 		return 1, nil
 	})
 	plan.Request()
-	var got output.Event
+	var got evt.Event
 	rt := &cliRuntime{
 		worktreeCleanup: plan,
-		events:          output.SinkFunc(func(event output.Event) { got = event }),
+		events:          evt.SinkFunc(func(event evt.Event) { got = event }),
 	}
 	cmd := &cobra.Command{}
 	cmd.SetErr(&bytes.Buffer{})
@@ -1005,10 +1005,10 @@ func TestPruneWorktreesOnExitSkipsActiveRun(t *testing.T) {
 	if pruned {
 		t.Fatal("prune called while an active run was still finishing")
 	}
-	if got.Type != output.EventTypeContextDiagnostics {
-		t.Fatalf("event type = %q, want %q", got.Type, output.EventTypeContextDiagnostics)
+	if got.Type != evt.EventTypeContextDiagnostics {
+		t.Fatalf("event type = %q, want %q", got.Type, evt.EventTypeContextDiagnostics)
 	}
-	payload, ok := got.Payload.(output.ContextSessionHealthEvent)
+	payload, ok := got.Payload.(evt.ContextSessionHealthEvent)
 	if !ok {
 		t.Fatalf("payload type = %T, want output.ContextSessionHealthEvent", got.Payload)
 	}
@@ -1072,22 +1072,22 @@ func TestPruneWorktreesOnExitReportsWarning(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewSession: %v", err)
 	}
-	var got output.Event
+	var got evt.Event
 	cmd := &cobra.Command{}
 	cmd.SetErr(&bytes.Buffer{})
 	rt := &cliRuntime{
 		worktreeCleanup: plan,
-		events: output.SinkFunc(func(event output.Event) {
+		events: evt.SinkFunc(func(event evt.Event) {
 			got = event
 		}),
 	}
 
 	pruneWorktreesOnExitWith(context.Background(), cmd.ErrOrStderr(), sess, rt)
 
-	if got.Type != output.EventTypeContextDiagnostics {
-		t.Fatalf("event type = %q, want %q", got.Type, output.EventTypeContextDiagnostics)
+	if got.Type != evt.EventTypeContextDiagnostics {
+		t.Fatalf("event type = %q, want %q", got.Type, evt.EventTypeContextDiagnostics)
 	}
-	payload, ok := got.Payload.(output.ContextSessionHealthEvent)
+	payload, ok := got.Payload.(evt.ContextSessionHealthEvent)
 	if !ok {
 		t.Fatalf("payload type = %T, want output.ContextSessionHealthEvent", got.Payload)
 	}
@@ -1149,8 +1149,8 @@ func TestAwaitSessionRunsWaitsForTrackedHistoryWrite(t *testing.T) {
 
 	cmd := &cobra.Command{}
 	cmd.SetErr(&bytes.Buffer{})
-	var got output.Event
-	rt := &cliRuntime{events: output.SinkFunc(func(event output.Event) { got = event })}
+	var got evt.Event
+	rt := &cliRuntime{events: evt.SinkFunc(func(event evt.Event) { got = event })}
 
 	awaitDone := make(chan struct{})
 	go func() {
@@ -1218,18 +1218,18 @@ func TestAwaitSessionRunsReportsTimeoutOnStuckWrite(t *testing.T) {
 
 	cmd := &cobra.Command{}
 	cmd.SetErr(&bytes.Buffer{})
-	var got output.Event
-	rt := &cliRuntime{events: output.SinkFunc(func(event output.Event) { got = event })}
+	var got evt.Event
+	rt := &cliRuntime{events: evt.SinkFunc(func(event evt.Event) { got = event })}
 
 	start := time.Now()
 	awaitSessionRuns(cmd, sess, rt)
 	if elapsed := time.Since(start); elapsed > time.Second {
 		t.Fatalf("awaitSessionRuns took %v with a stuck write, want a bounded return", elapsed)
 	}
-	if got.Type != output.EventTypeContextDiagnostics {
-		t.Fatalf("event type = %q, want %q", got.Type, output.EventTypeContextDiagnostics)
+	if got.Type != evt.EventTypeContextDiagnostics {
+		t.Fatalf("event type = %q, want %q", got.Type, evt.EventTypeContextDiagnostics)
 	}
-	payload, ok := got.Payload.(output.ContextSessionHealthEvent)
+	payload, ok := got.Payload.(evt.ContextSessionHealthEvent)
 	if !ok {
 		t.Fatalf("payload type = %T, want output.ContextSessionHealthEvent", got.Payload)
 	}
@@ -1282,7 +1282,7 @@ func TestRunInteractiveSessionDrainsTrackedWorkBeforeClose(t *testing.T) {
 	cmd.SetOut(io.Discard)
 	cmd.SetErr(io.Discard)
 	rt := &cliRuntime{
-		events:  output.NoopSink{},
+		events:  evt.NoopSink{},
 		closeFn: func() error { closed.Store(true); return nil },
 	}
 
@@ -1470,7 +1470,7 @@ func TestSessionRunnerForwardsNilStaticSkillNames(t *testing.T) {
 			registry: tool.NewRegistry(),
 			workDir:  t.TempDir(),
 			homeDir:  filepath.Dir(filepath.Dir(filepath.Dir(skillsRoot))),
-			events:   output.NoopSink{},
+			events:   evt.NoopSink{},
 		},
 	}
 	adapter := sessionRunner{runner: runner}
@@ -1522,7 +1522,7 @@ func TestSessionRunnerReturnsTokenCountAndStopReason(t *testing.T) {
 		registry: tool.NewRegistry(),
 		workDir:  t.TempDir(),
 		homeDir:  t.TempDir(),
-		events:   output.NoopSink{},
+		events:   evt.NoopSink{},
 	}}}
 	result, err := adapter.Run(context.Background(), interactive.RunInput{Conversation: []agent.Message{{Role: agent.MessageRoleUser, Content: "hi"}}})
 	if err != nil {
@@ -1551,7 +1551,7 @@ func TestSessionRunnerForwardsExactDelegationGroupScope(t *testing.T) {
 		step(textResponse("done")),
 	}
 	rt := cliRuntime{
-		cfg: cfg, provider: script, registry: tool.NewRegistry(), workDir: t.TempDir(), homeDir: t.TempDir(), events: output.NoopSink{},
+		cfg: cfg, provider: script, registry: tool.NewRegistry(), workDir: t.TempDir(), homeDir: t.TempDir(), events: evt.NoopSink{},
 		delegationSupervisor:   supervisor,
 		providerFactory:        func(provider.ResolvedModel, string) (provider.Provider, error) { return script, nil },
 		delegationSessionStore: delegation.NewSessionStore(), delegationCacheKeyStore: delegation.NewCacheKeyStore(),

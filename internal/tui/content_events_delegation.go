@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/luispabon/steiner/internal/delegation"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/output"
 	"github.com/luispabon/steiner/internal/usagestats"
 )
@@ -32,41 +33,41 @@ func (b *contentBuffer) forEachDelegationReverse(fn func(loc delegationLocator) 
 	}
 }
 
-func (b *contentBuffer) appendDelegationEvent(event output.Event) {
+func (b *contentBuffer) appendDelegationEvent(event evt.Event) {
 	b.finishStreaming()
 	if b.activeDelegations == nil {
 		b.activeDelegations = make(map[string]delegationLocator)
 	}
 	switch event.Type {
-	case output.EventTypeDelegationStarted:
+	case evt.EventTypeDelegationStarted:
 		b.handleDelegationStarted(event)
-	case output.EventTypeDelegationQueued:
+	case evt.EventTypeDelegationQueued:
 		b.handleDelegationQueued(event)
-	case output.EventTypeDelegationCacheWaiting:
+	case evt.EventTypeDelegationCacheWaiting:
 		b.handleDelegationCacheWaiting(event)
-	case output.EventTypeDelegationCacheReleased:
+	case evt.EventTypeDelegationCacheReleased:
 		b.handleDelegationCacheReleased(event)
-	case output.EventTypeDelegationComplete:
+	case evt.EventTypeDelegationComplete:
 		b.handleDelegationComplete(event)
-	case output.EventTypeDelegationFailed:
+	case evt.EventTypeDelegationFailed:
 		b.handleDelegationFailed(event)
 	default:
 		b.appendStyled(formatDelegationEvent(event), segmentPlain)
 	}
 }
 
-func (b *contentBuffer) appendAdvisorEvent(event output.Event) {
+func (b *contentBuffer) appendAdvisorEvent(event evt.Event) {
 	b.finishStreaming()
 	switch event.Type {
-	case output.EventTypeAdvisorStarted:
+	case evt.EventTypeAdvisorStarted:
 		b.handleAdvisorStarted(event)
-	case output.EventTypeAdvisorComplete:
+	case evt.EventTypeAdvisorComplete:
 		b.handleAdvisorComplete(event)
-	case output.EventTypeAdvisorBudgetExhausted:
+	case evt.EventTypeAdvisorBudgetExhausted:
 		b.handleAdvisorBudgetExhausted(event)
-	case output.EventTypeAdvisorPendingInvestigations:
+	case evt.EventTypeAdvisorPendingInvestigations:
 		b.handleAdvisorPendingInvestigations(event)
-	case output.EventTypeThinkingChunk:
+	case evt.EventTypeThinkingChunk:
 		b.handleAdvisorThinkingChunk(event)
 	default:
 		b.appendStyled(strings.TrimSpace(output.FormatEvent(event)), segmentStatus)
@@ -152,8 +153,8 @@ func (b *contentBuffer) settleDelegation(loc delegationLocator, agentID string) 
 	}
 }
 
-func (b *contentBuffer) handleDelegationComplete(event output.Event) {
-	payload, ok := event.Payload.(output.DelegationCompleteEvent)
+func (b *contentBuffer) handleDelegationComplete(event evt.Event) {
+	payload, ok := event.Payload.(evt.DelegationCompleteEvent)
 	if !ok {
 		b.appendStyled(formatDelegationEvent(event), segmentPlain)
 		return
@@ -211,8 +212,8 @@ func (b *contentBuffer) handleDelegationComplete(event output.Event) {
 	b.registerOccurrence(keyOf(payload.DelegationOccurrence), delegationLocator{seg: b.appendDelegationSegment(dd), dd: dd})
 }
 
-func (b *contentBuffer) handleDelegationFailed(event output.Event) {
-	payload, ok := event.Payload.(output.DelegationFailedEvent)
+func (b *contentBuffer) handleDelegationFailed(event evt.Event) {
+	payload, ok := event.Payload.(evt.DelegationFailedEvent)
 	if !ok {
 		b.appendStyled(formatDelegationEvent(event), segmentPlain)
 		return

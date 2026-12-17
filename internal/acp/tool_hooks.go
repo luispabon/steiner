@@ -1,7 +1,7 @@
 package acp
 
 import (
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/tool/builtin"
 )
 
@@ -13,7 +13,7 @@ import (
 // their read and mutate calls. A sub-agent diff goes to its child session while
 // the child occurrence is live and the client advertised subagents; otherwise
 // the sink drops it.
-func (s *acpSession) toolEnvOptions(events output.EventSink, client clientConn) ([]func(*builtin.Env), error) {
+func (s *acpSession) toolEnvOptions(events evt.EventSink, client clientConn) ([]func(*builtin.Env), error) {
 	sink, ok := events.(*updateSink)
 	if !ok {
 		return nil, nil

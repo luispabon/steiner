@@ -10,7 +10,7 @@ import (
 
 	"github.com/luispabon/steiner/internal/agent"
 	"github.com/luispabon/steiner/internal/config"
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/prompt"
 	"github.com/luispabon/steiner/internal/provider"
 	"github.com/luispabon/steiner/internal/session"
@@ -63,7 +63,7 @@ func (s *Session) resolveFallbackContextWindow() int {
 func (s *Session) loadSessionPreflight(sessionID string) (session.Session, agent.DelegationGroupLedger, config.ExecutionMode, error) {
 	sess, err := s.deps.SessionStore.Load(sessionID)
 	if err != nil {
-		s.events.Emit(output.NewOverlayReportEvent("Context Report", fmt.Sprintf("load session failed: %v", err)))
+		s.events.Emit(evt.NewOverlayReportEvent("Context Report", fmt.Sprintf("load session failed: %v", err)))
 		return session.Session{}, agent.DelegationGroupLedger{}, "", err
 	}
 
@@ -79,7 +79,7 @@ func (s *Session) loadSessionPreflight(sessionID string) (session.Session, agent
 
 	groupLedger, err := resolveDelegationGroups(sess.DelegationGroups, sess.Lineage)
 	if err != nil {
-		s.events.Emit(output.NewOverlayReportEvent("Context Report", fmt.Sprintf("load session failed: %v", err)))
+		s.events.Emit(evt.NewOverlayReportEvent("Context Report", fmt.Sprintf("load session failed: %v", err)))
 		return session.Session{}, agent.DelegationGroupLedger{}, "", err
 	}
 
@@ -89,7 +89,7 @@ func (s *Session) loadSessionPreflight(sessionID string) (session.Session, agent
 	mode := config.ExecutionMode(strings.TrimSpace(sess.Mode))
 	if mode != "" && mode != config.ExecutionModePlan && mode != config.ExecutionModeBuild {
 		err := fmt.Errorf("load session: unknown mode %q", mode)
-		s.events.Emit(output.NewOverlayReportEvent("Context Report", fmt.Sprintf("load session failed: %v", err)))
+		s.events.Emit(evt.NewOverlayReportEvent("Context Report", fmt.Sprintf("load session failed: %v", err)))
 		return session.Session{}, agent.DelegationGroupLedger{}, "", err
 	}
 	if mode == "" {
@@ -203,7 +203,7 @@ func (s *Session) applyLoadedSession(record loadedSessionRecord) (appliedLoadedS
 // saved session, following the ClearConversation pattern but seeding from stored lineage.
 func (s *Session) loadSession(ctx context.Context, sessionID string) error {
 	if s.deps.SessionStore == nil {
-		s.events.Emit(output.NewOverlayReportEvent("Context Report", "session store not configured"))
+		s.events.Emit(evt.NewOverlayReportEvent("Context Report", "session store not configured"))
 		return nil
 	}
 
@@ -225,7 +225,7 @@ func (s *Session) loadSession(ctx context.Context, sessionID string) error {
 	// warning below and the replay must land on a clean transcript. Emitted only
 	// here, after preflight and the guard passed, so a refused load leaves the
 	// existing transcript untouched.
-	s.events.Emit(output.NewConversationResetEvent(string(s.Mode()), s.Skills()))
+	s.events.Emit(evt.NewConversationResetEvent(string(s.Mode()), s.Skills()))
 	s.warnDroppedSubAgentOutputs(sess.SubAgentOutputs)
 	s.warnMalformedSubAgentOutputs(record.malformedOutputNotes)
 
@@ -247,7 +247,7 @@ func (s *Session) loadSession(ctx context.Context, sessionID string) error {
 	// startup model was kept. Emitting them here also keeps a startup --resume
 	// warning in the TUI's pre-start event queue instead of dropping it.
 	for _, warning := range restored.warnings {
-		s.events.Emit(output.NewConfigWarningEvent(warning))
+		s.events.Emit(evt.NewConfigWarningEvent(warning))
 	}
 	// Lost sub-agents settle only after replay so their delivered event lands
 	// after the replayed transcript, not before it.
@@ -265,7 +265,7 @@ func (s *Session) loadSession(ctx context.Context, sessionID string) error {
 	if turnCount < 1 {
 		turnCount = 1
 	}
-	s.events.Emit(output.NewContextDiagnosticsEvent(output.ContextDiagnosticsEvent{
+	s.events.Emit(evt.NewContextDiagnosticsEvent(evt.ContextDiagnosticsEvent{
 		Kind:                "session_loaded",
 		ContextWindow:       contextWindow,
 		ContextTokens:       contextWindow,

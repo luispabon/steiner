@@ -5,7 +5,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/provider"
 )
 
@@ -16,10 +16,10 @@ type dispatchGate struct {
 	once  sync.Once
 	// cause is written once, before ready closes, so a receiver of ready reads
 	// the release cause without further synchronisation.
-	cause output.DelegationCacheReleaseReason
+	cause evt.DelegationCacheReleaseReason
 }
 
-func (g *dispatchGate) release(cause output.DelegationCacheReleaseReason) {
+func (g *dispatchGate) release(cause evt.DelegationCacheReleaseReason) {
 	g.once.Do(func() {
 		g.cause = cause
 		close(g.ready)
@@ -86,15 +86,15 @@ func cacheKeyOrMint(store *CacheKeyStore, agentType AgentType) string {
 //
 // A follower's wait returns why it ended. Leaders never call wait, so their wait
 // returns the zero reason.
-func (s *CacheKeyStore) beginDispatch(cacheKey string) (isLeader bool, release func(output.DelegationCacheReleaseReason), wait func(ctx context.Context) output.DelegationCacheReleaseReason) {
+func (s *CacheKeyStore) beginDispatch(cacheKey string) (isLeader bool, release func(evt.DelegationCacheReleaseReason), wait func(ctx context.Context) evt.DelegationCacheReleaseReason) {
 	if cacheKey == "" {
-		return true, func(output.DelegationCacheReleaseReason) {}, noWait
+		return true, func(evt.DelegationCacheReleaseReason) {}, noWait
 	}
 
 	s.mu.Lock()
 	if g, ok := s.gates[cacheKey]; ok {
 		s.mu.Unlock()
-		return false, func(output.DelegationCacheReleaseReason) {}, s.waitFor(g)
+		return false, func(evt.DelegationCacheReleaseReason) {}, s.waitFor(g)
 	}
 	g := &dispatchGate{ready: make(chan struct{})}
 	s.gates[cacheKey] = g
@@ -102,12 +102,12 @@ func (s *CacheKeyStore) beginDispatch(cacheKey string) (isLeader bool, release f
 	return true, s.releaseFor(cacheKey, g), noWait
 }
 
-func noWait(context.Context) output.DelegationCacheReleaseReason {
+func noWait(context.Context) evt.DelegationCacheReleaseReason {
 	return ""
 }
 
-func (s *CacheKeyStore) releaseFor(cacheKey string, g *dispatchGate) func(output.DelegationCacheReleaseReason) {
-	return func(cause output.DelegationCacheReleaseReason) {
+func (s *CacheKeyStore) releaseFor(cacheKey string, g *dispatchGate) func(evt.DelegationCacheReleaseReason) {
+	return func(cause evt.DelegationCacheReleaseReason) {
 		g.release(cause)
 		s.mu.Lock()
 		if s.gates[cacheKey] == g {
@@ -117,7 +117,7 @@ func (s *CacheKeyStore) releaseFor(cacheKey string, g *dispatchGate) func(output
 	}
 }
 
-func (s *CacheKeyStore) waitFor(g *dispatchGate) func(ctx context.Context) output.DelegationCacheReleaseReason {
+func (s *CacheKeyStore) waitFor(g *dispatchGate) func(ctx context.Context) evt.DelegationCacheReleaseReason {
 	timeout := dispatchGateTimeout
 	if s.testWaitTimeout > 0 {
 		timeout = s.testWaitTimeout
@@ -125,8 +125,8 @@ func (s *CacheKeyStore) waitFor(g *dispatchGate) func(ctx context.Context) outpu
 	return waitForTimeout(g, timeout)
 }
 
-func waitForTimeout(g *dispatchGate, timeout time.Duration) func(ctx context.Context) output.DelegationCacheReleaseReason {
-	return func(ctx context.Context) output.DelegationCacheReleaseReason {
+func waitForTimeout(g *dispatchGate, timeout time.Duration) func(ctx context.Context) evt.DelegationCacheReleaseReason {
+	return func(ctx context.Context) evt.DelegationCacheReleaseReason {
 		timer := time.NewTimer(timeout)
 		defer timer.Stop()
 		return g.await(ctx, timer.C)
@@ -135,14 +135,14 @@ func waitForTimeout(g *dispatchGate, timeout time.Duration) func(ctx context.Con
 
 // await blocks until the gate is released, expired fires, or ctx ends, and
 // reports why the wait ended. expired is the gate timer's channel.
-func (g *dispatchGate) await(ctx context.Context, expired <-chan time.Time) output.DelegationCacheReleaseReason {
+func (g *dispatchGate) await(ctx context.Context, expired <-chan time.Time) evt.DelegationCacheReleaseReason {
 	select {
 	case <-g.ready:
 		return g.cause
 	case <-expired:
-		return g.releasedCauseOr(output.DelegationCacheReleaseTimeout)
+		return g.releasedCauseOr(evt.DelegationCacheReleaseTimeout)
 	case <-ctx.Done():
-		return g.releasedCauseOr(output.DelegationCacheReleaseCancelled)
+		return g.releasedCauseOr(evt.DelegationCacheReleaseCancelled)
 	}
 }
 
@@ -150,7 +150,7 @@ func (g *dispatchGate) await(ctx context.Context, expired <-chan time.Time) outp
 // A select that observes ready and the timer or cancellation at the same instant
 // picks between them at random, so without this check a released gate could be
 // labelled as timed out or cancelled.
-func (g *dispatchGate) releasedCauseOr(fallback output.DelegationCacheReleaseReason) output.DelegationCacheReleaseReason {
+func (g *dispatchGate) releasedCauseOr(fallback evt.DelegationCacheReleaseReason) evt.DelegationCacheReleaseReason {
 	select {
 	case <-g.ready:
 		return g.cause

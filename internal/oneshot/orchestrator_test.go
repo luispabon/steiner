@@ -14,7 +14,7 @@ import (
 
 	"github.com/luispabon/steiner/internal/agent"
 	"github.com/luispabon/steiner/internal/config"
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/session"
 	"github.com/luispabon/steiner/internal/tool"
 )
@@ -199,7 +199,7 @@ func TestOrchestratorRunsAllPhasesAndPersistsSessions(t *testing.T) {
 
 	planningPath := identity.PlanningPath(identity.WorktreePath(projectRoot))
 	sessionStore := &recordingSessionStore{}
-	events := make([]output.Event, 0, 12)
+	events := make([]evt.Event, 0, 12)
 	runnerFactory := &recordingRunnerFactory{
 		planningPath: planningPath,
 		runners: map[Phase]*phaseRunnerStub{
@@ -229,7 +229,7 @@ func TestOrchestratorRunsAllPhasesAndPersistsSessions(t *testing.T) {
 		SessionStore:  sessionStore,
 		RunnerFactory: runnerFactory,
 		ManifestStore: NewManifestStore(identity.ManifestPath(projectRoot)),
-		Events:        output.SinkFunc(func(event output.Event) { events = append(events, event) }),
+		Events:        evt.SinkFunc(func(event evt.Event) { events = append(events, event) }),
 		RegisterControl: func(PhaseControl) func() {
 			controlLog = append(controlLog, "register")
 			return func() { controlLog = append(controlLog, "release") }
@@ -315,17 +315,17 @@ func TestOrchestratorRunsAllPhasesAndPersistsSessions(t *testing.T) {
 	if got := len(events); got == 0 {
 		t.Fatal("expected phase events to be emitted")
 	}
-	if got, want := events[0].Type, output.EventTypeSandboxStatus; got != want {
+	if got, want := events[0].Type, evt.EventTypeSandboxStatus; got != want {
 		t.Fatalf("first event type = %q, want pre-phase sandbox status %q", got, want)
 	}
-	if got, want := events[1].Type, output.EventTypePhaseTransition; got != want {
+	if got, want := events[1].Type, evt.EventTypePhaseTransition; got != want {
 		t.Fatalf("second event type = %q, want %q", got, want)
 	}
 	statusCount := 0
 	for _, event := range events {
-		if event.Type == output.EventTypeSandboxStatus {
+		if event.Type == evt.EventTypeSandboxStatus {
 			statusCount++
-			payload, ok := event.Payload.(output.SandboxStatusEvent)
+			payload, ok := event.Payload.(evt.SandboxStatusEvent)
 			if !ok || payload.Status != "bypassed" || payload.Message != "sandbox bypassed: saved bypass source" {
 				t.Errorf("sandbox event payload = %#v, want saved bypass detail", event.Payload)
 			}
@@ -470,7 +470,7 @@ func TestOrchestratorRunPersistsVersionedPendingReportBeforeFirstPhase(t *testin
 		ManifestStore: store,
 		// Run writes the manifest before it emits any event, so the first event
 		// observes exactly the creation-time state.
-		Events: output.SinkFunc(func(output.Event) {
+		Events: evt.SinkFunc(func(evt.Event) {
 			if captured {
 				return
 			}

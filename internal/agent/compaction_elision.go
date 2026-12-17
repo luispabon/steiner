@@ -3,7 +3,7 @@ package agent
 import (
 	"context"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/prompt"
 	"github.com/luispabon/steiner/internal/provider"
 )
@@ -216,6 +216,6 @@ func RecallMarker(name, path string) string {
 
 // resultElisionWarning reports a failed result-size estimate as a compact
 // warning. Elision stops after the first one.
-func resultElisionWarning(err error) output.Event {
-	return output.NewConversationWarningEvent(output.ConversationWarningKindCompact, "estimate retained result size: "+err.Error())
+func resultElisionWarning(err error) evt.Event {
+	return evt.NewConversationWarningEvent(evt.ConversationWarningKindCompact, "estimate retained result size: "+err.Error())
 }

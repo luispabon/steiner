@@ -3,7 +3,7 @@ package agent
 import (
 	"fmt"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/prompt"
 	"github.com/luispabon/steiner/internal/provider"
 )
@@ -80,7 +80,7 @@ func statefulUsageReachesSelectedThreshold(usage *provider.UsageStats, contextSi
 // reached. Compacting again cannot bring usage below the cap, so the compactor
 // is not called.
 func (p *turnProgressor) statefulCapStop(state RunState, fit prompt.RequestTokenBudget) turnOutcome {
-	emitEvent(p.request.Events, output.NewContextSessionHealthEvent(output.ContextSessionHealthParams{
+	emitEvent(p.request.Events, evt.NewContextSessionHealthEvent(evt.ContextSessionHealthParams{
 		Scope:           "conversation",
 		Turn:            state.TurnCount + 1,
 		CompactionCount: p.compactionCount,

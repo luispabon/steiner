@@ -9,10 +9,10 @@ import (
 
 	"github.com/luispabon/steiner/internal/agent"
 	"github.com/luispabon/steiner/internal/config"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/filesearch"
 
 	"github.com/luispabon/steiner/internal/interactive"
-	"github.com/luispabon/steiner/internal/output"
 	"github.com/luispabon/steiner/internal/provider"
 	"github.com/luispabon/steiner/internal/session"
 	"github.com/luispabon/steiner/internal/tui/theme"
@@ -189,7 +189,7 @@ type Model struct {
 	// stopErrorShown is set by a stop reason that carries an error. The next
 	// conversation run warning is then suppressed as a duplicate.
 	stopErrorShown               bool
-	convState                    output.ConversationStateEvent
+	convState                    evt.ConversationStateEvent
 	convStateSeen                bool
 	convLabelShown               bool
 	strandedResults              int // sub-agent results delivered but never answered; drives the activity-row warning
@@ -322,7 +322,7 @@ type Model struct {
 
 	// workflowHandoffDeferredEvents holds runtime events received while the
 	// shared handoff settlement command is in flight.
-	workflowHandoffDeferredEvents []output.Event
+	workflowHandoffDeferredEvents []evt.Event
 	// flushingDeferredEvents is set while buffered events apply. Their interrupted-tail
 	// check already ran on arrival, so a later interrupt cannot hide them.
 	flushingDeferredEvents bool

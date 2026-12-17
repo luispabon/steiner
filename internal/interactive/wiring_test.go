@@ -8,7 +8,7 @@ import (
 	"time"
 
 	"github.com/luispabon/steiner/internal/config"
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/prompt"
 	"github.com/luispabon/steiner/internal/provider"
 	"github.com/luispabon/steiner/internal/tool"
@@ -26,7 +26,7 @@ func TestSessionSnapshotSinkCapturesAPIRequestEvent(t *testing.T) {
 		t.Fatal("expected no snapshot initially")
 	}
 
-	s.EventSink().Emit(output.NewAPIRequestEvent(
+	s.EventSink().Emit(evt.NewAPIRequestEvent(
 		"test-model",
 		nil, nil, nil, nil,
 		prompt.ModelTokenBudget{},
@@ -52,17 +52,17 @@ func TestSessionSnapshotSinkCapturesAPIRequestEvent(t *testing.T) {
 func TestSnapshotSinkCapturesAgentAttribution(t *testing.T) {
 	store := &SnapshotStore{}
 	sink := &snapshotSink{store: store}
-	event := output.WithAgentScope(output.NewAPIRequestEvent("model", nil, nil, nil, nil, prompt.ModelTokenBudget{}, 0, 0), "child-1")
-	event = output.WithAgentTypeScope(event, "code")
-	event = output.WithAPIRequestKind(event, output.APIRequestKindCompaction)
+	event := evt.WithAgentScope(evt.NewAPIRequestEvent("model", nil, nil, nil, nil, prompt.ModelTokenBudget{}, 0, 0), "child-1")
+	event = evt.WithAgentTypeScope(event, "code")
+	event = evt.WithAPIRequestKind(event, evt.APIRequestKindCompaction)
 	sink.Emit(event)
 
 	snapshot, ok := store.AgentSnapshot("child-1")
 	if !ok {
 		t.Fatal("expected snapshot")
 	}
-	if snapshot.AgentID != "child-1" || snapshot.AgentType != "code" || snapshot.Kind != output.APIRequestKindCompaction {
-		t.Fatalf("snapshot attribution = (%q, %q, %q), want (child-1, code, %s)", snapshot.AgentID, snapshot.AgentType, snapshot.Kind, output.APIRequestKindCompaction)
+	if snapshot.AgentID != "child-1" || snapshot.AgentType != "code" || snapshot.Kind != evt.APIRequestKindCompaction {
+		t.Fatalf("snapshot attribution = (%q, %q, %q), want (child-1, code, %s)", snapshot.AgentID, snapshot.AgentType, snapshot.Kind, evt.APIRequestKindCompaction)
 	}
 }
 
@@ -73,7 +73,7 @@ func TestSessionSnapshotSinkIgnoresNonAPIRequestEvents(t *testing.T) {
 	}
 	snaps := s.SnapshotStore()
 
-	s.EventSink().Emit(output.NewRunStartedEvent("interactive", "test-model", "", 0, 0))
+	s.EventSink().Emit(evt.NewRunStartedEvent("interactive", "test-model", "", 0, 0))
 
 	_, ok := snaps.ParentSnapshot()
 	if ok {
@@ -94,7 +94,7 @@ func TestSnapshotSinkSnapshotSurvivesCallerMutationAfterEmit(t *testing.T) {
 		Function: provider.ToolFunctionSpec{Name: "read", Parameters: map[string]any{"type": "object"}},
 	}}
 
-	sink.Emit(output.NewAPIRequestEvent("model", messages, tools, nil, nil, prompt.ModelTokenBudget{}, 0, 0))
+	sink.Emit(evt.NewAPIRequestEvent("model", messages, tools, nil, nil, prompt.ModelTokenBudget{}, 0, 0))
 
 	messages[0].Content = "mutated"
 	messages[0].ToolCalls[0].Arguments["path"] = "b.go"
@@ -129,7 +129,7 @@ func TestSnapshotSinkConcurrentEmitAndSnapshot(t *testing.T) {
 		go func(i int) {
 			defer wg.Done()
 			for j := 0; j < 50; j++ {
-				sink.Emit(output.NewAPIRequestEvent(
+				sink.Emit(evt.NewAPIRequestEvent(
 					"model",
 					[]provider.Message{{Role: provider.MessageRoleUser, Content: "hello"}},
 					nil, nil, nil, prompt.ModelTokenBudget{}, i, j,
@@ -158,8 +158,8 @@ func TestSnapshotSinkConcurrentEmitAndSnapshot(t *testing.T) {
 }
 
 func TestSessionApproverReturnsNonNil(t *testing.T) {
-	var events []output.Event
-	sink := output.SinkFunc(func(event output.Event) {
+	var events []evt.Event
+	sink := evt.SinkFunc(func(event evt.Event) {
 		events = append(events, event)
 	})
 
@@ -404,13 +404,13 @@ func TestSessionApproverRegistersBeforeRequestedEvent(t *testing.T) {
 		{
 			name:         "allow_once",
 			decision:     "allow_once",
-			wantEvent:    string(output.EventTypeApprovalAccepted),
+			wantEvent:    string(evt.EventTypeApprovalAccepted),
 			wantResponse: tool.ApprovalResponse{Allow: true, Message: "approved"},
 		},
 		{
 			name:         "deny",
 			decision:     "deny",
-			wantEvent:    string(output.EventTypeApprovalDenied),
+			wantEvent:    string(evt.EventTypeApprovalDenied),
 			wantResponse: tool.ApprovalResponse{Allow: false, Message: "denied"},
 		},
 	}
@@ -425,9 +425,9 @@ func TestSessionApproverRegistersBeforeRequestedEvent(t *testing.T) {
 			// Buffered for the two events a single request emits. The decision event
 			// is sent from the eventing goroutine, so this channel is the sync point.
 			observed := make(chan observedEvent, 2)
-			responder := s.Approver(output.SinkFunc(func(event output.Event) {
+			responder := s.Approver(evt.SinkFunc(func(event evt.Event) {
 				switch event.Type {
-				case output.EventTypeApprovalRequested:
+				case evt.EventTypeApprovalRequested:
 					observed <- observedEvent{
 						eventType: event.Type,
 						pending:   coordinator.HasPending(),
@@ -439,7 +439,7 @@ func TestSessionApproverRegistersBeforeRequestedEvent(t *testing.T) {
 						Mode:     "prompt",
 						Decision: tt.decision,
 					})
-				case output.EventTypeApprovalAccepted, output.EventTypeApprovalDenied:
+				case evt.EventTypeApprovalAccepted, evt.EventTypeApprovalDenied:
 					observed <- observedEvent{
 						eventType: event.Type,
 						pending:   coordinator.HasPending(),
@@ -472,8 +472,8 @@ func TestSessionApproverRegistersBeforeRequestedEvent(t *testing.T) {
 			}
 
 			requested := next()
-			if requested.eventType != string(output.EventTypeApprovalRequested) {
-				t.Fatalf("first event = %q, want %q", requested.eventType, output.EventTypeApprovalRequested)
+			if requested.eventType != string(evt.EventTypeApprovalRequested) {
+				t.Fatalf("first event = %q, want %q", requested.eventType, evt.EventTypeApprovalRequested)
 			}
 			if !requested.pending || requested.head == "" {
 				t.Fatalf("at requested event pending = %t, head = %q; want a pending non-empty head", requested.pending, requested.head)
@@ -515,8 +515,8 @@ func TestSessionApproverRemovesPendingBeforeDeniedEvent(t *testing.T) {
 	coordinator := s.ApprovalCoordinator()
 
 	pendingAtDenied := make(chan bool, 1)
-	responder := s.Approver(output.SinkFunc(func(event output.Event) {
-		if event.Type == output.EventTypeApprovalDenied {
+	responder := s.Approver(evt.SinkFunc(func(event evt.Event) {
+		if event.Type == evt.EventTypeApprovalDenied {
 			pendingAtDenied <- coordinator.HasPending()
 		}
 	}))
@@ -556,8 +556,8 @@ func TestSessionApproverRemovesPendingBeforeDeniedEvent(t *testing.T) {
 // TestApprovalResponderNilCoordinatorEmitsRequestedThenDenied keeps the
 // unavailable-coordinator decision and its event pair unchanged.
 func TestApprovalResponderNilCoordinatorEmitsRequestedThenDenied(t *testing.T) {
-	var events []output.Event
-	responder := newApprovalResponder(nil, output.SinkFunc(func(event output.Event) {
+	var events []evt.Event
+	responder := newApprovalResponder(nil, evt.SinkFunc(func(event evt.Event) {
 		events = append(events, event)
 	}))
 
@@ -575,7 +575,7 @@ func TestApprovalResponderNilCoordinatorEmitsRequestedThenDenied(t *testing.T) {
 	if got, want := <-responseCh, (tool.ApprovalResponse{Allow: false, Message: "approval UI is unavailable"}); got != want {
 		t.Fatalf("response = %#v, want %#v", got, want)
 	}
-	if len(events) != 2 || events[0].Type != output.EventTypeApprovalRequested || events[1].Type != output.EventTypeApprovalDenied {
+	if len(events) != 2 || events[0].Type != evt.EventTypeApprovalRequested || events[1].Type != evt.EventTypeApprovalDenied {
 		t.Fatalf("events = %#v, want requested then denied approval events", events)
 	}
 }
@@ -585,8 +585,8 @@ func TestApprovalResponderNilCoordinatorEmitsRequestedThenDenied(t *testing.T) {
 func TestApprovalResponderCachedGrantSkipsRegistration(t *testing.T) {
 	coordinator := &ApprovalCoordinator{}
 	var pendingAtRequested []bool
-	responder := newApprovalResponder(coordinator, output.SinkFunc(func(event output.Event) {
-		if event.Type == output.EventTypeApprovalRequested {
+	responder := newApprovalResponder(coordinator, evt.SinkFunc(func(event evt.Event) {
+		if event.Type == evt.EventTypeApprovalRequested {
 			pendingAtRequested = append(pendingAtRequested, coordinator.HasPending())
 		}
 	}))
@@ -777,8 +777,8 @@ func TestApprovalResponderNoPersistAlwaysAllowIsOneTime(t *testing.T) {
 
 func TestWorkflowHandoffResponderAcceptsDecision(t *testing.T) {
 	coordinator := &WorkflowHandoffCoordinator{}
-	var events []output.Event
-	responder := newWorkflowHandoffResponder(coordinator, output.SinkFunc(func(event output.Event) {
+	var events []evt.Event
+	responder := newWorkflowHandoffResponder(coordinator, evt.SinkFunc(func(event evt.Event) {
 		events = append(events, event)
 	}), nil)
 
@@ -807,18 +807,18 @@ func TestWorkflowHandoffResponderAcceptsDecision(t *testing.T) {
 	if !got.response.Accepted {
 		t.Fatal("Accepted = false, want true")
 	}
-	if len(events) != 2 || events[0].Type != output.EventTypeWorkflowHandoffRequested || events[1].Type != output.EventTypeWorkflowHandoffAccepted {
+	if len(events) != 2 || events[0].Type != evt.EventTypeWorkflowHandoffRequested || events[1].Type != evt.EventTypeWorkflowHandoffAccepted {
 		t.Fatalf("events = %#v, want requested then accepted handoff events", events)
 	}
 }
 
 func TestWorkflowHandoffResponderRegistersPendingBeforeRequestedEvent(t *testing.T) {
 	coordinator := &WorkflowHandoffCoordinator{}
-	var events []output.Event
+	var events []evt.Event
 	pendingObserved := make(chan bool, 1)
-	responder := newWorkflowHandoffResponder(coordinator, output.SinkFunc(func(event output.Event) {
+	responder := newWorkflowHandoffResponder(coordinator, evt.SinkFunc(func(event evt.Event) {
 		events = append(events, event)
-		if event.Type == output.EventTypeWorkflowHandoffRequested {
+		if event.Type == evt.EventTypeWorkflowHandoffRequested {
 			pendingObserved <- coordinator.HasPending()
 			coordinator.Submit(SubmitWorkflowHandoff{Decision: "accept"})
 		}
@@ -858,18 +858,18 @@ func TestWorkflowHandoffResponderRegistersPendingBeforeRequestedEvent(t *testing
 	if len(events) != 2 {
 		t.Fatalf("events len = %d, want 2", len(events))
 	}
-	if events[0].Type != output.EventTypeWorkflowHandoffRequested {
-		t.Fatalf("events[0].Type = %q, want %q", events[0].Type, output.EventTypeWorkflowHandoffRequested)
+	if events[0].Type != evt.EventTypeWorkflowHandoffRequested {
+		t.Fatalf("events[0].Type = %q, want %q", events[0].Type, evt.EventTypeWorkflowHandoffRequested)
 	}
-	if events[1].Type != output.EventTypeWorkflowHandoffAccepted {
-		t.Fatalf("events[1].Type = %q, want %q", events[1].Type, output.EventTypeWorkflowHandoffAccepted)
+	if events[1].Type != evt.EventTypeWorkflowHandoffAccepted {
+		t.Fatalf("events[1].Type = %q, want %q", events[1].Type, evt.EventTypeWorkflowHandoffAccepted)
 	}
 }
 
 func TestWorkflowHandoffResponderDeclinesDecision(t *testing.T) {
 	coordinator := &WorkflowHandoffCoordinator{}
-	var events []output.Event
-	responder := newWorkflowHandoffResponder(coordinator, output.SinkFunc(func(event output.Event) {
+	var events []evt.Event
+	responder := newWorkflowHandoffResponder(coordinator, evt.SinkFunc(func(event evt.Event) {
 		events = append(events, event)
 	}), nil)
 
@@ -898,14 +898,14 @@ func TestWorkflowHandoffResponderDeclinesDecision(t *testing.T) {
 	if got.response.Accepted {
 		t.Fatal("Accepted = true, want false")
 	}
-	if len(events) != 2 || events[0].Type != output.EventTypeWorkflowHandoffRequested || events[1].Type != output.EventTypeWorkflowHandoffDeclined {
+	if len(events) != 2 || events[0].Type != evt.EventTypeWorkflowHandoffRequested || events[1].Type != evt.EventTypeWorkflowHandoffDeclined {
 		t.Fatalf("events = %#v, want requested then declined handoff events", events)
 	}
 }
 
 func TestWorkflowHandoffResponderAcceptanceFlipsSessionModeToBuild(t *testing.T) {
 	coordinator := &WorkflowHandoffCoordinator{}
-	var events []output.Event
+	var events []evt.Event
 
 	deps := Dependencies{
 		Config: config.Config{
@@ -922,7 +922,7 @@ func TestWorkflowHandoffResponderAcceptanceFlipsSessionModeToBuild(t *testing.T)
 		t.Fatalf("initial Mode() = %q, want %q", got, want)
 	}
 
-	responder := newWorkflowHandoffResponder(coordinator, output.SinkFunc(func(event output.Event) {
+	responder := newWorkflowHandoffResponder(coordinator, evt.SinkFunc(func(event evt.Event) {
 		events = append(events, event)
 	}), s)
 

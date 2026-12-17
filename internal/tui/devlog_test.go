@@ -9,7 +9,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/luispabon/steiner/internal/diagnostics"
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 )
 
 // fakeDevLogSink records every write. It reports the internal stream as
@@ -157,13 +157,13 @@ func TestRecordDevLogUnseenCappedAtRingSize(t *testing.T) {
 func TestRecordDevLogDroppedDuringReplay(t *testing.T) {
 	t.Parallel()
 	m := newModel(Config{}, nil)
-	m.applyEvent(output.Event{Type: output.EventTypeReplayStarted})
+	m.applyEvent(evt.Event{Type: evt.EventTypeReplayStarted})
 	m.recordDevLog(devLogParams{Severity: devLogError, Message: "replayed"})
 	if n := len(m.devLog.entries); n != 0 {
 		t.Fatalf("entries during replay = %d, want 0", n)
 	}
 
-	m.applyEvent(output.Event{Type: output.EventTypeReplayFinished})
+	m.applyEvent(evt.Event{Type: evt.EventTypeReplayFinished})
 	m.recordDevLog(devLogParams{Severity: devLogError, Message: "live"})
 	if n := len(m.devLog.entries); n != 1 {
 		t.Errorf("entries after replay = %d, want 1", n)

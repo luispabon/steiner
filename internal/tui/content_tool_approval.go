@@ -8,7 +8,7 @@ import (
 
 	"charm.land/lipgloss/v2"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/toolpreview"
 	"github.com/luispabon/steiner/internal/tui/theme"
 )
 
@@ -111,7 +111,7 @@ const approvalNoPersistWarning = "One-time retry: the whole command runs again a
 // If the preview is JSON, each key is rendered bold followed by its value.
 // Otherwise, the raw text is shown muted with 1-line padding above and below.
 func (b *contentBuffer) renderApprovalPreview(raw string, width int) string {
-	raw = strings.TrimSpace(output.SanitizeDisplayText(raw))
+	raw = strings.TrimSpace(toolpreview.SanitizeDisplayText(raw))
 	if raw == "" {
 		return b.styles.FgMute.Render("no preview available")
 	}

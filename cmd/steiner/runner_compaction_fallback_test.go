@@ -9,7 +9,7 @@ import (
 
 	"github.com/luispabon/steiner/internal/config"
 	"github.com/luispabon/steiner/internal/delegation"
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/provider"
 	"github.com/luispabon/steiner/internal/tool"
 )
@@ -367,7 +367,7 @@ func TestBuildRunRequestCompactionFallbackUsesCapturedSessionAndCacheScope(t *te
 func TestWireInteractiveRunnerInstallsCompactionFallbackMemo(t *testing.T) {
 	newRunner := func(t *testing.T) cliRunner {
 		t.Helper()
-		rt := cliRuntime{events: output.NoopSink{}, workDir: t.TempDir(), homeDir: t.TempDir()}
+		rt := cliRuntime{events: evt.NoopSink{}, workDir: t.TempDir(), homeDir: t.TempDir()}
 		sess, err := buildInteractiveSession(rt)
 		if err != nil {
 			t.Fatalf("buildInteractiveSession() error = %v", err)

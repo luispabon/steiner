@@ -7,7 +7,7 @@ import (
 	"slices"
 	"sync"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 )
 
 // ConversationDriver is the single writer of a conversation. One loop
@@ -68,7 +68,7 @@ type ConversationDriver struct {
 
 	lastEmitted   driverStateKey
 	emitted       bool
-	pendingEvents []output.Event
+	pendingEvents []evt.Event
 	changed       chan struct{}
 	emitMu        sync.Mutex
 
@@ -217,7 +217,7 @@ func (d *ConversationDriver) startRunLocked(ctx context.Context, between bool, p
 		if err := d.saveRequiredImageDelivery(ctx, d.withDelegationState(snap)); err != nil {
 			cancel()
 			d.mu.Lock()
-			d.warnLocked(output.ConversationWarningKindSave, fmt.Sprintf("save conversation before image delivery: %v", err))
+			d.warnLocked(evt.ConversationWarningKindSave, fmt.Sprintf("save conversation before image delivery: %v", err))
 			d.abortPendingImageDeliveryLocked(fmt.Errorf("save conversation before image delivery: %w", err))
 			d.settleLocked()
 			d.stopDrainBlocked = false
@@ -259,14 +259,14 @@ func (d *ConversationDriver) announceConsumedLocked(result drainResult) {
 		// The host tracks this submission, so acknowledge it now that the
 		// prompt is consumed. Untracked prompts render on submit instead, and
 		// the driver knows no UI mode, so these events omit it.
-		d.pendingEvents = append(d.pendingEvents,
-			output.NewUserInputEventWithSubmission(prompt.Text, "", outputImageBlocks(prompt.Images), prompt.ID))
+		d.pendingEvents = append(d.pendingEvents, evt.
+			NewUserInputEventWithSubmission(prompt.Text, "", outputImageBlocks(prompt.Images), prompt.ID))
 	}
 	if result.steer.Text != "" || len(result.steerIDs) > 0 {
 		// A steer that starts a sequence never passes the runner's boundary
 		// drain, so announce it here for the UI to render.
-		d.pendingEvents = append(d.pendingEvents,
-			output.NewSteerReceivedEventWithSubmissions(result.steer.Text, outputImageBlocks(result.steer.Images), result.steerIDs))
+		d.pendingEvents = append(d.pendingEvents, evt.
+			NewSteerReceivedEventWithSubmissions(result.steer.Text, outputImageBlocks(result.steer.Images), result.steerIDs))
 	}
 }
 
@@ -281,15 +281,15 @@ func (d *ConversationDriver) announceQuietConsumedLocked(result drainResult) boo
 			continue
 		}
 		correlated = true
-		d.pendingEvents = append(d.pendingEvents,
-			output.NewUserInputEventWithSubmission(prompt.Text, "", outputImageBlocks(prompt.Images), prompt.ID))
+		d.pendingEvents = append(d.pendingEvents, evt.
+			NewUserInputEventWithSubmission(prompt.Text, "", outputImageBlocks(prompt.Images), prompt.ID))
 	}
 	if len(result.steerIDs) > 0 {
 		// One event carries the whole merged steer text, tracked and untracked
 		// items alike, so a mixed quiet batch is not rendered twice.
 		correlated = true
-		d.pendingEvents = append(d.pendingEvents,
-			output.NewSteerReceivedEventWithSubmissions(result.steer.Text, outputImageBlocks(result.steer.Images), result.steerIDs))
+		d.pendingEvents = append(d.pendingEvents, evt.
+			NewSteerReceivedEventWithSubmissions(result.steer.Text, outputImageBlocks(result.steer.Images), result.steerIDs))
 	}
 	return correlated
 }
@@ -373,7 +373,7 @@ func (d *ConversationDriver) finish(ctx context.Context, out DriverRunOutput, er
 	// successful main call may have happened before the error.
 	d.lastMainRequest = CarryLastMainRequest(d.lastMainRequest, out.LastMainRequest, err)
 	if err != nil && !errors.Is(err, context.Canceled) {
-		d.warnLocked(output.ConversationWarningKindRun, fmt.Sprintf("run failed: %v", err))
+		d.warnLocked(evt.ConversationWarningKindRun, fmt.Sprintf("run failed: %v", err))
 	}
 	d.recordRunLocked(out)
 	if d.closing || d.held || !d.wakeReadyLocked() {
@@ -441,7 +441,7 @@ func (d *ConversationDriver) save(ctx context.Context, snap DriverSnapshot) {
 	}
 	if err := d.opts.Save(ctx, snap); err != nil {
 		d.mu.Lock()
-		d.warnLocked(output.ConversationWarningKindSave, fmt.Sprintf("save conversation: %v", err))
+		d.warnLocked(evt.ConversationWarningKindSave, fmt.Sprintf("save conversation: %v", err))
 		d.unlockEmit()
 	}
 }
@@ -473,7 +473,7 @@ func (d *ConversationDriver) compact(ctx context.Context) bool {
 			}
 		}
 	case !errors.Is(err, context.Canceled):
-		d.warnLocked(output.ConversationWarningKindCompact, fmt.Sprintf("compact conversation: %v", err))
+		d.warnLocked(evt.ConversationWarningKindCompact, fmt.Sprintf("compact conversation: %v", err))
 	}
 	d.saveAndUnlock(ctx, true)
 	if request.done != nil {

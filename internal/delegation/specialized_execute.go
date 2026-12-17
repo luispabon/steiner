@@ -7,7 +7,7 @@ import (
 	"sync/atomic"
 
 	"github.com/luispabon/steiner/internal/agent"
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/provider"
 	"github.com/luispabon/steiner/internal/tool"
 )
@@ -16,7 +16,7 @@ import (
 // fixed sink. WithEventSink returns a copy whose sink is wrapped by wrap; the
 // receiver must not be mutated.
 type EventSinkScoper interface {
-	WithEventSink(wrap func(output.EventSink) output.EventSink) provider.Provider
+	WithEventSink(wrap func(evt.EventSink) evt.EventSink) provider.Provider
 }
 
 // scopeProviderEvents returns a provider whose events carry the child agent
@@ -26,7 +26,7 @@ func scopeProviderEvents(p provider.Provider, agentID string, agentType AgentTyp
 	if !ok || agentID == "" {
 		return p
 	}
-	return scoper.WithEventSink(func(sink output.EventSink) output.EventSink {
+	return scoper.WithEventSink(func(sink evt.EventSink) evt.EventSink {
 		return withAgentScope(agentID, agentType, sink)
 	})
 }

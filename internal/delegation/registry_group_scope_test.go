@@ -10,7 +10,7 @@ import (
 
 	"github.com/luispabon/steiner/internal/agent"
 	"github.com/luispabon/steiner/internal/config"
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/provider"
 	"github.com/luispabon/steiner/internal/tool"
 )
@@ -44,7 +44,7 @@ func registryGroupScopeDeps(t *testing.T, supervisor *Supervisor, scope string) 
 		BaseRegistry:  tool.NewRegistry(),
 		SubAgentCfg:   config.SubAgentConfig{Enabled: true, MaxParallel: 2, MaxTurns: 1, MaxTokens: 32, MaxFollowUps: 4},
 		Provider:      prov,
-		Events:        output.NoopSink{},
+		Events:        evt.NoopSink{},
 		WorkDir:       t.TempDir(),
 		HomeDir:       t.TempDir(),
 		ResolvedModel: provider.ResolvedModel{Alias: "default", ProviderAlias: "test", EffectiveProviderType: config.ProviderTypeOpenAICompat},

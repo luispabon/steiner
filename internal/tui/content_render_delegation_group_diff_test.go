@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 )
 
 // groupDiffStep applies one scripted event or state change to the model.
@@ -43,8 +43,8 @@ func pinSegmentTimestamps(m *Model) *Model {
 // the reference transcript without paying for five more markdown messages.
 func appendStandaloneCompletedDelegation(m *Model, agentID string) *Model {
 	occ := agentOcc(agentID)
-	m = updateModelDirect(m, runtimeEventMsg{Event: output.NewDelegationStartedEvent(occ, "investigate "+agentID, "", "")})
-	return updateModelDirect(m, runtimeEventMsg{Event: output.NewDelegationCompleteEvent(output.DelegationCompleteParams{
+	m = updateModelDirect(m, runtimeEventMsg{Event: evt.NewDelegationStartedEvent(occ, "investigate "+agentID, "", "")})
+	return updateModelDirect(m, runtimeEventMsg{Event: evt.NewDelegationCompleteEvent(evt.DelegationCompleteParams{
 		DelegationOccurrence: occ, Status: "complete", TurnCount: 3, TokenCount: 900, ToolCallCount: 4,
 		Output: "finding about the module",
 	})})
@@ -55,7 +55,7 @@ func appendStandaloneCompletedDelegation(m *Model, agentID string) *Model {
 // label. Each step is replayed from scratch to build the reference render.
 func groupDiffScript() []groupDiffStep {
 	complete := func(m *Model, callID, agentID, status string) *Model {
-		return updateModelDirect(m, runtimeEventMsg{Event: output.NewDelegationCompleteEvent(output.DelegationCompleteParams{
+		return updateModelDirect(m, runtimeEventMsg{Event: evt.NewDelegationCompleteEvent(evt.DelegationCompleteParams{
 			DelegationOccurrence: callOcc(callID, agentID), Status: status, TurnCount: 3, TokenCount: 900, ToolCallCount: 4,
 			Output: "finding about the module",
 		})})
@@ -121,11 +121,11 @@ func groupDiffScript() []groupDiffStep {
 		}},
 		{"late label child", func(m *Model) *Model {
 			callID := "call_child-4"
-			m = updateModelDirect(m, runtimeEventMsg{Event: output.NewToolCallStartedEvent(1, "sub_agent", callID, subAgentArgs(""))})
-			return updateModelDirect(m, runtimeEventMsg{Event: output.WithAgentScope(output.NewDelegationStartedEvent(callOcc(callID, "child-4"), "explore part child-4", "", "explore"), "child-4")})
+			m = updateModelDirect(m, runtimeEventMsg{Event: evt.NewToolCallStartedEvent(1, "sub_agent", callID, subAgentArgs(""))})
+			return updateModelDirect(m, runtimeEventMsg{Event: evt.WithAgentScope(evt.NewDelegationStartedEvent(callOcc(callID, "child-4"), "explore part child-4", "", "explore"), "child-4")})
 		}},
 		{"late label bind", func(m *Model) *Model {
-			return updateModelDirect(m, runtimeEventMsg{Event: output.NewDelegationAcceptedEvent(callOcc("call_child-4", "child-4"), mixedGroupName)})
+			return updateModelDirect(m, runtimeEventMsg{Event: evt.NewDelegationAcceptedEvent(callOcc("call_child-4", "child-4"), mixedGroupName)})
 		}},
 	}
 }

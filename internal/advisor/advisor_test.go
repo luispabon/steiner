@@ -10,7 +10,7 @@ import (
 	"github.com/luispabon/steiner/internal/agent"
 	"github.com/luispabon/steiner/internal/config"
 	"github.com/luispabon/steiner/internal/diagnostics"
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/provider"
 	"github.com/luispabon/steiner/internal/usagestats"
 )
@@ -328,7 +328,7 @@ func TestAdviseWithReasoningEmitsThinkingChunks(t *testing.T) {
 
 	var gotThinking []string
 	for _, e := range sink.events {
-		if p, ok := e.Payload.(output.ThinkingChunkEvent); ok {
+		if p, ok := e.Payload.(evt.ThinkingChunkEvent); ok {
 			gotThinking = append(gotThinking, p.Content)
 		}
 	}
@@ -620,7 +620,7 @@ func TestAdvisorCompleteEventCarriesCacheTokenCounts(t *testing.T) {
 		t.Fatalf("handler() error = %v", err)
 	}
 
-	completed, ok := sink.events[1].Payload.(output.AdvisorCompleteEvent)
+	completed, ok := sink.events[1].Payload.(evt.AdvisorCompleteEvent)
 	if !ok {
 		t.Fatalf("event[1] payload = %T, want AdvisorCompleteEvent", sink.events[1].Payload)
 	}

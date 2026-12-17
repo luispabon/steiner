@@ -4,7 +4,7 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 )
 
 // scopedChildBuffer builds an empty buffer that records delegation thinking.
@@ -39,12 +39,12 @@ func TestAppendEventScopedChildThinkingBetweenChunksDuplicateFinalSuppressed(t *
 	t.Parallel()
 	buffer := scopedChildBuffer()
 
-	buffer.AppendEvent(output.NewDelegationStartedEvent(agentOcc("child-1"), "do work", "", ""))
-	buffer.AppendEvent(output.WithAgentScope(output.NewThinkingChunkEventWithSource(1, "considering ", output.ChunkSourceAssistant), "child-1"))
-	buffer.AppendEvent(output.WithAgentScope(output.NewAssistantChunkEventWithSource(1, "hello", output.ChunkSourceAssistant), "child-1"))
-	buffer.AppendEvent(output.WithAgentScope(output.NewThinkingChunkEventWithSource(1, "more", output.ChunkSourceAssistant), "child-1"))
-	buffer.AppendEvent(output.WithAgentScope(output.NewAssistantChunkEventWithSource(1, " world", output.ChunkSourceAssistant), "child-1"))
-	buffer.AppendEvent(output.WithAgentScope(output.NewAssistantMessageEvent(1, "assistant", "hello world"), "child-1"))
+	buffer.AppendEvent(evt.NewDelegationStartedEvent(agentOcc("child-1"), "do work", "", ""))
+	buffer.AppendEvent(evt.WithAgentScope(evt.NewThinkingChunkEventWithSource(1, "considering ", evt.ChunkSourceAssistant), "child-1"))
+	buffer.AppendEvent(evt.WithAgentScope(evt.NewAssistantChunkEventWithSource(1, "hello", evt.ChunkSourceAssistant), "child-1"))
+	buffer.AppendEvent(evt.WithAgentScope(evt.NewThinkingChunkEventWithSource(1, "more", evt.ChunkSourceAssistant), "child-1"))
+	buffer.AppendEvent(evt.WithAgentScope(evt.NewAssistantChunkEventWithSource(1, " world", evt.ChunkSourceAssistant), "child-1"))
+	buffer.AppendEvent(evt.WithAgentScope(evt.NewAssistantMessageEvent(1, "assistant", "hello world"), "child-1"))
 
 	dd := buffer.segments[0].delegData
 	if dd == nil {
@@ -74,13 +74,13 @@ func TestAppendEventScopedChildDuplicateFinalSuppressionResetsPerTurn(t *testing
 	t.Parallel()
 	buffer := scopedChildBuffer()
 
-	buffer.AppendEvent(output.NewDelegationStartedEvent(agentOcc("child-1"), "do work", "", ""))
-	buffer.AppendEvent(output.WithAgentScope(output.NewAssistantChunkEventWithSource(1, "one", output.ChunkSourceAssistant), "child-1"))
-	buffer.AppendEvent(output.WithAgentScope(output.NewThinkingChunkEventWithSource(1, "plan one", output.ChunkSourceAssistant), "child-1"))
-	buffer.AppendEvent(output.WithAgentScope(output.NewAssistantMessageEvent(1, "assistant", "one"), "child-1"))
-	buffer.AppendEvent(output.WithAgentScope(output.NewAssistantChunkEventWithSource(2, "two", output.ChunkSourceAssistant), "child-1"))
-	buffer.AppendEvent(output.WithAgentScope(output.NewThinkingChunkEventWithSource(2, "plan two", output.ChunkSourceAssistant), "child-1"))
-	buffer.AppendEvent(output.WithAgentScope(output.NewAssistantMessageEvent(2, "assistant", "two"), "child-1"))
+	buffer.AppendEvent(evt.NewDelegationStartedEvent(agentOcc("child-1"), "do work", "", ""))
+	buffer.AppendEvent(evt.WithAgentScope(evt.NewAssistantChunkEventWithSource(1, "one", evt.ChunkSourceAssistant), "child-1"))
+	buffer.AppendEvent(evt.WithAgentScope(evt.NewThinkingChunkEventWithSource(1, "plan one", evt.ChunkSourceAssistant), "child-1"))
+	buffer.AppendEvent(evt.WithAgentScope(evt.NewAssistantMessageEvent(1, "assistant", "one"), "child-1"))
+	buffer.AppendEvent(evt.WithAgentScope(evt.NewAssistantChunkEventWithSource(2, "two", evt.ChunkSourceAssistant), "child-1"))
+	buffer.AppendEvent(evt.WithAgentScope(evt.NewThinkingChunkEventWithSource(2, "plan two", evt.ChunkSourceAssistant), "child-1"))
+	buffer.AppendEvent(evt.WithAgentScope(evt.NewAssistantMessageEvent(2, "assistant", "two"), "child-1"))
 
 	dd := buffer.segments[0].delegData
 	if dd == nil {
@@ -121,11 +121,11 @@ func TestAppendEventScopedChildFinalMessageWithoutStreamedChunksAppends(t *testi
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			buffer := scopedChildBuffer()
-			buffer.AppendEvent(output.NewDelegationStartedEvent(agentOcc("child-1"), "do work", "", ""))
+			buffer.AppendEvent(evt.NewDelegationStartedEvent(agentOcc("child-1"), "do work", "", ""))
 			if tc.thinking != "" {
-				buffer.AppendEvent(output.WithAgentScope(output.NewThinkingChunkEventWithSource(1, tc.thinking, output.ChunkSourceAssistant), "child-1"))
+				buffer.AppendEvent(evt.WithAgentScope(evt.NewThinkingChunkEventWithSource(1, tc.thinking, evt.ChunkSourceAssistant), "child-1"))
 			}
-			buffer.AppendEvent(output.WithAgentScope(output.NewAssistantMessageEvent(1, "assistant", tc.final), "child-1"))
+			buffer.AppendEvent(evt.WithAgentScope(evt.NewAssistantMessageEvent(1, "assistant", tc.final), "child-1"))
 
 			dd := buffer.segments[0].delegData
 			if dd == nil {
@@ -150,10 +150,10 @@ func TestAppendEventScopedChildDuplicateFinalSuppressedAcrossWhitespace(t *testi
 	t.Parallel()
 	buffer := scopedChildBuffer()
 
-	buffer.AppendEvent(output.NewDelegationStartedEvent(agentOcc("child-1"), "do work", "", ""))
-	buffer.AppendEvent(output.WithAgentScope(output.NewAssistantChunkEventWithSource(1, "hello\n", output.ChunkSourceAssistant), "child-1"))
-	buffer.AppendEvent(output.WithAgentScope(output.NewAssistantChunkEventWithSource(1, "  world", output.ChunkSourceAssistant), "child-1"))
-	buffer.AppendEvent(output.WithAgentScope(output.NewAssistantMessageEvent(1, "assistant", " hello   world\n"), "child-1"))
+	buffer.AppendEvent(evt.NewDelegationStartedEvent(agentOcc("child-1"), "do work", "", ""))
+	buffer.AppendEvent(evt.WithAgentScope(evt.NewAssistantChunkEventWithSource(1, "hello\n", evt.ChunkSourceAssistant), "child-1"))
+	buffer.AppendEvent(evt.WithAgentScope(evt.NewAssistantChunkEventWithSource(1, "  world", evt.ChunkSourceAssistant), "child-1"))
+	buffer.AppendEvent(evt.WithAgentScope(evt.NewAssistantMessageEvent(1, "assistant", " hello   world\n"), "child-1"))
 
 	dd := buffer.segments[0].delegData
 	if dd == nil {
@@ -172,14 +172,14 @@ func TestAppendEventScopedChildDuplicateFinalSuppressionIsolatedPerChild(t *test
 	t.Parallel()
 	buffer := scopedChildBuffer()
 
-	buffer.AppendEvent(output.NewDelegationStartedEvent(agentOcc("child-1"), "first task", "", ""))
-	buffer.AppendEvent(output.NewDelegationStartedEvent(agentOcc("child-2"), "second task", "", ""))
+	buffer.AppendEvent(evt.NewDelegationStartedEvent(agentOcc("child-1"), "first task", "", ""))
+	buffer.AppendEvent(evt.NewDelegationStartedEvent(agentOcc("child-2"), "second task", "", ""))
 	// Only child-1 streams assistant text.
-	buffer.AppendEvent(output.WithAgentScope(output.NewAssistantChunkEventWithSource(1, "shared", output.ChunkSourceAssistant), "child-1"))
+	buffer.AppendEvent(evt.WithAgentScope(evt.NewAssistantChunkEventWithSource(1, "shared", evt.ChunkSourceAssistant), "child-1"))
 	// child-2 finalizes with the same text but never streamed it: must be appended.
-	buffer.AppendEvent(output.WithAgentScope(output.NewAssistantMessageEvent(1, "assistant", "shared"), "child-2"))
+	buffer.AppendEvent(evt.WithAgentScope(evt.NewAssistantMessageEvent(1, "assistant", "shared"), "child-2"))
 	// child-1 finalizes with the text it streamed: must be suppressed.
-	buffer.AppendEvent(output.WithAgentScope(output.NewAssistantMessageEvent(1, "assistant", "shared"), "child-1"))
+	buffer.AppendEvent(evt.WithAgentScope(evt.NewAssistantMessageEvent(1, "assistant", "shared"), "child-1"))
 
 	child1, ok := buffer.findDelegation("child-1")
 	if !ok || child1.dd == nil {

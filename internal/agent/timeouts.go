@@ -9,7 +9,7 @@ import (
 	"runtime/debug"
 	"time"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/provider"
 )
 
@@ -58,8 +58,8 @@ func (p *turnProgressor) limitTimeout(ctx context.Context) time.Duration {
 func (p *turnProgressor) recoverToolPanic(turn int, call provider.ToolCall, r any) error {
 	stack := debug.Stack()
 	slog.Error("tool panicked", "turn", turn, "tool", call.Name, "call_id", call.ID, "panic", fmt.Sprint(r), "stack", string(stack))
-	emitEvent(p.request.Events, output.NewProviderDiagnosticEvent(output.ProviderDiagnosticEvent{
-		Kind:     output.DiagnosticKindToolPanic,
+	emitEvent(p.request.Events, evt.NewProviderDiagnosticEvent(evt.ProviderDiagnosticEvent{
+		Kind:     evt.DiagnosticKindToolPanic,
 		Turn:     turn,
 		Severity: "error",
 		Message:  fmt.Sprintf("tool %q panicked: %v\n%s", call.Name, r, stack),

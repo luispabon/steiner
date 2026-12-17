@@ -3,7 +3,7 @@ package tui
 import (
 	"fmt"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 )
 
 // applyApprovalEvent opens the approval prompt for a requested tool call and
@@ -12,7 +12,7 @@ import (
 // leaves a still-pending head in place. The tray identity is the request ID
 // carried by the event, so a decision can only resolve the request that
 // produced it.
-func (m *Model) applyApprovalEvent(event output.Event, payload output.ApprovalEvent) {
+func (m *Model) applyApprovalEvent(event evt.Event, payload evt.ApprovalEvent) {
 	identity := payload.RequestID
 	// An event without a request ID cannot be tied to a coordinator
 	// registration, so it never prompts, clears the tray, or promotes.
@@ -20,7 +20,7 @@ func (m *Model) applyApprovalEvent(event output.Event, payload output.ApprovalEv
 		return
 	}
 	switch event.Type {
-	case output.EventTypeApprovalRequested:
+	case evt.EventTypeApprovalRequested:
 		// Content retains every request. The tray only prompts the FIFO head,
 		// so cached grants that never registered stay silent.
 		if !m.approval.active && m.approvalRequestPromptable(identity) {
@@ -47,7 +47,7 @@ func (m *Model) applyApprovalEvent(event output.Event, payload output.ApprovalEv
 			m.syncApprovalSelection(m.approval.selectedAction)
 			m.notifyBlocking(fmt.Sprintf("Tool approval required: %s", payload.Tool))
 		}
-	case output.EventTypeApprovalAccepted, output.EventTypeApprovalDenied:
+	case evt.EventTypeApprovalAccepted, evt.EventTypeApprovalDenied:
 		// The decision can be the first event carrying the outside paths, so
 		// they land on the card before any early return.
 		applyApprovalDecisionPaths(&m.content, identity, payload.DeniedPaths, payload.DeniedPathCount)

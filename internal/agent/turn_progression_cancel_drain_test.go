@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/prompt"
 	"github.com/luispabon/steiner/internal/tool/builtin"
 )
@@ -22,13 +22,13 @@ func TestExecuteToolCalls_CancelWhileBlockedOnAcquire(t *testing.T) {
 		<-ctx.Done()
 		return "ok-" + name, nil
 	}}
-	var events []output.Event
+	var events []evt.Event
 	var eventsMu sync.Mutex
 	p := newTurnProgressor(RunRequest{
 		Executor:         executor,
 		ParallelClassOf:  func(string) ParallelClass { return ParallelClassTool },
 		MaxParallelTools: 2,
-		Events: output.SinkFunc(func(event output.Event) {
+		Events: evt.SinkFunc(func(event evt.Event) {
 			eventsMu.Lock()
 			events = append(events, event)
 			eventsMu.Unlock()
@@ -58,7 +58,7 @@ func TestExecuteToolCalls_CancelWhileBlockedOnAcquire(t *testing.T) {
 		t.Fatalf("lineage tool messages = %#v, want all calls in order", got)
 	}
 	eventsMu.Lock()
-	eventsCopy := append([]output.Event(nil), events...)
+	eventsCopy := append([]evt.Event(nil), events...)
 	eventsMu.Unlock()
 	assertCancelDrainEvents(t, eventsCopy, []string{"a", "b"}, "c")
 }
@@ -99,11 +99,11 @@ func TestExecuteToolCalls_SerialFirstCallCancelsKeepsTailPaired(t *testing.T) {
 		return "value-" + name, nil
 	}}
 	ctx = context.WithValue(ctx, cancelContextKey{}, cancel)
-	var events []output.Event
+	var events []evt.Event
 	p := newTurnProgressor(RunRequest{
 		Executor:         executor,
 		MaxParallelTools: 1,
-		Events:           output.SinkFunc(func(event output.Event) { events = append(events, event) }),
+		Events:           evt.SinkFunc(func(event evt.Event) { events = append(events, event) }),
 	}, prompt.AssemblyOptions{}, nil)
 
 	outcome := p.executeToolCalls(ctx, cancelDrainState("a", "b"), parallelCalls("a", "b"))
@@ -128,7 +128,7 @@ func TestExecuteToolCalls_ParallelBatchCancelWithNonEligibleTail(t *testing.T) {
 		<-ctx.Done()
 		return "value-" + name, nil
 	}}
-	var events []output.Event
+	var events []evt.Event
 	p := newTurnProgressor(RunRequest{
 		Executor: executor,
 		ParallelClassOf: func(name string) ParallelClass {
@@ -138,7 +138,7 @@ func TestExecuteToolCalls_ParallelBatchCancelWithNonEligibleTail(t *testing.T) {
 			return ParallelClassNone
 		},
 		MaxParallelTools: 2,
-		Events:           output.SinkFunc(func(event output.Event) { events = append(events, event) }),
+		Events:           evt.SinkFunc(func(event evt.Event) { events = append(events, event) }),
 	}, prompt.AssemblyOptions{}, nil)
 	done := make(chan turnOutcome, 1)
 	go func() {
@@ -297,10 +297,10 @@ func cancelDrainToolMessages(messages []Message) []Message {
 	return tools
 }
 
-func countStopEvents(events []output.Event) int {
+func countStopEvents(events []evt.Event) int {
 	count := 0
 	for _, event := range events {
-		if event.Type == output.EventTypeStopReason {
+		if event.Type == evt.EventTypeStopReason {
 			count++
 		}
 	}
@@ -330,20 +330,20 @@ func assertCancelledDrain(t *testing.T, outcome turnOutcome, callIDs []string) {
 	}
 }
 
-func assertCancelDrainEvents(t *testing.T, events []output.Event, launched []string, absent string) {
+func assertCancelDrainEvents(t *testing.T, events []evt.Event, launched []string, absent string) {
 	t.Helper()
 	started := map[string]int{}
 	finished := map[string]int{}
 	for _, event := range events {
 		switch event.Type {
-		case output.EventTypeToolCallStarted:
-			payload, ok := event.Payload.(output.ToolCallStartedEvent)
+		case evt.EventTypeToolCallStarted:
+			payload, ok := event.Payload.(evt.ToolCallStartedEvent)
 			if !ok {
 				t.Fatalf("started payload = %#v, want ToolCallStartedEvent", event.Payload)
 			}
 			started[payload.CallID]++
-		case output.EventTypeToolCallFinished:
-			payload, ok := event.Payload.(output.ToolCallFinishedEvent)
+		case evt.EventTypeToolCallFinished:
+			payload, ok := event.Payload.(evt.ToolCallFinishedEvent)
 			if !ok {
 				t.Fatalf("finished payload = %#v, want ToolCallFinishedEvent", event.Payload)
 			}

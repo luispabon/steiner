@@ -3,7 +3,7 @@ package agent
 import (
 	"context"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 )
 
 // DriverState is the conversation driver's state.
@@ -238,7 +238,7 @@ func (d *ConversationDriver) quiescentLocked() bool {
 
 // warnLocked queues a conversation warning event of the given kind.
 func (d *ConversationDriver) warnLocked(kind, msg string) {
-	d.pendingEvents = append(d.pendingEvents, output.NewConversationWarningEvent(kind, msg))
+	d.pendingEvents = append(d.pendingEvents, evt.NewConversationWarningEvent(kind, msg))
 }
 
 // unlockEmit releases d.mu, first queuing a state event when state, held or
@@ -260,8 +260,8 @@ func (d *ConversationDriver) unlockEmit() {
 	if !d.emitted || key != d.lastEmitted {
 		d.emitted = true
 		d.lastEmitted = key
-		d.pendingEvents = append(d.pendingEvents,
-			output.NewConversationStateEvent(string(key.state), key.held, key.pending, key.budget))
+		d.pendingEvents = append(d.pendingEvents, evt.
+			NewConversationStateEvent(string(key.state), key.held, key.pending, key.budget))
 	}
 	events := d.pendingEvents
 	d.pendingEvents = nil

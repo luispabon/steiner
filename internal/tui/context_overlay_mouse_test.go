@@ -8,14 +8,14 @@ import (
 
 	"github.com/luispabon/steiner/internal/agent"
 	"github.com/luispabon/steiner/internal/config"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/interactive"
-	"github.com/luispabon/steiner/internal/output"
 )
 
 func TestContextOverlayMouseWheelInsideScrollsOverlay(t *testing.T) {
 	t.Parallel()
 	m := newContextOverlayMouseTestModel(t)
-	m = updateModel(t, m, runtimeEventMsg{Event: output.NewOverlayReportEvent("Context Report", longContextOverlayMouseReport())})
+	m = updateModel(t, m, runtimeEventMsg{Event: evt.NewOverlayReportEvent("Context Report", longContextOverlayMouseReport())})
 
 	if !m.contextOverlay.IsOpen() {
 		t.Fatal("context overlay = closed, want open")
@@ -44,7 +44,7 @@ func TestContextOverlayMouseWheelInsideScrollsOverlay(t *testing.T) {
 func TestContextOverlayMouseWheelOutsideScrollsViewport(t *testing.T) {
 	t.Parallel()
 	m := newContextOverlayMouseTestModel(t)
-	m = updateModel(t, m, runtimeEventMsg{Event: output.NewOverlayReportEvent("Context Report", longContextOverlayMouseReport())})
+	m = updateModel(t, m, runtimeEventMsg{Event: evt.NewOverlayReportEvent("Context Report", longContextOverlayMouseReport())})
 	if !m.contextOverlay.IsOpen() {
 		t.Fatal("context overlay = closed, want open")
 	}
@@ -98,7 +98,7 @@ func TestContextOverlayDoesNotCaptureWhenBlockingOverlayIsOpen(t *testing.T) {
 		{
 			name: "workflow handoff",
 			open: func(m *Model) {
-				m.workflowHandoff = openWorkflowHandoffModal(m.width, m.height, output.WorkflowHandoffEvent{}, interactive.WorkflowHandoffModelSelection{})
+				m.workflowHandoff = openWorkflowHandoffModal(m.width, m.height, evt.WorkflowHandoffEvent{}, interactive.WorkflowHandoffModelSelection{})
 			},
 		},
 		{
@@ -119,7 +119,7 @@ func TestContextOverlayDoesNotCaptureWhenBlockingOverlayIsOpen(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			m := newContextOverlayMouseTestModel(t)
-			m = updateModel(t, m, runtimeEventMsg{Event: output.NewOverlayReportEvent("Context Report", contextOverlayMouseReport(8))})
+			m = updateModel(t, m, runtimeEventMsg{Event: evt.NewOverlayReportEvent("Context Report", contextOverlayMouseReport(8))})
 			boundsX, boundsY, boundsW, boundsH := m.contextOverlayBounds()
 			centerX := boundsX + boundsW/2
 			centerY := boundsY + boundsH/2
@@ -167,7 +167,7 @@ func TestContextOverlayMouseIgnoredWhenConfirmModalOpen(t *testing.T) {
 			ctrl := &conversationTestController{conversation: []agent.Message{{Role: "user"}}}
 			m := newModel(Config{Controller: ctrl, SubAgentsEnabled: true, OrchestrationLevel: "standard"}, nil)
 			m = updateModel(t, m, tea.WindowSizeMsg{Width: 160, Height: 50})
-			m = updateModel(t, m, runtimeEventMsg{Event: output.NewOverlayReportEvent("Context Report", contextOverlayMouseReport(8))})
+			m = updateModel(t, m, runtimeEventMsg{Event: evt.NewOverlayReportEvent("Context Report", contextOverlayMouseReport(8))})
 			boundsX, boundsY, boundsW, boundsH := m.contextOverlayBounds()
 			centerX := boundsX + boundsW/2
 			centerY := boundsY + boundsH/2

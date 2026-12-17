@@ -11,7 +11,7 @@ import (
 
 	"github.com/luispabon/steiner/internal/agent"
 	"github.com/luispabon/steiner/internal/config"
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/provider"
 	"github.com/luispabon/steiner/internal/tool"
 	"github.com/luispabon/steiner/internal/tool/builtin"
@@ -113,7 +113,7 @@ func TestChildGrepLimitSuggestsHeadLimitAndRecovers(t *testing.T) {
 		Provider:         prov,
 		ParentReg:        parent,
 		SubAgentCfg:      config.SubAgentConfig{Enabled: true, MaxTurns: config.MinSubAgentMaxTurns, MaxTokens: config.DefaultSubAgentMaxTokens, MaxParallel: 1},
-		Events:           output.NoopSink{},
+		Events:           evt.NoopSink{},
 		Runner:           runner,
 		WorkDir:          root,
 		MaxParallelTools: 4,
@@ -135,7 +135,7 @@ func TestChildGrepLimitSuggestsHeadLimitAndRecovers(t *testing.T) {
 		t.Fatalf("BuildChildRun() error = %v", err)
 	}
 
-	result, state, _, err := SpawnDelegate(context.Background(), spec, req, runner, output.NoopSink{}, nil)
+	result, state, _, err := SpawnDelegate(context.Background(), spec, req, runner, evt.NoopSink{}, nil)
 	if err != nil {
 		t.Fatalf("SpawnDelegate() error = %v", err)
 	}

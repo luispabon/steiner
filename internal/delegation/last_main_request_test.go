@@ -9,7 +9,7 @@ import (
 
 	"github.com/luispabon/steiner/internal/agent"
 	"github.com/luispabon/steiner/internal/config"
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 )
 
 func TestSaveChildSessionStoresLastMainRequest(t *testing.T) {
@@ -88,7 +88,7 @@ func TestFollowUpSeedsFromSessionLastMainRequest(t *testing.T) {
 	}}
 	handler := NewFollowUpHandler(SubAgentHandlerDeps{
 		SubAgentCfg:  config.SubAgentConfig{MaxTurns: 7, MaxTokens: 77, MaxFollowUps: 100},
-		Events:       output.NoopSink{},
+		Events:       evt.NoopSink{},
 		SessionStore: store,
 		Runner:       runner,
 	})

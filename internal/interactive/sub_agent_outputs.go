@@ -6,7 +6,7 @@ import (
 
 	"github.com/luispabon/steiner/internal/agent"
 	"github.com/luispabon/steiner/internal/delegation"
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 )
 
 // resolveSubAgentOutputs returns the sub-agent output ledger a loaded session
@@ -212,7 +212,7 @@ func (s *Session) warnDroppedSubAgentOutputs(saved *agent.SubAgentOutputLedger) 
 	if saved == nil || saved.Version == agent.SubAgentOutputLedgerVersion {
 		return
 	}
-	s.events.Emit(output.NewContextDiagnosticsEvent(output.ContextDiagnosticsEvent{
+	s.events.Emit(evt.NewContextDiagnosticsEvent(evt.ContextDiagnosticsEvent{
 		Kind:     "session_health",
 		Severity: "warning",
 		Notes: []string{fmt.Sprintf(
@@ -228,7 +228,7 @@ func (s *Session) warnMalformedSubAgentOutputs(notes []string) {
 	if len(notes) == 0 {
 		return
 	}
-	s.events.Emit(output.NewContextDiagnosticsEvent(output.ContextDiagnosticsEvent{
+	s.events.Emit(evt.NewContextDiagnosticsEvent(evt.ContextDiagnosticsEvent{
 		Kind:     "session_health",
 		Severity: "warning",
 		Notes:    notes,

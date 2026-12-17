@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 )
 
 type compactionState struct {
@@ -21,7 +21,7 @@ func (c compactionState) SidebarLabel() string {
 	return c.summary
 }
 
-func newCompactionState(payload output.ContextCompactionEvent) compactionState {
+func newCompactionState(payload evt.ContextCompactionEvent) compactionState {
 	return compactionState{
 		active:  payload.Severity == "compacting",
 		summary: "",
@@ -48,7 +48,7 @@ func appendStatusContext(base, fragment string) string {
 	return base + " | " + fragment
 }
 
-func compactionStatusFragment(payload output.ContextCompactionEvent) string {
+func compactionStatusFragment(payload evt.ContextCompactionEvent) string {
 	parts := make([]string, 0, 3)
 	if severity := strings.TrimSpace(payload.Severity); severity != "" {
 		parts = append(parts, severity)
@@ -73,7 +73,7 @@ func compactionStatusFragment(payload output.ContextCompactionEvent) string {
 	return strings.Join(parts, " ")
 }
 
-func sessionHealthStatusFragment(payload output.ContextSessionHealthEvent) string {
+func sessionHealthStatusFragment(payload evt.ContextSessionHealthEvent) string {
 	parts := make([]string, 0, 3)
 	if severity := strings.TrimSpace(payload.Severity); severity != "" {
 		parts = append(parts, severity)

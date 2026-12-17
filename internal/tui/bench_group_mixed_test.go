@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 )
 
 // mixedGroupName is the group label shared by every sub-agent of the mixed fixture.
@@ -21,12 +21,12 @@ func appendMixedChild(m *Model, j int, done bool) *Model {
 func appendGroupChild(m *Model, group string, j int, done bool) *Model {
 	id := fmt.Sprintf("child-%d", j)
 	callID := "call_" + id
-	m = updateModelDirect(m, runtimeEventMsg{Event: output.NewToolCallStartedEvent(1, "sub_agent", callID, subAgentArgs(group))})
-	m = updateModelDirect(m, runtimeEventMsg{Event: output.NewDelegationAcceptedEvent(callOcc(callID, id), group)})
-	m = updateModelDirect(m, runtimeEventMsg{Event: output.WithAgentScope(output.NewDelegationStartedEvent(callOcc(callID, id), "explore part "+id, "", "explore"), id)})
+	m = updateModelDirect(m, runtimeEventMsg{Event: evt.NewToolCallStartedEvent(1, "sub_agent", callID, subAgentArgs(group))})
+	m = updateModelDirect(m, runtimeEventMsg{Event: evt.NewDelegationAcceptedEvent(callOcc(callID, id), group)})
+	m = updateModelDirect(m, runtimeEventMsg{Event: evt.WithAgentScope(evt.NewDelegationStartedEvent(callOcc(callID, id), "explore part "+id, "", "explore"), id)})
 	m = appendMixedChildWork(m, id, callID)
 	if done {
-		m = updateModelDirect(m, runtimeEventMsg{Event: output.NewDelegationCompleteEvent(output.DelegationCompleteParams{
+		m = updateModelDirect(m, runtimeEventMsg{Event: evt.NewDelegationCompleteEvent(evt.DelegationCompleteParams{
 			DelegationOccurrence: callOcc(callID, id), Status: "complete", TurnCount: 3, TokenCount: 900, ToolCallCount: 4,
 			Output: strings.Repeat("finding about the module. ", 20),
 		})})
@@ -37,10 +37,10 @@ func appendGroupChild(m *Model, group string, j int, done bool) *Model {
 // appendMixedChildWork runs one assistant reply and one read tool call inside
 // the sub-agent id.
 func appendMixedChildWork(m *Model, id, callID string) *Model {
-	m = updateModelDirect(m, runtimeEventMsg{Event: output.WithAgentScope(output.NewAssistantMessageEvent(1, "assistant", benchMarkdownReply), id)})
+	m = updateModelDirect(m, runtimeEventMsg{Event: evt.WithAgentScope(evt.NewAssistantMessageEvent(1, "assistant", benchMarkdownReply), id)})
 	rid := callID + "_read"
-	m = updateModelDirect(m, runtimeEventMsg{Event: output.WithAgentScope(output.NewToolCallStartedEvent(1, "read", rid, map[string]any{"file_path": "/src/" + id + "/main.go"}), id)})
-	return updateModelDirect(m, runtimeEventMsg{Event: output.WithAgentScope(output.NewToolCallFinishedEvent(1, "read", rid, strings.Repeat("package main\n\nfunc main() {}\n", 8), nil), id)})
+	m = updateModelDirect(m, runtimeEventMsg{Event: evt.WithAgentScope(evt.NewToolCallStartedEvent(1, "read", rid, map[string]any{"file_path": "/src/" + id + "/main.go"}), id)})
+	return updateModelDirect(m, runtimeEventMsg{Event: evt.WithAgentScope(evt.NewToolCallFinishedEvent(1, "read", rid, strings.Repeat("package main\n\nfunc main() {}\n", 8), nil), id)})
 }
 
 // mixedGroupModel returns a 60-message transcript holding one group of
@@ -160,7 +160,7 @@ func mixedGroupCRModel() *Model {
 		if j == 0 {
 			out = "finding head\nprogress 10%\rprogress 100% done\nfinding tail " + out
 		}
-		m = updateModelDirect(m, runtimeEventMsg{Event: output.NewDelegationCompleteEvent(output.DelegationCompleteParams{
+		m = updateModelDirect(m, runtimeEventMsg{Event: evt.NewDelegationCompleteEvent(evt.DelegationCompleteParams{
 			DelegationOccurrence: callOcc("call_"+id, id), Status: "complete", TurnCount: 3, TokenCount: 900, ToolCallCount: 4,
 			Output: out,
 		})})

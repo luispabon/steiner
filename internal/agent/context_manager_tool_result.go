@@ -3,7 +3,7 @@ package agent
 import (
 	"strings"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 )
 
 func (s *ContextStateManager) observeToolResult(turn int, toolName string, input map[string]any, content string) string {
@@ -27,7 +27,7 @@ func (s *ContextStateManager) observeFreshToolResult(turn int, toolName string, 
 	s.fileTracker.RecordRead(turn, finalContent)
 	if outcome.Action == "annotated" {
 		if result, ok := parseReadResult(finalContent); ok {
-			emitEvent(s.events, output.NewFileAnnotationEvent(turn, result.Path, outcome.Action, outcome.Reason, outcome.PreviousTurn, result.rangeSummary()))
+			emitEvent(s.events, evt.NewFileAnnotationEvent(turn, result.Path, outcome.Action, outcome.Reason, outcome.PreviousTurn, result.rangeSummary()))
 		}
 	}
 	return finalContent

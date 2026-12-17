@@ -9,8 +9,8 @@ import (
 
 	sdk "github.com/caelis-labs/acp-go-sdk"
 
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/interactive"
-	"github.com/luispabon/steiner/internal/output"
 )
 
 const (
@@ -91,11 +91,11 @@ func newPermissionBridge(opts permissionBridgeOptions) *permissionBridge {
 // observe starts the permission request for an approval_requested event and
 // ignores every other event. It registers the request context before spawning
 // the goroutine so a cancel that lands immediately still aborts the request.
-func (b *permissionBridge) observe(ev output.Event) {
-	if ev.Type != output.EventTypeApprovalRequested {
+func (b *permissionBridge) observe(ev evt.Event) {
+	if ev.Type != evt.EventTypeApprovalRequested {
 		return
 	}
-	payload, ok := eventPayload[output.ApprovalEvent](ev.Payload)
+	payload, ok := eventPayload[evt.ApprovalEvent](ev.Payload)
 	if !ok {
 		b.logger.Warn("acp approval requested event payload invalid", "session_id", b.targetSessionID(ev.Scope.AgentID))
 		return
@@ -199,7 +199,7 @@ func (b *permissionBridge) targetSessionID(agentID string) string {
 	return b.sessionID
 }
 
-func (b *permissionBridge) serve(ctx context.Context, sessionID string, ev output.ApprovalEvent) {
+func (b *permissionBridge) serve(ctx context.Context, sessionID string, ev evt.ApprovalEvent) {
 	if b.client == nil {
 		b.logger.Warn("acp approval request skipped: client unavailable", "session_id", sessionID, "request_id", ev.RequestID)
 		b.deliver(sessionID, ev, permissionDecisionDeny)
@@ -220,7 +220,7 @@ func (b *permissionBridge) serve(ctx context.Context, sessionID string, ev outpu
 
 // deliver submits the decision under a bounded context detached from the
 // session context so a cancelled session still unblocks the waiting tool call.
-func (b *permissionBridge) deliver(sessionID string, ev output.ApprovalEvent, decision string) {
+func (b *permissionBridge) deliver(sessionID string, ev evt.ApprovalEvent, decision string) {
 	if b.submit == nil {
 		b.logger.Warn("acp approval decision not submitted: submit handler unavailable", "session_id", sessionID, "request_id", ev.RequestID, "decision", decision)
 		return
@@ -238,7 +238,7 @@ func (b *permissionBridge) deliver(sessionID string, ev output.ApprovalEvent, de
 	}
 }
 
-func permissionRequest(sessionID string, ev output.ApprovalEvent) sdk.RequestPermissionRequest {
+func permissionRequest(sessionID string, ev evt.ApprovalEvent) sdk.RequestPermissionRequest {
 	return sdk.RequestPermissionRequest{
 		SessionId: sdk.SessionId(sessionID),
 		ToolCall: sdk.ToolCallUpdate{
@@ -248,7 +248,7 @@ func permissionRequest(sessionID string, ev output.ApprovalEvent) sdk.RequestPer
 	}
 }
 
-func permissionToolCallID(ev output.ApprovalEvent) string {
+func permissionToolCallID(ev evt.ApprovalEvent) string {
 	if id := strings.TrimSpace(ev.CallID); id != "" {
 		return id
 	}

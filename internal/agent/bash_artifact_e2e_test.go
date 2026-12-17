@@ -6,7 +6,7 @@ import (
 	"testing"
 
 	"github.com/luispabon/steiner/internal/config"
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/prompt"
 	"github.com/luispabon/steiner/internal/provider"
 	"github.com/luispabon/steiner/internal/tool"
@@ -32,10 +32,10 @@ func TestBashArtifactCapResultReachesModelMessage(t *testing.T) {
 		t.Fatalf("artifact fields: limit_hit=%v path=%q status=%q", res.ArtifactLimitHit, res.FilePath, res.ArtifactStatus)
 	}
 
-	var events []output.Event
+	var events []evt.Event
 	p := newTurnProgressor(RunRequest{
 		Executor: bashArtifactExecutor{result: res},
-		Events:   output.SinkFunc(func(e output.Event) { events = append(events, e) }),
+		Events:   evt.SinkFunc(func(e evt.Event) { events = append(events, e) }),
 	}, prompt.AssemblyOptions{}, nil)
 	calls := []provider.ToolCall{{ID: "call-1", Name: "bash", Arguments: map[string]any{}}}
 	outcome := p.executeToolCalls(context.Background(), RunState{TurnCount: 3, Lineage: newConversationLineage(nil)}, provider.ChatResponse{Message: provider.Message{ToolCalls: calls}})
@@ -43,13 +43,13 @@ func TestBashArtifactCapResultReachesModelMessage(t *testing.T) {
 		t.Fatalf("Stop = %v, Error = %v, want the warning to be nonfatal", outcome.Stop, outcome.Error)
 	}
 
-	var artifacts []output.BashArtifactTruncatedEvent
-	var finished []output.ToolCallFinishedEvent
+	var artifacts []evt.BashArtifactTruncatedEvent
+	var finished []evt.ToolCallFinishedEvent
 	for _, e := range events {
 		switch payload := e.Payload.(type) {
-		case output.BashArtifactTruncatedEvent:
+		case evt.BashArtifactTruncatedEvent:
 			artifacts = append(artifacts, payload)
-		case output.ToolCallFinishedEvent:
+		case evt.ToolCallFinishedEvent:
 			finished = append(finished, payload)
 		}
 	}
@@ -86,17 +86,17 @@ func TestBashArtifactCapResultReachesModelMessage(t *testing.T) {
 }
 
 func TestBashArtifactTruncatedEventWithoutFilePathUsesFallback(t *testing.T) {
-	var events []output.Event
+	var events []evt.Event
 	p := newTurnProgressor(RunRequest{
 		Executor: bashArtifactExecutor{result: &builtin.BashResult{ArtifactStatus: "partial", ArtifactLimitHit: true}},
-		Events:   output.SinkFunc(func(e output.Event) { events = append(events, e) }),
+		Events:   evt.SinkFunc(func(e evt.Event) { events = append(events, e) }),
 	}, prompt.AssemblyOptions{}, nil)
 	calls := []provider.ToolCall{{ID: "call-1", Name: "bash", Arguments: map[string]any{}}}
 	p.executeToolCalls(context.Background(), RunState{TurnCount: 3, Lineage: newConversationLineage(nil)}, provider.ChatResponse{Message: provider.Message{ToolCalls: calls}})
 
-	var artifacts []output.BashArtifactTruncatedEvent
+	var artifacts []evt.BashArtifactTruncatedEvent
 	for _, e := range events {
-		if payload, ok := e.Payload.(output.BashArtifactTruncatedEvent); ok {
+		if payload, ok := e.Payload.(evt.BashArtifactTruncatedEvent); ok {
 			artifacts = append(artifacts, payload)
 		}
 	}
@@ -113,9 +113,9 @@ func TestBashArtifactTruncatedEventWithoutFilePathUsesFallback(t *testing.T) {
 }
 
 func TestBashArtifactBuildToolMessageEmitFinishedFalseSuppressesWarning(t *testing.T) {
-	var events []output.Event
+	var events []evt.Event
 	p := newTurnProgressor(RunRequest{
-		Events: output.SinkFunc(func(e output.Event) { events = append(events, e) }),
+		Events: evt.SinkFunc(func(e evt.Event) { events = append(events, e) }),
 	}, prompt.AssemblyOptions{}, nil)
 	call := provider.ToolCall{ID: "call-1", Name: "bash", Arguments: map[string]any{}}
 	msg := p.buildToolMessageWithEvent(3, call, bashArtifactLimitHit(), nil, false, nil)
@@ -124,7 +124,7 @@ func TestBashArtifactBuildToolMessageEmitFinishedFalseSuppressesWarning(t *testi
 		t.Errorf("tool message content lacks artifact_limit_hit: %s", msg.Content)
 	}
 	for _, e := range events {
-		if e.Type == output.EventTypeBashArtifactTruncated {
+		if e.Type == evt.EventTypeBashArtifactTruncated {
 			t.Errorf("emitted %s with emitFinished=false, want none", e.Type)
 		}
 	}

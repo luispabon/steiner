@@ -6,8 +6,8 @@ import (
 
 	sdk "github.com/caelis-labs/acp-go-sdk"
 
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/interactive"
-	"github.com/luispabon/steiner/internal/output"
 )
 
 // subagentSessionContentType is the tool-call content discriminator that
@@ -132,24 +132,24 @@ func newDelegationTracker(opts delegationTrackerOptions) *delegationTracker {
 // the parent call, so they are handled whatever their scope. The wiring calls
 // Handle on the sink goroutine for unscoped events and for the events the sink
 // hands to onScopedEvent, so both keep their queue order.
-func (t *delegationTracker) Handle(event output.Event) []subagentUpdate {
+func (t *delegationTracker) Handle(event evt.Event) []subagentUpdate {
 	if t == nil {
 		return nil
 	}
 	switch event.Type {
-	case output.EventTypeDelegationAccepted:
+	case evt.EventTypeDelegationAccepted:
 		return t.handleAccepted(event.Payload)
-	case output.EventTypeDelegationQueued:
+	case evt.EventTypeDelegationQueued:
 		return t.handleQueued(event.Payload)
-	case output.EventTypeDelegationStarted:
+	case evt.EventTypeDelegationStarted:
 		return t.handleStarted(event.Payload)
-	case output.EventTypeDelegationComplete:
+	case evt.EventTypeDelegationComplete:
 		return t.handleComplete(event.Payload)
-	case output.EventTypeDelegationFailed:
+	case evt.EventTypeDelegationFailed:
 		return t.handleFailed(event.Payload)
-	case output.EventTypeSubAgentsDelivered:
+	case evt.EventTypeSubAgentsDelivered:
 		return t.handleDelivered(event.Payload)
-	case output.EventTypeToolCallFinished:
+	case evt.EventTypeToolCallFinished:
 		// A child-scoped finish is a tool call inside the child session, not a
 		// parent delegation call.
 		if event.Scope.AgentID == "" {

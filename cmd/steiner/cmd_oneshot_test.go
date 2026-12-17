@@ -15,8 +15,8 @@ import (
 
 	"github.com/luispabon/steiner/internal/config"
 	"github.com/luispabon/steiner/internal/delegation"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/oneshot"
-	"github.com/luispabon/steiner/internal/output"
 	"github.com/luispabon/steiner/internal/prompt"
 	"github.com/luispabon/steiner/internal/provider"
 	"github.com/luispabon/steiner/internal/tool"
@@ -105,7 +105,7 @@ func TestOneshotCommandRun(t *testing.T) {
 			cfg:          cfg,
 			projectRoot:  projectRoot,
 			sessionStore: nil,
-			events:       output.NoopSink{},
+			events:       evt.NoopSink{},
 		}, nil
 	}
 
@@ -150,7 +150,7 @@ func TestOneshotCommandRefusesCLISetDisabledSubAgents(t *testing.T) {
 		if err != nil {
 			return cliRuntime{}, err
 		}
-		return cliRuntime{cfg: cfg, projectRoot: t.TempDir(), events: output.NoopSink{}}, nil
+		return cliRuntime{cfg: cfg, projectRoot: t.TempDir(), events: evt.NoopSink{}}, nil
 	}
 	newOneshotOrchestrator = func(oneshot.Dependencies) (oneshotOrchestrator, error) {
 		t.Error("oneshot orchestrator constructed with sub_agent.enabled=false from --set")
@@ -228,7 +228,7 @@ func TestOneshotCommandResume(t *testing.T) {
 			cfg:          cfg,
 			projectRoot:  projectRoot,
 			sessionStore: nil,
-			events:       output.NoopSink{},
+			events:       evt.NoopSink{},
 		}, nil
 	}
 
@@ -333,7 +333,7 @@ func TestNewPhaseRunnerRoutesClaudeSubscriptionThroughDelegatedChild(t *testing.
 		return cliRuntime{
 			cfg:      cfg,
 			workDir:  workDir,
-			events:   output.NoopSink{},
+			events:   evt.NoopSink{},
 			registry: tool.NewRegistry(),
 			providerFactory: func(rm provider.ResolvedModel, _ string) (provider.Provider, error) {
 				models = append(models, rm)
@@ -434,7 +434,7 @@ func TestOneshotEntryPointsAcceptClaudeSubscription(t *testing.T) {
 			buildRuntime = func(_ context.Context, _ *cobra.Command, _ *cliFlags) (cliRuntime, error) {
 				cfg := claudeOneshotConfig()
 				cfg.Models.Effective.DefaultModel = "claude"
-				return cliRuntime{cfg: cfg, projectRoot: projectRoot, events: output.NoopSink{}}, nil
+				return cliRuntime{cfg: cfg, projectRoot: projectRoot, events: evt.NoopSink{}}, nil
 			}
 			constructed := false
 			newOneshotOrchestrator = func(oneshot.Dependencies) (oneshotOrchestrator, error) {
@@ -633,7 +633,7 @@ func stubOneshotResolveRuntime(t *testing.T, projectRoot string) *bool {
 		built = true
 		cfg := testRuntimeConfig("test-model")
 		cfg.SubAgent.Enabled = true
-		return cliRuntime{cfg: cfg, projectRoot: projectRoot, events: output.NoopSink{}}, nil
+		return cliRuntime{cfg: cfg, projectRoot: projectRoot, events: evt.NoopSink{}}, nil
 	}
 	return &built
 }
@@ -1016,7 +1016,7 @@ func TestOneshotCommandRunPropagatesCLISetSandboxBypass(t *testing.T) {
 			projectRoot:   projectRoot,
 			sandboxStatus: status,
 			sandboxDetail: detail,
-			events:        output.NoopSink{},
+			events:        evt.NoopSink{},
 		}, nil
 	}
 	captured := oneshot.Dependencies{}

@@ -9,8 +9,8 @@ import (
 
 	"github.com/luispabon/steiner/internal/agent"
 	"github.com/luispabon/steiner/internal/delegation"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/oneshot"
-	"github.com/luispabon/steiner/internal/output"
 	"github.com/luispabon/steiner/internal/provider"
 )
 
@@ -45,11 +45,11 @@ func TestRunPhasePersistsSubAgentOutputs(t *testing.T) {
 			provider:                   prov,
 			workDir:                    workDir,
 			homeDir:                    t.TempDir(),
-			events:                     output.NoopSink{},
+			events:                     evt.NoopSink{},
 			delegationSessionStore:     delegation.NewSessionStore(),
 			delegationActiveController: controller,
 			delegationSupervisor:       sup,
-			registry:                   runtimeRegistryWithSinkAndMode(cfg, workDir, output.NoopSink{}, true, nil, nil, nil, nil, withPendingSubAgents(sup)),
+			registry:                   runtimeRegistryWithSinkAndMode(cfg, workDir, evt.NoopSink{}, true, nil, nil, nil, nil, withPendingSubAgents(sup)),
 		}, nil
 	}
 

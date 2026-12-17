@@ -14,7 +14,7 @@ import (
 	"time"
 
 	"github.com/luispabon/steiner/internal/agent"
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/session"
 )
 
@@ -323,10 +323,10 @@ func TestHandleForkSavedSessionKeepsParentAtStoreCap(t *testing.T) {
 
 func TestHandleForkSessionSidecarCopyFailureWarnsAndKeepsParentPaths(t *testing.T) {
 	store := newForkTestStore(t)
-	var events []output.Event
+	var events []evt.Event
 	s := testNewSession(t, Dependencies{
 		SessionStore: store,
-		BaseEvents:   output.SinkFunc(func(event output.Event) { events = append(events, event) }),
+		BaseEvents:   evt.SinkFunc(func(event evt.Event) { events = append(events, event) }),
 		Config:       guardTestConfig(),
 	})
 	parentID := s.SessionID()
@@ -372,7 +372,7 @@ func TestHandleForkSessionSidecarCopyFailureWarnsAndKeepsParentPaths(t *testing.
 
 	found := false
 	for _, event := range events {
-		health, ok := event.Payload.(output.ContextSessionHealthEvent)
+		health, ok := event.Payload.(evt.ContextSessionHealthEvent)
 		if !ok || health.Severity != "warning" {
 			continue
 		}
@@ -388,10 +388,10 @@ func TestHandleForkSessionSidecarCopyFailureWarnsAndKeepsParentPaths(t *testing.
 }
 
 // forkTestReports joins the content of every context report event.
-func forkTestReports(events []output.Event) string {
+func forkTestReports(events []evt.Event) string {
 	var joined strings.Builder
 	for _, event := range events {
-		report, ok := event.Payload.(output.ContextReportEvent)
+		report, ok := event.Payload.(evt.ContextReportEvent)
 		if !ok {
 			continue
 		}
@@ -421,10 +421,10 @@ func TestHandleForkSavedSessionSaveFailureRemovesForkSidecars(t *testing.T) {
 				t.Fatalf("save parent: %v", err)
 			}
 			store := &failingForkStore{Store: base, discardErr: tt.discardErr}
-			var events []output.Event
+			var events []evt.Event
 			s := testNewSession(t, Dependencies{
 				SessionStore: store,
-				BaseEvents:   output.SinkFunc(func(event output.Event) { events = append(events, event) }),
+				BaseEvents:   evt.SinkFunc(func(event evt.Event) { events = append(events, event) }),
 				Config:       guardTestConfig(),
 			})
 			originalID := s.SessionID()
@@ -477,7 +477,7 @@ func TestHandleForkSavedSessionSaveFailureRemovesForkSidecars(t *testing.T) {
 // Save failed after indexing it: the session switched to the fork, the fork is
 // still loadable with its sidecars, and a session-health warning names the save
 // failure.
-func assertForkKeptAfterIndexedSaveFailure(t *testing.T, store *failingForkStore, events []output.Event, s *Session, parentID string) {
+func assertForkKeptAfterIndexedSaveFailure(t *testing.T, store *failingForkStore, events []evt.Event, s *Session, parentID string) {
 	t.Helper()
 	forkedID := s.SessionID()
 	if forkedID == parentID {
@@ -496,7 +496,7 @@ func assertForkKeptAfterIndexedSaveFailure(t *testing.T, store *failingForkStore
 
 	found := false
 	for _, event := range events {
-		health, ok := event.Payload.(output.ContextSessionHealthEvent)
+		health, ok := event.Payload.(evt.ContextSessionHealthEvent)
 		if !ok || health.Severity != "warning" {
 			continue
 		}
@@ -520,10 +520,10 @@ func assertForkKeptAfterIndexedSaveFailure(t *testing.T, store *failingForkStore
 
 func TestHandleForkSessionKeepsForkWhenSaveFailsAfterIndexing(t *testing.T) {
 	store := &failingForkStore{Store: newForkTestStore(t), failAfterSave: true}
-	var events []output.Event
+	var events []evt.Event
 	s := testNewSession(t, Dependencies{
 		SessionStore: store,
-		BaseEvents:   output.SinkFunc(func(event output.Event) { events = append(events, event) }),
+		BaseEvents:   evt.SinkFunc(func(event evt.Event) { events = append(events, event) }),
 		Config:       guardTestConfig(),
 	})
 	parentID := s.SessionID()
@@ -552,10 +552,10 @@ func TestHandleForkSavedSessionKeepsForkWhenSaveFailsAfterIndexing(t *testing.T)
 		t.Fatalf("save parent: %v", err)
 	}
 	store := &failingForkStore{Store: base, failAfterSave: true}
-	var events []output.Event
+	var events []evt.Event
 	s := testNewSession(t, Dependencies{
 		SessionStore: store,
-		BaseEvents:   output.SinkFunc(func(event output.Event) { events = append(events, event) }),
+		BaseEvents:   evt.SinkFunc(func(event evt.Event) { events = append(events, event) }),
 		Config:       guardTestConfig(),
 	})
 	originalID := s.SessionID()
@@ -581,10 +581,10 @@ func TestHandleForkSessionSaveFailureRemovesForkSidecars(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			store := &failingForkStore{Store: newForkTestStore(t), discardErr: tt.discardErr}
-			var events []output.Event
+			var events []evt.Event
 			s := testNewSession(t, Dependencies{
 				SessionStore: store,
-				BaseEvents:   output.SinkFunc(func(event output.Event) { events = append(events, event) }),
+				BaseEvents:   evt.SinkFunc(func(event evt.Event) { events = append(events, event) }),
 				Config:       guardTestConfig(),
 			})
 			parentID := s.SessionID()

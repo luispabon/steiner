@@ -9,7 +9,7 @@ import (
 
 	"github.com/luispabon/steiner/internal/agent"
 	"github.com/luispabon/steiner/internal/config"
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/prompt"
 )
 
@@ -43,7 +43,7 @@ func collectReplayUpdates(t *testing.T, opts replayOptions) []sdk.SessionUpdate 
 
 func wantToolStart(t *testing.T, callID, toolName string, args map[string]any, status sdk.ToolCallStatus) sdk.SessionUpdate {
 	t.Helper()
-	update, ok := translateToolCallStarted(output.ToolCallStartedEvent{CallID: callID, Tool: toolName, Arguments: args})
+	update, ok := translateToolCallStarted(evt.ToolCallStartedEvent{CallID: callID, Tool: toolName, Arguments: args})
 	if !ok {
 		t.Fatalf("translateToolCallStarted failed for %q", callID)
 	}
@@ -53,7 +53,7 @@ func wantToolStart(t *testing.T, callID, toolName string, args map[string]any, s
 
 func wantToolFinish(t *testing.T, callID, toolName, result, errText string) sdk.SessionUpdate {
 	t.Helper()
-	update, ok := translateToolCallFinished(output.ToolCallFinishedEvent{CallID: callID, Tool: toolName, Result: result, Error: errText})
+	update, ok := translateToolCallFinished(evt.ToolCallFinishedEvent{CallID: callID, Tool: toolName, Result: result, Error: errText})
 	if !ok {
 		t.Fatalf("translateToolCallFinished failed for %q", callID)
 	}

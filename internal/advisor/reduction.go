@@ -7,7 +7,7 @@ import (
 	"math"
 	"strings"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/provider"
 )
 
@@ -184,11 +184,11 @@ type reductionOutcome struct {
 	diagnostics advisorReductionDiagnostics
 }
 
-func reductionParams(diagnostics advisorReductionDiagnostics) *output.AdvisorReductionInfo {
+func reductionParams(diagnostics advisorReductionDiagnostics) *evt.AdvisorReductionInfo {
 	if diagnostics.Strategy == "" && diagnostics.Estimator == "" && diagnostics.BeforeTokens == 0 && diagnostics.AfterTokens == 0 && len(diagnostics.Stages) == 0 {
 		return nil
 	}
-	return &output.AdvisorReductionInfo{
+	return &evt.AdvisorReductionInfo{
 		Strategy:     diagnostics.Strategy,
 		Estimator:    diagnostics.Estimator,
 		BeforeTokens: diagnostics.BeforeTokens,

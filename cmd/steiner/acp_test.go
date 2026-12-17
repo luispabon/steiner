@@ -19,6 +19,7 @@ import (
 
 	"github.com/luispabon/steiner/internal/acp"
 	"github.com/luispabon/steiner/internal/config"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/output"
 	"github.com/luispabon/steiner/internal/tool/builtin"
 )
@@ -349,7 +350,7 @@ func TestACPConfigLoaderAnchorsProjectRoot(t *testing.T) {
 }
 
 func TestACPSessionFactoryRuntimeOptions(t *testing.T) {
-	sink := output.NoopSink{}
+	sink := evt.NoopSink{}
 	spec := acp.SessionSpec{
 		ProjectRoot:     "/project",
 		ExtraRoots:      []string{"/extra"},
@@ -381,7 +382,7 @@ func TestACPSessionFactoryRuntimeOptions(t *testing.T) {
 	if len(opts.ToolEnvOptions) != 1 {
 		t.Errorf("ToolEnvOptions len = %d, want 1", len(opts.ToolEnvOptions))
 	}
-	if opts.Events != output.EventSink(sink) {
+	if opts.Events != evt.EventSink(sink) {
 		t.Errorf("Events = %v, want the session sink", opts.Events)
 	}
 	if opts.HandleRunSignals || opts.ConfigureGlobalLogger || opts.NoteGlobalResume {

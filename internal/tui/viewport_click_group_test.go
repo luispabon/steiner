@@ -8,7 +8,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 )
 
 func TestToolCallGroupEntryAtRowWrapsLongOutput(t *testing.T) {
@@ -69,8 +69,8 @@ func newGroupedToolTestModel(t *testing.T) *Model {
 	m = updateModel(t, m, tea.WindowSizeMsg{Width: 100, Height: 35})
 	for i := 0; i < 3; i++ {
 		id := fmt.Sprintf("call_%d", i)
-		m = updateModel(t, m, runtimeEventMsg{Event: output.NewToolCallStartedEvent(1, "bash", id, map[string]any{"command": fmt.Sprintf("echo entry %d", i)})})
-		m = updateModel(t, m, runtimeEventMsg{Event: output.NewToolCallFinishedEvent(1, "bash", id, strings.Repeat("result", 2), nil)})
+		m = updateModel(t, m, runtimeEventMsg{Event: evt.NewToolCallStartedEvent(1, "bash", id, map[string]any{"command": fmt.Sprintf("echo entry %d", i)})})
+		m = updateModel(t, m, runtimeEventMsg{Event: evt.NewToolCallFinishedEvent(1, "bash", id, strings.Repeat("result", 2), nil)})
 	}
 	return m
 }

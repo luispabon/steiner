@@ -8,13 +8,13 @@ import (
 	"testing"
 
 	"github.com/luispabon/steiner/internal/agent"
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/tool"
 )
 
 var updateReplayGolden = flag.Bool("update-replay-golden", false, "rewrite replay golden files")
 
-func replayGoldenLines(events []output.Event, t *testing.T) []string {
+func replayGoldenLines(events []evt.Event, t *testing.T) []string {
 	t.Helper()
 	var lines []string
 	for _, e := range events {
@@ -23,7 +23,7 @@ func replayGoldenLines(events []output.Event, t *testing.T) []string {
 	return lines
 }
 
-func assertReplayGolden(t *testing.T, name string, events []output.Event) {
+func assertReplayGolden(t *testing.T, name string, events []evt.Event) {
 	t.Helper()
 	got := strings.Join(replayGoldenLines(events, t), "\n") + "\n"
 	path := filepath.Join("testdata", name)
@@ -43,19 +43,19 @@ func assertReplayGolden(t *testing.T, name string, events []output.Event) {
 
 // assertFullOccurrences fails when a replayed delegation event lacks any part
 // of its occurrence identity.
-func assertFullOccurrences(t *testing.T, events []output.Event) {
+func assertFullOccurrences(t *testing.T, events []evt.Event) {
 	t.Helper()
-	check := func(typ string, occ output.DelegationOccurrence) {
+	check := func(typ string, occ evt.DelegationOccurrence) {
 		if occ.CallID == "" || occ.BatchID == "" || occ.AgentID == "" {
 			t.Errorf("%s occurrence incomplete: %+v", typ, occ)
 		}
 	}
 	// Every occurrence's first lifecycle event must be Accepted, and it must
 	// be accepted only once.
-	seen := make(map[output.DelegationOccurrence]bool)
-	lifecycle := func(typ string, occ output.DelegationOccurrence) {
+	seen := make(map[evt.DelegationOccurrence]bool)
+	lifecycle := func(typ string, occ evt.DelegationOccurrence) {
 		check(typ, occ)
-		accepted := typ == output.EventTypeDelegationAccepted
+		accepted := typ == evt.EventTypeDelegationAccepted
 		switch {
 		case !seen[occ] && !accepted:
 			t.Errorf("%s is the first lifecycle event of %+v, want accepted", typ, occ)
@@ -66,17 +66,17 @@ func assertFullOccurrences(t *testing.T, events []output.Event) {
 	}
 	for _, e := range events {
 		switch p := e.Payload.(type) {
-		case output.DelegationAcceptedEvent:
+		case evt.DelegationAcceptedEvent:
 			lifecycle(e.Type, p.DelegationOccurrence)
-		case output.DelegationQueuedEvent:
+		case evt.DelegationQueuedEvent:
 			lifecycle(e.Type, p.DelegationOccurrence)
-		case output.DelegationStartedEvent:
+		case evt.DelegationStartedEvent:
 			lifecycle(e.Type, p.DelegationOccurrence)
-		case output.DelegationFailedEvent:
+		case evt.DelegationFailedEvent:
 			lifecycle(e.Type, p.DelegationOccurrence)
-		case output.DelegationCompleteEvent:
+		case evt.DelegationCompleteEvent:
 			lifecycle(e.Type, p.DelegationOccurrence)
-		case output.SubAgentsDeliveredEvent:
+		case evt.SubAgentsDeliveredEvent:
 			for _, item := range p.Items {
 				if item.ParentCallID == "" || item.BatchID == "" || item.AgentID == "" {
 					t.Errorf("delivered item incomplete: %+v", item)
@@ -139,11 +139,11 @@ func TestReplayNonDelegationStatusFailedIsSuccess(t *testing.T) {
 		{Role: agent.MessageRoleAssistant, ToolCalls: []agent.ToolCall{{ID: "c1", Name: "bash", Arguments: map[string]any{"command": "x"}}}},
 		{Role: agent.MessageRoleTool, ToolCallID: "c1", Name: "bash", Content: `{"status":"failed","reason":"x"}`},
 	})
-	finished := eventsOfType(events, output.EventTypeToolCallFinished)
+	finished := eventsOfType(events, evt.EventTypeToolCallFinished)
 	if len(finished) != 1 {
 		t.Fatalf("finished events = %d, want 1", len(finished))
 	}
-	if p := finished[0].Payload.(output.ToolCallFinishedEvent); p.Error != "" {
+	if p := finished[0].Payload.(evt.ToolCallFinishedEvent); p.Error != "" {
 		t.Errorf("non-delegation result replayed as error %q, want success", p.Error)
 	}
 }
@@ -154,11 +154,11 @@ func TestReplayDelegationProjectionFailureIsError(t *testing.T) {
 	msg.Content = agent.FailureBody("failed", "setup failed")
 	msg.Retention = nil
 	events := replayEvents(t, []agent.Message{delegateCall("c1", "sub_agent", "t"), msg})
-	finished := eventsOfType(events, output.EventTypeToolCallFinished)
+	finished := eventsOfType(events, evt.EventTypeToolCallFinished)
 	if len(finished) != 1 {
 		t.Fatalf("finished events = %d, want 1", len(finished))
 	}
-	if p := finished[0].Payload.(output.ToolCallFinishedEvent); p.Error != "setup failed" {
+	if p := finished[0].Payload.(evt.ToolCallFinishedEvent); p.Error != "setup failed" {
 		t.Errorf("finish error = %q, want %q", p.Error, "setup failed")
 	}
 }
@@ -198,7 +198,7 @@ func TestReplayLegacyAcceptedOnlyForAdmittedChildren(t *testing.T) {
 			t.Parallel()
 			events := replayEvents(t, tt.msgs)
 			assertFullOccurrences(t, events)
-			if got := len(eventsOfType(events, output.EventTypeDelegationAccepted)); got != tt.wantAccepted {
+			if got := len(eventsOfType(events, evt.EventTypeDelegationAccepted)); got != tt.wantAccepted {
 				t.Errorf("accepted events = %d, want %d", got, tt.wantAccepted)
 			}
 		})

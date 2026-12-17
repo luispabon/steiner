@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 )
 
 // deliveredLookup is what the transcript knows about one delivered sub-agent
@@ -35,7 +35,7 @@ type deliveredRows struct {
 
 // buildDeliveredRows turns a delivery event into row content. lookup is
 // consulted per item and may return the zero value.
-func buildDeliveredRows(items []output.DeliveredSubAgent, lookup func(output.DeliveredSubAgent) deliveredLookup) deliveredRows {
+func buildDeliveredRows(items []evt.DeliveredSubAgent, lookup func(evt.DeliveredSubAgent) deliveredLookup) deliveredRows {
 	rows := deliveredRows{tag: "sub-agent finished"}
 	if len(items) == 0 {
 		return rows
@@ -68,7 +68,7 @@ func buildDeliveredRows(items []output.DeliveredSubAgent, lookup func(output.Del
 	return rows
 }
 
-func newDeliveredMember(item output.DeliveredSubAgent, info deliveredLookup) deliveredMember {
+func newDeliveredMember(item evt.DeliveredSubAgent, info deliveredLookup) deliveredMember {
 	m := deliveredMember{label: strings.TrimSpace(singleLineDisplayText(item.AgentType) + " " + singleLineDisplayText(item.AgentID))}
 	switch strings.TrimSpace(item.Status) {
 	case "", "complete":

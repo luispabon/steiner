@@ -11,7 +11,7 @@ import (
 	"time"
 
 	"github.com/luispabon/steiner/internal/agent"
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/prompt"
 	"github.com/luispabon/steiner/internal/provider"
 	"github.com/luispabon/steiner/internal/session"
@@ -82,7 +82,7 @@ func compactForArchive(t *testing.T, main provider.Provider, fallback agent.Comp
 		Provider:           main,
 		ResolvedModel:      provider.ResolvedModel{ProviderAlias: "openai", BackendModelID: "gpt-main"},
 		ModelBudget:        archiveBudget(7500),
-		Events:             output.SinkFunc(func(output.Event) {}),
+		Events:             evt.SinkFunc(func(evt.Event) {}),
 		HistoryArchive:     session.NewHistoryArchive(store, func() string { return archiveSessionID }),
 		CompactionFallback: fallback,
 	}

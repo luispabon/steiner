@@ -5,7 +5,7 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/prompt"
 	"github.com/luispabon/steiner/internal/provider"
 )
@@ -60,7 +60,7 @@ type CompactionOutcome struct {
 	// retry.
 	SummaryCondensed bool
 	PromptText       string
-	// RequestBlock is the output.RequestBlock* status of the verbatim latest
+	// RequestBlock is the evt.RequestBlock* status of the verbatim latest
 	// user request the summary carries, and RequestBlockBytes its size.
 	RequestBlock      string
 	RequestBlockBytes int
@@ -73,7 +73,7 @@ type CompactionOutcome struct {
 	StageCount int
 	// StageSizes holds the size entry of each stage that applied. A failed outcome
 	// keeps the entries of the stages that applied before the failure.
-	StageSizes []output.ContextCompactionStage
+	StageSizes []evt.ContextCompactionStage
 	// CompactionModel is the canonical ProviderAlias/BackendModelID of the model
 	// that produced the summary: the fallback target when FallbackStatus is used,
 	// main when it is skipped. Empty when no fallback was selected or the
@@ -84,8 +84,8 @@ type CompactionOutcome struct {
 	// from. Empty when that reference was raw, no alias was recorded, or
 	// CompactionModel is empty.
 	CompactionModelAlias string
-	// FallbackStatus is output.CompactionFallbackUsed or
-	// output.CompactionFallbackSkipped. Empty when no fallback was selected or
+	// FallbackStatus is evt.CompactionFallbackUsed or
+	// evt.CompactionFallbackSkipped. Empty when no fallback was selected or
 	// the selected fallback applied nothing.
 	FallbackStatus string
 	// FallbackReason explains FallbackStatus.
@@ -331,21 +331,21 @@ func clearRetiredBackendState(state *RunState, outcome CompactionOutcome) {
 // diagnostics. tail is the fit of the stage's retained messages on req's main
 // budget, and sourceTokens the prompt of the summary request. The summary is
 // estimated on the model that wrote it.
-func fitAppliedStage(ctx context.Context, req RunRequest, state, nextState RunState, params summarizeCompactionStageParams, tail prompt.RequestTokenBudget, sourceTokens int, summaryText string) (prompt.RequestTokenBudget, output.ContextCompactionStage, error) {
+func fitAppliedStage(ctx context.Context, req RunRequest, state, nextState RunState, params summarizeCompactionStageParams, tail prompt.RequestTokenBudget, sourceTokens int, summaryText string) (prompt.RequestTokenBudget, evt.ContextCompactionStage, error) {
 	latestFit, err := fitConversationState(ctx, req, nextState)
 	if err != nil {
-		return prompt.RequestTokenBudget{}, output.ContextCompactionStage{}, err
+		return prompt.RequestTokenBudget{}, evt.ContextCompactionStage{}, err
 	}
 	retainedTokens, protectedTokens, err := compactionTailTokens(ctx, req, state, params.retainedMessages, tail)
 	if err != nil {
-		return prompt.RequestTokenBudget{}, output.ContextCompactionStage{}, err
+		return prompt.RequestTokenBudget{}, evt.ContextCompactionStage{}, err
 	}
 	model := compactionSummaryRequest(req, params.summaryReq).ResolvedModel.BackendModelID
 	summaryTokens, err := provider.EstimateMessageTokens(ctx, model, provider.Message{Role: provider.MessageRoleUser, Content: summaryText})
 	if err != nil {
-		return prompt.RequestTokenBudget{}, output.ContextCompactionStage{}, fmt.Errorf("estimate compaction summary tokens: %w", err)
+		return prompt.RequestTokenBudget{}, evt.ContextCompactionStage{}, fmt.Errorf("estimate compaction summary tokens: %w", err)
 	}
-	return latestFit, output.ContextCompactionStage{
+	return latestFit, evt.ContextCompactionStage{
 		Stage:           string(params.mode),
 		RetainedUnits:   len(splitCompactionTurns(params.retainedMessages)),
 		SourceTokens:    sourceTokens,

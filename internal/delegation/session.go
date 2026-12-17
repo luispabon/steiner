@@ -6,7 +6,7 @@ import (
 	"github.com/luispabon/steiner/internal/agent"
 	"github.com/luispabon/steiner/internal/config"
 	"github.com/luispabon/steiner/internal/diagnostics"
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/prompt"
 	"github.com/luispabon/steiner/internal/provider"
 	"github.com/luispabon/steiner/internal/tool"
@@ -19,7 +19,7 @@ type SubAgentHandlerDeps struct {
 	Provider             provider.Provider
 	ParentReg            *tool.Registry
 	SubAgentCfg          config.SubAgentConfig
-	Events               output.EventSink
+	Events               evt.EventSink
 	Runner               AgentRunner
 	WorkDir              string
 	HostGitOptions       HostGitOptions

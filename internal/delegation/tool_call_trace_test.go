@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 )
 
 func readJSONLLines(t *testing.T, path string) []toolCallTraceLine {
@@ -59,12 +59,12 @@ func TestToolCallTraceWriter_RecordsStartedFinishedPairs(t *testing.T) {
 	}
 
 	for i, c := range calls {
-		sink.Emit(output.NewToolCallStartedEvent(i, c.tool, c.callID, c.args))
+		sink.Emit(evt.NewToolCallStartedEvent(i, c.tool, c.callID, c.args))
 		var err error
 		if c.errMsg != "" {
 			err = errString(c.errMsg)
 		}
-		sink.Emit(output.NewToolCallFinishedEvent(i, c.tool, c.callID, c.result, err))
+		sink.Emit(evt.NewToolCallFinishedEvent(i, c.tool, c.callID, c.result, err))
 	}
 
 	path, total, failed, counts := w.snapshot()
@@ -105,11 +105,11 @@ func TestToolCallTraceWriter_DurationMsFromEventTimestamps(t *testing.T) {
 	sink := withToolCallTrace(nil, w)
 
 	base := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
-	started := output.NewToolCallStartedEvent(0, "read", "call-1", nil)
+	started := evt.NewToolCallStartedEvent(0, "read", "call-1", nil)
 	started.Timestamp = base
 	sink.Emit(started)
 
-	finished := output.NewToolCallFinishedEvent(0, "read", "call-1", "ok", nil)
+	finished := evt.NewToolCallFinishedEvent(0, "read", "call-1", "ok", nil)
 	finished.Timestamp = base.Add(250 * time.Millisecond)
 	sink.Emit(finished)
 
@@ -151,8 +151,8 @@ func TestToolCallTraceWriter_MutateFailClassTaxonomy(t *testing.T) {
 			defer w.close()
 
 			sink := withToolCallTrace(nil, w)
-			sink.Emit(output.NewToolCallStartedEvent(0, "mutate", "call-1", map[string]any{"operations": []any{"x"}}))
-			sink.Emit(output.NewToolCallFinishedEvent(0, "mutate", "call-1", tt.message, errString(tt.message)))
+			sink.Emit(evt.NewToolCallStartedEvent(0, "mutate", "call-1", map[string]any{"operations": []any{"x"}}))
+			sink.Emit(evt.NewToolCallFinishedEvent(0, "mutate", "call-1", tt.message, errString(tt.message)))
 
 			path, _, _, _ := w.snapshot()
 			lines := readJSONLLines(t, path)
@@ -173,8 +173,8 @@ func TestToolCallTraceWriter_NonMutateFailureHasNoFailClass(t *testing.T) {
 	defer w.close()
 
 	sink := withToolCallTrace(nil, w)
-	sink.Emit(output.NewToolCallStartedEvent(0, "read", "call-1", map[string]any{"path": "a.go"}))
-	sink.Emit(output.NewToolCallFinishedEvent(0, "read", "call-1", "no such file", errString("no such file")))
+	sink.Emit(evt.NewToolCallStartedEvent(0, "read", "call-1", map[string]any{"path": "a.go"}))
+	sink.Emit(evt.NewToolCallFinishedEvent(0, "read", "call-1", "no such file", errString("no such file")))
 
 	path, _, _, _ := w.snapshot()
 	lines := readJSONLLines(t, path)
@@ -192,12 +192,12 @@ func TestToolCallTraceWriter_ForwardsToInnerSink(t *testing.T) {
 	w := newToolCallTraceWriterInEpoch(dir, "agent-forward", "", "")
 	defer w.close()
 
-	var received []output.Event
-	inner := output.SinkFunc(func(e output.Event) { received = append(received, e) })
+	var received []evt.Event
+	inner := evt.SinkFunc(func(e evt.Event) { received = append(received, e) })
 	sink := withToolCallTrace(inner, w)
 
-	sink.Emit(output.NewToolCallStartedEvent(0, "read", "call-1", nil))
-	sink.Emit(output.NewToolCallFinishedEvent(0, "read", "call-1", "ok", nil))
+	sink.Emit(evt.NewToolCallStartedEvent(0, "read", "call-1", nil))
+	sink.Emit(evt.NewToolCallFinishedEvent(0, "read", "call-1", "ok", nil))
 
 	if len(received) != 2 {
 		t.Fatalf("len(received) = %d, want 2", len(received))
@@ -206,7 +206,7 @@ func TestToolCallTraceWriter_ForwardsToInnerSink(t *testing.T) {
 
 func TestWithToolCallTrace_NilWriterReturnsInnerUnchanged(t *testing.T) {
 	t.Parallel()
-	inner := output.SinkFunc(func(output.Event) {})
+	inner := evt.SinkFunc(func(evt.Event) {})
 	got := withToolCallTrace(inner, nil)
 	if _, ok := got.(scopedToolCallTraceSink); ok {
 		t.Error("withToolCallTrace should not wrap when writer is nil")

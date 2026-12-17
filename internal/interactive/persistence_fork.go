@@ -6,7 +6,7 @@ import (
 	"fmt"
 
 	"github.com/luispabon/steiner/internal/agent"
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/session"
 )
 
@@ -17,7 +17,7 @@ func (s *Session) bindImageStore(sessionID string, minNext int) {
 		return
 	}
 	if err := s.deps.ImageStore.BindSession(sessionID, minNext); err != nil {
-		s.events.Emit(output.NewContextDiagnosticsEvent(output.ContextDiagnosticsEvent{
+		s.events.Emit(evt.NewContextDiagnosticsEvent(evt.ContextDiagnosticsEvent{
 			Kind:     "session_health",
 			Severity: "warning",
 			Notes:    []string{fmt.Sprintf("bind image store: %v", err)},
@@ -33,7 +33,7 @@ func (s *Session) copySessionImages(fromID, toID string) {
 		return
 	}
 	if err := s.deps.ImageStore.CopySession(fromID, toID); err != nil {
-		s.events.Emit(output.NewContextDiagnosticsEvent(output.ContextDiagnosticsEvent{
+		s.events.Emit(evt.NewContextDiagnosticsEvent(evt.ContextDiagnosticsEvent{
 			Kind:     "session_health",
 			Severity: "warning",
 			Notes:    []string{fmt.Sprintf("copy session images: %v", err)},
@@ -79,7 +79,7 @@ func (s *Session) copyForkSidecars(parentID string, forked session.Session) sess
 	}
 	rewritten, err := store.ForkSidecars(parentID, forked)
 	if err != nil {
-		s.events.Emit(output.NewContextDiagnosticsEvent(output.ContextDiagnosticsEvent{
+		s.events.Emit(evt.NewContextDiagnosticsEvent(evt.ContextDiagnosticsEvent{
 			Kind:     "session_health",
 			Severity: "warning",
 			Notes:    []string{fmt.Sprintf("copy fork sidecars: %v", err)},
@@ -107,18 +107,18 @@ func (s *Session) discardFailedForkSidecars(forkID string) error {
 func (s *Session) reportForkSaveFailure(forked session.Session, saveErr error, message string) bool {
 	discardErr := s.discardFailedForkSidecars(forked.ID)
 	if discardErr == nil {
-		s.events.Emit(output.NewOverlayReportEvent("Context Report", message))
+		s.events.Emit(evt.NewOverlayReportEvent("Context Report", message))
 		return false
 	}
 	if errors.Is(discardErr, session.ErrForkIndexed) {
-		s.events.Emit(output.NewContextDiagnosticsEvent(output.ContextDiagnosticsEvent{
+		s.events.Emit(evt.NewContextDiagnosticsEvent(evt.ContextDiagnosticsEvent{
 			Kind:     "session_health",
 			Severity: "warning",
 			Notes:    []string{fmt.Sprintf("fork saved but the store update after saving failed: %v", saveErr)},
 		}))
 		return true
 	}
-	s.events.Emit(output.NewOverlayReportEvent("Context Report", fmt.Sprintf("%s; discard fork sidecars: %v", message, discardErr)))
+	s.events.Emit(evt.NewOverlayReportEvent("Context Report", fmt.Sprintf("%s; discard fork sidecars: %v", message, discardErr)))
 	return false
 }
 
@@ -131,12 +131,12 @@ func (s *Session) handleForkSession(ctx context.Context) error {
 		return err
 	}
 	if s.deps.SessionStore == nil {
-		s.events.Emit(output.NewOverlayReportEvent("Context Report", "session store not configured"))
+		s.events.Emit(evt.NewOverlayReportEvent("Context Report", "session store not configured"))
 		return nil
 	}
 
 	if err := s.saveSession(); err != nil {
-		s.events.Emit(output.NewOverlayReportEvent("Context Report", fmt.Sprintf("fork session: save failed: %v", err)))
+		s.events.Emit(evt.NewOverlayReportEvent("Context Report", fmt.Sprintf("fork session: save failed: %v", err)))
 		return err
 	}
 
@@ -164,7 +164,7 @@ func (s *Session) handleForkSession(ctx context.Context) error {
 
 	forked, err := session.Fork(currentSession)
 	if err != nil {
-		s.events.Emit(output.NewOverlayReportEvent("Context Report", fmt.Sprintf("fork session: %v", err)))
+		s.events.Emit(evt.NewOverlayReportEvent("Context Report", fmt.Sprintf("fork session: %v", err)))
 		return err
 	}
 
@@ -178,7 +178,7 @@ func (s *Session) handleForkSession(ctx context.Context) error {
 
 	s.copySessionImages(currentSession.ID, forked.ID)
 
-	s.events.Emit(output.NewOverlayReportEvent("Context Report", fmt.Sprintf("Forked from: %s", originalTitle)))
+	s.events.Emit(evt.NewOverlayReportEvent("Context Report", fmt.Sprintf("Forked from: %s", originalTitle)))
 	return s.loadSession(ctx, forked.ID)
 }
 
@@ -191,26 +191,26 @@ func (s *Session) handleForkSavedSession(ctx context.Context, sessionID string) 
 		return err
 	}
 	if s.deps.SessionStore == nil {
-		s.events.Emit(output.NewOverlayReportEvent("Context Report", "session store not configured"))
+		s.events.Emit(evt.NewOverlayReportEvent("Context Report", "session store not configured"))
 		return nil
 	}
 
 	loadedSession, err := s.deps.SessionStore.Load(sessionID)
 	if err != nil {
-		s.events.Emit(output.NewOverlayReportEvent("Context Report", fmt.Sprintf("fork saved session failed: %v", err)))
+		s.events.Emit(evt.NewOverlayReportEvent("Context Report", fmt.Sprintf("fork saved session failed: %v", err)))
 		return err
 	}
 
 	groupLedger, err := resolveDelegationGroups(loadedSession.DelegationGroups, loadedSession.Lineage)
 	if err != nil {
-		s.events.Emit(output.NewOverlayReportEvent("Context Report", fmt.Sprintf("fork saved session failed: %v", err)))
+		s.events.Emit(evt.NewOverlayReportEvent("Context Report", fmt.Sprintf("fork saved session failed: %v", err)))
 		return err
 	}
 	loadedSession.DelegationGroups = &groupLedger
 
 	forked, err := session.Fork(loadedSession)
 	if err != nil {
-		s.events.Emit(output.NewOverlayReportEvent("Context Report", fmt.Sprintf("fork saved session: %v", err)))
+		s.events.Emit(evt.NewOverlayReportEvent("Context Report", fmt.Sprintf("fork saved session: %v", err)))
 		return err
 	}
 
@@ -224,6 +224,6 @@ func (s *Session) handleForkSavedSession(ctx context.Context, sessionID string) 
 
 	s.copySessionImages(loadedSession.ID, forked.ID)
 
-	s.events.Emit(output.NewOverlayReportEvent("Context Report", fmt.Sprintf("Forked from: %s", loadedSession.Title)))
+	s.events.Emit(evt.NewOverlayReportEvent("Context Report", fmt.Sprintf("Forked from: %s", loadedSession.Title)))
 	return s.loadSession(ctx, forked.ID)
 }

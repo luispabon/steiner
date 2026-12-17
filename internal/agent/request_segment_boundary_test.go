@@ -4,7 +4,7 @@ import (
 	"context"
 	"testing"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/prompt"
 	"github.com/luispabon/steiner/internal/provider"
 )
@@ -43,7 +43,7 @@ func segmentBoundaryRequest() RunRequest {
 			MaxCompletionTokens: 256,
 			SummaryMaxTokens:    128,
 		},
-		Events: output.NoopSink{},
+		Events: evt.NoopSink{},
 	}
 }
 

@@ -5,7 +5,7 @@ import (
 	"testing"
 
 	"github.com/luispabon/steiner/internal/agent"
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/tool"
 )
 
@@ -26,11 +26,11 @@ func TestReplayKeepsModelGuidanceAcrossPersistence(t *testing.T) {
 	if err := json.Unmarshal(data, &persisted); err != nil {
 		t.Fatalf("unmarshal messages: %v", err)
 	}
-	finished := eventsOfType(replayEvents(t, persisted), output.EventTypeToolCallFinished)
+	finished := eventsOfType(replayEvents(t, persisted), evt.EventTypeToolCallFinished)
 	if len(finished) != 1 {
 		t.Fatalf("finished events = %d, want 1", len(finished))
 	}
-	p := finished[0].Payload.(output.ToolCallFinishedEvent)
+	p := finished[0].Payload.(evt.ToolCallFinishedEvent)
 	if p.DelegationAdmission == nil || !p.DelegationAdmission.ModelGuidance || p.DelegationAdmission.Status != tool.DelegationAdmissionRejected {
 		t.Fatalf("replayed admission = %#v, want rejected model guidance", p.DelegationAdmission)
 	}

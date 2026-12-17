@@ -13,9 +13,9 @@ import (
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/luispabon/steiner/internal/config"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/interactive"
 	"github.com/luispabon/steiner/internal/oneshot"
-	"github.com/luispabon/steiner/internal/output"
 	"github.com/luispabon/steiner/internal/tool"
 	"github.com/luispabon/steiner/internal/tui/theme"
 )
@@ -43,9 +43,9 @@ func TestLaunchOneshotHistoryCanRecallAndResume(t *testing.T) {
 	projectRoot := setupOneshotProject(t)
 	history := &oneshotPromptHistory{}
 	var eventsMu sync.Mutex
-	var events []output.Event
+	var events []evt.Event
 	sess, err := interactive.NewSession(interactive.Dependencies{
-		BaseEvents: output.SinkFunc(func(event output.Event) {
+		BaseEvents: evt.SinkFunc(func(event evt.Event) {
 			eventsMu.Lock()
 			events = append(events, event)
 			eventsMu.Unlock()
@@ -98,7 +98,7 @@ func TestLaunchOneshotHistoryCanRecallAndResume(t *testing.T) {
 	}
 	eventsMu.Lock()
 	for _, event := range events {
-		if event.Type == output.EventTypeHistoryLoaded {
+		if event.Type == evt.EventTypeHistoryLoaded {
 			m.applyEvent(event)
 		}
 	}
@@ -136,7 +136,7 @@ func TestRejectedOneshotLaunchDoesNotRecordHistory(t *testing.T) {
 	t.Parallel()
 	history := &oneshotPromptHistory{}
 	sess, err := interactive.NewSession(interactive.Dependencies{
-		BaseEvents:    output.NoopSink{},
+		BaseEvents:    evt.NoopSink{},
 		HistoryWriter: history,
 		Config:        oneshotTestConfig(),
 	})
@@ -179,7 +179,7 @@ func TestOneshotModelPreflightFailureDoesNotRecordHistory(t *testing.T) {
 	history := &oneshotPromptHistory{}
 	projectRoot := t.TempDir()
 	sess, err := interactive.NewSession(interactive.Dependencies{
-		BaseEvents:    output.NoopSink{},
+		BaseEvents:    evt.NoopSink{},
 		HistoryWriter: history,
 		SessionStore:  tuiTestSessionStore{},
 		WorkDir:       projectRoot,

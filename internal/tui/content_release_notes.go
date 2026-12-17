@@ -3,7 +3,7 @@ package tui
 import (
 	"strings"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/toolpreview"
 	"github.com/luispabon/steiner/internal/update"
 )
 
@@ -52,7 +52,7 @@ func (b *contentBuffer) AppendReleaseNotes(title, body, link string, bodyTruncat
 }
 
 func newReleaseNotesData(title, body, link string, bodyTruncated, automatic bool) *releaseNotesData {
-	body = strings.TrimSpace(output.SanitizeDisplayText(body))
+	body = strings.TrimSpace(toolpreview.SanitizeDisplayText(body))
 	if bodyTruncated {
 		// The fetch appends the marker when it cuts the body, so strip it and
 		// let the card show its own Read more line.

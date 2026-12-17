@@ -63,6 +63,7 @@ linters:
             - "**/internal/advisor/**"
             - "**/internal/config/**"
             - "**/internal/delegation/**"
+            - "**/internal/evt/**"
             - "**/internal/oneshot/**"
             - "**/internal/output/**"
             - "**/internal/prompt/**"
@@ -70,6 +71,7 @@ linters:
             - "**/internal/sandbox/**"
             - "**/internal/session/**"
             - "**/internal/tool/**"
+            - "**/internal/toolpreview/**"
           deny:
             - pkg: github.com/luispabon/steiner/internal/tui
               desc: internal/tui is a UI layer and must not be imported by core packages
@@ -77,6 +79,22 @@ linters:
               desc: internal/interactive is an orchestration layer and must not be imported by core packages
             - pkg: github.com/luispabon/steiner/internal/acp
               desc: internal/acp is only importable from internal/acp and cmd/steiner/acp*.go
+        core-no-output:
+          list-mode: lax
+          files:
+            - "**/internal/agent/**"
+            - "**/internal/advisor/**"
+            - "**/internal/config/**"
+            - "**/internal/delegation/**"
+            - "**/internal/oneshot/**"
+            - "**/internal/prompt/**"
+            - "**/internal/provider/**"
+            - "**/internal/sandbox/**"
+            - "**/internal/session/**"
+            - "**/internal/tool/**"
+          deny:
+            - pkg: github.com/luispabon/steiner/internal/output
+              desc: internal/output holds renderers only; core packages emit events via internal/evt
         prompt-no-delegation:
           list-mode: lax
           files:
@@ -91,6 +109,68 @@ linters:
           deny:
             - pkg: github.com/luispabon/steiner/internal/tui
               desc: internal/interactive is driven by internal/tui and must not import it back
+        evt-layer:
+          list-mode: lax
+          files:
+            - "**/internal/evt/**"
+          deny:
+            - pkg: github.com/luispabon/steiner/internal/output
+              desc: internal/evt sits below output and above prompt/tool/provider
+            - pkg: github.com/luispabon/steiner/internal/agent
+              desc: internal/evt sits below output and above prompt/tool/provider
+            - pkg: github.com/luispabon/steiner/internal/advisor
+              desc: internal/evt sits below output and above prompt/tool/provider
+            - pkg: github.com/luispabon/steiner/internal/delegation
+              desc: internal/evt sits below output and above prompt/tool/provider
+            - pkg: github.com/luispabon/steiner/internal/session
+              desc: internal/evt sits below output and above prompt/tool/provider
+            - pkg: github.com/luispabon/steiner/internal/oneshot
+              desc: internal/evt sits below output and above prompt/tool/provider
+            - pkg: github.com/luispabon/steiner/internal/tool/builtin
+              desc: internal/evt sits below output and above prompt/tool/provider
+            - pkg: github.com/luispabon/steiner/internal/interactive
+              desc: internal/evt sits below output and above prompt/tool/provider
+            - pkg: github.com/luispabon/steiner/internal/tui
+              desc: internal/evt sits below output and above prompt/tool/provider
+            - pkg: github.com/luispabon/steiner/internal/acp
+              desc: internal/evt sits below output and above prompt/tool/provider
+            - pkg: github.com/luispabon/steiner/internal/usagestats
+              desc: internal/evt sits below output and above prompt/tool/provider
+        toolpreview-layer:
+          list-mode: lax
+          files:
+            - "**/internal/toolpreview/**"
+          deny:
+            - pkg: github.com/luispabon/steiner/internal/output
+              desc: internal/toolpreview imports only stdlib and ansi
+            - pkg: github.com/luispabon/steiner/internal/agent
+              desc: internal/toolpreview imports only stdlib and ansi
+            - pkg: github.com/luispabon/steiner/internal/advisor
+              desc: internal/toolpreview imports only stdlib and ansi
+            - pkg: github.com/luispabon/steiner/internal/delegation
+              desc: internal/toolpreview imports only stdlib and ansi
+            - pkg: github.com/luispabon/steiner/internal/session
+              desc: internal/toolpreview imports only stdlib and ansi
+            - pkg: github.com/luispabon/steiner/internal/oneshot
+              desc: internal/toolpreview imports only stdlib and ansi
+            - pkg: github.com/luispabon/steiner/internal/tool/builtin
+              desc: internal/toolpreview imports only stdlib and ansi
+            - pkg: github.com/luispabon/steiner/internal/interactive
+              desc: internal/toolpreview imports only stdlib and ansi
+            - pkg: github.com/luispabon/steiner/internal/tui
+              desc: internal/toolpreview imports only stdlib and ansi
+            - pkg: github.com/luispabon/steiner/internal/acp
+              desc: internal/toolpreview imports only stdlib and ansi
+            - pkg: github.com/luispabon/steiner/internal/usagestats
+              desc: internal/toolpreview imports only stdlib and ansi
+            - pkg: github.com/luispabon/steiner/internal/evt
+              desc: internal/toolpreview imports only stdlib and ansi
+            - pkg: github.com/luispabon/steiner/internal/prompt
+              desc: internal/toolpreview imports only stdlib and ansi
+            - pkg: github.com/luispabon/steiner/internal/provider
+              desc: internal/toolpreview imports only stdlib and ansi
+            - pkg: github.com/luispabon/steiner/internal/tool
+              desc: internal/toolpreview imports only stdlib and ansi
   exclusions:
     paths:
       - testdata

@@ -8,7 +8,7 @@ import (
 
 	sdk "github.com/caelis-labs/acp-go-sdk"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 )
 
 // errUpdateSinkClosed reports that the session update sink was canceled before
@@ -28,7 +28,7 @@ type updateSinkOptions struct {
 	title func() string
 	// onScopedEvent receives events carrying a child Scope.AgentID. Nil drops
 	// them. It runs on the sender goroutine without any sink lock held.
-	onScopedEvent func(output.Event)
+	onScopedEvent func(evt.Event)
 	// onEvent observes every unscoped event in queue order on the sender
 	// goroutine, after the event's translated updates and correlated title
 	// notification have been sent. It runs even when the event produced no
@@ -39,7 +39,7 @@ type updateSinkOptions struct {
 	// The callback is local and must be bounded and nonblocking: waiting on
 	// the sink (for example flush, join, or close) or synchronously
 	// re-entering it stalls the sender goroutine and every later update.
-	onEvent func(output.Event)
+	onEvent func(evt.Event)
 	// initialTitle is the title the client already knows; the sink does not
 	// notify it again until it changes.
 	initialTitle string
@@ -63,8 +63,8 @@ type updateSink struct {
 	client         clientConn
 	caps           clientCapabilities
 	title          func() string
-	onScopedEvent  func(output.Event)
-	onEvent        func(output.Event)
+	onScopedEvent  func(evt.Event)
+	onEvent        func(evt.Event)
 	suppressReplay bool
 	delegations    *delegationTracker
 
@@ -89,10 +89,10 @@ type updateSink struct {
 	diffContent map[diffContentKey][]sdk.ToolCallContent
 }
 
-var _ output.EventSink = (*updateSink)(nil)
+var _ evt.EventSink = (*updateSink)(nil)
 
 type updateQueueItem struct {
-	event   output.Event
+	event   evt.Event
 	update  *sdk.SessionUpdate
 	agentID string
 	barrier chan struct{}
@@ -136,7 +136,7 @@ func newUpdateSink(opts updateSinkOptions) (*updateSink, error) {
 // An accepted ToolCallStarted event marks its call id in flight
 // synchronously before Emit returns, so the tool goroutine's diff callback
 // sees the call active without racing the sender goroutine.
-func (s *updateSink) Emit(event output.Event) {
+func (s *updateSink) Emit(event evt.Event) {
 	if s == nil {
 		return
 	}
@@ -286,17 +286,17 @@ func (s *updateSink) processItem(item updateQueueItem) {
 	s.processEvent(item.event)
 }
 
-func (s *updateSink) processEvent(event output.Event) {
+func (s *updateSink) processEvent(event evt.Event) {
 	if event.Scope.AgentID != "" {
 		s.processScopedEvent(event)
 		return
 	}
 	if s.suppressReplay {
 		switch event.Type {
-		case output.EventTypeReplayStarted:
+		case evt.EventTypeReplayStarted:
 			s.droppingReplay = true
 			return
-		case output.EventTypeReplayFinished:
+		case evt.EventTypeReplayFinished:
 			s.droppingReplay = false
 			return
 		}
@@ -352,13 +352,13 @@ func (s *updateSink) sendUpdateTo(sessionID sdk.SessionId, update sdk.SessionUpd
 	})
 }
 
-func submissionAcknowledged(event output.Event) bool {
+func submissionAcknowledged(event evt.Event) bool {
 	switch event.Type {
-	case output.EventTypeUserInput:
-		input, ok := event.Payload.(output.UserInputEvent)
+	case evt.EventTypeUserInput:
+		input, ok := event.Payload.(evt.UserInputEvent)
 		return ok && input.SubmissionID != ""
-	case output.EventTypeSteerReceived:
-		steer, ok := event.Payload.(output.SteerReceivedEvent)
+	case evt.EventTypeSteerReceived:
+		steer, ok := event.Payload.(evt.SteerReceivedEvent)
 		if !ok {
 			return false
 		}

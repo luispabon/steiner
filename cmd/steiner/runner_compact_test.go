@@ -12,9 +12,9 @@ import (
 	"github.com/luispabon/steiner/internal/agent"
 	"github.com/luispabon/steiner/internal/config"
 	"github.com/luispabon/steiner/internal/diagnostics"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/metadata"
 	"github.com/luispabon/steiner/internal/modelcatalog"
-	"github.com/luispabon/steiner/internal/output"
 	"github.com/luispabon/steiner/internal/provider"
 	"github.com/luispabon/steiner/internal/tool"
 	"github.com/luispabon/steiner/internal/usagestats"
@@ -259,7 +259,7 @@ func TestCLIRunnerCompactWithLineageDoesNotBecomeCacheBaseline(t *testing.T) {
 			registry:      tool.NewRegistry(),
 			workDir:       t.TempDir(),
 			homeDir:       t.TempDir(),
-			events:        output.NoopSink{},
+			events:        evt.NoopSink{},
 			diagnostics:   writer,
 			usageRecorder: newUsageRecorder(t),
 		},

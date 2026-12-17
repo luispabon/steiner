@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/prompt"
 	"github.com/luispabon/steiner/internal/provider"
 	"github.com/luispabon/steiner/internal/usagestats"
@@ -96,7 +96,7 @@ func newFallbackOperationRun(now time.Time) *fallbackOperationRun {
 			EmergencySummaryMaxTokens: 16,
 		},
 		UsageRecorder: r.recorder,
-		Events:        output.SinkFunc(func(output.Event) {}),
+		Events:        evt.SinkFunc(func(evt.Event) {}),
 		Clock:         fixedCompactionClock{now: now},
 		CompactionFallback: CompactionFallback{
 			After: fallbackOperationAfter,
@@ -183,7 +183,7 @@ func TestCompactionFallbackOperation(t *testing.T) {
 			name:       "cold cache without main request runs target",
 			wantTarget: 2,
 			wantStages: 2,
-			wantStatus: output.CompactionFallbackUsed,
+			wantStatus: evt.CompactionFallbackUsed,
 			wantModel:  fallbackOperationTargetRef,
 			wantReason: "no recent request",
 			wantUsage:  []string{fallbackOperationTargetRef, fallbackOperationTargetRef},
@@ -195,7 +195,7 @@ func TestCompactionFallbackOperation(t *testing.T) {
 			},
 			wantTarget: 2,
 			wantStages: 2,
-			wantStatus: output.CompactionFallbackUsed,
+			wantStatus: evt.CompactionFallbackUsed,
 			wantModel:  fallbackOperationTargetRef,
 			wantReason: "idle 10m > 5m",
 			wantUsage:  []string{fallbackOperationTargetRef, fallbackOperationTargetRef},
@@ -207,7 +207,7 @@ func TestCompactionFallbackOperation(t *testing.T) {
 			},
 			wantTarget: 1,
 			wantStages: 1,
-			wantStatus: output.CompactionFallbackUsed,
+			wantStatus: evt.CompactionFallbackUsed,
 			wantModel:  fallbackOperationTargetRef,
 			wantReason: "no recent request",
 			wantUsage:  []string{fallbackOperationTargetRef},
@@ -219,7 +219,7 @@ func TestCompactionFallbackOperation(t *testing.T) {
 			},
 			wantMain:   2,
 			wantStages: 2,
-			wantStatus: output.CompactionFallbackSkipped,
+			wantStatus: evt.CompactionFallbackSkipped,
 			wantModel:  fallbackOperationMainRef,
 			wantReason: "context too large for " + fallbackOperationTargetRef,
 			wantUsage:  []string{fallbackOperationMainRef, fallbackOperationMainRef},
@@ -241,7 +241,7 @@ func TestCompactionFallbackOperation(t *testing.T) {
 			wantMain:           2,
 			wantTarget:         2,
 			wantStages:         2,
-			wantStatus:         output.CompactionFallbackSkipped,
+			wantStatus:         evt.CompactionFallbackSkipped,
 			wantModel:          fallbackOperationMainRef,
 			wantReasonContains: "fallback failed: target emergency failed",
 			wantUsage:          []string{fallbackOperationTargetRef, fallbackOperationMainRef, fallbackOperationMainRef},
@@ -253,7 +253,7 @@ func TestCompactionFallbackOperation(t *testing.T) {
 			},
 			wantMain:   2,
 			wantStages: 2,
-			wantStatus: output.CompactionFallbackSkipped,
+			wantStatus: evt.CompactionFallbackSkipped,
 			wantModel:  fallbackOperationMainRef,
 			wantReason: "fallback failed: resolve compaction fallback: resolve failed",
 			wantUsage:  []string{fallbackOperationMainRef, fallbackOperationMainRef},
@@ -265,7 +265,7 @@ func TestCompactionFallbackOperation(t *testing.T) {
 			},
 			wantMain:   2,
 			wantStages: 2,
-			wantStatus: output.CompactionFallbackSkipped,
+			wantStatus: evt.CompactionFallbackSkipped,
 			wantModel:  fallbackOperationMainRef,
 			wantReason: "fallback failed: compaction fallback target has no provider",
 			wantUsage:  []string{fallbackOperationMainRef, fallbackOperationMainRef},
@@ -344,8 +344,8 @@ func TestCompactionFallbackOperationRerunsOnMainAfterEmptyTargetSummary(t *testi
 	if !outcome.Applied {
 		t.Error("outcome.Applied = false, want the main rerun to apply")
 	}
-	if outcome.FallbackStatus != output.CompactionFallbackSkipped {
-		t.Errorf("FallbackStatus = %q, want %q", outcome.FallbackStatus, output.CompactionFallbackSkipped)
+	if outcome.FallbackStatus != evt.CompactionFallbackSkipped {
+		t.Errorf("FallbackStatus = %q, want %q", outcome.FallbackStatus, evt.CompactionFallbackSkipped)
 	}
 }
 
@@ -414,8 +414,8 @@ func TestCompactionFallbackFailureReasonKeptWhenMainAppliesNothing(t *testing.T)
 	if outcome.Applied {
 		t.Error("outcome.Applied = true, want false when main applies nothing")
 	}
-	if outcome.FallbackStatus != output.CompactionFallbackSkipped {
-		t.Errorf("FallbackStatus = %q, want %q", outcome.FallbackStatus, output.CompactionFallbackSkipped)
+	if outcome.FallbackStatus != evt.CompactionFallbackSkipped {
+		t.Errorf("FallbackStatus = %q, want %q", outcome.FallbackStatus, evt.CompactionFallbackSkipped)
 	}
 	if want := "fallback failed: target unavailable"; outcome.FallbackReason != want {
 		t.Errorf("FallbackReason = %q, want %q", outcome.FallbackReason, want)
@@ -461,14 +461,14 @@ func TestCompactionFallbackOperationDoesNotRerunOnCancellation(t *testing.T) {
 // fallbackCompactionPayload returns the single completed compaction diagnostic in
 // events. A selected fallback also emits a compaction diagnostic at compacting
 // severity before its summary call, which is skipped here.
-func fallbackCompactionPayload(t *testing.T, events []output.Event) output.ContextCompactionEvent {
+func fallbackCompactionPayload(t *testing.T, events []evt.Event) evt.ContextCompactionEvent {
 	t.Helper()
-	var payloads []output.ContextCompactionEvent
+	var payloads []evt.ContextCompactionEvent
 	for _, event := range events {
-		if event.Type != output.EventTypeContextDiagnostics || output.ContextDiagnosticKind(event.Payload) != "compaction" {
+		if event.Type != evt.EventTypeContextDiagnostics || evt.ContextDiagnosticKind(event.Payload) != "compaction" {
 			continue
 		}
-		payload, ok := output.AsContextCompactionEvent(event.Payload)
+		payload, ok := evt.AsContextCompactionEvent(event.Payload)
 		if !ok {
 			t.Fatalf("diagnostic payload type = %T, want output.ContextCompactionEvent", event.Payload)
 		}
@@ -507,8 +507,8 @@ func TestCompactWithLineageFallbackSeed(t *testing.T) {
 		wantReason string
 	}{
 		{name: "matching warm seed runs main", seed: warm, wantMain: 2},
-		{name: "mismatched seed is dropped and runs target", seed: mismatched, wantTarget: 2, wantStatus: output.CompactionFallbackUsed, wantModel: fallbackOperationTargetRef, wantAlias: alias, wantReason: "no recent request"},
-		{name: "matching idle seed runs target", seed: idle, wantTarget: 2, wantStatus: output.CompactionFallbackUsed, wantModel: fallbackOperationTargetRef, wantAlias: alias, wantReason: "idle 10m > 5m"},
+		{name: "mismatched seed is dropped and runs target", seed: mismatched, wantTarget: 2, wantStatus: evt.CompactionFallbackUsed, wantModel: fallbackOperationTargetRef, wantAlias: alias, wantReason: "no recent request"},
+		{name: "matching idle seed runs target", seed: idle, wantTarget: 2, wantStatus: evt.CompactionFallbackUsed, wantModel: fallbackOperationTargetRef, wantAlias: alias, wantReason: "idle 10m > 5m"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -517,8 +517,8 @@ func TestCompactWithLineageFallbackSeed(t *testing.T) {
 			r.resolved.ResolvedModel.Alias = alias
 			r.req.PromptCacheKey = "cache-key"
 			r.req.SeedLastMainRequest = tt.seed
-			var events []output.Event
-			r.req.Events = output.SinkFunc(func(event output.Event) { events = append(events, event) })
+			var events []evt.Event
+			r.req.Events = evt.SinkFunc(func(event evt.Event) { events = append(events, event) })
 
 			_, _, applied, err := NewRunner().CompactWithLineage(context.Background(), r.req, ConversationLineage{}, r.state.Conversation)
 			if err != nil {
@@ -585,8 +585,8 @@ func TestCompactWithLineageFallbackSkippedEvent(t *testing.T) {
 			r := newFallbackOperationRun(fallbackOperationNow)
 			tt.setup(r)
 			r.req.ResolvedModel.Alias = fallbackOperationMainAlias
-			var events []output.Event
-			r.req.Events = output.SinkFunc(func(event output.Event) { events = append(events, event) })
+			var events []evt.Event
+			r.req.Events = evt.SinkFunc(func(event evt.Event) { events = append(events, event) })
 
 			_, _, applied, err := NewRunner().CompactWithLineage(context.Background(), r.req, ConversationLineage{}, r.state.Conversation)
 			if err != nil {
@@ -600,10 +600,10 @@ func TestCompactWithLineageFallbackSkippedEvent(t *testing.T) {
 			}
 			selected := 0
 			for _, event := range events {
-				if event.Type != output.EventTypeContextDiagnostics || output.ContextDiagnosticKind(event.Payload) != "compaction" {
+				if event.Type != evt.EventTypeContextDiagnostics || evt.ContextDiagnosticKind(event.Payload) != "compaction" {
 					continue
 				}
-				diag, ok := output.AsContextCompactionEvent(event.Payload)
+				diag, ok := evt.AsContextCompactionEvent(event.Payload)
 				if !ok {
 					t.Fatalf("diagnostic payload type = %T, want output.ContextCompactionEvent", event.Payload)
 				}
@@ -621,8 +621,8 @@ func TestCompactWithLineageFallbackSkippedEvent(t *testing.T) {
 			if payload.CompactionModelAlias != fallbackOperationMainAlias {
 				t.Errorf("CompactionModelAlias = %q, want %q", payload.CompactionModelAlias, fallbackOperationMainAlias)
 			}
-			if payload.FallbackStatus != output.CompactionFallbackSkipped {
-				t.Errorf("FallbackStatus = %q, want %q", payload.FallbackStatus, output.CompactionFallbackSkipped)
+			if payload.FallbackStatus != evt.CompactionFallbackSkipped {
+				t.Errorf("FallbackStatus = %q, want %q", payload.FallbackStatus, evt.CompactionFallbackSkipped)
 			}
 			if payload.FallbackReason != tt.wantReason {
 				t.Errorf("FallbackReason = %q, want %q", payload.FallbackReason, tt.wantReason)
@@ -686,8 +686,8 @@ func TestCompactionFallbackReasonUsesSelectionClock(t *testing.T) {
 	if err != nil {
 		t.Fatalf("compact() error = %v", err)
 	}
-	if outcome.FallbackStatus != output.CompactionFallbackUsed {
-		t.Errorf("FallbackStatus = %q, want %q", outcome.FallbackStatus, output.CompactionFallbackUsed)
+	if outcome.FallbackStatus != evt.CompactionFallbackUsed {
+		t.Errorf("FallbackStatus = %q, want %q", outcome.FallbackStatus, evt.CompactionFallbackUsed)
 	}
 	if outcome.FallbackReason != "idle 10m > 5m" {
 		t.Errorf("FallbackReason = %q, want %q", outcome.FallbackReason, "idle 10m > 5m")

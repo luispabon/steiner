@@ -8,7 +8,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 )
 
 // contextReportModel returns a 130x24 model with the context report overlay
@@ -245,9 +245,9 @@ func TestContextOverlayRosterEventsRefreshSidebar(t *testing.T) {
 	t.Parallel()
 	m, _ := contextReportModel(t, nil)
 	rev := m.contextOverlay.agentsRev
-	occ := output.DelegationOccurrence{CallID: "call-1", BatchID: "batch", AgentID: "agent-1"}
+	occ := evt.DelegationOccurrence{CallID: "call-1", BatchID: "batch", AgentID: "agent-1"}
 
-	m = updateModel(t, m, runtimeEventMsg{Event: ev(output.DelegationStartedEvent{DelegationOccurrence: occ, AgentType: "review"})})
+	m = updateModel(t, m, runtimeEventMsg{Event: ev(evt.DelegationStartedEvent{DelegationOccurrence: occ, AgentType: "review"})})
 
 	if got := len(m.contextOverlay.agents); got != 2 {
 		t.Fatalf("agents = %d after a start event, want the orchestrator and the new agent", got)
@@ -265,12 +265,12 @@ func TestContextOverlayRosterEventsRefreshSidebar(t *testing.T) {
 	}
 
 	// An admission for a row that already exists changes nothing visible.
-	m = updateModel(t, m, runtimeEventMsg{Event: ev(output.DelegationAcceptedEvent{DelegationOccurrence: occ})})
+	m = updateModel(t, m, runtimeEventMsg{Event: ev(evt.DelegationAcceptedEvent{DelegationOccurrence: occ})})
 	if m.contextOverlay.agentsRev != rev+1 {
 		t.Fatalf("agentsRev = %d after an unchanged roster event, want %d", m.contextOverlay.agentsRev, rev+1)
 	}
 
-	m = updateModel(t, m, runtimeEventMsg{Event: ev(output.DelegationCompleteEvent{DelegationOccurrence: occ, AgentType: "review", Status: "completed", DurationMs: 1000})})
+	m = updateModel(t, m, runtimeEventMsg{Event: ev(evt.DelegationCompleteEvent{DelegationOccurrence: occ, AgentType: "review", Status: "completed", DurationMs: 1000})})
 
 	if got := m.contextOverlay.selectedAgentID(); got != "agent-1" {
 		t.Fatalf("selected agent = %q, want agent-1 to survive the refresh", got)
@@ -291,7 +291,7 @@ func TestContextOverlayRosterEventsRefreshSidebar(t *testing.T) {
 
 func TestContextOverlayDropsAgentReportWithoutSidebar(t *testing.T) {
 	t.Parallel()
-	report := output.WithContextReportAgent(output.NewOverlayReportEvent("Context Report", "agent report"), "agent-1")
+	report := evt.WithContextReportAgent(evt.NewOverlayReportEvent("Context Report", "agent report"), "agent-1")
 
 	t.Run("no overlay", func(t *testing.T) {
 		t.Parallel()
@@ -332,8 +332,8 @@ func TestContextOverlayAgentReportScrollsToEndWhenAsked(t *testing.T) {
 		t.Fatalf("scrollOffset = %d, want 0 after selecting agent-1", m.contextOverlay.scrollOffset)
 	}
 
-	m = updateModel(t, m, runtimeEventMsg{Event: output.WithContextReportAgent(
-		output.NewOverlayReportEventAtEnd("Context Report", longAgentReport()), "agent-1")})
+	m = updateModel(t, m, runtimeEventMsg{Event: evt.WithContextReportAgent(evt.
+		NewOverlayReportEventAtEnd("Context Report", longAgentReport()), "agent-1")})
 
 	maxOffset := m.contextOverlay.maxScrollOffset()
 	if maxOffset == 0 {

@@ -10,7 +10,7 @@ import (
 	"time"
 
 	"github.com/luispabon/steiner/internal/agent"
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 )
 
 func finalizationTestStructuredTask(objective string) map[string]any {
@@ -110,7 +110,7 @@ func TestFinalizeDelegateCancellationDiscardsSelectedWorktree(t *testing.T) {
 	if len(disposals) != 1 {
 		t.Fatalf("disposal events = %d, want 1", len(disposals))
 	}
-	payload := disposals[0].Payload.(output.DelegationWorktreeDisposalEvent)
+	payload := disposals[0].Payload.(evt.DelegationWorktreeDisposalEvent)
 	if !payload.Removed || payload.Error != "" || disposals[0].Scope.AgentID != "discard-child" || disposals[0].Scope.AgentType != string(AgentTypeCode) {
 		t.Fatalf("disposal event = %+v scope=%+v, want successful scoped disposal", payload, disposals[0].Scope)
 	}
@@ -188,7 +188,7 @@ func TestFinalizeDelegateCancellationReportsPruneFailure(t *testing.T) {
 	if len(disposals) != 1 {
 		t.Fatalf("disposal events = %d, want 1", len(disposals))
 	}
-	payload := disposals[0].Payload.(output.DelegationWorktreeDisposalEvent)
+	payload := disposals[0].Payload.(evt.DelegationWorktreeDisposalEvent)
 	if payload.Removed || !strings.Contains(payload.Error, ErrWorktreeNotDelegation.Error()) {
 		t.Fatalf("failure disposal payload = %+v, want ErrWorktreeNotDelegation", payload)
 	}
@@ -259,10 +259,10 @@ func TestSpecializedCodeDiscardWaitsForRunner(t *testing.T) {
 	}
 }
 
-func disposalEvents(events []output.Event) []output.Event {
-	var result []output.Event
+func disposalEvents(events []evt.Event) []evt.Event {
+	var result []evt.Event
 	for _, event := range events {
-		if event.Type == output.EventTypeDelegationWorktreeDisposal {
+		if event.Type == evt.EventTypeDelegationWorktreeDisposal {
 			result = append(result, event)
 		}
 	}
@@ -275,4 +275,4 @@ func branchExists(t *testing.T, repo, branch string) bool {
 	return err == nil
 }
 
-var _ output.EventSink = (*recordingEventSink)(nil)
+var _ evt.EventSink = (*recordingEventSink)(nil)

@@ -16,8 +16,8 @@ import (
 
 	"github.com/luispabon/steiner/internal/agent"
 	"github.com/luispabon/steiner/internal/config"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/interactive"
-	"github.com/luispabon/steiner/internal/output"
 	"github.com/luispabon/steiner/internal/provider"
 )
 
@@ -380,11 +380,11 @@ func TestProtocolSlashControlStopInterruptsAutonomousRun(t *testing.T) {
 			case 1:
 				return promptTestCompleted(in, "WARMUPDONE"), nil
 			case 2:
-				live.EventSink().Emit(output.NewAssistantChunkEventWithSource(1, "autonomous-work", output.ChunkSourceAssistant))
+				live.EventSink().Emit(evt.NewAssistantChunkEventWithSource(1, "autonomous-work", evt.ChunkSourceAssistant))
 				autonomousStarted <- struct{}{}
 				<-ctx.Done()
 				interrupted <- struct{}{}
-				live.EventSink().Emit(output.NewStopReasonEvent(1, string(agent.StopReasonCancelled), nil))
+				live.EventSink().Emit(evt.NewStopReasonEvent(1, string(agent.StopReasonCancelled), nil))
 				return interactive.RunResult{Conversation: in.Conversation, StopReason: agent.StopReasonCancelled}, nil
 			default:
 				return interactive.RunResult{}, fmt.Errorf("unexpected run call %d", call)

@@ -8,7 +8,7 @@ import (
 	"time"
 
 	"github.com/luispabon/steiner/internal/config"
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/prompt"
 	"github.com/luispabon/steiner/internal/provider"
 )
@@ -49,7 +49,7 @@ func TestCompactionSummaryUserRoleStableAcrossRequests(t *testing.T) {
 			NormalSummaryMaxTokens:    64,
 			EmergencySummaryMaxTokens: 16,
 		},
-		Events: output.NoopSink{},
+		Events: evt.NoopSink{},
 		Prompt: prompt.AssemblyOptions{
 			SessionDate:     sessionDate,
 			PromptOverrides: config.ModelPrompts{System: "summary role integration system prompt"},
@@ -219,7 +219,7 @@ func TestCompactionSummaryPromptSuffixAppliedOnce(t *testing.T) {
 			ContextSize:         100000,
 			MaxCompletionTokens: 128,
 		},
-		Events: output.NoopSink{},
+		Events: evt.NoopSink{},
 		Prompt: prompt.AssemblyOptions{
 			SessionDate:     prompt.NewSessionDate(time.Date(2026, 11, 12, 9, 30, 0, 0, time.UTC)),
 			PromptOverrides: config.ModelPrompts{System: "summary role suffix system prompt"},

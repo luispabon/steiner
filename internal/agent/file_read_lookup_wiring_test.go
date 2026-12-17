@@ -7,7 +7,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/prompt"
 	"github.com/luispabon/steiner/internal/provider"
 	"github.com/luispabon/steiner/internal/tool"
@@ -44,7 +44,7 @@ func TestInvokeToolInjectsFileReadLookup(t *testing.T) {
 	req := RunRequest{
 		Executor:       executor,
 		ContextManager: manager,
-		Events:         output.NoopSink{},
+		Events:         evt.NoopSink{},
 	}
 	p := newTurnProgressor(req, prompt.AssemblyOptions{}, nil)
 	calls := provider.ChatResponse{Message: provider.Message{ToolCalls: []provider.ToolCall{
@@ -71,7 +71,7 @@ func TestInvokeToolOmitsFileReadLookupWithoutContextManager(t *testing.T) {
 		return "mutated", nil
 	}}
 
-	req := RunRequest{Executor: executor, Events: output.NoopSink{}}
+	req := RunRequest{Executor: executor, Events: evt.NoopSink{}}
 	p := newTurnProgressor(req, prompt.AssemblyOptions{}, nil)
 	calls := provider.ChatResponse{Message: provider.Message{ToolCalls: []provider.ToolCall{
 		{ID: "1", Name: "mutate"},

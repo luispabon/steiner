@@ -12,6 +12,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/luispabon/steiner/internal/evt"
 )
 
 // maxFileLogBytes caps a session log generation's size before rotation. One
@@ -140,9 +142,9 @@ func newRunID() string {
 
 // marshalSessionEvent adds sink-specific attribution without changing the
 // general Event JSON shape used by other output consumers.
-func marshalSessionEvent(event Event, runID string) ([]byte, error) {
-	payload := jsonEventPayload(event)
-	if !hasEventScope(event.Scope) {
+func marshalSessionEvent(event evt.Event, runID string) ([]byte, error) {
+	payload := evt.EventJSONPayload(event)
+	if !evt.HasEventScope(event.Scope) {
 		return json.Marshal(struct {
 			Type      string    `json:"type"`
 			Timestamp time.Time `json:"timestamp"`
@@ -157,11 +159,11 @@ func marshalSessionEvent(event Event, runID string) ([]byte, error) {
 	}
 
 	return json.Marshal(struct {
-		Type      string     `json:"type"`
-		Timestamp time.Time  `json:"timestamp"`
-		Payload   any        `json:"payload,omitempty"`
-		Scope     EventScope `json:"scope,omitempty"`
-		RunID     string     `json:"run_id"`
+		Type      string         `json:"type"`
+		Timestamp time.Time      `json:"timestamp"`
+		Payload   any            `json:"payload,omitempty"`
+		Scope     evt.EventScope `json:"scope,omitempty"`
+		RunID     string         `json:"run_id"`
 	}{
 		Type:      event.Type,
 		Timestamp: event.Timestamp,
@@ -176,7 +178,7 @@ func marshalSessionEvent(event Event, runID string) ([]byte, error) {
 // can yet observe the sink.
 func (s *FileLogSink) writeRunIdentity() error {
 	now := time.Now().UTC()
-	event := Event{
+	event := evt.Event{
 		Type:      EventTypeLogStarted,
 		Timestamp: now,
 		Payload: LogStartedPayload{
@@ -202,24 +204,24 @@ func (s *FileLogSink) writeRunIdentity() error {
 
 // Emit appends event to the log file as a single JSON line, unless it is
 // filtered out.
-func (s *FileLogSink) Emit(event Event) {
+func (s *FileLogSink) Emit(event evt.Event) {
 	if s == nil {
 		return
 	}
 	switch event.Type {
-	case EventTypeThinkingChunk:
+	case evt.EventTypeThinkingChunk:
 		if !s.thinkingChunk {
 			return
 		}
-	case EventTypeAssistantChunk:
+	case evt.EventTypeAssistantChunk:
 		if !s.assistantChunk {
 			return
 		}
 	}
 
 	if s.captureBodies {
-		if payload, ok := event.Payload.(APIRequestEvent); ok {
-			event.Payload = apiRequestFull(payload)
+		if payload, ok := event.Payload.(evt.APIRequestEvent); ok {
+			event.Payload = evt.APIRequestFull(payload)
 		}
 	}
 
@@ -323,19 +325,19 @@ func (s *FileLogSink) Close() error {
 
 // MultiSink fans each event out to multiple sinks.
 type MultiSink struct {
-	sinks []EventSink
+	sinks []evt.EventSink
 }
 
 // NewMultiSink returns a sink that emits to every non-nil sink in sinks.
-func NewMultiSink(sinks ...EventSink) EventSink {
-	filtered := make([]EventSink, 0, len(sinks))
+func NewMultiSink(sinks ...evt.EventSink) evt.EventSink {
+	filtered := make([]evt.EventSink, 0, len(sinks))
 	for _, sink := range sinks {
 		if sink != nil {
 			filtered = append(filtered, sink)
 		}
 	}
 	if len(filtered) == 0 {
-		return NoopSink{}
+		return evt.NoopSink{}
 	}
 	if len(filtered) == 1 {
 		return filtered[0]
@@ -344,7 +346,7 @@ func NewMultiSink(sinks ...EventSink) EventSink {
 }
 
 // Emit forwards event to each configured child sink.
-func (s MultiSink) Emit(event Event) {
+func (s MultiSink) Emit(event evt.Event) {
 	for _, sink := range s.sinks {
 		sink.Emit(event)
 	}

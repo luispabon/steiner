@@ -5,22 +5,22 @@ import (
 	"testing"
 	"time"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 )
 
 func TestDispatchReleaseSinkForwardsAndReleasesOnce(t *testing.T) {
 	t.Parallel()
-	wantEvents := []output.Event{
-		{Type: output.EventTypeModelCallStarted, Payload: "started"},
-		{Type: output.EventTypeThinkingChunk, Payload: "thinking"},
-		{Type: output.EventTypeAssistantChunk, Payload: "assistant"},
-		{Type: output.EventTypeAssistantMessage, Payload: "message"},
-		{Type: output.EventTypeAPIResponse, Payload: "response"},
-		{Type: output.EventTypeAPIResponse, Payload: "response again"},
+	wantEvents := []evt.Event{
+		{Type: evt.EventTypeModelCallStarted, Payload: "started"},
+		{Type: evt.EventTypeThinkingChunk, Payload: "thinking"},
+		{Type: evt.EventTypeAssistantChunk, Payload: "assistant"},
+		{Type: evt.EventTypeAssistantMessage, Payload: "message"},
+		{Type: evt.EventTypeAPIResponse, Payload: "response"},
+		{Type: evt.EventTypeAPIResponse, Payload: "response again"},
 	}
-	var gotEvents []output.Event
+	var gotEvents []evt.Event
 	releaseCalls := 0
-	sink := newDispatchReleaseSink(output.SinkFunc(func(event output.Event) {
+	sink := newDispatchReleaseSink(evt.SinkFunc(func(event evt.Event) {
 		gotEvents = append(gotEvents, event)
 	}), func() {
 		releaseCalls++
@@ -45,7 +45,7 @@ func TestDispatchReleaseSinkNilInnerStillReleases(t *testing.T) {
 		releaseCalls++
 	})
 
-	sink.Emit(output.Event{Type: output.EventTypeAPIResponse})
+	sink.Emit(evt.Event{Type: evt.EventTypeAPIResponse})
 	if releaseCalls != 1 {
 		t.Errorf("release called %d times, want 1", releaseCalls)
 	}
@@ -54,13 +54,13 @@ func TestDispatchReleaseSinkNilInnerStillReleases(t *testing.T) {
 func TestDispatchReleaseSinkReleaseRunsAfterForward(t *testing.T) {
 	t.Parallel()
 	order := []string{}
-	sink := newDispatchReleaseSink(output.SinkFunc(func(output.Event) {
+	sink := newDispatchReleaseSink(evt.SinkFunc(func(evt.Event) {
 		order = append(order, "forward")
 	}), func() {
 		order = append(order, "release")
 	})
 
-	sink.Emit(output.Event{Type: output.EventTypeAPIResponse})
+	sink.Emit(evt.Event{Type: evt.EventTypeAPIResponse})
 	want := []string{"forward", "release"}
 	if !reflect.DeepEqual(order, want) {
 		t.Errorf("call order = %v, want %v", order, want)
@@ -70,14 +70,14 @@ func TestDispatchReleaseSinkReleaseRunsAfterForward(t *testing.T) {
 func TestDispatchReleaseSinkNonMatchingEventsDoNotRelease(t *testing.T) {
 	t.Parallel()
 	releaseCalls := 0
-	sink := newDispatchReleaseSink(output.NoopSink{}, func() {
+	sink := newDispatchReleaseSink(evt.NoopSink{}, func() {
 		releaseCalls++
 	})
 
-	sink.Emit(output.Event{Type: output.EventTypeModelCallStarted})
-	sink.Emit(output.Event{Type: output.EventTypeThinkingChunk})
-	sink.Emit(output.Event{Type: output.EventTypeAssistantChunk})
-	sink.Emit(output.Event{Type: output.EventTypeAssistantMessage})
+	sink.Emit(evt.Event{Type: evt.EventTypeModelCallStarted})
+	sink.Emit(evt.Event{Type: evt.EventTypeThinkingChunk})
+	sink.Emit(evt.Event{Type: evt.EventTypeAssistantChunk})
+	sink.Emit(evt.Event{Type: evt.EventTypeAssistantMessage})
 	if releaseCalls != 0 {
 		t.Errorf("release called %d times, want 0", releaseCalls)
 	}
@@ -87,7 +87,7 @@ func TestDispatchReleaseSinkNonMatchingEventsDoNotRelease(t *testing.T) {
 	sink = newDispatchReleaseSink(nil, func() {
 		close(done)
 	})
-	sink.Emit(output.Event{Type: output.EventTypeAPIResponse})
+	sink.Emit(evt.Event{Type: evt.EventTypeAPIResponse})
 	select {
 	case <-done:
 	case <-time.After(time.Second):

@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/prompt"
 	"github.com/luispabon/steiner/internal/provider"
 )
@@ -96,7 +96,7 @@ func TestRoutingFailureQuarantinesAndStopsBeforeParentCall(t *testing.T) {
 	}
 	failed := 0
 	for _, event := range events.events {
-		if event.Type == output.EventTypeImageDeliveryFailed {
+		if event.Type == evt.EventTypeImageDeliveryFailed {
 			failed++
 		}
 	}
@@ -143,10 +143,10 @@ func TestCompactionSourceExcludesPendingDeliveryText(t *testing.T) {
 }
 
 // imageDeliveryFailureEvents returns every image delivery failure payload in events.
-func imageDeliveryFailureEvents(events []output.Event) []output.ImageDeliveryFailedEvent {
-	var failed []output.ImageDeliveryFailedEvent
+func imageDeliveryFailureEvents(events []evt.Event) []evt.ImageDeliveryFailedEvent {
+	var failed []evt.ImageDeliveryFailedEvent
 	for _, event := range events {
-		if payload, ok := event.Payload.(output.ImageDeliveryFailedEvent); ok {
+		if payload, ok := event.Payload.(evt.ImageDeliveryFailedEvent); ok {
 			failed = append(failed, payload)
 		}
 	}
@@ -331,9 +331,9 @@ func (f *failingToolExecutor) Execute(context.Context, string, string, map[strin
 	return nil, f.err
 }
 
-type capturingSink struct{ events []output.Event }
+type capturingSink struct{ events []evt.Event }
 
-func (s *capturingSink) Emit(event output.Event) { s.events = append(s.events, event) }
+func (s *capturingSink) Emit(event evt.Event) { s.events = append(s.events, event) }
 
 func TestDriverAbortsBeforeRunWhenImageCheckpointFails(t *testing.T) {
 	h := newDriverHarnessOpts(t, nil, nil, func(opts *DriverOptions) {
@@ -347,7 +347,7 @@ func TestDriverAbortsBeforeRunWhenImageCheckpointFails(t *testing.T) {
 	for !sawFailed {
 		select {
 		case event := <-h.events:
-			if event.Type == output.EventTypeImageDeliveryFailed {
+			if event.Type == evt.EventTypeImageDeliveryFailed {
 				sawFailed = true
 			}
 		case <-deadline:
@@ -364,13 +364,13 @@ func TestDriverAbortsBeforeRunWhenImageCheckpointFails(t *testing.T) {
 
 // nextImageDeliveryFailure waits for the driver's next image delivery failure
 // event.
-func (h *driverHarness) nextImageDeliveryFailure(t *testing.T) output.ImageDeliveryFailedEvent {
+func (h *driverHarness) nextImageDeliveryFailure(t *testing.T) evt.ImageDeliveryFailedEvent {
 	t.Helper()
 	deadline := time.After(2 * time.Second)
 	for {
 		select {
 		case event := <-h.events:
-			if failed, ok := event.Payload.(output.ImageDeliveryFailedEvent); ok {
+			if failed, ok := event.Payload.(evt.ImageDeliveryFailedEvent); ok {
 				return failed
 			}
 		case <-deadline:

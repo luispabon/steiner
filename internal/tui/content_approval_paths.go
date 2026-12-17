@@ -6,7 +6,7 @@ import (
 
 	"charm.land/lipgloss/v2"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/toolpreview"
 )
 
 // approvalPathReplacer keeps an outside path on one display line. Sanitizing
@@ -77,7 +77,7 @@ func wrapApprovalPaths(paths []string, width int, style lipgloss.Style) [][]stri
 	for _, path := range paths {
 		// Paths are model-supplied, so each is sanitized onto a single line
 		// before it is wrapped to the available width.
-		line := strings.TrimSpace(approvalPathReplacer.Replace(output.SanitizeDisplayText(path)))
+		line := strings.TrimSpace(approvalPathReplacer.Replace(toolpreview.SanitizeDisplayText(path)))
 		if line == "" {
 			continue
 		}

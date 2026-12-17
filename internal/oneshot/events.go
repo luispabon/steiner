@@ -1,6 +1,8 @@
 package oneshot
 
-import "github.com/luispabon/steiner/internal/output"
+import (
+	"github.com/luispabon/steiner/internal/evt"
+)
 
 const (
 	phaseTransitionStarting  = "starting"
@@ -14,11 +16,11 @@ const (
 	phaseIndicatorOrphaned   = "orphaned"
 )
 
-func emitPhaseTransition(sink output.EventSink, runID string, from, to Phase, status, model, sessionID string) {
+func emitPhaseTransition(sink evt.EventSink, runID string, from, to Phase, status, model, sessionID string) {
 	if sink == nil {
 		return
 	}
-	sink.Emit(output.NewPhaseTransitionEvent(output.PhaseTransitionEventParams{
+	sink.Emit(evt.NewPhaseTransitionEvent(evt.PhaseTransitionEventParams{
 		RunID:     runID,
 		From:      string(from),
 		To:        string(to),
@@ -28,9 +30,9 @@ func emitPhaseTransition(sink output.EventSink, runID string, from, to Phase, st
 	}))
 }
 
-func emitPhaseIndicator(sink output.EventSink, runID string, phase Phase, state, message string) {
+func emitPhaseIndicator(sink evt.EventSink, runID string, phase Phase, state, message string) {
 	if sink == nil {
 		return
 	}
-	sink.Emit(output.NewPhaseIndicatorEvent(runID, string(phase), state, message))
+	sink.Emit(evt.NewPhaseIndicatorEvent(runID, string(phase), state, message))
 }

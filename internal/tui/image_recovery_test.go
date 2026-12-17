@@ -7,11 +7,11 @@ import (
 	"testing"
 
 	"github.com/luispabon/steiner/internal/agent"
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 )
 
-func recoveryRef(ref agent.ImageRef) output.ImageDeliveryRef {
-	return output.ImageDeliveryRef{
+func recoveryRef(ref agent.ImageRef) evt.ImageDeliveryRef {
+	return evt.ImageDeliveryRef{
 		ID:        ref.ID,
 		FilePath:  ref.FilePath,
 		MediaType: ref.MediaType,
@@ -21,8 +21,8 @@ func recoveryRef(ref agent.ImageRef) output.ImageDeliveryRef {
 	}
 }
 
-func recoveryEvent(records ...output.ImageDeliveryRecord) output.Event {
-	return output.NewImageDeliveryFailedEvent("attempt-1", "route failed", records)
+func recoveryEvent(records ...evt.ImageDeliveryRecord) evt.Event {
+	return evt.NewImageDeliveryFailedEvent("attempt-1", "route failed", records)
 }
 
 func noticeTexts(m *Model) []string {
@@ -38,9 +38,9 @@ func noticeTexts(m *Model) []string {
 func TestImageDeliveryFailedEventStoresOneNoticeAndSuppressesRunWarning(t *testing.T) {
 	t.Parallel()
 	m := newModel(Config{}, nil)
-	event := recoveryEvent(
-		output.ImageDeliveryRecord{ID: "record-1", Text: "first", Status: string(agent.ImageRecoveryFailed), Images: []output.ImageDeliveryRef{{ID: "img-1"}}},
-		output.ImageDeliveryRecord{ID: "record-2", Text: "second", Status: string(agent.ImageRecoveryDeliveryUnconfirmed), Images: []output.ImageDeliveryRef{{ID: "img-2"}}},
+	event := recoveryEvent(evt.
+		ImageDeliveryRecord{ID: "record-1", Text: "first", Status: string(agent.ImageRecoveryFailed), Images: []evt.ImageDeliveryRef{{ID: "img-1"}}}, evt.
+		ImageDeliveryRecord{ID: "record-2", Text: "second", Status: string(agent.ImageRecoveryDeliveryUnconfirmed), Images: []evt.ImageDeliveryRef{{ID: "img-2"}}},
 	)
 
 	m.applyEvent(event)
@@ -60,11 +60,11 @@ func TestImageDeliveryFailedEventStoresOneNoticeAndSuppressesRunWarning(t *testi
 		t.Fatalf("notice = %q, want affected IDs and /image-retry", notices[0])
 	}
 
-	m.applyEvent(output.NewConversationWarningEvent(output.ConversationWarningKindRun, "run failed: image delivery attempt-1 failed: route failed"))
+	m.applyEvent(evt.NewConversationWarningEvent(evt.ConversationWarningKindRun, "run failed: image delivery attempt-1 failed: route failed"))
 	if got := len(noticeTexts(m)); got != 1 {
 		t.Fatalf("notices after matching run warning = %d, want 1", got)
 	}
-	m.applyEvent(output.NewConversationWarningEvent(output.ConversationWarningKindRun, "run failed: unrelated failure"))
+	m.applyEvent(evt.NewConversationWarningEvent(evt.ConversationWarningKindRun, "run failed: unrelated failure"))
 	if got := len(noticeTexts(m)); got != 2 {
 		t.Fatalf("notices after unrelated run warning = %d, want 2", got)
 	}
@@ -75,11 +75,11 @@ func TestImageRetryRestoresIntoEmptyComposer(t *testing.T) {
 	store, write := newMarkerStore(t)
 	path, ref := write("a.png")
 	m := newModel(Config{ImageStore: store}, nil)
-	m.applyEvent(recoveryEvent(output.ImageDeliveryRecord{
+	m.applyEvent(recoveryEvent(evt.ImageDeliveryRecord{
 		ID:     "record-1",
 		Text:   "look at this",
 		Status: string(agent.ImageRecoveryFailed),
-		Images: []output.ImageDeliveryRef{recoveryRef(ref)},
+		Images: []evt.ImageDeliveryRef{recoveryRef(ref)},
 	}))
 
 	m.input.SetValue("/image-retry")
@@ -125,11 +125,11 @@ func TestTakeBackKeepsHistoryOwnedImageFile(t *testing.T) {
 	path, ref := write("a.png")
 	queue := agent.NewSteerQueue()
 	m := newModel(Config{ImageStore: store, SteerQueue: queue}, nil)
-	m.applyEvent(recoveryEvent(output.ImageDeliveryRecord{
+	m.applyEvent(recoveryEvent(evt.ImageDeliveryRecord{
 		ID:     "record-1",
 		Text:   "restore me",
 		Status: string(agent.ImageRecoveryFailed),
-		Images: []output.ImageDeliveryRef{recoveryRef(ref)},
+		Images: []evt.ImageDeliveryRef{recoveryRef(ref)},
 	}))
 
 	m.executeImageRetryAction("")
@@ -162,8 +162,8 @@ func TestUnclassifiedWarningVisibleAfterStopError(t *testing.T) {
 	// A phase steer failure arrives after the stop error it is not reporting,
 	// so its warning must not use the suppressed run kind.
 	m := newModel(Config{}, nil)
-	m.applyEvent(output.NewStopReasonEvent(1, "error", errors.New("provider failed")))
-	m.applyEvent(output.NewConversationWarningEvent("", "oneshot steer was not delivered: the phase had already finished"))
+	m.applyEvent(evt.NewStopReasonEvent(1, "error", errors.New("provider failed")))
+	m.applyEvent(evt.NewConversationWarningEvent("", "oneshot steer was not delivered: the phase had already finished"))
 
 	notices := noticeTexts(m)
 	if len(notices) != 2 {
@@ -179,11 +179,11 @@ func TestImageRetryDoesNotOfferRestoredRecordAgain(t *testing.T) {
 	store, write := newMarkerStore(t)
 	path, ref := write("a.png")
 	m := newModel(Config{ImageStore: store}, nil)
-	m.applyEvent(recoveryEvent(output.ImageDeliveryRecord{
+	m.applyEvent(recoveryEvent(evt.ImageDeliveryRecord{
 		ID:     "record-1",
 		Text:   "restore me",
 		Status: string(agent.ImageRecoveryFailed),
-		Images: []output.ImageDeliveryRef{recoveryRef(ref)},
+		Images: []evt.ImageDeliveryRef{recoveryRef(ref)},
 	}))
 
 	m.executeImageRetryAction("")
@@ -217,11 +217,11 @@ func TestImageRetryAppendsToPopulatedDraft(t *testing.T) {
 	m.input.SetValue("keep this draft")
 	existing := imageMarker{label: "[img-99]", image: agent.ImageBlock{ID: "img-99", Data: "keep"}}
 	m.imageMarkers = []imageMarker{existing}
-	m.applyEvent(recoveryEvent(output.ImageDeliveryRecord{
+	m.applyEvent(recoveryEvent(evt.ImageDeliveryRecord{
 		ID:     "record-1",
 		Text:   "restore me",
 		Status: string(agent.ImageRecoveryFailed),
-		Images: []output.ImageDeliveryRef{recoveryRef(ref)},
+		Images: []evt.ImageDeliveryRef{recoveryRef(ref)},
 	}))
 
 	m.executeImageRetryAction("")
@@ -254,11 +254,11 @@ func TestImageRetryMissingFileIsAllOrNothing(t *testing.T) {
 	}
 	m := newModel(Config{ImageStore: store}, nil)
 	m.input.SetValue("keep me")
-	m.applyEvent(recoveryEvent(output.ImageDeliveryRecord{
+	m.applyEvent(recoveryEvent(evt.ImageDeliveryRecord{
 		ID:     "record-1",
 		Text:   "restore me",
 		Status: string(agent.ImageRecoveryFailed),
-		Images: []output.ImageDeliveryRef{recoveryRef(first), recoveryRef(missing)},
+		Images: []evt.ImageDeliveryRef{recoveryRef(first), recoveryRef(missing)},
 	}))
 
 	m.executeImageRetryAction("")
@@ -282,11 +282,11 @@ func TestImageRetryWithoutStoreIsAllOrNothing(t *testing.T) {
 	t.Parallel()
 	m := newModel(Config{}, nil)
 	m.input.SetValue("keep me")
-	m.applyEvent(recoveryEvent(output.ImageDeliveryRecord{
+	m.applyEvent(recoveryEvent(evt.ImageDeliveryRecord{
 		ID:     "record-1",
 		Text:   "restore me",
 		Status: string(agent.ImageRecoveryFailed),
-		Images: []output.ImageDeliveryRef{{ID: "img-1"}},
+		Images: []evt.ImageDeliveryRef{{ID: "img-1"}},
 	}))
 
 	m.executeImageRetryAction("")
@@ -327,8 +327,8 @@ func TestHistoryOwnedMarkerRemovalKeepsStoreFile(t *testing.T) {
 func TestImageRetrySelectsRecordByIndex(t *testing.T) {
 	t.Parallel()
 	m := &Model{imageRecoveries: []imageRecoveryBatch{
-		{attemptID: "a", records: []output.ImageDeliveryRecord{{ID: "record-1"}, {ID: "record-2"}}},
-		{attemptID: "b", records: []output.ImageDeliveryRecord{{ID: "record-3"}}},
+		{attemptID: "a", records: []evt.ImageDeliveryRecord{{ID: "record-1"}, {ID: "record-2"}}},
+		{attemptID: "b", records: []evt.ImageDeliveryRecord{{ID: "record-3"}}},
 	}}
 
 	tests := []struct {

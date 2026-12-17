@@ -9,7 +9,7 @@ import (
 )
 
 // These match the internal/agent.StopReason values carried by
-// output.StopReasonEvent.
+// evt.StopReasonEvent.
 const (
 	stopReasonCancelled = string(agent.StopReasonCancelled)
 	stopReasonMaxTurns  = string(agent.StopReasonMaxTurns)

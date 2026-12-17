@@ -5,7 +5,7 @@ import (
 	"errors"
 
 	"github.com/luispabon/steiner/internal/agent"
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/provider"
 )
 
@@ -50,11 +50,11 @@ func (s *Session) manualCompaction(drv *agent.ConversationDriver, steering strin
 // so the clear is reported and the caller drops it.
 func (s *Session) compactConversation(ctx context.Context, conversation []agent.Message, lineage agent.ConversationLineage, lastMainRequest agent.LastMainRequest, steering string) ([]agent.Message, bool, bool) {
 	if len(conversation) == 0 {
-		s.events.Emit(output.NewOverlayReportEvent("Context Report", "No conversation to compact."))
+		s.events.Emit(evt.NewOverlayReportEvent("Context Report", "No conversation to compact."))
 		return nil, false, false
 	}
 	if !manualCompactionHasSource(conversation) {
-		s.events.Emit(output.NewOverlayReportEvent("Context Report", "Nothing to compact yet; need at least two conversation turns."))
+		s.events.Emit(evt.NewOverlayReportEvent("Context Report", "Nothing to compact yet; need at least two conversation turns."))
 		return nil, false, false
 	}
 

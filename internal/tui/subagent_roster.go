@@ -4,7 +4,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/tool"
 )
 
@@ -51,7 +51,7 @@ func (e rosterEntry) ownedElsewhere(key occurrenceKey) bool {
 // the occurrence it currently shows.
 type subAgentRoster struct {
 	entries    map[string]*rosterEntry
-	admissions map[occurrenceKey]output.DelegationAdmission
+	admissions map[occurrenceKey]evt.DelegationAdmission
 	nextSeq    int
 	// replaying marks starts observed during saved-session replay.
 	replaying bool
@@ -71,12 +71,12 @@ func (r *subAgentRoster) upsert(agentID string) *rosterEntry {
 }
 
 // admission returns the accepted admission of key when it names agentID.
-func (r *subAgentRoster) admission(agentID string, key occurrenceKey) (output.DelegationAdmission, bool) {
+func (r *subAgentRoster) admission(agentID string, key occurrenceKey) (evt.DelegationAdmission, bool) {
 	admission, ok := r.admissions[key]
 	return admission, ok && admission.AgentID == agentID
 }
 
-func (r *subAgentRoster) begin(occ output.DelegationOccurrence, agentType, status string, now int64) {
+func (r *subAgentRoster) begin(occ evt.DelegationOccurrence, agentType, status string, now int64) {
 	agentID := strings.TrimSpace(occ.AgentID)
 	if !validRosterAgent(agentID, agentType) {
 		return
@@ -114,7 +114,7 @@ func (e *rosterEntry) clearRun() {
 	e.delivered = false
 }
 
-func (e *rosterEntry) bind(key occurrenceKey, admission output.DelegationAdmission, admitted bool) {
+func (e *rosterEntry) bind(key occurrenceKey, admission evt.DelegationAdmission, admitted bool) {
 	e.occurrence = key
 	e.admitted = admitted
 	e.group = ""
@@ -127,7 +127,7 @@ func validRosterAgent(agentID, agentType string) bool {
 	return agentID != "" && !strings.EqualFold(strings.TrimSpace(agentType), "advisor")
 }
 
-func (r *subAgentRoster) finish(occ output.DelegationOccurrence, agentType, status string, durationMs, now int64) {
+func (r *subAgentRoster) finish(occ evt.DelegationOccurrence, agentType, status string, durationMs, now int64) {
 	agentID := strings.TrimSpace(occ.AgentID)
 	if !validRosterAgent(agentID, agentType) {
 		return
@@ -179,34 +179,34 @@ func (r *subAgentRoster) finishEntry(agentID string, key occurrenceKey) (*roster
 // event can have changed a row, so the caller only rebuilds views that depend
 // on the roster. Sub-agent scoped tool events are ignored: sub-agents cannot
 // nest, so only parent calls carry groups.
-func (r *subAgentRoster) observe(event output.Event, now int64) bool {
+func (r *subAgentRoster) observe(event evt.Event, now int64) bool {
 	switch p := event.Payload.(type) {
-	case output.DelegationAcceptedEvent:
-		r.admit(p.CallID, output.DelegationAdmission{Status: tool.DelegationAdmissionAccepted, AgentID: p.AgentID, BatchID: p.BatchID, Group: p.Group})
-	case output.ToolCallFinishedEvent:
+	case evt.DelegationAcceptedEvent:
+		r.admit(p.CallID, evt.DelegationAdmission{Status: tool.DelegationAdmissionAccepted, AgentID: p.AgentID, BatchID: p.BatchID, Group: p.Group})
+	case evt.ToolCallFinishedEvent:
 		if p.DelegationAdmission == nil || p.DelegationAdmission.Status != tool.DelegationAdmissionAccepted {
 			return false
 		}
 		r.admit(p.CallID, *p.DelegationAdmission)
-	case output.DelegationQueuedEvent:
+	case evt.DelegationQueuedEvent:
 		r.begin(p.DelegationOccurrence, p.AgentType, rosterQueued, now)
-	case output.DelegationStartedEvent:
+	case evt.DelegationStartedEvent:
 		r.begin(p.DelegationOccurrence, p.AgentType, rosterRunning, now)
-	case output.DelegationCompleteEvent:
+	case evt.DelegationCompleteEvent:
 		r.finish(p.DelegationOccurrence, p.AgentType, completionStatus(p.Status), p.DurationMs, now)
-	case output.DelegationFailedEvent:
+	case evt.DelegationFailedEvent:
 		r.finish(p.DelegationOccurrence, p.AgentType, rosterFailed, p.DurationMs, now)
-	case output.SubAgentsDeliveredEvent:
+	case evt.SubAgentsDeliveredEvent:
 		for _, item := range p.Items {
 			r.deliver(item, now)
 		}
-	case output.ContextDiagnosticsEvent:
+	case evt.ContextDiagnosticsEvent:
 		if p.Kind != "session_loaded" {
 			return false
 		}
 		r.prune()
-	case output.ContextBudgetEvent:
-		if output.ContextDiagnosticKind(p) != "session_loaded" {
+	case evt.ContextBudgetEvent:
+		if evt.ContextDiagnosticKind(p) != "session_loaded" {
 			return false
 		}
 		r.prune()
@@ -218,12 +218,12 @@ func (r *subAgentRoster) observe(event output.Event, now int64) bool {
 
 // admit records an accepted admission and applies it to the agent's row when
 // the row already shows that occurrence.
-func (r *subAgentRoster) admit(callID string, admission output.DelegationAdmission) {
+func (r *subAgentRoster) admit(callID string, admission evt.DelegationAdmission) {
 	if callID == "" || admission.AgentID == "" {
 		return
 	}
 	if r.admissions == nil {
-		r.admissions = map[occurrenceKey]output.DelegationAdmission{}
+		r.admissions = map[occurrenceKey]evt.DelegationAdmission{}
 	}
 	key := occurrenceKey{BatchID: admission.BatchID, CallID: callID}
 	r.admissions[key] = admission
@@ -240,7 +240,7 @@ func completionStatus(status string) string {
 	return rosterDone
 }
 
-func (r *subAgentRoster) deliver(item output.DeliveredSubAgent, now int64) {
+func (r *subAgentRoster) deliver(item evt.DeliveredSubAgent, now int64) {
 	id := strings.TrimSpace(item.AgentID)
 	if !validRosterAgent(id, item.AgentType) {
 		return
@@ -382,7 +382,7 @@ func (r *subAgentRoster) activeCount() int {
 
 // observeRoster feeds one event into the roster and refreshes the open context
 // report sidebar when the roster changed.
-func (m *Model) observeRoster(event output.Event) {
+func (m *Model) observeRoster(event evt.Event) {
 	m.roster.replaying = m.devLog.replaying
 	if !m.roster.observe(event, m.content.nowNanos()) {
 		return

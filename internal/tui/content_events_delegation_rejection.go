@@ -1,11 +1,11 @@
 package tui
 
 import (
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/tool"
 )
 
-func (b *contentBuffer) handleDelegationAdmissionFinish(payload output.ToolCallFinishedEvent) bool {
+func (b *contentBuffer) handleDelegationAdmissionFinish(payload evt.ToolCallFinishedEvent) bool {
 	admission := payload.DelegationAdmission
 	if admission == nil {
 		return false

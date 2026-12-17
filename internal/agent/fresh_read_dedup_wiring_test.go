@@ -8,7 +8,7 @@ import (
 	"testing"
 
 	"github.com/luispabon/steiner/internal/config"
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/tool/builtin"
 )
 
@@ -22,8 +22,8 @@ func TestFreshReadDedupIngestionAndAnnotationEvent(t *testing.T) {
 		t.Fatal(err)
 	}
 	manager := NewContextStateManager()
-	var events []output.Event
-	manager.SetEventSink(output.SinkFunc(func(event output.Event) { events = append(events, event) }))
+	var events []evt.Event
+	manager.SetEventSink(evt.SinkFunc(func(event evt.Event) { events = append(events, event) }))
 	prior := []Message{{Role: MessageRoleTool, Name: "read", Turn: 1, Content: string(payload)}}
 	got := shapeFreshToolResultForContextManager(manager, 2, "read", nil, string(payload), prior)
 	var result builtin.ReadResult
@@ -36,7 +36,7 @@ func TestFreshReadDedupIngestionAndAnnotationEvent(t *testing.T) {
 	if len(events) != 1 {
 		t.Fatalf("events = %d, want one annotation", len(events))
 	}
-	annotation, ok := output.AsContextFileAnnotationEvent(events[0].Payload)
+	annotation, ok := evt.AsContextFileAnnotationEvent(events[0].Payload)
 	if !ok || annotation.Action != "annotated" || annotation.Turn != 2 {
 		t.Fatalf("annotation event = %#v", events[0].Payload)
 	}

@@ -16,9 +16,9 @@ import (
 
 	"github.com/luispabon/steiner/internal/agent"
 	"github.com/luispabon/steiner/internal/config"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/interactive"
 	"github.com/luispabon/steiner/internal/modelcatalog"
-	"github.com/luispabon/steiner/internal/output"
 	"github.com/luispabon/steiner/internal/provider"
 )
 
@@ -172,7 +172,7 @@ func TestPromptProtocolCompletionAndClose(t *testing.T) {
 			return nil, err
 		}
 		live.SetRunner(&promptTestRunner{onRun: func(ctx context.Context, in interactive.RunInput) (interactive.RunResult, error) {
-			live.EventSink().Emit(output.NewAssistantChunkEventWithSource(1, "working", output.ChunkSourceAssistant))
+			live.EventSink().Emit(evt.NewAssistantChunkEventWithSource(1, "working", evt.ChunkSourceAssistant))
 			select {
 			case runStarted <- in:
 			case <-ctx.Done():
@@ -746,7 +746,7 @@ func promptTestDelegationTracker(sessionID string) *delegationTracker {
 		caps:            clientCapabilities{subagents: true},
 	})
 	// An accepted occurrence with no terminal event stays outstanding until close settles it.
-	tracker.Handle(output.NewDelegationAcceptedEvent(output.DelegationOccurrence{
+	tracker.Handle(evt.NewDelegationAcceptedEvent(evt.DelegationOccurrence{
 		CallID: "call-1", BatchID: "batch-1", AgentID: "child-1",
 	}, ""))
 	return tracker
@@ -1014,14 +1014,14 @@ func TestPromptCloseSinkFailureBehavior(t *testing.T) {
 		sink := newTestUpdateSink(t, updateSinkOptions{
 			ctx:    context.Background(),
 			client: client,
-			onEvent: func(output.Event) {
+			onEvent: func(evt.Event) {
 				close(observerStarted)
 				<-release
 			},
 		})
 		t.Cleanup(func() { releaseOnce.Do(func() { close(release) }) })
 
-		sink.Emit(output.NewReplayStartedEvent())
+		sink.Emit(evt.NewReplayStartedEvent())
 		awaitPromptValue(t, observerStarted, "blocked sink observer")
 
 		delegations := promptTestDelegationTracker("session-1")

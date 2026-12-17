@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 )
 
 func TestConversationDriverProcessSteersRewritesDelivery(t *testing.T) {
@@ -41,8 +41,8 @@ func TestConversationDriverProcessSteersRewritesDelivery(t *testing.T) {
 	for {
 		select {
 		case event := <-h.events:
-			payload, ok := event.Payload.(output.ConversationWarningEvent)
-			if !ok || payload.Kind != output.ConversationWarningKindRun {
+			payload, ok := event.Payload.(evt.ConversationWarningEvent)
+			if !ok || payload.Kind != evt.ConversationWarningKindRun {
 				continue
 			}
 			if payload.Message != "oneshot steer image img-9 was not delivered" {

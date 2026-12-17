@@ -14,7 +14,7 @@ import (
 	"github.com/luispabon/steiner/internal/agent"
 	"github.com/luispabon/steiner/internal/config"
 	"github.com/luispabon/steiner/internal/diagnostics"
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/provider"
 	"github.com/luispabon/steiner/internal/tool"
 	"github.com/luispabon/steiner/internal/tool/builtin"
@@ -22,10 +22,10 @@ import (
 )
 
 type toolSink struct {
-	events []output.Event
+	events []evt.Event
 }
 
-func (s *toolSink) Emit(event output.Event) {
+func (s *toolSink) Emit(event evt.Event) {
 	s.events = append(s.events, event)
 }
 
@@ -109,7 +109,7 @@ func TestNewHandlerUsesLiveConversationSnapshotAndEmitsEvents(t *testing.T) {
 		t.Fatalf("events = %d, want 2", len(sink.events))
 	}
 
-	started, ok := sink.events[0].Payload.(output.AdvisorStartedEvent)
+	started, ok := sink.events[0].Payload.(evt.AdvisorStartedEvent)
 	if !ok {
 		t.Fatalf("event[0] payload = %T, want AdvisorStartedEvent", sink.events[0].Payload)
 	}
@@ -117,7 +117,7 @@ func TestNewHandlerUsesLiveConversationSnapshotAndEmitsEvents(t *testing.T) {
 		t.Fatalf("started payload = %#v, want use 1/2", started)
 	}
 
-	completed, ok := sink.events[1].Payload.(output.AdvisorCompleteEvent)
+	completed, ok := sink.events[1].Payload.(evt.AdvisorCompleteEvent)
 	if !ok {
 		t.Fatalf("event[1] payload = %T, want AdvisorCompleteEvent", sink.events[1].Payload)
 	}
@@ -167,7 +167,7 @@ func TestNewHandlerStopsAtBudgetWithoutCallingProvider(t *testing.T) {
 	if len(sink.events) != 3 {
 		t.Fatalf("events = %d, want 3", len(sink.events))
 	}
-	budget, ok := sink.events[2].Payload.(output.AdvisorBudgetExhaustedEvent)
+	budget, ok := sink.events[2].Payload.(evt.AdvisorBudgetExhaustedEvent)
 	if !ok {
 		t.Fatalf("event[2] payload = %T, want AdvisorBudgetExhaustedEvent", sink.events[2].Payload)
 	}
@@ -263,7 +263,7 @@ func TestSharedStateResetUsesRestoresAllowance(t *testing.T) {
 	if len(sink.events) != 5 {
 		t.Fatalf("events = %d, want 5", len(sink.events))
 	}
-	started, ok := sink.events[3].Payload.(output.AdvisorStartedEvent)
+	started, ok := sink.events[3].Payload.(evt.AdvisorStartedEvent)
 	if !ok {
 		t.Fatalf("event[3] payload = %T, want AdvisorStartedEvent", sink.events[3].Payload)
 	}
@@ -453,7 +453,7 @@ func TestNewHandlerRefusesWhileInvestigationsPending(t *testing.T) {
 	if len(sink.events) != 1 {
 		t.Fatalf("events = %d, want 1 pending-investigations event", len(sink.events))
 	}
-	pendingEvent, ok := sink.events[0].Payload.(output.AdvisorPendingInvestigationsEvent)
+	pendingEvent, ok := sink.events[0].Payload.(evt.AdvisorPendingInvestigationsEvent)
 	if !ok {
 		t.Fatalf("event payload = %T, want AdvisorPendingInvestigationsEvent", sink.events[0].Payload)
 	}
@@ -503,7 +503,7 @@ func TestNewHandlerEmitsCompleteEventOnProviderError(t *testing.T) {
 	if len(sink.events) != 2 {
 		t.Fatalf("events = %d, want 2", len(sink.events))
 	}
-	completed, ok := sink.events[1].Payload.(output.AdvisorCompleteEvent)
+	completed, ok := sink.events[1].Payload.(evt.AdvisorCompleteEvent)
 	if !ok {
 		t.Fatalf("event[1] payload = %T, want AdvisorCompleteEvent", sink.events[1].Payload)
 	}
@@ -590,7 +590,7 @@ func TestNewHandlerPopulatesInputTokensFromUsage(t *testing.T) {
 				t.Fatalf("handler() error = %v", err)
 			}
 
-			completed, ok := sink.events[1].Payload.(output.AdvisorCompleteEvent)
+			completed, ok := sink.events[1].Payload.(evt.AdvisorCompleteEvent)
 			if !ok {
 				t.Fatalf("event[1] payload = %T, want AdvisorCompleteEvent", sink.events[1].Payload)
 			}
@@ -650,7 +650,7 @@ func TestNewHandlerAppendsMarkerOnMaxTokensTruncation(t *testing.T) {
 		t.Fatalf("result missing truncation marker: %q", gotStr)
 	}
 
-	completed, ok := sink.events[1].Payload.(output.AdvisorCompleteEvent)
+	completed, ok := sink.events[1].Payload.(evt.AdvisorCompleteEvent)
 	if !ok {
 		t.Fatalf("event[1] payload = %T, want AdvisorCompleteEvent", sink.events[1].Payload)
 	}
@@ -987,7 +987,7 @@ func TestNewHandlerReturnsExplicitMessageOnEmptyContent(t *testing.T) {
 		t.Fatalf("handler() = %q, want explicit empty-content message", gotStr)
 	}
 
-	completed, ok := sink.events[1].Payload.(output.AdvisorCompleteEvent)
+	completed, ok := sink.events[1].Payload.(evt.AdvisorCompleteEvent)
 	if !ok {
 		t.Fatalf("event[1] payload = %T, want AdvisorCompleteEvent", sink.events[1].Payload)
 	}
@@ -1004,7 +1004,7 @@ func TestEmitAdvisorWarningsReportsProviderDiagnostics(t *testing.T) {
 	if len(sink.events) != 1 {
 		t.Fatalf("event count = %d, want one provider diagnostic", len(sink.events))
 	}
-	payload, ok := sink.events[0].Payload.(output.ProviderDiagnosticEvent)
+	payload, ok := sink.events[0].Payload.(evt.ProviderDiagnosticEvent)
 	if !ok {
 		t.Fatalf("event payload type = %T, want ProviderDiagnosticEvent", sink.events[0].Payload)
 	}
@@ -1022,7 +1022,7 @@ func TestEmitAdvisorWarningsReportsOneAPIRetrySummary(t *testing.T) {
 	if len(sink.events) != 1 {
 		t.Fatalf("event count = %d, want one provider diagnostic", len(sink.events))
 	}
-	payload, ok := sink.events[0].Payload.(output.ProviderDiagnosticEvent)
+	payload, ok := sink.events[0].Payload.(evt.ProviderDiagnosticEvent)
 	if !ok {
 		t.Fatalf("event payload type = %T, want ProviderDiagnosticEvent", sink.events[0].Payload)
 	}

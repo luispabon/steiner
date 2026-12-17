@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/prompt"
 	"github.com/luispabon/steiner/internal/provider"
 	"github.com/luispabon/steiner/internal/tool"
@@ -316,7 +316,7 @@ func lookupNudgeExecutor() *fakeExecutor {
 	}}
 }
 
-func lookupNudgeRequest(providerStub provider.Provider, events output.EventSink) RunRequest {
+func lookupNudgeRequest(providerStub provider.Provider, events evt.EventSink) RunRequest {
 	return RunRequest{
 		Provider:      providerStub,
 		Executor:      lookupNudgeExecutor(),
@@ -348,8 +348,8 @@ func TestLookupStreakNudgePersistedButNotEmitted(t *testing.T) {
 		lookupNudgeToolCallResponse(lookupNudgeReadCall("call_3")),
 		lookupNudgeStopResponse(),
 	}}
-	var events []output.Event
-	state, err := NewRunner().Run(context.Background(), lookupNudgeRequest(providerStub, output.SinkFunc(func(event output.Event) { events = append(events, event) })))
+	var events []evt.Event
+	state, err := NewRunner().Run(context.Background(), lookupNudgeRequest(providerStub, evt.SinkFunc(func(event evt.Event) { events = append(events, event) })))
 	if err != nil {
 		t.Fatalf("Run() error = %v", err)
 	}
@@ -380,11 +380,11 @@ func TestLookupStreakNudgePersistedButNotEmitted(t *testing.T) {
 
 	finished := 0
 	for _, event := range events {
-		if event.Type != output.EventTypeToolCallFinished {
+		if event.Type != evt.EventTypeToolCallFinished {
 			continue
 		}
 		finished++
-		if result := event.Payload.(output.ToolCallFinishedEvent).Result; strings.Contains(result, lookupNoteField) {
+		if result := event.Payload.(evt.ToolCallFinishedEvent).Result; strings.Contains(result, lookupNoteField) {
 			t.Fatalf("tool_call_finished result carries the note: %q", result)
 		}
 	}

@@ -7,7 +7,7 @@ import (
 	"time"
 
 	"github.com/luispabon/steiner/internal/agent"
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 )
 
 // TestDriverRunCarriesLastMainRequest proves driverRun seeds the run with the
@@ -38,9 +38,9 @@ func TestDriverRunCarriesLastMainRequest(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			var events []output.Event
+			var events []evt.Event
 			s := testNewSession(t, Dependencies{
-				BaseEvents: output.SinkFunc(func(e output.Event) { events = append(events, e) }),
+				BaseEvents: evt.SinkFunc(func(e evt.Event) { events = append(events, e) }),
 			})
 			var got RunInput
 			s.SetRunner(&inputRunner{run: func(_ context.Context, in RunInput) (RunResult, error) {
@@ -66,7 +66,7 @@ func TestDriverRunCarriesLastMainRequest(t *testing.T) {
 			if tt.runErr != nil {
 				wantStops = 1
 			}
-			if stops := eventsOfType(events, output.EventTypeStopReason); len(stops) != wantStops {
+			if stops := eventsOfType(events, evt.EventTypeStopReason); len(stops) != wantStops {
 				t.Errorf("stop-reason events = %d, want %d", len(stops), wantStops)
 			}
 		})

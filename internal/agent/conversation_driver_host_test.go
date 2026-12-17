@@ -8,13 +8,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 )
 
 // drainEvents collects every event the driver emitted once its loop has joined.
-func (h *driverHarness) drainEvents() []output.Event {
+func (h *driverHarness) drainEvents() []evt.Event {
 	h.t.Helper()
-	var events []output.Event
+	var events []evt.Event
 	for {
 		select {
 		case e := <-h.events:
@@ -26,10 +26,10 @@ func (h *driverHarness) drainEvents() []output.Event {
 }
 
 // userInputEvents returns the user input payloads among events, in order.
-func userInputEvents(events []output.Event) []output.UserInputEvent {
-	var payloads []output.UserInputEvent
+func userInputEvents(events []evt.Event) []evt.UserInputEvent {
+	var payloads []evt.UserInputEvent
 	for _, e := range events {
-		if p, ok := e.Payload.(output.UserInputEvent); ok {
+		if p, ok := e.Payload.(evt.UserInputEvent); ok {
 			payloads = append(payloads, p)
 		}
 	}
@@ -38,10 +38,10 @@ func userInputEvents(events []output.Event) []output.UserInputEvent {
 
 // steerReceivedEvents returns the steer received payloads among events, in
 // order.
-func steerReceivedEvents(events []output.Event) []output.SteerReceivedEvent {
-	var payloads []output.SteerReceivedEvent
+func steerReceivedEvents(events []evt.Event) []evt.SteerReceivedEvent {
+	var payloads []evt.SteerReceivedEvent
 	for _, e := range events {
-		if p, ok := e.Payload.(output.SteerReceivedEvent); ok {
+		if p, ok := e.Payload.(evt.SteerReceivedEvent); ok {
 			payloads = append(payloads, p)
 		}
 	}
@@ -130,7 +130,7 @@ func TestConversationDriverSteerStartedSequenceAnnouncesSteer(t *testing.T) {
 	for {
 		select {
 		case e := <-h.events:
-			if p, ok := e.Payload.(output.SteerReceivedEvent); ok {
+			if p, ok := e.Payload.(evt.SteerReceivedEvent); ok {
 				if p.Text != "steer me" {
 					t.Fatalf("SteerReceived text = %q, want steer me", p.Text)
 				}
@@ -158,7 +158,7 @@ func TestConversationDriverPromptStartedSequenceDoesNotAnnouncePrompt(t *testing
 	for {
 		select {
 		case e := <-h.events:
-			if _, ok := e.Payload.(output.SteerReceivedEvent); ok {
+			if _, ok := e.Payload.(evt.SteerReceivedEvent); ok {
 				t.Fatal("a submitted prompt was announced as a steer")
 			}
 		default:
@@ -183,7 +183,7 @@ func TestConversationDriverPromptStartAcknowledgesSubmissionIDs(t *testing.T) {
 	if len(inputs) != 2 {
 		t.Fatalf("user input events = %+v, want one per consumed submission", inputs)
 	}
-	for i, want := range []output.UserInputEvent{{Content: "first", SubmissionID: "sub-1"}, {Content: "second", SubmissionID: "sub-2"}} {
+	for i, want := range []evt.UserInputEvent{{Content: "first", SubmissionID: "sub-1"}, {Content: "second", SubmissionID: "sub-2"}} {
 		if inputs[i].SubmissionID != want.SubmissionID || inputs[i].Content != want.Content {
 			t.Errorf("user input event %d = %+v, want id %q content %q", i, inputs[i], want.SubmissionID, want.Content)
 		}

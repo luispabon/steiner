@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/prompt"
 	"github.com/luispabon/steiner/internal/provider"
 )
@@ -41,7 +41,7 @@ func TestSteerInjection(t *testing.T) {
 		}
 
 		var steerCallCount int
-		var events []output.Event
+		var events []evt.Event
 		state, err := NewRunner().Run(context.Background(), RunRequest{
 			Provider: providerStub,
 			Executor: executor,
@@ -56,7 +56,7 @@ func TestSteerInjection(t *testing.T) {
 				}
 				return nil
 			}),
-			Events: output.SinkFunc(func(event output.Event) { events = append(events, event) }),
+			Events: evt.SinkFunc(func(event evt.Event) { events = append(events, event) }),
 		})
 		if err != nil {
 			t.Fatalf("Run() error = %v", err)
@@ -90,17 +90,17 @@ func TestSteerInjection(t *testing.T) {
 		}
 
 		// A SteerReceivedEvent must have been emitted.
-		var steerEvent *output.Event
+		var steerEvent *evt.Event
 		for i, ev := range events {
-			if ev.Type == output.EventTypeSteerReceived {
+			if ev.Type == evt.EventTypeSteerReceived {
 				steerEvent = &events[i]
 				break
 			}
 		}
 		if steerEvent == nil {
-			t.Fatalf("no %s event emitted; events: %v", output.EventTypeSteerReceived, eventTypes(events))
+			t.Fatalf("no %s event emitted; events: %v", evt.EventTypeSteerReceived, eventTypes(events))
 		}
-		payload, ok := steerEvent.Payload.(output.SteerReceivedEvent)
+		payload, ok := steerEvent.Payload.(evt.SteerReceivedEvent)
 		if !ok {
 			t.Fatalf("steer event payload type = %T, want output.SteerReceivedEvent", steerEvent.Payload)
 		}
@@ -154,7 +154,7 @@ func TestSteerInjection(t *testing.T) {
 			},
 		}
 
-		var events []output.Event
+		var events []evt.Event
 		state, err := NewRunner().Run(context.Background(), RunRequest{
 			Provider: providerStub,
 			Executor: &fakeExecutor{},
@@ -163,7 +163,7 @@ func TestSteerInjection(t *testing.T) {
 			},
 			Limits:     Limits{MaxTurns: 2, MaxTokens: 100},
 			DrainInbox: SteerInboxDrain(func() []SteerMessage { return nil }),
-			Events:     output.SinkFunc(func(event output.Event) { events = append(events, event) }),
+			Events:     evt.SinkFunc(func(event evt.Event) { events = append(events, event) }),
 		})
 		if err != nil {
 			t.Fatalf("Run() error = %v", err)
@@ -173,8 +173,8 @@ func TestSteerInjection(t *testing.T) {
 		}
 		// No steer event should be emitted when the drain returns nothing.
 		for _, ev := range events {
-			if ev.Type == output.EventTypeSteerReceived {
-				t.Fatalf("unexpected %s event when drain returns nothing", output.EventTypeSteerReceived)
+			if ev.Type == evt.EventTypeSteerReceived {
+				t.Fatalf("unexpected %s event when drain returns nothing", evt.EventTypeSteerReceived)
 			}
 		}
 	})
@@ -182,7 +182,7 @@ func TestSteerInjection(t *testing.T) {
 
 func TestSteerInjectionWithImages(t *testing.T) {
 	t.Run("delivers steer images into the next model request", func(t *testing.T) {
-		var events []output.Event
+		var events []evt.Event
 		providerStub := &fakeProvider{
 			responses: []provider.ChatResponse{
 				{
@@ -227,7 +227,7 @@ func TestSteerInjectionWithImages(t *testing.T) {
 				drained = true
 				return []SteerMessage{{Text: "see [Image 1]", Images: []ImageBlock{{MediaType: "image/png", Data: "steer-image-data"}}}}
 			}),
-			Events: output.SinkFunc(func(event output.Event) { events = append(events, event) }),
+			Events: evt.SinkFunc(func(event evt.Event) { events = append(events, event) }),
 			ResolvedModel: provider.ResolvedModel{
 				Alias:  "test-model",
 				Vision: &vision,
@@ -261,16 +261,16 @@ func TestSteerInjectionWithImages(t *testing.T) {
 		if steerMsg.Images[0].Data != "steer-image-data" {
 			t.Errorf("steer image data = %q, want %q", steerMsg.Images[0].Data, "steer-image-data")
 		}
-		var steerEvent output.SteerReceivedEvent
+		var steerEvent evt.SteerReceivedEvent
 		var foundSteer bool
 		for _, ev := range events {
-			if p, ok := ev.Payload.(output.SteerReceivedEvent); ok {
+			if p, ok := ev.Payload.(evt.SteerReceivedEvent); ok {
 				steerEvent, foundSteer = p, true
 				break
 			}
 		}
 		if !foundSteer {
-			t.Fatalf("no %s event emitted; events: %v", output.EventTypeSteerReceived, eventTypes(events))
+			t.Fatalf("no %s event emitted; events: %v", evt.EventTypeSteerReceived, eventTypes(events))
 		}
 		if len(steerEvent.Images) != 1 {
 			t.Fatalf("steer event images = %d, want 1", len(steerEvent.Images))
@@ -283,7 +283,7 @@ func TestSteerInjectionWithImages(t *testing.T) {
 
 func TestSteerBoundaryEventExcludesPromptImages(t *testing.T) {
 	t.Run("boundary drain announces only queued steer images", func(t *testing.T) {
-		var events []output.Event
+		var events []evt.Event
 		providerStub := &fakeProvider{
 			responses: []provider.ChatResponse{
 				{
@@ -323,7 +323,7 @@ func TestSteerBoundaryEventExcludesPromptImages(t *testing.T) {
 			Provider:   providerStub,
 			Executor:   executor,
 			DrainInbox: driver.drainForRun,
-			Events:     output.SinkFunc(func(event output.Event) { events = append(events, event) }),
+			Events:     evt.SinkFunc(func(event evt.Event) { events = append(events, event) }),
 			Prompt: prompt.AssemblyOptions{
 				Conversation: []provider.Message{{Role: provider.MessageRoleUser, Content: "fix the bug"}},
 			},
@@ -340,9 +340,9 @@ func TestSteerBoundaryEventExcludesPromptImages(t *testing.T) {
 			t.Fatalf("StopReason = %q, want %q", got, want)
 		}
 
-		var steerEvents []output.SteerReceivedEvent
+		var steerEvents []evt.SteerReceivedEvent
 		for _, ev := range events {
-			if p, ok := ev.Payload.(output.SteerReceivedEvent); ok {
+			if p, ok := ev.Payload.(evt.SteerReceivedEvent); ok {
 				steerEvents = append(steerEvents, p)
 			}
 		}

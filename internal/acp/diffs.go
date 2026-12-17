@@ -6,7 +6,7 @@ import (
 
 	sdk "github.com/caelis-labs/acp-go-sdk"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/tool/builtin"
 )
 
@@ -72,11 +72,11 @@ func (o *diffObserver) FilesChanged(_ context.Context, callID string, changes []
 
 // trackActiveCall records a ToolCallStarted call id as in flight, with the child
 // agent that owns it ("" for the parent).
-func (s *updateSink) trackActiveCall(event output.Event) {
-	if event.Type != output.EventTypeToolCallStarted {
+func (s *updateSink) trackActiveCall(event evt.Event) {
+	if event.Type != evt.EventTypeToolCallStarted {
 		return
 	}
-	payload, ok := event.Payload.(output.ToolCallStartedEvent)
+	payload, ok := event.Payload.(evt.ToolCallStartedEvent)
 	if !ok || strings.TrimSpace(payload.CallID) == "" {
 		return
 	}
@@ -95,11 +95,11 @@ func (s *updateSink) trackActiveCall(event output.Event) {
 
 // releaseActiveCall forgets a ToolCallFinished call id, called by the sender
 // goroutine when completion processing reaches the call.
-func (s *updateSink) releaseActiveCall(event output.Event) {
-	if event.Type != output.EventTypeToolCallFinished {
+func (s *updateSink) releaseActiveCall(event evt.Event) {
+	if event.Type != evt.EventTypeToolCallFinished {
 		return
 	}
-	payload, ok := event.Payload.(output.ToolCallFinishedEvent)
+	payload, ok := event.Payload.(evt.ToolCallFinishedEvent)
 	if !ok || strings.TrimSpace(payload.CallID) == "" {
 		return
 	}

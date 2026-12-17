@@ -7,41 +7,41 @@ import (
 
 	"github.com/luispabon/steiner/internal/agent"
 	"github.com/luispabon/steiner/internal/config"
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/tool"
 )
 
 // delegationOccurrenceOf extracts the embedded occurrence of a lifecycle event.
-func delegationOccurrenceOf(t *testing.T, e output.Event) output.DelegationOccurrence {
+func delegationOccurrenceOf(t *testing.T, e evt.Event) evt.DelegationOccurrence {
 	t.Helper()
 	switch p := e.Payload.(type) {
-	case output.DelegationAcceptedEvent:
+	case evt.DelegationAcceptedEvent:
 		return p.DelegationOccurrence
-	case output.DelegationQueuedEvent:
+	case evt.DelegationQueuedEvent:
 		return p.DelegationOccurrence
-	case output.DelegationStartedEvent:
+	case evt.DelegationStartedEvent:
 		return p.DelegationOccurrence
-	case output.DelegationCompleteEvent:
+	case evt.DelegationCompleteEvent:
 		return p.DelegationOccurrence
-	case output.DelegationFailedEvent:
+	case evt.DelegationFailedEvent:
 		return p.DelegationOccurrence
-	case output.DelegationCacheWaitingEvent:
+	case evt.DelegationCacheWaitingEvent:
 		return p.DelegationOccurrence
 	}
 	t.Fatalf("event %s (%T) is not a delegation lifecycle event", e.Type, e.Payload)
-	return output.DelegationOccurrence{}
+	return evt.DelegationOccurrence{}
 }
 
-func (s *queuedEventSink) snapshot() []output.Event {
+func (s *queuedEventSink) snapshot() []evt.Event {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return append([]output.Event(nil), s.events...)
+	return append([]evt.Event(nil), s.events...)
 }
 
-func countAccepted(events []output.Event, agentID string) int {
+func countAccepted(events []evt.Event, agentID string) int {
 	n := 0
 	for _, e := range events {
-		if p, ok := e.Payload.(output.DelegationAcceptedEvent); ok && p.AgentID == agentID {
+		if p, ok := e.Payload.(evt.DelegationAcceptedEvent); ok && p.AgentID == agentID {
 			n++
 		}
 	}
@@ -56,9 +56,9 @@ func TestLifecycleEventsCarryIdenticalOccurrence(t *testing.T) {
 		runErr    error
 		wantTypes []string
 	}{
-		{"blocking complete", false, false, nil, []string{output.EventTypeDelegationAccepted, output.EventTypeDelegationStarted, output.EventTypeDelegationComplete}},
-		{"blocking failed", false, false, errors.New("runner failed"), []string{output.EventTypeDelegationAccepted, output.EventTypeDelegationStarted, output.EventTypeDelegationFailed}},
-		{"async queued complete", true, true, nil, []string{output.EventTypeDelegationAccepted, output.EventTypeDelegationQueued, output.EventTypeDelegationStarted, output.EventTypeDelegationComplete}},
+		{"blocking complete", false, false, nil, []string{evt.EventTypeDelegationAccepted, evt.EventTypeDelegationStarted, evt.EventTypeDelegationComplete}},
+		{"blocking failed", false, false, errors.New("runner failed"), []string{evt.EventTypeDelegationAccepted, evt.EventTypeDelegationStarted, evt.EventTypeDelegationFailed}},
+		{"async queued complete", true, true, nil, []string{evt.EventTypeDelegationAccepted, evt.EventTypeDelegationQueued, evt.EventTypeDelegationStarted, evt.EventTypeDelegationComplete}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -103,11 +103,11 @@ func TestLifecycleEventsCarryIdenticalOccurrence(t *testing.T) {
 				recv(t, sink.ch, "completion") // blocker completes first, then the child; order is irrelevant
 			}
 
-			want := output.DelegationOccurrence{CallID: "call-xyz", BatchID: batch, AgentID: agentID}
+			want := evt.DelegationOccurrence{CallID: "call-xyz", BatchID: batch, AgentID: agentID}
 			var gotTypes []string
 			for _, e := range events.snapshot() {
 				switch e.Type {
-				case output.EventTypeDelegationAccepted, output.EventTypeDelegationQueued, output.EventTypeDelegationStarted, output.EventTypeDelegationComplete, output.EventTypeDelegationFailed:
+				case evt.EventTypeDelegationAccepted, evt.EventTypeDelegationQueued, evt.EventTypeDelegationStarted, evt.EventTypeDelegationComplete, evt.EventTypeDelegationFailed:
 				default:
 					continue
 				}
@@ -263,11 +263,11 @@ func TestFollowUpHandlerStampsCurrentBatchNotOriginal(t *testing.T) {
 	if _, err := handler(ctx, map[string]any{"agent_id": "child-b", "message": "continue"}); err != nil {
 		t.Fatalf("handler: %v", err)
 	}
-	want := output.DelegationOccurrence{CallID: "follow-call", BatchID: "current-batch", AgentID: "child-b"}
+	want := evt.DelegationOccurrence{CallID: "follow-call", BatchID: "current-batch", AgentID: "child-b"}
 	seen := 0
 	for _, e := range events.snapshot() {
 		switch e.Type {
-		case output.EventTypeDelegationStarted, output.EventTypeDelegationComplete, output.EventTypeDelegationFailed:
+		case evt.EventTypeDelegationStarted, evt.EventTypeDelegationComplete, evt.EventTypeDelegationFailed:
 			seen++
 			if occ := delegationOccurrenceOf(t, e); occ != want {
 				t.Errorf("%s occurrence = %+v, want %+v", e.Type, occ, want)
@@ -295,18 +295,18 @@ func TestSupervisorEmitsAcceptedAndQueuedOnEachJobsOwnSink(t *testing.T) {
 	close(b.release)
 	recv(t, sink.ch, "b completion")
 
-	typesFor := func(events []output.Event) []string {
+	typesFor := func(events []evt.Event) []string {
 		var out []string
 		for _, e := range events {
 			out = append(out, e.Type)
 		}
 		return out
 	}
-	if got := typesFor(sinkA.snapshot()); len(got) != 1 || got[0] != output.EventTypeDelegationAccepted {
+	if got := typesFor(sinkA.snapshot()); len(got) != 1 || got[0] != evt.EventTypeDelegationAccepted {
 		t.Fatalf("job a sink events = %v, want [accepted]", got)
 	}
 	got := typesFor(sinkB.snapshot())
-	if len(got) != 2 || got[0] != output.EventTypeDelegationAccepted || got[1] != output.EventTypeDelegationQueued {
+	if len(got) != 2 || got[0] != evt.EventTypeDelegationAccepted || got[1] != evt.EventTypeDelegationQueued {
 		t.Fatalf("job b sink events = %v, want [accepted queued]", got)
 	}
 	if n := countAccepted(sinkA.snapshot(), "b") + countAccepted(sinkB.snapshot(), "a"); n != 0 {
@@ -362,23 +362,23 @@ func TestFollowUpQueuedCancellationEmitsTerminalComplete(t *testing.T) {
 	}
 	recv(t, sink.ch, "cancelled completion")
 
-	var completions []output.Event
+	var completions []evt.Event
 	for _, e := range events.snapshot() {
-		if e.Type == output.EventTypeDelegationComplete {
+		if e.Type == evt.EventTypeDelegationComplete {
 			completions = append(completions, e)
 		}
 	}
 	if len(completions) != 1 {
 		t.Fatalf("completion events = %d, want 1", len(completions))
 	}
-	payload, ok := completions[0].Payload.(output.DelegationCompleteEvent)
+	payload, ok := completions[0].Payload.(evt.DelegationCompleteEvent)
 	if !ok {
 		t.Fatalf("completion payload = %T, want DelegationCompleteEvent", completions[0].Payload)
 	}
 	if payload.Status != string(StatusCancelled) {
 		t.Errorf("completion status = %q, want %q", payload.Status, StatusCancelled)
 	}
-	want := output.DelegationOccurrence{CallID: "follow-call", BatchID: "current-batch", AgentID: "child-fu"}
+	want := evt.DelegationOccurrence{CallID: "follow-call", BatchID: "current-batch", AgentID: "child-fu"}
 	if payload.DelegationOccurrence != want {
 		t.Errorf("completion occurrence = %+v, want %+v", payload.DelegationOccurrence, want)
 	}

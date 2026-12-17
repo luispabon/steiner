@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"strings"
 	"testing"
+
+	"github.com/luispabon/steiner/internal/evt"
 )
 
 // TestRenderApprovalEvent_ListsOutsidePaths pins that a path approval shows the
@@ -46,7 +48,7 @@ func TestRenderApprovalEvent_ListsOutsidePaths(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			event := NewApprovalRequestedEvent(ApprovalEventParams{
+			event := evt.NewApprovalRequestedEvent(evt.ApprovalEventParams{
 				Tool:            "mutate",
 				Kind:            "path",
 				Mode:            "paths outside the project root",
@@ -76,7 +78,7 @@ func TestRenderApprovalEvent_ListsOutsidePaths(t *testing.T) {
 func TestPlainRendererPrintsOutsidePathsForExecPrompt(t *testing.T) {
 	var out bytes.Buffer
 	renderer := NewPlainRenderer(&out)
-	renderer.OnEvent(NewApprovalRequestedEvent(ApprovalEventParams{
+	renderer.OnEvent(evt.NewApprovalRequestedEvent(evt.ApprovalEventParams{
 		Tool:            "mutate",
 		Kind:            "path",
 		Mode:            "paths outside the project root",

@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 )
 
 func budgetHarness(t *testing.T, budget int) *driverHarness {
@@ -25,7 +25,7 @@ func (h *driverHarness) waitBudgetExhausted() {
 	for {
 		select {
 		case e := <-h.events:
-			if p, ok := e.Payload.(output.ConversationStateEvent); ok && p.BudgetExhausted {
+			if p, ok := e.Payload.(evt.ConversationStateEvent); ok && p.BudgetExhausted {
 				return
 			}
 		case <-time.After(driverTestTimeout):

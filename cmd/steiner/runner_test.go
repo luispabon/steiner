@@ -19,7 +19,7 @@ import (
 	"github.com/luispabon/steiner/internal/agent"
 	"github.com/luispabon/steiner/internal/config"
 	"github.com/luispabon/steiner/internal/delegation"
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/prompt"
 	"github.com/luispabon/steiner/internal/provider"
 	"github.com/luispabon/steiner/internal/sandbox"
@@ -640,17 +640,17 @@ func TestDelegationCancellerWithoutSupervisor(t *testing.T) {
 
 func TestNewDelegateDepsWiresSupervisorAndRuntimeChildEvents(t *testing.T) {
 	sup := delegation.NewSupervisor(delegation.SupervisorOptions{MaxParallel: 1})
-	var runtimeEvents, perRunEvents []output.Event
-	runtimeSink := output.SinkFunc(func(e output.Event) { runtimeEvents = append(runtimeEvents, e) })
-	perRunSink := output.SinkFunc(func(e output.Event) { perRunEvents = append(perRunEvents, e) })
+	var runtimeEvents, perRunEvents []evt.Event
+	runtimeSink := evt.SinkFunc(func(e evt.Event) { runtimeEvents = append(runtimeEvents, e) })
+	perRunSink := evt.SinkFunc(func(e evt.Event) { perRunEvents = append(perRunEvents, e) })
 	r := cliRunner{runtime: cliRuntime{delegationSupervisor: sup, events: runtimeSink}}
 
 	deps := r.newDelegateDeps(runnerSetup{}, perRunSink, nil, nil, "")
 	if deps.Supervisor != sup {
 		t.Error("newDelegateDeps did not pass the runtime supervisor")
 	}
-	deps.ChildEvents.Emit(output.NewConfigWarningEvent("child"))
-	deps.Events.Emit(output.NewConfigWarningEvent("parent"))
+	deps.ChildEvents.Emit(evt.NewConfigWarningEvent("child"))
+	deps.Events.Emit(evt.NewConfigWarningEvent("parent"))
 	if len(runtimeEvents) != 1 || len(perRunEvents) != 1 {
 		t.Fatalf("runtime sink got %d events, per-run sink got %d; want 1 each", len(runtimeEvents), len(perRunEvents))
 	}
@@ -806,7 +806,7 @@ func (stubProvider) SupportsUsageStats() bool { return false }
 
 type noopSink struct{}
 
-func (noopSink) Emit(output.Event) {}
+func (noopSink) Emit(evt.Event) {}
 
 func TestBuildActiveRegistry_DelegateNotRegistered_WhenEnabled(t *testing.T) {
 	base := tool.NewRegistry(tool.ToolDef{Name: "bash", Description: "run bash"})
@@ -1337,11 +1337,11 @@ func TestRunnerDelegateDepsCarryRuntimeSandboxState(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			var agentID string
-			events := output.SinkFunc(func(event output.Event) {
-				if event.Type != output.EventTypeDelegationStarted {
+			events := evt.SinkFunc(func(event evt.Event) {
+				if event.Type != evt.EventTypeDelegationStarted {
 					return
 				}
-				if payload, ok := event.Payload.(output.DelegationStartedEvent); ok {
+				if payload, ok := event.Payload.(evt.DelegationStartedEvent); ok {
 					agentID = payload.AgentID
 				}
 			})
@@ -1464,11 +1464,11 @@ func TestRunnerDelegateDepsCarrySandboxTmpDir(t *testing.T) {
 				t.Skip(tt.skipWindows)
 			}
 			var agentID string
-			events := output.SinkFunc(func(event output.Event) {
-				if event.Type != output.EventTypeDelegationStarted {
+			events := evt.SinkFunc(func(event evt.Event) {
+				if event.Type != evt.EventTypeDelegationStarted {
 					return
 				}
-				if payload, ok := event.Payload.(output.DelegationStartedEvent); ok {
+				if payload, ok := event.Payload.(evt.DelegationStartedEvent); ok {
 					agentID = payload.AgentID
 				}
 			})
@@ -1590,10 +1590,10 @@ func (statefulLoggingProvider) StatefulTranscript() bool { return true }
 
 func TestLoggingProviderWithEventSinkLeavesParentSinkUnchanged(t *testing.T) {
 	t.Parallel()
-	var got []output.Event
-	parent := loggingProvider{inner: stubChatProvider{}, sink: output.SinkFunc(func(e output.Event) { got = append(got, e) })}
-	scoped := parent.WithEventSink(func(sink output.EventSink) output.EventSink {
-		return output.SinkFunc(func(e output.Event) { sink.Emit(output.WithAgentScope(e, "child-1")) })
+	var got []evt.Event
+	parent := loggingProvider{inner: stubChatProvider{}, sink: evt.SinkFunc(func(e evt.Event) { got = append(got, e) })}
+	scoped := parent.WithEventSink(func(sink evt.EventSink) evt.EventSink {
+		return evt.SinkFunc(func(e evt.Event) { sink.Emit(evt.WithAgentScope(e, "child-1")) })
 	})
 
 	if _, err := scoped.ChatCompletion(context.Background(), provider.ChatRequest{}); err != nil {

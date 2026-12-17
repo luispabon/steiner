@@ -3,7 +3,7 @@ package tui
 import (
 	"testing"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 )
 
 // Per-handler cost benchmarks backing the frame audit findings. They reuse
@@ -20,7 +20,7 @@ func BenchmarkAuditSyncSidebar(b *testing.B) {
 
 func BenchmarkAuditChunkUpdate(b *testing.B) {
 	m := auditModel(&testing.T{}, 3, true)
-	updateModelDirect(m, runtimeEventMsg{Event: output.NewRunStartedEvent("interactive", "bench-model", "", 4, 256)})
+	updateModelDirect(m, runtimeEventMsg{Event: evt.NewRunStartedEvent("interactive", "bench-model", "", 4, 256)})
 	msg := chunk(1, "")
 	b.ReportAllocs()
 	b.ResetTimer()
@@ -31,7 +31,7 @@ func BenchmarkAuditChunkUpdate(b *testing.B) {
 
 func BenchmarkAuditTickUpdateStreaming(b *testing.B) {
 	m := auditModel(&testing.T{}, 3, true)
-	updateModelDirect(m, runtimeEventMsg{Event: output.NewRunStartedEvent("interactive", "bench-model", "", 4, 256)})
+	updateModelDirect(m, runtimeEventMsg{Event: evt.NewRunStartedEvent("interactive", "bench-model", "", 4, 256)})
 	updateModelDirect(m, chunk(1, ""))
 	b.ReportAllocs()
 	b.ResetTimer()

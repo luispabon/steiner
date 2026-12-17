@@ -11,7 +11,7 @@ import (
 
 	sdk "github.com/caelis-labs/acp-go-sdk"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 )
 
 type fakeUpdateClient struct {
@@ -148,13 +148,13 @@ func TestUpdateSinkTranslatesToolAndEventUpdates(t *testing.T) {
 	client := &fakeUpdateClient{}
 	sink := newTestUpdateSink(t, updateSinkOptions{client: client})
 
-	sink.Emit(output.NewToolCallStartedEvent(1, "read", "call-1", map[string]any{"path": "internal/acp/translate.go"}))
-	sink.Emit(output.NewToolCallFinishedEvent(1, "read", "call-1", "package acp", nil))
-	sink.Emit(output.NewAssistantChunkEventWithSource(1, "hello", output.ChunkSourceAssistant))
-	sink.Emit(output.NewContextDiagnosticsEvent(output.ContextDiagnosticsEvent{
+	sink.Emit(evt.NewToolCallStartedEvent(1, "read", "call-1", map[string]any{"path": "internal/acp/translate.go"}))
+	sink.Emit(evt.NewToolCallFinishedEvent(1, "read", "call-1", "package acp", nil))
+	sink.Emit(evt.NewAssistantChunkEventWithSource(1, "hello", evt.ChunkSourceAssistant))
+	sink.Emit(evt.NewContextDiagnosticsEvent(evt.ContextDiagnosticsEvent{
 		Kind: "budget", ContextTokens: 300, PromptTokens: 120, ContextWindow: 1000,
 	}))
-	sink.Emit(output.NewModelCallFinishedEvent(output.ModelCallFinishedParams{PromptTokens: 120}))
+	sink.Emit(evt.NewModelCallFinishedEvent(evt.ModelCallFinishedParams{PromptTokens: 120}))
 	flushUpdateSink(t, sink)
 
 	notifications := client.recorded()
@@ -183,7 +183,7 @@ func TestUpdateSinkConcurrentEmitOrdering(t *testing.T) {
 	t.Parallel()
 	client := &fakeUpdateClient{}
 	sink := newTestUpdateSink(t, updateSinkOptions{client: client})
-	sink.Emit(output.NewReplayStartedEvent())
+	sink.Emit(evt.NewReplayStartedEvent())
 	flushUpdateSink(t, sink)
 
 	const (
@@ -197,7 +197,7 @@ func TestUpdateSinkConcurrentEmitOrdering(t *testing.T) {
 			defer wg.Done()
 			for i := 0; i < eventsPerWorker; i++ {
 				content := fmt.Sprintf("w%d-%d", w, i)
-				sink.Emit(output.NewUserInputEvent(content, "resume", []output.ImageBlock{{
+				sink.Emit(evt.NewUserInputEvent(content, "resume", []evt.ImageBlock{{
 					MediaType: "image/png",
 					Data:      content,
 				}}))
@@ -259,12 +259,12 @@ func TestUpdateSinkSlowClientFlushBarrier(t *testing.T) {
 		}
 	}
 	sink := newTestUpdateSink(t, updateSinkOptions{client: client})
-	sink.Emit(output.NewAssistantChunkEventWithSource(1, "first", output.ChunkSourceAssistant))
+	sink.Emit(evt.NewAssistantChunkEventWithSource(1, "first", evt.ChunkSourceAssistant))
 	awaitUpdateSinkSignal(t, started, "slow client call")
 
 	emitDone := make(chan struct{})
 	go func() {
-		sink.Emit(output.NewAssistantChunkEventWithSource(2, "second", output.ChunkSourceAssistant))
+		sink.Emit(evt.NewAssistantChunkEventWithSource(2, "second", evt.ChunkSourceAssistant))
 		close(emitDone)
 	}()
 	awaitUpdateSinkSignal(t, emitDone, "Emit while client is blocked")
@@ -298,7 +298,7 @@ func TestUpdateSinkCancelStopsBlockedClient(t *testing.T) {
 		return ctx.Err()
 	}
 	sink := newTestUpdateSink(t, updateSinkOptions{client: client})
-	sink.Emit(output.NewAssistantChunkEventWithSource(1, "blocked", output.ChunkSourceAssistant))
+	sink.Emit(evt.NewAssistantChunkEventWithSource(1, "blocked", evt.ChunkSourceAssistant))
 	awaitUpdateSinkSignal(t, started, "client call before cancel")
 
 	sink.cancel()
@@ -311,7 +311,7 @@ func TestUpdateSinkCancelStopsBlockedClient(t *testing.T) {
 	if updates := client.recorded(); len(updates) != 0 {
 		t.Fatalf("recorded %d updates after cancel, want 0", len(updates))
 	}
-	sink.Emit(output.NewAssistantChunkEventWithSource(2, "dropped", output.ChunkSourceAssistant))
+	sink.Emit(evt.NewAssistantChunkEventWithSource(2, "dropped", evt.ChunkSourceAssistant))
 	if err := sink.flush(context.Background()); !errors.Is(err, errUpdateSinkClosed) {
 		t.Fatalf("flush() after cancel error = %v, want %v", err, errUpdateSinkClosed)
 	}
@@ -328,7 +328,7 @@ func TestUpdateSinkParentContextStopsLifetime(t *testing.T) {
 	client := &fakeUpdateClient{}
 	sink := newTestUpdateSink(t, updateSinkOptions{ctx: ctx, client: client})
 
-	sink.Emit(output.NewAssistantChunkEventWithSource(1, "before", output.ChunkSourceAssistant))
+	sink.Emit(evt.NewAssistantChunkEventWithSource(1, "before", evt.ChunkSourceAssistant))
 	flushUpdateSink(t, sink)
 	cancel()
 
@@ -337,7 +337,7 @@ func TestUpdateSinkParentContextStopsLifetime(t *testing.T) {
 	if err := sink.join(joinCtx); err != nil {
 		t.Fatalf("join() error = %v", err)
 	}
-	sink.Emit(output.NewAssistantChunkEventWithSource(2, "after", output.ChunkSourceAssistant))
+	sink.Emit(evt.NewAssistantChunkEventWithSource(2, "after", evt.ChunkSourceAssistant))
 	flushCtx, cancelFlush := context.WithTimeout(context.Background(), testTimeout)
 	defer cancelFlush()
 	if err := sink.flush(flushCtx); !errors.Is(err, context.Canceled) {
@@ -362,27 +362,27 @@ func TestUpdateSinkTitleTracking(t *testing.T) {
 			initialTitle: "Initial",
 		})
 
-		sink.Emit(output.NewUserInputEventWithSubmission("hello", "acp", nil, "sub-1"))
+		sink.Emit(evt.NewUserInputEventWithSubmission("hello", "acp", nil, "sub-1"))
 		flushUpdateSink(t, sink)
 		if got := client.recorded(); len(got) != 0 {
 			t.Fatalf("initial title sent %d updates, want 0", len(got))
 		}
 
 		source.set("Renamed")
-		sink.Emit(output.NewUserInputEventWithSubmission("next", "acp", nil, "sub-2"))
+		sink.Emit(evt.NewUserInputEventWithSubmission("next", "acp", nil, "sub-2"))
 		flushUpdateSink(t, sink)
 		assertSessionUpdates(t, notificationUpdates(client.recorded()), []sdk.SessionUpdate{
 			expectedTitleUpdate("Renamed"),
 		})
 
-		sink.Emit(output.NewSteerReceivedEventWithSubmissions("steer", nil, []string{"sub-3"}))
+		sink.Emit(evt.NewSteerReceivedEventWithSubmissions("steer", nil, []string{"sub-3"}))
 		flushUpdateSink(t, sink)
 		if got := len(client.recorded()); got != 1 {
 			t.Fatalf("duplicate ack sent updates, total = %d, want 1", got)
 		}
 
 		source.set("Steered")
-		sink.Emit(output.NewSteerReceivedEventWithSubmissions("steer", nil, []string{"", "sub-4"}))
+		sink.Emit(evt.NewSteerReceivedEventWithSubmissions("steer", nil, []string{"", "sub-4"}))
 		flushUpdateSink(t, sink)
 		assertSessionUpdates(t, notificationUpdates(client.recorded())[1:], []sdk.SessionUpdate{
 			expectedTitleUpdate("Steered"),
@@ -390,15 +390,15 @@ func TestUpdateSinkTitleTracking(t *testing.T) {
 		requireSessionID(t, client.recorded(), "session-1")
 
 		source.set("Ignored")
-		sink.Emit(output.NewUserInputEvent("no submission id", "acp", nil))
-		sink.Emit(output.NewSteerReceivedEvent("no submission ids", nil))
+		sink.Emit(evt.NewUserInputEvent("no submission id", "acp", nil))
+		sink.Emit(evt.NewSteerReceivedEvent("no submission ids", nil))
 		flushUpdateSink(t, sink)
 		if got := len(client.recorded()); got != 2 {
 			t.Fatalf("unacknowledged events sent title update, total updates = %d, want 2", got)
 		}
 
 		source.set("   ")
-		sink.Emit(output.NewUserInputEventWithSubmission("blank title", "acp", nil, "sub-5"))
+		sink.Emit(evt.NewUserInputEventWithSubmission("blank title", "acp", nil, "sub-5"))
 		flushUpdateSink(t, sink)
 		if got := len(client.recorded()); got != 2 {
 			t.Fatalf("blank title sent update, total updates = %d, want 2", got)
@@ -414,8 +414,8 @@ func TestUpdateSinkTitleTracking(t *testing.T) {
 			client: client,
 			title:  source.get,
 		})
-		sink.Emit(output.NewReplayStartedEvent())
-		sink.Emit(output.NewUserInputEventWithSubmission("replayed", "resume", nil, "sub-1"))
+		sink.Emit(evt.NewReplayStartedEvent())
+		sink.Emit(evt.NewUserInputEventWithSubmission("replayed", "resume", nil, "sub-1"))
 		flushUpdateSink(t, sink)
 		assertSessionUpdates(t, notificationUpdates(client.recorded()), []sdk.SessionUpdate{
 			sdk.UpdateUserMessageText("replayed"),
@@ -427,7 +427,7 @@ func TestUpdateSinkTitleTracking(t *testing.T) {
 		t.Parallel()
 		client := &fakeUpdateClient{}
 		sink := newTestUpdateSink(t, updateSinkOptions{client: client})
-		sink.Emit(output.NewUserInputEventWithSubmission("hi", "acp", nil, "sub-1"))
+		sink.Emit(evt.NewUserInputEventWithSubmission("hi", "acp", nil, "sub-1"))
 		flushUpdateSink(t, sink)
 		if got := len(client.recorded()); got != 0 {
 			t.Fatalf("nil title getter sent %d updates, want 0", got)
@@ -468,28 +468,28 @@ func TestUpdateSinkUnscopedEventOrdering(t *testing.T) {
 
 	source := &testTitleSource{}
 	source.set("Initial")
-	var observed []output.Event
+	var observed []evt.Event
 	sink := newTestUpdateSink(t, updateSinkOptions{
 		client:       client,
 		title:        source.get,
 		initialTitle: "Initial",
-		onEvent: func(event output.Event) {
+		onEvent: func(event evt.Event) {
 			mu.Lock()
 			trace = append(trace, "observer:"+event.Type)
 			observed = append(observed, event)
 			mu.Unlock()
 		},
-		onScopedEvent: func(event output.Event) {
+		onScopedEvent: func(event evt.Event) {
 			record("scoped:" + event.Type)
 		},
 	})
 
 	source.set("Renamed")
-	sink.Emit(output.NewReplayStartedEvent())
-	sink.Emit(output.NewUserInputEventWithSubmission("hello", "resume", nil, "sub-1"))
-	sink.Emit(output.NewAssistantChunkEventWithSource(1, "done", output.ChunkSourceAssistant))
-	sink.Emit(output.WithAgentScope(output.NewReplayFinishedEvent(), "child-1"))
-	sink.Emit(output.NewReplayFinishedEvent())
+	sink.Emit(evt.NewReplayStartedEvent())
+	sink.Emit(evt.NewUserInputEventWithSubmission("hello", "resume", nil, "sub-1"))
+	sink.Emit(evt.NewAssistantChunkEventWithSource(1, "done", evt.ChunkSourceAssistant))
+	sink.Emit(evt.WithAgentScope(evt.NewReplayFinishedEvent(), "child-1"))
+	sink.Emit(evt.NewReplayFinishedEvent())
 	flushUpdateSink(t, sink)
 
 	mu.Lock()
@@ -514,11 +514,11 @@ func TestUpdateSinkUnscopedEventOrdering(t *testing.T) {
 	for i, event := range gotObserved {
 		gotObservedTypes[i] = event.Type
 	}
-	wantObservedTypes := []string{
-		output.EventTypeReplayStarted,
-		output.EventTypeUserInput,
-		output.EventTypeAssistantChunk,
-		output.EventTypeReplayFinished,
+	wantObservedTypes := []string{evt.
+		EventTypeReplayStarted, evt.
+		EventTypeUserInput, evt.
+		EventTypeAssistantChunk, evt.
+		EventTypeReplayFinished,
 	}
 	if !slices.Equal(gotObservedTypes, wantObservedTypes) {
 		t.Fatalf("observer event types = %v, want %v", gotObservedTypes, wantObservedTypes)
@@ -540,11 +540,11 @@ func TestUpdateSinkBlockedObserverDoesNotBlockEmit(t *testing.T) {
 	var observed []string
 	sink := newTestUpdateSink(t, updateSinkOptions{
 		client: client,
-		onEvent: func(event output.Event) {
+		onEvent: func(event evt.Event) {
 			mu.Lock()
 			observed = append(observed, event.Type)
 			mu.Unlock()
-			chunk, ok := event.Payload.(output.AssistantChunkEvent)
+			chunk, ok := event.Payload.(evt.AssistantChunkEvent)
 			if !ok || chunk.Content != "first" {
 				return
 			}
@@ -555,13 +555,13 @@ func TestUpdateSinkBlockedObserverDoesNotBlockEmit(t *testing.T) {
 			<-releaseObserver
 		},
 	})
-	sink.Emit(output.NewAssistantChunkEventWithSource(1, "first", output.ChunkSourceAssistant))
+	sink.Emit(evt.NewAssistantChunkEventWithSource(1, "first", evt.ChunkSourceAssistant))
 	awaitUpdateSinkSignal(t, observerStarted, "blocked observer call")
 
 	emitDone := make(chan struct{})
 	go func() {
-		sink.Emit(output.NewAssistantChunkEventWithSource(2, "second", output.ChunkSourceAssistant))
-		sink.Emit(output.NewUserInputEventWithSubmission("queued", "acp", nil, "sub-1"))
+		sink.Emit(evt.NewAssistantChunkEventWithSource(2, "second", evt.ChunkSourceAssistant))
+		sink.Emit(evt.NewUserInputEventWithSubmission("queued", "acp", nil, "sub-1"))
 		close(emitDone)
 	}()
 	awaitUpdateSinkSignal(t, emitDone, "Emit while observer is blocked")
@@ -576,10 +576,10 @@ func TestUpdateSinkBlockedObserverDoesNotBlockEmit(t *testing.T) {
 	mu.Lock()
 	gotObserved := slices.Clone(observed)
 	mu.Unlock()
-	wantObserved := []string{
-		output.EventTypeAssistantChunk,
-		output.EventTypeAssistantChunk,
-		output.EventTypeUserInput,
+	wantObserved := []string{evt.
+		EventTypeAssistantChunk, evt.
+		EventTypeAssistantChunk, evt.
+		EventTypeUserInput,
 	}
 	if !slices.Equal(gotObserved, wantObserved) {
 		t.Fatalf("observer event types = %v, want %v", gotObserved, wantObserved)
@@ -590,11 +590,11 @@ func TestUpdateSinkSuppressReplay(t *testing.T) {
 	t.Parallel()
 	client := &fakeUpdateClient{}
 	sink := newTestUpdateSink(t, updateSinkOptions{client: client, suppressReplay: true})
-	sink.Emit(output.NewReplayStartedEvent())
-	sink.Emit(output.NewUserInputEvent("replayed prompt", "resume", nil))
-	sink.Emit(output.NewAssistantMessageEvent(0, "assistant", "replayed reply"))
-	sink.Emit(output.NewReplayFinishedEvent())
-	sink.Emit(output.NewAssistantChunkEventWithSource(1, "live reply", output.ChunkSourceAssistant))
+	sink.Emit(evt.NewReplayStartedEvent())
+	sink.Emit(evt.NewUserInputEvent("replayed prompt", "resume", nil))
+	sink.Emit(evt.NewAssistantMessageEvent(0, "assistant", "replayed reply"))
+	sink.Emit(evt.NewReplayFinishedEvent())
+	sink.Emit(evt.NewAssistantChunkEventWithSource(1, "live reply", evt.ChunkSourceAssistant))
 	flushUpdateSink(t, sink)
 	assertSessionUpdates(t, notificationUpdates(client.recorded()), []sdk.SessionUpdate{
 		sdk.UpdateAgentMessageText("live reply"),
@@ -605,10 +605,10 @@ func TestUpdateSinkSuppressReplayReleasesActiveCalls(t *testing.T) {
 	t.Parallel()
 	client := &fakeUpdateClient{}
 	sink := newTestUpdateSink(t, updateSinkOptions{client: client, suppressReplay: true})
-	sink.Emit(output.NewReplayStartedEvent())
-	sink.Emit(output.NewToolCallStartedEvent(1, "mutate", "replayed-call", nil))
-	sink.Emit(output.NewToolCallFinishedEvent(1, "mutate", "replayed-call", "ok", nil))
-	sink.Emit(output.NewReplayFinishedEvent())
+	sink.Emit(evt.NewReplayStartedEvent())
+	sink.Emit(evt.NewToolCallStartedEvent(1, "mutate", "replayed-call", nil))
+	sink.Emit(evt.NewToolCallFinishedEvent(1, "mutate", "replayed-call", "ok", nil))
+	sink.Emit(evt.NewReplayFinishedEvent())
 	flushUpdateSink(t, sink)
 
 	if got := client.recorded(); len(got) != 0 {
@@ -621,24 +621,24 @@ func TestUpdateSinkSuppressReplayReleasesActiveCalls(t *testing.T) {
 
 func TestUpdateSinkScopedEventRouting(t *testing.T) {
 	t.Parallel()
-	scopedEvent := output.WithAgentScope(
-		output.NewAssistantChunkEventWithSource(1, "child output", output.ChunkSourceAssistant), "child-1")
+	scopedEvent := evt.WithAgentScope(evt.
+		NewAssistantChunkEventWithSource(1, "child output", evt.ChunkSourceAssistant), "child-1")
 
 	t.Run("routes scoped events to hook and keeps them off parent", func(t *testing.T) {
 		t.Parallel()
 		client := &fakeUpdateClient{}
 		var hookMu sync.Mutex
-		var hooked []output.Event
+		var hooked []evt.Event
 		sink := newTestUpdateSink(t, updateSinkOptions{
 			client: client,
-			onScopedEvent: func(event output.Event) {
+			onScopedEvent: func(event evt.Event) {
 				hookMu.Lock()
 				hooked = append(hooked, event)
 				hookMu.Unlock()
 			},
 		})
 		sink.Emit(scopedEvent)
-		sink.Emit(output.NewAssistantChunkEventWithSource(1, "parent output", output.ChunkSourceAssistant))
+		sink.Emit(evt.NewAssistantChunkEventWithSource(1, "parent output", evt.ChunkSourceAssistant))
 		flushUpdateSink(t, sink)
 
 		hookMu.Lock()
@@ -660,8 +660,8 @@ func TestUpdateSinkScopedEventRouting(t *testing.T) {
 		client := &fakeUpdateClient{}
 		sink := newTestUpdateSink(t, updateSinkOptions{client: client})
 		sink.Emit(scopedEvent)
-		sink.Emit(output.WithAgentScope(
-			output.NewToolCallStartedEvent(1, "read", "child-call", map[string]any{"path": "x.go"}), "child-2"))
+		sink.Emit(evt.WithAgentScope(evt.
+			NewToolCallStartedEvent(1, "read", "child-call", map[string]any{"path": "x.go"}), "child-2"))
 		flushUpdateSink(t, sink)
 		if got := client.recorded(); len(got) != 0 {
 			t.Fatalf("scoped event without hook produced %d updates, want 0", len(got))
@@ -675,7 +675,7 @@ func TestUpdateSinkScopedEventRouting(t *testing.T) {
 		releaseHook := make(chan struct{})
 		sink := newTestUpdateSink(t, updateSinkOptions{
 			client: client,
-			onScopedEvent: func(output.Event) {
+			onScopedEvent: func(evt.Event) {
 				select {
 				case hookStarted <- struct{}{}:
 				default:
@@ -688,7 +688,7 @@ func TestUpdateSinkScopedEventRouting(t *testing.T) {
 
 		emitDone := make(chan struct{})
 		go func() {
-			sink.Emit(output.NewAssistantChunkEventWithSource(1, "parent", output.ChunkSourceAssistant))
+			sink.Emit(evt.NewAssistantChunkEventWithSource(1, "parent", evt.ChunkSourceAssistant))
 			close(emitDone)
 		}()
 		awaitUpdateSinkSignal(t, emitDone, "Emit while scoped hook blocks")

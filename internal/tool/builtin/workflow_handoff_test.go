@@ -11,7 +11,7 @@ import (
 	"testing"
 
 	"github.com/luispabon/steiner/internal/config"
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/tool"
 )
 
@@ -82,7 +82,7 @@ func TestWorkflowHandoffToolCreatesPendingRequest(t *testing.T) {
 	env.WorkflowHandoffResponder = workflowHandoffDecisionResponder{
 		response: tool.WorkflowHandoffResponse{Accepted: false},
 		onRequest: func(req tool.WorkflowHandoffRequest) {
-			env.EventSink.Emit(output.NewWorkflowHandoffRequestedEvent(req.Next, req.Target, req.Message, req.Submission))
+			env.EventSink.Emit(evt.NewWorkflowHandoffRequestedEvent(req.Next, req.Target, req.Message, req.Submission))
 		},
 	}
 	toolDef := NewWorkflowHandoffTool(env)
@@ -110,7 +110,7 @@ func TestWorkflowHandoffToolCreatesPendingRequest(t *testing.T) {
 	if len(*events) != 1 {
 		t.Fatalf("events len = %d, want 1", len(*events))
 	}
-	payload, ok := (*events)[0].Payload.(output.WorkflowHandoffEvent)
+	payload, ok := (*events)[0].Payload.(evt.WorkflowHandoffEvent)
 	if !ok {
 		t.Fatalf("event payload type = %T, want output.WorkflowHandoffEvent", (*events)[0].Payload)
 	}
@@ -132,7 +132,7 @@ func TestWorkflowHandoffToolReturnsAcceptedControlResult(t *testing.T) {
 	env.WorkflowHandoffResponder = workflowHandoffDecisionResponder{
 		response: tool.WorkflowHandoffResponse{Accepted: true},
 		onRequest: func(req tool.WorkflowHandoffRequest) {
-			env.EventSink.Emit(output.NewWorkflowHandoffRequestedEvent(req.Next, req.Target, req.Message, req.Submission))
+			env.EventSink.Emit(evt.NewWorkflowHandoffRequestedEvent(req.Next, req.Target, req.Message, req.Submission))
 		},
 	}
 	toolDef := NewWorkflowHandoffTool(env)
@@ -804,7 +804,7 @@ func TestWorkflowHandoffToolAcceptsWindowsDotPrefixTarget(t *testing.T) {
 	env.WorkflowHandoffResponder = workflowHandoffDecisionResponder{
 		response: tool.WorkflowHandoffResponse{Accepted: true},
 		onRequest: func(req tool.WorkflowHandoffRequest) {
-			env.EventSink.Emit(output.NewWorkflowHandoffRequestedEvent(req.Next, req.Target, req.Message, req.Submission))
+			env.EventSink.Emit(evt.NewWorkflowHandoffRequestedEvent(req.Next, req.Target, req.Message, req.Submission))
 		},
 	}
 
@@ -826,7 +826,7 @@ func TestWorkflowHandoffToolAcceptsWindowsDotPrefixTarget(t *testing.T) {
 	if len(*events) != 1 {
 		t.Fatalf("events len = %d, want 1", len(*events))
 	}
-	payload, ok := (*events)[0].Payload.(output.WorkflowHandoffEvent)
+	payload, ok := (*events)[0].Payload.(evt.WorkflowHandoffEvent)
 	if !ok {
 		t.Fatalf("event payload type = %T, want output.WorkflowHandoffEvent", (*events)[0].Payload)
 	}
@@ -937,7 +937,7 @@ func TestBuildTargetSubmissionUsesSlashSeparators(t *testing.T) {
 		response: tool.WorkflowHandoffResponse{Accepted: true},
 		onRequest: func(req tool.WorkflowHandoffRequest) {
 			submission = req.Submission
-			env.EventSink.Emit(output.NewWorkflowHandoffRequestedEvent(req.Next, req.Target, req.Message, req.Submission))
+			env.EventSink.Emit(evt.NewWorkflowHandoffRequestedEvent(req.Next, req.Target, req.Message, req.Submission))
 		},
 	}
 
@@ -970,7 +970,7 @@ func TestBuildTargetSubmissionUsesSlashSeparators(t *testing.T) {
 	if len(*events) != 1 {
 		t.Fatalf("events len = %d, want 1", len(*events))
 	}
-	payload, ok := (*events)[0].Payload.(output.WorkflowHandoffEvent)
+	payload, ok := (*events)[0].Payload.(evt.WorkflowHandoffEvent)
 	if !ok {
 		t.Fatalf("event payload type = %T, want output.WorkflowHandoffEvent", (*events)[0].Payload)
 	}
@@ -1000,7 +1000,7 @@ func TestBuildTargetAcceptsWithPlanMd(t *testing.T) {
 		response: tool.WorkflowHandoffResponse{Accepted: true},
 		onRequest: func(req tool.WorkflowHandoffRequest) {
 			submissionCaptured = req.Submission
-			env.EventSink.Emit(output.NewWorkflowHandoffRequestedEvent(req.Next, req.Target, req.Message, req.Submission))
+			env.EventSink.Emit(evt.NewWorkflowHandoffRequestedEvent(req.Next, req.Target, req.Message, req.Submission))
 		},
 	}
 	toolDef := NewWorkflowHandoffTool(env)
@@ -1030,7 +1030,7 @@ func TestBuildTargetAcceptsWithPlanMd(t *testing.T) {
 	if len(*events) != 1 {
 		t.Fatalf("events len = %d, want 1", len(*events))
 	}
-	payload, ok := (*events)[0].Payload.(output.WorkflowHandoffEvent)
+	payload, ok := (*events)[0].Payload.(evt.WorkflowHandoffEvent)
 	if !ok {
 		t.Fatalf("event payload type = %T, want output.WorkflowHandoffEvent", (*events)[0].Payload)
 	}
@@ -1069,7 +1069,7 @@ func TestExistingTargetsUnaffectedByBuildTarget(t *testing.T) {
 			if req.Submission != "" {
 				t.Errorf("implement/review targets should have empty submission, got %q", req.Submission)
 			}
-			env.EventSink.Emit(output.NewWorkflowHandoffRequestedEvent(req.Next, req.Target, req.Message, req.Submission))
+			env.EventSink.Emit(evt.NewWorkflowHandoffRequestedEvent(req.Next, req.Target, req.Message, req.Submission))
 		},
 	}
 	toolDef := NewWorkflowHandoffTool(env)
@@ -1086,7 +1086,7 @@ func TestExistingTargetsUnaffectedByBuildTarget(t *testing.T) {
 		if len(*events) != 1 {
 			t.Fatalf("events len for %q = %d, want 1", target, len(*events))
 		}
-		payload, ok := (*events)[0].Payload.(output.WorkflowHandoffEvent)
+		payload, ok := (*events)[0].Payload.(evt.WorkflowHandoffEvent)
 		if !ok {
 			t.Fatalf("event payload type for %q = %T, want output.WorkflowHandoffEvent", target, (*events)[0].Payload)
 		}
@@ -1096,7 +1096,7 @@ func TestExistingTargetsUnaffectedByBuildTarget(t *testing.T) {
 	}
 }
 
-func workflowHandoffTestEnv(t *testing.T, interactive bool, responder tool.WorkflowHandoffResponder) (Env, *[]output.Event) {
+func workflowHandoffTestEnv(t *testing.T, interactive bool, responder tool.WorkflowHandoffResponder) (Env, *[]evt.Event) {
 	t.Helper()
 
 	root := t.TempDir()
@@ -1105,13 +1105,13 @@ func workflowHandoffTestEnv(t *testing.T, interactive bool, responder tool.Workf
 	mustWriteBuildPlanTarget(t, root, ".steiner/plans/build-plan", true)
 
 	policy := tool.NewPathPolicy(root, config.PathsConfig{})
-	events := &[]output.Event{}
+	events := &[]evt.Event{}
 	env := Env{
 		WorkDir:                  root,
 		PathPolicy:               &policy,
 		Interactive:              interactive,
 		WorkflowHandoffResponder: responder,
-		EventSink: output.SinkFunc(func(event output.Event) {
+		EventSink: evt.SinkFunc(func(event evt.Event) {
 			*events = append(*events, event)
 		}),
 	}

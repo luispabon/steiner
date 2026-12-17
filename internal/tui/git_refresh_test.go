@@ -6,36 +6,36 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 )
 
 func TestShouldRefreshGit(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
 		name  string
-		event output.Event
+		event evt.Event
 		want  bool
 	}{
-		{"model call finished", output.NewModelCallFinishedEvent(output.ModelCallFinishedParams{Turn: 1}), false},
-		{"bash", output.NewToolCallFinishedEvent(1, "bash", "c", "", nil), true},
-		{"mutate", output.NewToolCallFinishedEvent(1, "mutate", "c", "", nil), true},
-		{"mcp tool", output.NewToolCallFinishedEvent(1, "mcp__x__y", "c", "", nil), true},
-		{"unknown tool", output.NewToolCallFinishedEvent(1, "whatever", "c", "", nil), true},
-		{"read", output.NewToolCallFinishedEvent(1, "read", "c", "", nil), false},
-		{"glob", output.NewToolCallFinishedEvent(1, "glob", "c", "", nil), false},
-		{"grep", output.NewToolCallFinishedEvent(1, "grep", "c", "", nil), false},
-		{"fetch_url", output.NewToolCallFinishedEvent(1, "fetch_url", "c", "", nil), false},
-		{"custom tool named display_file", output.NewToolCallFinishedEvent(1, "display_file", "c", "", nil), true},
-		{"advisor", output.NewToolCallFinishedEvent(1, "advisor", "c", "", nil), false},
-		{"workflow_handoff", output.NewToolCallFinishedEvent(1, "workflow_handoff", "c", "", nil), false},
-		{"lsp tool", output.NewToolCallFinishedEvent(1, "lsp_hover", "c", "", nil), false},
-		{"sub-agent bash", output.WithAgentScope(output.NewToolCallFinishedEvent(1, "bash", "c", "", nil), "a1"), false},
-		{"delegation complete", output.NewDelegationCompleteEvent(output.DelegationCompleteParams{}), true},
-		{"delegation complete sub-agent scope", output.WithAgentScope(output.NewDelegationCompleteEvent(output.DelegationCompleteParams{}), "a1"), true},
-		{"delegation failed", output.WithAgentScope(output.NewDelegationFailedEvent(output.DelegationFailedParams{}), "a1"), true},
-		{"worktree disposal", output.WithAgentScope(output.NewDelegationWorktreeDisposalEvent("a1", true, ""), "a1"), true},
-		{"run finished", output.NewRunFinishedEvent(1, "stop", "", "", nil), true},
-		{"run started", output.NewRunStartedEvent("interactive", "m", "", 1, 1), false},
+		{"model call finished", evt.NewModelCallFinishedEvent(evt.ModelCallFinishedParams{Turn: 1}), false},
+		{"bash", evt.NewToolCallFinishedEvent(1, "bash", "c", "", nil), true},
+		{"mutate", evt.NewToolCallFinishedEvent(1, "mutate", "c", "", nil), true},
+		{"mcp tool", evt.NewToolCallFinishedEvent(1, "mcp__x__y", "c", "", nil), true},
+		{"unknown tool", evt.NewToolCallFinishedEvent(1, "whatever", "c", "", nil), true},
+		{"read", evt.NewToolCallFinishedEvent(1, "read", "c", "", nil), false},
+		{"glob", evt.NewToolCallFinishedEvent(1, "glob", "c", "", nil), false},
+		{"grep", evt.NewToolCallFinishedEvent(1, "grep", "c", "", nil), false},
+		{"fetch_url", evt.NewToolCallFinishedEvent(1, "fetch_url", "c", "", nil), false},
+		{"custom tool named display_file", evt.NewToolCallFinishedEvent(1, "display_file", "c", "", nil), true},
+		{"advisor", evt.NewToolCallFinishedEvent(1, "advisor", "c", "", nil), false},
+		{"workflow_handoff", evt.NewToolCallFinishedEvent(1, "workflow_handoff", "c", "", nil), false},
+		{"lsp tool", evt.NewToolCallFinishedEvent(1, "lsp_hover", "c", "", nil), false},
+		{"sub-agent bash", evt.WithAgentScope(evt.NewToolCallFinishedEvent(1, "bash", "c", "", nil), "a1"), false},
+		{"delegation complete", evt.NewDelegationCompleteEvent(evt.DelegationCompleteParams{}), true},
+		{"delegation complete sub-agent scope", evt.WithAgentScope(evt.NewDelegationCompleteEvent(evt.DelegationCompleteParams{}), "a1"), true},
+		{"delegation failed", evt.WithAgentScope(evt.NewDelegationFailedEvent(evt.DelegationFailedParams{}), "a1"), true},
+		{"worktree disposal", evt.WithAgentScope(evt.NewDelegationWorktreeDisposalEvent("a1", true, ""), "a1"), true},
+		{"run finished", evt.NewRunFinishedEvent(1, "stop", "", "", nil), true},
+		{"run started", evt.NewRunStartedEvent("interactive", "m", "", 1, 1), false},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -57,16 +57,16 @@ func TestModelGitRefreshTriggers(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
 		name  string
-		event output.Event
+		event evt.Event
 		want  bool
 	}{
-		{"main bash", output.NewToolCallFinishedEvent(1, "bash", "c", "", nil), true},
-		{"main read", output.NewToolCallFinishedEvent(1, "read", "c", "", nil), false},
-		{"model call finished", output.NewModelCallFinishedEvent(output.ModelCallFinishedParams{Turn: 1}), false},
-		{"sub-agent bash", output.WithAgentScope(output.NewToolCallFinishedEvent(1, "bash", "c", "", nil), "a1"), false},
-		{"delegation complete", output.NewDelegationCompleteEvent(output.DelegationCompleteParams{}), true},
-		{"scoped delegation complete", output.WithAgentScope(output.NewDelegationCompleteEvent(output.DelegationCompleteParams{}), "a1"), true},
-		{"scoped worktree disposal", output.WithAgentScope(output.NewDelegationWorktreeDisposalEvent("a1", true, ""), "a1"), true},
+		{"main bash", evt.NewToolCallFinishedEvent(1, "bash", "c", "", nil), true},
+		{"main read", evt.NewToolCallFinishedEvent(1, "read", "c", "", nil), false},
+		{"model call finished", evt.NewModelCallFinishedEvent(evt.ModelCallFinishedParams{Turn: 1}), false},
+		{"sub-agent bash", evt.WithAgentScope(evt.NewToolCallFinishedEvent(1, "bash", "c", "", nil), "a1"), false},
+		{"delegation complete", evt.NewDelegationCompleteEvent(evt.DelegationCompleteParams{}), true},
+		{"scoped delegation complete", evt.WithAgentScope(evt.NewDelegationCompleteEvent(evt.DelegationCompleteParams{}), "a1"), true},
+		{"scoped worktree disposal", evt.WithAgentScope(evt.NewDelegationWorktreeDisposalEvent("a1", true, ""), "a1"), true},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

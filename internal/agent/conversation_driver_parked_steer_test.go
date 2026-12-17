@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 )
 
 // A steer parked by StopTurn stays queued across a later quiet completion
@@ -58,7 +58,7 @@ func TestConversationDriverParkedSteerSurvivesQuietSettle(t *testing.T) {
 				t.Fatalf("steer queue len after quiet settle = %d, want the parked steer kept", got)
 			}
 			for _, e := range h.drainEvents() {
-				if e.Type == output.EventTypeSteerReceived {
+				if e.Type == evt.EventTypeSteerReceived {
 					t.Fatalf("unexpected SteerReceived event on quiet settle: %+v", e.Payload)
 				}
 			}
@@ -133,7 +133,7 @@ func TestConversationDriverParkedSteerSurvivesWakeRun(t *testing.T) {
 				t.Fatalf("wake run last message = %q, want the completion envelope", got)
 			}
 			for _, e := range h.drainEvents() {
-				if e.Type == output.EventTypeSteerReceived {
+				if e.Type == evt.EventTypeSteerReceived {
 					t.Fatalf("unexpected SteerReceived event on the wake run: %+v", e.Payload)
 				}
 			}

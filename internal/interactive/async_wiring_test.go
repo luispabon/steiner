@@ -10,7 +10,7 @@ import (
 	"time"
 
 	"github.com/luispabon/steiner/internal/agent"
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/session"
 )
 
@@ -224,15 +224,15 @@ func TestLoadWithLedgerRecordsLostOnceWithoutARun(t *testing.T) {
 				SubAgentLedger: ledger, DelegationGroups: tt.groups,
 			}
 			var eventMu sync.Mutex
-			var events []output.Event
-			capture := output.SinkFunc(func(event output.Event) {
+			var events []evt.Event
+			capture := evt.SinkFunc(func(event evt.Event) {
 				eventMu.Lock()
 				defer eventMu.Unlock()
 				events = append(events, event)
 			})
 			baseDeps := Dependencies{BaseEvents: capture, SessionStore: store, Background: &ledgerBackground{}, Clock: &manualClock{}}
 			s := testNewSession(t, baseDeps)
-			eventSnapshot := func() []output.Event {
+			eventSnapshot := func() []evt.Event {
 				eventMu.Lock()
 				defer eventMu.Unlock()
 				return slices.Clone(events)
@@ -255,14 +255,14 @@ func TestLoadWithLedgerRecordsLostOnceWithoutARun(t *testing.T) {
 			var lifecycle []string
 			for _, event := range firstEvents {
 				switch event.Type {
-				case output.EventTypeDelegationAccepted:
-					p := event.Payload.(output.DelegationAcceptedEvent)
+				case evt.EventTypeDelegationAccepted:
+					p := event.Payload.(evt.DelegationAcceptedEvent)
 					lifecycle = append(lifecycle, "accepted:"+p.AgentID+":"+p.CallID+":"+p.BatchID+":"+p.Group)
-				case output.EventTypeDelegationStarted:
-					p := event.Payload.(output.DelegationStartedEvent)
+				case evt.EventTypeDelegationStarted:
+					p := event.Payload.(evt.DelegationStartedEvent)
 					lifecycle = append(lifecycle, "started:"+p.AgentID+":"+p.CallID)
-				case output.EventTypeAssistantMessage:
-					p := event.Payload.(output.AssistantMessageEvent)
+				case evt.EventTypeAssistantMessage:
+					p := event.Payload.(evt.AssistantMessageEvent)
 					if p.Content == "marker" {
 						lifecycle = append(lifecycle, "marker")
 					}
@@ -276,8 +276,8 @@ func TestLoadWithLedgerRecordsLostOnceWithoutARun(t *testing.T) {
 			}
 			var failures []string
 			for _, event := range firstEvents {
-				if event.Type == output.EventTypeDelegationFailed {
-					p := event.Payload.(output.DelegationFailedEvent)
+				if event.Type == evt.EventTypeDelegationFailed {
+					p := event.Payload.(evt.DelegationFailedEvent)
 					failures = append(failures, p.AgentID+":"+p.Error)
 				}
 			}
@@ -291,10 +291,10 @@ func TestLoadWithLedgerRecordsLostOnceWithoutARun(t *testing.T) {
 				if len(saved.SubAgentLedger) != 0 {
 					t.Fatalf("reserved-name session ledger = %+v, want nil", saved.SubAgentLedger)
 				}
-				if accepted := len(eventsOfType(firstEvents, output.EventTypeDelegationAccepted)); accepted != 0 {
+				if accepted := len(eventsOfType(firstEvents, evt.EventTypeDelegationAccepted)); accepted != 0 {
 					t.Fatalf("reserved group accepted = %d, want 0", accepted)
 				}
-				if started := len(eventsOfType(firstEvents, output.EventTypeDelegationStarted)); started != 0 {
+				if started := len(eventsOfType(firstEvents, evt.EventTypeDelegationStarted)); started != 0 {
 					t.Fatalf("reserved group started = %d, want 0", started)
 				}
 				if len(s.Conversation()) != len(base) || !slices.Equal(s.delegationGroups.Names, tt.groups.Names) {
@@ -304,8 +304,8 @@ func TestLoadWithLedgerRecordsLostOnceWithoutARun(t *testing.T) {
 			}
 			liveDelivered := 0
 			for _, event := range firstEvents {
-				if event.Type == output.EventTypeSubAgentsDelivered {
-					for _, item := range event.Payload.(output.SubAgentsDeliveredEvent).Items {
+				if event.Type == evt.EventTypeSubAgentsDelivered {
+					for _, item := range event.Payload.(evt.SubAgentsDeliveredEvent).Items {
 						if item.AgentID == "a1" && item.Status == "lost" && item.ParentCallID == "call-1" {
 							liveDelivered++
 						}
@@ -341,10 +341,10 @@ func TestLoadWithLedgerRecordsLostOnceWithoutARun(t *testing.T) {
 			}
 			var replayDelivered int
 			for _, event := range eventSnapshot() {
-				if event.Type != output.EventTypeSubAgentsDelivered {
+				if event.Type != evt.EventTypeSubAgentsDelivered {
 					continue
 				}
-				for _, item := range event.Payload.(output.SubAgentsDeliveredEvent).Items {
+				for _, item := range event.Payload.(evt.SubAgentsDeliveredEvent).Items {
 					if item.AgentID == "a1" && item.Status == "lost" && item.ParentCallID == "call-1" {
 						replayDelivered++
 					}

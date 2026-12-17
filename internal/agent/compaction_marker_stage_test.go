@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/prompt"
 	"github.com/luispabon/steiner/internal/provider"
 )
@@ -97,7 +97,7 @@ func TestCompactionTruncatedFallbackSummaryIsUsed(t *testing.T) {
 	if outcome.SummaryCondensed {
 		t.Error("SummaryCondensed = true, want false: the draft was adopted, not the condense rewrite")
 	}
-	if got, want := outcome.FallbackStatus, output.CompactionFallbackUsed; got != want {
+	if got, want := outcome.FallbackStatus, evt.CompactionFallbackUsed; got != want {
 		t.Errorf("FallbackStatus = %q, want %q", got, want)
 	}
 	if got := len(r.main.requests); got != 0 {
@@ -157,7 +157,7 @@ func TestCompactionNormalStageAdoptedWithoutBlockKeepsMarker(t *testing.T) {
 	if err != nil {
 		t.Fatalf("run() error = %v, want the normal stage adopted without the block", err)
 	}
-	if got, want := outcome.RequestBlock, output.RequestBlockDropped; got != want {
+	if got, want := outcome.RequestBlock, evt.RequestBlockDropped; got != want {
 		t.Errorf("RequestBlock = %q, want %q", got, want)
 	}
 	if !outcome.SummaryTruncated {

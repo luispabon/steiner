@@ -7,8 +7,8 @@ import (
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/luispabon/steiner/internal/agent"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/interactive"
-	"github.com/luispabon/steiner/internal/output"
 )
 
 // workflowHandoffSettler is the local controller capability that runs the
@@ -174,12 +174,12 @@ func (m *Model) workflowHandoffSettlementPending() bool {
 // shouldDeferWorkflowHandoffEvent queues runtime events that arrive while the
 // settlement command is in flight, so a cleared outcome resets the UI before
 // the new turn's events are applied. A non-handoff stop still cancels.
-func (m *Model) shouldDeferWorkflowHandoffEvent(event output.Event) bool {
+func (m *Model) shouldDeferWorkflowHandoffEvent(event evt.Event) bool {
 	if !m.workflowHandoffSettlementPending() {
 		return false
 	}
-	if event.Scope.AgentID == "" && event.Type == output.EventTypeStopReason {
-		payload, ok := event.Payload.(output.StopReasonEvent)
+	if event.Scope.AgentID == "" && event.Type == evt.EventTypeStopReason {
+		payload, ok := event.Payload.(evt.StopReasonEvent)
 		if !ok || payload.Reason != string(agent.StopReasonWorkflowHandoff) {
 			return false
 		}

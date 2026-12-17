@@ -11,7 +11,7 @@ import (
 
 	"github.com/luispabon/steiner/internal/agent"
 	"github.com/luispabon/steiner/internal/config"
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/prompt"
 	"github.com/luispabon/steiner/internal/skill"
 )
@@ -160,8 +160,8 @@ func TestInvokeSkillModeRules(t *testing.T) {
 				SkillNames:  []string{tc.skill},
 				SkillLoader: loader,
 				Config:      cfg,
-				BaseEvents: output.SinkFunc(func(event output.Event) {
-					payload, ok := event.Payload.(output.ModeChangedEvent)
+				BaseEvents: evt.SinkFunc(func(event evt.Event) {
+					payload, ok := event.Payload.(evt.ModeChangedEvent)
 					if !ok {
 						return
 					}
@@ -198,7 +198,7 @@ func TestInvokeSkillModeRules(t *testing.T) {
 func TestInvokeSkillSubmitsImagesAndSubmissionID(t *testing.T) {
 	t.Parallel()
 	var mu sync.Mutex
-	var userInputs []output.UserInputEvent
+	var userInputs []evt.UserInputEvent
 	runner := &recordingRunner{}
 	cfg := guardTestConfig()
 	cfg.Modes.Default = config.ExecutionModeBuild
@@ -206,8 +206,8 @@ func TestInvokeSkillSubmitsImagesAndSubmissionID(t *testing.T) {
 		Runner:     runner,
 		SkillNames: []string{"review"},
 		Config:     cfg,
-		BaseEvents: output.SinkFunc(func(event output.Event) {
-			payload, ok := event.Payload.(output.UserInputEvent)
+		BaseEvents: evt.SinkFunc(func(event evt.Event) {
+			payload, ok := event.Payload.(evt.UserInputEvent)
 			if !ok {
 				return
 			}

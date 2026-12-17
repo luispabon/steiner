@@ -12,6 +12,7 @@ import (
 	"github.com/luispabon/steiner/internal/agent"
 	"github.com/luispabon/steiner/internal/config"
 	"github.com/luispabon/steiner/internal/delegation"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/interactive"
 	"github.com/luispabon/steiner/internal/oneshot"
 	"github.com/luispabon/steiner/internal/output"
@@ -49,7 +50,7 @@ type phaseRunnerParams struct {
 	MaxTurns           int
 	RunMode            string
 	StreamingPreferred bool
-	Events             output.EventSink
+	Events             evt.EventSink
 	PromptCacheKey     string
 	SessionID          string
 	SessionDate        prompt.SessionDate
@@ -272,7 +273,7 @@ type phaseRunnerFactory struct {
 	flags              *cliFlags
 	rootDir            string
 	identity           oneshot.RunIdentity
-	events             output.EventSink
+	events             evt.EventSink
 	sessionDate        prompt.SessionDate
 	currentEffective   func() config.EffectiveModelAssignments
 	orchestrationLevel func() config.OrchestrationLevel

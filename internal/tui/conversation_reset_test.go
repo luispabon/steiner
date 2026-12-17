@@ -9,18 +9,18 @@ import (
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/luispabon/steiner/internal/agent"
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/session"
 )
 
 func TestConversationResetReplacesTranscript(t *testing.T) {
 	t.Parallel()
 	m := newModel(Config{}, nil)
-	m.applyEvent(output.NewUserInputEvent("alpha session", "resume", nil))
+	m.applyEvent(evt.NewUserInputEvent("alpha session", "resume", nil))
 
 	// Resume A, then B: only B may remain visible.
-	m.applyEvent(output.NewConversationResetEvent("build", nil))
-	m.applyEvent(output.NewUserInputEvent("bravo session", "resume", nil))
+	m.applyEvent(evt.NewConversationResetEvent("build", nil))
+	m.applyEvent(evt.NewUserInputEvent("bravo session", "resume", nil))
 
 	got := stripANSI(m.content.String(80))
 	if strings.Contains(got, "alpha session") {
@@ -37,9 +37,9 @@ func TestConversationResetRestoresModeAndSkills(t *testing.T) {
 		t.Run(strings.Join(skills, ","), func(t *testing.T) {
 			m := newModel(Config{SkillNames: []string{"review", "optimize"}}, nil)
 			m.enabledSkills["optimize"] = true
-			m.applyEvent(output.NewSkillStateEvent("optimize", output.SkillStateEnabled))
-			m.applyEvent(output.NewConversationResetEvent("plan", skills))
-			m.applyEvent(output.NewSkillStateEvent("optimize", output.SkillStateEnabled))
+			m.applyEvent(evt.NewSkillStateEvent("optimize", evt.SkillStateEnabled))
+			m.applyEvent(evt.NewConversationResetEvent("plan", skills))
+			m.applyEvent(evt.NewSkillStateEvent("optimize", evt.SkillStateEnabled))
 
 			if m.mode != "plan" || m.sidebar.execMode != "plan" || m.status.execMode != "plan" {
 				t.Errorf("mode model/sidebar/footer = %q/%q/%q, want plan", m.mode, m.sidebar.execMode, m.status.execMode)
@@ -71,7 +71,7 @@ func TestConversationResetKeepsLoadChrome(t *testing.T) {
 	cleanups := 0
 	m.sessionResetCleanup = func() { cleanups++ }
 
-	m.applyEvent(output.NewConversationResetEvent("build", nil))
+	m.applyEvent(evt.NewConversationResetEvent("build", nil))
 
 	if m.status.mode != "plan" {
 		t.Errorf("status.mode = %q, want %q: the mode listener owns it on load", m.status.mode, "plan")
@@ -93,7 +93,7 @@ func TestConversationResetDropsPreviousSessionState(t *testing.T) {
 	m.sidebar.promptUsed = 500
 	m.activity = m.activity.waiting("running", "model")
 
-	m.applyEvent(output.NewConversationResetEvent("build", nil))
+	m.applyEvent(evt.NewConversationResetEvent("build", nil))
 
 	if got := len(m.roster.entries); got != 0 {
 		t.Errorf("roster entries = %d, want 0", got)
@@ -137,7 +137,7 @@ func TestConversationResetLeavesLoadedSessionImages(t *testing.T) {
 		t.Fatalf("loaded image ID = %q, want collision with %q", loadedRef.ID, oldRef.ID)
 	}
 
-	m.applyEvent(output.NewConversationResetEvent("build", nil))
+	m.applyEvent(evt.NewConversationResetEvent("build", nil))
 
 	if _, ok := store.Get(loadedRef.ID); !ok {
 		t.Error("reset deleted the loaded session's image from the store")

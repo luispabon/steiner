@@ -14,8 +14,8 @@ import (
 	sdk "github.com/caelis-labs/acp-go-sdk"
 
 	"github.com/luispabon/steiner/internal/config"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/interactive"
-	"github.com/luispabon/steiner/internal/output"
 	"github.com/luispabon/steiner/internal/tool"
 	"github.com/luispabon/steiner/internal/tool/builtin"
 )
@@ -143,7 +143,7 @@ func fileHookMutateRunnerWithOps(spec SessionSpec, operations []any) func(*inter
 		}
 		toolDef := builtin.NewMutateTool(env)
 		input := map[string]any{"operations": operations}
-		live.EventSink().Emit(output.NewToolCallStartedEvent(1, "mutate", fileHookTestCallID, input))
+		live.EventSink().Emit(evt.NewToolCallStartedEvent(1, "mutate", fileHookTestCallID, input))
 		toolCtx := context.WithValue(ctx, tool.ExecutionCallIDKey{}, fileHookTestCallID)
 		result, err := toolDef.Handler(toolCtx, input)
 		text := ""
@@ -152,7 +152,7 @@ func fileHookMutateRunnerWithOps(spec SessionSpec, operations []any) func(*inter
 		} else if got, ok := result.(*builtin.MutateResult); ok {
 			text = fmt.Sprintf("applied %d operation(s)", got.OperationsApplied)
 		}
-		live.EventSink().Emit(output.NewToolCallFinishedEvent(1, "mutate", fileHookTestCallID, text, err))
+		live.EventSink().Emit(evt.NewToolCallFinishedEvent(1, "mutate", fileHookTestCallID, text, err))
 		return promptTestCompleted(in, "done"), nil
 	}
 }

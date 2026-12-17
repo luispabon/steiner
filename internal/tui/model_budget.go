@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 )
 
 func (m *Model) contextBudgetForModel(name string) int {
@@ -14,7 +14,7 @@ func (m *Model) contextBudgetForModel(name string) int {
 	return m.modelContexts[strings.TrimSpace(name)]
 }
 
-func (m *Model) applyContextBudget(payload output.ContextBudgetEvent) {
+func (m *Model) applyContextBudget(payload evt.ContextBudgetEvent) {
 	if m == nil {
 		return
 	}

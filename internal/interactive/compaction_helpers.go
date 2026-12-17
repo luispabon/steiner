@@ -6,7 +6,7 @@ import (
 	"fmt"
 
 	"github.com/luispabon/steiner/internal/agent"
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/provider"
 )
 
@@ -43,22 +43,22 @@ func (s *Session) runManualCompaction(ctx context.Context, model string, run fun
 		// An agent failure already emitted its skipped event, so it is not reported twice.
 		if !agent.CompactionFailureReported(err) && (err != nil || !applied) {
 			// Clears the compacting state the run started with; no stage changed the conversation.
-			s.events.Emit(output.NewContextDiagnosticsEvent(output.ContextDiagnosticsEvent{
+			s.events.Emit(evt.NewContextDiagnosticsEvent(evt.ContextDiagnosticsEvent{
 				Kind: "compaction", Scope: "conversation", Severity: "skipped", Notes: []string{"compaction skipped: no stage applied"},
 			}))
 		}
-		s.events.Emit(output.NewRunFinishedEvent(0, reason, "", "", err))
+		s.events.Emit(evt.NewRunFinishedEvent(0, reason, "", "", err))
 	}()
 
-	s.events.Emit(output.NewRunStartedEvent("interactive", model, "", 0, 0))
-	s.events.Emit(output.NewContextDiagnosticsEvent(output.ContextDiagnosticsEvent{
+	s.events.Emit(evt.NewRunStartedEvent("interactive", model, "", 0, 0))
+	s.events.Emit(evt.NewContextDiagnosticsEvent(evt.ContextDiagnosticsEvent{
 		Kind: "compaction", Scope: "conversation", Severity: "compacting", Notes: []string{"starting compaction"},
 	}))
 	return run(runCtx)
 }
 
 func (s *Session) emitCompactError(err error) {
-	s.events.Emit(output.Event{Type: output.EventTypeStopReason, Payload: output.StopReasonEvent{Reason: fmt.Sprintf("Compaction error: %v", err)}})
+	s.events.Emit(evt.Event{Type: evt.EventTypeStopReason, Payload: evt.StopReasonEvent{Reason: fmt.Sprintf("Compaction error: %v", err)}})
 }
 
 func manualCompactionHasSource(messages []agent.Message) bool {

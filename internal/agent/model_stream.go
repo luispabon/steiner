@@ -6,12 +6,12 @@ import (
 	"strings"
 	"time"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/provider"
 )
 
 //nolint:unparam // source is the assistant stream's tag; keeping it explicit lets another caller stream a different source without editing the consumer.
-func consumeModelStream(ctx context.Context, sink output.EventSink, turn int, chunks <-chan provider.ChatChunk, source output.ChunkSource, firstChunkOut *time.Time) (provider.ChatResponse, error) {
+func consumeModelStream(ctx context.Context, sink evt.EventSink, turn int, chunks <-chan provider.ChatChunk, source evt.ChunkSource, firstChunkOut *time.Time) (provider.ChatResponse, error) {
 	var acc provider.StreamAccumulator
 	var consumeErr error
 
@@ -47,7 +47,7 @@ func consumeModelStream(ctx context.Context, sink output.EventSink, turn int, ch
 
 // consumeModelChunk translates one streamed chunk into output events and folds
 // it into acc, returning the chunk's error when it carries one.
-func consumeModelChunk(sink output.EventSink, turn int, source output.ChunkSource, chunk provider.ChatChunk, acc *provider.StreamAccumulator, firstChunkOut *time.Time) error {
+func consumeModelChunk(sink evt.EventSink, turn int, source evt.ChunkSource, chunk provider.ChatChunk, acc *provider.StreamAccumulator, firstChunkOut *time.Time) error {
 	if chunk.RetryReset {
 		consumeRetryResetChunk(sink, turn, chunk, acc, firstChunkOut)
 		return nil
@@ -69,19 +69,19 @@ func consumeModelChunk(sink output.EventSink, turn int, source output.ChunkSourc
 		warnDivergentFinalContent(turn, streamed, chunk.Delta.Content)
 	}
 	for _, content := range emitted {
-		emitEvent(sink, output.NewAssistantChunkEventWithSource(turn, content, source))
+		emitEvent(sink, evt.NewAssistantChunkEventWithSource(turn, content, source))
 	}
 	return nil
 }
 
 // consumeRetryResetChunk reports a retry that discarded the partial stream and
 // resets the accumulator for the next attempt.
-func consumeRetryResetChunk(sink output.EventSink, turn int, chunk provider.ChatChunk, acc *provider.StreamAccumulator, firstChunkOut *time.Time) {
+func consumeRetryResetChunk(sink evt.EventSink, turn int, chunk provider.ChatChunk, acc *provider.StreamAccumulator, firstChunkOut *time.Time) {
 	// The event is emitted even when the chunk carries no diagnostic text: the
 	// reset itself tells a consumer to drop the abandoned attempt's output,
 	// which is independent of any retry notice the provider supplied.
-	emitEvent(sink, output.NewProviderDiagnosticEvent(output.ProviderDiagnosticEvent{
-		Kind:        output.DiagnosticKindRetry,
+	emitEvent(sink, evt.NewProviderDiagnosticEvent(evt.ProviderDiagnosticEvent{
+		Kind:        evt.DiagnosticKindRetry,
 		Turn:        turn,
 		Severity:    chunk.Severity,
 		Message:     chunk.Diagnostic,
@@ -99,7 +99,7 @@ func consumeRetryResetChunk(sink output.EventSink, turn int, chunk provider.Chat
 
 // emitStreamingChunkEvents captures the first-chunk timestamp and emits a
 // non-final chunk's thinking event.
-func emitStreamingChunkEvents(sink output.EventSink, turn int, source output.ChunkSource, chunk provider.ChatChunk, firstChunkOut *time.Time) {
+func emitStreamingChunkEvents(sink evt.EventSink, turn int, source evt.ChunkSource, chunk provider.ChatChunk, firstChunkOut *time.Time) {
 	if chunk.Done {
 		return
 	}
@@ -108,7 +108,7 @@ func emitStreamingChunkEvents(sink output.EventSink, turn int, source output.Chu
 		*firstChunkOut = time.Now()
 	}
 	if thinking := chunk.Thinking; thinking != "" {
-		emitEvent(sink, output.NewThinkingChunkEventWithSource(turn, thinking, source))
+		emitEvent(sink, evt.NewThinkingChunkEventWithSource(turn, thinking, source))
 	}
 }
 
@@ -123,8 +123,8 @@ func warnDivergentFinalContent(turn int, streamed, final string) {
 		"turn", turn, "streamed_len", len(streamed), "final_len", len(final))
 }
 
-func emitModelChunkDiagnostic(sink output.EventSink, turn int, chunk provider.ChatChunk) {
-	event := output.ProviderDiagnosticEvent{
+func emitModelChunkDiagnostic(sink evt.EventSink, turn int, chunk provider.ChatChunk) {
+	event := evt.ProviderDiagnosticEvent{
 		Turn:     turn,
 		Severity: chunk.Severity,
 		Message:  chunk.Diagnostic,
@@ -133,10 +133,10 @@ func emitModelChunkDiagnostic(sink output.EventSink, turn int, chunk provider.Ch
 		// A provider that retries before producing output, such as the claude
 		// CLI retrying an API request, keeps everything it already delivered and
 		// reports the retry without a stream reset.
-		event.Kind = output.DiagnosticKindRetry
+		event.Kind = evt.DiagnosticKindRetry
 		event.Attempt = chunk.RetryAttempt
 		event.MaxAttempts = chunk.RetryMaxAttempts
 		event.Delay = chunk.RetryDelay.String()
 	}
-	emitEvent(sink, output.NewProviderDiagnosticEvent(event))
+	emitEvent(sink, evt.NewProviderDiagnosticEvent(event))
 }

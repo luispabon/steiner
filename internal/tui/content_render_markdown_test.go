@@ -8,7 +8,7 @@ import (
 
 	"charm.land/lipgloss/v2"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 )
 
 func TestTimestampFormat(t *testing.T) {
@@ -133,7 +133,7 @@ func TestRenderUserTimestampChrome(t *testing.T) {
 
 // eventAt returns event stamped with ts, as replay does for a persisted
 // message time.
-func eventAt(event output.Event, ts time.Time) output.Event {
+func eventAt(event evt.Event, ts time.Time) evt.Event {
 	event.Timestamp = ts
 	return event
 }
@@ -164,21 +164,21 @@ func TestTimestampCapture(t *testing.T) {
 		{
 			name: "appendUserInputEvent keeps event timestamp",
 			run: func(b *contentBuffer) {
-				b.appendUserInputEvent(eventAt(output.NewUserInputEvent("hello", "exec", nil), historical))
+				b.appendUserInputEvent(eventAt(evt.NewUserInputEvent("hello", "exec", nil), historical))
 			},
 			want: historical,
 		},
 		{
 			name: "appendStopReasonEvent keeps event timestamp",
 			run: func(b *contentBuffer) {
-				b.appendStopReasonEvent(eventAt(output.NewStopReasonEvent(1, "complete", nil), historical))
+				b.appendStopReasonEvent(eventAt(evt.NewStopReasonEvent(1, "complete", nil), historical))
 			},
 			want: historical,
 		},
 		{
 			name: "appendSubAgentsDeliveredEvent keeps event timestamp",
 			run: func(b *contentBuffer) {
-				b.appendSubAgentsDeliveredEvent(eventAt(output.NewSubAgentsDeliveredEvent([]output.DeliveredSubAgent{
+				b.appendSubAgentsDeliveredEvent(eventAt(evt.NewSubAgentsDeliveredEvent([]evt.DeliveredSubAgent{
 					{AgentID: "child", AgentType: "explore", Status: "complete"},
 				}), historical))
 			},
@@ -187,7 +187,7 @@ func TestTimestampCapture(t *testing.T) {
 		{
 			name: "appendSubAgentResultsUnansweredEvent keeps event timestamp",
 			run: func(b *contentBuffer) {
-				b.appendSubAgentResultsUnansweredEvent(eventAt(output.NewSubAgentResultsUnansweredEvent([]string{"child"}, "boom"), historical))
+				b.appendSubAgentResultsUnansweredEvent(eventAt(evt.NewSubAgentResultsUnansweredEvent([]string{"child"}, "boom"), historical))
 			},
 			want: historical,
 		},
@@ -220,31 +220,31 @@ func TestStopReasonTimestampFiltering(t *testing.T) {
 	ts := formatContentTimestamp(fixedNow, fixedNow)
 	tests := []struct {
 		name          string
-		event         output.Event
+		event         evt.Event
 		wantText      string
 		wantTimestamp bool
 	}{
 		{
 			name:          "complete",
-			event:         eventAt(output.NewStopReasonEvent(1, "complete", nil), fixedNow),
+			event:         eventAt(evt.NewStopReasonEvent(1, "complete", nil), fixedNow),
 			wantText:      "status · complete",
 			wantTimestamp: true,
 		},
 		{
 			name:          "end_turn",
-			event:         eventAt(output.NewStopReasonEvent(1, "end_turn", nil), fixedNow),
+			event:         eventAt(evt.NewStopReasonEvent(1, "end_turn", nil), fixedNow),
 			wantText:      "status · end_turn",
 			wantTimestamp: true,
 		},
 		{
 			name:          "cancelled",
-			event:         eventAt(output.NewStopReasonEvent(1, "cancelled", nil), fixedNow),
+			event:         eventAt(evt.NewStopReasonEvent(1, "cancelled", nil), fixedNow),
 			wantText:      "status · cancelled",
 			wantTimestamp: false,
 		},
 		{
 			name:          "error",
-			event:         eventAt(output.NewStopReasonEvent(1, "error", errors.New("boom")), fixedNow),
+			event:         eventAt(evt.NewStopReasonEvent(1, "error", errors.New("boom")), fixedNow),
 			wantText:      "✗ boom",
 			wantTimestamp: false,
 		},
@@ -292,21 +292,21 @@ func TestZeroEventTimestampRendersNoTimestampChrome(t *testing.T) {
 		{
 			name: "user input",
 			apply: func(b *contentBuffer) {
-				b.appendUserInputEvent(eventAt(output.NewUserInputEvent("hello", "exec", nil), time.Time{}))
+				b.appendUserInputEvent(eventAt(evt.NewUserInputEvent("hello", "exec", nil), time.Time{}))
 			},
 			render: (*contentBuffer).renderUserSegment,
 		},
 		{
 			name: "stop reason",
 			apply: func(b *contentBuffer) {
-				b.appendStopReasonEvent(eventAt(output.NewStopReasonEvent(1, "complete", nil), time.Time{}))
+				b.appendStopReasonEvent(eventAt(evt.NewStopReasonEvent(1, "complete", nil), time.Time{}))
 			},
 			render: (*contentBuffer).renderStatusSegment,
 		},
 		{
 			name: "sub-agents delivered",
 			apply: func(b *contentBuffer) {
-				b.appendSubAgentsDeliveredEvent(eventAt(output.NewSubAgentsDeliveredEvent([]output.DeliveredSubAgent{
+				b.appendSubAgentsDeliveredEvent(eventAt(evt.NewSubAgentsDeliveredEvent([]evt.DeliveredSubAgent{
 					{AgentID: "child", AgentType: "explore", Status: "complete"},
 				}), time.Time{}))
 			},
@@ -315,7 +315,7 @@ func TestZeroEventTimestampRendersNoTimestampChrome(t *testing.T) {
 		{
 			name: "results unanswered",
 			apply: func(b *contentBuffer) {
-				b.appendSubAgentResultsUnansweredEvent(eventAt(output.NewSubAgentResultsUnansweredEvent([]string{"child"}, "boom"), time.Time{}))
+				b.appendSubAgentResultsUnansweredEvent(eventAt(evt.NewSubAgentResultsUnansweredEvent([]string{"child"}, "boom"), time.Time{}))
 			},
 			render: (*contentBuffer).renderStrandedResultsSegment,
 		},

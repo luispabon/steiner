@@ -2,22 +2,23 @@ package agent
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"strings"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/tool"
 )
 
 type eventingApprover struct {
 	inner tool.ApprovalResponder
-	sink  output.EventSink
+	sink  evt.EventSink
 }
 
 // NewEventingApprover wraps an approver and emits approval lifecycle events.
-func NewEventingApprover(sink output.EventSink, inner tool.ApprovalResponder) tool.ApprovalResponder {
+func NewEventingApprover(sink evt.EventSink, inner tool.ApprovalResponder) tool.ApprovalResponder {
 	if sink == nil {
-		sink = output.NoopSink{}
+		sink = evt.NoopSink{}
 	}
 	return eventingApprover{inner: inner, sink: sink}
 }
@@ -39,7 +40,7 @@ func (a eventingApprover) RequestApproval(ctx context.Context, req tool.Approval
 	// the child agent scope threaded through the execution context, so the TUI
 	// can attribute the prompt to the child transcript.
 	agentID := tool.ApprovalAgentScope(ctx)
-	emitEvent(a.sink, output.WithAgentScope(output.NewApprovalRequestedEvent(approvalEventParams(req, preview, "")), agentID))
+	emitEvent(a.sink, evt.WithAgentScope(evt.NewApprovalRequestedEvent(approvalEventParams(req, preview, "")), agentID))
 	if a.inner == nil {
 		response := tool.ApprovalResponse{Allow: false, Message: "approval is required"}
 		req.Response <- response
@@ -81,10 +82,10 @@ func (a eventingApprover) RequestApproval(ctx context.Context, req tool.Approval
 func (a eventingApprover) emitDecision(agentID string, req tool.ApprovalRequest, preview string, allowed bool, message string) {
 	params := approvalEventParams(req, preview, message)
 	if allowed {
-		emitEvent(a.sink, output.WithAgentScope(output.NewApprovalAcceptedEvent(params), agentID))
+		emitEvent(a.sink, evt.WithAgentScope(evt.NewApprovalAcceptedEvent(params), agentID))
 		return
 	}
-	emitEvent(a.sink, output.WithAgentScope(output.NewApprovalDeniedEvent(params), agentID))
+	emitEvent(a.sink, evt.WithAgentScope(evt.NewApprovalDeniedEvent(params), agentID))
 }
 
 // approvalPreview returns the preview shown for an approval request.
@@ -94,12 +95,22 @@ func approvalPreview(req tool.ApprovalRequest) string {
 		preview = req.MCP.ArgumentsPreview
 	}
 	if preview == "" {
-		preview = output.CompactJSON(req.Input)
+		preview = compactJSON(req.Input)
 	}
 	if req.Kind == tool.ApprovalKindPath && preview == "" && req.Path != nil && req.Path.Preview.Summary() != "" {
 		preview = req.Path.Preview.Summary()
 	}
 	return preview
+}
+
+// compactJSON renders a value as a single-line JSON string for approval
+// previews.
+func compactJSON(value any) string {
+	data, err := json.Marshal(value)
+	if err != nil {
+		return ""
+	}
+	return string(data)
 }
 
 // approvalOrigin returns the MCP server and tool name for an MCP approval.
@@ -113,9 +124,9 @@ func approvalOrigin(req tool.ApprovalRequest) (server, toolName string) {
 
 // approvalEventParams builds the payload shared by the requested, accepted and
 // denied approval events.
-func approvalEventParams(req tool.ApprovalRequest, preview, message string) output.ApprovalEventParams {
+func approvalEventParams(req tool.ApprovalRequest, preview, message string) evt.ApprovalEventParams {
 	server, toolName := approvalOrigin(req)
-	params := output.ApprovalEventParams{
+	params := evt.ApprovalEventParams{
 		Tool:      req.Tool.Name,
 		CallID:    req.CallID,
 		RequestID: req.RequestID,

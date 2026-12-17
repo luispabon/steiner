@@ -7,7 +7,7 @@ import (
 	"testing"
 
 	"github.com/luispabon/steiner/internal/config"
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 )
 
 func TestSwitchModelUpdatesEffectiveAssignmentsCallback(t *testing.T) {
@@ -43,9 +43,9 @@ func TestSwitchModelUpdatesEffectiveAssignmentsCallback(t *testing.T) {
 
 func TestSwitchModelRecorderFailureWarnsAndSucceeds(t *testing.T) {
 	t.Parallel()
-	var events []output.Event
+	var events []evt.Event
 	s := testNewSession(t, Dependencies{
-		BaseEvents: output.SinkFunc(func(event output.Event) {
+		BaseEvents: evt.SinkFunc(func(event evt.Event) {
 			events = append(events, event)
 		}),
 		RecordModelSwitch: func(string, string) error {
@@ -72,7 +72,7 @@ func TestSwitchModelRecorderFailureWarnsAndSucceeds(t *testing.T) {
 
 	var warnings []string
 	for _, event := range events {
-		if payload, ok := event.Payload.(output.ConfigWarningEvent); ok {
+		if payload, ok := event.Payload.(evt.ConfigWarningEvent); ok {
 			warnings = append(warnings, payload.Message)
 		}
 	}

@@ -8,12 +8,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 )
 
 // newPhaseLoopFixture builds the manifest store, lock, planning dir with plan
 // artifacts, and orchestrator that runPhaseLoop needs to complete phases.
-func newPhaseLoopFixture(t *testing.T, factory PhaseRunnerFactory) (*Orchestrator, *ManifestStore, *RunLock, string, string, *[]output.Event) {
+func newPhaseLoopFixture(t *testing.T, factory PhaseRunnerFactory) (*Orchestrator, *ManifestStore, *RunLock, string, string, *[]evt.Event) {
 	t.Helper()
 	dir := setupGitRepo(t)
 	identity := RunIdentity{ID: "abc123", Slug: "build-parser"}
@@ -33,11 +33,11 @@ func newPhaseLoopFixture(t *testing.T, factory PhaseRunnerFactory) (*Orchestrato
 		}
 	}
 
-	var events []output.Event
+	var events []evt.Event
 	o := &Orchestrator{
 		deps: Dependencies{
 			Config:        configWithEffectiveModels("fallback-model", nil),
-			Events:        output.SinkFunc(func(event output.Event) { events = append(events, event) }),
+			Events:        evt.SinkFunc(func(event evt.Event) { events = append(events, event) }),
 			RunnerFactory: factory,
 			SessionStore:  &recordingSessionStore{},
 		},
@@ -92,9 +92,9 @@ func TestRunPhaseLoopSkipsDonePhasesAndKeepsTransitions(t *testing.T) {
 		}
 	}
 
-	var transition *output.PhaseTransitionEvent
+	var transition *evt.PhaseTransitionEvent
 	for _, event := range *events {
-		payload, ok := event.Payload.(output.PhaseTransitionEvent)
+		payload, ok := event.Payload.(evt.PhaseTransitionEvent)
 		if ok && payload.To == string(PhaseImplement) && payload.Status == phaseTransitionStarting {
 			transition = &payload
 		}
@@ -152,7 +152,7 @@ func TestRunPhaseLoopInterruptedBeforePhaseStartFailsResumedPhase(t *testing.T) 
 	}
 	var sawCancelled bool
 	for _, event := range *events {
-		payload, ok := event.Payload.(output.PhaseIndicatorEvent)
+		payload, ok := event.Payload.(evt.PhaseIndicatorEvent)
 		if ok && payload.Phase == string(PhaseImplement) && payload.State == phaseIndicatorCancelled {
 			sawCancelled = true
 		}

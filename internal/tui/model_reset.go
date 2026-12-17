@@ -7,8 +7,8 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/interactive"
-	"github.com/luispabon/steiner/internal/output"
 )
 
 // clearConversationStateWithError refuses to clear while a run is in
@@ -86,7 +86,7 @@ func (m *Model) resetConversationDisplay() {
 	m.jumpAt = time.Time{}
 	m.jumpFlashLeft = 0
 	m.jumpFlashEpoch++
-	m.convState = output.ConversationStateEvent{}
+	m.convState = evt.ConversationStateEvent{}
 	m.convStateSeen = false
 	m.convLabelShown = false
 	m.clearStrandedResults()

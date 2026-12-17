@@ -10,7 +10,7 @@ import (
 
 	sdk "github.com/caelis-labs/acp-go-sdk"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 )
 
 const (
@@ -33,16 +33,16 @@ var toolPathArgumentKeys = []string{"path", "file_path", "file"}
 // translateToolEvent converts tool-call runtime events into ACP session
 // updates. It is pure and stateless: arguments are inspected as data only and
 // no client, filesystem or tool code runs here.
-func translateToolEvent(ev output.Event) (sdk.SessionUpdate, bool) {
+func translateToolEvent(ev evt.Event) (sdk.SessionUpdate, bool) {
 	switch ev.Type {
-	case output.EventTypeToolCallStarted:
-		payload, ok := ev.Payload.(output.ToolCallStartedEvent)
+	case evt.EventTypeToolCallStarted:
+		payload, ok := ev.Payload.(evt.ToolCallStartedEvent)
 		if !ok {
 			return sdk.SessionUpdate{}, false
 		}
 		return translateToolCallStarted(payload)
-	case output.EventTypeToolCallFinished:
-		payload, ok := ev.Payload.(output.ToolCallFinishedEvent)
+	case evt.EventTypeToolCallFinished:
+		payload, ok := ev.Payload.(evt.ToolCallFinishedEvent)
 		if !ok {
 			return sdk.SessionUpdate{}, false
 		}
@@ -52,7 +52,7 @@ func translateToolEvent(ev output.Event) (sdk.SessionUpdate, bool) {
 	}
 }
 
-func translateToolCallStarted(payload output.ToolCallStartedEvent) (sdk.SessionUpdate, bool) {
+func translateToolCallStarted(payload evt.ToolCallStartedEvent) (sdk.SessionUpdate, bool) {
 	if strings.TrimSpace(payload.CallID) == "" {
 		return sdk.SessionUpdate{}, false
 	}
@@ -74,7 +74,7 @@ func translateToolCallStarted(payload output.ToolCallStartedEvent) (sdk.SessionU
 	return sdk.SessionUpdate{ToolCall: update}, true
 }
 
-func translateToolCallFinished(payload output.ToolCallFinishedEvent) (sdk.SessionUpdate, bool) {
+func translateToolCallFinished(payload evt.ToolCallFinishedEvent) (sdk.SessionUpdate, bool) {
 	if strings.TrimSpace(payload.CallID) == "" {
 		return sdk.SessionUpdate{}, false
 	}

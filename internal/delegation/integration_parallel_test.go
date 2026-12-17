@@ -14,7 +14,7 @@ import (
 
 	"github.com/luispabon/steiner/internal/agent"
 	"github.com/luispabon/steiner/internal/config"
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/prompt"
 	"github.com/luispabon/steiner/internal/provider"
 	"github.com/luispabon/steiner/internal/tool"
@@ -63,7 +63,7 @@ func childTask(req provider.ChatRequest) string {
 }
 
 type eventChSink struct {
-	ch                    chan output.Event
+	ch                    chan evt.Event
 	preResponse           chan struct{}
 	preResponseOnce       *sync.Once
 	preResponseContinue   <-chan struct{}
@@ -71,9 +71,9 @@ type eventChSink struct {
 	preResponseReturnOnce *sync.Once
 }
 
-func (s eventChSink) Emit(e output.Event) {
+func (s eventChSink) Emit(e evt.Event) {
 	s.ch <- e
-	if s.preResponse != nil && (e.Type == output.EventTypeThinkingChunk || e.Type == output.EventTypeAssistantChunk) {
+	if s.preResponse != nil && (e.Type == evt.EventTypeThinkingChunk || e.Type == evt.EventTypeAssistantChunk) {
 		s.preResponseOnce.Do(func() { close(s.preResponse) })
 		if s.preResponseContinue != nil {
 			<-s.preResponseContinue
@@ -102,7 +102,7 @@ type parallelHarness struct {
 	providerOverlap       chan struct{}
 	providerOverlapOnce   sync.Once
 	followerDispatch      chan struct{}
-	events                chan output.Event
+	events                chan evt.Event
 	target                int
 	release               func(string) <-chan struct{}
 	failTask              string
@@ -120,7 +120,7 @@ func newParallelHarness(parent provider.ChatResponse, n int) *parallelHarness {
 		allStarted:      make(chan struct{}),
 		providerStarted: make(chan struct{}),
 		done:            make(chan struct{}),
-		events:          make(chan output.Event, 1024),
+		events:          make(chan evt.Event, 1024),
 		target:          n,
 		workDir:         "/tmp",
 
@@ -243,7 +243,7 @@ func delegationParentResponse(names ...string) provider.ChatResponse {
 }
 
 func runParallelParent(ctx context.Context, h *parallelHarness, max int, base *tool.Registry) (agent.RunState, error) {
-	events := output.EventSink(eventChSink{ch: h.events, preResponse: h.preResponse, preResponseOnce: &h.preResponseOnce, preResponseContinue: h.preResponseContinue, preResponseReturned: h.preResponseReturned, preResponseReturnOnce: &h.preResponseReturnOnce})
+	events := evt.EventSink(eventChSink{ch: h.events, preResponse: h.preResponse, preResponseOnce: &h.preResponseOnce, preResponseContinue: h.preResponseContinue, preResponseReturned: h.preResponseReturned, preResponseReturnOnce: &h.preResponseReturnOnce})
 	reg, err := BuildDelegateRegistry(DelegateDeps{BaseRegistry: base, SubAgentCfg: config.SubAgentConfig{Enabled: true, MaxTurns: 1, MaxTokens: 1000, MaxFollowUps: 100, MaxParallel: max}, Provider: h.provider, Config: config.Config{}, WorkDir: h.workDir, Events: events, StreamingPreferred: true})
 	if err != nil {
 		return agent.RunState{}, err
@@ -258,7 +258,7 @@ func runParallelParent(ctx context.Context, h *parallelHarness, max int, base *t
 }
 
 func runParallelParentGated(ctx context.Context, h *parallelHarness, max int, base *tool.Registry, store *CacheKeyStore) (agent.RunState, error) {
-	events := output.EventSink(eventChSink{ch: h.events, preResponse: h.preResponse, preResponseOnce: &h.preResponseOnce, preResponseContinue: h.preResponseContinue, preResponseReturned: h.preResponseReturned, preResponseReturnOnce: &h.preResponseReturnOnce})
+	events := evt.EventSink(eventChSink{ch: h.events, preResponse: h.preResponse, preResponseOnce: &h.preResponseOnce, preResponseContinue: h.preResponseContinue, preResponseReturned: h.preResponseReturned, preResponseReturnOnce: &h.preResponseReturnOnce})
 	reg, err := BuildDelegateRegistry(DelegateDeps{BaseRegistry: base, SubAgentCfg: config.SubAgentConfig{Enabled: true, MaxTurns: 1, MaxTokens: 1000, MaxFollowUps: 100, MaxParallel: max}, Provider: h.provider, Config: config.Config{}, WorkDir: h.workDir, Events: events, CacheKeyStore: store, StreamingPreferred: true})
 	if err != nil {
 		return agent.RunState{}, err
@@ -306,8 +306,8 @@ func receiveParallelWithin(t *testing.T, ch <-chan parallelRunResult, timeout ti
 	}
 }
 
-func drainParallelEvents(ch <-chan output.Event) []output.Event {
-	var events []output.Event
+func drainParallelEvents(ch <-chan evt.Event) []evt.Event {
+	var events []evt.Event
 	for {
 		select {
 		case event := <-ch:
@@ -380,17 +380,17 @@ func TestParallelDelegationEndToEndOverlap(t *testing.T) {
 // guarantee follower delegations have joined the dispatch gate before the test
 // releases or cancels the leader; it does not drain events emitted afterwards.
 // The timeout is deadlock protection only, not a latency expectation.
-func waitParallelCacheWaiting(t *testing.T, h *parallelHarness, n int, timeout time.Duration) []output.Event {
+func waitParallelCacheWaiting(t *testing.T, h *parallelHarness, n int, timeout time.Duration) []evt.Event {
 	t.Helper()
 	timer := time.NewTimer(timeout)
 	defer timer.Stop()
-	var seen []output.Event
+	var seen []evt.Event
 	waiting := 0
 	for waiting < n {
 		select {
 		case ev := <-h.events:
 			seen = append(seen, ev)
-			if ev.Type == output.EventTypeDelegationCacheWaiting {
+			if ev.Type == evt.EventTypeDelegationCacheWaiting {
 				waiting++
 			}
 		case <-timer.C:
@@ -431,7 +431,7 @@ func TestParallelDelegationGateSerializesFirstProviderCall(t *testing.T) {
 		t.Fatalf("completed children before release = %d, want 0", got)
 	}
 	for _, event := range observed {
-		if event.Type == output.EventTypeDelegationComplete {
+		if event.Type == evt.EventTypeDelegationComplete {
 			t.Fatal("DelegationComplete emitted before provider release")
 		}
 	}
@@ -477,11 +477,11 @@ func TestParallelDelegationGateSerializesFirstProviderCall(t *testing.T) {
 
 	agentByTask := make(map[string]string, 3)
 	taskByAgent := make(map[string]string, 3)
-	completeByAgent := make(map[string]output.DelegationCompleteEvent, 3)
+	completeByAgent := make(map[string]evt.DelegationCompleteEvent, 3)
 	for _, event := range observed {
 		switch event.Type {
-		case output.EventTypeDelegationStarted:
-			started, ok := event.Payload.(output.DelegationStartedEvent)
+		case evt.EventTypeDelegationStarted:
+			started, ok := event.Payload.(evt.DelegationStartedEvent)
 			if !ok {
 				continue
 			}
@@ -509,8 +509,8 @@ func TestParallelDelegationGateSerializesFirstProviderCall(t *testing.T) {
 			}
 			agentByTask[taskID] = started.AgentID
 			taskByAgent[started.AgentID] = taskID
-		case output.EventTypeDelegationComplete:
-			complete, ok := event.Payload.(output.DelegationCompleteEvent)
+		case evt.EventTypeDelegationComplete:
+			complete, ok := event.Payload.(evt.DelegationCompleteEvent)
 			if ok {
 				completeByAgent[complete.AgentID] = complete
 			}
@@ -577,7 +577,7 @@ func TestParallelDelegationGateCancellationReleasesFollowers(t *testing.T) {
 	}
 	waiting := 0
 	for _, event := range append(observed, drainParallelEvents(h.events)...) {
-		if event.Type == output.EventTypeDelegationCacheWaiting {
+		if event.Type == evt.EventTypeDelegationCacheWaiting {
 			waiting++
 		}
 	}
@@ -652,7 +652,7 @@ func TestParallelDelegationEndToEndOrdering(t *testing.T) {
 		for completions < want {
 			select {
 			case event := <-h.events:
-				if event.Type == output.EventTypeDelegationComplete {
+				if event.Type == evt.EventTypeDelegationComplete {
 					completions++
 				}
 			case <-time.After(10 * time.Second):

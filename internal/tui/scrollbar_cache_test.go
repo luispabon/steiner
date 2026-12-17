@@ -7,7 +7,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/tui/theme"
 )
 
@@ -19,7 +19,7 @@ func newScrollbarTestModel(t *testing.T, width, height int) *Model {
 	m := newModel(Config{}, nil)
 	m = updateModelDirect(m, tea.WindowSizeMsg{Width: width, Height: height})
 	longContent := strings.Repeat("line of content\n", 100)
-	m = updateModelDirect(m, runtimeEventMsg{Event: output.NewAssistantChunkEventWithSource(1, longContent, output.ChunkSourceAssistant)})
+	m = updateModelDirect(m, runtimeEventMsg{Event: evt.NewAssistantChunkEventWithSource(1, longContent, evt.ChunkSourceAssistant)})
 	m.syncViewport()
 	return m
 }

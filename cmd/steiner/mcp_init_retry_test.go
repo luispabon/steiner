@@ -11,8 +11,8 @@ import (
 
 	"github.com/luispabon/steiner/internal/agent"
 	"github.com/luispabon/steiner/internal/config"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/mcp"
-	"github.com/luispabon/steiner/internal/output"
 )
 
 // TestMCPInitRetriesAfterCancelledCompaction proves a manual compaction
@@ -69,7 +69,7 @@ func TestMCPInitRetriesAfterCancelledCompaction(t *testing.T) {
 		registry:   registry,
 		mcpManager: mgr,
 		mcpState:   &mcpStateProducer{},
-		events:     output.SinkFunc(func(output.Event) {}),
+		events:     evt.SinkFunc(func(evt.Event) {}),
 	}
 	sr := sessionRunner{runner: cliRunner{runtime: rt}, mcpInit: &mcpInitOnce{}}
 	conversation := []agent.Message{{Role: agent.MessageRoleUser, Content: "first"}}

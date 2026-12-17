@@ -7,7 +7,7 @@ import (
 
 	"charm.land/lipgloss/v2"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 )
 
 // strandedBody returns the plain wording of the conversation row for
@@ -39,8 +39,8 @@ func strandedActivityLabel(count int) string {
 }
 
 // appendSubAgentResultsUnansweredEvent adds the warning row to the transcript.
-func (b *contentBuffer) appendSubAgentResultsUnansweredEvent(event output.Event) {
-	payload, ok := event.Payload.(output.SubAgentResultsUnansweredEvent)
+func (b *contentBuffer) appendSubAgentResultsUnansweredEvent(event evt.Event) {
+	payload, ok := event.Payload.(evt.SubAgentResultsUnansweredEvent)
 	if !ok || len(payload.AgentIDs) == 0 {
 		return
 	}
@@ -86,7 +86,7 @@ func (b *contentBuffer) renderStrandedResultsSegment(segment contentSegment, wid
 
 // applyStrandedResults records the stranded count so the activity row can warn
 // until the user sends a message or the driver resumes generating.
-func (m *Model) applyStrandedResults(payload output.SubAgentResultsUnansweredEvent) {
+func (m *Model) applyStrandedResults(payload evt.SubAgentResultsUnansweredEvent) {
 	m.strandedResults = len(payload.AgentIDs)
 }
 
@@ -106,7 +106,7 @@ func (m *Model) clearReplayActivity() {
 // when a saved session replaces it. The replay that follows rebuilds the
 // transcript, sub-agent roster and stranded-results warning from the loaded
 // messages.
-func (m *Model) applyConversationReset(payload output.ConversationResetEvent) {
+func (m *Model) applyConversationReset(payload evt.ConversationResetEvent) {
 	// The image store is already bound to the loaded session, so deleting by
 	// ID here could hit that session's own images; the dispatch sites removed
 	// the pending ones while the old binding was live. Only forget the markers.

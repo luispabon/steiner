@@ -8,14 +8,14 @@ import (
 	"time"
 
 	"github.com/luispabon/steiner/internal/agent"
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/usagestats"
 )
 
 const replayNoResultMessage = "no result"
 
 type replayAck struct {
-	occ  output.DelegationOccurrence
+	occ  evt.DelegationOccurrence
 	task string
 	// outstanding marks an ack the ledger still tracks, so replay does not
 	// report it as "no result" when no result envelope follows.
@@ -28,7 +28,7 @@ type replayAcks struct {
 	order []replayAck
 }
 
-func (r *replayAcks) add(occ output.DelegationOccurrence, task string, outstanding bool) {
+func (r *replayAcks) add(occ evt.DelegationOccurrence, task string, outstanding bool) {
 	r.order = append(r.order, replayAck{occ: occ, task: task, outstanding: outstanding})
 }
 
@@ -61,14 +61,14 @@ func isFailedResultStatus(status string) bool {
 // the occurrence it stamped. An envelope with no ack gets a synthesised batch
 // from messageIndex, the index of the user message carrying it. timestamp is
 // that carrying message's time, so replay shows the original time.
-func (s *Session) replaySubAgentResult(parsed agent.ParsedSubAgentResult, acks *replayAcks, messageIndex int, timestamp time.Time) output.DelegationOccurrence {
+func (s *Session) replaySubAgentResult(parsed agent.ParsedSubAgentResult, acks *replayAcks, messageIndex int, timestamp time.Time) evt.DelegationOccurrence {
 	ack, found := acks.take(parsed.CallID)
 	occ := ack.occ
 	if !found {
 		occ = replayOccurrenceFor(parsed.CallID, messageIndex, nil, agent.SubAgentLedgerEntry{}, parsed.AgentID)
 		// A result envelope proves the child was admitted, and live always
 		// emits Accepted first; an ack already emitted it for the found case.
-		s.events.Emit(eventWithTimestamp(output.NewDelegationAcceptedEvent(occ, ""), timestamp))
+		s.events.Emit(eventWithTimestamp(evt.NewDelegationAcceptedEvent(occ, ""), timestamp))
 	}
 	state := replayedDelegationState{agentID: parsed.AgentID, status: "complete"}
 	body, usage := splitResultEnvelopeInner(parsed.Inner)
@@ -93,7 +93,7 @@ func (s *Session) replaySubAgentResult(parsed agent.ParsedSubAgentResult, acks *
 		if msg == "" {
 			msg = state.output
 		}
-		s.events.Emit(eventWithTimestamp(output.NewDelegationFailedEvent(output.DelegationFailedParams{
+		s.events.Emit(eventWithTimestamp(evt.NewDelegationFailedEvent(evt.DelegationFailedParams{
 			DelegationOccurrence: occ,
 			AgentType:            parsed.AgentType,
 			DurationMs:           usage.duration.Milliseconds(),
@@ -105,7 +105,7 @@ func (s *Session) replaySubAgentResult(parsed agent.ParsedSubAgentResult, acks *
 	if parsed.Status != "" {
 		state.status = parsed.Status
 	}
-	s.events.Emit(eventWithTimestamp(output.NewDelegationCompleteEvent(output.DelegationCompleteParams{
+	s.events.Emit(eventWithTimestamp(evt.NewDelegationCompleteEvent(evt.DelegationCompleteParams{
 		DelegationOccurrence: occ,
 		AgentType:            parsed.AgentType,
 		DurationMs:           usage.duration.Milliseconds(),
@@ -125,7 +125,7 @@ func (s *Session) replayUnresolvedAcks(acks *replayAcks) {
 		if ack.outstanding {
 			continue
 		}
-		s.events.Emit(withoutTimestamp(output.NewDelegationFailedEvent(output.DelegationFailedParams{
+		s.events.Emit(withoutTimestamp(evt.NewDelegationFailedEvent(evt.DelegationFailedParams{
 			DelegationOccurrence: ack.occ,
 			TaskPreview:          ack.task,
 			Error:                replayNoResultMessage,

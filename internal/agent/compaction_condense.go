@@ -5,7 +5,7 @@ import (
 	"errors"
 	"strings"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/prompt"
 	"github.com/luispabon/steiner/internal/provider"
 )
@@ -96,7 +96,7 @@ func condenseTruncatedSummary(ctx context.Context, summary RunRequest, turn, att
 
 // adoptTruncatedDraft keeps the truncated draft as the stage's summary and says
 // why the condense retry did not replace it.
-func adoptTruncatedDraft(calls *summaryCalls, draft provider.ChatResponse, sink output.EventSink, turn int, note string) {
+func adoptTruncatedDraft(calls *summaryCalls, draft provider.ChatResponse, sink evt.EventSink, turn int, note string) {
 	calls.response = draft
 	calls.truncated = true
 	emitCompactionNote(sink, turn, []string{note})

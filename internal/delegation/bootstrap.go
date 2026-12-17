@@ -9,7 +9,7 @@ import (
 	"github.com/luispabon/steiner/internal/agent"
 	"github.com/luispabon/steiner/internal/config"
 	"github.com/luispabon/steiner/internal/diagnostics"
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/prompt"
 	"github.com/luispabon/steiner/internal/provider"
 	"github.com/luispabon/steiner/internal/tool"
@@ -281,7 +281,7 @@ type childRunRequestParams struct {
 	VisibleReg         *tool.Registry
 	ExecReg            *tool.Registry
 	BaseLimits         agent.Limits
-	Events             output.EventSink
+	Events             evt.EventSink
 	PromptOpts         prompt.AssemblyOptions
 	ResolvedModel      provider.ResolvedModel
 	ModelBudget        prompt.ModelTokenBudget
@@ -406,21 +406,21 @@ func buildChildRunRequest(p childRunRequestParams) agent.RunRequest {
 
 // scopedEventSink tags emitted child-run events with the child agent scope.
 type scopedEventSink struct {
-	sink      output.EventSink
+	sink      evt.EventSink
 	agentID   string
 	agentType string
 }
 
-func (s scopedEventSink) Emit(event output.Event) {
+func (s scopedEventSink) Emit(event evt.Event) {
 	if s.sink == nil {
 		return
 	}
-	event = output.WithAgentScope(event, s.agentID)
-	event = output.WithAgentTypeScope(event, s.agentType)
+	event = evt.WithAgentScope(event, s.agentID)
+	event = evt.WithAgentTypeScope(event, s.agentType)
 	s.sink.Emit(event)
 }
 
-func withAgentScope(agentID string, agentType AgentType, sink output.EventSink) output.EventSink {
+func withAgentScope(agentID string, agentType AgentType, sink evt.EventSink) evt.EventSink {
 	if sink == nil || agentID == "" {
 		return sink
 	}

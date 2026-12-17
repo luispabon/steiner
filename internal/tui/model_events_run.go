@@ -5,13 +5,13 @@ import (
 	"strings"
 	"time"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 )
 
 // applyRunStartedEvent resets per-run state and shows the run as starting. Each
 // runner invocation emits a started and a finished pair, including compaction
 // runs, so a start marks the fallback root turn until it finishes.
-func (m *Model) applyRunStartedEvent(payload output.RunStartedEvent) {
+func (m *Model) applyRunStartedEvent(payload evt.RunStartedEvent) {
 	m.rootTurnActive = true
 	m.imageDeliveryWarningAttempt = ""
 	m.evaluateSessionWork()
@@ -28,7 +28,7 @@ func (m *Model) applyRunStartedEvent(payload output.RunStartedEvent) {
 // ends the fallback root turn and any latched compaction run, but a driver still
 // reporting generating keeps the runtime advancing, because this event can
 // arrive between chained runs.
-func (m *Model) applyRunFinishedEvent(payload output.RunFinishedEvent) {
+func (m *Model) applyRunFinishedEvent(payload evt.RunFinishedEvent) {
 	m.rootTurnActive = false
 	if !m.oneshotRunning {
 		m.pendingVisionChangeDuringTurn = false
@@ -51,7 +51,7 @@ func (m *Model) applyRunFinishedEvent(payload output.RunFinishedEvent) {
 // still reports generating the runtime keeps advancing, because a stop can
 // arrive between chained runs; the runtime ends when the driver settles to
 // waiting or idle.
-func (m *Model) applyStopReasonEvent(payload output.StopReasonEvent) {
+func (m *Model) applyStopReasonEvent(payload evt.StopReasonEvent) {
 	m.rootTurnActive = false
 	if !m.oneshotRunning {
 		m.pendingVisionChangeDuringTurn = false
@@ -74,8 +74,8 @@ func (m *Model) applyStopReasonEvent(payload output.StopReasonEvent) {
 // applyConversationWarningEvent shows a failed save or compaction as a warning
 // notice. A failed run is an error notice, unless a stop reason error already
 // reported the failure.
-func (m *Model) applyConversationWarningEvent(payload output.ConversationWarningEvent) {
-	if payload.Kind != output.ConversationWarningKindRun {
+func (m *Model) applyConversationWarningEvent(payload evt.ConversationWarningEvent) {
+	if payload.Kind != evt.ConversationWarningKindRun {
 		m.content.AppendNotice(noticeWarn, payload.Message, "")
 		return
 	}
@@ -88,7 +88,7 @@ func (m *Model) applyConversationWarningEvent(payload output.ConversationWarning
 }
 
 // applyModelCallFinishedEvent records the model call result and its timings.
-func (m *Model) applyModelCallFinishedEvent(payload output.ModelCallFinishedEvent) {
+func (m *Model) applyModelCallFinishedEvent(payload evt.ModelCallFinishedEvent) {
 	detail := strings.TrimSpace(payload.FinishReason)
 	if detail == "" && payload.CompletionTokens > 0 {
 		detail = fmt.Sprintf("%d tokens", payload.CompletionTokens)
@@ -108,7 +108,7 @@ func (m *Model) applyModelCallFinishedEvent(payload output.ModelCallFinishedEven
 }
 
 // applyAPIResponseEvent shows the API response as received.
-func (m *Model) applyAPIResponseEvent(payload output.APIResponseEvent) {
+func (m *Model) applyAPIResponseEvent(payload evt.APIResponseEvent) {
 	detail := strings.TrimSpace(payload.FinishReason)
 	m.activity = m.activity.waiting("receiving response", detail)
 }

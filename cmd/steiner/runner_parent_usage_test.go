@@ -7,8 +7,8 @@ import (
 	"testing"
 
 	"github.com/luispabon/steiner/internal/agent"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/interactive"
-	"github.com/luispabon/steiner/internal/output"
 	"github.com/luispabon/steiner/internal/provider"
 	"github.com/luispabon/steiner/internal/tool"
 )
@@ -34,7 +34,7 @@ func parentUsageTestRunner(t *testing.T, prov provider.Provider) cliRunner {
 			registry: tool.NewRegistry(),
 			workDir:  t.TempDir(),
 			homeDir:  t.TempDir(),
-			events:   output.NoopSink{},
+			events:   evt.NoopSink{},
 		},
 		runMode: "interactive",
 	}

@@ -14,8 +14,8 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/luispabon/steiner/internal/delegation"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/interactive"
-	"github.com/luispabon/steiner/internal/output"
 )
 
 func runInteractiveSession(cmd *cobra.Command, sess *interactive.Session, p *tea.Program, rt *cliRuntime) error {
@@ -222,7 +222,7 @@ func pruneWorktreesOnExitWith(ctx context.Context, stderr io.Writer, sess *inter
 	}
 }
 
-func startInteractiveProgram(p *tea.Program, events output.EventSink, stop context.CancelFunc) func() {
+func startInteractiveProgram(p *tea.Program, events evt.EventSink, stop context.CancelFunc) func() {
 	var wg sync.WaitGroup
 	wg.Add(1)
 	go func() {
@@ -239,8 +239,8 @@ func stopInteractiveProgram(p *tea.Program) {
 	quitTeaProgram(p)
 }
 
-func emitInteractiveProgramWarning(events output.EventSink, err error) {
-	events.Emit(output.NewContextDiagnosticsEvent(output.ContextDiagnosticsEvent{
+func emitInteractiveProgramWarning(events evt.EventSink, err error) {
+	events.Emit(evt.NewContextDiagnosticsEvent(evt.ContextDiagnosticsEvent{
 		Kind:     "session_health",
 		Severity: "warning",
 		Notes:    []string{fmt.Sprintf("tui runtime failed: %v", err)},

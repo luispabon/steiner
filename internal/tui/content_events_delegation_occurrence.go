@@ -3,7 +3,7 @@ package tui
 import (
 	"strings"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/tool"
 )
 
@@ -15,7 +15,7 @@ type occurrenceKey struct {
 	CallID  string
 }
 
-func keyOf(occ output.DelegationOccurrence) occurrenceKey {
+func keyOf(occ evt.DelegationOccurrence) occurrenceKey {
 	return occurrenceKey{BatchID: occ.BatchID, CallID: occ.CallID}
 }
 
@@ -26,12 +26,12 @@ func (dd *delegationDisplayState) acceptedGroup() string {
 	return dd.admission.Group
 }
 
-func (b *contentBuffer) appendDelegationAcceptedEvent(event output.Event) {
-	payload, ok := event.Payload.(output.DelegationAcceptedEvent)
+func (b *contentBuffer) appendDelegationAcceptedEvent(event evt.Event) {
+	payload, ok := event.Payload.(evt.DelegationAcceptedEvent)
 	if !ok || payload.CallID == "" {
 		return
 	}
-	b.admitDelegation(payload.CallID, output.DelegationAdmission{
+	b.admitDelegation(payload.CallID, evt.DelegationAdmission{
 		Status:  tool.DelegationAdmissionAccepted,
 		BatchID: payload.BatchID,
 		Group:   payload.Group,
@@ -41,7 +41,7 @@ func (b *contentBuffer) appendDelegationAcceptedEvent(event output.Event) {
 
 // admitDelegation records an accepted admission on its occurrence's card.
 // Repeats are no-ops.
-func (b *contentBuffer) admitDelegation(callID string, admission output.DelegationAdmission) {
+func (b *contentBuffer) admitDelegation(callID string, admission evt.DelegationAdmission) {
 	loc, found := b.lookupOccurrence(occurrenceKey{BatchID: admission.BatchID, CallID: callID})
 	if !found {
 		return

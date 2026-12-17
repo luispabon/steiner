@@ -6,7 +6,7 @@ import (
 	"testing"
 
 	"github.com/luispabon/steiner/internal/config"
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/provider"
 )
 
@@ -45,9 +45,9 @@ func TestBuildConfigReportFormatsResolvedYAML(t *testing.T) {
 
 func TestRequestContextReportWithSnapshot(t *testing.T) {
 	t.Parallel()
-	var events []output.Event
+	var events []evt.Event
 	s, err := NewSession(Dependencies{
-		BaseEvents: output.SinkFunc(func(event output.Event) {
+		BaseEvents: evt.SinkFunc(func(event evt.Event) {
 			events = append(events, event)
 		}),
 	})
@@ -66,7 +66,7 @@ func TestRequestContextReportWithSnapshot(t *testing.T) {
 	if len(events) < 1 {
 		t.Fatal("expected at least one event")
 	}
-	reportEvent, ok := events[0].Payload.(output.ContextReportEvent)
+	reportEvent, ok := events[0].Payload.(evt.ContextReportEvent)
 	if !ok {
 		t.Fatalf("event payload = %T, want output.ContextReportEvent", events[0].Payload)
 	}
@@ -83,9 +83,9 @@ func TestRequestContextReportWithSnapshot(t *testing.T) {
 
 func TestRequestContextReportNoSnapshot(t *testing.T) {
 	t.Parallel()
-	var events []output.Event
+	var events []evt.Event
 	s, err := NewSession(Dependencies{
-		BaseEvents: output.SinkFunc(func(event output.Event) {
+		BaseEvents: evt.SinkFunc(func(event evt.Event) {
 			events = append(events, event)
 		}),
 	})
@@ -101,7 +101,7 @@ func TestRequestContextReportNoSnapshot(t *testing.T) {
 	if len(events) < 1 {
 		t.Fatal("expected at least one event")
 	}
-	reportEvent, ok := events[0].Payload.(output.ContextReportEvent)
+	reportEvent, ok := events[0].Payload.(evt.ContextReportEvent)
 	if !ok {
 		t.Fatalf("event payload = %T, want output.ContextReportEvent", events[0].Payload)
 	}
@@ -115,9 +115,9 @@ func TestRequestContextReportNoSnapshot(t *testing.T) {
 
 func TestRequestContextReportBuildError(t *testing.T) {
 	t.Parallel()
-	var events []output.Event
+	var events []evt.Event
 	s, err := NewSession(Dependencies{
-		BaseEvents: output.SinkFunc(func(event output.Event) {
+		BaseEvents: evt.SinkFunc(func(event evt.Event) {
 			events = append(events, event)
 		}),
 	})
@@ -143,7 +143,7 @@ func TestRequestContextReportBuildError(t *testing.T) {
 	if len(events) < 1 {
 		t.Fatal("expected at least one event")
 	}
-	reportEvent, ok := events[0].Payload.(output.ContextReportEvent)
+	reportEvent, ok := events[0].Payload.(evt.ContextReportEvent)
 	if !ok {
 		t.Fatalf("event payload = %T, want output.ContextReportEvent", events[0].Payload)
 	}
@@ -157,9 +157,9 @@ func TestRequestContextReportBuildError(t *testing.T) {
 
 func TestRequestContextReportOrchestratorUsesParentSnapshot(t *testing.T) {
 	t.Parallel()
-	var events []output.Event
+	var events []evt.Event
 	s, err := NewSession(Dependencies{
-		BaseEvents: output.SinkFunc(func(event output.Event) {
+		BaseEvents: evt.SinkFunc(func(event evt.Event) {
 			events = append(events, event)
 		}),
 	})
@@ -177,7 +177,7 @@ func TestRequestContextReportOrchestratorUsesParentSnapshot(t *testing.T) {
 	if len(events) < 1 {
 		t.Fatal("expected at least one event")
 	}
-	reportEvent, ok := events[0].Payload.(output.ContextReportEvent)
+	reportEvent, ok := events[0].Payload.(evt.ContextReportEvent)
 	if !ok {
 		t.Fatalf("event payload = %T, want output.ContextReportEvent", events[0].Payload)
 	}
@@ -194,9 +194,9 @@ func TestRequestContextReportOrchestratorUsesParentSnapshot(t *testing.T) {
 
 func TestRequestContextReportAgentSnapshot(t *testing.T) {
 	t.Parallel()
-	var events []output.Event
+	var events []evt.Event
 	s, err := NewSession(Dependencies{
-		BaseEvents: output.SinkFunc(func(event output.Event) {
+		BaseEvents: evt.SinkFunc(func(event evt.Event) {
 			events = append(events, event)
 		}),
 	})
@@ -214,7 +214,7 @@ func TestRequestContextReportAgentSnapshot(t *testing.T) {
 	if len(events) < 1 {
 		t.Fatal("expected at least one event")
 	}
-	reportEvent, ok := events[0].Payload.(output.ContextReportEvent)
+	reportEvent, ok := events[0].Payload.(evt.ContextReportEvent)
 	if !ok {
 		t.Fatalf("event payload = %T, want output.ContextReportEvent", events[0].Payload)
 	}
@@ -228,9 +228,9 @@ func TestRequestContextReportAgentSnapshot(t *testing.T) {
 
 func TestRequestContextReportMissingAgentSnapshot(t *testing.T) {
 	t.Parallel()
-	var events []output.Event
+	var events []evt.Event
 	s, err := NewSession(Dependencies{
-		BaseEvents: output.SinkFunc(func(event output.Event) {
+		BaseEvents: evt.SinkFunc(func(event evt.Event) {
 			events = append(events, event)
 		}),
 	})
@@ -247,7 +247,7 @@ func TestRequestContextReportMissingAgentSnapshot(t *testing.T) {
 	if len(events) < 1 {
 		t.Fatal("expected at least one event")
 	}
-	reportEvent, ok := events[0].Payload.(output.ContextReportEvent)
+	reportEvent, ok := events[0].Payload.(evt.ContextReportEvent)
 	if !ok {
 		t.Fatalf("event payload = %T, want output.ContextReportEvent", events[0].Payload)
 	}
@@ -262,9 +262,9 @@ func TestRequestContextReportMissingAgentSnapshot(t *testing.T) {
 
 func TestRequestConfigReportSuccess(t *testing.T) {
 	t.Parallel()
-	var events []output.Event
+	var events []evt.Event
 	s, err := NewSession(Dependencies{
-		BaseEvents: output.SinkFunc(func(event output.Event) {
+		BaseEvents: evt.SinkFunc(func(event evt.Event) {
 			events = append(events, event)
 		}),
 		Config: config.Config{
@@ -287,7 +287,7 @@ func TestRequestConfigReportSuccess(t *testing.T) {
 	if len(events) < 1 {
 		t.Fatal("expected at least one event")
 	}
-	reportEvent, ok := events[0].Payload.(output.ContextReportEvent)
+	reportEvent, ok := events[0].Payload.(evt.ContextReportEvent)
 	if !ok {
 		t.Fatalf("event payload = %T, want output.ContextReportEvent", events[0].Payload)
 	}
@@ -301,9 +301,9 @@ func TestRequestConfigReportSuccess(t *testing.T) {
 
 func TestRequestConfigReportWithZeroConfig(t *testing.T) {
 	t.Parallel()
-	var events []output.Event
+	var events []evt.Event
 	s, err := NewSession(Dependencies{
-		BaseEvents: output.SinkFunc(func(event output.Event) {
+		BaseEvents: evt.SinkFunc(func(event evt.Event) {
 			events = append(events, event)
 		}),
 	})
@@ -319,7 +319,7 @@ func TestRequestConfigReportWithZeroConfig(t *testing.T) {
 	if len(events) < 1 {
 		t.Fatal("expected at least one event")
 	}
-	_, ok := events[0].Payload.(output.ContextReportEvent)
+	_, ok := events[0].Payload.(evt.ContextReportEvent)
 	if !ok {
 		t.Fatalf("event payload = %T, want output.ContextReportEvent", events[0].Payload)
 	}

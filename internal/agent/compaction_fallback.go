@@ -10,7 +10,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/prompt"
 	"github.com/luispabon/steiner/internal/provider"
 )
@@ -161,7 +161,7 @@ type compactionAnnouncedRun func(summaryReq *RunRequest, announce *compactionFal
 // per compaction operation. Stages run one after another, so emitted needs no
 // lock. A nil announcement emits nothing.
 type compactionFallbackAnnouncement struct {
-	sink    output.EventSink
+	sink    evt.EventSink
 	turn    int
 	model   string
 	alias   string
@@ -220,7 +220,7 @@ func compactWithFallback(ctx context.Context, req RunRequest, state RunState, tu
 	}
 	outcome.CompactionModel = compactionModelName(target.ResolvedModel)
 	outcome.CompactionModelAlias = compactionModelAlias(target.ResolvedModel)
-	outcome.FallbackStatus = output.CompactionFallbackUsed
+	outcome.FallbackStatus = evt.CompactionFallbackUsed
 	outcome.FallbackReason = reason
 	return outcome, nil
 }
@@ -257,7 +257,7 @@ func compactionOnMainAfterFallback(ctx context.Context, req RunRequest, run comp
 	}
 	outcome.CompactionModel = compactionModelName(req.ResolvedModel)
 	outcome.CompactionModelAlias = compactionModelAlias(req.ResolvedModel)
-	outcome.FallbackStatus = output.CompactionFallbackSkipped
+	outcome.FallbackStatus = evt.CompactionFallbackSkipped
 	outcome.FallbackReason = compactionSkipReason(req, fallbackErr)
 	return outcome, nil
 }

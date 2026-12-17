@@ -6,7 +6,7 @@ import (
 	"testing"
 
 	"github.com/luispabon/steiner/internal/agent"
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/provider"
 	"github.com/luispabon/steiner/internal/session"
 )
@@ -91,8 +91,8 @@ func TestSubmitPromptRetiresResubmittedImageRecovery(t *testing.T) {
 	assertRetiredImageRecoveryLanded(t, s, store)
 
 	// A resumed session no longer offers the retired record.
-	var events []output.Event
-	resumed := testNewSession(t, Dependencies{SessionStore: store, BaseEvents: output.SinkFunc(func(event output.Event) {
+	var events []evt.Event
+	resumed := testNewSession(t, Dependencies{SessionStore: store, BaseEvents: evt.SinkFunc(func(event evt.Event) {
 		events = append(events, event)
 	})})
 	if err := resumed.Handle(context.Background(), LoadSession{SessionID: s.SessionID()}); err != nil {
@@ -104,7 +104,7 @@ func TestSubmitPromptRetiresResubmittedImageRecovery(t *testing.T) {
 			t.Fatalf("resumed recovery records = %+v, want the retired record gone", payload.Records)
 		}
 	}
-	if !slices.ContainsFunc(payload.Records, func(record output.ImageDeliveryRecord) bool { return record.ID == "record-2" }) {
+	if !slices.ContainsFunc(payload.Records, func(record evt.ImageDeliveryRecord) bool { return record.ID == "record-2" }) {
 		t.Fatalf("resumed recovery records = %+v, want record-2 still offered", payload.Records)
 	}
 }
@@ -233,15 +233,15 @@ func TestNotifySteerKeepsImageRecoveryAfterTakeBack(t *testing.T) {
 	assertKept("after the run settled")
 
 	// A resumed session still offers the record, so /image-retry resolves it.
-	var events []output.Event
-	resumed := testNewSession(t, Dependencies{SessionStore: store, BaseEvents: output.SinkFunc(func(event output.Event) {
+	var events []evt.Event
+	resumed := testNewSession(t, Dependencies{SessionStore: store, BaseEvents: evt.SinkFunc(func(event evt.Event) {
 		events = append(events, event)
 	})})
 	if err := resumed.Handle(context.Background(), LoadSession{SessionID: s.SessionID()}); err != nil {
 		t.Fatalf("LoadSession: %v", err)
 	}
 	payload := findImageDeliveryEvent(t, events)
-	if !slices.ContainsFunc(payload.Records, func(record output.ImageDeliveryRecord) bool { return record.ID == "record-1" }) {
+	if !slices.ContainsFunc(payload.Records, func(record evt.ImageDeliveryRecord) bool { return record.ID == "record-1" }) {
 		t.Fatalf("resumed recovery records = %+v, want record-1 still offered", payload.Records)
 	}
 }

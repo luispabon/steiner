@@ -7,7 +7,7 @@ import (
 	"os"
 	"strings"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/toolpreview"
 )
 
 // maxReadFileBytes caps the size of text files the read tool accepts. The size
@@ -68,7 +68,7 @@ func readUpTo(r io.Reader, limit int64) (data []byte, exceeded bool, err error) 
 // oversizeRead returns the read result for a text file larger than
 // maxReadFileBytes. detail describes the size, shown after the limit.
 func oversizeRead(detail string) (string, int, []string, error) {
-	msg := fmt.Sprintf("Error: file too large (max %s, %s); offset/limit cannot bypass this limit, use grep or bash to inspect it", output.FormatFileSize(maxReadFileBytes), detail)
+	msg := fmt.Sprintf("Error: file too large (max %s, %s); offset/limit cannot bypass this limit, use grep or bash to inspect it", toolpreview.FormatFileSize(maxReadFileBytes), detail)
 	return "", 0, []string{msg}, errors.New("file too large")
 }
 
@@ -76,8 +76,8 @@ func oversizeRead(detail string) (string, int, []string, error) {
 // rounds to one decimal place, so a size just over the limit would read as the
 // limit itself; such sizes are shown in exact bytes.
 func oversizeSizeDetail(size int64) string {
-	formatted := output.FormatFileSize(int(size))
-	if formatted == output.FormatFileSize(maxReadFileBytes) {
+	formatted := toolpreview.FormatFileSize(int(size))
+	if formatted == toolpreview.FormatFileSize(maxReadFileBytes) {
 		return fmt.Sprintf("got %d bytes", size)
 	}
 	return "got " + formatted

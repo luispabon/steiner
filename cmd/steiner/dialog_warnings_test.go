@@ -14,6 +14,7 @@ import (
 
 	"github.com/luispabon/steiner/internal/config"
 	"github.com/luispabon/steiner/internal/delegation"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/output"
 	"github.com/luispabon/steiner/internal/tui"
 )
@@ -253,7 +254,7 @@ func TestBuildRuntimeCoreFlushesDeferredDialogWarningToConfiguredLogger(t *testi
 	rt, err := buildRuntimeFromOptions(context.Background(), cmd, flags, runtimeOptions{
 		ProjectRoot:           projectRoot,
 		WorkDir:               projectRoot,
-		Events:                output.NoopSink{},
+		Events:                evt.NoopSink{},
 		ConfigureGlobalLogger: true,
 	})
 	if err != nil {
@@ -329,7 +330,7 @@ func TestBuildRuntimeCoreFlushesDialogWarningOnPreLoggerFailure(t *testing.T) {
 			_, err := buildRuntimeFromOptions(context.Background(), cmd, flags, runtimeOptions{
 				ProjectRoot:           projectRoot,
 				WorkDir:               projectRoot,
-				Events:                output.NoopSink{},
+				Events:                evt.NoopSink{},
 				ConfigureGlobalLogger: true,
 			})
 			if err == nil || !strings.Contains(err.Error(), tc.wantErrPiece) {
@@ -377,7 +378,7 @@ func TestBuildRuntimeCoreFlushesDialogWarningOnceBeforeLateBuildFailure(t *testi
 	_, err := buildRuntimeFromOptions(context.Background(), cmd, flags, runtimeOptions{
 		ProjectRoot:           projectRoot,
 		WorkDir:               projectRoot,
-		Events:                output.NoopSink{},
+		Events:                evt.NoopSink{},
 		ConfigureGlobalLogger: true,
 	})
 	if err == nil || !strings.Contains(err.Error(), "open delegation log") {

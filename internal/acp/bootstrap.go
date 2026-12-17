@@ -10,8 +10,8 @@ import (
 	sdk "github.com/caelis-labs/acp-go-sdk"
 
 	"github.com/luispabon/steiner/internal/config"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/interactive"
-	"github.com/luispabon/steiner/internal/output"
 )
 
 // errSessionClosing reports that the descriptor is closing or closed. A close
@@ -84,7 +84,7 @@ type sessionHostBuild struct {
 // preserves errSessionClosing (including a close-cancelled build) and context
 // cancellation, and maps every other failure through bootstrapRPCError so the
 // prompt RPC can return it unchanged.
-func (s *acpSession) ensureHost(ctx, hostCtx context.Context, opts ServerOptions, client clientConn, events output.EventSink) (SessionHost, error) {
+func (s *acpSession) ensureHost(ctx, hostCtx context.Context, opts ServerOptions, client clientConn, events evt.EventSink) (SessionHost, error) {
 	if hostCtx == nil {
 		hostCtx = context.Background()
 	}
@@ -166,7 +166,7 @@ func bootstrapTrustCanceledError(ctx context.Context) error {
 	return bootstrapRPCError(fmt.Errorf("bootstrap session host: %w", context.Canceled))
 }
 
-func (s *acpSession) runHostBuild(buildCtx, trustCtx context.Context, stopTrustLink func() bool, opts ServerOptions, client clientConn, events output.EventSink, build *sessionHostBuild) {
+func (s *acpSession) runHostBuild(buildCtx, trustCtx context.Context, stopTrustLink func() bool, opts ServerOptions, client clientConn, events evt.EventSink, build *sessionHostBuild) {
 	trustReleased := false
 	releaseTrust := func() {
 		if trustReleased {
@@ -426,7 +426,7 @@ func (s *acpSession) normalizeBuildStop(err error) error {
 	return err
 }
 
-func (s *acpSession) sessionSpec(trust config.ProjectTrust, events output.EventSink, client clientConn) (SessionSpec, error) {
+func (s *acpSession) sessionSpec(trust config.ProjectTrust, events evt.EventSink, client clientConn) (SessionSpec, error) {
 	toolEnvOptions, err := s.toolEnvOptions(events, client)
 	if err != nil {
 		return SessionSpec{}, err

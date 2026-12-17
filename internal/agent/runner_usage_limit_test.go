@@ -6,12 +6,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/prompt"
 	"github.com/luispabon/steiner/internal/provider"
 )
 
-func usageLimitRunRequest(p provider.Provider, events *[]output.Event) RunRequest {
+func usageLimitRunRequest(p provider.Provider, events *[]evt.Event) RunRequest {
 	return RunRequest{
 		Provider:      p,
 		Executor:      &fakeExecutor{},
@@ -20,7 +20,7 @@ func usageLimitRunRequest(p provider.Provider, events *[]output.Event) RunReques
 			Conversation: []provider.Message{{Role: provider.MessageRoleUser, Content: "hello"}},
 		},
 		Limits: Limits{MaxTurns: 6, MaxTokens: 100},
-		Events: output.SinkFunc(func(event output.Event) { *events = append(*events, event) }),
+		Events: evt.SinkFunc(func(event evt.Event) { *events = append(*events, event) }),
 	}
 }
 
@@ -96,7 +96,7 @@ func TestRunnerUsageLimitStopsWithoutRetry(t *testing.T) {
 			runnerRetrySleepFn = func(_ context.Context, _ time.Duration) error { sleeps++; return nil }
 			defer func() { runnerRetrySleepFn = origSleep }()
 
-			var events []output.Event
+			var events []evt.Event
 			req := usageLimitRunRequest(stub, &events)
 			req.StreamingPreferred = tt.streaming
 			state, err := NewRunner().Run(context.Background(), req)
@@ -117,7 +117,7 @@ func TestRunnerUsageLimitStopsWithoutRetry(t *testing.T) {
 			}
 			var found bool
 			for _, ev := range events {
-				if p, ok := ev.Payload.(output.StopReasonEvent); ok && p.Reason == "usage_limit" {
+				if p, ok := ev.Payload.(evt.StopReasonEvent); ok && p.Reason == "usage_limit" {
 					found = true
 				}
 			}
@@ -140,7 +140,7 @@ func TestRunnerPlainRateLimitStillRetried(t *testing.T) {
 	runnerRetrySleepFn = func(_ context.Context, _ time.Duration) error { return nil }
 	defer func() { runnerRetrySleepFn = origSleep }()
 
-	var events []output.Event
+	var events []evt.Event
 	state, err := NewRunner().Run(context.Background(), usageLimitRunRequest(stub, &events))
 	if err == nil {
 		t.Fatal("Run() error = nil, want error")

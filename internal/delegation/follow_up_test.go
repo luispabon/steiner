@@ -14,7 +14,7 @@ import (
 
 	"github.com/luispabon/steiner/internal/agent"
 	"github.com/luispabon/steiner/internal/config"
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/prompt"
 	"github.com/luispabon/steiner/internal/provider"
 	"github.com/luispabon/steiner/internal/tool"
@@ -193,7 +193,7 @@ func TestFollowUpHandler_RetainsConversationAndResetsBudget(t *testing.T) {
 	if len(started) != 1 {
 		t.Fatalf("started events = %d, want 1", len(started))
 	}
-	payload, ok := started[0].Payload.(output.DelegationStartedEvent)
+	payload, ok := started[0].Payload.(evt.DelegationStartedEvent)
 	if !ok {
 		t.Fatalf("started payload = %T, want DelegationStartedEvent", started[0].Payload)
 	}
@@ -344,7 +344,7 @@ func TestFollowUpHandler_DelegationStartedUsesFollowUpCallID(t *testing.T) {
 	if len(started) != 1 {
 		t.Fatalf("started events = %d, want 1", len(started))
 	}
-	payload, ok := started[0].Payload.(output.DelegationStartedEvent)
+	payload, ok := started[0].Payload.(evt.DelegationStartedEvent)
 	if !ok {
 		t.Fatalf("started payload = %T, want DelegationStartedEvent", started[0].Payload)
 	}
@@ -1421,13 +1421,13 @@ func TestFollowUpHandler_AccumulatesTokenUsageFromPriorSession(t *testing.T) {
 		TokenUsage:    TokenUsage{InputTokens: 100, CacheReadTokens: 900, CacheCreateTokens: 0, OutputTokens: 10},
 	})
 
-	var capturedEvent *output.DelegationCompleteEvent
+	var capturedEvent *evt.DelegationCompleteEvent
 	handler := NewFollowUpHandler(SubAgentHandlerDeps{
 		SubAgentCfg:  config.SubAgentConfig{MaxTurns: 5, MaxTokens: 50, MaxFollowUps: 100},
 		SessionStore: store,
-		Events: output.SinkFunc(func(ev output.Event) {
-			if ev.Type == output.EventTypeDelegationComplete {
-				complete, ok := ev.Payload.(output.DelegationCompleteEvent)
+		Events: evt.SinkFunc(func(ev evt.Event) {
+			if ev.Type == evt.EventTypeDelegationComplete {
+				complete, ok := ev.Payload.(evt.DelegationCompleteEvent)
 				if ok {
 					capturedEvent = &complete
 				}
@@ -1808,8 +1808,8 @@ func TestFollowUpHandler_TracesToolCallsAfterFirstRunClosedWriter(t *testing.T) 
 		Supervisor:   sup,
 		Runner: &mockRunner{runFunc: func(_ context.Context, req agent.RunRequest) (agent.RunState, error) {
 			now := time.Now()
-			req.Events.Emit(output.Event{Timestamp: now, Payload: output.ToolCallStartedEvent{Turn: 2, Tool: "read", CallID: "c1"}})
-			req.Events.Emit(output.Event{Timestamp: now, Payload: output.ToolCallFinishedEvent{Turn: 2, Tool: "read", CallID: "c1", Result: "ok"}})
+			req.Events.Emit(evt.Event{Timestamp: now, Payload: evt.ToolCallStartedEvent{Turn: 2, Tool: "read", CallID: "c1"}})
+			req.Events.Emit(evt.Event{Timestamp: now, Payload: evt.ToolCallFinishedEvent{Turn: 2, Tool: "read", CallID: "c1", Result: "ok"}})
 			return agent.RunState{
 				Conversation: providerToAgentMessages(req.Prompt.Conversation),
 				TurnCount:    2,

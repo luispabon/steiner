@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 )
 
 func TestAppendLineRoutesStatusPrefixToStatusSegment(t *testing.T) {
@@ -204,8 +204,8 @@ func TestRenderStatusSegmentWhitespaceOnlyBody(t *testing.T) {
 func TestPhaseTransitionEventRendersAsStatusSegment(t *testing.T) {
 	t.Parallel()
 	b := newTestBuffer(t)
-	// Use real output.NewPhaseTransitionEvent and AppendEvent dispatch
-	event := output.NewPhaseTransitionEvent(output.PhaseTransitionEventParams{
+	// Use real evt.NewPhaseTransitionEvent and AppendEvent dispatch
+	event := evt.NewPhaseTransitionEvent(evt.PhaseTransitionEventParams{
 		RunID:     "test-run",
 		From:      "plan",
 		To:        "implement",

@@ -7,7 +7,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 )
 
 // loadComposerHistory dispatches a HistoryLoadedEvent so that m.fileHistory[0]
@@ -18,7 +18,7 @@ func loadComposerHistory(m *Model, mostRecentFirst ...string) {
 	for i, p := range mostRecentFirst {
 		oldestFirst[len(mostRecentFirst)-1-i] = p
 	}
-	_ = m.applyEvent(output.NewHistoryLoadedEvent(oldestFirst))
+	_ = m.applyEvent(evt.NewHistoryLoadedEvent(oldestFirst))
 }
 
 func TestHandleKeyUpEmptyComposerRecallsHistory(t *testing.T) {
@@ -243,7 +243,7 @@ func TestApprovalShortcutsOpenDelegateStopModal(t *testing.T) {
 	for _, key := range keys {
 		t.Run(key.String(), func(t *testing.T) {
 			m := newModel(Config{}, nil)
-			m.content.AppendEvent(output.NewDelegationStartedEvent(agentOcc("child-1"), "inspect", "", "explore"))
+			m.content.AppendEvent(evt.NewDelegationStartedEvent(agentOcc("child-1"), "inspect", "", "explore"))
 			m.approval = approvalState{active: true}
 
 			m = updateModel(t, m, key)
@@ -371,7 +371,7 @@ func TestEscapeClosesHelpBeforeDelegateStopModal(t *testing.T) {
 	m := newModel(Config{}, nil)
 	m.status.mode = "running"
 	m.helpVisible = true
-	m.content.AppendEvent(output.NewDelegationStartedEvent(agentOcc("child-1"), "inspect", "", "explore"))
+	m.content.AppendEvent(evt.NewDelegationStartedEvent(agentOcc("child-1"), "inspect", "", "explore"))
 
 	m = updateModel(t, m, tea.KeyPressMsg{Code: tea.KeyEsc})
 	if m.helpVisible {
@@ -386,7 +386,7 @@ func TestHandleNavigationKeyOpensDelegateStopModal(t *testing.T) {
 	t.Parallel()
 	m := newModel(Config{}, nil)
 	m.controller = &testController{}
-	m.content.AppendEvent(output.NewDelegationStartedEvent(agentOcc("child-1"), "inspect", "", "explore"))
+	m.content.AppendEvent(evt.NewDelegationStartedEvent(agentOcc("child-1"), "inspect", "", "explore"))
 
 	m = updateModel(t, m, tea.KeyPressMsg{Code: tea.KeyEsc})
 	if !m.delegateCancelModal.IsOpen() {

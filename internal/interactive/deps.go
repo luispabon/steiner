@@ -6,7 +6,7 @@ import (
 	"github.com/luispabon/steiner/internal/agent"
 	"github.com/luispabon/steiner/internal/config"
 	"github.com/luispabon/steiner/internal/delegation"
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/provider"
 	"github.com/luispabon/steiner/internal/session"
 	"github.com/luispabon/steiner/internal/skill"
@@ -147,7 +147,7 @@ type DelegateCanceller interface {
 // required by an interactive session. Each field uses a consumer-defined
 // interface to avoid premature coupling to concrete implementations.
 type Dependencies struct {
-	BaseEvents    output.EventSink
+	BaseEvents    evt.EventSink
 	Runner        runExecutor
 	HistoryWriter historyWriter
 	SessionStore  sessionStore

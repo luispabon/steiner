@@ -9,7 +9,8 @@ import (
 	"charm.land/lipgloss/v2"
 
 	"github.com/luispabon/steiner/internal/delegation"
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
+	"github.com/luispabon/steiner/internal/toolpreview"
 	"github.com/luispabon/steiner/internal/tui/theme"
 )
 
@@ -226,40 +227,40 @@ func TestApplyFinishedToolCallResultMutateStatus(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
 		name      string
-		preview   output.ToolPreview
+		preview   toolpreview.Preview
 		err       error
 		wantMeta  string
 		wantError bool
 	}{
 		{
 			name: "mutate all operations succeeded shows check",
-			preview: output.ToolPreview{
-				Kind:             output.ToolPreviewKindMutate,
+			preview: toolpreview.Preview{
+				Kind:             toolpreview.KindMutate,
 				HunksApplied:     2,
 				HunksFailed:      0,
-				MutateOperations: []output.ToolPreviewMutateOperation{{Type: "replace", Path: "file.go"}},
+				MutateOperations: []toolpreview.MutateOperation{{Type: "replace", Path: "file.go"}},
 			},
 			wantMeta:  "✓",
 			wantError: false,
 		},
 		{
 			name: "mutate partial failures shows error",
-			preview: output.ToolPreview{
-				Kind:             output.ToolPreviewKindMutate,
+			preview: toolpreview.Preview{
+				Kind:             toolpreview.KindMutate,
 				HunksApplied:     1,
 				HunksFailed:      1,
-				MutateOperations: []output.ToolPreviewMutateOperation{{Type: "replace", Path: "file.go"}},
+				MutateOperations: []toolpreview.MutateOperation{{Type: "replace", Path: "file.go"}},
 			},
 			wantMeta:  "✗",
 			wantError: true,
 		},
 		{
 			name: "mutate transport-level error still shows error",
-			preview: output.ToolPreview{
-				Kind:             output.ToolPreviewKindMutate,
+			preview: toolpreview.Preview{
+				Kind:             toolpreview.KindMutate,
 				HunksApplied:     1,
 				HunksFailed:      0,
-				MutateOperations: []output.ToolPreviewMutateOperation{{Type: "replace", Path: "file.go"}},
+				MutateOperations: []toolpreview.MutateOperation{{Type: "replace", Path: "file.go"}},
 			},
 			err:       errors.New("boom"),
 			wantMeta:  "✗",
@@ -274,12 +275,12 @@ func TestApplyFinishedToolCallResultMutateStatus(t *testing.T) {
 				collapseState: make(map[int]bool),
 			}
 
-			buffer.AppendEvent(output.NewToolCallStartedEvent(1, "mutate", "call_1", map[string]any{
+			buffer.AppendEvent(evt.NewToolCallStartedEvent(1, "mutate", "call_1", map[string]any{
 				"operations": []any{
 					map[string]any{"type": "replace", "path": "file.go"},
 				},
 			}))
-			buffer.AppendEvent(output.NewToolCallFinishedEventWithAdmission(1, "mutate", "call_1", `{"operations_applied":1,"operations_failed":0}`, tt.err, tt.preview, nil))
+			buffer.AppendEvent(evt.NewToolCallFinishedEventWithAdmission(1, "mutate", "call_1", `{"operations_applied":1,"operations_failed":0}`, tt.err, tt.preview, nil))
 
 			if got := len(buffer.segments); got != 1 {
 				t.Fatalf("segments = %d, want 1", got)

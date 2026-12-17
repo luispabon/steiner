@@ -8,7 +8,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 )
 
 func TestContextOverlayRendersMarkdownAndKeepsBaseVisible(t *testing.T) {
@@ -38,7 +38,7 @@ func TestContextOverlayRendersMarkdownAndKeepsBaseVisible(t *testing.T) {
 		"Use `inline code` here.",
 	}, "\n")
 
-	m = updateModel(t, m, runtimeEventMsg{Event: output.NewOverlayReportEvent("Context Report", report)})
+	m = updateModel(t, m, runtimeEventMsg{Event: evt.NewOverlayReportEvent("Context Report", report)})
 
 	if !m.contextOverlay.IsOpen() {
 		t.Fatal("context overlay = closed, want open after context report")
@@ -76,7 +76,7 @@ func TestContextOverlayRendersConfigYAMLWithSyntaxHighlighting(t *testing.T) {
 	m = updateModel(t, m, tea.WindowSizeMsg{Width: 90, Height: 24})
 
 	report := "```yaml\nmodel:\n  base_url: http://localhost:11434/v1\n  context_size: 8192\n```"
-	m = updateModel(t, m, runtimeEventMsg{Event: output.NewOverlayReportEvent("Config", report)})
+	m = updateModel(t, m, runtimeEventMsg{Event: evt.NewOverlayReportEvent("Config", report)})
 
 	if !m.contextOverlay.IsOpen() {
 		t.Fatal("context overlay = closed, want open after config report")
@@ -106,7 +106,7 @@ func TestContextOverlayOpensForLongContextReport(t *testing.T) {
 
 	// Single line longer than 100 chars should open the overlay.
 	longLine := strings.Repeat("x", 101)
-	m = updateModel(t, m, runtimeEventMsg{Event: output.NewOverlayReportEvent("Context Report", longLine)})
+	m = updateModel(t, m, runtimeEventMsg{Event: evt.NewOverlayReportEvent("Context Report", longLine)})
 
 	if !m.contextOverlay.IsOpen() {
 		t.Fatal("context overlay = closed, want open for long single-line context report")
@@ -120,7 +120,7 @@ func TestContextOverlayOpensForMultiLineContextReport(t *testing.T) {
 
 	// Multi-line report should open the overlay.
 	report := "line one\nline two"
-	m = updateModel(t, m, runtimeEventMsg{Event: output.NewOverlayReportEvent("Context Report", report)})
+	m = updateModel(t, m, runtimeEventMsg{Event: evt.NewOverlayReportEvent("Context Report", report)})
 
 	if !m.contextOverlay.IsOpen() {
 		t.Fatal("context overlay = closed, want open for multi-line context report")
@@ -131,7 +131,7 @@ func TestContextOverlayClosesOnEsc(t *testing.T) {
 	t.Parallel()
 	m := newModel(Config{}, nil)
 	m = updateModel(t, m, tea.WindowSizeMsg{Width: 80, Height: 24})
-	m = updateModel(t, m, runtimeEventMsg{Event: output.NewOverlayReportEvent("Context Report", "# Heading\n\nContent with newline.")})
+	m = updateModel(t, m, runtimeEventMsg{Event: evt.NewOverlayReportEvent("Context Report", "# Heading\n\nContent with newline.")})
 	if !m.contextOverlay.IsOpen() {
 		t.Fatal("context overlay = closed, want open after context report")
 	}
@@ -155,7 +155,7 @@ func TestContextOverlayScrollsLongRenderedMarkdown(t *testing.T) {
 	}
 	report := strings.Join(lines, "\n")
 
-	m = updateModel(t, m, runtimeEventMsg{Event: output.NewOverlayReportEvent("Context Report", report)})
+	m = updateModel(t, m, runtimeEventMsg{Event: evt.NewOverlayReportEvent("Context Report", report)})
 
 	if got := m.contextOverlay.lineCount; got <= m.contextOverlay.visibleHeight() {
 		t.Fatalf("lineCount = %d, want more than %d", got, m.contextOverlay.visibleHeight())
@@ -217,11 +217,11 @@ func TestContextOverlayReportOpenPosition(t *testing.T) {
 	report := longContextReport()
 	tests := []struct {
 		name         string
-		event        output.Event
+		event        evt.Event
 		wantLastPage bool
 	}{
-		{name: "scroll to end opens last page", event: output.NewOverlayReportEventAtEnd("History", report), wantLastPage: true},
-		{name: "default opens top", event: output.NewOverlayReportEvent("History", report), wantLastPage: false},
+		{name: "scroll to end opens last page", event: evt.NewOverlayReportEventAtEnd("History", report), wantLastPage: true},
+		{name: "default opens top", event: evt.NewOverlayReportEvent("History", report), wantLastPage: false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -262,7 +262,7 @@ func TestContextOverlayFitsShortTerminal(t *testing.T) {
 	t.Parallel()
 	m := newModel(Config{Model: "gpt-test"}, nil)
 	m = updateModel(t, m, tea.WindowSizeMsg{Width: 80, Height: 24})
-	m = updateModel(t, m, runtimeEventMsg{Event: output.NewOverlayReportEvent("Context Report", longContextReport())})
+	m = updateModel(t, m, runtimeEventMsg{Event: evt.NewOverlayReportEvent("Context Report", longContextReport())})
 
 	if _, h := measureOverlay(m.renderContextOverlay()); h != m.height {
 		t.Fatalf("overlay height = %d, want %d (16 body rows plus frame)", h, m.height)
@@ -300,7 +300,7 @@ func TestContextOverlayPageKeysReachEnds(t *testing.T) {
 	t.Parallel()
 	m := newModel(Config{}, nil)
 	m = updateModel(t, m, tea.WindowSizeMsg{Width: 80, Height: 24})
-	m = updateModel(t, m, runtimeEventMsg{Event: output.NewOverlayReportEvent("Context Report", longContextReport())})
+	m = updateModel(t, m, runtimeEventMsg{Event: evt.NewOverlayReportEvent("Context Report", longContextReport())})
 
 	// Sixteen-row pages over the 82-line report: five PgDown presses reach the last page.
 	for range 5 {
@@ -321,13 +321,13 @@ func TestContextOverlayResizeKeepsPosition(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
 		name   string
-		event  output.Event
+		event  evt.Event
 		height int
 		atEnd  bool
 	}{
-		{name: "end stays at end when growing", event: output.NewOverlayReportEventAtEnd("History", longContextReport()), height: 40, atEnd: true},
-		{name: "end stays at end when shrinking", event: output.NewOverlayReportEventAtEnd("History", longContextReport()), height: 16, atEnd: true},
-		{name: "top stays at top when growing", event: output.NewOverlayReportEvent("History", longContextReport()), height: 40, atEnd: false},
+		{name: "end stays at end when growing", event: evt.NewOverlayReportEventAtEnd("History", longContextReport()), height: 40, atEnd: true},
+		{name: "end stays at end when shrinking", event: evt.NewOverlayReportEventAtEnd("History", longContextReport()), height: 16, atEnd: true},
+		{name: "top stays at top when growing", event: evt.NewOverlayReportEvent("History", longContextReport()), height: 40, atEnd: false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -373,7 +373,7 @@ func TestContextOverlayFitThenShrinkStaysTop(t *testing.T) {
 	t.Parallel()
 	m := newModel(Config{}, nil)
 	m = updateModel(t, m, tea.WindowSizeMsg{Width: 80, Height: 24})
-	m = updateModel(t, m, runtimeEventMsg{Event: output.NewOverlayReportEvent("Context Report", shortContextReport())})
+	m = updateModel(t, m, runtimeEventMsg{Event: evt.NewOverlayReportEvent("Context Report", shortContextReport())})
 	if got := m.contextOverlay.scrollOffset; got != 0 {
 		t.Fatalf("scrollOffset before shrink = %d, want 0", got)
 	}

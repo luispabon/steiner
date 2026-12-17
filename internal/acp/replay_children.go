@@ -4,7 +4,7 @@ import (
 	sdk "github.com/caelis-labs/acp-go-sdk"
 
 	"github.com/luispabon/steiner/internal/agent"
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 )
 
 // childTitleRunes bounds a child title to the live delegation task preview length.
@@ -44,7 +44,7 @@ func childSettlements(delivered map[replayCallKey]delegationResult) map[replayCa
 func (r *replayState) emitChildSession(agentID string, failed bool) error {
 	childID := r.opts.sessionID + ":" + agentID
 	record := subAgentOutputFor(r.opts.outputs, agentID)
-	title := output.TruncateWithEllipsis(record.Objective, childTitleRunes)
+	title := evt.TruncateWithEllipsis(record.Objective, childTitleRunes)
 	if title == "" {
 		// A child without a recorded objective, such as a lost one, still needs a title.
 		title = "Sub-agent " + agentID

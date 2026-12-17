@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/prompt"
 	"github.com/luispabon/steiner/internal/provider"
 )
@@ -51,7 +51,7 @@ func TestRunnerTerminalErrorIsReportedOnce(t *testing.T) {
 				},
 			}
 
-			var events []output.Event
+			var events []evt.Event
 			_, err := NewRunner().Run(context.Background(), RunRequest{
 				Provider: providerStub,
 				Executor: &fakeExecutor{},
@@ -59,7 +59,7 @@ func TestRunnerTerminalErrorIsReportedOnce(t *testing.T) {
 					Conversation: []provider.Message{{Role: provider.MessageRoleUser, Content: "hello"}},
 				},
 				Limits: Limits{MaxTurns: 10, MaxTokens: 100},
-				Events: output.SinkFunc(func(event output.Event) { events = append(events, event) }),
+				Events: evt.SinkFunc(func(event evt.Event) { events = append(events, event) }),
 			})
 			var reported *ReportedError
 			if !errors.As(err, &reported) {
@@ -75,10 +75,10 @@ func TestRunnerTerminalErrorIsReportedOnce(t *testing.T) {
 				t.Fatalf("retry sleeps = %d, want %d", sleepCalls, tc.wantSleeps)
 			}
 
-			var errorStops []output.StopReasonEvent
+			var errorStops []evt.StopReasonEvent
 			for _, ev := range events {
-				if ev.Type == output.EventTypeStopReason {
-					if payload, ok := ev.Payload.(output.StopReasonEvent); ok && payload.Error != "" {
+				if ev.Type == evt.EventTypeStopReason {
+					if payload, ok := ev.Payload.(evt.StopReasonEvent); ok && payload.Error != "" {
 						errorStops = append(errorStops, payload)
 					}
 				}

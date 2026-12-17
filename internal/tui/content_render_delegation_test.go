@@ -8,7 +8,7 @@ import (
 	"time"
 
 	"github.com/luispabon/steiner/internal/delegation"
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 )
 
 func TestDelegationCompleteMetaIncludesOnlyStatusDurationAndCache(t *testing.T) {
@@ -657,16 +657,16 @@ func TestDelegationCardContextFromRenderedFromToolCallStarted(t *testing.T) {
 
 	m := newIdentityTestModel()
 	m.content.styles = testStyles("#5599ff")
-	start := output.NewToolCallStartedEvent(1, "sub_agent", "cf-call", map[string]any{
+	start := evt.NewToolCallStartedEvent(1, "sub_agent", "cf-call", map[string]any{
 		"type":         "explore",
 		"objective":    "inspect the parser",
 		"context":      "background info",
 		"context_from": []any{" child-2 ", "child-1"},
 	})
 	m.applyEvent(start)
-	occ := output.DelegationOccurrence{CallID: "cf-call", BatchID: "batch", AgentID: "child-x"}
-	m.applyEvent(output.NewDelegationAcceptedEvent(occ, "explore"))
-	m.applyEvent(output.NewDelegationStartedEvent(occ, "inspect the parser", "", "explore"))
+	occ := evt.DelegationOccurrence{CallID: "cf-call", BatchID: "batch", AgentID: "child-x"}
+	m.applyEvent(evt.NewDelegationAcceptedEvent(occ, "explore"))
+	m.applyEvent(evt.NewDelegationStartedEvent(occ, "inspect the parser", "", "explore"))
 
 	loc, ok := m.content.activeDelegations["child-x"]
 	if !ok || loc.dd == nil {
@@ -777,14 +777,14 @@ func TestDelegationCardContextFromQueuedEventPath(t *testing.T) {
 		"context_from": []any{" child-2 ", "child-1"},
 	}
 
-	m.applyEvent(output.NewToolCallQueuedEvent(1, "sub_agent", "cf-queued", args))
+	m.applyEvent(evt.NewToolCallQueuedEvent(1, "sub_agent", "cf-queued", args))
 	queued := singleDelegationCard(t, &m.content)
 	if !queued.queuedForSlot {
 		t.Fatal("queuedForSlot = false after queued event, want true")
 	}
 	assertContextFromRow(t, expandedPromptBody(t, &m.content, queued), "child-2, child-1")
 
-	m.applyEvent(output.NewToolCallStartedEvent(1, "sub_agent", "cf-queued", args))
+	m.applyEvent(evt.NewToolCallStartedEvent(1, "sub_agent", "cf-queued", args))
 	started := singleDelegationCard(t, &m.content)
 	if started != queued {
 		t.Fatalf("card after start = %p, want the queued card %p", started, queued)
@@ -800,8 +800,8 @@ func TestDelegationCardContextFromLateBindAfterDelegationStarted(t *testing.T) {
 
 	m := newIdentityTestModel()
 	m.content.styles = testStyles("#5599ff")
-	occ := output.DelegationOccurrence{CallID: "cf-late", BatchID: "batch", AgentID: "child-late"}
-	m.applyEvent(output.NewDelegationStartedEvent(occ, "inspect the parser", "", "explore"))
+	occ := evt.DelegationOccurrence{CallID: "cf-late", BatchID: "batch", AgentID: "child-late"}
+	m.applyEvent(evt.NewDelegationStartedEvent(occ, "inspect the parser", "", "explore"))
 
 	pending := singleDelegationCard(t, &m.content)
 	before := expandedPromptBody(t, &m.content, pending)
@@ -809,7 +809,7 @@ func TestDelegationCardContextFromLateBindAfterDelegationStarted(t *testing.T) {
 		t.Fatalf("prompt body before parent call = %v, want no Context From", before)
 	}
 
-	m.applyEvent(output.NewToolCallStartedEvent(1, "sub_agent", "cf-late", map[string]any{
+	m.applyEvent(evt.NewToolCallStartedEvent(1, "sub_agent", "cf-late", map[string]any{
 		"type":         "explore",
 		"objective":    "inspect the parser",
 		"context":      "background info",
@@ -840,7 +840,7 @@ func TestDelegationCardContextFromMalformedArgumentsOmitRow(t *testing.T) {
 
 			m := newIdentityTestModel()
 			m.content.styles = testStyles("#5599ff")
-			m.applyEvent(output.NewToolCallStartedEvent(1, "sub_agent", "cf-bad", map[string]any{
+			m.applyEvent(evt.NewToolCallStartedEvent(1, "sub_agent", "cf-bad", map[string]any{
 				"type":         "explore",
 				"objective":    "inspect the parser",
 				"context":      "background info",
@@ -879,7 +879,7 @@ func TestFollowUpCardExpandedPromptShowsMessageAndContextFrom(t *testing.T) {
 
 	m := newIdentityTestModel()
 	m.content.styles = testStyles("#5599ff")
-	m.applyEvent(output.NewToolCallStartedEvent(1, "follow_up", "fu-call", map[string]any{
+	m.applyEvent(evt.NewToolCallStartedEvent(1, "follow_up", "fu-call", map[string]any{
 		"agent_id":     "child-target",
 		"message":      "add the missing tests",
 		"context_from": []any{" child-2 ", "child-1"},
@@ -918,7 +918,7 @@ func TestFollowUpCardCollapsedPreviewShowsMessageOnly(t *testing.T) {
 
 	m := newIdentityTestModel()
 	m.content.styles = testStyles("#5599ff")
-	m.applyEvent(output.NewToolCallStartedEvent(1, "follow_up", "fu-call", map[string]any{
+	m.applyEvent(evt.NewToolCallStartedEvent(1, "follow_up", "fu-call", map[string]any{
 		"agent_id":     "child-target",
 		"message":      "add the missing tests",
 		"context_from": []any{"child-2", "child-1"},
@@ -958,7 +958,7 @@ func TestFollowUpCardOmitsMalformedContextFrom(t *testing.T) {
 			if tc.contextFrom != nil {
 				args["context_from"] = tc.contextFrom
 			}
-			m.applyEvent(output.NewToolCallStartedEvent(1, "follow_up", "fu-bad", args))
+			m.applyEvent(evt.NewToolCallStartedEvent(1, "follow_up", "fu-bad", args))
 
 			card := singleDelegationCard(t, &m.content)
 			plain := strings.Join(expandedPromptBody(t, &m.content, card), "\n")
@@ -983,7 +983,7 @@ func TestFollowUpCardQueuedEventKeepsPromptAndTransitions(t *testing.T) {
 	}
 	m := newIdentityTestModel()
 	m.content.styles = testStyles("#5599ff")
-	m.applyEvent(output.NewToolCallQueuedEvent(1, "follow_up", "fu-queued", args))
+	m.applyEvent(evt.NewToolCallQueuedEvent(1, "follow_up", "fu-queued", args))
 
 	queued := singleDelegationCard(t, &m.content)
 	if !queued.isFollowUp || !queued.queuedForSlot {
@@ -1007,7 +1007,7 @@ func TestFollowUpCardQueuedEventKeepsPromptAndTransitions(t *testing.T) {
 		}
 	}
 
-	m.applyEvent(output.NewToolCallStartedEvent(1, "follow_up", "fu-queued", args))
+	m.applyEvent(evt.NewToolCallStartedEvent(1, "follow_up", "fu-queued", args))
 	started := singleDelegationCard(t, &m.content)
 	if started != queued {
 		t.Fatalf("card after start = %p, want the queued card %p", started, queued)

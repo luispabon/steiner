@@ -24,6 +24,7 @@ import (
 	"github.com/luispabon/steiner/internal/agent"
 	"github.com/luispabon/steiner/internal/config"
 	"github.com/luispabon/steiner/internal/delegation"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/lsp"
 	"github.com/luispabon/steiner/internal/mcp"
 	"github.com/luispabon/steiner/internal/oauth"
@@ -790,8 +791,8 @@ func TestEmitSandboxWarning_EnvPassthroughAll(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			var emitted []output.Event
-			sink := output.SinkFunc(func(e output.Event) { emitted = append(emitted, e) })
+			var emitted []evt.Event
+			sink := evt.SinkFunc(func(e evt.Event) { emitted = append(emitted, e) })
 
 			emitSandboxWarning(tt.cfg, "active", "", "", sink)
 
@@ -804,7 +805,7 @@ func TestEmitSandboxWarning_EnvPassthroughAll(t *testing.T) {
 			if len(emitted) == 0 {
 				t.Fatal("expected a SandboxStatusEvent, got none")
 			}
-			payload, ok := emitted[0].Payload.(output.SandboxStatusEvent)
+			payload, ok := emitted[0].Payload.(evt.SandboxStatusEvent)
 			if !ok {
 				t.Fatalf("payload type = %T, want output.SandboxStatusEvent", emitted[0].Payload)
 			}
@@ -853,15 +854,15 @@ func TestEmitSandboxWarning_BypassedMessageByDisabledBy(t *testing.T) {
 			cfg := config.Config{
 				Sandbox: config.SandboxConfig{WarningOnUnsupportedPlatform: true, DisabledBy: tt.disabledBy},
 			}
-			var emitted []output.Event
-			sink := output.SinkFunc(func(e output.Event) { emitted = append(emitted, e) })
+			var emitted []evt.Event
+			sink := evt.SinkFunc(func(e evt.Event) { emitted = append(emitted, e) })
 
 			emitSandboxWarning(cfg, "bypassed", cfg.Sandbox.DisabledBy, "", sink)
 
 			if len(emitted) == 0 {
 				t.Fatal("expected a SandboxStatusEvent, got none")
 			}
-			payload, ok := emitted[0].Payload.(output.SandboxStatusEvent)
+			payload, ok := emitted[0].Payload.(evt.SandboxStatusEvent)
 			if !ok {
 				t.Fatalf("payload type = %T, want output.SandboxStatusEvent", emitted[0].Payload)
 			}
@@ -913,17 +914,17 @@ func TestEmitSandboxWarning_ActiveNotice(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			var emitted []output.Event
-			sink := output.SinkFunc(func(e output.Event) { emitted = append(emitted, e) })
+			var emitted []evt.Event
+			sink := evt.SinkFunc(func(e evt.Event) { emitted = append(emitted, e) })
 
 			emitSandboxWarning(tt.cfg, tt.status, tt.cfg.Sandbox.DisabledBy, tt.notice, sink)
 
 			var messages []string
 			for _, event := range emitted {
-				if event.Type != output.EventTypeSandboxStatus {
+				if event.Type != evt.EventTypeSandboxStatus {
 					continue
 				}
-				payload, ok := event.Payload.(output.SandboxStatusEvent)
+				payload, ok := event.Payload.(evt.SandboxStatusEvent)
 				if !ok {
 					t.Fatalf("payload type = %T, want output.SandboxStatusEvent", event.Payload)
 				}
@@ -963,8 +964,8 @@ func TestEmitProjectContextDeprecationWarning(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			var emitted []output.Event
-			sink := output.SinkFunc(func(e output.Event) { emitted = append(emitted, e) })
+			var emitted []evt.Event
+			sink := evt.SinkFunc(func(e evt.Event) { emitted = append(emitted, e) })
 
 			emitProjectContextDeprecationWarning(tt.cfg, sink)
 
@@ -977,13 +978,13 @@ func TestEmitProjectContextDeprecationWarning(t *testing.T) {
 			if len(emitted) != 1 {
 				t.Fatalf("expected 1 event, got %d: %v", len(emitted), emitted)
 			}
-			if got := emitted[0].Type; got != output.EventTypeConfigWarning {
-				t.Fatalf("event type = %q, want %q", got, output.EventTypeConfigWarning)
+			if got := emitted[0].Type; got != evt.EventTypeConfigWarning {
+				t.Fatalf("event type = %q, want %q", got, evt.EventTypeConfigWarning)
 			}
-			if emitted[0].Type == output.EventTypeSandboxStatus {
+			if emitted[0].Type == evt.EventTypeSandboxStatus {
 				t.Fatal("event type = sandbox_status, want config_warning (must not overwrite sidebar sandbox status)")
 			}
-			payload, ok := emitted[0].Payload.(output.ConfigWarningEvent)
+			payload, ok := emitted[0].Payload.(evt.ConfigWarningEvent)
 			if !ok {
 				t.Fatalf("payload type = %T, want output.ConfigWarningEvent", emitted[0].Payload)
 			}
@@ -1336,7 +1337,7 @@ type runtimeBuildCoreFixture struct {
 	flags       *cliFlags
 	options     runtimeOptions
 	buildOpts   runtimeBuildOptions
-	events      []output.Event
+	events      []evt.Event
 }
 
 func newRuntimeBuildCoreFixture(t *testing.T, projectConfig string) *runtimeBuildCoreFixture {
@@ -1358,7 +1359,7 @@ func newRuntimeBuildCoreFixture(t *testing.T, projectConfig string) *runtimeBuil
 		WorkDir:     projectRoot,
 		ConfigTrust: &trust,
 	}
-	f.options.Events = output.SinkFunc(func(event output.Event) {
+	f.options.Events = evt.SinkFunc(func(event evt.Event) {
 		f.events = append(f.events, event)
 	})
 	return f
@@ -1390,13 +1391,13 @@ func assertZeroCLIRuntime(t *testing.T, rt cliRuntime) {
 	}
 }
 
-func assertNoSessionHealthWarnings(t *testing.T, events []output.Event) {
+func assertNoSessionHealthWarnings(t *testing.T, events []evt.Event) {
 	t.Helper()
 	for _, event := range events {
-		if event.Type != output.EventTypeContextDiagnostics {
+		if event.Type != evt.EventTypeContextDiagnostics {
 			continue
 		}
-		if output.ContextDiagnosticKind(event.Payload) != "session_health" {
+		if evt.ContextDiagnosticKind(event.Payload) != "session_health" {
 			continue
 		}
 		t.Errorf("unexpected session_health diagnostic during failure cleanup: %#v", event.Payload)

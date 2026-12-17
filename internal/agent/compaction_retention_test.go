@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/prompt"
 	"github.com/luispabon/steiner/internal/provider"
 )
@@ -408,12 +408,12 @@ func TestCompactionShrinkingTailMovesNewestUserIntoSource(t *testing.T) {
 			if err != nil || !ok {
 				t.Fatalf("selectRetention() ok = %v, err = %v, want a fitting tail", ok, err)
 			}
-			if request, status := latestRequestBlock(source, req.ModelBudget.ContextSize); request != tt.wantRequest || status != output.RequestBlockNew {
-				t.Fatalf("latestRequestBlock() = (%q, %q), want (%q, %q)", request, status, tt.wantRequest, output.RequestBlockNew)
+			if request, status := latestRequestBlock(source, req.ModelBudget.ContextSize); request != tt.wantRequest || status != evt.RequestBlockNew {
+				t.Fatalf("latestRequestBlock() = (%q, %q), want (%q, %q)", request, status, tt.wantRequest, evt.RequestBlockNew)
 			}
 			outcome := compactState(t, req, state)
-			if outcome.RequestBlock != output.RequestBlockNew {
-				t.Errorf("RequestBlock = %q, want %q", outcome.RequestBlock, output.RequestBlockNew)
+			if outcome.RequestBlock != evt.RequestBlockNew {
+				t.Errorf("RequestBlock = %q, want %q", outcome.RequestBlock, evt.RequestBlockNew)
 			}
 			if got, want := outcome.RequestBlockBytes, len(tt.wantRequest); got != want {
 				t.Errorf("RequestBlockBytes = %d, want %d (verbatim, not truncated)", got, want)
@@ -542,8 +542,8 @@ func TestCompactionEmergencyTailWithoutBlock(t *testing.T) {
 			if err != nil {
 				t.Fatalf("Compact() error = %v, want success", err)
 			}
-			if outcome.Mode != prompt.CompactionModeEmergency || outcome.RequestBlock != output.RequestBlockDropped {
-				t.Errorf("Mode = %q, RequestBlock = %q, want %q, %q", outcome.Mode, outcome.RequestBlock, prompt.CompactionModeEmergency, output.RequestBlockDropped)
+			if outcome.Mode != prompt.CompactionModeEmergency || outcome.RequestBlock != evt.RequestBlockDropped {
+				t.Errorf("Mode = %q, RequestBlock = %q, want %q, %q", outcome.Mode, outcome.RequestBlock, prompt.CompactionModeEmergency, evt.RequestBlockDropped)
 			}
 			if got := len(providerStub.requests); got != 1 {
 				t.Errorf("summary calls = %d, want 1", got)
@@ -590,7 +590,7 @@ func TestSummarizeCompactionStagesRescuesNormalWhenEmergencyTailTooLarge(t *test
 						Applied:           true,
 						State:             requestBlockSummaryState("normal summary"),
 						SummaryText:       withRequestBlock("normal summary", "latest request"),
-						RequestBlock:      output.RequestBlockNew,
+						RequestBlock:      evt.RequestBlockNew,
 						RequestBlockBytes: len("latest request"),
 						segmentDecision:   plainRequestBlockDecision(),
 					}, nil
@@ -618,8 +618,8 @@ func TestSummarizeCompactionStagesRescuesNormalWhenEmergencyTailTooLarge(t *test
 			if err != nil {
 				t.Fatalf("run() error = %v, want the normal outcome adopted without its block", err)
 			}
-			if outcome.RequestBlock != output.RequestBlockDropped {
-				t.Errorf("RequestBlock = %q, want %q", outcome.RequestBlock, output.RequestBlockDropped)
+			if outcome.RequestBlock != evt.RequestBlockDropped {
+				t.Errorf("RequestBlock = %q, want %q", outcome.RequestBlock, evt.RequestBlockDropped)
 			}
 			if outcome.SummaryText != "normal summary" {
 				t.Errorf("SummaryText = %q, want the normal summary", outcome.SummaryText)

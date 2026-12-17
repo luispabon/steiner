@@ -8,7 +8,7 @@ import (
 
 	sdk "github.com/caelis-labs/acp-go-sdk"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 )
 
 func assertSessionUpdates(t *testing.T, got, want []sdk.SessionUpdate) {
@@ -21,8 +21,8 @@ func assertSessionUpdates(t *testing.T, got, want []sdk.SessionUpdate) {
 	t.Fatalf("updates = %s, want %s", gotJSON, wantJSON)
 }
 
-func compactionDiagnostic(severity, summaryPreview, summaryText string) output.Event {
-	return output.NewContextDiagnosticsEvent(output.ContextDiagnosticsEvent{
+func compactionDiagnostic(severity, summaryPreview, summaryText string) evt.Event {
+	return evt.NewContextDiagnosticsEvent(evt.ContextDiagnosticsEvent{
 		Kind:           "compaction",
 		Severity:       severity,
 		SummaryPreview: summaryPreview,
@@ -34,35 +34,35 @@ func TestEventTranslationChunks(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
 		name  string
-		event output.Event
+		event evt.Event
 		want  []sdk.SessionUpdate
 	}{
 		{
 			name:  "assistant chunk",
-			event: output.NewAssistantChunkEventWithSource(1, "hello", output.ChunkSourceAssistant),
+			event: evt.NewAssistantChunkEventWithSource(1, "hello", evt.ChunkSourceAssistant),
 			want:  []sdk.SessionUpdate{sdk.UpdateAgentMessageText("hello")},
 		},
 		{
 			name:  "thinking chunk",
-			event: output.NewThinkingChunkEventWithSource(1, "reasoning", output.ChunkSourceAssistant),
+			event: evt.NewThinkingChunkEventWithSource(1, "reasoning", evt.ChunkSourceAssistant),
 			want:  []sdk.SessionUpdate{sdk.UpdateAgentThoughtText("reasoning")},
 		},
 		{
 			name:  "empty assistant chunk",
-			event: output.NewAssistantChunkEventWithSource(1, "", output.ChunkSourceAssistant),
+			event: evt.NewAssistantChunkEventWithSource(1, "", evt.ChunkSourceAssistant),
 		},
 		{
 			name:  "empty thinking chunk",
-			event: output.NewThinkingChunkEventWithSource(1, "", output.ChunkSourceAssistant),
+			event: evt.NewThinkingChunkEventWithSource(1, "", evt.ChunkSourceAssistant),
 		},
 		{
 			name:  "wrong payload type",
-			event: output.Event{Type: output.EventTypeAssistantChunk, Payload: output.ThinkingChunkEvent{Content: "x"}},
+			event: evt.Event{Type: evt.EventTypeAssistantChunk, Payload: evt.ThinkingChunkEvent{Content: "x"}},
 		},
 		{
 			name: "scoped child chunk",
-			event: output.WithAgentScope(
-				output.NewAssistantChunkEventWithSource(1, "child", output.ChunkSourceAssistant), "child-1"),
+			event: evt.WithAgentScope(evt.
+				NewAssistantChunkEventWithSource(1, "child", evt.ChunkSourceAssistant), "child-1"),
 		},
 	}
 	for _, tt := range tests {
@@ -80,19 +80,19 @@ func TestEventTranslationReplayAndLiveInput(t *testing.T) {
 
 	var live eventTranslation
 	assertSessionUpdates(t,
-		live.translate(output.NewUserInputEvent("client prompt", "acp", nil), caps), nil)
+		live.translate(evt.NewUserInputEvent("client prompt", "acp", nil), caps), nil)
 	assertSessionUpdates(t,
-		live.translate(output.NewUserInputEvent("interactive prompt", "interactive", nil), caps), nil)
+		live.translate(evt.NewUserInputEvent("interactive prompt", "interactive", nil), caps), nil)
 	assertSessionUpdates(t,
-		live.translate(output.NewAssistantMessageEvent(1, "assistant", "streamed earlier"), caps), nil)
+		live.translate(evt.NewAssistantMessageEvent(1, "assistant", "streamed earlier"), caps), nil)
 	assertSessionUpdates(t,
-		live.translate(output.NewUserInputEvent("standalone resume", "resume", nil), caps),
+		live.translate(evt.NewUserInputEvent("standalone resume", "resume", nil), caps),
 		[]sdk.SessionUpdate{sdk.UpdateUserMessageText("standalone resume")})
 
 	var replay eventTranslation
-	assertSessionUpdates(t, replay.translate(output.NewReplayStartedEvent(), caps), nil)
+	assertSessionUpdates(t, replay.translate(evt.NewReplayStartedEvent(), caps), nil)
 	assertSessionUpdates(t,
-		replay.translate(output.NewUserInputEvent("replayed prompt", "", []output.ImageBlock{
+		replay.translate(evt.NewUserInputEvent("replayed prompt", "", []evt.ImageBlock{
 			{MediaType: "image/png", Data: "aW1hZ2U="},
 			{MediaType: "image/png"},
 		}), caps),
@@ -101,15 +101,15 @@ func TestEventTranslationReplayAndLiveInput(t *testing.T) {
 			sdk.UpdateUserMessage(sdk.ImageBlock("aW1hZ2U=", "image/png")),
 		})
 	assertSessionUpdates(t,
-		replay.translate(output.NewAssistantMessageEvent(0, "assistant", "replayed reply"), caps),
+		replay.translate(evt.NewAssistantMessageEvent(0, "assistant", "replayed reply"), caps),
 		[]sdk.SessionUpdate{sdk.UpdateAgentMessageText("replayed reply")})
 	assertSessionUpdates(t,
-		replay.translate(output.NewAssistantMessageEvent(0, "assistant", ""), caps), nil)
-	assertSessionUpdates(t, replay.translate(output.NewReplayFinishedEvent(), caps), nil)
+		replay.translate(evt.NewAssistantMessageEvent(0, "assistant", ""), caps), nil)
+	assertSessionUpdates(t, replay.translate(evt.NewReplayFinishedEvent(), caps), nil)
 	assertSessionUpdates(t,
-		replay.translate(output.NewUserInputEvent("live prompt", "", nil), caps), nil)
+		replay.translate(evt.NewUserInputEvent("live prompt", "", nil), caps), nil)
 	assertSessionUpdates(t,
-		replay.translate(output.NewAssistantMessageEvent(0, "assistant", "live reply"), caps), nil)
+		replay.translate(evt.NewAssistantMessageEvent(0, "assistant", "live reply"), caps), nil)
 }
 
 func TestEventTranslationUsage(t *testing.T) {
@@ -123,45 +123,45 @@ func TestEventTranslationUsage(t *testing.T) {
 
 	tests := []struct {
 		name     string
-		prepare  []output.Event
-		finished output.ModelCallFinishedParams
+		prepare  []evt.Event
+		finished evt.ModelCallFinishedParams
 		want     []sdk.SessionUpdate
 	}{
 		{
 			name:     "no budget",
-			finished: output.ModelCallFinishedParams{PromptTokens: 999},
+			finished: evt.ModelCallFinishedParams{PromptTokens: 999},
 		},
 		{
 			name: "byte budget ignored",
-			prepare: []output.Event{
-				output.NewContextBudgetEvent("project", 1, 10, 20, false),
+			prepare: []evt.Event{evt.
+				NewContextBudgetEvent("project", 1, 10, 20, false),
 			},
-			finished: output.ModelCallFinishedParams{PromptTokens: 999},
+			finished: evt.ModelCallFinishedParams{PromptTokens: 999},
 		},
 		{
 			name: "window alias does not become used tokens",
-			prepare: []output.Event{
-				output.NewContextDiagnosticsEvent(output.ContextDiagnosticsEvent{
+			prepare: []evt.Event{evt.
+				NewContextDiagnosticsEvent(evt.ContextDiagnosticsEvent{
 					Kind: "budget", ContextTokens: 1000, PromptTokens: 120, ContextWindow: 1000,
 				}),
 			},
-			finished: output.ModelCallFinishedParams{PromptTokens: 120},
+			finished: evt.ModelCallFinishedParams{PromptTokens: 120},
 			want:     usage(120, 1000),
 		},
 		{
 			name: "provider prompt tokens preferred",
-			prepare: []output.Event{
-				output.NewContextDiagnosticsEvent(output.ContextDiagnosticsEvent{
+			prepare: []evt.Event{evt.
+				NewContextDiagnosticsEvent(evt.ContextDiagnosticsEvent{
 					Kind: "budget", ContextTokens: 1000, PromptTokens: 120, ContextWindow: 1000,
 				}),
 			},
-			finished: output.ModelCallFinishedParams{PromptTokens: 250},
+			finished: evt.ModelCallFinishedParams{PromptTokens: 250},
 			want:     usage(250, 1000),
 		},
 		{
 			name: "budget prompt tokens fallback",
-			prepare: []output.Event{
-				output.NewContextDiagnosticsEvent(output.ContextDiagnosticsEvent{
+			prepare: []evt.Event{evt.
+				NewContextDiagnosticsEvent(evt.ContextDiagnosticsEvent{
 					Kind: "budget", PromptTokens: 400, ContextWindow: 1000,
 				}),
 			},
@@ -169,34 +169,34 @@ func TestEventTranslationUsage(t *testing.T) {
 		},
 		{
 			name: "zero used without positive prompt tokens",
-			prepare: []output.Event{
-				output.NewContextDiagnosticsEvent(output.ContextDiagnosticsEvent{
+			prepare: []evt.Event{evt.
+				NewContextDiagnosticsEvent(evt.ContextDiagnosticsEvent{
 					Kind: "budget", ContextTokens: 733, PromptTokens: -5, ContextWindow: 1000,
 				}),
 			},
-			finished: output.ModelCallFinishedParams{PromptTokens: -1},
+			finished: evt.ModelCallFinishedParams{PromptTokens: -1},
 			want:     usage(0, 1000),
 		},
 		{
 			name: "missing window",
-			prepare: []output.Event{
-				output.NewContextDiagnosticsEvent(output.ContextDiagnosticsEvent{
+			prepare: []evt.Event{evt.
+				NewContextDiagnosticsEvent(evt.ContextDiagnosticsEvent{
 					Kind: "budget", ContextTokens: 300, PromptTokens: 400,
 				}),
 			},
-			finished: output.ModelCallFinishedParams{PromptTokens: 999},
+			finished: evt.ModelCallFinishedParams{PromptTokens: 999},
 		},
 		{
 			name: "zero budget ignored",
-			prepare: []output.Event{
-				output.NewContextDiagnosticsEvent(output.ContextDiagnosticsEvent{Kind: "budget"}),
+			prepare: []evt.Event{evt.
+				NewContextDiagnosticsEvent(evt.ContextDiagnosticsEvent{Kind: "budget"}),
 			},
-			finished: output.ModelCallFinishedParams{PromptTokens: 999},
+			finished: evt.ModelCallFinishedParams{PromptTokens: 999},
 		},
 		{
 			name: "session loaded uses prompt tokens and window",
-			prepare: []output.Event{
-				output.NewContextDiagnosticsEvent(output.ContextDiagnosticsEvent{
+			prepare: []evt.Event{evt.
+				NewContextDiagnosticsEvent(evt.ContextDiagnosticsEvent{
 					Kind: "session_loaded", ContextTokens: 8192, PromptTokens: 200, ContextWindow: 8192,
 				}),
 			},
@@ -204,20 +204,20 @@ func TestEventTranslationUsage(t *testing.T) {
 		},
 		{
 			name: "session loaded window alias only ignored",
-			prepare: []output.Event{
-				output.NewContextDiagnosticsEvent(output.ContextDiagnosticsEvent{
+			prepare: []evt.Event{evt.
+				NewContextDiagnosticsEvent(evt.ContextDiagnosticsEvent{
 					Kind: "session_loaded", ContextTokens: 8192,
 				}),
 			},
-			finished: output.ModelCallFinishedParams{PromptTokens: 999},
+			finished: evt.ModelCallFinishedParams{PromptTokens: 999},
 		},
 		{
 			name: "later byte budget keeps latest token budget",
-			prepare: []output.Event{
-				output.NewContextDiagnosticsEvent(output.ContextDiagnosticsEvent{
+			prepare: []evt.Event{evt.
+				NewContextDiagnosticsEvent(evt.ContextDiagnosticsEvent{
 					Kind: "budget", PromptTokens: 400, ContextWindow: 1000,
-				}),
-				output.NewContextBudgetEvent("project", 2, 10, 20, false),
+				}), evt.
+				NewContextBudgetEvent("project", 2, 10, 20, false),
 			},
 			want: usage(400, 1000),
 		},
@@ -229,20 +229,20 @@ func TestEventTranslationUsage(t *testing.T) {
 			for _, ev := range tt.prepare {
 				assertSessionUpdates(t, tr.translate(ev, caps), nil)
 			}
-			finished := output.NewModelCallFinishedEvent(tt.finished)
+			finished := evt.NewModelCallFinishedEvent(tt.finished)
 			assertSessionUpdates(t, tr.translate(finished, caps), tt.want)
 		})
 	}
 
 	t.Run("model call cadence", func(t *testing.T) {
 		var tr eventTranslation
-		budget := output.NewContextDiagnosticsEvent(output.ContextDiagnosticsEvent{
+		budget := evt.NewContextDiagnosticsEvent(evt.ContextDiagnosticsEvent{
 			Kind: "budget", PromptTokens: 120, ContextWindow: 1000,
 		})
 		assertSessionUpdates(t, tr.translate(budget, caps), nil)
 		want := usage(120, 1000)
-		assertSessionUpdates(t, tr.translate(output.NewModelCallFinishedEvent(output.ModelCallFinishedParams{}), caps), want)
-		assertSessionUpdates(t, tr.translate(output.NewModelCallFinishedEvent(output.ModelCallFinishedParams{}), caps), want)
+		assertSessionUpdates(t, tr.translate(evt.NewModelCallFinishedEvent(evt.ModelCallFinishedParams{}), caps), want)
+		assertSessionUpdates(t, tr.translate(evt.NewModelCallFinishedEvent(evt.ModelCallFinishedParams{}), caps), want)
 	})
 }
 
@@ -291,16 +291,16 @@ func TestEventTranslationCompactionStandard(t *testing.T) {
 			wantSum    bool
 		}{
 			{name: "completed", severity: "warning", wantStatus: sdk.CompactionStatusCompleted, wantSum: true},
-			{name: "failed", severity: "skipped", result: output.CompactionResultFailed, wantStatus: sdk.CompactionStatusFailed},
+			{name: "failed", severity: "skipped", result: evt.CompactionResultFailed, wantStatus: sdk.CompactionStatusFailed},
 			{name: "cancelled", severity: "skipped", wantStatus: sdk.CompactionStatusCancelled},
 		}
 		for _, tt := range tests {
 			t.Run(tt.name, func(t *testing.T) {
 				var tr eventTranslation
-				payload := output.ContextDiagnosticsEvent{
+				payload := evt.ContextDiagnosticsEvent{
 					Kind: "compaction", Severity: tt.severity, CompactionResult: tt.result, SummaryPreview: "preview",
 				}
-				got := tr.translate(output.NewContextDiagnosticsEvent(payload), caps)
+				got := tr.translate(evt.NewContextDiagnosticsEvent(payload), caps)
 				wantLen := 1
 				if tt.wantSum {
 					wantLen = 2
@@ -345,8 +345,8 @@ func TestEventTranslationCompactionToolFallback(t *testing.T) {
 		assertSessionUpdates(t, tr.translate(start, caps), []sdk.SessionUpdate{sdk.StartToolCall("compaction-2", compactionToolTitle,
 			sdk.WithStartKind(sdk.ToolKindOther),
 			sdk.WithStartStatus(sdk.ToolCallStatusInProgress))})
-		failed := output.NewContextDiagnosticsEvent(output.ContextDiagnosticsEvent{
-			Kind: "compaction", Severity: "skipped", CompactionResult: output.CompactionResultFailed,
+		failed := evt.NewContextDiagnosticsEvent(evt.ContextDiagnosticsEvent{
+			Kind: "compaction", Severity: "skipped", CompactionResult: evt.CompactionResultFailed,
 		})
 		wantFailed := []sdk.SessionUpdate{sdk.UpdateToolCall("compaction-2",
 			sdk.WithUpdateStatus(sdk.ToolCallStatusFailed),
@@ -385,7 +385,7 @@ func TestEventTranslationCompactionToolFallback(t *testing.T) {
 
 func TestEventTranslationMCPStatusFailures(t *testing.T) {
 	t.Parallel()
-	event := output.NewMCPStatusEvent(true, map[string]output.MCPServerState{
+	event := evt.NewMCPStatusEvent(true, map[string]evt.MCPServerState{
 		"beta":    {State: mcpStateUnavailable, Transport: "http", Error: "boom secret-token-123"},
 		"alpha":   {State: mcpStateFailed, Transport: "stdio", Error: "connect secret=abc123"},
 		"gamma":   {State: "connected", Transport: "stdio"},
@@ -421,13 +421,13 @@ func TestEventTranslationMCPStatusFailures(t *testing.T) {
 
 	t.Run("no failures", func(t *testing.T) {
 		var tr eventTranslation
-		healthy := output.NewMCPStatusEvent(true, map[string]output.MCPServerState{
+		healthy := evt.NewMCPStatusEvent(true, map[string]evt.MCPServerState{
 			"alpha": {State: "connected"},
 			"beta":  {State: "connecting"},
 		}, nil)
 		assertSessionUpdates(t, tr.translate(healthy, clientCapabilities{notices: true}), nil)
-		assertSessionUpdates(t, tr.translate(output.NewMCPStatusEvent(true, nil, nil), clientCapabilities{notices: true}), nil)
-		assertSessionUpdates(t, tr.translate(output.Event{Type: output.EventTypeMCPStatus, Payload: "wrong"}, clientCapabilities{}), nil)
+		assertSessionUpdates(t, tr.translate(evt.NewMCPStatusEvent(true, nil, nil), clientCapabilities{notices: true}), nil)
+		assertSessionUpdates(t, tr.translate(evt.Event{Type: evt.EventTypeMCPStatus, Payload: "wrong"}, clientCapabilities{}), nil)
 	})
 }
 
@@ -449,25 +449,24 @@ func TestEventTranslationQuietAndUnmapped(t *testing.T) {
 	caps := clientCapabilities{compaction: true, notices: true}
 	var tr eventTranslation
 
-	unmapped := []output.Event{
-		output.NewRunStartedEvent("interactive", "model", "", 0, 0),
-		output.NewToolCallStartedEvent(1, "read", "call-1", nil),
-		output.NewConversationStateEvent("idle", false, 0, false),
-		output.NewStopReasonEvent(1, "complete", nil),
-		output.NewReplayStartedEvent(),
-		output.NewReplayFinishedEvent(),
-		{Type: output.EventTypeModelCallFinished, Payload: "wrong"},
-		{Type: output.EventTypeUserInput, Payload: "wrong"},
+	unmapped := []evt.Event{evt.
+		NewRunStartedEvent("interactive", "model", "", 0, 0), evt.
+		NewToolCallStartedEvent(1, "read", "call-1", nil), evt.
+		NewConversationStateEvent("idle", false, 0, false), evt.
+		NewStopReasonEvent(1, "complete", nil), evt.
+		NewReplayStartedEvent(), evt.
+		NewReplayFinishedEvent(), {Type: evt.EventTypeModelCallFinished, Payload: "wrong"},
+		{Type: evt.EventTypeUserInput, Payload: "wrong"},
 	}
 	for _, ev := range unmapped {
 		assertSessionUpdates(t, tr.translate(ev, caps), nil)
 	}
 
-	scopedBudget := output.WithAgentScope(
-		output.NewContextDiagnosticsEvent(output.ContextDiagnosticsEvent{
+	scopedBudget := evt.WithAgentScope(evt.
+		NewContextDiagnosticsEvent(evt.ContextDiagnosticsEvent{
 			Kind: "budget", PromptTokens: 400, ContextWindow: 1000,
 		}), "child-1")
 	assertSessionUpdates(t, tr.translate(scopedBudget, caps), nil)
-	assertSessionUpdates(t, tr.translate(
-		output.NewModelCallFinishedEvent(output.ModelCallFinishedParams{PromptTokens: 400}), caps), nil)
+	assertSessionUpdates(t, tr.translate(evt.
+		NewModelCallFinishedEvent(evt.ModelCallFinishedParams{PromptTokens: 400}), caps), nil)
 }

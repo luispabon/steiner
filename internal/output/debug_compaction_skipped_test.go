@@ -3,17 +3,19 @@ package output
 import (
 	"strings"
 	"testing"
+
+	"github.com/luispabon/steiner/internal/evt"
 )
 
 func TestFormatCompactionSkippedSummary(t *testing.T) {
-	skipped := ContextDiagnosticsEvent{
+	skipped := evt.ContextDiagnosticsEvent{
 		Kind:     "compaction",
 		Scope:    "conversation",
 		Turn:     3,
 		Severity: "skipped",
 		Notes:    []string{"compaction skipped: no stage applied"},
 	}
-	applied := ContextDiagnosticsEvent{
+	applied := evt.ContextDiagnosticsEvent{
 		Kind:               "compaction",
 		Scope:              "conversation",
 		Turn:               3,
@@ -23,7 +25,7 @@ func TestFormatCompactionSkippedSummary(t *testing.T) {
 
 	tests := []struct {
 		name        string
-		payload     ContextDiagnosticsEvent
+		payload     evt.ContextDiagnosticsEvent
 		wantPrefix  string
 		wantContain []string
 		wantAbsent  []string

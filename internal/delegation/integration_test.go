@@ -8,7 +8,7 @@ import (
 
 	"github.com/luispabon/steiner/internal/agent"
 	"github.com/luispabon/steiner/internal/config"
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/prompt"
 	"github.com/luispabon/steiner/internal/provider"
 	"github.com/luispabon/steiner/internal/tool"
@@ -49,10 +49,10 @@ func (f *fakeProvider) SupportsUsageStats() bool { return false }
 
 // collectingSink collects emitted events for assertions.
 type collectingSink struct {
-	events []output.Event
+	events []evt.Event
 }
 
-func (c *collectingSink) Emit(e output.Event) {
+func (c *collectingSink) Emit(e evt.Event) {
 	c.events = append(c.events, e)
 }
 
@@ -76,8 +76,8 @@ func (r *scopedEventRunner) Run(_ context.Context, req agent.RunRequest) (agent.
 		return agent.RunState{}, fmt.Errorf("events sink missing")
 	}
 
-	req.Events.Emit(output.NewModelCallStartedEvent(r.calls, "child-model", 1))
-	req.Events.Emit(output.NewAssistantMessageEvent(r.calls, string(agent.MessageRoleAssistant), fmt.Sprintf("child turn %d", r.calls)))
+	req.Events.Emit(evt.NewModelCallStartedEvent(r.calls, "child-model", 1))
+	req.Events.Emit(evt.NewAssistantMessageEvent(r.calls, string(agent.MessageRoleAssistant), fmt.Sprintf("child turn %d", r.calls)))
 	return agent.RunState{
 		Conversation: []agent.Message{{Role: agent.MessageRoleAssistant, Content: "done"}},
 		TurnCount:    1,
@@ -109,7 +109,7 @@ func testChildRegistries(parent *tool.Registry) (*tool.Registry, *tool.Registry)
 
 // testChildRunRequest is a test helper that builds a child run request with the
 // common defaults shared across delegation tests.
-func testChildRunRequest(spec Spec, prov provider.Provider, visibleReg, execReg *tool.Registry, limits agent.Limits, sink output.EventSink) agent.RunRequest {
+func testChildRunRequest(spec Spec, prov provider.Provider, visibleReg, execReg *tool.Registry, limits agent.Limits, sink evt.EventSink) agent.RunRequest {
 	return buildChildRunRequest(childRunRequestParams{
 		WorkDir:            "/tmp/work",
 		AgentID:            spec.AgentID,
@@ -149,7 +149,7 @@ func TestBasicResult(t *testing.T) {
 
 	spec := makeSpec("agent-1", 1000)
 	agentLimits := agent.Limits{MaxTurns: 5, MaxTokens: 0}
-	sink := output.NoopSink{}
+	sink := evt.NoopSink{}
 	visibleReg, execReg := testChildRegistries(tool.NewRegistry())
 	req := testChildRunRequest(spec, prov, visibleReg, execReg, agentLimits, sink)
 
@@ -207,10 +207,10 @@ func TestDelegationEvents(t *testing.T) {
 
 	var hasStarted, hasComplete bool
 	for _, ev := range sink.events {
-		if ev.Type == output.EventTypeDelegationStarted {
+		if ev.Type == evt.EventTypeDelegationStarted {
 			hasStarted = true
 		}
-		if ev.Type == output.EventTypeDelegationComplete {
+		if ev.Type == evt.EventTypeDelegationComplete {
 			hasComplete = true
 		}
 	}
@@ -247,11 +247,11 @@ func TestChildEventsAreScopedWhileLifecycleEventsStayTopLevel(t *testing.T) {
 
 	for _, ev := range sink.events {
 		switch ev.Type {
-		case output.EventTypeDelegationStarted, output.EventTypeDelegationComplete:
+		case evt.EventTypeDelegationStarted, evt.EventTypeDelegationComplete:
 			if ev.Scope.AgentID != "" {
 				t.Fatalf("%s scope = %q, want empty", ev.Type, ev.Scope.AgentID)
 			}
-		case output.EventTypeAssistantMessage:
+		case evt.EventTypeAssistantMessage:
 			if ev.Scope.AgentID != spec.AgentID {
 				t.Fatalf("%s scope = %q, want %q", ev.Type, ev.Scope.AgentID, spec.AgentID)
 			}
@@ -303,7 +303,7 @@ func TestInitialRunnerErrorReturnsStructuredFailure(t *testing.T) {
 	}
 	var sawFailedEvent bool
 	for _, ev := range sink.events {
-		if ev.Type == output.EventTypeDelegationFailed {
+		if ev.Type == evt.EventTypeDelegationFailed {
 			if ev.Scope.AgentID != "" {
 				t.Fatalf("DelegationFailed scope = %q, want empty", ev.Scope.AgentID)
 			}
@@ -333,7 +333,7 @@ func TestLocalRetentionKeepsFullOutput(t *testing.T) {
 	}
 
 	agentLimits := agent.Limits{MaxTurns: 5, MaxTokens: 0}
-	sink := output.NoopSink{}
+	sink := evt.NoopSink{}
 	visibleReg, execReg := testChildRegistries(tool.NewRegistry())
 	req := testChildRunRequest(spec, prov, visibleReg, execReg, agentLimits, sink)
 
@@ -373,14 +373,14 @@ func TestLocalRetentionKeepsLongOutput(t *testing.T) {
 	}
 
 	visibleReg, execReg := testChildRegistries(tool.NewRegistry())
-	req := testChildRunRequest(spec, prov, visibleReg, execReg, agent.Limits{MaxTurns: 5, MaxTokens: 0}, output.NoopSink{})
+	req := testChildRunRequest(spec, prov, visibleReg, execReg, agent.Limits{MaxTurns: 5, MaxTokens: 0}, evt.NoopSink{})
 	runner := &presetRunner{states: []agent.RunState{{
 		TurnCount:    1,
 		StopReason:   agent.StopReasonComplete,
 		Conversation: []agent.Message{{Role: agent.MessageRoleAssistant, Content: outputText}},
 	}}}
 
-	result, _, _, err := SpawnDelegate(context.Background(), spec, req, runner, output.NoopSink{}, nil)
+	result, _, _, err := SpawnDelegate(context.Background(), spec, req, runner, evt.NoopSink{}, nil)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -423,7 +423,7 @@ func TestChildToolSurfaceAllowsToolsAndRejectsDelegate(t *testing.T) {
 
 	spec := makeSpec("agent-6", 1000)
 	visibleReg, execReg := buildChildRegistries(parentReg, []string{"helper"})
-	req := testChildRunRequest(spec, &fakeProvider{responses: []provider.ChatResponse{{Message: provider.Message{Content: "done"}, FinishReason: "stop"}}}, visibleReg, execReg, agent.Limits{MaxTurns: 5, MaxTokens: 0}, output.NoopSink{})
+	req := testChildRunRequest(spec, &fakeProvider{responses: []provider.ChatResponse{{Message: provider.Message{Content: "done"}, FinishReason: "stop"}}}, visibleReg, execReg, agent.Limits{MaxTurns: 5, MaxTokens: 0}, evt.NoopSink{})
 
 	if len(req.Tools) != 1 {
 		t.Fatalf("Tools length = %d, want 1", len(req.Tools))
@@ -484,7 +484,7 @@ func TestParentContextIsolation(t *testing.T) {
 		Provider:    childProv,
 		ParentReg:   parentReg,
 		SubAgentCfg: config.SubAgentConfig{Enabled: true, MaxTurns: 5, MaxTokens: 10000, MaxFollowUps: 100},
-		Events:      output.NoopSink{},
+		Events:      evt.NoopSink{},
 		WorkDir:     "/tmp/work",
 	}
 
@@ -663,7 +663,7 @@ func TestResultReasonEmptyOnComplete(t *testing.T) {
 
 	spec := makeSpec("summary-populated-agent", 10000)
 	agentLimits := agent.Limits{MaxTurns: 5, MaxTokens: 0}
-	sink := output.NoopSink{}
+	sink := evt.NoopSink{}
 	visibleReg, execReg := testChildRegistries(tool.NewRegistry())
 	req := testChildRunRequest(spec, prov, visibleReg, execReg, agentLimits, sink)
 
@@ -795,7 +795,7 @@ func TestCancelledDelegateWithOutputReturnsPartial(t *testing.T) {
 
 	var sawComplete bool
 	for _, ev := range sink.events {
-		if ev.Type == output.EventTypeDelegationComplete {
+		if ev.Type == evt.EventTypeDelegationComplete {
 			sawComplete = true
 		}
 	}
@@ -912,7 +912,7 @@ func TestCrossTurnSessionStorePreservesSessions(t *testing.T) {
 			MaxTurns:     3,
 			MaxFollowUps: 100,
 		},
-		Events: output.NoopSink{},
+		Events: evt.NoopSink{},
 	})
 
 	result, err := handler(context.Background(), map[string]any{
@@ -956,7 +956,7 @@ func TestBuildChildRunDerivesChildVisionCapabilities(t *testing.T) {
 		Provider:    &fakeProvider{},
 		ParentReg:   tool.NewRegistry(),
 		SubAgentCfg: config.SubAgentConfig{Enabled: true, MaxTurns: 5, MaxTokens: 10000, MaxFollowUps: 100},
-		Events:      output.NoopSink{},
+		Events:      evt.NoopSink{},
 		WorkDir:     "/tmp/work",
 	}
 	override := ChildBootstrapOverrides{

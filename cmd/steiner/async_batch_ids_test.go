@@ -4,7 +4,7 @@ import (
 	"regexp"
 	"testing"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/provider"
 )
 
@@ -23,9 +23,9 @@ func TestNamedGroupsAcceptedWhenProviderRepeatsOrOmitsCallIDs(t *testing.T) {
 	recvStartedSet(t, prov, "one", "two", "three")
 	waitRuns(t, h.session)
 
-	accepted := map[string]output.DelegationAcceptedEvent{}
+	accepted := map[string]evt.DelegationAcceptedEvent{}
 	for _, event := range h.events.snapshot() {
-		if payload, ok := event.Payload.(output.DelegationAcceptedEvent); ok {
+		if payload, ok := event.Payload.(evt.DelegationAcceptedEvent); ok {
 			accepted[payload.Group] = payload
 		}
 	}

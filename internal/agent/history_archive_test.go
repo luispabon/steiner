@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/prompt"
 	"github.com/luispabon/steiner/internal/provider"
 )
@@ -124,12 +124,12 @@ func assertSummaryBodyRequest(t *testing.T, conversation []Message, wantBody, wa
 // warning of kind compact with the given message.
 func assertSingleCompactWarning(t *testing.T, rec *eventRecorder, want string) {
 	t.Helper()
-	var warnings []output.ConversationWarningEvent
+	var warnings []evt.ConversationWarningEvent
 	for _, event := range rec.snapshot() {
-		if event.Type != output.EventTypeConversationWarning {
+		if event.Type != evt.EventTypeConversationWarning {
 			continue
 		}
-		payload, ok := event.Payload.(output.ConversationWarningEvent)
+		payload, ok := event.Payload.(evt.ConversationWarningEvent)
 		if !ok {
 			t.Fatalf("warning payload = %T, want output.ConversationWarningEvent", event.Payload)
 		}
@@ -138,7 +138,7 @@ func assertSingleCompactWarning(t *testing.T, rec *eventRecorder, want string) {
 	if len(warnings) != 1 {
 		t.Fatalf("conversation warnings = %+v, want exactly one", warnings)
 	}
-	if got, want := warnings[0].Kind, output.ConversationWarningKindCompact; got != want {
+	if got, want := warnings[0].Kind, evt.ConversationWarningKindCompact; got != want {
 		t.Errorf("warning kind = %q, want %q", got, want)
 	}
 	if got := warnings[0].Message; got != want {
@@ -440,7 +440,7 @@ func TestHistoryArchiveEmptyNoteAppliesWithoutNoteOrAppend(t *testing.T) {
 		t.Errorf("Append calls = %d, want 0", len(archive.appends))
 	}
 	for _, event := range rec.snapshot() {
-		if event.Type == output.EventTypeConversationWarning {
+		if event.Type == evt.EventTypeConversationWarning {
 			t.Errorf("unexpected warning event: %+v", event.Payload)
 		}
 	}

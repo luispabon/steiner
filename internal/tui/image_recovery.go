@@ -12,7 +12,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/luispabon/steiner/internal/agent"
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 )
 
 // imageRecoveryBatch keeps one quarantined delivery's attempt identity with the
@@ -21,7 +21,7 @@ import (
 // offers it.
 type imageRecoveryBatch struct {
 	attemptID string
-	records   []output.ImageDeliveryRecord
+	records   []evt.ImageDeliveryRecord
 	restored  map[string]struct{}
 }
 
@@ -32,7 +32,7 @@ func (b imageRecoveryBatch) isRestored(recordID string) bool {
 
 // applyImageDeliveryFailedEvent stores the recoverable records and shows one
 // notice. A repeated attempt is ignored so the notice never duplicates.
-func (m *Model) applyImageDeliveryFailedEvent(payload output.ImageDeliveryFailedEvent) {
+func (m *Model) applyImageDeliveryFailedEvent(payload evt.ImageDeliveryFailedEvent) {
 	records := recoverableImageRecoveryRecords(payload.Records)
 	if len(records) == 0 {
 		return
@@ -62,8 +62,8 @@ func (m *Model) hasImageRecoveryAttempt(attemptID string) bool {
 	return false
 }
 
-func recoverableImageRecoveryRecords(records []output.ImageDeliveryRecord) []output.ImageDeliveryRecord {
-	out := make([]output.ImageDeliveryRecord, 0, len(records))
+func recoverableImageRecoveryRecords(records []evt.ImageDeliveryRecord) []evt.ImageDeliveryRecord {
+	out := make([]evt.ImageDeliveryRecord, 0, len(records))
 	for _, record := range records {
 		switch record.Status {
 		case string(agent.ImageRecoveryFailed), string(agent.ImageRecoveryDeliveryUnconfirmed):
@@ -73,7 +73,7 @@ func recoverableImageRecoveryRecords(records []output.ImageDeliveryRecord) []out
 	return out
 }
 
-func imageRecoveryImageIDs(records []output.ImageDeliveryRecord) []string {
+func imageRecoveryImageIDs(records []evt.ImageDeliveryRecord) []string {
 	seen := make(map[string]struct{})
 	var ids []string
 	for _, record := range records {
@@ -92,8 +92,8 @@ func imageRecoveryImageIDs(records []output.ImageDeliveryRecord) []string {
 }
 
 // imageRecoveryRecords returns the records /image-retry can still offer.
-func (m *Model) imageRecoveryRecords() []output.ImageDeliveryRecord {
-	var records []output.ImageDeliveryRecord
+func (m *Model) imageRecoveryRecords() []evt.ImageDeliveryRecord {
+	var records []evt.ImageDeliveryRecord
 	for _, batch := range m.imageRecoveries {
 		for _, record := range batch.records {
 			if batch.isRestored(record.ID) {
@@ -107,8 +107,8 @@ func (m *Model) imageRecoveryRecords() []output.ImageDeliveryRecord {
 
 // allImageRecoveryRecords returns every stored record, restored or not, for
 // image IDs whose store files history still references.
-func (m *Model) allImageRecoveryRecords() []output.ImageDeliveryRecord {
-	var records []output.ImageDeliveryRecord
+func (m *Model) allImageRecoveryRecords() []evt.ImageDeliveryRecord {
+	var records []evt.ImageDeliveryRecord
 	for _, batch := range m.imageRecoveries {
 		records = append(records, batch.records...)
 	}
@@ -181,16 +181,16 @@ func (m *Model) historyOwnedImageIDs() map[string]struct{} {
 
 // selectImageRecovery picks the 1-based record named by arg, defaulting to the
 // most recent record when arg is empty.
-func (m *Model) selectImageRecovery(arg string) (output.ImageDeliveryRecord, error) {
+func (m *Model) selectImageRecovery(arg string) (evt.ImageDeliveryRecord, error) {
 	records := m.imageRecoveryRecords()
 	if len(records) == 0 {
-		return output.ImageDeliveryRecord{}, errors.New("no failed image deliveries to retry")
+		return evt.ImageDeliveryRecord{}, errors.New("no failed image deliveries to retry")
 	}
 	index := len(records) - 1
 	if arg != "" {
 		n, err := strconv.Atoi(arg)
 		if err != nil || n < 1 || n > len(records) {
-			return output.ImageDeliveryRecord{}, fmt.Errorf("index %q is out of range 1-%d", arg, len(records))
+			return evt.ImageDeliveryRecord{}, fmt.Errorf("index %q is out of range 1-%d", arg, len(records))
 		}
 		index = n - 1
 	}
@@ -249,7 +249,7 @@ func (m *Model) reportImageRetryError(err error) {
 // resolveImageRecoveryImages loads every referenced file from the session-bound
 // image store. It returns no partial result, so a missing file leaves the
 // composer untouched.
-func (m *Model) resolveImageRecoveryImages(record output.ImageDeliveryRecord) ([]agent.ImageBlock, error) {
+func (m *Model) resolveImageRecoveryImages(record evt.ImageDeliveryRecord) ([]agent.ImageBlock, error) {
 	if m.imageStore == nil {
 		return nil, errors.New("no image store is configured")
 	}
@@ -269,7 +269,7 @@ func (m *Model) resolveImageRecoveryImages(record output.ImageDeliveryRecord) ([
 
 // resolveImageRecoveryImage loads one referenced file from the session-bound
 // image store.
-func (m *Model) resolveImageRecoveryImage(image output.ImageDeliveryRef) (agent.ImageBlock, error) {
+func (m *Model) resolveImageRecoveryImage(image evt.ImageDeliveryRef) (agent.ImageBlock, error) {
 	if image.ID == "" {
 		return agent.ImageBlock{}, errors.New("recovery image has no ID")
 	}

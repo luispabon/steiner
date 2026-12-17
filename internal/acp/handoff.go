@@ -13,8 +13,8 @@ import (
 	sdk "github.com/caelis-labs/acp-go-sdk"
 
 	"github.com/luispabon/steiner/internal/agent"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/interactive"
-	"github.com/luispabon/steiner/internal/output"
 )
 
 const (
@@ -109,19 +109,19 @@ func newHandoffBridge(opts handoffBridgeOptions) *handoffBridge {
 }
 
 // observe handles one unscoped session output event without blocking.
-func (b *handoffBridge) observe(ev output.Event) {
+func (b *handoffBridge) observe(ev evt.Event) {
 	if b == nil || ev.Scope.AgentID != "" {
 		return
 	}
 	switch ev.Type {
-	case output.EventTypeWorkflowHandoffRequested:
-		payload, ok := eventPayload[output.WorkflowHandoffEvent](ev.Payload)
+	case evt.EventTypeWorkflowHandoffRequested:
+		payload, ok := eventPayload[evt.WorkflowHandoffEvent](ev.Payload)
 		if !ok {
 			return
 		}
 		b.startRequest(payload)
-	case output.EventTypeStopReason:
-		payload, ok := eventPayload[output.StopReasonEvent](ev.Payload)
+	case evt.EventTypeStopReason:
+		payload, ok := eventPayload[evt.StopReasonEvent](ev.Payload)
 		if !ok || payload.Reason != handoffStopReason {
 			return
 		}
@@ -135,7 +135,7 @@ func (b *handoffBridge) busy() bool { return b != nil && b.busyFlag.Load() }
 // startRequest registers the operation before its goroutine runs so a cancel
 // that lands immediately still aborts the permission request and settlement. A
 // second request while one is active is answered with a detached dismiss.
-func (b *handoffBridge) startRequest(payload output.WorkflowHandoffEvent) {
+func (b *handoffBridge) startRequest(payload evt.WorkflowHandoffEvent) {
 	ctx, cancel := context.WithCancel(b.opts.Ctx)
 	op := &handoffOperation{cancel: cancel}
 	b.mu.Lock()
@@ -213,7 +213,7 @@ func (b *handoffBridge) wait() {
 	b.wg.Wait()
 }
 
-func (b *handoffBridge) handleRequest(ctx context.Context, op *handoffOperation, payload output.WorkflowHandoffEvent) {
+func (b *handoffBridge) handleRequest(ctx context.Context, op *handoffOperation, payload evt.WorkflowHandoffEvent) {
 	defer func() {
 		op.cancel()
 		b.mu.Lock()

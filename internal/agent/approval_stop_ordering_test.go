@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/prompt"
 	"github.com/luispabon/steiner/internal/provider"
 	"github.com/luispabon/steiner/internal/tool"
@@ -25,11 +25,11 @@ func TestRunnerStopReasonFollowsCancelledApprovalUnregistration(t *testing.T) {
 	requested := make(chan struct{})
 	var requestedOnce sync.Once
 
-	sink := output.SinkFunc(func(event output.Event) {
+	sink := evt.SinkFunc(func(event evt.Event) {
 		mu.Lock()
 		defer mu.Unlock()
 		types = append(types, event.Type)
-		if event.Type == output.EventTypeStopReason {
+		if event.Type == evt.EventTypeStopReason {
 			registeredAtStop = registered
 		}
 	})
@@ -128,7 +128,7 @@ func TestRunnerStopReasonFollowsCancelledApprovalUnregistration(t *testing.T) {
 	}
 	// The requested and denied events are not necessarily adjacent to the stop
 	// reason: the turn records the cancelled tool result in between.
-	wantOrder := []string{output.EventTypeApprovalRequested, output.EventTypeApprovalDenied, output.EventTypeStopReason}
+	wantOrder := []string{evt.EventTypeApprovalRequested, evt.EventTypeApprovalDenied, evt.EventTypeStopReason}
 	next := 0
 	for _, typ := range types {
 		if next < len(wantOrder) && typ == wantOrder[next] {

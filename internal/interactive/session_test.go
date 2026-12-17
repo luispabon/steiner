@@ -15,7 +15,7 @@ import (
 
 	"github.com/luispabon/steiner/internal/agent"
 	"github.com/luispabon/steiner/internal/config"
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/prompt"
 	"github.com/luispabon/steiner/internal/provider"
 	"github.com/luispabon/steiner/internal/session"
@@ -62,7 +62,7 @@ func testNewSession(t *testing.T, deps Dependencies) *Session {
 }
 
 // mustEventPayload extracts a typed payload from an event, failing the test if the type doesn't match.
-func mustEventPayload[T any](t *testing.T, ev output.Event) T {
+func mustEventPayload[T any](t *testing.T, ev evt.Event) T {
 	payload, ok := ev.Payload.(T)
 	if !ok {
 		t.Fatalf("event payload type = %T, want %T", ev.Payload, *new(T))
@@ -1051,9 +1051,9 @@ func TestSubmitPromptSavesSessionOnWorkflowHandoff(t *testing.T) {
 
 func TestSubmitPromptEmitsStopReasonOnError(t *testing.T) {
 	t.Parallel()
-	var events []output.Event
+	var events []evt.Event
 	s := testNewSession(t, Dependencies{
-		BaseEvents: output.SinkFunc(func(event output.Event) {
+		BaseEvents: evt.SinkFunc(func(event evt.Event) {
 			events = append(events, event)
 		}),
 		Runner: newRunExecutorFunc(func(_ context.Context, _ []agent.Message) (RunResult, error) {
@@ -1065,9 +1065,9 @@ func TestSubmitPromptEmitsStopReasonOnError(t *testing.T) {
 
 	var found bool
 	for _, event := range events {
-		if event.Type == output.EventTypeStopReason {
+		if event.Type == evt.EventTypeStopReason {
 			found = true
-			payload := mustEventPayload[output.StopReasonEvent](t, event)
+			payload := mustEventPayload[evt.StopReasonEvent](t, event)
 			if payload.Reason != "error" || payload.Error != "Error: run failed" {
 				t.Fatalf("stop reason = (%q, %q), want (error, Error: run failed)", payload.Reason, payload.Error)
 			}
@@ -1081,10 +1081,10 @@ func TestSubmitPromptEmitsStopReasonOnError(t *testing.T) {
 
 func TestSubmitPromptSavesSessionOnRunError(t *testing.T) {
 	t.Parallel()
-	var events []output.Event
+	var events []evt.Event
 	mockStore := newMockSessionStore()
 	s := testNewSession(t, Dependencies{
-		BaseEvents: output.SinkFunc(func(event output.Event) {
+		BaseEvents: evt.SinkFunc(func(event evt.Event) {
 			events = append(events, event)
 		}),
 		SessionStore: mockStore,
@@ -1117,9 +1117,9 @@ func TestSubmitPromptSavesSessionOnRunError(t *testing.T) {
 
 	var found bool
 	for _, event := range events {
-		if event.Type == output.EventTypeStopReason {
+		if event.Type == evt.EventTypeStopReason {
 			found = true
-			payload := mustEventPayload[output.StopReasonEvent](t, event)
+			payload := mustEventPayload[evt.StopReasonEvent](t, event)
 			if payload.Reason != "error" || payload.Error != "Error: boom" {
 				t.Fatalf("stop reason = (%q, %q), want (error, Error: boom)", payload.Reason, payload.Error)
 			}
@@ -1133,10 +1133,10 @@ func TestSubmitPromptSavesSessionOnRunError(t *testing.T) {
 
 func TestSubmitPromptRecordsHistory(t *testing.T) {
 	t.Parallel()
-	var events []output.Event
+	var events []evt.Event
 	recorded := ""
 	s := testNewSession(t, Dependencies{
-		BaseEvents: output.SinkFunc(func(event output.Event) {
+		BaseEvents: evt.SinkFunc(func(event evt.Event) {
 			events = append(events, event)
 		}),
 		Runner: newRunExecutorFunc(func(_ context.Context, conversation []agent.Message) (RunResult, error) {
@@ -1161,9 +1161,9 @@ func TestSubmitPromptRecordsHistory(t *testing.T) {
 
 	var foundHistory bool
 	for _, event := range events {
-		if event.Type == output.EventTypeHistoryLoaded {
+		if event.Type == evt.EventTypeHistoryLoaded {
 			foundHistory = true
-			payload := mustEventPayload[output.HistoryLoadedEvent](t, event)
+			payload := mustEventPayload[evt.HistoryLoadedEvent](t, event)
 			if len(payload.Prompts) != 2 || payload.Prompts[0] != "prev" || payload.Prompts[1] != "hello" {
 				t.Fatalf("history prompts = %v, want [prev hello]", payload.Prompts)
 			}
@@ -1212,10 +1212,10 @@ func TestSubmitPromptRecordsHistoryWhenRunFails(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			var events []output.Event
+			var events []evt.Event
 			var recorded []string
 			s := testNewSession(t, Dependencies{
-				BaseEvents: output.SinkFunc(func(event output.Event) {
+				BaseEvents: evt.SinkFunc(func(event evt.Event) {
 					events = append(events, event)
 				}),
 				Runner: newRunExecutorFunc(func(_ context.Context, _ []agent.Message) (RunResult, error) {
@@ -1237,7 +1237,7 @@ func TestSubmitPromptRecordsHistoryWhenRunFails(t *testing.T) {
 
 			var foundHistory bool
 			for _, event := range events {
-				if event.Type == output.EventTypeHistoryLoaded {
+				if event.Type == evt.EventTypeHistoryLoaded {
 					foundHistory = true
 					break
 				}
@@ -1251,10 +1251,10 @@ func TestSubmitPromptRecordsHistoryWhenRunFails(t *testing.T) {
 
 func TestHandleRecordPromptHistory(t *testing.T) {
 	t.Parallel()
-	var events []output.Event
+	var events []evt.Event
 	var recorded []string
 	s := testNewSession(t, Dependencies{
-		BaseEvents: output.SinkFunc(func(event output.Event) {
+		BaseEvents: evt.SinkFunc(func(event evt.Event) {
 			events = append(events, event)
 		}),
 		HistoryWriter: &recordingHistoryWriter{
@@ -1278,7 +1278,7 @@ func TestHandleRecordPromptHistory(t *testing.T) {
 
 	var foundHistory bool
 	for _, event := range events {
-		if event.Type == output.EventTypeHistoryLoaded {
+		if event.Type == evt.EventTypeHistoryLoaded {
 			foundHistory = true
 			break
 		}
@@ -1290,9 +1290,9 @@ func TestHandleRecordPromptHistory(t *testing.T) {
 
 func TestHandleRecordPromptHistoryEmitsWarningOnRecordError(t *testing.T) {
 	t.Parallel()
-	var events []output.Event
+	var events []evt.Event
 	s := testNewSession(t, Dependencies{
-		BaseEvents: output.SinkFunc(func(event output.Event) {
+		BaseEvents: evt.SinkFunc(func(event evt.Event) {
 			events = append(events, event)
 		}),
 		HistoryWriter: &recordingHistoryWriter{
@@ -1311,7 +1311,7 @@ func TestHandleRecordPromptHistoryEmitsWarningOnRecordError(t *testing.T) {
 
 	var foundWarning bool
 	for _, event := range events {
-		if output.ContextDiagnosticKind(event.Payload) == "session_health" && output.ContextDiagnosticSeverity(event.Payload) == "warning" {
+		if evt.ContextDiagnosticKind(event.Payload) == "session_health" && evt.ContextDiagnosticSeverity(event.Payload) == "warning" {
 			foundWarning = true
 			break
 		}
@@ -1506,9 +1506,9 @@ func TestSessionRunBlocksUntilRequestExit(t *testing.T) {
 
 func TestSessionRunLoadsHistory(t *testing.T) {
 	t.Parallel()
-	var events []output.Event
+	var events []evt.Event
 	s := testNewSession(t, Dependencies{
-		BaseEvents: output.SinkFunc(func(event output.Event) {
+		BaseEvents: evt.SinkFunc(func(event evt.Event) {
 			events = append(events, event)
 		}),
 		HistoryWriter: &recordingHistoryWriter{
@@ -1527,9 +1527,9 @@ func TestSessionRunLoadsHistory(t *testing.T) {
 
 	var found bool
 	for _, event := range events {
-		if event.Type == output.EventTypeHistoryLoaded {
+		if event.Type == evt.EventTypeHistoryLoaded {
 			found = true
-			payload := mustEventPayload[output.HistoryLoadedEvent](t, event)
+			payload := mustEventPayload[evt.HistoryLoadedEvent](t, event)
 			if len(payload.Prompts) != 2 || payload.Prompts[0] != "prompt-1" || payload.Prompts[1] != "prompt-2" {
 				t.Fatalf("history prompts = %v, want [prompt-1 prompt-2]", payload.Prompts)
 			}
@@ -1543,9 +1543,9 @@ func TestSessionRunLoadsHistory(t *testing.T) {
 
 func TestSessionRunEmitsWarningOnHistoryLoadError(t *testing.T) {
 	t.Parallel()
-	var events []output.Event
+	var events []evt.Event
 	s := testNewSession(t, Dependencies{
-		BaseEvents: output.SinkFunc(func(event output.Event) {
+		BaseEvents: evt.SinkFunc(func(event evt.Event) {
 			events = append(events, event)
 		}),
 		HistoryWriter: &recordingHistoryWriter{
@@ -1564,7 +1564,7 @@ func TestSessionRunEmitsWarningOnHistoryLoadError(t *testing.T) {
 
 	var found bool
 	for _, event := range events {
-		if output.ContextDiagnosticKind(event.Payload) == "session_health" && output.ContextDiagnosticSeverity(event.Payload) == "warning" {
+		if evt.ContextDiagnosticKind(event.Payload) == "session_health" && evt.ContextDiagnosticSeverity(event.Payload) == "warning" {
 			found = true
 			break
 		}
@@ -1576,9 +1576,9 @@ func TestSessionRunEmitsWarningOnHistoryLoadError(t *testing.T) {
 
 func TestSessionRunLoadsEmptyHistory(t *testing.T) {
 	t.Parallel()
-	var events []output.Event
+	var events []evt.Event
 	s := testNewSession(t, Dependencies{
-		BaseEvents: output.SinkFunc(func(event output.Event) {
+		BaseEvents: evt.SinkFunc(func(event evt.Event) {
 			events = append(events, event)
 		}),
 		HistoryWriter: &recordingHistoryWriter{
@@ -1597,9 +1597,9 @@ func TestSessionRunLoadsEmptyHistory(t *testing.T) {
 
 	var found bool
 	for _, event := range events {
-		if event.Type == output.EventTypeHistoryLoaded {
+		if event.Type == evt.EventTypeHistoryLoaded {
 			found = true
-			payload := mustEventPayload[output.HistoryLoadedEvent](t, event)
+			payload := mustEventPayload[evt.HistoryLoadedEvent](t, event)
 			if len(payload.Prompts) != 0 {
 				t.Fatalf("history prompts = %v, want empty", payload.Prompts)
 			}
@@ -1657,11 +1657,11 @@ func TestSwitchModelSuccess(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			var events []output.Event
+			var events []evt.Event
 			var recordedProvider, recordedModel string
 			recorded := 0
 			s := testNewSession(t, Dependencies{
-				BaseEvents: output.SinkFunc(func(event output.Event) {
+				BaseEvents: evt.SinkFunc(func(event evt.Event) {
 					events = append(events, event)
 				}),
 				RecordModelSwitch: func(providerAlias, modelID string) error {
@@ -1703,7 +1703,7 @@ func TestSwitchModelSuccess(t *testing.T) {
 			}
 
 			for _, event := range events {
-				if payload, ok := event.Payload.(output.ContextReportEvent); ok {
+				if payload, ok := event.Payload.(evt.ContextReportEvent); ok {
 					if strings.Contains(payload.Content, "failed") {
 						t.Fatalf("unexpected error event: %q", payload.Content)
 					}
@@ -1731,10 +1731,10 @@ func TestSwitchModelNilRecorder(t *testing.T) {
 
 func TestSwitchModelFailure(t *testing.T) {
 	t.Parallel()
-	var events []output.Event
+	var events []evt.Event
 	recorded := 0
 	s := testNewSession(t, Dependencies{
-		BaseEvents: output.SinkFunc(func(event output.Event) {
+		BaseEvents: evt.SinkFunc(func(event evt.Event) {
 			events = append(events, event)
 		}),
 		RecordModelSwitch: func(string, string) error {
@@ -1756,7 +1756,7 @@ func TestSwitchModelFailure(t *testing.T) {
 
 	var found bool
 	for _, event := range events {
-		if payload, ok := event.Payload.(output.ContextReportEvent); ok {
+		if payload, ok := event.Payload.(evt.ContextReportEvent); ok {
 			if strings.Contains(payload.Content, "failed") {
 				found = true
 				break
@@ -2141,7 +2141,7 @@ func TestSwitchProfileFailuresAreAtomic(t *testing.T) {
 		{name: "empty", switchName: "   "},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			var events []output.Event
+			var events []evt.Event
 			profiles := map[string]config.ModelProfile{
 				"default": {DefaultModel: "base"},
 			}
@@ -2149,7 +2149,7 @@ func TestSwitchProfileFailuresAreAtomic(t *testing.T) {
 				profiles[tt.profile] = config.ModelProfile{DefaultModel: "missing"}
 			}
 			s := testNewSession(t, Dependencies{
-				BaseEvents: output.SinkFunc(func(event output.Event) { events = append(events, event) }),
+				BaseEvents: evt.SinkFunc(func(event evt.Event) { events = append(events, event) }),
 				Config: config.Config{
 					Providers: map[string]config.ProviderConfig{"local": {}},
 					Models: config.ModelsConfig{
@@ -2175,7 +2175,7 @@ func TestSwitchProfileFailuresAreAtomic(t *testing.T) {
 			}
 			found := false
 			for _, event := range events {
-				if payload, ok := event.Payload.(output.ContextReportEvent); ok && strings.Contains(payload.Content, "Profile switch failed") {
+				if payload, ok := event.Payload.(evt.ContextReportEvent); ok && strings.Contains(payload.Content, "Profile switch failed") {
 					found = true
 				}
 			}
@@ -2394,7 +2394,7 @@ func (m *mockSessionStore) ReadHistory(id string) (string, error) {
 
 func TestLoadSessionReplacesConversation(t *testing.T) {
 	t.Parallel()
-	var events []output.Event
+	var events []evt.Event
 	mockStore := newMockSessionStore()
 
 	// Create a mock session with some lineage
@@ -2415,7 +2415,7 @@ func TestLoadSessionReplacesConversation(t *testing.T) {
 	mockStore.loadedSessions["test-session-id"] = mockSession
 
 	s := testNewSession(t, Dependencies{
-		BaseEvents:   output.SinkFunc(func(event output.Event) { events = append(events, event) }),
+		BaseEvents:   evt.SinkFunc(func(event evt.Event) { events = append(events, event) }),
 		SessionStore: mockStore,
 	})
 
@@ -2447,7 +2447,7 @@ func TestLoadSessionReplacesConversation(t *testing.T) {
 	// Verify events were emitted for the loaded message
 	var foundUserInputEvent bool
 	for _, event := range events {
-		if event.Type == output.EventTypeUserInput {
+		if event.Type == evt.EventTypeUserInput {
 			foundUserInputEvent = true
 			break
 		}
@@ -2611,7 +2611,7 @@ func TestLoadSessionRestoresMode(t *testing.T) {
 
 func TestLoadSessionRejectsUnknownMode(t *testing.T) {
 	t.Parallel()
-	var events []output.Event
+	var events []evt.Event
 	mockStore := newMockSessionStore()
 	mockStore.loadedSessions["bad-mode-session"] = session.Session{
 		ID:    "bad-mode-session",
@@ -2621,7 +2621,7 @@ func TestLoadSessionRejectsUnknownMode(t *testing.T) {
 	}
 
 	s := testNewSession(t, Dependencies{
-		BaseEvents:   output.SinkFunc(func(event output.Event) { events = append(events, event) }),
+		BaseEvents:   evt.SinkFunc(func(event evt.Event) { events = append(events, event) }),
 		SessionStore: mockStore,
 		Config: config.Config{
 			Modes: config.ModesConfig{Default: config.ExecutionModePlan},
@@ -2646,8 +2646,8 @@ func TestLoadSessionRejectsUnknownMode(t *testing.T) {
 	}
 	var foundReport bool
 	for _, event := range events {
-		if event.Type == output.EventTypeContextReport {
-			if payload, ok := event.Payload.(output.ContextReportEvent); ok &&
+		if event.Type == evt.EventTypeContextReport {
+			if payload, ok := event.Payload.(evt.ContextReportEvent); ok &&
 				strings.Contains(payload.Content, "load session failed") &&
 				strings.Contains(payload.Content, "unknown mode") {
 				foundReport = true
@@ -2663,7 +2663,7 @@ func TestLoadSessionPreservesAssistantToolCallMessagesForDisplay(t *testing.T) {
 	t.Parallel()
 
 	const sessionID = "tool-call-session"
-	var events []output.Event
+	var events []evt.Event
 	mockStore := newMockSessionStore()
 	mockStore.loadedSessions[sessionID] = session.Session{
 		ID:    sessionID,
@@ -2691,7 +2691,7 @@ func TestLoadSessionPreservesAssistantToolCallMessagesForDisplay(t *testing.T) {
 	}
 
 	s := testNewSession(t, Dependencies{
-		BaseEvents: output.SinkFunc(func(event output.Event) {
+		BaseEvents: evt.SinkFunc(func(event evt.Event) {
 			events = append(events, event)
 		}),
 		SessionStore: mockStore,
@@ -2721,21 +2721,21 @@ func TestLoadSessionPreservesAssistantToolCallMessagesForDisplay(t *testing.T) {
 	}
 
 	var assistantEvents int
-	var toolStarted []output.ToolCallStartedEvent
-	var toolFinished []output.ToolCallFinishedEvent
+	var toolStarted []evt.ToolCallStartedEvent
+	var toolFinished []evt.ToolCallFinishedEvent
 	for _, event := range events {
-		if event.Type == output.EventTypeAssistantMessage {
+		if event.Type == evt.EventTypeAssistantMessage {
 			assistantEvents++
 		}
-		if event.Type == output.EventTypeToolCallStarted {
-			payload, ok := event.Payload.(output.ToolCallStartedEvent)
+		if event.Type == evt.EventTypeToolCallStarted {
+			payload, ok := event.Payload.(evt.ToolCallStartedEvent)
 			if !ok {
 				t.Fatalf("tool started payload type = %T, want output.ToolCallStartedEvent", event.Payload)
 			}
 			toolStarted = append(toolStarted, payload)
 		}
-		if event.Type == output.EventTypeToolCallFinished {
-			payload, ok := event.Payload.(output.ToolCallFinishedEvent)
+		if event.Type == evt.EventTypeToolCallFinished {
+			payload, ok := event.Payload.(evt.ToolCallFinishedEvent)
 			if !ok {
 				t.Fatalf("tool finished payload type = %T, want output.ToolCallFinishedEvent", event.Payload)
 			}
@@ -2778,7 +2778,7 @@ func TestLoadSessionSkipsOrphanedToolCallWithNoResult(t *testing.T) {
 	// assistant message has a tool call but no paired tool result exists because
 	// WorkflowHandoffAccepted stops the run without appending one.
 	const sessionID = "handoff-session"
-	var events []output.Event
+	var events []evt.Event
 	mockStore := newMockSessionStore()
 	mockStore.loadedSessions[sessionID] = session.Session{
 		ID:    sessionID,
@@ -2805,7 +2805,7 @@ func TestLoadSessionSkipsOrphanedToolCallWithNoResult(t *testing.T) {
 	}
 
 	s := testNewSession(t, Dependencies{
-		BaseEvents: output.SinkFunc(func(event output.Event) {
+		BaseEvents: evt.SinkFunc(func(event evt.Event) {
 			events = append(events, event)
 		}),
 		SessionStore: mockStore,
@@ -2824,12 +2824,12 @@ func TestLoadSessionSkipsOrphanedToolCallWithNoResult(t *testing.T) {
 	}
 
 	for _, event := range events {
-		if event.Type == output.EventTypeToolCallStarted {
-			payload, _ := event.Payload.(output.ToolCallStartedEvent)
+		if event.Type == evt.EventTypeToolCallStarted {
+			payload, _ := event.Payload.(evt.ToolCallStartedEvent)
 			t.Errorf("unexpected ToolCallStarted event for orphaned tool call %q; TUI would show it as still-running", payload.Tool)
 		}
-		if event.Type == output.EventTypeToolCallFinished {
-			payload, _ := event.Payload.(output.ToolCallFinishedEvent)
+		if event.Type == evt.EventTypeToolCallFinished {
+			payload, _ := event.Payload.(evt.ToolCallFinishedEvent)
 			t.Errorf("unexpected ToolCallFinished event for orphaned tool call %q", payload.Tool)
 		}
 	}
@@ -2882,10 +2882,10 @@ func TestForkSession(t *testing.T) {
 	t.Parallel()
 
 	t.Run("forks current session and switches to fork", func(t *testing.T) {
-		var events []output.Event
+		var events []evt.Event
 		mockStore := newMockSessionStore()
 		s := testNewSession(t, Dependencies{
-			BaseEvents: output.SinkFunc(func(event output.Event) {
+			BaseEvents: evt.SinkFunc(func(event evt.Event) {
 				events = append(events, event)
 			}),
 			SessionStore: mockStore,
@@ -2935,7 +2935,7 @@ func TestForkSession(t *testing.T) {
 		// Verify context report event was emitted
 		var found bool
 		for _, event := range events {
-			if payload, ok := event.Payload.(output.ContextReportEvent); ok {
+			if payload, ok := event.Payload.(evt.ContextReportEvent); ok {
 				if strings.Contains(payload.Content, "Forked from:") && strings.Contains(payload.Content, originalTitle) {
 					found = true
 					break
@@ -2975,7 +2975,7 @@ func TestForkSavedSession(t *testing.T) {
 	t.Parallel()
 
 	t.Run("forks saved session and switches to fork", func(t *testing.T) {
-		var events []output.Event
+		var events []evt.Event
 		mockStore := newMockSessionStore()
 
 		// Create a mock saved session
@@ -2996,7 +2996,7 @@ func TestForkSavedSession(t *testing.T) {
 		mockStore.loadedSessions["saved-session-id"] = originalSession
 
 		s := testNewSession(t, Dependencies{
-			BaseEvents: output.SinkFunc(func(event output.Event) {
+			BaseEvents: evt.SinkFunc(func(event evt.Event) {
 				events = append(events, event)
 			}),
 			SessionStore: mockStore,
@@ -3031,7 +3031,7 @@ func TestForkSavedSession(t *testing.T) {
 		// Verify context report event was emitted
 		var found bool
 		for _, event := range events {
-			if payload, ok := event.Payload.(output.ContextReportEvent); ok {
+			if payload, ok := event.Payload.(evt.ContextReportEvent); ok {
 				if strings.Contains(payload.Content, "Forked from:") && strings.Contains(payload.Content, "Original Saved Session") {
 					found = true
 					break
@@ -3060,11 +3060,11 @@ func TestForkSavedSession(t *testing.T) {
 	})
 
 	t.Run("error on non-existent session ID", func(t *testing.T) {
-		var events []output.Event
+		var events []evt.Event
 		mockStore := newMockSessionStore()
 
 		s := testNewSession(t, Dependencies{
-			BaseEvents: output.SinkFunc(func(event output.Event) {
+			BaseEvents: evt.SinkFunc(func(event evt.Event) {
 				events = append(events, event)
 			}),
 			SessionStore: mockStore,
@@ -3094,7 +3094,7 @@ func TestForkSavedSession(t *testing.T) {
 		// Verify error event was emitted
 		var found bool
 		for _, event := range events {
-			if payload, ok := event.Payload.(output.ContextReportEvent); ok {
+			if payload, ok := event.Payload.(evt.ContextReportEvent); ok {
 				if strings.Contains(payload.Content, "failed") {
 					found = true
 					break
@@ -3270,7 +3270,7 @@ func TestLoadSessionRestoresDelegationBoxes(t *testing.T) {
 	t.Parallel()
 
 	const sessionID = "delegation-session"
-	var events []output.Event
+	var events []evt.Event
 	mockStore := newMockSessionStore()
 	mockStore.loadedSessions[sessionID] = session.Session{
 		ID:    sessionID,
@@ -3309,7 +3309,7 @@ func TestLoadSessionRestoresDelegationBoxes(t *testing.T) {
 	}
 
 	s := testNewSession(t, Dependencies{
-		BaseEvents: output.SinkFunc(func(event output.Event) {
+		BaseEvents: evt.SinkFunc(func(event evt.Event) {
 			events = append(events, event)
 		}),
 		SessionStore: mockStore,
@@ -3328,10 +3328,10 @@ func TestLoadSessionRestoresDelegationBoxes(t *testing.T) {
 	}
 
 	// Verify DelegationStarted event
-	var delegationStarted []output.DelegationStartedEvent
+	var delegationStarted []evt.DelegationStartedEvent
 	for _, event := range events {
-		if event.Type == output.EventTypeDelegationStarted {
-			payload, ok := event.Payload.(output.DelegationStartedEvent)
+		if event.Type == evt.EventTypeDelegationStarted {
+			payload, ok := event.Payload.(evt.DelegationStartedEvent)
 			if !ok {
 				t.Fatalf("delegation started payload type = %T, want output.DelegationStartedEvent", event.Payload)
 			}
@@ -3349,10 +3349,10 @@ func TestLoadSessionRestoresDelegationBoxes(t *testing.T) {
 	}
 
 	// Verify DelegationComplete event with retention data
-	var delegationComplete []output.DelegationCompleteEvent
+	var delegationComplete []evt.DelegationCompleteEvent
 	for _, event := range events {
-		if event.Type == output.EventTypeDelegationComplete {
-			payload, ok := event.Payload.(output.DelegationCompleteEvent)
+		if event.Type == evt.EventTypeDelegationComplete {
+			payload, ok := event.Payload.(evt.DelegationCompleteEvent)
 			if !ok {
 				t.Fatalf("delegation complete payload type = %T, want output.DelegationCompleteEvent", event.Payload)
 			}
@@ -3379,10 +3379,10 @@ func TestLoadSessionRestoresDelegationBoxes(t *testing.T) {
 	}
 
 	// Verify ToolCallStarted event for the delegate call so replay uses the live TUI path
-	var toolStarted []output.ToolCallStartedEvent
+	var toolStarted []evt.ToolCallStartedEvent
 	for _, event := range events {
-		if event.Type == output.EventTypeToolCallStarted {
-			payload, ok := event.Payload.(output.ToolCallStartedEvent)
+		if event.Type == evt.EventTypeToolCallStarted {
+			payload, ok := event.Payload.(evt.ToolCallStartedEvent)
 			if !ok {
 				t.Fatalf("tool started payload type = %T, want output.ToolCallStartedEvent", event.Payload)
 			}
@@ -3400,10 +3400,10 @@ func TestLoadSessionRestoresDelegationBoxes(t *testing.T) {
 	}
 
 	// Verify NO ToolCallFinished events for the delegate call
-	var toolFinished []output.ToolCallFinishedEvent
+	var toolFinished []evt.ToolCallFinishedEvent
 	for _, event := range events {
-		if event.Type == output.EventTypeToolCallFinished {
-			payload, ok := event.Payload.(output.ToolCallFinishedEvent)
+		if event.Type == evt.EventTypeToolCallFinished {
+			payload, ok := event.Payload.(evt.ToolCallFinishedEvent)
 			if !ok {
 				t.Fatalf("tool finished payload type = %T, want output.ToolCallFinishedEvent", event.Payload)
 			}
@@ -3421,7 +3421,7 @@ func TestLoadSessionRestoresDelegationBoxesWithoutRetention(t *testing.T) {
 	t.Parallel()
 
 	const sessionID = "delegation-no-retention-session"
-	var events []output.Event
+	var events []evt.Event
 	mockStore := newMockSessionStore()
 	mockStore.loadedSessions[sessionID] = session.Session{
 		ID:    sessionID,
@@ -3454,7 +3454,7 @@ func TestLoadSessionRestoresDelegationBoxesWithoutRetention(t *testing.T) {
 	}
 
 	s := testNewSession(t, Dependencies{
-		BaseEvents: output.SinkFunc(func(event output.Event) {
+		BaseEvents: evt.SinkFunc(func(event evt.Event) {
 			events = append(events, event)
 		}),
 		SessionStore: mockStore,
@@ -3478,24 +3478,24 @@ func TestLoadSessionRestoresDelegationBoxesWithoutRetention(t *testing.T) {
 // assertLegacyPlainTextDelegationReplay checks that a legacy plain-text result
 // with no retention replays as Accepted, Started, then one Complete carrying
 // the synthetic agent ID and the original output.
-func assertLegacyPlainTextDelegationReplay(t *testing.T, events []output.Event, agentID, wantOutput string) {
+func assertLegacyPlainTextDelegationReplay(t *testing.T, events []evt.Event, agentID, wantOutput string) {
 	t.Helper()
 	var types []string
-	var complete []output.DelegationCompleteEvent
+	var complete []evt.DelegationCompleteEvent
 	var startedID string
 	for _, event := range events {
 		switch event.Type {
-		case output.EventTypeDelegationAccepted, output.EventTypeDelegationStarted, output.EventTypeDelegationComplete:
+		case evt.EventTypeDelegationAccepted, evt.EventTypeDelegationStarted, evt.EventTypeDelegationComplete:
 			types = append(types, event.Type)
 		}
 		switch payload := event.Payload.(type) {
-		case output.DelegationStartedEvent:
+		case evt.DelegationStartedEvent:
 			startedID = payload.AgentID
-		case output.DelegationCompleteEvent:
+		case evt.DelegationCompleteEvent:
 			complete = append(complete, payload)
 		}
 	}
-	want := []string{output.EventTypeDelegationAccepted, output.EventTypeDelegationStarted, output.EventTypeDelegationComplete}
+	want := []string{evt.EventTypeDelegationAccepted, evt.EventTypeDelegationStarted, evt.EventTypeDelegationComplete}
 	if !slices.Equal(types, want) {
 		t.Fatalf("delegation event order = %v, want %v", types, want)
 	}
@@ -3517,7 +3517,7 @@ func TestLoadSessionMixesDelegateAndRegularToolCalls(t *testing.T) {
 	t.Parallel()
 
 	const sessionID = "mixed-tools-session"
-	var events []output.Event
+	var events []evt.Event
 	mockStore := newMockSessionStore()
 	mockStore.loadedSessions[sessionID] = session.Session{
 		ID:    sessionID,
@@ -3563,7 +3563,7 @@ func TestLoadSessionMixesDelegateAndRegularToolCalls(t *testing.T) {
 	}
 
 	s := testNewSession(t, Dependencies{
-		BaseEvents: output.SinkFunc(func(event output.Event) {
+		BaseEvents: evt.SinkFunc(func(event evt.Event) {
 			events = append(events, event)
 		}),
 		SessionStore: mockStore,
@@ -3582,10 +3582,10 @@ func TestLoadSessionMixesDelegateAndRegularToolCalls(t *testing.T) {
 	}
 
 	// Verify ToolCallStarted event for regular call
-	var toolStarted []output.ToolCallStartedEvent
+	var toolStarted []evt.ToolCallStartedEvent
 	for _, event := range events {
-		if event.Type == output.EventTypeToolCallStarted {
-			payload, ok := event.Payload.(output.ToolCallStartedEvent)
+		if event.Type == evt.EventTypeToolCallStarted {
+			payload, ok := event.Payload.(evt.ToolCallStartedEvent)
 			if !ok {
 				t.Fatalf("tool started payload type = %T, want output.ToolCallStartedEvent", event.Payload)
 			}
@@ -3609,10 +3609,10 @@ func TestLoadSessionMixesDelegateAndRegularToolCalls(t *testing.T) {
 	}
 
 	// Verify ToolCallFinished event for regular call
-	var toolFinished []output.ToolCallFinishedEvent
+	var toolFinished []evt.ToolCallFinishedEvent
 	for _, event := range events {
-		if event.Type == output.EventTypeToolCallFinished {
-			payload, ok := event.Payload.(output.ToolCallFinishedEvent)
+		if event.Type == evt.EventTypeToolCallFinished {
+			payload, ok := event.Payload.(evt.ToolCallFinishedEvent)
 			if !ok {
 				t.Fatalf("tool finished payload type = %T, want output.ToolCallFinishedEvent", event.Payload)
 			}
@@ -3633,10 +3633,10 @@ func TestLoadSessionMixesDelegateAndRegularToolCalls(t *testing.T) {
 	}
 
 	// Verify DelegationStarted event for delegate call
-	var delegationStarted []output.DelegationStartedEvent
+	var delegationStarted []evt.DelegationStartedEvent
 	for _, event := range events {
-		if event.Type == output.EventTypeDelegationStarted {
-			payload, ok := event.Payload.(output.DelegationStartedEvent)
+		if event.Type == evt.EventTypeDelegationStarted {
+			payload, ok := event.Payload.(evt.DelegationStartedEvent)
 			if !ok {
 				t.Fatalf("delegation started payload type = %T, want output.DelegationStartedEvent", event.Payload)
 			}
@@ -3654,10 +3654,10 @@ func TestLoadSessionMixesDelegateAndRegularToolCalls(t *testing.T) {
 	}
 
 	// Verify DelegationComplete event for delegate call
-	var delegationComplete []output.DelegationCompleteEvent
+	var delegationComplete []evt.DelegationCompleteEvent
 	for _, event := range events {
-		if event.Type == output.EventTypeDelegationComplete {
-			payload, ok := event.Payload.(output.DelegationCompleteEvent)
+		if event.Type == evt.EventTypeDelegationComplete {
+			payload, ok := event.Payload.(evt.DelegationCompleteEvent)
 			if !ok {
 				t.Fatalf("delegation complete payload type = %T, want output.DelegationCompleteEvent", event.Payload)
 			}
@@ -3688,7 +3688,7 @@ func TestLoadSessionRestoresDelegationBoxesFromStructuredResult(t *testing.T) {
 	t.Parallel()
 
 	const sessionID = "delegation-structured-result-session"
-	var events []output.Event
+	var events []evt.Event
 	mockStore := newMockSessionStore()
 	mockStore.loadedSessions[sessionID] = session.Session{
 		ID:    sessionID,
@@ -3720,7 +3720,7 @@ func TestLoadSessionRestoresDelegationBoxesFromStructuredResult(t *testing.T) {
 	}
 
 	s := testNewSession(t, Dependencies{
-		BaseEvents: output.SinkFunc(func(event output.Event) {
+		BaseEvents: evt.SinkFunc(func(event evt.Event) {
 			events = append(events, event)
 		}),
 		SessionStore: mockStore,
@@ -3738,25 +3738,25 @@ func TestLoadSessionRestoresDelegationBoxesFromStructuredResult(t *testing.T) {
 		t.Fatalf("Handle(LoadSession) = %v, want nil", err)
 	}
 
-	var toolStarted []output.ToolCallStartedEvent
-	var delegationStarted []output.DelegationStartedEvent
-	var delegationComplete []output.DelegationCompleteEvent
+	var toolStarted []evt.ToolCallStartedEvent
+	var delegationStarted []evt.DelegationStartedEvent
+	var delegationComplete []evt.DelegationCompleteEvent
 	for _, event := range events {
 		switch event.Type {
-		case output.EventTypeToolCallStarted:
-			payload, ok := event.Payload.(output.ToolCallStartedEvent)
+		case evt.EventTypeToolCallStarted:
+			payload, ok := event.Payload.(evt.ToolCallStartedEvent)
 			if !ok {
 				t.Fatalf("tool started payload type = %T, want output.ToolCallStartedEvent", event.Payload)
 			}
 			toolStarted = append(toolStarted, payload)
-		case output.EventTypeDelegationStarted:
-			payload, ok := event.Payload.(output.DelegationStartedEvent)
+		case evt.EventTypeDelegationStarted:
+			payload, ok := event.Payload.(evt.DelegationStartedEvent)
 			if !ok {
 				t.Fatalf("delegation started payload type = %T, want output.DelegationStartedEvent", event.Payload)
 			}
 			delegationStarted = append(delegationStarted, payload)
-		case output.EventTypeDelegationComplete:
-			payload, ok := event.Payload.(output.DelegationCompleteEvent)
+		case evt.EventTypeDelegationComplete:
+			payload, ok := event.Payload.(evt.DelegationCompleteEvent)
 			if !ok {
 				t.Fatalf("delegation complete payload type = %T, want output.DelegationCompleteEvent", event.Payload)
 			}
@@ -3806,7 +3806,7 @@ func TestLoadSessionRestoresFailedDelegationBoxesFromStructuredResult(t *testing
 	t.Parallel()
 
 	const sessionID = "delegation-structured-failure-session"
-	var events []output.Event
+	var events []evt.Event
 	mockStore := newMockSessionStore()
 	mockStore.loadedSessions[sessionID] = session.Session{
 		ID:    sessionID,
@@ -3838,7 +3838,7 @@ func TestLoadSessionRestoresFailedDelegationBoxesFromStructuredResult(t *testing
 	}
 
 	s := testNewSession(t, Dependencies{
-		BaseEvents: output.SinkFunc(func(event output.Event) {
+		BaseEvents: evt.SinkFunc(func(event evt.Event) {
 			events = append(events, event)
 		}),
 		SessionStore: mockStore,
@@ -3856,12 +3856,12 @@ func TestLoadSessionRestoresFailedDelegationBoxesFromStructuredResult(t *testing
 		t.Fatalf("Handle(LoadSession) = %v, want nil", err)
 	}
 
-	var delegationFailed []output.DelegationFailedEvent
+	var delegationFailed []evt.DelegationFailedEvent
 	for _, event := range events {
-		if event.Type != output.EventTypeDelegationFailed {
+		if event.Type != evt.EventTypeDelegationFailed {
 			continue
 		}
-		payload, ok := event.Payload.(output.DelegationFailedEvent)
+		payload, ok := event.Payload.(evt.DelegationFailedEvent)
 		if !ok {
 			t.Fatalf("delegation failed payload type = %T, want output.DelegationFailedEvent", event.Payload)
 		}
@@ -3883,7 +3883,7 @@ func TestLoadSessionRestoresDelegationBoxesWithMalformedStructuredResultFallback
 	t.Parallel()
 
 	const sessionID = "delegation-malformed-result-session"
-	var events []output.Event
+	var events []evt.Event
 	mockStore := newMockSessionStore()
 	mockStore.loadedSessions[sessionID] = session.Session{
 		ID:    sessionID,
@@ -3915,7 +3915,7 @@ func TestLoadSessionRestoresDelegationBoxesWithMalformedStructuredResultFallback
 	}
 
 	s := testNewSession(t, Dependencies{
-		BaseEvents: output.SinkFunc(func(event output.Event) {
+		BaseEvents: evt.SinkFunc(func(event evt.Event) {
 			events = append(events, event)
 		}),
 		SessionStore: mockStore,
@@ -3960,10 +3960,10 @@ func TestSessionModeSet(t *testing.T) {
 			},
 		},
 	}
-	var modeChangedEvents []output.ModeChangedEvent
-	deps.BaseEvents = output.SinkFunc(func(e output.Event) {
-		if e.Type == output.EventTypeModeChanged {
-			if payload, ok := e.Payload.(output.ModeChangedEvent); ok {
+	var modeChangedEvents []evt.ModeChangedEvent
+	deps.BaseEvents = evt.SinkFunc(func(e evt.Event) {
+		if e.Type == evt.EventTypeModeChanged {
+			if payload, ok := e.Payload.(evt.ModeChangedEvent); ok {
 				modeChangedEvents = append(modeChangedEvents, payload)
 			}
 		}
@@ -3995,8 +3995,8 @@ func TestSessionModeSetNoOp(t *testing.T) {
 		},
 	}
 	var modeChangedEvents int
-	deps.BaseEvents = output.SinkFunc(func(e output.Event) {
-		if e.Type == output.EventTypeModeChanged {
+	deps.BaseEvents = evt.SinkFunc(func(e evt.Event) {
+		if e.Type == evt.EventTypeModeChanged {
 			modeChangedEvents++
 		}
 	})
@@ -4185,14 +4185,14 @@ func TestSessionSetOrchestrationLevel(t *testing.T) {
 
 	t.Run("new valid level emits exactly one event", func(t *testing.T) {
 		t.Parallel()
-		var events []output.OrchestrationLevelChangedEvent
+		var events []evt.OrchestrationLevelChangedEvent
 		deps := Dependencies{
 			Config: config.Config{
 				SubAgent: config.SubAgentConfig{OrchestrationLevel: config.OrchestrationLevelStandard},
 			},
-			BaseEvents: output.SinkFunc(func(e output.Event) {
-				if e.Type == output.EventTypeOrchestrationLevelChanged {
-					if payload, ok := e.Payload.(output.OrchestrationLevelChangedEvent); ok {
+			BaseEvents: evt.SinkFunc(func(e evt.Event) {
+				if e.Type == evt.EventTypeOrchestrationLevelChanged {
+					if payload, ok := e.Payload.(evt.OrchestrationLevelChangedEvent); ok {
 						events = append(events, payload)
 					}
 				}
@@ -4224,8 +4224,8 @@ func TestSessionSetOrchestrationLevel(t *testing.T) {
 			Config: config.Config{
 				SubAgent: config.SubAgentConfig{OrchestrationLevel: config.OrchestrationLevelStandard},
 			},
-			BaseEvents: output.SinkFunc(func(e output.Event) {
-				if e.Type == output.EventTypeOrchestrationLevelChanged {
+			BaseEvents: evt.SinkFunc(func(e evt.Event) {
+				if e.Type == evt.EventTypeOrchestrationLevelChanged {
 					eventCount++
 				}
 			}),
@@ -4250,8 +4250,8 @@ func TestSessionSetOrchestrationLevel(t *testing.T) {
 			Config: config.Config{
 				SubAgent: config.SubAgentConfig{OrchestrationLevel: config.OrchestrationLevelStandard},
 			},
-			BaseEvents: output.SinkFunc(func(e output.Event) {
-				if e.Type == output.EventTypeOrchestrationLevelChanged {
+			BaseEvents: evt.SinkFunc(func(e evt.Event) {
+				if e.Type == evt.EventTypeOrchestrationLevelChanged {
 					eventCount++
 				}
 			}),

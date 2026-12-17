@@ -5,13 +5,13 @@ import (
 
 	"charm.land/lipgloss/v2"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 )
 
 // appendSubAgentsDeliveredEvent records the delivery of sub-agent results as a
 // "sub-agent finished" row.
-func (b *contentBuffer) appendSubAgentsDeliveredEvent(event output.Event) {
-	payload, ok := event.Payload.(output.SubAgentsDeliveredEvent)
+func (b *contentBuffer) appendSubAgentsDeliveredEvent(event evt.Event) {
+	payload, ok := event.Payload.(evt.SubAgentsDeliveredEvent)
 	if !ok || len(payload.Items) == 0 {
 		return
 	}
@@ -30,7 +30,7 @@ func (b *contentBuffer) appendSubAgentsDeliveredEvent(event output.Event) {
 
 // deliveredLookup resolves the group label, group size, failure reason and
 // elapsed text for a delivered item from the delegation boxes in the buffer.
-func (b *contentBuffer) deliveredLookup(item output.DeliveredSubAgent) deliveredLookup {
+func (b *contentBuffer) deliveredLookup(item evt.DeliveredSubAgent) deliveredLookup {
 	target, found := b.deliveredTarget(item)
 	if !found {
 		return deliveredLookup{}
@@ -51,7 +51,7 @@ func (b *contentBuffer) deliveredLookup(item output.DeliveredSubAgent) delivered
 // deliveredTarget resolves the card a delivered item reports on: its
 // occurrence's card, or for an item without a parent call ID the agent's
 // newest card.
-func (b *contentBuffer) deliveredTarget(item output.DeliveredSubAgent) (delegationLocator, bool) {
+func (b *contentBuffer) deliveredTarget(item evt.DeliveredSubAgent) (delegationLocator, bool) {
 	if item.ParentCallID != "" {
 		return b.lookupOccurrence(occurrenceKey{BatchID: item.BatchID, CallID: item.ParentCallID})
 	}
@@ -64,7 +64,7 @@ func (b *contentBuffer) deliveredTarget(item output.DeliveredSubAgent) (delegati
 	return b.findDelegation(item.AgentID)
 }
 
-func (b *contentBuffer) settleLostDelivery(item output.DeliveredSubAgent) {
+func (b *contentBuffer) settleLostDelivery(item evt.DeliveredSubAgent) {
 	if strings.TrimSpace(item.Status) != "lost" {
 		return
 	}
@@ -78,7 +78,7 @@ func (b *contentBuffer) settleLostDelivery(item output.DeliveredSubAgent) {
 }
 
 // markLostDelivery applies the terminal lost state for a settled delivery.
-func markLostDelivery(dd *delegationDisplayState, item output.DeliveredSubAgent, now int64) {
+func markLostDelivery(dd *delegationDisplayState, item evt.DeliveredSubAgent, now int64) {
 	dd.status = "failed"
 	dd.resultStatus = "lost"
 	if dd.failureReason == "" {

@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 )
 
 // TestAdjacentUnnamedSpecialistsFormFrameBeforeAdvisor checks that two adjacent
@@ -15,7 +15,7 @@ func TestAdjacentUnnamedSpecialistsFormFrameBeforeAdvisor(t *testing.T) {
 	b := groupTestBuffer()
 	b.styles = testStyles("#5599ff")
 	startRegroupCards(b, "frame", "", 2)
-	b.AppendEvent(output.NewAdvisorStartedEvent("advisor-model", 1, 1, "question", nil))
+	b.AppendEvent(evt.NewAdvisorStartedEvent("advisor-model", 1, 1, "question", nil))
 
 	if len(b.segments) != 2 {
 		t.Fatalf("segments = %v, want unnamed frame then advisor", segmentKinds(b.segments))
@@ -41,15 +41,15 @@ func TestAdjacentUnnamedSpecialistsFormFrameBeforeAdvisor(t *testing.T) {
 func TestUnnamedPromotionInvalidatesWarmPrefix(t *testing.T) {
 	useTrueColor(t)
 	b := newPrefixGenBuffer()
-	b.AppendEvent(output.NewDelegationStartedEvent(agentOcc("child-1"), "do work", "", ""))
-	b.AppendEvent(output.NewDelegationCompleteEvent(output.DelegationCompleteParams{DelegationOccurrence: agentOcc("child-1"), Status: "completed"}))
+	b.AppendEvent(evt.NewDelegationStartedEvent(agentOcc("child-1"), "do work", "", ""))
+	b.AppendEvent(evt.NewDelegationCompleteEvent(evt.DelegationCompleteParams{DelegationOccurrence: agentOcc("child-1"), Status: "completed"}))
 	quietFrame(b)
 	if b.prefixCacheLen != 1 || !b.prefixCacheValid(prefixGenWidth) {
 		t.Fatalf("setup: prefix not warm over the settled card: len=%d", b.prefixCacheLen)
 	}
 	gen := b.gen
 
-	b.AppendEvent(output.NewDelegationStartedEvent(agentOcc("child-2"), "other work", "", ""))
+	b.AppendEvent(evt.NewDelegationStartedEvent(agentOcc("child-2"), "other work", "", ""))
 	if b.gen == gen || b.prefixCacheValid(prefixGenWidth) {
 		t.Fatalf("promotion into the warm prefix left it valid: gen=%d want >%d", b.gen, gen)
 	}
@@ -58,7 +58,7 @@ func TestUnnamedPromotionInvalidatesWarmPrefix(t *testing.T) {
 	}
 
 	// Settle the live card so the timer text is stable across the two renders.
-	b.AppendEvent(output.NewDelegationCompleteEvent(output.DelegationCompleteParams{DelegationOccurrence: agentOcc("child-2"), Status: "completed"}))
+	b.AppendEvent(evt.NewDelegationCompleteEvent(evt.DelegationCompleteParams{DelegationOccurrence: agentOcc("child-2"), Status: "completed"}))
 	warm := b.String(prefixGenWidth)
 	b.prefixCacheSet, b.prefixCacheRendered = false, ""
 	b.stringCacheWidth, b.stringCacheBlocks = 0, nil
@@ -77,10 +77,10 @@ func TestStrictAdjacencyBreaksUnnamedFrame(t *testing.T) {
 		insert func(b *contentBuffer)
 	}{
 		{"thinking", func(b *contentBuffer) {
-			b.AppendEvent(output.NewThinkingChunkEventWithSource(1, "reasoning", output.ChunkSourceAssistant))
+			b.AppendEvent(evt.NewThinkingChunkEventWithSource(1, "reasoning", evt.ChunkSourceAssistant))
 		}},
 		{"assistant text", func(b *contentBuffer) {
-			b.AppendEvent(output.NewAssistantChunkEventWithSource(1, "text", output.ChunkSourceAssistant))
+			b.AppendEvent(evt.NewAssistantChunkEventWithSource(1, "text", evt.ChunkSourceAssistant))
 		}},
 		{"status", func(b *contentBuffer) {
 			b.appendStyled("status", segmentStatus)
@@ -92,10 +92,10 @@ func TestStrictAdjacencyBreaksUnnamedFrame(t *testing.T) {
 			b.AppendUser("question")
 		}},
 		{"tool call", func(b *contentBuffer) {
-			b.AppendEvent(output.NewToolCallStartedEvent(1, "bash", "tool-call", map[string]any{"command": "true"}))
+			b.AppendEvent(evt.NewToolCallStartedEvent(1, "bash", "tool-call", map[string]any{"command": "true"}))
 		}},
 		{"delivery", func(b *contentBuffer) {
-			b.AppendEvent(output.NewSubAgentsDeliveredEvent([]output.DeliveredSubAgent{{AgentID: "delivered", Status: "complete"}}))
+			b.AppendEvent(evt.NewSubAgentsDeliveredEvent([]evt.DeliveredSubAgent{{AgentID: "delivered", Status: "complete"}}))
 		}},
 		{"separator", func(b *contentBuffer) {
 			b.AppendPhaseDivider("plan")
@@ -149,7 +149,7 @@ func TestUnnamedSpecialistAfterAdvisorStaysStandalone(t *testing.T) {
 	t.Parallel()
 	b := groupTestBuffer()
 	startRegroupCards(b, "frame", "", 2)
-	b.AppendEvent(output.NewAdvisorStartedEvent("advisor-model", 1, 1, "question", nil))
+	b.AppendEvent(evt.NewAdvisorStartedEvent("advisor-model", 1, 1, "question", nil))
 	startRegroupCards(b, "after", "", 1)
 
 	if len(b.segments) != 3 || b.segments[2].kind != segmentDelegation || b.segments[2].delegData.isAdvisor {
@@ -183,20 +183,20 @@ func TestUnnamedPromotionRerendersCachedSettledCard(t *testing.T) {
 	useTrueColor(t)
 	freezeDelegationClock(t)
 	settled := func(b *contentBuffer) {
-		b.AppendEvent(output.NewToolCallStartedEvent(1, "sub_agent", "call-1", subAgentArgs("")))
+		b.AppendEvent(evt.NewToolCallStartedEvent(1, "sub_agent", "call-1", subAgentArgs("")))
 		occ := callOcc("call-1", "child-1")
-		b.AppendEvent(output.NewDelegationStartedEvent(occ, "first work", "", "explore"))
-		b.AppendEvent(output.NewDelegationCompleteEvent(output.DelegationCompleteParams{DelegationOccurrence: occ, Status: "completed"}))
+		b.AppendEvent(evt.NewDelegationStartedEvent(occ, "first work", "", "explore"))
+		b.AppendEvent(evt.NewDelegationCompleteEvent(evt.DelegationCompleteParams{DelegationOccurrence: occ, Status: "completed"}))
 	}
 	appended := func(status string) func(b *contentBuffer) {
 		return func(b *contentBuffer) {
-			b.AppendEvent(output.NewToolCallStartedEvent(1, "sub_agent", "call-2", subAgentArgs("")))
+			b.AppendEvent(evt.NewToolCallStartedEvent(1, "sub_agent", "call-2", subAgentArgs("")))
 			if status == "" {
 				return
 			}
 			occ := callOcc("call-2", "child-2")
-			b.AppendEvent(output.NewDelegationStartedEvent(occ, "second work", "", "explore"))
-			b.AppendEvent(output.NewDelegationCompleteEvent(output.DelegationCompleteParams{DelegationOccurrence: occ, Status: status}))
+			b.AppendEvent(evt.NewDelegationStartedEvent(occ, "second work", "", "explore"))
+			b.AppendEvent(evt.NewDelegationCompleteEvent(evt.DelegationCompleteParams{DelegationOccurrence: occ, Status: status}))
 		}
 	}
 	cases := []struct {
@@ -300,12 +300,12 @@ func TestAdmittedMiddleMemberSplitsUnnamedFrame(t *testing.T) {
 	}
 	assertLocatorsResolve(t, b)
 
-	occurrence := func(id string) output.DelegationOccurrence {
-		return output.DelegationOccurrence{CallID: id, BatchID: "batch", AgentID: "agent-" + id}
+	occurrence := func(id string) evt.DelegationOccurrence {
+		return evt.DelegationOccurrence{CallID: id, BatchID: "batch", AgentID: "agent-" + id}
 	}
-	b.AppendEvent(output.NewDelegationStartedEvent(occurrence(ids[1]), "middle task", "", "explore"))
-	b.AppendEvent(output.NewDelegationStartedEvent(occurrence(ids[2]), "last task", "", "explore"))
-	b.AppendEvent(output.NewDelegationCompleteEvent(output.DelegationCompleteParams{DelegationOccurrence: occurrence(ids[2]), Status: "completed"}))
+	b.AppendEvent(evt.NewDelegationStartedEvent(occurrence(ids[1]), "middle task", "", "explore"))
+	b.AppendEvent(evt.NewDelegationStartedEvent(occurrence(ids[2]), "last task", "", "explore"))
+	b.AppendEvent(evt.NewDelegationCompleteEvent(evt.DelegationCompleteParams{DelegationOccurrence: occurrence(ids[2]), Status: "completed"}))
 	if first.status != firstStatus || middle.status != "active" || last.status != "complete" {
 		t.Fatalf("statuses first=%q (was %q) middle=%q last=%q, want first untouched, middle active, last complete", first.status, firstStatus, middle.status, last.status)
 	}

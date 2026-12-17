@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 )
 
 func TestCacheKeyStoreKeyForReusesSameAgentType(t *testing.T) {
@@ -90,7 +90,7 @@ func TestCacheKeyStoreDispatchGateLeaderAndFollower(t *testing.T) {
 	t.Parallel()
 	store := NewCacheKeyStore()
 	isLeader, release, _ := store.beginDispatch("shared-key")
-	t.Cleanup(func() { release(output.DelegationCacheReleaseLeaderExited) })
+	t.Cleanup(func() { release(evt.DelegationCacheReleaseLeaderExited) })
 	if !isLeader {
 		t.Fatal("first beginDispatch() isLeader = false, want true")
 	}
@@ -116,7 +116,7 @@ func TestCacheKeyStoreDispatchGateLeaderAndFollower(t *testing.T) {
 	case <-time.After(20 * time.Millisecond):
 	}
 
-	release(output.DelegationCacheReleaseLeaderExited)
+	release(evt.DelegationCacheReleaseLeaderExited)
 	select {
 	case <-waitDone:
 	case <-time.After(time.Second):
@@ -127,9 +127,9 @@ func TestCacheKeyStoreDispatchGateLeaderAndFollower(t *testing.T) {
 // waitReason runs a gate wait under a one-second bound, so a regression in the
 // gate's timer or cancellation handling fails the test instead of hanging it.
 // The channel is buffered so a late wait return does not leak the goroutine.
-func waitReason(t *testing.T, wait func() output.DelegationCacheReleaseReason) output.DelegationCacheReleaseReason {
+func waitReason(t *testing.T, wait func() evt.DelegationCacheReleaseReason) evt.DelegationCacheReleaseReason {
 	t.Helper()
-	reasons := make(chan output.DelegationCacheReleaseReason, 1)
+	reasons := make(chan evt.DelegationCacheReleaseReason, 1)
 	go func() { reasons <- wait() }()
 	select {
 	case reason := <-reasons:
@@ -144,13 +144,13 @@ func TestCacheKeyStoreDispatchGateWaitCancellation(t *testing.T) {
 	t.Parallel()
 	store := NewCacheKeyStore()
 	_, release, _ := store.beginDispatch("cancel-key")
-	t.Cleanup(func() { release(output.DelegationCacheReleaseLeaderExited) })
+	t.Cleanup(func() { release(evt.DelegationCacheReleaseLeaderExited) })
 	_, _, wait := store.beginDispatch("cancel-key")
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 
-	if reason := waitReason(t, func() output.DelegationCacheReleaseReason { return wait(ctx) }); reason != output.DelegationCacheReleaseCancelled {
-		t.Fatalf("wait reason = %q, want %q", reason, output.DelegationCacheReleaseCancelled)
+	if reason := waitReason(t, func() evt.DelegationCacheReleaseReason { return wait(ctx) }); reason != evt.DelegationCacheReleaseCancelled {
+		t.Fatalf("wait reason = %q, want %q", reason, evt.DelegationCacheReleaseCancelled)
 	}
 }
 
@@ -158,14 +158,14 @@ func TestCacheKeyStoreDispatchGateReleaseStartsNewWave(t *testing.T) {
 	t.Parallel()
 	store := NewCacheKeyStore()
 	firstLeader, firstRelease, _ := store.beginDispatch("wave-key")
-	t.Cleanup(func() { firstRelease(output.DelegationCacheReleaseLeaderExited) })
+	t.Cleanup(func() { firstRelease(evt.DelegationCacheReleaseLeaderExited) })
 	if !firstLeader {
 		t.Fatal("first beginDispatch() isLeader = false, want true")
 	}
-	firstRelease(output.DelegationCacheReleaseLeaderExited)
+	firstRelease(evt.DelegationCacheReleaseLeaderExited)
 
 	secondLeader, secondRelease, _ := store.beginDispatch("wave-key")
-	t.Cleanup(func() { secondRelease(output.DelegationCacheReleaseLeaderExited) })
+	t.Cleanup(func() { secondRelease(evt.DelegationCacheReleaseLeaderExited) })
 	if !secondLeader {
 		t.Fatal("new wave beginDispatch() isLeader = false, want true")
 	}
@@ -174,7 +174,7 @@ func TestCacheKeyStoreDispatchGateReleaseStartsNewWave(t *testing.T) {
 		t.Fatal("second wave follower beginDispatch() isLeader = true, want false")
 	}
 
-	firstRelease(output.DelegationCacheReleaseLeaderExited)
+	firstRelease(evt.DelegationCacheReleaseLeaderExited)
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
 	waitDone := make(chan struct{})
@@ -188,7 +188,7 @@ func TestCacheKeyStoreDispatchGateReleaseStartsNewWave(t *testing.T) {
 	case <-time.After(20 * time.Millisecond):
 	}
 
-	secondRelease(output.DelegationCacheReleaseLeaderExited)
+	secondRelease(evt.DelegationCacheReleaseLeaderExited)
 	select {
 	case <-waitDone:
 	case <-time.After(time.Second):
@@ -204,9 +204,9 @@ func TestCacheKeyStoreDispatchGateEmptyKeyIsUngated(t *testing.T) {
 	if !isLeader {
 		t.Fatal("empty-key beginDispatch() isLeader = false, want true")
 	}
-	emptyRelease(output.DelegationCacheReleaseLeaderExited)
+	emptyRelease(evt.DelegationCacheReleaseLeaderExited)
 	wait(context.Background())
-	release(output.DelegationCacheReleaseLeaderExited)
+	release(evt.DelegationCacheReleaseLeaderExited)
 
 	isLeader, _, _ = store.beginDispatch("")
 	if !isLeader {
@@ -221,12 +221,12 @@ func TestCacheKeyStoreDispatchGateTimeout(t *testing.T) {
 	}
 
 	gate := &dispatchGate{ready: make(chan struct{})}
-	defer gate.release(output.DelegationCacheReleaseLeaderExited)
-	wait := func() output.DelegationCacheReleaseReason {
+	defer gate.release(evt.DelegationCacheReleaseLeaderExited)
+	wait := func() evt.DelegationCacheReleaseReason {
 		return waitForTimeout(gate, 20*time.Millisecond)(context.Background())
 	}
-	if reason := waitReason(t, wait); reason != output.DelegationCacheReleaseTimeout {
-		t.Fatalf("waitForTimeout reason = %q, want %q", reason, output.DelegationCacheReleaseTimeout)
+	if reason := waitReason(t, wait); reason != evt.DelegationCacheReleaseTimeout {
+		t.Fatalf("waitForTimeout reason = %q, want %q", reason, evt.DelegationCacheReleaseTimeout)
 	}
 }
 
@@ -251,11 +251,11 @@ func TestAwaitReportsReleaseCause(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			gate := &dispatchGate{ready: make(chan struct{})}
-			gate.release(output.DelegationCacheReleaseLeaderFirstResponse)
+			gate.release(evt.DelegationCacheReleaseLeaderFirstResponse)
 
 			for i := 0; i < 100; i++ {
-				if reason := gate.await(tt.ctx, tt.expired); reason != output.DelegationCacheReleaseLeaderFirstResponse {
-					t.Fatalf("iteration %d: wait reason = %q, want %q", i, reason, output.DelegationCacheReleaseLeaderFirstResponse)
+				if reason := gate.await(tt.ctx, tt.expired); reason != evt.DelegationCacheReleaseLeaderFirstResponse {
+					t.Fatalf("iteration %d: wait reason = %q, want %q", i, reason, evt.DelegationCacheReleaseLeaderFirstResponse)
 				}
 			}
 		})

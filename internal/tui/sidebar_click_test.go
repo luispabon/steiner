@@ -7,7 +7,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 )
 
 // newSidebarClickModel builds a tall model with one running ungrouped agent, a
@@ -250,15 +250,15 @@ func TestSidebarRosterClickFinishedAgentFromEvents(t *testing.T) {
 	t.Parallel()
 	m := newModel(Config{Model: "m", ModelContexts: map[string]int{"m": 4096}}, nil)
 	m = updateModelDirect(m, tea.WindowSizeMsg{Width: 140, Height: 70})
-	occ := output.DelegationOccurrence{CallID: "call-1", BatchID: "batch", AgentID: "child-1"}
+	occ := evt.DelegationOccurrence{CallID: "call-1", BatchID: "batch", AgentID: "child-1"}
 	args := subAgentArgs("")
-	for _, ev := range []output.Event{
-		output.NewToolCallQueuedEvent(1, "sub_agent", occ.CallID, args),
-		output.NewToolCallStartedEvent(1, "sub_agent", occ.CallID, args),
-		output.NewDelegationAcceptedEvent(occ, ""),
-		output.NewDelegationStartedEvent(occ, "task", "model", "code"),
-		output.NewDelegationCompleteEvent(output.DelegationCompleteParams{DelegationOccurrence: occ, AgentType: "code", DurationMs: 1000, Status: "complete", Output: "done"}),
-		output.NewToolCallFinishedEvent(1, "sub_agent", occ.CallID, "done", nil),
+	for _, ev := range []evt.Event{evt.
+		NewToolCallQueuedEvent(1, "sub_agent", occ.CallID, args), evt.
+		NewToolCallStartedEvent(1, "sub_agent", occ.CallID, args), evt.
+		NewDelegationAcceptedEvent(occ, ""), evt.
+		NewDelegationStartedEvent(occ, "task", "model", "code"), evt.
+		NewDelegationCompleteEvent(evt.DelegationCompleteParams{DelegationOccurrence: occ, AgentType: "code", DurationMs: 1000, Status: "complete", Output: "done"}), evt.
+		NewToolCallFinishedEvent(1, "sub_agent", occ.CallID, "done", nil),
 	} {
 		m.applyEvent(ev)
 	}

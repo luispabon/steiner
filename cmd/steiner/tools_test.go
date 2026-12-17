@@ -21,10 +21,10 @@ import (
 	"github.com/luispabon/steiner/internal/agent"
 	"github.com/luispabon/steiner/internal/config"
 	"github.com/luispabon/steiner/internal/delegation"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/lsp"
 	"github.com/luispabon/steiner/internal/mcp"
 	"github.com/luispabon/steiner/internal/mcp/testdata/fixtureserver"
-	"github.com/luispabon/steiner/internal/output"
 	"github.com/luispabon/steiner/internal/tool"
 	"github.com/luispabon/steiner/internal/tool/builtin"
 )
@@ -517,14 +517,13 @@ func TestMCPToolExposedToChildStillRequiresApproval(t *testing.T) {
 	// Production-equivalent approver wiring: an eventing approver over a
 	// capturing sink, delegating to a recording inner responder.
 	var requests []tool.ApprovalRequest
-	var events []output.Event
-	mgr.UpdateApprover(agent.NewEventingApprover(
-		output.SinkFunc(func(e output.Event) { events = append(events, e) }),
-		tool.ApprovalResponderFunc(func(_ context.Context, req tool.ApprovalRequest) error {
-			requests = append(requests, req)
-			req.Response <- tool.ApprovalResponse{Allow: false}
-			return nil
-		}),
+	var events []evt.Event
+	mgr.UpdateApprover(agent.NewEventingApprover(evt.
+		SinkFunc(func(e evt.Event) { events = append(events, e) }), tool.ApprovalResponderFunc(func(_ context.Context, req tool.ApprovalRequest) error {
+		requests = append(requests, req)
+		req.Response <- tool.ApprovalResponse{Allow: false}
+		return nil
+	}),
 	))
 
 	cfg := registryTestConfig()
@@ -586,13 +585,13 @@ func TestMCPToolExposedToChildStillRequiresApproval(t *testing.T) {
 		t.Errorf("approval MCP details = %+v, want server=fixture tool=echo", req.MCP)
 	}
 
-	var requested *output.ApprovalEvent
+	var requested *evt.ApprovalEvent
 	var scopeAgentID string
 	for _, e := range events {
-		if e.Type != output.EventTypeApprovalRequested {
+		if e.Type != evt.EventTypeApprovalRequested {
 			continue
 		}
-		if payload, ok := e.Payload.(output.ApprovalEvent); ok {
+		if payload, ok := e.Payload.(evt.ApprovalEvent); ok {
 			requested = &payload
 			scopeAgentID = e.Scope.AgentID
 		}

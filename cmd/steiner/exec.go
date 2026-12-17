@@ -12,7 +12,7 @@ import (
 
 	"github.com/luispabon/steiner/internal/agent"
 	"github.com/luispabon/steiner/internal/delegation"
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/prompt"
 	"github.com/luispabon/steiner/internal/provider"
 )
@@ -35,7 +35,7 @@ func runExecMode(cmd *cobra.Command, flags *cliFlags, args []string) error {
 	if promptText == "" {
 		return errors.New("exec mode requires a prompt")
 	}
-	rt.events.Emit(output.NewUserInputEvent(promptText, "exec", nil))
+	rt.events.Emit(evt.NewUserInputEvent(promptText, "exec", nil))
 
 	execMaxTurns := flags.maxTurns
 	if execMaxTurns <= 0 {

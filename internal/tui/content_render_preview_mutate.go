@@ -7,6 +7,7 @@ import (
 	"charm.land/lipgloss/v2"
 
 	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/toolpreview"
 	"github.com/luispabon/steiner/internal/tui/theme"
 )
 
@@ -37,7 +38,7 @@ func (b *contentBuffer) buildMutateLines(tc *toolCallSegment, width int) []strin
 	return lines
 }
 
-func (b *contentBuffer) renderMutateOperation(op output.ToolPreviewMutateOperation, rule string) []string {
+func (b *contentBuffer) renderMutateOperation(op toolpreview.MutateOperation, rule string) []string {
 	switch op.Type {
 	case "create", "write":
 		return b.renderMutateWriteOp(op, rule)
@@ -51,7 +52,7 @@ func (b *contentBuffer) renderMutateOperation(op output.ToolPreviewMutateOperati
 	return nil
 }
 
-func (b *contentBuffer) renderMutateWriteOp(op output.ToolPreviewMutateOperation, rule string) []string {
+func (b *contentBuffer) renderMutateWriteOp(op toolpreview.MutateOperation, rule string) []string {
 	badge := b.styles.Added.Render("A")
 	if op.Type == "write" {
 		badge = b.styles.Warn.Render("M")
@@ -65,7 +66,7 @@ func (b *contentBuffer) renderMutateWriteOp(op output.ToolPreviewMutateOperation
 	return lines
 }
 
-func (b *contentBuffer) renderMutateReplaceOp(op output.ToolPreviewMutateOperation, rule string) []string {
+func (b *contentBuffer) renderMutateReplaceOp(op toolpreview.MutateOperation, rule string) []string {
 	removedBg, addedBg := mutateDiffStyles()
 	badge := b.styles.Warn.Render("M")
 	header := badge + " " + b.styles.FgDim.Render(op.Path)
@@ -86,12 +87,12 @@ func (b *contentBuffer) renderMutateReplaceOp(op output.ToolPreviewMutateOperati
 	return lines
 }
 
-func (b *contentBuffer) renderMutateDeleteOp(op output.ToolPreviewMutateOperation) []string {
+func (b *contentBuffer) renderMutateDeleteOp(op toolpreview.MutateOperation) []string {
 	badge := b.styles.Removed.Render("D")
 	return []string{badge + " " + b.styles.FgDim.Render(op.Path)}
 }
 
-func (b *contentBuffer) renderMutateMoveOp(op output.ToolPreviewMutateOperation) []string {
+func (b *contentBuffer) renderMutateMoveOp(op toolpreview.MutateOperation) []string {
 	badge := lipgloss.NewStyle().Foreground(lipgloss.Color(theme.ToolBlue)).Render("R")
 	header := badge + " " + b.styles.FgDim.Render(op.From) + " " + b.styles.FgFaint.Render("→") + " " + b.styles.FgDim.Render(op.To)
 	return []string{header}

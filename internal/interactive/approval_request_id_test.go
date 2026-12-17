@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/tool"
 )
 
@@ -17,11 +17,11 @@ func TestApprovalResponderDuplicateSameScopeRequestsGetUniqueIDs(t *testing.T) {
 	t.Parallel()
 	coordinator := &ApprovalCoordinator{}
 	requestedIDs := make(chan string, 2)
-	responder := newApprovalResponder(coordinator, output.SinkFunc(func(event output.Event) {
-		if event.Type != output.EventTypeApprovalRequested {
+	responder := newApprovalResponder(coordinator, evt.SinkFunc(func(event evt.Event) {
+		if event.Type != evt.EventTypeApprovalRequested {
 			return
 		}
-		if payload, ok := event.Payload.(output.ApprovalEvent); ok {
+		if payload, ok := event.Payload.(evt.ApprovalEvent); ok {
 			requestedIDs <- payload.RequestID
 		}
 	}))
@@ -103,8 +103,8 @@ func TestApprovalResponderEmptyCallIDFailsClosedWithoutStallingQueue(t *testing.
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			coordinator := &ApprovalCoordinator{}
-			eventCh := make(chan output.Event, 4)
-			responder := newApprovalResponder(coordinator, output.SinkFunc(func(event output.Event) {
+			eventCh := make(chan evt.Event, 4)
+			responder := newApprovalResponder(coordinator, evt.SinkFunc(func(event evt.Event) {
 				eventCh <- event
 			}))
 
@@ -124,7 +124,7 @@ func TestApprovalResponderEmptyCallIDFailsClosedWithoutStallingQueue(t *testing.
 				t.Fatalf("pending depth = %d, want 0 for an uncorrelatable request", coordinator.PendingDepth())
 			}
 
-			var events []output.Event
+			var events []evt.Event
 			for len(events) < 2 {
 				select {
 				case event := <-eventCh:
@@ -133,13 +133,13 @@ func TestApprovalResponderEmptyCallIDFailsClosedWithoutStallingQueue(t *testing.
 					t.Fatalf("timed out waiting for approval events: %#v", events)
 				}
 			}
-			if events[0].Type != output.EventTypeApprovalRequested || events[1].Type != output.EventTypeApprovalDenied {
+			if events[0].Type != evt.EventTypeApprovalRequested || events[1].Type != evt.EventTypeApprovalDenied {
 				t.Fatalf("events = %#v, want requested then denied", events)
 			}
 			if got := events[0].Scope.AgentID; got != tt.wantScope {
 				t.Fatalf("requested event scope = %q, want %q", got, tt.wantScope)
 			}
-			requested, ok := events[0].Payload.(output.ApprovalEvent)
+			requested, ok := events[0].Payload.(evt.ApprovalEvent)
 			if !ok || requested.RequestID == "" {
 				t.Fatalf("requested event payload = %#v, want a request ID", events[0].Payload)
 			}
@@ -181,11 +181,11 @@ func TestApprovalResponderScopedCachedGrantSkipsRegistration(t *testing.T) {
 	t.Parallel()
 	coordinator := &ApprovalCoordinator{}
 	requestedIDs := make(chan string, 2)
-	responder := newApprovalResponder(coordinator, output.SinkFunc(func(event output.Event) {
-		if event.Type != output.EventTypeApprovalRequested {
+	responder := newApprovalResponder(coordinator, evt.SinkFunc(func(event evt.Event) {
+		if event.Type != evt.EventTypeApprovalRequested {
 			return
 		}
-		if payload, ok := event.Payload.(output.ApprovalEvent); ok {
+		if payload, ok := event.Payload.(evt.ApprovalEvent); ok {
 			requestedIDs <- payload.RequestID
 		}
 	}))
