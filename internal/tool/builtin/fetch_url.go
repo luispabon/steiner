@@ -110,7 +110,6 @@ func fetchURLPerCallClient(client *http.Client) *http.Client {
 }
 
 // NewFetchURLTool creates a ToolDef for the fetch_url tool.
-// nolint:gocyclo // handler closure complexity is unavoidable with multi-branch content-type routing and image extension fallback
 func NewFetchURLTool(env Env) tool.ToolDef {
 	client := newFetchURLClient(env)
 	return tool.ToolDef{

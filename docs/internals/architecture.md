@@ -27,13 +27,15 @@ How Steiner's packages fit together and how one turn moves through them. Topic d
 | Layer | Packages | Key internal imports |
 |---|---|---|
 | Composition | `cmd/steiner` | `acp`, `agent`, `interactive`, `oneshot`, `provider`, `session`, `tool`, `tui` |
-| Orchestration | `interactive`, `oneshot`, `delegation` | interactive: `agent`, `delegation`, `oneshot`, `session`, `prompt`, `tool`. oneshot: `agent`, `session`, `fsatomic`, `tool`. delegation: `agent`, `advisor`, `prompt`, `provider`, `tool` |
-| Turn loop | `agent` | `config`, `diagnostics`, `output`, `prompt`, `provider`, `tool`, `tool/builtin`, `usagestats` |
-| Context | `prompt` | `config`, `provider`, `skill` |
-| Transport | `provider` | `config`, `diagnostics`, `metadata`, `oauth`, `quota`, `usagestats` |
-| Tools | `tool` (with `tool/builtin`), `mcp`, `lsp`, `sandbox` | `tool`: `config`, `diagnostics`, `provider`; `sandbox`: `config`; `mcp`, `lsp`: `config`, `tool` |
+| Presentation | `tui`, `acp` | `tui`: `agent`, `interactive`, `output`, `sandbox`; `acp`: `agent`, `config`, `interactive`, `modelcatalog`, `oauth`, `output`, `prompt`, `provider`, `sandbox`, `session`, `tool`, `tool/builtin` |
+| Orchestration | `interactive`, `oneshot` | interactive: `agent`, `delegation`, `oneshot`, `session`, `prompt`, `tool`. oneshot: `agent`, `session`, `fsatomic`, `tool` |
 | Persistence | `session` | `agent`, `delegation`, `fsatomic`, `prompt`, `tool` |
-| Presentation | `output`, `tui` | `output`: `prompt`, `provider`, `tool`, `usagestats`; `tui`: `agent`, `interactive`, `output`, `sandbox` |
+| Delegation | `delegation`, `advisor` | delegation: `agent`, `advisor`, `prompt`, `provider`, `tool`; advisor: `agent`, `diagnostics`, `output`, `provider`, `tool`, `tool/builtin`, `usagestats` |
+| Turn loop | `agent` | `config`, `diagnostics`, `output`, `prompt`, `provider`, `tool`, `tool/builtin`, `usagestats` |
+| Output | `output` | `prompt`, `provider`, `tool`, `usagestats` |
+| Context | `prompt` | `config`, `provider`, `skill` |
+| Tools | `tool` (with `tool/builtin`), `mcp`, `lsp`, `sandbox` | `tool`: `config`, `diagnostics`, `provider`; `sandbox`: `config`; `mcp`, `lsp`: `config`, `tool` |
+| Transport | `provider` | `config`, `diagnostics`, `metadata`, `oauth`, `quota`, `usagestats` |
 
 `tool` and `provider` never import `agent`. `prompt` never imports `delegation`. `session` imports `delegation` only in `history_render.go`, for tool-argument summaries and delegation failure classification when archived history is rendered.
 

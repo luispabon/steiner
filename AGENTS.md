@@ -84,7 +84,7 @@ docs/                    Product/design docs and implementation notes
 
 ## Complexity and lint
 
-* gocyclo limit is 15. Do not add `.golangci.yml` baseline exclusions for production code; refactor instead. `//nolint:gocyclo` is allowed only on pure type-switch routers, with a reason.
+* gocyclo limit is 15. Do not add `.golangci.yml` baseline exclusions for production code; refactor instead. `//nolint:gocyclo` is allowed only on pure dispatch routers (type or value switches fanning out to handlers), with a reason.
 * Functions over ~60 lines or nested more than 3 levels: extract named helpers.
 
 ## Work loop
@@ -130,7 +130,7 @@ Go version: `1.26`.
 * TODO comments must name the follow-up action or owner, not leave open-ended debt markers.
 * Do not commit no-op/stub functions that silently do nothing (e.g. a validator whose body is only `_ = arg`): implement it, remove it, or comment the concrete follow-up. Same standard applies to tests: every test needs an observable failing path (`t.Error`/`t.Fatal`); a `t.Logf` comparison asserts nothing.
 * When asserting file/directory permissions in tests, compare exactly (`mode.Perm() != 0o600`) or assert absence of unwanted bits (`mode&0o077 != 0`). A subset mask like `mode&0o644 != 0o644` also passes for `0o666`/`0o777`. Don't use it.
-* Shared low-level I/O helpers live in one owning package: lock files use `internal/filelock`; atomic writes use `internal/fsatomic`. No package-local lock or temp-and-rename implementations; the `oneshot` run lock is the exception because its lock file is the exclusion record (`O_EXCL`).
+* Shared low-level I/O helpers live in one owning package: lock files use `internal/filelock`; atomic writes use `internal/fsatomic`. No new package-local lock or temp-and-rename implementations. Two existing exceptions stay: the `oneshot` run lock uses an `O_EXCL` lock file as its exclusion record, and `internal/tool/builtin/mutate_commit.go`'s `writeFileAtomic` keeps its open-descriptor chmod contract.
 * New and touched code must not take variadic `...any` parameters for configuration. Use an options struct.
 * Positional parameter lists longer than ~6, or with adjacent same-typed bools, take an input struct.
 * Constant error messages in new and touched code use `errors.New`. Use `fmt.Errorf` only to format values or wrap with `%w`.
@@ -148,7 +148,7 @@ A code change updates its matching docs in the same commit. Doc paths (`user/`, 
 | Change | Update |
 |---|---|
 | `internal/tool`: add/remove/rename a built-in tool | `user/tools.md`; allowlist tables in `user/sub-agent-delegation.md` if the tool appears there |
-| Any config field change | `user/configuration.md` and `skills/configure/SKILL.md` |
+| Any config field change | `user/configuration.md` (defaults are listed inline) and `skills/configure/SKILL.md` |
 | `internal/config` load/merge/validation pipeline; model metadata resolution (`internal/metadata`, `internal/modelcatalog`, provider fact sources) | `internals/configuration.md`; `user/configuration.md` if user-visible precedence or behaviour changed |
 | Project trust: `internal/config/{trust_store,project_diff*,project_trust*,security_fields}.go`, `cmd/steiner/project_trust.go`, `internal/tui/{trust_dialog*,trust_flow}.go` | both `configuration.md` "Project trust" (user page incl. the security-relevant field list when `securityFieldPatterns` changes) |
 | `internal/delegation`: sub-agent type or tool allowlist | `user/sub-agent-delegation.md` types and allowlist tables; `internals/sub-agent-delegation.md` if architecture, bootstrapping, or tool construction changed |

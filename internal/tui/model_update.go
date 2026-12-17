@@ -180,8 +180,6 @@ func (m *Model) handlePasteMsg(msg tea.PasteMsg) (tea.Model, tea.Cmd) {
 // pasteToPickerQuery sends a paste to the open overlay that owns a pickerQuery.
 // The file picker and slash overlay mirror the composer text, so their pastes
 // stay in the composer.
-//
-//nolint:gocyclo // one explicit branch per picker keeps the precedence obvious
 func (m *Model) pasteToPickerQuery(msg tea.PasteMsg) (tea.Cmd, bool) {
 	var cmd tea.Cmd
 	switch {

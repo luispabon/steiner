@@ -16,8 +16,6 @@ import (
 // It reads the image from the ImageStore, base64-encodes it, injects it into the
 // Spec, and spawns a child agent. The result includes the agent_id so
 // the caller can use follow_up for additional questions about the same image.
-//
-//nolint:gocyclo // handler lifecycle branches cover setup, gating, execution, and cleanup.
 func newVisionHandler(deps SpecializedToolDeps) func(ctx context.Context, input map[string]any) (any, error) {
 	ensureSupervisor(&deps.SubAgentHandlerDeps)
 	return func(ctx context.Context, input map[string]any) (any, error) {
