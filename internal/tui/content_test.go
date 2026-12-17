@@ -3558,10 +3558,6 @@ func TestBuildMutateLinesReplaceMatchCaption(t *testing.T) {
 
 func TestBuildMutateLinesNumberedReplaceFitsWidth(t *testing.T) {
 	t.Parallel()
-	buffer := &contentBuffer{
-		styles: testStyles(theme.AccentAmber),
-	}
-
 	tests := []struct {
 		name       string
 		path       string
@@ -3597,6 +3593,9 @@ func TestBuildMutateLinesNumberedReplaceFitsWidth(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
+			buffer := &contentBuffer{
+				styles: testStyles(theme.AccentAmber),
+			}
 			tc := &toolCallSegment{
 				tool:     "mutate",
 				bodyKind: "mutate",

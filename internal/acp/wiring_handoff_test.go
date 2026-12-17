@@ -154,7 +154,12 @@ func TestProtocolHandoffAcceptContinuesOwner(t *testing.T) {
 func TestProtocolHandoffDeclineKeepsSession(t *testing.T) {
 	root := raceSingleRoot(t)
 	client := newWiringClient()
-	client.setPermission(func(context.Context, sdk.RequestPermissionRequest) (sdk.RequestPermissionResponse, error) {
+	declinePermission := newRaceGate()
+	t.Cleanup(declinePermission.release)
+	client.setPermission(func(ctx context.Context, _ sdk.RequestPermissionRequest) (sdk.RequestPermissionResponse, error) {
+		if !declinePermission.wait(ctx) {
+			return sdk.RequestPermissionResponse{}, ctx.Err()
+		}
 		return trustSelectedResponse(string(handoffRejectOption)), nil
 	})
 	lives := make(chan *wiringLive, 1)
@@ -193,6 +198,8 @@ func TestProtocolHandoffDeclineKeepsSession(t *testing.T) {
 	if got := awaitPromptValue(t, runStarts, "first run start"); got != 1 {
 		t.Fatalf("first run call = %d, want 1", got)
 	}
+	client.waitPermissionRequests(t, 1)
+	declinePermission.release()
 
 	raceRequirePromptStopped(t, promptCh, "declined handoff prompt", sdk.StopReasonEndTurn)
 	raceFlush(t, proto)

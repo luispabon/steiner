@@ -3,6 +3,7 @@ package delegation
 import (
 	"context"
 	"os"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -432,6 +433,39 @@ func TestQueuedShutdownCancellationEmitsTerminalComplete(t *testing.T) {
 	}
 }
 
+// codeCacheCancelSink cancels the target child with discard synchronously while
+// its cache-waiting event is emitted, which is before the dispatch gate starts
+// its wait. Real worktree provisioning cannot outrun the gate timeout this way.
+type codeCacheCancelSink struct {
+	*recordingEventSink
+	controller *ActiveController
+	agentID    string
+	once       sync.Once
+	worktree   CodeWorktree
+	worktreeOK bool
+	outcome    CancelOutcome
+}
+
+func (s *codeCacheCancelSink) Emit(event evt.Event) {
+	s.recordingEventSink.Emit(event)
+	if event.Type != evt.EventTypeDelegationCacheWaiting {
+		return
+	}
+	payload, ok := event.Payload.(evt.DelegationCacheWaitingEvent)
+	if !ok || payload.AgentID != s.agentID {
+		return
+	}
+	s.once.Do(func() {
+		s.worktree, s.worktreeOK = s.controller.WorktreeFor(s.agentID)
+		s.outcome = s.controller.CancelAgentWithDiscard(s.agentID, true)
+	})
+}
+
+// cancelledCodeHandlerTimeout bounds the cancelled handler wait. Real git
+// worktree provisioning before the waiting event is slow on Windows, so the
+// bound is generous: it only guards against a hang.
+const cancelledCodeHandlerTimeout = 30 * time.Second
+
 func TestSpecializedCodeCacheWaitingCancellationDiscardsAfterCompletion(t *testing.T) {
 	repo := setupTestRepo(t)
 
@@ -446,7 +480,8 @@ func TestSpecializedCodeCacheWaitingCancellationDiscardsAfterCompletion(t *testi
 
 	controller := NewActiveController()
 	sessions := NewSessionStore()
-	events := &recordingEventSink{}
+	const agentID = "cache-waiting-code"
+	events := &codeCacheCancelSink{recordingEventSink: &recordingEventSink{}, controller: controller, agentID: agentID}
 	var runnerCalls atomic.Int32
 	runner := &mockRunner{runFunc: func(_ context.Context, _ agent.RunRequest) (agent.RunState, error) {
 		runnerCalls.Add(1)
@@ -459,8 +494,6 @@ func TestSpecializedCodeCacheWaitingCancellationDiscardsAfterCompletion(t *testi
 	deps.Events = events
 	deps.WorkDir = repo
 
-	const agentID = "cache-waiting-code"
-
 	resultCh := make(chan error, 1)
 	go func() {
 		ctx := agent.WithDelegationAgentID(context.Background(), agentID)
@@ -468,26 +501,24 @@ func TestSpecializedCodeCacheWaitingCancellationDiscardsAfterCompletion(t *testi
 		resultCh <- err
 	}()
 
-	deadline := time.NewTimer(time.Second)
-	defer deadline.Stop()
-	var worktree CodeWorktree
-	for {
-		var ok bool
-		worktree, ok = controller.WorktreeFor(agentID)
-		if ok && len(waitingEvents(events.Events())) == 1 {
-			break
-		}
-		select {
-		case <-deadline.C:
-			t.Fatal("timed out waiting for code cache gate")
-		case <-time.After(time.Millisecond):
-		}
+	var handlerErr error
+	select {
+	case handlerErr = <-resultCh:
+	case <-time.After(cancelledCodeHandlerTimeout):
+		t.Fatal("timed out waiting for the cancelled code handler")
 	}
-	if got := controller.CancelAgentWithDiscard(agentID, true); got != CancelAccepted {
+	if handlerErr != nil {
+		t.Fatalf("handler returned error: %v", handlerErr)
+	}
+	if got := events.outcome; got != CancelAccepted {
 		t.Fatalf("targeted code cancellation with discard = %v, want %v", got, CancelAccepted)
 	}
-	if err := <-resultCh; err != nil {
-		t.Fatalf("handler returned error: %v", err)
+	if !events.worktreeOK {
+		t.Fatal("waiting event observed before worktree registration")
+	}
+	worktree := events.worktree
+	if worktree.Path == "" || worktree.Branch == "" {
+		t.Fatalf("captured worktree = %+v, want path and branch", worktree)
 	}
 	if runnerCalls.Load() != 0 {
 		t.Fatalf("runner calls = %d, want 0", runnerCalls.Load())
