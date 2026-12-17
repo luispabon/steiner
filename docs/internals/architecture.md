@@ -33,9 +33,11 @@ How Steiner's packages fit together and how one turn moves through them. Topic d
 | Transport | `provider` | `config`, `diagnostics`, `metadata`, `oauth`, `quota`, `usagestats` |
 | Tools | `tool` (with `tool/builtin`), `mcp`, `lsp`, `sandbox` | `tool`: `config`, `diagnostics`, `provider`; `sandbox`: `config`; `mcp`, `lsp`: `config`, `tool` |
 | Persistence | `session` | `agent`, `delegation`, `fsatomic`, `prompt`, `tool` |
-| Presentation | `output`, `tui` | `output`: `prompt`, `provider`, `tool`, `usagestats`; `tui`: `agent`, `interactive`, `output` |
+| Presentation | `output`, `tui` | `output`: `prompt`, `provider`, `tool`, `usagestats`; `tui`: `agent`, `interactive`, `output`, `sandbox` |
 
 `tool` and `provider` never import `agent`. `prompt` never imports `delegation`. `session` imports `delegation` only in `history_render.go`, for tool-argument summaries and delegation failure classification when archived history is rendered.
+
+`.golangci.yml` enforces these boundaries with depguard. `core-no-ui` denies listed core packages (`agent`, `advisor`, `config`, `delegation`, `oneshot`, `output`, `prompt`, `provider`, `sandbox`, `session`, `tool`) imports of `tui`, `interactive` and `acp`; `prompt-no-delegation` denies `delegation` in `prompt`; `interactive-no-tui` denies `tui` in `interactive`; `steiner-acp-boundary` permits `acp` only from `internal/acp` and `cmd/steiner/acp*.go`; and `acp-sdk-boundary` keeps the ACP SDK inside `internal/acp`.
 
 ## Turn lifecycle
 
