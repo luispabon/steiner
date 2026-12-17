@@ -1622,30 +1622,57 @@ func TestBuildRuntimeCoreFailureEventSink(t *testing.T) {
 		}
 	})
 
-	t.Run("file sink failure restores the previous logger and closes the opened slog writer", func(t *testing.T) {
-		f := newRuntimeBuildCoreFixture(t, "")
-		logs := captureSlogRecords(t)
-		previous := slog.Default()
-		logFile := filepath.Join(t.TempDir(), "session.log")
-		mustMkdirAll(t, logFile)
-		f.configureGlobalLogger(t, logFile)
-		const warnMessage = "dialog preferences unavailable, using defaults"
-		sentinel := errors.New("prefs unreadable")
-		f.flags.dialogWarnings = []dialogWarning{{message: warnMessage, err: sentinel}}
+	t.Run("file sink failure flushes warning to the configured slog writer and closes it", func(t *testing.T) {
+		tests := []struct {
+			name             string
+			installRecording bool
+		}{
+			{name: "default previous handler"},
+			{name: "custom previous handler", installRecording: true},
+		}
+		for _, tt := range tests {
+			t.Run(tt.name, func(t *testing.T) {
+				f := newRuntimeBuildCoreFixture(t, "")
+				var logs *recordingHandler
+				if tt.installRecording {
+					logs = captureSlogRecords(t)
+				}
+				logFile := filepath.Join(t.TempDir(), "session.log")
+				mustMkdirAll(t, logFile)
+				f.configureGlobalLogger(t, logFile)
+				const warnMessage = "dialog preferences unavailable, using defaults"
+				sentinel := errors.New("prefs unreadable")
+				f.flags.dialogWarnings = []dialogWarning{{message: warnMessage, err: sentinel}}
 
-		rt, err := buildRuntimeCoreForFailureTest(context.Background(), t, f)
-		if err == nil || !strings.Contains(err.Error(), "create log file") {
-			t.Fatalf("buildRuntimeCore() error = %v, want file log sink failure", err)
+				rt, err := buildRuntimeCoreForFailureTest(context.Background(), t, f)
+				if err == nil || !strings.Contains(err.Error(), "create log file") {
+					t.Fatalf("buildRuntimeCore() error = %v, want file log sink failure", err)
+				}
+				assertZeroCLIRuntime(t, rt)
+				if len(f.events) != 0 {
+					t.Errorf("events = %#v, want none", f.events)
+				}
+				data, readErr := os.ReadFile(output.SlogPath(logFile))
+				if readErr != nil {
+					t.Fatalf("read slog file: %v", readErr)
+				}
+				if got := strings.Count(string(data), warnMessage); got != 1 {
+					t.Errorf("slog file warning count = %d, want exactly 1 in %q", got, data)
+				}
+				if !strings.Contains(string(data), `error="prefs unreadable"`) {
+					t.Errorf("slog file = %q, want the error attribute", data)
+				}
+				if logs != nil {
+					if got := len(logs.snapshot()); got != 0 {
+						t.Errorf("previous handler records = %d, want 0 with configured logging", got)
+					}
+				}
+				if len(f.flags.dialogWarnings) != 0 {
+					t.Errorf("buffered warnings after failed build = %d, want empty", len(f.flags.dialogWarnings))
+				}
+				assertFileClosed(t, "slog log", output.SlogPath(logFile))
+			})
 		}
-		assertZeroCLIRuntime(t, rt)
-		if len(f.events) != 0 {
-			t.Errorf("events = %#v, want none", f.events)
-		}
-		if slog.Default() != previous {
-			t.Error("slog.Default was not restored after file log sink failure")
-		}
-		assertWarningRecord(t, logs.snapshot(), warnMessage, sentinel)
-		assertFileClosed(t, "slog log", output.SlogPath(logFile))
 	})
 }
 
