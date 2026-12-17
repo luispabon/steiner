@@ -94,10 +94,11 @@ type claudeSubSession struct {
 	// registered with it, and the pool's stored shutdown deadline governs every
 	// teardown begun after the pool starts closing.
 	pool *ClaudeSubscriptionPool
-	// reportCleanup records a session-triggered cleanup failure (the result of
-	// a pool Close begun by the overage observer) in the owning pool's ledger.
-	// It is seeded from the pool and called asynchronously, so it never blocks
-	// the event router.
+	// reportCleanup reports a session-triggered cleanup failure (the result of
+	// a pool Close begun by the overage observer) to the owning pool, which logs
+	// a late failure because its cleanup ledger is sealed once shutdown
+	// publishes the close result. It is seeded from the pool and called
+	// asynchronously, so it never blocks the event router; nil skips reporting.
 	reportCleanup func(error)
 	// closeHost tears down the session's MCP host; it is the pool's seam so a
 	// test can make host shutdown block deterministically.

@@ -3,6 +3,7 @@ package provider
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"sync"
 	"time"
 )
@@ -31,17 +32,15 @@ func (p *ClaudeSubscriptionPool) markCleanupIncomplete() {
 	p.mu.Unlock()
 }
 
-// recordCleanup appends a cleanup failure reported outside a cleanup job to the
-// pool's ledger under mu. It is the session cleanup reporter's write path and
-// never waits on shutdown; a result recorded after publication stays durably
-// owned without changing the immutable close result.
-func (p *ClaudeSubscriptionPool) recordCleanup(err error) {
+// logOverageCloseError logs a late non-nil pool Close result reported by the
+// overage observer. The cleanup ledger is sealed when finalizeShutdownResult
+// publishes the close result and only cleanup jobs write it before then, so a
+// late result is observable through structured logging instead.
+func (p *ClaudeSubscriptionPool) logOverageCloseError(err error) {
 	if err == nil {
 		return
 	}
-	p.mu.Lock()
-	p.cleanupErrs = append(p.cleanupErrs, err)
-	p.mu.Unlock()
+	slog.Error("claude_subscription pool close after overage failed", "error", err)
 }
 
 // claudeSubCleanupUncertain reports whether err leaves a cleanup's completion

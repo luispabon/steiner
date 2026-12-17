@@ -20,7 +20,7 @@ func startClaudeSubSession(ctx context.Context, p *ClaudeSubscriptionPool, key s
 	}
 	s := &claudeSubSession{
 		pool:          p,
-		reportCleanup: p.recordCleanup,
+		reportCleanup: p.logOverageCloseError,
 		key:           key,
 		advisor:       claudeSubSessionIsAdvisor(key),
 		dir:           dir,
@@ -242,12 +242,18 @@ func (s *claudeSubSession) observeEvent(ev claudeSubEvent) {
 		// goroutine so the router never blocks on shutdown, then report the close
 		// result through the session's non-blocking cleanup reporter.
 		go func() {
-			err := s.pool.Close()
-			if s.reportCleanup != nil {
-				s.reportCleanup(err)
-			}
+			s.reportOverageClose(s.pool.Close())
 		}()
 	})
+}
+
+// reportOverageClose forwards a late overage close result to the session's
+// cleanup reporter, skipping a nil result or an unset reporter.
+func (s *claudeSubSession) reportOverageClose(err error) {
+	if err == nil || s.reportCleanup == nil {
+		return
+	}
+	s.reportCleanup(err)
 }
 
 func (s *claudeSubSession) overage() error {

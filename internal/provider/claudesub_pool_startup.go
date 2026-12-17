@@ -16,7 +16,7 @@ func (p *ClaudeSubscriptionPool) settleStartup(ctx context.Context, st *claudeSu
 		return nil, startErr
 	}
 	if startErr != nil {
-		return p.abortStartup(ctx, st, s, startErr)
+		return p.abortStartup(st, s, startErr)
 	}
 
 	// The startup may have succeeded after its caller canceled or after pool
@@ -25,7 +25,7 @@ func (p *ClaudeSubscriptionPool) settleStartup(ctx context.Context, st *claudeSu
 	// report the cancellation. Pool shutdown reports the closed error; a caller
 	// cancellation reports the caller's own error.
 	if cancelErr := p.startupCanceledErr(ctx); cancelErr != nil {
-		return p.abortStartup(ctx, st, s, cancelErr)
+		return p.abortStartup(st, s, cancelErr)
 	}
 
 	// Acquire the fresh session's whole-call token BEFORE publishing it. The
@@ -36,7 +36,7 @@ func (p *ClaudeSubscriptionPool) settleStartup(ctx context.Context, st *claudeSu
 		// Cancellation before admission: the session is never published. Clean
 		// it up through the same bounded, ownership-transferring path as any
 		// other startup that will not publish.
-		return p.abortStartup(ctx, st, s, err)
+		return p.abortStartup(st, s, err)
 	}
 	if p.beforeAdmission != nil {
 		p.beforeAdmission()
@@ -51,12 +51,10 @@ func (p *ClaudeSubscriptionPool) settleStartup(ctx context.Context, st *claudeSu
 // cleanup failure to the pool in the same settlement transaction that
 // deregisters the startup. Keeping the startup registered through this cleanup
 // and ownership transfer is what stops a late failure from being lost to an
-// early shutdown snapshot. A nil cause still reports why the startup could not
-// publish.
-func (p *ClaudeSubscriptionPool) abortStartup(ctx context.Context, st *claudeSubStartup, s *claudeSubSession, cause error) (*claudeSubSession, error) {
-	if cause == nil {
-		cause = p.startupCanceledErr(ctx)
-	}
+// early shutdown snapshot. cause is always non-nil: every caller passes its
+// start failure, pool-shutdown or caller-cancellation error, or failed
+// whole-call lock.
+func (p *ClaudeSubscriptionPool) abortStartup(st *claudeSubStartup, s *claudeSubSession, cause error) (*claudeSubSession, error) {
 	var cleanupErr error
 	if s != nil {
 		cleanupErr = p.forceCloseSession(s)
@@ -77,7 +75,10 @@ func (p *ClaudeSubscriptionPool) abortStartup(ctx context.Context, st *claudeSub
 // former publish-then-takeLease pair, whose gap let a cancellation publish a
 // session it never leased. A startup that does not publish tears its own
 // session down locally, transfers any cleanup failure to the pool, and either
-// hands back the live session under the key or reports the closed error.
+// hands the live session under the key to takeLease or reports the closed error
+// (joined with any cleanup failure). When the caller canceled inside the
+// critical section, it aborts with the caller's own cancellation instead of
+// reporting the closed error.
 func (p *ClaudeSubscriptionPool) admitStartup(ctx context.Context, st *claudeSubStartup, key string, s *claudeSubSession) (*claudeSubSession, error) {
 	p.mu.Lock()
 	if p.state == claudeSubPoolRunning && !s.isGone() && ctx.Err() == nil {
@@ -101,7 +102,7 @@ func (p *ClaudeSubscriptionPool) admitStartup(ctx context.Context, st *claudeSub
 	// transfer any cleanup failure to the pool before dropping its registration.
 	s.unlockCall()
 	if cancelErr := ctx.Err(); cancelErr != nil {
-		return p.abortStartup(ctx, st, s, cancelErr)
+		return p.abortStartup(st, s, cancelErr)
 	}
 	teardownErr := p.forceCloseSession(s)
 	p.deregisterStartup(st, s, teardownErr)
