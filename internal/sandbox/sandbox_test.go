@@ -657,6 +657,58 @@ func TestWrapCommandModeEnv_DisabledNoExtrasLeavesEnvAlone(t *testing.T) {
 	}
 }
 
+// TestAppendExtraEnv pins the disabled-sandbox environment merge directly: a
+// nil Env starts from cmd.Environ, a populated Env is copied so the caller's
+// backing array stays untouched, extras stay unfiltered and last, and empty
+// extras are a no-op.
+func TestAppendExtraEnv(t *testing.T) {
+	t.Run("nil env gets cmd.Environ plus extras", func(t *testing.T) {
+		cmd := exec.CommandContext(context.Background(), "echo")
+		extras := []string{"MCP_TOKEN=server", "EXTRA=server"}
+		want := append(cmd.Environ(), extras...)
+		appendExtraEnv(cmd, extras)
+		if !slices.Equal(cmd.Env, want) {
+			t.Errorf("Env = %q, want %q", cmd.Env, want)
+		}
+		if tail := cmd.Env[len(cmd.Env)-len(extras):]; !slices.Equal(tail, extras) {
+			t.Errorf("caller entries are not last: %q, want %q", tail, extras)
+		}
+	})
+
+	t.Run("populated env is copied and caller backing array untouched", func(t *testing.T) {
+		backing := []string{"PATH=/bin", "EXTRA=host", "SENTINEL=1", "SENTINEL=2"}
+		base := backing[:2]
+		cmd := exec.CommandContext(context.Background(), "echo")
+		cmd.Env = base
+		extras := []string{"EXTRA=server", "MCP_TOKEN=server"}
+		appendExtraEnv(cmd, extras)
+		if backing[2] != "SENTINEL=1" || backing[3] != "SENTINEL=2" {
+			t.Errorf("caller backing array was overwritten: %q", backing)
+		}
+		want := []string{"PATH=/bin", "EXTRA=host", "EXTRA=server", "MCP_TOKEN=server"}
+		if !slices.Equal(cmd.Env, want) {
+			t.Errorf("Env = %q, want unfiltered base with caller entries last %q", cmd.Env, want)
+		}
+	})
+
+	t.Run("empty extras leave Env untouched", func(t *testing.T) {
+		for _, extras := range [][]string{nil, {}} {
+			cmd := exec.CommandContext(context.Background(), "echo")
+			appendExtraEnv(cmd, extras)
+			if cmd.Env != nil {
+				t.Errorf("nil Env was replaced with %q", cmd.Env)
+			}
+		}
+		base := []string{"PATH=/bin"}
+		cmd := exec.CommandContext(context.Background(), "echo")
+		cmd.Env = base
+		appendExtraEnv(cmd, []string{})
+		if len(cmd.Env) != 1 || &cmd.Env[0] != &base[0] {
+			t.Errorf("Env = %q, want the caller's slice unchanged", cmd.Env)
+		}
+	})
+}
+
 // bwrap integration tests must be run from an unsandboxed host shell
 // (sandbox.enabled: false or plain terminal) to exercise real namespace creation.
 func TestWrapCommand_NilEnv_Integration_HostVarNotVisibleInSandbox(t *testing.T) {

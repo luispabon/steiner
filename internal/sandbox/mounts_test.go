@@ -411,6 +411,63 @@ func TestGitWritableBinds_LinkedWorktree(t *testing.T) {
 	}
 }
 
+// TestGitWritableBinds_WorktreeCommonDir pins the commondir guard: only a
+// commondir resolving to the expected two-levels-up directory is appended, and
+// every rejection keeps the binds at the .git pointer file plus the worktree
+// gitdir in that order.
+func TestGitWritableBinds_WorktreeCommonDir(t *testing.T) {
+	root := t.TempDir()
+	mainRepo := t.TempDir()
+	commonDir := filepath.Join(mainRepo, ".git")
+	worktreeGitDir := filepath.Join(commonDir, "worktrees", "wt")
+	if err := os.MkdirAll(worktreeGitDir, 0o755); err != nil {
+		t.Fatalf("mkdir worktree gitdir: %v", err)
+	}
+	elsewhere := filepath.Join(mainRepo, "elsewhere")
+	if err := os.MkdirAll(elsewhere, 0o755); err != nil {
+		t.Fatalf("mkdir elsewhere: %v", err)
+	}
+	gitPath := filepath.Join(root, ".git")
+	if err := os.WriteFile(gitPath, []byte("gitdir: "+worktreeGitDir+"\n"), 0o644); err != nil {
+		t.Fatalf("write .git pointer: %v", err)
+	}
+	resolvedGitDir := mustEvalSymlinks(t, worktreeGitDir)
+	resolvedCommonDir := mustEvalSymlinks(t, commonDir)
+	resolvedElsewhere := mustEvalSymlinks(t, elsewhere)
+
+	cases := []struct {
+		name       string
+		commondir  string
+		present    bool
+		wantCommon bool
+	}{
+		{name: "valid two levels up", commondir: "../..\n", present: true, wantCommon: true},
+		{name: "missing commondir", present: false},
+		{name: "unresolved target", commondir: "../missing\n", present: true},
+		{name: "target outside expected location", commondir: resolvedElsewhere + "\n", present: true},
+		{name: "target equals worktree gitdir", commondir: resolvedGitDir + "\n", present: true},
+	}
+	commondirPath := filepath.Join(worktreeGitDir, "commondir")
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if tc.present {
+				if err := os.WriteFile(commondirPath, []byte(tc.commondir), 0o644); err != nil {
+					t.Fatalf("write commondir: %v", err)
+				}
+			} else if err := os.Remove(commondirPath); err != nil && !os.IsNotExist(err) {
+				t.Fatalf("remove commondir: %v", err)
+			}
+			want := []string{gitPath, resolvedGitDir}
+			if tc.wantCommon {
+				want = append(want, resolvedCommonDir)
+			}
+			if got := gitWritableBinds(root); !slices.Equal(got, want) {
+				t.Errorf("gitWritableBinds() = %v, want %v", got, want)
+			}
+		})
+	}
+}
+
 func TestGitWritableBinds_FileWithoutGitdirPrefix(t *testing.T) {
 	root := t.TempDir()
 	if err := os.WriteFile(filepath.Join(root, ".git"), []byte("not a gitdir pointer\n"), 0o644); err != nil {

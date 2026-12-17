@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/luispabon/steiner/internal/config"
+	"github.com/luispabon/steiner/internal/filelock"
 )
 
 func TestEnsureTmpDir_WarnsOnceWhenReprovisioned(t *testing.T) {
@@ -46,6 +47,59 @@ func TestEnsureTmpDir_WarnsOnceWhenReprovisioned(t *testing.T) {
 	}
 	if messages[0] != tmpReprovisionMessage {
 		t.Errorf("handler message = %q, want %q", messages[0], tmpReprovisionMessage)
+	}
+}
+
+// TestClassifyTmpDirOwnership_TmpDirReplaced covers the configured lock
+// protocol holding less than both its handles: a real directory is replaced
+// rather than treated as owned, while an unwired protocol still owns any real
+// directory and a non-directory is never usable.
+func TestClassifyTmpDirOwnership_TmpDirReplaced(t *testing.T) {
+	tmpDir := t.TempDir()
+	pathInfo, err := os.Lstat(tmpDir)
+	if err != nil {
+		t.Fatalf("lstat tmp dir: %v", err)
+	}
+	owner, err := os.Open(tmpDir)
+	if err != nil {
+		t.Fatalf("open tmp dir: %v", err)
+	}
+	defer func() { _ = owner.Close() }()
+	other, err := os.Open(t.TempDir())
+	if err != nil {
+		t.Fatalf("open other dir: %v", err)
+	}
+	defer func() { _ = other.Close() }()
+	notDir := filepath.Join(t.TempDir(), "file")
+	if err := os.WriteFile(notDir, []byte("x"), 0o644); err != nil {
+		t.Fatalf("write non-directory: %v", err)
+	}
+	notDirInfo, err := os.Lstat(notDir)
+	if err != nil {
+		t.Fatalf("lstat non-directory: %v", err)
+	}
+
+	cases := []struct {
+		name     string
+		pathInfo os.FileInfo
+		lock     *os.File
+		locksDir string
+		liveness filelock.Handle
+		want     tmpDirState
+	}{
+		{name: "unwired protocol owns any real directory", pathInfo: pathInfo, want: tmpDirOwned},
+		{name: "no lock under configured protocol is replaced", pathInfo: pathInfo, locksDir: t.TempDir(), want: tmpDirReplaced},
+		{name: "owner without liveness is replaced", pathInfo: pathInfo, lock: owner, locksDir: t.TempDir(), want: tmpDirReplaced},
+		{name: "owner of another directory is replaced", pathInfo: pathInfo, lock: other, want: tmpDirReplaced},
+		{name: "owner of the directory is owned", pathInfo: pathInfo, lock: owner, want: tmpDirOwned},
+		{name: "non-directory is unsafe", pathInfo: notDirInfo, lock: owner, want: tmpDirUnsafe},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := classifyTmpDirOwnership(tc.pathInfo, tc.lock, tc.locksDir, tc.liveness); got != tc.want {
+				t.Errorf("classifyTmpDirOwnership() = %v, want %v", got, tc.want)
+			}
+		})
 	}
 }
 

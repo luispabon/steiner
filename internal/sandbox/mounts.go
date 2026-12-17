@@ -214,17 +214,27 @@ func gitWritableBinds(root string) []string {
 	if !fi.Mode().IsRegular() {
 		return nil
 	}
+	resolvedGitDir := linkedWorktreeGitDir(root, gitPath)
+	if resolvedGitDir == "" {
+		return nil
+	}
+	return linkedWorktreeBinds(gitPath, resolvedGitDir)
+}
 
+// linkedWorktreeGitDir resolves the worktree gitdir a .git pointer file names.
+// It returns "" unless the pointer is readable, names a gitdir that resolves,
+// and the result has the .git/worktrees/<name> shape real git creates.
+func linkedWorktreeGitDir(root, gitPath string) string {
 	// .git is a regular file: linked worktree, pointing at the real gitdir
 	// via "gitdir: <path>".
 	data, err := os.ReadFile(gitPath)
 	if err != nil {
-		return nil
+		return ""
 	}
 	const prefix = "gitdir:"
 	line := strings.TrimSpace(string(data))
 	if !strings.HasPrefix(line, prefix) {
-		return nil
+		return ""
 	}
 	gitDir := strings.TrimSpace(strings.TrimPrefix(line, prefix))
 	if !filepath.IsAbs(gitDir) {
@@ -232,7 +242,7 @@ func gitWritableBinds(root string) []string {
 	}
 	resolvedGitDir, err := filepath.EvalSymlinks(gitDir)
 	if err != nil {
-		return nil
+		return ""
 	}
 
 	// A real worktree gitdir always lives at
@@ -240,10 +250,9 @@ func gitWritableBinds(root string) []string {
 	// line pointing straight at an attacker-chosen directory like /etc)
 	// doesn't have that shape and is rejected rather than trusted.
 	if filepath.Base(filepath.Dir(resolvedGitDir)) != "worktrees" {
-		return nil
+		return ""
 	}
-
-	return linkedWorktreeBinds(gitPath, resolvedGitDir)
+	return resolvedGitDir
 }
 
 // linkedWorktreeBinds returns the binds a linked worktree needs: the .git
