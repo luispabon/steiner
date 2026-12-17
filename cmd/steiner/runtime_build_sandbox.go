@@ -18,7 +18,7 @@ import (
 // runSandboxCacheCleanups brackets the two best-effort startup cleanups with
 // the checklist logger and records their results.
 func runSandboxCacheCleanups(sl *startupLogger, projectRoot, parentDir string, bindHostCache bool) {
-	sl.pending("Clearing caches")
+	sl.pending()
 	removedTmpDirs := sandbox.CleanupOrphans(parentDir, 48*time.Hour)
 	removedFiles, freed, pruneSkipped := sandbox.PruneHomeCacheIfUnbound(projectRoot, bindHostCache)
 	slog.Info("sandbox cache cleanup",

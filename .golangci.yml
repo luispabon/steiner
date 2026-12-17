@@ -174,10 +174,6 @@ linters:
         linters:
           - unparam
         text: '^mustSeedImage - content always receives "phase image"$'
-      - path: '^cmd/steiner/startup_log\.go$'
-        linters:
-          - unparam
-        text: '^\(\*startupLogger\)\.pending - label always receives "Clearing caches"$'
 
 formatters:
   enable:

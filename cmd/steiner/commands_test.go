@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -231,6 +232,57 @@ models:
 	if parsed.Models.Definitions["test"].ID != "test-model" {
 		t.Fatalf("models[test].ID = %q, want test-model", parsed.Models.Definitions["test"].ID)
 	}
+}
+
+func TestCommandsConfigWriteErrors(t *testing.T) {
+	setUserHome(t, t.TempDir())
+	configPath := writeCLISetTestConfig(t)
+
+	oldInspect := inspectProject
+	t.Cleanup(func() { inspectProject = oldInspect })
+
+	t.Run("store notice write failure aborts", func(t *testing.T) {
+		inspectProject = func(config.LoadOptions) (config.ProjectInspection, error) {
+			return config.ProjectInspection{ProjectRoot: "/proj", StoreNotice: "trust store was corrupt and reset"}, nil
+		}
+
+		cmd := newRootCommand()
+		var stdout bytes.Buffer
+		cmd.SetOut(&stdout)
+		cmd.SetErr(errorWriter{})
+		cmd.SetArgs([]string{"--config", configPath, "config"})
+
+		err := cmd.Execute()
+		if err == nil {
+			t.Fatal("Execute() error = nil, want a store notice write failure")
+		}
+		if !errors.Is(err, errWriteFailed) || !strings.Contains(err.Error(), "write store notice") {
+			t.Fatalf("Execute() error = %v, want a write store notice error wrapping %v", err, errWriteFailed)
+		}
+		if stdout.Len() != 0 {
+			t.Fatalf("stdout = %q after the store notice write failure, want empty", stdout.String())
+		}
+	})
+
+	t.Run("trust notice write failure aborts", func(t *testing.T) {
+		inspectProject = func(config.LoadOptions) (config.ProjectInspection, error) {
+			return config.ProjectInspection{ProjectRoot: "/proj", Trusted: false}, nil
+		}
+
+		cmd := newRootCommand()
+		cmd.SetOut(errorWriter{})
+		var stderr bytes.Buffer
+		cmd.SetErr(&stderr)
+		cmd.SetArgs([]string{"--config", configPath, "config"})
+
+		err := cmd.Execute()
+		if err == nil {
+			t.Fatal("Execute() error = nil, want a trust notice write failure")
+		}
+		if !errors.Is(err, errWriteFailed) || !strings.Contains(err.Error(), "write trust notice") {
+			t.Fatalf("Execute() error = %v, want a write trust notice error wrapping %v", err, errWriteFailed)
+		}
+	})
 }
 
 func TestCommandsConfigProfileFlag(t *testing.T) {

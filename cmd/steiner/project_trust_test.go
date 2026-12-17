@@ -51,10 +51,13 @@ func stubTrustFlow(t *testing.T, choice tui.TrustChoice, got *tui.TrustFlowOptio
 	}
 }
 
+// errWriteFailed is returned by errorWriter so tests can assert write-error wrapping.
+var errWriteFailed = errors.New("write failed")
+
 // errorWriter fails every write so checked write paths can be tested.
 type errorWriter struct{}
 
-func (errorWriter) Write([]byte) (int, error) { return 0, errors.New("write failed") }
+func (errorWriter) Write([]byte) (int, error) { return 0, errWriteFailed }
 
 func TestEnsureProjectTrust(t *testing.T) {
 	t.Run("stored trusted", func(t *testing.T) {
