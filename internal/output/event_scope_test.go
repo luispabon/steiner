@@ -315,6 +315,12 @@ func TestWithAPICallIdentity(t *testing.T) {
 func TestAdvisorPendingInvestigationsEventRendersAndBounds(t *testing.T) {
 	t.Parallel()
 
+	// Bounds enforced by evt.NewAdvisorPendingInvestigationsEvent.
+	const (
+		maxPendingLabels   = 8
+		maxPendingLabelLen = 120
+	)
+
 	longLabel := strings.Repeat("x", 200)
 	labels := []string{" explore abc123 ", "", longLabel}
 	for i := range 10 {
@@ -329,14 +335,14 @@ func TestAdvisorPendingInvestigationsEventRendersAndBounds(t *testing.T) {
 	if !ok {
 		t.Fatalf("payload = %T, want AdvisorPendingInvestigationsEvent", event.Payload)
 	}
-	if len(payload.Pending) != maxAdvisorPendingLabels {
-		t.Fatalf("pending labels = %d, want %d", len(payload.Pending), maxAdvisorPendingLabels)
+	if len(payload.Pending) != maxPendingLabels {
+		t.Fatalf("pending labels = %d, want %d", len(payload.Pending), maxPendingLabels)
 	}
 	if got := payload.Pending[0]; got != "explore abc123" {
 		t.Fatalf("first label = %q, want trimmed 'explore abc123'", got)
 	}
-	if got := len([]rune(payload.Pending[1])); got != maxAdvisorPendingLabelLen {
-		t.Fatalf("long label runes = %d, want %d", got, maxAdvisorPendingLabelLen)
+	if got := len([]rune(payload.Pending[1])); got != maxPendingLabelLen {
+		t.Fatalf("long label runes = %d, want %d", got, maxPendingLabelLen)
 	}
 	if strings.Contains(payload.Pending[1], longLabel) {
 		t.Fatal("long label was not truncated")

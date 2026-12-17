@@ -135,7 +135,7 @@ func renderThinkingChunkEvent(payload ThinkingChunkEvent) Segment {
 }
 
 func renderProviderDiagnosticEvent(payload ProviderDiagnosticEvent) Segment {
-	if payload.suppressInTranscript() {
+	if suppressInTranscript(payload) {
 		return Segment{}
 	}
 	parts := []string{"provider"}

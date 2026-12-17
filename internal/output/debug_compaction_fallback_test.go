@@ -1,6 +1,10 @@
 package output
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/luispabon/steiner/internal/evt"
+)
 
 func TestFormatCompactionFallbackSummary(t *testing.T) {
 	applied := ContextCompactionEvent{
@@ -71,7 +75,11 @@ func TestFormatCompactionFallbackSummary(t *testing.T) {
 			if got := formatAnyContextDiagnosticsEvent(tt.payload); got != tt.want {
 				t.Errorf("typed summary = %q, want %q", got, tt.want)
 			}
-			if got := formatContextDiagnosticsEvent(tt.payload.toLegacyContextDiagnostics()); got != tt.want {
+			legacy, ok := evt.LegacyContextDiagnostics(tt.payload)
+			if !ok {
+				t.Fatalf("LegacyContextDiagnostics(%T) not ok", tt.payload)
+			}
+			if got := formatContextDiagnosticsEvent(legacy); got != tt.want {
 				t.Errorf("legacy summary = %q, want %q", got, tt.want)
 			}
 		})
