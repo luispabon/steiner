@@ -96,8 +96,9 @@ type claudeSubSession struct {
 	pool *ClaudeSubscriptionPool
 	// reportCleanup reports a session-triggered cleanup failure (the result of
 	// a pool Close begun by the overage observer) to the owning pool, which logs
-	// a late failure because its cleanup ledger is sealed once shutdown
-	// publishes the close result. It is seeded from the pool and called
+	// it because the pool has already published its immutable close result and
+	// returned that same closeErr; appending it to cleanupErrs would not change
+	// or be observed by that result. It is seeded from the pool and called
 	// asynchronously, so it never blocks the event router; nil skips reporting.
 	reportCleanup func(error)
 	// closeHost tears down the session's MCP host; it is the pool's seam so a

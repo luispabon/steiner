@@ -3,6 +3,7 @@ package provider
 import (
 	"context"
 	"errors"
+	"sync"
 	"testing"
 	"time"
 )
@@ -216,13 +217,49 @@ func TestClaudeSubPoolFinalizeShutdownResult(t *testing.T) {
 	t.Run("unsettled removal job of retained session marks shutdown incomplete", func(t *testing.T) {
 		pool := newClaudeSubTestShutdownPool(t)
 		teardownErr := errors.New("session teardown failed")
+		removeErr := errors.New("session dir removal failed")
 		conn := newClaudeSubFakeConn()
 		conn.closeErr = teardownErr
 		s := newClaudeSubTestBareSession(pool, conn)
-		if err := s.forceClose(context.Background()); !errors.Is(err, teardownErr) {
-			t.Fatalf("forceClose = %v, want the teardown failure", err)
+		s.dir = t.TempDir()
+		removeStarted := make(chan struct{})
+		releaseRemove := make(chan struct{})
+		var releaseOnce sync.Once
+		release := func() { releaseOnce.Do(func() { close(releaseRemove) }) }
+		t.Cleanup(release)
+		s.removeAll = func(string) error {
+			close(removeStarted)
+			<-releaseRemove
+			return removeErr
 		}
-		pool.unresolved = append(pool.unresolved, claudeSubUnresolved{session: s, err: teardownErr})
+
+		// Start teardown with a context canceled once removal is in flight, then
+		// retain the session unresolved as shutdown does after its deadline.
+		teardownCtx, cancelTeardown := context.WithCancel(context.Background())
+		teardownDone := make(chan error, 1)
+		go func() { teardownDone <- s.forceClose(teardownCtx) }()
+		select {
+		case <-removeStarted:
+		case <-time.After(2 * time.Second):
+			cancelTeardown()
+			t.Fatal("directory removal was never started")
+		}
+		cancelTeardown()
+		var forceErr error
+		select {
+		case forceErr = <-teardownDone:
+		case <-time.After(2 * time.Second):
+			t.Fatal("forceClose did not return after teardown cancellation")
+		}
+		if !errors.Is(forceErr, teardownErr) || !errors.Is(forceErr, errClaudeSubDirCleanupIncomplete) {
+			t.Fatalf("forceClose = %v, want the transport failure and incomplete directory cleanup", forceErr)
+		}
+		select {
+		case <-s.removeJob.done:
+			t.Fatal("removal job settled before the shutdown deadline")
+		default:
+		}
+		pool.unresolved = append(pool.unresolved, claudeSubUnresolved{session: s, err: forceErr})
 
 		ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
 		defer cancel()
@@ -232,6 +269,24 @@ func TestClaudeSubPoolFinalizeShutdownResult(t *testing.T) {
 		}
 		if !errors.Is(pool.closeErr, errClaudeSubPoolShutdownIncomplete) {
 			t.Fatalf("closeErr = %v, want the incomplete-shutdown error", pool.closeErr)
+		}
+		if errors.Is(pool.closeErr, removeErr) {
+			t.Fatalf("closeErr = %v reports the unsettled removal error before it settled", pool.closeErr)
+		}
+
+		// Releasing removal after publication records its error durably without
+		// changing the already-published close result.
+		release()
+		select {
+		case <-s.removeJob.done:
+		case <-time.After(2 * time.Second):
+			t.Fatal("removal job did not settle after release")
+		}
+		if !errors.Is(s.removeJob.err, removeErr) {
+			t.Fatalf("removal job err = %v, want %v", s.removeJob.err, removeErr)
+		}
+		if errors.Is(pool.closeErr, removeErr) {
+			t.Fatalf("closeErr = %v changed to include the late removal error", pool.closeErr)
 		}
 	})
 }

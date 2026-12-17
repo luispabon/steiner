@@ -374,8 +374,9 @@ func TestClaudeSubSessionOverageErrorNamesUnrecognisedStatus(t *testing.T) {
 
 // TestClaudeSubSessionOverageReportsPoolCloseError proves the overage observer
 // reports a non-nil result from the pool Close it starts as a structured error
-// log record. The cleanup ledger is sealed once shutdown publishes its result,
-// so a late close failure must stay observable through logging instead.
+// log record. The pool has already published its immutable close result and
+// returned that same closeErr, so appending it to cleanupErrs would not change
+// or be observed by that result.
 func TestClaudeSubSessionOverageReportsPoolCloseError(t *testing.T) {
 	closeErr := errors.New("overage close failed")
 	capture := captureClaudeSubSlog(t)

@@ -168,8 +168,12 @@ func TestClaudeSubSessionReportOverageClose(t *testing.T) {
 	})
 
 	t.Run("nil reporter is skipped", func(t *testing.T) {
+		capture := captureClaudeSubSlog(t)
 		s := &claudeSubSession{}
 		s.reportOverageClose(closeErr)
+		if got := capture.errorRecordCount(); got != 0 {
+			t.Fatalf("error records = %d, want 0 for a nil reporter", got)
+		}
 	})
 
 	t.Run("non-nil result reaches reporter", func(t *testing.T) {

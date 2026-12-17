@@ -32,10 +32,11 @@ func (p *ClaudeSubscriptionPool) markCleanupIncomplete() {
 	p.mu.Unlock()
 }
 
-// logOverageCloseError logs a late non-nil pool Close result reported by the
-// overage observer. The cleanup ledger is sealed when finalizeShutdownResult
-// publishes the close result and only cleanup jobs write it before then, so a
-// late result is observable through structured logging instead.
+// logOverageCloseError logs a non-nil pool Close result reported by the overage
+// observer. The pool has already published its immutable close result and Close
+// returned that same closeErr, so appending it to cleanupErrs would not change
+// or be observed by the published result; the overage path logs it via
+// slog.Error instead.
 func (p *ClaudeSubscriptionPool) logOverageCloseError(err error) {
 	if err == nil {
 		return
