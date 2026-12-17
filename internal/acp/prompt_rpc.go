@@ -80,8 +80,12 @@ func resolvePromptBootstrapFailure(ctx context.Context, proto *sessionProtocol, 
 }
 
 // awaitPromptSettlement waits for the entry result, dropping the entry when
-// the request context ends first. dropEntry resolves the entry before the
-// receive, so the wait cannot block forever.
+// the request context ends first. dropEntry does not always resolve the entry:
+// it returns without resolving when the controller is closing or the entry is
+// already cancelled, and the owner cancel path can return before
+// finishEntryLocked when withdraw returns false or settlement is held. The
+// trailing receive therefore waits for controller settlement, which can last
+// until session close resolves the entry.
 func awaitPromptSettlement(ctx context.Context, proto *sessionProtocol, entry *ownershipEntry) promptResult {
 	var res promptResult
 	select {

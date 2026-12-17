@@ -1,6 +1,7 @@
 package acp
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"log/slog"
@@ -507,23 +508,126 @@ func TestPromptSteerErrorMapping(t *testing.T) {
 	}
 }
 
+func newWiredOwnershipProtocol(logger *slog.Logger) *sessionProtocol {
+	if logger == nil {
+		logger = slog.New(slog.DiscardHandler)
+	}
+	proto := &sessionProtocol{
+		sessionID: "session-1",
+		ctx:       context.Background(),
+		logger:    logger,
+	}
+	proto.perm = &permissionBridge{}
+	proto.handoff = &handoffBridge{}
+	wirePromptOwnership(proto)
+	return proto
+}
+
+func TestPromptWireOwnershipCallbacks(t *testing.T) {
+	t.Run("withdraw returns false without actions", func(t *testing.T) {
+		proto := newWiredOwnershipProtocol(nil)
+		if proto.own.cfg.withdraw("acp-1") {
+			t.Error("withdraw without actions = true, want false")
+		}
+	})
+
+	t.Run("withdraw forwards submission id", func(t *testing.T) {
+		proto := newWiredOwnershipProtocol(nil)
+		actions := &promptTestActions{withdrawResult: true}
+		if !proto.installActions(actions) {
+			t.Fatal("installActions() = false, want true")
+		}
+		if !proto.own.cfg.withdraw("acp-7") {
+			t.Error("withdraw() = false, want true")
+		}
+		if got := actions.withdrawnSubmission(); got != "acp-7" {
+			t.Errorf("withdrawn submission = %q, want %q", got, "acp-7")
+		}
+	})
+
+	t.Run("interrupt without actions is a no-op", func(t *testing.T) {
+		var logs bytes.Buffer
+		logger := slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
+		proto := newWiredOwnershipProtocol(logger)
+		proto.own.cfg.interrupt()
+		if logs.Len() != 0 {
+			t.Errorf("interrupt without actions logged %q, want none", logs.String())
+		}
+	})
+
+	t.Run("interrupt forwards action and logs failure", func(t *testing.T) {
+		var logs bytes.Buffer
+		logger := slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
+		proto := newWiredOwnershipProtocol(logger)
+		actions := &promptTestActions{handleErr: errors.New("interrupt failed")}
+		if !proto.installActions(actions) {
+			t.Fatal("installActions() = false, want true")
+		}
+		proto.own.cfg.interrupt()
+		handled := actions.handledActions()
+		if len(handled) != 1 {
+			t.Fatalf("handled actions = %d, want 1", len(handled))
+		}
+		if _, ok := handled[0].(interactive.InterruptActiveRun); !ok {
+			t.Errorf("handled action = %T, want interactive.InterruptActiveRun", handled[0])
+		}
+		if !strings.Contains(logs.String(), "acp interrupt active run failed") {
+			t.Errorf("interrupt failure log = %q, want failure entry", logs.String())
+		}
+	})
+
+	t.Run("cancel permissions cancels permission and handoff requests", func(t *testing.T) {
+		proto := newWiredOwnershipProtocol(nil)
+		permissionCtx, cancelPermission := context.WithCancel(context.Background())
+		defer cancelPermission()
+		handoffCtx, cancelHandoff := context.WithCancel(context.Background())
+		defer cancelHandoff()
+		proto.perm.inflight = map[uint64]inflightPermission{1: {cancel: cancelPermission}}
+		proto.handoff.active = &handoffOperation{cancel: cancelHandoff}
+
+		proto.own.cfg.cancelPermissions()
+		if permissionCtx.Err() == nil {
+			t.Error("permission context is live, want cancelled")
+		}
+		if handoffCtx.Err() == nil {
+			t.Error("handoff context is live, want cancelled")
+		}
+	})
+
+	t.Run("handoff busy reports bridge flag", func(t *testing.T) {
+		proto := newWiredOwnershipProtocol(nil)
+		if proto.own.cfg.handoffBusy() {
+			t.Error("handoffBusy() = true, want false")
+		}
+		proto.handoff.busyFlag.Store(true)
+		if !proto.own.cfg.handoffBusy() {
+			t.Error("handoffBusy() = false, want true")
+		}
+	})
+}
+
 type promptTestActions struct {
-	mu           sync.Mutex
-	steerErr     error
-	steerText    string
-	steerImages  int
-	submitText   string
-	submitImages int
+	mu             sync.Mutex
+	steerErr       error
+	steerText      string
+	steerImages    int
+	submitText     string
+	submitImages   int
+	handleErr      error
+	handled        []interactive.Action
+	withdrawResult bool
+	withdrawnID    string
 }
 
 func (a *promptTestActions) Handle(_ context.Context, action interactive.Action) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.handled = append(a.handled, action)
 	if sub, ok := action.(interactive.SubmitPrompt); ok {
-		a.mu.Lock()
 		a.submitText = sub.Text
 		a.submitImages = len(sub.Images)
-		a.mu.Unlock()
 	}
-	return nil
+	return a.handleErr
 }
 
 func (a *promptTestActions) Steer(_ context.Context, in interactive.SteerInput) error {
@@ -535,9 +639,26 @@ func (a *promptTestActions) Steer(_ context.Context, in interactive.SteerInput) 
 	return err
 }
 
-func (a *promptTestActions) WithdrawSubmission(string) bool { return false }
+func (a *promptTestActions) WithdrawSubmission(id string) bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.withdrawnID = id
+	return a.withdrawResult
+}
 
 func (a *promptTestActions) HandoffSession() handoffSession { return nil }
+
+func (a *promptTestActions) handledActions() []interactive.Action {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return append([]interactive.Action(nil), a.handled...)
+}
+
+func (a *promptTestActions) withdrawnSubmission() string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.withdrawnID
+}
 
 func (a *promptTestActions) sawSteerText(text string) bool {
 	a.mu.Lock()
@@ -691,6 +812,22 @@ func TestPromptEnsurePromptProtocolRequiresClient(t *testing.T) {
 				t.Errorf("descriptor protocol = %+v, want nil", got)
 			}
 		})
+	}
+}
+
+func TestPromptEnsurePromptProtocolSinkFailure(t *testing.T) {
+	t.Parallel()
+	conn := &connection{server: NewServer(ServerOptions{}), client: newPromptTestClient()}
+	sess := &acpSession{id: ""}
+	proto, err := sess.ensurePromptProtocol(conn)
+	if err == nil || err.Error() != "create session update sink: acp: update sink session id is required" {
+		t.Fatalf("ensurePromptProtocol() error = %v, want wrapped sink creation error", err)
+	}
+	if proto != nil {
+		t.Errorf("ensurePromptProtocol() protocol = %+v, want nil", proto)
+	}
+	if got := sess.protocolSnapshot(); got != nil {
+		t.Errorf("descriptor protocol = %+v, want nil", got)
 	}
 }
 
