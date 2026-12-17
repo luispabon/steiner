@@ -199,6 +199,9 @@ func serveCallback(listener net.Listener, path, expectedState string, codeChan c
 		codeChan <- code
 	})
 
+	// The listener is closed by awaitCallbackCode on every exit path, so Serve
+	// returning a closed-listener accept error is normal shutdown. A genuine
+	// failure while waiting surfaces through the context timeout instead.
 	_ = http.Serve(listener, mux)
 }
 

@@ -1,6 +1,7 @@
 package modelcatalog
 
 import (
+	"log/slog"
 	"net/http"
 	"sort"
 	"sync"
@@ -83,10 +84,16 @@ func (s *Service) Model(cfg *config.Config, providerAlias, modelID string) (Disc
 	models, refreshed := s.discovered[providerAlias]
 	s.mu.RUnlock()
 	if !refreshed {
-		models, ok, _ = s.cache.Load(providerAlias, string(provider.Type), provider.BaseURL)
-		if !ok {
+		loaded, found, err := s.cache.Load(providerAlias, string(provider.Type), provider.BaseURL)
+		if err != nil {
+			// A cache read failure only loses discovered-model enrichment; the
+			// lookup still falls back to not found.
+			slog.Debug("load provider model cache failed", "provider", providerAlias, "error", err)
+		}
+		if !found {
 			return DiscoveredModel{}, false
 		}
+		models = loaded
 	}
 	for _, model := range models {
 		if model.ID == modelID {
@@ -112,11 +119,16 @@ func (s *Service) discoveredModels(cfg *config.Config) map[Key]DiscoveredModel {
 		models, refreshed := s.discovered[alias]
 		s.mu.RUnlock()
 		if !refreshed {
-			var found bool
-			models, found, _ = s.cache.Load(alias, string(provider.Type), provider.BaseURL)
+			loaded, found, err := s.cache.Load(alias, string(provider.Type), provider.BaseURL)
+			if err != nil {
+				// A cache read failure leaves this provider with no discovered
+				// models; its configured choices are unaffected.
+				slog.Debug("load provider model cache failed", "provider", alias, "error", err)
+			}
 			if !found {
 				continue
 			}
+			models = loaded
 		}
 		for _, model := range models {
 			if model.ID != "" {
