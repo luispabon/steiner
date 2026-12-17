@@ -257,7 +257,9 @@ func codexPacingPrefix(t *testing.T) string {
 	sources := []string{
 		"client.go",
 		"retry.go",
-		"codex_responses_stream.go",
+		"codex_responses_stream_events.go",
+		"codex_responses_stream_state.go",
+		"codex_responses_stream_errors.go",
 		"openai_compat.go",
 	}
 	var b strings.Builder

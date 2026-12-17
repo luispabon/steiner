@@ -273,8 +273,6 @@ func assistantMessageToResponsesItems(msg Message) ([]responsesItem, error) {
 // responsesItemsFromCodexBlocks replays ordered codex blocks as items, matching
 // each function_call block to a tool call by call ID or by order. Calls without
 // a block are appended last.
-//
-//nolint:gocyclo // Replay preserves ordered blocks; errors remain part of the existing converter contract.
 func responsesItemsFromCodexBlocks(msg Message, blocks []CodexMessageBlock) ([]responsesItem, error) {
 	items := make([]responsesItem, 0, len(blocks)+len(msg.ToolCalls))
 	callIndex := 0
@@ -291,31 +289,17 @@ func responsesItemsFromCodexBlocks(msg Message, blocks []CodexMessageBlock) ([]r
 		if block.Kind != "function_call" {
 			continue
 		}
-		found := -1
-		if block.CallID != "" {
-			for i := range msg.ToolCalls {
-				if !usedCalls[i] && msg.ToolCalls[i].ID == block.CallID {
-					found = i
-					break
-				}
-			}
-		} else {
-			for callIndex < len(msg.ToolCalls) && usedCalls[callIndex] {
-				callIndex++
-			}
-			if callIndex < len(msg.ToolCalls) {
-				found = callIndex
-				callIndex++
-			}
+		found, next := nextResponsesBlockCall(block, msg.ToolCalls, usedCalls, callIndex)
+		callIndex = next
+		if found < 0 {
+			continue
 		}
-		if found >= 0 {
-			usedCalls[found] = true
-			item, err := responsesFunctionCallItem(msg.ToolCalls[found])
-			if err != nil {
-				return nil, err
-			}
-			items = append(items, item)
+		usedCalls[found] = true
+		item, err := responsesFunctionCallItem(msg.ToolCalls[found])
+		if err != nil {
+			return nil, err
 		}
+		items = append(items, item)
 	}
 	for i, call := range msg.ToolCalls {
 		if !usedCalls[i] {
@@ -327,6 +311,28 @@ func responsesItemsFromCodexBlocks(msg Message, blocks []CodexMessageBlock) ([]r
 		}
 	}
 	return items, nil
+}
+
+// nextResponsesBlockCall selects the unclaimed tool call a function_call block
+// replays: by call ID when the block carries one, otherwise by call order from
+// callIndex. It returns -1 when no call matches and callIndex unchanged on a
+// call-ID match so ordered matching still sees that slot.
+func nextResponsesBlockCall(block CodexMessageBlock, calls []ToolCall, used []bool, callIndex int) (found, nextIndex int) {
+	if block.CallID != "" {
+		for i := range calls {
+			if !used[i] && calls[i].ID == block.CallID {
+				return i, callIndex
+			}
+		}
+		return -1, callIndex
+	}
+	for callIndex < len(calls) && used[callIndex] {
+		callIndex++
+	}
+	if callIndex < len(calls) {
+		return callIndex, callIndex + 1
+	}
+	return -1, callIndex
 }
 
 // dropLoneReasoning removes a reasoning item that nothing follows; the API
@@ -396,7 +402,7 @@ func responsesContentText(parts []responsesContentPart) string {
 }
 
 func normalizeResponsesResponse(payload responsesResponse) (ChatResponse, error) {
-	message, _ := responsesMessageFromOutput(payload.Output)
+	message := responsesMessageFromOutput(payload.Output)
 	finish := "stop"
 	if payload.Status == "incomplete" && payload.IncompleteDetail != nil {
 		finish = responsesIncompleteFinishReason(payload.IncompleteDetail.Reason)
@@ -408,12 +414,10 @@ func normalizeResponsesResponse(payload responsesResponse) (ChatResponse, error)
 	}, nil
 }
 
-// responsesMessageFromOutput builds the assistant message and ordered blocks a
-// final response output describes, filling both the block metadata and the
-// legacy flattened content and reasoning fields.
-//
-//nolint:gocyclo // Ordered blocks and legacy flattened fields are built together.
-func responsesMessageFromOutput(output []responsesItem) (Message, []CodexMessageBlock) {
+// responsesMessageFromOutput builds the assistant message a final response
+// output describes, filling both the block metadata and the legacy flattened
+// content and reasoning fields.
+func responsesMessageFromOutput(output []responsesItem) Message {
 	message := Message{Role: MessageRoleAssistant}
 	var content strings.Builder
 	var reasoning strings.Builder
@@ -422,13 +426,7 @@ func responsesMessageFromOutput(output []responsesItem) (Message, []CodexMessage
 	for _, item := range output {
 		switch item.Type {
 		case "message":
-			var blockText strings.Builder
-			for _, part := range item.Content {
-				if text, ok := responsesPartText(part); ok {
-					blockText.WriteString(text)
-				}
-			}
-			block := CodexMessageBlock{Kind: "message", Phase: item.Phase, Text: blockText.String()}
+			block := CodexMessageBlock{Kind: "message", Phase: item.Phase, Text: responsesContentText(item.Content)}
 			content.WriteString(codexMessageBoundary(content.String(), block.Text))
 			content.WriteString(block.Text)
 			blocks = append(blocks, block)
@@ -437,37 +435,43 @@ func responsesMessageFromOutput(output []responsesItem) (Message, []CodexMessage
 			message.ToolCalls = append(message.ToolCalls, call)
 			blocks = append(blocks, CodexMessageBlock{Kind: "function_call", CallID: call.ID})
 		case "reasoning":
-			for _, part := range item.Summary {
-				if part.Type == "summary_text" {
-					reasoning.WriteString(part.Text)
-				}
-			}
+			reasoning.WriteString(responsesReasoningSummaryText(item))
 			reasoningID = item.ID
 		}
 	}
 	message.Content = content.String()
-	if len(blocks) > 0 {
-		informative := len(blocks) > 1
-		for _, block := range blocks {
-			informative = informative || block.Phase != ""
-		}
-		if informative {
-			message.ProviderMetadata = &MessageProviderMetadata{Codex: &CodexMessageMetadata{Blocks: blocks}}
-		}
-	}
+	message.ProviderMetadata = responsesOutputMetadata(blocks, reasoningID, reasoning.Len() > 0)
 	if reasoning.Len() > 0 {
 		message.ReasoningContent = reasoning.String()
-		if reasoningID != "" {
-			if message.ProviderMetadata == nil {
-				message.ProviderMetadata = &MessageProviderMetadata{}
-			}
-			if message.ProviderMetadata.Codex == nil {
-				message.ProviderMetadata.Codex = &CodexMessageMetadata{}
-			}
-			message.ProviderMetadata.Codex.ReasoningID = reasoningID
+	}
+	return message
+}
+
+// responsesReasoningSummaryText joins the summary_text parts of a reasoning item.
+func responsesReasoningSummaryText(item responsesItem) string {
+	var text strings.Builder
+	for _, part := range item.Summary {
+		if part.Type == "summary_text" {
+			text.WriteString(part.Text)
 		}
 	}
-	return message, blocks
+	return text.String()
+}
+
+// responsesOutputMetadata carries the blocks and reasoning identity only when
+// they add replay information beyond the flattened message fields.
+func responsesOutputMetadata(blocks []CodexMessageBlock, reasoningID string, sawReasoning bool) *MessageProviderMetadata {
+	codex := &CodexMessageMetadata{}
+	if len(blocks) > 1 || hasCodexPhase(blocks) {
+		codex.Blocks = blocks
+	}
+	if sawReasoning && reasoningID != "" {
+		codex.ReasoningID = reasoningID
+	}
+	if len(codex.Blocks) == 0 && codex.ReasoningID == "" {
+		return nil
+	}
+	return &MessageProviderMetadata{Codex: codex}
 }
 
 // responsesIncompleteFinishReason maps an incomplete_details reason to the

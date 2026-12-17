@@ -19,7 +19,9 @@ import (
 func codexProbePrefix(t *testing.T) string {
 	t.Helper()
 	sources := []string{
-		"codex_responses_stream.go",
+		"codex_responses_stream_events.go",
+		"codex_responses_stream_state.go",
+		"codex_responses_stream_errors.go",
 		"codex_responses_wire.go",
 		"codex_responses_items.go",
 		"openai_compat.go",
@@ -87,4 +89,18 @@ func codexTestClientConfig(t *testing.T) ClientConfig {
 	cfg.BaseURL = "https://chatgpt.com/backend-api/codex"
 	cfg.Headers["ChatGPT-Account-ID"] = accountID
 	return cfg
+}
+
+// TestCodexProbePrefixesReadSourceFiles guards both opt-in prefix builders
+// against source renames: they read package files by name, so a split breaks
+// them only when the gated live probes run.
+func TestCodexProbePrefixesReadSourceFiles(t *testing.T) {
+	for name, prefix := range map[string]func(*testing.T) string{
+		"codexProbePrefix":  codexProbePrefix,
+		"codexPacingPrefix": codexPacingPrefix,
+	} {
+		if got := prefix(t); !strings.Contains(got, "Reference material follows.") {
+			t.Fatalf("%s() = %q, want the reference-material preamble", name, got)
+		}
+	}
 }

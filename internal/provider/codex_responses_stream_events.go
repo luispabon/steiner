@@ -46,7 +46,6 @@ func decodeResponsesStreamWithHandler(_ context.Context, body io.Reader, emit fu
 	return nil
 }
 
-//nolint:gocyclo // The event switch dispatches the shared Responses SSE stream.
 func processResponsesStreamEvent(state *responsesStreamState, event string, emit func(ChatChunk) error) (bool, error) {
 	if event == "[DONE]" {
 		if err := flushPendingResponsesText(state, emit); err != nil {
@@ -60,28 +59,31 @@ func processResponsesStreamEvent(state *responsesStreamState, event string, emit
 	if err != nil {
 		return false, err
 	}
-	if payload.Error != nil {
-		if httpErr := responsesFrameHTTPError(&payload, event); httpErr != nil {
-			return false, httpErr
-		}
-		if payload.Error.Message != "" {
-			return false, fmt.Errorf("responses stream error: %s", payload.Error.Message)
-		}
-		return false, fmt.Errorf("responses stream error")
+	if err := responsesStreamEventError(payload, event); err != nil {
+		return false, err
 	}
+	return dispatchResponsesStreamEvent(state, payload, emit)
+}
 
+// responsesStreamEventError converts an error-carrying frame into the classified
+// HTTP error or plain stream error the caller expects.
+func responsesStreamEventError(payload responsesStreamEvent, frame string) error {
+	if payload.Error == nil {
+		return nil
+	}
+	if httpErr := responsesFrameHTTPError(&payload, frame); httpErr != nil {
+		return httpErr
+	}
+	if payload.Error.Message != "" {
+		return fmt.Errorf("responses stream error: %s", payload.Error.Message)
+	}
+	return errors.New("responses stream error")
+}
+
+func dispatchResponsesStreamEvent(state *responsesStreamState, payload responsesStreamEvent, emit func(ChatChunk) error) (bool, error) {
 	switch payload.Type {
 	case "response.output_item.added":
-		if payload.Item.Type == "message" || payload.Item.Type == "function_call" {
-			entry, err := state.resolve(payload.Item.Type, payload.Item.ID, payload.OutputIndex, payload.Item.CallID, payload.Item.Type == "function_call")
-			if err != nil {
-				return false, err
-			}
-			if payload.Item.Phase != "" {
-				entry.phase = payload.Item.Phase
-			}
-		}
-		return false, nil
+		return false, handleResponsesOutputItemAdded(state, payload)
 	case "response.output_text.delta":
 		return handleResponsesTextDelta(state, payload, emit)
 	case "response.output_text.done":
@@ -102,6 +104,20 @@ func processResponsesStreamEvent(state *responsesStreamState, event string, emit
 		return false, responsesFailedError(payload.Response)
 	}
 	return false, nil
+}
+
+func handleResponsesOutputItemAdded(state *responsesStreamState, payload responsesStreamEvent) error {
+	if payload.Item.Type != "message" && payload.Item.Type != "function_call" {
+		return nil
+	}
+	entry, err := state.resolve(payload.Item.Type, payload.Item.ID, payload.OutputIndex, payload.Item.CallID, payload.Item.Type == "function_call")
+	if err != nil {
+		return err
+	}
+	if payload.Item.Phase != "" {
+		entry.phase = payload.Item.Phase
+	}
+	return nil
 }
 
 // decodeResponsesStreamEventText parses one SSE frame. A truncated frame keeps
@@ -185,7 +201,6 @@ func handleResponsesReasoningDelta(state *responsesStreamState, delta string, em
 	return false, emit(ChatChunk{Thinking: prefix + delta})
 }
 
-//nolint:gocyclo // Item completion updates the ledger entry resolved by all aliases.
 func handleResponsesOutputItemDone(state *responsesStreamState, item responsesItem, outputIndex *int, emit func(ChatChunk) error) (bool, error) {
 	if item.Type == "reasoning" {
 		if err := flushPendingResponsesText(state, emit); err != nil {
