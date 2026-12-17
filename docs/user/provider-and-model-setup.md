@@ -171,6 +171,8 @@ Start a model in Ollama:
 ollama run qwen2.5-coder:14b
 ```
 
+Ollama requires an explicit `base_url`, such as `http://localhost:11434/v1`.
+
 ```yaml
 providers:
   ollama:
