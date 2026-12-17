@@ -204,19 +204,3 @@ func removeWorktreeAdminDirAt(projectRoot, commonDir, id string) error {
 	}
 	return nil
 }
-
-// isGitBranchNotFound reports whether err is git's error for a branch ref that no longer exists.
-func isGitBranchNotFound(err error) bool {
-	if err == nil {
-		return false
-	}
-	return strings.Contains(err.Error(), "not found")
-}
-
-func isGitWorktreeRemovalMissingPath(err error) bool {
-	if err == nil {
-		return false
-	}
-	msg := err.Error()
-	return strings.Contains(msg, "not a working tree") || strings.Contains(msg, "is not a working tree") || strings.Contains(msg, "is not a valid working tree")
-}

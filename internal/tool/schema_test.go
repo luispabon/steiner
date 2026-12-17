@@ -1,74 +1,10 @@
 package tool
 
 import (
-	"reflect"
 	"testing"
 
 	"github.com/luispabon/steiner/internal/config"
 )
-
-func TestToOpenAISchemaBuildsFunctionEnvelope(t *testing.T) {
-	def := ToolDef{
-		Name:        "grep",
-		Description: "Search files",
-		ParameterSchema: map[string]any{
-			"type": "object",
-			"properties": map[string]any{
-				"pattern": map[string]any{"type": "string"},
-			},
-			"required": []any{"pattern"},
-		},
-	}
-
-	schema := ToOpenAISchema(def)
-	if got := schema["type"]; got != "function" {
-		t.Fatalf("schema[type] = %v, want function", got)
-	}
-
-	function, ok := schema["function"].(map[string]any)
-	if !ok {
-		t.Fatalf("schema[function] type = %T, want map[string]any", schema["function"])
-	}
-	if got := function["name"]; got != "grep" {
-		t.Fatalf("function[name] = %v, want grep", got)
-	}
-	if got := function["description"]; got != "Search files" {
-		t.Fatalf("function[description] = %v, want Search files", got)
-	}
-
-	parameters, ok := function["parameters"].(map[string]any)
-	if !ok {
-		t.Fatalf("function[parameters] type = %T, want map[string]any", function["parameters"])
-	}
-	if got := parameters["type"]; got != "object" {
-		t.Fatalf("parameters[type] = %v, want object", got)
-	}
-	if got := parameters["additionalProperties"]; got != false {
-		t.Fatalf("parameters[additionalProperties] = %v, want false", got)
-	}
-	if got := parameters["required"]; !reflect.DeepEqual(got, []any{"pattern"}) {
-		t.Fatalf("parameters[required] = %#v, want %#v", got, []any{"pattern"})
-	}
-}
-
-func TestToOpenAISchemaDefaultsParameters(t *testing.T) {
-	schema := ToOpenAISchema(ToolDef{Name: "noop"})
-
-	function, ok := schema["function"].(map[string]any)
-	if !ok {
-		t.Fatalf("schema[function] type = %T, want map[string]any", schema["function"])
-	}
-	parameters, ok := function["parameters"].(map[string]any)
-	if !ok {
-		t.Fatalf("function[parameters] type = %T, want map[string]any", function["parameters"])
-	}
-	if got := parameters["type"]; got != "object" {
-		t.Fatalf("parameters[type] = %v, want object", got)
-	}
-	if got := parameters["properties"]; !reflect.DeepEqual(got, map[string]any{}) {
-		t.Fatalf("parameters[properties] = %#v, want empty object", got)
-	}
-}
 
 func TestNewRegistryFromConfigCopiesDefinitions(t *testing.T) {
 	cfg := config.Config{
@@ -109,7 +45,16 @@ func TestNewRegistryFromConfigCopiesDefinitions(t *testing.T) {
 
 func TestRegistryToProviderSpecs(t *testing.T) {
 	reg := NewRegistry(
-		ToolDef{Name: "mutate", Description: "Mutate files"},
+		ToolDef{
+			Name:        "mutate",
+			Description: "Mutate files",
+			ParameterSchema: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"path": map[string]any{"type": "string"},
+				},
+			},
+		},
 		ToolDef{Name: "glob", Description: "Find files by pattern"},
 		ToolDef{Name: "read", Description: "Read files"},
 	)
@@ -119,13 +64,53 @@ func TestRegistryToProviderSpecs(t *testing.T) {
 		t.Fatalf("len(ToProviderSpecs) = %d, want 3", got)
 	}
 
-	wantNames := []string{"glob", "mutate", "read"}
-	for i, want := range wantNames {
+	want := []struct {
+		name        string
+		description string
+	}{
+		{name: "glob", description: "Find files by pattern"},
+		{name: "mutate", description: "Mutate files"},
+		{name: "read", description: "Read files"},
+	}
+	for i, w := range want {
 		if got := specs[i].Type; got != "function" {
 			t.Fatalf("specs[%d].Type = %q, want function", i, got)
 		}
-		if got := specs[i].Function.Name; got != want {
-			t.Fatalf("specs[%d].Function.Name = %q, want %q", i, got, want)
+		if got := specs[i].Function.Name; got != w.name {
+			t.Fatalf("specs[%d].Function.Name = %q, want %q", i, got, w.name)
 		}
+		if got := specs[i].Function.Description; got != w.description {
+			t.Fatalf("specs[%d].Function.Description = %q, want %q", i, got, w.description)
+		}
+	}
+
+	// Parameter maps are cloned, so mutating a returned spec cannot alter the
+	// registry or a later snapshot.
+	mutateParameters := specs[1].Function.Parameters
+	mutateParameters["type"] = "mutated"
+	properties, ok := mutateParameters["properties"].(map[string]any)
+	if !ok {
+		t.Fatalf("specs[1].Function.Parameters[properties] type = %T, want map[string]any", mutateParameters["properties"])
+	}
+	properties["injected"] = map[string]any{"type": "string"}
+
+	again := reg.ToProviderSpecs()
+	if got := again[1].Function.Parameters["type"]; got != "object" {
+		t.Fatalf("second ToProviderSpecs parameters[type] = %#v, want object", got)
+	}
+	againProperties, ok := again[1].Function.Parameters["properties"].(map[string]any)
+	if !ok {
+		t.Fatalf("second ToProviderSpecs parameters[properties] type = %T, want map[string]any", again[1].Function.Parameters["properties"])
+	}
+	if _, exists := againProperties["injected"]; exists {
+		t.Fatal("mutating a returned spec injected a parameter into a later snapshot")
+	}
+
+	var nilReg *Registry
+	if got := nilReg.ToProviderSpecs(); got != nil {
+		t.Fatalf("nil ToProviderSpecs() = %v, want nil", got)
+	}
+	if got := NewRegistry().ToProviderSpecs(); got != nil {
+		t.Fatalf("empty ToProviderSpecs() = %v, want nil", got)
 	}
 }

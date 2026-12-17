@@ -280,39 +280,54 @@ func (w *toolCallTraceWriter) close() {
 	_ = w.file.Close()
 }
 
+// mutateFailClass describes one mutate failure class. A class matches when any
+// group has all of its literals present in the lowercased failure text, which
+// mirrors the || between groups and && within a group in
+// scripts/mutate-session-stats.mjs's FAIL_CLASSES.
+type mutateFailClass struct {
+	name   string
+	groups [][]string
+}
+
+func (c mutateFailClass) match(text string) bool {
+	for _, group := range c.groups {
+		if containsAllLiterals(text, group) {
+			return true
+		}
+	}
+	return false
+}
+
+func containsAllLiterals(text string, literals []string) bool {
+	for _, literal := range literals {
+		if !strings.Contains(text, literal) {
+			return false
+		}
+	}
+	return true
+}
+
 // mutateFailClasses mirrors scripts/mutate-session-stats.mjs's FAIL_CLASSES,
-// in the same match order. Keep both lists in sync.
-var mutateFailClasses = []struct {
-	name  string
-	match func(string) bool
-}{
-	{"no_match_whitespace_variant_exists", func(s string) bool {
-		return strings.Contains(s, "no match for old_string") && strings.Contains(s, "normalized whitespace match exists")
-	}},
-	{"no_match_other", func(s string) bool { return strings.Contains(s, "no match for old_string") }},
-	{"ambiguous_match", func(s string) bool { return strings.Contains(s, "ambiguous match") }},
-	{"line_replace_guard_mismatch", func(s string) bool {
-		return strings.Contains(s, "contains old_string") || strings.Contains(s, "want exactly 1")
-	}},
-	{"line_replace_newline_in_old_string", func(s string) bool { return strings.Contains(s, "contains newline characters") }},
-	{"line_replace_missing_old_string", func(s string) bool { return strings.Contains(s, "requires old_string for safety") }},
-	{"empty_old_string", func(s string) bool { return strings.Contains(s, "old_string is empty") }},
-	{"wrong_field_for_op", func(s string) bool { return strings.Contains(s, "is not valid for this operation type") }},
-	{"unknown_op_type", func(s string) bool {
-		return strings.Contains(s, "type is required") || strings.Contains(s, "unsupported type")
-	}},
-	{"line_out_of_range", func(s string) bool {
-		return strings.Contains(s, "is outside file with") || strings.Contains(s, "exceeds file length")
-	}},
-	{"bad_line_number", func(s string) bool { return strings.Contains(s, "line must be >=") }},
-	{"file_hash_stale", func(s string) bool { return strings.Contains(s, "file_hash") }},
-	{"parent_dir_missing", func(s string) bool { return strings.Contains(s, "parent directory") }},
-	{"assertion_failed", func(s string) bool {
-		return strings.Contains(s, "assert_present failed") || strings.Contains(s, "assert_absent failed")
-	}},
-	{"target_exists", func(s string) bool { return strings.Contains(s, "already exists") }},
-	{"target_missing", func(s string) bool { return strings.Contains(s, "does not exist") }},
-	{"empty_content_guard", func(s string) bool { return strings.Contains(s, "content is empty but") }},
+// in the same match order. Keep both lists in sync; TestMutateFailClassesSync
+// pins the two.
+var mutateFailClasses = []mutateFailClass{
+	{name: "no_match_whitespace_variant_exists", groups: [][]string{{"no match for old_string", "normalized whitespace match exists"}}},
+	{name: "no_match_other", groups: [][]string{{"no match for old_string"}}},
+	{name: "ambiguous_match", groups: [][]string{{"ambiguous match"}}},
+	{name: "line_replace_guard_mismatch", groups: [][]string{{"contains old_string"}, {"want exactly 1"}}},
+	{name: "line_replace_newline_in_old_string", groups: [][]string{{"contains newline characters"}}},
+	{name: "line_replace_missing_old_string", groups: [][]string{{"requires old_string for safety"}}},
+	{name: "empty_old_string", groups: [][]string{{"old_string is empty"}}},
+	{name: "wrong_field_for_op", groups: [][]string{{"is not valid for this operation type"}}},
+	{name: "unknown_op_type", groups: [][]string{{"type is required"}, {"unsupported type"}}},
+	{name: "line_out_of_range", groups: [][]string{{"is outside file with"}, {"exceeds file length"}}},
+	{name: "bad_line_number", groups: [][]string{{"line must be >="}}},
+	{name: "file_hash_stale", groups: [][]string{{"file_hash"}}},
+	{name: "parent_dir_missing", groups: [][]string{{"parent directory"}}},
+	{name: "assertion_failed", groups: [][]string{{"assert_present failed"}, {"assert_absent failed"}}},
+	{name: "target_exists", groups: [][]string{{"already exists"}}},
+	{name: "target_missing", groups: [][]string{{"does not exist"}}},
+	{name: "empty_content_guard", groups: [][]string{{"content is empty but"}}},
 }
 
 // classifyMutateFailure classifies a failed mutate call's failure text using

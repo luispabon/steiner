@@ -166,6 +166,10 @@ type eventRendererCoverage struct {
 	eventType string
 	payload   any
 	want      Segment
+	// exemption explains why a renderer intentionally returns an empty
+	// Segment. Exactly one of a non-empty want or an exemption must be set, so a
+	// silent renderer cannot pass through an accidental empty expectation.
+	exemption string
 }
 
 func TestEventRenderersCoverPayloadTypes(t *testing.T) {
@@ -388,12 +392,12 @@ func TestEventRenderersCoverPayloadTypes(t *testing.T) {
 		{
 			eventType: EventTypeReplayStarted,
 			payload:   ReplayStartedEvent{},
-			want:      Segment{},
+			exemption: "replay boundary is display-only and renders no segment",
 		},
 		{
 			eventType: EventTypeReplayFinished,
 			payload:   ReplayFinishedEvent{},
-			want:      Segment{},
+			exemption: "replay boundary is display-only and renders no segment",
 		},
 		{
 			eventType: EventTypeImageDeliveryFailed,
@@ -404,7 +408,7 @@ func TestEventRenderersCoverPayloadTypes(t *testing.T) {
 					{ID: "rec-1", Text: "look at this", Status: "quarantined"},
 				},
 			},
-			want: Segment{},
+			exemption: "consumed by the transcript image delivery lane, which renders no segment",
 		},
 	}
 
@@ -413,6 +417,11 @@ func TestEventRenderersCoverPayloadTypes(t *testing.T) {
 		typ := reflect.TypeOf(fixture.payload)
 		if typ == nil {
 			t.Fatalf("fixture for event type %q has a nil payload", fixture.eventType)
+		}
+		hasWant := fixture.want != (Segment{})
+		hasExemption := strings.TrimSpace(fixture.exemption) != ""
+		if hasWant == hasExemption {
+			t.Fatalf("fixture for event type %q (payload %s) must set exactly one of a non-empty want segment or an exemption", fixture.eventType, typ)
 		}
 		if _, duplicate := byType[typ]; duplicate {
 			t.Fatalf("duplicate payload fixture for %s", typ)

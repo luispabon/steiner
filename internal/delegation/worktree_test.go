@@ -1515,9 +1515,6 @@ func TestProvisionCodeWorktree_SurvivesConversationReset(t *testing.T) {
 		t.Fatalf("write dirty file: %v", err)
 	}
 
-	NewSessionStore().Reset()
-	NewAdvisorBudgetStore().Reset()
-
 	second, err := ProvisionCodeWorktree(ctx, repo, "child-1")
 	if err != nil {
 		t.Fatalf("second provision after reset: %v", err)

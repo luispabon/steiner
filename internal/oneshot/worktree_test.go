@@ -2,38 +2,13 @@ package oneshot
 
 import (
 	"context"
-	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 )
 
-func cleanupWorktreeForTest(ctx context.Context, projectRoot string, identity RunIdentity) error {
-	worktreePath := identity.WorktreePath(projectRoot)
-	if err := runGit(ctx, projectRoot, "worktree", "prune"); err != nil {
-		return err
-	}
-	if err := runGit(ctx, projectRoot, "worktree", "remove", "--force", worktreePath); err != nil {
-		if !isGitWorktreeRemovalMissingPath(err) {
-			return err
-		}
-	}
-	if err := os.RemoveAll(worktreePath); err != nil {
-		return fmt.Errorf("remove worktree path: %w", err)
-	}
-	if err := removeWorktreeAdminDir(ctx, projectRoot, identity); err != nil {
-		return err
-	}
-
-	branchName := identity.BranchName()
-	if err := runGit(ctx, projectRoot, "branch", "-D", branchName); err != nil && !isGitBranchNotFound(err) {
-		return err
-	}
-	return nil
-}
-
-func TestProvisionWorktreeAndCleanup(t *testing.T) {
+func TestProvisionWorktree(t *testing.T) {
 	projectRoot := setupGitRepo(t)
 	identity := RunIdentity{ID: "abc123", Slug: "build-parser"}
 
@@ -69,30 +44,35 @@ func TestProvisionWorktreeAndCleanup(t *testing.T) {
 	}
 
 	assertBranchExists(t, projectRoot, identity.BranchName())
-
-	if err := cleanupWorktreeForTest(context.Background(), projectRoot, identity); err != nil {
-		t.Fatalf("cleanupWorktreeForTest failed: %v", err)
-	}
-
-	if _, err := os.Stat(worktree.Path); !os.IsNotExist(err) {
-		t.Fatalf("worktree path still exists after cleanup: %v", err)
-	}
-	assertBranchAbsent(t, projectRoot, identity.BranchName())
 }
 
-func TestCleanupWorktreeWithoutBranchIsHarmless(t *testing.T) {
+func TestProvisionWorktreeReprovisionsExistingCheckout(t *testing.T) {
 	projectRoot := setupGitRepo(t)
-	identity := RunIdentity{ID: "abc999", Slug: "no-branch"}
+	identity := RunIdentity{ID: "abc999", Slug: "reprovision"}
 
-	// No worktree and no branch were ever provisioned; cleanup must still succeed
-	// and stay repeatable.
-	for i := 1; i <= 2; i++ {
-		if err := cleanupWorktreeForTest(context.Background(), projectRoot, identity); err != nil {
-			t.Fatalf("cleanupWorktreeForTest call %d failed: %v", i, err)
-		}
+	first, err := ProvisionWorktree(context.Background(), projectRoot, identity)
+	if err != nil {
+		t.Fatalf("first ProvisionWorktree failed: %v", err)
+	}
+	marker := filepath.Join(first.Path, "stale.txt")
+	if err := os.WriteFile(marker, []byte("stale"), 0o644); err != nil {
+		t.Fatalf("seed stale checkout file: %v", err)
 	}
 
-	assertBranchAbsent(t, projectRoot, identity.BranchName())
+	second, err := ProvisionWorktree(context.Background(), projectRoot, identity)
+	if err != nil {
+		t.Fatalf("re-provision failed: %v", err)
+	}
+	if second.Path != first.Path {
+		t.Fatalf("re-provisioned path = %q, want %q", second.Path, first.Path)
+	}
+	if _, err := os.Stat(marker); !os.IsNotExist(err) {
+		t.Fatalf("stale checkout file survived re-provision: %v", err)
+	}
+	if got := strings.TrimSpace(mustGitOutput(t, second.Path, "branch", "--show-current")); got != identity.BranchName() {
+		t.Fatalf("re-provisioned branch = %q, want %q", got, identity.BranchName())
+	}
+	assertBranchExists(t, projectRoot, identity.BranchName())
 }
 
 func TestProvisionWorktreeRejectsSymlinkedSteinerDir(t *testing.T) {
@@ -139,9 +119,6 @@ func TestProvisionWorktreeUsesLocalHeadWithoutRemote(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ProvisionWorktree failed: %v", err)
 	}
-	t.Cleanup(func() {
-		_ = cleanupWorktreeForTest(context.Background(), projectRoot, identity)
-	})
 
 	projectHead := strings.TrimSpace(mustGitOutput(t, projectRoot, "rev-parse", "HEAD"))
 	if got := worktree.StartPoint; got != projectHead {
@@ -168,9 +145,6 @@ func TestProvisionWorktreeReprovisionsAfterAdminDirPrune(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ProvisionWorktree failed: %v", err)
 	}
-	t.Cleanup(func() {
-		_ = cleanupWorktreeForTest(context.Background(), projectRoot, identity)
-	})
 
 	if _, err := os.Stat(worktree.Path); err != nil {
 		t.Fatalf("worktree path missing after reprovision: %v", err)
