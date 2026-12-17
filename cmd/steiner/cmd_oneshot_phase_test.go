@@ -136,10 +136,10 @@ func TestOneshotRunnerFactoryBuilderBindsIdentityPerRun(t *testing.T) {
 	}
 }
 
-// TestOneshotEntryPointsPropagatePhaseFactoryFields drives the real headless
-// run and resume entrypoints and asserts every phaseRunnerFactory field reaches
-// the orchestrator's factory.
-func TestOneshotEntryPointsPropagatePhaseFactoryFields(t *testing.T) {
+// TestOneshotEntryPointsSetPhaseFactoryFields drives the real headless run and
+// resume entrypoints, asserts the production fields reach the orchestrator's
+// factory, and pins the headless shape where interactive-only callbacks stay nil.
+func TestOneshotEntryPointsSetPhaseFactoryFields(t *testing.T) {
 	const (
 		taskText      = "Build parser"
 		resumeID      = "run-abc"
@@ -276,6 +276,7 @@ func assertHeadlessPhaseFactory(t *testing.T, factory phaseRunnerFactory, want h
 	if factory.identity != want.identity {
 		t.Errorf("identity = %#v, want %#v", factory.identity, want.identity)
 	}
+	// A run straddling midnight may take either boundary as its session date.
 	startDate, endDate := prompt.NewSessionDate(want.windowStart), prompt.NewSessionDate(want.windowEnd)
 	if factory.sessionDate != startDate && factory.sessionDate != endDate {
 		t.Errorf("sessionDate = %v, want %v or %v", factory.sessionDate, startDate, endDate)
