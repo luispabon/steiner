@@ -206,95 +206,12 @@ func responsesRequestWire(request ChatRequest, defaultModel string, stream bool)
 	return wire, nil
 }
 
-//nolint:gocyclo,unparam // Replay preserves ordered blocks; errors remain part of the existing converter contract.
 func messageToResponsesItems(msg Message) ([]responsesItem, error) {
 	switch msg.Role {
 	case MessageRoleUser:
 		return []responsesItem{messageItem("user", inputContentParts(msg))}, nil
 	case MessageRoleAssistant:
-		itemsCap := 1 + len(msg.ToolCalls)
-		if msg.ReasoningContent != "" {
-			itemsCap++
-		}
-		items := make([]responsesItem, 0, itemsCap)
-		if msg.ReasoningContent != "" {
-			var reasoningID string
-			if msg.ProviderMetadata != nil && msg.ProviderMetadata.Codex != nil {
-				reasoningID = msg.ProviderMetadata.Codex.ReasoningID
-			}
-			items = append(items, responsesItem{
-				Type:    "reasoning",
-				ID:      reasoningID,
-				Summary: []responsesContentPart{{Type: "summary_text", Text: msg.ReasoningContent}},
-			})
-		}
-		var blocks []CodexMessageBlock
-		if msg.ProviderMetadata != nil && msg.ProviderMetadata.Codex != nil {
-			blocks = msg.ProviderMetadata.Codex.Blocks
-		}
-		if len(blocks) == 0 {
-			if msg.Content != "" {
-				items = append(items, messageItem("assistant", outputContentParts(msg.Content)))
-			}
-			for _, call := range msg.ToolCalls {
-				item, err := responsesFunctionCallItem(call)
-				if err != nil {
-					return nil, err
-				}
-				items = append(items, item)
-			}
-			return dropLoneReasoning(items), nil
-		}
-		callIndex := 0
-		usedCalls := make([]bool, len(msg.ToolCalls))
-		for _, block := range blocks {
-			if block.Kind == "message" {
-				// The API rejects message items without content, and the model can
-				// emit empty ones (e.g. an empty final_answer after commentary).
-				if block.Text != "" {
-					items = append(items, responsesItem{Type: "message", Role: "assistant", Content: outputContentParts(block.Text), Phase: block.Phase})
-				}
-				continue
-			}
-			if block.Kind != "function_call" {
-				continue
-			}
-			found := -1
-			if block.CallID != "" {
-				for i := range msg.ToolCalls {
-					if !usedCalls[i] && msg.ToolCalls[i].ID == block.CallID {
-						found = i
-						break
-					}
-				}
-			} else {
-				for callIndex < len(msg.ToolCalls) && usedCalls[callIndex] {
-					callIndex++
-				}
-				if callIndex < len(msg.ToolCalls) {
-					found = callIndex
-					callIndex++
-				}
-			}
-			if found >= 0 {
-				usedCalls[found] = true
-				item, err := responsesFunctionCallItem(msg.ToolCalls[found])
-				if err != nil {
-					return nil, err
-				}
-				items = append(items, item)
-			}
-		}
-		for i, call := range msg.ToolCalls {
-			if !usedCalls[i] {
-				item, err := responsesFunctionCallItem(call)
-				if err != nil {
-					return nil, err
-				}
-				items = append(items, item)
-			}
-		}
-		return dropLoneReasoning(items), nil
+		return assistantMessageToResponsesItems(msg)
 	case MessageRoleTool:
 		items := []responsesItem{{
 			Type:   "function_call_output",
@@ -308,6 +225,108 @@ func messageToResponsesItems(msg Message) ([]responsesItem, error) {
 	default:
 		return []responsesItem{messageItem(string(msg.Role), inputContentParts(msg))}, nil
 	}
+}
+
+func assistantMessageToResponsesItems(msg Message) ([]responsesItem, error) {
+	itemsCap := 1 + len(msg.ToolCalls)
+	if msg.ReasoningContent != "" {
+		itemsCap++
+	}
+	items := make([]responsesItem, 0, itemsCap)
+	if msg.ReasoningContent != "" {
+		var reasoningID string
+		if msg.ProviderMetadata != nil && msg.ProviderMetadata.Codex != nil {
+			reasoningID = msg.ProviderMetadata.Codex.ReasoningID
+		}
+		items = append(items, responsesItem{
+			Type:    "reasoning",
+			ID:      reasoningID,
+			Summary: []responsesContentPart{{Type: "summary_text", Text: msg.ReasoningContent}},
+		})
+	}
+	var blocks []CodexMessageBlock
+	if msg.ProviderMetadata != nil && msg.ProviderMetadata.Codex != nil {
+		blocks = msg.ProviderMetadata.Codex.Blocks
+	}
+	if len(blocks) == 0 {
+		if msg.Content != "" {
+			items = append(items, messageItem("assistant", outputContentParts(msg.Content)))
+		}
+		for _, call := range msg.ToolCalls {
+			item, err := responsesFunctionCallItem(call)
+			if err != nil {
+				return nil, err
+			}
+			items = append(items, item)
+		}
+		return dropLoneReasoning(items), nil
+	}
+	// Replayed blocks follow the reasoning item, so append them in order.
+	blockItems, err := responsesItemsFromCodexBlocks(msg, blocks)
+	if err != nil {
+		return nil, err
+	}
+	items = append(items, blockItems...)
+	return dropLoneReasoning(items), nil
+}
+
+// responsesItemsFromCodexBlocks replays ordered codex blocks as items, matching
+// each function_call block to a tool call by call ID or by order. Calls without
+// a block are appended last.
+//
+//nolint:gocyclo // Replay preserves ordered blocks; errors remain part of the existing converter contract.
+func responsesItemsFromCodexBlocks(msg Message, blocks []CodexMessageBlock) ([]responsesItem, error) {
+	items := make([]responsesItem, 0, len(blocks)+len(msg.ToolCalls))
+	callIndex := 0
+	usedCalls := make([]bool, len(msg.ToolCalls))
+	for _, block := range blocks {
+		if block.Kind == "message" {
+			// The API rejects message items without content, and the model can
+			// emit empty ones (e.g. an empty final_answer after commentary).
+			if block.Text != "" {
+				items = append(items, responsesItem{Type: "message", Role: "assistant", Content: outputContentParts(block.Text), Phase: block.Phase})
+			}
+			continue
+		}
+		if block.Kind != "function_call" {
+			continue
+		}
+		found := -1
+		if block.CallID != "" {
+			for i := range msg.ToolCalls {
+				if !usedCalls[i] && msg.ToolCalls[i].ID == block.CallID {
+					found = i
+					break
+				}
+			}
+		} else {
+			for callIndex < len(msg.ToolCalls) && usedCalls[callIndex] {
+				callIndex++
+			}
+			if callIndex < len(msg.ToolCalls) {
+				found = callIndex
+				callIndex++
+			}
+		}
+		if found >= 0 {
+			usedCalls[found] = true
+			item, err := responsesFunctionCallItem(msg.ToolCalls[found])
+			if err != nil {
+				return nil, err
+			}
+			items = append(items, item)
+		}
+	}
+	for i, call := range msg.ToolCalls {
+		if !usedCalls[i] {
+			item, err := responsesFunctionCallItem(call)
+			if err != nil {
+				return nil, err
+			}
+			items = append(items, item)
+		}
+	}
+	return items, nil
 }
 
 // dropLoneReasoning removes a reasoning item that nothing follows; the API
@@ -376,14 +395,31 @@ func responsesContentText(parts []responsesContentPart) string {
 	return sb.String()
 }
 
-//nolint:gocyclo // Response normalization builds ordered blocks and legacy flattened fields together.
 func normalizeResponsesResponse(payload responsesResponse) (ChatResponse, error) {
+	message, _ := responsesMessageFromOutput(payload.Output)
+	finish := "stop"
+	if payload.Status == "incomplete" && payload.IncompleteDetail != nil {
+		finish = responsesIncompleteFinishReason(payload.IncompleteDetail.Reason)
+	}
+	return ChatResponse{
+		Message:      message,
+		Usage:        payload.Usage.toUsageStats(),
+		FinishReason: finish,
+	}, nil
+}
+
+// responsesMessageFromOutput builds the assistant message and ordered blocks a
+// final response output describes, filling both the block metadata and the
+// legacy flattened content and reasoning fields.
+//
+//nolint:gocyclo // Ordered blocks and legacy flattened fields are built together.
+func responsesMessageFromOutput(output []responsesItem) (Message, []CodexMessageBlock) {
 	message := Message{Role: MessageRoleAssistant}
 	var content strings.Builder
 	var reasoning strings.Builder
 	var reasoningID string
 	var blocks []CodexMessageBlock
-	for _, item := range payload.Output {
+	for _, item := range output {
 		switch item.Type {
 		case "message":
 			var blockText strings.Builder
@@ -431,16 +467,7 @@ func normalizeResponsesResponse(payload responsesResponse) (ChatResponse, error)
 			message.ProviderMetadata.Codex.ReasoningID = reasoningID
 		}
 	}
-
-	finish := "stop"
-	if payload.Status == "incomplete" && payload.IncompleteDetail != nil {
-		finish = responsesIncompleteFinishReason(payload.IncompleteDetail.Reason)
-	}
-	return ChatResponse{
-		Message:      message,
-		Usage:        payload.Usage.toUsageStats(),
-		FinishReason: finish,
-	}, nil
+	return message, blocks
 }
 
 // responsesIncompleteFinishReason maps an incomplete_details reason to the

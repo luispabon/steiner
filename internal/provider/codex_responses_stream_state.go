@@ -2,7 +2,7 @@ package provider
 
 import (
 	"encoding/json"
-	"fmt"
+	"errors"
 	"strings"
 )
 
@@ -85,7 +85,6 @@ func (entry *responsesLedgerEntry) appendPart(index int, text string) {
 	entry.parts[index] += text
 }
 
-//nolint:gocyclo // Resolve all aliases and validate every conflict before binding.
 func (state *responsesStreamState) resolve(kind, id string, outputIndex *int, callID string, closeBoundary bool) (*responsesLedgerEntry, error) {
 	matches, err := resolveAliasMatches(state, id, outputIndex, callID)
 	if err != nil {
@@ -100,27 +99,36 @@ func (state *responsesStreamState) resolve(kind, id string, outputIndex *int, ca
 	}
 	if idx >= 0 {
 		e := &state.ledger[idx]
-		if e.kind != kind || (id != "" && e.itemID != "" && e.itemID != id) || (outputIndex != nil && e.outputIndex != nil && *e.outputIndex != *outputIndex) || (callID != "" && e.callID != "" && e.callID != callID) {
-			return nil, fmt.Errorf("conflicting Codex item kind or identity")
+		if responsesIdentityConflicts(e, kind, id, outputIndex, callID) {
+			return nil, errors.New("conflicting Codex item kind or identity")
 		}
-		if id != "" {
-			e.itemID = id
-		}
-		if outputIndex != nil {
-			v := *outputIndex
-			e.outputIndex = &v
-		}
-		if callID != "" {
-			e.callID = callID
-		}
-		v := idx
-		state.current = &v
-		if closeBoundary {
-			state.current = nil
-		}
+		applyResponsesLedgerIdentity(e, id, outputIndex, callID)
+		state.setCurrent(idx, closeBoundary)
 		return e, nil
 	}
-	e := responsesLedgerEntry{kind: kind}
+	state.ledger = append(state.ledger, responsesLedgerEntry{kind: kind})
+	idx = len(state.ledger) - 1
+	applyResponsesLedgerIdentity(&state.ledger[idx], id, outputIndex, callID)
+	state.setCurrent(idx, closeBoundary)
+	return &state.ledger[idx], nil
+}
+
+// responsesIdentityConflicts reports whether an existing ledger entry holds a
+// different kind or a different non-empty identity value than the incoming one.
+func responsesIdentityConflicts(e *responsesLedgerEntry, kind, id string, outputIndex *int, callID string) bool {
+	if e.kind != kind {
+		return true
+	}
+	if id != "" && e.itemID != "" && e.itemID != id {
+		return true
+	}
+	if outputIndex != nil && e.outputIndex != nil && *e.outputIndex != *outputIndex {
+		return true
+	}
+	return callID != "" && e.callID != "" && e.callID != callID
+}
+
+func applyResponsesLedgerIdentity(e *responsesLedgerEntry, id string, outputIndex *int, callID string) {
 	if id != "" {
 		e.itemID = id
 	}
@@ -131,14 +139,17 @@ func (state *responsesStreamState) resolve(kind, id string, outputIndex *int, ca
 	if callID != "" {
 		e.callID = callID
 	}
-	state.ledger = append(state.ledger, e)
-	idx = len(state.ledger) - 1
-	v := idx
-	state.current = &v
+}
+
+// setCurrent binds the ledger entry as the cursor for later deltas;
+// closeBoundary leaves no open cursor for entries that take no deltas.
+func (state *responsesStreamState) setCurrent(idx int, closeBoundary bool) {
 	if closeBoundary {
 		state.current = nil
+		return
 	}
-	return &state.ledger[idx], nil
+	v := idx
+	state.current = &v
 }
 
 func responsesStreamStateToChatChunk(state responsesStreamState) ChatChunk {

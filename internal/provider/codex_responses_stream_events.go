@@ -56,12 +56,9 @@ func processResponsesStreamEvent(state *responsesStreamState, event string, emit
 		return true, nil
 	}
 
-	var payload responsesStreamEvent
-	if err := json.Unmarshal([]byte(event), &payload); err != nil {
-		if strings.Contains(err.Error(), "unexpected end of JSON input") {
-			return false, fmt.Errorf("%w: %w", errDecodeStreamChunkUnexpected, err)
-		}
-		return false, fmt.Errorf("%w: %w", errDecodeStreamChunk, err)
+	payload, err := decodeResponsesStreamEventText(event)
+	if err != nil {
+		return false, err
 	}
 	if payload.Error != nil {
 		if httpErr := responsesFrameHTTPError(&payload, event); httpErr != nil {
@@ -105,6 +102,19 @@ func processResponsesStreamEvent(state *responsesStreamState, event string, emit
 		return false, responsesFailedError(payload.Response)
 	}
 	return false, nil
+}
+
+// decodeResponsesStreamEventText parses one SSE frame. A truncated frame keeps
+// its own sentinel so callers can tell it apart from malformed JSON.
+func decodeResponsesStreamEventText(event string) (responsesStreamEvent, error) {
+	var payload responsesStreamEvent
+	if err := json.Unmarshal([]byte(event), &payload); err != nil {
+		if strings.Contains(err.Error(), "unexpected end of JSON input") {
+			return responsesStreamEvent{}, fmt.Errorf("%w: %w", errDecodeStreamChunkUnexpected, err)
+		}
+		return responsesStreamEvent{}, fmt.Errorf("%w: %w", errDecodeStreamChunk, err)
+	}
+	return payload, nil
 }
 
 func handleResponsesTextDelta(state *responsesStreamState, payload responsesStreamEvent, emit func(ChatChunk) error) (bool, error) {
@@ -259,50 +269,16 @@ func handleResponsesTextDone(state *responsesStreamState, payload responsesStrea
 	return false, nil
 }
 
-//nolint:gocyclo // Terminal recovery preserves response and streamed state semantics.
+// handleResponsesCompleted folds the terminal response into the stream state,
+// letting a nonempty final output override the streamed ledger.
 func handleResponsesCompleted(state *responsesStreamState, response responsesResponse, emit func(ChatChunk) error) (bool, error) {
 	state.sawDone = true
 	resp, err := normalizeResponsesResponse(response)
 	if err != nil {
 		return false, err
 	}
-	if len(response.Output) > 0 {
-		ledger := completedResponsesItems(response.Output, state.ledger)
-		_, _, text := (&responsesStreamState{ledger: ledger}).projected()
-		_, _, held := state.projected()
-		if text == "" && held != "" {
-			// A final output with no message text must not erase streamed text; its calls still apply.
-			ledger = keepStreamedMessages(ledger, state.ledger)
-		} else {
-			streamed := state.content.String()
-			if strings.HasPrefix(text, streamed) && len(text) > len(streamed) {
-				if err := emit(ChatChunk{Delta: Message{Role: MessageRoleAssistant, Content: text[len(streamed):]}}); err != nil {
-					return false, err
-				}
-			}
-			state.content.Reset()
-			state.content.WriteString(text)
-		}
-		state.ledger = ledger
-		state.textEntrySet = false
-		state.textBoundaryCommitted = false
-		state.pendingTextNewlines = ""
-	} else {
-		if err := flushPendingResponsesText(state, emit); err != nil {
-			return false, err
-		}
-		_, _, text := state.projected()
-		state.content.Reset()
-		state.content.WriteString(text)
-		if text == "" && resp.Message.Content != "" {
-			state.content.WriteString(resp.Message.Content)
-		}
-		if len(resp.Message.ToolCalls) > 0 {
-			for _, call := range resp.Message.ToolCalls {
-				e := responsesLedgerEntry{kind: "function_call", call: &call, callID: call.ID, completed: true}
-				state.ledger = append(state.ledger, e)
-			}
-		}
+	if err := reconcileCompletedResponsesLedger(state, response, resp, emit); err != nil {
+		return false, err
 	}
 	if resp.Message.ReasoningContent != "" && !state.sawThinking {
 		state.thinking.WriteString(resp.Message.ReasoningContent)
@@ -314,6 +290,48 @@ func handleResponsesCompleted(state *responsesStreamState, response responsesRes
 	state.usage = resp.Usage
 	state.finishReason = resp.FinishReason
 	return true, nil
+}
+
+// reconcileCompletedResponsesLedger rebuilds the ledger from a nonempty final
+// output, or appends the normalized calls when the output is empty.
+func reconcileCompletedResponsesLedger(state *responsesStreamState, response responsesResponse, resp ChatResponse, emit func(ChatChunk) error) error {
+	if len(response.Output) == 0 {
+		if err := flushPendingResponsesText(state, emit); err != nil {
+			return err
+		}
+		_, _, text := state.projected()
+		state.content.Reset()
+		state.content.WriteString(text)
+		if text == "" && resp.Message.Content != "" {
+			state.content.WriteString(resp.Message.Content)
+		}
+		for _, call := range resp.Message.ToolCalls {
+			e := responsesLedgerEntry{kind: "function_call", call: &call, callID: call.ID, completed: true}
+			state.ledger = append(state.ledger, e)
+		}
+		return nil
+	}
+	ledger := completedResponsesItems(response.Output, state.ledger)
+	_, _, text := (&responsesStreamState{ledger: ledger}).projected()
+	_, _, held := state.projected()
+	if text == "" && held != "" {
+		// A final output with no message text must not erase streamed text; its calls still apply.
+		ledger = keepStreamedMessages(ledger, state.ledger)
+	} else {
+		streamed := state.content.String()
+		if strings.HasPrefix(text, streamed) && len(text) > len(streamed) {
+			if err := emit(ChatChunk{Delta: Message{Role: MessageRoleAssistant, Content: text[len(streamed):]}}); err != nil {
+				return err
+			}
+		}
+		state.content.Reset()
+		state.content.WriteString(text)
+	}
+	state.ledger = ledger
+	state.textEntrySet = false
+	state.textBoundaryCommitted = false
+	state.pendingTextNewlines = ""
+	return nil
 }
 
 func flushResponsesStreamState(emit func(ChatChunk) error, state *responsesStreamState) error {
