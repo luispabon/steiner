@@ -155,14 +155,14 @@ func (c *phaseControl) StopTurn() { c.driver.StopTurn() }
 
 func (c *phaseControl) CancelAgent(agentID string, discard bool) error {
 	if c.canceller == nil {
-		return errors.New("no active delegate cancellation available")
+		return errNoDelegateCancellation
 	}
 	return c.canceller.CancelAgent(agentID, discard)
 }
 
 func (c *phaseControl) CancelAll() error {
 	if c.canceller == nil {
-		return errors.New("no active delegate cancellation available")
+		return errNoDelegateCancellation
 	}
 	return c.canceller.CancelAll()
 }
