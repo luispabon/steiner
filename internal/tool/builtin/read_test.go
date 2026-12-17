@@ -668,6 +668,25 @@ func TestReadResultPathUsesForwardSlashesOnWindows(t *testing.T) {
 func TestBoundReadOutputRestoresLineEndings(t *testing.T) {
 	longLine := strings.Repeat("x", readMaxLineRunes)
 	truncated := longLine + LineTruncationMarker
+
+	// 32 bounded lines fit under readMaxOutputRunes and the 33rd is dropped.
+	// Each input line is longer than readMaxLineRunes, so bounding strips its
+	// CRLF ending and restoration adds it back only for the kept lines.
+	const keptLines = 32
+	const cutoffOffset = 10
+	cutoffLines := make([]string, 0, keptLines+4)
+	var cutoffWant strings.Builder
+	for i := 0; i < keptLines+4; i++ {
+		prefix := fmt.Sprintf("line-%02d-", i)
+		cutoffLines = append(cutoffLines, prefix+strings.Repeat("x", readMaxLineRunes)+"\r\n")
+		if i >= keptLines {
+			continue
+		}
+		cutoffWant.WriteString(prefix)
+		cutoffWant.WriteString(strings.Repeat("x", readMaxLineRunes-len(prefix)))
+		cutoffWant.WriteString(LineTruncationMarker)
+		cutoffWant.WriteString("\r\n")
+	}
 	cases := []struct {
 		name      string
 		lines     []string
@@ -699,6 +718,14 @@ func TestBoundReadOutputRestoresLineEndings(t *testing.T) {
 			wantText:  "plain\r\n",
 			wantStart: 2,
 			wantEnd:   2,
+		},
+		{
+			name:      "output cap drops trailing CRLF lines and restores kept endings",
+			lines:     cutoffLines,
+			offset:    cutoffOffset,
+			wantText:  cutoffWant.String(),
+			wantStart: cutoffOffset,
+			wantEnd:   cutoffOffset + keptLines - 1,
 		},
 		{
 			name:      "empty page reports zero end line",
@@ -740,22 +767,30 @@ func TestReadDisplayPath(t *testing.T) {
 		want    string
 	}{
 		{
-			name:    "no policy returns workdir-relative path",
+			name:    "no policy falls back to a workdir-relative path",
 			env:     Env{WorkDir: workDir},
 			absPath: absPath,
 			want:    filepath.Join("sub", "file.txt"),
 		},
 		{
-			name:    "policy keeps absolute display path",
+			name:    "policy without sandbox keeps the absolute path",
 			env:     Env{WorkDir: workDir, PathPolicy: &policy},
 			absPath: absPath,
 			want:    absPath,
 		},
 		{
-			name:    "sandbox tmp path displays as /tmp",
+			name:    "sandbox policy displays the virtual /tmp path",
 			env:     Env{WorkDir: workDir, PathPolicy: &sandboxPolicy},
 			absPath: filepath.Join(sandboxTmp, "note.txt"),
 			want:    "/tmp/note.txt",
+		},
+		{
+			// A policy without a sandbox hands back the path unchanged, so a
+			// relative input stays relative and is relativized against WorkDir.
+			name:    "relative path left relative by policy is relativized",
+			env:     Env{WorkDir: "work", PathPolicy: &policy},
+			absPath: filepath.Join("work", "sub", "file.txt"),
+			want:    filepath.Join("sub", "file.txt"),
 		},
 	}
 	for _, tc := range cases {

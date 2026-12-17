@@ -32,6 +32,9 @@ func TestSpinner_NonTTY_StaticLine(t *testing.T) {
 	if !strings.Contains(got, "done") {
 		t.Errorf("got %q, want substring %q", got, "done")
 	}
+	if !strings.Contains(got, theme.CheckMark()) {
+		t.Errorf("got %q, want check mark %q", got, theme.CheckMark())
+	}
 	if strings.Contains(got, "\r") {
 		t.Errorf("non-TTY output should not contain \\r: %q", got)
 	}
@@ -46,6 +49,9 @@ func TestSpinner_NonTTY_Failure(t *testing.T) {
 	got := buf.String()
 	if !strings.Contains(got, "failed: network error") {
 		t.Errorf("got %q, want error message", got)
+	}
+	if !strings.Contains(got, theme.CrossMark()) {
+		t.Errorf("got %q, want cross mark %q", got, theme.CrossMark())
 	}
 }
 

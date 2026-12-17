@@ -79,8 +79,11 @@ func NewReadTool(env Env) tool.ToolDef {
 	}
 }
 
-// readDisplayPath resolves the display path for an absolute read path, keeping
-// the workspace-relative form policy expects.
+// readDisplayPath returns the display path for an absolute read path. Without a
+// policy the path is shown relative to WorkDir. With a policy the policy's
+// DisplayPath form is used: absolute, or /tmp-rooted for a sandbox tmp path. Only
+// a policy form that is neither absolute nor /-rooted is relativized against
+// WorkDir.
 func readDisplayPath(env Env, absPath string) string {
 	displayPath := relDisplayPath(env.WorkDir, absPath)
 	if env.PathPolicy != nil {
