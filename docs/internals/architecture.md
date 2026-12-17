@@ -9,7 +9,7 @@ How Steiner's packages fit together and how one turn moves through them. Topic d
 | Mode | Entry | Path to `agent.Runner` |
 |---|---|---|
 | exec | `runExecMode` (`exec.go`) | `cliRunner.RunWithHooks` → `cliRunner.run` → `Runner.Run` |
-| interactive | `runInteractiveMode` (`interactive.go`) | `interactive.Session.driverRun` (`driver_run.go`) → `sessionRunner.Run` (`interactive_session.go`) → `cliRunner.RunWithHooks` → `cliRunner.run` → `Runner.Run` |
+| interactive | `runInteractiveMode` (`interactive.go`) | `interactive.Session.driverRun` (`driver_run.go`) → `sessionRunner.Run` (`interactive_session_runner.go`) → `cliRunner.RunWithHooks` → `cliRunner.run` → `Runner.Run` |
 | headless host | `buildSessionHost` (`session_host.go`) | the interactive chain from `interactive.Session.driverRun` (`driver_run.go`) |
 | ACP | `runACPCommand` (`acp.go`) | `acpSessionFactory.Build` calls `buildSessionHost` (`session_host.go`), then the headless host chain |
 | oneshot | `runOneshotTask`, `runOneshotResume` (`cmd_oneshot.go`) | `oneshot` orchestrator → `phaseRunner.RunPhase` → `agent.NewConversationDriver` (`internal/agent/conversation_driver.go`, called from `internal/interactive/phase_driver.go`) → `cliRunner.driverRun` (`runner_driver.go`) → `cliRunner.run` → `Runner.Run` |
