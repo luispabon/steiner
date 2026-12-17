@@ -46,7 +46,7 @@ Requested files are counted at their full bounded size while planning, so reduci
 
 ## Budget
 
-The parent use counter is an `advisor.SharedState` allocated once per runtime (`cliRuntime.advisorState` in `cmd/steiner/runtime_build.go`) and passed to every parent advisor handler `BuildDelegateRegistry` mints. Handlers are rebuilt each turn, so one counter keeps `Config.MaxUsesPerRun` from resetting every turn. Calls past the cap return the budget-exhausted result, and the tool stays registered.
+The parent use counter is an `advisor.SharedState` allocated once per runtime (`cliRuntime.advisorState` in `cmd/steiner/runtime_build_assembly.go`) and passed to every parent advisor handler `BuildDelegateRegistry` mints. Handlers are rebuilt each turn, so one counter keeps `Config.MaxUsesPerRun` from resetting every turn. Calls past the cap return the budget-exhausted result, and the tool stays registered.
 
 The counter is process-local and is not persisted. In an interactive process `Dependencies.ResetAdvisorUses` (`cmd/steiner/interactive_session.go`) points at `SharedState.ResetUses` for that same runtime instance. `clearConversation` calls it after the replacement guard passes, and `loadSession` calls it only when the accepted load changes the session ID, so a same-ID load, session rotation, a refused transition, and ordinary turns keep the count. Both calls run under the session mutex after the guard, when the replaced driver is idle and admits no work. `ResetUses` takes the same mutex `handlerState.handle` reserves with and clears only `uses`; cache-prefix and reduction-ledger state are untouched.
 

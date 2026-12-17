@@ -46,7 +46,7 @@ type FileLogOptions struct {
 	AssistantChunk bool
 	// BuildSHA and Dirty identify the running binary; recorded on the
 	// log_started line. Sourced from -X main.commit/-X main.dirty via
-	// runtime_build.go.
+	// runtime_build_logging.go.
 	BuildSHA string
 	Dirty    bool
 	Version  string

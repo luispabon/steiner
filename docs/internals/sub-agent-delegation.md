@@ -34,7 +34,7 @@ User guide: [Sub-agent delegation](../user/sub-agent-delegation.md).
 
 ## Supervisor and active controller
 
-`Supervisor` (`internal/delegation/supervisor.go`) owns child jobs. `cmd/steiner/runtime_build.go` builds it with `NewSupervisor` and builds the `ActiveController` with `NewActiveController`. `MaxParallel` comes from `cfg.SubAgent.MaxParallel`, with a floor of 1.
+`Supervisor` (`internal/delegation/supervisor.go`) owns child jobs. `cmd/steiner/interactive_session_delegation.go` builds it with `NewSupervisor` and builds the `ActiveController` with `NewActiveController`. `MaxParallel` comes from `cfg.SubAgent.MaxParallel`, with a floor of 1.
 
 Each supervisor owns its child ID sequence (`agent_id.go`). It starts at zero, so the first minted ID is `child-1`. An accepted interactive `/clear` installs a new delegation runtime and supervisor (`resetDelegationLocked`, `internal/interactive/session_dispatch.go`); driver rebuilds and session loads within an epoch retain its allocator. `ReserveAgentID` reserves IDs in tool emission order, and `follow_up` reuses its existing ID.
 

@@ -6,7 +6,7 @@ User guide: [Subscription usage dashboard](../user/usage.md#usage-dashboard).
 
 `internal/quota` uses `internal/fsatomic` for store writes and `internal/filelock` for store locking. Callers pass in fetchers and observations. Provider fetchers are in `internal/provider/quota_*.go`, with `BuildQuotaAccounts` in `quota_registry.go`. The overlay is in `internal/tui/usage_overlay*.go`.
 
-In `cmd/steiner`, `runtime_build.go` builds the service and store, and `primeQuota` registers configured accounts at startup. `MarkUsed` is called from the provider factory closure (`runtime_build_provider.go`), so every route built through it marks its alias used.
+In `cmd/steiner`, `runtime_build_factories.go` builds the service and store with `buildRuntimeQuotaService`, `runtime_build_assembly.go` invokes it, and `primeQuota` registers configured accounts at startup. `MarkUsed` is called from the provider factory closure (`runtime_build_provider.go`), so every route built through it marks its alias used.
 
 ## Service
 
