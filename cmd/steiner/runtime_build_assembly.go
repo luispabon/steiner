@@ -97,11 +97,13 @@ func buildRuntimeEngine(ctx context.Context, rt *cliRuntime, prepared *runtimePr
 	if err != nil {
 		return runtimeEngine{}, err
 	}
+	// Own the sandbox before applying options so closeRuntime still cleans it
+	// if applying them fails; Sandbox.Cleanup is idempotent on the extra call.
+	rt.sandbox = sb
 	status, detail, err = applySandboxBuildOptions(sb, status, detail, prepared.buildOptions)
 	if err != nil {
 		return runtimeEngine{}, err
 	}
-	rt.sandbox = sb
 	flags.startupLog.step("Sandbox", status)
 	wireSandboxTmpWarning(sb, rt.events)
 

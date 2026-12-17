@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/luispabon/steiner/internal/config"
+	"github.com/luispabon/steiner/internal/delegation"
 	"github.com/luispabon/steiner/internal/output"
 	"github.com/luispabon/steiner/internal/tui"
 )
@@ -281,7 +282,7 @@ func TestBuildRuntimeCoreFlushesDeferredDialogWarningToConfiguredLogger(t *testi
 	}
 }
 
-func TestBuildRuntimeCoreFlushesDeferredDialogWarningOnEarlyFailure(t *testing.T) {
+func TestBuildRuntimeCoreFlushesDialogWarningOnPreLoggerFailure(t *testing.T) {
 	tests := []struct {
 		name         string
 		configure    func(*cliFlags)
@@ -345,6 +346,65 @@ func TestBuildRuntimeCoreFlushesDeferredDialogWarningOnEarlyFailure(t *testing.T
 				t.Error("deferTrustWarnings = true after failed build, want false")
 			}
 		})
+	}
+}
+
+func TestBuildRuntimeCoreFlushesDialogWarningOnceBeforeLateBuildFailure(t *testing.T) {
+	prepareRuntimeOptionsIsolation(t)
+	withProjectTrustSeams(t)
+	logs := captureSlogRecords(t)
+	isInteractiveTerminal = func() bool { return true }
+	projectRoot := t.TempDir()
+	inspectProject = func(config.LoadOptions) (config.ProjectInspection, error) {
+		return config.ProjectInspection{ProjectRoot: projectRoot}, nil
+	}
+	const warnMessage = "dialog preferences unavailable, using defaults"
+	sentinel := errors.New("prefs unreadable")
+	runTrustFlow = func(_ context.Context, dio tui.DialogIO, _ config.ProjectInspection, _ tui.TrustFlowOptions) (tui.TrustChoice, error) {
+		dio.Warn(warnMessage, sentinel)
+		if got := len(logs.snapshot()); got != 0 {
+			t.Fatalf("log records during trust flow = %d, want 0", got)
+		}
+		return tui.TrustSession, nil
+	}
+
+	configPath := filepath.Join(t.TempDir(), "config.yaml")
+	writeFile(t, configPath, "mcp:\n  enabled: false\n")
+	logFile := filepath.Join(t.TempDir(), "session.log")
+	mustMkdirAll(t, delegation.LogPath(logFile))
+	cmd, stdout, stderr := newRuntimeOptionsCommand(t)
+	flags := &cliFlags{configPath: configPath, logFile: logFile}
+	_, err := buildRuntimeFromOptions(context.Background(), cmd, flags, runtimeOptions{
+		ProjectRoot:           projectRoot,
+		WorkDir:               projectRoot,
+		Events:                output.NoopSink{},
+		ConfigureGlobalLogger: true,
+	})
+	if err == nil || !strings.Contains(err.Error(), "open delegation log") {
+		t.Fatalf("buildRuntimeFromOptions() error = %v, want delegation logger failure", err)
+	}
+
+	data, err := os.ReadFile(output.SlogPath(logFile))
+	if err != nil {
+		t.Fatalf("read slog file: %v", err)
+	}
+	if got := strings.Count(string(data), warnMessage); got != 1 {
+		t.Errorf("slog file warning count = %d, want exactly 1 in %q", got, data)
+	}
+	if !strings.Contains(string(data), `error="prefs unreadable"`) {
+		t.Errorf("slog file = %q, want the error attribute", data)
+	}
+	if got := len(logs.snapshot()); got != 0 {
+		t.Errorf("previous logger records = %d, want 0 with configured logging", got)
+	}
+	if stdout.Len() != 0 || stderr.Len() != 0 {
+		t.Errorf("stdout/stderr = %q/%q, want empty", stdout.String(), stderr.String())
+	}
+	if len(flags.dialogWarnings) != 0 {
+		t.Errorf("buffered warnings after failed build = %d, want empty", len(flags.dialogWarnings))
+	}
+	if flags.deferTrustWarnings {
+		t.Error("deferTrustWarnings = true after failed build, want false")
 	}
 }
 

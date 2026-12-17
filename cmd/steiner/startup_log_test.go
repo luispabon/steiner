@@ -242,8 +242,7 @@ models:
 			}
 
 			// Steps must appear in the order buildRuntimeWithRoots emits them.
-			prev := -1
-			for _, label := range []string{
+			order := []string{
 				"Preparing project directory",
 				"Loading configuration",
 				"Checking model configuration",
@@ -251,7 +250,12 @@ models:
 				"Discovering skills",
 				"Sandbox",
 				"Connecting MCP servers",
-			} {
+			}
+			if tt.wantLSP {
+				order = append(order, "LSP servers")
+			}
+			prev := -1
+			for _, label := range order {
 				idx := strings.Index(out, label)
 				if idx < 0 {
 					t.Fatalf("startup log missing %q:\n%s", label, out)

@@ -1622,11 +1622,16 @@ func TestBuildRuntimeCoreFailureEventSink(t *testing.T) {
 		}
 	})
 
-	t.Run("file sink failure closes the opened slog writer", func(t *testing.T) {
+	t.Run("file sink failure restores the previous logger and closes the opened slog writer", func(t *testing.T) {
 		f := newRuntimeBuildCoreFixture(t, "")
+		logs := captureSlogRecords(t)
+		previous := slog.Default()
 		logFile := filepath.Join(t.TempDir(), "session.log")
 		mustMkdirAll(t, logFile)
 		f.configureGlobalLogger(t, logFile)
+		const warnMessage = "dialog preferences unavailable, using defaults"
+		sentinel := errors.New("prefs unreadable")
+		f.flags.dialogWarnings = []dialogWarning{{message: warnMessage, err: sentinel}}
 
 		rt, err := buildRuntimeCoreForFailureTest(context.Background(), t, f)
 		if err == nil || !strings.Contains(err.Error(), "create log file") {
@@ -1636,8 +1641,11 @@ func TestBuildRuntimeCoreFailureEventSink(t *testing.T) {
 		if len(f.events) != 0 {
 			t.Errorf("events = %#v, want none", f.events)
 		}
+		if slog.Default() != previous {
+			t.Error("slog.Default was not restored after file log sink failure")
+		}
+		assertWarningRecord(t, logs.snapshot(), warnMessage, sentinel)
 		assertFileClosed(t, "slog log", output.SlogPath(logFile))
-		assertSlogWriterClosed(t, logFile)
 	})
 }
 
@@ -1648,6 +1656,9 @@ func TestBuildRuntimeCoreFailureDiagnostics(t *testing.T) {
 	f := newRuntimeBuildCoreFixture(t, configYAML)
 	logFile := filepath.Join(t.TempDir(), "session.log")
 	f.configureGlobalLogger(t, logFile)
+	const warnMessage = "dialog preferences unavailable, using defaults"
+	sentinel := errors.New("prefs unreadable")
+	f.flags.dialogWarnings = []dialogWarning{{message: warnMessage, err: sentinel}}
 
 	rt, err := buildRuntimeCoreForFailureTest(context.Background(), t, f)
 	if err == nil || !strings.Contains(err.Error(), "build diagnostics writer") {
@@ -1656,6 +1667,19 @@ func TestBuildRuntimeCoreFailureDiagnostics(t *testing.T) {
 	assertZeroCLIRuntime(t, rt)
 	assertFileClosed(t, "session log", logFile)
 	assertFileClosed(t, "slog log", output.SlogPath(logFile))
+	data, readErr := os.ReadFile(output.SlogPath(logFile))
+	if readErr != nil {
+		t.Fatalf("read slog file: %v", readErr)
+	}
+	if got := strings.Count(string(data), warnMessage); got != 1 {
+		t.Errorf("slog file warning count = %d, want exactly 1 in %q", got, data)
+	}
+	if !strings.Contains(string(data), `error="prefs unreadable"`) {
+		t.Errorf("slog file = %q, want the error attribute", data)
+	}
+	if len(f.flags.dialogWarnings) != 0 {
+		t.Errorf("buffered warnings after build = %d, want empty", len(f.flags.dialogWarnings))
+	}
 	assertSlogWriterClosed(t, logFile)
 	assertNoSessionHealthWarnings(t, f.events)
 }

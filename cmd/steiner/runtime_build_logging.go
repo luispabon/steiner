@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -29,13 +30,16 @@ func buildRuntimeEventSink(cfg config.Config, cmd *cobra.Command, flags *cliFlag
 	// A caller that owns process logging (configureGlobalLogger false) neither
 	// opens the slog writer nor replaces slog.Default.
 	var slogCloser func() error
+	var restoreSlog func()
 	if configureGlobalLogger {
 		slogWriter, closer, err := runtimeSlogWriter(logFile)
 		if err != nil {
 			return nil, nil, err
 		}
+		previous := slog.Default()
 		output.ConfigureLogger(slogWriter, cfg.Logging.Level)
 		slogCloser = closer
+		restoreSlog = func() { slog.SetDefault(previous) }
 	}
 
 	if strings.TrimSpace(logFile) == "" {
@@ -50,6 +54,11 @@ func buildRuntimeEventSink(cfg config.Config, cmd *cobra.Command, flags *cliFlag
 		CaptureAPIRequestBodies: cfg.Diagnostics.CaptureBodies,
 	})
 	if err != nil {
+		// Restore the previous handler before closing so a deferred warning
+		// flush never writes through a closed writer.
+		if restoreSlog != nil {
+			restoreSlog()
+		}
 		if slogCloser != nil {
 			_ = slogCloser()
 		}
