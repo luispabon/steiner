@@ -387,14 +387,14 @@ func (c *Client) baseURLString() string {
 	return c.baseURL.String()
 }
 
-func (c *Client) fullJitter(cap time.Duration) time.Duration {
-	if cap <= 0 {
+func (c *Client) fullJitter(limit time.Duration) time.Duration {
+	if limit <= 0 {
 		return 0
 	}
 	if c == nil || c.rand == nil {
-		return cap
+		return limit
 	}
-	capacityNanos := int64(cap)
+	capacityNanos := int64(limit)
 	if capacityNanos <= 0 {
 		return 0
 	}

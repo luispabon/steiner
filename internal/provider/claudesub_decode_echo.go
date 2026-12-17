@@ -41,7 +41,9 @@ type pendingEchoToolUse struct {
 // callbacks committed. A repeated id in a later per-block echo is idempotent; a
 // conflicting name, an incompatible index claim or an oversized input fails
 // closed before any of that, so a decode call never leaves a partial echo,
-// invokes a hook, or emits a final message and then fails.
+// invokes an observation hook, or emits a final message and then fails. The
+// ToolName translation hook runs while staging so a conflicting name is
+// detected before commit.
 func (d *claudeSubDecoder) decodeAssistantEcho(raw json.RawMessage, uuid string, allowEchoOnly bool) ([]claudeSubDecoded, error) {
 	pending, unparsed, nextIndex, ok, err := d.stageAssistantEcho(raw, allowEchoOnly)
 	if err != nil {
@@ -64,7 +66,7 @@ func (d *claudeSubDecoder) stageAssistantEcho(raw json.RawMessage, allowEchoOnly
 			Content []claudeSubEchoBlock `json:"content"`
 		} `json:"message"`
 	}
-	if err := json.Unmarshal(raw, &envelope); err != nil || envelope.Message == nil {
+	if err = json.Unmarshal(raw, &envelope); err != nil || envelope.Message == nil {
 		return nil, nil, d.echoToolIndex, false, nil
 	}
 	unparsed = make(map[int]string)
@@ -92,14 +94,14 @@ func (d *claudeSubDecoder) stageAssistantEcho(raw json.RawMessage, allowEchoOnly
 		if d.echoProcessed {
 			return nil, nil, 0, false, fmt.Errorf("%w: assistant echo introduces tool_use id %q after fallback echo", errClaudeSubDecodeStream, block.ID)
 		}
-		key, err := d.echoToolKey(block.Index, stagedKeys, &nextIndex)
-		if err != nil {
-			return nil, nil, 0, false, err
+		key, keyErr := d.echoToolKey(block.Index, stagedKeys, &nextIndex)
+		if keyErr != nil {
+			return nil, nil, 0, false, keyErr
 		}
 		stagedKeys[key] = struct{}{}
-		input, err := parseClaudeSubEchoToolInput(block.Name, block.Input)
-		if err != nil {
-			return nil, nil, 0, false, err
+		input, inputErr := parseClaudeSubEchoToolInput(block.Name, block.Input)
+		if inputErr != nil {
+			return nil, nil, 0, false, inputErr
 		}
 		pending = append(pending, pendingEchoToolUse{id: block.ID, cliName: block.Name, key: key, input: input})
 	}

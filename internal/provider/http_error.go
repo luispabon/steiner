@@ -119,7 +119,7 @@ func isRetryableTransportError(ctx context.Context, err error) bool {
 	return false
 }
 
-func retryAfterDelay(header http.Header, max time.Duration) (time.Duration, bool) {
+func retryAfterDelay(header http.Header, limit time.Duration) (time.Duration, bool) {
 	if header == nil {
 		return 0, false
 	}
@@ -135,8 +135,8 @@ func retryAfterDelay(header http.Header, max time.Duration) (time.Duration, bool
 		if delay <= 0 {
 			return 0, false
 		}
-		if max > 0 && delay > max {
-			delay = max
+		if limit > 0 && delay > limit {
+			delay = limit
 		}
 		return delay, true
 	}
@@ -148,8 +148,8 @@ func retryAfterDelay(header http.Header, max time.Duration) (time.Duration, bool
 	if delay <= 0 {
 		return 0, false
 	}
-	if max > 0 && delay > max {
-		delay = max
+	if limit > 0 && delay > limit {
+		delay = limit
 	}
 	return delay, true
 }

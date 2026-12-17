@@ -1833,6 +1833,72 @@ func TestClaudeSubDecodeEchoIsTransactional(t *testing.T) {
 			t.Errorf("rejected echo committed tool state: sawToolUse=%v toolUses=%v order=%v", d.sawToolUse, d.toolUses, d.toolOrder)
 		}
 	})
+
+	t.Run("later block rolls back staged unparsed sentinel and echo index", func(t *testing.T) {
+		var seen []string
+		d := newClaudeSubDecoder(claudeSubDecodeHooks{
+			ToolName:       claudeSubStripPrefix,
+			ObserveToolUse: func(id, name string) { seen = append(seen, id+":"+name) },
+		})
+		streamed := []claudeSubEvent{
+			{Type: "stream_event", Raw: json.RawMessage(`{"event":{"type":"message_start","message":{"usage":{}}}}`)},
+			{Type: "stream_event", Raw: json.RawMessage(`{"event":{"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"toolu_confirmed","name":"mcp__steiner__read","input":{}}}}`)},
+			{Type: "stream_event", Raw: json.RawMessage(`{"event":{"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":"{\"path\":"}}}`)},
+			{Type: "stream_event", Raw: json.RawMessage(`{"event":{"type":"content_block_stop","index":0}}`)},
+			{Type: "stream_event", Raw: json.RawMessage(`{"event":{"type":"message_stop"}}`)},
+		}
+		for _, ev := range streamed {
+			if _, err := d.decode(ev); err != nil {
+				t.Fatalf("decode streamed event: %v", err)
+			}
+		}
+		seen = nil
+		echoIndexBefore := d.echoToolIndex
+		unparsedBefore := len(d.unparsedToolInputs)
+		echo, err := json.Marshal(map[string]any{
+			"type": "assistant",
+			"message": map[string]any{
+				"role": "assistant",
+				"content": []any{
+					map[string]any{
+						"type": "tool_use",
+						"id":   "toolu_confirmed",
+						"name": "mcp__steiner__read",
+						"input": map[string]any{
+							UnparsedToolInputKey: map[string]any{"raw": `{"path":`, "len": 8},
+						},
+					},
+					map[string]any{"type": "tool_use", "id": "toolu_only", "name": "mcp__steiner__read"},
+					map[string]any{"type": "tool_use", "id": "toolu_bad", "name": "mcp__steiner__read", "index": 0},
+				},
+			},
+		})
+		if err != nil {
+			t.Fatalf("marshal echo: %v", err)
+		}
+		got, err := d.decode(claudeSubEvent{Type: "assistant", Raw: echo})
+		if !errors.Is(err, errClaudeSubDecodeStream) {
+			t.Fatalf("multi-block echo error = %v, want wrapping %v", err, errClaudeSubDecodeStream)
+		}
+		if len(got) != 0 {
+			t.Errorf("events = %+v, want none", got)
+		}
+		if len(seen) != 0 {
+			t.Errorf("observation hook calls = %v, want none", seen)
+		}
+		if len(d.unparsedToolInputs) != unparsedBefore {
+			t.Errorf("unparsedToolInputs = %v, want unchanged (%d entries)", d.unparsedToolInputs, unparsedBefore)
+		}
+		if d.echoToolIndex != echoIndexBefore {
+			t.Errorf("echoToolIndex = %d, want unchanged %d", d.echoToolIndex, echoIndexBefore)
+		}
+		if len(d.toolUses) != 1 {
+			t.Errorf("toolUses = %v, want only the streamed accumulator at index 0", d.toolUses)
+		}
+		if d.echoProcessed {
+			t.Errorf("rejected echo advanced echo state")
+		}
+	})
 }
 
 func TestClaudeSubDecodeOversizedStartLeavesNoState(t *testing.T) {
