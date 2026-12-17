@@ -18,7 +18,6 @@ import (
 	bundledskills "github.com/luispabon/steiner/skills"
 )
 
-//nolint:gocyclo
 func TestAssembleOrdersContextAndSkipsImplicitSkills(t *testing.T) {
 	t.Parallel()
 
@@ -190,7 +189,6 @@ func TestGatherProjectContextHonorsBudget(t *testing.T) {
 	}
 }
 
-//nolint:gocyclo
 func TestAssembleClipsRenderedBlocksByBudget(t *testing.T) {
 	t.Parallel()
 

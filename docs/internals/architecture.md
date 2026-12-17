@@ -35,7 +35,7 @@ How Steiner's packages fit together and how one turn moves through them. Topic d
 | Output | `output` | `prompt`, `provider`, `tool`, `usagestats` |
 | Context | `prompt` | `config`, `provider`, `skill` |
 | Tools | `tool` (with `tool/builtin`), `mcp`, `lsp`, `sandbox` | `tool`: `config`, `diagnostics`, `provider`; `sandbox`: `config`; `mcp`, `lsp`: `config`, `tool` |
-| Transport | `provider` | `config`, `diagnostics`, `metadata`, `oauth`, `quota`, `usagestats` |
+| Transport | `provider` | `config`, `diagnostics`, `metadata`, `oauth`, `quota` |
 
 `tool` and `provider` never import `agent`. `prompt` never imports `delegation`. `session` imports `delegation` only in `history_render.go`, for tool-argument summaries and delegation failure classification when archived history is rendered.
 
