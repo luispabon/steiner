@@ -188,18 +188,10 @@ func (s *handlerState) handle(ctx context.Context, deps HandlerDeps, input map[s
 		return nil, err
 	}
 
-	s.shared.mu.Lock()
-	nextUse := s.shared.uses + 1
-	maxUses := deps.Config.MaxUsesPerRun
-	if nextUse > maxUses {
-		used := s.shared.uses
-		s.shared.mu.Unlock()
-		message := BudgetExhaustedMessage(used, maxUses)
-		emitEvent(deps.Events, output.NewAdvisorBudgetExhaustedEvent(deps.Model.BackendModelID, used, maxUses, message, in.Question, advisorDisplayPaths(files)))
-		return message, nil
+	nextUse, maxUses, refusal := s.reserveUse(deps, in, files)
+	if refusal != "" {
+		return refusal, nil
 	}
-	s.shared.uses = nextUse
-	s.shared.mu.Unlock()
 
 	// Keep the provider-visible tool list stable for the whole run so prompt/KV
 	// cache prefixes stay reusable. The per-session cap lives in shared handler
@@ -224,9 +216,43 @@ func (s *handlerState) handle(ctx context.Context, deps HandlerDeps, input map[s
 	recordAdvisorUsage(deps.UsageRecorder, deps.Model, response.Usage)
 	s.emitCacheDiagnosticWithContext(deps.Diagnostics, deps.Model, response, messages, diagnostic.fingerprint, diagnostic)
 
+	return emitAdvisorCompletion(deps, response, nextUse, maxUses, reduction), nil
+}
+
+// reserveUse claims one advisor use from the shared counter. When the
+// per-session cap is spent it emits the budget-exhausted event and returns the
+// model-visible refusal message, which the caller returns as a normal result.
+func (s *handlerState) reserveUse(deps HandlerDeps, in advisorInput, files []advisorFile) (use, maxUses int, refusal string) {
+	s.shared.mu.Lock()
+	nextUse := s.shared.uses + 1
+	maxUses = deps.Config.MaxUsesPerRun
+	if nextUse > maxUses {
+		used := s.shared.uses
+		s.shared.mu.Unlock()
+		refusal = BudgetExhaustedMessage(used, maxUses)
+		emitEvent(deps.Events, output.NewAdvisorBudgetExhaustedEvent(deps.Model.BackendModelID, used, maxUses, refusal, in.Question, advisorDisplayPaths(files)))
+		return 0, maxUses, refusal
+	}
+	s.shared.uses = nextUse
+	s.shared.mu.Unlock()
+	return nextUse, maxUses, ""
+}
+
+// advisorUsageCounts returns the token accounting an advisor completion event
+// reports for one response: the non-cached prompt input, cache read, cache
+// create, the prompt-side input total the provider reported cache data for, and
+// the completion token count.
+func advisorUsageCounts(usage *provider.UsageStats) (input, read, create, reported, completion int) {
+	input, read, create, reported = agent.UsageTokenCounts(usage)
+	return input, read, create, reported, provider.UsageCompletionTokenCount(usage)
+}
+
+// emitAdvisorCompletion emits the successful advisor completion event and
+// returns the model-visible answer note. A truncated answer carries the
+// raise-max-tokens hint; an empty one reports that nothing came back.
+func emitAdvisorCompletion(deps HandlerDeps, response provider.ChatResponse, useNumber, maxUses int, reduction reductionOutcome) string {
 	note := strings.TrimSpace(response.Message.Content)
 	truncated := response.FinishReason == "length"
-
 	if truncated {
 		note += "\n\n[advisor response truncated — raise advisor.max_tokens in config]"
 	}
@@ -234,19 +260,10 @@ func (s *handlerState) handle(ctx context.Context, deps HandlerDeps, input map[s
 		note = "advisor returned no content"
 	}
 
-	var cacheReadTokens, cacheCreateTokens, inputTokens, cacheReportedInputTokens int
-	if response.Usage != nil {
-		cacheReadTokens = response.Usage.CacheReadInputTokens
-		cacheCreateTokens = response.Usage.CacheCreationInputTokens
-		// HitRate's second argument is the NON-cached portion of the prompt
-		// (see usagestats.Report.InputTokens); Usage.PromptTokens is the total.
-		inputTokens = response.Usage.NonCachedPromptTokens()
-		cacheReportedInputTokens, _ = usagestats.CacheReportedInput(response.Usage.PromptTokens, cacheReadTokens, cacheCreateTokens, response.Usage.CacheReported)
-	}
-
+	inputTokens, cacheReadTokens, cacheCreateTokens, cacheReportedInputTokens, completionTokens := advisorUsageCounts(response.Usage)
 	emitEvent(deps.Events, output.NewAdvisorCompleteEvent(output.AdvisorCompleteParams{
 		Model:                    deps.Model.BackendModelID,
-		UseNumber:                nextUse,
+		UseNumber:                useNumber,
 		MaxUses:                  maxUses,
 		Note:                     note,
 		Truncated:                truncated,
@@ -254,10 +271,10 @@ func (s *handlerState) handle(ctx context.Context, deps HandlerDeps, input map[s
 		CacheCreateTokens:        cacheCreateTokens,
 		InputTokens:              inputTokens,
 		CacheReportedInputTokens: cacheReportedInputTokens,
-		TokenCount:               provider.UsageCompletionTokenCount(response.Usage),
+		TokenCount:               completionTokens,
 		Reduction:                reductionParams(reduction.diagnostics),
 	}))
-	return note, nil
+	return note
 }
 
 // recordAdvisorUsage records one observation for a usage-bearing advisor

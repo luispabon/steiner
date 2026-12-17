@@ -76,7 +76,8 @@ func summarizeCompactionCalls(ctx context.Context, summary RunRequest, turn int,
 			return calls, err
 		}
 		calls.usage = sumUsageStats(calls.usage, response.Usage)
-		calls.cacheReported += cacheReportedInputTokens(response.Usage)
+		_, _, _, reportedInput := UsageTokenCounts(response.Usage)
+		calls.cacheReported += reportedInput
 
 		reason := emptySummaryReason(response)
 		calls.attempts = append(calls.attempts, summaryAttemptRecord(attempt, response, reason))

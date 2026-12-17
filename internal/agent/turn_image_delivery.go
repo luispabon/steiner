@@ -71,8 +71,7 @@ func (p *turnProgressor) resolveImageDelivery(state RunState) RunState {
 	if !ok {
 		return state
 	}
-	state.Lineage = state.Lineage.WithCurrentMessages(resolved)
-	state.Conversation = state.Lineage.FullMessages()
+	setCurrentMessages(&state, resolved)
 	return state
 }
 

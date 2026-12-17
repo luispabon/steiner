@@ -246,9 +246,7 @@ func emitCompactionDiagnostics(sink output.EventSink, params compactionDiagnosti
 func compactionDiagnosticsSummary(params compactionDiagnosticsParams) compactionDiagnosticsValues {
 	var values compactionDiagnosticsValues
 	if params.usage != nil {
-		values.cacheReadTokens = params.usage.CacheReadInputTokens
-		values.inputTokens = params.usage.NonCachedPromptTokens()
-		values.cacheCreateTokens = params.usage.CacheCreationInputTokens
+		values.inputTokens, values.cacheReadTokens, values.cacheCreateTokens, _ = UsageTokenCounts(params.usage)
 	}
 
 	values.escalation = compactionEscalationForFit(params.compactionCount, params.afterFit)

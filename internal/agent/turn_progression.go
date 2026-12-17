@@ -36,8 +36,7 @@ func finalizeImagesAtRunExitForRequest(req RunRequest, state RunState) RunState 
 		return state
 	}
 	state.Lineage = NormalizePendingImageDeliveries(state.Lineage)
-	state.Lineage = state.Lineage.WithCurrentMessages(stripImagesFromMessages(state.Lineage.SummaryPrefixStrippedMessages(), visionAvailable))
-	state.Conversation = state.Lineage.FullMessages()
+	setCurrentMessages(&state, stripImagesFromMessages(state.Lineage.SummaryPrefixStrippedMessages(), visionAvailable))
 	return state
 }
 
@@ -394,8 +393,7 @@ func (p *turnProgressor) freezeImagesBeforeDelivery(state RunState) RunState {
 		state.Conversation = freezeImagePlaceholders(state.Conversation, p.visionSubAgentAvailable())
 		return state
 	}
-	state.Lineage = state.Lineage.WithCurrentMessages(freezeImagePlaceholders(state.Lineage.SummaryPrefixStrippedMessages(), p.visionSubAgentAvailable()))
-	state.Conversation = state.Lineage.FullMessages()
+	setCurrentMessages(&state, freezeImagePlaceholders(state.Lineage.SummaryPrefixStrippedMessages(), p.visionSubAgentAvailable()))
 	return state
 }
 

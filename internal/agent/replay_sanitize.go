@@ -80,13 +80,7 @@ func replayPairedToolEnd(conversation []Message, assistantIndex, toolCallCount i
 }
 
 func replaySafeRunState(state RunState) RunState {
-	conversation := ReplaySafeConversation(state.Conversation)
-	state.Conversation = conversation
-	if state.Lineage.Empty() {
-		state.Lineage = newConversationLineage(conversation)
-		return state
-	}
-	state.Lineage = state.Lineage.WithCurrentMessages(conversation)
+	setCurrentMessages(&state, ReplaySafeConversation(state.Conversation))
 	return state
 }
 

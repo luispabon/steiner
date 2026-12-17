@@ -145,9 +145,9 @@ func TestCompleteModelCallEmitsAssistantChunkSource(t *testing.T) {
 	}
 }
 
-// TestHandleFinalChunkPropagatesBackendState checks that a Done chunk's backend
-// state and clear flag are copied into the response.
-func TestHandleFinalChunkPropagatesBackendState(t *testing.T) {
+// TestConsumeModelStreamPropagatesBackendState checks that a Done chunk's
+// backend state and clear flag are copied into the response.
+func TestConsumeModelStreamPropagatesBackendState(t *testing.T) {
 	tests := []struct {
 		name  string
 		state json.RawMessage
@@ -159,14 +159,17 @@ func TestHandleFinalChunkPropagatesBackendState(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			sink := output.SinkFunc(func(output.Event) {})
-			var response provider.ChatResponse
-			var message provider.Message
-			handleFinalChunk(sink, 1, output.ChunkSourceAssistant, provider.ChatChunk{
+			chunks := make(chan provider.ChatChunk, 1)
+			chunks <- provider.ChatChunk{
 				Done:              true,
 				BackendState:      tc.state,
 				ClearBackendState: tc.clear,
-			}, &response, &message)
+			}
+			close(chunks)
+			response, err := consumeModelStream(context.Background(), output.NoopSink{}, 1, chunks, output.ChunkSourceAssistant, nil)
+			if err != nil {
+				t.Fatalf("consumeModelStream() error = %v", err)
+			}
 			if string(response.BackendState) != string(tc.state) || response.ClearBackendState != tc.clear {
 				t.Errorf("response state = %q clear = %v, want %q clear = %v", response.BackendState, response.ClearBackendState, tc.state, tc.clear)
 			}
@@ -212,7 +215,7 @@ func TestCompleteModelCallStreamPropagatesBackendState(t *testing.T) {
 	}
 }
 
-func TestHandleFinalChunkContentReconciliation(t *testing.T) {
+func TestConsumeModelStreamFinalChunkContentReconciliation(t *testing.T) {
 	tests := []struct {
 		name            string
 		streamed        string
@@ -237,31 +240,35 @@ func TestHandleFinalChunkContentReconciliation(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			var emitted []string
-			sink := output.SinkFunc(func(event output.Event) {
-				if chunk, ok := event.Payload.(output.AssistantChunkEvent); ok {
-					emitted = append(emitted, chunk.Content)
-				}
-			})
-			message := provider.Message{Role: provider.MessageRoleAssistant, Content: tc.streamed}
+			chunks := make(chan provider.ChatChunk, 2)
+			if tc.streamed != "" {
+				chunks <- provider.ChatChunk{Delta: provider.Message{Content: tc.streamed}}
+			}
 			final := provider.Message{Content: tc.final}
 			if tc.codexMetadata {
 				final.ProviderMetadata = &provider.MessageProviderMetadata{Codex: &provider.CodexMessageMetadata{ReasoningID: "reasoning-id"}}
 			}
-			handleFinalChunk(sink, 1, output.ChunkSourceAssistant, provider.ChatChunk{
+			chunks <- provider.ChatChunk{
 				Done:            true,
 				Delta:           final,
 				ContentSnapshot: tc.contentSnapshot,
-			}, &provider.ChatResponse{}, &message)
-			if message.Content != tc.want {
-				t.Errorf("Content = %q, want %q", message.Content, tc.want)
 			}
-			if len(emitted) != 0 {
-				if len(emitted) != 1 || emitted[0] != tc.wantEmitted {
-					t.Errorf("emitted assistant chunks = %q, want %q", emitted, tc.wantEmitted)
+			close(chunks)
+
+			var emitted []string
+			response, err := consumeModelStream(context.Background(), output.SinkFunc(func(event output.Event) {
+				if chunk, ok := event.Payload.(output.AssistantChunkEvent); ok {
+					emitted = append(emitted, chunk.Content)
 				}
-			} else if tc.wantEmitted != "" {
-				t.Errorf("emitted assistant chunks = %q, want %q", emitted, tc.wantEmitted)
+			}), 1, chunks, output.ChunkSourceAssistant, nil)
+			if err != nil {
+				t.Fatalf("consumeModelStream() error = %v", err)
+			}
+			if response.Message.Content != tc.want {
+				t.Errorf("Content = %q, want %q", response.Message.Content, tc.want)
+			}
+			if got, want := strings.Join(emitted, ""), tc.streamed+tc.wantEmitted; got != want {
+				t.Errorf("emitted assistant chunks = %q, want %q", got, want)
 			}
 		})
 	}
@@ -271,28 +278,32 @@ func TestHandleFinalChunkContentReconciliation(t *testing.T) {
 // (deltas, a recovery suffix delta at completion, then a snapshot final) and
 // asserts each character reaches the sink exactly once.
 func TestStreamedDeltasThenSnapshotEmitTextOnce(t *testing.T) {
-	var emitted strings.Builder
-	sink := output.SinkFunc(func(event output.Event) {
-		if chunk, ok := event.Payload.(output.AssistantChunkEvent); ok {
-			emitted.WriteString(chunk.Content)
-		}
-	})
-	message := provider.Message{Role: provider.MessageRoleAssistant}
-	var streamed strings.Builder
+	chunks := make(chan provider.ChatChunk, 4)
 	for _, delta := range []string{"I will ", "read it.", "\n\nDone."} {
-		handleStreamingChunk(sink, 1, output.ChunkSourceAssistant, provider.ChatChunk{Delta: provider.Message{Content: delta}}, &message, &streamed)
+		chunks <- provider.ChatChunk{Delta: provider.Message{Content: delta}}
 	}
-	handleFinalChunk(sink, 1, output.ChunkSourceAssistant, provider.ChatChunk{
+	chunks <- provider.ChatChunk{
 		Done:            true,
 		Delta:           provider.Message{Content: "I will read it.\n\nDone."},
 		ContentSnapshot: true,
-	}, &provider.ChatResponse{}, &message)
-	if want := "I will read it.\n\nDone."; emitted.String() != want || message.Content != want {
-		t.Errorf("emitted = %q, Content = %q, want both %q", emitted.String(), message.Content, want)
+	}
+	close(chunks)
+
+	var emitted strings.Builder
+	response, err := consumeModelStream(context.Background(), output.SinkFunc(func(event output.Event) {
+		if chunk, ok := event.Payload.(output.AssistantChunkEvent); ok {
+			emitted.WriteString(chunk.Content)
+		}
+	}), 1, chunks, output.ChunkSourceAssistant, nil)
+	if err != nil {
+		t.Fatalf("consumeModelStream() error = %v", err)
+	}
+	if want := "I will read it.\n\nDone."; emitted.String() != want || response.Message.Content != want {
+		t.Errorf("emitted = %q, Content = %q, want both %q", emitted.String(), response.Message.Content, want)
 	}
 }
 
-func TestHandleFinalChunkCopiesReasoningContent(t *testing.T) {
+func TestConsumeModelStreamCopiesReasoningContent(t *testing.T) {
 	tests := []struct {
 		name                  string
 		chunkReasoningContent string
@@ -311,17 +322,19 @@ func TestHandleFinalChunkCopiesReasoningContent(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			sink := output.SinkFunc(func(output.Event) {})
-			chunk := provider.ChatChunk{
+			chunks := make(chan provider.ChatChunk, 1)
+			chunks <- provider.ChatChunk{
 				Done:         true,
 				FinishReason: "stop",
 				Delta:        provider.Message{ReasoningContent: tc.chunkReasoningContent},
 			}
-			var response provider.ChatResponse
-			var message provider.Message
-			handleFinalChunk(sink, 1, output.ChunkSourceAssistant, chunk, &response, &message)
-			if message.ReasoningContent != tc.wantReasoningContent {
-				t.Errorf("ReasoningContent=%q, want %q", message.ReasoningContent, tc.wantReasoningContent)
+			close(chunks)
+			response, err := consumeModelStream(context.Background(), output.NoopSink{}, 1, chunks, output.ChunkSourceAssistant, nil)
+			if err != nil {
+				t.Fatalf("consumeModelStream() error = %v", err)
+			}
+			if response.Message.ReasoningContent != tc.wantReasoningContent {
+				t.Errorf("ReasoningContent=%q, want %q", response.Message.ReasoningContent, tc.wantReasoningContent)
 			}
 		})
 	}

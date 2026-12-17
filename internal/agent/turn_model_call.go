@@ -9,7 +9,6 @@ import (
 	"github.com/luispabon/steiner/internal/output"
 	"github.com/luispabon/steiner/internal/prompt"
 	"github.com/luispabon/steiner/internal/provider"
-	"github.com/luispabon/steiner/internal/usagestats"
 )
 
 // executeModelCall runs the model-call phase of the turn lifecycle and applies
@@ -87,8 +86,7 @@ func (p *turnProgressor) executeModelCall(ctx context.Context, state RunState, a
 	}
 	state, turnTokens := p.finalizeModelCallState(state, turn, response)
 	state.Lineage = state.Lineage.withBackendState(issuedGenerationID, response.BackendState, response.ClearBackendState)
-	state.Lineage = state.Lineage.WithCurrentMessages(stripDeferredReadImages(state.Lineage.SummaryPrefixStrippedMessages(), p.visionSubAgentAvailable()))
-	state.Conversation = state.Lineage.FullMessages()
+	setCurrentMessages(&state, stripDeferredReadImages(state.Lineage.SummaryPrefixStrippedMessages(), p.visionSubAgentAvailable()))
 
 	timing := modelCallTiming(startTime, endTime, firstChunkTime, requestAt, turnTokens, p.request.PromptCacheTTL)
 	emitEvent(p.request.Events, output.NewModelCallFinishedEvent(p.modelCallFinishedParams(turn, &response, turnTokens, timing, nil)))
@@ -148,10 +146,10 @@ func (p *turnProgressor) modelCallFinishedParams(turn int, response *provider.Ch
 	params.FinishReason = response.FinishReason
 	params.ToolCalls = len(response.Message.ToolCalls)
 	params.CompletionTokens = turnTokens
-	params.PromptTokens = promptUsageTokens(response.Usage)
-	params.CacheReadTokens = cacheReadUsageTokens(response.Usage)
-	params.CacheCreateTokens = cacheCreateUsageTokens(response.Usage)
-	params.CacheReportedInputTokens = cacheReportedInputTokens(response.Usage)
+	if response.Usage != nil {
+		params.PromptTokens = response.Usage.PromptTokens
+		_, params.CacheReadTokens, params.CacheCreateTokens, params.CacheReportedInputTokens = UsageTokenCounts(response.Usage)
+	}
 	params.DurationMs = timing.durationMs
 	params.TTFTMs = timing.ttftMs
 	params.OutputTPS = timing.outputTPS
@@ -207,55 +205,26 @@ func (p *turnProgressor) normalizeModelResponse(turn int, response provider.Chat
 	return response
 }
 
-func promptUsageTokens(usage *provider.UsageStats) int {
-	if usage == nil {
-		return 0
-	}
-	return usage.PromptTokens
-}
-
-func cacheReadUsageTokens(usage *provider.UsageStats) int {
-	if usage == nil {
-		return 0
-	}
-	return usage.CacheReadInputTokens
-}
-
-func cacheCreateUsageTokens(usage *provider.UsageStats) int {
-	if usage == nil {
-		return 0
-	}
-	return usage.CacheCreationInputTokens
-}
-
-// cacheReportedInputTokens returns usage's prompt-side input total when its
-// provider reported cache data, and zero otherwise. Summing it over calls keeps
-// calls that reported nothing out of a hit rate's denominator.
-func cacheReportedInputTokens(usage *provider.UsageStats) int {
-	if usage == nil {
-		return 0
-	}
-	tokens, _ := usagestats.CacheReportedInput(usage.PromptTokens, usage.CacheReadInputTokens, usage.CacheCreationInputTokens, usage.CacheReported)
-	return tokens
-}
-
 func (p *turnProgressor) finalizeModelCallState(state RunState, turn int, response provider.ChatResponse) (RunState, int) {
 	state.TurnCount = turn
 	turnTokens := tokenCount(response.Usage)
 	state.TokenCount += turnTokens
 	if response.Usage != nil {
-		nonCached := response.Usage.NonCachedPromptTokens()
-		state.InputTokens += nonCached
-		state.CacheReadTokens += response.Usage.CacheReadInputTokens
-		state.CacheCreateTokens += response.Usage.CacheCreationInputTokens
-		state.CacheReportedInputTokens += cacheReportedInputTokens(response.Usage)
+		input, read, create, reported := UsageTokenCounts(response.Usage)
+		state.InputTokens += input
+		state.CacheReadTokens += read
+		state.CacheCreateTokens += create
+		state.CacheReportedInputTokens += reported
 	}
 	return state, turnTokens
 }
 
 func (p *turnProgressor) finishAssistantOnlyTurn(state RunState) turnOutcome {
 	state.StopReason = StopReasonComplete
-	state.Conversation = stripImagesFromMessages(state.Conversation, p.visionSubAgentAvailable())
-	state.Lineage = state.Lineage.WithCurrentMessages(stripImagesFromMessages(state.Lineage.SummaryPrefixStrippedMessages(), p.visionSubAgentAvailable()))
+	if state.Lineage.Empty() {
+		state.Conversation = stripImagesFromMessages(state.Conversation, p.visionSubAgentAvailable())
+		return turnOutcome{State: state, Stop: true}
+	}
+	setCurrentMessages(&state, stripImagesFromMessages(state.Lineage.SummaryPrefixStrippedMessages(), p.visionSubAgentAvailable()))
 	return turnOutcome{State: state, Stop: true}
 }

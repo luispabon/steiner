@@ -282,8 +282,7 @@ func (p *turnProgressor) finalizeCancelledTurn(ctx context.Context, state RunSta
 	// waiting box is still open.
 	p.drainQueuedDelegations(state.TurnCount)
 	cancelled, _ := contextCancellationState(ctx, state)
-	cancelled.Lineage = cancelled.Lineage.WithCurrentMessages(stripImagesFromMessages(cancelled.Lineage.SummaryPrefixStrippedMessages(), p.visionSubAgentAvailable()))
-	cancelled.Conversation = cancelled.Lineage.FullMessages()
+	setCurrentMessages(&cancelled, stripImagesFromMessages(cancelled.Lineage.SummaryPrefixStrippedMessages(), p.visionSubAgentAvailable()))
 	cancelled = replaySafeRunState(cancelled)
 	emitStop(p.request.Events, cancelled, nil)
 	return turnOutcome{State: cancelled, Stop: true}
@@ -323,7 +322,6 @@ func (p *turnProgressor) finalizeToolTurn(state RunState) turnOutcome {
 	} else {
 		messages = stripImagesFromMessages(messages, p.visionSubAgentAvailable())
 	}
-	state.Lineage = state.Lineage.WithCurrentMessages(messages)
-	state.Conversation = state.Lineage.FullMessages()
+	setCurrentMessages(&state, messages)
 	return turnOutcome{State: state}
 }

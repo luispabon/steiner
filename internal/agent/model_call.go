@@ -18,6 +18,24 @@ var requestIDSeq atomic.Uint64
 
 func newRequestID() string { return fmt.Sprintf("req-%d", requestIDSeq.Add(1)) }
 
+// UsageTokenCounts returns usage's cache token accounting: the non-cached prompt
+// input, cache read tokens, cache create tokens, and the prompt-side input total
+// the provider reported cache data for. A nil usage returns zero counts.
+//
+// It lives in agent rather than provider or usagestats because both the agent
+// and the advisor consume it (advisor already imports agent), while provider and
+// usagestats each import the other only in a way that would cycle their tests.
+func UsageTokenCounts(usage *provider.UsageStats) (input, read, create, reported int) {
+	if usage == nil {
+		return 0, 0, 0, 0
+	}
+	input = usage.NonCachedPromptTokens()
+	read = usage.CacheReadInputTokens
+	create = usage.CacheCreationInputTokens
+	reported, _ = usagestats.CacheReportedInput(usage.PromptTokens, read, create, usage.CacheReported)
+	return input, read, create, reported
+}
+
 var errRetryTurnForVision = errors.New("retry turn for vision capability change")
 
 // ErrImagesRequired reports that a model call had to send an image but the
