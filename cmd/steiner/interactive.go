@@ -10,6 +10,7 @@ import (
 
 	"github.com/luispabon/steiner/internal/config"
 	"github.com/luispabon/steiner/internal/delegation"
+	"github.com/luispabon/steiner/internal/interactive"
 	"github.com/luispabon/steiner/internal/tui"
 )
 
@@ -101,7 +102,7 @@ func runInteractiveMode(cmd *cobra.Command, flags *cliFlags) error {
 	// The persisted mode and skills are restored now; seed the model so the sidebar/footer and toggle match the session.
 	tuiApp.SetInitialMode(string(sess.Mode()))
 	tuiApp.SetInitialEnabledSkills(sess.Skills())
-	if alias, baseURL, providerName := resumedModelTUIState(sess); alias != "" {
+	if alias, baseURL, providerName := interactive.ResumedModelState(sess.Config(), sess.CurrentModelAlias()); alias != "" {
 		tuiApp.SetInitialModel(alias, baseURL, providerName)
 	}
 	p := tuiApp.NewProgram(interactiveProgramOptions(rt.cfg)...)

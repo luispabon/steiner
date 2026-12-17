@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
 	"strings"
 	"time"
 
@@ -192,6 +191,12 @@ func newVersionCommand() *cobra.Command {
 	return cmd
 }
 
+func configCommandOverrides(flags *cliFlags) config.CLIOverrides {
+	overrides := runtimeConfigOverrides(flags, "")
+	overrides.Set = flags.set
+	return overrides
+}
+
 func newConfigCommand(flags *cliFlags) *cobra.Command {
 	return &cobra.Command{
 		Use:   "config",
@@ -208,14 +213,7 @@ func newConfigCommand(flags *cliFlags) *cobra.Command {
 			}
 
 			resolved, err := config.Load(config.LoadOptions{
-				CLI: config.CLIOverrides{
-					ConfigPath: flags.configPath,
-					Model:      flags.model,
-					Profile:    flags.profile,
-					Verbose:    flags.verbose,
-					Unsafe:     flags.unsafe,
-					Set:        flags.set,
-				},
+				CLI: configCommandOverrides(flags),
 				// steiner config always shows the resolved config, including an
 				// untrusted project layer, without prompting or persisting trust.
 				ProjectTrust: config.ProjectTrustTrusted,
@@ -293,8 +291,7 @@ func runListSessions(cmd *cobra.Command, _ *cliFlags) error {
 		return fmt.Errorf("get home dir: %w", err)
 	}
 
-	sessionPath := filepath.Join(homeDir, ".config", "steiner", "sessions")
-	store, err := session.NewStore(sessionPath)
+	store, err := session.NewStore(session.DefaultStorePath(homeDir))
 	if err != nil {
 		return fmt.Errorf("load session store: %w", err)
 	}

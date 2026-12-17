@@ -77,11 +77,7 @@ func preflightRuntimeModels(cfg config.Config, requirement runtimeRequirement) e
 // orchestratorModelRef returns the model reference an orchestrator run uses:
 // the active orchestrator model, falling back to the profile default.
 func orchestratorModelRef(cfg config.Config) string {
-	ref := cfg.Models.Effective.ActiveOrchestratorModel
-	if strings.TrimSpace(ref) == "" {
-		ref = cfg.Models.Effective.DefaultModel
-	}
-	return ref
+	return config.SelectedModelRef(cfg.Models.Effective)
 }
 
 // pruneRuntimeArtifacts applies shared fetch/bash artifact retention to the
@@ -581,7 +577,7 @@ func buildRuntimeSessionStores(homeDir string) (*history.Writer, *session.Store,
 	if err != nil {
 		return nil, nil, err
 	}
-	sessionStore, err := session.NewStore(filepath.Join(homeDir, ".config", "steiner", "sessions"))
+	sessionStore, err := session.NewStore(session.DefaultStorePath(homeDir))
 	if err != nil {
 		return nil, nil, err
 	}

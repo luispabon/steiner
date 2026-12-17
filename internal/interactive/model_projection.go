@@ -2,6 +2,7 @@ package interactive
 
 import (
 	"slices"
+	"strings"
 
 	"github.com/luispabon/steiner/internal/config"
 )
@@ -48,6 +49,31 @@ func BuildModelProjection(cfg config.Config) ModelProjection {
 	}
 	slices.Sort(p.AliasNames)
 	return p
+}
+
+// ResumedModelState returns the model alias and provider details the TUI
+// seeds after a session load, so the sidebar and status bar show the restored
+// model before any event arrives. An empty alias resolves to the profile
+// default model.
+func ResumedModelState(cfg config.Config, alias string) (resolvedAlias, baseURL, providerName string) {
+	resolvedAlias = strings.TrimSpace(alias)
+	if resolvedAlias == "" {
+		resolvedAlias = strings.TrimSpace(cfg.Models.Effective.DefaultModel)
+	}
+	if resolvedAlias == "" {
+		return "", "", ""
+	}
+	projection := BuildModelProjection(cfg)
+	if provider, ok := projection.ProviderNames[resolvedAlias]; ok {
+		return resolvedAlias, projection.BaseURLs[resolvedAlias], provider
+	}
+	// Raw provider/model references are not model definitions, so the
+	// projection cannot resolve them.
+	model, _ := config.ResolveModelConfig(&cfg, resolvedAlias)
+	if provider, ok := cfg.Providers[model.Provider]; ok {
+		return resolvedAlias, provider.BaseURL, model.Provider
+	}
+	return resolvedAlias, "", ""
 }
 
 // SortedProfileNames returns the profile names in sorted order. It returns an

@@ -312,10 +312,7 @@ func startModelCatalogRefresh(ctx context.Context, rt cliRuntime, sess *interact
 }
 
 func startupTUIModelConfig(cfg config.Config) (tui.Config, config.ModelConfig) {
-	activeModel := cfg.Models.Effective.ActiveOrchestratorModel
-	if activeModel == "" {
-		activeModel = cfg.Models.Effective.DefaultModel
-	}
+	activeModel := config.SelectedModelRef(cfg.Models.Effective)
 	return tui.Config{Model: activeModel, CurrentModelAlias: activeModel}, interactive.SelectedModelConfig(cfg)
 }
 
@@ -554,35 +551,12 @@ func resumeInteractiveSession(ctx context.Context, sess *interactive.Session, re
 // a resume restore: the reference active at process start and where it came
 // from (--model, STEINER_MODEL, or the profile default).
 func startupModelSelection(rt cliRuntime) (string, string) {
-	ref := strings.TrimSpace(rt.cfg.Models.Effective.ActiveOrchestratorModel)
-	if ref == "" {
-		ref = strings.TrimSpace(rt.cfg.Models.Effective.DefaultModel)
-	}
+	ref := config.SelectedModelRef(rt.cfg.Models.Effective)
 	source := rt.startupModelSource
 	if source == "" {
 		source = interactive.ModelSourceProfile
 	}
 	return ref, source
-}
-
-// resumedModelTUIState returns the model alias and provider details the TUI
-// should seed after a session load, so the sidebar and status bar show the
-// restored model before any event arrives.
-func resumedModelTUIState(sess *interactive.Session) (alias, baseURL, providerName string) {
-	if sess == nil {
-		return "", "", ""
-	}
-	cfg := sess.Config()
-	alias = strings.TrimSpace(sess.CurrentModelAlias())
-	if alias == "" {
-		alias = strings.TrimSpace(cfg.Models.Effective.DefaultModel)
-	}
-	model, _ := config.ResolveModelConfig(&cfg, alias)
-	if provider, ok := cfg.Providers[model.Provider]; ok {
-		baseURL = provider.BaseURL
-		providerName = model.Provider
-	}
-	return alias, baseURL, providerName
 }
 
 // invalidExplicitModelWarnings reports --model or STEINER_MODEL values that

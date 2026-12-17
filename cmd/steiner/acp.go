@@ -8,7 +8,6 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
-	"path/filepath"
 	"runtime/debug"
 	"strings"
 	"sync"
@@ -63,7 +62,7 @@ func runACPCommand(cmd *cobra.Command, flags *cliFlags) (err error) {
 	if err != nil {
 		return fmt.Errorf("get home dir: %w", err)
 	}
-	store, err := session.NewStore(filepath.Join(homeDir, ".config", "steiner", "sessions"))
+	store, err := session.NewStore(session.DefaultStorePath(homeDir))
 	if err != nil {
 		return fmt.Errorf("load session store: %w", err)
 	}
