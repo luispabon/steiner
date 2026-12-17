@@ -14,34 +14,18 @@ import (
 	"github.com/luispabon/steiner/internal/output"
 )
 
-//nolint:gocyclo // pre-routing guards run in a fixed order
 func (m *Model) applyEvent(event output.Event) tea.Cmd {
-	if m.shouldDeferWorkflowHandoffEvent(event) {
-		// The interrupted-tail filter runs on arrival, so events received before an
-		// interrupt still apply when the settlement outcome flushes them. Conversation
-		// state skips the filter because the normal path applies it before the filter.
-		_, isState := event.Payload.(output.ConversationStateEvent)
-		if isState || !m.shouldSuppressInterruptedRunEvent(event) {
-			m.workflowHandoffDeferredEvents = append(m.workflowHandoffDeferredEvents, event)
-		}
+	if m.applyDeferredHandoff(event) {
 		return nil
 	}
 	m.applyReplayBoundaryEvent(event)
-	if payload, ok := event.Payload.(output.ConversationStateEvent); ok {
-		if m.staleConversationState(payload) {
-			return nil
-		}
-		m.applyConversationState(payload)
+	if m.applyConversationStateEvent(event) {
 		return nil
 	}
 	m.observeRoster(event)
 	m.evaluateSessionWork()
-	if event.Scope.AgentID == "" && event.Type == output.EventTypeStopReason && m.pendingWorkflowHandoffLaunch != nil {
-		if payload, ok := event.Payload.(output.StopReasonEvent); !ok || payload.Reason != "workflow_handoff" {
-			m.cancelWorkflowHandoffSettlement()
-		}
-	}
-	if !m.flushingDeferredEvents && m.shouldSuppressInterruptedRunEvent(event) {
+	m.cancelSupersededWorkflowHandoff(event)
+	if m.shouldDropInterruptedEvent(event) {
 		return nil
 	}
 	if m.suppressWorkflowHandoffRun {
@@ -54,35 +38,9 @@ func (m *Model) applyEvent(event output.Event) tea.Cmd {
 		m.recordDevLog(params)
 	}
 
-	// Context report events: display mode is set by the producer; the TUI
-	// honours the hint without re-deciding.
 	if event.Type == output.EventTypeContextReport {
-		if payload, ok := event.Payload.(output.ContextReportEvent); ok {
-			// Agent-scoped reports belong to the open agent sidebar: cache the
-			// report and only swap the pane when its agent is selected. Without
-			// the sidebar there is no agent row to attribute them to, so they
-			// are dropped instead of replacing a single-pane overlay.
-			if payload.Agent != nil {
-				if !m.contextOverlay.reportMode() {
-					return nil
-				}
-				selected := m.contextOverlay.selectedAgentID() == payload.Agent.ID
-				m.contextOverlay = m.contextOverlay.withReport(payload.Agent.ID, payload.Content)
-				// The event contract allows ScrollToEnd for agent reports, but no
-				// current producer sets it; honour it if one starts to.
-				if payload.ScrollToEnd && selected {
-					m.contextOverlay = m.contextOverlay.scrollToEnd()
-				}
-				return nil
-			}
-			if payload.Display == output.ContextReportDisplayOverlay {
-				m.contextOverlay = openContextOverlay(payload.Title, payload.Content, m.width, m.height, m.styles, m.content.glamourStyleSheet)
-				if payload.ScrollToEnd {
-					m.contextOverlay = m.contextOverlay.scrollToEnd()
-				}
-				m.syncViewport()
-				return nil
-			}
+		if payload, ok := event.Payload.(output.ContextReportEvent); ok && m.applyContextReportEvent(payload) {
+			return nil
 		}
 	}
 
@@ -99,6 +57,87 @@ func (m *Model) applyEvent(event output.Event) tea.Cmd {
 		return cmd
 	}
 	return m.finishAppliedEvent(event)
+}
+
+// applyDeferredHandoff buffers events received while a workflow handoff
+// settlement is in flight. It reports whether the event was deferred, so
+// applyEvent returns without applying it.
+func (m *Model) applyDeferredHandoff(event output.Event) bool {
+	if !m.shouldDeferWorkflowHandoffEvent(event) {
+		return false
+	}
+	// The interrupted-tail filter runs on arrival, so events received before an
+	// interrupt still apply when the settlement outcome flushes them. Conversation
+	// state skips the filter because the normal path applies it before the filter.
+	_, isState := event.Payload.(output.ConversationStateEvent)
+	if isState || !m.shouldSuppressInterruptedRunEvent(event) {
+		m.workflowHandoffDeferredEvents = append(m.workflowHandoffDeferredEvents, event)
+	}
+	return true
+}
+
+// applyConversationStateEvent applies a conversation state snapshot unless it
+// is stale. It reports whether the event carried that payload, so applyEvent
+// returns without the shared tail.
+func (m *Model) applyConversationStateEvent(event output.Event) bool {
+	payload, ok := event.Payload.(output.ConversationStateEvent)
+	if !ok {
+		return false
+	}
+	if !m.staleConversationState(payload) {
+		m.applyConversationState(payload)
+	}
+	return true
+}
+
+// cancelSupersededWorkflowHandoff cancels a pending handoff settlement when a
+// top-level stop reason arrives that is not the workflow handoff stop.
+func (m *Model) cancelSupersededWorkflowHandoff(event output.Event) {
+	if event.Scope.AgentID != "" || event.Type != output.EventTypeStopReason || m.pendingWorkflowHandoffLaunch == nil {
+		return
+	}
+	if payload, ok := event.Payload.(output.StopReasonEvent); !ok || payload.Reason != "workflow_handoff" {
+		m.cancelWorkflowHandoffSettlement()
+	}
+}
+
+// shouldDropInterruptedEvent reports whether an event must be discarded because
+// an interrupt is pending and the event is not exempt from the filter.
+func (m *Model) shouldDropInterruptedEvent(event output.Event) bool {
+	return !m.flushingDeferredEvents && m.shouldSuppressInterruptedRunEvent(event)
+}
+
+// applyContextReportEvent displays or caches a context report. Display mode is
+// set by the producer; the TUI honours the hint without re-deciding. It reports
+// whether the report was consumed, so applyEvent returns without the shared
+// tail.
+func (m *Model) applyContextReportEvent(payload output.ContextReportEvent) bool {
+	// Agent-scoped reports belong to the open agent sidebar: cache the
+	// report and only swap the pane when its agent is selected. Without
+	// the sidebar there is no agent row to attribute them to, so they
+	// are dropped instead of replacing a single-pane overlay.
+	if payload.Agent != nil {
+		if !m.contextOverlay.reportMode() {
+			return true
+		}
+		selected := m.contextOverlay.selectedAgentID() == payload.Agent.ID
+		m.contextOverlay = m.contextOverlay.withReport(payload.Agent.ID, payload.Content)
+		// The event contract allows ScrollToEnd for agent reports, but no
+		// current producer sets it; honour it if one starts to.
+		if payload.ScrollToEnd && selected {
+			m.contextOverlay = m.contextOverlay.scrollToEnd()
+		}
+		return true
+	}
+	if payload.Display == output.ContextReportDisplayOverlay {
+		m.contextOverlay = openContextOverlay(payload.Title, payload.Content, m.width, m.height, m.styles, m.content.glamourStyleSheet)
+		if payload.ScrollToEnd {
+			m.contextOverlay = m.contextOverlay.scrollToEnd()
+		}
+		m.syncViewport()
+		return true
+	}
+	return false
 }
 
 // applyReplayBoundaryEvent marks the replay window. Entering replay drops dev
@@ -119,21 +158,12 @@ func (m *Model) applyReplayBoundaryEvent(event output.Event) {
 //
 //nolint:gocyclo // payload fan-out stays centralized here
 func (m *Model) applyPayloadEvent(event output.Event) (tea.Cmd, bool) {
+	if m.applyActivityPayload(event.Payload) || m.applyDiagnosticPayload(event.Payload) {
+		return nil, false
+	}
 	switch payload := event.Payload.(type) {
 	case output.HistoryLoadedEvent:
-		// Copy before reversing: the payload slice belongs to the producer and
-		// is also retained by the transcript, so reversing or aliasing it in
-		// place would corrupt both. A nil or empty snapshot carries no history,
-		// so it must not clear prompts the user is already browsing.
-		if len(payload.Prompts) > 0 {
-			prompts := make([]string, len(payload.Prompts))
-			copy(prompts, payload.Prompts)
-			for i, j := 0, len(prompts)-1; i < j; i, j = i+1, j-1 {
-				prompts[i], prompts[j] = prompts[j], prompts[i]
-			}
-			m.fileHistory = prompts
-			m.fileHistoryIdx = -1
-		}
+		m.applyHistoryLoadedEvent(payload)
 		return nil, true
 	case output.RunStartedEvent:
 		m.applyRunStartedEvent(payload)
@@ -141,12 +171,8 @@ func (m *Model) applyPayloadEvent(event output.Event) (tea.Cmd, bool) {
 		m.applyRunFinishedEvent(payload)
 	case output.StopReasonEvent:
 		m.applyStopReasonEvent(payload)
-	case output.ModelCallStartedEvent:
-		m.activity = m.activity.waiting("waiting", "")
 	case output.ModelCallFinishedEvent:
 		m.applyModelCallFinishedEvent(payload)
-	case output.APIRequestEvent:
-		m.activity = m.activity.waiting("waiting", "")
 	case output.APIResponseEvent:
 		m.applyAPIResponseEvent(payload)
 	case output.ContextBudgetEvent:
@@ -165,11 +191,6 @@ func (m *Model) applyPayloadEvent(event output.Event) (tea.Cmd, bool) {
 		if m.applyWorkflowHandoffEvent(event, payload) {
 			return nil, true
 		}
-	case output.ToolCallStartedEvent:
-		m.activity = m.activity.waiting("running tool", toolCallDetail(payload.Tool, payload.Arguments))
-		m.activity.retry = ""
-	case output.ToolCallFinishedEvent:
-		m.activity = m.activity.static("tool complete", strings.TrimSpace(payload.Tool))
 	case output.SteerReceivedEvent:
 		m.applySteerReceivedEvent(payload)
 	case output.PhaseTransitionEvent:
@@ -182,42 +203,96 @@ func (m *Model) applyPayloadEvent(event output.Event) (tea.Cmd, bool) {
 		m.applyOrchestrationLevelChangedEvent(payload)
 	case output.SandboxStatusEvent:
 		m.applySandboxStatusEvent(payload)
+	case output.ImageDeliveryFailedEvent:
+		m.applyImageDeliveryFailedEvent(payload)
+	case output.ConversationWarningEvent:
+		m.applyConversationWarningEvent(payload)
+	case output.MCPStatusEvent:
+		m.applyMCPStatusEvent(payload)
+	case output.ConversationResetEvent:
+		m.applyConversationReset(payload)
+	case output.OneshotFinishedEvent:
+		m.applyOneshotFinishedEvent()
+	}
+	return nil, false
+}
+
+// applyHistoryLoadedEvent stores the command history snapshot newest-first. A
+// nil or empty snapshot carries no history, so it must not clear prompts the
+// user is already browsing.
+func (m *Model) applyHistoryLoadedEvent(payload output.HistoryLoadedEvent) {
+	// Copy before reversing: the payload slice belongs to the producer and
+	// is also retained by the transcript, so reversing or aliasing it in
+	// place would corrupt both.
+	if len(payload.Prompts) == 0 {
+		return
+	}
+	prompts := make([]string, len(payload.Prompts))
+	copy(prompts, payload.Prompts)
+	for i, j := 0, len(prompts)-1; i < j; i, j = i+1, j-1 {
+		prompts[i], prompts[j] = prompts[j], prompts[i]
+	}
+	m.fileHistory = prompts
+	m.fileHistoryIdx = -1
+}
+
+// applyOneshotFinishedEvent restores the interactive session state after an
+// oneshot run finishes.
+func (m *Model) applyOneshotFinishedEvent() {
+	m.oneshotRunning = false
+	if alias := strings.TrimSpace(m.ordinaryModelAlias); alias != "" {
+		m.applyModelSelection(alias, m.modelBaseURLs[alias])
+	}
+	m.oneshotPhase = ""
+	m.status.oneshotPhase = ""
+	m.sidebar.oneshotPhase = ""
+	m.pendingVisionChangeDuringTurn = false
+	m.clearPromptCacheEstimate(time.Now())
+	m.syncSidebar()
+	m.syncInputChrome()
+}
+
+// applyActivityPayload updates the activity row for payloads whose only effect
+// is activity state. It reports whether the payload was handled.
+func (m *Model) applyActivityPayload(payload any) bool {
+	switch payload := payload.(type) {
+	case output.ModelCallStartedEvent:
+		m.activity = m.activity.waiting("waiting", "")
+	case output.APIRequestEvent:
+		m.activity = m.activity.waiting("waiting", "")
+	case output.ToolCallStartedEvent:
+		m.activity = m.activity.waiting("running tool", toolCallDetail(payload.Tool, payload.Arguments))
+		m.activity.retry = ""
+	case output.ToolCallFinishedEvent:
+		m.activity = m.activity.static("tool complete", strings.TrimSpace(payload.Tool))
+	case output.AssistantChunkEvent, output.ThinkingChunkEvent:
+		m.activity.retry = ""
+	default:
+		return false
+	}
+	return true
+}
+
+// applyDiagnosticPayload handles payloads that only surface a retry label,
+// warning or status line. It reports whether the payload was handled.
+func (m *Model) applyDiagnosticPayload(payload any) bool {
+	switch payload := payload.(type) {
 	case output.ProviderDiagnosticEvent:
 		// A reset emitted without diagnostic text must not overwrite the retry
 		// label an earlier attempt set.
 		if payload.Kind == output.DiagnosticKindRetry && payload.Message != "" {
 			m.activity.retry = retryLabel(payload.Attempt, payload.MaxAttempts)
 		}
-	case output.ImageDeliveryFailedEvent:
-		m.applyImageDeliveryFailedEvent(payload)
-	case output.ConversationWarningEvent:
-		m.applyConversationWarningEvent(payload)
-	case output.AssistantChunkEvent, output.ThinkingChunkEvent:
-		m.activity.retry = ""
 	case output.ConfigWarningEvent:
 		m.content.AppendNotice(noticeWarn, payload.Message, "")
 	case output.SkillTruncatedEvent:
 		m.content.AppendNotice(noticeWarn, payload.Message(), "")
 	case output.SkillStateEvent:
 		m.content.AppendLine(fmt.Sprintf("status: skill %s %s", payload.Name, payload.State))
-	case output.MCPStatusEvent:
-		m.applyMCPStatusEvent(payload)
-	case output.ConversationResetEvent:
-		m.applyConversationReset(payload)
-	case output.OneshotFinishedEvent:
-		m.oneshotRunning = false
-		if alias := strings.TrimSpace(m.ordinaryModelAlias); alias != "" {
-			m.applyModelSelection(alias, m.modelBaseURLs[alias])
-		}
-		m.oneshotPhase = ""
-		m.status.oneshotPhase = ""
-		m.sidebar.oneshotPhase = ""
-		m.pendingVisionChangeDuringTurn = false
-		m.clearPromptCacheEstimate(time.Now())
-		m.syncSidebar()
-		m.syncInputChrome()
+	default:
+		return false
 	}
-	return nil, false
+	return true
 }
 
 // finishAppliedEvent runs the shared post-apply work for events that

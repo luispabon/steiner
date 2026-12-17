@@ -86,12 +86,6 @@ func (m *Model) updateDispatch(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m.handleToggleThinkingMsg(msg)
 	case setAccentMsg:
 		return m.handleSetAccentMsg(msg)
-	case tickMsg:
-		return m.handleTickMsg(msg)
-	case sessionTickMsg:
-		return m.handleSessionTickMsg(msg)
-	case composerBlinkMsg:
-		return m.handleComposerBlinkMsg(msg)
 	case tea.WindowSizeMsg:
 		return m.handleWindowSizeMsg(msg)
 	case worktreeCountMsg:
@@ -104,8 +98,6 @@ func (m *Model) updateDispatch(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m.handleWorkflowHandoffSettled(msg)
 	case modelEntriesUpdatedMsg:
 		return m.handleModelEntriesUpdatedMsg(msg)
-	case gitRefreshDoneMsg:
-		return m.handleGitRefreshDoneMsg()
 	case clipboardFailedMsg:
 		return m.handleClipboardFailedMsg(msg)
 	case controllerHandleFailedMsg:
@@ -116,26 +108,18 @@ func (m *Model) updateDispatch(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m.handleModelReasoningResolvedMsg(msg)
 	case quotaUpdateMsg:
 		return m.handleQuotaUpdateMsg()
-	case quotaRefreshDoneMsg:
-		return m.handleQuotaRefreshDoneMsg()
 	case usageViewsLoadedMsg:
 		return m.handleUsageViewsLoadedMsg(msg)
 	case updateCheckResultMsg:
 		return m.handleUpdateCheckResultMsg(msg)
 	case releaseNotesResultMsg:
 		return m.handleReleaseNotesResultMsg(msg)
-	case syncDebounceFiredMsg:
-		return m.handleSyncDebounceFiredMsg(msg)
-	case resizeReflowFiredMsg:
-		return m.handleResizeReflowFiredMsg(msg)
 	case clipboardImageMsg:
 		return m.handleClipboardImageMsg(msg)
 	case phaseTransitionFailedMsg:
 		return m.handlePhaseTransitionFailedMsg(msg)
 	case sidebarHoverMsg:
 		return m.handleSidebarHoverMsg(msg)
-	case jumpFlashTickMsg:
-		return m.handleJumpFlashTick(msg)
 	case mouseClickMsg, mouseMotionMsg, mouseReleaseMsg, mouseWheelMsg, dragAutoScrollTickMsg:
 		return m.handleMouseEventMsg(msg)
 	case fileSearchResultMsg:
@@ -145,20 +129,51 @@ func (m *Model) updateDispatch(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.KeyPressMsg:
 		return m.handleKeyMsg(msg)
 	case tea.PasteMsg:
-		if cmd, ok := m.pasteToPickerQuery(msg); ok {
-			return m, cmd
-		}
-		if m.filePicker.IsOpen() {
-			return m, m.applyFilePickerEdit(msg)
-		}
-		var cmd tea.Cmd
-		m.input, cmd = m.input.Update(msg)
-		m.relayoutInput()
-		return m, cmd
+		return m.handlePasteMsg(msg)
+	}
+	return m.dispatchRefreshMsg(msg)
+}
+
+// dispatchRefreshMsg is the second routing stage of updateDispatch: it handles
+// timer and refresh messages and falls back to the composer for any message no
+// stage claimed.
+func (m *Model) dispatchRefreshMsg(msg tea.Msg) (tea.Model, tea.Cmd) {
+	switch msg := msg.(type) {
+	case tickMsg:
+		return m.handleTickMsg(msg)
+	case sessionTickMsg:
+		return m.handleSessionTickMsg(msg)
+	case composerBlinkMsg:
+		return m.handleComposerBlinkMsg(msg)
+	case gitRefreshDoneMsg:
+		return m.handleGitRefreshDoneMsg()
+	case quotaRefreshDoneMsg:
+		return m.handleQuotaRefreshDoneMsg()
+	case syncDebounceFiredMsg:
+		return m.handleSyncDebounceFiredMsg(msg)
+	case resizeReflowFiredMsg:
+		return m.handleResizeReflowFiredMsg(msg)
+	case jumpFlashTickMsg:
+		return m.handleJumpFlashTick(msg)
 	}
 
 	var cmd tea.Cmd
 	m.input, cmd = m.input.Update(msg)
+	return m, cmd
+}
+
+// handlePasteMsg routes a paste to the open overlay that owns a pickerQuery,
+// then to the open file picker, then to the composer.
+func (m *Model) handlePasteMsg(msg tea.PasteMsg) (tea.Model, tea.Cmd) {
+	if cmd, ok := m.pasteToPickerQuery(msg); ok {
+		return m, cmd
+	}
+	if m.filePicker.IsOpen() {
+		return m, m.applyFilePickerEdit(msg)
+	}
+	var cmd tea.Cmd
+	m.input, cmd = m.input.Update(msg)
+	m.relayoutInput()
 	return m, cmd
 }
 
