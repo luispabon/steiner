@@ -183,12 +183,16 @@ func claudeSubApplyDeliverySettings(ctx context.Context, s *claudeSubSession, re
 // adopts the planned record, and resolves each result on the session's MCP
 // host. An unknown result changes nothing.
 func claudeSubResolveToolResults(s *claudeSubSession, req ChatRequest, delta claudeSubDelta) error {
-	// Check every tool result before resolving any, so an unknown result
-	// changes nothing.
-	for _, result := range delta.ToolResults {
-		if claudeSubPendingByID(s, result.ToolCallID) == nil {
+	// Check every tool result before resolving any, so an unknown result changes
+	// nothing. Each handle is collected here, before any removal: plan rejects
+	// duplicate tool result ids, so every result has one distinct pending call.
+	handles := make([]*claudeSubCall, len(delta.ToolResults))
+	for i, result := range delta.ToolResults {
+		call := claudeSubPendingByID(s, result.ToolCallID)
+		if call == nil {
 			return fmt.Errorf("claude_subscription tool result %q has no pending call", result.ToolCallID)
 		}
+		handles[i] = call.Handle
 	}
 	if !req.AdvisorCacheProfile {
 		s.sync.adopt(delta)
@@ -197,12 +201,8 @@ func claudeSubResolveToolResults(s *claudeSubSession, req ChatRequest, delta cla
 	// entry; a drain needs that boundary to prove nothing else touched the
 	// record while the turn streamed.
 	s.delivery = claudeSubDelivery{entries: len(s.sync.entries)}
-	for _, result := range delta.ToolResults {
-		call := claudeSubPendingByID(s, result.ToolCallID)
-		if call == nil {
-			return fmt.Errorf("claude_subscription tool result %q has no pending call", result.ToolCallID)
-		}
-		s.host.resolve(call.Handle, claudeSubToolResultFromMessage(result))
+	for i, result := range delta.ToolResults {
+		s.host.resolve(handles[i], claudeSubToolResultFromMessage(result))
 		claudeSubRemovePending(s, result.ToolCallID)
 		s.sync.commitToolResult(result)
 	}
@@ -224,4 +224,23 @@ func claudeSubWriteUserLine(s *claudeSubSession, delta claudeSubDelta) error {
 		return err
 	}
 	return nil
+}
+
+// claudeSubDeliverNormal plans the request against a locked parent or
+// sub-agent process and delivers it. A reseeded process receives the rendered
+// transcript instead of a delta, and a resume that restates a stopped turn
+// sends the folded delta attach built.
+func claudeSubDeliverNormal(ctx context.Context, s *claudeSubSession, req ChatRequest, attached claudeSubAttachResult, emit func(ChatChunk) error) error {
+	if attached.reseed {
+		delta := claudeSubReseedDelta(claudeSubMessages(req.Messages))
+		return claudeSubReseedSendError(claudeSubDeliver(ctx, s, req, delta, emit))
+	}
+	if attached.fold != nil {
+		return claudeSubDeliver(ctx, s, req, *attached.fold, emit)
+	}
+	delta, err := s.sync.plan(req)
+	if err != nil {
+		return err
+	}
+	return claudeSubDeliver(ctx, s, req, delta, emit)
 }

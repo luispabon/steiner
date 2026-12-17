@@ -220,6 +220,48 @@ func TestClaudeSubAttachLiveSessionRejections(t *testing.T) {
 		}
 	})
 
+	t.Run("non-restorable reseeds", func(t *testing.T) {
+		pool, spawner := claudeSubPrimedPool(t)
+		ctx := context.Background()
+		s, err := pool.acquireLive(ctx, "parent")
+		if err != nil || s == nil {
+			t.Fatalf("acquireLive = %v, %v, want the pooled process", s, err)
+		}
+		metrics := &claudeSubCallMetrics{}
+		a := claudeSubAttach{
+			key:         "parent",
+			spec:        claudeSubTestSpec(),
+			fingerprint: "current",
+			partial:     -1,
+		}
+		res, handled, err := claudeSubAttachLiveSession(withClaudeSubMetrics(ctx, metrics), pool, mismatchReq, a, s, false)
+		if err != nil {
+			t.Fatalf("attach: %v", err)
+		}
+		if !handled {
+			t.Error("non-restorable rejection did not settle the attach")
+		}
+		if res.session == nil {
+			t.Fatal("non-restorable attach returned no process")
+		}
+		if res.session == s {
+			t.Error("non-restorable rejection reused the rejected process")
+		}
+		pool.release(res.session)
+		if metrics.reseedReason != claudeSubReseedPlan {
+			t.Errorf("reseed reason = %q, want %q", metrics.reseedReason, claudeSubReseedPlan)
+		}
+		if n := spawner.callCount(); n != 2 {
+			t.Errorf("spawn count = %d, want 2 (the rejected process and its reseed)", n)
+		}
+		if resume, ok := claudeSubArgValue(spawner.call(t, 1).Args, "--resume"); ok {
+			t.Errorf("reseed spawn --resume = %q, want a fresh session", resume)
+		}
+		if !spawner.call(t, 0).Conn.isClosed() {
+			t.Error("the rejected process was not retired")
+		}
+	})
+
 	t.Run("forkOnly leaves primed process pooled", func(t *testing.T) {
 		pool, spawner := claudeSubPrimedPool(t)
 		ctx := context.Background()
@@ -255,102 +297,233 @@ func TestClaudeSubAttachLiveSessionRejections(t *testing.T) {
 	})
 }
 
-// TestClaudeSubAttachLiveRejectForkOnly proves the extracted rejection helper
-// refuses fork-only attaches after retiring the rejected process. The primed
-// guard in claudeSubAttachLiveSession returns before this helper for a
-// fork-only attach, so the branch is exercised directly.
-func TestClaudeSubAttachLiveRejectForkOnly(t *testing.T) {
+// TestClaudeSubAttachLiveRejectRestorableResumes proves a live process that
+// refused a restorable request is retired and replaced by a fork resume of the
+// stored checkpoint, reported as a replacement.
+func TestClaudeSubAttachLiveRejectRestorableResumes(t *testing.T) {
+	model := claudeSubTestSpec().Model
+	openPool, _ := claudeSubPoolWithScripts(t, claudeSubTextTurns(t, 1))
+	opened := claudeSubRunTurn(t, openPool, ChatRequest{
+		TransportSession: "parent",
+		Model:            model,
+		Messages:         []Message{claudeSubUserText("original notes")},
+	})
+	st := claudeSubDecodeState(t, opened.BackendState)
+	msgs := []Message{claudeSubUserText("original notes"), opened.Delta, claudeSubUserText("more")}
+	a := claudeSubForkOnlyAttach(t, msgs, st)
+	pool, spawner := claudeSubPrimedPool(t)
+	ctx := context.Background()
+	s, err := pool.acquireLive(ctx, "parent")
+	if err != nil || s == nil {
+		t.Fatalf("acquireLive = %v, %v, want the pooled process", s, err)
+	}
+	metrics := &claudeSubCallMetrics{}
+	req := ChatRequest{
+		TransportSession: "parent",
+		Model:            model,
+		Messages:         msgs,
+		BackendState:     claudeSubEncodeState(t, st),
+	}
+	res, handled, err := claudeSubAttachLiveSession(withClaudeSubMetrics(ctx, metrics), pool, req, a, s, false)
+	if err != nil {
+		t.Fatalf("attach: %v", err)
+	}
+	if !handled {
+		t.Error("restorable rejection did not settle the attach")
+	}
+	if res.session == nil {
+		t.Fatal("restorable attach returned no process")
+	}
+	if res.session == s {
+		t.Error("restorable rejection reused the rejected process")
+	}
+	if !res.session.primed {
+		t.Error("the fork-resumed process was not settled as primed")
+	}
+	pool.release(res.session)
+	if !spawner.call(t, 0).Conn.isClosed() {
+		t.Error("the rejected process was not retired")
+	}
+	if n := spawner.callCount(); n != 2 {
+		t.Errorf("spawn count = %d, want 2 (the rejected process and its fork resume)", n)
+	}
+	args := spawner.call(t, 1).Args
+	if resume, ok := claudeSubArgValue(args, "--resume"); !ok || resume != st.CLISessionID {
+		t.Errorf("resume spawn --resume = %q (present %v), want %q", resume, ok, st.CLISessionID)
+	}
+	if !claudeSubHasArg(args, "--fork-session") {
+		t.Errorf("resume spawn args lack --fork-session: %v", args)
+	}
+	if !pool.replacementPending("parent") {
+		t.Error("a rejected live process recorded no replacement notice")
+	}
+	if metrics.reseedReason != claudeSubReseedCheckpoint {
+		t.Errorf("reseed reason = %q, want %q", metrics.reseedReason, claudeSubReseedCheckpoint)
+	}
+}
+
+// TestClaudeSubAttachSettleSessionMismatchReseeds proves an unprimed process
+// started for a different resume target or prompt is retired and the request
+// reseeds on a fresh one.
+func TestClaudeSubAttachSettleSessionMismatchReseeds(t *testing.T) {
 	tests := []struct {
-		name       string
-		restorable bool
-		confirm    bool
-		wantReseed bool
+		name   string
+		mutate func(*claudeSubSession, *claudeSubStartSpec)
 	}{
-		{name: "non-restorable", confirm: true},
-		{name: "restorable unconfirmed", restorable: true, confirm: false, wantReseed: true},
-		{name: "restorable confirmed", restorable: true, confirm: true},
+		{
+			name: "resume target mismatch",
+			mutate: func(s *claudeSubSession, spawn *claudeSubStartSpec) {
+				s.resume = claudeSubResume{SessionID: "stored"}
+				spawn.Resume = claudeSubResume{SessionID: "other"}
+			},
+		},
+		{
+			name: "fingerprint mismatch",
+			mutate: func(s *claudeSubSession, _ *claudeSubStartSpec) {
+				s.sync.fingerprint = "stale"
+			},
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			pool, spawner := claudeSubPrimedPool(t)
+			pool, spawner := newClaudeSubTestPool(t, ClaudeSubscriptionPoolOptions{})
 			ctx := context.Background()
-			s, err := pool.acquireLive(ctx, "parent")
-			if err != nil || s == nil {
-				t.Fatalf("acquireLive = %v, %v, want the pooled process", s, err)
+			s, err := pool.acquire(ctx, "parent", claudeSubTestSpec())
+			if err != nil {
+				t.Fatalf("acquire: %v", err)
 			}
-			pool.confirmRetire = func(*claudeSubSession) bool { return tt.confirm }
-			a := claudeSubAttach{
-				key:         "parent",
-				spec:        claudeSubTestSpec(),
-				fingerprint: "current",
-				restorable:  tt.restorable,
-				partial:     -1,
+			spawn := claudeSubStartSpec{Model: claudeSubTestSpec().Model}
+			tt.mutate(s, &spawn)
+			metrics := &claudeSubCallMetrics{}
+			a := claudeSubAttach{key: "parent", spec: claudeSubTestSpec(), fingerprint: "current", partial: -1}
+			res, err := claudeSubAttachSettleSession(withClaudeSubMetrics(ctx, metrics), pool, ChatRequest{}, a, s, spawn, false)
+			if err != nil {
+				t.Fatalf("settle: %v", err)
 			}
-			res, err := claudeSubAttachLiveReject(ctx, pool, ChatRequest{
-				TransportSession: "parent",
-				Model:            claudeSubTestSpec().Model,
-			}, a, s, true)
-			if !errors.Is(err, errClaudeSubRetryNeedsReseed) {
-				t.Fatalf("reject error = %v, want errClaudeSubRetryNeedsReseed", err)
+			if res.session == nil {
+				t.Fatal("mismatched settle returned no process")
 			}
-			if res.session != nil {
-				t.Error("refused attach returned a process")
+			if res.session == s {
+				t.Error("mismatched settle reused the rejected process")
 			}
-			if got := pool.reseedPending("parent"); got != tt.wantReseed {
-				t.Errorf("reseed pending = %v, want %v", got, tt.wantReseed)
+			pool.release(res.session)
+			if metrics.reseedReason != claudeSubReseedRetry {
+				t.Errorf("reseed reason = %q, want %q", metrics.reseedReason, claudeSubReseedRetry)
 			}
 			if !spawner.call(t, 0).Conn.isClosed() {
-				t.Error("the rejected process was not retired")
+				t.Error("the mismatched process was not retired")
 			}
-			if live := claudeSubLiveSession(pool, "parent"); live != nil {
-				t.Error("the rejected process stayed pooled")
-			}
-			if n := spawner.callCount(); n != 1 {
-				t.Errorf("spawn count = %d, want 1 (a fork-only attach starts no process)", n)
+			if n := spawner.callCount(); n != 2 {
+				t.Errorf("spawn count = %d, want 2 (the mismatched process and its reseed)", n)
 			}
 		})
 	}
 }
 
-// TestClaudeSubAttachStalePendingForkOnly proves the stale-pending helper
-// refuses a fork-only attach after retiring a process whose stale-call drain
-// failed. Like the live rejection helper, claudeSubAttachLiveSession cannot
-// reach this branch because its primed fork-only guard returns first.
-func TestClaudeSubAttachStalePendingForkOnly(t *testing.T) {
-	sc := &claudeSubScript{interrupt: &claudeSubInterruptReply{err: "interrupt unavailable"}}
-	pool, spawner := claudeSubPoolWithScripts(t, sc)
+// TestClaudeSubAttachSettleSessionResumeEntriesMismatch proves a resume whose
+// request history does not rebuild the stored record fails without marking the
+// process primed, and releases it.
+func TestClaudeSubAttachSettleSessionResumeEntriesMismatch(t *testing.T) {
+	pool, _ := newClaudeSubTestPool(t, ClaudeSubscriptionPoolOptions{})
 	ctx := context.Background()
-	spec := claudeSubTestSpec()
-	spec.Tools = []ToolSpec{{Type: "function", Function: ToolFunctionSpec{Name: "read"}}}
-	s, err := pool.acquire(ctx, "parent", spec)
+	s, err := pool.acquire(ctx, "parent", claudeSubTestSpec())
 	if err != nil {
 		t.Fatalf("acquire: %v", err)
 	}
-	if s.beginPendingCall("toolu-stale") == nil {
-		t.Fatal("beginPendingCall returned nil")
+	spawn := claudeSubStartSpec{Model: claudeSubTestSpec().Model, Resume: claudeSubResume{SessionID: "stored"}}
+	s.resume = spawn.Resume
+	a := claudeSubAttach{
+		key:         "parent",
+		spec:        claudeSubTestSpec(),
+		fingerprint: "current",
+		partial:     -1,
+		msgs:        []Message{{Role: MessageRoleAssistant, Content: "reply"}},
+		stored:      claudeSubBackendState{SyncEntries: 1, FinalUUID: "uuid", FinalMessageDigest: "other"},
 	}
-	a := claudeSubAttach{key: "parent", spec: spec, partial: -1}
-	res, handled, err := claudeSubAttachStalePending(ctx, pool, ChatRequest{
-		TransportSession: "parent",
-		Model:            spec.Model,
-		Messages:         []Message{claudeSubUserText("next")},
-	}, a, s, true)
-	if !handled {
-		t.Error("failed stale-pending drain did not settle the attach")
+	_, err = claudeSubAttachSettleSession(ctx, pool, ChatRequest{}, a, s, spawn, false)
+	const want = "claude_subscription resume record does not match the stored state"
+	if err == nil || err.Error() != want {
+		t.Fatalf("settle error = %v, want %q", err, want)
 	}
+	if s.primed {
+		t.Error("a mismatched resume record marked the session primed")
+	}
+	if len(s.sync.entries) != 0 {
+		t.Errorf("sync entries = %d after a mismatched resume, want 0", len(s.sync.entries))
+	}
+}
+
+// TestClaudeSubAttachPrepareForkOnlyUnconfirmedEviction proves a fork-only
+// prepare refuses when the evicted process's teardown was not confirmed, since
+// a retry may not reseed and may not resume past a process that may still run.
+func TestClaudeSubAttachPrepareForkOnlyUnconfirmedEviction(t *testing.T) {
+	pool, spawner := newClaudeSubTestPool(t, ClaudeSubscriptionPoolOptions{})
+	ctx := context.Background()
+	s, err := pool.acquire(ctx, "parent", claudeSubTestSpec())
+	if err != nil {
+		t.Fatalf("acquire: %v", err)
+	}
+	pool.release(s)
+	conn := spawner.call(t, 0).Conn
+	if err := conn.Close(ctx); err != nil {
+		t.Fatalf("close fake CLI: %v", err)
+	}
+	claudeSubWaitExited(t, pool, "parent")
+	conn.mu.Lock()
+	conn.closeErr = errors.New("teardown failed")
+	conn.mu.Unlock()
+
+	metrics := &claudeSubCallMetrics{}
+	a := claudeSubAttach{key: "parent", compaction: true, partial: -1}
+	_, _, err = claudeSubAttachPrepare(withClaudeSubMetrics(ctx, metrics), pool, a, false, true, false)
 	if !errors.Is(err, errClaudeSubRetryNeedsReseed) {
-		t.Fatalf("stale-pending error = %v, want errClaudeSubRetryNeedsReseed", err)
+		t.Fatalf("prepare error = %v, want errClaudeSubRetryNeedsReseed", err)
 	}
-	if res.session != nil {
-		t.Error("refused attach returned a process")
-	}
-	if !spawner.call(t, 0).Conn.isClosed() {
-		t.Error("the abandoned process was not retired")
+	if metrics.reseedReason != claudeSubReseedExited {
+		t.Errorf("reseed reason = %q, want %q", metrics.reseedReason, claudeSubReseedExited)
 	}
 	if live := claudeSubLiveSession(pool, "parent"); live != nil {
-		t.Error("the abandoned process stayed pooled")
+		t.Error("the unconfirmed dead process stayed pooled")
+	}
+}
+
+// TestClaudeSubAttachUnsafeSessionForkOnlyUnconfirmed proves a fork-only attach
+// whose pooled unsafe process cannot be confirmed gone refuses with the reseed
+// marker set, rather than reseeding or resuming past it.
+func TestClaudeSubAttachUnsafeSessionForkOnlyUnconfirmed(t *testing.T) {
+	assistant, st := claudeSubOpeningTurn(t)
+	msgs := []Message{claudeSubUserText("read notes"), assistant, claudeSubUserText("more")}
+	a := claudeSubForkOnlyAttach(t, msgs, st)
+	pool, spawner := claudeSubPrimedPool(t)
+	ctx := context.Background()
+	s, err := pool.acquireLive(ctx, "parent")
+	if err != nil || s == nil {
+		t.Fatalf("acquireLive = %v, %v, want the pooled process", s, err)
+	}
+	s.markUnsafe()
+	pool.release(s)
+	pool.confirmRetire = func(*claudeSubSession) bool { return false }
+	metrics := &claudeSubCallMetrics{}
+	req := ChatRequest{
+		TransportSession: "parent",
+		Model:            claudeSubTestSpec().Model,
+		Messages:         msgs,
+		BackendState:     claudeSubEncodeState(t, st),
+	}
+	_, err = claudeSubAttachSession(withClaudeSubMetrics(ctx, metrics), pool, req, a, false, true)
+	if !errors.Is(err, errClaudeSubRetryNeedsReseed) {
+		t.Fatalf("attach error = %v, want errClaudeSubRetryNeedsReseed", err)
+	}
+	if metrics.reseedReason != claudeSubReseedUnconfirmed {
+		t.Errorf("reseed reason = %q, want %q", metrics.reseedReason, claudeSubReseedUnconfirmed)
+	}
+	if !pool.reseedPending("parent") {
+		t.Error("an unconfirmed unsafe retire recorded no reseed requirement")
+	}
+	if !spawner.call(t, 0).Conn.isClosed() {
+		t.Error("the unsafe process was not retired")
 	}
 	if n := spawner.callCount(); n != 1 {
-		t.Errorf("spawn count = %d, want 1 (a fork-only attach starts no process)", n)
+		t.Errorf("spawn count = %d, want 1 (a refused fork-only attach starts no process)", n)
 	}
 }

@@ -108,9 +108,20 @@ func TestClaudeSubUsageGateAuthError(t *testing.T) {
 			t.Fatalf("acquire: %v", err)
 		}
 		pool.release(s)
+		authChecks := 0
+		pool.run = func(_ context.Context, _ string, args ...string) ([]byte, error) {
+			if len(args) == 2 && args[0] == "auth" && args[1] == "status" {
+				authChecks++
+				return []byte(`{"loggedIn":true,"authMethod":"claude.ai","apiProvider":"firstParty"}`), nil
+			}
+			return nil, errors.New("unexpected claude args")
+		}
 		err = claudeSubUsageGateAuthError(context.Background(), s, ChatRequest{AdvisorCacheProfile: true}, errClaudeSubUsageNotReady, errClaudeSubUsageNotReady)
 		if err != nil {
 			t.Fatalf("signed-in auth error = %v, want nil", err)
+		}
+		if authChecks != 1 {
+			t.Errorf("fresh auth status checks = %d, want 1", authChecks)
 		}
 		if live := claudeSubLiveSession(pool, "advisor"); live != s {
 			t.Error("signed-in check retired the advisor session")
@@ -173,6 +184,28 @@ func TestClaudeSubApplyDeliverySettings(t *testing.T) {
 			t.Fatalf("apply settings error = %v, want the tool schema failure", err)
 		}
 	})
+}
+
+// TestClaudeSubDeliverNormalPlanError proves a normal delivery propagates the
+// sync plan refusal before anything reaches the CLI.
+func TestClaudeSubDeliverNormalPlanError(t *testing.T) {
+	pool, spawner := newClaudeSubTestPool(t, ClaudeSubscriptionPoolOptions{})
+	s, err := pool.acquire(context.Background(), "parent", claudeSubTestSpec())
+	if err != nil {
+		t.Fatalf("acquire: %v", err)
+	}
+	s.sync.tainted = true
+	err = claudeSubDeliverNormal(context.Background(), s, ChatRequest{
+		TransportSession: "parent",
+		Model:            claudeSubTestSpec().Model,
+	}, claudeSubAttachResult{}, func(ChatChunk) error { return nil })
+	if !errors.Is(err, errClaudeSubHistoryChanged) {
+		t.Fatalf("deliver normal error = %v, want %v", err, errClaudeSubHistoryChanged)
+	}
+	if lines := claudeSubUserLines(spawner.call(t, 0).Conn); len(lines) != 0 {
+		t.Errorf("user lines = %q, want none after a plan failure", lines)
+	}
+	pool.release(s)
 }
 
 // TestClaudeSubResolveToolResultsUnknownResult proves an unknown tool result is

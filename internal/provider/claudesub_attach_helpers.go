@@ -40,34 +40,28 @@ func claudeSubAttachUnsafeSession(ctx context.Context, pool *ClaudeSubscriptionP
 // claudeSubAttachStalePending drains stale pending tool calls on a primed live
 // process, and settles the attach when the drain fails. It reports whether the
 // attach was settled.
-func claudeSubAttachStalePending(ctx context.Context, pool *ClaudeSubscriptionPool, req ChatRequest, a claudeSubAttach, s *claudeSubSession, forkOnly bool) (claudeSubAttachResult, bool, error) {
+func claudeSubAttachStalePending(ctx context.Context, pool *ClaudeSubscriptionPool, req ChatRequest, a claudeSubAttach, s *claudeSubSession) (claudeSubAttachResult, bool, error) {
 	_, err := claudeSubFinishPending(ctx, s, req)
 	if err == nil {
 		return claudeSubAttachResult{}, false, nil
 	}
-	if !s.unsafeForReuse() {
-		pool.release(s)
-		return claudeSubAttachResult{}, true, err
-	}
-	// A stale-pending interrupt that could not be drained leaves the CLI
-	// possibly still producing that turn's events, so the process is retired
+	// Every claudeSubFinishPending error abandons the process, so it is never
+	// reusable: a stale-pending interrupt that could not be drained leaves the
+	// CLI possibly still producing that turn's events, so the process is retired
 	// here and the request re-attaches on a fresh one. The retry always reseeds:
 	// the stored checkpoint may end on an assistant message whose tool calls the
 	// request abandoned, and a new user line straight after a dangling tool_use
 	// is not a transcript steiner has proven. The replacement notice reports it
 	// to the user.
 	pool.retireAndRelease(a.key, s)
-	if forkOnly {
-		return claudeSubAttachResult{}, true, errClaudeSubRetryNeedsReseed
-	}
 	a.compaction = false
-	res, err := claudeSubAttachSession(ctx, pool, req, a, true, forkOnly)
+	res, err := claudeSubAttachSession(ctx, pool, req, a, true, false)
 	return res, true, err
 }
 
 // claudeSubAttachLiveReject replaces a live process that refused req and
 // re-attaches the request according to the stored state it can restore.
-func claudeSubAttachLiveReject(ctx context.Context, pool *ClaudeSubscriptionPool, req ChatRequest, a claudeSubAttach, s *claudeSubSession, forkOnly bool) (claudeSubAttachResult, error) {
+func claudeSubAttachLiveReject(ctx context.Context, pool *ClaudeSubscriptionPool, req ChatRequest, a claudeSubAttach, s *claudeSubSession) (claudeSubAttachResult, error) {
 	if a.hasState && a.stored.TransportSession != a.key {
 		// The stored state belongs to another transport session, so its restore
 		// forks instead of reseeding. The fork never writes the live process's
@@ -78,7 +72,7 @@ func claudeSubAttachLiveReject(ctx context.Context, pool *ClaudeSubscriptionPool
 			pool.noteReseedKey(a.key)
 		}
 		pool.release(s)
-		return claudeSubAttachSession(ctx, pool, req, a, false, forkOnly)
+		return claudeSubAttachSession(ctx, pool, req, a, false, false)
 	}
 	if a.restorable {
 		// The request can restore the stored checkpoint, so the process is
@@ -90,21 +84,15 @@ func claudeSubAttachLiveReject(ctx context.Context, pool *ClaudeSubscriptionPool
 			claudeSubMetricsFrom(ctx).noteReseed(claudeSubReseedUnconfirmed)
 			pool.noteReseedKey(a.key)
 			pool.release(s)
-			if forkOnly {
-				return claudeSubAttachResult{}, errClaudeSubRetryNeedsReseed
-			}
-			return claudeSubAttachSession(ctx, pool, req, a, true, forkOnly)
+			return claudeSubAttachSession(ctx, pool, req, a, true, false)
 		}
 		pool.release(s)
 		next := a
 		next.retired = true
-		return claudeSubAttachSession(ctx, pool, req, next, false, forkOnly)
+		return claudeSubAttachSession(ctx, pool, req, next, false, false)
 	}
 	pool.retireAndRelease(a.key, s)
-	if forkOnly {
-		return claudeSubAttachResult{}, errClaudeSubRetryNeedsReseed
-	}
-	return claudeSubAttachSession(ctx, pool, req, a, true, forkOnly)
+	return claudeSubAttachSession(ctx, pool, req, a, true, false)
 }
 
 // claudeSubLiveAccepts reports whether a live process can take req as an

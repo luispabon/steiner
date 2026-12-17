@@ -85,16 +85,15 @@ type claudeSubAttachResult struct {
 //     state when that state is restorable (D3).
 func claudeSubAttachSession(ctx context.Context, pool *ClaudeSubscriptionPool, req ChatRequest, a claudeSubAttach, forceReseed, forkOnly bool) (claudeSubAttachResult, error) {
 	reseedPending := pool.reseedPending(a.key)
-	var err error
-	a, forceReseed, err = claudeSubAttachPrepare(ctx, pool, a, forceReseed, forkOnly, reseedPending)
+	prepared, preparedReseed, err := claudeSubAttachPrepare(ctx, pool, a, forceReseed, forkOnly, reseedPending)
 	if err != nil {
 		return claudeSubAttachResult{}, err
 	}
-	spawn := a.spec
-	if a.restorable && !forceReseed {
+	spawn := prepared.spec
+	if prepared.restorable && !preparedReseed {
 		// Every resume forks: a fork never appends to the transcript file an old,
 		// orphaned or just-retired process may still hold open.
-		spawn.Resume = a.resume
+		spawn.Resume = prepared.resume
 	}
 	if forkOnly && spawn.Resume.SessionID == "" {
 		// A retry resumes the stored checkpoint in a fork and never starts a fresh
@@ -102,12 +101,12 @@ func claudeSubAttachSession(ctx context.Context, pool *ClaudeSubscriptionPool, r
 		// branch above already returned.
 		return claudeSubAttachResult{}, errClaudeSubRetryNeedsReseed
 	}
-	s, err := pool.acquire(ctx, a.key, spawn)
+	s, err := pool.acquire(ctx, prepared.key, spawn)
 	if err != nil {
 		// The record stays: a failed spawn has not reseeded anything yet.
 		return claudeSubAttachResult{}, err
 	}
-	if forkOnly && pool.reseedPending(a.key) {
+	if forkOnly && pool.reseedPending(prepared.key) {
 		// Another call recorded a reseed requirement while this attempt waited for
 		// the process. The lease makes this the deciding read: a retry never
 		// reseeds, so it fails instead. The lease is released with the marker left
@@ -116,15 +115,15 @@ func claudeSubAttachSession(ctx context.Context, pool *ClaudeSubscriptionPool, r
 		return claudeSubAttachResult{}, errClaudeSubRetryNeedsReseed
 	}
 	if reseedPending {
-		pool.clearReseedKey(a.key)
+		pool.clearReseedKey(prepared.key)
 	}
-	if res, handled, err := claudeSubAttachUnsafeSession(ctx, pool, req, a, s, forceReseed, forkOnly); handled {
+	if res, handled, err := claudeSubAttachUnsafeSession(ctx, pool, req, prepared, s, preparedReseed, forkOnly); handled {
 		return res, err
 	}
-	if res, handled, err := claudeSubAttachLiveSession(ctx, pool, req, a, s, forkOnly); handled {
+	if res, handled, err := claudeSubAttachLiveSession(ctx, pool, req, prepared, s, forkOnly); handled {
 		return res, err
 	}
-	return claudeSubAttachSettleSession(ctx, pool, req, a, s, spawn, forkOnly)
+	return claudeSubAttachSettleSession(ctx, pool, req, prepared, s, spawn, forkOnly)
 }
 
 // claudeSubAttachPrepare applies the reseed requirements the pool recorded for
@@ -179,7 +178,7 @@ func claudeSubAttachLiveSession(ctx context.Context, pool *ClaudeSubscriptionPoo
 		pool.release(s)
 		return claudeSubAttachResult{}, true, errClaudeSubRetryNeedsReseed
 	}
-	if res, handled, err := claudeSubAttachStalePending(ctx, pool, req, a, s, forkOnly); handled {
+	if res, handled, err := claudeSubAttachStalePending(ctx, pool, req, a, s); handled {
 		return res, true, err
 	}
 	accepted, rejectReason, err := claudeSubLiveAccepts(ctx, s, req, a)
@@ -195,7 +194,7 @@ func claudeSubAttachLiveSession(ctx context.Context, pool *ClaudeSubscriptionPoo
 	// The live process refused the request, so this reseed is not the
 	// compaction's doing.
 	a.compaction = false
-	res, err := claudeSubAttachLiveReject(ctx, pool, req, a, s, forkOnly)
+	res, err := claudeSubAttachLiveReject(ctx, pool, req, a, s)
 	return res, true, err
 }
 
@@ -252,23 +251,4 @@ func claudeSubAttachSettleSession(ctx context.Context, pool *ClaudeSubscriptionP
 		result.fold = &delta
 	}
 	return result, nil
-}
-
-// claudeSubDeliverNormal plans the request against a locked parent or
-// sub-agent process and delivers it. A reseeded process receives the rendered
-// transcript instead of a delta, and a resume that restates a stopped turn
-// sends the folded delta attach built.
-func claudeSubDeliverNormal(ctx context.Context, s *claudeSubSession, req ChatRequest, attached claudeSubAttachResult, emit func(ChatChunk) error) error {
-	if attached.reseed {
-		delta := claudeSubReseedDelta(claudeSubMessages(req.Messages))
-		return claudeSubReseedSendError(claudeSubDeliver(ctx, s, req, delta, emit))
-	}
-	if attached.fold != nil {
-		return claudeSubDeliver(ctx, s, req, *attached.fold, emit)
-	}
-	delta, err := s.sync.plan(req)
-	if err != nil {
-		return err
-	}
-	return claudeSubDeliver(ctx, s, req, delta, emit)
 }

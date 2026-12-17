@@ -12,7 +12,8 @@ import (
 // claudeSubFinishPending settles the stream-time tool calls this request did not
 // answer. It returns the number of stale calls it drained to the interrupted
 // turn's aborted result: a call retired as terminal-stale, and a drain that
-// failed, count zero.
+// failed, count zero. Every non-nil error abandons the session, so its process
+// is unsafe for reuse.
 func claudeSubFinishPending(ctx context.Context, s *claudeSubSession, req ChatRequest) (int, error) {
 	if len(s.pending) == 0 {
 		return 0, nil
