@@ -1,6 +1,9 @@
 package tui
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestParseInputHandlesConfigCommand(t *testing.T) {
 	t.Parallel()
@@ -10,6 +13,33 @@ func TestParseInputHandlesConfigCommand(t *testing.T) {
 	}
 	if action.submit != "" {
 		t.Fatalf("submit = %q, want empty", action.submit)
+	}
+}
+
+// The dispatch table submits action.submit as both the submitted prompt and
+// the display text, which matches handleEnter's trimmed composer value. Pin
+// the parser side of that invariant so a parser change that rewrites submit
+// text fails here instead of silently diverging from the display.
+func TestParseInputSubmitMatchesTrimmedComposerValue(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name     string
+		composer string
+	}{
+		{name: "plain text", composer: "hello world"},
+		{name: "surrounding whitespace", composer: "  hello world \t"},
+		{name: "unknown slash command", composer: "  /unknown arg  "},
+		{name: "slash command prefix is text", composer: "/compactX"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			trimmed := strings.TrimSpace(tc.composer)
+			action := parseInputWithSkills(trimmed, nil, nil)
+			if action.submit != trimmed {
+				t.Fatalf("submit = %q, want trimmed composer value %q", action.submit, trimmed)
+			}
+		})
 	}
 }
 

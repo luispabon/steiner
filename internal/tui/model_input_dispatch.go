@@ -196,9 +196,10 @@ var inputActionDispatchTable = []inputActionDispatchEntry{
 	},
 	{
 		match: func(a inputAction) bool { return a.submit != "" },
-		// parseInputWithSkills sets submit to the trimmed composer text, which
-		// is also the display text for the submitted prompt.
 		apply: func(m *Model, a inputAction) (tea.Model, tea.Cmd) {
+			// submit is both the submitted and the displayed prompt text;
+			// parseInputWithSkills keeps it equal to handleEnter's trimmed
+			// composer value.
 			return m.executeSubmitAction(a.submit, a.submit)
 		},
 	},
