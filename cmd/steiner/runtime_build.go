@@ -264,6 +264,7 @@ func buildRuntimeCore(ctx context.Context, cmd *cobra.Command, flags *cliFlags, 
 	if err != nil {
 		return cliRuntime{}, err
 	}
+	flushDialogWarnings(flags, options.ConfigureGlobalLogger)
 	rt.events = events
 	rt.closeFn = closeFn
 	sl.step("Logging", runtimeLogDetail(cfg, flags))

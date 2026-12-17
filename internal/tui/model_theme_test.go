@@ -10,7 +10,7 @@ import (
 
 func TestResolveThemeDefaults(t *testing.T) {
 	t.Parallel()
-	for _, name := range []string{"", "steiner", "does-not-exist"} {
+	for _, name := range []string{"", "steiner"} {
 		got, err := resolveTheme(name)
 		if err != nil {
 			t.Errorf("resolveTheme(%q) error = %v, want nil", name, err)
@@ -18,6 +18,23 @@ func TestResolveThemeDefaults(t *testing.T) {
 		if got == nil {
 			t.Errorf("resolveTheme(%q) returned nil theme", name)
 		}
+	}
+}
+
+func TestResolveThemeUnknownNameFallsBackToSteiner(t *testing.T) {
+	t.Parallel()
+	// theme.Get's registry contract resolves an unknown name to the steiner
+	// theme; resolveTheme preserves that fallback instead of reporting an error.
+	got, err := resolveTheme("does-not-exist")
+	if err != nil {
+		t.Fatalf("resolveTheme() error = %v, want nil fallback", err)
+	}
+	want, err := theme.Get("steiner")
+	if err != nil {
+		t.Fatalf("theme.Get(%q) error = %v", "steiner", err)
+	}
+	if got != want {
+		t.Errorf("resolveTheme(unknown) = %v, want steiner theme %v", got, want)
 	}
 }
 

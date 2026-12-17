@@ -43,7 +43,7 @@ func TestTrustDialogKeyChoices(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			m := newTrustDialogModel(testInspection())
+			m := newTrustDialogModel(testInspection(), nil)
 			_, cmd := m.Update(tt.key)
 			if !m.done {
 				t.Fatalf("expected done=true")
@@ -60,7 +60,7 @@ func TestTrustDialogKeyChoices(t *testing.T) {
 
 func TestTrustDialogTabThenEnter(t *testing.T) {
 	t.Parallel()
-	m := newTrustDialogModel(testInspection())
+	m := newTrustDialogModel(testInspection(), nil)
 	if m.selected != TrustDeny {
 		t.Fatalf("expected initial selected = TrustDeny, got %v", m.selected)
 	}
@@ -85,7 +85,7 @@ func TestTrustDialogTabThenEnter(t *testing.T) {
 
 func TestTrustDialogViewSecurityMarking(t *testing.T) {
 	t.Parallel()
-	m := newTrustDialogModel(testInspection())
+	m := newTrustDialogModel(testInspection(), nil)
 	view := m.View()
 	if !strings.Contains(view.Content, "! sandbox.enabled") {
 		t.Fatalf("expected view to contain %q, got:\n%s", "! sandbox.enabled", view.Content)
@@ -105,7 +105,7 @@ func TestTrustDialogViewPermanenceSentence(t *testing.T) {
 		{ProjectRoot: "/x", ConfigPath: "/x/.steiner/config.yaml"},
 	}
 	for i, insp := range cases {
-		m := newTrustDialogModel(insp)
+		m := newTrustDialogModel(insp, nil)
 		view := m.View()
 		if !strings.Contains(view.Content, sentence) {
 			t.Fatalf("case %d: expected permanence sentence in view, got:\n%s", i, view.Content)
@@ -115,7 +115,7 @@ func TestTrustDialogViewPermanenceSentence(t *testing.T) {
 
 func TestTrustDialogViewNoConfig(t *testing.T) {
 	t.Parallel()
-	m := newTrustDialogModel(config.ProjectInspection{ProjectRoot: "/x"})
+	m := newTrustDialogModel(config.ProjectInspection{ProjectRoot: "/x"}, nil)
 	view := m.View()
 	if !strings.Contains(view.Content, "This project has no steiner config.") {
 		t.Fatalf("expected no-config message, got:\n%s", view.Content)
@@ -128,7 +128,7 @@ func TestTrustDialogViewParseError(t *testing.T) {
 		ProjectRoot: "/x",
 		ConfigPath:  "/x/.steiner/config.yaml",
 		ParseError:  "bad yaml",
-	})
+	}, nil)
 	view := m.View()
 	if !strings.Contains(view.Content, "could not be parsed: bad yaml") {
 		t.Fatalf("expected parse-error message, got:\n%s", view.Content)
@@ -140,7 +140,7 @@ func TestTrustDialogViewNoChanges(t *testing.T) {
 	m := newTrustDialogModel(config.ProjectInspection{
 		ProjectRoot: "/x",
 		ConfigPath:  "/x/.steiner/config.yaml",
-	})
+	}, nil)
 	view := m.View()
 	if !strings.Contains(view.Content, "does not change any settings.") {
 		t.Fatalf("expected no-changes message, got:\n%s", view.Content)
@@ -161,7 +161,7 @@ func TestTrustDialogScroll(t *testing.T) {
 		})
 	}
 
-	m := newTrustDialogModel(insp)
+	m := newTrustDialogModel(insp, nil)
 	m.Update(tea.WindowSizeMsg{Width: 80, Height: 12})
 	initial := m.View().Content
 
@@ -194,7 +194,7 @@ func TestTrustDialogSmallHeightTitleStaysVisible(t *testing.T) {
 		})
 	}
 
-	m := newTrustDialogModel(insp)
+	m := newTrustDialogModel(insp, nil)
 	m.Update(tea.WindowSizeMsg{Width: 80, Height: 12})
 	view := m.View()
 
@@ -218,7 +218,7 @@ func TestTrustDialogLongChangeLineTruncatedToWidth(t *testing.T) {
 		},
 	}
 
-	m := newTrustDialogModel(insp)
+	m := newTrustDialogModel(insp, nil)
 	m.Update(tea.WindowSizeMsg{Width: 40, Height: 24})
 
 	for _, line := range m.renderChangeLines() {
@@ -230,7 +230,7 @@ func TestTrustDialogLongChangeLineTruncatedToWidth(t *testing.T) {
 
 func TestNoticeDialogDismiss(t *testing.T) {
 	t.Parallel()
-	m := newNoticeDialogModel("Notice", "something happened")
+	m := newNoticeDialogModel("Notice", "something happened", nil)
 	_, cmd := m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
 	if !m.done {
 		t.Fatalf("expected done=true")
@@ -242,7 +242,7 @@ func TestNoticeDialogDismiss(t *testing.T) {
 
 func TestNoticeDialogView(t *testing.T) {
 	t.Parallel()
-	m := newNoticeDialogModel("Notice", "something happened")
+	m := newNoticeDialogModel("Notice", "something happened", nil)
 	view := m.View()
 	if !strings.Contains(view.Content, "Notice") {
 		t.Fatalf("expected title in view, got:\n%s", view.Content)

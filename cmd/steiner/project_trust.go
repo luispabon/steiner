@@ -55,7 +55,18 @@ func ensureProjectTrust(cmd *cobra.Command, flags *cliFlags) error {
 	// notice still reaches the user ahead of the untrusted-project error. The
 	// dialog owns the real terminal streams even on commands whose stderr writer
 	// is io.Discard, so the plain notice is routed to cmd.ErrOrStderr separately.
-	dio := tui.DialogIO{In: os.Stdin, Out: os.Stderr}
+	// Dialog fallback warnings are buffered on flags and flushed once
+	// buildRuntimeCore has configured slog, never written directly to stderr.
+	dio := tui.DialogIO{
+		In:  os.Stdin,
+		Out: os.Stderr,
+		Warn: func(message string, err error) {
+			if flags == nil {
+				return
+			}
+			flags.dialogWarnings = append(flags.dialogWarnings, dialogWarning{message: message, err: err})
+		},
+	}
 	choice, err := runTrustFlow(cmd.Context(), dio, insp, tui.TrustFlowOptions{
 		Interactive: interactive,
 		Prompt:      decision.NeedsDialog,

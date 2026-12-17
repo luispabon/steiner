@@ -50,8 +50,10 @@ func (m *Model) setEnabledSkills(names []string) {
 var themeLookup = theme.Get
 
 // resolveTheme resolves name from the theme registry. An empty name or a
-// missing default returns theme.Default(). A lookup error is returned so the
-// caller can report it instead of the TUI writing to os.Stderr.
+// missing default returns theme.Default(). An unknown name intentionally falls
+// back to the steiner theme through theme.Get's registry contract. A lookup
+// error is returned so the caller can report it instead of the TUI writing to
+// os.Stderr.
 func resolveTheme(name string) (theme.Theme, error) {
 	if name == "" {
 		return theme.Default(), nil

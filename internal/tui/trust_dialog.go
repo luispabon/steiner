@@ -3,7 +3,6 @@ package tui
 import (
 	"context"
 	"io"
-	"log/slog"
 	"math/rand"
 
 	tea "charm.land/bubbletea/v2"
@@ -29,24 +28,33 @@ const (
 // through with arrow keys or tab, independent of TrustChoice's int values.
 var trustChoiceCycle = []TrustChoice{TrustAlways, TrustSession, TrustDeny}
 
-// DialogIO holds the terminal streams a standalone dialog uses.
+// DialogIO holds the terminal streams a standalone dialog uses and the
+// callback for its non-fatal fallback diagnostics.
 type DialogIO struct {
 	In  io.Reader
 	Out io.Writer
+	// Warn receives non-fatal dialog fallback diagnostics. Nil discards them.
+	// Callers must not route these to stderr while a TUI is live.
+	Warn func(message string, err error)
 }
+
+// dialogPrefsLoad is a test seam; production code uses prefs.Load.
+var dialogPrefsLoad = prefs.Load
 
 // dialogStyles loads user-level TUI preferences and builds styles for a
 // standalone dialog. It never reads steiner project or global config, and it
-// never fails loudly: any error loading prefs, resolving the accent, or
-// resolving the palette falls back to defaults and records a warning.
-func dialogStyles() theme.Styles {
-	return dialogStylesWith(prefs.Load)
+// never fails loudly: any error loading prefs or resolving the palette falls
+// back to defaults and reports the warning through warn.
+func dialogStyles(warn func(message string, err error)) theme.Styles {
+	return dialogStylesWith(dialogPrefsLoad, warn)
 }
 
-func dialogStylesWith(loadPrefs func() (prefs.Prefs, error)) theme.Styles {
+func dialogStylesWith(loadPrefs func() (prefs.Prefs, error), warn func(message string, err error)) theme.Styles {
 	p, err := loadPrefs()
 	if err != nil {
-		slog.Warn("dialog preferences unavailable, using defaults", "error", err)
+		if warn != nil {
+			warn("dialog preferences unavailable, using defaults", err)
+		}
 		p = prefs.DefaultPrefs()
 	}
 	accentHex := resolveAccentPreset(p.Accent, rand.Intn)
@@ -55,7 +63,9 @@ func dialogStylesWith(loadPrefs func() (prefs.Prefs, error)) theme.Styles {
 	}
 	palette, err := theme.ResolvePalette(p.SidebarBG, p.ContentBG)
 	if err != nil {
-		slog.Warn("dialog palette unavailable, using defaults", "error", err)
+		if warn != nil {
+			warn("dialog palette unavailable, using defaults", err)
+		}
 		palette = theme.DefaultPalette()
 	}
 	return theme.BuildStyles(accentHex, palette)
@@ -72,10 +82,10 @@ type trustDialogModel struct {
 	scroll   int
 }
 
-func newTrustDialogModel(insp config.ProjectInspection) *trustDialogModel {
+func newTrustDialogModel(insp config.ProjectInspection, warn func(message string, err error)) *trustDialogModel {
 	return &trustDialogModel{
 		insp:     insp,
-		styles:   dialogStyles(),
+		styles:   dialogStyles(warn),
 		selected: TrustDeny,
 		width:    80,
 		height:   24,
@@ -226,11 +236,11 @@ type noticeDialogModel struct {
 	height  int
 }
 
-func newNoticeDialogModel(title, message string) *noticeDialogModel {
+func newNoticeDialogModel(title, message string, warn func(message string, err error)) *noticeDialogModel {
 	return &noticeDialogModel{
 		title:   title,
 		message: message,
-		styles:  dialogStyles(),
+		styles:  dialogStyles(warn),
 		width:   80,
 		height:  24,
 	}
@@ -272,7 +282,7 @@ func (m *noticeDialogModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 // context) also returns TrustDeny: a lingering cursor position must never be
 // read as consent.
 func RunTrustDialog(ctx context.Context, dio DialogIO, insp config.ProjectInspection) (TrustChoice, error) {
-	m := newTrustDialogModel(insp)
+	m := newTrustDialogModel(insp, dio.Warn)
 	p := tea.NewProgram(m, tea.WithInput(dio.In), tea.WithOutput(dio.Out), tea.WithContext(ctx))
 	if _, err := p.Run(); err != nil {
 		return TrustDeny, err
@@ -291,7 +301,7 @@ func trustDialogResult(m *trustDialogModel) TrustChoice {
 
 // RunNoticeDialog shows message until the user dismisses it.
 func RunNoticeDialog(ctx context.Context, dio DialogIO, title, message string) error {
-	m := newNoticeDialogModel(title, message)
+	m := newNoticeDialogModel(title, message, dio.Warn)
 	p := tea.NewProgram(m, tea.WithInput(dio.In), tea.WithOutput(dio.Out), tea.WithContext(ctx))
 	_, err := p.Run()
 	return err

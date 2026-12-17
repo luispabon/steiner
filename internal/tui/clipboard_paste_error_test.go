@@ -61,4 +61,7 @@ func TestBuildClipboardImageMsgSurfacesRandomHexError(t *testing.T) {
 	if got.block.ID != "" {
 		t.Errorf("block.ID = %q, want empty when identifier generation fails", got.block.ID)
 	}
+	if stored := store.All(); len(stored) != 0 {
+		t.Errorf("store.All() = %+v, want nothing registered", stored)
+	}
 }
