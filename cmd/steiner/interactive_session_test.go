@@ -8,6 +8,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -70,27 +72,58 @@ func TestNewOneshotRunnerFactoryBuilderRetainsLiveEffectiveCallback(t *testing.T
 	}
 }
 
-func TestStartupTUIModelConfigUsesAliasForDisplayModel(t *testing.T) {
-	t.Parallel()
-	cfg := config.Config{Models: config.ModelsConfig{
-		Definitions: map[string]config.ModelConfig{
-			"luna": {Provider: "codex", ID: "gpt-5.6-luna"},
-		},
-		Effective: config.EffectiveModelAssignments{
-			DefaultModel:            "luna",
-			ActiveOrchestratorModel: "luna",
-		},
-	}}
+// TestBuildInteractiveAppConfigParamsProjectsRuntime pins the CLI-to-TUI param
+// projection: the runtime config, warnings, session state, and the nil guards
+// for the optional session store and diagnostics sinks.
+func TestBuildInteractiveAppConfigParamsProjectsRuntime(t *testing.T) {
+	sess, err := interactive.NewSession(interactive.Dependencies{})
+	if err != nil {
+		t.Fatalf("NewSession: %v", err)
+	}
+	cfg := testRuntimeConfig("test-model")
+	cfg.Sandbox.Enabled = false
+	cfg.Sandbox.DisabledBy = config.SandboxDisabledByCLISet
+	rt := cliRuntime{
+		cfg:            cfg,
+		registry:       tool.NewRegistry(),
+		workDir:        t.TempDir(),
+		homeDir:        t.TempDir(),
+		sandboxStatus:  "bypassed",
+		configWarnings: []string{"config warning"},
+	}
+	cmd := &cobra.Command{}
+	cmd.SetContext(context.Background())
 
-	tuiCfg, selected := startupTUIModelConfig(cfg)
-	if got, want := tuiCfg.Model, "luna"; got != want {
-		t.Fatalf("startup TUI model = %q, want alias %q", got, want)
+	params := buildInteractiveAppConfigParams(cmd, &cliFlags{}, rt, sess)
+	if !reflect.DeepEqual(params.Config, cfg) {
+		t.Fatalf("params.Config = %#v, want runtime config", params.Config)
 	}
-	if got, want := tuiCfg.CurrentModelAlias, "luna"; got != want {
-		t.Fatalf("startup TUI current model alias = %q, want %q", got, want)
+	if !slices.Equal(params.ConfigWarnings, []string{"config warning"}) {
+		t.Fatalf("ConfigWarnings = %v, want config warning", params.ConfigWarnings)
 	}
-	if selected.ID != "gpt-5.6-luna" {
-		t.Fatalf("selected backend model ID = %q, want gpt-5.6-luna", selected.ID)
+	if params.SandboxStatus != "bypassed" || params.SandboxDetail != "" {
+		t.Fatalf("sandbox status = %q, detail = %q", params.SandboxStatus, params.SandboxDetail)
+	}
+	if params.Controller != sess || params.InitialMode != string(sess.Mode()) {
+		t.Fatal("controller and mode not projected from the session")
+	}
+	if params.ModelEntriesUpdates == nil {
+		t.Fatal("ModelEntriesUpdates = nil, want channel")
+	}
+	if params.SessionStore != nil {
+		t.Fatalf("SessionStore = %#v, want nil for a runtime without a store", params.SessionStore)
+	}
+	if params.Diagnostics != nil || params.FrameStats != nil {
+		t.Fatalf("diagnostics = %v, frame stats = %v, want nil", params.Diagnostics, params.FrameStats)
+	}
+	store, err := session.NewStore(t.TempDir())
+	if err != nil {
+		t.Fatalf("session.NewStore: %v", err)
+	}
+	rt.sessionStore = store
+	params = buildInteractiveAppConfigParams(cmd, &cliFlags{}, rt, sess)
+	if params.SessionStore != store {
+		t.Fatalf("SessionStore = %#v, want runtime store", params.SessionStore)
 	}
 }
 
@@ -1527,67 +1560,5 @@ func TestSessionRunnerForwardsExactDelegationGroupScope(t *testing.T) {
 	recvStarted(t, script, "scope forwarding")
 	if got := supervisor.SnapshotGroupLedger(explicit).Names; len(got) != 1 || got[0] != "interactive-group" {
 		t.Fatalf("explicit scope names = %v, want [interactive-group]", got)
-	}
-}
-
-// TestBuildInteractiveAppSeedsSandboxDisabledBy pins the wiring behind the
-// --set-specific startup notice. Interactive runs emit emitSandboxWarning
-// before the TUI event sink exists, so the TUI startup notice is the only
-// place the disabling source reaches the user.
-func TestBuildInteractiveAppSeedsSandboxDisabledBy(t *testing.T) {
-	sess, err := interactive.NewSession(interactive.Dependencies{})
-	if err != nil {
-		t.Fatalf("NewSession: %v", err)
-	}
-
-	cfg := testRuntimeConfig("test-model")
-	cfg.Sandbox.Enabled = false
-	cfg.Sandbox.DisabledBy = config.SandboxDisabledByCLISet
-	rt := cliRuntime{
-		cfg:           cfg,
-		registry:      tool.NewRegistry(),
-		workDir:       t.TempDir(),
-		homeDir:       t.TempDir(),
-		sandboxStatus: "bypassed",
-	}
-
-	cmd := &cobra.Command{}
-	cmd.SetContext(context.Background())
-
-	app, err := buildInteractiveApp(cmd, &cliFlags{}, rt, sess)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	prog := app.NewProgram(
-		tea.WithInput(strings.NewReader("")),
-		tea.WithOutput(io.Discard),
-		tea.WithoutRenderer(),
-		tea.WithoutSignalHandler(),
-		tea.WithWindowSize(80, 24),
-	)
-	done := make(chan tea.Model, 1)
-	go func() {
-		final, _ := prog.Run()
-		done <- final
-	}()
-	prog.Quit()
-
-	select {
-	case final := <-done:
-		model, ok := final.(*tui.Model)
-		if !ok {
-			t.Fatalf("final model type = %T, want *tui.Model", final)
-		}
-		sized, _ := model.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
-		model, ok = sized.(*tui.Model)
-		if !ok {
-			t.Fatalf("sized model type = %T, want *tui.Model", sized)
-		}
-		if got := model.View().Content; !strings.Contains(got, "sandbox bypassed by --set sandbox.enabled=false") {
-			t.Fatalf("TUI view does not name --set as the sandbox bypass source:\n%s", got)
-		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("TUI program did not exit after Quit")
 	}
 }

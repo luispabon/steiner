@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"os"
 	"runtime"
-	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -19,7 +18,6 @@ import (
 	"github.com/luispabon/steiner/internal/diagnostics"
 	"github.com/luispabon/steiner/internal/interactive"
 	"github.com/luispabon/steiner/internal/modelcatalog"
-	"github.com/luispabon/steiner/internal/notify"
 	"github.com/luispabon/steiner/internal/oneshot"
 	"github.com/luispabon/steiner/internal/output"
 	"github.com/luispabon/steiner/internal/prompt"
@@ -27,9 +25,7 @@ import (
 	"github.com/luispabon/steiner/internal/quota"
 	"github.com/luispabon/steiner/internal/sandbox"
 	"github.com/luispabon/steiner/internal/skill"
-	"github.com/luispabon/steiner/internal/tool"
 	"github.com/luispabon/steiner/internal/tui"
-	"github.com/luispabon/steiner/internal/update"
 )
 
 type delegationCanceller struct {
@@ -311,32 +307,6 @@ func startModelCatalogRefresh(ctx context.Context, rt cliRuntime, sess *interact
 	}()
 }
 
-func startupTUIModelConfig(cfg config.Config) (tui.Config, config.ModelConfig) {
-	activeModel := config.SelectedModelRef(cfg.Models.Effective)
-	return tui.Config{Model: activeModel, CurrentModelAlias: activeModel}, interactive.SelectedModelConfig(cfg)
-}
-
-// excludePatternDevLogWarnings formats the malformed paths.exclude_patterns
-// entries for the TUI developer error log. Positions are one-based and reasons
-// are the fixed strings from internal/tool, so no configured pattern text
-// appears; reports are capped and the overflow becomes a count. The warnings go
-// only to the error log: they are not emitted as events, so they never reach
-// the conversation, stdout, or a tool result.
-func excludePatternDevLogWarnings(patterns []string) []string {
-	invalid, total := tool.InvalidWorkspaceExcludePatterns(patterns)
-	if total == 0 {
-		return nil
-	}
-	warnings := make([]string, 0, len(invalid)+1)
-	for _, entry := range invalid {
-		warnings = append(warnings, fmt.Sprintf("paths.exclude_patterns entry %d: %s; the entry is ignored", entry.Index+1, entry.Reason))
-	}
-	if remaining := total - len(invalid); remaining > 0 {
-		warnings = append(warnings, fmt.Sprintf("paths.exclude_patterns: %d more invalid entries not listed", remaining))
-	}
-	return warnings
-}
-
 // primeQuota registers the configured quota accounts and loads the quota store.
 // Load reads the store here, so store I/O stays out of the TUI's Update and
 // View. quotaService may be nil.
@@ -359,7 +329,16 @@ func quotaTUIConfig(rt cliRuntime) (*quota.Service, time.Duration) {
 
 func buildInteractiveApp(cmd *cobra.Command, flags *cliFlags, rt cliRuntime, sess *interactive.Session) (*tui.App, error) {
 	primeQuota(rt)
-	startupCfg, selected := startupTUIModelConfig(rt.cfg)
+	tuiCfg, err := tui.BuildAppConfig(buildInteractiveAppConfigParams(cmd, flags, rt, sess))
+	if err != nil {
+		return nil, err
+	}
+	return tui.NewApp(tuiCfg)
+}
+
+// buildInteractiveAppConfigParams projects the CLI runtime and session into the
+// values and callbacks tui.BuildAppConfig needs to assemble the TUI config.
+func buildInteractiveAppConfigParams(cmd *cobra.Command, flags *cliFlags, rt cliRuntime, sess *interactive.Session) tui.AppConfigParams {
 	entries := []tui.ModelEntry(nil)
 	updates := rt.modelEntriesUpdates
 	if updates == nil {
@@ -368,121 +347,47 @@ func buildInteractiveApp(cmd *cobra.Command, flags *cliFlags, rt cliRuntime, ses
 	if rt.modelCatalog != nil {
 		entries = modelEntriesFromChoices(rt.modelCatalog.Choices(modelcatalog.CatalogConfigCopy(&rt.cfg), sess.CurrentModelAlias()))
 	}
-	selectedProviderBaseURL := ""
-	selectedProviderName := ""
-	if p, ok := rt.cfg.Providers[selected.Provider]; ok {
-		selectedProviderBaseURL = p.BaseURL
-		selectedProviderName = selected.Provider
+	params := tui.AppConfigParams{
+		Config:               rt.cfg,
+		ModelEntries:         entries,
+		ModelEntriesUpdates:  updates,
+		InitialMode:          string(sess.Mode()),
+		OrchestrationLevel:   string(sess.OrchestrationLevel()),
+		HomeDir:              rt.homeDir,
+		WorkingDir:           rt.workDir,
+		Version:              version,
+		Channel:              channel,
+		SkillNames:           rt.skillNames,
+		SkillDescriptions:    rt.skillDescriptions,
+		SkillSources:         rt.skillSources,
+		Controller:           sess,
+		SteerQueue:           sess.ActiveRunController().SteerQueue(),
+		SandboxStatus:        rt.sandboxStatus,
+		SandboxDetail:        rt.sandboxDetail,
+		SandboxActiveNotice:  activeSandboxNotice(runtime.GOOS, rt.cfg.Permissions.Docker, rt.sandboxStatus),
+		ConfigWarnings:       rt.configWarnings,
+		WorktreeCleanup:      rt.worktreeCleanup,
+		Recorder:             rt.usageRecorder,
+		ImageStore:           rt.imageStore,
+		VisionCapabilities:   rt.visionCapabilities,
+		OneshotRunnerFactory: newOneshotRunnerFactoryBuilder(cmd, flags, rt.projectRoot, sess.EventSink(), sess.CurrentEffective, sess.OrchestrationLevel, sess.ActiveRunController().SteerQueue()),
+		SessionResetCleanup:  func() { resetSandboxTmp(rt.events, rt.sandbox) },
+		ResolveModel:         rt.resolveModel,
+		PollLSPStates:        func() []tui.LSPServerStatus { return lspTUIStates(rt.cfg, rt.lspManager) },
 	}
-	projection := interactive.BuildModelProjection(rt.cfg)
-	tuiCfg := tui.Config{
-		Model:               startupCfg.Model,
-		Entries:             entries,
-		ModelEntriesUpdates: updates,
-		ModelNames:          projection.AliasNames,
-		ModelBackendAlias:   projection.BackendAliases,
-		ModelContexts:       projection.ContextSizes,
-		ModelBaseURLs:       projection.BaseURLs,
-		ModelProviderNames:  projection.ProviderNames,
-		CurrentModelAlias:   startupCfg.CurrentModelAlias,
-		ProfileName:         rt.cfg.Models.Effective.ProfileName,
-		ProfileNames:        interactive.SortedProfileNames(rt.cfg.Models.Profiles),
-		ProfilePreviews:     interactive.BuildProfilePreviews(rt.cfg.Models.Profiles),
-		InitialMode:         string(sess.Mode()),
-		ProviderBaseURL:     selectedProviderBaseURL,
-		ProviderName:        selectedProviderName,
-		HomeDir:             rt.homeDir,
-		WorkingDir:          rt.workDir,
-		MaxTurns:            0,
-		Version:             version,
-		SkillNames:          rt.skillNames,
-		SkillDescriptions:   rt.skillDescriptions,
-		SkillSources:        rt.skillSources,
-		Controller:          sess,
-		SteerQueue:          sess.ActiveRunController().SteerQueue(),
-		SandboxStatus:       rt.sandboxStatus,
-		SandboxDetail:       rt.sandboxDetail,
-		SandboxActiveNotice: activeSandboxNotice(runtime.GOOS, rt.cfg.Permissions.Docker, rt.sandboxStatus),
-		SandboxDisabledBy:   rt.cfg.Sandbox.DisabledBy,
-		ConfigWarnings:      rt.configWarnings,
-		DevLogWarnings:      excludePatternDevLogWarnings(rt.cfg.Paths.ExcludePatterns),
-		WorktreeCleanup:     rt.worktreeCleanup,
-		SubAgentsEnabled:    rt.cfg.SubAgent.Enabled,
-		OrchestrationLevel:  string(sess.OrchestrationLevel()),
-	}
+	params.MCPEnabled, params.MCPServers, params.MCPToolOrigins = mcpTUIState(rt.cfg, rt.mcpManager, rt.registry)
 	if rt.sessionStore != nil {
-		tuiCfg.SessionStore = rt.sessionStore
+		params.SessionStore = rt.sessionStore
 	}
-	tuiCfg.MCPEnabled, tuiCfg.MCPServers, tuiCfg.MCPToolOrigins = mcpTUIState(rt.cfg, rt.mcpManager, rt.registry)
-	tuiCfg.LSPEnabled = rt.cfg.LSP.Enabled
-	tuiCfg.PollLSPStatesFunc = func() []tui.LSPServerStatus {
-		return lspTUIStates(rt.cfg, rt.lspManager)
-	}
-	tuiCfg.Recorder = rt.usageRecorder
-	tuiCfg.Quota, tuiCfg.QuotaRefreshInterval = quotaTUIConfig(rt)
 	if rt.diagnostics.Enabled(diagnostics.KindTUI) {
-		tuiCfg.FrameStats = rt.diagnostics
+		params.FrameStats = rt.diagnostics
 	}
 	if rt.diagnostics != nil {
-		tuiCfg.Diagnostics = rt.diagnostics
+		params.Diagnostics = rt.diagnostics
 	}
-	tuiCfg.ImageStore = rt.imageStore
-	tuiCfg.VisionCapabilities = rt.visionCapabilities
-	tuiCfg.OneshotRunnerFactory = newOneshotRunnerFactoryBuilder(cmd, flags, rt.projectRoot, sess.EventSink(), sess.CurrentEffective, sess.OrchestrationLevel, sess.ActiveRunController().SteerQueue())
-	tuiCfg.Notifier = notify.New(notify.Options{
-		Enabled:  rt.cfg.DesktopNotifications.Enabled,
-		Duration: time.Duration(rt.cfg.DesktopNotifications.Duration) * time.Second,
-		AppName:  "steiner",
-	})
-	tuiCfg.SessionResetCleanup = func() {
-		resetSandboxTmp(rt.events, rt.sandbox)
-	}
-	tuiCfg.ResolveReasoningFunc = func() (map[string]provider.ReasoningCapabilities, map[string]string) {
-		if len(rt.cfg.Models.Definitions) == 0 {
-			return nil, nil
-		}
-		aliases := make([]string, 0, len(rt.cfg.Models.Definitions))
-		for alias := range rt.cfg.Models.Definitions {
-			aliases = append(aliases, alias)
-		}
-		sort.Strings(aliases)
-		caps := make(map[string]provider.ReasoningCapabilities)
-		efforts := make(map[string]string)
-		for _, alias := range aliases {
-			rm, err := rt.resolveModel(alias)
-			if err != nil {
-				continue
-			}
-			caps[alias] = rm.Reasoning
-			efforts[alias] = rm.ReasoningConfiguredEffort
-		}
-		return caps, efforts
-	}
-	tuiCfg.ResolveReasoningForAliasFunc = func(alias string) (provider.ReasoningCapabilities, string) {
-		rm, err := rt.resolveModel(alias)
-		if err != nil {
-			return provider.ReasoningCapabilities{}, ""
-		}
-		return rm.Reasoning, rm.ReasoningEffectiveEffort
-	}
-	if rt.cfg.UpdateCheck.Enabled {
-		tuiCfg.CheckUpdateFunc = func() (latestVersion string, needsUpdate bool) {
-			interval := time.Duration(rt.cfg.UpdateCheck.IntervalHours) * time.Hour
-			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-			defer cancel()
-			latest, needs, err := update.CheckCached(ctx, update.DefaultCachePath(), interval, version, "luispabon", "steiner", os.Getenv("STEINER_GITHUB_TOKEN"), channel)
-			if err != nil {
-				return "", false
-			}
-			return latest, needs
-		}
-	}
-	tuiCfg.FetchReleaseNotesFunc, tuiCfg.AutoReleaseNotes = releaseNotesTUIConfig(version, channel, flags.resume != "", time.Now())
-	app, err := tui.NewApp(tuiCfg)
-	if err != nil {
-		return nil, err
-	}
-	return app, nil
+	params.Quota, params.QuotaRefreshInterval = quotaTUIConfig(rt)
+	params.FetchReleaseNotesFunc, params.AutoReleaseNotes = releaseNotesTUIConfig(version, channel, flags.resume != "", time.Now())
+	return params
 }
 
 // newOneshotRunnerFactoryBuilder returns a builder that binds a oneshot phase
