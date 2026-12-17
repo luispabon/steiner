@@ -11,6 +11,7 @@ import (
 	"github.com/luispabon/steiner/internal/output"
 )
 
+// applyConversationStateUnstampedEvent applies an unstamped (Epoch 0) conversation state event.
 func applyConversationStateUnstampedEvent(t *testing.T, m *Model, state string, held bool, pending int, budget bool) {
 	t.Helper()
 	m.applyEvent(output.NewConversationStateEvent(state, held, pending, budget))
@@ -44,6 +45,7 @@ func TestApplyConversationStateEventPayload(t *testing.T) {
 	}
 }
 
+// applyConversationStateEpochEvent applies a conversation state event stamped with epoch.
 func applyConversationStateEpochEvent(t *testing.T, m *Model, state string, held bool, pending int, budget bool, epoch uint64) {
 	t.Helper()
 	event := output.NewConversationStateEvent(state, held, pending, budget)

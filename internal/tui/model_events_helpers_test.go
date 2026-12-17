@@ -185,8 +185,10 @@ func TestCancelSupersededWorkflowHandoffContract(t *testing.T) {
 		wantCancelled bool
 	}{
 		{name: "agent scoped stop is ignored", event: output.WithAgentScope(output.NewStopReasonEvent(1, "complete", nil), "child-1")},
+		{name: "agent scoped stop is ignored for a waiting settlement", event: output.WithAgentScope(output.NewStopReasonEvent(1, "complete", nil), "child-1"), waiting: true},
 		{name: "non stop event is ignored", event: output.NewAssistantChunkEventWithSource(1, "chunk", output.ChunkSourceAssistant)},
 		{name: "handoff stop keeps the settlement", event: output.NewStopReasonEvent(1, "workflow_handoff", nil)},
+		{name: "handoff stop keeps a waiting settlement", event: output.NewStopReasonEvent(1, "workflow_handoff", nil), waiting: true},
 		{name: "other stop cancels the settlement", event: output.NewStopReasonEvent(1, "cancelled", nil), wantCancelled: true},
 		{name: "stop with unexpected payload cancels", event: output.Event{Type: output.EventTypeStopReason, Payload: output.ConversationStateEvent{}}, wantCancelled: true},
 		{name: "other stop cancels a waiting settlement and keeps it attached", event: output.NewStopReasonEvent(1, "cancelled", nil), waiting: true, wantCancelled: true},
@@ -228,6 +230,7 @@ func TestApplyPayloadEventDoneContract(t *testing.T) {
 		wantDone    bool
 		wantCmd     bool
 		wantHandoff bool
+		check       func(t *testing.T, m *Model)
 	}{
 		{name: "history loaded returns done without command", event: output.NewHistoryLoadedEvent([]string{"first"}), wantDone: true},
 		{name: "workflow handoff request returns done without command", event: output.NewWorkflowHandoffRequestedEvent("build", "build", "", ""), wantDone: true, wantHandoff: true},
@@ -238,6 +241,27 @@ func TestApplyPayloadEventDoneContract(t *testing.T) {
 		{name: "phase transition starting returns done with command", event: output.NewPhaseTransitionEvent(output.PhaseTransitionEventParams{
 			RunID: "run-1", From: "plan", To: "build", Status: "starting",
 		}), wantDone: true, wantCmd: true},
+		{
+			name:     "activity payload is consumed before the switch",
+			event:    output.NewModelCallStartedEvent(1, "model", 0),
+			wantDone: false,
+			check: func(t *testing.T, m *Model) {
+				if m.activity.label != "waiting" {
+					t.Errorf("activity label = %q, want waiting: pre-switch activity helper did not run", m.activity.label)
+				}
+			},
+		},
+		{
+			name:     "diagnostic payload is consumed before the switch",
+			event:    output.NewProviderDiagnosticEvent(output.ProviderDiagnosticEvent{Kind: output.DiagnosticKindRetry, Message: "retrying", Attempt: 2, MaxAttempts: 5}),
+			wantDone: false,
+			check: func(t *testing.T, m *Model) {
+				if want := retryLabel(2, 5); m.activity.retry != want {
+					t.Errorf("activity retry = %q, want %q: pre-switch diagnostic helper did not run", m.activity.retry, want)
+				}
+			},
+		},
+		{name: "unrelated payload falls through the switch", event: output.NewUserInputEvent("hello", "interactive", nil), wantDone: false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -257,6 +281,9 @@ func TestApplyPayloadEventDoneContract(t *testing.T) {
 			}
 			if m.workflowHandoff.IsOpen() != tc.wantHandoff {
 				t.Errorf("workflowHandoff open = %t, want %t", m.workflowHandoff.IsOpen(), tc.wantHandoff)
+			}
+			if tc.check != nil {
+				tc.check(t, m)
 			}
 		})
 	}

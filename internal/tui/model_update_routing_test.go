@@ -80,6 +80,9 @@ func TestUpdateRoutesQuotaRefreshDoneMsg(t *testing.T) {
 		m := newModel(Config{}, nil)
 		m = updateModel(t, m, tea.WindowSizeMsg{Width: 80, Height: 24})
 		m.usageOverlay.inFlight = 1
+		// Mark the blink ticker running so ensureComposerBlinking cannot add a
+		// blink command to the routes under test.
+		m.composerBlinking = true
 
 		m, cmd := updateModelCmds(t, m, quotaRefreshDoneMsg{})
 
@@ -98,6 +101,9 @@ func TestUpdateRoutesQuotaRefreshDoneMsg(t *testing.T) {
 		if !m.usageOverlay.IsOpen() || m.usageOverlay.inFlight != 1 {
 			t.Fatalf("setup: overlay open=%v inFlight=%d, want open with one refresh", m.usageOverlay.IsOpen(), m.usageOverlay.inFlight)
 		}
+		// Mark the blink ticker running so ensureComposerBlinking cannot add a
+		// blink command to the routes under test.
+		m.composerBlinking = true
 
 		m, cmd := updateModelCmds(t, m, quotaRefreshDoneMsg{})
 
@@ -144,6 +150,8 @@ func TestUpdateRoutesJumpFlashTickMsg(t *testing.T) {
 	if m.jumpFlashLeft != left-1 {
 		t.Errorf("jumpFlashLeft = %d, want %d", m.jumpFlashLeft, left-1)
 	}
+	// The re-armed tick is a tea.Tick closure that blocks for jumpFlashInterval,
+	// so this asserts only that a command was returned without executing it.
 	if cmd == nil {
 		t.Fatal("jumpFlashTickMsg returned nil cmd, want a re-armed tick")
 	}
