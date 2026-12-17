@@ -58,12 +58,16 @@ func (c *connection) Prompt(ctx context.Context, params sdk.PromptRequest) (sdk.
 
 // resolvePromptBootstrapFailure resolves a prompt whose host bootstrap failed.
 // A result the controller already published takes precedence over the bootstrap
-// error. dropEntry then releases the entry: it resolves a queued entry cancelled
-// and runs the owner cancel path, which resolves an owner only when it was
-// never submitted or withdraw returns true. Only a cancellation bootstrap error
-// polls for a synthesized cancelled result, because the SDK can cancel the
-// request context before its Cancel handler reaches the controller; a denied or
-// failed bootstrap returns ensureErr unchanged.
+// error. dropEntry then releases the entry with different outcomes: a queued
+// entry is resolved cancelled, and an owner runs cancelOwnerLocked, which
+// resolves the entry when it was never submitted or withdraw returned true,
+// hands an acknowledged owner to trySettleLocked, and leaves an owner whose
+// withdrawal failed unresolved. dropEntry itself does nothing when the
+// controller is closing, the entry already resolved, or the owner is already
+// marked cancelled. Only a cancellation bootstrap error polls for a synthesized
+// cancelled result, because the SDK can cancel the request context before its
+// Cancel handler reaches the controller; a denied or failed bootstrap returns
+// ensureErr unchanged.
 func resolvePromptBootstrapFailure(ctx context.Context, proto *sessionProtocol, entry *ownershipEntry, ensureErr error) (sdk.PromptResponse, error) {
 	res, resolved := pollEntryResult(entry)
 	proto.own.dropEntry(entry)

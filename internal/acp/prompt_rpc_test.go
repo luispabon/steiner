@@ -92,15 +92,15 @@ func TestResolvePromptBootstrapFailurePrecedence(t *testing.T) {
 		assertOwnershipActions(t, rec, "submit:"+entry.id, "withdraw:"+entry.id, "interrupt")
 	})
 
-	t.Run("generic bootstrap error is not masked by a cancelled entry", func(t *testing.T) {
+	t.Run("generic bootstrap error is returned regardless of dropEntry outcome", func(t *testing.T) {
 		denied := errors.New("denied")
 		tests := []struct {
 			name         string
 			deferred     bool
 			wantResolved bool
 		}{
-			{name: "queued entry", deferred: true, wantResolved: true},
-			{name: "unwithdrawn owner", wantResolved: false},
+			{name: "queued entry resolves cancelled", deferred: true, wantResolved: true},
+			{name: "unwithdrawn owner stays pending", wantResolved: false},
 		}
 		for _, tt := range tests {
 			t.Run(tt.name, func(t *testing.T) {
@@ -140,7 +140,9 @@ func TestAwaitPromptSettlementContextCancelledDropsQueuedEntry(t *testing.T) {
 
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	res := awaitPromptSettlement(ctx, proto, entry)
+	settled := make(chan promptResult, 1)
+	go func() { settled <- awaitPromptSettlement(ctx, proto, entry) }()
+	res := awaitPromptValue(t, settled, "queued entry settlement")
 	if res.err != nil {
 		t.Fatalf("awaitPromptSettlement() error = %v, want cancelled outcome", res.err)
 	}
@@ -148,4 +150,42 @@ func TestAwaitPromptSettlementContextCancelledDropsQueuedEntry(t *testing.T) {
 		t.Errorf("awaitPromptSettlement() outcome = %q, want %q", res.outcome, outcomeCancelled)
 	}
 	assertOwnershipActions(t, rec)
+}
+
+func TestAwaitPromptSettlementContextCancelledWaitsForOwnerSettlement(t *testing.T) {
+	withdrawn := make(chan struct{})
+	rec := &ownershipRecorder{}
+	cfg := rec.config()
+	cfg.withdraw = func(id string) bool {
+		result := rec.withdrawAction(id)
+		close(withdrawn)
+		return result
+	}
+	ctrl := newPromptOwnership(cfg)
+	proto := &sessionProtocol{own: ctrl}
+	entry := ctrl.admit(context.Background(), rec.submitAction, rec.steerAction)
+	rec.setWithdrawResult(false)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	settled := make(chan promptResult, 1)
+	go func() { settled <- awaitPromptSettlement(ctx, proto, entry) }()
+	awaitPromptValue(t, withdrawn, "owner withdraw on context cancel")
+	assertOwnershipPending(t, entry)
+	select {
+	case res := <-settled:
+		t.Fatalf("awaitPromptSettlement() returned before controller settlement: outcome=%q err=%v", res.outcome, res.err)
+	default:
+	}
+
+	observeOwnershipUserInput(ctrl, entry.id)
+	observeOwnershipState(ctrl, "idle", false, 0)
+	res := awaitPromptValue(t, settled, "owner settlement after controller resolves entry")
+	if res.err != nil {
+		t.Fatalf("awaitPromptSettlement() error = %v, want cancelled outcome", res.err)
+	}
+	if res.outcome != outcomeCancelled {
+		t.Errorf("awaitPromptSettlement() outcome = %q, want %q", res.outcome, outcomeCancelled)
+	}
+	assertOwnershipActions(t, rec, "submit:"+entry.id, "withdraw:"+entry.id, "interrupt")
 }

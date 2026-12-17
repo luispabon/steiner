@@ -875,8 +875,18 @@ func TestPromptEnsurePromptProtocolSinkFailure(t *testing.T) {
 	conn := &connection{server: NewServer(ServerOptions{}), client: newPromptTestClient()}
 	sess := &acpSession{id: ""}
 	proto, err := sess.ensurePromptProtocol(conn)
-	if err == nil || !strings.Contains(err.Error(), "create session update sink") || !strings.Contains(err.Error(), "session id is required") {
+	if err == nil {
+		t.Fatal("ensurePromptProtocol() error = nil, want wrapped sink session id error")
+	}
+	if !strings.Contains(err.Error(), "create session update sink") || !strings.Contains(err.Error(), "session id is required") {
 		t.Fatalf("ensurePromptProtocol() error = %v, want wrapped sink session id error", err)
+	}
+	inner := errors.Unwrap(err)
+	if inner == nil {
+		t.Fatalf("ensurePromptProtocol() error = %v, want wrapped inner error", err)
+	}
+	if !strings.Contains(inner.Error(), "session id is required") {
+		t.Errorf("ensurePromptProtocol() inner error = %v, want update sink session id error", inner)
 	}
 	if proto != nil {
 		t.Errorf("ensurePromptProtocol() protocol = %+v, want nil", proto)
