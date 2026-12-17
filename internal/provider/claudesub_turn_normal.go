@@ -22,28 +22,9 @@ import (
 // with its error, so the caller keeps the partial it already streamed and the
 // next request resumes the stored checkpoint.
 func claudeSubNormalTurn(ctx context.Context, pool *ClaudeSubscriptionPool, req ChatRequest, key string, spec claudeSubStartSpec, emit func(ChatChunk) error) error {
-	fingerprint, err := claudeSubFingerprint(spec.SystemPrompt, spec.Tools)
+	a, err := claudeSubBuildAttachInput(ctx, req, key, spec)
 	if err != nil {
 		return err
-	}
-	a := claudeSubAttach{key: key, spec: spec, fingerprint: fingerprint, msgs: claudeSubMessages(req.Messages)}
-	a.stored, a.hasState = claudeSubParseState(req.BackendState)
-	a.partial = -1
-	var restoreReason string
-	a.resume, a.restorable, restoreReason, err = claudeSubRestoreFor(a.msgs, a.stored, a.hasState, key, fingerprint)
-	if err != nil {
-		return err
-	}
-	a.restoreReason = restoreReason
-	if a.hasState {
-		// A stopped turn leaves its kept partial in the request suffix, after the
-		// stored checkpoint the stopped delivery was meant to extend.
-		if partial, ok := claudeSubInterruptedTail(a.msgs, a.stored.SyncEntries); ok {
-			a.partial = partial
-		}
-	}
-	if !a.restorable {
-		claudeSubMetricsFrom(ctx).noteReseed(restoreReason)
 	}
 	// warned records that an attempt of this call already reported a recovery
 	// warning, so a retry never repeats it. noticeReported records that the
@@ -71,26 +52,12 @@ func claudeSubNormalTurn(ctx context.Context, pool *ClaudeSubscriptionPool, req 
 		compaction = false
 		attached, err := claudeSubAttachSession(ctx, pool, req, attempt, false, recoveries > 0)
 		if err != nil {
-			if recoveries > 0 && errors.Is(err, errClaudeSubRetryNeedsReseed) {
-				return recoveryErr
-			}
-			return err
+			return claudeSubAttachFailure(err, recoveries, recoveryErr)
 		}
 		s := attached.session
 		if pendingAction != claudeSubRetryNone {
-			// The retry forked the stored checkpoint, so it is reported now: the
-			// action in the call diagnostics, the log line, and the notice that
-			// tells the caller a retry is running. An attach that refused fork-only
-			// recovery returned above, so nothing here claims a retry it did not do.
-			metrics := claudeSubMetricsFrom(ctx)
-			metrics.noteRecovery(claudeSubActionLabel(pendingAction))
-			claudeSubLogRecovery(recoveryErr, pendingAction, recoveries)
-			if noticeErr := emit(claudeSubRecoveryNotice(recoveryErr, recoveries, pendingDelay)); noticeErr != nil {
-				// The attempt never wrote to the CLI, so the forked process stays
-				// reusable. The lease is released before the error ends the call: a
-				// held lease would block every later call on this key.
-				pool.release(s)
-				return fmt.Errorf("emit claude_subscription recovery notice: %w", noticeErr)
+			if err := claudeSubReportRetry(ctx, pool, s, emit, recoveryErr, pendingAction, recoveries, pendingDelay); err != nil {
+				return err
 			}
 			pendingAction = claudeSubRetryNone
 		}
@@ -101,30 +68,8 @@ func claudeSubNormalTurn(ctx context.Context, pool *ClaudeSubscriptionPool, req 
 		// chunk, so an attempt that produces nothing reports nothing. A reseed
 		// attempt reports the flattened replay the same way.
 		report := &claudeSubReplacementReport{pool: pool, key: key, emit: emit, flattened: attached.reseed && !attached.compactionReseed}
-		visible := false
-		// cliRetried records that the CLI retried its own API request in this
-		// attempt. Its retry budget is then spent, so a recovery would only repeat
-		// the wait.
-		cliRetried := false
-		deliver := func(chunk ChatChunk) error {
-			if claudeSubAPIRetryNotice(chunk) {
-				// A retry notice carries no output: it neither closes the pre-output
-				// recovery window nor lets the pending replacement warning stand in
-				// for output this attempt never produced.
-				cliRetried = true
-				return emit(chunk)
-			}
-			if !warned {
-				if err := report.before(); err != nil {
-					return err
-				}
-			}
-			if claudeSubVisibleChunk(chunk) {
-				visible = true
-			}
-			return emit(chunk)
-		}
-		err = claudeSubDeliverNormal(ctx, s, req, attached, deliver)
+		attemptEmit := &claudeSubAttemptEmit{emit: emit, report: report, warned: warned}
+		err = claudeSubDeliverNormal(ctx, s, req, attached, attemptEmit.emitChunk)
 		if report.emitted {
 			warned = true
 			noticeReported = noticeReported || report.replaced
@@ -139,41 +84,21 @@ func claudeSubNormalTurn(ctx context.Context, pool *ClaudeSubscriptionPool, req 
 			pool.release(s)
 			return nil
 		}
-		if errors.Is(err, errClaudeSubDecodeStream) {
-			// The process may hold stale events from the failed turn, so it is
-			// retired even after output and is never recovered inline. A teardown
-			// that cannot confirm the exit records that the next attach must reseed.
-			if !pool.retireConfirmed(key, s) {
-				pool.noteReseedKey(key)
-			}
-			pool.release(s)
-			return err
+		failure := claudeSubNormalFailure{
+			pool:       pool,
+			key:        key,
+			s:          s,
+			req:        req,
+			restorable: a.restorable,
+			emitter:    attemptEmit,
+			recoveries: recoveries,
+			err:        err,
 		}
-		action := claudeSubRetryDecision(err, claudeSubRetryFacts{
-			CallKind:   claudeSubCallKind(req),
-			ContextErr: ctx.Err(),
-			Visible:    visible,
-			CLIRetried: cliRetried,
-			Pending:    len(s.pending) > 0 || (s.host != nil && s.host.hasOpenCalls()),
-			Restorable: a.restorable,
-			Recoveries: recoveries,
-		})
-		if action == claudeSubRetryNone {
-			pool.release(s)
-			return err
-		}
-		// The failed process is replaced before any retry, so a retry never
-		// reseeds: a resume must never append to the transcript file the failed
-		// process may still hold open. A teardown that cannot confirm the exit
-		// therefore ends the call with the original failure and keeps the reseed
-		// marker, so the next user request reseeds instead of resuming a process
-		// that may still be alive.
-		if !pool.retireConfirmed(key, s) {
-			pool.noteReseedKey(key)
-			pool.release(s)
-			return err
-		}
+		action, retryErr := failure.retryAction(ctx)
 		pool.release(s)
+		if retryErr != nil {
+			return retryErr
+		}
 		recoveryErr = err
 		recoveries++
 		// Nothing is reported here: the attempt is only a retry once its attach
@@ -185,6 +110,150 @@ func claudeSubNormalTurn(ctx context.Context, pool *ClaudeSubscriptionPool, req 
 			return waitErr
 		}
 	}
+}
+
+// claudeSubAttachFailure resolves a failed attach. A retry attempt that would
+// need a reseed ends the call with the failure that scheduled the retry, so the
+// original error reaches the caller and the reseed marker stays for the next
+// user request.
+func claudeSubAttachFailure(err error, recoveries int, recoveryErr error) error {
+	if recoveries > 0 && errors.Is(err, errClaudeSubRetryNeedsReseed) {
+		return recoveryErr
+	}
+	return err
+}
+
+// claudeSubBuildAttachInput builds the attach input for one request: its
+// fingerprint, restore target, kept partial, and reseed accounting.
+func claudeSubBuildAttachInput(ctx context.Context, req ChatRequest, key string, spec claudeSubStartSpec) (claudeSubAttach, error) {
+	fingerprint, err := claudeSubFingerprint(spec.SystemPrompt, spec.Tools)
+	if err != nil {
+		return claudeSubAttach{}, err
+	}
+	a := claudeSubAttach{key: key, spec: spec, fingerprint: fingerprint, msgs: claudeSubMessages(req.Messages)}
+	a.stored, a.hasState = claudeSubParseState(req.BackendState)
+	a.partial = -1
+	var restoreReason string
+	a.resume, a.restorable, restoreReason, err = claudeSubRestoreFor(a.msgs, a.stored, a.hasState, key, fingerprint)
+	if err != nil {
+		return claudeSubAttach{}, err
+	}
+	a.restoreReason = restoreReason
+	if a.hasState {
+		// A stopped turn leaves its kept partial in the request suffix, after the
+		// stored checkpoint the stopped delivery was meant to extend.
+		if partial, ok := claudeSubInterruptedTail(a.msgs, a.stored.SyncEntries); ok {
+			a.partial = partial
+		}
+	}
+	if !a.restorable {
+		claudeSubMetricsFrom(ctx).noteReseed(restoreReason)
+	}
+	return a, nil
+}
+
+// claudeSubReportRetry reports a retry whose attach forked the stored
+// checkpoint: the action in the call diagnostics, the log line, and the notice
+// that tells the caller a retry is running. An attach that refused fork-only
+// recovery fails before this runs, so nothing here claims a retry it did not do.
+func claudeSubReportRetry(ctx context.Context, pool *ClaudeSubscriptionPool, s *claudeSubSession, emit func(ChatChunk) error, recoveryErr error, action claudeSubRetryAction, attempt int, delay time.Duration) error {
+	metrics := claudeSubMetricsFrom(ctx)
+	metrics.noteRecovery(claudeSubActionLabel(action))
+	claudeSubLogRecovery(recoveryErr, action, attempt)
+	if noticeErr := emit(claudeSubRecoveryNotice(recoveryErr, attempt, delay)); noticeErr != nil {
+		// The attempt never wrote to the CLI, so the forked process stays
+		// reusable. The lease is released before the error ends the call: a
+		// held lease would block every later call on this key.
+		pool.release(s)
+		return fmt.Errorf("emit claude_subscription recovery notice: %w", noticeErr)
+	}
+	return nil
+}
+
+// claudeSubAttemptEmit adapts one attempt's emit callback: it reports a pending
+// replacement warning before the attempt's first chunk that carries output, and
+// records whether the attempt produced visible output or spent the CLI's own API
+// retry budget.
+type claudeSubAttemptEmit struct {
+	emit       func(ChatChunk) error
+	report     *claudeSubReplacementReport
+	warned     bool
+	visible    bool
+	cliRetried bool
+}
+
+// emitChunk reports the pending replacement warning before the first chunk of
+// output, passes an api_retry notice through without closing the pre-output
+// window, and records visible output for the retry decision.
+func (e *claudeSubAttemptEmit) emitChunk(chunk ChatChunk) error {
+	if claudeSubAPIRetryNotice(chunk) {
+		// A retry notice carries no output: it neither closes the pre-output
+		// recovery window nor lets the pending replacement warning stand in
+		// for output this attempt never produced.
+		e.cliRetried = true
+		return e.emit(chunk)
+	}
+	if !e.warned {
+		if err := e.report.before(); err != nil {
+			return err
+		}
+	}
+	if claudeSubVisibleChunk(chunk) {
+		e.visible = true
+	}
+	return e.emit(chunk)
+}
+
+// claudeSubNormalFailure describes one failed delivery attempt's retry decision
+// and process retirement.
+type claudeSubNormalFailure struct {
+	pool       *ClaudeSubscriptionPool
+	key        string
+	s          *claudeSubSession
+	req        ChatRequest
+	restorable bool
+	emitter    *claudeSubAttemptEmit
+	recoveries int
+	err        error
+}
+
+// retryAction retires the failed process when the failure qualifies for a
+// retry and returns the action the next attach performs. Any other failure
+// returns the error that ends the call. The caller releases the lease after this
+// returns.
+func (f claudeSubNormalFailure) retryAction(ctx context.Context) (claudeSubRetryAction, error) {
+	if errors.Is(f.err, errClaudeSubDecodeStream) {
+		// The process may hold stale events from the failed turn, so it is
+		// retired even after output and is never recovered inline. A teardown
+		// that cannot confirm the exit records that the next attach must reseed.
+		if !f.pool.retireConfirmed(f.key, f.s) {
+			f.pool.noteReseedKey(f.key)
+		}
+		return claudeSubRetryNone, f.err
+	}
+	action := claudeSubRetryDecision(f.err, claudeSubRetryFacts{
+		CallKind:   claudeSubCallKind(f.req),
+		ContextErr: ctx.Err(),
+		Visible:    f.emitter.visible,
+		CLIRetried: f.emitter.cliRetried,
+		Pending:    len(f.s.pending) > 0 || (f.s.host != nil && f.s.host.hasOpenCalls()),
+		Restorable: f.restorable,
+		Recoveries: f.recoveries,
+	})
+	if action == claudeSubRetryNone {
+		return claudeSubRetryNone, f.err
+	}
+	// The failed process is replaced before any retry, so a retry never
+	// reseeds: a resume must never append to the transcript file the failed
+	// process may still hold open. A teardown that cannot confirm the exit
+	// therefore ends the call with the original failure and keeps the reseed
+	// marker, so the next user request reseeds instead of resuming a process
+	// that may still be alive.
+	if !f.pool.retireConfirmed(f.key, f.s) {
+		f.pool.noteReseedKey(f.key)
+		return claudeSubRetryNone, f.err
+	}
+	return action, nil
 }
 
 // claudeSubVisibleChunk reports whether chunk carries assistant output the caller
