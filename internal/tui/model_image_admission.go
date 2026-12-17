@@ -9,9 +9,8 @@ import (
 	"github.com/luispabon/steiner/internal/agent"
 )
 
-// handlePasteKey handles Ctrl-V: blocks the paste with an inline notice when
-// the current model can't view images and images cannot be routed to a vision
-// sub-agent, otherwise proceeds with the normal clipboard paste.
+// imageAdmissionDisposition describes how a blocked paste or message
+// submission was handled for the image admission notice.
 func imageAdmissionDisposition(paste bool) string {
 	if paste {
 		return "paste ignored"
@@ -36,6 +35,9 @@ func (m *Model) admissionModelAlias() string {
 	return m.primaryModel
 }
 
+// handlePasteKey handles Ctrl-V: blocks the paste with an inline notice when
+// the current model can't view images and images cannot be routed to a vision
+// sub-agent, otherwise proceeds with the normal clipboard paste.
 func (m *Model) handlePasteKey() (tea.Model, tea.Cmd) {
 	if m.blockImageSubmission(nil, true) {
 		return m, nil

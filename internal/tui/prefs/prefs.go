@@ -49,8 +49,10 @@ func configPath() (string, error) {
 	return filepath.Join(dir, "prefs.yaml"), nil
 }
 
-// Load reads prefs from ~/.config/steiner/prefs.yaml.
-// Returns DefaultPrefs() if the file is absent or unreadable.
+// Load reads prefs from ~/.config/steiner/prefs.yaml. A missing file returns
+// DefaultPrefs() with no error; any error locating, reading, parsing, or
+// validating the file returns DefaultPrefs() and the error. Background
+// colours are resolved to canonical values.
 func Load() (Prefs, error) {
 	p := DefaultPrefs()
 	path, err := configPath()

@@ -123,7 +123,7 @@ var overlayKeyHandlers = []overlayKeyHandler{
 	overlayKeyHandlerFunc{
 		match: func(m *Model) bool { return m.contextOverlay.IsOpen() },
 		apply: func(m *Model, msg tea.KeyPressMsg) tea.Cmd {
-			_ = m.handleContextOverlayKey(msg)
+			m.handleContextOverlayKey(msg)
 			return nil
 		},
 	},
