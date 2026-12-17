@@ -266,10 +266,10 @@ type ClaudeSubscriptionPool struct {
 	unresolved []claudeSubUnresolved
 
 	// cleanupErrs is the pool-owned ledger of cleanup errors discovered so far,
-	// appended under mu as cleanup jobs settle. Final close result assembly
-	// merges it under mu, so an error known before publication is always joined;
-	// one discovered afterwards stays durably owned here but cannot alter the
-	// already-published result.
+	// appended under mu as cleanup jobs settle or a session reports a late close
+	// result. Final close result assembly merges it under mu, so an error known
+	// before publication is always joined; one discovered afterwards stays
+	// durably owned here but cannot alter the already-published result.
 	cleanupErrs []error
 	// cleanupIncomplete records that a cleanup was still unsettled when a wait
 	// against the stored deadline expired. Set under mu, read at publication.

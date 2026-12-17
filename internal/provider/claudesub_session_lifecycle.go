@@ -19,22 +19,23 @@ func startClaudeSubSession(ctx context.Context, p *ClaudeSubscriptionPool, key s
 		return nil, fmt.Errorf("create claude_subscription session dir: %w", err)
 	}
 	s := &claudeSubSession{
-		pool:        p,
-		key:         key,
-		advisor:     claudeSubSessionIsAdvisor(key),
-		dir:         dir,
-		model:       spec.Model,
-		effort:      spec.Effort,
-		resume:      spec.Resume,
-		sync:        &claudeSubSync{},
-		call:        make(chan struct{}, 1),
-		gone:        make(chan struct{}),
-		lastUsed:    time.Now(),
-		removeAll:   p.removeAll,
-		closeHost:   p.closeHost,
-		removeJob:   p.newCleanupJob(),
-		hostJob:     p.newCleanupJob(),
-		teardownJob: p.newCleanupJob(),
+		pool:          p,
+		reportCleanup: p.recordCleanup,
+		key:           key,
+		advisor:       claudeSubSessionIsAdvisor(key),
+		dir:           dir,
+		model:         spec.Model,
+		effort:        spec.Effort,
+		resume:        spec.Resume,
+		sync:          &claudeSubSync{},
+		call:          make(chan struct{}, 1),
+		gone:          make(chan struct{}),
+		lastUsed:      time.Now(),
+		removeAll:     p.removeAll,
+		closeHost:     p.closeHost,
+		removeJob:     p.newCleanupJob(),
+		hostJob:       p.newCleanupJob(),
+		teardownJob:   p.newCleanupJob(),
 	}
 	s.call <- struct{}{}
 
@@ -237,9 +238,15 @@ func (s *claudeSubSession) observeEvent(ev claudeSubEvent) {
 		s.overageErr = claudeSubOverageError(ev)
 		close(s.overageAbort)
 		s.overageMu.Unlock()
-		// The overage error is already in overageErr; observeEvent has no error return,
-		// so the pool close error has no caller to report to.
-		go func() { _ = s.pool.Close() }()
+		// The overage error is already in overageErr. Close the pool in its own
+		// goroutine so the router never blocks on shutdown, then report the close
+		// result through the session's non-blocking cleanup reporter.
+		go func() {
+			err := s.pool.Close()
+			if s.reportCleanup != nil {
+				s.reportCleanup(err)
+			}
+		}()
 	})
 }
 
@@ -288,7 +295,6 @@ func (s *claudeSubSession) teardown(ctx context.Context, force bool) error {
 	if s.gone != nil {
 		close(s.gone)
 	}
-	var errs []error
 	if s.stop != nil {
 		close(s.stop)
 	}
@@ -298,17 +304,46 @@ func (s *claudeSubSession) teardown(ctx context.Context, force bool) error {
 	// Send. Doing the transport termination first keeps teardown bounded instead
 	// of waiting a whole deadline for the writer to unblock. It needs no session
 	// call lock, so a parked call is never a prerequisite to teardown.
-	if s.conn != nil {
-		var err error
-		if force {
-			err = s.conn.ForceClose(ctx)
-		} else {
-			err = s.conn.Close(ctx)
-		}
-		if err != nil {
-			errs = append(errs, err)
+	errs := s.stopSessionTransport(ctx, force)
+	errs = append(errs, s.joinSessionJobs(ctx)...)
+	s.procErr = errors.Join(errs...)
+	if s.dir != "" && s.removeAll != nil {
+		// os.RemoveAll cannot be canceled, so run the removal as a one-time async
+		// job and wait for it only up to this teardown's deadline. If the deadline
+		// expires first the removal keeps running and this reports it as incomplete
+		// instead of falsely claiming the directory is gone.
+		s.removeJob.start(func() error { return s.removeAll(s.dir) })
+		if err := s.removeJob.wait(ctx, errClaudeSubDirCleanupIncomplete); err != nil {
+			errs = append(errs, fmt.Errorf("remove claude_subscription session dir: %w", err))
 		}
 	}
+	return errors.Join(errs...)
+}
+
+// stopSessionTransport terminates the session's transport under ctx. The caller
+// runs it before joining the router and control writer: only terminating the
+// transport releases a control writer blocked in conn.Send.
+func (s *claudeSubSession) stopSessionTransport(ctx context.Context, force bool) []error {
+	if s.conn == nil {
+		return nil
+	}
+	var err error
+	if force {
+		err = s.conn.ForceClose(ctx)
+	} else {
+		err = s.conn.Close(ctx)
+	}
+	if err != nil {
+		return []error{err}
+	}
+	return nil
+}
+
+// joinSessionJobs waits under ctx for the session's router, control writer and
+// MCP host job, releasing any caller blocked on the event queue once the router
+// has stopped. The caller must have stopped the transport first.
+func (s *claudeSubSession) joinSessionJobs(ctx context.Context) []error {
+	var errs []error
 	if s.routerDone != nil && !claudeSubJoined(ctx, s.routerDone) {
 		errs = append(errs, fmt.Errorf("stop claude_subscription router: %w", ctx.Err()))
 	}
@@ -330,16 +365,5 @@ func (s *claudeSubSession) teardown(ctx context.Context, force bool) error {
 			errs = append(errs, fmt.Errorf("stop claude_subscription mcp host: %w", err))
 		}
 	}
-	s.procErr = errors.Join(errs...)
-	if s.dir != "" && s.removeAll != nil {
-		// os.RemoveAll cannot be canceled, so run the removal as a one-time async
-		// job and wait for it only up to this teardown's deadline. If the deadline
-		// expires first the removal keeps running and this reports it as incomplete
-		// instead of falsely claiming the directory is gone.
-		s.removeJob.start(func() error { return s.removeAll(s.dir) })
-		if err := s.removeJob.wait(ctx, errClaudeSubDirCleanupIncomplete); err != nil {
-			errs = append(errs, fmt.Errorf("remove claude_subscription session dir: %w", err))
-		}
-	}
-	return errors.Join(errs...)
+	return errs
 }

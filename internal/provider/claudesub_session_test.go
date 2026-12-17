@@ -372,6 +372,38 @@ func TestClaudeSubSessionOverageErrorNamesUnrecognisedStatus(t *testing.T) {
 	}
 }
 
+// TestClaudeSubSessionOverageReportsPoolCloseError proves the overage observer
+// reports the result of the pool Close it starts through the session's cleanup
+// reporter, so a close failure reaches the pool's cleanup ledger.
+func TestClaudeSubSessionOverageReportsPoolCloseError(t *testing.T) {
+	closeErr := errors.New("overage close failed")
+	pool, spawner := newClaudeSubTestPool(t, ClaudeSubscriptionPoolOptions{})
+	s, err := pool.acquire(context.Background(), "overage", claudeSubTestSpec())
+	if err != nil {
+		t.Fatalf("acquire: %v", err)
+	}
+	pool.release(s)
+	spawner.call(t, 0).Conn.closeErr = closeErr
+
+	overage := claudeSubDecodeEvents(t, "rate_limit_overage.jsonl")[0]
+	s.observeEvent(overage)
+
+	closeResult := pool.Close()
+	if !errors.Is(closeResult, closeErr) {
+		t.Fatalf("pool Close = %v, want the session close failure", closeResult)
+	}
+	claudeSubWaitFor(t, func() bool {
+		pool.mu.Lock()
+		defer pool.mu.Unlock()
+		for _, e := range pool.cleanupErrs {
+			if e == closeResult {
+				return true
+			}
+		}
+		return false
+	})
+}
+
 func TestClaudeSubSessionToolOutputBudgetEnv(t *testing.T) {
 	cases := []struct {
 		name    string

@@ -31,6 +31,19 @@ func (p *ClaudeSubscriptionPool) markCleanupIncomplete() {
 	p.mu.Unlock()
 }
 
+// recordCleanup appends a cleanup failure reported outside a cleanup job to the
+// pool's ledger under mu. It is the session cleanup reporter's write path and
+// never waits on shutdown; a result recorded after publication stays durably
+// owned without changing the immutable close result.
+func (p *ClaudeSubscriptionPool) recordCleanup(err error) {
+	if err == nil {
+		return
+	}
+	p.mu.Lock()
+	p.cleanupErrs = append(p.cleanupErrs, err)
+	p.mu.Unlock()
+}
+
 // claudeSubCleanupUncertain reports whether err leaves a cleanup's completion
 // uncertain: the resource may still be running, so the pool retains ownership
 // and reports the shutdown incomplete instead of a settled failure. A plain
@@ -124,9 +137,13 @@ func (p *ClaudeSubscriptionPool) shutdown() {
 	ctx := p.shutdownCtx
 	cancel := p.shutdownCancel
 	cliJob := p.cliJob
-	cliStarted := cliJob.started
+	if !cliJob.started {
+		cliJob = nil
+	}
 	authJob := p.authJob
-	authStarted := authJob != nil && authJob.started
+	if authJob != nil && !authJob.started {
+		authJob = nil
+	}
 	p.mu.Unlock()
 	defer cancel()
 
@@ -141,6 +158,16 @@ func (p *ClaudeSubscriptionPool) shutdown() {
 	// collected after the startups below have settled.
 	sessions, startups := p.snapshotForShutdown()
 
+	p.joinShutdownJobs(ctx, sessions, startups, cliJob, authJob)
+	p.finalizeShutdownResult(ctx)
+}
+
+// joinShutdownJobs force-closes every snapshotted session concurrently and
+// waits under ctx for every in-flight startup to settle, for the reaper to
+// stop, and for the started shared CLI and auth jobs to finish. cliJob and
+// authJob are nil when their job was not started at shutdown entry. A wait that
+// outlives ctx marks the shutdown incomplete.
+func (p *ClaudeSubscriptionPool) joinShutdownJobs(ctx context.Context, sessions []*claudeSubSession, startups []*claudeSubStartup, cliJob, authJob *claudeSubJob) {
 	var wg sync.WaitGroup
 	// join waits for done in a tracked goroutine. If the shutdown deadline expires
 	// first, the shutdown is marked incomplete.
@@ -183,20 +210,25 @@ func (p *ClaudeSubscriptionPool) shutdown() {
 	// Await the shared CLI lookup only to the same deadline. Its completion is
 	// durable, so if an injected lookup ignores cancellation the pool reports
 	// incomplete and keeps the job (and its one lookup) tracked.
-	if cliStarted {
+	if cliJob != nil {
 		join(cliJob.done)
 	}
-	if authStarted {
+	if authJob != nil {
 		join(authJob.done)
 	}
 	p.waitDeadline(ctx, &wg)
+}
 
-	// Only now, after every tracked startup has settled (or the deadline
-	// expired), collect the accumulated cleanup errors and the retained ownership
-	// under the pool mutex. A retained session's sync.Once close means forceClose
-	// only replays its cached error, so this reports the owned failure honestly
-	// instead of promising a retry; any removal job it still owns is waited only
-	// to the same deadline.
+// finalizeShutdownResult collects the retained unresolved ownership and
+// publishes the shared close result. A retained session's sync.Once close
+// means forceClose only replays its cached error, so this reports the owned
+// failure honestly instead of promising a retry; any removal job it still owns
+// is waited only to ctx's deadline. Final result assembly linearizes under the
+// pool mutex against every job completion and ownership transfer: completed
+// jobs have already recorded their errors in the ledger, a tracked job still
+// unsettled at this point makes the shutdown incomplete, and the one immutable
+// result is published and done is closed together under the same lock.
+func (p *ClaudeSubscriptionPool) finalizeShutdownResult(ctx context.Context) {
 	p.mu.Lock()
 	unresolved := make([]claudeSubUnresolved, 0, len(p.unresolved))
 	unresolved = append(unresolved, p.unresolved...)
@@ -211,11 +243,6 @@ func (p *ClaudeSubscriptionPool) shutdown() {
 		}
 	}
 
-	// Final result assembly linearizes under the pool mutex against every job
-	// completion and ownership transfer. Completed jobs have already recorded
-	// their errors in the ledger; a tracked job still unsettled at this point
-	// makes the shutdown incomplete; the one immutable result is then published
-	// and done is closed together, all under the same lock.
 	p.mu.Lock()
 	for _, j := range p.cleanupJobs {
 		select {
