@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"runtime"
 	"sort"
 	"time"
 
@@ -13,6 +14,7 @@ import (
 	"github.com/luispabon/steiner/internal/notify"
 	"github.com/luispabon/steiner/internal/provider"
 	"github.com/luispabon/steiner/internal/quota"
+	"github.com/luispabon/steiner/internal/sandbox"
 	"github.com/luispabon/steiner/internal/tool"
 	"github.com/luispabon/steiner/internal/update"
 	"github.com/luispabon/steiner/internal/usagestats"
@@ -42,10 +44,9 @@ type AppConfigParams struct {
 	SessionStore      SessionLister
 	WorktreeCleanup   *WorktreeCleanupPlan
 
-	SandboxStatus       string
-	SandboxDetail       string
-	SandboxActiveNotice string
-	ConfigWarnings      []string
+	SandboxStatus  string
+	SandboxDetail  string
+	ConfigWarnings []string
 
 	MCPEnabled     bool
 	MCPServers     []MCPServerStatus
@@ -53,13 +54,12 @@ type AppConfigParams struct {
 	// PollLSPStates supplies the live LSP snapshot for each ticker frame.
 	PollLSPStates func() []LSPServerStatus
 
-	Recorder             *usagestats.Recorder
-	Quota                *quota.Service
-	QuotaRefreshInterval time.Duration
-	FrameStats           FrameStatsSink
-	Diagnostics          DiagnosticsSink
-	ImageStore           *agent.ImageStore
-	VisionCapabilities   *agent.VisionCapabilities
+	Recorder           *usagestats.Recorder
+	Quota              *quota.Service
+	FrameStats         FrameStatsSink
+	Diagnostics        DiagnosticsSink
+	ImageStore         *agent.ImageStore
+	VisionCapabilities *agent.VisionCapabilities
 
 	OneshotRunnerFactory OneshotRunnerFactoryBuilder
 	SessionResetCleanup  func()
@@ -71,7 +71,8 @@ type AppConfigParams struct {
 }
 
 // BuildAppConfig derives the TUI startup Config from the runtime values and
-// callbacks in p.
+// callbacks in p. It returns a nil error; the error result is reserved for
+// callers that expect a fallible build.
 func BuildAppConfig(p AppConfigParams) (Config, error) {
 	cfg := p.Config
 	startupCfg, selected := startupTUIModelConfig(cfg)
@@ -108,7 +109,7 @@ func BuildAppConfig(p AppConfigParams) (Config, error) {
 		SteerQueue:           p.SteerQueue,
 		SandboxStatus:        p.SandboxStatus,
 		SandboxDetail:        p.SandboxDetail,
-		SandboxActiveNotice:  p.SandboxActiveNotice,
+		SandboxActiveNotice:  sandbox.ActiveStatusNotice(runtime.GOOS, cfg.Permissions.Docker, p.SandboxStatus),
 		SandboxDisabledBy:    cfg.Sandbox.DisabledBy,
 		ConfigWarnings:       p.ConfigWarnings,
 		DevLogWarnings:       excludePatternDevLogWarnings(cfg.Paths.ExcludePatterns),
@@ -122,7 +123,7 @@ func BuildAppConfig(p AppConfigParams) (Config, error) {
 		PollLSPStatesFunc:    p.PollLSPStates,
 		Recorder:             p.Recorder,
 		Quota:                p.Quota,
-		QuotaRefreshInterval: p.QuotaRefreshInterval,
+		QuotaRefreshInterval: time.Duration(cfg.TUI.QuotaRefreshInterval.Duration()),
 		FrameStats:           p.FrameStats,
 		Diagnostics:          p.Diagnostics,
 		ImageStore:           p.ImageStore,
@@ -142,6 +143,9 @@ func BuildAppConfig(p AppConfigParams) (Config, error) {
 		if len(cfg.Models.Definitions) == 0 {
 			return nil, nil
 		}
+		if p.ResolveModel == nil {
+			return nil, map[string]string{}
+		}
 		aliases := make([]string, 0, len(cfg.Models.Definitions))
 		for alias := range cfg.Models.Definitions {
 			aliases = append(aliases, alias)
@@ -160,6 +164,9 @@ func BuildAppConfig(p AppConfigParams) (Config, error) {
 		return caps, efforts
 	}
 	tuiCfg.ResolveReasoningForAliasFunc = func(alias string) (provider.ReasoningCapabilities, string) {
+		if p.ResolveModel == nil {
+			return provider.ReasoningCapabilities{}, ""
+		}
 		rm, err := p.ResolveModel(alias)
 		if err != nil {
 			return provider.ReasoningCapabilities{}, ""

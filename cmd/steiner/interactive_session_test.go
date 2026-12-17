@@ -22,11 +22,13 @@ import (
 	"github.com/luispabon/steiner/internal/agent"
 	"github.com/luispabon/steiner/internal/config"
 	"github.com/luispabon/steiner/internal/delegation"
+	"github.com/luispabon/steiner/internal/diagnostics"
 	"github.com/luispabon/steiner/internal/interactive"
 	"github.com/luispabon/steiner/internal/mcp"
 	"github.com/luispabon/steiner/internal/oneshot"
 	"github.com/luispabon/steiner/internal/output"
 	"github.com/luispabon/steiner/internal/provider"
+	"github.com/luispabon/steiner/internal/quota"
 	"github.com/luispabon/steiner/internal/sandbox"
 	"github.com/luispabon/steiner/internal/session"
 	"github.com/luispabon/steiner/internal/tool"
@@ -73,8 +75,8 @@ func TestNewOneshotRunnerFactoryBuilderRetainsLiveEffectiveCallback(t *testing.T
 }
 
 // TestBuildInteractiveAppConfigParamsProjectsRuntime pins the CLI-to-TUI param
-// projection: the runtime config, warnings, session state, and the nil guards
-// for the optional session store and diagnostics sinks.
+// projection: the runtime config, warnings, session state, quota service, and
+// the nil and non-nil diagnostics sink paths.
 func TestBuildInteractiveAppConfigParamsProjectsRuntime(t *testing.T) {
 	sess, err := interactive.NewSession(interactive.Dependencies{})
 	if err != nil {
@@ -83,6 +85,8 @@ func TestBuildInteractiveAppConfigParamsProjectsRuntime(t *testing.T) {
 	cfg := testRuntimeConfig("test-model")
 	cfg.Sandbox.Enabled = false
 	cfg.Sandbox.DisabledBy = config.SandboxDisabledByCLISet
+	quotaSvc := quota.NewService(quota.ServiceOptions{})
+	t.Cleanup(quotaSvc.Close)
 	rt := cliRuntime{
 		cfg:            cfg,
 		registry:       tool.NewRegistry(),
@@ -90,6 +94,7 @@ func TestBuildInteractiveAppConfigParamsProjectsRuntime(t *testing.T) {
 		homeDir:        t.TempDir(),
 		sandboxStatus:  "bypassed",
 		configWarnings: []string{"config warning"},
+		quotaService:   quotaSvc,
 	}
 	cmd := &cobra.Command{}
 	cmd.SetContext(context.Background())
@@ -106,6 +111,9 @@ func TestBuildInteractiveAppConfigParamsProjectsRuntime(t *testing.T) {
 	}
 	if params.Controller != sess || params.InitialMode != string(sess.Mode()) {
 		t.Fatal("controller and mode not projected from the session")
+	}
+	if params.Quota != quotaSvc {
+		t.Fatalf("Quota = %v, want runtime quota service %v", params.Quota, quotaSvc)
 	}
 	if params.ModelEntriesUpdates == nil {
 		t.Fatal("ModelEntriesUpdates = nil, want channel")
@@ -124,6 +132,19 @@ func TestBuildInteractiveAppConfigParamsProjectsRuntime(t *testing.T) {
 	params = buildInteractiveAppConfigParams(cmd, &cliFlags{}, rt, sess)
 	if params.SessionStore != store {
 		t.Fatalf("SessionStore = %#v, want runtime store", params.SessionStore)
+	}
+	writer, err := diagnostics.New(diagnostics.Options{
+		Dir:     t.TempDir(),
+		Streams: diagnostics.Streams{TUI: true},
+	})
+	if err != nil {
+		t.Fatalf("diagnostics.New: %v", err)
+	}
+	t.Cleanup(func() { _ = writer.Close() })
+	rt.diagnostics = writer
+	params = buildInteractiveAppConfigParams(cmd, &cliFlags{}, rt, sess)
+	if params.Diagnostics != writer || params.FrameStats != writer {
+		t.Fatalf("diagnostics = %v, frame stats = %v, want writer %v", params.Diagnostics, params.FrameStats, writer)
 	}
 }
 

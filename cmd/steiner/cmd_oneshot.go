@@ -298,7 +298,7 @@ func runOneshotTask(cmd *cobra.Command, flags *cliFlags, task string) error {
 		SessionStore:        rt.sessionStore,
 		SandboxStatus:       rt.sandboxStatus,
 		SandboxDetail:       rt.sandboxDetail,
-		SandboxActiveNotice: activeSandboxNotice(runtime.GOOS, rt.cfg.Permissions.Docker, rt.sandboxStatus),
+		SandboxActiveNotice: sandbox.ActiveStatusNotice(runtime.GOOS, rt.cfg.Permissions.Docker, rt.sandboxStatus),
 		RunnerFactory: phaseRunnerFactory{
 			sandboxStatus: rt.sandboxStatus,
 			sandboxDetail: detail,
@@ -359,7 +359,7 @@ func runOneshotResume(cmd *cobra.Command, flags *cliFlags, resumeID string) erro
 		SessionStore:        rt.sessionStore,
 		SandboxStatus:       rt.sandboxStatus,
 		SandboxDetail:       rt.sandboxDetail,
-		SandboxActiveNotice: activeSandboxNotice(runtime.GOOS, rt.cfg.Permissions.Docker, rt.sandboxStatus),
+		SandboxActiveNotice: sandbox.ActiveStatusNotice(runtime.GOOS, rt.cfg.Permissions.Docker, rt.sandboxStatus),
 		RunnerFactory: phaseRunnerFactory{
 			sandboxStatus: rt.sandboxStatus,
 			sandboxDetail: detail,

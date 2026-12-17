@@ -300,15 +300,6 @@ func emitSandboxEnvWarning(cfg config.Config, status string, events output.Event
 	}
 }
 
-// activeSandboxNotice resolves the notice for a decided status. Only an active
-// sandbox discloses anything, and only on Windows.
-func activeSandboxNotice(goos string, dockerRestricted bool, status string) string {
-	if status != "active" {
-		return ""
-	}
-	return sandbox.ActiveNotice(goos, dockerRestricted)
-}
-
 // emitSandboxWarning emits a SandboxStatusEvent when an active sandbox has a
 // notice to disclose, when the sandbox is not active and
 // WarningOnUnsupportedPlatform is enabled, and independently when the sandbox

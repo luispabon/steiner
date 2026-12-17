@@ -224,35 +224,6 @@ func TestPrimeQuotaLoadsStoreWithoutViews(t *testing.T) {
 	assertQuotaObserved(t, svc, provider.ClaudeSubQuotaAccountKey)
 }
 
-// TestQuotaTUIConfigCarriesServiceAndInterval pins the quota service and the
-// configured refresh interval handed to the TUI config.
-func TestQuotaTUIConfigCarriesServiceAndInterval(t *testing.T) {
-	svc := quota.NewService(quota.ServiceOptions{})
-	tests := []struct {
-		name     string
-		interval string
-		want     time.Duration
-	}{
-		{name: "configured interval", interval: "2m", want: 2 * time.Minute},
-		{name: "zero disables refresh", interval: "0s", want: 0},
-	}
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			rt := cliRuntime{
-				cfg:          config.Config{TUI: config.TUIConfig{QuotaRefreshInterval: config.MustDuration(tc.interval)}},
-				quotaService: svc,
-			}
-			gotSvc, gotInterval := quotaTUIConfig(rt)
-			if gotSvc != svc {
-				t.Errorf("quota service = %p, want %p", gotSvc, svc)
-			}
-			if gotInterval != tc.want {
-				t.Errorf("refresh interval = %v, want %v", gotInterval, tc.want)
-			}
-		})
-	}
-}
-
 // TestBuildRuntimeQuotaServiceFallsBackToMemory pins that an unresolvable store
 // path yields a working in-memory service instead of failing the build.
 func TestBuildRuntimeQuotaServiceFallsBackToMemory(t *testing.T) {

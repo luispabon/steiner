@@ -37,3 +37,28 @@ func TestActiveNotice(t *testing.T) {
 		})
 	}
 }
+
+func TestActiveStatusNotice(t *testing.T) {
+	tests := []struct {
+		name       string
+		goos       string
+		docker     bool
+		status     string
+		wantNotice string
+	}{
+		{name: "active Windows notice", goos: "windows", status: "active", wantNotice: ActiveNotice("windows", false)},
+		{name: "active Windows notice with docker restricted", goos: "windows", docker: true, status: "active", wantNotice: ActiveNotice("windows", true)},
+		{name: "bypassed Windows status is empty", goos: "windows", status: "bypassed"},
+		{name: "unavailable Windows status is empty", goos: "windows", status: "unavailable"},
+		{name: "empty Windows status is empty", goos: "windows"},
+		{name: "active Linux status is empty", goos: "linux", status: "active"},
+		{name: "active Darwin status is empty", goos: "darwin", status: "active"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := ActiveStatusNotice(tt.goos, tt.docker, tt.status); got != tt.wantNotice {
+				t.Errorf("ActiveStatusNotice(%q, %v, %q) = %q, want %q", tt.goos, tt.docker, tt.status, got, tt.wantNotice)
+			}
+		})
+	}
+}

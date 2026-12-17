@@ -4,6 +4,7 @@ import (
 	"errors"
 	"io"
 	"reflect"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -11,10 +12,15 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
+	"github.com/luispabon/steiner/internal/agent"
 	"github.com/luispabon/steiner/internal/config"
 	"github.com/luispabon/steiner/internal/interactive"
+	"github.com/luispabon/steiner/internal/oneshot"
 	"github.com/luispabon/steiner/internal/provider"
+	"github.com/luispabon/steiner/internal/quota"
+	"github.com/luispabon/steiner/internal/sandbox"
 	"github.com/luispabon/steiner/internal/update"
+	"github.com/luispabon/steiner/internal/usagestats"
 )
 
 func appConfigTestConfig(alias string) config.Config {
@@ -85,6 +91,7 @@ func TestBuildAppConfigProjectsStartupState(t *testing.T) {
 		LSP:         config.LSPConfig{Enabled: true},
 		Paths:       config.PathsConfig{ExcludePatterns: []string{"ok.txt", "aa{"}},
 		UpdateCheck: config.UpdateCheckConfig{Enabled: true, IntervalHours: 1},
+		TUI:         config.TUIConfig{QuotaRefreshInterval: config.MustDuration("2m")},
 	}
 	var resolved []string
 	entries := []ModelEntry{{Ref: "alpha", Current: true}}
@@ -92,32 +99,50 @@ func TestBuildAppConfigProjectsStartupState(t *testing.T) {
 	store := &tuiTestSessionStore{}
 	cleanup := NewWorktreeCleanupPlan(nil, nil)
 	steers := sess.ActiveRunController().SteerQueue()
+	recorder := new(usagestats.Recorder)
+	imageStore := agent.NewImageStore(t.TempDir())
+	vision := agent.NewVisionCapabilities(false)
+	quotaSvc := quota.NewService(quota.ServiceOptions{})
+	t.Cleanup(quotaSvc.Close)
+	diagnosticsSink := &fakeDevLogSink{enabled: true}
+	frameStatsSink := &fakeDevLogSink{enabled: true}
+	cleanupCalls := 0
+	var factoryIdentity oneshot.RunIdentity
 	params := AppConfigParams{
-		Config:               cfg,
-		ModelEntries:         entries,
-		ModelEntriesUpdates:  updates,
-		InitialMode:          string(sess.Mode()),
-		OrchestrationLevel:   string(sess.OrchestrationLevel()),
-		HomeDir:              "/home/test",
-		WorkingDir:           "/work",
-		Version:              "v1.2.3",
-		Channel:              "stable",
-		SkillNames:           []string{"review"},
-		SkillDescriptions:    map[string]string{"review": "review code"},
-		SkillSources:         map[string]string{"review": "project"},
-		Controller:           sess,
-		SteerQueue:           steers,
-		SessionStore:         store,
-		WorktreeCleanup:      cleanup,
-		SandboxStatus:        "bypassed",
-		SandboxDetail:        "docker unavailable",
-		SandboxActiveNotice:  "active notice",
-		ConfigWarnings:       []string{"config warning"},
-		MCPEnabled:           true,
-		MCPServers:           []MCPServerStatus{{Name: "srv"}},
-		MCPToolOrigins:       map[string]MCPToolOrigin{"mcp__srv__t": {Server: "srv", Tool: "t"}},
-		PollLSPStates:        func() []LSPServerStatus { return []LSPServerStatus{{Name: "gopls"}} },
-		QuotaRefreshInterval: 2 * time.Minute,
+		Config:              cfg,
+		ModelEntries:        entries,
+		ModelEntriesUpdates: updates,
+		InitialMode:         string(sess.Mode()),
+		OrchestrationLevel:  string(sess.OrchestrationLevel()),
+		HomeDir:             "/home/test",
+		WorkingDir:          "/work",
+		Version:             "v1.2.3",
+		Channel:             "stable",
+		SkillNames:          []string{"review"},
+		SkillDescriptions:   map[string]string{"review": "review code"},
+		SkillSources:        map[string]string{"review": "project"},
+		Controller:          sess,
+		SteerQueue:          steers,
+		SessionStore:        store,
+		WorktreeCleanup:     cleanup,
+		SandboxStatus:       "bypassed",
+		SandboxDetail:       "docker unavailable",
+		ConfigWarnings:      []string{"config warning"},
+		MCPEnabled:          true,
+		MCPServers:          []MCPServerStatus{{Name: "srv"}},
+		MCPToolOrigins:      map[string]MCPToolOrigin{"mcp__srv__t": {Server: "srv", Tool: "t"}},
+		PollLSPStates:       func() []LSPServerStatus { return []LSPServerStatus{{Name: "gopls"}} },
+		Recorder:            recorder,
+		Quota:               quotaSvc,
+		FrameStats:          frameStatsSink,
+		Diagnostics:         diagnosticsSink,
+		ImageStore:          imageStore,
+		VisionCapabilities:  vision,
+		OneshotRunnerFactory: func(identity oneshot.RunIdentity) oneshot.PhaseRunnerFactory {
+			factoryIdentity = identity
+			return nil
+		},
+		SessionResetCleanup: func() { cleanupCalls++ },
 		FetchReleaseNotesFunc: func() (update.ReleaseNotes, error) {
 			return update.ReleaseNotes{TagName: "v1.2.3"}, nil
 		},
@@ -175,7 +200,7 @@ func TestBuildAppConfigProjectsStartupState(t *testing.T) {
 	if got.SessionStore != store || got.WorktreeCleanup != cleanup {
 		t.Fatalf("session store/worktree cleanup not carried through")
 	}
-	if got.SandboxStatus != "bypassed" || got.SandboxDetail != "docker unavailable" || got.SandboxActiveNotice != "active notice" || got.SandboxDisabledBy != config.SandboxDisabledByProjectConfig {
+	if got.SandboxStatus != "bypassed" || got.SandboxDetail != "docker unavailable" || got.SandboxActiveNotice != "" || got.SandboxDisabledBy != config.SandboxDisabledByProjectConfig {
 		t.Fatalf("sandbox = %q %q %q %q", got.SandboxStatus, got.SandboxDetail, got.SandboxActiveNotice, got.SandboxDisabledBy)
 	}
 	if !slices.Equal(got.ConfigWarnings, []string{"config warning"}) {
@@ -195,6 +220,26 @@ func TestBuildAppConfigProjectsStartupState(t *testing.T) {
 	}
 	if got.QuotaRefreshInterval != 2*time.Minute {
 		t.Fatalf("quota refresh interval = %v, want 2m", got.QuotaRefreshInterval)
+	}
+	if got.Recorder != recorder || got.ImageStore != imageStore || got.VisionCapabilities != vision || got.Quota != quotaSvc {
+		t.Fatalf("runtime services not carried through: recorder=%p image=%p vision=%p quota=%p", got.Recorder, got.ImageStore, got.VisionCapabilities, got.Quota)
+	}
+	if got.Diagnostics != diagnosticsSink || got.FrameStats != frameStatsSink {
+		t.Fatalf("sinks = %v %v, want diagnostics and frame stats sinks", got.Diagnostics, got.FrameStats)
+	}
+	if got.OneshotRunnerFactory == nil {
+		t.Fatal("OneshotRunnerFactory = nil, want carried builder")
+	}
+	got.OneshotRunnerFactory(oneshot.RunIdentity{ID: "factory-run"})
+	if factoryIdentity.ID != "factory-run" {
+		t.Fatalf("factory identity = %q, want factory-run", factoryIdentity.ID)
+	}
+	if got.SessionResetCleanup == nil {
+		t.Fatal("SessionResetCleanup = nil, want carried cleanup")
+	}
+	got.SessionResetCleanup()
+	if cleanupCalls != 1 {
+		t.Fatalf("SessionResetCleanup calls = %d, want 1", cleanupCalls)
 	}
 	if got.ModelEntriesUpdates != updates || !reflect.DeepEqual(got.Entries, entries) {
 		t.Fatalf("model entries = %v, updates = %p", got.Entries, got.ModelEntriesUpdates)
@@ -230,6 +275,79 @@ func TestBuildAppConfigProjectsStartupState(t *testing.T) {
 	}
 	if caps, effort := got.ResolveReasoningForAliasFunc("beta"); len(caps.SupportedEfforts) != 0 || effort != "" {
 		t.Fatalf("failed alias reasoning = %v, effort = %q, want empty", caps, effort)
+	}
+}
+
+func TestBuildAppConfigProjectsQuotaRefreshInterval(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name     string
+		interval string
+		want     time.Duration
+	}{
+		{name: "configured interval", interval: "2m", want: 2 * time.Minute},
+		{name: "zero disables refresh", interval: "0s", want: 0},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg := appConfigTestConfig("test-model")
+			cfg.TUI.QuotaRefreshInterval = config.MustDuration(tt.interval)
+			got, err := BuildAppConfig(AppConfigParams{Config: cfg})
+			if err != nil {
+				t.Fatalf("BuildAppConfig() error = %v", err)
+			}
+			if got.QuotaRefreshInterval != tt.want {
+				t.Fatalf("quota refresh interval = %v, want %v", got.QuotaRefreshInterval, tt.want)
+			}
+		})
+	}
+}
+
+func TestBuildAppConfigProjectsSandboxActiveNotice(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name   string
+		status string
+		docker bool
+	}{
+		{name: "active status projects host notice", status: "active"},
+		{name: "active status with docker restricted", status: "active", docker: true},
+		{name: "bypassed status has no notice", status: "bypassed"},
+		{name: "unavailable status has no notice", status: "unavailable"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg := appConfigTestConfig("test-model")
+			cfg.Sandbox.Enabled = tt.status == "active"
+			cfg.Permissions.Docker = tt.docker
+			got, err := BuildAppConfig(AppConfigParams{Config: cfg, SandboxStatus: tt.status})
+			if err != nil {
+				t.Fatalf("BuildAppConfig() error = %v", err)
+			}
+			want := sandbox.ActiveStatusNotice(runtime.GOOS, tt.docker, tt.status)
+			if got.SandboxActiveNotice != want {
+				t.Fatalf("SandboxActiveNotice = %q, want %q", got.SandboxActiveNotice, want)
+			}
+			if tt.status != "active" && got.SandboxActiveNotice != "" {
+				t.Fatalf("inactive status notice = %q, want empty", got.SandboxActiveNotice)
+			}
+		})
+	}
+}
+
+func TestBuildAppConfigHandlesNilResolveModel(t *testing.T) {
+	t.Parallel()
+	got, err := BuildAppConfig(AppConfigParams{Config: appConfigTestConfig("alpha")})
+	if err != nil {
+		t.Fatalf("BuildAppConfig() error = %v", err)
+	}
+	caps, efforts := got.ResolveReasoningFunc()
+	if caps != nil || len(efforts) != 0 {
+		t.Fatalf("nil resolver reasoning = %v, efforts = %v, want nil and empty", caps, efforts)
+	}
+	aliasCaps, effort := got.ResolveReasoningForAliasFunc("alpha")
+	if len(aliasCaps.SupportedEfforts) != 0 || effort != "" {
+		t.Fatalf("nil resolver alias reasoning = %v, effort = %q, want empty", aliasCaps, effort)
 	}
 }
 

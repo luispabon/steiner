@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"runtime"
 	"strings"
 	"sync"
 	"time"
@@ -22,7 +21,6 @@ import (
 	"github.com/luispabon/steiner/internal/output"
 	"github.com/luispabon/steiner/internal/prompt"
 	"github.com/luispabon/steiner/internal/provider"
-	"github.com/luispabon/steiner/internal/quota"
 	"github.com/luispabon/steiner/internal/sandbox"
 	"github.com/luispabon/steiner/internal/skill"
 	"github.com/luispabon/steiner/internal/tui"
@@ -321,12 +319,6 @@ func primeQuota(rt cliRuntime) {
 	rt.quotaService.Load()
 }
 
-// quotaTUIConfig returns the quota service and refresh interval for the TUI.
-// A zero interval disables the refresh.
-func quotaTUIConfig(rt cliRuntime) (*quota.Service, time.Duration) {
-	return rt.quotaService, time.Duration(rt.cfg.TUI.QuotaRefreshInterval.Duration())
-}
-
 func buildInteractiveApp(cmd *cobra.Command, flags *cliFlags, rt cliRuntime, sess *interactive.Session) (*tui.App, error) {
 	primeQuota(rt)
 	tuiCfg, err := tui.BuildAppConfig(buildInteractiveAppConfigParams(cmd, flags, rt, sess))
@@ -364,7 +356,6 @@ func buildInteractiveAppConfigParams(cmd *cobra.Command, flags *cliFlags, rt cli
 		SteerQueue:           sess.ActiveRunController().SteerQueue(),
 		SandboxStatus:        rt.sandboxStatus,
 		SandboxDetail:        rt.sandboxDetail,
-		SandboxActiveNotice:  activeSandboxNotice(runtime.GOOS, rt.cfg.Permissions.Docker, rt.sandboxStatus),
 		ConfigWarnings:       rt.configWarnings,
 		WorktreeCleanup:      rt.worktreeCleanup,
 		Recorder:             rt.usageRecorder,
@@ -385,7 +376,7 @@ func buildInteractiveAppConfigParams(cmd *cobra.Command, flags *cliFlags, rt cli
 	if rt.diagnostics != nil {
 		params.Diagnostics = rt.diagnostics
 	}
-	params.Quota, params.QuotaRefreshInterval = quotaTUIConfig(rt)
+	params.Quota = rt.quotaService
 	params.FetchReleaseNotesFunc, params.AutoReleaseNotes = releaseNotesTUIConfig(version, channel, flags.resume != "", time.Now())
 	return params
 }

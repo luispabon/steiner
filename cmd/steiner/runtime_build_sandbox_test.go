@@ -9,7 +9,6 @@ import (
 	"testing"
 
 	"github.com/luispabon/steiner/internal/output"
-	"github.com/luispabon/steiner/internal/sandbox"
 )
 
 func TestSandboxTmpWarningHandlerEmitsSessionHealthWarning(t *testing.T) {
@@ -98,30 +97,6 @@ func TestRunSandboxCacheCleanupsEmitsPendingThenStep(t *testing.T) {
 				if !strings.Contains(logged, want) {
 					t.Errorf("logs %q missing %q", logged, want)
 				}
-			}
-		})
-	}
-}
-
-func TestActiveSandboxNoticeOnlyForActiveStatus(t *testing.T) {
-	tests := []struct {
-		name       string
-		goos       string
-		docker     bool
-		status     string
-		wantNotice string
-	}{
-		{name: "active Windows notice", goos: "windows", status: "active", wantNotice: sandbox.ActiveNotice("windows", false)},
-		{name: "active Windows notice with docker restricted", goos: "windows", docker: true, status: "active", wantNotice: sandbox.ActiveNotice("windows", true)},
-		{name: "bypassed Windows status is empty", goos: "windows", status: "bypassed"},
-		{name: "unavailable Windows status is empty", goos: "windows", status: "unavailable"},
-		{name: "empty Windows status is empty", goos: "windows"},
-		{name: "active Linux sandbox is empty", goos: "linux", status: "active"},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			if got := activeSandboxNotice(tt.goos, tt.docker, tt.status); got != tt.wantNotice {
-				t.Errorf("activeSandboxNotice(%q, %v, %q) = %q, want %q", tt.goos, tt.docker, tt.status, got, tt.wantNotice)
 			}
 		})
 	}
