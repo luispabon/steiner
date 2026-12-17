@@ -6,7 +6,6 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
-	"charm.land/lipgloss/v2"
 
 	"github.com/luispabon/steiner/internal/quota"
 	"github.com/luispabon/steiner/internal/tui/theme"
@@ -150,17 +149,7 @@ func (o *usageOverlayState) View() string {
 	lines := o.bodyLines()
 	visible := o.visibleHeight()
 	o.scrollOffset = min(o.scrollOffset, max(len(lines)-visible, 0))
-	start := o.scrollOffset
-	end := min(len(lines), start+visible)
-	body := lipgloss.JoinVertical(lipgloss.Left, lines[start:end]...)
-	full := lipgloss.JoinVertical(lipgloss.Left,
-		o.styles.CardLabel.Render("Subscription usage"),
-		o.Divider(),
-		body,
-		o.Divider(),
-		o.RenderFooter(usageFooter),
-	)
-	return o.RenderWithBg(o.styles.PaletteOverlay, full, theme.BgElev)
+	return o.RenderScrollable(o.styles.CardLabel.Render("Subscription usage"), usageFooter, lines, o.scrollOffset)
 }
 
 // bodyLines renders the body from the cached views and the overlay clock.

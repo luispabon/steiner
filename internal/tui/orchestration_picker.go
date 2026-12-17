@@ -2,7 +2,6 @@ package tui
 
 import (
 	"fmt"
-	"strings"
 
 	"charm.land/lipgloss/v2"
 
@@ -77,18 +76,18 @@ func (m orchestrationPickerOverlay) View() string {
 
 func (m orchestrationPickerOverlay) render(innerW int) string {
 	const selectionPrefix = "▸ "
-	const idlePrefix = "  "
 	const nameColumns = 9
 
 	lines := make([]string, 0, len(orchestrationPickerRows)+4)
 
-	headerLine := lipgloss.NewStyle().Width(innerW).Render(m.styles.Accent.Render("/orchestration"))
-	divider := lipgloss.NewStyle().Foreground(lipgloss.Color(theme.BorderSoft)).Render(strings.Repeat("─", innerW))
+	headerLine := renderPickerHeader(m.styles.Accent.Render("/orchestration"), innerW)
+	divider := renderPickerDivider(innerW)
 	lines = append(lines, headerLine, divider)
 
 	nameStyle := lipgloss.NewStyle().Foreground(lipgloss.Color(theme.Fg))
 	descStyle := lipgloss.NewStyle().Foreground(lipgloss.Color(theme.FgMute))
 
+	rows := make([]string, 0, len(orchestrationPickerRows))
 	for i, row := range orchestrationPickerRows {
 		radio := m.styles.FgFaint.Render("○")
 		if row.level == m.current {
@@ -101,25 +100,20 @@ func (m orchestrationPickerOverlay) render(innerW int) string {
 		name := labelStyle.Render(fmt.Sprintf("%-*s", nameColumns, string(row.level)))
 		text := radio + " " + name + " " + descStyle.Render(row.desc)
 
+		prefix := pickerIdlePrefix
 		if i == m.selection {
-			lines = append(lines, renderFocusedPickerRow(m.styles.PaletteItemActive, m.styles.Accent.Render(selectionPrefix)+text, innerW))
-		} else {
-			lines = append(lines, lipgloss.NewStyle().
-				Width(innerW).
-				MaxWidth(innerW).
-				Render(idlePrefix+text))
+			prefix = m.styles.Accent.Render(selectionPrefix)
 		}
+		rows = append(rows, prefix+text)
 	}
+	lines = append(lines, renderPickerRows(rows, m.selection, 0, innerW, m.styles)...)
 
 	footerText := FooterChip("↑↓") + " move   " + FooterChip("enter") + " select   " + FooterChip("esc") + " close"
 	footer := lipgloss.NewStyle().Foreground(lipgloss.Color(theme.FgMute)).Width(innerW).Render(footerText)
 	lines = append(lines, divider, footer)
 
 	body := lipgloss.JoinVertical(lipgloss.Left, lines...)
-	// WithBg is required: nested lipgloss renders emit ANSI resets that clear
-	// cell backgrounds in transparent terminals; the box Background() does not
-	// re-apply after resets inside the body.
-	return theme.WithBg(m.styles.PaletteOverlay.Width(innerW+4).Padding(1, 1).Render(body), theme.BgElev)
+	return renderPickerBox(body, innerW, m.styles)
 }
 
 func (m orchestrationPickerOverlay) orchestrationPickerInnerWidth() int {
