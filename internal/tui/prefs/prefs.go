@@ -49,10 +49,12 @@ func configPath() (string, error) {
 	return filepath.Join(dir, "prefs.yaml"), nil
 }
 
-// Load reads prefs from ~/.config/steiner/prefs.yaml. A missing file returns
-// DefaultPrefs() with no error; any error locating, reading, parsing, or
-// validating the file returns DefaultPrefs() and the error. Background
-// colours are resolved to canonical values.
+// Load reads prefs from ~/.config/steiner/prefs.yaml. Empty sidebar_bg or
+// content_bg values resolve to the default palette colours, and the resolved
+// background colours are returned in canonical lowercase hex. Validation covers
+// only the background colours; accent and sidebar_position are not validated.
+// A missing file returns DefaultPrefs() with no error; any other error returns
+// DefaultPrefs() and the error.
 func Load() (Prefs, error) {
 	p := DefaultPrefs()
 	path, err := configPath()

@@ -153,7 +153,7 @@ func TestContextReportRoutesToSelectedAgent(t *testing.T) {
 	}
 
 	// Selecting the cached agent shows its report without a new event.
-	m = m.clickContextAgent(2).(*Model)
+	m.clickContextAgent(2)
 	if got := m.contextOverlay.selectedAgentID(); got != "agent-2" {
 		t.Fatalf("selected agent = %q, want agent-2", got)
 	}
@@ -446,7 +446,7 @@ func TestCycleContextAgentWrapsAndRequests(t *testing.T) {
 	m.contextOverlay = openContextReportOverlay(contextAgentsFromRoster(m.roster.snapshot()), m.width, m.height, m.styles, m.content.glamourStyleSheet)
 
 	for _, want := range []string{"agent-1", "agent-2", ""} {
-		m = m.cycleContextAgent(1).(*Model)
+		m.cycleContextAgent(1)
 		requests := ctrl.contextReportRequests()
 		if got := requests[len(requests)-1].AgentID; got != want {
 			t.Fatalf("cycle request agent = %q, want %q", got, want)
