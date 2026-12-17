@@ -195,6 +195,31 @@ func TestApplyEventPromotesQueuedStandaloneApprovalPill(t *testing.T) {
 	}
 }
 
+// TestPendingApprovalInSegmentSkipsNilSegmentData pins the nil guards: a
+// segment kind without its matching payload carries no pending request and
+// must not panic.
+func TestPendingApprovalInSegmentSkipsNilSegmentData(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name string
+		seg  contentSegment
+	}{
+		{name: "tool call group with nil data", seg: contentSegment{kind: segmentToolCallGroup}},
+		{name: "tool call group with no entries", seg: contentSegment{kind: segmentToolCallGroup, toolGroupData: &toolCallGroupSegment{}}},
+		{name: "tool call with nil data", seg: contentSegment{kind: segmentToolCall}},
+		{name: "approval pill with nil data", seg: contentSegment{kind: segmentApprovalPill}},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			if _, _, ok := pendingApprovalInSegment(&tc.seg, ""); ok {
+				t.Errorf("pendingApprovalInSegment(%s) ok = true, want false", tc.name)
+			}
+		})
+	}
+}
+
 func TestApplyEventConfigWarningAppendsWithoutTouchingSandbox(t *testing.T) {
 	t.Parallel()
 	styles := testStyles(theme.AccentAmber)

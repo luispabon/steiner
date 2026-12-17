@@ -184,6 +184,28 @@ func TestHandleTickMsgAdvancesRegularToolSpinnerAndStopsAfterFinish(t *testing.T
 	}
 }
 
+// TestHandleTickMsgAdvancesCompactionSpinner proves a tick drives the spinner
+// of an in-progress compaction banner.
+func TestHandleTickMsgAdvancesCompactionSpinner(t *testing.T) {
+	t.Parallel()
+	styles := testStyles(theme.AccentAmber)
+	m := &Model{
+		styles:  styles,
+		content: contentBuffer{styles: styles},
+		sidebar: sidebarState{styles: styles},
+	}
+	cd := &compactionBannerData{label: "Compacting", startTime: 1}
+	m.content.segments = []contentSegment{{kind: segmentCompactionBanner, compactionData: cd}}
+	if !m.content.HasActiveCompactions() {
+		t.Fatal("setup: compaction banner is not active")
+	}
+
+	m.handleTickMsg(tickMsg{})
+	if want := 1 % len(spinnerFrames); cd.spinnerFrame != want {
+		t.Fatalf("compaction spinnerFrame = %d after tick, want %d", cd.spinnerFrame, want)
+	}
+}
+
 func TestNeedsTickingStopsAfterParentDelegationCancellation(t *testing.T) {
 	t.Parallel()
 	styles := testStyles(theme.AccentAmber)

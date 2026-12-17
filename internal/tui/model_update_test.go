@@ -456,6 +456,56 @@ func TestTokenBoundsAtTrailingPunctuation(t *testing.T) {
 	}
 }
 
+// TestPathBoundsAtPunctuationOnlyToken covers path matches made entirely of
+// trailing punctuation: trimming leaves a zero-width range at the token start.
+func TestPathBoundsAtPunctuationOnlyToken(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name         string
+		line         string
+		col          int
+		wantStartCol int
+		wantEndCol   int
+		wantOk       bool
+	}{
+		{
+			name:         "single dot token",
+			line:         ".",
+			col:          0,
+			wantStartCol: 0,
+			wantEndCol:   0,
+			wantOk:       true,
+		},
+		{
+			name:         "double dot token",
+			line:         "..",
+			col:          0,
+			wantStartCol: 0,
+			wantEndCol:   0,
+			wantOk:       true,
+		},
+		{
+			name:         "inline single dot token",
+			line:         "a . b",
+			col:          2,
+			wantStartCol: 2,
+			wantEndCol:   2,
+			wantOk:       true,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			gotStart, gotEnd, gotOk := pathBoundsAt(tc.line, tc.col)
+			if gotStart != tc.wantStartCol || gotEnd != tc.wantEndCol || gotOk != tc.wantOk {
+				t.Errorf("pathBoundsAt(%q, %d) = (%d, %d, %v); want (%d, %d, %v)",
+					tc.line, tc.col, gotStart, gotEnd, gotOk, tc.wantStartCol, tc.wantEndCol, tc.wantOk)
+			}
+		})
+	}
+}
+
 func TestTokenBoundsAtBoundaryModes(t *testing.T) {
 	t.Parallel()
 	boxPrefix := "│"

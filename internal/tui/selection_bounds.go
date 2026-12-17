@@ -199,13 +199,12 @@ func wordBoundsAt(line string, col int) (startCol, endCol int) {
 	if col < 0 {
 		col = 0
 	}
-	if col >= total {
-		return total, total
-	}
 
 	left, right := wordRunesAt(runes, starts, widths, col)
 	if left < 0 {
-		return col, col
+		// Non-negative widths tile [0,total), so an unoccupied column is at or
+		// past the line's visual width.
+		return total, total
 	}
 	return starts[left], starts[right] + widths[right]
 }

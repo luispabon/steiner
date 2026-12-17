@@ -108,13 +108,16 @@ func WithBg(s string, bg string) string {
 			atLineStart = false
 		}
 
-		// Check for ANSI escape sequences we replace.
-		if seq, span := ansiResetSpan(body, i); span > 0 {
-			sb.WriteString(seq)
-			sb.WriteString(bgSeq)
-			i += span - 1
-			lineHasBytes = true
-			continue
+		// Check for ANSI escape sequences we replace. Only ESC can start one,
+		// so skip the scan for every other byte.
+		if c == '\x1b' {
+			if seq, span := ansiResetSpan(body, i); span > 0 {
+				sb.WriteString(seq)
+				sb.WriteString(bgSeq)
+				i += span - 1
+				lineHasBytes = true
+				continue
+			}
 		}
 
 		sb.WriteByte(c)

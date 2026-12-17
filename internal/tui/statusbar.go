@@ -3,6 +3,7 @@ package tui
 import (
 	"fmt"
 	"image/color"
+	"slices"
 	"strings"
 
 	"charm.land/lipgloss/v2"
@@ -147,7 +148,7 @@ func truncateStatusSegments(parts []statusSegment, width int, sep string) string
 				drop = i
 			}
 		}
-		parts = append(parts[:drop], parts[drop+1:]...)
+		parts = slices.Delete(slices.Clone(parts), drop, drop+1)
 		text = joinStatusSegments(parts, sep)
 	}
 	return text
