@@ -20,7 +20,6 @@ import (
 )
 
 // NewReadTool creates a ToolDef for the read tool.
-// nolint:gocyclo // handler closure complexity is unavoidable with multi-branch file type logic and pagination
 func NewReadTool(env Env) tool.ToolDef {
 	return tool.ToolDef{
 		Name:            "read",
@@ -39,15 +38,7 @@ func NewReadTool(env Env) tool.ToolDef {
 					return nil, fmt.Errorf("read: %w", err)
 				}
 
-				displayPath := relDisplayPath(env.WorkDir, absPath)
-				if env.PathPolicy != nil {
-					displayPath = env.PathPolicy.DisplayPath(absPath)
-					// A Windows absolute path starts with a drive letter, so a
-					// leading-slash test would relativize it against WorkDir.
-					if !filepath.IsAbs(displayPath) && !strings.HasPrefix(displayPath, "/") {
-						displayPath = relDisplayPath(env.WorkDir, displayPath)
-					}
-				}
+				displayPath := readDisplayPath(env, absPath)
 
 				// Handle images before applying text-file checks.
 				if IsImageExtension(filepath.Ext(absPath)) {
@@ -67,24 +58,7 @@ func NewReadTool(env Env) tool.ToolDef {
 						lines[i] = fmt.Sprintf("%6d│%s", in.Offset+i, lines[i])
 					}
 				}
-				boundedLines := boundLines(lines, lineBoundingConfig{maxLineRunes: readMaxLineRunes, maxOutputRunes: readMaxOutputRunes})
-				for i := range boundedLines {
-					if i < len(lines) && strings.HasSuffix(lines[i], "\n") && !strings.HasSuffix(boundedLines[i], "\n") {
-						ending := "\n"
-						if strings.HasSuffix(lines[i], "\r\n") {
-							ending = "\r\n"
-						}
-						boundedLines[i] += ending
-					}
-				}
-				boundedOutput := strings.Join(boundedLines, "")
-				numLines := len(boundedLines)
-
-				startLine := in.Offset
-				endLine := startLine + numLines - 1
-				if numLines == 0 {
-					endLine = 0
-				}
+				boundedOutput, startLine, endLine := boundReadOutput(lines, in.Offset)
 
 				result := ReadResult{
 					Path:       filepath.ToSlash(displayPath),
@@ -103,6 +77,43 @@ func NewReadTool(env Env) tool.ToolDef {
 			},
 		}),
 	}
+}
+
+// readDisplayPath resolves the display path for an absolute read path, keeping
+// the workspace-relative form policy expects.
+func readDisplayPath(env Env, absPath string) string {
+	displayPath := relDisplayPath(env.WorkDir, absPath)
+	if env.PathPolicy != nil {
+		displayPath = env.PathPolicy.DisplayPath(absPath)
+		// A Windows absolute path starts with a drive letter, so a
+		// leading-slash test would relativize it against WorkDir.
+		if !filepath.IsAbs(displayPath) && !strings.HasPrefix(displayPath, "/") {
+			displayPath = relDisplayPath(env.WorkDir, displayPath)
+		}
+	}
+	return displayPath
+}
+
+// boundReadOutput bounds lines for output and returns the line range the page
+// covers. Line endings dropped by bounding are restored, including CRLF.
+func boundReadOutput(lines []string, offset int) (output string, startLine, endLine int) {
+	boundedLines := boundLines(lines, lineBoundingConfig{maxLineRunes: readMaxLineRunes, maxOutputRunes: readMaxOutputRunes})
+	for i := range boundedLines {
+		if i < len(lines) && strings.HasSuffix(lines[i], "\n") && !strings.HasSuffix(boundedLines[i], "\n") {
+			ending := "\n"
+			if strings.HasSuffix(lines[i], "\r\n") {
+				ending = "\r\n"
+			}
+			boundedLines[i] += ending
+		}
+	}
+	output = strings.Join(boundedLines, "")
+	startLine = offset
+	endLine = startLine + len(boundedLines) - 1
+	if len(boundedLines) == 0 {
+		endLine = 0
+	}
+	return output, startLine, endLine
 }
 
 // readTextFileContent reads the requested text range, consulting the optional

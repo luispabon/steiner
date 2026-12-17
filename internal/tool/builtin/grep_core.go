@@ -105,72 +105,104 @@ func grepSearch(ctx context.Context, p grepSearchParams) ([]grepFileResult, grep
 	return grepWalkDir(ctx, walkRoot, p.root, re, p.multiline, filterGlob, exts, p.excluder, p.policy, p.window)
 }
 
+// grepWalkState carries the walk inputs and the results accumulated across
+// entries.
+type grepWalkState struct {
+	root        string
+	lexicalRoot string
+	re          *regexp.Regexp
+	multiline   bool
+	filterGlob  glob.Glob
+	exts        []string
+	excluder    *tool.WorkspaceExcluder
+	policy      *tool.PathPolicy
+	window      *grepPageWindow
+	links       searchSymlinkScope
+	results     []grepFileResult
+	stats       grepSearchStats
+	matchedRows int
+}
+
 func grepWalkDir(ctx context.Context, root, lexicalRoot string, re *regexp.Regexp, multiline bool, filterGlob glob.Glob, exts []string, excluder *tool.WorkspaceExcluder, policy *tool.PathPolicy, window *grepPageWindow) ([]grepFileResult, grepSearchStats, error) {
-	var results []grepFileResult
-	var stats grepSearchStats
-	var matchedRows int
-	links := newSearchSymlinkScope(policy, excluder, root, lexicalRoot)
+	s := &grepWalkState{
+		root:        root,
+		lexicalRoot: lexicalRoot,
+		re:          re,
+		multiline:   multiline,
+		filterGlob:  filterGlob,
+		exts:        exts,
+		excluder:    excluder,
+		policy:      policy,
+		window:      window,
+		links:       newSearchSymlinkScope(policy, excluder, root, lexicalRoot),
+	}
 
 	walkErr := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
-		if handled, walkErr := grepWalkEntryError(&stats, path, root, d, err); handled {
-			return walkErr
-		}
-
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-
-		if searchPathDenied(policy, path) {
-			if d.IsDir() {
-				return filepath.SkipDir
-			}
-			return nil
-		}
-
-		relPath, relErr := filepath.Rel(root, path)
-		if relErr != nil {
-			return fmt.Errorf("rel path: %w", relErr)
-		}
-		relPath = filepath.ToSlash(relPath)
-
-		skipDir, skipFile, readPath := grepShouldSkipEntry(root, lexicalRoot, path, relPath, d, excluder, policy, filterGlob, exts, links)
-		if skipDir {
-			return filepath.SkipDir
-		}
-		if skipFile {
-			return nil
-		}
-
-		// A symlink entry is read through its policy-resolved target while the
-		// lexical link name stays the displayed path.
-		scan, err := grepSearchFile(ctx, readPath, relPath, re, multiline)
-		if err != nil {
-			if skippedEntryError(err) {
-				stats.skippedUnreadable++
-				return nil
-			}
-			return err
-		}
-		if scan.binary {
-			stats.skippedBinary++
-			return nil
-		}
-		stats.filesSearched++
-		if scan.hasMatches {
-			results = append(results, keepGrepFile(scan.file, matchedRows, window))
-			matchedRows += scan.file.matchCount
-		}
-		return nil
+		return grepVisitEntry(ctx, s, path, d, err)
 	})
 
 	if walkErr != nil {
 		if errors.Is(walkErr, context.Canceled) || errors.Is(walkErr, context.DeadlineExceeded) {
-			return nil, stats, walkErr
+			return nil, s.stats, walkErr
 		}
-		return nil, stats, fmt.Errorf("walk: %w", walkErr)
+		return nil, s.stats, fmt.Errorf("walk: %w", walkErr)
 	}
 
-	return results, stats, nil
+	return s.results, s.stats, nil
+}
+
+// grepVisitEntry handles one walk entry: error accounting, policy and skip
+// rules, and the scan and counter updates for searched files.
+func grepVisitEntry(ctx context.Context, s *grepWalkState, path string, d fs.DirEntry, walkErr error) error {
+	if handled, entryErr := grepWalkEntryError(&s.stats, path, s.root, d, walkErr); handled {
+		return entryErr
+	}
+
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+
+	if searchPathDenied(s.policy, path) {
+		if d.IsDir() {
+			return filepath.SkipDir
+		}
+		return nil
+	}
+
+	relPath, relErr := filepath.Rel(s.root, path)
+	if relErr != nil {
+		return fmt.Errorf("rel path: %w", relErr)
+	}
+	relPath = filepath.ToSlash(relPath)
+
+	skipDir, skipFile, readPath := grepShouldSkipEntry(s.root, s.lexicalRoot, path, relPath, d, s.excluder, s.policy, s.filterGlob, s.exts, s.links)
+	if skipDir {
+		return filepath.SkipDir
+	}
+	if skipFile {
+		return nil
+	}
+
+	// A symlink entry is read through its policy-resolved target while the
+	// lexical link name stays the displayed path.
+	scan, err := grepSearchFile(ctx, readPath, relPath, s.re, s.multiline)
+	if err != nil {
+		if skippedEntryError(err) {
+			s.stats.skippedUnreadable++
+			return nil
+		}
+		return err
+	}
+	if scan.binary {
+		s.stats.skippedBinary++
+		return nil
+	}
+	s.stats.filesSearched++
+	if scan.hasMatches {
+		s.results = append(s.results, keepGrepFile(scan.file, s.matchedRows, s.window))
+		s.matchedRows += scan.file.matchCount
+	}
+	return nil
 }
 
 func walkDirEntryError(path, root string, d fs.DirEntry, err error) (bool, error) {

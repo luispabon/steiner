@@ -82,34 +82,47 @@ func (p *mutatePlanner) run(in MutateInput) *MutateResult {
 	p.finalizeResult()
 	dirtyPaths, commitFailure, err := p.commit()
 	if err != nil {
-		p.result.OperationsFailed = 1
-		p.result.OperationsRolledBack = len(in.Operations)
-		for i := range p.result.OperationResults {
-			p.result.OperationResults[i].Applied = false
-			p.result.OperationResults[i].FileHash = ""
-		}
-		reason := classifyMutateError(err)
-		if len(dirtyPaths) > 0 {
-			slashDirty := make([]string, len(dirtyPaths))
-			for i, dp := range dirtyPaths {
-				slashDirty[i] = filepath.ToSlash(dp)
-			}
-			p.result.Paths = slashDirty
-			p.result.Modified = slashDirty
-			p.result.Output = fmt.Sprintf("mutate: commit failed with rollback failure: %v — the following files are in an inconsistent state: %s", err, strings.Join(dirtyPaths, ", "))
-			for _, dp := range dirtyPaths {
-				p.recordFailureDetail(commitFailure.op, dp, reason)
-			}
-		} else {
-			p.result.clearCommittedMetadata()
-			p.result.Output = fmt.Sprintf("mutate: commit failed: %v", err)
-			p.recordFailureDetail(commitFailure.op, commitFailure.path, reason)
-		}
-		return &p.result
+		return p.handleCommitFailure(len(in.Operations), dirtyPaths, commitFailure, err)
 	}
 	p.result.OperationsApplied = p.applied
 	p.notifyFileChanges()
-	// Success path: trim envelope to only what model doesn't already have.
+	p.trimSuccessResult()
+	return &p.result
+}
+
+// handleCommitFailure records a commit-phase failure and returns the result.
+// A rollback that left files inconsistent reports the dirty paths instead of
+// clearing committed metadata.
+func (p *mutatePlanner) handleCommitFailure(totalOps int, dirtyPaths []string, commitFailure mutateCommitFailure, err error) *MutateResult {
+	p.result.OperationsFailed = 1
+	p.result.OperationsRolledBack = totalOps
+	for i := range p.result.OperationResults {
+		p.result.OperationResults[i].Applied = false
+		p.result.OperationResults[i].FileHash = ""
+	}
+	reason := classifyMutateError(err)
+	if len(dirtyPaths) > 0 {
+		slashDirty := make([]string, len(dirtyPaths))
+		for i, dp := range dirtyPaths {
+			slashDirty[i] = filepath.ToSlash(dp)
+		}
+		p.result.Paths = slashDirty
+		p.result.Modified = slashDirty
+		p.result.Output = fmt.Sprintf("mutate: commit failed with rollback failure: %v — the following files are in an inconsistent state: %s", err, strings.Join(dirtyPaths, ", "))
+		for _, dp := range dirtyPaths {
+			p.recordFailureDetail(commitFailure.op, dp, reason)
+		}
+	} else {
+		p.result.clearCommittedMetadata()
+		p.result.Output = fmt.Sprintf("mutate: commit failed: %v", err)
+		p.recordFailureDetail(commitFailure.op, commitFailure.path, reason)
+	}
+	return &p.result
+}
+
+// trimSuccessResult trims the success envelope to only what the model does not
+// already have.
+func (p *mutatePlanner) trimSuccessResult() {
 	p.result.Paths = nil
 	kept := p.result.OperationResults[:0]
 	for _, op := range p.result.OperationResults {
@@ -128,7 +141,6 @@ func (p *mutatePlanner) run(in MutateInput) *MutateResult {
 		p.result.OperationResults = kept
 	}
 	p.result.Output = ""
-	return &p.result
 }
 
 // recordPlanFailure builds the mutateFailure record for one non-fatal

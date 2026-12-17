@@ -84,16 +84,10 @@ func (p *mutatePlanner) matchFailure(err error, state *mutateFileState, op Mutat
 // file text to the agent.
 func computeMatchFailure(in matchFeatureInput) tool.MatchFailure {
 	allOldLines := splitFeatureLines(in.old)
-	// Match counts and presence follow the same tiers as planReplace: exact
-	// matches that survive the CRLF-pair check first, then the LF fallback,
-	// never a raw bytes.Count.
-	matches := findMutateMatches(in.content, in.old)
-	matchCount := len(matches)
 	f := tool.MatchFailure{
 		OldBytes:      len(in.old),
 		OldLines:      len(allOldLines),
 		NonBlankLines: countNonBlankLines(allOldLines),
-		MatchCount:    matchCount,
 		// True only when the failed replace was compared again through the LF
 		// view of a CRLF file, so a single-line old_string or an LF file is not
 		// reported as a CRLF mismatch.
@@ -105,6 +99,7 @@ func computeMatchFailure(in matchFeatureInput) tool.MatchFailure {
 	if len(in.content) > maxFeatureFileBytes {
 		// Too large to scan line-wise: cheap scalars only. The prefix fields
 		// report -1, every other line-scanning feature stays at its zero value.
+		f.MatchCount = len(findMutateMatches(in.content, in.old))
 		f.Truncated = true
 		f.ExactPrefixLines = -1
 		f.TrimPrefixLines = -1
@@ -116,6 +111,22 @@ func computeMatchFailure(in matchFeatureInput) tool.MatchFailure {
 		oldLines = oldLines[:maxFeatureOldLines]
 		f.Truncated = true
 	}
+	if matchFeatureLineScans(in, oldLines, &f) {
+		f.Truncated = true
+	}
+	return f
+}
+
+// matchFeatureLineScans sets the match-count and line-scanning features on f,
+// including the whitespace classification, locus and read range. It reports
+// whether any scan hit a cap.
+func matchFeatureLineScans(in matchFeatureInput, oldLines []string, f *tool.MatchFailure) (truncated bool) {
+	// Match counts and presence follow the same tiers as planReplace: exact
+	// matches that survive the CRLF-pair check first, then the LF fallback,
+	// never a raw bytes.Count.
+	matches := findMutateMatches(in.content, in.old)
+	f.MatchCount = len(matches)
+
 	fileLines := splitFeatureLines(string(in.content))
 	f.FileLines = len(fileLines)
 
@@ -126,18 +137,18 @@ func computeMatchFailure(in matchFeatureInput) tool.MatchFailure {
 	run, startNB, runTruncated := longestTrimmedRun(oldNB, fileNB)
 	f.LongestRun = run
 	if runTruncated {
-		f.Truncated = true
+		truncated = true
 	}
 
 	exact, exactTruncated := prefixMatchLines(oldLines, fileLines, false)
 	f.ExactPrefixLines = exact
 	if exactTruncated {
-		f.Truncated = true
+		truncated = true
 	}
 	trimmed, trimTruncated := prefixMatchLines(oldLines, fileLines, true)
 	f.TrimPrefixLines = trimmed
 	if trimTruncated {
-		f.Truncated = true
+		truncated = true
 	}
 
 	matchedRegion, matchedLine, haveRegion := extractNormalizedMatch(in.content, in.old)
@@ -161,13 +172,13 @@ func computeMatchFailure(in matchFeatureInput) tool.MatchFailure {
 	f.UnescapeMatches = unescapeMatches(in.content, in.old)
 	f.LinePrefix = linePrefixDominant(oldLines)
 
-	f.MatchesOriginal = in.touched && matchCount == 0 && len(findMutateMatches(in.original, in.old)) > 0
+	f.MatchesOriginal = in.touched && f.MatchCount == 0 && len(findMutateMatches(in.original, in.old)) > 0
 
 	locus := locusLine(in, matches, haveRegion, matchedLine, run, startNB, fileNBLines)
 	f.LocusLine = locus
 	f.InReadRange = inReadRange(locus, in.read)
 
-	return f
+	return truncated
 }
 
 // linesFoundCount counts how many non-blank old lines appear (after trimming)
