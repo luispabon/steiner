@@ -200,7 +200,9 @@ func newConfigCommand(flags *cliFlags) *cobra.Command {
 				return fmt.Errorf("inspect project config: %w", err)
 			}
 			if insp.StoreNotice != "" {
-				fmt.Fprintln(cmd.ErrOrStderr(), insp.StoreNotice)
+				if _, err := fmt.Fprintln(cmd.ErrOrStderr(), insp.StoreNotice); err != nil {
+					return fmt.Errorf("write store notice: %w", err)
+				}
 			}
 
 			resolved, err := config.Load(config.LoadOptions{
@@ -214,7 +216,9 @@ func newConfigCommand(flags *cliFlags) *cobra.Command {
 			}
 
 			if !insp.Trusted {
-				fmt.Fprintf(cmd.OutOrStdout(), "# project %s is NOT trusted\n", insp.ProjectRoot)
+				if _, err := fmt.Fprintf(cmd.OutOrStdout(), "# project %s is NOT trusted\n", insp.ProjectRoot); err != nil {
+					return fmt.Errorf("write trust notice: %w", err)
+				}
 			}
 
 			data, err := yaml.Marshal(resolved)
