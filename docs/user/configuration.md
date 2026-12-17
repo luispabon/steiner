@@ -111,7 +111,7 @@ The first time Steiner runs in a directory it has not seen, it asks whether to t
 
 When the project has a config, the dialog lists each leaf setting it overrides, compared against your global config (or the compiled defaults where the global file does not set it). Security-relevant fields are flagged with a leading `!`: `sandbox`, `permissions`, `shell.bash_path`, `paths.writable_paths`, `paths.blocked_paths`, `paths.project_root_only`, `mcp.servers.<name>.transport`, `command`, `args`, `env`, `url`, `headers`, `approval` and `trust_annotations`, `lsp.servers.<name>.command`, `args` and `env`, `tools.<name>.exec` and `subcommand`, and `providers.<name>.base_url`, `headers`, `api_key` and `api_key_env`. Existing values of `api_key` fields and anything under `headers` or `env` are shown as `(set)`. Project values are shown unexpanded, so `${VAR}` shows which variable would be used. If the project YAML fails to parse, the dialog shows the parse error instead of the diff.
 
-Dialog styling comes only from your user-level TUI preferences. If those preferences cannot be loaded or their background colours are invalid, the dialog falls back to the default styles; the warning is recorded in the configured log rather than written to the terminal.
+Dialog styling comes only from your user-level TUI preferences. If those preferences cannot be loaded or their background colours are invalid, the dialog falls back to the default styles. The warning is buffered and never written while the dialog is open; once the dialog exits, each fallback warning is emitted through `slog`, whose default destination is stderr when no logger is installed.
 
 Choices:
 

@@ -3,7 +3,6 @@ package main
 import (
 	"fmt"
 	"io"
-	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -16,23 +15,6 @@ import (
 	"github.com/luispabon/steiner/internal/output"
 	"github.com/luispabon/steiner/internal/provider"
 )
-
-// flushDialogWarnings emits the dialog fallback warnings collected before
-// process logging was configured, then clears the buffer so a later runtime
-// build does not log them twice. When configureGlobalLogger is false the
-// caller owns process logging, so the warnings are dropped instead of reaching
-// default slog stderr.
-func flushDialogWarnings(flags *cliFlags, configureGlobalLogger bool) {
-	if flags == nil || len(flags.dialogWarnings) == 0 {
-		return
-	}
-	if configureGlobalLogger {
-		for _, w := range flags.dialogWarnings {
-			slog.Warn(w.message, "error", w.err)
-		}
-	}
-	flags.dialogWarnings = nil
-}
 
 func buildRuntimeEventSink(cfg config.Config, cmd *cobra.Command, flags *cliFlags, base output.EventSink, configureGlobalLogger bool) (output.EventSink, func() error, error) {
 	events := base

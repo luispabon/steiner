@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"time"
 
@@ -27,6 +28,13 @@ var (
 	trustProject   = config.TrustProject
 	nowFunc        = time.Now
 )
+
+// dialogWarning is a non-fatal standalone-dialog fallback diagnostic buffered
+// while the trust flow runs.
+type dialogWarning struct {
+	message string
+	err     error
+}
 
 // ensureProjectTrust resolves project config trust exactly once per process,
 // in order: already-resolved (memoised) → stored trust → --trust-project-config
@@ -55,16 +63,14 @@ func ensureProjectTrust(cmd *cobra.Command, flags *cliFlags) error {
 	// notice still reaches the user ahead of the untrusted-project error. The
 	// dialog owns the real terminal streams even on commands whose stderr writer
 	// is io.Discard, so the plain notice is routed to cmd.ErrOrStderr separately.
-	// Dialog fallback warnings are buffered on flags and flushed once
-	// buildRuntimeCore has configured slog, never written directly to stderr.
+	// Dialog fallback warnings are buffered while the dialog owns the terminal
+	// and emitted through slog once runTrustFlow returns.
+	var warnings []dialogWarning
 	dio := tui.DialogIO{
 		In:  os.Stdin,
 		Out: os.Stderr,
 		Warn: func(message string, err error) {
-			if flags == nil {
-				return
-			}
-			flags.dialogWarnings = append(flags.dialogWarnings, dialogWarning{message: message, err: err})
+			warnings = append(warnings, dialogWarning{message: message, err: err})
 		},
 	}
 	choice, err := runTrustFlow(cmd.Context(), dio, insp, tui.TrustFlowOptions{
@@ -72,6 +78,11 @@ func ensureProjectTrust(cmd *cobra.Command, flags *cliFlags) error {
 		Prompt:      decision.NeedsDialog,
 		NoticeOut:   cmd.ErrOrStderr(),
 	})
+	// The dialog program has exited and restored the terminal, so report the
+	// buffered warnings before any flow or resolution error returns.
+	for _, warning := range warnings {
+		slog.Warn(warning.message, "error", warning.err)
+	}
 	if err != nil {
 		return err
 	}

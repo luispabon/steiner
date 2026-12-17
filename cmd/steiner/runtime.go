@@ -66,10 +66,6 @@ type cliFlags struct {
 	// trustResolved memoises ensureProjectTrust so trust is resolved exactly
 	// once per process.
 	trustResolved bool
-	// dialogWarnings collects non-fatal standalone-dialog fallback diagnostics
-	// raised before process logging is configured. buildRuntimeCore flushes them
-	// once slog has its configured writer.
-	dialogWarnings []dialogWarning
 	// modelRequirement is the model preflight buildRuntime runs once config has
 	// loaded. It is set by each command, not by a CLI flag; the zero value
 	// requires no model.
@@ -79,13 +75,6 @@ type cliFlags struct {
 	// startup log (every other command, exec, headless oneshot, and
 	// TUI-launched oneshot phase runtimes).
 	startupLog *startupLogger
-}
-
-// dialogWarning is a non-fatal standalone-dialog fallback diagnostic captured
-// before process logging exists.
-type dialogWarning struct {
-	message string
-	err     error
 }
 
 // runtimeRequirement names the model check a command needs before its runtime
