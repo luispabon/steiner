@@ -98,8 +98,22 @@ func (m *Model) handleConversationKeyMsg(msg tea.KeyPressMsg, activeConversation
 	return false, m
 }
 
-//nolint:gocyclo // navigation shortcuts intentionally stay explicit
 func (m *Model) handleNavigationKeyMsg(msg tea.KeyPressMsg) (bool, tea.Model, tea.Cmd) {
+	if handled, next, cmd := m.handleCtrlNavKey(msg); handled {
+		return true, next, cmd
+	}
+	if handled, cmd := m.handleSubAgentNavKey(msg); handled {
+		return true, m, cmd
+	}
+	return m.handlePlainNavKey(msg)
+}
+
+// handleCtrlNavKey handles ctrl and alt shortcuts. It runs before sub-agent
+// navigation and plain keys so a modifier chord never falls into the switch on
+// msg.Code.
+//
+//nolint:gocyclo // navigation shortcuts intentionally stay explicit
+func (m *Model) handleCtrlNavKey(msg tea.KeyPressMsg) (bool, tea.Model, tea.Cmd) {
 	// Handle Ctrl-key shortcuts before the switch (msg.Code alone can't match ctrl keys).
 	switch {
 	case isCtrl(msg, 'c') || isCtrl(msg, 'd'):
@@ -162,9 +176,11 @@ func (m *Model) handleNavigationKeyMsg(msg tea.KeyPressMsg) (bool, tea.Model, te
 		// resets the composer; the draft and cursor must survive the shortcut.
 		return true, m, func() tea.Msg { return setAccentMsg{preset: "random"} }
 	}
-	if handled, cmd := m.handleSubAgentNavKey(msg); handled {
-		return true, m, cmd
-	}
+	return false, m, nil
+}
+
+// handlePlainNavKey handles unmodified navigation keys.
+func (m *Model) handlePlainNavKey(msg tea.KeyPressMsg) (bool, tea.Model, tea.Cmd) {
 	switch msg.Code {
 	case tea.KeyTab:
 		if msg.Mod&tea.ModShift != 0 {
