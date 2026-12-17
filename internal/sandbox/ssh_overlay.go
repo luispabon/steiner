@@ -18,18 +18,11 @@ import (
 )
 
 const (
-	sshSystemConfigPath = "/etc/ssh/ssh_config"
-	sshMaxIncludeDepth  = 8
-	sshMaxFiles         = 128
-	sshMaxFileBytes     = 1 << 20
-	sshMaxTotalBytes    = 8 << 20
+	sshMaxIncludeDepth = 8
+	sshMaxFiles        = 128
+	sshMaxFileBytes    = 1 << 20
+	sshMaxTotalBytes   = 8 << 20
 )
-
-// sshOverlay owns the generated bwrap args and any memfd-backed files.
-type sshOverlay struct {
-	bwrapArgs []string
-	memfds    []*os.File
-}
 
 // Close releases any open memfd files owned by the overlay.
 func (o *sshOverlay) Close() error {
