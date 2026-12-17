@@ -249,12 +249,10 @@ func parsePacingGaps(t *testing.T, raw string) []time.Duration {
 	return gaps
 }
 
-// codexPacingPrefix builds a byte-stable system prefix large enough to be
-// cacheable but far smaller than codexProbePrefix's ~17k tokens, since this
-// sweep sends an order of magnitude more requests.
-func codexPacingPrefix(t *testing.T) string {
-	t.Helper()
-	sources := []string{
+// codexPacingSources lists the package files the pacing sweep embeds.
+// TestCodexProbePrefixesReadSourceFiles pins them and their stream coverage.
+func codexPacingSources() []string {
+	return []string{
 		"client.go",
 		"retry.go",
 		"codex_responses_stream_events.go",
@@ -262,6 +260,14 @@ func codexPacingPrefix(t *testing.T) string {
 		"codex_responses_stream_errors.go",
 		"openai_compat.go",
 	}
+}
+
+// codexPacingPrefix builds a byte-stable system prefix large enough to be
+// cacheable but far smaller than codexProbePrefix's ~17k tokens, since this
+// sweep sends an order of magnitude more requests.
+func codexPacingPrefix(t *testing.T) string {
+	t.Helper()
+	sources := codexPacingSources()
 	var b strings.Builder
 	b.WriteString("You are a code review assistant. Reference material follows.\n\n")
 	for _, name := range sources {
