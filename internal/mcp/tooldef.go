@@ -254,7 +254,7 @@ func callMCPTool(ctx context.Context, session *Session, toolName, serverName str
 	}
 	if len(text) > limit {
 		total := len(text)
-		text = text[:limit] + fmt.Sprintf("\n<truncated output shown=%d total=%d>", limit, total)
+		text = text[:limit] + "\n" + tool.TruncationMarker(limit, total)
 	}
 
 	// Tool-level failures surface as an envelope with a nil Go error; only

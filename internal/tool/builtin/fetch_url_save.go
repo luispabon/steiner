@@ -13,19 +13,9 @@ import (
 // describing the saved file plus a bounded preview. URL and StatusCode are
 // left zero-value for the caller to set.
 func saveFetchedContent(workDir, content, contentType string, truncated bool, maxSize int) (*FetchURLResult, error) {
-	hash := fmt.Sprintf("%x", sha256.Sum256([]byte(content)))
-	hash12 := hash[:12]
 	ext := extensionFromContentType(contentType)
-
-	relPath := filepath.Join(toolArtifactSteinerDir, toolArtifactTmpDir, fetchedArtifactDir, hash12+ext)
-	absPath := filepath.Join(workDir, relPath)
-	absDir := filepath.Dir(absPath)
-
-	if err := os.MkdirAll(absDir, 0o755); err != nil {
-		return nil, fmt.Errorf("save fetched content: %w", err)
-	}
-
-	if err := writeFileAtomic(absPath, []byte(content), 0o644); err != nil {
+	relPath, _, err := saveFetchedBytes(workDir, []byte(content), ext, 0o644)
+	if err != nil {
 		return nil, fmt.Errorf("save fetched content: %w", err)
 	}
 
@@ -61,15 +51,8 @@ func saveFetchedContent(workDir, content, contentType string, truncated bool, ma
 // .steiner/tmp/fetched/ within workDir. Image files are kept out of the tool
 // result so the caller can request them with the read tool.
 func saveFetchedImage(workDir string, image *fetchedImage) (*FetchURLResult, error) {
-	hash := fmt.Sprintf("%x", sha256.Sum256(image.data))
-	relPath := filepath.Join(toolArtifactSteinerDir, toolArtifactTmpDir, fetchedArtifactDir, hash[:12]+image.extension)
-	absPath := filepath.Join(workDir, relPath)
-	absDir := filepath.Dir(absPath)
-
-	if err := os.MkdirAll(absDir, 0o755); err != nil {
-		return nil, fmt.Errorf("save fetched image: %w", err)
-	}
-	if err := writeFileAtomic(absPath, image.data, 0o600); err != nil {
+	relPath, _, err := saveFetchedBytes(workDir, image.data, image.extension, 0o600)
+	if err != nil {
 		return nil, fmt.Errorf("save fetched image: %w", err)
 	}
 
@@ -78,4 +61,21 @@ func saveFetchedImage(workDir string, image *fetchedImage) (*FetchURLResult, err
 		FilePath:      relPath,
 		Message:       "Image saved. Call the read tool with this path to inspect it.",
 	}, nil
+}
+
+// saveFetchedBytes writes data to a content-addressed file under
+// .steiner/tmp/fetched/ within workDir and returns its relative and absolute
+// paths.
+func saveFetchedBytes(workDir string, data []byte, extension string, mode os.FileMode) (relPath, absPath string, err error) { //nolint:unparam // callers only consume relPath; absPath stays on the shared save helper.
+	hash := fmt.Sprintf("%x", sha256.Sum256(data))
+	relPath = filepath.Join(toolArtifactSteinerDir, toolArtifactTmpDir, fetchedArtifactDir, hash[:12]+extension)
+	absPath = filepath.Join(workDir, relPath)
+
+	if err := os.MkdirAll(filepath.Dir(absPath), 0o755); err != nil {
+		return "", "", err
+	}
+	if err := writeFileAtomic(absPath, data, mode); err != nil {
+		return "", "", err
+	}
+	return relPath, absPath, nil
 }

@@ -33,6 +33,10 @@ const oversizedBodyErrorSubstring = "response size exceeds limit"
 // rejected follows the prefix verbatim.
 const unexpectedContentTypeErrorPrefix = "unexpected content type: "
 
+// fetchNarrowerResourceAdvice is the shared suggestion for responses that
+// cannot be fetched at a larger max_size.
+const fetchNarrowerResourceAdvice = "fetch a narrower resource instead (e.g. a specific page or sub-resource)"
+
 // handleFetchError classifies an error from wonton/fetch's HTTPFetcher and
 // builds the appropriate fetch_url result. wonton exposes neither of these
 // failure modes as a sentinel or typed error, so string matching against its
@@ -103,7 +107,7 @@ func oversizeBodyErrorMessage(maxSize int) string {
 	if maxSize < maxFetchURLMaxSize {
 		return fmt.Sprintf("response body exceeded max_size (%d bytes); retry with a larger max_size or fetch a smaller resource", maxSize)
 	}
-	return fmt.Sprintf("response body exceeded max_size (%d bytes), which is already the fetch ceiling; fetch a narrower resource instead (e.g. a specific page or sub-resource)", maxSize)
+	return fmt.Sprintf("response body exceeded max_size (%d bytes), which is already the fetch ceiling; %s", maxSize, fetchNarrowerResourceAdvice)
 }
 
 // truncationAdvisory builds the advisory for content truncated at max_size
@@ -113,7 +117,7 @@ func truncationAdvisory(maxSize int) string {
 	if maxSize < maxFetchURLMaxSize {
 		return fmt.Sprintf("Truncated at max_size (%d bytes); retry with a larger max_size to capture more.", maxSize)
 	}
-	return fmt.Sprintf("Truncated at max_size (%d bytes), which is already the fetch ceiling; fetch a narrower resource instead (e.g. a specific page or sub-resource).", maxSize)
+	return fmt.Sprintf("Truncated at max_size (%d bytes), which is already the fetch ceiling; %s.", maxSize, fetchNarrowerResourceAdvice)
 }
 
 // truncatedSaveMessage builds the advisory for content truncated before saving.
@@ -121,7 +125,7 @@ func truncatedSaveMessage(savedBytes, maxSize int) string {
 	if maxSize < maxFetchURLMaxSize {
 		return fmt.Sprintf("Saved %d bytes. The response exceeded max_size and was truncated; the remainder was not saved and cannot be recovered by reading further. Retry with a larger max_size to capture more.", savedBytes)
 	}
-	return fmt.Sprintf("Saved %d bytes. The response exceeded max_size and was truncated; max_size is already at the fetch ceiling, so fetch a narrower resource instead (e.g. a specific page or sub-resource).", savedBytes)
+	return fmt.Sprintf("Saved %d bytes. The response exceeded max_size and was truncated; max_size is already at the fetch ceiling, so %s.", savedBytes, fetchNarrowerResourceAdvice)
 }
 
 // unexpectedContentType reports whether err is wonton's unexpected-content-type

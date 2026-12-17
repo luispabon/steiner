@@ -110,9 +110,9 @@ func (c StreamCapture) Summary() string {
 		return fmt.Sprintf("<binary output shown=%d total=%d>", c.Shown, c.Bytes)
 	case c.Truncated:
 		if c.Preview == "" {
-			return fmt.Sprintf("<truncated output shown=%d total=%d>", c.Shown, c.Bytes)
+			return TruncationMarker(c.Shown, c.Bytes)
 		}
-		return fmt.Sprintf("%s\n<truncated output shown=%d total=%d>", c.Preview, c.Shown, c.Bytes)
+		return c.Preview + "\n" + TruncationMarker(c.Shown, c.Bytes)
 	default:
 		return c.Preview
 	}
