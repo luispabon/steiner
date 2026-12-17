@@ -283,35 +283,12 @@ func (s *store) decode(data []byte) (map[bucketKey]*bucket, error) {
 	// schema 3 semantics and a later write persists the backfilled values.
 	legacyPresence := sf.SchemaVersion < schemaVersion
 
-	cutoff := s.clock().Add(-time.Duration(retentionDays) * 24 * time.Hour).Unix()
+	cutoff := s.retentionCutoff()
 	for _, ent := range sf.Entries {
 		if ent.HourUnix < cutoff {
 			continue
 		}
-		source := SourceUnknown
-		if !legacySource {
-			source = parseSourceName(ent.Source)
-		}
-		key := bucketKey{
-			providerAlias:  ent.Provider,
-			providerType:   ent.ProviderType,
-			backendModelID: ent.Model,
-			hourUnix:       ent.HourUnix,
-			source:         source,
-		}
-		b := &bucket{
-			Requests:                 ent.Requests,
-			InputTokens:              ent.InputTokens,
-			CacheReadTokens:          ent.CacheReadTokens,
-			CacheCreateTokens:        ent.CacheCreateTokens,
-			CompletionTokens:         ent.CompletionTokens,
-			ReasoningTokens:          ent.ReasoningTokens,
-			CacheReportedRequests:    ent.CacheReportedRequests,
-			CacheReportedInputTokens: ent.CacheReportedInputTokens,
-			CostMicroUSD:             ent.CostMicroUSD,
-			ReportedCostRequests:     ent.ReportedCostRequests,
-			UnpricedRequests:         ent.UnpricedRequests,
-		}
+		key, b := bucketFromEntry(ent, legacySource)
 		if legacyPresence {
 			backfillLegacyPresence(b)
 		}
@@ -319,6 +296,63 @@ func (s *store) decode(data []byte) (map[bucketKey]*bucket, error) {
 	}
 
 	return buckets, nil
+}
+
+// retentionCutoff returns the oldest hour bucket the store keeps.
+func (s *store) retentionCutoff() int64 {
+	return s.clock().Add(-time.Duration(retentionDays) * 24 * time.Hour).Unix()
+}
+
+// bucketFromEntry maps one stored entry back to its key and counters. legacy
+// selects SourceUnknown for entries from files that predate storeEntry.Source.
+func bucketFromEntry(ent storeEntry, legacy bool) (bucketKey, *bucket) {
+	source := SourceUnknown
+	if !legacy {
+		source = parseSourceName(ent.Source)
+	}
+	key := bucketKey{
+		providerAlias:  ent.Provider,
+		providerType:   ent.ProviderType,
+		backendModelID: ent.Model,
+		hourUnix:       ent.HourUnix,
+		source:         source,
+	}
+	b := &bucket{
+		Requests:                 ent.Requests,
+		InputTokens:              ent.InputTokens,
+		CacheReadTokens:          ent.CacheReadTokens,
+		CacheCreateTokens:        ent.CacheCreateTokens,
+		CompletionTokens:         ent.CompletionTokens,
+		ReasoningTokens:          ent.ReasoningTokens,
+		CacheReportedRequests:    ent.CacheReportedRequests,
+		CacheReportedInputTokens: ent.CacheReportedInputTokens,
+		CostMicroUSD:             ent.CostMicroUSD,
+		ReportedCostRequests:     ent.ReportedCostRequests,
+		UnpricedRequests:         ent.UnpricedRequests,
+	}
+	return key, b
+}
+
+// entryFromBucket flattens a bucket and its key into the on-disk entry.
+func entryFromBucket(key bucketKey, b *bucket) storeEntry {
+	return storeEntry{
+		Provider:                 key.providerAlias,
+		ProviderType:             key.providerType,
+		Model:                    key.backendModelID,
+		HourUnix:                 key.hourUnix,
+		Source:                   sourceName(key.source),
+		Requests:                 b.Requests,
+		InputTokens:              b.InputTokens,
+		CacheReadTokens:          b.CacheReadTokens,
+		CacheCreateTokens:        b.CacheCreateTokens,
+		CompletionTokens:         b.CompletionTokens,
+		ReasoningTokens:          b.ReasoningTokens,
+		CacheReportedRequests:    b.CacheReportedRequests,
+		CacheReportedInputTokens: b.CacheReportedInputTokens,
+		CostMicroUSD:             b.CostMicroUSD,
+		ReportedCostRequests:     b.ReportedCostRequests,
+		UnpricedRequests:         b.UnpricedRequests,
+	}
 }
 
 // backfillLegacyPresence rebuilds the presence fields for an entry decoded from
@@ -340,24 +374,7 @@ func backfillLegacyPresence(b *bucket) {
 func (s *store) atomicWrite(buckets map[bucketKey]*bucket) error {
 	entries := make([]storeEntry, 0, len(buckets))
 	for key, b := range buckets {
-		entries = append(entries, storeEntry{
-			Provider:                 key.providerAlias,
-			ProviderType:             key.providerType,
-			Model:                    key.backendModelID,
-			HourUnix:                 key.hourUnix,
-			Source:                   sourceName(key.source),
-			Requests:                 b.Requests,
-			InputTokens:              b.InputTokens,
-			CacheReadTokens:          b.CacheReadTokens,
-			CacheCreateTokens:        b.CacheCreateTokens,
-			CompletionTokens:         b.CompletionTokens,
-			ReasoningTokens:          b.ReasoningTokens,
-			CacheReportedRequests:    b.CacheReportedRequests,
-			CacheReportedInputTokens: b.CacheReportedInputTokens,
-			CostMicroUSD:             b.CostMicroUSD,
-			ReportedCostRequests:     b.ReportedCostRequests,
-			UnpricedRequests:         b.UnpricedRequests,
-		})
+		entries = append(entries, entryFromBucket(key, b))
 	}
 
 	data, err := json.Marshal(storeFile{
@@ -439,7 +456,7 @@ func (s *store) writeBatch(deltas map[bucketKey]*bucket) error {
 		b.UnpricedRequests += delta.UnpricedRequests
 	}
 
-	cutoff := s.clock().Add(-time.Duration(retentionDays) * 24 * time.Hour).Unix()
+	cutoff := s.retentionCutoff()
 	for key := range diskBuckets {
 		if key.hourUnix < cutoff {
 			delete(diskBuckets, key)

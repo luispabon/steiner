@@ -140,11 +140,8 @@ func newRunID() string {
 // marshalSessionEvent adds sink-specific attribution without changing the
 // general Event JSON shape used by other output consumers.
 func marshalSessionEvent(event Event, runID string) ([]byte, error) {
-	payload := event.Payload
-	if event.Type == EventTypeContextDiagnostics {
-		payload = contextDiagnosticPayloadForJSON(payload)
-	}
-	if event.Scope.AgentID == "" && event.Scope.AgentType == "" {
+	payload := jsonEventPayload(event)
+	if !hasEventScope(event.Scope) {
 		return json.Marshal(struct {
 			Type      string    `json:"type"`
 			Timestamp time.Time `json:"timestamp"`

@@ -115,6 +115,16 @@ func (w *Writer) Record(prompt string) error {
 	})
 }
 
+// historyLines splits history file data into records, dropping the trailing
+// empty element a final newline produces.
+func historyLines(data []byte) []string {
+	lines := strings.Split(string(data), "\n")
+	if len(lines) > 0 && lines[len(lines)-1] == "" {
+		lines = lines[:len(lines)-1]
+	}
+	return lines
+}
+
 // trim keeps only the most recent maxEntries lines of the history file. It
 // must be called with the lock held.
 func (w *Writer) trim() error {
@@ -122,10 +132,7 @@ func (w *Writer) trim() error {
 	if err != nil {
 		return fmt.Errorf("read history file: %w", err)
 	}
-	lines := strings.Split(string(data), "\n")
-	if len(lines) > 0 && lines[len(lines)-1] == "" {
-		lines = lines[:len(lines)-1]
-	}
+	lines := historyLines(data)
 	if len(lines) <= maxEntries {
 		return nil
 	}
@@ -158,11 +165,7 @@ func (w *Writer) Load() ([]string, error) {
 			}
 			return fmt.Errorf("read history file: %w", err)
 		}
-		lines := strings.Split(string(data), "\n")
-		if len(lines) > 0 && lines[len(lines)-1] == "" {
-			lines = lines[:len(lines)-1]
-		}
-		for _, line := range lines {
+		for _, line := range historyLines(data) {
 			parts := strings.SplitN(line, "\t", 2)
 			if len(parts) != 2 {
 				continue

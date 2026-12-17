@@ -684,6 +684,42 @@ func TestStoreWriteRoundTripPreservesSource(t *testing.T) {
 	}
 }
 
+func TestBucketEntryMappingRoundTrip(t *testing.T) {
+	key := bucketKey{
+		providerAlias:  "prov-alias",
+		providerType:   "anthropic",
+		backendModelID: "model-1",
+		hourUnix:       1718967600,
+		source:         SourceAdvisor,
+	}
+	b := &bucket{
+		Requests:                 1,
+		InputTokens:              2,
+		CacheReadTokens:          3,
+		CacheCreateTokens:        4,
+		CompletionTokens:         5,
+		ReasoningTokens:          6,
+		CacheReportedRequests:    7,
+		CacheReportedInputTokens: 8,
+		CostMicroUSD:             9,
+		ReportedCostRequests:     10,
+		UnpricedRequests:         11,
+	}
+
+	gotKey, gotBucket := bucketFromEntry(entryFromBucket(key, b), false)
+	if gotKey != key {
+		t.Errorf("key round-trip: got %+v, want %+v", gotKey, key)
+	}
+	if *gotBucket != *b {
+		t.Errorf("bucket round-trip: got %+v, want %+v", *gotBucket, *b)
+	}
+
+	legacyKey, _ := bucketFromEntry(storeEntry{Provider: "p", Source: "parent"}, true)
+	if legacyKey.source != SourceUnknown {
+		t.Errorf("legacy key source: got %v, want %v", legacyKey.source, SourceUnknown)
+	}
+}
+
 // mockClock provides a controllable time source for tests.
 type mockClock struct {
 	value atomic.Value
