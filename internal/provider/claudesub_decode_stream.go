@@ -42,23 +42,9 @@ func claudeSubStreamIndex(eventType string, index *int) (int, error) {
 // Recognised event types fail closed when a required structural field is
 // missing; a non-empty type the decoder does not know is left for a future CLI.
 func (d *claudeSubDecoder) decodeStreamEvent(raw json.RawMessage) ([]claudeSubDecoded, error) {
-	var envelope struct {
-		Event json.RawMessage `json:"event"`
-	}
-	if err := json.Unmarshal(raw, &envelope); err != nil {
-		return nil, fmt.Errorf("%w: decode envelope: %v", errClaudeSubDecodeStream, err)
-	}
-	if len(envelope.Event) == 0 {
-		return nil, fmt.Errorf("%w: envelope has no event payload", errClaudeSubDecodeStream)
-	}
-	var payload claudeSubStreamEvent
-	if err := json.Unmarshal(envelope.Event, &payload); err != nil {
-		return nil, fmt.Errorf("%w: decode payload: %v", errClaudeSubDecodeStream, err)
-	}
-	// An empty or null event object decodes to a payload with no type. That is a
-	// malformed envelope, not a future event to ignore.
-	if payload.Type == "" {
-		return nil, fmt.Errorf("%w: event payload has no type", errClaudeSubDecodeStream)
+	payload, err := decodeClaudeSubStreamPayload(raw)
+	if err != nil {
+		return nil, err
 	}
 	// message_stop closes the streamed message and the terminal result closes
 	// the turn, so a phase check before dispatch rejects any event that could
@@ -67,60 +53,118 @@ func (d *claudeSubDecoder) decodeStreamEvent(raw json.RawMessage) ([]claudeSubDe
 	if err := d.rejectStreamEventInPhase(payload.Type); err != nil {
 		return nil, err
 	}
+	return d.dispatchClaudeSubStreamEvent(payload)
+}
 
+// decodeClaudeSubStreamPayload decodes a stream_event envelope's inner raw SSE
+// event into a typed payload, requiring a non-empty type. An empty or null event
+// object decodes to a payload with no type, which is a malformed envelope, not a
+// future event to ignore.
+func decodeClaudeSubStreamPayload(raw json.RawMessage) (claudeSubStreamEvent, error) {
+	var envelope struct {
+		Event json.RawMessage `json:"event"`
+	}
+	if err := json.Unmarshal(raw, &envelope); err != nil {
+		return claudeSubStreamEvent{}, fmt.Errorf("%w: decode envelope: %v", errClaudeSubDecodeStream, err)
+	}
+	if len(envelope.Event) == 0 {
+		return claudeSubStreamEvent{}, fmt.Errorf("%w: envelope has no event payload", errClaudeSubDecodeStream)
+	}
+	var payload claudeSubStreamEvent
+	if err := json.Unmarshal(envelope.Event, &payload); err != nil {
+		return claudeSubStreamEvent{}, fmt.Errorf("%w: decode payload: %v", errClaudeSubDecodeStream, err)
+	}
+	if payload.Type == "" {
+		return claudeSubStreamEvent{}, fmt.Errorf("%w: event payload has no type", errClaudeSubDecodeStream)
+	}
+	return payload, nil
+}
+
+// dispatchClaudeSubStreamEvent routes a decoded, phase-checked stream event to
+// its handler. ping and any genuinely future stream event carry nothing the
+// decoder needs and yield no events.
+func (d *claudeSubDecoder) dispatchClaudeSubStreamEvent(payload claudeSubStreamEvent) ([]claudeSubDecoded, error) {
 	switch payload.Type {
 	case "message_start":
-		if payload.Message == nil {
-			return nil, fmt.Errorf("%w: message_start without message", errClaudeSubDecodeStream)
-		}
-		// One decoder follows one CLI turn, which carries exactly one
-		// message_start. A second one would reset the in-flight message's
-		// content, so fail closed rather than silently dropping it. A new
-		// decoder instance handles another CLI turn.
-		if d.messageStarted {
-			return nil, fmt.Errorf("%w: duplicate message_start", errClaudeSubDecodeStream)
-		}
-		d.beginMessage()
-		return d.usageEvents(payload.Message.Usage), nil
+		return d.decodeStreamMessageStart(payload)
 	case "content_block_start":
-		index, err := claudeSubStreamIndex(payload.Type, payload.Index)
-		if err != nil {
-			return nil, err
-		}
-		if payload.ContentBlock == nil || payload.ContentBlock.Type == "" {
-			return nil, fmt.Errorf("%w: content_block_start without a typed content_block", errClaudeSubDecodeStream)
-		}
-		return d.decodeBlockStart(index, payload.ContentBlock)
+		return d.decodeStreamContentBlockStart(payload)
 	case "content_block_delta":
-		index, err := claudeSubStreamIndex(payload.Type, payload.Index)
-		if err != nil {
-			return nil, err
-		}
-		if payload.Delta == nil || payload.Delta.Type == "" {
-			return nil, fmt.Errorf("%w: content_block_delta without a typed delta", errClaudeSubDecodeStream)
-		}
-		return d.decodeBlockDelta(index, payload.Delta)
+		return d.decodeStreamContentBlockDelta(payload)
 	case "content_block_stop":
-		index, err := claudeSubStreamIndex(payload.Type, payload.Index)
-		if err != nil {
-			return nil, err
-		}
-		return nil, d.stopBlock(index)
+		return d.decodeStreamContentBlockStop(payload)
 	case "message_delta":
-		if payload.Delta == nil {
-			return nil, fmt.Errorf("%w: message_delta without delta", errClaudeSubDecodeStream)
-		}
-		if payload.Delta.StopReason != "" {
-			d.stopReason = normalizeAnthropicFinishReason(payload.Delta.StopReason)
-		}
-		return d.usageEvents(payload.Usage), nil
+		return d.decodeStreamMessageDelta(payload)
 	case "message_stop":
 		return d.finishMessage()
 	default:
-		// ping and any genuinely future stream event carry nothing the decoder
-		// needs.
 		return nil, nil
 	}
+}
+
+// decodeStreamMessageStart begins the decoder's single streamed message and
+// reports its initial usage.
+func (d *claudeSubDecoder) decodeStreamMessageStart(payload claudeSubStreamEvent) ([]claudeSubDecoded, error) {
+	if payload.Message == nil {
+		return nil, fmt.Errorf("%w: message_start without message", errClaudeSubDecodeStream)
+	}
+	// One decoder follows one CLI turn, which carries exactly one
+	// message_start. A second one would reset the in-flight message's
+	// content, so fail closed rather than silently dropping it. A new
+	// decoder instance handles another CLI turn.
+	if d.messageStarted {
+		return nil, fmt.Errorf("%w: duplicate message_start", errClaudeSubDecodeStream)
+	}
+	d.beginMessage()
+	return d.usageEvents(payload.Message.Usage), nil
+}
+
+// decodeStreamContentBlockStart validates a content_block_start envelope's
+// index and typed block before decoding the block start.
+func (d *claudeSubDecoder) decodeStreamContentBlockStart(payload claudeSubStreamEvent) ([]claudeSubDecoded, error) {
+	index, err := claudeSubStreamIndex(payload.Type, payload.Index)
+	if err != nil {
+		return nil, err
+	}
+	if payload.ContentBlock == nil || payload.ContentBlock.Type == "" {
+		return nil, fmt.Errorf("%w: content_block_start without a typed content_block", errClaudeSubDecodeStream)
+	}
+	return d.decodeBlockStart(index, payload.ContentBlock)
+}
+
+// decodeStreamContentBlockDelta validates a content_block_delta envelope's index
+// and typed delta before decoding the delta.
+func (d *claudeSubDecoder) decodeStreamContentBlockDelta(payload claudeSubStreamEvent) ([]claudeSubDecoded, error) {
+	index, err := claudeSubStreamIndex(payload.Type, payload.Index)
+	if err != nil {
+		return nil, err
+	}
+	if payload.Delta == nil || payload.Delta.Type == "" {
+		return nil, fmt.Errorf("%w: content_block_delta without a typed delta", errClaudeSubDecodeStream)
+	}
+	return d.decodeBlockDelta(index, payload.Delta)
+}
+
+// decodeStreamContentBlockStop validates a content_block_stop envelope's index
+// and stops the block.
+func (d *claudeSubDecoder) decodeStreamContentBlockStop(payload claudeSubStreamEvent) ([]claudeSubDecoded, error) {
+	index, err := claudeSubStreamIndex(payload.Type, payload.Index)
+	if err != nil {
+		return nil, err
+	}
+	return nil, d.stopBlock(index)
+}
+
+// decodeStreamMessageDelta records a message_delta's stop reason and reports the
+// usage snapshot it carries.
+func (d *claudeSubDecoder) decodeStreamMessageDelta(payload claudeSubStreamEvent) ([]claudeSubDecoded, error) {
+	if payload.Delta == nil {
+		return nil, fmt.Errorf("%w: message_delta without delta", errClaudeSubDecodeStream)
+	}
+	if payload.Delta.StopReason != "" {
+		d.stopReason = normalizeAnthropicFinishReason(payload.Delta.StopReason)
+	}
+	return d.usageEvents(payload.Usage), nil
 }
 
 // rejectStreamEventInPhase fails closed when a known streamed event must not be
@@ -192,61 +236,11 @@ func (d *claudeSubDecoder) decodeBlockStart(index int, block *anthropicContentBl
 		}
 		return d.appendThinking(block.Thinking), nil
 	case "tool_use":
-		if block.ID == "" {
-			return nil, fmt.Errorf("%w: tool_use block without id", errClaudeSubDecodeStream)
-		}
-		if block.Name == "" {
-			return nil, fmt.Errorf("%w: tool_use block without name", errClaudeSubDecodeStream)
-		}
-		// Preflight every rejection before claiming the block index or
-		// publishing the observation, so a rejected start leaves no partial
-		// stream-index state. A streamed start must never overwrite an
-		// accumulator already present at its index: an echo-only tool use can
-		// hold one there under an explicit non-negative index, and a streamed
-		// start that reuses that index must fail closed rather than clobber its
-		// id, name or accumulated input. The id check catches a start that
-		// reuses an id registered at another index.
-		if _, exists := d.toolUses[index]; exists {
-			return nil, fmt.Errorf("%w: tool_use block index %d already held by an existing accumulator", errClaudeSubDecodeStream, index)
-		}
-		if other, exists := d.claudeSubToolIDIndex(block.ID); exists {
-			return nil, fmt.Errorf("%w: tool_use id %q already registered at index %d", errClaudeSubDecodeStream, block.ID, other)
-		}
-		// Preflight the initial input's size before claiming the block index,
-		// creating the accumulator, recording order or publishing the
-		// observation, so an oversized start leaves no claimed block,
-		// accumulator, tool order, sawToolUse flag or callback behind. The
-		// streamed input_json_delta path is bounded by addToolInput; this keeps
-		// the same bound on a start's initial input.
-		var initialInput string
-		if len(block.Input) > 0 {
-			raw, err := json.Marshal(block.Input)
-			if err != nil {
-				return nil, fmt.Errorf("%w: encode tool call %q arguments: %v", errClaudeSubDecodeStream, block.Name, err)
-			}
-			if len(raw) > claudeSubDecodeMaxToolInputBytes {
-				return nil, claudeSubToolInputBoundError(block.Name)
-			}
-			initialInput = string(raw)
-		}
-		if err := d.claimStreamBlockIndex(index, block.Type); err != nil {
+		initialInput, err := d.preflightClaudeSubToolUseStart(index, block)
+		if err != nil {
 			return nil, err
 		}
-		var out []claudeSubDecoded
-		if ev, ok := d.observeToolUse(block.ID, block.Name); ok {
-			out = append(out, ev)
-		}
-		acc := d.toolAccumulator(index)
-		acc.ID = block.ID
-		acc.Name = block.Name
-		d.toolOrder = append(d.toolOrder, index)
-		d.sawToolUse = true
-		if initialInput != "" {
-			if err := d.addToolInput(index, initialInput); err != nil {
-				return nil, err
-			}
-		}
-		return out, nil
+		return d.commitClaudeSubToolUseStart(index, block, initialInput)
 	default:
 		// An unrecognised block type carries nothing the decoder consumes, but
 		// its start still claims the index so a later content_block_stop finds
@@ -256,6 +250,68 @@ func (d *claudeSubDecoder) decodeBlockStart(index int, block *anthropicContentBl
 		}
 		return nil, nil
 	}
+}
+
+// preflightClaudeSubToolUseStart validates a streamed tool_use block start
+// without mutating the decoder, so every rejection leaves no claimed block
+// index, accumulator, tool order, sawToolUse flag or callback behind. It
+// returns the compacted initial input for commitClaudeSubToolUseStart to apply.
+// A streamed start must never overwrite an accumulator already present at its
+// index: an echo-only tool use can hold one there under an explicit non-negative
+// index, and a streamed start that reuses that index must fail closed rather
+// than clobber its id, name or accumulated input. The id check catches a start
+// that reuses an id registered at another index. The streamed input_json_delta
+// path is bounded by addToolInput; this keeps the same bound on a start's
+// initial input.
+func (d *claudeSubDecoder) preflightClaudeSubToolUseStart(index int, block *anthropicContentBlock) (string, error) {
+	if block.ID == "" {
+		return "", fmt.Errorf("%w: tool_use block without id", errClaudeSubDecodeStream)
+	}
+	if block.Name == "" {
+		return "", fmt.Errorf("%w: tool_use block without name", errClaudeSubDecodeStream)
+	}
+	if _, exists := d.toolUses[index]; exists {
+		return "", fmt.Errorf("%w: tool_use block index %d already held by an existing accumulator", errClaudeSubDecodeStream, index)
+	}
+	if other, exists := d.claudeSubToolIDIndex(block.ID); exists {
+		return "", fmt.Errorf("%w: tool_use id %q already registered at index %d", errClaudeSubDecodeStream, block.ID, other)
+	}
+	var initialInput string
+	if len(block.Input) > 0 {
+		raw, err := json.Marshal(block.Input)
+		if err != nil {
+			return "", fmt.Errorf("%w: encode tool call %q arguments: %v", errClaudeSubDecodeStream, block.Name, err)
+		}
+		if len(raw) > claudeSubDecodeMaxToolInputBytes {
+			return "", claudeSubToolInputBoundError(block.Name)
+		}
+		initialInput = string(raw)
+	}
+	return initialInput, nil
+}
+
+// commitClaudeSubToolUseStart claims the block index, publishes the tool_use
+// observation and seeds the accumulator for a preflight-validated tool_use
+// block start.
+func (d *claudeSubDecoder) commitClaudeSubToolUseStart(index int, block *anthropicContentBlock, initialInput string) ([]claudeSubDecoded, error) {
+	if err := d.claimStreamBlockIndex(index, block.Type); err != nil {
+		return nil, err
+	}
+	var out []claudeSubDecoded
+	if ev, ok := d.observeToolUse(block.ID, block.Name); ok {
+		out = append(out, ev)
+	}
+	acc := d.toolAccumulator(index)
+	acc.ID = block.ID
+	acc.Name = block.Name
+	d.toolOrder = append(d.toolOrder, index)
+	d.sawToolUse = true
+	if initialInput != "" {
+		if err := d.addToolInput(index, initialInput); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
 }
 
 // claimStreamBlockIndex records that a streamed content_block_start owns index
