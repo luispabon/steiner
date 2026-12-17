@@ -307,13 +307,6 @@ func TestWriteLockedFailsWhenLockUnavailable(t *testing.T) {
 			want:    "lock cache: flock failed",
 			wantErr: errAcquire,
 		},
-		{
-			name: "no lock returned",
-			acquire: func(context.Context, string) (filelock.Handle, error) {
-				return nil, nil
-			},
-			want: "no lock returned",
-		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

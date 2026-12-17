@@ -2,7 +2,6 @@ package metadata
 
 import (
 	"context"
-	"errors"
 	"log/slog"
 	"sync"
 
@@ -27,9 +26,6 @@ func acquireFileLock(ctx context.Context, path string) (func(), error) {
 	lock, err := acquireLock(ctx, path)
 	if err != nil {
 		return nil, err
-	}
-	if lock == nil {
-		return nil, errors.New("lock cache: no lock returned")
 	}
 	return filelock.ReleaseWarnOnce(lock, func(warning string) {
 		slog.Warn("models.dev cache lock degraded", "warning", warning)

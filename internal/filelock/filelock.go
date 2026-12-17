@@ -17,8 +17,8 @@
 //
 // The package never writes warnings itself. Lock.Warning carries the message
 // for every unsupported Lock, not once per process, so a caller that cannot
-// surface it does not consume it for later callers; deduplicating repeated
-// warnings belongs to the caller or its sink.
+// surface it does not consume it for later callers. Callers own deduplication:
+// ReleaseWarnOnce guards a warning sink with a caller-supplied *sync.Once.
 package filelock
 
 import (

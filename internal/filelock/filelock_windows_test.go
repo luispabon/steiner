@@ -200,7 +200,6 @@ func TestWindowsTryAcquireExistingDoesNotCreateMissingLockFile(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "index.json.lock")
 	lock, err := TryAcquireExisting(path)
 	if err == nil {
-		_ = lock.Release()
 		t.Fatal("TryAcquireExisting() error = nil, want fs.ErrNotExist for a missing lock file")
 	}
 	if !errors.Is(err, fs.ErrNotExist) {
@@ -464,8 +463,7 @@ func TestWindowsSubprocessExclusionCancellationHandoffAndTermination(t *testing.
 	_, stdin, lines, done := startWindowsHolder(t, path)
 	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
 	defer cancel()
-	if lock, err := Acquire(ctx, path); err == nil {
-		_ = lock.Release()
+	if _, err := Acquire(ctx, path); err == nil {
 		t.Fatal("Acquire() passed while subprocess held lock")
 	} else if !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("Acquire() error = %v, want deadline exceeded", err)
@@ -558,7 +556,6 @@ func TestAcquireRequiredReturnsNilHandleOnOpenError(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "missing-dir", "index.json.lock")
 	handle, err := AcquireRequired(context.Background(), path)
 	if err == nil {
-		_ = handle.Release()
 		t.Fatal("AcquireRequired() error = nil, want an error for a missing parent directory")
 	}
 	if handle != nil {
