@@ -167,8 +167,9 @@ func (s *claudeSubSync) plan(req ChatRequest) (claudeSubDelta, error) {
 // also rewrites its prefix reports the earlier rewrite. A tainted record fails
 // without a position, so it records nothing.
 func (s *claudeSubSync) planMismatch(req ChatRequest, mismatch *claudeSubSyncMismatch) (claudeSubDelta, error) {
-	fail := func(index int, role MessageRole, check string) (claudeSubDelta, error) {
-		return claudeSubRefusal(mismatch, index, role, check, errClaudeSubHistoryChanged)
+	fail := func(index int, role MessageRole, check string) error {
+		_, err := claudeSubRefusal(mismatch, index, role, check, errClaudeSubHistoryChanged)
+		return err
 	}
 	if s.tainted {
 		return claudeSubDelta{}, errClaudeSubHistoryChanged
@@ -177,11 +178,27 @@ func (s *claudeSubSync) planMismatch(req ChatRequest, mismatch *claudeSubSyncMis
 	if !s.started {
 		for i, m := range msgs {
 			if m.Role == MessageRoleAssistant || m.Role == MessageRoleTool {
-				return fail(i, m.Role, claudeSubCheckShape)
+				return claudeSubDelta{}, fail(i, m.Role, claudeSubCheckShape)
 			}
 		}
 		return claudeSubDelta{User: msgs, keep: s.entries, keepInterruptible: s.interruptible}, nil
 	}
+	out, keepInterruptible, mi, err := s.matchRecordedPrefix(msgs, fail)
+	if err != nil {
+		return claudeSubDelta{}, err
+	}
+	return s.planClaudeSubSuffix(msgs, out, keepInterruptible, mi, fail)
+}
+
+// claudeSubPlanFail reports the first comparison the record rejects, records it
+// in the caller's mismatch when the caller wants diagnostics, and returns the
+// refusal error the plan reports.
+type claudeSubPlanFail func(index int, role MessageRole, check string) error
+
+// matchRecordedPrefix compares the request messages against the recorded
+// entries and returns the entries the delivery keeps, the interruptible index
+// they leave behind, and the request position the suffix starts at.
+func (s *claudeSubSync) matchRecordedPrefix(msgs []Message, fail claudeSubPlanFail) ([]claudeSubEntry, int, int, error) {
 	out := make([]claudeSubEntry, 0, len(s.entries))
 	keepInterruptible := s.interruptible
 	ei, mi := 0, 0
@@ -192,7 +209,7 @@ func (s *claudeSubSync) planMismatch(req ChatRequest, mismatch *claudeSubSyncMis
 				// The interrupted assistant may drop tool calls: its request form
 				// must be a multiset subset of the recorded ids.
 				if !claudeSubSubsetIDs(claudeSubToolCallIDs(msgs[mi]), entry.ToolCallIDs) {
-					return fail(mi, MessageRoleAssistant, claudeSubCheckToolCalls)
+					return nil, 0, 0, fail(mi, MessageRoleAssistant, claudeSubCheckToolCalls)
 				}
 				entry.ToolCallIDs = claudeSubToolCallIDs(msgs[mi])
 				out = append(out, entry)
@@ -214,7 +231,7 @@ func (s *claudeSubSync) planMismatch(req ChatRequest, mismatch *claudeSubSyncMis
 					continue
 				}
 				if check := claudeSubEntryMismatch(e, msgs[mi]); check != "" {
-					return fail(mi, msgs[mi].Role, check)
+					return nil, 0, 0, fail(mi, msgs[mi].Role, check)
 				}
 				out = append(out, e)
 				ei++
@@ -223,79 +240,118 @@ func (s *claudeSubSync) planMismatch(req ChatRequest, mismatch *claudeSubSyncMis
 			continue
 		}
 		if mi >= len(msgs) {
-			return fail(mi, entry.Role, claudeSubCheckLength)
+			return nil, 0, 0, fail(mi, entry.Role, claudeSubCheckLength)
 		}
 		if check := claudeSubEntryMismatch(entry, msgs[mi]); check != "" {
-			return fail(mi, msgs[mi].Role, check)
+			return nil, 0, 0, fail(mi, msgs[mi].Role, check)
 		}
 		out = append(out, entry)
 		ei++
 		mi++
 	}
+	return out, keepInterruptible, mi, nil
+}
 
-	var delta claudeSubDelta
-	var recorded []claudeSubEntry
+// claudeSubSuffix accumulates the suffix a normal-mode request appends to the
+// record. The tool-result id sets stop a result whose call id the record or the
+// suffix already carries from being appended again.
+type claudeSubSuffix struct {
+	delta           claudeSubDelta
+	recorded        []claudeSubEntry
+	recordedToolIDs map[string]struct{}
+	suffixToolIDs   map[string]struct{}
 	// drainedPartial is set when the suffix head was the kept partial of a
 	// drained turn. The request must go on with a user message, otherwise
 	// nothing would be sent and the kept text would never be answered.
-	drainedPartial := false
-	suffixUser := false
-	// A tool result whose call id already exists in the record must never be
-	// appended again. This closes the reorder hole left by omitting an
-	// interrupted assistant: dropping its recorded tool entries must not let a
-	// later same-id tool result (unchanged or changed) be re-sent as a suffix
-	// result. Recorded ids are read from s.entries, which still holds the
-	// entries dropped by the omission above.
-	recordedToolIDs := make(map[string]struct{})
-	for _, e := range s.entries {
+	drainedPartial bool
+	suffixUser     bool
+}
+
+// newClaudeSubSuffix builds a suffix plan for a record. A tool result whose
+// call id already exists in the record must never be appended again. This
+// closes the reorder hole left by omitting an interrupted assistant: dropping
+// its recorded tool entries must not let a later same-id tool result (unchanged
+// or changed) be re-sent as a suffix result. Recorded ids are read from
+// entries, which still holds the entries the prefix match dropped.
+func newClaudeSubSuffix(entries []claudeSubEntry) *claudeSubSuffix {
+	p := &claudeSubSuffix{
+		recordedToolIDs: make(map[string]struct{}),
+		suffixToolIDs:   make(map[string]struct{}),
+	}
+	for _, e := range entries {
 		if e.Role == MessageRoleTool && e.ToolCallID != "" {
-			recordedToolIDs[e.ToolCallID] = struct{}{}
+			p.recordedToolIDs[e.ToolCallID] = struct{}{}
 		}
 	}
-	// Two suffix results for one call id would resolve the same pending call
-	// twice, so the second must fail the whole request before anything applies.
-	suffixToolIDs := make(map[string]struct{})
+	return p
+}
+
+// addToolResult appends one suffix tool result, reporting false when its call
+// id is already recorded or already planned: two suffix results for one call id
+// would resolve the same pending call twice.
+func (p *claudeSubSuffix) addToolResult(m Message) bool {
+	if _, ok := p.recordedToolIDs[m.ToolCallID]; ok {
+		return false
+	}
+	if _, ok := p.suffixToolIDs[m.ToolCallID]; ok {
+		return false
+	}
+	p.suffixToolIDs[m.ToolCallID] = struct{}{}
+	p.delta.ToolResults = append(p.delta.ToolResults, m)
+	return true
+}
+
+// addAssistant records a text-only assistant at the suffix head, reporting
+// false when the record cannot take an assistant message there. D22: right
+// after an interrupt, one text-only assistant message may be steiner's kept
+// partial text at the interrupt point. Record it, never send it, and require
+// it to carry no tool calls, no images and no other non-text payload. A drained
+// turn accepts the kept partial under the same rules, plus the turn number the
+// agent stamps on the message it streamed.
+func (p *claudeSubSuffix) addAssistant(s *claudeSubSync, si int, m Message) bool {
+	if si != 0 {
+		return false
+	}
+	if s.interrupted && claudeSubTextOnlyAssistant(m) {
+		p.recorded = append(p.recorded, claudeSubEntryFromMessage(m))
+		return true
+	}
+	if s.drained && claudeSubDrainedPartial(m) {
+		p.recorded = append(p.recorded, claudeSubEntryFromMessage(m))
+		p.drainedPartial = true
+		return true
+	}
+	return false
+}
+
+// planClaudeSubSuffix plans the request messages after the recorded prefix as
+// delta and keep. out and keepInterruptible are the prefix match's result,
+// which the suffix extends.
+func (s *claudeSubSync) planClaudeSubSuffix(msgs []Message, out []claudeSubEntry, keepInterruptible, mi int, fail claudeSubPlanFail) (claudeSubDelta, error) {
+	p := newClaudeSubSuffix(s.entries)
 	for si, m := range msgs[mi:] {
 		switch m.Role {
 		case MessageRoleTool:
-			if _, ok := recordedToolIDs[m.ToolCallID]; ok {
-				return fail(mi+si, m.Role, claudeSubCheckToolCalls)
+			if !p.addToolResult(m) {
+				return claudeSubDelta{}, fail(mi+si, m.Role, claudeSubCheckToolCalls)
 			}
-			if _, ok := suffixToolIDs[m.ToolCallID]; ok {
-				return fail(mi+si, m.Role, claudeSubCheckToolCalls)
-			}
-			suffixToolIDs[m.ToolCallID] = struct{}{}
-			delta.ToolResults = append(delta.ToolResults, m)
 		case MessageRoleUser:
-			suffixUser = true
-			delta.User = append(delta.User, m)
+			p.suffixUser = true
+			p.delta.User = append(p.delta.User, m)
 		case MessageRoleAssistant:
-			// D22: right after an interrupt, one text-only assistant message may
-			// be steiner's kept partial text at the interrupt point. Record it,
-			// never send it, and require it to carry no tool calls, no images
-			// and no other non-text payload.
-			if s.interrupted && si == 0 && claudeSubTextOnlyAssistant(m) {
-				recorded = append(recorded, claudeSubEntryFromMessage(m))
-				continue
+			if !p.addAssistant(s, si, m) {
+				return claudeSubDelta{}, fail(mi+si, m.Role, claudeSubCheckShape)
 			}
-			// A drained turn accepts the kept partial under the same rules, plus
-			// the turn number the agent stamps on the message it streamed.
-			if s.drained && si == 0 && claudeSubDrainedPartial(m) {
-				recorded = append(recorded, claudeSubEntryFromMessage(m))
-				drainedPartial = true
-				continue
-			}
-			return fail(mi+si, m.Role, claudeSubCheckShape)
 		default:
-			return fail(mi+si, m.Role, claudeSubCheckShape)
+			return claudeSubDelta{}, fail(mi+si, m.Role, claudeSubCheckShape)
 		}
 	}
-	if drainedPartial && !suffixUser {
-		return fail(mi, msgs[mi].Role, claudeSubCheckLength)
+	if p.drainedPartial && !p.suffixUser {
+		return claudeSubDelta{}, fail(mi, msgs[mi].Role, claudeSubCheckLength)
 	}
-	delta.keep = append(out, recorded...)
-	delta.keepInterruptible = keepInterruptible
-	return delta, nil
+	p.delta.keep = append(out, p.recorded...)
+	p.delta.keepInterruptible = keepInterruptible
+	return p.delta, nil
 }
 
 // claudeSubDeliveryTail reports whether entries[start:] are exactly the user and

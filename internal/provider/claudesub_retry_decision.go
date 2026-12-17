@@ -172,23 +172,20 @@ func claudeSubRecoversCallKind(kind string) bool {
 // attempt, an oversized stdout line did not reach steiner and fails closed, and a
 // permanent refusal is the answer the server gave.
 func claudeSubRetryRefused(err error) bool {
+	return claudeSubPermanentSentinels(err) || claudeSubRefusedResultText(err)
+}
+
+// claudeSubPermanentSentinels reports whether err carries a typed refusal no
+// recovery can fix: a usage gate, a usage limit, paid extra usage, an
+// unrecognised rate-limit status, usage outside the ready or credit-enabled
+// state, an unsafe session, a stale decode or envelope failure, and an
+// oversized stdin or stdout line.
+func claudeSubPermanentSentinels(err error) bool {
 	var gate *claudeSubUsageGateError
 	if errors.As(err, &gate) {
 		return true
 	}
 	if _, limited := AsUsageLimit(err); limited {
-		return true
-	}
-	failure, failed := claudeSubFailedTurnResult(err)
-	if failed && strings.Contains(failure.text, claudeSubInterruptedResultText) {
-		// The CLI reported a turn someone interrupted. A user stop is never
-		// recovered, even on a CLI version that names no terminal reason for it.
-		return true
-	}
-	if failed && failure.terminalReason == "" && claudeSubAPIFailureTextMatch(failure.text) {
-		// A result with no terminal reason can be a crash or an API failure the
-		// CLI reported without naming it. Its own API failure wording is ambiguous,
-		// so the turn fails closed instead of being sent again.
 		return true
 	}
 	if errors.Is(err, errClaudeSubPaidExtraUsage) || errors.Is(err, errClaudeSubUnrecognisedStatus) {
@@ -210,7 +207,23 @@ func claudeSubRetryRefused(err error) bool {
 		return true
 	}
 	var tooLarge *claudeSubLineTooLargeError
-	if errors.As(err, &tooLarge) {
+	return errors.As(err, &tooLarge)
+}
+
+// claudeSubRefusedResultText reports whether the CLI failure text err carries
+// names a refusal no recovery can fix: an interruption marker, API failure
+// wording without a terminal reason, or a permanent refusal.
+func claudeSubRefusedResultText(err error) bool {
+	failure, failed := claudeSubFailedTurnResult(err)
+	if failed && strings.Contains(failure.text, claudeSubInterruptedResultText) {
+		// The CLI reported a turn someone interrupted. A user stop is never
+		// recovered, even on a CLI version that names no terminal reason for it.
+		return true
+	}
+	if failed && failure.terminalReason == "" && claudeSubAPIFailureTextMatch(failure.text) {
+		// A result with no terminal reason can be a crash or an API failure the
+		// CLI reported without naming it. Its own API failure wording is ambiguous,
+		// so the turn fails closed instead of being sent again.
 		return true
 	}
 	if failed {
