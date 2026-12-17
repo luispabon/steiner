@@ -49,10 +49,10 @@ func TestSupervisorSequenceIsLocal(t *testing.T) {
 // TestReplacementEpochStartsFreshState verifies the conversation-reset
 // contract at the delegation layer. An accepted clear replaces the session's
 // delegation epoch with one built by newDelegationRuntime
-// (cmd/steiner/interactive_session_delegation.go) from NewSupervisor, NewSessionStore and
-// NewAdvisorBudgetStore. The replacement must number children from child-1 and
-// own empty stores, while the retired epoch keeps its state for results still
-// referencing it.
+// (cmd/steiner/interactive_session_delegation.go) from NewSupervisor,
+// NewSessionStore and NewAdvisorBudgetStore. The replacement must number
+// children from child-1 and own empty stores, while the retired epoch keeps its
+// state for results still referencing it.
 func TestReplacementEpochStartsFreshState(t *testing.T) {
 	t.Parallel()
 	retiredSupervisor := NewSupervisor(SupervisorOptions{MaxParallel: 1})
