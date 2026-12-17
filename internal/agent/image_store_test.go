@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 )
@@ -358,8 +359,8 @@ func TestImageStoreCorruptIndexKeepsBinding(t *testing.T) {
 }
 
 // TestImageStoreIndexWriteFailureKeepsRef proves a failed index persist never
-// fails Register: the in-memory ref survives, the index keeps mode 0o644, and
-// no temp file is left behind.
+// fails Register: the in-memory ref survives, the index keeps mode 0o644 (where
+// POSIX mode bits apply), and no temp file is left behind.
 func TestImageStoreIndexWriteFailureKeepsRef(t *testing.T) {
 	root := t.TempDir()
 	store := NewImageStore(root)
@@ -372,7 +373,8 @@ func TestImageStoreIndexWriteFailureKeepsRef(t *testing.T) {
 	if err != nil {
 		t.Fatalf("stat index after first Register: %v", err)
 	}
-	if info.Mode().Perm() != 0o644 {
+	// Windows synthesizes mode bits from the read-only attribute, which 0o644 does not set.
+	if runtime.GOOS != "windows" && info.Mode().Perm() != 0o644 {
 		t.Errorf("index mode = %o, want 644", info.Mode().Perm())
 	}
 
