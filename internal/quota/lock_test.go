@@ -1,5 +1,3 @@
-//go:build windows
-
 package quota
 
 import (
@@ -37,7 +35,7 @@ func stubAcquireStoreLock(t *testing.T, acquire func(context.Context, string) (s
 func heldLockCount() int {
 	heldLocks.Lock()
 	defer heldLocks.Unlock()
-	return len(heldLocks.byFD)
+	return len(heldLocks.byPath)
 }
 
 func TestAppendFailsClosedWhenLockingUnsupported(t *testing.T) {
@@ -95,7 +93,7 @@ func TestAppendFailsClosedWhenLockAcquireFails(t *testing.T) {
 	}
 }
 
-func TestLockFileRetainsLockKeyedByDescriptor(t *testing.T) {
+func TestLockFileRetainsLockByPath(t *testing.T) {
 	lock := &fakeStoreLock{}
 	var lockedPath string
 	stubAcquireStoreLock(t, func(_ context.Context, p string) (storeFileLock, error) {
@@ -103,9 +101,8 @@ func TestLockFileRetainsLockKeyedByDescriptor(t *testing.T) {
 		return lock, nil
 	})
 	dataPath := filepath.Join(t.TempDir(), "quota-history.json")
-	fd := ^uintptr(0)
 
-	if err := lockFile(fd, dataPath); err != nil {
+	if err := lockFile(dataPath); err != nil {
 		t.Fatalf("lockFile: %v", err)
 	}
 	if want := dataPath + ".lock"; lockedPath != want {
@@ -115,7 +112,7 @@ func TestLockFileRetainsLockKeyedByDescriptor(t *testing.T) {
 		t.Errorf("%d locks retained, want 1", held)
 	}
 
-	if err := unlockFile(fd); err != nil {
+	if err := unlockFile(dataPath); err != nil {
 		t.Fatalf("unlockFile: %v", err)
 	}
 	if lock.releases != 1 {
@@ -124,7 +121,7 @@ func TestLockFileRetainsLockKeyedByDescriptor(t *testing.T) {
 	if held := heldLockCount(); held != 0 {
 		t.Errorf("%d locks retained after unlock, want 0", held)
 	}
-	if err := unlockFile(fd); err != nil {
+	if err := unlockFile(dataPath); err != nil {
 		t.Fatalf("second unlockFile: %v", err)
 	}
 	if lock.releases != 1 {

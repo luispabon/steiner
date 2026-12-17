@@ -1,4 +1,4 @@
-//go:build windows
+//go:build unix || windows
 
 package usagestats
 
@@ -14,8 +14,8 @@ import (
 	"github.com/luispabon/steiner/internal/filelock"
 )
 
-// windowsHold is one locker holding a path in a test.
-type windowsHold struct {
+// fileLockHold is one locker holding a path in a test.
+type fileLockHold struct {
 	locker fileLocker
 	path   string
 	held   bool
@@ -23,73 +23,73 @@ type windowsHold struct {
 
 // release gives the path up once, so a cleanup and the test body can both call
 // it safely.
-func (h *windowsHold) release() error {
+func (h *fileLockHold) release() error {
 	if !h.held {
 		return nil
 	}
 	h.held = false
-	return h.locker.unlock(0, h.path)
+	return h.locker.unlock(h.path)
 }
 
-func (h *windowsHold) mustRelease(t *testing.T) {
+func (h *fileLockHold) mustRelease(t *testing.T) {
 	t.Helper()
 	if err := h.release(); err != nil {
 		t.Fatalf("unlock %s: %v", h.path, err)
 	}
 }
 
-// windowsWait is a lock started on a goroutine that is expected to block.
-type windowsWait struct {
+// fileLockWait is a lock started on a goroutine that is expected to block.
+type fileLockWait struct {
 	locker   fileLocker
 	path     string
 	done     chan error
 	received bool
 }
 
-// windowsLockTest owns the holds and waits one windows lock test creates. Its
+// fileLockTest owns the holds and waits one file lock test creates. Its
 // cleanup releases every hold and then drains every waiter even when an
 // assertion fails early: an open handle would block t.TempDir removal, and a
 // stranded waiter would outlive the test.
-type windowsLockTest struct {
+type fileLockTest struct {
 	t     *testing.T
-	holds []*windowsHold
-	waits []*windowsWait
+	holds []*fileLockHold
+	waits []*fileLockWait
 }
 
-// newWindowsLockTest registers the cleanup that releases this test's locks.
+// newFileLockTest registers the cleanup that releases this test's locks.
 // Create it after the test's t.TempDir calls so its cleanup, which runs last
 // registered first, releases the handles before the temp dir is removed.
-func newWindowsLockTest(t *testing.T) *windowsLockTest {
+func newFileLockTest(t *testing.T) *fileLockTest {
 	t.Helper()
-	w := &windowsLockTest{t: t}
+	w := &fileLockTest{t: t}
 	t.Cleanup(w.cleanup)
 	return w
 }
 
 // hold takes the lock now, failing the test when it cannot be taken.
-func (w *windowsLockTest) hold(locker fileLocker, dataPath string) *windowsHold {
+func (w *fileLockTest) hold(locker fileLocker, dataPath string) *fileLockHold {
 	w.t.Helper()
-	if err := locker.lock(0, dataPath); err != nil {
+	if err := locker.lock(dataPath); err != nil {
 		w.t.Fatalf("lock %s: %v", dataPath, err)
 	}
-	return w.track(&windowsHold{locker: locker, path: dataPath, held: true})
+	return w.track(&fileLockHold{locker: locker, path: dataPath, held: true})
 }
 
 // start begins a lock that must wait for the path's current holder.
-func (w *windowsLockTest) start(locker fileLocker, dataPath string) *windowsWait {
+func (w *fileLockTest) start(locker fileLocker, dataPath string) *fileLockWait {
 	w.t.Helper()
-	wait := &windowsWait{locker: locker, path: dataPath, done: make(chan error, 1)}
-	go func() { wait.done <- locker.lock(0, dataPath) }()
+	wait := &fileLockWait{locker: locker, path: dataPath, done: make(chan error, 1)}
+	go func() { wait.done <- locker.lock(dataPath) }()
 	w.waits = append(w.waits, wait)
 	return wait
 }
 
-func (w *windowsLockTest) track(h *windowsHold) *windowsHold {
+func (w *fileLockTest) track(h *fileLockHold) *fileLockHold {
 	w.holds = append(w.holds, h)
 	return h
 }
 
-func (w *windowsLockTest) cleanup() {
+func (w *fileLockTest) cleanup() {
 	for i := len(w.holds) - 1; i >= 0; i-- {
 		// Best effort: the failed assertion is already reported.
 		_ = w.holds[i].release()
@@ -103,7 +103,7 @@ func (w *windowsLockTest) cleanup() {
 			if err == nil {
 				// The test never collected this lock; release it so the handle
 				// does not outlive the temp dir.
-				_ = wait.locker.unlock(0, wait.path)
+				_ = wait.locker.unlock(wait.path)
 			}
 		case <-time.After(5 * time.Second):
 			w.t.Errorf("blocked lock waiter on %s did not finish after its holder was released", wait.path)
@@ -113,13 +113,13 @@ func (w *windowsLockTest) cleanup() {
 
 // blocked fails when the waiter's lock completes before d elapses, releasing a
 // lock it did collect so the failed test leaves no handle behind.
-func (wait *windowsWait) blocked(t *testing.T, d time.Duration) {
+func (wait *fileLockWait) blocked(t *testing.T, d time.Duration) {
 	t.Helper()
 	select {
 	case err := <-wait.done:
 		wait.received = true
 		if err == nil {
-			if releaseErr := wait.locker.unlock(0, wait.path); releaseErr != nil {
+			if releaseErr := wait.locker.unlock(wait.path); releaseErr != nil {
 				t.Errorf("release unexpectedly acquired lock on %s: %v", wait.path, releaseErr)
 			}
 		}
@@ -129,7 +129,7 @@ func (wait *windowsWait) blocked(t *testing.T, d time.Duration) {
 }
 
 // acquired waits for the waiter's lock to succeed and returns its hold.
-func (wait *windowsWait) acquired(w *windowsLockTest, d time.Duration) *windowsHold {
+func (wait *fileLockWait) acquired(w *fileLockTest, d time.Duration) *fileLockHold {
 	w.t.Helper()
 	select {
 	case err := <-wait.done:
@@ -140,16 +140,16 @@ func (wait *windowsWait) acquired(w *windowsLockTest, d time.Duration) *windowsH
 	case <-time.After(d):
 		w.t.Fatalf("lock on %s never acquired within %s", wait.path, d)
 	}
-	return w.track(&windowsHold{locker: wait.locker, path: wait.path, held: true})
+	return w.track(&fileLockHold{locker: wait.locker, path: wait.path, held: true})
 }
 
-// TestWindowsFileLockerLocksSiblingPath proves the locker takes its byte-range
-// lock on dataPath+".lock" rather than on the data file, and that a separate
-// locker (standing in for another process) blocks on that sibling until the
-// first releases it.
-func TestWindowsFileLockerLocksSiblingPath(t *testing.T) {
+// TestFileLockerLocksSiblingPath proves the locker takes its lock on
+// dataPath+".lock" rather than on the data file, and that a separate locker
+// (standing in for another process) blocks on that sibling until the first
+// releases it.
+func TestFileLockerLocksSiblingPath(t *testing.T) {
 	dataPath := filepath.Join(t.TempDir(), "cache-stats.json")
-	w := newWindowsLockTest(t)
+	w := newFileLockTest(t)
 
 	first := newFileLocker()
 	hold := w.hold(first, dataPath)
@@ -173,17 +173,17 @@ func TestWindowsFileLockerLocksSiblingPath(t *testing.T) {
 	}
 	// A released locker owns nothing, so it locks the same path again.
 	w.hold(first, dataPath).mustRelease(t)
-	if err := first.unlock(0, dataPath); err == nil {
+	if err := first.unlock(dataPath); err == nil {
 		t.Fatal("unlock without a held lock succeeded")
 	}
 }
 
-// TestWindowsFileLockerSerializesHoldersInProcess proves concurrent locks from
+// TestFileLockerSerializesHoldersInProcess proves concurrent locks from
 // one locker queue instead of failing or waiting on themselves: store writes on
 // a single store share one locker.
-func TestWindowsFileLockerSerializesHoldersInProcess(t *testing.T) {
+func TestFileLockerSerializesHoldersInProcess(t *testing.T) {
 	dataPath := filepath.Join(t.TempDir(), "cache-stats.json")
-	w := newWindowsLockTest(t)
+	w := newFileLockTest(t)
 	locker := newFileLocker()
 
 	hold := w.hold(locker, dataPath)
@@ -194,9 +194,9 @@ func TestWindowsFileLockerSerializesHoldersInProcess(t *testing.T) {
 	wait.acquired(w, 5*time.Second).mustRelease(t)
 }
 
-// TestWindowsStoreWriteWaitsForHeldSiblingLock proves writeBatch blocks on the
+// TestStoreWriteWaitsForHeldSiblingLock proves writeBatch blocks on the
 // sibling lock another holder owns, then persists once it is released.
-func TestWindowsStoreWriteWaitsForHeldSiblingLock(t *testing.T) {
+func TestStoreWriteWaitsForHeldSiblingLock(t *testing.T) {
 	path := storePathForTest(t)
 
 	held, err := filelock.Acquire(context.Background(), path+".lock")
@@ -290,7 +290,7 @@ func stubAcquire(t *testing.T, acquire func(context.Context, string) (storeFileL
 // again within a bounded wait, then releasing it.
 func canRelock(t *testing.T, locker fileLocker, dataPath string) {
 	t.Helper()
-	w := newWindowsLockTest(t)
+	w := newFileLockTest(t)
 	w.start(locker, dataPath).acquired(w, 5*time.Second).mustRelease(t)
 }
 
@@ -304,11 +304,11 @@ func storePathForTest(t *testing.T) string {
 	return path
 }
 
-// TestWindowsFileLockerFailsClosedOnUnsupportedLock proves windowsFileLocker
+// TestFileLockerFailsClosedOnUnsupportedLock proves the store locker
 // turns an unsupported sibling lock into errLockingUnsupported, without the
 // filelock warning that claims the write continues, and that writeBatch then
 // persists nothing.
-func TestWindowsFileLockerFailsClosedOnUnsupportedLock(t *testing.T) {
+func TestFileLockerFailsClosedOnUnsupportedLock(t *testing.T) {
 	path := storePathForTest(t)
 	lock := &stubStoreLock{unsupported: true}
 	restore := stubAcquire(t, func(context.Context, string) (storeFileLock, error) { return lock, nil })
@@ -336,10 +336,10 @@ func TestWindowsFileLockerFailsClosedOnUnsupportedLock(t *testing.T) {
 	canRelock(t, s.locker, path)
 }
 
-// TestWindowsFileLockerFailsClosedOnAcquireError proves a distinct acquisition
+// TestFileLockerFailsClosedOnAcquireError proves a distinct acquisition
 // failure is wrapped as such, not as unsupported locking, and that writeBatch
 // persists nothing.
-func TestWindowsFileLockerFailsClosedOnAcquireError(t *testing.T) {
+func TestFileLockerFailsClosedOnAcquireError(t *testing.T) {
 	path := storePathForTest(t)
 	acquireErr := errors.New("open lock file: access denied")
 	restore := stubAcquire(t, func(context.Context, string) (storeFileLock, error) { return nil, acquireErr })

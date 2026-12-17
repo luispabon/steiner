@@ -1,25 +1,24 @@
 package quota
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/luispabon/steiner/internal/filelock"
 )
 
 // requireFileLocking skips the test when the platform cannot take the lock
 // that Append relies on.
 func requireFileLocking(t *testing.T) {
 	t.Helper()
-	f, err := os.CreateTemp(t.TempDir(), "probe")
-	if err != nil {
-		t.Fatalf("create probe file: %v", err)
-	}
-	defer f.Close() //nolint:errcheck // Probe handle only; nothing is written.
-	if err := lockFile(f.Fd(), f.Name()); err != nil {
+	probe := filepath.Join(t.TempDir(), "probe")
+	if err := lockFile(probe); err != nil {
 		t.Skipf("file locking unavailable: %v", err)
 	}
-	_ = unlockFile(f.Fd())
+	_ = unlockFile(probe)
 }
 
 // TestAppendCreatesSiblingLockFile pins that Append creates the sibling .lock
@@ -48,19 +47,20 @@ func TestAppendWaitsForAnotherWriterAndMerges(t *testing.T) {
 		t.Fatalf("Append(first): %v", err)
 	}
 
-	holder, err := os.OpenFile(path+".lock", os.O_RDWR|os.O_CREATE, 0o600)
+	holder, err := filelock.Acquire(context.Background(), path+".lock")
 	if err != nil {
-		t.Fatalf("open store lock: %v", err)
+		t.Fatalf("acquire store lock: %v", err)
 	}
-	if err := lockFile(holder.Fd(), path); err != nil {
-		t.Fatalf("lock store: %v", err)
+	if holder.Unsupported() {
+		_ = holder.Release()
+		t.Skipf("file locking unavailable: %s", holder.Warning())
 	}
 	holding := true
 	appended := make(chan error, 1)
 	finished := make(chan struct{})
 	t.Cleanup(func() {
 		if holding {
-			_ = unlockFile(holder.Fd())
+			_ = holder.Release()
 		}
 		// Let the blocked writer finish before the temp dir goes away.
 		select {
@@ -68,7 +68,6 @@ func TestAppendWaitsForAnotherWriterAndMerges(t *testing.T) {
 		case <-time.After(10 * time.Second):
 			t.Error("Append did not return after the store lock was released")
 		}
-		_ = holder.Close()
 	})
 
 	second := sampleSnapshot("b", testBase.Add(time.Minute), 20)
@@ -82,7 +81,7 @@ func TestAppendWaitsForAnotherWriterAndMerges(t *testing.T) {
 	case <-time.After(100 * time.Millisecond):
 	}
 
-	if err := unlockFile(holder.Fd()); err != nil {
+	if err := holder.Release(); err != nil {
 		t.Fatalf("unlock store: %v", err)
 	}
 	holding = false

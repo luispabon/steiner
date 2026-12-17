@@ -1,6 +1,7 @@
 package usagestats
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -10,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/luispabon/steiner/internal/filelock"
 	"github.com/luispabon/steiner/internal/fsatomic"
 )
 
@@ -89,13 +91,115 @@ type storeFile struct {
 	Entries       []storeEntry `json:"entries"`
 }
 
-// fileLocker abstracts platform-specific file locking. fd is the store's open
-// handle on dataPath+".lock"; dataPath is the store file being protected, which
-// only the windows locker needs to take its own byte-range lock on that sibling.
+// fileLocker serializes writes to the store across processes. dataPath is the
+// store file being protected; the lock is taken on its stable sibling
+// dataPath+".lock".
 type fileLocker interface {
-	lock(fd uintptr, dataPath string) error
-	unlock(fd uintptr, dataPath string) error
+	lock(dataPath string) error
+	unlock(dataPath string) error
 }
+
+// storeFileLock is the part of a *filelock.Lock the locker uses. Narrowing it
+// lets a test drive the unsupported-lock and acquisition-error paths.
+type storeFileLock interface {
+	Unsupported() bool
+	Release() error
+}
+
+// acquireStoreLock takes the sibling-file lock through internal/filelock. Only
+// tests replace it, to reach the unsupported and acquisition-error paths.
+var acquireStoreLock = func(ctx context.Context, path string) (storeFileLock, error) {
+	lock, err := filelock.Acquire(ctx, path)
+	if lock == nil {
+		return nil, err
+	}
+	return lock, nil
+}
+
+// fileStoreLocker takes the cross-process lock through internal/filelock and
+// retains the returned handle until unlock. filelock.Lock keeps its lock file
+// descriptor open until Release, so the locker owns the handle for the whole
+// protected section, keyed by lock path.
+type fileStoreLocker struct {
+	mu    sync.Mutex
+	locks map[string]*heldStoreLock
+}
+
+// heldStoreLock is the per-path lock state. holder serializes the callers that
+// share one locker before they touch the kernel lock, and lock is the retained
+// handle that unlock releases.
+type heldStoreLock struct {
+	holder sync.Mutex
+	lock   storeFileLock
+}
+
+func newFileLocker() fileLocker {
+	return &fileStoreLocker{locks: make(map[string]*heldStoreLock)}
+}
+
+func (l *fileStoreLocker) lock(dataPath string) error {
+	path := dataPath + ".lock"
+	entry := l.entry(path)
+	entry.holder.Lock()
+	lock, err := acquireStoreLock(context.Background(), path)
+	if err != nil {
+		entry.holder.Unlock()
+		return fmt.Errorf("acquire store lock: %w", err)
+	}
+	if lock.Unsupported() {
+		// Fail closed. An unsupported Lock holds no handle, so Release only
+		// drops it; the lock's own warning is not used because it says the
+		// write continues without exclusion, which is what must not happen.
+		_ = lock.Release() //nolint:errcheck // no handle to lose on an unsupported lock
+		entry.holder.Unlock()
+		return fmt.Errorf("%w: %s", errLockingUnsupported, path)
+	}
+	entry.lock = lock
+	return nil
+}
+
+func (l *fileStoreLocker) unlock(dataPath string) error {
+	path := dataPath + ".lock"
+	l.mu.Lock()
+	entry, ok := l.locks[path]
+	l.mu.Unlock()
+	if !ok {
+		return fmt.Errorf("release store lock: %s not held", path)
+	}
+	// The caller that locked this path holds entry.holder, so reading entry.lock
+	// here is safe.
+	lock := entry.lock
+	if lock == nil {
+		return fmt.Errorf("release store lock: %s not held", path)
+	}
+	entry.lock = nil
+	err := lock.Release()
+	entry.holder.Unlock()
+	if err != nil {
+		return fmt.Errorf("release store lock: %w", err)
+	}
+	return nil
+}
+
+// entry returns the lock state for path, creating it on first use.
+func (l *fileStoreLocker) entry(path string) *heldStoreLock {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	entry, ok := l.locks[path]
+	if !ok {
+		entry = &heldStoreLock{}
+		l.locks[path] = entry
+	}
+	return entry
+}
+
+// errLockingUnsupported reports that the store's sibling lock file could not be
+// locked: filelock reports an unsupported Lock when the platform has no file
+// locking or the filesystem cannot lock. Persistence never persists unlocked on
+// it; the batch that hits it gets the writer's one retry and is then dropped and
+// logged (see persist.go), so it is never written while another process could
+// hold the store.
+var errLockingUnsupported = errors.New("usage stats file locking is unsupported")
 
 // store manages durable persistence of cache stats.
 type store struct {
@@ -297,17 +401,11 @@ func (s *store) writeBatch(deltas map[bucketKey]*bucket) error {
 	// every write. Locking the data file would let a writer that opened it
 	// before someone else's rename hold a lock on an unlinked inode, read
 	// stale data, and clobber the newer state on its own rename.
-	f, err := os.OpenFile(s.lockPath(), os.O_RDWR|os.O_CREATE, 0o600)
-	if err != nil {
-		return fmt.Errorf("open store lock file: %w", err)
-	}
-	defer f.Close() //nolint:errcheck
-
-	if err := s.locker.lock(f.Fd(), s.path); err != nil {
+	if err := s.locker.lock(s.path); err != nil {
 		return fmt.Errorf("lock store file: %w", err)
 	}
 	defer func() {
-		_ = s.locker.unlock(f.Fd(), s.path)
+		_ = s.locker.unlock(s.path)
 	}()
 
 	currentData, err := os.ReadFile(s.path)
