@@ -10,6 +10,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/luispabon/steiner/internal/fsatomic"
 )
 
 // mutateRollbackTimeout bounds rollback work after a commit failure so
@@ -165,7 +167,7 @@ func (p *mutatePlanner) applyState(state *mutateFileState, guardCancel bool) (wr
 		}
 		return state.content, true, true, p.env.FileCommitter.WriteFile(p.ctx, w)
 	}
-	if writeErr := writeFileAtomic(state.commitPath(), state.content, mode); writeErr != nil {
+	if writeErr := fsatomic.WriteFile(state.commitPath(), state.content, mode); writeErr != nil {
 		return nil, false, false, writeErr
 	}
 	return nil, false, false, nil
@@ -260,53 +262,6 @@ func rollbackLocalEntry(snapshot *mutateFileState) error {
 		mode = 0o644
 	}
 	return os.WriteFile(snapshot.commitPath(), snapshot.original, mode)
-}
-
-// writeFileAtomic writes content to path atomically using a temp file in the same directory,
-// then renaming it to the target path. This ensures that if the process dies mid-write,
-// the original file remains untouched.
-func writeFileAtomic(path string, content []byte, mode os.FileMode) (err error) {
-	dir := filepath.Dir(path)
-	f, createErr := os.CreateTemp(dir, ".mutate-*")
-	if createErr != nil {
-		return fmt.Errorf("create temp file: %w", createErr)
-	}
-	tmpName := f.Name()
-	closed := false
-	// err is the named return; every branch below assigns to it (not :=) so this
-	// deferred cleanup — best-effort, errors intentionally discarded — actually
-	// observes failures instead of a shadowed local staying nil.
-	defer func() {
-		if err != nil {
-			if !closed {
-				_ = f.Close()
-			}
-			_ = os.Remove(tmpName)
-		}
-	}()
-
-	if _, err = f.Write(content); err != nil {
-		return fmt.Errorf("write temp file: %w", err)
-	}
-
-	if err = f.Chmod(mode); err != nil {
-		return fmt.Errorf("chmod temp file: %w", err)
-	}
-
-	if err = f.Sync(); err != nil {
-		return fmt.Errorf("sync temp file: %w", err)
-	}
-
-	if err = f.Close(); err != nil {
-		return fmt.Errorf("close temp file: %w", err)
-	}
-	closed = true
-
-	if err = os.Rename(tmpName, path); err != nil {
-		return fmt.Errorf("rename temp file to %q: %w", path, err)
-	}
-
-	return nil
 }
 
 func splitLinesPreserveEndings(text string) []string {

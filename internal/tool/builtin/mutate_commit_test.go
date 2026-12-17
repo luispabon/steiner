@@ -2,10 +2,12 @@ package builtin
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 
@@ -111,10 +113,7 @@ func TestCommitNoLeftoverTempFiles(t *testing.T) {
 		},
 	})
 
-	tempFiles := globTempFiles(t, root)
-	if len(tempFiles) > 0 {
-		t.Errorf("after successful commit, found temp files: %v", tempFiles)
-	}
+	assertDirEntries(t, root, "file1.txt", "file2.txt")
 
 	// Test 2: Failed commit with read-only dir
 	bDir := filepath.Join(root, "readonly_dir")
@@ -145,10 +144,7 @@ func TestCommitNoLeftoverTempFiles(t *testing.T) {
 		},
 	})
 
-	tempFiles = globTempFiles(t, bDir)
-	if len(tempFiles) > 0 {
-		t.Errorf("after failed commit, found temp files in dir: %v", tempFiles)
-	}
+	assertDirEntries(t, bDir)
 }
 
 func TestCommitRollbackFailureReportsAffectedPaths(t *testing.T) {
@@ -275,28 +271,67 @@ func TestCommitCreatesParentDirInSandbox(t *testing.T) {
 	}
 }
 
-// TestWriteFileAtomicCleansUpOnRenameFailure exercises the failure path *after*
-// CreateTemp has already succeeded (write, chmod, sync, and the explicit close
-// all complete normally; only the final Rename fails because the destination
-// is an existing directory). This guards against writeFileAtomic's error
-// variable being shadowed by inner `:=` declarations, which would leave the
-// deferred cleanup unable to observe the failure and orphan the temp file.
-func TestWriteFileAtomicCleansUpOnRenameFailure(t *testing.T) {
-	dir := t.TempDir()
-	target := filepath.Join(dir, "conflict")
+// TestCommitRenameFailureCleansUpTempFile drives the final rename to fail after
+// planning passed: the target becomes a directory before commit, so
+// fsatomic.WriteFile's rename fails and its cleanup must remove the temp file,
+// leaving only the target directory in the workspace. The commit failure is
+// then reported through handleCommitFailure so the planner result carries the
+// failed status.
+func TestCommitRenameFailureCleansUpTempFile(t *testing.T) {
+	root := t.TempDir()
+	target := filepath.Join(root, "target")
+	if err := os.WriteFile(target, []byte("original"), 0o644); err != nil {
+		t.Fatalf("setup WriteFile: %v", err)
+	}
+	planner := &mutatePlanner{env: Env{WorkDir: root}, ctx: context.Background(), states: make(map[string]*mutateFileState)}
+	if err := planner.planOperation(1, MutateOperation{Type: "write", Path: "target", Content: "new"}); err != nil {
+		t.Fatalf("planOperation() error = %v", err)
+	}
+	if err := os.Remove(target); err != nil {
+		t.Fatalf("setup Remove: %v", err)
+	}
 	if err := os.Mkdir(target, 0o755); err != nil {
-		t.Fatalf("mkdir target: %v", err)
+		t.Fatalf("setup Mkdir: %v", err)
 	}
 
-	err := writeFileAtomic(target, []byte("content"), 0o644)
+	dirtyPaths, failure, err := planner.commit()
 	if err == nil {
-		t.Fatal("writeFileAtomic err = nil, want rename failure (target is a directory)")
+		t.Fatal("commit() error = nil, want rename failure")
+	}
+	if !strings.Contains(err.Error(), "rename temp file") {
+		t.Errorf("commit() error = %v, want rename temp file failure", err)
+	}
+	if len(dirtyPaths) != 0 {
+		t.Errorf("commit() dirty paths = %v, want none", dirtyPaths)
+	}
+	if failure.op != "write" || failure.path != "target" {
+		t.Errorf("commit() failure = %+v, want write target", failure)
 	}
 
-	leftover := globTempFiles(t, dir)
-	if len(leftover) > 0 {
-		t.Errorf("temp files left behind after rename failure: %v", leftover)
+	result := planner.handleCommitFailure(1, dirtyPaths, failure, err)
+	if result.OperationsFailed != 1 || result.OperationsApplied != 0 || result.OperationsRolledBack != 1 {
+		t.Errorf("result counts = (applied %d, failed %d, rolled back %d), want (0, 1, 1)", result.OperationsApplied, result.OperationsFailed, result.OperationsRolledBack)
 	}
+	if !strings.Contains(result.Output, "mutate: commit failed") || !strings.Contains(result.Output, "rename temp file") {
+		t.Errorf("result.Output = %q, want commit failed with rename temp file", result.Output)
+	}
+	if result.WasMutated() {
+		t.Error("result.WasMutated() = true, want false")
+	}
+	failedOps := result.FailedOps()
+	if len(failedOps) != 1 || failedOps[0].Op != "write" || failedOps[0].Path != "target" || failedOps[0].Reason != ReasonOther {
+		t.Errorf("result.FailedOps() = %+v, want one write failure on target with reason %q", failedOps, ReasonOther)
+	}
+	serialized, marshalErr := json.Marshal(result)
+	if marshalErr != nil {
+		t.Fatalf("marshal result: %v", marshalErr)
+	}
+	for _, want := range []string{`"operations_failed":1`, `"operations_applied":0`, "rename temp file"} {
+		if !strings.Contains(string(serialized), want) {
+			t.Errorf("serialized result = %s, want %q", serialized, want)
+		}
+	}
+	assertDirEntries(t, root, "target")
 }
 
 func TestCommitErrFileNotWrittenSkipsUncertainCreate(t *testing.T) {
@@ -356,11 +391,20 @@ func TestCommitErrFileNotWrittenSkipsUncertainCreate(t *testing.T) {
 	}
 }
 
-func globTempFiles(t *testing.T, dir string) []string {
+func assertDirEntries(t *testing.T, dir string, want ...string) {
 	t.Helper()
-	matches, err := filepath.Glob(filepath.Join(dir, ".mutate-*"))
+	entries, err := os.ReadDir(dir)
 	if err != nil {
-		t.Fatalf("glob temp files: %v", err)
+		t.Fatalf("read dir %q: %v", dir, err)
 	}
-	return matches
+	got := make([]string, 0, len(entries))
+	for _, entry := range entries {
+		got = append(got, entry.Name())
+	}
+	slices.Sort(got)
+	want = slices.Clone(want)
+	slices.Sort(want)
+	if !slices.Equal(got, want) {
+		t.Errorf("entries in %q = %v, want %v", dir, got, want)
+	}
 }
