@@ -34,6 +34,11 @@ func TestValidateSelectionCombinations(t *testing.T) {
 			wantErr: errNoMode,
 		},
 		{
+			name:    "no mode with an empty task argument",
+			sel:     RunSelection{TaskArgs: true},
+			wantErr: errNoMode,
+		},
+		{
 			name: "list only",
 			sel:  RunSelection{List: true},
 			want: RunModeList,
@@ -74,6 +79,11 @@ func TestValidateSelectionCombinations(t *testing.T) {
 			want: RunModeResume,
 		},
 		{
+			name: "resume accepts an empty task argument",
+			sel:  RunSelection{ResumeSet: true, ResumeID: "run-1", TaskArgs: true},
+			want: RunModeResume,
+		},
+		{
 			name:    "resume with resolve",
 			sel:     RunSelection{ResumeSet: true, ResumeID: "run-1", ResolveSet: true, RetrySet: true},
 			wantErr: errResumeResolve,
@@ -101,6 +111,11 @@ func TestValidateSelectionCombinations(t *testing.T) {
 		{
 			name: "resolve with url",
 			sel:  RunSelection{ResolveSet: true, ResolveID: "run-1", URLSet: true, ResolveURL: "https://example.com/pr/1"},
+			want: RunModeResolve,
+		},
+		{
+			name: "resolve accepts an empty task argument",
+			sel:  RunSelection{ResolveSet: true, ResolveID: "run-1", URLSet: true, ResolveURL: "https://example.com/pr/1", TaskArgs: true},
 			want: RunModeResolve,
 		},
 		{

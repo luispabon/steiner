@@ -762,6 +762,11 @@ func TestOneshotCommandResolveFlagValidation(t *testing.T) {
 			wantErr: "--list does not take a task",
 		},
 		{
+			name:    "list with empty task argument",
+			args:    []string{"oneshot", "--list", ""},
+			wantErr: "--list does not take a task",
+		},
+		{
 			name:    "resume with empty run id",
 			args:    []string{"oneshot", "--resume", ""},
 			wantErr: "--resume requires a run id",
@@ -1055,10 +1060,21 @@ func TestOneshotSelectionFromFlagsPreservesChangedSemantics(t *testing.T) {
 			want: oneshot.RunSelection{Task: "Build parser", TaskArgs: true},
 		},
 		{
+			name: "empty positional argument is still a task argument",
+			args: []string{""},
+			want: oneshot.RunSelection{TaskArgs: true},
+		},
+		{
 			name: "list flag",
 			args: []string{"--list"},
 			vals: oneshotFlagValues{list: true},
 			want: oneshot.RunSelection{List: true},
+		},
+		{
+			name: "list with empty argument",
+			args: []string{"--list", ""},
+			vals: oneshotFlagValues{list: true},
+			want: oneshot.RunSelection{List: true, TaskArgs: true},
 		},
 		{
 			name: "resume value and changed flag",
@@ -1067,10 +1083,22 @@ func TestOneshotSelectionFromFlagsPreservesChangedSemantics(t *testing.T) {
 			want: oneshot.RunSelection{ResumeSet: true, ResumeID: "run-1"},
 		},
 		{
+			name: "resume with empty task argument",
+			args: []string{"--resume", "run-1", ""},
+			vals: oneshotFlagValues{resumeID: "run-1"},
+			want: oneshot.RunSelection{ResumeSet: true, ResumeID: "run-1", TaskArgs: true},
+		},
+		{
 			name: "resolve with url",
 			args: []string{"--resolve", "run-1", "--url", "https://example.com/pr/1"},
 			vals: oneshotFlagValues{resolveID: "run-1", resolveURL: "https://example.com/pr/1"},
 			want: oneshot.RunSelection{ResolveSet: true, URLSet: true, ResolveID: "run-1", ResolveURL: "https://example.com/pr/1"},
+		},
+		{
+			name: "resolve with empty task argument",
+			args: []string{"--resolve", "run-1", "--url", "https://example.com/pr/1", ""},
+			vals: oneshotFlagValues{resolveID: "run-1", resolveURL: "https://example.com/pr/1"},
+			want: oneshot.RunSelection{ResolveSet: true, URLSet: true, ResolveID: "run-1", ResolveURL: "https://example.com/pr/1", TaskArgs: true},
 		},
 		{
 			name: "retry counts as the retry outcome",

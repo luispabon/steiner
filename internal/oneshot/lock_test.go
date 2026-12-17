@@ -170,8 +170,8 @@ func TestAcquireRunLockReclaimRetriesWhenWriterCreatesLockFirst(t *testing.T) {
 	opens := 0
 	openLockFile = func(p string) (lockWriteFile, error) {
 		opens++
-		// The first call is the initial non-exclusive check; the second is the
-		// reclaim write after the stale file was removed.
+		// The first call is the initial exclusive create that finds the stale
+		// file; the second is the reclaim write after the stale file was removed.
 		if opens == 2 {
 			if err := os.WriteFile(p, competitorData, 0o644); err != nil {
 				return nil, err
@@ -210,7 +210,9 @@ func TestAcquireRunLockReclaimStopsAfterThreeAttempts(t *testing.T) {
 		openLockFile = origOpen
 		readLockRecordForAcquire = origRead
 	})
+	reads := 0
 	readLockRecordForAcquire = func(string) (LockRecord, os.FileInfo, error) {
+		reads++
 		return stale, staleInfo, nil
 	}
 	opens := 0
@@ -227,8 +229,13 @@ func TestAcquireRunLockReclaimStopsAfterThreeAttempts(t *testing.T) {
 	if !errors.Is(err, errLockHeld) {
 		t.Fatalf("acquireRunLock error = %v, want errLockHeld", err)
 	}
+	// The initial stale check reads once, then every reclaim attempt reads
+	// before removing the lock and retrying the exclusive write.
+	if reads != 4 {
+		t.Fatalf("readLockRecordForAcquire called %d times, want 4 (initial stale check plus three reclaim attempts)", reads)
+	}
 	if opens != 2 {
-		t.Fatalf("openLockFile called %d times, want initial check plus one retry", opens)
+		t.Fatalf("openLockFile called %d times, want initial acquire attempt plus one retry", opens)
 	}
 	if _, err := os.Stat(identity.LockPath(dir)); !os.IsNotExist(err) {
 		t.Fatalf("lock file still present after exhausted reclaim attempts: %v", err)
