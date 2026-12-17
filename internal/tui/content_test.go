@@ -2772,7 +2772,10 @@ func TestRenderToolPreviewPreservesDiffSyntaxHighlighting(t *testing.T) {
 		collapseState: make(map[int]bool),
 	}
 
-	doc := output.FormatEditDiffPreview("main.go", "package main\n", "package demo\n")
+	doc, ok := output.FormatEditDiffPreviewAtLine("main.go", "package main\n", "package demo\n", 1, 20)
+	if !ok {
+		t.Fatal("FormatEditDiffPreviewAtLine() ok = false, want true")
+	}
 	lines := buffer.renderDiffPreviewDocument(doc, 100)
 	if len(lines) != 3 {
 		t.Fatalf("rendered diff lines = %d, want 3", len(lines))
@@ -2799,7 +2802,10 @@ func TestRenderToolPreviewTrimsSharedMarkdownHeadingInDiffs(t *testing.T) {
 		collapseState: make(map[int]bool),
 	}
 
-	doc := output.FormatEditDiffPreview("POEM.md", "# The Quiet Code\n\nOld body\n", "# The Quiet Code\n\nNew body\n")
+	doc, ok := output.FormatEditDiffPreviewAtLine("POEM.md", "# The Quiet Code\n\nOld body\n", "# The Quiet Code\n\nNew body\n", 1, 20)
+	if !ok {
+		t.Fatal("FormatEditDiffPreviewAtLine() ok = false, want true")
+	}
 	lines := buffer.renderDiffPreviewDocument(doc, 100)
 
 	joined := strings.Join(lines, "\n")

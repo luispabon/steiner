@@ -21,9 +21,13 @@ func TestFormatPreviewsSanitizePathAndText(t *testing.T) {
 	t.Parallel()
 
 	const path = "f\x1b]0;t\x07.go"
+	editDiff, ok := FormatEditDiffPreviewAtLine(path, "a\x1b[31m\n", "b\r\n", 1, defaultPreviewLineLimit)
+	if !ok {
+		t.Fatal("FormatEditDiffPreviewAtLine() ok = false, want true")
+	}
 	docs := map[string]PreviewDocument{
 		"file":      FormatFilePreview(path, "a\x1b[31mb\x1b[0m\r\nc\n"),
-		"edit diff": FormatEditDiffPreview(path, "a\x1b[31m\n", "b\r\n"),
+		"edit diff": editDiff,
 	}
 	for name, doc := range docs {
 		if doc.Path != "f.go" {
