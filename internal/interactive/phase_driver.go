@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"strings"
 	"sync"
 
 	"github.com/luispabon/steiner/internal/agent"
@@ -238,20 +237,12 @@ func RunPhaseOnDriver(ctx context.Context, in oneshot.PhaseRunInput, host PhaseD
 	tokens, stop := host.RunTotals()
 	return oneshot.RunResult{
 		Conversation:    snap.Conversation,
-		Reply:           lastAssistantReply(snap.Conversation),
+		Reply:           agent.LastAssistantReply(snap.Conversation),
 		Lineage:         snap.Lineage,
 		TokenCount:      tokens,
 		StopReason:      stop,
 		LastMainRequest: lastMainRequest,
 	}, nil
-}
-
-// lastAssistantReply returns the trimmed content of the last assistant message.
-func lastAssistantReply(messages []agent.Message) string {
-	if msg, ok := agent.LastAssistantMessage(messages); ok {
-		return strings.TrimSpace(msg.Content)
-	}
-	return ""
 }
 
 // splitPhasePrompt separates the trailing user message, which the driver

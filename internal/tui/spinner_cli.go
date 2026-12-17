@@ -83,15 +83,15 @@ func (s *CLISpinner) Stop(success bool, final string) {
 		<-s.doneCh
 		s.ticker.Stop()
 		// Clear line and write final
-		mark := cliCheckMark()
+		mark := theme.CheckMark()
 		if !success {
-			mark = cliCrossMark()
+			mark = theme.CrossMark()
 		}
 		_, _ = fmt.Fprintf(s.w, "\r  \x1b[2K%s %s\n", mark, s.style.Render(final))
 	} else {
-		mark := cliCheckMark()
+		mark := theme.CheckMark()
 		if !success {
-			mark = cliCrossMark()
+			mark = theme.CrossMark()
 		}
 		_, _ = fmt.Fprintf(s.w, "  %s %s\n", mark, final)
 	}
@@ -128,14 +128,4 @@ func (s *CLISpinner) run() {
 			_, _ = fmt.Fprintf(s.w, "\r  \x1b[2K%s %s", rendered, s.label)
 		}
 	}
-}
-
-// cliCheckMark returns a green check glyph styled with theme.Added.
-func cliCheckMark() string {
-	return lipgloss.NewStyle().Foreground(lipgloss.Color(theme.Added)).Render("✔")
-}
-
-// cliCrossMark returns a red cross glyph styled with theme.Removed.
-func cliCrossMark() string {
-	return lipgloss.NewStyle().Foreground(lipgloss.Color(theme.Removed)).Render("✗")
 }

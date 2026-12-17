@@ -91,10 +91,3 @@ func readPromptFromInput(reader *bufio.Reader) (string, error) {
 	}
 	return strings.TrimSpace(string(contents)), nil
 }
-
-func lastAssistantReply(messages []agent.Message) string {
-	if msg, ok := agent.LastAssistantMessage(messages); ok {
-		return strings.TrimSpace(msg.Content)
-	}
-	return ""
-}

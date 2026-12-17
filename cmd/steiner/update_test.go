@@ -616,7 +616,7 @@ func TestUpdateCommand_CheckError(t *testing.T) {
 	}
 
 	if !strings.Contains(stderr.String(), "\u2717") {
-		t.Errorf("stderr = %q, want crossMark", stderr.String())
+		t.Errorf("stderr = %q, want cross mark glyph", stderr.String())
 	}
 	if !strings.Contains(stderr.String(), "network error") {
 		t.Errorf("stderr = %q, want error message", stderr.String())

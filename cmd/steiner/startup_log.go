@@ -38,12 +38,12 @@ func (l *startupLogger) step(label, detail string) {
 	labelText := l.labelStyle.Render(label)
 	if detail == "" {
 		// Console output is best-effort; a failed write must not abort startup.
-		_, _ = fmt.Fprintf(l.w, "  %s %s\n", checkMark(), labelText)
+		_, _ = fmt.Fprintf(l.w, "  %s %s\n", theme.CheckMark(), labelText)
 		return
 	}
 	detailText := lipgloss.NewStyle().Foreground(lipgloss.Color(theme.FgDim)).Render(detail)
 	// Same best-effort contract as above.
-	_, _ = fmt.Fprintf(l.w, "  %s %s %s\n", checkMark(), labelText, detailText)
+	_, _ = fmt.Fprintf(l.w, "  %s %s %s\n", theme.CheckMark(), labelText, detailText)
 }
 
 // pending prints "  … <label>" while a blocking startup step runs. It shares

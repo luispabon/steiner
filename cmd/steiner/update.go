@@ -81,7 +81,7 @@ func runUpdateCheck(cmd *cobra.Command, requestedChannel, targetVersion, token s
 
 	if err != nil {
 		// best-effort: terminal write
-		_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "  %s %s\n", crossMark(), err.Error())
+		_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "  %s %s\n", theme.CrossMark(), err.Error())
 		return false, err
 	}
 
@@ -89,7 +89,7 @@ func runUpdateCheck(cmd *cobra.Command, requestedChannel, targetVersion, token s
 	printVersionLine(cmd.OutOrStdout(), "Latest:", displayVersion(latestVer))
 
 	if !needsUpdate {
-		_, _ = fmt.Fprintln(cmd.OutOrStdout(), "  "+checkMark()+" Up to date")
+		_, _ = fmt.Fprintln(cmd.OutOrStdout(), "  "+theme.CheckMark()+" Up to date")
 	}
 	return needsUpdate, nil
 }
