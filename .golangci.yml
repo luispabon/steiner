@@ -56,6 +56,41 @@ linters:
           deny:
             - pkg: github.com/luispabon/steiner/internal/acp
               desc: internal/acp is only importable from internal/acp and cmd/steiner/acp*.go
+        core-no-ui:
+          list-mode: lax
+          files:
+            - "**/internal/agent/**"
+            - "**/internal/advisor/**"
+            - "**/internal/config/**"
+            - "**/internal/delegation/**"
+            - "**/internal/oneshot/**"
+            - "**/internal/output/**"
+            - "**/internal/prompt/**"
+            - "**/internal/provider/**"
+            - "**/internal/sandbox/**"
+            - "**/internal/session/**"
+            - "**/internal/tool/**"
+          deny:
+            - pkg: github.com/luispabon/steiner/internal/tui
+              desc: internal/tui is a UI layer and must not be imported by core packages
+            - pkg: github.com/luispabon/steiner/internal/interactive
+              desc: internal/interactive is an orchestration layer and must not be imported by core packages
+            - pkg: github.com/luispabon/steiner/internal/acp
+              desc: internal/acp is only importable from internal/acp and cmd/steiner/acp*.go
+        prompt-no-delegation:
+          list-mode: lax
+          files:
+            - "**/internal/prompt/**"
+          deny:
+            - pkg: github.com/luispabon/steiner/internal/delegation
+              desc: internal/delegation imports internal/prompt, so internal/prompt must not import internal/delegation
+        interactive-no-tui:
+          list-mode: lax
+          files:
+            - "**/internal/interactive/**"
+          deny:
+            - pkg: github.com/luispabon/steiner/internal/tui
+              desc: internal/interactive is driven by internal/tui and must not import it back
   exclusions:
     paths:
       - testdata
