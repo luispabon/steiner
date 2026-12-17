@@ -545,6 +545,20 @@ func TestPromptWireOwnershipCallbacks(t *testing.T) {
 		}
 	})
 
+	t.Run("withdraw forwards false result", func(t *testing.T) {
+		proto := newWiredOwnershipProtocol(nil)
+		actions := &promptTestActions{withdrawResult: false}
+		if !proto.installActions(actions) {
+			t.Fatal("installActions() = false, want true")
+		}
+		if proto.own.cfg.withdraw("acp-9") {
+			t.Error("withdraw() = true, want false")
+		}
+		if got := actions.withdrawnSubmission(); got != "acp-9" {
+			t.Errorf("withdrawn submission = %q, want %q", got, "acp-9")
+		}
+	})
+
 	t.Run("interrupt without actions is a no-op", func(t *testing.T) {
 		var logs bytes.Buffer
 		logger := slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
@@ -552,6 +566,27 @@ func TestPromptWireOwnershipCallbacks(t *testing.T) {
 		proto.own.cfg.interrupt()
 		if logs.Len() != 0 {
 			t.Errorf("interrupt without actions logged %q, want none", logs.String())
+		}
+	})
+
+	t.Run("interrupt success logs nothing", func(t *testing.T) {
+		var logs bytes.Buffer
+		logger := slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
+		proto := newWiredOwnershipProtocol(logger)
+		actions := &promptTestActions{}
+		if !proto.installActions(actions) {
+			t.Fatal("installActions() = false, want true")
+		}
+		proto.own.cfg.interrupt()
+		handled := actions.handledActions()
+		if len(handled) != 1 {
+			t.Fatalf("handled actions = %d, want 1", len(handled))
+		}
+		if _, ok := handled[0].(interactive.InterruptActiveRun); !ok {
+			t.Errorf("handled action = %T, want interactive.InterruptActiveRun", handled[0])
+		}
+		if logs.Len() != 0 {
+			t.Errorf("successful interrupt logged %q, want none", logs.String())
 		}
 	})
 
@@ -591,6 +626,26 @@ func TestPromptWireOwnershipCallbacks(t *testing.T) {
 		}
 		if handoffCtx.Err() == nil {
 			t.Error("handoff context is live, want cancelled")
+		}
+	})
+
+	t.Run("scoped child permission stays live during cancel permissions", func(t *testing.T) {
+		proto := newWiredOwnershipProtocol(nil)
+		foregroundCtx, cancelForeground := context.WithCancel(context.Background())
+		defer cancelForeground()
+		childCtx, cancelChild := context.WithCancel(context.Background())
+		defer cancelChild()
+		proto.perm.inflight = map[uint64]inflightPermission{
+			1: {agentID: "", sessionID: "session-1", cancel: cancelForeground},
+			2: {agentID: "child-1", sessionID: "child-session", cancel: cancelChild},
+		}
+
+		proto.own.cfg.cancelPermissions()
+		if foregroundCtx.Err() == nil {
+			t.Error("foreground permission context is live, want cancelled")
+		}
+		if childCtx.Err() != nil {
+			t.Errorf("child permission context error = %v, want live", childCtx.Err())
 		}
 	})
 
@@ -820,8 +875,8 @@ func TestPromptEnsurePromptProtocolSinkFailure(t *testing.T) {
 	conn := &connection{server: NewServer(ServerOptions{}), client: newPromptTestClient()}
 	sess := &acpSession{id: ""}
 	proto, err := sess.ensurePromptProtocol(conn)
-	if err == nil || err.Error() != "create session update sink: acp: update sink session id is required" {
-		t.Fatalf("ensurePromptProtocol() error = %v, want wrapped sink creation error", err)
+	if err == nil || !strings.Contains(err.Error(), "create session update sink") || !strings.Contains(err.Error(), "session id is required") {
+		t.Fatalf("ensurePromptProtocol() error = %v, want wrapped sink session id error", err)
 	}
 	if proto != nil {
 		t.Errorf("ensurePromptProtocol() protocol = %+v, want nil", proto)

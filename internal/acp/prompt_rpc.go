@@ -57,10 +57,13 @@ func (c *connection) Prompt(ctx context.Context, params sdk.PromptRequest) (sdk.
 }
 
 // resolvePromptBootstrapFailure resolves a prompt whose host bootstrap failed.
-// A controller cancel or close resolves the entry before its context wakes
-// ensureHost; only a result the controller already published takes precedence
-// over the bootstrap error. dropEntry synthesizes a cancelled result for an
-// unresolved entry and must not mask a denied or failed bootstrap.
+// A result the controller already published takes precedence over the bootstrap
+// error. dropEntry then releases the entry: it resolves a queued entry cancelled
+// and runs the owner cancel path, which resolves an owner only when it was
+// never submitted or withdraw returns true. Only a cancellation bootstrap error
+// polls for a synthesized cancelled result, because the SDK can cancel the
+// request context before its Cancel handler reaches the controller; a denied or
+// failed bootstrap returns ensureErr unchanged.
 func resolvePromptBootstrapFailure(ctx context.Context, proto *sessionProtocol, entry *ownershipEntry, ensureErr error) (sdk.PromptResponse, error) {
 	res, resolved := pollEntryResult(entry)
 	proto.own.dropEntry(entry)
@@ -81,11 +84,10 @@ func resolvePromptBootstrapFailure(ctx context.Context, proto *sessionProtocol, 
 
 // awaitPromptSettlement waits for the entry result, dropping the entry when
 // the request context ends first. dropEntry does not always resolve the entry:
-// it returns without resolving when the controller is closing or the entry is
-// already cancelled, and the owner cancel path can return before
-// finishEntryLocked when withdraw returns false or settlement is held. The
-// trailing receive therefore waits for controller settlement, which can last
-// until session close resolves the entry.
+// the owner cancel path can return before finishEntryLocked when withdraw
+// returns false or settlement is held, and an owner already marked cancelled is
+// left untouched. The trailing receive therefore waits for controller
+// settlement, which can last until session close resolves the entry.
 func awaitPromptSettlement(ctx context.Context, proto *sessionProtocol, entry *ownershipEntry) promptResult {
 	var res promptResult
 	select {

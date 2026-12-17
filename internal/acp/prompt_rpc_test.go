@@ -74,7 +74,7 @@ func TestResolvePromptBootstrapFailurePrecedence(t *testing.T) {
 		}
 	})
 
-	t.Run("unresolved entry returns bootstrap error", func(t *testing.T) {
+	t.Run("cancelled bootstrap error with unwithdrawn owner returns bootstrap error", func(t *testing.T) {
 		rec := &ownershipRecorder{}
 		ctrl := newPromptOwnership(rec.config())
 		proto := &sessionProtocol{own: ctrl}
@@ -91,4 +91,61 @@ func TestResolvePromptBootstrapFailurePrecedence(t *testing.T) {
 		assertOwnershipPending(t, entry)
 		assertOwnershipActions(t, rec, "submit:"+entry.id, "withdraw:"+entry.id, "interrupt")
 	})
+
+	t.Run("generic bootstrap error is not masked by a cancelled entry", func(t *testing.T) {
+		denied := errors.New("denied")
+		tests := []struct {
+			name         string
+			deferred     bool
+			wantResolved bool
+		}{
+			{name: "queued entry", deferred: true, wantResolved: true},
+			{name: "unwithdrawn owner", wantResolved: false},
+		}
+		for _, tt := range tests {
+			t.Run(tt.name, func(t *testing.T) {
+				rec := &ownershipRecorder{}
+				cfg := rec.config()
+				cfg.deferActivation = tt.deferred
+				ctrl := newPromptOwnership(cfg)
+				proto := &sessionProtocol{own: ctrl}
+				entry := ctrl.admit(context.Background(), rec.submitAction, rec.steerAction)
+				rec.setWithdrawResult(false)
+
+				resp, err := resolvePromptBootstrapFailure(context.Background(), proto, entry, denied)
+				if !errors.Is(err, denied) {
+					t.Fatalf("resolvePromptBootstrapFailure() error = %v, want %v", err, denied)
+				}
+				if resp.StopReason != "" {
+					t.Errorf("StopReason = %q, want empty response", resp.StopReason)
+				}
+				if tt.wantResolved {
+					requireOwnershipResult(t, entry, outcomeCancelled, nil)
+					assertOwnershipActions(t, rec)
+					return
+				}
+				assertOwnershipPending(t, entry)
+				assertOwnershipActions(t, rec, "submit:"+entry.id, "withdraw:"+entry.id, "interrupt")
+			})
+		}
+	})
+}
+
+func TestAwaitPromptSettlementContextCancelledDropsQueuedEntry(t *testing.T) {
+	rec := &ownershipRecorder{}
+	ctrl := newPromptOwnership(rec.deferredConfig())
+	proto := &sessionProtocol{own: ctrl}
+	entry := ctrl.admit(context.Background(), rec.submitAction, rec.steerAction)
+	assertOwnershipPending(t, entry)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	res := awaitPromptSettlement(ctx, proto, entry)
+	if res.err != nil {
+		t.Fatalf("awaitPromptSettlement() error = %v, want cancelled outcome", res.err)
+	}
+	if res.outcome != outcomeCancelled {
+		t.Errorf("awaitPromptSettlement() outcome = %q, want %q", res.outcome, outcomeCancelled)
+	}
+	assertOwnershipActions(t, rec)
 }
