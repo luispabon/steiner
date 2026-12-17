@@ -785,6 +785,12 @@ func TestReadDisplayPath(t *testing.T) {
 			want:    "/tmp/note.txt",
 		},
 		{
+			name:    "sandbox policy displays a nested virtual /tmp path",
+			env:     Env{WorkDir: workDir, PathPolicy: &sandboxPolicy},
+			absPath: filepath.Join(sandboxTmp, "dir", "note.txt"),
+			want:    "/tmp/dir/note.txt",
+		},
+		{
 			// A policy without a sandbox hands back the path unchanged, so a
 			// relative input stays relative and is relativized against WorkDir.
 			name:    "relative path left relative by policy is relativized",
@@ -795,8 +801,13 @@ func TestReadDisplayPath(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := readDisplayPath(tc.env, tc.absPath); got != tc.want {
-				t.Errorf("readDisplayPath = %q, want %q", got, tc.want)
+			// The public ReadResult path boundary applies filepath.ToSlash, so
+			// compare the helper's output in that form; DisplayPath keeps the
+			// native suffix on a Windows /tmp display path.
+			got := filepath.ToSlash(readDisplayPath(tc.env, tc.absPath))
+			want := filepath.ToSlash(tc.want)
+			if got != want {
+				t.Errorf("readDisplayPath = %q, want %q", got, want)
 			}
 		})
 	}
