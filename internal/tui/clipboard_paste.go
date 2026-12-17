@@ -92,8 +92,12 @@ func buildClipboardImageMsg(data []byte, mimeType string, store *agent.ImageStor
 	}
 
 	if store != nil {
+		id, err := randomHex(4)
+		if err != nil {
+			return clipboardImageMsg{err: err}
+		}
 		ext := extFromMIME(storedMIME)
-		filename := fmt.Sprintf("%s_%s.%s", time.Now().Format("20060102_150405"), randomHex(4), ext)
+		filename := fmt.Sprintf("%s_%s.%s", time.Now().Format("20060102_150405"), id, ext)
 		path := filepath.Join(store.Dir(), filename)
 		// Persistence is best-effort: the image works in-session via base64 data
 		// even when disk writes fail. The image is still registered so it has an
@@ -111,11 +115,16 @@ func buildClipboardImageMsg(data []byte, mimeType string, store *agent.ImageStor
 	return clipboardImageMsg{block: block}
 }
 
+// randomRead is a test seam; production code uses crypto/rand.Read.
+var randomRead = rand.Read
+
 // randomHex returns n random bytes hex-encoded (2n characters).
-func randomHex(n int) string {
+func randomHex(n int) (string, error) {
 	b := make([]byte, n)
-	_, _ = rand.Read(b)
-	return hex.EncodeToString(b)
+	if _, err := randomRead(b); err != nil {
+		return "", fmt.Errorf("read random bytes: %w", err)
+	}
+	return hex.EncodeToString(b), nil
 }
 
 // extFromMIME maps common image MIME types to file extensions.

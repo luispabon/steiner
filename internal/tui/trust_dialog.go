@@ -3,6 +3,7 @@ package tui
 import (
 	"context"
 	"io"
+	"log/slog"
 	"math/rand"
 
 	tea "charm.land/bubbletea/v2"
@@ -37,10 +38,15 @@ type DialogIO struct {
 // dialogStyles loads user-level TUI preferences and builds styles for a
 // standalone dialog. It never reads steiner project or global config, and it
 // never fails loudly: any error loading prefs, resolving the accent, or
-// resolving the palette falls back to defaults.
+// resolving the palette falls back to defaults and records a warning.
 func dialogStyles() theme.Styles {
-	p, err := prefs.Load()
+	return dialogStylesWith(prefs.Load)
+}
+
+func dialogStylesWith(loadPrefs func() (prefs.Prefs, error)) theme.Styles {
+	p, err := loadPrefs()
 	if err != nil {
+		slog.Warn("dialog preferences unavailable, using defaults", "error", err)
 		p = prefs.DefaultPrefs()
 	}
 	accentHex := resolveAccentPreset(p.Accent, rand.Intn)
@@ -49,6 +55,7 @@ func dialogStyles() theme.Styles {
 	}
 	palette, err := theme.ResolvePalette(p.SidebarBG, p.ContentBG)
 	if err != nil {
+		slog.Warn("dialog palette unavailable, using defaults", "error", err)
 		palette = theme.DefaultPalette()
 	}
 	return theme.BuildStyles(accentHex, palette)

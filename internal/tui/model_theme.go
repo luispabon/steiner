@@ -2,7 +2,6 @@ package tui
 
 import (
 	"fmt"
-	"os"
 
 	"github.com/luispabon/steiner/internal/tui/theme"
 )
@@ -46,17 +45,23 @@ func (m *Model) setEnabledSkills(names []string) {
 	setEnabledSkills(m.enabledSkills, names)
 }
 
-func resolveTheme(name string) theme.Theme {
+// themeLookup resolves a registered theme by name. It is a test seam;
+// production code uses theme.Get.
+var themeLookup = theme.Get
+
+// resolveTheme resolves name from the theme registry. An empty name or a
+// missing default returns theme.Default(). A lookup error is returned so the
+// caller can report it instead of the TUI writing to os.Stderr.
+func resolveTheme(name string) (theme.Theme, error) {
 	if name == "" {
-		return theme.Default()
+		return theme.Default(), nil
 	}
-	t, err := theme.Get(name)
+	t, err := themeLookup(name)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "theme not found: %s, using default\n", name)
-		return theme.Default()
+		return nil, fmt.Errorf("resolve theme %q: %w", name, err)
 	}
 	if t == nil {
-		return theme.Default()
+		return theme.Default(), nil
 	}
-	return t
+	return t, nil
 }

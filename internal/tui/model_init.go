@@ -31,6 +31,10 @@ func newModel(cfg Config, external <-chan tea.Msg) *Model {
 		palette = theme.DefaultPalette()
 	}
 	s := theme.BuildStyles(accentHex, palette)
+	activeTheme, themeErr := resolveTheme(cfg.Theme)
+	if themeErr != nil {
+		activeTheme = theme.Default()
+	}
 
 	m := Model{
 		palette:  palette,
@@ -63,7 +67,7 @@ func newModel(cfg Config, external <-chan tea.Msg) *Model {
 		controller:                   cfg.Controller,
 		steers:                       cfg.SteerQueue,
 		recorder:                     cfg.Recorder,
-		activeTheme:                  resolveTheme(cfg.Theme),
+		activeTheme:                  activeTheme,
 		styles:                       &s,
 		historyDraft:                 "",
 		fileHistory:                  []string{},
@@ -96,6 +100,9 @@ func newModel(cfg Config, external <-chan tea.Msg) *Model {
 	m.reasoningBatchResolved = cfg.ResolveReasoningFunc == nil
 	m.notifier = cfg.Notifier
 	m.configureModelState(cfg, accentHex)
+	if themeErr != nil {
+		m.recordDevLog(devLogParams{Severity: devLogWarning, Source: "config", Message: themeErr.Error()})
+	}
 	return &m
 }
 
