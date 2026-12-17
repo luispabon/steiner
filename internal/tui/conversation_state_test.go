@@ -11,32 +11,36 @@ import (
 	"github.com/luispabon/steiner/internal/output"
 )
 
-func applyTestConversationStateEvent(t *testing.T, m *Model, state string, held bool, pending int, budget bool) {
+func applyConversationStateUnstampedEvent(t *testing.T, m *Model, state string, held bool, pending int, budget bool) {
 	t.Helper()
 	m.applyEvent(output.NewConversationStateEvent(state, held, pending, budget))
 }
 
-// TestApplyConversationStateEventPayload pins the helper's consumed contract
-// and stale filter when applyEvent hands it a typed payload.
+// TestApplyConversationStateEventPayload pins the helper's stale filter and
+// the applyEvent early return for a typed payload.
 func TestApplyConversationStateEventPayload(t *testing.T) {
 	t.Parallel()
 	m := newModel(Config{}, nil)
 	m.controller = &epochController{testController: &testController{}, epoch: 2}
 
 	stale := output.ConversationStateEvent{State: conversationStateWaiting, Held: true, Pending: 3, Epoch: 1}
-	if !m.applyConversationStateEvent(stale) {
-		t.Fatal("applyConversationStateEvent(stale) = false, want consumed")
-	}
+	m.applyConversationStateEvent(stale)
 	if m.convStateSeen || m.convState != (output.ConversationStateEvent{}) {
 		t.Fatalf("stale payload reached state: %+v seen=%v", m.convState, m.convStateSeen)
 	}
 
 	fresh := output.ConversationStateEvent{State: conversationStateWaiting, Held: true, Pending: 3, Epoch: 2}
-	if !m.applyConversationStateEvent(fresh) {
-		t.Fatal("applyConversationStateEvent(fresh) = false, want consumed")
-	}
+	m.applyConversationStateEvent(fresh)
 	if !m.convStateSeen || m.convState != fresh {
 		t.Fatalf("convState = %+v seen=%v, want %+v", m.convState, m.convStateSeen, fresh)
+	}
+
+	seqBefore := m.syncDebounceSeq
+	if cmd := m.applyEvent(output.NewConversationStateEvent(conversationStateWaiting, true, 3, false)); cmd != nil {
+		t.Errorf("applyEvent(conversation state) returned cmd %v, want nil early return", cmd)
+	}
+	if m.syncDebounceSeq != seqBefore {
+		t.Errorf("syncDebounceSeq = %d, want %d: conversation state ran the shared tail", m.syncDebounceSeq, seqBefore)
 	}
 }
 
@@ -146,7 +150,7 @@ func TestConversationStateWaitingLabels(t *testing.T) {
 	seen := map[string]bool{}
 	for _, tt := range tests {
 		m := newModel(Config{}, nil)
-		applyTestConversationStateEvent(t, m, "waiting", tt.held, tt.pending, tt.budget)
+		applyConversationStateUnstampedEvent(t, m, "waiting", tt.held, tt.pending, tt.budget)
 		label := m.activity.label
 		if label == "" || !strings.Contains(label, string(rune('0'+tt.pending))) {
 			t.Errorf("%s: label %q does not carry the pending count", tt.name, label)
@@ -172,7 +176,7 @@ func TestConversationWaitingSpinnerRestoresAfterRunTerminalEvents(t *testing.T) 
 		output.NewStopReasonEvent(1, "cancelled", nil),
 	} {
 		m := newModel(Config{}, nil)
-		applyTestConversationStateEvent(t, m, conversationStateWaiting, false, 2, false)
+		applyConversationStateUnstampedEvent(t, m, conversationStateWaiting, false, 2, false)
 		m.activity = m.activity.static("stopped", "")
 		m.applyEvent(event)
 		if !m.activity.busy() || m.activity.label != conversationWaitingLabel(m.convState) {
@@ -184,7 +188,7 @@ func TestConversationWaitingSpinnerRestoresAfterRunTerminalEvents(t *testing.T) 
 func TestConversationWaitingKeepsInputChromeIdle(t *testing.T) {
 	t.Parallel()
 	m := newModel(Config{}, nil)
-	applyTestConversationStateEvent(t, m, conversationStateWaiting, false, 1, false)
+	applyConversationStateUnstampedEvent(t, m, conversationStateWaiting, false, 1, false)
 	if m.status.streaming {
 		t.Fatal("status.streaming = true while only waiting on sub-agents")
 	}
@@ -196,11 +200,11 @@ func TestConversationWaitingKeepsInputChromeIdle(t *testing.T) {
 func TestConversationStateLeavingWaitingClearsLabel(t *testing.T) {
 	t.Parallel()
 	m := newModel(Config{}, nil)
-	applyTestConversationStateEvent(t, m, "waiting", false, 2, false)
+	applyConversationStateUnstampedEvent(t, m, "waiting", false, 2, false)
 	if m.activity.label == "" {
 		t.Fatal("waiting did not set a label")
 	}
-	applyTestConversationStateEvent(t, m, "idle", false, 0, false)
+	applyConversationStateUnstampedEvent(t, m, "idle", false, 0, false)
 	if m.activity.busy() {
 		t.Error("activity still spinning after idle")
 	}
@@ -212,7 +216,7 @@ func TestConversationStateLeavingWaitingClearsLabel(t *testing.T) {
 func TestChildAPIResponseDoesNotChangeParentActivity(t *testing.T) {
 	t.Parallel()
 	m := newModel(Config{}, nil)
-	applyTestConversationStateEvent(t, m, "waiting", false, 1, false)
+	applyConversationStateUnstampedEvent(t, m, "waiting", false, 1, false)
 	want := m.activity
 	m.applyEvent(output.WithAgentScope(output.NewAPIResponseEvent(nil, nil, "stop", nil), "child-1"))
 	m.applyEvent(output.WithAgentScope(output.NewAPIResponseEvent(nil, nil, "stop", nil), "child-1"))
@@ -302,7 +306,7 @@ func TestParentCancelledStopFinalisesDelegationsOnlyInSyncMode(t *testing.T) {
 			t.Parallel()
 			m := newModel(Config{}, nil)
 			if tt.async {
-				applyTestConversationStateEvent(t, m, "generating", false, 1, false)
+				applyConversationStateUnstampedEvent(t, m, "generating", false, 1, false)
 			}
 			m.applyEvent(output.NewDelegationStartedEvent(callOcc("call-1", "agent-1"), "task", "", "explore"))
 			ev := cancelled
@@ -326,14 +330,14 @@ func TestParentCancelledStopFinalisesDelegationsOnlyInSyncMode(t *testing.T) {
 func TestInterruptedFilterKeepsAsyncDelegateEventsFlowing(t *testing.T) {
 	t.Parallel()
 	m := newModel(Config{}, nil)
-	applyTestConversationStateEvent(t, m, "generating", false, 1, false)
+	applyConversationStateUnstampedEvent(t, m, "generating", false, 1, false)
 	m.applyEvent(output.NewDelegationStartedEvent(callOcc("call-1", "agent-1"), "task", "", "explore"))
 	m.interruptPending = true
 	m.applyEvent(output.NewDelegationCompleteEvent(output.DelegationCompleteParams{DelegationOccurrence: callOcc("call-1", "agent-1"), Status: "completed"}))
 	if m.content.HasActiveDelegations() {
 		t.Error("delegate completion was swallowed by the interrupt filter")
 	}
-	applyTestConversationStateEvent(t, m, "waiting", true, 1, false)
+	applyConversationStateUnstampedEvent(t, m, "waiting", true, 1, false)
 	if !m.convState.Held {
 		t.Error("conversation state was swallowed by the interrupt filter")
 	}
@@ -355,7 +359,7 @@ func TestCompactGuardUsesDriverState(t *testing.T) {
 			m := newModel(Config{}, nil)
 			m.controller = ctrl
 			m.applyEvent(output.NewDelegationStartedEvent(callOcc("call-1", "agent-1"), "task", "", "explore"))
-			applyTestConversationStateEvent(t, m, tt.state, false, 1, false)
+			applyConversationStateUnstampedEvent(t, m, tt.state, false, 1, false)
 			m.executeCompactAction(inputAction{})
 			ctrl.mu.Lock()
 			triggered := 0
@@ -375,11 +379,11 @@ func TestCompactGuardUsesDriverState(t *testing.T) {
 func TestSessionMutationsRefusedWhileResultsPending(t *testing.T) {
 	t.Parallel()
 	m := newModel(Config{}, nil)
-	applyTestConversationStateEvent(t, m, "waiting", true, 2, false)
+	applyConversationStateUnstampedEvent(t, m, "waiting", true, 2, false)
 	if !m.sessionBusy() {
 		t.Error("sessionBusy = false while results are pending")
 	}
-	applyTestConversationStateEvent(t, m, "idle", false, 0, false)
+	applyConversationStateUnstampedEvent(t, m, "idle", false, 0, false)
 	if m.sessionBusy() {
 		t.Error("sessionBusy = true when the driver is idle")
 	}

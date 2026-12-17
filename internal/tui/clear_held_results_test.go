@@ -23,7 +23,7 @@ func TestClearAllowedWhenPausedOnFinishedResults(t *testing.T) {
 	m.content.AppendLine("old transcript")
 
 	m.applyEvent(output.NewRunStartedEvent("interactive", "test-model", "prompt", 10, 4096))
-	applyTestConversationStateEvent(t, m, conversationStateGenerating, false, 1, false)
+	applyConversationStateUnstampedEvent(t, m, conversationStateGenerating, false, 1, false)
 	m.applyEvent(output.NewDelegationStartedEvent(callOcc("call-1", "child-1"), "inspect the repository", "", "explore"))
 
 	// Esc with a running delegate opens the cancel modal instead of
@@ -46,7 +46,7 @@ func TestClearAllowedWhenPausedOnFinishedResults(t *testing.T) {
 		DelegationOccurrence: callOcc("call-1", "child-1"),
 		Status:               "completed",
 	}))
-	applyTestConversationStateEvent(t, m, conversationStateWaiting, true, 1, false)
+	applyConversationStateUnstampedEvent(t, m, conversationStateWaiting, true, 1, false)
 	if !m.sessionBusy() {
 		t.Fatal("sessionBusy = false while paused on finished results")
 	}
@@ -111,19 +111,19 @@ func TestClearRefusedUnlessPausedWithoutDelegations(t *testing.T) {
 		{
 			name: "ordinary waiting",
 			setup: func(t *testing.T, m *Model) {
-				applyTestConversationStateEvent(t, m, conversationStateWaiting, false, 1, false)
+				applyConversationStateUnstampedEvent(t, m, conversationStateWaiting, false, 1, false)
 			},
 		},
 		{
 			name: "budget exhausted waiting",
 			setup: func(t *testing.T, m *Model) {
-				applyTestConversationStateEvent(t, m, conversationStateWaiting, false, 1, true)
+				applyConversationStateUnstampedEvent(t, m, conversationStateWaiting, false, 1, true)
 			},
 		},
 		{
 			name: "generating",
 			setup: func(t *testing.T, m *Model) {
-				applyTestConversationStateEvent(t, m, conversationStateGenerating, false, 1, false)
+				applyConversationStateUnstampedEvent(t, m, conversationStateGenerating, false, 1, false)
 			},
 		},
 		{
@@ -164,7 +164,7 @@ func TestClearRefusedUnlessPausedWithoutDelegations(t *testing.T) {
 			m := newModel(Config{}, nil)
 			m.controller = ctrl
 			m.content.AppendLine("old transcript")
-			applyTestConversationStateEvent(t, m, conversationStateWaiting, true, 1, false)
+			applyConversationStateUnstampedEvent(t, m, conversationStateWaiting, true, 1, false)
 			tt.setup(t, m)
 
 			m.executeClearAction()
@@ -220,7 +220,7 @@ func TestClearRejectionWhilePausedKeepsTranscript(t *testing.T) {
 	m := newModel(Config{}, nil)
 	m.controller = ctrl
 	m.content.AppendLine("paused transcript")
-	applyTestConversationStateEvent(t, m, conversationStateWaiting, true, 2, false)
+	applyConversationStateUnstampedEvent(t, m, conversationStateWaiting, true, 2, false)
 
 	_, cleared, err := m.clearConversationStateWithError()
 

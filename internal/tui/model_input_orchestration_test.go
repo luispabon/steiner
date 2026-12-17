@@ -135,7 +135,7 @@ func TestRequestOrchestrationLevelConversationWaitKeepsNoAfterTurnText(t *testin
 	t.Parallel()
 	ctrl := &conversationTestController{conversation: []agent.Message{{Role: "user", Content: "continue"}}}
 	m := newModel(Config{Controller: ctrl, SubAgentsEnabled: true, OrchestrationLevel: "standard"}, nil)
-	applyTestConversationStateEvent(t, m, conversationStateWaiting, false, 1, false)
+	applyConversationStateUnstampedEvent(t, m, conversationStateWaiting, false, 1, false)
 
 	m.requestOrchestrationLevel(config.OrchestrationLevelLow)
 

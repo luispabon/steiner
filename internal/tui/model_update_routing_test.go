@@ -75,20 +75,56 @@ func TestHandlePasteMsgPrecedence(t *testing.T) {
 
 func TestUpdateRoutesQuotaRefreshDoneMsg(t *testing.T) {
 	t.Parallel()
-	m := newModel(Config{}, nil)
-	m = updateModel(t, m, tea.WindowSizeMsg{Width: 80, Height: 24})
-	m.usageOverlay.inFlight = 1
+	t.Run("without an open overlay it only settles inFlight", func(t *testing.T) {
+		t.Parallel()
+		m := newModel(Config{}, nil)
+		m = updateModel(t, m, tea.WindowSizeMsg{Width: 80, Height: 24})
+		m.usageOverlay.inFlight = 1
 
-	m = updateModel(t, m, quotaRefreshDoneMsg{})
+		m, cmd := updateModelCmds(t, m, quotaRefreshDoneMsg{})
 
-	if m.usageOverlay.inFlight != 0 {
-		t.Fatalf("usageOverlay.inFlight = %d, want 0: quotaRefreshDoneMsg fell through to the composer", m.usageOverlay.inFlight)
-	}
+		if m.usageOverlay.inFlight != 0 {
+			t.Fatalf("usageOverlay.inFlight = %d, want 0: quotaRefreshDoneMsg fell through to the composer", m.usageOverlay.inFlight)
+		}
+		if cmd != nil {
+			t.Errorf("quotaRefreshDoneMsg returned cmd %v, want nil without an open overlay", cmd)
+		}
+	})
+
+	t.Run("open overlay loads views", func(t *testing.T) {
+		t.Parallel()
+		m := newUsageTestModel(newUsageTestService(&usageTestFetcher{}), 0)
+		_ = m.openUsageOverlay()
+		if !m.usageOverlay.IsOpen() || m.usageOverlay.inFlight != 1 {
+			t.Fatalf("setup: overlay open=%v inFlight=%d, want open with one refresh", m.usageOverlay.IsOpen(), m.usageOverlay.inFlight)
+		}
+
+		m, cmd := updateModelCmds(t, m, quotaRefreshDoneMsg{})
+
+		if m.usageOverlay.inFlight != 0 {
+			t.Errorf("usageOverlay.inFlight = %d, want 0", m.usageOverlay.inFlight)
+		}
+		msgs := usageRunCmds(cmd)
+		if len(msgs) != 1 {
+			t.Fatalf("quotaRefreshDoneMsg commands = %d, want one views load", len(msgs))
+		}
+		msg, ok := msgs[0].(usageViewsLoadedMsg)
+		if !ok {
+			t.Fatalf("quotaRefreshDoneMsg command produced %T, want usageViewsLoadedMsg", msgs[0])
+		}
+		m = updateModel(t, m, msg)
+		if len(m.usageOverlay.views) != 1 {
+			t.Errorf("overlay views = %d, want 1 after the routed load", len(m.usageOverlay.views))
+		}
+	})
 }
 
 func TestUpdateRoutesJumpFlashTickMsg(t *testing.T) {
 	freezeDelegationClock(t)
 	m := newJumpTestModel(t)
+	// Stop Update from adding a composer blink command, so the returned command
+	// proves the jump flash tick re-armed.
+	m.composerBlinking = true
 	key := addJumpCard(m, 1, "call-1", "")
 	addJumpFiller(m, 30)
 	m.syncViewport()
@@ -100,12 +136,24 @@ func TestUpdateRoutesJumpFlashTickMsg(t *testing.T) {
 	}
 	left := m.jumpFlashLeft
 
-	m = updateModel(t, m, jumpFlashTickMsg{epoch: m.jumpFlashEpoch})
+	m, cmd := updateModelCmds(t, m, jumpFlashTickMsg{epoch: m.jumpFlashEpoch})
 
 	if m.content.jumpFlash.on {
 		t.Error("jumpFlashTickMsg fell through to the composer: flash still highlighted")
 	}
 	if m.jumpFlashLeft != left-1 {
 		t.Errorf("jumpFlashLeft = %d, want %d", m.jumpFlashLeft, left-1)
+	}
+	if cmd == nil {
+		t.Fatal("jumpFlashTickMsg returned nil cmd, want a re-armed tick")
+	}
+
+	flashOn, flashLeft := m.content.jumpFlash.on, m.jumpFlashLeft
+	m, cmd = updateModelCmds(t, m, jumpFlashTickMsg{epoch: m.jumpFlashEpoch - 1})
+	if cmd != nil {
+		t.Errorf("stale jumpFlashTickMsg returned cmd %v, want nil", cmd)
+	}
+	if m.content.jumpFlash.on != flashOn || m.jumpFlashLeft != flashLeft {
+		t.Errorf("stale jumpFlashTickMsg mutated flash: on=%v left=%d, want on=%v left=%d", m.content.jumpFlash.on, m.jumpFlashLeft, flashOn, flashLeft)
 	}
 }

@@ -2,6 +2,7 @@ package tui
 
 import (
 	"reflect"
+	"strings"
 	"testing"
 
 	tea "charm.land/bubbletea/v2"
@@ -180,6 +181,7 @@ func TestCancelSupersededWorkflowHandoffContract(t *testing.T) {
 	cases := []struct {
 		name          string
 		event         output.Event
+		waiting       bool
 		wantCancelled bool
 	}{
 		{name: "agent scoped stop is ignored", event: output.WithAgentScope(output.NewStopReasonEvent(1, "complete", nil), "child-1")},
@@ -187,13 +189,14 @@ func TestCancelSupersededWorkflowHandoffContract(t *testing.T) {
 		{name: "handoff stop keeps the settlement", event: output.NewStopReasonEvent(1, "workflow_handoff", nil)},
 		{name: "other stop cancels the settlement", event: output.NewStopReasonEvent(1, "cancelled", nil), wantCancelled: true},
 		{name: "stop with unexpected payload cancels", event: output.Event{Type: output.EventTypeStopReason, Payload: output.ConversationStateEvent{}}, wantCancelled: true},
+		{name: "other stop cancels a waiting settlement and keeps it attached", event: output.NewStopReasonEvent(1, "cancelled", nil), waiting: true, wantCancelled: true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			m := newModel(Config{}, nil)
 			cancelled := false
-			launch := &workflowHandoffLaunch{cancel: func() { cancelled = true }}
+			launch := &workflowHandoffLaunch{waiting: tc.waiting, cancel: func() { cancelled = true }}
 			m.pendingWorkflowHandoffLaunch = launch
 			m.suppressWorkflowHandoffRun = true
 
@@ -202,20 +205,58 @@ func TestCancelSupersededWorkflowHandoffContract(t *testing.T) {
 			if cancelled != tc.wantCancelled || launch.cancelled != tc.wantCancelled {
 				t.Fatalf("cancelled=%v launch.cancelled=%v, want %v", cancelled, launch.cancelled, tc.wantCancelled)
 			}
-			if tc.wantCancelled {
-				if m.pendingWorkflowHandoffLaunch != nil {
-					t.Error("pending launch stayed attached after cancellation")
+			wantAttached := !tc.wantCancelled || tc.waiting
+			if wantAttached {
+				if m.pendingWorkflowHandoffLaunch != launch {
+					t.Error("pending launch detached from the settlement")
 				}
-				if m.suppressWorkflowHandoffRun {
-					t.Error("suppressWorkflowHandoffRun = true after cancellation")
+			} else if m.pendingWorkflowHandoffLaunch != nil {
+				t.Error("pending launch stayed attached after cancellation")
+			}
+			if m.suppressWorkflowHandoffRun != !tc.wantCancelled {
+				t.Errorf("suppressWorkflowHandoffRun = %v, want %v", m.suppressWorkflowHandoffRun, !tc.wantCancelled)
+			}
+		})
+	}
+}
+
+func TestApplyPayloadEventDoneContract(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name        string
+		event       output.Event
+		wantDone    bool
+		wantCmd     bool
+		wantHandoff bool
+	}{
+		{name: "history loaded returns done without command", event: output.NewHistoryLoadedEvent([]string{"first"}), wantDone: true},
+		{name: "workflow handoff request returns done without command", event: output.NewWorkflowHandoffRequestedEvent("build", "build", "", ""), wantDone: true, wantHandoff: true},
+		{name: "workflow handoff accepted falls through", event: output.NewWorkflowHandoffAcceptedEvent("build", "build", ""), wantDone: false},
+		{name: "phase transition completed returns done without command", event: output.NewPhaseTransitionEvent(output.PhaseTransitionEventParams{
+			RunID: "run-1", From: "plan", To: "build", Status: "completed",
+		}), wantDone: true},
+		{name: "phase transition starting returns done with command", event: output.NewPhaseTransitionEvent(output.PhaseTransitionEventParams{
+			RunID: "run-1", From: "plan", To: "build", Status: "starting",
+		}), wantDone: true, wantCmd: true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			m := newModel(Config{}, nil)
+			cmd, done := m.applyPayloadEvent(tc.event)
+			if done != tc.wantDone {
+				t.Fatalf("applyPayloadEvent done = %v, want %v", done, tc.wantDone)
+			}
+			if (cmd != nil) != tc.wantCmd {
+				t.Errorf("applyPayloadEvent cmd non-nil = %t, want %t", cmd != nil, tc.wantCmd)
+			}
+			if tc.wantCmd {
+				if msg := cmd(); msg != nil {
+					t.Errorf("phase transition command returned %T, want nil without controller", msg)
 				}
-				return
 			}
-			if m.pendingWorkflowHandoffLaunch != launch {
-				t.Error("pending launch detached without cancellation")
-			}
-			if !m.suppressWorkflowHandoffRun {
-				t.Error("suppressWorkflowHandoffRun cleared without cancellation")
+			if m.workflowHandoff.IsOpen() != tc.wantHandoff {
+				t.Errorf("workflowHandoff open = %t, want %t", m.workflowHandoff.IsOpen(), tc.wantHandoff)
 			}
 		})
 	}
@@ -349,17 +390,17 @@ func TestApplyActivityPayloadContract(t *testing.T) {
 func TestApplyDiagnosticPayloadContract(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
-		name      string
-		payload   any
-		want      bool
-		wantRetry string
-		wantSegs  int
+		name       string
+		payload    any
+		want       bool
+		wantRetry  string
+		wantOutput string
 	}{
 		{name: "retry diagnostic sets retry label", payload: output.ProviderDiagnosticEvent{Kind: output.DiagnosticKindRetry, Message: "retrying", Attempt: 2, MaxAttempts: 5}, want: true, wantRetry: retryLabel(2, 5)},
 		{name: "reset diagnostic without message keeps retry label", payload: output.ProviderDiagnosticEvent{Kind: output.DiagnosticKindRetry, Message: "", Attempt: 2, MaxAttempts: 5}, want: true, wantRetry: "retrying 1/3"},
-		{name: "config warning appends notice", payload: output.ConfigWarningEvent{Message: "config warning"}, want: true, wantRetry: "retrying 1/3", wantSegs: 1},
-		{name: "skill truncated appends notice", payload: output.SkillTruncatedEvent{Name: "docs", SizeBytes: 2048, CapBytes: 1024}, want: true, wantRetry: "retrying 1/3", wantSegs: 1},
-		{name: "skill state appends status", payload: output.SkillStateEvent{Name: "docs", State: output.SkillStateDisabled}, want: true, wantRetry: "retrying 1/3", wantSegs: 1},
+		{name: "config warning appends notice", payload: output.ConfigWarningEvent{Message: "config warning"}, want: true, wantRetry: "retrying 1/3", wantOutput: "⚠ config warning"},
+		{name: "skill truncated appends notice", payload: output.SkillTruncatedEvent{Name: "docs", SizeBytes: 2048, CapBytes: 1024}, want: true, wantRetry: "retrying 1/3", wantOutput: "warning: skill docs is 2048 bytes, over the 1024-byte skill cap; truncated to 1024 bytes"},
+		{name: "skill state appends status", payload: output.SkillStateEvent{Name: "docs", State: output.SkillStateDisabled}, want: true, wantRetry: "retrying 1/3", wantOutput: "skill docs disabled"},
 		{name: "unrelated payload falls through", payload: output.ModelCallStartedEvent{Turn: 1}, want: false, wantRetry: "retrying 1/3"},
 	}
 	for _, tc := range cases {
@@ -374,8 +415,14 @@ func TestApplyDiagnosticPayloadContract(t *testing.T) {
 			if m.activity.retry != tc.wantRetry {
 				t.Errorf("activity.retry = %q, want %q", m.activity.retry, tc.wantRetry)
 			}
-			if len(m.content.segments) != tc.wantSegs {
-				t.Errorf("segments = %d, want %d", len(m.content.segments), tc.wantSegs)
+			got := strings.TrimSpace(stripANSI(m.content.String(200)))
+			switch {
+			case tc.wantOutput == "":
+				if got != "" {
+					t.Errorf("transcript output = %q, want none", got)
+				}
+			case !strings.Contains(got, tc.wantOutput):
+				t.Errorf("transcript output = %q, want it to contain %q", got, tc.wantOutput)
 			}
 		})
 	}

@@ -19,7 +19,8 @@ func (m *Model) applyEvent(event output.Event) tea.Cmd {
 		return nil
 	}
 	m.applyReplayBoundaryEvent(event)
-	if payload, ok := event.Payload.(output.ConversationStateEvent); ok && m.applyConversationStateEvent(payload) {
+	if payload, ok := event.Payload.(output.ConversationStateEvent); ok {
+		m.applyConversationStateEvent(payload)
 		return nil
 	}
 	m.observeRoster(event)
@@ -77,13 +78,11 @@ func (m *Model) applyDeferredHandoff(event output.Event) bool {
 }
 
 // applyConversationStateEvent applies a conversation state snapshot unless it
-// is stale. It reports whether the payload was consumed, so applyEvent returns
-// without the shared tail.
-func (m *Model) applyConversationStateEvent(payload output.ConversationStateEvent) bool {
+// is stale. applyEvent returns early after it, without the shared tail.
+func (m *Model) applyConversationStateEvent(payload output.ConversationStateEvent) {
 	if !m.staleConversationState(payload) {
 		m.applyConversationState(payload)
 	}
-	return true
 }
 
 // cancelSupersededWorkflowHandoff cancels a pending handoff settlement when a
