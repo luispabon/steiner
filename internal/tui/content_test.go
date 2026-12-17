@@ -2,6 +2,7 @@ package tui
 
 import (
 	"errors"
+	"fmt"
 	"image/color"
 	"strconv"
 	"strings"
@@ -11,6 +12,7 @@ import (
 	"charm.land/lipgloss/v2"
 	"github.com/alecthomas/chroma/v2"
 	"github.com/charmbracelet/colorprofile"
+	"github.com/charmbracelet/x/ansi"
 
 	"github.com/luispabon/steiner/internal/evt"
 	"github.com/luispabon/steiner/internal/output"
@@ -3420,6 +3422,259 @@ func TestBuildMutateLinesWriteShowsModifiedBadge(t *testing.T) {
 	}
 	if !strings.Contains(got, "file.go") {
 		t.Fatalf("missing write path: %q", got)
+	}
+}
+
+func TestBuildMutateLinesNumberedReplaceStartsAtStartLine(t *testing.T) {
+	t.Parallel()
+	buffer := &contentBuffer{
+		styles: testStyles(theme.AccentAmber),
+	}
+
+	tc := &toolCallSegment{
+		tool:     "mutate",
+		bodyKind: "mutate",
+		toolPreview: toolpreview.Preview{
+			Kind: toolpreview.KindMutate,
+			MutateOperations: []toolpreview.MutateOperation{
+				{Type: "replace", Path: "main.go", OldString: "keep\nold\n", NewString: "keep\nnew\n", StartLine: 120},
+			},
+		},
+	}
+
+	lines := buffer.buildMutateLines(tc, 80)
+	got := stripANSI(strings.Join(lines, "\n"))
+	for _, want := range []string{"120   keep", "121 - old", "121 + new"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("numbered replace missing %q: %q", want, got)
+		}
+	}
+	for _, forbidden := range []string{"--- ", "+++ "} {
+		if strings.Contains(got, forbidden) {
+			t.Errorf("numbered replace leaked %q: %q", forbidden, got)
+		}
+	}
+}
+
+func TestBuildMutateLinesReplaceFallsBackToPairedRows(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name      string
+		startLine int
+		oldString string
+		newString string
+		wantRows  []string
+	}{
+		{
+			name:      "unknown start line",
+			startLine: 0,
+			oldString: "old",
+			newString: "new",
+			wantRows:  []string{"\n- old\n", "\n+ new\n"},
+		},
+		{
+			name:      "bounds failure falls back",
+			startLine: 10,
+			oldString: strings.Repeat("old line\n", 300),
+			newString: "new",
+			wantRows:  []string{"\n- old line\n", "\n+ new\n"},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			buffer := &contentBuffer{
+				styles: testStyles(theme.AccentAmber),
+			}
+
+			tc := &toolCallSegment{
+				tool:     "mutate",
+				bodyKind: "mutate",
+				toolPreview: toolpreview.Preview{
+					Kind: toolpreview.KindMutate,
+					MutateOperations: []toolpreview.MutateOperation{
+						{Type: "replace", Path: "main.go", OldString: tt.oldString, NewString: tt.newString, StartLine: tt.startLine},
+					},
+				},
+			}
+
+			lines := buffer.buildMutateLines(tc, 80)
+			got := strings.TrimPrefix(stripANSI(strings.Join(lines, "\n")), "\n")
+			if !strings.HasPrefix(got, "M main.go\n─") {
+				t.Fatalf("fallback replace missing M path header: %q", got)
+			}
+			for _, want := range tt.wantRows {
+				if !strings.Contains(got, want) {
+					t.Errorf("fallback replace missing paired row %q: %q", want, got)
+				}
+			}
+			if strings.Contains(got, "…") {
+				t.Errorf("fallback replace should not carry a truncation caption: %q", got)
+			}
+		})
+	}
+}
+
+func TestBuildMutateLinesReplaceMatchCaption(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name       string
+		matchCount int
+		want       string
+		wantAbsent string
+	}{
+		{name: "multiple matches show caption", matchCount: 3, want: "M main.go × 3"},
+		{name: "single match omits caption", matchCount: 1, want: "M main.go", wantAbsent: "×"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			buffer := &contentBuffer{
+				styles: testStyles(theme.AccentAmber),
+			}
+			tc := &toolCallSegment{
+				tool:     "mutate",
+				bodyKind: "mutate",
+				toolPreview: toolpreview.Preview{
+					Kind: toolpreview.KindMutate,
+					MutateOperations: []toolpreview.MutateOperation{
+						{Type: "replace", Path: "main.go", OldString: "old", NewString: "new", StartLine: 5, MatchCount: tt.matchCount},
+					},
+				},
+			}
+
+			got := stripANSI(strings.Join(buffer.buildMutateLines(tc, 80), "\n"))
+			if !strings.Contains(got, tt.want) {
+				t.Errorf("replace header missing %q: %q", tt.want, got)
+			}
+			if tt.wantAbsent != "" && strings.Contains(got, tt.wantAbsent) {
+				t.Errorf("replace header unexpectedly contains %q: %q", tt.wantAbsent, got)
+			}
+		})
+	}
+}
+
+func TestBuildMutateLinesNumberedReplaceFitsWidth(t *testing.T) {
+	t.Parallel()
+	buffer := &contentBuffer{
+		styles: testStyles(theme.AccentAmber),
+	}
+
+	tests := []struct {
+		name       string
+		path       string
+		oldString  string
+		newString  string
+		startLine  int
+		matchCount int
+		width      int
+		wantGutter int
+	}{
+		{
+			name:       "narrow width with long path cjk row and caption",
+			path:       "internal/tui/content_render_preview_mutate_with_a_very_long_name.go",
+			oldString:  strings.Repeat("この行は非常に長い日本語のテキストです", 4),
+			newString:  strings.Repeat("この行は非常に長い日本語のテキストでした", 4),
+			startLine:  10,
+			matchCount: 3,
+			width:      30,
+			wantGutter: 4,
+		},
+		{
+			name:       "five digit start widens gutter",
+			path:       "main.go",
+			oldString:  "old",
+			newString:  "new",
+			startLine:  12345,
+			matchCount: 3,
+			width:      80,
+			wantGutter: 5,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			tc := &toolCallSegment{
+				tool:     "mutate",
+				bodyKind: "mutate",
+				toolPreview: toolpreview.Preview{
+					Kind: toolpreview.KindMutate,
+					MutateOperations: []toolpreview.MutateOperation{
+						{
+							Type:       "replace",
+							Path:       tt.path,
+							OldString:  tt.oldString,
+							NewString:  tt.newString,
+							StartLine:  tt.startLine,
+							MatchCount: tt.matchCount,
+						},
+					},
+				},
+			}
+
+			lines := buffer.buildMutateLines(tc, tt.width)
+			if len(lines) == 0 {
+				t.Fatal("buildMutateLines returned no lines")
+			}
+			for i, line := range lines {
+				if got := ansi.StringWidth(line); got > tt.width {
+					t.Errorf("line %d %q width = %d, want <= %d", i, stripANSI(line), got, tt.width)
+				}
+			}
+			got := stripANSI(strings.Join(lines, "\n"))
+			wantPrefix := fmt.Sprintf("%*d", tt.wantGutter, tt.startLine)
+			if !strings.Contains(got, wantPrefix+" -") {
+				t.Errorf("numbered replace missing %q gutter prefix: %q", wantPrefix, got)
+			}
+			if tt.matchCount > 1 && !strings.Contains(got, fmt.Sprintf(" × %d", tt.matchCount)) {
+				t.Errorf("numbered replace header missing visible match caption × %d: %q", tt.matchCount, got)
+			}
+		})
+	}
+}
+
+func TestBuildMutateLinesNumberedReplaceTruncatesCaptionAtWidth(t *testing.T) {
+	t.Parallel()
+	const width = 10
+	buffer := &contentBuffer{
+		styles: testStyles(theme.AccentAmber),
+	}
+
+	tc := &toolCallSegment{
+		tool:     "mutate",
+		bodyKind: "mutate",
+		toolPreview: toolpreview.Preview{
+			Kind: toolpreview.KindMutate,
+			MutateOperations: []toolpreview.MutateOperation{
+				{
+					Type:      "replace",
+					Path:      "main.go",
+					OldString: strings.Repeat("old line\n", 30),
+					NewString: strings.Repeat("new line\n", 30),
+					StartLine: 1,
+				},
+			},
+		},
+	}
+
+	lines := buffer.buildMutateLines(tc, width)
+	for i, line := range lines {
+		if got := ansi.StringWidth(line); got > width {
+			t.Errorf("line %d %q width = %d, want <= %d", i, stripANSI(line), got, width)
+		}
+	}
+	got := stripANSI(strings.Join(lines, "\n"))
+	if !strings.Contains(got, "… output") {
+		t.Fatalf("truncated replace missing truncated-output caption: %q", got)
+	}
+	if strings.Contains(got, "truncated") {
+		t.Errorf("truncated-output caption was not clipped to width: %q", got)
+	}
+	if !strings.Contains(got, "\n… output …\n") {
+		t.Errorf("truncated-output caption not clipped to %d cells: %q", width, got)
 	}
 }
 

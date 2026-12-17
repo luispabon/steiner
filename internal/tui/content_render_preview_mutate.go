@@ -32,18 +32,18 @@ func (b *contentBuffer) buildMutateLines(tc *toolCallSegment, width int) []strin
 
 	for _, op := range tc.toolPreview.MutateOperations {
 		lines = append(lines, "") // blank separator
-		lines = append(lines, b.renderMutateOperation(op, rule)...)
+		lines = append(lines, b.renderMutateOperation(op, rule, width)...)
 	}
 
 	return lines
 }
 
-func (b *contentBuffer) renderMutateOperation(op toolpreview.MutateOperation, rule string) []string {
+func (b *contentBuffer) renderMutateOperation(op toolpreview.MutateOperation, rule string, width int) []string {
 	switch op.Type {
 	case "create", "write":
 		return b.renderMutateWriteOp(op, rule)
 	case "replace":
-		return b.renderMutateReplaceOp(op, rule)
+		return b.renderMutateReplaceOp(op, rule, width)
 	case "delete_file":
 		return b.renderMutateDeleteOp(op)
 	case "move":
@@ -66,10 +66,37 @@ func (b *contentBuffer) renderMutateWriteOp(op toolpreview.MutateOperation, rule
 	return lines
 }
 
-func (b *contentBuffer) renderMutateReplaceOp(op toolpreview.MutateOperation, rule string) []string {
-	removedBg, addedBg := mutateDiffStyles()
+func (b *contentBuffer) renderMutateReplaceOp(op toolpreview.MutateOperation, rule string, width int) []string {
 	badge := b.styles.Warn.Render("M")
 	header := badge + " " + b.styles.FgDim.Render(op.Path)
+	if op.StartLine > 0 {
+		doc, ok := output.FormatEditDiffPreviewAtLine(op.Path, op.OldString, op.NewString, op.StartLine, 20)
+		if ok {
+			lines := []string{b.fitMutateReplaceHeader(header, op.MatchCount, width), rule}
+			lines = append(lines, b.renderDiffPreviewDocument(doc, width)...)
+			lines = append(lines, rule)
+			return lines
+		}
+	}
+	return b.renderMutatePairedReplace(op, header, rule)
+}
+
+// fitMutateReplaceHeader clips the numbered-path header to width while keeping
+// a multi-match caption visible when the row has room for it.
+func (b *contentBuffer) fitMutateReplaceHeader(header string, matchCount, width int) string {
+	if matchCount <= 1 {
+		return truncateRunes(header, width)
+	}
+	caption := b.styles.FgMute.Render(fmt.Sprintf(" × %d", matchCount))
+	captionWidth := lipgloss.Width(caption)
+	if width > captionWidth {
+		header = truncateRunes(header, width-captionWidth)
+	}
+	return truncateRunes(header+caption, width)
+}
+
+func (b *contentBuffer) renderMutatePairedReplace(op toolpreview.MutateOperation, header, rule string) []string {
+	removedBg, addedBg := mutateDiffStyles()
 	lines := []string{header, rule}
 
 	oldLines := strings.Split(op.OldString, "\n")
