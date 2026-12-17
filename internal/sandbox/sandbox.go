@@ -3,6 +3,7 @@ package sandbox
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"os"
 	"os/exec"
@@ -111,7 +112,7 @@ func ensurePlanModeDirs(root string) {
 	}
 
 	steinerPath := filepath.Join(root, ".steiner")
-	if !ensurePlanModeDir(steinerPath) {
+	if !ensurePlanModeDir(steinerPath, os.Mkdir) {
 		return
 	}
 	for _, dir := range config.PlanModeWritableDirs() {
@@ -119,11 +120,11 @@ func ensurePlanModeDirs(root string) {
 		if filepath.Dir(path) != steinerPath {
 			continue
 		}
-		_ = ensurePlanModeDir(path)
+		_ = ensurePlanModeDir(path, os.Mkdir)
 	}
 }
 
-func ensurePlanModeDir(path string) bool {
+func ensurePlanModeDir(path string, mkdir func(string, fs.FileMode) error) bool {
 	info, err := os.Lstat(path)
 	if err == nil {
 		return info.IsDir() && info.Mode()&os.ModeSymlink == 0
@@ -131,7 +132,11 @@ func ensurePlanModeDir(path string) bool {
 	if !os.IsNotExist(err) {
 		return false
 	}
-	if err := os.Mkdir(path, 0o755); err != nil {
+	if err := mkdir(path, 0o755); err != nil {
+		if errors.Is(err, fs.ErrExist) {
+			info, statErr := os.Lstat(path)
+			return statErr == nil && info.IsDir() && info.Mode()&os.ModeSymlink == 0
+		}
 		slog.Warn("cannot create plan mode directory", "path", path, "error", err)
 		return false
 	}

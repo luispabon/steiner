@@ -3,9 +3,11 @@
 package sandbox
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -405,6 +407,66 @@ func TestCleanupLockedTmpOrphans_KeepsLiveAndUnlockedUnknownDirs(t *testing.T) {
 
 	if err := RemoveLockedTmpDir(liveOwner, liveLiveness, liveDir, locksDir); err != nil {
 		t.Fatalf("RemoveLockedTmpDir: %v", err)
+	}
+}
+
+func TestRemoveLockedOrphan_WarnsWhenLockFileRemovalFails(t *testing.T) {
+	parent := t.TempDir()
+	dir := filepath.Join(parent, testTmpDirName)
+	if err := os.Mkdir(dir, 0o755); err != nil {
+		t.Fatalf("mkdir orphan dir: %v", err)
+	}
+	past := time.Now().Add(-72 * time.Hour)
+	if err := os.Chtimes(dir, past, past); err != nil {
+		t.Fatalf("age orphan dir: %v", err)
+	}
+	// A non-empty directory at the lock path makes os.Remove fail deterministically.
+	lockPath := filepath.Join(t.TempDir(), "lock")
+	if err := os.Mkdir(lockPath, 0o755); err != nil {
+		t.Fatalf("mkdir lock path: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(lockPath, "keep"), []byte("x"), 0o600); err != nil {
+		t.Fatalf("write lock path child: %v", err)
+	}
+
+	stubTmpLockProbe(t, func(string) (filelock.Handle, error) {
+		return &fakeTmpLockHandle{}, nil
+	})
+	var logs bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewJSONHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+
+	removed := removeLockedOrphan(dir, func(string) string { return lockPath }, time.Now().Add(-time.Hour))
+	if !removed {
+		t.Error("removeLockedOrphan = false, want true after removing the orphan dir")
+	}
+	if _, err := os.Lstat(dir); !os.IsNotExist(err) {
+		t.Errorf("orphan dir survived removal, stat err=%v", err)
+	}
+	if _, err := os.Lstat(lockPath); err != nil {
+		t.Errorf("unremovable lock path was deleted: %v", err)
+	}
+
+	records := decodeSlogRecords(t, &logs)
+	if len(records) != 1 {
+		t.Fatalf("log records = %v, want exactly one WARN record", records)
+	}
+	record := records[0]
+	if record["level"] != "WARN" {
+		t.Errorf("level = %v, want WARN", record["level"])
+	}
+	if record["msg"] != "cannot remove orphaned tmp dir lock file" {
+		t.Errorf("msg = %v, want cannot remove orphaned tmp dir lock file", record["msg"])
+	}
+	if record["dir"] != dir {
+		t.Errorf("dir = %v, want %s", record["dir"], dir)
+	}
+	if record["path"] != lockPath {
+		t.Errorf("path = %v, want %s", record["path"], lockPath)
+	}
+	if errAttr, ok := record["error"].(string); !ok || errAttr == "" {
+		t.Errorf("error = %v, want a non-empty error string", record["error"])
 	}
 }
 

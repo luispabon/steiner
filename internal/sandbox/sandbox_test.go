@@ -3,7 +3,10 @@ package sandbox
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
+	"io"
+	"io/fs"
 	"log/slog"
 	"os"
 	"os/exec"
@@ -201,6 +204,53 @@ func TestEnsurePlanModeDirs_CreatesNormalDirs(t *testing.T) {
 	}
 }
 
+func TestEnsurePlanModeDir_HandlesEEXISTWithoutWarning(t *testing.T) {
+	tests := []struct {
+		name  string
+		mkdir func(string, fs.FileMode) error
+		want  bool
+	}{
+		{
+			name: "directory wins race",
+			mkdir: func(path string, mode fs.FileMode) error {
+				if err := os.Mkdir(path, mode); err != nil {
+					return err
+				}
+				return fs.ErrExist
+			},
+			want: true,
+		},
+		{
+			name: "non-directory wins race",
+			mkdir: func(path string, _ fs.FileMode) error {
+				if err := os.WriteFile(path, nil, 0o644); err != nil {
+					return err
+				}
+				return fs.ErrExist
+			},
+			want: false,
+		},
+	}
+
+	var logs bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewJSONHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			logs.Reset()
+			path := filepath.Join(t.TempDir(), ".steiner")
+			if got := ensurePlanModeDir(path, tc.mkdir); got != tc.want {
+				t.Errorf("ensurePlanModeDir = %v, want %v", got, tc.want)
+			}
+			if logs.Len() != 0 {
+				t.Errorf("logs = %v, want no warning for an EEXIST race", decodeSlogRecords(t, &logs))
+			}
+		})
+	}
+}
+
 func TestEnsurePlanModeDirs_WarnsWhenMkdirFails(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("directory permissions do not block mkdir on windows")
@@ -213,17 +263,54 @@ func TestEnsurePlanModeDirs_WarnsWhenMkdirFails(t *testing.T) {
 		t.Fatalf("chmod root: %v", err)
 	}
 	t.Cleanup(func() { _ = os.Chmod(root, 0o755) })
+	steinerPath := filepath.Join(root, ".steiner")
+	probeErr := os.Mkdir(steinerPath, 0o755)
+	if probeErr == nil {
+		_ = os.Chmod(root, 0o755)
+		_ = os.Remove(steinerPath)
+		t.Skip("filesystem does not enforce directory permissions")
+	}
 
 	var logs bytes.Buffer
 	previous := slog.Default()
-	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	slog.SetDefault(slog.New(slog.NewJSONHandler(&logs, nil)))
 	t.Cleanup(func() { slog.SetDefault(previous) })
 
 	ensurePlanModeDirs(root)
 
-	logged := logs.String()
-	if !strings.Contains(logged, "level=WARN") || !strings.Contains(logged, "cannot create plan mode directory") {
-		t.Errorf("logs = %q, want a WARN record for the mkdir failure", logged)
+	records := decodeSlogRecords(t, &logs)
+	if len(records) != 1 {
+		t.Fatalf("log records = %v, want exactly one WARN record", records)
+	}
+	record := records[0]
+	if record["level"] != "WARN" {
+		t.Errorf("level = %v, want WARN", record["level"])
+	}
+	if record["msg"] != "cannot create plan mode directory" {
+		t.Errorf("msg = %v, want cannot create plan mode directory", record["msg"])
+	}
+	if record["path"] != steinerPath {
+		t.Errorf("path = %v, want %s", record["path"], steinerPath)
+	}
+	if record["error"] != probeErr.Error() {
+		t.Errorf("error = %v, want %s", record["error"], probeErr.Error())
+	}
+}
+
+func decodeSlogRecords(t *testing.T, logs *bytes.Buffer) []map[string]any {
+	t.Helper()
+	decoder := json.NewDecoder(logs)
+	var records []map[string]any
+	for {
+		var record map[string]any
+		err := decoder.Decode(&record)
+		if errors.Is(err, io.EOF) {
+			return records
+		}
+		if err != nil {
+			t.Fatalf("decode slog record: %v", err)
+		}
+		records = append(records, record)
 	}
 }
 
