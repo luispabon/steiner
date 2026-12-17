@@ -1424,21 +1424,21 @@ func assertSlogWriterClosed(t *testing.T, logFile string) {
 
 func assertConfiguredLogFilesClosed(t *testing.T, logFile string) {
 	t.Helper()
-	for _, path := range []string{
-		logFile,
-		output.SlogPath(logFile),
-		delegation.LogPath(logFile),
-		provider.StreamErrorLogPath(logFile),
+	for _, entry := range []struct{ label, path string }{
+		{"session log", logFile},
+		{"slog log", output.SlogPath(logFile)},
+		{"delegation log", delegation.LogPath(logFile)},
+		{"stream error log", provider.StreamErrorLogPath(logFile)},
 	} {
-		info, err := os.Stat(path)
+		info, err := os.Stat(entry.path)
 		if err != nil {
-			t.Errorf("log path %s stat error = %v", path, err)
+			t.Errorf("log path %s stat error = %v", entry.path, err)
 			continue
 		}
 		if info.IsDir() {
 			continue
 		}
-		assertFileClosed(t, path)
+		assertFileClosed(t, entry.label, entry.path)
 	}
 	assertSlogWriterClosed(t, logFile)
 }
@@ -1477,9 +1477,9 @@ func openDescriptorTargets(t *testing.T) []string {
 	return targets
 }
 
-func assertFileClosed(t *testing.T, path string) {
+func assertFileClosed(t *testing.T, label, path string) {
 	t.Helper()
-	assertDescriptorsClosed(t, "descriptor closed: "+path, func(t *testing.T) {
+	assertDescriptorsClosed(t, "descriptor closed: "+label, func(t *testing.T) {
 		targets := openDescriptorTargets(t)
 		abs, err := filepath.Abs(path)
 		if err != nil {
@@ -1494,9 +1494,9 @@ func assertFileClosed(t *testing.T, path string) {
 	})
 }
 
-func assertDirClosed(t *testing.T, dir string) {
+func assertDirClosed(t *testing.T, label, dir string) {
 	t.Helper()
-	assertDescriptorsClosed(t, "descriptor closed: "+dir, func(t *testing.T) {
+	assertDescriptorsClosed(t, "descriptor closed: "+label, func(t *testing.T) {
 		targets := openDescriptorTargets(t)
 		abs, err := filepath.Abs(dir)
 		if err != nil {
@@ -1636,7 +1636,7 @@ func TestBuildRuntimeCoreFailureEventSink(t *testing.T) {
 		if len(f.events) != 0 {
 			t.Errorf("events = %#v, want none", f.events)
 		}
-		assertFileClosed(t, output.SlogPath(logFile))
+		assertFileClosed(t, "slog log", output.SlogPath(logFile))
 		assertSlogWriterClosed(t, logFile)
 	})
 }
@@ -1654,8 +1654,8 @@ func TestBuildRuntimeCoreFailureDiagnostics(t *testing.T) {
 		t.Fatalf("buildRuntimeCore() error = %v, want diagnostics failure", err)
 	}
 	assertZeroCLIRuntime(t, rt)
-	assertFileClosed(t, logFile)
-	assertFileClosed(t, output.SlogPath(logFile))
+	assertFileClosed(t, "session log", logFile)
+	assertFileClosed(t, "slog log", output.SlogPath(logFile))
 	assertSlogWriterClosed(t, logFile)
 	assertNoSessionHealthWarnings(t, f.events)
 }
@@ -1680,7 +1680,7 @@ func TestBuildRuntimeCoreFailureDiagnosticsWithoutGlobalLogger(t *testing.T) {
 	if _, statErr := os.Stat(output.SlogPath(logFile)); !os.IsNotExist(statErr) {
 		t.Errorf("slog file stat error = %v, want no slog writer opened", statErr)
 	}
-	assertFileClosed(t, logFile)
+	assertFileClosed(t, "session log", logFile)
 	assertNoSessionHealthWarnings(t, f.events)
 }
 
@@ -1706,15 +1706,15 @@ func TestBuildRuntimeCoreFailureDelegationLogger(t *testing.T) {
 				t.Fatalf("buildRuntimeCore() error = %v, want delegation logger failure", err)
 			}
 			assertZeroCLIRuntime(t, rt)
-			assertFileClosed(t, logFile)
-			assertFileClosed(t, output.SlogPath(logFile))
+			assertFileClosed(t, "session log", logFile)
+			assertFileClosed(t, "slog log", output.SlogPath(logFile))
 			assertSlogWriterClosed(t, logFile)
 			if diagnostics {
 				entries, readErr := os.ReadDir(diagDir)
 				if readErr != nil || len(entries) == 0 {
 					t.Errorf("diagnostics directory entries = %d, read error = %v, want an opened stream", len(entries), readErr)
 				}
-				assertDirClosed(t, diagDir)
+				assertDirClosed(t, "diagnostics directory", diagDir)
 			}
 			assertNoSessionHealthWarnings(t, f.events)
 		})
@@ -1734,15 +1734,15 @@ func TestBuildRuntimeCoreFailureStreamErrorLogger(t *testing.T) {
 		t.Fatalf("buildRuntimeCore() error = %v, want stream error logger failure", err)
 	}
 	assertZeroCLIRuntime(t, rt)
-	assertFileClosed(t, logFile)
-	assertFileClosed(t, output.SlogPath(logFile))
-	assertFileClosed(t, delegation.LogPath(logFile))
+	assertFileClosed(t, "session log", logFile)
+	assertFileClosed(t, "slog log", output.SlogPath(logFile))
+	assertFileClosed(t, "delegation log", delegation.LogPath(logFile))
 	assertSlogWriterClosed(t, logFile)
 	entries, readErr := os.ReadDir(diagDir)
 	if readErr != nil || len(entries) == 0 {
 		t.Errorf("diagnostics directory entries = %d, read error = %v, want an opened stream", len(entries), readErr)
 	}
-	assertDirClosed(t, diagDir)
+	assertDirClosed(t, "diagnostics directory", diagDir)
 	assertNoSessionHealthWarnings(t, f.events)
 }
 

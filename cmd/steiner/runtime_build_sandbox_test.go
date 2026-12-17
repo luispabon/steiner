@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/sandbox"
 )
 
 func TestSandboxTmpWarningHandlerEmitsSessionHealthWarning(t *testing.T) {
@@ -103,7 +104,6 @@ func TestRunSandboxCacheCleanupsEmitsPendingThenStep(t *testing.T) {
 }
 
 func TestActiveSandboxNoticeOnlyForActiveStatus(t *testing.T) {
-	const windowsNotice = "sandbox active (Microsoft MXC). MXC documents required diagnostic events that exclude commands, paths and output; see docs/user/sandboxing.md#windows Docker access is not restricted on Windows."
 	tests := []struct {
 		name       string
 		goos       string
@@ -111,8 +111,8 @@ func TestActiveSandboxNoticeOnlyForActiveStatus(t *testing.T) {
 		status     string
 		wantNotice string
 	}{
-		{name: "active Windows notice", goos: "windows", status: "active", wantNotice: windowsNotice},
-		{name: "active Windows notice with docker restricted", goos: "windows", docker: true, status: "active", wantNotice: "sandbox active (Microsoft MXC). MXC documents required diagnostic events that exclude commands, paths and output; see docs/user/sandboxing.md#windows"},
+		{name: "active Windows notice", goos: "windows", status: "active", wantNotice: sandbox.ActiveNotice("windows", false)},
+		{name: "active Windows notice with docker restricted", goos: "windows", docker: true, status: "active", wantNotice: sandbox.ActiveNotice("windows", true)},
 		{name: "bypassed Windows status is empty", goos: "windows", status: "bypassed"},
 		{name: "unavailable Windows status is empty", goos: "windows", status: "unavailable"},
 		{name: "empty Windows status is empty", goos: "windows"},
