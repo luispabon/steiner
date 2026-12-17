@@ -5,7 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"fmt"
+	"errors"
 )
 
 // WireCacheDiagnostics contains opaque diagnostics derived from a real HTTP
@@ -41,7 +41,7 @@ func (c *Client) CacheFingerprint(ctx context.Context, request ChatRequest, stre
 		cacheFingerprint(context.Context, ChatRequest, bool, int, int) (WireCacheDiagnostics, error)
 	})
 	if !ok {
-		return WireCacheDiagnostics{}, fmt.Errorf("wire cache fingerprint is unavailable")
+		return WireCacheDiagnostics{}, errors.New("wire cache fingerprint is unavailable")
 	}
 	return fingerprinter.cacheFingerprint(ctx, request, stream, cacheableMessages, sharedMessages)
 }

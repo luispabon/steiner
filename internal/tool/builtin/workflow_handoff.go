@@ -26,6 +26,8 @@ const (
 	workflowHandoffTargetUnixUnsafeChars = workflowHandoffTargetBaseUnsafeChars + `\`
 )
 
+var errWorkflowHandoffTargetRequired = errors.New("workflow_handoff: target is required")
+
 func workflowHandoffTargetUnsafeChars(goos string) string {
 	if goos == "windows" {
 		return workflowHandoffTargetBaseUnsafeChars
@@ -219,7 +221,7 @@ func validateWorkflowHandoffNext(next string) error {
 
 func normalizeWorkflowHandoffTarget(workDir, raw string, prefix string) (string, string, error) {
 	if raw == "" {
-		return "", "", fmt.Errorf("workflow_handoff: target is required")
+		return "", "", errWorkflowHandoffTargetRequired
 	}
 	if err := validateWorkflowHandoffTargetSafetyFor(runtime.GOOS, raw); err != nil {
 		return "", "", err
@@ -227,7 +229,7 @@ func normalizeWorkflowHandoffTarget(workDir, raw string, prefix string) (string,
 
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
-		return "", "", fmt.Errorf("workflow_handoff: target is required")
+		return "", "", errWorkflowHandoffTargetRequired
 	}
 	if filepath.IsAbs(raw) {
 		return "", "", fmt.Errorf("workflow_handoff: target must be a relative %s/... directory", prefix)
@@ -304,7 +306,7 @@ func validateWorkflowHandoffTargetSafetyFor(goos, raw string) error {
 	// Outer whitespace is trimmed here because the caller trims it too.
 	for _, part := range strings.FieldsFunc(strings.TrimSpace(raw), isSeparator) {
 		if part == ".." {
-			return fmt.Errorf("workflow_handoff: target contains traversal")
+			return errors.New("workflow_handoff: target contains traversal")
 		}
 		// Win32 drops trailing dots and spaces from a path component, so
 		// ".. ", "..." and "step-1." alias other names. A lone "." is the
@@ -316,11 +318,11 @@ func validateWorkflowHandoffTargetSafetyFor(goos, raw string) error {
 
 	for _, r := range raw {
 		if unicode.IsControl(r) {
-			return fmt.Errorf("workflow_handoff: target contains control characters")
+			return errors.New("workflow_handoff: target contains control characters")
 		}
 	}
 	if strings.ContainsAny(raw, workflowHandoffTargetUnsafeChars(goos)) {
-		return fmt.Errorf("workflow_handoff: target contains shell metacharacters")
+		return errors.New("workflow_handoff: target contains shell metacharacters")
 	}
 
 	return nil

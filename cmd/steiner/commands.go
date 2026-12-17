@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -38,7 +39,7 @@ func newRootCommand() *cobra.Command {
 			}
 			if resumeSet && flags.resume != "" {
 				if flags.exec {
-					return fmt.Errorf("--resume unsupported with --exec mode")
+					return errors.New("--resume unsupported with --exec mode")
 				}
 				return runInteractiveMode(cmd, flags)
 			}

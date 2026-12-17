@@ -3,6 +3,7 @@ package oneshot
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"net/url"
 	"os/exec"
@@ -99,12 +100,12 @@ func Closeout(ctx context.Context, cfg config.Config, input CloseoutInput) (Clos
 
 	worktreePath := strings.TrimSpace(input.Manifest.WorktreePath)
 	if worktreePath == "" {
-		return CloseoutResult{State: closeoutStateFailed}, fmt.Errorf("closeout: manifest worktree path is required")
+		return CloseoutResult{State: closeoutStateFailed}, errors.New("closeout: manifest worktree path is required")
 	}
 
 	branch := pickFirst(strings.TrimSpace(input.Report.Git.Branch), strings.TrimSpace(input.Manifest.Branch))
 	if branch == "" {
-		return CloseoutResult{State: closeoutStateFailed}, fmt.Errorf("closeout: branch name is required")
+		return CloseoutResult{State: closeoutStateFailed}, errors.New("closeout: branch name is required")
 	}
 
 	remoteName := trackingRemote(ctx, worktreePath, branch)

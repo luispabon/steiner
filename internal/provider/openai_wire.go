@@ -2,9 +2,12 @@ package provider
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 )
+
+var errEmptyProviderResponse = errors.New("empty provider response")
 
 // Wire types for OpenAI-compatible API requests and responses
 
@@ -301,10 +304,10 @@ func toOpenAIMessages(message Message) ([]openAIMessage, error) {
 
 func normalizeChatResponse(payload *openAIResponse) (ChatResponse, error) {
 	if payload == nil {
-		return ChatResponse{}, fmt.Errorf("empty provider response")
+		return ChatResponse{}, errEmptyProviderResponse
 	}
 	if len(payload.Choices) == 0 {
-		return ChatResponse{}, fmt.Errorf("provider response contained no choices")
+		return ChatResponse{}, errors.New("provider response contained no choices")
 	}
 	choice := payload.Choices[0]
 	message := normalizeMessage(choice.Message)

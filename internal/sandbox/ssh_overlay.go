@@ -356,7 +356,7 @@ func createMemfdFromContent(name string, content []byte) (*os.File, error) {
 	file := os.NewFile(uintptr(fd), name)
 	if file == nil {
 		_ = unix.Close(fd)
-		return nil, fmt.Errorf("wrap memfd")
+		return nil, errors.New("wrap memfd")
 	}
 
 	if _, err := file.Write(content); err != nil {

@@ -168,7 +168,7 @@ func prepareDirectoryPath(root, path string) (string, string, error) {
 	rootInfo, err := os.Stat(root)
 	if err != nil || !rootInfo.IsDir() {
 		if err == nil {
-			err = fmt.Errorf("not a directory")
+			err = errors.New("not a directory")
 		}
 		return "", "", fmt.Errorf("invalid sandbox root: %w", err)
 	}

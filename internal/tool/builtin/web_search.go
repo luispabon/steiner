@@ -2,6 +2,7 @@ package builtin
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"github.com/deepnoodle-ai/wonton/web"
@@ -30,11 +31,11 @@ func NewWebSearchTool(searcher web.Searcher) tool.ToolDef {
 			},
 			run: func(ctx context.Context, in WebSearchInput) (any, error) {
 				if in.Query == "" {
-					return nil, fmt.Errorf("web_search: query is required")
+					return nil, errors.New("web_search: query is required")
 				}
 
 				if searcher == nil {
-					return nil, fmt.Errorf("web_search: search backend is unavailable")
+					return nil, errors.New("web_search: search backend is unavailable")
 				}
 
 				result, err := searcher.Search(ctx, &web.SearchInput{
@@ -46,7 +47,7 @@ func NewWebSearchTool(searcher web.Searcher) tool.ToolDef {
 				}
 
 				if result == nil {
-					return nil, fmt.Errorf("web_search: searcher returned nil result")
+					return nil, errors.New("web_search: searcher returned nil result")
 				}
 
 				items := make([]webSearchResultItem, len(result.Items))

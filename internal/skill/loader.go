@@ -3,6 +3,7 @@ package skill
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io/fs"
 	"log/slog"
@@ -262,7 +263,7 @@ func entryIsDir(root string, entry os.DirEntry) bool {
 
 func validateSkillName(name string) error {
 	if strings.TrimSpace(name) == "" {
-		return fmt.Errorf("skill name is required")
+		return errors.New("skill name is required")
 	}
 	if name == "." || name == ".." || strings.ContainsAny(name, `/\`) || filepath.Base(name) != name {
 		return fmt.Errorf("invalid skill name %q", name)

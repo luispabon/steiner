@@ -3,7 +3,6 @@ package provider
 import (
 	"context"
 	"errors"
-	"fmt"
 	"time"
 )
 
@@ -85,7 +84,7 @@ func (c *Client) withRetry(
 		}
 	}
 
-	return fmt.Errorf("retry loop exhausted")
+	return errors.New("retry loop exhausted")
 }
 
 func (c *Client) retryAttempts() int {

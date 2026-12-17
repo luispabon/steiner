@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"errors"
 	"fmt"
 	"io"
 	"strings"
@@ -32,7 +33,7 @@ func runExecMode(cmd *cobra.Command, flags *cliFlags, args []string) error {
 		}
 	}
 	if promptText == "" {
-		return fmt.Errorf("exec mode requires a prompt")
+		return errors.New("exec mode requires a prompt")
 	}
 	rt.events.Emit(output.NewUserInputEvent(promptText, "exec", nil))
 
@@ -83,7 +84,7 @@ func execRunner(rt cliRuntime, promptCacheKey string, sessionDate prompt.Session
 
 func readPromptFromInput(reader *bufio.Reader) (string, error) {
 	if reader == nil {
-		return "", fmt.Errorf("input is required")
+		return "", errors.New("input is required")
 	}
 	contents, err := io.ReadAll(reader)
 	if err != nil {

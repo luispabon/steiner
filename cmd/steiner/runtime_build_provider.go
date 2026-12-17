@@ -32,7 +32,7 @@ func buildRuntimeProviderFactory(httpClient *http.Client, streamErrorLog *provid
 		switch providerType {
 		case config.ProviderTypeClaudeSubscription:
 			if claudePool == nil {
-				return nil, fmt.Errorf("the claude_subscription provider is not available for this run")
+				return nil, errors.New("the claude_subscription provider is not available for this run")
 			}
 			return provider.NewClaudeSubscriptionProvider(claudePool, streamErrorLog), nil
 		case config.ProviderTypeOpenAICompat, config.ProviderTypeOllama, config.ProviderTypeLMStudio,
@@ -85,7 +85,7 @@ func newCodexProvider(rm provider.ResolvedModel, providerType config.ProviderTyp
 		cfg.APIKey = auth.APIKey
 	} else {
 		if auth.AccountID == "" {
-			return nil, fmt.Errorf("codex token missing ChatGPT account metadata — run 'steiner login codex' again")
+			return nil, errors.New("codex token missing ChatGPT account metadata — run 'steiner login codex' again")
 		}
 		cfg.BaseURL = provider.CodexChatGPTBackendURL
 		cfg.APIKey = auth.AccessToken

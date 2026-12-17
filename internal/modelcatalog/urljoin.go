@@ -1,6 +1,7 @@
 package modelcatalog
 
 import (
+	"errors"
 	"fmt"
 	"net/url"
 	"strings"
@@ -58,7 +59,7 @@ func joinPath(baseURL string, build func(path string, hasV1 bool) string) (strin
 		return "", fmt.Errorf("parse base URL: %w", err)
 	}
 	if u.Scheme == "" || u.Host == "" {
-		return "", fmt.Errorf("parse base URL: missing scheme or host")
+		return "", errors.New("parse base URL: missing scheme or host")
 	}
 	path := strings.TrimRight(u.Path, "/")
 	hasV1 := strings.HasSuffix(path, "/v1")

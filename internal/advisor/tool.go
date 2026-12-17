@@ -2,6 +2,7 @@ package advisor
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
@@ -180,7 +181,7 @@ func (s *handlerState) handle(ctx context.Context, deps HandlerDeps, input map[s
 	}
 	snapshot, ok := agent.ConversationSnapshotFromContext(ctx)
 	if !ok {
-		return nil, fmt.Errorf("advisor: live conversation snapshot missing from context")
+		return nil, errors.New("advisor: live conversation snapshot missing from context")
 	}
 
 	files, err := loadAdvisorFiles(deps.WorkDir, deps.PathPolicy, in.Files)
@@ -317,10 +318,10 @@ type advisorDiagnosticContext struct {
 
 func adviseWithMessages(ctx context.Context, prov provider.Provider, rm provider.ResolvedModel, messages []provider.Message, maxTokens *int, events output.EventSink, cacheKey string, diagnostic *advisorDiagnosticContext, transportSession, parentTransportSession string) (provider.ChatResponse, error) {
 	if prov == nil {
-		return provider.ChatResponse{}, fmt.Errorf("advisor: provider is required")
+		return provider.ChatResponse{}, errors.New("advisor: provider is required")
 	}
 	if strings.TrimSpace(rm.BackendModelID) == "" {
-		return provider.ChatResponse{}, fmt.Errorf("advisor: model is required")
+		return provider.ChatResponse{}, errors.New("advisor: model is required")
 	}
 
 	req := provider.ChatRequest{

@@ -385,7 +385,7 @@ func appendImageBlocks(content []anthropicContentBlock, images []ImageBlock) []a
 
 func normalizeAnthropicChatResponse(payload *anthropicResponse) (ChatResponse, error) {
 	if payload == nil {
-		return ChatResponse{}, fmt.Errorf("empty provider response")
+		return ChatResponse{}, errEmptyProviderResponse
 	}
 	message, err := normalizeAnthropicMessage(payload.Role, payload.Content)
 	if err != nil {

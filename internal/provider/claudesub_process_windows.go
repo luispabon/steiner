@@ -4,6 +4,7 @@ package provider
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -275,7 +276,7 @@ func (a *claudeSubRealAttrList) setJob(job windows.Handle) error {
 
 func (a *claudeSubRealAttrList) setHandles(handles []windows.Handle) error {
 	if len(handles) == 0 {
-		return fmt.Errorf("claude CLI handle list is empty")
+		return errors.New("claude CLI handle list is empty")
 	}
 	return a.c.Update(
 		procThreadAttributeHandleList,
@@ -323,7 +324,7 @@ func claudeSubWindowsEnvBlock(env []string) (*uint16, error) {
 	entries := make([]string, 0, len(env))
 	for _, kv := range env {
 		if strings.IndexByte(kv, 0) >= 0 {
-			return nil, fmt.Errorf("environment entry contains a NUL byte")
+			return nil, errors.New("environment entry contains a NUL byte")
 		}
 		entries = append(entries, kv)
 	}

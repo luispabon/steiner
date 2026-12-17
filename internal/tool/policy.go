@@ -9,6 +9,8 @@ import (
 	"github.com/luispabon/steiner/internal/config"
 )
 
+var errPathRequired = errors.New("path is required")
+
 // planModeWriteDenial renders the denial reason for a write outside the
 // plan-mode allowlist, listing the directories config permits.
 func planModeWriteDenial() string {
@@ -159,7 +161,7 @@ func (p PathPolicy) WithWriteScope(scope WriteScope) PathPolicy {
 func (p PathPolicy) ResolveCWD(raw string) (string, error) {
 	if strings.TrimSpace(raw) == "" {
 		if p.root == "" {
-			return "", fmt.Errorf("working directory is not configured")
+			return "", errors.New("working directory is not configured")
 		}
 		return p.root, nil
 	}
@@ -185,7 +187,7 @@ func (p PathPolicy) ResolveReadEntryPath(raw string) (string, error) {
 func (p PathPolicy) resolveRead(raw string, rejectSpecial bool) (string, error) {
 	normalized := normalizePolicyPath(p.root, raw)
 	if normalized == "" {
-		return "", errors.New("path is required")
+		return "", errPathRequired
 	}
 	normalized = p.rewriteTmpPath(normalized)
 	if blocked, err := p.blocked(normalized); err != nil {
@@ -204,12 +206,12 @@ func (p PathPolicy) resolveRead(raw string, rejectSpecial bool) (string, error) 
 // ResolvePath resolves a tool path against the policy root and allowlists.
 func (p PathPolicy) ResolvePath(raw string, writable bool) (string, error) {
 	if strings.TrimSpace(raw) == "" {
-		return "", fmt.Errorf("path is required")
+		return "", errPathRequired
 	}
 
 	normalized := normalizePolicyPath(p.root, raw)
 	if normalized == "" {
-		return "", fmt.Errorf("path is required")
+		return "", errPathRequired
 	}
 	normalized = p.rewriteTmpPath(normalized)
 	if err := p.ensureAllowed(normalized, writable); err != nil {
@@ -248,7 +250,7 @@ func (p PathPolicy) allowed(path string, writable bool) (bool, error) {
 
 func (p PathPolicy) ensureAllowed(path string, writable bool) error {
 	if path == "" {
-		return fmt.Errorf("path is required")
+		return errPathRequired
 	}
 	// The write scope is checked before any promptable denial so a scope
 	// violation can never turn into an approval prompt or an approved retry.

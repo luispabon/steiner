@@ -1,7 +1,7 @@
 package sandbox
 
 import (
-	"fmt"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -149,11 +149,11 @@ func safeDirectoryPath(root, path string) error {
 	}
 	rootInfo, err := os.Stat(root)
 	if err != nil || !rootInfo.IsDir() {
-		return fmt.Errorf("root is not a directory")
+		return errors.New("root is not a directory")
 	}
 	rel, err := filepath.Rel(root, path)
 	if err != nil || filepath.IsAbs(rel) || !pathWithin(root, filepath.Clean(path)) {
-		return fmt.Errorf("path is outside root")
+		return errors.New("path is outside root")
 	}
 	current := root
 	for _, part := range strings.Split(rel, string(filepath.Separator)) {
@@ -166,12 +166,12 @@ func safeDirectoryPath(root, path string) error {
 			return err
 		}
 		if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
-			return fmt.Errorf("path component is not a real directory")
+			return errors.New("path component is not a real directory")
 		}
 	}
 	resolvedPath, err := filepath.EvalSymlinks(path)
 	if err != nil || !pathWithin(resolvedRoot, resolvedPath) {
-		return fmt.Errorf("path resolves outside root")
+		return errors.New("path resolves outside root")
 	}
 	return nil
 }

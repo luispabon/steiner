@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -81,7 +82,7 @@ type FileLogSink struct {
 func NewFileLogSink(path string, opts FileLogOptions) (*FileLogSink, error) {
 	path = strings.TrimSpace(path)
 	if path == "" {
-		return nil, fmt.Errorf("log file path is required")
+		return nil, errors.New("log file path is required")
 	}
 	dir := filepath.Dir(path)
 	dirExisted := false

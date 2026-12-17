@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -67,7 +68,7 @@ func resolveUpdateTarget(cmd *cobra.Command, devFlag bool, args []string) (targe
 	}
 
 	if targetVersion != "" && requestedChannel == "dev" {
-		return "", "", fmt.Errorf("--dev and a target version cannot be used together")
+		return "", "", errors.New("--dev and a target version cannot be used together")
 	}
 
 	return targetVersion, requestedChannel, nil

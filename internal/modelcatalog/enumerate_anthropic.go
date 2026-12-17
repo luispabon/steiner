@@ -3,6 +3,7 @@ package modelcatalog
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -90,7 +91,7 @@ func (e *AnthropicEnumerator) enumeratePages(ctx context.Context, ep Endpoint, e
 			return models, etag, nil
 		}
 		if seen[response.LastID] {
-			return nil, "", fmt.Errorf("enumerate models: cursor repeated, possible infinite loop detected")
+			return nil, "", errors.New("enumerate models: cursor repeated, possible infinite loop detected")
 		}
 		seen[response.LastID] = true
 		cursor = response.LastID
@@ -192,7 +193,7 @@ func doAnthropicRequest(client *http.Client, req *http.Request) (anthropicListRe
 	var extra any
 	if err := decoder.Decode(&extra); err != io.EOF {
 		if err == nil {
-			return anthropicListResponse{}, "", resp.StatusCode, fmt.Errorf("decode model enumeration response: unexpected trailing JSON")
+			return anthropicListResponse{}, "", resp.StatusCode, errEnumerationTrailingJSON
 		}
 		return anthropicListResponse{}, "", resp.StatusCode, fmt.Errorf("decode model enumeration response: %w", err)
 	}

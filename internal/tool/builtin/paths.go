@@ -1,6 +1,7 @@
 package builtin
 
 import (
+	"errors"
 	"fmt"
 	"path/filepath"
 	"strings"
@@ -13,7 +14,7 @@ import (
 func absWorkspacePath(workDir, p string) (string, error) {
 	if strings.TrimSpace(p) == "" {
 		if workDir == "" {
-			return "", fmt.Errorf("path is required")
+			return "", errors.New("path is required")
 		}
 		return filepath.Clean(workDir), nil
 	}

@@ -1,7 +1,7 @@
 package config
 
 import (
-	"fmt"
+	"errors"
 	"strings"
 
 	"gopkg.in/yaml.v3"
@@ -72,7 +72,7 @@ func (d *Duration) UnmarshalYAML(node *yaml.Node) error {
 		return nil
 	}
 	if node.Kind != yaml.ScalarNode {
-		return fmt.Errorf("duration must be a scalar string")
+		return errors.New("duration must be a scalar string")
 	}
 	if node.Tag == "!!null" || strings.TrimSpace(node.Value) == "" {
 		*d = Duration{}

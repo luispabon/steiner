@@ -2,6 +2,7 @@ package advisor
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -12,6 +13,8 @@ import (
 	"github.com/luispabon/steiner/internal/tool"
 	"github.com/luispabon/steiner/internal/tool/builtin"
 )
+
+var errFilesMustBeArrayOfStrings = errors.New("files must be an array of strings")
 
 // advisorFile is one caller-supplied artifact loaded for the advisor's
 // bounded suffix payload. Content is read through a limited reader capped at
@@ -46,19 +49,19 @@ func decodeAdvisorInput(raw map[string]any) (advisorInput, error) {
 	if v, ok := raw["question"]; ok {
 		s, ok := v.(string)
 		if !ok {
-			return in, fmt.Errorf("question must be a string")
+			return in, errors.New("question must be a string")
 		}
 		in.Question = s
 	}
 	if v, ok := raw["files"]; ok {
 		items, ok := v.([]any)
 		if !ok {
-			return in, fmt.Errorf("files must be an array of strings")
+			return in, errFilesMustBeArrayOfStrings
 		}
 		for _, item := range items {
 			s, ok := item.(string)
 			if !ok {
-				return in, fmt.Errorf("files must be an array of strings")
+				return in, errFilesMustBeArrayOfStrings
 			}
 			in.Files = append(in.Files, s)
 		}
@@ -88,7 +91,7 @@ func loadAdvisorFiles(workDir string, policy *tool.PathPolicy, paths []string) (
 		return nil, fmt.Errorf("advisor: too many files (%d), max %d", len(paths), maxAdvisorFiles)
 	}
 	if policy == nil {
-		return nil, fmt.Errorf("advisor: file access is not configured")
+		return nil, errors.New("advisor: file access is not configured")
 	}
 
 	files := make([]advisorFile, 0, len(paths))

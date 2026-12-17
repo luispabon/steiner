@@ -2,7 +2,7 @@ package interactive
 
 import (
 	"context"
-	"fmt"
+	"errors"
 	"strings"
 	"sync"
 
@@ -62,12 +62,12 @@ func newApprovalResponder(coordinator *ApprovalCoordinator, events output.EventS
 // coordinator skip registration.
 func (h *approvalResponder) RequestApproval(ctx context.Context, req tool.ApprovalRequest) error {
 	if req.Response == nil {
-		return fmt.Errorf("approval response channel is required")
+		return errors.New("approval response channel is required")
 	}
 	if h == nil || h.coordinator == nil {
 		req.RequestID = tool.NewApprovalRequestID()
 		return h.respond(ctx, req, func(context.Context, tool.ApprovalRequest) error {
-			return fmt.Errorf("approval UI is unavailable")
+			return errors.New("approval UI is unavailable")
 		})
 	}
 
@@ -110,7 +110,7 @@ func (h *approvalResponder) RequestApproval(ctx context.Context, req tool.Approv
 		select {
 		case submission, ok := <-responseCh:
 			if !ok {
-				return fmt.Errorf("approval response channel closed")
+				return errors.New("approval response channel closed")
 			}
 			decision := submission.Decision
 			if req.NoPersist {
@@ -184,7 +184,7 @@ func newWorkflowHandoffResponder(coordinator *WorkflowHandoffCoordinator, events
 
 func (h *workflowHandoffResponder) RequestWorkflowHandoff(ctx context.Context, req tool.WorkflowHandoffRequest) (tool.WorkflowHandoffResponse, error) {
 	if h == nil || h.coordinator == nil {
-		return tool.WorkflowHandoffResponse{}, fmt.Errorf("workflow handoff UI is unavailable")
+		return tool.WorkflowHandoffResponse{}, errors.New("workflow handoff UI is unavailable")
 	}
 
 	responseCh := h.coordinator.Begin(req)
@@ -196,7 +196,7 @@ func (h *workflowHandoffResponder) RequestWorkflowHandoff(ctx context.Context, r
 	select {
 	case submission, ok := <-responseCh:
 		if !ok {
-			return tool.WorkflowHandoffResponse{}, fmt.Errorf("workflow handoff response channel closed")
+			return tool.WorkflowHandoffResponse{}, errors.New("workflow handoff response channel closed")
 		}
 		if workflowHandoffAccepted(submission.Decision) {
 			if h.events != nil {

@@ -2,7 +2,7 @@ package main
 
 import (
 	"context"
-	"fmt"
+	"errors"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -98,13 +98,13 @@ func newPhaseRunner(ctx context.Context, cmd *cobra.Command, flags *cliFlags, pa
 	var err error
 	if params.SandboxStatus == "active" {
 		if params.SandboxWriteRoot == "" {
-			return nil, fmt.Errorf("active oneshot sandbox requires an explicit write root")
+			return nil, errors.New("active oneshot sandbox requires an explicit write root")
 		}
 		if params.SandboxScope.WorkTree == "" || params.SandboxScope.GitDir == "" || params.SandboxScope.CommonDir == "" {
-			return nil, fmt.Errorf("active oneshot sandbox requires complete Git write scope identities")
+			return nil, errors.New("active oneshot sandbox requires complete Git write scope identities")
 		}
 		if params.SandboxScope.WorkTree != params.SandboxWriteRoot || params.WorkDir != params.SandboxWriteRoot {
-			return nil, fmt.Errorf("oneshot sandbox write root must match scope worktree and runtime work directory")
+			return nil, errors.New("oneshot sandbox write root must match scope worktree and runtime work directory")
 		}
 	}
 	if params.SandboxWriteRoot != "" {

@@ -2,6 +2,7 @@ package builtin
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -121,7 +122,7 @@ func NewFetchURLTool(env Env) tool.ToolDef {
 			name: "fetch_url",
 			run: func(ctx context.Context, in FetchURLInput) (any, error) {
 				if in.URL == "" {
-					return nil, fmt.Errorf("fetch_url: invalid url: %w", fmt.Errorf("empty url"))
+					return nil, fmt.Errorf("fetch_url: invalid url: %w", errors.New("empty url"))
 				}
 
 				parsedURL, err := url.Parse(in.URL)
@@ -130,7 +131,7 @@ func NewFetchURLTool(env Env) tool.ToolDef {
 				}
 
 				if parsedURL.Scheme == "" || (parsedURL.Scheme != "http" && parsedURL.Scheme != "https") {
-					return nil, fmt.Errorf("fetch_url: invalid url: %w", fmt.Errorf("missing or invalid scheme"))
+					return nil, fmt.Errorf("fetch_url: invalid url: %w", errors.New("missing or invalid scheme"))
 				}
 
 				normalizeFetchURL(&in)

@@ -160,14 +160,17 @@ func doJSONRequest(client *http.Client, req *http.Request, response any) (string
 	var extra any
 	if err := decoder.Decode(&extra); err != io.EOF {
 		if err == nil {
-			return "", fmt.Errorf("decode model enumeration response: unexpected trailing JSON")
+			return "", errEnumerationTrailingJSON
 		}
 		return "", fmt.Errorf("decode model enumeration response: %w", err)
 	}
 	return resp.Header.Get("ETag"), nil
 }
 
-var errBodyTooLarge = errors.New("response body exceeds size limit")
+var (
+	errBodyTooLarge            = errors.New("response body exceeds size limit")
+	errEnumerationTrailingJSON = errors.New("decode model enumeration response: unexpected trailing JSON")
+)
 
 type cappedReader struct {
 	r         io.Reader

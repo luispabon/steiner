@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -72,7 +73,7 @@ func applySandboxBuildOptions(sb *sandbox.Sandbox, status, detail string, option
 	}
 	if status == "active" && options.SandboxScope != nil {
 		if sb == nil {
-			return "", "", fmt.Errorf("scope oneshot sandbox writes: active sandbox was not constructed")
+			return "", "", errors.New("scope oneshot sandbox writes: active sandbox was not constructed")
 		}
 		if err := sb.ScopeWritesTo(*options.SandboxScope); err != nil {
 			_ = sb.Cleanup()

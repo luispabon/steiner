@@ -3,6 +3,7 @@ package provider
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -225,14 +226,14 @@ type claudeSubInitializeModel struct {
 // wins.
 func claudeSubParseModels(raw json.RawMessage) ([]ClaudeSubscriptionModel, error) {
 	if len(raw) == 0 {
-		return nil, fmt.Errorf("claude CLI initialize response carried no model list")
+		return nil, errors.New("claude CLI initialize response carried no model list")
 	}
 	var payload claudeSubInitializeResponse
 	if err := json.Unmarshal(raw, &payload); err != nil {
 		return nil, fmt.Errorf("parse claude CLI initialize response: %w", err)
 	}
 	if len(payload.Models) == 0 {
-		return nil, fmt.Errorf("claude CLI initialize response listed no models")
+		return nil, errors.New("claude CLI initialize response listed no models")
 	}
 
 	models := make([]ClaudeSubscriptionModel, 0, len(payload.Models))
@@ -256,7 +257,7 @@ func claudeSubParseModels(raw json.RawMessage) ([]ClaudeSubscriptionModel, error
 		})
 	}
 	if len(models) == 0 {
-		return nil, fmt.Errorf("claude CLI initialize response listed no usable models")
+		return nil, errors.New("claude CLI initialize response listed no usable models")
 	}
 	return models, nil
 }

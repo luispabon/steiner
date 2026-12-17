@@ -1,6 +1,7 @@
 package tool
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -66,7 +67,7 @@ func canonicalWritePathWithin(root, allowed, path string) (bool, error) {
 	}
 	rel, err := filepath.Rel(root, allowed)
 	if err != nil || !pathWithinRoot(root, allowed) {
-		return false, fmt.Errorf("allowlist prefix is outside policy root")
+		return false, errors.New("allowlist prefix is outside policy root")
 	}
 	intended := filepath.Join(resolvedRoot, rel)
 	resolvedPath, err := resolvePathWithMissing(path)

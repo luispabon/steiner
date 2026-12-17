@@ -1,6 +1,6 @@
 package prompt
 
-import "fmt"
+import "errors"
 
 const (
 	// defaultSkillBudgetBytes must hold the framing block plus every bundled
@@ -30,7 +30,7 @@ func normalizeAssemblyPolicy(policy AssemblyPolicy) (AssemblyPolicy, error) {
 func validateAssemblyPolicy(policy AssemblyPolicy) error {
 	if policy.Budgets.ProjectContextBytes < 0 ||
 		policy.Budgets.SkillBytes < 0 {
-		return fmt.Errorf("assembly budgets must not be negative")
+		return errors.New("assembly budgets must not be negative")
 	}
 	return nil
 }
@@ -47,7 +47,7 @@ func normalizeSourceBudgets(budgets, defaults SourceBudgetModel) SourceBudgetMod
 
 func validateAssemblyOptions(opts AssemblyOptions) error {
 	if opts.ProjectContextBudgetBytes < 0 {
-		return fmt.Errorf("project context budget must not be negative")
+		return errors.New("project context budget must not be negative")
 	}
 	return nil
 }

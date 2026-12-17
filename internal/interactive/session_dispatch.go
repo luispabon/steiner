@@ -12,10 +12,15 @@ import (
 	"github.com/luispabon/steiner/internal/provider"
 )
 
-// errSubmitPromptRejected reports a correlated submission that did not enter
-// the conversation driver: empty input, a missing or replaced driver, or a
-// closing driver. Untracked submissions keep dropping refusals silently.
-var errSubmitPromptRejected = errors.New("submit prompt: the prompt was not accepted by the conversation driver")
+var (
+	// errSubmitPromptRejected reports a correlated submission that did not enter
+	// the conversation driver: empty input, a missing or replaced driver, or a
+	// closing driver. Untracked submissions keep dropping refusals silently.
+	errSubmitPromptRejected = errors.New("submit prompt: the prompt was not accepted by the conversation driver")
+	// errNoDelegateCancellation reports that the session has no delegate canceller
+	// to forward a cancellation request to.
+	errNoDelegateCancellation = errors.New("no active delegate cancellation available")
+)
 
 // Handle processes an interactive action. Handles SubmitPrompt, NotifySteer,
 // RecordPromptHistory, InterruptActiveRun, CancelDelegate, CancelAllDelegates,
@@ -105,14 +110,14 @@ func (s *Session) dispatchSubmitPrompt(ctx context.Context, a SubmitPrompt) erro
 
 func (s *Session) cancelDelegate(a CancelDelegate) error {
 	if s.delegateCanceller == nil {
-		return fmt.Errorf("no active delegate cancellation available")
+		return errNoDelegateCancellation
 	}
 	return s.delegateCanceller.CancelAgent(a.AgentID, a.Discard)
 }
 
 func (s *Session) cancelAllDelegates() error {
 	if s.delegateCanceller == nil {
-		return fmt.Errorf("no active delegate cancellation available")
+		return errNoDelegateCancellation
 	}
 	return s.delegateCanceller.CancelAll()
 }

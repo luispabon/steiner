@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 
 	"github.com/spf13/cobra"
@@ -62,7 +63,7 @@ func runModelsRefresh(cmd *cobra.Command, flags *cliFlags, _ []string) error {
 		}
 	}
 	if failed == len(report.Results) {
-		return fmt.Errorf("model refresh failed for all providers")
+		return errors.New("model refresh failed for all providers")
 	}
 	return nil
 }

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -35,7 +36,7 @@ func newWorktreesCommand(_ *cliFlags) *cobra.Command {
 			}
 
 			if flagsSet != 1 {
-				return fmt.Errorf("specify exactly one of --list, --prune, or --prune-all")
+				return errors.New("specify exactly one of --list, --prune, or --prune-all")
 			}
 
 			projectRoot, err := os.Getwd()
@@ -95,7 +96,7 @@ func runWorktreesList(cmd *cobra.Command, projectRoot string) error {
 func runWorktreesPrune(cmd *cobra.Command, projectRoot, relID string) error {
 	relID = strings.TrimSpace(relID)
 	if relID == "" {
-		return fmt.Errorf("--prune requires a non-empty worktree ID")
+		return errors.New("--prune requires a non-empty worktree ID")
 	}
 
 	removed, err := delegation.PruneCodeWorktree(cmd.Context(), projectRoot, relID)

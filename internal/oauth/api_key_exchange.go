@@ -14,13 +14,13 @@ import (
 // credential accepted by the OpenAI Responses API.
 func ExchangeOpenAIAPIKey(ctx context.Context, tokenURL, clientID, idToken string, httpClient *http.Client) (string, error) {
 	if strings.TrimSpace(tokenURL) == "" {
-		return "", fmt.Errorf("token URL is required")
+		return "", errors.New("token URL is required")
 	}
 	if strings.TrimSpace(clientID) == "" {
-		return "", fmt.Errorf("client ID is required")
+		return "", errors.New("client ID is required")
 	}
 	if strings.TrimSpace(idToken) == "" {
-		return "", fmt.Errorf("id token is required")
+		return "", errors.New("id token is required")
 	}
 	if httpClient == nil {
 		httpClient = http.DefaultClient
@@ -60,7 +60,7 @@ func ExchangeOpenAIAPIKey(ctx context.Context, tokenURL, clientID, idToken strin
 		return "", errors.New("decode api key exchange response failed")
 	}
 	if strings.TrimSpace(payload.AccessToken) == "" {
-		return "", fmt.Errorf("api key exchange response missing access_token")
+		return "", errors.New("api key exchange response missing access_token")
 	}
 	return payload.AccessToken, nil
 }

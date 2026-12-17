@@ -3,6 +3,7 @@ package modelcatalog
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -86,21 +87,21 @@ func (e *CodexEnumerator) requestModels(ctx context.Context, ep Endpoint, opts E
 
 func (e *CodexEnumerator) codexRequest(ctx context.Context, ep Endpoint, opts EnumerationOptions) (*http.Request, error) {
 	if e.credentials == nil {
-		return nil, fmt.Errorf("enumerate Codex models: credentials callback is required")
+		return nil, errors.New("enumerate Codex models: credentials callback is required")
 	}
 	accessToken, accountID, err := e.credentials(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("get Codex credentials: %w", err)
 	}
 	if accessToken == "" || accountID == "" {
-		return nil, fmt.Errorf("enumerate Codex models: credentials are missing")
+		return nil, errors.New("enumerate Codex models: credentials are missing")
 	}
 	u, err := url.Parse(ep.BaseURL)
 	if err != nil {
 		return nil, fmt.Errorf("parse Codex base URL: %w", err)
 	}
 	if u.Scheme == "" || u.Host == "" {
-		return nil, fmt.Errorf("parse Codex base URL: missing scheme or host")
+		return nil, errors.New("parse Codex base URL: missing scheme or host")
 	}
 	u.Path = strings.TrimRight(u.Path, "/") + "/models"
 	query := u.Query()
@@ -127,7 +128,7 @@ func decodeCodexModels(resp *http.Response) (codexModelsResponse, error) {
 	var extra any
 	if err := decoder.Decode(&extra); err != io.EOF {
 		if err == nil {
-			return codexModelsResponse{}, fmt.Errorf("decode Codex models response: unexpected trailing JSON")
+			return codexModelsResponse{}, errors.New("decode Codex models response: unexpected trailing JSON")
 		}
 		return codexModelsResponse{}, fmt.Errorf("decode Codex models response: %w", err)
 	}

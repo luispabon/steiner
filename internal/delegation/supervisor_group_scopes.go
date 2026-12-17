@@ -1,6 +1,7 @@
 package delegation
 
 import (
+	"errors"
 	"fmt"
 	"sort"
 
@@ -159,7 +160,7 @@ func (s *Supervisor) reserveGroupLocked(scope, name, batch string) error {
 		return nil
 	}
 	if batch == "" {
-		return fmt.Errorf("named delegation group requires a tool batch")
+		return errors.New("named delegation group requires a tool batch")
 	}
 	state := s.scopes[scope]
 	if state == nil {

@@ -2,6 +2,7 @@ package delegation
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 
@@ -269,11 +270,11 @@ func errFollowUpNoSession(agentID string) error {
 func validateFollowUp(input map[string]any, deps SubAgentHandlerDeps) (string, string, *ChildSession, error) {
 	agentID, _ := input["agent_id"].(string)
 	if agentID == "" {
-		return "", "", nil, fmt.Errorf("follow_up: agent_id is required")
+		return "", "", nil, errors.New("follow_up: agent_id is required")
 	}
 	message, _ := input["message"].(string)
 	if message == "" {
-		return "", "", nil, fmt.Errorf("follow_up: message is required")
+		return "", "", nil, errors.New("follow_up: message is required")
 	}
 	if deps.SessionStore == nil {
 		return "", "", nil, errFollowUpNoSession(agentID)
@@ -323,7 +324,7 @@ func denyFollowUpInPlanMode(ctx context.Context, childHasMutate bool) error {
 	if !ok || mode != config.ExecutionModePlan || !childHasMutate {
 		return nil
 	}
-	return fmt.Errorf("follow_up: plan mode is active; sub-agents that can mutate files are unavailable. " +
+	return errors.New("follow_up: plan mode is active; sub-agents that can mutate files are unavailable. " +
 		"Ask the user to switch to build mode, or call workflow_handoff when your plan is ready")
 }
 

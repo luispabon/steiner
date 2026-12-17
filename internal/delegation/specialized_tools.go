@@ -2,6 +2,7 @@ package delegation
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -167,7 +168,7 @@ func newSubAgentDispatchHandler(deps SpecializedToolDeps, excluded map[AgentType
 		rawType, _ := input["type"].(string)
 		rawType = strings.TrimSpace(rawType)
 		if rawType == "" {
-			return nil, tool.WithModelGuidance(fmt.Errorf("sub_agent: type is required and must be non-empty"))
+			return nil, tool.WithModelGuidance(errors.New("sub_agent: type is required and must be non-empty"))
 		}
 
 		if !ValidAgentType(rawType) {
@@ -185,7 +186,7 @@ func newSubAgentDispatchHandler(deps SpecializedToolDeps, excluded map[AgentType
 			imageID, _ := input["image_id"].(string)
 			imageID = strings.TrimSpace(imageID)
 			if imageID == "" {
-				return nil, tool.WithModelGuidance(fmt.Errorf("sub_agent: type is \"vision\" but image_id is missing or empty"))
+				return nil, tool.WithModelGuidance(errors.New("sub_agent: type is \"vision\" but image_id is missing or empty"))
 			}
 		}
 		return handlers[agentType](ctx, input)

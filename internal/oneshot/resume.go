@@ -18,7 +18,7 @@ func (o *Orchestrator) readResumeManifest(store *ManifestStore) (Manifest, error
 	}
 	manifest.WorktreeBase = strings.TrimSpace(manifest.WorktreeBase)
 	if strings.TrimSpace(manifest.RunID) == "" {
-		return Manifest{}, fmt.Errorf("resume run: manifest run id is required")
+		return Manifest{}, errors.New("resume run: manifest run id is required")
 	}
 	if strings.TrimSpace(manifest.Branch) == "" {
 		manifest.Branch = o.deps.Identity.BranchName()
@@ -32,7 +32,7 @@ func (o *Orchestrator) readResumeManifest(store *ManifestStore) (Manifest, error
 // Resume reopens the run described by the manifest and restarts from the first incomplete phase.
 func (o *Orchestrator) Resume(ctx context.Context) (manifest Manifest, err error) {
 	if o == nil {
-		return Manifest{}, fmt.Errorf("orchestrator is required")
+		return Manifest{}, errOrchestratorRequired
 	}
 
 	hostCommonDir, err := ResolveCommonDir(ctx, o.deps.ProjectRoot)

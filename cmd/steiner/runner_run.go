@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
@@ -21,6 +22,8 @@ import (
 )
 
 var fallbackWarningModels sync.Map
+
+var errProviderRequired = errors.New("provider is required")
 
 type runnerSetup struct {
 	resolvedModel provider.ResolvedModel
@@ -137,7 +140,7 @@ func (r cliRunner) selectedAlias() string {
 func (r cliRunner) runtimeProvider(rm provider.ResolvedModel) (provider.Provider, error) {
 	if r.runtime.providerFactory == nil {
 		if r.runtime.provider == nil {
-			return nil, fmt.Errorf("provider is required")
+			return nil, errProviderRequired
 		}
 		return r.runtime.provider, nil
 	}
@@ -146,7 +149,7 @@ func (r cliRunner) runtimeProvider(rm provider.ResolvedModel) (provider.Provider
 		return nil, err
 	}
 	if prov == nil {
-		return nil, fmt.Errorf("provider is required")
+		return nil, errProviderRequired
 	}
 	return prov, nil
 }

@@ -3,6 +3,7 @@ package builtin
 
 import (
 	"bufio"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -85,7 +86,7 @@ func (s *BashSession) Start() error {
 	defer s.mu.Unlock()
 
 	if s.started {
-		return fmt.Errorf("bash session: already started")
+		return errors.New("bash session: already started")
 	}
 	return s.launchLocked(bashLaunchFirst)
 }

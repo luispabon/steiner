@@ -11,10 +11,12 @@ import (
 	"github.com/luispabon/steiner/internal/sandbox"
 )
 
+var errOrchestratorRequired = errors.New("orchestrator is required")
+
 // Run executes the autonomous plan -> implement -> review loop.
 func (o *Orchestrator) Run(ctx context.Context) (manifest Manifest, err error) {
 	if o == nil {
-		return Manifest{}, fmt.Errorf("orchestrator is required")
+		return Manifest{}, errOrchestratorRequired
 	}
 
 	setup, err := o.prepareRun(ctx)
