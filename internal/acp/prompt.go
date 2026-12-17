@@ -58,24 +58,11 @@ func (s *acpSession) ensurePromptProtocol(c *connection) (*sessionProtocol, erro
 	if s.proto != nil {
 		return s.proto, nil
 	}
-	if c == nil || c.client == nil {
-		return nil, errClientUnavailable
-	}
-	ctx := c.hostCtx
-	if ctx == nil {
-		ctx = context.Background()
+	proto, err := newSessionProtocol(c, s)
+	if err != nil {
+		return nil, err
 	}
 	caps, _ := c.capabilities()
-	logger := slog.New(slog.DiscardHandler)
-	if c.server != nil {
-		logger = c.server.log()
-	}
-	proto := &sessionProtocol{
-		sessionID: s.id,
-		ctx:       ctx,
-		logger:    logger,
-		session:   s,
-	}
 	proto.delegations = newDelegationTracker(delegationTrackerOptions{
 		parentSessionID: s.id,
 		threadID:        s.id,
@@ -84,57 +71,9 @@ func (s *acpSession) ensurePromptProtocol(c *connection) (*sessionProtocol, erro
 			proto.perm.cancelSession(childSessionID)
 		},
 	})
-	proto.own = newPromptOwnership(promptOwnershipConfig{
-		deferActivation: true,
-		withdraw: func(id string) bool {
-			actions := proto.loadActions()
-			if actions == nil {
-				return false
-			}
-			return actions.WithdrawSubmission(id)
-		},
-		interrupt: func() {
-			actions := proto.loadActions()
-			if actions == nil {
-				return
-			}
-			if err := actions.Handle(proto.ctx, interactive.InterruptActiveRun{}); err != nil {
-				proto.logger.Debug("acp interrupt active run failed", "session_id", s.id, "error", err)
-			}
-		},
-		cancelPermissions: func() {
-			proto.perm.cancel()
-			proto.handoff.cancel()
-		},
-		handoffBusy: func() bool { return proto.handoff.busy() },
-	})
-	proto.perm = newPermissionBridge(permissionBridgeOptions{
-		Ctx:       proto.ctx,
-		SessionID: s.id,
-		Client:    c.client,
-		Submit: func(ctx context.Context, approval interactive.SubmitApproval) error {
-			return proto.handleAction(ctx, approval)
-		},
-		Logger: logger,
-		SessionIDFor: func(agentID string) string {
-			// An unannounced child yields "", which the bridge routes to the parent.
-			id, _ := proto.delegations.childTarget(agentID)
-			return id
-		},
-	})
-	proto.handoff = newHandoffBridge(handoffBridgeOptions{
-		Ctx:                 proto.ctx,
-		SessionID:           s.id,
-		Client:              c.client,
-		Handle:              proto.handleAction,
-		Session:             proto.handoffSession,
-		NewSubmissionID:     proto.own.newOwnerSubmissionID,
-		AbandonContinuation: proto.own.abandonContinuation,
-		Notify:              proto.notifyAgentMessage,
-		Refresh:             func(context.Context) { proto.refreshConfigOptions() },
-		OnSettled:           proto.own.recheck,
-		Logger:              logger,
-	})
+	wirePromptOwnership(proto)
+	wirePermissionBridge(proto, c)
+	wireHandoffBridge(proto, c)
 	sink, err := newUpdateSink(updateSinkOptions{
 		ctx:            proto.ctx,
 		sessionID:      s.id,
@@ -153,6 +92,93 @@ func (s *acpSession) ensurePromptProtocol(c *connection) (*sessionProtocol, erro
 	proto.sink = sink
 	s.proto = proto
 	return proto, nil
+}
+
+// newSessionProtocol builds the protocol shell with its session identity and
+// logging. Its bridges and sink are wired by the callers before publication.
+func newSessionProtocol(c *connection, s *acpSession) (*sessionProtocol, error) {
+	if c == nil || c.client == nil {
+		return nil, errClientUnavailable
+	}
+	ctx := c.hostCtx
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	logger := slog.New(slog.DiscardHandler)
+	if c.server != nil {
+		logger = c.server.log()
+	}
+	return &sessionProtocol{
+		sessionID: s.id,
+		ctx:       ctx,
+		logger:    logger,
+		session:   s,
+	}, nil
+}
+
+// wirePromptOwnership installs the ownership controller and its driver
+// callbacks.
+func wirePromptOwnership(proto *sessionProtocol) {
+	// These callbacks run under promptOwnership.mu, so they must stay non-blocking.
+	proto.own = newPromptOwnership(promptOwnershipConfig{
+		deferActivation: true,
+		withdraw: func(id string) bool {
+			actions := proto.loadActions()
+			if actions == nil {
+				return false
+			}
+			return actions.WithdrawSubmission(id)
+		},
+		interrupt: func() {
+			actions := proto.loadActions()
+			if actions == nil {
+				return
+			}
+			if err := actions.Handle(proto.ctx, interactive.InterruptActiveRun{}); err != nil {
+				proto.logger.Debug("acp interrupt active run failed", "session_id", proto.sessionID, "error", err)
+			}
+		},
+		cancelPermissions: func() {
+			proto.perm.cancel()
+			proto.handoff.cancel()
+		},
+		handoffBusy: func() bool { return proto.handoff.busy() },
+	})
+}
+
+// wirePermissionBridge installs the permission bridge on the protocol.
+func wirePermissionBridge(proto *sessionProtocol, c *connection) {
+	proto.perm = newPermissionBridge(permissionBridgeOptions{
+		Ctx:       proto.ctx,
+		SessionID: proto.sessionID,
+		Client:    c.client,
+		Submit: func(ctx context.Context, approval interactive.SubmitApproval) error {
+			return proto.handleAction(ctx, approval)
+		},
+		Logger: proto.logger,
+		SessionIDFor: func(agentID string) string {
+			// An unannounced child yields "", which the bridge routes to the parent.
+			id, _ := proto.delegations.childTarget(agentID)
+			return id
+		},
+	})
+}
+
+// wireHandoffBridge installs the workflow handoff bridge on the protocol.
+func wireHandoffBridge(proto *sessionProtocol, c *connection) {
+	proto.handoff = newHandoffBridge(handoffBridgeOptions{
+		Ctx:                 proto.ctx,
+		SessionID:           proto.sessionID,
+		Client:              c.client,
+		Handle:              proto.handleAction,
+		Session:             proto.handoffSession,
+		NewSubmissionID:     proto.own.newOwnerSubmissionID,
+		AbandonContinuation: proto.own.abandonContinuation,
+		Notify:              proto.notifyAgentMessage,
+		Refresh:             func(context.Context) { proto.refreshConfigOptions() },
+		OnSettled:           proto.own.recheck,
+		Logger:              proto.logger,
+	})
 }
 
 // publishHost installs the host's live action surface before activation.

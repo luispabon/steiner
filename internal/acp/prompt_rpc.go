@@ -45,32 +45,44 @@ func (c *connection) Prompt(ctx context.Context, params sdk.PromptRequest) (sdk.
 
 	host, ensureErr := sess.ensureHost(entry.ctx, c.hostCtx, c.server.opts, c.client, proto.sink)
 	if ensureErr != nil {
-		// A controller cancel or close resolves the entry before its context
-		// wakes ensureHost; only a result the controller already published takes
-		// precedence over the bootstrap error. dropEntry synthesizes a cancelled
-		// result for an unresolved entry and must not mask a denied or failed
-		// bootstrap.
-		res, resolved := pollEntryResult(entry)
-		proto.own.dropEntry(entry)
-		if resolved {
-			return finishPromptResponse(ctx, proto, res)
-		}
-		if errors.Is(ensureErr, context.Canceled) || errors.Is(ensureErr, context.DeadlineExceeded) {
-			// The SDK cancels the prompt request context for session/cancel before
-			// its Cancel handler reaches the controller. The queued entry is
-			// resolved cancelled; return that outcome instead of a cancellation
-			// RPC error.
-			if res, ok := pollEntryResult(entry); ok {
-				return finishPromptResponse(ctx, proto, res)
-			}
-		}
-		return sdk.PromptResponse{}, ensureErr
+		return resolvePromptBootstrapFailure(ctx, proto, entry, ensureErr)
 	}
 	// ensureHost can return an already published host without running
 	// publishHostBuild. Publishing and activating here is idempotent, so every
 	// successful prompt flow still activates before waiting for settlement.
 	proto.publishHost(host)
 
+	res := awaitPromptSettlement(ctx, proto, entry)
+	return finishPromptResponse(ctx, proto, res)
+}
+
+// resolvePromptBootstrapFailure resolves a prompt whose host bootstrap failed.
+// A controller cancel or close resolves the entry before its context wakes
+// ensureHost; only a result the controller already published takes precedence
+// over the bootstrap error. dropEntry synthesizes a cancelled result for an
+// unresolved entry and must not mask a denied or failed bootstrap.
+func resolvePromptBootstrapFailure(ctx context.Context, proto *sessionProtocol, entry *ownershipEntry, ensureErr error) (sdk.PromptResponse, error) {
+	res, resolved := pollEntryResult(entry)
+	proto.own.dropEntry(entry)
+	if resolved {
+		return finishPromptResponse(ctx, proto, res)
+	}
+	if errors.Is(ensureErr, context.Canceled) || errors.Is(ensureErr, context.DeadlineExceeded) {
+		// The SDK cancels the prompt request context for session/cancel before
+		// its Cancel handler reaches the controller. The queued entry is
+		// resolved cancelled; return that outcome instead of a cancellation
+		// RPC error.
+		if res, ok := pollEntryResult(entry); ok {
+			return finishPromptResponse(ctx, proto, res)
+		}
+	}
+	return sdk.PromptResponse{}, ensureErr
+}
+
+// awaitPromptSettlement waits for the entry result, dropping the entry when
+// the request context ends first. dropEntry resolves the entry before the
+// receive, so the wait cannot block forever.
+func awaitPromptSettlement(ctx context.Context, proto *sessionProtocol, entry *ownershipEntry) promptResult {
 	var res promptResult
 	select {
 	case res = <-entry.done:
@@ -78,7 +90,7 @@ func (c *connection) Prompt(ctx context.Context, params sdk.PromptRequest) (sdk.
 		proto.own.dropEntry(entry)
 		res = <-entry.done
 	}
-	return finishPromptResponse(ctx, proto, res)
+	return res
 }
 
 // admitPrompt routes a prompt either through a published slash command or the
