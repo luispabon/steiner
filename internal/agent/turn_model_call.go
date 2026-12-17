@@ -221,10 +221,10 @@ func (p *turnProgressor) finalizeModelCallState(state RunState, turn int, respon
 
 func (p *turnProgressor) finishAssistantOnlyTurn(state RunState) turnOutcome {
 	state.StopReason = StopReasonComplete
-	if state.Lineage.Empty() {
-		state.Conversation = stripImagesFromMessages(state.Conversation, p.visionSubAgentAvailable())
-		return turnOutcome{State: state, Stop: true}
-	}
-	setCurrentMessages(&state, stripImagesFromMessages(state.Lineage.SummaryPrefixStrippedMessages(), p.visionSubAgentAvailable()))
+	// Conversation already carries the summary prefix, so stripping it directly
+	// also clears prefix images. WithCurrentMessages is kept rather than
+	// setCurrentMessages so an empty lineage keeps its generation-seeding shape.
+	state.Conversation = stripImagesFromMessages(state.Conversation, p.visionSubAgentAvailable())
+	state.Lineage = state.Lineage.WithCurrentMessages(stripImagesFromMessages(state.Lineage.SummaryPrefixStrippedMessages(), p.visionSubAgentAvailable()))
 	return turnOutcome{State: state, Stop: true}
 }

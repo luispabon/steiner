@@ -43,6 +43,7 @@ func streamWithEvents(chunks <-chan provider.ChatChunk, sink output.EventSink) (
 			// reported like any other, so the advisor shows the same indicator the
 			// main turn does.
 			emitAdvisorRetryDiagnostic(sink, chunk)
+			// A retry-reset chunk only resets the accumulator, so Add cannot fail.
 			_, _ = acc.Add(chunk)
 			continue
 		}

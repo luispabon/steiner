@@ -60,11 +60,11 @@ func consumeModelChunk(sink output.EventSink, turn int, source output.ChunkSourc
 	if chunk.Done && chunk.ContentSnapshot {
 		streamed = acc.Content()
 	}
-	emitStreamingChunkEvents(sink, turn, source, chunk, firstChunkOut)
 	emitted, err := acc.Add(chunk)
 	if err != nil {
 		return err
 	}
+	emitStreamingChunkEvents(sink, turn, source, chunk, firstChunkOut)
 	if chunk.Done && chunk.ContentSnapshot {
 		warnDivergentFinalContent(turn, streamed, chunk.Delta.Content)
 	}
@@ -93,6 +93,7 @@ func consumeRetryResetChunk(sink output.EventSink, turn int, chunk provider.Chat
 	if firstChunkOut != nil {
 		*firstChunkOut = time.Time{}
 	}
+	// A retry-reset chunk only resets the accumulator, so Add cannot fail.
 	_, _ = acc.Add(chunk)
 }
 

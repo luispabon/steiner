@@ -385,3 +385,52 @@ func TestConsumeModelStreamReturnsStreamedTextOnError(t *testing.T) {
 		})
 	}
 }
+
+// TestConsumeModelChunkErrorChunkEmitsNoThinkingOrTimestamp proves an error
+// chunk reports its error before any streaming event: it emits no thinking
+// event and leaves the first-chunk timestamp unset.
+func TestConsumeModelChunkErrorChunkEmitsNoThinkingOrTimestamp(t *testing.T) {
+	var events []output.Event
+	var acc provider.StreamAccumulator
+	var firstChunkTime time.Time
+	err := consumeModelChunk(output.SinkFunc(func(event output.Event) {
+		events = append(events, event)
+	}), 1, output.ChunkSourceAssistant, provider.ChatChunk{Thinking: "reasoning", Error: "boom"}, &acc, &firstChunkTime)
+	if err == nil || err.Error() != "boom" {
+		t.Fatalf("consumeModelChunk() error = %v, want %q", err, "boom")
+	}
+	if len(events) != 0 {
+		t.Fatalf("events = %+v, want none for an error chunk", events)
+	}
+	if !firstChunkTime.IsZero() {
+		t.Fatalf("firstChunkTime = %v, want zero for an error chunk", firstChunkTime)
+	}
+}
+
+// TestConsumeModelChunkKeepsThinkingBeforeContent proves a normal chunk still
+// emits its thinking event before its assistant content.
+func TestConsumeModelChunkKeepsThinkingBeforeContent(t *testing.T) {
+	var order []string
+	var acc provider.StreamAccumulator
+	var firstChunkTime time.Time
+	chunk := provider.ChatChunk{
+		Thinking: "plan",
+		Delta:    provider.Message{Role: provider.MessageRoleAssistant, Content: "hello"},
+	}
+	if err := consumeModelChunk(output.SinkFunc(func(event output.Event) {
+		switch event.Payload.(type) {
+		case output.ThinkingChunkEvent:
+			order = append(order, "thinking")
+		case output.AssistantChunkEvent:
+			order = append(order, "content")
+		}
+	}), 1, output.ChunkSourceAssistant, chunk, &acc, &firstChunkTime); err != nil {
+		t.Fatalf("consumeModelChunk() error = %v", err)
+	}
+	if got, want := strings.Join(order, ","), "thinking,content"; got != want {
+		t.Fatalf("event order = %q, want %q", got, want)
+	}
+	if firstChunkTime.IsZero() {
+		t.Fatal("firstChunkTime is zero after a content chunk, want set")
+	}
+}

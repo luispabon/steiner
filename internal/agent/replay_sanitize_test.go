@@ -231,3 +231,67 @@ func TestElidedSubAgentResultEnvelopeKeepsMarkerInner(t *testing.T) {
 		t.Fatalf("elided envelope lacks rewritten %s: %q", bytes, elided)
 	}
 }
+
+// TestReplaySafeRunStateKeepsPrefixedConversationShape pins the parent
+// behavior of the cancel-path sanitizer: Conversation already carries the
+// summary prefix, so replaying it must leave one prefix rather than rebuilding
+// Conversation from the lineage's full view.
+func TestReplaySafeRunStateKeepsPrefixedConversationShape(t *testing.T) {
+	lineage := ConversationLineage{
+		Generations: []ConversationGeneration{
+			newConversationGeneration(2,
+				[]Message{{Role: MessageRoleSummary, Content: "summary"}},
+				[]Message{
+					{Role: MessageRoleUser, Content: "u1"},
+					{Role: MessageRoleAssistant, Content: "a1"},
+				},
+			),
+		},
+		NextGenerationID: 3,
+	}
+	state := RunState{Conversation: lineage.FullMessages(), Lineage: lineage}
+
+	got := replaySafeRunState(state)
+	if len(got.Conversation) != 3 {
+		t.Fatalf("Conversation len = %d, want 3 (single summary prefix plus the current messages)", len(got.Conversation))
+	}
+	wantContents := []string{"summary", "u1", "a1"}
+	for i, want := range wantContents {
+		if got.Conversation[i].Content != want {
+			t.Fatalf("Conversation[%d].Content = %q, want %q", i, got.Conversation[i].Content, want)
+		}
+	}
+	if got, want := got.Lineage.SummaryPrefixStrippedMessages(), 3; len(got) != want {
+		t.Fatalf("lineage current messages len = %d, want %d (the prefixed conversation)", len(got), want)
+	}
+}
+
+// TestReplaySafeRunStateEmptyLineageDropsImageRecoveries pins the parent
+// empty-lineage shape: an empty lineage is seeded with newConversationLineage,
+// which creates one generation and carries no existing recoveries.
+func TestReplaySafeRunStateEmptyLineageDropsImageRecoveries(t *testing.T) {
+	state := RunState{
+		Conversation: []Message{{Role: MessageRoleUser, Content: "u1"}},
+		Lineage: ConversationLineage{
+			ImageRecoveries: []ImageRecoveryRecord{{
+				ID:     "rec-1",
+				Text:   "kept",
+				Status: ImageRecoveryFailed,
+			}},
+		},
+	}
+
+	got := replaySafeRunState(state)
+	if len(got.Conversation) != 1 || got.Conversation[0].Content != "u1" {
+		t.Fatalf("Conversation = %+v, want the sanitized input", got.Conversation)
+	}
+	if got, want := len(got.Lineage.Generations), 1; got != want {
+		t.Fatalf("generations = %d, want %d", got, want)
+	}
+	if got, want := got.Lineage.NextGenerationID, 2; got != want {
+		t.Fatalf("NextGenerationID = %d, want %d", got, want)
+	}
+	if got := len(got.Lineage.ImageRecoveries); got != 0 {
+		t.Fatalf("ImageRecoveries len = %d, want 0 (newConversationLineage seeds none)", got)
+	}
+}

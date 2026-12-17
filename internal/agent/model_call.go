@@ -23,8 +23,9 @@ func newRequestID() string { return fmt.Sprintf("req-%d", requestIDSeq.Add(1)) }
 // the provider reported cache data for. A nil usage returns zero counts.
 //
 // It lives in agent rather than provider or usagestats because both the agent
-// and the advisor consume it (advisor already imports agent), while provider and
-// usagestats each import the other only in a way that would cycle their tests.
+// and the advisor consume it (advisor already imports agent). Moving it to
+// usagestats would add a runtime usagestats import of provider, which today is
+// only a test-only edge in the usagestats tests.
 func UsageTokenCounts(usage *provider.UsageStats) (input, read, create, reported int) {
 	if usage == nil {
 		return 0, 0, 0, 0
