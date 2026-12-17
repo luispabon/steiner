@@ -20,6 +20,8 @@ func TestWriteFileAppliesMode(t *testing.T) {
 		{name: "owner only", mode: 0o600},
 		{name: "owner and group read", mode: 0o640},
 		{name: "world readable", mode: 0o644},
+		{name: "group writable", mode: 0o664},
+		{name: "owner executable", mode: 0o755},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
