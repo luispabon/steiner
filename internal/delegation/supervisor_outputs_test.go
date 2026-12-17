@@ -1056,6 +1056,24 @@ func TestResolveOutputsEligibleNewestTwenty(t *testing.T) {
 	}
 }
 
+func TestResolveOutputsEligibleOrderWithUnparsableIDs(t *testing.T) {
+	s := NewSupervisor(SupervisorOptions{MaxParallel: 1})
+	scope := newOutputScope(s)
+	for _, id := range []string{"child-2", "notes", "child-10", "alpha"} {
+		putOutputRecord(t, s, scope, agent.SubAgentOutput{
+			AgentID: id, AgentType: "explore", Status: string(StatusComplete), BatchID: testBatchID(9), Output: "out-" + id,
+		})
+	}
+	_, failures, eligible := s.resolveOutputs(scope, testBatchID(1), "", []string{"child-unknown"})
+	if len(failures) != 1 || failures[0].Kind != refFailureUnknown {
+		t.Fatalf("unknown reference failures = %+v, want unknown", failures)
+	}
+	want := []string{"child-10", "child-2", "notes", "alpha"}
+	if got := resolveIDs(eligible); !reflect.DeepEqual(got, want) {
+		t.Fatalf("eligible IDs = %v, want %v", got, want)
+	}
+}
+
 func TestResolveOutputsConcurrentAcceptPublish(t *testing.T) {
 	s, sink := newAsyncSupervisor(4)
 	scope := newOutputScope(s)
