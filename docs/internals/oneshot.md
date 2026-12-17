@@ -194,7 +194,7 @@ Closeout (`closeout.go`) runs on the host, not in the sandbox.
 - It records `created` with `closeout_url` for a URL, or `retry_authorized` for a retry, clears `closeout_intent` and `closeout_note`, and stamps `finalization_version`.
 - It never calls `Closeout`. A `retry_authorized` run reaches closeout through the next resume only. A URL recorded over an authorised retry leaves every phase complete, the report written, and `closeout_state: created`, so the next `Resume` reports the run as already complete and calls no closeout.
 
-`runOneshotResolve` (`cmd/steiner/cmd_oneshot.go`) builds a runtime without a model requirement, so resolution needs no phase models or sub-agents. The CLI takes `--resolve <run-id>` with exactly one of `--url <url>` or `--retry`, and rejects it alongside `--list`, `--resume`, or a task (`cmd/steiner/commands.go`).
+`runOneshotResolve` (`cmd/steiner/cmd_oneshot.go`) builds a runtime without a model requirement, so resolution needs no phase models or sub-agents. The CLI takes `--resolve <run-id>` with exactly one of `--url <url>` or `--retry`, and rejects it alongside `--list`, `--resume`, or a task. `oneshot.ValidateSelection` (`internal/oneshot/selection.go`) owns those flag-combination rules and returns the `RunMode` to dispatch to; `oneshotSelectionFromFlags` (`cmd/steiner/commands.go`) projects the parsed flags into the `RunSelection` it validates.
 
 ## TUI integration
 
