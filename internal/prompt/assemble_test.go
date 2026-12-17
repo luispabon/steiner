@@ -765,7 +765,7 @@ func TestAssembleOrchestratorRoleReachesOrchestratorsOnly(t *testing.T) {
 		{
 			name: "oneshot phase",
 			mirrors: "cliRunner.promptAssembly with WorkflowMode from phaseRunnerFactory " +
-				"(cmd/steiner/cmd_oneshot.go), which is DelegatedChildWorkflowMode while " +
+				"(cmd/steiner/cmd_oneshot_phase.go), which is DelegatedChildWorkflowMode while " +
 				"DelegationEnabled stays cfg.SubAgent.Enabled",
 			mutate: func(opts *AssemblyOptions) {
 				opts.DelegationEnabled = true

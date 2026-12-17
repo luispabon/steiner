@@ -240,7 +240,7 @@ func buildInteractiveAppConfigParams(cmd *cobra.Command, flags *cliFlags, rt cli
 // identity per launch or resume, so the factory must be constructed per run.
 func newOneshotRunnerFactoryBuilder(cmd *cobra.Command, flags *cliFlags, projectRoot string, events output.EventSink, currentEffective func() config.EffectiveModelAssignments, orchestrationLevel func() config.OrchestrationLevel, steers *agent.SteerQueue) tui.OneshotRunnerFactoryBuilder {
 	return func(identity oneshot.RunIdentity) oneshot.PhaseRunnerFactory {
-		return phaseRunnerFactory{
+		return newPhaseRunnerFactory(phaseRunnerFactoryParams{
 			cmd:                cmd,
 			flags:              flags,
 			rootDir:            projectRoot,
@@ -251,7 +251,7 @@ func newOneshotRunnerFactoryBuilder(cmd *cobra.Command, flags *cliFlags, project
 			orchestrationLevel: orchestrationLevel,
 			baseline:           agent.NewCacheBaselineStore(),
 			steers:             steers,
-		}
+		})
 	}
 }
 
