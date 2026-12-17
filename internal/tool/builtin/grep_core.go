@@ -102,11 +102,21 @@ func grepSearch(ctx context.Context, p grepSearchParams) ([]grepFileResult, grep
 		return nil, stats, nil
 	}
 
-	return grepWalkDir(ctx, walkRoot, p.root, re, p.multiline, filterGlob, exts, p.excluder, p.policy, p.window)
+	return grepWalkDir(ctx, &grepWalkState{
+		root:        walkRoot,
+		lexicalRoot: p.root,
+		re:          re,
+		multiline:   p.multiline,
+		filterGlob:  filterGlob,
+		exts:        exts,
+		excluder:    p.excluder,
+		policy:      p.policy,
+		window:      p.window,
+	})
 }
 
 // grepWalkState carries the walk inputs and the results accumulated across
-// entries.
+// entries. grepWalkDir derives links from the inputs before walking.
 type grepWalkState struct {
 	root        string
 	lexicalRoot string
@@ -123,21 +133,10 @@ type grepWalkState struct {
 	matchedRows int
 }
 
-func grepWalkDir(ctx context.Context, root, lexicalRoot string, re *regexp.Regexp, multiline bool, filterGlob glob.Glob, exts []string, excluder *tool.WorkspaceExcluder, policy *tool.PathPolicy, window *grepPageWindow) ([]grepFileResult, grepSearchStats, error) {
-	s := &grepWalkState{
-		root:        root,
-		lexicalRoot: lexicalRoot,
-		re:          re,
-		multiline:   multiline,
-		filterGlob:  filterGlob,
-		exts:        exts,
-		excluder:    excluder,
-		policy:      policy,
-		window:      window,
-		links:       newSearchSymlinkScope(policy, excluder, root, lexicalRoot),
-	}
+func grepWalkDir(ctx context.Context, s *grepWalkState) ([]grepFileResult, grepSearchStats, error) {
+	s.links = newSearchSymlinkScope(s.policy, s.excluder, s.root, s.lexicalRoot)
 
-	walkErr := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+	walkErr := filepath.WalkDir(s.root, func(path string, d fs.DirEntry, err error) error {
 		return grepVisitEntry(ctx, s, path, d, err)
 	})
 

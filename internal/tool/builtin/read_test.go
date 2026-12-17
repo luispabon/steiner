@@ -664,3 +664,105 @@ func TestReadResultPathUsesForwardSlashesOnWindows(t *testing.T) {
 		t.Errorf("error output %q does not contain native path %q", missing.Output, nativeMissing)
 	}
 }
+
+func TestBoundReadOutputRestoresLineEndings(t *testing.T) {
+	longLine := strings.Repeat("x", readMaxLineRunes)
+	truncated := longLine + LineTruncationMarker
+	cases := []struct {
+		name      string
+		lines     []string
+		offset    int
+		wantText  string
+		wantStart int
+		wantEnd   int
+	}{
+		{
+			name:      "CRLF ending restored after line bounding",
+			lines:     []string{longLine + "tail\r\n", "second\r\n"},
+			offset:    4,
+			wantText:  truncated + "\r\nsecond\r\n",
+			wantStart: 4,
+			wantEnd:   5,
+		},
+		{
+			name:      "LF ending restored after line bounding",
+			lines:     []string{longLine + "tail\n"},
+			offset:    1,
+			wantText:  truncated + "\n",
+			wantStart: 1,
+			wantEnd:   1,
+		},
+		{
+			name:      "short CRLF line keeps its ending once",
+			lines:     []string{"plain\r\n"},
+			offset:    2,
+			wantText:  "plain\r\n",
+			wantStart: 2,
+			wantEnd:   2,
+		},
+		{
+			name:      "empty page reports zero end line",
+			lines:     nil,
+			offset:    7,
+			wantText:  "",
+			wantStart: 7,
+			wantEnd:   0,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			text, startLine, endLine := boundReadOutput(tc.lines, tc.offset)
+			if text != tc.wantText {
+				t.Errorf("text = %q, want %q", text, tc.wantText)
+			}
+			if startLine != tc.wantStart || endLine != tc.wantEnd {
+				t.Errorf("bounds = %d-%d, want %d-%d", startLine, endLine, tc.wantStart, tc.wantEnd)
+			}
+		})
+	}
+}
+
+func TestReadDisplayPath(t *testing.T) {
+	workDir := filepath.Join(t.TempDir(), "project")
+	subDir := filepath.Join(workDir, "sub")
+	if err := os.MkdirAll(subDir, 0o755); err != nil {
+		t.Fatalf("mkdir sub: %v", err)
+	}
+	absPath := filepath.Join(subDir, "file.txt")
+	sandboxTmp := filepath.Join(t.TempDir(), "sandbox-tmp")
+	policy := tool.NewPathPolicy(workDir, config.PathsConfig{})
+	sandboxPolicy := tool.NewPathPolicyWithSandbox(workDir, config.PathsConfig{}, sandboxTmp)
+
+	cases := []struct {
+		name    string
+		env     Env
+		absPath string
+		want    string
+	}{
+		{
+			name:    "no policy returns workdir-relative path",
+			env:     Env{WorkDir: workDir},
+			absPath: absPath,
+			want:    filepath.Join("sub", "file.txt"),
+		},
+		{
+			name:    "policy keeps absolute display path",
+			env:     Env{WorkDir: workDir, PathPolicy: &policy},
+			absPath: absPath,
+			want:    absPath,
+		},
+		{
+			name:    "sandbox tmp path displays as /tmp",
+			env:     Env{WorkDir: workDir, PathPolicy: &sandboxPolicy},
+			absPath: filepath.Join(sandboxTmp, "note.txt"),
+			want:    "/tmp/note.txt",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := readDisplayPath(tc.env, tc.absPath); got != tc.want {
+				t.Errorf("readDisplayPath = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}

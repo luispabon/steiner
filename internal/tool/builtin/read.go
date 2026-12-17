@@ -94,9 +94,10 @@ func readDisplayPath(env Env, absPath string) string {
 	return displayPath
 }
 
-// boundReadOutput bounds lines for output and returns the line range the page
-// covers. Line endings dropped by bounding are restored, including CRLF.
-func boundReadOutput(lines []string, offset int) (output string, startLine, endLine int) {
+// boundReadOutput bounds lines and returns the rendered text plus the line
+// range the page covers. Line endings dropped by bounding are restored,
+// including CRLF.
+func boundReadOutput(lines []string, offset int) (text string, startLine, endLine int) {
 	boundedLines := boundLines(lines, lineBoundingConfig{maxLineRunes: readMaxLineRunes, maxOutputRunes: readMaxOutputRunes})
 	for i := range boundedLines {
 		if i < len(lines) && strings.HasSuffix(lines[i], "\n") && !strings.HasSuffix(boundedLines[i], "\n") {
@@ -107,13 +108,13 @@ func boundReadOutput(lines []string, offset int) (output string, startLine, endL
 			boundedLines[i] += ending
 		}
 	}
-	output = strings.Join(boundedLines, "")
+	text = strings.Join(boundedLines, "")
 	startLine = offset
 	endLine = startLine + len(boundedLines) - 1
 	if len(boundedLines) == 0 {
 		endLine = 0
 	}
-	return output, startLine, endLine
+	return text, startLine, endLine
 }
 
 // readTextFileContent reads the requested text range, consulting the optional
