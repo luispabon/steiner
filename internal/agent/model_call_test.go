@@ -1042,6 +1042,7 @@ func visionCapWithCapable(alias string) *VisionCapabilities {
 
 type countingTokenCounter struct {
 	estimate provider.TokenEstimate
+	err      error
 	calls    int
 	requests []provider.ChatRequest
 }
@@ -1049,7 +1050,7 @@ type countingTokenCounter struct {
 func (c *countingTokenCounter) EstimateChatRequestTokens(_ context.Context, request provider.ChatRequest) (provider.TokenEstimate, error) {
 	c.calls++
 	c.requests = append(c.requests, request)
-	return c.estimate, nil
+	return c.estimate, c.err
 }
 
 func (c *countingTokenCounter) ObserveUsage(context.Context, provider.ChatRequest, *provider.UsageStats) {
@@ -1277,5 +1278,33 @@ func TestEmitResponseWarningsReportsProviderDiagnostics(t *testing.T) {
 	}
 	if payload.Severity != "warning" || payload.Message != "provider replaced its process" || payload.Turn != 3 {
 		t.Errorf("diagnostic = %+v, want the folded warning on turn 3", payload)
+	}
+}
+
+// TestFitChatRequestEstimatorFailureFallsBackToZeroTokens pins the intentional
+// fallback: when there is no context window to fit against, an estimator
+// failure returns zero token counts and no error so the call still proceeds.
+func TestFitChatRequestEstimatorFailureFallsBackToZeroTokens(t *testing.T) {
+	estimateErr := errors.New("estimator unavailable")
+	counter := &countingTokenCounter{err: estimateErr}
+	restore := provider.SwapDefaultTokenCounter(counter)
+	defer restore()
+
+	request := provider.ChatRequest{
+		Model:    "test-model",
+		Messages: []provider.Message{{Role: provider.MessageRoleUser, Content: "hello"}},
+	}
+	fit, estimated, raw, err := fitChatRequest(context.Background(), request, prompt.ModelTokenBudget{}, false, chatExecOptions{})
+	if err != nil {
+		t.Fatalf("fitChatRequest() error = %v, want nil fallback for estimator failure %v", err, estimateErr)
+	}
+	if counter.calls != 1 {
+		t.Fatalf("token estimate calls = %d, want 1", counter.calls)
+	}
+	if estimated != 0 || raw != 0 {
+		t.Errorf("token counts = (%d, %d), want (0, 0)", estimated, raw)
+	}
+	if fit != (prompt.RequestTokenBudget{}) {
+		t.Errorf("fit = %+v, want zero RequestTokenBudget", fit)
 	}
 }

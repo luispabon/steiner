@@ -115,6 +115,9 @@ func fitChatRequest(ctx context.Context, req provider.ChatRequest, budget prompt
 	}
 	estimate, err := provider.EstimateChatRequestTokenEstimate(ctx, req)
 	if err != nil {
+		// Fallback: without a context window there is no fit check, so an
+		// estimator failure is not fatal here. The request still goes out and
+		// the reported token counts stay zero.
 		return prompt.RequestTokenBudget{}, 0, 0, nil
 	}
 	return prompt.RequestTokenBudget{}, estimate.Tokens, estimate.RawTokens, nil

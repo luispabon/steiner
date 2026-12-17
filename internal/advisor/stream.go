@@ -1,6 +1,7 @@
 package advisor
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 
@@ -57,7 +58,7 @@ func streamWithEvents(chunks <-chan provider.ChatChunk, sink output.EventSink) (
 			if chunk.OriginalError != nil {
 				return provider.ChatResponse{}, chunk.OriginalError
 			}
-			return provider.ChatResponse{}, fmt.Errorf("%s", errText)
+			return provider.ChatResponse{}, errors.New(errText)
 		}
 		if chunk.Diagnostic != "" {
 			// A provider diagnostic carries no assistant content; surface it as an

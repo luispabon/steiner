@@ -357,6 +357,66 @@ func TestImageStoreCorruptIndexKeepsBinding(t *testing.T) {
 	}
 }
 
+// TestImageStoreIndexWriteFailureKeepsRef proves a failed index persist never
+// fails Register: the in-memory ref survives, the index keeps mode 0o644, and
+// no temp file is left behind.
+func TestImageStoreIndexWriteFailureKeepsRef(t *testing.T) {
+	root := t.TempDir()
+	store := NewImageStore(root)
+	if err := store.BindSession("sess", 1); err != nil {
+		t.Fatalf("BindSession: %v", err)
+	}
+	first := store.Register(filepath.Join(store.Dir(), "one.png"), "image/png", 1, 1, 1)
+	indexPath := filepath.Join(store.Dir(), imageIndexFilename)
+	info, err := os.Stat(indexPath)
+	if err != nil {
+		t.Fatalf("stat index after first Register: %v", err)
+	}
+	if info.Mode().Perm() != 0o644 {
+		t.Errorf("index mode = %o, want 644", info.Mode().Perm())
+	}
+
+	// A directory at the index path makes the atomic rename fail after the
+	// folder exists, so MkdirAll succeeds and only the write fails.
+	if err := os.Remove(indexPath); err != nil {
+		t.Fatalf("remove index: %v", err)
+	}
+	mustMkdir(t, indexPath)
+
+	second := store.Register(filepath.Join(store.Dir(), "two.png"), "image/png", 1, 1, 1)
+	if second.ID != "img-2" {
+		t.Fatalf("Register after write failure ID = %q, want img-2", second.ID)
+	}
+	for _, want := range []ImageRef{first, second} {
+		got, ok := store.Get(want.ID)
+		if !ok {
+			t.Errorf("Get(%q) = not found after index write failure", want.ID)
+			continue
+		}
+		if got != want {
+			t.Errorf("Get(%q) = %+v, want %+v", want.ID, got, want)
+		}
+	}
+	if got := len(store.All()); got != 2 {
+		t.Errorf("All() = %d refs, want 2", got)
+	}
+	entries, err := os.ReadDir(store.Dir())
+	if err != nil {
+		t.Fatalf("read store dir: %v", err)
+	}
+	info, err = os.Stat(indexPath)
+	if err != nil || !info.IsDir() {
+		t.Fatalf("index path is no longer the blocking directory (err = %v), so the write did not fail", err)
+	}
+	if len(entries) != 1 || entries[0].Name() != imageIndexFilename {
+		names := make([]string, len(entries))
+		for i, entry := range entries {
+			names[i] = entry.Name()
+		}
+		t.Errorf("store dir entries = %v, want only %s (no temp file left behind)", names, imageIndexFilename)
+	}
+}
+
 func TestImageStoreCopySession(t *testing.T) {
 	root := t.TempDir()
 	fromDir := filepath.Join(root, "from")

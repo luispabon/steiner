@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"strings"
@@ -156,7 +157,7 @@ func handleErrorChunk(chunk provider.ChatChunk) (bool, error) {
 		if chunk.OriginalError != nil {
 			return true, chunk.OriginalError
 		}
-		return true, fmt.Errorf("%s", errText)
+		return true, errors.New(errText)
 	}
 	return false, nil
 }

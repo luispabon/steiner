@@ -12,6 +12,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/luispabon/steiner/internal/fsatomic"
 )
 
 // staleImageDirAge is how long an image folder (session or ephemeral) or legacy
@@ -341,12 +343,7 @@ func (s *ImageStore) persistIndexLocked() {
 		slog.Warn("persist image index", "session", s.sessionID, "error", err)
 		return
 	}
-	tmp := filepath.Join(s.dir, imageIndexFilename+".tmp")
-	if err := os.WriteFile(tmp, data, 0o644); err != nil {
-		slog.Warn("persist image index", "session", s.sessionID, "error", err)
-		return
-	}
-	if err := os.Rename(tmp, filepath.Join(s.dir, imageIndexFilename)); err != nil {
+	if err := fsatomic.WriteFile(filepath.Join(s.dir, imageIndexFilename), data, 0o644); err != nil {
 		slog.Warn("persist image index", "session", s.sessionID, "error", err)
 	}
 }

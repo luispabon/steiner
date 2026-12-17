@@ -265,6 +265,46 @@ func TestEventingApproverContextCancelledDeniesWithoutHanging(t *testing.T) {
 	}
 }
 
+// TestEventingApproverLateReplyAfterCancellationDeniesOnce proves a responder
+// that answers only after the request was cancelled adds no second decision
+// event: the cancellation denial is the single recorded outcome.
+func TestEventingApproverLateReplyAfterCancellationDeniesOnce(t *testing.T) {
+	var events []output.Event
+	var bridge chan tool.ApprovalResponse
+	approver := NewEventingApprover(output.SinkFunc(func(event output.Event) { events = append(events, event) }), tool.ApprovalResponderFunc(func(_ context.Context, req tool.ApprovalRequest) error {
+		bridge = req.Response
+		return nil
+	}))
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	response := make(chan tool.ApprovalResponse, 1)
+	if err := approver.RequestApproval(ctx, tool.ApprovalRequest{
+		Tool:     tool.ToolDef{Name: "bash"},
+		Reason:   "sandbox_violation",
+		Response: response,
+		Kind:     tool.ApprovalKindPath,
+	}); err != nil {
+		t.Fatalf("RequestApproval() error = %v", err)
+	}
+	cancel()
+	resp := <-response
+	if resp.Allow {
+		t.Fatal("approval response = true, want false after cancellation")
+	}
+	if resp.Message != ctx.Err().Error() {
+		t.Fatalf("response message = %q, want %q", resp.Message, ctx.Err().Error())
+	}
+	// The responder answers only now, after the cancellation already denied the
+	// request. The bridge is buffered, so the late reply lands without a
+	// receiver and must not emit another event.
+	bridge <- tool.ApprovalResponse{Allow: true, Message: "late approval"}
+	if got, want := eventTypes(events), []string{output.EventTypeApprovalRequested, output.EventTypeApprovalDenied}; !equalStrings(got, want) {
+		t.Fatalf("event types = %v, want %v", got, want)
+	}
+}
+
 // TestEventingApproverPropagatesNoPersist proves a one-time request marks every
 // lifecycle event, including the user-denied event.
 func TestEventingApproverPropagatesNoPersist(t *testing.T) {
