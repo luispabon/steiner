@@ -281,16 +281,7 @@ func (s *Sandbox) WrapCommandModeEnv(cmd *exec.Cmd, readOnlyProject bool, extraE
 		return nil, err
 	}
 	if !s.cfg.Enabled {
-		if len(extraEnv) > 0 {
-			base := cmd.Env
-			if base == nil {
-				// cmd.Environ keeps os/exec's Dir-derived PWD for a nil Env.
-				base = cmd.Environ()
-			}
-			// Copy so the caller's Env backing array is untouched; extras stay
-			// unfiltered and last, and os/exec's env dedupe lets them win.
-			cmd.Env = append(append(make([]string, 0, len(base)+len(extraEnv)), base...), extraEnv...)
-		}
+		appendExtraEnv(cmd, extraEnv)
 		return cmd, nil
 	}
 	tmpDir, err := s.commandTmpDir(readOnlyProject)
@@ -306,6 +297,27 @@ func (s *Sandbox) WrapCommandModeEnv(cmd *exec.Cmd, readOnlyProject bool, extraE
 		return nil, err
 	}
 
+	return s.buildBwrapCmd(cmd, bwrapArgs, extraEnv, overlay), nil
+}
+
+// appendExtraEnv appends caller-supplied environment entries after cmd's own
+// environment. The copy leaves the caller's Env backing array untouched;
+// extras stay unfiltered and last, and os/exec's env dedupe lets them win.
+func appendExtraEnv(cmd *exec.Cmd, extraEnv []string) {
+	if len(extraEnv) == 0 {
+		return
+	}
+	base := cmd.Env
+	if base == nil {
+		// cmd.Environ keeps os/exec's Dir-derived PWD for a nil Env.
+		base = cmd.Environ()
+	}
+	cmd.Env = append(append(make([]string, 0, len(base)+len(extraEnv)), base...), extraEnv...)
+}
+
+// buildBwrapCmd builds the bwrap invocation for cmd from bwrapArgs and carries
+// over its streams, extra files and SSH overlay resources.
+func (s *Sandbox) buildBwrapCmd(cmd *exec.Cmd, bwrapArgs, extraEnv []string, overlay *sshOverlay) *exec.Cmd {
 	// Build the new Args slice: [bwrap, ...bwrap-args..., "--", original-cmd, original-args...]
 	args := make([]string, 0, 1+len(bwrapArgs)+1+len(cmd.Args))
 	args = append(args, "bwrap")
@@ -336,7 +348,7 @@ func (s *Sandbox) WrapCommandModeEnv(cmd *exec.Cmd, readOnlyProject bool, extraE
 		wrapped.ExtraFiles = append(wrapped.ExtraFiles, overlay.memfds...)
 		s.trackCommandResources(wrapped, overlay)
 	}
-	return wrapped, nil
+	return wrapped
 }
 
 func (s *Sandbox) validateWrap(readOnlyProject bool) error {

@@ -6,6 +6,8 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+
+	"github.com/luispabon/steiner/internal/filelock"
 )
 
 // errSandboxClosed reports use of a Sandbox after Cleanup.
@@ -226,29 +228,35 @@ func (s *Sandbox) tmpDirStateLocked() (tmpDirState, error) {
 		}
 		return tmpDirUnsafe, fmt.Errorf("inspect sandbox tmp dir: %w", err)
 	}
+	return classifyTmpDirOwnership(pathInfo, s.tmpLock, s.tmpLocksDir, s.tmpLiveness), nil
+}
+
+// classifyTmpDirOwnership classifies a real tmp dir path against the lock held
+// on it.
+func classifyTmpDirOwnership(pathInfo os.FileInfo, lock *os.File, locksDir string, liveness filelock.Handle) tmpDirState {
 	if !tmpDirIsRealDirectory(pathInfo) {
-		return tmpDirUnsafe, nil
+		return tmpDirUnsafe
 	}
-	if s.tmpLock == nil || (s.tmpLocksDir != "" && s.tmpLiveness == nil) {
-		if s.tmpLocksDir == "" {
+	if lock == nil || (locksDir != "" && liveness == nil) {
+		if locksDir == "" {
 			// Without a lock there is no inode to compare against: an
 			// unprotected or hand-built Sandbox owns any real directory at its
 			// tmpDir path.
-			return tmpDirOwned, nil
+			return tmpDirOwned
 		}
 		// A configured lock protocol holding less than both its handles does not
 		// protect the directory, so it is re-adopted rather than treated as
 		// owned and bound unprotected.
-		return tmpDirReplaced, nil
+		return tmpDirReplaced
 	}
-	lockedInfo, err := s.tmpLock.Stat()
+	lockedInfo, err := lock.Stat()
 	// Inode-number reuse after the original directory was deleted is a
 	// theoretical ambiguity for os.SameFile; the held lock remains the primary
 	// ownership signal.
 	if err != nil || !os.SameFile(lockedInfo, pathInfo) {
-		return tmpDirReplaced, nil
+		return tmpDirReplaced
 	}
-	return tmpDirOwned, nil
+	return tmpDirOwned
 }
 
 // mxcTeardownState tracks the one final MXC teardown that Cleanup starts. Its

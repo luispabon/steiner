@@ -86,21 +86,7 @@ func (d selftestDeps) executeAttested(ctx context.Context, s *Sandbox, cmd *exec
 	defer func() { _ = ackW.Close() }()
 
 	state := &selftestAttestState{}
-	writer := &selftestAttestWriter{diag: diag, accept: func(frame string) error {
-		identity, err := parseSelftestAttestFrame(frame, token)
-		if err != nil {
-			return err
-		}
-		hold, err := d.hold(probe, identity)
-		if err != nil {
-			return fmt.Errorf("verify the attested fixture object: %w", err)
-		}
-		state.hold = hold
-		if _, err := ackW.Write([]byte{selftestAckByte}); err != nil {
-			return fmt.Errorf("acknowledge the attested fixture object: %w", err)
-		}
-		return nil
-	}}
+	writer := &selftestAttestWriter{diag: diag, accept: d.attestAccept(probe, token, state, ackW)}
 
 	cmd.Stdin = ackR
 	cmd.Stdout = stdout
@@ -119,6 +105,27 @@ func (d selftestDeps) executeAttested(ctx context.Context, s *Sandbox, cmd *exec
 		stderr: diag.String(),
 		hold:   state.hold,
 		err:    errors.Join(runErr, writer.err),
+	}
+}
+
+// attestAccept returns the frame handler for one attesting launch. It verifies
+// the frame, opens a delete-capable hold on the attested object, records it
+// and only then acknowledges the fixture.
+func (d selftestDeps) attestAccept(probe, token string, state *selftestAttestState, ackW *os.File) func(frame string) error {
+	return func(frame string) error {
+		identity, err := parseSelftestAttestFrame(frame, token)
+		if err != nil {
+			return err
+		}
+		hold, err := d.hold(probe, identity)
+		if err != nil {
+			return fmt.Errorf("verify the attested fixture object: %w", err)
+		}
+		state.hold = hold
+		if _, err := ackW.Write([]byte{selftestAckByte}); err != nil {
+			return fmt.Errorf("acknowledge the attested fixture object: %w", err)
+		}
+		return nil
 	}
 }
 

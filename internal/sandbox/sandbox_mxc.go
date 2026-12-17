@@ -80,6 +80,25 @@ func (s *Sandbox) mxcGrantsForWith(readOnly bool, protectedDir, gitRoot string, 
 	if !d.grantsComplete() {
 		return mxcGrants{}, errMXCIncompleteDeps
 	}
+	in, err := s.mxcGrantInputFor(readOnly, gitRoot, d)
+	if err != nil {
+		return mxcGrants{}, err
+	}
+	grants, err := computeMXCGrants(in)
+	if err != nil {
+		return mxcGrants{}, err
+	}
+	var scopeProtected []string
+	if s.scope != nil {
+		scopeProtected = scopedProtectedPaths(s.root, *s.scope)
+	}
+	return validateCanonicalGrants(grants, protectedDir, s.scope != nil, scopeProtected, d.Resolve)
+}
+
+// mxcGrantInputFor gathers the inputs one wrap's grants need from the sandbox
+// and its filesystem layout, resolving scope, plan and host cache directories
+// through the injected operations. It creates nothing on disk.
+func (s *Sandbox) mxcGrantInputFor(readOnly bool, gitRoot string, d mxcWrapDeps) (mxcGrantInput, error) {
 	sandboxHome := filepath.Join(s.root, ".steiner", "home")
 	in := mxcGrantInput{
 		Root:            s.root,
@@ -101,7 +120,7 @@ func (s *Sandbox) mxcGrantsForWith(readOnly bool, protectedDir, gitRoot string, 
 		}
 		commonDirs, err := d.ScopeCommonDirs(*s.scope)
 		if err != nil {
-			return mxcGrants{}, err
+			return mxcGrantInput{}, err
 		}
 		in.ScopeCommonDirs = commonDirs
 	} else if readOnly {
@@ -111,19 +130,11 @@ func (s *Sandbox) mxcGrantsForWith(readOnly bool, protectedDir, gitRoot string, 
 	if s.cfg.BindHostCache {
 		hostCaches, err := d.HostCacheDirs(s.userHome)
 		if err != nil {
-			return mxcGrants{}, err
+			return mxcGrantInput{}, err
 		}
 		in.HostCacheDirs = hostCaches
 	}
-	grants, err := computeMXCGrants(in)
-	if err != nil {
-		return mxcGrants{}, err
-	}
-	var scopeProtected []string
-	if s.scope != nil {
-		scopeProtected = scopedProtectedPaths(s.root, *s.scope)
-	}
-	return validateCanonicalGrants(grants, protectedDir, s.scope != nil, scopeProtected, d.Resolve)
+	return in, nil
 }
 
 // wrapMXC rewrites cmd to the verified MXC helper chain under the attached

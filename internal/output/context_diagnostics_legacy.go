@@ -146,109 +146,125 @@ func contextDiagnosticFromLegacy(payload ContextDiagnosticsEvent) contextDiagnos
 	payload = payload.toLegacyContextDiagnostics()
 	switch payload.Kind {
 	case "compaction":
-		return ContextCompactionEvent{
-			Scope:                     payload.Scope,
-			Turn:                      payload.Turn,
-			Severity:                  payload.Severity,
-			SessionState:              payload.SessionState,
-			CompactionCount:           payload.CompactionCount,
-			RestartGuidance:           payload.RestartGuidance,
-			SummarizedMessages:        payload.SummarizedMessages,
-			RetainedMessages:          payload.RetainedMessages,
-			RetainedUnits:             payload.RetainedUnits,
-			RetainedUserMessages:      payload.RetainedUserMessages,
-			RetainedSubAgentResults:   payload.RetainedSubAgentResults,
-			RequestBlock:              payload.RequestBlock,
-			RequestBlockBytes:         payload.RequestBlockBytes,
-			SummaryTitle:              payload.SummaryTitle,
-			SummaryPreview:            payload.SummaryPreview,
-			SummaryText:               payload.SummaryText,
-			SummaryBytes:              payload.SummaryBytes,
-			CacheReadTokens:           payload.CacheReadTokens,
-			InputTokens:               payload.InputTokens,
-			CacheCreateTokens:         payload.CacheCreateTokens,
-			CacheReportedInputTokens:  payload.CacheReportedInputTokens,
-			PromptTokens:              payload.PromptTokens,
-			RawPromptTokens:           payload.RawPromptTokens,
-			ContextTokens:             payload.ContextTokens,
-			TotalTokens:               payload.TotalTokens,
-			Truncated:                 payload.Truncated,
-			ContextWindow:             payload.ContextWindow,
-			ContextUsagePercent:       payload.ContextUsagePercent,
-			CompactionThreshold:       payload.CompactionThreshold,
-			CompactionThresholdTokens: payload.CompactionThresholdTokens,
-			EstimatorPadTokens:        payload.EstimatorPadTokens,
-			Status:                    payload.Status,
-			Mode:                      payload.Mode,
-			BeforePromptTokens:        payload.BeforePromptTokens,
-			BeforeRawPromptTokens:     payload.BeforeRawPromptTokens,
-			BeforeUsagePercent:        payload.BeforeUsagePercent,
-			AfterPromptTokens:         payload.AfterPromptTokens,
-			AfterRawPromptTokens:      payload.AfterRawPromptTokens,
-			AfterUsagePercent:         payload.AfterUsagePercent,
-			SummaryTokenBudget:        payload.SummaryTokenBudget,
-			ThresholdAchieved:         payload.ThresholdAchieved,
-			CompactionModel:           payload.CompactionModel,
-			CompactionModelAlias:      payload.CompactionModelAlias,
-			FallbackStatus:            payload.FallbackStatus,
-			FallbackReason:            payload.FallbackReason,
-			CompactionResult:          payload.CompactionResult,
-			SummaryAttempts:           payload.SummaryAttempts,
-			SummaryFailureReason:      payload.SummaryFailureReason,
-			SummaryTruncated:          payload.SummaryTruncated,
-			SummaryCondensed:          payload.SummaryCondensed,
-			ProviderErrorClass:        payload.ProviderErrorClass,
-			HTTPStatus:                payload.HTTPStatus,
-			SummaryToolCalls:          payload.SummaryToolCalls,
-			SummaryAttemptDetails:     append([]CompactionSummaryAttempt(nil), payload.SummaryAttemptDetails...),
-			Stages:                    append([]ContextCompactionStage(nil), payload.Stages...),
-			Notes:                     append([]string(nil), payload.Notes...),
-		}
+		return contextCompactionFromLegacy(payload)
 	case "session_health":
-		return ContextSessionHealthEvent{
-			Scope:           payload.Scope,
-			Turn:            payload.Turn,
-			Severity:        payload.Severity,
-			SessionState:    payload.SessionState,
-			CompactionCount: payload.CompactionCount,
-			RestartGuidance: payload.RestartGuidance,
-			Notes:           append([]string(nil), payload.Notes...),
-		}
+		return contextSessionHealthFromLegacy(payload)
 	case "budget", "session_loaded":
-		budget := ContextBudgetEvent{
-			Scope:                     payload.Scope,
-			Turn:                      payload.Turn,
-			UsedBytes:                 payload.UsedBytes,
-			BudgetBytes:               payload.BudgetBytes,
-			PromptTokens:              payload.PromptTokens,
-			RawPromptTokens:           payload.RawPromptTokens,
-			ContextTokens:             payload.ContextTokens,
-			TotalTokens:               payload.TotalTokens,
-			Truncated:                 payload.Truncated,
-			ContextWindow:             payload.ContextWindow,
-			ContextUsagePercent:       payload.ContextUsagePercent,
-			CompactionThreshold:       payload.CompactionThreshold,
-			CompactionThresholdTokens: payload.CompactionThresholdTokens,
-			EstimatorPadTokens:        payload.EstimatorPadTokens,
-			Status:                    payload.Status,
-			Notes:                     append([]string(nil), payload.Notes...),
-		}
-		if payload.Kind == "session_loaded" {
-			budget.legacyKind = payload.Kind
-		}
-		return budget
+		return contextBudgetFromLegacy(payload)
 	case "file_annotation":
-		return ContextFileAnnotationEvent{
-			Scope:    payload.Scope,
-			Turn:     payload.Turn,
-			Severity: payload.Severity,
-			Action:   payload.Action,
-			Reason:   payload.Reason,
-			Path:     payload.Path,
-			Notes:    append([]string(nil), payload.Notes...),
-		}
+		return contextFileAnnotationFromLegacy(payload)
 	default:
 		return payload
+	}
+}
+
+func contextCompactionFromLegacy(payload ContextDiagnosticsEvent) ContextCompactionEvent {
+	return ContextCompactionEvent{
+		Scope:                     payload.Scope,
+		Turn:                      payload.Turn,
+		Severity:                  payload.Severity,
+		SessionState:              payload.SessionState,
+		CompactionCount:           payload.CompactionCount,
+		RestartGuidance:           payload.RestartGuidance,
+		SummarizedMessages:        payload.SummarizedMessages,
+		RetainedMessages:          payload.RetainedMessages,
+		RetainedUnits:             payload.RetainedUnits,
+		RetainedUserMessages:      payload.RetainedUserMessages,
+		RetainedSubAgentResults:   payload.RetainedSubAgentResults,
+		RequestBlock:              payload.RequestBlock,
+		RequestBlockBytes:         payload.RequestBlockBytes,
+		SummaryTitle:              payload.SummaryTitle,
+		SummaryPreview:            payload.SummaryPreview,
+		SummaryText:               payload.SummaryText,
+		SummaryBytes:              payload.SummaryBytes,
+		CacheReadTokens:           payload.CacheReadTokens,
+		InputTokens:               payload.InputTokens,
+		CacheCreateTokens:         payload.CacheCreateTokens,
+		CacheReportedInputTokens:  payload.CacheReportedInputTokens,
+		PromptTokens:              payload.PromptTokens,
+		RawPromptTokens:           payload.RawPromptTokens,
+		ContextTokens:             payload.ContextTokens,
+		TotalTokens:               payload.TotalTokens,
+		Truncated:                 payload.Truncated,
+		ContextWindow:             payload.ContextWindow,
+		ContextUsagePercent:       payload.ContextUsagePercent,
+		CompactionThreshold:       payload.CompactionThreshold,
+		CompactionThresholdTokens: payload.CompactionThresholdTokens,
+		EstimatorPadTokens:        payload.EstimatorPadTokens,
+		Status:                    payload.Status,
+		Mode:                      payload.Mode,
+		BeforePromptTokens:        payload.BeforePromptTokens,
+		BeforeRawPromptTokens:     payload.BeforeRawPromptTokens,
+		BeforeUsagePercent:        payload.BeforeUsagePercent,
+		AfterPromptTokens:         payload.AfterPromptTokens,
+		AfterRawPromptTokens:      payload.AfterRawPromptTokens,
+		AfterUsagePercent:         payload.AfterUsagePercent,
+		SummaryTokenBudget:        payload.SummaryTokenBudget,
+		ThresholdAchieved:         payload.ThresholdAchieved,
+		CompactionModel:           payload.CompactionModel,
+		CompactionModelAlias:      payload.CompactionModelAlias,
+		FallbackStatus:            payload.FallbackStatus,
+		FallbackReason:            payload.FallbackReason,
+		CompactionResult:          payload.CompactionResult,
+		SummaryAttempts:           payload.SummaryAttempts,
+		SummaryFailureReason:      payload.SummaryFailureReason,
+		SummaryTruncated:          payload.SummaryTruncated,
+		SummaryCondensed:          payload.SummaryCondensed,
+		ProviderErrorClass:        payload.ProviderErrorClass,
+		HTTPStatus:                payload.HTTPStatus,
+		SummaryToolCalls:          payload.SummaryToolCalls,
+		SummaryAttemptDetails:     append([]CompactionSummaryAttempt(nil), payload.SummaryAttemptDetails...),
+		Stages:                    append([]ContextCompactionStage(nil), payload.Stages...),
+		Notes:                     append([]string(nil), payload.Notes...),
+	}
+}
+
+func contextSessionHealthFromLegacy(payload ContextDiagnosticsEvent) ContextSessionHealthEvent {
+	return ContextSessionHealthEvent{
+		Scope:           payload.Scope,
+		Turn:            payload.Turn,
+		Severity:        payload.Severity,
+		SessionState:    payload.SessionState,
+		CompactionCount: payload.CompactionCount,
+		RestartGuidance: payload.RestartGuidance,
+		Notes:           append([]string(nil), payload.Notes...),
+	}
+}
+
+func contextBudgetFromLegacy(payload ContextDiagnosticsEvent) ContextBudgetEvent {
+	budget := ContextBudgetEvent{
+		Scope:                     payload.Scope,
+		Turn:                      payload.Turn,
+		UsedBytes:                 payload.UsedBytes,
+		BudgetBytes:               payload.BudgetBytes,
+		PromptTokens:              payload.PromptTokens,
+		RawPromptTokens:           payload.RawPromptTokens,
+		ContextTokens:             payload.ContextTokens,
+		TotalTokens:               payload.TotalTokens,
+		Truncated:                 payload.Truncated,
+		ContextWindow:             payload.ContextWindow,
+		ContextUsagePercent:       payload.ContextUsagePercent,
+		CompactionThreshold:       payload.CompactionThreshold,
+		CompactionThresholdTokens: payload.CompactionThresholdTokens,
+		EstimatorPadTokens:        payload.EstimatorPadTokens,
+		Status:                    payload.Status,
+		Notes:                     append([]string(nil), payload.Notes...),
+	}
+	if payload.Kind == "session_loaded" {
+		budget.legacyKind = payload.Kind
+	}
+	return budget
+}
+
+func contextFileAnnotationFromLegacy(payload ContextDiagnosticsEvent) ContextFileAnnotationEvent {
+	return ContextFileAnnotationEvent{
+		Scope:    payload.Scope,
+		Turn:     payload.Turn,
+		Severity: payload.Severity,
+		Action:   payload.Action,
+		Reason:   payload.Reason,
+		Path:     payload.Path,
+		Notes:    append([]string(nil), payload.Notes...),
 	}
 }
 

@@ -243,28 +243,47 @@ func gitWritableBinds(root string) []string {
 		return nil
 	}
 
-	binds := []string{gitPath, resolvedGitDir}
+	return linkedWorktreeBinds(gitPath, resolvedGitDir)
+}
 
+// linkedWorktreeBinds returns the binds a linked worktree needs: the .git
+// pointer file, the worktree gitdir and its shared common dir when one resolves
+// to the expected location.
+func linkedWorktreeBinds(gitPath, resolvedGitDir string) []string {
+	binds := []string{gitPath, resolvedGitDir}
+	if commonDir := worktreeCommonDir(resolvedGitDir); commonDir != "" {
+		binds = append(binds, commonDir)
+	}
+	return binds
+}
+
+// worktreeCommonDir returns the resolved common dir the worktree gitdir points
+// to, or "" when "commondir" is missing or does not resolve to the expected
+// location two levels above the worktree gitdir.
+func worktreeCommonDir(resolvedGitDir string) string {
 	// The worktree gitdir holds only worktree-local state (HEAD, index,
 	// logs); refs, objects, and config live in the common dir it points to
 	// via "commondir". Branch/commit operations need that writable too. Git
 	// always records this as "../..", i.e. two levels up from
 	// .git/worktrees/<name> — verify the resolved commondir actually lands
 	// there rather than trusting whatever the file says.
-	if commonData, readErr := os.ReadFile(filepath.Join(resolvedGitDir, "commondir")); readErr == nil {
-		commonDir := strings.TrimSpace(string(commonData))
-		if !filepath.IsAbs(commonDir) {
-			commonDir = filepath.Join(resolvedGitDir, commonDir)
-		}
-		if resolvedCommonDir, err := filepath.EvalSymlinks(commonDir); err == nil {
-			expectedCommonDir := filepath.Dir(filepath.Dir(resolvedGitDir))
-			if resolvedCommonDir == expectedCommonDir && resolvedCommonDir != resolvedGitDir {
-				binds = append(binds, resolvedCommonDir)
-			}
-		}
+	commonData, err := os.ReadFile(filepath.Join(resolvedGitDir, "commondir"))
+	if err != nil {
+		return ""
 	}
-
-	return binds
+	commonDir := strings.TrimSpace(string(commonData))
+	if !filepath.IsAbs(commonDir) {
+		commonDir = filepath.Join(resolvedGitDir, commonDir)
+	}
+	resolvedCommonDir, err := filepath.EvalSymlinks(commonDir)
+	if err != nil {
+		return ""
+	}
+	expectedCommonDir := filepath.Dir(filepath.Dir(resolvedGitDir))
+	if resolvedCommonDir != expectedCommonDir || resolvedCommonDir == resolvedGitDir {
+		return ""
+	}
+	return resolvedCommonDir
 }
 
 func privateCacheDir(sandboxHome string) string {

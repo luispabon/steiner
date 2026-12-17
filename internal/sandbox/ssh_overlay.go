@@ -117,45 +117,8 @@ func resolveSSHIncludeResolution(rootPath string) sshIncludeResolution {
 }
 
 func (s *sshResolveState) addFile(candidatePath, sandboxPath string, depth int) {
-	if len(s.files) >= sshMaxFiles {
-		s.skippedDiagnostics = append(s.skippedDiagnostics, fmt.Sprintf("skip ssh include %s: file limit reached", sandboxPath))
-		return
-	}
-
-	resolvedPath, err := filepath.EvalSymlinks(candidatePath)
-	if err != nil {
-		s.skippedDiagnostics = append(s.skippedDiagnostics, fmt.Sprintf("skip ssh include %s: resolve symlink: %v", sandboxPath, err))
-		return
-	}
-
-	if _, ok := s.seenSources[resolvedPath]; ok {
-		return
-	}
-	if _, ok := s.seenSandboxPaths[sandboxPath]; ok {
-		return
-	}
-
-	info, err := os.Stat(resolvedPath)
-	if err != nil {
-		s.skippedDiagnostics = append(s.skippedDiagnostics, fmt.Sprintf("skip ssh include %s: stat file: %v", sandboxPath, err))
-		return
-	}
-	if !info.Mode().IsRegular() {
-		s.skippedDiagnostics = append(s.skippedDiagnostics, fmt.Sprintf("skip ssh include %s: not a regular file", sandboxPath))
-		return
-	}
-	if info.Size() > sshMaxFileBytes {
-		s.skippedDiagnostics = append(s.skippedDiagnostics, fmt.Sprintf("skip ssh include %s: file too large", sandboxPath))
-		return
-	}
-	if s.totalBytes+int(info.Size()) > sshMaxTotalBytes {
-		s.skippedDiagnostics = append(s.skippedDiagnostics, fmt.Sprintf("skip ssh include %s: total byte limit reached", sandboxPath))
-		return
-	}
-
-	content, err := os.ReadFile(resolvedPath)
-	if err != nil {
-		s.skippedDiagnostics = append(s.skippedDiagnostics, fmt.Sprintf("skip ssh include %s: read file: %v", sandboxPath, err))
+	resolvedPath, content, ok := s.includeAllowed(candidatePath, sandboxPath)
+	if !ok {
 		return
 	}
 
@@ -180,6 +143,54 @@ func (s *sshResolveState) addFile(candidatePath, sandboxPath string, depth int) 
 	for _, includePath := range parseSSHIncludePaths(content) {
 		s.addStaticInclude(includePath, depth+1)
 	}
+}
+
+// includeAllowed resolves and reads candidatePath when it may be included as
+// sandboxPath. A rejected file records its skip diagnostic; a duplicate already
+// covered is skipped silently.
+func (s *sshResolveState) includeAllowed(candidatePath, sandboxPath string) (string, []byte, bool) {
+	if len(s.files) >= sshMaxFiles {
+		s.skippedDiagnostics = append(s.skippedDiagnostics, fmt.Sprintf("skip ssh include %s: file limit reached", sandboxPath))
+		return "", nil, false
+	}
+
+	resolvedPath, err := filepath.EvalSymlinks(candidatePath)
+	if err != nil {
+		s.skippedDiagnostics = append(s.skippedDiagnostics, fmt.Sprintf("skip ssh include %s: resolve symlink: %v", sandboxPath, err))
+		return "", nil, false
+	}
+
+	if _, ok := s.seenSources[resolvedPath]; ok {
+		return "", nil, false
+	}
+	if _, ok := s.seenSandboxPaths[sandboxPath]; ok {
+		return "", nil, false
+	}
+
+	info, err := os.Stat(resolvedPath)
+	if err != nil {
+		s.skippedDiagnostics = append(s.skippedDiagnostics, fmt.Sprintf("skip ssh include %s: stat file: %v", sandboxPath, err))
+		return "", nil, false
+	}
+	if !info.Mode().IsRegular() {
+		s.skippedDiagnostics = append(s.skippedDiagnostics, fmt.Sprintf("skip ssh include %s: not a regular file", sandboxPath))
+		return "", nil, false
+	}
+	if info.Size() > sshMaxFileBytes {
+		s.skippedDiagnostics = append(s.skippedDiagnostics, fmt.Sprintf("skip ssh include %s: file too large", sandboxPath))
+		return "", nil, false
+	}
+	if s.totalBytes+int(info.Size()) > sshMaxTotalBytes {
+		s.skippedDiagnostics = append(s.skippedDiagnostics, fmt.Sprintf("skip ssh include %s: total byte limit reached", sandboxPath))
+		return "", nil, false
+	}
+
+	content, err := os.ReadFile(resolvedPath)
+	if err != nil {
+		s.skippedDiagnostics = append(s.skippedDiagnostics, fmt.Sprintf("skip ssh include %s: read file: %v", sandboxPath, err))
+		return "", nil, false
+	}
+	return resolvedPath, content, true
 }
 
 func (s *sshResolveState) addStaticInclude(includePath string, depth int) {
@@ -241,66 +252,78 @@ func splitSSHConfigFields(line string) ([]string, bool) {
 		return nil, true
 	}
 
-	var (
-		fields   []string
-		current  strings.Builder
-		inQuote  bool
-		escaped  bool
-		hasToken bool
-	)
-
-	flush := func() {
-		if !hasToken {
-			return
-		}
-		fields = append(fields, current.String())
-		current.Reset()
-		hasToken = false
+	var parser sshConfigFieldParser
+	if !parser.parse(trimmed) {
+		return nil, false
 	}
+	return parser.fields, true
+}
 
-	for i := 0; i < len(trimmed); i++ {
-		ch := trimmed[i]
+// sshConfigFieldParser tokenizes one ssh config line with OpenSSH quoting,
+// escaping and trailing-comment rules.
+type sshConfigFieldParser struct {
+	fields   []string
+	current  strings.Builder
+	inQuote  bool
+	escaped  bool
+	hasToken bool
+}
 
-		if escaped {
-			current.WriteByte(ch)
-			hasToken = true
-			escaped = false
+// parse scans line until a trailing comment or its end. It reports false when
+// the line ends with an unterminated escape or quote.
+func (p *sshConfigFieldParser) parse(line string) bool {
+	for i := 0; i < len(line); i++ {
+		ch := line[i]
+
+		if p.escaped {
+			p.current.WriteByte(ch)
+			p.hasToken = true
+			p.escaped = false
 			continue
 		}
 
 		switch ch {
 		case '\\':
-			escaped = true
+			p.escaped = true
 		case '"':
-			inQuote = !inQuote
-			hasToken = true
+			p.inQuote = !p.inQuote
+			p.hasToken = true
 		case '#':
-			if inQuote {
-				current.WriteByte(ch)
-				hasToken = true
+			if p.inQuote {
+				p.current.WriteByte(ch)
+				p.hasToken = true
 				continue
 			}
-			flush()
-			return fields, true
+			p.flush()
+			return true
 		case ' ', '\t', '\r':
-			if inQuote {
-				current.WriteByte(ch)
-				hasToken = true
+			if p.inQuote {
+				p.current.WriteByte(ch)
+				p.hasToken = true
 				continue
 			}
-			flush()
+			p.flush()
 		default:
-			current.WriteByte(ch)
-			hasToken = true
+			p.current.WriteByte(ch)
+			p.hasToken = true
 		}
 	}
 
-	if escaped || inQuote {
-		return nil, false
+	if p.escaped || p.inQuote {
+		return false
 	}
 
-	flush()
-	return fields, true
+	p.flush()
+	return true
+}
+
+func (p *sshConfigFieldParser) flush() {
+	if !p.hasToken {
+		return
+	}
+	p.fields = append(p.fields, p.current.String())
+	p.current.Reset()
+	p.hasToken = false
 }
 
 func isStaticSSHInclude(path string) bool {
