@@ -2,14 +2,19 @@ package config_test
 
 import (
 	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"os"
 	"path/filepath"
+	"runtime"
+	"sort"
+	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/luispabon/steiner/internal/config"
 	"github.com/luispabon/steiner/internal/delegation"
-	"github.com/luispabon/steiner/internal/oneshot"
 	"github.com/luispabon/steiner/internal/tool/builtin"
 )
 
@@ -55,13 +60,80 @@ func TestLoadRejectsUnknownSubAgentType(t *testing.T) {
 }
 
 func TestLoadAcceptsDerivedOneShotPhases(t *testing.T) {
-	for _, phase := range []oneshot.Phase{oneshot.PhasePlan, oneshot.PhaseImplement, oneshot.PhaseReview} {
-		t.Run(string(phase), func(t *testing.T) {
-			if err := loadProfileAssignmentConfig(t, "oneshot", string(phase)); err != nil {
+	for _, phase := range oneshotPhaseNames(t) {
+		t.Run(phase, func(t *testing.T) {
+			if err := loadProfileAssignmentConfig(t, "oneshot", phase); err != nil {
 				t.Fatalf("config.Load() error = %v, want nil", err)
 			}
 		})
 	}
+}
+
+// oneshotPhaseNames parses the oneshot package source for its exported Phase
+// constants, so a new phase cannot be added without the config accept path
+// learning about it.
+func oneshotPhaseNames(t *testing.T) []string {
+	t.Helper()
+	_, thisFile, _, ok := runtime.Caller(0)
+	if !ok {
+		t.Fatal("resolve test file path")
+	}
+	dir := filepath.Join(filepath.Dir(thisFile), "..", "oneshot")
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatalf("read oneshot package source directory %s: %v", dir, err)
+	}
+	fset := token.NewFileSet()
+
+	var names []string
+	for _, entry := range entries {
+		name := entry.Name()
+		if entry.IsDir() || !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
+			continue
+		}
+		file, err := parser.ParseFile(fset, filepath.Join(dir, name), nil, 0)
+		if err != nil {
+			t.Fatalf("parse oneshot source %s: %v", name, err)
+		}
+		for _, decl := range file.Decls {
+			genDecl, ok := decl.(*ast.GenDecl)
+			if !ok || genDecl.Tok != token.CONST {
+				continue
+			}
+			for _, spec := range genDecl.Specs {
+				valueSpec, ok := spec.(*ast.ValueSpec)
+				if !ok {
+					continue
+				}
+				ident, ok := valueSpec.Type.(*ast.Ident)
+				if !ok || ident.Name != "Phase" {
+					continue
+				}
+				for i, ident := range valueSpec.Names {
+					if !ast.IsExported(ident.Name) {
+						continue
+					}
+					if len(valueSpec.Values) != len(valueSpec.Names) {
+						t.Fatalf("%s: exported Phase constant must declare its own string literal", ident.Name)
+					}
+					lit, ok := valueSpec.Values[i].(*ast.BasicLit)
+					if !ok || lit.Kind != token.STRING {
+						t.Fatalf("%s: Phase constant value is not a string literal", ident.Name)
+					}
+					value, err := strconv.Unquote(lit.Value)
+					if err != nil {
+						t.Fatalf("unquote Phase constant %s: %v", ident.Name, err)
+					}
+					names = append(names, value)
+				}
+			}
+		}
+	}
+	if len(names) == 0 {
+		t.Fatal("no exported Phase constants found in oneshot source")
+	}
+	sort.Strings(names)
+	return names
 }
 
 func TestLoadRejectsHandoffDestinationAsOneShotPhase(t *testing.T) {

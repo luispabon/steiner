@@ -14,7 +14,7 @@ import (
 // left zero-value for the caller to set.
 func saveFetchedContent(workDir, content, contentType string, truncated bool, maxSize int) (*FetchURLResult, error) {
 	ext := extensionFromContentType(contentType)
-	relPath, _, err := saveFetchedBytes(workDir, []byte(content), ext, 0o644)
+	relPath, err := saveFetchedBytes(workDir, []byte(content), ext, 0o644)
 	if err != nil {
 		return nil, fmt.Errorf("save fetched content: %w", err)
 	}
@@ -51,7 +51,7 @@ func saveFetchedContent(workDir, content, contentType string, truncated bool, ma
 // .steiner/tmp/fetched/ within workDir. Image files are kept out of the tool
 // result so the caller can request them with the read tool.
 func saveFetchedImage(workDir string, image *fetchedImage) (*FetchURLResult, error) {
-	relPath, _, err := saveFetchedBytes(workDir, image.data, image.extension, 0o600)
+	relPath, err := saveFetchedBytes(workDir, image.data, image.extension, 0o600)
 	if err != nil {
 		return nil, fmt.Errorf("save fetched image: %w", err)
 	}
@@ -64,18 +64,17 @@ func saveFetchedImage(workDir string, image *fetchedImage) (*FetchURLResult, err
 }
 
 // saveFetchedBytes writes data to a content-addressed file under
-// .steiner/tmp/fetched/ within workDir and returns its relative and absolute
-// paths.
-func saveFetchedBytes(workDir string, data []byte, extension string, mode os.FileMode) (relPath, absPath string, err error) { //nolint:unparam // callers only consume relPath; absPath stays on the shared save helper.
+// .steiner/tmp/fetched/ within workDir and returns its relative path.
+func saveFetchedBytes(workDir string, data []byte, extension string, mode os.FileMode) (string, error) {
 	hash := fmt.Sprintf("%x", sha256.Sum256(data))
-	relPath = filepath.Join(toolArtifactSteinerDir, toolArtifactTmpDir, fetchedArtifactDir, hash[:12]+extension)
-	absPath = filepath.Join(workDir, relPath)
+	relPath := filepath.Join(toolArtifactSteinerDir, toolArtifactTmpDir, fetchedArtifactDir, hash[:12]+extension)
+	absPath := filepath.Join(workDir, relPath)
 
 	if err := os.MkdirAll(filepath.Dir(absPath), 0o755); err != nil {
-		return "", "", err
+		return "", err
 	}
 	if err := writeFileAtomic(absPath, data, mode); err != nil {
-		return "", "", err
+		return "", err
 	}
-	return relPath, absPath, nil
+	return relPath, nil
 }
