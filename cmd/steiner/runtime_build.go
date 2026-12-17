@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"time"
@@ -328,7 +329,7 @@ func buildRuntimeCore(ctx context.Context, cmd *cobra.Command, flags *cliFlags, 
 		if flags.modelRequirement == requireOneshotModels {
 			emitSandboxEnvWarning(cfg, status, events)
 		} else {
-			emitSandboxWarning(cfg, status, detail, activeSandboxNotice(cfg, status), events)
+			emitSandboxWarning(cfg, status, detail, sandbox.ActiveNotice(runtime.GOOS, cfg.Permissions.Docker), events)
 		}
 	}
 	emitProjectContextDeprecationWarning(cfg, events)
@@ -412,7 +413,7 @@ func buildRuntimeCore(ctx context.Context, cmd *cobra.Command, flags *cliFlags, 
 		cfg:                          cfg,
 		sandboxStatus:                status,
 		sandboxDetail:                detail,
-		configWarnings:               projectContextConfigWarnings(cfg),
+		configWarnings:               config.ProjectContextWarnings(cfg),
 		providerFactory:              providerFactory,
 		httpClient:                   httpClient,
 		registry:                     registry,

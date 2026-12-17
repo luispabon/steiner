@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"runtime"
 	"sort"
 	"strings"
 	"sync"
@@ -404,7 +405,7 @@ func buildInteractiveApp(cmd *cobra.Command, flags *cliFlags, rt cliRuntime, ses
 		SteerQueue:          sess.ActiveRunController().SteerQueue(),
 		SandboxStatus:       rt.sandboxStatus,
 		SandboxDetail:       rt.sandboxDetail,
-		SandboxActiveNotice: activeSandboxNotice(rt.cfg, rt.sandboxStatus),
+		SandboxActiveNotice: sandbox.ActiveNotice(runtime.GOOS, rt.cfg.Permissions.Docker),
 		SandboxDisabledBy:   rt.cfg.Sandbox.DisabledBy,
 		ConfigWarnings:      rt.configWarnings,
 		DevLogWarnings:      excludePatternDevLogWarnings(rt.cfg.Paths.ExcludePatterns),

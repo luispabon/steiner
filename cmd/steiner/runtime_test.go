@@ -176,7 +176,7 @@ func TestBuildInteractiveAppSeedsConfigWarnings(t *testing.T) {
 		registry:       tool.NewRegistry(),
 		workDir:        t.TempDir(),
 		homeDir:        t.TempDir(),
-		configWarnings: projectContextConfigWarnings(config.Config{ProjectContext: config.ProjectContextConfig{MaxTokens: 64}}),
+		configWarnings: config.ProjectContextWarnings(config.Config{ProjectContext: config.ProjectContextConfig{MaxTokens: 64}}),
 	}
 
 	cmd := &cobra.Command{}

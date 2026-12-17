@@ -7,7 +7,6 @@ import (
 	"log/slog"
 	"path/filepath"
 	"runtime"
-	"strings"
 	"time"
 
 	"github.com/luispabon/steiner/internal/config"
@@ -15,35 +14,6 @@ import (
 	"github.com/luispabon/steiner/internal/sandbox"
 	"github.com/luispabon/steiner/internal/tool/builtin"
 )
-
-// cacheCleanupDetail renders the completed cache cleanup line. Removed files
-// carry their freed bytes; removed sandbox tmp directories are reported
-// separately because their size is unknown. With nothing removed it names the
-// host-cache skip or reports "up to date".
-func cacheCleanupDetail(removedFiles int, freed int64, removedTmpDirs int, pruneSkipped bool) string {
-	var parts []string
-	if removedFiles > 0 {
-		noun := "files"
-		if removedFiles == 1 {
-			noun = "file"
-		}
-		parts = append(parts, fmt.Sprintf("%d %s, %s freed", removedFiles, noun, formatCacheBytes(freed)))
-	}
-	if removedTmpDirs > 0 {
-		noun := "tmp dirs"
-		if removedTmpDirs == 1 {
-			noun = "tmp dir"
-		}
-		parts = append(parts, fmt.Sprintf("%d %s removed", removedTmpDirs, noun))
-	}
-	if len(parts) > 0 {
-		return strings.Join(parts, ", ")
-	}
-	if pruneSkipped {
-		return "host cache bound"
-	}
-	return "up to date"
-}
 
 // runSandboxCacheCleanups brackets the two best-effort startup cleanups with
 // the checklist logger and records their results.
@@ -57,24 +27,7 @@ func runSandboxCacheCleanups(sl *startupLogger, projectRoot, parentDir string, b
 		"removed_tmp_dirs", removedTmpDirs,
 		"prune_skipped", pruneSkipped,
 	)
-	sl.step("Clearing caches", cacheCleanupDetail(removedFiles, freed, removedTmpDirs, pruneSkipped))
-}
-
-// formatCacheBytes renders a byte count for the cache cleanup detail line.
-func formatCacheBytes(n int64) string {
-	const (
-		gib = 1 << 30
-		mib = 1 << 20
-		kib = 1 << 10
-	)
-	switch {
-	case n >= gib:
-		return fmt.Sprintf("%.1f GiB", float64(n)/gib)
-	case n >= mib:
-		return fmt.Sprintf("%.1f MiB", float64(n)/mib)
-	default:
-		return fmt.Sprintf("%.1f KiB", float64(n)/kib)
-	}
+	sl.step("Clearing caches", output.FormatCacheCleanupDetail(removedFiles, freed, removedTmpDirs, pruneSkipped))
 }
 
 // sandboxCreateTmpDir creates the session sandbox tmp dir. Tests replace it to
@@ -347,15 +300,6 @@ func emitSandboxEnvWarning(cfg config.Config, status string, events output.Event
 	}
 }
 
-// activeSandboxNotice resolves the notice for a decided status. Only an active
-// sandbox discloses anything, and only on Windows.
-func activeSandboxNotice(cfg config.Config, status string) string {
-	if status != "active" {
-		return ""
-	}
-	return sandbox.ActiveNotice(runtime.GOOS, cfg.Permissions.Docker)
-}
-
 // emitSandboxWarning emits a SandboxStatusEvent when an active sandbox has a
 // notice to disclose, when the sandbox is not active and
 // WarningOnUnsupportedPlatform is enabled, and independently when the sandbox
@@ -398,16 +342,7 @@ func emitSandboxWarning(cfg config.Config, status, detail, activeNotice string, 
 // project_context.max_tokens key is set. The event is advisory only and never
 // carries sandbox status.
 func emitProjectContextDeprecationWarning(cfg config.Config, events output.EventSink) {
-	for _, msg := range projectContextConfigWarnings(cfg) {
+	for _, msg := range config.ProjectContextWarnings(cfg) {
 		events.Emit(output.NewConfigWarningEvent(msg))
 	}
-}
-
-// projectContextConfigWarnings returns the user-facing warnings for deprecated
-// project_context config keys, empty when none apply.
-func projectContextConfigWarnings(cfg config.Config) []string {
-	if cfg.ProjectContext.MaxTokens == 0 {
-		return nil
-	}
-	return []string{"project_context.max_tokens is deprecated; use max_bytes (converted as max_tokens x 4)"}
 }

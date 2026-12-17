@@ -993,39 +993,6 @@ func TestEmitProjectContextDeprecationWarning(t *testing.T) {
 	}
 }
 
-func TestProjectContextConfigWarnings(t *testing.T) {
-	tests := []struct {
-		name string
-		cfg  config.Config
-		want []string
-	}{
-		{
-			name: "max_tokens unset yields no warnings",
-			cfg:  config.Config{},
-			want: nil,
-		},
-		{
-			name: "max_tokens set yields one warning",
-			cfg:  config.Config{ProjectContext: config.ProjectContextConfig{MaxTokens: 64}},
-			want: []string{"project_context.max_tokens is deprecated; use max_bytes (converted as max_tokens x 4)"},
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			got := projectContextConfigWarnings(tt.cfg)
-			if len(got) != len(tt.want) {
-				t.Fatalf("warnings = %v, want %v", got, tt.want)
-			}
-			for i := range tt.want {
-				if got[i] != tt.want[i] {
-					t.Fatalf("warnings = %v, want %v", got, tt.want)
-				}
-			}
-		})
-	}
-}
-
 // TestSelectMCPStderr covers the rule that keeps MCP server subprocess output
 // off the terminal: a log file wins when configured, io.Discard wins in
 // interactive mode with no log file (this must never fall through to

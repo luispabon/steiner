@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"time"
@@ -297,7 +298,7 @@ func runOneshotTask(cmd *cobra.Command, flags *cliFlags, task string) error {
 		SessionStore:        rt.sessionStore,
 		SandboxStatus:       rt.sandboxStatus,
 		SandboxDetail:       rt.sandboxDetail,
-		SandboxActiveNotice: activeSandboxNotice(rt.cfg, rt.sandboxStatus),
+		SandboxActiveNotice: sandbox.ActiveNotice(runtime.GOOS, rt.cfg.Permissions.Docker),
 		RunnerFactory: phaseRunnerFactory{
 			sandboxStatus: rt.sandboxStatus,
 			sandboxDetail: detail,
@@ -358,7 +359,7 @@ func runOneshotResume(cmd *cobra.Command, flags *cliFlags, resumeID string) erro
 		SessionStore:        rt.sessionStore,
 		SandboxStatus:       rt.sandboxStatus,
 		SandboxDetail:       rt.sandboxDetail,
-		SandboxActiveNotice: activeSandboxNotice(rt.cfg, rt.sandboxStatus),
+		SandboxActiveNotice: sandbox.ActiveNotice(runtime.GOOS, rt.cfg.Permissions.Docker),
 		RunnerFactory: phaseRunnerFactory{
 			sandboxStatus: rt.sandboxStatus,
 			sandboxDetail: detail,
