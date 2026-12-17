@@ -138,6 +138,9 @@ func TestCommitNoLeftoverTempFiles(t *testing.T) {
 		}
 	})
 
+	if runtime.GOOS == "windows" {
+		t.Skip("directory permissions are not enforced on windows")
+	}
 	if os.Geteuid() == 0 {
 		t.Skip("test requires non-root")
 	}
