@@ -226,18 +226,147 @@ func runtimeLogDetail(cfg config.Config, flags *cliFlags) string {
 	return logDetail
 }
 
+// runtimePrepared holds the paths, configuration, HTTP client and model
+// catalog state prepared before any runtime resource is opened.
+type runtimePrepared struct {
+	cfg                   config.Config
+	projectRoot           string
+	workDir               string
+	extraRoots            []string
+	toolEnvOptions        []func(*builtin.Env)
+	buildOptions          runtimeBuildOptions
+	httpClient            *http.Client
+	modelCatalog          *modelcatalog.Service
+	modelCatalogEndpoints []modelcatalog.Endpoint
+	modelPopularity       *modelcatalog.Store
+	modelResolver         *provider.Resolver
+}
+
+// runtimeEngine holds the constructed runtime engine resources.
+type runtimeEngine struct {
+	registry          *tool.Registry
+	envOptions        []func(*builtin.Env)
+	delegationRuntime *interactive.DelegationRuntime
+	providerFactory   func(provider.ResolvedModel, string) (provider.Provider, error)
+	quotaService      *quota.Service
+	claudeSubPool     *provider.ClaudeSubscriptionPool
+	homeDir           string
+	skillBundledFS    fs.FS
+	skillNames        []string
+	skillSources      map[string]string
+	skillDescriptions map[string]string
+	sandbox           *sandbox.Sandbox
+	sandboxStatus     string
+	sandboxDetail     string
+}
+
+// runtimeServers holds the optional MCP and LSP managers connected after the
+// sandbox exists.
+type runtimeServers struct {
+	mcpManager *mcp.Manager
+	mcpState   *mcpStateProducer
+	lspManager *lsp.Manager
+}
+
+// runtimeAssembly carries the completed runtime pieces into the final
+// cliRuntime literal.
+type runtimeAssembly struct {
+	cmd                *cobra.Command
+	flags              *cliFlags
+	options            runtimeOptions
+	prepared           runtimePrepared
+	runtime            cliRuntime
+	engine             runtimeEngine
+	servers            runtimeServers
+	historyWriter      *history.Writer
+	sessionStore       *session.Store
+	sharedInput        *bufio.Reader
+	approvalInput      *bufio.Reader
+	usageRecorder      *usagestats.Recorder
+	imageStore         *agent.ImageStore
+	visionCapabilities *agent.VisionCapabilities
+}
+
 func buildRuntimeCore(ctx context.Context, cmd *cobra.Command, flags *cliFlags, options runtimeOptions, buildOptions runtimeBuildOptions) (cliRuntime, error) {
+	prepared, err := prepareRuntimeConfig(ctx, cmd, flags, options, buildOptions)
+	if err != nil {
+		return cliRuntime{}, err
+	}
+	var rt cliRuntime
+	if err := attachRuntimeObservability(&rt, cmd, flags, prepared.cfg, options); err != nil {
+		return cliRuntime{}, err
+	}
+	engine, err := buildRuntimeEngine(ctx, &rt, &prepared, flags)
+	if err != nil {
+		closeRuntime(&rt)
+		return cliRuntime{}, err
+	}
+	servers, err := connectRuntimeServers(ctx, &prepared, flags, &rt, engine.sandbox)
+	if err != nil {
+		closeRuntime(&rt)
+		return cliRuntime{}, err
+	}
+
+	// Rebuild registry with sandbox, MCP and LSP tools now that workDir and homeDir are known.
+	if engine.sandbox != nil || servers.mcpManager != nil || servers.lspManager != nil {
+		engine.registry = buildRuntimeRegistryWithSandbox(prepared.cfg, prepared.workDir, engine.sandbox, servers.mcpManager, servers.lspManager, engine.delegationRuntime.Supervisor, engine.envOptions)
+	}
+	historyWriter, sessionStore, err := buildRuntimeSessionStores(engine.homeDir)
+	if err != nil {
+		closeRuntime(&rt)
+		return cliRuntime{}, err
+	}
+	sharedInput, approvalInput, approvalClose := buildRuntimeInputs(cmd.InOrStdin())
+	rt.closeFn = joinClosers(rt.closeFn, approvalClose)
+
+	// Pricing shares the resolver's models.dev index, so no extra fetch runs.
+	// ModelPrice never starts a load on the recording goroutine, so warm the
+	// index in the background, then cancel and join an in-flight warm-up at
+	// shutdown so it cannot touch the cache directory after teardown.
+	warmCtx, stopWarm := context.WithCancel(ctx)
+	warmDone := warmModelsDevIndex(prepared.modelResolver, warmCtx)
+	rt.closeFn = joinClosers(rt.closeFn, func() error {
+		stopWarm()
+		<-warmDone
+		return nil
+	})
+	usageRecorder := usagestats.New(nil)
+	usageRecorder.SetPricer(usagestats.NewModelPricer(prepared.modelResolver.ModelPrice))
+	imageStore := agent.NewImageStore(filepath.Join(prepared.workDir, ".steiner", "tmp", "images"))
+	visionCapabilities := agent.NewVisionCapabilities(false)
+	delegation.SeedConfiguredVision(prepared.cfg.Models.Definitions, visionCapabilities)
+	delegation.SyncVisionRouteAvailability(prepared.cfg, imageStore, visionCapabilities)
+
+	return assembleCLIRuntime(runtimeAssembly{
+		cmd:                cmd,
+		flags:              flags,
+		options:            options,
+		prepared:           prepared,
+		runtime:            rt,
+		engine:             engine,
+		servers:            servers,
+		historyWriter:      historyWriter,
+		sessionStore:       sessionStore,
+		sharedInput:        sharedInput,
+		approvalInput:      approvalInput,
+		usageRecorder:      usageRecorder,
+		imageStore:         imageStore,
+		visionCapabilities: visionCapabilities,
+	}), nil
+}
+
+func prepareRuntimeConfig(ctx context.Context, cmd *cobra.Command, flags *cliFlags, options runtimeOptions, buildOptions runtimeBuildOptions) (runtimePrepared, error) {
 	buildOptions.ctx = ctx
 	projectRoot, workDir, err := resolveRuntimeRoots(options.ProjectRoot, options.WorkDir)
 	if err != nil {
-		return cliRuntime{}, err
+		return runtimePrepared{}, err
 	}
 	extraRoots := slices.Clone(options.ExtraRoots)
 	toolEnvOptions := slices.Clone(options.ToolEnvOptions)
 	buildOptions.ExtraRoots = slices.Clone(extraRoots)
 	sl := flags.startupLog
 	if err := session.EnsureSteinerProjectDir(projectRoot); err != nil {
-		return cliRuntime{}, err
+		return runtimePrepared{}, err
 	}
 	// Best-effort: a failed prune must not block startup, and there is no
 	// event sink yet at this point in composition to report it through.
@@ -252,12 +381,12 @@ func buildRuntimeCore(ctx context.Context, cmd *cobra.Command, flags *cliFlags, 
 	}()
 	cfg, err := loadCLIConfigWithTrustOverride(cmd, flags, runtimeConfigOverrides(flags, options.ModelAlias), options.ConfigTrust, projectRoot)
 	if err != nil {
-		return cliRuntime{}, err
+		return runtimePrepared{}, err
 	}
 	cfg = mergeRuntimeMCPServers(cfg, options.ExtraMCPServers, options.mcpNoticeWriter(cmd))
 	sl.step("Loading configuration", trustSourceDetail(flags))
 	if err := preflightRuntimeModels(cfg, flags.modelRequirement); err != nil {
-		return cliRuntime{}, err
+		return runtimePrepared{}, err
 	}
 	sl.step("Checking model configuration", orchestratorModelRef(cfg))
 	httpClient := runtimeHTTPClient()
@@ -266,42 +395,64 @@ func buildRuntimeCore(ctx context.Context, cmd *cobra.Command, flags *cliFlags, 
 		HTTPClient: httpClient,
 		Catalog:    newCatalogMetadataAdapter(modelCatalog, &cfg),
 	})
-	var rt cliRuntime
+	return runtimePrepared{
+		cfg:                   cfg,
+		projectRoot:           projectRoot,
+		workDir:               workDir,
+		extraRoots:            extraRoots,
+		toolEnvOptions:        toolEnvOptions,
+		buildOptions:          buildOptions,
+		httpClient:            httpClient,
+		modelCatalog:          modelCatalog,
+		modelCatalogEndpoints: modelCatalogEndpoints,
+		modelPopularity:       modelPopularity,
+		modelResolver:         modelResolver,
+	}, nil
+}
+
+func attachRuntimeObservability(rt *cliRuntime, cmd *cobra.Command, flags *cliFlags, cfg config.Config, options runtimeOptions) error {
 	events, closeFn, err := buildRuntimeEventSink(cfg, cmd, flags, options.Events, options.ConfigureGlobalLogger)
 	if err != nil {
-		return cliRuntime{}, err
+		return err
 	}
 	// Flush now while the configured slog writer is open: a later build error
 	// closes it through closeRuntime, before the deferred flush would run.
 	flushDialogWarnings(flags)
 	rt.events = events
 	rt.closeFn = closeFn
+	sl := flags.startupLog
 	sl.step("Logging", runtimeLogDetail(cfg, flags))
 	if flags.trustResolved {
 		slog.Info("project trust", "root", flags.projectRoot, "source", flags.trustSource)
 	}
 	diagnosticsWriter, err := buildRuntimeDiagnostics(cfg)
 	if err != nil {
-		closeRuntime(&rt)
-		return cliRuntime{}, err
+		closeRuntime(rt)
+		return err
 	}
 	rt.diagnostics = diagnosticsWriter
 	delegationLogger, err := buildDelegationLogger(cfg, flags, diagnosticsWriter)
 	if err != nil {
-		closeRuntime(&rt)
-		return cliRuntime{}, err
+		closeRuntime(rt)
+		return err
 	}
 	rt.delegationLogger = delegationLogger
 	streamErrorLog, err := buildStreamErrorLogger(cfg, flags, diagnosticsWriter)
 	if err != nil {
-		closeRuntime(&rt)
-		return cliRuntime{}, fmt.Errorf("build stream error logger: %w", err)
+		closeRuntime(rt)
+		return fmt.Errorf("build stream error logger: %w", err)
 	}
 	rt.streamErrorLog = streamErrorLog
-	compactionLogFile := runtimeCompactionLogFile(cfg, flags)
+	rt.compactionLogFile = runtimeCompactionLogFile(cfg, flags)
+	return nil
+}
+
+func buildRuntimeEngine(ctx context.Context, rt *cliRuntime, prepared *runtimePrepared, flags *cliFlags) (runtimeEngine, error) {
+	cfg := prepared.cfg
 	delegationRuntime := newDelegationRuntime(cfg)
-	envOptions := runtimeToolEnvOptions(extraRoots, toolEnvOptions)
-	workDir, registry := buildRuntimeRegistry(cfg, nil, workDir, delegationRuntime.Supervisor, envOptions)
+	envOptions := runtimeToolEnvOptions(prepared.extraRoots, prepared.toolEnvOptions)
+	workDir, registry := buildRuntimeRegistry(cfg, nil, prepared.workDir, delegationRuntime.Supervisor, envOptions)
+	prepared.workDir = workDir
 	quotaService := buildRuntimeQuotaService()
 	claudeSubPool := newClaudeSubscriptionPool(provider.ClaudeSubscriptionPoolOptions{
 		ToolOutputMaxBytes: cfg.Limits.ToolOutputMaxBytes,
@@ -310,168 +461,154 @@ func buildRuntimeCore(ctx context.Context, cmd *cobra.Command, flags *cliFlags, 
 	})
 	rt.claudeSubPool = claudeSubPool
 	rt.quotaService = quotaService
-	providerFactory := buildRuntimeProviderFactory(httpClient, streamErrorLog, claudeSubPool, quotaService)
-	homeDir, skillBundledFS, skillNames, skillSources, skillDescriptions, err := discoverRuntimeSkills(ctx, projectRoot)
+	providerFactory := buildRuntimeProviderFactory(prepared.httpClient, rt.streamErrorLog, claudeSubPool, quotaService)
+	homeDir, skillBundledFS, skillNames, skillSources, skillDescriptions, err := discoverRuntimeSkills(ctx, prepared.projectRoot)
 	if err != nil {
-		closeRuntime(&rt)
-		return cliRuntime{}, err
+		return runtimeEngine{}, err
 	}
-	sl.step("Discovering skills", fmt.Sprintf("%d found", len(skillNames)))
-	sb, status, detail, err := buildRuntimeSandbox(&cfg, projectRoot, workDir, homeDir, sl, buildOptions)
+	flags.startupLog.step("Discovering skills", fmt.Sprintf("%d found", len(skillNames)))
+	sb, status, detail, err := buildRuntimeSandbox(&prepared.cfg, prepared.projectRoot, workDir, homeDir, flags.startupLog, prepared.buildOptions)
 	if err != nil {
-		closeRuntime(&rt)
-		return cliRuntime{}, err
+		return runtimeEngine{}, err
 	}
-	status, detail, err = applySandboxBuildOptions(sb, status, detail, buildOptions)
+	status, detail, err = applySandboxBuildOptions(sb, status, detail, prepared.buildOptions)
 	if err != nil {
-		closeRuntime(&rt)
-		return cliRuntime{}, err
+		return runtimeEngine{}, err
 	}
 	rt.sandbox = sb
-	sl.step("Sandbox", status)
-	wireSandboxTmpWarning(sb, events)
+	flags.startupLog.step("Sandbox", status)
+	wireSandboxTmpWarning(sb, rt.events)
 
-	if !buildOptions.SandboxWarning {
+	if !prepared.buildOptions.SandboxWarning {
 		if flags.modelRequirement == requireOneshotModels {
-			emitSandboxEnvWarning(cfg, status, events)
+			emitSandboxEnvWarning(prepared.cfg, status, rt.events)
 		} else {
-			emitSandboxWarning(cfg, status, detail, sandbox.ActiveStatusNotice(runtime.GOOS, cfg.Permissions.Docker, status), events)
+			emitSandboxWarning(prepared.cfg, status, detail, sandbox.ActiveStatusNotice(runtime.GOOS, prepared.cfg.Permissions.Docker, status), rt.events)
 		}
 	}
-	emitProjectContextDeprecationWarning(cfg, events)
+	emitProjectContextDeprecationWarning(prepared.cfg, rt.events)
 
+	return runtimeEngine{
+		registry:          registry,
+		envOptions:        envOptions,
+		delegationRuntime: delegationRuntime,
+		providerFactory:   providerFactory,
+		quotaService:      quotaService,
+		claudeSubPool:     claudeSubPool,
+		homeDir:           homeDir,
+		skillBundledFS:    skillBundledFS,
+		skillNames:        skillNames,
+		skillSources:      skillSources,
+		skillDescriptions: skillDescriptions,
+		sandbox:           sb,
+		sandboxStatus:     status,
+		sandboxDetail:     detail,
+	}, nil
+}
+
+func connectRuntimeServers(ctx context.Context, prepared *runtimePrepared, flags *cliFlags, rt *cliRuntime, sb *sandbox.Sandbox) (runtimeServers, error) {
+	cfg := prepared.cfg
+	var servers runtimeServers
 	// Connect MCP servers after the sandbox exists (so server commands can be
 	// wrapped) and before the registry is rebuilt (so MCP tools register).
 	// Failures are reported and skipped; Connect never returns an error for a
 	// server failure. Non-interactive commands block until every server
 	// resolves; interactive (asyncMCP) returns immediately so the TUI paints
 	// while servers connect and the session runner waits before the first turn.
-	var mcpMgr *mcp.Manager
-	var mcpState *mcpStateProducer
-	if cfg.MCP.Enabled && (flags.modelRequirement != requireOneshotModels || buildOptions.SandboxScope != nil) {
+	if cfg.MCP.Enabled && (flags.modelRequirement != requireOneshotModels || prepared.buildOptions.SandboxScope != nil) {
 		mcpServerLogPath := mcp.ServerLogPath(runtimeLogFile(cfg, flags))
 		mcpServerLogWriter, err := buildMCPServerLogWriter(mcpServerLogPath)
 		if err != nil {
-			closeRuntime(&rt)
-			return cliRuntime{}, err
+			return runtimeServers{}, err
 		}
-		closeFn = joinClosers(closeFn, mcpServerLogWriter.Close)
-		rt.closeFn = closeFn
+		rt.closeFn = joinClosers(rt.closeFn, mcpServerLogWriter.Close)
 
 		mcpStderr := selectServerStderr(mcpServerLogPath, flags.asyncMCP, mcpServerLogWriter)
-		mcpMgr, mcpState = connectRuntimeMCP(ctx, cfg, sb, flags.asyncMCP, events, mcpStderr)
+		mcpMgr, mcpState := connectRuntimeMCP(ctx, cfg, sb, flags.asyncMCP, rt.events, mcpStderr)
 		rt.mcpManager = mcpMgr
-		sl.step("Connecting MCP servers", mcpStartupDetail(cfg, flags.asyncMCP))
+		rt.mcpState = mcpState
+		servers.mcpManager = mcpMgr
+		servers.mcpState = mcpState
+		flags.startupLog.step("Connecting MCP servers", mcpStartupDetail(cfg, flags.asyncMCP))
 	}
 
 	// Construct LSP manager when enabled. Unlike MCP, servers start lazily on
 	// first tool call, so this never blocks startup.
-	var lspMgr *lsp.Manager
 	if cfg.LSP.Enabled {
 		lspServerLogPath := lsp.ServerLogPath(runtimeLogFile(cfg, flags))
 		lspServerLogWriter, err := buildLSPServerLogWriter(lspServerLogPath)
 		if err != nil {
-			closeRuntime(&rt)
-			return cliRuntime{}, err
+			return runtimeServers{}, err
 		}
-		closeFn = joinClosers(closeFn, lspServerLogWriter.Close)
-		rt.closeFn = closeFn
+		rt.closeFn = joinClosers(rt.closeFn, lspServerLogWriter.Close)
 
 		lspStderr := selectServerStderr(lspServerLogPath, flags.asyncMCP, lspServerLogWriter)
-		lspMgr = connectRuntimeLSP(cfg, sb, workDir, events, lspStderr)
+		lspMgr := connectRuntimeLSP(cfg, sb, prepared.workDir, rt.events, lspStderr)
 		rt.lspManager = lspMgr
-		sl.step("LSP servers", lspStartupDetail(cfg))
+		servers.lspManager = lspMgr
+		flags.startupLog.step("LSP servers", lspStartupDetail(cfg))
 	}
+	return servers, nil
+}
 
-	// Rebuild registry with sandbox, MCP and LSP tools now that workDir and homeDir are known.
-	if sb != nil || mcpMgr != nil || lspMgr != nil {
-		registry = buildRuntimeRegistryWithSandbox(cfg, workDir, sb, mcpMgr, lspMgr, delegationRuntime.Supervisor, envOptions)
-	}
-	historyWriter, sessionStore, err := buildRuntimeSessionStores(homeDir)
-	if err != nil {
-		closeRuntime(&rt)
-		return cliRuntime{}, err
-	}
-	sharedInput, approvalInput, approvalClose := buildRuntimeInputs(cmd.InOrStdin())
-	closeFn = joinClosers(closeFn, approvalClose)
-	rt.closeFn = closeFn
-
-	// Pricing shares the resolver's models.dev index, so no extra fetch runs.
-	// ModelPrice never starts a load on the recording goroutine, so warm the
-	// index in the background, then cancel and join an in-flight warm-up at
-	// shutdown so it cannot touch the cache directory after teardown.
-	warmCtx, stopWarm := context.WithCancel(ctx)
-	warmDone := warmModelsDevIndex(modelResolver, warmCtx)
-	closeFn = joinClosers(closeFn, func() error {
-		stopWarm()
-		<-warmDone
-		return nil
-	})
-	rt.closeFn = closeFn
-	usageRecorder := usagestats.New(nil)
-	usageRecorder.SetPricer(usagestats.NewModelPricer(modelResolver.ModelPrice))
-	imageStore := agent.NewImageStore(filepath.Join(workDir, ".steiner", "tmp", "images"))
-	visionCapabilities := agent.NewVisionCapabilities(false)
-	delegation.SeedConfiguredVision(cfg.Models.Definitions, visionCapabilities)
-	delegation.SyncVisionRouteAvailability(cfg, imageStore, visionCapabilities)
-
+func assembleCLIRuntime(a runtimeAssembly) cliRuntime {
 	return cliRuntime{
-		cfg:                          cfg,
-		sandboxStatus:                status,
-		sandboxDetail:                detail,
-		configWarnings:               config.ProjectContextWarnings(cfg),
-		providerFactory:              providerFactory,
-		httpClient:                   httpClient,
-		registry:                     registry,
-		toolNames:                    registry.Names(),
-		skillNames:                   skillNames,
-		skillSources:                 skillSources,
-		skillDescriptions:            skillDescriptions,
-		skillBundledFS:               skillBundledFS,
-		projectRoot:                  projectRoot,
-		workDir:                      workDir,
-		extraRoots:                   slices.Clone(extraRoots),
-		toolEnvOptions:               slices.Clone(toolEnvOptions),
-		threadID:                     options.ThreadID,
-		resumeSessionID:              options.ResumeSessionID,
-		skipRunSignals:               !options.HandleRunSignals,
-		skipGlobalResume:             !options.NoteGlobalResume,
-		homeDir:                      homeDir,
-		sandbox:                      sb,
-		mcpManager:                   mcpMgr,
-		mcpState:                     mcpState,
-		lspManager:                   lspMgr,
-		stdin:                        cmd.InOrStdin(),
-		human:                        output.NewStream(cmd.OutOrStdout()),
-		status:                       output.NewStream(cmd.ErrOrStderr()),
-		events:                       events,
-		sharedInput:                  sharedInput,
-		approvalIn:                   approvalInput,
-		closeFn:                      closeFn,
-		historyWriter:                historyWriter,
-		sessionStore:                 sessionStore,
-		delegationLogger:             delegationLogger,
-		streamErrorLog:               streamErrorLog,
-		claudeSubPool:                claudeSubPool,
-		quotaService:                 quotaService,
-		diagnostics:                  diagnosticsWriter,
-		delegationSessionStore:       delegationRuntime.SessionStore,
-		delegationCacheKeyStore:      delegationRuntime.CacheKeyStore,
-		delegationActiveController:   delegationRuntime.ActiveController,
-		delegationSupervisor:         delegationRuntime.Supervisor,
-		delegationAdvisorBudgetStore: delegationRuntime.AdvisorBudgetStore,
+		cfg:                          a.prepared.cfg,
+		sandboxStatus:                a.engine.sandboxStatus,
+		sandboxDetail:                a.engine.sandboxDetail,
+		configWarnings:               config.ProjectContextWarnings(a.prepared.cfg),
+		providerFactory:              a.engine.providerFactory,
+		httpClient:                   a.prepared.httpClient,
+		registry:                     a.engine.registry,
+		toolNames:                    a.engine.registry.Names(),
+		skillNames:                   a.engine.skillNames,
+		skillSources:                 a.engine.skillSources,
+		skillDescriptions:            a.engine.skillDescriptions,
+		skillBundledFS:               a.engine.skillBundledFS,
+		projectRoot:                  a.prepared.projectRoot,
+		workDir:                      a.prepared.workDir,
+		extraRoots:                   slices.Clone(a.prepared.extraRoots),
+		toolEnvOptions:               slices.Clone(a.prepared.toolEnvOptions),
+		threadID:                     a.options.ThreadID,
+		resumeSessionID:              a.options.ResumeSessionID,
+		skipRunSignals:               !a.options.HandleRunSignals,
+		skipGlobalResume:             !a.options.NoteGlobalResume,
+		homeDir:                      a.engine.homeDir,
+		sandbox:                      a.engine.sandbox,
+		mcpManager:                   a.servers.mcpManager,
+		mcpState:                     a.servers.mcpState,
+		lspManager:                   a.servers.lspManager,
+		stdin:                        a.cmd.InOrStdin(),
+		human:                        output.NewStream(a.cmd.OutOrStdout()),
+		status:                       output.NewStream(a.cmd.ErrOrStderr()),
+		events:                       a.runtime.events,
+		sharedInput:                  a.sharedInput,
+		approvalIn:                   a.approvalInput,
+		closeFn:                      a.runtime.closeFn,
+		historyWriter:                a.historyWriter,
+		sessionStore:                 a.sessionStore,
+		delegationLogger:             a.runtime.delegationLogger,
+		streamErrorLog:               a.runtime.streamErrorLog,
+		claudeSubPool:                a.engine.claudeSubPool,
+		quotaService:                 a.engine.quotaService,
+		diagnostics:                  a.runtime.diagnostics,
+		delegationSessionStore:       a.engine.delegationRuntime.SessionStore,
+		delegationCacheKeyStore:      a.engine.delegationRuntime.CacheKeyStore,
+		delegationActiveController:   a.engine.delegationRuntime.ActiveController,
+		delegationSupervisor:         a.engine.delegationRuntime.Supervisor,
+		delegationAdvisorBudgetStore: a.engine.delegationRuntime.AdvisorBudgetStore,
 		advisorState:                 advisor.NewSharedState(),
-		compactionLogFile:            compactionLogFile,
-		usageRecorder:                usageRecorder,
-		imageStore:                   imageStore,
-		visionCapabilities:           visionCapabilities,
-		modelCatalog:                 modelCatalog,
-		modelCatalogEndpoints:        modelCatalogEndpoints,
-		modelPopularity:              modelPopularity,
-		modelResolver:                modelResolver,
-		modelEntriesUpdates:          make(chan []tui.ModelEntry, max(1, len(modelCatalogEndpoints))),
-		startupModelSource:           selectionModelSource(cfg, flags),
-	}, nil
+		compactionLogFile:            a.runtime.compactionLogFile,
+		usageRecorder:                a.usageRecorder,
+		imageStore:                   a.imageStore,
+		visionCapabilities:           a.visionCapabilities,
+		modelCatalog:                 a.prepared.modelCatalog,
+		modelCatalogEndpoints:        a.prepared.modelCatalogEndpoints,
+		modelPopularity:              a.prepared.modelPopularity,
+		modelResolver:                a.prepared.modelResolver,
+		modelEntriesUpdates:          make(chan []tui.ModelEntry, max(1, len(a.prepared.modelCatalogEndpoints))),
+		startupModelSource:           selectionModelSource(a.prepared.cfg, a.flags),
+	}
 }
 
 // newClaudeSubscriptionPool builds the claude_subscription pool. Tests replace
