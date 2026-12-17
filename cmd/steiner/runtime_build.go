@@ -288,6 +288,10 @@ type runtimeAssembly struct {
 }
 
 func buildRuntimeCore(ctx context.Context, cmd *cobra.Command, flags *cliFlags, options runtimeOptions, buildOptions runtimeBuildOptions) (cliRuntime, error) {
+	defer func() {
+		flags.deferTrustWarnings = false
+		flushDialogWarnings(flags)
+	}()
 	prepared, err := prepareRuntimeConfig(ctx, cmd, flags, options, buildOptions)
 	if err != nil {
 		return cliRuntime{}, err
@@ -373,12 +377,8 @@ func prepareRuntimeConfig(ctx context.Context, cmd *cobra.Command, flags *cliFla
 	_, _ = pruneRuntimeArtifacts(projectRoot, workDir)
 	sl.step("Preparing project directory", projectRoot)
 	// Trust-flow dialog warnings wait for the runtime logger; an early error
-	// return still flushes them through the deferred call.
+	// return still flushes them through buildRuntimeCore's deferred call.
 	flags.deferTrustWarnings = true
-	defer func() {
-		flags.deferTrustWarnings = false
-		flushDialogWarnings(flags)
-	}()
 	cfg, err := loadCLIConfigWithTrustOverride(cmd, flags, runtimeConfigOverrides(flags, options.ModelAlias), options.ConfigTrust, projectRoot)
 	if err != nil {
 		return runtimePrepared{}, err
