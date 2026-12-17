@@ -205,31 +205,51 @@ func TestEnsurePlanModeDirs_CreatesNormalDirs(t *testing.T) {
 }
 
 func TestEnsurePlanModeDir_HandlesEEXISTWithoutWarning(t *testing.T) {
-	tests := []struct {
-		name  string
-		mkdir func(string, fs.FileMode) error
-		want  bool
+	// Each race leaves a winner at path. Both the bare fs.ErrExist sentinel and
+	// the real *fs.PathError os.Mkdir returns are exercised, so the errors.Is
+	// check sees the production error shape.
+	races := []struct {
+		name   string
+		occupy func(t *testing.T, path string)
+		want   bool
 	}{
 		{
 			name: "directory wins race",
-			mkdir: func(path string, mode fs.FileMode) error {
-				if err := os.Mkdir(path, mode); err != nil {
-					return err
+			occupy: func(t *testing.T, path string) {
+				t.Helper()
+				if err := os.Mkdir(path, 0o755); err != nil {
+					t.Fatalf("mkdir race winner: %v", err)
 				}
-				return fs.ErrExist
 			},
 			want: true,
 		},
 		{
 			name: "non-directory wins race",
-			mkdir: func(path string, _ fs.FileMode) error {
+			occupy: func(t *testing.T, path string) {
+				t.Helper()
 				if err := os.WriteFile(path, nil, 0o644); err != nil {
-					return err
+					t.Fatalf("write race winner: %v", err)
 				}
-				return fs.ErrExist
+			},
+			// Silence matches the top-level Lstat path, which also returns
+			// false without warning for a non-directory leaf.
+			want: false,
+		},
+		{
+			name: "symlink wins race",
+			occupy: func(t *testing.T, path string) {
+				t.Helper()
+				mustSymlink(t, t.TempDir(), path)
 			},
 			want: false,
 		},
+	}
+	errorShapes := []struct {
+		name    string
+		wrapped bool
+	}{
+		{name: "bare sentinel"},
+		{name: "wrapped mkdir error", wrapped: true},
 	}
 
 	var logs bytes.Buffer
@@ -237,17 +257,30 @@ func TestEnsurePlanModeDir_HandlesEEXISTWithoutWarning(t *testing.T) {
 	slog.SetDefault(slog.New(slog.NewJSONHandler(&logs, nil)))
 	t.Cleanup(func() { slog.SetDefault(previous) })
 
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			logs.Reset()
-			path := filepath.Join(t.TempDir(), ".steiner")
-			if got := ensurePlanModeDir(path, tc.mkdir); got != tc.want {
-				t.Errorf("ensurePlanModeDir = %v, want %v", got, tc.want)
-			}
-			if logs.Len() != 0 {
-				t.Errorf("logs = %v, want no warning for an EEXIST race", decodeSlogRecords(t, &logs))
-			}
-		})
+	for _, race := range races {
+		for _, shape := range errorShapes {
+			t.Run(race.name+"/"+shape.name, func(t *testing.T) {
+				logs.Reset()
+				path := filepath.Join(t.TempDir(), ".steiner")
+				race.occupy(t, path)
+				mkdir := func(string, fs.FileMode) error { return fs.ErrExist }
+				if shape.wrapped {
+					mkdir = func(path string, mode fs.FileMode) error {
+						err := os.Mkdir(path, mode)
+						if !errors.Is(err, fs.ErrExist) {
+							t.Fatalf("mkdir over race winner: err = %v, want error wrapping fs.ErrExist", err)
+						}
+						return err
+					}
+				}
+				if got := ensurePlanModeDir(path, mkdir); got != race.want {
+					t.Errorf("ensurePlanModeDir = %v, want %v", got, race.want)
+				}
+				if logs.Len() != 0 {
+					t.Errorf("logs = %v, want no warning for an EEXIST race", decodeSlogRecords(t, &logs))
+				}
+			})
+		}
 	}
 }
 
