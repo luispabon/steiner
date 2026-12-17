@@ -11,6 +11,7 @@ import (
 
 	"github.com/luispabon/steiner/internal/output"
 	"github.com/luispabon/steiner/internal/tool"
+	"github.com/luispabon/steiner/internal/toolpreview"
 )
 
 const testParentSessionID = "parent-session"
@@ -71,8 +72,7 @@ func testAckFinish(batchID, agentID string) output.Event {
 	if err != nil {
 		panic(err)
 	}
-	return output.NewToolCallFinishedEventWithAdmission(1, "sub_agent", "call-1", string(body), nil, output.ToolPreview{},
-		&tool.DelegationAdmission{Status: tool.DelegationAdmissionAccepted, BatchID: batchID, AgentID: agentID})
+	return output.NewToolCallFinishedEventWithAdmission(1, "sub_agent", "call-1", string(body), nil, toolpreview.Preview{}, &tool.DelegationAdmission{Status: tool.DelegationAdmissionAccepted, BatchID: batchID, AgentID: agentID})
 }
 
 func runTracker(t *testing.T, tracker *delegationTracker, events ...output.Event) []subagentUpdate {
@@ -204,7 +204,7 @@ func TestDelegationTrackerSuppressesAsyncAckFinish(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			tracker := testTracker(clientCapabilities{})
-			finished := output.NewToolCallFinishedEventWithAdmission(1, "sub_agent", "call-1", tt.result, nil, output.ToolPreview{}, tt.admission)
+			finished := output.NewToolCallFinishedEventWithAdmission(1, "sub_agent", "call-1", tt.result, nil, toolpreview.Preview{}, tt.admission)
 			if updates := tracker.Handle(finished); len(updates) != 0 {
 				t.Fatalf("Handle(finish) = %+v, want nil", updates)
 			}
@@ -246,8 +246,7 @@ func TestDelegationTrackerAckAfterSettlementCompletesOnce(t *testing.T) {
 	}
 	// The mark belongs to the ack event only: a later finish reusing the call id is not suppressed.
 	tracker.Handle(output.NewToolCallFinishedEventWithAdmission(1, "sub_agent", "call-1", "limit reached",
-		errors.New("limit reached"), output.ToolPreview{},
-		&tool.DelegationAdmission{Status: tool.DelegationAdmissionRejected, BatchID: "batch-2", AgentID: "child-2"}))
+		errors.New("limit reached"), toolpreview.Preview{}, &tool.DelegationAdmission{Status: tool.DelegationAdmissionRejected, BatchID: "batch-2", AgentID: "child-2"}))
 	if tracker.suppressToolFinished("call-1") {
 		t.Error("a later finish reusing call-1 inherited the ack suppression")
 	}

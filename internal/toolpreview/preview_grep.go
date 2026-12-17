@@ -1,4 +1,4 @@
-package output
+package toolpreview
 
 import (
 	"encoding/json"
@@ -6,7 +6,7 @@ import (
 	"strings"
 )
 
-func buildGrepPreview(arguments map[string]any, result string) ToolPreview {
+func buildGrepPreview(arguments map[string]any, result string) Preview {
 	var payload struct {
 		Shown              *int   `json:"shown"`
 		Matches            *int   `json:"matches"`
@@ -30,7 +30,7 @@ func buildGrepPreview(arguments map[string]any, result string) ToolPreview {
 		path = "."
 	}
 
-	var grepFiles []ToolPreviewGrepFile
+	var grepFiles []GrepFile
 	totalMatches := 0
 	if payload.Matches != nil {
 		totalMatches = *payload.Matches
@@ -56,8 +56,8 @@ func buildGrepPreview(arguments map[string]any, result string) ToolPreview {
 		}
 	}
 
-	preview := ToolPreview{
-		Kind:         ToolPreviewKindGrep,
+	preview := Preview{
+		Kind:         KindGrep,
 		Path:         path,
 		Returned:     len(grepFiles),
 		Matches:      matches,
@@ -80,11 +80,11 @@ func buildGrepPreview(arguments map[string]any, result string) ToolPreview {
 // grepScanPreview builds the scan counters of a grep preview. A result without
 // files_searched predates the counters, so it yields nil instead of a zero
 // count that would read as a search over no candidate files.
-func grepScanPreview(filesSearched, skippedBinary, skippedUnreadable, skippedDirectories *int) *ToolPreviewGrepScan {
+func grepScanPreview(filesSearched, skippedBinary, skippedUnreadable, skippedDirectories *int) *GrepScan {
 	if filesSearched == nil {
 		return nil
 	}
-	return &ToolPreviewGrepScan{
+	return &GrepScan{
 		FilesSearched:      *filesSearched,
 		SkippedBinary:      optionalInt(skippedBinary),
 		SkippedUnreadable:  optionalInt(skippedUnreadable),
@@ -99,18 +99,18 @@ func optionalInt(value *int) int {
 	return *value
 }
 
-func previewGrepFiles(output string) []ToolPreviewGrepFile {
+func previewGrepFiles(output string) []GrepFile {
 	lines := splitToolPreviewLines(output)
-	files := make([]ToolPreviewGrepFile, 0, len(lines))
+	files := make([]GrepFile, 0, len(lines))
 	for _, line := range lines {
-		files = append(files, ToolPreviewGrepFile{Path: line})
+		files = append(files, GrepFile{Path: line})
 	}
 	return files
 }
 
-func previewGrepCounts(output string) []ToolPreviewGrepFile {
+func previewGrepCounts(output string) []GrepFile {
 	lines := splitToolPreviewLines(output)
-	files := make([]ToolPreviewGrepFile, 0, len(lines))
+	files := make([]GrepFile, 0, len(lines))
 	for _, line := range lines {
 		path := line
 		count := 0
@@ -120,7 +120,7 @@ func previewGrepCounts(output string) []ToolPreviewGrepFile {
 				count = n
 			}
 		}
-		files = append(files, ToolPreviewGrepFile{Path: path, Count: count})
+		files = append(files, GrepFile{Path: path, Count: count})
 	}
 	return files
 }
@@ -150,21 +150,21 @@ func countLegacyGrepMatchRows(output string) int {
 	return count
 }
 
-func previewGrepContent(output string) []ToolPreviewGrepFile {
+func previewGrepContent(output string) []GrepFile {
 	lines := splitToolPreviewLines(output)
-	var files []ToolPreviewGrepFile
-	var current *ToolPreviewGrepFile
+	var files []GrepFile
+	var current *GrepFile
 	for _, line := range lines {
 		if strings.HasPrefix(line, "## ") {
 			path := strings.TrimSpace(strings.TrimPrefix(line, "## "))
-			files = append(files, ToolPreviewGrepFile{Path: path})
+			files = append(files, GrepFile{Path: path})
 			current = &files[len(files)-1]
 			continue
 		}
 		if current == nil {
 			continue
 		}
-		match := ToolPreviewGrepMatch{}
+		match := GrepMatch{}
 		if idx := strings.Index(line, ": "); idx > 0 {
 			if n, err := strconv.Atoi(strings.TrimSpace(line[:idx])); err == nil {
 				match.LineNumber = n

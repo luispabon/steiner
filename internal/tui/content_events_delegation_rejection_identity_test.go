@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/toolpreview"
 )
 
 func TestDelegationRejectionIdentityKeepsAcceptedCardAndError(t *testing.T) {
@@ -17,7 +18,7 @@ func TestDelegationRejectionIdentityKeepsAcceptedCardAndError(t *testing.T) {
 	b.AppendEvent(output.NewDelegationAcceptedEvent(occ, "accepted-group"))
 	b.AppendEvent(output.NewDelegationStartedEvent(occ, "find files", "", "explore"))
 	const rejection = "provider: current call rejected"
-	b.appendToolCallFinishedEvent(output.NewToolCallFinishedEventWithAdmission(1, "sub_agent", "accepted-call", "", errors.New(rejection), output.ToolPreview{}, &output.DelegationAdmission{Status: "rejected"}))
+	b.appendToolCallFinishedEvent(output.NewToolCallFinishedEventWithAdmission(1, "sub_agent", "accepted-call", "", errors.New(rejection), toolpreview.Preview{}, &output.DelegationAdmission{Status: "rejected"}))
 	if b.activeDelegations["child"].dd != accepted || findDelegationSegment(b.segments, accepted) < 0 {
 		t.Fatal("conflicting rejection removed or replaced accepted card")
 	}
@@ -43,7 +44,7 @@ func TestDelegationRejectionIdentityLateRejectedCallDoesNotStealActiveChild(t *t
 		t.Fatalf("test setup missing active child: locator=%#v roster=%#v", original, originalRoster)
 	}
 	m.applyEvent(output.NewToolCallStartedEvent(1, "follow_up", "rejected-call", map[string]any{"agent_id": "child", "message": "rejected follow-up"}))
-	m.applyEvent(output.NewToolCallFinishedEventWithAdmission(1, "follow_up", "rejected-call", "", errors.New("not admitted"), output.ToolPreview{}, &output.DelegationAdmission{Status: "rejected"}))
+	m.applyEvent(output.NewToolCallFinishedEventWithAdmission(1, "follow_up", "rejected-call", "", errors.New("not admitted"), toolpreview.Preview{}, &output.DelegationAdmission{Status: "rejected"}))
 
 	m.applyEvent(output.NewDelegationStartedEvent(callOcc("rejected-call", "child"), "late rejected task", "", "explore"))
 	got := m.content.activeDelegations["child"]
@@ -83,7 +84,7 @@ func TestDelegationRejectionIdentityAllowsFreshAcceptedFollowUpAfterCompletion(t
 	if fresh == nil || fresh == originalCard {
 		t.Fatalf("fresh follow-up card = %#v, original=%p", fresh, originalCard)
 	}
-	m.applyEvent(output.NewToolCallFinishedEventWithAdmission(1, "follow_up", "fresh-call", "", nil, output.ToolPreview{}, &output.DelegationAdmission{Status: "accepted", AgentID: "child", BatchID: "fresh-batch", Group: "fresh-group"}))
+	m.applyEvent(output.NewToolCallFinishedEventWithAdmission(1, "follow_up", "fresh-call", "", nil, toolpreview.Preview{}, &output.DelegationAdmission{Status: "accepted", AgentID: "child", BatchID: "fresh-batch", Group: "fresh-group"}))
 	m.applyEvent(output.NewDelegationStartedEvent(output.DelegationOccurrence{CallID: "fresh-call", BatchID: "fresh-batch", AgentID: "child"}, "fresh work", "", "explore"))
 
 	if fresh.agentID != "child" || fresh.parentCallID != "fresh-call" || fresh.status != "active" || fresh.acceptedGroup() != "fresh-group" {
@@ -208,7 +209,7 @@ func TestDelegationRejectionIdentityRemapsPendingSurvivors(t *testing.T) {
 		activeAdvisorSegment:    4,
 	}
 
-	b.appendToolCallFinishedEvent(output.NewToolCallFinishedEventWithAdmission(1, "sub_agent", "rejected", "", nil, output.ToolPreview{}, &output.DelegationAdmission{Status: "rejected"}))
+	b.appendToolCallFinishedEvent(output.NewToolCallFinishedEventWithAdmission(1, "sub_agent", "rejected", "", nil, toolpreview.Preview{}, &output.DelegationAdmission{Status: "rejected"}))
 
 	assertSurvivorLocator := func(name string, loc delegationLocator) {
 		t.Helper()

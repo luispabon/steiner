@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/toolpreview"
 	"github.com/luispabon/steiner/internal/tui/theme"
 )
 
@@ -14,14 +14,14 @@ func TestBuildGrepContentLines_MatchCountExcludesContext(t *testing.T) {
 	tc := &toolCallSegment{
 		tool:     "grep",
 		bodyKind: "grep",
-		toolPreview: output.ToolPreview{
+		toolPreview: toolpreview.Preview{
 			Kind:       "grep",
 			OutputMode: "content",
 			Path:       "/tmp",
 			Matches:    2,
 			NextOffset: 3,
-			GrepFiles: []output.ToolPreviewGrepFile{
-				{Path: "a.go", Matches: []output.ToolPreviewGrepMatch{
+			GrepFiles: []toolpreview.GrepFile{
+				{Path: "a.go", Matches: []toolpreview.GrepMatch{
 					{LineNumber: 1, Text: "match one"},
 					{LineNumber: 2, Text: "context"},
 					{LineNumber: 3, Text: "match two"},
@@ -70,7 +70,7 @@ func TestBuildGrepContentLines_EmptyPageAtOffset(t *testing.T) {
 			tc := &toolCallSegment{
 				tool:     "grep",
 				bodyKind: "grep",
-				toolPreview: output.ToolPreview{
+				toolPreview: toolpreview.Preview{
 					Kind:         "grep",
 					OutputMode:   "content",
 					Path:         "/tmp",
@@ -95,13 +95,13 @@ func TestBuildGrepCountLines_MatchCountSumsFileCounts(t *testing.T) {
 	tc := &toolCallSegment{
 		tool:     "grep",
 		bodyKind: "grep",
-		toolPreview: output.ToolPreview{
+		toolPreview: toolpreview.Preview{
 			Kind:       "grep",
 			OutputMode: "count",
 			Path:       "/tmp",
 			Returned:   2,
 			Matches:    8,
-			GrepFiles: []output.ToolPreviewGrepFile{
+			GrepFiles: []toolpreview.GrepFile{
 				{Path: "file1.go", Count: 5},
 				{Path: "file2.go", Count: 3},
 			},

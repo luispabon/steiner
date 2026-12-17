@@ -7,7 +7,7 @@ import (
 
 	"charm.land/lipgloss/v2"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/toolpreview"
 )
 
 const maxDelegationTranscriptRows = 40
@@ -241,10 +241,10 @@ func (b *contentBuffer) renderDelegationToolEntry(entry delegationTranscriptEntr
 	return []string{line}
 }
 
-// wrapStyledDelegationLines sanitizes text with output.SanitizeDisplayText, trims it,
+// wrapStyledDelegationLines sanitizes text with toolpreview.SanitizeDisplayText, trims it,
 // and wraps each line to width with style. Callers pass raw text.
 func (b *contentBuffer) wrapStyledDelegationLines(text string, width int, style lipgloss.Style) []string {
-	text = output.SanitizeDisplayText(text)
+	text = toolpreview.SanitizeDisplayText(text)
 	text = strings.TrimSpace(text)
 	if text == "" {
 		return nil

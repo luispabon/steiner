@@ -8,6 +8,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/toolpreview"
 )
 
 // TestErrorSurfacingScenario feeds one run's error-bearing events through
@@ -40,7 +41,7 @@ func TestErrorSurfacingScenario(t *testing.T) {
 		Message:  "tool \"bash\" panicked: boom\ngoroutine 1 [running]:\nmain.run()",
 	}))
 	for range 6 {
-		feed(output.NewToolCallFinishedEventWithAdmission(1, "sub_agent", "call-sub", "", errors.New("quota exceeded"), output.ToolPreview{}, &output.DelegationAdmission{Status: "rejected", AgentID: "agent-1"}))
+		feed(output.NewToolCallFinishedEventWithAdmission(1, "sub_agent", "call-sub", "", errors.New("quota exceeded"), toolpreview.Preview{}, &output.DelegationAdmission{Status: "rejected", AgentID: "agent-1"}))
 	}
 	feed(output.NewStopReasonEvent(1, "error", errors.New("provider failed")))
 	// A failed run after a stop reason error is suppressed: the stop error is the notice.

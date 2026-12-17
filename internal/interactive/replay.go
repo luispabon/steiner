@@ -10,6 +10,7 @@ import (
 	"github.com/luispabon/steiner/internal/output"
 	"github.com/luispabon/steiner/internal/prompt"
 	"github.com/luispabon/steiner/internal/tool"
+	"github.com/luispabon/steiner/internal/toolpreview"
 )
 
 // delegateToolSet is the set of tool names that emit delegation lifecycle events.
@@ -306,5 +307,5 @@ func (s *Session) replayToolFinished(msg agent.Message) {
 	if err == nil && isDelegateToolCall(msg.Name) {
 		err = delegationResultError(msg.Content)
 	}
-	s.events.Emit(eventWithTimestamp(output.NewToolCallFinishedEventWithAdmission(0, msg.Name, msg.ToolCallID, msg.Content, err, output.ToolPreview{}, admission), msg.Timestamp))
+	s.events.Emit(eventWithTimestamp(output.NewToolCallFinishedEventWithAdmission(0, msg.Name, msg.ToolCallID, msg.Content, err, toolpreview.Preview{}, admission), msg.Timestamp))
 }

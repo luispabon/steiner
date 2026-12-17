@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"strings"
 	"testing"
+
+	"github.com/luispabon/steiner/internal/toolpreview"
 )
 
 // TestPlainRendererSanitizesToolOutput checks that raw controls in tool
@@ -27,7 +29,7 @@ func TestPlainRendererSanitizesToolOutput(t *testing.T) {
 		{
 			name: "replayed tool result",
 			events: []Event{
-				NewToolCallFinishedEventWithAdmission(0, "bash", "call-1", raw, nil, ToolPreview{}, nil),
+				NewToolCallFinishedEventWithAdmission(0, "bash", "call-1", raw, nil, toolpreview.Preview{}, nil),
 			},
 		},
 	}

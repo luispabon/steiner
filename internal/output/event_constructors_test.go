@@ -10,6 +10,7 @@ import (
 
 	"github.com/luispabon/steiner/internal/prompt"
 	"github.com/luispabon/steiner/internal/provider"
+	"github.com/luispabon/steiner/internal/toolpreview"
 )
 
 func TestApprovalEventNoPersistJSON(t *testing.T) {
@@ -95,7 +96,7 @@ func TestApprovalConstructorsMapParams(t *testing.T) {
 
 func TestDelegationAdmissionEventsAndFinishedMetadata(t *testing.T) {
 	admission := &DelegationAdmission{Status: "accepted", BatchID: "b", Group: "g", AgentID: "a", PolicyNotice: true}
-	event := NewToolCallFinishedEventWithAdmission(1, "delegate", "c", "result", nil, ToolPreview{}, admission)
+	event := NewToolCallFinishedEventWithAdmission(1, "delegate", "c", "result", nil, toolpreview.Preview{}, admission)
 	admission.AgentID = "mutated"
 	payload := event.Payload.(ToolCallFinishedEvent)
 	if payload.DelegationAdmission == nil || payload.DelegationAdmission.AgentID != "a" {

@@ -7,6 +7,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/toolpreview"
 )
 
 func TestRejectedToolFinishFlushesLiveAnswerAndThinkingBeforeExactEvidence(t *testing.T) {
@@ -20,7 +21,7 @@ func TestRejectedToolFinishFlushesLiveAnswerAndThinkingBeforeExactEvidence(t *te
 		t.Fatalf("test setup did not leave live answer/thinking stream: streaming=%v buffer=%q segments=%#v", b.streaming, b.streamBuffer, b.segments)
 	}
 
-	b.appendToolCallFinishedEvent(output.NewToolCallFinishedEventWithAdmission(1, "sub_agent", "call", "", errors.New(rejection), output.ToolPreview{}, &output.DelegationAdmission{Status: "rejected", PolicyNotice: true}))
+	b.appendToolCallFinishedEvent(output.NewToolCallFinishedEventWithAdmission(1, "sub_agent", "call", "", errors.New(rejection), toolpreview.Preview{}, &output.DelegationAdmission{Status: "rejected", PolicyNotice: true}))
 
 	if b.streaming {
 		t.Fatal("tool finish left stream open")
@@ -48,7 +49,7 @@ func TestRejectedErrorPrefixesRemainExactAndPolicyNoticeTyped(t *testing.T) {
 		t.Run(message, func(t *testing.T) {
 			b := &contentBuffer{segments: []contentSegment{{kind: segmentDelegation, delegData: &delegationDisplayState{parentCallID: "call"}}}}
 			openParentCard(b, "call")
-			b.appendToolCallFinishedEvent(output.NewToolCallFinishedEventWithAdmission(1, "sub_agent", "call", "", errors.New(message), output.ToolPreview{}, &output.DelegationAdmission{Status: "rejected", PolicyNotice: true}))
+			b.appendToolCallFinishedEvent(output.NewToolCallFinishedEventWithAdmission(1, "sub_agent", "call", "", errors.New(message), toolpreview.Preview{}, &output.DelegationAdmission{Status: "rejected", PolicyNotice: true}))
 			if len(b.segments) != 2 || b.segments[0].kind != segmentNotice || b.segments[0].text != "Delegation rejected by policy." || b.segments[1].kind != segmentNotice || b.segments[1].text != "sub_agent rejected: "+message {
 				t.Fatalf("notice/error = %#v, want typed notice and exact %q", b.segments, message)
 			}
@@ -83,7 +84,7 @@ func TestRejectedCurrentCardRemovalClearsSelectionAndDrag(t *testing.T) {
 	m.dragScrollDir, m.dragScrollTicking = 1, true
 	before := m.content.structureGen
 
-	m.applyEvent(output.NewToolCallFinishedEventWithAdmission(1, "sub_agent", "rejected-call", "", errors.New("api: rejected"), output.ToolPreview{}, &output.DelegationAdmission{Status: "rejected"}))
+	m.applyEvent(output.NewToolCallFinishedEventWithAdmission(1, "sub_agent", "rejected-call", "", errors.New("api: rejected"), toolpreview.Preview{}, &output.DelegationAdmission{Status: "rejected"}))
 	m.syncViewport()
 
 	if m.content.structureGen == before {
@@ -107,7 +108,7 @@ func TestRejectedProvisionalBetweenAcceptedGroupSiblingsLeavesOneFrame(t *testin
 	b.AppendEvent(output.NewToolCallStartedEvent(1, "sub_agent", "last", subAgentArgs("g")))
 	last := lastDelegationCard(b)
 	b.AppendEvent(output.NewDelegationAcceptedEvent(output.DelegationOccurrence{CallID: "last", BatchID: "batch"}, "g"))
-	b.appendToolCallFinishedEvent(output.NewToolCallFinishedEventWithAdmission(1, "sub_agent", "rejected", "", nil, output.ToolPreview{}, &output.DelegationAdmission{Status: "rejected"}))
+	b.appendToolCallFinishedEvent(output.NewToolCallFinishedEventWithAdmission(1, "sub_agent", "rejected", "", nil, toolpreview.Preview{}, &output.DelegationAdmission{Status: "rejected"}))
 	if len(b.segments) != 1 || b.segments[0].kind != segmentDelegationGroup || len(b.segments[0].delegGroupData.entries) != 2 || b.segments[0].delegGroupData.entries[0] != first || b.segments[0].delegGroupData.entries[1] != last {
 		t.Fatalf("accepted frame after rejection = %#v", b.segments)
 	}
@@ -133,7 +134,7 @@ func TestRejectedCurrentCallRewriteRemapsPointersAndKeepsFollowUpChild(t *testin
 	b.prefixCacheSet, b.prefixCacheRendered, b.segmentHeights = true, "stale", []int{1, 2, 3}
 	structureGen := b.structureGen
 
-	b.appendToolCallFinishedEvent(output.NewToolCallFinishedEventWithAdmission(1, "sub_agent", "current", "", nil, output.ToolPreview{}, &output.DelegationAdmission{Status: "rejected"}))
+	b.appendToolCallFinishedEvent(output.NewToolCallFinishedEventWithAdmission(1, "sub_agent", "current", "", nil, toolpreview.Preview{}, &output.DelegationAdmission{Status: "rejected"}))
 
 	if findDelegationSegment(b.segments, rejected) >= 0 {
 		t.Fatal("rejected card remains")
@@ -178,7 +179,7 @@ func TestRejectedCurrentCallRewriteRemapsPointersAndKeepsFollowUpChild(t *testin
 		}
 		return false
 	})
-	b.appendToolCallFinishedEvent(output.NewToolCallFinishedEventWithAdmission(1, "follow_up", "follow-up", "", nil, output.ToolPreview{}, &output.DelegationAdmission{Status: "rejected"}))
+	b.appendToolCallFinishedEvent(output.NewToolCallFinishedEventWithAdmission(1, "follow_up", "follow-up", "", nil, toolpreview.Preview{}, &output.DelegationAdmission{Status: "rejected"}))
 	if findDelegationSegment(b.segments, accepted) < 0 || followUp == nil || findDelegationSegment(b.segments, followUp) >= 0 {
 		t.Fatal("follow-up rejection removed original child or retained rejected pending card")
 	}

@@ -1,4 +1,4 @@
-package output
+package toolpreview
 
 import (
 	"testing"
@@ -8,13 +8,13 @@ func TestBuildFetchURLPreview(t *testing.T) {
 	tests := []struct {
 		name   string
 		result string
-		want   ToolPreview
+		want   Preview
 	}{
 		{
 			name:   "successful fetch",
 			result: `{"url":"https://example.com","content":"# Hello\nWorld\n","status_code":200,"content_length":14,"title":"Example","description":"Example page"}`,
-			want: ToolPreview{
-				Kind:             ToolPreviewKindFetchURL,
+			want: Preview{
+				Kind:             KindFetchURL,
 				Path:             "https://example.com",
 				Language:         "markdown",
 				Contents:         "# Hello\nWorld\n",
@@ -27,8 +27,8 @@ func TestBuildFetchURLPreview(t *testing.T) {
 		{
 			name:   "error payload",
 			result: `{"url":"https://example.com","content":"","error":"404 not found"}`,
-			want: ToolPreview{
-				Kind:     ToolPreviewKindFetchURL,
+			want: Preview{
+				Kind:     KindFetchURL,
 				Path:     "https://example.com",
 				Language: "error",
 				Contents: "404 not found",
@@ -37,8 +37,8 @@ func TestBuildFetchURLPreview(t *testing.T) {
 		{
 			name:   "empty content",
 			result: `{"url":"https://example.com","content":""}`,
-			want: ToolPreview{
-				Kind:     ToolPreviewKindFetchURL,
+			want: Preview{
+				Kind:     KindFetchURL,
 				Path:     "https://example.com",
 				Language: "markdown",
 				Contents: "",
@@ -70,13 +70,13 @@ func TestBuildWebSearchPreview(t *testing.T) {
 	tests := []struct {
 		name   string
 		result string
-		want   ToolPreview
+		want   Preview
 	}{
 		{
 			name:   "successful search results",
 			result: `[{"title":"Foo","url":"https://foo.com"},{"title":"Bar","url":"https://bar.com"}]`,
-			want: ToolPreview{
-				Kind:     ToolPreviewKindWebSearch,
+			want: Preview{
+				Kind:     KindWebSearch,
 				Path:     "search results",
 				Language: "json",
 				Contents: `[
@@ -100,8 +100,8 @@ func TestBuildWebSearchPreview(t *testing.T) {
 		{
 			name:   "empty array",
 			result: `[]`,
-			want: ToolPreview{
-				Kind:     ToolPreviewKindWebSearch,
+			want: Preview{
+				Kind:     KindWebSearch,
 				Path:     "search results",
 				Language: "json",
 				Contents: `[]`,

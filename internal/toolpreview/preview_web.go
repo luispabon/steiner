@@ -1,10 +1,10 @@
-package output
+package toolpreview
 
 import (
 	"encoding/json"
 )
 
-func buildFetchURLPreview(result string) ToolPreview {
+func buildFetchURLPreview(result string) Preview {
 	// Try error payload first.
 	var errPayload struct {
 		URL   string `json:"url"`
@@ -14,8 +14,8 @@ func buildFetchURLPreview(result string) ToolPreview {
 		return plainToolPreview()
 	}
 	if errPayload.Error != "" {
-		return ToolPreview{
-			Kind:     ToolPreviewKindFetchURL,
+		return Preview{
+			Kind:     KindFetchURL,
 			Path:     errPayload.URL,
 			Language: "error",
 			Contents: errPayload.Error,
@@ -39,8 +39,8 @@ func buildFetchURLPreview(result string) ToolPreview {
 	// Image response: Content is empty, Image is set.
 	if payload.Image != nil && payload.Content == "" {
 		placeholder := ImagePlaceholder(payload.Image.Width, payload.Image.Height, payload.Image.MediaType, payload.Image.SizeBytes)
-		return ToolPreview{
-			Kind:       ToolPreviewKindFetchURL,
+		return Preview{
+			Kind:       KindFetchURL,
 			Path:       payload.URL,
 			Language:   "image",
 			Contents:   placeholder,
@@ -50,8 +50,8 @@ func buildFetchURLPreview(result string) ToolPreview {
 	}
 
 	// Normal markdown response.
-	return ToolPreview{
-		Kind:             ToolPreviewKindFetchURL,
+	return Preview{
+		Kind:             KindFetchURL,
 		Path:             payload.URL,
 		Language:         "markdown",
 		Contents:         payload.Content,
@@ -69,7 +69,7 @@ type jsonImagePayload struct {
 	SizeBytes int    `json:"size_bytes"`
 }
 
-func buildWebSearchPreview(result string) ToolPreview {
+func buildWebSearchPreview(result string) Preview {
 	var results []webSearchItem
 	if err := json.Unmarshal([]byte(result), &results); err != nil {
 		return plainToolPreview()
@@ -80,8 +80,8 @@ func buildWebSearchPreview(result string) ToolPreview {
 		return plainToolPreview()
 	}
 
-	return ToolPreview{
-		Kind:     ToolPreviewKindWebSearch,
+	return Preview{
+		Kind:     KindWebSearch,
 		Path:     "search results",
 		Language: "json",
 		Contents: string(indented),

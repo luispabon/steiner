@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/toolpreview"
 )
 
 func TestDelegationOccurrenceAdmissionFinishKeepsCardOwnership(t *testing.T) {
@@ -32,7 +33,7 @@ func TestDelegationOccurrenceAdmissionFinishKeepsCardOwnership(t *testing.T) {
 				if status != "accepted" {
 					err = errors.New("exact admission error")
 				}
-				b.AppendEvent(output.NewToolCallFinishedEventWithAdmission(1, "sub_agent", "duplicate", "", err, output.ToolPreview{}, &output.DelegationAdmission{Status: status, BatchID: []string{"b1", "b2"}[i]}))
+				b.AppendEvent(output.NewToolCallFinishedEventWithAdmission(1, "sub_agent", "duplicate", "", err, toolpreview.Preview{}, &output.DelegationAdmission{Status: status, BatchID: []string{"b1", "b2"}[i]}))
 			}
 			first, second := cards[0], cards[1]
 			if first == nil || second == nil || first == second {
@@ -71,13 +72,13 @@ func TestDelegationOccurrenceReusedCallIDStartsNewLifecycle(t *testing.T) {
 	b := &contentBuffer{collapseState: make(map[int]bool)}
 	b.AppendEvent(output.NewToolCallStartedEvent(1, "sub_agent", "reused", map[string]any{"task": "old"}))
 	old := b.segments[0].delegData
-	b.AppendEvent(output.NewToolCallFinishedEventWithAdmission(1, "sub_agent", "reused", "", errors.New("old rejection"), output.ToolPreview{}, &output.DelegationAdmission{Status: "rejected"}))
+	b.AppendEvent(output.NewToolCallFinishedEventWithAdmission(1, "sub_agent", "reused", "", errors.New("old rejection"), toolpreview.Preview{}, &output.DelegationAdmission{Status: "rejected"}))
 	b.AppendEvent(output.NewToolCallStartedEvent(1, "sub_agent", "reused", map[string]any{"task": "new"}))
 	fresh := b.segments[len(b.segments)-1].delegData
 	if old == fresh || findDelegationSegment(b.segments, old) >= 0 {
 		t.Fatalf("old occurrence survived reuse: old=%p fresh=%p", old, fresh)
 	}
-	b.AppendEvent(output.NewToolCallFinishedEventWithAdmission(1, "sub_agent", "reused", "", nil, output.ToolPreview{}, &output.DelegationAdmission{Status: "accepted", BatchID: "new-batch", Group: "new-group"}))
+	b.AppendEvent(output.NewToolCallFinishedEventWithAdmission(1, "sub_agent", "reused", "", nil, toolpreview.Preview{}, &output.DelegationAdmission{Status: "accepted", BatchID: "new-batch", Group: "new-group"}))
 	if findDelegationSegment(b.segments, fresh) < 0 || fresh.acceptedGroup() != "new-group" || b.segments[len(b.segments)-1].kind != segmentDelegationGroup {
 		t.Fatalf("fresh occurrence was not accepted: %#v", fresh)
 	}
@@ -88,7 +89,7 @@ func TestReplayDuplicateCallIDRejectedThenAcceptedTargetsSecondCard(t *testing.T
 	b := newGroupTestBuffer()
 	b.AppendEvent(output.NewToolCallStartedEvent(1, "sub_agent", "same", map[string]any{"task": "first"}))
 	first := b.segments[0].delegData
-	b.AppendEvent(output.NewToolCallFinishedEventWithAdmission(1, "sub_agent", "same", `{"ok":false,"error":{"message":"denied"}}`, errors.New("denied"), output.ToolPreview{}, &output.DelegationAdmission{Status: "rejected"}))
+	b.AppendEvent(output.NewToolCallFinishedEventWithAdmission(1, "sub_agent", "same", `{"ok":false,"error":{"message":"denied"}}`, errors.New("denied"), toolpreview.Preview{}, &output.DelegationAdmission{Status: "rejected"}))
 
 	b.AppendEvent(output.NewToolCallStartedEvent(1, "sub_agent", "same", map[string]any{"task": "second"}))
 	second := b.segments[len(b.segments)-1].delegData
@@ -162,7 +163,7 @@ func TestLostOccurrenceDoesNotConsumeFreshRejectedReuse(t *testing.T) {
 	if fresh == nil {
 		t.Fatal("fresh delegation card missing")
 	}
-	b.AppendEvent(output.NewToolCallFinishedEventWithAdmission(1, "sub_agent", "same", `{"ok":false,"error":{"message":"fresh denied"}}`, errors.New("fresh denied"), output.ToolPreview{}, &output.DelegationAdmission{Status: "rejected"}))
+	b.AppendEvent(output.NewToolCallFinishedEventWithAdmission(1, "sub_agent", "same", `{"ok":false,"error":{"message":"fresh denied"}}`, errors.New("fresh denied"), toolpreview.Preview{}, &output.DelegationAdmission{Status: "rejected"}))
 
 	if old.status != "failed" || old.resultStatus != "lost" {
 		t.Fatalf("lost original = %#v", old)

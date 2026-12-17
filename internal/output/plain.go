@@ -8,6 +8,7 @@ import (
 	"sync"
 
 	"github.com/luispabon/steiner/internal/provider"
+	"github.com/luispabon/steiner/internal/toolpreview"
 )
 
 // Channel identifies a rendered output stream.
@@ -211,7 +212,7 @@ func (r *PlainRenderer) onEventLocked(event Event) {
 	}
 
 	segment := renderEvent(event)
-	segment.Text = SanitizeDisplayText(segment.Text)
+	segment.Text = toolpreview.SanitizeDisplayText(segment.Text)
 	if segment.Channel != "" || segment.Label != "" || strings.TrimSpace(segment.Text) != "" {
 		r.renderLocked(segment)
 	}
@@ -243,11 +244,11 @@ func (r *PlainRenderer) forgetToolCallLocked(callID string) {
 	delete(r.toolCalls, callID)
 }
 
-func (r *PlainRenderer) previewRenderDataLocked(payload ToolCallFinishedEvent) (ToolPreview, PreviewDocument, bool) {
+func (r *PlainRenderer) previewRenderDataLocked(payload ToolCallFinishedEvent) (toolpreview.Preview, PreviewDocument, bool) {
 	if payload.Error != "" {
-		return ToolPreview{}, PreviewDocument{}, false
+		return toolpreview.Preview{}, PreviewDocument{}, false
 	}
-	if payload.Preview.Kind != ToolPreviewKindPlain {
+	if payload.Preview.Kind != toolpreview.KindPlain {
 		if doc, ok := previewDocumentForToolPayload(payload.Preview); ok {
 			return payload.Preview, doc, true
 		}
@@ -255,13 +256,13 @@ func (r *PlainRenderer) previewRenderDataLocked(payload ToolCallFinishedEvent) (
 
 	state, ok := r.toolCalls[payload.CallID]
 	if !ok {
-		return ToolPreview{}, PreviewDocument{}, false
+		return toolpreview.Preview{}, PreviewDocument{}, false
 	}
 
-	preview := BuildToolPreview(state.tool, state.arguments, payload.Result)
+	preview := toolpreview.Build(state.tool, state.arguments, payload.Result)
 	doc, ok := previewDocumentForToolPayload(preview)
 	if !ok {
-		return ToolPreview{}, PreviewDocument{}, false
+		return toolpreview.Preview{}, PreviewDocument{}, false
 	}
 	return preview, doc, true
 }

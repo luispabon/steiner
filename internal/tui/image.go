@@ -5,16 +5,16 @@ import (
 	"strings"
 
 	"github.com/luispabon/steiner/internal/agent"
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/toolpreview"
 )
 
 // imagePlaceholder returns display text for an image block.
 func imagePlaceholder(img agent.ImageBlock) string {
 	if img.Width > 0 && img.Height > 0 {
-		return fmt.Sprintf("[image: %dx%d %s %s]", img.Width, img.Height, output.MediaTypeShort(img.MediaType), output.FormatFileSize(img.SizeBytes))
+		return fmt.Sprintf("[image: %dx%d %s %s]", img.Width, img.Height, toolpreview.MediaTypeShort(img.MediaType), toolpreview.FormatFileSize(img.SizeBytes))
 	}
 	if img.SizeBytes > 0 {
-		return fmt.Sprintf("[image: %s %s]", output.MediaTypeShort(img.MediaType), output.FormatFileSize(img.SizeBytes))
+		return fmt.Sprintf("[image: %s %s]", toolpreview.MediaTypeShort(img.MediaType), toolpreview.FormatFileSize(img.SizeBytes))
 	}
 	return "[image]"
 }

@@ -14,6 +14,7 @@ import (
 
 	"github.com/luispabon/steiner/internal/output"
 	"github.com/luispabon/steiner/internal/prompt"
+	"github.com/luispabon/steiner/internal/toolpreview"
 	"github.com/luispabon/steiner/internal/tui/theme"
 	"github.com/luispabon/steiner/internal/usagestats"
 )
@@ -2055,7 +2056,7 @@ func TestAppendEventBuildsFallbackPreviewFromRetainedArgs(t *testing.T) {
 		t.Fatalf("tool segments = %#v, want one populated tool segment", buffer.segments)
 	}
 	seg := buffer.segments[0].toolData
-	if got, want := seg.toolPreview.Kind, output.ToolPreviewKindReadFile; got != want {
+	if got, want := seg.toolPreview.Kind, toolpreview.KindReadFile; got != want {
 		t.Fatalf("preview kind = %q, want %q", got, want)
 	}
 	if got, want := seg.bodyKind, "file"; got != want {
@@ -2483,8 +2484,8 @@ func TestRenderToolPreviewUsesStructuredFilePreview(t *testing.T) {
 				args:      "notes.md",
 				bodyKind:  "file",
 				collapsed: false,
-				toolPreview: output.ToolPreview{
-					Kind:     output.ToolPreviewKindReadFile,
+				toolPreview: toolpreview.Preview{
+					Kind:     toolpreview.KindReadFile,
 					Path:     "notes.md",
 					Contents: "hello\nworld\n",
 				},
@@ -2727,8 +2728,8 @@ func TestRenderReadFilePreviewIncludesLanguageInCaption(t *testing.T) {
 				args:      "POEM.md",
 				bodyKind:  "file",
 				collapsed: false,
-				toolPreview: output.ToolPreview{
-					Kind:     output.ToolPreviewKindReadFile,
+				toolPreview: toolpreview.Preview{
+					Kind:     toolpreview.KindReadFile,
 					Path:     "POEM.md",
 					Language: "markdown",
 					Contents: "# The Quiet Code\n\nline one\n",
@@ -2839,8 +2840,8 @@ func TestRenderToolPreviewTruncatesLongFileBodies(t *testing.T) {
 				args:      "notes.txt",
 				bodyKind:  "file",
 				collapsed: false,
-				toolPreview: output.ToolPreview{
-					Kind:     output.ToolPreviewKindReadFile,
+				toolPreview: toolpreview.Preview{
+					Kind:     toolpreview.KindReadFile,
 					Path:     "notes.txt",
 					Contents: body.String(),
 				},
@@ -2861,7 +2862,7 @@ func TestRenderToolPreviewUsesStructuredListViews(t *testing.T) {
 		tool    string
 		args    string
 		kind    string
-		preview output.ToolPreview
+		preview toolpreview.Preview
 		want    []string
 	}{
 		{
@@ -2869,11 +2870,11 @@ func TestRenderToolPreviewUsesStructuredListViews(t *testing.T) {
 			tool: "glob",
 			args: "**/*.go",
 			kind: "glob",
-			preview: output.ToolPreview{
-				Kind:     output.ToolPreviewKindGlobList,
+			preview: toolpreview.Preview{
+				Kind:     toolpreview.KindGlobList,
 				Path:     "src",
 				Returned: 2,
-				Entries:  []output.ToolPreviewListEntry{{Path: "main.go"}, {Path: "pkg/tool.go"}},
+				Entries:  []toolpreview.ListEntry{{Path: "main.go"}, {Path: "pkg/tool.go"}},
 			},
 			want: []string{"glob results", "src", "main.go", "pkg/tool.go"},
 		},
@@ -2882,11 +2883,11 @@ func TestRenderToolPreviewUsesStructuredListViews(t *testing.T) {
 			tool: "glob",
 			args: "*",
 			kind: "glob",
-			preview: output.ToolPreview{
-				Kind:     output.ToolPreviewKindGlobList,
+			preview: toolpreview.Preview{
+				Kind:     toolpreview.KindGlobList,
 				Path:     "src",
 				Returned: 2,
-				Entries:  []output.ToolPreviewListEntry{{Path: "cmd", IsDir: true}, {Path: "main.go"}},
+				Entries:  []toolpreview.ListEntry{{Path: "cmd", IsDir: true}, {Path: "main.go"}},
 			},
 			want: []string{"glob results", "src", "cmd/", "main.go"},
 		},
@@ -2928,21 +2929,21 @@ func TestRenderToolPreviewUsesStructuredGrepViews(t *testing.T) {
 	tests := []struct {
 		name    string
 		kind    string
-		preview output.ToolPreview
+		preview toolpreview.Preview
 		want    []string
 	}{
 		{
 			name: "content",
 			kind: "grep",
-			preview: output.ToolPreview{
-				Kind:       output.ToolPreviewKindGrep,
+			preview: toolpreview.Preview{
+				Kind:       toolpreview.KindGrep,
 				Path:       "src",
 				OutputMode: "content",
 				Returned:   1,
-				GrepFiles: []output.ToolPreviewGrepFile{
+				GrepFiles: []toolpreview.GrepFile{
 					{
 						Path: "src/main.go",
-						Matches: []output.ToolPreviewGrepMatch{
+						Matches: []toolpreview.GrepMatch{
 							{LineNumber: 12, Text: "hello"},
 							{LineNumber: 13, Text: "world"},
 						},
@@ -2954,22 +2955,22 @@ func TestRenderToolPreviewUsesStructuredGrepViews(t *testing.T) {
 		{
 			name: "files",
 			kind: "grep",
-			preview: output.ToolPreview{
-				Kind:       output.ToolPreviewKindGrep,
+			preview: toolpreview.Preview{
+				Kind:       toolpreview.KindGrep,
 				OutputMode: "files_with_matches",
 				Returned:   2,
-				GrepFiles:  []output.ToolPreviewGrepFile{{Path: "a.txt"}, {Path: "b.txt"}},
+				GrepFiles:  []toolpreview.GrepFile{{Path: "a.txt"}, {Path: "b.txt"}},
 			},
 			want: []string{"files with matches", "a.txt", "b.txt"},
 		},
 		{
 			name: "count",
 			kind: "grep",
-			preview: output.ToolPreview{
-				Kind:       output.ToolPreviewKindGrep,
+			preview: toolpreview.Preview{
+				Kind:       toolpreview.KindGrep,
 				OutputMode: "count",
 				Returned:   3,
-				GrepFiles:  []output.ToolPreviewGrepFile{{Path: "a.txt", Count: 2}, {Path: "b.txt", Count: 1}},
+				GrepFiles:  []toolpreview.GrepFile{{Path: "a.txt", Count: 2}, {Path: "b.txt", Count: 1}},
 			},
 			want: []string{"match counts", "a.txt:2", "b.txt:1"},
 		},
@@ -3010,13 +3011,13 @@ func TestRenderToolPreviewUsesStructuredBashView(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
 		name    string
-		preview output.ToolPreview
+		preview toolpreview.Preview
 		want    []string
 	}{
 		{
 			name: "exit code and truncation",
-			preview: output.ToolPreview{
-				Kind:      output.ToolPreviewKindBash,
+			preview: toolpreview.Preview{
+				Kind:      toolpreview.KindBash,
 				Command:   "go test ./...",
 				Output:    "FAIL\n<truncated output shown=12 total=40>",
 				ExitCode:  1,
@@ -3026,8 +3027,8 @@ func TestRenderToolPreviewUsesStructuredBashView(t *testing.T) {
 		},
 		{
 			name: "success",
-			preview: output.ToolPreview{
-				Kind:     output.ToolPreviewKindBash,
+			preview: toolpreview.Preview{
+				Kind:     toolpreview.KindBash,
 				Command:  "pwd",
 				Output:   "/workspace\n",
 				ExitCode: 0,
@@ -3305,11 +3306,11 @@ func TestBuildMutateLinesRendersOperations(t *testing.T) {
 	tc := &toolCallSegment{
 		tool:     "mutate",
 		bodyKind: "mutate",
-		toolPreview: output.ToolPreview{
-			Kind:         output.ToolPreviewKindMutate,
+		toolPreview: toolpreview.Preview{
+			Kind:         toolpreview.KindMutate,
 			HunksApplied: 3,
 			HunksFailed:  1,
-			MutateOperations: []output.ToolPreviewMutateOperation{
+			MutateOperations: []toolpreview.MutateOperation{
 				{Type: "create", Path: "new.go", Content: "package main\n"},
 				{Type: "replace", Path: "existing.go", OldString: "old", NewString: "new"},
 				{Type: "delete_file", Path: "old.go"},
@@ -3386,8 +3387,8 @@ func TestBuildMutateLinesFallsBackToPlainWhenEmptyOperations(t *testing.T) {
 		tool:     "mutate",
 		body:     `{"message":"ok"}`,
 		bodyKind: "mutate",
-		toolPreview: output.ToolPreview{
-			Kind:             output.ToolPreviewKindMutate,
+		toolPreview: toolpreview.Preview{
+			Kind:             toolpreview.KindMutate,
 			MutateOperations: nil,
 		},
 	}
@@ -3408,9 +3409,9 @@ func TestBuildMutateLinesWriteShowsModifiedBadge(t *testing.T) {
 	tc := &toolCallSegment{
 		tool:     "mutate",
 		bodyKind: "mutate",
-		toolPreview: output.ToolPreview{
-			Kind: output.ToolPreviewKindMutate,
-			MutateOperations: []output.ToolPreviewMutateOperation{
+		toolPreview: toolpreview.Preview{
+			Kind: toolpreview.KindMutate,
+			MutateOperations: []toolpreview.MutateOperation{
 				{Type: "write", Path: "file.go", Content: "package foo\n"},
 			},
 		},

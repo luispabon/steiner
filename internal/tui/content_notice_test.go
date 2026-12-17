@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/toolpreview"
 )
 
 type noticeCall struct {
@@ -115,7 +116,7 @@ func TestAdmissionRejectionNoticeCollapsesPerScope(t *testing.T) {
 	t.Parallel()
 	b := newTestBuffer(t)
 	reject := func(agentID string) {
-		b.appendToolCallFinishedEvent(output.NewToolCallFinishedEventWithAdmission(1, "sub_agent", "call", "", errors.New("quota exceeded"), output.ToolPreview{}, &output.DelegationAdmission{Status: "rejected", AgentID: agentID}))
+		b.appendToolCallFinishedEvent(output.NewToolCallFinishedEventWithAdmission(1, "sub_agent", "call", "", errors.New("quota exceeded"), toolpreview.Preview{}, &output.DelegationAdmission{Status: "rejected", AgentID: agentID}))
 	}
 	for range 6 {
 		reject("agent-1")

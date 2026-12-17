@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/toolpreview"
 )
 
 func fullOccurrence(callID, batchID, agentID string) output.DelegationOccurrence {
@@ -32,7 +33,7 @@ func replayAccepted(m *Model, tool, callID, batchID, agentID, group, task string
 }
 
 func rejectCall(m *Model, tool, callID, message string) {
-	m.applyEvent(output.NewToolCallFinishedEventWithAdmission(1, tool, callID, "", errors.New(message), output.ToolPreview{}, &output.DelegationAdmission{Status: "rejected"}))
+	m.applyEvent(output.NewToolCallFinishedEventWithAdmission(1, tool, callID, "", errors.New(message), toolpreview.Preview{}, &output.DelegationAdmission{Status: "rejected"}))
 }
 
 func delivered(items ...output.DeliveredSubAgent) output.Event {

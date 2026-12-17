@@ -1,10 +1,10 @@
-package output
+package toolpreview
 
 import "slices"
 
 // sanitizeToolPreview returns p with every display string passed through
 // SanitizeDisplayText. Slices are copied so the caller's preview is unchanged.
-func sanitizeToolPreview(p ToolPreview) ToolPreview {
+func sanitizeToolPreview(p Preview) Preview {
 	p.Path = SanitizeDisplayText(p.Path)
 	p.Language = SanitizeDisplayText(p.Language)
 	p.Before = SanitizeDisplayText(p.Before)
@@ -31,7 +31,7 @@ func sanitizeToolPreview(p ToolPreview) ToolPreview {
 	return p
 }
 
-func sanitizeGrepFiles(files []ToolPreviewGrepFile) []ToolPreviewGrepFile {
+func sanitizeGrepFiles(files []GrepFile) []GrepFile {
 	files = slices.Clone(files)
 	for i := range files {
 		files[i].Path = SanitizeDisplayText(files[i].Path)
@@ -43,7 +43,7 @@ func sanitizeGrepFiles(files []ToolPreviewGrepFile) []ToolPreviewGrepFile {
 	return files
 }
 
-func sanitizeMutateOperations(ops []ToolPreviewMutateOperation) []ToolPreviewMutateOperation {
+func sanitizeMutateOperations(ops []MutateOperation) []MutateOperation {
 	ops = slices.Clone(ops)
 	for i := range ops {
 		ops[i].Path = SanitizeDisplayText(ops[i].Path)

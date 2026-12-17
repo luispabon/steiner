@@ -1,6 +1,9 @@
 package tui
 
-import "github.com/luispabon/steiner/internal/output"
+import (
+	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/toolpreview"
+)
 
 type contentSegmentKind int
 
@@ -72,7 +75,7 @@ type toolCallSegment struct {
 	elapsed      string
 	spinnerFrame int
 	rawArgs      map[string]any
-	toolPreview  output.ToolPreview
+	toolPreview  toolpreview.Preview
 	// approval state — embedded in the tool row instead of a sibling pill
 	approvalPending  bool
 	approvalResolved bool

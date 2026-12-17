@@ -1,12 +1,12 @@
-package output
+package toolpreview
 
 import (
 	"path/filepath"
 	"strings"
 )
 
-func plainToolPreview() ToolPreview {
-	return ToolPreview{Kind: ToolPreviewKindPlain}
+func plainToolPreview() Preview {
+	return Preview{Kind: KindPlain}
 }
 
 func rawStringArg(arguments map[string]any, key string) string {

@@ -1,4 +1,4 @@
-package output
+package toolpreview
 
 import (
 	"fmt"

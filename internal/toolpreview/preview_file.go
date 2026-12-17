@@ -1,11 +1,11 @@
-package output
+package toolpreview
 
 import (
 	"encoding/json"
 	"strings"
 )
 
-func buildReadPreview(arguments map[string]any, result string) ToolPreview {
+func buildReadPreview(arguments map[string]any, result string) Preview {
 	var payload struct {
 		Path      string `json:"path"`
 		StartLine int    `json:"start_line"`
@@ -21,11 +21,11 @@ func buildReadPreview(arguments map[string]any, result string) ToolPreview {
 	if path == "" || payload.Output == "" {
 		return plainToolPreview()
 	}
-	return ToolPreview{
-		Kind:      ToolPreviewKindReadFile,
+	return Preview{
+		Kind:      KindReadFile,
 		Path:      path,
 		Language:  previewLanguage(path),
-		Contents:  normalizeReadPreviewContents(payload.Output, payload.StartLine),
+		Contents:  NormalizeReadContents(payload.Output, payload.StartLine),
 		StartLine: payload.StartLine,
 	}
 }

@@ -1,11 +1,11 @@
-package output
+package toolpreview
 
 import (
 	"encoding/json"
 	"strings"
 )
 
-func buildGlobPreview(arguments map[string]any, result string) ToolPreview {
+func buildGlobPreview(arguments map[string]any, result string) Preview {
 	var payload struct {
 		Output     string `json:"output"`
 		NextOffset int    `json:"next_offset,omitempty"`
@@ -19,16 +19,16 @@ func buildGlobPreview(arguments map[string]any, result string) ToolPreview {
 		path = "."
 	}
 	lines := splitToolPreviewLines(payload.Output)
-	entries := make([]ToolPreviewListEntry, 0, len(lines))
+	entries := make([]ListEntry, 0, len(lines))
 	for _, line := range lines {
-		entries = append(entries, ToolPreviewListEntry{
+		entries = append(entries, ListEntry{
 			Path:  strings.TrimSuffix(line, "/"),
 			IsDir: strings.HasSuffix(line, "/"),
 		})
 	}
 
-	return ToolPreview{
-		Kind:       ToolPreviewKindGlobList,
+	return Preview{
+		Kind:       KindGlobList,
 		Path:       path,
 		Returned:   len(entries),
 		NextOffset: payload.NextOffset,

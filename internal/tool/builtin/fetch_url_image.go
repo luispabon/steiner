@@ -16,7 +16,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/toolpreview"
 )
 
 const maxImageBytes = 5 * 1024 * 1024
@@ -55,8 +55,8 @@ func fetchImageBytes(ctx context.Context, httpClient *http.Client, urlStr, media
 	}
 
 	if len(data) > maxImageBytes {
-		return nil, resp.StatusCode, fmt.Errorf("fetch image: too large (max %s, got %s)",
-			output.FormatFileSize(maxImageBytes), output.FormatFileSize(len(data)))
+		return nil, resp.StatusCode, fmt.Errorf("fetch image: too large (max %s, got %s)", toolpreview.
+			FormatFileSize(maxImageBytes), toolpreview.FormatFileSize(len(data)))
 	}
 
 	mediaType := mediaTypeFromResponse(mediaTypeHint, urlStr)

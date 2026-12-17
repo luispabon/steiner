@@ -12,6 +12,7 @@ import (
 	"github.com/luispabon/steiner/internal/output"
 	"github.com/luispabon/steiner/internal/tool"
 	"github.com/luispabon/steiner/internal/tool/builtin"
+	"github.com/luispabon/steiner/internal/toolpreview"
 )
 
 // childRunScopedTypes lists the child-scoped events that startChildDelegation
@@ -180,8 +181,7 @@ func TestUpdateSinkSubagentsKeepImmediateFailure(t *testing.T) {
 
 	sink.Emit(output.NewToolCallStartedEvent(1, "sub_agent", "call-1", nil))
 	sink.Emit(output.NewToolCallFinishedEventWithAdmission(1, "sub_agent", "call-1", "limit reached",
-		errors.New("limit reached"), output.ToolPreview{},
-		&tool.DelegationAdmission{Status: tool.DelegationAdmissionRejected, BatchID: "batch-1", AgentID: "child-1"}))
+		errors.New("limit reached"), toolpreview.Preview{}, &tool.DelegationAdmission{Status: tool.DelegationAdmissionRejected, BatchID: "batch-1", AgentID: "child-1"}))
 	flushUpdateSink(t, sink)
 
 	assertNotificationSummaries(t, client,

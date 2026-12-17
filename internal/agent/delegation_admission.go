@@ -6,6 +6,7 @@ import (
 	"github.com/luispabon/steiner/internal/output"
 	"github.com/luispabon/steiner/internal/provider"
 	"github.com/luispabon/steiner/internal/tool"
+	"github.com/luispabon/steiner/internal/toolpreview"
 )
 
 // errNotDispatched marks calls that never acquired the execution gate and were never launched.
@@ -82,11 +83,11 @@ func (p *turnProgressor) drainQueuedDelegations(turn int) {
 			continue
 		}
 		admission := p.notDispatchedAdmission(call.Name)
-		emitEvent(p.request.Events, output.NewToolCallFinishedEventWithAdmission(turn, call.Name, call.ID, "", errNotDispatched, output.ToolPreview{}, admission))
+		emitEvent(p.request.Events, output.NewToolCallFinishedEventWithAdmission(turn, call.Name, call.ID, "", errNotDispatched, toolpreview.Preview{}, admission))
 	}
 }
 
-func (p *turnProgressor) emitToolFinished(turn int, call provider.ToolCall, content string, err error, preview output.ToolPreview, admission *tool.DelegationAdmission, emit bool) {
+func (p *turnProgressor) emitToolFinished(turn int, call provider.ToolCall, content string, err error, preview toolpreview.Preview, admission *tool.DelegationAdmission, emit bool) {
 	if !emit {
 		return
 	}

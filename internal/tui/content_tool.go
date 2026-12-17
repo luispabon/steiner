@@ -6,25 +6,26 @@ import (
 	"charm.land/lipgloss/v2"
 
 	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/toolpreview"
 	"github.com/luispabon/steiner/internal/tui/theme"
 )
 
 // previewBodyKind determines how to render the tool body using structured preview data first.
-func previewBodyKind(tool string, preview output.ToolPreview) string {
+func previewBodyKind(tool string, preview toolpreview.Preview) string {
 	switch preview.Kind {
-	case output.ToolPreviewKindReadFile, output.ToolPreviewKindWebSearch:
+	case toolpreview.KindReadFile, toolpreview.KindWebSearch:
 		return "file"
-	case output.ToolPreviewKindFetchURL:
+	case toolpreview.KindFetchURL:
 		return "fetch_url"
-	case output.ToolPreviewKindGlobList:
+	case toolpreview.KindGlobList:
 		return "glob"
-	case output.ToolPreviewKindGrep:
+	case toolpreview.KindGrep:
 		return "grep"
-	case output.ToolPreviewKindBash:
+	case toolpreview.KindBash:
 		return "bash"
-	case output.ToolPreviewKindMutate:
+	case toolpreview.KindMutate:
 		return "mutate"
-	case output.ToolPreviewKindPlain:
+	case toolpreview.KindPlain:
 		if strings.EqualFold(strings.TrimSpace(tool), "bash") {
 			return "bash"
 		}

@@ -10,6 +10,7 @@ import (
 
 	"github.com/luispabon/steiner/internal/delegation"
 	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/toolpreview"
 	"github.com/luispabon/steiner/internal/tui/theme"
 )
 
@@ -226,40 +227,40 @@ func TestApplyFinishedToolCallResultMutateStatus(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
 		name      string
-		preview   output.ToolPreview
+		preview   toolpreview.Preview
 		err       error
 		wantMeta  string
 		wantError bool
 	}{
 		{
 			name: "mutate all operations succeeded shows check",
-			preview: output.ToolPreview{
-				Kind:             output.ToolPreviewKindMutate,
+			preview: toolpreview.Preview{
+				Kind:             toolpreview.KindMutate,
 				HunksApplied:     2,
 				HunksFailed:      0,
-				MutateOperations: []output.ToolPreviewMutateOperation{{Type: "replace", Path: "file.go"}},
+				MutateOperations: []toolpreview.MutateOperation{{Type: "replace", Path: "file.go"}},
 			},
 			wantMeta:  "✓",
 			wantError: false,
 		},
 		{
 			name: "mutate partial failures shows error",
-			preview: output.ToolPreview{
-				Kind:             output.ToolPreviewKindMutate,
+			preview: toolpreview.Preview{
+				Kind:             toolpreview.KindMutate,
 				HunksApplied:     1,
 				HunksFailed:      1,
-				MutateOperations: []output.ToolPreviewMutateOperation{{Type: "replace", Path: "file.go"}},
+				MutateOperations: []toolpreview.MutateOperation{{Type: "replace", Path: "file.go"}},
 			},
 			wantMeta:  "✗",
 			wantError: true,
 		},
 		{
 			name: "mutate transport-level error still shows error",
-			preview: output.ToolPreview{
-				Kind:             output.ToolPreviewKindMutate,
+			preview: toolpreview.Preview{
+				Kind:             toolpreview.KindMutate,
 				HunksApplied:     1,
 				HunksFailed:      0,
-				MutateOperations: []output.ToolPreviewMutateOperation{{Type: "replace", Path: "file.go"}},
+				MutateOperations: []toolpreview.MutateOperation{{Type: "replace", Path: "file.go"}},
 			},
 			err:       errors.New("boom"),
 			wantMeta:  "✗",

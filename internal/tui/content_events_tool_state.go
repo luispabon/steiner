@@ -6,6 +6,7 @@ import (
 	"github.com/luispabon/steiner/internal/agent"
 	"github.com/luispabon/steiner/internal/delegation"
 	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/toolpreview"
 )
 
 func isCompletionStopReason(reason string) bool {
@@ -44,15 +45,15 @@ func (b *contentBuffer) appendToolCallStartedEvent(event output.Event) {
 		toolName := normalizeToolName(payload.Tool)
 		tc := &toolCallSegment{
 			tool:      toolName,
-			args:      output.SanitizeDisplayText(delegation.SummarizeToolArgs(payload.Tool, payload.Arguments)),
+			args:      toolpreview.SanitizeDisplayText(delegation.SummarizeToolArgs(payload.Tool, payload.Arguments)),
 			callID:    payload.CallID,
 			collapsed: true,
 			active:    payload.CallID != "",
 			startTime: b.nowNanos(),
 			rawArgs:   rawArgs,
 		}
-		tc.toolPreview = output.BuildToolPreview(tc.tool, rawArgs, "")
-		if tc.toolPreview.Kind != output.ToolPreviewKindPlain {
+		tc.toolPreview = toolpreview.Build(tc.tool, rawArgs, "")
+		if tc.toolPreview.Kind != toolpreview.KindPlain {
 			tc.bodyKind = previewBodyKind(tc.tool, tc.toolPreview)
 		}
 		if b.appendAdjacentToolCall(tc) {
@@ -379,22 +380,22 @@ func (b *contentBuffer) appendAdjacentToolCall(tc *toolCallSegment) bool {
 func (b *contentBuffer) applyFinishedToolCallResult(idx int, td *toolCallSegment, payload output.ToolCallFinishedEvent) {
 	td.active = false
 	td.elapsed = formatElapsed(td.startTime, b.nowNanos())
-	td.body = output.SanitizeDisplayText(payload.Result)
+	td.body = toolpreview.SanitizeDisplayText(payload.Result)
 	td.hasError = payload.Error != ""
 	td.meta = "✓"
 	if td.hasError {
 		td.meta = "✗"
 	}
-	if payload.Preview.Kind != "" && payload.Preview.Kind != output.ToolPreviewKindPlain {
+	if payload.Preview.Kind != "" && payload.Preview.Kind != toolpreview.KindPlain {
 		td.toolPreview = payload.Preview
 	} else {
-		td.toolPreview = output.BuildToolPreview(td.tool, td.rawArgs, payload.Result)
+		td.toolPreview = toolpreview.Build(td.tool, td.rawArgs, payload.Result)
 	}
 	if td.tool == "mutate" && td.toolPreview.HunksFailed > 0 {
 		td.hasError = true
 		td.meta = "✗"
 	}
-	if td.toolPreview.Kind != output.ToolPreviewKindPlain {
+	if td.toolPreview.Kind != toolpreview.KindPlain {
 		td.bodyKind = previewBodyKind(td.tool, td.toolPreview)
 	} else {
 		td.bodyKind = inferBodyKind(td.tool, payload.Result)

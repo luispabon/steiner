@@ -7,6 +7,7 @@ import (
 	"github.com/luispabon/steiner/internal/provider"
 	"github.com/luispabon/steiner/internal/tool"
 	"github.com/luispabon/steiner/internal/tool/builtin"
+	"github.com/luispabon/steiner/internal/toolpreview"
 )
 
 func (p *turnProgressor) buildToolMessage(turn int, call provider.ToolCall, result any, err error, prior []Message) Message {
@@ -15,7 +16,7 @@ func (p *turnProgressor) buildToolMessage(turn int, call provider.ToolCall, resu
 
 func (p *turnProgressor) buildToolMessageWithEvent(turn int, call provider.ToolCall, result any, err error, emitFinished bool, prior []Message) Message {
 	var toolContent string
-	var preview output.ToolPreview
+	var preview toolpreview.Preview
 	normalizedResult := ToolResultEnvelope{}
 	if err != nil {
 		normalizedResult.DelegationAdmission = admissionFromToolResult(result)
@@ -31,7 +32,7 @@ func (p *turnProgressor) buildToolMessageWithEvent(turn int, call provider.ToolC
 		} else {
 			toolContent = formatToolError(err)
 		}
-		preview = output.BuildToolPreview(call.Name, cloneInput(call.Arguments), toolContent)
+		preview = toolpreview.Build(call.Name, cloneInput(call.Arguments), toolContent)
 		p.emitToolFinished(turn, call, toolContent, err, preview, normalizedResult.DelegationAdmission, emitFinished)
 	} else {
 		recordMutationForContextManager(p.request.ContextManager, call.Name, call.Arguments, result)
@@ -49,7 +50,7 @@ func (p *turnProgressor) buildToolMessageWithEvent(turn int, call provider.ToolC
 		} else {
 			toolContent = shapeFreshToolResultForContextManager(p.request.ContextManager, turn, call.Name, cloneInput(call.Arguments), normalizedResult.Content, prior)
 		}
-		preview = output.BuildToolPreview(call.Name, cloneInput(call.Arguments), toolContent)
+		preview = toolpreview.Build(call.Name, cloneInput(call.Arguments), toolContent)
 		p.emitToolFinished(turn, call, toolContent, nil, preview, normalizedResult.DelegationAdmission, emitFinished)
 		p.emitBashArtifactTruncated(turn, call, result, emitFinished)
 	}

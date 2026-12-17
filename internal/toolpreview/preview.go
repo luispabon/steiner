@@ -1,40 +1,40 @@
-package output
+package toolpreview
 
 import "strings"
 
 const (
-	// ToolPreviewKindReadFile is a read-file preview.
-	ToolPreviewKindReadFile = "read_file"
-	// ToolPreviewKindGlobList is a glob results preview.
-	ToolPreviewKindGlobList = "glob_list"
-	// ToolPreviewKindGrep is a grep results preview.
-	ToolPreviewKindGrep = "grep"
-	// ToolPreviewKindBash is a shell command preview.
-	ToolPreviewKindBash = "bash"
-	// ToolPreviewKindMutate is a mutate tool result preview.
-	ToolPreviewKindMutate = "mutate"
-	// ToolPreviewKindPlain is a fallback preview with no structured rendering.
-	ToolPreviewKindPlain = "plain"
-	// ToolPreviewKindFetchURL is a fetch_url tool result preview.
-	ToolPreviewKindFetchURL = "fetch_url"
-	// ToolPreviewKindWebSearch is a web_search tool result preview.
-	ToolPreviewKindWebSearch = "web_search"
+	// KindReadFile is a read-file preview.
+	KindReadFile = "read_file"
+	// KindGlobList is a glob results preview.
+	KindGlobList = "glob_list"
+	// KindGrep is a grep results preview.
+	KindGrep = "grep"
+	// KindBash is a shell command preview.
+	KindBash = "bash"
+	// KindMutate is a mutate tool result preview.
+	KindMutate = "mutate"
+	// KindPlain is a fallback preview with no structured rendering.
+	KindPlain = "plain"
+	// KindFetchURL is a fetch_url tool result preview.
+	KindFetchURL = "fetch_url"
+	// KindWebSearch is a web_search tool result preview.
+	KindWebSearch = "web_search"
 )
 
-// ToolPreviewListEntry is one filesystem entry in a list-style preview.
-type ToolPreviewListEntry struct {
+// ListEntry is one filesystem entry in a list-style preview.
+type ListEntry struct {
 	Path  string
 	IsDir bool
 }
 
-// ToolPreviewPatchMove describes a renamed file in a patch result.
-type ToolPreviewPatchMove struct {
+// PatchMove describes a renamed file in a patch result.
+type PatchMove struct {
 	From string
 	To   string
 }
 
-// ToolPreviewMutateOperation carries one operation for mutate rendering.
-type ToolPreviewMutateOperation struct {
+// MutateOperation carries one operation for mutate rendering.
+type MutateOperation struct {
 	Type      string
 	Path      string
 	From      string
@@ -44,33 +44,33 @@ type ToolPreviewMutateOperation struct {
 	NewString string
 }
 
-// ToolPreviewGrepMatch is one matching line in a grep preview.
-type ToolPreviewGrepMatch struct {
+// GrepMatch is one matching line in a grep preview.
+type GrepMatch struct {
 	LineNumber int
 	Text       string
 }
 
-// ToolPreviewGrepFile groups grep matches by file.
-type ToolPreviewGrepFile struct {
+// GrepFile groups grep matches by file.
+type GrepFile struct {
 	Path    string
 	Count   int
-	Matches []ToolPreviewGrepMatch
+	Matches []GrepMatch
 }
 
-// ToolPreviewGrepScan reports what a grep search traversed. FilesSearched
+// GrepScan reports what a grep search traversed. FilesSearched
 // counts readable files matched against; the skipped counts hold binary,
 // unreadable and untraversable entries, so a preview can mark a partial result
 // or an empty candidate set. A nil scan on a preview marks a result saved
 // before the counters existed.
-type ToolPreviewGrepScan struct {
+type GrepScan struct {
 	FilesSearched      int
 	SkippedBinary      int
 	SkippedUnreadable  int
 	SkippedDirectories int
 }
 
-// ToolPreview is the normalized preview payload for tool results.
-type ToolPreview struct {
+// Preview is the normalized preview payload for tool results.
+type Preview struct {
 	Kind      string
 	Path      string
 	Language  string
@@ -97,26 +97,26 @@ type ToolPreview struct {
 	ContentLength    int
 	FetchTitle       string
 	FetchDescription string
-	Entries          []ToolPreviewListEntry
-	GrepFiles        []ToolPreviewGrepFile
-	GrepScan         *ToolPreviewGrepScan
+	Entries          []ListEntry
+	GrepFiles        []GrepFile
+	GrepScan         *GrepScan
 	PatchAdded       []string
 	PatchModified    []string
 	PatchDeleted     []string
-	PatchMoved       []ToolPreviewPatchMove
+	PatchMoved       []PatchMove
 	HunksApplied     int
 	HunksFailed      int
-	MutateOperations []ToolPreviewMutateOperation
+	MutateOperations []MutateOperation
 }
 
-// BuildToolPreview builds a structured preview for a tool result when supported.
+// Build builds a structured preview for a tool result when supported.
 // Display strings are sanitized with SanitizeDisplayText; the preview is for
 // rendering only and must not replace the model-facing result.
-func BuildToolPreview(tool string, arguments map[string]any, result string) ToolPreview {
+func Build(tool string, arguments map[string]any, result string) Preview {
 	return sanitizeToolPreview(buildToolPreview(tool, arguments, result))
 }
 
-func buildToolPreview(tool string, arguments map[string]any, result string) ToolPreview {
+func buildToolPreview(tool string, arguments map[string]any, result string) Preview {
 	switch strings.ToLower(strings.TrimSpace(tool)) {
 	case "read", "read_file":
 		return buildReadPreview(arguments, result)

@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/toolpreview"
 )
 
 func TestDelegationRejectionRemovesOnlyCurrentUnacceptedCard(t *testing.T) {
@@ -19,7 +20,7 @@ func TestDelegationRejectionRemovesOnlyCurrentUnacceptedCard(t *testing.T) {
 	provisional := lastDelegationCard(b)
 	b.AppendEvent(output.NewAssistantMessageEvent(1, "assistant", "after"))
 
-	b.appendToolCallFinishedEvent(output.NewToolCallFinishedEventWithAdmission(1, "sub_agent", "current-call", "", nil, output.ToolPreview{}, &output.DelegationAdmission{Status: "rejected"}))
+	b.appendToolCallFinishedEvent(output.NewToolCallFinishedEventWithAdmission(1, "sub_agent", "current-call", "", nil, toolpreview.Preview{}, &output.DelegationAdmission{Status: "rejected"}))
 
 	if findDelegationSegment(b.segments, accepted) < 0 || findDelegationSegment(b.segments, provisional) >= 0 {
 		t.Fatalf("segments after rejection = %v", segmentKinds(b.segments))
@@ -36,7 +37,7 @@ func TestDelegationRejectionDoesNotHideUnknownAdmissionError(t *testing.T) {
 	t.Parallel()
 	const message = "api: legacy rejection-like error"
 	b := &contentBuffer{segments: []contentSegment{{kind: segmentDelegation, delegData: &delegationDisplayState{parentCallID: "call"}}}}
-	b.appendToolCallFinishedEvent(output.NewToolCallFinishedEventWithAdmission(1, "sub_agent", "call", "", errors.New(message), output.ToolPreview{}, &output.DelegationAdmission{Status: "unknown"}))
+	b.appendToolCallFinishedEvent(output.NewToolCallFinishedEventWithAdmission(1, "sub_agent", "call", "", errors.New(message), toolpreview.Preview{}, &output.DelegationAdmission{Status: "unknown"}))
 	if len(b.segments) != 2 || b.segments[0].delegData == nil || b.segments[1].kind != segmentNotice || b.segments[1].text != "sub_agent rejected: "+message {
 		t.Fatalf("unknown admission card/error not retained: %#v", b.segments)
 	}
@@ -55,7 +56,7 @@ func TestDelegationRejectionPreservesAcceptedAndUnknownCards(t *testing.T) {
 		if admission != nil && admission.Status == "accepted" {
 			b.AppendEvent(output.NewDelegationAcceptedEvent(output.DelegationOccurrence{CallID: "call", BatchID: "batch"}, "g"))
 		}
-		b.appendToolCallFinishedEvent(output.NewToolCallFinishedEventWithAdmission(1, "sub_agent", "call", "result", nil, output.ToolPreview{}, admission))
+		b.appendToolCallFinishedEvent(output.NewToolCallFinishedEventWithAdmission(1, "sub_agent", "call", "result", nil, toolpreview.Preview{}, admission))
 		if findDelegationSegment(b.segments, dd) < 0 || countDelegationCards(b.segments) != 1 {
 			t.Fatalf("admission %#v removed card: %v", admission, segmentKinds(b.segments))
 		}
@@ -80,7 +81,7 @@ func TestModelRejectedFollowUpPreservesOriginalChildAndRoster(t *testing.T) {
 	if followUp == nil || !followUp.isFollowUp {
 		t.Fatalf("follow-up provisional card = %#v", followUp)
 	}
-	m.applyEvent(output.NewToolCallFinishedEventWithAdmission(1, "follow_up", "follow-up", "", errors.New("not admitted"), output.ToolPreview{}, &output.DelegationAdmission{Status: "rejected"}))
+	m.applyEvent(output.NewToolCallFinishedEventWithAdmission(1, "follow_up", "follow-up", "", errors.New("not admitted"), toolpreview.Preview{}, &output.DelegationAdmission{Status: "rejected"}))
 
 	if findDelegationSegment(m.content.segments, originalCard) < 0 || findDelegationSegment(m.content.segments, followUp) >= 0 {
 		t.Fatalf("content cards after rejection = %#v", m.content.segments)
@@ -121,7 +122,7 @@ func TestUnknownAdmissionErrorCleansEligibleEmptyAgentCard(t *testing.T) {
 		queuedDelegations: map[string]delegationLocator{"call": {seg: 0, dd: dd}},
 	}
 
-	b.appendToolCallFinishedEvent(output.NewToolCallFinishedEventWithAdmission(1, "sub_agent", "call", "", errors.New(message), output.ToolPreview{}, &output.DelegationAdmission{Status: "unknown"}))
+	b.appendToolCallFinishedEvent(output.NewToolCallFinishedEventWithAdmission(1, "sub_agent", "call", "", errors.New(message), toolpreview.Preview{}, &output.DelegationAdmission{Status: "unknown"}))
 
 	if dd.status != "failed" || len(b.openDelegations) != 0 {
 		t.Fatalf("eligible failure not cleaned: status=%q open=%#v", dd.status, b.openDelegations)
@@ -144,7 +145,7 @@ func TestUnknownAdmissionErrorKeepsIdentifiedAcceptedRunningCard(t *testing.T) {
 	b.AppendEvent(output.NewDelegationAcceptedEvent(occ, "g"))
 	b.AppendEvent(output.NewDelegationStartedEvent(occ, "find files", "", "explore"))
 
-	b.appendToolCallFinishedEvent(output.NewToolCallFinishedEventWithAdmission(1, "sub_agent", "call", "", errors.New(message), output.ToolPreview{}, &output.DelegationAdmission{Status: "unknown"}))
+	b.appendToolCallFinishedEvent(output.NewToolCallFinishedEventWithAdmission(1, "sub_agent", "call", "", errors.New(message), toolpreview.Preview{}, &output.DelegationAdmission{Status: "unknown"}))
 
 	if dd.status != "active" || dd.agentID != "child" || findDelegationSegment(b.segments, dd) != 0 {
 		t.Fatalf("identified accepted run changed: card=%#v segments=%#v", dd, b.segments)
@@ -160,7 +161,7 @@ func TestDelegationRejectedErrorRetainsExactText(t *testing.T) {
 		t.Run(message, func(t *testing.T) {
 			b := &contentBuffer{segments: []contentSegment{{kind: segmentDelegation, delegData: &delegationDisplayState{parentCallID: "call"}}}}
 			openParentCard(b, "call")
-			b.appendToolCallFinishedEvent(output.NewToolCallFinishedEventWithAdmission(1, "sub_agent", "call", "", errors.New(message), output.ToolPreview{}, &output.DelegationAdmission{Status: "rejected", PolicyNotice: true}))
+			b.appendToolCallFinishedEvent(output.NewToolCallFinishedEventWithAdmission(1, "sub_agent", "call", "", errors.New(message), toolpreview.Preview{}, &output.DelegationAdmission{Status: "rejected", PolicyNotice: true}))
 			if len(b.segments) != 2 || b.segments[0].kind != segmentNotice || b.segments[0].text != "Delegation rejected by policy." || b.segments[1].kind != segmentNotice || b.segments[1].text != "sub_agent rejected: "+message {
 				t.Fatalf("rejection evidence = %#v, want exact error %q", b.segments, message)
 			}
@@ -190,7 +191,7 @@ func TestModelGuidanceRejectionLeavesNoTranscriptTrace(t *testing.T) {
 				t.Fatalf("test setup: segments = %#v, want one provisional card", b.segments)
 			}
 			admission := &output.DelegationAdmission{Status: "rejected", ModelGuidance: tt.guide}
-			b.appendToolCallFinishedEvent(output.NewToolCallFinishedEventWithAdmission(1, tt.tool, "call", "", errors.New(guidance), output.ToolPreview{}, admission))
+			b.appendToolCallFinishedEvent(output.NewToolCallFinishedEventWithAdmission(1, tt.tool, "call", "", errors.New(guidance), toolpreview.Preview{}, admission))
 			if countDelegationCards(b.segments) != 0 {
 				t.Fatalf("rejected card survived: %#v", b.segments)
 			}

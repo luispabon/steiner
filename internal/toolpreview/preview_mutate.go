@@ -1,4 +1,4 @@
-package output
+package toolpreview
 
 import (
 	"encoding/json"
@@ -11,10 +11,10 @@ type patchPreviewMove struct {
 	To   string `json:"to"`
 }
 
-func buildPatchMoves(moves []patchPreviewMove) []ToolPreviewPatchMove {
-	previewMoves := make([]ToolPreviewPatchMove, 0, len(moves))
+func buildPatchMoves(moves []patchPreviewMove) []PatchMove {
+	previewMoves := make([]PatchMove, 0, len(moves))
 	for _, move := range moves {
-		previewMoves = append(previewMoves, ToolPreviewPatchMove(move))
+		previewMoves = append(previewMoves, PatchMove(move))
 	}
 	return previewMoves
 }
@@ -28,20 +28,20 @@ type mutatePreviewPayload struct {
 	OperationsFailed  int                `json:"operations_failed"`
 }
 
-// buildMutatePreview constructs a ToolPreview for the mutate tool by
+// buildMutatePreview constructs a Preview for the mutate tool by
 // combining raw input arguments (to know operation details) with the result
 // JSON (to know applied/failed counts and affected files).
-func buildMutatePreview(arguments map[string]any, result string) ToolPreview {
-	preview := ToolPreview{Kind: ToolPreviewKindMutate}
+func buildMutatePreview(arguments map[string]any, result string) Preview {
+	preview := Preview{Kind: KindMutate}
 
 	if ops, ok := arguments["operations"].([]any); ok {
-		preview.MutateOperations = make([]ToolPreviewMutateOperation, 0, len(ops))
+		preview.MutateOperations = make([]MutateOperation, 0, len(ops))
 		for _, rawOp := range ops {
 			opMap, ok := rawOp.(map[string]any)
 			if !ok {
 				continue
 			}
-			op := ToolPreviewMutateOperation{
+			op := MutateOperation{
 				Type: getMapString(opMap, "type"),
 				Path: getMapString(opMap, "path"),
 				From: getMapString(opMap, "from"),

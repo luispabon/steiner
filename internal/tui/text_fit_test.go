@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/toolpreview"
 )
 
 // singleLineDisplaySink keeps AllocsPerRun results from being optimised away.
@@ -14,7 +14,7 @@ var singleLineDisplaySink string
 // every call, applied after SanitizeDisplayText. Tests compare
 // singleLineDisplayText against it.
 func singleLineReplacePath(text string) string {
-	return strings.NewReplacer("\n", " ", "\t", " ").Replace(output.SanitizeDisplayText(text))
+	return strings.NewReplacer("\n", " ", "\t", " ").Replace(toolpreview.SanitizeDisplayText(text))
 }
 
 func TestSingleLineDisplayText(t *testing.T) {

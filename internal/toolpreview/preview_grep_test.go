@@ -1,4 +1,4 @@
-package output
+package toolpreview
 
 import "testing"
 
@@ -71,7 +71,7 @@ func TestBuildGrepPreviewMatchCounts(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			got := BuildToolPreview("grep", tt.args, tt.result)
+			got := Build("grep", tt.args, tt.result)
 			if got.Matches != tt.want {
 				t.Fatalf("Matches = %d, want %d", got.Matches, tt.want)
 			}
@@ -108,7 +108,7 @@ func TestBuildGrepPreviewReportsTotalMatches(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			got := BuildToolPreview("grep", map[string]any{"output_mode": "content"}, tt.result)
+			got := Build("grep", map[string]any{"output_mode": "content"}, tt.result)
 			if got.Matches != tt.wantShown {
 				t.Fatalf("Matches = %d, want %d", got.Matches, tt.wantShown)
 			}
@@ -125,7 +125,7 @@ func TestBuildGrepPreviewReportsTotalMatches(t *testing.T) {
 func TestBuildGrepPreviewPassesPagingMetadata(t *testing.T) {
 	t.Parallel()
 
-	got := BuildToolPreview("grep", map[string]any{"output_mode": "content"},
+	got := Build("grep", map[string]any{"output_mode": "content"},
 		`{"matches":9,"shown":2,"next_offset":4,"output":"## a.go\n3:1: match one\n4: context\n5:1: match two\n"}`)
 	if got.NextOffset != 4 {
 		t.Fatalf("NextOffset = %d, want 4", got.NextOffset)

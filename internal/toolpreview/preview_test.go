@@ -1,4 +1,4 @@
-package output
+package toolpreview
 
 import (
 	"reflect"
@@ -122,7 +122,7 @@ func TestNormalizeReadPreviewContents(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := normalizeReadPreviewContents(tt.contents, tt.startLine)
+			got := NormalizeReadContents(tt.contents, tt.startLine)
 			if got != tt.want {
 				t.Fatalf("normalizeReadPreviewContents(%q, %d) = %q, want %q", tt.contents, tt.startLine, got, tt.want)
 			}
@@ -136,7 +136,7 @@ func TestBuildToolPreview(t *testing.T) {
 		tool   string
 		args   map[string]any
 		result string
-		want   ToolPreview
+		want   Preview
 	}{
 		{
 			name: "read file",
@@ -145,8 +145,8 @@ func TestBuildToolPreview(t *testing.T) {
 				"path": "README.md",
 			},
 			result: `{"path":"README.md","output":"hello\nworld\n"}`,
-			want: ToolPreview{
-				Kind:     ToolPreviewKindReadFile,
+			want: Preview{
+				Kind:     KindReadFile,
 				Path:     "README.md",
 				Language: "markdown",
 				Contents: "hello\nworld\n",
@@ -159,8 +159,8 @@ func TestBuildToolPreview(t *testing.T) {
 				"path": "README.md",
 			},
 			result: `{"path":"README.md","start_line":1,"output":"1 # Heading\n2\n3 Body line\n"}`,
-			want: ToolPreview{
-				Kind:      ToolPreviewKindReadFile,
+			want: Preview{
+				Kind:      KindReadFile,
 				Path:      "README.md",
 				Language:  "markdown",
 				Contents:  "# Heading\n\nBody line\n",
@@ -174,8 +174,8 @@ func TestBuildToolPreview(t *testing.T) {
 				"path": "main.go",
 			},
 			result: `{"path":"main.go","start_line":1,"output":"1 package main\n2\n3 func main() {\n4 \t\tfmt.Println(\"hi\")\n5 }\n"}`,
-			want: ToolPreview{
-				Kind:      ToolPreviewKindReadFile,
+			want: Preview{
+				Kind:      KindReadFile,
 				Path:      "main.go",
 				Language:  "go",
 				StartLine: 1,
@@ -190,12 +190,12 @@ func TestBuildToolPreview(t *testing.T) {
 				"pattern": "**/*.go",
 			},
 			result: `{"output":"cmd/\nmain.go\npkg/tool.go\n","next_offset":3}`,
-			want: ToolPreview{
-				Kind:       ToolPreviewKindGlobList,
+			want: Preview{
+				Kind:       KindGlobList,
 				Path:       "src",
 				Returned:   3,
 				NextOffset: 3,
-				Entries: []ToolPreviewListEntry{
+				Entries: []ListEntry{
 					{Path: "cmd", IsDir: true},
 					{Path: "main.go"},
 					{Path: "pkg/tool.go"},
@@ -209,11 +209,11 @@ func TestBuildToolPreview(t *testing.T) {
 				"pattern": "**/*.go",
 			},
 			result: `{"output":"main.go\npkg/tool.go\n"}`,
-			want: ToolPreview{
-				Kind:     ToolPreviewKindGlobList,
+			want: Preview{
+				Kind:     KindGlobList,
 				Path:     ".",
 				Returned: 2,
-				Entries: []ToolPreviewListEntry{
+				Entries: []ListEntry{
 					{Path: "main.go"},
 					{Path: "pkg/tool.go"},
 				},
@@ -227,16 +227,16 @@ func TestBuildToolPreview(t *testing.T) {
 				"output_mode": "content",
 			},
 			result: `{"output":"## src/main.go\n12: hello\n13: world\n"}`,
-			want: ToolPreview{
-				Kind:       ToolPreviewKindGrep,
+			want: Preview{
+				Kind:       KindGrep,
 				Path:       "src",
 				Returned:   1,
 				OutputMode: "content",
 				Output:     "## src/main.go\n12: hello\n13: world\n",
-				GrepFiles: []ToolPreviewGrepFile{
+				GrepFiles: []GrepFile{
 					{
 						Path: "src/main.go",
-						Matches: []ToolPreviewGrepMatch{
+						Matches: []GrepMatch{
 							{LineNumber: 12, Text: "hello"},
 							{LineNumber: 13, Text: "world"},
 						},
@@ -251,13 +251,13 @@ func TestBuildToolPreview(t *testing.T) {
 				"output_mode": "files_with_matches",
 			},
 			result: `{"output":"a.txt\nb.txt\n"}`,
-			want: ToolPreview{
-				Kind:       ToolPreviewKindGrep,
+			want: Preview{
+				Kind:       KindGrep,
 				Path:       ".",
 				Returned:   2,
 				OutputMode: "files_with_matches",
 				Output:     "a.txt\nb.txt\n",
-				GrepFiles: []ToolPreviewGrepFile{
+				GrepFiles: []GrepFile{
 					{Path: "a.txt"},
 					{Path: "b.txt"},
 				},
@@ -270,14 +270,14 @@ func TestBuildToolPreview(t *testing.T) {
 				"output_mode": "count",
 			},
 			result: `{"output":"a.txt:2\nb.txt:1\n"}`,
-			want: ToolPreview{
-				Kind:       ToolPreviewKindGrep,
+			want: Preview{
+				Kind:       KindGrep,
 				Path:       ".",
 				Returned:   2,
 				Matches:    3,
 				OutputMode: "count",
 				Output:     "a.txt:2\nb.txt:1\n",
-				GrepFiles: []ToolPreviewGrepFile{
+				GrepFiles: []GrepFile{
 					{Path: "a.txt", Count: 2},
 					{Path: "b.txt", Count: 1},
 				},
@@ -291,18 +291,18 @@ func TestBuildToolPreview(t *testing.T) {
 				"output_mode": "content",
 			},
 			result: `{"matches":5,"next_offset":1,"output":"## src/main.go\n12: hello\n"}`,
-			want: ToolPreview{
-				Kind:         ToolPreviewKindGrep,
+			want: Preview{
+				Kind:         KindGrep,
 				Path:         "src",
 				Returned:     1,
 				TotalMatches: 5,
 				NextOffset:   1,
 				OutputMode:   "content",
 				Output:       "## src/main.go\n12: hello\n",
-				GrepFiles: []ToolPreviewGrepFile{
+				GrepFiles: []GrepFile{
 					{
 						Path: "src/main.go",
-						Matches: []ToolPreviewGrepMatch{
+						Matches: []GrepMatch{
 							{LineNumber: 12, Text: "hello"},
 						},
 					},
@@ -317,23 +317,23 @@ func TestBuildToolPreview(t *testing.T) {
 				"output_mode": "content",
 			},
 			result: `{"output":"## src/main.go\n10: alpha\n11: beta\n\n## src/helper.go\n2: helper\n"}`,
-			want: ToolPreview{
-				Kind:       ToolPreviewKindGrep,
+			want: Preview{
+				Kind:       KindGrep,
 				Path:       "src",
 				Returned:   2,
 				OutputMode: "content",
 				Output:     "## src/main.go\n10: alpha\n11: beta\n\n## src/helper.go\n2: helper\n",
-				GrepFiles: []ToolPreviewGrepFile{
+				GrepFiles: []GrepFile{
 					{
 						Path: "src/main.go",
-						Matches: []ToolPreviewGrepMatch{
+						Matches: []GrepMatch{
 							{LineNumber: 10, Text: "alpha"},
 							{LineNumber: 11, Text: "beta"},
 						},
 					},
 					{
 						Path: "src/helper.go",
-						Matches: []ToolPreviewGrepMatch{
+						Matches: []GrepMatch{
 							{LineNumber: 2, Text: "helper"},
 						},
 					},
@@ -347,8 +347,8 @@ func TestBuildToolPreview(t *testing.T) {
 				"command": "go test ./...",
 			},
 			result: `{"exit_code":1,"truncated":true,"output":"FAIL\n<truncated output shown=5 total=12>"}`,
-			want: ToolPreview{
-				Kind:      ToolPreviewKindBash,
+			want: Preview{
+				Kind:      KindBash,
 				Command:   "go test ./...",
 				ExitCode:  1,
 				Truncated: true,
@@ -359,7 +359,7 @@ func TestBuildToolPreview(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := BuildToolPreview(tt.tool, tt.args, tt.result)
+			got := Build(tt.tool, tt.args, tt.result)
 			if !reflect.DeepEqual(got, tt.want) {
 				t.Fatalf("BuildToolPreview() = %#v, want %#v", got, tt.want)
 			}
@@ -372,7 +372,7 @@ func TestBuildMutatePreview(t *testing.T) {
 		name   string
 		args   map[string]any
 		result string
-		want   ToolPreview
+		want   Preview
 	}{
 		{
 			name: "created modified deleted and moved",
@@ -385,15 +385,15 @@ func TestBuildMutatePreview(t *testing.T) {
 				},
 			},
 			result: `{"created":["new.go"],"modified":["existing.go"],"deleted":["old.go"],"moved":[{"from":"a.go","to":"b.go"}],"operations_applied":4,"operations_failed":0,"output":"Success."}`,
-			want: ToolPreview{
-				Kind:          ToolPreviewKindMutate,
+			want: Preview{
+				Kind:          KindMutate,
 				PatchAdded:    []string{"new.go"},
 				PatchModified: []string{"existing.go"},
 				PatchDeleted:  []string{"old.go"},
-				PatchMoved:    []ToolPreviewPatchMove{{From: "a.go", To: "b.go"}},
+				PatchMoved:    []PatchMove{{From: "a.go", To: "b.go"}},
 				HunksApplied:  4,
 				HunksFailed:   0,
-				MutateOperations: []ToolPreviewMutateOperation{
+				MutateOperations: []MutateOperation{
 					{Type: "create", Path: "new.go", Content: "package main\n"},
 					{Type: "replace", Path: "existing.go", OldString: "old", NewString: "new"},
 					{Type: "delete", Path: "old.go"},
@@ -404,9 +404,9 @@ func TestBuildMutatePreview(t *testing.T) {
 		{
 			name:   "failed operation",
 			result: `{"operations_applied":1,"operations_failed":1,"output":"mutate: no match"}`,
-			want: ToolPreview{
-				Kind:         ToolPreviewKindMutate,
-				PatchMoved:   []ToolPreviewPatchMove{},
+			want: Preview{
+				Kind:         KindMutate,
+				PatchMoved:   []PatchMove{},
 				HunksApplied: 1,
 				HunksFailed:  1,
 			},
@@ -414,7 +414,7 @@ func TestBuildMutatePreview(t *testing.T) {
 		{
 			name:   "invalid json still returns mutate kind",
 			result: `not json`,
-			want:   ToolPreview{Kind: ToolPreviewKindMutate},
+			want:   Preview{Kind: KindMutate},
 		},
 	}
 	for _, tt := range tests {

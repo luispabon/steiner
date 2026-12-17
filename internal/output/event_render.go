@@ -5,6 +5,7 @@ import (
 	"reflect"
 	"strings"
 
+	"github.com/luispabon/steiner/internal/toolpreview"
 	"github.com/luispabon/steiner/internal/usagestats"
 )
 
@@ -329,7 +330,7 @@ func renderAdvisorPendingInvestigationsEvent(payload AdvisorPendingInvestigation
 	parts := []string{"advisor not called"}
 	labels := make([]string, 0, len(payload.Pending))
 	for _, label := range payload.Pending {
-		label = strings.TrimSpace(advisorPendingLabelReplacer.Replace(SanitizeDisplayText(label)))
+		label = strings.TrimSpace(advisorPendingLabelReplacer.Replace(toolpreview.SanitizeDisplayText(label)))
 		if label != "" {
 			labels = append(labels, label)
 		}
@@ -414,7 +415,7 @@ func approvalOutsidePathLines(paths []string, count int) []string {
 	}
 	lines := make([]string, 0, len(paths)+1)
 	for _, path := range paths {
-		line := strings.TrimSpace(approvalPathReplacer.Replace(SanitizeDisplayText(path)))
+		line := strings.TrimSpace(approvalPathReplacer.Replace(toolpreview.SanitizeDisplayText(path)))
 		if line != "" {
 			lines = append(lines, line)
 		}

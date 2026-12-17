@@ -15,8 +15,8 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/luispabon/steiner/internal/output"
 	"github.com/luispabon/steiner/internal/tool"
+	"github.com/luispabon/steiner/internal/toolpreview"
 )
 
 // NewReadTool creates a ToolDef for the read tool.
@@ -176,7 +176,7 @@ func readImageFile(absPath, displayPath string) (*ReadResult, error) {
 		return nil, fmt.Errorf("read image: %w", err)
 	}
 	if info.Size() > 5*1024*1024 {
-		return nil, fmt.Errorf("read image: file too large (max 5MB, got %s)", output.FormatFileSize(int(info.Size())))
+		return nil, fmt.Errorf("read image: file too large (max 5MB, got %s)", toolpreview.FormatFileSize(int(info.Size())))
 	}
 
 	data, err := os.ReadFile(absPath)
@@ -224,9 +224,9 @@ func readImageFile(absPath, displayPath string) (*ReadResult, error) {
 	// Build summary string.
 	var summary string
 	if width > 0 {
-		summary = fmt.Sprintf("[image: %dx%d %s %s]", width, height, ext[1:], output.FormatFileSize(len(data)))
+		summary = fmt.Sprintf("[image: %dx%d %s %s]", width, height, ext[1:], toolpreview.FormatFileSize(len(data)))
 	} else {
-		summary = fmt.Sprintf("[image: %s %s]", ext[1:], output.FormatFileSize(len(data)))
+		summary = fmt.Sprintf("[image: %s %s]", ext[1:], toolpreview.FormatFileSize(len(data)))
 	}
 
 	return &ReadResult{

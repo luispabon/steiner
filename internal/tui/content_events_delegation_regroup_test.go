@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/toolpreview"
 )
 
 func regroupTestBuffer(prior int) *contentBuffer {
@@ -54,7 +55,7 @@ func BenchmarkRegroupLongTranscript(b *testing.B) {
 }
 
 func rejectRegroupCard(b *contentBuffer, callID string) {
-	b.appendToolCallFinishedEvent(output.NewToolCallFinishedEventWithAdmission(1, "sub_agent", callID, "", nil, output.ToolPreview{}, &output.DelegationAdmission{Status: "rejected"}))
+	b.appendToolCallFinishedEvent(output.NewToolCallFinishedEventWithAdmission(1, "sub_agent", callID, "", nil, toolpreview.Preview{}, &output.DelegationAdmission{Status: "rejected"}))
 }
 
 // fullRegroup rebuilds every segment of b the way a whole-buffer rewrite does.

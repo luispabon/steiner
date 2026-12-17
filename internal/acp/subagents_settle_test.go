@@ -11,6 +11,7 @@ import (
 
 	"github.com/luispabon/steiner/internal/output"
 	"github.com/luispabon/steiner/internal/tool"
+	"github.com/luispabon/steiner/internal/toolpreview"
 )
 
 // testAckFinishFor is the accepted async acknowledgement for callID.
@@ -23,8 +24,7 @@ func testAckFinishFor(callID, batchID, agentID string) output.Event {
 	if err != nil {
 		panic(err)
 	}
-	return output.NewToolCallFinishedEventWithAdmission(1, "sub_agent", callID, string(body), nil, output.ToolPreview{},
-		&tool.DelegationAdmission{Status: tool.DelegationAdmissionAccepted, BatchID: batchID, AgentID: agentID})
+	return output.NewToolCallFinishedEventWithAdmission(1, "sub_agent", callID, string(body), nil, toolpreview.Preview{}, &tool.DelegationAdmission{Status: tool.DelegationAdmissionAccepted, BatchID: batchID, AgentID: agentID})
 }
 
 // testCompleteFor is the child's completion for one occurrence of callID.

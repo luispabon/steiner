@@ -1,8 +1,8 @@
-package output
+package toolpreview
 
 import "encoding/json"
 
-func buildBashPreview(arguments map[string]any, result string) ToolPreview {
+func buildBashPreview(arguments map[string]any, result string) Preview {
 	var payload struct {
 		ExitCode  int    `json:"exit_code"`
 		Truncated bool   `json:"truncated,omitempty"`
@@ -12,8 +12,8 @@ func buildBashPreview(arguments map[string]any, result string) ToolPreview {
 		return plainToolPreview()
 	}
 
-	return ToolPreview{
-		Kind:      ToolPreviewKindBash,
+	return Preview{
+		Kind:      KindBash,
 		Command:   rawStringArg(arguments, "command"),
 		ExitCode:  payload.ExitCode,
 		Truncated: payload.Truncated,

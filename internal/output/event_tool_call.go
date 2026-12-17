@@ -1,6 +1,9 @@
 package output
 
-import "github.com/luispabon/steiner/internal/tool"
+import (
+	"github.com/luispabon/steiner/internal/tool"
+	"github.com/luispabon/steiner/internal/toolpreview"
+)
 
 // ToolCallStartedEvent records a tool invocation before execution begins.
 type ToolCallStartedEvent struct {
@@ -31,7 +34,7 @@ type ToolCallFinishedEvent struct {
 	CallID              string               `json:"call_id,omitempty"`
 	Result              string               `json:"result,omitempty"`
 	Error               string               `json:"error,omitempty"`
-	Preview             ToolPreview          `json:"-"`
+	Preview             toolpreview.Preview  `json:"-"`
 	DelegationAdmission *DelegationAdmission `json:"delegation_admission,omitempty"`
 }
 
@@ -68,11 +71,11 @@ func NewToolCallQueuedEvent(turn int, toolName, callID string, arguments map[str
 
 // NewToolCallFinishedEvent creates a new tool call finished event.
 func NewToolCallFinishedEvent(turn int, toolName, callID string, result string, err error) Event {
-	return NewToolCallFinishedEventWithAdmission(turn, toolName, callID, result, err, ToolPreview{}, nil)
+	return NewToolCallFinishedEventWithAdmission(turn, toolName, callID, result, err, toolpreview.Preview{}, nil)
 }
 
 // NewToolCallFinishedEventWithAdmission creates a finished event with preview and optional admission metadata. A nil admission leaves DelegationAdmission unset.
-func NewToolCallFinishedEventWithAdmission(turn int, toolName, callID, result string, err error, preview ToolPreview, admission *DelegationAdmission) Event {
+func NewToolCallFinishedEventWithAdmission(turn int, toolName, callID, result string, err error, preview toolpreview.Preview, admission *DelegationAdmission) Event {
 	payload := ToolCallFinishedEvent{
 		Turn:                turn,
 		Tool:                toolName,
