@@ -71,12 +71,61 @@ func visualColumns(runes []rune) (starts, widths []int, total int) {
 	return starts, widths, total
 }
 
+// trimTrailingPunctuation returns the end rune index of runes[start:end] with
+// trailing punctuation removed.
+func trimTrailingPunctuation(runes []rune, start, end int) int {
+	for end > start {
+		switch runes[end-1] {
+		case '.', ',', ';', ':', '!', '?', ')', ']', '}', '"', '\'':
+			end--
+		default:
+			return end
+		}
+	}
+	return end
+}
+
+// tokenMatchContainsColumn reports whether the regex match spanning
+// line[byteStart:byteEnd] contains visual column col. The returned columns span
+// the match with trailing punctuation trimmed and are only meaningful when ok
+// is true. Matches that start mid-token are rejected when requireBoundary is
+// set.
+func tokenMatchContainsColumn(line string, runes []rune, byteStart, byteEnd, col int, visStarts, visWidths []int, requireBoundary bool) (startCol, endCol int, ok bool) {
+	if byteStart >= byteEnd {
+		return 0, 0, false
+	}
+
+	if requireBoundary && byteStart > 0 {
+		r, _ := utf8.DecodeLastRuneInString(line[:byteStart])
+		if !isTokenBoundaryRune(r) {
+			return 0, 0, false
+		}
+	}
+
+	// Convert byte offsets to rune indices.
+	runeStart := len([]rune(line[:byteStart]))
+	runeEnd := len([]rune(line[:byteEnd]))
+	if runeStart >= len(runes) || runeEnd > len(runes) || runeStart >= runeEnd {
+		return 0, 0, false
+	}
+
+	visStart := visStarts[runeStart]
+	visEndOrig := visStarts[runeEnd-1] + visWidths[runeEnd-1]
+	if col < visStart || col >= visEndOrig {
+		return 0, 0, false
+	}
+
+	trimmedEnd := trimTrailingPunctuation(runes, runeStart, runeEnd)
+	if trimmedEnd <= runeStart {
+		return visStart, visStart, true
+	}
+	return visStart, visStarts[trimmedEnd-1] + visWidths[trimmedEnd-1], true
+}
+
 // tokenBoundsAt checks if col falls within a token matched by re in line. If
 // requireBoundary is true, a match must start at a token boundary (see
 // isTokenBoundaryRune) or the start of the line. Trailing punctuation is
 // trimmed from the match. Returns ok=false if no matching token contains col.
-//
-//nolint:gocyclo // token detection inherently involves multiple regex matches and trim logic
 func tokenBoundsAt(line string, col int, re *regexp.Regexp, requireBoundary bool) (startCol, endCol int, ok bool) {
 	locs := re.FindAllStringIndex(line, -1)
 	if len(locs) == 0 {
@@ -84,8 +133,7 @@ func tokenBoundsAt(line string, col int, re *regexp.Regexp, requireBoundary bool
 	}
 
 	runes := []rune(line)
-	n := len(runes)
-	if n == 0 {
+	if len(runes) == 0 {
 		return 0, 0, false
 	}
 
@@ -96,49 +144,9 @@ func tokenBoundsAt(line string, col int, re *regexp.Regexp, requireBoundary bool
 	}
 
 	for _, loc := range locs {
-		byteStart, byteEnd := loc[0], loc[1]
-		if byteStart >= byteEnd {
-			continue
+		if startCol, endCol, ok := tokenMatchContainsColumn(line, runes, loc[0], loc[1], col, visStarts, visWidths, requireBoundary); ok {
+			return startCol, endCol, true
 		}
-
-		if requireBoundary && byteStart > 0 {
-			r, _ := utf8.DecodeLastRuneInString(line[:byteStart])
-			if !isTokenBoundaryRune(r) {
-				continue
-			}
-		}
-
-		// Convert byte offsets to rune indices.
-		runeStart := len([]rune(line[:byteStart]))
-		runeEnd := len([]rune(line[:byteEnd]))
-		if runeStart >= n || runeEnd > n || runeStart >= runeEnd {
-			continue
-		}
-
-		visStart := visStarts[runeStart]
-		visEndOrig := visStarts[runeEnd-1] + visWidths[runeEnd-1]
-
-		if col < visStart || col >= visEndOrig {
-			continue
-		}
-
-		// Trim trailing punctuation from the match.
-		trimmedEnd := runeEnd
-		for trimmedEnd > runeStart {
-			r := runes[trimmedEnd-1]
-			if r == '.' || r == ',' || r == ';' || r == ':' || r == '!' || r == '?' ||
-				r == ')' || r == ']' || r == '}' || r == '"' || r == '\'' {
-				trimmedEnd--
-			} else {
-				break
-			}
-		}
-
-		if trimmedEnd <= runeStart {
-			return visStart, visStart, true
-		}
-		visEnd := visStarts[trimmedEnd-1] + visWidths[trimmedEnd-1]
-		return visStart, visEnd, true
 	}
 
 	return 0, 0, false
@@ -169,8 +177,6 @@ func pathBoundsAt(line string, col int) (startCol, endCol int, ok bool) {
 // If col lands on a non-word character, the range covers just that character.
 // If col is at or beyond the line's visual width, it returns a zero-width
 // range at the line's width.
-//
-//nolint:gocyclo // word bounds plus two token-detection early checks
 func wordBoundsAt(line string, col int) (startCol, endCol int) {
 	// Try URL token detection first (takes priority over path).
 	if startCol, endCol, ok := urlBoundsAt(line, col); ok {
@@ -189,16 +195,7 @@ func wordBoundsAt(line string, col int) (startCol, endCol int) {
 		return col, col
 	}
 
-	starts := make([]int, len(runes))
-	widths := make([]int, len(runes))
-	total := 0
-	for i, r := range runes {
-		starts[i] = total
-		w := runewidth.RuneWidth(r)
-		widths[i] = w
-		total += w
-	}
-
+	starts, widths, total := visualColumns(runes)
 	if col < 0 {
 		col = 0
 	}
@@ -206,6 +203,17 @@ func wordBoundsAt(line string, col int) (startCol, endCol int) {
 		return total, total
 	}
 
+	left, right := wordRunesAt(runes, starts, widths, col)
+	if left < 0 {
+		return col, col
+	}
+	return starts[left], starts[right] + widths[right]
+}
+
+// wordRunesAt returns the inclusive rune index range of the word touching
+// visual column col. A non-word rune yields just its own index; (-1, -1) means
+// no rune occupies col.
+func wordRunesAt(runes []rune, starts, widths []int, col int) (int, int) {
 	idx := -1
 	for i := range runes {
 		if col >= starts[i] && col < starts[i]+widths[i] {
@@ -214,11 +222,11 @@ func wordBoundsAt(line string, col int) (startCol, endCol int) {
 		}
 	}
 	if idx == -1 {
-		return col, col
+		return -1, -1
 	}
 
 	if !isWordChar(runes[idx]) {
-		return starts[idx], starts[idx] + widths[idx]
+		return idx, idx
 	}
 
 	left := idx
@@ -229,7 +237,7 @@ func wordBoundsAt(line string, col int) (startCol, endCol int) {
 	for right < len(runes)-1 && isWordChar(runes[right+1]) {
 		right++
 	}
-	return starts[left], starts[right] + widths[right]
+	return left, right
 }
 
 // lineBoundsAt returns the full visual column range [0, width) of

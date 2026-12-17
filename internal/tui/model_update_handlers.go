@@ -51,7 +51,6 @@ func (m *Model) handleSetAccentMsg(msg setAccentMsg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
-//nolint:gocyclo // per-tick fan-out intentionally stays explicit
 func (m *Model) handleTickMsg(_ tickMsg) (tea.Model, tea.Cmd) {
 	m.content.tickCount++
 	m.sidebar.tickCount = m.content.tickCount
@@ -78,18 +77,8 @@ func (m *Model) handleTickMsg(_ tickMsg) (tea.Model, tea.Cmd) {
 	if m.content.lastRenderErr != nil {
 		m.content.lastRenderErr = nil
 	}
-	// Advance delegation spinners when delegations are in flight.
-	if m.content.HasActiveDelegations() {
-		m.content.AdvanceDelegationSpinners()
-	}
-	if m.content.HasActiveToolCalls() {
-		m.content.AdvanceToolCallSpinners()
-	}
-	// Advance compaction spinners when a compaction is in progress.
-	if m.content.HasActiveCompactions() {
-		m.content.AdvanceCompactionSpinners()
-	}
-	if m.contentDirty || m.content.streaming || m.compaction.Active() || m.content.HasActiveDelegations() || m.content.HasActiveToolCalls() || m.content.HasActiveCompactions() || m.sidebar.mcpConnecting || m.sidebar.lspStarting {
+	m.advanceTickSpinners()
+	if m.tickNeedsViewportRefresh() {
 		m.syncViewport()
 		m.contentDirty = false
 	}
@@ -99,6 +88,32 @@ func (m *Model) handleTickMsg(_ tickMsg) (tea.Model, tea.Cmd) {
 	}
 	m.ticking = false
 	return m, nil
+}
+
+// advanceTickSpinners advances the content spinners whose work is in flight.
+func (m *Model) advanceTickSpinners() {
+	if m.content.HasActiveDelegations() {
+		m.content.AdvanceDelegationSpinners()
+	}
+	if m.content.HasActiveToolCalls() {
+		m.content.AdvanceToolCallSpinners()
+	}
+	if m.content.HasActiveCompactions() {
+		m.content.AdvanceCompactionSpinners()
+	}
+}
+
+// tickNeedsViewportRefresh reports whether a tick changed visible state that
+// the viewport has not redrawn yet.
+func (m *Model) tickNeedsViewportRefresh() bool {
+	return m.contentDirty ||
+		m.content.streaming ||
+		m.compaction.Active() ||
+		m.content.HasActiveDelegations() ||
+		m.content.HasActiveToolCalls() ||
+		m.content.HasActiveCompactions() ||
+		m.sidebar.mcpConnecting ||
+		m.sidebar.lspStarting
 }
 
 func (m *Model) handleWindowSizeMsg(msg tea.WindowSizeMsg) (tea.Model, tea.Cmd) {

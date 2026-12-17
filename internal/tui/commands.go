@@ -19,7 +19,7 @@ type slashCommand struct {
 	Build       func(arg string) inputAction
 }
 
-// helpBinding is a (key, desc) pair for the SESSION help group.
+// helpBinding is a (key, desc) pair for a help group.
 type helpBinding struct {
 	key  string
 	desc string

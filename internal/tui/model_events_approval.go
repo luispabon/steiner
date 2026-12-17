@@ -158,7 +158,6 @@ func (m *Model) activateApproval(req approvalRequest, tool string, selectedActio
 	m.syncApprovalSelection(m.approval.selectedAction)
 }
 
-//nolint:gocyclo // approval segment variants stay centralized
 func (m *Model) promoteNextApproval(opts promoteApprovalOptions) bool {
 	identity, coordinated := m.approvalHead()
 	if identity == "" {
@@ -170,28 +169,60 @@ func (m *Model) promoteNextApproval(opts promoteApprovalOptions) bool {
 		}
 		identity = opts.fallbackIdentity
 	}
+	req, tool, ok := m.pendingApprovalRequest(identity)
+	if !ok {
+		return false
+	}
+	m.activateApproval(req, tool, 0)
+	return true
+}
+
+// pendingApprovalRequest returns the first unresolved approval request in
+// transcript order matching identity, or any request when identity is empty.
+func (m *Model) pendingApprovalRequest(identity string) (approvalRequest, string, bool) {
 	for i := range m.content.segments {
-		seg := &m.content.segments[i]
-		if seg.kind == segmentToolCall && seg.toolData != nil && seg.toolData.approvalPending && !seg.toolData.approvalResolved && (identity == "" || seg.toolData.identity == identity) {
-			tc := seg.toolData
-			m.activateApproval(tc.approvalRequest, tc.tool, 0)
-			return true
-		}
-		if seg.kind == segmentToolCallGroup && seg.toolGroupData != nil {
-			for _, tc := range seg.toolGroupData.entries {
-				if tc != nil && tc.approvalPending && !tc.approvalResolved && (identity == "" || tc.identity == identity) {
-					m.activateApproval(tc.approvalRequest, tc.tool, 0)
-					return true
-				}
-			}
-		}
-		if seg.kind == segmentApprovalPill && seg.approvalData != nil && !seg.approvalData.resolved && !seg.approvalData.cleared && (identity == "" || seg.approvalData.identity == identity) {
-			ad := seg.approvalData
-			m.activateApproval(ad.approvalRequest, ad.tool, 0)
-			return true
+		if req, tool, ok := pendingApprovalInSegment(&m.content.segments[i], identity); ok {
+			return req, tool, true
 		}
 	}
-	return false
+	return approvalRequest{}, "", false
+}
+
+// pendingApprovalInSegment returns the unresolved approval request a single
+// segment carries for identity.
+func pendingApprovalInSegment(seg *contentSegment, identity string) (approvalRequest, string, bool) {
+	switch seg.kind {
+	case segmentToolCall:
+		if tc := seg.toolData; pendingToolCallMatches(tc, identity) {
+			return tc.approvalRequest, tc.tool, true
+		}
+	case segmentToolCallGroup:
+		if seg.toolGroupData == nil {
+			return approvalRequest{}, "", false
+		}
+		for _, tc := range seg.toolGroupData.entries {
+			if pendingToolCallMatches(tc, identity) {
+				return tc.approvalRequest, tc.tool, true
+			}
+		}
+	case segmentApprovalPill:
+		if ad := seg.approvalData; pendingApprovalPillMatches(ad, identity) {
+			return ad.approvalRequest, ad.tool, true
+		}
+	}
+	return approvalRequest{}, "", false
+}
+
+// pendingToolCallMatches reports whether a tool call carries an unresolved
+// approval request for identity.
+func pendingToolCallMatches(tc *toolCallSegment, identity string) bool {
+	return tc != nil && tc.approvalPending && !tc.approvalResolved && (identity == "" || tc.identity == identity)
+}
+
+// pendingApprovalPillMatches reports whether an approval pill is still pending
+// for identity.
+func pendingApprovalPillMatches(ad *approvalPillData, identity string) bool {
+	return ad != nil && !ad.resolved && !ad.cleared && (identity == "" || ad.identity == identity)
 }
 
 // applyApprovalDecisionPaths copies the outside paths a decision event carries

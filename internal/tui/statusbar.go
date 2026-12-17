@@ -70,10 +70,9 @@ const (
 	dropPhase
 )
 
-//nolint:gocyclo // fan-out by segment is structural, not accidental
-func (s statusState) view(width int) string {
-	sep := lipgloss.NewStyle().Foreground(lipgloss.Color(theme.BorderSoft)).Render(" │ ")
-
+// statusSegments builds the footer segments in display order with their
+// truncation drop ranks.
+func (s statusState) statusSegments() []statusSegment {
 	var parts []statusSegment
 
 	// Segment 0: oneshot phase indicator (first, accent-styled)
@@ -125,29 +124,41 @@ func (s statusState) view(width int) string {
 		parts = append(parts, statusSegment{s.styles.KeyChip.Render("esc") + " deny", dropApprovalDeny})
 	}
 
-	join := func(segs []statusSegment) string {
-		texts := make([]string, len(segs))
-		for i := range segs {
-			texts[i] = segs[i].text
-		}
-		return strings.Join(texts, sep)
-	}
+	return parts
+}
 
-	text := join(parts)
-	if width > 0 && lipgloss.Width(text) > width {
-		for len(parts) > 1 {
-			drop := 0
-			for i := 1; i < len(parts); i++ {
-				if parts[i].dropRank < parts[drop].dropRank {
-					drop = i
-				}
-			}
-			parts = append(parts[:drop], parts[drop+1:]...)
-			text = join(parts)
-			if lipgloss.Width(text) <= width {
-				break
+// joinStatusSegments joins the segment texts with sep.
+func joinStatusSegments(parts []statusSegment, sep string) string {
+	texts := make([]string, len(parts))
+	for i := range parts {
+		texts[i] = parts[i].text
+	}
+	return strings.Join(texts, sep)
+}
+
+// truncateStatusSegments drops the lowest-dropRank segments until the joined
+// text fits width or a single segment remains.
+func truncateStatusSegments(parts []statusSegment, width int, sep string) string {
+	text := joinStatusSegments(parts, sep)
+	for lipgloss.Width(text) > width && len(parts) > 1 {
+		drop := 0
+		for i := 1; i < len(parts); i++ {
+			if parts[i].dropRank < parts[drop].dropRank {
+				drop = i
 			}
 		}
+		parts = append(parts[:drop], parts[drop+1:]...)
+		text = joinStatusSegments(parts, sep)
+	}
+	return text
+}
+
+func (s statusState) view(width int) string {
+	sep := lipgloss.NewStyle().Foreground(lipgloss.Color(theme.BorderSoft)).Render(" │ ")
+	parts := s.statusSegments()
+	text := joinStatusSegments(parts, sep)
+	if width > 0 && lipgloss.Width(text) > width {
+		text = truncateStatusSegments(parts, width, sep)
 		if lipgloss.Width(text) > width {
 			innerWidth := max(1, width-s.styles.StatusBar.GetHorizontalFrameSize())
 			text = lipgloss.NewStyle().MaxWidth(innerWidth).Render(text)
