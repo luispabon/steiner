@@ -1632,15 +1632,15 @@ func TestModelSessionHealthAfterCompactionDoesNotRearmSidebarSpinner(t *testing.
 		CompactionCount: 1,
 		SummaryTitle:    "12 messages summarized into 1",
 	})})
-	m = updateModel(t, m, runtimeEventMsg{Event: output.NewContextSessionHealthEvent(
-		"conversation",
-		0,
-		1,
-		"info",
-		"stable",
-		"continue, but watch for another compaction",
-		"source generation=1 view=full",
-	)})
+	m = updateModel(t, m, runtimeEventMsg{Event: output.NewContextSessionHealthEvent(output.ContextSessionHealthParams{
+		Scope:           "conversation",
+		Turn:            0,
+		CompactionCount: 1,
+		Severity:        "info",
+		SessionState:    "stable",
+		RestartGuidance: "continue, but watch for another compaction",
+		Notes:           []string{"source generation=1 view=full"},
+	})})
 
 	if got := m.sidebar.compaction.SidebarLabel(); got != "" {
 		t.Fatalf("sidebar.compaction = %q, want cleared after finished session health", got)
@@ -1701,14 +1701,13 @@ func TestModelPhaseTransitionUpdatesModelDisplay(t *testing.T) {
 	m = updateModel(t, m, tea.WindowSizeMsg{Width: 80, Height: 30})
 
 	// Simulate a oneshot phase transition that changes the model.
-	event := runtimeEventMsg{Event: output.NewPhaseTransitionEvent(
-		"run-1",      // runID
-		"",           // from
-		"plan",       // to (phase name)
-		"starting",   // status
-		"plan-model", // model
-		"session-1",  // sessionID
-	)}
+	event := runtimeEventMsg{Event: output.NewPhaseTransitionEvent(output.PhaseTransitionEventParams{
+		RunID:     "run-1",
+		To:        "plan", // phase name
+		Status:    "starting",
+		Model:     "plan-model",
+		SessionID: "session-1",
+	})}
 	m = updateModel(t, m, event)
 
 	if got, want := m.primaryModel, "plan-model"; got != want {
@@ -6296,14 +6295,16 @@ func TestClearConversationStateResetsSessionChrome(t *testing.T) {
 	m.status.streaming = true
 	m.status.approvalActive = true
 	m.approval = approvalState{
-		active:         true,
-		tool:           "write",
-		mode:           "build",
-		preview:        "preview",
-		kind:           "path",
-		server:         "server",
-		mcpToolName:    "tool",
-		identity:       "identity",
+		active: true,
+		tool:   "write",
+		approvalRequest: approvalRequest{
+			mode:        "build",
+			preview:     "preview",
+			kind:        "path",
+			server:      "server",
+			mcpToolName: "tool",
+			identity:    "identity",
+		},
 		selectedAction: 1,
 	}
 	m.sidebar.perfDurationMs = 100

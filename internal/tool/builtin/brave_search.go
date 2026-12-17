@@ -3,6 +3,7 @@ package builtin
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -33,7 +34,7 @@ type braveResult struct {
 // NewBraveSearcher returns a web.Searcher backed by the Brave Search API.
 func NewBraveSearcher(apiKey string) (web.Searcher, error) {
 	if apiKey == "" {
-		return nil, fmt.Errorf("brave searcher: api key is empty")
+		return nil, errors.New("brave searcher: api key is empty")
 	}
 	return &braveSearcher{
 		apiKey: apiKey,
@@ -46,7 +47,7 @@ func NewBraveSearcher(apiKey string) (web.Searcher, error) {
 
 func (bs *braveSearcher) Search(ctx context.Context, input *web.SearchInput) (*web.SearchOutput, error) {
 	if input == nil {
-		return nil, fmt.Errorf("search: input is nil")
+		return nil, errSearchInputNil
 	}
 
 	limit := input.Limit

@@ -6,9 +6,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
+	"log/slog"
 	"net/http"
 	"os"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"testing"
 	"testing/synctest"
@@ -20,39 +23,15 @@ import (
 
 	"github.com/luispabon/steiner/internal/agent"
 	"github.com/luispabon/steiner/internal/config"
+	"github.com/luispabon/steiner/internal/delegation"
 	"github.com/luispabon/steiner/internal/lsp"
 	"github.com/luispabon/steiner/internal/mcp"
 	"github.com/luispabon/steiner/internal/oauth"
 	"github.com/luispabon/steiner/internal/output"
 	"github.com/luispabon/steiner/internal/provider"
+	"github.com/luispabon/steiner/internal/sandbox"
+	"github.com/luispabon/steiner/internal/tool/builtin"
 )
-
-func TestCreateSandboxTmpDirRejectsSymlinkedParent(t *testing.T) {
-	root := t.TempDir()
-	external := t.TempDir()
-	steiner := filepath.Join(root, ".steiner")
-	mustSymlink(t, external, steiner)
-
-	if _, err := createSandboxTmpDir(filepath.Join(steiner, "tmp", "sandbox-tmp")); err == nil {
-		t.Fatal("expected symlinked sandbox tmp parent to be rejected")
-	}
-	if _, err := os.Stat(filepath.Join(external, "tmp")); !os.IsNotExist(err) {
-		t.Fatalf("expected no external tmp directory, got err=%v", err)
-	}
-}
-
-func TestCreateSandboxTmpDirRejectsSymlinkedSandboxTmpParent(t *testing.T) {
-	root := t.TempDir()
-	parent := filepath.Join(root, ".steiner", "tmp", "sandbox-tmp")
-	if err := os.MkdirAll(parent, 0o755); err != nil {
-		t.Fatalf("mkdir parent: %v", err)
-	}
-	// The random name is not controllable, so verify an unsafe parent instead.
-	mustSymlink(t, t.TempDir(), filepath.Join(root, ".steiner", "tmp", "sandbox-tmp-link"))
-	if _, err := createSandboxTmpDir(filepath.Join(root, ".steiner", "tmp", "sandbox-tmp-link")); err == nil {
-		t.Fatal("expected symlinked tmp path to be rejected")
-	}
-}
 
 func TestRuntimeSlogWriterExistingFilePermissions(t *testing.T) {
 	dir := t.TempDir()
@@ -1015,39 +994,6 @@ func TestEmitProjectContextDeprecationWarning(t *testing.T) {
 	}
 }
 
-func TestProjectContextConfigWarnings(t *testing.T) {
-	tests := []struct {
-		name string
-		cfg  config.Config
-		want []string
-	}{
-		{
-			name: "max_tokens unset yields no warnings",
-			cfg:  config.Config{},
-			want: nil,
-		},
-		{
-			name: "max_tokens set yields one warning",
-			cfg:  config.Config{ProjectContext: config.ProjectContextConfig{MaxTokens: 64}},
-			want: []string{"project_context.max_tokens is deprecated; use max_bytes (converted as max_tokens x 4)"},
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			got := projectContextConfigWarnings(tt.cfg)
-			if len(got) != len(tt.want) {
-				t.Fatalf("warnings = %v, want %v", got, tt.want)
-			}
-			for i := range tt.want {
-				if got[i] != tt.want[i] {
-					t.Fatalf("warnings = %v, want %v", got, tt.want)
-				}
-			}
-		})
-	}
-}
-
 // TestSelectMCPStderr covers the rule that keeps MCP server subprocess output
 // off the terminal: a log file wins when configured, io.Discard wins in
 // interactive mode with no log file (this must never fall through to
@@ -1382,4 +1328,746 @@ func TestPruneRuntimeArtifacts_DistinctRoots(t *testing.T) {
 			t.Errorf("expected %s removed, lstat err: %v", p, err)
 		}
 	}
+}
+
+type runtimeBuildCoreFixture struct {
+	projectRoot string
+	cmd         *cobra.Command
+	flags       *cliFlags
+	options     runtimeOptions
+	buildOpts   runtimeBuildOptions
+	events      []output.Event
+}
+
+func newRuntimeBuildCoreFixture(t *testing.T, projectConfig string) *runtimeBuildCoreFixture {
+	t.Helper()
+	prepareRuntimeOptionsIsolation(t)
+	projectRoot := t.TempDir()
+	if projectConfig != "" {
+		writeRuntimeProjectConfig(t, projectRoot, projectConfig)
+	}
+	cmd, _, _ := newRuntimeOptionsCommand(t)
+	f := &runtimeBuildCoreFixture{
+		projectRoot: projectRoot,
+		cmd:         cmd,
+		flags:       &cliFlags{},
+	}
+	trust := config.ProjectTrustTrusted
+	f.options = runtimeOptions{
+		ProjectRoot: projectRoot,
+		WorkDir:     projectRoot,
+		ConfigTrust: &trust,
+	}
+	f.options.Events = output.SinkFunc(func(event output.Event) {
+		f.events = append(f.events, event)
+	})
+	return f
+}
+
+func (f *runtimeBuildCoreFixture) configureGlobalLogger(t *testing.T, logFile string) {
+	t.Helper()
+	original := slog.Default()
+	t.Cleanup(func() { slog.SetDefault(original) })
+	f.flags.logFile = logFile
+	f.options.ConfigureGlobalLogger = true
+}
+
+// buildRuntimeCoreForFailureTest registers closeRuntime for any unexpected
+// successful runtime before the caller asserts the expected failure.
+func buildRuntimeCoreForFailureTest(ctx context.Context, t *testing.T, f *runtimeBuildCoreFixture) (cliRuntime, error) {
+	t.Helper()
+	rt, err := buildRuntimeCore(ctx, f.cmd, f.flags, f.options, f.buildOpts)
+	if !reflect.DeepEqual(rt, cliRuntime{}) {
+		t.Cleanup(func() { closeRuntime(&rt) })
+	}
+	return rt, err
+}
+
+func assertZeroCLIRuntime(t *testing.T, rt cliRuntime) {
+	t.Helper()
+	if !reflect.DeepEqual(rt, cliRuntime{}) {
+		t.Errorf("runtime = %#v, want zero cliRuntime on failure", rt)
+	}
+}
+
+func assertNoSessionHealthWarnings(t *testing.T, events []output.Event) {
+	t.Helper()
+	for _, event := range events {
+		if event.Type != output.EventTypeContextDiagnostics {
+			continue
+		}
+		if output.ContextDiagnosticKind(event.Payload) != "session_health" {
+			continue
+		}
+		t.Errorf("unexpected session_health diagnostic during failure cleanup: %#v", event.Payload)
+	}
+}
+
+// assertSlogWriterClosed writes through the process logger after failure cleanup.
+// The handler still holds the writer, so a growing file means the slog closer did not run.
+func assertSlogWriterClosed(t *testing.T, logFile string) {
+	t.Helper()
+	path := output.SlogPath(logFile)
+	before, err := os.Stat(path)
+	if err != nil {
+		t.Fatalf("stat slog file %s: %v", path, err)
+	}
+	slog.Info("runtime build failure cleanup probe")
+	after, err := os.Stat(path)
+	if err != nil {
+		t.Fatalf("stat slog file %s after probe: %v", path, err)
+	}
+	if after.Size() != before.Size() {
+		t.Errorf("slog file %s grew from %d to %d bytes after failure cleanup, want the writer closed", path, before.Size(), after.Size())
+	}
+}
+
+func assertConfiguredLogFilesClosed(t *testing.T, logFile string) {
+	t.Helper()
+	for _, entry := range []struct{ label, path string }{
+		{"session log", logFile},
+		{"slog log", output.SlogPath(logFile)},
+		{"delegation log", delegation.LogPath(logFile)},
+		{"stream error log", provider.StreamErrorLogPath(logFile)},
+	} {
+		info, err := os.Stat(entry.path)
+		if err != nil {
+			t.Errorf("log path %s stat error = %v", entry.path, err)
+			continue
+		}
+		if info.IsDir() {
+			continue
+		}
+		assertFileClosed(t, entry.label, entry.path)
+	}
+	assertSlogWriterClosed(t, logFile)
+}
+
+// assertDescriptorsClosed runs a descriptor-leak assertion as its own subtest
+// so the caller's other assertions still run and pass on platforms without
+// procfs. /proc/self/fd exists only on Linux.
+func assertDescriptorsClosed(t *testing.T, name string, fn func(*testing.T)) {
+	t.Helper()
+	t.Run(name, func(t *testing.T) {
+		if runtime.GOOS != "linux" {
+			t.Skip("procfs descriptor check requires Linux /proc/self/fd")
+		}
+		fn(t)
+	})
+}
+
+func openDescriptorTargets(t *testing.T) []string {
+	t.Helper()
+	entries, err := os.ReadDir("/proc/self/fd")
+	if err != nil {
+		t.Fatalf("read procfs descriptors: %v", err)
+	}
+	targets := make([]string, 0, len(entries))
+	for _, entry := range entries {
+		target, err := os.Readlink(filepath.Join("/proc/self/fd", entry.Name()))
+		if err != nil {
+			// A descriptor can close between ReadDir and Readlink; only that race is tolerated.
+			if errors.Is(err, fs.ErrNotExist) {
+				continue
+			}
+			t.Fatalf("read descriptor link %s: %v", entry.Name(), err)
+		}
+		targets = append(targets, strings.TrimSuffix(target, " (deleted)"))
+	}
+	return targets
+}
+
+func assertFileClosed(t *testing.T, label, path string) {
+	t.Helper()
+	assertDescriptorsClosed(t, "descriptor closed: "+label, func(t *testing.T) {
+		targets := openDescriptorTargets(t)
+		abs, err := filepath.Abs(path)
+		if err != nil {
+			t.Fatalf("absolute path for %s: %v", path, err)
+		}
+		for _, target := range targets {
+			if target == abs {
+				t.Errorf("file %s is still open after failure cleanup", path)
+				return
+			}
+		}
+	})
+}
+
+func assertDirClosed(t *testing.T, label, dir string) {
+	t.Helper()
+	assertDescriptorsClosed(t, "descriptor closed: "+label, func(t *testing.T) {
+		targets := openDescriptorTargets(t)
+		abs, err := filepath.Abs(dir)
+		if err != nil {
+			t.Fatalf("absolute path for %s: %v", dir, err)
+		}
+		prefix := abs + string(os.PathSeparator)
+		for _, target := range targets {
+			if target == abs || strings.HasPrefix(target, prefix) {
+				t.Errorf("directory %s still has an open descriptor after failure cleanup: %s", dir, target)
+				return
+			}
+		}
+	})
+}
+
+func captureClaudeSubscriptionPool(t *testing.T) func() *provider.ClaudeSubscriptionPool {
+	t.Helper()
+	t.Setenv("PATH", t.TempDir())
+	var pool *provider.ClaudeSubscriptionPool
+	previous := newClaudeSubscriptionPool
+	t.Cleanup(func() {
+		newClaudeSubscriptionPool = previous
+		if pool != nil {
+			_ = pool.Close()
+		}
+	})
+	newClaudeSubscriptionPool = func(opts provider.ClaudeSubscriptionPoolOptions) *provider.ClaudeSubscriptionPool {
+		pool = previous(opts)
+		return pool
+	}
+	return func() *provider.ClaudeSubscriptionPool { return pool }
+}
+
+func assertClaudeSubscriptionPoolClosed(t *testing.T, pool *provider.ClaudeSubscriptionPool) {
+	t.Helper()
+	if pool == nil {
+		t.Fatal("claude subscription pool was not constructed")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	_, err := pool.QuotaSnapshot(ctx, true)
+	if err == nil || !strings.Contains(err.Error(), "claude_subscription pool is closed") {
+		t.Errorf("pool QuotaSnapshot error = %v, want closed pool error", err)
+	}
+}
+
+func assertSandboxTmpParentEmpty(t *testing.T, projectRoot string) {
+	t.Helper()
+	parent := filepath.Join(projectRoot, ".steiner", "tmp", "sandbox-tmp")
+	entries, err := os.ReadDir(parent)
+	if err != nil || len(entries) != 0 {
+		t.Errorf("sandbox tmp parent entries = %d, read error = %v, want empty", len(entries), err)
+	}
+}
+
+func TestBuildRuntimeCoreFailureBeforeResources(t *testing.T) {
+	tests := []struct {
+		name          string
+		projectConfig string
+		setup         func(*testing.T, *runtimeBuildCoreFixture)
+		requirement   runtimeRequirement
+		wantErr       string
+	}{
+		{
+			name: "project directory failure",
+			setup: func(t *testing.T, f *runtimeBuildCoreFixture) {
+				t.Helper()
+				writeFile(t, filepath.Join(f.projectRoot, ".steiner"), "not a directory")
+			},
+			wantErr: "is not a directory",
+		},
+		{
+			name:          "config load failure",
+			projectConfig: "limits: [unterminated\n",
+		},
+		{
+			name:        "model preflight failure",
+			requirement: requireOrchestratorModel,
+			wantErr:     config.ErrNoModelConfigured.Error(),
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			f := newRuntimeBuildCoreFixture(t, tt.projectConfig)
+			if tt.setup != nil {
+				tt.setup(t, f)
+			}
+			f.flags.modelRequirement = tt.requirement
+
+			rt, err := buildRuntimeCoreForFailureTest(context.Background(), t, f)
+			if err == nil {
+				t.Fatal("buildRuntimeCore() error = nil, want failure")
+			}
+			if tt.wantErr != "" && !strings.Contains(err.Error(), tt.wantErr) {
+				t.Fatalf("buildRuntimeCore() error = %v, want substring %q", err, tt.wantErr)
+			}
+			assertZeroCLIRuntime(t, rt)
+			if len(f.events) != 0 {
+				t.Errorf("events = %#v, want none before resources open", f.events)
+			}
+		})
+	}
+}
+
+func TestBuildRuntimeCoreFailureEventSink(t *testing.T) {
+	t.Run("slog writer failure leaves no resources open", func(t *testing.T) {
+		f := newRuntimeBuildCoreFixture(t, "")
+		blocker := filepath.Join(t.TempDir(), "blocker")
+		writeFile(t, blocker, "not a directory")
+		before := slog.Default()
+		f.configureGlobalLogger(t, filepath.Join(blocker, "session.log"))
+
+		rt, err := buildRuntimeCoreForFailureTest(context.Background(), t, f)
+		if err == nil || !strings.Contains(err.Error(), "create slog directory") {
+			t.Fatalf("buildRuntimeCore() error = %v, want slog directory failure", err)
+		}
+		assertZeroCLIRuntime(t, rt)
+		if slog.Default() != before {
+			t.Error("slog.Default changed after runtimeSlogWriter failed")
+		}
+		if len(f.events) != 0 {
+			t.Errorf("events = %#v, want none", f.events)
+		}
+	})
+
+	t.Run("file sink failure flushes warning to the configured slog writer and closes it", func(t *testing.T) {
+		tests := []struct {
+			name             string
+			installRecording bool
+		}{
+			{name: "default previous handler"},
+			{name: "custom previous handler", installRecording: true},
+		}
+		for _, tt := range tests {
+			t.Run(tt.name, func(t *testing.T) {
+				f := newRuntimeBuildCoreFixture(t, "")
+				var logs *recordingHandler
+				if tt.installRecording {
+					logs = captureSlogRecords(t)
+				}
+				logFile := filepath.Join(t.TempDir(), "session.log")
+				mustMkdirAll(t, logFile)
+				f.configureGlobalLogger(t, logFile)
+				const warnMessage = "dialog preferences unavailable, using defaults"
+				sentinel := errors.New("prefs unreadable")
+				f.flags.dialogWarnings = []dialogWarning{{message: warnMessage, err: sentinel}}
+
+				rt, err := buildRuntimeCoreForFailureTest(context.Background(), t, f)
+				if err == nil || !strings.Contains(err.Error(), "create log file") {
+					t.Fatalf("buildRuntimeCore() error = %v, want file log sink failure", err)
+				}
+				assertZeroCLIRuntime(t, rt)
+				if len(f.events) != 0 {
+					t.Errorf("events = %#v, want none", f.events)
+				}
+				data, readErr := os.ReadFile(output.SlogPath(logFile))
+				if readErr != nil {
+					t.Fatalf("read slog file: %v", readErr)
+				}
+				if got := strings.Count(string(data), warnMessage); got != 1 {
+					t.Errorf("slog file warning count = %d, want exactly 1 in %q", got, data)
+				}
+				if !strings.Contains(string(data), `error="prefs unreadable"`) {
+					t.Errorf("slog file = %q, want the error attribute", data)
+				}
+				if logs != nil {
+					if got := len(logs.snapshot()); got != 0 {
+						t.Errorf("previous handler records = %d, want 0 with configured logging", got)
+					}
+				}
+				if len(f.flags.dialogWarnings) != 0 {
+					t.Errorf("buffered warnings after failed build = %d, want empty", len(f.flags.dialogWarnings))
+				}
+				assertFileClosed(t, "slog log", output.SlogPath(logFile))
+			})
+		}
+	})
+}
+
+func TestBuildRuntimeCoreFailureDiagnostics(t *testing.T) {
+	diagDir := filepath.Join(t.TempDir(), "diagnostics")
+	writeFile(t, diagDir, "not a directory")
+	configYAML := fmt.Sprintf("diagnostics:\n  enabled: true\n  dir: %q\n  retention_days: 30\n  streams:\n    cache: true\n", diagDir)
+	f := newRuntimeBuildCoreFixture(t, configYAML)
+	logFile := filepath.Join(t.TempDir(), "session.log")
+	f.configureGlobalLogger(t, logFile)
+	const warnMessage = "dialog preferences unavailable, using defaults"
+	sentinel := errors.New("prefs unreadable")
+	f.flags.dialogWarnings = []dialogWarning{{message: warnMessage, err: sentinel}}
+
+	rt, err := buildRuntimeCoreForFailureTest(context.Background(), t, f)
+	if err == nil || !strings.Contains(err.Error(), "build diagnostics writer") {
+		t.Fatalf("buildRuntimeCore() error = %v, want diagnostics failure", err)
+	}
+	assertZeroCLIRuntime(t, rt)
+	assertFileClosed(t, "session log", logFile)
+	assertFileClosed(t, "slog log", output.SlogPath(logFile))
+	data, readErr := os.ReadFile(output.SlogPath(logFile))
+	if readErr != nil {
+		t.Fatalf("read slog file: %v", readErr)
+	}
+	if got := strings.Count(string(data), warnMessage); got != 1 {
+		t.Errorf("slog file warning count = %d, want exactly 1 in %q", got, data)
+	}
+	if !strings.Contains(string(data), `error="prefs unreadable"`) {
+		t.Errorf("slog file = %q, want the error attribute", data)
+	}
+	if len(f.flags.dialogWarnings) != 0 {
+		t.Errorf("buffered warnings after build = %d, want empty", len(f.flags.dialogWarnings))
+	}
+	assertSlogWriterClosed(t, logFile)
+	assertNoSessionHealthWarnings(t, f.events)
+}
+
+func TestBuildRuntimeCoreFailureDiagnosticsWithoutGlobalLogger(t *testing.T) {
+	diagDir := filepath.Join(t.TempDir(), "diagnostics")
+	writeFile(t, diagDir, "not a directory")
+	configYAML := fmt.Sprintf("diagnostics:\n  enabled: true\n  dir: %q\n  retention_days: 30\n  streams:\n    cache: true\n", diagDir)
+	f := newRuntimeBuildCoreFixture(t, configYAML)
+	logFile := filepath.Join(t.TempDir(), "session.log")
+	f.flags.logFile = logFile
+	before := slog.Default()
+
+	rt, err := buildRuntimeCoreForFailureTest(context.Background(), t, f)
+	if err == nil || !strings.Contains(err.Error(), "build diagnostics writer") {
+		t.Fatalf("buildRuntimeCore() error = %v, want diagnostics failure", err)
+	}
+	assertZeroCLIRuntime(t, rt)
+	if slog.Default() != before {
+		t.Error("slog.Default changed while ConfigureGlobalLogger was false")
+	}
+	if _, statErr := os.Stat(output.SlogPath(logFile)); !os.IsNotExist(statErr) {
+		t.Errorf("slog file stat error = %v, want no slog writer opened", statErr)
+	}
+	assertFileClosed(t, "session log", logFile)
+	assertNoSessionHealthWarnings(t, f.events)
+}
+
+func TestBuildRuntimeCoreFailureDelegationLogger(t *testing.T) {
+	for _, diagnostics := range []bool{false, true} {
+		name := "diagnostics disabled"
+		if diagnostics {
+			name = "diagnostics writer open"
+		}
+		t.Run(name, func(t *testing.T) {
+			diagDir := filepath.Join(t.TempDir(), "diagnostics")
+			configYAML := "mcp:\n  enabled: false\n"
+			if diagnostics {
+				configYAML += fmt.Sprintf("diagnostics:\n  enabled: true\n  dir: %q\n  retention_days: 30\n  streams:\n    cache: true\n", diagDir)
+			}
+			f := newRuntimeBuildCoreFixture(t, configYAML)
+			logFile := filepath.Join(t.TempDir(), "session.log")
+			mustMkdirAll(t, delegation.LogPath(logFile))
+			f.configureGlobalLogger(t, logFile)
+
+			rt, err := buildRuntimeCoreForFailureTest(context.Background(), t, f)
+			if err == nil || !strings.Contains(err.Error(), "open delegation log") {
+				t.Fatalf("buildRuntimeCore() error = %v, want delegation logger failure", err)
+			}
+			assertZeroCLIRuntime(t, rt)
+			assertFileClosed(t, "session log", logFile)
+			assertFileClosed(t, "slog log", output.SlogPath(logFile))
+			assertSlogWriterClosed(t, logFile)
+			if diagnostics {
+				entries, readErr := os.ReadDir(diagDir)
+				if readErr != nil || len(entries) == 0 {
+					t.Errorf("diagnostics directory entries = %d, read error = %v, want an opened stream", len(entries), readErr)
+				}
+				assertDirClosed(t, "diagnostics directory", diagDir)
+			}
+			assertNoSessionHealthWarnings(t, f.events)
+		})
+	}
+}
+
+func TestBuildRuntimeCoreFailureStreamErrorLogger(t *testing.T) {
+	diagDir := filepath.Join(t.TempDir(), "diagnostics")
+	configYAML := fmt.Sprintf("mcp:\n  enabled: false\ndiagnostics:\n  enabled: true\n  dir: %q\n  retention_days: 30\n  streams:\n    cache: true\n", diagDir)
+	f := newRuntimeBuildCoreFixture(t, configYAML)
+	logFile := filepath.Join(t.TempDir(), "session.log")
+	mustMkdirAll(t, provider.StreamErrorLogPath(logFile))
+	f.configureGlobalLogger(t, logFile)
+
+	rt, err := buildRuntimeCoreForFailureTest(context.Background(), t, f)
+	if err == nil || !strings.Contains(err.Error(), "build stream error logger") {
+		t.Fatalf("buildRuntimeCore() error = %v, want stream error logger failure", err)
+	}
+	assertZeroCLIRuntime(t, rt)
+	assertFileClosed(t, "session log", logFile)
+	assertFileClosed(t, "slog log", output.SlogPath(logFile))
+	assertFileClosed(t, "delegation log", delegation.LogPath(logFile))
+	assertSlogWriterClosed(t, logFile)
+	entries, readErr := os.ReadDir(diagDir)
+	if readErr != nil || len(entries) == 0 {
+		t.Errorf("diagnostics directory entries = %d, read error = %v, want an opened stream", len(entries), readErr)
+	}
+	assertDirClosed(t, "diagnostics directory", diagDir)
+	assertNoSessionHealthWarnings(t, f.events)
+}
+
+func TestBuildRuntimeCoreFailureSkills(t *testing.T) {
+	f := newRuntimeBuildCoreFixture(t, "mcp:\n  enabled: false\n")
+	logFile := filepath.Join(t.TempDir(), "session.log")
+	f.configureGlobalLogger(t, logFile)
+	getPool := captureClaudeSubscriptionPool(t)
+
+	warmCalls := 0
+	previousWarm := warmModelsDevIndex
+	t.Cleanup(func() { warmModelsDevIndex = previousWarm })
+	warmModelsDevIndex = func(*provider.Resolver, context.Context) <-chan struct{} {
+		warmCalls++
+		done := make(chan struct{})
+		close(done)
+		return done
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	rt, err := buildRuntimeCoreForFailureTest(ctx, t, f)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("buildRuntimeCore() error = %v, want context.Canceled", err)
+	}
+	assertZeroCLIRuntime(t, rt)
+	assertClaudeSubscriptionPoolClosed(t, getPool())
+	if warmCalls != 0 {
+		t.Errorf("warmModelsDevIndex calls = %d, want none before skill discovery finishes", warmCalls)
+	}
+	assertConfiguredLogFilesClosed(t, logFile)
+	assertNoSessionHealthWarnings(t, f.events)
+}
+
+func TestBuildRuntimeCoreFailureSandbox(t *testing.T) {
+	t.Run("tmp id failure", func(t *testing.T) {
+		f := newRuntimeBuildCoreFixture(t, "mcp:\n  enabled: false\n")
+		logFile := filepath.Join(t.TempDir(), "session.log")
+		f.configureGlobalLogger(t, logFile)
+		getPool := captureClaudeSubscriptionPool(t)
+		restoreHost := stubWindowsSandboxHost(t, false)
+		t.Cleanup(restoreHost)
+		previousCreate := sandboxCreateTmpDir
+		t.Cleanup(func() { sandboxCreateTmpDir = previousCreate })
+		sandboxCreateTmpDir = func(string) (string, error) {
+			return "", fmt.Errorf("generate sandbox tmp id: %w", errors.New("entropy unavailable"))
+		}
+		f.buildOpts.SandboxStatus = "active"
+
+		rt, err := buildRuntimeCoreForFailureTest(context.Background(), t, f)
+		if err == nil || !strings.Contains(err.Error(), "generate sandbox tmp id: entropy unavailable") {
+			t.Fatalf("buildRuntimeCore() error = %v, want sandbox tmp id failure", err)
+		}
+		assertZeroCLIRuntime(t, rt)
+		assertClaudeSubscriptionPoolClosed(t, getPool())
+		assertConfiguredLogFilesClosed(t, logFile)
+		assertNoSessionHealthWarnings(t, f.events)
+		assertSandboxTmpParentEmpty(t, f.projectRoot)
+	})
+
+	t.Run("unsafe tmp parent failure", func(t *testing.T) {
+		f := newRuntimeBuildCoreFixture(t, "mcp:\n  enabled: false\n")
+		logFile := filepath.Join(t.TempDir(), "session.log")
+		f.configureGlobalLogger(t, logFile)
+		getPool := captureClaudeSubscriptionPool(t)
+		restoreHost := stubWindowsSandboxHost(t, false)
+		t.Cleanup(restoreHost)
+		mustMkdirAll(t, filepath.Join(f.projectRoot, ".steiner"))
+		mustSymlink(t, t.TempDir(), filepath.Join(f.projectRoot, ".steiner", "tmp"))
+		f.buildOpts.SandboxStatus = "active"
+
+		rt, err := buildRuntimeCoreForFailureTest(context.Background(), t, f)
+		if err == nil || !strings.Contains(err.Error(), "unsafe temporary directory") {
+			t.Fatalf("buildRuntimeCore() error = %v, want unsafe sandbox tmp parent failure", err)
+		}
+		assertZeroCLIRuntime(t, rt)
+		assertClaudeSubscriptionPoolClosed(t, getPool())
+		assertConfiguredLogFilesClosed(t, logFile)
+		assertNoSessionHealthWarnings(t, f.events)
+	})
+
+	t.Run("extra roots failure cleans the created tmp dir", func(t *testing.T) {
+		f := newRuntimeBuildCoreFixture(t, "mcp:\n  enabled: false\n")
+		logFile := filepath.Join(t.TempDir(), "session.log")
+		f.configureGlobalLogger(t, logFile)
+		getPool := captureClaudeSubscriptionPool(t)
+		restoreHost := stubWindowsSandboxHost(t, false)
+		t.Cleanup(restoreHost)
+		f.buildOpts.SandboxStatus = "active"
+		f.options.ExtraRoots = []string{f.projectRoot}
+
+		rt, err := buildRuntimeCoreForFailureTest(context.Background(), t, f)
+		if err == nil || !strings.Contains(err.Error(), "sandbox setup:") {
+			t.Fatalf("buildRuntimeCore() error = %v, want sandbox extra roots failure", err)
+		}
+		assertZeroCLIRuntime(t, rt)
+		assertClaudeSubscriptionPoolClosed(t, getPool())
+		assertConfiguredLogFilesClosed(t, logFile)
+		assertSandboxTmpParentEmpty(t, f.projectRoot)
+		assertNoSessionHealthWarnings(t, f.events)
+	})
+
+	t.Run("scope failure cleans the created tmp dir once", func(t *testing.T) {
+		f := newRuntimeBuildCoreFixture(t, "mcp:\n  enabled: false\n")
+		logFile := filepath.Join(t.TempDir(), "session.log")
+		f.configureGlobalLogger(t, logFile)
+		getPool := captureClaudeSubscriptionPool(t)
+		restoreHost := stubWindowsSandboxHost(t, false)
+		t.Cleanup(restoreHost)
+		f.buildOpts.SandboxStatus = "active"
+		f.buildOpts.SandboxScope = &sandbox.WriteScope{}
+
+		rt, err := buildRuntimeCoreForFailureTest(context.Background(), t, f)
+		if err == nil || !strings.Contains(err.Error(), "scope oneshot sandbox writes") {
+			t.Fatalf("buildRuntimeCore() error = %v, want scope failure", err)
+		}
+		assertZeroCLIRuntime(t, rt)
+		assertClaudeSubscriptionPoolClosed(t, getPool())
+		assertConfiguredLogFilesClosed(t, logFile)
+		assertSandboxTmpParentEmpty(t, f.projectRoot)
+		assertNoSessionHealthWarnings(t, f.events)
+	})
+}
+
+func TestBuildRuntimeCoreFailureWindowsSandboxStartup(t *testing.T) {
+	f := newRuntimeBuildCoreFixture(t, "mcp:\n  enabled: false\n")
+	logFile := filepath.Join(t.TempDir(), "session.log")
+	f.configureGlobalLogger(t, logFile)
+	getPool := captureClaudeSubscriptionPool(t)
+	restoreHost := stubWindowsSandboxHost(t, true)
+	t.Cleanup(restoreHost)
+
+	slogPath := output.SlogPath(logFile)
+	setupErr := errors.New("create sandbox home dir: access denied")
+	cleanupErr := errors.New("release session desktop")
+	cleanupCalls := 0
+	slogOpenDuringCleanup := false
+	seam := windowsSandboxStartupSeam{
+		ResolveBashLaunchInfo: func(string) (builtin.BashLaunchInfo, error) {
+			return builtin.BashLaunchInfo{}, nil
+		},
+		StartWindows: func(context.Context, sandbox.WindowsStartupOptions) (*sandbox.Sandbox, error) {
+			return windowsTestSandbox(t, f.projectRoot), nil
+		},
+		EnsureHome: func(*sandbox.Sandbox) error { return setupErr },
+		Cleanup: func(*sandbox.Sandbox) error {
+			cleanupCalls++
+			before, err := os.Stat(slogPath)
+			if err != nil {
+				t.Errorf("stat slog file before cleanup probe: %v", err)
+				return cleanupErr
+			}
+			slog.Info("windows sandbox cleanup order probe")
+			after, err := os.Stat(slogPath)
+			if err != nil {
+				t.Errorf("stat slog file after cleanup probe: %v", err)
+				return cleanupErr
+			}
+			slogOpenDuringCleanup = after.Size() > before.Size()
+			return cleanupErr
+		},
+	}
+	restoreStartup := stubWindowsSandboxStartup(t, seam)
+	t.Cleanup(restoreStartup)
+
+	rt, err := buildRuntimeCoreForFailureTest(context.Background(), t, f)
+	if err == nil {
+		t.Fatal("buildRuntimeCore() error = nil, want Windows sandbox startup failure")
+	}
+	if !errors.Is(err, setupErr) || !errors.Is(err, cleanupErr) {
+		t.Errorf("buildRuntimeCore() error = %v, want setup and cleanup failures", err)
+	}
+	if !strings.Contains(err.Error(), "sandbox setup") {
+		t.Errorf("buildRuntimeCore() error = %v, want sandbox setup wording", err)
+	}
+	assertZeroCLIRuntime(t, rt)
+	if cleanupCalls != 1 {
+		t.Errorf("sandbox cleanup calls = %d, want 1", cleanupCalls)
+	}
+	if !slogOpenDuringCleanup {
+		t.Error("slog writer was already closed during sandbox cleanup, want cleanup before logger close")
+	}
+	assertClaudeSubscriptionPoolClosed(t, getPool())
+	assertConfiguredLogFilesClosed(t, logFile)
+	assertNoSessionHealthWarnings(t, f.events)
+}
+
+func TestBuildRuntimeCoreFailureAfterSandbox(t *testing.T) {
+	t.Run("mcp server log writer failure", func(t *testing.T) {
+		f := newRuntimeBuildCoreFixture(t, "mcp:\n  enabled: true\n")
+		logFile := filepath.Join(t.TempDir(), "session.log")
+		mustMkdirAll(t, mcp.ServerLogPath(logFile))
+		f.configureGlobalLogger(t, logFile)
+		getPool := captureClaudeSubscriptionPool(t)
+		restoreHost := stubWindowsSandboxHost(t, false)
+		t.Cleanup(restoreHost)
+		f.buildOpts.SandboxStatus = "active"
+
+		rt, err := buildRuntimeCoreForFailureTest(context.Background(), t, f)
+		if err == nil || !strings.Contains(err.Error(), "mcp server log writer") {
+			t.Fatalf("buildRuntimeCore() error = %v, want MCP server log writer failure", err)
+		}
+		assertZeroCLIRuntime(t, rt)
+		assertClaudeSubscriptionPoolClosed(t, getPool())
+		assertConfiguredLogFilesClosed(t, logFile)
+		assertSandboxTmpParentEmpty(t, f.projectRoot)
+		assertNoSessionHealthWarnings(t, f.events)
+	})
+
+	t.Run("lsp server log writer failure", func(t *testing.T) {
+		f := newRuntimeBuildCoreFixture(t, "mcp:\n  enabled: false\nlsp:\n  enabled: true\n")
+		logFile := filepath.Join(t.TempDir(), "session.log")
+		mustMkdirAll(t, lsp.ServerLogPath(logFile))
+		f.configureGlobalLogger(t, logFile)
+		getPool := captureClaudeSubscriptionPool(t)
+		restoreHost := stubWindowsSandboxHost(t, false)
+		t.Cleanup(restoreHost)
+		f.buildOpts.SandboxStatus = "active"
+
+		rt, err := buildRuntimeCoreForFailureTest(context.Background(), t, f)
+		if err == nil || !strings.Contains(err.Error(), "lsp server log writer") {
+			t.Fatalf("buildRuntimeCore() error = %v, want LSP server log writer failure", err)
+		}
+		assertZeroCLIRuntime(t, rt)
+		assertClaudeSubscriptionPoolClosed(t, getPool())
+		assertConfiguredLogFilesClosed(t, logFile)
+		assertSandboxTmpParentEmpty(t, f.projectRoot)
+		assertNoSessionHealthWarnings(t, f.events)
+	})
+
+	t.Run("history writer failure", func(t *testing.T) {
+		f := newRuntimeBuildCoreFixture(t, "mcp:\n  enabled: false\n")
+		home := t.TempDir()
+		setUserHome(t, home)
+		mustMkdirAll(t, filepath.Join(home, ".config", "steiner", "history.log"))
+		logFile := filepath.Join(t.TempDir(), "session.log")
+		f.configureGlobalLogger(t, logFile)
+		getPool := captureClaudeSubscriptionPool(t)
+		restoreHost := stubWindowsSandboxHost(t, false)
+		t.Cleanup(restoreHost)
+		f.buildOpts.SandboxStatus = "active"
+
+		rt, err := buildRuntimeCoreForFailureTest(context.Background(), t, f)
+		if err == nil || !strings.Contains(err.Error(), "open history file") {
+			t.Fatalf("buildRuntimeCore() error = %v, want history writer failure", err)
+		}
+		assertZeroCLIRuntime(t, rt)
+		assertClaudeSubscriptionPoolClosed(t, getPool())
+		assertConfiguredLogFilesClosed(t, logFile)
+		assertSandboxTmpParentEmpty(t, f.projectRoot)
+		assertNoSessionHealthWarnings(t, f.events)
+	})
+
+	t.Run("session store failure", func(t *testing.T) {
+		f := newRuntimeBuildCoreFixture(t, "mcp:\n  enabled: false\n")
+		home := t.TempDir()
+		setUserHome(t, home)
+		mustMkdirAll(t, filepath.Join(home, ".config", "steiner"))
+		writeFile(t, filepath.Join(home, ".config", "steiner", "sessions"), "not a directory")
+		logFile := filepath.Join(t.TempDir(), "session.log")
+		f.configureGlobalLogger(t, logFile)
+		getPool := captureClaudeSubscriptionPool(t)
+		restoreHost := stubWindowsSandboxHost(t, false)
+		t.Cleanup(restoreHost)
+		f.buildOpts.SandboxStatus = "active"
+
+		rt, err := buildRuntimeCoreForFailureTest(context.Background(), t, f)
+		if err == nil || !strings.Contains(err.Error(), "create store directory") {
+			t.Fatalf("buildRuntimeCore() error = %v, want session store failure", err)
+		}
+		assertZeroCLIRuntime(t, rt)
+		assertClaudeSubscriptionPoolClosed(t, getPool())
+		assertConfiguredLogFilesClosed(t, logFile)
+		assertSandboxTmpParentEmpty(t, f.projectRoot)
+		assertNoSessionHealthWarnings(t, f.events)
+	})
 }

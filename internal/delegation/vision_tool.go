@@ -3,6 +3,7 @@ package delegation
 import (
 	"context"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"os"
 
@@ -15,8 +16,6 @@ import (
 // It reads the image from the ImageStore, base64-encodes it, injects it into the
 // Spec, and spawns a child agent. The result includes the agent_id so
 // the caller can use follow_up for additional questions about the same image.
-//
-//nolint:gocyclo // handler lifecycle branches cover setup, gating, execution, and cleanup.
 func newVisionHandler(deps SpecializedToolDeps) func(ctx context.Context, input map[string]any) (any, error) {
 	ensureSupervisor(&deps.SubAgentHandlerDeps)
 	return func(ctx context.Context, input map[string]any) (any, error) {
@@ -32,7 +31,7 @@ func newVisionHandler(deps SpecializedToolDeps) func(ctx context.Context, input 
 
 		imageID, _ := input["image_id"].(string)
 		if imageID == "" {
-			return nil, tool.WithModelGuidance(fmt.Errorf("vision: image_id is required"))
+			return nil, tool.WithModelGuidance(errors.New("vision: image_id is required"))
 		}
 
 		imgBlock, err := loadVisionImageBlock(imageID, deps.ImageStore)
@@ -117,7 +116,7 @@ func newVisionHandler(deps SpecializedToolDeps) func(ctx context.Context, input 
 // base64-encodes it, and returns a provider.ImageBlock ready for sub-agent injection.
 func loadVisionImageBlock(imageID string, store *agent.ImageStore) (provider.ImageBlock, error) {
 	if store == nil {
-		return provider.ImageBlock{}, fmt.Errorf("vision: ImageStore is not configured")
+		return provider.ImageBlock{}, errors.New("vision: ImageStore is not configured")
 	}
 	ref, ok := store.Get(imageID)
 	if !ok {

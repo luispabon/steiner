@@ -4,7 +4,6 @@ package sandbox
 
 import (
 	"errors"
-	"fmt"
 	"io"
 	"os"
 )
@@ -22,13 +21,6 @@ func RunLaunchHelper(_ []string) int {
 	return reportLaunchHelperError(os.Stderr, errLaunchUnsupported)
 }
 
-// reportLaunchHelperError writes the single setup-failure line and returns the
-// helper's setup exit code.
-func reportLaunchHelperError(stderr io.Writer, err error) int {
-	_, _ = fmt.Fprintf(stderr, "steiner sandbox-launch: %v\n", err)
-	return helperSetupExitCode
-}
-
 // createSessionDesktop reports that this platform has no session desktop. An
 // empty name is what selects "no hidden desktop", and the non-nil no-op closer
 // keeps callers free of platform branches.
@@ -37,13 +29,3 @@ func reportLaunchHelperError(stderr io.Writer, err error) int {
 func createSessionDesktop() (string, io.Closer, error) {
 	return "", noopCloser{}, nil
 }
-
-// noopCloser is the closer returned when no desktop was created.
-//
-//nolint:unused // wired into the sandbox runtime by the step that launches sessions
-type noopCloser struct{}
-
-// Close does nothing.
-//
-//nolint:unused // wired into the sandbox runtime by the step that launches sessions
-func (noopCloser) Close() error { return nil }

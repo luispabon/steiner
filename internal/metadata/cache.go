@@ -197,6 +197,12 @@ func (c *Cache) Refresh(ctx context.Context) error {
 	}
 	defer resp.Body.Close() //nolint:errcheck // read-only response body; a close error does not affect the cache write
 
+	return c.applyResponse(ctx, resp, existingMeta)
+}
+
+// applyResponse handles the models.dev response body and writes the cache under
+// the cross-process lock. Callers must not hold the lock while fetching.
+func (c *Cache) applyResponse(ctx context.Context, resp *http.Response, existingMeta CacheMetadata) error {
 	switch resp.StatusCode {
 	case http.StatusNotModified:
 		// Cache is still valid; bump expires_at only.

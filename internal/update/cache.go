@@ -6,6 +6,8 @@ import (
 	"os"
 	"path/filepath"
 	"time"
+
+	"github.com/luispabon/steiner/internal/fsatomic"
 )
 
 // checkCache holds the persisted result of the most recent passive update
@@ -82,5 +84,5 @@ func saveCheckCache(path string, entry checkCache) error {
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(path, data, 0o600)
+	return fsatomic.WriteFile(path, data, 0o600)
 }

@@ -205,9 +205,3 @@ func (c *desktopCloser) Close() error {
 	c.once.Do(func() { c.err = closeWin32Desktop(c.handle) })
 	return c.err
 }
-
-// noopCloser is the non-nil closer returned when no desktop was created.
-type noopCloser struct{}
-
-// Close does nothing.
-func (noopCloser) Close() error { return nil }

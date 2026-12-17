@@ -82,10 +82,7 @@ func processStreamEvent(state *openAIStreamState, event string, emit func(ChatCh
 
 	var payload openAIResponse
 	if err := json.Unmarshal([]byte(event), &payload); err != nil {
-		if strings.Contains(err.Error(), "unexpected end of JSON input") {
-			return false, fmt.Errorf("%w: %w", errDecodeStreamChunkUnexpected, err)
-		}
-		return false, fmt.Errorf("%w: %w", errDecodeStreamChunk, err)
+		return false, wrapUnexpectedJSONEnd(err)
 	}
 	if payload.Error != nil {
 		return false, openAIStreamErrorToError(payload.Error)
@@ -439,17 +436,6 @@ func extractTextDelta(value any) string {
 		}
 	}
 	return sb.String()
-}
-
-// readSSEEvent returns the next data payload, skipping frames that carry no
-// data. See readSSEFrame.
-func readSSEEvent(reader *bufio.Reader) (string, error) {
-	for {
-		_, data, err := readSSEFrame(reader)
-		if err != nil || data != "" {
-			return data, err
-		}
-	}
 }
 
 // openAIStreamErrorToError converts an in-band error chunk into an error. When

@@ -1,14 +1,17 @@
 package quota
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
+	"sync"
 	"time"
 
+	"github.com/luispabon/steiner/internal/filelock"
 	"github.com/luispabon/steiner/internal/fsatomic"
 )
 
@@ -34,6 +37,73 @@ type Store struct {
 type storeFile struct {
 	Version   int        `json:"version"`
 	Snapshots []Snapshot `json:"snapshots"`
+}
+
+// errLockingUnsupported is returned when the platform or filesystem cannot lock
+// the store file. Append fails closed instead of writing unlocked, which could
+// clobber a concurrent writer's snapshots.
+var errLockingUnsupported = errors.New("quota store file locking is unsupported on this platform")
+
+// storeFileLock is the part of a *filelock.Lock this package uses. It is an
+// interface so a test can present the unsupported or failing lock a filesystem
+// cannot force.
+type storeFileLock interface {
+	Unsupported() bool
+	Chmod(mode os.FileMode) error
+	Release() error
+}
+
+// acquireStoreLock takes the store lock through internal/filelock. Tests
+// replace it to exercise unsupported and failing acquisition.
+var acquireStoreLock = func(ctx context.Context, path string) (storeFileLock, error) {
+	lock, err := filelock.Acquire(ctx, path)
+	if lock == nil {
+		return nil, err
+	}
+	return lock, nil
+}
+
+// heldLocks keeps the locks lockFile takes until unlockFile releases them,
+// keyed by lock path because filelock.Lock holds its lock file descriptor open
+// until Release.
+var heldLocks = struct {
+	sync.Mutex
+	byPath map[string]storeFileLock
+}{byPath: make(map[string]storeFileLock)}
+
+// lockFile takes an exclusive lock on dataPath+".lock" with no cancellation at
+// the store boundary, retains the handle until unlockFile, and returns it so
+// the caller can adjust the lock file through the held descriptor. A lock that
+// excludes nothing is released and reported through errLockingUnsupported, so
+// Append never writes unlocked.
+func lockFile(dataPath string) (storeFileLock, error) {
+	lockPath := dataPath + ".lock"
+	lock, err := acquireStoreLock(context.Background(), lockPath)
+	if err != nil {
+		return nil, fmt.Errorf("lock %s: %w", lockPath, err)
+	}
+	if lock.Unsupported() {
+		_ = lock.Release() // best-effort: there is no lock to keep either way
+		return nil, fmt.Errorf("%w: %s", errLockingUnsupported, lockPath)
+	}
+	heldLocks.Lock()
+	defer heldLocks.Unlock()
+	heldLocks.byPath[lockPath] = lock
+	return lock, nil
+}
+
+// unlockFile releases the lock lockFile retained for dataPath. It is a no-op
+// when no lock is held for that path.
+func unlockFile(dataPath string) error {
+	lockPath := dataPath + ".lock"
+	heldLocks.Lock()
+	lock := heldLocks.byPath[lockPath]
+	delete(heldLocks.byPath, lockPath)
+	heldLocks.Unlock()
+	if lock == nil {
+		return nil
+	}
+	return lock.Release()
 }
 
 // NewStore returns a Store that persists to path.
@@ -74,24 +144,20 @@ func (s *Store) append(snap Snapshot, now time.Time) (written bool, matched Snap
 	// The lock is taken on a sibling file, never the data file: write replaces
 	// the data file's inode on every write, so a lock on it would not exclude
 	// a writer that opened the previous inode.
-	lock, err := os.OpenFile(s.path+".lock", os.O_RDWR|os.O_CREATE, 0o600)
+	lock, err := lockFile(s.path)
 	if err != nil {
-		return false, Snapshot{}, fmt.Errorf("open quota store lock: %w", err)
+		return false, Snapshot{}, err
 	}
-	defer lock.Close() //nolint:errcheck // Close only releases the lock file handle; nothing is written through it.
-	// Tighten a lock file left by an older writer. Failing here stops the append
-	// rather than writing history under a loose lock file.
+	defer func() {
+		_ = unlockFile(s.path)
+	}()
+	// Tighten a lock file left by an older writer through the held descriptor,
+	// so a symlink swapped in at the lock path cannot redirect the change.
+	// Failing here stops the append rather than writing history under a loose
+	// lock file.
 	if err := lock.Chmod(0o600); err != nil {
 		return false, Snapshot{}, fmt.Errorf("chmod quota store lock: %w", err)
 	}
-	if err := lockFile(lock.Fd(), s.path); err != nil {
-		return false, Snapshot{}, fmt.Errorf("lock quota store: %w", err)
-	}
-	defer func() {
-		// A Unix close would drop the flock anyway; on Windows the lock is a
-		// separate filelock handle, so release it before this one closes.
-		_ = unlockFile(lock.Fd())
-	}()
 
 	snaps, err := s.readAll()
 	if err != nil {

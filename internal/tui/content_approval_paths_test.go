@@ -459,12 +459,14 @@ func TestPromoteNextApprovalKeepsOutsidePaths(t *testing.T) {
 			build: func() *Model {
 				m := approvalEventModel(t)
 				m.content.segments = []contentSegment{{kind: segmentToolCall, toolData: &toolCallSegment{
-					tool:                    "mutate",
-					callID:                  "call-tool",
-					approvalPending:         true,
-					approvalIdentity:        "req-tool",
-					approvalDeniedPaths:     []string{"/outside/tool.txt"},
-					approvalDeniedPathCount: 2,
+					tool:            "mutate",
+					callID:          "call-tool",
+					approvalPending: true,
+					approvalRequest: approvalRequest{
+						identity:        "req-tool",
+						deniedPaths:     []string{"/outside/tool.txt"},
+						deniedPathCount: 2,
+					},
 				}}}
 				return m
 			},
@@ -476,7 +478,7 @@ func TestPromoteNextApprovalKeepsOutsidePaths(t *testing.T) {
 			build: func() *Model {
 				m := approvalEventModel(t)
 				m.content.segments = []contentSegment{{kind: segmentToolCallGroup, toolGroupData: &toolCallGroupSegment{entries: []*toolCallSegment{
-					{tool: "mutate", callID: "call-group", approvalPending: true, approvalIdentity: "req-group", approvalDeniedPaths: []string{"/outside/group.txt"}, approvalDeniedPathCount: 3},
+					{tool: "mutate", callID: "call-group", approvalPending: true, approvalRequest: approvalRequest{identity: "req-group", deniedPaths: []string{"/outside/group.txt"}, deniedPathCount: 3}},
 				}}}}
 				return m
 			},
@@ -488,10 +490,12 @@ func TestPromoteNextApprovalKeepsOutsidePaths(t *testing.T) {
 			build: func() *Model {
 				m := approvalEventModel(t)
 				m.content.segments = []contentSegment{{kind: segmentApprovalPill, approvalData: &approvalPillData{
-					tool:            "mutate",
-					identity:        "req-pill",
-					deniedPaths:     []string{"/outside/pill.txt"},
-					deniedPathCount: 4,
+					tool: "mutate",
+					approvalRequest: approvalRequest{
+						identity:        "req-pill",
+						deniedPaths:     []string{"/outside/pill.txt"},
+						deniedPathCount: 4,
+					},
 				}}}
 				return m
 			},
@@ -504,7 +508,7 @@ func TestPromoteNextApprovalKeepsOutsidePaths(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			m := tt.build()
-			if !m.promoteNextApproval() {
+			if !m.promoteNextApproval(promoteApprovalOptions{}) {
 				t.Fatal("promoteNextApproval reported no promotable request")
 			}
 			if len(m.approval.deniedPaths) != len(tt.wantPaths) {
@@ -536,8 +540,8 @@ func TestApprovalDecisionCarriesOutsidePaths(t *testing.T) {
 	if control == nil {
 		t.Fatal("no approval control for the request")
 	}
-	if len(control.approvalDeniedPaths) != 0 {
-		t.Fatalf("request paths = %v, want none before the decision", control.approvalDeniedPaths)
+	if len(control.deniedPaths) != 0 {
+		t.Fatalf("request paths = %v, want none before the decision", control.deniedPaths)
 	}
 
 	m = updateModel(t, m, runtimeEventMsg{Event: output.NewApprovalAcceptedEvent(output.ApprovalEventParams{
@@ -551,10 +555,10 @@ func TestApprovalDecisionCarriesOutsidePaths(t *testing.T) {
 	if control == nil {
 		t.Fatal("approval control disappeared after the decision")
 	}
-	if got, want := control.approvalDeniedPaths, []string{"/outside/decided.txt"}; len(got) != 1 || got[0] != want[0] {
+	if got, want := control.deniedPaths, []string{"/outside/decided.txt"}; len(got) != 1 || got[0] != want[0] {
 		t.Fatalf("control paths = %v, want %v", got, want)
 	}
-	if got, want := control.approvalDeniedPathCount, 2; got != want {
+	if got, want := control.deniedPathCount, 2; got != want {
 		t.Fatalf("control path count = %d, want %d", got, want)
 	}
 }
@@ -580,8 +584,8 @@ func TestApprovalGroupedDecisionCarriesOutsidePaths(t *testing.T) {
 	if control == nil {
 		t.Fatal("no grouped approval control for the request")
 	}
-	if len(control.approvalDeniedPaths) != 0 || control.approvalDeniedPathCount != 0 {
-		t.Fatalf("grouped request paths = %v/%d, want none before the decision", control.approvalDeniedPaths, control.approvalDeniedPathCount)
+	if len(control.deniedPaths) != 0 || control.deniedPathCount != 0 {
+		t.Fatalf("grouped request paths = %v/%d, want none before the decision", control.deniedPaths, control.deniedPathCount)
 	}
 
 	m = updateModel(t, m, runtimeEventMsg{Event: output.NewApprovalAcceptedEvent(output.ApprovalEventParams{
@@ -601,23 +605,23 @@ func TestApprovalGroupedDecisionCarriesOutsidePaths(t *testing.T) {
 		if entry == nil {
 			continue
 		}
-		if entry.approvalIdentity != "req-group-decided" {
-			if len(entry.approvalDeniedPaths) != 0 || entry.approvalDeniedPathCount != 0 {
-				t.Errorf("entry %q paths = %v/%d, want none", entry.callID, entry.approvalDeniedPaths, entry.approvalDeniedPathCount)
+		if entry.identity != "req-group-decided" {
+			if len(entry.deniedPaths) != 0 || entry.deniedPathCount != 0 {
+				t.Errorf("entry %q paths = %v/%d, want none", entry.callID, entry.deniedPaths, entry.deniedPathCount)
 			}
 			continue
 		}
 		matched++
-		if len(entry.approvalDeniedPaths) != len(wantPaths) {
-			t.Errorf("grouped control paths = %v, want %v", entry.approvalDeniedPaths, wantPaths)
+		if len(entry.deniedPaths) != len(wantPaths) {
+			t.Errorf("grouped control paths = %v, want %v", entry.deniedPaths, wantPaths)
 			continue
 		}
 		for i, want := range wantPaths {
-			if got := entry.approvalDeniedPaths[i]; got != want {
+			if got := entry.deniedPaths[i]; got != want {
 				t.Errorf("grouped control path %d = %q, want %q", i, got, want)
 			}
 		}
-		if got := entry.approvalDeniedPathCount; got != 2 {
+		if got := entry.deniedPathCount; got != 2 {
 			t.Errorf("grouped control path count = %d, want 2", got)
 		}
 	}
@@ -641,13 +645,15 @@ func TestApplyApprovalDecisionPaths(t *testing.T) {
 		return &contentBuffer{segments: []contentSegment{
 			{kind: segmentPlain, text: "history"},
 			{kind: segmentToolCall, toolData: &toolCallSegment{
-				approvalIdentity:        "req-decide",
-				approvalDeniedPaths:     []string{"/outside/keep-a.txt", "/outside/keep-b.txt"},
-				approvalDeniedPathCount: 5,
+				approvalRequest: approvalRequest{
+					identity:        "req-decide",
+					deniedPaths:     []string{"/outside/keep-a.txt", "/outside/keep-b.txt"},
+					deniedPathCount: 5,
+				},
 			}},
 			{kind: segmentToolCallGroup, toolGroupData: &toolCallGroupSegment{entries: []*toolCallSegment{
-				{approvalIdentity: "req-decide", approvalDeniedPaths: []string{"/outside/keep-a.txt"}, approvalDeniedPathCount: 5},
-				{approvalIdentity: "req-other", approvalDeniedPaths: []string{"/outside/other.txt"}, approvalDeniedPathCount: 1},
+				{approvalRequest: approvalRequest{identity: "req-decide", deniedPaths: []string{"/outside/keep-a.txt"}, deniedPathCount: 5}},
+				{approvalRequest: approvalRequest{identity: "req-other", deniedPaths: []string{"/outside/other.txt"}, deniedPathCount: 1}},
 			}}},
 		}}
 	}
@@ -658,17 +664,17 @@ func TestApplyApprovalDecisionPaths(t *testing.T) {
 		applyApprovalDecisionPaths(buffer, "req-decide", nil, 0)
 
 		control := buffer.segments[1].toolData
-		if want := []string{"/outside/keep-a.txt", "/outside/keep-b.txt"}; strings.Join(control.approvalDeniedPaths, ",") != strings.Join(want, ",") {
-			t.Errorf("control paths = %v, want %v", control.approvalDeniedPaths, want)
+		if want := []string{"/outside/keep-a.txt", "/outside/keep-b.txt"}; strings.Join(control.deniedPaths, ",") != strings.Join(want, ",") {
+			t.Errorf("control paths = %v, want %v", control.deniedPaths, want)
 		}
-		if got := control.approvalDeniedPathCount; got != 5 {
+		if got := control.deniedPathCount; got != 5 {
 			t.Errorf("control path count = %d, want 5", got)
 		}
 		entry := buffer.segments[2].toolGroupData.entries[0]
-		if len(entry.approvalDeniedPaths) != 1 || entry.approvalDeniedPaths[0] != "/outside/keep-a.txt" {
-			t.Errorf("grouped entry paths = %v, want [/outside/keep-a.txt]", entry.approvalDeniedPaths)
+		if len(entry.deniedPaths) != 1 || entry.deniedPaths[0] != "/outside/keep-a.txt" {
+			t.Errorf("grouped entry paths = %v, want [/outside/keep-a.txt]", entry.deniedPaths)
 		}
-		if got := entry.approvalDeniedPathCount; got != 5 {
+		if got := entry.deniedPathCount; got != 5 {
 			t.Errorf("grouped entry path count = %d, want 5", got)
 		}
 		if buffer.gen != 0 || buffer.segments[1].renderDirty || buffer.segments[2].renderDirty {
@@ -683,19 +689,19 @@ func TestApplyApprovalDecisionPaths(t *testing.T) {
 		applyApprovalDecisionPaths(buffer, "req-decide", []string{"/outside/decided.txt"}, 2)
 
 		control := buffer.segments[1].toolData
-		if len(control.approvalDeniedPaths) != 1 || control.approvalDeniedPaths[0] != "/outside/decided.txt" {
-			t.Errorf("control paths = %v, want [/outside/decided.txt]", control.approvalDeniedPaths)
+		if len(control.deniedPaths) != 1 || control.deniedPaths[0] != "/outside/decided.txt" {
+			t.Errorf("control paths = %v, want [/outside/decided.txt]", control.deniedPaths)
 		}
-		if got := control.approvalDeniedPathCount; got != 2 {
+		if got := control.deniedPathCount; got != 2 {
 			t.Errorf("control path count = %d, want 2", got)
 		}
 		entry := buffer.segments[2].toolGroupData.entries[0]
-		if len(entry.approvalDeniedPaths) != 1 || entry.approvalDeniedPaths[0] != "/outside/decided.txt" {
-			t.Errorf("grouped entry paths = %v, want [/outside/decided.txt]", entry.approvalDeniedPaths)
+		if len(entry.deniedPaths) != 1 || entry.deniedPaths[0] != "/outside/decided.txt" {
+			t.Errorf("grouped entry paths = %v, want [/outside/decided.txt]", entry.deniedPaths)
 		}
 		other := buffer.segments[2].toolGroupData.entries[1]
-		if len(other.approvalDeniedPaths) != 1 || other.approvalDeniedPaths[0] != "/outside/other.txt" {
-			t.Errorf("untouched entry paths = %v, want [/outside/other.txt]", other.approvalDeniedPaths)
+		if len(other.deniedPaths) != 1 || other.deniedPaths[0] != "/outside/other.txt" {
+			t.Errorf("untouched entry paths = %v, want [/outside/other.txt]", other.deniedPaths)
 		}
 		if !buffer.segments[1].renderDirty || !buffer.segments[2].renderDirty {
 			t.Error("segments = clean, want renderDirty so the cards rerender")

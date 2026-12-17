@@ -12,6 +12,7 @@ import (
 	"errors"
 	"reflect"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -1567,5 +1568,165 @@ func TestClaudeSubDrainFailsOnEventQueuedAfterResult(t *testing.T) {
 	s.queue.push(claudeSubDecodeEvents(t, "interrupt_window.jsonl")[1])
 	if err := claudeSubDrainToAbortedResult(context.Background(), s); !errors.Is(err, errClaudeSubDrainEventAfterResult) {
 		t.Fatalf("drain error = %v, want %v", err, errClaudeSubDrainEventAfterResult)
+	}
+}
+
+// claudeSubDrainPopStartedContext reports when popInterruptible starts waiting,
+// so a test knows claudeSubDrainNextResult's initial overage check has passed.
+type claudeSubDrainPopStartedContext struct {
+	context.Context
+	once    sync.Once
+	started chan struct{}
+}
+
+func (c *claudeSubDrainPopStartedContext) Done() <-chan struct{} {
+	c.once.Do(func() { close(c.started) })
+	return c.Context.Done()
+}
+
+// TestClaudeSubDrainNextResultStopsWhenSessionGone proves a session that goes
+// away while the drain waits ends it as revoked instead of waiting for the
+// timeout.
+func TestClaudeSubDrainNextResultStopsWhenSessionGone(t *testing.T) {
+	gone := make(chan struct{})
+	close(gone)
+	s := &claudeSubSession{gone: gone, queue: newClaudeSubQueue(), sync: &claudeSubSync{}}
+	_, err := claudeSubDrainNextResult(context.Background(), s, newClaudeSubDecoder(claudeSubDecodeHooks{}))
+	if !errors.Is(err, errClaudeSubDrainRevoked) {
+		t.Fatalf("drain error = %v, want %v", err, errClaudeSubDrainRevoked)
+	}
+}
+
+// TestClaudeSubDrainNextResultReportsOverageWhileWaiting proves an overage
+// observed while the drain waits on an empty queue is returned instead of the
+// closed-queue result.
+func TestClaudeSubDrainNextResultReportsOverageWhileWaiting(t *testing.T) {
+	overage := errors.New("paid extra usage")
+	s := &claudeSubSession{gone: make(chan struct{}), queue: newClaudeSubQueue(), sync: &claudeSubSync{}}
+	base, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	ctx := &claudeSubDrainPopStartedContext{Context: base, started: make(chan struct{})}
+	done := make(chan error, 1)
+	go func() {
+		_, err := claudeSubDrainNextResult(ctx, s, newClaudeSubDecoder(claudeSubDecodeHooks{}))
+		done <- err
+	}()
+	select {
+	case <-ctx.started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("drain never started waiting")
+	}
+	s.overageMu.Lock()
+	s.overageErr = overage
+	s.overageMu.Unlock()
+	s.queue.close()
+	select {
+	case err := <-done:
+		if !errors.Is(err, overage) {
+			t.Fatalf("drain error = %v, want %v", err, overage)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("drain did not stop after the queue closed")
+	}
+}
+
+// TestClaudeSubDrainNextResultReportsPaidExtraUsageEvent proves a queued overage
+// event with no session overage yet fails the proof as paid extra usage.
+func TestClaudeSubDrainNextResultReportsPaidExtraUsageEvent(t *testing.T) {
+	overage := claudeSubDecodeEvents(t, "rate_limit_overage.jsonl")[0]
+	s := &claudeSubSession{gone: make(chan struct{}), queue: newClaudeSubQueue(), sync: &claudeSubSync{}}
+	s.queue.push(overage)
+	_, err := claudeSubDrainNextResult(context.Background(), s, newClaudeSubDecoder(claudeSubDecodeHooks{}))
+	if !errors.Is(err, errClaudeSubPaidExtraUsage) {
+		t.Fatalf("drain error = %v, want %v", err, errClaudeSubPaidExtraUsage)
+	}
+}
+
+// TestClaudeSubDrainDecodeResultSkipsNonResultItems proves a result envelope
+// that also flushes a pending assistant message skips that item and returns the
+// aborted result.
+func TestClaudeSubDrainDecodeResultSkipsNonResultItems(t *testing.T) {
+	decoder := newClaudeSubDecoder(claudeSubDecodeHooks{})
+	for _, ev := range claudeSubDecodeEvents(t, "turn_no_echo.jsonl")[:7] {
+		if _, err := decoder.decode(ev); err != nil {
+			t.Fatalf("seed decoder with %s: %v", ev.Type, err)
+		}
+	}
+	s := &claudeSubSession{queue: newClaudeSubQueue()}
+	got, err := claudeSubDrainDecodeResult(s, decoder, claudeSubDrainResultEvent(t, claudeSubDrainAbortedSubtype, "aborted_streaming", true))
+	if err != nil {
+		t.Fatalf("decode drain result: %v", err)
+	}
+	if got == nil || got.Subtype != claudeSubDrainAbortedSubtype || !got.IsError {
+		t.Fatalf("result = %+v, want the aborted error result", got)
+	}
+}
+
+// TestClaudeSubDrainDecodeResultIgnoresNonResultEvent proves an event whose
+// decode produces only non-result items yields no result and keeps the drain
+// reading.
+func TestClaudeSubDrainDecodeResultIgnoresNonResultEvent(t *testing.T) {
+	events := claudeSubDecodeEvents(t, "turn_text.jsonl")
+	decoder := newClaudeSubDecoder(claudeSubDecodeHooks{})
+	for _, ev := range events[:7] {
+		if _, err := decoder.decode(ev); err != nil {
+			t.Fatalf("seed decoder with %s: %v", ev.Type, err)
+		}
+	}
+	s := &claudeSubSession{queue: newClaudeSubQueue()}
+	got, err := claudeSubDrainDecodeResult(s, decoder, events[7])
+	if err != nil {
+		t.Fatalf("decode drain event: %v", err)
+	}
+	if got != nil {
+		t.Fatalf("result = %+v, want nil for a non-result item", got)
+	}
+}
+
+// TestClaudeSubDrainAbortedRejectsResultsThatDoNotProveAnAbort pins the abort
+// classification for nil, success and unlabelled error results.
+func TestClaudeSubDrainAbortedRejectsResultsThatDoNotProveAnAbort(t *testing.T) {
+	tests := []struct {
+		name   string
+		result *claudeSubResult
+		want   bool
+	}{
+		{name: "nil result"},
+		{name: "success result", result: &claudeSubResult{Subtype: "success"}},
+		{name: "unlabelled error result", result: &claudeSubResult{Subtype: "error_max_turns", IsError: true}},
+		{name: "aborted error result", result: &claudeSubResult{Subtype: claudeSubDrainAbortedSubtype, IsError: true, TerminalReason: "aborted_streaming"}, want: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := claudeSubDrainAborted(tt.result); got != tt.want {
+				t.Errorf("claudeSubDrainAborted = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
+// TestClaudeSubInterruptedDrainableRejectsSettledDelivery pins the delivery
+// facts that forbid draining: a read terminal result or a recorded assistant
+// message.
+func TestClaudeSubInterruptedDrainableRejectsSettledDelivery(t *testing.T) {
+	tests := []struct {
+		name      string
+		terminal  bool
+		assistant bool
+		want      bool
+	}{
+		{name: "empty delivery", want: true},
+		{name: "terminal result read", terminal: true},
+		{name: "assistant recorded", assistant: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			s := &claudeSubSession{gone: make(chan struct{}), sync: &claudeSubSync{}}
+			s.delivery.terminal = tt.terminal
+			s.delivery.assistant = tt.assistant
+			if got := claudeSubInterruptedDrainable(s); got != tt.want {
+				t.Errorf("claudeSubInterruptedDrainable = %v, want %v", got, tt.want)
+			}
+		})
 	}
 }

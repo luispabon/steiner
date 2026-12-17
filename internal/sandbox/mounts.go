@@ -1,7 +1,7 @@
 package sandbox
 
 import (
-	"fmt"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -149,11 +149,11 @@ func safeDirectoryPath(root, path string) error {
 	}
 	rootInfo, err := os.Stat(root)
 	if err != nil || !rootInfo.IsDir() {
-		return fmt.Errorf("root is not a directory")
+		return errors.New("root is not a directory")
 	}
 	rel, err := filepath.Rel(root, path)
 	if err != nil || filepath.IsAbs(rel) || !pathWithin(root, filepath.Clean(path)) {
-		return fmt.Errorf("path is outside root")
+		return errors.New("path is outside root")
 	}
 	current := root
 	for _, part := range strings.Split(rel, string(filepath.Separator)) {
@@ -166,12 +166,12 @@ func safeDirectoryPath(root, path string) error {
 			return err
 		}
 		if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
-			return fmt.Errorf("path component is not a real directory")
+			return errors.New("path component is not a real directory")
 		}
 	}
 	resolvedPath, err := filepath.EvalSymlinks(path)
 	if err != nil || !pathWithin(resolvedRoot, resolvedPath) {
-		return fmt.Errorf("path resolves outside root")
+		return errors.New("path resolves outside root")
 	}
 	return nil
 }
@@ -214,17 +214,27 @@ func gitWritableBinds(root string) []string {
 	if !fi.Mode().IsRegular() {
 		return nil
 	}
+	resolvedGitDir := linkedWorktreeGitDir(root, gitPath)
+	if resolvedGitDir == "" {
+		return nil
+	}
+	return linkedWorktreeBinds(gitPath, resolvedGitDir)
+}
 
+// linkedWorktreeGitDir resolves the worktree gitdir a .git pointer file names.
+// It returns "" unless the pointer is readable, names a gitdir that resolves,
+// and the result has the .git/worktrees/<name> shape real git creates.
+func linkedWorktreeGitDir(root, gitPath string) string {
 	// .git is a regular file: linked worktree, pointing at the real gitdir
 	// via "gitdir: <path>".
 	data, err := os.ReadFile(gitPath)
 	if err != nil {
-		return nil
+		return ""
 	}
 	const prefix = "gitdir:"
 	line := strings.TrimSpace(string(data))
 	if !strings.HasPrefix(line, prefix) {
-		return nil
+		return ""
 	}
 	gitDir := strings.TrimSpace(strings.TrimPrefix(line, prefix))
 	if !filepath.IsAbs(gitDir) {
@@ -232,7 +242,7 @@ func gitWritableBinds(root string) []string {
 	}
 	resolvedGitDir, err := filepath.EvalSymlinks(gitDir)
 	if err != nil {
-		return nil
+		return ""
 	}
 
 	// A real worktree gitdir always lives at
@@ -240,31 +250,49 @@ func gitWritableBinds(root string) []string {
 	// line pointing straight at an attacker-chosen directory like /etc)
 	// doesn't have that shape and is rejected rather than trusted.
 	if filepath.Base(filepath.Dir(resolvedGitDir)) != "worktrees" {
-		return nil
+		return ""
 	}
+	return resolvedGitDir
+}
 
+// linkedWorktreeBinds returns the binds a linked worktree needs: the .git
+// pointer file, the worktree gitdir and its shared common dir when one resolves
+// to the expected location.
+func linkedWorktreeBinds(gitPath, resolvedGitDir string) []string {
 	binds := []string{gitPath, resolvedGitDir}
+	if commonDir := worktreeCommonDir(resolvedGitDir); commonDir != "" {
+		binds = append(binds, commonDir)
+	}
+	return binds
+}
 
+// worktreeCommonDir returns the resolved common dir the worktree gitdir points
+// to, or "" when "commondir" is missing or does not resolve to the expected
+// location two levels above the worktree gitdir.
+func worktreeCommonDir(resolvedGitDir string) string {
 	// The worktree gitdir holds only worktree-local state (HEAD, index,
 	// logs); refs, objects, and config live in the common dir it points to
 	// via "commondir". Branch/commit operations need that writable too. Git
 	// always records this as "../..", i.e. two levels up from
 	// .git/worktrees/<name> — verify the resolved commondir actually lands
 	// there rather than trusting whatever the file says.
-	if commonData, readErr := os.ReadFile(filepath.Join(resolvedGitDir, "commondir")); readErr == nil {
-		commonDir := strings.TrimSpace(string(commonData))
-		if !filepath.IsAbs(commonDir) {
-			commonDir = filepath.Join(resolvedGitDir, commonDir)
-		}
-		if resolvedCommonDir, err := filepath.EvalSymlinks(commonDir); err == nil {
-			expectedCommonDir := filepath.Dir(filepath.Dir(resolvedGitDir))
-			if resolvedCommonDir == expectedCommonDir && resolvedCommonDir != resolvedGitDir {
-				binds = append(binds, resolvedCommonDir)
-			}
-		}
+	commonData, err := os.ReadFile(filepath.Join(resolvedGitDir, "commondir"))
+	if err != nil {
+		return ""
 	}
-
-	return binds
+	commonDir := strings.TrimSpace(string(commonData))
+	if !filepath.IsAbs(commonDir) {
+		commonDir = filepath.Join(resolvedGitDir, commonDir)
+	}
+	resolvedCommonDir, err := filepath.EvalSymlinks(commonDir)
+	if err != nil {
+		return ""
+	}
+	expectedCommonDir := filepath.Dir(filepath.Dir(resolvedGitDir))
+	if resolvedCommonDir != expectedCommonDir || resolvedCommonDir == resolvedGitDir {
+		return ""
+	}
+	return resolvedCommonDir
 }
 
 func privateCacheDir(sandboxHome string) string {

@@ -1,9 +1,11 @@
 package acp
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"log/slog"
+	"reflect"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -49,6 +51,14 @@ func (c *promptTestClient) SessionUpdate(_ context.Context, params sdk.SessionNo
 	default:
 	}
 	return nil
+}
+
+func (c *promptTestClient) ReadTextFile(context.Context, sdk.ReadTextFileRequest) (sdk.ReadTextFileResponse, error) {
+	return sdk.ReadTextFileResponse{}, errors.New("unexpected read request")
+}
+
+func (c *promptTestClient) WriteTextFile(context.Context, sdk.WriteTextFileRequest) (sdk.WriteTextFileResponse, error) {
+	return sdk.WriteTextFileResponse{}, errors.New("unexpected write request")
 }
 
 func (c *promptTestClient) permissionCallCount() int {
@@ -498,23 +508,181 @@ func TestPromptSteerErrorMapping(t *testing.T) {
 	}
 }
 
+func newWiredOwnershipProtocol(logger *slog.Logger) *sessionProtocol {
+	if logger == nil {
+		logger = slog.New(slog.DiscardHandler)
+	}
+	proto := &sessionProtocol{
+		sessionID: "session-1",
+		ctx:       context.Background(),
+		logger:    logger,
+	}
+	proto.perm = &permissionBridge{}
+	proto.handoff = &handoffBridge{}
+	wirePromptOwnership(proto)
+	return proto
+}
+
+func TestPromptWireOwnershipCallbacks(t *testing.T) {
+	t.Run("withdraw returns false without actions", func(t *testing.T) {
+		proto := newWiredOwnershipProtocol(nil)
+		if proto.own.cfg.withdraw("acp-1") {
+			t.Error("withdraw without actions = true, want false")
+		}
+	})
+
+	t.Run("withdraw forwards submission id", func(t *testing.T) {
+		proto := newWiredOwnershipProtocol(nil)
+		actions := &promptTestActions{withdrawResult: true}
+		if !proto.installActions(actions) {
+			t.Fatal("installActions() = false, want true")
+		}
+		if !proto.own.cfg.withdraw("acp-7") {
+			t.Error("withdraw() = false, want true")
+		}
+		if got := actions.withdrawnSubmission(); got != "acp-7" {
+			t.Errorf("withdrawn submission = %q, want %q", got, "acp-7")
+		}
+	})
+
+	t.Run("withdraw forwards false result", func(t *testing.T) {
+		proto := newWiredOwnershipProtocol(nil)
+		actions := &promptTestActions{withdrawResult: false}
+		if !proto.installActions(actions) {
+			t.Fatal("installActions() = false, want true")
+		}
+		if proto.own.cfg.withdraw("acp-9") {
+			t.Error("withdraw() = true, want false")
+		}
+		if got := actions.withdrawnSubmission(); got != "acp-9" {
+			t.Errorf("withdrawn submission = %q, want %q", got, "acp-9")
+		}
+	})
+
+	t.Run("interrupt without actions is a no-op", func(t *testing.T) {
+		var logs bytes.Buffer
+		logger := slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
+		proto := newWiredOwnershipProtocol(logger)
+		proto.own.cfg.interrupt()
+		if logs.Len() != 0 {
+			t.Errorf("interrupt without actions logged %q, want none", logs.String())
+		}
+	})
+
+	t.Run("interrupt success logs nothing", func(t *testing.T) {
+		var logs bytes.Buffer
+		logger := slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
+		proto := newWiredOwnershipProtocol(logger)
+		actions := &promptTestActions{}
+		if !proto.installActions(actions) {
+			t.Fatal("installActions() = false, want true")
+		}
+		proto.own.cfg.interrupt()
+		handled := actions.handledActions()
+		if len(handled) != 1 {
+			t.Fatalf("handled actions = %d, want 1", len(handled))
+		}
+		if _, ok := handled[0].(interactive.InterruptActiveRun); !ok {
+			t.Errorf("handled action = %T, want interactive.InterruptActiveRun", handled[0])
+		}
+		if logs.Len() != 0 {
+			t.Errorf("successful interrupt logged %q, want none", logs.String())
+		}
+	})
+
+	t.Run("interrupt forwards action and logs failure", func(t *testing.T) {
+		var logs bytes.Buffer
+		logger := slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
+		proto := newWiredOwnershipProtocol(logger)
+		actions := &promptTestActions{handleErr: errors.New("interrupt failed")}
+		if !proto.installActions(actions) {
+			t.Fatal("installActions() = false, want true")
+		}
+		proto.own.cfg.interrupt()
+		handled := actions.handledActions()
+		if len(handled) != 1 {
+			t.Fatalf("handled actions = %d, want 1", len(handled))
+		}
+		if _, ok := handled[0].(interactive.InterruptActiveRun); !ok {
+			t.Errorf("handled action = %T, want interactive.InterruptActiveRun", handled[0])
+		}
+		if !strings.Contains(logs.String(), "acp interrupt active run failed") {
+			t.Errorf("interrupt failure log = %q, want failure entry", logs.String())
+		}
+	})
+
+	t.Run("cancel permissions cancels permission and handoff requests", func(t *testing.T) {
+		proto := newWiredOwnershipProtocol(nil)
+		permissionCtx, cancelPermission := context.WithCancel(context.Background())
+		defer cancelPermission()
+		handoffCtx, cancelHandoff := context.WithCancel(context.Background())
+		defer cancelHandoff()
+		proto.perm.inflight = map[uint64]inflightPermission{1: {cancel: cancelPermission}}
+		proto.handoff.active = &handoffOperation{cancel: cancelHandoff}
+
+		proto.own.cfg.cancelPermissions()
+		if permissionCtx.Err() == nil {
+			t.Error("permission context is live, want cancelled")
+		}
+		if handoffCtx.Err() == nil {
+			t.Error("handoff context is live, want cancelled")
+		}
+	})
+
+	t.Run("scoped child permission stays live during cancel permissions", func(t *testing.T) {
+		proto := newWiredOwnershipProtocol(nil)
+		foregroundCtx, cancelForeground := context.WithCancel(context.Background())
+		defer cancelForeground()
+		childCtx, cancelChild := context.WithCancel(context.Background())
+		defer cancelChild()
+		proto.perm.inflight = map[uint64]inflightPermission{
+			1: {agentID: "", sessionID: "session-1", cancel: cancelForeground},
+			2: {agentID: "child-1", sessionID: "child-session", cancel: cancelChild},
+		}
+
+		proto.own.cfg.cancelPermissions()
+		if foregroundCtx.Err() == nil {
+			t.Error("foreground permission context is live, want cancelled")
+		}
+		if childCtx.Err() != nil {
+			t.Errorf("child permission context error = %v, want live", childCtx.Err())
+		}
+	})
+
+	t.Run("handoff busy reports bridge flag", func(t *testing.T) {
+		proto := newWiredOwnershipProtocol(nil)
+		if proto.own.cfg.handoffBusy() {
+			t.Error("handoffBusy() = true, want false")
+		}
+		proto.handoff.busyFlag.Store(true)
+		if !proto.own.cfg.handoffBusy() {
+			t.Error("handoffBusy() = false, want true")
+		}
+	})
+}
+
 type promptTestActions struct {
-	mu           sync.Mutex
-	steerErr     error
-	steerText    string
-	steerImages  int
-	submitText   string
-	submitImages int
+	mu             sync.Mutex
+	steerErr       error
+	steerText      string
+	steerImages    int
+	submitText     string
+	submitImages   int
+	handleErr      error
+	handled        []interactive.Action
+	withdrawResult bool
+	withdrawnID    string
 }
 
 func (a *promptTestActions) Handle(_ context.Context, action interactive.Action) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.handled = append(a.handled, action)
 	if sub, ok := action.(interactive.SubmitPrompt); ok {
-		a.mu.Lock()
 		a.submitText = sub.Text
 		a.submitImages = len(sub.Images)
-		a.mu.Unlock()
 	}
-	return nil
+	return a.handleErr
 }
 
 func (a *promptTestActions) Steer(_ context.Context, in interactive.SteerInput) error {
@@ -526,9 +694,26 @@ func (a *promptTestActions) Steer(_ context.Context, in interactive.SteerInput) 
 	return err
 }
 
-func (a *promptTestActions) WithdrawSubmission(string) bool { return false }
+func (a *promptTestActions) WithdrawSubmission(id string) bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.withdrawnID = id
+	return a.withdrawResult
+}
 
 func (a *promptTestActions) HandoffSession() handoffSession { return nil }
+
+func (a *promptTestActions) handledActions() []interactive.Action {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return append([]interactive.Action(nil), a.handled...)
+}
+
+func (a *promptTestActions) withdrawnSubmission() string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.withdrawnID
+}
 
 func (a *promptTestActions) sawSteerText(text string) bool {
 	a.mu.Lock()
@@ -552,4 +737,321 @@ func (a *promptTestActions) sawSubmitImages() bool {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	return a.submitImages == 1
+}
+
+func promptTestDelegationTracker(sessionID string) *delegationTracker {
+	tracker := newDelegationTracker(delegationTrackerOptions{
+		parentSessionID: sessionID,
+		threadID:        sessionID,
+		caps:            clientCapabilities{subagents: true},
+	})
+	// An accepted occurrence with no terminal event stays outstanding until close settles it.
+	tracker.Handle(output.NewDelegationAcceptedEvent(output.DelegationOccurrence{
+		CallID: "call-1", BatchID: "batch-1", AgentID: "child-1",
+	}, ""))
+	return tracker
+}
+
+func TestUpdateSinkFlushStopped(t *testing.T) {
+	t.Parallel()
+	stopCause := errors.New("session lifetime stopped")
+	canceledCtx, cancelCanceled := context.WithCancel(context.Background())
+	cancelCanceled()
+	causedCtx, cancelCaused := context.WithCancelCause(context.Background())
+	cancelCaused(stopCause)
+	closedBarrier := make(chan struct{})
+	close(closedBarrier)
+	openBarrier := make(chan struct{})
+	tests := []struct {
+		name    string
+		ctx     context.Context
+		barrier <-chan struct{}
+		want    error
+	}{
+		{name: "closed barrier live context", ctx: context.Background(), barrier: closedBarrier},
+		{name: "closed barrier canceled context", ctx: canceledCtx, barrier: closedBarrier},
+		{name: "open barrier live context", ctx: context.Background(), barrier: openBarrier, want: errUpdateSinkClosed},
+		{name: "open barrier canceled context", ctx: canceledCtx, barrier: openBarrier, want: context.Canceled},
+		{name: "open barrier custom cause", ctx: causedCtx, barrier: openBarrier, want: stopCause},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			sink := &updateSink{ctx: tt.ctx}
+			err := sink.flushStopped(tt.barrier)
+			if tt.want == nil {
+				if err != nil {
+					t.Fatalf("flushStopped() error = %v, want nil", err)
+				}
+				return
+			}
+			if !errors.Is(err, tt.want) {
+				t.Fatalf("flushStopped() error = %v, want %v", err, tt.want)
+			}
+		})
+	}
+}
+
+func TestUnavailableClientMethods(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	client := unavailableClient{}
+	tests := []struct {
+		name string
+		call func() (any, error)
+		want any
+	}{
+		{
+			name: "SessionUpdate",
+			call: func() (any, error) {
+				return nil, client.SessionUpdate(ctx, sdk.SessionNotification{})
+			},
+		},
+		{
+			name: "RequestPermission",
+			call: func() (any, error) {
+				resp, err := client.RequestPermission(ctx, sdk.RequestPermissionRequest{})
+				return resp, err
+			},
+			want: sdk.RequestPermissionResponse{},
+		},
+		{
+			name: "ReadTextFile",
+			call: func() (any, error) {
+				resp, err := client.ReadTextFile(ctx, sdk.ReadTextFileRequest{})
+				return resp, err
+			},
+			want: sdk.ReadTextFileResponse{},
+		},
+		{
+			name: "WriteTextFile",
+			call: func() (any, error) {
+				resp, err := client.WriteTextFile(ctx, sdk.WriteTextFileRequest{})
+				return resp, err
+			},
+			want: sdk.WriteTextFileResponse{},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := tt.call()
+			if !errors.Is(err, errClientUnavailable) {
+				t.Errorf("%s error = %v, want %v", tt.name, err, errClientUnavailable)
+			}
+			if !reflect.DeepEqual(got, tt.want) {
+				t.Errorf("%s result = %#v, want %#v", tt.name, got, tt.want)
+			}
+		})
+	}
+}
+
+func TestPromptEnsurePromptProtocolRequiresClient(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name string
+		conn *connection
+	}{
+		{name: "nil connection"},
+		{name: "nil client", conn: &connection{server: NewServer(ServerOptions{})}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			sess := &acpSession{id: "session-1"}
+			proto, err := sess.ensurePromptProtocol(tt.conn)
+			if !errors.Is(err, errClientUnavailable) {
+				t.Fatalf("ensurePromptProtocol() error = %v, want %v", err, errClientUnavailable)
+			}
+			if proto != nil {
+				t.Errorf("ensurePromptProtocol() protocol = %+v, want nil", proto)
+			}
+			if got := sess.protocolSnapshot(); got != nil {
+				t.Errorf("descriptor protocol = %+v, want nil", got)
+			}
+		})
+	}
+}
+
+func TestPromptEnsurePromptProtocolSinkFailure(t *testing.T) {
+	t.Parallel()
+	conn := &connection{server: NewServer(ServerOptions{}), client: newPromptTestClient()}
+	sess := &acpSession{id: ""}
+	proto, err := sess.ensurePromptProtocol(conn)
+	if err == nil {
+		t.Fatal("ensurePromptProtocol() error = nil, want wrapped sink session id error")
+	}
+	if !strings.Contains(err.Error(), "create session update sink") || !strings.Contains(err.Error(), "session id is required") {
+		t.Fatalf("ensurePromptProtocol() error = %v, want wrapped sink session id error", err)
+	}
+	inner := errors.Unwrap(err)
+	if inner == nil {
+		t.Fatalf("ensurePromptProtocol() error = %v, want wrapped inner error", err)
+	}
+	if !strings.Contains(inner.Error(), "session id is required") {
+		t.Errorf("ensurePromptProtocol() inner error = %v, want update sink session id error", inner)
+	}
+	if proto != nil {
+		t.Errorf("ensurePromptProtocol() protocol = %+v, want nil", proto)
+	}
+	if got := sess.protocolSnapshot(); got != nil {
+		t.Errorf("descriptor protocol = %+v, want nil", got)
+	}
+}
+
+func TestPromptEnsurePromptProtocolNilHostContext(t *testing.T) {
+	client := newPromptTestClient()
+	conn := &connection{server: NewServer(ServerOptions{}), client: client}
+	sess := &acpSession{id: "session-1"}
+	proto, err := sess.ensurePromptProtocol(conn)
+	if err != nil {
+		t.Fatalf("ensurePromptProtocol() error = %v", err)
+	}
+	if proto == nil {
+		t.Fatal("ensurePromptProtocol() protocol = nil, want published protocol")
+	}
+	closeProtoSink := func() {
+		closeCtx, cancelClose := context.WithTimeout(context.Background(), testTimeout)
+		defer cancelClose()
+		proto.closeSink(closeCtx)
+	}
+	t.Cleanup(closeProtoSink)
+	if sess.protocolSnapshot() != proto {
+		t.Error("ensurePromptProtocol() did not publish the protocol on the descriptor")
+	}
+	if proto.ctx == nil {
+		t.Fatal("protocol context = nil, want background context")
+	}
+	if proto.ctx.Err() != nil {
+		t.Errorf("protocol context error = %v, want nil", proto.ctx.Err())
+	}
+	if proto.ctx.Done() != nil {
+		t.Errorf("protocol context Done() = %v, want nil background channel", proto.ctx.Done())
+	}
+	if _, ok := proto.ctx.Deadline(); ok {
+		t.Error("protocol context has a deadline, want background context")
+	}
+	closeProtoSink()
+	awaitPromptValue(t, proto.sink.done, "update sink done after close")
+}
+
+// TestRefreshConfigOptionsEmitsChangedOptions pins the nil-return invariant of
+// the emit callback: the refresh completes and delivers changed options, and a
+// repeat refresh with unchanged options emits nothing.
+func TestRefreshConfigOptionsEmitsChangedOptions(t *testing.T) {
+	client := newPromptTestClient()
+	sink := newTestUpdateSink(t, updateSinkOptions{client: client})
+	sess := &acpSession{id: "session-1", preConfig: configOptionTestConfig(nil)}
+	proto := &sessionProtocol{
+		sessionID: "session-1",
+		logger:    slog.New(slog.DiscardHandler),
+		session:   sess,
+		sink:      sink,
+	}
+
+	proto.refreshConfigOptions()
+	flushUpdateSink(t, sink)
+	var options []sdk.SessionConfigOption
+	for len(client.updates) > 0 {
+		update := <-client.updates
+		if update.Update.ConfigOptionUpdate != nil {
+			options = update.Update.ConfigOptionUpdate.ConfigOptions
+		}
+	}
+	if configOptionSelectByID(options, configOptionMode) == nil {
+		t.Fatalf("refresh emitted config options %+v, want mode option", options)
+	}
+
+	proto.refreshConfigOptions()
+	flushUpdateSink(t, sink)
+	select {
+	case extra := <-client.updates:
+		t.Errorf("second refresh emitted %+v, want none", extra.Update)
+	default:
+	}
+}
+
+func TestPromptCloseSinkFailureBehavior(t *testing.T) {
+	t.Run("stopped sink", func(t *testing.T) {
+		client := newPromptTestClient()
+		stopCause := errors.New("session lifetime stopped")
+		parentCtx, cancelParent := context.WithCancelCause(context.Background())
+		cancelParent(stopCause)
+		sink := newTestUpdateSink(t, updateSinkOptions{ctx: parentCtx, client: client})
+		delegations := promptTestDelegationTracker("session-1")
+		proto := &sessionProtocol{
+			sessionID:   "session-1",
+			logger:      slog.New(slog.DiscardHandler),
+			sink:        sink,
+			delegations: delegations,
+		}
+
+		closeCtx, cancelClose := context.WithTimeout(context.Background(), testTimeout)
+		defer cancelClose()
+		returned := make(chan struct{})
+		go func() {
+			proto.closeSink(closeCtx)
+			close(returned)
+		}()
+		awaitPromptValue(t, returned, "closeSink return for stopped sink")
+
+		if cause := context.Cause(sink.ctx); !errors.Is(cause, stopCause) {
+			t.Errorf("sink stop cause after closeSink = %v, want %v", cause, stopCause)
+		}
+		if left := delegations.settleOutstanding(); len(left) != 0 {
+			t.Errorf("settleOutstanding() after closeSink = %+v, want none", left)
+		}
+		awaitPromptValue(t, sink.done, "stopped sink done")
+		select {
+		case update := <-client.updates:
+			t.Errorf("closeSink delivered update %+v to a stopped sink, want none", update)
+		default:
+		}
+	})
+
+	t.Run("canceled close context with blocked sender", func(t *testing.T) {
+		client := newPromptTestClient()
+		observerStarted := make(chan struct{})
+		release := make(chan struct{})
+		var releaseOnce sync.Once
+		sink := newTestUpdateSink(t, updateSinkOptions{
+			ctx:    context.Background(),
+			client: client,
+			onEvent: func(output.Event) {
+				close(observerStarted)
+				<-release
+			},
+		})
+		t.Cleanup(func() { releaseOnce.Do(func() { close(release) }) })
+
+		sink.Emit(output.NewReplayStartedEvent())
+		awaitPromptValue(t, observerStarted, "blocked sink observer")
+
+		delegations := promptTestDelegationTracker("session-1")
+		proto := &sessionProtocol{
+			sessionID:   "session-1",
+			logger:      slog.New(slog.DiscardHandler),
+			sink:        sink,
+			delegations: delegations,
+		}
+		closeCtx, cancelClose := context.WithCancel(context.Background())
+		cancelClose()
+		returned := make(chan struct{})
+		go func() {
+			proto.closeSink(closeCtx)
+			close(returned)
+		}()
+		awaitPromptValue(t, returned, "closeSink return with canceled context")
+
+		if cause := context.Cause(sink.ctx); !errors.Is(cause, errUpdateSinkClosed) {
+			t.Errorf("sink stop cause after closeSink = %v, want %v", cause, errUpdateSinkClosed)
+		}
+		if left := delegations.settleOutstanding(); len(left) != 0 {
+			t.Errorf("settleOutstanding() after closeSink = %+v, want none", left)
+		}
+		releaseOnce.Do(func() { close(release) })
+		awaitPromptValue(t, sink.done, "sink done after observer release")
+		select {
+		case update := <-client.updates:
+			t.Errorf("closeSink delivered update %+v while closing, want none", update)
+		default:
+		}
+	})
 }

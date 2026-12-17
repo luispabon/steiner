@@ -3,6 +3,7 @@ package oneshot
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -109,14 +110,14 @@ type FinalReport struct {
 // returning the final oneshot report.
 func GenerateFinalReport(ctx context.Context, manifest Manifest, review ReviewOutcome) (FinalReport, error) {
 	if strings.TrimSpace(manifest.RunID) == "" {
-		return FinalReport{}, fmt.Errorf("generate final report: manifest run id is required")
+		return FinalReport{}, errors.New("generate final report: manifest run id is required")
 	}
 	if strings.TrimSpace(manifest.WorktreePath) == "" {
-		return FinalReport{}, fmt.Errorf("generate final report: manifest worktree path is required")
+		return FinalReport{}, errors.New("generate final report: manifest worktree path is required")
 	}
 	base := strings.TrimSpace(manifest.WorktreeBase)
 	if base == "" {
-		return FinalReport{}, fmt.Errorf("generate final report: manifest worktree base is required")
+		return FinalReport{}, errors.New("generate final report: manifest worktree base is required")
 	}
 	git, err := CollectGitSnapshot(ctx, manifest.WorktreePath, base)
 	if err != nil {
@@ -136,7 +137,7 @@ func CollectGitSnapshot(ctx context.Context, worktreePath, baseCommit string) (G
 	worktreePath = strings.TrimSpace(worktreePath)
 	baseCommit = strings.TrimSpace(baseCommit)
 	if worktreePath == "" {
-		return GitSnapshot{}, fmt.Errorf("collect git snapshot: worktree path is required")
+		return GitSnapshot{}, errors.New("collect git snapshot: worktree path is required")
 	}
 
 	branch, err := gitOutput(ctx, worktreePath, "branch", "--show-current")
@@ -233,10 +234,10 @@ func AssembleFinalReport(manifest Manifest, git GitSnapshot, review ReviewOutcom
 // WriteFinalReport persists the report to the run planning folder and returns the path.
 func WriteFinalReport(report *FinalReport) (string, error) {
 	if report == nil {
-		return "", fmt.Errorf("write final report: report is required")
+		return "", errors.New("write final report: report is required")
 	}
 	if strings.TrimSpace(report.PlanningPath) == "" {
-		return "", fmt.Errorf("write final report: planning path is required")
+		return "", errors.New("write final report: planning path is required")
 	}
 
 	path := reportFilePath(report.PlanningPath)

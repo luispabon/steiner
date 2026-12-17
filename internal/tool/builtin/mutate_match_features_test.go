@@ -465,6 +465,30 @@ func TestComputeMatchFailure_BoundedOnRepetitiveFile(t *testing.T) {
 	}
 }
 
+func TestMatchFeatureLineScans_TruncationFlag(t *testing.T) {
+	t.Run("uncapped input reports no truncation", func(t *testing.T) {
+		in := matchFeatureInput{old: "alpha\nbeta\n", content: []byte("alpha\nbeta\n")}
+		var f tool.MatchFailure
+		if matchFeatureLineScans(in, splitFeatureLines(in.old), &f) {
+			t.Error("matchFeatureLineScans = true, want false when no scan hits a cap")
+		}
+		if f.MatchCount != 1 || f.ExactPrefixLines != 2 || f.TrimPrefixLines != 2 {
+			t.Errorf("match_count = %d exact = %d trimmed = %d, want 1/2/2", f.MatchCount, f.ExactPrefixLines, f.TrimPrefixLines)
+		}
+	})
+
+	t.Run("position cap reports truncation", func(t *testing.T) {
+		in := matchFeatureInput{old: "x\n", content: []byte(strings.Repeat("x\n", maxPositionsPerLine+1))}
+		var f tool.MatchFailure
+		if !matchFeatureLineScans(in, splitFeatureLines(in.old), &f) {
+			t.Error("matchFeatureLineScans = false, want true when a scan hits the position cap")
+		}
+		if f.LongestRun != 1 || f.ExactPrefixLines != 1 || f.TrimPrefixLines != 1 {
+			t.Errorf("longest_run = %d exact = %d trimmed = %d, want 1/1/1", f.LongestRun, f.ExactPrefixLines, f.TrimPrefixLines)
+		}
+	})
+}
+
 func TestBuildMatchSample_TruncatesUTF8(t *testing.T) {
 	old := strings.Repeat("é", 5000)
 	sample := buildMatchSample("dir/file.txt", old, []byte("unrelated\n"), 0, 0)

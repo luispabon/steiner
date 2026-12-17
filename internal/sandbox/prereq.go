@@ -1,6 +1,7 @@
 package sandbox
 
 import (
+	"errors"
 	"fmt"
 	"runtime"
 )
@@ -24,9 +25,7 @@ func PrereqCheck() error {
 	}
 	bwrapPath, err := lookupBwrap("bwrap")
 	if err != nil {
-		return fmt.Errorf(
-			"bwrap not found on PATH: install bubblewrap: apt install bubblewrap / dnf install bubblewrap",
-		)
+		return errors.New("bwrap not found on PATH: install bubblewrap: apt install bubblewrap / dnf install bubblewrap")
 	}
 	if err := probeBwrapUsable(bwrapPath); err != nil {
 		return fmt.Errorf("bwrap found but unusable: %w", err)

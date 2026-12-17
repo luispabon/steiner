@@ -51,9 +51,9 @@ func (b *contentBuffer) appendToolCallStartedEvent(event output.Event) {
 			startTime: b.nowNanos(),
 			rawArgs:   rawArgs,
 		}
-		tc.preview = output.BuildToolPreview(tc.tool, rawArgs, "")
-		if tc.preview.Kind != output.ToolPreviewKindPlain {
-			tc.bodyKind = previewBodyKind(tc.tool, tc.preview)
+		tc.toolPreview = output.BuildToolPreview(tc.tool, rawArgs, "")
+		if tc.toolPreview.Kind != output.ToolPreviewKindPlain {
+			tc.bodyKind = previewBodyKind(tc.tool, tc.toolPreview)
 		}
 		if b.appendAdjacentToolCall(tc) {
 			b.registerActiveToolCall(len(b.segments)-1, tc)
@@ -386,16 +386,16 @@ func (b *contentBuffer) applyFinishedToolCallResult(idx int, td *toolCallSegment
 		td.meta = "✗"
 	}
 	if payload.Preview.Kind != "" && payload.Preview.Kind != output.ToolPreviewKindPlain {
-		td.preview = payload.Preview
+		td.toolPreview = payload.Preview
 	} else {
-		td.preview = output.BuildToolPreview(td.tool, td.rawArgs, payload.Result)
+		td.toolPreview = output.BuildToolPreview(td.tool, td.rawArgs, payload.Result)
 	}
-	if td.tool == "mutate" && td.preview.HunksFailed > 0 {
+	if td.tool == "mutate" && td.toolPreview.HunksFailed > 0 {
 		td.hasError = true
 		td.meta = "✗"
 	}
-	if td.preview.Kind != output.ToolPreviewKindPlain {
-		td.bodyKind = previewBodyKind(td.tool, td.preview)
+	if td.toolPreview.Kind != output.ToolPreviewKindPlain {
+		td.bodyKind = previewBodyKind(td.tool, td.toolPreview)
 	} else {
 		td.bodyKind = inferBodyKind(td.tool, payload.Result)
 	}

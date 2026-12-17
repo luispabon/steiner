@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -46,7 +47,7 @@ type FileLogOptions struct {
 	AssistantChunk bool
 	// BuildSHA and Dirty identify the running binary; recorded on the
 	// log_started line. Sourced from -X main.commit/-X main.dirty via
-	// runtime_build.go.
+	// runtime_build_logging.go.
 	BuildSHA string
 	Dirty    bool
 	Version  string
@@ -81,7 +82,7 @@ type FileLogSink struct {
 func NewFileLogSink(path string, opts FileLogOptions) (*FileLogSink, error) {
 	path = strings.TrimSpace(path)
 	if path == "" {
-		return nil, fmt.Errorf("log file path is required")
+		return nil, errors.New("log file path is required")
 	}
 	dir := filepath.Dir(path)
 	dirExisted := false
@@ -140,11 +141,8 @@ func newRunID() string {
 // marshalSessionEvent adds sink-specific attribution without changing the
 // general Event JSON shape used by other output consumers.
 func marshalSessionEvent(event Event, runID string) ([]byte, error) {
-	payload := event.Payload
-	if event.Type == EventTypeContextDiagnostics {
-		payload = contextDiagnosticPayloadForJSON(payload)
-	}
-	if event.Scope.AgentID == "" && event.Scope.AgentType == "" {
+	payload := jsonEventPayload(event)
+	if !hasEventScope(event.Scope) {
 		return json.Marshal(struct {
 			Type      string    `json:"type"`
 			Timestamp time.Time `json:"timestamp"`

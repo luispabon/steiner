@@ -8,11 +8,11 @@ User guide: [Desktop Notifications](../user/desktop-notifications.md).
 
 Only an approval request that opens the tray notifies, and the tray opens only while no other approval is active and `approvalRequestPromptable` accepts the request. When the controller implements `ApprovalHeadIdentity`, the request needs a non-empty call ID equal to the coordinator's FIFO head. Cached session grants emit `approval_requested` without registering with the `ApprovalCoordinator` (`approvalResponder.RequestApproval` in `internal/interactive/wiring.go`), so their call ID never matches the head and they neither open the tray nor notify; requests queued behind the head stay silent. Without a coordinating controller the event stream drives the tray and every request notifies. Decision events never notify: `applyApprovalEvent` leaves a still-headed active tray and its selection in place when the decision belongs to another call, such as a cached grant, and otherwise clears it, while `promoteNextApproval` reopens the next pending prompt silently. Workflow handoffs notify from `internal/tui/model_events_workflow.go` on every requested event, even while the modal is already open.
 
-`Availability()` is read by the TUI at init (`internal/tui/model_init.go`), not by the service. The notifier is always built (`cmd/steiner/interactive_session.go`), so a disabled config still shows a `desktop notifications: <reason>` line.
+`Availability()` is read by the TUI at init (`internal/tui/model_init.go`), not by the service. The notifier is always built (`internal/tui/app_config.go`), so a disabled config still shows a `desktop notifications: <reason>` line.
 
 ## Notification content
 
-The service is built with `AppName: "steiner"` (`cmd/steiner/interactive_session.go`). `expireTimeout` maps a duration of zero or less to `ExpireTimeoutNever`. Trigger strings are `Tool approval required: <tool>` and `workflow handoff requested`. `Project` is the base name of the working directory; `Branch` is the sidebar branch.
+The service is built with `AppName: "steiner"` (`internal/tui/app_config.go`). `expireTimeout` maps a duration of zero or less to `ExpireTimeoutNever`. Trigger strings are `Tool approval required: <tool>` and `workflow handoff requested`. `Project` is the base name of the working directory; `Branch` is the sidebar branch.
 
 ## Driver interface
 

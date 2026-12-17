@@ -256,7 +256,7 @@ func TestContextOverlayRosterEventsRefreshSidebar(t *testing.T) {
 		t.Fatalf("agentsRev = %d after a new row, want %d", m.contextOverlay.agentsRev, rev+1)
 	}
 
-	m = m.clickContextAgent(1).(*Model)
+	m.clickContextAgent(1)
 	m.contextOverlay = m.contextOverlay.withReport("agent-1", longAgentReport())
 	m.contextOverlay = m.contextOverlay.scrollDown(4)
 	content, scroll := m.contextOverlay.content, m.contextOverlay.scrollOffset
@@ -327,7 +327,7 @@ func TestContextOverlayAgentReportScrollsToEndWhenAsked(t *testing.T) {
 	m, _ := contextReportModel(t, map[string]*rosterEntry{
 		"agent-1": rosterAgent("agent-1", "review", rosterRunning, 10, 0, 1),
 	})
-	m = m.clickContextAgent(1).(*Model)
+	m.clickContextAgent(1)
 	if m.contextOverlay.scrollOffset != 0 {
 		t.Fatalf("scrollOffset = %d, want 0 after selecting agent-1", m.contextOverlay.scrollOffset)
 	}

@@ -17,6 +17,15 @@ type claudeSubEchoBlock struct {
 	Index *int            `json:"index"`
 }
 
+// pendingEchoToolUse is one echo-only tool use staged by stageAssistantEcho
+// and committed by commitAssistantEcho.
+type pendingEchoToolUse struct {
+	id      string
+	cliName string
+	key     int
+	input   string
+}
+
 // decodeAssistantEcho reads a per-content-block `assistant` echo. Its text and
 // usage duplicate the streamed events, so they are ignored. A tool_use the
 // stream already announced is confirmed: the echo must translate to the same
@@ -32,84 +41,118 @@ type claudeSubEchoBlock struct {
 // callbacks committed. A repeated id in a later per-block echo is idempotent; a
 // conflicting name, an incompatible index claim or an oversized input fails
 // closed before any of that, so a decode call never leaves a partial echo,
-// invokes a hook, or emits a final message and then fails.
+// invokes an observation hook, or emits a final message and then fails. The
+// ToolName translation hook runs while staging so a conflicting name is
+// detected before commit.
 func (d *claudeSubDecoder) decodeAssistantEcho(raw json.RawMessage, uuid string, allowEchoOnly bool) ([]claudeSubDecoded, error) {
+	pending, unparsed, nextIndex, ok, err := d.stageAssistantEcho(raw, allowEchoOnly)
+	if err != nil {
+		return nil, err
+	}
+	if !ok {
+		return nil, nil
+	}
+	return d.commitAssistantEcho(pending, unparsed, nextIndex, uuid)
+}
+
+// stageAssistantEcho parses an assistant echo and validates every tool_use
+// block without mutating the decoder, so a later block's error leaves no
+// accumulator, tool order, echo state or callback from an earlier block. ok is
+// false for a payload that is not an assistant message body. nextIndex is the
+// staged echo-only key counter for commitAssistantEcho to apply.
+func (d *claudeSubDecoder) stageAssistantEcho(raw json.RawMessage, allowEchoOnly bool) (pending []pendingEchoToolUse, unparsed map[int]string, nextIndex int, ok bool, err error) {
 	var envelope struct {
 		Message *struct {
 			Content []claudeSubEchoBlock `json:"content"`
 		} `json:"message"`
 	}
-	if err := json.Unmarshal(raw, &envelope); err != nil || envelope.Message == nil {
-		return nil, nil
+	if err = json.Unmarshal(raw, &envelope); err != nil || envelope.Message == nil {
+		return nil, nil, d.echoToolIndex, false, nil
 	}
-	// Stage the echo's new tool uses and validate every block against the
-	// current, uncommitted state, so a later block's error leaves no
-	// accumulator, tool order, echo state or callback from an earlier block.
-	type pendingEchoToolUse struct {
-		id      string
-		cliName string
-		key     int
-		input   string
-	}
-	stagedUnparsed := make(map[int]string)
-	var pending []pendingEchoToolUse
+	unparsed = make(map[int]string)
 	stagedIDs := make(map[string]struct{})
 	stagedKeys := make(map[int]struct{})
-	nextEchoIndex := d.echoToolIndex
+	nextIndex = d.echoToolIndex
 	for _, block := range envelope.Message.Content {
 		if block.Type != "tool_use" || block.ID == "" || block.Name == "" {
 			continue
 		}
 		name := d.toolName(block.Name)
 		if _, dup := stagedIDs[block.ID]; dup {
-			return nil, fmt.Errorf("%w: assistant echo repeats tool_use id %q", errClaudeSubDecodeStream, block.ID)
+			return nil, nil, 0, false, fmt.Errorf("%w: assistant echo repeats tool_use id %q", errClaudeSubDecodeStream, block.ID)
 		}
 		stagedIDs[block.ID] = struct{}{}
 		if index, known := d.claudeSubToolIDIndex(block.ID); known {
-			acc := d.toolUses[index]
-			if d.toolName(acc.Name) != name {
-				return nil, fmt.Errorf("%w: assistant echo tool_use id %q name %q conflicts with streamed name %q", errClaudeSubDecodeStream, block.ID, name, d.toolName(acc.Name))
-			}
-			if block.Index != nil && *block.Index != index {
-				return nil, fmt.Errorf("%w: assistant echo tool_use id %q claims index %d but streamed index %d", errClaudeSubDecodeStream, block.ID, *block.Index, index)
-			}
-			if raw, ok, err := claudeSubValidatedUnparsedToolInput(block.Input, acc.Input.String()); err != nil {
-				return nil, err
-			} else if ok {
-				stagedUnparsed[index] = raw
+			if err := d.stageConfirmedEchoToolUse(block, name, index, unparsed); err != nil {
+				return nil, nil, 0, false, err
 			}
 			continue
 		}
 		if !allowEchoOnly {
-			return nil, fmt.Errorf("%w: assistant echo tool_use id %q was not announced by the stream", errClaudeSubDecodeStream, block.ID)
+			return nil, nil, 0, false, fmt.Errorf("%w: assistant echo tool_use id %q was not announced by the stream", errClaudeSubDecodeStream, block.ID)
 		}
 		if d.echoProcessed {
-			return nil, fmt.Errorf("%w: assistant echo introduces tool_use id %q after fallback echo", errClaudeSubDecodeStream, block.ID)
+			return nil, nil, 0, false, fmt.Errorf("%w: assistant echo introduces tool_use id %q after fallback echo", errClaudeSubDecodeStream, block.ID)
 		}
-		key, err := d.echoToolKey(block.Index, stagedKeys, &nextEchoIndex)
-		if err != nil {
-			return nil, err
+		key, keyErr := d.echoToolKey(block.Index, stagedKeys, &nextIndex)
+		if keyErr != nil {
+			return nil, nil, 0, false, keyErr
 		}
 		stagedKeys[key] = struct{}{}
-		var input string
-		if len(block.Input) > 0 && string(block.Input) != "null" {
-			var object map[string]any
-			if err := json.Unmarshal(block.Input, &object); err != nil {
-				return nil, fmt.Errorf("%w: decode assistant echo tool call %q arguments: %v", errClaudeSubDecodeStream, block.Name, err)
-			}
-			encoded, err := json.Marshal(object)
-			if err != nil {
-				return nil, fmt.Errorf("%w: encode assistant echo tool call %q arguments: %v", errClaudeSubDecodeStream, block.Name, err)
-			}
-			if len(encoded) > claudeSubDecodeMaxToolInputBytes {
-				return nil, claudeSubToolInputBoundError(block.Name)
-			}
-			input = string(encoded)
+		input, inputErr := parseClaudeSubEchoToolInput(block.Name, block.Input)
+		if inputErr != nil {
+			return nil, nil, 0, false, inputErr
 		}
 		pending = append(pending, pendingEchoToolUse{id: block.ID, cliName: block.Name, key: key, input: input})
 	}
-	// Every block validated: commit the staged echo and invoke the observation
-	// callbacks. A validation failure above returns before this point.
+	return pending, unparsed, nextIndex, true, nil
+}
+
+// stageConfirmedEchoToolUse validates an echo tool_use that confirms a streamed
+// tool use, recording any validated unparsed sentinel against the index in the
+// staged map without touching decoder state.
+func (d *claudeSubDecoder) stageConfirmedEchoToolUse(block claudeSubEchoBlock, name string, index int, unparsed map[int]string) error {
+	acc := d.toolUses[index]
+	if d.toolName(acc.Name) != name {
+		return fmt.Errorf("%w: assistant echo tool_use id %q name %q conflicts with streamed name %q", errClaudeSubDecodeStream, block.ID, name, d.toolName(acc.Name))
+	}
+	if block.Index != nil && *block.Index != index {
+		return fmt.Errorf("%w: assistant echo tool_use id %q claims index %d but streamed index %d", errClaudeSubDecodeStream, block.ID, *block.Index, index)
+	}
+	if raw, ok, err := claudeSubValidatedUnparsedToolInput(block.Input, acc.Input.String()); err != nil {
+		return err
+	} else if ok {
+		unparsed[index] = raw
+	}
+	return nil
+}
+
+// parseClaudeSubEchoToolInput normalizes an echo-only tool_use input object to
+// compact JSON, failing closed when it is not a JSON object or exceeds the
+// accumulated input bound. An absent or null input yields the empty string.
+func parseClaudeSubEchoToolInput(cliName string, input json.RawMessage) (string, error) {
+	if len(input) == 0 || string(input) == "null" {
+		return "", nil
+	}
+	var object map[string]any
+	if err := json.Unmarshal(input, &object); err != nil {
+		return "", fmt.Errorf("%w: decode assistant echo tool call %q arguments: %v", errClaudeSubDecodeStream, cliName, err)
+	}
+	encoded, err := json.Marshal(object)
+	if err != nil {
+		return "", fmt.Errorf("%w: encode assistant echo tool call %q arguments: %v", errClaudeSubDecodeStream, cliName, err)
+	}
+	if len(encoded) > claudeSubDecodeMaxToolInputBytes {
+		return "", claudeSubToolInputBoundError(cliName)
+	}
+	return string(encoded), nil
+}
+
+// commitAssistantEcho commits the echo state and staged tool uses produced by a
+// fully validated stageAssistantEcho and returns the echo's observations and any
+// pending message it flushed. A validation failure in stageAssistantEcho returns
+// before this point, so no partial echo state or callback is left behind.
+func (d *claudeSubDecoder) commitAssistantEcho(pending []pendingEchoToolUse, unparsed map[int]string, nextIndex int, uuid string) ([]claudeSubDecoded, error) {
 	d.echoProcessed = true
 	if d.phase == claudeSubPhaseStreaming {
 		d.streamEchoProcessed = true
@@ -119,8 +162,8 @@ func (d *claudeSubDecoder) decodeAssistantEcho(raw json.RawMessage, uuid string,
 	if d.phase == claudeSubPhaseStreaming || d.messagePending {
 		d.messageUUID = uuid
 	}
-	d.echoToolIndex = nextEchoIndex
-	for index, raw := range stagedUnparsed {
+	d.echoToolIndex = nextIndex
+	for index, raw := range unparsed {
 		if d.unparsedToolInputs == nil {
 			d.unparsedToolInputs = make(map[int]string)
 		}

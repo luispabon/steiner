@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -755,6 +756,159 @@ func TestLoadSessionConcurrentDoubleLoad(t *testing.T) {
 	}
 	if succeeded != 1 || conflicts != 1 {
 		t.Fatalf("load results = %d succeeded, %d conflicted, want one of each", succeeded, conflicts)
+	}
+}
+
+func requireACPRequestError(t *testing.T, name string, reqErr *sdk.RequestError, wantCode int, wantMessage string, wantData map[string]any) {
+	t.Helper()
+	if reqErr == nil {
+		t.Fatalf("%s error = nil, want code %d", name, wantCode)
+	}
+	if reqErr.Code != wantCode {
+		t.Errorf("%s code = %d, want %d", name, reqErr.Code, wantCode)
+	}
+	if reqErr.Message != wantMessage {
+		t.Errorf("%s message = %q, want %q", name, reqErr.Message, wantMessage)
+	}
+	data, ok := reqErr.Data.(map[string]any)
+	if !ok {
+		t.Fatalf("%s data = %T, want map[string]any", name, reqErr.Data)
+	}
+	if len(data) != len(wantData) {
+		t.Errorf("%s data = %v, want %v", name, data, wantData)
+	}
+	for key, want := range wantData {
+		if got := data[key]; got != want {
+			t.Errorf("%s data[%q] = %v, want %v", name, key, got, want)
+		}
+	}
+}
+
+func TestLoadSessionDescriptorErrorMapping(t *testing.T) {
+	t.Parallel()
+	inner := errors.New("cwd must be absolute")
+	tests := []struct {
+		name        string
+		err         error
+		wantCode    int
+		wantMessage string
+		wantData    map[string]any
+	}{
+		{
+			name:        "invalid session input",
+			err:         invalidSessionInput(inner),
+			wantCode:    -32602,
+			wantMessage: "Invalid params",
+			wantData:    map[string]any{"error": "cwd must be absolute"},
+		},
+		{
+			name:        "wrapped invalid session input",
+			err:         fmt.Errorf("descriptor: %w", invalidSessionInput(inner)),
+			wantCode:    -32602,
+			wantMessage: "Invalid params",
+			wantData:    map[string]any{"error": "descriptor: cwd must be absolute"},
+		},
+		{
+			name:        "dependency failure",
+			err:         errors.New("acp: config loader is not configured"),
+			wantCode:    -32603,
+			wantMessage: "Internal error",
+			wantData:    map[string]any{"error": "acp: config loader is not configured"},
+		},
+		{
+			name:        "wrapped dependency failure",
+			err:         fmt.Errorf("inspect project config: %w", errors.New("permission denied")),
+			wantCode:    -32603,
+			wantMessage: "Internal error",
+			wantData:    map[string]any{"error": "inspect project config: permission denied"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			requireACPRequestError(t, "loadDescriptorError", loadDescriptorError(tt.err), tt.wantCode, tt.wantMessage, tt.wantData)
+		})
+	}
+}
+
+func TestLoadSessionInsertErrorMapping(t *testing.T) {
+	t.Parallel()
+	const sessionID = "thread-1"
+	closingErr := fmt.Errorf("%w: %q", errSessionClosing, sessionID)
+	tests := []struct {
+		name        string
+		err         error
+		wantCode    int
+		wantMessage string
+		wantData    map[string]any
+	}{
+		{
+			name:        "exists",
+			err:         fmt.Errorf("%w: %q", errSessionExists, sessionID),
+			wantCode:    -32600,
+			wantMessage: "Invalid request",
+			wantData:    map[string]any{"error": "session is active", "sessionId": sessionID},
+		},
+		{
+			name:        "deleting",
+			err:         fmt.Errorf("%w: %q", errSessionDeleting, sessionID),
+			wantCode:    -32600,
+			wantMessage: "Invalid request",
+			wantData:    map[string]any{"error": "session delete already in progress", "sessionId": sessionID},
+		},
+		{
+			name:        "loading",
+			err:         fmt.Errorf("%w: %q", errSessionLoading, sessionID),
+			wantCode:    -32600,
+			wantMessage: "Invalid request",
+			wantData:    map[string]any{"error": "session is loading", "sessionId": sessionID},
+		},
+		{
+			name:        "closing dependency",
+			err:         closingErr,
+			wantCode:    -32603,
+			wantMessage: "Internal error",
+			wantData:    map[string]any{"error": closingErr.Error()},
+		},
+		{
+			name:        "other dependency",
+			err:         errors.New("publish session failed"),
+			wantCode:    -32603,
+			wantMessage: "Internal error",
+			wantData:    map[string]any{"error": "publish session failed"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			requireACPRequestError(t, "loadSessionInsertError", loadSessionInsertError(sessionID, tt.err), tt.wantCode, tt.wantMessage, tt.wantData)
+		})
+	}
+}
+
+func TestInvalidSessionInputErrorUnwrap(t *testing.T) {
+	t.Parallel()
+	inner := errors.New("cwd is required")
+	err := invalidSessionInput(inner)
+	if err == nil {
+		t.Fatal("invalidSessionInput() = nil, want wrapped error")
+	}
+	if got := err.Error(); got != inner.Error() {
+		t.Errorf("Error() = %q, want %q", got, inner.Error())
+	}
+	unwrapped := errors.Unwrap(err)
+	if !errors.Is(unwrapped, inner) {
+		t.Errorf("errors.Is(Unwrap(), inner) = false, want true (Unwrap() = %v)", unwrapped)
+	}
+	if unwrapped != inner { //nolint:errorlint // This assertion pins the exact inner error value returned by Unwrap.
+		t.Errorf("Unwrap() = %v, want %v", unwrapped, inner)
+	}
+	if !errors.Is(err, inner) {
+		t.Errorf("errors.Is(%v, inner) = false, want true", err)
+	}
+	if !errors.Is(err, errInvalidSessionInput) {
+		t.Errorf("errors.Is(%v, errInvalidSessionInput) = false, want true", err)
+	}
+	if got := invalidSessionInput(nil); got != nil {
+		t.Errorf("invalidSessionInput(nil) = %v, want nil", got)
 	}
 }
 

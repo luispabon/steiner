@@ -1,6 +1,7 @@
 package config
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 )
@@ -28,7 +29,7 @@ func copyStringMap(src map[string]string) map[string]string {
 // empty name selects default.
 func ResolveProfile(cfg *Config, name string) (ModelProfile, error) {
 	if cfg == nil {
-		return ModelProfile{}, fmt.Errorf("resolve profile: config is nil")
+		return ModelProfile{}, errors.New("resolve profile: config is nil")
 	}
 	name = strings.TrimSpace(name)
 	if name == "" {

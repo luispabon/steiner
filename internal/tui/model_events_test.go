@@ -172,8 +172,8 @@ func TestOneshotKeepsPendingVisionChangeUntilFinished(t *testing.T) {
 
 func TestApplyEventPromotesQueuedStandaloneApprovalPill(t *testing.T) {
 	t.Parallel()
-	first := &approvalPillData{tool: "bash", mode: "prompt", preview: `{"command":"pwd"}`}
-	second := &approvalPillData{tool: "read", mode: "prompt", preview: `{"path":"note.txt"}`}
+	first := &approvalPillData{tool: "bash", approvalRequest: approvalRequest{mode: "prompt", preview: `{"command":"pwd"}`}}
+	second := &approvalPillData{tool: "read", approvalRequest: approvalRequest{mode: "prompt", preview: `{"path":"note.txt"}`}}
 	m := newModel(Config{}, nil)
 	m.content.segments = []contentSegment{
 		{kind: segmentApprovalPill, approvalData: first},
@@ -181,7 +181,7 @@ func TestApplyEventPromotesQueuedStandaloneApprovalPill(t *testing.T) {
 	}
 
 	first.resolved = true
-	if !m.promoteNextApproval() {
+	if !m.promoteNextApproval(promoteApprovalOptions{}) {
 		t.Fatal("promoteNextApproval() = false, want true")
 	}
 	if second.resolved {
@@ -192,6 +192,31 @@ func TestApplyEventPromotesQueuedStandaloneApprovalPill(t *testing.T) {
 	}
 	if m.status.mode != "approval" {
 		t.Fatalf("status.mode = %q, want approval", m.status.mode)
+	}
+}
+
+// TestPendingApprovalInSegmentSkipsNilSegmentData pins the nil guards: a
+// segment kind without its matching payload carries no pending request and
+// must not panic.
+func TestPendingApprovalInSegmentSkipsNilSegmentData(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name string
+		seg  contentSegment
+	}{
+		{name: "tool call group with nil data", seg: contentSegment{kind: segmentToolCallGroup}},
+		{name: "tool call group with no entries", seg: contentSegment{kind: segmentToolCallGroup, toolGroupData: &toolCallGroupSegment{}}},
+		{name: "tool call with nil data", seg: contentSegment{kind: segmentToolCall}},
+		{name: "approval pill with nil data", seg: contentSegment{kind: segmentApprovalPill}},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			if _, _, ok := pendingApprovalInSegment(&tc.seg, ""); ok {
+				t.Errorf("pendingApprovalInSegment(%s) ok = true, want false", tc.name)
+			}
+		})
 	}
 }
 

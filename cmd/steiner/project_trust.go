@@ -2,8 +2,9 @@ package main
 
 import (
 	"fmt"
+	"io"
+	"log/slog"
 	"os"
-	"strings"
 	"time"
 
 	"github.com/charmbracelet/x/term"
@@ -13,32 +14,51 @@ import (
 	"github.com/luispabon/steiner/internal/tui"
 )
 
-// trustProjectConfigEnv is the environment escape hatch that trusts the
-// current project's config for this run without prompting, mirroring
-// --trust-project-config.
-const trustProjectConfigEnv = "STEINER_TRUST_PROJECT_CONFIG"
+// trustProjectConfigEnv mirrors the policy's escape-hatch name for the CLI's
+// flag and notice text.
+const trustProjectConfigEnv = config.TrustProjectConfigEnv
 
 // Test seams, mirroring the buildRuntime seam pattern in runtime.go.
 var (
 	isInteractiveTerminal = func() bool {
 		return term.IsTerminal(os.Stdin.Fd()) && term.IsTerminal(os.Stderr.Fd())
 	}
-	runTrustDialog  = tui.RunTrustDialog
-	runNoticeDialog = tui.RunNoticeDialog
-	inspectProject  = config.InspectProject
-	trustProject    = config.TrustProject
-	nowFunc         = time.Now
+	runTrustFlow   = tui.RunTrustFlow
+	inspectProject = config.InspectProject
+	trustProject   = config.TrustProject
+	nowFunc        = time.Now
 )
 
-// envTruthy reports whether v is a truthy environment-variable value.
-func envTruthy(v string) bool {
-	return v == "1" || strings.EqualFold(v, "true")
+// dialogWarning is a non-fatal standalone-dialog fallback diagnostic buffered
+// while the trust flow runs.
+type dialogWarning struct {
+	message string
+	err     error
+}
+
+// emitDialogWarnings writes buffered dialog fallback diagnostics through slog.
+func emitDialogWarnings(warnings []dialogWarning) {
+	for _, warning := range warnings {
+		slog.Warn(warning.message, "error", warning.err)
+	}
+}
+
+// flushDialogWarnings emits warnings deferred during buildRuntimeCore and clears
+// the buffer so a later flush does not log them twice.
+func flushDialogWarnings(flags *cliFlags) {
+	if len(flags.dialogWarnings) == 0 {
+		return
+	}
+	warnings := flags.dialogWarnings
+	flags.dialogWarnings = nil
+	emitDialogWarnings(warnings)
 }
 
 // ensureProjectTrust resolves project config trust exactly once per process,
 // in order: already-resolved (memoised) → stored trust → --trust-project-config
 // flag → STEINER_TRUST_PROJECT_CONFIG env → interactive trust dialog → hard
-// error. On success it records the decision on flags.
+// error. The config policy decides the source and internal/tui presents the
+// notice and dialog; this adapter owns persistence and flag wiring.
 func ensureProjectTrust(cmd *cobra.Command, flags *cliFlags) error {
 	if flags.trustResolved {
 		return nil
@@ -51,52 +71,93 @@ func ensureProjectTrust(cmd *cobra.Command, flags *cliFlags) error {
 	}
 
 	interactive := !flags.exec && isInteractiveTerminal()
-	dio := tui.DialogIO{In: os.Stdin, Out: os.Stderr}
+	decision, resolveErr := config.ResolveTrustDecision(insp, config.TrustResolutionOptions{
+		TrustFlag:   flags.trustProjectConfig,
+		EnvValue:    os.Getenv(trustProjectConfigEnv),
+		Interactive: interactive,
+	})
 
-	if insp.StoreNotice != "" {
-		if interactive {
-			if err := runNoticeDialog(cmd.Context(), dio, "Trusted projects reset", insp.StoreNotice); err != nil {
-				return fmt.Errorf("run notice dialog: %w", err)
-			}
-		} else {
-			fmt.Fprintln(cmd.ErrOrStderr(), insp.StoreNotice)
-		}
+	// The flow runs before the resolution error is returned so a trust store
+	// notice still reaches the user ahead of the untrusted-project error. The
+	// dialog owns the real terminal streams even on commands whose stderr writer
+	// is io.Discard, so the plain notice is routed to cmd.ErrOrStderr separately.
+	// Dialog fallback warnings are buffered while the dialog owns the terminal.
+	// Runtime builds defer slog emission until buildRuntimeCore has configured
+	// the logger; other commands emit immediately after runTrustFlow returns.
+	var warnings []dialogWarning
+	dio := tui.DialogIO{
+		In:  os.Stdin,
+		Out: os.Stderr,
+		Warn: func(message string, err error) {
+			warnings = append(warnings, dialogWarning{message: message, err: err})
+		},
+	}
+	choice, err := runTrustFlow(cmd.Context(), dio, insp, tui.TrustFlowOptions{
+		Interactive: interactive,
+		Prompt:      decision.NeedsDialog,
+		NoticeOut:   cmd.ErrOrStderr(),
+	})
+	// The dialog program has exited and restored the terminal, so report the
+	// buffered warnings before any flow or resolution error returns.
+	if flags.deferTrustWarnings {
+		flags.dialogWarnings = append(flags.dialogWarnings, warnings...)
+	} else {
+		emitDialogWarnings(warnings)
+	}
+	if err != nil {
+		return err
+	}
+	if resolveErr != nil {
+		return resolveErr
 	}
 
-	var source string
-	switch {
-	case insp.Trusted:
-		source = "stored"
-	case flags.trustProjectConfig:
-		source = "flag"
-		fmt.Fprintf(cmd.ErrOrStderr(), "trusting project %s for this run (--trust-project-config)\n", insp.ProjectRoot)
-	case envTruthy(os.Getenv(trustProjectConfigEnv)):
-		source = "env"
-		fmt.Fprintf(cmd.ErrOrStderr(), "trusting project %s for this run (%s=1)\n", insp.ProjectRoot, trustProjectConfigEnv)
-	case interactive:
-		choice, err := runTrustDialog(cmd.Context(), dio, insp)
-		if err != nil {
-			return fmt.Errorf("run trust dialog: %w", err)
+	if decision.NeedsDialog {
+		if decision, err = trustDecisionFromChoice(insp, choice); err != nil {
+			return err
 		}
-		switch choice {
-		case tui.TrustAlways:
-			if err := trustProject(opts, insp.ProjectRoot, nowFunc()); err != nil {
-				return fmt.Errorf("trust project: %w", err)
-			}
-			source = "always"
-		case tui.TrustSession:
-			source = "session"
-		case tui.TrustDeny:
-			return fmt.Errorf("project not trusted: %s", insp.ProjectRoot)
+	}
+	if decision.Persist {
+		if err := trustProject(opts, insp.ProjectRoot, nowFunc()); err != nil {
+			return fmt.Errorf("trust project: %w", err)
 		}
-	default:
-		return fmt.Errorf("project %s is not trusted; run steiner interactively in it once to trust it, or pass --trust-project-config / set %s=1 for this run", insp.ProjectRoot, trustProjectConfigEnv)
+	}
+	if err := announceTrustSource(cmd.ErrOrStderr(), insp.ProjectRoot, decision.Source); err != nil {
+		return err
 	}
 
 	flags.projectTrust = config.ProjectTrustTrusted
-	flags.trustSource = source
+	flags.trustSource = decision.Source
 	flags.projectRoot = insp.ProjectRoot
 	flags.trustResolved = true
+	return nil
+}
+
+// trustDecisionFromChoice maps a trust dialog answer to a decision. TrustDeny,
+// and any unrecognised choice, is reported as an error before any persistence.
+func trustDecisionFromChoice(insp config.ProjectInspection, choice tui.TrustChoice) (config.TrustDecision, error) {
+	switch choice {
+	case tui.TrustAlways:
+		return config.TrustDecision{Source: config.TrustSourceAlways, Persist: true}, nil
+	case tui.TrustSession:
+		return config.TrustDecision{Source: config.TrustSourceSession}, nil
+	default:
+		return config.TrustDecision{}, fmt.Errorf("project not trusted: %s", insp.ProjectRoot)
+	}
+}
+
+// announceTrustSource writes the stderr notice for trust granted without a
+// dialog. Stored, dialog and session decisions are silent.
+func announceTrustSource(w io.Writer, projectRoot, source string) error {
+	switch source {
+	case config.TrustSourceFlag:
+		if _, err := fmt.Fprintf(w, "trusting project %s for this run (--trust-project-config)\n", projectRoot); err != nil {
+			return fmt.Errorf("write trust notice: %w", err)
+		}
+	case config.TrustSourceEnv:
+		if _, err := fmt.Fprintf(w, "trusting project %s for this run (%s=1)\n", projectRoot, trustProjectConfigEnv); err != nil {
+			return fmt.Errorf("write trust notice: %w", err)
+		}
+	}
 	return nil
 }
 

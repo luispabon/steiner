@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -18,16 +20,7 @@ import (
 // identical cacheable prefix comfortably above Codex's ~1024-token minimum.
 func codexProbePrefix(t *testing.T) string {
 	t.Helper()
-	sources := []string{
-		"codex_responses_stream.go",
-		"codex_responses_wire.go",
-		"codex_responses_items.go",
-		"openai_compat.go",
-		"openai_wire.go",
-		"anthropic_wire.go",
-		"client.go",
-		"retry.go",
-	}
+	sources := codexProbeSources()
 	var b strings.Builder
 	b.WriteString("You are a code review assistant. Reference material follows.\n\n")
 	for _, name := range sources {
@@ -38,6 +31,24 @@ func codexProbePrefix(t *testing.T) string {
 		fmt.Fprintf(&b, "--- %s ---\n%s\n", name, data)
 	}
 	return b.String()
+}
+
+// codexProbeSources lists the package files the idle probe embeds in its
+// cacheable prefix. TestCodexProbePrefixesReadSourceFiles pins the stream and
+// responses groups so a split file missing from this list fails the test.
+func codexProbeSources() []string {
+	return []string{
+		"codex_responses_stream_events.go",
+		"codex_responses_stream_state.go",
+		"codex_responses_stream_errors.go",
+		"codex_responses_wire.go",
+		"codex_responses_items.go",
+		"openai_compat.go",
+		"openai_wire.go",
+		"anthropic_wire.go",
+		"client.go",
+		"retry.go",
+	}
 }
 
 // codexTestClientConfig builds a ClientConfig from the live OAuth token for a
@@ -87,4 +98,71 @@ func codexTestClientConfig(t *testing.T) ClientConfig {
 	cfg.BaseURL = "https://chatgpt.com/backend-api/codex"
 	cfg.Headers["ChatGPT-Account-ID"] = accountID
 	return cfg
+}
+
+// TestCodexProbePrefixesReadSourceFiles guards both opt-in prefix builders
+// against source renames and stream splits: they read package files by name,
+// so a missing file only breaks the gated live probes.
+func TestCodexProbePrefixesReadSourceFiles(t *testing.T) {
+	probe := codexProbeSources()
+	pacing := codexPacingSources()
+	prefixes := map[string]struct {
+		prefix  string
+		sources []string
+	}{
+		"codexProbePrefix":  {codexProbePrefix(t), probe},
+		"codexPacingPrefix": {codexPacingPrefix(t), pacing},
+	}
+	for name, got := range prefixes {
+		if !strings.Contains(got.prefix, "Reference material follows.") {
+			t.Fatalf("%s() = %q, want the reference-material preamble", name, got.prefix)
+		}
+		for _, source := range got.sources {
+			if !strings.Contains(got.prefix, fmt.Sprintf("--- %s ---", source)) {
+				t.Errorf("%s() did not embed source %s", name, source)
+			}
+		}
+	}
+
+	// Every non-test codex_responses_stream_*.go file belongs in both prefixes,
+	// so a stream split that adds a file fails here instead of dropping it.
+	for _, source := range codexTestSourceFiles(t, "codex_responses_stream_*.go") {
+		if !slices.Contains(probe, source) {
+			t.Errorf("codexProbeSources() omits %s", source)
+		}
+		if !slices.Contains(pacing, source) {
+			t.Errorf("codexPacingSources() omits %s", source)
+		}
+	}
+
+	// The idle probe keeps every non-test codex_responses_*.go file as review
+	// reference, and the smaller pacing prefix stays a subset of the probe.
+	for _, source := range codexTestSourceFiles(t, "codex_responses_*.go") {
+		if !slices.Contains(probe, source) {
+			t.Errorf("codexProbeSources() omits responses reference file %s", source)
+		}
+	}
+	for _, source := range pacing {
+		if !slices.Contains(probe, source) {
+			t.Errorf("codexPacingSources() lists %s, which codexProbeSources() omits", source)
+		}
+	}
+}
+
+func codexTestSourceFiles(t *testing.T, pattern string) []string {
+	t.Helper()
+	matches, err := filepath.Glob(pattern)
+	if err != nil {
+		t.Fatalf("glob %s: %v", pattern, err)
+	}
+	var files []string
+	for _, name := range matches {
+		if !strings.HasSuffix(name, "_test.go") {
+			files = append(files, name)
+		}
+	}
+	if len(files) == 0 {
+		t.Fatalf("glob %s matched no non-test Go files", pattern)
+	}
+	return files
 }

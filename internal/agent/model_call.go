@@ -18,6 +18,25 @@ var requestIDSeq atomic.Uint64
 
 func newRequestID() string { return fmt.Sprintf("req-%d", requestIDSeq.Add(1)) }
 
+// UsageTokenCounts returns usage's cache token accounting: the non-cached prompt
+// input, cache read tokens, cache create tokens, and the prompt-side input total
+// the provider reported cache data for. A nil usage returns zero counts.
+//
+// It lives in agent rather than provider or usagestats because both the agent
+// and the advisor consume it (advisor already imports agent). Moving it to
+// usagestats would add a runtime usagestats import of provider, which today is
+// only a test-only edge in the usagestats tests.
+func UsageTokenCounts(usage *provider.UsageStats) (input, read, create, reported int) {
+	if usage == nil {
+		return 0, 0, 0, 0
+	}
+	input = usage.NonCachedPromptTokens()
+	read = usage.CacheReadInputTokens
+	create = usage.CacheCreationInputTokens
+	reported, _ = usagestats.CacheReportedInput(usage.PromptTokens, read, create, usage.CacheReported)
+	return input, read, create, reported
+}
+
 var errRetryTurnForVision = errors.New("retry turn for vision capability change")
 
 // ErrImagesRequired reports that a model call had to send an image but the
@@ -92,11 +111,6 @@ func newAPIRequestEvent(model string, messages []provider.Message, tools []provi
 	return event
 }
 
-//nolint:unparam // The compatibility wrapper keeps direct callers prefit-free.
-func executeChatRequest(ctx context.Context, prov provider.Provider, turn int, req provider.ChatRequest, budget prompt.ModelTokenBudget, events output.EventSink, blocks []prompt.ContextBlock, isCompaction bool, streamingPreferred bool, skipNonStream *bool, onIssue func([]provider.Message)) (provider.ChatResponse, time.Time, error) {
-	return executeChatRequestWithOptions(ctx, prov, turn, req, budget, events, blocks, isCompaction, streamingPreferred, skipNonStream, chatExecOptions{}, onIssue)
-}
-
 func fitChatRequest(ctx context.Context, req provider.ChatRequest, budget prompt.ModelTokenBudget, isCompaction bool, opts chatExecOptions) (prompt.RequestTokenBudget, int, int, error) {
 	if opts.prefit != nil && !isCompaction {
 		if err := ctx.Err(); err != nil {
@@ -120,6 +134,9 @@ func fitChatRequest(ctx context.Context, req provider.ChatRequest, budget prompt
 	}
 	estimate, err := provider.EstimateChatRequestTokenEstimate(ctx, req)
 	if err != nil {
+		// Fallback: without a context window there is no fit check, so an
+		// estimator failure is not fatal here. The request still goes out and
+		// the reported token counts stay zero.
 		return prompt.RequestTokenBudget{}, 0, 0, nil
 	}
 	return prompt.RequestTokenBudget{}, estimate.Tokens, estimate.RawTokens, nil

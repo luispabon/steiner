@@ -93,7 +93,7 @@ func TestParseInputReleaseNotesCommand(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.input, func(t *testing.T) {
 			t.Parallel()
-			action := parseInput(tt.input)
+			action := parseInputWithSkills(tt.input, nil, nil)
 			if action.showReleaseNotes != tt.wantShow {
 				t.Errorf("showReleaseNotes = %v, want %v", action.showReleaseNotes, tt.wantShow)
 			}

@@ -39,16 +39,6 @@ func accentColor() color.Color {
 	return lipgloss.Color(hex)
 }
 
-// checkMark returns a green ✔ glyph styled with theme.Added.
-func checkMark() string {
-	return lipgloss.NewStyle().Foreground(lipgloss.Color(theme.Added)).Render("✔")
-}
-
-// crossMark returns a red ✗ glyph styled with theme.Removed.
-func crossMark() string {
-	return lipgloss.NewStyle().Foreground(lipgloss.Color(theme.Removed)).Render("✗")
-}
-
 // printVersionLine writes a single key/value line.
 // The key is bold with the accent colour; the value uses the default foreground.
 func printVersionLine(w io.Writer, label, value string) {

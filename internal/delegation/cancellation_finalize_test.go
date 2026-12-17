@@ -36,7 +36,7 @@ func TestFinalizeDelegateCancellationKeepsSessionAndWorktree(t *testing.T) {
 	events := &recordingEventSink{}
 	result := Result{AgentID: "keep-child", Status: StatusPartial, StopReason: "cancelled", SessionResumable: true}
 
-	finalizeDelegateCancellation(events, store, controller, repo, "keep-child", &result)
+	finalizeDelegateCancellationHost(events, store, controller, repo, "keep-child", &result, HostGitOptions{})
 
 	if _, ok := store.Get("keep-child"); !ok {
 		t.Fatal("session was changed without a discard request")
@@ -78,7 +78,7 @@ func TestFinalizeDelegateCancellationDiscardsSelectedWorktree(t *testing.T) {
 		Reason:           "reason; " + cancelledSessionRetentionPhrase,
 	}
 
-	finalizeDelegateCancellation(events, store, controller, repo, "discard-child", &result)
+	finalizeDelegateCancellationHost(events, store, controller, repo, "discard-child", &result, HostGitOptions{})
 
 	if _, ok := store.Get("discard-child"); ok {
 		t.Fatal("discarded session is still available")
@@ -138,7 +138,7 @@ func TestFinalizeDelegateCancellationRetainsLateDiscardOutcome(t *testing.T) {
 	events := &recordingEventSink{}
 	result := Result{AgentID: "complete-child", Status: StatusComplete, SessionResumable: true}
 
-	finalizeDelegateCancellation(events, store, controller, repo, "complete-child", &result)
+	finalizeDelegateCancellationHost(events, store, controller, repo, "complete-child", &result, HostGitOptions{})
 
 	if _, ok := store.Get("complete-child"); ok {
 		t.Fatal("accepted discard did not invalidate completed session")
@@ -173,7 +173,7 @@ func TestFinalizeDelegateCancellationReportsPruneFailure(t *testing.T) {
 	events := &recordingEventSink{}
 	result := Result{AgentID: "failed-child", Status: StatusCancelled, SessionResumable: true, Reason: cancelledSessionRetentionPhrase}
 
-	finalizeDelegateCancellation(events, store, controller, repo, "failed-child", &result)
+	finalizeDelegateCancellationHost(events, store, controller, repo, "failed-child", &result, HostGitOptions{})
 
 	if _, ok := store.Get("failed-child"); ok {
 		t.Fatal("failed discard session is still available")

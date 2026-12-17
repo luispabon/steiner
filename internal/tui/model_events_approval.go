@@ -25,18 +25,20 @@ func (m *Model) applyApprovalEvent(event output.Event, payload output.ApprovalEv
 		// so cached grants that never registered stay silent.
 		if !m.approval.active && m.approvalRequestPromptable(identity) {
 			m.approval = approvalState{
-				active:          true,
-				identity:        identity,
-				tool:            payload.Tool,
-				mode:            payload.Mode,
-				preview:         payload.Preview,
-				kind:            payload.Kind,
-				server:          payload.Server,
-				mcpToolName:     payload.ToolName,
-				noPersist:       payload.NoPersist,
-				selectedAction:  0,
-				deniedPaths:     payload.DeniedPaths,
-				deniedPathCount: payload.DeniedPathCount,
+				active: true,
+				tool:   payload.Tool,
+				approvalRequest: approvalRequest{
+					identity:        identity,
+					mode:            payload.Mode,
+					preview:         payload.Preview,
+					kind:            payload.Kind,
+					server:          payload.Server,
+					mcpToolName:     payload.ToolName,
+					noPersist:       payload.NoPersist,
+					deniedPaths:     payload.DeniedPaths,
+					deniedPathCount: payload.DeniedPathCount,
+				},
+				selectedAction: 0,
 			}
 			m.status.mode = "approval"
 			m.activity = m.activity.static("approval required", approvalDetail(payload))
@@ -53,7 +55,7 @@ func (m *Model) applyApprovalEvent(event output.Event, payload output.ApprovalEv
 			return
 		}
 		m.approval = approvalState{}
-		if !m.promoteNextApproval(identity) {
+		if !m.promoteNextApproval(promoteApprovalOptions{fallbackIdentity: identity}) {
 			m.status.mode = "running"
 			m.input.Focus()
 		}
@@ -138,8 +140,25 @@ func (m *Model) decisionPreservesActiveApproval(identity string) bool {
 	return coordinated && head == m.approval.identity
 }
 
-//nolint:gocyclo // approval segment variants stay centralized
-func (m *Model) promoteNextApproval(resolvedIdentities ...string) bool {
+type promoteApprovalOptions struct {
+	fallbackIdentity string
+}
+
+// activateApproval installs a promoted request as the active tray approval
+// with the status, blur, and selection sync every promotion branch shared.
+func (m *Model) activateApproval(req approvalRequest, tool string, selectedAction int) {
+	m.approval = approvalState{
+		active:          true,
+		tool:            tool,
+		approvalRequest: req,
+		selectedAction:  selectedAction,
+	}
+	m.status.mode = "approval"
+	m.input.Blur()
+	m.syncApprovalSelection(m.approval.selectedAction)
+}
+
+func (m *Model) promoteNextApproval(opts promoteApprovalOptions) bool {
 	identity, coordinated := m.approvalHead()
 	if identity == "" {
 		// A coordinator with no unclaimed request has nothing to promote.
@@ -148,41 +167,62 @@ func (m *Model) promoteNextApproval(resolvedIdentities ...string) bool {
 		if coordinated {
 			return false
 		}
-		if len(resolvedIdentities) > 0 {
-			identity = resolvedIdentities[0]
+		identity = opts.fallbackIdentity
+	}
+	req, tool, ok := m.pendingApprovalRequest(identity)
+	if !ok {
+		return false
+	}
+	m.activateApproval(req, tool, 0)
+	return true
+}
+
+// pendingApprovalRequest returns the first unresolved approval request in
+// transcript order matching identity, or any request when identity is empty.
+func (m *Model) pendingApprovalRequest(identity string) (approvalRequest, string, bool) {
+	for i := range m.content.segments {
+		if req, tool, ok := pendingApprovalInSegment(&m.content.segments[i], identity); ok {
+			return req, tool, true
 		}
 	}
-	for i := range m.content.segments {
-		seg := &m.content.segments[i]
-		if seg.kind == segmentToolCall && seg.toolData != nil && seg.toolData.approvalPending && !seg.toolData.approvalResolved && (identity == "" || seg.toolData.approvalIdentity == identity) {
-			tc := seg.toolData
-			m.approval = approvalState{active: true, identity: tc.approvalIdentity, tool: tc.tool, mode: tc.approvalMode, preview: tc.approvalPreview, kind: tc.approvalKind, server: tc.approvalServer, mcpToolName: tc.approvalMCPTool, noPersist: tc.approvalNoPersist, deniedPaths: tc.approvalDeniedPaths, deniedPathCount: tc.approvalDeniedPathCount}
-			m.status.mode = "approval"
-			m.input.Blur()
-			m.syncApprovalSelection(m.approval.selectedAction)
-			return true
+	return approvalRequest{}, "", false
+}
+
+// pendingApprovalInSegment returns the unresolved approval request a single
+// segment carries for identity.
+func pendingApprovalInSegment(seg *contentSegment, identity string) (approvalRequest, string, bool) {
+	switch seg.kind {
+	case segmentToolCall:
+		if tc := seg.toolData; pendingToolCallMatches(tc, identity) {
+			return tc.approvalRequest, tc.tool, true
 		}
-		if seg.kind == segmentToolCallGroup && seg.toolGroupData != nil {
-			for _, tc := range seg.toolGroupData.entries {
-				if tc != nil && tc.approvalPending && !tc.approvalResolved && (identity == "" || tc.approvalIdentity == identity) {
-					m.approval = approvalState{active: true, identity: tc.approvalIdentity, tool: tc.tool, mode: tc.approvalMode, preview: tc.approvalPreview, kind: tc.approvalKind, server: tc.approvalServer, mcpToolName: tc.approvalMCPTool, noPersist: tc.approvalNoPersist, deniedPaths: tc.approvalDeniedPaths, deniedPathCount: tc.approvalDeniedPathCount}
-					m.status.mode = "approval"
-					m.input.Blur()
-					m.syncApprovalSelection(m.approval.selectedAction)
-					return true
-				}
+	case segmentToolCallGroup:
+		if seg.toolGroupData == nil {
+			return approvalRequest{}, "", false
+		}
+		for _, tc := range seg.toolGroupData.entries {
+			if pendingToolCallMatches(tc, identity) {
+				return tc.approvalRequest, tc.tool, true
 			}
 		}
-		if seg.kind == segmentApprovalPill && seg.approvalData != nil && !seg.approvalData.resolved && !seg.approvalData.cleared && (identity == "" || seg.approvalData.identity == identity) {
-			ad := seg.approvalData
-			m.approval = approvalState{active: true, identity: ad.identity, tool: ad.tool, mode: ad.mode, preview: ad.preview, kind: ad.kind, server: ad.server, mcpToolName: ad.mcpToolName, noPersist: ad.noPersist, deniedPaths: ad.deniedPaths, deniedPathCount: ad.deniedPathCount}
-			m.status.mode = "approval"
-			m.input.Blur()
-			m.syncApprovalSelection(m.approval.selectedAction)
-			return true
+	case segmentApprovalPill:
+		if ad := seg.approvalData; pendingApprovalPillMatches(ad, identity) {
+			return ad.approvalRequest, ad.tool, true
 		}
 	}
-	return false
+	return approvalRequest{}, "", false
+}
+
+// pendingToolCallMatches reports whether a tool call carries an unresolved
+// approval request for identity.
+func pendingToolCallMatches(tc *toolCallSegment, identity string) bool {
+	return tc != nil && tc.approvalPending && !tc.approvalResolved && (identity == "" || tc.identity == identity)
+}
+
+// pendingApprovalPillMatches reports whether an approval pill is still pending
+// for identity.
+func pendingApprovalPillMatches(ad *approvalPillData, identity string) bool {
+	return ad != nil && !ad.resolved && !ad.cleared && (identity == "" || ad.identity == identity)
 }
 
 // applyApprovalDecisionPaths copies the outside paths a decision event carries
@@ -198,9 +238,9 @@ func applyApprovalDecisionPaths(buffer *contentBuffer, identity string, paths []
 		seg := &buffer.segments[i]
 		switch seg.kind {
 		case segmentToolCall:
-			if seg.toolData != nil && seg.toolData.approvalIdentity == identity {
-				seg.toolData.approvalDeniedPaths = paths
-				seg.toolData.approvalDeniedPathCount = count
+			if seg.toolData != nil && seg.toolData.identity == identity {
+				seg.toolData.deniedPaths = paths
+				seg.toolData.deniedPathCount = count
 				seg.renderDirty = true
 				changed = true
 			}
@@ -209,11 +249,11 @@ func applyApprovalDecisionPaths(buffer *contentBuffer, identity string, paths []
 				continue
 			}
 			for _, entry := range seg.toolGroupData.entries {
-				if entry == nil || entry.approvalIdentity != identity {
+				if entry == nil || entry.identity != identity {
 					continue
 				}
-				entry.approvalDeniedPaths = paths
-				entry.approvalDeniedPathCount = count
+				entry.deniedPaths = paths
+				entry.deniedPathCount = count
 				seg.renderDirty = true
 				changed = true
 			}

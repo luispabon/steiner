@@ -153,25 +153,10 @@ func (o lspOverlay) View() string {
 		return ""
 	}
 
-	header := "LSP Servers"
-	divider := o.Divider()
-
-	visible := o.visibleHeight()
 	total := len(o.lines)
-	end := min(total, o.scrollOffset+visible)
-	body := lipgloss.JoinVertical(lipgloss.Left, o.lines[o.scrollOffset:end]...)
-
-	footerDivider := o.Divider()
-	footer := o.RenderFooter(fmt.Sprintf("↑/↓ scroll · esc to close  |  %d/%d", end, total))
-
-	full := lipgloss.JoinVertical(lipgloss.Left,
-		header,
-		divider,
-		body,
-		footerDivider,
-		footer,
-	)
-	return o.RenderWithBg(o.styles.PaletteOverlay, full, theme.BgElev)
+	end := min(total, o.scrollOffset+o.visibleHeight())
+	footer := fmt.Sprintf("↑/↓ scroll · esc to close  |  %d/%d", end, total)
+	return o.RenderScrollable("LSP Servers", footer, o.lines, o.scrollOffset)
 }
 
 func (o lspOverlay) Update(msg tea.Msg) (lspOverlay, tea.Cmd) {

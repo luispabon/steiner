@@ -515,7 +515,7 @@ func TestDocumentorCancellationDiscardsWorktree(t *testing.T) {
 		Output:           "work; " + cancelledSessionRetentionPhrase,
 	}
 
-	finalizeDelegateCancellation(events, store, controller, repo, "documentor-cancel", &result)
+	finalizeDelegateCancellationHost(events, store, controller, repo, "documentor-cancel", &result, HostGitOptions{})
 
 	if _, err := os.Stat(worktree.Path); !os.IsNotExist(err) {
 		t.Fatalf("discarded worktree stat = %v, want not exist", err)

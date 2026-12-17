@@ -41,40 +41,37 @@ type EnumerationResult struct {
 	NotModified bool
 }
 
+// enumerators maps every provider type with a built-in model enumerator to its
+// constructor, so the supported set and construction read one table.
+var enumerators = map[config.ProviderType]func(client *http.Client) Enumerator{
+	config.ProviderTypeOpenAI:             func(client *http.Client) Enumerator { return NewOpenAIEnumerator(client) },
+	config.ProviderTypeOpenAICompat:       func(client *http.Client) Enumerator { return NewOpenAIEnumerator(client) },
+	config.ProviderTypeLiteLLM:            func(client *http.Client) Enumerator { return NewOpenAIEnumerator(client) },
+	config.ProviderTypeOpencodeGo:         func(client *http.Client) Enumerator { return NewOpenAIEnumerator(client) },
+	config.ProviderTypeOpencodeZen:        func(client *http.Client) Enumerator { return NewOpenAIEnumerator(client) },
+	config.ProviderTypeMistral:            func(client *http.Client) Enumerator { return NewOpenAIEnumerator(client) },
+	config.ProviderTypeOllama:             func(client *http.Client) Enumerator { return NewOllamaEnumerator(client) },
+	config.ProviderTypeLMStudio:           func(client *http.Client) Enumerator { return NewLMStudioEnumerator(client) },
+	config.ProviderTypeOpenRouter:         func(client *http.Client) Enumerator { return NewOpenRouterEnumerator(client) },
+	config.ProviderTypeAnthropic:          func(client *http.Client) Enumerator { return NewAnthropicEnumerator(client) },
+	config.ProviderTypeCodex:              func(client *http.Client) Enumerator { return NewCodexEnumerator(client, "", nil) },
+	config.ProviderTypeClaudeSubscription: func(*http.Client) Enumerator { return NewClaudeSubscriptionEnumerator(nil) },
+}
+
 // ForTypeWithClient returns an Enumerator using client for HTTP requests. A nil
 // client uses a new default http.Client.
 func ForTypeWithClient(t config.ProviderType, client *http.Client) (Enumerator, error) {
-	switch t {
-	case config.ProviderTypeOpenAI, config.ProviderTypeOpenAICompat, config.ProviderTypeLiteLLM, config.ProviderTypeOpencodeGo, config.ProviderTypeOpencodeZen, config.ProviderTypeMistral:
-		return NewOpenAIEnumerator(client), nil
-	case config.ProviderTypeOllama:
-		return NewOllamaEnumerator(client), nil
-	case config.ProviderTypeLMStudio:
-		return NewLMStudioEnumerator(client), nil
-	case config.ProviderTypeOpenRouter:
-		return NewOpenRouterEnumerator(client), nil
-	case config.ProviderTypeAnthropic:
-		return NewAnthropicEnumerator(client), nil
-	case config.ProviderTypeCodex:
-		return NewCodexEnumerator(client, "", nil), nil
-	case config.ProviderTypeClaudeSubscription:
-		return NewClaudeSubscriptionEnumerator(nil), nil
-	default:
+	newEnumerator, ok := enumerators[t]
+	if !ok {
 		return nil, fmt.Errorf("unknown enumerator type %q", t)
 	}
+	return newEnumerator(client), nil
 }
 
 // SupportsType reports whether provider type has a built-in model enumerator.
 func SupportsType(providerType config.ProviderType) bool {
-	switch providerType {
-	case config.ProviderTypeOpenAI, config.ProviderTypeOpenAICompat, config.ProviderTypeLiteLLM,
-		config.ProviderTypeOllama, config.ProviderTypeLMStudio, config.ProviderTypeOpenRouter,
-		config.ProviderTypeAnthropic, config.ProviderTypeCodex, config.ProviderTypeClaudeSubscription,
-		config.ProviderTypeOpencodeGo, config.ProviderTypeOpencodeZen, config.ProviderTypeMistral:
-		return true
-	default:
-		return false
-	}
+	_, ok := enumerators[providerType]
+	return ok
 }
 
 // maxResponseBytes caps any enumeration response body. Real provider model
@@ -163,14 +160,17 @@ func doJSONRequest(client *http.Client, req *http.Request, response any) (string
 	var extra any
 	if err := decoder.Decode(&extra); err != io.EOF {
 		if err == nil {
-			return "", fmt.Errorf("decode model enumeration response: unexpected trailing JSON")
+			return "", errEnumerationTrailingJSON
 		}
 		return "", fmt.Errorf("decode model enumeration response: %w", err)
 	}
 	return resp.Header.Get("ETag"), nil
 }
 
-var errBodyTooLarge = errors.New("response body exceeds size limit")
+var (
+	errBodyTooLarge            = errors.New("response body exceeds size limit")
+	errEnumerationTrailingJSON = errors.New("decode model enumeration response: unexpected trailing JSON")
+)
 
 type cappedReader struct {
 	r         io.Reader

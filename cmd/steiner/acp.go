@@ -8,7 +8,6 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
-	"path/filepath"
 	"runtime/debug"
 	"strings"
 	"sync"
@@ -63,7 +62,7 @@ func runACPCommand(cmd *cobra.Command, flags *cliFlags) (err error) {
 	if err != nil {
 		return fmt.Errorf("get home dir: %w", err)
 	}
-	store, err := session.NewStore(filepath.Join(homeDir, ".config", "steiner", "sessions"))
+	store, err := session.NewStore(session.DefaultStorePath(homeDir))
 	if err != nil {
 		return fmt.Errorf("load session store: %w", err)
 	}
@@ -159,7 +158,7 @@ func acpCodexLogin(stderr io.Writer) func(context.Context) error {
 // acpTrustProcessWide honors the CLI project-trust escape hatches for the whole
 // ACP process.
 func acpTrustProcessWide(flags *cliFlags) bool {
-	return flags.trustProjectConfig || envTruthy(os.Getenv(trustProjectConfigEnv))
+	return flags.trustProjectConfig || config.EnvTruthy(os.Getenv(trustProjectConfigEnv))
 }
 
 // acpConfigLoader loads configuration anchored at root with the trust decision

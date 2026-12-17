@@ -3,6 +3,7 @@ package skill
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io/fs"
 	"log/slog"
@@ -40,7 +41,7 @@ func (l Loader) Discover(ctx context.Context) ([]Skill, error) {
 		return nil, err
 	}
 
-	bundled, bundledNames, err := l.discoverBundled(ctx)
+	bundled, bundledNames, err := l.discoverBundled()
 	if err != nil {
 		return nil, err
 	}
@@ -62,12 +63,11 @@ func (l Loader) Discover(ctx context.Context) ([]Skill, error) {
 	return bundled, nil
 }
 
-func (l Loader) discoverBundled(ctx context.Context) ([]Skill, map[string]bool, error) {
+func (l Loader) discoverBundled() ([]Skill, map[string]bool, error) {
 	bundledNames := make(map[string]bool)
 	if l.BundledFS == nil {
 		return nil, bundledNames, nil
 	}
-	_ = ctx // reserved for future cancellation within the walk
 	entries, err := fs.ReadDir(l.BundledFS, ".")
 	if err != nil {
 		return nil, nil, fmt.Errorf("read bundled skills: %w", err)
@@ -263,7 +263,7 @@ func entryIsDir(root string, entry os.DirEntry) bool {
 
 func validateSkillName(name string) error {
 	if strings.TrimSpace(name) == "" {
-		return fmt.Errorf("skill name is required")
+		return errors.New("skill name is required")
 	}
 	if name == "." || name == ".." || strings.ContainsAny(name, `/\`) || filepath.Base(name) != name {
 		return fmt.Errorf("invalid skill name %q", name)

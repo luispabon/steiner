@@ -196,6 +196,10 @@ func TestProtocolHandoffDeclineKeepsSession(t *testing.T) {
 
 	raceRequirePromptStopped(t, promptCh, "declined handoff prompt", sdk.StopReasonEndTurn)
 	raceFlush(t, proto)
+	rec.waitForAction(t, "dismiss SubmitWorkflowHandoff", func(action interactive.Action) bool {
+		submit, ok := action.(interactive.SubmitWorkflowHandoff)
+		return ok && submit.Decision == handoffDecisionDismiss
+	})
 	if got := wiringHandoffDecisions(rec); !slices.Equal(got, []string{"dismiss"}) {
 		t.Fatalf("handoff decisions = %v, want [dismiss]", got)
 	}

@@ -149,6 +149,30 @@ func TestReadImageFileWebPDimensions(t *testing.T) {
 	}
 }
 
+func TestReadImageFileWebPMalformedHeaderFallback(t *testing.T) {
+	// A malformed WebP header leaves webpDimensions at 0x0; dimensions are
+	// advisory metadata, so the read still succeeds.
+	data := []byte("RIFF\x00\x00\x00\x00WEBPjunk")
+	path := filepath.Join(t.TempDir(), "image.webp")
+	if err := os.WriteFile(path, data, 0o600); err != nil {
+		t.Fatalf("write WebP: %v", err)
+	}
+
+	result, err := readImageFile(path, "image.webp")
+	if err != nil {
+		t.Fatalf("readImageFile: %v", err)
+	}
+	if result.Image == nil {
+		t.Fatal("readImageFile returned nil image")
+	}
+	if result.Image.Width != 0 || result.Image.Height != 0 {
+		t.Errorf("dimensions = %dx%d, want 0x0", result.Image.Width, result.Image.Height)
+	}
+	if result.Image.MediaType != "image/webp" {
+		t.Errorf("media type = %q, want image/webp", result.Image.MediaType)
+	}
+}
+
 func TestReadImageFileTooLarge(t *testing.T) {
 	// Create a temporary file larger than 5MB.
 	tmpFile, err := os.CreateTemp("", "large_image_*.bin")

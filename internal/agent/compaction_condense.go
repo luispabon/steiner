@@ -75,7 +75,8 @@ func condenseTruncatedSummary(ctx context.Context, summary RunRequest, turn, att
 		return nil
 	}
 	calls.usage = sumUsageStats(calls.usage, response.Usage)
-	calls.cacheReported += cacheReportedInputTokens(response.Usage)
+	_, _, _, reportedInput := UsageTokenCounts(response.Usage)
+	calls.cacheReported += reportedInput
 
 	emptyReason := emptySummaryReason(response)
 	reason := emptyReason

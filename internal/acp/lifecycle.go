@@ -18,8 +18,10 @@ const (
 	// sessionCloseTimeout bounds host teardown for one RPC close and for the
 	// detached cleanup pass that runs after the connection ends.
 	sessionCloseTimeout = 5 * time.Second
-	// sessionNotFoundCode is the ACP Resource not found error code.
-	sessionNotFoundCode = -32002
+	// resourceNotFoundCode is the ACP Resource not found error code
+	// (sdk.ErrorCodeResourceNotFound), shared by unknown sessions and missing
+	// editor files.
+	resourceNotFoundCode = -32002
 	// sessionCreateAttempts bounds session ID collision retries on insert.
 	sessionCreateAttempts = 5
 )
@@ -43,7 +45,7 @@ func dependencyError(message string) *sdk.RequestError {
 // the error data, matching the ACP session not found shape.
 func sessionNotFoundError(id string) *sdk.RequestError {
 	return &sdk.RequestError{
-		Code:    sessionNotFoundCode,
+		Code:    resourceNotFoundCode,
 		Message: "Resource not found",
 		Data:    map[string]any{"sessionId": id},
 	}
@@ -206,25 +208,12 @@ func (c *connection) closeSession(ctx context.Context, sess *acpSession, timeout
 	cleanupCtx, cancel := sessionCleanupContextWithTimeout(ctx, timeout)
 	defer cancel()
 	proto := sess.protocolSnapshot()
-	if proto != nil {
-		proto.own.close()
-		proto.closeBridges(cleanupCtx)
+	opts := sessionTeardownOptions{
+		cancelHostOnError: false,
+		closeSinkOnError:  false,
+		logMessage:        "acp session bootstrap did not finish during close",
 	}
-	if build != nil {
-		build.cancel(errSessionClosing)
-		select {
-		case <-build.done:
-		case <-cleanupCtx.Done():
-			c.server.log().Debug("acp session bootstrap did not finish during close",
-				"session_id", sess.id,
-			)
-		}
-	}
-	var closeErr error
-	if host != nil {
-		closeErr = host.Close(cleanupCtx)
-	}
-	if closeErr != nil {
+	if closeErr := c.teardownSessionHost(cleanupCtx, sess, opts, host, build, hostCancel, proto); closeErr != nil {
 		// The descriptor stays registered for a retried close. Record the
 		// failure on the already terminal controller so prompts fail until
 		// that retry succeeds; hostCancel stays for the retry too.
@@ -234,15 +223,52 @@ func (c *connection) closeSession(ctx context.Context, sess *acpSession, timeout
 		sess.finishClose(call, closeErr)
 		return sdk.CloseSessionResponse{}, closeFailureError(closeErr)
 	}
-	if hostCancel != nil {
-		hostCancel(context.Canceled)
-	}
-	if proto != nil {
-		proto.closeSink(cleanupCtx)
-	}
 	c.registry.detach(sess.id, sess)
 	sess.finishClose(call, nil)
 	return sdk.CloseSessionResponse{}, nil
+}
+
+// sessionTeardownOptions selects how teardownSessionHost handles a host close
+// failure and which message it logs when an in-flight build does not retire. A
+// retried RPC close keeps the host lifetime for the retry; the shutdown drain
+// cancels the lifetime and closes the sink regardless.
+type sessionTeardownOptions struct {
+	cancelHostOnError bool
+	closeSinkOnError  bool
+	logMessage        string
+}
+
+// teardownSessionHost runs the shared teardown sequence for one descriptor
+// leader: close the prompt controller and bridges, retire an in-flight build,
+// close the host, cancel the host lifetime, and close the update sink. It
+// returns the host close error and leaves finishClose to the caller.
+func (c *connection) teardownSessionHost(ctx context.Context, sess *acpSession, opts sessionTeardownOptions, host SessionHost, build *sessionHostBuild, hostCancel context.CancelCauseFunc, proto *sessionProtocol) error {
+	if proto != nil {
+		proto.own.close()
+		proto.closeBridges(ctx)
+	}
+	if build != nil {
+		build.cancel(errSessionClosing)
+		select {
+		case <-build.done:
+		case <-ctx.Done():
+			c.server.log().Debug(opts.logMessage, "session_id", sess.id)
+		}
+	}
+	var closeErr error
+	if host != nil {
+		closeErr = host.Close(ctx)
+	}
+	if closeErr != nil && !opts.cancelHostOnError {
+		return closeErr
+	}
+	if hostCancel != nil {
+		hostCancel(context.Canceled)
+	}
+	if proto != nil && (closeErr == nil || opts.closeSinkOnError) {
+		proto.closeSink(ctx)
+	}
+	return closeErr
 }
 
 // DeleteSession refuses active or closing descriptors atomically against
@@ -391,30 +417,12 @@ func (c *connection) closeAllWithTimeout(ctx context.Context, timeout time.Durat
 			continue
 		}
 		proto := sess.protocolSnapshot()
-		if proto != nil {
-			proto.own.close()
-			proto.closeBridges(cleanupCtx)
+		opts := sessionTeardownOptions{
+			cancelHostOnError: true,
+			closeSinkOnError:  true,
+			logMessage:        "acp session bootstrap did not finish during shutdown",
 		}
-		if build != nil {
-			build.cancel(errSessionClosing)
-			select {
-			case <-build.done:
-			case <-cleanupCtx.Done():
-				c.server.log().Debug("acp session bootstrap did not finish during shutdown",
-					"session_id", sess.id,
-				)
-			}
-		}
-		var err error
-		if host != nil {
-			err = host.Close(cleanupCtx)
-		}
-		if hostCancel != nil {
-			hostCancel(context.Canceled)
-		}
-		if proto != nil {
-			proto.closeSink(cleanupCtx)
-		}
+		err := c.teardownSessionHost(cleanupCtx, sess, opts, host, build, hostCancel, proto)
 		sess.finishClose(call, err)
 		if err != nil {
 			c.server.log().Debug("acp session close failed during shutdown",

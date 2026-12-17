@@ -1,0 +1,98 @@
+package tui
+
+import (
+	"fmt"
+	"strings"
+
+	"charm.land/lipgloss/v2"
+
+	"github.com/luispabon/steiner/internal/output"
+	"github.com/luispabon/steiner/internal/tui/theme"
+)
+
+func (b *contentBuffer) buildMutateLines(tc *toolCallSegment, width int) []string {
+	if len(tc.toolPreview.MutateOperations) == 0 {
+		return b.buildPlainLines(tc)
+	}
+
+	var lines []string
+
+	// Result summary
+	if tc.toolPreview.HunksApplied > 0 || tc.toolPreview.HunksFailed > 0 {
+		summary := fmt.Sprintf("%d operations", len(tc.toolPreview.MutateOperations))
+		summary += fmt.Sprintf(" · %d applied", tc.toolPreview.HunksApplied)
+		if tc.toolPreview.HunksFailed > 0 {
+			summary += fmt.Sprintf(" · %d failed", tc.toolPreview.HunksFailed)
+		}
+		lines = append(lines, b.styles.FgDim.Render(summary))
+	}
+
+	rule := b.styles.FgMute.Render(strings.Repeat("─", max(1, width-2)))
+
+	for _, op := range tc.toolPreview.MutateOperations {
+		lines = append(lines, "") // blank separator
+		lines = append(lines, b.renderMutateOperation(op, rule)...)
+	}
+
+	return lines
+}
+
+func (b *contentBuffer) renderMutateOperation(op output.ToolPreviewMutateOperation, rule string) []string {
+	switch op.Type {
+	case "create", "write":
+		return b.renderMutateWriteOp(op, rule)
+	case "replace":
+		return b.renderMutateReplaceOp(op, rule)
+	case "delete_file":
+		return b.renderMutateDeleteOp(op)
+	case "move":
+		return b.renderMutateMoveOp(op)
+	}
+	return nil
+}
+
+func (b *contentBuffer) renderMutateWriteOp(op output.ToolPreviewMutateOperation, rule string) []string {
+	badge := b.styles.Added.Render("A")
+	if op.Type == "write" {
+		badge = b.styles.Warn.Render("M")
+	}
+	header := badge + " " + b.styles.FgDim.Render(op.Path)
+	lines := []string{header, rule}
+
+	doc := output.FormatFilePreview(op.Path, op.Content)
+	lines = append(lines, b.renderFilePreviewDocument(doc)...)
+	lines = append(lines, rule)
+	return lines
+}
+
+func (b *contentBuffer) renderMutateReplaceOp(op output.ToolPreviewMutateOperation, rule string) []string {
+	removedBg, addedBg := mutateDiffStyles()
+	badge := b.styles.Warn.Render("M")
+	header := badge + " " + b.styles.FgDim.Render(op.Path)
+	lines := []string{header, rule}
+
+	oldLines := strings.Split(op.OldString, "\n")
+	newLines := strings.Split(op.NewString, "\n")
+	maxLen := max(len(oldLines), len(newLines))
+	for i := 0; i < maxLen; i++ {
+		if i < len(oldLines) {
+			lines = append(lines, removedBg.Render("- "+oldLines[i]))
+		}
+		if i < len(newLines) {
+			lines = append(lines, addedBg.Render("+ "+newLines[i]))
+		}
+	}
+	lines = append(lines, rule)
+	return lines
+}
+
+func (b *contentBuffer) renderMutateDeleteOp(op output.ToolPreviewMutateOperation) []string {
+	badge := b.styles.Removed.Render("D")
+	return []string{badge + " " + b.styles.FgDim.Render(op.Path)}
+}
+
+func (b *contentBuffer) renderMutateMoveOp(op output.ToolPreviewMutateOperation) []string {
+	badge := lipgloss.NewStyle().Foreground(lipgloss.Color(theme.ToolBlue)).Render("R")
+	header := badge + " " + b.styles.FgDim.Render(op.From) + " " + b.styles.FgFaint.Render("→") + " " + b.styles.FgDim.Render(op.To)
+	return []string{header}
+}

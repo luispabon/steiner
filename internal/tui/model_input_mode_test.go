@@ -105,7 +105,7 @@ func TestModeSlashCommandParsing(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			action := parseInput(tc.value)
+			action := parseInputWithSkills(tc.value, nil, nil)
 			if action.toggleMode != tc.wantToggle {
 				t.Errorf("toggleMode = %v, want %v", action.toggleMode, tc.wantToggle)
 			}

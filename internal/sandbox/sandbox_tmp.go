@@ -6,6 +6,8 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+
+	"github.com/luispabon/steiner/internal/filelock"
 )
 
 // errSandboxClosed reports use of a Sandbox after Cleanup.
@@ -121,7 +123,7 @@ func (s *Sandbox) reprovisionTmpDirLocked() error {
 		return s.tmpReleaseErr
 	}
 	previous := s.tmpDirOwnershipLocked()
-	next, err := tmpDirRecreate(s.root, s.tmpDir, s.tmpLocksDir, previous)
+	next, err := tmpDirOwnershipSeams.Recreate(s.root, s.tmpDir, s.tmpLocksDir, previous)
 	if err != nil {
 		s.restoreTmpDirOwnershipLocked(next)
 		return s.tmpDirLockErrorLocked(err)
@@ -138,7 +140,7 @@ func (s *Sandbox) adoptTmpDirLockLocked() error {
 		return s.tmpReleaseErr
 	}
 	previous := s.tmpDirOwnershipLocked()
-	next, err := tmpDirOwnershipAcquire(s.tmpDir, s.tmpLocksDir, previous)
+	next, err := tmpDirOwnershipSeams.Acquire(s.tmpDir, s.tmpLocksDir, previous)
 	if err != nil {
 		s.restoreTmpDirOwnershipLocked(next)
 		return s.tmpDirLockErrorLocked(err)
@@ -201,7 +203,7 @@ func (s *Sandbox) tmpDirLockErrorLocked(err error) error {
 // refused, because such a hold protects nothing worth adopting. The caller must
 // hold tmpMu.
 func (s *Sandbox) installTmpDirOwnershipLocked(next, previous tmpDirOwnership) error {
-	remaining, err := tmpDirOwnershipInstall(s.tmpDir, s.tmpLocksDir, next, previous)
+	remaining, err := tmpDirOwnershipSeams.Install(s.tmpDir, s.tmpLocksDir, next, previous)
 	s.tmpLock, s.tmpLiveness = remaining.owner, remaining.liveness
 	return s.recordTmpRecoveryFailureLocked(err)
 }
@@ -226,29 +228,35 @@ func (s *Sandbox) tmpDirStateLocked() (tmpDirState, error) {
 		}
 		return tmpDirUnsafe, fmt.Errorf("inspect sandbox tmp dir: %w", err)
 	}
+	return classifyTmpDirOwnership(pathInfo, s.tmpLock, s.tmpLocksDir, s.tmpLiveness), nil
+}
+
+// classifyTmpDirOwnership classifies a real tmp dir path against the lock held
+// on it.
+func classifyTmpDirOwnership(pathInfo os.FileInfo, lock *os.File, locksDir string, liveness filelock.Handle) tmpDirState {
 	if !tmpDirIsRealDirectory(pathInfo) {
-		return tmpDirUnsafe, nil
+		return tmpDirUnsafe
 	}
-	if s.tmpLock == nil || (s.tmpLocksDir != "" && s.tmpLiveness == nil) {
-		if s.tmpLocksDir == "" {
+	if lock == nil || (locksDir != "" && liveness == nil) {
+		if locksDir == "" {
 			// Without a lock there is no inode to compare against: an
 			// unprotected or hand-built Sandbox owns any real directory at its
 			// tmpDir path.
-			return tmpDirOwned, nil
+			return tmpDirOwned
 		}
 		// A configured lock protocol holding less than both its handles does not
 		// protect the directory, so it is re-adopted rather than treated as
 		// owned and bound unprotected.
-		return tmpDirReplaced, nil
+		return tmpDirReplaced
 	}
-	lockedInfo, err := s.tmpLock.Stat()
+	lockedInfo, err := lock.Stat()
 	// Inode-number reuse after the original directory was deleted is a
 	// theoretical ambiguity for os.SameFile; the held lock remains the primary
 	// ownership signal.
 	if err != nil || !os.SameFile(lockedInfo, pathInfo) {
-		return tmpDirReplaced, nil
+		return tmpDirReplaced
 	}
-	return tmpDirOwned, nil
+	return tmpDirOwned
 }
 
 // mxcTeardownState tracks the one final MXC teardown that Cleanup starts. Its
@@ -352,7 +360,7 @@ func (s *Sandbox) claimTeardownLocked() mxcTeardown {
 // launch files and desktop outlive the tmp dir. Both steps are attempted and
 // every failure is joined. It runs outside tmpMu.
 func (s *Sandbox) runTeardown(plan mxcTeardown) error {
-	err := tmpDirOwnershipRelease(plan.ownership, plan.tmpDir, plan.locksDir, plan.owned)
+	err := tmpDirOwnershipSeams.Release(plan.ownership, plan.tmpDir, plan.locksDir, plan.owned)
 	if plan.runtime == nil {
 		return err
 	}

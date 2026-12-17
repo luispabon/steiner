@@ -33,7 +33,7 @@ var errToolNotRegistered = errors.New("is not registered")
 
 func (e *Executor) resolveDefinition(in executionInput) (ToolDef, error) {
 	if e == nil || e.registry == nil {
-		return ToolDef{}, fmt.Errorf("tool executor is not configured")
+		return ToolDef{}, errors.New("tool executor is not configured")
 	}
 	def, ok := e.registry.Get(in.ToolName)
 	if !ok {

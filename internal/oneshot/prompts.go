@@ -2,6 +2,7 @@ package oneshot
 
 import (
 	"embed"
+	"errors"
 	"fmt"
 	"io/fs"
 	"strings"
@@ -19,7 +20,7 @@ func LoadPrompt(phase Phase) (string, error) {
 func LoadPromptByName(name string) (string, error) {
 	name = strings.TrimSpace(name)
 	if name == "" {
-		return "", fmt.Errorf("load prompt: empty phase")
+		return "", errors.New("load prompt: empty phase")
 	}
 
 	data, err := fs.ReadFile(promptFiles, "prompts/"+name+".md")

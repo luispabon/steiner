@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"image/color"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"unsafe"
@@ -432,5 +433,25 @@ func TestStatusBarTruncatesSingleLongSegment(t *testing.T) {
 	}
 	if lines := strings.Split(result, "\n"); len(lines) > 1 {
 		t.Errorf("rendered status bar wrapped into %d lines, want 1; content = %q", len(lines), result)
+	}
+}
+
+// TestTruncateStatusSegmentsDoesNotMutateCallerSlice pins the copy in
+// truncateStatusSegments: dropping a segment must not rewrite the slice its
+// caller passed in.
+func TestTruncateStatusSegmentsDoesNotMutateCallerSlice(t *testing.T) {
+	t.Parallel()
+	parts := []statusSegment{
+		{text: "alpha", dropRank: dropModel},
+		{text: "beta", dropRank: dropContext},
+		{text: "gamma", dropRank: dropMode},
+	}
+	original := slices.Clone(parts)
+	got := truncateStatusSegments(parts, 15, " | ")
+	if want := "alpha | gamma"; got != want {
+		t.Errorf("truncateStatusSegments = %q, want %q", got, want)
+	}
+	if !slices.Equal(parts, original) {
+		t.Errorf("caller slice = %v, want unchanged %v", parts, original)
 	}
 }

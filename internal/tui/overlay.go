@@ -76,7 +76,15 @@ func (o OverlayShell) closeShell() OverlayShell {
 const (
 	overlayMinBodyLines = 3
 	overlayMaxBodyLines = 30
+	// overlayScrollBaseChrome counts the rows around a scrollable body other
+	// than the footer: one header line, two dividers and the box's vertical
+	// padding.
+	overlayScrollBaseChrome = 5
 )
+
+// scrollableOverlayBox is Styles.PaletteOverlay, whose fixed fields do not vary
+// with accent or palette. OverlayShell carries no styles pointer.
+var scrollableOverlayBox = theme.BuildStyles(theme.AccentAmber).PaletteOverlay
 
 // bodyVisibleHeight returns the number of body rows that fit the terminal
 // height after reserving chromeLines rows for the header, dividers, footer and
@@ -198,6 +206,27 @@ func (o OverlayShell) Render(box lipgloss.Style, body string) string {
 // after resets inside the body.
 func (o OverlayShell) RenderWithBg(box lipgloss.Style, body string, bg string) string {
 	return theme.WithBg(o.Render(box, body), bg)
+}
+
+// RenderScrollable composes a scrollable overlay frame: header, divider, the
+// visible window of lines starting at offset, divider and footer. footer is raw
+// footer text rendered with RenderFooter; its explicit newlines count as extra
+// chrome rows so a multi-line footer shrinks the body window. offset is clamped
+// to [0, len(lines)]; callers clamp it to the last full page before rendering.
+func (o OverlayShell) RenderScrollable(header, footer string, lines []string, offset int) string {
+	footerRows := strings.Count(footer, "\n") + 1
+	visible := o.bodyVisibleHeight(overlayScrollBaseChrome + footerRows)
+	start := min(max(offset, 0), len(lines))
+	end := min(len(lines), start+visible)
+	body := lipgloss.JoinVertical(lipgloss.Left, lines[start:end]...)
+	full := lipgloss.JoinVertical(lipgloss.Left,
+		header,
+		o.Divider(),
+		body,
+		o.Divider(),
+		o.RenderFooter(footer),
+	)
+	return o.RenderWithBg(scrollableOverlayBox, full, theme.BgElev)
 }
 
 // PlaceBottomAnchoredAt composites the overlay string over the base view

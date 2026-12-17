@@ -11,16 +11,29 @@ func NewContextDiagnosticsEvent(payload ContextDiagnosticsEvent) Event {
 	return contextDiagnosticEvent(contextDiagnosticFromLegacy(payload))
 }
 
+// ContextSessionHealthParams holds the arguments for
+// NewContextSessionHealthEvent.
+type ContextSessionHealthParams struct {
+	Scope           string
+	Severity        string
+	SessionState    string
+	RestartGuidance string
+	Turn            int
+	CompactionCount int
+	Notes           []string
+}
+
 // NewContextSessionHealthEvent creates a new context session health event.
-func NewContextSessionHealthEvent(scope string, turn, compactionCount int, severity, sessionState, restartGuidance string, notes ...string) Event {
+// Notes are copied into the payload.
+func NewContextSessionHealthEvent(p ContextSessionHealthParams) Event {
 	return contextDiagnosticEvent(ContextSessionHealthEvent{
-		Scope:           scope,
-		Turn:            turn,
-		Severity:        severity,
-		SessionState:    sessionState,
-		CompactionCount: compactionCount,
-		RestartGuidance: restartGuidance,
-		Notes:           append([]string(nil), notes...),
+		Scope:           p.Scope,
+		Turn:            p.Turn,
+		Severity:        p.Severity,
+		SessionState:    p.SessionState,
+		CompactionCount: p.CompactionCount,
+		RestartGuidance: p.RestartGuidance,
+		Notes:           append([]string(nil), p.Notes...),
 	})
 }
 

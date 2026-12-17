@@ -41,7 +41,7 @@ func readOpenTextRange(r io.Reader, statSize int64, offset, limit int) (fileHash
 		return "", 0, nil, err
 	}
 	if isBinary(data[:min(len(data), binaryProbeBytes)]) {
-		err = fmt.Errorf("binary file")
+		err = errors.New("binary file")
 		return "", 0, []string{"Error: cannot read binary file"}, err
 	}
 	if exceeded {

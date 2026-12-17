@@ -2,7 +2,6 @@ package metadata
 
 import (
 	"context"
-	"errors"
 	"log/slog"
 	"sync"
 
@@ -11,13 +10,7 @@ import (
 
 // acquireLock takes the cache lock. Tests replace it to exercise degraded
 // locking, which a real filesystem cannot force.
-var acquireLock = func(ctx context.Context, path string) (filelock.Handle, error) {
-	lock, err := filelock.Acquire(ctx, path)
-	if lock == nil {
-		return nil, err
-	}
-	return lock, nil
-}
+var acquireLock = filelock.AcquireRequired
 
 // unsupportedLockWarnOnce keeps the degraded-lock warning to one per process:
 // every Refresh would otherwise repeat it on a platform or filesystem without
@@ -34,12 +27,7 @@ func acquireFileLock(ctx context.Context, path string) (func(), error) {
 	if err != nil {
 		return nil, err
 	}
-	if lock == nil {
-		return nil, errors.New("lock cache: no lock returned")
-	}
-	return filelock.ReleaseFunc(lock, func(warning string) {
-		unsupportedLockWarnOnce.Do(func() {
-			slog.Warn("models.dev cache lock degraded", "warning", warning)
-		})
-	}), nil
+	return filelock.ReleaseWarnOnce(lock, func(warning string) {
+		slog.Warn("models.dev cache lock degraded", "warning", warning)
+	}, &unsupportedLockWarnOnce), nil
 }

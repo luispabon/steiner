@@ -2,6 +2,7 @@ package oneshot
 
 import (
 	"context"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -9,6 +10,37 @@ import (
 	"strings"
 	"testing"
 )
+
+func TestBoundedGitError(t *testing.T) {
+	tests := []struct {
+		name string
+		err  error
+		want string
+	}{
+		{
+			name: "collapses whitespace",
+			err:  errors.New("  fatal:  branch\nnot\tmerged  "),
+			want: "fatal: branch not merged",
+		},
+		{
+			name: "caps long errors at 240 bytes",
+			err:  errors.New(strings.Repeat("a", 300)),
+			want: strings.Repeat("a", 240),
+		},
+		{
+			name: "keeps short errors intact",
+			err:  errors.New("git update-ref failed"),
+			want: "git update-ref failed",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := boundedGitError(tt.err); got != tt.want {
+				t.Errorf("boundedGitError() = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
 
 func TestDeleteMergedDelegatedBranch(t *testing.T) {
 	t.Parallel()

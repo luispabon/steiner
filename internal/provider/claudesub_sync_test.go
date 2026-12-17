@@ -1392,3 +1392,14 @@ func TestClaudeSubReseedDelta(t *testing.T) {
 		t.Errorf("record = %+v, want started with the history digests", s)
 	}
 }
+
+// TestClaudeSubSyncSuffixRejectsUnexpectedRole proves a suffix message whose
+// role is not user, assistant or tool is refused as a shape mismatch.
+func TestClaudeSubSyncSuffixRejectsUnexpectedRole(t *testing.T) {
+	s := claudeSubSyncStartedSync(t, claudeSubSyncUserMsg("hi"))
+	unexpected := Message{Role: MessageRole("context-block"), Content: "not a transcript message"}
+	_, err := s.plan(ChatRequest{Messages: []Message{claudeSubSyncUserMsg("hi"), unexpected}})
+	if !errors.Is(err, errClaudeSubHistoryChanged) {
+		t.Fatalf("plan error = %v, want errClaudeSubHistoryChanged", err)
+	}
+}

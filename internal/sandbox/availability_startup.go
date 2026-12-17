@@ -223,14 +223,14 @@ func (d windowsStartupDeps) windowsStartupAttempt(ctx context.Context, opts Wind
 	}
 	locksDir, err := startupLocksDir(av)
 	if err != nil {
-		return nil, false, fmt.Errorf("start windows sandbox: %w", startupCleanupError(err, av.Close()))
+		return nil, false, closeAvailabilityOnError(av, err)
 	}
 	if err := d.refreshScope(sb, opts, protectedDir); err != nil {
-		return nil, false, fmt.Errorf("start windows sandbox: %w", startupCleanupError(err, av.Close()))
+		return nil, false, closeAvailabilityOnError(av, err)
 	}
 	if err := EnsureDirectoryPath(opts.ProjectRoot, parentDir); err != nil {
 		cause := fmt.Errorf("prepare sandbox tmp parent: %w", err)
-		return nil, false, fmt.Errorf("start windows sandbox: %w", startupCleanupError(cause, av.Close()))
+		return nil, false, closeAvailabilityOnError(av, cause)
 	}
 	owner, liveness, err := d.CreateTmpDir(ctx, tmpDir, locksDir)
 	if err != nil {
@@ -239,26 +239,31 @@ func (d windowsStartupDeps) windowsStartupAttempt(ctx context.Context, opts Wind
 		// left handles open, so the attempt is final even when the collision is
 		// still joined into the error.
 		retry := errors.Is(err, ErrTmpDirExists) && !errors.Is(err, ErrSandboxCleanup) && cleanupErr == nil
-		return nil, retry, fmt.Errorf("start windows sandbox: %w", startupCleanupError(err, cleanupErr))
+		return nil, retry, startupAttemptCleanupError(err, cleanupErr)
 	}
 	if err := d.AdoptTmpDir(sb, owner, liveness, locksDir); err != nil {
-		cleanupErr := d.RemoveTmpDir(owner, liveness, tmpDir, locksDir)
-		cleanupErr = errors.Join(cleanupErr, av.Close())
-		return nil, false, fmt.Errorf("start windows sandbox: %w", startupCleanupError(err, cleanupErr))
+		return nil, false, startupAttemptCleanupError(err, errors.Join(d.RemoveTmpDir(owner, liveness, tmpDir, locksDir), av.Close()))
 	}
 	if err := d.Attach(sb, av); err != nil {
-		cleanupErr := d.Cleanup(sb)
-		cleanupErr = errors.Join(cleanupErr, av.Close())
-		return nil, false, fmt.Errorf("start windows sandbox: %w", startupCleanupError(err, cleanupErr))
+		return nil, false, startupAttemptCleanupError(err, errors.Join(d.Cleanup(sb), av.Close()))
 	}
-	if err := d.ProbeBash(ctx, sb); err != nil {
-		return nil, false, fmt.Errorf("start windows sandbox: %w", startupCleanupError(err, d.Cleanup(sb)))
-	}
-	if err := d.SelfTest(ctx, sb); err != nil {
-		return nil, false, fmt.Errorf("start windows sandbox: %w", startupCleanupError(err, d.Cleanup(sb)))
+	if err := d.verifyAttached(ctx, sb); err != nil {
+		return nil, false, err
 	}
 	d.SweepOrphans(parentDir, locksDir, maxAge)
 	return sb, false, nil
+}
+
+// verifyAttached runs the startup probes through the attached runtime. A
+// failure cleans the sandbox before reporting the startup error.
+func (d windowsStartupDeps) verifyAttached(ctx context.Context, sb *Sandbox) error {
+	if err := d.ProbeBash(ctx, sb); err != nil {
+		return startupAttemptCleanupError(err, d.Cleanup(sb))
+	}
+	if err := d.SelfTest(ctx, sb); err != nil {
+		return startupAttemptCleanupError(err, d.Cleanup(sb))
+	}
+	return nil
 }
 
 // validatedSandbox builds the Sandbox for one proposed tmp dir, stages the
@@ -334,6 +339,18 @@ func startupCleanupError(cause, cleanup error) error {
 	default:
 		return &availabilityCleanupError{cause: cause, cleanup: cleanup}
 	}
+}
+
+// startupAttemptCleanupError wraps a failed startup step with the cleanup it
+// triggered, as a startup error.
+func startupAttemptCleanupError(cause, cleanup error) error {
+	return fmt.Errorf("start windows sandbox: %w", startupCleanupError(cause, cleanup))
+}
+
+// closeAvailabilityOnError pairs a failed startup step with closing the held
+// platform availability, wrapped as a startup error.
+func closeAvailabilityOnError(av Availability, cause error) error {
+	return startupAttemptCleanupError(cause, av.Close())
 }
 
 // ProbeBash runs the startup sandboxed Bash probe against the launch path the

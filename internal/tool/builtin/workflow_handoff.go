@@ -26,6 +26,8 @@ const (
 	workflowHandoffTargetUnixUnsafeChars = workflowHandoffTargetBaseUnsafeChars + `\`
 )
 
+var errWorkflowHandoffTargetRequired = errors.New("workflow_handoff: target is required")
+
 func workflowHandoffTargetUnsafeChars(goos string) string {
 	if goos == "windows" {
 		return workflowHandoffTargetBaseUnsafeChars
@@ -106,29 +108,34 @@ func WorkflowHandoffSchema() map[string]any {
 
 // NewWorkflowHandoffTool creates the workflow_handoff built-in tool.
 func NewWorkflowHandoffTool(env Env) tool.ToolDef {
+	handler := typedHandler(typedHandlerOptions[WorkflowHandoffInput]{
+		name: workflowHandoffToolName,
+		run: func(ctx context.Context, in WorkflowHandoffInput) (any, error) {
+			return runWorkflowHandoff(ctx, env, in)
+		},
+	})
 	return tool.ToolDef{
 		Name:            workflowHandoffToolName,
 		Description:     "Create a workflow handoff request to transition to a different workflow with approved artifacts. Validates the target directory against configured workflow requirements.",
 		ParameterSchema: WorkflowHandoffSchema(),
 		Handler: func(ctx context.Context, input map[string]any) (any, error) {
-			return handleWorkflowHandoff(ctx, env, input)
+			if env.PendingSubAgents != nil {
+				if n := env.PendingSubAgents(); n > 0 {
+					return nil, fmt.Errorf("workflow_handoff: %d sub-agent(s) are still outstanding; wait for their results or cancel them before handing off", n)
+				}
+			}
+			return handler(ctx, input)
 		},
 	}
 }
 
-func handleWorkflowHandoff(ctx context.Context, env Env, input map[string]any) (any, error) {
-	if env.PendingSubAgents != nil {
-		if n := env.PendingSubAgents(); n > 0 {
-			return nil, fmt.Errorf("workflow_handoff: %d sub-agent(s) are still outstanding; wait for their results or cancel them before handing off", n)
-		}
-	}
-	in, err := decodeInput[WorkflowHandoffInput](input)
-	if err != nil {
-		return nil, fmt.Errorf("workflow_handoff: %w", err)
-	}
-
+// runWorkflowHandoff validates a decoded handoff request and requests the
+// responder's decision when interactive handling is available.
+func runWorkflowHandoff(ctx context.Context, env Env, in WorkflowHandoffInput) (any, error) {
 	in.Next = strings.ToLower(strings.TrimSpace(in.Next))
 	in.Target = strings.TrimSpace(in.Target)
+	// The truncation flag is unused: messages over the 512-rune limit are
+	// truncated silently because the handoff has no field to report truncation.
 	in.Message, _ = normalizeWorkflowHandoffMessage(in.Message)
 
 	if err := validateWorkflowHandoffNext(in.Next); err != nil {
@@ -214,7 +221,7 @@ func validateWorkflowHandoffNext(next string) error {
 
 func normalizeWorkflowHandoffTarget(workDir, raw string, prefix string) (string, string, error) {
 	if raw == "" {
-		return "", "", fmt.Errorf("workflow_handoff: target is required")
+		return "", "", errWorkflowHandoffTargetRequired
 	}
 	if err := validateWorkflowHandoffTargetSafetyFor(runtime.GOOS, raw); err != nil {
 		return "", "", err
@@ -222,7 +229,7 @@ func normalizeWorkflowHandoffTarget(workDir, raw string, prefix string) (string,
 
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
-		return "", "", fmt.Errorf("workflow_handoff: target is required")
+		return "", "", errWorkflowHandoffTargetRequired
 	}
 	if filepath.IsAbs(raw) {
 		return "", "", fmt.Errorf("workflow_handoff: target must be a relative %s/... directory", prefix)
@@ -299,7 +306,7 @@ func validateWorkflowHandoffTargetSafetyFor(goos, raw string) error {
 	// Outer whitespace is trimmed here because the caller trims it too.
 	for _, part := range strings.FieldsFunc(strings.TrimSpace(raw), isSeparator) {
 		if part == ".." {
-			return fmt.Errorf("workflow_handoff: target contains traversal")
+			return errors.New("workflow_handoff: target contains traversal")
 		}
 		// Win32 drops trailing dots and spaces from a path component, so
 		// ".. ", "..." and "step-1." alias other names. A lone "." is the
@@ -311,11 +318,11 @@ func validateWorkflowHandoffTargetSafetyFor(goos, raw string) error {
 
 	for _, r := range raw {
 		if unicode.IsControl(r) {
-			return fmt.Errorf("workflow_handoff: target contains control characters")
+			return errors.New("workflow_handoff: target contains control characters")
 		}
 	}
 	if strings.ContainsAny(raw, workflowHandoffTargetUnsafeChars(goos)) {
-		return fmt.Errorf("workflow_handoff: target contains shell metacharacters")
+		return errors.New("workflow_handoff: target contains shell metacharacters")
 	}
 
 	return nil

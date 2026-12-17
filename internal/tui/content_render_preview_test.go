@@ -19,7 +19,7 @@ func TestBuildFetchURLLines(t *testing.T) {
 		tc := &toolCallSegment{
 			tool:     "fetch_url",
 			bodyKind: "fetch_url",
-			preview: output.ToolPreview{
+			toolPreview: output.ToolPreview{
 				Kind:             output.ToolPreviewKindFetchURL,
 				Path:             "https://example.com",
 				Language:         "markdown",
@@ -53,7 +53,7 @@ func TestBuildFetchURLLines(t *testing.T) {
 		tc := &toolCallSegment{
 			tool:     "fetch_url",
 			bodyKind: "fetch_url",
-			preview: output.ToolPreview{
+			toolPreview: output.ToolPreview{
 				Kind:       output.ToolPreviewKindFetchURL,
 				Path:       "https://example.com/photo.png",
 				Language:   "image",
@@ -86,7 +86,7 @@ func TestBuildGrepFileLines_NoMatchesSentinel(t *testing.T) {
 		tc := &toolCallSegment{
 			tool:     "grep",
 			bodyKind: "grep",
-			preview: output.ToolPreview{
+			toolPreview: output.ToolPreview{
 				Kind:       "grep",
 				OutputMode: "files_with_matches",
 				Path:       "/tmp",
@@ -112,7 +112,7 @@ func TestBuildGrepFileLines_NoMatchesSentinel(t *testing.T) {
 		tc := &toolCallSegment{
 			tool:     "grep",
 			bodyKind: "grep",
-			preview: output.ToolPreview{
+			toolPreview: output.ToolPreview{
 				Kind:       "grep",
 				OutputMode: "files_with_matches",
 				Path:       "/tmp",
@@ -146,7 +146,7 @@ func TestBuildGrepCountLines_NoMatchesSentinel(t *testing.T) {
 		tc := &toolCallSegment{
 			tool:     "grep",
 			bodyKind: "grep",
-			preview: output.ToolPreview{
+			toolPreview: output.ToolPreview{
 				Kind:       "grep",
 				OutputMode: "count",
 				Path:       "/tmp",
@@ -172,7 +172,7 @@ func TestBuildGrepCountLines_NoMatchesSentinel(t *testing.T) {
 		tc := &toolCallSegment{
 			tool:     "grep",
 			bodyKind: "grep",
-			preview: output.ToolPreview{
+			toolPreview: output.ToolPreview{
 				Kind:       "grep",
 				OutputMode: "count",
 				Path:       "/tmp",

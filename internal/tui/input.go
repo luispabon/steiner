@@ -58,10 +58,6 @@ type inputAction struct {
 	imageRetryArg              string // optional 1-based recovery record index
 }
 
-func parseInput(value string) inputAction {
-	return parseInputWithSkills(value, nil, nil)
-}
-
 func parseInputWithSkills(value string, enabledSkills map[string]bool, skillNames []string) inputAction {
 	trimmed := strings.TrimSpace(value)
 	if trimmed == "" {

@@ -50,7 +50,11 @@ func buildRuntimeEventSink(cfg config.Config, cmd *cobra.Command, flags *cliFlag
 		CaptureAPIRequestBodies: cfg.Diagnostics.CaptureBodies,
 	})
 	if err != nil {
+		// Flush while the configured writer is still open: buildRuntimeCore's
+		// deferred flush runs after slogCloser and would write to a closed file.
+		// The flush clears the buffer, so the deferred call becomes a no-op.
 		if slogCloser != nil {
+			flushDialogWarnings(flags)
 			_ = slogCloser()
 		}
 		return nil, nil, err

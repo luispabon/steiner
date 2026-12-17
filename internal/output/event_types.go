@@ -163,14 +163,25 @@ type EventScope struct {
 	AgentType string `json:"agent_type,omitempty"`
 }
 
+// jsonEventPayload returns the payload to encode for an event, applying the
+// per-type substitutions that only affect the JSON shape.
+func jsonEventPayload(event Event) any {
+	if event.Type == EventTypeContextDiagnostics {
+		return contextDiagnosticPayloadForJSON(event.Payload)
+	}
+	return event.Payload
+}
+
+// hasEventScope reports whether the event carries transcript scope metadata.
+func hasEventScope(scope EventScope) bool {
+	return scope.AgentID != "" || scope.AgentType != ""
+}
+
 // MarshalJSON omits empty scope metadata so top-level events keep their
 // existing JSON shape.
 func (e Event) MarshalJSON() ([]byte, error) {
-	payload := e.Payload
-	if e.Type == EventTypeContextDiagnostics {
-		payload = contextDiagnosticPayloadForJSON(payload)
-	}
-	if e.Scope.AgentID == "" && e.Scope.AgentType == "" {
+	payload := jsonEventPayload(e)
+	if !hasEventScope(e.Scope) {
 		return json.Marshal(struct {
 			Type      string    `json:"type"`
 			Timestamp time.Time `json:"timestamp"`

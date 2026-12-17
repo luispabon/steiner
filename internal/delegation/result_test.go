@@ -135,7 +135,7 @@ func TestBuildResult(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := BuildResult(tt.agentID, tt.state)
+			got := buildResultInternal(tt.agentID, tt.state, 0, nil, tokenUsageOf(tt.state))
 
 			if got.AgentID != tt.agentID {
 				t.Errorf("AgentID=%q, want %q", got.AgentID, tt.agentID)
@@ -176,7 +176,7 @@ func TestBuildResultCarriesCacheTokens(t *testing.T) {
 		},
 	}
 
-	got := BuildResult("agent-cache", state)
+	got := buildResultInternal("agent-cache", state, 0, nil, tokenUsageOf(state))
 
 	if got.InputTokens != 200 {
 		t.Errorf("InputTokens=%d, want 200", got.InputTokens)
@@ -573,7 +573,7 @@ func TestProjectToolResult_InterruptedOutputNotice(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			state := makeState(tt.stopReason, tt.content, tt.incomplete)
-			result := BuildResult("a", state)
+			result := buildResultInternal("a", state, 0, nil, tokenUsageOf(state))
 			if result.Status != StatusPartial {
 				t.Fatalf("status = %q, want %q", result.Status, StatusPartial)
 			}

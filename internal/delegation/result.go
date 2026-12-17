@@ -9,12 +9,6 @@ import (
 	"github.com/luispabon/steiner/internal/tool"
 )
 
-// BuildResult constructs a Result from an agent.RunState.
-// Maps StopReason to Status and captures state metrics.
-func BuildResult(agentID string, state agent.RunState) Result {
-	return buildResultInternal(agentID, state, 0, nil, tokenUsageOf(state))
-}
-
 // buildResultWithTrace is the trace-aware variant used by SpawnDelegate.
 // priorTurns is agent.HighestTurn of the conversation before this run; a
 // follow-up passes it so output and activity attribution ignore earlier runs.

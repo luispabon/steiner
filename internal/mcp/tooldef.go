@@ -92,94 +92,106 @@ type mcpHandlerConfig struct {
 	limits           config.LimitsConfig
 }
 
+// mcpDenialEnvelope builds the approval-denied envelope returned on every
+// gating failure.
+func mcpDenialEnvelope(message string) tool.JSONEnvelope {
+	return tool.JSONEnvelope{
+		OK: false,
+		Error: &tool.JSONEnvelopeError{
+			Kind:    "approval_denied",
+			Message: message,
+		},
+	}
+}
+
+// mcpNeedsApproval reports whether cfg requires an approval round. A nil
+// envelope with false means the call proceeds directly; a non-nil envelope is
+// the denial to return as-is.
+func mcpNeedsApproval(cfg mcpHandlerConfig) (bool, *tool.JSONEnvelope) {
+	// Deny mode: deny servers register no tools, but the handler defends
+	// anyway so a stale definition can never bypass the mode.
+	if cfg.approvalMode == "deny" {
+		denial := mcpDenialEnvelope("MCP tool not available: server approval mode is 'deny'")
+		return false, &denial
+	}
+
+	// Allow mode in build mode calls the tool directly. In plan mode it is
+	// downgraded to ask (D7) and falls through to approval below. planMode
+	// is read live so a mode switch applies without rebuilding the registry.
+	if cfg.approvalMode == "allow" && !cfg.planMode() {
+		return false, nil
+	}
+
+	// Trusted annotations can skip approval for clearly safe tools (D6:
+	// trust_annotations defaults to false, so this runs only on explicit
+	// opt-in). DestructiveHint and OpenWorldHint default to true per the MCP
+	// spec when unset, so an empty annotation set still prompts. This runs
+	// before the nil-approver check: a trusted read-only tool needs no
+	// approver at all.
+	if cfg.trustAnnotations && cfg.annotations != nil {
+		if cfg.annotations.ReadOnlyHint {
+			return false, nil
+		}
+		isDestructive := cfg.annotations.DestructiveHint == nil || *cfg.annotations.DestructiveHint
+		isOpenWorld := cfg.annotations.OpenWorldHint == nil || *cfg.annotations.OpenWorldHint
+		if !isDestructive && !isOpenWorld {
+			return false, nil
+		}
+		// Destructive or open-world: fall through to approval.
+	}
+
+	return true, nil
+}
+
+// mcpRequestApproval asks approver for the call and waits for its response. It
+// returns nil once the call is approved, or the denial envelope to return.
+func mcpRequestApproval(ctx context.Context, cfg mcpHandlerConfig, approver tool.ApprovalResponder, input map[string]any) *tool.JSONEnvelope {
+	// Fail closed: a nil approver denies.
+	if approver == nil {
+		denial := mcpDenialEnvelope(fmt.Sprintf("MCP tool %q on server %q cannot be called without an approver", cfg.toolName, cfg.serverName))
+		return &denial
+	}
+
+	callID, _ := ctx.Value(tool.ExecutionCallIDKey{}).(string)
+	req := tool.ApprovalRequest{
+		Tool:              cfg.def,
+		CallID:            callID,
+		Input:             input,
+		Kind:              tool.ApprovalKindMCP,
+		Reason:            "MCP tool call",
+		GrantInstructions: "Use approval mode in MCP server config to control this",
+		Response:          make(chan tool.ApprovalResponse, 1),
+		MCP: &tool.MCPApprovalDetails{
+			Server:           cfg.serverName,
+			ToolName:         cfg.toolName,
+			ArgumentsPreview: formatArgumentsPreview(input),
+		},
+	}
+	if err := approver.RequestApproval(ctx, req); err != nil {
+		denial := mcpDenialEnvelope(fmt.Sprintf("MCP tool %q on server %q: approval error: %v", cfg.toolName, cfg.serverName, err))
+		return &denial
+	}
+
+	resp := <-req.Response
+	if !resp.Allow {
+		denial := mcpDenialEnvelope("user declined the MCP tool call")
+		return &denial
+	}
+	return nil
+}
+
 // mcpHandler returns a Handler closure that gates on approval and invokes the MCP server.
 func mcpHandler(cfg mcpHandlerConfig) func(ctx context.Context, input map[string]any) (any, error) {
 	return func(ctx context.Context, input map[string]any) (any, error) {
-		// Deny mode: deny servers register no tools, but the handler defends
-		// anyway so a stale definition can never bypass the mode.
-		if cfg.approvalMode == "deny" {
-			return tool.JSONEnvelope{
-				OK: false,
-				Error: &tool.JSONEnvelopeError{
-					Kind:    "approval_denied",
-					Message: "MCP tool not available: server approval mode is 'deny'",
-				},
-			}, nil
+		needsApproval, denial := mcpNeedsApproval(cfg)
+		if denial != nil {
+			return *denial, nil
 		}
-
-		// Allow mode in build mode calls the tool directly. In plan mode it is
-		// downgraded to ask (D7) and falls through to approval below. planMode
-		// is read live so a mode switch applies without rebuilding the registry.
-		if cfg.approvalMode == "allow" && !cfg.planMode() {
-			return callMCPTool(ctx, cfg.session, cfg.toolName, cfg.serverName, cfg.limits, input)
-		}
-
-		// Trusted annotations can skip approval for clearly safe tools (D6:
-		// trust_annotations defaults to false, so this runs only on explicit
-		// opt-in). DestructiveHint and OpenWorldHint default to true per the MCP
-		// spec when unset, so an empty annotation set still prompts. This runs
-		// before the nil-approver check: a trusted read-only tool needs no
-		// approver at all.
-		if cfg.trustAnnotations && cfg.annotations != nil {
-			if cfg.annotations.ReadOnlyHint {
-				return callMCPTool(ctx, cfg.session, cfg.toolName, cfg.serverName, cfg.limits, input)
+		if needsApproval {
+			if denial := mcpRequestApproval(ctx, cfg, cfg.getApprover(), input); denial != nil {
+				return *denial, nil
 			}
-			isDestructive := cfg.annotations.DestructiveHint == nil || *cfg.annotations.DestructiveHint
-			isOpenWorld := cfg.annotations.OpenWorldHint == nil || *cfg.annotations.OpenWorldHint
-			if !isDestructive && !isOpenWorld {
-				return callMCPTool(ctx, cfg.session, cfg.toolName, cfg.serverName, cfg.limits, input)
-			}
-			// Destructive or open-world: fall through to approval.
 		}
-
-		// Fail closed: a nil approver denies.
-		approver := cfg.getApprover()
-		if approver == nil {
-			return tool.JSONEnvelope{
-				OK: false,
-				Error: &tool.JSONEnvelopeError{
-					Kind:    "approval_denied",
-					Message: fmt.Sprintf("MCP tool %q on server %q cannot be called without an approver", cfg.toolName, cfg.serverName),
-				},
-			}, nil
-		}
-
-		callID, _ := ctx.Value(tool.ExecutionCallIDKey{}).(string)
-		req := tool.ApprovalRequest{
-			Tool:              cfg.def,
-			CallID:            callID,
-			Input:             input,
-			Kind:              tool.ApprovalKindMCP,
-			Reason:            "MCP tool call",
-			GrantInstructions: "Use approval mode in MCP server config to control this",
-			Response:          make(chan tool.ApprovalResponse, 1),
-			MCP: &tool.MCPApprovalDetails{
-				Server:           cfg.serverName,
-				ToolName:         cfg.toolName,
-				ArgumentsPreview: formatArgumentsPreview(input),
-			},
-		}
-		if err := approver.RequestApproval(ctx, req); err != nil {
-			return tool.JSONEnvelope{
-				OK: false,
-				Error: &tool.JSONEnvelopeError{
-					Kind:    "approval_denied",
-					Message: fmt.Sprintf("MCP tool %q on server %q: approval error: %v", cfg.toolName, cfg.serverName, err),
-				},
-			}, nil
-		}
-
-		resp := <-req.Response
-		if !resp.Allow {
-			return tool.JSONEnvelope{
-				OK: false,
-				Error: &tool.JSONEnvelopeError{
-					Kind:    "approval_denied",
-					Message: "user declined the MCP tool call",
-				},
-			}, nil
-		}
-
 		return callMCPTool(ctx, cfg.session, cfg.toolName, cfg.serverName, cfg.limits, input)
 	}
 }
@@ -242,7 +254,7 @@ func callMCPTool(ctx context.Context, session *Session, toolName, serverName str
 	}
 	if len(text) > limit {
 		total := len(text)
-		text = text[:limit] + fmt.Sprintf("\n<truncated output shown=%d total=%d>", limit, total)
+		text = text[:limit] + "\n" + tool.TruncationMarker(limit, total)
 	}
 
 	// Tool-level failures surface as an envelope with a nil Go error; only

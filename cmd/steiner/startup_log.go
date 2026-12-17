@@ -38,23 +38,24 @@ func (l *startupLogger) step(label, detail string) {
 	labelText := l.labelStyle.Render(label)
 	if detail == "" {
 		// Console output is best-effort; a failed write must not abort startup.
-		_, _ = fmt.Fprintf(l.w, "  %s %s\n", checkMark(), labelText)
+		_, _ = fmt.Fprintf(l.w, "  %s %s\n", theme.CheckMark(), labelText)
 		return
 	}
 	detailText := lipgloss.NewStyle().Foreground(lipgloss.Color(theme.FgDim)).Render(detail)
 	// Same best-effort contract as above.
-	_, _ = fmt.Fprintf(l.w, "  %s %s %s\n", checkMark(), labelText, detailText)
+	_, _ = fmt.Fprintf(l.w, "  %s %s %s\n", theme.CheckMark(), labelText, detailText)
 }
 
-// pending prints "  … <label>" while a blocking startup step runs. It shares
-// step's nil-receiver, disabled, and best-effort write contract.
-func (l *startupLogger) pending(label string) {
+// pending prints "  … Clearing caches" while a blocking startup step runs.
+// The label is fixed because cache cleanup is the only pending startup step. It
+// shares step's nil-receiver, disabled, and best-effort write contract.
+func (l *startupLogger) pending() {
 	if l == nil || !l.enabled || l.w == nil {
 		return
 	}
 	// Console output is best-effort; a failed write must not abort startup.
 	glyph := lipgloss.NewStyle().Foreground(lipgloss.Color(theme.FgDim)).Render("…")
-	_, _ = fmt.Fprintf(l.w, "  %s %s\n", glyph, l.labelStyle.Render(label))
+	_, _ = fmt.Fprintf(l.w, "  %s %s\n", glyph, l.labelStyle.Render("Clearing caches"))
 }
 
 // trustSourceDetail names how project trust was resolved, or returns empty

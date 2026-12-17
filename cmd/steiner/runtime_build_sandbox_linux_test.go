@@ -9,6 +9,8 @@ import (
 	"time"
 
 	"golang.org/x/sys/unix"
+
+	"github.com/luispabon/steiner/internal/sandbox"
 )
 
 // lockDir takes an exclusive flock on a directory inode, matching what a live
@@ -26,7 +28,9 @@ func lockDir(t *testing.T, dir string) *os.File {
 	return file
 }
 
-func TestCleanupSandboxTmpOrphansKeepsLockedDir(t *testing.T) {
+// TestCleanupOrphansKeepsLockedDir pins sandbox.CleanupOrphans against an
+// externally flocked old tmp dir, matching a live runtime holding the lock.
+func TestCleanupOrphansKeepsLockedDir(t *testing.T) {
 	parent := t.TempDir()
 	locked := filepath.Join(parent, "locked")
 	unlocked := filepath.Join(parent, "unlocked")
@@ -41,8 +45,8 @@ func TestCleanupSandboxTmpOrphansKeepsLockedDir(t *testing.T) {
 	}
 	lockDir(t, locked)
 
-	if removed := cleanupSandboxTmpOrphans(parent, 48*time.Hour); removed != 1 {
-		t.Errorf("cleanupSandboxTmpOrphans() = %d, want 1", removed)
+	if removed := sandbox.CleanupOrphans(parent, 48*time.Hour); removed != 1 {
+		t.Errorf("CleanupOrphans() = %d, want 1", removed)
 	}
 
 	if _, err := os.Stat(locked); err != nil {

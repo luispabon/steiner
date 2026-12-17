@@ -1,6 +1,7 @@
 package provider
 
 import (
+	"errors"
 	"fmt"
 	"math/rand"
 	"net/http"
@@ -123,14 +124,14 @@ func NewCodexResponses(cfg ClientConfig) (*Client, error) {
 
 func newClient(cfg ClientConfig) (*Client, error) {
 	if strings.TrimSpace(cfg.BaseURL) == "" {
-		return nil, fmt.Errorf("base URL is required")
+		return nil, errors.New("base URL is required")
 	}
 	parsed, err := url.Parse(cfg.BaseURL)
 	if err != nil {
 		return nil, fmt.Errorf("parse base URL: %w", err)
 	}
 	if strings.TrimSpace(cfg.Model) == "" {
-		return nil, fmt.Errorf("model is required")
+		return nil, errors.New("model is required")
 	}
 	httpClient := cfg.HTTPClient
 	if httpClient == nil {

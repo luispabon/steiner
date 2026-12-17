@@ -205,7 +205,14 @@ func TestPhaseTransitionEventRendersAsStatusSegment(t *testing.T) {
 	t.Parallel()
 	b := newTestBuffer(t)
 	// Use real output.NewPhaseTransitionEvent and AppendEvent dispatch
-	event := output.NewPhaseTransitionEvent("test-run", "plan", "implement", "starting", "test-model", "test-session")
+	event := output.NewPhaseTransitionEvent(output.PhaseTransitionEventParams{
+		RunID:     "test-run",
+		From:      "plan",
+		To:        "implement",
+		Status:    "starting",
+		Model:     "test-model",
+		SessionID: "test-session",
+	})
 
 	b.AppendEvent(event)
 

@@ -2,6 +2,7 @@ package oneshot
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/signal"
@@ -90,13 +91,13 @@ type Orchestrator struct {
 // NewOrchestrator validates deps and constructs an orchestrator.
 func NewOrchestrator(deps Dependencies) (*Orchestrator, error) {
 	if strings.TrimSpace(deps.ProjectRoot) == "" {
-		return nil, fmt.Errorf("orchestrator project root is required")
+		return nil, errors.New("orchestrator project root is required")
 	}
 	if strings.TrimSpace(deps.Identity.ID) == "" {
-		return nil, fmt.Errorf("orchestrator run id is required")
+		return nil, errors.New("orchestrator run id is required")
 	}
 	if strings.TrimSpace(deps.Task) == "" {
-		return nil, fmt.Errorf("orchestrator task is required")
+		return nil, errors.New("orchestrator task is required")
 	}
 	// Model preflight runs before stores, lock and worktree defaults so an
 	// unconfigured run is rejected without touching run state.
@@ -107,10 +108,10 @@ func NewOrchestrator(deps Dependencies) (*Orchestrator, error) {
 		deps.ManifestStore = NewManifestStore(deps.Identity.ManifestPath(deps.ProjectRoot))
 	}
 	if deps.SessionStore == nil {
-		return nil, fmt.Errorf("orchestrator session store is required")
+		return nil, errors.New("orchestrator session store is required")
 	}
 	if deps.RunnerFactory == nil {
-		return nil, fmt.Errorf("orchestrator runner factory is required")
+		return nil, errors.New("orchestrator runner factory is required")
 	}
 	if deps.InterruptFactory == nil {
 		deps.InterruptFactory = defaultInterruptFactory

@@ -98,21 +98,7 @@ func applyRemediation(
 	}
 
 	originalOutput := result.Output
-	remediationMsg := fmt.Sprintf(`This delegation requires you to commit your changes and leave the worktree clean before reporting completion. Your worktree is still dirty. Please:
-- Stage only your intended, in-scope changes (no blanket git add).
-- Commit with a clear message describing what changed and why.
-- Verify the working tree is clean: git status --porcelain must be empty.
-Do not merge, rebase, or push. Do not switch branches.
-
-Worktree root: %s
-Branch: %s
-Pre-remediation HEAD: %s
-Uncommitted paths: %s`, cfg.WorktreePath, cfg.ExpectedBranch, preHEAD, strings.Join(dirty, ", "))
-	remedReq := buildContinuationRequest(req, state.Conversation, state.LastMainRequest, remediationMsg, nil, state.TurnCount, spec.Limits)
-	remedReq.Events = nil
-	// req's TurnBudgetNotice is not meaningful for this separate remediation
-	// run; drop it rather than surface stale budget information.
-	remedReq.TurnBudgetNotice = nil
+	remedReq := remediationContinuationRequest(req, state, spec, cfg, preHEAD, dirty)
 
 	tc.add("remediation", "remediation attempted", map[string]any{
 		"pre_head":        preHEAD,
@@ -139,6 +125,34 @@ Uncommitted paths: %s`, cfg.WorktreePath, cfg.ExpectedBranch, preHEAD, strings.J
 	}
 
 	verificationErr := remediationVerificationError(remErr, dirtyErr, committedErr, stillDirty, committed)
+	failedStateResult := failedRemediationResult(spec, state, runUsage, originalOutput, cfg, tc, preHEAD, dirty, stillDirty, committed, verificationErr)
+	return state, runUsage, failedStateResult, remediationAttempted, verificationErr
+}
+
+// remediationContinuationRequest builds the continuation request that asks the
+// child to commit the remaining dirty paths and leave its worktree clean.
+func remediationContinuationRequest(req agent.RunRequest, state agent.RunState, spec Spec, cfg *RemediationConfig, preHEAD string, dirty []string) agent.RunRequest {
+	remediationMsg := fmt.Sprintf(`This delegation requires you to commit your changes and leave the worktree clean before reporting completion. Your worktree is still dirty. Please:
+- Stage only your intended, in-scope changes (no blanket git add).
+- Commit with a clear message describing what changed and why.
+- Verify the working tree is clean: git status --porcelain must be empty.
+Do not merge, rebase, or push. Do not switch branches.
+
+Worktree root: %s
+Branch: %s
+Pre-remediation HEAD: %s
+Uncommitted paths: %s`, cfg.WorktreePath, cfg.ExpectedBranch, preHEAD, strings.Join(dirty, ", "))
+	remedReq := buildContinuationRequest(req, state.Conversation, state.LastMainRequest, remediationMsg, nil, state.TurnCount, spec.Limits)
+	remedReq.Events = nil
+	// req's TurnBudgetNotice is not meaningful for this separate remediation
+	// run; drop it rather than surface stale budget information.
+	remedReq.TurnBudgetNotice = nil
+	return remedReq
+}
+
+// failedRemediationResult builds the failed result for a remediation run that
+// did not commit the initial dirty paths or leave the worktree clean.
+func failedRemediationResult(spec Spec, state agent.RunState, runUsage TokenUsage, originalOutput string, cfg *RemediationConfig, tc *traceCollector, preHEAD string, dirty, stillDirty []string, committed bool, verificationErr error) Result {
 	failedStateResult := buildResultWithTrace(spec.AgentID, state, spec.PriorTurnCount, tc, spec.PriorTokenUsage.Add(runUsage))
 	failedStateResult.Status = StatusFailed
 	failedStateResult.Output = originalOutput
@@ -154,7 +168,7 @@ Uncommitted paths: %s`, cfg.WorktreePath, cfg.ExpectedBranch, preHEAD, strings.J
 		"committed":          committed,
 		"verification_error": verificationErr.Error(),
 	})
-	return state, runUsage, failedStateResult, remediationAttempted, verificationErr
+	return failedStateResult
 }
 
 func failedRemediation(

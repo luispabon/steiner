@@ -199,13 +199,6 @@ func reportAdoptionFailure(stderr io.Writer, err error) int {
 	return reportLaunchHelperError(stderr, err)
 }
 
-// reportLaunchHelperError writes the single setup-failure line and returns the
-// helper's setup exit code.
-func reportLaunchHelperError(stderr io.Writer, err error) int {
-	_, _ = fmt.Fprintf(stderr, "steiner sandbox-launch: %v\n", err)
-	return helperSetupExitCode
-}
-
 // launchOnDesktop runs the --desktop route. Every check that can refuse the
 // launch runs before the child is created; the handles it verifies and the
 // desktop it launches on stay open until the child has exited.

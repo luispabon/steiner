@@ -126,18 +126,8 @@ func (o devLogOverlay) View(entries []devLogEntry) string {
 	visible := o.visibleHeight()
 	start := o.offset(len(lines), visible)
 	end := min(len(lines), start+visible)
-	body := lipgloss.JoinVertical(lipgloss.Left, lines[start:end]...)
-
-	footer := o.RenderFooter(fmt.Sprintf("↑/↓ scroll · y copy · esc to close  |  %d/%d", end, len(lines)))
-
-	full := lipgloss.JoinVertical(lipgloss.Left,
-		"Internal errors",
-		o.Divider(),
-		body,
-		o.Divider(),
-		footer,
-	)
-	return o.RenderWithBg(o.styles.PaletteOverlay, full, theme.BgElev)
+	footer := fmt.Sprintf("↑/↓ scroll · y copy · esc to close  |  %d/%d", end, len(lines))
+	return o.RenderScrollable("Internal errors", footer, lines, start)
 }
 
 // Update handles scroll, close and copy keys. Alt+E closes the overlay, as it

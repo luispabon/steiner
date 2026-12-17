@@ -94,7 +94,7 @@ func (m *Model) syncApprovalSelection(next int) {
 }
 
 func (m *Model) syncToolCallSelection(seg *contentSegment, next int) bool {
-	if seg.toolData == nil || !seg.toolData.approvalPending || seg.toolData.approvalResolved || !m.approvalTargets(seg.toolData.approvalIdentity) {
+	if seg.toolData == nil || !seg.toolData.approvalPending || seg.toolData.approvalResolved || !m.approvalTargets(seg.toolData.identity) {
 		return false
 	}
 	seg.toolData.approvalSelectedAction = next
@@ -109,7 +109,7 @@ func (m *Model) syncToolGroupSelection(seg *contentSegment, next int) bool {
 	}
 	for j := len(seg.toolGroupData.entries) - 1; j >= 0; j-- {
 		entry := seg.toolGroupData.entries[j]
-		if entry == nil || !entry.approvalPending || entry.approvalResolved || !m.approvalTargets(entry.approvalIdentity) {
+		if entry == nil || !entry.approvalPending || entry.approvalResolved || !m.approvalTargets(entry.identity) {
 			continue
 		}
 		entry.approvalSelectedAction = next

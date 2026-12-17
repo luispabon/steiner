@@ -25,14 +25,6 @@ func (p PathPolicy) ValidateToolInput(toolName string, input map[string]any) (ma
 	return normalized, nil
 }
 
-func (p PathPolicy) previewToolInput(toolName string, input map[string]any) (ApprovalPreview, error) {
-	normalized, err := p.ValidateToolInput(toolName, input)
-	if err != nil {
-		return ApprovalPreview{}, err
-	}
-	return buildApprovalPreview(toolName, normalized, p), nil
-}
-
 func (p PathPolicy) validateReadOnlyToolInput(input map[string]any) (map[string]any, error) {
 	path := stringInput(input["path"])
 	if path == "" {

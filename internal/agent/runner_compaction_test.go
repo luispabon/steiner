@@ -12,7 +12,6 @@ import (
 	"github.com/luispabon/steiner/internal/tool"
 )
 
-//nolint:gocyclo
 func TestRunnerKeepsPromptBoundedAcrossToolTurns(t *testing.T) {
 	providerStub := &fakeProvider{
 		responses: []provider.ChatResponse{
@@ -197,7 +196,6 @@ func TestRunnerEmitsContextDiagnosticsForBudgetPressureAndCompaction(t *testing.
 	}
 }
 
-//nolint:gocyclo
 func TestRunnerRecompactsUntilTheBudgetFits(t *testing.T) {
 	providerStub := &fakeProvider{
 		responses: []provider.ChatResponse{

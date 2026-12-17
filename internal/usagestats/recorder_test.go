@@ -485,7 +485,7 @@ func TestSessionReport(t *testing.T) {
 
 // TestRecord_fix0RegressionRecorderAlreadyCorrect documents that the
 // recorder's hit-rate math was already correct before issue #490's Fix 0
-// (which only touched internal/agent's turn_progression.go accumulation).
+// (which only touched internal/agent's turn_model_call.go accumulation).
 // For a turn with 100 total prompt tokens where 50 were served from cache,
 // the recorded hit rate must be 50/100 = 50%, not 50/150.
 func TestSessionReportFor_lastRequestAndMergedWindowRows(t *testing.T) {

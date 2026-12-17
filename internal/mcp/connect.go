@@ -107,10 +107,7 @@ func Connect(ctx context.Context, cfg config.MCPConfig, limits config.LimitsConf
 	// transitions the same entry to connected or failed in place.
 	for _, name := range names {
 		srv := cfg.Servers[name]
-		transport := srv.Transport
-		if transport == "" {
-			transport = "stdio"
-		}
+		transport := normalizeTransport(srv.Transport)
 		if !srv.Enabled {
 			m.setServerState(ServerState{Name: name, Status: ServerStatusDisabled, Transport: transport})
 			continue
@@ -123,10 +120,7 @@ func Connect(ctx context.Context, cfg config.MCPConfig, limits config.LimitsConf
 		if !srv.Enabled {
 			continue
 		}
-		transport := srv.Transport
-		if transport == "" {
-			transport = "stdio"
-		}
+		transport := normalizeTransport(srv.Transport)
 		spec := ServerSpec{
 			Name:      name,
 			Transport: transport,
@@ -137,7 +131,18 @@ func Connect(ctx context.Context, cfg config.MCPConfig, limits config.LimitsConf
 			Headers:   srv.Headers,
 		}
 		m.connectWG.Add(1)
-		go m.connectServer(spec, srv, transport, limits, wrap, release, warnFn, infoFn, stderr, onStateChange)
+		go m.connectServer(connectServerParams{
+			spec:          spec,
+			srv:           srv,
+			transport:     transport,
+			limits:        limits,
+			wrap:          wrap,
+			release:       release,
+			warnFn:        warnFn,
+			infoFn:        infoFn,
+			stderr:        stderr,
+			onStateChange: onStateChange,
+		})
 	}
 
 	return m

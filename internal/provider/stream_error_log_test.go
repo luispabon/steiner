@@ -95,7 +95,7 @@ func TestNewStreamErrorLogger(t *testing.T) {
 		if l == nil {
 			t.Fatal("expected non-nil logger")
 		}
-		defer l.Close() //nolint:errcheck
+		defer l.Close() //nolint:errcheck // subtest only asserts construction; close errors are not under test
 	})
 
 	t.Run("file created on disk", func(t *testing.T) {
@@ -105,7 +105,7 @@ func TestNewStreamErrorLogger(t *testing.T) {
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
-		defer l.Close() //nolint:errcheck
+		defer l.Close() //nolint:errcheck // subtest only asserts file creation; close errors are not under test
 
 		if _, statErr := os.Stat(path); os.IsNotExist(statErr) {
 			t.Error("expected log file to exist on disk")
@@ -119,7 +119,7 @@ func TestNewStreamErrorLogger(t *testing.T) {
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
-		defer l.Close() //nolint:errcheck
+		defer l.Close() //nolint:errcheck // subtest only asserts parent directory creation; close errors are not under test
 
 		if _, statErr := os.Stat(path); os.IsNotExist(statErr) {
 			t.Error("expected log file to exist in nested directory")
@@ -133,7 +133,7 @@ func TestNewStreamErrorLogger(t *testing.T) {
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
-		defer l.Close() //nolint:errcheck
+		defer l.Close() //nolint:errcheck // subtest only asserts on-disk permissions; close errors are not under test
 
 		info, err := os.Stat(path)
 		if err != nil {

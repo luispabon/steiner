@@ -137,17 +137,14 @@ func TestConsumeModelStreamEmitsRetryResetWithoutDiagnostic(t *testing.T) {
 // post-retry attempt, not the discarded one.
 func TestConsumeModelChunkResetsFirstChunkTimeOnRetryReset(t *testing.T) {
 	sink := output.NoopSink{}
-	response := provider.ChatResponse{}
-	message := provider.Message{Role: provider.MessageRoleAssistant}
-	sawFinal := false
-	var streamed strings.Builder
+	var acc provider.StreamAccumulator
+	var firstChunkTime time.Time
 
 	// Simulate a content chunk from the first (discarded) attempt.
 	contentChunk := provider.ChatChunk{
 		Delta: provider.Message{Role: provider.MessageRoleAssistant, Content: "first"},
 	}
-	var firstChunkTime time.Time
-	if err := consumeModelChunk(sink, 1, output.ChunkSourceAssistant, contentChunk, &response, &message, &streamed, &sawFinal, &firstChunkTime); err != nil {
+	if err := consumeModelChunk(sink, 1, output.ChunkSourceAssistant, contentChunk, &acc, &firstChunkTime); err != nil {
 		t.Fatalf("consumeModelChunk(content) error = %v", err)
 	}
 	if firstChunkTime.IsZero() {
@@ -156,7 +153,7 @@ func TestConsumeModelChunkResetsFirstChunkTimeOnRetryReset(t *testing.T) {
 
 	// Now send the retry reset chunk — firstChunkTime must be cleared.
 	retryChunk := provider.ChatChunk{RetryReset: true}
-	if err := consumeModelChunk(sink, 1, output.ChunkSourceAssistant, retryChunk, &response, &message, &streamed, &sawFinal, &firstChunkTime); err != nil {
+	if err := consumeModelChunk(sink, 1, output.ChunkSourceAssistant, retryChunk, &acc, &firstChunkTime); err != nil {
 		t.Fatalf("consumeModelChunk(retry reset) error = %v", err)
 	}
 	if !firstChunkTime.IsZero() {
@@ -167,7 +164,7 @@ func TestConsumeModelChunkResetsFirstChunkTimeOnRetryReset(t *testing.T) {
 	secondChunk := provider.ChatChunk{
 		Delta: provider.Message{Role: provider.MessageRoleAssistant, Content: "second"},
 	}
-	if err := consumeModelChunk(sink, 1, output.ChunkSourceAssistant, secondChunk, &response, &message, &streamed, &sawFinal, &firstChunkTime); err != nil {
+	if err := consumeModelChunk(sink, 1, output.ChunkSourceAssistant, secondChunk, &acc, &firstChunkTime); err != nil {
 		t.Fatalf("consumeModelChunk(second content) error = %v", err)
 	}
 	if firstChunkTime.IsZero() {

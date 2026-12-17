@@ -23,3 +23,12 @@ func ActiveNotice(goos string, dockerRestricted bool) string {
 	}
 	return activeNoticeBase + " " + activeNoticeDockerLimit
 }
+
+// ActiveStatusNotice returns the startup notice for a decided sandbox status:
+// ActiveNotice when status is "active", and empty for any other status.
+func ActiveStatusNotice(goos string, dockerRestricted bool, status string) string {
+	if status != "active" {
+		return ""
+	}
+	return ActiveNotice(goos, dockerRestricted)
+}

@@ -991,6 +991,47 @@ func TestMessageConvert_LastAssistantMessage(t *testing.T) {
 	})
 }
 
+func TestMessageConvert_LastAssistantReply(t *testing.T) {
+	tests := []struct {
+		name string
+		msgs []Message
+		want string
+	}{
+		{
+			name: "returns last assistant reply trimmed",
+			msgs: []Message{
+				{Role: MessageRoleUser, Content: "hello"},
+				{Role: MessageRoleAssistant, Content: "  first  "},
+				{Role: MessageRoleTool, Content: "result"},
+				{Role: MessageRoleAssistant, Content: "\n second reply \t"},
+			},
+			want: "second reply",
+		},
+		{
+			name: "empty when no assistant message",
+			msgs: []Message{
+				{Role: MessageRoleUser, Content: "hello"},
+				{Role: MessageRoleTool, Content: "result"},
+			},
+			want: "",
+		},
+		{name: "empty for nil conversation", msgs: nil, want: ""},
+		{name: "empty for empty conversation", msgs: []Message{}, want: ""},
+		{
+			name: "whitespace-only assistant reply trims to empty",
+			msgs: []Message{{Role: MessageRoleAssistant, Content: " \n\t "}},
+			want: "",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := LastAssistantReply(tt.msgs); got != tt.want {
+				t.Errorf("LastAssistantReply() = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
 func TestMessageConvert_AssemblyOptions(t *testing.T) {
 	t.Run("prefers lineage messages over conversation", func(t *testing.T) {
 		lineageMsgs := []Message{

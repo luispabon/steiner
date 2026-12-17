@@ -14,7 +14,7 @@ func TestBuildGrepContentLines_MatchCountExcludesContext(t *testing.T) {
 	tc := &toolCallSegment{
 		tool:     "grep",
 		bodyKind: "grep",
-		preview: output.ToolPreview{
+		toolPreview: output.ToolPreview{
 			Kind:       "grep",
 			OutputMode: "content",
 			Path:       "/tmp",
@@ -70,7 +70,7 @@ func TestBuildGrepContentLines_EmptyPageAtOffset(t *testing.T) {
 			tc := &toolCallSegment{
 				tool:     "grep",
 				bodyKind: "grep",
-				preview: output.ToolPreview{
+				toolPreview: output.ToolPreview{
 					Kind:         "grep",
 					OutputMode:   "content",
 					Path:         "/tmp",
@@ -95,7 +95,7 @@ func TestBuildGrepCountLines_MatchCountSumsFileCounts(t *testing.T) {
 	tc := &toolCallSegment{
 		tool:     "grep",
 		bodyKind: "grep",
-		preview: output.ToolPreview{
+		toolPreview: output.ToolPreview{
 			Kind:       "grep",
 			OutputMode: "count",
 			Path:       "/tmp",

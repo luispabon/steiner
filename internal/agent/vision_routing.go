@@ -55,8 +55,7 @@ func (p *turnProgressor) handleImagesForVision(ctx context.Context, state *RunSt
 	if err := p.routeVisionMessages(ctx, newMessages, originalMessages, vc.SubAgentConfigured(), turn); err != nil {
 		return false, err
 	}
-	state.Lineage = state.Lineage.WithCurrentMessages(newMessages)
-	state.Conversation = state.Lineage.FullMessages()
+	setCurrentMessages(state, newMessages)
 
 	return true, nil
 }

@@ -95,7 +95,6 @@ func TestRunnerResetsTurnTimeoutEachTurn(t *testing.T) {
 	}
 }
 
-//nolint:gocyclo
 func TestRunnerStreamsAssistantChunksBeforeFinalMessage(t *testing.T) {
 	providerStub := &fakeProvider{
 		streamFn: func(_ context.Context, _ provider.ChatRequest) (<-chan provider.ChatChunk, error) {

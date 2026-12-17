@@ -5,14 +5,10 @@ package filelock
 import (
 	"context"
 	"errors"
-	"fmt"
 	"os"
-	"time"
 
 	"golang.org/x/sys/windows"
 )
-
-const retryInterval = 10 * time.Millisecond
 
 type lockFileExFunc func(windows.Handle, uint32, uint32, uint32, uint32, *windows.Overlapped) error
 
@@ -25,32 +21,16 @@ func Acquire(ctx context.Context, path string) (*Lock, error) {
 }
 
 func acquireWindows(ctx context.Context, path string, lockFileEx lockFileExFunc) (*Lock, error) {
-	file, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
-	if err != nil {
-		return nil, fmt.Errorf("open lock file: %w", err)
-	}
+	// One Overlapped value spans the attempts of this call, so the unlock
+	// closure uses the value that acquired the lock.
 	overlapped := &windows.Overlapped{}
-	for {
-		outcome, lockErr := attemptLockWindows(file, overlapped, lockFileEx)
-		switch outcome {
-		case lockAcquired:
-			return &Lock{file: file, unlock: unlockFunc(file, overlapped)}, nil
-		case lockUnavailable:
-			_ = file.Close() // best-effort close when locking is unsupported
-			return unsupportedLock(path, lockErr), nil
-		case lockFailed:
-			_ = file.Close() // best-effort close after lock failure
-			return nil, fmt.Errorf("lock file: %w", lockErr)
+	return acquireWith(ctx, path, func(file *os.File) (lockOutcome, func() error, error) {
+		outcome, err := attemptLockWindows(file, overlapped, lockFileEx)
+		if outcome != lockAcquired {
+			return outcome, nil, err
 		}
-		// ERROR_LOCK_VIOLATION: another handle holds the lock; retry until ctx
-		// says stop.
-		select {
-		case <-ctx.Done():
-			_ = file.Close() // best-effort close after cancellation
-			return nil, fmt.Errorf("wait for lock file: %w", ctx.Err())
-		case <-time.After(retryInterval):
-		}
-	}
+		return outcome, unlockFunc(file, overlapped), nil
+	})
 }
 
 // TryAcquireExisting takes an exclusive LockFileEx lock on the fixed first byte

@@ -80,6 +80,9 @@ func replayPairedToolEnd(conversation []Message, assistantIndex, toolCallCount i
 }
 
 func replaySafeRunState(state RunState) RunState {
+	// This site updates from the prefixed API conversation rather than the
+	// lineage's current messages, so it keeps the parent shape: Conversation is
+	// replaced directly and an empty lineage is seeded with newConversationLineage.
 	conversation := ReplaySafeConversation(state.Conversation)
 	state.Conversation = conversation
 	if state.Lineage.Empty() {

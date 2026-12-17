@@ -20,6 +20,14 @@ func storeAgentSeq(s *Supervisor, value uint64) {
 	s.agentSeq = value
 }
 
+// resetProcessHashForTesting resets the process hash, allowing tests to simulate
+// a new process. This is unexported and only for testing.
+func resetProcessHashForTesting() {
+	processHashMu.Lock()
+	defer processHashMu.Unlock()
+	processHashValue = ""
+}
+
 // TestSupervisorSequenceIsLocal verifies each supervisor epoch mints its own
 // child IDs from child-1, so two runtimes never share a sequence.
 func TestSupervisorSequenceIsLocal(t *testing.T) {
@@ -38,53 +46,51 @@ func TestSupervisorSequenceIsLocal(t *testing.T) {
 	}
 }
 
-func TestResetForNewConversation(t *testing.T) {
-	tests := []struct {
-		name           string
-		sessions       *SessionStore
-		budgets        *AdvisorBudgetStore
-		wantSessionCnt int
-		wantBudgetCnt  int
-	}{
-		{
-			name:           "resets conversation state",
-			sessions:       NewSessionStore(),
-			budgets:        NewAdvisorBudgetStore(),
-			wantSessionCnt: 0,
-			wantBudgetCnt:  0,
-		},
-		{
-			name: "nil safe",
-		},
+// TestReplacementEpochStartsFreshState verifies the conversation-reset
+// contract at the delegation layer. An accepted clear replaces the session's
+// delegation epoch with one built by newDelegationRuntime
+// (cmd/steiner/interactive_session_delegation.go) from NewSupervisor,
+// NewSessionStore and NewAdvisorBudgetStore. The replacement must number
+// children from child-1 and own empty stores, while the retired epoch keeps its
+// state for results still referencing it.
+func TestReplacementEpochStartsFreshState(t *testing.T) {
+	t.Parallel()
+	retiredSupervisor := NewSupervisor(SupervisorOptions{MaxParallel: 1})
+	retiredSessions := NewSessionStore()
+	retiredBudgets := NewAdvisorBudgetStore()
+	if !retiredSessions.Save(&ChildSession{Spec: Spec{AgentID: "child-1"}}) {
+		t.Fatal("retired SessionStore.Save() = false, want true")
+	}
+	retiredBudget := retiredBudgets.StateFor("child-1")
+	if got := retiredSupervisor.ReserveAgentID(SubAgentToolName); got != "child-1" {
+		t.Fatalf("retired supervisor first reserve = %q, want child-1", got)
 	}
 
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			seq := NewSupervisor(SupervisorOptions{MaxParallel: 1})
-			if tt.sessions != nil {
-				if !tt.sessions.Save(&ChildSession{Spec: Spec{AgentID: "child-1"}}) {
-					t.Fatal("SessionStore.Save() = false, want true")
-				}
-			}
-			if tt.budgets != nil {
-				tt.budgets.StateFor("child-1")
-			}
-			if got := seq.ReserveAgentID(SubAgentToolName); got != "child-1" {
-				t.Fatalf("reserve before reset = %q, want child-1", got)
-			}
+	replacementSupervisor := NewSupervisor(SupervisorOptions{MaxParallel: 1})
+	replacementSessions := NewSessionStore()
+	replacementBudgets := NewAdvisorBudgetStore()
 
-			ResetForNewConversation(tt.sessions, tt.budgets)
+	if got := replacementSupervisor.ReserveAgentID(SubAgentToolName); got != "child-1" {
+		t.Errorf("replacement supervisor first reserve = %q, want child-1", got)
+	}
+	if got := replacementSessions.Count(); got != 0 {
+		t.Errorf("replacement SessionStore.Count() = %d, want 0", got)
+	}
+	if got, ok := replacementSessions.Get("child-1"); ok || got != nil {
+		t.Errorf("replacement SessionStore.Get(child-1) = %#v, %t, want nil, false", got, ok)
+	}
+	if got := replacementBudgets.StateFor("child-1"); got == retiredBudget {
+		t.Error("replacement AdvisorBudgetStore reused the retired epoch's budget state")
+	}
 
-			if tt.sessions != nil && tt.sessions.Count() != tt.wantSessionCnt {
-				t.Errorf("SessionStore.Count() = %d, want %d", tt.sessions.Count(), tt.wantSessionCnt)
-			}
-			if tt.budgets != nil && len(tt.budgets.states) != tt.wantBudgetCnt {
-				t.Errorf("AdvisorBudgetStore states = %d, want %d", len(tt.budgets.states), tt.wantBudgetCnt)
-			}
-			if got := seq.ReserveAgentID(SubAgentToolName); got != "child-2" {
-				t.Errorf("reserve after ResetForNewConversation = %q, want child-2 (a reset does not rewind the receiver)", got)
-			}
-		})
+	if got := retiredSupervisor.ReserveAgentID(SubAgentToolName); got != "child-2" {
+		t.Errorf("retired supervisor second reserve = %q, want child-2", got)
+	}
+	if _, ok := retiredSessions.Get("child-1"); !ok {
+		t.Error("replacement dropped the retired epoch's stored session")
+	}
+	if got := retiredBudgets.StateFor("child-1"); got != retiredBudget {
+		t.Error("replacement replaced the retired epoch's budget state")
 	}
 }
 

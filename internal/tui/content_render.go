@@ -369,7 +369,6 @@ func (b *contentBuffer) skipHiddenSegment(index int) bool {
 	return true
 }
 
-//nolint:gocyclo // dispatch-heavy segment renderer
 func (b *contentBuffer) renderSegment(segment contentSegment, width int) string {
 	switch segment.kind {
 	case segmentToolCall:

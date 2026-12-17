@@ -167,7 +167,7 @@ func (c *claudeSubControl) terminate(cause error) {
 		err = c.conn.Err()
 	}
 	if err == nil {
-		err = errors.New("claude CLI connection closed")
+		err = errClaudeSubConnClosed
 	}
 	c.closeErr = err
 	for id, ch := range c.pending {

@@ -5,16 +5,10 @@ package filelock
 import (
 	"context"
 	"errors"
-	"fmt"
 	"os"
-	"time"
 
 	"golang.org/x/sys/unix"
 )
-
-// retryInterval is the pause between non-blocking flock attempts while another
-// process holds the lock.
-const retryInterval = 10 * time.Millisecond
 
 // flockFunc is the flock primitive, replaced in tests to exercise filesystems
 // that report locking as unsupported.
@@ -36,30 +30,10 @@ func Acquire(ctx context.Context, path string) (*Lock, error) {
 }
 
 func acquire(ctx context.Context, path string, flock flockFunc) (*Lock, error) {
-	file, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
-	if err != nil {
-		return nil, fmt.Errorf("open lock file: %w", err)
-	}
-	for {
-		outcome, lockErr := attemptLock(file, flock)
-		switch outcome {
-		case lockAcquired:
-			return &Lock{file: file}, nil
-		case lockUnavailable:
-			_ = file.Close() // best-effort: the lock is unavailable either way
-			return unsupportedLock(path, lockErr), nil
-		case lockFailed:
-			_ = file.Close() // best-effort close on lock failure
-			return nil, fmt.Errorf("lock file: %w", lockErr)
-		}
-		// Another process holds the lock; retry until ctx says stop.
-		select {
-		case <-ctx.Done():
-			_ = file.Close() // best-effort close on lock failure
-			return nil, fmt.Errorf("wait for lock file: %w", ctx.Err())
-		case <-time.After(retryInterval):
-		}
-	}
+	return acquireWith(ctx, path, func(file *os.File) (lockOutcome, func() error, error) {
+		outcome, err := attemptLock(file, flock)
+		return outcome, nil, err
+	})
 }
 
 // TryAcquireExisting takes an exclusive advisory lock on path only when the
@@ -83,16 +57,31 @@ func tryAcquireExisting(path string, flock flockFunc) (*Lock, error) {
 	})
 }
 
+// FlockClassify reports whether a flock error means another process holds the
+// lock (busy) or that the platform or filesystem cannot lock at all
+// (unavailable). Any other error is neither.
+func FlockClassify(err error) (busy, unavailable bool) {
+	switch {
+	case errors.Is(err, unix.EWOULDBLOCK), errors.Is(err, unix.EAGAIN):
+		return true, false
+	case errors.Is(err, unix.ENOLCK), errors.Is(err, unix.ENOTSUP), errors.Is(err, unix.EOPNOTSUPP):
+		return false, true
+	}
+	return false, false
+}
+
 // attemptLock makes one exclusive non-blocking flock attempt on file and
 // classifies the result.
 func attemptLock(file *os.File, flock flockFunc) (lockOutcome, error) {
 	err := flock(int(file.Fd()), unix.LOCK_EX|unix.LOCK_NB)
-	switch {
-	case err == nil:
+	if err == nil {
 		return lockAcquired, nil
-	case errors.Is(err, unix.EWOULDBLOCK), errors.Is(err, unix.EAGAIN):
+	}
+	busy, unavailable := FlockClassify(err)
+	switch {
+	case busy:
 		return lockBusy, nil
-	case errors.Is(err, unix.ENOLCK), errors.Is(err, unix.ENOTSUP), errors.Is(err, unix.EOPNOTSUPP):
+	case unavailable:
 		return lockUnavailable, err
 	}
 	return lockFailed, err

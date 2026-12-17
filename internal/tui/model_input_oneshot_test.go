@@ -104,7 +104,7 @@ func TestLaunchOneshotHistoryCanRecallAndResume(t *testing.T) {
 	}
 	eventsMu.Unlock()
 	m = updateModel(t, m, tea.KeyPressMsg{Code: tea.KeyUp})
-	recalled := parseInput(m.input.Value())
+	recalled := parseInputWithSkills(m.input.Value(), nil, nil)
 	if recalled.launchOneshotTask != "build the thing" {
 		t.Fatalf("Up recalled %q, parsed task = %q, want relaunchable task", m.input.Value(), recalled.launchOneshotTask)
 	}

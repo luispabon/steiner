@@ -85,6 +85,47 @@ func TestLoadReturnsDefaultsOnBadYAML(t *testing.T) {
 	}
 }
 
+func TestLoadReturnsDefaultsOnReadError(t *testing.T) {
+	dir := t.TempDir()
+	setUserHome(t, dir)
+	prefsPath := filepath.Join(dir, ".config", "steiner", "prefs.yaml")
+	if err := os.MkdirAll(prefsPath, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	// A non-empty directory makes the read fail on every platform.
+	if err := os.WriteFile(filepath.Join(prefsPath, "dummy"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	p, err := Load()
+	if err == nil {
+		t.Fatal("Load() expected error when prefs.yaml is a directory")
+	}
+	if os.IsNotExist(err) {
+		t.Fatalf("Load() error = %v, want a non-NotExist read error", err)
+	}
+	if p != DefaultPrefs() {
+		t.Fatalf("Load() = %#v, want %#v on read error", p, DefaultPrefs())
+	}
+}
+
+func TestLoadReturnsDefaultsWhenConfigPathFails(t *testing.T) {
+	old := userHomeDir
+	userHomeDir = func() (string, error) { return "", errors.New("home unavailable") }
+	t.Cleanup(func() {
+		userHomeDir = old
+	})
+	p, err := Load()
+	if err == nil {
+		t.Fatal("Load() expected error when configPath fails")
+	}
+	if !strings.Contains(err.Error(), "home unavailable") {
+		t.Fatalf("Load() error = %v, want the userHomeDir failure", err)
+	}
+	if p != DefaultPrefs() {
+		t.Fatalf("Load() = %#v, want %#v when configPath fails", p, DefaultPrefs())
+	}
+}
+
 func TestSaveLoadRoundTrip(t *testing.T) {
 	dir := t.TempDir()
 	setUserHome(t, dir)

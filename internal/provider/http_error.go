@@ -96,7 +96,7 @@ func isRetryableTransportError(ctx context.Context, err error) bool {
 	if errors.Is(err, io.ErrUnexpectedEOF) {
 		return true
 	}
-	if retryableTransportErrorText(err) {
+	if transportErrorTextMatch(err) {
 		return true
 	}
 	var netErr net.Error
@@ -119,7 +119,7 @@ func isRetryableTransportError(ctx context.Context, err error) bool {
 	return false
 }
 
-func retryAfterDelay(header http.Header, max time.Duration) (time.Duration, bool) {
+func retryAfterDelay(header http.Header, limit time.Duration) (time.Duration, bool) {
 	if header == nil {
 		return 0, false
 	}
@@ -135,8 +135,8 @@ func retryAfterDelay(header http.Header, max time.Duration) (time.Duration, bool
 		if delay <= 0 {
 			return 0, false
 		}
-		if max > 0 && delay > max {
-			delay = max
+		if limit > 0 && delay > limit {
+			delay = limit
 		}
 		return delay, true
 	}
@@ -148,8 +148,8 @@ func retryAfterDelay(header http.Header, max time.Duration) (time.Duration, bool
 	if delay <= 0 {
 		return 0, false
 	}
-	if max > 0 && delay > max {
-		delay = max
+	if limit > 0 && delay > limit {
+		delay = limit
 	}
 	return delay, true
 }
@@ -192,7 +192,10 @@ func IsRateLimitError(err error) bool {
 	return httpErr.StatusCode == http.StatusTooManyRequests
 }
 
-func retryableTransportErrorText(err error) bool {
+// transportErrorTextMatch reports whether err's message names a transport
+// reset or an HTTP/2 stream failure. It is the shared text list behind both
+// the retry classifier and the connection-reset error class.
+func transportErrorTextMatch(err error) bool {
 	if err == nil {
 		return false
 	}

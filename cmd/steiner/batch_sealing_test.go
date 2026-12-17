@@ -54,19 +54,13 @@ func TestEveryModeSealsItsOwnScopeAndNoOther(t *testing.T) {
 			}
 		}},
 		{"oneshot phase", func(t *testing.T, runner cliRunner, scope string) {
-			rec := &driverRunRecord{}
-			host := phaseDriverHost{
-				run:        runner.driverRun(nil, scope, rec),
-				record:     rec,
-				background: runner.runtime.delegationSupervisor,
-				shutdown:   func(context.Context, delegation.CancelCause) {},
-			}
+			host := cliPhaseHost(runner.runtime.delegationSupervisor, runner.driverRun(nil, scope, nil))
 			in := oneshot.PhaseRunInput{
 				Conversation: user,
 				Session:      oneshot.PhaseSession{ID: "phase", Save: func(context.Context, agent.DriverSnapshot) error { return nil }},
 			}
-			if _, err := runPhaseOnDriver(context.Background(), in, host); err != nil {
-				t.Fatalf("runPhaseOnDriver: %v", err)
+			if _, err := interactive.RunPhaseOnDriver(context.Background(), in, host); err != nil {
+				t.Fatalf("RunPhaseOnDriver: %v", err)
 			}
 		}},
 	}

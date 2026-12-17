@@ -138,6 +138,8 @@ func withPendingImageDelivery(m Message, pending *PendingImageDelivery) Message 
 var imageRecoverySequence atomic.Uint64
 var imageRecoveryNonce = func() string {
 	var data [8]byte
+	// Since Go 1.24 crypto/rand.Read never returns an error; it crashes the
+	// program if the system entropy source fails, so ignoring it is safe.
 	_, _ = rand.Read(data[:])
 	return hex.EncodeToString(data[:])
 }()

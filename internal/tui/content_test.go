@@ -235,7 +235,13 @@ func TestAppendEventSuppressesTransportOverrideProviderDiagnostic(t *testing.T) 
 		streamBuffer: "assistant chunk in progress",
 	}
 
-	buffer.AppendEvent(output.NewTransportDiagnosticEvent("model-a", "configured", "effective", "fallback", "override selected"))
+	buffer.AppendEvent(output.NewTransportDiagnosticEvent(output.TransportDiagnosticParams{
+		Model:          "model-a",
+		ConfiguredType: "configured",
+		EffectiveType:  "effective",
+		MetadataSource: "fallback",
+		Reason:         "override selected",
+	}))
 
 	if len(buffer.segments) != 0 {
 		t.Fatalf("segments count = %d, want 0 for suppressible transport diagnostic", len(buffer.segments))
@@ -1287,7 +1293,14 @@ func TestAppendEventContextDiagnosticsAreVisible(t *testing.T) {
 		CompactionCount: 2,
 		RestartGuidance: "restart soon in a fresh session; repeated compaction is making retention fragile",
 	}))
-	buffer.AppendEvent(output.NewContextSessionHealthEvent("conversation", 2, 2, "warning", "fragile", "restart soon in a fresh session; repeated compaction is making retention fragile"))
+	buffer.AppendEvent(output.NewContextSessionHealthEvent(output.ContextSessionHealthParams{
+		Scope:           "conversation",
+		Turn:            2,
+		CompactionCount: 2,
+		Severity:        "warning",
+		SessionState:    "fragile",
+		RestartGuidance: "restart soon in a fresh session; repeated compaction is making retention fragile",
+	}))
 
 	// session_health events no longer produce content buffer segments; they only
 	// update the status context fragment.
@@ -2042,13 +2055,13 @@ func TestAppendEventBuildsFallbackPreviewFromRetainedArgs(t *testing.T) {
 		t.Fatalf("tool segments = %#v, want one populated tool segment", buffer.segments)
 	}
 	seg := buffer.segments[0].toolData
-	if got, want := seg.preview.Kind, output.ToolPreviewKindReadFile; got != want {
+	if got, want := seg.toolPreview.Kind, output.ToolPreviewKindReadFile; got != want {
 		t.Fatalf("preview kind = %q, want %q", got, want)
 	}
 	if got, want := seg.bodyKind, "file"; got != want {
 		t.Fatalf("bodyKind = %q, want %q", got, want)
 	}
-	if got, want := seg.preview.Path, "main.go"; got != want {
+	if got, want := seg.toolPreview.Path, "main.go"; got != want {
 		t.Fatalf("preview path = %q, want %q", got, want)
 	}
 }
@@ -2470,7 +2483,7 @@ func TestRenderToolPreviewUsesStructuredFilePreview(t *testing.T) {
 				args:      "notes.md",
 				bodyKind:  "file",
 				collapsed: false,
-				preview: output.ToolPreview{
+				toolPreview: output.ToolPreview{
 					Kind:     output.ToolPreviewKindReadFile,
 					Path:     "notes.md",
 					Contents: "hello\nworld\n",
@@ -2714,7 +2727,7 @@ func TestRenderReadFilePreviewIncludesLanguageInCaption(t *testing.T) {
 				args:      "POEM.md",
 				bodyKind:  "file",
 				collapsed: false,
-				preview: output.ToolPreview{
+				toolPreview: output.ToolPreview{
 					Kind:     output.ToolPreviewKindReadFile,
 					Path:     "POEM.md",
 					Language: "markdown",
@@ -2826,7 +2839,7 @@ func TestRenderToolPreviewTruncatesLongFileBodies(t *testing.T) {
 				args:      "notes.txt",
 				bodyKind:  "file",
 				collapsed: false,
-				preview: output.ToolPreview{
+				toolPreview: output.ToolPreview{
 					Kind:     output.ToolPreviewKindReadFile,
 					Path:     "notes.txt",
 					Contents: body.String(),
@@ -2890,11 +2903,11 @@ func TestRenderToolPreviewUsesStructuredListViews(t *testing.T) {
 				{
 					kind: segmentToolCall,
 					toolData: &toolCallSegment{
-						tool:      tt.tool,
-						args:      tt.args,
-						bodyKind:  tt.kind,
-						collapsed: false,
-						preview:   tt.preview,
+						tool:        tt.tool,
+						args:        tt.args,
+						bodyKind:    tt.kind,
+						collapsed:   false,
+						toolPreview: tt.preview,
 					},
 				},
 			}
@@ -2973,11 +2986,11 @@ func TestRenderToolPreviewUsesStructuredGrepViews(t *testing.T) {
 				{
 					kind: segmentToolCall,
 					toolData: &toolCallSegment{
-						tool:      "grep",
-						args:      "needle",
-						bodyKind:  tt.kind,
-						collapsed: false,
-						preview:   tt.preview,
+						tool:        "grep",
+						args:        "needle",
+						bodyKind:    tt.kind,
+						collapsed:   false,
+						toolPreview: tt.preview,
 					},
 				},
 			}
@@ -3034,11 +3047,11 @@ func TestRenderToolPreviewUsesStructuredBashView(t *testing.T) {
 				{
 					kind: segmentToolCall,
 					toolData: &toolCallSegment{
-						tool:      "bash",
-						args:      tt.preview.Command,
-						bodyKind:  "bash",
-						collapsed: false,
-						preview:   tt.preview,
+						tool:        "bash",
+						args:        tt.preview.Command,
+						bodyKind:    "bash",
+						collapsed:   false,
+						toolPreview: tt.preview,
 					},
 				},
 			}
@@ -3292,7 +3305,7 @@ func TestBuildMutateLinesRendersOperations(t *testing.T) {
 	tc := &toolCallSegment{
 		tool:     "mutate",
 		bodyKind: "mutate",
-		preview: output.ToolPreview{
+		toolPreview: output.ToolPreview{
 			Kind:         output.ToolPreviewKindMutate,
 			HunksApplied: 3,
 			HunksFailed:  1,
@@ -3373,7 +3386,7 @@ func TestBuildMutateLinesFallsBackToPlainWhenEmptyOperations(t *testing.T) {
 		tool:     "mutate",
 		body:     `{"message":"ok"}`,
 		bodyKind: "mutate",
-		preview: output.ToolPreview{
+		toolPreview: output.ToolPreview{
 			Kind:             output.ToolPreviewKindMutate,
 			MutateOperations: nil,
 		},
@@ -3395,7 +3408,7 @@ func TestBuildMutateLinesWriteShowsModifiedBadge(t *testing.T) {
 	tc := &toolCallSegment{
 		tool:     "mutate",
 		bodyKind: "mutate",
-		preview: output.ToolPreview{
+		toolPreview: output.ToolPreview{
 			Kind: output.ToolPreviewKindMutate,
 			MutateOperations: []output.ToolPreviewMutateOperation{
 				{Type: "write", Path: "file.go", Content: "package foo\n"},
@@ -3583,8 +3596,8 @@ func TestApprovalRequestedTargetsGroupedToolCall(t *testing.T) {
 	if !group.entries[1].approvalPending {
 		t.Fatal("second mutate entry missing approvalPending")
 	}
-	if group.entries[1].approvalMode != "prompt" {
-		t.Errorf("approvalMode = %q, want %q", group.entries[1].approvalMode, "prompt")
+	if group.entries[1].mode != "prompt" {
+		t.Errorf("approval mode = %q, want %q", group.entries[1].mode, "prompt")
 	}
 	if group.entries[1].collapsed {
 		t.Error("approved entry should be uncollapsed")
@@ -3612,7 +3625,7 @@ func TestApprovalDecisionTargetsGroupedToolCall(t *testing.T) {
 			tool: "mutate",
 			entries: []*toolCallSegment{
 				{tool: "mutate", meta: "✓"},
-				{tool: "mutate", approvalPending: true, approvalIdentity: "approval-group"},
+				{tool: "mutate", approvalPending: true, approvalRequest: approvalRequest{identity: "approval-group"}},
 			},
 		},
 	})
@@ -3652,10 +3665,12 @@ func TestRenderToolApprovalBlockMCPShowsServerToolAndSessionButton(t *testing.T)
 			tool:            "mcp__fixture__echo",
 			collapsed:       false,
 			approvalPending: true,
-			approvalKind:    "mcp",
-			approvalServer:  "fixture",
-			approvalMCPTool: "echo",
-			approvalPreview: `{"message":"hi"}`,
+			approvalRequest: approvalRequest{
+				kind:        "mcp",
+				server:      "fixture",
+				mcpToolName: "echo",
+				preview:     `{"message":"hi"}`,
+			},
 		},
 	})
 

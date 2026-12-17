@@ -38,9 +38,9 @@ func readJSONLLines(t *testing.T, path string) []toolCallTraceLine {
 func TestToolCallTraceWriter_RecordsStartedFinishedPairs(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
-	w := newToolCallTraceWriter(dir, "agent-1", "")
+	w := newToolCallTraceWriterInEpoch(dir, "agent-1", "", "")
 	if w == nil {
-		t.Fatal("newToolCallTraceWriter returned nil")
+		t.Fatal("newToolCallTraceWriterInEpoch returned nil")
 	}
 	defer w.close()
 
@@ -99,7 +99,7 @@ func TestToolCallTraceWriter_RecordsStartedFinishedPairs(t *testing.T) {
 func TestToolCallTraceWriter_DurationMsFromEventTimestamps(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
-	w := newToolCallTraceWriter(dir, "agent-duration", "")
+	w := newToolCallTraceWriterInEpoch(dir, "agent-duration", "", "")
 	defer w.close()
 
 	sink := withToolCallTrace(nil, w)
@@ -147,7 +147,7 @@ func TestToolCallTraceWriter_MutateFailClassTaxonomy(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			dir := t.TempDir()
-			w := newToolCallTraceWriter(dir, "agent-mutate", "")
+			w := newToolCallTraceWriterInEpoch(dir, "agent-mutate", "", "")
 			defer w.close()
 
 			sink := withToolCallTrace(nil, w)
@@ -169,7 +169,7 @@ func TestToolCallTraceWriter_MutateFailClassTaxonomy(t *testing.T) {
 func TestToolCallTraceWriter_NonMutateFailureHasNoFailClass(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
-	w := newToolCallTraceWriter(dir, "agent-read", "")
+	w := newToolCallTraceWriterInEpoch(dir, "agent-read", "", "")
 	defer w.close()
 
 	sink := withToolCallTrace(nil, w)
@@ -189,7 +189,7 @@ func TestToolCallTraceWriter_NonMutateFailureHasNoFailClass(t *testing.T) {
 func TestToolCallTraceWriter_ForwardsToInnerSink(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
-	w := newToolCallTraceWriter(dir, "agent-forward", "")
+	w := newToolCallTraceWriterInEpoch(dir, "agent-forward", "", "")
 	defer w.close()
 
 	var received []output.Event
@@ -215,10 +215,10 @@ func TestWithToolCallTrace_NilWriterReturnsInnerUnchanged(t *testing.T) {
 
 func TestNewToolCallTraceWriter_EmptyWorkDirOrAgentID(t *testing.T) {
 	t.Parallel()
-	if w := newToolCallTraceWriter("", "agent-1", ""); w != nil {
+	if w := newToolCallTraceWriterInEpoch("", "agent-1", "", ""); w != nil {
 		t.Error("expected nil writer for empty workDir")
 	}
-	if w := newToolCallTraceWriter(t.TempDir(), "", ""); w != nil {
+	if w := newToolCallTraceWriterInEpoch(t.TempDir(), "", "", ""); w != nil {
 		t.Error("expected nil writer for empty agentID")
 	}
 }
@@ -477,9 +477,9 @@ func TestNewToolCallTraceWriter_WithSessionID(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
 	sessionID := "test-sess-123"
-	w := newToolCallTraceWriter(dir, "agent-with-session", sessionID)
+	w := newToolCallTraceWriterInEpoch(dir, "agent-with-session", sessionID, "")
 	if w == nil {
-		t.Fatal("newToolCallTraceWriter returned nil")
+		t.Fatal("newToolCallTraceWriterInEpoch returned nil")
 	}
 	defer w.close()
 

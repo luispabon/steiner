@@ -2,6 +2,7 @@ package builtin
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -109,7 +110,6 @@ func fetchURLPerCallClient(client *http.Client) *http.Client {
 }
 
 // NewFetchURLTool creates a ToolDef for the fetch_url tool.
-// nolint:gocyclo // handler closure complexity is unavoidable with multi-branch content-type routing and image extension fallback
 func NewFetchURLTool(env Env) tool.ToolDef {
 	client := newFetchURLClient(env)
 	return tool.ToolDef{
@@ -117,110 +117,108 @@ func NewFetchURLTool(env Env) tool.ToolDef {
 		ParallelSafe:    true,
 		Description:     "Fetch a URL and return its content. Supports HTML (main content extracted and converted to markdown, falling back to the full document if extraction finds nothing), text formats (JSON, YAML, plain text, CSV, etc.), and images (png, jpeg, gif, webp). Images are always saved to .steiner/tmp/fetched; use the read tool with the returned file path to inspect them. Large responses are saved to disk in full — use the read tool to paginate; the only ceiling is the max_size download/save limit.",
 		ParameterSchema: FetchURLSchema(),
-		Handler: func(ctx context.Context, input map[string]any) (any, error) {
-			in, err := decodeInput[FetchURLInput](input)
-			if err != nil {
-				return nil, fmt.Errorf("fetch_url: %w", err)
-			}
-
-			if in.URL == "" {
-				return nil, fmt.Errorf("fetch_url: invalid url: %w", fmt.Errorf("empty url"))
-			}
-
-			parsedURL, err := url.Parse(in.URL)
-			if err != nil {
-				return nil, fmt.Errorf("fetch_url: invalid url: %w", err)
-			}
-
-			if parsedURL.Scheme == "" || (parsedURL.Scheme != "http" && parsedURL.Scheme != "https") {
-				return nil, fmt.Errorf("fetch_url: invalid url: %w", fmt.Errorf("missing or invalid scheme"))
-			}
-
-			normalizeFetchURL(&in)
-
-			httpClient := fetchURLPerCallClient(client)
-
-			// Peek at Content-Type via HEAD to decide how to handle the response.
-			contentType := ""
-			headReq, headErr := http.NewRequestWithContext(ctx, http.MethodHead, in.URL, nil)
-			if headErr == nil {
-				headReq.Header.Set("User-Agent", fetchUserAgent)
-				headResp, doErr := httpClient.Do(headReq)
-				if doErr == nil {
-					contentType = headResp.Header.Get("Content-Type")
-					_ = headResp.Body.Close()
+		Handler: typedHandler(typedHandlerOptions[FetchURLInput]{
+			name: "fetch_url",
+			run: func(ctx context.Context, in FetchURLInput) (any, error) {
+				if in.URL == "" {
+					return nil, fmt.Errorf("fetch_url: invalid url: %w", errors.New("empty url"))
 				}
-				// On HEAD failure, fall through to wonton/fetch.
-			}
 
-			// Decide how to handle based on Content-Type. The same decision
-			// is reused by handleFetchError's unexpected-content-type
-			// recovery path, so the two cannot drift apart.
-			if result, handled, resErr := routeByContentType(ctx, httpClient, in, env.WorkDir, contentType); handled {
-				return result, resErr
-			}
-
-			fetcher := fetch.NewHTTPFetcher(fetch.HTTPFetcherOptions{
-				Client:      httpClient,
-				Timeout:     15 * time.Second,
-				MaxBodySize: int64(in.MaxSize),
-			})
-
-			// raw_html is requested on every HTML fetch, not just ones that
-			// end up needing the fallback below, so the fallback can
-			// reprocess it locally instead of re-fetching. That retains a
-			// copy of the raw body (up to MaxBodySize) on the response for
-			// the duration of this handler on every HTML fetch, not only
-			// the rare fallback case.
-			req := &fetch.Request{
-				URL:             in.URL,
-				Formats:         []string{"markdown", "raw_html"},
-				ExcludeTags:     toolkit.DefaultFetchExcludeTags,
-				OnlyMainContent: true,
-				Headers:         map[string]string{"User-Agent": fetchUserAgent},
-			}
-
-			resp, err := fetcher.Fetch(ctx, req)
-			if err != nil {
-				return handleFetchError(ctx, httpClient, in, env.WorkDir, err)
-			}
-
-			fallbackMessage := ""
-			if resp.StatusCode == 200 && resp.RawHTML != "" && utf8.RuneCountInString(resp.Markdown) < mainContentFallbackMinRunes {
-				rawHTML := resp.RawHTML
-				fullReq := &fetch.Request{
-					URL:         in.URL,
-					Formats:     []string{"markdown"},
-					ExcludeTags: toolkit.DefaultFetchExcludeTags,
-					Headers:     map[string]string{"User-Agent": fetchUserAgent},
+				parsedURL, err := url.Parse(in.URL)
+				if err != nil {
+					return nil, fmt.Errorf("fetch_url: invalid url: %w", err)
 				}
-				// ProcessRequest's only failure mode is HTML parse failure,
-				// which isn't expected from a body wonton itself already
-				// parsed once inside Fetch. The error is still returned, so
-				// it is handled rather than discarded: on a surprise
-				// failure, keep the original near-empty main-content result
-				// rather than erroring the whole call.
-				if fullResp, fullErr := fetch.ProcessRequest(fullReq, rawHTML); fullErr == nil {
-					// ProcessRequest only processes HTML; it doesn't set
-					// URL/StatusCode/Headers the way Fetch does, so those
-					// must be carried over from the original response or
-					// buildHTMLResult reads a zero-value StatusCode and
-					// takes the non-200 error branch.
-					fullResp.URL = resp.URL
-					fullResp.StatusCode = resp.StatusCode
-					fullResp.Headers = resp.Headers
-					resp = fullResp
-					fallbackMessage = mainContentFallbackMessage
+
+				if parsedURL.Scheme == "" || (parsedURL.Scheme != "http" && parsedURL.Scheme != "https") {
+					return nil, fmt.Errorf("fetch_url: invalid url: %w", errors.New("missing or invalid scheme"))
 				}
-			}
 
-			// Nothing downstream reads RawHTML; drop it before the
-			// content/truncation copies buildHTMLResult makes so its peak
-			// memory doesn't overlap with the raw body's.
-			resp.RawHTML = ""
+				normalizeFetchURL(&in)
 
-			return buildHTMLResult(in.URL, resp, env.WorkDir, in.MaxSize, fallbackMessage)
-		},
+				httpClient := fetchURLPerCallClient(client)
+
+				// Peek at Content-Type via HEAD to decide how to handle the response.
+				contentType := ""
+				headReq, headErr := http.NewRequestWithContext(ctx, http.MethodHead, in.URL, nil)
+				if headErr == nil {
+					headReq.Header.Set("User-Agent", fetchUserAgent)
+					headResp, doErr := httpClient.Do(headReq)
+					if doErr == nil {
+						contentType = headResp.Header.Get("Content-Type")
+						_ = headResp.Body.Close()
+					}
+					// On HEAD failure, fall through to wonton/fetch.
+				}
+
+				// Decide how to handle based on Content-Type. The same decision
+				// is reused by handleFetchError's unexpected-content-type
+				// recovery path, so the two cannot drift apart.
+				if result, handled, resErr := routeByContentType(ctx, httpClient, in, env.WorkDir, contentType); handled {
+					return result, resErr
+				}
+
+				fetcher := fetch.NewHTTPFetcher(fetch.HTTPFetcherOptions{
+					Client:      httpClient,
+					Timeout:     15 * time.Second,
+					MaxBodySize: int64(in.MaxSize),
+				})
+
+				// raw_html is requested on every HTML fetch, not just ones that
+				// end up needing the fallback below, so the fallback can
+				// reprocess it locally instead of re-fetching. That retains a
+				// copy of the raw body (up to MaxBodySize) on the response for
+				// the duration of this handler on every HTML fetch, not only
+				// the rare fallback case.
+				req := &fetch.Request{
+					URL:             in.URL,
+					Formats:         []string{"markdown", "raw_html"},
+					ExcludeTags:     toolkit.DefaultFetchExcludeTags,
+					OnlyMainContent: true,
+					Headers:         map[string]string{"User-Agent": fetchUserAgent},
+				}
+
+				resp, err := fetcher.Fetch(ctx, req)
+				if err != nil {
+					return handleFetchError(ctx, httpClient, in, env.WorkDir, err)
+				}
+
+				fallbackMessage := ""
+				if resp.StatusCode == 200 && resp.RawHTML != "" && utf8.RuneCountInString(resp.Markdown) < mainContentFallbackMinRunes {
+					rawHTML := resp.RawHTML
+					fullReq := &fetch.Request{
+						URL:         in.URL,
+						Formats:     []string{"markdown"},
+						ExcludeTags: toolkit.DefaultFetchExcludeTags,
+						Headers:     map[string]string{"User-Agent": fetchUserAgent},
+					}
+					// ProcessRequest's only failure mode is HTML parse failure,
+					// which isn't expected from a body wonton itself already
+					// parsed once inside Fetch. The error is still returned, so
+					// it is handled rather than discarded: on a surprise
+					// failure, keep the original near-empty main-content result
+					// rather than erroring the whole call.
+					if fullResp, fullErr := fetch.ProcessRequest(fullReq, rawHTML); fullErr == nil {
+						// ProcessRequest only processes HTML; it doesn't set
+						// URL/StatusCode/Headers the way Fetch does, so those
+						// must be carried over from the original response or
+						// buildHTMLResult reads a zero-value StatusCode and
+						// takes the non-200 error branch.
+						fullResp.URL = resp.URL
+						fullResp.StatusCode = resp.StatusCode
+						fullResp.Headers = resp.Headers
+						resp = fullResp
+						fallbackMessage = mainContentFallbackMessage
+					}
+				}
+
+				// Nothing downstream reads RawHTML; drop it before the
+				// content/truncation copies buildHTMLResult makes so its peak
+				// memory doesn't overlap with the raw body's.
+				resp.RawHTML = ""
+
+				return buildHTMLResult(in.URL, resp, env.WorkDir, in.MaxSize, fallbackMessage)
+			},
+		}),
 	}
 }
 

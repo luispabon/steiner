@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -10,6 +11,7 @@ import (
 	"charm.land/lipgloss/v2"
 	"github.com/spf13/cobra"
 
+	"github.com/luispabon/steiner/internal/tui"
 	"github.com/luispabon/steiner/internal/tui/theme"
 	"github.com/luispabon/steiner/internal/update"
 )
@@ -66,21 +68,21 @@ func resolveUpdateTarget(cmd *cobra.Command, devFlag bool, args []string) (targe
 	}
 
 	if targetVersion != "" && requestedChannel == "dev" {
-		return "", "", fmt.Errorf("--dev and a target version cannot be used together")
+		return "", "", errors.New("--dev and a target version cannot be used together")
 	}
 
 	return targetVersion, requestedChannel, nil
 }
 
 func runUpdateCheck(cmd *cobra.Command, requestedChannel, targetVersion, token string) (bool, error) {
-	sp := NewSpinner(cmd.OutOrStdout(), "checking version")
+	sp := tui.NewCLISpinner(cmd.OutOrStdout(), "checking version", accentColor())
 	sp.Start()
 	latestVer, needsUpdate, err := checkFunc(cmd.Context(), version, "luispabon", "steiner", token, requestedChannel, targetVersion)
 	sp.Clear()
 
 	if err != nil {
 		// best-effort: terminal write
-		_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "  %s %s\n", crossMark(), err.Error())
+		_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "  %s %s\n", theme.CrossMark(), err.Error())
 		return false, err
 	}
 
@@ -88,13 +90,13 @@ func runUpdateCheck(cmd *cobra.Command, requestedChannel, targetVersion, token s
 	printVersionLine(cmd.OutOrStdout(), "Latest:", displayVersion(latestVer))
 
 	if !needsUpdate {
-		_, _ = fmt.Fprintln(cmd.OutOrStdout(), "  "+checkMark()+" Up to date")
+		_, _ = fmt.Fprintln(cmd.OutOrStdout(), "  "+theme.CheckMark()+" Up to date")
 	}
 	return needsUpdate, nil
 }
 
 func runUpdateApply(cmd *cobra.Command, requestedChannel, targetVersion, token string) error {
-	sp := NewSpinner(cmd.OutOrStdout(), "updating...")
+	sp := tui.NewCLISpinner(cmd.OutOrStdout(), "updating...", accentColor())
 	sp.Start()
 	_, err := applyFunc(cmd.Context(), version, "luispabon", "steiner", token, requestedChannel, targetVersion)
 	if err != nil {

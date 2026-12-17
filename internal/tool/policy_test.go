@@ -418,16 +418,17 @@ func TestPolicy_EnsureAllowed_EmptyPath(t *testing.T) {
 	}
 }
 
-func TestPolicy_PreviewToolInput_Read(t *testing.T) {
+func TestPolicy_ValidateToolInput_ReadPreview(t *testing.T) {
 	root := t.TempDir()
 	policy := NewPathPolicy(root, config.PathsConfig{ProjectRootOnly: true})
 
-	preview, err := policy.previewToolInput("read", map[string]any{
+	normalized, err := policy.ValidateToolInput("read", map[string]any{
 		"path": "subdir/file.txt",
 	})
 	if err != nil {
-		t.Fatalf("previewToolInput(read) error = %v", err)
+		t.Fatalf("ValidateToolInput(read) error = %v", err)
 	}
+	preview := buildApprovalPreview("read", normalized, policy)
 	if got, want := preview.Tool, "read"; got != want {
 		t.Fatalf("Tool = %q, want %q", got, want)
 	}
@@ -442,17 +443,18 @@ func TestPolicy_PreviewToolInput_Read(t *testing.T) {
 	}
 }
 
-func TestPolicy_PreviewToolInput_Bash(t *testing.T) {
+func TestPolicy_ValidateToolInput_BashPreview(t *testing.T) {
 	root := t.TempDir()
 	policy := NewPathPolicy(root, config.PathsConfig{ProjectRootOnly: true})
 
-	preview, err := policy.previewToolInput("bash", map[string]any{
+	normalized, err := policy.ValidateToolInput("bash", map[string]any{
 		"command": "echo hello",
 		"cwd":     "subdir",
 	})
 	if err != nil {
-		t.Fatalf("previewToolInput(bash) error = %v", err)
+		t.Fatalf("ValidateToolInput(bash) error = %v", err)
 	}
+	preview := buildApprovalPreview("bash", normalized, policy)
 	if got, want := preview.Tool, "bash"; got != want {
 		t.Fatalf("Tool = %q, want %q", got, want)
 	}
@@ -473,16 +475,17 @@ func TestPolicy_PreviewToolInput_Bash(t *testing.T) {
 	}
 }
 
-func TestPolicy_PreviewToolInput_ReadAllowsOutsideRoot(t *testing.T) {
+func TestPolicy_ValidateToolInput_ReadAllowsOutsideRootPreview(t *testing.T) {
 	policy := NewPathPolicy(t.TempDir(), config.PathsConfig{ProjectRootOnly: true})
 
 	outside := policyVolumePath(t, "passwd")
-	preview, err := policy.previewToolInput("read", map[string]any{
+	normalized, err := policy.ValidateToolInput("read", map[string]any{
 		"path": outside,
 	})
 	if err != nil {
-		t.Fatalf("previewToolInput(read, %q) error = %v, want nil", outside, err)
+		t.Fatalf("ValidateToolInput(read, %q) error = %v, want nil", outside, err)
 	}
+	preview := buildApprovalPreview("read", normalized, policy)
 	if preview.Tool != "read" {
 		t.Fatalf("Tool = %q, want 'read'", preview.Tool)
 	}

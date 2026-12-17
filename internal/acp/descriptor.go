@@ -6,8 +6,6 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"os"
-	"path/filepath"
 	"strings"
 	"sync"
 
@@ -168,60 +166,23 @@ func sessionConfigTrust(inspection config.ProjectInspection, processWide bool) c
 }
 
 func canonicalSessionCwd(raw string) (string, error) {
-	if strings.TrimSpace(raw) == "" {
-		return "", errors.New("cwd is required")
-	}
-	if !filepath.IsAbs(raw) {
-		return "", fmt.Errorf("cwd %q must be an absolute path", raw)
-	}
-	resolved, err := filepath.EvalSymlinks(filepath.Clean(raw))
+	dirs, err := canonicalExistingAbsDirs([]string{raw}, canonicalPathOptions{
+		label:        "cwd",
+		emptyMessage: "cwd is required",
+	})
 	if err != nil {
-		return "", fmt.Errorf("resolve cwd %q: %w", raw, err)
+		return "", err
 	}
-	info, err := os.Stat(resolved)
-	if err != nil {
-		return "", fmt.Errorf("stat cwd %q: %w", raw, err)
-	}
-	if !info.IsDir() {
-		return "", fmt.Errorf("cwd %q is not a directory", raw)
-	}
-	return filepath.Clean(resolved), nil
+	return dirs[0], nil
 }
 
 // canonicalExtraRoots validates that every extra root is an absolute existing
 // directory, canonicalizes symlinks, deduplicates, and preserves input order.
 func canonicalExtraRoots(rawRoots []string) ([]string, error) {
-	if len(rawRoots) == 0 {
-		return nil, nil
-	}
-	seen := make(map[string]struct{}, len(rawRoots))
-	out := make([]string, 0, len(rawRoots))
-	for _, raw := range rawRoots {
-		if strings.TrimSpace(raw) == "" {
-			return nil, errors.New("extra root path is empty")
-		}
-		if !filepath.IsAbs(raw) {
-			return nil, fmt.Errorf("extra root %q must be an absolute path", raw)
-		}
-		resolved, err := filepath.EvalSymlinks(filepath.Clean(raw))
-		if err != nil {
-			return nil, fmt.Errorf("resolve extra root %q: %w", raw, err)
-		}
-		info, err := os.Stat(resolved)
-		if err != nil {
-			return nil, fmt.Errorf("stat extra root %q: %w", raw, err)
-		}
-		if !info.IsDir() {
-			return nil, fmt.Errorf("extra root %q is not a directory", raw)
-		}
-		canonical := filepath.Clean(resolved)
-		if _, ok := seen[canonical]; ok {
-			continue
-		}
-		seen[canonical] = struct{}{}
-		out = append(out, canonical)
-	}
-	return out, nil
+	return canonicalExistingAbsDirs(rawRoots, canonicalPathOptions{
+		label:        "extra root",
+		emptyMessage: "extra root path is empty",
+	})
 }
 
 // validateExtraRoots reuses sandbox extra-root validation without starting a
@@ -331,13 +292,6 @@ func (s *acpSession) sessionHost() SessionHost {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.host
-}
-
-// setHost records the initialized host. Callers hold no registry lock.
-func (s *acpSession) setHost(host SessionHost) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.host = host
 }
 
 // beginClose reserves the descriptor for closing and snapshots its host,

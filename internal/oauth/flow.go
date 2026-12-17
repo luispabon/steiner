@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"html"
 	"net"
@@ -181,7 +182,7 @@ func serveCallback(listener net.Listener, path, expectedState string, codeChan c
 			w.Header().Set("Content-Type", "text/html")
 			w.WriteHeader(http.StatusBadRequest)
 			_, _ = fmt.Fprintf(w, "<html><body>State mismatch</body></html>")
-			errChan <- fmt.Errorf("state mismatch")
+			errChan <- errors.New("state mismatch")
 			return
 		}
 
@@ -189,7 +190,7 @@ func serveCallback(listener net.Listener, path, expectedState string, codeChan c
 			w.Header().Set("Content-Type", "text/html")
 			w.WriteHeader(http.StatusBadRequest)
 			_, _ = fmt.Fprintf(w, "<html><body>No authorization code received</body></html>")
-			errChan <- fmt.Errorf("no authorization code")
+			errChan <- errors.New("no authorization code")
 			return
 		}
 
@@ -199,6 +200,9 @@ func serveCallback(listener net.Listener, path, expectedState string, codeChan c
 		codeChan <- code
 	})
 
+	// The listener is closed by awaitCallbackCode on every exit path, so Serve
+	// returning a closed-listener accept error is normal shutdown. A genuine
+	// failure while waiting surfaces through the context timeout instead.
 	_ = http.Serve(listener, mux)
 }
 

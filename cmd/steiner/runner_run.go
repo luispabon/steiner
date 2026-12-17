@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
@@ -21,6 +22,8 @@ import (
 )
 
 var fallbackWarningModels sync.Map
+
+var errProviderRequired = errors.New("provider is required")
 
 type runnerSetup struct {
 	resolvedModel provider.ResolvedModel
@@ -82,13 +85,13 @@ func emitTransportDiagnostic(events output.EventSink, rm provider.ResolvedModel)
 		return
 	}
 	if events != nil {
-		events.Emit(output.NewTransportDiagnosticEvent(
-			rm.BackendModelID,
-			string(rm.ProviderConfig.Type),
-			string(rm.EffectiveProviderType),
-			string(rm.Facts.Transport.Source),
-			rm.TransportOverrideReason,
-		))
+		events.Emit(output.NewTransportDiagnosticEvent(output.TransportDiagnosticParams{
+			Model:          rm.BackendModelID,
+			ConfiguredType: string(rm.ProviderConfig.Type),
+			EffectiveType:  string(rm.EffectiveProviderType),
+			MetadataSource: string(rm.Facts.Transport.Source),
+			Reason:         rm.TransportOverrideReason,
+		}))
 	}
 }
 
@@ -137,7 +140,7 @@ func (r cliRunner) selectedAlias() string {
 func (r cliRunner) runtimeProvider(rm provider.ResolvedModel) (provider.Provider, error) {
 	if r.runtime.providerFactory == nil {
 		if r.runtime.provider == nil {
-			return nil, fmt.Errorf("provider is required")
+			return nil, errProviderRequired
 		}
 		return r.runtime.provider, nil
 	}
@@ -146,7 +149,7 @@ func (r cliRunner) runtimeProvider(rm provider.ResolvedModel) (provider.Provider
 		return nil, err
 	}
 	if prov == nil {
-		return nil, fmt.Errorf("provider is required")
+		return nil, errProviderRequired
 	}
 	return prov, nil
 }
@@ -367,7 +370,7 @@ func buildRunRequest(r cliRunner, setup runnerSetup, activeRegistry *tool.Regist
 	cfg := r.liveConfig()
 	visionCapabilities := r.runtime.visionCapabilities
 	if visionCapabilities != nil {
-		syncVisionRouteAvailability(cfg, r.runtime.imageStore, visionCapabilities)
+		delegation.SyncVisionRouteAvailability(cfg, r.runtime.imageStore, visionCapabilities)
 		visionCapabilities = visionCapabilities.SnapshotWithSubAgentConfigured(visionCapabilities.SubAgentConfigured())
 	}
 	// A nil supervisor must stay a nil interface, not a typed-nil sealer.

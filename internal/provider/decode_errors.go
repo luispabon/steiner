@@ -3,6 +3,7 @@ package provider
 import (
 	"errors"
 	"fmt"
+	"strings"
 	"unicode/utf8"
 )
 
@@ -17,6 +18,16 @@ var (
 	// error code signals a transient server condition worth another attempt.
 	errResponsesStreamFailedTransient = errors.New("responses stream failed transiently")
 )
+
+// wrapUnexpectedJSONEnd wraps a stream chunk JSON decode failure with
+// errDecodeStreamChunkUnexpected when the payload was truncated and with
+// errDecodeStreamChunk otherwise, keeping err as the wrapped cause.
+func wrapUnexpectedJSONEnd(err error) error {
+	if err != nil && strings.Contains(err.Error(), "unexpected end of JSON input") {
+		return fmt.Errorf("%w: %w", errDecodeStreamChunkUnexpected, err)
+	}
+	return fmt.Errorf("%w: %w", errDecodeStreamChunk, err)
+}
 
 // maxArgumentDecodeErrorBytes bounds ToolCall.ArgumentDecodeError.
 const maxArgumentDecodeErrorBytes = 512

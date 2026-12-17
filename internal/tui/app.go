@@ -239,6 +239,9 @@ func NewApp(cfg Config) (*App, error) {
 	if cfg.ContentBG == "" {
 		cfg.ContentBG = p.ContentBG
 	}
+	if _, err := resolveTheme(cfg.Theme); err != nil {
+		return nil, fmt.Errorf("validate TUI configuration: %w", err)
+	}
 	if _, err := theme.ResolvePalette(cfg.SidebarBG, cfg.ContentBG); err != nil {
 		return nil, fmt.Errorf("validate TUI configuration: %w", err)
 	}

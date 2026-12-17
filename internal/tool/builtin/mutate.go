@@ -17,35 +17,34 @@ func NewMutateTool(env Env) tool.ToolDef {
 		ParameterSchema: MutateSchema(),
 		OpsRequested:    mutateOpsRequested,
 		OpsInvalid:      mutateOpsInvalid,
-		Handler: func(ctx context.Context, input map[string]any) (any, error) {
-			in, err := decodeInput[MutateInput](input)
-			if err != nil {
-				return nil, fmt.Errorf("mutate: %w", err)
-			}
-			plannerEnv := env
-			if effectivePolicy, ok := ctx.Value(tool.EffectivePolicyKey{}).(*tool.PathPolicy); ok && effectivePolicy != nil {
-				plannerEnv.PathPolicy = effectivePolicy
-			}
-			if checker := tool.FileObservedCheckerFromContext(ctx); checker != nil {
-				plannerEnv.FileObserved = checker
-			}
-			if lookup := tool.FileReadLookupFromContext(ctx); lookup != nil {
-				plannerEnv.FileReadLookup = lookup
-			}
-			plannerEnv.Capture = tool.DiagnosticsCaptureFromContext(ctx)
-			planner := &mutatePlanner{
-				env:    plannerEnv,
-				ctx:    ctx,
-				states: make(map[string]*mutateFileState),
-			}
-			result := planner.run(in)
-			if env.MutateDiagnostics != nil && result.OperationsFailed == 0 {
-				if section := env.MutateDiagnostics(ctx, mutateDiagnosticsFiles(result)); section != "" {
-					result.Output = strings.TrimSpace(result.Output + "\n\n" + section)
+		Handler: typedHandler(typedHandlerOptions[MutateInput]{
+			name: "mutate",
+			run: func(ctx context.Context, in MutateInput) (any, error) {
+				plannerEnv := env
+				if effectivePolicy, ok := ctx.Value(tool.EffectivePolicyKey{}).(*tool.PathPolicy); ok && effectivePolicy != nil {
+					plannerEnv.PathPolicy = effectivePolicy
 				}
-			}
-			return result, nil
-		},
+				if checker := tool.FileObservedCheckerFromContext(ctx); checker != nil {
+					plannerEnv.FileObserved = checker
+				}
+				if lookup := tool.FileReadLookupFromContext(ctx); lookup != nil {
+					plannerEnv.FileReadLookup = lookup
+				}
+				plannerEnv.Capture = tool.DiagnosticsCaptureFromContext(ctx)
+				planner := &mutatePlanner{
+					env:    plannerEnv,
+					ctx:    ctx,
+					states: make(map[string]*mutateFileState),
+				}
+				result := planner.run(in)
+				if env.MutateDiagnostics != nil && result.OperationsFailed == 0 {
+					if section := env.MutateDiagnostics(ctx, mutateDiagnosticsFiles(result)); section != "" {
+						result.Output = strings.TrimSpace(result.Output + "\n\n" + section)
+					}
+				}
+				return result, nil
+			},
+		}),
 	}
 }
 

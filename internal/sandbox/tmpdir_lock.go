@@ -130,7 +130,37 @@ func (o tmpDirOwnership) release() {
 	}
 }
 
-// tmpDirOwnershipAcquire takes the platform ownership of dir, replacing
+// tmpDirOwnershipOps bundles the platform ownership protocol operations so a
+// platform or test replaces all four together. Each field copies the signature
+// of the operation its name selects.
+type tmpDirOwnershipOps struct {
+	Acquire  func(dir, locksDir string, previous tmpDirOwnership) (tmpDirOwnership, error)
+	Install  func(dir, locksDir string, next, previous tmpDirOwnership) (tmpDirOwnership, error)
+	Recreate func(root, dir, locksDir string, previous tmpDirOwnership) (tmpDirOwnership, error)
+	Release  func(o tmpDirOwnership, dir, locksDir string, owned bool) error
+}
+
+// tmpDirOwnershipSeams holds the ownership protocol operations. The defaults
+// are the directory-inode lock; tmpdir_lock_windows.go replaces the whole value
+// with the parent-lock and liveness-lock-file protocol. The defaults are
+// installed in init so the Recreate default can read the current Acquire field
+// without an initialization cycle. Windows init already installs a complete
+// value, so the default install leaves it alone.
+var tmpDirOwnershipSeams tmpDirOwnershipOps
+
+func init() {
+	if tmpDirOwnershipSeams.Acquire != nil {
+		return
+	}
+	tmpDirOwnershipSeams = tmpDirOwnershipOps{
+		Acquire:  acquireTmpDirOwnershipDefault,
+		Install:  installTmpDirOwnershipDefault,
+		Recreate: recreateTmpDirDefault,
+		Release:  releaseTmpDirOwnershipDefault,
+	}
+}
+
+// acquireTmpDirOwnershipDefault takes the platform ownership of dir, replacing
 // previous. locksDir is the protected directory holding coordination lock files
 // and is empty where the directory lock itself is the liveness signal. The
 // returned ownership is what the caller holds once the call returns, whether or
@@ -143,10 +173,9 @@ func (o tmpDirOwnership) release() {
 // releases previous after taking the parent lock. The install seam below decides
 // whether previous is released again once next is verified.
 //
-// The default is the directory-inode lock; tmpdir_lock_windows.go replaces it,
-// and the other seams below, with the parent-lock and liveness-lock-file
+// The default is the directory-inode lock; tmpdir_lock_windows.go replaces this
+// seam, and the other seams below, with the parent-lock and liveness-lock-file
 // protocol.
-var tmpDirOwnershipAcquire = acquireTmpDirOwnershipDefault
 
 func acquireTmpDirOwnershipDefault(dir, _ string, previous tmpDirOwnership) (tmpDirOwnership, error) {
 	owner, err := tmpDirLockAcquire(dir)
@@ -156,13 +185,12 @@ func acquireTmpDirOwnershipDefault(dir, _ string, previous tmpDirOwnership) (tmp
 	return tmpDirOwnership{owner: owner}, nil
 }
 
-// tmpDirOwnershipInstall verifies a freshly acquired ownership against dir and
-// returns the ownership to keep stored plus the error to report. The default
-// releases a rejected next and keeps previous, which it releases only after
-// validation. Windows releases previous during acquisition, so it releases a
-// rejected next under the parent lock and keeps nothing: the handles were
-// touched, so they cannot be stored as a hold.
-var tmpDirOwnershipInstall = installTmpDirOwnershipDefault
+// installTmpDirOwnershipDefault verifies a freshly acquired ownership against
+// dir and returns the ownership to keep stored plus the error to report. The
+// default releases a rejected next and keeps previous, which it releases only
+// after validation. Windows releases previous during acquisition, so it
+// releases a rejected next under the parent lock and keeps nothing: the handles
+// were touched, so they cannot be stored as a hold.
 
 func installTmpDirOwnershipDefault(dir, _ string, next, previous tmpDirOwnership) (tmpDirOwnership, error) {
 	if !tmpDirOwnerNamesPath(next.owner, dir) {
@@ -173,27 +201,25 @@ func installTmpDirOwnershipDefault(dir, _ string, next, previous tmpDirOwnership
 	return next, nil
 }
 
-// tmpDirRecreate recreates a missing session tmp directory and takes ownership
-// of it. Platforms that serialise creation through a parent lock do both in one
-// critical section, so a concurrent orphan sweep never sees the directory
-// without its liveness lock. A failure reports the ownership that remains on the
-// same terms as tmpDirOwnershipAcquire.
-var tmpDirRecreate = recreateTmpDirDefault
+// recreateTmpDirDefault recreates a missing session tmp directory and takes
+// ownership of it. Platforms that serialise creation through a parent lock do
+// both in one critical section, so a concurrent orphan sweep never sees the
+// directory without its liveness lock. A failure reports the ownership that
+// remains on the same terms as the Acquire seam.
 
 func recreateTmpDirDefault(root, dir, locksDir string, previous tmpDirOwnership) (tmpDirOwnership, error) {
 	if err := EnsureDirectoryPath(root, dir); err != nil {
 		return previous, fmt.Errorf("recreate sandbox tmp dir: %w", err)
 	}
-	ownership, err := tmpDirOwnershipAcquire(dir, locksDir, previous)
+	ownership, err := tmpDirOwnershipSeams.Acquire(dir, locksDir, previous)
 	if err != nil {
 		return ownership, fmt.Errorf("lock recreated sandbox tmp dir: %w", err)
 	}
 	return ownership, nil
 }
 
-// tmpDirOwnershipRelease releases ownership of dir and, when owned, removes the
-// directory and the lock files that belong to it.
-var tmpDirOwnershipRelease = releaseTmpDirOwnershipDefault
+// releaseTmpDirOwnershipDefault releases ownership of dir and, when owned,
+// removes the directory and the lock files that belong to it.
 
 func releaseTmpDirOwnershipDefault(o tmpDirOwnership, dir, _ string, owned bool) error {
 	var removeErr error

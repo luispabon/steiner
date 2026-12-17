@@ -56,6 +56,41 @@ linters:
           deny:
             - pkg: github.com/luispabon/steiner/internal/acp
               desc: internal/acp is only importable from internal/acp and cmd/steiner/acp*.go
+        core-no-ui:
+          list-mode: lax
+          files:
+            - "**/internal/agent/**"
+            - "**/internal/advisor/**"
+            - "**/internal/config/**"
+            - "**/internal/delegation/**"
+            - "**/internal/oneshot/**"
+            - "**/internal/output/**"
+            - "**/internal/prompt/**"
+            - "**/internal/provider/**"
+            - "**/internal/sandbox/**"
+            - "**/internal/session/**"
+            - "**/internal/tool/**"
+          deny:
+            - pkg: github.com/luispabon/steiner/internal/tui
+              desc: internal/tui is a UI layer and must not be imported by core packages
+            - pkg: github.com/luispabon/steiner/internal/interactive
+              desc: internal/interactive is an orchestration layer and must not be imported by core packages
+            - pkg: github.com/luispabon/steiner/internal/acp
+              desc: internal/acp is only importable from internal/acp and cmd/steiner/acp*.go
+        prompt-no-delegation:
+          list-mode: lax
+          files:
+            - "**/internal/prompt/**"
+          deny:
+            - pkg: github.com/luispabon/steiner/internal/delegation
+              desc: internal/delegation imports internal/prompt, so internal/prompt must not import internal/delegation
+        interactive-no-tui:
+          list-mode: lax
+          files:
+            - "**/internal/interactive/**"
+          deny:
+            - pkg: github.com/luispabon/steiner/internal/tui
+              desc: internal/interactive is driven by internal/tui and must not import it back
   exclusions:
     paths:
       - testdata
@@ -85,23 +120,8 @@ linters:
           - gocritic
           - gocyclo
           - dupl
-      # Legacy baseline for pre-existing cmd/steiner findings exposed when the
-      # .steiner artifact rule was anchored: each entry pins one file and exact
-      # diagnostic text; lower gocyclo counts resurface for manual tightening.
-      - path: '^cmd/steiner/commands\.go$'
-        linters:
-          - errcheck
-          - gocyclo
-        text: '^(Error return value of `fmt\.Fprintln` is not checked|Error return value of `fmt\.Fprintf` is not checked|cyclomatic complexity 20 of func `newOneshotCommand` is high \(> 15\))$'
-      - path: '^cmd/steiner/project_trust\.go$'
-        linters:
-          - errcheck
-          - gocyclo
-        text: '^(Error return value of `fmt\.Fprintln` is not checked|Error return value of `fmt\.Fprintf` is not checked|cyclomatic complexity 16 of func `ensureProjectTrust` is high \(> 15\))$'
-      - path: '^cmd/steiner/runtime_build\.go$'
-        linters:
-          - gocyclo
-        text: '^cyclomatic complexity 25 of func `buildRuntimeCore` is high \(> 15\)$'
+      # Test-file baseline entries pin exact pre-existing diagnostics in
+      # cmd/steiner tests; keep them per file and per diagnostic text.
       - path: '^cmd/steiner/main_test\.go$'
         linters:
           - errcheck
@@ -138,10 +158,6 @@ linters:
         linters:
           - revive
         text: '^unused-parameter: parameter ''cfg'' seems to be unused, consider removing or renaming it as _$'
-      - path: '^cmd/steiner/catalog_runtime\.go$'
-        linters:
-          - staticcheck
-        text: '^ST1005: error strings should not be capitalized$'
       - path: '^cmd/steiner/cmd_models_test\.go$'
         linters:
           - unconvert
@@ -158,10 +174,6 @@ linters:
         linters:
           - unparam
         text: '^mustSeedImage - content always receives "phase image"$'
-      - path: '^cmd/steiner/startup_log\.go$'
-        linters:
-          - unparam
-        text: '^\(\*startupLogger\)\.pending - label always receives "Clearing caches"$'
 
 formatters:
   enable:

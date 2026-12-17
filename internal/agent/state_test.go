@@ -624,3 +624,37 @@ func TestLineageWithoutImageDataKeepsRequestRecord(t *testing.T) {
 		t.Fatalf("input lineage mutated: (VisionRouted %t, image data %q)", original.VisionRouted, original.Images[0].Data)
 	}
 }
+
+func TestSetCurrentMessagesRebuildsConversationFromLineage(t *testing.T) {
+	t.Run("empty lineage seeds a generation", func(t *testing.T) {
+		state := RunState{Conversation: []Message{{Role: MessageRoleUser, Content: "old"}}}
+		messages := []Message{{Role: MessageRoleUser, Content: "new"}}
+		setCurrentMessages(&state, messages)
+		if got := state.Conversation; len(got) != 1 || got[0].Content != "new" {
+			t.Fatalf("Conversation = %+v, want the new message", got)
+		}
+		if got, want := len(state.Lineage.Generations), 1; got != want {
+			t.Fatalf("generations = %d, want %d", got, want)
+		}
+	})
+	t.Run("summary prefix survives and current messages are replaced", func(t *testing.T) {
+		state := RunState{Lineage: ConversationLineage{
+			Generations: []ConversationGeneration{{
+				ID:            1,
+				SummaryPrefix: []Message{{Role: MessageRoleSummary, Content: "summary"}},
+				Messages:      []Message{{Role: MessageRoleUser, Content: "old"}},
+			}},
+			NextGenerationID: 2,
+		}}
+		state.Conversation = state.Lineage.FullMessages()
+		messages := []Message{{Role: MessageRoleAssistant, Content: "new"}}
+		setCurrentMessages(&state, messages)
+		if got := state.Conversation; len(got) != 2 || got[0].Role != MessageRoleSummary || got[1].Content != "new" {
+			t.Fatalf("Conversation = %+v, want summary prefix plus the new message", got)
+		}
+		messages[0].Content = "mutated"
+		if got := state.Lineage.FullMessages()[1].Content; got != "new" {
+			t.Fatalf("stored message mutated via caller slice = %q, want %q", got, "new")
+		}
+	})
+}

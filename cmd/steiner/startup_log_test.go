@@ -25,7 +25,7 @@ func TestStartupLoggerDisabledWithoutTerminal(t *testing.T) {
 		t.Fatal("newStartupLogger() enabled = true for a bytes.Buffer, want false")
 	}
 	logger.step("Loading configuration", "project trusted (stored)")
-	logger.pending("Clearing caches")
+	logger.pending()
 	if buf.Len() != 0 {
 		t.Fatalf("disabled logger wrote %q, want nothing", buf.String())
 	}
@@ -78,7 +78,7 @@ func TestStartupLoggerStepRendersLine(t *testing.T) {
 func TestStartupLoggerPendingRendersLine(t *testing.T) {
 	var buf bytes.Buffer
 	logger := &startupLogger{w: &buf, enabled: true}
-	logger.pending("Clearing caches")
+	logger.pending()
 	out := buf.String()
 	if !strings.HasPrefix(out, "  ") {
 		t.Errorf("output %q does not start with the two-space indent", out)
@@ -110,7 +110,7 @@ func TestStartupLoggerNilStepIsNoop(t *testing.T) {
 		}()
 		logger.step("Runtime ready", displayVersion(version))
 		logger.step("Starting TUI", "")
-		logger.pending("Clearing caches")
+		logger.pending()
 	}()
 }
 
@@ -242,8 +242,7 @@ models:
 			}
 
 			// Steps must appear in the order buildRuntimeWithRoots emits them.
-			prev := -1
-			for _, label := range []string{
+			order := []string{
 				"Preparing project directory",
 				"Loading configuration",
 				"Checking model configuration",
@@ -251,7 +250,12 @@ models:
 				"Discovering skills",
 				"Sandbox",
 				"Connecting MCP servers",
-			} {
+			}
+			if tt.wantLSP {
+				order = append(order, "LSP servers")
+			}
+			prev := -1
+			for _, label := range order {
 				idx := strings.Index(out, label)
 				if idx < 0 {
 					t.Fatalf("startup log missing %q:\n%s", label, out)

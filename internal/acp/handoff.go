@@ -115,13 +115,13 @@ func (b *handoffBridge) observe(ev output.Event) {
 	}
 	switch ev.Type {
 	case output.EventTypeWorkflowHandoffRequested:
-		payload, ok := workflowHandoffPayload(ev.Payload)
+		payload, ok := eventPayload[output.WorkflowHandoffEvent](ev.Payload)
 		if !ok {
 			return
 		}
 		b.startRequest(payload)
 	case output.EventTypeStopReason:
-		payload, ok := stopReasonPayload(ev.Payload)
+		payload, ok := eventPayload[output.StopReasonEvent](ev.Payload)
 		if !ok || payload.Reason != handoffStopReason {
 			return
 		}
@@ -443,16 +443,4 @@ func handoffStartLabel(next, modelAlias string) string {
 		return "Start /" + next
 	}
 	return "Start /" + next + " with " + modelAlias
-}
-
-func workflowHandoffPayload(payload any) (output.WorkflowHandoffEvent, bool) {
-	switch v := payload.(type) {
-	case output.WorkflowHandoffEvent:
-		return v, true
-	case *output.WorkflowHandoffEvent:
-		if v != nil {
-			return *v, true
-		}
-	}
-	return output.WorkflowHandoffEvent{}, false
 }

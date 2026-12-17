@@ -87,7 +87,7 @@ func TestWorkflowHandoffRefusedWhileSubAgentsOutstanding(t *testing.T) {
 func TestAsyncToolDefinitionsStableAcrossTurns(t *testing.T) {
 	cfg := registryTestConfig()
 	cfg.SubAgent.Enabled = true
-	r := cliRunner{runMode: "interactive", runtime: cliRuntime{cfg: cfg, registry: runtimeRegistry(cfg, t.TempDir())}}
+	r := cliRunner{runMode: "interactive", runtime: cliRuntime{cfg: cfg, registry: runtimeRegistryWithSink(cfg, t.TempDir(), nil, false, nil, nil)}}
 	build := func() []tool.ToolDef {
 		reg, err := delegation.BuildDelegateRegistry(r.newDelegateDeps(runnerSetup{}, nil, nil, nil, ""))
 		if err != nil {

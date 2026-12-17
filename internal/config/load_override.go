@@ -1,7 +1,7 @@
 package config
 
 import (
-	"fmt"
+	"errors"
 	"path/filepath"
 	"strings"
 )
@@ -10,7 +10,7 @@ import (
 func applyCLIOverrides(cfg *Config, cli CLIOverrides) error {
 	if cli.Profile != "" {
 		if strings.TrimSpace(cli.Profile) == "" {
-			return fmt.Errorf("profile name is required")
+			return errors.New("profile name is required")
 		}
 		cfg.Selection.Profile = cli.Profile
 	}

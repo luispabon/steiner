@@ -44,11 +44,37 @@ func bgEscape(bg string) string {
 	return fmt.Sprintf("\x1b[48;2;%d;%d;%dm", r, g, b)
 }
 
+// ansiResetSpan returns the reset sequence matched at body[i] and its byte
+// length, or an empty string when no reset starts at i.
+func ansiResetSpan(body string, i int) (string, int) {
+	if body[i] != '\x1b' || i+1 >= len(body) || body[i+1] != '[' {
+		return "", 0
+	}
+	// \x1b[49m (5 bytes): ansiBgReset
+	if i+4 < len(body) && body[i+2] == '4' && body[i+3] == '9' && body[i+4] == 'm' {
+		return ansiBgReset, 5
+	}
+	// \x1b[0m (4 bytes): ansiResetLong
+	if i+3 < len(body) && body[i+2] == '0' && body[i+3] == 'm' {
+		return ansiResetLong, 4
+	}
+	// \x1b[m (3 bytes): ansiResetShort
+	if i+2 < len(body) && body[i+2] == 'm' {
+		return ansiResetShort, 3
+	}
+	return "", 0
+}
+
+// writeBlankBgLine writes an empty line carrying the background color.
+func writeBlankBgLine(sb *strings.Builder, bgSeq string) {
+	sb.WriteString(bgSeq)
+	sb.WriteByte(' ')
+	sb.WriteString(ansiResetLong)
+}
+
 // WithBg ensures every line in s has its background set to bg.
 // It re-applies the background after ANSI reset sequences and at the start of
 // each logical line. Idempotent for the same bg.
-//
-//nolint:gocyclo // byte-scanner: complexity is structural, not accidental
 func WithBg(s string, bg string) string {
 	bgSeq := bgEscape(bg)
 	if bgSeq == "" {
@@ -69,9 +95,7 @@ func WithBg(s string, bg string) string {
 
 		if c == '\n' {
 			if !lineHasBytes {
-				sb.WriteString(bgSeq)
-				sb.WriteByte(' ')
-				sb.WriteString(ansiResetLong)
+				writeBlankBgLine(&sb, bgSeq)
 			}
 			sb.WriteByte('\n')
 			atLineStart = true
@@ -84,29 +108,13 @@ func WithBg(s string, bg string) string {
 			atLineStart = false
 		}
 
-		// Check for ANSI escape sequences we replace.
-		if c == '\x1b' && i+1 < len(body) && body[i+1] == '[' {
-			// \x1b[49m (5 bytes) — ansiBgReset
-			if i+4 < len(body) && body[i+2] == '4' && body[i+3] == '9' && body[i+4] == 'm' {
-				sb.WriteString(ansiBgReset)
+		// Check for ANSI escape sequences we replace. Only ESC can start one,
+		// so skip the scan for every other byte.
+		if c == '\x1b' {
+			if seq, span := ansiResetSpan(body, i); span > 0 {
+				sb.WriteString(seq)
 				sb.WriteString(bgSeq)
-				i += 4
-				lineHasBytes = true
-				continue
-			}
-			// \x1b[0m (4 bytes) — ansiResetLong
-			if i+3 < len(body) && body[i+2] == '0' && body[i+3] == 'm' {
-				sb.WriteString(ansiResetLong)
-				sb.WriteString(bgSeq)
-				i += 3
-				lineHasBytes = true
-				continue
-			}
-			// \x1b[m (3 bytes) — ansiResetShort
-			if i+2 < len(body) && body[i+2] == 'm' {
-				sb.WriteString(ansiResetShort)
-				sb.WriteString(bgSeq)
-				i += 2
+				i += span - 1
 				lineHasBytes = true
 				continue
 			}
@@ -120,9 +128,7 @@ func WithBg(s string, bg string) string {
 	if len(body) > 0 {
 		if atLineStart {
 			// body ended immediately after a \n — edge case
-			sb.WriteString(bgSeq)
-			sb.WriteByte(' ')
-			sb.WriteString(ansiResetLong)
+			writeBlankBgLine(&sb, bgSeq)
 		} else if !lineHasBytes {
 			// atLineStart is false but lineHasBytes is false: only bgSeq was written
 			sb.WriteByte(' ')

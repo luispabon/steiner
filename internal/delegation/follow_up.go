@@ -2,6 +2,7 @@ package delegation
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 
@@ -129,6 +130,31 @@ func runFollowUp(ctx context.Context, input map[string]any, deps SubAgentHandler
 	// from the request the session was spawned with.
 	req.SegmentedCompaction = deps.ContextManagement.CompactionSegments
 
+	spec := buildFollowUpSpec(ctx, deps, session, req, conversation, cursor, delivery, message, inherited, contextFrom, freshLimits)
+	worktree := followUpWorktree(usesWorktree, session.Remediation)
+	result, err := superviseDelegate(ctx, deps, spec, groupInput(input), worktree, nil,
+		func(childCtx context.Context) (tool.ExecutionResult, error) {
+			return executeFollowUp(childCtx, deps, spec, req, session, usesWorktree)
+		},
+		func() tool.ExecutionResult {
+			emitDelegateStarted(deps.Events, spec, req.ResolvedModel.Alias, spec.AgentType)
+			emitDelegateStopped(deps.Events, spec, spec.AgentType)
+			result := cancelledBeforeDispatchResult(agentID)
+			applyFinalizeCancellationHost(deps.Events, deps.SessionStore, deps.ActiveController, deps.WorkDir, agentID, &result, deps.HostGitOptions)
+			emitDelegateCancelled(deps.Events, spec, spec.AgentType)
+			return result
+		},
+		nil,
+	)
+	if err != nil {
+		return nil, err
+	}
+	return result, nil
+}
+
+// buildFollowUpSpec prepares the delegation spec for a follow-up run from the
+// stored session and the prepared continuation request.
+func buildFollowUpSpec(ctx context.Context, deps SubAgentHandlerDeps, session *ChildSession, req agent.RunRequest, conversation []agent.Message, cursor inheritedCursor, delivery inheritedCursor, message, inherited string, contextFrom []string, freshLimits Limits) Spec {
 	spec := session.Spec
 	spec.Limits = freshLimits
 	spec.PriorTokenUsage = session.TokenUsage
@@ -161,32 +187,19 @@ func runFollowUp(ctx context.Context, input map[string]any, deps SubAgentHandler
 	}
 	advisorAvailable := childHasAdvisorTool(session.Request)
 	spec.AdvisorBudget = effectiveAdvisorBudget(advisorAvailable, deps.AdvisorSubAgentBudget)
+	return spec
+}
 
-	worktree := CodeWorktree{}
-	if usesWorktree {
-		worktree = CodeWorktree{
-			Path:   session.Remediation.WorktreePath,
-			Branch: session.Remediation.ExpectedBranch,
-		}
+// followUpWorktree projects the session's remediation worktree for a mutate
+// child; other children run without a worktree.
+func followUpWorktree(usesWorktree bool, remediation *RemediationConfig) CodeWorktree {
+	if !usesWorktree {
+		return CodeWorktree{}
 	}
-	result, err := superviseDelegate(ctx, deps, spec, groupInput(input), worktree, nil,
-		func(childCtx context.Context) (tool.ExecutionResult, error) {
-			return executeFollowUp(childCtx, deps, spec, req, session, usesWorktree)
-		},
-		func() tool.ExecutionResult {
-			emitDelegateStarted(deps.Events, spec, req.ResolvedModel.Alias, spec.AgentType)
-			emitDelegateStopped(deps.Events, spec, spec.AgentType)
-			result := cancelledBeforeDispatchResult(agentID)
-			applyFinalizeCancellationHost(deps.Events, deps.SessionStore, deps.ActiveController, deps.WorkDir, agentID, &result, deps.HostGitOptions)
-			emitDelegateCancelled(deps.Events, spec, spec.AgentType)
-			return result
-		},
-		nil,
-	)
-	if err != nil {
-		return nil, err
+	return CodeWorktree{
+		Path:   remediation.WorktreePath,
+		Branch: remediation.ExpectedBranch,
 	}
-	return result, nil
 }
 
 // executeFollowUp resumes the child on the supervisor-owned goroutine.
@@ -257,11 +270,11 @@ func errFollowUpNoSession(agentID string) error {
 func validateFollowUp(input map[string]any, deps SubAgentHandlerDeps) (string, string, *ChildSession, error) {
 	agentID, _ := input["agent_id"].(string)
 	if agentID == "" {
-		return "", "", nil, fmt.Errorf("follow_up: agent_id is required")
+		return "", "", nil, errors.New("follow_up: agent_id is required")
 	}
 	message, _ := input["message"].(string)
 	if message == "" {
-		return "", "", nil, fmt.Errorf("follow_up: message is required")
+		return "", "", nil, errors.New("follow_up: message is required")
 	}
 	if deps.SessionStore == nil {
 		return "", "", nil, errFollowUpNoSession(agentID)
@@ -311,7 +324,7 @@ func denyFollowUpInPlanMode(ctx context.Context, childHasMutate bool) error {
 	if !ok || mode != config.ExecutionModePlan || !childHasMutate {
 		return nil
 	}
-	return fmt.Errorf("follow_up: plan mode is active; sub-agents that can mutate files are unavailable. " +
+	return errors.New("follow_up: plan mode is active; sub-agents that can mutate files are unavailable. " +
 		"Ask the user to switch to build mode, or call workflow_handoff when your plan is ready")
 }
 

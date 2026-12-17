@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"testing"
 
 	"github.com/luispabon/steiner/internal/config"
@@ -12,21 +13,22 @@ import (
 func TestForTypeWithClient(t *testing.T) {
 	tests := []struct {
 		providerType config.ProviderType
+		wantType     reflect.Type
 		wantErr      bool
 	}{
-		{config.ProviderTypeOpenAI, false},
-		{config.ProviderTypeOpenAICompat, false},
-		{config.ProviderTypeLiteLLM, false},
-		{config.ProviderTypeOpencodeGo, false},
-		{config.ProviderTypeOpencodeZen, false},
-		{config.ProviderTypeOllama, false},
-		{config.ProviderTypeLMStudio, false},
-		{config.ProviderTypeOpenRouter, false},
-		{config.ProviderTypeMistral, false},
-		{config.ProviderTypeAnthropic, false},
-		{config.ProviderTypeCodex, false},
-		{config.ProviderTypeClaudeSubscription, false},
-		{config.ProviderType("unknown"), true},
+		{config.ProviderTypeOpenAI, reflect.TypeOf(NewOpenAIEnumerator(nil)), false},
+		{config.ProviderTypeOpenAICompat, reflect.TypeOf(NewOpenAIEnumerator(nil)), false},
+		{config.ProviderTypeLiteLLM, reflect.TypeOf(NewOpenAIEnumerator(nil)), false},
+		{config.ProviderTypeOpencodeGo, reflect.TypeOf(NewOpenAIEnumerator(nil)), false},
+		{config.ProviderTypeOpencodeZen, reflect.TypeOf(NewOpenAIEnumerator(nil)), false},
+		{config.ProviderTypeOllama, reflect.TypeOf(NewOllamaEnumerator(nil)), false},
+		{config.ProviderTypeLMStudio, reflect.TypeOf(NewLMStudioEnumerator(nil)), false},
+		{config.ProviderTypeOpenRouter, reflect.TypeOf(NewOpenRouterEnumerator(nil)), false},
+		{config.ProviderTypeMistral, reflect.TypeOf(NewOpenAIEnumerator(nil)), false},
+		{config.ProviderTypeAnthropic, reflect.TypeOf(NewAnthropicEnumerator(nil)), false},
+		{config.ProviderTypeCodex, reflect.TypeOf(NewCodexEnumerator(nil, "", nil)), false},
+		{config.ProviderTypeClaudeSubscription, reflect.TypeOf(NewClaudeSubscriptionEnumerator(nil)), false},
+		{config.ProviderType("unknown"), nil, true},
 	}
 
 	for _, tt := range tests {
@@ -44,8 +46,8 @@ func TestForTypeWithClient(t *testing.T) {
 			if err != nil {
 				t.Errorf("ForTypeWithClient() error = %v, want nil", err)
 			}
-			if e == nil {
-				t.Errorf("ForTypeWithClient() enumerator = nil, want non-nil")
+			if got := reflect.TypeOf(e); got != tt.wantType {
+				t.Errorf("ForTypeWithClient() enumerator type = %v, want %v", got, tt.wantType)
 			}
 		})
 	}
@@ -78,6 +80,21 @@ func TestSupportsType(t *testing.T) {
 				t.Errorf("SupportsType() = %v, want %v", got, tt.want)
 			}
 		})
+	}
+}
+
+func TestEnumeratorTableBuildsEveryEntry(t *testing.T) {
+	for providerType := range enumerators {
+		if !SupportsType(providerType) {
+			t.Errorf("SupportsType(%q) = false, want true for an enumerators entry", providerType)
+		}
+		e, err := ForTypeWithClient(providerType, http.DefaultClient)
+		if err != nil {
+			t.Errorf("ForTypeWithClient(%q) error = %v, want a built-in enumerator", providerType, err)
+		}
+		if e == nil {
+			t.Errorf("ForTypeWithClient(%q) enumerator = nil, want non-nil", providerType)
+		}
 	}
 }
 

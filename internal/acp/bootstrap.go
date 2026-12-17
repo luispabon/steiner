@@ -188,7 +188,7 @@ func (s *acpSession) runHostBuild(buildCtx, trustCtx context.Context, stopTrustL
 
 	if opts.Factory == nil {
 		releaseTrust()
-		s.failedHostBuild(build, errors.New("acp: session factory is not configured"))
+		s.failHostBuild(build, errors.New("acp: session factory is not configured"))
 		return
 	}
 	if client == nil {
@@ -201,7 +201,7 @@ func (s *acpSession) runHostBuild(buildCtx, trustCtx context.Context, stopTrustL
 			trustCause := context.Cause(trustCtx)
 			buildCause := context.Cause(buildCtx)
 			releaseTrust()
-			s.failedHostBuild(build, s.stopFromTrustError(err, trustCause, buildCause))
+			s.failHostBuild(build, s.stopFromTrustError(err, trustCause, buildCause))
 			return
 		}
 		releaseTrust()
@@ -212,11 +212,11 @@ func (s *acpSession) runHostBuild(buildCtx, trustCtx context.Context, stopTrustL
 	}
 	spec, err := s.sessionSpec(trust, events, client)
 	if err != nil {
-		s.failedHostBuild(build, s.normalizeBuildStop(fmt.Errorf("build session spec: %w", err)))
+		s.failHostBuild(build, s.normalizeBuildStop(fmt.Errorf("build session spec: %w", err)))
 		return
 	}
 	if err := s.hostBuildBlocked(buildCtx); err != nil {
-		s.failedHostBuild(build, err)
+		s.failHostBuild(build, err)
 		return
 	}
 
@@ -225,12 +225,12 @@ func (s *acpSession) runHostBuild(buildCtx, trustCtx context.Context, stopTrustL
 		if host != nil {
 			err = s.retireUnpublishedHost(host, err)
 		}
-		s.failedHostBuild(build, s.normalizeBuildStop(err))
+		s.failHostBuild(build, s.normalizeBuildStop(err))
 		return
 	}
 	if host == nil {
 		err := s.normalizeBuildStop(errors.New("acp: session factory returned nil host"))
-		s.failedHostBuild(build, err)
+		s.failHostBuild(build, err)
 		return
 	}
 	s.publishHostBuild(buildCtx, build, host)
@@ -370,10 +370,6 @@ func (s *acpSession) abortHostBuild(build *sessionHostBuild, host SessionHost, c
 		cause = s.retireUnpublishedHost(host, cause)
 	}
 	s.failHostBuild(build, cause)
-}
-
-func (s *acpSession) failedHostBuild(build *sessionHostBuild, err error) {
-	s.failHostBuild(build, err)
 }
 
 func (s *acpSession) retireUnpublishedHost(host SessionHost, cause error) error {

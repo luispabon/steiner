@@ -18,7 +18,7 @@ func (o *Orchestrator) readResumeManifest(store *ManifestStore) (Manifest, error
 	}
 	manifest.WorktreeBase = strings.TrimSpace(manifest.WorktreeBase)
 	if strings.TrimSpace(manifest.RunID) == "" {
-		return Manifest{}, fmt.Errorf("resume run: manifest run id is required")
+		return Manifest{}, errors.New("resume run: manifest run id is required")
 	}
 	if strings.TrimSpace(manifest.Branch) == "" {
 		manifest.Branch = o.deps.Identity.BranchName()
@@ -32,7 +32,7 @@ func (o *Orchestrator) readResumeManifest(store *ManifestStore) (Manifest, error
 // Resume reopens the run described by the manifest and restarts from the first incomplete phase.
 func (o *Orchestrator) Resume(ctx context.Context) (manifest Manifest, err error) {
 	if o == nil {
-		return Manifest{}, fmt.Errorf("orchestrator is required")
+		return Manifest{}, errOrchestratorRequired
 	}
 
 	hostCommonDir, err := ResolveCommonDir(ctx, o.deps.ProjectRoot)
@@ -95,36 +95,24 @@ func (o *Orchestrator) Resume(ctx context.Context) (manifest Manifest, err error
 	return o.resumeFromManifest(ctx, store, manifest, worktree, lock, phaseRuntime)
 }
 
-//nolint:gocyclo
+// resumeFromManifest restarts from the first incomplete phase, or re-runs
+// finalization when every phase is complete.
 func (o *Orchestrator) resumeFromManifest(ctx context.Context, store *ManifestStore, manifest Manifest, worktree Worktree, lock *RunLock, phaseRuntime PhaseRuntimeContext) (ret Manifest, retErr error) {
 	startPhase, ok := firstIncompletePhase(manifest)
 	if !ok {
-		if !reportPending(manifest) && !closeoutOutcomeUnknown(manifest) && !closeoutRetryable(manifest) {
-			return Manifest{}, fmt.Errorf("resume run: %s is already complete", manifest.RunID)
-		}
-		// All phases finished: re-run finalization only. finalizeRun writes a
-		// pending report, refuses an unknown closeout outcome, and runs closeout
-		// only when an operator authorised a retry.
-		if err := o.finalizeRun(ctx, store, &manifest, o.deps.Identity.PlanningPath(worktree.Path)); err != nil {
-			return manifest, err
-		}
-		return manifest, nil
+		return o.resumeFinalizationOnly(ctx, store, manifest, worktree)
 	}
 
-	o.reportOrphanedWorktrees(manifest, startPhase)
-	status, detail := phaseRuntime.SandboxStatus, phaseRuntime.SandboxDetail
-	if status == "" {
-		status, detail = o.deps.SandboxStatus, o.deps.SandboxDetail
-	}
-	o.emitSandboxStatus(status, detail)
+	planningPath := o.deps.Identity.PlanningPath(worktree.Path)
+	o.prepareResumePhaseContext(startPhase, manifest, phaseRuntime)
 
 	interruptCtx, interruptStop := o.deps.InterruptFactory(ctx)
 	defer interruptStop()
 
-	planningPath := o.deps.Identity.PlanningPath(worktree.Path)
-
 	defer func() {
 		if retErr != nil && manifest.RunID != "" {
+			// Best-effort: tryFailureReport reports its own failures as indicators
+			// and must not replace the resume error.
 			o.tryFailureReport(ctx, store, &manifest)
 		}
 	}()
@@ -133,44 +121,18 @@ func (o *Orchestrator) resumeFromManifest(ctx context.Context, store *ManifestSt
 		return Manifest{}, fmt.Errorf("create planning directory: %w", err)
 	}
 
-	previousPhase := previousPhaseBefore(startPhase)
-	started := false
-	for _, phase := range phaseOrder() {
-		if !started {
-			if phase != startPhase {
-				continue
-			}
-			started = true
-		}
-
-		if err := interruptCtx.Err(); err != nil {
-			manifest.PhaseStatuses[phase] = PhaseStatusFailed
-			if err := store.Write(manifest); err != nil {
-				return manifest, err
-			}
-			emitPhaseIndicator(o.deps.Events, manifest.RunID, phase, phaseIndicatorCancelled, "run interrupted before phase start")
-			return manifest, err
-		}
-
-		if current := manifest.PhaseStatuses[phase]; current == PhaseStatusDone || current == PhaseStatusSkipped {
-			previousPhase = phase
-			continue
-		}
-
-		if err := o.runPhase(runPhaseParams{
-			InterruptCtx:  interruptCtx,
-			Store:         store,
-			Manifest:      &manifest,
-			Lock:          lock,
-			WorktreePath:  worktree.Path,
-			PlanningPath:  planningPath,
-			Phase:         phase,
-			PreviousPhase: previousPhase,
-			Runtime:       phaseRuntime,
-		}); err != nil {
-			return manifest, err
-		}
-		previousPhase = phase
+	if err := o.runPhaseLoop(phaseLoopParams{
+		InterruptCtx: interruptCtx,
+		Store:        store,
+		Manifest:     &manifest,
+		Lock:         lock,
+		WorktreePath: worktree.Path,
+		PlanningPath: planningPath,
+		StartFrom:    startPhase,
+		SkipDone:     true,
+		Runtime:      phaseRuntime,
+	}); err != nil {
+		return manifest, err
 	}
 
 	if err := o.finalizeRun(ctx, store, &manifest, planningPath); err != nil {
@@ -178,6 +140,30 @@ func (o *Orchestrator) resumeFromManifest(ctx context.Context, store *ManifestSt
 	}
 
 	return manifest, nil
+}
+
+// resumeFinalizationOnly re-runs finalization for a run whose phases all
+// completed. finalizeRun writes a pending report, refuses an unknown closeout
+// outcome, and runs closeout only when an operator authorised a retry.
+func (o *Orchestrator) resumeFinalizationOnly(ctx context.Context, store *ManifestStore, manifest Manifest, worktree Worktree) (Manifest, error) {
+	if !reportPending(manifest) && !closeoutOutcomeUnknown(manifest) && !closeoutRetryable(manifest) {
+		return Manifest{}, fmt.Errorf("resume run: %s is already complete", manifest.RunID)
+	}
+	if err := o.finalizeRun(ctx, store, &manifest, o.deps.Identity.PlanningPath(worktree.Path)); err != nil {
+		return manifest, err
+	}
+	return manifest, nil
+}
+
+// prepareResumePhaseContext emits the sandbox status and reports worktrees
+// orphaned by the interrupted phase before the resumed phase loop starts.
+func (o *Orchestrator) prepareResumePhaseContext(startPhase Phase, manifest Manifest, phaseRuntime PhaseRuntimeContext) {
+	o.reportOrphanedWorktrees(manifest, startPhase)
+	status, detail := phaseRuntime.SandboxStatus, phaseRuntime.SandboxDetail
+	if status == "" {
+		status, detail = o.deps.SandboxStatus, o.deps.SandboxDetail
+	}
+	o.emitSandboxStatus(status, detail)
 }
 
 // sessionLoader is the optional read side of a SessionStore; stores that
@@ -198,6 +184,8 @@ func (o *Orchestrator) reportOrphanedWorktrees(manifest Manifest, phase Phase) {
 	}
 	sess, err := loader.Load(id)
 	if err != nil {
+		// Best-effort: orphan reporting is advisory, so an unreadable session
+		// leaves the worktree unreported without blocking resume.
 		return
 	}
 	for _, entry := range sess.SubAgentLedger {
@@ -252,17 +240,6 @@ func closeoutRetryable(manifest Manifest) bool {
 		return false
 	}
 	return manifest.CloseoutState == closeoutStateRetryAuthorized
-}
-
-func previousPhaseBefore(phase Phase) Phase {
-	prev := Phase("")
-	for _, candidate := range phaseOrder() {
-		if candidate == phase {
-			return prev
-		}
-		prev = candidate
-	}
-	return ""
 }
 
 func ensureResumeWorktree(ctx context.Context, projectRoot string, identity RunIdentity, branch, base string) (Worktree, error) {

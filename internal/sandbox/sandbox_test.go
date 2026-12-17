@@ -3,7 +3,11 @@ package sandbox
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
+	"io"
+	"io/fs"
+	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -197,6 +201,149 @@ func TestEnsurePlanModeDirs_CreatesNormalDirs(t *testing.T) {
 		if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
 			t.Errorf("expected normal plan directory %s, info=%v err=%v", dir, info, err)
 		}
+	}
+}
+
+func TestEnsurePlanModeDir_HandlesEEXISTWithoutWarning(t *testing.T) {
+	// Each race leaves a winner at path. Both the bare fs.ErrExist sentinel and
+	// the real *fs.PathError os.Mkdir returns are exercised, so the errors.Is
+	// check sees the production error shape.
+	races := []struct {
+		name   string
+		occupy func(t *testing.T, path string)
+		want   bool
+	}{
+		{
+			name: "directory wins race",
+			occupy: func(t *testing.T, path string) {
+				t.Helper()
+				if err := os.Mkdir(path, 0o755); err != nil {
+					t.Fatalf("mkdir race winner: %v", err)
+				}
+			},
+			want: true,
+		},
+		{
+			name: "non-directory wins race",
+			occupy: func(t *testing.T, path string) {
+				t.Helper()
+				if err := os.WriteFile(path, nil, 0o644); err != nil {
+					t.Fatalf("write race winner: %v", err)
+				}
+			},
+			// Silence matches the top-level Lstat path, which also returns
+			// false without warning for a non-directory leaf.
+			want: false,
+		},
+		{
+			name: "symlink wins race",
+			occupy: func(t *testing.T, path string) {
+				t.Helper()
+				mustSymlink(t, t.TempDir(), path)
+			},
+			want: false,
+		},
+	}
+	errorShapes := []struct {
+		name    string
+		wrapped bool
+	}{
+		{name: "bare sentinel"},
+		{name: "wrapped mkdir error", wrapped: true},
+	}
+
+	var logs bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewJSONHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+
+	for _, race := range races {
+		for _, shape := range errorShapes {
+			t.Run(race.name+"/"+shape.name, func(t *testing.T) {
+				logs.Reset()
+				path := filepath.Join(t.TempDir(), ".steiner")
+				race.occupy(t, path)
+				mkdir := func(string, fs.FileMode) error { return fs.ErrExist }
+				if shape.wrapped {
+					mkdir = func(path string, mode fs.FileMode) error {
+						err := os.Mkdir(path, mode)
+						if !errors.Is(err, fs.ErrExist) {
+							t.Fatalf("mkdir over race winner: err = %v, want error wrapping fs.ErrExist", err)
+						}
+						return err
+					}
+				}
+				if got := ensurePlanModeDir(path, mkdir); got != race.want {
+					t.Errorf("ensurePlanModeDir = %v, want %v", got, race.want)
+				}
+				if logs.Len() != 0 {
+					t.Errorf("logs = %v, want no warning for an EEXIST race", decodeSlogRecords(t, &logs))
+				}
+			})
+		}
+	}
+}
+
+func TestEnsurePlanModeDirs_WarnsWhenMkdirFails(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("directory permissions do not block mkdir on windows")
+	}
+	if os.Geteuid() == 0 {
+		t.Skip("root bypasses directory permission checks")
+	}
+	root := t.TempDir()
+	if err := os.Chmod(root, 0o500); err != nil {
+		t.Fatalf("chmod root: %v", err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(root, 0o755) })
+	steinerPath := filepath.Join(root, ".steiner")
+	probeErr := os.Mkdir(steinerPath, 0o755)
+	if probeErr == nil {
+		_ = os.Chmod(root, 0o755)
+		_ = os.Remove(steinerPath)
+		t.Skip("filesystem does not enforce directory permissions")
+	}
+
+	var logs bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewJSONHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+
+	ensurePlanModeDirs(root)
+
+	records := decodeSlogRecords(t, &logs)
+	if len(records) != 1 {
+		t.Fatalf("log records = %v, want exactly one WARN record", records)
+	}
+	record := records[0]
+	if record["level"] != "WARN" {
+		t.Errorf("level = %v, want WARN", record["level"])
+	}
+	if record["msg"] != "cannot create plan mode directory" {
+		t.Errorf("msg = %v, want cannot create plan mode directory", record["msg"])
+	}
+	if record["path"] != steinerPath {
+		t.Errorf("path = %v, want %s", record["path"], steinerPath)
+	}
+	if record["error"] != probeErr.Error() {
+		t.Errorf("error = %v, want %s", record["error"], probeErr.Error())
+	}
+}
+
+func decodeSlogRecords(t *testing.T, logs *bytes.Buffer) []map[string]any {
+	t.Helper()
+	decoder := json.NewDecoder(logs)
+	var records []map[string]any
+	for {
+		var record map[string]any
+		err := decoder.Decode(&record)
+		if errors.Is(err, io.EOF) {
+			return records
+		}
+		if err != nil {
+			t.Fatalf("decode slog record: %v", err)
+		}
+		records = append(records, record)
 	}
 }
 
@@ -655,6 +802,58 @@ func TestWrapCommandModeEnv_DisabledNoExtrasLeavesEnvAlone(t *testing.T) {
 			})
 		}
 	}
+}
+
+// TestAppendExtraEnv pins the disabled-sandbox environment merge directly: a
+// nil Env starts from cmd.Environ, a populated Env is copied so the caller's
+// backing array stays untouched, extras stay unfiltered and last, and empty
+// extras are a no-op.
+func TestAppendExtraEnv(t *testing.T) {
+	t.Run("nil env gets cmd.Environ plus extras", func(t *testing.T) {
+		cmd := exec.CommandContext(context.Background(), "echo")
+		extras := []string{"MCP_TOKEN=server", "EXTRA=server"}
+		want := append(cmd.Environ(), extras...)
+		appendExtraEnv(cmd, extras)
+		if !slices.Equal(cmd.Env, want) {
+			t.Errorf("Env = %q, want %q", cmd.Env, want)
+		}
+		if tail := cmd.Env[len(cmd.Env)-len(extras):]; !slices.Equal(tail, extras) {
+			t.Errorf("caller entries are not last: %q, want %q", tail, extras)
+		}
+	})
+
+	t.Run("populated env is copied and caller backing array untouched", func(t *testing.T) {
+		backing := []string{"PATH=/bin", "EXTRA=host", "SENTINEL=1", "SENTINEL=2"}
+		base := backing[:2]
+		cmd := exec.CommandContext(context.Background(), "echo")
+		cmd.Env = base
+		extras := []string{"EXTRA=server", "MCP_TOKEN=server"}
+		appendExtraEnv(cmd, extras)
+		if backing[2] != "SENTINEL=1" || backing[3] != "SENTINEL=2" {
+			t.Errorf("caller backing array was overwritten: %q", backing)
+		}
+		want := []string{"PATH=/bin", "EXTRA=host", "EXTRA=server", "MCP_TOKEN=server"}
+		if !slices.Equal(cmd.Env, want) {
+			t.Errorf("Env = %q, want unfiltered base with caller entries last %q", cmd.Env, want)
+		}
+	})
+
+	t.Run("empty extras leave Env untouched", func(t *testing.T) {
+		for _, extras := range [][]string{nil, {}} {
+			cmd := exec.CommandContext(context.Background(), "echo")
+			appendExtraEnv(cmd, extras)
+			if cmd.Env != nil {
+				t.Errorf("nil Env was replaced with %q", cmd.Env)
+			}
+		}
+		base := []string{"PATH=/bin"}
+		cmd := exec.CommandContext(context.Background(), "echo")
+		cmd.Env = base
+		appendExtraEnv(cmd, []string{})
+		if len(cmd.Env) != 1 || &cmd.Env[0] != &base[0] {
+			t.Errorf("Env = %q, want the caller's slice unchanged", cmd.Env)
+		}
+	})
 }
 
 // bwrap integration tests must be run from an unsandboxed host shell

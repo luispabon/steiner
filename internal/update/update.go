@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -16,7 +17,7 @@ import (
 
 // ErrUpToDate is returned by Update when the current version is already up to
 // date with the latest release.
-var ErrUpToDate = fmt.Errorf("already up to date")
+var ErrUpToDate = errors.New("already up to date")
 
 // osExecutable is set to os.Executable by default and can be replaced in tests.
 var osExecutable = os.Executable

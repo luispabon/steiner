@@ -52,11 +52,11 @@ func (s *claudeSubSync) markInterrupted() {
 // message. The advisor process is append-only per parent session (D19).
 func (s *claudeSubSync) planAdvisor(req ChatRequest) (claudeSubDelta, error) {
 	if len(req.Messages) == 0 || req.Messages[len(req.Messages)-1].Role != MessageRoleUser {
-		return claudeSubDelta{}, fmt.Errorf("claude_subscription advisor: request must end with a user message")
+		return claudeSubDelta{}, errors.New("claude_subscription advisor: request must end with a user message")
 	}
 	msgs := claudeSubMessages(req.Messages)
 	if len(msgs) == 0 {
-		return claudeSubDelta{}, fmt.Errorf("claude_subscription advisor: request has no messages")
+		return claudeSubDelta{}, errors.New("claude_subscription advisor: request has no messages")
 	}
 	snapshot := msgs[:len(msgs)-1]
 	final := msgs[len(msgs)-1]

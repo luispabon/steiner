@@ -29,8 +29,8 @@ func (g *dispatchGate) release(cause output.DelegationCacheReleaseReason) {
 // CacheKeyStore caches one prompt-cache key per AgentType so repeated
 // delegations to the same agent type reuse the same provider-side cache
 // shard, instead of each spawn minting a fresh key. It is process-lifetime
-// scoped (see doc comment on the zero-caller SessionStore.Reset in session.go
-// for why this is a deliberate choice, not an oversight).
+// scoped: a stale shard hint costs at most a cache miss, never a correctness
+// issue.
 type CacheKeyStore struct {
 	mu    sync.Mutex
 	keys  map[AgentType]string

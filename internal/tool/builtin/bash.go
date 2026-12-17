@@ -52,121 +52,125 @@ func NewBashTool(env Env) tool.ToolDef {
 		Description:     "Run a shell command in the workspace. Prefer targeted commands. Set cwd instead of running cd commands when needed. Output may be truncated. Background jobs are unsupported.",
 		ParameterSchema: BashSchema(maxTimeoutSeconds),
 		OpsRequested:    bashOpsRequested,
-		Handler: func(ctx context.Context, input map[string]any) (any, error) {
-			in, err := decodeInput[BashInput](input)
-			if err != nil {
-				return nil, fmt.Errorf("bash: %w", err)
-			}
-
-			normalizeBash(&in, maxTimeoutSeconds)
-
-			var cwd string
-			if in.CWD != "" {
-				cwd, err = env.PathPolicy.ResolveCWD(in.CWD)
-				if err != nil {
-					return nil, fmt.Errorf("bash: %w", err)
+		Handler: typedHandler(typedHandlerOptions[BashInput]{
+			name: "bash",
+			prepare: func(in *BashInput) error {
+				normalizeBash(in, maxTimeoutSeconds)
+				return nil
+			},
+			run: func(ctx context.Context, in BashInput) (any, error) {
+				var cwd string
+				if in.CWD != "" {
+					var err error
+					cwd, err = env.PathPolicy.ResolveCWD(in.CWD)
+					if err != nil {
+						return nil, fmt.Errorf("bash: %w", err)
+					}
+					// bash drops NUL bytes from the command it reads, so a cwd like
+					// ".\x00." would silently become ".." and the command would run
+					// in the wrong directory. Refuse it before building the command.
+					if strings.ContainsRune(cwd, 0) {
+						return nil, errors.New("bash: working directory contains a NUL byte")
+					}
 				}
-				// bash drops NUL bytes from the command it reads, so a cwd like
-				// ".\x00." would silently become ".." and the command would run
-				// in the wrong directory. Refuse it before building the command.
-				if strings.ContainsRune(cwd, 0) {
-					return nil, errors.New("bash: working directory contains a NUL byte")
+
+				// Build the command string, optionally prefixed with a cd. The cwd is
+				// single-quoted so bash treats it as one literal word; %q would emit
+				// double quotes, letting $VAR, $(...) and backticks run.
+				command := in.Command
+				if cwd != "" {
+					command = "cd -- " + shellQuote(cwd) + " && " + in.Command
 				}
-			}
 
-			// Build the command string, optionally prefixed with a cd. The cwd is
-			// single-quoted so bash treats it as one literal word; %q would emit
-			// double quotes, letting $VAR, $(...) and backticks run.
-			command := in.Command
-			if cwd != "" {
-				command = "cd -- " + shellQuote(cwd) + " && " + in.Command
-			}
+				// Apply timeout via context.
+				timeout := time.Duration(in.TimeoutSeconds) * time.Second
+				execCtx, cancel := context.WithTimeout(ctx, timeout)
+				defer cancel()
 
-			// Apply timeout via context.
-			timeout := time.Duration(in.TimeoutSeconds) * time.Second
-			execCtx, cancel := context.WithTimeout(ctx, timeout)
-			defer cancel()
+				resolved, ok := tool.ResolvedSandboxFrom(ctx)
+				if !ok {
+					// Fail closed: bash was invoked outside the execution pipeline.
+					return &BashResult{ArtifactStatus: bashArtifactNone, ExitCode: 255, Output: "sandbox wrapper not resolved; bash invoked outside execution pipeline"}, nil
+				}
 
-			resolved, ok := tool.ResolvedSandboxFrom(ctx)
-			if !ok {
-				// Fail closed: bash was invoked outside the execution pipeline.
-				return &BashResult{ArtifactStatus: bashArtifactNone, ExitCode: 255, Output: "sandbox wrapper not resolved; bash invoked outside execution pipeline"}, nil
-			}
+				session := NewBashSession()
+				session.WorkDir = env.WorkDir
+				session.BashPath = env.BashPath
+				session.CommandWrapper = resolved.Wrap
+				session.ReleaseCommandResources = resolved.ReleaseCommandResources
+				session.ownStreams = sessionOwnsStreams(resolved)
+				if err := session.Start(); err != nil {
+					return nil, fmt.Errorf("bash: start session: %w", err)
+				}
+				// Backup teardown: Close errors are teardown failures the result does not carry.
+				defer func() { _ = session.Close() }()
 
-			session := NewBashSession()
-			session.WorkDir = env.WorkDir
-			session.BashPath = env.BashPath
-			session.CommandWrapper = resolved.Wrap
-			session.ReleaseCommandResources = resolved.ReleaseCommandResources
-			session.ownStreams = sessionOwnsStreams(resolved)
-			if err := session.Start(); err != nil {
-				return nil, fmt.Errorf("bash: start session: %w", err)
-			}
-			defer func() { _ = session.Close() }()
+				stdoutCap, stderrCap, exitCode, timedOut, execErr := session.execute(execCtx, command)
+				// Close here as well as in the deferred call: only Wait records the
+				// shell's own exit code, and that code names a Windows MXC startup
+				// failure. Close reports teardown errors, including process-tree
+				// close failures, which the result does not carry; the exit code
+				// comes from failureFacts. A second Close has nothing left to do.
+				_ = session.Close()
+				markerEvidence := session.markerEvidenceState()
+				_, naturalExit, shellStatus := session.failureFacts()
 
-			stdoutCap, stderrCap, exitCode, timedOut, execErr := session.execute(execCtx, command)
-			// Close here as well as in the deferred call: only Wait records the
-			// shell's own exit code, and that code names a Windows MXC startup
-			// failure. A second Close has nothing left to do.
-			_ = session.Close()
-			markerEvidence := session.markerEvidenceState()
-			_, naturalExit, shellStatus := session.failureFacts()
+				// A timeout or session error is a partial result: keep whatever
+				// output was captured and say why it is incomplete.
+				var notice string
+				switch {
+				case execErr != nil:
+					exitCode = -1
+					// Only a marker-less call whose shell exited on its own has a status
+					// worth naming; a killed shell's status says nothing about startup, and
+					// an unavailable marker result is not evidence of absence.
+					notice = bashSessionFailureNotice(runtime.GOOS, resolved.Wrapper.Enabled(), bashMarkerSeenOrUnknown(markerEvidence), naturalExit, shellStatus, bashErrorCause(execErr))
+				case timedOut:
+					notice = fmt.Sprintf("[bash session: %v; output above is partial]", cmp.Or(execCtx.Err(), context.Canceled))
+				}
+				message := notice
+				// The notice is dropped from the output (never from Message) when it
+				// would take more than half the budget.
+				suffix := ""
+				if notice != "" && len(notice)+1 <= in.MaxOutputBytes/2 {
+					suffix = "\n" + notice
+				}
 
-			// A timeout or session error is a partial result: keep whatever
-			// output was captured and say why it is incomplete.
-			var notice string
-			switch {
-			case execErr != nil:
-				exitCode = -1
-				// Only a marker-less call whose shell exited on its own has a status
-				// worth naming; a killed shell's status says nothing about startup, and
-				// an unavailable marker result is not evidence of absence.
-				notice = bashSessionFailureNotice(runtime.GOOS, resolved.Wrapper.Enabled(), bashMarkerSeenOrUnknown(markerEvidence), naturalExit, shellStatus, bashErrorCause(execErr))
-			case timedOut:
-				notice = fmt.Sprintf("[bash session: %v; output above is partial]", cmp.Or(execCtx.Err(), context.Canceled))
-			}
-			message := notice
-			// The notice is dropped from the output (never from Message) when it
-			// would take more than half the budget.
-			suffix := ""
-			if notice != "" && len(notice)+1 <= in.MaxOutputBytes/2 {
-				suffix = "\n" + notice
-			}
+				stdout, stdoutLoss := bashStreamForFormat(stdoutCap, in.RawOutput)
+				stderr, stderrLoss := bashStreamForFormat(stderrCap, in.RawOutput)
+				fmtIn := bashOutInput{
+					Stdout: stdout, Stderr: stderr, ExitCode: exitCode,
+					InlineLimit: in.MaxOutputBytes - len(suffix),
+				}
+				preview := formatBashPreview(fmtIn)
+				out := preview.Text
+				if out == "" {
+					suffix = strings.TrimPrefix(suffix, "\n")
+				}
+				out += suffix
 
-			stdout, stdoutLoss := bashStreamForFormat(stdoutCap, in.RawOutput)
-			stderr, stderrLoss := bashStreamForFormat(stderrCap, in.RawOutput)
-			fmtIn := bashOutInput{
-				Stdout: stdout, Stderr: stderr, ExitCode: exitCode,
-				InlineLimit: in.MaxOutputBytes - len(suffix),
-			}
-			preview := formatBashPreview(fmtIn)
-			out := preview.Text
-			if out == "" {
-				suffix = strings.TrimPrefix(suffix, "\n")
-			}
-			out += suffix
-
-			res := &BashResult{
-				ArtifactStatus: bashArtifactNone,
-				ExitCode:       exitCode,
-				Truncated:      bashResultTruncated(preview.Complete, execErr, timedOut),
-				TimedOut:       timedOut,
-				Output:         out,
-			}
-			var parts []string
-			if message != "" {
-				parts = append(parts, message)
-			}
-			if !preview.Complete {
-				parts = append(parts, bashPreviewOmissionNote(preview, in.RawOutput))
-				parts = append(parts, saveBashResultArtifact(env.WorkDir, fmtIn, bashArtifactCause{
-					stdoutLoss: stdoutLoss, stderrLoss: stderrLoss, raw: in.RawOutput,
-					timedOut: timedOut, execErr: execErr != nil,
-				}, res))
-			}
-			res.Message = strings.Join(parts, " ")
-			return res, nil
-		},
+				res := &BashResult{
+					ArtifactStatus: bashArtifactNone,
+					ExitCode:       exitCode,
+					Truncated:      bashResultTruncated(preview.Complete, execErr, timedOut),
+					TimedOut:       timedOut,
+					Output:         out,
+				}
+				var parts []string
+				if message != "" {
+					parts = append(parts, message)
+				}
+				if !preview.Complete {
+					parts = append(parts, bashPreviewOmissionNote(preview, in.RawOutput))
+					parts = append(parts, saveBashResultArtifact(env.WorkDir, fmtIn, bashArtifactCause{
+						stdoutLoss: stdoutLoss, stderrLoss: stderrLoss, raw: in.RawOutput,
+						timedOut: timedOut, execErr: execErr != nil,
+					}, res))
+				}
+				res.Message = strings.Join(parts, " ")
+				return res, nil
+			},
+		}),
 	}
 }
 

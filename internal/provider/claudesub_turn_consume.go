@@ -22,19 +22,6 @@ func claudeSubConsume(ctx context.Context, s *claudeSubSession, emit func(ChatCh
 		},
 	})
 	var ordinary *claudeSubDecoded
-	// emitFinal sends a Done chunk. Only a parent call hands back backend state,
-	// as of the messages committed so far; advisor and sub-agent calls return
-	// none (D4).
-	emitFinal := func(chunk ChatChunk) error {
-		if s.parentCall {
-			state, err := s.sync.backendState(s.key)
-			if err != nil {
-				return err
-			}
-			chunk.BackendState = state
-		}
-		return emit(chunk)
-	}
 	for {
 		if err := s.overage(); err != nil {
 			return err
@@ -71,71 +58,121 @@ func claudeSubConsume(ctx context.Context, s *claudeSubSession, emit func(ChatCh
 		if err != nil {
 			return err
 		}
-		for _, item := range decoded {
-			switch item.Kind {
-			case claudeSubDecodeText:
-				if err := emit(ChatChunk{Delta: Message{Role: MessageRoleAssistant, Content: item.Text}}); err != nil {
-					return err
-				}
-			case claudeSubDecodeThinking:
-				if err := emit(ChatChunk{Thinking: item.Thinking}); err != nil {
-					return err
-				}
-			case claudeSubDecodeUsage:
-				if err := emit(ChatChunk{Usage: item.Usage}); err != nil {
-					return err
-				}
-			case claudeSubDecodeAPIRetry:
-				// The CLI retried its own API request before producing output, so
-				// nothing was discarded and the chunk carries no content.
-				if item.Retry == nil {
-					continue
-				}
-				if err := emit(claudeSubAPIRetryChunk(*item.Retry)); err != nil {
-					return err
-				}
-			case claudeSubDecodeToolUse:
-				// The observation hook registers the opaque MCP handle before the
-				// later assistant message exposes the complete call.
-			case claudeSubDecodeMessage:
-				if len(item.Message.ToolCalls) > 0 {
-					s.sync.commitAssistant(*item.Message, item.UUID)
-					s.delivery.assistant = true
-					if s.host != nil {
-						s.host.settle()
-					}
-					if err := emitFinal(ChatChunk{Delta: *item.Message, ContentSnapshot: true, Done: true, FinishReason: item.FinishReason, Usage: item.Usage}); err != nil {
-						return err
-					}
-					return nil
-				}
-				copy := item
-				ordinary = &copy
-			case claudeSubDecodeResult:
-				s.delivery.terminal = true
-				if s.host != nil {
-					// The turn has no tool calls left to wait for.
-					s.host.settle()
-				}
-				if item.Result.IsError {
-					return claudeSubTurnFailure(item.Result)
-				}
-				// The result's usage is cumulative over the whole CLI query and is not
-				// context occupancy. The final chunk reports the terminal assistant
-				// message's own usage, or none when that message has no usage.
-				if ordinary != nil {
-					s.sync.commitAssistant(*ordinary.Message, ordinary.UUID)
-					s.delivery.assistant = true
-					if err := emitFinal(ChatChunk{Delta: *ordinary.Message, ContentSnapshot: true, Done: true, FinishReason: normalizeAnthropicFinishReason(item.Result.StopReason), Usage: ordinary.Usage}); err != nil {
-						return err
-					}
-				} else if err := emitFinal(ChatChunk{Done: true, FinishReason: normalizeAnthropicFinishReason(item.Result.StopReason)}); err != nil {
-					return err
-				}
-				return nil
-			}
+		done, err := s.emitClaudeSubDecoded(decoded, emit, &ordinary)
+		if err != nil {
+			return err
+		}
+		if done {
+			return nil
 		}
 	}
+}
+
+// emitFinal sends a Done chunk. Only a parent call hands back backend state, as
+// of the messages committed so far; advisor and sub-agent calls return none
+// (D4).
+func (s *claudeSubSession) emitFinal(emit func(ChatChunk) error, chunk ChatChunk) error {
+	if s.parentCall {
+		state, err := s.sync.backendState(s.key)
+		if err != nil {
+			return err
+		}
+		chunk.BackendState = state
+	}
+	return emit(chunk)
+}
+
+// emitClaudeSubDecoded emits one decoded event's items in order and updates the
+// ordinary message the terminal result reports. It reports whether an item
+// ended the turn.
+func (s *claudeSubSession) emitClaudeSubDecoded(items []claudeSubDecoded, emit func(ChatChunk) error, ordinary **claudeSubDecoded) (bool, error) {
+	for _, item := range items {
+		done, err := s.emitClaudeSubDecodedItem(item, emit, ordinary)
+		if err != nil || done {
+			return done, err
+		}
+	}
+	return false, nil
+}
+
+// emitClaudeSubDecodedItem emits one decoded item. A message with tool calls
+// and a terminal result end the turn.
+func (s *claudeSubSession) emitClaudeSubDecodedItem(item claudeSubDecoded, emit func(ChatChunk) error, ordinary **claudeSubDecoded) (bool, error) {
+	switch item.Kind {
+	case claudeSubDecodeText:
+		return false, emit(ChatChunk{Delta: Message{Role: MessageRoleAssistant, Content: item.Text}})
+	case claudeSubDecodeThinking:
+		return false, emit(ChatChunk{Thinking: item.Thinking})
+	case claudeSubDecodeUsage:
+		return false, emit(ChatChunk{Usage: item.Usage})
+	case claudeSubDecodeAPIRetry:
+		return false, s.emitClaudeSubAPIRetry(item, emit)
+	case claudeSubDecodeToolUse:
+		// The observation hook registers the opaque MCP handle before the
+		// later assistant message exposes the complete call.
+		return false, nil
+	case claudeSubDecodeMessage:
+		return s.emitClaudeSubMessage(item, emit, ordinary)
+	case claudeSubDecodeResult:
+		return s.emitClaudeSubResult(item, emit, *ordinary)
+	}
+	return false, nil
+}
+
+// emitClaudeSubAPIRetry reports the CLI retried its own API request before
+// producing output, so nothing was discarded and the chunk carries no content.
+func (s *claudeSubSession) emitClaudeSubAPIRetry(item claudeSubDecoded, emit func(ChatChunk) error) error {
+	if item.Retry == nil {
+		return nil
+	}
+	return emit(claudeSubAPIRetryChunk(*item.Retry))
+}
+
+// emitClaudeSubMessage handles an assembled assistant message. A message with
+// tool calls ends the turn with its Done chunk; otherwise it is remembered as
+// the ordinary message the terminal result reports.
+func (s *claudeSubSession) emitClaudeSubMessage(item claudeSubDecoded, emit func(ChatChunk) error, ordinary **claudeSubDecoded) (bool, error) {
+	if len(item.Message.ToolCalls) > 0 {
+		s.sync.commitAssistant(*item.Message, item.UUID)
+		s.delivery.assistant = true
+		if s.host != nil {
+			s.host.settle()
+		}
+		if err := s.emitFinal(emit, ChatChunk{Delta: *item.Message, ContentSnapshot: true, Done: true, FinishReason: item.FinishReason, Usage: item.Usage}); err != nil {
+			return false, err
+		}
+		return true, nil
+	}
+	keptItem := item
+	*ordinary = &keptItem
+	return false, nil
+}
+
+// emitClaudeSubResult handles one CLI turn's terminal result envelope.
+func (s *claudeSubSession) emitClaudeSubResult(item claudeSubDecoded, emit func(ChatChunk) error, ordinary *claudeSubDecoded) (bool, error) {
+	s.delivery.terminal = true
+	if s.host != nil {
+		// The turn has no tool calls left to wait for.
+		s.host.settle()
+	}
+	if item.Result.IsError {
+		return false, claudeSubTurnFailure(item.Result)
+	}
+	// The result's usage is cumulative over the whole CLI query and is not
+	// context occupancy. The final chunk reports the terminal assistant
+	// message's own usage, or none when that message has no usage.
+	if ordinary != nil {
+		s.sync.commitAssistant(*ordinary.Message, ordinary.UUID)
+		s.delivery.assistant = true
+		if err := s.emitFinal(emit, ChatChunk{Delta: *ordinary.Message, ContentSnapshot: true, Done: true, FinishReason: normalizeAnthropicFinishReason(item.Result.StopReason), Usage: ordinary.Usage}); err != nil {
+			return false, err
+		}
+		return true, nil
+	}
+	if err := s.emitFinal(emit, ChatChunk{Done: true, FinishReason: normalizeAnthropicFinishReason(item.Result.StopReason)}); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 // claudeSubAPIRetryChunk reports the CLI's own API retry as a warning the user

@@ -76,12 +76,14 @@ func TestApprovalBlockSanitizesChildScopedMCPPreview(t *testing.T) {
 		tool:            "mcp__srv__search",
 		callID:          "call-1",
 		approvalPending: true,
-		approvalMode:    "ask",
-		approvalPreview: raw,
-		approvalKind:    "mcp",
-		approvalServer:  "srv",
-		approvalMCPTool: "search",
 		approvalAgentID: "child-x",
+		approvalRequest: approvalRequest{
+			mode:        "ask",
+			preview:     raw,
+			kind:        "mcp",
+			server:      "srv",
+			mcpToolName: "search",
+		},
 	}
 
 	got := b.renderToolApprovalBlock(tc, 80)
@@ -90,8 +92,8 @@ func TestApprovalBlockSanitizesChildScopedMCPPreview(t *testing.T) {
 	if !strings.Contains(plain, "visible") || !strings.Contains(plain, "child-x") || strings.Contains(plain, "pwned") {
 		t.Errorf("approval block = %q, want visible text, child label, and no OSC payload", plain)
 	}
-	if tc.approvalPreview != raw {
-		t.Errorf("approvalPreview = %q, want unchanged %q", tc.approvalPreview, raw)
+	if tc.preview != raw {
+		t.Errorf("approval preview = %q, want unchanged %q", tc.preview, raw)
 	}
 }
 

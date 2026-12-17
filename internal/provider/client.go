@@ -44,6 +44,10 @@ type Client struct {
 	rand   *rand.Rand
 }
 
+// errProviderNotInitialized reports a call on a Client that was never wired,
+// including a nil Client value.
+var errProviderNotInitialized = errors.New("provider is not initialized")
+
 // SupportsUsageStats reports whether the provider returns usage metadata.
 func (c *Client) SupportsUsageStats() bool {
 	return true
@@ -52,7 +56,7 @@ func (c *Client) SupportsUsageStats() bool {
 // ChatCompletion executes a non-streaming chat completion request.
 func (c *Client) ChatCompletion(ctx context.Context, request ChatRequest) (response ChatResponse, err error) {
 	if c == nil {
-		return ChatResponse{}, fmt.Errorf("provider is not initialized")
+		return ChatResponse{}, errProviderNotInitialized
 	}
 
 	call := providerCallInput{
@@ -124,7 +128,7 @@ func (c *Client) ChatCompletion(ctx context.Context, request ChatRequest) (respo
 // StreamChatCompletion executes a streaming chat completion request.
 func (c *Client) StreamChatCompletion(ctx context.Context, request ChatRequest) (<-chan ChatChunk, error) {
 	if c == nil {
-		return nil, fmt.Errorf("provider is not initialized")
+		return nil, errProviderNotInitialized
 	}
 
 	call := providerCallInput{
@@ -383,20 +387,20 @@ func (c *Client) baseURLString() string {
 	return c.baseURL.String()
 }
 
-func (c *Client) fullJitter(cap time.Duration) time.Duration {
-	if cap <= 0 {
+func (c *Client) fullJitter(limit time.Duration) time.Duration {
+	if limit <= 0 {
 		return 0
 	}
 	if c == nil || c.rand == nil {
-		return cap
+		return limit
 	}
-	max := int64(cap)
-	if max <= 0 {
+	capacityNanos := int64(limit)
+	if capacityNanos <= 0 {
 		return 0
 	}
 	c.randMu.Lock()
 	defer c.randMu.Unlock()
-	return time.Duration(c.rand.Int63n(max + 1))
+	return time.Duration(c.rand.Int63n(capacityNanos + 1))
 }
 
 func chunkVisible(chunk ChatChunk) bool {

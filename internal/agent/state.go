@@ -407,6 +407,14 @@ func (s RunState) WithLineage(lineage ConversationLineage) RunState {
 	return next
 }
 
+// setCurrentMessages replaces the latest generation's raw messages and rebuilds
+// the conversation view from the lineage. An empty lineage is seeded from
+// messages.
+func setCurrentMessages(state *RunState, messages []Message) {
+	state.Lineage = state.Lineage.WithCurrentMessages(messages)
+	state.Conversation = state.Lineage.FullMessages()
+}
+
 // LineageWithoutImageData returns a deep copy of lineage with every image
 // payload stripped from each generation's summary prefix and messages. The
 // input lineage is not modified. Callers persist the result so no image bytes

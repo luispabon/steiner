@@ -3,6 +3,7 @@ package sandbox
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"os"
 	"os/exec"
@@ -111,7 +112,7 @@ func ensurePlanModeDirs(root string) {
 	}
 
 	steinerPath := filepath.Join(root, ".steiner")
-	if !ensurePlanModeDir(steinerPath) {
+	if !ensurePlanModeDir(steinerPath, os.Mkdir) {
 		return
 	}
 	for _, dir := range config.PlanModeWritableDirs() {
@@ -119,11 +120,11 @@ func ensurePlanModeDirs(root string) {
 		if filepath.Dir(path) != steinerPath {
 			continue
 		}
-		_ = ensurePlanModeDir(path)
+		_ = ensurePlanModeDir(path, os.Mkdir)
 	}
 }
 
-func ensurePlanModeDir(path string) bool {
+func ensurePlanModeDir(path string, mkdir func(string, fs.FileMode) error) bool {
 	info, err := os.Lstat(path)
 	if err == nil {
 		return info.IsDir() && info.Mode()&os.ModeSymlink == 0
@@ -131,7 +132,15 @@ func ensurePlanModeDir(path string) bool {
 	if !os.IsNotExist(err) {
 		return false
 	}
-	return os.Mkdir(path, 0o755) == nil
+	if err := mkdir(path, 0o755); err != nil {
+		if errors.Is(err, fs.ErrExist) {
+			info, statErr := os.Lstat(path)
+			return statErr == nil && info.IsDir() && info.Mode()&os.ModeSymlink == 0
+		}
+		slog.Warn("cannot create plan mode directory", "path", path, "error", err)
+		return false
+	}
+	return true
 }
 
 // EnsureDirectoryPath verifies or creates path below root without following
@@ -159,7 +168,7 @@ func prepareDirectoryPath(root, path string) (string, string, error) {
 	rootInfo, err := os.Stat(root)
 	if err != nil || !rootInfo.IsDir() {
 		if err == nil {
-			err = fmt.Errorf("not a directory")
+			err = errors.New("not a directory")
 		}
 		return "", "", fmt.Errorf("invalid sandbox root: %w", err)
 	}
@@ -242,7 +251,21 @@ func (s *Sandbox) commandArgs(tmpDir string, readOnlyProject bool, overlay *sshO
 		overlayArgs = overlay.bwrapArgs
 	}
 	if s.scope != nil {
-		return buildScopedArgs(s.root, s.writeRoot, s.workDir, sandboxHome, s.userHome, s.cfg.HostMounts, overlayArgs, tmpDir, readOnlyProject, s.perms, s.cfg.BindHostCache, *s.scope, s.extraWritableRoots)
+		return buildScopedArgs(scopedArgsInput{
+			Root:               s.root,
+			WriteRoot:          s.writeRoot,
+			WorkDir:            s.workDir,
+			SandboxHome:        sandboxHome,
+			UserHome:           s.userHome,
+			HostMounts:         s.cfg.HostMounts,
+			OverlayArgs:        overlayArgs,
+			TmpDir:             tmpDir,
+			ReadOnlyProject:    readOnlyProject,
+			Perms:              s.perms,
+			BindHostCache:      s.cfg.BindHostCache,
+			Scope:              *s.scope,
+			ExtraWritableRoots: s.extraWritableRoots,
+		})
 	}
 	return buildArgsWithExtraRoots(s.root, s.workDir, sandboxHome, s.userHome, s.cfg.HostMounts, overlayArgs, tmpDir, readOnlyProject, s.perms, s.cfg.BindHostCache, s.extraWritableRoots), nil
 }
@@ -267,16 +290,7 @@ func (s *Sandbox) WrapCommandModeEnv(cmd *exec.Cmd, readOnlyProject bool, extraE
 		return nil, err
 	}
 	if !s.cfg.Enabled {
-		if len(extraEnv) > 0 {
-			base := cmd.Env
-			if base == nil {
-				// cmd.Environ keeps os/exec's Dir-derived PWD for a nil Env.
-				base = cmd.Environ()
-			}
-			// Copy so the caller's Env backing array is untouched; extras stay
-			// unfiltered and last, and os/exec's env dedupe lets them win.
-			cmd.Env = append(append(make([]string, 0, len(base)+len(extraEnv)), base...), extraEnv...)
-		}
+		appendExtraEnv(cmd, extraEnv)
 		return cmd, nil
 	}
 	tmpDir, err := s.commandTmpDir(readOnlyProject)
@@ -292,6 +306,27 @@ func (s *Sandbox) WrapCommandModeEnv(cmd *exec.Cmd, readOnlyProject bool, extraE
 		return nil, err
 	}
 
+	return s.buildBwrapCmd(cmd, bwrapArgs, extraEnv, overlay), nil
+}
+
+// appendExtraEnv appends caller-supplied environment entries after cmd's own
+// environment. The copy leaves the caller's Env backing array untouched;
+// extras stay unfiltered and last, and os/exec's env dedupe lets them win.
+func appendExtraEnv(cmd *exec.Cmd, extraEnv []string) {
+	if len(extraEnv) == 0 {
+		return
+	}
+	base := cmd.Env
+	if base == nil {
+		// cmd.Environ keeps os/exec's Dir-derived PWD for a nil Env.
+		base = cmd.Environ()
+	}
+	cmd.Env = append(append(make([]string, 0, len(base)+len(extraEnv)), base...), extraEnv...)
+}
+
+// buildBwrapCmd builds the bwrap invocation for cmd from bwrapArgs and carries
+// over its streams, extra files and SSH overlay resources.
+func (s *Sandbox) buildBwrapCmd(cmd *exec.Cmd, bwrapArgs, extraEnv []string, overlay *sshOverlay) *exec.Cmd {
 	// Build the new Args slice: [bwrap, ...bwrap-args..., "--", original-cmd, original-args...]
 	args := make([]string, 0, 1+len(bwrapArgs)+1+len(cmd.Args))
 	args = append(args, "bwrap")
@@ -322,7 +357,7 @@ func (s *Sandbox) WrapCommandModeEnv(cmd *exec.Cmd, readOnlyProject bool, extraE
 		wrapped.ExtraFiles = append(wrapped.ExtraFiles, overlay.memfds...)
 		s.trackCommandResources(wrapped, overlay)
 	}
-	return wrapped, nil
+	return wrapped
 }
 
 func (s *Sandbox) validateWrap(readOnlyProject bool) error {

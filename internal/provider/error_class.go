@@ -107,20 +107,5 @@ func isTimeoutError(err error) bool {
 }
 
 func isConnectionResetError(err error) bool {
-	if isClosedConnectionError(err) {
-		return true
-	}
-	text := strings.ToLower(err.Error())
-	switch {
-	case strings.Contains(text, "connection reset by peer"):
-		return true
-	case strings.Contains(text, "broken pipe"):
-		return true
-	case strings.Contains(text, "unexpected eof"):
-		return true
-	case strings.Contains(text, "stream error"):
-		return true
-	default:
-		return false
-	}
+	return isClosedConnectionError(err) || transportErrorTextMatch(err)
 }

@@ -171,9 +171,10 @@ type sidebarCacheKey struct {
 // Unlike the choke-point pattern used elsewhere in this package (bump a
 // counter at known invalidation sites), this key is the input itself: any
 // write to any sidebar field, from anywhere, changes the key and forces a
-// fresh render. That matters here because sidebar fields are written from
-// well over a dozen sites across model.go, model_events.go, model_init.go
-// and model_update.go, most of which do not go through syncSidebar — a
+// fresh render. That matters here because sidebar fields are written directly
+// from many sites across the package, including model_state.go,
+// model_events*.go, model_init.go, model_reset.go, model_budget.go and
+// subagent_roster.go, and most of them do not go through syncSidebar: a
 // choke-point counter would have to be threaded through all of them to stay
 // complete, and any site missed would serve a stale frame indefinitely. The
 // comparable-projection key sidesteps that enumeration risk entirely.

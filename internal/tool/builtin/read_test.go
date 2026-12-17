@@ -664,3 +664,140 @@ func TestReadResultPathUsesForwardSlashesOnWindows(t *testing.T) {
 		t.Errorf("error output %q does not contain native path %q", missing.Output, nativeMissing)
 	}
 }
+
+func TestBoundReadOutputRestoresLineEndings(t *testing.T) {
+	longLine := strings.Repeat("x", readMaxLineRunes)
+	truncated := longLine + LineTruncationMarker
+
+	// 32 bounded lines fit under readMaxOutputRunes and the 33rd is dropped.
+	// Each input line is longer than readMaxLineRunes, so bounding strips its
+	// CRLF ending and restoration adds it back only for the kept lines.
+	const keptLines = 32
+	const cutoffOffset = 10
+	cutoffLines := make([]string, 0, keptLines+4)
+	var cutoffWant strings.Builder
+	for i := 0; i < keptLines+4; i++ {
+		prefix := fmt.Sprintf("line-%02d-", i)
+		cutoffLines = append(cutoffLines, prefix+strings.Repeat("x", readMaxLineRunes)+"\r\n")
+		if i >= keptLines {
+			continue
+		}
+		cutoffWant.WriteString(prefix)
+		cutoffWant.WriteString(strings.Repeat("x", readMaxLineRunes-len(prefix)))
+		cutoffWant.WriteString(LineTruncationMarker)
+		cutoffWant.WriteString("\r\n")
+	}
+	cases := []struct {
+		name      string
+		lines     []string
+		offset    int
+		wantText  string
+		wantStart int
+		wantEnd   int
+	}{
+		{
+			name:      "CRLF ending restored after line bounding",
+			lines:     []string{longLine + "tail\r\n", "second\r\n"},
+			offset:    4,
+			wantText:  truncated + "\r\nsecond\r\n",
+			wantStart: 4,
+			wantEnd:   5,
+		},
+		{
+			name:      "LF ending restored after line bounding",
+			lines:     []string{longLine + "tail\n"},
+			offset:    1,
+			wantText:  truncated + "\n",
+			wantStart: 1,
+			wantEnd:   1,
+		},
+		{
+			name:      "short CRLF line keeps its ending once",
+			lines:     []string{"plain\r\n"},
+			offset:    2,
+			wantText:  "plain\r\n",
+			wantStart: 2,
+			wantEnd:   2,
+		},
+		{
+			name:      "output cap drops trailing CRLF lines and restores kept endings",
+			lines:     cutoffLines,
+			offset:    cutoffOffset,
+			wantText:  cutoffWant.String(),
+			wantStart: cutoffOffset,
+			wantEnd:   cutoffOffset + keptLines - 1,
+		},
+		{
+			name:      "empty page reports zero end line",
+			lines:     nil,
+			offset:    7,
+			wantText:  "",
+			wantStart: 7,
+			wantEnd:   0,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			text, startLine, endLine := boundReadOutput(tc.lines, tc.offset)
+			if text != tc.wantText {
+				t.Errorf("text = %q, want %q", text, tc.wantText)
+			}
+			if startLine != tc.wantStart || endLine != tc.wantEnd {
+				t.Errorf("bounds = %d-%d, want %d-%d", startLine, endLine, tc.wantStart, tc.wantEnd)
+			}
+		})
+	}
+}
+
+func TestReadDisplayPath(t *testing.T) {
+	workDir := filepath.Join(t.TempDir(), "project")
+	subDir := filepath.Join(workDir, "sub")
+	if err := os.MkdirAll(subDir, 0o755); err != nil {
+		t.Fatalf("mkdir sub: %v", err)
+	}
+	absPath := filepath.Join(subDir, "file.txt")
+	sandboxTmp := filepath.Join(t.TempDir(), "sandbox-tmp")
+	policy := tool.NewPathPolicy(workDir, config.PathsConfig{})
+	sandboxPolicy := tool.NewPathPolicyWithSandbox(workDir, config.PathsConfig{}, sandboxTmp)
+
+	cases := []struct {
+		name    string
+		env     Env
+		absPath string
+		want    string
+	}{
+		{
+			name:    "no policy falls back to a workdir-relative path",
+			env:     Env{WorkDir: workDir},
+			absPath: absPath,
+			want:    filepath.Join("sub", "file.txt"),
+		},
+		{
+			name:    "policy without sandbox keeps the absolute path",
+			env:     Env{WorkDir: workDir, PathPolicy: &policy},
+			absPath: absPath,
+			want:    absPath,
+		},
+		{
+			name:    "sandbox policy displays the virtual /tmp path",
+			env:     Env{WorkDir: workDir, PathPolicy: &sandboxPolicy},
+			absPath: filepath.Join(sandboxTmp, "note.txt"),
+			want:    "/tmp/note.txt",
+		},
+		{
+			// A policy without a sandbox hands back the path unchanged, so a
+			// relative input stays relative and is relativized against WorkDir.
+			name:    "relative path left relative by policy is relativized",
+			env:     Env{WorkDir: "work", PathPolicy: &policy},
+			absPath: filepath.Join("work", "sub", "file.txt"),
+			want:    filepath.Join("sub", "file.txt"),
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := readDisplayPath(tc.env, tc.absPath); got != tc.want {
+				t.Errorf("readDisplayPath = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}

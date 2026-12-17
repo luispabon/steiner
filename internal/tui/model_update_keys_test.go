@@ -264,7 +264,7 @@ func TestApprovalShortcutsWithoutDelegateKeepApprovalBehavior(t *testing.T) {
 		t.Run(key.String(), func(t *testing.T) {
 			ctrl := &testController{}
 			m := newModel(Config{Controller: ctrl}, nil)
-			m.approval = approvalState{active: true, tool: "write", mode: "prompt", identity: "call-1"}
+			m.approval = approvalState{active: true, tool: "write", approvalRequest: approvalRequest{mode: "prompt", identity: "call-1"}}
 
 			m = updateModel(t, m, key)
 			if m.delegateCancelModal.IsOpen() {
@@ -326,7 +326,7 @@ func TestCtrlF1RespectsOverlayAndApprovalPrecedence(t *testing.T) {
 				if kind == "picker" {
 					m.modelPicker = m.modelPicker.Open(m.modelNames, m.primaryModel)
 				} else {
-					m.approval = approvalState{active: true, tool: "write", mode: "prompt", identity: "call-1"}
+					m.approval = approvalState{active: true, tool: "write", approvalRequest: approvalRequest{mode: "prompt", identity: "call-1"}}
 				}
 				m = updateModel(t, m, tea.KeyPressMsg{Code: tea.KeyF1, Mod: tea.ModCtrl})
 				if m.helpVisible != initiallyOpen {

@@ -42,14 +42,10 @@ func applyFinalizeCancellationHost(events output.EventSink, store *SessionStore,
 	result.Value = dr
 }
 
-// finalizeDelegateCancellation invalidates and optionally prunes a child
+// finalizeDelegateCancellationHost invalidates and optionally prunes a child
 // after its runner has returned. It never derives cleanup from the child context.
 // An explicit discard request is authoritative even when the returned result is
 // complete because cancellation and completion are linearized by the controller.
-func finalizeDelegateCancellation(events output.EventSink, store *SessionStore, controller *ActiveController, projectRoot, agentID string, result *Result) {
-	finalizeDelegateCancellationHost(events, store, controller, projectRoot, agentID, result, HostGitOptions{})
-}
-
 func finalizeDelegateCancellationHost(events output.EventSink, store *SessionStore, controller *ActiveController, projectRoot, agentID string, result *Result, options HostGitOptions) {
 	if result == nil || controller == nil || !controller.DiscardRequested(agentID) {
 		return

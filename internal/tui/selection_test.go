@@ -621,6 +621,20 @@ func TestWordBoundsAt(t *testing.T) {
 			wantEndCol:   2,
 		},
 		{
+			name:         "empty line negative col clamps to zero",
+			line:         "",
+			col:          -2,
+			wantStartCol: 0,
+			wantEndCol:   0,
+		},
+		{
+			name:         "zero-width rune column has no occupying rune",
+			line:         "\u200b",
+			col:          0,
+			wantStartCol: 0,
+			wantEndCol:   0,
+		},
+		{
 			name:         "CJK wide characters counted by visual width",
 			line:         "你好 world",
 			col:          0,
@@ -692,6 +706,32 @@ func TestWordBoundsAt(t *testing.T) {
 			if gotStart != tc.wantStartCol || gotEnd != tc.wantEndCol {
 				t.Errorf("wordBoundsAt(%q, %d) = (%d, %d); want (%d, %d)",
 					tc.line, tc.col, gotStart, gotEnd, tc.wantStartCol, tc.wantEndCol)
+			}
+		})
+	}
+}
+
+func TestWordRunesAtColumnNoRuneOccupies(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name      string
+		runes     []rune
+		col       int
+		wantLeft  int
+		wantRight int
+	}{
+		{name: "zero-width rune occupies no column", runes: []rune{'\u200b'}, col: 0, wantLeft: -1, wantRight: -1},
+		{name: "column past line width", runes: []rune{'a'}, col: 1, wantLeft: -1, wantRight: -1},
+		{name: "negative column", runes: []rune{'a'}, col: -1, wantLeft: -1, wantRight: -1},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			starts, widths, _ := visualColumns(tc.runes)
+			gotLeft, gotRight := wordRunesAt(tc.runes, starts, widths, tc.col)
+			if gotLeft != tc.wantLeft || gotRight != tc.wantRight {
+				t.Errorf("wordRunesAt(..., %d) = (%d, %d); want (%d, %d)", tc.col, gotLeft, gotRight, tc.wantLeft, tc.wantRight)
 			}
 		})
 	}

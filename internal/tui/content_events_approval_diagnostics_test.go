@@ -71,11 +71,11 @@ func TestApprovalCorrelatesByCallIDAcrossConcurrentCalls(t *testing.T) {
 	if !firstCall.approvalPending {
 		t.Fatal("first call should still have approvalPending = true")
 	}
-	if firstCall.approvalMode != "prompt" || firstCall.approvalPreview != `{"command":"sleep 5"}` {
-		t.Fatalf("first call approval state corrupted: mode=%q preview=%q", firstCall.approvalMode, firstCall.approvalPreview)
+	if firstCall.mode != "prompt" || firstCall.preview != `{"command":"sleep 5"}` {
+		t.Fatalf("first call approval state corrupted: mode=%q preview=%q", firstCall.mode, firstCall.preview)
 	}
-	if secondCall.approvalMode != "prompt" || secondCall.approvalPreview != `{"command":"sleep 10"}` {
-		t.Fatalf("second call approval state incorrect: mode=%q preview=%q", secondCall.approvalMode, secondCall.approvalPreview)
+	if secondCall.mode != "prompt" || secondCall.preview != `{"command":"sleep 10"}` {
+		t.Fatalf("second call approval state incorrect: mode=%q preview=%q", secondCall.mode, secondCall.preview)
 	}
 
 	// Resolve the second call's approval; the first must remain untouched.
@@ -124,7 +124,7 @@ func TestApprovalRequestedRetainsCallIDInToolCallAndFallbackPill(t *testing.T) {
 	call := &toolCallSegment{tool: "bash", callID: "call-normal"}
 	b.segments = []contentSegment{{kind: segmentToolCall, toolData: call}}
 	b.appendApprovalRequestedEvent(output.Event{Payload: output.ApprovalEvent{Tool: "bash", CallID: "call-normal", RequestID: "approval-normal"}})
-	if got, want := call.approvalIdentity, "approval-normal"; got != want {
+	if got, want := call.identity, "approval-normal"; got != want {
 		t.Fatalf("tool call identity = %q, want %q", got, want)
 	}
 

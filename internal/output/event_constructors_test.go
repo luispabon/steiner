@@ -515,8 +515,69 @@ func TestNewContextDiagnosticsEventCompactionPreview(t *testing.T) {
 	}
 }
 
+func TestNewPhaseTransitionEventTrimsFields(t *testing.T) {
+	event := NewPhaseTransitionEvent(PhaseTransitionEventParams{
+		RunID:     " run-1 ",
+		From:      " plan ",
+		To:        " implement ",
+		Status:    " starting ",
+		Model:     " plan-model ",
+		SessionID: " session-1 ",
+	})
+	if event.Type != EventTypePhaseTransition {
+		t.Fatalf("Type = %q, want %q", event.Type, EventTypePhaseTransition)
+	}
+	p, ok := event.Payload.(PhaseTransitionEvent)
+	if !ok {
+		t.Fatalf("Payload type = %T", event.Payload)
+	}
+	want := PhaseTransitionEvent{
+		RunID:     "run-1",
+		From:      "plan",
+		To:        "implement",
+		Status:    "starting",
+		Model:     "plan-model",
+		SessionID: "session-1",
+	}
+	if p != want {
+		t.Fatalf("Payload = %#v, want %#v", p, want)
+	}
+}
+
+func TestNewTransportDiagnosticEventMessage(t *testing.T) {
+	event := NewTransportDiagnosticEvent(TransportDiagnosticParams{
+		Model:          "model-a",
+		ConfiguredType: "configured",
+		EffectiveType:  "effective",
+		MetadataSource: "fallback",
+		Reason:         "override selected",
+	})
+	if event.Type != EventTypeProviderDiagnostic {
+		t.Fatalf("Type = %q, want %q", event.Type, EventTypeProviderDiagnostic)
+	}
+	p, ok := event.Payload.(ProviderDiagnosticEvent)
+	if !ok {
+		t.Fatalf("Payload type = %T", event.Payload)
+	}
+	if got, want := p.Message, "model model-a uses effective transport (was configured) from fallback (override selected)"; got != want {
+		t.Fatalf("Message = %q, want %q", got, want)
+	}
+	if p.Severity != "info" || p.Kind != ProviderDiagnosticKindTransportOverride || !p.Suppressible {
+		t.Fatalf("Payload = %#v, want info transport override suppressible", p)
+	}
+}
+
 func TestNewContextSessionHealthEvent(t *testing.T) {
-	event := NewContextSessionHealthEvent("prompt", 3, 2, "warn", "degraded", "guidance", "note1", "note2")
+	notes := []string{"note1", "note2"}
+	event := NewContextSessionHealthEvent(ContextSessionHealthParams{
+		Scope:           "prompt",
+		Turn:            3,
+		CompactionCount: 2,
+		Severity:        "warn",
+		SessionState:    "degraded",
+		RestartGuidance: "guidance",
+		Notes:           notes,
+	})
 	if event.Type != EventTypeContextDiagnostics {
 		t.Fatalf("Type = %q, want %q", event.Type, EventTypeContextDiagnostics)
 	}
@@ -542,8 +603,23 @@ func TestNewContextSessionHealthEvent(t *testing.T) {
 	if p.Severity != "warn" {
 		t.Fatalf("Severity = %q", p.Severity)
 	}
-	if len(p.Notes) != 2 {
-		t.Fatalf("Notes length = %d, want 2", len(p.Notes))
+	if p.SessionState != "degraded" {
+		t.Fatalf("SessionState = %q", p.SessionState)
+	}
+	if p.RestartGuidance != "guidance" {
+		t.Fatalf("RestartGuidance = %q", p.RestartGuidance)
+	}
+	if !reflect.DeepEqual(p.Notes, []string{"note1", "note2"}) {
+		t.Fatalf("Notes = %#v, want %#v", p.Notes, []string{"note1", "note2"})
+	}
+	notes[0] = "changed"
+	if !reflect.DeepEqual(p.Notes, []string{"note1", "note2"}) {
+		t.Fatalf("Notes = %#v, want isolated copy", p.Notes)
+	}
+
+	noNotes := NewContextSessionHealthEvent(ContextSessionHealthParams{Scope: "prompt"})
+	if p, ok := noNotes.Payload.(ContextSessionHealthEvent); !ok || p.Notes != nil {
+		t.Fatalf("Payload = %#v, want nil Notes", noNotes.Payload)
 	}
 }
 

@@ -14,7 +14,10 @@ import (
 )
 
 const (
-	permissionDecisionAllowOnce   = "allow_once"
+	permissionOptionAllowOnceID   = "allow_once"
+	permissionOptionAlwaysAllowID = "allow_always"
+
+	permissionDecisionAllowOnce   = permissionOptionAllowOnceID
 	permissionDecisionAlwaysAllow = "always_allow"
 	permissionDecisionDeny        = "deny"
 	permissionSubmitTimeout       = 5 * time.Second
@@ -92,7 +95,7 @@ func (b *permissionBridge) observe(ev output.Event) {
 	if ev.Type != output.EventTypeApprovalRequested {
 		return
 	}
-	payload, ok := permissionApprovalPayload(ev.Payload)
+	payload, ok := eventPayload[output.ApprovalEvent](ev.Payload)
 	if !ok {
 		b.logger.Warn("acp approval requested event payload invalid", "session_id", b.targetSessionID(ev.Scope.AgentID))
 		return
@@ -233,18 +236,6 @@ func (b *permissionBridge) deliver(sessionID string, ev output.ApprovalEvent, de
 	if err != nil {
 		b.logger.Warn("acp approval decision submit failed", "session_id", sessionID, "request_id", ev.RequestID, "decision", decision, "error", err)
 	}
-}
-
-func permissionApprovalPayload(payload any) (output.ApprovalEvent, bool) {
-	switch v := payload.(type) {
-	case output.ApprovalEvent:
-		return v, true
-	case *output.ApprovalEvent:
-		if v != nil {
-			return *v, true
-		}
-	}
-	return output.ApprovalEvent{}, false
 }
 
 func permissionRequest(sessionID string, ev output.ApprovalEvent) sdk.RequestPermissionRequest {

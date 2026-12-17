@@ -235,6 +235,44 @@ func (r *Recorder) Record(obs Observation) {
 	if at.IsZero() {
 		at = r.now()
 	}
+
+	key, sessionKey, delta := r.observationDelta(obs, at)
+
+	r.mu.Lock()
+	b, ok := r.buckets[key]
+	if !ok {
+		b = &bucket{}
+		r.buckets[key] = b
+	}
+	b.add(delta)
+	if sm, ok := r.sessionModels[sessionKey]; ok {
+		sm.add(delta)
+	} else {
+		counted := delta
+		r.sessionModels[sessionKey] = &counted
+	}
+
+	sc, ok := r.session[obs.Source]
+	if !ok {
+		sc = &sessionCounters{}
+		r.session[obs.Source] = sc
+	}
+	sc.add(delta)
+	sc.lastCallKind = obs.CallKind
+	r.mu.Unlock()
+
+	// Hand the delta to the background writer: the delta fields are additive, so
+	// queued observations coalesce into one locked read/merge/write instead of
+	// blocking this goroutine on the cross-process store lock.
+	r.writer.add(key, delta)
+
+	r.telemetry.record(obs, at, delta.CostMicroUSD, delta.ReasoningTokens, delta.CacheReportedRequests > 0)
+}
+
+// observationDelta computes the bucket key, session key and bucket one
+// observation contributes. It runs with no Recorder lock held, so the pricer
+// can do its own lookups.
+func (r *Recorder) observationDelta(obs Observation, at time.Time) (bucketKey, sessionModelKey, bucket) {
 	hour := at.UTC().Truncate(time.Hour)
 
 	nonCached := nonCachedPromptTokens(obs.PromptTokens, obs.CacheReadTokens, obs.CacheCreateTokens)
@@ -278,35 +316,7 @@ func (r *Recorder) Record(obs Observation) {
 		source:         obs.Source,
 	}
 
-	r.mu.Lock()
-	b, ok := r.buckets[key]
-	if !ok {
-		b = &bucket{}
-		r.buckets[key] = b
-	}
-	b.add(delta)
-	if sm, ok := r.sessionModels[sessionKey]; ok {
-		sm.add(delta)
-	} else {
-		counted := delta
-		r.sessionModels[sessionKey] = &counted
-	}
-
-	sc, ok := r.session[obs.Source]
-	if !ok {
-		sc = &sessionCounters{}
-		r.session[obs.Source] = sc
-	}
-	sc.add(delta)
-	sc.lastCallKind = obs.CallKind
-	r.mu.Unlock()
-
-	// Hand the delta to the background writer: the delta fields are additive, so
-	// queued observations coalesce into one locked read/merge/write instead of
-	// blocking this goroutine on the cross-process store lock.
-	r.writer.add(key, delta)
-
-	r.telemetry.record(obs, at, micro, reasoning, cacheReported)
+	return key, sessionKey, delta
 }
 
 // Drain waits until every usage delta this process queued for the store has

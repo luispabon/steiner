@@ -104,16 +104,6 @@ func (r *Registry) Definitions() []ToolDef {
 	return defs
 }
 
-// OpenAISchemas returns the registry definitions as OpenAI function schemas.
-func (r *Registry) OpenAISchemas() []map[string]any {
-	defs := r.Definitions()
-	schemas := make([]map[string]any, 0, len(defs))
-	for _, def := range defs {
-		schemas = append(schemas, ToOpenAISchema(def))
-	}
-	return schemas
-}
-
 func cloneToolDef(def ToolDef) ToolDef {
 	def.ParameterSchema = CloneJSONMap(def.ParameterSchema)
 	return def

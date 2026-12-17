@@ -273,6 +273,15 @@ func LastAssistantMessage(msgs []Message) (Message, bool) {
 	return Message{}, false
 }
 
+// LastAssistantReply returns the trimmed content of the last assistant message,
+// or an empty string when the conversation has no assistant message.
+func LastAssistantReply(msgs []Message) string {
+	if msg, ok := LastAssistantMessage(msgs); ok {
+		return strings.TrimSpace(msg.Content)
+	}
+	return ""
+}
+
 // hasPromptSuffix reports whether the last user message already contains suffix.
 func hasPromptSuffix(messages []provider.Message, suffix string) bool {
 	for i := len(messages) - 1; i >= 0; i-- {

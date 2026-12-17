@@ -440,7 +440,7 @@ func TestLifecycleCloseHostAndConcurrentClose(t *testing.T) {
 	releaseHost := func() { releaseOnce.Do(func() { close(release) }) }
 	defer releaseHost()
 	host := &testSessionHost{started: make(chan struct{}, 1), release: release}
-	desc.setHost(host)
+	setTestHost(desc, host)
 
 	close1Done := make(chan error, 1)
 	go func() {
@@ -497,7 +497,7 @@ func TestLifecycleCloseFailureKeepsDescriptor(t *testing.T) {
 		t.Fatalf("session %q not registered", id)
 	}
 	host := &testSessionHost{closeErr: errors.New("close failed")}
-	desc.setHost(host)
+	setTestHost(desc, host)
 	_, err = client.CloseSession(ctx, sdk.CloseSessionRequest{SessionId: sdk.SessionId(id)})
 	requireProtocolError(t, "close host error", err, -32603)
 	if _, ok := conn.registry.lookup(id); !ok {
@@ -531,7 +531,7 @@ func TestLifecyclePromptAfterFailedCloseReturnsError(t *testing.T) {
 		t.Fatalf("session %q not registered", id)
 	}
 	host := &testSessionHost{}
-	desc.setHost(host)
+	setTestHost(desc, host)
 	// The first prompt publishes the session protocol. The host has no
 	// interactive session, so that prompt itself fails harmlessly.
 	_, _ = client.Prompt(ctx, sdk.PromptRequest{SessionId: newResp.SessionId, Prompt: []sdk.ContentBlock{sdk.TextBlock("warm")}})
@@ -573,7 +573,7 @@ func TestLifecyclePromptAfterFailedCloseReturnsError(t *testing.T) {
 func TestLifecycleDescriptorConcurrentCloseWait(t *testing.T) {
 	desc := &acpSession{id: "session"}
 	host := &testSessionHost{}
-	desc.setHost(host)
+	setTestHost(desc, host)
 	firstHost, firstBuild, firstCancel, call, leader := desc.beginClose()
 	if !leader || firstHost != host || firstBuild != nil || firstCancel != nil {
 		t.Fatalf("first beginClose = (%v, %v, %v, %v), want host, no build, no cancel, and leader", firstHost, firstBuild, firstCancel, leader)
@@ -633,7 +633,7 @@ func TestServeCleansUpHostsOnEOFAndShutdown(t *testing.T) {
 				t.Fatalf("session %q not registered", id)
 			}
 			host := &testSessionHost{}
-			desc.setHost(host)
+			setTestHost(desc, host)
 
 			if tc.shutdown {
 				cancel()
@@ -696,7 +696,7 @@ func TestLifecycleLateNewSessionRejectedAfterCloseAll(t *testing.T) {
 		t.Fatalf("session %q not registered", id)
 	}
 	host := &testSessionHost{}
-	desc.setHost(host)
+	setTestHost(desc, host)
 
 	conn.closeAll(ctx)
 	if got := host.closes.Load(); got != 1 {
@@ -909,7 +909,7 @@ func TestLifecycleSetTitleBuiltSessionPersists(t *testing.T) {
 	if !ok {
 		t.Fatalf("session %q not registered", id)
 	}
-	desc.setHost(&testSessionHost{session: live})
+	setTestHost(desc, &testSessionHost{session: live})
 
 	resp, err := client.SetSessionTitle(ctx, sdk.SetSessionTitleRequest{SessionId: newResp.SessionId, Title: "  Renamed\nSession  "})
 	if err != nil {

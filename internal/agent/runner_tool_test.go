@@ -15,7 +15,6 @@ import (
 	"github.com/luispabon/steiner/internal/tool"
 )
 
-//nolint:gocyclo
 func TestRunnerExecutesToolThenFinalAnswer(t *testing.T) {
 	providerStub := &fakeProvider{
 		responses: []provider.ChatResponse{
@@ -137,7 +136,6 @@ func TestRunnerExecutesToolThenFinalAnswer(t *testing.T) {
 	}
 }
 
-//nolint:gocyclo
 func TestRunnerContextStateManagerPreservesBashResultsOnAppend(t *testing.T) {
 	providerStub := &fakeProvider{
 		responses: []provider.ChatResponse{
@@ -551,7 +549,6 @@ func TestRunnerKeepsRecentDelegateRetentionVisibleWithoutLeakingSummary(t *testi
 	}
 }
 
-//nolint:gocyclo
 func TestRunnerExecutesMultipleToolCallsSequentially(t *testing.T) {
 	providerStub := &fakeProvider{
 		responses: []provider.ChatResponse{

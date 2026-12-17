@@ -2939,10 +2939,10 @@ func TestCheckCodeWorktreeFeasible(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			err := checkCodeWorktreeFeasible(context.Background(), tt.dir(t))
+			err := checkCodeWorktreeFeasibleHost(context.Background(), tt.dir(t), HostGitOptions{})
 			if tt.wantErr == nil {
 				if err != nil {
-					t.Fatalf("checkCodeWorktreeFeasible: %v", err)
+					t.Fatalf("checkCodeWorktreeFeasibleHost: %v", err)
 				}
 				return
 			}

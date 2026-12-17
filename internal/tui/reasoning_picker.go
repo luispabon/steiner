@@ -151,9 +151,6 @@ func (m reasoningPickerOverlay) View() string {
 }
 
 func (m reasoningPickerOverlay) render(innerW int) string {
-	const selectionPrefix = "> "
-	const idlePrefix = "  "
-
 	lines := make([]string, 0, maxDisplay+5)
 
 	title := "reasoning for " + m.modelName
@@ -164,14 +161,14 @@ func (m reasoningPickerOverlay) render(innerW int) string {
 		Render(title))
 
 	hint := lipgloss.NewStyle().Foreground(lipgloss.Color(theme.FgMute)).Render("search effort…")
-	headerLine := lipgloss.NewStyle().Width(innerW).Render(m.query.View(innerW, m.styles.Accent.Render("effort"), hint))
-	divider := lipgloss.NewStyle().Foreground(lipgloss.Color(theme.BorderSoft)).Render(strings.Repeat("─", innerW))
-	lines = append(lines, headerLine, divider)
+	headerLine := renderPickerHeader(m.query.View(innerW, m.styles.Accent.Render("effort"), hint), innerW)
+	lines = append(lines, headerLine, renderPickerDivider(innerW))
 
 	nameStyle := lipgloss.NewStyle().Foreground(lipgloss.Color(theme.Fg))
 	descStyle := lipgloss.NewStyle().Foreground(lipgloss.Color(theme.FgMute))
 	currentStyle := m.styles.PaletteItemCurrent
 
+	rows := make([]string, 0, maxDisplay)
 	for i := m.scrollOffset; i < min(m.scrollOffset+maxDisplay, len(m.candidates)); i++ {
 		opt := m.candidates[i]
 		var matched []int
@@ -186,21 +183,16 @@ func (m reasoningPickerOverlay) render(innerW int) string {
 		if desc := strings.TrimSpace(opt.Description); desc != "" {
 			row += " " + descStyle.Render(desc)
 		}
+		prefix := pickerIdlePrefix
 		if i == m.selection {
-			lines = append(lines, renderFocusedPickerRow(m.styles.PaletteItemActive, m.styles.Accent.Render(selectionPrefix)+row, innerW))
-		} else {
-			lines = append(lines, lipgloss.NewStyle().
-				Width(innerW).
-				MaxWidth(innerW).
-				Render(idlePrefix+row))
+			prefix = m.styles.Accent.Render(pickerSelectionPrefix)
 		}
+		rows = append(rows, prefix+row)
 	}
+	lines = append(lines, renderPickerRows(rows, m.selection, m.scrollOffset, innerW, m.styles)...)
 
 	body := lipgloss.JoinVertical(lipgloss.Left, lines...)
-	// WithBg is required: nested lipgloss renders emit ANSI resets that clear
-	// cell backgrounds in transparent terminals; the box Background() does not
-	// re-apply after resets inside the body.
-	return theme.WithBg(m.styles.PaletteOverlay.Width(innerW+4).Padding(1, 1).Render(body), theme.BgElev)
+	return renderPickerBox(body, innerW, m.styles)
 }
 
 // reasoningOverrideLabel renders a compact sidebar label for a reasoning

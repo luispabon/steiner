@@ -34,7 +34,6 @@ func (r *Runner) Run(ctx context.Context, req RunRequest) (RunState, error) {
 	return finalizeImagesAtRunExitForRequest(req, state), err
 }
 
-//nolint:gocyclo // turn loop branches are intentionally explicit
 func (r *Runner) run(ctx context.Context, req RunRequest) (RunState, error) {
 	state := initializeRunState(req)
 	if validated, done, err := validateRunRequest(ctx, req, state); err != nil {
@@ -52,10 +51,7 @@ func (r *Runner) run(ctx context.Context, req RunRequest) (RunState, error) {
 
 	basePrompt := prepareBasePrompt(req)
 	p := newTurnProgressor(req, basePrompt, r.compactConversationForBudget)
-	if state.ParentUsage != nil {
-		p.lastUsage = state.ParentUsage.Usage
-		p.statefulFloor = state.ParentUsage.StatefulFloor
-	}
+	seedProgressorUsage(p, state)
 	runnerRetries := 0
 
 	for {
@@ -65,66 +61,25 @@ func (r *Runner) run(ctx context.Context, req RunRequest) (RunState, error) {
 
 		state = injectTurnBudgetNoticeIfDue(state, req)
 
-		turnCtx := ctx
-		var cancel context.CancelFunc
+		turnCtx, cancel := ctx, func() {}
 		if req.Limits.TurnTimeout > 0 {
 			turnCtx, cancel = context.WithTimeoutCause(ctx, req.Limits.TurnTimeout, errTurnTimeout)
 		}
 		outcome := p.advance(turnCtx, state)
-		if cancel != nil {
-			cancel()
-		}
+		cancel()
 		state = outcome.State
-		// Drain the inbox once at each turn boundary.
-		wake := false
-		if req.DrainInbox != nil {
-			drain := req.DrainInbox()
-			wake = drain.Wake
-			if drain.Message != nil {
-				// A delivery is an answer the orchestrator was waiting for, so
-				// the next lookup starts a fresh streak.
-				p.resetLookupStreak()
-				delivered := stampMessageTimestamp(*drain.Message)
-				state.Conversation = append(state.Conversation, delivered)
-				state.Lineage = state.Lineage.WithAppendedMessages([]Message{delivered})
-				if delivered.PendingImageDelivery() != nil && req.PersistPendingImageDelivery != nil {
-					if err := req.PersistPendingImageDelivery(state.Lineage); err != nil {
-						state.StopReason = StopReasonError
-						emitStop(req.Events, state, err)
-						return state, &ReportedError{Err: fmt.Errorf("persist image delivery: %w", err)}
-					}
-				}
-			}
-			if drain.UserText != "" || len(drain.SubmissionIDs) > 0 {
-				emitEvent(req.Events, output.NewSteerReceivedEventWithSubmissions(drain.UserText, outputImageBlocks(drain.Images), drain.SubmissionIDs))
-			}
+		wake, drainDone, drainErr := drainTurnBoundary(req, p, &state)
+		if drainDone {
+			return state, drainErr
 		}
-		if outcome.Error != nil {
-			if shouldRetry, retryErr := handleTransientProviderRetry(ctx, req.Events, state.TurnCount, outcome.Error, &runnerRetries); shouldRetry {
-				if retryErr != nil {
-					if ctx.Err() != nil {
-						// Cancelled during backoff: report like any other cancellation.
-						state.StopReason = StopReasonCancelled
-						emitStop(req.Events, state, nil)
-						return state, nil
-					}
-					emitStop(req.Events, state, outcome.Error)
-					return state, &ReportedError{Err: outcome.Error}
-				}
-				continue
-			}
-			if ule, ok := provider.AsUsageLimit(outcome.Error); ok {
-				if ule.Model == "" {
-					ule.Model = req.ResolvedModel.DisplayRef()
-				}
-				if state.StopReason == StopReasonError {
-					state.StopReason = StopReasonUsageLimit
-				}
-			}
-			emitStop(req.Events, state, outcome.Error)
-			return state, &ReportedError{Err: outcome.Error}
+		var retry bool
+		state, retry, err = resolveTurnOutcome(ctx, req, state, outcome, &runnerRetries)
+		if retry {
+			continue
 		}
-		runnerRetries = 0
+		if err != nil || outcome.Error != nil {
+			return state, err
+		}
 		if outcome.Stop {
 			// If a wake delivery arrived during an assistant-only completion,
 			// continue so it is actually sent.
@@ -137,6 +92,79 @@ func (r *Runner) run(ctx context.Context, req RunRequest) (RunState, error) {
 			return state, nil
 		}
 	}
+}
+
+// seedProgressorUsage carries a resumed run's parent usage into the turn
+// progressor so its compaction triggers start from the carried state.
+func seedProgressorUsage(p *turnProgressor, state RunState) {
+	if state.ParentUsage == nil {
+		return
+	}
+	p.lastUsage = state.ParentUsage.Usage
+	p.statefulFloor = state.ParentUsage.StatefulFloor
+}
+
+// drainTurnBoundary drains the inbox once at a turn boundary. done reports that
+// the run must return immediately, carrying err as its run error.
+func drainTurnBoundary(req RunRequest, p *turnProgressor, state *RunState) (wake, done bool, err error) {
+	if req.DrainInbox == nil {
+		return false, false, nil
+	}
+	drain := req.DrainInbox()
+	wake = drain.Wake
+	if drain.Message != nil {
+		// A delivery is an answer the orchestrator was waiting for, so
+		// the next lookup starts a fresh streak.
+		p.resetLookupStreak()
+		delivered := stampMessageTimestamp(*drain.Message)
+		state.Conversation = append(state.Conversation, delivered)
+		state.Lineage = state.Lineage.WithAppendedMessages([]Message{delivered})
+		if delivered.PendingImageDelivery() != nil && req.PersistPendingImageDelivery != nil {
+			if err := req.PersistPendingImageDelivery(state.Lineage); err != nil {
+				state.StopReason = StopReasonError
+				emitStop(req.Events, *state, err)
+				return wake, true, &ReportedError{Err: fmt.Errorf("persist image delivery: %w", err)}
+			}
+		}
+	}
+	if drain.UserText != "" || len(drain.SubmissionIDs) > 0 {
+		emitEvent(req.Events, output.NewSteerReceivedEventWithSubmissions(drain.UserText, outputImageBlocks(drain.Images), drain.SubmissionIDs))
+	}
+	return wake, false, nil
+}
+
+// resolveTurnOutcome interprets a turn's error outcome: transient retries,
+// usage-limit classification and stop emission. retry reports that the loop
+// must run another turn. A nil error with an error outcome is a cancellation
+// reported during retry backoff whose stop is already emitted.
+func resolveTurnOutcome(ctx context.Context, req RunRequest, state RunState, outcome turnOutcome, retries *int) (RunState, bool, error) {
+	if outcome.Error == nil {
+		*retries = 0
+		return state, false, nil
+	}
+	if shouldRetry, retryErr := handleTransientProviderRetry(ctx, req.Events, state.TurnCount, outcome.Error, retries); shouldRetry {
+		if retryErr != nil {
+			if ctx.Err() != nil {
+				// Cancelled during backoff: report like any other cancellation.
+				state.StopReason = StopReasonCancelled
+				emitStop(req.Events, state, nil)
+				return state, false, nil
+			}
+			emitStop(req.Events, state, outcome.Error)
+			return state, false, &ReportedError{Err: outcome.Error}
+		}
+		return state, true, nil
+	}
+	if ule, ok := provider.AsUsageLimit(outcome.Error); ok {
+		if ule.Model == "" {
+			ule.Model = req.ResolvedModel.DisplayRef()
+		}
+		if state.StopReason == StopReasonError {
+			state.StopReason = StopReasonUsageLimit
+		}
+	}
+	emitStop(req.Events, state, outcome.Error)
+	return state, false, &ReportedError{Err: outcome.Error}
 }
 
 func normalizeRunRequest(req RunRequest) RunRequest {

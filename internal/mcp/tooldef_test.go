@@ -3,7 +3,6 @@ package mcp
 import (
 	"context"
 	"errors"
-	"fmt"
 	"io"
 	"reflect"
 	"strings"
@@ -374,7 +373,7 @@ func TestMCPToolDefOutputTruncation(t *testing.T) {
 	if !ok {
 		t.Fatalf("big_output result type = %T, want string", env)
 	}
-	wantMarker := fmt.Sprintf("\n<truncated output shown=%d total=%d>", limit, 200000)
+	wantMarker := "\n" + tool.TruncationMarker(limit, 200000)
 	if !strings.HasSuffix(result, wantMarker) {
 		t.Errorf("result does not end with marker %q: %q", wantMarker, result)
 	}

@@ -11,13 +11,7 @@ import (
 
 // acquireTokenFileLock takes the token's sibling lock file. Tests replace it to
 // present a degraded or failed lock on platforms where locking works.
-var acquireTokenFileLock = func(ctx context.Context, path string) (filelock.Handle, error) {
-	lock, err := filelock.Acquire(ctx, path)
-	if lock == nil {
-		return nil, err
-	}
-	return lock, nil
-}
+var acquireTokenFileLock = filelock.AcquireRequired
 
 // tokenLockWarnOnce keeps the degraded-lock warning to one per process: a
 // refresh cycle acquires the token lock repeatedly.
@@ -40,9 +34,7 @@ func acquireTokenLock(ctx context.Context, path string) (func(), error) {
 	if err != nil {
 		return nil, fmt.Errorf("lock token file: %w", err)
 	}
-	return filelock.ReleaseFunc(lock, func(warning string) {
-		tokenLockWarnOnce.Do(func() {
-			slog.Warn("token lock unavailable; concurrent token refreshes are not excluded across processes", "warning", warning)
-		})
-	}), nil
+	return filelock.ReleaseWarnOnce(lock, func(warning string) {
+		slog.Warn("token lock unavailable; concurrent token refreshes are not excluded across processes", "warning", warning)
+	}, &tokenLockWarnOnce), nil
 }

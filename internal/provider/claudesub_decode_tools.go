@@ -156,6 +156,25 @@ func claudeSubUnparsedRawPrefix(s string) string {
 // compared with raw; the emitted sentinel recomputes the byte length. The
 // returned string is the full accumulated input, not raw.
 func claudeSubValidatedUnparsedToolInput(input json.RawMessage, accumulated string) (string, bool, error) {
+	raw, ok, err := parseClaudeSubUnparsedSentinel(input)
+	if err != nil || !ok {
+		return "", false, err
+	}
+	if raw != accumulated && raw != claudeSubUnparsedRawPrefix(accumulated) {
+		return "", false, fmt.Errorf("%w: unparsed tool input sentinel does not match accumulated input", errClaudeSubDecodeStream)
+	}
+	if len([]byte(accumulated)) > claudeSubDecodeMaxToolInputBytes {
+		return "", false, claudeSubToolInputBoundError("unparsed")
+	}
+	return accumulated, true, nil
+}
+
+// parseClaudeSubUnparsedSentinel extracts and validates the CLI-certified
+// unparsed tool input sentinel's raw field. ok is false when the input carries
+// no sentinel at all; a malformed sentinel fails closed. The sentinel's len
+// field is validated as a non-negative JSON integer and not returned: only raw
+// is compared with the accumulated input.
+func parseClaudeSubUnparsedSentinel(input json.RawMessage) (raw string, ok bool, err error) {
 	if len(input) == 0 || string(input) == "null" {
 		return "", false, nil
 	}
@@ -174,22 +193,15 @@ func claudeSubValidatedUnparsedToolInput(input json.RawMessage, accumulated stri
 	if err := json.Unmarshal(field, &sentinel); err != nil || len(sentinel) != 2 {
 		return "", false, fmt.Errorf("%w: malformed unparsed tool input sentinel", errClaudeSubDecodeStream)
 	}
-	var raw string
-	if rawField, ok := sentinel["raw"]; !ok || json.Unmarshal(rawField, &raw) != nil {
+	if rawField, present := sentinel["raw"]; !present || json.Unmarshal(rawField, &raw) != nil {
 		return "", false, fmt.Errorf("%w: unparsed tool input sentinel raw field is invalid", errClaudeSubDecodeStream)
 	}
 	// A pointer makes a JSON null fail the nil check instead of decoding as 0.
 	var length *int
-	if lenField, ok := sentinel["len"]; !ok || json.Unmarshal(lenField, &length) != nil || length == nil || *length < 0 {
+	if lenField, present := sentinel["len"]; !present || json.Unmarshal(lenField, &length) != nil || length == nil || *length < 0 {
 		return "", false, fmt.Errorf("%w: unparsed tool input sentinel length is invalid", errClaudeSubDecodeStream)
 	}
-	if raw != accumulated && raw != claudeSubUnparsedRawPrefix(accumulated) {
-		return "", false, fmt.Errorf("%w: unparsed tool input sentinel does not match accumulated input", errClaudeSubDecodeStream)
-	}
-	if len([]byte(accumulated)) > claudeSubDecodeMaxToolInputBytes {
-		return "", false, claudeSubToolInputBoundError("unparsed")
-	}
-	return accumulated, true, nil
+	return raw, true, nil
 }
 
 // toolName translates a CLI-published tool name through the hook, defaulting to

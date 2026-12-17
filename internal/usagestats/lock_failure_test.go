@@ -13,9 +13,9 @@ import (
 // failingFileLocker stands in for a locker whose lock reports err.
 type failingFileLocker struct{ err error }
 
-func (f failingFileLocker) lock(uintptr, string) error { return f.err }
+func (f failingFileLocker) lock(string) error { return f.err }
 
-func (failingFileLocker) unlock(uintptr, string) error { return nil }
+func (failingFileLocker) unlock(string) error { return nil }
 
 // errAcquireDenied is a distinct acquisition failure, so the fail-closed tests
 // do not confuse it with the unsupported-locking sentinel.

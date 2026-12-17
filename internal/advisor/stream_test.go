@@ -1,6 +1,7 @@
 package advisor
 
 import (
+	"encoding/json"
 	"errors"
 	"testing"
 	"time"
@@ -432,5 +433,55 @@ func TestStreamWithEventsReportsProviderDiagnostics(t *testing.T) {
 	}
 	if payload.Severity != "warning" || payload.Message != "provider replaced its process" {
 		t.Errorf("diagnostic = %+v, want the streamed warning", payload)
+	}
+}
+
+// TestStreamWithEventsFoldsFinalChunkExtras pins the wider response fields the
+// shared fold copies from a terminal chunk, even though the advisor currently
+// reads only content, finish reason, usage and endpoint.
+func TestStreamWithEventsFoldsFinalChunkExtras(t *testing.T) {
+	chunks := make(chan provider.ChatChunk, 1)
+	chunks <- provider.ChatChunk{
+		Done:              true,
+		FinishReason:      "tool_calls",
+		UpstreamEndpoint:  "upstream-2",
+		Usage:             &provider.UsageStats{PromptTokens: 10, CompletionTokens: 5},
+		BackendState:      json.RawMessage(`{"id":"b1"}`),
+		ClearBackendState: true,
+		Diagnostics:       &provider.CallDiagnostics{Attempts: 2, CacheAffinityDropped: true},
+		Delta: provider.Message{
+			Role:             provider.MessageRoleAssistant,
+			Content:          "answer",
+			ReasoningContent: "thinking summary",
+			ToolCalls:        []provider.ToolCall{{ID: "call-1", Name: "read"}},
+			ProviderMetadata: &provider.MessageProviderMetadata{Codex: &provider.CodexMessageMetadata{ReasoningID: "reasoning-id"}},
+		},
+	}
+	close(chunks)
+
+	got, err := streamWithEvents(chunks, nil)
+	if err != nil {
+		t.Fatalf("streamWithEvents() error = %v", err)
+	}
+	if got.FinishReason != "tool_calls" || got.UpstreamEndpoint != "upstream-2" {
+		t.Fatalf("response finish/endpoint = %q/%q, want tool_calls/upstream-2", got.FinishReason, got.UpstreamEndpoint)
+	}
+	if got.Usage == nil || got.Usage.PromptTokens != 10 || got.Usage.CompletionTokens != 5 {
+		t.Fatalf("response usage = %+v, want prompt 10 completion 5", got.Usage)
+	}
+	if string(got.BackendState) != `{"id":"b1"}` || !got.ClearBackendState {
+		t.Fatalf("response backend state = %s clear=%t, want copied from the terminal chunk", got.BackendState, got.ClearBackendState)
+	}
+	if got.Diagnostics == nil || got.Diagnostics.Attempts != 2 || !got.Diagnostics.CacheAffinityDropped {
+		t.Fatalf("response diagnostics = %+v, want attempts 2 with cache affinity dropped", got.Diagnostics)
+	}
+	if got.Message.Content != "answer" || got.Message.ReasoningContent != "thinking summary" {
+		t.Fatalf("response message = %+v, want answer with reasoning", got.Message)
+	}
+	if len(got.Message.ToolCalls) != 1 || got.Message.ToolCalls[0].ID != "call-1" {
+		t.Fatalf("response tool calls = %+v, want one copied call", got.Message.ToolCalls)
+	}
+	if got.Message.ProviderMetadata == nil || got.Message.ProviderMetadata.Codex == nil || got.Message.ProviderMetadata.Codex.ReasoningID != "reasoning-id" {
+		t.Fatalf("response provider metadata = %+v, want copied codex reasoning id", got.Message.ProviderMetadata)
 	}
 }

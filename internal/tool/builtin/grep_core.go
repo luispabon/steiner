@@ -27,24 +27,11 @@ import (
 	"regexp"
 	"sort"
 	"strings"
-	"unicode/utf8"
 
 	"github.com/gobwas/glob"
 
 	"github.com/luispabon/steiner/internal/tool"
 )
-
-type grepMatch struct {
-	file       string
-	lineNumber int
-	column     int
-	line       string
-}
-
-// runeColumn converts a byte offset within line into a 1-based rune column.
-func runeColumn(line string, byteOffset int) int {
-	return utf8.RuneCountInString(line[:byteOffset]) + 1
-}
 
 // grepFileResult is one file with at least one match. A compacted result
 // keeps file and matchCount but drops lines and matches (see keepGrepFile).
@@ -56,84 +43,9 @@ type grepFileResult struct {
 	matchCount int
 }
 
-// grepFileScan is the outcome of scanning one file. binary marks a file that
-// was skipped as binary without being matched, so traversal can count it apart
-// from a readable file whose content simply had no match.
-type grepFileScan struct {
-	file       grepFileResult
-	hasMatches bool
-	binary     bool
-}
-
 type grepContentSelection struct {
 	file       string
 	lineNumber int
-}
-
-type grepCountRow struct {
-	file  string
-	count int
-}
-
-type grepWindow struct {
-	start int
-	end   int
-}
-
-// grepTypeAliases maps accepted type names to their canonical grepTypeToExt key.
-var grepTypeAliases = map[string]string{
-	"golang": "go",
-}
-
-var grepTypeToExt = map[string][]string{
-	"go":     {".go"},
-	"ts":     {".ts", ".tsx"},
-	"js":     {".js", ".jsx"},
-	"py":     {".py"},
-	"rust":   {".rs"},
-	"java":   {".java"},
-	"c":      {".c", ".h"},
-	"cpp":    {".cpp", ".cc", ".cxx", ".hpp", ".hh"},
-	"rb":     {".rb"},
-	"php":    {".php"},
-	"swift":  {".swift"},
-	"kotlin": {".kt", ".kts"},
-	"scala":  {".scala"},
-	"md":     {".md", ".markdown"},
-	"json":   {".json"},
-	"yaml":   {".yaml", ".yml"},
-	"xml":    {".xml"},
-	"html":   {".html", ".htm"},
-	"css":    {".css", ".scss", ".sass", ".less"},
-	"sql":    {".sql"},
-	"sh":     {".sh", ".bash"},
-}
-
-// grepSearchStats counts what one search traversed, so an empty result can be
-// told apart from a search that had no candidate files. A regular file lands
-// in exactly one bucket: filesSearched when it was read and was not binary,
-// whether or not it matched, skippedBinary when it was read and rejected as
-// binary. Excluded, glob or type filtered, and policy-denied entries are
-// intentional filters, so they count in neither bucket.
-type grepSearchStats struct {
-	filesSearched      int
-	skippedBinary      int
-	skippedUnreadable  int
-	skippedDirectories int
-}
-
-// grepSearchParams holds the parameters for grepSearch.
-type grepSearchParams struct {
-	root        string
-	displayPath string
-	pattern     string
-	caseInsens  bool
-	multiline   bool
-	fileGlob    string
-	fileType    string
-	excluder    *tool.WorkspaceExcluder
-	policy      *tool.PathPolicy
-	window      *grepPageWindow // nil keeps every matching file's lines and matches
 }
 
 func grepSearch(ctx context.Context, p grepSearchParams) ([]grepFileResult, grepSearchStats, error) {
@@ -190,75 +102,106 @@ func grepSearch(ctx context.Context, p grepSearchParams) ([]grepFileResult, grep
 		return nil, stats, nil
 	}
 
-	return grepWalkDir(ctx, walkRoot, p.root, re, p.multiline, filterGlob, exts, p.excluder, p.policy, p.window)
+	return grepWalkDir(ctx, &grepWalkState{
+		root:        walkRoot,
+		lexicalRoot: p.root,
+		re:          re,
+		multiline:   p.multiline,
+		filterGlob:  filterGlob,
+		exts:        exts,
+		excluder:    p.excluder,
+		policy:      p.policy,
+		window:      p.window,
+	})
 }
 
-func grepWalkDir(ctx context.Context, root, lexicalRoot string, re *regexp.Regexp, multiline bool, filterGlob glob.Glob, exts []string, excluder *tool.WorkspaceExcluder, policy *tool.PathPolicy, window *grepPageWindow) ([]grepFileResult, grepSearchStats, error) {
-	var results []grepFileResult
-	var stats grepSearchStats
-	var matchedRows int
-	links := newSearchSymlinkScope(policy, excluder, root, lexicalRoot)
+// grepWalkState carries the walk inputs and the results accumulated across
+// entries. grepWalkDir derives links from the inputs before walking.
+type grepWalkState struct {
+	root        string
+	lexicalRoot string
+	re          *regexp.Regexp
+	multiline   bool
+	filterGlob  glob.Glob
+	exts        []string
+	excluder    *tool.WorkspaceExcluder
+	policy      *tool.PathPolicy
+	window      *grepPageWindow
+	links       searchSymlinkScope
+	results     []grepFileResult
+	stats       grepSearchStats
+	matchedRows int
+}
 
-	walkErr := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
-		if handled, walkErr := grepWalkEntryError(&stats, path, root, d, err); handled {
-			return walkErr
-		}
+func grepWalkDir(ctx context.Context, s *grepWalkState) ([]grepFileResult, grepSearchStats, error) {
+	s.links = newSearchSymlinkScope(s.policy, s.excluder, s.root, s.lexicalRoot)
 
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-
-		if searchPathDenied(policy, path) {
-			if d.IsDir() {
-				return filepath.SkipDir
-			}
-			return nil
-		}
-
-		relPath, relErr := filepath.Rel(root, path)
-		if relErr != nil {
-			return fmt.Errorf("rel path: %w", relErr)
-		}
-		relPath = filepath.ToSlash(relPath)
-
-		skipDir, skipFile, readPath := grepShouldSkipEntry(root, lexicalRoot, path, relPath, d, excluder, policy, filterGlob, exts, links)
-		if skipDir {
-			return filepath.SkipDir
-		}
-		if skipFile {
-			return nil
-		}
-
-		// A symlink entry is read through its policy-resolved target while the
-		// lexical link name stays the displayed path.
-		scan, err := grepSearchFile(ctx, readPath, relPath, re, multiline)
-		if err != nil {
-			if skippedEntryError(err) {
-				stats.skippedUnreadable++
-				return nil
-			}
-			return err
-		}
-		if scan.binary {
-			stats.skippedBinary++
-			return nil
-		}
-		stats.filesSearched++
-		if scan.hasMatches {
-			results = append(results, keepGrepFile(scan.file, matchedRows, window))
-			matchedRows += scan.file.matchCount
-		}
-		return nil
+	walkErr := filepath.WalkDir(s.root, func(path string, d fs.DirEntry, err error) error {
+		return grepVisitEntry(ctx, s, path, d, err)
 	})
 
 	if walkErr != nil {
 		if errors.Is(walkErr, context.Canceled) || errors.Is(walkErr, context.DeadlineExceeded) {
-			return nil, stats, walkErr
+			return nil, s.stats, walkErr
 		}
-		return nil, stats, fmt.Errorf("walk: %w", walkErr)
+		return nil, s.stats, fmt.Errorf("walk: %w", walkErr)
 	}
 
-	return results, stats, nil
+	return s.results, s.stats, nil
+}
+
+// grepVisitEntry handles one walk entry: error accounting, policy and skip
+// rules, and the scan and counter updates for searched files.
+func grepVisitEntry(ctx context.Context, s *grepWalkState, path string, d fs.DirEntry, walkErr error) error {
+	if handled, entryErr := grepWalkEntryError(&s.stats, path, s.root, d, walkErr); handled {
+		return entryErr
+	}
+
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+
+	if searchPathDenied(s.policy, path) {
+		if d.IsDir() {
+			return filepath.SkipDir
+		}
+		return nil
+	}
+
+	relPath, relErr := filepath.Rel(s.root, path)
+	if relErr != nil {
+		return fmt.Errorf("rel path: %w", relErr)
+	}
+	relPath = filepath.ToSlash(relPath)
+
+	skipDir, skipFile, readPath := grepShouldSkipEntry(s.root, s.lexicalRoot, path, relPath, d, s.excluder, s.policy, s.filterGlob, s.exts, s.links)
+	if skipDir {
+		return filepath.SkipDir
+	}
+	if skipFile {
+		return nil
+	}
+
+	// A symlink entry is read through its policy-resolved target while the
+	// lexical link name stays the displayed path.
+	scan, err := grepSearchFile(ctx, readPath, relPath, s.re, s.multiline)
+	if err != nil {
+		if skippedEntryError(err) {
+			s.stats.skippedUnreadable++
+			return nil
+		}
+		return err
+	}
+	if scan.binary {
+		s.stats.skippedBinary++
+		return nil
+	}
+	s.stats.filesSearched++
+	if scan.hasMatches {
+		s.results = append(s.results, keepGrepFile(scan.file, s.matchedRows, s.window))
+		s.matchedRows += scan.file.matchCount
+	}
+	return nil
 }
 
 func walkDirEntryError(path, root string, d fs.DirEntry, err error) (bool, error) {
@@ -520,171 +463,4 @@ func grepMatchesExtension(path string, exts []string) bool {
 		}
 	}
 	return false
-}
-
-func grepSearchFile(ctx context.Context, path, relPath string, re *regexp.Regexp, multiline bool) (grepFileScan, error) {
-	select {
-	case <-ctx.Done():
-		return grepFileScan{}, ctx.Err()
-	default:
-	}
-
-	content, err := os.ReadFile(path)
-	if err != nil {
-		return grepFileScan{}, fmt.Errorf("read %s: %w", relPath, err)
-	}
-
-	if isBinary(content) {
-		return grepFileScan{binary: true}, nil
-	}
-
-	contentText := normalizeGrepContent(content)
-	lines := grepContentLines(contentText)
-	matches := grepLineMatches(lines, contentText, relPath, re, multiline)
-	if len(matches) == 0 {
-		return grepFileScan{}, nil
-	}
-
-	return grepFileScan{
-		file: grepFileResult{
-			file:       relPath,
-			lines:      lines,
-			matches:    matches,
-			matchCount: len(matches),
-		},
-		hasMatches: true,
-	}, nil
-}
-
-const grepUTF8BOM = "\xef\xbb\xbf"
-
-// normalizeGrepContent strips a leading UTF-8 BOM and normalizes CRLF line
-// endings before matching so anchors and displayed text agree.
-func normalizeGrepContent(content []byte) string {
-	text := strings.TrimPrefix(string(content), grepUTF8BOM)
-	return strings.ReplaceAll(text, "\r\n", "\n")
-}
-
-// grepContentLines splits normalized content into real lines. A trailing
-// newline terminates the last line but does not create an extra empty line.
-func grepContentLines(contentText string) []string {
-	if contentText == "" {
-		return nil
-	}
-	lines := strings.Split(contentText, "\n")
-	if strings.HasSuffix(contentText, "\n") {
-		return lines[:len(lines)-1]
-	}
-	return lines
-}
-
-func grepLineMatches(lines []string, contentText, relPath string, re *regexp.Regexp, multiline bool) []grepMatch {
-	if multiline {
-		return grepMultilineMatches(lines, contentText, relPath, re)
-	}
-	return grepSingleLineMatches(lines, relPath, re)
-}
-
-func grepSingleLineMatches(lines []string, relPath string, re *regexp.Regexp) []grepMatch {
-	matches := make([]grepMatch, 0)
-	for i, line := range lines {
-		loc := re.FindStringIndex(line)
-		if loc == nil {
-			continue
-		}
-		matches = append(matches, grepMatch{
-			file:       relPath,
-			lineNumber: i + 1,
-			column:     runeColumn(line, loc[0]),
-			line:       strings.TrimRight(line, "\r"),
-		})
-	}
-	return matches
-}
-
-func grepMultilineMatches(lines []string, contentText, relPath string, re *regexp.Regexp) []grepMatch {
-	lineMatched := make([]bool, len(lines))
-	lineColumn := make([]int, len(lines))
-	lineStarts := grepLineStarts(lines)
-	matchIndexes := re.FindAllStringIndex(contentText, -1)
-	for _, matchIndex := range matchIndexes {
-		if !grepMarkMatchedLines(lineMatched, lines, lineStarts, matchIndex[0], matchIndex[1]) {
-			continue
-		}
-		startLine := grepLineForOffset(lineStarts, matchIndex[0])
-		if lineColumn[startLine] == 0 {
-			lineColumn[startLine] = runeColumn(lines[startLine], matchIndex[0]-lineStarts[startLine])
-		}
-	}
-
-	matches := make([]grepMatch, 0)
-	for i, matched := range lineMatched {
-		if !matched {
-			continue
-		}
-		matches = append(matches, grepMatch{
-			file:       relPath,
-			lineNumber: i + 1,
-			column:     lineColumn[i],
-			line:       strings.TrimRight(lines[i], "\r"),
-		})
-	}
-	return matches
-}
-
-// grepLineForOffset returns the index of the line containing the given byte
-// offset into the joined content text, given each line's starting offset.
-func grepLineForOffset(lineStarts []int, offset int) int {
-	if len(lineStarts) == 0 {
-		return 0
-	}
-	line := sort.Search(len(lineStarts), func(i int) bool {
-		return lineStarts[i] > offset
-	}) - 1
-	if line < 0 {
-		return 0
-	}
-	return line
-}
-
-func grepLineStarts(lines []string) []int {
-	lineStarts := make([]int, len(lines))
-	offset := 0
-	for i, line := range lines {
-		lineStarts[i] = offset
-		offset += len(line)
-		if i < len(lines)-1 {
-			offset++
-		}
-	}
-	return lineStarts
-}
-
-func grepMarkMatchedLines(lineMatched []bool, lines []string, lineStarts []int, matchStart, matchEnd int) bool {
-	if len(lines) == 0 || len(lineStarts) == 0 {
-		return false
-	}
-	finalLine := len(lines) - 1
-	contentEnd := lineStarts[finalLine] + len(lines[finalLine])
-	if matchStart > contentEnd {
-		return false
-	}
-	if matchStart == contentEnd {
-		lineMatched[finalLine] = true
-		return true
-	}
-	if matchEnd == matchStart {
-		matchEnd++
-	}
-
-	firstLine := grepLineForOffset(lineStarts, matchStart)
-	lastOffset := matchEnd - 1
-	if lastOffset >= contentEnd {
-		lastOffset = contentEnd - 1
-	}
-	lastLine := grepLineForOffset(lineStarts, lastOffset)
-	for i := firstLine; i <= lastLine; i++ {
-		lineMatched[i] = true
-	}
-	return true
 }

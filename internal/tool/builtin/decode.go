@@ -3,6 +3,7 @@ package builtin
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"reflect"
 	"strconv"
@@ -51,7 +52,7 @@ func decodeInput[T any](raw map[string]any) (T, error) {
 
 func inputBaseType(t reflect.Type) (reflect.Type, error) {
 	if t == nil {
-		return nil, fmt.Errorf("decode input: nil type")
+		return nil, errors.New("decode input: nil type")
 	}
 	if t.Kind() == reflect.Pointer {
 		t = t.Elem()

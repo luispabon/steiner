@@ -37,11 +37,11 @@ func TestExecuteChatRequestStatefulChatErrorDoesNotFallback(t *testing.T) {
 	}
 	prov := &statefulFakeProvider{fakeProvider: base}
 	var events []output.Event
-	_, _, err := executeChatRequest(context.Background(), prov, 3, provider.ChatRequest{Model: "test"}, prompt.ModelTokenBudget{}, output.SinkFunc(func(event output.Event) {
+	_, _, err := executeChatRequestWithOptions(context.Background(), prov, 3, provider.ChatRequest{Model: "test"}, prompt.ModelTokenBudget{}, output.SinkFunc(func(event output.Event) {
 		events = append(events, event)
-	}), nil, false, false, nil, nil)
+	}), nil, false, false, nil, chatExecOptions{}, nil)
 	if !errors.Is(err, chatErr) {
-		t.Fatalf("executeChatRequest() error = %v, want original %v", err, chatErr)
+		t.Fatalf("executeChatRequestWithOptions() error = %v, want original %v", err, chatErr)
 	}
 	if got := len(base.requests); got != 1 {
 		t.Fatalf("provider calls = %d, want 1", got)
@@ -79,9 +79,9 @@ func TestExecuteChatRequestStatelessChatErrorFallsBackToStream(t *testing.T) {
 			return stream, nil
 		},
 	}
-	_, _, err := executeChatRequest(context.Background(), prov, 3, provider.ChatRequest{Model: "test"}, prompt.ModelTokenBudget{}, output.NoopSink{}, nil, false, false, nil, nil)
+	_, _, err := executeChatRequestWithOptions(context.Background(), prov, 3, provider.ChatRequest{Model: "test"}, prompt.ModelTokenBudget{}, output.NoopSink{}, nil, false, false, nil, chatExecOptions{}, nil)
 	if err != nil {
-		t.Fatalf("executeChatRequest() error = %v", err)
+		t.Fatalf("executeChatRequestWithOptions() error = %v", err)
 	}
 	if got := len(prov.requests); got != 2 {
 		t.Fatalf("provider calls = %d, want 2", got)
@@ -145,9 +145,9 @@ func TestCompleteModelCallEmitsAssistantChunkSource(t *testing.T) {
 	}
 }
 
-// TestHandleFinalChunkPropagatesBackendState checks that a Done chunk's backend
-// state and clear flag are copied into the response.
-func TestHandleFinalChunkPropagatesBackendState(t *testing.T) {
+// TestConsumeModelStreamPropagatesBackendState checks that a Done chunk's
+// backend state and clear flag are copied into the response.
+func TestConsumeModelStreamPropagatesBackendState(t *testing.T) {
 	tests := []struct {
 		name  string
 		state json.RawMessage
@@ -159,14 +159,17 @@ func TestHandleFinalChunkPropagatesBackendState(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			sink := output.SinkFunc(func(output.Event) {})
-			var response provider.ChatResponse
-			var message provider.Message
-			handleFinalChunk(sink, 1, output.ChunkSourceAssistant, provider.ChatChunk{
+			chunks := make(chan provider.ChatChunk, 1)
+			chunks <- provider.ChatChunk{
 				Done:              true,
 				BackendState:      tc.state,
 				ClearBackendState: tc.clear,
-			}, &response, &message)
+			}
+			close(chunks)
+			response, err := consumeModelStream(context.Background(), output.NoopSink{}, 1, chunks, output.ChunkSourceAssistant, nil)
+			if err != nil {
+				t.Fatalf("consumeModelStream() error = %v", err)
+			}
 			if string(response.BackendState) != string(tc.state) || response.ClearBackendState != tc.clear {
 				t.Errorf("response state = %q clear = %v, want %q clear = %v", response.BackendState, response.ClearBackendState, tc.state, tc.clear)
 			}
@@ -212,7 +215,7 @@ func TestCompleteModelCallStreamPropagatesBackendState(t *testing.T) {
 	}
 }
 
-func TestHandleFinalChunkContentReconciliation(t *testing.T) {
+func TestConsumeModelStreamFinalChunkContentReconciliation(t *testing.T) {
 	tests := []struct {
 		name            string
 		streamed        string
@@ -237,31 +240,35 @@ func TestHandleFinalChunkContentReconciliation(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			var emitted []string
-			sink := output.SinkFunc(func(event output.Event) {
-				if chunk, ok := event.Payload.(output.AssistantChunkEvent); ok {
-					emitted = append(emitted, chunk.Content)
-				}
-			})
-			message := provider.Message{Role: provider.MessageRoleAssistant, Content: tc.streamed}
+			chunks := make(chan provider.ChatChunk, 2)
+			if tc.streamed != "" {
+				chunks <- provider.ChatChunk{Delta: provider.Message{Content: tc.streamed}}
+			}
 			final := provider.Message{Content: tc.final}
 			if tc.codexMetadata {
 				final.ProviderMetadata = &provider.MessageProviderMetadata{Codex: &provider.CodexMessageMetadata{ReasoningID: "reasoning-id"}}
 			}
-			handleFinalChunk(sink, 1, output.ChunkSourceAssistant, provider.ChatChunk{
+			chunks <- provider.ChatChunk{
 				Done:            true,
 				Delta:           final,
 				ContentSnapshot: tc.contentSnapshot,
-			}, &provider.ChatResponse{}, &message)
-			if message.Content != tc.want {
-				t.Errorf("Content = %q, want %q", message.Content, tc.want)
 			}
-			if len(emitted) != 0 {
-				if len(emitted) != 1 || emitted[0] != tc.wantEmitted {
-					t.Errorf("emitted assistant chunks = %q, want %q", emitted, tc.wantEmitted)
+			close(chunks)
+
+			var emitted []string
+			response, err := consumeModelStream(context.Background(), output.SinkFunc(func(event output.Event) {
+				if chunk, ok := event.Payload.(output.AssistantChunkEvent); ok {
+					emitted = append(emitted, chunk.Content)
 				}
-			} else if tc.wantEmitted != "" {
-				t.Errorf("emitted assistant chunks = %q, want %q", emitted, tc.wantEmitted)
+			}), 1, chunks, output.ChunkSourceAssistant, nil)
+			if err != nil {
+				t.Fatalf("consumeModelStream() error = %v", err)
+			}
+			if response.Message.Content != tc.want {
+				t.Errorf("Content = %q, want %q", response.Message.Content, tc.want)
+			}
+			if got, want := strings.Join(emitted, ""), tc.streamed+tc.wantEmitted; got != want {
+				t.Errorf("emitted assistant chunks = %q, want %q", got, want)
 			}
 		})
 	}
@@ -271,28 +278,32 @@ func TestHandleFinalChunkContentReconciliation(t *testing.T) {
 // (deltas, a recovery suffix delta at completion, then a snapshot final) and
 // asserts each character reaches the sink exactly once.
 func TestStreamedDeltasThenSnapshotEmitTextOnce(t *testing.T) {
-	var emitted strings.Builder
-	sink := output.SinkFunc(func(event output.Event) {
-		if chunk, ok := event.Payload.(output.AssistantChunkEvent); ok {
-			emitted.WriteString(chunk.Content)
-		}
-	})
-	message := provider.Message{Role: provider.MessageRoleAssistant}
-	var streamed strings.Builder
+	chunks := make(chan provider.ChatChunk, 4)
 	for _, delta := range []string{"I will ", "read it.", "\n\nDone."} {
-		handleStreamingChunk(sink, 1, output.ChunkSourceAssistant, provider.ChatChunk{Delta: provider.Message{Content: delta}}, &message, &streamed)
+		chunks <- provider.ChatChunk{Delta: provider.Message{Content: delta}}
 	}
-	handleFinalChunk(sink, 1, output.ChunkSourceAssistant, provider.ChatChunk{
+	chunks <- provider.ChatChunk{
 		Done:            true,
 		Delta:           provider.Message{Content: "I will read it.\n\nDone."},
 		ContentSnapshot: true,
-	}, &provider.ChatResponse{}, &message)
-	if want := "I will read it.\n\nDone."; emitted.String() != want || message.Content != want {
-		t.Errorf("emitted = %q, Content = %q, want both %q", emitted.String(), message.Content, want)
+	}
+	close(chunks)
+
+	var emitted strings.Builder
+	response, err := consumeModelStream(context.Background(), output.SinkFunc(func(event output.Event) {
+		if chunk, ok := event.Payload.(output.AssistantChunkEvent); ok {
+			emitted.WriteString(chunk.Content)
+		}
+	}), 1, chunks, output.ChunkSourceAssistant, nil)
+	if err != nil {
+		t.Fatalf("consumeModelStream() error = %v", err)
+	}
+	if want := "I will read it.\n\nDone."; emitted.String() != want || response.Message.Content != want {
+		t.Errorf("emitted = %q, Content = %q, want both %q", emitted.String(), response.Message.Content, want)
 	}
 }
 
-func TestHandleFinalChunkCopiesReasoningContent(t *testing.T) {
+func TestConsumeModelStreamCopiesReasoningContent(t *testing.T) {
 	tests := []struct {
 		name                  string
 		chunkReasoningContent string
@@ -311,17 +322,19 @@ func TestHandleFinalChunkCopiesReasoningContent(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			sink := output.SinkFunc(func(output.Event) {})
-			chunk := provider.ChatChunk{
+			chunks := make(chan provider.ChatChunk, 1)
+			chunks <- provider.ChatChunk{
 				Done:         true,
 				FinishReason: "stop",
 				Delta:        provider.Message{ReasoningContent: tc.chunkReasoningContent},
 			}
-			var response provider.ChatResponse
-			var message provider.Message
-			handleFinalChunk(sink, 1, output.ChunkSourceAssistant, chunk, &response, &message)
-			if message.ReasoningContent != tc.wantReasoningContent {
-				t.Errorf("ReasoningContent=%q, want %q", message.ReasoningContent, tc.wantReasoningContent)
+			close(chunks)
+			response, err := consumeModelStream(context.Background(), output.NoopSink{}, 1, chunks, output.ChunkSourceAssistant, nil)
+			if err != nil {
+				t.Fatalf("consumeModelStream() error = %v", err)
+			}
+			if response.Message.ReasoningContent != tc.wantReasoningContent {
+				t.Errorf("ReasoningContent=%q, want %q", response.Message.ReasoningContent, tc.wantReasoningContent)
 			}
 		})
 	}
@@ -1042,6 +1055,7 @@ func visionCapWithCapable(alias string) *VisionCapabilities {
 
 type countingTokenCounter struct {
 	estimate provider.TokenEstimate
+	err      error
 	calls    int
 	requests []provider.ChatRequest
 }
@@ -1049,7 +1063,7 @@ type countingTokenCounter struct {
 func (c *countingTokenCounter) EstimateChatRequestTokens(_ context.Context, request provider.ChatRequest) (provider.TokenEstimate, error) {
 	c.calls++
 	c.requests = append(c.requests, request)
-	return c.estimate, nil
+	return c.estimate, c.err
 }
 
 func (c *countingTokenCounter) ObserveUsage(context.Context, provider.ChatRequest, *provider.UsageStats) {
@@ -1124,11 +1138,11 @@ func TestExecuteChatRequestUsesFitPromptEstimate(t *testing.T) {
 				},
 			}
 
-			_, _, err := executeChatRequest(context.Background(), prov, 1, request, tc.budget, output.SinkFunc(func(event output.Event) {
+			_, _, err := executeChatRequestWithOptions(context.Background(), prov, 1, request, tc.budget, output.SinkFunc(func(event output.Event) {
 				events = append(events, event)
-			}), nil, tc.isCompaction, false, nil, nil)
+			}), nil, tc.isCompaction, false, nil, chatExecOptions{}, nil)
 			if err != nil {
-				t.Fatalf("executeChatRequest() error = %v", err)
+				t.Fatalf("executeChatRequestWithOptions() error = %v", err)
 			}
 			if counter.calls != 1 {
 				t.Fatalf("token estimate calls = %d, want 1", counter.calls)
@@ -1180,11 +1194,11 @@ func TestExecuteChatRequestMarksCompactionRequest(t *testing.T) {
 	}
 	var events []output.Event
 	budget := prompt.ModelTokenBudget{ContextSize: 4096, MaxCompletionTokens: 128}
-	_, _, err := executeChatRequest(context.Background(), prov, 1, provider.ChatRequest{Model: "test"}, budget, output.SinkFunc(func(event output.Event) {
+	_, _, err := executeChatRequestWithOptions(context.Background(), prov, 1, provider.ChatRequest{Model: "test"}, budget, output.SinkFunc(func(event output.Event) {
 		events = append(events, event)
-	}), nil, true, false, nil, nil)
+	}), nil, true, false, nil, chatExecOptions{}, nil)
 	if err != nil {
-		t.Fatalf("executeChatRequest() error = %v", err)
+		t.Fatalf("executeChatRequestWithOptions() error = %v", err)
 	}
 	for _, event := range events {
 		if payload, ok := event.Payload.(output.APIRequestEvent); ok {
@@ -1226,13 +1240,13 @@ func TestExecuteChatRequestCapturesPromptEstimate(t *testing.T) {
 	}
 
 	var event output.APIRequestEvent
-	_, _, err = executeChatRequest(context.Background(), prov, 1, request, prompt.ModelTokenBudget{}, output.SinkFunc(func(e output.Event) {
+	_, _, err = executeChatRequestWithOptions(context.Background(), prov, 1, request, prompt.ModelTokenBudget{}, output.SinkFunc(func(e output.Event) {
 		if payload, ok := e.Payload.(output.APIRequestEvent); ok {
 			event = payload
 		}
-	}), nil, false, false, nil, nil)
+	}), nil, false, false, nil, chatExecOptions{}, nil)
 	if err != nil {
-		t.Fatalf("executeChatRequest() error = %v", err)
+		t.Fatalf("executeChatRequestWithOptions() error = %v", err)
 	}
 	if tracker.estimateCalls != 1 {
 		t.Fatalf("token estimate calls = %d, want 1 per model call", tracker.estimateCalls)
@@ -1277,5 +1291,33 @@ func TestEmitResponseWarningsReportsProviderDiagnostics(t *testing.T) {
 	}
 	if payload.Severity != "warning" || payload.Message != "provider replaced its process" || payload.Turn != 3 {
 		t.Errorf("diagnostic = %+v, want the folded warning on turn 3", payload)
+	}
+}
+
+// TestFitChatRequestEstimatorFailureFallsBackToZeroTokens pins the intentional
+// fallback: when there is no context window to fit against, an estimator
+// failure returns zero token counts and no error so the call still proceeds.
+func TestFitChatRequestEstimatorFailureFallsBackToZeroTokens(t *testing.T) {
+	estimateErr := errors.New("estimator unavailable")
+	counter := &countingTokenCounter{err: estimateErr}
+	restore := provider.SwapDefaultTokenCounter(counter)
+	defer restore()
+
+	request := provider.ChatRequest{
+		Model:    "test-model",
+		Messages: []provider.Message{{Role: provider.MessageRoleUser, Content: "hello"}},
+	}
+	fit, estimated, raw, err := fitChatRequest(context.Background(), request, prompt.ModelTokenBudget{}, false, chatExecOptions{})
+	if err != nil {
+		t.Fatalf("fitChatRequest() error = %v, want nil fallback for estimator failure %v", err, estimateErr)
+	}
+	if counter.calls != 1 {
+		t.Fatalf("token estimate calls = %d, want 1", counter.calls)
+	}
+	if estimated != 0 || raw != 0 {
+		t.Errorf("token counts = (%d, %d), want (0, 0)", estimated, raw)
+	}
+	if fit != (prompt.RequestTokenBudget{}) {
+		t.Errorf("fit = %+v, want zero RequestTokenBudget", fit)
 	}
 }

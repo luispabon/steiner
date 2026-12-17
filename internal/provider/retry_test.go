@@ -194,8 +194,8 @@ func TestWithRetryNilClient(t *testing.T) {
 		classifyRetryTransient,
 		nil,
 	)
-	if err == nil {
-		t.Error("withRetry() on nil client error = nil, want error")
+	if !errors.Is(err, errProviderNotInitialized) {
+		t.Errorf("withRetry() on nil client error = %v, want errProviderNotInitialized", err)
 	}
 	if calls != 0 {
 		t.Errorf("operation calls = %d, want 0", calls)

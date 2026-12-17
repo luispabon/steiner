@@ -1,7 +1,7 @@
 package provider
 
 import (
-	"fmt"
+	"errors"
 	"sort"
 	"strings"
 )
@@ -36,7 +36,7 @@ func resolveAliasMatches(state *responsesStreamState, id string, outputIndex *in
 		}
 	}
 	if len(matches) > 1 {
-		return nil, fmt.Errorf("conflicting Codex item aliases resolve to separate ledger entries")
+		return nil, errors.New("conflicting Codex item aliases resolve to separate ledger entries")
 	}
 	return matches, nil
 }

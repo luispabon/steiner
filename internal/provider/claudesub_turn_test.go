@@ -221,7 +221,8 @@ func TestClaudeSubConsumeUsageCountsEachMessageOnce(t *testing.T) {
 }
 
 // claudeSubScript answers control requests and, on each user line, pushes the
-// next scripted batch of stream events. modelErr makes set_model fail.
+// next scripted batch of stream events. modelErr makes set_model fail, and
+// effortErr makes apply_flag_settings fail.
 // usage replaces the get_usage reply and usageErr makes get_usage fail.
 // interrupt scripts the reply to an interrupt control request; nil answers with a
 // bare acknowledgement and no further events.
@@ -232,6 +233,7 @@ type claudeSubScript struct {
 	batches   [][]claudeSubEvent
 	users     int
 	modelErr  bool
+	effortErr bool
 	usage     json.RawMessage
 	usageErr  string
 	interrupt *claudeSubInterruptReply
@@ -290,6 +292,10 @@ func (sc *claudeSubScript) respond(line []byte) []claudeSubEvent {
 		case "set_model":
 			if sc.modelErr {
 				return []claudeSubEvent{claudeSubErrorEvent(envelope.RequestID, "model unavailable")}
+			}
+		case "apply_flag_settings":
+			if sc.effortErr {
+				return []claudeSubEvent{claudeSubErrorEvent(envelope.RequestID, "effort unavailable")}
 			}
 		case "interrupt":
 			if sc.interrupt == nil {

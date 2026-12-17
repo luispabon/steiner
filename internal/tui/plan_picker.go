@@ -5,7 +5,6 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
-	"strings"
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
@@ -121,21 +120,18 @@ func (m planPickerOverlay) View() string {
 	}
 
 	innerW := m.planPickerInnerWidth()
-	const selectionPrefix = "> "
-	const idlePrefix = "  "
 
 	prefix := m.styles.Accent.Render(m.triggerCommand)
 	hint := lipgloss.NewStyle().Foreground(lipgloss.Color(theme.FgMute)).Render("search plans…")
 	if len(m.candidates) > 0 {
 		hint = m.styles.Accent.Render(m.candidates[m.selection])
 	}
-	headerLine := lipgloss.NewStyle().Width(innerW).Render(m.query.View(innerW, prefix, hint))
-	divider := lipgloss.NewStyle().Foreground(lipgloss.Color(theme.BorderSoft)).Render(strings.Repeat("─", innerW))
-
-	lines := []string{headerLine, divider}
+	headerLine := renderPickerHeader(m.query.View(innerW, prefix, hint), innerW)
+	lines := []string{headerLine, renderPickerDivider(innerW)}
 
 	nameStyle := lipgloss.NewStyle().Foreground(lipgloss.Color(theme.Fg))
 
+	rows := make([]string, 0, maxDisplay)
 	for i := m.scrollOffset; i < min(m.scrollOffset+maxDisplay, len(m.candidates)); i++ {
 		name := m.candidates[i]
 		matchedIndexes := []int(nil)
@@ -143,29 +139,20 @@ func (m planPickerOverlay) View() string {
 			matchedIndexes = m.matchIndexes[i]
 		}
 		row := renderMatchedText(name, matchedIndexes, nameStyle, m.styles.AccentColor)
+		rowPrefix := pickerIdlePrefix
 		if i == m.selection {
-			lines = append(lines, m.styles.PaletteItemActive.
-				Width(innerW).
-				MaxWidth(innerW).
-				Render(m.styles.Accent.Render(selectionPrefix)+row))
-		} else {
-			lines = append(lines, lipgloss.NewStyle().
-				Width(innerW).
-				MaxWidth(innerW).
-				Render(idlePrefix+row))
+			rowPrefix = m.styles.Accent.Render(pickerSelectionPrefix)
 		}
+		rows = append(rows, rowPrefix+row)
 	}
+	lines = append(lines, renderPickerRowsPlain(rows, m.selection, m.scrollOffset, innerW, m.styles)...)
 
 	if len(m.candidates) > m.scrollOffset+maxDisplay {
 		lines = append(lines, renderMoreFooter(len(m.candidates)-(m.scrollOffset+maxDisplay)))
 	}
 
 	body := lipgloss.JoinVertical(lipgloss.Left, lines...)
-	rendered := m.styles.PaletteOverlay.Width(innerW+4).Padding(1, 1).Render(body)
-	// WithBg is required: nested lipgloss renders emit ANSI resets that clear
-	// cell backgrounds in transparent terminals; the box Background() does not
-	// re-apply after resets inside the body.
-	return theme.WithBg(rendered, theme.BgElev)
+	return renderPickerBox(body, innerW, m.styles)
 }
 
 func (m planPickerOverlay) planPickerInnerWidth() int {

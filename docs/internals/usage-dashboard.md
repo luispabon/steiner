@@ -4,9 +4,9 @@ User guide: [Subscription usage dashboard](../user/usage.md#usage-dashboard).
 
 ## Package and wiring
 
-`internal/quota` uses `internal/fsatomic` for store writes, `golang.org/x/sys/unix` for locking on supported Unix platforms, and `internal/filelock` for Windows locking. Callers pass in fetchers and observations. Provider fetchers are in `internal/provider/quota_*.go`, with `BuildQuotaAccounts` in `quota_registry.go`. The overlay is in `internal/tui/usage_overlay*.go`.
+`internal/quota` uses `internal/fsatomic` for store writes and `internal/filelock` for store locking. Callers pass in fetchers and observations. Provider fetchers are in `internal/provider/quota_*.go`, with `BuildQuotaAccounts` in `quota_registry.go`. The overlay is in `internal/tui/usage_overlay*.go`.
 
-In `cmd/steiner`, `runtime_build.go` builds the service and store, and `primeQuota` registers configured accounts at startup. `MarkUsed` is called from the provider factory closure (`runtime_build_provider.go`), so every route built through it marks its alias used.
+In `cmd/steiner`, `runtime_build_factories.go` builds the service and store with `buildRuntimeQuotaService`, `runtime_build_assembly.go` invokes it, and `primeQuota` registers configured accounts at startup. `MarkUsed` is called from the provider factory closure (`runtime_build_provider.go`), so every route built through it marks its alias used.
 
 ## Service
 
@@ -26,10 +26,10 @@ In `cmd/steiner`, `runtime_build.go` builds the service and store, and `primeQuo
 
 ## Store
 
-- `Append` creates the directory with mode `0o700`, opens the stable sibling `<path>.lock` with mode `0o600`, and calls `Chmod(0o600)` on each append (`internal/quota/store.go`). These modes do not set a restrictive Windows ACL. `lockFile` takes a blocking exclusive `flock` on supported Unix platforms or uses `internal/filelock` and `LockFileEx` on Windows (`internal/quota/lock_unix.go`, `lock_windows.go`).
+- `Append` creates the directory with mode `0o700`, then calls `lockFile`, which acquires the stable sibling `<path>.lock` through `internal/filelock` (`flock` on Unix, `LockFileEx` on Windows) with no cancellation at the store boundary (`internal/quota/store.go`). `internal/filelock` creates the lock file with mode `0o600`, and `Append` calls `Lock.Chmod(0o600)` on the returned handle on each append, which chmods the held descriptor rather than the path. These modes do not set a restrictive Windows ACL. `lockFile` retains the `filelock.Lock` handle, keyed by lock path, until `unlockFile` releases it.
 - Under the lock it reads the file, merges, prunes old snapshots, and writes through `fsatomic.WriteFile`: a synced temp file renamed over the data file. It skips the write when the newest stored snapshot for the account has the same state and was fetched less than an hour earlier, using the same `sameState` and `resetsAtTolerance` comparison as `commit`. Because every append re-reads the file, identical snapshots queued before the writer ran collapse into one stored entry.
 - `Latest` and the history read in `Views` take no lock. Each sees the old or the new file, never a partial one.
-- Unsupported locking or a lock acquisition error makes `Append` fail without writing the data file. Other non-Unix, non-Windows platforms return `errLockingUnsupported` (`internal/quota/lock_other.go`).
+- Unsupported locking or a lock acquisition error makes `Append` fail without writing the data file. On every platform, including non-Unix, non-Windows targets, `lockFile` releases an unsupported `filelock.Lock` and returns `errLockingUnsupported` (`internal/quota/store.go`).
 - A file that fails to decode makes `Append` fail, so history is never overwritten. `Views` treats an unreadable history as empty and logs the error.
 - `Snapshot.ResetCreditsAvailable` is a pointer so nil can mean "no count reported", and it and `ResetCredits` carry `omitempty`; both are optional additions to store version 1. `UnexpiredResetCredits` drops zero or expired expiries, removes duplicate reset type and expiry pairs, sorts by expiry and then reset type, and keeps every unexpired entry. Fetchers and the overlay both call it; the overlay caps its own rows at two, so a stale head entry falls away without a fetch truncating the stored list.
 
@@ -57,4 +57,4 @@ Otherwise the history path applies: `oldestMatch` finds the oldest stored sample
 - `needsTicking` includes `IsOpen() && refreshing()`. `handleTickMsg` advances the spinner only while open and refreshing. Closing keys start no ticker.
 - `withViews` caches `bodyCount` so scroll keys never render the body. `View` clamps the stored `scrollOffset` to the body it renders: an empty-by forecast drops a row, and a banked reset expiry that passes drops an entry from the right-side block, so the cached count can exceed the body until the next views load.
 - `usageRunFinishedCmd` runs on run-finished events. It returns nil when there is no service or the interval is not positive. Otherwise it calls `RefreshUsed` with that interval as the minimum snapshot age. `RefreshUsed` fetches only accounts whose alias the run marked through `MarkUsed`, and skips those whose latest snapshot is newer than the interval (`internal/quota/service_fetch.go`).
-- `tui.quota_refresh_interval` (default `5m`) is validated by `validateTUIConfig`, which rejects negative values and accepts zero. `quotaTUIConfig` passes it to the TUI. Opening the dashboard and pressing `r` do not read it.
+- `tui.quota_refresh_interval` (default `5m`) is validated by `validateTUIConfig`, which rejects negative values and accepts zero. `tui.BuildAppConfig` (`internal/tui/app_config.go`) derives the TUI refresh interval from it. Opening the dashboard and pressing `r` do not read it.

@@ -162,7 +162,7 @@ func (r cliRunner) run(ctx context.Context, conversation []agent.Message, skillN
 	r.runtime.events.Emit(output.NewRunFinishedEvent(
 		state.TurnCount,
 		reason,
-		lastAssistantReply(state.Conversation),
+		agent.LastAssistantReply(state.Conversation),
 		"",
 		err,
 	))
@@ -172,7 +172,7 @@ func (r cliRunner) run(ctx context.Context, conversation []agent.Message, skillN
 
 	return runResult{
 		Conversation:    state.Conversation,
-		Reply:           lastAssistantReply(state.Conversation),
+		Reply:           agent.LastAssistantReply(state.Conversation),
 		Diagnostics:     cloneEvents(*diagnostics),
 		WorkflowHandoff: state.WorkflowHandoff,
 		Lineage:         state.Lineage,

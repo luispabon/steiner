@@ -96,7 +96,7 @@ func TestAltRIgnoredByHelpOverlayAndApproval(t *testing.T) {
 	}{
 		{name: "help visible", setup: func(m *Model) { m.helpVisible = true }},
 		{name: "approval active", setup: func(m *Model) {
-			m.approval = approvalState{active: true, tool: "write", mode: "prompt", identity: "call-1"}
+			m.approval = approvalState{active: true, tool: "write", approvalRequest: approvalRequest{mode: "prompt", identity: "call-1"}}
 		}},
 		{name: "model picker open", setup: func(m *Model) {
 			m.modelPicker = m.modelPicker.Open(m.modelNames, m.primaryModel)
@@ -127,6 +127,28 @@ func TestAltRIgnoredByHelpOverlayAndApproval(t *testing.T) {
 				t.Errorf("draft = %q, want unchanged %q", got, "draft text")
 			}
 		})
+	}
+}
+
+// TestAltRHelpVisibleStopsNavigationRouting pins the original precedence: with
+// help visible, alt+r returns false straight out of handleNavigationKeyMsg
+// instead of continuing to the sub-agent or plain-key handlers.
+func TestAltRHelpVisibleStopsNavigationRouting(t *testing.T) {
+	t.Parallel()
+	m := newRandomAccentTestModel(t)
+	m.helpVisible = true
+	handled, next, cmd := m.handleNavigationKeyMsg(altKey('r'))
+	if handled || cmd != nil {
+		t.Fatalf("alt+r with help visible: handled=%t cmd=%v, want false and nil", handled, cmd != nil)
+	}
+	if next != m {
+		t.Fatal("alt+r with help visible replaced the model")
+	}
+
+	m.helpVisible = false
+	handled, _, cmd = m.handleNavigationKeyMsg(altKey('r'))
+	if !handled || cmd == nil {
+		t.Fatalf("alt+r with help hidden: handled=%t cmd nil=%t, want handled and a command", handled, cmd == nil)
 	}
 }
 

@@ -79,27 +79,11 @@ func foldClaudeSubChunks(chunks []ChatChunk) (ChatResponse, error) {
 	)
 	terminal := false
 	for _, chunk := range chunks {
-		if chunk.Error != "" {
-			if chunk.OriginalError != nil {
-				return ChatResponse{}, chunk.OriginalError
-			}
-			return ChatResponse{}, &claudeSubTurnError{message: chunk.Error}
+		if err := applyClaudeSubChunk(&response, &retries, &lastRetry, chunk); err != nil {
+			return ChatResponse{}, err
 		}
 		if chunk.Done {
 			terminal = true
-		}
-		if chunk.Diagnostic != "" {
-			if notice := chunk.cliRetry; notice != nil {
-				retries++
-				lastRetry = notice
-			} else {
-				// A folded call has no stream for the warning to travel on, so the
-				// response carries it for the caller to surface.
-				response.Warnings = append(response.Warnings, chunk.Diagnostic)
-			}
-		}
-		if chunk.Delta.Role == MessageRoleAssistant {
-			response.Message.Role = MessageRoleAssistant
 		}
 		if chunk.ContentSnapshot {
 			content.Reset()
@@ -108,24 +92,6 @@ func foldClaudeSubChunks(chunks []ChatChunk) (ChatResponse, error) {
 		reasoning.WriteString(chunk.Thinking)
 		if chunk.Delta.ReasoningContent != "" && reasoning.Len() == 0 {
 			reasoning.WriteString(chunk.Delta.ReasoningContent)
-		}
-		if len(chunk.Delta.ToolCalls) > 0 {
-			response.Message.ToolCalls = append(response.Message.ToolCalls, chunk.Delta.ToolCalls...)
-		}
-		if chunk.Usage != nil {
-			response.Usage = chunk.Usage
-		}
-		if chunk.FinishReason != "" {
-			response.FinishReason = chunk.FinishReason
-		}
-		if chunk.BackendState != nil {
-			response.BackendState = chunk.BackendState
-		}
-		if chunk.ClearBackendState {
-			response.ClearBackendState = true
-		}
-		if chunk.Diagnostics != nil {
-			response.Diagnostics = chunk.Diagnostics
 		}
 	}
 	if !terminal {
@@ -137,6 +103,50 @@ func foldClaudeSubChunks(chunks []ChatChunk) (ChatResponse, error) {
 	response.Message.Content = content.String()
 	response.Message.ReasoningContent = reasoning.String()
 	return response, nil
+}
+
+// applyClaudeSubChunk folds the per-chunk bookkeeping into response: the
+// chunk's own error, its diagnostic or CLI API retry notice, the assistant
+// role, tool calls, usage, finish reason, backend state and diagnostics.
+func applyClaudeSubChunk(response *ChatResponse, retries *int, lastRetry **claudeSubAPIRetry, chunk ChatChunk) error {
+	if chunk.Error != "" {
+		if chunk.OriginalError != nil {
+			return chunk.OriginalError
+		}
+		return &claudeSubTurnError{message: chunk.Error}
+	}
+	if chunk.Diagnostic != "" {
+		if notice := chunk.cliRetry; notice != nil {
+			*retries++
+			*lastRetry = notice
+		} else {
+			// A folded call has no stream for the warning to travel on, so the
+			// response carries it for the caller to surface.
+			response.Warnings = append(response.Warnings, chunk.Diagnostic)
+		}
+	}
+	if chunk.Delta.Role == MessageRoleAssistant {
+		response.Message.Role = MessageRoleAssistant
+	}
+	if len(chunk.Delta.ToolCalls) > 0 {
+		response.Message.ToolCalls = append(response.Message.ToolCalls, chunk.Delta.ToolCalls...)
+	}
+	if chunk.Usage != nil {
+		response.Usage = chunk.Usage
+	}
+	if chunk.FinishReason != "" {
+		response.FinishReason = chunk.FinishReason
+	}
+	if chunk.BackendState != nil {
+		response.BackendState = chunk.BackendState
+	}
+	if chunk.ClearBackendState {
+		response.ClearBackendState = true
+	}
+	if chunk.Diagnostics != nil {
+		response.Diagnostics = chunk.Diagnostics
+	}
+	return nil
 }
 
 // StreamChatCompletion starts one stateful Claude subscription turn.

@@ -31,6 +31,26 @@ func TestToolOutcomeWireValues(t *testing.T) {
 	}
 }
 
+func TestNormalizeTransport(t *testing.T) {
+	tests := []struct {
+		name      string
+		transport string
+		want      string
+	}{
+		{name: "empty defaults to stdio", transport: "", want: "stdio"},
+		{name: "stdio is kept", transport: "stdio", want: "stdio"},
+		{name: "http is kept", transport: "http", want: "http"},
+		{name: "custom value is kept", transport: "sse", want: "sse"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := normalizeTransport(tt.transport); got != tt.want {
+				t.Errorf("normalizeTransport(%q) = %q, want %q", tt.transport, got, tt.want)
+			}
+		})
+	}
+}
+
 func TestDeclaredStates(t *testing.T) {
 	tests := []struct {
 		name string

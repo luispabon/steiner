@@ -2,13 +2,14 @@ package oneshot
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 )
 
-func TestProvisionWorktreeAndCleanup(t *testing.T) {
+func TestProvisionWorktree(t *testing.T) {
 	projectRoot := setupGitRepo(t)
 	identity := RunIdentity{ID: "abc123", Slug: "build-parser"}
 
@@ -44,30 +45,35 @@ func TestProvisionWorktreeAndCleanup(t *testing.T) {
 	}
 
 	assertBranchExists(t, projectRoot, identity.BranchName())
-
-	if err := CleanupWorktree(context.Background(), projectRoot, identity); err != nil {
-		t.Fatalf("CleanupWorktree failed: %v", err)
-	}
-
-	if _, err := os.Stat(worktree.Path); !os.IsNotExist(err) {
-		t.Fatalf("worktree path still exists after cleanup: %v", err)
-	}
-	assertBranchAbsent(t, projectRoot, identity.BranchName())
 }
 
-func TestCleanupWorktreeWithoutBranchIsHarmless(t *testing.T) {
+func TestProvisionWorktreeReprovisionsExistingCheckout(t *testing.T) {
 	projectRoot := setupGitRepo(t)
-	identity := RunIdentity{ID: "abc999", Slug: "no-branch"}
+	identity := RunIdentity{ID: "abc999", Slug: "reprovision"}
 
-	// No worktree and no branch were ever provisioned; cleanup must still succeed
-	// and stay repeatable.
-	for i := 1; i <= 2; i++ {
-		if err := CleanupWorktree(context.Background(), projectRoot, identity); err != nil {
-			t.Fatalf("CleanupWorktree call %d failed: %v", i, err)
-		}
+	first, err := ProvisionWorktree(context.Background(), projectRoot, identity)
+	if err != nil {
+		t.Fatalf("first ProvisionWorktree failed: %v", err)
+	}
+	marker := filepath.Join(first.Path, "stale.txt")
+	if err := os.WriteFile(marker, []byte("stale"), 0o644); err != nil {
+		t.Fatalf("seed stale checkout file: %v", err)
 	}
 
-	assertBranchAbsent(t, projectRoot, identity.BranchName())
+	second, err := ProvisionWorktree(context.Background(), projectRoot, identity)
+	if err != nil {
+		t.Fatalf("re-provision failed: %v", err)
+	}
+	if second.Path != first.Path {
+		t.Fatalf("re-provisioned path = %q, want %q", second.Path, first.Path)
+	}
+	if _, err := os.Stat(marker); !os.IsNotExist(err) {
+		t.Fatalf("stale checkout file survived re-provision: %v", err)
+	}
+	if got := strings.TrimSpace(mustGitOutput(t, second.Path, "branch", "--show-current")); got != identity.BranchName() {
+		t.Fatalf("re-provisioned branch = %q, want %q", got, identity.BranchName())
+	}
+	assertBranchExists(t, projectRoot, identity.BranchName())
 }
 
 func TestProvisionWorktreeRejectsSymlinkedSteinerDir(t *testing.T) {
@@ -114,9 +120,6 @@ func TestProvisionWorktreeUsesLocalHeadWithoutRemote(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ProvisionWorktree failed: %v", err)
 	}
-	t.Cleanup(func() {
-		_ = CleanupWorktree(context.Background(), projectRoot, identity)
-	})
 
 	projectHead := strings.TrimSpace(mustGitOutput(t, projectRoot, "rev-parse", "HEAD"))
 	if got := worktree.StartPoint; got != projectHead {
@@ -143,15 +146,87 @@ func TestProvisionWorktreeReprovisionsAfterAdminDirPrune(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ProvisionWorktree failed: %v", err)
 	}
-	t.Cleanup(func() {
-		_ = CleanupWorktree(context.Background(), projectRoot, identity)
-	})
 
 	if _, err := os.Stat(worktree.Path); err != nil {
 		t.Fatalf("worktree path missing after reprovision: %v", err)
 	}
 	if _, err := os.Stat(filepath.Join(adminDir, "dummy")); !os.IsNotExist(err) {
 		t.Fatalf("stale admin dir payload still exists after reprovision: %v", err)
+	}
+}
+
+func TestRecoverWorktreePath(t *testing.T) {
+	projectRoot := setupLocalGitRepo(t)
+	identity := RunIdentity{ID: "rec123", Slug: "recover-worktree"}
+	startPoint := strings.TrimSpace(mustGitOutput(t, projectRoot, "rev-parse", "HEAD"))
+	worktreePath := identity.WorktreePath(projectRoot)
+	if err := os.MkdirAll(worktreePath, 0o755); err != nil {
+		t.Fatalf("create stale worktree path: %v", err)
+	}
+	staleMarker := filepath.Join(worktreePath, "stale.txt")
+	if err := os.WriteFile(staleMarker, []byte("stale"), 0o644); err != nil {
+		t.Fatalf("write stale worktree file: %v", err)
+	}
+	adminDir := filepath.Join(projectRoot, ".git", "worktrees", "oneshot-"+identity.ID)
+	if err := os.MkdirAll(adminDir, 0o755); err != nil {
+		t.Fatalf("create stale admin dir: %v", err)
+	}
+	staleAdmin := filepath.Join(adminDir, "dummy")
+	if err := os.WriteFile(staleAdmin, []byte("stale"), 0o644); err != nil {
+		t.Fatalf("write stale admin file: %v", err)
+	}
+
+	addErr := errors.New("injected worktree add failure")
+	if err := recoverWorktreePath(context.Background(), projectRoot, identity, startPoint, addErr); err != nil {
+		t.Fatalf("recoverWorktreePath failed: %v", err)
+	}
+	if _, err := os.Stat(staleMarker); !os.IsNotExist(err) {
+		t.Fatalf("stale checkout file survived recovery: %v", err)
+	}
+	if _, err := os.Stat(staleAdmin); !os.IsNotExist(err) {
+		t.Fatalf("stale admin payload survived recovery: %v", err)
+	}
+	if got, want := strings.TrimSpace(mustGitOutput(t, worktreePath, "branch", "--show-current")), identity.BranchName(); got != want {
+		t.Fatalf("recovered worktree branch = %q, want %q", got, want)
+	}
+}
+
+func TestRecoverWorktreePathReportsFailuresJoinedWithAddError(t *testing.T) {
+	tests := []struct {
+		name       string
+		project    func(*testing.T) string
+		startPoint string
+		wantDetail string
+	}{
+		{
+			name:       "prune failure",
+			project:    func(t *testing.T) string { t.Helper(); return t.TempDir() },
+			startPoint: "HEAD",
+			wantDetail: "prune worktree metadata after add failure",
+		},
+		{
+			name:       "retry add failure",
+			project:    setupLocalGitRepo,
+			startPoint: "missing-start-point",
+			wantDetail: "add worktree after cleanup",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			projectRoot := tt.project(t)
+			identity := RunIdentity{ID: "recfail", Slug: "recover-failure"}
+			addErr := errors.New("injected add failure")
+			err := recoverWorktreePath(context.Background(), projectRoot, identity, tt.startPoint, addErr)
+			if err == nil {
+				t.Fatal("recoverWorktreePath succeeded, want error")
+			}
+			if !errors.Is(err, addErr) {
+				t.Errorf("error = %v, want it to wrap the original add error", err)
+			}
+			if !strings.Contains(err.Error(), tt.wantDetail) {
+				t.Errorf("error = %v, want detail %q", err, tt.wantDetail)
+			}
+		})
 	}
 }
 

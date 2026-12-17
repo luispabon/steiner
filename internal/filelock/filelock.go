@@ -17,14 +17,16 @@
 //
 // The package never writes warnings itself. Lock.Warning carries the message
 // for every unsupported Lock, not once per process, so a caller that cannot
-// surface it does not consume it for later callers; deduplicating repeated
-// warnings belongs to the caller or its sink.
+// surface it does not consume it for later callers. Callers own deduplication:
+// ReleaseWarnOnce guards a warning sink with a caller-supplied *sync.Once.
 package filelock
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
+	"sync"
 )
 
 // ErrLocked reports that TryAcquireExisting found the lock held by another
@@ -90,10 +92,26 @@ func (l *Lock) Unsupported() bool { return l.unsupported }
 // one. Callers that surface it own any deduplication.
 func (l *Lock) Warning() string { return l.warning }
 
+// Chmod changes the mode of the held lock file through its open descriptor, so
+// a symlink swapped in at the lock path cannot redirect the change. A released
+// or unsupported Lock holds no descriptor and reports an error.
+func (l *Lock) Chmod(mode os.FileMode) error {
+	if l.file == nil {
+		return errors.New("chmod lock file: lock holds no open lock file")
+	}
+	if err := l.file.Chmod(mode); err != nil {
+		return fmt.Errorf("chmod lock file: %w", err)
+	}
+	return nil
+}
+
 // Release unlocks when needed and closes its file descriptor. Closing the last
 // descriptor also releases the kernel lock.
 // Release is a no-op after the first call, and an unsupported Lock has nothing
 // to release. Concurrent Release calls are not supported.
+//
+// When both the unlock and the close fail, Release reports both errors, close
+// first, so neither failure is lost.
 func (l *Lock) Release() error {
 	if l.file == nil {
 		return nil
@@ -105,13 +123,14 @@ func (l *Lock) Release() error {
 		unlockErr = l.unlock()
 		l.unlock = nil
 	}
+	var errs []error
 	if err := file.Close(); err != nil {
-		return fmt.Errorf("close lock file: %w", err)
+		errs = append(errs, fmt.Errorf("close lock file: %w", err))
 	}
 	if unlockErr != nil {
-		return fmt.Errorf("unlock lock file: %w", unlockErr)
+		errs = append(errs, fmt.Errorf("unlock lock file: %w", unlockErr))
 	}
-	return nil
+	return errors.Join(errs...)
 }
 
 // ReleaseFunc returns the closure that releases handle, for a caller that hands
@@ -128,6 +147,29 @@ func ReleaseFunc(handle Handle, warn func(warning string)) func() {
 		warn(handle.Warning())
 	}
 	return func() { _ = handle.Release() }
+}
+
+// AcquireRequired acquires the lock on path for a caller that needs a Handle
+// rather than a *Lock. On failure it returns a nil Handle, not the typed-nil
+// *Lock that reads as acquired to an interface comparison; a nil Handle with a
+// nil error never escapes.
+func AcquireRequired(ctx context.Context, path string) (Handle, error) {
+	lock, err := Acquire(ctx, path)
+	if err != nil {
+		return nil, err
+	}
+	if lock == nil {
+		return nil, errors.New("acquire lock: no lock returned")
+	}
+	return lock, nil
+}
+
+// ReleaseWarnOnce is ReleaseFunc with once-per-process warning deduplication,
+// so repeated unsupported locks call warn at most once for the given once.
+func ReleaseWarnOnce(handle Handle, warn func(warning string), once *sync.Once) func() {
+	return ReleaseFunc(handle, func(warning string) {
+		once.Do(func() { warn(warning) })
+	})
 }
 
 // openExistingLockFile opens an existing lock file without creating it, so a

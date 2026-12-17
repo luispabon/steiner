@@ -159,6 +159,7 @@ Steiner saves interactive sessions under `~/.config/steiner/sessions`.
 - `/fork` copies the current conversation into a new session and switches to it. Forking from the picker does the same for a saved session. The fork is titled `Fork of: <original title>`, and changes in one session do not affect the other. When the history copy succeeds, `/recall` in a fork shows the parent's history at fork time, plus anything the fork compacts afterwards. If copying recall files fails after history was copied, `/recall` still shows that history. If any copy fails, Steiner reports a session-health warning, and inherited archive references keep pointing at the parent while it exists.
 - `/clear` starts a new, empty session. It resets enabled skills, queued steers and pending images. After a successful clear, the next sub-agent is `child-1`, and live `follow_up` handles from before the clear are not preserved. Resuming a saved session restores its sub-agent output history and numbering floor, not those old live handles. The previous session stays saved.
 - The sidebar's `started` row records the local time of the first prompt, and `runtime` counts how long the session has been working. `/clear`, `/fork` and `/resume` reset both. See [Usage](usage.md#session-start-and-runtime).
+- Session files whose conversation is stored outside `lineage`, in top-level `conversation` or `messages` fields, still load with their saved metadata, but resume without their stored transcript.
 
 Loading, forking and clearing are refused while a run or sub-agent is still active.
 

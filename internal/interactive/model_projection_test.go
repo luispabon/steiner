@@ -165,6 +165,99 @@ func TestSelectedModelConfig(t *testing.T) {
 	}
 }
 
+func TestResumedModelState(t *testing.T) {
+	tests := []struct {
+		name             string
+		cfg              config.Config
+		alias            string
+		wantAlias        string
+		wantBaseURL      string
+		wantProviderName string
+	}{
+		{
+			name: "configured alias resolves provider from projection",
+			cfg: config.Config{
+				Models: config.ModelsConfig{Definitions: map[string]config.ModelConfig{
+					"luna": {Provider: "codex", ID: "gpt-5.6-luna"},
+				}},
+				Providers: map[string]config.ProviderConfig{"codex": {BaseURL: "https://codex.example"}},
+			},
+			alias:            "luna",
+			wantAlias:        "luna",
+			wantBaseURL:      "https://codex.example",
+			wantProviderName: "codex",
+		},
+		{
+			name: "alias is trimmed before lookup",
+			cfg: config.Config{
+				Models: config.ModelsConfig{Definitions: map[string]config.ModelConfig{
+					"luna": {Provider: "codex", ID: "gpt-5.6-luna"},
+				}},
+				Providers: map[string]config.ProviderConfig{"codex": {BaseURL: "https://codex.example"}},
+			},
+			alias:            "  luna\t",
+			wantAlias:        "luna",
+			wantBaseURL:      "https://codex.example",
+			wantProviderName: "codex",
+		},
+		{
+			name: "empty alias falls back to the trimmed default model",
+			cfg: config.Config{
+				Models: config.ModelsConfig{
+					Effective: config.EffectiveModelAssignments{DefaultModel: " luna "},
+					Definitions: map[string]config.ModelConfig{
+						"luna": {Provider: "codex", ID: "gpt-5.6-luna"},
+					},
+				},
+				Providers: map[string]config.ProviderConfig{"codex": {BaseURL: "https://codex.example"}},
+			},
+			alias:            "  ",
+			wantAlias:        "luna",
+			wantBaseURL:      "https://codex.example",
+			wantProviderName: "codex",
+		},
+		{
+			name: "raw provider/model reference resolves through the provider",
+			cfg: config.Config{
+				Models:    config.ModelsConfig{Effective: config.EffectiveModelAssignments{DefaultModel: "openrouter/openai/gpt-4"}},
+				Providers: map[string]config.ProviderConfig{"openrouter": {BaseURL: "https://openrouter.example"}},
+			},
+			alias:            "",
+			wantAlias:        "openrouter/openai/gpt-4",
+			wantBaseURL:      "https://openrouter.example",
+			wantProviderName: "openrouter",
+		},
+		{
+			name: "alias whose provider is missing keeps the alias only",
+			cfg: config.Config{
+				Models: config.ModelsConfig{Definitions: map[string]config.ModelConfig{
+					"luna": {Provider: "missing", ID: "gpt-5.6-luna"},
+				}},
+			},
+			alias:     "luna",
+			wantAlias: "luna",
+		},
+		{
+			name:      "unknown alias keeps the alias only",
+			cfg:       config.Config{Providers: map[string]config.ProviderConfig{"local": {BaseURL: "http://local"}}},
+			alias:     "garbage",
+			wantAlias: "garbage",
+		},
+		{
+			name:  "no alias and no default yields an empty state",
+			alias: "  ",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			alias, baseURL, providerName := ResumedModelState(tt.cfg, tt.alias)
+			if alias != tt.wantAlias || baseURL != tt.wantBaseURL || providerName != tt.wantProviderName {
+				t.Fatalf("ResumedModelState() = (%q, %q, %q), want (%q, %q, %q)", alias, baseURL, providerName, tt.wantAlias, tt.wantBaseURL, tt.wantProviderName)
+			}
+		})
+	}
+}
+
 func TestSortedProfileNames(t *testing.T) {
 	tests := []struct {
 		name     string

@@ -20,89 +20,104 @@ import (
 )
 
 // NewReadTool creates a ToolDef for the read tool.
-// nolint:gocyclo // handler closure complexity is unavoidable with multi-branch file type logic and pagination
 func NewReadTool(env Env) tool.ToolDef {
 	return tool.ToolDef{
 		Name:            "read",
 		ParallelSafe:    true,
 		Description:     "Read a file or part of a file. Prefer offset and limit for large files. Use grep or glob first when locating code. Supports image files for visual inspection and returns image data plus dimensions/size metadata. Text line numbers are opt-in with `line_numbers`; output is bounded. Continue from `next_offset` when present. Exceptionally long individual lines may be truncated.",
 		ParameterSchema: ReadSchema(),
-		Handler: func(ctx context.Context, input map[string]any) (any, error) {
-			in, err := decodeInput[ReadInput](input)
-			if err != nil {
-				return nil, fmt.Errorf("read: %w", err)
-			}
-
-			normalizeRead(&in)
-
-			absPath, err := env.PathPolicy.ResolveReadPath(in.Path)
-			if err != nil {
-				return nil, fmt.Errorf("read: %w", err)
-			}
-
-			displayPath := relDisplayPath(env.WorkDir, absPath)
-			if env.PathPolicy != nil {
-				displayPath = env.PathPolicy.DisplayPath(absPath)
-				// A Windows absolute path starts with a drive letter, so a
-				// leading-slash test would relativize it against WorkDir.
-				if !filepath.IsAbs(displayPath) && !strings.HasPrefix(displayPath, "/") {
-					displayPath = relDisplayPath(env.WorkDir, displayPath)
-				}
-			}
-
-			// Handle images before applying text-file checks.
-			if IsImageExtension(filepath.Ext(absPath)) {
-				return readImageFile(absPath, displayPath)
-			}
-
-			fileHash, totalLines, lines, err := readTextFileContent(ctx, env, absPath, in.Offset, in.Limit)
-			if err != nil {
-				if len(lines) == 0 {
+		Handler: typedHandler(typedHandlerOptions[ReadInput]{
+			name: "read",
+			prepare: func(in *ReadInput) error {
+				normalizeRead(in)
+				return nil
+			},
+			run: func(ctx context.Context, in ReadInput) (any, error) {
+				absPath, err := env.PathPolicy.ResolveReadPath(in.Path)
+				if err != nil {
 					return nil, fmt.Errorf("read: %w", err)
 				}
-				// Failed reads omit Path so the file tracker does not record them as observed.
-				return &ReadResult{Output: strings.Join(lines, "")}, nil
-			}
-			if in.LineNumbers {
-				for i := range lines {
-					lines[i] = fmt.Sprintf("%6d│%s", in.Offset+i, lines[i])
+
+				displayPath := readDisplayPath(env, absPath)
+
+				// Handle images before applying text-file checks.
+				if IsImageExtension(filepath.Ext(absPath)) {
+					return readImageFile(absPath, displayPath)
 				}
-			}
-			boundedLines := boundLines(lines, lineBoundingConfig{maxLineRunes: readMaxLineRunes, maxOutputRunes: readMaxOutputRunes})
-			for i := range boundedLines {
-				if i < len(lines) && strings.HasSuffix(lines[i], "\n") && !strings.HasSuffix(boundedLines[i], "\n") {
-					ending := "\n"
-					if strings.HasSuffix(lines[i], "\r\n") {
-						ending = "\r\n"
+
+				fileHash, totalLines, lines, err := readTextFileContent(ctx, env, absPath, in.Offset, in.Limit)
+				if err != nil {
+					if len(lines) == 0 {
+						return nil, fmt.Errorf("read: %w", err)
 					}
-					boundedLines[i] += ending
+					// Failed reads omit Path so the file tracker does not record them as observed.
+					return &ReadResult{Output: strings.Join(lines, "")}, nil
 				}
-			}
-			boundedOutput := strings.Join(boundedLines, "")
-			numLines := len(boundedLines)
+				if in.LineNumbers {
+					for i := range lines {
+						lines[i] = fmt.Sprintf("%6d│%s", in.Offset+i, lines[i])
+					}
+				}
+				boundedOutput, startLine, endLine := boundReadOutput(lines, in.Offset)
 
-			startLine := in.Offset
-			endLine := startLine + numLines - 1
-			if numLines == 0 {
-				endLine = 0
-			}
+				result := ReadResult{
+					Path:       filepath.ToSlash(displayPath),
+					FileHash:   fileHash,
+					StartLine:  startLine,
+					EndLine:    endLine,
+					TotalLines: totalLines,
+					Output:     boundedOutput,
+				}
 
-			result := ReadResult{
-				Path:       filepath.ToSlash(displayPath),
-				FileHash:   fileHash,
-				StartLine:  startLine,
-				EndLine:    endLine,
-				TotalLines: totalLines,
-				Output:     boundedOutput,
-			}
+				if endLine > 0 && endLine < totalLines {
+					result.NextOffset = endLine + 1
+				}
 
-			if endLine > 0 && endLine < totalLines {
-				result.NextOffset = endLine + 1
-			}
-
-			return result, nil
-		},
+				return result, nil
+			},
+		}),
 	}
+}
+
+// readDisplayPath returns the display path for an absolute read path. Without a
+// policy the path is shown relative to WorkDir. With a policy the policy's
+// DisplayPath form is used: absolute, or /tmp-rooted for a sandbox tmp path. Only
+// a policy form that is neither absolute nor /-rooted is relativized against
+// WorkDir.
+func readDisplayPath(env Env, absPath string) string {
+	displayPath := relDisplayPath(env.WorkDir, absPath)
+	if env.PathPolicy != nil {
+		displayPath = env.PathPolicy.DisplayPath(absPath)
+		// A Windows absolute path starts with a drive letter, so a
+		// leading-slash test would relativize it against WorkDir.
+		if !filepath.IsAbs(displayPath) && !strings.HasPrefix(displayPath, "/") {
+			displayPath = relDisplayPath(env.WorkDir, displayPath)
+		}
+	}
+	return displayPath
+}
+
+// boundReadOutput bounds lines and returns the rendered text plus the line
+// range the page covers. Line endings dropped by bounding are restored,
+// including CRLF.
+func boundReadOutput(lines []string, offset int) (text string, startLine, endLine int) {
+	boundedLines := boundLines(lines, lineBoundingConfig{maxLineRunes: readMaxLineRunes, maxOutputRunes: readMaxOutputRunes})
+	for i := range boundedLines {
+		if i < len(lines) && strings.HasSuffix(lines[i], "\n") && !strings.HasSuffix(boundedLines[i], "\n") {
+			ending := "\n"
+			if strings.HasSuffix(lines[i], "\r\n") {
+				ending = "\r\n"
+			}
+			boundedLines[i] += ending
+		}
+	}
+	text = strings.Join(boundedLines, "")
+	startLine = offset
+	endLine = startLine + len(boundedLines) - 1
+	if len(boundedLines) == 0 {
+		endLine = 0
+	}
+	return text, startLine, endLine
 }
 
 // readTextFileContent reads the requested text range, consulting the optional
@@ -181,6 +196,7 @@ func readImageFile(absPath, displayPath string) (*ReadResult, error) {
 		width = bounds.Max.X
 		height = bounds.Max.Y
 	} else if strings.EqualFold(filepath.Ext(absPath), ".webp") {
+		// Header parse errors leave dimensions at 0; they are advisory metadata.
 		width, height, _ = webpDimensions(data)
 	}
 	// If decoding fails, we still proceed with width=0, height=0.

@@ -53,7 +53,7 @@ func acquireRunLock(projectRoot string, identity RunIdentity, staleAfter time.Du
 		return nil, err
 	}
 
-	existing, meta, err := readLockRecord(path)
+	existing, meta, err := readLockRecordForAcquire(path)
 	if err != nil {
 		return nil, err
 	}
@@ -62,7 +62,7 @@ func acquireRunLock(projectRoot string, identity RunIdentity, staleAfter time.Du
 	}
 
 	for attempts := 0; attempts < 3; attempts++ {
-		current, currentMeta, err := readLockRecord(path)
+		current, currentMeta, err := readLockRecordForAcquire(path)
 		if err != nil {
 			return nil, err
 		}
@@ -158,8 +158,32 @@ func newLockRecord(owner string) LockRecord {
 	}
 }
 
+// lockWriteFile is the subset of *os.File writeLockExclusive needs. Tests wrap
+// a real file to fail Write or Sync at a chosen step.
+type lockWriteFile interface {
+	Write(p []byte) (int, error)
+	Sync() error
+	Close() error
+}
+
+// openLockFile creates the lock file exclusively. It is a package variable so
+// tests can inject handle failures and a competing creator, which a temporary
+// directory cannot produce deterministically.
+var openLockFile = func(path string) (lockWriteFile, error) {
+	return os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
+}
+
+// readLockRecordForAcquire reads a lock record during stale reclamation. It is
+// a package variable so tests can change the lock between the initial stale
+// check and the recheck that precedes removal.
+var readLockRecordForAcquire = readLockRecord
+
+// writeLockExclusive creates path exclusively and writes record. The lock file
+// itself is the exclusion record, so filelock (a stable advisory lock file that
+// is never deleted) and fsatomic (a temp-file rename that would overwrite an
+// existing lock) do not fit this acquire path.
 func writeLockExclusive(path string, record LockRecord) error {
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
+	f, err := openLockFile(path)
 	if err != nil {
 		return err
 	}
@@ -167,28 +191,32 @@ func writeLockExclusive(path string, record LockRecord) error {
 	data, err := json.Marshal(record)
 	if err != nil {
 		_ = f.Close()
-		_ = os.Remove(path)
-		return fmt.Errorf("marshal lock record: %w", err)
+		return cleanupLockWrite(path, fmt.Errorf("marshal lock record: %w", err))
 	}
 	if _, err := f.Write(data); err != nil {
 		_ = f.Close()
-		_ = os.Remove(path)
-		return fmt.Errorf("write lock record: %w", err)
+		return cleanupLockWrite(path, fmt.Errorf("write lock record: %w", err))
 	}
 	if err := f.Sync(); err != nil {
 		_ = f.Close()
-		_ = os.Remove(path)
-		return fmt.Errorf("sync lock record: %w", err)
+		return cleanupLockWrite(path, fmt.Errorf("sync lock record: %w", err))
 	}
 	if err := f.Close(); err != nil {
-		_ = os.Remove(path)
-		return fmt.Errorf("close lock record: %w", err)
+		return cleanupLockWrite(path, fmt.Errorf("close lock record: %w", err))
 	}
 	if err := os.Chtimes(path, record.UpdatedAt, record.UpdatedAt); err != nil {
-		_ = os.Remove(path)
-		return fmt.Errorf("stamp lock record: %w", err)
+		return cleanupLockWrite(path, fmt.Errorf("stamp lock record: %w", err))
 	}
 	return nil
+}
+
+// cleanupLockWrite removes a partially written lock file after a failed write.
+// It returns cause so a cleanup failure cannot mask why the lock was not
+// written.
+func cleanupLockWrite(path string, cause error) error {
+	// Best-effort cleanup: the lock write failure has precedence.
+	_ = os.Remove(path)
+	return cause
 }
 
 func readLockRecord(path string) (LockRecord, os.FileInfo, error) {

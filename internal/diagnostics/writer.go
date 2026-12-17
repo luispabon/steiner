@@ -86,7 +86,7 @@ func New(opts Options) (*Writer, error) {
 	}
 	dir := strings.TrimSpace(opts.Dir)
 	if dir == "" {
-		return nil, fmt.Errorf("diagnostics directory is required")
+		return nil, errors.New("diagnostics directory is required")
 	}
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, fmt.Errorf("create diagnostics directory: %w", err)

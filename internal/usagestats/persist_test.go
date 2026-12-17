@@ -27,7 +27,7 @@ func newGateLocker() *gateLocker {
 	return &gateLocker{acquired: make(chan struct{}, 16), release: make(chan struct{})}
 }
 
-func (l *gateLocker) lock(uintptr, string) error {
+func (l *gateLocker) lock(string) error {
 	l.mu.Lock()
 	l.locks++
 	l.mu.Unlock()
@@ -36,7 +36,7 @@ func (l *gateLocker) lock(uintptr, string) error {
 	return nil
 }
 
-func (l *gateLocker) unlock(uintptr, string) error { return nil }
+func (l *gateLocker) unlock(string) error { return nil }
 
 func (l *gateLocker) unlockAll() {
 	l.releaseOn.Do(func() { close(l.release) })
@@ -296,8 +296,8 @@ func TestPersistWriteFailureIsLoggedAndDoesNotBlock(t *testing.T) {
 // the writer and not a real lock.
 type passLocker struct{}
 
-func (passLocker) lock(uintptr, string) error   { return nil }
-func (passLocker) unlock(uintptr, string) error { return nil }
+func (passLocker) lock(string) error   { return nil }
+func (passLocker) unlock(string) error { return nil }
 
 // scriptedLocker numbers its lock calls from 1. A call that fails returns an
 // error without reaching base, so a test picks which store writes fail.
@@ -309,7 +309,7 @@ type scriptedLocker struct {
 	calls int
 }
 
-func (l *scriptedLocker) lock(fd uintptr, dataPath string) error {
+func (l *scriptedLocker) lock(dataPath string) error {
 	l.mu.Lock()
 	l.calls++
 	call := l.calls
@@ -317,11 +317,11 @@ func (l *scriptedLocker) lock(fd uintptr, dataPath string) error {
 	if l.fails(call) {
 		return errors.New("locking unavailable")
 	}
-	return l.base.lock(fd, dataPath)
+	return l.base.lock(dataPath)
 }
 
-func (l *scriptedLocker) unlock(fd uintptr, dataPath string) error {
-	return l.base.unlock(fd, dataPath)
+func (l *scriptedLocker) unlock(dataPath string) error {
+	return l.base.unlock(dataPath)
 }
 
 func (l *scriptedLocker) lockCalls() int {

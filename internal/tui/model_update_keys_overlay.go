@@ -10,7 +10,7 @@ import (
 	"github.com/luispabon/steiner/internal/provider"
 )
 
-func (m *Model) handleContextOverlayKey(msg tea.KeyPressMsg) tea.Model {
+func (m *Model) handleContextOverlayKey(msg tea.KeyPressMsg) {
 	switch msg.Code {
 	case tea.KeyEsc:
 		m.contextOverlay = m.contextOverlay.closeContextOverlay()
@@ -19,7 +19,7 @@ func (m *Model) handleContextOverlayKey(msg tea.KeyPressMsg) tea.Model {
 		if msg.Mod&tea.ModShift != 0 {
 			delta = -1
 		}
-		return m.cycleContextAgent(delta)
+		m.cycleContextAgent(delta)
 	case tea.KeyUp:
 		m.contextOverlay = m.contextOverlay.scrollUp(1)
 	case tea.KeyDown:
@@ -29,7 +29,6 @@ func (m *Model) handleContextOverlayKey(msg tea.KeyPressMsg) tea.Model {
 	case tea.KeyPgDown:
 		m.contextOverlay = m.contextOverlay.scrollDown(m.contextOverlay.visibleHeight())
 	}
-	return m
 }
 
 func (m *Model) handleSessionPickerKey(msg tea.KeyPressMsg) tea.Cmd {

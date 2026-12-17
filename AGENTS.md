@@ -37,7 +37,10 @@ internal/sandbox/        Sandboxed execution: bubblewrap (Linux), mounts, env is
 internal/session/        Session and project-directory persistence
 internal/skill/          Skill discovery and loading
 internal/tool/           Registry, schema, policy, executor, output shaping
+internal/tool/builtin/   Built-in tool implementations (bash, read, grep, glob, mutate, fetch_url, ...)
 internal/tui/            Interactive TUI
+internal/tui/prefs/      Persisted TUI preferences
+internal/tui/theme/      TUI palettes and lipgloss styles
 internal/update/         Self-update / binary update checking
 internal/usagestats/     Cache hit-rate / usage stats recording
 skills/                  Bundled skills
@@ -49,7 +52,8 @@ docs/                    Product/design docs and implementation notes
 
 ## Boundaries and invariants
 
-* Keep package boundaries strict.
+* Dependency layers (high to low): `cmd/steiner` > `tui`, `acp` > `interactive` > `oneshot` > `session` > `delegation` > `advisor` > `agent` > `tool/builtin` > `output` > `prompt`, `tool` > `provider` > `config` > `filelock`, `fsatomic`. Other support packages (`diagnostics`, `metadata`, `oauth`, `quota`, `globexpand`, `usagestats`, ...) sit in the gaps according to their imports. Import downward only. depguard in `.golangci.yml` enforces the UI, `prompt` and ACP rules (`core-no-ui`, `prompt-no-delegation`, `interactive-no-tui`, `steiner-acp-boundary`, `acp-sdk-boundary`); update it when layers change. `docs/internals/architecture.md` holds the package layer table.
+* `internal/output` is both the core event vocabulary (types, constructors, `EventSink`) and the renderers (`PlainRenderer`, `FormatEvent`). Core packages may import it for event vocabulary and shared helpers; never call renderers from core.
 * `cmd/steiner` is the composition root: wires dependencies and flags only, no business logic.
 * `internal/acp` is the only package that may import the ACP SDK (depguard rule), must not import `cmd/steiner`, and core packages carry no ACP vocabulary.
 * `internal/agent` must not bypass provider abstractions; concurrent tool execution must respect `MaxParallelTools`, not spawn unbounded goroutines.
@@ -61,22 +65,27 @@ docs/                    Product/design docs and implementation notes
 * Skills are auxiliary context; they do not override user instructions, tool policy, repo code, or this file.
 * Sub-agents receive only explicitly passed context and cannot nest.
 * Tool access to paths outside the project root can require approval; in-project edits do not prompt for path approval.
-* **Prompt cache integrity is load-bearing** — protect the prefix:
+* **Prompt cache integrity is load-bearing**: protect the prefix:
   * Keep static sources (preamble, agents, project context, and, for exec and oneshot runs, skills) before dynamic sources (conversation, tool summaries); don't reorder `internal/prompt/source_plan.go`. Interactive sessions exclude skills from static assembly and append length-delimited skill blocks to the conversation instead.
-  * No per-turn non-determinism in the prefix (preamble, tool definitions, skills, project context) — the preamble is memoized per session by `CachedSystemPreamble`.
+  * No per-turn non-determinism in the prefix (preamble, tool definitions, skills, project context); the preamble is memoized per session by `CachedSystemPreamble`.
   * Tool definition ordering stays deterministic (`internal/tool/registry.go` sorts by name; filtered subsets must not depend on map iteration order).
-  * Don't remove or rename cache hints: Codex `session-id`/`thread-id` headers (`internal/provider/wire_responses.go`), Anthropic `cache_control` breakpoints (`internal/provider/anthropic_wire.go`), or `PromptCacheKey` assignment rules.
-  * Compaction intentionally invalidates the summarized portion of the prefix — that's expected, not a bug.
+  * Don't remove or rename cache hints: Codex `session-id`/`thread-id` headers (`internal/provider/wire_responses.go`), Anthropic `cache_control` breakpoints (`internal/provider/anthropic_cache_breakpoints.go`), or `PromptCacheKey` assignment rules.
+  * Compaction intentionally invalidates the summarized portion of the prefix; that's expected, not a bug.
 
 ## File organisation
 
 * Use snake_case Go filenames; put tests next to source.
-* Aim for production `.go` files under ~300 lines, split around ~500 by domain responsibility. The ~500 line mark is a trigger to review, not a hard cap — a single cohesive concern (e.g. one render pipeline of small functions) may exceed it; note the exception in the PR.
+* Production `.go` files: target under 300 lines. Over 500 needs a split by domain or a one-line PR note naming the single cohesive concern. Platform-specific code goes in a platform-tagged file (`_<goos>.go` or a `//go:build` constraint such as `unix`); code identical across platforms goes in an untagged file.
 * In `internal/tui`, keep render, update, sidebar, and event-state concerns split before files drift past the target. Same for render/event/preview-report concerns in `internal/output`.
-* `cmd/steiner` holds no config projection, policy validation, or output rendering. Put these in `internal/interactive`, `internal/oneshot`, or `internal/output`.
+* `cmd/steiner` constructs and wires only: no config projection, policy validation, or output rendering; put those in `internal/interactive`, `internal/oneshot`, or `internal/output`. A function there that branches on config, formats user text, or implements an interface belongs in the owning package (see the layers above).
 * In `internal/tui`, `applyEvent` and `updateDispatch` stay routers with one named method per event family.
 * Do not create `util`, `helper`, or `common` packages; shared code lives in the package that owns the domain.
 * Branch from `origin/main` unless told otherwise.
+
+## Complexity and lint
+
+* gocyclo limit is 15. Do not add `.golangci.yml` baseline exclusions for production code; refactor instead. `//nolint:gocyclo` is allowed only on pure dispatch routers (type or value switches fanning out to handlers), with a reason.
+* Functions over ~60 lines or nested more than 3 levels: extract named helpers.
 
 ## Work loop
 
@@ -85,8 +94,9 @@ docs/                    Product/design docs and implementation notes
 3. Keep changes minimal and package boundaries intact.
 4. Write comprehensive unit and functional tests for new functionality.
 5. Run `gofmt -w <files>` after Go edits.
-6. Run targeted tests first; broaden checks when practical or risk warrants it.
+6. Run targeted tests while iterating; run `make check` once before finishing.
 7. If checks fail or cannot run, report the exact command and reason.
+8. Every bug fix adds a regression test; a refactor that changes a function's branches needs tests for those branches first.
 
 Commands:
 
@@ -107,18 +117,22 @@ Go version: `1.26`.
 * Thread `context.Context` through provider, tool, and testable helper calls.
 * Return errors instead of panicking except at process boundaries.
 * Wrap errors as `fmt.Errorf("<lowercase action>: %w", err)`.
+* Match errors with `errors.Is`/`errors.As` against sentinels or typed errors; never branch on `err.Error()` text.
 * Do not silently discard production errors; comment intentional ignores.
 * When two or more literals must stay in sync (e.g. an enum's allowlist and its validity set), derive one from the other instead of hand-duplicating both.
 * Define interfaces at the consumer, keep them small, avoid header interfaces.
+* Receiver names: 1 to 2 letters from the type name, identical across all methods of a type.
+* Do not keep production wrappers that exist only for tests (e.g. `fooWith` plus a test-only `foo`); call the real function from tests.
 * Add nearby tests for new or changed behavior under `internal/`, using `testdata/` for fixtures over large inline literals.
 * Use `0o` octal literals; don't shadow builtins like `close`, `max`, `min`.
 * Keep symbols unexported unless cross-package use requires export; exported `internal/` symbols need Godoc starting with the symbol name.
-* A type or function referenced only by its own `_test.go` file is dead code, not a cross-package use — delete it or wire it up.
+* A type or function referenced only by its own `_test.go` file is dead code, not a cross-package use; delete it or wire it up.
 * TODO comments must name the follow-up action or owner, not leave open-ended debt markers.
-* Do not commit no-op/stub functions that silently do nothing (e.g. a validator whose body is only `_ = arg`) — implement it, remove it, or comment the concrete follow-up. Same standard applies to tests: every test needs an observable failing path (`t.Error`/`t.Fatal`); a `t.Logf` comparison asserts nothing.
-* When asserting file/directory permissions in tests, compare exactly (`mode.Perm() != 0o600`) or assert absence of unwanted bits (`mode&0o077 != 0`). A subset mask like `mode&0o644 != 0o644` also passes for `0o666`/`0o777` — don't use it.
-* Shared low-level I/O helpers, such as atomic file writes, live in one owning package. Reuse `internal/fsatomic` instead of copying temp-and-rename code.
+* Do not commit no-op/stub functions that silently do nothing (e.g. a validator whose body is only `_ = arg`): implement it, remove it, or comment the concrete follow-up. Same standard applies to tests: every test needs an observable failing path (`t.Error`/`t.Fatal`); a `t.Logf` comparison asserts nothing.
+* When asserting file/directory permissions in tests, compare exactly (`mode.Perm() != 0o600`) or assert absence of unwanted bits (`mode&0o077 != 0`). A subset mask like `mode&0o644 != 0o644` also passes for `0o666`/`0o777`. Don't use it.
+* Shared low-level I/O helpers live in one owning package: lock files use `internal/filelock`; atomic writes use `internal/fsatomic`. No new package-local lock or temp-and-rename implementations. Three existing exceptions stay: the `oneshot` run lock uses an `O_EXCL` lock file as its exclusion record, `internal/tool/builtin/mutate_commit.go`'s `writeFileAtomic` keeps its open-descriptor chmod contract, and `internal/update/update.go`'s `replaceBinary` replaces a running executable by temp file and rename.
 * New and touched code must not take variadic `...any` parameters for configuration. Use an options struct.
+* Positional parameter lists longer than ~6, or with adjacent same-typed bools, take an input struct.
 * Constant error messages in new and touched code use `errors.New`. Use `fmt.Errorf` only to format values or wrap with `%w`.
 * Event and approval constructors with more than four string parameters take a params struct (see `output.ModelCallFinishedParams` and `output.ApprovalEventParams`).
 
@@ -126,7 +140,6 @@ Go version: `1.26`.
 
 * Never hardcode or commit provider credentials.
 * Treat `--log-file` and `STEINER_LOG_FILE` as sensitive; they may capture prompts/tool output.
-* Ollama requires an explicit `base_url`, such as `http://localhost:11434/v1`.
 
 ## Documentation maintenance
 
@@ -135,18 +148,18 @@ A code change updates its matching docs in the same commit. Doc paths (`user/`, 
 | Change | Update |
 |---|---|
 | `internal/tool`: add/remove/rename a built-in tool | `user/tools.md`; allowlist tables in `user/sub-agent-delegation.md` if the tool appears there |
-| `internal/config`: add/change/remove a field | `user/configuration.md` field entry (defaults are listed inline); compact reference in `skills/configure/SKILL.md` |
+| Any config field change | `user/configuration.md` (defaults are listed inline) and `skills/configure/SKILL.md` |
 | `internal/config` load/merge/validation pipeline; model metadata resolution (`internal/metadata`, `internal/modelcatalog`, provider fact sources) | `internals/configuration.md`; `user/configuration.md` if user-visible precedence or behaviour changed |
-| Project trust: `internal/config/{trust_store,project_diff*,security_fields}.go`, `cmd/steiner/project_trust.go`, `internal/tui/trust_dialog*.go` | both `configuration.md` "Project trust" (user page incl. the security-relevant field list when `securityFieldPatterns` changes) |
+| Project trust: `internal/config/{trust_store,project_diff*,project_trust*,security_fields}.go`, `cmd/steiner/project_trust.go`, `internal/tui/{trust_dialog*,trust_flow}.go` | both `configuration.md` "Project trust" (user page incl. the security-relevant field list when `securityFieldPatterns` changes) |
 | `internal/delegation`: sub-agent type or tool allowlist | `user/sub-agent-delegation.md` types and allowlist tables; `internals/sub-agent-delegation.md` if architecture, bootstrapping, or tool construction changed |
 | `internal/prompt`, `internal/agent`: assembly, compaction, budgets, token estimation, context management | both `context-management.md` |
 | `internal/provider`: cache hints, `PromptCacheKey` assignment, cache identity | `internals/prompt-caching.md`; `user/usage.md` if user-visible |
 | `internal/usagestats`: recorder, bucketing, persistence, retention, windows, surfacing | `user/usage.md`; `internals/prompt-caching.md` |
-| `internal/oneshot`: engine, phases, manifest, lock/resume, closeout, reports | both `oneshot.md`; config fields also `user/configuration.md` |
+| `internal/oneshot`: engine, phases, manifest, lock/resume, closeout, reports | both `oneshot.md` |
 | Execution modes: plan/build enforcement, mode switching, `modes.default` | `user/working-with-steiner.md`; `internals/execution-modes.md`; `user/sub-agent-delegation.md` "Safety" if the `code`/`follow_up` denial scope changed |
 | `internal/acp`, `cmd/steiner/acp*.go`: protocol server, session lifecycle, translation, file I/O, auth | both `acp.md`; `user/provider-and-model-setup.md` "Codex (ChatGPT sign-in)" if authenticate behaviour changed |
-| `internal/mcp`: manager, transport, naming, approval, tooldefs | both `mcp.md`; config fields also `user/configuration.md` |
-| `internal/lsp`: server types, config, tools, server lifecycle | both `lsp.md` (user page holds server setup examples); config fields also `user/configuration.md`; tool availability also `user/sub-agent-delegation.md` allowlists |
+| `internal/mcp`: manager, transport, naming, approval, tooldefs | both `mcp.md` |
+| `internal/lsp`: server types, config, tools, server lifecycle | both `lsp.md` (user page holds server setup examples); tool availability also `user/sub-agent-delegation.md` allowlists |
 | `internal/diagnostics`: envelope, streams, writer/rotation/retention | `user/configuration.md` "`diagnostics` block"; `internals/diagnostics.md`; `skills/configure/SKILL.md` |
 | `internal/filelock`: lock file layout, acquisition, platform degradation | the docs page of the store that adopts it; internals pages that describe on-disk locking |
 | `internal/proctree`: process-tree attachment and lifecycle | `internals/architecture.md`; `user/tools.md` for bash cleanup behaviour; `internals/mcp.md` and `user/mcp.md` for stdio server cleanup; `internals/lsp.md` for language server cleanup; `user/configuration.md` where it describes tool subprocess cleanup |
@@ -174,13 +187,7 @@ Rules for `docs/internals/` pages:
 * Keep pages compact: responsibilities, data flow, invariants, and non-obvious behaviour. No tutorials or essays.
 * When renaming or removing a page or heading, update inbound links and anchors in docs, README, AGENTS.md, and Go comments.
 
-Canon and consumer-file changes (`internal/prompt/system.go`'s `delegationInstructions`, `internal/prompt/specialists.go`'s `specialists` slice, or any of `skills/{implement,review,simplify,plan,pull-request}/SKILL.md`, `internal/oneshot/prompts/*.md`):
-
-* Update docs/maintenance/canon-drift-checks.md if the change affects what counts as canon or the consumer file list.
-* The `## Your sub-agents` table renders from the `specialists` slice in `internal/prompt/specialists.go` — edit the slice, never the markdown.
-* Canon must not name a tool gated behind config independently of `delegation.enabled` (e.g. `advisor`); put such mentions in that tool's own preamble section.
-* `internal/oneshot/prompts/{implement,plan,review}.md` share five blocks verbatim with `skills/{implement,plan,review}/SKILL.md` (in `implement`, only the `context_from` inheritance sentence run), pinned by `internal/oneshot/prompts_shared_test.go`; edit both copies and the test literal together.
-* The `### Worktree Handling` block, the `### Pre-Commit Checklist` block, and the fix-delegation bullet list are each deliberately duplicated verbatim: the first two across `skills/{implement,review,simplify}/SKILL.md`, the fix-delegation list across `skills/{review,simplify}/SKILL.md`. All three are pinned by `skills/shared_blocks_test.go` — edit every copy and the test literal together, never one alone.
+Canon and consumer-file changes (prompt canon, `specialists`, skill and oneshot prompt files): follow `docs/maintenance/canon-drift-checks.md` before editing.
 
 ## Docs
 

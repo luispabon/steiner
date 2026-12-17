@@ -3,9 +3,6 @@ package tui
 import (
 	"context"
 	"errors"
-	"fmt"
-
-	"slices"
 	"strings"
 	"time"
 
@@ -101,32 +98,40 @@ func (m *Model) handleConversationKeyMsg(msg tea.KeyPressMsg, activeConversation
 	return false, m
 }
 
-//nolint:gocyclo // navigation shortcuts intentionally stay explicit
 func (m *Model) handleNavigationKeyMsg(msg tea.KeyPressMsg) (bool, tea.Model, tea.Cmd) {
+	if handled, next, cmd := m.handleCtrlNavKey(msg); handled {
+		return true, next, cmd
+	}
+	if isAlt(msg, 'r') {
+		return m.handleRandomAccentKey()
+	}
+	if handled, cmd := m.handleSubAgentNavKey(msg); handled {
+		return true, m, cmd
+	}
+	return m.handlePlainNavKey(msg)
+}
+
+// handleRandomAccentKey handles alt+r. With the help overlay visible it
+// reports the key unhandled and returns directly from navigation routing, so
+// the key reaches the composer instead of the sub-agent or plain-key handlers.
+func (m *Model) handleRandomAccentKey() (bool, tea.Model, tea.Cmd) {
+	if m.helpVisible {
+		return false, m, nil
+	}
+	// Yield setAccentMsg directly instead of executeSetAccentAction, which
+	// resets the composer; the draft and cursor must survive the shortcut.
+	return true, m, func() tea.Msg { return setAccentMsg{preset: "random"} }
+}
+
+// handleCtrlNavKey handles ctrl and alt shortcuts other than alt+r. It runs
+// before sub-agent navigation and plain keys so a modifier chord never falls
+// into the switch on msg.Code.
+func (m *Model) handleCtrlNavKey(msg tea.KeyPressMsg) (bool, tea.Model, tea.Cmd) {
 	// Handle Ctrl-key shortcuts before the switch (msg.Code alone can't match ctrl keys).
+	if isCtrl(msg, 'c') || isCtrl(msg, 'd') {
+		return m.handleCtrlCancelKey()
+	}
 	switch {
-	case isCtrl(msg, 'c') || isCtrl(msg, 'd'):
-		if m.exitFlowPhase == exitFlowPhaseCounting && m.exitCountCancel != nil {
-			// Second Ctrl-C/D while counting worktrees: abort the count and quit.
-			m.exitCountCancel()
-			m.exitCountCancel = nil
-			m.exitFlowPhase = exitFlowPhaseNone
-			return true, m, tea.Quit
-		}
-		if m.controller == nil && m.worktreePlan == nil {
-			return true, m, tea.Quit
-		}
-		if m.controller == nil {
-			_, cmd := m.beginExitFlow()
-			return true, m, cmd
-		}
-		if m.content.HasActiveDelegations() {
-			return true, m.openDelegateCancelModal(), nil
-		}
-		if m.exitFlowPhase != exitFlowPhaseNone {
-			return true, m, nil
-		}
-		return true, m.openExitModal(), nil
 	case msg.Code == tea.KeyF1 && msg.Mod&tea.ModCtrl != 0:
 		m.helpVisible = !m.helpVisible
 		return true, m, nil
@@ -157,17 +162,39 @@ func (m *Model) handleNavigationKeyMsg(msg tea.KeyPressMsg) (bool, tea.Model, te
 	case isAlt(msg, 'e'):
 		m.openDevLogOverlay()
 		return true, m, nil
-	case isAlt(msg, 'r'):
-		if m.helpVisible {
-			return false, m, nil
-		}
-		// Yield setAccentMsg directly instead of executeSetAccentAction, which
-		// resets the composer; the draft and cursor must survive the shortcut.
-		return true, m, func() tea.Msg { return setAccentMsg{preset: "random"} }
 	}
-	if handled, cmd := m.handleSubAgentNavKey(msg); handled {
+	return false, m, nil
+}
+
+// handleCtrlCancelKey handles Ctrl-C and Ctrl-D: aborting a worktree count,
+// quitting when there is no controller, or opening the exit flow or delegate
+// cancel modal.
+func (m *Model) handleCtrlCancelKey() (bool, tea.Model, tea.Cmd) {
+	if m.exitFlowPhase == exitFlowPhaseCounting && m.exitCountCancel != nil {
+		// Second Ctrl-C/D while counting worktrees: abort the count and quit.
+		m.exitCountCancel()
+		m.exitCountCancel = nil
+		m.exitFlowPhase = exitFlowPhaseNone
+		return true, m, tea.Quit
+	}
+	if m.controller == nil && m.worktreePlan == nil {
+		return true, m, tea.Quit
+	}
+	if m.controller == nil {
+		_, cmd := m.beginExitFlow()
 		return true, m, cmd
 	}
+	if m.content.HasActiveDelegations() {
+		return true, m.openDelegateCancelModal(), nil
+	}
+	if m.exitFlowPhase != exitFlowPhaseNone {
+		return true, m, nil
+	}
+	return true, m.openExitModal(), nil
+}
+
+// handlePlainNavKey handles unmodified navigation keys.
+func (m *Model) handlePlainNavKey(msg tea.KeyPressMsg) (bool, tea.Model, tea.Cmd) {
 	switch msg.Code {
 	case tea.KeyTab:
 		if msg.Mod&tea.ModShift != 0 {
@@ -198,58 +225,6 @@ func (m *Model) handleNavigationKeyMsg(msg tea.KeyPressMsg) (bool, tea.Model, te
 	}
 }
 
-// handlePasteKey handles Ctrl-V: blocks the paste with an inline notice when
-// the current model can't view images and images cannot be routed to a vision
-// sub-agent, otherwise proceeds with the normal clipboard paste.
-func imageAdmissionDisposition(paste bool) string {
-	if paste {
-		return "paste ignored"
-	}
-	return "message not sent; image attachments remain in the draft"
-}
-
-func (m *Model) admissionModelAlias() string {
-	if !m.oneshotRunning {
-		if m.rootTurnActive && strings.TrimSpace(m.ordinaryModelAlias) != "" {
-			return m.ordinaryModelAlias
-		}
-		if reader, ok := m.controller.(currentModelAliasProvider); ok {
-			if alias := strings.TrimSpace(reader.CurrentModelAlias()); alias != "" {
-				return alias
-			}
-		}
-		if alias := strings.TrimSpace(m.ordinaryModelAlias); alias != "" {
-			return alias
-		}
-	}
-	return m.primaryModel
-}
-
-func (m *Model) handlePasteKey() (tea.Model, tea.Cmd) {
-	if m.blockImageSubmission(nil, true) {
-		return m, nil
-	}
-	return m, pasteImageCmd(m.imageStore)
-}
-
-func (m *Model) blockImageSubmission(images []agent.ImageBlock, paste bool) bool {
-	if (!paste && len(images) == 0) || m.visionCapabilities == nil ||
-		m.visionCapabilities.Get(m.admissionModelAlias()) != agent.VisionIncapable ||
-		m.visionCapabilities.SubAgentConfigured() {
-		return false
-	}
-	var notice string
-	alias := m.admissionModelAlias()
-	if m.subAgentsEnabled {
-		notice = fmt.Sprintf("  %s can't view images and the vision sub-agent's model can't accept them; %s. Set sub_agents.vision to a vision-capable model.", alias, imageAdmissionDisposition(paste))
-	} else {
-		notice = fmt.Sprintf("  %s can't view images and no vision sub-agent is available; %s. Enable sub-agent delegation to analyse images with the \"vision\" agent type.", alias, imageAdmissionDisposition(paste))
-	}
-	m.content.AppendLine(notice)
-	m.syncViewport()
-	return true
-}
-
 // handleSelectionEscKey clears an active selection when Esc is pressed.
 // Returns false (not consumed) when no selection exists so Esc can fall through.
 func (m *Model) handleSelectionEscKey() (bool, tea.Model, tea.Cmd) {
@@ -269,199 +244,6 @@ func (m *Model) openContextOverlayImmediate() {
 		m.width, m.height, m.styles, m.content.glamourStyleSheet,
 	)
 	m.requestContextReport(m.contextOverlay.selectedAgentID())
-}
-
-func (m *Model) handleComposerKeyMsg(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
-	// Any key that isn't Up/Down history navigation (those route through
-	// handleNavigationKeyMsg, never here) ends a history browse: the recalled
-	// entry becomes the user's own draft, and Up/Down resume plain row-based
-	// cursor movement on it.
-	m.fileHistoryIdx = -1
-
-	if msg.Code == tea.KeyEnter && (!m.approval.active && !key.Matches(msg, m.input.KeyMap.InsertNewline)) {
-		return m.handleEnter()
-	}
-
-	if len(m.imageMarkers) > 0 {
-		if result, handled := m.tryDeleteMarker(msg); handled {
-			return result, nil
-		}
-	}
-
-	if msg.Text != "" {
-		for _, r := range msg.Text {
-			if r == '/' && strings.TrimSpace(m.input.Value()) == "" {
-				items := m.buildSlashOverlayItems()
-				m.slashOverlay = m.slashOverlay.Open(items)
-				m.slashOverlay.width = m.width
-				m.slashOverlay.height = m.height
-				var cmd tea.Cmd
-				m.input, cmd = m.input.Update(msg)
-				m.syncSlashOverlayWithComposer()
-				return m, cmd
-			}
-			if r != '@' {
-				continue
-			}
-			root := m.sidebar.workingDir
-			if root == "" {
-				root = "."
-			}
-			waitCmd := m.openFilePicker(root)
-			var cmd tea.Cmd
-			m.input, cmd = m.input.Update(msg)
-			return m, tea.Batch(cmd, waitCmd, m.syncFilePickerWithComposer())
-		}
-	}
-
-	cmd := m.updateComposerInput(msg)
-
-	if len(m.imageMarkers) > 0 {
-		m = m.applyMarkerPostEdit(msg)
-	}
-
-	var reopenCmd tea.Cmd
-	m, reopenCmd = m.maybeReopenPickers()
-	m.relayoutInput()
-	return m, tea.Batch(cmd, reopenCmd)
-}
-
-func (m *Model) tryDeleteMarker(msg tea.KeyPressMsg) (*Model, bool) {
-	value := m.input.Value()
-	runeOff := cursorRuneOffset(value, m.input.Line(), m.cursorCol())
-
-	if msg.Code == tea.KeyBackspace {
-		if idx, _, atEnd, _ := markerAtCursor(value, runeOff, m.imageMarkers); atEnd && idx >= 0 {
-			removedLen := len([]rune(m.imageMarkers[idx].label))
-			value = removeMarkerFromValue(value, m.imageMarkers[idx])
-			m.removeMarkerImage(idx)
-			m.restoreCursorFromRuneOffset(value, runeOff-removedLen)
-			m.relayoutInput()
-			return m, true
-		}
-	}
-
-	if msg.Code == tea.KeyDelete {
-		if idx, atStart, _, _ := markerAtCursor(value, runeOff, m.imageMarkers); atStart && idx >= 0 {
-			value = removeMarkerFromValue(value, m.imageMarkers[idx])
-			m.removeMarkerImage(idx)
-			m.restoreCursorFromRuneOffset(value, runeOff)
-			m.relayoutInput()
-			return m, true
-		}
-	}
-
-	return m, false
-}
-
-// removeMarkerImage forgets the marker's image and drops it from the pending
-// list without relabelling the survivors.
-func (m *Model) removeMarkerImage(idx int) {
-	if idx < 0 || idx >= len(m.imageMarkers) {
-		return
-	}
-	m.removeStoreImage(m.imageMarkers[idx])
-	m.imageMarkers = slices.Delete(m.imageMarkers, idx, idx+1)
-}
-
-func (m *Model) applyMarkerPostEdit(msg tea.KeyPressMsg) *Model {
-	direction := 0
-	switch msg.Code {
-	case tea.KeyLeft:
-		direction = -1
-	case tea.KeyRight:
-		direction = 1
-	}
-	switch classifyWordEditKey(msg) {
-	case wordEditMoveBack:
-		direction = -1
-	case wordEditMoveForward:
-		direction = 1
-	}
-	if direction != 0 {
-		value := m.input.Value()
-		runeOff := cursorRuneOffset(value, m.input.Line(), m.cursorCol())
-		newOff := snapCursorPastMarkers(value, runeOff, m.imageMarkers, direction)
-		if newOff != runeOff {
-			m.restoreCursorFromRuneOffset(value, newOff)
-		}
-	}
-
-	if isEditKey(msg) {
-		value := m.input.Value()
-		newValue, newMarkers := reconcileMarkers(value, m.imageMarkers)
-		m.removeVanishedMarkers(newMarkers)
-		if newValue != value {
-			runeOff := cursorRuneOffset(value, m.input.Line(), m.cursorCol())
-			m.imageMarkers = newMarkers
-			m.input.SetValue(newValue)
-			maxOff := len([]rune(newValue))
-			if runeOff > maxOff {
-				runeOff = maxOff
-			}
-			m.restoreCursorFromRuneOffset(newValue, runeOff)
-		} else {
-			m.imageMarkers = newMarkers
-		}
-	}
-
-	return m
-}
-
-func isEditKey(msg tea.KeyPressMsg) bool {
-	switch msg.Code {
-	case tea.KeyBackspace, tea.KeyDelete:
-		return true
-	}
-	switch classifyWordEditKey(msg) {
-	case wordEditDeleteBack, wordEditDeletePathBack, wordEditDeleteForward:
-		return true
-	}
-	if isCtrl(msg, 'k') || isCtrl(msg, 'u') {
-		return true
-	}
-	// Also check for printable characters (tea.KeyRunes equivalent)
-	if msg.Text != "" {
-		return true
-	}
-	return false
-}
-
-func (m *Model) maybeReopenPickers() (*Model, tea.Cmd) {
-	fileCmd := m.reopenFilePicker()
-
-	if !m.slashOverlay.IsOpen() && len(m.slashOverlay.allItems) > 0 {
-		if _, start, _, ok := m.activeComposerToken('/'); ok && start == 0 {
-			m.slashOverlay.OverlayShell = m.slashOverlay.openShell()
-			m.slashOverlay.width = m.width
-			m.slashOverlay.height = m.height
-			m.syncSlashOverlayWithComposer()
-		}
-	}
-	return m, fileCmd
-}
-
-func (m *Model) handleTabKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
-	current := m.input.Value()
-	if !strings.HasPrefix(current, "/") {
-		var cmd tea.Cmd
-		m.input, cmd = m.input.Update(msg)
-		return m, cmd
-	}
-	candidates := m.completionCandidates
-	if len(candidates) == 0 {
-		candidates = buildCompletionCandidates(current, m.skillNames, m.oneshotRunning)
-		if len(candidates) == 0 {
-			return m, nil
-		}
-		m.completionCandidates = candidates
-		m.completionIdx = 0
-	} else {
-		m.completionIdx = (m.completionIdx + 1) % len(candidates)
-	}
-	m.input.SetValue(candidates[m.completionIdx])
-	m.input.CursorEnd()
-	return m, nil
 }
 
 func (m *Model) handleKeyUp(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {

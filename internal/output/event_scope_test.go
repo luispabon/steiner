@@ -581,7 +581,14 @@ func TestAdvisorStartedEventCarriesQuestionAndFilesInPayloadOnly(t *testing.T) {
 }
 
 func TestPhaseEventsRender(t *testing.T) {
-	transition := renderEvent(NewPhaseTransitionEvent("run-1", "plan", "implement", "starting", "plan-model", "session-1"))
+	transition := renderEvent(NewPhaseTransitionEvent(PhaseTransitionEventParams{
+		RunID:     "run-1",
+		From:      "plan",
+		To:        "implement",
+		Status:    "starting",
+		Model:     "plan-model",
+		SessionID: "session-1",
+	}))
 	if got := transition.Text; !strings.Contains(got, "phase transition") || !strings.Contains(got, "plan -> implement") || !strings.Contains(got, "session=session-1") {
 		t.Fatalf("transition text = %q, want phase transition summary", got)
 	}

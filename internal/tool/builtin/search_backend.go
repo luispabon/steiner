@@ -3,6 +3,7 @@ package builtin
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -14,6 +15,8 @@ import (
 
 	"github.com/luispabon/steiner/internal/config"
 )
+
+var errSearchInputNil = errors.New("search: input is nil")
 
 // searchErrorBodyLimit bounds how much of a non-200 search backend response is
 // read. Only the leading 100 bytes of that body reach the error message, so a
@@ -56,7 +59,7 @@ type searxngResult struct {
 // NewSearxngSearcher creates a new SearXNG searcher.
 func NewSearxngSearcher(baseURL string) (web.Searcher, error) {
 	if baseURL == "" {
-		return nil, fmt.Errorf("searxng searcher: base url is empty")
+		return nil, errors.New("searxng searcher: base url is empty")
 	}
 	return &searxngSearcher{
 		baseURL: baseURL,
@@ -69,7 +72,7 @@ func NewSearxngSearcher(baseURL string) (web.Searcher, error) {
 // Search performs a search query against SearXNG.
 func (s *searxngSearcher) Search(ctx context.Context, input *web.SearchInput) (*web.SearchOutput, error) {
 	if input == nil {
-		return nil, fmt.Errorf("search: input is nil")
+		return nil, errSearchInputNil
 	}
 
 	limit := input.Limit

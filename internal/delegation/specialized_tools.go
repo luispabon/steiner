@@ -2,6 +2,7 @@ package delegation
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -167,7 +168,7 @@ func newSubAgentDispatchHandler(deps SpecializedToolDeps, excluded map[AgentType
 		rawType, _ := input["type"].(string)
 		rawType = strings.TrimSpace(rawType)
 		if rawType == "" {
-			return nil, tool.WithModelGuidance(fmt.Errorf("sub_agent: type is required and must be non-empty"))
+			return nil, tool.WithModelGuidance(errors.New("sub_agent: type is required and must be non-empty"))
 		}
 
 		if !ValidAgentType(rawType) {
@@ -185,7 +186,7 @@ func newSubAgentDispatchHandler(deps SpecializedToolDeps, excluded map[AgentType
 			imageID, _ := input["image_id"].(string)
 			imageID = strings.TrimSpace(imageID)
 			if imageID == "" {
-				return nil, tool.WithModelGuidance(fmt.Errorf("sub_agent: type is \"vision\" but image_id is missing or empty"))
+				return nil, tool.WithModelGuidance(errors.New("sub_agent: type is \"vision\" but image_id is missing or empty"))
 			}
 		}
 		return handlers[agentType](ctx, input)
@@ -343,8 +344,6 @@ func specializedBootstrapDeps(agentType AgentType, deps SpecializedToolDeps, res
 // newSpecializedHandler returns a handler for the given agent type.
 // It uses the per-type system prompt and allowed-tool list, leaving other
 // delegation parameters at their configured defaults.
-//
-//nolint:gocyclo // handler lifecycle branches cover setup, gating, execution, and cleanup.
 func newSpecializedHandler(agentType AgentType, deps SpecializedToolDeps) func(ctx context.Context, input map[string]any) (any, error) {
 	ensureSupervisor(&deps.SubAgentHandlerDeps)
 	return func(ctx context.Context, input map[string]any) (any, error) {

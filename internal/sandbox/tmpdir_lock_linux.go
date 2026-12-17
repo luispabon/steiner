@@ -11,6 +11,8 @@ import (
 	"time"
 
 	"golang.org/x/sys/unix"
+
+	"github.com/luispabon/steiner/internal/filelock"
 )
 
 // errTmpDirLockBusy reports that another process holds the liveness lock on a
@@ -41,10 +43,11 @@ func acquireTmpDirLock(dir string) (*os.File, error) {
 // runtime setup. Cleanup probes are conservative for the same reason: a
 // directory whose lock cannot be probed is never removed.
 func tmpDirLockError(err error) error {
+	busy, unavailable := filelock.FlockClassify(err)
 	switch {
-	case errors.Is(err, unix.EWOULDBLOCK), errors.Is(err, unix.EAGAIN):
+	case busy:
 		return errTmpDirLockBusy
-	case errors.Is(err, unix.ENOLCK), errors.Is(err, unix.ENOTSUP), errors.Is(err, unix.EOPNOTSUPP):
+	case unavailable:
 		return errTmpDirLockUnsupported
 	default:
 		return fmt.Errorf("%w: %w", errTmpDirLockUnsupported, err)

@@ -307,7 +307,7 @@ func TestPruneWorktreesOnExitReportsProtectedWorktrees(t *testing.T) {
 	var stderr bytes.Buffer
 	cmd := &cobra.Command{}
 	cmd.SetErr(&stderr)
-	pruneWorktreesOnExit(cmd, nil, rt)
+	pruneWorktreesOnExitWith(context.Background(), cmd.ErrOrStderr(), nil, rt)
 	if want := "Kept /wt/stuck: sub-agent did not stop in time."; !strings.Contains(stderr.String(), want) {
 		t.Fatalf("stderr = %q, want it to contain %q", stderr.String(), want)
 	}

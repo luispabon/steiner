@@ -6,7 +6,6 @@ import (
 	"slices"
 	"sort"
 
-	tea "charm.land/bubbletea/v2"
 	"charm.land/glamour/v2"
 
 	"github.com/luispabon/steiner/internal/interactive"
@@ -196,27 +195,25 @@ func (m *Model) refreshContextAgentsIfOpen() {
 }
 
 // cycleContextAgent selects the next agent (wrapping) and requests its report.
-func (m *Model) cycleContextAgent(delta int) tea.Model {
+func (m *Model) cycleContextAgent(delta int) {
 	if !m.contextOverlay.reportMode() {
-		return m
+		return
 	}
 	m.refreshContextAgents()
 	n := len(m.contextOverlay.agents)
 	if n == 0 {
-		return m
+		return
 	}
 	next := ((m.contextOverlay.selected+delta)%n + n) % n
 	m.contextOverlay = m.contextOverlay.selectAgentAt(next)
 	m.requestContextReport(m.contextOverlay.selectedAgentID())
-	return m
 }
 
 // clickContextAgent selects the agent at index and requests its report.
-func (m *Model) clickContextAgent(index int) tea.Model {
+func (m *Model) clickContextAgent(index int) {
 	if !m.contextOverlay.reportMode() || index < 0 || index >= len(m.contextOverlay.agents) {
-		return m
+		return
 	}
 	m.contextOverlay = m.contextOverlay.selectAgentAt(index)
 	m.requestContextReport(m.contextOverlay.selectedAgentID())
-	return m
 }

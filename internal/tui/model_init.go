@@ -3,7 +3,6 @@ package tui
 import (
 	"fmt"
 	"math/rand"
-	"os"
 	"strings"
 	"time"
 
@@ -14,45 +13,6 @@ import (
 	"github.com/luispabon/steiner/internal/config"
 	"github.com/luispabon/steiner/internal/tui/theme"
 )
-
-// resolveAccentPreset resolves an accent preset name to its hex color value.
-// If preset is "random", it returns a random preset from AccentPresets.
-// Otherwise, it returns the hex value for the named preset, or "" if not found.
-// randIntn is used for random selection and allows deterministic testing.
-func resolveAccentPreset(preset string, randIntn func(int) int) string {
-	if preset == "random" {
-		// Collect all preset keys in sorted order for deterministic randomness
-		keys := sortedKeys(theme.AccentPresets)
-
-		if len(keys) == 0 {
-			return ""
-		}
-		idx := randIntn(len(keys))
-		return theme.AccentPresets[keys[idx]]
-	}
-	return theme.AccentPresets[preset]
-}
-
-func setEnabledSkills(enabled map[string]bool, names []string) {
-	for name := range enabled {
-		enabled[name] = false
-	}
-	for _, name := range names {
-		if _, ok := enabled[name]; ok {
-			enabled[name] = true
-		}
-	}
-}
-
-func (m *Model) setEnabledSkills(names []string) {
-	if m.enabledSkills == nil {
-		m.enabledSkills = make(map[string]bool, len(m.skillNames))
-		for _, name := range m.skillNames {
-			m.enabledSkills[name] = false
-		}
-	}
-	setEnabledSkills(m.enabledSkills, names)
-}
 
 func newModel(cfg Config, external <-chan tea.Msg) *Model {
 	input := newModelInput()
@@ -71,6 +31,10 @@ func newModel(cfg Config, external <-chan tea.Msg) *Model {
 		palette = theme.DefaultPalette()
 	}
 	s := theme.BuildStyles(accentHex, palette)
+	activeTheme, themeErr := resolveTheme(cfg.Theme)
+	if themeErr != nil {
+		activeTheme = theme.Default()
+	}
 
 	m := Model{
 		palette:  palette,
@@ -103,7 +67,7 @@ func newModel(cfg Config, external <-chan tea.Msg) *Model {
 		controller:                   cfg.Controller,
 		steers:                       cfg.SteerQueue,
 		recorder:                     cfg.Recorder,
-		activeTheme:                  resolveTheme(cfg.Theme),
+		activeTheme:                  activeTheme,
 		styles:                       &s,
 		historyDraft:                 "",
 		fileHistory:                  []string{},
@@ -136,6 +100,9 @@ func newModel(cfg Config, external <-chan tea.Msg) *Model {
 	m.reasoningBatchResolved = cfg.ResolveReasoningFunc == nil
 	m.notifier = cfg.Notifier
 	m.configureModelState(cfg, accentHex)
+	if themeErr != nil {
+		m.recordDevLog(devLogParams{Severity: devLogWarning, Source: "config", Message: themeErr.Error()})
+	}
 	return &m
 }
 
@@ -170,215 +137,6 @@ func newModelInput() textarea.Model {
 	}
 	input.Focus()
 	return input
-}
-
-type overlayKeyHandler interface {
-	matches(*Model) bool
-	handle(*Model, tea.KeyPressMsg) tea.Cmd
-}
-
-type overlayKeyHandlerFunc struct {
-	match func(*Model) bool
-	apply func(*Model, tea.KeyPressMsg) tea.Cmd
-}
-
-func (h overlayKeyHandlerFunc) matches(m *Model) bool {
-	return h.match(m)
-}
-
-func (h overlayKeyHandlerFunc) handle(m *Model, msg tea.KeyPressMsg) tea.Cmd {
-	return h.apply(m, msg)
-}
-
-var overlayKeyHandlers = []overlayKeyHandler{
-	overlayKeyHandlerFunc{
-		match: func(m *Model) bool { return m.delegateCancelModal.IsOpen() },
-		apply: func(m *Model, msg tea.KeyPressMsg) tea.Cmd {
-			return m.handleDelegateCancelModalKey(msg)
-		},
-	},
-	overlayKeyHandlerFunc{
-		match: func(m *Model) bool { return m.modelPicker.IsOpen() && m.modelPicker.IsWorkflowHandoff() },
-		apply: func(m *Model, msg tea.KeyPressMsg) tea.Cmd {
-			_, cmd := m.handleModelPickerKey(msg)
-			return cmd
-		},
-	},
-	overlayKeyHandlerFunc{
-		match: func(m *Model) bool { return m.workflowHandoff.IsOpen() },
-		apply: func(m *Model, msg tea.KeyPressMsg) tea.Cmd {
-			_, cmd := m.handleWorkflowHandoffModalKey(msg)
-			return cmd
-		},
-	},
-	overlayKeyHandlerFunc{
-		match: func(m *Model) bool { return m.worktreeCleanupModal.IsOpen() },
-		apply: func(m *Model, msg tea.KeyPressMsg) tea.Cmd {
-			_, cmd := m.handleWorktreeCleanupModalKey(msg)
-			return cmd
-		},
-	},
-	overlayKeyHandlerFunc{
-		match: func(m *Model) bool { return m.exitModal.IsOpen() },
-		apply: func(m *Model, msg tea.KeyPressMsg) tea.Cmd {
-			_, cmd := m.handleExitModalKey(msg)
-			return cmd
-		},
-	},
-	overlayKeyHandlerFunc{
-		match: func(m *Model) bool { return m.orchestrationConfirm.IsOpen() },
-		apply: func(m *Model, msg tea.KeyPressMsg) tea.Cmd {
-			return m.handleOrchestrationConfirmModalKey(msg)
-		},
-	},
-	overlayKeyHandlerFunc{
-		match: func(m *Model) bool { return m.modelSwitchConfirm.IsOpen() },
-		apply: func(m *Model, msg tea.KeyPressMsg) tea.Cmd {
-			m.handleModelSwitchConfirmModalKey(msg)
-			return nil
-		},
-	},
-	overlayKeyHandlerFunc{
-		match: func(m *Model) bool { return m.slashOverlay.IsOpen() },
-		apply: func(m *Model, msg tea.KeyPressMsg) tea.Cmd {
-			_, cmd := m.handleSlashOverlayKey(msg)
-			return cmd
-		},
-	},
-	overlayKeyHandlerFunc{
-		match: func(m *Model) bool { return m.fileList.IsOpen() },
-		apply: func(m *Model, msg tea.KeyPressMsg) tea.Cmd {
-			var cmd tea.Cmd
-			m.fileList, cmd = m.fileList.Update(msg)
-			return cmd
-		},
-	},
-	overlayKeyHandlerFunc{
-		match: func(m *Model) bool { return m.mcpOverlay.IsOpen() },
-		apply: func(m *Model, msg tea.KeyPressMsg) tea.Cmd {
-			var cmd tea.Cmd
-			m.mcpOverlay, cmd = m.mcpOverlay.Update(msg)
-			return cmd
-		},
-	},
-	overlayKeyHandlerFunc{
-		match: func(m *Model) bool { return m.lspOverlay.IsOpen() },
-		apply: func(m *Model, msg tea.KeyPressMsg) tea.Cmd {
-			var cmd tea.Cmd
-			m.lspOverlay, cmd = m.lspOverlay.Update(msg)
-			return cmd
-		},
-	},
-	overlayKeyHandlerFunc{
-		match: func(m *Model) bool { return m.devLogOverlay.IsOpen() },
-		apply: func(m *Model, msg tea.KeyPressMsg) tea.Cmd {
-			var cmd tea.Cmd
-			m.devLogOverlay, cmd = m.devLogOverlay.Update(msg, m.devLog.entries, m.devLogLineCount())
-			return cmd
-		},
-	},
-	overlayKeyHandlerFunc{
-		match: func(m *Model) bool { return m.usageOverlay.IsOpen() },
-		apply: func(m *Model, msg tea.KeyPressMsg) tea.Cmd {
-			var cmd tea.Cmd
-			m.usageOverlay, cmd = m.usageOverlay.Update(msg)
-			if m.usageOverlay.IsOpen() && m.usageOverlay.refreshing() {
-				if tickCmd := m.ensureTicking(); tickCmd != nil {
-					return tea.Batch(cmd, tickCmd)
-				}
-			}
-			return cmd
-		},
-	},
-	overlayKeyHandlerFunc{
-		match: func(m *Model) bool { return m.contextOverlay.IsOpen() },
-		apply: func(m *Model, msg tea.KeyPressMsg) tea.Cmd {
-			_ = m.handleContextOverlayKey(msg)
-			return nil
-		},
-	},
-	overlayKeyHandlerFunc{
-		match: func(m *Model) bool { return m.filePicker.IsOpen() },
-		apply: func(m *Model, msg tea.KeyPressMsg) tea.Cmd {
-			_, cmd := m.handleFilePickerKey(msg)
-			return cmd
-		},
-	},
-	overlayKeyHandlerFunc{
-		match: func(m *Model) bool { return m.sessionPicker.IsOpen() },
-		apply: func(m *Model, msg tea.KeyPressMsg) tea.Cmd {
-			return m.handleSessionPickerKey(msg)
-		},
-	},
-	overlayKeyHandlerFunc{
-		match: func(m *Model) bool { return m.subAgentPicker.IsOpen() },
-		apply: func(m *Model, msg tea.KeyPressMsg) tea.Cmd {
-			return m.handleSubAgentPickerKey(msg)
-		},
-	},
-	overlayKeyHandlerFunc{
-		match: func(m *Model) bool { return m.oneshotResumePicker.IsOpen() },
-		apply: func(m *Model, msg tea.KeyPressMsg) tea.Cmd {
-			_, cmd := m.handleOneshotResumePickerKey(msg)
-			return cmd
-		},
-	},
-	overlayKeyHandlerFunc{
-		match: func(m *Model) bool { return m.planPicker.IsOpen() },
-		apply: func(m *Model, msg tea.KeyPressMsg) tea.Cmd {
-			_, cmd := m.handlePlanPickerKey(msg)
-			return cmd
-		},
-	},
-	overlayKeyHandlerFunc{
-		match: func(m *Model) bool { return m.accentPicker.IsOpen() },
-		apply: func(m *Model, msg tea.KeyPressMsg) tea.Cmd {
-			_, cmd := m.handleAccentPickerKey(msg)
-			return cmd
-		},
-	},
-	overlayKeyHandlerFunc{
-		match: func(m *Model) bool { return m.modelPicker.IsOpen() },
-		apply: func(m *Model, msg tea.KeyPressMsg) tea.Cmd {
-			_, cmd := m.handleModelPickerKey(msg)
-			return cmd
-		},
-	},
-	overlayKeyHandlerFunc{
-		match: func(m *Model) bool { return m.reasoningPicker.IsOpen() },
-		apply: func(m *Model, msg tea.KeyPressMsg) tea.Cmd {
-			_, cmd := m.handleReasoningPickerKey(msg)
-			return cmd
-		},
-	},
-	overlayKeyHandlerFunc{
-		match: func(m *Model) bool { return m.profilePicker.IsOpen() },
-		apply: func(m *Model, msg tea.KeyPressMsg) tea.Cmd {
-			_, cmd := m.handleProfilePickerKey(msg)
-			return cmd
-		},
-	},
-	overlayKeyHandlerFunc{
-		match: func(m *Model) bool { return m.orchestrationPicker.IsOpen() },
-		apply: func(m *Model, msg tea.KeyPressMsg) tea.Cmd {
-			return m.handleOrchestrationPickerKey(msg)
-		},
-	},
-}
-
-func resolveTheme(name string) theme.Theme {
-	if name == "" {
-		return theme.Default()
-	}
-	t, err := theme.Get(name)
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "theme not found: %s, using default\n", name)
-		return theme.Default()
-	}
-	if t == nil {
-		return theme.Default()
-	}
-	return t
 }
 
 func (m *Model) configureModelState(cfg Config, accentHex string) {

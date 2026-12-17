@@ -127,9 +127,6 @@ func (m modelPickerOverlay) ViewAttached(maxWidth int) string {
 }
 
 func (m modelPickerOverlay) render(innerW int) string {
-	const selectionPrefix = "> "
-	const idlePrefix = "  "
-
 	lines := make([]string, 0, maxDisplay+5)
 	if m.mode == modelPickerModeWorkflowHandoff {
 		title := m.title
@@ -147,14 +144,13 @@ func (m modelPickerOverlay) render(innerW int) string {
 	if name := m.SelectedName(); name != "" {
 		hint = m.styles.Accent.Render(name)
 	}
-	headerLine := lipgloss.NewStyle().Width(innerW).Render(m.query.View(innerW, m.headerPrefix(), hint))
-	divider := lipgloss.NewStyle().Foreground(lipgloss.Color(theme.BorderSoft)).Render(strings.Repeat("─", innerW))
-
-	lines = append(lines, headerLine, divider)
+	headerLine := renderPickerHeader(m.query.View(innerW, m.headerPrefix(), hint), innerW)
+	lines = append(lines, headerLine, renderPickerDivider(innerW))
 
 	nameStyle := lipgloss.NewStyle().Foreground(lipgloss.Color(theme.Fg))
 	currentStyle := m.styles.PaletteItemCurrent
 
+	rows := make([]string, 0, maxDisplay)
 	for i := m.scrollOffset; i < min(m.scrollOffset+maxDisplay, len(m.candidates)); i++ {
 		entry := m.candidates[i]
 		name := entry.Display
@@ -170,25 +166,20 @@ func (m modelPickerOverlay) render(innerW int) string {
 			baseStyle = currentStyle
 		}
 		row := renderMatchedText(name, matchedIndexes, baseStyle, m.styles.AccentColor)
+		prefix := pickerIdlePrefix
 		if i == m.selection {
-			lines = append(lines, renderFocusedPickerRow(m.styles.PaletteItemActive, m.styles.Accent.Render(selectionPrefix)+row, innerW))
-		} else {
-			lines = append(lines, lipgloss.NewStyle().
-				Width(innerW).
-				MaxWidth(innerW).
-				Render(idlePrefix+row))
+			prefix = m.styles.Accent.Render(pickerSelectionPrefix)
 		}
+		rows = append(rows, prefix+row)
 	}
+	lines = append(lines, renderPickerRows(rows, m.selection, m.scrollOffset, innerW, m.styles)...)
 
 	if len(m.candidates) > m.scrollOffset+maxDisplay {
 		lines = append(lines, renderMoreFooter(len(m.candidates)-(m.scrollOffset+maxDisplay)))
 	}
 
 	body := lipgloss.JoinVertical(lipgloss.Left, lines...)
-	// WithBg is required: nested lipgloss renders emit ANSI resets that clear
-	// cell backgrounds in transparent terminals; the box Background() does not
-	// re-apply after resets inside the body.
-	return theme.WithBg(m.styles.PaletteOverlay.Width(innerW+4).Padding(1, 1).Render(body), theme.BgElev)
+	return renderPickerBox(body, innerW, m.styles)
 }
 
 func (m modelPickerOverlay) modelPickerInnerWidth() int {

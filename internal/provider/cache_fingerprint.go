@@ -5,7 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"fmt"
+	"errors"
 )
 
 // WireCacheDiagnostics contains opaque diagnostics derived from a real HTTP
@@ -35,13 +35,13 @@ type CacheFingerprinter interface {
 // construction paths used for execution. It never sends a request.
 func (c *Client) CacheFingerprint(ctx context.Context, request ChatRequest, stream bool, cacheableMessages, sharedMessages int) (WireCacheDiagnostics, error) {
 	if c == nil || c.wire == nil {
-		return WireCacheDiagnostics{}, fmt.Errorf("provider is not initialized")
+		return WireCacheDiagnostics{}, errProviderNotInitialized
 	}
 	fingerprinter, ok := c.wire.(interface {
 		cacheFingerprint(context.Context, ChatRequest, bool, int, int) (WireCacheDiagnostics, error)
 	})
 	if !ok {
-		return WireCacheDiagnostics{}, fmt.Errorf("wire cache fingerprint is unavailable")
+		return WireCacheDiagnostics{}, errors.New("wire cache fingerprint is unavailable")
 	}
 	return fingerprinter.cacheFingerprint(ctx, request, stream, cacheableMessages, sharedMessages)
 }

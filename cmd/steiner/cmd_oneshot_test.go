@@ -752,6 +752,26 @@ func TestOneshotCommandResolveFlagValidation(t *testing.T) {
 		wantErr string
 	}{
 		{
+			name:    "list with resume",
+			args:    []string{"oneshot", "--list", "--resume", "run-1"},
+			wantErr: "--list cannot be combined with --resume",
+		},
+		{
+			name:    "list with task",
+			args:    []string{"oneshot", "--list", "Build parser"},
+			wantErr: "--list does not take a task",
+		},
+		{
+			name:    "list with empty task argument",
+			args:    []string{"oneshot", "--list", ""},
+			wantErr: "--list does not take a task",
+		},
+		{
+			name:    "resume with empty run id",
+			args:    []string{"oneshot", "--resume", ""},
+			wantErr: "--resume requires a run id",
+		},
+		{
 			name:    "resolve with list",
 			args:    []string{"oneshot", "--resolve", "run-1", "--url", recordedURL, "--list"},
 			wantErr: "--list cannot be combined with --resolve",
@@ -1019,5 +1039,90 @@ func TestOneshotCommandRunPropagatesCLISetSandboxBypass(t *testing.T) {
 	}
 	if got, want := captured.SandboxDetail, config.SandboxDisabledByCLISet; got != want {
 		t.Fatalf("orchestrator sandbox detail = %q, want %q", got, want)
+	}
+}
+
+func TestOneshotSelectionFromFlagsPreservesChangedSemantics(t *testing.T) {
+	tests := []struct {
+		name string
+		args []string
+		vals oneshotFlagValues
+		want oneshot.RunSelection
+	}{
+		{
+			name: "no flags",
+			args: nil,
+			want: oneshot.RunSelection{},
+		},
+		{
+			name: "task args are trimmed and joined",
+			args: []string{"  Build", "parser  "},
+			want: oneshot.RunSelection{Task: "Build parser", TaskArgs: true},
+		},
+		{
+			name: "empty positional argument is still a task argument",
+			args: []string{""},
+			want: oneshot.RunSelection{TaskArgs: true},
+		},
+		{
+			name: "list flag",
+			args: []string{"--list"},
+			vals: oneshotFlagValues{list: true},
+			want: oneshot.RunSelection{List: true},
+		},
+		{
+			name: "list with empty argument",
+			args: []string{"--list", ""},
+			vals: oneshotFlagValues{list: true},
+			want: oneshot.RunSelection{List: true, TaskArgs: true},
+		},
+		{
+			name: "resume value and changed flag",
+			args: []string{"--resume", "run-1"},
+			vals: oneshotFlagValues{resumeID: "run-1"},
+			want: oneshot.RunSelection{ResumeSet: true, ResumeID: "run-1"},
+		},
+		{
+			name: "resume with empty task argument",
+			args: []string{"--resume", "run-1", ""},
+			vals: oneshotFlagValues{resumeID: "run-1"},
+			want: oneshot.RunSelection{ResumeSet: true, ResumeID: "run-1", TaskArgs: true},
+		},
+		{
+			name: "resolve with url",
+			args: []string{"--resolve", "run-1", "--url", "https://example.com/pr/1"},
+			vals: oneshotFlagValues{resolveID: "run-1", resolveURL: "https://example.com/pr/1"},
+			want: oneshot.RunSelection{ResolveSet: true, URLSet: true, ResolveID: "run-1", ResolveURL: "https://example.com/pr/1"},
+		},
+		{
+			name: "resolve with empty task argument",
+			args: []string{"--resolve", "run-1", "--url", "https://example.com/pr/1", ""},
+			vals: oneshotFlagValues{resolveID: "run-1", resolveURL: "https://example.com/pr/1"},
+			want: oneshot.RunSelection{ResolveSet: true, URLSet: true, ResolveID: "run-1", ResolveURL: "https://example.com/pr/1", TaskArgs: true},
+		},
+		{
+			name: "retry counts as the retry outcome",
+			args: []string{"--resolve", "run-1", "--retry"},
+			vals: oneshotFlagValues{resolveID: "run-1", retry: true},
+			want: oneshot.RunSelection{ResolveSet: true, RetrySet: true, Retry: true, ResolveID: "run-1"},
+		},
+		{
+			name: "explicit retry false supplies no outcome",
+			args: []string{"--resolve", "run-1", "--retry=false"},
+			vals: oneshotFlagValues{resolveID: "run-1", retry: false},
+			want: oneshot.RunSelection{ResolveSet: true, ResolveID: "run-1"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cmd := newOneshotCommand(&cliFlags{})
+			if err := cmd.ParseFlags(tt.args); err != nil {
+				t.Fatalf("ParseFlags() error = %v", err)
+			}
+			got := oneshotSelectionFromFlags(cmd, cmd.Flags().Args(), tt.vals)
+			if got != tt.want {
+				t.Errorf("oneshotSelectionFromFlags() = %+v, want %+v", got, tt.want)
+			}
+		})
 	}
 }

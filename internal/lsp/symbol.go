@@ -49,19 +49,7 @@ func resolveSymbolPosition(workspace, file, symbol string, line int) (resolvedFi
 	}
 
 	// Scan the entire file for matches.
-	var matches []struct {
-		line int
-		col  int
-	}
-	for lineIdx, lineText := range lines {
-		col := findLeftmostMatch(lineText, symbol)
-		if col >= 0 {
-			matches = append(matches, struct {
-				line int
-				col  int
-			}{lineIdx, col})
-		}
-	}
+	matches := findSymbolMatches(lines, symbol)
 
 	if len(matches) == 0 {
 		return "", 0, 0, fmt.Errorf("symbol %q not found in %s", symbol, makeRelative(workspace, absPath))
@@ -72,7 +60,29 @@ func resolveSymbolPosition(workspace, file, symbol string, line int) (resolvedFi
 		return absPath, mt.line + 1, mt.col + 1, nil // +1 for 1-based
 	}
 
-	// Multiple matches on different lines: error with line list.
+	return "", 0, 0, ambiguousSymbolError(symbol, matches)
+}
+
+// symbolMatch records one identifier-boundary match as a 0-based line index and
+// a 0-based UTF-16 column.
+type symbolMatch struct {
+	line int
+	col  int
+}
+
+// findSymbolMatches returns every line of lines holding symbol, in line order.
+func findSymbolMatches(lines []string, symbol string) []symbolMatch {
+	var matches []symbolMatch
+	for lineIdx, lineText := range lines {
+		if col := findLeftmostMatch(lineText, symbol); col >= 0 {
+			matches = append(matches, symbolMatch{line: lineIdx, col: col})
+		}
+	}
+	return matches
+}
+
+// ambiguousSymbolError builds the multiple-match error, listing at most 20 lines.
+func ambiguousSymbolError(symbol string, matches []symbolMatch) error {
 	const maxListedLines = 20
 	lineNums := make([]string, 0, len(matches))
 	for i, mt := range matches {
@@ -83,7 +93,7 @@ func resolveSymbolPosition(workspace, file, symbol string, line int) (resolvedFi
 		}
 		lineNums = append(lineNums, fmt.Sprintf("%d", mt.line+1))
 	}
-	return "", 0, 0, fmt.Errorf("symbol %q found on lines %s — narrow with the line parameter", symbol, strings.Join(lineNums, ", "))
+	return fmt.Errorf("symbol %q found on lines %s — narrow with the line parameter", symbol, strings.Join(lineNums, ", "))
 }
 
 // findLeftmostMatch searches line for symbol at identifier boundaries, returning

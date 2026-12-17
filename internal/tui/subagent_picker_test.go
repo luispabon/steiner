@@ -65,7 +65,7 @@ func TestSubAgentPickerOpenClose(t *testing.T) {
 
 func TestSubAgentPickerParseSlashCommand(t *testing.T) {
 	t.Parallel()
-	if !parseInput("/agents").requestSubAgentPicker {
+	if !parseInputWithSkills("/agents", nil, nil).requestSubAgentPicker {
 		t.Error("/agents did not set requestSubAgentPicker")
 	}
 }

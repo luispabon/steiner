@@ -437,9 +437,6 @@ func TestOrchestratorResumeReprovisionsMissingWorktreeFromStoredBase(t *testing.
 		t.Fatalf("ProvisionWorktree failed: %v", err)
 	}
 	base := worktree.StartPoint
-	t.Cleanup(func() {
-		_ = CleanupWorktree(context.Background(), projectRoot, identity)
-	})
 
 	store := NewManifestStore(identity.ManifestPath(projectRoot))
 	manifest := Manifest{

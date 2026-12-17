@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
 	"strings"
 	"time"
 
@@ -12,6 +11,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"github.com/luispabon/steiner/internal/config"
+	"github.com/luispabon/steiner/internal/oneshot"
 	"github.com/luispabon/steiner/internal/output"
 	"github.com/luispabon/steiner/internal/session"
 )
@@ -39,7 +39,7 @@ func newRootCommand() *cobra.Command {
 			}
 			if resumeSet && flags.resume != "" {
 				if flags.exec {
-					return fmt.Errorf("--resume unsupported with --exec mode")
+					return errors.New("--resume unsupported with --exec mode")
 				}
 				return runInteractiveMode(cmd, flags)
 			}
@@ -102,65 +102,27 @@ func newOneshotCommand(flags *cliFlags) *cobra.Command {
 		Long:  "Run the autonomous oneshot engine headlessly, resume a saved run, list resumable runs, or resolve the closeout outcome of a run awaiting manual resolution.",
 		Args:  cobra.RangeArgs(0, 1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			listSet := listRuns
-			resumeSet := cmd.Flags().Changed("resume")
-			resolveSet := cmd.Flags().Changed("resolve")
-			urlSet := cmd.Flags().Changed("url")
-			// An explicit --retry=false supplies no outcome, so it must not count
-			// as the retry half of the resolve flag pair.
-			retrySet := resolveRetry && cmd.Flags().Changed("retry")
-
-			if urlSet && retrySet {
-				return errors.New("--url cannot be combined with --retry")
+			selection := oneshotSelectionFromFlags(cmd, args, oneshotFlagValues{
+				list:       listRuns,
+				resumeID:   resumeID,
+				resolveID:  resolveID,
+				resolveURL: resolveURL,
+				retry:      resolveRetry,
+			})
+			mode, err := oneshot.ValidateSelection(selection)
+			if err != nil {
+				return err
 			}
-			if urlSet && !resolveSet {
-				return errors.New("--url requires --resolve")
-			}
-			if retrySet && !resolveSet {
-				return errors.New("--retry requires --resolve")
-			}
-
-			if listSet {
-				if resumeSet {
-					return fmt.Errorf("--list cannot be combined with --resume")
-				}
-				if resolveSet {
-					return errors.New("--list cannot be combined with --resolve")
-				}
-				if len(args) > 0 {
-					return fmt.Errorf("--list does not take a task")
-				}
+			switch mode {
+			case oneshot.RunModeList:
 				return runOneshotList(cmd)
+			case oneshot.RunModeResume:
+				return runOneshotResume(cmd, flags, selection.ResumeID)
+			case oneshot.RunModeResolve:
+				return runOneshotResolve(cmd, flags, selection.ResolveID, selection.ResolveURL, selection.Retry)
+			default:
+				return runOneshotTask(cmd, flags, selection.Task)
 			}
-
-			task := strings.TrimSpace(strings.Join(args, " "))
-			if resumeSet {
-				if resolveSet {
-					return errors.New("--resume cannot be combined with --resolve")
-				}
-				if task != "" {
-					return fmt.Errorf("--resume cannot be combined with a task")
-				}
-				if strings.TrimSpace(resumeID) == "" {
-					return fmt.Errorf("--resume requires a run id")
-				}
-				return runOneshotResume(cmd, flags, resumeID)
-			}
-
-			if resolveSet {
-				if task != "" {
-					return errors.New("--resolve cannot be combined with a task")
-				}
-				if urlSet == retrySet {
-					return errors.New("--resolve requires exactly one of --url or --retry")
-				}
-				return runOneshotResolve(cmd, flags, resolveID, resolveURL, resolveRetry)
-			}
-
-			if task == "" {
-				return errors.New("oneshot requires a task, --resume <id>, --list, or --resolve <id>")
-			}
-			return runOneshotTask(cmd, flags, task)
 		},
 	}
 
@@ -170,6 +132,35 @@ func newOneshotCommand(flags *cliFlags) *cobra.Command {
 	cmd.Flags().StringVar(&resolveURL, "url", "", "record an existing pull or merge request URL when resolving a run")
 	cmd.Flags().BoolVar(&resolveRetry, "retry", false, "authorise one more closeout attempt when resolving a run")
 	return cmd
+}
+
+// oneshotFlagValues carries the raw values the oneshot flags bind to.
+type oneshotFlagValues struct {
+	list       bool
+	resumeID   string
+	resolveID  string
+	resolveURL string
+	retry      bool
+}
+
+// oneshotSelectionFromFlags projects the parsed flags and arguments into an
+// oneshot.RunSelection, preserving cobra's Changed semantics.
+func oneshotSelectionFromFlags(cmd *cobra.Command, args []string, vals oneshotFlagValues) oneshot.RunSelection {
+	return oneshot.RunSelection{
+		List:       vals.list,
+		ResumeSet:  cmd.Flags().Changed("resume"),
+		ResolveSet: cmd.Flags().Changed("resolve"),
+		URLSet:     cmd.Flags().Changed("url"),
+		// An explicit --retry=false supplies no outcome, so it must not count
+		// as the retry half of the resolve flag pair.
+		RetrySet:   vals.retry && cmd.Flags().Changed("retry"),
+		Retry:      vals.retry,
+		Task:       strings.TrimSpace(strings.Join(args, " ")),
+		TaskArgs:   len(args) > 0,
+		ResumeID:   vals.resumeID,
+		ResolveID:  vals.resolveID,
+		ResolveURL: vals.resolveURL,
+	}
 }
 
 func newVersionCommand() *cobra.Command {
@@ -192,6 +183,12 @@ func newVersionCommand() *cobra.Command {
 	return cmd
 }
 
+func configCommandOverrides(flags *cliFlags) config.CLIOverrides {
+	overrides := runtimeConfigOverrides(flags, "")
+	overrides.Set = flags.set
+	return overrides
+}
+
 func newConfigCommand(flags *cliFlags) *cobra.Command {
 	return &cobra.Command{
 		Use:   "config",
@@ -204,18 +201,13 @@ func newConfigCommand(flags *cliFlags) *cobra.Command {
 				return fmt.Errorf("inspect project config: %w", err)
 			}
 			if insp.StoreNotice != "" {
-				fmt.Fprintln(cmd.ErrOrStderr(), insp.StoreNotice)
+				if _, err := fmt.Fprintln(cmd.ErrOrStderr(), insp.StoreNotice); err != nil {
+					return fmt.Errorf("write store notice: %w", err)
+				}
 			}
 
 			resolved, err := config.Load(config.LoadOptions{
-				CLI: config.CLIOverrides{
-					ConfigPath: flags.configPath,
-					Model:      flags.model,
-					Profile:    flags.profile,
-					Verbose:    flags.verbose,
-					Unsafe:     flags.unsafe,
-					Set:        flags.set,
-				},
+				CLI: configCommandOverrides(flags),
 				// steiner config always shows the resolved config, including an
 				// untrusted project layer, without prompting or persisting trust.
 				ProjectTrust: config.ProjectTrustTrusted,
@@ -225,7 +217,9 @@ func newConfigCommand(flags *cliFlags) *cobra.Command {
 			}
 
 			if !insp.Trusted {
-				fmt.Fprintf(cmd.OutOrStdout(), "# project %s is NOT trusted\n", insp.ProjectRoot)
+				if _, err := fmt.Fprintf(cmd.OutOrStdout(), "# project %s is NOT trusted\n", insp.ProjectRoot); err != nil {
+					return fmt.Errorf("write trust notice: %w", err)
+				}
 			}
 
 			data, err := yaml.Marshal(resolved)
@@ -293,8 +287,7 @@ func runListSessions(cmd *cobra.Command, _ *cliFlags) error {
 		return fmt.Errorf("get home dir: %w", err)
 	}
 
-	sessionPath := filepath.Join(homeDir, ".config", "steiner", "sessions")
-	store, err := session.NewStore(sessionPath)
+	store, err := session.NewStore(session.DefaultStorePath(homeDir))
 	if err != nil {
 		return fmt.Errorf("load session store: %w", err)
 	}

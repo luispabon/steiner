@@ -19,48 +19,47 @@ func NewGlobTool(env Env) tool.ToolDef {
 		ParallelSafe:    true,
 		Description:     "List files and directories under path matching a glob pattern. Directories end in \"/\". Use limit and offset to page through large result sets.",
 		ParameterSchema: GlobSchema(),
-		Handler: func(ctx context.Context, input map[string]any) (any, error) {
-			in, err := decodeInput[GlobInput](input)
-			if err != nil {
-				return nil, fmt.Errorf("glob: %w", err)
-			}
+		Handler: typedHandler(typedHandlerOptions[GlobInput]{
+			name: "glob",
+			prepare: func(in *GlobInput) error {
+				normalizeGlob(in)
+				if in.Path == "" {
+					in.Path = "."
+				}
+				return nil
+			},
+			run: func(ctx context.Context, in GlobInput) (any, error) {
+				policy := env.PathPolicy.WithVirtualTmpRequest(in.Path)
+				absPath, err := policy.ResolveReadPath(in.Path)
+				if err != nil {
+					return nil, fmt.Errorf("glob: %w", err)
+				}
 
-			normalizeGlob(&in)
+				excluder := tool.WorkspaceExcluder{}
+				if env.Excluder != nil {
+					excluder = *env.Excluder
+				}
 
-			if in.Path == "" {
-				in.Path = "."
-			}
+				walkRoot, err := resolveSearchRoot(absPath, &policy)
+				if err != nil {
+					return nil, fmt.Errorf("glob: %w", err)
+				}
 
-			policy := env.PathPolicy.WithVirtualTmpRequest(in.Path)
-			absPath, err := policy.ResolveReadPath(in.Path)
-			if err != nil {
-				return nil, fmt.Errorf("glob: %w", err)
-			}
-
-			excluder := tool.WorkspaceExcluder{}
-			if env.Excluder != nil {
-				excluder = *env.Excluder
-			}
-
-			walkRoot, err := resolveSearchRoot(absPath, &policy)
-			if err != nil {
-				return nil, fmt.Errorf("glob: %w", err)
-			}
-
-			result, err := globWalk(ctx, globWalkParams{
-				root:        walkRoot,
-				lexicalRoot: absPath,
-				pattern:     in.Pattern,
-				excluder:    excluder,
-				policy:      &policy,
-				limit:       in.Limit,
-				offset:      in.Offset,
-			})
-			if err != nil {
-				return nil, fmt.Errorf("glob: %w", err)
-			}
-			return result, nil
-		},
+				result, err := globWalk(ctx, globWalkParams{
+					root:        walkRoot,
+					lexicalRoot: absPath,
+					pattern:     in.Pattern,
+					excluder:    excluder,
+					policy:      &policy,
+					limit:       in.Limit,
+					offset:      in.Offset,
+				})
+				if err != nil {
+					return nil, fmt.Errorf("glob: %w", err)
+				}
+				return result, nil
+			},
+		}),
 	}
 }
 

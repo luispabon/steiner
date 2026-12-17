@@ -9,6 +9,12 @@ import (
 	"github.com/luispabon/steiner/internal/tui/theme"
 )
 
+// helpGroup is one titled block of key bindings in the help overlay.
+type helpGroup struct {
+	title    string
+	bindings []helpBinding
+}
+
 func renderHelp(styles *theme.Styles, width int) string {
 	// Constrain panel width
 	panelWidth := width
@@ -18,27 +24,22 @@ func renderHelp(styles *theme.Styles, width int) string {
 	if panelWidth < 20 {
 		panelWidth = 20
 	}
+	return renderHelpPanel(helpGroups(), styles, panelWidth)
+}
 
-	type binding struct {
-		key  string
-		desc string
-	}
-	type group struct {
-		title    string
-		bindings []binding
-	}
-
-	groups := []group{
+// helpGroups returns the help overlay content in display order.
+func helpGroups() []helpGroup {
+	return []helpGroup{
 		{
 			title: "NAVIGATION",
-			bindings: []binding{
+			bindings: []helpBinding{
 				{"pgup / pgdn", "scroll"},
 				{"mouse wheel", "scroll"},
 			},
 		},
 		{
 			title: "INPUT",
-			bindings: []binding{
+			bindings: []helpBinding{
 				{"enter", "submit"},
 				{"shift+enter", "insert newline"},
 				{"up / down", "command history"},
@@ -53,37 +54,37 @@ func renderHelp(styles *theme.Styles, width int) string {
 		},
 		{
 			title: "SESSION",
-			bindings: func() []binding {
-				var bb []binding
-				bb = append(bb,
-					binding{"ctrl+b", "toggle sidebar"},
-					binding{"ctrl+t", "inspect context"},
-					binding{"ctrl+o", "usage dashboard"},
-					binding{"ctrl+x", "toggle delegation output"},
-					binding{"alt+. / alt+,", "jump to next / previous running sub-agent"},
-					binding{"alt+/", "expand/collapse jumped-to sub-agent (10s)"},
-					binding{"alt+a", "sub-agent picker"},
-					binding{"alt+m / alt+p", "model / profile picker"},
-					binding{"alt+e", "internal errors"},
-					binding{"alt+r", "random accent"},
-					binding{"ctrl+g", "edit queue"},
-				)
-				for _, hb := range projectHelpLines() {
-					bb = append(bb, binding(hb))
+			bindings: func() []helpBinding {
+				bb := []helpBinding{
+					{"ctrl+b", "toggle sidebar"},
+					{"ctrl+t", "inspect context"},
+					{"ctrl+o", "usage dashboard"},
+					{"ctrl+x", "toggle delegation output"},
+					{"alt+. / alt+,", "jump to next / previous running sub-agent"},
+					{"alt+/", "expand/collapse jumped-to sub-agent (10s)"},
+					{"alt+a", "sub-agent picker"},
+					{"alt+m / alt+p", "model / profile picker"},
+					{"alt+e", "internal errors"},
+					{"alt+r", "random accent"},
+					{"ctrl+g", "edit queue"},
 				}
-				bb = append(bb, binding{"ctrl+f1", "toggle help"})
+				bb = append(bb, projectHelpLines()...)
+				bb = append(bb, helpBinding{"ctrl+f1", "toggle help"})
 				return bb
 			}(),
 		},
 		{
 			title: "APPROVAL",
-			bindings: []binding{
+			bindings: []helpBinding{
 				{"y / yes", "approve"},
 				{"n / no", "deny"},
 			},
 		},
 	}
+}
 
+// renderHelpPanel renders the grouped bindings inside the elevated help panel.
+func renderHelpPanel(groups []helpGroup, styles *theme.Styles, panelWidth int) string {
 	var sb strings.Builder
 	headingStyle := lipgloss.NewStyle().
 		Foreground(styles.AccentColor).

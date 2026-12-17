@@ -124,8 +124,6 @@ func cancelledBeforeDispatchResult(agentID string) tool.ExecutionResult {
 }
 
 // SpawnDelegate executes a child agent with the given specification and runner.
-//
-//nolint:gocyclo // delegation lifecycle branches cover setup, execution, remediation, and retention.
 func SpawnDelegate(ctx context.Context, spec Spec, req agent.RunRequest, runner AgentRunner, events output.EventSink, logger *TraceLogger, opts ...spawnOption) (tool.ExecutionResult, agent.RunState, TokenUsage, error) {
 	var o spawnOptions
 	for _, opt := range opts {

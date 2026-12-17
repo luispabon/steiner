@@ -23,7 +23,21 @@ func TestBuildScopedArgs_AllowlistedBinds(t *testing.T) {
 	if err := EnsureDirectoryPath(scope.CommonDir, filepath.Join(scope.CommonDir, "logs")); err != nil {
 		t.Fatal(err)
 	}
-	args, err := buildScopedArgs(root, scope.WorkTree, scope.WorkTree, home, "", nil, nil, tmp, false, config.PermissionsConfig{Docker: true}, false, scope, nil)
+	args, err := buildScopedArgs(scopedArgsInput{
+		Root:               root,
+		WriteRoot:          scope.WorkTree,
+		WorkDir:            scope.WorkTree,
+		SandboxHome:        home,
+		UserHome:           "",
+		HostMounts:         nil,
+		OverlayArgs:        nil,
+		TmpDir:             tmp,
+		ReadOnlyProject:    false,
+		Perms:              config.PermissionsConfig{Docker: true},
+		BindHostCache:      false,
+		Scope:              scope,
+		ExtraWritableRoots: nil,
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -58,7 +72,21 @@ func TestBuildScopedArgs_AllowlistedBinds(t *testing.T) {
 	if err := os.Mkdir(cacheDestination, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	cacheArgs, err := buildScopedArgs(root, scope.WorkTree, scope.WorkTree, home, userHome, nil, nil, tmp, false, config.PermissionsConfig{Docker: true}, false, scope, nil)
+	cacheArgs, err := buildScopedArgs(scopedArgsInput{
+		Root:               root,
+		WriteRoot:          scope.WorkTree,
+		WorkDir:            scope.WorkTree,
+		SandboxHome:        home,
+		UserHome:           userHome,
+		HostMounts:         nil,
+		OverlayArgs:        nil,
+		TmpDir:             tmp,
+		ReadOnlyProject:    false,
+		Perms:              config.PermissionsConfig{Docker: true},
+		BindHostCache:      false,
+		Scope:              scope,
+		ExtraWritableRoots: nil,
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -164,7 +192,21 @@ func TestBuildScopedArgs_ExtraRoots(t *testing.T) {
 			flag = "--ro-bind"
 		}
 		t.Run(name, func(t *testing.T) {
-			args, err := buildScopedArgs(root, scope.WorkTree, scope.WorkTree, home, "", hostMounts, nil, tmp, readOnly, config.PermissionsConfig{Docker: true}, false, scope, []string{extra})
+			args, err := buildScopedArgs(scopedArgsInput{
+				Root:               root,
+				WriteRoot:          scope.WorkTree,
+				WorkDir:            scope.WorkTree,
+				SandboxHome:        home,
+				UserHome:           "",
+				HostMounts:         hostMounts,
+				OverlayArgs:        nil,
+				TmpDir:             tmp,
+				ReadOnlyProject:    readOnly,
+				Perms:              config.PermissionsConfig{Docker: true},
+				BindHostCache:      false,
+				Scope:              scope,
+				ExtraWritableRoots: []string{extra},
+			})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -181,11 +223,39 @@ func TestBuildScopedArgs_ExtraRoots(t *testing.T) {
 			}
 		})
 	}
-	base, err := buildScopedArgs(root, scope.WorkTree, scope.WorkTree, home, "", nil, nil, tmp, false, config.PermissionsConfig{Docker: true}, false, scope, nil)
+	base, err := buildScopedArgs(scopedArgsInput{
+		Root:               root,
+		WriteRoot:          scope.WorkTree,
+		WorkDir:            scope.WorkTree,
+		SandboxHome:        home,
+		UserHome:           "",
+		HostMounts:         nil,
+		OverlayArgs:        nil,
+		TmpDir:             tmp,
+		ReadOnlyProject:    false,
+		Perms:              config.PermissionsConfig{Docker: true},
+		BindHostCache:      false,
+		Scope:              scope,
+		ExtraWritableRoots: nil,
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	empty, err := buildScopedArgs(root, scope.WorkTree, scope.WorkTree, home, "", nil, nil, tmp, false, config.PermissionsConfig{Docker: true}, false, scope, []string{})
+	empty, err := buildScopedArgs(scopedArgsInput{
+		Root:               root,
+		WriteRoot:          scope.WorkTree,
+		WorkDir:            scope.WorkTree,
+		SandboxHome:        home,
+		UserHome:           "",
+		HostMounts:         nil,
+		OverlayArgs:        nil,
+		TmpDir:             tmp,
+		ReadOnlyProject:    false,
+		Perms:              config.PermissionsConfig{Docker: true},
+		BindHostCache:      false,
+		Scope:              scope,
+		ExtraWritableRoots: []string{},
+	})
 	if err != nil {
 		t.Fatal(err)
 	}

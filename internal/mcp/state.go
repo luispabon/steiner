@@ -67,6 +67,15 @@ type ServerState struct {
 	ProtocolVersion string           // negotiated version; connected only
 }
 
+// normalizeTransport returns transport, defaulting an empty config value to
+// "stdio".
+func normalizeTransport(transport string) string {
+	if transport == "" {
+		return "stdio"
+	}
+	return transport
+}
+
 // DeclaredStates returns a disabled ServerState for every server declared in cfg,
 // in sorted name order. Used when MCP is switched off wholesale and no session exists.
 func DeclaredStates(cfg config.MCPConfig) []ServerState {
@@ -78,14 +87,10 @@ func DeclaredStates(cfg config.MCPConfig) []ServerState {
 
 	var states []ServerState
 	for _, name := range names {
-		transport := cfg.Servers[name].Transport
-		if transport == "" {
-			transport = "stdio"
-		}
 		states = append(states, ServerState{
 			Name:      name,
 			Status:    ServerStatusDisabled,
-			Transport: transport,
+			Transport: normalizeTransport(cfg.Servers[name].Transport),
 		})
 	}
 	return states
