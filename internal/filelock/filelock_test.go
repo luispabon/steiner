@@ -1,12 +1,14 @@
 package filelock
 
 import (
+	"context"
 	"errors"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -206,6 +208,45 @@ func TestLockChmodReportsClosedFileError(t *testing.T) {
 	lock := &Lock{file: file}
 	if err := lock.Chmod(0o600); !errors.Is(err, fs.ErrClosed) {
 		t.Errorf("Chmod() error = %v, want it to wrap fs.ErrClosed", err)
+	}
+}
+
+func TestAcquireRequiredReturnsHandle(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "index.json.lock")
+	handle, err := AcquireRequired(context.Background(), path)
+	if err != nil {
+		t.Fatalf("AcquireRequired() error = %v", err)
+	}
+	if handle == nil {
+		t.Fatal("AcquireRequired() handle = nil, want a Handle")
+	}
+	if err := handle.Release(); err != nil {
+		t.Errorf("Release() error = %v", err)
+	}
+}
+
+func TestReleaseWarnOnceWarnsOncePerOnceValue(t *testing.T) {
+	var once sync.Once
+	var warnings []string
+	warn := func(warning string) { warnings = append(warnings, warning) }
+	first := &fakeHandle{unsupported: true, warning: "file lock /tmp/x.lock unavailable: no locks available"}
+	second := &fakeHandle{unsupported: true, warning: "file lock /tmp/y.lock unavailable: no locks available"}
+
+	ReleaseWarnOnce(first, warn, &once)()
+	ReleaseWarnOnce(second, warn, &once)()
+
+	if len(warnings) != 1 || warnings[0] != first.warning {
+		t.Fatalf("warnings = %v, want [%q]", warnings, first.warning)
+	}
+	if first.releases != 1 || second.releases != 1 {
+		t.Errorf("releases = %d and %d, want 1 each", first.releases, second.releases)
+	}
+
+	var nextOnce sync.Once
+	third := &fakeHandle{unsupported: true, warning: "file lock /tmp/z.lock unavailable: no locks available"}
+	ReleaseWarnOnce(third, warn, &nextOnce)()
+	if len(warnings) != 2 || warnings[1] != third.warning {
+		t.Errorf("warnings after fresh once = %v, want the third warning appended", warnings)
 	}
 }
 

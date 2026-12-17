@@ -10,13 +10,7 @@ import (
 
 // acquireLockFile takes a store's stable sibling lock file. Tests replace it to
 // exercise lock failures and degraded locks.
-var acquireLockFile = func(ctx context.Context, path string) (filelock.Handle, error) {
-	lock, err := filelock.Acquire(ctx, path)
-	if lock == nil {
-		return nil, err
-	}
-	return lock, nil
-}
+var acquireLockFile = filelock.AcquireRequired
 
 // unsupportedLockWarned bounds the degraded-lock warning to one per process:
 // every cache and popularity lock would otherwise repeat it.
@@ -34,9 +28,7 @@ func acquireFileLock(ctx context.Context, path string) (func(), error) {
 	if err != nil {
 		return nil, err
 	}
-	return filelock.ReleaseFunc(lock, func(warning string) {
-		unsupportedLockWarned.Do(func() {
-			slog.Warn("model catalog file lock unavailable; continuing without cross-process exclusion", "warning", warning)
-		})
-	}), nil
+	return filelock.ReleaseWarnOnce(lock, func(warning string) {
+		slog.Warn("model catalog file lock unavailable; continuing without cross-process exclusion", "warning", warning)
+	}, &unsupportedLockWarned), nil
 }

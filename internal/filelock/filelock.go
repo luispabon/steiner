@@ -22,9 +22,11 @@
 package filelock
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
+	"sync"
 )
 
 // ErrLocked reports that TryAcquireExisting found the lock held by another
@@ -145,6 +147,29 @@ func ReleaseFunc(handle Handle, warn func(warning string)) func() {
 		warn(handle.Warning())
 	}
 	return func() { _ = handle.Release() }
+}
+
+// AcquireRequired acquires the lock on path for a caller that needs a Handle
+// rather than a *Lock. On failure it returns a nil Handle, not the typed-nil
+// *Lock that reads as acquired to an interface comparison; a nil Handle with a
+// nil error never escapes.
+func AcquireRequired(ctx context.Context, path string) (Handle, error) {
+	lock, err := Acquire(ctx, path)
+	if err != nil {
+		return nil, err
+	}
+	if lock == nil {
+		return nil, errors.New("acquire lock: no lock returned")
+	}
+	return lock, nil
+}
+
+// ReleaseWarnOnce is ReleaseFunc with once-per-process warning deduplication,
+// so repeated unsupported locks call warn at most once for the given once.
+func ReleaseWarnOnce(handle Handle, warn func(warning string), once *sync.Once) func() {
+	return ReleaseFunc(handle, func(warning string) {
+		once.Do(func() { warn(warning) })
+	})
 }
 
 // openExistingLockFile opens an existing lock file without creating it, so a

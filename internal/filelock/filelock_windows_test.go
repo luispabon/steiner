@@ -553,3 +553,15 @@ func TestWindowsSubprocessExclusionCancellationHandoffAndTermination(t *testing.
 		t.Fatalf("persistent lock file missing: %v", err)
 	}
 }
+
+func TestAcquireRequiredReturnsNilHandleOnOpenError(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "missing-dir", "index.json.lock")
+	handle, err := AcquireRequired(context.Background(), path)
+	if err == nil {
+		_ = handle.Release()
+		t.Fatal("AcquireRequired() error = nil, want an error for a missing parent directory")
+	}
+	if handle != nil {
+		t.Errorf("AcquireRequired() handle = %v, want nil on error", handle)
+	}
+}

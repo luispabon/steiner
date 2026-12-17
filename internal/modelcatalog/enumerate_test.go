@@ -81,6 +81,26 @@ func TestSupportsType(t *testing.T) {
 	}
 }
 
+func TestEnumeratorTypesAreUniqueAndBuildable(t *testing.T) {
+	seen := make(map[config.ProviderType]bool, len(enumeratorTypes))
+	for _, providerType := range enumeratorTypes {
+		if seen[providerType] {
+			t.Errorf("enumeratorTypes contains %q more than once", providerType)
+		}
+		seen[providerType] = true
+		if !SupportsType(providerType) {
+			t.Errorf("SupportsType(%q) = false, want true for an enumeratorTypes entry", providerType)
+		}
+		e, err := ForTypeWithClient(providerType, http.DefaultClient)
+		if err != nil {
+			t.Errorf("ForTypeWithClient(%q) error = %v, want a built-in enumerator", providerType, err)
+		}
+		if e == nil {
+			t.Errorf("ForTypeWithClient(%q) enumerator = nil, want non-nil", providerType)
+		}
+	}
+}
+
 func TestMistralEnumeratesOpenAIStyleModels(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/v1/models" {

@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 
 	"github.com/luispabon/steiner/internal/config"
@@ -41,12 +42,29 @@ type EnumerationResult struct {
 	NotModified bool
 }
 
+// enumeratorTypes lists every provider type with a built-in model enumerator.
+var enumeratorTypes = []config.ProviderType{
+	config.ProviderTypeOpenAI,
+	config.ProviderTypeOpenAICompat,
+	config.ProviderTypeLiteLLM,
+	config.ProviderTypeOpencodeGo,
+	config.ProviderTypeOpencodeZen,
+	config.ProviderTypeMistral,
+	config.ProviderTypeOllama,
+	config.ProviderTypeLMStudio,
+	config.ProviderTypeOpenRouter,
+	config.ProviderTypeAnthropic,
+	config.ProviderTypeCodex,
+	config.ProviderTypeClaudeSubscription,
+}
+
 // ForTypeWithClient returns an Enumerator using client for HTTP requests. A nil
 // client uses a new default http.Client.
 func ForTypeWithClient(t config.ProviderType, client *http.Client) (Enumerator, error) {
+	if !slices.Contains(enumeratorTypes, t) {
+		return nil, fmt.Errorf("unknown enumerator type %q", t)
+	}
 	switch t {
-	case config.ProviderTypeOpenAI, config.ProviderTypeOpenAICompat, config.ProviderTypeLiteLLM, config.ProviderTypeOpencodeGo, config.ProviderTypeOpencodeZen, config.ProviderTypeMistral:
-		return NewOpenAIEnumerator(client), nil
 	case config.ProviderTypeOllama:
 		return NewOllamaEnumerator(client), nil
 	case config.ProviderTypeLMStudio:
@@ -60,21 +78,13 @@ func ForTypeWithClient(t config.ProviderType, client *http.Client) (Enumerator, 
 	case config.ProviderTypeClaudeSubscription:
 		return NewClaudeSubscriptionEnumerator(nil), nil
 	default:
-		return nil, fmt.Errorf("unknown enumerator type %q", t)
+		return NewOpenAIEnumerator(client), nil
 	}
 }
 
 // SupportsType reports whether provider type has a built-in model enumerator.
 func SupportsType(providerType config.ProviderType) bool {
-	switch providerType {
-	case config.ProviderTypeOpenAI, config.ProviderTypeOpenAICompat, config.ProviderTypeLiteLLM,
-		config.ProviderTypeOllama, config.ProviderTypeLMStudio, config.ProviderTypeOpenRouter,
-		config.ProviderTypeAnthropic, config.ProviderTypeCodex, config.ProviderTypeClaudeSubscription,
-		config.ProviderTypeOpencodeGo, config.ProviderTypeOpencodeZen, config.ProviderTypeMistral:
-		return true
-	default:
-		return false
-	}
+	return slices.Contains(enumeratorTypes, providerType)
 }
 
 // maxResponseBytes caps any enumeration response body. Real provider model

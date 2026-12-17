@@ -232,6 +232,18 @@ func TestAcquireReportsOpenErrors(t *testing.T) {
 	}
 }
 
+func TestAcquireRequiredReturnsNilHandleOnOpenError(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "missing-dir", "index.json.lock")
+	handle, err := AcquireRequired(context.Background(), path)
+	if err == nil {
+		_ = handle.Release()
+		t.Fatal("AcquireRequired() error = nil, want an error for a missing parent directory")
+	}
+	if handle != nil {
+		t.Errorf("AcquireRequired() handle = %v, want nil on error", handle)
+	}
+}
+
 func TestTryAcquireExistingDoesNotCreateMissingLockFile(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "index.json.lock")
 	lock, err := TryAcquireExisting(path)
