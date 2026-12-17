@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -197,6 +198,32 @@ func TestEnsurePlanModeDirs_CreatesNormalDirs(t *testing.T) {
 		if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
 			t.Errorf("expected normal plan directory %s, info=%v err=%v", dir, info, err)
 		}
+	}
+}
+
+func TestEnsurePlanModeDirs_WarnsWhenMkdirFails(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("directory permissions do not block mkdir on windows")
+	}
+	if os.Geteuid() == 0 {
+		t.Skip("root bypasses directory permission checks")
+	}
+	root := t.TempDir()
+	if err := os.Chmod(root, 0o500); err != nil {
+		t.Fatalf("chmod root: %v", err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(root, 0o755) })
+
+	var logs bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+
+	ensurePlanModeDirs(root)
+
+	logged := logs.String()
+	if !strings.Contains(logged, "level=WARN") || !strings.Contains(logged, "cannot create plan mode directory") {
+		t.Errorf("logs = %q, want a WARN record for the mkdir failure", logged)
 	}
 }
 

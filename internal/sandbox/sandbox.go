@@ -131,7 +131,11 @@ func ensurePlanModeDir(path string) bool {
 	if !os.IsNotExist(err) {
 		return false
 	}
-	return os.Mkdir(path, 0o755) == nil
+	if err := os.Mkdir(path, 0o755); err != nil {
+		slog.Warn("cannot create plan mode directory", "path", path, "error", err)
+		return false
+	}
+	return true
 }
 
 // EnsureDirectoryPath verifies or creates path below root without following

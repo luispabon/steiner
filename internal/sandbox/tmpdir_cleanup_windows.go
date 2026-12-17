@@ -4,6 +4,7 @@ package sandbox
 
 import (
 	"io/fs"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"time"
@@ -40,7 +41,9 @@ func removeLockedOrphan(dir string, dirLock func(string) string, cutoff time.Tim
 	if err := removeTmpDirTree(dir); err != nil {
 		return false
 	}
-	_ = os.Remove(dirLock(name))
+	if err := os.Remove(dirLock(name)); err != nil {
+		slog.Warn("cannot remove orphaned tmp dir lock file", "dir", dir, "path", dirLock(name), "error", err)
+	}
 	return true
 }
 
