@@ -17,6 +17,22 @@ import (
 	"time"
 )
 
+func TestProviderNotInitializedSentinel(t *testing.T) {
+	var client *Client
+	if _, err := client.ChatCompletion(context.Background(), ChatRequest{}); !errors.Is(err, errProviderNotInitialized) {
+		t.Errorf("ChatCompletion() error = %v, want errProviderNotInitialized", err)
+	}
+	if _, err := client.StreamChatCompletion(context.Background(), ChatRequest{}); !errors.Is(err, errProviderNotInitialized) {
+		t.Errorf("StreamChatCompletion() error = %v, want errProviderNotInitialized", err)
+	}
+	if err := client.withRetry(context.Background(), func(int) (bool, error) { return false, nil }, classifyRetryTransient, nil); !errors.Is(err, errProviderNotInitialized) {
+		t.Errorf("withRetry() error = %v, want errProviderNotInitialized", err)
+	}
+	if _, err := client.CacheFingerprint(context.Background(), ChatRequest{}, false, 0, 0); !errors.Is(err, errProviderNotInitialized) {
+		t.Errorf("CacheFingerprint() error = %v, want errProviderNotInitialized", err)
+	}
+}
+
 func TestOpenAIClientCapturesUpstreamEndpoint(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("X-Opencode-Endpoint-Id", "upstream-1")

@@ -125,10 +125,7 @@ func handleResponsesOutputItemAdded(state *responsesStreamState, payload respons
 func decodeResponsesStreamEventText(event string) (responsesStreamEvent, error) {
 	var payload responsesStreamEvent
 	if err := json.Unmarshal([]byte(event), &payload); err != nil {
-		if strings.Contains(err.Error(), "unexpected end of JSON input") {
-			return responsesStreamEvent{}, fmt.Errorf("%w: %w", errDecodeStreamChunkUnexpected, err)
-		}
-		return responsesStreamEvent{}, fmt.Errorf("%w: %w", errDecodeStreamChunk, err)
+		return responsesStreamEvent{}, wrapUnexpectedJSONEnd(err)
 	}
 	return payload, nil
 }

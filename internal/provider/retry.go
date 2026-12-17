@@ -40,7 +40,7 @@ func (c *Client) withRetry(
 	onRetry func(retryAttemptInfo),
 ) error {
 	if c == nil {
-		return fmt.Errorf("provider is not initialized")
+		return errProviderNotInitialized
 	}
 	maxAttempts := c.retryAttempts()
 	if maxAttempts < 1 {
@@ -99,27 +99,27 @@ func (c *Client) retryBackoffDelay(attempt int) time.Duration {
 	if c == nil || c.retry.InitialBackoff <= 0 {
 		return 0
 	}
-	cap := c.retry.InitialBackoff
+	backoffCap := c.retry.InitialBackoff
 	for i := 1; i < attempt; i++ {
-		if c.retry.MaxBackoff > 0 && cap >= c.retry.MaxBackoff {
-			cap = c.retry.MaxBackoff
+		if c.retry.MaxBackoff > 0 && backoffCap >= c.retry.MaxBackoff {
+			backoffCap = c.retry.MaxBackoff
 			break
 		}
-		if cap > time.Duration(1<<62) {
+		if backoffCap > time.Duration(1<<62) {
 			break
 		}
-		cap *= 2
+		backoffCap *= 2
 	}
-	if c.retry.MaxBackoff > 0 && cap > c.retry.MaxBackoff {
-		cap = c.retry.MaxBackoff
+	if c.retry.MaxBackoff > 0 && backoffCap > c.retry.MaxBackoff {
+		backoffCap = c.retry.MaxBackoff
 	}
-	if cap <= 0 {
+	if backoffCap <= 0 {
 		return 0
 	}
 	if c.jitter != nil {
-		return c.jitter(cap)
+		return c.jitter(backoffCap)
 	}
-	return c.fullJitter(cap)
+	return c.fullJitter(backoffCap)
 }
 
 func (c *Client) sleepForRetry(ctx context.Context, delay time.Duration) error {

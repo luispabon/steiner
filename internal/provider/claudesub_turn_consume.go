@@ -109,8 +109,8 @@ func claudeSubConsume(ctx context.Context, s *claudeSubSession, emit func(ChatCh
 					}
 					return nil
 				}
-				copy := item
-				ordinary = &copy
+				keptItem := item
+				ordinary = &keptItem
 			case claudeSubDecodeResult:
 				s.delivery.terminal = true
 				if s.host != nil {

@@ -480,20 +480,13 @@ func (u *anthropicUsage) toUsageStats() *UsageStats {
 	if u == nil {
 		return nil
 	}
-	usage := &UsageStats{
-		PromptTokens:     u.InputTokens,
-		CompletionTokens: u.OutputTokens,
-		ReasoningTokens:  u.thinkingTokens(),
-		CacheReported:    u.CacheCreationInputTokens != nil || u.CacheReadInputTokens != nil,
-	}
-	if u.CacheCreationInputTokens != nil {
-		usage.PromptTokens += *u.CacheCreationInputTokens
-		usage.CacheCreationInputTokens = *u.CacheCreationInputTokens
-	}
-	if u.CacheReadInputTokens != nil {
-		usage.PromptTokens += *u.CacheReadInputTokens
-		usage.CacheReadInputTokens = *u.CacheReadInputTokens
-	}
-	usage.TotalTokens = usage.PromptTokens + usage.CompletionTokens
-	return usage
+	return wireUsageStats(wireUsageStatsParams{
+		PromptTokens:         u.InputTokens,
+		CompletionTokens:     u.OutputTokens,
+		ReasoningTokens:      u.thinkingTokens(),
+		CacheRead:            u.CacheReadInputTokens,
+		CacheWrite:           u.CacheCreationInputTokens,
+		CacheReported:        u.CacheCreationInputTokens != nil || u.CacheReadInputTokens != nil,
+		IncludeCacheInPrompt: true,
+	})
 }

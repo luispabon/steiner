@@ -116,10 +116,7 @@ func processAnthropicStreamEvent(state *anthropicStreamState, eventType, data st
 func decodeAnthropicStreamEvent(data string) (anthropicStreamEvent, error) {
 	var payload anthropicStreamEvent
 	if err := json.Unmarshal([]byte(data), &payload); err != nil {
-		if strings.Contains(err.Error(), "unexpected end of JSON input") {
-			return anthropicStreamEvent{}, fmt.Errorf("%w: %w", errDecodeStreamChunkUnexpected, err)
-		}
-		return anthropicStreamEvent{}, fmt.Errorf("%w: %w", errDecodeStreamChunk, err)
+		return anthropicStreamEvent{}, wrapUnexpectedJSONEnd(err)
 	}
 	return payload, nil
 }

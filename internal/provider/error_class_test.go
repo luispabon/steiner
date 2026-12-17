@@ -118,6 +118,24 @@ func TestClassifyErrorClass(t *testing.T) {
 			want: errorClassConnectionReset,
 		},
 		{
+			name: "broken pipe",
+			ctx:  context.Background(),
+			err:  errors.New("write tcp: broken pipe"),
+			want: errorClassConnectionReset,
+		},
+		{
+			name: "http2 stream error text",
+			ctx:  context.Background(),
+			err:  errors.New("http2: stream error: stream ID 1; INTERNAL_ERROR"),
+			want: errorClassConnectionReset,
+		},
+		{
+			name: "http/2 stream error text",
+			ctx:  context.Background(),
+			err:  errors.New("http/2 stream error: PROTOCOL_ERROR"),
+			want: errorClassConnectionReset,
+		},
+		{
 			name: "closed network connection sentinel",
 			ctx:  context.Background(),
 			err:  net.ErrClosed,

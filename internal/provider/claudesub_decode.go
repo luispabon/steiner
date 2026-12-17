@@ -322,26 +322,23 @@ func (u *claudeSubUsage) toUsageStats() *UsageStats {
 	if u == nil {
 		return nil
 	}
-	stats := &UsageStats{}
+	var prompt, completion, reasoning int
 	if u.InputTokens != nil {
-		stats.PromptTokens += *u.InputTokens
-	}
-	if u.CacheCreationInputTokens != nil {
-		stats.PromptTokens += *u.CacheCreationInputTokens
-		stats.CacheCreationInputTokens = *u.CacheCreationInputTokens
-		stats.CacheReported = true
-	}
-	if u.CacheReadInputTokens != nil {
-		stats.PromptTokens += *u.CacheReadInputTokens
-		stats.CacheReadInputTokens = *u.CacheReadInputTokens
-		stats.CacheReported = true
+		prompt = *u.InputTokens
 	}
 	if u.OutputTokens != nil {
-		stats.CompletionTokens = *u.OutputTokens
+		completion = *u.OutputTokens
 	}
 	if u.OutputTokensDetails != nil && u.OutputTokensDetails.ThinkingTokens != nil {
-		stats.ReasoningTokens = clampReasoningTokens(*u.OutputTokensDetails.ThinkingTokens)
+		reasoning = *u.OutputTokensDetails.ThinkingTokens
 	}
-	stats.TotalTokens = stats.PromptTokens + stats.CompletionTokens
-	return stats
+	return wireUsageStats(wireUsageStatsParams{
+		PromptTokens:         prompt,
+		CompletionTokens:     completion,
+		ReasoningTokens:      reasoning,
+		CacheRead:            u.CacheReadInputTokens,
+		CacheWrite:           u.CacheCreationInputTokens,
+		CacheReported:        u.CacheCreationInputTokens != nil || u.CacheReadInputTokens != nil,
+		IncludeCacheInPrompt: true,
+	})
 }

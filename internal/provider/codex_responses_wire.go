@@ -121,21 +121,16 @@ func (u *responsesUsage) toUsageStats() *UsageStats {
 	if u == nil {
 		return nil
 	}
-	stats := &UsageStats{
+	return wireUsageStats(wireUsageStatsParams{
 		PromptTokens:     u.InputTokens,
 		CompletionTokens: u.OutputTokens,
-		ReasoningTokens:  clampReasoningTokens(u.OutputTokensDetails.ReasoningTokens),
 		TotalTokens:      u.TotalTokens,
+		ReasoningTokens:  u.OutputTokensDetails.ReasoningTokens,
+		CacheRead:        u.InputTokensDetails.CachedTokens,
+		CacheWrite:       u.InputTokensDetails.CacheWriteTokens,
 		CacheReported:    u.InputTokensDetails.CachedTokens != nil || u.InputTokensDetails.CacheWriteTokens != nil,
-		CostUSD:          usageCostUSD(u.Cost),
-	}
-	if u.InputTokensDetails.CachedTokens != nil {
-		stats.CacheReadInputTokens = *u.InputTokensDetails.CachedTokens
-	}
-	if u.InputTokensDetails.CacheWriteTokens != nil {
-		stats.CacheCreationInputTokens = *u.InputTokensDetails.CacheWriteTokens
-	}
-	return stats
+		Cost:             u.Cost,
+	})
 }
 
 func responsesRequestWire(request ChatRequest, defaultModel string, stream bool) (responsesRequest, error) {

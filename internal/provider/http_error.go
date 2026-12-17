@@ -96,7 +96,7 @@ func isRetryableTransportError(ctx context.Context, err error) bool {
 	if errors.Is(err, io.ErrUnexpectedEOF) {
 		return true
 	}
-	if retryableTransportErrorText(err) {
+	if transportErrorTextMatch(err) {
 		return true
 	}
 	var netErr net.Error
@@ -192,7 +192,10 @@ func IsRateLimitError(err error) bool {
 	return httpErr.StatusCode == http.StatusTooManyRequests
 }
 
-func retryableTransportErrorText(err error) bool {
+// transportErrorTextMatch reports whether err's message names a transport
+// reset or an HTTP/2 stream failure. It is the shared text list behind both
+// the retry classifier and the connection-reset error class.
+func transportErrorTextMatch(err error) bool {
 	if err == nil {
 		return false
 	}

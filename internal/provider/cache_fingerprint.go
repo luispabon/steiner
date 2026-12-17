@@ -35,7 +35,7 @@ type CacheFingerprinter interface {
 // construction paths used for execution. It never sends a request.
 func (c *Client) CacheFingerprint(ctx context.Context, request ChatRequest, stream bool, cacheableMessages, sharedMessages int) (WireCacheDiagnostics, error) {
 	if c == nil || c.wire == nil {
-		return WireCacheDiagnostics{}, fmt.Errorf("provider is not initialized")
+		return WireCacheDiagnostics{}, errProviderNotInitialized
 	}
 	fingerprinter, ok := c.wire.(interface {
 		cacheFingerprint(context.Context, ChatRequest, bool, int, int) (WireCacheDiagnostics, error)

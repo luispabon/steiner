@@ -567,6 +567,18 @@ func TestClaudeSubRouteNotStarvedByBlockedSend(t *testing.T) {
 	}
 }
 
+func TestClaudeSubControlTerminateUsesSharedConnClosedError(t *testing.T) {
+	fake := newClaudeSubFakeConn()
+	control := newClaudeSubTestControl(t, fake)
+	control.terminate(nil)
+	if !errors.Is(control.closeErr, errClaudeSubConnClosed) {
+		t.Fatalf("closeErr = %v, want errClaudeSubConnClosed", control.closeErr)
+	}
+	if got, want := control.closeErr.Error(), "claude CLI connection closed"; got != want {
+		t.Fatalf("closeErr.Error() = %q, want %q", got, want)
+	}
+}
+
 // claudeSubWaitPendingID waits for exactly one pending control request and
 // returns its id.
 func claudeSubWaitPendingID(t *testing.T, control *claudeSubControl) string {

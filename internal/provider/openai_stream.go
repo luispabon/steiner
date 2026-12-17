@@ -82,10 +82,7 @@ func processStreamEvent(state *openAIStreamState, event string, emit func(ChatCh
 
 	var payload openAIResponse
 	if err := json.Unmarshal([]byte(event), &payload); err != nil {
-		if strings.Contains(err.Error(), "unexpected end of JSON input") {
-			return false, fmt.Errorf("%w: %w", errDecodeStreamChunkUnexpected, err)
-		}
-		return false, fmt.Errorf("%w: %w", errDecodeStreamChunk, err)
+		return false, wrapUnexpectedJSONEnd(err)
 	}
 	if payload.Error != nil {
 		return false, openAIStreamErrorToError(payload.Error)

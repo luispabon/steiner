@@ -160,24 +160,19 @@ func (u *openAIUsage) toUsageStats() *UsageStats {
 	if u.PromptTokensDetails.CachedTokens != nil {
 		cached = u.PromptTokensDetails.CachedTokens
 	}
-	stats := &UsageStats{
+	return wireUsageStats(wireUsageStatsParams{
 		PromptTokens:     u.PromptTokens,
 		CompletionTokens: u.CompletionTokens,
-		ReasoningTokens:  clampReasoningTokens(u.CompletionTokensDetails.ReasoningTokens),
 		TotalTokens:      u.TotalTokens,
+		ReasoningTokens:  u.CompletionTokensDetails.ReasoningTokens,
+		CacheRead:        cached,
+		CacheWrite:       u.PromptTokensDetails.CacheWriteTokens,
 		CacheReported: u.CachedTokens != nil ||
 			u.PromptCacheHitTokens != nil ||
 			u.PromptTokensDetails.CachedTokens != nil ||
 			u.PromptTokensDetails.CacheWriteTokens != nil,
-		CostUSD: usageCostUSD(u.Cost),
-	}
-	if cached != nil {
-		stats.CacheReadInputTokens = *cached
-	}
-	if u.PromptTokensDetails.CacheWriteTokens != nil {
-		stats.CacheCreationInputTokens = *u.PromptTokensDetails.CacheWriteTokens
-	}
-	return stats
+		Cost: u.Cost,
+	})
 }
 
 // UnmarshalJSON decodes the OpenAI API response, using openAIUsage as the

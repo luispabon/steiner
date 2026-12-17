@@ -127,6 +127,7 @@ func TestIsRetryableTransportError(t *testing.T) {
 		{name: "closed network connection text", err: errors.New("write tcp: use of closed network connection"), want: true},
 		{name: "closed network connection with done call context", ctx: cancelledCtx, err: net.ErrClosed, want: false},
 		{name: "http2 stream reset text", err: errors.New("http2: stream error: stream ID 1; INTERNAL_ERROR"), want: true},
+		{name: "http/2 stream reset text", err: errors.New("http/2 stream error: PROTOCOL_ERROR"), want: true},
 		{name: "temporary net error", err: temporaryTestError{msg: "temporary"}, want: true},
 		{name: "context canceled", err: context.Canceled, want: false},
 		{name: "deadline exceeded with live call context", err: context.DeadlineExceeded, want: true},
