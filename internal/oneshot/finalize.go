@@ -9,7 +9,10 @@ import (
 	"strings"
 )
 
-// tryFailureReport attempts to generate a failure report on error.
+// tryFailureReport attempts to generate a failure report on error. It is
+// best-effort: report generation and manifest persistence failures surface as
+// phase indicators and are not returned, so the original run failure stays
+// primary.
 func (o *Orchestrator) tryFailureReport(ctx context.Context, store *ManifestStore, manifest *Manifest) {
 	if manifest == nil || strings.TrimSpace(manifest.RunID) == "" {
 		return
@@ -27,12 +30,16 @@ func (o *Orchestrator) tryFailureReport(ctx context.Context, store *ManifestStor
 	}
 	report, err := GenerateFinalReport(ctx, *manifest, outcome)
 	if err != nil {
+		// Best-effort: keep the original run error and surface the report
+		// failure only as an indicator.
 		emitPhaseIndicator(o.deps.Events, manifest.RunID, "", phaseIndicatorBoundary, fmt.Sprintf("generate failure report: %v", err))
 		return
 	}
 	manifest.ReportPath = report.ReportPath
 	if store != nil {
 		if err := store.Write(*manifest); err != nil {
+			// Best-effort: the report file is already on disk, so a manifest
+			// write failure is only indicated and not returned.
 			emitPhaseIndicator(o.deps.Events, manifest.RunID, "", phaseIndicatorBoundary, fmt.Sprintf("write manifest with failure report: %v", err))
 		}
 	}

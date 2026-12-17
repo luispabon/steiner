@@ -2,6 +2,7 @@ package oneshot
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -151,6 +152,81 @@ func TestProvisionWorktreeReprovisionsAfterAdminDirPrune(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(adminDir, "dummy")); !os.IsNotExist(err) {
 		t.Fatalf("stale admin dir payload still exists after reprovision: %v", err)
+	}
+}
+
+func TestRecoverWorktreePath(t *testing.T) {
+	projectRoot := setupLocalGitRepo(t)
+	identity := RunIdentity{ID: "rec123", Slug: "recover-worktree"}
+	startPoint := strings.TrimSpace(mustGitOutput(t, projectRoot, "rev-parse", "HEAD"))
+	worktreePath := identity.WorktreePath(projectRoot)
+	if err := os.MkdirAll(worktreePath, 0o755); err != nil {
+		t.Fatalf("create stale worktree path: %v", err)
+	}
+	staleMarker := filepath.Join(worktreePath, "stale.txt")
+	if err := os.WriteFile(staleMarker, []byte("stale"), 0o644); err != nil {
+		t.Fatalf("write stale worktree file: %v", err)
+	}
+	adminDir := filepath.Join(projectRoot, ".git", "worktrees", "oneshot-"+identity.ID)
+	if err := os.MkdirAll(adminDir, 0o755); err != nil {
+		t.Fatalf("create stale admin dir: %v", err)
+	}
+	staleAdmin := filepath.Join(adminDir, "dummy")
+	if err := os.WriteFile(staleAdmin, []byte("stale"), 0o644); err != nil {
+		t.Fatalf("write stale admin file: %v", err)
+	}
+
+	addErr := errors.New("injected worktree add failure")
+	if err := recoverWorktreePath(context.Background(), projectRoot, identity, startPoint, addErr); err != nil {
+		t.Fatalf("recoverWorktreePath failed: %v", err)
+	}
+	if _, err := os.Stat(staleMarker); !os.IsNotExist(err) {
+		t.Fatalf("stale checkout file survived recovery: %v", err)
+	}
+	if _, err := os.Stat(staleAdmin); !os.IsNotExist(err) {
+		t.Fatalf("stale admin payload survived recovery: %v", err)
+	}
+	if got, want := strings.TrimSpace(mustGitOutput(t, worktreePath, "branch", "--show-current")), identity.BranchName(); got != want {
+		t.Fatalf("recovered worktree branch = %q, want %q", got, want)
+	}
+}
+
+func TestRecoverWorktreePathReportsFailuresJoinedWithAddError(t *testing.T) {
+	tests := []struct {
+		name       string
+		project    func(*testing.T) string
+		startPoint string
+		wantDetail string
+	}{
+		{
+			name:       "prune failure",
+			project:    func(t *testing.T) string { t.Helper(); return t.TempDir() },
+			startPoint: "HEAD",
+			wantDetail: "prune worktree metadata after add failure",
+		},
+		{
+			name:       "retry add failure",
+			project:    setupLocalGitRepo,
+			startPoint: "missing-start-point",
+			wantDetail: "add worktree after cleanup",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			projectRoot := tt.project(t)
+			identity := RunIdentity{ID: "recfail", Slug: "recover-failure"}
+			addErr := errors.New("injected add failure")
+			err := recoverWorktreePath(context.Background(), projectRoot, identity, tt.startPoint, addErr)
+			if err == nil {
+				t.Fatal("recoverWorktreePath succeeded, want error")
+			}
+			if !errors.Is(err, addErr) {
+				t.Errorf("error = %v, want it to wrap the original add error", err)
+			}
+			if !strings.Contains(err.Error(), tt.wantDetail) {
+				t.Errorf("error = %v, want detail %q", err, tt.wantDetail)
+			}
+		})
 	}
 }
 

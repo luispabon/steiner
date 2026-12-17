@@ -64,45 +64,63 @@ func (o *Orchestrator) cleanupMergedDelegatedBranches(ctx context.Context, colle
 	}
 }
 
+type cleanupRefs struct {
+	ref         string
+	targetRef   string
+	delegateOID string
+	targetOID   string
+}
+
 func deleteMergedDelegatedBranch(ctx context.Context, root, targetBranch, branch string) error {
-	if !strings.HasPrefix(branch, "delegate/") || strings.ContainsAny(branch, "\x00\n\r") {
-		return errors.New("invalid delegated branch name")
+	refs, ready, err := resolveCleanupRefs(ctx, root, targetBranch, branch)
+	if err != nil || !ready {
+		return err
 	}
-	ref := "refs/heads/" + branch
-	targetRef := "refs/heads/" + targetBranch
-	if !validGitRef(ctx, root, ref) || !validGitRef(ctx, root, targetRef) {
-		return errors.New("invalid branch ref")
-	}
-	delegateOID, err := resolveGitRef(ctx, root, ref)
-	if errors.Is(err, errGitRefMissing) {
-		return nil
-	}
-	if err != nil {
-		return fmt.Errorf("read delegated branch tip: %w", err)
-	}
-	targetOID, err := resolveGitRef(ctx, root, targetRef)
-	if errors.Is(err, errGitRefMissing) {
-		return nil
-	}
-	if err != nil {
-		return fmt.Errorf("read target branch tip: %w", err)
-	}
-	if _, err := cleanupGitOutput(ctx, gitGraphEnv(ctx), root, "--no-replace-objects", "merge-base", "--is-ancestor", delegateOID, targetOID); err != nil {
-		var exitErr *exec.ExitError
-		if errors.As(err, &exitErr) && exitErr.ExitCode() == 1 {
-			return nil
-		}
-		return fmt.Errorf("check delegated branch ancestry: %w", err)
-	}
-	if safe, err := worktreesSafeForRefCleanup(ctx, root, ref); err != nil {
+	if safe, err := worktreesSafeForRefCleanup(ctx, root, refs.ref); err != nil {
 		return fmt.Errorf("inspect host worktrees: %w", err)
 	} else if !safe {
 		return nil
 	}
-	if err := deleteRefIfUnchanged(ctx, root, targetRef, targetOID, ref, delegateOID); err != nil {
+	if err := deleteRefIfUnchanged(ctx, root, refs.targetRef, refs.targetOID, refs.ref, refs.delegateOID); err != nil {
 		return fmt.Errorf("delete merged delegated branch: %w", err)
 	}
 	return nil
+}
+
+// resolveCleanupRefs validates the delegated and target refs and reports whether
+// the delegated branch is merged into the target. ready is false when a ref is
+// missing or the branch is not an ancestor of the target.
+func resolveCleanupRefs(ctx context.Context, root, targetBranch, branch string) (cleanupRefs, bool, error) {
+	if !strings.HasPrefix(branch, "delegate/") || strings.ContainsAny(branch, "\x00\n\r") {
+		return cleanupRefs{}, false, errors.New("invalid delegated branch name")
+	}
+	ref := "refs/heads/" + branch
+	targetRef := "refs/heads/" + targetBranch
+	if !validGitRef(ctx, root, ref) || !validGitRef(ctx, root, targetRef) {
+		return cleanupRefs{}, false, errors.New("invalid branch ref")
+	}
+	delegateOID, err := resolveGitRef(ctx, root, ref)
+	if errors.Is(err, errGitRefMissing) {
+		return cleanupRefs{}, false, nil
+	}
+	if err != nil {
+		return cleanupRefs{}, false, fmt.Errorf("read delegated branch tip: %w", err)
+	}
+	targetOID, err := resolveGitRef(ctx, root, targetRef)
+	if errors.Is(err, errGitRefMissing) {
+		return cleanupRefs{}, false, nil
+	}
+	if err != nil {
+		return cleanupRefs{}, false, fmt.Errorf("read target branch tip: %w", err)
+	}
+	if _, err := cleanupGitOutput(ctx, gitGraphEnv(ctx), root, "--no-replace-objects", "merge-base", "--is-ancestor", delegateOID, targetOID); err != nil {
+		var exitErr *exec.ExitError
+		if errors.As(err, &exitErr) && exitErr.ExitCode() == 1 {
+			return cleanupRefs{}, false, nil
+		}
+		return cleanupRefs{}, false, fmt.Errorf("check delegated branch ancestry: %w", err)
+	}
+	return cleanupRefs{ref: ref, targetRef: targetRef, delegateOID: delegateOID, targetOID: targetOID}, true, nil
 }
 
 func resolveGitRef(ctx context.Context, root, ref string) (string, error) {
@@ -224,7 +242,7 @@ func deleteRefIfUnchanged(ctx context.Context, root, targetRef, targetOID, deleg
 		return fmt.Errorf("start update-ref transaction: %w", err)
 	}
 	reader := bufio.NewReader(stdout)
-	prefix := []byte("start\x00option no-deref\x00verify " + targetRef + "\x00" + targetOID + "\x00option no-deref\x00delete " + delegateRef + "\x00" + delegateOID + "\x00prepare\x00")
+	prefix := updateRefTransactionScript(targetRef, targetOID, delegateRef, delegateOID)
 	if _, err := stdin.Write(prefix); err != nil {
 		_ = stdin.Close()
 		_ = cmd.Wait()
@@ -275,6 +293,12 @@ func deleteRefIfUnchanged(ctx context.Context, root, targetRef, targetOID, deleg
 	}
 	prepared = false
 	return nil
+}
+
+// updateRefTransactionScript builds the update-ref --stdin script that verifies
+// both refs at their expected object ids and deletes the delegated branch.
+func updateRefTransactionScript(targetRef, targetOID, delegateRef, delegateOID string) []byte {
+	return []byte("start\x00option no-deref\x00verify " + targetRef + "\x00" + targetOID + "\x00option no-deref\x00delete " + delegateRef + "\x00" + delegateOID + "\x00prepare\x00")
 }
 
 func gitGraphEnv(ctx context.Context) []string {

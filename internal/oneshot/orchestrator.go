@@ -266,6 +266,8 @@ func (o *Orchestrator) emitSandboxStatus(status, detail string) {
 // a non-nil error on a manifest that has already been assigned a RunID.
 func (o *Orchestrator) reportFailureIfNeeded(ctx context.Context, manifest *Manifest, err error) {
 	if err != nil && manifest.RunID != "" {
+		// Best-effort: tryFailureReport surfaces its own errors as indicators
+		// and must not replace the run error.
 		o.tryFailureReport(ctx, o.manifestStore(), manifest)
 	}
 }

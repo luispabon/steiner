@@ -111,6 +111,8 @@ func (o *Orchestrator) resumeFromManifest(ctx context.Context, store *ManifestSt
 
 	defer func() {
 		if retErr != nil && manifest.RunID != "" {
+			// Best-effort: tryFailureReport reports its own failures as indicators
+			// and must not replace the resume error.
 			o.tryFailureReport(ctx, store, &manifest)
 		}
 	}()
@@ -182,6 +184,8 @@ func (o *Orchestrator) reportOrphanedWorktrees(manifest Manifest, phase Phase) {
 	}
 	sess, err := loader.Load(id)
 	if err != nil {
+		// Best-effort: orphan reporting is advisory, so an unreadable session
+		// leaves the worktree unreported without blocking resume.
 		return
 	}
 	for _, entry := range sess.SubAgentLedger {
