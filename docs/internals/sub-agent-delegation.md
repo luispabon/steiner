@@ -53,7 +53,7 @@ In async mode, `superviseDelegate` returns an `AckResult` (`ack.go`) with status
 
 The harness also backstops the wait. `(*turnProgressor).applyLookupStreakNudge` (`lookup_streak_nudge.go`) counts consecutive lookup tool results (`read`, `grep`, `glob`, `lsp_*`) and, on the third, appends a fixed note to the tool result when `RunRequest.PendingSubAgents` reports a running or queued child. The note is added once per streak; any non-lookup or delegation call, and every mid-run delivery in `Runner.Run`, restarts the count. It is inserted as a `harness_note` field inside a JSON object result, so JSON consumers keep parsing the result, and as a trailing line for any other content. The note is written into the persisted tool message, so the live `tool_call_finished` event keeps the tool's own output while session replay re-emits the persisted content and shows the note in replayed tool output.
 
-The conversation driver (`internal/agent/conversation_driver.go`) calls `Supervisor.MarkDelivered` (`supervisor_async.go`) on delivery and coalesces completions within `completionCoalesceWindow` (five seconds, `internal/agent/conversation_driver_policy.go`). Deliveries emit `output.SubAgentsDeliveredEvent`. `output.SubAgentResultsUnansweredEvent` is emitted from `internal/interactive/unanswered_results.go`. The boundary scan skips `Message.Incomplete` assistants, so an interrupted partial response does not count as an answer; the warning then says the response was interrupted before the results were handled.
+The conversation driver (`internal/agent/conversation_driver.go`) calls `Supervisor.MarkDelivered` (`supervisor_async.go`) on delivery and coalesces completions within `completionCoalesceWindow` (five seconds, `internal/agent/conversation_driver_policy.go`). Deliveries emit `evt.SubAgentsDeliveredEvent`. `evt.SubAgentResultsUnansweredEvent` is emitted from `internal/interactive/unanswered_results.go`. The boundary scan skips `Message.Incomplete` assistants, so an interrupted partial response does not count as an answer; the warning then says the response was interrupted before the results were handled.
 
 - **Ledger.** `Supervisor.Ledger()` lists outstanding children, and `IsPending` reports whether one is still outstanding (`supervisor_async.go`). Sessions persist the ledger as `SubAgentLedger` (`internal/agent/sub_agent_types.go`, `internal/session/session.go`) and group state as `DelegationGroups` (`internal/agent/delegation_groups.go`, `internal/session/session.go`).
 - **Groups.** `jobGroup` (`supervisor_groups.go`) holds one label's members within a tool batch. `sealBatch` seals the batch's groups. `releaseGroupLocked` holds completions until a group is sealed and every member has a final result, then posts them together, ordered by `Seq`.
@@ -189,7 +189,7 @@ Host-only diagnostics stay out of the provider payload described above.
 - Finalization runs for a targeted cancel with `Discard` set. After the child run ends, it:
   1. Calls `SessionStore.Invalidate`, which deletes the session and records an agent-ID tombstone. `Get` and `Save` refuse tombstoned IDs, so a late save cannot restore the session.
   2. Removes the delegate worktree with `PruneCodeWorktree` (`worktree_prune.go`) under `cancellationCleanupTimeout` (30 seconds, `cancellation_finalize.go`).
-- Each disposal attempt emits `delegation_worktree_disposal` (`NewDelegationWorktreeDisposalEvent`, `internal/output/event_delegation.go`).
+- Each disposal attempt emits `delegation_worktree_disposal` (`NewDelegationWorktreeDisposalEvent`, `internal/evt/event_delegation.go`).
 
 ## Vision handler
 
@@ -205,7 +205,7 @@ If compaction fails after a delivery is permitted, `compactIfDue` clears the per
 
 ## Event lifecycle
 
-Delegation events (`internal/output/event_types.go`): `delegation_accepted`, `delegation_queued`, `delegation_started`, `delegation_cache_waiting`, `delegation_cache_released`, `delegation_complete`, `delegation_failed`, and `delegation_worktree_disposal`.
+Delegation events (`internal/evt/event_types.go`): `delegation_accepted`, `delegation_queued`, `delegation_started`, `delegation_cache_waiting`, `delegation_cache_released`, `delegation_complete`, `delegation_failed`, and `delegation_worktree_disposal`.
 
 `Supervisor.enqueue` (`supervisor_queue.go`) emits `delegation_accepted` for each accepted job and `delegation_queued` only when the job waits for a running slot.
 

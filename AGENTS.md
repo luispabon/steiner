@@ -13,6 +13,7 @@ internal/agent/          Loop orchestration, state, limits
 internal/config/         Config loading, merging, validation, defaults
 internal/delegation/     Delegation contracts and scaffolding
 internal/diagnostics/    Structured diagnostics streams: envelope, writer, rotation, retention
+internal/evt/            Event vocabulary: Event envelope, EventSink, payload types, constructors, JSON marshalling
 internal/filelock/       Cross-process advisory file locks on stable sibling lock files
 internal/filesearch/     File picker index and ranking (git ls-files / fastwalk)
 internal/fsatomic/       Atomic file replacement: temp file, fsync, rename
@@ -28,7 +29,7 @@ internal/modelcatalog/   Provider model catalog: enumerators, cache, popularity,
 internal/notify/         Desktop notifications
 internal/oauth/          OAuth flows: token exchange, refresh, PKCE
 internal/oneshot/        Autonomous oneshot engine: phases, manifest, lock/resume, closeout
-internal/output/         Terminal and machine-readable event output
+internal/output/         Terminal and machine-readable event renderers
 internal/prompt/         Context gathering, budgeting, assembly, compaction
 internal/proctree/       Windows Job Object process-tree lifecycle
 internal/provider/       Model transport
@@ -38,6 +39,7 @@ internal/session/        Session and project-directory persistence
 internal/skill/          Skill discovery and loading
 internal/tool/           Registry, schema, policy, executor, output shaping
 internal/tool/builtin/   Built-in tool implementations (bash, read, grep, glob, mutate, fetch_url, ...)
+internal/toolpreview/    Structured, sanitized tool result previews and display sanitization
 internal/tui/            Interactive TUI
 internal/tui/prefs/      Persisted TUI preferences
 internal/tui/theme/      TUI palettes and lipgloss styles
@@ -52,8 +54,8 @@ docs/                    Product/design docs and implementation notes
 
 ## Boundaries and invariants
 
-* Dependency layers (high to low): `cmd/steiner` > `tui`, `acp` > `interactive` > `oneshot` > `session` > `delegation` > `advisor` > `agent` > `tool/builtin` > `output` > `prompt`, `tool` > `provider` > `config` > `filelock`, `fsatomic`. Other support packages (`diagnostics`, `metadata`, `oauth`, `quota`, `globexpand`, `usagestats`, ...) sit in the gaps according to their imports. Import downward only. depguard in `.golangci.yml` enforces the UI, `prompt` and ACP rules (`core-no-ui`, `prompt-no-delegation`, `interactive-no-tui`, `steiner-acp-boundary`, `acp-sdk-boundary`); update it when layers change. `docs/internals/architecture.md` holds the package layer table.
-* `internal/output` is both the core event vocabulary (types, constructors, `EventSink`) and the renderers (`PlainRenderer`, `FormatEvent`). Core packages may import it for event vocabulary and shared helpers; never call renderers from core.
+* Dependency layers (high to low): `cmd/steiner` > `tui`, `acp` > `interactive` > `oneshot` > `session` > `delegation` > `advisor` > `agent` > `tool/builtin` > `output` > `evt` > `toolpreview`, `prompt`, `tool` > `provider` > `config` > `filelock`, `fsatomic`. Other support packages (`diagnostics`, `metadata`, `oauth`, `quota`, `globexpand`, `usagestats`, ...) sit in the gaps according to their imports. Import downward only. depguard in `.golangci.yml` enforces the UI, `prompt` and ACP rules (`core-no-ui`, `core-no-output`, `evt-layer`, `toolpreview-layer`, `prompt-no-delegation`, `interactive-no-tui`, `steiner-acp-boundary`, `acp-sdk-boundary`); update it when layers change. `docs/internals/architecture.md` holds the package layer table.
+* Core packages emit events through `internal/evt`. `internal/output` holds renderers only; core packages must not import it (depguard `core-no-output`).
 * `cmd/steiner` is the composition root: wires dependencies and flags only, no business logic.
 * `internal/acp` is the only package that may import the ACP SDK (depguard rule), must not import `cmd/steiner`, and core packages carry no ACP vocabulary.
 * `internal/agent` must not bypass provider abstractions; concurrent tool execution must respect `MaxParallelTools`, not spawn unbounded goroutines.
@@ -134,7 +136,7 @@ Go version: `1.26`.
 * New and touched code must not take variadic `...any` parameters for configuration. Use an options struct.
 * Positional parameter lists longer than ~6, or with adjacent same-typed bools, take an input struct.
 * Constant error messages in new and touched code use `errors.New`. Use `fmt.Errorf` only to format values or wrap with `%w`.
-* Event and approval constructors with more than four string parameters take a params struct (see `output.ModelCallFinishedParams` and `output.ApprovalEventParams`).
+* Event and approval constructors with more than four string parameters take a params struct (see `evt.ModelCallFinishedParams` and `evt.ApprovalEventParams`).
 
 ## Security
 
@@ -147,6 +149,8 @@ A code change updates its matching docs in the same commit. Doc paths (`user/`, 
 
 | Change | Update |
 |---|---|
+| `internal/evt`: event types, payloads, JSON shape | `internals/architecture.md` |
+| `internal/toolpreview`: preview data, construction, display sanitization | `internals/architecture.md` |
 | `internal/tool`: add/remove/rename a built-in tool | `user/tools.md`; allowlist tables in `user/sub-agent-delegation.md` if the tool appears there |
 | Any config field change | `user/configuration.md` (defaults are listed inline) and `skills/configure/SKILL.md` |
 | `internal/config` load/merge/validation pipeline; model metadata resolution (`internal/metadata`, `internal/modelcatalog`, provider fact sources) | `internals/configuration.md`; `user/configuration.md` if user-visible precedence or behaviour changed |
