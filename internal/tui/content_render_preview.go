@@ -12,12 +12,12 @@ import (
 
 func (b *contentBuffer) buildBashLines(tc *toolCallSegment) []string {
 	var lines []string
-	outputText := tc.preview.Output
+	outputText := tc.toolPreview.Output
 	if strings.TrimSpace(outputText) == "" {
 		outputText = tc.body
 	}
-	if tc.preview.Command != "" {
-		lines = append(lines, b.styles.Accent.Render("$")+" "+tc.preview.Command)
+	if tc.toolPreview.Command != "" {
+		lines = append(lines, b.styles.Accent.Render("$")+" "+tc.toolPreview.Command)
 	} else {
 		lines = append(lines, b.styles.Accent.Render("$")+" "+tc.args)
 	}
@@ -29,7 +29,7 @@ func (b *contentBuffer) buildBashLines(tc *toolCallSegment) []string {
 	for _, l := range outputLines {
 		lines = append(lines, fgStyle.Render(l))
 	}
-	exitCode := tc.preview.ExitCode
+	exitCode := tc.toolPreview.ExitCode
 	if exitCode == 0 && tc.hasError {
 		exitCode = 1
 	}
@@ -39,7 +39,7 @@ func (b *contentBuffer) buildBashLines(tc *toolCallSegment) []string {
 	} else {
 		lines = append(lines, b.styles.Added.Render(exitLine))
 	}
-	if tc.preview.Truncated {
+	if tc.toolPreview.Truncated {
 		lines = append(lines, b.styles.FgMute.Render("output truncated"))
 	}
 	return lines
@@ -55,7 +55,7 @@ func (b *contentBuffer) buildPlainLines(tc *toolCallSegment) []string {
 }
 
 func (b *contentBuffer) buildGlobLines(tc *toolCallSegment) []string {
-	preview := tc.preview
+	preview := tc.toolPreview
 	summary := "glob results"
 	if preview.Path != "" {
 		summary = preview.Path + " · " + summary
@@ -90,7 +90,7 @@ func (b *contentBuffer) buildGlobLines(tc *toolCallSegment) []string {
 }
 
 func (b *contentBuffer) buildGrepLines(tc *toolCallSegment) []string {
-	switch tc.preview.OutputMode {
+	switch tc.toolPreview.OutputMode {
 	case "files_with_matches":
 		return b.buildGrepFileLines(tc)
 	case "count":
@@ -150,26 +150,26 @@ func grepNoCandidates(scan *output.ToolPreviewGrepScan) bool {
 // per-file lines produced by renderFile, with a shared "no matches
 // found"/"more available" wrapping for all grep output modes.
 func (b *contentBuffer) buildGrepResultLines(tc *toolCallSegment, summary string, renderFile func(output.ToolPreviewGrepFile) []string) []string {
-	summary += grepScanSuffix(tc.preview.GrepScan)
-	if tc.preview.NextOffset > 0 {
+	summary += grepScanSuffix(tc.toolPreview.GrepScan)
+	if tc.toolPreview.NextOffset > 0 {
 		summary += " · more available"
 	}
 	lines := []string{b.styles.FgDim.Render(summary)}
-	if len(tc.preview.GrepFiles) == 0 {
-		lines = append(lines, b.styles.FgMute.Render(emptyGrepMessage(tc.preview)))
+	if len(tc.toolPreview.GrepFiles) == 0 {
+		lines = append(lines, b.styles.FgMute.Render(emptyGrepMessage(tc.toolPreview)))
 		return lines
 	}
-	for _, file := range tc.preview.GrepFiles {
+	for _, file := range tc.toolPreview.GrepFiles {
 		lines = append(lines, renderFile(file)...)
 	}
-	if tc.preview.NextOffset > 0 {
+	if tc.toolPreview.NextOffset > 0 {
 		lines = append(lines, b.styles.FgMute.Render("more available"))
 	}
 	return lines
 }
 
 func (b *contentBuffer) buildGrepFileLines(tc *toolCallSegment) []string {
-	preview := tc.preview
+	preview := tc.toolPreview
 	if len(preview.GrepFiles) == 1 && preview.GrepFiles[0].Path == "No matches found" {
 		preview.GrepFiles = nil
 		preview.Returned = 0
@@ -182,14 +182,14 @@ func (b *contentBuffer) buildGrepFileLines(tc *toolCallSegment) []string {
 		summary += fmt.Sprintf(" · %d files", preview.Returned)
 	}
 	renderTarget := *tc
-	renderTarget.preview = preview
+	renderTarget.toolPreview = preview
 	return b.buildGrepResultLines(&renderTarget, summary, func(file output.ToolPreviewGrepFile) []string {
 		return []string{b.toolTagStyle("grep").Render(file.Path)}
 	})
 }
 
 func (b *contentBuffer) buildGrepCountLines(tc *toolCallSegment) []string {
-	preview := tc.preview
+	preview := tc.toolPreview
 	if len(preview.GrepFiles) == 1 && preview.GrepFiles[0].Path == "No matches found" {
 		preview.GrepFiles = nil
 		preview.Returned = 0
@@ -202,7 +202,7 @@ func (b *contentBuffer) buildGrepCountLines(tc *toolCallSegment) []string {
 		summary += fmt.Sprintf(" · %d matches", preview.Matches)
 	}
 	renderTarget := *tc
-	renderTarget.preview = preview
+	renderTarget.toolPreview = preview
 	return b.buildGrepResultLines(&renderTarget, summary, func(file output.ToolPreviewGrepFile) []string {
 		return []string{b.toolTagStyle("grep").Render(fmt.Sprintf("%s:%d", file.Path, file.Count))}
 	})
@@ -210,11 +210,11 @@ func (b *contentBuffer) buildGrepCountLines(tc *toolCallSegment) []string {
 
 func (b *contentBuffer) buildGrepContentLines(tc *toolCallSegment) []string {
 	summary := "content matches"
-	if tc.preview.Path != "" {
-		summary = tc.preview.Path + " · " + summary
+	if tc.toolPreview.Path != "" {
+		summary = tc.toolPreview.Path + " · " + summary
 	}
-	if tc.preview.Matches > 0 {
-		summary += fmt.Sprintf(" · %d matches", tc.preview.Matches)
+	if tc.toolPreview.Matches > 0 {
+		summary += fmt.Sprintf(" · %d matches", tc.toolPreview.Matches)
 	}
 	return b.buildGrepResultLines(tc, summary, func(file output.ToolPreviewGrepFile) []string {
 		lines := []string{b.toolTagStyle("grep").Render("## " + file.Path)}
@@ -257,8 +257,8 @@ func (b *contentBuffer) buildFetchURLLines(tc *toolCallSegment, width int) []str
 	lines = append(lines, rule)
 
 	// URL
-	if tc.preview.Path != "" {
-		lines = append(lines, b.styles.FgDim.Render("url:         "+tc.preview.Path))
+	if tc.toolPreview.Path != "" {
+		lines = append(lines, b.styles.FgDim.Render("url:         "+tc.toolPreview.Path))
 	}
 
 	// max_size from tool arguments
@@ -269,34 +269,34 @@ func (b *contentBuffer) buildFetchURLLines(tc *toolCallSegment, width int) []str
 	}
 
 	// HTTP status code
-	if tc.preview.StatusCode > 0 {
-		lines = append(lines, b.styles.FgDim.Render(fmt.Sprintf("http:        %d", tc.preview.StatusCode)))
+	if tc.toolPreview.StatusCode > 0 {
+		lines = append(lines, b.styles.FgDim.Render(fmt.Sprintf("http:        %d", tc.toolPreview.StatusCode)))
 	}
 
 	// content_length
-	if tc.preview.ContentLength > 0 {
-		lines = append(lines, b.styles.FgDim.Render(fmt.Sprintf("size:        %d runes", tc.preview.ContentLength)))
+	if tc.toolPreview.ContentLength > 0 {
+		lines = append(lines, b.styles.FgDim.Render(fmt.Sprintf("size:        %d runes", tc.toolPreview.ContentLength)))
 	}
 
 	// title
-	if tc.preview.FetchTitle != "" {
-		lines = append(lines, b.styles.FgDim.Render("title:       "+tc.preview.FetchTitle))
+	if tc.toolPreview.FetchTitle != "" {
+		lines = append(lines, b.styles.FgDim.Render("title:       "+tc.toolPreview.FetchTitle))
 	}
 
 	// description
-	if tc.preview.FetchDescription != "" {
-		lines = append(lines, b.styles.FgDim.Render("description: "+tc.preview.FetchDescription))
+	if tc.toolPreview.FetchDescription != "" {
+		lines = append(lines, b.styles.FgDim.Render("description: "+tc.toolPreview.FetchDescription))
 	}
 
 	lines = append(lines, rule)
 
 	// Body
-	switch tc.preview.Language {
+	switch tc.toolPreview.Language {
 	case "error":
-		lines = append(lines, b.styles.FgDim.Render(fmt.Sprintf("%s · error · %s", tc.preview.Path, tc.preview.Contents)))
+		lines = append(lines, b.styles.FgDim.Render(fmt.Sprintf("%s · error · %s", tc.toolPreview.Path, tc.toolPreview.Contents)))
 	case "image":
 		// Image placeholder
-		lines = append(lines, b.styles.FgDim.Render(tc.preview.Contents))
+		lines = append(lines, b.styles.FgDim.Render(tc.toolPreview.Contents))
 		lines = append(lines, b.styles.FgMute.Render("image returned to model"))
 	default:
 		// Markdown body via existing preview document formatting.
@@ -315,15 +315,15 @@ func (b *contentBuffer) buildFetchURLLines(tc *toolCallSegment, width int) []str
 }
 
 func (b *contentBuffer) previewDocument(tc *toolCallSegment) output.PreviewDocument {
-	switch tc.preview.Kind {
+	switch tc.toolPreview.Kind {
 	case output.ToolPreviewKindReadFile:
-		doc := output.FormatFilePreview(tc.preview.Path, tc.preview.Contents)
-		doc.StartLine = tc.preview.StartLine
+		doc := output.FormatFilePreview(tc.toolPreview.Path, tc.toolPreview.Contents)
+		doc.StartLine = tc.toolPreview.StartLine
 		return doc
 	case output.ToolPreviewKindFetchURL:
-		return output.FormatFilePreviewWithLanguage(tc.preview.Path, tc.preview.Language, tc.preview.Contents)
+		return output.FormatFilePreviewWithLanguage(tc.toolPreview.Path, tc.toolPreview.Language, tc.toolPreview.Contents)
 	case output.ToolPreviewKindWebSearch:
-		return output.FormatFilePreviewWithLanguage(tc.preview.Path, tc.preview.Language, tc.preview.Contents)
+		return output.FormatFilePreviewWithLanguage(tc.toolPreview.Path, tc.toolPreview.Language, tc.toolPreview.Contents)
 	default:
 		return output.PreviewDocument{}
 	}
@@ -334,7 +334,7 @@ func (b *contentBuffer) renderFileCaption(tc *toolCallSegment, doc output.Previe
 	if useRange {
 		return b.styles.FgDim.Render(buildOffsetCaption(doc, label))
 	}
-	if tc.preview.Kind == output.ToolPreviewKindWebSearch {
+	if tc.toolPreview.Kind == output.ToolPreviewKindWebSearch {
 		return b.styles.FgDim.Render(label)
 	}
 	lineCount := previewContentLineCount(doc)
@@ -345,7 +345,7 @@ func (b *contentBuffer) renderFileCaption(tc *toolCallSegment, doc output.Previe
 }
 
 func computeFilePreviewLabel(tc *toolCallSegment, doc output.PreviewDocument) (label string, useRange bool) {
-	switch tc.preview.Kind {
+	switch tc.toolPreview.Kind {
 	case output.ToolPreviewKindReadFile:
 		label = "read file preview"
 		if doc.Language != "" && doc.Language != "plain" {
@@ -360,8 +360,8 @@ func computeFilePreviewLabel(tc *toolCallSegment, doc output.PreviewDocument) (l
 			label += " · " + doc.Language
 		}
 	case output.ToolPreviewKindWebSearch:
-		if tc.preview.Returned >= 0 {
-			label = fmt.Sprintf("search results - %d results", tc.preview.Returned)
+		if tc.toolPreview.Returned >= 0 {
+			label = fmt.Sprintf("search results - %d results", tc.toolPreview.Returned)
 		} else {
 			label = "search results"
 		}
@@ -450,25 +450,25 @@ func (b *contentBuffer) renderDiffRow(line output.PreviewLine, lineNo int, sign 
 }
 
 func (b *contentBuffer) buildMutateLines(tc *toolCallSegment, width int) []string {
-	if len(tc.preview.MutateOperations) == 0 {
+	if len(tc.toolPreview.MutateOperations) == 0 {
 		return b.buildPlainLines(tc)
 	}
 
 	var lines []string
 
 	// Result summary
-	if tc.preview.HunksApplied > 0 || tc.preview.HunksFailed > 0 {
-		summary := fmt.Sprintf("%d operations", len(tc.preview.MutateOperations))
-		summary += fmt.Sprintf(" · %d applied", tc.preview.HunksApplied)
-		if tc.preview.HunksFailed > 0 {
-			summary += fmt.Sprintf(" · %d failed", tc.preview.HunksFailed)
+	if tc.toolPreview.HunksApplied > 0 || tc.toolPreview.HunksFailed > 0 {
+		summary := fmt.Sprintf("%d operations", len(tc.toolPreview.MutateOperations))
+		summary += fmt.Sprintf(" · %d applied", tc.toolPreview.HunksApplied)
+		if tc.toolPreview.HunksFailed > 0 {
+			summary += fmt.Sprintf(" · %d failed", tc.toolPreview.HunksFailed)
 		}
 		lines = append(lines, b.styles.FgDim.Render(summary))
 	}
 
 	rule := b.styles.FgMute.Render(strings.Repeat("─", max(1, width-2)))
 
-	for _, op := range tc.preview.MutateOperations {
+	for _, op := range tc.toolPreview.MutateOperations {
 		lines = append(lines, "") // blank separator
 		lines = append(lines, b.renderMutateOperation(op, rule)...)
 	}

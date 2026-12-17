@@ -47,8 +47,10 @@ type thinkingBlockData struct {
 }
 
 // approvalRequest is the request-scoped payload shared by the active tray
-// state, embedded tool-call approvals, and standalone approval pills. Lifecycle,
-// tool identity, selection, and queue fields stay on the outer structs.
+// state, embedded tool-call approvals, and standalone approval pills. It holds
+// the approval request identity and display/authorization fields; the tool
+// name, lifecycle state (pending, resolved, accepted), selection, and queue
+// depth stay on the outer structs.
 type approvalRequest struct {
 	mode        string
 	preview     string
@@ -80,7 +82,7 @@ type toolCallSegment struct {
 	elapsed      string
 	spinnerFrame int
 	rawArgs      map[string]any
-	preview      output.ToolPreview
+	toolPreview  output.ToolPreview
 	// approval state — embedded in the tool row instead of a sibling pill
 	approvalPending  bool
 	approvalResolved bool

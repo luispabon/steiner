@@ -273,7 +273,7 @@ func TestApprovalScopedContentKeepsRequestsOnTheirOwnPreview(t *testing.T) {
 	childPreview := `{"path":"child.txt"}`
 	childID := "approval-child"
 	buffer.appendApprovalRequestedEvent(output.WithAgentScope(output.NewApprovalRequestedEvent(output.ApprovalEventParams{Tool: "write", CallID: "call-shared", RequestID: childID, Mode: "prompt", Preview: childPreview, Kind: "path"}), "child-1"))
-	if parentCall.approvalRequest.preview != parentPreview || parentCall.identity != parentID {
+	if parentCall.preview != parentPreview || parentCall.identity != parentID {
 		t.Fatalf("scoped request overwrote the parent approval: %#v", parentCall)
 	}
 	childPill := findApprovalPill(t, buffer, childID)

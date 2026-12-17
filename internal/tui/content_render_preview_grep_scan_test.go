@@ -80,9 +80,9 @@ func TestBuildGrepContentLines_ScanSummary(t *testing.T) {
 			preview.Path = "/tmp"
 			b := &contentBuffer{styles: testStyles(theme.AccentAmber)}
 			joined := strings.Join(b.buildGrepContentLines(&toolCallSegment{
-				tool:     "grep",
-				bodyKind: "grep",
-				preview:  preview,
+				tool:        "grep",
+				bodyKind:    "grep",
+				toolPreview: preview,
 			}), "\n")
 
 			for _, want := range tt.want {
@@ -106,7 +106,7 @@ func TestBuildGrepFileLines_PartialScan(t *testing.T) {
 	tc := &toolCallSegment{
 		tool:     "grep",
 		bodyKind: "grep",
-		preview: output.ToolPreview{
+		toolPreview: output.ToolPreview{
 			Kind:       "grep",
 			OutputMode: "files_with_matches",
 			Path:       "/tmp",

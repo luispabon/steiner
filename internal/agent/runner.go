@@ -72,7 +72,8 @@ func (r *Runner) run(ctx context.Context, req RunRequest) (RunState, error) {
 		if drainDone {
 			return state, drainErr
 		}
-		state, retry, err := resolveTurnOutcome(ctx, req, state, outcome, &runnerRetries)
+		var retry bool
+		state, retry, err = resolveTurnOutcome(ctx, req, state, outcome, &runnerRetries)
 		if retry {
 			continue
 		}

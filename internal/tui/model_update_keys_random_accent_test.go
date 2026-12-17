@@ -130,6 +130,28 @@ func TestAltRIgnoredByHelpOverlayAndApproval(t *testing.T) {
 	}
 }
 
+// TestAltRHelpVisibleStopsNavigationRouting pins the original precedence: with
+// help visible, alt+r returns false straight out of handleNavigationKeyMsg
+// instead of continuing to the sub-agent or plain-key handlers.
+func TestAltRHelpVisibleStopsNavigationRouting(t *testing.T) {
+	t.Parallel()
+	m := newRandomAccentTestModel(t)
+	m.helpVisible = true
+	handled, next, cmd := m.handleNavigationKeyMsg(altKey('r'))
+	if handled || cmd != nil {
+		t.Fatalf("alt+r with help visible: handled=%t cmd=%v, want false and nil", handled, cmd != nil)
+	}
+	if next != m {
+		t.Fatal("alt+r with help visible replaced the model")
+	}
+
+	m.helpVisible = false
+	handled, _, cmd = m.handleNavigationKeyMsg(altKey('r'))
+	if !handled || cmd == nil {
+		t.Fatalf("alt+r with help hidden: handled=%t cmd nil=%t, want handled and a command", handled, cmd == nil)
+	}
+}
+
 func TestHelpListsRandomAccentKeybind(t *testing.T) {
 	t.Parallel()
 	m := newRandomAccentTestModel(t)

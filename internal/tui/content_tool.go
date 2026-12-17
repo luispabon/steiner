@@ -352,7 +352,7 @@ func (b *contentBuffer) renderToolApprovalBlock(tc *toolCallSegment, width int) 
 	header := dot + " " + accentStyle.Bold(true).Render(label)
 
 	// Preview: parse JSON key-value pairs and format as bold-key lines with 1-line padding.
-	preview := b.renderApprovalPreview(tc.approvalRequest.preview, width)
+	preview := b.renderApprovalPreview(tc.preview, width)
 
 	// Buttons
 	btns := b.renderToolApprovalButtons(tc, accentC, width)

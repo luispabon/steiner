@@ -92,8 +92,8 @@ func TestApprovalBlockSanitizesChildScopedMCPPreview(t *testing.T) {
 	if !strings.Contains(plain, "visible") || !strings.Contains(plain, "child-x") || strings.Contains(plain, "pwned") {
 		t.Errorf("approval block = %q, want visible text, child label, and no OSC payload", plain)
 	}
-	if tc.approvalRequest.preview != raw {
-		t.Errorf("approval preview = %q, want unchanged %q", tc.approvalRequest.preview, raw)
+	if tc.preview != raw {
+		t.Errorf("approval preview = %q, want unchanged %q", tc.preview, raw)
 	}
 }
 

@@ -271,7 +271,16 @@ func TestEventingApproverContextCancelledDeniesWithoutHanging(t *testing.T) {
 func TestEventingApproverLateReplyAfterCancellationDeniesOnce(t *testing.T) {
 	var events []output.Event
 	var bridge chan tool.ApprovalResponse
-	approver := NewEventingApprover(output.SinkFunc(func(event output.Event) { events = append(events, event) }), tool.ApprovalResponderFunc(func(_ context.Context, req tool.ApprovalRequest) error {
+	response := make(chan tool.ApprovalResponse, 1)
+	approver := NewEventingApprover(output.SinkFunc(func(event output.Event) {
+		// The decision event is emitted before the decision response is sent, so
+		// receiving the response below proves both lifecycle events are already
+		// recorded before the late reply is delivered.
+		if event.Type == output.EventTypeApprovalDenied && len(response) != 0 {
+			t.Error("approval denied event emitted after the response was delivered")
+		}
+		events = append(events, event)
+	}), tool.ApprovalResponderFunc(func(_ context.Context, req tool.ApprovalRequest) error {
 		bridge = req.Response
 		return nil
 	}))
@@ -279,7 +288,6 @@ func TestEventingApproverLateReplyAfterCancellationDeniesOnce(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
-	response := make(chan tool.ApprovalResponse, 1)
 	if err := approver.RequestApproval(ctx, tool.ApprovalRequest{
 		Tool:     tool.ToolDef{Name: "bash"},
 		Reason:   "sandbox_violation",
@@ -299,6 +307,11 @@ func TestEventingApproverLateReplyAfterCancellationDeniesOnce(t *testing.T) {
 	// The responder answers only now, after the cancellation already denied the
 	// request. The bridge is buffered, so the late reply lands without a
 	// receiver and must not emit another event.
+	//
+	// Limit: there is no synchronization point after this buffered send, so the
+	// assertion cannot observe a hypothetical second decision emitted
+	// asynchronously by a future implementation. The check above covers the
+	// ordering that is observable: denial is emitted before the response send.
 	bridge <- tool.ApprovalResponse{Allow: true, Message: "late approval"}
 	if got, want := eventTypes(events), []string{output.EventTypeApprovalRequested, output.EventTypeApprovalDenied}; !equalStrings(got, want) {
 		t.Fatalf("event types = %v, want %v", got, want)

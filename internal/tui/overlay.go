@@ -211,7 +211,8 @@ func (o OverlayShell) RenderWithBg(box lipgloss.Style, body string, bg string) s
 // RenderScrollable composes a scrollable overlay frame: header, divider, the
 // visible window of lines starting at offset, divider and footer. footer is raw
 // footer text rendered with RenderFooter; its explicit newlines count as extra
-// chrome rows so a multi-line footer shrinks the body window.
+// chrome rows so a multi-line footer shrinks the body window. offset is clamped
+// to [0, len(lines)]; callers clamp it to the last full page before rendering.
 func (o OverlayShell) RenderScrollable(header, footer string, lines []string, offset int) string {
 	footerRows := strings.Count(footer, "\n") + 1
 	visible := o.bodyVisibleHeight(overlayScrollBaseChrome + footerRows)

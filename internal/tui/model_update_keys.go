@@ -102,42 +102,36 @@ func (m *Model) handleNavigationKeyMsg(msg tea.KeyPressMsg) (bool, tea.Model, te
 	if handled, next, cmd := m.handleCtrlNavKey(msg); handled {
 		return true, next, cmd
 	}
+	if isAlt(msg, 'r') {
+		return m.handleRandomAccentKey()
+	}
 	if handled, cmd := m.handleSubAgentNavKey(msg); handled {
 		return true, m, cmd
 	}
 	return m.handlePlainNavKey(msg)
 }
 
-// handleCtrlNavKey handles ctrl and alt shortcuts. It runs before sub-agent
-// navigation and plain keys so a modifier chord never falls into the switch on
-// msg.Code.
-//
-//nolint:gocyclo // navigation shortcuts intentionally stay explicit
+// handleRandomAccentKey handles alt+r. With the help overlay visible it
+// reports the key unhandled and returns directly from navigation routing, so
+// the key reaches the composer instead of the sub-agent or plain-key handlers.
+func (m *Model) handleRandomAccentKey() (bool, tea.Model, tea.Cmd) {
+	if m.helpVisible {
+		return false, m, nil
+	}
+	// Yield setAccentMsg directly instead of executeSetAccentAction, which
+	// resets the composer; the draft and cursor must survive the shortcut.
+	return true, m, func() tea.Msg { return setAccentMsg{preset: "random"} }
+}
+
+// handleCtrlNavKey handles ctrl and alt shortcuts other than alt+r. It runs
+// before sub-agent navigation and plain keys so a modifier chord never falls
+// into the switch on msg.Code.
 func (m *Model) handleCtrlNavKey(msg tea.KeyPressMsg) (bool, tea.Model, tea.Cmd) {
 	// Handle Ctrl-key shortcuts before the switch (msg.Code alone can't match ctrl keys).
+	if isCtrl(msg, 'c') || isCtrl(msg, 'd') {
+		return m.handleCtrlCancelKey()
+	}
 	switch {
-	case isCtrl(msg, 'c') || isCtrl(msg, 'd'):
-		if m.exitFlowPhase == exitFlowPhaseCounting && m.exitCountCancel != nil {
-			// Second Ctrl-C/D while counting worktrees: abort the count and quit.
-			m.exitCountCancel()
-			m.exitCountCancel = nil
-			m.exitFlowPhase = exitFlowPhaseNone
-			return true, m, tea.Quit
-		}
-		if m.controller == nil && m.worktreePlan == nil {
-			return true, m, tea.Quit
-		}
-		if m.controller == nil {
-			_, cmd := m.beginExitFlow()
-			return true, m, cmd
-		}
-		if m.content.HasActiveDelegations() {
-			return true, m.openDelegateCancelModal(), nil
-		}
-		if m.exitFlowPhase != exitFlowPhaseNone {
-			return true, m, nil
-		}
-		return true, m.openExitModal(), nil
 	case msg.Code == tea.KeyF1 && msg.Mod&tea.ModCtrl != 0:
 		m.helpVisible = !m.helpVisible
 		return true, m, nil
@@ -168,15 +162,35 @@ func (m *Model) handleCtrlNavKey(msg tea.KeyPressMsg) (bool, tea.Model, tea.Cmd)
 	case isAlt(msg, 'e'):
 		m.openDevLogOverlay()
 		return true, m, nil
-	case isAlt(msg, 'r'):
-		if m.helpVisible {
-			return false, m, nil
-		}
-		// Yield setAccentMsg directly instead of executeSetAccentAction, which
-		// resets the composer; the draft and cursor must survive the shortcut.
-		return true, m, func() tea.Msg { return setAccentMsg{preset: "random"} }
 	}
 	return false, m, nil
+}
+
+// handleCtrlCancelKey handles Ctrl-C and Ctrl-D: aborting a worktree count,
+// quitting when there is no controller, or opening the exit flow or delegate
+// cancel modal.
+func (m *Model) handleCtrlCancelKey() (bool, tea.Model, tea.Cmd) {
+	if m.exitFlowPhase == exitFlowPhaseCounting && m.exitCountCancel != nil {
+		// Second Ctrl-C/D while counting worktrees: abort the count and quit.
+		m.exitCountCancel()
+		m.exitCountCancel = nil
+		m.exitFlowPhase = exitFlowPhaseNone
+		return true, m, tea.Quit
+	}
+	if m.controller == nil && m.worktreePlan == nil {
+		return true, m, tea.Quit
+	}
+	if m.controller == nil {
+		_, cmd := m.beginExitFlow()
+		return true, m, cmd
+	}
+	if m.content.HasActiveDelegations() {
+		return true, m.openDelegateCancelModal(), nil
+	}
+	if m.exitFlowPhase != exitFlowPhaseNone {
+		return true, m, nil
+	}
+	return true, m.openExitModal(), nil
 }
 
 // handlePlainNavKey handles unmodified navigation keys.

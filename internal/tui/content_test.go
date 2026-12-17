@@ -2055,13 +2055,13 @@ func TestAppendEventBuildsFallbackPreviewFromRetainedArgs(t *testing.T) {
 		t.Fatalf("tool segments = %#v, want one populated tool segment", buffer.segments)
 	}
 	seg := buffer.segments[0].toolData
-	if got, want := seg.preview.Kind, output.ToolPreviewKindReadFile; got != want {
+	if got, want := seg.toolPreview.Kind, output.ToolPreviewKindReadFile; got != want {
 		t.Fatalf("preview kind = %q, want %q", got, want)
 	}
 	if got, want := seg.bodyKind, "file"; got != want {
 		t.Fatalf("bodyKind = %q, want %q", got, want)
 	}
-	if got, want := seg.preview.Path, "main.go"; got != want {
+	if got, want := seg.toolPreview.Path, "main.go"; got != want {
 		t.Fatalf("preview path = %q, want %q", got, want)
 	}
 }
@@ -2483,7 +2483,7 @@ func TestRenderToolPreviewUsesStructuredFilePreview(t *testing.T) {
 				args:      "notes.md",
 				bodyKind:  "file",
 				collapsed: false,
-				preview: output.ToolPreview{
+				toolPreview: output.ToolPreview{
 					Kind:     output.ToolPreviewKindReadFile,
 					Path:     "notes.md",
 					Contents: "hello\nworld\n",
@@ -2727,7 +2727,7 @@ func TestRenderReadFilePreviewIncludesLanguageInCaption(t *testing.T) {
 				args:      "POEM.md",
 				bodyKind:  "file",
 				collapsed: false,
-				preview: output.ToolPreview{
+				toolPreview: output.ToolPreview{
 					Kind:     output.ToolPreviewKindReadFile,
 					Path:     "POEM.md",
 					Language: "markdown",
@@ -2839,7 +2839,7 @@ func TestRenderToolPreviewTruncatesLongFileBodies(t *testing.T) {
 				args:      "notes.txt",
 				bodyKind:  "file",
 				collapsed: false,
-				preview: output.ToolPreview{
+				toolPreview: output.ToolPreview{
 					Kind:     output.ToolPreviewKindReadFile,
 					Path:     "notes.txt",
 					Contents: body.String(),
@@ -2903,11 +2903,11 @@ func TestRenderToolPreviewUsesStructuredListViews(t *testing.T) {
 				{
 					kind: segmentToolCall,
 					toolData: &toolCallSegment{
-						tool:      tt.tool,
-						args:      tt.args,
-						bodyKind:  tt.kind,
-						collapsed: false,
-						preview:   tt.preview,
+						tool:        tt.tool,
+						args:        tt.args,
+						bodyKind:    tt.kind,
+						collapsed:   false,
+						toolPreview: tt.preview,
 					},
 				},
 			}
@@ -2986,11 +2986,11 @@ func TestRenderToolPreviewUsesStructuredGrepViews(t *testing.T) {
 				{
 					kind: segmentToolCall,
 					toolData: &toolCallSegment{
-						tool:      "grep",
-						args:      "needle",
-						bodyKind:  tt.kind,
-						collapsed: false,
-						preview:   tt.preview,
+						tool:        "grep",
+						args:        "needle",
+						bodyKind:    tt.kind,
+						collapsed:   false,
+						toolPreview: tt.preview,
 					},
 				},
 			}
@@ -3047,11 +3047,11 @@ func TestRenderToolPreviewUsesStructuredBashView(t *testing.T) {
 				{
 					kind: segmentToolCall,
 					toolData: &toolCallSegment{
-						tool:      "bash",
-						args:      tt.preview.Command,
-						bodyKind:  "bash",
-						collapsed: false,
-						preview:   tt.preview,
+						tool:        "bash",
+						args:        tt.preview.Command,
+						bodyKind:    "bash",
+						collapsed:   false,
+						toolPreview: tt.preview,
 					},
 				},
 			}
@@ -3305,7 +3305,7 @@ func TestBuildMutateLinesRendersOperations(t *testing.T) {
 	tc := &toolCallSegment{
 		tool:     "mutate",
 		bodyKind: "mutate",
-		preview: output.ToolPreview{
+		toolPreview: output.ToolPreview{
 			Kind:         output.ToolPreviewKindMutate,
 			HunksApplied: 3,
 			HunksFailed:  1,
@@ -3386,7 +3386,7 @@ func TestBuildMutateLinesFallsBackToPlainWhenEmptyOperations(t *testing.T) {
 		tool:     "mutate",
 		body:     `{"message":"ok"}`,
 		bodyKind: "mutate",
-		preview: output.ToolPreview{
+		toolPreview: output.ToolPreview{
 			Kind:             output.ToolPreviewKindMutate,
 			MutateOperations: nil,
 		},
@@ -3408,7 +3408,7 @@ func TestBuildMutateLinesWriteShowsModifiedBadge(t *testing.T) {
 	tc := &toolCallSegment{
 		tool:     "mutate",
 		bodyKind: "mutate",
-		preview: output.ToolPreview{
+		toolPreview: output.ToolPreview{
 			Kind: output.ToolPreviewKindMutate,
 			MutateOperations: []output.ToolPreviewMutateOperation{
 				{Type: "write", Path: "file.go", Content: "package foo\n"},

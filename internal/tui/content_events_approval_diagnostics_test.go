@@ -71,11 +71,11 @@ func TestApprovalCorrelatesByCallIDAcrossConcurrentCalls(t *testing.T) {
 	if !firstCall.approvalPending {
 		t.Fatal("first call should still have approvalPending = true")
 	}
-	if firstCall.mode != "prompt" || firstCall.approvalRequest.preview != `{"command":"sleep 5"}` {
-		t.Fatalf("first call approval state corrupted: mode=%q preview=%q", firstCall.mode, firstCall.approvalRequest.preview)
+	if firstCall.mode != "prompt" || firstCall.preview != `{"command":"sleep 5"}` {
+		t.Fatalf("first call approval state corrupted: mode=%q preview=%q", firstCall.mode, firstCall.preview)
 	}
-	if secondCall.mode != "prompt" || secondCall.approvalRequest.preview != `{"command":"sleep 10"}` {
-		t.Fatalf("second call approval state incorrect: mode=%q preview=%q", secondCall.mode, secondCall.approvalRequest.preview)
+	if secondCall.mode != "prompt" || secondCall.preview != `{"command":"sleep 10"}` {
+		t.Fatalf("second call approval state incorrect: mode=%q preview=%q", secondCall.mode, secondCall.preview)
 	}
 
 	// Resolve the second call's approval; the first must remain untouched.
