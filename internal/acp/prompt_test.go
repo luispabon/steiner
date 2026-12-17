@@ -730,6 +730,42 @@ func TestPromptEnsurePromptProtocolNilHostContext(t *testing.T) {
 	awaitPromptValue(t, proto.sink.done, "update sink done after close")
 }
 
+// TestRefreshConfigOptionsEmitsChangedOptions pins the nil-return invariant of
+// the emit callback: the refresh completes and delivers changed options, and a
+// repeat refresh with unchanged options emits nothing.
+func TestRefreshConfigOptionsEmitsChangedOptions(t *testing.T) {
+	client := newPromptTestClient()
+	sink := newTestUpdateSink(t, updateSinkOptions{client: client})
+	sess := &acpSession{id: "session-1", preConfig: configOptionTestConfig(nil)}
+	proto := &sessionProtocol{
+		sessionID: "session-1",
+		logger:    slog.New(slog.DiscardHandler),
+		session:   sess,
+		sink:      sink,
+	}
+
+	proto.refreshConfigOptions()
+	flushUpdateSink(t, sink)
+	var options []sdk.SessionConfigOption
+	for len(client.updates) > 0 {
+		update := <-client.updates
+		if update.Update.ConfigOptionUpdate != nil {
+			options = update.Update.ConfigOptionUpdate.ConfigOptions
+		}
+	}
+	if configOptionSelectByID(options, configOptionMode) == nil {
+		t.Fatalf("refresh emitted config options %+v, want mode option", options)
+	}
+
+	proto.refreshConfigOptions()
+	flushUpdateSink(t, sink)
+	select {
+	case extra := <-client.updates:
+		t.Errorf("second refresh emitted %+v, want none", extra.Update)
+	default:
+	}
+}
+
 func TestPromptCloseSinkFailureBehavior(t *testing.T) {
 	t.Run("stopped sink", func(t *testing.T) {
 		client := newPromptTestClient()

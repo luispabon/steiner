@@ -102,13 +102,15 @@ func NewBashTool(env Env) tool.ToolDef {
 				if err := session.Start(); err != nil {
 					return nil, fmt.Errorf("bash: start session: %w", err)
 				}
+				// Backup teardown: Close errors are teardown failures the result does not carry.
 				defer func() { _ = session.Close() }()
 
 				stdoutCap, stderrCap, exitCode, timedOut, execErr := session.execute(execCtx, command)
 				// Close here as well as in the deferred call: only Wait records the
 				// shell's own exit code, and that code names a Windows MXC startup
-				// failure. Close reports only teardown errors, which the result does
-				// not carry, and a second Close has nothing left to do.
+				// failure. Close reports teardown errors, including process-tree
+				// close failures, which the result does not carry; the exit code
+				// comes from failureFacts. A second Close has nothing left to do.
 				_ = session.Close()
 				markerEvidence := session.markerEvidenceState()
 				_, naturalExit, shellStatus := session.failureFacts()

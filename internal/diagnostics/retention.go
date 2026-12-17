@@ -82,7 +82,9 @@ func rewriteAfter(path string, cutoff time.Time) error {
 	}
 	tmpPath := tmp.Name()
 	defer func() {
+		// Early-error cleanup: syncCloseRetentionTemp reports the close error.
 		_ = tmp.Close()
+		// Best-effort: after a successful rename tmpPath is already gone.
 		_ = os.Remove(tmpPath)
 	}()
 	if err := tmp.Chmod(0o600); err != nil {
@@ -110,15 +112,27 @@ func rewriteAfter(path string, cutoff time.Time) error {
 	if err := writer.Flush(); err != nil {
 		return fmt.Errorf("flush diagnostics retention temp file: %w", err)
 	}
-	// No tmp.Sync: diagnostics are best-effort; the writer's own appends are unsynced too.
-	if err := tmp.Close(); err != nil {
-		return fmt.Errorf("close diagnostics retention temp file: %w", err)
+	// Sync and close before the rename so power loss cannot lose the retained records.
+	if err := syncCloseRetentionTemp(tmp); err != nil {
+		return err
 	}
 	if err := src.Close(); err != nil {
 		return fmt.Errorf("close diagnostics stream for retention: %w", err)
 	}
 	if err := replaceStream(tmpPath, path); err != nil {
 		return fmt.Errorf("replace diagnostics stream after retention: %w", err)
+	}
+	return nil
+}
+
+// syncCloseRetentionTemp syncs the retention temp file before closing it so a
+// power loss after the rename cannot leave an empty or partial replacement.
+func syncCloseRetentionTemp(tmp *os.File) error {
+	if err := tmp.Sync(); err != nil {
+		return fmt.Errorf("sync diagnostics retention temp file: %w", err)
+	}
+	if err := tmp.Close(); err != nil {
+		return fmt.Errorf("close diagnostics retention temp file: %w", err)
 	}
 	return nil
 }

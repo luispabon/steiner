@@ -243,7 +243,8 @@ func (p *sessionProtocol) refreshConfigOptions() {
 	if p == nil || p.sink == nil || p.session == nil {
 		return
 	}
-	// The emit callback always returns nil, so refreshConfigOptionUpdates cannot fail.
+	// The emit callback always returns nil, so refreshConfigOptionUpdates
+	// cannot fail. A callback that returned an error would need handling here.
 	_ = p.session.refreshConfigOptionUpdates(func(updates []sdk.SessionUpdate) error {
 		p.enqueueUpdates(updates)
 		return nil
