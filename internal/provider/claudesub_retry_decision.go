@@ -178,8 +178,8 @@ func claudeSubRetryRefused(err error) bool {
 // claudeSubPermanentSentinels reports whether err carries a typed refusal no
 // recovery can fix: a usage gate, a usage limit, paid extra usage, an
 // unrecognised rate-limit status, usage outside the ready or credit-enabled
-// state, an unsafe session, a stale decode or envelope failure, and an
-// oversized stdin or stdout line.
+// state, an unsafe session, an unconsumed delivery turn, a closed pool, a stale
+// decode or envelope failure, and an oversized stdin or stdout line.
 func claudeSubPermanentSentinels(err error) bool {
 	var gate *claudeSubUsageGateError
 	if errors.As(err, &gate) {
