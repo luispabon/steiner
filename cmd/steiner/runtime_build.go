@@ -243,6 +243,13 @@ func buildRuntimeCore(ctx context.Context, cmd *cobra.Command, flags *cliFlags, 
 	// event sink yet at this point in composition to report it through.
 	_, _ = pruneRuntimeArtifacts(projectRoot, workDir)
 	sl.step("Preparing project directory", projectRoot)
+	// Trust-flow dialog warnings wait for the runtime logger; an early error
+	// return still flushes them through the deferred call.
+	flags.deferTrustWarnings = true
+	defer func() {
+		flags.deferTrustWarnings = false
+		flushDialogWarnings(flags)
+	}()
 	cfg, err := loadCLIConfigWithTrustOverride(cmd, flags, runtimeConfigOverrides(flags, options.ModelAlias), options.ConfigTrust, projectRoot)
 	if err != nil {
 		return cliRuntime{}, err
@@ -264,6 +271,9 @@ func buildRuntimeCore(ctx context.Context, cmd *cobra.Command, flags *cliFlags, 
 	if err != nil {
 		return cliRuntime{}, err
 	}
+	// Flush now while the configured slog writer is open: a later build error
+	// closes it through closeRuntime, before the deferred flush would run.
+	flushDialogWarnings(flags)
 	rt.events = events
 	rt.closeFn = closeFn
 	sl.step("Logging", runtimeLogDetail(cfg, flags))

@@ -36,6 +36,24 @@ type dialogWarning struct {
 	err     error
 }
 
+// emitDialogWarnings writes buffered dialog fallback diagnostics through slog.
+func emitDialogWarnings(warnings []dialogWarning) {
+	for _, warning := range warnings {
+		slog.Warn(warning.message, "error", warning.err)
+	}
+}
+
+// flushDialogWarnings emits warnings deferred during buildRuntimeCore and clears
+// the buffer so a later flush does not log them twice.
+func flushDialogWarnings(flags *cliFlags) {
+	if len(flags.dialogWarnings) == 0 {
+		return
+	}
+	warnings := flags.dialogWarnings
+	flags.dialogWarnings = nil
+	emitDialogWarnings(warnings)
+}
+
 // ensureProjectTrust resolves project config trust exactly once per process,
 // in order: already-resolved (memoised) → stored trust → --trust-project-config
 // flag → STEINER_TRUST_PROJECT_CONFIG env → interactive trust dialog → hard
@@ -63,8 +81,9 @@ func ensureProjectTrust(cmd *cobra.Command, flags *cliFlags) error {
 	// notice still reaches the user ahead of the untrusted-project error. The
 	// dialog owns the real terminal streams even on commands whose stderr writer
 	// is io.Discard, so the plain notice is routed to cmd.ErrOrStderr separately.
-	// Dialog fallback warnings are buffered while the dialog owns the terminal
-	// and emitted through slog once runTrustFlow returns.
+	// Dialog fallback warnings are buffered while the dialog owns the terminal.
+	// Runtime builds defer slog emission until buildRuntimeCore has configured
+	// the logger; other commands emit immediately after runTrustFlow returns.
 	var warnings []dialogWarning
 	dio := tui.DialogIO{
 		In:  os.Stdin,
@@ -80,8 +99,10 @@ func ensureProjectTrust(cmd *cobra.Command, flags *cliFlags) error {
 	})
 	// The dialog program has exited and restored the terminal, so report the
 	// buffered warnings before any flow or resolution error returns.
-	for _, warning := range warnings {
-		slog.Warn(warning.message, "error", warning.err)
+	if flags.deferTrustWarnings {
+		flags.dialogWarnings = append(flags.dialogWarnings, warnings...)
+	} else {
+		emitDialogWarnings(warnings)
 	}
 	if err != nil {
 		return err

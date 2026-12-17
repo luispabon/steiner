@@ -66,6 +66,13 @@ type cliFlags struct {
 	// trustResolved memoises ensureProjectTrust so trust is resolved exactly
 	// once per process.
 	trustResolved bool
+	// dialogWarnings collects non-fatal standalone-dialog fallback diagnostics
+	// raised before process logging is configured. buildRuntimeCore flushes them
+	// once slog has its configured writer.
+	dialogWarnings []dialogWarning
+	// deferTrustWarnings makes ensureProjectTrust append dialog warnings to
+	// dialogWarnings for buildRuntimeCore to flush after logger configuration.
+	deferTrustWarnings bool
 	// modelRequirement is the model preflight buildRuntime runs once config has
 	// loaded. It is set by each command, not by a CLI flag; the zero value
 	// requires no model.
