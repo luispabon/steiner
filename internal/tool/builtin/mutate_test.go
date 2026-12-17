@@ -292,6 +292,9 @@ func TestMutateSuccessEnvelopeIsCompact(t *testing.T) {
 	if got.OperationsFailed != 0 {
 		t.Fatalf("mutate failed: %#v", got)
 	}
+	if !slices.Equal(got.StartLines, []int{2}) {
+		t.Errorf("StartLines = %v, want [2]", got.StartLines)
+	}
 
 	b, err := json.Marshal(got)
 	if err != nil {
@@ -2417,6 +2420,152 @@ func TestMutateSuccessProjectionSingleCreate(t *testing.T) {
 	}
 	if _, ok := m["operations_applied"]; !ok {
 		t.Errorf("JSON missing 'operations_applied' key")
+	}
+}
+
+// mutateResultJSONKeys marshals got and returns its top-level JSON keys, so
+// tests can assert which omitted fields are absent from the envelope.
+func mutateResultJSONKeys(t *testing.T, got *MutateResult) map[string]json.RawMessage {
+	t.Helper()
+	b, err := json.Marshal(got)
+	if err != nil {
+		t.Fatalf("marshal result: %v", err)
+	}
+	var m map[string]json.RawMessage
+	if err := json.Unmarshal(b, &m); err != nil {
+		t.Fatalf("unmarshal result keys: %v", err)
+	}
+	return m
+}
+
+func TestMutateStartLinesMixedBatch(t *testing.T) {
+	root := t.TempDir()
+	mustWrite(t, filepath.Join(root, "a.txt"), "one\ntwo\nthree\n")
+	mustWrite(t, filepath.Join(root, "old.txt"), "bye\n")
+
+	got := runMutate(t, newMutateTestTool(t, root), map[string]any{
+		"operations": []any{
+			map[string]any{"type": "create", "path": "new.txt", "content": "n\n"},
+			map[string]any{"type": "replace", "path": "a.txt", "old_string": "two", "new_string": "TWO"},
+			map[string]any{"type": "delete_file", "path": "old.txt"},
+		},
+	})
+	if got.OperationsFailed != 0 {
+		t.Fatalf("mutate failed: %#v", got)
+	}
+	if !slices.Equal(got.StartLines, []int{0, 2, 0}) {
+		t.Errorf("StartLines = %v, want [0 2 0]", got.StartLines)
+	}
+}
+
+func TestMutateStartLinesSequentialReplaces(t *testing.T) {
+	root := t.TempDir()
+	mustWrite(t, filepath.Join(root, "a.txt"), "a\nb\nc\n")
+
+	got := runMutate(t, newMutateTestTool(t, root), map[string]any{
+		"operations": []any{
+			map[string]any{"type": "replace", "path": "a.txt", "old_string": "a", "new_string": "a1\na2"},
+			map[string]any{"type": "replace", "path": "a.txt", "old_string": "c", "new_string": "C"},
+		},
+	})
+	if got.OperationsFailed != 0 {
+		t.Fatalf("mutate failed: %#v", got)
+	}
+	if !slices.Equal(got.StartLines, []int{1, 4}) {
+		t.Errorf("StartLines = %v, want [1 4]", got.StartLines)
+	}
+	assertFile(t, filepath.Join(root, "a.txt"), "a1\na2\nb\nC\n")
+}
+
+func TestMutateStartLinesReplaceAll(t *testing.T) {
+	root := t.TempDir()
+	mustWrite(t, filepath.Join(root, "a.txt"), "foo\nfoo\nbar\nfoo\n")
+
+	got := runMutate(t, newMutateTestTool(t, root), map[string]any{
+		"operations": []any{
+			map[string]any{
+				"type":        "replace",
+				"path":        "a.txt",
+				"old_string":  "foo",
+				"new_string":  "FOO",
+				"replace_all": true,
+			},
+		},
+	})
+	if got.OperationsFailed != 0 {
+		t.Fatalf("mutate failed: %#v", got)
+	}
+	if !slices.Equal(got.StartLines, []int{1}) {
+		t.Errorf("StartLines = %v, want [1]", got.StartLines)
+	}
+	if len(got.OperationResults) != 1 || got.OperationResults[0].MatchCount != 3 {
+		t.Errorf("OperationResults = %#v, want one entry with MatchCount 3", got.OperationResults)
+	}
+}
+
+func TestMutateStartLinesCRLF(t *testing.T) {
+	root := t.TempDir()
+	mustWrite(t, filepath.Join(root, "a.txt"), "alpha\r\nbeta\r\ngamma\r\ndelta\r\n")
+
+	// The first replace needs the LF-normalized fallback view, whose matches
+	// map back to raw offsets; the second matches raw bytes.
+	got := runMutate(t, newMutateTestTool(t, root), map[string]any{
+		"operations": []any{
+			map[string]any{"type": "replace", "path": "a.txt", "old_string": "gamma\ndelta", "new_string": "GAMMA\nDELTA"},
+			map[string]any{"type": "replace", "path": "a.txt", "old_string": "beta", "new_string": "BETA"},
+		},
+	})
+	if got.OperationsFailed != 0 {
+		t.Fatalf("mutate failed: %#v", got)
+	}
+	if !slices.Equal(got.StartLines, []int{3, 2}) {
+		t.Errorf("StartLines = %v, want [3 2]", got.StartLines)
+	}
+}
+
+func TestMutateStartLinesAbsentWithoutReplace(t *testing.T) {
+	root := t.TempDir()
+	mustWrite(t, filepath.Join(root, "wm.txt"), "w\n")
+	mustWrite(t, filepath.Join(root, "del.txt"), "d\n")
+	mustWrite(t, filepath.Join(root, "mv.txt"), "m\n")
+
+	got := runMutate(t, newMutateTestTool(t, root), map[string]any{
+		"operations": []any{
+			map[string]any{"type": "create", "path": "new.txt", "content": "n\n"},
+			map[string]any{"type": "write", "path": "wm.txt", "content": "W\n"},
+			map[string]any{"type": "delete_file", "path": "del.txt"},
+			map[string]any{"type": "move", "from": "mv.txt", "to": "moved.txt"},
+		},
+	})
+	if got.OperationsFailed != 0 {
+		t.Fatalf("mutate failed: %#v", got)
+	}
+	if got.StartLines != nil {
+		t.Errorf("StartLines = %v, want nil", got.StartLines)
+	}
+	if _, ok := mutateResultJSONKeys(t, got)["start_lines"]; ok {
+		t.Error("success JSON unexpectedly contains 'start_lines' key")
+	}
+}
+
+func TestMutateStartLinesAbsentOnPlanFailure(t *testing.T) {
+	root := t.TempDir()
+	mustWrite(t, filepath.Join(root, "a.txt"), "one\ntwo\n")
+
+	got := runMutate(t, newMutateTestTool(t, root), map[string]any{
+		"operations": []any{
+			map[string]any{"type": "replace", "path": "a.txt", "old_string": "two", "new_string": "TWO"},
+			map[string]any{"type": "create", "path": "missing_parent/new.txt", "content": "n\n"},
+		},
+	})
+	if got.OperationsFailed != 1 {
+		t.Fatalf("OperationsFailed = %d, want 1", got.OperationsFailed)
+	}
+	if got.StartLines != nil {
+		t.Errorf("StartLines = %v, want nil on failure", got.StartLines)
+	}
+	if _, ok := mutateResultJSONKeys(t, got)["start_lines"]; ok {
+		t.Error("failure JSON unexpectedly contains 'start_lines' key")
 	}
 }
 

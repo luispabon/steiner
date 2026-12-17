@@ -16,6 +16,9 @@ type mutatePlanner struct {
 	states  map[string]*mutateFileState
 	result  MutateResult
 	applied int
+	// totalOps is len(input operations), the full length StartLines is
+	// allocated to so non-replace slots hold 0 placeholders.
+	totalOps int
 	// samplesUsed counts raw match samples recorded this call, so the
 	// capture_bodies sample cap applies across the whole batch.
 	samplesUsed int
@@ -34,6 +37,7 @@ type mutatePlanner struct {
 var errMutateFatal = errors.New("mutate: fatal I/O error")
 
 func (p *mutatePlanner) run(in MutateInput) *MutateResult {
+	p.totalOps = len(in.Operations)
 	if len(in.Operations) == 0 {
 		p.recordFailureDetail("", "", ReasonInvalidField)
 		return p.fail("mutate: operations is required", 0)
@@ -96,6 +100,8 @@ func (p *mutatePlanner) run(in MutateInput) *MutateResult {
 func (p *mutatePlanner) handleCommitFailure(totalOps int, dirtyPaths []string, commitFailure mutateCommitFailure, err error) *MutateResult {
 	p.result.OperationsFailed = 1
 	p.result.OperationsRolledBack = totalOps
+	// The dirty-rollback branch below does not call clearCommittedMetadata.
+	p.result.StartLines = nil
 	for i := range p.result.OperationResults {
 		p.result.OperationResults[i].Applied = false
 		p.result.OperationResults[i].FileHash = ""
@@ -318,6 +324,12 @@ func (p *mutatePlanner) recordTextOperation(index int, op MutateOperation, state
 	assertions, err := verifyAssertions(index, op, state)
 	if err != nil {
 		return err
+	}
+	if strings.TrimSpace(op.Type) == "replace" {
+		if p.result.StartLines == nil {
+			p.result.StartLines = make([]int, p.totalOps)
+		}
+		p.result.StartLines[index-1] = anchorLine
 	}
 	p.result.OperationResults = append(p.result.OperationResults, MutateOperationResult{
 		Index:        index,

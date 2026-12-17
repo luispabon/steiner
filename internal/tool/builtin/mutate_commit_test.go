@@ -53,13 +53,16 @@ func TestCommitAtomicWrite_FailureDoesNotCorruptFirstFile(t *testing.T) {
 		t.Skip("test requires non-root")
 	}
 
+	// The first operation plans a replace so the clean rollback path runs
+	// with a successful replace in the batch.
 	toolDef := newMutateTestTool(t, root)
 	got := runMutate(t, toolDef, map[string]any{
 		"operations": []any{
 			map[string]any{
-				"type":    "write",
-				"path":    "a.txt",
-				"content": "modified a",
+				"type":       "replace",
+				"path":       "a.txt",
+				"old_string": "original a",
+				"new_string": "modified a",
 			},
 			map[string]any{
 				"type":    "write",
@@ -72,6 +75,12 @@ func TestCommitAtomicWrite_FailureDoesNotCorruptFirstFile(t *testing.T) {
 	// Commit should have failed.
 	if got.OperationsFailed != 1 {
 		t.Errorf("OperationsFailed = %d, want 1", got.OperationsFailed)
+	}
+	if got.StartLines != nil {
+		t.Errorf("StartLines = %v, want nil after clean rollback", got.StartLines)
+	}
+	if _, ok := mutateResultJSONKeys(t, got)["start_lines"]; ok {
+		t.Error("clean rollback JSON unexpectedly contains 'start_lines' key")
 	}
 
 	// First file (a.txt) should be rolled back to original.
@@ -193,9 +202,10 @@ func TestCommitRollbackFailureReportsAffectedPaths(t *testing.T) {
 	got := runMutate(t, toolDef, map[string]any{
 		"operations": []any{
 			map[string]any{
-				"type":    "write",
-				"path":    "a.txt",
-				"content": "modified a",
+				"type":       "replace",
+				"path":       "a.txt",
+				"old_string": "original a",
+				"new_string": "modified a",
 			},
 			map[string]any{
 				"type":    "write",
@@ -208,6 +218,12 @@ func TestCommitRollbackFailureReportsAffectedPaths(t *testing.T) {
 	// Commit should have failed.
 	if got.OperationsFailed != 1 {
 		t.Errorf("OperationsFailed = %d, want 1", got.OperationsFailed)
+	}
+	if got.StartLines != nil {
+		t.Errorf("StartLines = %v, want nil after dirty rollback", got.StartLines)
+	}
+	if _, ok := mutateResultJSONKeys(t, got)["start_lines"]; ok {
+		t.Error("dirty rollback JSON unexpectedly contains 'start_lines' key")
 	}
 
 	// On rollback failure, result should report affected paths.
