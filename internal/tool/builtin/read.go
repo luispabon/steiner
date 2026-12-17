@@ -181,6 +181,7 @@ func readImageFile(absPath, displayPath string) (*ReadResult, error) {
 		width = bounds.Max.X
 		height = bounds.Max.Y
 	} else if strings.EqualFold(filepath.Ext(absPath), ".webp") {
+		// Header parse errors leave dimensions at 0; they are advisory metadata.
 		width, height, _ = webpDimensions(data)
 	}
 	// If decoding fails, we still proceed with width=0, height=0.

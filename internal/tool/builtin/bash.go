@@ -107,7 +107,8 @@ func NewBashTool(env Env) tool.ToolDef {
 				stdoutCap, stderrCap, exitCode, timedOut, execErr := session.execute(execCtx, command)
 				// Close here as well as in the deferred call: only Wait records the
 				// shell's own exit code, and that code names a Windows MXC startup
-				// failure. A second Close has nothing left to do.
+				// failure. Close reports only teardown errors, which the result does
+				// not carry, and a second Close has nothing left to do.
 				_ = session.Close()
 				markerEvidence := session.markerEvidenceState()
 				_, naturalExit, shellStatus := session.failureFacts()

@@ -132,6 +132,7 @@ func NewWorkflowHandoffTool(env Env) tool.ToolDef {
 func runWorkflowHandoff(ctx context.Context, env Env, in WorkflowHandoffInput) (any, error) {
 	in.Next = strings.ToLower(strings.TrimSpace(in.Next))
 	in.Target = strings.TrimSpace(in.Target)
+	// The truncation flag is unused: the handoff has no field to report truncation.
 	in.Message, _ = normalizeWorkflowHandoffMessage(in.Message)
 
 	if err := validateWorkflowHandoffNext(in.Next); err != nil {

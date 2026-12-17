@@ -110,6 +110,7 @@ func rewriteAfter(path string, cutoff time.Time) error {
 	if err := writer.Flush(); err != nil {
 		return fmt.Errorf("flush diagnostics retention temp file: %w", err)
 	}
+	// No tmp.Sync: diagnostics are best-effort; the writer's own appends are unsynced too.
 	if err := tmp.Close(); err != nil {
 		return fmt.Errorf("close diagnostics retention temp file: %w", err)
 	}
