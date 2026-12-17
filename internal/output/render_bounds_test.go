@@ -2,10 +2,11 @@ package output
 
 import (
 	"bytes"
-	"github.com/luispabon/steiner/internal/evt"
 	"strings"
 	"testing"
 	"unicode/utf8"
+
+	"github.com/luispabon/steiner/internal/evt"
 )
 
 func TestRenderedToolFieldsAreBoundedAndValidUTF8(t *testing.T) {

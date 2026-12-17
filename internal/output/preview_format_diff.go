@@ -6,6 +6,7 @@ import (
 
 	"github.com/alecthomas/chroma/v2"
 	"github.com/alecthomas/chroma/v2/lexers"
+
 	"github.com/luispabon/steiner/internal/toolpreview"
 )
 

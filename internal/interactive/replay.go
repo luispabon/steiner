@@ -86,7 +86,7 @@ func toolResultError(content string) error {
 	return envelope.Error
 }
 
-// convertImageBlocks converts agent.ImageBlock to output.ImageBlock.
+// convertImageBlocks converts agent.ImageBlock to evt.ImageBlock.
 func convertImageBlocks(blocks []agent.ImageBlock) []evt.ImageBlock {
 	if len(blocks) == 0 {
 		return nil

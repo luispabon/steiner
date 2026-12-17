@@ -138,7 +138,7 @@ type compactionBannerData struct {
 	// compaction model (populated by the fallback selection; empty when unknown)
 	compactionModel      string // canonical provider/model that ran the summary
 	compactionModelAlias string // configured alias for compactionModel; empty when the reference is raw
-	fallbackStatus       string // output.CompactionFallbackUsed or ...Skipped; empty when no fallback was involved
+	fallbackStatus       string // evt.CompactionFallbackUsed or ...Skipped; empty when no fallback was involved
 	fallbackReason       string // why the fallback was used or skipped
 
 	// expanded toggles the detail rows below the one-row header (click the banner to toggle).
@@ -150,7 +150,7 @@ type compactionBannerData struct {
 	retainedUnits            int
 	retainedUserMessages     int
 	retainedSubAgentResults  int
-	requestBlock             string  // output.RequestBlock* status of the verbatim latest request
+	requestBlock             string  // evt.RequestBlock* status of the verbatim latest request
 	requestBlockBytes        int     // size of the verbatim latest request
 	mode                     string  // compaction mode reported by the engine
 	beforeTokens             int     // prompt tokens before compaction

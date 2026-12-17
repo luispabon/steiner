@@ -1,9 +1,10 @@
 package output
 
 import (
-	"github.com/luispabon/steiner/internal/evt"
 	"strings"
 	"testing"
+
+	"github.com/luispabon/steiner/internal/evt"
 )
 
 func TestFormatCompactionDiagnosticsReportsRequestBlock(t *testing.T) {

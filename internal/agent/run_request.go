@@ -215,7 +215,7 @@ type RunRequest struct {
 	CacheBaseline *CacheBaselineStore
 
 	// AgentID and AgentType identify this run's delegation scope for
-	// diagnostics records, mirroring output.WithAgentScope/WithAgentTypeScope.
+	// diagnostics records, mirroring evt.WithAgentScope/WithAgentTypeScope.
 	// Empty for the top-level parent run.
 	AgentID   string
 	AgentType string

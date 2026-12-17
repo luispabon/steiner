@@ -1,9 +1,10 @@
 package output
 
 import (
-	"github.com/luispabon/steiner/internal/evt"
 	"slices"
 	"testing"
+
+	"github.com/luispabon/steiner/internal/evt"
 )
 
 // summaryTokens returns a pointer to n, for the CompletionTokens of a reported usage.

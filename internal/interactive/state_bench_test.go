@@ -11,7 +11,7 @@ import (
 )
 
 // benchSnapshotSizes are the conversation payload sizes reported by the
-// snapshot benchmarks, matching internal/output's request-event benchmarks.
+// snapshot benchmarks, matching internal/evt's request-event benchmarks.
 var benchSnapshotSizes = []int{256 << 10, 1 << 20}
 
 // BenchmarkSnapshotSinkEmit measures the per-request cost of the sink that

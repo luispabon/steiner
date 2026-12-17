@@ -2,9 +2,10 @@ package output
 
 import (
 	"bytes"
-	"github.com/luispabon/steiner/internal/evt"
 	"strings"
 	"testing"
+
+	"github.com/luispabon/steiner/internal/evt"
 )
 
 // TestPlainRendererSanitizesApprovalPreview checks that an MCP approval preview

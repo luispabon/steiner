@@ -727,7 +727,7 @@ func TestPhaseControlSubmitFailsAtomicallyOnBadImage(t *testing.T) {
 }
 
 func TestPhaseRouterReleaseWithUncomparableSink(t *testing.T) {
-	// A phaseControl carries an output.SinkFunc, whose func type cannot be
+	// A phaseControl carries an evt.SinkFunc, whose func type cannot be
 	// compared. Registering the control by value made the router's release
 	// compare two such values and panic, so a phase registers a pointer.
 	router := &PhaseRouter{}

@@ -3,10 +3,11 @@ package output
 import (
 	"encoding/json"
 	"fmt"
-	"github.com/luispabon/steiner/internal/evt"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/luispabon/steiner/internal/evt"
 )
 
 func TestProviderDiagnosticEventIncludesTimingFields(t *testing.T) {

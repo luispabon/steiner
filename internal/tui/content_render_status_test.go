@@ -204,7 +204,7 @@ func TestRenderStatusSegmentWhitespaceOnlyBody(t *testing.T) {
 func TestPhaseTransitionEventRendersAsStatusSegment(t *testing.T) {
 	t.Parallel()
 	b := newTestBuffer(t)
-	// Use real output.NewPhaseTransitionEvent and AppendEvent dispatch
+	// Use real evt.NewPhaseTransitionEvent and AppendEvent dispatch
 	event := evt.NewPhaseTransitionEvent(evt.PhaseTransitionEventParams{
 		RunID:     "test-run",
 		From:      "plan",

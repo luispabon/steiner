@@ -48,7 +48,7 @@ type driverEventSink struct {
 	h    *driverHandle
 }
 
-// Emit implements output.EventSink. State events are stamped with the handle's
+// Emit implements evt.EventSink. State events are stamped with the handle's
 // session epoch so a consumer can drop one that reaches it after a later driver
 // replaced this one. The stale check is intentionally lock-free: holding a lock
 // across the sink call would invert against a sink that re-enters the session

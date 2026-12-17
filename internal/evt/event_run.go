@@ -17,7 +17,7 @@ type StopReasonEvent struct {
 }
 
 // ImageBlock mirrors agent.ImageBlock's shape without importing internal/agent
-// (which itself imports internal/output — importing it back would cycle).
+// (which itself imports internal/evt, so importing it back would cycle).
 type ImageBlock struct {
 	ID        string `json:"id,omitempty"`
 	FilePath  string `json:"file_path,omitempty"`
@@ -67,7 +67,7 @@ type SteerReceivedEvent struct {
 
 // ImageDeliveryFailedEvent is the payload for EventTypeImageDeliveryFailed. It
 // mirrors the agent's quarantined recovery records without importing
-// internal/agent (which imports internal/output).
+// internal/agent (which imports internal/evt).
 type ImageDeliveryFailedEvent struct {
 	AttemptID string                `json:"attempt_id"`
 	Cause     string                `json:"cause,omitempty"`

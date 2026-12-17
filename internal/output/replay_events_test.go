@@ -1,8 +1,9 @@
 package output
 
 import (
-	"github.com/luispabon/steiner/internal/evt"
 	"testing"
+
+	"github.com/luispabon/steiner/internal/evt"
 )
 
 func TestReplayBoundaryEventsRenderNoText(t *testing.T) {

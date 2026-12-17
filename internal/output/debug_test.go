@@ -1,10 +1,11 @@
 package output
 
 import (
-	"github.com/luispabon/steiner/internal/evt"
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/luispabon/steiner/internal/evt"
 )
 
 func TestFormatContextDiagnosticsEvent(t *testing.T) {

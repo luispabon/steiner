@@ -2,9 +2,10 @@ package output
 
 import (
 	"encoding/json"
-	"github.com/luispabon/steiner/internal/evt"
 	"reflect"
 	"testing"
+
+	"github.com/luispabon/steiner/internal/evt"
 )
 
 func TestConversationResetEventSnapshot(t *testing.T) {

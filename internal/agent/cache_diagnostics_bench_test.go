@@ -9,7 +9,7 @@ import (
 )
 
 // cacheBenchSizes are the conversation payload sizes perMessageHashes is
-// benchmarked at, matching the request-event benchmarks in internal/output.
+// benchmarked at, matching the request-event benchmarks in internal/evt.
 var cacheBenchSizes = []int{256 << 10, 1 << 20}
 
 // BenchmarkPerMessageHashes measures the per-model-call fingerprint pass that

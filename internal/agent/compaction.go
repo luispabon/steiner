@@ -60,7 +60,7 @@ type CompactionOutcome struct {
 	// retry.
 	SummaryCondensed bool
 	PromptText       string
-	// RequestBlock is the output.RequestBlock* status of the verbatim latest
+	// RequestBlock is the evt.RequestBlock* status of the verbatim latest
 	// user request the summary carries, and RequestBlockBytes its size.
 	RequestBlock      string
 	RequestBlockBytes int
@@ -84,8 +84,8 @@ type CompactionOutcome struct {
 	// from. Empty when that reference was raw, no alias was recorded, or
 	// CompactionModel is empty.
 	CompactionModelAlias string
-	// FallbackStatus is output.CompactionFallbackUsed or
-	// output.CompactionFallbackSkipped. Empty when no fallback was selected or
+	// FallbackStatus is evt.CompactionFallbackUsed or
+	// evt.CompactionFallbackSkipped. Empty when no fallback was selected or
 	// the selected fallback applied nothing.
 	FallbackStatus string
 	// FallbackReason explains FallbackStatus.

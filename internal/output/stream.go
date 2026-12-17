@@ -1,9 +1,10 @@
 package output
 
 import (
-	"github.com/luispabon/steiner/internal/evt"
 	"io"
 	"sync"
+
+	"github.com/luispabon/steiner/internal/evt"
 )
 
 // Subscriber receives events emitted by an EventStream.

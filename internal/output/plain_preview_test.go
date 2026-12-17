@@ -2,9 +2,10 @@ package output
 
 import (
 	"bytes"
-	"github.com/luispabon/steiner/internal/evt"
 	"os"
 	"testing"
+
+	"github.com/luispabon/steiner/internal/evt"
 )
 
 func TestSupportsANSIWithNoColor(t *testing.T) {
