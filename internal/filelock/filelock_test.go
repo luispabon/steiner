@@ -5,6 +5,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -96,10 +97,9 @@ func TestReleaseReturnsUnlockErrorAndSecondReleaseIsNil(t *testing.T) {
 	}
 }
 
-// TestReleaseReportsCloseErrorBeforeUnlockError pins the current precedence:
-// when both the close and the unlock fail, Release reports only the close
-// failure and does not join the unlock failure.
-func TestReleaseReportsCloseErrorBeforeUnlockError(t *testing.T) {
+// TestReleaseReportsCloseAndUnlockErrors pins that when both the close and the
+// unlock fail, Release reports both, close first, so no unlock failure is lost.
+func TestReleaseReportsCloseAndUnlockErrors(t *testing.T) {
 	file, err := os.OpenFile(filepath.Join(t.TempDir(), "index.json.lock"), os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
 		t.Fatalf("open lock file: %v", err)
@@ -122,11 +122,14 @@ func TestReleaseReportsCloseErrorBeforeUnlockError(t *testing.T) {
 	if !errors.Is(err, fs.ErrClosed) {
 		t.Errorf("Release() error = %v, want it to wrap fs.ErrClosed", err)
 	}
-	if errors.Is(err, unlockErr) {
-		t.Errorf("Release() error = %v, want only the close failure: the unlock failure is not joined", err)
+	if !errors.Is(err, unlockErr) {
+		t.Errorf("Release() error = %v, want it to wrap %v", err, unlockErr)
 	}
 	if err != nil && !strings.HasPrefix(err.Error(), "close lock file: ") {
 		t.Errorf("Release() error = %q, want the \"close lock file: \" prefix", err)
+	}
+	if err != nil && !strings.Contains(err.Error(), "unlock lock file: ") {
+		t.Errorf("Release() error = %q, want it to report the unlock failure too", err)
 	}
 	if unlocks != 1 {
 		t.Errorf("unlock calls = %d, want 1: Release still attempts the unlock after the close fails", unlocks)
@@ -137,6 +140,72 @@ func TestReleaseReportsCloseErrorBeforeUnlockError(t *testing.T) {
 	}
 	if unlocks != 1 {
 		t.Errorf("unlock calls after the second Release = %d, want 1", unlocks)
+	}
+}
+
+// TestLockChmodChangesHeldFileMode pins that Chmod changes the lock file mode
+// through the held descriptor.
+func TestLockChmodChangesHeldFileMode(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "index.json.lock")
+	file, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		t.Fatalf("open lock file: %v", err)
+	}
+	if err := os.Chmod(path, 0o644); err != nil {
+		t.Fatalf("loosen lock file: %v", err)
+	}
+	lock := &Lock{file: file}
+	if err := lock.Chmod(0o600); err != nil {
+		t.Fatalf("Chmod() error = %v", err)
+	}
+	if err := lock.Release(); err != nil {
+		t.Fatalf("Release() error = %v", err)
+	}
+	if runtime.GOOS == "windows" {
+		return
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatalf("stat lock file: %v", err)
+	}
+	if perm := info.Mode().Perm(); perm != 0o600 {
+		t.Errorf("lock file mode = %o, want 600", perm)
+	}
+}
+
+// TestLockChmodReportsNoHeldFile pins that Chmod on a lock without an open
+// descriptor, such as an unsupported or released lock, fails instead of
+// silently doing nothing.
+func TestLockChmodReportsNoHeldFile(t *testing.T) {
+	tests := []struct {
+		name string
+		lock *Lock
+	}{
+		{name: "unsupported", lock: unsupportedLock("/tmp/index.json.lock", errors.New("platform has no flock"))},
+		{name: "released", lock: &Lock{}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if err := tt.lock.Chmod(0o600); err == nil {
+				t.Error("Chmod() error = nil, want an error for a lock with no open file")
+			}
+		})
+	}
+}
+
+// TestLockChmodReportsClosedFileError pins that a descriptor-level chmod
+// failure is returned to the caller.
+func TestLockChmodReportsClosedFileError(t *testing.T) {
+	file, err := os.OpenFile(filepath.Join(t.TempDir(), "index.json.lock"), os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		t.Fatalf("open lock file: %v", err)
+	}
+	if err := file.Close(); err != nil {
+		t.Fatalf("close lock file: %v", err)
+	}
+	lock := &Lock{file: file}
+	if err := lock.Chmod(0o600); !errors.Is(err, fs.ErrClosed) {
+		t.Errorf("Chmod() error = %v, want it to wrap fs.ErrClosed", err)
 	}
 }
 

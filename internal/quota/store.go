@@ -49,6 +49,7 @@ var errLockingUnsupported = errors.New("quota store file locking is unsupported 
 // cannot force.
 type storeFileLock interface {
 	Unsupported() bool
+	Chmod(mode os.FileMode) error
 	Release() error
 }
 
@@ -71,23 +72,24 @@ var heldLocks = struct {
 }{byPath: make(map[string]storeFileLock)}
 
 // lockFile takes an exclusive lock on dataPath+".lock" with no cancellation at
-// the store boundary and retains the handle until unlockFile. A lock that
+// the store boundary, retains the handle until unlockFile, and returns it so
+// the caller can adjust the lock file through the held descriptor. A lock that
 // excludes nothing is released and reported through errLockingUnsupported, so
 // Append never writes unlocked.
-func lockFile(dataPath string) error {
+func lockFile(dataPath string) (storeFileLock, error) {
 	lockPath := dataPath + ".lock"
 	lock, err := acquireStoreLock(context.Background(), lockPath)
 	if err != nil {
-		return fmt.Errorf("lock %s: %w", lockPath, err)
+		return nil, fmt.Errorf("lock %s: %w", lockPath, err)
 	}
 	if lock.Unsupported() {
 		_ = lock.Release() // best-effort: there is no lock to keep either way
-		return fmt.Errorf("%w: %s", errLockingUnsupported, lockPath)
+		return nil, fmt.Errorf("%w: %s", errLockingUnsupported, lockPath)
 	}
 	heldLocks.Lock()
 	defer heldLocks.Unlock()
 	heldLocks.byPath[lockPath] = lock
-	return nil
+	return lock, nil
 }
 
 // unlockFile releases the lock lockFile retained for dataPath. It is a no-op
@@ -142,16 +144,18 @@ func (s *Store) append(snap Snapshot, now time.Time) (written bool, matched Snap
 	// The lock is taken on a sibling file, never the data file: write replaces
 	// the data file's inode on every write, so a lock on it would not exclude
 	// a writer that opened the previous inode.
-	lockPath := s.path + ".lock"
-	if err := lockFile(s.path); err != nil {
-		return false, Snapshot{}, fmt.Errorf("lock quota store: %w", err)
+	lock, err := lockFile(s.path)
+	if err != nil {
+		return false, Snapshot{}, err
 	}
 	defer func() {
 		_ = unlockFile(s.path)
 	}()
-	// Tighten a lock file left by an older writer. Failing here stops the append
-	// rather than writing history under a loose lock file.
-	if err := os.Chmod(lockPath, 0o600); err != nil {
+	// Tighten a lock file left by an older writer through the held descriptor,
+	// so a symlink swapped in at the lock path cannot redirect the change.
+	// Failing here stops the append rather than writing history under a loose
+	// lock file.
+	if err := lock.Chmod(0o600); err != nil {
 		return false, Snapshot{}, fmt.Errorf("chmod quota store lock: %w", err)
 	}
 

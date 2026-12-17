@@ -129,7 +129,7 @@ func TestRegisterUnavailableReplacesWhenNonEmptyAndNotifies(t *testing.T) {
 // LIFO order.
 func holdStoreLock(t *testing.T, path string) (release func()) {
 	t.Helper()
-	if err := lockFile(path); err != nil {
+	if _, err := lockFile(path); err != nil {
 		t.Fatalf("lock store: %v", err)
 	}
 	released := false

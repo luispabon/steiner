@@ -15,7 +15,7 @@ import (
 func requireFileLocking(t *testing.T) {
 	t.Helper()
 	probe := filepath.Join(t.TempDir(), "probe")
-	if err := lockFile(probe); err != nil {
+	if _, err := lockFile(probe); err != nil {
 		t.Skipf("file locking unavailable: %v", err)
 	}
 	_ = unlockFile(probe)

@@ -22,11 +22,9 @@
 package filelock
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"os"
-	"time"
 )
 
 // ErrLocked reports that TryAcquireExisting found the lock held by another
@@ -92,10 +90,26 @@ func (l *Lock) Unsupported() bool { return l.unsupported }
 // one. Callers that surface it own any deduplication.
 func (l *Lock) Warning() string { return l.warning }
 
+// Chmod changes the mode of the held lock file through its open descriptor, so
+// a symlink swapped in at the lock path cannot redirect the change. A released
+// or unsupported Lock holds no descriptor and reports an error.
+func (l *Lock) Chmod(mode os.FileMode) error {
+	if l.file == nil {
+		return errors.New("chmod lock file: lock holds no open lock file")
+	}
+	if err := l.file.Chmod(mode); err != nil {
+		return fmt.Errorf("chmod lock file: %w", err)
+	}
+	return nil
+}
+
 // Release unlocks when needed and closes its file descriptor. Closing the last
 // descriptor also releases the kernel lock.
 // Release is a no-op after the first call, and an unsupported Lock has nothing
 // to release. Concurrent Release calls are not supported.
+//
+// When both the unlock and the close fail, Release reports both errors, close
+// first, so neither failure is lost.
 func (l *Lock) Release() error {
 	if l.file == nil {
 		return nil
@@ -107,13 +121,14 @@ func (l *Lock) Release() error {
 		unlockErr = l.unlock()
 		l.unlock = nil
 	}
+	var errs []error
 	if err := file.Close(); err != nil {
-		return fmt.Errorf("close lock file: %w", err)
+		errs = append(errs, fmt.Errorf("close lock file: %w", err))
 	}
 	if unlockErr != nil {
-		return fmt.Errorf("unlock lock file: %w", unlockErr)
+		errs = append(errs, fmt.Errorf("unlock lock file: %w", unlockErr))
 	}
-	return nil
+	return errors.Join(errs...)
 }
 
 // ReleaseFunc returns the closure that releases handle, for a caller that hands
@@ -130,40 +145,6 @@ func ReleaseFunc(handle Handle, warn func(warning string)) func() {
 		warn(handle.Warning())
 	}
 	return func() { _ = handle.Release() }
-}
-
-// retryInterval is the pause between non-blocking lock attempts while another
-// process holds the lock.
-const retryInterval = 10 * time.Millisecond
-
-// acquireWith opens the persistent lock file with mode 0600 and retries the
-// platform attempt until it acquires the lock, fails, degrades, or ctx is done.
-// It closes the file on every path that returns no Lock.
-func acquireWith(ctx context.Context, path string, attempt func(*os.File) (lockOutcome, func() error, error)) (*Lock, error) {
-	file, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
-	if err != nil {
-		return nil, fmt.Errorf("open lock file: %w", err)
-	}
-	for {
-		outcome, unlock, lockErr := attempt(file)
-		switch outcome {
-		case lockAcquired:
-			return &Lock{file: file, unlock: unlock}, nil
-		case lockUnavailable:
-			_ = file.Close() // best-effort close when locking is unsupported
-			return unsupportedLock(path, lockErr), nil
-		case lockFailed:
-			_ = file.Close() // best-effort close after lock failure
-			return nil, fmt.Errorf("lock file: %w", lockErr)
-		}
-		// Another process holds the lock; retry until ctx says stop.
-		select {
-		case <-ctx.Done():
-			_ = file.Close() // best-effort close after cancellation
-			return nil, fmt.Errorf("wait for lock file: %w", ctx.Err())
-		case <-time.After(retryInterval):
-		}
-	}
 }
 
 // openExistingLockFile opens an existing lock file without creating it, so a
