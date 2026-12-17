@@ -1,7 +1,9 @@
 // Package fsatomic replaces files atomically: data is written to a uniquely
-// named temp file in the target directory, fsynced, and renamed over the
-// target. The temp file is fsynced before the rename, but the parent directory
-// is not fsynced afterwards, so after a power loss the rename may not be durable.
+// named temp file in the target directory, its permission bits are set through
+// the open descriptor, it is fsynced, and it is renamed over the target. The
+// mode is set before the fsync, so the sync covers it. The temp file is fsynced
+// before the rename, but the parent directory is not fsynced afterwards, so after
+// a power loss the rename may not be durable.
 //
 // A crash between creating the temp file and the rename leaves an orphan named
 // .tmp-<base>-<random>. The first WriteFile to each target path in a process
@@ -14,8 +16,9 @@
 // returns that error, and the target file is left unchanged.
 //
 // On Windows the final rename retries transient sharing errors for a bounded
-// time, except when the destination is a directory, where it fails at once (see
-// fsatomic_windows.go); elsewhere it is a single os.Rename call.
+// time, except when the destination is a directory or a read-only regular file,
+// where it fails at once (see fsatomic_windows.go); elsewhere it is a single
+// os.Rename call.
 package fsatomic
 
 import (
@@ -102,13 +105,16 @@ func isTempName(name, base string) bool {
 }
 
 // WriteFile atomically replaces path with data and sets its permission bits to
-// mode exactly, independent of the process umask. The temp file lives in the
-// same directory as path so the final rename stays on one filesystem. Readers
-// see either the old or the new content, never a partial write.
+// mode exactly, independent of the process umask. It writes the temp file, sets
+// the mode through the open descriptor, fsyncs, closes, and renames it over
+// path; the chmod before the sync avoids re-resolving the path and makes the
+// sync cover the mode. The temp file lives in the same directory as path so the
+// final rename stays on one filesystem. Readers see either the old or the new
+// content, never a partial write.
 //
 // WriteFile does not create parent directories; callers create them with the
-// mode they need. On any failure the temp file is removed and path is left
-// unchanged.
+// mode they need. On any failure the temp file is closed and removed and path
+// is left unchanged.
 func WriteFile(path string, data []byte, mode os.FileMode) (err error) {
 	sweepStaleTempsOnce(path, time.Now())
 	tmp, err := os.CreateTemp(filepath.Dir(path), tempPrefix(filepath.Base(path))+"*")
@@ -116,7 +122,12 @@ func WriteFile(path string, data []byte, mode os.FileMode) (err error) {
 		return fmt.Errorf("create temp file: %w", err)
 	}
 	tmpName := tmp.Name()
+	closed := false
 	defer func() {
+		if !closed {
+			// Best-effort close; the error that failed the write is returned.
+			_ = tmp.Close()
+		}
 		if err != nil {
 			// Best-effort cleanup; the error that failed the write is returned.
 			_ = os.Remove(tmpName)
@@ -124,19 +135,18 @@ func WriteFile(path string, data []byte, mode os.FileMode) (err error) {
 	}()
 
 	if _, err := tmp.Write(data); err != nil {
-		_ = tmp.Close()
 		return fmt.Errorf("write temp file: %w", err)
 	}
+	if err := tmp.Chmod(mode); err != nil {
+		return fmt.Errorf("chmod temp file: %w", err)
+	}
 	if err := tmp.Sync(); err != nil {
-		_ = tmp.Close()
 		return fmt.Errorf("sync temp file: %w", err)
 	}
 	if err := tmp.Close(); err != nil {
 		return fmt.Errorf("close temp file: %w", err)
 	}
-	if err := os.Chmod(tmpName, mode); err != nil {
-		return fmt.Errorf("chmod temp file: %w", err)
-	}
+	closed = true
 	if err := renameReplace(tmpName, path); err != nil {
 		return fmt.Errorf("rename temp file: %w", err)
 	}

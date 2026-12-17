@@ -416,6 +416,118 @@ func TestBuildMutatePreview(t *testing.T) {
 			result: `not json`,
 			want:   Preview{Kind: KindMutate},
 		},
+		{
+			name: "start lines align with raw operations",
+			args: map[string]any{
+				"operations": []any{
+					map[string]any{"type": "create", "path": "new.go", "content": "package main\n"},
+					map[string]any{"type": "replace", "path": "existing.go", "old_string": "old", "new_string": "new"},
+				},
+			},
+			result: `{"modified":["existing.go"],"start_lines":[0,12],"operations_applied":2}`,
+			want: Preview{
+				Kind:          KindMutate,
+				PatchModified: []string{"existing.go"},
+				PatchMoved:    []PatchMove{},
+				HunksApplied:  2,
+				MutateOperations: []MutateOperation{
+					{Type: "create", Path: "new.go", Content: "package main\n"},
+					{Type: "replace", Path: "existing.go", OldString: "old", NewString: "new", StartLine: 12},
+				},
+			},
+		},
+		{
+			name: "non-map operation keeps raw index alignment",
+			args: map[string]any{
+				"operations": []any{
+					map[string]any{"type": "replace", "path": "a.go", "old_string": "x", "new_string": "y"},
+					"not a map",
+					map[string]any{"type": "replace", "path": "b.go", "old_string": "p", "new_string": "q"},
+				},
+			},
+			result: `{"start_lines":[3,0,9],"operation_results":[{"index":3,"match_count":4}],"operations_applied":2}`,
+			want: Preview{
+				Kind:         KindMutate,
+				PatchMoved:   []PatchMove{},
+				HunksApplied: 2,
+				MutateOperations: []MutateOperation{
+					{Type: "replace", Path: "a.go", OldString: "x", NewString: "y", StartLine: 3},
+					{Type: "replace", Path: "b.go", OldString: "p", NewString: "q", StartLine: 9, MatchCount: 4},
+				},
+			},
+		},
+		{
+			name: "missing start lines remain zero",
+			args: map[string]any{
+				"operations": []any{
+					map[string]any{"type": "replace", "path": "a.go", "old_string": "x", "new_string": "y"},
+				},
+			},
+			result: `{"operations_applied":1}`,
+			want: Preview{
+				Kind:         KindMutate,
+				PatchMoved:   []PatchMove{},
+				HunksApplied: 1,
+				MutateOperations: []MutateOperation{
+					{Type: "replace", Path: "a.go", OldString: "x", NewString: "y"},
+				},
+			},
+		},
+		{
+			name: "mismatched start lines length remain zero",
+			args: map[string]any{
+				"operations": []any{
+					map[string]any{"type": "create", "path": "a.go", "content": "x"},
+					map[string]any{"type": "replace", "path": "b.go", "old_string": "x", "new_string": "y"},
+				},
+			},
+			result: `{"start_lines":[5],"operations_applied":2}`,
+			want: Preview{
+				Kind:         KindMutate,
+				PatchMoved:   []PatchMove{},
+				HunksApplied: 2,
+				MutateOperations: []MutateOperation{
+					{Type: "create", Path: "a.go", Content: "x"},
+					{Type: "replace", Path: "b.go", OldString: "x", NewString: "y"},
+				},
+			},
+		},
+		{
+			name: "failed operations suppress start lines",
+			args: map[string]any{
+				"operations": []any{
+					map[string]any{"type": "replace", "path": "a.go", "old_string": "x", "new_string": "y"},
+				},
+			},
+			result: `{"start_lines":[7],"operations_applied":0,"operations_failed":1}`,
+			want: Preview{
+				Kind:        KindMutate,
+				PatchMoved:  []PatchMove{},
+				HunksFailed: 1,
+				MutateOperations: []MutateOperation{
+					{Type: "replace", Path: "a.go", OldString: "x", NewString: "y"},
+				},
+			},
+		},
+		{
+			name: "match count aligns with 1-based index",
+			args: map[string]any{
+				"operations": []any{
+					map[string]any{"type": "create", "path": "a.go", "content": "x"},
+					map[string]any{"type": "replace", "path": "b.go", "old_string": "x", "new_string": "y", "replace_all": true},
+				},
+			},
+			result: `{"operation_results":[{"index":2,"match_count":3}],"operations_applied":2}`,
+			want: Preview{
+				Kind:         KindMutate,
+				PatchMoved:   []PatchMove{},
+				HunksApplied: 2,
+				MutateOperations: []MutateOperation{
+					{Type: "create", Path: "a.go", Content: "x"},
+					{Type: "replace", Path: "b.go", OldString: "x", NewString: "y", MatchCount: 3},
+				},
+			},
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

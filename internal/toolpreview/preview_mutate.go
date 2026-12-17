@@ -20,12 +20,19 @@ func buildPatchMoves(moves []patchPreviewMove) []PatchMove {
 }
 
 type mutatePreviewPayload struct {
-	Created           []string           `json:"created"`
-	Modified          []string           `json:"modified"`
-	Deleted           []string           `json:"deleted"`
-	Moved             []patchPreviewMove `json:"moved"`
-	OperationsApplied int                `json:"operations_applied"`
-	OperationsFailed  int                `json:"operations_failed"`
+	Created           []string                `json:"created"`
+	Modified          []string                `json:"modified"`
+	Deleted           []string                `json:"deleted"`
+	Moved             []patchPreviewMove      `json:"moved"`
+	StartLines        []int                   `json:"start_lines"`
+	OperationResults  []mutatePreviewOpResult `json:"operation_results"`
+	OperationsApplied int                     `json:"operations_applied"`
+	OperationsFailed  int                     `json:"operations_failed"`
+}
+
+type mutatePreviewOpResult struct {
+	Index      int `json:"index"`
+	MatchCount int `json:"match_count"`
 }
 
 // buildMutatePreview constructs a Preview for the mutate tool by
@@ -34,9 +41,14 @@ type mutatePreviewPayload struct {
 func buildMutatePreview(arguments map[string]any, result string) Preview {
 	preview := Preview{Kind: KindMutate}
 
+	var (
+		rawIndices []int
+		rawCount   int
+	)
 	if ops, ok := arguments["operations"].([]any); ok {
+		rawCount = len(ops)
 		preview.MutateOperations = make([]MutateOperation, 0, len(ops))
-		for _, rawOp := range ops {
+		for i, rawOp := range ops {
 			opMap, ok := rawOp.(map[string]any)
 			if !ok {
 				continue
@@ -57,6 +69,7 @@ func buildMutatePreview(arguments map[string]any, result string) Preview {
 				op.NewString = newString
 			}
 			preview.MutateOperations = append(preview.MutateOperations, op)
+			rawIndices = append(rawIndices, i)
 		}
 	}
 
@@ -75,7 +88,29 @@ func buildMutatePreview(arguments map[string]any, result string) Preview {
 	preview.PatchMoved = buildPatchMoves(payload.Moved)
 	preview.HunksApplied = payload.OperationsApplied
 	preview.HunksFailed = payload.OperationsFailed
+	applyMutateOperationMetadata(preview.MutateOperations, rawIndices, rawCount, payload)
 	return preview
+}
+
+// applyMutateOperationMetadata copies per-operation result metadata onto the
+// rendered operations. Result entries carry raw 1-based operation indices, so
+// they align through rawIndices even when non-map arguments were skipped.
+func applyMutateOperationMetadata(ops []MutateOperation, rawIndices []int, rawCount int, payload mutatePreviewPayload) {
+	if payload.OperationsFailed == 0 && len(payload.StartLines) == rawCount {
+		for j, rawIndex := range rawIndices {
+			ops[j].StartLine = payload.StartLines[rawIndex]
+		}
+	}
+	if len(payload.OperationResults) == 0 {
+		return
+	}
+	for _, result := range payload.OperationResults {
+		for j, rawIndex := range rawIndices {
+			if result.Index == rawIndex+1 {
+				ops[j].MatchCount = result.MatchCount
+			}
+		}
+	}
 }
 
 func getMapString(m map[string]any, key string) string {

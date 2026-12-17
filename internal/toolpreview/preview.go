@@ -34,14 +34,19 @@ type PatchMove struct {
 }
 
 // MutateOperation carries one operation for mutate rendering.
+// StartLine is the 1-based line where a replace's new text begins; zero is
+// unknown. MatchCount is the replace_all match total, with zero or one
+// meaning a single match.
 type MutateOperation struct {
-	Type      string
-	Path      string
-	From      string
-	To        string
-	Content   string
-	OldString string
-	NewString string
+	Type       string
+	Path       string
+	From       string
+	To         string
+	Content    string
+	OldString  string
+	NewString  string
+	StartLine  int
+	MatchCount int
 }
 
 // GrepMatch is one matching line in a grep preview.

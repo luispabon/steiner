@@ -51,10 +51,10 @@ func renameWithRetry(src, dst string, onTransient func(error)) error {
 		if err == nil || !isTransientRenameError(err) {
 			return err
 		}
-		// A rename over a directory reports ERROR_ACCESS_DENIED, which is
-		// otherwise transient, but it can never succeed; return at once instead
-		// of sleeping out the budget.
-		if info, statErr := os.Stat(dst); statErr == nil && info.IsDir() {
+		// A rename over a directory or a read-only file reports
+		// ERROR_ACCESS_DENIED, which is otherwise transient, but it can never
+		// succeed; return at once instead of sleeping out the budget.
+		if permanentRenameFailure(dst, err) {
 			return err
 		}
 		if onTransient != nil {
@@ -73,6 +73,22 @@ func renameWithRetry(src, dst string, onTransient func(error)) error {
 		time.Sleep(sleep)
 		delay = min(delay*2, renameRetryBudget)
 	}
+}
+
+// permanentRenameFailure reports whether a rename over dst failed in a way that
+// retrying cannot fix: dst is a directory, or dst is a regular file with the
+// read-only attribute, which MoveFileEx reports as ERROR_ACCESS_DENIED.
+func permanentRenameFailure(dst string, err error) bool {
+	if info, statErr := os.Stat(dst); statErr == nil && info.IsDir() {
+		return true
+	}
+	if !errors.Is(err, windows.ERROR_ACCESS_DENIED) {
+		return false
+	}
+	// Lstat, not Stat: the rename replaces a symlink itself, so a link to a
+	// read-only file is not a read-only target.
+	info, statErr := os.Lstat(dst)
+	return statErr == nil && info.Mode().IsRegular() && info.Mode().Perm()&0o200 == 0
 }
 
 // isTransientRenameError reports whether err is a Windows sharing conflict that

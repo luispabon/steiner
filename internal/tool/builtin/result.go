@@ -103,6 +103,11 @@ type MutateResult struct {
 	OperationsRolledBack int                     `json:"operations_rolled_back,omitempty"`
 	OperationsSkipped    int                     `json:"operations_skipped,omitempty"`
 	Output               string                  `json:"output,omitempty"`
+	// StartLines holds one entry per input operation, in order: the 1-based
+	// line where a replace operation's first match started in the file content
+	// as it stood when that operation ran, or 0 for any other operation. It is
+	// nil when the batch contains no replace, and on every failure.
+	StartLines []int `json:"start_lines,omitempty"`
 
 	// failures records diagnostics detail (op type, classified reason, path)
 	// for operations that failed this call, surfaced via FailedOps for the
@@ -169,6 +174,7 @@ func (r *MutateResult) clearCommittedMetadata() {
 	r.Deleted = nil
 	r.Moved = nil
 	r.FileHashes = nil
+	r.StartLines = nil
 	r.OperationsApplied = 0
 	for i := range r.OperationResults {
 		r.OperationResults[i].Applied = false

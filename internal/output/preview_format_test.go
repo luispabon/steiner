@@ -95,12 +95,15 @@ func main() {
 	}
 }
 
-func TestFormatEditDiffPreviewWithLimit(t *testing.T) {
-	got := FormatEditDiffPreviewWithLimit("main.go", `package main
+func TestFormatEditDiffPreviewAtLine(t *testing.T) {
+	got, ok := FormatEditDiffPreviewAtLine("main.go", `package main
 fmt.Println("old")
 `, `package main
 fmt.Println("new")
-`, 20)
+`, 1, 20)
+	if !ok {
+		t.Fatal("FormatEditDiffPreviewAtLine() ok = false, want true")
+	}
 
 	if got.Kind != PreviewFormatKindEditDiff {
 		t.Fatalf("Kind = %q, want %q", got.Kind, PreviewFormatKindEditDiff)
@@ -123,6 +126,12 @@ fmt.Println("new")
 	if got.Lines[2].Prefix != "@@" {
 		t.Fatalf("hunk header prefix = %q, want @@", got.Lines[2].Prefix)
 	}
+	if text := previewLineText(got.Lines[2]); text != " -1,2 +1,2 " {
+		t.Fatalf("hunk header text = %q, want %q", text, " -1,2 +1,2 ")
+	}
+	if got.StartLine != 1 {
+		t.Fatalf("StartLine = %d, want 1", got.StartLine)
+	}
 	if got.Lines[3].Prefix != " " || previewLineText(got.Lines[3]) != "package main" {
 		t.Fatalf("context line = %#v, want visible context line", got.Lines[3])
 	}
@@ -134,8 +143,102 @@ fmt.Println("new")
 	}
 }
 
+func TestFormatEditDiffPreviewAtLineStart(t *testing.T) {
+	tests := []struct {
+		name       string
+		startLine  int
+		wantStart  int
+		wantHeader string
+	}{
+		{name: "explicit start", startLine: 42, wantStart: 42, wantHeader: " -42,1 +42,1 "},
+		{name: "zero start clamps to one", startLine: 0, wantStart: 1, wantHeader: " -1,1 +1,1 "},
+		{name: "negative start clamps to one", startLine: -5, wantStart: 1, wantHeader: " -1,1 +1,1 "},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, ok := FormatEditDiffPreviewAtLine("main.go", "Old\n", "New\n", tt.startLine, 20)
+			if !ok {
+				t.Fatal("FormatEditDiffPreviewAtLine() ok = false, want true")
+			}
+			if got.StartLine != tt.wantStart {
+				t.Fatalf("StartLine = %d, want %d", got.StartLine, tt.wantStart)
+			}
+			if text := previewLineText(got.Lines[2]); text != tt.wantHeader {
+				t.Fatalf("hunk header text = %q, want %q", text, tt.wantHeader)
+			}
+		})
+	}
+}
+
+func TestFormatEditDiffPreviewAtLineTruncatesWithStartLine(t *testing.T) {
+	got, ok := FormatEditDiffPreviewAtLine("main.go", "Old\n", "New\n", 42, 2)
+	if !ok {
+		t.Fatal("FormatEditDiffPreviewAtLine() ok = false, want true")
+	}
+	if !got.Truncated {
+		t.Fatal("Truncated = false, want true")
+	}
+	if got.StartLine != 42 {
+		t.Fatalf("StartLine = %d, want 42", got.StartLine)
+	}
+}
+
+func TestFormatEditDiffPreviewAtLineRejectsOversizeInputs(t *testing.T) {
+	fitsLines := strings.Repeat("line\n", 3)
+	oversizeBytes := strings.Repeat("x", editDiffMaxBytes+1)
+	oversizeLines := strings.Repeat("line\n", editDiffMaxLines+1)
+	tests := []struct {
+		name   string
+		before string
+		after  string
+	}{
+		{name: "before over bytes", before: oversizeBytes, after: fitsLines},
+		{name: "after over bytes", before: fitsLines, after: oversizeBytes},
+		{name: "before over lines", before: oversizeLines, after: fitsLines},
+		{name: "after over lines", before: fitsLines, after: oversizeLines},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			doc, ok := FormatEditDiffPreviewAtLine("main.go", tt.before, tt.after, 1, 20)
+			if ok {
+				t.Fatal("FormatEditDiffPreviewAtLine() ok = true, want false")
+			}
+			if doc.Kind != "" || len(doc.Lines) != 0 || doc.StartLine != 0 {
+				t.Fatalf("doc = %#v, want zero PreviewDocument", doc)
+			}
+		})
+	}
+}
+
+func TestEditDiffWithinLineBounds(t *testing.T) {
+	tests := []struct {
+		name     string
+		oldLines int
+		newLines int
+		want     bool
+	}{
+		{name: "at cap", oldLines: editDiffMaxLines, newLines: editDiffMaxLines, want: true},
+		{name: "empty side", oldLines: 0, newLines: editDiffMaxLines, want: true},
+		{name: "over product", oldLines: editDiffMaxLines + 1, newLines: editDiffMaxLines, want: false},
+		{name: "over product reversed", oldLines: editDiffMaxLines, newLines: editDiffMaxLines + 1, want: false},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := editDiffWithinLineBounds(tt.oldLines, tt.newLines); got != tt.want {
+				t.Fatalf("editDiffWithinLineBounds(%d, %d) = %v, want %v", tt.oldLines, tt.newLines, got, tt.want)
+			}
+		})
+	}
+}
+
 func TestFormatEditDiffPreviewTrimsSharedMarkdownHeadingPrefix(t *testing.T) {
-	got := FormatEditDiffPreviewWithLimit("POEM.md", "# The Quiet Code\n\nOld body\n", "# The Quiet Code\n\nNew body\n", 20)
+	got, ok := FormatEditDiffPreviewAtLine("POEM.md", "# The Quiet Code\n\nOld body\n", "# The Quiet Code\n\nNew body\n", 1, 20)
+	if !ok {
+		t.Fatal("FormatEditDiffPreviewAtLine() ok = false, want true")
+	}
 
 	if got.Kind != PreviewFormatKindEditDiff {
 		t.Fatalf("Kind = %q, want %q", got.Kind, PreviewFormatKindEditDiff)
@@ -146,8 +249,33 @@ func TestFormatEditDiffPreviewTrimsSharedMarkdownHeadingPrefix(t *testing.T) {
 	if len(got.Lines) != 6 {
 		t.Fatalf("len(Lines) = %d, want 6", len(got.Lines))
 	}
+	if got.StartLine != 2 {
+		t.Fatalf("StartLine = %d, want 2 after shared heading trim", got.StartLine)
+	}
+	if text := previewLineText(got.Lines[2]); text != " -2,2 +2,2 " {
+		t.Fatalf("hunk header text = %q, want %q", text, " -2,2 +2,2 ")
+	}
 	if got.Lines[3].Prefix != " " || previewLineText(got.Lines[3]) != "" {
 		t.Fatalf("context line = %#v, want blank context after trimmed heading", got.Lines[3])
+	}
+	if got.Lines[4].Prefix != "-" || previewLineText(got.Lines[4]) != "Old body" {
+		t.Fatalf("removed line = %#v, want Old body", got.Lines[4])
+	}
+	if got.Lines[5].Prefix != "+" || previewLineText(got.Lines[5]) != "New body" {
+		t.Fatalf("added line = %#v, want New body", got.Lines[5])
+	}
+}
+
+func TestFormatEditDiffPreviewMarkdownTrimAdvancesExplicitStart(t *testing.T) {
+	got, ok := FormatEditDiffPreviewAtLine("POEM.md", "# The Quiet Code\n\nOld body\n", "# The Quiet Code\n\nNew body\n", 42, 20)
+	if !ok {
+		t.Fatal("FormatEditDiffPreviewAtLine() ok = false, want true")
+	}
+	if got.StartLine != 43 {
+		t.Fatalf("StartLine = %d, want 43 after shared heading trim", got.StartLine)
+	}
+	if text := previewLineText(got.Lines[2]); text != " -43,2 +43,2 " {
+		t.Fatalf("hunk header text = %q, want %q", text, " -43,2 +43,2 ")
 	}
 	if got.Lines[4].Prefix != "-" || previewLineText(got.Lines[4]) != "Old body" {
 		t.Fatalf("removed line = %#v, want Old body", got.Lines[4])

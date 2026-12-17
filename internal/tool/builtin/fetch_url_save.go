@@ -6,6 +6,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/luispabon/steiner/internal/fsatomic"
 )
 
 // saveFetchedContent writes content to a content-addressed file under
@@ -73,7 +75,7 @@ func saveFetchedBytes(workDir string, data []byte, extension string, mode os.Fil
 	if err := os.MkdirAll(filepath.Dir(absPath), 0o755); err != nil {
 		return "", err
 	}
-	if err := writeFileAtomic(absPath, data, mode); err != nil {
+	if err := fsatomic.WriteFile(absPath, data, mode); err != nil {
 		return "", err
 	}
 	return relPath, nil
