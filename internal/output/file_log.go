@@ -12,6 +12,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/luispabon/steiner/internal/evt"
 )
 
 // maxFileLogBytes caps a session log generation's size before rotation. One
@@ -141,8 +143,8 @@ func newRunID() string {
 // marshalSessionEvent adds sink-specific attribution without changing the
 // general Event JSON shape used by other output consumers.
 func marshalSessionEvent(event Event, runID string) ([]byte, error) {
-	payload := jsonEventPayload(event)
-	if !hasEventScope(event.Scope) {
+	payload := evt.EventJSONPayload(event)
+	if !evt.HasEventScope(event.Scope) {
 		return json.Marshal(struct {
 			Type      string    `json:"type"`
 			Timestamp time.Time `json:"timestamp"`
@@ -219,7 +221,7 @@ func (s *FileLogSink) Emit(event Event) {
 
 	if s.captureBodies {
 		if payload, ok := event.Payload.(APIRequestEvent); ok {
-			event.Payload = apiRequestFull(payload)
+			event.Payload = evt.APIRequestFull(payload)
 		}
 	}
 
