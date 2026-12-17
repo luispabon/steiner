@@ -65,14 +65,3 @@ func TestAdvisorBudgetStoreConcurrentAccess(t *testing.T) {
 		}
 	}
 }
-
-func TestAdvisorBudgetStoreReset(t *testing.T) {
-	t.Parallel()
-	store := NewAdvisorBudgetStore()
-	state1 := store.StateFor("child-1")
-	store.Reset()
-	state2 := store.StateFor("child-1")
-	if state1 == state2 {
-		t.Fatal("Reset did not produce a new state pointer for the same agent ID")
-	}
-}

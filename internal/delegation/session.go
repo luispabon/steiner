@@ -82,10 +82,9 @@ type SubAgentHandlerDeps struct {
 	// CacheKeyStore is the process-lifetime store reused across all agent-type
 	// delegations in this session for prompt-cache key reuse. Nil disables key
 	// reuse: each delegation mints a fresh key, matching pre-Fix-3 behavior.
-	// Like SessionStore (whose Reset has zero production callers today), this
-	// store is process-lifetime, not conversation-scoped: it is NOT reset on
-	// /new. This is a deliberate accepted scope choice — a stale shard hint
-	// costs at most a cache miss, never a correctness issue — not a bug.
+	// Like SessionStore, this store is process-lifetime, not conversation-scoped:
+	// it is NOT reset on /new. A stale shard hint costs at most a cache miss,
+	// never a correctness issue, so this is a deliberate scope choice, not a bug.
 	CacheKeyStore *CacheKeyStore
 	// CacheBaseline is the parent session's cache baseline store, threaded onto
 	// each child run request. Shared pointers are safe because baseline entries
@@ -231,7 +230,7 @@ type SessionUpdateParams struct {
 	inherited inheritedCursor
 }
 
-// Invalidate permanently prevents saving or updating a session for id until Reset.
+// Invalidate permanently prevents saving or updating a session for id in this store.
 func (s *SessionStore) Invalidate(id string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -280,16 +279,6 @@ func (s *SessionStore) StartRun(id string) (uint64, bool) {
 	}
 	session.RunSeq++
 	return session.RunSeq, true
-}
-
-// Reset clears all stored sessions. Call this on conversation boundaries
-// (e.g. /new) to prevent cross-conversation session bleed.
-func (s *SessionStore) Reset() {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-
-	s.sessions = make(map[string]*ChildSession)
-	s.tombstones = make(map[string]struct{})
 }
 
 // Count returns the number of stored sessions.

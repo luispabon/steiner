@@ -158,35 +158,6 @@ func TestSessionStoreConcurrentAccess(t *testing.T) {
 	}
 }
 
-func TestSessionStore_Reset(t *testing.T) {
-	t.Parallel()
-
-	store := NewSessionStore()
-	store.Save(&ChildSession{
-		Spec: Spec{AgentID: "child-1"},
-	})
-	store.Save(&ChildSession{
-		Spec: Spec{AgentID: "child-2"},
-	})
-
-	if got, want := store.Count(), 2; got != want {
-		t.Fatalf("Count() before Reset = %d, want %d", got, want)
-	}
-
-	store.Reset()
-
-	if got, want := store.Count(), 0; got != want {
-		t.Fatalf("Count() after Reset = %d, want %d", got, want)
-	}
-
-	if _, ok := store.Get("child-1"); ok {
-		t.Fatal("Get(child-1) after Reset returned true, want false")
-	}
-	if _, ok := store.Get("child-2"); ok {
-		t.Fatal("Get(child-2) after Reset returned true, want false")
-	}
-}
-
 func TestSessionStore_Count(t *testing.T) {
 	t.Parallel()
 
@@ -237,27 +208,18 @@ func TestSessionStoreInvalidateTombstone(t *testing.T) {
 	}
 }
 
-func TestSessionStoreInvalidateUnknownAndReset(t *testing.T) {
+func TestSessionStoreInvalidateUnknown(t *testing.T) {
 	t.Parallel()
 	store := NewSessionStore()
 	store.Invalidate("missing")
-	store.Save(&ChildSession{Spec: Spec{AgentID: "missing"}})
-	if _, ok := store.Get("missing"); ok {
-		t.Fatal("Get(missing) after tombstoned Save returned true, want false")
-	}
 
-	store.Reset()
-	restored := &ChildSession{Spec: Spec{AgentID: "missing"}, TurnCount: 2}
-	store.Save(restored)
-	got, ok := store.Get("missing")
-	if !ok {
-		t.Fatal("Get(missing) after Reset and Save returned false, want true")
+	if store.Save(&ChildSession{Spec: Spec{AgentID: "missing"}}) {
+		t.Fatal("Save(missing) after Invalidate returned true, want false")
 	}
-	if got != restored {
-		t.Fatal("Get(missing) after Reset returned different session pointer")
+	if got, ok := store.Get("missing"); ok || got != nil {
+		t.Fatalf("Get(missing) after tombstoned Save = %#v, %t, want nil, false", got, ok)
 	}
-	store.Update("missing", SessionUpdateParams{TurnCount: 3})
-	if got.TurnCount != 5 {
-		t.Fatalf("TurnCount after Reset and Update = %d, want 5", got.TurnCount)
+	if store.Update("missing", SessionUpdateParams{TurnCount: 3}) {
+		t.Fatal("Update(missing) after tombstoned Save returned true, want false")
 	}
 }

@@ -35,12 +35,3 @@ func (s *AdvisorBudgetStore) StateFor(agentID string) *advisor.SharedState {
 	s.states[agentID] = state
 	return state
 }
-
-// Reset clears all stored states. Call this on conversation boundaries
-// (e.g. /new) to prevent cross-conversation budget bleed.
-func (s *AdvisorBudgetStore) Reset() {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-
-	s.states = make(map[string]*advisor.SharedState)
-}
